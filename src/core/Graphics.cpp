@@ -7,14 +7,14 @@
 namespace OASIS {
 void DiagnosticLine(const char*) noexcept;
 namespace {
-void DumpRemovedDevice(ID3D12Device* device,HRESULT observed=S_OK) noexcept {
+void DumpRemovedDevice(ID3D12Device* device) noexcept {
     if(!device)return;
     const HRESULT reason=device->GetDeviceRemovedReason();
-    if(SUCCEEDED(reason)&&observed!=DXGI_ERROR_DEVICE_REMOVED&&observed!=DXGI_ERROR_DEVICE_RESET&&observed!=DXGI_ERROR_DEVICE_HUNG)return;
+    if(SUCCEEDED(reason))return;
     static std::atomic<bool> reported{};
     if(reported.exchange(true))return;
     char line[1024];
-    std::snprintf(line,sizeof(line),"dred_begin reason=0x%08lx observed=0x%08lx\r\n",static_cast<unsigned long>(reason),static_cast<unsigned long>(observed));
+    std::snprintf(line,sizeof(line),"dred_begin reason=0x%08lx\r\n",static_cast<unsigned long>(reason));
     DiagnosticLine(line);
     ComPtr<ID3D12DeviceRemovedExtendedData> dred;
     if(FAILED(device->QueryInterface(IID_PPV_ARGS(&dred)))){
@@ -27,11 +27,9 @@ void DumpRemovedDevice(ID3D12Device* device,HRESULT observed=S_OK) noexcept {
             const UINT done=n->pLastBreadcrumbValue?*n->pLastBreadcrumbValue:0;
             if(n->pLastBreadcrumbValue&&done>=n->BreadcrumbCount)continue;
             std::snprintf(line,sizeof(line),
-                "dred_list queue=%.120s%.120ls list=%.220s%.220ls completed=%u total=%u has_counter=%u\r\n",
-                n->pCommandQueueDebugNameA?n->pCommandQueueDebugNameA:"",
-                n->pCommandQueueDebugNameA?L"":n->pCommandQueueDebugNameW?n->pCommandQueueDebugNameW:L"?",
-                n->pCommandListDebugNameA?n->pCommandListDebugNameA:"",
-                n->pCommandListDebugNameA?L"":n->pCommandListDebugNameW?n->pCommandListDebugNameW:L"?",
+                "dred_list queue=%.120s list=%.220s completed=%u total=%u has_counter=%u\r\n",
+                n->pCommandQueueDebugNameA?n->pCommandQueueDebugNameA:"?",
+                n->pCommandListDebugNameA?n->pCommandListDebugNameA:"?",
                 done,n->BreadcrumbCount,unsigned(n->pLastBreadcrumbValue!=nullptr));
             DiagnosticLine(line);
             if(n->pCommandHistory){
@@ -63,13 +61,6 @@ void DumpRemovedDevice(ID3D12Device* device,HRESULT observed=S_OK) noexcept {
     }else DiagnosticLine("dred_page_fault_unavailable\r\n");
     DiagnosticLine("dred_end\r\n");
 }
-}
-void GraphicsCheckHr(ID3D12Device* device,HRESULT hr,const char* phase){
-    if(FAILED(hr)){
-        char line[384];std::snprintf(line,sizeof(line),"gpu_failure phase=%s hr=0x%08lx\r\n",phase,static_cast<unsigned long>(hr));
-        DiagnosticLine(line);DumpRemovedDevice(device,hr);
-    }
-    Hr(hr,phase);
 }
 namespace graphics_internal {
 thread_local TextureDependencies textureDependencies;
@@ -294,10 +285,6 @@ Graphics::Graphics():impl_(std::make_unique<Impl>()){}Graphics::~Graphics(){if(i
     return impl_->StageForestGrowth(flora,floraIds,trees,treeIds);
 }
 void Graphics::CommitForestGrowth(){impl_->CommitForestGrowth();}
-bool Graphics::PrepareLoading(const XRFrame& f,std::atomic<uint32_t>& progress,const std::atomic<bool>& cancel){try{return impl_->PrepareLoading(f,progress,cancel);}catch(...){DumpRemovedDevice(impl_->device.Get());throw;}}
-bool Graphics::WarmLoadingFrame(XRFrame& f,std::atomic<uint32_t>& progress,const std::atomic<bool>& cancel){
-    try{return impl_->WarmLoadingFrame(f,progress,cancel);}catch(...){DumpRemovedDevice(impl_->device.Get());throw;}
-}
 bool Graphics::Prepare(const FrameInput& s){
     if(!impl_->developerMode&&!impl_->dlssDiagnosticEnabled)return impl_->Prepare(s);
     const int64_t start=QpcCounter();

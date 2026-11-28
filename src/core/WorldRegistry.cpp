@@ -27,12 +27,6 @@ static GpuFloat4 Position(const XMFLOAT3& p) {
 static GpuFloat4 Rotation(const XMFLOAT4& q) {
     return {q.x,q.y,q.z,q.w};
 }
-static bool SameArchitectureGeometry(const GpuResidentTileObject& a,const GpuResidentTileObject& b){
-    return a.mesh==b.mesh&&a.material==b.material&&a.flags==b.flags&&a.enabled==b.enabled&&
-        std::memcmp(&a.position,&b.position,sizeof(GpuFloat4))==0&&
-        std::memcmp(&a.rotation,&b.rotation,sizeof(GpuFloat4))==0&&
-        std::memcmp(&a.scale,&b.scale,sizeof(GpuFloat4))==0;
-}
 static bool Valid(const WorldObject& o) {
     return std::isfinite(o.current.p.x)&&std::isfinite(o.current.p.y)&&
         std::isfinite(o.current.p.z)&&std::isfinite(o.previous.p.x)&&
@@ -77,9 +71,6 @@ void WorldRegistry::RefreshPatrimony(){
 }
 bool WorldRegistry::MutationIdentityAllowed(uint64_t id)const noexcept{
     return id&&((id&(1ull<<63))||reservedMutationIdentities_.contains(id));
-}
-uint64_t WorldRegistry::ForestAdmissionEpoch()const noexcept{
-    return forestAdmission_?forestAdmission_->ForestAdmissionEpoch():0u;
 }
 std::vector<uint64_t> WorldRegistry::ReserveMutationIdentities(size_t count){
     if(count>(1ull<<63)-nextIdentity_)Fail("World mutation identity range exhausted");
@@ -214,7 +205,6 @@ std::vector<uint64_t> WorldRegistry::ApplyBatch(std::span<const Change> changes,
     std::map<GpuTileKey,TileEdits> edits;
     std::vector<std::pair<uint64_t,GpuTileKey>> moved;
     std::vector<uint64_t> crossing;
-    std::unordered_set<uint64_t> architectureGeometryChanges;
     for(uint64_t id:removed){
         if(auto owner=owners_.find(id);owner!=owners_.end())
             edits[owner->second].removed.insert(id);
@@ -227,11 +217,6 @@ std::vector<uint64_t> WorldRegistry::ApplyBatch(std::span<const Change> changes,
             Fail("World batch tries to update a removed object");
         const auto renderId=RenderId(change.identity);
         const auto record=Record(change.object,change.identity,renderId);
-        if(change.object.architecture.building||architecturePatrimony_.Entries().contains(change.identity)){
-            const auto& tile=cache_.ResidentTiles().at(owner->second);
-            if(!SameArchitectureGeometry(tile.objects.at(tile.byIdentity.at(change.identity)),record))
-                architectureGeometryChanges.insert(change.identity);
-        }
         if(forestAdmission_&&!forestAdmission_->ForestRouteReady(change.object,change.identity))
             Fail("MG2 mutation must be prepared with TryApplyBatch");
         const auto target=TileOf(change.object);
@@ -285,18 +270,12 @@ std::vector<uint64_t> WorldRegistry::ApplyBatch(std::span<const Change> changes,
         if(tile.objects.empty())cache_.RemoveTile(key);
         else cache_.UpsertTile(std::move(tile));
     }
-    for(uint64_t id:removed){vegetationPatrimony_.Invalidate(id);forestPatrimony_.Invalidate(id);architecturePatrimony_.Erase(id);owners_.erase(id);ForgetCanopyRoute(id);}
+    for(uint64_t id:removed){vegetationPatrimony_.Invalidate(id);forestPatrimony_.Invalidate(id);owners_.erase(id);ForgetCanopyRoute(id);}
     for(const auto& change:changes){
         vegetationPatrimony_.InvalidateAt(change.identity,change.object.mesh,change.object.material,change.object.current.p);
         forestPatrimony_.InvalidateAt(change.identity,change.object.mesh,change.object.material,change.object.current.p);
     }
     for(const auto& [id,key]:moved)owners_.insert_or_assign(id,key);
-    for(const auto& change:changes)
-        if(change.object.architecture.building||architecturePatrimony_.Entries().contains(change.identity))
-            architecturePatrimony_.Set(change.identity,change.object.architecture,change.object.flags,
-                architectureGeometryChanges.contains(change.identity));
-    for(size_t i=0;i<objects.size();++i)if(objects[i].architecture.building)
-        architecturePatrimony_.Set(identities[i],objects[i].architecture,objects[i].flags);
     nextIdentity_=identity;
     nextRenderId_=renderId;
     RefreshPatrimony();
@@ -317,7 +296,6 @@ bool WorldRegistry::Update(uint64_t id,const WorldObject& object) {
     const auto& oldTile=cache_.ResidentTiles().at(oldKey);
     const auto& old=oldTile.objects.at(oldTile.byIdentity.at(id));
     const auto updated=Record(object,id,old.renderId);
-    const bool architectureGeometryChanged=!SameArchitectureGeometry(old,updated);
     if(forestAdmission_&&!forestAdmission_->StageForestMutation(object,id))return false;
     const auto refresh=[&]{
         vegetationPatrimony_.InvalidateAt(id,object.mesh,object.material,object.current.p);
@@ -327,8 +305,6 @@ bool WorldRegistry::Update(uint64_t id,const WorldObject& object) {
     if(oldKey==newKey){
         const bool changed=cache_.PatchTileObject(oldKey,id,updated);
         if(changed)refresh();
-        if(object.architecture.building||architecturePatrimony_.Entries().contains(id))
-            architecturePatrimony_.Set(id,object.architecture,object.flags,architectureGeometryChanged);
         FinishForestMutation(id);
         return changed;
     }
@@ -341,8 +317,6 @@ bool WorldRegistry::Update(uint64_t id,const WorldObject& object) {
     target.objects.push_back(updated);
     cache_.UpsertTile(std::move(target));
     owner->second=newKey;
-    if(object.architecture.building||architecturePatrimony_.Entries().contains(id))
-        architecturePatrimony_.Set(id,object.architecture,object.flags);
     refresh();
     FinishForestMutation(id);
     return true;
@@ -368,7 +342,7 @@ uint64_t WorldRegistry::EraseBatchImpl(std::span<const uint64_t> ids,bool forget
         count+=idsInTile.size();
         if(tile.byIdentity.size()==idsInTile.size())cache_.RemoveTile(key);
         else cache_.UpsertTile(std::move(tile));
-        for(uint64_t id:idsInTile){owners_.erase(id);if(forgetCanopy){vegetationPatrimony_.Invalidate(id);forestPatrimony_.Invalidate(id);architecturePatrimony_.Erase(id);ForgetCanopyRoute(id);}}
+        for(uint64_t id:idsInTile){owners_.erase(id);if(forgetCanopy){vegetationPatrimony_.Invalidate(id);forestPatrimony_.Invalidate(id);ForgetCanopyRoute(id);}}
     }
     if(forgetCanopy){
         RefreshPatrimony();
@@ -385,9 +359,6 @@ RenderContributions WorldRegistry::Contributions()noexcept {
     result.territorialPatrimony=[](void* ptr,bool forest)->TerritorialPatrimony*{
         auto& world=*static_cast<WorldRegistry*>(ptr);
         return forest?&world.forestPatrimony_:&world.vegetationPatrimony_;
-    };
-    result.architecturePatrimony=[](void* ptr)->ArchitecturePatrimony*{
-        return &static_cast<WorldRegistry*>(ptr)->architecturePatrimony_;
     };
     return result;
 }

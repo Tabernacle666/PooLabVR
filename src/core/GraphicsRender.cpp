@@ -32,11 +32,7 @@ float Halton(uint32_t index,uint32_t base){
             DiagnosticLine(line);
         };
         startupFences("begin");
-        const bool firstMg2Render=!forestInitialReady&&!forestStatus.scheduleRequests;
-        if(firstMg2Render)StartupCheckpoint("lod22_render_enter_impl");
-        // Startup renders are not benchmark samples; still use the same
-        // real scene graph, geometry, raster and DXR paths.
-        const bool measureRender=!forestWarmRender&&(developerMode||dlssDiagnosticEnabled||sphereBaselineTiming||depthDiagnosticEnabled);
+        const bool measureRender=developerMode||dlssDiagnosticEnabled||sphereBaselineTiming||depthDiagnosticEnabled;
         const int64_t cpuRenderStart=measureRender?QpcCounter():0;
         forestStatus.traceRenderFrame=outputFrame.input.frameId;
         forestStatus.traceResidentMs=forestStatus.traceForestMs=forestStatus.traceRayMs=forestStatus.traceGraphMs=0.f;
@@ -73,11 +69,9 @@ float Halton(uint32_t index,uint32_t base){
             }
             CollectGpuTimings();
         }
-        if(firstMg2Render)StartupCheckpoint("lod22_render_timers_ready");
         if(outputFrame.viewCount!=viewCount||!outputFrame.viewCount||outputFrame.viewCount>MaxViews)Fail("XR view topology changed after Graphics configuration");
         if(outputFrame.color>=xrRTV.size()||outputFrame.depth>=xrDSV.size())Fail("Output image index out of range");
         publicationCatalog.Clear();publications.clear();descriptorAllocator.BeginRecording();managedMemory.BeginFrame();CollectManaged();residency.Begin();vramCache.RequireActive();
-        if(firstMg2Render)StartupCheckpoint("lod22_render_resources_ready");
         // Fix the geometry generation and CPU render ordinals before the
         // external domains reserve their ranges. Independent cuts share
         // immutable geometry and separate transform/suppression ranges.
@@ -86,9 +80,7 @@ float Halton(uint32_t index,uint32_t base){
         const GpuSceneCache* tileCatalog=contributions.residentTiles?
             contributions.residentTiles(contributions.context):nullptr;
         const auto forestTraceStart=traceClock();
-        if(firstMg2Render)StartupCheckpoint("lod22_render_mg2_enter");
         PrepareForestPages(*active,outputFrame,tileCatalog,active->cpuCount!=0u||!forestParts.empty());
-        if(firstMg2Render)StartupCheckpoint("lod22_render_mg2_return");
         if(!ForestPublicationReady(tileCatalog)){
             // No native substitute, including a mutation outside growth.
             // Such an unstaged mutation blocks submission until its route
@@ -101,17 +93,6 @@ float Halton(uint32_t index,uint32_t base){
             outputFrame.presentationFailure=XRFrameFailure::Prepare;return;
         }
         PrepareTerritorialFrame(*active,outputFrame,tileCatalog);
-        if(forestWarmRender&&!LoadingGeometrySettled(outputFrame,tileCatalog)){
-            // Visuals/Prepare may have exposed a new scene revision. Do
-            // not overlap its MG2 producer with an admission render.
-            if(coordinator.finishFallback)coordinator.finishFallback();
-            CancelReservedStreams();
-            managedMemory.EndFrame(SubmittedFences());
-            descriptorAllocator.EndRecording(SubmittedFences());
-            active=nullptr;historyReady=false;
-            outputFrame.presentationFailure=XRFrameFailure::Prepare;
-            return;
-        }
         forestStatus.traceForestMs=traceMs(forestTraceStart);
         for(auto* domain:domainRegistry)domain->BeginFrame(outputFrame.input.frameId);
         auto endDomains=[&]{for(auto* domain:domainRegistry)domain->EndFrame();managedMemory.EndFrame(SubmittedFences());descriptorAllocator.EndRecording(SubmittedFences());};
@@ -559,8 +540,7 @@ float Halton(uint32_t index,uint32_t base){
             passPlan.clusteredLights=f.lightCount>DirectLightLimit;
             passPlan.reflections=temporalReflections;
             passPlan.shadowAtlas=f.hasShadowAtlasLights;
-            passPlan.rayQueries=allowDxr&&!sphereProxy&&(temporalReflections||f.hasShadowedLights||cutActive||
-                roomProbe.dispatchCount||(forestWarmRender&&f.rayInstanceCount>0));
+            passPlan.rayQueries=allowDxr&&!sphereProxy&&(temporalReflections||f.hasShadowedLights||cutActive||roomProbe.dispatchCount);
             if(!passPlan.rayQueries&&f.forestTlas&&f.forestTlas!=f.forestRaster){
                 f.tlasBuilt=false;
                 // The old descriptors may still contain retired MG2 addresses.
@@ -671,9 +651,7 @@ float Halton(uint32_t index,uint32_t base){
         SetDomain(f,ResourceDomain::Meshes,{verticesSRV,meshletsSRV,remapSRV,trianglesSRV,rangesSRV,materialsSRV,indicesSRV,nativeMeshletBoundsSRV,geometryUAVs[0],geometryUAVs[1],geometryUAVs[2],geometryUAVs[3],geometryUAVs[4],geometryUAVs[5],triangleSolidsSRV});
         if(f.forestRaster)for(uint32_t i=0;i<ForestGeneration::Count;++i){
             const auto handle=f.forestRaster->views[i];
-            if(!handle.Valid())continue;
-            const auto binding=i==ForestGeneration::RayClusters?uint32_t(Mg2RayClusters):Mg2Routes+i;
-            f.resourceTableData[uint32_t(ResourceDomain::Meshes)][binding]={Physical(handle),Generation(handle)};
+            f.resourceTableData[uint32_t(ResourceDomain::Meshes)][Mg2Routes+i]={Physical(handle),Generation(handle)};
         }
         if(nativeCameraBoxesSRV.Valid())
             f.resourceTableData[uint32_t(ResourceDomain::Meshes)][MeshCameraBoxes]={Physical(nativeCameraBoxesSRV),Generation(nativeCameraBoxesSRV)};
@@ -2998,7 +2976,7 @@ float Halton(uint32_t index,uint32_t base){
             if(useDlss)dlssStatus=dlssPresented?uint32_t(std::lround(1000.f*float(renderWidth)/float(width))):Invalid;
             if(dlssPresented)TransitionDlssOutputs(l,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                                                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-            auto* output=forestWarmRender?forestWarmColor.Get():xrColorTargets[xr.color].Get();
+            auto* output=xrColorTargets[xr.color].Get();
             D3D12_TEXTURE_BARRIER displayBarrier{};
             D3D12_BARRIER_GROUP displayGroup{};displayGroup.Type=D3D12_BARRIER_TYPE_TEXTURE;displayGroup.NumBarriers=1;displayGroup.pTextureBarriers=&displayBarrier;
             if(outputSurface.desktop){
@@ -3018,7 +2996,7 @@ float Halton(uint32_t index,uint32_t base){
             }
             if(viewModels)DrawVrViewModels(l,viewModels);
             timeDirectPass(l,DirectGpuPass::Present,true);
-            if(!forestWarmRender)RecordCapture(l,output);
+            RecordCapture(l,output);
             if(outputSurface.desktop){
                 displayBarrier.SyncBefore=D3D12_BARRIER_SYNC_ALL;displayBarrier.SyncAfter=D3D12_BARRIER_SYNC_NONE;
                 displayBarrier.AccessBefore=D3D12_BARRIER_ACCESS_RENDER_TARGET;displayBarrier.AccessAfter=D3D12_BARRIER_ACCESS_NO_ACCESS;

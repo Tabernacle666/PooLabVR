@@ -34,13 +34,15 @@ struct Mg2LodInstance {
     bool visible{};
 };
 struct Mg2LodCluster {
-    uint32_t id,geometryIndex,vertexCount,indexCount,material,mesh,part;
+    uint32_t id,firstVertex,vertexCount,firstIndex,indexCount,material,mesh,part;
     bool opaque;
     uint32_t sourceFirstVertex{},sourceFirstIndex{};
 };
 
 struct Mg2LodCut {
     std::vector<Mg2LodCluster> clusters;
+    std::vector<Vertex> vertices;
+    std::vector<uint32_t> indices;
     size_t pages{};
     std::vector<uint32_t> selection;
     std::vector<Mg2InstanceRoute> routes;
@@ -127,12 +129,7 @@ private:
     // Bake-order catalog index, independent of residency and instance cuts.
     std::vector<std::pair<size_t,size_t>> sourceClusters_;
     // Stable source identity -> page/local; never follows packed variant ordinals.
-    struct ClusterRef {
-        size_t page{SIZE_MAX};
-        uint32_t local{},geometryIndex{};
-        XMFLOAT3 lower{},upper{};
-    };
-    std::vector<ClusterRef> clusterRefsById_;
+    std::vector<std::pair<size_t,size_t>> clusterRefsById_;
     void IndexClusterIds();
     void CompactRetiredMetadata();
 public:
@@ -174,16 +171,8 @@ public:
         uint32_t mesh{},material{};
         bool opaque{};
         std::vector<Vertex> triangles; // unindexed triples, mesh-local
-        bool indexedPacking{}; // architecture only; vegetation primitive order unchanged
     };
-    struct ArchitectureReduction {float error{};uint64_t before{},after{};bool cacheHit{},cacheWritten{};};
-    static ArchitectureReduction ReduceArchitecture(std::vector<Vertex>&,float errorBudget,bool structural);
-    static uint64_t CullArchitectureBoxContacts(std::vector<Vertex>&,std::span<const size_t> boxStarts);
     static Mg2Pages FromAuthoredTriangles(std::span<const AuthoredMesh>);
-    // The same complete coarsest DAG cut as the individual GPU selector.
-    // Error is the maximum child-group refinement error, in source units.
-    float RootCutError(uint32_t mesh)const;
-    bool AppendRootCutTriangles(uint32_t mesh,std::vector<Vertex>& out)const;
     std::shared_ptr<const Mg2Pages> RetireMeshes(std::span<const uint32_t>)const;
     bool ClusterLive(uint32_t id)const noexcept{
         return id<nextClusterId_&&(id>=retiredClusterFlags_.size()||!retiredClusterFlags_[id]);
@@ -202,14 +191,6 @@ public:
     const auto& GpuClusters()const{return gpuClusters_;}
     const auto& GpuStructural()const{return gpuStructural_;}
     bool RegistryMesh(uint32_t mesh,Mg2GpuRegistryEntry&)const;
-    struct SourceCluster {
-        Mg2LodCluster geometry;
-        std::span<const Vertex> vertices;
-        std::span<const unsigned char> indices;
-        XMFLOAT3 lower,upper;
-    };
-    SourceCluster ReadSourceCluster(uint32_t id)const;
-    bool ForEachSourceCluster(const std::function<bool(const Mg2LodCluster&)>&)const;
     Mg2LodCut Select(std::span<const Mg2GpuRegistryEntry>,uint64_t scratchWords,float errorPixels,
         const Mg2GpuDispatch&,std::span<const uint32_t> previous,
         std::span<const Mg2InstanceRoute> previousRoutes,

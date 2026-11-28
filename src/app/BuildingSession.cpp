@@ -245,16 +245,9 @@ WorldObject BuildingSession::Visual(const Part& part,int level)const{
         if(a.z>definition_.depth*.5f)o.current.q=o.previous.q={0.f,1.f,0.f,0.f};
     }
     o.tileLayer=int32_t(definition_.id%16384u)*64+level+2;
-    o.architecture={definition_.id,part.room?part.room:part.paneRoom,part.id,
-        part.source?part.source:part.id,level,0u,
-        part.officeDoor?ArchitectureKind::Mobile:
-        part.facade?ArchitectureKind::Facade:ArchitectureKind::Structure};
     return o;
 }
 void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t carpetNormal,const Mg2Worktop* worktop,const Mg2ArchitecturalPalette* pbr){
-    CancelPublication(world,pendingStructure_);CancelPublication(world,pendingDecor_);
-    CancelPublication(world,pendingWorktop_);CancelPublication(world,pendingMoving_);
-    candidatePublicationPending_=false;
     resident_.clear();
     partByRenderId_.clear();
     residentRooms_.clear();
@@ -380,13 +373,12 @@ void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t car
         // Relief Ultra captures see the complete structural model at startup.
         for(const auto& room:sector->rooms)residentRooms_.insert(room.id);
         const auto* initial=sector.get();
-        if(!Publish(world,std::span(&initial,1)))Fail("Architecture initial publication unexpectedly deferred");
+        Publish(world,std::span(&initial,1));
     }
-    if(!PublishMoving(world))Fail("Architecture initial moving publication unexpectedly deferred");
+    PublishMoving(world);
 }
 void BuildingSession::PrepareRooms(WorldRegistry& world,XMFLOAT3 from,XMFLOAT3 to,
                                    std::optional<XMFLOAT3> forward,float farMeters){
-    if(candidatePublicationPending_)return;
     const auto a=Local(from),b=Local(to);
     std::array<int,2> destinations{};
     for(size_t i=0;i<lifts_.size();++i)
@@ -404,8 +396,7 @@ void BuildingSession::PrepareRooms(WorldRegistry& world,XMFLOAT3 from,XMFLOAT3 t
             return std::hypot((p.x-c.x)*definition_.xScale,p.y-c.y,p.z-c.z)<.25f;
         };
         if(roomViewer_&&roomGeometryRevision_==geometryRevision_&&
-           roomDestinations_==destinations&&sameDirection&&sameRange&&nearby(a)&&nearby(b)&&
-           (!pendingStructure_.waiting||pendingStructure_.Waiting(world)))
+           roomDestinations_==destinations&&sameDirection&&sameRange&&nearby(a)&&nearby(b))
             return;
         roomViewer_=b;
         roomDestinations_=destinations;
@@ -486,16 +477,9 @@ void BuildingSession::PrepareRooms(WorldRegistry& world,XMFLOAT3 from,XMFLOAT3 t
         }
         if(sectorChanged)changed.push_back(sector.get());
     }
-    if(changed.empty()&&requested.size()==residentRooms_.size()){
-        CancelPublication(world,pendingStructure_);return;
-    }
+    if(changed.empty()&&requested.size()==residentRooms_.size())return;
     residentRooms_.swap(requested);
-    if(!Publish(world,changed,true)){
-        residentRooms_.swap(requested);
-        // Keep the request stamp: only a changed demand or a new MG2
-        // publication needs to rebuild the candidate.
-        return;
-    }
+    Publish(world,changed,true);
     ++publicationRevision_;
 }
 std::optional<Mount> BuildingSession::WorktopSupport(const Mount& mount,int level)const{
@@ -804,18 +788,17 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
         const float dx=(p.x-view.x)*definition_.xScale,dy=p.y-view.y,dz=p.z-view.z;
         return dx*dx+dy*dy+dz*dz;
     };
-    const bool decorUnchanged=pendingDecor_.waiting?
-        pendingDecor_.Waiting(world)&&roomDecorRequestedRevision_==publicationRevision_&&
-            roomDecorRequestedGeometry_==geometryRevision_:
-        forceRoomDecor_.empty()&&roomDecorRevision_==publicationRevision_;
-    if(roomDecorViewer_&&decorUnchanged&&dist2(*roomDecorViewer_)<.16f)return;
+    if(roomDecorViewer_&&forceRoomDecor_.empty()&&
+       roomDecorRevision_==publicationRevision_&&
+       dist2(*roomDecorViewer_)<.16f)return;
     roomDecorViewer_=view;
-    roomDecorRequestedRevision_=publicationRevision_;roomDecorRequestedGeometry_=geometryRevision_;
     // Residency changes update the list of rooms to publish, but they
     // must NEVER regenerate decorations already resident in unchanged rooms.
     // Only structural geometry changes or an explicit FIX-ROOM request may
     // rebuild an existing room's props.
     const bool rebuild=roomDecorGeometryRevision_!=geometryRevision_;
+    roomDecorRevision_=publicationRevision_;
+    roomDecorGeometryRevision_=geometryRevision_;
     constexpr float units=OasisSceneUnitsPerMeter;
     std::unordered_set<uint64_t> keep;
     struct Pending {uint64_t room;size_t first,count;};
@@ -872,9 +855,6 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
                         part.previous=part.current;
                         part.scale={units,units,units};
                         part.tileLayer=int32_t(definition_.id%16384u)*64+sector->level+2;
-                        if(kind==Mg2Worktop::Door)
-                            part.architecture={definition_.id,room.id,room.id,room.id,sector->level,
-                                uint32_t(added.size()-start),ArchitectureKind::Mobile};
                         added.push_back(part);
                     }
                 };
@@ -1124,14 +1104,7 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
                     }
                 }
             }
-            if(added.size()!=start){
-                for(size_t i=start;i<added.size();++i){
-                    auto& a=added[i].architecture;
-                    if(!a.building)a={definition_.id,room.id,room.id,room.id,sector->level,
-                        uint32_t(i-start),ArchitectureKind::Decor};
-                }
-                pending.push_back({room.id,start,added.size()-start});
-            }
+            if(added.size()!=start)pending.push_back({room.id,start,added.size()-start});
         }
         // Corridors, washrooms and exposed technical services are outside
         // sector->rooms. They must share the exact same resident dressing
@@ -1165,9 +1138,6 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
                         part.previous=part.current;
                         part.scale={units,units,units};
                         part.tileLayer=int32_t(definition_.id%16384u)*64+sector->level+2;
-                        if(kind==Mg2Worktop::Door)
-                            part.architecture={definition_.id,hallKey,hallKey,hallKey,sector->level,
-                                uint32_t(added.size()-hallStart),ArchitectureKind::Mobile};
                         added.push_back(part);
                     }
                 };
@@ -1194,27 +1164,22 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
             }
             for(const auto& item:heroRecipes_.at(size_t(sector->level+1)).hall)
                 hallHero(static_cast<Mg2Worktop::HeroSlot>(item.kind),item.position,item.yaw,item.lit,item.portalYaw);
-            if(added.size()!=hallStart){
-                for(size_t i=hallStart;i<added.size();++i){
-                    auto& a=added[i].architecture;
-                    if(!a.building)a={definition_.id,hallKey,hallKey,hallKey,sector->level,
-                        uint32_t(i-hallStart),ArchitectureKind::Decor};
-                }
+            if(added.size()!=hallStart)
                 pending.push_back({hallKey,hallStart,added.size()-hallStart});
-            }
         }
     }
     std::vector<uint64_t> removed;
-    for(const auto& [key,state]:roomDecor_){
-        if(keep.contains(key))continue;
-        removed.insert(removed.end(),state.handles.begin(),state.handles.end());
+    for(auto it=roomDecor_.begin();it!=roomDecor_.end();){
+        if(keep.contains(it->first)){++it;continue;}
+        removed.insert(removed.end(),it->second.handles.begin(),it->second.handles.end());
+        it=roomDecor_.erase(it);
+    }
+    if(removed.empty()&&added.empty()){
+        forceRoomDecor_.clear();
+        return;
     }
     const std::vector<WorldRegistry::Change> changes;
-    auto committed=TryPublication(world,pendingDecor_,changes,removed,added);
-    if(!committed)return;
-    const auto& handles=*committed;
-    std::erase_if(roomDecor_,[&](const auto& entry){return !keep.contains(entry.first);});
-    roomDecorRevision_=publicationRevision_;roomDecorGeometryRevision_=geometryRevision_;
+    const auto handles=world.ApplyBatch(changes,removed,added);
     for(const auto& item:pending){
         RoomDecorResident state;
         state.handles.assign(handles.begin()+item.first,handles.begin()+item.first+item.count);
@@ -1225,19 +1190,18 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
 }
 
 void BuildingSession::StreamWorktops(WorldRegistry& world,XMFLOAT3 head){
-    if(!worktop_||candidatePublicationPending_)return;
+    if(!worktop_)return;
     StreamRoomDecor(world,head);
     const auto view=Local(head);
     const auto distanceSquared=[&](Point point){
         const float x=(view.x-point.x)*definition_.xScale,y=view.y-point.y,z=view.z-point.z;
         return x*x+y*y+z*z;
     };
-    const bool worktopUnchanged=pendingWorktop_.waiting?
-        pendingWorktop_.Waiting(world)&&worktopRequestedRevision_==publicationRevision_:
-        worktopRevision_==publicationRevision_;
-    if(worktopViewer_&&worktopUnchanged&&distanceSquared(*worktopViewer_)<.16f)return;
-    worktopViewer_=view;worktopRequestedRevision_=publicationRevision_;
+    if(worktopViewer_&&worktopRevision_==publicationRevision_&&distanceSquared(*worktopViewer_)<.16f)
+        return;
+    worktopViewer_=view;
     const bool geometryChanged=worktopRevision_!=publicationRevision_;
+    worktopRevision_=publicationRevision_;
     struct PendingWorktop {WorktopResident item;size_t first,count;};
     std::unordered_set<uint64_t> keep;
     std::vector<PendingWorktop> pending;
@@ -1266,8 +1230,6 @@ void BuildingSession::StreamWorktops(WorldRegistry& world,XMFLOAT3 head){
                 part.previous=part.current;
                 part.scale={units,units,units};
                 part.tileLayer=int32_t(definition_.id%16384u)*64+sector->level+2;
-                part.architecture={definition_.id,mount->room,mount->host,mount->host,sector->level,
-                    uint32_t(added.size()-pending.back().first),ArchitectureKind::Worktop};
                 added.push_back(part);
             }
         }
@@ -1281,25 +1243,20 @@ void BuildingSession::StreamWorktops(WorldRegistry& world,XMFLOAT3 head){
         object.enabled=visible&&!heroDeskProxyIds_.contains(item.mount.detailPlaceholder);
         changes.push_back({part->second.handle,object});
     };
-    for(const auto& [key,item]:worktops_){
-        if(keep.contains(key)){
+    for(auto it=worktops_.begin();it!=worktops_.end();){
+        const auto& item=it->second;
+        if(keep.contains(it->first)){
             if(geometryChanged)showPlaceholder(item,false);
+            ++it;
         }else{
             showPlaceholder(item,true);
             removed.insert(removed.end(),item.handles.begin(),item.handles.end());
+            it=worktops_.erase(it);
         }
     }
     for(const auto& entry:pending)showPlaceholder(entry.item,false);
-    // Old and replacement mounts may address the same placeholder.
-    std::map<uint64_t,WorldObject> finalChanges;
-    for(auto& change:changes)finalChanges.insert_or_assign(change.identity,std::move(change.object));
-    changes.clear();
-    for(auto& [id,object]:finalChanges)changes.push_back({id,std::move(object)});
-    auto committed=TryPublication(world,pendingWorktop_,changes,removed,added);
-    if(!committed)return;
-    const auto& handles=*committed;
-    std::erase_if(worktops_,[&](const auto& entry){return !keep.contains(entry.first);});
-    worktopRevision_=publicationRevision_;
+    if(changes.empty()&&removed.empty()&&added.empty())return;
+    const auto handles=world.ApplyBatch(changes,removed,added);
     for(auto& entry:pending){
         const auto first=handles.begin()+entry.first;
         entry.item.handles.assign(first,first+entry.count);
@@ -1342,57 +1299,11 @@ void BuildingSession::AppendLights(std::vector<SceneLight>& lights,uint32_t beac
         lights.push_back(light);
     }
 }
-void BuildingSession::CancelPublication(WorldRegistry& world,PendingPublication& pending){
-    std::vector<uint64_t> ids;ids.reserve(pending.added.size()+pending.changed.size());
-    for(const auto& [key,id]:pending.added)ids.push_back(id);
-    ids.insert(ids.end(),pending.changed.begin(),pending.changed.end());
-    if(!ids.empty())world.CancelMutation(ids);
-    pending.added.clear();pending.changed.clear();pending.waiting=false;
-}
-std::optional<std::vector<uint64_t>> BuildingSession::TryPublication(WorldRegistry& world,
-        PendingPublication& pending,std::span<const WorldRegistry::Change> changes,
-        std::span<const uint64_t> removed,std::span<const WorldObject> added){
-    std::vector<PendingPublication::Key> keys;keys.reserve(added.size());
-    std::set<PendingPublication::Key> desired;
-    for(const auto& object:added){
-        const auto& a=object.architecture;
-        PendingPublication::Key key{a.building,a.floor,a.room,a.component,a.ordinal,a.kind};
-        if(!a.building||!desired.insert(key).second)Fail("Duplicate architectural insertion recipe");
-        keys.push_back(key);
-    }
-    std::set<uint64_t> changed;
-    for(const auto& change:changes)changed.insert(change.identity);
-    std::vector<uint64_t> stale;
-    for(auto it=pending.added.begin();it!=pending.added.end();){
-        if(desired.contains(it->first)){++it;continue;}
-        stale.push_back(it->second);it=pending.added.erase(it);
-    }
-    for(auto id:pending.changed)if(!changed.contains(id))stale.push_back(id);
-    if(!stale.empty())world.CancelMutation(stale);
-    pending.changed=std::move(changed);
-    const auto reserved=world.ReserveMutationIdentities(desired.size()-pending.added.size());
-    size_t next=0;
-    std::vector<uint64_t> ids;ids.reserve(keys.size());
-    for(const auto& key:keys){
-        auto it=pending.added.find(key);
-        if(it==pending.added.end())it=pending.added.emplace(key,reserved.at(next++)).first;
-        ids.push_back(it->second);
-    }
-    if(changes.empty()&&removed.empty()&&added.empty()){
-        pending.waiting=false;return std::vector<uint64_t>{};
-    }
-    auto committed=world.TryApplyBatch(changes,removed,added,ids);
-    pending.waiting=!committed.has_value();pending.attemptedEpoch=world.ForestAdmissionEpoch();
-    if(committed){pending.added.clear();pending.changed.clear();}
-    return committed;
-}
-bool BuildingSession::Publish(WorldRegistry& world,std::span<const Sector* const> sectors,bool replace){
+void BuildingSession::Publish(WorldRegistry& world,std::span<const Sector* const> sectors,bool replace){
     std::unordered_set<uint64_t> keep;
     std::vector<uint64_t> removed;
     std::vector<WorldRegistry::Change> changes;
     std::vector<std::pair<Part,int>> added;
-    std::vector<Part> updated;
-    std::vector<uint64_t> removedParts;
     std::vector<WorldObject> visuals;
     for(const auto* sector:sectors)for(const auto& part:sector->parts){
         if(!RoomResident(part))continue;
@@ -1407,7 +1318,7 @@ bool BuildingSession::Publish(WorldRegistry& world,std::span<const Sector* const
                (old.source!=part.source||old.bounds!=part.bounds))
                 Fail("Overlapping building fragment identities");
             changes.push_back({i->second.handle,Visual(part,sector->level)});
-            updated.push_back(part);
+            i->second.part=part;
         }
     }
     if(replace)for(const auto* sector:sectors){
@@ -1415,24 +1326,17 @@ bool BuildingSession::Publish(WorldRegistry& world,std::span<const Sector* const
             if(keep.contains(part.id))continue;
             const auto i=resident_.find(part.id);
             if(i==resident_.end())continue;
+            partByRenderId_.erase(world.RenderId(i->second.handle));
             removed.push_back(i->second.handle);
-            removedParts.push_back(part.id);
+            resident_.erase(i);
         }
     }
-    std::vector<uint32_t> removedRenderIds;removedRenderIds.reserve(removed.size());
-    for(auto id:removed)removedRenderIds.push_back(world.RenderId(id));
-    auto committed=TryPublication(world,pendingStructure_,changes,removed,visuals);
-    if(!committed)return false;
-    const auto& handles=*committed;
-    for(auto id:removedRenderIds)partByRenderId_.erase(id);
-    for(auto id:removedParts)resident_.erase(id);
-    for(const auto& part:updated)resident_.at(part.id).part=part;
+    const auto handles=world.ApplyBatch(changes,removed,visuals);
     for(size_t i=0;i<handles.size();++i){
         const auto& part=added[i].first;
         resident_.emplace(part.id,Resident{part,handles[i]});
         partByRenderId_.emplace(world.RenderId(handles[i]),added[i].first.id);
     }
-    return true;
 }
 void BuildingSession::FixRoom(Target target){
     if(!worktop_||!target.inside||target.level<-1||target.level>=definition_.floors){
@@ -1561,10 +1465,6 @@ void BuildingSession::Tick(WorldRegistry& world,XMFLOAT3 head,float dt,
         for(const auto& part:sector.parts){
             const auto old=resident_.find(part.id);
             if((old==resident_.end()||old->second.part!=part)&&Blocks(feet,EyeHeight+.18f,part,definition_.xScale)){
-                if(candidatePublicationPending_){
-                    CancelPublication(world,pendingStructure_);candidatePublicationPending_=false;
-                    roomViewer_.reset();
-                }
                 status_="ZONE OCCUPEE";
                 return;
             }
@@ -1574,18 +1474,11 @@ void BuildingSession::Tick(WorldRegistry& world,XMFLOAT3 head,float dt,
         std::vector<const Sector*> changed;
         changed.reserve(next.sectors.size());
         for(const auto& sector:next.sectors)changed.push_back(&sector);
-        if(!candidatePublicationPending_){
-            CancelPublication(world,pendingStructure_);
-            CancelPublication(world,pendingWorktop_);worktopViewer_.reset();
-            candidatePublicationPending_=true;
-        }
-        if(pendingStructure_.Waiting(world))return;
-        if(!Publish(world,changed,true)){status_="PREPARATION MG2";return;}
-        candidatePublicationPending_=false;
         if(worktop_){
             for(const auto& sector:next.sectors)
                 heroRecipes_.at(size_t(sector.level+1))=BuildHeroRecipe(sector);
         }
+        Publish(world,changed,true);
         for(size_t i=0;i<next.sectors.size();++i){
             auto& sector=next.sectors[i];
             const auto index=size_t(sector.level+1);
@@ -1603,48 +1496,35 @@ void BuildingSession::Tick(WorldRegistry& world,XMFLOAT3 head,float dt,
     status_="SAUVEGARDE";
     saving_=std::async(std::launch::async,[path=savePath_,d=definition_,p=plan_]{return Save(path,d,p);});
 }
-bool BuildingSession::PublishMoving(WorldRegistry& world){
-    std::vector<Part> nextParts;
+void BuildingSession::PublishMoving(WorldRegistry& world){
+    movingParts_.clear();
     uint64_t id=(definition_.id<<32)|0xff000000u;
-    std::vector<int> movingLevels;
     for(unsigned bank=0;bank<lifts_.size();++bank){
         const auto& lift=lifts_[bank];
         const auto r=Shafts[bank];
         const float y=lift.height,mid=(r.left+r.right)*.5f;
-        auto add=[&](Box box,Material material,int level){nextParts.push_back({++id,box,material,true});movingLevels.push_back(level);};
-        add({{r.left+.135f,y-.16f,r.front+.04f},{r.right-.135f,y,r.back-.135f}},Material::Floor,definition_.floors);
-        add({{r.left+.14f,y,r.back-.25f},{r.right-.14f,y+2.34f,r.back-.14f}},Material::Metal,definition_.floors);
-        add({{r.left+.14f,y+2.34f,r.front+.10f},{r.right-.14f,y+2.43f,r.back-.14f}},Material::Lamp,definition_.floors);
+        auto add=[&](Box box,Material material){movingParts_.push_back({++id,box,material,true});};
+        add({{r.left+.135f,y-.16f,r.front+.04f},{r.right-.135f,y,r.back-.135f}},Material::Floor);
+        add({{r.left+.14f,y,r.back-.25f},{r.right-.14f,y+2.34f,r.back-.14f}},Material::Metal);
+        add({{r.left+.14f,y+2.34f,r.front+.10f},{r.right-.14f,y+2.43f,r.back-.14f}},Material::Lamp);
         for(int level=-1;level<definition_.floors;++level){
             if(!LiftLanding(definition_,bank,level))continue;
             const float v=definition_.Elevation(level);
             const float slide=level==lift.stop?.68f*lift.door:0.f;
-            add({{mid-.71f-slide,v,r.front+.014f},{mid-slide,v+2.12f,r.front+.095f}},Material::Metal,level);
-            add({{mid+slide,v,r.front+.014f},{mid+.71f+slide,v+2.12f,r.front+.095f}},Material::Metal,level);
+            add({{mid-.71f-slide,v,r.front+.014f},{mid-slide,v+2.12f,r.front+.095f}},Material::Metal);
+            add({{mid+slide,v,r.front+.014f},{mid+.71f+slide,v+2.12f,r.front+.095f}},Material::Metal);
         }
     }
-    std::vector<WorldRegistry::Change> changes;
-    std::vector<WorldObject> added;
-    std::vector<Part> addedParts,updated;
-    for(size_t i=0;i<nextParts.size();++i){
-        const auto& p=nextParts[i];
-        auto object=Visual(p,definition_.floors);
-        object.architecture.floor=movingLevels[i];object.architecture.kind=ArchitectureKind::Mobile;
+    for(const auto& p:movingParts_){
         auto found=resident_.find(p.id);
-        if(found==resident_.end()){added.push_back(object);addedParts.push_back(p);}
-        else if(found->second.part!=p){changes.push_back({found->second.handle,object});updated.push_back(p);}
+        if(found==resident_.end())resident_.emplace(p.id,Resident{p,world.Create(Visual(p,definition_.floors))});
+        else if(found->second.part!=p){
+            world.Update(found->second.handle,Visual(p,definition_.floors));
+            found->second.part=p;
+        }
     }
-    auto committed=TryPublication(world,pendingMoving_,changes,{},added);
-    if(!committed)return false;
-    for(size_t i=0;i<addedParts.size();++i)
-        resident_.emplace(addedParts[i].id,Resident{addedParts[i],committed->at(i)});
-    for(const auto& p:updated)resident_.at(p.id).part=p;
-    movingParts_.swap(nextParts);
-    return true;
 }
 void BuildingSession::AdvanceLifts(WorldRegistry& world,float dt){
-    if(pendingMoving_.Waiting(world))return;
-    const auto previous=lifts_;
     bool dirty=false;
     for(auto& lift:lifts_){
         if(!lift.phase)continue;
@@ -1664,7 +1544,7 @@ void BuildingSession::AdvanceLifts(WorldRegistry& world,float dt){
             if(lift.door==1.f)lift.phase=0;
         }
     }
-    if(dirty&&!PublishMoving(world))lifts_=previous;
+    if(dirty)PublishMoving(world);
 }
 void BuildingSession::RequestLift(XMFLOAT3 head,int direction){
     auto p=Local(head);p.y-=EyeHeight;

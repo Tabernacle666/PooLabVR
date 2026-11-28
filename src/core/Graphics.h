@@ -1,5 +1,4 @@
 #pragma once
-#include <atomic>
 #include <future>
 #include "XR.h"
 #include "RenderContributions.h"
@@ -150,7 +149,6 @@ struct CutDiagnosticSample {
     uint32_t needed{},poolCapacity{},poolFree{},largestRange{};
     bool laser{};
 };
-inline constexpr float Mg2RasterErrorPixels=2.f,Mg2RayErrorPixels=Mg2RasterErrorPixels*.5f;
 struct Mg2ClusterStatus {
     Mg2RayBackend configured{},lastPublished{};
     const char* request{"auto"};
@@ -253,13 +251,10 @@ public:
     bool StageForestGrowth(std::span<const WorldObject>,std::span<const uint64_t>,
                            std::span<const WorldObject>,std::span<const uint64_t>);
     void CommitForestGrowth();
-    uint64_t ForestAdmissionEpoch()const noexcept;
     bool ForestRouteReady(const WorldObject&,uint64_t identity)const;
     bool StageForestMutation(const WorldObject&,uint64_t identity);
     void ReleaseForestMutation(uint64_t identity);
     bool Prepare(const FrameInput&);
-    bool PrepareLoading(const XRFrame&,std::atomic<uint32_t>&,const std::atomic<bool>&);
-    bool WarmLoadingFrame(XRFrame&,std::atomic<uint32_t>&,const std::atomic<bool>&);
     void Render(XRFrame&,const GpuProducerCoordinator& coordinator={});
     void WaitIdle();
     void RequestCapture(const std::wstring& path);

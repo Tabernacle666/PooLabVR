@@ -31,7 +31,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <future>
 #include <string>
 #include <vector>
 
@@ -1529,8 +1528,7 @@ public:
 // PRISM: readbacks are joined by the producing frame, never arrival block.
 struct PrismBenchmark {
     bool lod{};
-    std::array<uint64_t,LodBlocks*LodSegments> lodSubmitted{},lodPendingSubmitted{},lodWithheld{};
-    std::array<double,LodBlocks*LodSegments> lodWorstInterval{};
+    std::array<uint64_t,LodBlocks*LodSegments> lodSubmitted{};
     unsigned Blocks()const noexcept{return lod?LodBlocks:PrismBlocks;}
     int Block(double elapsed)const noexcept{return lod?LodBlock(elapsed):PrismBlock(elapsed);}
     double Duration()const noexcept{return lod?LodDuration:PrismDuration;}
@@ -1554,15 +1552,7 @@ struct PrismBenchmark {
         baseline.solarVisibility=SceneSolarVisibility::Adaptive;
         graphics.SetDlssScale(0.f);
         graphics.EnableDepthDiagnostics();
-        if(lod){
-            char line[448];
-            std::snprintf(line,sizeof(line),
-                "lod_version=2 extents=%u warmup_s=%.0f blocks=%u block_s=%.0f segment_s=%.0f walk_kmh=%.2f jump_windows=1 jump_prediction_reset=1 "
-                "mg2_raster_px=%.2f mg2_collective_ray_px=%.2f sun_time=8 dlss=off msaa=1 journal=ram gpu_join=frame_id "
-                "scene_masks=raster_mg2_ray lights=unchanged resident=unchanged ray_slots=retained\r\n",
-                LodExtents,LodWarmup,LodBlocks,LodBlockSeconds,LodSegmentSeconds,LodTravelKmh,Mg2RasterErrorPixels,Mg2RayErrorPixels);
-            DiagnosticLine(line);
-        }
+        if(lod)DiagnosticLine("lod_version=1 extents=20 warmup_s=6 blocks=5 block_s=16 segment_s=4 walk_kmh=5 jump_windows=1 sun_time=8 dlss=off msaa=1 journal=ram gpu_join=frame_id scene_masks=raster_mg2_ray lights=unchanged resident=unchanged ray_slots=retained\r\n");
         else DiagnosticLine("prism_version=3 walk_center_offset_m=16 warmup_s=6 blocks=24 block_s=3 walk_kmh=5 yaw_deg=0 pitch_deg=0 sun_time=8 dlss=off msaa=1 journal=ram gpu_join=frame_id scene_masks=camera_only ray_scene=unchanged land=non_tree_non_logo depth_only=scene_color_draws_off resident_sample_period=72\r\n");
         Apply(graphics,-1);
     }
@@ -1662,12 +1652,6 @@ struct PrismBenchmark {
         const auto metrics=graphics.GetMetrics();
         const auto mg2=graphics.GetMg2ClusterStatus();
         const auto state=graphics.GetRenderingState();
-        if(lod){
-            const auto index=size_t(window);
-            lodWorstInterval[index]=std::max(lodWorstInterval[index],interval);
-            if(frame.submitted&&state.dxrForestBuildPending)++lodPendingSubmitted[index];
-            if(frame.render&&frame.tracked&&!frame.submitted)++lodWithheld[index];
-        }
         char line[1536];
         std::snprintf(line,sizeof(line),"prism_image=%llu block=%d elapsed_s=%.6f submitted=%u interval_ms=%.4f prep_ms=%.3f render_ms=%.3f head_x=%.6f head_y=%.6f head_z=%.6f width=%u height=%u views=%u dlss=%u solar=%u reflections=%u camera_tiles=%u camera_instances=%u mg2_pages=%u mg2_clusters=%u mg2_triangles=%u mg2_publications=%u mg2_age_ms=%.3f mg2_pending=%u mg2_failure=%u vram_mio=%llu budget_mio=%llu cpu_source_bytes=%llu cpu_raster_bytes=%llu gpu_accel_bytes=%llu omm_materials=%u omm_native_triangles=%u omm_clas_clusters=%u omm_clas_triangles=%u omm_array_bytes=%llu ptlas_active=%u ptlas_slots=%u ptlas_capacity=%u ptlas_writes=%u ptlas_address_updates=%u solar_prepass_active=%u solar_history_reject_mask=%u solar_display_gap=%u canopy_immutable_bytes=%llu canopy_geometry_upload_bytes=%llu canopy_geometry_uploads=%llu\r\n",
             static_cast<unsigned long long>(frame.input.frameId),block+1,elapsed,unsigned(frame.submitted),interval,
@@ -1731,13 +1715,7 @@ struct PrismBenchmark {
             DiagnosticLine(line);valid=valid&&submitted[b]>0;
         }
         if(lod){
-            for(unsigned i=0;i<lodSubmitted.size();++i){
-                char line[224];std::snprintf(line,sizeof(line),
-                    "lod_segment_end block=%u segment=%u submitted=%llu worst_interval_ms=%.2f submitted_while_mg2_pending=%llu withheld_tracked_frames=%llu\r\n",
-                    i/LodSegments+1u,i%LodSegments+1u,static_cast<unsigned long long>(lodSubmitted[i]),lodWorstInterval[i],
-                    static_cast<unsigned long long>(lodPendingSubmitted[i]),static_cast<unsigned long long>(lodWithheld[i]));
-                DiagnosticLine(line);valid=valid&&lodSubmitted[i]>0;
-            }
+            for(unsigned i=0;i<lodSubmitted.size();++i){char line[160];std::snprintf(line,sizeof(line),"lod_segment_end block=%u segment=%u submitted=%llu\r\n",i/LodSegments+1u,i%LodSegments+1u,static_cast<unsigned long long>(lodSubmitted[i]));DiagnosticLine(line);valid=valid&&lodSubmitted[i]>0;}
             DiagnosticLine(valid?"lod_result=complete\r\n":"lod_result=incomplete\r\n");
         }else DiagnosticLine(valid?"prism_result=complete\r\n":"prism_result=incomplete\r\n");
         graphics.SetPrismProfile(0u);
@@ -1970,34 +1948,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(building)graphics.SetBuildingRevision(building->Revision(),building->Lights());
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=chargement\r\n");FlushDiagnostic();
-    // XR remains on this thread. A single worker temporarily owns scene
-    // preparation; the independent loading quad needs no scene resources.
-    xr.InitializeLoading(graphics.Device(),graphics.Queue());
-    std::atomic<uint32_t> loadingStage{0u};
-    std::atomic<bool> cancelLoading{false};
-    const auto awaitLoading=[&](std::future<void>& task){
-        bool requestedExit=false;
-        try{
-            while(task.wait_for(std::chrono::seconds(0))!=std::future_status::ready){
-                xr.PollEvents();
-                if(stop.load(std::memory_order_relaxed)||xr.ExitRequested()){
-                    cancelLoading.store(true,std::memory_order_release);
-                    if(xr.Running()&&!xr.ExitRequested()&&!requestedExit){xr.RequestExit();requestedExit=true;}
-                }
-                if(!xr.ExitRequested()&&xr.Running())xr.PresentLoading(loadingStage.load(std::memory_order_acquire));
-                else Sleep(5);
-                // A live loading frame is NOT a first world image.
-                MarkDiagnosticStartupProgress();
-            }
-        }catch(...){cancelLoading.store(true,std::memory_order_release);task.wait();throw;}
-        task.get();
-        return !cancelLoading.load(std::memory_order_acquire)&&!xr.ExitRequested()&&!stop.load(std::memory_order_relaxed);
-    };
-    auto configureTask=std::async(std::launch::async,[&]{
-        graphics.Configure(xr,scene,jobs,contributions);
-        loadingStage.store(1u,std::memory_order_release);
-    });
-    if(!awaitLoading(configureTask))return LoopResult::Exit;
+    graphics.Configure(xr,scene,jobs,contributions);
     WorldForestAdmissionScope forestAdmission(world,graphics);
     DiagnosticLine(graphics.StartupCacheReport());
     StartupCheckpoint("graphics_configured");
@@ -2098,73 +2049,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         mappings.StartSolarSystem();
     }
-    // Freeze a real startup viewpoint with the same diagnostic reference
-    // space and optical reach used by the live render. No benchmark clock
-    // is started by this sample or by any of the private warm frames.
-    if(!scene.mg2ForestParts.empty()){
-        XRFrame startupFrame;
-        float startupResidencyReach=0.f;
-        const auto sampleLoadingPose=[&]{
-            while(!xr.ExitRequested()&&!stop.load(std::memory_order_relaxed)){
-                xr.PollEvents();
-                if(xr.ExitRequested())return false;
-                if(xr.Running()&&xr.BeginFrame(startupFrame,nullptr,false)){
-                    const auto& actions=StandardVrActions();
-                    if(fixedDiagnosticFraming&&!(shuttleCalibration&&shuttle.Active()))
-                        ApplyOasisDiagnosticControllers(startupFrame.input,actions,sphereDiagnostic);
-                    if(sunTest||prismTest)ApplyOasisDiagnosticControllers(startupFrame.input,actions,true);
-                    startupFrame.headLockedDiagnostic=sphereDiagnostic||buildingTour.has_value()||sunTest||sessionTour||prismTest;
-                    if(buildingTour)buildingTour->PoseForFrame(startupFrame,building->Pilot());
-                    startupFrame.orbit=orbit.Display();
-                    startupResidencyReach=startupFrame.input.farClipMeters;
-                    if(building&&scene.solarSystem)building->AtmosphereContext(startupFrame.input);
-                    if(building&&scene.solarSystem&&!automated&&!buildingTour&&!sessionTour&&!sunTest&&(!prismTest||lodTest)&&!targetMode)
-                        startupFrame.input.farClipMeters=building->OpticalFarMeters(startupFrame.input.head.p,startupResidencyReach);
-                    if(startupFrame.render)xr.LocateLate(startupFrame);
-                    const bool tracked=startupFrame.render&&startupFrame.tracked;
-                    // Submit only the existing loading quad, never a world
-                    // image or a held projection swapchain during this sample.
-                    xr.EndFrame(startupFrame);
-                    if(tracked)return true;
-                }
-                MarkDiagnosticStartupProgress();Sleep(1);
-            }
-            return false;
-        };
-        if(!sampleLoadingPose())return LoopResult::Exit;
-        const auto warmStart=QpcCounter();
-        const auto updateStartupWorld=[&]{
-            if(building){
-                const auto& local=startupFrame.input;
-                building->Tick(world,local.head,0.f,startupResidencyReach,graphics);
-                graphics.SetBuildingRevision(building->Revision(),building->Lights());
-            }
-            world.SetViewer(startupFrame.input.head.p.x,startupFrame.input.head.p.z);
-        };
-        auto warmTask=std::async(std::launch::async,[&]{
-            while(!cancelLoading.load(std::memory_order_acquire)){
-                updateStartupWorld();
-                if(graphics.PrepareLoading(startupFrame,loadingStage,cancelLoading))return;
-                Sleep(1);
-            }
-        });
-        if(!awaitLoading(warmTask))return LoopResult::Exit;
-        // Refresh the real view after a potentially long prewarm. The
-        // session owner alone samples OpenXR; the worker owns graphics.
-        if(!sampleLoadingPose())return LoopResult::Exit;
-        auto admissionTask=std::async(std::launch::async,[&]{
-            while(!cancelLoading.load(std::memory_order_acquire)){
-                updateStartupWorld();
-                if(graphics.WarmLoadingFrame(startupFrame,loadingStage,cancelLoading))return;
-                Sleep(1);
-            }
-        });
-        if(!awaitLoading(admissionTask))return LoopResult::Exit;
-        xr.AdvanceLoadingFrameSerial(startupFrame.input.frameId);
-        char line[160];std::snprintf(line,sizeof(line),"lod24_loading_finished ms=%.1f operational_complete=1 world_submitted=0\r\n",
-            1000.*QpcSeconds(QpcCounter()-warmStart));DiagnosticLine(line);
-    }
-    if(xr.Running())xr.PresentLoading(7u);
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=attente_image\r\n");FlushDiagnostic();
     int64_t menuClick=0;bool finishCapture=false,exitInitiated=false;
@@ -2179,41 +2063,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     double previousBuildingTime=0.;
     auto stamp=[&]{return sphereDiagnostic||sessionTraceEnabled?QpcCounter():dlssTrace.Stamp();};
     unsigned startupXrAttempts=0;
-    uint32_t startupLodStages=0;
-    ULONGLONG startupLodHeartbeat=0;
-    uint32_t startupLodPublications=0;
-    const auto lodStartupStage=[&](uint32_t bit,const char* stage){
-        if(!lodTest||frameSeen.load(std::memory_order_acquire)||(startupLodStages&bit))return;
-        startupLodStages|=bit;
-        StartupCheckpoint(stage);
-    };
-    const auto lodStartupStatus=[&]{
-        if(!lodTest||frameSeen.load(std::memory_order_acquire))return;
-        const auto now=GetTickCount64();
-        if(startupLodHeartbeat&&now-startupLodHeartbeat<1000u)return;
-        startupLodHeartbeat=now;
-        const auto mg2=graphics.GetMg2ClusterStatus();
-        const auto state=graphics.GetRenderingState();
-        if(mg2.publications!=startupLodPublications){
-            startupLodPublications=mg2.publications;
-            MarkDiagnosticStartupProgress();
-        }
-        char line[512];std::snprintf(line,sizeof(line),
-            "lod22_startup xr_running=%u stages=0x%x source_pages=%u publications=%u registry=%llu requests=%llu retries=%llu routed=%u selected=%u pending=%u failure=%s code=%d required_bytes=%llu available_bytes=%llu\r\n",
-            unsigned(xr.Running()),startupLodStages,mg2.sourcePages,mg2.publications,
-            static_cast<unsigned long long>(mg2.registryInstances),
-            static_cast<unsigned long long>(mg2.scheduleRequests),
-            static_cast<unsigned long long>(mg2.scheduleRetries),
-            mg2.routedInstances,mg2.selectionRouted,unsigned(state.dxrForestBuildPending),
-            mg2.lastFailure,mg2.buildCode,
-            static_cast<unsigned long long>(mg2.buildRequiredBytes),
-            static_cast<unsigned long long>(mg2.buildAvailableBytes));
-        DiagnosticLine(line);FlushDiagnostic();
-    };
     float lastOpticalFar=0.f;
     continentKeyPresses.exchange(0u,std::memory_order_relaxed);
     while(!xr.ExitRequested()){
-        lodStartupStatus();
         if(sessionTraceEnabled)MarkSession(SessionStage::Loop);
         xr.PollEvents();if(xr.ExitRequested())break;
         if(stop.load(std::memory_order_relaxed)||finishCapture){
@@ -2227,11 +2079,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         XRFrame frame;
         if(sessionTraceEnabled)MarkSession(SessionStage::Begin);
         const bool startupXrTrace=sessionTraceEnabled&&startupXrAttempts++<128u;
-        lodStartupStage(1u,"lod22_xr_begin_enter");
         if(startupXrTrace)DiagnosticLine("xr_startup_begin_enter\r\n");
         if(!xr.BeginFrame(frame,(dlssTrace.enabled||sessionTraceEnabled||sphereDiagnostic)?&timing.ms[DlssDiagnosticCapture::Wait]:nullptr,
                           !fixedDiagnosticFraming))continue;
-        lodStartupStage(2u,"lod22_xr_begin_return");
         if(startupXrTrace){
             char line[256];
             std::snprintf(line,sizeof(line),"xr_startup_begin_return xr=%llu wants_render=%u focused=%u\r\n",
@@ -2264,10 +2114,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             building->Projectiles(graphics.DrainBuildingImpacts());
             // Residency, view reach and building geometry all use metres.
             const float campusFarMeters=local.farClipMeters;
-            lodStartupStage(4u,"lod22_building_tick_enter");
             building->Tick(world,local.head,float(std::clamp(dt,0.,.075)),
                 campusFarMeters,graphics);
-            lodStartupStage(8u,"lod22_building_tick_return");
             graphics.SetBuildingRevision(building->Revision(),building->Lights());
             auto& selected=building->Select(local.head.p);
             orbit.SetBuilding(&selected);
@@ -2382,9 +2230,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         started=stamp();
         frame.headLockedDiagnostic=sphereDiagnostic||buildingTour.has_value()||sunTest||sessionTour||prismTest;
         frame.captureOnly=captureView!=nullptr;
-        if(frame.render)lodStartupStage(16u,"lod22_graphics_prepare_enter");
         timing.prepared=frame.render&&graphics.Prepare(frame.input);
-        if(timing.prepared)lodStartupStage(32u,"lod22_graphics_prepare_ready");
         if(frame.render&&!timing.prepared)frame.presentationFailure=XRFrameFailure::Prepare;
         timing.ms[DlssDiagnosticCapture::Prepare]=dlssTrace.Elapsed(started);
         if(timing.prepared){
@@ -2394,9 +2240,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(!frame.tracked)frame.presentationFailure=XRFrameFailure::Tracking;
             if(targetMode)frame.targetOrigin=TargetCalibration::Ruler(building->Pilot());
             if(calibration)calibration->ApplyView(frame);
-            lodStartupStage(64u,"lod22_xr_acquire_enter");
             const bool acquired=frame.tracked&&xr.AcquireSwapchains(frame);
-            if(acquired)lodStartupStage(128u,"lod22_xr_acquired");
             timing.ms[DlssDiagnosticCapture::Acquire]=dlssTrace.Elapsed(started);
             if(acquired){
                 if(!sunTest&&!prismTest&&!sessionTour&&!buildingTour&&(!automated||captureLoopFrame||
@@ -2407,9 +2251,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 started=stamp();
                 if(sessionTraceEnabled)MarkSession(SessionStage::Render);
                 if(sessionTraceEnabled&&!sessionTour&&!prismTest)cutTrace.Collect(graphics);
-                lodStartupStage(256u,"lod22_graphics_render_enter");
                 graphics.Render(frame);
-                lodStartupStage(512u,"lod22_graphics_render_return");
                 if(sessionTraceEnabled&&!sessionTour&&!prismTest)sessionTrace.LogDepthMode(graphics);
                 if(feedback&&!sessionTour&&!prismTest&&!automated)liveCapture.Submitted(graphics);
                 timing.ms[DlssDiagnosticCapture::Render]=dlssTrace.Elapsed(started);
@@ -2417,10 +2259,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         started=stamp();
         if(sessionTraceEnabled)MarkSession(SessionStage::Submit);
-        lodStartupStage(1024u,"lod22_xr_end_enter");
         xr.EndFrame(frame);
-        lodStartupStage(2048u,"lod22_xr_end_return");
-        if(frame.submitted)lodStartupStage(4096u,"lod22_first_submitted");
         if(startupXrTrace){
             char line[192];
             std::snprintf(line,sizeof(line),"xr_startup_end xr=%llu prepared=%u submitted=%u\r\n",

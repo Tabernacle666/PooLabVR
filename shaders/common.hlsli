@@ -20,8 +20,7 @@ static const uint MeshNativeBounds=7;
 static const uint MeshTriangleSolids=14;
 static const uint Mg2Routes=15,Mg2Ranges=16,Mg2Meshlets=17,Mg2Vertices=18,
     Mg2Triangles=19,Mg2Indices=20,Mg2Addresses=21,Mg2Remap=22,Mg2Bounds=23,
-    Mg2CameraBoxes=24,MeshCameraBoxes=25,MeshTerritorialSuppression=26,MeshCameraDispatchRanges=27,MeshTerritorialRaySuppression=28,MeshShadowDispatchRanges=29,
-    Mg2RayClusters=30;
+    Mg2CameraBoxes=24,MeshCameraBoxes=25,MeshTerritorialSuppression=26,MeshCameraDispatchRanges=27,MeshTerritorialRaySuppression=28,MeshShadowDispatchRanges=29;
 static const uint Mg2MeshBit=0x80000000u;
 
 static const uint FrameInstances=0;
@@ -630,47 +629,16 @@ float2 SurfaceRayOpacity(Surface material,float2 uv0,float2 uv1){
         alpha*=SampleMaterialLevel(material.albedo,material,0,uv0,uv1).a;
     return float2(material.extra.y==1u?(alpha>=material.opacity.y?1:0):saturate(alpha),material.extra.y);
 }
-uint3 RayTriangleIndices(uint mesh,uint primitive,uint geometry,out uint vertexDescriptor){
-    const MeshRange range=LoadMeshRange(mesh);
-    if(IsForestPage(mesh)){
-        const uint descriptor=DomainResource(ResourceDomainMeshes,Mg2RayClusters);
-        if(descriptor!=0xffffffffu){
-            // GeometryIndex is stable within the source mesh. PrimitiveIndex
-            // is local to the cluster, including for opacity micromap hits.
-            StructuredBuffer<uint2> hits=ResourceDescriptorHeap[NonUniformResourceIndex(descriptor)];
-            const uint2 page=hits[range.firstIndex+geometry/32u];
-            const uint earlier=(1u<<(geometry%32u))-1u;
-            const uint2 source=hits[page.x+countbits(page.y&earlier)];
-            uint indexDescriptor;
-            if(range.firstVertex){
-                StructuredBuffer<uint2> arenas=ResourceDescriptorHeap[
-                    DomainResource(ResourceDomainMeshes,Mg2Remap)];
-                const uint2 arena=arenas[range.firstVertex];
-                vertexDescriptor=arena.x;
-                indexDescriptor=arena.y;
-            }else{
-                vertexDescriptor=DomainResource(ResourceDomainMeshes,Mg2Vertices);
-                indexDescriptor=DomainResource(ResourceDomainMeshes,Mg2Triangles);
-            }
-            StructuredBuffer<uint> indices=ResourceDescriptorHeap[
-                NonUniformResourceIndex(indexDescriptor)];
-            const uint first=source.y+primitive*3u;
-            return source.x+uint3(indices[first],indices[first+1u],indices[first+2u]);
-        }
-    }
-    vertexDescriptor=MeshResource(mesh,MeshVertices,Mg2Vertices);
-    StructuredBuffer<uint> indices=ResourceDescriptorHeap[
-        NonUniformResourceIndex(MeshResource(mesh,MeshIndices,Mg2Indices))];
-    const uint first=range.firstIndex+primitive*3u;
-    return uint3(indices[first],indices[first+1u],indices[first+2u]);
-}
 // Textured candidates only. The solar query can defer its triangle intrinsics
 // until after material admission; other ray paths keep their existing entry.
 float2 RayTexturedOpacity(uint mesh,Surface material,uint primitive,uint geometry,float2 barycentric){
-    uint vertexDescriptor;
-    const uint3 vi=RayTriangleIndices(mesh,primitive,geometry,vertexDescriptor);
-    StructuredBuffer<Vertex> vertices=ResourceDescriptorHeap[NonUniformResourceIndex(vertexDescriptor)];
-    const Vertex a=vertices[vi.x],b=vertices[vi.y],c=vertices[vi.z];
+    StructuredBuffer<uint> indices=ResourceDescriptorHeap[
+        NonUniformResourceIndex(MeshResource(mesh,MeshIndices,Mg2Indices))];
+    StructuredBuffer<Vertex> vertices=ResourceDescriptorHeap[
+        NonUniformResourceIndex(MeshResource(mesh,MeshVertices,Mg2Vertices))];
+    const MeshRange range=LoadMeshRange(mesh);
+    const uint index=range.firstIndex+(primitive+(IsForestPage(mesh)?geometry:0u))*3u;
+    Vertex a=vertices[indices[index]],b=vertices[indices[index+1]],c=vertices[indices[index+2]];
     const float3 weights=float3(1-barycentric.x-barycentric.y,barycentric);
     // Opacity samples only the albedo mapping's chosen UV set.
     const bool second=material.mapping[0].rotationSet.z>.5f;
@@ -691,11 +659,19 @@ float2 RayOpacity(uint instanceIndex,uint primitive,uint geometry,float2 barycen
 
 uint LoadRayTriangle(uint instanceIndex,uint primitive,uint geometry,out Vertex a,out Vertex b,out Vertex c){
     GpuInstance instance=LoadInstanceStable(RenderInstanceForRay(instanceIndex));
-    uint vertexDescriptor;
-    const uint3 vi=RayTriangleIndices(instance.mesh,primitive,geometry,vertexDescriptor);
+    StructuredBuffer<uint> indices=ResourceDescriptorHeap[
+        NonUniformResourceIndex(MeshResource(instance.mesh,MeshIndices,Mg2Indices))];
     StructuredBuffer<Vertex> vertices=ResourceDescriptorHeap[
-        NonUniformResourceIndex((instance.flags&2u)?DynamicVertices:vertexDescriptor)];
-    a=vertices[vi.x];b=vertices[vi.y];c=vertices[vi.z];
+        NonUniformResourceIndex(MeshResource(instance.mesh,MeshVertices,Mg2Vertices))];
+    const MeshRange range=LoadMeshRange(instance.mesh);
+    const uint first=range.firstIndex+(primitive+(IsForestPage(instance.mesh)?geometry:0u))*3u;
+    uint ia=indices[first],ib=indices[first+1],ic=indices[first+2];
+    if(instance.flags&2) {
+        StructuredBuffer<Vertex> deformed=ResourceDescriptorHeap[DynamicVertices];
+        a=deformed[ia];b=deformed[ib];c=deformed[ic];
+    } else {
+        a=vertices[ia];b=vertices[ib];c=vertices[ic];
+    }
     const float uvScale=InstanceSurfaceUVScale(instance);
     a.uv*=uvScale;b.uv*=uvScale;c.uv*=uvScale;
     float3 scaleSign=sign(instance.scale.xyz)*max(abs(instance.scale.xyz),.000001);

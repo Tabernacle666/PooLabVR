@@ -73,7 +73,6 @@ inline Pose PrismPose(double elapsed)noexcept{
 }
 // LOD-00: five identical passes; three short walking windows and a pause.
 inline constexpr unsigned LodExtents=20u,LodBlocks=5u,LodSegments=4u;
-inline constexpr double LodTravelKmh=2.5;
 inline constexpr double LodWarmup=6.,LodSegmentSeconds=4.,LodBlockSeconds=LodSegments*LodSegmentSeconds;
 inline constexpr double LodDuration=LodWarmup+LodBlocks*LodBlockSeconds;
 static_assert(LodDuration<=90.);
@@ -92,9 +91,7 @@ inline Pose LodPose(double elapsed,const XMFLOAT4& extent)noexcept{
     const double local=block<0?0.:block>=int(LodBlocks)?LodSegmentSeconds:
         std::clamp(elapsed-LodWarmup-double(block)*LodBlockSeconds-double(segment)*LodSegmentSeconds,0.,LodSegmentSeconds);
     constexpr float x=float(PrismWalkOffsetMeters),nearZ=PrismCorridorZ;
-    constexpr float walk=float(LodTravelKmh/3.6);
-    // Preserve the start of each original measurement window.
-    constexpr float span=float(SessionWalkKmh/3.6*LodSegmentSeconds);
+    constexpr float walk=float(SessionWalkKmh/3.6),span=walk*float(LodSegmentSeconds);
     const float dx=x-extent.x;
     const float edge=extent.y-std::sqrt(std::max(0.f,extent.w*extent.w-dx*dx))+5.f;
     const float middle=std::lerp(edge,nearZ-span,.5f);

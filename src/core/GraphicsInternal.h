@@ -3,7 +3,6 @@
 #include "Assets.h"
 #include "Mg2Pages.h"
 #include "TerritorialPatrimony.h"
-#include "ArchitecturePatrimony.h"
 #include "SolarSystem.h"
 #include "Animation.h"
 #include "GpuMemory.h"
@@ -29,7 +28,6 @@
 #include <string>
 #include <map>
 #include <future>
-#include <atomic>
 #include <chrono>
 
 struct NVSDK_NGX_Parameter;
@@ -37,8 +35,6 @@ struct NVSDK_NGX_Handle;
 
 namespace OASIS {
 using Microsoft::WRL::ComPtr;
-// Fail() exits the process. Collect the removed-device report BEFORE it.
-void GraphicsCheckHr(ID3D12Device*,HRESULT,const char*);
 namespace graphics_internal {
 constexpr UINT64 MiB=1024ull*1024,UploadChunk=8*MiB;
 
@@ -56,8 +52,8 @@ constexpr uint32_t DescriptorCapacity=8192,ResourceDomainWords=32,ResourceAbiVer
 enum class ResourceDomain:uint32_t {Meshes,Frame,Lighting,History,Animation,Visibility,RayTracing,Count};
 constexpr uint32_t ResourceDomainCount=uint32_t(ResourceDomain::Count);
 enum MeshBinding:uint32_t {MeshVertices,MeshMeshlets,MeshRemap,MeshTriangles,MeshRanges,MeshMaterials,MeshIndices,MeshNativeBounds,MeshVerticesWrite,MeshIndicesWrite,MeshMeshletsWrite,MeshRemapWrite,MeshTrianglesWrite,MeshRangesWrite,MeshTriangleSolids,MeshBindingCount};
-enum Mg2Binding:uint32_t {Mg2Routes=MeshBindingCount,Mg2Ranges,Mg2Meshlets,Mg2Vertices,Mg2Triangles,Mg2Indices,Mg2Addresses,Mg2Remap,Mg2Bounds,Mg2CameraBoxes,MeshCameraBoxes,MeshTerritorialSuppression,MeshCameraDispatchRanges,MeshTerritorialRaySuppression,MeshShadowDispatchRanges,Mg2RayClusters};
-static_assert(Mg2RayClusters<ResourceDomainWords);
+enum Mg2Binding:uint32_t {Mg2Routes=MeshBindingCount,Mg2Ranges,Mg2Meshlets,Mg2Vertices,Mg2Triangles,Mg2Indices,Mg2Addresses,Mg2Remap,Mg2Bounds,Mg2CameraBoxes,MeshCameraBoxes,MeshTerritorialSuppression,MeshCameraDispatchRanges,MeshTerritorialRaySuppression,MeshShadowDispatchRanges};
+static_assert(MeshShadowDispatchRanges<ResourceDomainWords);
 enum FrameBinding:uint32_t {
     FrameInstances=0,FrameOpaqueOrder=1,FrameReservedCounter=2,FrameInstanceUAV=3,
     FrameReservedCullArguments=4,FrameReservedCullCounter=5,FrameReservedShadowArguments=6,FrameReservedShadowCounter=7,
@@ -502,8 +498,8 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         ForestAddressSlot slot;
         ComPtr<ID3D12Resource> storage;
         std::vector<ComPtr<ID3D12Resource>> dependencies;
-        std::vector<std::pair<uint32_t,ForestClasEntry>> clusterAddresses;
-        ForestClasEntry FindCluster(uint32_t key)const{
+        std::vector<std::pair<std::pair<uint32_t,uint32_t>,ForestClasEntry>> clusterAddresses;
+        ForestClasEntry FindCluster(const std::pair<uint32_t,uint32_t>& key)const{
             for(const auto& [identity,entry]:clusterAddresses)
                 if(identity==key&&entry.slot&&entry.storage)return entry;
             return {};
@@ -511,7 +507,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     };
     struct ForestAccelerationCache {
         Mg2RayBackend backend{};
-        std::map<uint32_t,ForestClasEntry> clas;
+        std::map<std::pair<uint32_t,uint32_t>,ForestClasEntry> clas;
         std::map<std::vector<uint32_t>,std::shared_ptr<ForestBlasEntry>> blas;
         std::map<ID3D12Resource*,UINT64> allocations;
         uint64_t bytes{},evictions{},clock{};
@@ -568,7 +564,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         uint64_t collectedRetiredClusters{},collectedGenerations{},clock{};
         void Reset(){arenas.clear();admittedSegments=0;blocks.clear();collectedRetiredClusters=collectedGenerations=clock=0;}
     } forestSourcePool;
-    using TerritorialCatalogKey=std::pair<TerritorialDomain,TerritorialPatrimony::Key>;
+    using TerritorialCatalogKey=std::pair<bool,TerritorialPatrimony::Key>;
     struct TerritorialDrawRoute {
         TerritorialCatalogKey territory;
         std::shared_ptr<const TerritorialPatrimony::Node> node;
@@ -577,13 +573,13 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         XMFLOAT4 bounds{};
     };
     struct ForestGeneration {
-        std::map<uint32_t,ForestClasEntry> clasCache;
+        std::map<std::pair<uint32_t,uint32_t>,ForestClasEntry> clasCache;
         std::vector<std::shared_ptr<ForestBlasEntry>> blasEntries;
         std::vector<uint32_t> newBlasParts;
         uint32_t clasReferencesBuiltParts{};
-        std::vector<uint32_t> newClasKeys;
+        std::vector<std::pair<uint32_t,uint32_t>> newClasKeys;
         bool published{};
-        enum View { Routes,Ranges,Meshlets,Vertices,Triangles,Indices,Addresses,Remap,Bounds,CameraBoxes,RayClusters,Count };
+        enum View { Routes,Ranges,Meshlets,Vertices,Triangles,Indices,Addresses,Remap,Bounds,CameraBoxes,Count };
         std::array<DescriptorHandle,Count> views{};
         // Worker describes views without touching the render descriptor allocator.
         struct ViewRequest {ID3D12Resource* resource{};UINT64 first{};uint32_t count{},stride{};};
@@ -645,7 +641,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         std::shared_ptr<const Mg2Pages> catalog;
         std::map<TerritorialCatalogKey,TerritorialCatalogNode> replacements;
         uint32_t nextId{};
-        uint64_t triangles{},architectureBefore{},architectureAfter{},architectureContacts{},architectureCacheHits{},architectureCacheWrites{};
+        uint64_t triangles{};
     };
     struct TerritorialCatalogWork {
         std::future<TerritorialCatalogResult> completion;
@@ -656,13 +652,11 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         std::map<TerritorialCatalogKey,TerritorialCatalogNode> active;
         // Identity-only bindings, never dereferenced by the worker.
         std::array<const TerritorialPatrimony*,2> sources{};
-        const ArchitecturePatrimony* architectureSource{};
-        std::map<TerritorialPatrimony::Key,std::shared_ptr<const ArchitectureRecipeNode>> architectureAuthored;
         uint64_t activeRevision{1};
         uint32_t nextId{Mg2ResidentKeyBit-1u};
         bool blocked{};
     } territorialCatalog;
-    void PrepareTerritorialCatalog(const XRFrame&,const GpuSceneCache*);
+    void PrepareTerritorialCatalog();
     // A render-only cut owns its exact descendant identities. Frame slots
     // retain it independently from the latest CPU catalog and ray mapping.
     struct TerritorialFrameCut {
@@ -676,16 +670,14 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         std::vector<GpuInstance> instances;
         std::vector<uint64_t> descendants;
         XMFLOAT4 support{};
-        XMFLOAT3 supportHalf{};
         float error{};
-        bool rayEligible{true};
     };
     std::vector<TerritorialCoverageGroup> territorialCoverage;
     uint64_t territorialCoverageSerial{},territorialCoverageRevision{};
     const GpuSceneCache* territorialCoverageSource{};
     std::vector<size_t> territorialCoverageChosen,territorialRayChosen;
     std::shared_ptr<const TerritorialFrameCut> territorialFrameCut,territorialRayCut,territorialParkCut;
-    static constexpr float TerritorialRasterPixels=Mg2RasterErrorPixels,TerritorialRayPixels=Mg2RayErrorPixels;
+    static constexpr float TerritorialRasterPixels=1.1f,TerritorialRayPixels=.55f;
     void PrepareTerritorialFrame(Frame&,const XRFrame&,const GpuSceneCache*);
     void UpdateForestFrameShadows(Frame&,const GpuSceneCache*,const ForestGeneration*,bool);
     struct ForestPreparedGeneration;
@@ -730,7 +722,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         std::array<XMFLOAT3,MaxViews> eyeMotion{};
         std::array<float,MaxViews> focal{};
         uint32_t eyeCount{};
-        float nearPlane{},farPlane{},candidateMs{};
+        float nearPlane{},candidateMs{};
         int64_t requestedAt{};
         Mg2LodCut cut;
         bool requested{};
@@ -748,8 +740,8 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         bool requested{},succeeded{},validationFailed{};
     } forestBuild;
     struct TerritorialGpuSelection {
-        struct Node {XMFLOAT4 sphere;float geometric{},optical{};uint32_t escape{},selectable{};XMFLOAT4 supportBox{};};
-        static_assert(sizeof(Node)==48);
+        struct Node {XMFLOAT4 sphere;float geometric{},optical{};uint32_t escape{},selectable{};};
+        static_assert(sizeof(Node)==32);
         uint64_t revision{};
         std::vector<TerritorialCatalogKey> keys;
         uint32_t rootCount{};
@@ -806,11 +798,9 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     } forestRetire;
     bool forestShadowUsesMg2{};
     // Render-owner camera sampling and event-driven MG2 scheduling.
-    std::array<XMFLOAT3,MaxViews> forestCameraSampleEyes{},architectureEyeMotion{};
+    std::array<XMFLOAT3,MaxViews> forestCameraSampleEyes{};
     int64_t forestCameraSampleAt{};
-    uint64_t forestCameraTrackingRevision{};
     uint32_t forestCameraSampleCount{};
-    uint64_t forestAdmissionEpoch{1}; // never reset by a scene reconfigure
     bool forestRefreshSelection{},forestRetryUsed{};
     UINT64 forestRetryAvailable{};
     uint32_t forestRetryRetired{};
@@ -834,18 +824,6 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     void ReleaseForestSourceViews(ForestGeneration&);
     uint64_t TrimForestSourceBlocks(const Mg2Pages&,uint64_t pressure);
     bool UploadForestPages(const Mg2LodCut&,ForestPreparedGeneration&,ForestGeneration&,ForestBuildWork&);
-    bool UploadForestSourceTiles(const Mg2Pages&,const std::set<ForestSourceTile>&,ForestGeneration&,ForestBuildWork&);
-    void CacheForestAcceleration(const ForestGeneration&);
-    bool PrewarmForest(std::atomic<uint32_t>&,const std::atomic<bool>&);
-    bool PrepareLoading(const XRFrame&,std::atomic<uint32_t>&,const std::atomic<bool>&);
-    bool forestLoading{},forestPrewarmDone{},forestPrewarmComplete{};
-    uint64_t forestPrewarmRevision{};
-    // Startup uses the real render graph, but never an OpenXR-owned image.
-    bool forestWarmRender{},forestWarmStarted{};
-    uint32_t forestWarmSlots{},forestWarmRTV{Invalid},forestWarmDSV{Invalid};
-    ComPtr<ID3D12Resource> forestWarmColor,forestWarmDepth;
-    bool LoadingGeometrySettled(const XRFrame&,const GpuSceneCache*)const;
-    bool WarmLoadingFrame(XRFrame&,std::atomic<uint32_t>&,const std::atomic<bool>&);
     bool ValidateForestGeneration(ForestGeneration&,ForestBuildWork&);
     static void MatchForestShadowVariants(ForestGeneration&,const ForestGeneration*);
     void InvalidateForestShadows(Frame&,const GpuSceneCache*,const ForestGeneration*,const ForestGeneration*);
