@@ -671,7 +671,9 @@ float Halton(uint32_t index,uint32_t base){
         SetDomain(f,ResourceDomain::Meshes,{verticesSRV,meshletsSRV,remapSRV,trianglesSRV,rangesSRV,materialsSRV,indicesSRV,nativeMeshletBoundsSRV,geometryUAVs[0],geometryUAVs[1],geometryUAVs[2],geometryUAVs[3],geometryUAVs[4],geometryUAVs[5],triangleSolidsSRV});
         if(f.forestRaster)for(uint32_t i=0;i<ForestGeneration::Count;++i){
             const auto handle=f.forestRaster->views[i];
-            f.resourceTableData[uint32_t(ResourceDomain::Meshes)][Mg2Routes+i]={Physical(handle),Generation(handle)};
+            if(!handle.Valid())continue;
+            const auto binding=i==ForestGeneration::RayClusters?uint32_t(Mg2RayClusters):Mg2Routes+i;
+            f.resourceTableData[uint32_t(ResourceDomain::Meshes)][binding]={Physical(handle),Generation(handle)};
         }
         if(nativeCameraBoxesSRV.Valid())
             f.resourceTableData[uint32_t(ResourceDomain::Meshes)][MeshCameraBoxes]={Physical(nativeCameraBoxesSRV),Generation(nativeCameraBoxesSRV)};

@@ -34,15 +34,13 @@ struct Mg2LodInstance {
     bool visible{};
 };
 struct Mg2LodCluster {
-    uint32_t id,firstVertex,vertexCount,firstIndex,indexCount,material,mesh,part;
+    uint32_t id,geometryIndex,vertexCount,indexCount,material,mesh,part;
     bool opaque;
     uint32_t sourceFirstVertex{},sourceFirstIndex{};
 };
 
 struct Mg2LodCut {
     std::vector<Mg2LodCluster> clusters;
-    std::vector<Vertex> vertices;
-    std::vector<uint32_t> indices;
     size_t pages{};
     std::vector<uint32_t> selection;
     std::vector<Mg2InstanceRoute> routes;
@@ -129,7 +127,12 @@ private:
     // Bake-order catalog index, independent of residency and instance cuts.
     std::vector<std::pair<size_t,size_t>> sourceClusters_;
     // Stable source identity -> page/local; never follows packed variant ordinals.
-    std::vector<std::pair<size_t,size_t>> clusterRefsById_;
+    struct ClusterRef {
+        size_t page{SIZE_MAX};
+        uint32_t local{},geometryIndex{};
+        XMFLOAT3 lower{},upper{};
+    };
+    std::vector<ClusterRef> clusterRefsById_;
     void IndexClusterIds();
     void CompactRetiredMetadata();
 public:
@@ -199,8 +202,14 @@ public:
     const auto& GpuClusters()const{return gpuClusters_;}
     const auto& GpuStructural()const{return gpuStructural_;}
     bool RegistryMesh(uint32_t mesh,Mg2GpuRegistryEntry&)const;
-    // Camera-independent complete DAG cuts, in selection ABI order.
-    bool ForEachCanonicalCut(const std::function<bool(Mg2LodCut&&)>&)const;
+    struct SourceCluster {
+        Mg2LodCluster geometry;
+        std::span<const Vertex> vertices;
+        std::span<const unsigned char> indices;
+        XMFLOAT3 lower,upper;
+    };
+    SourceCluster ReadSourceCluster(uint32_t id)const;
+    bool ForEachSourceCluster(const std::function<bool(const Mg2LodCluster&)>&)const;
     Mg2LodCut Select(std::span<const Mg2GpuRegistryEntry>,uint64_t scratchWords,float errorPixels,
         const Mg2GpuDispatch&,std::span<const uint32_t> previous,
         std::span<const Mg2InstanceRoute> previousRoutes,

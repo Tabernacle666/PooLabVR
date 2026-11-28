@@ -56,8 +56,8 @@ constexpr uint32_t DescriptorCapacity=8192,ResourceDomainWords=32,ResourceAbiVer
 enum class ResourceDomain:uint32_t {Meshes,Frame,Lighting,History,Animation,Visibility,RayTracing,Count};
 constexpr uint32_t ResourceDomainCount=uint32_t(ResourceDomain::Count);
 enum MeshBinding:uint32_t {MeshVertices,MeshMeshlets,MeshRemap,MeshTriangles,MeshRanges,MeshMaterials,MeshIndices,MeshNativeBounds,MeshVerticesWrite,MeshIndicesWrite,MeshMeshletsWrite,MeshRemapWrite,MeshTrianglesWrite,MeshRangesWrite,MeshTriangleSolids,MeshBindingCount};
-enum Mg2Binding:uint32_t {Mg2Routes=MeshBindingCount,Mg2Ranges,Mg2Meshlets,Mg2Vertices,Mg2Triangles,Mg2Indices,Mg2Addresses,Mg2Remap,Mg2Bounds,Mg2CameraBoxes,MeshCameraBoxes,MeshTerritorialSuppression,MeshCameraDispatchRanges,MeshTerritorialRaySuppression,MeshShadowDispatchRanges};
-static_assert(MeshShadowDispatchRanges<ResourceDomainWords);
+enum Mg2Binding:uint32_t {Mg2Routes=MeshBindingCount,Mg2Ranges,Mg2Meshlets,Mg2Vertices,Mg2Triangles,Mg2Indices,Mg2Addresses,Mg2Remap,Mg2Bounds,Mg2CameraBoxes,MeshCameraBoxes,MeshTerritorialSuppression,MeshCameraDispatchRanges,MeshTerritorialRaySuppression,MeshShadowDispatchRanges,Mg2RayClusters};
+static_assert(Mg2RayClusters<ResourceDomainWords);
 enum FrameBinding:uint32_t {
     FrameInstances=0,FrameOpaqueOrder=1,FrameReservedCounter=2,FrameInstanceUAV=3,
     FrameReservedCullArguments=4,FrameReservedCullCounter=5,FrameReservedShadowArguments=6,FrameReservedShadowCounter=7,
@@ -502,8 +502,8 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         ForestAddressSlot slot;
         ComPtr<ID3D12Resource> storage;
         std::vector<ComPtr<ID3D12Resource>> dependencies;
-        std::vector<std::pair<std::pair<uint32_t,uint32_t>,ForestClasEntry>> clusterAddresses;
-        ForestClasEntry FindCluster(const std::pair<uint32_t,uint32_t>& key)const{
+        std::vector<std::pair<uint32_t,ForestClasEntry>> clusterAddresses;
+        ForestClasEntry FindCluster(uint32_t key)const{
             for(const auto& [identity,entry]:clusterAddresses)
                 if(identity==key&&entry.slot&&entry.storage)return entry;
             return {};
@@ -511,7 +511,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     };
     struct ForestAccelerationCache {
         Mg2RayBackend backend{};
-        std::map<std::pair<uint32_t,uint32_t>,ForestClasEntry> clas;
+        std::map<uint32_t,ForestClasEntry> clas;
         std::map<std::vector<uint32_t>,std::shared_ptr<ForestBlasEntry>> blas;
         std::map<ID3D12Resource*,UINT64> allocations;
         uint64_t bytes{},evictions{},clock{};
@@ -577,13 +577,13 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         XMFLOAT4 bounds{};
     };
     struct ForestGeneration {
-        std::map<std::pair<uint32_t,uint32_t>,ForestClasEntry> clasCache;
+        std::map<uint32_t,ForestClasEntry> clasCache;
         std::vector<std::shared_ptr<ForestBlasEntry>> blasEntries;
         std::vector<uint32_t> newBlasParts;
         uint32_t clasReferencesBuiltParts{};
-        std::vector<std::pair<uint32_t,uint32_t>> newClasKeys;
+        std::vector<uint32_t> newClasKeys;
         bool published{};
-        enum View { Routes,Ranges,Meshlets,Vertices,Triangles,Indices,Addresses,Remap,Bounds,CameraBoxes,Count };
+        enum View { Routes,Ranges,Meshlets,Vertices,Triangles,Indices,Addresses,Remap,Bounds,CameraBoxes,RayClusters,Count };
         std::array<DescriptorHandle,Count> views{};
         // Worker describes views without touching the render descriptor allocator.
         struct ViewRequest {ID3D12Resource* resource{};UINT64 first{};uint32_t count{},stride{};};

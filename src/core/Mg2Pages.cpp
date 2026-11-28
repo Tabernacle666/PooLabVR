@@ -362,12 +362,37 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
 }
 
 void Mg2Pages::IndexClusterIds(){
-    clusterRefsById_.assign(nextClusterId_,{SIZE_MAX,SIZE_MAX});
+    const auto previous=std::move(clusterRefsById_);
+    clusterRefsById_.assign(nextClusterId_,{});
+    std::unordered_map<uint32_t,uint32_t> nextGeometryIndex;
     for(const auto& [page,local]:sourceClusters_){
-        const auto id=pages_[page]->clusters[local].id;
-        if(id>=clusterRefsById_.size()||clusterRefsById_[id].first!=SIZE_MAX)
+        const auto& source=*pages_[page];
+        const auto& cluster=source.clusters[local];
+        const auto id=cluster.id;
+        if(id>=clusterRefsById_.size()||clusterRefsById_[id].page!=SIZE_MAX||local>UINT32_MAX)
             Fail("MG2 source cluster identity");
-        clusterRefsById_[id]={page,local};
+        // Retirement removes entire meshes and preserves source order. The
+        // mesh-local geometry index survives append and metadata compaction.
+        auto& ref=clusterRefsById_[id];
+        ref={page,uint32_t(local),nextGeometryIndex[source.mesh]++};
+        if(id<previous.size()&&previous[id].page!=SIZE_MAX){
+            // Compaction moves pages while retaining source payloads.
+            ref.lower=previous[id].lower;
+            ref.upper=previous[id].upper;
+            continue;
+        }
+        XMVECTOR lower=XMVectorReplicate(std::numeric_limits<float>::max());
+        XMVECTOR upper=XMVectorNegate(lower);
+        for(const auto& vertex:cluster.vertices){
+            const auto& pos=vertex.position;
+            if(!std::isfinite(pos.x)||!std::isfinite(pos.y)||!std::isfinite(pos.z))
+                Fail("MG2 source cluster position");
+            const auto v=XMLoadFloat3(&pos);
+            lower=XMVectorMin(lower,v);
+            upper=XMVectorMax(upper,v);
+        }
+        XMStoreFloat3(&ref.lower,lower);
+        XMStoreFloat3(&ref.upper,upper);
     }
 }
 
@@ -902,10 +927,13 @@ std::shared_ptr<const Mg2Pages> Mg2Pages::Extend(const Mg2Pages& segment,
         {next->SourceVirtualBytes(SourceStream::Vertices),next->SourceVirtualBytes(SourceStream::Indices)}});
 
     next->nextClusterId_=idEnd;
-    next->clusterRefsById_.resize(idEnd,{SIZE_MAX,SIZE_MAX});
+    next->clusterRefsById_.resize(idEnd);
     for(size_t id=0;id<segment.clusterRefsById_.size();++id){
-        const auto [page,local]=segment.clusterRefsById_[id];
-        if(page!=SIZE_MAX)next->clusterRefsById_[idBase+id]={pageBase+page,local};
+        auto ref=segment.clusterRefsById_[id];
+        if(ref.page!=SIZE_MAX){
+            ref.page+=pageBase;
+            next->clusterRefsById_[idBase+id]=ref;
+        }
     }
     next->segmentIdentities_.push_back(std::make_shared<const SegmentIdentity>());
     next->sourceBytes_+=segment.sourceBytes_;
@@ -1074,77 +1102,20 @@ bool Mg2Pages::RegistryMesh(uint32_t mesh,Mg2GpuRegistryEntry& entry)const{
     entry.nodeRoot=source.nodeRoot;entry.nodeEnd=source.nodeEnd;
     return true;
 }
-bool Mg2Pages::ForEachCanonicalCut(const std::function<bool(Mg2LodCut&&)>& emit)const{
-    std::vector<uint32_t> meshes;
-    meshes.reserve(pagesByMesh_.size());
-    for(const auto& [mesh,groups]:pagesByMesh_)
-        if(!retiredMeshes_.contains(mesh)&&!groups.empty())meshes.push_back(mesh);
-    std::sort(meshes.begin(),meshes.end());
-    for(const auto mesh:meshes){
-        const auto& groups=pagesByMesh_.at(mesh);
-        // Activate a group only after all of its predecessors.
-        std::unordered_map<size_t,uint32_t> depth,parents;
-        for(const auto p:groups){depth.emplace(p,0);parents.emplace(p,0);}
-        for(const auto p:groups)for(const auto& c:pages_.at(p)->clusters)
-            if(c.refined>=0)++parents.at(size_t(c.refined));
-        std::vector<size_t> queue;
-        for(const auto p:groups)if(!parents.at(p))queue.push_back(p);
-        uint32_t maxDepth=0;
-        for(size_t at=0;at<queue.size();++at){
-            const auto p=queue[at];
-            for(const auto& c:pages_.at(p)->clusters)if(c.refined>=0){
-                const auto child=size_t(c.refined);
-                auto& d=depth.at(child);d=std::max(d,depth.at(p)+1u);
-                maxDepth=std::max(maxDepth,d);
-                if(!--parents.at(child))queue.push_back(child);
-            }
-        }
-        if(queue.size()!=groups.size())Fail("LOD24 cyclic MG2 hierarchy");
-        std::set<std::vector<uint32_t>> seen;
-        using Ref=std::pair<size_t,size_t>;
-        const auto output=[&](const std::vector<Ref>& refs){
-            if(refs.empty())return true;
-            if(refs.size()>UINT32_MAX)Fail("LOD24 canonical cut ABI");
-            std::vector<uint32_t> ids;ids.reserve(refs.size());
-            for(const auto& [p,c]:refs)ids.push_back(pages_.at(p)->clusters.at(c).id);
-            if(!seen.insert(ids).second)return true;
-            Mg2LodCut cut;cut.pages=1;cut.variants=1;
-            cut.candidates=cut.eligible=cut.selectedRoutes=1;
-            // Synthetic route only for the unpublished warmup.
-            cut.routes.push_back({0u,0u,mesh,0u});
-            cut.selection.push_back(uint32_t(ids.size()));
-            cut.selection.insert(cut.selection.end(),ids.begin(),ids.end());
-            for(const auto& [p,c]:refs){
-                const auto& page=*pages_.at(p);const auto& cluster=page.clusters.at(c);
-                if(cut.vertices.size()>UINT32_MAX-cluster.vertexCount||
-                   cut.indices.size()>UINT32_MAX-cluster.indices.size())Fail("LOD24 canonical geometry ABI");
-                const auto vertex=uint32_t(cut.vertices.size()),index=uint32_t(cut.indices.size());
-                cut.vertices.insert(cut.vertices.end(),cluster.vertices.begin(),cluster.vertices.end());
-                cut.indices.insert(cut.indices.end(),cluster.indices.begin(),cluster.indices.end());
-                cut.clusters.push_back({uint32_t(cut.clusters.size()),vertex,cluster.vertexCount,index,
-                    uint32_t(cluster.indices.size()),page.material,page.mesh,0u,page.opaque,
-                    cluster.sourceFirstVertex,cluster.sourceFirstIndex});
-            }
-            return emit(std::move(cut));
-        };
-        for(uint32_t level=0;level<=maxDepth;++level){
-            std::vector<Ref> refs;
-            for(const auto p:groups)if(depth.at(p)<=level){
-                const auto& page=*pages_.at(p);
-                for(size_t c=0;c<page.clusters.size();++c){
-                    const auto child=page.clusters[c].refined;
-                    if(child<0||depth.at(size_t(child))>level)refs.emplace_back(p,c);
-                }
-            }
-            if(!output(refs))return false;
-        }
-        if(const auto it=structuralPages_.find(mesh);it!=structuralPages_.end())
-            for(const auto p:it->second){
-                std::vector<Ref> refs;
-                for(size_t c=0;c<pages_.at(p)->clusters.size();++c)refs.emplace_back(p,c);
-                if(!output(refs))return false;
-            }
-    }
+Mg2Pages::SourceCluster Mg2Pages::ReadSourceCluster(uint32_t id)const{
+    if(!ClusterLive(id))Fail("MG2 retired source cluster");
+    const auto& ref=clusterRefsById_.at(id);
+    const auto& page=pages_.at(ref.page);
+    if(!page)Fail("MG2 missing source cluster page");
+    const auto& cluster=page->clusters.at(ref.local);
+    return {{id,ref.geometryIndex,cluster.vertexCount,uint32_t(cluster.indices.size()),
+        page->material,page->mesh,0u,page->opaque,cluster.sourceFirstVertex,cluster.sourceFirstIndex},
+        cluster.vertices,cluster.indices,ref.lower,ref.upper};
+}
+
+bool Mg2Pages::ForEachSourceCluster(const std::function<bool(const Mg2LodCluster&)>& visit)const{
+    for(const auto& [page,local]:sourceClusters_)
+        if(!visit(ReadSourceCluster(pages_[page]->clusters[local].id).geometry))return false;
     return true;
 }
 
@@ -1253,7 +1224,8 @@ Mg2LodCut Mg2Pages::Select(std::span<const Mg2GpuRegistryEntry> requests,uint64_
                 variant=&it->second;
                 if(inserted)for(const auto id:ids){
                     if(!ClusterLive(id)||id>=clusterRefsById_.size())Fail("MG2 frozen retired cluster");
-                    const auto [page,local]=clusterRefsById_[id];
+                    const auto& ref=clusterRefsById_[id];
+                    const auto page=ref.page,local=size_t(ref.local);
                     if(page>=pages_.size()||!pages_[page]||
                        local>=pages_[page]->clusters.size())Fail("MG2 frozen source cluster");
                     const auto& source=*pages_[page];
@@ -1290,19 +1262,9 @@ Mg2LodCut Mg2Pages::Select(std::span<const Mg2GpuRegistryEntry> requests,uint64_
     for(const auto& [ids,variant]:variants){
         for(const auto& [page,packed]:variant.clusters){
             const auto& cluster=*packed;
-            // Offsets and counts in the existing geometry ABI are uint32_t.
-            // Reject an unrepresentable generation, not an arbitrary LOD cap.
-            if(result.vertices.size()>UINT32_MAX-cluster.vertexCount||
-               result.indices.size()>UINT32_MAX-cluster.indices.size()||
-               result.clusters.size()>=UINT32_MAX)
-                throw std::length_error("MG2: geometry ABI range");
-            const auto vertex=uint32_t(result.vertices.size()),index=uint32_t(result.indices.size());
-            result.vertices.insert(result.vertices.end(),cluster.vertices.begin(),cluster.vertices.end());
-            result.indices.insert(result.indices.end(),cluster.indices.begin(),cluster.indices.end());
-            // Unique build IDs even when a source cluster is used by
-            // several variants with different primitive offsets.
-            result.clusters.push_back({uint32_t(result.clusters.size()),vertex,cluster.vertexCount,index,
-                uint32_t(cluster.indices.size()),page->material,page->mesh,variant.part,page->opaque,
+            if(result.clusters.size()>=UINT32_MAX)throw std::length_error("MG2: geometry ABI range");
+            result.clusters.push_back({cluster.id,clusterRefsById_.at(cluster.id).geometryIndex,
+                cluster.vertexCount,uint32_t(cluster.indices.size()),page->material,page->mesh,variant.part,page->opaque,
                 cluster.sourceFirstVertex,cluster.sourceFirstIndex});
         }
     }
