@@ -84,7 +84,7 @@ try {
     if ($Nsight) {
         $metadata['exit_code'] = $null # nsys status is not necessarily the application exit code.
         $metadata['nsight'] = $profile
-        $summary = @('Nsight Systems capture', ('status=' + $profile.status), ('profiler_exit_code=' + $profile.profiler_exit_code), ('report=' + $profile.report), ('sqlite=' + $profile.sqlite))
+        $summary = @('Nsight Systems capture', ('status=' + $profile.status), ('profiler_exit_code=' + $profile.profiler_exit_code), ('report=' + $profile.report), ('sqlite=' + $profile.sqlite), ('version=' + $profile.version), ('trace_sources=' + ($profile.trace_sources -join ',')), ('omitted_options=' + ($profile.omitted_options -join ',')), ('error=' + $profile.error))
         foreach ($name in @('profile.stderr.txt','profile.stdout.txt','export.stderr.txt','gpu-before.txt')) {
             $file = Join-Path (Join-Path $folder 'nsight') $name
             if (Test-Path -LiteralPath $file) { $summary += @('', $name); $summary += @(Get-Content -LiteralPath $file -Tail 60) }

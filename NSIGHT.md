@@ -12,6 +12,8 @@ Double-cliquer `nsight.bat` : UAC administrateur (exigence NVIDIA), pull ff-only
 2. `nsight.bat lod build` : pull fast-forward et compilation, puis capture. Si l'exécutable correspond déjà au HEAD, `nsight.bat lod nobuild` suffit. Le lanceur refuse un profiler absent ; si besoin `set "OASIS_NSYS_EXE=C:\chemin\nsys.exe"`. Ne pas comparer des versions moteur différentes.
 3. Option séparée : `set OASIS_NSYS_GPU_METRICS=1` puis lancer la capture pour ajouter des compteurs matériels à 1 kHz. `set OASIS_NSYS_GPU_METRICS=` pour revenir au profil standard. Disponibilité/permissions dépendantes du pilote ; aucun fallback silencieux.
 
+Les options sont détectées via `nsys profile --help` sur la version installée, et la version via `nsys --version`. Les options absentes sont consignées, jamais passées au CLI. Les traces DX12/WDDM restent demandées ; les autres sources dépendent des capacités annoncées. Le mode WDDM étendu est privilégié, avec `--wddm-memory-trace=false` si disponible (NVIDIA documente l'incompatibilité des deux modes). Les fichiers d'aide/version restent locaux et les omissions figurent dans le résumé.
+
 Trace du lancement jusqu'à la sortie : API DX12 et OpenXR, annotations disponibles, queues GPU par batch, attentes de fences, WDDM (mémoire et scheduling), NVTX si l'application ou ses bibliothèques en émettent. Le code moteur de nice run n'est pas modifié. Aucun nouveau marqueur NVTX natif ou SDK Aftermath n'est ajouté dans ce commit. Un profil instrumenté peut modifier les timings ; ne pas remplacer le benchmark normal par celui-ci.
 
 ## Fichiers

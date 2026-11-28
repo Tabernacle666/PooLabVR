@@ -28,12 +28,42 @@ function Invoke-OasisNsight {
     $base = Join-Path $dir 'OASIS'
     $report = "$base.nsys-rep"
     $sqlite = "$base.sqlite"
-    $args = @('profile','--trace=dx12,dx12-annotations,openxr,openxr-annotations,wddm,nvtx','--dx12-wait-calls=true','--dx12-gpu-workload=batch','--wddm-memory-trace=true','--wddm-additional-events=true','--wait=primary')
-    # Hardware counters require suitable driver, tool version and permissions.
-    if ($env:OASIS_NSYS_GPU_METRICS -eq '1') { $args += @('--gpu-metrics-devices=all','--gpu-metrics-frequency=1000') }
-    $args += @('--output',('"' + $base + '"'),('"' + $Exe + '"'),'--interactive','--diagnostic',('"' + $Folder + '"'))
-    $version = (Get-Item -LiteralPath $Nsys).VersionInfo.ProductVersion
-    $meta = [ordered]@{status='not_started';tool='Nsight Systems';version=$version;arguments=$args;profiler_exit_code=1;report=$null;report_bytes=$null;report_sha256=$null;sqlite=$null;export_exit_code=$null;started_utc=(Get-Date).ToUniversalTime().ToString('o');ended_utc=$null}
+    $meta = [ordered]@{status='not_started';tool='Nsight Systems';version=$null;arguments=@();omitted_options=@();trace_sources=@();profiler_exit_code=1;report=$null;report_bytes=$null;report_sha256=$null;sqlite=$null;export_exit_code=$null;started_utc=(Get-Date).ToUniversalTime().ToString('o');ended_utc=$null}
+    try {
+        # Inspect the installed CLI, not the latest online manual. Keep the full
+        # capability list locally and record every omitted option in session.json.
+        $v = Start-Process -FilePath $Nsys -WorkingDirectory $Bin -ArgumentList @('--version') -RedirectStandardOutput (Join-Path $dir 'version.stdout.txt') -RedirectStandardError (Join-Path $dir 'version.stderr.txt') -Wait -PassThru
+        $meta.version = ((Get-Content -LiteralPath (Join-Path $dir 'version.stdout.txt') -Raw) + ' ' + (Get-Content -LiteralPath (Join-Path $dir 'version.stderr.txt') -Raw)).Trim()
+        $h = Start-Process -FilePath $Nsys -WorkingDirectory $Bin -ArgumentList @('profile','--help') -RedirectStandardOutput (Join-Path $dir 'help.stdout.txt') -RedirectStandardError (Join-Path $dir 'help.stderr.txt') -Wait -PassThru
+        $helpText = (Get-Content -LiteralPath (Join-Path $dir 'help.stdout.txt') -Raw) + ' ' + (Get-Content -LiteralPath (Join-Path $dir 'help.stderr.txt') -Raw)
+        if ($h.ExitCode -ne 0 -or $helpText -notmatch '(?<![\w-])--trace(?![\w-])') {throw 'Impossible de lire les options du CLI Nsight installe.'}
+        $traces = @('dx12','wddm')
+        foreach ($t in @('dx12-annotations','openxr','openxr-annotations','nvtx')) {
+            if ($helpText -match ('(?<![\w-])' + [regex]::Escape($t) + '(?![\w-])') -and ($t -ne 'openxr-annotations' -or $traces -contains 'openxr')) {$traces += $t}
+            else {$meta.omitted_options += ('trace:'+$t)}
+        }
+        $meta.trace_sources = $traces
+        $args = @('profile',('--trace='+($traces -join ',')))
+        # Extended WDDM and memory-only tracing are mutually exclusive on
+        # versions exposing the new memory selector. Prefer queue/paging events.
+        $optional = @('--dx12-wait-calls=true','--dx12-gpu-workload=batch','--wddm-memory-trace=false','--wddm-additional-events=true','--wait=primary')
+        if ($env:OASIS_NSYS_GPU_METRICS -eq '1') { $optional += @('--gpu-metrics-devices=all','--gpu-metrics-frequency=1000') }
+        foreach ($arg in $optional) {
+            $flag = ($arg -split '=',2)[0]
+            if ($helpText -match ('(?<![\w-])'+[regex]::Escape($flag)+'(?![\w-])')) {$args += $arg}
+            else {$meta.omitted_options += $arg}
+        }
+        $args += @('--output',('"' + $base + '"'),('"' + $Exe + '"'),'--interactive','--diagnostic',('"' + $Folder + '"'))
+        $meta.arguments = $args
+        Write-Host "Nsight : $($meta.version)"
+        if ($meta.omitted_options.Count) {Write-Host "Options non annoncees par le CLI : $($meta.omitted_options -join ', ')"}
+    } catch {
+        $meta.status = 'preflight_failed'
+        $meta['error'] = $_.Exception.Message
+        $meta.ended_utc = (Get-Date).ToUniversalTime().ToString('o')
+        Write-Host "Nsight : $($_.Exception.Message)"
+        return $meta
+    }
     $smi = Get-Command nvidia-smi.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($smi) {
         try { & $smi.Source '--query-gpu=name,driver_version,memory.total,memory.used,temperature.gpu,pstate' '--format=csv' 2>&1 | Out-File -LiteralPath (Join-Path $dir 'gpu-before.txt') -Encoding utf8 } catch { Write-Host "nvidia-smi : $($_.Exception.Message)" }
