@@ -24,6 +24,10 @@ LOD22 a couplé fabrication des agrégats, caméra, admission, registre, simulat
 - [DX clusters et PTLAS](https://github.com/NVIDIA-RTX/Whitepapers/tree/main/dx_clusters_and_ptlas) : durée de vie et mise à jour partielle.
 - [DX12 Residency](https://learn.microsoft.com/en-us/windows/win32/direct3d12/residency), [Nsight Aftermath](https://developer.nvidia.com/nsight-aftermath), [OpenXR](https://registry.khronos.org/OpenXR/specs/1.1/html/xrspec.html).
 
+## Instrumentation préalable
+
+[NSIGHT.md](NSIGHT.md) : capturer nice run avec le lanceur `nsight.bat lod build` et conserver le benchmark normal. Vérifier les pistes DX12/OpenXR/WDDM et préparer Aftermath avant de reprendre MG2. Intégration du lanceur effectuée, qualification Windows et étude des traces à faire.
+
 ## Invariants et qualification
 
 Production du patrimoine ≠ sélection ≠ résidence ≠ publication. La simulation ne dépend pas de l'admission d'un BLAS. Ne pas fabriquer toutes les coupes possibles ; précharger des sources et accélérations réutilisables. Pas de quota arbitraire de patrimoine, ni réserve fixe pour d'autres applications ; exploiter 16 Gio VRAM et 64 Gio DDR4, mesurer la pression réelle et les transferts. La taille temporelle des lots n'est pas un plafond de patrimoine. Ne pas supprimer les effets ni dégrader la densité pour masquer une régression structurelle.

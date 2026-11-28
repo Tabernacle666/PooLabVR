@@ -1,4 +1,4 @@
-param([switch]$Build, [string]$Mode = 'cosmos')
+param([switch]$Build, [string]$Mode = 'cosmos', [switch]$Nsight)
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Mode)) { $Mode = 'cosmos' }
 $Mode = $Mode.ToLowerInvariant()
@@ -19,6 +19,8 @@ try {
         Invoke-Checked git @('pull','--ff-only','origin','main')
         Invoke-Checked powershell.exe @('-NoProfile','-ExecutionPolicy','Bypass','-File', (Join-Path $PSScriptRoot 'Build.ps1'),'-Target','all')
     }
+    if ($Nsight -and $Mode -eq 'target') { throw 'Nsight exige une session avec journal, par exemple lod.' }
+    if ($Nsight) { . (Join-Path $PSScriptRoot 'NsightSession.ps1'); $nsys = Find-OasisNsys }
     $bin = Join-Path $repo 'build\bin\Release'
     $exe = Join-Path $bin 'OASIS.exe'
     if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'OASIS.exe absent. Utiliser pull_compile_run.bat.' }
@@ -67,11 +69,22 @@ try {
     New-Item -ItemType Directory -Path $folder | Out-Null
     if ($Mode -notin @('loop','walk','sun','prism','lod')) { New-Item -ItemType Directory -Path (Join-Path $folder 'live') | Out-Null }
     Write-Host "Session : $folder"
-    $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive','--diagnostic',('"' + $folder + '"')) -Wait -PassThru
-    $code = $process.ExitCode
+    $profile = $null
+    if ($Nsight) {
+        $profile = Invoke-OasisNsight -Nsys $nsys -Exe $exe -Bin $bin -Folder $folder
+        $code = $profile.profiler_exit_code
+        if ($code -eq 0 -and $profile.status -ne 'captured') { $code = 1 }
+    } else {
+        $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive','--diagnostic',('"' + $folder + '"')) -Wait -PassThru
+        $code = $process.ExitCode
+    }
     $metadata = [ordered]@{mode=$Mode;revision=$env:OASIS_SOURCE_REVISION;checkout_revision=$checkoutRevision;exe_sha256=$exeHash;dirty=$env:OASIS_SOURCE_DIRTY;exit_code=$code;date=(Get-Date).ToString('o')}
-    $metadata | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $folder 'session.json') -Encoding UTF8
-    Write-Host "Fin OASIS ($code). Journaux et captures : $folder"
+    if ($Nsight) {
+        $metadata['exit_code'] = $null # nsys status is not necessarily the application exit code.
+        $metadata['nsight'] = $profile
+    }
+    $metadata | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $folder 'session.json') -Encoding UTF8
+    if ($Nsight) { Write-Host "Fin profilage ($code). Journaux et captures : $folder" } else { Write-Host "Fin OASIS ($code). Journaux et captures : $folder" }
     # Consolidate actual runtime material omissions in the post-compile ticket.
     # The session commit continues to contain logs and metadata only.
     try {
@@ -92,7 +105,7 @@ try {
         }
     } catch {Write-Host "Billet materiaux : $($_.Exception.Message)"}
     $comment = Read-Host 'Commentaire du commit local (Entree = commentaire automatique)'
-    if ([string]::IsNullOrWhiteSpace($comment)) { $comment = "OASIS session $Mode $stamp (exit $code)" }
+    if ([string]::IsNullOrWhiteSpace($comment)) { $comment = "OASIS session $Mode $stamp (exit $code)" ; if ($Nsight) { $comment = "OASIS Nsight $Mode $stamp (profiler exit $code)" } }
     # Only session logs and provenance metadata belong in Git.
     # Other modes may retain local screenshots. Loop never creates them.
     $files = @(Get-ChildItem -LiteralPath $folder -File | Where-Object { $_.Extension -eq '.log' -or $_.Name -eq 'session.json' } | ForEach-Object { $_.FullName })
