@@ -1,4 +1,4 @@
-param([switch]$Build, [string]$Mode = 'cosmos', [switch]$Nsight)
+param([switch]$Build, [string]$Mode = 'cosmos', [switch]$Nsight, [switch]$Auto)
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Mode)) { $Mode = 'cosmos' }
 $Mode = $Mode.ToLowerInvariant()
@@ -82,6 +82,12 @@ try {
     if ($Nsight) {
         $metadata['exit_code'] = $null # nsys status is not necessarily the application exit code.
         $metadata['nsight'] = $profile
+        $summary = @('Nsight Systems capture', ('status=' + $profile.status), ('profiler_exit_code=' + $profile.profiler_exit_code), ('report=' + $profile.report), ('sqlite=' + $profile.sqlite))
+        foreach ($name in @('profile.stderr.txt','profile.stdout.txt','export.stderr.txt','gpu-before.txt')) {
+            $file = Join-Path (Join-Path $folder 'nsight') $name
+            if (Test-Path -LiteralPath $file) { $summary += @('', $name); $summary += @(Get-Content -LiteralPath $file -Tail 60) }
+        }
+        $summary | Set-Content -LiteralPath (Join-Path $folder 'nsight-summary.log') -Encoding UTF8
     }
     $metadata | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $folder 'session.json') -Encoding UTF8
     if ($Nsight) { Write-Host "Fin profilage ($code). Journaux et captures : $folder" } else { Write-Host "Fin OASIS ($code). Journaux et captures : $folder" }
@@ -104,7 +110,7 @@ try {
             }
         }
     } catch {Write-Host "Billet materiaux : $($_.Exception.Message)"}
-    $comment = Read-Host 'Commentaire du commit local (Entree = commentaire automatique)'
+    $comment = if ($Auto -or $Nsight) { '' } else { Read-Host 'Commentaire du commit local (Entree = commentaire automatique)' }
     if ([string]::IsNullOrWhiteSpace($comment)) { $comment = "OASIS session $Mode $stamp (exit $code)" ; if ($Nsight) { $comment = "OASIS Nsight $Mode $stamp (profiler exit $code)" } }
     # Only session logs and provenance metadata belong in Git.
     # Other modes may retain local screenshots. Loop never creates them.
@@ -117,7 +123,17 @@ try {
         # --only excludes all unrelated staged files.
         Invoke-Checked git (@('commit','--only','-F',$messageFile,'--') + $files)
     } finally { Remove-Item -LiteralPath $messageFile -Force -ErrorAction SilentlyContinue }
-    Write-Host 'Commit LOCAL : journaux et metadata uniquement. Captures conservees localement. Aucun push automatique.'
+    Write-Host 'Commit LOCAL : journaux et metadata uniquement. Captures conservees localement.'
+    if ($Nsight -and $Auto) {
+        # Only send this session if the previous HEAD is exactly the remote main.
+        # Never push other local commits or force a remote update.
+        $remote = @(& git ls-remote --exit-code origin refs/heads/main)
+        $remoteCode = $LASTEXITCODE
+        if ($remoteCode -eq 0 -and $remote.Count -eq 1 -and ($remote[0] -split '\s+')[0] -eq $checkoutRevision) {
+            & git push origin HEAD:refs/heads/main
+            if ($LASTEXITCODE -ne 0) { Write-Host 'Push diagnostic refuse ; commit local conserve.' }
+        } else { Write-Host 'Push automatique ignore : origin/main differe du parent ou est inaccessible. Commit local conserve.' }
+    }
     exit $code
 } catch {
     Write-Host "[OASIS] $($_.Exception.Message)"

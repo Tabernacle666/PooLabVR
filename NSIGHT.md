@@ -1,11 +1,15 @@
 # OASIS — Nsight : baseline reproductible
 
-## Première qualification Windows (nice run)
+## One-click (nice run)
 
-Installer [Nsight Systems](https://developer.nvidia.com/nsight-systems/get-started) et [Nsight Graphics](https://developer.nvidia.com/nsight-graphics). Utiliser une version récente compatible Blackwell, DX12 et OpenXR. Pour WDDM et compteurs GPU, lancer un terminal administrateur si nécessaire. Aucune installation silencieuse ni modification du pilote.
+Double-cliquer `nsight.bat` : UAC administrateur (exigence NVIDIA), pull ff-only, détection/installation MSI NVIDIA Systems signée si absente, compilation, capture LOD, export, journal compact, commit automatique et push du seul diagnostic si son parent correspond à origin/main. Graphics est installé si absent après la capture, en best effort. Aucun changement de TDR, pilote ou whitelist Aftermath. Pas de redémarrage forcé. `nsight.bat lod nobuild` conserve le contrôle de provenance de l'exécutable. En cas de blocage MSI/UAC, le script signale l'erreur sans simuler de capture. Les MSI sont conservés dans `.oasis-local/nsight-install`. Windows réel non testé.
+
+## Référence et qualification
+
+[Nsight Systems](https://developer.nvidia.com/nsight-systems/get-started) et [Nsight Graphics](https://developer.nvidia.com/nsight-graphics) : installateurs MSI officiels, signature Authenticode NVIDIA obligatoire. Le CLI Windows nécessite les droits administrateur. Aucun changement de pilote.
 
 1. `pull_compile_run.bat lod` : référence sans instrumentation, mêmes paramètres, cache et configuration Quest. Après le commit local des diagnostics, compiler le même code si le contrôle d'identité du lanceur le demande (ne pas masquer ce contrôle).
-2. `nsight.bat lod build` : pull fast-forward et compilation, puis capture. Si l'exécutable correspond déjà au HEAD, `nsight.bat lod` suffit. Le lanceur refuse un profiler absent ; si besoin `set "OASIS_NSYS_EXE=C:\chemin\nsys.exe"`. Ne pas comparer des versions moteur différentes.
+2. `nsight.bat lod build` : pull fast-forward et compilation, puis capture. Si l'exécutable correspond déjà au HEAD, `nsight.bat lod nobuild` suffit. Le lanceur refuse un profiler absent ; si besoin `set "OASIS_NSYS_EXE=C:\chemin\nsys.exe"`. Ne pas comparer des versions moteur différentes.
 3. Option séparée : `set OASIS_NSYS_GPU_METRICS=1` puis lancer la capture pour ajouter des compteurs matériels à 1 kHz. `set OASIS_NSYS_GPU_METRICS=` pour revenir au profil standard. Disponibilité/permissions dépendantes du pilote ; aucun fallback silencieux.
 
 Trace du lancement jusqu'à la sortie : API DX12 et OpenXR, annotations disponibles, queues GPU par batch, attentes de fences, WDDM (mémoire et scheduling), NVTX si l'application ou ses bibliothèques en émettent. Le code moteur de nice run n'est pas modifié. Aucun nouveau marqueur NVTX natif ou SDK Aftermath n'est ajouté dans ce commit. Un profil instrumenté peut modifier les timings ; ne pas remplacer le benchmark normal par celui-ci.

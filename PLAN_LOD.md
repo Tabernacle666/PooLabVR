@@ -26,7 +26,7 @@ LOD22 a couplé fabrication des agrégats, caméra, admission, registre, simulat
 
 ## Instrumentation préalable
 
-[NSIGHT.md](NSIGHT.md) : capturer nice run avec le lanceur `nsight.bat lod build` et conserver le benchmark normal. Vérifier les pistes DX12/OpenXR/WDDM et préparer Aftermath avant de reprendre MG2. Intégration du lanceur effectuée, qualification Windows et étude des traces à faire.
+[NSIGHT.md](NSIGHT.md) : capturer nice run avec le lanceur `nsight.bat` (one-click) et conserver le benchmark normal. Vérifier les pistes DX12/OpenXR/WDDM et préparer Aftermath avant de reprendre MG2. Intégration du lanceur effectuée, qualification Windows et étude des traces à faire.
 
 ## Invariants et qualification
 
