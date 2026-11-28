@@ -1,0 +1,1066 @@
+OASIS
+date=2026-11-28 14:34:28
+revision=8d7a12eac9d02b66a4322832cb065e5474da61e5
+modifications_locales=0
+diagnostic=complet
+session_mode=lod
+sf8_keyboard=raw_input_sink
+arb3_population spacing_m=8.000 target_trees_ha=156.25 soil_projected_m2=26522.23 actual_trees=156 actual_trees_ha=58.82 crown_rejected=224 projected_pair_overlap_pct_max=5
+arb5_4_tree_scale min=0.379 max=1.910 giant_ge_2_8=0 spatially_limited=13
+arb0_campus_key_ms=47
+mg2_catalog pack_revision=19 assets=132 triangles=300174 assets_prepares=0 triangles_prepares=0 meshes_prepares=0 materials_prepares=0 textures_preparees=0 preparation_ms=59.77
+mg2_liaisons bureau=29 reunion=16 bandes_foret=2
+cache_campus=hit assemblage_ms=1390 ecriture_ms=0 total_avant_foret_ms=1859
+mg2_phase=forest_install_begin
+mg2_a09_source species=0 variant=0 bark_mesh=1612 foliage_mesh=1613 legacy_bark_triangles=10908 source_bark_triangles=21816 expected_bark_triangles=21816 source_foliage_triangles=2642 expected_foliage_triangles=2642 legacy_ring_sagitta_scene=0.0157608166 source_ring_sagitta_scene=0.0039703697 cache_hit=1 validated=1
+mg2_a09_source species=1 variant=0 bark_mesh=1614 foliage_mesh=1615 legacy_bark_triangles=14944 source_bark_triangles=29888 expected_bark_triangles=29888 source_foliage_triangles=3666 expected_foliage_triangles=3666 legacy_ring_sagitta_scene=0.0169530045 source_ring_sagitta_scene=0.00427069794 cache_hit=1 validated=1
+mg2_a09_source species=2 variant=0 bark_mesh=1616 foliage_mesh=1617 legacy_bark_triangles=7830 source_bark_triangles=15660 expected_bark_triangles=15660 source_foliage_triangles=1320 expected_foliage_triangles=1320 legacy_ring_sagitta_scene=0.023225734 source_ring_sagitta_scene=0.00585088599 cache_hit=1 validated=1
+mg2_a09_source species=0 variant=1 bark_mesh=1618 foliage_mesh=1619 legacy_bark_triangles=8090 source_bark_triangles=16180 expected_bark_triangles=16180 source_foliage_triangles=1910 expected_foliage_triangles=1910 legacy_ring_sagitta_scene=0.00536315329 source_ring_sagitta_scene=0.00135105301 cache_hit=1 validated=1
+mg2_a09_source species=1 variant=1 bark_mesh=1620 foliage_mesh=1621 legacy_bark_triangles=10008 source_bark_triangles=20016 expected_bark_triangles=20016 source_foliage_triangles=2434 expected_foliage_triangles=2434 legacy_ring_sagitta_scene=0.00608402025 source_ring_sagitta_scene=0.0015326495 cache_hit=1 validated=1
+mg2_a09_source species=2 variant=1 bark_mesh=1622 foliage_mesh=1623 legacy_bark_triangles=6198 source_bark_triangles=12396 expected_bark_triangles=12396 source_foliage_triangles=1000 expected_foliage_triangles=1000 legacy_ring_sagitta_scene=0.00571958581 source_ring_sagitta_scene=0.00144084333 cache_hit=1 validated=1
+mg2_a09_source species=0 variant=2 bark_mesh=1624 foliage_mesh=1625 legacy_bark_triangles=10492 source_bark_triangles=20984 expected_bark_triangles=20984 source_foliage_triangles=2530 expected_foliage_triangles=2530 legacy_ring_sagitta_scene=0.0129925059 source_ring_sagitta_scene=0.00327299326 cache_hit=1 validated=1
+mg2_a09_source species=1 variant=2 bark_mesh=1626 foliage_mesh=1627 legacy_bark_triangles=10854 source_bark_triangles=21708 expected_bark_triangles=21708 source_foliage_triangles=2642 expected_foliage_triangles=2642 legacy_ring_sagitta_scene=0.0127003482 source_ring_sagitta_scene=0.00319939456 cache_hit=1 validated=1
+mg2_a09_source species=2 variant=2 bark_mesh=1628 foliage_mesh=1629 legacy_bark_triangles=6930 source_bark_triangles=13860 expected_bark_triangles=13860 source_foliage_triangles=1112 expected_foliage_triangles=1112 legacy_ring_sagitta_scene=0.0192536097 source_ring_sagitta_scene=0.00485025253 cache_hit=1 validated=1
+mg2_a09_source species=0 variant=3 bark_mesh=1630 foliage_mesh=1631 legacy_bark_triangles=9712 source_bark_triangles=19424 expected_bark_triangles=19424 source_foliage_triangles=2346 expected_foliage_triangles=2346 legacy_ring_sagitta_scene=0.0152387591 source_ring_sagitta_scene=0.00383885577 cache_hit=1 validated=1
+mg2_a09_source species=1 variant=3 bark_mesh=1632 foliage_mesh=1633 legacy_bark_triangles=11234 source_bark_triangles=22468 expected_bark_triangles=22468 source_foliage_triangles=2742 expected_foliage_triangles=2742 legacy_ring_sagitta_scene=0.0106090596 source_ring_sagitta_scene=0.00267257006 cache_hit=1 validated=1
+mg2_a09_source species=2 variant=3 bark_mesh=1634 foliage_mesh=1635 legacy_bark_triangles=8148 source_bark_triangles=16296 expected_bark_triangles=16296 source_foliage_triangles=1360 expected_foliage_triangles=1360 legacy_ring_sagitta_scene=0.0184515342 source_ring_sagitta_scene=0.00464819837 cache_hit=1 validated=1
+arb1_botanical recipes_hits=12 recipes_misses=0 recipes_writes=0 geometry_hits=12 geometry_misses=0 geometry_writes=0 atlas_hits=9 atlas_misses=0 atlas_writes=0 read_bytes=164418597 written_bytes=0 total_ms=953
+mg2_foret_3d cellules=156 arbres=156 especes=3 instances=312 triangles_3d_source=256400 triangles_instancies=2524198 sources_clas=24 cartes_alpha=1
+canopy_plants_total=156 canopy_parts_unique=9 canopy_assemblies=12 canopy_variants_per_species=4
+arb5_floor_cache mesh_hits=9 mesh_writes=0 atlas_hits=2 atlas_writes=0 read_bytes=181579402 written_bytes=0
+arb5_floor grass_patches=3406 fern_patches=1571 shrub_patches=1532 moss_patches=1930 deadwood=110 live_plants=84390 routes=8549 dry_candidate_m2=25428.15 plants_per_m2=3.319
+arb5_3_assets forms=338 unique_triangles=4320860 mesh_hits=338 mesh_writes=0 atlas_hits=1 atlas_writes=0 read_bytes=329550661 written_bytes=0 total_ms=2516
+arb5_3_understory shrubs=10470 ferns=10830 herbs=10716 grasses=10920 saplings=1248 species=44 forms=338 plants=44184 routes=7572 added_plants_m2=1.738
+atm3 colonies=128 insects=4096 gpu_meshes=1
+mg2_phase=forest_install_ready
+mg2_phase=building_install_begin
+lod21_patrimony domain=vegetation steps=0 level=0 changed_nodes=309 total_nodes=309 total_routes=16121 covered_routes=16121 source_triangles=104279048 reference_triangles=104279048 proxy_triangles=1074703 wood_triangles=0 foliage_triangles=0 covered_area=60331.123 proxy_covered_area=16860.480 geometric_error_max=4.8509 optical_error_max=5.3757 payload_bytes=258057688 invalid_nodes=0 source_hits=347 source_misses=0 cache_hits=1 cache_misses=0 cache_writes=0 prepare_ms=1503.372 publish_ms=405.064 active_routes_added=0
+lod21_patrimony domain=vegetation steps=0 level=1 changed_nodes=32 total_nodes=32 total_routes=16121 covered_routes=16121 source_triangles=104279048 reference_triangles=104279048 proxy_triangles=209216 wood_triangles=0 foliage_triangles=0 covered_area=60331.124 proxy_covered_area=13517.000 geometric_error_max=15.07 optical_error_max=11.865 payload_bytes=50226672 invalid_nodes=0 source_hits=347 source_misses=0 cache_hits=1 cache_misses=0 cache_writes=0 prepare_ms=1503.372 publish_ms=405.064 active_routes_added=0
+lod21_patrimony domain=vegetation steps=0 level=2 changed_nodes=4 total_nodes=4 total_routes=16121 covered_routes=16121 source_triangles=104279048 reference_triangles=104279048 proxy_triangles=26887 wood_triangles=0 foliage_triangles=0 covered_area=60331.124 proxy_covered_area=4481.930 geometric_error_max=40.999 optical_error_max=31.69 payload_bytes=6454416 invalid_nodes=0 source_hits=347 source_misses=0 cache_hits=1 cache_misses=0 cache_writes=0 prepare_ms=1503.372 publish_ms=405.064 active_routes_added=0
+lod21_patrimony domain=forest steps=0 level=0 changed_nodes=142 total_nodes=142 total_routes=312 covered_routes=312 source_triangles=2524198 reference_triangles=561174 proxy_triangles=138181 wood_triangles=101637 foliage_triangles=36544 covered_area=10300.144 proxy_covered_area=6092.300 geometric_error_max=8.1163 optical_error_max=2.145 payload_bytes=33165936 invalid_nodes=0 source_hits=24 source_misses=0 cache_hits=1 cache_misses=0 cache_writes=0 prepare_ms=192.752 publish_ms=60.998 active_routes_added=0
+lod21_patrimony domain=forest steps=0 level=1 changed_nodes=24 total_nodes=24 total_routes=312 covered_routes=312 source_triangles=2524198 reference_triangles=561174 proxy_triangles=42577 wood_triangles=33222 foliage_triangles=9355 covered_area=10300.144 proxy_covered_area=7335.326 geometric_error_max=18.099 optical_error_max=4.7068 payload_bytes=10225296 invalid_nodes=0 source_hits=24 source_misses=0 cache_hits=1 cache_misses=0 cache_writes=0 prepare_ms=192.752 publish_ms=60.998 active_routes_added=0
+lod21_patrimony domain=forest steps=0 level=2 changed_nodes=4 total_nodes=4 total_routes=312 covered_routes=312 source_triangles=2524198 reference_triangles=561174 proxy_triangles=6005 wood_triangles=4733 foliage_triangles=1272 covered_area=10300.144 proxy_covered_area=9599.431 geometric_error_max=40.762 optical_error_max=9.8669 payload_bytes=1442352 invalid_nodes=0 source_hits=24 source_misses=0 cache_hits=1 cache_misses=0 cache_writes=0 prepare_ms=192.752 publish_ms=60.998 active_routes_added=0
+mg2_phase=building_install_ready
+lod_extent_prepare=begin
+sf8_continent radius_m=111.19 extension_m=10 steps=1
+sf8_continent radius_m=121.19 extension_m=20 steps=2
+sf8_continent radius_m=131.19 extension_m=30 steps=3
+sf8_continent radius_m=141.19 extension_m=40 steps=4
+sf8_continent radius_m=151.19 extension_m=50 steps=5
+sf8_continent radius_m=161.19 extension_m=60 steps=6
+sf8_continent radius_m=171.19 extension_m=70 steps=7
+sf8_continent radius_m=181.19 extension_m=80 steps=8
+sf8_continent radius_m=191.19 extension_m=90 steps=9
+sf8_continent radius_m=201.19 extension_m=100 steps=10
+sf8_continent radius_m=211.19 extension_m=110 steps=11
+sf8_continent radius_m=221.19 extension_m=120 steps=12
+sf8_continent radius_m=231.19 extension_m=130 steps=13
+sf8_continent radius_m=241.19 extension_m=140 steps=14
+sf8_continent radius_m=251.19 extension_m=150 steps=15
+sf8_continent radius_m=261.19 extension_m=160 steps=16
+sf8_continent radius_m=271.19 extension_m=170 steps=17
+sf8_continent radius_m=281.19 extension_m=180 steps=18
+sf8_continent radius_m=291.19 extension_m=190 steps=19
+sf8_continent radius_m=301.19 extension_m=200 steps=20
+lod21_patrimony domain=vegetation steps=20 level=0 changed_nodes=2595 total_nodes=2847 total_routes=197745 covered_routes=183098 source_triangles=1631193118 reference_triangles=1631193118 proxy_triangles=12532444 wood_triangles=0 foliage_triangles=0 covered_area=759991.998 proxy_covered_area=213076.042 geometric_error_max=5.1905 optical_error_max=5.5166 payload_bytes=3009251344 invalid_nodes=0 source_hits=347 source_misses=0 cache_hits=1 cache_misses=0 cache_writes=0 prepare_ms=17136.989 publish_ms=4944.798 active_routes_added=0
+lod21_patrimony domain=vegetation steps=20 level=1 changed_nodes=196 total_nodes=208 total_routes=197745 covered_routes=187294 source_triangles=1659447114 reference_triangles=1659447114 proxy_triangles=2351797 wood_triangles=0 foliage_triangles=0 covered_area=775520.361 proxy_covered_area=172715.765 geometric_error_max=15.428 optical_error_max=12.418 payload_bytes=564558960 invalid_nodes=0 source_hits=347 source_misses=0 cache_hits=1 cache_misses=0 cache_writes=0 prepare_ms=17136.989 publish_ms=4944.798 active_routes_added=0
+lod21_patrimony domain=vegetation steps=20 level=2 changed_nodes=16 total_nodes=16 total_routes=197745 covered_routes=197745 source_triangles=1725437604 reference_triangles=1725437604 proxy_triangles=263295 wood_triangles=0 foliage_triangles=0 covered_area=814886.354 proxy_covered_area=48305.275 geometric_error_max=56.922 optical_error_max=34.556 payload_bytes=63200784 invalid_nodes=0 source_hits=347 source_misses=0 cache_hits=1 cache_misses=0 cache_writes=0 prepare_ms=17136.989 publish_ms=4944.798 active_routes_added=0
+lod21_patrimony domain=forest steps=20 level=0 changed_nodes=373 total_nodes=515 total_routes=1066 covered_routes=754 source_triangles=6042804 reference_triangles=1348564 proxy_triangles=420041 wood_triangles=303545 foliage_triangles=116496 covered_area=77830.274 proxy_covered_area=46620.284 geometric_error_max=23.316 optical_error_max=3.9032 payload_bytes=100815872 invalid_nodes=0 source_hits=24 source_misses=0 cache_hits=1 cache_misses=0 cache_writes=0 prepare_ms=588.479 publish_ms=261.791 active_routes_added=0
+lod21_patrimony domain=forest steps=20 level=1 changed_nodes=162 total_nodes=179 total_routes=1066 covered_routes=796 source_triangles=6386888 reference_triangles=1424884 proxy_triangles=190268 wood_triangles=145740 foliage_triangles=44528 covered_area=79752.848 proxy_covered_area=53754.130 geometric_error_max=23.347 optical_error_max=5.1345 payload_bytes=45683184 invalid_nodes=0 source_hits=24 source_misses=0 cache_hits=1 cache_misses=0 cache_writes=0 prepare_ms=588.479 publish_ms=261.791 active_routes_added=0
+lod21_patrimony domain=forest steps=20 level=2 changed_nodes=16 total_nodes=16 total_routes=1066 covered_routes=1066 source_triangles=8567002 reference_triangles=1909738 proxy_triangles=51238 wood_triangles=39925 foliage_triangles=11313 covered_area=88130.418 proxy_covered_area=77154.453 geometric_error_max=73.628 optical_error_max=11.799 payload_bytes=12305712 invalid_nodes=0 source_hits=24 source_misses=0 cache_hits=1 cache_misses=0 cache_writes=0 prepare_ms=588.479 publish_ms=261.791 active_routes_added=0
+territory_flora steps=20 new_cells=2595 added_routes=181624 total_routes=181624 viewer_radius=none mg2_sources=1
+mg2_a11_1_canopy steps=20 logical_cells=373 owner_pages=162 page_side_m=40 changed_pages=162 new_pages=162 added_routes=754 logical_trees=377 resident_routes=754 validated=1
+mg2_a11_territory steps=20 logical_ground_cells=2599 covered_cells=2599 ground_routes=367 pages_10m=199 pages_20m=104 pages_40m=44 pages_80m=20 routes_added=367 routes_retired=0 logical_trees=377 canopy_routes=754
+sf8_publish steps=20 ground_tiles=2599 trees=377 world_tiles=5002 radius_m=301.19 area_km2=0.284997
+mg2_a13_growth from=0 to=20 requested=20 pending_frames=0 dispatch_ms=0.000 prepare_ms=17789.490 publish_ms=5548.647 end_to_end_ms=23338.169 ground_cells=2599 trees=377 validated=1
+lod_extent_prepare=ready
+mg2_phase=static_meshlets_ready
+cache_cpu glb_hits=2 glb_misses=0 glb_writes=0 secteurs_hits=5 secteurs_misses=0 secteurs_writes=0 preparation_cpu_ms=34172
+arb0_scene_cache payload_read_bytes=820771752 payload_written_bytes=0 payload_reused_bytes=0 manifest_read_bytes=1969218 manifest_written_bytes=0 read_ms=1453 write_ms=0 process_working_set_peak_bytes=6383570944 process_private_bytes=6909497344 process_commit_peak_bytes=6941126656 memory_measured=1
+arb0_key_memo hits=1 misses=0 unavailable=0 records_written=0
+etape=openxr
+etape=dx12
+dred_enabled=1
+mg2_a18_queue role=direct type=0 foreground=1 baseline=0 high_supported=1 priority=100 policy=foreground_high probe_hr=0x00000000 high_create_hr=0x00000000
+mg2_a18_queue role=compute type=2 foreground=1 baseline=0 high_supported=1 priority=100 policy=foreground_high probe_hr=0x00000000 high_create_hr=0x00000000
+mg2_a18_queue role=copy type=3 foreground=1 baseline=0 high_supported=1 priority=100 policy=foreground_high probe_hr=0x00000000 high_create_hr=0x00000000
+etape=session_vr
+etape=chargement
+lod24_xr_loading frames=1 stage=0 rendered=0
+lod24_xr_loading frames=73 stage=0 rendered=1
+lod24_xr_loading frames=145 stage=0 rendered=1
+lod24_xr_loading frames=217 stage=0 rendered=1
+mg2_a18_queue role=mg2_producer type=0 foreground=0 baseline=0 high_supported=0 priority=0 policy=background_normal probe_hr=0x00000001 high_create_hr=0x00000001
+startup_checkpoint=omm_hierarchy_begin
+mg2_a08_canopy validated=1 mesh=1613 source_cards=1321 finest_cards=1321 root_cards=17 proxy_cards=1262 groups=128 depth=7 root_area_ratio=1.000000 max_merge_area_error=0.00000161
+mg2_a08_bounds mesh=1613 support_error_max=7.9814744 geometric_error_max=6.08153582 fixed_center_radius_max=7.54297256 tight_radius_max=6.14843559
+mg2_a10_optical mesh=1613 atlas_coverage=0.201187 merges=127 optical_dominant=1 coverage_error_max=0.56610471 normal_error_max=0.19641228 uv_frame_error_max=0.674529195 optical_error_max=0.674529195 geometric_error_max=6.08153582
+mg2_a08_canopy validated=1 mesh=1615 source_cards=1833 finest_cards=1833 root_cards=17 proxy_cards=1459 groups=128 depth=7 root_area_ratio=1.000000 max_merge_area_error=0.00000222
+mg2_a08_bounds mesh=1615 support_error_max=7.98064375 geometric_error_max=5.6964879 fixed_center_radius_max=7.11272478 tight_radius_max=6.00743103
+mg2_a10_optical mesh=1615 atlas_coverage=0.213898 merges=127 optical_dominant=0 coverage_error_max=0.594798803 normal_error_max=0.143244639 uv_frame_error_max=0.508886039 optical_error_max=0.594798803 geometric_error_max=5.6964879
+mg2_a08_canopy validated=1 mesh=1617 source_cards=660 finest_cards=660 root_cards=9 proxy_cards=499 groups=64 depth=6 root_area_ratio=1.000000 max_merge_area_error=0.00000046
+mg2_a08_bounds mesh=1617 support_error_max=9.96164608 geometric_error_max=4.99484777 fixed_center_radius_max=8.63583565 tight_radius_max=8.26230717
+mg2_a10_optical mesh=1617 atlas_coverage=0.467041 merges=63 optical_dominant=1 coverage_error_max=1.82939041 normal_error_max=0.166211069 uv_frame_error_max=0.669152856 optical_error_max=1.82939041 geometric_error_max=4.99484777
+mg2_a08_canopy validated=1 mesh=1619 source_cards=955 finest_cards=955 root_cards=13 proxy_cards=710 groups=64 depth=6 root_area_ratio=1.000000 max_merge_area_error=0.00000088
+mg2_a08_bounds mesh=1619 support_error_max=6.54231596 geometric_error_max=3.6915555 fixed_center_radius_max=5.43977451 tight_radius_max=4.46875191
+mg2_a10_optical mesh=1619 atlas_coverage=0.201187 merges=63 optical_dominant=0 coverage_error_max=0.814248502 normal_error_max=0.218635529 uv_frame_error_max=0.634142339 optical_error_max=0.814248502 geometric_error_max=3.6915555
+mg2_a08_canopy validated=1 mesh=1621 source_cards=1217 finest_cards=1217 root_cards=19 proxy_cards=1308 groups=128 depth=7 root_area_ratio=1.000000 max_merge_area_error=0.00000229
+mg2_a08_bounds mesh=1621 support_error_max=6.42043352 geometric_error_max=3.92427778 fixed_center_radius_max=6.09201813 tight_radius_max=5.01178837
+mg2_a10_optical mesh=1621 atlas_coverage=0.213898 merges=127 optical_dominant=2 coverage_error_max=0.600148022 normal_error_max=0.155254304 uv_frame_error_max=0.60967046 optical_error_max=0.60967046 geometric_error_max=3.92427778
+mg2_a08_canopy validated=1 mesh=1623 source_cards=500 finest_cards=500 root_cards=24 proxy_cards=321 groups=32 depth=5 root_area_ratio=1.000000 max_merge_area_error=0.00000015
+mg2_a08_bounds mesh=1623 support_error_max=5.50855017 geometric_error_max=2.51497459 fixed_center_radius_max=4.8510952 tight_radius_max=4.72664881
+mg2_a10_optical mesh=1623 atlas_coverage=0.467041 merges=31 optical_dominant=1 coverage_error_max=1.07262218 normal_error_max=0.146257639 uv_frame_error_max=0.675715566 optical_error_max=1.07262218 geometric_error_max=2.51497459
+mg2_a08_canopy validated=1 mesh=1625 source_cards=1265 finest_cards=1265 root_cards=16 proxy_cards=1246 groups=127 depth=7 root_area_ratio=1.000000 max_merge_area_error=0.00000169
+mg2_a08_bounds mesh=1625 support_error_max=7.49717474 geometric_error_max=5.6721983 fixed_center_radius_max=7.24183893 tight_radius_max=5.92738676
+mg2_a10_optical mesh=1625 atlas_coverage=0.201187 merges=126 optical_dominant=1 coverage_error_max=0.682452857 normal_error_max=0.205512136 uv_frame_error_max=0.646332502 optical_error_max=0.682452857 geometric_error_max=5.6721983
+mg2_a08_canopy validated=1 mesh=1627 source_cards=1321 finest_cards=1321 root_cards=18 proxy_cards=1309 groups=128 depth=7 root_area_ratio=1.000000 max_merge_area_error=0.00000205
+mg2_a08_bounds mesh=1627 support_error_max=7.2413497 geometric_error_max=5.18090296 fixed_center_radius_max=7.55340862 tight_radius_max=6.22636652
+mg2_a10_optical mesh=1627 atlas_coverage=0.213898 merges=127 optical_dominant=1 coverage_error_max=0.669866562 normal_error_max=0.170846626 uv_frame_error_max=0.717053711 optical_error_max=0.717053711 geometric_error_max=5.18090296
+mg2_a08_canopy validated=1 mesh=1629 source_cards=556 finest_cards=556 root_cards=9 proxy_cards=462 groups=64 depth=6 root_area_ratio=1.000000 max_merge_area_error=0.00000049
+mg2_a08_bounds mesh=1629 support_error_max=9.85569191 geometric_error_max=5.19090223 fixed_center_radius_max=9.80013943 tight_radius_max=9.60178947
+mg2_a10_optical mesh=1629 atlas_coverage=0.467041 merges=63 optical_dominant=2 coverage_error_max=1.68820417 normal_error_max=0.152890086 uv_frame_error_max=0.660930157 optical_error_max=1.68820417 geometric_error_max=5.19090223
+mg2_a08_canopy validated=1 mesh=1631 source_cards=1173 finest_cards=1173 root_cards=17 proxy_cards=1269 groups=128 depth=7 root_area_ratio=1.000000 max_merge_area_error=0.00000203
+mg2_a08_bounds mesh=1631 support_error_max=6.49306774 geometric_error_max=4.82685614 fixed_center_radius_max=6.31019497 tight_radius_max=5.1557107
+mg2_a10_optical mesh=1631 atlas_coverage=0.201187 merges=127 optical_dominant=1 coverage_error_max=0.551254809 normal_error_max=0.184875861 uv_frame_error_max=0.642487168 optical_error_max=0.642487168 geometric_error_max=4.82685614
+mg2_a08_canopy validated=1 mesh=1633 source_cards=1371 finest_cards=1371 root_cards=15 proxy_cards=1313 groups=128 depth=7 root_area_ratio=1.000000 max_merge_area_error=0.00000195
+mg2_a08_bounds mesh=1633 support_error_max=6.98161793 geometric_error_max=4.90982485 fixed_center_radius_max=6.25157785 tight_radius_max=5.28025627
+mg2_a10_optical mesh=1633 atlas_coverage=0.213898 merges=127 optical_dominant=0 coverage_error_max=0.631986916 normal_error_max=0.147307143 uv_frame_error_max=0.591501772 optical_error_max=0.631986916 geometric_error_max=4.90982485
+mg2_a08_canopy validated=1 mesh=1635 source_cards=680 finest_cards=680 root_cards=9 proxy_cards=506 groups=64 depth=6 root_area_ratio=1.000000 max_merge_area_error=0.00000037
+mg2_a08_bounds mesh=1635 support_error_max=9.13087368 geometric_error_max=3.54750991 fixed_center_radius_max=7.46496964 tight_radius_max=7.22734356
+mg2_a10_optical mesh=1635 atlas_coverage=0.467041 merges=63 optical_dominant=5 coverage_error_max=1.82981384 normal_error_max=0.14451316 uv_frame_error_max=0.66860646 optical_error_max=1.82981384 geometric_error_max=3.54750991
+lod24_xr_loading frames=289 stage=0 rendered=1
+lod24_xr_loading frames=361 stage=0 rendered=1
+lod24_xr_loading frames=433 stage=0 rendered=1
+lod24_xr_loading frames=505 stage=0 rendered=1
+lod24_xr_loading frames=577 stage=0 rendered=1
+lod24_xr_loading frames=649 stage=0 rendered=1
+lod24_xr_loading frames=721 stage=0 rendered=1
+lod24_xr_loading frames=793 stage=0 rendered=1
+lod24_xr_loading frames=865 stage=0 rendered=1
+lod24_xr_loading frames=937 stage=0 rendered=1
+mg2_a09_hierarchy mesh=1612 part=bark source_triangles=21816 finest_triangles=21816 root_triangles=81 hierarchy_triangles=43363 groups=27 root_groups=1 clusters=626 refinement_depth=8 authored_cuts=2 dag_payload_bytes=2573636 validated=1
+mg2_a09_hierarchy mesh=1613 part=foliage source_triangles=2642 finest_triangles=2642 root_triangles=34 hierarchy_triangles=5166 groups=128 root_groups=1 clusters=191 refinement_depth=7 authored_cuts=0 dag_payload_bytes=475272 validated=1
+mg2_a09_hierarchy mesh=1614 part=bark source_triangles=29888 finest_triangles=29888 root_triangles=53 hierarchy_triangles=59312 groups=35 root_groups=1 clusters=874 refinement_depth=9 authored_cuts=2 dag_payload_bytes=3551664 validated=1
+mg2_a09_hierarchy mesh=1615 part=foliage source_triangles=3666 finest_triangles=3666 root_triangles=34 hierarchy_triangles=6584 groups=128 root_groups=1 clusters=191 refinement_depth=7 authored_cuts=0 dag_payload_bytes=605728 validated=1
+mg2_a09_hierarchy mesh=1616 part=bark source_triangles=15660 finest_triangles=15660 root_triangles=58 hierarchy_triangles=31134 groups=18 root_groups=1 clusters=443 refinement_depth=8 authored_cuts=2 dag_payload_bytes=1792408 validated=1
+mg2_a09_hierarchy mesh=1617 part=foliage source_triangles=1320 finest_triangles=1320 root_triangles=18 hierarchy_triangles=2318 groups=64 root_groups=1 clusters=95 refinement_depth=6 authored_cuts=0 dag_payload_bytes=213256 validated=1
+mg2_a09_hierarchy mesh=1618 part=bark source_triangles=16180 finest_triangles=16180 root_triangles=60 hierarchy_triangles=32167 groups=20 root_groups=1 clusters=449 refinement_depth=8 authored_cuts=2 dag_payload_bytes=1897924 validated=1
+mg2_a09_hierarchy mesh=1619 part=foliage source_triangles=1910 finest_triangles=1910 root_triangles=26 hierarchy_triangles=3330 groups=64 root_groups=1 clusters=95 refinement_depth=6 authored_cuts=0 dag_payload_bytes=306360 validated=1
+mg2_a09_hierarchy mesh=1620 part=bark source_triangles=20016 finest_triangles=20016 root_triangles=74 hierarchy_triangles=39801 groups=25 root_groups=1 clusters=581 refinement_depth=8 authored_cuts=2 dag_payload_bytes=2364332 validated=1
+mg2_a09_hierarchy mesh=1621 part=foliage source_triangles=2434 finest_triangles=2434 root_triangles=38 hierarchy_triangles=5050 groups=128 root_groups=1 clusters=191 refinement_depth=7 authored_cuts=0 dag_payload_bytes=464600 validated=1
+mg2_a09_hierarchy mesh=1622 part=bark source_triangles=12396 finest_triangles=12396 root_triangles=45 hierarchy_triangles=24629 groups=16 root_groups=1 clusters=355 refinement_depth=8 authored_cuts=2 dag_payload_bytes=1434428 validated=1
+mg2_a09_hierarchy mesh=1623 part=foliage source_triangles=1000 finest_triangles=1000 root_triangles=48 hierarchy_triangles=1642 groups=32 root_groups=1 clusters=47 refinement_depth=5 authored_cuts=0 dag_payload_bytes=151064 validated=1
+mg2_a09_hierarchy mesh=1624 part=bark source_triangles=20984 finest_triangles=20984 root_triangles=76 hierarchy_triangles=41637 groups=24 root_groups=1 clusters=597 refinement_depth=8 authored_cuts=2 dag_payload_bytes=2472164 validated=1
+mg2_a09_hierarchy mesh=1625 part=foliage source_triangles=2530 finest_triangles=2530 root_triangles=32 hierarchy_triangles=5022 groups=127 root_groups=1 clusters=190 refinement_depth=7 authored_cuts=0 dag_payload_bytes=462024 validated=1
+mg2_a09_hierarchy mesh=1626 part=bark source_triangles=21708 finest_triangles=21708 root_triangles=77 hierarchy_triangles=43054 groups=26 root_groups=1 clusters=627 refinement_depth=8 authored_cuts=2 dag_payload_bytes=2553928 validated=1
+mg2_a09_hierarchy mesh=1627 part=foliage source_triangles=2642 finest_triangles=2642 root_triangles=36 hierarchy_triangles=5260 groups=128 root_groups=1 clusters=191 refinement_depth=7 authored_cuts=0 dag_payload_bytes=483920 validated=1
+mg2_a09_hierarchy mesh=1628 part=bark source_triangles=13860 finest_triangles=13860 root_triangles=49 hierarchy_triangles=27579 groups=19 root_groups=1 clusters=402 refinement_depth=8 authored_cuts=2 dag_payload_bytes=1585348 validated=1
+mg2_a09_hierarchy mesh=1629 part=foliage source_triangles=1112 finest_triangles=1112 root_triangles=18 hierarchy_triangles=2036 groups=64 root_groups=1 clusters=95 refinement_depth=6 authored_cuts=0 dag_payload_bytes=187312 validated=1
+mg2_a09_hierarchy mesh=1630 part=bark source_triangles=19424 finest_triangles=19424 root_triangles=71 hierarchy_triangles=38537 groups=24 root_groups=1 clusters=554 refinement_depth=8 authored_cuts=2 dag_payload_bytes=2289364 validated=1
+mg2_a09_hierarchy mesh=1631 part=foliage source_triangles=2346 finest_triangles=2346 root_triangles=34 hierarchy_triangles=4884 groups=128 root_groups=1 clusters=191 refinement_depth=7 authored_cuts=0 dag_payload_bytes=449328 validated=1
+mg2_a09_hierarchy mesh=1632 part=bark source_triangles=22468 finest_triangles=22468 root_triangles=83 hierarchy_triangles=44640 groups=26 root_groups=1 clusters=621 refinement_depth=8 authored_cuts=2 dag_payload_bytes=2641000 validated=1
+mg2_a09_hierarchy mesh=1633 part=foliage source_triangles=2742 finest_triangles=2742 root_triangles=30 hierarchy_triangles=5368 groups=128 root_groups=1 clusters=191 refinement_depth=7 authored_cuts=0 dag_payload_bytes=493856 validated=1
+mg2_a09_hierarchy mesh=1634 part=bark source_triangles=16296 finest_triangles=16296 root_triangles=59 hierarchy_triangles=32389 groups=19 root_groups=1 clusters=462 refinement_depth=8 authored_cuts=2 dag_payload_bytes=1869468 validated=1
+mg2_a09_hierarchy mesh=1635 part=foliage source_triangles=1360 finest_triangles=1360 root_triangles=18 hierarchy_triangles=2372 groups=64 root_groups=1 clusters=95 refinement_depth=6 authored_cuts=0 dag_payload_bytes=218224 validated=1
+mg2_a05_bake profile=opaque cluster_triangles=128 cluster_vertices=128 group_target=32 normal_weight=0.5 uv_weight=0.5 uv_protect=0x78 sloppy=1 error_clamped=1 fold_meshes=978 meshes=1513 source_triangles=4755942 finest_triangles=4755942 groups=8256 clusters=153111 hierarchy_triangles=9393616 root_groups=1513 root_triangles=69067 max_depth=11
+mg2_a05_bake profile=masked cluster_triangles=128 cluster_vertices=128 group_target=32 normal_weight=0.5 uv_weight=0.7 uv_protect=0x78 sloppy=0 error_clamped=1 fold_meshes=3 meshes=3 source_triangles=182 finest_triangles=182 groups=4 clusters=5 hierarchy_triangles=237 root_groups=15 root_triangles=493 max_depth=1
+startup_checkpoint=omm_hierarchy_ready
+startup_checkpoint=omm_cpu_begin mesh=1613 unique=2 degenerate=0
+startup_checkpoint=omm_cpu_ready
+startup_checkpoint=omm_cpu_begin mesh=1615 unique=2 degenerate=0
+startup_checkpoint=omm_cpu_ready
+startup_checkpoint=omm_cpu_begin mesh=1617 unique=2 degenerate=0
+startup_checkpoint=omm_cpu_ready
+startup_checkpoint=omm_gpu_submit
+startup_checkpoint=omm_gpu_ready
+lod24_xr_loading frames=1009 stage=0 rendered=1
+lod24_xr_loading frames=1081 stage=0 rendered=1
+lod24_xr_loading frames=1153 stage=0 rendered=1
+lod24_xr_loading frames=1225 stage=0 rendered=1
+lod24_xr_loading frames=1297 stage=0 rendered=1
+lod24_xr_loading frames=1369 stage=0 rendered=1
+lod24_xr_loading frames=1441 stage=0 rendered=1
+lod24_xr_loading frames=1513 stage=0 rendered=1
+lod24_xr_loading frames=1585 stage=0 rendered=1
+lod24_xr_loading frames=1657 stage=0 rendered=1
+lod24_xr_loading frames=1729 stage=0 rendered=1
+lod24_xr_loading frames=1801 stage=0 rendered=1
+lod24_xr_loading frames=1873 stage=0 rendered=1
+lod24_xr_loading frames=1945 stage=0 rendered=1
+lod24_xr_loading frames=2017 stage=0 rendered=1
+lod24_xr_loading frames=2089 stage=0 rendered=1
+lod24_xr_loading frames=2161 stage=0 rendered=1
+lod24_xr_loading frames=2233 stage=0 rendered=1
+arb0_graphics_configure ms=31906 scene_upload_staging_bytes=1807950044 reused_logical_bytes=0 local_usage_bytes=3829190656 nonlocal_usage_bytes=182845440 local_measured=1 nonlocal_measured=1 terrain_meshes=767 terrain_geometry=shared_committed
+startup_checkpoint=graphics_configured
+lod_version=2 extents=20 warmup_s=6 blocks=5 block_s=16 segment_s=4 walk_kmh=2.50 jump_windows=1 jump_prediction_reset=1 mg2_raster_px=2.00 mg2_collective_ray_px=1.00 sun_time=8 dlss=off msaa=1 journal=ram gpu_join=frame_id scene_masks=raster_mg2_ray lights=unchanged resident=unchanged ray_slots=retained
+lod_block=0 scene=all mask=15
+lod_extent published=20 center_x=0.632 center_z=159.083 ground_y=0.583 radius=301.193
+startup_checkpoint=lod22_mg2_catalog_enter
+startup_checkpoint=lod22_catalog_enter
+startup_checkpoint=lod22_catalog_vegetation_snapshot_ready
+startup_checkpoint=lod22_catalog_architecture_binding_ready
+startup_checkpoint=lod22_catalog_worker_launch
+startup_checkpoint=lod22_mg2_catalog_return
+startup_checkpoint=lod22_mg2_retirement_ready
+startup_checkpoint=lod22_mg2_registry_enter
+startup_checkpoint=lod22_mg2_resident_registry_ready
+lod23_mutation_stage pending=1711 growth=0 registry_staged=1711 revision=1711
+startup_checkpoint=lod22_mg2_staged_registry_ready
+startup_checkpoint=lod22_mg2_static_registry_ready
+startup_checkpoint=lod22_initial_selection_launch
+lod23_publication_admission ready=0 serial=0 missing_tiles=4194 missing_static=0
+lod23_catalog revision=2 active_nodes=128 changes=128 triangles=629624 pages=11019 active_routes=0
+lod23_select_stage begin=clear groups=8192 packet_groups=512 prior=0
+lod23_select_stage end=clear ms=8.798 packets=16
+lod23_select_stage begin=prepare groups=3796 packet_groups=512 prior=0
+lod23_select_stage end=prepare ms=1.477 packets=24
+lod23_select_stage begin=traverse groups=242884 packet_groups=2048 prior=0
+lod23_select_stage end=traverse ms=20.424 packets=143
+lod23_select_stage begin=compact groups=3796 packet_groups=512 prior=0
+lod23_select_stage end=compact ms=1.146 packets=151
+lod24_source_arena id=0 vertex_va_bytes=4294901760 index_va_bytes=536870912
+startup_checkpoint=lod22_initial_selection_ready
+startup_checkpoint=lod22_initial_acceleration_launch
+lod24_xr_loading frames=2305 stage=2 rendered=1
+lod24_gpu_packets clas=4 blas=17 new_clas=3319 new_blas=1031 peak_scratch_bytes=6430976
+mg2_a17 valid=1 backend=2 route_only=0 new_clas=3319 new_blas=1031 address_readback_bytes=0 timestamp_readback_bytes=24 fence_complete=1 gpu_address_slots=1031
+mg2_a06_residency validated=1 persistent=1 catalog_bytes=678124788 resident_bytes=64225280 demand_bytes=64225280 unique_clusters=3319 selected_cluster_refs=6234 uploaded_bytes=64225280 retained_bytes=0 evicted_bytes=0 reused_gpu_bytes=0 mapped_blocks=602 gpu_va=18201182208 index_gpu_va=22496149504 vertex_virtual_bytes=4294901760 index_virtual_bytes=536870912 arenas=1
+mg2_a07_shared validated=1 clusters=6234 raster_meshlets=6234 triangles=251385 raster_triangle_copy_bytes=0 raster_remap_copy_bytes=0 ray_index_bytes=0 ray_cluster_bytes=68128 generation_bytes=8714032
+lod23_catalog revision=3 active_nodes=256 changes=128 triangles=628907 pages=12579 active_routes=0
+lod24_publish phase=begin serial=1 arenas=1 fence=199
+lod24_publish phase=arena index=0 vertices=14079006 indices=28741137
+lod24_publish phase=views_ready
+lod23_initial_publication ready=1 missing_routes=0
+lod22_arch_coverage domain=static serial=1 total=0 disabled=0 blend=0 deformed=0 degenerate=0 unregistered=0 eligible_missing=0 routed=0 ray_excluded=0 ray_address_available=0 mesh_material_pairs=0 missing_source_pairs=0
+lod22_arch_coverage domain=resident serial=1 total=246824 disabled=2614 blend=3366 deformed=0 degenerate=0 unregistered=0 eligible_missing=0 routed=240844 ray_excluded=3366 ray_address_available=240844 mesh_material_pairs=478 missing_source_pairs=0
+startup_checkpoint=lod22_initial_mg2_admission_ready
+lod23_catalog revision=4 active_nodes=384 changes=128 triangles=610148 pages=14120 active_routes=0
+lod23_catalog revision=5 active_nodes=512 changes=128 triangles=612049 pages=15660 active_routes=0
+lod23_catalog revision=6 active_nodes=640 changes=128 triangles=609328 pages=17191 active_routes=0
+lod23_catalog revision=7 active_nodes=768 changes=128 triangles=617691 pages=18736 active_routes=0
+lod24_xr_loading frames=2377 stage=3 rendered=1
+lod23_catalog revision=8 active_nodes=896 changes=128 triangles=627496 pages=20296 active_routes=0
+lod23_catalog revision=9 active_nodes=1024 changes=128 triangles=616749 pages=21823 active_routes=0
+lod23_catalog revision=10 active_nodes=1152 changes=128 triangles=582061 pages=23318 active_routes=0
+lod23_catalog revision=11 active_nodes=1280 changes=128 triangles=574059 pages=24810 active_routes=0
+lod23_catalog revision=12 active_nodes=1408 changes=128 triangles=578744 pages=26302 active_routes=0
+lod23_catalog revision=13 active_nodes=1536 changes=128 triangles=577024 pages=27798 active_routes=0
+lod24_xr_loading frames=2449 stage=3 rendered=1
+lod23_catalog revision=14 active_nodes=1664 changes=128 triangles=564640 pages=29292 active_routes=0
+lod23_catalog revision=15 active_nodes=1792 changes=128 triangles=592813 pages=30781 active_routes=0
+lod23_catalog revision=16 active_nodes=1920 changes=128 triangles=616372 pages=32311 active_routes=0
+lod23_catalog revision=17 active_nodes=2048 changes=128 triangles=625085 pages=33860 active_routes=0
+lod23_catalog revision=18 active_nodes=2176 changes=128 triangles=617241 pages=35399 active_routes=0
+lod23_catalog revision=19 active_nodes=2304 changes=128 triangles=614684 pages=36928 active_routes=0
+lod24_xr_loading frames=2521 stage=3 rendered=1
+lod23_catalog revision=20 active_nodes=2432 changes=128 triangles=606817 pages=38441 active_routes=0
+lod23_catalog revision=21 active_nodes=2560 changes=128 triangles=603669 pages=39960 active_routes=0
+lod23_catalog revision=22 active_nodes=2688 changes=128 triangles=621275 pages=41494 active_routes=0
+lod23_catalog revision=23 active_nodes=2816 changes=128 triangles=633495 pages=43031 active_routes=0
+lod24_xr_loading frames=2593 stage=3 rendered=1
+lod23_catalog revision=24 active_nodes=2944 changes=128 triangles=1301346 pages=44849 active_routes=0
+lod23_catalog revision=25 active_nodes=3072 changes=128 triangles=1592401 pages=46811 active_routes=0
+lod23_catalog revision=26 active_nodes=3200 changes=128 triangles=147881 pages=47067 active_routes=0
+lod23_catalog revision=27 active_nodes=3328 changes=128 triangles=132970 pages=47324 active_routes=0
+lod23_catalog revision=28 active_nodes=3456 changes=128 triangles=130793 pages=47583 active_routes=0
+lod23_catalog revision=29 active_nodes=3584 changes=128 triangles=143081 pages=47839 active_routes=0
+lod23_catalog revision=30 active_nodes=3712 changes=128 triangles=168658 pages=48140 active_routes=0
+lod24_xr_loading frames=2665 stage=3 rendered=1
+lod23_catalog revision=31 active_nodes=3840 changes=128 triangles=170057 pages=48557 active_routes=0
+lod22_arch_bake source_cut_triangles=59388 authored_triangles=59360 hidden_contact_triangles=28 cache_hits=239 cache_writes=0 indexed_meshlets=1
+lod24_xr_loading frames=2737 stage=3 rendered=1
+lod23_catalog revision=32 active_nodes=3968 changes=128 triangles=125186 pages=49154 active_routes=0
+lod22_arch_bake source_cut_triangles=146564 authored_triangles=125186 hidden_contact_triangles=112 cache_hits=597 cache_writes=0 indexed_meshlets=1
+lod23_catalog revision=33 active_nodes=4096 changes=128 triangles=123932 pages=49816 active_routes=0
+lod22_arch_bake source_cut_triangles=145292 authored_triangles=123932 hidden_contact_triangles=208 cache_hits=662 cache_writes=0 indexed_meshlets=1
+lod24_xr_loading frames=2809 stage=3 rendered=1
+lod23_catalog revision=34 active_nodes=4224 changes=128 triangles=134213 pages=50415 active_routes=0
+lod22_arch_bake source_cut_triangles=166739 authored_triangles=134213 hidden_contact_triangles=8 cache_hits=599 cache_writes=0 indexed_meshlets=1
+lod24_xr_loading frames=2881 stage=3 rendered=1
+lod23_catalog revision=35 active_nodes=4352 changes=128 triangles=116916 pages=51032 active_routes=0
+lod22_arch_bake source_cut_triangles=138188 authored_triangles=116916 hidden_contact_triangles=28 cache_hits=617 cache_writes=0 indexed_meshlets=1
+lod23_catalog revision=36 active_nodes=4480 changes=128 triangles=124970 pages=51608 active_routes=0
+lod22_arch_bake source_cut_triangles=146300 authored_triangles=124970 hidden_contact_triangles=64 cache_hits=576 cache_writes=0 indexed_meshlets=1
+lod24_xr_loading frames=2953 stage=3 rendered=1
+lod23_catalog revision=37 active_nodes=4608 changes=128 triangles=129548 pages=52277 active_routes=0
+lod22_arch_bake source_cut_triangles=150956 authored_triangles=129548 hidden_contact_triangles=256 cache_hits=669 cache_writes=0 indexed_meshlets=1
+lod24_xr_loading frames=3025 stage=3 rendered=1
+lod23_catalog revision=38 active_nodes=4736 changes=128 triangles=125277 pages=52842 active_routes=0
+lod22_arch_bake source_cut_triangles=136647 authored_triangles=125277 hidden_contact_triangles=4 cache_hits=565 cache_writes=0 indexed_meshlets=1
+lod24_xr_loading frames=3097 stage=3 rendered=1
+lod23_catalog revision=39 active_nodes=4864 changes=128 triangles=392930 pages=53719 active_routes=0
+lod22_arch_bake source_cut_triangles=480152 authored_triangles=392930 hidden_contact_triangles=2408 cache_hits=766 cache_writes=0 indexed_meshlets=1
+lod24_xr_loading frames=3169 stage=3 rendered=1
+lod24_xr_loading frames=3241 stage=3 rendered=1
+lod23_catalog revision=40 active_nodes=4883 changes=19 triangles=757966 pages=54356 active_routes=0
+lod22_arch_bake source_cut_triangles=913962 authored_triangles=757966 hidden_contact_triangles=5980 cache_hits=345 cache_writes=0 indexed_meshlets=1
+lod24_prewarm_order catalog_ready=1 before_final_selection=1
+lod24_xr_loading frames=3313 stage=4 rendered=1
+lod24_xr_loading frames=3385 stage=4 rendered=1
+lod24_xr_loading frames=3457 stage=4 rendered=1
+lod24_prewarm phase=sources_ready ms=3415.0 nodes=4883 pages=54356 tiles=47686 live_tiles=47686 mapped_tiles=47686 uploaded=3060924416 source_clusters=0 new_clas=0 new_blas=0 cache_clas=3319 cache_blas=1031 cache_bytes=29221688 failures=0 reason=none evicted_bytes=0 cache_evictions=0 local_usage=7092228096 local_budget=16026435584 nonlocal_usage=194985984 nonlocal_budget=33518030848
+lod24_xr_loading frames=3529 stage=5 rendered=1
+lod24_xr_loading frames=3601 stage=5 rendered=1
+lod23_omm reused_triangles=10003 unknown_triangles=0
+lod23_omm reused_triangles=11382 unknown_triangles=0
+lod23_omm reused_triangles=11637 unknown_triangles=0
+lod23_omm reused_triangles=11609 unknown_triangles=0
+lod23_omm reused_triangles=11220 unknown_triangles=0
+lod23_omm reused_triangles=11116 unknown_triangles=0
+lod23_omm reused_triangles=11233 unknown_triangles=0
+lod23_omm reused_triangles=10886 unknown_triangles=0
+lod23_omm reused_triangles=11350 unknown_triangles=0
+lod23_omm reused_triangles=11285 unknown_triangles=0
+lod23_omm reused_triangles=11308 unknown_triangles=0
+lod23_omm reused_triangles=11651 unknown_triangles=0
+lod23_omm reused_triangles=11264 unknown_triangles=0
+lod23_omm reused_triangles=10670 unknown_triangles=0
+lod23_omm reused_triangles=9587 unknown_triangles=0
+lod23_omm reused_triangles=9342 unknown_triangles=0
+lod23_omm reused_triangles=9685 unknown_triangles=0
+lod23_omm reused_triangles=9725 unknown_triangles=0
+lod23_omm reused_triangles=9807 unknown_triangles=0
+lod23_omm reused_triangles=9347 unknown_triangles=0
+lod23_omm reused_triangles=2545 unknown_triangles=0
+lod24_xr_loading frames=3673 stage=5 rendered=1
+lod24_prewarm phase=complete ms=5511.2 nodes=4883 pages=54356 tiles=47686 live_tiles=47686 mapped_tiles=47686 uploaded=3060924416 source_clusters=615102 new_clas=611783 new_blas=0 cache_clas=615102 cache_blas=1031 cache_bytes=2763791344 failures=0 reason=none evicted_bytes=0 cache_evictions=0 local_usage=9861062656 local_budget=16026435584 nonlocal_usage=194592768 nonlocal_budget=33518030848
+lod23_mutation_stage pending=0 growth=0 registry_staged=0 revision=3422
+lod23_territorial_publish raster_nodes=0 ray_nodes=0 raster_routes=0 ray_routes=0 raster_suppressed=0 ray_suppressed=0 parked_both=0
+lod22_arch_cut raster_room=0 raster_floor=0 raster_letter=0 raster_logo=0 ray_room=0 ray_floor=0 ray_letter=0 ray_logo=0 raster_routes=0 ray_routes=0 raster_suppressed=0 ray_suppressed=0 parked=0
+lod23_territorial_cut roots=37 visited=7602 selected_nodes=4 collective_routes=110 compact_readback_bytes=40 parked_descendants=0
+lod23_select_stage begin=clear groups=8192 packet_groups=512 prior=1031
+lod23_select_stage end=clear ms=1.936 packets=16
+lod23_select_stage begin=prepare groups=3797 packet_groups=512 prior=1031
+lod23_select_stage end=prepare ms=1.211 packets=24
+lod23_select_stage begin=traverse groups=242994 packet_groups=2048 prior=1031
+lod23_select_stage end=traverse ms=18.329 packets=143
+lod23_select_stage begin=compact groups=3797 packet_groups=512 prior=1031
+lod23_select_stage end=compact ms=2.504 packets=151
+lod24_gpu_packets clas=0 blas=2 new_clas=0 new_blas=110 peak_scratch_bytes=728576
+mg2_a17 valid=1 backend=2 route_only=0 new_clas=0 new_blas=110 address_readback_bytes=0 timestamp_readback_bytes=24 fence_complete=1 gpu_address_slots=1141
+mg2_a06_residency validated=1 persistent=1 catalog_bytes=3130679232 resident_bytes=3125149696 demand_bytes=109772800 unique_clusters=11080 selected_cluster_refs=13995 uploaded_bytes=0 retained_bytes=109772800 evicted_bytes=0 reused_gpu_bytes=0 mapped_blocks=649 gpu_va=18201182208 index_gpu_va=22496149504 vertex_virtual_bytes=4294901760 index_virtual_bytes=536870912 arenas=1
+mg2_a07_shared validated=1 clusters=13995 raster_meshlets=13995 triangles=748055 raster_triangle_copy_bytes=0 raster_remap_copy_bytes=0 ray_index_bytes=0 ray_cluster_bytes=132704 generation_bytes=9033104
+lod24_publish phase=begin serial=2 arenas=1 fence=1929
+lod24_publish phase=arena index=0 vertices=69610023 indices=86569578
+lod24_publish phase=views_ready
+lod23_territorial_publish raster_nodes=4 ray_nodes=4 raster_routes=110 ray_routes=110 raster_suppressed=41753 ray_suppressed=41753 parked_both=41753
+lod22_arch_cut raster_room=0 raster_floor=0 raster_letter=0 raster_logo=4 ray_room=0 ray_floor=0 ray_letter=0 ray_logo=4 raster_routes=110 ray_routes=110 raster_suppressed=41753 ray_suppressed=41753 parked=41753
+lod24_xr_loading frames=3745 stage=5 rendered=1
+lod23_territorial_cut roots=37 visited=7602 selected_nodes=4 collective_routes=110 compact_readback_bytes=40 parked_descendants=41753
+lod23_select_stage begin=clear groups=8192 packet_groups=512 prior=1141
+lod23_select_stage end=clear ms=3.916 packets=16
+lod23_select_stage begin=prepare groups=3145 packet_groups=512 prior=1141
+lod23_select_stage end=prepare ms=1.434 packets=23
+lod23_select_stage begin=traverse groups=201241 packet_groups=2048 prior=1141
+lod23_select_stage end=traverse ms=16.140 packets=122
+lod23_select_stage begin=compact groups=3145 packet_groups=512 prior=1141
+lod23_select_stage end=compact ms=0.976 packets=129
+lod23_registry active=201241 parked=41753 avoided_route_readback_words=83506 fallback_routes_retained=41753
+lod23_territorial_cut roots=37 visited=7602 selected_nodes=4 collective_routes=110 compact_readback_bytes=40 parked_descendants=41753
+lod23_select_stage begin=clear groups=8192 packet_groups=512 prior=1141
+lod23_select_stage end=clear ms=1.868 packets=16
+lod23_select_stage begin=prepare groups=3145 packet_groups=512 prior=1141
+lod23_select_stage end=prepare ms=1.078 packets=23
+lod23_select_stage begin=traverse groups=201241 packet_groups=2048 prior=1141
+lod23_select_stage end=traverse ms=16.329 packets=122
+lod23_select_stage begin=compact groups=3145 packet_groups=512 prior=1141
+lod23_select_stage end=compact ms=0.955 packets=129
+lod23_registry active=201241 parked=41753 avoided_route_readback_words=83506 fallback_routes_retained=41753
+lod23_territorial_cut roots=37 visited=7602 selected_nodes=4 collective_routes=110 compact_readback_bytes=40 parked_descendants=41753
+lod23_select_stage begin=clear groups=8192 packet_groups=512 prior=1141
+lod23_select_stage end=clear ms=3.127 packets=16
+lod23_select_stage begin=prepare groups=3145 packet_groups=512 prior=1141
+lod23_select_stage end=prepare ms=1.104 packets=23
+lod23_select_stage begin=traverse groups=201241 packet_groups=2048 prior=1141
+lod23_select_stage end=traverse ms=16.354 packets=122
+lod23_select_stage begin=compact groups=3145 packet_groups=512 prior=1141
+lod23_select_stage end=compact ms=0.957 packets=129
+lod23_registry active=201241 parked=41753 avoided_route_readback_words=83506 fallback_routes_retained=41753
+gpu_startup phase=begin xr=3 render=0 direct=88/88 compute=0/0 copy=0/0
+gpu_startup_resident xr=3 render=0 tiles=5004 visible_tiles=4024 cpu_instances=261177 buckets=15 candidates=150853 mg2_raster=1 inside=0 pos=16.000,35.583,-136.718
+lod24_xr_loading frames=3817 stage=6 rendered=1
+mg2_a16 ray_capacity frame_slot=0 ptlas=1 previous=0 required=414464 capacity=524288 raster_capacity=262144 result_bytes=121654784 scratch_bytes=9602432 allocation_ms=7.221
+mg2_a12 render=0 tiles=5004 resident_slots=260645 material_keys=207 deformation_keys=0 ray_ack_tiles=5004 summary_tile_walks=0 ray_ack_extra_walks=0
+mg2_a16 ptlas_full render=0 frame_slot=0 slots=414464 capacity=524288 writes=414464 spare_skipped=109824
+mg2_a19 render=0 completed=0 pending=0 shader_only=0 other=0 exact_resources=0 heap_fence=0 copy_nodes=0 copy_gated=0 copy_fence=0 waits_copy=0 waits_compute=0 waits_direct=0 global_waits=0
+gpu_startup_batch render=0 queue=0 signal=1 passes=1 first=Upload last=Upload
+gpu_startup_batch render=0 queue=1 signal=1 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=0 queue=2 signal=89 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=0 queue=1 signal=2 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=0 queue=2 signal=90 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=0 queue=2 signal=91 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=0 queue=1 signal=3 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=0 queue=1 signal=4 passes=1 first=DeformCull last=DeformCull
+gpu_startup_batch render=0 queue=1 signal=5 passes=1 first=DXR.Acceleration last=DXR.Acceleration
+gpu_startup_batch render=0 queue=1 signal=6 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=0 queue=2 signal=92 passes=1 first=Depth last=Depth
+gpu_startup_batch render=0 queue=2 signal=93 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=0 queue=1 signal=7 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=0 queue=1 signal=8 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=0 queue=2 signal=94 passes=3 first=Optical.Initialize last=VRS.Build
+gpu_startup_batch render=0 queue=2 signal=95 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=0 queue=2 signal=96 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=0 queue=2 signal=97 passes=5 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=3 render=0 direct=88/88 compute=0/0 copy=0/0
+gpu_startup phase=after_submit xr=3 render=0 direct=90/97 compute=3/8 copy=1/1
+lod24_operational_frame slot=0 slots=0x1 serial=2 stable=1 ray_ready=1 ptlas=1 ray_slots=414464 ms=1117.4 active=201241 parked=41753 local_usage=10299629568 local_budget=16026435584 nonlocal_usage=235569152
+gpu_startup phase=begin xr=4 render=1 direct=98/98 compute=9/9 copy=2/2
+gpu_startup_resident xr=4 render=1 tiles=5004 visible_tiles=4024 cpu_instances=261177 buckets=15 candidates=150853 mg2_raster=1 inside=0 pos=16.000,35.583,-136.718
+mg2_a16 ray_capacity frame_slot=1 ptlas=1 previous=0 required=414464 capacity=524288 raster_capacity=262144 result_bytes=121654784 scratch_bytes=9602432 allocation_ms=7.693
+mg2_a16 ptlas_full render=1 frame_slot=1 slots=414464 capacity=524288 writes=414464 spare_skipped=109824
+gpu_startup_batch render=1 queue=0 signal=3 passes=1 first=Upload last=Upload
+gpu_startup_batch render=1 queue=1 signal=10 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=1 queue=2 signal=99 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=1 queue=1 signal=11 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=1 queue=2 signal=100 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=1 queue=2 signal=101 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=1 queue=1 signal=12 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=1 queue=1 signal=13 passes=1 first=DeformCull last=DeformCull
+gpu_startup_batch render=1 queue=1 signal=14 passes=1 first=DXR.Acceleration last=DXR.Acceleration
+gpu_startup_batch render=1 queue=1 signal=15 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=1 queue=2 signal=102 passes=1 first=Depth last=Depth
+gpu_startup_batch render=1 queue=2 signal=103 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=1 queue=1 signal=16 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=1 queue=1 signal=17 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=1 queue=2 signal=104 passes=1 first=Solar.Visibility last=Solar.Visibility
+gpu_startup_batch render=1 queue=2 signal=105 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=1 queue=2 signal=106 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=1 queue=2 signal=107 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=4 render=1 direct=98/98 compute=9/9 copy=2/2
+gpu_startup phase=after_submit xr=4 render=1 direct=100/107 compute=12/17 copy=3/3
+lod24_operational_frame slot=1 slots=0x3 serial=2 stable=1 ray_ready=1 ptlas=1 ray_slots=414464 ms=266.1 active=201241 parked=41753 local_usage=10585923584 local_budget=16026435584 nonlocal_usage=242823168
+gpu_startup phase=begin xr=5 render=2 direct=108/108 compute=18/18 copy=4/4
+gpu_startup_resident xr=5 render=2 tiles=5004 visible_tiles=4024 cpu_instances=261177 buckets=15 candidates=150853 mg2_raster=1 inside=0 pos=16.000,35.583,-136.718
+mg2_a16 ray_capacity frame_slot=2 ptlas=1 previous=0 required=414464 capacity=524288 raster_capacity=262144 result_bytes=121654784 scratch_bytes=9602432 allocation_ms=6.647
+mg2_a16 ptlas_full render=2 frame_slot=2 slots=414464 capacity=524288 writes=414464 spare_skipped=109824
+gpu_startup_batch render=2 queue=0 signal=5 passes=1 first=Upload last=Upload
+gpu_startup_batch render=2 queue=1 signal=19 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=2 queue=2 signal=109 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=2 queue=1 signal=20 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=2 queue=2 signal=110 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=2 queue=2 signal=111 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=2 queue=1 signal=21 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=2 queue=1 signal=22 passes=1 first=DeformCull last=DeformCull
+gpu_startup_batch render=2 queue=1 signal=23 passes=1 first=DXR.Acceleration last=DXR.Acceleration
+gpu_startup_batch render=2 queue=1 signal=24 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=2 queue=2 signal=112 passes=1 first=Depth last=Depth
+gpu_startup_batch render=2 queue=2 signal=113 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=2 queue=1 signal=25 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=2 queue=1 signal=26 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=2 queue=2 signal=114 passes=1 first=Solar.Visibility last=Solar.Visibility
+gpu_startup_batch render=2 queue=2 signal=115 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=2 queue=2 signal=116 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=2 queue=2 signal=117 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=5 render=2 direct=108/108 compute=18/18 copy=4/4
+gpu_startup phase=after_submit xr=5 render=2 direct=110/117 compute=21/26 copy=5/5
+lod24_operational_frame slot=2 slots=0x7 serial=2 stable=1 ray_ready=1 ptlas=1 ray_slots=414464 ms=265.8 active=201241 parked=41753 local_usage=10872250368 local_budget=16026435584 nonlocal_usage=249012224
+lod24_world_gate ready=1 prewarm_complete=1 operational_complete=1 slots=0x7 serial=2 active=201241 parked=41753 pending=0 world_submitted=0
+lod24_loading_finished ms=22660.2 operational_complete=1 world_submitted=0
+etape=attente_image
+lod22_startup xr_running=1 stages=0x0 source_pages=54356 publications=2 registry=201241 requests=5 retries=0 routed=242994 selected=242994 pending=0 failure=aucune code=0 required_bytes=9961472 available_bytes=6154014720
+startup_checkpoint=lod22_xr_begin_enter
+xr_startup_begin_enter
+startup_checkpoint=lod22_xr_begin_return
+xr_startup_begin_return xr=6 wants_render=1 focused=1
+startup_checkpoint=lod22_building_tick_enter
+startup_checkpoint=lod22_building_tick_return
+sf8_optical far_m=1024 residency_input_m=400 steps=20
+startup_checkpoint=lod22_graphics_prepare_enter
+startup_checkpoint=lod22_graphics_prepare_ready
+startup_checkpoint=lod22_xr_acquire_enter
+startup_checkpoint=lod22_xr_acquired
+startup_checkpoint=lod22_graphics_render_enter
+gpu_startup phase=begin xr=6 render=3 direct=118/118 compute=27/27 copy=6/6
+lod23_territorial_cut roots=37 visited=7602 selected_nodes=4 collective_routes=110 compact_readback_bytes=40 parked_descendants=41753
+gpu_startup_resident xr=6 render=3 tiles=5004 visible_tiles=4024 cpu_instances=261177 buckets=15 candidates=150853 mg2_raster=1 inside=0 pos=16.000,35.583,-136.718
+lod23_select_stage begin=clear groups=8192 packet_groups=512 prior=1141
+lod23_select_stage end=clear ms=2.023 packets=16
+lod23_select_stage begin=prepare groups=3145 packet_groups=512 prior=1141
+lod23_select_stage end=prepare ms=1.121 packets=23
+lod23_select_stage begin=traverse groups=201241 packet_groups=2048 prior=1141
+gpu_startup_batch render=3 queue=0 signal=7 passes=1 first=Upload last=Upload
+gpu_startup_batch render=3 queue=1 signal=28 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=3 queue=2 signal=119 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=3 queue=1 signal=29 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=3 queue=2 signal=120 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=3 queue=2 signal=121 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=3 queue=1 signal=30 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=3 queue=1 signal=31 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=3 queue=2 signal=122 passes=1 first=Depth last=Depth
+gpu_startup_batch render=3 queue=2 signal=123 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=3 queue=1 signal=32 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=3 queue=1 signal=33 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=3 queue=2 signal=124 passes=1 first=Solar.Visibility last=Solar.Visibility
+gpu_startup_batch render=3 queue=2 signal=125 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=3 queue=2 signal=126 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=3 queue=2 signal=127 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=6 render=3 direct=118/118 compute=27/27 copy=6/6
+gpu_startup phase=after_submit xr=6 render=3 direct=118/127 compute=27/33 copy=7/7
+startup_checkpoint=lod22_graphics_render_return
+startup_checkpoint=lod22_xr_end_enter
+startup_checkpoint=lod22_xr_end_return
+startup_checkpoint=lod22_first_submitted
+xr_startup_end xr=6 prepared=1 submitted=1
+prism_optical=3 sample_1_per_256=1 solar_requests=9475 solar_rays=12524 reflection_requests=9 reflection_rays=9 solar_shared=5 solar_bypass=0 solar_nonopaque_candidates=142 reflection_nonopaque_candidates=0 solar_prepass_rays=4823 solar_screen_shared=1213 solar_screen_rejected=4138 solar_stereo_reused=3097 solar_resolved_reads=5337 solar_resolve_rays=8391 solar_pixel_fallback=4138 solar_temporal_attempts=0 solar_temporal_hits=0 solar_temporal_misses=0 solar_receivers_admitted=12701 solar_material_rejected=311 solar_light_rejected=682
+prism_depth=3 candidates=151156 submitted=105169 native_meshlets=2330 mg2_meshlets=145875 rejected=59901 occluders=241 occluded=41241 color_only=0 raster_candidates=0 raster_triangles=0 raster_rejected_instances=0 raster_rejected_meshlets=0 depth_building_meshlets=9752 depth_forest_meshlets=135776
+xr_startup_begin_enter
+xr_startup_begin_return xr=7 wants_render=1 focused=1
+gpu_startup phase=begin xr=7 render=4 direct=122/127 compute=33/33 copy=7/7
+gpu_startup_resident xr=7 render=4 tiles=5004 visible_tiles=4024 cpu_instances=261177 buckets=15 candidates=150853 mg2_raster=1 inside=0 pos=16.000,35.583,-136.718
+gpu_startup_batch render=4 queue=0 signal=8 passes=1 first=Upload last=Upload
+gpu_startup_batch render=4 queue=1 signal=34 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=4 queue=2 signal=128 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=4 queue=1 signal=35 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=4 queue=2 signal=129 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=4 queue=2 signal=130 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=4 queue=1 signal=36 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=4 queue=1 signal=37 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=4 queue=2 signal=131 passes=1 first=Depth last=Depth
+gpu_startup_batch render=4 queue=2 signal=132 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=4 queue=1 signal=38 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=4 queue=1 signal=39 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=4 queue=2 signal=133 passes=1 first=Solar.Visibility last=Solar.Visibility
+gpu_startup_batch render=4 queue=2 signal=134 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=4 queue=2 signal=135 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=4 queue=2 signal=136 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=7 render=4 direct=122/127 compute=33/33 copy=7/7
+gpu_startup phase=after_submit xr=7 render=4 direct=122/136 compute=33/39 copy=8/8
+xr_startup_end xr=7 prepared=1 submitted=1
+xr_startup_begin_enter
+xr_startup_begin_return xr=8 wants_render=1 focused=1
+gpu_startup phase=begin xr=8 render=5 direct=131/136 compute=38/39 copy=8/8
+gpu_startup_resident xr=8 render=5 tiles=5004 visible_tiles=4024 cpu_instances=261177 buckets=15 candidates=150853 mg2_raster=1 inside=0 pos=16.000,35.583,-136.718
+gpu_startup_batch render=5 queue=0 signal=9 passes=1 first=Upload last=Upload
+gpu_startup_batch render=5 queue=1 signal=40 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=5 queue=2 signal=137 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=5 queue=1 signal=41 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=5 queue=2 signal=138 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=5 queue=2 signal=139 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=5 queue=1 signal=42 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=5 queue=1 signal=43 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=5 queue=2 signal=140 passes=1 first=Depth last=Depth
+gpu_startup_batch render=5 queue=2 signal=141 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=5 queue=1 signal=44 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=5 queue=1 signal=45 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=5 queue=2 signal=142 passes=1 first=Solar.Visibility last=Solar.Visibility
+gpu_startup_batch render=5 queue=2 signal=143 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=5 queue=2 signal=144 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=5 queue=2 signal=145 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=8 render=5 direct=131/136 compute=39/39 copy=8/8
+gpu_startup phase=after_submit xr=8 render=5 direct=131/145 compute=39/45 copy=9/9
+xr_startup_end xr=8 prepared=1 submitted=1
+prism_gpu=6 direct_ms=59.7430 compute_ms=7.8928 direct_span_ms=60.4643 compute_span_ms=26.1317 opaque_ms=0.1319 resident_ms=31.3622 tail_ms=0.6959 transparent_ms=0.6957 depth_ms=19.9535 seed_ms=0.2514 remaining_ms=19.0326 tlas_build_ms=-1.0000 tlas_update_ms=-1.0000 reflection_post_ms=0.1065 present_ms=0.5765 solar_visibility_ms=7.3126 raster_cull_ms=0.0025 raster_direct_total_ms=0.0120 gpu_frame_span_ms=62.7418 gpu_image_span_ms=62.7418 direct_compute_overlap_ms=5.4933 dynamic_blas_ms=-1.0000
+xr_startup_begin_enter
+lod23_select_stage end=traverse ms=125.404 packets=122
+lod23_select_stage begin=compact groups=3145 packet_groups=512 prior=1141
+lod23_select_stage end=compact ms=7.924 packets=129
+xr_startup_begin_return xr=9 wants_render=1 focused=1
+gpu_startup phase=begin xr=9 render=6 direct=138/145 compute=43/45 copy=9/9
+gpu_startup_resident xr=9 render=6 tiles=5004 visible_tiles=4024 cpu_instances=261177 buckets=15 candidates=150853 mg2_raster=1 inside=0 pos=16.000,35.583,-136.718
+gpu_startup_batch render=6 queue=0 signal=10 passes=1 first=Upload last=Upload
+gpu_startup_batch render=6 queue=1 signal=46 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=6 queue=2 signal=146 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=6 queue=1 signal=47 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=6 queue=2 signal=147 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=6 queue=2 signal=148 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=6 queue=1 signal=48 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=6 queue=1 signal=49 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=6 queue=2 signal=149 passes=1 first=Depth last=Depth
+gpu_startup_batch render=6 queue=2 signal=150 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=6 queue=1 signal=50 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=6 queue=1 signal=51 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=6 queue=2 signal=151 passes=1 first=Solar.Visibility last=Solar.Visibility
+gpu_startup_batch render=6 queue=2 signal=152 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=6 queue=2 signal=153 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=6 queue=2 signal=154 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=9 render=6 direct=138/145 compute=43/45 copy=9/9
+gpu_startup phase=after_submit xr=9 render=6 direct=140/154 compute=44/51 copy=10/10
+xr_startup_end xr=9 prepared=1 submitted=1
+prism_gpu=7 direct_ms=59.1766 compute_ms=10.1657 direct_span_ms=60.2802 compute_span_ms=42.8298 opaque_ms=0.1449 resident_ms=31.2876 tail_ms=0.7658 transparent_ms=0.7657 depth_ms=19.6703 seed_ms=0.2151 remaining_ms=18.6105 tlas_build_ms=-1.0000 tlas_update_ms=-1.0000 reflection_post_ms=0.1009 present_ms=0.5741 solar_visibility_ms=7.4121 raster_cull_ms=0.0015 raster_direct_total_ms=0.0128 gpu_frame_span_ms=78.5555 gpu_image_span_ms=78.5555 direct_compute_overlap_ms=6.2692 dynamic_blas_ms=-1.0000
+xr_startup_begin_enter
+lod23_registry active=201241 parked=41753 avoided_route_readback_words=83506 fallback_routes_retained=41753
+xr_startup_begin_return xr=10 wants_render=1 focused=1
+gpu_startup phase=begin xr=10 render=7 direct=147/154 compute=48/51 copy=10/10
+gpu_startup_resident xr=10 render=7 tiles=5004 visible_tiles=4024 cpu_instances=261177 buckets=15 candidates=150853 mg2_raster=1 inside=0 pos=16.000,35.583,-136.718
+gpu_startup_batch render=7 queue=0 signal=11 passes=1 first=Upload last=Upload
+gpu_startup_batch render=7 queue=1 signal=52 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=7 queue=2 signal=155 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=7 queue=1 signal=53 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=7 queue=2 signal=156 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=7 queue=2 signal=157 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=7 queue=1 signal=54 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=7 queue=1 signal=55 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=7 queue=2 signal=158 passes=1 first=Depth last=Depth
+gpu_startup_batch render=7 queue=2 signal=159 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=7 queue=1 signal=56 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=7 queue=1 signal=57 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=7 queue=2 signal=160 passes=1 first=Solar.Visibility last=Solar.Visibility
+gpu_startup_batch render=7 queue=2 signal=161 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=7 queue=2 signal=162 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=7 queue=2 signal=163 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=10 render=7 direct=147/154 compute=49/51 copy=10/10
+gpu_startup phase=after_submit xr=10 render=7 direct=149/163 compute=49/57 copy=11/11
+xr_startup_end xr=10 prepared=1 submitted=1
+prism_gpu=8 direct_ms=56.3823 compute_ms=10.2789 direct_span_ms=57.2013 compute_span_ms=46.0501 opaque_ms=0.1381 resident_ms=28.7737 tail_ms=0.5461 transparent_ms=0.5460 depth_ms=21.1304 seed_ms=0.2032 remaining_ms=20.1535 tlas_build_ms=-1.0000 tlas_update_ms=-1.0000 reflection_post_ms=0.0914 present_ms=0.5753 solar_visibility_ms=5.8256 raster_cull_ms=0.0017 raster_direct_total_ms=0.0112 gpu_frame_span_ms=77.8737 gpu_image_span_ms=77.8737 direct_compute_overlap_ms=6.4589 dynamic_blas_ms=-1.0000
+xr_startup_begin_enter
+xr_startup_begin_return xr=11 wants_render=1 focused=1
+gpu_startup phase=begin xr=11 render=8 direct=156/163 compute=55/57 copy=11/11
+lod23_territorial_cut roots=37 visited=7602 selected_nodes=4 collective_routes=110 compact_readback_bytes=40 parked_descendants=41753
+gpu_startup_resident xr=11 render=8 tiles=5004 visible_tiles=4024 cpu_instances=261177 buckets=15 candidates=150853 mg2_raster=1 inside=0 pos=16.000,35.583,-136.718
+lod23_select_stage begin=clear groups=8192 packet_groups=512 prior=1141
+gpu_startup_batch render=8 queue=0 signal=12 passes=1 first=Upload last=Upload
+gpu_startup_batch render=8 queue=1 signal=58 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=8 queue=2 signal=164 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=8 queue=1 signal=59 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=8 queue=2 signal=165 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=8 queue=2 signal=166 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=8 queue=1 signal=60 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=8 queue=1 signal=61 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=8 queue=2 signal=167 passes=1 first=Depth last=Depth
+gpu_startup_batch render=8 queue=2 signal=168 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=8 queue=1 signal=62 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=8 queue=1 signal=63 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=8 queue=2 signal=169 passes=2 first=Optical.Initialize last=Solar.Visibility
+gpu_startup_batch render=8 queue=2 signal=170 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=8 queue=2 signal=171 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=8 queue=2 signal=172 passes=4 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=11 render=8 direct=156/163 compute=55/57 copy=11/11
+gpu_startup phase=after_submit xr=11 render=8 direct=156/172 compute=55/63 copy=12/12
+xr_startup_end xr=11 prepared=1 submitted=1
+prism_gpu=9 direct_ms=50.4747 compute_ms=6.3089 direct_span_ms=51.0847 compute_span_ms=52.5811 opaque_ms=0.1339 resident_ms=28.7857 tail_ms=0.5966 transparent_ms=0.5964 depth_ms=14.9700 seed_ms=0.2097 remaining_ms=14.2100 tlas_build_ms=-1.0000 tlas_update_ms=-1.0000 reflection_post_ms=0.0853 present_ms=0.5784 solar_visibility_ms=5.7898 raster_cull_ms=0.0012 raster_direct_total_ms=0.0115 gpu_frame_span_ms=89.7245 gpu_image_span_ms=89.7245 direct_compute_overlap_ms=5.2462 dynamic_blas_ms=-1.0000
+xr_startup_begin_enter
+lod23_select_stage end=clear ms=28.118 packets=16
+lod23_select_stage begin=prepare groups=3145 packet_groups=512 prior=1141
+lod23_select_stage end=prepare ms=20.294 packets=23
+lod23_select_stage begin=traverse groups=201241 packet_groups=2048 prior=1141
+xr_startup_begin_return xr=12 wants_render=1 focused=1
+gpu_startup phase=begin xr=12 render=9 direct=165/172 compute=61/63 copy=12/12
+gpu_startup_resident xr=12 render=9 tiles=5004 visible_tiles=4024 cpu_instances=261177 buckets=15 candidates=150853 mg2_raster=1 inside=0 pos=16.000,35.583,-136.718
+gpu_startup_batch render=9 queue=0 signal=13 passes=1 first=Upload last=Upload
+gpu_startup_batch render=9 queue=1 signal=64 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=9 queue=2 signal=173 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=9 queue=1 signal=65 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=9 queue=2 signal=174 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=9 queue=2 signal=175 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=9 queue=1 signal=66 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=9 queue=1 signal=67 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=9 queue=2 signal=176 passes=1 first=Depth last=Depth
+gpu_startup_batch render=9 queue=2 signal=177 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=9 queue=1 signal=68 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=9 queue=1 signal=69 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=9 queue=2 signal=178 passes=1 first=Solar.Visibility last=Solar.Visibility
+gpu_startup_batch render=9 queue=2 signal=179 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=9 queue=2 signal=180 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=9 queue=2 signal=181 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=12 render=9 direct=165/172 compute=61/63 copy=12/12
+gpu_startup phase=after_submit xr=12 render=9 direct=165/181 compute=61/69 copy=13/13
+xr_startup_end xr=12 prepared=1 submitted=1
+prism_gpu=10 direct_ms=57.1622 compute_ms=6.1134 direct_span_ms=58.1434 compute_span_ms=54.0522 opaque_ms=0.1329 resident_ms=32.0165 tail_ms=0.6742 transparent_ms=0.6740 depth_ms=17.6692 seed_ms=0.1942 remaining_ms=16.9677 tlas_build_ms=-1.0000 tlas_update_ms=-1.0000 reflection_post_ms=0.0904 present_ms=0.5773 solar_visibility_ms=6.5380 raster_cull_ms=0.0010 raster_direct_total_ms=0.0142 gpu_frame_span_ms=95.7850 gpu_image_span_ms=95.7850 direct_compute_overlap_ms=5.0312 dynamic_blas_ms=-1.0000
+prism_depth=11 candidates=151156 submitted=105169 native_meshlets=2330 mg2_meshlets=145875 rejected=59901 occluders=241 occluded=41241 color_only=0 raster_candidates=0 raster_triangles=0 raster_rejected_instances=0 raster_rejected_meshlets=0 depth_building_meshlets=9752 depth_forest_meshlets=135776
+xr_startup_begin_enter
+xr_startup_begin_return xr=13 wants_render=1 focused=1
+gpu_startup phase=begin xr=13 render=10 direct=174/181 compute=67/69 copy=13/13
+gpu_startup_resident xr=13 render=10 tiles=5004 visible_tiles=4024 cpu_instances=261177 buckets=15 candidates=150853 mg2_raster=1 inside=0 pos=16.000,35.583,-136.718
+gpu_startup_batch render=10 queue=0 signal=14 passes=1 first=Upload last=Upload
+gpu_startup_batch render=10 queue=1 signal=70 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=10 queue=2 signal=182 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=10 queue=1 signal=71 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=10 queue=2 signal=183 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=10 queue=2 signal=184 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=10 queue=1 signal=72 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=10 queue=1 signal=73 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=10 queue=2 signal=185 passes=1 first=Depth last=Depth
+gpu_startup_batch render=10 queue=2 signal=186 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=10 queue=1 signal=74 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=10 queue=1 signal=75 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=10 queue=2 signal=187 passes=1 first=Solar.Visibility last=Solar.Visibility
+gpu_startup_batch render=10 queue=2 signal=188 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=10 queue=2 signal=189 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=10 queue=2 signal=190 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=13 render=10 direct=174/181 compute=67/69 copy=13/13
+gpu_startup phase=after_submit xr=13 render=10 direct=174/190 compute=67/75 copy=14/14
+xr_startup_end xr=13 prepared=1 submitted=1
+prism_gpu=11 direct_ms=59.5965 compute_ms=7.0483 direct_span_ms=60.7230 compute_span_ms=61.5341 opaque_ms=0.1309 resident_ms=30.8911 tail_ms=0.8205 transparent_ms=0.8203 depth_ms=19.7624 seed_ms=0.2052 remaining_ms=18.6688 tlas_build_ms=-1.0000 tlas_update_ms=-1.0000 reflection_post_ms=0.0939 present_ms=0.5784 solar_visibility_ms=8.2999 raster_cull_ms=0.0016 raster_direct_total_ms=0.0142 gpu_frame_span_ms=104.0077 gpu_image_span_ms=104.0077 direct_compute_overlap_ms=5.7408 dynamic_blas_ms=-1.0000
+prism_optical=11 sample_1_per_256=1 solar_requests=9276 solar_rays=12232 reflection_requests=12 reflection_rays=12 solar_shared=5 solar_bypass=0 solar_nonopaque_candidates=114 reflection_nonopaque_candidates=0 solar_prepass_rays=4654 solar_screen_shared=1289 solar_screen_rejected=4025 solar_stereo_reused=3030 solar_resolved_reads=5251 solar_resolve_rays=4826 solar_pixel_fallback=4025 solar_temporal_attempts=3386 solar_temporal_hits=3386 solar_temporal_misses=0 solar_receivers_admitted=12531 solar_material_rejected=309 solar_light_rejected=674
+xr_startup_begin_enter
+xr_startup_begin_return xr=14 wants_render=1 focused=1
+gpu_startup phase=begin xr=14 render=11 direct=183/190 compute=73/75 copy=14/14
+gpu_startup_resident xr=14 render=11 tiles=5004 visible_tiles=4024 cpu_instances=261177 buckets=15 candidates=150853 mg2_raster=1 inside=0 pos=16.000,35.583,-136.718
+gpu_startup_batch render=11 queue=0 signal=15 passes=1 first=Upload last=Upload
+gpu_startup_batch render=11 queue=1 signal=76 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=11 queue=2 signal=191 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=11 queue=1 signal=77 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=11 queue=2 signal=192 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=11 queue=2 signal=193 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=11 queue=1 signal=78 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=11 queue=1 signal=79 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=11 queue=2 signal=194 passes=1 first=Depth last=Depth
+gpu_startup_batch render=11 queue=2 signal=195 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=11 queue=1 signal=80 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=11 queue=1 signal=81 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=11 queue=2 signal=196 passes=1 first=Solar.Visibility last=Solar.Visibility
+gpu_startup_batch render=11 queue=2 signal=197 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=11 queue=2 signal=198 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=11 queue=2 signal=199 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=14 render=11 direct=183/190 compute=73/75 copy=14/14
+gpu_startup phase=after_submit xr=14 render=11 direct=183/199 compute=73/81 copy=15/15
+xr_startup_end xr=14 prepared=1 submitted=1
+prism_gpu=12 direct_ms=60.7282 compute_ms=8.0981 direct_span_ms=61.7391 compute_span_ms=62.2897 opaque_ms=0.1279 resident_ms=31.9384 tail_ms=0.7447 transparent_ms=0.7446 depth_ms=19.9298 seed_ms=0.2132 remaining_ms=18.8955 tlas_build_ms=-1.0000 tlas_update_ms=-1.0000 reflection_post_ms=0.0887 present_ms=0.5772 solar_visibility_ms=8.2086 raster_cull_ms=0.0019 raster_direct_total_ms=0.0100 gpu_frame_span_ms=107.6063 gpu_image_span_ms=107.6063 direct_compute_overlap_ms=6.6940 dynamic_blas_ms=-1.0000
+xr_startup_begin_enter
+lod23_select_stage end=traverse ms=147.843 packets=122
+lod23_select_stage begin=compact groups=3145 packet_groups=512 prior=1141
+lod23_select_stage end=compact ms=15.543 packets=129
+xr_startup_begin_return xr=15 wants_render=1 focused=1
+gpu_startup phase=begin xr=15 render=12 direct=192/199 compute=79/81 copy=15/15
+gpu_startup_resident xr=15 render=12 tiles=5004 visible_tiles=4024 cpu_instances=261177 buckets=15 candidates=150853 mg2_raster=1 inside=0 pos=16.000,35.583,-136.718
+gpu_startup_batch render=12 queue=0 signal=16 passes=1 first=Upload last=Upload
+gpu_startup_batch render=12 queue=1 signal=82 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=12 queue=2 signal=200 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=12 queue=1 signal=83 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=12 queue=2 signal=201 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=12 queue=2 signal=202 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=12 queue=1 signal=84 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=12 queue=1 signal=85 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=12 queue=2 signal=203 passes=1 first=Depth last=Depth
+gpu_startup_batch render=12 queue=2 signal=204 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=12 queue=1 signal=86 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=12 queue=1 signal=87 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=12 queue=2 signal=205 passes=1 first=Solar.Visibility last=Solar.Visibility
+gpu_startup_batch render=12 queue=2 signal=206 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=12 queue=2 signal=207 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=12 queue=2 signal=208 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=15 render=12 direct=194/199 compute=80/81 copy=15/15
+gpu_startup phase=after_submit xr=15 render=12 direct=194/208 compute=80/87 copy=16/16
+xr_startup_end xr=15 prepared=1 submitted=1
+prism_gpu=13 direct_ms=61.4667 compute_ms=6.6497 direct_span_ms=63.5773 compute_span_ms=61.7369 opaque_ms=0.1348 resident_ms=34.5059 tail_ms=0.6858 transparent_ms=0.6856 depth_ms=21.1676 seed_ms=0.1986 remaining_ms=19.0581 tlas_build_ms=-1.0000 tlas_update_ms=-1.0000 reflection_post_ms=0.0853 present_ms=0.5775 solar_visibility_ms=6.2979 raster_cull_ms=0.0011 raster_direct_total_ms=0.0103 gpu_frame_span_ms=112.1265 gpu_image_span_ms=112.1265 direct_compute_overlap_ms=5.1848 dynamic_blas_ms=-1.0000
+xr_startup_begin_enter
+lod23_registry active=201241 parked=41753 avoided_route_readback_words=83506 fallback_routes_retained=41753
+xr_startup_begin_return xr=16 wants_render=1 focused=1
+gpu_startup phase=begin xr=16 render=13 direct=200/208 compute=82/87 copy=16/16
+gpu_startup_resident xr=16 render=13 tiles=5004 visible_tiles=4024 cpu_instances=261177 buckets=15 candidates=150853 mg2_raster=1 inside=0 pos=16.000,35.583,-136.718
+gpu_startup_batch render=13 queue=0 signal=17 passes=1 first=Upload last=Upload
+gpu_startup_batch render=13 queue=1 signal=88 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=13 queue=2 signal=209 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=13 queue=1 signal=89 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=13 queue=2 signal=210 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=13 queue=2 signal=211 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=13 queue=1 signal=90 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=13 queue=1 signal=91 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=13 queue=2 signal=212 passes=1 first=Depth last=Depth
+gpu_startup_batch render=13 queue=2 signal=213 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=13 queue=1 signal=92 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=13 queue=1 signal=93 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=13 queue=2 signal=214 passes=1 first=Solar.Visibility last=Solar.Visibility
+gpu_startup_batch render=13 queue=2 signal=215 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=13 queue=2 signal=216 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=13 queue=2 signal=217 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=16 render=13 direct=201/208 compute=85/87 copy=16/16
+gpu_startup phase=after_submit xr=16 render=13 direct=201/217 compute=85/93 copy=17/17
+xr_startup_end xr=16 prepared=1 submitted=1
+prism_gpu=14 direct_ms=51.5374 compute_ms=6.3186 direct_span_ms=52.1222 compute_span_ms=57.7601 opaque_ms=0.1275 resident_ms=28.2923 tail_ms=0.9401 transparent_ms=0.9399 depth_ms=14.6022 seed_ms=0.2116 remaining_ms=13.8444 tlas_build_ms=-1.0000 tlas_update_ms=-1.0000 reflection_post_ms=0.0894 present_ms=0.5786 solar_visibility_ms=7.3814 raster_cull_ms=0.0010 raster_direct_total_ms=0.0108 gpu_frame_span_ms=97.0161 gpu_image_span_ms=97.0161 direct_compute_overlap_ms=5.1441 dynamic_blas_ms=-1.0000
+xr_startup_begin_enter
+xr_startup_begin_return xr=17 wants_render=1 focused=1
+gpu_startup phase=begin xr=17 render=14 direct=209/217 compute=88/93 copy=17/17
+lod23_territorial_cut roots=37 visited=7602 selected_nodes=4 collective_routes=110 compact_readback_bytes=40 parked_descendants=41753
+gpu_startup_resident xr=17 render=14 tiles=5004 visible_tiles=4024 cpu_instances=261177 buckets=15 candidates=150853 mg2_raster=1 inside=0 pos=16.000,35.583,-136.718
+lod23_select_stage begin=clear groups=8192 packet_groups=512 prior=1141
+gpu_startup_batch render=14 queue=0 signal=18 passes=1 first=Upload last=Upload
+gpu_startup_batch render=14 queue=1 signal=94 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=14 queue=2 signal=218 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=14 queue=1 signal=95 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=14 queue=2 signal=219 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=14 queue=2 signal=220 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=14 queue=1 signal=96 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=14 queue=1 signal=97 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=14 queue=2 signal=221 passes=1 first=Depth last=Depth
+gpu_startup_batch render=14 queue=2 signal=222 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=14 queue=1 signal=98 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=14 queue=1 signal=99 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=14 queue=2 signal=223 passes=1 first=Solar.Visibility last=Solar.Visibility
+gpu_startup_batch render=14 queue=2 signal=224 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=14 queue=2 signal=225 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=14 queue=2 signal=226 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=17 render=14 direct=210/217 compute=91/93 copy=17/17
+gpu_startup phase=after_submit xr=17 render=14 direct=210/226 compute=91/99 copy=18/18
+xr_startup_end xr=17 prepared=1 submitted=1
+prism_gpu=15 direct_ms=49.5951 compute_ms=7.5290 direct_span_ms=50.1526 compute_span_ms=52.1699 opaque_ms=0.1278 resident_ms=28.2658 tail_ms=0.5795 transparent_ms=0.5794 depth_ms=14.5004 seed_ms=0.2020 remaining_ms=13.7826 tlas_build_ms=-1.0000 tlas_update_ms=-1.0000 reflection_post_ms=0.0788 present_ms=0.5766 solar_visibility_ms=5.8567 raster_cull_ms=0.0013 raster_direct_total_ms=0.0108 gpu_frame_span_ms=85.6221 gpu_image_span_ms=85.6221 direct_compute_overlap_ms=5.3126 dynamic_blas_ms=-1.0000
+xr_startup_begin_enter
+lod23_select_stage end=clear ms=20.145 packets=16
+lod23_select_stage begin=prepare groups=3145 packet_groups=512 prior=1141
+lod23_select_stage end=prepare ms=19.229 packets=23
+lod23_select_stage begin=traverse groups=201241 packet_groups=2048 prior=1141
+xr_startup_begin_return xr=18 wants_render=1 focused=1
+gpu_startup phase=begin xr=18 render=15 direct=219/226 compute=96/99 copy=18/18
+gpu_startup_resident xr=18 render=15 tiles=5004 visible_tiles=4024 cpu_instances=261177 buckets=15 candidates=150853 mg2_raster=1 inside=0 pos=16.000,35.583,-136.718
+gpu_startup_batch render=15 queue=0 signal=19 passes=1 first=Upload last=Upload
+gpu_startup_batch render=15 queue=1 signal=100 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=15 queue=2 signal=227 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=15 queue=1 signal=101 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=15 queue=2 signal=228 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=15 queue=2 signal=229 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=15 queue=1 signal=102 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=15 queue=1 signal=103 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=15 queue=2 signal=230 passes=1 first=Depth last=Depth
+gpu_startup_batch render=15 queue=2 signal=231 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=15 queue=1 signal=104 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=15 queue=1 signal=105 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=15 queue=2 signal=232 passes=1 first=Solar.Visibility last=Solar.Visibility
+gpu_startup_batch render=15 queue=2 signal=233 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=15 queue=2 signal=234 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=15 queue=2 signal=235 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=18 render=15 direct=219/226 compute=97/99 copy=18/18
+gpu_startup phase=after_submit xr=18 render=15 direct=219/235 compute=97/105 copy=19/19
+xr_startup_end xr=18 prepared=1 submitted=1
+prism_gpu=16 direct_ms=56.8566 compute_ms=6.1583 direct_span_ms=59.1247 compute_span_ms=54.0770 opaque_ms=0.1436 resident_ms=32.0315 tail_ms=0.9202 transparent_ms=0.9200 depth_ms=18.5135 seed_ms=0.2142 remaining_ms=16.3261 tlas_build_ms=-1.0000 tlas_update_ms=-1.0000 reflection_post_ms=0.2375 present_ms=0.5810 solar_visibility_ms=6.4381 raster_cull_ms=0.0016 raster_direct_total_ms=0.0107 gpu_frame_span_ms=96.9455 gpu_image_span_ms=96.9455 direct_compute_overlap_ms=4.7990 dynamic_blas_ms=-1.0000
+xr_startup_begin_enter
+xr_startup_begin_return xr=19 wants_render=1 focused=1
+gpu_startup phase=begin xr=19 render=16 direct=227/235 compute=100/105 copy=19/19
+gpu_startup_resident xr=19 render=16 tiles=5004 visible_tiles=4024 cpu_instances=261177 buckets=15 candidates=150853 mg2_raster=1 inside=0 pos=16.000,35.583,-136.718
+gpu_startup_batch render=16 queue=0 signal=20 passes=1 first=Upload last=Upload
+gpu_startup_batch render=16 queue=1 signal=106 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=16 queue=2 signal=236 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=16 queue=1 signal=107 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=16 queue=2 signal=237 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=16 queue=2 signal=238 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=16 queue=1 signal=108 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=16 queue=1 signal=109 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=16 queue=2 signal=239 passes=1 first=Depth last=Depth
+gpu_startup_batch render=16 queue=2 signal=240 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=16 queue=1 signal=110 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=16 queue=1 signal=111 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=16 queue=2 signal=241 passes=2 first=Optical.Initialize last=Solar.Visibility
+gpu_startup_batch render=16 queue=2 signal=242 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=16 queue=2 signal=243 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=16 queue=2 signal=244 passes=4 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=19 render=16 direct=228/235 compute=103/105 copy=19/19
+gpu_startup phase=after_submit xr=19 render=16 direct=228/244 compute=103/111 copy=20/20
+xr_startup_end xr=19 prepared=1 submitted=1
+prism_gpu=17 direct_ms=60.2265 compute_ms=7.7081 direct_span_ms=61.1228 compute_span_ms=61.9387 opaque_ms=0.1340 resident_ms=31.1991 tail_ms=0.8041 transparent_ms=0.8039 depth_ms=19.9025 seed_ms=0.2103 remaining_ms=18.8406 tlas_build_ms=-1.0000 tlas_update_ms=-1.0000 reflection_post_ms=0.0887 present_ms=0.5775 solar_visibility_ms=8.2930 raster_cull_ms=0.0015 raster_direct_total_ms=0.0107 gpu_frame_span_ms=107.3022 gpu_image_span_ms=107.3022 direct_compute_overlap_ms=6.3447 dynamic_blas_ms=-1.0000
+xr_startup_begin_enter
+xr_startup_begin_return xr=20 wants_render=1 focused=1
+gpu_startup phase=begin xr=20 render=17 direct=237/244 compute=109/111 copy=20/20
+gpu_startup_resident xr=20 render=17 tiles=5004 visible_tiles=4024 cpu_instances=261177 buckets=15 candidates=150853 mg2_raster=1 inside=0 pos=16.000,35.583,-136.718
+lod23_select_stage end=traverse ms=143.583 packets=122
+lod23_select_stage begin=compact groups=3145 packet_groups=512 prior=1141
+gpu_startup_batch render=17 queue=0 signal=21 passes=1 first=Upload last=Upload
+gpu_startup_batch render=17 queue=1 signal=112 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=17 queue=2 signal=245 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=17 queue=1 signal=113 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=17 queue=2 signal=246 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=17 queue=2 signal=247 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=17 queue=1 signal=114 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=17 queue=1 signal=115 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=17 queue=2 signal=248 passes=1 first=Depth last=Depth
+gpu_startup_batch render=17 queue=2 signal=249 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=17 queue=1 signal=116 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=17 queue=1 signal=117 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=17 queue=2 signal=250 passes=1 first=Solar.Visibility last=Solar.Visibility
+gpu_startup_batch render=17 queue=2 signal=251 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=17 queue=2 signal=252 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=17 queue=2 signal=253 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=20 render=17 direct=237/244 compute=109/111 copy=20/20
+gpu_startup phase=after_submit xr=20 render=17 direct=237/253 compute=109/117 copy=21/21
+xr_startup_end xr=20 prepared=1 submitted=1
+prism_gpu=18 direct_ms=61.4244 compute_ms=7.3499 direct_span_ms=62.6684 compute_span_ms=62.0867 opaque_ms=0.1297 resident_ms=32.4200 tail_ms=0.8185 transparent_ms=0.8183 depth_ms=21.6176 seed_ms=0.2021 remaining_ms=20.4892 tlas_build_ms=-1.0000 tlas_update_ms=-1.0000 reflection_post_ms=0.0908 present_ms=0.5776 solar_visibility_ms=6.7272 raster_cull_ms=0.0014 raster_direct_total_ms=0.0109 gpu_frame_span_ms=111.0925 gpu_image_span_ms=111.0925 direct_compute_overlap_ms=5.5232 dynamic_blas_ms=-1.0000
+prism_depth=19 candidates=151156 submitted=105169 native_meshlets=2330 mg2_meshlets=145875 rejected=59901 occluders=241 occluded=41241 color_only=0 raster_candidates=0 raster_triangles=0 raster_rejected_instances=0 raster_rejected_meshlets=0 depth_building_meshlets=9752 depth_forest_meshlets=135776
+xr_startup_begin_enter
+lod23_select_stage end=compact ms=1855.453 packets=129
+xr_startup_begin_return xr=21 wants_render=1 focused=1
+gpu_failure phase=D3D12 device removed hr=0x887a0006
+dred_begin reason=0x887a0006 observed=0x887a0006
+dred_list queue=? list=? completed=13 total=14 has_counter=1
+dred_op index=7 operation=45 completed=1
+dred_op index=8 operation=45 completed=1
+dred_op index=9 operation=45 completed=1
+dred_op index=10 operation=45 completed=1
+dred_op index=11 operation=45 completed=1
+dred_op index=12 operation=45 completed=1
+dred_op index=13 operation=5 completed=0
+dred_list queue=? list=? completed=0 total=11 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=10 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=28 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=13 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=29 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=14 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=1 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_list queue=? list=? completed=0 total=3439 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=51 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=15 completed=0
+dred_op index=2 operation=8 completed=0
+dred_op index=3 operation=15 completed=0
+dred_op index=4 operation=8 completed=0
+dred_op index=5 operation=1 completed=0
+dred_list queue=? list=? completed=0 total=14 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=18 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=14 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=11 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=10 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=26 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=29 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=14 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=1 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_list queue=? list=? completed=0 total=3437 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=51 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=15 completed=0
+dred_op index=2 operation=8 completed=0
+dred_op index=3 operation=15 completed=0
+dred_op index=4 operation=8 completed=0
+dred_op index=5 operation=1 completed=0
+dred_list queue=? list=? completed=0 total=2 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=7 completed=0
+dred_list queue=? list=? completed=0 total=34 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=42 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=18 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=40 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=24 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=6 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=6 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=9 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=6 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=34 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=42 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_nodes_examined=81
+dred_page_fault_va=0x0
+dred_end
+erreur=D3D12 device removed (HRESULT 0x887A0006)
+capture=aucune
