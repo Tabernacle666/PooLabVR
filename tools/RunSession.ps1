@@ -84,10 +84,17 @@ try {
     if ($Nsight) {
         $metadata['exit_code'] = $null # nsys status is not necessarily the application exit code.
         $metadata['nsight'] = $profile
+        Write-OasisNsightSqliteSummary -Folder $folder -Profile $profile
         $summary = @('Nsight Systems capture', ('status=' + $profile.status), ('profiler_exit_code=' + $profile.profiler_exit_code), ('report=' + $profile.report), ('sqlite=' + $profile.sqlite), ('version=' + $profile.version), ('trace_sources=' + ($profile.trace_sources -join ',')), ('omitted_options=' + ($profile.omitted_options -join ',')), ('error=' + $profile.error))
-        foreach ($name in @('profile.stderr.txt','profile.stdout.txt','export.stderr.txt','gpu-before.txt')) {
-            $file = Join-Path (Join-Path $folder 'nsight') $name
-            if (Test-Path -LiteralPath $file) { $summary += @('', $name); $summary += @(Get-Content -LiteralPath $file -Tail 60) }
+        $attempts=@()
+        if ($profile.first_attempt) {$attempts+=@($profile.first_attempt)}
+        $attempts+=@($profile)
+        foreach ($attempt in $attempts) {
+            $summary+=@('',('attempt='+$attempt.trace_mode),('status='+$attempt.status),('exit='+$attempt.profiler_exit_code),('report='+$attempt.report))
+            foreach ($name in @('profile.stderr.txt','profile.stdout.txt','export.stderr.txt','gpu-before.txt')) {
+                $file = Join-Path (Join-Path $folder $attempt.directory) $name
+                if (Test-Path -LiteralPath $file) { $summary += @('', ($attempt.directory+'/'+$name)); $summary += @(Get-Content -LiteralPath $file -Tail 25) }
+            }
         }
         $summary | Set-Content -LiteralPath (Join-Path $folder 'nsight-summary.log') -Encoding UTF8
     }

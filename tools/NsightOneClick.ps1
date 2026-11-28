@@ -46,6 +46,7 @@ try {
     }
     try {$nsys=Find-OasisNsys} catch {
         if ($env:OASIS_NSYS_EXE) {throw}
+        Write-Host $_.Exception.Message
         Install-NvidiaMsi 'https://developer.nvidia.com/downloads/assets/tools/secure/nsight-systems/2026_6/nsightsystems-2026.6.1.251-39333969.msi' 'NsightSystems-2026.6.1'
         $nsys=Find-OasisNsys
     }
@@ -55,12 +56,7 @@ try {
     if (!$NoBuild) {$runner+='-Build'}
     & powershell.exe @runner
     $runCode=$LASTEXITCODE
-    # Graphics is useful for subsequent offline inspection. Installation is best effort
-    # after capture; do not touch an existing Aftermath whitelist or driver settings.
-    $graphics=@(Get-ChildItem -LiteralPath (Join-Path $env:ProgramFiles 'NVIDIA Corporation') -Directory -ErrorAction SilentlyContinue | Where-Object {$_.Name -like '*Nsight Graphics*'})
-    if (!$graphics.Count) {
-        try {Install-NvidiaMsi 'https://developer.nvidia.com/downloads/assets/tools/secure/nsight-graphics/2026_4_0/windows_x64/nvidia_nsight_graphics_2026.4.0.26300-windows_x64.msi' 'NsightGraphics-2026.4'} catch {Write-Host "Graphics non installe : $($_.Exception.Message)"}
-    }
+    # Graphics is not needed for the Systems capture. No automatic download.
     exit $runCode
 } catch {
     Write-Host "[OASIS NSIGHT] $($_.Exception.Message)"
