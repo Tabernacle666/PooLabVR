@@ -74,32 +74,31 @@ try {
     $profile = $null
     if ($Nsight) {
         $profile = Invoke-OasisNsight -Nsys $nsys -Exe $exe -Bin $bin -Folder $folder
-        $code = $profile.profiler_exit_code
-        if ($code -eq 0 -and $profile.status -ne 'captured') { $code = 1 }
+        $code = if ($null -eq $profile.application_exit_code) { 1 } else { $profile.application_exit_code }
     } else {
         $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive','--diagnostic',('"' + $folder + '"')) -Wait -PassThru
         $code = $process.ExitCode
     }
     $metadata = [ordered]@{mode=$Mode;revision=$env:OASIS_SOURCE_REVISION;checkout_revision=$checkoutRevision;exe_sha256=$exeHash;dirty=$env:OASIS_SOURCE_DIRTY;exit_code=$code;date=(Get-Date).ToString('o')}
     if ($Nsight) {
-        $metadata['exit_code'] = $null # nsys status is not necessarily the application exit code.
+        $metadata['exit_code'] = $profile.application_exit_code
         $metadata['nsight'] = $profile
-        Write-OasisNsightSqliteSummary -Folder $folder -Profile $profile
         $summary = @('Nsight Systems capture', ('status=' + $profile.status), ('profiler_exit_code=' + $profile.profiler_exit_code), ('report=' + $profile.report), ('sqlite=' + $profile.sqlite), ('version=' + $profile.version), ('trace_sources=' + ($profile.trace_sources -join ',')), ('omitted_options=' + ($profile.omitted_options -join ',')), ('error=' + $profile.error))
-        $attempts=@()
-        if ($profile.first_attempt) {$attempts+=@($profile.first_attempt)}
-        $attempts+=@($profile)
-        foreach ($attempt in $attempts) {
-            $summary+=@('',('attempt='+$attempt.trace_mode),('status='+$attempt.status),('exit='+$attempt.profiler_exit_code),('report='+$attempt.report))
-            foreach ($name in @('profile.stderr.txt','profile.stdout.txt','export.stderr.txt','gpu-before.txt')) {
-                $file = Join-Path (Join-Path $folder $attempt.directory) $name
-                if (Test-Path -LiteralPath $file) { $summary += @('', ($attempt.directory+'/'+$name)); $summary += @(Get-Content -LiteralPath $file -Tail 25) }
-            }
+        $summary+=@(('application_exit_code='+$profile.application_exit_code),('oasis_log_present='+$profile.oasis_log_present),('application_error='+$profile.application_error))
+        foreach ($name in @('collector.json','profile.stderr.txt','profile.stdout.txt')) {
+            $file=Join-Path (Join-Path $folder 'nsight') $name
+            if (Test-Path -LiteralPath $file) {$summary+=@('', $name);$summary+=@(Get-Content -LiteralPath $file -Tail 35)}
         }
+        # Application Error / WER events can identify the failing module independently of profiler.
+        try {
+            $since=[datetime]::Parse($profile.started_utc).ToLocalTime()
+            $events=@(Get-WinEvent -FilterHashtable @{LogName='Application';Id=1000,1001;StartTime=$since} -ErrorAction SilentlyContinue | Where-Object {$_.Message -match '(?i)OASIS\.exe|nsys\.exe|Nsight'} | Select-Object -First 8)
+            foreach ($event in $events) {$summary+=@('',('event_id='+$event.Id),('event_time='+$event.TimeCreated.ToString('o')),$event.Message)}
+        } catch {}
         $summary | Set-Content -LiteralPath (Join-Path $folder 'nsight-summary.log') -Encoding UTF8
     }
     $metadata | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $folder 'session.json') -Encoding UTF8
-    if ($Nsight) { Write-Host "Fin profilage ($code). Journaux et captures : $folder" } else { Write-Host "Fin OASIS ($code). Journaux et captures : $folder" }
+    if ($Nsight) { Write-Host "Fin OASIS ($code), capture $($profile.status). Journaux : $folder" } else { Write-Host "Fin OASIS ($code). Journaux et captures : $folder" }
     # Consolidate actual runtime material omissions in the post-compile ticket.
     # The session commit continues to contain logs and metadata only.
     try {
@@ -120,7 +119,7 @@ try {
         }
     } catch {Write-Host "Billet materiaux : $($_.Exception.Message)"}
     $comment = if ($Auto -or $Nsight) { '' } else { Read-Host 'Commentaire du commit local (Entree = commentaire automatique)' }
-    if ([string]::IsNullOrWhiteSpace($comment)) { $comment = "OASIS session $Mode $stamp (exit $code)" ; if ($Nsight) { $comment = "OASIS Nsight $Mode $stamp (profiler exit $code)" } }
+    if ([string]::IsNullOrWhiteSpace($comment)) { $comment = "OASIS session $Mode $stamp (exit $code)" ; if ($Nsight) { $comment = "OASIS Nsight $Mode $stamp (app exit $code; capture $($profile.status))" } }
     # Only session logs and provenance metadata belong in Git.
     # Other modes may retain local screenshots. Loop never creates them.
     $files = @(Get-ChildItem -LiteralPath $folder -File | Where-Object { $_.Extension -eq '.log' -or $_.Name -eq 'session.json' } | ForEach-Object { $_.FullName })
