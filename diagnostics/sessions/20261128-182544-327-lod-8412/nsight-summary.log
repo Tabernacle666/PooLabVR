@@ -1,0 +1,199 @@
+﻿Nsight Systems capture
+status=partial_report
+profiler_exit_code=0
+report=nsight/OASIS.nsys-rep
+sqlite=
+version=2026.6.1
+trace_sources=wddm
+omitted_options=
+error=
+application_exit_code=-1073740791
+oasis_log_present=True
+application_error=
+application_seconds=119.175
+coverage_complete=True
+lod_complete=False
+lod_segments=0
+
+collector.json
+{
+    "status":  "finished",
+    "exit_code":  0,
+    "arguments":  [
+                      "profile",
+                      "--trace=wddm",
+                      "--sample=none",
+                      "--cpuctxsw=none",
+                      "--stop-on-exit=true",
+                      "--wait=primary",
+                      "--wddm-memory-trace=false",
+                      "--wddm-additional-events=false",
+                      "--stats=false",
+                      "--export=none",
+                      "--output",
+                      "\"D:\\GITLINK\\PooLabVR\\diagnostics\\sessions\\20261128-182544-327-lod-8412\\nsight\\OASIS\"",
+                      "\"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\"",
+                      "-NoProfile",
+                      "-ExecutionPolicy",
+                      "Bypass",
+                      "-File",
+                      "\"D:\\GITLINK\\PooLabVR\\tools\\NsightPassive.ps1\"",
+                      "-Folder",
+                      "\"D:\\GITLINK\\PooLabVR\\diagnostics\\sessions\\20261128-182544-327-lod-8412\"",
+                      "-LauncherId",
+                      "8412",
+                      "-Sentinel"
+                  ],
+    "start_utc":  "2026-11-28T23:25:49.6704903Z",
+    "end_utc":  "2026-11-28T23:28:05.7705073Z",
+    "error":  null,
+    "cutoff":  null,
+    "survey_exit_code":  null
+}
+
+profile.stderr.txt
+
+profile.stdout.txt
+Collecting data...
+Generating 'C:\Users\toaster\AppData\Local\nsys-toaster\nsys-report-3787.qdstrm'
+
+[1/1] [0%                          ] OASIS.nsys-rep
+[1/1] [0%                          ] OASIS.nsys-rep
+[1/1] [1%                          ] OASIS.nsys-rep
+[1/1] [2%                          ] OASIS.nsys-rep
+[1/1] [======35%                   ] OASIS.nsys-rep
+[1/1] [=================74%        ] OASIS.nsys-rep
+[1/1] [====================85%     ] OASIS.nsys-rep
+[1/1] [========================98% ] OASIS.nsys-rep
+[1/1] [========================99% ] OASIS.nsys-rep
+[1/1] [========================100%] OASIS.nsys-rep
+[1/1] [========================100%] OASIS.nsys-rep
+Generated:
+	D:\GITLINK\PooLabVR\diagnostics\sessions\20261128-182544-327-lod-8412\nsight\OASIS.nsys-rep
+
+survey.stderr.txt
+
+survey.stdout.txt (first 250 lines)
+Platform
+OS: Windows 10.0.19045
+CPU Core Count: 12
+GPU Count: 2
+GPU 1: NVIDIA GeForce RTX 5060 Ti (UUID: 993fc954-e72f-e287-92a3-28e1858bf576)
+GPU 2: NVIDIA GeForce RTX 5060 Ti (UUID: 00000000-0000-0000-0000-000000000000)
+
+Capture
+Requested Event Types: Wddm
+Start Trigger: Immediate
+Stop Trigger: Delayed
+Duration (s): 119.869
+Lost Events: 0
+
+Event Sources
+diagnostics: 35
+etw: 293961
+etw/Microsoft-Windows-DXGI/Adapter: 240
+etw/Microsoft-Windows-DXGI/BindBackBuffersToDwm: 11
+etw/Microsoft-Windows-DXGI/CheckMultiplaneOverlaySupport: 2
+etw/Microsoft-Windows-DXGI/CheckOverlayColorSpaceSupport: 1
+etw/Microsoft-Windows-DXGI/CreateDirectFlipResource: 11
+etw/Microsoft-Windows-DXGI/DWMRedirection: 11
+etw/Microsoft-Windows-DXGI/Factory: 186
+etw/Microsoft-Windows-DXGI/GetFrameStatistics: 6911
+etw/Microsoft-Windows-DXGI/GetMultiplaneOverlayCaps: 11
+etw/Microsoft-Windows-DXGI/JournalEntry: 129
+etw/Microsoft-Windows-DXGI/Output: 116
+etw/Microsoft-Windows-DXGI/Present: 7934
+etw/Microsoft-Windows-DXGI/PresentMultiplaneOverlay: 3210
+etw/Microsoft-Windows-DXGI/PresentMultiplaneOverlayChange: 2
+etw/Microsoft-Windows-DXGI/Profile: 560
+etw/Microsoft-Windows-DXGI/SetColorSpace1: 2634
+etw/Microsoft-Windows-DXGI/SwapChain: 30
+etw/Microsoft-Windows-DXGI/UnBindBackBuffersFromDwm: 12
+etw/Microsoft-Windows-DxgKrnl/AdapterAllocation: 54553
+etw/Microsoft-Windows-DxgKrnl/AllocationFault: 12484
+etw/Microsoft-Windows-DxgKrnl/AssociateDxgSchedulerObject: 450
+etw/Microsoft-Windows-DxgKrnl/Device: 249
+etw/Microsoft-Windows-DxgKrnl/DpiReportAdapter: 12
+etw/Microsoft-Windows-DxgKrnl/EvictAllocation: 3889
+etw/Microsoft-Windows-DxgKrnl/MarkAllocation: 12733
+etw/Microsoft-Windows-DxgKrnl/PageInAllocation: 12544
+etw/Microsoft-Windows-DxgKrnl/PagingOpFlushTlb: 44471
+etw/Microsoft-Windows-DxgKrnl/PagingOpInitContextResource: 8
+etw/Microsoft-Windows-DxgKrnl/PagingOpNotifyResidency: 62
+etw/Microsoft-Windows-DxgKrnl/PagingOpSysmemCommit: 1056
+etw/Microsoft-Windows-DxgKrnl/PagingOpSysmemUncommit: 1144
+etw/Microsoft-Windows-DxgKrnl/PagingOpUpdatePageTable: 75926
+etw/Microsoft-Windows-DxgKrnl/PagingOpVirtualFill: 7969
+etw/Microsoft-Windows-DxgKrnl/PagingOpVirtualTransfer: 1
+etw/Microsoft-Windows-DxgKrnl/TotalBytesResidentInSegment: 25084
+etw/Microsoft-Windows-DxgKrnl/VidMmEvict: 419
+etw/Microsoft-Windows-DxgKrnl/VidMmProcessBudgetChange: 254
+etw/Microsoft-Windows-DxgKrnl/VidMmProcessUsageChange: 18642
+generic/ETW: 293961
+perf/cpu/sampling: 21393
+trace/wddm: 1158039
+
+SQLite Tables
+ANALYSIS_DETAILS
+COMPOSITE_EVENTS
+DIAGNOSTIC_EVENT
+ETW_EVENTS
+ETW_PROVIDERS
+ETW_TASKS
+GENERIC_EVENT_SOURCES
+GENERIC_EVENT_TYPES
+META_DATA_CAPTURE
+META_DATA_EXPORT
+StringIds
+TARGET_INFO_GPU
+TARGET_INFO_SESSION_START_TIME
+TARGET_INFO_SYSTEM_ENV
+TIME_DOMAIN
+TIME_SYNCHRONIZATION
+ThreadNames
+
+Diagnostics Summary
+  Warning
+    No MMAP events were received for process with pid 0 before attempting to resolve symbol. This might cause symbols to remain unresolved for the process.
+    No MMAP events were received for process with pid 1464 before attempting to resolve symbol. This might cause symbols to remain unresolved for the process.
+    No MMAP events were received for process with pid 2424 before attempting to resolve symbol. This might cause symbols to remain unresolved for the process.
+    No MMAP events were received for process with pid 25272 before attempting to resolve symbol. This might cause symbols to remain unresolved for the process.
+    No MMAP events were received for process with pid 3484 before attempting to resolve symbol. This might cause symbols to remain unresolved for the process.
+    No MMAP events were received for process with pid 35620 before attempting to resolve symbol. This might cause symbols to remain unresolved for the process.
+    No MMAP events were received for process with pid 6080 before attempting to resolve symbol. This might cause symbols to remain unresolved for the process.
+    System profiling might have not been started correctly. (12 times)
+  Info
+    28109 Composite [31] events were discarded because they were outside the report's time range.
+    Number of System events collected: 	115340.
+    Number of System events collected: 	164.
+    Number of System events collected: 	18.
+    Number of System events collected: 	2.
+    Number of System events collected: 	213308.
+    Number of System events collected: 	25425.
+    Number of System events collected: 	294016.
+    Number of System events collected: 	29703.
+    Number of System events collected: 	466835.
+    Number of System events collected: 	533.
+    Number of System events collected: 	5774.
+    Number of System events collected: 	61582.
+    Process 34640 was launched by the profiler
+    Profiling has started.
+    Profiling has stopped.
+
+Applicable Recipes
+gfx_frame_analysis - Analyzes CPU frame timing, slow-frame patterns, and related graphics events.
+gpu_vram_usage_trace - Traces the VRAM usage of GPU workloads, allowing comparison of changes between CPU frames, and identifying issues in resource migration between VRAM and SYSMEM, and with resource allocation & deallocation.
+
+event_id=1000
+event_time=2026-11-28T18:27:43.8284551-05:00
+Faulting application name: OASIS.exe, version: 0.0.0.0, time stamp: 0x6b0b3cdb
+Faulting module name: RuntimeIPCServiceClient_64.dll, version: 208.0.84.535, time stamp: 0xf880ed5e
+Exception code: 0xc0000409
+Fault offset: 0x0000000000248571
+Faulting process id: 0x8b24
+Faulting application start time: 0x01dd7f8fcf57d06d
+Faulting application path: D:\GITLINK\PooLabVR\build\bin\Release\OASIS.exe
+Faulting module path: C:\Program Files\Oculus\Support\oculus-runtime\RuntimeIPCServiceClient_64.dll
+Report Id: 56aef3b4-e94c-413f-9df6-2486bb632e3a
+Faulting package full name: 
+Faulting package-relative application ID: 
