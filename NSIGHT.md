@@ -2,7 +2,7 @@
 
 ## One-click (nice run)
 
-Double-cliquer `nsight.bat` : UAC administrateur (exigence NVIDIA), pull ff-only, détection/installation MSI NVIDIA Systems signée si absente, compilation, capture LOD, export, journal compact, commit automatique et push du seul diagnostic si son parent correspond à origin/main. Graphics est installé si absent après la capture, en best effort. Aucun changement de TDR, pilote ou whitelist Aftermath. Pas de redémarrage forcé. `nsight.bat lod nobuild` conserve le contrôle de provenance de l'exécutable. En cas de blocage MSI/UAC, le script signale l'erreur sans simuler de capture. Les MSI sont conservés dans `.oasis-local/nsight-install`. Windows réel non testé.
+Double-cliquer `nsight.bat` : UAC administrateur (exigence NVIDIA), pull ff-only, détection/installation MSI NVIDIA Systems signée si absente, compilation, capture LOD, export, journal compact, commit local automatique uniquement. Vérifier et pousser manuellement dans GitHub Desktop. Aucun push ni demande interactive d'identifiants par le lanceur ; si le pull nécessite une authentification, effectuer le fetch/pull dans Desktop. Graphics est installé si absent après la capture, en best effort. Aucun changement de TDR, pilote ou whitelist Aftermath. Pas de redémarrage forcé. `nsight.bat lod nobuild` conserve le contrôle de provenance de l'exécutable. En cas de blocage MSI/UAC, le script signale l'erreur sans simuler de capture. Les MSI sont conservés dans `.oasis-local/nsight-install`. Windows réel non testé.
 
 ## Référence et qualification
 
