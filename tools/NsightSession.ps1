@@ -45,129 +45,102 @@ function Find-OasisNsys {
     throw "Nsight Systems $Minimum ou plus recent absent."
 }
 
-function Invoke-OasisNsightAttempt {
-    param([string]$Nsys,[string]$Exe,[string]$Bin,[string]$Folder,[string]$TraceMode='dx12-wddm',[string]$Subdir='nsight')
-    $dir = Join-Path $Folder $Subdir
-    New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    $base = Join-Path $dir 'OASIS'
-    $report = "$base.nsys-rep"
-    $sqlite = "$base.sqlite"
-    $meta = [ordered]@{status='not_started';tool='Nsight Systems';trace_mode=$TraceMode;directory=$Subdir;version=$null;arguments=@();omitted_options=@();trace_sources=@();profiler_exit_code=1;report=$null;report_bytes=$null;report_sha256=$null;sqlite=$null;export_exit_code=$null;started_utc=(Get-Date).ToUniversalTime().ToString('o');ended_utc=$null}
-    try {
-        # Inspect the installed CLI, not the latest online manual. Keep the full
-        # capability list locally and record every omitted option in session.json.
-        $v = Start-Process -FilePath $Nsys -WorkingDirectory $Bin -ArgumentList @('--version') -RedirectStandardOutput (Join-Path $dir 'version.stdout.txt') -RedirectStandardError (Join-Path $dir 'version.stderr.txt') -Wait -PassThru
-        $meta.version = ((Get-Content -LiteralPath (Join-Path $dir 'version.stdout.txt') -Raw) + ' ' + (Get-Content -LiteralPath (Join-Path $dir 'version.stderr.txt') -Raw)).Trim()
-        $h = Start-Process -FilePath $Nsys -WorkingDirectory $Bin -ArgumentList @('profile','--help') -RedirectStandardOutput (Join-Path $dir 'help.stdout.txt') -RedirectStandardError (Join-Path $dir 'help.stderr.txt') -Wait -PassThru
-        $helpText = (Get-Content -LiteralPath (Join-Path $dir 'help.stdout.txt') -Raw) + ' ' + (Get-Content -LiteralPath (Join-Path $dir 'help.stderr.txt') -Raw)
-        if ($h.ExitCode -ne 0 -or $helpText -notmatch '(?<![\w-])--trace(?![\w-])') {throw 'Impossible de lire les options du CLI Nsight installe.'}
-        # First isolate DX12 from the OpenXR injection path. The default is
-        # intentionally lighter than the previous 2024.4.2 capture.
-        $traces = @('wddm')
-        if ($TraceMode -ne 'wddm-only') { $traces = @('dx12','wddm') }
-        if ($TraceMode -eq 'full') {
-            foreach ($t in @('dx12-annotations','openxr','openxr-annotations','nvtx')) {
-                if ($helpText -match ('(?<![\w-])' + [regex]::Escape($t) + '(?![\w-])') -and ($t -ne 'openxr-annotations' -or $traces -contains 'openxr')) {$traces += $t}
-                else {$meta.omitted_options += ('trace:'+$t)}
-            }
-        } else { $meta.omitted_options += @('trace:openxr (isolation)','trace:openxr-annotations (isolation)','trace:dx12-annotations (isolation)','trace:nvtx (isolation)') }
-        $meta.trace_sources = $traces
-        $args = @('profile',('--trace='+($traces -join ',')))
-        $optional = @('--sample=none','--cpuctxsw=system-wide','--wddm-memory-trace=false','--wddm-additional-events=true','--wait=primary')
-        if ($TraceMode -ne 'wddm-only') {$optional += @('--dx12-wait-calls=true','--dx12-gpu-workload=batch')}
-        if ($env:OASIS_NSYS_GPU_METRICS -eq '1' -and $TraceMode -ne 'wddm-only') {$optional += @('--gpu-metrics-devices=all','--gpu-metrics-frequency=1000')}
-        foreach ($arg in $optional) {
-            $flag = ($arg -split '=',2)[0]
-            if ($helpText -match ('(?<![\w-])'+[regex]::Escape($flag)+'(?![\w-])')) {$args += $arg}
-            else {$meta.omitted_options += $arg}
-        }
-        $args += @('--output',('"' + $base + '"'),('"' + $Exe + '"'),'--interactive','--diagnostic',('"' + $Folder + '"'))
-        $meta.arguments = $args
-        Write-Host "Nsight : $($meta.version)"
-        if ($meta.omitted_options.Count) {Write-Host "Options non annoncees par le CLI : $($meta.omitted_options -join ', ')"}
-    } catch {
-        $meta.status = 'preflight_failed'
-        $meta['error'] = $_.Exception.Message
-        $meta.ended_utc = (Get-Date).ToUniversalTime().ToString('o')
-        Write-Host "Nsight : $($_.Exception.Message)"
-        return $meta
-    }
-    $smi = Get-Command nvidia-smi.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($smi) {
-        try { & $smi.Source '--query-gpu=name,driver_version,memory.total,memory.used,temperature.gpu,pstate' '--format=csv' 2>&1 | Out-File -LiteralPath (Join-Path $dir 'gpu-before.txt') -Encoding utf8 } catch { Write-Host "nvidia-smi : $($_.Exception.Message)" }
-    }
-    Write-Host "Nsight Systems : $Nsys"
-    Write-Host "Capture complete du lancement a la sortie : $report"
-    try {
-        $p = Start-Process -FilePath $Nsys -WorkingDirectory $Bin -ArgumentList $args -RedirectStandardOutput (Join-Path $dir 'profile.stdout.txt') -RedirectStandardError (Join-Path $dir 'profile.stderr.txt') -Wait -PassThru
-        $meta.profiler_exit_code = $p.ExitCode
-        $meta.status = 'profiler_failed'
-        if (Test-Path -LiteralPath $report -PathType Leaf) {
-            $meta.report = "$Subdir/OASIS.nsys-rep"
-            $meta.report_bytes = (Get-Item -LiteralPath $report).Length
-            $meta.report_sha256 = (Get-FileHash -LiteralPath $report -Algorithm SHA256).Hash
-            if ($p.ExitCode -eq 0 -and $meta.report_bytes -gt 0) { $meta.status = 'captured' } else { $meta.status = 'partial_report' }
-            # Export after OASIS exits; never put the heavy SQLite/report in Git.
-            try {
-                $export = Start-Process -FilePath $Nsys -WorkingDirectory $Bin -ArgumentList @('export','--type=sqlite','--output',('"' + $sqlite + '"'),('"' + $report + '"')) -RedirectStandardOutput (Join-Path $dir 'export.stdout.txt') -RedirectStandardError (Join-Path $dir 'export.stderr.txt') -Wait -PassThru
-                $meta.export_exit_code = $export.ExitCode
-                if ($export.ExitCode -eq 0 -and (Test-Path -LiteralPath $sqlite -PathType Leaf)) { $meta.sqlite = "$Subdir/OASIS.sqlite" }
-            } catch { Write-Host "Export Nsight : $($_.Exception.Message)" }
-        }
-        $meta['oasis_log_present'] = (Test-Path -LiteralPath (Join-Path $Folder 'OASIS.log') -PathType Leaf)
-        if (!$meta.oasis_log_present -and $meta.status -eq 'captured') {$meta.status='partial_report'}
-        if ($meta.status -ne 'captured') { Write-Host "Capture non qualifiee. Lire $dir\profile.stderr.txt" }
-    } catch {
-        $meta.status = 'launch_failed'
-        $meta['error'] = $_.Exception.Message
-        Write-Host "Nsight : $($_.Exception.Message)"
-    } finally {
-        $meta.ended_utc = (Get-Date).ToUniversalTime().ToString('o')
-    }
-    return $meta
-}
-
 function Invoke-OasisNsight {
     param([string]$Nsys,[string]$Exe,[string]$Bin,[string]$Folder)
-    $mode='dx12-wddm'
-    if ($env:OASIS_NSYS_TRACE -eq 'full') {$mode='full'}
-    if ($env:OASIS_NSYS_TRACE -eq 'wddm') {$mode='wddm-only'}
-    $first=Invoke-OasisNsightAttempt -Nsys $Nsys -Exe $Exe -Bin $Bin -Folder $Folder -TraceMode $mode
-    # Retry only if startup failed before creating any engine log. Preserve the
-    # original report and never repeat an already-started benchmark.
-    if ($mode -ne 'wddm-only' -and $first.status -notin @('captured','preflight_failed','launch_failed') -and !(Test-Path -LiteralPath (Join-Path $Folder 'OASIS.log'))) {
-        Write-Host 'Echec avant journal OASIS : essai automatique WDDM seul, sans trace DX12/OpenXR.'
-        $second=Invoke-OasisNsightAttempt -Nsys $Nsys -Exe $Exe -Bin $Bin -Folder $Folder -TraceMode 'wddm-only' -Subdir 'nsight-fallback'
-        $second['first_attempt']=$first
-        return $second
+    $dir=Join-Path $Folder 'nsight'
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $meta=[ordered]@{status='not_started';tool='Nsight Systems';version=(Get-OasisNsysVersion $Nsys).ToString();trace_mode='passive-wddm';directory='nsight';trace_sources=@('wddm');omitted_options=@();profiler_exit_code=$null;application_exit_code=$null;report=$null;report_bytes=$null;sqlite=$null;started_utc=(Get-Date).ToUniversalTime().ToString('o');ended_utc=$null}
+    $collector=$null
+    try {
+        # Only this independent ETW collector is elevated; never launch OASIS
+        # from nsys, and never inject DX12/OpenXR into OASIS.
+        $worker=Join-Path $PSScriptRoot 'NsightPassive.ps1'
+        $workerArgs=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$worker+'"'),'-Nsys',('"'+$Nsys+'"'),'-Folder',('"'+$Folder+'"'),'-LauncherId',"$PID")
+        $collector=Start-Process -FilePath powershell.exe -Verb RunAs -ArgumentList $workerArgs -WorkingDirectory $Bin -PassThru
+    } catch {
+        $meta['error']='Collector: '+$_.Exception.Message
+        Write-Host "Collecteur non disponible : $($_.Exception.Message). OASIS sera lance normalement."
     }
-    return $first
-}
-
-function Write-OasisNsightSqliteSummary {
-    param([string]$Folder,$Profile)
-    $target=Join-Path $Folder 'nsight-tables.log'
-    $script=Join-Path $PSScriptRoot 'NsightSummary.py'
-    $python=Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    $launcher=Get-Command py.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    $lines=@('Nsight SQLite summary (local, read-only)')
-    $profiles=@()
-    if ($Profile.first_attempt) {$profiles+=@($Profile.first_attempt)}
-    $profiles+=@($Profile)
-    foreach ($p in $profiles) {
-        $lines+=@('',('attempt='+$p.trace_mode),('status='+$p.status))
-        if (!$p.sqlite) {$lines+='no SQLite export';continue}
-        $db=Join-Path $Folder $p.sqlite
-        $exe=$null; $prefix=@()
-        if ($launcher) {$exe=$launcher.Source;$prefix=@('-3')}
-        elseif ($python -and $python.Source -notlike '*\WindowsApps\*') {$exe=$python.Source}
-        if (!$exe) {$lines+='Python absent : SQLite conserve localement';continue}
+    if ($collector) {
+        # Preflight handshake only, not the application startup budget.
+        $ready=Join-Path $dir 'collector.ready'
+        $deadline=[DateTime]::UtcNow.AddSeconds(60)
+        while (!(Test-Path -LiteralPath $ready) -and !$collector.HasExited -and [DateTime]::UtcNow -lt $deadline) {Start-Sleep -Milliseconds 200}
+        $meta['collector_ready_before_launch']=(Test-Path -LiteralPath $ready)
+        if (!$meta.collector_ready_before_launch) {Write-Host 'Collecteur non pret : lancement normal, couverture incomplete.'}
+    }
+    try {
+        Write-Host 'Lancement direct OASIS (sans injection Nsight).'
+        $meta['application_start_utc']=[DateTime]::UtcNow.ToString('o')
+        $clock=[Diagnostics.Stopwatch]::StartNew()
+        $p=Start-Process -FilePath $Exe -WorkingDirectory $Bin -ArgumentList @('--interactive','--diagnostic',('"'+$Folder+'"')) -PassThru
+        $meta['application_pid']=$p.Id
+        $p.Id | Set-Content -LiteralPath (Join-Path $dir 'application.pid') -Encoding ASCII
+        # Real elapsed counter; do not invent a percentage from buffered logs.
+        $next=0
+        while (!$p.WaitForExit(1000)) {
+            if ($clock.Elapsed.TotalSeconds -ge $next) {
+                $elapsed=[int][Math]::Floor($clock.Elapsed.TotalSeconds)
+                $state=if (Test-Path -LiteralPath (Join-Path $dir 'capture.cutoff')) {'limite collecteur atteinte'} elseif ($meta.collector_ready_before_launch -and !$collector.HasExited) {'collecte demandee'} else {'collecte non confirmee'}
+                Write-Host ('OASIS {0}s / reference ~187s (LOD 86s inclus) | {1}' -f $elapsed,$state)
+                $next=$elapsed+10
+            }
+        }
+        $clock.Stop()
+        $meta['application_seconds']=[Math]::Round($clock.Elapsed.TotalSeconds,3)
+        $meta['application_end_utc']=[DateTime]::UtcNow.ToString('o')
+        $p.Refresh()
+        $meta.application_exit_code=$p.ExitCode
+    } catch {
+        $meta['application_error']=$_.Exception.Message
+        Write-Host "Lancement OASIS : $($_.Exception.Message)"
+    } finally {
+        # Allows collector to skip its capture if application exited early.
+        New-Item -ItemType File -Path (Join-Path $dir 'application.done') -Force | Out-Null
+    }
+    if ($collector) {
         try {
-            $old=$ErrorActionPreference
-            try {$ErrorActionPreference='Continue'; $result=@(& $exe @prefix $script $db 2>&1); $rc=$LASTEXITCODE} finally {$ErrorActionPreference=$old}
-            $lines+=@($result | ForEach-Object {$_.ToString()})
-            if ($rc -ne 0) {$lines+=('summary_exit='+$rc)}
-        } catch {$lines+=('summary_error='+$_.Exception.Message)}
+            if (!$collector.WaitForExit(120000)) {
+                $meta['collector_wait_timeout']=$true
+                Write-Host 'Collecteur encore en traitement. Rapport local conserve ; aucun processus tiers termine.'
+            }
+        } catch {$meta['collector_wait_error']=$_.Exception.Message}
     }
-    $lines | Set-Content -LiteralPath $target -Encoding UTF8
+    $result=Join-Path $dir 'collector.json'
+    if (Test-Path -LiteralPath $result -PathType Leaf) {
+        try {
+            $c=Get-Content -LiteralPath $result -Raw | ConvertFrom-Json
+            $meta['collector']=$c
+            $meta.profiler_exit_code=$c.exit_code
+        } catch {$meta['collector_result_error']=$_.Exception.Message}
+    }
+    $report=Join-Path $dir 'OASIS.nsys-rep'
+    if (Test-Path -LiteralPath $report -PathType Leaf) {
+        $meta.report='nsight/OASIS.nsys-rep'
+        $meta.report_bytes=(Get-Item -LiteralPath $report).Length
+    }
+    $log=Join-Path $Folder 'OASIS.log'
+    $meta['oasis_log_present']=(Test-Path -LiteralPath $log -PathType Leaf)
+    $meta['lod_complete']=$false
+    $meta['lod_segments']=0
+    if ($meta.oasis_log_present -and $env:OASIS_SESSION_MODE -eq 'lod') {
+        $meta.lod_complete=[bool](Select-String -LiteralPath $log -Pattern '^lod_result=complete\s*
+    elseif ($meta.report_bytes -gt 0) {$meta.status='partial_report'}
+    else {$meta.status='capture_unavailable'}
+    $meta.ended_utc=(Get-Date).ToUniversalTime().ToString('o')
+    return $meta
+}
+ -Quiet)
+        $meta.lod_segments=@(Select-String -LiteralPath $log -Pattern '^lod_segment_end block=\d+ segment=\d+ submitted=[1-9]\d*').Count
+    }
+    $stopFile=Join-Path $dir 'collector.stop-utc'
+    $meta['coverage_complete']=$false
+    if ($meta.collector_ready_before_launch -and $meta.collector -and $meta.collector.status -eq 'finished' -and (Test-Path -LiteralPath $stopFile) -and $meta.application_end_utc) {
+        $meta.coverage_complete=([datetime]::Parse((Get-Content -LiteralPath $stopFile -Raw)).ToUniversalTime() -ge [datetime]::Parse($meta.application_end_utc).ToUniversalTime())
+    }
+    if ($meta.application_exit_code -eq 0 -and $meta.oasis_log_present -and $meta.profiler_exit_code -eq 0 -and $meta.report_bytes -gt 0 -and $meta.coverage_complete -and ($env:OASIS_SESSION_MODE -ne 'lod' -or ($meta.lod_complete -and $meta.lod_segments -eq 20))) {$meta.status='captured'}
+    elseif ($meta.report_bytes -gt 0) {$meta.status='partial_report'}
+    else {$meta.status='capture_unavailable'}
+    $meta.ended_utc=(Get-Date).ToUniversalTime().ToString('o')
+    return $meta
 }
