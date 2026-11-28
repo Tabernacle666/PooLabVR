@@ -17,6 +17,8 @@ try {
     if ($LASTEXITCODE -ne 0 -or $branch -ne 'main') {throw 'Ce lanceur exige main.'}
     # Pull is done before dot sourcing the latest helper; RunSession also verifies revision.
     if (!$NoBuild) {
+        $env:GIT_TERMINAL_PROMPT = '0'
+        $env:GCM_INTERACTIVE = 'Never'
         & git pull --ff-only origin main
         if ($LASTEXITCODE -ne 0) {throw 'Pull fast-forward refuse ; aucun reset effectue.'}
     }

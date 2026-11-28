@@ -16,6 +16,8 @@ try {
     $branch = (& git branch --show-current).Trim()
     if ($LASTEXITCODE -ne 0 -or $branch -ne 'main') { throw 'Ce lanceur exige main.' }
     if ($Build) {
+        $env:GIT_TERMINAL_PROMPT = '0'
+        $env:GCM_INTERACTIVE = 'Never'
         Invoke-Checked git @('pull','--ff-only','origin','main')
         Invoke-Checked powershell.exe @('-NoProfile','-ExecutionPolicy','Bypass','-File', (Join-Path $PSScriptRoot 'Build.ps1'),'-Target','all')
     }
@@ -124,16 +126,7 @@ try {
         Invoke-Checked git (@('commit','--only','-F',$messageFile,'--') + $files)
     } finally { Remove-Item -LiteralPath $messageFile -Force -ErrorAction SilentlyContinue }
     Write-Host 'Commit LOCAL : journaux et metadata uniquement. Captures conservees localement.'
-    if ($Nsight -and $Auto) {
-        # Only send this session if the previous HEAD is exactly the remote main.
-        # Never push other local commits or force a remote update.
-        $remote = @(& git ls-remote --exit-code origin refs/heads/main)
-        $remoteCode = $LASTEXITCODE
-        if ($remoteCode -eq 0 -and $remote.Count -eq 1 -and ($remote[0] -split '\s+')[0] -eq $checkoutRevision) {
-            & git push origin HEAD:refs/heads/main
-            if ($LASTEXITCODE -ne 0) { Write-Host 'Push diagnostic refuse ; commit local conserve.' }
-        } else { Write-Host 'Push automatique ignore : origin/main differe du parent ou est inaccessible. Commit local conserve.' }
-    }
+    Write-Host 'Aucun push automatique. Verifier et publier dans GitHub Desktop.'
     exit $code
 } catch {
     Write-Host "[OASIS] $($_.Exception.Message)"
