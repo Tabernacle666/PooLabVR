@@ -13,6 +13,24 @@ namespace OASIS {
 void DiagnosticLine(const char*) noexcept;
 namespace {
 constexpr uint32_t PagedMeshBit=0x80000000u;
+// A selection remains valid across small changes in tracking. Compare to
+// the last requested view so continuous movement cannot accumulate unseen.
+bool SelectionFrustumMoved(const XMFLOAT4X4& previous,const XMFLOAT4X4& current){
+    constexpr float NormalDeltaSquared=.00872665f*.00872665f; // half a degree
+    for(uint32_t column=0;column<2;++column)for(float sign:{-1.f,1.f}){
+        const auto normal=[&](const XMFLOAT4X4& vp){
+            return XMFLOAT3{vp.m[0][3]+sign*vp.m[0][column],
+                            vp.m[1][3]+sign*vp.m[1][column],
+                            vp.m[2][3]+sign*vp.m[2][column]};
+        };
+        const auto a=normal(previous),b=normal(current);
+        const float aLength=Length(a),bLength=Length(b);
+        if(!(aLength>0.f&&bLength>0.f))return true;
+        const auto delta=Sub(Scale(a,1.f/aLength),Scale(b,1.f/bLength));
+        if(!(Dot(delta,delta)<=NormalDeltaSquared))return true;
+    }
+    return false;
+}
 uint32_t ForestRouteHash(const Mg2InstanceRoute& key){
     uint32_t h=key[0]*0x9e3779b1u^key[1]*0x85ebca6bu^key[2]*0xc2b2ae35u;
     h^=h>>16u;h*=0x7feb352du;h^=h>>15u;return h;
@@ -2346,12 +2364,17 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
     // velocity sample (that selection may have been idle for many seconds).
     const auto cameraSampleAt=QpcCounter();
     // Teleports and diagnostic window jumps start a fresh prediction.
-    const double cameraDt=forestCameraSampleAt&&forestCameraTrackingRevision==xr.input.trackingRevision?
+    const double cameraDt=!forestLoading&&forestCameraSampleAt&&forestCameraTrackingRevision==xr.input.trackingRevision?
         QpcSeconds(cameraSampleAt-forestCameraSampleAt):0.;
     std::array<XMFLOAT3,MaxViews> cameraVelocity{};
-    if(forestCameraSampleCount==xr.viewCount&&cameraDt>0.)
-        for(uint32_t eye=0;eye<xr.viewCount;++eye)
-            cameraVelocity[eye]=Scale(Sub(xr.eyes[eye],forestCameraSampleEyes[eye]),float(1./cameraDt));
+    if(forestCameraSampleCount==xr.viewCount&&cameraDt>0.){
+        const float noise=xr.input.sceneUnitsPerMeter*.001f;
+        for(uint32_t eye=0;eye<xr.viewCount;++eye){
+            const auto displacement=Sub(xr.eyes[eye],forestCameraSampleEyes[eye]);
+            if(Dot(displacement,displacement)>noise*noise)
+                cameraVelocity[eye]=Scale(displacement,float(1./cameraDt));
+        }
+    }
     forestCameraSampleAt=cameraSampleAt;
     forestCameraTrackingRevision=xr.input.trackingRevision;
     forestCameraSampleCount=xr.viewCount;
@@ -2740,8 +2763,8 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
     // on the same frame as publication.
     if(!canPublish||publishedThisFrame||forestBuild.requested||forestPending||
        liveGenerations>=3u||forestStatus.retireBacklog>=MaxRetireBacklog)return;
-    // Work-conserving latest-only scheduling: no wall-clock throttle.
-    // Exact camera/scene changes are demand, not an extra visual LOD threshold.
+    // Scene edits can demand a new cut immediately. Head tracking must
+    // move outside the last request's small pose envelope first.
     auto& selection=forestSelection;
     const uint32_t lodMask=(prismSceneMask&16u)&&(prismSceneMask&15u)!=15u?prismSceneMask:0u;
     const bool lodMaskChanged=selection.lodSelectionMask!=lodMask;
@@ -2764,18 +2787,29 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
     }
     const float lookAhead=float(std::max(cameraDt,double(forestStatus.scheduleLeadMs)*.001));
     std::array<XMFLOAT3,MaxViews> eyeMotion{};
-    bool cameraChanged=selection.eyeCount!=xr.viewCount||selection.nearPlane!=nearPlane;
+    const float poseTolerance=.05f*xr.input.sceneUnitsPerMeter;
+    const float farPlane=xr.input.SceneFarZ();
+    bool cameraChanged=selection.eyeCount!=xr.viewCount||
+        selection.nearPlane!=nearPlane||selection.farPlane!=farPlane;
     for(uint32_t eye=0;eye<xr.viewCount;++eye){
         eyeMotion[eye]=Scale(cameraVelocity[eye],lookAhead);
-        const auto& a=selection.eyes[eye];
-        const auto& b=xr.eyes[eye];
-        const auto& oldMotion=selection.eyeMotion[eye];
-        const auto& motion=eyeMotion[eye];
-        cameraChanged|=a.x!=b.x||a.y!=b.y||a.z!=b.z||selection.focal[eye]!=focal[eye]||
-            oldMotion.x!=motion.x||oldMotion.y!=motion.y||oldMotion.z!=motion.z;
-        for(uint32_t row=0;row<4;++row)
-            for(uint32_t col=0;col<4;++col)
-                cameraChanged|=selection.vp[eye].m[row][col]!=xr.vp[eye].m[row][col];
+        if(forestLoading){
+            // Admission still requires the exact frozen startup camera.
+            const auto& a=selection.eyes[eye];const auto& b=xr.eyes[eye];
+            const auto& m=selection.eyeMotion[eye];
+            cameraChanged|=a.x!=b.x||a.y!=b.y||a.z!=b.z||selection.focal[eye]!=focal[eye]||
+                m.x!=0.f||m.y!=0.f||m.z!=0.f;
+            for(uint32_t row=0;row<4;++row)
+                for(uint32_t col=0;col<4;++col)
+                    cameraChanged|=selection.vp[eye].m[row][col]!=xr.vp[eye].m[row][col];
+            continue;
+        }
+        const auto shift=Sub(xr.eyes[eye],selection.eyes[eye]);
+        const auto prediction=Add(shift,Sub(eyeMotion[eye],selection.eyeMotion[eye]));
+        cameraChanged|=Dot(shift,shift)>poseTolerance*poseTolerance||
+            Dot(prediction,prediction)>poseTolerance*poseTolerance||
+            std::abs(selection.focal[eye]-focal[eye])>focal[eye]*.005f||
+            SelectionFrustumMoved(selection.vp[eye],xr.vp[eye]);
     }
     const bool demandChanged=!selection.requestedAt||forestRefreshSelection||sceneChanged||
         cameraChanged||selection.backend!=forestBuildBackend||selection.pages!=forestHierarchy||
@@ -2802,6 +2836,16 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
     forestRetryAvailable=available;
     forestRetryRetired=forestStatus.retiredGenerations;
     const auto requestStart=QpcCounter();
+    if(xr.headLockedDiagnostic&&forestStatus.scheduleRequests<16u){
+        char line[384];
+        std::snprintf(line,sizeof(line),
+            "mg2_selection_request xr=%llu loading=%u camera=%u scene=%u refresh=%u catalog=%u territory=%u parked=%u staged=%u\r\n",
+            static_cast<unsigned long long>(xr.input.frameId),unsigned(forestLoading),unsigned(cameraChanged),
+            unsigned(sceneChanged),unsigned(forestRefreshSelection),unsigned(selection.pages!=forestHierarchy),
+            unsigned(selection.territorialRevision!=territorialCatalog.activeRevision),unsigned(selection.parkedCut!=territorialParkCut),
+            unsigned(selection.stagedRevision!=forestStageRevision));
+        DiagnosticLine(line);
+    }
     if(initialTrace)StartupCheckpoint("lod22_mg2_registry_enter");
     // Only refresh changed territorial records; the previous worker has
     // already been joined above. No live scene references cross the boundary.
@@ -2988,6 +3032,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
         float(1000.*QpcSeconds(requestStart-forestSelection.requestedAt)):0.f;
     forestSelection.eyeCount=xr.viewCount;
     forestSelection.nearPlane=nearPlane;
+    forestSelection.farPlane=farPlane;
     forestSelection.focal=focal;
     for(uint32_t eye=0;eye<xr.viewCount;++eye){
         forestSelection.eyeMotion[eye]=eyeMotion[eye];
@@ -3510,7 +3555,8 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,std::span
         commands.Submit(forestBuildQueue);WaitStartup(forestBuildQueue);
         ++packets;commands.Reset();
     };
-    const auto stage=[&](const char* name,ID3D12PipelineState* pso,UINT64 groups,uint32_t packet){
+    const auto stage=[&](const char* name,const wchar_t* debugName,ID3D12PipelineState* pso,UINT64 groups,uint32_t packet){
+        list->SetName(debugName);
         char line[192];std::snprintf(line,sizeof(line),
             "lod23_select_stage begin=%s groups=%llu packet_groups=%u prior=%u\r\n",name,
             static_cast<unsigned long long>(groups),packet,priorVariants);DiagnosticLine(line);
@@ -3524,11 +3570,12 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,std::span
     };
     // The first packet includes registry uploads already recorded above.
     // All buffers decay to COMMON on completion of each submission.
-    stage("clear",forestSelectClearPSO.Get(),(hashCapacity+63u)/64u,LinearPacket);
-    stage("prepare",forestPreparePSO.Get(),(requests.size()+63u)/64u,LinearPacket);
-    stage("traverse",forestSelectPSO.Get(),requests.size(),TraversalPacket);
-    stage("compact",forestSelectCompactPSO.Get(),(requests.size()+63u)/64u,LinearPacket);
+    stage("clear",L"OASIS.MG2.Select.Clear",forestSelectClearPSO.Get(),(hashCapacity+63u)/64u,LinearPacket);
+    stage("prepare",L"OASIS.MG2.Select.Prepare",forestPreparePSO.Get(),(requests.size()+63u)/64u,LinearPacket);
+    stage("traverse",L"OASIS.MG2.Select.Traverse",forestSelectPSO.Get(),requests.size(),TraversalPacket);
+    stage("compact",L"OASIS.MG2.Select.Compact",forestSelectCompactPSO.Get(),(requests.size()+63u)/64u,LinearPacket);
     // Compact's final packet is complete. COMMON -> COPY_SOURCE promotion.
+    list->SetName(L"OASIS.MG2.Select.Readback");
     list->CopyBufferRegion(forestSelectReadback.Get(),0,forestSelectOutput.Get(),0,outputBytes);
     commands.Submit(forestBuildQueue);WaitStartup(forestBuildQueue);
     work.registryUploadValid=true;work.registryDirty.clear();

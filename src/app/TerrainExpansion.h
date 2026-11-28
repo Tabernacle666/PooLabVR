@@ -53,7 +53,9 @@ class TerrainExpansion {
         std::vector<uint64_t> removed;
     };
     struct TreeModel {std::array<WorldObject,2> parts;uint32_t assembly{};float crownRadius{};};
-    std::vector<BotanicalVariation::TreeCrown> campusCrowns_;
+    using TreeCrown=BotanicalVariation::TreeCrown;
+    using CrownBins=std::map<GpuTileKey,std::vector<TreeCrown>>;
+    CrownBins plantedCrowns_;
     double largestTreeRadius_{};
     std::array<std::vector<TreeModel>,3> treeModels_;
     std::array<std::vector<unsigned>,5> understoryFamilies_;
@@ -76,6 +78,8 @@ class TerrainExpansion {
         std::vector<WorldObject> groundObjects;
         std::vector<uint64_t> groundIds,groundRemoved;
         std::map<GpuTileKey,size_t> canopyDelta;
+        CrownBins newCrowns;
+        size_t crownRejected{};
         size_t groundCells{},canopyCells{},detailCells{};
         double prepareMs{};
     };
@@ -245,8 +249,48 @@ class TerrainExpansion {
         for(int64_t iz=z0;iz<=z1;++iz)for(int64_t ix=x0;ix<=x1;++ix){
             const uint32_t seed=Seed(ix,iz,salt);
             const Point p=LatticePoint(ix,iz,spacing,jitter,seed);
-            if(Owns(key,p))fn(p,seed,ix,iz);
+            if(Owns(key,p))fn(p,seed);
         }
+    }
+    static GpuTileKey CrownBin(TreeCrown crown){
+        return GroundKey(Cell(crown.x),Cell(crown.z));
+    }
+    bool CanPlant(TreeCrown crown,const CrownBins& staged)const{
+        const double reach=crown.radius+largestTreeRadius_;
+        for(int64_t z=Cell(crown.z-reach);z<=Cell(crown.z+reach);++z)
+            for(int64_t x=Cell(crown.x-reach);x<=Cell(crown.x+reach);++x){
+                const auto key=GroundKey(x,z);
+                for(const auto* bins:{&plantedCrowns_,&staged}){
+                    const auto it=bins->find(key);
+                    if(it!=bins->end()&&std::any_of(it->second.begin(),it->second.end(),[&](TreeCrown other){
+                        return BotanicalVariation::CrownsOverlap(crown,other);
+                    }))return false;
+                }
+            }
+        return true;
+    }
+    void GenerateTrees(GpuTileKey key,GrowthPlan& plan)const{
+        key.layer=TreeLayer;
+        auto& batch=plan.batch;
+        const auto before=batch.assemblies.size();
+        uint32_t ordinal=0;
+        Lattice(key,BotanicalVariation::TreeSpacingMeters(density_),BotanicalVariation::TreeJitter,
+                0x53463854u,[&](Point p,uint32_t seed){
+            const auto& models=treeModels_[BotanicalVariation::TreeSpecies(Random(seed^0x611u))];
+            if(models.empty())return;
+            const float scale=BotanicalVariation::Tree(Random(seed^0x21au));
+            const auto& model=models[BotanicalVariation::TreeForm(seed,unsigned(models.size()),scale)];
+            const auto pose=PlantPose(p,XM_2PI*Random(seed^0x816u));
+            const TreeCrown crown{pose.p.x,pose.p.z,double(model.crownRadius)*scale};
+            if(!CanPlant(crown,plan.newCrowns)){++plan.crownRejected;return;}
+            plan.newCrowns[CrownBin(crown)].push_back(crown);
+            for(auto object:model.parts){
+                object.tileLayer=key.layer;object.current=object.previous=pose;object.scale={scale,scale,scale};
+                batch.trees.push_back(object);batch.treeIds.push_back(Identity(key,ordinal++));
+            }
+            batch.assemblies.push_back(model.assembly);
+        });
+        if(batch.assemblies.size()!=before)++plan.canopyCells;
     }
     void Generate(GpuTileKey key,Batch& batch)const{
         const auto c=Center(key);
@@ -256,47 +300,8 @@ class TerrainExpansion {
             batch.Add(o,Identity(key,0));return;
         }
         uint32_t ordinal=0;
-        if(key.layer==TreeLayer){
-            constexpr uint32_t Salt=0x53463854u;
-            constexpr float Jitter=BotanicalVariation::TreeJitter;
-            const double spacing=BotanicalVariation::TreeSpacingMeters(density_);
-            const auto tree=[&](uint32_t seed){
-                const auto& models=treeModels_[BotanicalVariation::TreeSpecies(Random(seed^0x611u))];
-                const float scale=BotanicalVariation::Tree(Random(seed^0x21au));
-                const TreeModel* model=models.empty()?nullptr:
-                    &models[BotanicalVariation::TreeForm(seed,unsigned(models.size()),scale)];
-                return std::pair{model,scale};
-            };
-            Lattice(key,spacing,Jitter,Salt,[&](Point p,uint32_t seed,int64_t ix,int64_t iz){
-                const auto [model,scale]=tree(seed);
-                if(!model)return;
-                const BotanicalVariation::TreeCrown crown{p.x,p.z,double(model->crownRadius)*scale};
-                if(std::any_of(campusCrowns_.begin(),campusCrowns_.end(),
-                               [&](const auto& other){return BotanicalVariation::CrownsOverlap(crown,other);}))return;
-                // Larger crowns win. Compare neighboring candidates even
-                // across tile boundaries so growth order leaves the pattern intact.
-                const auto reach=int64_t(std::ceil((crown.radius+largestTreeRadius_)/spacing+Jitter));
-                for(int64_t z=iz-reach;z<=iz+reach;++z)for(int64_t x=ix-reach;x<=ix+reach;++x){
-                    if(x==ix&&z==iz)continue;
-                    const auto otherSeed=Seed(x,z,Salt);
-                    const auto [otherModel,otherScale]=tree(otherSeed);
-                    if(!otherModel)continue;
-                    const double radius=double(otherModel->crownRadius)*otherScale;
-                    if(radius<crown.radius||(radius==crown.radius&&(z>iz||(z==iz&&x>ix))))continue;
-                    const auto other=LatticePoint(x,z,spacing,Jitter,otherSeed);
-                    if(BotanicalVariation::CrownsOverlap(crown,{other.x,other.z,radius})&&!Original(other))return;
-                }
-                const auto pose=PlantPose(p,XM_2PI*Random(seed^0x816u));
-                for(auto o:model->parts){
-                    o.tileLayer=key.layer;o.current=o.previous=pose;o.scale={scale,scale,scale};
-                    batch.trees.push_back(o);batch.treeIds.push_back(Identity(key,ordinal++));
-                }
-                batch.assemblies.push_back(model->assembly);
-            });
-            return;
-        }
         if(key.layer==DetailLayer){
-            if(flora_.hasFloor)Lattice(key,1.65,.20f,0x53463846u,[&](Point p,uint32_t seed,int64_t,int64_t){
+            if(flora_.hasFloor)Lattice(key,1.65,.20f,0x53463846u,[&](Point p,uint32_t seed){
                 const float roll=Random(seed^0x33u);
                 const unsigned family=roll<.30f?3u:roll<.52f?1u:roll<.70f?2u:0u;
                 auto o=flora_.floor[family*2u+unsigned(Random(seed^0x55u)>.5f)];
@@ -311,7 +316,7 @@ class TerrainExpansion {
                     wood.scale={s,s,s};batch.Add(wood,Identity(key,ordinal++));
                 }
             });
-            Lattice(key,1.65,.40f,0x53463855u,[&](Point p,uint32_t seed,int64_t,int64_t){
+            Lattice(key,1.65,.40f,0x53463855u,[&](Point p,uint32_t seed){
                 if(Random(seed^0x33u)>.91f)return;
                 const float roll=Random(seed^0x45u);
                 const unsigned family=roll<.27f?0u:roll<.57f?1u:roll<.76f?2u:roll<.93f?3u:4u;
@@ -377,7 +382,8 @@ class TerrainExpansion {
         GrowthPlan plan;plan.from=from;plan.to=to;
         const double radius=Radius(to),oldRadius=from?Radius(from):0.;
         auto& batch=plan.batch;GroundDelta ground;
-        auto& groundCells=plan.groundCells;auto& canopyCells=plan.canopyCells;
+        auto& groundCells=plan.groundCells;
+        std::vector<std::pair<double,GpuTileKey>> treeCells;
         // No mutable registry, graphics, or frame-state access here.
         // Patrimony source tables remain immutable until DrainGrowth at setup.
         const bool treesAvailable=std::any_of(treeModels_.begin(),treeModels_.end(),
@@ -393,12 +399,7 @@ class TerrainExpansion {
                     const double distance=std::hypot(p.x-center_.x,p.z-center_.z);
                     if(distance>radius||(from&&distance<=oldRadius)||!Eligible(key,to))continue;
                     StageGround(key,ground);++groundCells;
-                    if(treesAvailable){
-                        key.layer=TreeLayer;
-                        const size_t before=batch.assemblies.size();
-                        Generate(key,batch);
-                        if(batch.assemblies.size()!=before)++canopyCells;
-                    }
+                    if(treesAvailable)treeCells.emplace_back(distance,key);
                     // Ground vegetation is part of the immutable territory, not
                     // a viewer-centered streaming ring. Its existing source
                     // meshes are already registered in the MG2 hierarchy.
@@ -420,6 +421,10 @@ class TerrainExpansion {
             }
             emit(z0,z1);
         }
+        // The same inner-to-outer order applies to one jump or many growths.
+        // Only planted crowns reserve space, including across tile borders.
+        std::sort(treeCells.begin(),treeCells.end());
+        for(const auto& cell:treeCells)GenerateTrees(cell.second,plan);
         plan.groundObjects.reserve(ground.added.size());plan.groundIds.reserve(ground.added.size());
         for(const auto& [id,object]:ground.added){
             plan.groundIds.push_back(id);plan.groundObjects.push_back(object);
@@ -503,11 +508,16 @@ class TerrainExpansion {
             "sf8_publish steps=%u ground_tiles=%zu trees=%zu world_tiles=%llu radius_m=%.2f area_km2=%.6f\r\n",
             published,groundCells,batch.assemblies.size(),static_cast<unsigned long long>(world.TileCount()),
             radius,3.14159265358979323846*radius*radius/1.e6);DiagnosticLine(line);
+        // The producer reads these bins only after this plan is published.
+        for(auto& [key,crowns]:plan.newCrowns){
+            auto& planted=plantedCrowns_[key];
+            planted.insert(planted.end(),crowns.begin(),crowns.end());
+        }
         lastSteps_=published;
         char growthAudit[384];std::snprintf(growthAudit,sizeof(growthAudit),
-            "mg2_a13_growth from=%u to=%u requested=%u pending_frames=%llu dispatch_ms=%.3f prepare_ms=%.3f publish_ms=%.3f end_to_end_ms=%.3f ground_cells=%zu trees=%zu validated=1\r\n",
+            "mg2_a13_growth from=%u to=%u requested=%u pending_frames=%llu dispatch_ms=%.3f prepare_ms=%.3f publish_ms=%.3f end_to_end_ms=%.3f ground_cells=%zu trees=%zu crown_rejected=%zu validated=1\r\n",
             plan.from,published,steps_,static_cast<unsigned long long>(pendingFrames_),dispatchMs_,plan.prepareMs,
-            ElapsedMs(started),ElapsedMs(dispatchedAt_),groundCells,batch.assemblies.size());
+            ElapsedMs(started),ElapsedMs(dispatchedAt_),groundCells,batch.assemblies.size(),plan.crownRejected);
         DiagnosticLine(growthAudit);
     }
     bool AdvanceGrowth(WorldRegistry& world,Graphics& graphics){
@@ -611,7 +621,7 @@ public:
         DrainGrowth();
         world_=&world;ready_=false;selectionValid_=false;lastSteps_=0;faunaGenerated_.clear();boundary_.clear();
         for(auto& models:treeModels_)models.clear();
-        campusCrowns_.clear();largestTreeRadius_=0.;
+        plantedCrowns_.clear();largestTreeRadius_=0.;
         for(auto& models:understoryFamilies_)models.clear();
         groundMeshes_.fill(Invalid);groundPageMeshes_.fill(Invalid);material_=Invalid;
         for(auto& pages:groundPages_)pages.clear();
@@ -703,8 +713,11 @@ public:
         for(const auto& [key,tile]:world.Resident().ResidentTiles())for(const auto& object:tile.objects){
             if(!object.enabled||!(object.flags&OASIS_INSTANCE_FOREST))continue;
             const auto found=foliageRadii.find(object.mesh);
-            if(found!=foliageRadii.end())campusCrowns_.push_back({object.position.x,object.position.z,
-                double(found->second)*std::max(std::abs(object.scale.x),std::abs(object.scale.z))});
+            if(found==foliageRadii.end())continue;
+            const TreeCrown crown{object.position.x,object.position.z,
+                double(found->second)*std::max(std::abs(object.scale.x),std::abs(object.scale.z))};
+            plantedCrowns_[CrownBin(crown)].push_back(crown);
+            largestTreeRadius_=std::max(largestTreeRadius_,crown.radius);
         }
         for(unsigned i=0;i<flora_.used.size();++i)if(flora_.used[i])
             understoryFamilies_[size_t(Understory::SpeciesList[i/Understory::Variants].family)].push_back(i);

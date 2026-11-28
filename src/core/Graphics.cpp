@@ -27,9 +27,11 @@ void DumpRemovedDevice(ID3D12Device* device,HRESULT observed=S_OK) noexcept {
             const UINT done=n->pLastBreadcrumbValue?*n->pLastBreadcrumbValue:0;
             if(n->pLastBreadcrumbValue&&done>=n->BreadcrumbCount)continue;
             std::snprintf(line,sizeof(line),
-                "dred_list queue=%.120s list=%.220s completed=%u total=%u has_counter=%u\r\n",
-                n->pCommandQueueDebugNameA?n->pCommandQueueDebugNameA:"?",
-                n->pCommandListDebugNameA?n->pCommandListDebugNameA:"?",
+                "dred_list queue=%.120s%.120ls list=%.220s%.220ls completed=%u total=%u has_counter=%u\r\n",
+                n->pCommandQueueDebugNameA?n->pCommandQueueDebugNameA:"",
+                n->pCommandQueueDebugNameA?L"":n->pCommandQueueDebugNameW?n->pCommandQueueDebugNameW:L"?",
+                n->pCommandListDebugNameA?n->pCommandListDebugNameA:"",
+                n->pCommandListDebugNameA?L"":n->pCommandListDebugNameW?n->pCommandListDebugNameW:L"?",
                 done,n->BreadcrumbCount,unsigned(n->pLastBreadcrumbValue!=nullptr));
             DiagnosticLine(line);
             if(n->pCommandHistory){

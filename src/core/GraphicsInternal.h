@@ -730,7 +730,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         std::array<XMFLOAT3,MaxViews> eyeMotion{};
         std::array<float,MaxViews> focal{};
         uint32_t eyeCount{};
-        float nearPlane{},candidateMs{};
+        float nearPlane{},farPlane{},candidateMs{};
         int64_t requestedAt{};
         Mg2LodCut cut;
         bool requested{};
