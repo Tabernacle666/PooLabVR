@@ -84,10 +84,16 @@ try {
         $metadata['exit_code'] = $profile.application_exit_code
         $metadata['nsight'] = $profile
         $summary = @('Nsight Systems capture', ('status=' + $profile.status), ('profiler_exit_code=' + $profile.profiler_exit_code), ('report=' + $profile.report), ('sqlite=' + $profile.sqlite), ('version=' + $profile.version), ('trace_sources=' + ($profile.trace_sources -join ',')), ('omitted_options=' + ($profile.omitted_options -join ',')), ('error=' + $profile.error))
-        $summary+=@(('application_exit_code='+$profile.application_exit_code),('oasis_log_present='+$profile.oasis_log_present),('application_error='+$profile.application_error))
-        foreach ($name in @('collector.json','profile.stderr.txt','profile.stdout.txt')) {
+        $summary+=@(('application_exit_code='+$profile.application_exit_code),('oasis_log_present='+$profile.oasis_log_present),('application_error='+$profile.application_error),('application_seconds='+$profile.application_seconds),('coverage_complete='+$profile.coverage_complete),('lod_complete='+$profile.lod_complete),('lod_segments='+$profile.lod_segments))
+        foreach ($name in @('collector.json','profile.stderr.txt','profile.stdout.txt','survey.stderr.txt')) {
             $file=Join-Path (Join-Path $folder 'nsight') $name
             if (Test-Path -LiteralPath $file) {$summary+=@('', $name);$summary+=@(Get-Content -LiteralPath $file -Tail 35)}
+        }
+        $survey=Join-Path (Join-Path $folder 'nsight') 'survey.stdout.txt'
+        if (Test-Path -LiteralPath $survey -PathType Leaf) {
+            # Compact textual survey; raw report stays local.
+            $summary+=@('', 'survey.stdout.txt (first 250 lines)')
+            $summary+=@(Get-Content -LiteralPath $survey -TotalCount 250)
         }
         # Application Error / WER events can identify the failing module independently of profiler.
         try {

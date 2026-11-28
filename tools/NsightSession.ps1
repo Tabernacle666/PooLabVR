@@ -55,18 +55,40 @@ function Invoke-OasisNsight {
         # Only this independent ETW collector is elevated; never launch OASIS
         # from nsys, and never inject DX12/OpenXR into OASIS.
         $worker=Join-Path $PSScriptRoot 'NsightPassive.ps1'
-        $workerArgs=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$worker+'"'),'-Nsys',('"'+$Nsys+'"'),'-Folder',('"'+$Folder+'"'))
+        $workerArgs=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$worker+'"'),'-Nsys',('"'+$Nsys+'"'),'-Folder',('"'+$Folder+'"'),'-LauncherId',"$PID")
         $collector=Start-Process -FilePath powershell.exe -Verb RunAs -ArgumentList $workerArgs -WorkingDirectory $Bin -PassThru
     } catch {
         $meta['error']='Collector: '+$_.Exception.Message
         Write-Host "Collecteur non disponible : $($_.Exception.Message). OASIS sera lance normalement."
     }
+    if ($collector) {
+        # Preflight handshake only, not the application startup budget.
+        $ready=Join-Path $dir 'collector.ready'
+        $deadline=[DateTime]::UtcNow.AddSeconds(60)
+        while (!(Test-Path -LiteralPath $ready) -and !$collector.HasExited -and [DateTime]::UtcNow -lt $deadline) {Start-Sleep -Milliseconds 200}
+        $meta['collector_ready_before_launch']=(Test-Path -LiteralPath $ready)
+        if (!$meta.collector_ready_before_launch) {Write-Host 'Collecteur non pret : lancement normal, couverture incomplete.'}
+    }
     try {
         Write-Host 'Lancement direct OASIS (sans injection Nsight).'
+        $meta['application_start_utc']=[DateTime]::UtcNow.ToString('o')
+        $clock=[Diagnostics.Stopwatch]::StartNew()
         $p=Start-Process -FilePath $Exe -WorkingDirectory $Bin -ArgumentList @('--interactive','--diagnostic',('"'+$Folder+'"')) -PassThru
         $meta['application_pid']=$p.Id
         $p.Id | Set-Content -LiteralPath (Join-Path $dir 'application.pid') -Encoding ASCII
-        $p.WaitForExit()
+        # Real elapsed counter; do not invent a percentage from buffered logs.
+        $next=0
+        while (!$p.WaitForExit(1000)) {
+            if ($clock.Elapsed.TotalSeconds -ge $next) {
+                $elapsed=[int][Math]::Floor($clock.Elapsed.TotalSeconds)
+                $state=if (Test-Path -LiteralPath (Join-Path $dir 'capture.cutoff')) {'limite collecteur atteinte'} elseif ($meta.collector_ready_before_launch -and !$collector.HasExited) {'collecte demandee'} else {'collecte non confirmee'}
+                Write-Host ('OASIS {0}s / reference ~187s (LOD 86s inclus) | {1}' -f $elapsed,$state)
+                $next=$elapsed+10
+            }
+        }
+        $clock.Stop()
+        $meta['application_seconds']=[Math]::Round($clock.Elapsed.TotalSeconds,3)
+        $meta['application_end_utc']=[DateTime]::UtcNow.ToString('o')
         $p.Refresh()
         $meta.application_exit_code=$p.ExitCode
     } catch {
@@ -97,8 +119,26 @@ function Invoke-OasisNsight {
         $meta.report='nsight/OASIS.nsys-rep'
         $meta.report_bytes=(Get-Item -LiteralPath $report).Length
     }
-    $meta['oasis_log_present']=(Test-Path -LiteralPath (Join-Path $Folder 'OASIS.log') -PathType Leaf)
-    if ($meta.application_exit_code -eq 0 -and $meta.oasis_log_present -and $meta.profiler_exit_code -eq 0 -and $meta.report_bytes -gt 0) {$meta.status='captured'}
+    $log=Join-Path $Folder 'OASIS.log'
+    $meta['oasis_log_present']=(Test-Path -LiteralPath $log -PathType Leaf)
+    $meta['lod_complete']=$false
+    $meta['lod_segments']=0
+    if ($meta.oasis_log_present -and $env:OASIS_SESSION_MODE -eq 'lod') {
+        $meta.lod_complete=[bool](Select-String -LiteralPath $log -Pattern '^lod_result=complete\s*
+    elseif ($meta.report_bytes -gt 0) {$meta.status='partial_report'}
+    else {$meta.status='capture_unavailable'}
+    $meta.ended_utc=(Get-Date).ToUniversalTime().ToString('o')
+    return $meta
+}
+ -Quiet)
+        $meta.lod_segments=@(Select-String -LiteralPath $log -Pattern '^lod_segment_end block=\d+ segment=\d+ submitted=[1-9]\d*').Count
+    }
+    $stopFile=Join-Path $dir 'collector.stop-utc'
+    $meta['coverage_complete']=$false
+    if ($meta.collector_ready_before_launch -and $meta.collector -and $meta.collector.status -eq 'finished' -and (Test-Path -LiteralPath $stopFile) -and $meta.application_end_utc) {
+        $meta.coverage_complete=([datetime]::Parse((Get-Content -LiteralPath $stopFile -Raw)).ToUniversalTime() -ge [datetime]::Parse($meta.application_end_utc).ToUniversalTime())
+    }
+    if ($meta.application_exit_code -eq 0 -and $meta.oasis_log_present -and $meta.profiler_exit_code -eq 0 -and $meta.report_bytes -gt 0 -and $meta.coverage_complete -and ($env:OASIS_SESSION_MODE -ne 'lod' -or ($meta.lod_complete -and $meta.lod_segments -eq 20))) {$meta.status='captured'}
     elseif ($meta.report_bytes -gt 0) {$meta.status='partial_report'}
     else {$meta.status='capture_unavailable'}
     $meta.ended_utc=(Get-Date).ToUniversalTime().ToString('o')
