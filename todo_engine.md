@@ -7,7 +7,7 @@ Backlog vivant des capacités générales qui rendent interactif le patrimoine d
 - Priorité initiale : capacités qui débloquent le plus d'assets, puis phénomènes et systèmes spécialisés. Les dépendances priment sur l'ordre si nécessaire.
 - [ ] = à intégrer ou à auditer ; [x] = intégré (indiquer commit et validation disponible). Une case ouverte n'implique pas l'absence de code existant.
 - Ajouter librement des tâches E-xxx inédites. Un agent peut traiter une tâche ou une famille en un commit cohérent ; pas de découpage artificiel.
-- Auditer l'amont/aval avant modification, exploiter les systèmes existants et préserver le contenu. Ne pas interrompre le chantier MG2 actif : [PLAN_LOD.md](PLAN_LOD.md) demeure son document de dispatch. Les travaux compatibles peuvent progresser sans réécrire ce plan.
+- Auditer l'amont/aval avant modification, exploiter les systèmes existants et préserver le contenu. Le chantier d'investigation RTX est indépendant : [PLAN_RTX.md](PLAN_RTX.md). Les travaux compatibles peuvent progresser sans modifier la référence de ce chantier.
 - DX12 / OpenXR, RTX 5060 Ti 16 Gio, DDR4 64 Gio, Quest 3S 72 Hz (13,89 ms/image). Simulation locale/événementielle, sommeil des corps, agrégation et résidences adaptées ; ne pas supprimer les effets ou objets pour atteindre un chiffre. Approximer ce qui n'a pas de conséquence perceptible. Validation ciblée par diagnostic ou observation en VR ; distinguer intégré et testé.
 - Simulation de jeu : propriétés et interactions génériques, pas de modèle détaillé de dispositifs réels dangereux. Les phénomènes peuvent exister logiquement avant leur rendu avancé.
 

@@ -12,7 +12,7 @@ Backlog vivant de production des assets. Les arcs de gameplay sont jetables ; le
 
 ## Contrat asset commun
 
-Respecter le format et la chaîne MG2 existants (voir [PLAN_LOD.md](PLAN_LOD.md)). Dimensions réelles, matières PBR, échelle, orientation, pivots et composants sémantiques stables. Préparer selon la pertinence : pièces mobiles ou amovibles, intérieur réellement exposé, interfaces d'attache/énergie/fluides, surfaces et états d'usure, collision, masse et points de préhension VR. Ne pas fusionner irréversiblement les parties interactives. Les petites pièces décoratives peuvent être agrégées ; ne pas imposer une instance physique indépendante par vis. Distinguer géométrie visuelle et représentation physique. Réutiliser les composants existants ; pas de refonte de pipeline sans mandat. Les capacités correspondantes sont dans [todo_engine.md](todo_engine.md).
+Respecter le format et la chaîne MG2 existants. Dimensions réelles, matières PBR, échelle, orientation, pivots et composants sémantiques stables. Préparer selon la pertinence : pièces mobiles ou amovibles, intérieur réellement exposé, interfaces d'attache/énergie/fluides, surfaces et états d'usure, collision, masse et points de préhension VR. Ne pas fusionner irréversiblement les parties interactives. Les petites pièces décoratives peuvent être agrégées ; ne pas imposer une instance physique indépendante par vis. Distinguer géométrie visuelle et représentation physique. Réutiliser les composants existants ; pas de refonte de pipeline sans mandat. Les capacités correspondantes sont dans [todo_engine.md](todo_engine.md).
 
 ## P01 — Matières et composants universels
 
