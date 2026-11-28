@@ -685,7 +685,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     const GpuSceneCache* territorialCoverageSource{};
     std::vector<size_t> territorialCoverageChosen,territorialRayChosen;
     std::shared_ptr<const TerritorialFrameCut> territorialFrameCut,territorialRayCut,territorialParkCut;
-    static constexpr float TerritorialRasterPixels=1.1f,TerritorialRayPixels=.55f;
+    static constexpr float TerritorialRasterPixels=Mg2RasterErrorPixels,TerritorialRayPixels=Mg2RayErrorPixels;
     void PrepareTerritorialFrame(Frame&,const XRFrame&,const GpuSceneCache*);
     void UpdateForestFrameShadows(Frame&,const GpuSceneCache*,const ForestGeneration*,bool);
     struct ForestPreparedGeneration;
@@ -808,6 +808,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     // Render-owner camera sampling and event-driven MG2 scheduling.
     std::array<XMFLOAT3,MaxViews> forestCameraSampleEyes{},architectureEyeMotion{};
     int64_t forestCameraSampleAt{};
+    uint64_t forestCameraTrackingRevision{};
     uint32_t forestCameraSampleCount{};
     uint64_t forestAdmissionEpoch{1}; // never reset by a scene reconfigure
     bool forestRefreshSelection{},forestRetryUsed{};

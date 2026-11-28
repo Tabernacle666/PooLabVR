@@ -915,6 +915,7 @@ void Graphics::Impl::ResetForest(){
     forestParts.clear();
     forestCameraSampleEyes={};architectureEyeMotion={};
     forestCameraSampleAt=0;
+    forestCameraTrackingRevision=0;
     forestCameraSampleCount=0;
     forestRefreshSelection=forestRetryUsed=false;
     forestRetryAvailable=0;
@@ -2344,13 +2345,15 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
     // The prediction must not use the time since the last selection as a
     // velocity sample (that selection may have been idle for many seconds).
     const auto cameraSampleAt=QpcCounter();
-    const double cameraDt=forestCameraSampleAt?
+    // Teleports and diagnostic window jumps start a fresh prediction.
+    const double cameraDt=forestCameraSampleAt&&forestCameraTrackingRevision==xr.input.trackingRevision?
         QpcSeconds(cameraSampleAt-forestCameraSampleAt):0.;
     std::array<XMFLOAT3,MaxViews> cameraVelocity{};
     if(forestCameraSampleCount==xr.viewCount&&cameraDt>0.)
         for(uint32_t eye=0;eye<xr.viewCount;++eye)
             cameraVelocity[eye]=Scale(Sub(xr.eyes[eye],forestCameraSampleEyes[eye]),float(1./cameraDt));
     forestCameraSampleAt=cameraSampleAt;
+    forestCameraTrackingRevision=xr.input.trackingRevision;
     forestCameraSampleCount=xr.viewCount;
     for(uint32_t eye=0;eye<xr.viewCount;++eye)forestCameraSampleEyes[eye]=xr.eyes[eye];
     const float architectureLookAhead=float(std::max(cameraDt,double(forestStatus.scheduleLeadMs)*.001));
@@ -3041,7 +3044,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
                 if(route[3]==Invalid)Fail("MG2 parked route lost fallback");
                 frozen.push_back(route);
             }
-            work->cut=work->pages->Select(work->registry,work->registryScratchWords,1.1f,
+            work->cut=work->pages->Select(work->registry,work->registryScratchWords,Mg2RasterErrorPixels,
                 [this,work](std::span<uint32_t> output,float error){
                     const auto begin=QpcCounter();
                     DispatchForestSelection(*work,output,error);

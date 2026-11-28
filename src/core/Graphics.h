@@ -150,6 +150,7 @@ struct CutDiagnosticSample {
     uint32_t needed{},poolCapacity{},poolFree{},largestRange{};
     bool laser{};
 };
+inline constexpr float Mg2RasterErrorPixels=2.f,Mg2RayErrorPixels=Mg2RasterErrorPixels*.5f;
 struct Mg2ClusterStatus {
     Mg2RayBackend configured{},lastPublished{};
     const char* request{"auto"};

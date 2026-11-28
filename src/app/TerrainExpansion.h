@@ -52,7 +52,9 @@ class TerrainExpansion {
         std::map<uint64_t,WorldObject> added;
         std::vector<uint64_t> removed;
     };
-    struct TreeModel {std::array<WorldObject,2> parts;uint32_t assembly{};};
+    struct TreeModel {std::array<WorldObject,2> parts;uint32_t assembly{};float crownRadius{};};
+    std::vector<BotanicalVariation::TreeCrown> campusCrowns_;
+    double largestTreeRadius_{};
     std::array<std::vector<TreeModel>,3> treeModels_;
     std::array<std::vector<unsigned>,5> understoryFamilies_;
     ExpansionFlora flora_;
@@ -232,15 +234,18 @@ class TerrainExpansion {
         const float a=yaw*.5f;
         return {{float(p.x),groundY_,float(p.z)},{0.f,std::sin(a),0.f,std::cos(a)}};
     }
+    static Point LatticePoint(int64_t x,int64_t z,double spacing,float jitter,uint32_t seed){
+        return {(double(x)+.5+jitter*(Random(seed^0x11u)-.5))*spacing,
+                (double(z)+.5+jitter*(Random(seed^0x22u)-.5))*spacing};
+    }
     template<class Fn> void Lattice(GpuTileKey key,double spacing,float jitter,uint32_t salt,Fn&& fn)const{
         const double x=double(key.x)*Side,z=double(key.z)*Side;
         const int64_t x0=int64_t(std::floor(x/spacing))-1,z0=int64_t(std::floor(z/spacing))-1;
         const int64_t x1=int64_t(std::ceil((x+Side)/spacing))+1,z1=int64_t(std::ceil((z+Side)/spacing))+1;
         for(int64_t iz=z0;iz<=z1;++iz)for(int64_t ix=x0;ix<=x1;++ix){
             const uint32_t seed=Seed(ix,iz,salt);
-            const Point p{(double(ix)+.5+jitter*(Random(seed^0x11u)-.5))*spacing,
-                          (double(iz)+.5+jitter*(Random(seed^0x22u)-.5))*spacing};
-            if(Owns(key,p))fn(p,seed);
+            const Point p=LatticePoint(ix,iz,spacing,jitter,seed);
+            if(Owns(key,p))fn(p,seed,ix,iz);
         }
     }
     void Generate(GpuTileKey key,Batch& batch)const{
@@ -252,23 +257,46 @@ class TerrainExpansion {
         }
         uint32_t ordinal=0;
         if(key.layer==TreeLayer){
-            const double spacing=5.*std::sqrt(2./double(std::max(1u,density_)));
-            Lattice(key,spacing,.70f,0x53463854u,[&](Point p,uint32_t seed){
+            constexpr uint32_t Salt=0x53463854u;
+            constexpr float Jitter=BotanicalVariation::TreeJitter;
+            const double spacing=BotanicalVariation::TreeSpacingMeters(density_);
+            const auto tree=[&](uint32_t seed){
                 const auto& models=treeModels_[BotanicalVariation::TreeSpecies(Random(seed^0x611u))];
-                if(models.empty())return;
                 const float scale=BotanicalVariation::Tree(Random(seed^0x21au));
-                const auto& model=models.at(BotanicalVariation::TreeForm(seed,unsigned(models.size()),scale));
+                const TreeModel* model=models.empty()?nullptr:
+                    &models[BotanicalVariation::TreeForm(seed,unsigned(models.size()),scale)];
+                return std::pair{model,scale};
+            };
+            Lattice(key,spacing,Jitter,Salt,[&](Point p,uint32_t seed,int64_t ix,int64_t iz){
+                const auto [model,scale]=tree(seed);
+                if(!model)return;
+                const BotanicalVariation::TreeCrown crown{p.x,p.z,double(model->crownRadius)*scale};
+                if(std::any_of(campusCrowns_.begin(),campusCrowns_.end(),
+                               [&](const auto& other){return BotanicalVariation::CrownsOverlap(crown,other);}))return;
+                // Larger crowns win. Compare neighboring candidates even
+                // across tile boundaries so growth order leaves the pattern intact.
+                const auto reach=int64_t(std::ceil((crown.radius+largestTreeRadius_)/spacing+Jitter));
+                for(int64_t z=iz-reach;z<=iz+reach;++z)for(int64_t x=ix-reach;x<=ix+reach;++x){
+                    if(x==ix&&z==iz)continue;
+                    const auto otherSeed=Seed(x,z,Salt);
+                    const auto [otherModel,otherScale]=tree(otherSeed);
+                    if(!otherModel)continue;
+                    const double radius=double(otherModel->crownRadius)*otherScale;
+                    if(radius<crown.radius||(radius==crown.radius&&(z>iz||(z==iz&&x>ix))))continue;
+                    const auto other=LatticePoint(x,z,spacing,Jitter,otherSeed);
+                    if(BotanicalVariation::CrownsOverlap(crown,{other.x,other.z,radius})&&!Original(other))return;
+                }
                 const auto pose=PlantPose(p,XM_2PI*Random(seed^0x816u));
-                for(auto o:model.parts){
+                for(auto o:model->parts){
                     o.tileLayer=key.layer;o.current=o.previous=pose;o.scale={scale,scale,scale};
                     batch.trees.push_back(o);batch.treeIds.push_back(Identity(key,ordinal++));
                 }
-                batch.assemblies.push_back(model.assembly);
+                batch.assemblies.push_back(model->assembly);
             });
             return;
         }
         if(key.layer==DetailLayer){
-            if(flora_.hasFloor)Lattice(key,1.65,.20f,0x53463846u,[&](Point p,uint32_t seed){
+            if(flora_.hasFloor)Lattice(key,1.65,.20f,0x53463846u,[&](Point p,uint32_t seed,int64_t,int64_t){
                 const float roll=Random(seed^0x33u);
                 const unsigned family=roll<.30f?3u:roll<.52f?1u:roll<.70f?2u:0u;
                 auto o=flora_.floor[family*2u+unsigned(Random(seed^0x55u)>.5f)];
@@ -283,7 +311,7 @@ class TerrainExpansion {
                     wood.scale={s,s,s};batch.Add(wood,Identity(key,ordinal++));
                 }
             });
-            Lattice(key,1.65,.40f,0x53463855u,[&](Point p,uint32_t seed){
+            Lattice(key,1.65,.40f,0x53463855u,[&](Point p,uint32_t seed,int64_t,int64_t){
                 if(Random(seed^0x33u)>.91f)return;
                 const float roll=Random(seed^0x45u);
                 const unsigned family=roll<.27f?0u:roll<.57f?1u:roll<.76f?2u:roll<.93f?3u:4u;
@@ -583,6 +611,7 @@ public:
         DrainGrowth();
         world_=&world;ready_=false;selectionValid_=false;lastSteps_=0;faunaGenerated_.clear();boundary_.clear();
         for(auto& models:treeModels_)models.clear();
+        campusCrowns_.clear();largestTreeRadius_=0.;
         for(auto& models:understoryFamilies_)models.clear();
         groundMeshes_.fill(Invalid);groundPageMeshes_.fill(Invalid);material_=Invalid;
         for(auto& pages:groundPages_)pages.clear();
@@ -644,6 +673,7 @@ public:
         }
         scene.meshes.skin.resize(scene.meshes.vertices.size());
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3u,Invalid);
+        std::map<uint32_t,float> foliageRadii;
         for(uint32_t i=0;i<scene.canopy.assemblies.size();++i){
             const auto& a=scene.canopy.assemblies[i];if(a.species>=treeModels_.size())continue;
             TreeModel model{};model.assembly=i;
@@ -655,7 +685,26 @@ public:
                 const auto& b=scene.meshes.ranges[o.mesh].bounds;
                 o.boundRadius=std::max(.001f,Length({b.x,b.y,b.z})+b.w);
             }
-            if(valid)treeModels_[a.species].push_back(model);
+            if(!valid)continue;
+            const auto [stored,inserted]=foliageRadii.try_emplace(a.meshes[1],0.f);
+            if(inserted){
+                const auto& mesh=scene.meshes.ranges[a.meshes[1]];
+                float radiusSquared=0.f;
+                for(size_t index=mesh.firstIndex;index<size_t(mesh.firstIndex)+mesh.indexCount;++index){
+                    const auto& p=scene.meshes.vertices.at(scene.meshes.indices.at(index)).position;
+                    radiusSquared=std::max(radiusSquared,p.x*p.x+p.z*p.z);
+                }
+                stored->second=std::sqrt(radiusSquared);
+            }
+            model.crownRadius=stored->second;
+            largestTreeRadius_=std::max(largestTreeRadius_,double(model.crownRadius)*BotanicalVariation::TreeMaxScale);
+            treeModels_[a.species].push_back(model);
+        }
+        for(const auto& [key,tile]:world.Resident().ResidentTiles())for(const auto& object:tile.objects){
+            if(!object.enabled||!(object.flags&OASIS_INSTANCE_FOREST))continue;
+            const auto found=foliageRadii.find(object.mesh);
+            if(found!=foliageRadii.end())campusCrowns_.push_back({object.position.x,object.position.z,
+                double(found->second)*std::max(std::abs(object.scale.x),std::abs(object.scale.z))});
         }
         for(unsigned i=0;i<flora_.used.size();++i)if(flora_.used[i])
             understoryFamilies_[size_t(Understory::SpeciesList[i/Understory::Variants].family)].push_back(i);

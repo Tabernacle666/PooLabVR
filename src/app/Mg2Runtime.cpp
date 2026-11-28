@@ -20,9 +20,10 @@ bool Mg2Catalog::PrepareForest(const BuildingSiteTerrain& terrain,std::span<cons
     float minScale=std::numeric_limits<float>::max(),maxScale=0.f;
     size_t giantTrees=0,limitedTrees=0;
     constexpr float units=OasisSceneUnitsPerMeter;
-    // 400 trees/ha before geographic exclusions: one candidate per 25 m2.
-    // Explicit low/high stress presets retain half/double candidate density.
-    const float spacingMeters=5.f*std::sqrt(2.f/float(std::max(1u,treeDensity)));
+    // One candidate per 64 m2 at the default density, before crown checks.
+    const float spacingMeters=float(BotanicalVariation::TreeSpacingMeters(treeDensity));
+    std::vector<BotanicalVariation::TreeCrown> plantedCrowns;
+    size_t crownRejected=0;
     const float spacing=spacingMeters*units;
     double soilArea=0.;
     for(const auto& t:terrain.soil){
@@ -91,8 +92,8 @@ bool Mg2Catalog::PrepareForest(const BuildingSiteTerrain& terrain,std::span<cons
             const uint32_t cell=legacy?uint32_t(iz)*uint32_t(legacyColumns)+uint32_t(ix):
                 uint32_t(ix)*0x9e3779b9u^uint32_t(iz)*0x85ebca6bu^0x4f415349u;
             const uint32_t seed=0x4f415349u^((cell+1u)*0x9e3779b9u);
-            const float px=x+(hash(seed^0x314u)-.5f)*spacing*.70f;
-            const float pz=z+(hash(seed^0x928u)-.5f)*spacing*.70f;
+            const float px=x+(hash(seed^0x314u)-.5f)*spacing*BotanicalVariation::TreeJitter;
+            const float pz=z+(hash(seed^0x928u)-.5f)*spacing*BotanicalVariation::TreeJitter;
             const auto y=height(px,pz);
             if(!y)continue;
             const size_t species=BotanicalVariation::TreeSpecies(hash(seed^0x611u));
@@ -141,6 +142,13 @@ bool Mg2Catalog::PrepareForest(const BuildingSiteTerrain& terrain,std::span<cons
                 }
                 fitted=lo;++limitedTrees;
             }
+            const BotanicalVariation::TreeCrown canopy{px,pz,envelope.radius*fitted};
+            if(std::any_of(plantedCrowns.begin(),plantedCrowns.end(),
+                           [&](const auto& other){return BotanicalVariation::CrownsOverlap(canopy,other);})){
+                ++crownRejected;
+                continue;
+            }
+            plantedCrowns.push_back(canopy);
             const float relative=fitted/units;
             minScale=std::min(minScale,relative);maxScale=std::max(maxScale,relative);
             giantTrees+=relative>=2.8f;
@@ -152,9 +160,9 @@ bool Mg2Catalog::PrepareForest(const BuildingSiteTerrain& terrain,std::span<cons
     prepareMs_+=1000.0*QpcSeconds(QpcCounter()-started);
     char densityLine[256];
     std::snprintf(densityLine,sizeof(densityLine),
-        "arb3_population spacing_m=%.3f target_trees_ha=%.2f soil_projected_m2=%.2f actual_trees=%zu actual_trees_ha=%.2f\r\n",
+        "arb3_population spacing_m=%.3f target_trees_ha=%.2f soil_projected_m2=%.2f actual_trees=%zu actual_trees_ha=%.2f crown_rejected=%zu projected_pair_overlap_pct_max=5\r\n",
         spacingMeters,10000.0/(double(spacingMeters)*spacingMeters),soilArea,forest_.size(),
-        soilArea>0.?10000.0*double(forest_.size())/soilArea:0.);
+        soilArea>0.?10000.0*double(forest_.size())/soilArea:0.,crownRejected);
     DiagnosticLine(densityLine);
     std::snprintf(densityLine,sizeof(densityLine),
         "arb5_4_tree_scale min=%.3f max=%.3f giant_ge_2_8=%zu spatially_limited=%zu\r\n",

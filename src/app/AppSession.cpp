@@ -1529,7 +1529,8 @@ public:
 // PRISM: readbacks are joined by the producing frame, never arrival block.
 struct PrismBenchmark {
     bool lod{};
-    std::array<uint64_t,LodBlocks*LodSegments> lodSubmitted{};
+    std::array<uint64_t,LodBlocks*LodSegments> lodSubmitted{},lodPendingSubmitted{},lodWithheld{};
+    std::array<double,LodBlocks*LodSegments> lodWorstInterval{};
     unsigned Blocks()const noexcept{return lod?LodBlocks:PrismBlocks;}
     int Block(double elapsed)const noexcept{return lod?LodBlock(elapsed):PrismBlock(elapsed);}
     double Duration()const noexcept{return lod?LodDuration:PrismDuration;}
@@ -1553,7 +1554,15 @@ struct PrismBenchmark {
         baseline.solarVisibility=SceneSolarVisibility::Adaptive;
         graphics.SetDlssScale(0.f);
         graphics.EnableDepthDiagnostics();
-        if(lod)DiagnosticLine("lod_version=1 extents=20 warmup_s=6 blocks=5 block_s=16 segment_s=4 walk_kmh=5 jump_windows=1 sun_time=8 dlss=off msaa=1 journal=ram gpu_join=frame_id scene_masks=raster_mg2_ray lights=unchanged resident=unchanged ray_slots=retained\r\n");
+        if(lod){
+            char line[448];
+            std::snprintf(line,sizeof(line),
+                "lod_version=2 extents=%u warmup_s=%.0f blocks=%u block_s=%.0f segment_s=%.0f walk_kmh=%.2f jump_windows=1 jump_prediction_reset=1 "
+                "mg2_raster_px=%.2f mg2_collective_ray_px=%.2f sun_time=8 dlss=off msaa=1 journal=ram gpu_join=frame_id "
+                "scene_masks=raster_mg2_ray lights=unchanged resident=unchanged ray_slots=retained\r\n",
+                LodExtents,LodWarmup,LodBlocks,LodBlockSeconds,LodSegmentSeconds,LodTravelKmh,Mg2RasterErrorPixels,Mg2RayErrorPixels);
+            DiagnosticLine(line);
+        }
         else DiagnosticLine("prism_version=3 walk_center_offset_m=16 warmup_s=6 blocks=24 block_s=3 walk_kmh=5 yaw_deg=0 pitch_deg=0 sun_time=8 dlss=off msaa=1 journal=ram gpu_join=frame_id scene_masks=camera_only ray_scene=unchanged land=non_tree_non_logo depth_only=scene_color_draws_off resident_sample_period=72\r\n");
         Apply(graphics,-1);
     }
@@ -1653,6 +1662,12 @@ struct PrismBenchmark {
         const auto metrics=graphics.GetMetrics();
         const auto mg2=graphics.GetMg2ClusterStatus();
         const auto state=graphics.GetRenderingState();
+        if(lod){
+            const auto index=size_t(window);
+            lodWorstInterval[index]=std::max(lodWorstInterval[index],interval);
+            if(frame.submitted&&state.dxrForestBuildPending)++lodPendingSubmitted[index];
+            if(frame.render&&frame.tracked&&!frame.submitted)++lodWithheld[index];
+        }
         char line[1536];
         std::snprintf(line,sizeof(line),"prism_image=%llu block=%d elapsed_s=%.6f submitted=%u interval_ms=%.4f prep_ms=%.3f render_ms=%.3f head_x=%.6f head_y=%.6f head_z=%.6f width=%u height=%u views=%u dlss=%u solar=%u reflections=%u camera_tiles=%u camera_instances=%u mg2_pages=%u mg2_clusters=%u mg2_triangles=%u mg2_publications=%u mg2_age_ms=%.3f mg2_pending=%u mg2_failure=%u vram_mio=%llu budget_mio=%llu cpu_source_bytes=%llu cpu_raster_bytes=%llu gpu_accel_bytes=%llu omm_materials=%u omm_native_triangles=%u omm_clas_clusters=%u omm_clas_triangles=%u omm_array_bytes=%llu ptlas_active=%u ptlas_slots=%u ptlas_capacity=%u ptlas_writes=%u ptlas_address_updates=%u solar_prepass_active=%u solar_history_reject_mask=%u solar_display_gap=%u canopy_immutable_bytes=%llu canopy_geometry_upload_bytes=%llu canopy_geometry_uploads=%llu\r\n",
             static_cast<unsigned long long>(frame.input.frameId),block+1,elapsed,unsigned(frame.submitted),interval,
@@ -1716,7 +1731,13 @@ struct PrismBenchmark {
             DiagnosticLine(line);valid=valid&&submitted[b]>0;
         }
         if(lod){
-            for(unsigned i=0;i<lodSubmitted.size();++i){char line[160];std::snprintf(line,sizeof(line),"lod_segment_end block=%u segment=%u submitted=%llu\r\n",i/LodSegments+1u,i%LodSegments+1u,static_cast<unsigned long long>(lodSubmitted[i]));DiagnosticLine(line);valid=valid&&lodSubmitted[i]>0;}
+            for(unsigned i=0;i<lodSubmitted.size();++i){
+                char line[224];std::snprintf(line,sizeof(line),
+                    "lod_segment_end block=%u segment=%u submitted=%llu worst_interval_ms=%.2f submitted_while_mg2_pending=%llu withheld_tracked_frames=%llu\r\n",
+                    i/LodSegments+1u,i%LodSegments+1u,static_cast<unsigned long long>(lodSubmitted[i]),lodWorstInterval[i],
+                    static_cast<unsigned long long>(lodPendingSubmitted[i]),static_cast<unsigned long long>(lodWithheld[i]));
+                DiagnosticLine(line);valid=valid&&lodSubmitted[i]>0;
+            }
             DiagnosticLine(valid?"lod_result=complete\r\n":"lod_result=incomplete\r\n");
         }else DiagnosticLine(valid?"prism_result=complete\r\n":"prism_result=incomplete\r\n");
         graphics.SetPrismProfile(0u);
