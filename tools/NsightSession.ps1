@@ -124,13 +124,7 @@ function Invoke-OasisNsight {
     $meta['lod_complete']=$false
     $meta['lod_segments']=0
     if ($meta.oasis_log_present -and $env:OASIS_SESSION_MODE -eq 'lod') {
-        $meta.lod_complete=[bool](Select-String -LiteralPath $log -Pattern '^lod_result=complete\s*
-    elseif ($meta.report_bytes -gt 0) {$meta.status='partial_report'}
-    else {$meta.status='capture_unavailable'}
-    $meta.ended_utc=(Get-Date).ToUniversalTime().ToString('o')
-    return $meta
-}
- -Quiet)
+        $meta.lod_complete=[bool](Select-String -LiteralPath $log -Pattern '^lod_result=complete\s*$' -Quiet)
         $meta.lod_segments=@(Select-String -LiteralPath $log -Pattern '^lod_segment_end block=\d+ segment=\d+ submitted=[1-9]\d*').Count
     }
     $stopFile=Join-Path $dir 'collector.stop-utc'
