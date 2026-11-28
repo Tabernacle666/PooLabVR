@@ -1,0 +1,52 @@
+﻿{
+    "mode":  "lod",
+    "revision":  "10e736de7a5008c084e8f759455ed59d9ac47f19",
+    "checkout_revision":  "10e736de7a5008c084e8f759455ed59d9ac47f19",
+    "exe_sha256":  "45AA1686CDF58267C7EBEE87E8AD96BC9AB4C319B18E4F7727E088F6649368A2",
+    "dirty":  "0",
+    "exit_code":  null,
+    "date":  "2026-11-28T18:10:12.3590071-05:00",
+    "nsight":  {
+                   "status":  "partial_report",
+                   "tool":  "Nsight Systems",
+                   "trace_mode":  "dx12-wddm",
+                   "directory":  "nsight",
+                   "version":  "NVIDIA Nsight Systems version 2026.6.1.251-266139333969v0",
+                   "arguments":  [
+                                     "profile",
+                                     "--trace=dx12,wddm",
+                                     "--sample=none",
+                                     "--cpuctxsw=system-wide",
+                                     "--wddm-memory-trace=false",
+                                     "--wddm-additional-events=true",
+                                     "--wait=primary",
+                                     "--dx12-wait-calls=true",
+                                     "--dx12-gpu-workload=batch",
+                                     "--output",
+                                     "\"D:\\GITLINK\\PooLabVR\\diagnostics\\sessions\\20261128-175731-889-lod-4444\\nsight\\OASIS\"",
+                                     "\"D:\\GITLINK\\PooLabVR\\build\\bin\\Release\\OASIS.exe\"",
+                                     "--interactive",
+                                     "--diagnostic",
+                                     "\"D:\\GITLINK\\PooLabVR\\diagnostics\\sessions\\20261128-175731-889-lod-4444\""
+                                 ],
+                   "omitted_options":  [
+                                           "trace:openxr (isolation)",
+                                           "trace:openxr-annotations (isolation)",
+                                           "trace:dx12-annotations (isolation)",
+                                           "trace:nvtx (isolation)"
+                                       ],
+                   "trace_sources":  [
+                                         "dx12",
+                                         "wddm"
+                                     ],
+                   "profiler_exit_code":  1,
+                   "report":  "nsight/OASIS.nsys-rep",
+                   "report_bytes":  595364024,
+                   "report_sha256":  "60D6E633CCFFD3A113C4CFB741ABAADBEAE5B257A38EBCBADE62CBCEB7ABEA3F",
+                   "sqlite":  "nsight/OASIS.sqlite",
+                   "export_exit_code":  0,
+                   "started_utc":  "2026-11-28T22:57:31.9246277Z",
+                   "ended_utc":  "2026-11-28T23:10:12.3554181Z",
+                   "oasis_log_present":  true
+               }
+}
