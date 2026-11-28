@@ -1,4 +1,4 @@
-# System-wide WDDM capture driven by an independent sentinel process.
+# Hardware GPU counters only, driven by an independent sentinel process.
 # The sentinel is the only nsys target. OASIS is launched by the normal user.
 param([Parameter(Mandatory=$true)][string]$Folder,
       [string]$Nsys,[int]$LauncherId,[switch]$Sentinel)
@@ -36,14 +36,36 @@ try {
     $h=Start-Process -FilePath $Nsys -ArgumentList @('profile','--help') -RedirectStandardOutput $helpOut -RedirectStandardError $helpErr -PassThru -Wait
     $help=(Get-Content -LiteralPath $helpOut -Raw)+' '+(Get-Content -LiteralPath $helpErr -Raw)
     if ($h.ExitCode -ne 0) {throw 'Nsight CLI capability check failed'}
-    # Explicitly disable expensive collectors. Fail instead of silently enabling
-    # their defaults. WDDM events are always system-wide, even with a target.
-    $required=@('--trace','--sample','--cpuctxsw','--stop-on-exit','--wait')
+    # Isolate hardware sampling from the WDDM capture that accompanied a
+    # DEVICE_HUNG on the identical, normally working nice-run executable.
+    $required=@('--trace','--sample','--cpuctxsw','--stop-on-exit','--wait','--gpu-metrics-devices','--gpu-metrics-frequency','--gpu-metrics-set')
     foreach ($flag in $required) {
         if ($help -notmatch ('(?<![\w-])'+[regex]::Escape($flag)+'(?![\w-])')) {throw "Required CLI option missing: $flag"}
     }
-    $profileArgs=@('profile','--trace=wddm','--sample=none','--cpuctxsw=none','--stop-on-exit=true','--wait=primary')
-    foreach ($arg in @('--wddm-memory-trace=false','--wddm-additional-events=false','--stats=false','--export=none')) {
+    $deviceOut=Join-Path $dir 'devices.stdout.txt'
+    $deviceErr=Join-Path $dir 'devices.stderr.txt'
+    $d=Start-Process -FilePath $Nsys -ArgumentList @('profile','--gpu-metrics-devices=help') -RedirectStandardOutput $deviceOut -RedirectStandardError $deviceErr -PassThru -Wait
+    $deviceLines=@(Get-Content -LiteralPath $deviceOut)+@(Get-Content -LiteralPath $deviceErr)
+    $device=$null
+    foreach ($line in $deviceLines) {
+        if ($line -match 'Some GPUs are not supported') {break}
+        if ($line -match '^\s*(\d+):.*RTX\s+5060\s+Ti\b') {$device=$Matches[1];break}
+    }
+    if ($null -eq $device) {throw 'RTX 5060 Ti not found in supported GPU metrics devices; see devices.stdout.txt'}
+    $meta['gpu_device']=$device
+    $metricOut=Join-Path $dir 'metrics.stdout.txt'
+    $metricErr=Join-Path $dir 'metrics.stderr.txt'
+    $m=Start-Process -FilePath $Nsys -ArgumentList @('profile',('--gpu-metrics-devices='+$device),'--gpu-metrics-set=help') -RedirectStandardOutput $metricOut -RedirectStandardError $metricErr -PassThru -Wait
+    $metricText=(Get-Content -LiteralPath $metricOut -Raw)+' '+(Get-Content -LiteralPath $metricErr -Raw)
+    $set='gb20x-top'
+    if ($metricText -notmatch '(?m)^\s*gb20x-top\s*:') {
+        if ($metricText -match '(?m)^\s*gb20x\s*:') {$set='gb20x'}
+        else {throw 'No Blackwell GPU metrics set advertised; see metrics.stdout.txt'}
+    }
+    $meta['gpu_metric_set']=$set
+    $meta['gpu_frequency_hz']=100
+    $profileArgs=@('profile','--trace=none','--sample=none','--cpuctxsw=none','--stop-on-exit=true','--wait=primary',('--gpu-metrics-devices='+$device),('--gpu-metrics-set='+$set),'--gpu-metrics-frequency=100')
+    foreach ($arg in @('--stats=false','--export=none')) {
         $flag=($arg -split '=',2)[0]
         if ($help -match ('(?<![\w-])'+[regex]::Escape($flag)+'(?![\w-])')) {$profileArgs+=$arg}
     }
@@ -69,6 +91,19 @@ try {
             try {$s.Kill()} catch {}
             $meta.survey_exit_code='timeout'
         }
+        # Export only the two documented hardware metric tables, after exit.
+        # Never export ETW, stacks or the complete report.
+        try {
+            $eh=Start-Process -FilePath $Nsys -ArgumentList @('export','--help') -RedirectStandardOutput (Join-Path $dir 'export-help.stdout.txt') -RedirectStandardError (Join-Path $dir 'export-help.stderr.txt') -PassThru -Wait
+            $exportHelp=(Get-Content -LiteralPath (Join-Path $dir 'export-help.stdout.txt') -Raw)+' '+(Get-Content -LiteralPath (Join-Path $dir 'export-help.stderr.txt') -Raw)
+            if ($eh.ExitCode -ne 0 -or $exportHelp -notmatch '(?<![\w-])--tables(?![\w-])') {throw 'Selective SQLite export not supported; no full export attempted'}
+            $db=Join-Path $dir 'gpu-metrics.sqlite'
+            $e=Start-Process -FilePath $Nsys -ArgumentList @('export','--type=sqlite','--tables=^GPU_METRICS$,^TARGET_INFO_GPU_METRICS$','--output',('"'+$db+'"'),('"'+$report+'"')) -RedirectStandardOutput (Join-Path $dir 'export.stdout.txt') -RedirectStandardError (Join-Path $dir 'export.stderr.txt') -PassThru -Wait
+            $meta['metric_export_exit_code']=$e.ExitCode
+            if ($e.ExitCode -eq 0 -and (Test-Path -LiteralPath $db -PathType Leaf)) {
+                $meta['metric_sqlite']='nsight/gpu-metrics.sqlite'
+            }
+        } catch {$meta['metric_export_error']=$_.Exception.Message}
     }
 } catch {$meta.error=$_.Exception.Message;$meta.status='failed'}
 finally {

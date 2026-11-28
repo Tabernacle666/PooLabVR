@@ -85,7 +85,7 @@ try {
         $metadata['nsight'] = $profile
         $summary = @('Nsight Systems capture', ('status=' + $profile.status), ('profiler_exit_code=' + $profile.profiler_exit_code), ('report=' + $profile.report), ('sqlite=' + $profile.sqlite), ('version=' + $profile.version), ('trace_sources=' + ($profile.trace_sources -join ',')), ('omitted_options=' + ($profile.omitted_options -join ',')), ('error=' + $profile.error))
         $summary+=@(('application_exit_code='+$profile.application_exit_code),('oasis_log_present='+$profile.oasis_log_present),('application_error='+$profile.application_error),('application_seconds='+$profile.application_seconds),('coverage_complete='+$profile.coverage_complete),('lod_complete='+$profile.lod_complete),('lod_segments='+$profile.lod_segments))
-        foreach ($name in @('collector.json','profile.stderr.txt','profile.stdout.txt','survey.stderr.txt')) {
+        foreach ($name in @('collector.json','profile.stderr.txt','profile.stdout.txt','survey.stderr.txt','devices.stdout.txt','devices.stderr.txt','metrics.stdout.txt','metrics.stderr.txt','export.stderr.txt')) {
             $file=Join-Path (Join-Path $folder 'nsight') $name
             if (Test-Path -LiteralPath $file) {$summary+=@('', $name);$summary+=@(Get-Content -LiteralPath $file -Tail 35)}
         }

@@ -49,7 +49,7 @@ function Invoke-OasisNsight {
     param([string]$Nsys,[string]$Exe,[string]$Bin,[string]$Folder)
     $dir=Join-Path $Folder 'nsight'
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    $meta=[ordered]@{status='not_started';tool='Nsight Systems';version=(Get-OasisNsysVersion $Nsys).ToString();trace_mode='passive-wddm';directory='nsight';trace_sources=@('wddm');omitted_options=@();profiler_exit_code=$null;application_exit_code=$null;report=$null;report_bytes=$null;sqlite=$null;started_utc=(Get-Date).ToUniversalTime().ToString('o');ended_utc=$null}
+    $meta=[ordered]@{status='not_started';tool='Nsight Systems';version=(Get-OasisNsysVersion $Nsys).ToString();trace_mode='hardware-gpu-metrics';directory='nsight';trace_sources=@('gpu-metrics');omitted_options=@();profiler_exit_code=$null;application_exit_code=$null;report=$null;report_bytes=$null;sqlite=$null;started_utc=(Get-Date).ToUniversalTime().ToString('o');ended_utc=$null}
     $collector=$null
     try {
         # Only this independent ETW collector is elevated; never launch OASIS
@@ -135,6 +135,28 @@ function Invoke-OasisNsight {
     if ($meta.application_exit_code -eq 0 -and $meta.oasis_log_present -and $meta.profiler_exit_code -eq 0 -and $meta.report_bytes -gt 0 -and $meta.coverage_complete -and ($env:OASIS_SESSION_MODE -ne 'lod' -or ($meta.lod_complete -and $meta.lod_segments -eq 20))) {$meta.status='captured'}
     elseif ($meta.report_bytes -gt 0) {$meta.status='partial_report'}
     else {$meta.status='capture_unavailable'}
+    # The compact statistics are computed on the ordinary desktop token
+    # after the collector exits, never during the measured application run.
+    $metricDb=Join-Path $dir 'gpu-metrics.sqlite'
+    $metricLog=Join-Path $Folder 'nsight-metrics.log'
+    if (Test-Path -LiteralPath $metricDb -PathType Leaf) {
+        try {
+            $python=Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            $py=Get-Command py.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            $summaryScript=Join-Path $PSScriptRoot 'NsightGpuMetrics.py'
+            $savedPreference=$ErrorActionPreference
+            try {
+                $ErrorActionPreference='Continue'
+                if ($py) {$lines=@(& $py.Source -3 $summaryScript $metricDb 2>&1)}
+                elseif ($python) {$lines=@(& $python.Source $summaryScript $metricDb 2>&1)}
+                else {throw 'Python 3 not available'}
+                $summaryExit=$LASTEXITCODE
+            } finally {$ErrorActionPreference=$savedPreference}
+            $lines | ForEach-Object {$_.ToString()} | Set-Content -LiteralPath $metricLog -Encoding UTF8
+            $meta['metric_summary_exit_code']=$summaryExit
+            $meta['metric_summary_present']=($summaryExit -eq 0)
+        } catch {$meta['metric_summary_error']=$_.Exception.Message}
+    }
     $meta.ended_utc=(Get-Date).ToUniversalTime().ToString('o')
     return $meta
 }
