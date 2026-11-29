@@ -56,9 +56,32 @@ try {
         $identity = Get-Content -LiteralPath $buildIdentity -Raw | ConvertFrom-Json
         if ($identity.sha256 -eq $exeHash) { $env:OASIS_SOURCE_REVISION = $identity.revision }
     }
-    if ($env:OASIS_SOURCE_REVISION -ne $checkoutRevision) {
-        if ($Mode -in @('loop','walk','prism','lod')) { throw "Diagnostic $Mode refuse : executable non identifie ou different du HEAD. Utiliser pull_compile_run.bat $Mode." }
-        Write-Host 'Attention : executable non identifie ou different du HEAD. Compilation volontairement ignoree.'
+    # Keep the actual build revision, even after committing diagnostics.
+    # Fail closed: all differences require a build except an explicit list of
+    # session-only files that cannot participate in compilation or asset staging.
+    $buildCompatible = $env:OASIS_SOURCE_REVISION -eq $checkoutRevision
+    $buildCompatibility = if ($buildCompatible) { 'exact_revision' } else { 'unverified' }
+    if (!$buildCompatible -and $env:OASIS_SOURCE_REVISION -match '^[0-9a-fA-F]{40}$') {
+        & git merge-base --is-ancestor $env:OASIS_SOURCE_REVISION $checkoutRevision
+        if ($LASTEXITCODE -eq 0) {
+            $paths = @('.', ':(exclude)diagnostics/sessions/**',
+                ':(exclude)PLAN_RTX.md',
+                ':(exclude)run.bat', ':(exclude)pull_compile_run.bat', ':(exclude)nsight.bat',
+                ':(exclude)tools/LaunchSession.ps1', ':(exclude)tools/RunSession.ps1',
+                ':(exclude)tools/RtxSession.ps1', ':(exclude)tools/NsightSession.ps1',
+                ':(exclude)tools/NsightPassive.ps1', ':(exclude)tools/NsightOneClick.ps1',
+                ':(exclude)tools/NsightGpuMetrics.py')
+            & git diff --quiet --no-ext-diff --no-renames $env:OASIS_SOURCE_REVISION $checkoutRevision -- @paths
+            if ($LASTEXITCODE -eq 0) {
+                $buildCompatible = $true
+                $buildCompatibility = 'session_only_changes'
+                Write-Host 'Executable identique : seuls les diagnostics ou lanceurs ont change. Aucune recompilation.'
+            }
+        }
+    }
+    if (!$buildCompatible) {
+        if ($Mode -in @('loop','walk','prism','lod')) { throw "Diagnostic $Mode refuse : executable non identifie ou entrees de compilation differentes. Utiliser pull_compile_run.bat $Mode." }
+        Write-Host 'Attention : executable non identifie ou entrees de compilation differentes. Compilation volontairement ignoree.'
     }
     $env:OASIS_SOURCE_DIRTY = '0'
     & git diff --quiet
@@ -94,7 +117,7 @@ try {
         $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive','--diagnostic',('"' + $folder + '"')) -Wait -PassThru
         $code = $process.ExitCode
     }
-    $metadata = [ordered]@{mode=$Mode;revision=$env:OASIS_SOURCE_REVISION;checkout_revision=$checkoutRevision;exe_sha256=$exeHash;dirty=$env:OASIS_SOURCE_DIRTY;exit_code=$code;date=(Get-Date).ToString('o')}
+    $metadata = [ordered]@{mode=$Mode;revision=$env:OASIS_SOURCE_REVISION;checkout_revision=$checkoutRevision;exe_sha256=$exeHash;build_compatibility=$buildCompatibility;dirty=$env:OASIS_SOURCE_DIRTY;exit_code=$code;date=(Get-Date).ToString('o')}
     if ($Nsight) {
         try {
         $metadata['exit_code'] = $profile.application_exit_code

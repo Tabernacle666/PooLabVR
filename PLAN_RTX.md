@@ -73,3 +73,7 @@ Les anciens chantiers restent consultables dans l'historique Git à la révision
 | DRED | GraphicsSetup.cpp:303-304 active DRED ; Graphics.cpp:10-66 collecte dans catch Render et destructeur ; GraphicsPrepare.cpp:39 détecte UINT64_MAX et lève avant Render. | Une erreur de Prepare ne passe pas dans le catch Render ; le destructeur peut être interrompu par le fail-fast Meta. Expliquer l'absence de dred_begin est une hypothèse, pas une preuve. Priorité au dump externe, aucune modification moteur sans mandat. |
 
 La comparaison du journal Heisenbug cosmos avec RESTORE LOD ne constitue pas un A/B strict. Les deux premières captures Nsight sont des reproductions du même symptôme avec le même binaire. L'audit doit maintenant être confronté à un dump réel avant de choisir une correction.
+
+## Provenance des runs sans recompilation
+
+Un commit de diagnostic change HEAD sans changer le binaire. RunSession conserve la revision de compilation reelle et le SHA256 de l'executable ; il autorise le run si cette revision est ancetre de HEAD et si le diff des arbres ne touche que les sessions de diagnostic, PLAN_RTX.md ou les lanceurs/collecteurs RTX explicitement enumeres. Toute autre difference (src, shaders, assets, CMake, Build.ps1, staging, etc.) exige toujours une compilation pour les benchmarks. Le controle des modifications locales demeure. session.json distingue exact_revision, session_only_changes et unverified. Ne jamais falsifier la provenance en reecrivant le manifeste de compilation apres un commit de journal.
