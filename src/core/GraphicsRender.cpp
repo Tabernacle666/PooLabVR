@@ -213,13 +213,13 @@ float Halton(uint32_t index,uint32_t base){
         bool compactCameraDispatch=false;
         // When a territorial cut creates holes, submit one compact logical
         // dispatch rather than one dispatch per surviving physical span.
-        if(f.territorialCut&&!residentBatches.cameraRanges.empty()){
+        if((f.territorialCut||residentBatches.architectureRejectedRoutes||!residentBatches.architectureBounds.empty())&&!residentBatches.cameraRanges.empty()){
             std::vector<std::array<uint32_t,4>> ranges;
             ranges.reserve(residentBatches.cameraRanges.size()+1u);
             ranges.push_back({uint32_t(residentBatches.cameraRanges.size()),0u,0u,0u});
             for(const auto& range:residentBatches.cameraRanges){
                 if(range.count>UINT32_MAX-cameraDispatchCount)Fail("LOD23 camera compact ABI");
-                ranges.push_back({range.first,range.count,cameraDispatchCount,0u});
+                ranges.push_back({range.first,range.count,cameraDispatchCount,range.group});
                 cameraDispatchCount+=range.count;
             }
             const auto slice=StageFrameTransfer(f,UINT64(ranges.size())*sizeof(ranges.front()));
@@ -581,6 +581,38 @@ float Halton(uint32_t index,uint32_t base){
             xr.viewCount<=2u&&visibilityDiagnosticMask==0u;
         depthHybridActive=hybridDepth;
         depthSplitActive=splitDepth;
+        const auto architectureGroupCount=uint32_t(residentBatches.architectureBounds.size());
+        const bool architecturalHiZ=splitDepth&&compactCameraDispatch&&architectureGroupCount&&
+            (visibilityDiagnosticMask&7u)==0u;
+        if(architecturalHiZ){
+            const auto& bounds=residentBatches.architectureBounds;
+            const auto slice=StageFrameTransfer(f,UINT64(bounds.size())*sizeof(bounds.front()));
+            std::memcpy(slice.data,bounds.data(),bounds.size()*sizeof(bounds.front()));
+            // The transfer arena guarantees 16-byte alignment, not 32.
+            // Publish two float4 records per group so FirstElement is exact.
+            if(architectureGroupCount>UINT32_MAX/2u)Fail("LOD25 architecture bounds ABI");
+            f.architectureBoundsSRV=Srv(slice.resource,architectureGroupCount*2u,sizeof(XMFLOAT4),
+                f.architectureBoundsSRV,slice.offset/sizeof(XMFLOAT4));
+            if(f.architectureMarkCapacity<architectureGroupCount){
+                const auto capacity=GrowCapacity(f.architectureMarkCapacity,architectureGroupCount);
+                f.architectureMarks=Temporary(Buffer(UINT64(capacity)*sizeof(uint32_t),
+                    D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),D3D12_RESOURCE_STATE_COMMON);
+                f.architectureMarksUAV=UavBuffer(f.architectureMarks.Get(),capacity,sizeof(uint32_t),f.architectureMarksUAV);
+                f.architectureMarkCapacity=capacity;
+            }
+        }
+        if((prismSceneMask&16u)!=0u&&frameNumber%8u==0u){
+            char architecture[320];
+            std::snprintf(architecture,sizeof(architecture),
+                "lod25_camera render=%llu groups=%llu group_routes=%llu rejected_groups=%llu rejected_routes=%llu split_depth=%u raster_occlusion=%u bypass=%u\r\n",
+                static_cast<unsigned long long>(frameNumber),
+                static_cast<unsigned long long>(residentBatches.architectureGroups),
+                static_cast<unsigned long long>(residentBatches.architectureGroupedRoutes),
+                static_cast<unsigned long long>(residentBatches.architectureRejectedGroups),
+                static_cast<unsigned long long>(residentBatches.architectureRejectedRoutes),
+                unsigned(splitDepth),unsigned(rasterActive),visibilityDiagnosticMask);
+            DiagnosticLine(architecture);
+        }
         uint32_t depthSampleNode=UINT32_MAX;
         auto& c=*f.constants;c={};
         c.targetOrigin=xr.targetOrigin;
@@ -700,7 +732,9 @@ float Halton(uint32_t index,uint32_t base){
         for(uint32_t mip=0;mip<hierarchyUAV.size();mip++)f.resourceTableData[uint32_t(ResourceDomain::History)][HistoryHiZMipBase+mip]={Physical(hierarchyUAV[mip]),Generation(hierarchyUAV[mip])};
         SetDomain(f,ResourceDomain::Animation,{f.dynamicSRV,f.dynamicUAV,deformationsSRV,f.motionSRV,f.boneSRV,f.weightSRV,skinSRV,morphSRV,f.deformedBoundsSRV,f.deformedBoundsUAV});
         SetDomain(f,ResourceDomain::Visibility,{f.hotBoundsSRV,f.hotBoundsUAV,f.hotMeshesSRV,f.hotMeshesUAV,
-            depthSample?f.depthStatsUAV:DescriptorHandle{},buildingCameraBoxesSRV});
+            depthSample?f.depthStatsUAV:DescriptorHandle{},buildingCameraBoxesSRV,
+            architecturalHiZ?f.architectureBoundsSRV:DescriptorHandle{},
+            architecturalHiZ?f.architectureMarksUAV:DescriptorHandle{}});
         SetDomain(f,ResourceDomain::RayTracing,{f.tlasSRV,f.rayUAV,f.blasAddressesSRV,f.rayMapSRV});
         c.resourceAbi={DescriptorIndex(f.resourceDirectorySRV),ResourceAbiVersion,0,0};c.dimensions={renderWidth,renderHeight,renderMips,visibilityDiagnosticMask};c.outputDimensions={width,height,renderWidth,renderHeight};c.counts={coreSceneWork?f.instanceCount:0u,coreSceneWork?f.additionalCount:0u,coreSceneWork?f.lightCount:0u,coreSceneWork&&reflectionHistoryReady?1u:0u};c.topology={xr.viewCount,MsaaSamples,passPlan.reflections?1u:0u,f.rayInstanceCount};c.timing={xr.input.SceneNearZ(),xr.input.SceneFarZ(),float(f.simulationTime),3.f};
         c.lightBvhLayout={useLightBvh?f.lightBvhLeaves:0u,roomProbe.ready,
@@ -1254,6 +1288,17 @@ float Halton(uint32_t index,uint32_t base){
                 if(depthSample)ClearCount(l,f.depthStats.Get(),f.depthStatsUAV);
                 l->SetPipelineState(cullPSO.Get());
                 l->SetComputeRoot32BitConstants(1,4,params,0);
+                if(architecturalHiZ){
+                    // The group's bound is only a rejection test against this
+                    // frame's exact seed Hi-Z, never geometry or a depth writer.
+                    l->SetComputeRoot32BitConstant(1,12u,1);
+                    l->SetComputeRoot32BitConstant(1,architectureGroupCount,2);
+                    dispatchScene64(l,architectureGroupCount);
+                    BBarrier(l,f.architectureMarks.Get(),D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+                        D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+                    if(depthSample)BBarrier(l,f.depthStats.Get(),D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+                        D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+                }
                 l->SetComputeRoot32BitConstant(1,9,1);
                 l->SetComputeRoot32BitConstant(1,rasterActive?2u:(hybridDepth?1u:0u),3);
                 dispatchCameraRanges(l);
@@ -1271,6 +1316,9 @@ float Halton(uint32_t index,uint32_t base){
                 frameGraph.TransitionTextureSubresource(earlyVisibility,hierarchy,range,D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,mip+1==mips);
             }
             useTileSources(earlyVisibility,D3D12_BARRIER_SYNC_COMPUTE_SHADING);
+            if(architecturalHiZ)useBuffer(earlyVisibility,f.architectureMarks.Get(),GraphMode::Write,
+                D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+                D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
             for(auto* resource:{materials.Get(),f.worldInstances.Get(),f.hotBounds.Get(),f.hotMeshes.Get()})
                 useBuffer(earlyVisibility,resource,GraphMode::Read,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
             if(rasterActive){
@@ -1804,6 +1852,10 @@ float Halton(uint32_t index,uint32_t base){
                 if(f.instanceCount>f.cpuCount)useBuffer(visibilityNode,f.publishedInstances.Get(),GraphMode::Read,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);if(f.streamControl)useBuffer(visibilityNode,f.streamControl.Get(),GraphMode::Read,D3D12_BARRIER_SYNC_EXECUTE_INDIRECT,D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT,D3D12_BARRIER_SYNC_EXECUTE_INDIRECT,D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT);if(f.instanceCount>f.cpuCount)for(auto* resource:{f.publishedVisibility.cullArguments.Get(),f.publishedVisibility.cullCount.Get()})useBuffer(visibilityNode,resource,GraphMode::Write,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_SYNC_EXECUTE_INDIRECT,D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT);}
                 if(passPlan.occlusion&&!hybridDepth)for(auto* resource:{f.hotBounds.Get(),f.hotMeshes.Get()})
                     useBuffer(visibilityNode,resource,GraphMode::Read,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
+                if(architecturalHiZ&&!hybridDepth)
+                    useBuffer(visibilityNode,f.architectureMarks.Get(),GraphMode::Read,
+                        D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+                        D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
                 if(passPlan.occlusion&&!hybridDepth&&f.cpuCount)
                     useBuffer(visibilityNode,f.cpuVisibility.batchVisibility.Get(),rasterActive?GraphMode::ReadWrite:GraphMode::Write,
                         D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,

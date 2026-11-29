@@ -53,7 +53,8 @@ void RecordDepthStats(uint descriptor,uint index,uint mesh,uint meshletCount,uin
     }
 }
 
-uint RangeDispatchOrdinal(uint local,uint binding){
+uint RangeDispatchOrdinal(uint local,uint binding,out uint group){
+    group=0u;
     if(objectIndex!=0xffffffffu)return objectIndex+local;
     const uint descriptor=DomainResource(ResourceDomainMeshes,binding);
     if(descriptor==0xffffffffu)return 0xffffffffu;
@@ -66,13 +67,51 @@ uint RangeDispatchOrdinal(uint local,uint binding){
     }
     if(lo>ranges[0].x)return 0xffffffffu;
     const uint4 range=ranges[lo];
+    group=range.w;
     return local>=range.z?range.x+(local-range.z):0xffffffffu;
 }
+uint RangeDispatchOrdinal(uint local,uint binding){uint ignored;return RangeDispatchOrdinal(local,binding,ignored);}
 uint CameraDispatchOrdinal(uint local){return RangeDispatchOrdinal(local,MeshCameraDispatchRanges);}
+
+// One proof per conservative group AABB. Every eye must either miss the
+// group or prove it behind this frame's exact seed depth.
+void ArchitecturalHiZGroup(uint group){
+    const uint boundDescriptor=DomainResource(ResourceDomainVisibility,VisibilityArchitectureBounds);
+    const uint markDescriptor=DomainResource(ResourceDomainVisibility,VisibilityArchitectureMarks);
+    if(boundDescriptor==0xffffffffu||markDescriptor==0xffffffffu)return;
+    StructuredBuffer<float4> bounds=ResourceDescriptorHeap[boundDescriptor];
+    RWStructuredBuffer<uint> marks=ResourceDescriptorHeap[markDescriptor];
+    const float3 lower=bounds[group*2u].xyz,upper=bounds[group*2u+1u].xyz;
+    const float3 center=(lower+upper)*.5f;
+    const float3 halfExtent=max(0.f,(upper-lower)*.5f)+
+        1.e-5f*max(1.f,max(abs(center.x),max(abs(center.y),abs(center.z))));
+    GpuInstance proxy=(GpuInstance)0;
+    proxy.rotation=float4(0,0,0,1);
+    bool visible=ViewCount==0u;
+    [loop]for(uint view=0u;view<ViewCount&&!visible;++view){
+        const float3 delta=max(abs(eye[view].xyz-center)-halfExtent,0.f);
+        if(dot(delta,delta)<=.28f*.28f){visible=true;break;}
+        float2 lo,hi;float nearDepth;
+        if(!OrientedBoxFrustum(proxy,center,halfExtent,view,lo,hi,nearDepth))continue;
+        if(!InstanceOccluded(lo,hi,nearDepth,view))visible=true;
+    }
+    marks[group]=visible?1u:0u;
+    const uint stats=DomainResource(ResourceDomainVisibility,VisibilityDepthStatsUAV);
+    if(stats!=0xffffffffu){
+        const uint n=WaveActiveCountBits(true),rejected=WaveActiveCountBits(!visible);
+        if(WaveIsFirstLane()){
+            RWByteAddressBuffer counts=ResourceDescriptorHeap[stats];
+            const uint stripe=((group>>6u)&63u)*4u;
+            counts.InterlockedAdd(14u*64u*4u+stripe,n);
+            if(rejected)counts.InterlockedAdd(15u*64u*4u+stripe,rejected);
+        }
+    }
+}
 
 [numthreads(64,1,1)]
 void CullMain(uint3 id:SV_DispatchThreadID){
     uint local=id.x+id.y*4194240u,index=objectIndex+local;
+    if(passIndex==12u){if(local<param0)ArchitecturalHiZGroup(local);return;}
     if(passIndex==11u){
         if(local!=0u)return;
         RWByteAddressBuffer count=ResourceDescriptorHeap[CpuCullCounter];
@@ -131,7 +170,8 @@ void CullMain(uint3 id:SV_DispatchThreadID){
         return;
     }
     if(param0!=0xffffffffu&&local>=param0)return;
-    index=CameraDispatchOrdinal(local);
+    uint architectureGroup=0u;
+    index=RangeDispatchOrdinal(local,MeshCameraDispatchRanges,architectureGroup);
     if(index>=InstanceCount+AdditionalCount)return;
 
     const bool seedPass=passIndex==8u, remainingPass=passIndex==9u;
@@ -142,6 +182,27 @@ void CullMain(uint3 id:SV_DispatchThreadID){
         const bool rasterRejected=passIndex==5u&&param1==2u&&marks[index]==RasterRejectedMark;
         marks[index]=0u;
         if(rasterRejected)return;
+        if(architectureGroup!=0u&&(passIndex==9u||passIndex==5u)){
+            const uint descriptor=DomainResource(ResourceDomainVisibility,VisibilityArchitectureMarks);
+            if(descriptor!=0xffffffffu){
+                RWStructuredBuffer<uint> groupMarks=ResourceDescriptorHeap[descriptor];
+                if(groupMarks[architectureGroup-1u]==0u){
+                    // No mesh lookup or per-object bounds/proxy test. Marks
+                    // are explicitly zeroed for resident color compaction.
+                    if(passIndex==9u){
+                        const uint stats=DomainResource(ResourceDomainVisibility,VisibilityDepthStatsUAV);
+                        if(stats!=0xffffffffu){
+                            const uint n=WaveActiveCountBits(true);
+                            if(WaveIsFirstLane()){
+                                RWByteAddressBuffer counts=ResourceDescriptorHeap[stats];
+                                counts.InterlockedAdd(16u*64u*4u+((index>>6u)&63u)*4u,n);
+                            }
+                        }
+                    }
+                    return;
+                }
+            }
+        }
     }
     GpuInstance instance=LoadCameraInstance(index);
     if(instance.flags&(16|64|128))return;
@@ -176,7 +237,10 @@ void CullMain(uint3 id:SV_DispatchThreadID){
         StructuredBuffer<Surface> surfaces=ResourceDescriptorHeap[Materials];
         opaqueForHybrid=(instance.flags&(1u|2u|ShuttleSpeedDustFlag))==0u &&
             surfaces[instance.material].extra.y==0u;
-        seedEligible=opaqueForHybrid&&meshletCount<=32u;
+        const bool architecturalProxy=(instance.flags&(OASIS_INSTANCE_BUILDING|OASIS_INSTANCE_TERRITORIAL))==
+            (OASIS_INSTANCE_BUILDING|OASIS_INSTANCE_TERRITORIAL)&&(instance.flags&OASIS_INSTANCE_FOREST)==0u;
+        const bool exactArchitectural=(instance.flags&OASIS_INSTANCE_ARCH_EXACT)!=0u;
+        seedEligible=opaqueForHybrid&&meshletCount<=32u&&(!architecturalProxy||exactArchitectural);
     }
     uint proxyMask=0u;float2 proxyNear=0.f;bool proxyProtected=false;
     const bool proxyEligible=rasterClassify&&opaqueForHybrid&&meshletCount>=16u&&cameraBox.w>0.f&&
@@ -187,8 +251,14 @@ void CullMain(uint3 id:SV_DispatchThreadID){
         inFrustum=true;
         [branch]if(forestBoxCull){if(ForestOccludedByBuilding(instance.positionRadius.xyz,view))continue;}
         const float2 pixels=(min(hi,1.f)-max(lo,0.f))*float2(Width,Height);
+        // An exact certified structural box costs far less than a 32-meshlet
+        // prop. Retain the old 16384/32 pixels-per-meshlet cost ratio and the
+        // old 32x32 minimum footprint, instead of requiring 16384 pixels even
+        // for one cheap wall/slab. Only actual opaque selected geometry seeds Hi-Z.
+        const float seedArea=(StructuralCameraBox(instance)||(instance.flags&OASIS_INSTANCE_ARCH_EXACT)!=0u)?
+            max(1024.f,512.f*float(meshletCount)):16384.f;
         seed=seed||(seedEligible&&min(pixels.x,pixels.y)>=32.f&&
-            pixels.x*pixels.y>=16384.f);
+            pixels.x*pixels.y>=seedArea);
         if(rasterClassify){
             const bool near=CameraNearBuilding(instance,sphere,cameraBox,view);
             if(near||!InstanceOccluded(lo,hi,nearDepth,view)){

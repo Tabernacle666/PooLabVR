@@ -100,7 +100,13 @@ namespace OASIS {
                 ranges.back().count+=count;
             else ranges.push_back({first,count});
         };
-        const auto includeCameraRange=[&](uint32_t first,uint32_t count){appendRange(result.cameraRanges,first,count);};
+        const auto includeCameraRange=[&](uint32_t first,uint32_t count,uint32_t group=0u){
+            if(!count)return;
+            auto& ranges=result.cameraRanges;
+            if(!ranges.empty()&&ranges.back().group==group&&ranges.back().first+ranges.back().count==first)
+                ranges.back().count+=count;
+            else ranges.push_back({first,count,group});
+        };
         const auto includeShadowRange=[&](uint32_t first,uint32_t count){appendRange(result.shadowRanges,first,count);};
         if(coreSceneWork){includeCameraRange(0,worldCount);includeShadowRange(0,worldCount);}
         std::array<std::array<XMVECTOR,6>,MaxViews> frusta{};
@@ -109,11 +115,9 @@ namespace OASIS {
             frusta[eye]={m.r[3]+m.r[0],m.r[3]-m.r[0],m.r[3]+m.r[1],m.r[3]-m.r[1],
                 m.r[2],m.r[3]-m.r[2]};
         }
-        const auto inCamera=[&](const ResidentTileGpu& gpu){
-            if(gpu.cameraBoundsUnbounded||(visibilityDiagnosticMask&1u)!=0u)return true;
-            if(!gpu.cameraBoundsValid)return false;
-            const auto lower=XMLoadFloat3(&gpu.cameraBoundsMin);
-            const auto upper=XMLoadFloat3(&gpu.cameraBoundsMax);
+        const auto boundsInCamera=[&](const XMFLOAT3& lo,const XMFLOAT3& hi){
+            const auto lower=XMLoadFloat3(&lo);
+            const auto upper=XMLoadFloat3(&hi);
             for(uint32_t eye=0;eye<xr.viewCount;++eye){
                 bool outside=false;
                 for(const auto& plane:frusta[eye]){
@@ -127,6 +131,10 @@ namespace OASIS {
                 if(!outside)return true;
             }
             return false;
+        };
+        const auto inCamera=[&](const ResidentTileGpu& gpu){
+            if(gpu.cameraBoundsUnbounded||(visibilityDiagnosticMask&1u)!=0u)return true;
+            return gpu.cameraBoundsValid&&boundsInCamera(gpu.cameraBoundsMin,gpu.cameraBoundsMax);
         };
         auto batchKey=[&](uint32_t material,uint32_t mesh,uint32_t flags){
             if(material>=surfaceData.size())Fail("Opaque instance references missing material");
@@ -288,24 +296,61 @@ namespace OASIS {
                 gpu.runs=std::move(runs);
                 gpu.opaqueOrderRevision=tile.revision;
                 gpu.cameraBoundsValid=gpu.cameraBoundsUnbounded=false;
+                gpu.architectureGroups.clear();gpu.architectureVisible.clear();
+                gpu.architectureRejectedLocals.clear();gpu.architectureGroupByLocal.clear();
+                using GroupKey=std::tuple<uint64_t,int32_t,uint64_t,ArchitecturalKind>;
+                std::map<GroupKey,size_t> groupSlots;
                 auto lower=XMVectorReplicate(std::numeric_limits<float>::infinity());
                 auto upper=XMVectorNegate(lower);
-                for(const auto& object:tile.objects){
+                for(uint32_t local=0;local<count;++local){
+                    const auto& object=tile.objects[local];
                     if(!object.enabled)continue;
                     if(object.flags&(DeformedObject|ShuttleSpeedDust)){
                         gpu.cameraBoundsUnbounded=true;
+                        gpu.architectureGroups.clear();
                         break;
                     }
                     const auto instance=ConvertResidentBase(object);
-                    const auto addMesh=[&](uint32_t mesh){
-                        const auto sphere=InstanceCameraSphere(instance,mesh);
-                        const auto center=XMLoadFloat4(&sphere);
-                        const auto extent=XMVectorReplicate(sphere.w+.01f);
-                        lower=XMVectorMin(lower,center-extent);
-                        upper=XMVectorMax(upper,center+extent);
-                    };
-                    addMesh(object.mesh);
+                    const auto sphere=InstanceCameraSphere(instance,object.mesh);
+                    const auto center=XMLoadFloat4(&sphere);
+                    const auto extent=XMVectorReplicate(sphere.w+.01f);
+                    const auto objectLo=center-extent,objectHi=center+extent;
+                    // A malformed/nonfinite source must make the whole tile
+                    // conservative, never poison its frustum or Hi-Z bounds.
+                    if(!std::isfinite(sphere.x)||!std::isfinite(sphere.y)||!std::isfinite(sphere.z)||
+                       !std::isfinite(sphere.w)||sphere.w<0.f){
+                        gpu.cameraBoundsUnbounded=true;gpu.architectureGroups.clear();break;
+                    }
+                    lower=XMVectorMin(lower,objectLo);
+                    upper=XMVectorMax(upper,objectHi);
                     gpu.cameraBoundsValid=true;
+                    const auto& owner=object.architecture;
+                    // Use the actual original mesh bounds, not room AABBs, and keep
+                    // transparency, dynamic geometry and special routes outside the index.
+                    if(owner.kind==ArchitecturalKind::None||owner.kind==ArchitecturalKind::Moving||
+                       !(object.flags&BuildingObject)||
+                       (object.flags&(DynamicObject|DeformedObject|AlphaBlendObject|ShuttleCrt|
+                           ShuttleSpeedDust|SolarWorldVisual|OASIS_INSTANCE_FOREST))||
+                       object.material>=surfaceData.size()||surfaceData[object.material].extra.y!=0u||
+                       !std::isfinite(sphere.x)||!std::isfinite(sphere.y)||
+                       !std::isfinite(sphere.z)||!std::isfinite(sphere.w)||sphere.w<0.f)continue;
+                    const GroupKey groupKey{owner.building,owner.level,owner.room,owner.kind};
+                    const auto [where,inserted]=groupSlots.try_emplace(groupKey,gpu.architectureGroups.size());
+                    if(inserted){
+                        ResidentTileGpu::ArchitecturalCameraGroup group;
+                        XMStoreFloat3(&group.lo,objectLo);XMStoreFloat3(&group.hi,objectHi);
+                        gpu.architectureGroups.push_back(std::move(group));
+                    }
+                    auto& group=gpu.architectureGroups[where->second];
+                    XMStoreFloat3(&group.lo,XMVectorMin(XMLoadFloat3(&group.lo),objectLo));
+                    XMStoreFloat3(&group.hi,XMVectorMax(XMLoadFloat3(&group.hi),objectHi));
+                    group.locals.push_back(local);
+                }
+                if(!gpu.architectureGroups.empty()){
+                    gpu.architectureGroupByLocal.assign(count,0u);
+                    for(uint32_t group=0;group<gpu.architectureGroups.size();++group)
+                        for(const auto local:gpu.architectureGroups[group].locals)
+                            gpu.architectureGroupByLocal[local]=group+1u;
                 }
                 XMStoreFloat3(&gpu.cameraBoundsMin,lower);
                 XMStoreFloat3(&gpu.cameraBoundsMax,upper);
@@ -329,33 +374,90 @@ namespace OASIS {
                     }
                 }
             }
-            if(gpu.coveredLocals!=*covered||(orderChanged&&!covered->empty())){
-                gpu.coveredLocals=*covered;
-                gpu.filteredOrder.clear();gpu.filteredRuns.clear();gpu.uncoveredSpans.clear();
-                if(!covered->empty()){
-                    uint32_t cursor=0;
-                    for(const auto local:*covered){
-                        if(local>=count||local<cursor)Fail("LOD23 covered tile ordinal");
-                        if(local>cursor)gpu.uncoveredSpans.push_back({cursor,local-cursor});
-                        cursor=local+1u;
-                    }
-                    if(cursor<count)gpu.uncoveredSpans.push_back({cursor,count-cursor});
+            const bool tileVisible=count&&inCamera(gpu);
+            // First reject the existing tile root, then its semantic room/section
+            // fragments. Both eyes must reject a group; no occluder is fabricated.
+            // Rebuild the local ordinal list only when the cut or topology changes.
+            bool architectureChanged=orderChanged;
+            if(tileVisible){
+                if(gpu.architectureVisible.size()!=gpu.architectureGroups.size()){
+                    gpu.architectureVisible.assign(gpu.architectureGroups.size(),1u);
+                    architectureChanged=true;
                 }
-                if(!covered->empty())for(const auto& run:gpu.runs){
+                const bool bypass=(visibilityDiagnosticMask&3u)!=0u;
+                for(size_t n=0;n<gpu.architectureGroups.size();++n){
+                    const auto& group=gpu.architectureGroups[n];
+                    const bool visible=bypass||boundsInCamera(group.lo,group.hi);
+                    architectureChanged|=gpu.architectureVisible[n]!=uint8_t(visible);
+                    gpu.architectureVisible[n]=uint8_t(visible);
+                    ++result.architectureGroups;
+                    result.architectureGroupedRoutes+=group.locals.size();
+                    if(!visible){
+                        ++result.architectureRejectedGroups;
+                        result.architectureRejectedRoutes+=group.locals.size();
+                    }
+                }
+                if(architectureChanged){
+                    gpu.architectureRejectedLocals.clear();
+                    for(size_t n=0;n<gpu.architectureGroups.size();++n)
+                        if(!gpu.architectureVisible[n]){
+                            const auto& locals=gpu.architectureGroups[n].locals;
+                            gpu.architectureRejectedLocals.insert(gpu.architectureRejectedLocals.end(),locals.begin(),locals.end());
+                        }
+                    std::sort(gpu.architectureRejectedLocals.begin(),gpu.architectureRejectedLocals.end());
+                }
+            }else if(!gpu.architectureRejectedLocals.empty()){
+                gpu.architectureRejectedLocals.clear();gpu.architectureVisible.clear();architectureChanged=true;
+            }
+            const auto buildSpans=[&](auto& spans,const auto& excluded){
+                spans.clear();
+                if(excluded.empty())return;
+                uint32_t cursor=0;
+                for(const auto local:excluded){
+                    if(local>=count||local<cursor)Fail("LOD25 excluded tile ordinal");
+                    if(local>cursor)spans.push_back({cursor,local-cursor});
+                    cursor=local+1u;
+                }
+                if(cursor<count)spans.push_back({cursor,count-cursor});
+            };
+            const bool coverageChanged=gpu.coveredLocals!=*covered;
+            if(coverageChanged||orderChanged){
+                gpu.coveredLocals=*covered;
+                buildSpans(gpu.uncoveredSpans,gpu.coveredLocals);
+            }
+            if(coverageChanged||architectureChanged){
+                gpu.cameraExcludedLocals.clear();
+                std::set_union(gpu.coveredLocals.begin(),gpu.coveredLocals.end(),
+                    gpu.architectureRejectedLocals.begin(),gpu.architectureRejectedLocals.end(),
+                    std::back_inserter(gpu.cameraExcludedLocals));
+                if(gpu.architectureGroupByLocal.empty())buildSpans(gpu.cameraSpans,gpu.cameraExcludedLocals);
+                else{
+                    gpu.cameraSpans.clear();
+                    auto excluded=gpu.cameraExcludedLocals.begin();
+                    for(uint32_t local=0;local<count;++local){
+                        if(excluded!=gpu.cameraExcludedLocals.end()&&*excluded==local){++excluded;continue;}
+                        const auto group=gpu.architectureGroupByLocal[local];
+                        auto& spans=gpu.cameraSpans;
+                        if(!spans.empty()&&spans.back().group==group&&spans.back().first+spans.back().count==local)
+                            ++spans.back().count;
+                        else spans.push_back({local,1u,group});
+                    }
+                }
+                gpu.filteredOrder.clear();gpu.filteredRuns.clear();
+                if(!gpu.cameraExcludedLocals.empty())for(const auto& run:gpu.runs){
                     auto filtered=run;filtered.first=uint32_t(gpu.filteredOrder.size());filtered.count=0;
                     for(uint32_t n=0;n<run.count;++n){
                         const auto local=gpu.opaqueOrder[run.first+n];
-                        if(std::binary_search(covered->begin(),covered->end(),local))continue;
+                        if(std::binary_search(gpu.cameraExcludedLocals.begin(),gpu.cameraExcludedLocals.end(),local))continue;
                         gpu.filteredOrder.push_back(local);++filtered.count;
                     }
                     if(filtered.count)gpu.filteredRuns.push_back(filtered);
                 }
             }
-            const auto& activeOrder=covered->empty()?gpu.opaqueOrder:gpu.filteredOrder;
-            const auto& activeRuns=covered->empty()?gpu.runs:gpu.filteredRuns;
-            const bool tileVisible=count&&inCamera(gpu);
-            const bool cameraVisible=tileVisible&&count>covered->size();
-            if(tileVisible)result.residentCpuRejected+=uint32_t(covered->size());
+            const auto& activeOrder=gpu.cameraExcludedLocals.empty()?gpu.opaqueOrder:gpu.filteredOrder;
+            const auto& activeRuns=gpu.cameraExcludedLocals.empty()?gpu.runs:gpu.filteredRuns;
+            const bool cameraVisible=tileVisible&&count>gpu.cameraExcludedLocals.size();
+            if(tileVisible)result.residentCpuRejected+=uint32_t(gpu.cameraExcludedLocals.size());
             const auto& page=residentInstancePages.at(gpu.page);
             if(pageSeen.size()<residentInstancePages.size())pageSeen.resize(residentInstancePages.size());
             if(!pageSeen[gpu.page]){
@@ -364,16 +466,26 @@ namespace OASIS {
             f.instanceRangeData[route++]={first,count,Physical(page.srv),0x80000000u|gpu.firstElement};
             // Shadow candidates are independent of camera visibility:
             // an off-screen tile can still intersect a light's six frusta.
-            if(covered->empty()){
-                includeShadowRange(first,count);
-                if(cameraVisible)includeCameraRange(first,count);
-            }else for(const auto& span:gpu.uncoveredSpans){
-                includeShadowRange(first+span.first,span.count);
-                if(cameraVisible)includeCameraRange(first+span.first,span.count);
+            if(covered->empty())includeShadowRange(first,count);
+            else for(const auto& span:gpu.uncoveredSpans)includeShadowRange(first+span.first,span.count);
+            if(cameraVisible){
+                if(gpu.architectureGroups.empty()){
+                    if(gpu.cameraExcludedLocals.empty())includeCameraRange(first,count);
+                    else for(const auto& span:gpu.cameraSpans)includeCameraRange(first+span.first,span.count);
+                }else{
+                    if(gpu.architectureGroups.size()>UINT32_MAX-result.architectureBounds.size())
+                        Fail("LOD25 architecture group address overflow");
+                    const auto base=uint32_t(result.architectureBounds.size());
+                    for(const auto& group:gpu.architectureGroups)
+                        result.architectureBounds.push_back({{group.lo.x,group.lo.y,group.lo.z,0.f},
+                            {group.hi.x,group.hi.y,group.hi.z,0.f}});
+                    for(const auto& span:gpu.cameraSpans)
+                        includeCameraRange(first+span.first,span.count,span.group?base+span.group:0u);
+                }
             }
             if(cameraVisible){
                 if(activeRuns.size()>UINT32_MAX)Fail("Resident run count overflow");
-                tileBatchDispatch.push_back({key,first,count-uint32_t(covered->size()),uint32_t(activeRuns.size())});
+                tileBatchDispatch.push_back({key,first,count-uint32_t(gpu.cameraExcludedLocals.size()),uint32_t(activeRuns.size())});
                 if(!orderedInstances)Fail("Visible resident opaque order missing");
                 for(const auto& run:activeRuns){
                     // Do not alter the instance routes, tile visibility ranges,

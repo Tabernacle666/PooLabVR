@@ -136,7 +136,7 @@ struct DepthDiagnosticSample {
     uint64_t frame{};
     // Eligible candidates, dispatched instances, native meshlets, MG2 meshlets,
     // meshlets rejected by instance frustum before indirect dispatch.
-    std::array<uint64_t,14> counts{};
+    std::array<uint64_t,17> counts{};
 };
 struct OpticalDiagnosticSample {
     uint64_t frame{};

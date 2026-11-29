@@ -31,6 +31,7 @@ struct WorldObject {
     float boundRadius{1.f};
     bool enabled{true};
     int32_t tileLayer{};
+    ArchitecturalRoute architecture{};
 };
 
 // Logical plant identity is the first of its two existing resident routes.

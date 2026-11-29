@@ -171,8 +171,14 @@ public:
         uint32_t mesh{},material{};
         bool opaque{};
         std::vector<Vertex> triangles; // unindexed triples, mesh-local
+        bool spatialCluster{}; // architectural triangles have no botanical primitive-order contract
     };
     static Mg2Pages FromAuthoredTriangles(std::span<const AuthoredMesh>);
+    // Bake only the root cut of the same ClusterLOD DAG, without allocating
+    // temporary GPU catalogs or logging a full MG2 asset bake for every room.
+    static bool BakeArchitecturalRoot(const MeshData&,uint32_t twoSided,bool structural,
+        std::vector<Vertex>& triangles,float& error);
+    static uint64_t ArchitecturalMeshletCount(std::span<const Vertex> triangles);
     std::shared_ptr<const Mg2Pages> RetireMeshes(std::span<const uint32_t>)const;
     bool ClusterLive(uint32_t id)const noexcept{
         return id<nextClusterId_&&(id>=retiredClusterFlags_.size()||!retiredClusterFlags_[id]);

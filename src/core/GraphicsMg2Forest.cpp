@@ -800,7 +800,7 @@ void Graphics::Impl::ResetForest(){
     if(forestBake.valid())forestBake.wait();
     forestBake={};
     if(territorialCatalog.completion.valid())territorialCatalog.completion.wait();
-    territorialCatalog={};
+    territorialCatalog={};architecturalPatrimony={};
     territorialCoverage.clear();territorialCoverageChosen.clear();territorialFrameCut.reset();
     territorialRayChosen.clear();territorialRayCut.reset();territorialParkCut.reset();
     territorialCoverageSerial=territorialCoverageRevision=0;territorialCoverageSource=nullptr;
@@ -862,6 +862,9 @@ void Graphics::Impl::ResetForest(){
         if(frame.territorialRayInstanceSRV.Valid())ReleaseDescriptor(frame.territorialRayInstanceSRV);
         if(frame.territorialRaySuppressionSRV.Valid())ReleaseDescriptor(frame.territorialRaySuppressionSRV);
         if(frame.territorialShadowSRV.Valid())ReleaseDescriptor(frame.territorialShadowSRV);
+        if(frame.architectureBoundsSRV.Valid())ReleaseDescriptor(frame.architectureBoundsSRV);
+        if(frame.architectureMarksUAV.Valid())ReleaseDescriptor(frame.architectureMarksUAV);
+        frame.architectureMarks.Reset();frame.architectureMarkCapacity=0;
         frame.forestDrawReadback.Reset();
         frame.forestDrawFrame=0;
         frame.forestRayProofReadback.Reset();
@@ -1122,7 +1125,7 @@ void Graphics::Impl::InvalidateForestShadows(Frame& f,const GpuSceneCache* tiles
     }
 }
 
-void Graphics::Impl::PrepareTerritorialCatalog(){
+void Graphics::Impl::PrepareTerritorialCatalog(const GpuSceneCache* tiles){
     // A catalog snapshot needs the baked source, not a published raster
     // generation. Start the territorial CPU producer alongside the first
     // GPU selection/build, rather than forcing it to wait for a potentially
@@ -1131,10 +1134,21 @@ void Graphics::Impl::PrepareTerritorialCatalog(){
     auto& work=territorialCatalog;
     const auto retireActive=[&](const TerritorialCatalogKey& key){
         if(auto it=work.active.find(key);it!=work.active.end()){
-            for(const auto& rep:it->second.representations)work.retired.insert(rep.mesh);
+            if(!key.IsArchitecture())for(const auto& rep:it->second.representations)work.retired.insert(rep.mesh);
             work.active.erase(it);++work.activeRevision;
         }
     };
+    // Semantic architecture changes share the existing catalog transaction.
+    // No live tile references cross the worker boundary.
+    // Leave the mandatory initial publication untouched. The independent
+    // journal retains all changes until the architectural owner starts.
+    auto architectureChanges=forestInitialReady?architecturalPatrimony.Refresh(tiles):ArchitecturalPatrimony::Nodes{};
+    for(auto& [key,node]:architectureChanges){
+        const TerritorialCatalogKey identity(key);
+        retireActive(identity);
+        work.pending.insert_or_assign(identity,CollectiveInput{{},std::move(node)});
+    }
+    if(!architectureChanges.empty())work.blocked=false;
     // Only the session/render owner drains changed node pointers. The CPU
     // worker never accesses the registry, materials, or live catalog.
     for(const bool forest:{false,true}){
@@ -1147,19 +1161,19 @@ void Graphics::Impl::PrepareTerritorialCatalog(){
                 // while its replacement is cooking. Future cuts must use
                 // the descendants until this revision is published.
                 retireActive(identity);
-                work.pending.insert_or_assign(identity,std::move(node));
+                work.pending.insert_or_assign(identity,CollectiveInput{std::move(node),{}});
             }
             if(!changes.empty())work.blocked=false;
         };
         if(work.sources[unsigned(forest)]!=patrimony){
             // A renderer reset or producer switch can happen after its
             // journal was drained. Seed from the live snapshot exactly once.
-            for(auto& [key,node]:work.pending)if(key.first==forest)node.reset();
+            for(auto& [key,node]:work.pending)if(!key.IsArchitecture()&&key.IsForest()==forest)node={};
             if(work.inFlight)for(const auto& [key,node]:*work.inFlight)
-                if(key.first==forest)work.pending.insert_or_assign(key,nullptr);
+                if(!key.IsArchitecture()&&key.IsForest()==forest)work.pending.insert_or_assign(key,CollectiveInput{});
             for(auto it=work.active.begin();it!=work.active.end();){
-                if(it->first.first!=forest){++it;continue;}
-                work.pending.insert_or_assign(it->first,nullptr);
+                if(it->first.IsArchitecture()||it->first.IsForest()!=forest){++it;continue;}
+                work.pending.insert_or_assign(it->first,CollectiveInput{});
                 for(const auto& rep:it->second.representations)work.retired.insert(rep.mesh);
                 it=work.active.erase(it);++work.activeRevision;
             }
@@ -1193,6 +1207,9 @@ void Graphics::Impl::PrepareTerritorialCatalog(){
             // active-map nodes. Failure here leaves the old publication intact.
             std::set<uint32_t> obsolete;
             for(const auto& [key,node]:candidate.replacements){
+                // The architecture library, not live membership, owns these IDs.
+                // A superseded result remains dormant; it cannot become active.
+                if(key.IsArchitecture())continue;
                 if(const auto it=work.active.find(key);it!=work.active.end())
                     for(const auto& rep:it->second.representations)obsolete.insert(rep.mesh);
                 if(work.pending.contains(key))
@@ -1208,6 +1225,8 @@ void Graphics::Impl::PrepareTerritorialCatalog(){
                     work.active.insert(std::move(entry));
             }
             forestHierarchy=std::move(candidate.catalog);
+            work.architecturalMemo=std::move(candidate.architecturalMemo);
+            work.architecturalLibrary=std::move(candidate.architecturalLibrary);
             ++work.activeRevision;
             work.nextId=candidate.nextId;
             forestStatus.sourcePages=uint32_t(forestHierarchy->PageCount());
@@ -1217,6 +1236,22 @@ void Graphics::Impl::PrepareTerritorialCatalog(){
                 static_cast<unsigned long long>(forestHierarchy->Revision()),work.active.size(),
                 work.inFlight?work.inFlight->size():0u,static_cast<unsigned long long>(candidate.triangles),forestHierarchy->PageCount());
             DiagnosticLine(line);
+            if(candidate.architectureGroups){
+                char architecture[448];
+                std::snprintf(architecture,sizeof(architecture),
+                    "lod25_arch_catalog scope=%u groups=%llu source_triangles=%llu triangles=%llu cache_hits=%llu cache_writes=%llu reused_meshes=%llu new_meshes=%llu structural=%llu exact=%llu pending=%zu worker_ms=%.3f\r\n",
+                    candidate.architecturalScope,
+                    static_cast<unsigned long long>(candidate.architectureGroups),
+                    static_cast<unsigned long long>(candidate.architectureSourceTriangles),
+                    static_cast<unsigned long long>(candidate.architectureTriangles),
+                    static_cast<unsigned long long>(candidate.architectureHits),
+                    static_cast<unsigned long long>(candidate.architectureWrites),
+                    static_cast<unsigned long long>(candidate.architectureReused),
+                    static_cast<unsigned long long>(candidate.architectureNew),
+                    static_cast<unsigned long long>(candidate.architectureStructural),
+                    static_cast<unsigned long long>(candidate.architectureExact),work.pending.size(),candidate.architecturalCookMs);
+                DiagnosticLine(architecture);
+            }
             work.inFlight.reset();work.inFlightRetired.reset();work.blocked=false;
         }catch(const std::exception& e){
             char line[384];std::snprintf(line,sizeof(line),"lod23_catalog rejected=1 reason=%s\r\n",e.what());
@@ -1227,19 +1262,104 @@ void Graphics::Impl::PrepareTerritorialCatalog(){
     }
     if(work.blocked||(work.pending.empty()&&work.retired.empty()))return;
     std::vector<uint32_t> alphaModes;alphaModes.reserve(surfaceData.size());
-    for(const auto& surface:surfaceData)alphaModes.push_back(surface.extra.y);
+    std::vector<uint32_t> twoSided;twoSided.reserve(surfaceData.size());
+    for(const auto& surface:surfaceData){alphaModes.push_back(surface.extra.y);twoSided.push_back(surface.extra.z);}
     auto batch=std::make_shared<TerritorialCatalogChanges>();
     auto retired=std::make_shared<std::vector<uint32_t>>(work.retired.begin(),work.retired.end());
-    batch->swap(work.pending);work.inFlight=batch;
+    // Mandatory vegetation publication is never held behind optional room
+    // baking at startup. Once ready, drain semantic changes through the same
+    // immutable catalog transaction; foliage changes retain priority.
+    const bool plantPending=std::ranges::any_of(work.pending,[](const auto& entry){return !entry.first.IsArchitecture();});
+    if(plantPending||!forestInitialReady){
+        for(auto it=work.pending.begin();it!=work.pending.end();){
+            if(it->first.IsArchitecture()){++it;continue;}
+            auto current=it++;batch->insert(work.pending.extract(current));
+        }
+    }else if(!work.pending.empty()){
+        // Publish leaf cuts before cooking their ancestors. This is a
+        // producer work partition, not a limit on the architectural world.
+        const auto scope=work.pending.begin()->first.architectural.scope;
+        // Cheap certified structural leaves can publish without waiting
+        // for the higher-poly furniture simplifier. Still one shared owner.
+        const bool structural=std::ranges::any_of(work.pending,[&](const auto& entry){
+            return entry.first.architectural.scope==scope&&entry.first.architectural.Structural();
+        });
+        for(auto it=work.pending.begin();it!=work.pending.end();){
+            const auto& key=it->first.architectural;
+            if(key.scope!=scope||key.Structural()!=structural){++it;continue;}
+            auto current=it++;batch->insert(work.pending.extract(current));
+        }
+    }
+    if(batch->empty()&&retired->empty())return;
+    work.inFlight=batch;
     work.retired.clear();work.inFlightRetired=retired;
     try{
         work.completion=std::async(std::launch::async,[base=forestHierarchy,batch,retired,
-            nextId=work.nextId,nativeMeshes=meshes.ranges.size(),alphaModes=std::move(alphaModes)]() mutable {
+            nextId=work.nextId,nativeMeshes=meshes.ranges.size(),sourceMeshes=&meshes,
+            alphaModes=std::move(alphaModes),twoSided=std::move(twoSided),
+            previousMemo=work.architecturalMemo,previousLibrary=work.architecturalLibrary]() mutable {
+            const auto started=QpcCounter();
             TerritorialCatalogResult result;result.catalog=retired->empty()?base:base->RetireMeshes(*retired);
             result.nextId=nextId;
+            // Copy only on the worker and only when an architectural batch
+            // changes the immutable snapshots. Plant batches share them.
+            const bool architectural=std::ranges::any_of(*batch,[](const auto& entry){return entry.first.IsArchitecture();});
+            auto memo=architectural&&previousMemo?*previousMemo:ArchitecturalPatrimony::Memo{};
+            auto library=architectural&&previousLibrary?*previousLibrary:ArchitecturalLibrary{};
+            std::vector<uint32_t> replacedArchitecture;
             std::vector<Mg2Pages::AuthoredMesh> meshes;
-            for(const auto& [key,node]:*batch){
+            for(const auto& [key,input]:*batch){
                 auto& replacement=result.replacements[key];
+                if(key.IsArchitecture()){
+                    result.architecturalScope=uint32_t(key.architectural.scope);
+                    if(!input.architecture){memo.erase(key.architectural);continue;}
+                    const auto material=key.architectural.material;
+                    if(material>=alphaModes.size()||alphaModes[material]!=0u){memo.erase(key.architectural);continue;}
+                    ++result.architectureGroups;
+                    if(material>=twoSided.size()){memo.erase(key.architectural);continue;}
+                    // Unchanged children are shared across the ancestor bakes.
+                    const auto cooked=ArchitecturalPatrimony::Cook(input.architecture,*sourceMeshes,twoSided[material],memo);
+                    result.architectureSourceTriangles+=cooked->sourceTriangles;
+                    result.architectureHits+=cooked->hit;result.architectureWrites+=cooked->written;
+                    if(input.architecture->sourceRoutes<2u||input.architecture->children.size()==1u||
+                       cooked->triangles.empty()||!std::isfinite(cooked->error))continue;
+                    const auto cached=library.find(key.architectural);
+                    const bool reuse=cached!=library.end()&&cached->second.fingerprinted&&cooked->fingerprinted&&
+                        cached->second.fingerprint==cooked->fingerprint;
+                    const bool reduced=cooked->triangles.size()/3u<cooked->sourceTriangles;
+                    // An exact structural leaf is a separate, lossless route
+                    // consolidation. Admit it only with fewer actual meshlets.
+                    // Never collapse a whole facade/building merely because
+                    // identical triangles have zero projected error.
+                    if(!reduced){
+                        if(!key.architectural.Structural()||key.architectural.scope!=ArchitecturalPatrimony::Scope::Room||!cooked->exact)continue;
+                        if(!reuse){
+                            const auto clusters=Mg2Pages::ArchitecturalMeshletCount(cooked->triangles);
+                            if(!clusters||clusters>=cooked->sourceMeshlets)continue;
+                        }
+                    }
+                    uint32_t mesh{};
+                    if(reuse){
+                        mesh=cached->second.mesh;++result.architectureReused;
+                    }else{
+                        if(result.nextId<nativeMeshes||!result.nextId)Fail("LOD25 representation identity exhausted");
+                        mesh=result.nextId--; ++result.architectureNew;
+                        if(cached!=library.end())replacedArchitecture.push_back(cached->second.mesh);
+                        library.insert_or_assign(key.architectural,ArchitecturalStored{mesh,cooked->fingerprint,cooked->fingerprinted});
+                        result.triangles+=cooked->triangles.size()/3u;
+                        meshes.push_back({mesh,material,true,cooked->triangles,true});
+                    }
+                    replacement.architecture=input.architecture;
+                    replacement.architecturalSupport=cooked->support;
+                    replacement.architecturalError=cooked->error;
+                    replacement.architecturalExact=cooked->exact;
+                    replacement.representations.push_back({mesh,material,0u,cooked->origin,cooked->bounds,cooked->error,0.f});
+                    result.architectureTriangles+=cooked->triangles.size()/3u;
+                    result.architectureStructural+=key.architectural.Structural();
+                    result.architectureExact+=cooked->exact;
+                    continue;
+                }
+                const auto& node=input.node;
                 if(!node||node->patches.empty())continue;
                 replacement.node=node;
                 auto& reps=replacement.representations;
@@ -1283,10 +1403,14 @@ void Graphics::Impl::PrepareTerritorialCatalog(){
                     meshes.push_back({mesh,material,alphaModes[material]==0u,std::move(group.vertices)});
                 }
             }
+            result.architecturalMemo=architectural?std::make_shared<const ArchitecturalPatrimony::Memo>(std::move(memo)):previousMemo;
+            result.architecturalLibrary=architectural?std::make_shared<const ArchitecturalLibrary>(std::move(library)):previousLibrary;
+            if(!replacedArchitecture.empty())result.catalog=result.catalog->RetireMeshes(replacedArchitecture);
             if(!meshes.empty()){
                 auto segment=Mg2Pages::FromAuthoredTriangles(meshes);
                 result.catalog=result.catalog->Extend(segment);
             }
+            result.architecturalCookMs=architectural?float(1000.*QpcSeconds(QpcCounter()-started)):0.f;
             return result;
         });
     }catch(...){
@@ -1318,18 +1442,67 @@ void Graphics::Impl::PrepareTerritorialFrame(Frame& f,const XRFrame& xr,const Gp
     const bool changed=serial!=territorialCoverageSerial||revision!=territorialCoverageRevision||
         tiles!=territorialCoverageSource;
     if(changed){
+        // Geometry variants may republish without changing semantic ownership.
+        // Reuse validated architectural descendant lists when the immutable
+        // node is still current instead of walking all room objects again.
+        std::map<TerritorialCatalogKey,TerritorialCoverageGroup> previousArchitecture;
+        if(tiles==territorialCoverageSource)for(auto& group:territorialCoverage)
+            if(group.key.IsArchitecture())previousArchitecture.emplace(group.key,std::move(group));
         territorialCoverage.clear();territorialCoverageChosen.clear();territorialFrameCut.reset();
         territorialRayChosen.clear();territorialRayCut.reset();
         // Preserve the intersection owner when the rebuilt cut covers the
         // same identities; geometry ordinals are separately regenerated.
         territorialCoverageSerial=serial;territorialCoverageRevision=revision;territorialCoverageSource=tiles;
-        if(tiles&&f.forestRaster&&contributions.territorialPatrimony){
+        if(tiles&&f.forestRaster){
             std::map<TerritorialCatalogKey,std::vector<const TerritorialDrawRoute*>> groups;
             for(const auto& draw:f.forestRaster->collectiveRoutes)groups[draw.territory].push_back(&draw);
             // Exclusion is applied separately inside each domain cut.
             for(const auto& [key,draws]:groups){
                 const auto active=territorialCatalog.active.find(key);
-                auto* source=contributions.territorialPatrimony(contributions.context,key.first);
+                if(key.IsArchitecture()){
+                    const auto& nodes=architecturalPatrimony.Live();
+                    const auto live=nodes.find(key.architectural);
+                    if(active==territorialCatalog.active.end()||live==nodes.end()||
+                       active->second.architecture!=live->second||draws.size()!=1u||
+                       active->second.representations.size()!=1u||
+                       active->second.representations.front().mesh!=draws.front()->key[2])continue;
+                    TerritorialCoverageGroup group;group.key=key;
+                    auto instance=draws.front()->instance;
+                    if(instance.material!=key.architectural.material||instance.material>=surfaceData.size()||
+                       surfaceData[instance.material].extra.y!=0u)continue;
+                    group.rasterOnly=key.architectural.Structural();
+                    group.architecture=live->second;
+                    // A cached mesh ID identifies immutable local geometry.
+                    // A reused ID may have a new owner snapshot or translation
+                    // even when MG2 correctly skips a duplicate geometry build.
+                    // Use the active transform; keep only the published variant.
+                    const auto& rep=active->second.representations.front();
+                    instance.positionRadius={rep.origin.x,rep.origin.y,rep.origin.z,
+                        Length({rep.bounds.x,rep.bounds.y,rep.bounds.z})+rep.bounds.w};
+                    instance.flags=(key.architectural.flags&~uint32_t(StructuralBoxObject))|NoCollision|OASIS_INSTANCE_TERRITORIAL;
+                    if(group.rasterOnly&&active->second.architecturalExact)instance.flags|=OASIS_INSTANCE_ARCH_EXACT;
+                    group.instances.push_back(instance);
+                    group.support=active->second.architecturalSupport;
+                    group.error=active->second.architecturalError;
+                    const auto previous=previousArchitecture.find(key);
+                    bool valid=true;
+                    if(previous!=previousArchitecture.end()&&previous->second.architecture==live->second)
+                        group.descendants=std::move(previous->second.descendants);
+                    else valid=live->second->Visit([&](const auto& placement){
+                        uint32_t local=0;const auto* tile=tiles->FindResidentOwner(placement.id,local);
+                        if(!tile||local>=tile->objects.size())return false;
+                        const auto& object=tile->objects[local];
+                        if(!placement.Matches(object)||object.material!=instance.material||
+                           object.flags!=key.architectural.flags||!ArchitecturalPatrimony::Eligible(object))return false;
+                        group.descendants.push_back(placement.id);return true;
+                    });
+                    if(valid&&group.descendants.size()==live->second->sourceRoutes&&
+                       !group.descendants.empty()&&std::isfinite(group.error)&&std::isfinite(group.support.w))
+                        territorialCoverage.push_back(std::move(group));
+                    continue;
+                }
+                auto* source=contributions.territorialPatrimony?
+                    contributions.territorialPatrimony(contributions.context,key.IsForest()):nullptr;
                 if(!source||active==territorialCatalog.active.end()||
                    active->second.representations.size()!=draws.size())continue;
                 const auto& nodes=source->Nodes();
@@ -1420,21 +1593,16 @@ void Graphics::Impl::PrepareTerritorialFrame(Frame& f,const XRFrame& xr,const Gp
     // A fast head/vehicle movement may invalidate yesterday's cut before
     // the next asynchronous selection is ready. In that case restore the
     // still-resident individual routes immediately, not an empty territory.
-    const auto choose=[&](float errorPixels){
+    const auto choose=[&](float errorPixels,bool ray){
         std::vector<size_t> chosen;
         std::set<TerritorialCatalogKey> accepted;
-        const auto parent=[](TerritorialCatalogKey k){
-            auto& cell=k.second;++cell.level;
-            const int64_t side=int64_t(1)<<(2u*cell.level);
-            const auto align=[&](int64_t v){const auto r=v%side;return v-(r<0?r+side:r);};
-            cell.x=align(cell.x);cell.z=align(cell.z);return k;
-        };
         // Reverse map order is parent-first within each category.
         for(size_t index=territorialCoverage.size();index>0;){
             --index;const auto& group=territorialCoverage[index];
+            if(ray&&group.rasterOnly)continue;
             auto ancestor=group.key;bool hidden=false;
-            while(ancestor.second.level+1u<TerritorialPatrimony::Levels){
-                ancestor=parent(ancestor);
+            while(const auto upper=TerritorialParent(ancestor)){
+                ancestor=*upper;
                 if(accepted.contains(ancestor)){hidden=true;break;}
             }
             if(hidden)continue;
@@ -1453,7 +1621,7 @@ void Graphics::Impl::PrepareTerritorialFrame(Frame& f,const XRFrame& xr,const Gp
         }
         return chosen;
     };
-    auto rasterChosen=choose(TerritorialRasterPixels),rayChosen=choose(TerritorialRayPixels);
+    auto rasterChosen=choose(TerritorialRasterPixels,false),rayChosen=choose(TerritorialRayPixels,true);
     const bool rasterChanged=changed||rasterChosen!=territorialCoverageChosen;
     const bool rayChanged=changed||rayChosen!=territorialRayChosen;
     const auto makeCut=[&](const std::vector<size_t>& chosen,bool ray){
@@ -1467,8 +1635,10 @@ void Graphics::Impl::PrepareTerritorialFrame(Frame& f,const XRFrame& xr,const Gp
             cut->suppressed.insert(cut->suppressed.end(),group.descendants.begin(),group.descendants.end());
         }
         std::sort(cut->suppressed.begin(),cut->suppressed.end());
-        if(std::adjacent_find(cut->suppressed.begin(),cut->suppressed.end())!=cut->suppressed.end())
+        if(std::adjacent_find(cut->suppressed.begin(),cut->suppressed.end())!=cut->suppressed.end()){
+            DiagnosticLine("lod25_cut_rejected reason=duplicate_descendant\r\n");
             return std::shared_ptr<const TerritorialFrameCut>{};
+        }
         if(!ray&&tiles)for(const auto id:cut->suppressed){
             uint32_t local=0;const auto* tile=tiles->FindResidentOwner(id,local);
             if(!tile)return std::shared_ptr<const TerritorialFrameCut>{};
@@ -1497,6 +1667,22 @@ void Graphics::Impl::PrepareTerritorialFrame(Frame& f,const XRFrame& xr,const Gp
         if(parked->suppressed.empty())territorialParkCut.reset();
         else if(!territorialParkCut||territorialParkCut->suppressed!=parked->suppressed)
             territorialParkCut=std::move(parked);
+        const auto architecturalCounts=[&](const auto& chosen,const auto& cut){
+            std::array<size_t,4> counts{};
+            if(cut)for(const auto index:chosen)if(territorialCoverage[index].key.IsArchitecture()){
+                const auto& group=territorialCoverage[index];
+                ++counts[0];counts[1]+=group.descendants.size();
+                if(group.rasterOnly){++counts[2];counts[3]+=group.descendants.size();}
+            }
+            return counts;
+        };
+        const auto ar=architecturalCounts(territorialCoverageChosen,territorialFrameCut),
+                   ay=architecturalCounts(territorialRayChosen,territorialRayCut);
+        char architecture[352];
+        std::snprintf(architecture,sizeof(architecture),
+            "lod25_arch_cut frame=%llu raster_nodes=%zu raster_covered=%zu ray_nodes=%zu ray_covered=%zu raster_structure_nodes=%zu raster_structure_covered=%zu ray_structure_covered=%zu\r\n",
+            static_cast<unsigned long long>(xr.input.frameId),ar[0],ar[1],ay[0],ay[1],ar[2],ar[3],ay[3]);
+        DiagnosticLine(architecture);
         char line[320];std::snprintf(line,sizeof(line),
             "lod23_territorial_publish raster_nodes=%zu ray_nodes=%zu raster_routes=%zu ray_routes=%zu raster_suppressed=%zu ray_suppressed=%zu parked_both=%zu\r\n",
             territorialCoverageChosen.size(),territorialRayChosen.size(),
@@ -1796,7 +1982,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
             forestBuild.candidate.reset();
         }
     }
-    PrepareTerritorialCatalog();
+    PrepareTerritorialCatalog(tiles);
     if(forestPending&&forestBuildQueue.fence->GetCompletedValue()>=forestPending->fence){
         // A producer snapshot can predate a mutation/reappearance. Never
         // withdraw a route still required by the current physical world.
@@ -2481,16 +2667,10 @@ void Graphics::Impl::PrepareTerritorialSelection(ForestSelectionWork& work){
         // Missing ancestors are traversal-only. A changed parent cannot
         // hide a ready child. Rebuild only on territorial revision changes.
         std::map<TerritorialCatalogKey,std::vector<TerritorialCatalogKey>> tree;
-        const auto parent=[](TerritorialCatalogKey k){
-            auto& cell=k.second;++cell.level;
-            const int64_t side=int64_t(1)<<(2u*cell.level);
-            const auto align=[&](int64_t v){const auto r=v%side;return v-(r<0?r+side:r);};
-            cell.x=align(cell.x);cell.z=align(cell.z);return k;
-        };
         for(const auto& [key,node]:work.territorialNodes){
             auto k=key;tree.try_emplace(k);
-            while(k.second.level+1u<TerritorialPatrimony::Levels){
-                const auto upper=parent(k);auto& children=tree[upper];
+            while(const auto parent=TerritorialParent(k)){
+                const auto upper=*parent;auto& children=tree[upper];
                 if(std::find(children.begin(),children.end(),k)==children.end())children.push_back(k);
                 k=upper;
             }
@@ -2503,8 +2683,14 @@ void Graphics::Impl::PrepareTerritorialSelection(ForestSelectionWork& work){
             const auto ordinal=uint32_t(nodes.size());
             TerritorialGpuSelection::Node record{};
             if(const auto it=work.territorialNodes.find(key);it!=work.territorialNodes.end()){
-                const auto& node=*it->second.node;
-                if(!node.patches.empty()&&!it->second.representations.empty()){
+                if(key.IsArchitecture()){
+                    record.sphere=it->second.architecturalSupport;
+                    record.geometric=it->second.architecturalError;
+                    if(it->second.architecture&&!it->second.representations.empty()&&
+                        std::isfinite(record.sphere.w)&&std::isfinite(record.geometric))
+                        record.selectable=key.architectural.Structural()?1u:3u;
+                }else if(it->second.node&&!it->second.node->patches.empty()&&!it->second.representations.empty()){
+                    const auto& node=*it->second.node;
                     XMFLOAT3 lo{INFINITY,INFINITY,INFINITY},hi{-INFINITY,-INFINITY,-INFINITY};
                     double opticalSquared=0.;
                     for(const auto& patch:node.patches){
@@ -2521,14 +2707,14 @@ void Graphics::Impl::PrepareTerritorialSelection(ForestSelectionWork& work){
                     record.sphere={center.x,center.y,center.z,
                         std::nextafter(float(std::sqrt(x*x+y*y+z*z)),std::numeric_limits<float>::infinity())};
                     record.optical=float(std::sqrt(opticalSquared));
-                    record.selectable=std::isfinite(record.sphere.w)&&std::isfinite(record.geometric)&&std::isfinite(record.optical);
+                    record.selectable=(std::isfinite(record.sphere.w)&&std::isfinite(record.geometric)&&std::isfinite(record.optical))?3u:0u;
                 }
             }
             nodes.push_back(record);keys.push_back(key);
             for(const auto& child:tree.at(key))self(self,child);
             nodes[ordinal].escape=uint32_t(nodes.size());
         };
-        for(const auto& [key,children]:tree)if(key.second.level+1u==TerritorialPatrimony::Levels){
+        for(const auto& [key,children]:tree)if(!TerritorialParent(key)){
             roots.push_back(uint32_t(nodes.size()));emit(emit,key);
         }
         if(nodes.empty()){
@@ -2625,7 +2811,7 @@ void Graphics::Impl::PrepareTerritorialSelection(ForestSelectionWork& work){
             instance.rotation={0,0,0,1};instance.scale={1,1,1};
             instance.mesh=rep.mesh;instance.material=rep.material;instance.id=rep.mesh;
             instance.flags=NoCollision; // category flags added at consumer admission
-            desired.emplace(rep.mesh,TerritorialDrawRoute{key,node.node,Mg2CollectiveKey(rep.mesh),instance,rep.bounds});
+            desired.emplace(rep.mesh,TerritorialDrawRoute{key,node.node,Mg2CollectiveKey(rep.mesh),instance,rep.bounds,node.architecture});
         }
     }
     // Actual MG2 registry; native entries remain until substitution is ready.

@@ -44,6 +44,18 @@ inline constexpr int64_t ExpansionCanopyPageOrigin(int64_t cell) noexcept {
 inline constexpr GpuTileKey ExpansionCanopyPageKey(int64_t x,int64_t z) noexcept {
     return {ExpansionCanopyPageOrigin(x),ExpansionCanopyPageOrigin(z),ExpansionCanopyTileLayer};
 }
+// CPU-side semantic ownership, independent of physical tile, GPU slot and render ID.
+// The producer assigns the source/subroute before WorldRegistry publication.
+enum class ArchitecturalKind : uint8_t {
+    None, Facade, Glazing, RoomPart, CommonPart, RoomDecor, HallDecor, Worktop, Moving
+};
+struct ArchitecturalRoute {
+    uint64_t building{},room{},source{},lineage{};
+    int32_t level{};
+    uint32_t subroute{};
+    ArchitecturalKind kind{};
+    bool operator==(const ArchitecturalRoute&)const=default;
+};
 struct GpuResidentTileObject {
     uint64_t identity{};
     uint32_t renderId{},mesh{},material{},flags{};
@@ -53,6 +65,7 @@ struct GpuResidentTileObject {
     float cellX{},cellZ{},cellRadius{};
     uint32_t enabled{1};
     uint64_t revision{1};
+    ArchitecturalRoute architecture{}; // never copied into the GPU instance ABI
 };
 struct GpuResidentTileGpuInstance {
     GpuInstance instance{};
@@ -77,6 +90,7 @@ struct GpuResidentTile {
     mutable std::array<std::vector<uint32_t>,3> rayModifiedIndices;
     mutable std::array<std::vector<uint8_t>,3> rayModifiedFlags;
     std::map<uint32_t,uint32_t> materialCounts;
+    uint32_t architecturalRoutes{};
     struct DeformationUse {uint32_t total{},ray{};};
     std::map<uint32_t,DeformationUse> deformableMeshes;
 
@@ -127,6 +141,7 @@ public:
         forestTileReset_=true;
         forestAdmissionDirtyTiles_.clear();
         forestAdmissionReset_=true;
+        architecturalDirtyTiles_.clear();architecturalReset_=true;
         residentSlotCount_=0;
         residentMaterials_.clear();
         residentNonCampusMaterials_.clear();
@@ -142,6 +157,10 @@ public:
     const std::set<GpuTileKey>& ForestAdmissionDirtyTiles()const noexcept{return forestAdmissionDirtyTiles_;}
     bool ForestAdmissionResetPending()const noexcept{return forestAdmissionReset_;}
     void CommitForestAdmissionTiles()const noexcept{forestAdmissionDirtyTiles_.clear();forestAdmissionReset_=false;}
+    // Independent architectural producer; do not drain the MG2 selection journal.
+    const std::set<GpuTileKey>& ArchitecturalDirtyTiles()const noexcept{return architecturalDirtyTiles_;}
+    bool ArchitecturalResetPending()const noexcept{return architecturalReset_;}
+    void CommitArchitecturalTiles()const noexcept{architecturalDirtyTiles_.clear();architecturalReset_=false;}
     const std::map<GpuTileKey,GpuResidentTile>& ResidentTiles()const noexcept{
         return residentTiles_;
     }
@@ -179,6 +198,8 @@ private:
     mutable bool forestTileReset_{true};
     mutable std::set<GpuTileKey> forestAdmissionDirtyTiles_;
     mutable bool forestAdmissionReset_{true};
+    mutable std::set<GpuTileKey> architecturalDirtyTiles_;
+    mutable bool architecturalReset_{true};
     uint64_t nextTileTopologyGeneration_{};
     double tileViewerX_{},tileViewerZ_{};
     std::array<std::vector<GpuSceneDirtyRange>, FrameSlots> pending_;

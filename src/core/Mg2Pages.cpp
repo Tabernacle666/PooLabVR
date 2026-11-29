@@ -459,6 +459,88 @@ void Mg2Pages::BuildGpuCatalog(){
     }
 }
 
+bool Mg2Pages::BakeArchitecturalRoot(const MeshData& mesh,uint32_t twoSided,bool structural,
+    std::vector<Vertex>& triangles,float& error){
+    triangles.clear();error=0.f;
+    if(mesh.vertices.empty()||mesh.indices.empty()||mesh.indices.size()%3u)return false;
+    // Keep the production RT cluster/group ABI, but do not use the
+    // attribute-blind sloppy fallback for architecture.
+    auto config=clodDefaultConfigRT(128u);
+    config.max_vertices=128u;config.partition_size=32u;
+    config.simplify_error_clamped=true;config.simplify_permissive=!structural;
+    config.simplify_dilate_borders=false;config.simplify_fallback_sloppy=false;
+    config.simplify_preserve_folds=structural||twoSided!=0u;
+    const float weights[]{.5f,.5f,.5f,.5f,.5f,.5f,.5f};
+    clodMesh input{};
+    input.indices=mesh.indices.data();input.index_count=mesh.indices.size();
+    input.vertex_count=mesh.vertices.size();
+    input.vertex_positions=&mesh.vertices.front().position.x;input.vertex_positions_stride=sizeof(Vertex);
+    input.vertex_attributes=&mesh.vertices.front().normal.x;input.vertex_attributes_stride=sizeof(Vertex);
+    input.attribute_weights=weights;input.attribute_count=std::size(weights);input.attribute_protect_mask=0x78u;
+    struct Root {std::vector<uint32_t> indices;float error{};bool parent{};};
+    std::vector<Root> groups;
+    bool valid=true;
+    clodBuild(config,input,[&](const clodGroup& group,const clodCluster* clusters,size_t count){
+        Root root;root.error=group.simplified.error;
+        for(size_t i=0;i<count;++i){
+            const auto& cluster=clusters[i];
+            if(cluster.refined>=0){
+                const auto child=size_t(cluster.refined);
+                if(child>=groups.size())valid=false;
+                else if(!groups[child].parent){
+                    groups[child].parent=true;
+                    std::vector<uint32_t>().swap(groups[child].indices);
+                }
+            }
+            if(cluster.index_count%3u)valid=false;
+            root.indices.insert(root.indices.end(),cluster.indices,cluster.indices+cluster.index_count);
+        }
+        groups.push_back(std::move(root));return int(groups.size()-1u);
+    });
+    if(!valid)return false;
+    for(const auto& group:groups)if(!group.parent){
+        if(!std::isfinite(group.error)||group.error<0.f)return false;
+        error=std::max(error,group.error);
+        for(const auto index:group.indices){
+            if(index>=mesh.vertices.size())return false;
+            triangles.push_back(mesh.vertices[index]);
+        }
+    }
+    return !triangles.empty()&&triangles.size()%3u==0u;
+}
+
+namespace {
+struct ArchitecturalMeshlets {
+    std::vector<Vertex> vertices;
+    std::vector<meshopt_Meshlet> clusters;
+    std::vector<uint32_t> remap;
+    std::vector<unsigned char> triangles;
+};
+ArchitecturalMeshlets ClusterArchitecture(std::span<const Vertex> source){
+    ArchitecturalMeshlets result;
+    if(source.empty()||source.size()%3u||source.size()>UINT32_MAX)return result;
+    // Welding is byte-exact, including both UVs and the authored normal.
+    std::vector<uint32_t> indices(source.size()),weld(source.size());
+    std::iota(indices.begin(),indices.end(),0u);
+    const auto unique=meshopt_generateVertexRemap(weld.data(),indices.data(),indices.size(),
+        source.data(),source.size(),sizeof(Vertex));
+    result.vertices.resize(unique);
+    meshopt_remapVertexBuffer(result.vertices.data(),source.data(),source.size(),sizeof(Vertex),weld.data());
+    meshopt_remapIndexBuffer(indices.data(),indices.data(),indices.size(),weld.data());
+    const auto capacity=meshopt_buildMeshletsBound(indices.size(),128u,128u);
+    result.clusters.resize(capacity);result.remap.resize(capacity*128u);
+    result.triangles.resize(capacity*128u*3u);
+    const auto count=meshopt_buildMeshlets(result.clusters.data(),result.remap.data(),result.triangles.data(),
+        indices.data(),indices.size(),&result.vertices.front().position.x,result.vertices.size(),sizeof(Vertex),128u,128u,0.f);
+    result.clusters.resize(count);
+    return result;
+}
+}
+
+uint64_t Mg2Pages::ArchitecturalMeshletCount(std::span<const Vertex> triangles){
+    return ClusterArchitecture(triangles).clusters.size();
+}
+
 Mg2Pages Mg2Pages::FromAuthoredTriangles(std::span<const AuthoredMesh> meshes){
     Mg2Pages result;
     // 42 unshared triangles / 126 vertices fit the native 128/128 ABI.
@@ -469,6 +551,58 @@ Mg2Pages Mg2Pages::FromAuthoredTriangles(std::span<const AuthoredMesh> meshes){
         if(mesh.mesh>=Mg2ResidentKeyBit||!ids.insert(mesh.mesh).second||
            mesh.triangles.empty()||mesh.triangles.size()%3u)
             Fail("MG2 authored mesh identity or triangle range");
+        if(mesh.spatialCluster){
+            auto built=ClusterArchitecture(mesh.triangles);
+            if(built.clusters.empty())Fail("LOD25 empty architectural meshlets");
+            // The architectural cut already owns its error. Repack into
+            // actual spatial 128/128 clusters, not 42 unshared triangles.
+            for(size_t first=0;first<built.clusters.size();){
+                if(result.pages_.size()>=size_t(INT32_MAX))Fail("LOD25 authored page ABI");
+                auto page=std::make_shared<Page>();
+                page->mesh=mesh.mesh;page->material=mesh.material;page->opaque=mesh.opaque;
+                const auto pageIndex=result.pages_.size();
+                XMFLOAT3 lo{INFINITY,INFINITY,INFINITY},hi{-INFINITY,-INFINITY,-INFINITY};
+                const auto end=first+std::min(built.clusters.size()-first,ClustersPerPage);
+                for(;first<end;++first){
+                    const auto& m=built.clusters[first];
+                    const auto count=m.triangle_count*3u;
+                    if(!m.vertex_count||m.vertex_count>128u||!count||count>384u||
+                       result.sourceClusters_.size()>=UINT32_MAX-1u||
+                       m.vertex_count>UINT32_MAX-result.vertexCount_||count>UINT32_MAX-result.indexCount_)
+                        Fail("LOD25 authored cluster ABI");
+                    Cluster c{};c.id=uint32_t(result.sourceClusters_.size());c.refined=-1;c.vertexCount=m.vertex_count;
+                    c.sourceFirstVertex=result.vertexCount_;c.sourceFirstIndex=result.indexCount_;
+                    for(uint32_t v=0;v<m.vertex_count;++v){
+                        const auto& vertex=built.vertices.at(built.remap.at(m.vertex_offset+v));
+                        const auto& pos=vertex.position;
+                        if(!std::isfinite(pos.x)||!std::isfinite(pos.y)||!std::isfinite(pos.z)||
+                           !std::isfinite(vertex.normal.x)||!std::isfinite(vertex.normal.y)||!std::isfinite(vertex.normal.z)||
+                           !std::isfinite(vertex.uv.x)||!std::isfinite(vertex.uv.y)||!std::isfinite(vertex.uv1.x)||!std::isfinite(vertex.uv1.y))
+                            Fail("LOD25 authored vertex nonfinite");
+                        lo={std::min(lo.x,pos.x),std::min(lo.y,pos.y),std::min(lo.z,pos.z)};
+                        hi={std::max(hi.x,pos.x),std::max(hi.y,pos.y),std::max(hi.z,pos.z)};
+                        c.vertices.push_back(vertex);
+                    }
+                    const auto begin=built.triangles.begin()+m.triangle_offset;
+                    c.indices.assign(begin,begin+count);
+                    result.sourceClusters_.emplace_back(pageIndex,page->clusters.size());
+                    result.vertexCount_+=m.vertex_count;result.indexCount_+=count;
+                    result.sourceBytes_+=uint64_t(m.vertex_count)*sizeof(Vertex)+count;
+                    page->clusters.push_back(std::move(c));
+                }
+                page->center={float((double(lo.x)+hi.x)*.5),float((double(lo.y)+hi.y)*.5),float((double(lo.z)+hi.z)*.5)};
+                double radius=0.;
+                for(const auto& c:page->clusters)for(const auto& v:c.vertices){
+                    const double x=double(v.position.x)-page->center.x,y=double(v.position.y)-page->center.y,z=double(v.position.z)-page->center.z;
+                    radius=std::max(radius,std::sqrt(x*x+y*y+z*z));
+                }
+                page->radius=std::nextafter(float(radius),INFINITY);
+                if(!std::isfinite(page->radius))Fail("LOD25 authored bounds");
+                page->error=0.f;
+                result.pagesByMesh_[mesh.mesh].push_back(pageIndex);result.pages_.push_back(std::move(page));
+            }
+            continue;
+        }
         for(size_t first=0;first<mesh.triangles.size();){
             auto page=std::make_shared<Page>();
             page->mesh=mesh.mesh;page->material=mesh.material;page->opaque=mesh.opaque;

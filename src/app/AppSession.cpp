@@ -1718,6 +1718,10 @@ struct PrismBenchmark {
                 static_cast<unsigned long long>(s.counts[11]),static_cast<unsigned long long>(s.counts[12]),
                 static_cast<unsigned long long>(s.counts[13]));
             DiagnosticLine(line);
+            std::snprintf(line,sizeof(line),"lod25_arch_hiz frame=%llu groups=%llu rejected=%llu routes_skipped=%llu\r\n",
+                static_cast<unsigned long long>(s.frame),static_cast<unsigned long long>(s.counts[14]),
+                static_cast<unsigned long long>(s.counts[15]),static_cast<unsigned long long>(s.counts[16]));
+            DiagnosticLine(line);
         }
     }
     void Record(Graphics& graphics,const XRFrame& frame,const DlssDiagnosticCapture::Sample& timing,double elapsed){

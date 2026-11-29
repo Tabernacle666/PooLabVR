@@ -245,6 +245,10 @@ WorldObject BuildingSession::Visual(const Part& part,int level)const{
         if(a.z>definition_.depth*.5f)o.current.q=o.previous.q={0.f,1.f,0.f,0.f};
     }
     o.tileLayer=int32_t(definition_.id%16384u)*64+level+2;
+    const auto kind=part.material==Material::Glass?ArchitecturalKind::Glazing:
+        part.facade?ArchitecturalKind::Facade:part.room?ArchitecturalKind::RoomPart:ArchitecturalKind::CommonPart;
+    o.architecture={definition_.id,part.room?part.room:part.paneRoom,part.id,
+        part.source?part.source:part.id,level,0u,kind};
     return o;
 }
 void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t carpetNormal,const Mg2Worktop* worktop,const Mg2ArchitecturalPalette* pbr){
@@ -415,6 +419,7 @@ void BuildingSession::PrepareRooms(WorldRegistry& world,XMFLOAT3 from,XMFLOAT3 t
     };
     std::unordered_set<uint64_t> requested;
     std::vector<const Sector*> changed;
+    size_t nearRooms=0,windowRooms=0,liftRooms=0,breachRooms=0;
     for(const auto& sector:sectors_){
         const float floor=definition_.Elevation(sector->level),top=definition_.Elevation(sector->level+1);
         // Window-to-room bindings are the truthful exterior visibility
@@ -460,7 +465,8 @@ void BuildingSession::PrepareRooms(WorldRegistry& world,XMFLOAT3 from,XMFLOAT3 t
             const auto& r=room.bounds;
             const Box bounds{{r.left,floor,r.front},{r.right,top,r.back}};
             bool needed=reached(bounds,swept,resident?leave:enter,resident?verticalLeave:verticalEnter);
-            if(!needed)needed=visibleWindowRooms.contains(room.id);
+            if(needed)++nearRooms;
+            if(!needed&&visibleWindowRooms.contains(room.id)){needed=true;++windowRooms;}
             if(!needed){
                 for(size_t i=0;i<lifts_.size();++i){
                     if(destinations[i]!=sector->level)continue;
@@ -468,19 +474,30 @@ void BuildingSession::PrepareRooms(WorldRegistry& world,XMFLOAT3 from,XMFLOAT3 t
                     const Box landing{{shaft.left,floor,shaft.front},{shaft.right,top,shaft.back}};
                     needed|=reached(bounds,landing,enter,0.f);
                 }
+                if(needed)++liftRooms;
             }
             const auto nearOpening=[&](const Damage& damage){return reached(bounds,damage.opening,2.2f,verticalEnter);};
-            if(!needed)needed=std::any_of(breaches_.begin(),breaches_.end(),nearOpening)||
-                             std::any_of(activeBreaches_.begin(),activeBreaches_.end(),nearOpening);
+            if(!needed){
+                needed=std::any_of(breaches_.begin(),breaches_.end(),nearOpening)||
+                       std::any_of(activeBreaches_.begin(),activeBreaches_.end(),nearOpening);
+                if(needed)++breachRooms;
+            }
             if(needed)requested.insert(room.id);
             sectorChanged|=needed!=resident;
         }
         if(sectorChanged)changed.push_back(sector.get());
     }
     if(changed.empty()&&requested.size()==residentRooms_.size())return;
+    const auto before=residentRooms_.size();
     residentRooms_.swap(requested);
     Publish(world,changed,true);
     ++publicationRevision_;
+    char admission[320];
+    std::snprintf(admission,sizeof(admission),
+        "lod25_room_admission building=%llu old=%zu rooms=%zu near=%zu window=%zu lift=%zu breach=%zu changed_floors=%zu revision=%llu\r\n",
+        static_cast<unsigned long long>(definition_.id),before,residentRooms_.size(),nearRooms,windowRooms,
+        liftRooms,breachRooms,changed.size(),static_cast<unsigned long long>(publicationRevision_));
+    DiagnosticLine(admission);
 }
 std::optional<Mount> BuildingSession::WorktopSupport(const Mount& mount,int level)const{
     if(!worktop_||!worktop_->Has(mount.surface)||
@@ -1104,7 +1121,12 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
                     }
                 }
             }
-            if(added.size()!=start)pending.push_back({room.id,start,added.size()-start});
+            if(added.size()!=start){
+                for(size_t n=start;n<added.size();++n)
+                    added[n].architecture={definition_.id,room.id,room.id,room.id,
+                        sector->level,uint32_t(n-start),ArchitecturalKind::RoomDecor};
+                pending.push_back({room.id,start,added.size()-start});
+            }
         }
         // Corridors, washrooms and exposed technical services are outside
         // sector->rooms. They must share the exact same resident dressing
@@ -1164,8 +1186,12 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
             }
             for(const auto& item:heroRecipes_.at(size_t(sector->level+1)).hall)
                 hallHero(static_cast<Mg2Worktop::HeroSlot>(item.kind),item.position,item.yaw,item.lit,item.portalYaw);
-            if(added.size()!=hallStart)
+            if(added.size()!=hallStart){
+                for(size_t n=hallStart;n<added.size();++n)
+                    added[n].architecture={definition_.id,hallKey,hallKey,hallKey,
+                        sector->level,uint32_t(n-hallStart),ArchitecturalKind::HallDecor};
                 pending.push_back({hallKey,hallStart,added.size()-hallStart});
+            }
         }
     }
     std::vector<uint64_t> removed;
@@ -1185,6 +1211,10 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
         state.handles.assign(handles.begin()+item.first,handles.begin()+item.first+item.count);
         roomDecor_.emplace(item.room,std::move(state));
     }
+    char decor[192];
+    std::snprintf(decor,sizeof(decor),"lod25_decor_admission building=%llu groups=%zu added=%zu removed=%zu\r\n",
+        static_cast<unsigned long long>(definition_.id),pending.size(),added.size(),removed.size());
+    DiagnosticLine(decor);
     if(!forceRoomDecor_.empty())status_="FIX-ROOM APPLIQUE";
     forceRoomDecor_.clear();
 }
@@ -1225,7 +1255,10 @@ void BuildingSession::StreamWorktops(WorldRegistry& world,XMFLOAT3 head){
             const auto& bounds=mount->support;
             const auto position=Scene({(bounds.left+bounds.right)*.5f,mount->height,
                                        (bounds.front+bounds.back)*.5f});
+            uint32_t subroute=0;
             for(auto part:layout.parts){
+                part.architecture={definition_.id,mount->room,mount->host,mount->host,
+                    sector->level,subroute++,ArchitecturalKind::Worktop};
                 part.current.p=Add(position,Scale(part.current.p,units));
                 part.previous=part.current;
                 part.scale={units,units,units};
@@ -1263,6 +1296,10 @@ void BuildingSession::StreamWorktops(WorldRegistry& world,XMFLOAT3 head){
         const auto key=entry.item.mount.host;
         worktops_.emplace(key,std::move(entry.item));
     }
+    char worktops[192];
+    std::snprintf(worktops,sizeof(worktops),"lod25_worktop_admission building=%llu groups=%zu added=%zu removed=%zu changed=%zu\r\n",
+        static_cast<unsigned long long>(definition_.id),pending.size(),added.size(),removed.size(),changes.size());
+    DiagnosticLine(worktops);
 }
 size_t BuildingSession::ResidentKeyboards()const{
     size_t count=0;
@@ -1332,6 +1369,12 @@ void BuildingSession::Publish(WorldRegistry& world,std::span<const Sector* const
         }
     }
     const auto handles=world.ApplyBatch(changes,removed,visuals);
+    if(!changes.empty()||!removed.empty()||!visuals.empty()){
+        char parts[192];
+        std::snprintf(parts,sizeof(parts),"lod25_part_admission building=%llu floors=%zu added=%zu removed=%zu changed=%zu\r\n",
+            static_cast<unsigned long long>(definition_.id),sectors.size(),visuals.size(),removed.size(),changes.size());
+        DiagnosticLine(parts);
+    }
     for(size_t i=0;i<handles.size();++i){
         const auto& part=added[i].first;
         resident_.emplace(part.id,Resident{part,handles[i]});
@@ -1517,9 +1560,14 @@ void BuildingSession::PublishMoving(WorldRegistry& world){
     }
     for(const auto& p:movingParts_){
         auto found=resident_.find(p.id);
-        if(found==resident_.end())resident_.emplace(p.id,Resident{p,world.Create(Visual(p,definition_.floors))});
+        auto movingVisual=[&]{
+            auto object=Visual(p,definition_.floors);
+            object.architecture.kind=ArchitecturalKind::Moving;
+            return object;
+        };
+        if(found==resident_.end())resident_.emplace(p.id,Resident{p,world.Create(movingVisual())});
         else if(found->second.part!=p){
-            world.Update(found->second.handle,Visual(p,definition_.floors));
+            world.Update(found->second.handle,movingVisual());
             found->second.part=p;
         }
     }

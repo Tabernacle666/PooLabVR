@@ -58,6 +58,7 @@ GpuResidentTileObject WorldRegistry::Record(const WorldObject& o,uint64_t id,uin
     value.cellZ=float((double(cz)+.5)*CellSize);
     value.cellRadius=radius;
     value.enabled=o.enabled?1u:0u;
+    value.architecture=o.architecture;
     return value;
 }
 GpuResidentTile WorldRegistry::CopyTile(GpuTileKey key)const {
