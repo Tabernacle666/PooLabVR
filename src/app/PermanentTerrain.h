@@ -14,8 +14,6 @@ void DiagnosticLine(const char*) noexcept;
 // TERR-02 may partition this exact domain without changing its surface.
 class PermanentTerrain {
     static constexpr float Half=5000.f;
-    static constexpr unsigned GridIntervals=160u;
-    static constexpr float GridStep=2.f*Half/float(GridIntervals);
     float cx_{},cz_{},y_{};
     std::vector<BuildingFootprint> sites_;
     bool ready_{};
@@ -84,16 +82,9 @@ public:
         if(!ready_)Fail("TERR-01 source not prepared");
         const auto mat=std::find(scene.materialNames.begin(),scene.materialNames.end(),"Island soil");
         if(mat==scene.materialNames.end())Fail("TERR-01 soil material missing");
-        // Bound the former kilometre-long primitives with a fixed grid.
-        // Footprint cuts share exact axes; no camera-dependent topology.
-        std::vector<float> xs,zs;
-        xs.reserve(GridIntervals+1u+2u*sites_.size());
-        zs.reserve(GridIntervals+1u+2u*sites_.size());
-        for(unsigned i=0;i<=GridIntervals;++i){
-            const float offset=-Half+float(i)*GridStep;
-            xs.push_back(cx_+offset);
-            zs.push_back(cz_+offset);
-        }
+        // Split only at the basement footprints: a few native quads, not a
+        // million 10 m instances. Physical height uses the same rectangles.
+        std::vector<float> xs{cx_-Half,cx_+Half},zs{cz_-Half,cz_+Half};
         for(const auto& s:sites_){
             xs.insert(xs.end(),{s.origin.x,s.origin.x+s.width});
             zs.insert(zs.end(),{s.origin.z,s.origin.z+s.depth});
@@ -103,20 +94,14 @@ public:
         auto& m=scene.meshes;MeshRange range{};
         range.firstVertex=uint32_t(m.vertices.size());range.firstIndex=uint32_t(m.indices.size());
         range.firstMeshlet=uint32_t(m.meshlets.size());
-        // Spatial 4x4 blocks: 16 quads / 64 vertices per full meshlet.
-        float maxEdge=0.f;
-        for(size_t bx=1;bx<xs.size();bx+=4u)for(size_t bz=1;bz<zs.size();bz+=4u)
-            for(size_t x=bx;x<std::min(bx+4u,xs.size());++x)
-                for(size_t z=bz;z<std::min(bz+4u,zs.size());++z){
-                    const float a=xs[x-1],b=xs[x],c=zs[z-1],d=zs[z];
-                    if(InSite((a+b)*.5f,(c+d)*.5f))continue;
-                    maxEdge=std::max(maxEdge,std::max(b-a,d-c));
-                    const uint32_t i=uint32_t(m.vertices.size());
-                    auto vertex=[&](float px,float pz){return Vertex{{px-cx_,0.f,pz-cz_},{0.f,1.f,0.f},{px*.25f,pz*.25f}};};
-                    m.vertices.insert(m.vertices.end(),{vertex(a,c),vertex(a,d),vertex(b,d),vertex(b,c)});
-                    m.indices.insert(m.indices.end(),{i,i+1,i+2,i,i+2,i+3});
-                }
-        if(maxEdge>GridStep+.01f)Fail("TERR-01 ground primitive exceeds fixed grid");
+        for(size_t x=1;x<xs.size();++x)for(size_t z=1;z<zs.size();++z){
+            const float a=xs[x-1],b=xs[x],c=zs[z-1],d=zs[z];
+            if(InSite((a+b)*.5f,(c+d)*.5f))continue;
+            const uint32_t i=uint32_t(m.vertices.size());
+            auto vertex=[&](float px,float pz){return Vertex{{px-cx_,0.f,pz-cz_},{0.f,1.f,0.f},{px*.25f,pz*.25f}};};
+            m.vertices.insert(m.vertices.end(),{vertex(a,c),vertex(a,d),vertex(b,d),vertex(b,c)});
+            m.indices.insert(m.indices.end(),{i,i+1,i+2,i,i+2,i+3});
+        }
         FinishRange(m,range);
         WorldObject object{};
         object.mesh=uint32_t(m.ranges.size());object.material=uint32_t(mat-scene.materialNames.begin());
@@ -127,8 +112,8 @@ public:
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
         world.Create(object);
         char line[256];std::snprintf(line,sizeof(line),
-            "terr01_ground center_x=%.3f center_z=%.3f y=%.3f side_m=10000 area_km2=100 routes=1 triangles=%u meshlets=%u max_quad_edge_m=%.3f extents=0\r\n",
-            cx_,cz_,y_,range.indexCount/3u,range.meshletCount,maxEdge);DiagnosticLine(line);
+            "terr01_ground center_x=%.3f center_z=%.3f y=%.3f side_m=10000 area_km2=100 routes=1 triangles=%u extents=0\r\n",
+            cx_,cz_,y_,range.indexCount/3u);DiagnosticLine(line);
     }
 };
 }
