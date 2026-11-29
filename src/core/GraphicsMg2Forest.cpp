@@ -864,6 +864,7 @@ void Graphics::Impl::ResetForest(){
         if(frame.territorialShadowSRV.Valid())ReleaseDescriptor(frame.territorialShadowSRV);
         if(frame.architectureBoundsSRV.Valid())ReleaseDescriptor(frame.architectureBoundsSRV);
         if(frame.architectureMarksUAV.Valid())ReleaseDescriptor(frame.architectureMarksUAV);
+        passGraph.Forget(frame.architectureMarks.Get());
         frame.architectureMarks.Reset();frame.architectureMarkCapacity=0;
         frame.forestDrawReadback.Reset();
         frame.forestDrawFrame=0;
@@ -3152,6 +3153,21 @@ bool Graphics::Impl::EnsureForestSourceArenas(const Mg2Pages& catalog){
                !reserve(stream,arena.begin[k],arena.end[k],arena.resources[k]))return false;
         }
         if(pool.arenas.size()>=UINT32_MAX)return false;
+        // Correlate an Aftermath page-fault VA with the immutable source
+        // arenas, including their virtual reservation (not resident bytes).
+        for(const auto stream:streams){
+            const auto k=uint32_t(stream);
+            const auto& resource=arena.resources[k];
+            resource->SetName(k==0u?L"OASIS.MG2.SourceVertices":L"OASIS.MG2.SourceIndices");
+            char allocation[256];
+            std::snprintf(allocation,sizeof(allocation),
+                "mg2_source_arena arena=%zu stream=%u gpu_va=0x%016llx virtual_bytes=%llu logical_begin=%llu logical_end=%llu\r\n",
+                pool.arenas.size(),k,
+                static_cast<unsigned long long>(resource->GetGPUVirtualAddress()),
+                static_cast<unsigned long long>(resource->GetDesc().Width),
+                static_cast<unsigned long long>(arena.begin[k]),static_cast<unsigned long long>(arena.end[k]));
+            DiagnosticLine(allocation);
+        }
         pool.arenas.push_back(std::move(arena));
     }
     return true;
