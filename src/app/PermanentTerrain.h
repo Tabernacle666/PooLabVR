@@ -71,6 +71,15 @@ public:
         ready_=true;
     }
     const TerritorialCatalog& Catalogue()const noexcept{return catalogue_;}
+    bool AllowsTree(XMFLOAT3 p,float radius)const noexcept{
+        if(!catalogue_.Contains(p.x,p.z))return false;
+        for(const auto& site:sites_){
+            const float x=std::clamp(p.x,site.origin.x,site.origin.x+site.width);
+            const float z=std::clamp(p.z,site.origin.z,site.origin.z+site.depth);
+            if(std::hypot(p.x-x,p.z-z)<radius)return false;
+        }
+        return true;
+    }
     XMFLOAT4 Bounds()const noexcept{return {cx_,cz_,y_,ready_?Half:0.f};}
     std::optional<float> Height(XMFLOAT3 p)const noexcept{
         // Preserve the original TERR-01 collision predicate exactly.

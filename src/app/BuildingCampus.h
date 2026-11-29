@@ -13,6 +13,7 @@ namespace OASIS {
 class BuildingCampus {
     std::array<std::unique_ptr<BuildingSession>,5> letters_;
     WorldRegistry* world_{};
+    bool benchCampusEnabled_{true};
     BuildingSession* walking_{};
     // V03: nominal eye-height point of the simulated collision body, not the HMD.
     std::optional<XMFLOAT3> vrBodyReference_;
@@ -52,6 +53,11 @@ public:
         SetGround(std::span<const TerrainTriangle>{});
     }
     const TerritorialCatalog& Territory()const noexcept{return terrain_.Catalogue();}
+    bool AllowsTree(XMFLOAT3 root,float radius)const noexcept{return terrain_.AllowsTree(root,radius);}
+    void SetBenchmarkCampus(WorldRegistry& world,bool enabled){
+        world.SetBenchmarkCampus(enabled);benchCampusEnabled_=enabled;
+        if(!enabled)EndLaser();
+    }
     XMFLOAT4 LodExtent()const noexcept{return terrain_.Bounds();}
     float OpticalFarMeters(XMFLOAT3 viewer,float minimum)const noexcept{
         double reach=terrain_.OpticalReach(viewer);
@@ -69,7 +75,7 @@ public:
         for(const auto& letter:letters_)letter->SetGround(ground_);
     }
     void Install(SceneData& scene,WorldRegistry& world,const Mg2Worktop* worktop=nullptr,const Mg2ArchitecturalPalette* pbr=nullptr){
-        world_=&world;
+        world_=&world;benchCampusEnabled_=true;
         terrain_.Install(scene,world);
         ground_.SetExtension(&terrain_,[](const void* context,XMFLOAT3 p){
             return static_cast<const PermanentTerrain*>(context)->Height(p);
@@ -128,6 +134,7 @@ public:
         UpdateLights();
     }
     void Tick(WorldRegistry& world,const Pose& head,float dt,float farMeters){
+        if(!benchCampusEnabled_)return;
         bool changed=false;
         const auto forward=Unit(TransformDirection({0.f,0.f,1.f},Matrix(head)));
         for(size_t i=0;i<letters_.size();++i){
@@ -152,7 +159,7 @@ public:
     void AtmosphereContext(FrameInput& input){
         input.forestExterior=false;
         input.forestFogExtension={};
-        for(const auto& letter:letters_)
+        if(benchCampusEnabled_)for(const auto& letter:letters_)
             if(letter->Locate(input.head.p).inside)return;
         // Fog is a world field, not a volume attached to the headset.
         if(const auto height=ground_.Height(input.head.p)){
@@ -183,7 +190,7 @@ public:
     const BuildingSession& Letter(size_t index)const{return *letters_.at(index);}
     const auto& Letters()const{return letters_;}
     BuildingSession& Select(XMFLOAT3 position){return Nearest(position);}
-    void RequestLift(XMFLOAT3 p,int direction){Nearest(p).RequestLift(p,direction);}
+    void RequestLift(XMFLOAT3 p,int direction){if(benchCampusEnabled_)Nearest(p).RequestLift(p,direction);}
     void ResetVrBody()noexcept{vrBodyReference_.reset();}
     const std::optional<XMFLOAT3>& VrBodyReference()const noexcept{return vrBodyReference_;}
     void RequestVrLift(XMFLOAT3 head,int direction){RequestLift(vrBodyReference_.value_or(head),direction);}
@@ -200,6 +207,11 @@ public:
         return Add(head,Sub(corrected,proposed));
     }
     XMFLOAT3 Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapsed,bool gravity,bool reset){
+        // TERR exterior route stays outside the campus footprint.
+        if(!benchCampusEnabled_){
+            if(gravity&&terrain_.Catalogue().Contains(proposed.x,proposed.z))proposed.y=previous.y;
+            return proposed;
+        }
         auto& next=Nearest(proposed);
         if(world_)next.PrepareRooms(*world_,reset?proposed:previous,proposed);
         if(walking_!=&next){

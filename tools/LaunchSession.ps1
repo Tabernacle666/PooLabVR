@@ -8,7 +8,7 @@ function Resolve-OasisArgs([string]$First,[string]$Second,[string]$Third,[bool]$
         if ($Second) {throw 'verbose alone selects cosmos; use mode verbose for other modes'}
         $verboseRtx=$true
     } elseif ($First) {$mode=$First.ToLowerInvariant()}
-    if ($mode -notin @('cosmos','foret','bureau','hall','loop','walk','sun','prism','lod','bench','benchroof','target')) {throw "Unknown mode: $mode"}
+    if ($mode -notin @('cosmos','foret','bureau','hall','loop','walk','sun','prism','lod','bench','benchroof','terr','target')) {throw "Unknown mode: $mode"}
     if ($Second -ieq 'verbose') {$verboseRtx=$true}
     elseif ($Second) {throw 'Second argument must be verbose'}
     if ($verboseRtx -and $mode -eq 'target') {throw 'verbose requires a diagnostic session; use cosmos instead of target'}
@@ -23,6 +23,7 @@ function Test-OasisLauncher {
         @{a='lod';b='';build=$false;mode='lod';v=$false},
         @{a='bench';b='';build=$true;mode='bench';v=$false},
         @{a='benchroof';b='';build=$false;mode='benchroof';v=$false},
+        @{a='terr';b='';build=$true;mode='terr';v=$false},
         @{a='';b='';build=$false;mode='cosmos';v=$false}
     )
     foreach ($t in $tests) {

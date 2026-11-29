@@ -15,6 +15,7 @@
 #include "BuildingTour.h"
 #include "Mg2Catalog.h"
 #include "BuildingCampus.h"
+#include "TerrBench.h"
 #include "WorldRegistry.h"
 #include "DesktopInput.h"
 #include "DesktopOutput.h"
@@ -1957,7 +1958,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                  RenderContributions contributions,bool logo,NavigationContinuity& navigation,
                  DiagnosticCapture& diagnostic,bool automatedDlss,
                  bool solarCalibration,bool shuttleCalibration,uint32_t passageOwner,OrbitProfile& profile,MaterialProfiles& materialProfiles,
-                 const ShuttleAssets* shuttleAssets,BuildingCampus* building,bool buildingLoop,bool buildingPilot){
+                 const ShuttleAssets* shuttleAssets,BuildingCampus* building,bool buildingLoop,bool buildingPilot,TerrBenchFlora* terrFlora){
     StandardVrInput mappings;
     ShuttlePilot shuttle;
     shuttle.SetMaterialProfiles(materialProfiles);
@@ -1973,7 +1974,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool targetMode=LaunchSessionMode()==SessionMode::Target;
     if(targetMode&&(!scene.solarSystem||!building||!shuttleAssets||automated))Fail("Target requires OASIS campus and shuttle");
     const bool benchTest=IsBench(LaunchSessionMode());
-    const bool benchGround=LaunchSessionMode()==SessionMode::Bench;
+    const bool terrTest=LaunchSessionMode()==SessionMode::Terr;
+    const bool benchGround=LaunchSessionMode()==SessionMode::Bench||terrTest;
+    if(terrTest&&!terrFlora)Fail("TERR benchmark requires prepared flora");
+    unsigned terrPhase=0,terrObserved=0;
+    bool campusActive=true;
     if(benchTest&&(!scene.solarSystem||!building||automated||diagnosticLogPath.empty()))
         Fail("Benchmark requires live VR campus and log");
     const bool cosmosRooftop=(LaunchSessionMode()==SessionMode::Cosmos||LaunchSessionMode()==SessionMode::BenchRoof)&&scene.solarSystem&&building&&!automated;
@@ -2031,7 +2036,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(diagnostic.mg2)graphics.EnableMg2Diagnostic();
     if(paired)graphics.EnableSpherePair(city,sphereCount);
     graphics.SetMaterialTuning(materialProfiles.Values());
-    if(building)graphics.SetBuildingRevision(building->Revision(),building->Lights());
+    if(terrTest){
+        building->SetBenchmarkCampus(world,false);campusActive=false;
+        orbit.SetBuilding(nullptr);orbit.ClearBuildingContext();
+        graphics.SetBuildingRevision(0,{});
+        if(world.Count()!=1u)Fail("TERR benchmark initial ground is not isolated");
+        DiagnosticLine("terr_phase=0 name=ground elapsed_walk_s=-10 campus=0 flora=0 routes=1\r\n");
+    }else if(building)graphics.SetBuildingRevision(building->Revision(),building->Lights());
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=chargement\r\n");FlushDiagnostic();
     graphics.Configure(xr,scene,jobs,contributions);
@@ -2158,6 +2169,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     uint64_t benchSubmitted=0,benchAttempts=0;
     int benchLastSecond=-1;
     XMFLOAT3 benchStart{};
+    if(terrTest)DiagnosticLine("terr_version=1 baseline=0f619368 warmup_s=10 measure_s=180 schedule=0,10,55,115,130,140,155 scene=real_resident_routes\r\n");
     if(benchTest)DiagnosticLine(benchGround?
         "bench_version=1 spawn=ground warmup_s=10 measure_s=180 command=world_plus_z_5kmh journal=ram observer=cpu\r\n":
         "bench_version=1 spawn=roof warmup_s=10 measure_s=180 command=manual journal=ram observer=cpu\r\n");
@@ -2184,6 +2196,26 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(GetTickCount64()-exitRequestedAt>=2500)break;
         }
         if(!xr.Running()){Sleep(5);continue;}
+        if(terrTest&&benchOrigin&&!exitInitiated&&!finishCapture){
+            const double walk=QpcSeconds(QpcCounter()-benchOrigin)-BenchWarmupSeconds;
+            const unsigned next=TerrBenchPhaseAt(walk);
+            if(next!=terrPhase){
+                terrPhase=next;const auto& phase=TerrBenchPhases[terrPhase];
+                const auto changeStart=GetTickCount64();
+                if(campusActive!=phase.campus){
+                    building->SetBenchmarkCampus(world,phase.campus);
+                    campusActive=phase.campus;
+                    orbit.SetBuilding(campusActive?&building->Pilot():nullptr);
+                    if(!campusActive){orbit.ClearBuildingContext();graphics.SetBuildingRevision(0,{});}
+                    else graphics.SetBuildingRevision(building->Revision(),building->Lights());
+                }
+                char line[384];
+                std::snprintf(line,sizeof(line),"terr_phase=%u name=%s elapsed_walk_s=%.6f campus=%u flora=%u routes_before_flora_delta=%llu campus_switch_ms=%llu\r\n",
+                    terrPhase,phase.name,walk,unsigned(phase.campus),unsigned(phase.flora),
+                    static_cast<unsigned long long>(world.Count()),static_cast<unsigned long long>(GetTickCount64()-changeStart));
+                DiagnosticLine(line);
+            }
+        }
         DlssDiagnosticCapture::Sample timing;
         auto started=stamp();
         XRFrame frame;
@@ -2218,7 +2250,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             ApplyOasisDiagnosticControllers(frame.input,actions,true);
         }
         double mg2CampusMs=0.;
-        if(building){
+        if(building&&campusActive){
             const auto started=diagnostic.mg2?QpcCounter():0;
             const double dt=previousBuildingTime?frame.input.time-previousBuildingTime:0.;
             previousBuildingTime=frame.input.time;
@@ -2258,7 +2290,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const auto reversals=shuttle.ConsumeRotorReversals();
         TrackRightTool(frame,actions,liveInput);
         laser.Prepare(frame);
-        if(building&&liveInput&&frame.basaltRay&&frame.laserHeld&&
+        if(building&&campusActive&&liveInput&&frame.basaltRay&&frame.laserHeld&&
            (frame.input.insideSphere==0u||frame.input.insideSphere==Invalid)){
             if(building->Laser(*frame.basaltRay,frame.input.solarTime)){
                 frame.laserCut=false;
@@ -2315,6 +2347,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             ++frame.input.trackingRevision;
         }
         if(sessionTraceEnabled)MarkSession(SessionStage::Prepare);
+        if(terrTest&&!exitInitiated&&!finishCapture){
+            terrFlora->Update(world,*building,frame.input.head.p,frame.input.farClipMeters,TerrBenchPhases[terrPhase].flora);
+            if(!campusActive&&world.Count()!=1u+terrFlora->Routes())Fail("TERR benchmark ground/flora route isolation");
+        }
         if(building&&scene.solarSystem)building->AtmosphereContext(frame.input);
         if(building&&scene.solarSystem&&!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!targetMode){
             // Optical reach follows the permanent square; it does not admit routes.
@@ -2430,7 +2466,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 mappings.SetBenchmarkForward(benchGround&&measuring&&elapsed<BenchWarmupSeconds+BenchMeasureSeconds);
                 const double interval=submitted&&benchLastSubmit?1000.*QpcSeconds(now-benchLastSubmit):-1.;
                 if(submitted)benchLastSubmit=now;
-                if(measuring){++benchAttempts;if(submitted)++benchSubmitted;}
+                if(measuring){++benchAttempts;if(submitted){++benchSubmitted;if(terrTest)terrObserved|=1u<<terrPhase;}}
                 const auto& head=frame.input.head;
                 char line[768];
                 std::snprintf(line,sizeof(line),
@@ -2442,6 +2478,14 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     frame.cameraTiles,frame.cameraInstances,frame.forestPages,frame.forestClusters,
                     frame.forestTriangles,unsigned(frame.forestRequestFailed),mappings.BenchmarkCommanded());
                 DiagnosticLine(line);
+                if(terrTest&&submitted&&int(elapsed)!=benchLastSecond){
+                    std::snprintf(line,sizeof(line),"terr_sample=%llu elapsed_walk_s=%.6f phase=%u campus=%u flora=%u world_routes=%llu plant_routes=%llu resident_slots=%llu\r\n",
+                        static_cast<unsigned long long>(frame.input.frameId),elapsed-BenchWarmupSeconds,terrPhase,
+                        unsigned(campusActive),unsigned(TerrBenchPhases[terrPhase].flora),
+                        static_cast<unsigned long long>(world.Count()),static_cast<unsigned long long>(terrFlora->Routes()),
+                        static_cast<unsigned long long>(world.Resident().ResidentSlotCount()));
+                    DiagnosticLine(line);
+                }
                 if(submitted&&int(elapsed)!=benchLastSecond){
                     benchLastSecond=int(elapsed);
                     const auto metrics=graphics.GetMetrics();
@@ -2457,7 +2501,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 }
                 if(elapsed>=BenchWarmupSeconds+BenchMeasureSeconds){
                     mappings.SetBenchmarkForward(false);
-                    diagnostic.benchCompleted=benchSubmitted>0&&!loopLogLost.load(std::memory_order_relaxed);
+                    diagnostic.benchCompleted=benchSubmitted>0&&!loopLogLost.load(std::memory_order_relaxed)&&
+                        (!terrTest||(terrObserved==((1u<<TerrBenchPhases.size())-1u)&&terrFlora->Routes()>0));
+                    if(terrTest){std::snprintf(line,sizeof(line),"terr_end observed_phase_mask=%u expected=127 complete=%u\r\n",terrObserved,unsigned(diagnostic.benchCompleted));DiagnosticLine(line);}
                     std::snprintf(line,sizeof(line),
                         "bench_end elapsed_s=%.6f measured_attempts=%llu measured_submitted=%llu commanded_m=%.4f head_delta_z_m=%.4f complete=%u\r\n",
                         elapsed,static_cast<unsigned long long>(benchAttempts),static_cast<unsigned long long>(benchSubmitted),
@@ -2742,6 +2788,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         std::optional<SceneData> campusScene;
         std::optional<Mg2Worktop> worktop;
         std::optional<Mg2ArchitecturalPalette> pbr;
+        std::optional<TerrBenchFlora> terrFlora;
         if(building){
             world=WorldRegistry{};
             if(mg2Catalog){
@@ -2796,6 +2843,10 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             building->Install(*campusScene,world,worktop?&*worktop:nullptr,pbr?&*pbr:nullptr);
             MarkDiagnosticStartupProgress();
             DiagnosticLine("mg2_phase=building_install_ready\r\n");
+            if(LaunchSessionMode()==SessionMode::Terr){
+                terrFlora.emplace();terrFlora->Prepare(*campusScene);
+                MarkDiagnosticStartupProgress();
+            }
             DiagnosticLine("mg2_phase=static_meshlets_ready\r\n");
         }
         if(LaunchSessionMode()==SessionMode::Target){
@@ -2841,7 +2892,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                   pair?WorldContributions(world,false,true):contributions,logo,navigation,diagnostic,
                   automatedDlss,solarCalibration,shuttleCalibration,
                   passageOwner,orbitProfile,materialProfiles,
-                  shuttleAssets?&*shuttleAssets:nullptr,building?&*building:nullptr,buildingLoop,buildingPilot);
+                  shuttleAssets?&*shuttleAssets:nullptr,building?&*building:nullptr,buildingLoop,buildingPilot,terrFlora?&*terrFlora:nullptr);
         if(result!=LoopResult::SwitchOutput)break;
         desktop=!desktop;diagnostic.ResetPending();
     }

@@ -254,6 +254,37 @@ uint64_t WorldRegistry::EraseBatchImpl(std::span<const uint64_t> ids,bool forget
     }
     return count;
 }
+void WorldRegistry::SetBenchmarkCampus(bool enabled) {
+    if(enabled==benchCampusEnabled_)return;
+    if(!enabled){
+        std::vector<GpuTileKey> keys;
+        for(const auto& [key,tile]:cache_.ResidentTiles()){
+            bool campus=false,other=false;
+            for(const auto& o:tile.objects)if(o.identity){
+                if(o.identity&(1ull<<63))other=true;else campus=true;
+            }
+            if(!campus)continue;
+            if(other)Fail("TERR benchmark mixed campus tile");
+            keys.push_back(key);
+        }
+        benchCampus_.reserve(keys.size());
+        for(const auto& key:keys){
+            const auto& tile=cache_.ResidentTiles().at(key);
+            benchCampus_.push_back(tile);
+            for(const auto& o:tile.objects)if(o.identity)owners_.erase(o.identity);
+            cache_.RemoveTile(key);
+        }
+    }else{
+        for(auto& tile:benchCampus_){
+            if(cache_.ResidentTiles().contains(tile.key))Fail("TERR benchmark campus tile collision");
+            for(const auto& o:tile.objects)if(o.identity)
+                if(!owners_.emplace(o.identity,tile.key).second)Fail("TERR benchmark campus identity collision");
+            cache_.UpsertTile(std::move(tile));
+        }
+        benchCampus_.clear();
+    }
+    benchCampusEnabled_=enabled;
+}
 RenderContributions WorldRegistry::Contributions()noexcept {
     RenderContributions result{};
     result.context=this;

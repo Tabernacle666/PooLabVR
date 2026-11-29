@@ -7,7 +7,7 @@
 #include <array>
 
 namespace OASIS {
-enum class SessionMode { Default, Cosmos, Forest, Hall, Loop, Sun, Walk, Prism, Target, Lod, Bench, BenchRoof };
+enum class SessionMode { Default, Cosmos, Forest, Hall, Loop, Sun, Walk, Prism, Target, Lod, Bench, BenchRoof, Terr };
 inline SessionMode LaunchSessionMode() noexcept {
     wchar_t value[16]{};
     const DWORD n=GetEnvironmentVariableW(L"OASIS_SESSION_MODE",value,DWORD(std::size(value)));
@@ -22,11 +22,12 @@ inline SessionMode LaunchSessionMode() noexcept {
     if(!std::wcscmp(value,L"lod"))return SessionMode::Lod;
     if(!std::wcscmp(value,L"bench"))return SessionMode::Bench;
     if(!std::wcscmp(value,L"benchroof"))return SessionMode::BenchRoof;
+    if(!std::wcscmp(value,L"terr"))return SessionMode::Terr;
     if(!std::wcscmp(value,L"target"))return SessionMode::Target;
     return SessionMode::Default;
 }
 inline constexpr bool IsBench(SessionMode mode)noexcept{
-    return mode==SessionMode::Bench||mode==SessionMode::BenchRoof;
+    return mode==SessionMode::Bench||mode==SessionMode::BenchRoof||mode==SessionMode::Terr;
 }
 inline constexpr double BenchWarmupSeconds=10.,BenchMeasureSeconds=180.;
 inline constexpr double SessionTourSeconds=24.;

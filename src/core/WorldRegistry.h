@@ -39,6 +39,8 @@ struct CanopyPlant {
 };
 class WorldRegistry {
     GpuSceneCache cache_;
+    std::vector<GpuResidentTile> benchCampus_; // detached CPU archive
+    bool benchCampusEnabled_{true};
     std::unordered_map<uint64_t,CanopyPlant> canopyPlants_;
     void ForgetCanopyRoute(uint64_t);
     uint64_t EraseBatchImpl(std::span<const uint64_t>,bool forgetCanopy);
@@ -68,6 +70,7 @@ public:
     bool Update(uint64_t identity,const WorldObject&);
     bool Erase(uint64_t identity);
     uint64_t EraseBatch(std::span<const uint64_t> identities);
+    void SetBenchmarkCampus(bool enabled);
     uint64_t Count()const noexcept{return owners_.size();}
     uint64_t TileCount()const noexcept{return cache_.ResidentTiles().size();}
     const GpuSceneCache& Resident()const noexcept{return cache_;}
