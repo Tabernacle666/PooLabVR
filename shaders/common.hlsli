@@ -495,6 +495,10 @@ InstanceSourceRange ResolveInstanceRoute(uint globalIndex){
         }
         route=routes[lo-1];
     }
+    // Empty ranges are not descriptors; a stale/out-of-range ordinal must
+    // never turn into a bindless read beyond the selected instance buffer.
+    if(globalIndex<route.first||globalIndex-route.first>=route.count)
+        route.descriptor=0xffffffffu;
     return route;
 }
 
