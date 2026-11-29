@@ -522,7 +522,7 @@ struct SessionTrace {
                 r.forestFailed=frame.forestRequestFailed;
             }
             // Delayed draw count belongs to its original image, not the current one.
-            if(!lod&&frame.forestDrawSampleFrame){
+            if(frame.forestDrawSampleFrame){
                 if(auto* owner=LoopLookup(frame.forestDrawSampleFrame)){
                     if(owner->drawMatched)++loopDrawDuplicates;
                     else{owner->drawMatched=true;owner->forestDrawClusters=frame.forestDrawClusters;}
@@ -1777,7 +1777,7 @@ struct PrismBenchmark {
                 frame.prismResidentRecordMs);
             DiagnosticLine(line);
         }
-        if(frame.forestDrawSampleFrame){
+        if(!lod&&frame.forestDrawSampleFrame){
             const auto& c=frame.prismResidentSample;
             std::snprintf(line,sizeof(line),"prism_resident=%llu tree_meshlets=%u logo_meshlets=%u land_meshlets=%u tree_dispatches=%u logo_dispatches=%u land_dispatches=%u legacy_mg2_meshlets=%u\r\n",
                 static_cast<unsigned long long>(frame.forestDrawSampleFrame),c[0],c[1],c[2],c[3],c[4],c[5],frame.forestDrawClusters);
