@@ -48,6 +48,9 @@ class StandardVrInput {
     double prismElapsed_{};
     bool lodTour_{};
     bool benchmarkForward_{};
+    bool chokepoint_{};
+    Pose chokepointStart_{};
+    int64_t chokepointOrigin_{};
     double benchmarkCommanded_{};
     double benchmarkMetersPerSecond_{5./3.6};
     float lodDistance_{};
@@ -68,6 +71,8 @@ public:
     void EnableFixedSessionTour(double seconds) noexcept {sessionTour_=true;sessionTourFixed_=true;sessionTourElapsed_=seconds;}
     void StartSessionTour() noexcept {sessionTourStarted_=true;}
     void EnablePrismTour() noexcept {sessionTour_=true;prismTour_=true;}
+    void EnableChokepoint(const Pose& start)noexcept{chokepoint_=true;chokepointStart_=start;}
+    void StartChokepoint(int64_t origin)noexcept{if(!chokepointOrigin_)chokepointOrigin_=origin;}
     void SetBenchmarkForward(bool enabled)noexcept{benchmarkForward_=enabled;}
     void SetBenchmarkSpeedKmh(double kmh)noexcept{benchmarkMetersPerSecond_=kmh/3.6;}
     double BenchmarkCommanded()const noexcept{return benchmarkCommanded_;}

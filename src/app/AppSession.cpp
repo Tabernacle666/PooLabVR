@@ -1976,8 +1976,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(targetMode&&(!scene.solarSystem||!building||!shuttleAssets||automated))Fail("Target requires OASIS campus and shuttle");
     const bool benchTest=IsBench(LaunchSessionMode());
     const bool coolpritTest=LaunchSessionMode()==SessionMode::Coolprit;
-    const bool terrTest=LaunchSessionMode()==SessionMode::Terr||coolpritTest;
-    const std::span<const TerrBenchPhase> terrPhases=coolpritTest?
+    const bool chokepointTest=LaunchSessionMode()==SessionMode::Chokepoint;
+    const double benchMeasureSeconds=chokepointTest?ChokepointMeasureSeconds:BenchMeasureSeconds;
+    float chokepointFacadeZ=0.f;
+    const bool terrTest=LaunchSessionMode()==SessionMode::Terr||coolpritTest||chokepointTest;
+    const std::span<const TerrBenchPhase> terrPhases=chokepointTest?std::span<const TerrBenchPhase>(ChokepointBenchPhases):coolpritTest?
         std::span<const TerrBenchPhase>(CoolpritBenchPhases):std::span<const TerrBenchPhase>(TerrBenchPhases);
     const unsigned terrExpectedMask=(1u<<terrPhases.size())-1u;
     if(coolpritTest)mappings.SetBenchmarkSpeedKmh(CoolpritWalkKmh);
@@ -2037,12 +2040,27 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=session_vr\r\n");xr.InitializeSession(graphics.Device(),graphics.Queue());
     const bool loopRequested=IsSessionForwardTour(LaunchSessionMode());
-    if(sphereDiagnostic||diagnostic.mg2||sunTest||loopRequested||prismTest)
-        graphics.EnableSphereBaselineTiming(diagnostic.mg2||sunTest||loopRequested||prismTest);
+    if(sphereDiagnostic||diagnostic.mg2||sunTest||loopRequested||prismTest||chokepointTest)
+        graphics.EnableSphereBaselineTiming(diagnostic.mg2||sunTest||loopRequested||prismTest||chokepointTest);
+    auto collectChokepointGpu=[&](){
+        std::array<SphereGpuTimings,12> gpu{};
+        const auto n=graphics.ReadSphereGpuTimings(gpu);
+        for(size_t i=0;i<n;++i){const auto& s=gpu[i];
+            char line[768];
+            std::snprintf(line,sizeof(line),"chokepoint_gpu=%llu direct_ms=%.4f compute_ms=%.4f gpu_frame_span_ms=%.4f gpu_image_span_ms=%.4f depth_ms=%.4f opaque_ms=%.4f resident_ms=%.4f tlas_build_ms=%.4f tlas_update_ms=%.4f dynamic_blas_ms=%.4f solar_ms=%.4f present_ms=%.4f raster_cull_ms=%.4f raster_total_ms=%.4f\r\n",
+                static_cast<unsigned long long>(s.frame),s.directMs,s.computeMs,s.gpuFrameSpanMs,s.gpuImageSpanMs,
+                s.PassMs(DirectGpuPass::CpuDepth),s.PassMs(DirectGpuPass::Opaque),s.PassMs(DirectGpuPass::OpaqueResident),s.PassMs(DirectGpuPass::TlasBuild),s.PassMs(DirectGpuPass::TlasUpdate),s.PassMs(DirectGpuPass::DynamicBlas),s.PassMs(DirectGpuPass::SolarVisibility),s.PassMs(DirectGpuPass::Present),s.PassMs(DirectGpuPass::RasterCull),s.PassMs(DirectGpuPass::RasterTotal));
+            DiagnosticLine(line);
+        }
+    };
     if(diagnostic.mg2)graphics.EnableMg2Diagnostic();
     if(paired)graphics.EnableSpherePair(city,sphereCount);
     graphics.SetMaterialTuning(materialProfiles.Values());
-    if(terrTest){
+    if(chokepointTest){
+        building->SetBenchmarkCampus(world,true);
+        graphics.SetBuildingRevision(building->Revision(),building->Lights());
+        DiagnosticLine("terr_phase=0 name=architecture_continuous elapsed_walk_s=-10 campus=1 flora=0 fruit=0\r\n");
+    }else if(terrTest){
         building->SetBenchmarkCampus(world,false);campusActive=false;
         orbit.SetBuilding(nullptr);orbit.ClearBuildingContext();
         graphics.SetBuildingRevision(0,{});
@@ -2134,7 +2152,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         DiagnosticLine(line);
     }else if(prismTest)mappings.EnablePrismTour();
     if(scene.solarSystem&&!automated){
-        if(!lodTest&&(!navigation.valid||targetMode)){
+        if(!lodTest&&(!navigation.valid||targetMode||chokepointTest)){
             const auto worktop=building&&diagnostic.mg2?building->Pilot().WorktopSpawn():std::nullopt;
             if(diagnostic.mg2)DiagnosticLine(worktop?"mg2_depart=bureau\r\n":"mg2_depart=parvis\r\n");
             const auto spawn=building?worktop.value_or(building->Pilot().Spawn()):SolarOasisApproach(0.);
@@ -2146,7 +2164,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             else if(benchGround){
                 // Same initial world location as legacy LOD, no LOD code.
                 auto eye=LodWalkStart(building->LodExtent());
-                if(coolpritTest){
+                if(chokepointTest){
+                    chokepointFacadeZ=building->Pilot().Scene({0.f,0.f,0.f}).z;
+                    eye.z=chokepointFacadeZ-ChokepointStartMeters;
+                    char line[320];
+                    std::snprintf(line,sizeof(line),"chokepoint_route x=%.3f y=%.3f start_z=%.3f facade_z=%.3f end_z=%.3f speed_kmh=%.3f nominal_m=%.3f camera=locked_forward solar_time=8\r\n",eye.x,eye.y,eye.z,chokepointFacadeZ,chokepointFacadeZ-ChokepointEndMeters,ChokepointWalkKmh,double(ChokepointStartMeters-ChokepointEndMeters));
+                    DiagnosticLine(line);
+                }else if(coolpritTest){
                     // Same X and eye height as BENCH; reference the actual front
                     // plane of the authored campus, not the terrain centre.
                     const float facadeZ=building->Pilot().Scene({0.f,0.f,0.f}).z;
@@ -2177,6 +2201,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(sessionMode==SessionMode::Forest&&diagnostic.sessionForestSpawn)
                 sessionSpawn=FromMatrix(Matrix(*diagnostic.sessionForestSpawn)*body);
             mappings.SetInitialPose(sessionSpawn);
+            if(chokepointTest)mappings.EnableChokepoint(sessionSpawn);
         }
         mappings.StartSolarSystem();
     }
@@ -2187,9 +2212,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     uint64_t benchSubmitted=0,benchAttempts=0;
     int benchLastSecond=-1;
     XMFLOAT3 benchStart{};
-    if(coolpritTest)DiagnosticLine("coolprit_version=1 reference=0f619368 mg2_baseline=e20aaebe warmup_s=10 measure_s=180 schedule=0,20,40,60,80,100,120,140,160 scene=real_resident_routes\r\n");
+    if(chokepointTest)DiagnosticLine("chokepoint_version=1 warmup_s=10 measure_s=212.4 scene=architecture_continuous pose=scripted_view_space journal=ram gpu_join=frame_id\r\n");
+    else if(coolpritTest)DiagnosticLine("coolprit_version=1 reference=0f619368 mg2_baseline=e20aaebe warmup_s=10 measure_s=180 schedule=0,20,40,60,80,100,120,140,160 scene=real_resident_routes\r\n");
     else if(terrTest)DiagnosticLine("terr_version=2 baseline=9ce37007 warmup_s=10 measure_s=180 schedule=0,10,55,75,100,115,130,140,155,165 scene=real_resident_routes\r\n");
-    if(coolpritTest)DiagnosticLine("bench_version=1 spawn=ground warmup_s=10 measure_s=180 command=world_plus_z_0.8kmh journal=ram observer=cpu\r\n");
+    if(chokepointTest)DiagnosticLine("bench_version=1 spawn=ground warmup_s=10 measure_s=212.4 command=scripted_world_plus_z_5kmh journal=ram observer=cpu\r\n");
+    else if(coolpritTest)DiagnosticLine("bench_version=1 spawn=ground warmup_s=10 measure_s=180 command=world_plus_z_0.8kmh journal=ram observer=cpu\r\n");
     else if(benchTest)DiagnosticLine(benchGround?
         "bench_version=1 spawn=ground warmup_s=10 measure_s=180 command=world_plus_z_5kmh journal=ram observer=cpu\r\n":
         "bench_version=1 spawn=roof warmup_s=10 measure_s=180 command=manual journal=ram observer=cpu\r\n");
@@ -2261,7 +2288,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const bool aboard=shuttle.Active();
         if(fixedDiagnosticFraming&&!(shuttleCalibration&&aboard))
             ApplyOasisDiagnosticControllers(frame.input,actions,sphereDiagnostic);
-        if(sunTest||prismTest)ApplyOasisDiagnosticControllers(frame.input,actions,true);
+        if(sunTest||prismTest||chokepointTest)ApplyOasisDiagnosticControllers(frame.input,actions,true);
         const double prismElapsed=mappings.PrismElapsed();
         if(routeTest&&!exitInitiated)prismBenchmark.Apply(graphics,prismBenchmark.Block(prismElapsed));
         passages.Update(frame,sessionTraceEnabled||passageCalibration||shuttleCalibration);
@@ -2296,7 +2323,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             frame.glovePoses[1]=VrGlovePose(frame.input.PoseState(actions.handPose,1),1);
             frame.rightTool=fixedDiagnosticFraming?RightHandTool::Basalt:orbit.EquippedTool();
         }
-        const bool liveInput=!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!exitInitiated&&frame.input.focused;
+        const bool liveInput=!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!chokepointTest&&!exitInitiated&&frame.input.focused;
         const bool ignition=shuttle.ConsumeIgnition();
         const bool booting=shuttle.AvionicsOn()&&!hadAvionics;
         hadAvionics=shuttle.AvionicsOn();
@@ -2317,7 +2344,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 laser.EndGpuSweep();
             }
         }else if(building)building->EndLaser();
-        if(!automated&&!exitInitiated&&!sessionTour&&!prismTest){
+        if(!automated&&!exitInitiated&&!sessionTour&&!prismTest&&!chokepointTest){
             const bool pageUp=(GetAsyncKeyState(VK_PRIOR)&0x8000)!=0;
             const bool pageDown=(GetAsyncKeyState(VK_NEXT)&0x8000)!=0;
             if(building&&scene.solarSystem){
@@ -2388,7 +2415,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             materialRevision=materialProfiles.Revision();
         }
         started=stamp();
-        frame.headLockedDiagnostic=sphereDiagnostic||buildingTour.has_value()||sunTest||sessionTour||prismTest;
+        frame.headLockedDiagnostic=sphereDiagnostic||buildingTour.has_value()||sunTest||sessionTour||prismTest||chokepointTest;
         frame.captureOnly=captureView!=nullptr;
         timing.prepared=frame.render&&graphics.Prepare(frame.input);
         if(frame.render&&!timing.prepared)frame.presentationFailure=XRFrameFailure::Prepare;
@@ -2473,17 +2500,18 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             navigation={frame.input.head,true,frame.input.insideSphere!=Invalid};
         if(sessionTraceEnabled)MarkSession(SessionStage::Capture);
         if(benchTest){
+            if(chokepointTest)collectChokepointGpu();
             sessionFrame.store(frame.input.frameId,std::memory_order_relaxed);
             const bool submitted=frame.ready&&frame.tracked&&frame.submitted&&!frame.captureOnly;
             const auto now=QpcCounter();
             if(submitted){
                 frameSeen.store(true,std::memory_order_release);
-                if(!benchOrigin){benchOrigin=now;benchStart=frame.input.head.p;}
+                if(!benchOrigin){benchOrigin=now;benchStart=frame.input.head.p;if(chokepointTest)mappings.StartChokepoint(now);}
             }
             if(benchOrigin&&!exitInitiated&&!finishCapture){
                 const double elapsed=QpcSeconds(now-benchOrigin);
-                const bool measuring=elapsed>=BenchWarmupSeconds&&elapsed<BenchWarmupSeconds+BenchMeasureSeconds;
-                mappings.SetBenchmarkForward(benchGround&&measuring&&elapsed<BenchWarmupSeconds+BenchMeasureSeconds);
+                const bool measuring=elapsed>=BenchWarmupSeconds&&elapsed<BenchWarmupSeconds+benchMeasureSeconds;
+                mappings.SetBenchmarkForward(!chokepointTest&&benchGround&&measuring);
                 const double interval=submitted&&benchLastSubmit?1000.*QpcSeconds(now-benchLastSubmit):-1.;
                 if(submitted)benchLastSubmit=now;
                 if(measuring){++benchAttempts;if(submitted){++benchSubmitted;if(terrTest)terrObserved|=1u<<terrPhase;}}
@@ -2498,6 +2526,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     frame.cameraTiles,frame.cameraInstances,frame.forestPages,frame.forestClusters,
                     frame.forestTriangles,unsigned(frame.forestRequestFailed),mappings.BenchmarkCommanded());
                 DiagnosticLine(line);
+                if(chokepointTest){
+                    std::snprintf(line,sizeof(line),"chokepoint_image=%llu distance_m=%.6f campus=%u plant_routes=%llu resident_slots=%llu\r\n",static_cast<unsigned long long>(frame.input.frameId),double(chokepointFacadeZ-head.p.z),unsigned(campusActive),static_cast<unsigned long long>(terrFlora->Routes()),static_cast<unsigned long long>(world.Resident().ResidentSlotCount()));
+                    DiagnosticLine(line);
+                }
                 if(terrTest&&submitted&&int(elapsed)!=benchLastSecond){
                     std::snprintf(line,sizeof(line),"terr_sample=%llu elapsed_walk_s=%.6f phase=%u campus=%u flora=%u fruit=%u world_routes=%llu plant_routes=%llu resident_slots=%llu broadleaf_routes=%llu fruit_routes=%llu\r\n",
                         static_cast<unsigned long long>(frame.input.frameId),elapsed-BenchWarmupSeconds,terrPhase,
@@ -2520,11 +2552,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                         static_cast<unsigned long long>(metrics.vramUsed>>20),static_cast<unsigned long long>(metrics.vramBudget>>20));
                     DiagnosticLine(line);
                 }
-                if(elapsed>=BenchWarmupSeconds+BenchMeasureSeconds){
+                if(elapsed>=BenchWarmupSeconds+benchMeasureSeconds&&(!chokepointTest||(submitted&&chokepointFacadeZ-head.p.z<=ChokepointEndMeters+.001f))){
                     mappings.SetBenchmarkForward(false);
                     diagnostic.benchCompleted=benchSubmitted>0&&!loopLogLost.load(std::memory_order_relaxed)&&
                         (!terrTest||(terrObserved==terrExpectedMask&&
-                            (coolpritTest?(!campusActive&&terrFlora->Routes()==0u&&world.Count()==1u):
+                            (chokepointTest?(campusActive&&terrFlora->Routes()==0u&&std::abs((chokepointFacadeZ-head.p.z)-ChokepointEndMeters)<.01f):coolpritTest?(!campusActive&&terrFlora->Routes()==0u&&world.Count()==1u):
                                 (terrFlora->BroadleafRoutes()>0&&terrFlora->FruitRoutes()>0))));
                     if(terrTest){std::snprintf(line,sizeof(line),"terr_end observed_phase_mask=%u expected=%u complete=%u\r\n",terrObserved,terrExpectedMask,unsigned(diagnostic.benchCompleted));DiagnosticLine(line);}
                     std::snprintf(line,sizeof(line),
@@ -2576,6 +2608,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(dlssTrace.enabled)dlssTrace.Finish(graphics.GetDlssDiagnostic(),automatedDlss);
     if(sessionTraceEnabled)MarkSession(SessionStage::Shutdown);
     graphics.WaitIdle();
+    if(chokepointTest)collectChokepointGpu();
     if(calibration){calibration->Collect(graphics);diagnostic.sphereBaselineCompleted=calibration->Write();}
     if(sessionTraceEnabled&&!lodTest&&!benchTest){cutTrace.Collect(graphics,true);if(!sunTest&&!prismTest){sessionTrace.CollectOptical(graphics,true);sessionTrace.CollectDepth(graphics,true);}}
     if(sessionTour)diagnostic.loopCompleted=sessionTrace.FinishLoop();
@@ -2880,12 +2913,12 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             wchar_t architecturalBench[4]{};
             if(GetEnvironmentVariableW(L"OASIS_ARCHITECTURAL_BENCH",architecturalBench,4)==1&&
                architecturalBench[0]==L'1'){
-                if(LaunchSessionMode()!=SessionMode::Terr&&LaunchSessionMode()!=SessionMode::Coolprit)
-                    Fail("Architectural benchmark requires TERR or COOLPRIT");
+                if(LaunchSessionMode()!=SessionMode::Terr&&LaunchSessionMode()!=SessionMode::Coolprit&&LaunchSessionMode()!=SessionMode::Chokepoint)
+                    Fail("Architectural benchmark requires TERR, COOLPRIT or CHOKEPOINT");
                 PrepareArchitecturalBenchmark(*campusScene,world,*building);
                 MarkDiagnosticStartupProgress();
             }
-            if(LaunchSessionMode()==SessionMode::Terr||LaunchSessionMode()==SessionMode::Coolprit){
+            if(LaunchSessionMode()==SessionMode::Terr||LaunchSessionMode()==SessionMode::Coolprit||LaunchSessionMode()==SessionMode::Chokepoint){
                 terrFlora.emplace();terrFlora->Prepare(*campusScene);
                 MarkDiagnosticStartupProgress();
             }

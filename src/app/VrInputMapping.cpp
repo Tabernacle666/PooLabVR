@@ -226,6 +226,18 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
     input.trackingRevision=trackingRevision_;
 }
 bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT4X4& trackingToWorld){
+    if(chokepoint_){
+        // Fixed world pose for visibility, residence and VIEW-space stereo.
+        // Wall-clock translation cannot be altered by physical head or controllers.
+        input.solarTime=8.;input.crossingCount=0;
+        const double walk=chokepointOrigin_?std::clamp(QpcSeconds(QpcCounter()-chokepointOrigin_)-BenchWarmupSeconds,0.,ChokepointMeasureSeconds):0.;
+        benchmarkCommanded_=walk*(ChokepointWalkKmh/3.6);
+        auto pose=chokepointStart_;pose.p.z+=float(benchmarkCommanded_);
+        if(raw){lastSolarRaw_=*raw;if(!anchored_)++trackingRevision_;anchored_=true;}
+        if(anchored_){solarPassage_.Scripted(pose,lastSolarRaw_,input,false);solarPassage_.Publish(lastSolarRaw_,input,trackingToWorld);input.head=pose;}
+        input.trackingRevision=trackingRevision_;
+        return false;
+    }
     // Both hands are still in tracking space here. Resolve the grab before
     // locomotion can use this frame's thumbstick for turning or stance.
     const auto& controls=StandardVrActions();

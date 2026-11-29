@@ -7,7 +7,7 @@
 #include <array>
 
 namespace OASIS {
-enum class SessionMode { Default, Cosmos, Forest, Hall, Loop, Sun, Walk, Prism, Target, Lod, Bench, BenchRoof, Terr, Coolprit };
+enum class SessionMode { Default, Cosmos, Forest, Hall, Loop, Sun, Walk, Prism, Target, Lod, Bench, BenchRoof, Terr, Coolprit, Chokepoint };
 inline SessionMode LaunchSessionMode() noexcept {
     wchar_t value[16]{};
     const DWORD n=GetEnvironmentVariableW(L"OASIS_SESSION_MODE",value,DWORD(std::size(value)));
@@ -24,15 +24,19 @@ inline SessionMode LaunchSessionMode() noexcept {
     if(!std::wcscmp(value,L"benchroof"))return SessionMode::BenchRoof;
     if(!std::wcscmp(value,L"terr"))return SessionMode::Terr;
     if(!std::wcscmp(value,L"coolprit"))return SessionMode::Coolprit;
+    if(!std::wcscmp(value,L"chokepoint"))return SessionMode::Chokepoint;
     if(!std::wcscmp(value,L"target"))return SessionMode::Target;
     return SessionMode::Default;
 }
 inline constexpr bool IsBench(SessionMode mode)noexcept{
-    return mode==SessionMode::Bench||mode==SessionMode::BenchRoof||mode==SessionMode::Terr||mode==SessionMode::Coolprit;
+    return mode==SessionMode::Bench||mode==SessionMode::BenchRoof||mode==SessionMode::Terr||mode==SessionMode::Coolprit||mode==SessionMode::Chokepoint;
 }
 inline constexpr double BenchWarmupSeconds=10.,BenchMeasureSeconds=180.;
 inline constexpr double CoolpritWalkKmh=.8;
 inline constexpr float CoolpritStartDistanceMeters=190.f;
+inline constexpr float ChokepointStartMeters=300.f,ChokepointEndMeters=5.f;
+inline constexpr double ChokepointWalkKmh=5.;
+inline constexpr double ChokepointMeasureSeconds=(ChokepointStartMeters-ChokepointEndMeters)/(ChokepointWalkKmh/3.6);
 inline constexpr double SessionTourSeconds=24.;
 inline constexpr double SessionWalkKmh=5.;
 inline constexpr double SessionForwardDistanceMeters=466.0194169363705;

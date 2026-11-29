@@ -14,6 +14,7 @@ inline constexpr std::array<TerrBenchPhase,10> TerrBenchPhases{{
     {130.,false,false,false,"ground_after_flora"}, {140.,true,false,false,"building_return"},
     {155.,true,true,false,"combined"}, {165.,true,true,true,"combined_fruit"}
 }};
+inline constexpr std::array<TerrBenchPhase,1> ChokepointBenchPhases{{{0.,true,false,false,"architecture_continuous"}}};
 inline constexpr unsigned TerrBenchExpectedMask=(1u<<TerrBenchPhases.size())-1u;
 // TERR-06.B: same real admission/retirement, mirrored around coexistence.
 inline constexpr std::array<TerrBenchPhase,9> CoolpritBenchPhases{{
