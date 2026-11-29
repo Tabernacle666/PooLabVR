@@ -103,20 +103,30 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
     });
     ULONGLONG exitDeadline=0,lastStallReport=0;
     bool stalled=false;
+    auto requestStop=[&](const char* source){
+        const bool first=!stop.load(std::memory_order_relaxed);
+        stop.store(true,std::memory_order_relaxed);
+        if(first&&OASIS::RtxVerboseEnabled()){
+            DWORD owner=0;GetWindowThreadProcessId(GetForegroundWindow(),&owner);
+            char line[192];std::snprintf(line,sizeof(line),"rtx_stop_request source=%s foreground_oasis=%u\r\n",source,unsigned(owner==GetCurrentProcessId()));
+            OASIS::DiagnosticLine(line);
+        }
+    };
     const ULONGLONG diagnosticDeadline=capturePath.empty()?0:GetTickCount64()+((sphereDiagnostic||buildingLoop)?180000:60000);
     while(!finished.load(std::memory_order_acquire)) {
         MSG message;
         while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){
-            if(message.message==WM_QUIT)stop.store(true,std::memory_order_relaxed);
+            if(message.message==WM_QUIT)requestStop("WM_QUIT");
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
-        if(GetAsyncKeyState(VK_ESCAPE)&0x8000)stop.store(true,std::memory_order_relaxed);
+        if(GetAsyncKeyState(VK_ESCAPE)&0x8000)requestStop("VK_ESCAPE");
         if(interactive)OASIS::ReportSessionStall(lastStallReport,stalled);
         const bool waitingForFirstFrame=interactive&&!frameSeen.load(std::memory_order_acquire);
         const auto lastStartupProgress=startupProgress.load(std::memory_order_acquire);
         const bool startupExpired=waitingForFirstFrame&&GetTickCount64()-lastStartupProgress>=(sessionLaunch?900000ull:60000ull);
         if(diagnosticDeadline&&(startupExpired||(!interactive&&GetTickCount64()>=diagnosticDeadline))&&!stop.exchange(true,std::memory_order_relaxed)){
+            if(OASIS::RtxVerboseEnabled())OASIS::DiagnosticLine("rtx_stop_request source=watchdog\r\n");
             OASIS::DiagnosticLine((sphereDiagnostic||buildingLoop)?"erreur=delai_de_180_secondes\r\n":
                 sessionLaunch?"erreur=demarrage_sans_progression_900_secondes\r\n":
                 mg2?"erreur=demarrage_sans_progression_60_secondes\r\n":"erreur=delai_de_60_secondes\r\n");

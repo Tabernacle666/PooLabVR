@@ -7,6 +7,7 @@
 
 namespace OASIS {
 void DiagnosticLine(const char*) noexcept;
+bool RtxTimelineEnabled() noexcept;
 namespace {
 float Halton(uint32_t index,uint32_t base){
     float sample=0.f,weight=1.f;
@@ -71,30 +72,7 @@ float Halton(uint32_t index,uint32_t base){
         }
         if(outputFrame.viewCount!=viewCount||!outputFrame.viewCount||outputFrame.viewCount>MaxViews)Fail("XR view topology changed after Graphics configuration");
         if(outputFrame.color>=xrRTV.size()||outputFrame.depth>=xrDSV.size())Fail("Output image index out of range");
-        publicationCatalog.Clear();publications.clear();descriptorAllocator.BeginRecording();managedMemory.BeginFrame();CollectManaged();residency.Begin();vramCache.RequireActive();
-        // Fix the geometry generation and CPU render ordinals before the
-        // external domains reserve their ranges. Independent cuts share
-        // immutable geometry and separate transform/suppression ranges.
-        auto previousForest=forestResident;
-        auto previousTerritorial=territorialFrameCut;
-        const GpuSceneCache* tileCatalog=contributions.residentTiles?
-            contributions.residentTiles(contributions.context):nullptr;
-        const auto forestTraceStart=traceClock();
-        PrepareForestPages(*active,outputFrame,tileCatalog,active->cpuCount!=0u||!forestParts.empty());
-        if(!ForestPublicationReady(tileCatalog)){
-            // No native substitute, including a mutation outside growth.
-            // Such an unstaged mutation blocks submission until its route
-            // is ready; transactional admission must move upstream.
-            if(coordinator.finishFallback)coordinator.finishFallback();
-            CancelReservedStreams();
-            managedMemory.EndFrame(SubmittedFences());
-            descriptorAllocator.EndRecording(SubmittedFences());
-            active=nullptr;historyReady=false;
-            outputFrame.presentationFailure=XRFrameFailure::Prepare;return;
-        }
-        PrepareTerritorialFrame(*active,outputFrame,tileCatalog);
-        forestStatus.traceForestMs=traceMs(forestTraceStart);
-        for(auto* domain:domainRegistry)domain->BeginFrame(outputFrame.input.frameId);
+        publicationCatalog.Clear();publications.clear();descriptorAllocator.BeginRecording();managedMemory.BeginFrame();CollectManaged();residency.Begin();vramCache.RequireActive();for(auto* domain:domainRegistry)domain->BeginFrame(outputFrame.input.frameId);
         auto endDomains=[&]{for(auto* domain:domainRegistry)domain->EndFrame();managedMemory.EndFrame(SubmittedFences());descriptorAllocator.EndRecording(SubmittedFences());};
         for(auto* domain:domainRegistry){auto publication=domain->Publish();if(!publication)continue;if(publication.groups.empty()||publication.domain!=domain->Identity()||!domain->ValidatePublication(publication))Fail("GPU domain rejected its own publication");DescribePublication(publication);publications.push_back({nullptr,domain,std::move(publication)});domain->BindPublication(publications.back().publication);}
         auto releasePublications=[&](bool immediateSignal){
@@ -203,51 +181,13 @@ float Halton(uint32_t index,uint32_t base){
             EnsureLightBuffers(f);
 
         }
+        const GpuSceneCache* tileCatalog=contributions.residentTiles?
+            contributions.residentTiles(contributions.context):nullptr;
         const auto* tiles=tileCatalog?&tileCatalog->ResidentTiles():nullptr;
         const bool campusVisible=!sphereProxy&&renderSphere==0u;
         const auto residentTraceStart=traceClock();
         auto residentBatches=PrepareResidentBatches(f,tileCatalog,xr,coreSceneWork,campusVisible);
         forestStatus.traceResidentMs=traceMs(residentTraceStart);
-        uint32_t cameraDispatchCount=0;
-        bool compactCameraDispatch=false;
-        // When a territorial cut creates holes, submit one compact logical
-        // dispatch rather than one dispatch per surviving physical span.
-        if(f.territorialCut&&!residentBatches.cameraRanges.empty()){
-            std::vector<std::array<uint32_t,4>> ranges;
-            ranges.reserve(residentBatches.cameraRanges.size()+1u);
-            ranges.push_back({uint32_t(residentBatches.cameraRanges.size()),0u,0u,0u});
-            for(const auto& range:residentBatches.cameraRanges){
-                if(range.count>UINT32_MAX-cameraDispatchCount)Fail("LOD23 camera compact ABI");
-                ranges.push_back({range.first,range.count,cameraDispatchCount,0u});
-                cameraDispatchCount+=range.count;
-            }
-            const auto slice=StageFrameTransfer(f,UINT64(ranges.size())*sizeof(ranges.front()));
-            std::memcpy(slice.data,ranges.data(),ranges.size()*sizeof(ranges.front()));
-            f.territorialCameraSRV=Srv(slice.resource,uint32_t(ranges.size()),sizeof(ranges.front()),
-                f.territorialCameraSRV,slice.offset/sizeof(ranges.front()));
-            compactCameraDispatch=cameraDispatchCount!=0u;
-        }
-        // Build a separate compact shadow range table. Never reuse the
-        // camera-frustum list for a light's casters.
-        uint32_t shadowDispatchCount=f.cpuCount;
-        bool compactShadowDispatch=false;
-        if((f.territorialCut||f.territorialRayCut)&&!residentBatches.shadowRanges.empty()){
-            std::vector<std::array<uint32_t,4>> ranges;
-            ranges.reserve(residentBatches.shadowRanges.size()+1u);
-            if(residentBatches.shadowRanges.size()>=UINT32_MAX)Fail("LOD23 shadow range ABI");
-            ranges.push_back({uint32_t(residentBatches.shadowRanges.size()),0u,0u,0u});
-            shadowDispatchCount=0;
-            for(const auto& range:residentBatches.shadowRanges){
-                if(range.count>f.cpuCount-shadowDispatchCount)Fail("LOD23 shadow compact ABI");
-                ranges.push_back({range.first,range.count,shadowDispatchCount,0u});
-                shadowDispatchCount+=range.count;
-            }
-            const auto slice=StageFrameTransfer(f,UINT64(ranges.size())*sizeof(ranges.front()));
-            std::memcpy(slice.data,ranges.data(),ranges.size()*sizeof(ranges.front()));
-            f.territorialShadowSRV=Srv(slice.resource,uint32_t(ranges.size()),sizeof(ranges.front()),
-                f.territorialShadowSRV,slice.offset/sizeof(ranges.front()));
-            compactShadowDispatch=shadowDispatchCount!=0u;
-        }
         auto& tileBatchDispatch=residentBatches.tileBatchDispatch;
         auto& opaqueRuns=residentBatches.opaqueRuns;
         auto& residentBuckets=residentBatches.residentBuckets;
@@ -296,7 +236,9 @@ float Halton(uint32_t index,uint32_t base){
                 residentWorkDescriptor=Physical(f.residentWorkSRV);
             }
         }
-        UpdateForestFrameShadows(f,tileCatalog,previousForest.get(),previousTerritorial!=territorialFrameCut);
+        const auto forestTraceStart=traceClock();
+        PrepareForestPages(f,xr,tileCatalog,coreSceneWork&&campusVisible);
+        forestStatus.traceForestMs=traceMs(forestTraceStart);
         if(startupTrace){
             uint64_t candidates=0;for(const auto& bucket:residentBuckets)candidates+=bucket.count;
             char line[512];
@@ -471,15 +413,6 @@ float Halton(uint32_t index,uint32_t base){
                     }
                 }
             }
-            // A fully covered tile no longer appears in the camera batch
-            // list. Its proxy materials still participate in reflection demand.
-            if(!sphereProxy&&!hasReflections&&f.territorialCut)
-                for(const auto& instance:f.territorialCut->instances){
-                    if(instance.material>=surfaceData.size())Fail("LOD23 proxy reflection material");
-                    if(SurfaceMayReflect(surfaceData[instance.material],reflectionProfile)){
-                        hasReflections=true;break;
-                    }
-                }
             if(!sphereProxy&&!hasReflections&&tiles)
                 for(const auto& batch:tileBatchDispatch){
                     const auto& tile=tiles->at(batch.key);
@@ -655,18 +588,6 @@ float Halton(uint32_t index,uint32_t base){
         }
         if(nativeCameraBoxesSRV.Valid())
             f.resourceTableData[uint32_t(ResourceDomain::Meshes)][MeshCameraBoxes]={Physical(nativeCameraBoxesSRV),Generation(nativeCameraBoxesSRV)};
-        if(f.territorialSuppressionSRV.Valid())
-            f.resourceTableData[uint32_t(ResourceDomain::Meshes)][MeshTerritorialSuppression]=
-                {Physical(f.territorialSuppressionSRV),Generation(f.territorialSuppressionSRV)};
-        if(f.territorialRaySuppressionSRV.Valid())
-            f.resourceTableData[uint32_t(ResourceDomain::Meshes)][MeshTerritorialRaySuppression]=
-                {Physical(f.territorialRaySuppressionSRV),Generation(f.territorialRaySuppressionSRV)};
-        if(compactCameraDispatch)
-            f.resourceTableData[uint32_t(ResourceDomain::Meshes)][MeshCameraDispatchRanges]=
-                {Physical(f.territorialCameraSRV),Generation(f.territorialCameraSRV)};
-        if(compactShadowDispatch)
-            f.resourceTableData[uint32_t(ResourceDomain::Meshes)][MeshShadowDispatchRanges]=
-                {Physical(f.territorialShadowSRV),Generation(f.territorialShadowSRV)};
         SetDomain(f,ResourceDomain::Frame,{f.worldInstanceSRV,f.opaqueOrderSRV,{},f.worldInstanceUAV,{}, {},{}, {},f.cpuVisibility.depthArgumentsUAV,f.cpuVisibility.depthCountUAV,f.publishedVisibility.depthArgumentsUAV,f.publishedVisibility.depthCountUAV,f.cpuVisibility.cullArgumentsUAV,f.cpuVisibility.cullCountUAV,f.publishedVisibility.cullArgumentsUAV,f.publishedVisibility.cullCountUAV,f.cpuVisibility.shadowArgumentsUAV,f.cpuVisibility.shadowCountUAV,f.publishedInstanceSRV,f.instanceRangesSRV,
             f.cpuVisibility.batchVisibilityUAV,f.cpuVisibility.batchVisibilitySRV,
             f.cpuVisibility.batchArgumentsUAV,f.cpuVisibility.batchCountUAV,
@@ -932,13 +853,6 @@ float Halton(uint32_t index,uint32_t base){
             if(groups)list->Dispatch(std::min(groups,65535u),(groups+65534u)/65535u,1);
         };
         const auto dispatchCameraRanges=[&](ID3D12GraphicsCommandList7* l){
-            if(compactCameraDispatch){
-                l->SetComputeRoot32BitConstant(1,Invalid,0);
-                l->SetComputeRoot32BitConstant(1,cameraDispatchCount,2);
-                dispatchScene64(l,cameraDispatchCount);
-                l->SetComputeRoot32BitConstant(1,0u,0);
-                return;
-            }
             for(const auto& range:residentBatches.cameraRanges){
                 l->SetComputeRoot32BitConstant(1,range.first,0);
                 l->SetComputeRoot32BitConstant(1,range.count,2);
@@ -1574,10 +1488,10 @@ float Halton(uint32_t index,uint32_t base){
                             l->SetPredication(cutShadowPredicates.Get(),predicateBase+6u*sizeof(uint64_t),
                                 D3D12_PREDICATION_OP_EQUAL_ZERO);
                         ClearCount(l,f.cpuVisibility.shadowCount.Get(),f.cpuVisibility.shadowCountUAV);
-                        const uint32_t shadowParams[4]={compactShadowDispatch?Invalid:0u,7,shadowDispatchCount,slot};
+                        const uint32_t shadowParams[4]={0,7,f.cpuCount,slot};
                         l->SetComputeRoot32BitConstants(1,4,shadowParams,0);
                         l->SetPipelineState(cullPSO.Get());
-                        dispatchScene64(l,shadowDispatchCount);
+                        dispatchScene64(l,f.cpuCount);
                         ArgumentsReady(l,f.cpuVisibility.shadowArguments.Get(),f.cpuVisibility.shadowCount.Get());
                         l->SetPipelineState(shadowPSO.Get());
                         l->SetGraphicsRoot32BitConstant(1,0,4);
@@ -1593,8 +1507,8 @@ float Halton(uint32_t index,uint32_t base){
                             }
                             Viewport(l,ShadowFace,ShadowFace,faceX,faceY);
                             l->SetGraphicsRoot32BitConstant(1,slot*6+face,1);
-                            l->ExecuteIndirect(indirect.Get(),shadowDispatchCount,f.cpuVisibility.shadowArguments.Get(),
-                                uint64_t(face)*shadowDispatchCount*16u,f.cpuVisibility.shadowCount.Get(),uint64_t(face)*4u);
+                            l->ExecuteIndirect(indirect.Get(),f.cpuCount,f.cpuVisibility.shadowArguments.Get(),
+                                uint64_t(face)*f.cpuCount*16u,f.cpuVisibility.shadowCount.Get(),uint64_t(face)*4u);
                             if(drawCutBlocks){
                                 l->SetPipelineState(cutShadowPSO.Get());
                                 l->SetGraphicsRoot32BitConstant(1,2,4);
@@ -3323,7 +3237,6 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
             f.tlasBuilt=true;
             if(f.forestTlas!=f.forestRaster)f.forestPreviousTlas=std::move(f.forestTlas);
             f.forestTlas=f.forestRaster;
-            f.territorialTlasCut=f.territorialRayCut;
             f.forestRayReset=false;
             f.lodRayMask=lodRayMask;
             f.forestRayProofPending=sampleForestRay;
@@ -3345,11 +3258,13 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
             sample.directPassMask=timer.directPassMask;sample.computePassMask=timer.computePassMask;
             sample.dlssScale=useDlss?float(renderWidth)/float(width):0.f;
             sample.dlssCpuMs=dlssCpuMs;
-            if(dlssDiagnosticEnabled){
+            if(dlssDiagnosticEnabled||RtxTimelineEnabled()){
                 std::array<uint32_t,GraphQueueCount> ordinal{};
                 for(const auto& batch:frameGraph.executionBatches){
                     const auto queue=QI(batch.queue);
-                    auto& name=sample.batchNames[queue][ordinal[queue]++];
+                    const auto batchOrdinal=ordinal[queue]++;
+                    if(batchOrdinal>=GpuBatchTimer::MaxBatches)continue;
+                    auto& name=sample.batchNames[queue][batchOrdinal];
                     const auto& first=frameGraph.Node(batch.nodes.front()).name;
                     const auto& last=frameGraph.Node(batch.nodes.back()).name;
                     if(batch.nodes.size()==1u)std::snprintf(name.data(),name.size(),"%s",first.c_str());

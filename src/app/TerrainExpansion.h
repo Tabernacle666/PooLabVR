@@ -2,8 +2,6 @@
 #include "ExpansionFlora.h"
 #include "BotanicalVariation.h"
 #include "AppSession.h"
-#include "Graphics.h"
-#include <optional>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -70,7 +68,6 @@ class TerrainExpansion {
     struct GrowthPlan {
         uint32_t from{},to{};
         Batch batch;
-        TerritorialPatrimony::Delta vegetation,forest;
         std::vector<WorldObject> groundObjects;
         std::vector<uint64_t> groundIds,groundRemoved;
         std::map<GpuTileKey,size_t> canopyDelta;
@@ -82,35 +79,14 @@ class TerrainExpansion {
     double dispatchMs_{};
     // Last member: its async future joins before any source or page state is
     // destroyed. Only the worker edits groundPages_ while a job is in flight.
-    std::optional<GrowthPlan> stagedGrowth_;
     std::future<GrowthPlan> growthJob_;
     static double ElapsedMs(GrowthClock::time_point start){
         return std::chrono::duration<double,std::milli>(GrowthClock::now()-start).count();
     }
-    static void LogPatrimony(const char* domain,const TerritorialPatrimony::Report& report,uint32_t steps){
-        for(unsigned level=0;level<TerritorialPatrimony::Levels;++level){
-            const auto& a=report.changed[level];
-            char line[768];std::snprintf(line,sizeof(line),
-                "lod21_patrimony domain=%s steps=%u level=%u changed_nodes=%llu total_nodes=%llu "
-                "total_routes=%llu covered_routes=%llu source_triangles=%llu reference_triangles=%llu "
-                "proxy_triangles=%llu wood_triangles=%llu foliage_triangles=%llu covered_area=%.3f proxy_covered_area=%.3f "
-                "geometric_error_max=%.5g optical_error_max=%.5g payload_bytes=%llu invalid_nodes=%llu "
-                "source_hits=%llu source_misses=%llu cache_hits=%llu cache_misses=%llu cache_writes=%llu "
-                "prepare_ms=%.3f publish_ms=%.3f active_routes_added=0\r\n",
-                domain,steps,level,(unsigned long long)a.nodes,(unsigned long long)report.totalNodes[level],
-                (unsigned long long)report.routes,(unsigned long long)a.routes,(unsigned long long)a.sourceTriangles,
-                (unsigned long long)a.referenceTriangles,(unsigned long long)a.triangles,(unsigned long long)a.wood,
-                (unsigned long long)a.foliage,a.covered,a.proxyCovered,double(a.geometricError),double(a.opticalError),
-                (unsigned long long)a.bytes,(unsigned long long)a.invalid,(unsigned long long)report.sourceHits,
-                (unsigned long long)report.sourceMisses,(unsigned long long)report.hits,(unsigned long long)report.misses,
-                (unsigned long long)report.writes,report.prepareMs,report.publishMs);
-            DiagnosticLine(line);
-        }
-    }
     void DrainGrowth(){
         // Setup/reinstall only; never called by the frame loop.
         if(growthJob_.valid()){growthJob_.wait();growthJob_=std::future<GrowthPlan>{};}
-        stagedGrowth_.reset();pendingFrames_=0;
+        pendingFrames_=0;
     }
 
     static int64_t Cell(double p){return int64_t(std::floor(p/Side));}
@@ -350,8 +326,7 @@ class TerrainExpansion {
         const double radius=Radius(to),oldRadius=from?Radius(from):0.;
         auto& batch=plan.batch;GroundDelta ground;
         auto& groundCells=plan.groundCells;auto& canopyCells=plan.canopyCells;
-        // No mutable registry, graphics, or frame-state access here.
-        // Patrimony source tables remain immutable until DrainGrowth at setup.
+        // No WorldRegistry, graphics, or mutable frame-state access here.
         const bool treesAvailable=std::any_of(treeModels_.begin(),treeModels_.end(),
             [](const auto& models){return !models.empty();});
         for(int64_t x=Cell(center_.x-radius);x<=Cell(center_.x+radius);++x){
@@ -400,11 +375,6 @@ class TerrainExpansion {
         // Use the actual stored float pose, exactly like WorldRegistry::TileOf.
         for(const auto& object:batch.trees)
             ++plan.canopyDelta[ExpansionCanopyPageKey(Cell(object.current.p.x),Cell(object.current.p.z))];
-        plan.vegetation=world_->VegetationPatrimony().Prepare(batch.objects,batch.ids);
-        if(plan.vegetation.routes!=batch.objects.size())Fail("LOD-21 vegetation growth coverage");
-        plan.forest=world_->ForestPatrimony().Prepare(batch.trees,batch.treeIds);
-        if(plan.forest.routes!=batch.trees.size()||plan.forest.routes!=2u*batch.assemblies.size())
-            Fail("LOD-21 forest growth pair coverage");
         plan.prepareMs=ElapsedMs(started);
         return plan;
     }
@@ -443,8 +413,6 @@ class TerrainExpansion {
             const auto created=world.CreateBatch(batch.objects,batch.ids);
             if(created.size()!=batch.objects.size())Fail("Ground flora publication coverage mismatch");
         }
-        LogPatrimony("vegetation",world.VegetationPatrimony().Publish(std::move(plan.vegetation)),published);
-        LogPatrimony("forest",world.ForestPatrimony().Publish(std::move(plan.forest)),published);
         logicalDetailRoutes_+=batch.objects.size();
         char floraAudit[320];std::snprintf(floraAudit,sizeof(floraAudit),
             "territory_flora steps=%u new_cells=%zu added_routes=%zu total_routes=%llu viewer_radius=none mg2_sources=1\r\n",
@@ -482,7 +450,7 @@ class TerrainExpansion {
             ElapsedMs(started),ElapsedMs(dispatchedAt_),groundCells,batch.assemblies.size());
         DiagnosticLine(growthAudit);
     }
-    bool AdvanceGrowth(WorldRegistry& world,Graphics& graphics){
+    bool AdvanceGrowth(WorldRegistry& world){
         bool published=false;
         if(growthJob_.valid()){
             if(growthJob_.wait_for(std::chrono::seconds(0))!=std::future_status::ready){
@@ -490,18 +458,9 @@ class TerrainExpansion {
                 return false;
             }
             // get() cannot wait for production: readiness was established above.
-            stagedGrowth_.emplace(growthJob_.get());
-        }
-        if(stagedGrowth_){
-            auto& plan=*stagedGrowth_;
-            auto& batch=plan.batch;
-            if(!graphics.StageForestGrowth(batch.objects,batch.ids,batch.trees,batch.treeIds)){
-                ++pendingFrames_;return false;
-            }
-            // Ground, physical support and vegetation publish together.
+            auto plan=growthJob_.get();
             PublishGrowth(world,plan);
-            graphics.CommitForestGrowth();
-            stagedGrowth_.reset();published=true;
+            published=true;
         }
         if(steps_!=lastSteps_){
             const auto from=lastSteps_,to=steps_; // immutable job snapshot
@@ -588,35 +547,6 @@ public:
         for(auto& pages:groundPages_)pages.clear();
         logicalGroundCells_=logicalTrees_=logicalDetailRoutes_=0;
         logicalCanopyCells_=canopyOwnerPages_=0;
-        auto& vegetation=world.VegetationPatrimony();vegetation.Reset();
-        auto& forest=world.ForestPatrimony();forest.Reset();
-        if(flora_.hasFloor)for(unsigned i=0;i<flora_.floor.size();++i){
-            const auto& source=flora_.floor[i];
-            vegetation.Register(scene,source.mesh,source.material,i==8u?TerritorialPatrimony::Deadwood:TerritorialPatrimony::GroundFlora);
-        }
-        for(unsigned i=0;i<flora_.used.size();++i)if(flora_.used[i]){
-            const auto& source=flora_.understory[i];
-            vegetation.Register(scene,source.mesh,source.material,TerritorialPatrimony::GroundFlora);
-        }
-        LogPatrimony("vegetation",vegetation.Publish(vegetation.PrepareInitial(world.Resident())),0);
-        // Reuse the A09/A10 structural cuts; bark and masked foliage remain
-        // separate material/geometry domains, with source route identity intact.
-        const auto bestCut=[&](uint32_t mesh)->const CanopyLodNode*{
-            const CanopyLodNode* best=nullptr;
-            for(const auto& cut:scene.canopy.lods){
-                if(cut.mesh!=mesh||cut.vertices.empty()||cut.indices.empty()||cut.indices.size()%3u||
-                   !std::isfinite(cut.error)||cut.error<0.f)continue;
-                if(!best||cut.indices.size()<best->indices.size())best=&cut;
-            }
-            return best;
-        };
-        for(const auto& a:scene.canopy.assemblies)for(unsigned part=0;part<2;++part){
-            const auto mesh=a.meshes[part],material=a.materials[part];
-            if(mesh>=scene.meshes.ranges.size()||material>=scene.materials.size())continue;
-            forest.Register(scene,mesh,material,part==0?TerritorialPatrimony::TreeWood:TerritorialPatrimony::TreeFoliage,
-                3u,6u,bestCut(mesh));
-        }
-        LogPatrimony("forest",forest.Publish(forest.PrepareInitial(world.Resident())),0);
         if(!scene.solarSystem||footprint_.empty())return;
         for(uint32_t i=0;i<scene.materialNames.size();++i)
             if(scene.materialNames[i]=="Island soil"){material_=i;break;}
@@ -700,9 +630,9 @@ public:
         if(!Eligible(key,lastSteps_)||Original({p.x,p.z}))return {};
         return groundY_;
     }
-    void Tick(WorldRegistry& world,XMFLOAT3 viewer,float,Graphics& graphics){
+    void Tick(WorldRegistry& world,XMFLOAT3 viewer,float){
         if(!ready_||!steps_)return;
-        const bool expanded=AdvanceGrowth(world,graphics);
+        const bool expanded=AdvanceGrowth(world);
         if(!lastSteps_||!std::isfinite(viewer.x)||!std::isfinite(viewer.z))return;
         const auto x=Cell(viewer.x),z=Cell(viewer.z);
         if(expanded||!selectionValid_||x!=lastX_||z!=lastZ_){

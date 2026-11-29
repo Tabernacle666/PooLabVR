@@ -1,0 +1,66 @@
+OASIS
+date=2026-11-28 19:12:37
+revision=7cf4ad16615f3dca5171654c5c9b17d2b34cf3ad
+modifications_locales=0
+diagnostic=complet
+session_mode=lod
+sf8_keyboard=raw_input_sink
+arb3_population spacing_m=5.000 target_trees_ha=400.00 soil_projected_m2=26522.23 actual_trees=983 actual_trees_ha=370.63
+arb5_4_tree_scale min=0.351 max=2.774 giant_ge_2_8=0 spatially_limited=39
+arb0_campus_key_ms=31
+mg2_catalog pack_revision=19 assets=132 triangles=300174 assets_prepares=0 triangles_prepares=0 meshes_prepares=0 materials_prepares=0 textures_preparees=0 preparation_ms=62.80
+mg2_liaisons bureau=29 reunion=16 bandes_foret=2
+cache_campus=hit assemblage_ms=1454 ecriture_ms=0 total_avant_foret_ms=1954
+mg2_phase=forest_install_begin
+mg2_a09_source species=0 variant=0 bark_mesh=1612 foliage_mesh=1613 legacy_bark_triangles=10908 source_bark_triangles=21816 expected_bark_triangles=21816 source_foliage_triangles=2642 expected_foliage_triangles=2642 legacy_ring_sagitta_scene=0.0157608166 source_ring_sagitta_scene=0.0039703697 cache_hit=1 validated=1
+mg2_a09_source species=1 variant=0 bark_mesh=1614 foliage_mesh=1615 legacy_bark_triangles=14944 source_bark_triangles=29888 expected_bark_triangles=29888 source_foliage_triangles=3666 expected_foliage_triangles=3666 legacy_ring_sagitta_scene=0.0169530045 source_ring_sagitta_scene=0.00427069794 cache_hit=1 validated=1
+mg2_a09_source species=2 variant=0 bark_mesh=1616 foliage_mesh=1617 legacy_bark_triangles=7830 source_bark_triangles=15660 expected_bark_triangles=15660 source_foliage_triangles=1320 expected_foliage_triangles=1320 legacy_ring_sagitta_scene=0.023225734 source_ring_sagitta_scene=0.00585088599 cache_hit=1 validated=1
+mg2_a09_source species=0 variant=1 bark_mesh=1618 foliage_mesh=1619 legacy_bark_triangles=8090 source_bark_triangles=16180 expected_bark_triangles=16180 source_foliage_triangles=1910 expected_foliage_triangles=1910 legacy_ring_sagitta_scene=0.00536315329 source_ring_sagitta_scene=0.00135105301 cache_hit=1 validated=1
+mg2_a09_source species=1 variant=1 bark_mesh=1620 foliage_mesh=1621 legacy_bark_triangles=10008 source_bark_triangles=20016 expected_bark_triangles=20016 source_foliage_triangles=2434 expected_foliage_triangles=2434 legacy_ring_sagitta_scene=0.00608402025 source_ring_sagitta_scene=0.0015326495 cache_hit=1 validated=1
+mg2_a09_source species=2 variant=1 bark_mesh=1622 foliage_mesh=1623 legacy_bark_triangles=6198 source_bark_triangles=12396 expected_bark_triangles=12396 source_foliage_triangles=1000 expected_foliage_triangles=1000 legacy_ring_sagitta_scene=0.00571958581 source_ring_sagitta_scene=0.00144084333 cache_hit=1 validated=1
+mg2_a09_source species=0 variant=2 bark_mesh=1624 foliage_mesh=1625 legacy_bark_triangles=10492 source_bark_triangles=20984 expected_bark_triangles=20984 source_foliage_triangles=2530 expected_foliage_triangles=2530 legacy_ring_sagitta_scene=0.0129925059 source_ring_sagitta_scene=0.00327299326 cache_hit=1 validated=1
+mg2_a09_source species=1 variant=2 bark_mesh=1626 foliage_mesh=1627 legacy_bark_triangles=10854 source_bark_triangles=21708 expected_bark_triangles=21708 source_foliage_triangles=2642 expected_foliage_triangles=2642 legacy_ring_sagitta_scene=0.0127003482 source_ring_sagitta_scene=0.00319939456 cache_hit=1 validated=1
+mg2_a09_source species=2 variant=2 bark_mesh=1628 foliage_mesh=1629 legacy_bark_triangles=6930 source_bark_triangles=13860 expected_bark_triangles=13860 source_foliage_triangles=1112 expected_foliage_triangles=1112 legacy_ring_sagitta_scene=0.0192536097 source_ring_sagitta_scene=0.00485025253 cache_hit=1 validated=1
+mg2_a09_source species=0 variant=3 bark_mesh=1630 foliage_mesh=1631 legacy_bark_triangles=9712 source_bark_triangles=19424 expected_bark_triangles=19424 source_foliage_triangles=2346 expected_foliage_triangles=2346 legacy_ring_sagitta_scene=0.0152387591 source_ring_sagitta_scene=0.00383885577 cache_hit=1 validated=1
+mg2_a09_source species=1 variant=3 bark_mesh=1632 foliage_mesh=1633 legacy_bark_triangles=11234 source_bark_triangles=22468 expected_bark_triangles=22468 source_foliage_triangles=2742 expected_foliage_triangles=2742 legacy_ring_sagitta_scene=0.0106090596 source_ring_sagitta_scene=0.00267257006 cache_hit=1 validated=1
+mg2_a09_source species=2 variant=3 bark_mesh=1634 foliage_mesh=1635 legacy_bark_triangles=8148 source_bark_triangles=16296 expected_bark_triangles=16296 source_foliage_triangles=1360 expected_foliage_triangles=1360 legacy_ring_sagitta_scene=0.0184515342 source_ring_sagitta_scene=0.00464819837 cache_hit=1 validated=1
+arb1_botanical recipes_hits=12 recipes_misses=0 recipes_writes=0 geometry_hits=12 geometry_misses=0 geometry_writes=0 atlas_hits=9 atlas_misses=0 atlas_writes=0 read_bytes=164418597 written_bytes=0 total_ms=968
+mg2_foret_3d cellules=983 arbres=983 especes=3 instances=1966 triangles_3d_source=256400 triangles_instancies=15943128 sources_clas=24 cartes_alpha=1
+canopy_plants_total=983 canopy_parts_unique=9 canopy_assemblies=12 canopy_variants_per_species=4
+arb5_floor_cache mesh_hits=9 mesh_writes=0 atlas_hits=2 atlas_writes=0 read_bytes=181579402 written_bytes=0
+arb5_floor grass_patches=2262 fern_patches=1894 shrub_patches=1480 moss_patches=2803 deadwood=107 live_plants=84390 routes=8546 dry_candidate_m2=25428.15 plants_per_m2=3.319
+arb5_3_assets forms=342 unique_triangles=4440276 mesh_hits=342 mesh_writes=0 atlas_hits=1 atlas_writes=0 read_bytes=338613797 written_bytes=0 total_ms=2625
+arb5_3_understory shrubs=10164 ferns=15552 herbs=9720 grasses=7164 saplings=993 species=44 forms=342 plants=43593 routes=7431 added_plants_m2=1.714
+atm3 colonies=128 insects=4096 gpu_meshes=1
+mg2_phase=forest_install_ready
+mg2_phase=building_install_begin
+lod21_patrimony domain=vegetation steps=0 level=0 changed_nodes=309 total_nodes=309 total_routes=15977 covered_routes=15977 source_triangles=125123580 reference_triangles=125123580 proxy_triangles=1112463 wood_triangles=0 foliage_triangles=0 covered_area=74615.400 proxy_covered_area=18745.411 geometric_error_max=4.9967 optical_error_max=5.3314 payload_bytes=267118936 invalid_nodes=0 source_hits=351 source_misses=0 cache_hits=1 cache_misses=0 cache_writes=0 prepare_ms=1546.148 publish_ms=417.744 active_routes_added=0
+lod21_patrimony domain=vegetation steps=0 level=1 changed_nodes=32 total_nodes=32 total_routes=15977 covered_routes=15977 source_triangles=125123580 reference_triangles=125123580 proxy_triangles=207227 wood_triangles=0 foliage_triangles=0 covered_area=74615.400 proxy_covered_area=15020.721 geometric_error_max=15.374 optical_error_max=12.527 payload_bytes=49741896 invalid_nodes=0 source_hits=351 source_misses=0 cache_hits=1 cache_misses=0 cache_writes=0 prepare_ms=1546.148 publish_ms=417.744 active_routes_added=0
+lod21_patrimony domain=vegetation steps=0 level=2 changed_nodes=4 total_nodes=4 total_routes=15977 covered_routes=15977 source_triangles=125123580 reference_triangles=125123580 proxy_triangles=26753 wood_triangles=0 foliage_triangles=0 covered_area=74615.400 proxy_covered_area=4898.491 geometric_error_max=50.923 optical_error_max=36.165 payload_bytes=6421488 invalid_nodes=0 source_hits=351 source_misses=0 cache_hits=1 cache_misses=0 cache_writes=0 prepare_ms=1546.148 publish_ms=417.744 active_routes_added=0
+lod21_patrimony domain=forest steps=0 level=0 changed_nodes=271 total_nodes=271 total_routes=1966 covered_routes=1966 source_triangles=15943128 reference_triangles=3548060 proxy_triangles=966440 wood_triangles=709265 foliage_triangles=257175 covered_area=97665.110 proxy_covered_area=57961.480 geometric_error_max=14.63 optical_error_max=2.9322 payload_bytes=231961328 invalid_nodes=0 source_hits=24 source_misses=0 cache_hits=1 cache_misses=0 cache_writes=0 prepare_ms=1335.978 publish_ms=387.476 active_routes_added=0
+lod21_patrimony domain=forest steps=0 level=1 changed_nodes=30 total_nodes=30 total_routes=1966 covered_routes=1966 source_triangles=15943128 reference_triangles=3548060 proxy_triangles=225855 wood_triangles=178707 foliage_triangles=47148 covered_area=97665.110 proxy_covered_area=73224.150 geometric_error_max=21.289 optical_error_max=6.1759 payload_bytes=54211704 invalid_nodes=0 source_hits=24 source_misses=0 cache_hits=1 cache_misses=0 cache_writes=0 prepare_ms=1335.978 publish_ms=387.476 active_routes_added=0
+lod21_patrimony domain=forest steps=0 level=2 changed_nodes=4 total_nodes=4 total_routes=1966 covered_routes=1966 source_triangles=15943128 reference_triangles=3548060 proxy_triangles=12424 wood_triangles=9467 foliage_triangles=2957 covered_area=97665.110 proxy_covered_area=75191.506 geometric_error_max=56.088 optical_error_max=24.662 payload_bytes=2982480 invalid_nodes=0 source_hits=24 source_misses=0 cache_hits=1 cache_misses=0 cache_writes=0 prepare_ms=1335.978 publish_ms=387.476 active_routes_added=0
+mg2_phase=building_install_ready
+lod_extent_prepare=begin
+sf8_continent radius_m=111.19 extension_m=10 steps=1
+sf8_continent radius_m=121.19 extension_m=20 steps=2
+sf8_continent radius_m=131.19 extension_m=30 steps=3
+sf8_continent radius_m=141.19 extension_m=40 steps=4
+sf8_continent radius_m=151.19 extension_m=50 steps=5
+sf8_continent radius_m=161.19 extension_m=60 steps=6
+sf8_continent radius_m=171.19 extension_m=70 steps=7
+sf8_continent radius_m=181.19 extension_m=80 steps=8
+sf8_continent radius_m=191.19 extension_m=90 steps=9
+sf8_continent radius_m=201.19 extension_m=100 steps=10
+sf8_continent radius_m=211.19 extension_m=110 steps=11
+sf8_continent radius_m=221.19 extension_m=120 steps=12
+sf8_continent radius_m=231.19 extension_m=130 steps=13
+sf8_continent radius_m=241.19 extension_m=140 steps=14
+sf8_continent radius_m=251.19 extension_m=150 steps=15
+sf8_continent radius_m=261.19 extension_m=160 steps=16
+sf8_continent radius_m=271.19 extension_m=170 steps=17
+sf8_continent radius_m=281.19 extension_m=180 steps=18
+sf8_continent radius_m=291.19 extension_m=190 steps=19
+sf8_continent radius_m=301.19 extension_m=200 steps=20
+capture=aucune
+resultat=fermeture_forcee

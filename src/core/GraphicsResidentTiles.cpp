@@ -76,11 +76,8 @@ namespace OASIS {
         ResidentBatchData result;
         const auto* tiles=tileCatalog?&tileCatalog->ResidentTiles():nullptr;
         const uint32_t tileCount=tiles?uint32_t(tiles->size()):0;
-        const uint32_t collectiveCount=f.territorialCut?uint32_t(f.territorialCut->instances.size()):0u;
-        const uint32_t rayCollectiveCount=f.territorialRayCut?uint32_t(f.territorialRayCut->instances.size()):0u;
-        const uint32_t extraRange=uint32_t(collectiveCount!=0u)+uint32_t(rayCollectiveCount!=0u);
-        if(tileCount>=0x80000000u-2u-extraRange)Fail("Too many GPU resident tile ranges");
-        EnsureInstanceRoutes(f,tileCount+2u+extraRange);
+        if(tileCount>=0x80000000u-2u)Fail("Too many GPU resident tile ranges");
+        EnsureInstanceRoutes(f,tileCount+2);
         if(!f.instanceRangeData)Fail("Frame instance source table unavailable");
         f.tileTransfers.clear();f.heldTileSources.clear();
         CollectResidentSpans();
@@ -94,15 +91,14 @@ namespace OASIS {
             }else ++it;
         }
         const uint32_t worldCount=sceneCache.StaticCount()+f.snapshotCount;
-        const auto appendRange=[](auto& ranges,uint32_t first,uint32_t count){
+        auto includeCameraRange=[&](uint32_t first,uint32_t count){
             if(!count)return;
+            auto& ranges=result.cameraRanges;
             if(!ranges.empty()&&ranges.back().first+ranges.back().count==first)
                 ranges.back().count+=count;
             else ranges.push_back({first,count});
         };
-        const auto includeCameraRange=[&](uint32_t first,uint32_t count){appendRange(result.cameraRanges,first,count);};
-        const auto includeShadowRange=[&](uint32_t first,uint32_t count){appendRange(result.shadowRanges,first,count);};
-        if(coreSceneWork){includeCameraRange(0,worldCount);includeShadowRange(0,worldCount);}
+        if(coreSceneWork)includeCameraRange(0,worldCount);
         std::array<std::array<XMVECTOR,6>,MaxViews> frusta{};
         for(uint32_t eye=0;eye<xr.viewCount;++eye){
             const auto m=XMMatrixTranspose(XMLoadFloat4x4(&xr.vp[eye]));
@@ -197,7 +193,7 @@ namespace OASIS {
         }
         uint32_t first=worldCount;
         f.instanceRangeData[0]={0,worldCount,worldCount?Physical(f.worldInstanceSRV):0u,
-                                 tileCount+2u+extraRange};
+                                 tileCount+2};
         uint32_t route=1;
         auto& tileBatchDispatch=result.tileBatchDispatch;
         auto& tileBatchBlocks=result.tileBatchBlocks;
@@ -263,8 +259,7 @@ namespace OASIS {
             gpu.objectCount=count;
             gpu.topologyGeneration=tile.topologyGeneration;
 
-            const bool orderChanged=gpu.opaqueOrderRevision!=tile.revision||gpu.opaqueOrder.size()!=count||topologyChanged||rebuild;
-            if(orderChanged){
+            if(gpu.opaqueOrderRevision!=tile.revision||gpu.opaqueOrder.size()!=count||topologyChanged||rebuild){
                 auto entry=[&](uint32_t index){
                     const auto& object=tile.objects[index];
                     return batchKey(object.material,object.mesh,object.flags);
@@ -310,72 +305,19 @@ namespace OASIS {
                 XMStoreFloat3(&gpu.cameraBoundsMin,lower);
                 XMStoreFloat3(&gpu.cameraBoundsMax,upper);
             }
-            // Coverage is indexed by physical tile only when the cut changes.
-            // A topology/revision mismatch uses a safe identity lookup instead
-            // of trusting stale local ordinals.
-            const std::vector<uint32_t> emptyCoverage;
-            std::vector<uint32_t> repairedCoverage;
-            const std::vector<uint32_t>* covered=&emptyCoverage;
-            if(f.territorialCut){
-                const auto found=f.territorialCut->tiles.find(key);
-                if(found!=f.territorialCut->tiles.end()){
-                    if(found->second.topology==tile.topologyGeneration&&found->second.revision==tile.revision)
-                        covered=&found->second.indices;
-                    else{
-                        for(uint32_t local=0;local<count;++local)
-                            if(std::binary_search(f.territorialCut->suppressed.begin(),f.territorialCut->suppressed.end(),
-                                tile.objects[local].identity))repairedCoverage.push_back(local);
-                        covered=&repairedCoverage;
-                    }
-                }
-            }
-            if(gpu.coveredLocals!=*covered||(orderChanged&&!covered->empty())){
-                gpu.coveredLocals=*covered;
-                gpu.filteredOrder.clear();gpu.filteredRuns.clear();gpu.uncoveredSpans.clear();
-                if(!covered->empty()){
-                    uint32_t cursor=0;
-                    for(const auto local:*covered){
-                        if(local>=count||local<cursor)Fail("LOD23 covered tile ordinal");
-                        if(local>cursor)gpu.uncoveredSpans.push_back({cursor,local-cursor});
-                        cursor=local+1u;
-                    }
-                    if(cursor<count)gpu.uncoveredSpans.push_back({cursor,count-cursor});
-                }
-                if(!covered->empty())for(const auto& run:gpu.runs){
-                    auto filtered=run;filtered.first=uint32_t(gpu.filteredOrder.size());filtered.count=0;
-                    for(uint32_t n=0;n<run.count;++n){
-                        const auto local=gpu.opaqueOrder[run.first+n];
-                        if(std::binary_search(covered->begin(),covered->end(),local))continue;
-                        gpu.filteredOrder.push_back(local);++filtered.count;
-                    }
-                    if(filtered.count)gpu.filteredRuns.push_back(filtered);
-                }
-            }
-            const auto& activeOrder=covered->empty()?gpu.opaqueOrder:gpu.filteredOrder;
-            const auto& activeRuns=covered->empty()?gpu.runs:gpu.filteredRuns;
-            const bool tileVisible=count&&inCamera(gpu);
-            const bool cameraVisible=tileVisible&&count>covered->size();
-            if(tileVisible)result.residentCpuRejected+=uint32_t(covered->size());
+            const bool cameraVisible=count&&inCamera(gpu);
             const auto& page=residentInstancePages.at(gpu.page);
             if(pageSeen.size()<residentInstancePages.size())pageSeen.resize(residentInstancePages.size());
             if(!pageSeen[gpu.page]){
                 f.heldTileSources.push_back(page.buffer);pageSeen[gpu.page]=1u;
             }
             f.instanceRangeData[route++]={first,count,Physical(page.srv),0x80000000u|gpu.firstElement};
-            // Shadow candidates are independent of camera visibility:
-            // an off-screen tile can still intersect a light's six frusta.
-            if(covered->empty()){
-                includeShadowRange(first,count);
-                if(cameraVisible)includeCameraRange(first,count);
-            }else for(const auto& span:gpu.uncoveredSpans){
-                includeShadowRange(first+span.first,span.count);
-                if(cameraVisible)includeCameraRange(first+span.first,span.count);
-            }
             if(cameraVisible){
-                if(activeRuns.size()>UINT32_MAX)Fail("Resident run count overflow");
-                tileBatchDispatch.push_back({key,first,count-uint32_t(covered->size()),uint32_t(activeRuns.size())});
+                includeCameraRange(first,count);
+                if(gpu.runs.size()>UINT32_MAX)Fail("Resident run count overflow");
+                tileBatchDispatch.push_back({key,first,count,uint32_t(gpu.runs.size())});
                 if(!orderedInstances)Fail("Visible resident opaque order missing");
-                for(const auto& run:activeRuns){
+                for(const auto& run:gpu.runs){
                     // Do not alter the instance routes, tile visibility ranges,
                     // shadow/ray work or the separately sorted transparent pass.
                     if(run.reserved==NotOpaque||
@@ -383,7 +325,7 @@ namespace OASIS {
                         result.residentCpuRejected+=run.count;
                         continue;
                     }
-                    const Span span{activeOrder.data()+run.first,first,run.count};
+                    const Span span{gpu.opaqueOrder.data()+run.first,first,run.count};
                     if(run.reserved==StrictOrder){
                         ++result.residentOrderBoundaries;
                         flush();
@@ -443,29 +385,6 @@ namespace OASIS {
             f.tileTransfers.push_back(std::move(transfer));
         }
         flush();
-        if(collectiveCount){
-            // A dedicated render-only range: no modification of resident
-            // tiles or world/physics instance storage.
-            f.instanceRangeData[route++]={first,collectiveCount,Physical(f.territorialInstanceSRV),0u};
-            if(coreSceneWork&&campusVisible){
-                includeCameraRange(first,collectiveCount);
-                includeShadowRange(first,collectiveCount);
-                for(uint32_t n=0;n<collectiveCount;++n){
-                    const auto& instance=f.territorialCut->instances[n];
-                    if(!OASIS_PRISM_VISIBLE(prismSceneMask,residentCategory(instance.flags)))continue;
-                    const auto& surface=surfaceData[instance.material];
-                    const auto start=residentFirst;
-                    orderedInstances[residentFirst++]=first+n;
-                    addBucket(MaterialRunKey(surface),start,surface.extra.y?1u:0u);
-                }
-            }
-            first+=collectiveCount;
-        }
-        if(rayCollectiveCount){
-            // Ray-only transforms never enter camera ranges or draw buckets.
-            f.instanceRangeData[route++]={first,rayCollectiveCount,Physical(f.territorialRayInstanceSRV),0u};
-            first+=rayCollectiveCount;
-        }
         // Scan workspace is needed only for the remaining ordered buckets.
         for(auto& bucket:buckets)if(bucket.ordered){
             bucket.blockFirst=tileBatchBlocks;

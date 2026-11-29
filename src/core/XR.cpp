@@ -45,6 +45,7 @@ void XR::InitializeInstance(XRIdentity identity,InputSystem& inputSystem,Trackin
         xrGetInstanceProcAddr(instance_,"xrRequestDisplayRefreshRateFB",reinterpret_cast<PFN_xrVoidFunction*>(&refresh_));
         xrGetInstanceProcAddr(instance_,"xrGetDisplayRefreshRateFB",reinterpret_cast<PFN_xrVoidFunction*>(&getRefresh_));
     }XMStoreFloat4x4(&trackingToWorld_,XMMatrixIdentity());
+    XMStoreFloat4x4(&rawToStable_,XMMatrixIdentity());pendingSpaceChanges_.clear();
 }
 void XR::InitializeSession(ID3D12Device* d,ID3D12CommandQueue* q){if(!inputSystem_)Fail("InputSystem is required before OpenXR session initialization");if(!inputSystem_->FreezePhysicalControls())Fail("Unable to freeze physical input registry before OpenXR actions");XrGraphicsBindingD3D12KHR b{XR_TYPE_GRAPHICS_BINDING_D3D12_KHR};b.device=d;b.queue=q;XrSessionCreateInfo c{XR_TYPE_SESSION_CREATE_INFO};c.next=&b;c.systemId=system_;Xr(xrCreateSession(instance_,&c,&session_),"xrCreateSession");uint32_t n=0;Xr(xrEnumerateReferenceSpaces(session_,0,&n,nullptr),"reference spaces");std::vector<XrReferenceSpaceType> types(n);Xr(xrEnumerateReferenceSpaces(session_,n,&n,types.data()),"reference spaces");stage_=std::find(types.begin(),types.end(),XR_REFERENCE_SPACE_TYPE_STAGE)!=types.end();XrReferenceSpaceCreateInfo s{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};s.referenceSpaceType=stage_?XR_REFERENCE_SPACE_TYPE_STAGE:XR_REFERENCE_SPACE_TYPE_LOCAL;s.poseInReferenceSpace.orientation.w=1;Xr(xrCreateReferenceSpace(session_,&s,&space_),"tracking space");s.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_VIEW;Xr(xrCreateReferenceSpace(session_,&s,&viewSpace_),"view space");hands_={Path("/user/hand/left"),Path("/user/hand/right")};Actions();Swapchains();}
 XrAction XR::Action(const char* name,XrActionType type){XrAction a{};XrActionCreateInfo c{XR_TYPE_ACTION_CREATE_INFO};strcpy_s(c.actionName,name);strcpy_s(c.localizedActionName,name);c.actionType=type;c.countSubactionPaths=HandCount;c.subactionPaths=hands_.data();Xr(xrCreateAction(physicalActionsSet_,&c,&a),name);return a;}
@@ -72,9 +73,34 @@ void XR::PollEvents(){XrEventDataBuffer e{XR_TYPE_EVENT_DATA_BUFFER};while(xrPol
     }else if(state_==XR_SESSION_STATE_STOPPING){ReleaseHeldSwapchains();lastPresented_.valid=false;Xr(xrEndSession(session_),"end session");running_=false;for(uint32_t h=0;h<HandCount;h++)inputSystem_->SetInteractionProfile(h,{},{});if(mapping_.event)mapping_.event(mapping_.context,TrackingEvent::SessionStopped);}else if(state_==XR_SESSION_STATE_EXITING||state_==XR_SESSION_STATE_LOSS_PENDING)exit_=true;}else if(e.type==XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB){
         const auto activeHz=reinterpret_cast<const XrEventDataDisplayRefreshRateChangedFB*>(&e)->toDisplayRefreshRate;
         if(std::isfinite(activeHz)&&activeHz>0.f)headsetTargetHz_=activeHz;
-    }else if(e.type==XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED)UpdateInteractionProfiles();else if(e.type==XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING)exit_=true;else if(e.type==XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING){lastPresented_.valid=false;if(mapping_.event)mapping_.event(mapping_.context,TrackingEvent::ReferenceSpaceChanged);}e={XR_TYPE_EVENT_DATA_BUFFER};}}
+    }else if(e.type==XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED)UpdateInteractionProfiles();else if(e.type==XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING)exit_=true;else if(e.type==XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING){
+        const auto change=*reinterpret_cast<const XrEventDataReferenceSpaceChangePending*>(&e);
+        if(change.session==session_&&change.referenceSpaceType==(stage_?XR_REFERENCE_SPACE_TYPE_STAGE:XR_REFERENCE_SPACE_TYPE_LOCAL)){
+            const auto where=std::upper_bound(pendingSpaceChanges_.begin(),pendingSpaceChanges_.end(),change.changeTime,
+                [](XrTime time,const auto& item){return time<item.changeTime;});
+            pendingSpaceChanges_.insert(where,change);
+        }
+    }e={XR_TYPE_EVENT_DATA_BUFFER};}}
+void XR::ApplyReferenceSpaceChanges(XrTime time){
+    while(!pendingSpaceChanges_.empty()&&pendingSpaceChanges_.front().changeTime<=time){
+        const auto change=pendingSpaceChanges_.front();pendingSpaceChanges_.erase(pendingSpaceChanges_.begin());
+        lastPresented_.valid=false;
+        if(change.poseValid){
+            // OpenXR gives the new origin in the previous space. Row-vector
+            // composition keeps all tracked poses in one stable tracking basis.
+            XMStoreFloat4x4(&rawToStable_,Matrix(Convert(change.poseInPreviousSpace))*XMLoadFloat4x4(&rawToStable_));
+            if(mapping_.event)mapping_.event(mapping_.context,TrackingEvent::ReferenceSpaceRebased);
+            DiagnosticLine("v03_reference_space_rebased pose_valid=1\r\n");
+        }else{
+            if(mapping_.event)mapping_.event(mapping_.context,TrackingEvent::ReferenceSpaceChanged);
+            DiagnosticLine("v03_reference_space_rebased pose_valid=0 fallback=1\r\n");
+        }
+    }
+}
 void XR::RequestExit(){if(running_)Xr(xrRequestExitSession(session_),"request session exit");}
 void XR::LocateInput(XRFrame& f,bool pollControllers){
+    ApplyReferenceSpaceChanges(f.displayTime);
+    const auto rawToStable=XMLoadFloat4x4(&rawToStable_);
     PhysicalFrame physical{};physical.frameId=f.input.frameId;physical.targetDisplayTime=f.input.targetDisplayTime;physical.targetDisplayQpc=f.input.targetDisplayQpc;physical.time=f.input.time;physical.focused=state_==XR_SESSION_STATE_FOCUSED;physical.controlCount=inputSystem_->PhysicalCount();
     if(pollControllers){
         for(const auto& info:inputSystem_->PhysicalControls()){
@@ -91,15 +117,17 @@ void XR::LocateInput(XRFrame& f,bool pollControllers){
     }else{
         f.input.focused=physical.focused;
     }
-    XrSpaceLocation head{XR_TYPE_SPACE_LOCATION};Xr(xrLocateSpace(viewSpace_,space_,f.displayTime,&head),"head pose");bool headValid=Valid(head.locationFlags);f.headValid=headValid;Pose raw;if(headValid)raw=Convert(head.pose);
+    XrSpaceLocation head{XR_TYPE_SPACE_LOCATION};Xr(xrLocateSpace(viewSpace_,space_,f.displayTime,&head),"head pose");bool headValid=Valid(head.locationFlags);f.headValid=headValid;Pose raw;if(headValid)raw=FromMatrix(Matrix(Convert(head.pose))*rawToStable);
     if(pollControllers){
         for(const auto& info:inputSystem_->PhysicalControls())if(info.type==InputActionType::Pose)for(uint32_t hand=0;hand<HandCount;hand++){
             XrActionStateGetInfo g{XR_TYPE_ACTION_STATE_GET_INFO};g.action=physicalActions_[info.id.value];g.subactionPath=hands_[hand];XrActionStatePose active{XR_TYPE_ACTION_STATE_POSE};Xr(xrGetActionStatePose(session_,&g,&active),"physical pose action");
             XrSpaceVelocity velocity{XR_TYPE_SPACE_VELOCITY};XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};location.next=&velocity;Xr(xrLocateSpace(poseSpaces_[info.id.value][hand],space_,f.displayTime,&location),"physical action pose");
             auto& out=physical.State(info.id);auto& pose=out.pose[hand];pose.tracked=physical.focused&&active.isActive&&Valid(location.locationFlags);out.active[hand]=pose.tracked;inputSystem_->ObservePhysicalActivity(info.id,hand,active.isActive);if(!pose.tracked)continue;
-            pose.pose=Convert(location.pose);
+            pose.pose=FromMatrix(Matrix(Convert(location.pose))*rawToStable);
             pose.velocity=(velocity.velocityFlags&XR_SPACE_VELOCITY_LINEAR_VALID_BIT)?XMFLOAT3{velocity.linearVelocity.x,velocity.linearVelocity.y,-velocity.linearVelocity.z}:XMFLOAT3{};
             pose.angularVelocity=(velocity.velocityFlags&XR_SPACE_VELOCITY_ANGULAR_VALID_BIT)?XMFLOAT3{-velocity.angularVelocity.x,-velocity.angularVelocity.y,velocity.angularVelocity.z}:XMFLOAT3{};
+            pose.velocity=TransformDirection(pose.velocity,rawToStable);
+            pose.angularVelocity=TransformDirection(pose.angularVelocity,rawToStable);
         }
         inputSystem_->ResolvePoses(physical,f.input);
     }
@@ -160,7 +188,8 @@ void XR::LocateLate(XRFrame& f,const XRCaptureView* capture){XrViewLocateInfo l{
     XrResult located=xrLocateViews(session_,&l,&s,viewCount_,&n,views_.data());
     Xr(located,"late xrLocateViews");f.viewCount=viewCount_;f.tracked=n==viewCount_&&(s.viewStateFlags&XR_VIEW_STATE_POSITION_VALID_BIT)&&(s.viewStateFlags&XR_VIEW_STATE_ORIENTATION_VALID_BIT);if(!f.tracked)return;
     // Use the runtime's eye offsets in VIEW space on the scripted diagnostic rig.
-    auto tracking=f.headLockedDiagnostic?Matrix(f.input.head):XMLoadFloat4x4(&trackingToWorld_);
+    auto tracking=f.headLockedDiagnostic?Matrix(f.input.head):
+        XMLoadFloat4x4(&rawToStable_)*XMLoadFloat4x4(&trackingToWorld_);
     if(f.headLockedDiagnostic&&f.input.sceneUnitsPerMeter!=1.f){
         const float scale=f.input.sceneUnitsPerMeter;
         tracking=XMMatrixScaling(scale,scale,scale)*tracking;

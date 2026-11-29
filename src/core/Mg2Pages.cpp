@@ -10,7 +10,6 @@
 #include <cstddef>
 #include <cstring>
 #include <limits>
-#include <numeric>
 #include <map>
 #include <stdexcept>
 #define CLUSTERLOD_IMPLEMENTATION
@@ -145,7 +144,7 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
                         sourceBytes_+=uint64_t(packed.vertices.capacity())*sizeof(Vertex)+packed.indices.capacity();
                         page.clusters.push_back(std::move(packed));
                     }
-                    pages_.push_back(std::make_shared<Page>(std::move(page)));
+                    pages_.push_back(std::move(page));
                 }
                 botanicalMeshes.insert(object.mesh);
                 // A05 counts only the generic decimator. Report A08 separately.
@@ -216,7 +215,7 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
                 sourceBytes_+=uint64_t(packed.vertices.capacity())*sizeof(Vertex)+packed.indices.capacity();
                 page.clusters.push_back(std::move(packed));
             }
-            pages_.push_back(std::make_shared<Page>(std::move(page)));
+            pages_.push_back(std::move(page));
             return int(pages_.size()-1);
         });
     }
@@ -254,13 +253,12 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
             page.clusters.push_back(std::move(cluster));
         }
         structuralPages_[node.mesh].push_back(pages_.size());
-        pages_.push_back(std::make_shared<Page>(std::move(page)));
+        pages_.push_back(std::move(page));
     }
-    nextClusterId_=nextCluster;
     // Immutable indexes are prepared once, not rebuilt on each worker request.
     hasParent_.assign(pages_.size(),0u);
-    for(size_t p=0;p<pages_.size();++p)for(size_t c=0;c<pages_[p]->clusters.size();++c){
-        auto& cluster=pages_[p]->clusters[c];
+    for(size_t p=0;p<pages_.size();++p)for(size_t c=0;c<pages_[p].clusters.size();++c){
+        auto& cluster=pages_[p].clusters[c];
         sourceClusters_.emplace_back(p,c);
         if(cluster.vertices.size()>UINT32_MAX-vertexCount_||cluster.indices.size()>UINT32_MAX-indexCount_)
             Fail("MG2 immutable source ABI");
@@ -269,13 +267,13 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
         indexCount_+=uint32_t(cluster.indices.size());
     }
     for(size_t i=0;i<pages_.size();++i){
-        const auto& page=*pages_[i];
+        const auto& page=pages_[i];
         if(page.structural)continue;
         pagesByMesh_[page.mesh].push_back(i);
         for(const auto& cluster:page.clusters){
             if(cluster.refined<0)continue;
             const size_t child=size_t(cluster.refined);
-            if(child>=i||pages_[child]->mesh!=page.mesh)Fail("MG2: invalid refinement edge");
+            if(child>=i||pages_[child].mesh!=page.mesh)Fail("MG2: invalid refinement edge");
             hasParent_[child]=1u;
         }
     }
@@ -283,7 +281,7 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
     // coarse cut, separately from the original triangles and authored canopy
     // alternatives, so a deeper hierarchy cannot masquerade as source loss.
     for(size_t i=0;i<pages_.size();++i){
-        const auto& page=*pages_[i];
+        const auto& page=pages_[i];
         if(page.structural||hasParent_[i])continue;
         auto& report=stats[page.opaque?0u:1u];
         ++report.rootGroups;
@@ -302,7 +300,7 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
             uint64_t finest=0,root=0,total=0,clusters=0,roots=0,bytes=0,alternatives=0;
             unsigned maxDepth=0;
             for(const auto index:found->second){
-                const auto& page=*pages_[index];
+                const auto& page=pages_[index];
                 unsigned depth=0;
                 if(!hasParent_[index])++roots;
                 for(const auto& cluster:page.clusters){
@@ -334,7 +332,6 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
             DiagnosticLine(line);
         }
     }
-    sourceSegments_.push_back({{}, {SourceVirtualBytes(SourceStream::Vertices),SourceVirtualBytes(SourceStream::Indices)}});
     BuildGpuCatalog();
     for(size_t i=0;i<stats.size();++i){
         const auto& report=stats[i];
@@ -359,22 +356,11 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
     }
 }
 
-void Mg2Pages::IndexClusterIds(){
-    clusterRefsById_.assign(nextClusterId_,{SIZE_MAX,SIZE_MAX});
-    for(const auto& [page,local]:sourceClusters_){
-        const auto id=pages_[page]->clusters[local].id;
-        if(id>=clusterRefsById_.size()||clusterRefsById_[id].first!=SIZE_MAX)
-            Fail("MG2 source cluster identity");
-        clusterRefsById_[id]={page,local};
-    }
-}
-
 void Mg2Pages::BuildGpuCatalog(){
-    IndexClusterIds();
     if(pages_.size()>=UINT32_MAX)Fail("MG2 GPU page ABI");
     gpuPages_.reserve(pages_.size());
     for(size_t i=0;i<pages_.size();++i){
-        const auto& page=*pages_[i];
+        const auto& page=pages_[i];
         if(page.clusters.size()>UINT32_MAX||page.structuralTriangles>UINT32_MAX)
             Fail("MG2 GPU page range");
         gpuPages_.push_back({page.center,page.radius,page.error,uint32_t(!hasParent_[i]),
@@ -384,7 +370,7 @@ void Mg2Pages::BuildGpuCatalog(){
     for(const auto& [mesh,groups]:pagesByMesh_){
         GpuMesh range{uint32_t(gpuClusters_.size()),0u,uint32_t(gpuStructural_.size()),0u,0u,0u};
         for(size_t index:groups){
-            const auto& page=*pages_[index];
+            const auto& page=pages_[index];
             gpuPages_[index].firstCluster=uint32_t(gpuClusters_.size());
             for(size_t local=0;local<page.clusters.size();++local){
                 const auto& c=page.clusters[local];
@@ -459,305 +445,15 @@ void Mg2Pages::BuildGpuCatalog(){
     }
 }
 
-Mg2Pages Mg2Pages::FromAuthoredTriangles(std::span<const AuthoredMesh> meshes){
-    Mg2Pages result;
-    // 42 unshared triangles / 126 vertices fit the native 128/128 ABI.
-    // Keep the exact UVs, normals and primitive order of the authored proxy.
-    constexpr size_t VerticesPerCluster=126u,ClustersPerPage=32u;
-    std::unordered_set<uint32_t> ids;
-    for(const auto& mesh:meshes){
-        if(mesh.mesh>=Mg2ResidentKeyBit||!ids.insert(mesh.mesh).second||
-           mesh.triangles.empty()||mesh.triangles.size()%3u)
-            Fail("MG2 authored mesh identity or triangle range");
-        for(size_t first=0;first<mesh.triangles.size();){
-            auto page=std::make_shared<Page>();
-            page->mesh=mesh.mesh;page->material=mesh.material;page->opaque=mesh.opaque;
-            XMFLOAT3 lo{INFINITY,INFINITY,INFINITY},hi{-INFINITY,-INFINITY,-INFINITY};
-            const size_t end=first+std::min(mesh.triangles.size()-first,VerticesPerCluster*ClustersPerPage);
-            if(result.pages_.size()>=size_t(INT32_MAX))Fail("MG2 authored page ABI");
-            const auto pageIndex=result.pages_.size();
-            for(;first<end;){
-                const auto count=std::min(VerticesPerCluster,end-first);
-                if(result.sourceClusters_.size()>=UINT32_MAX-1u||
-                   count>UINT32_MAX-result.vertexCount_||count>UINT32_MAX-result.indexCount_)
-                    Fail("MG2 authored source ABI");
-                Cluster cluster{};
-                cluster.id=uint32_t(result.sourceClusters_.size());
-                cluster.refined=-1;cluster.vertexCount=uint32_t(count);
-                cluster.sourceFirstVertex=result.vertexCount_;cluster.sourceFirstIndex=result.indexCount_;
-                cluster.vertices.reserve(count);cluster.indices.reserve(count);
-                for(size_t j=0;j<count;++j){
-                    const auto& v=mesh.triangles[first+j];const auto& pos=v.position;
-                    if(!std::isfinite(pos.x)||!std::isfinite(pos.y)||!std::isfinite(pos.z)||
-                       !std::isfinite(v.normal.x)||!std::isfinite(v.normal.y)||!std::isfinite(v.normal.z)||
-                       !std::isfinite(v.uv.x)||!std::isfinite(v.uv.y)||
-                       !std::isfinite(v.uv1.x)||!std::isfinite(v.uv1.y))
-                        Fail("MG2 authored vertex nonfinite");
-                    lo={std::min(lo.x,pos.x),std::min(lo.y,pos.y),std::min(lo.z,pos.z)};
-                    hi={std::max(hi.x,pos.x),std::max(hi.y,pos.y),std::max(hi.z,pos.z)};
-                    cluster.vertices.push_back(v);cluster.indices.push_back(static_cast<unsigned char>(j));
-                }
-                result.sourceClusters_.emplace_back(pageIndex,page->clusters.size());
-                result.vertexCount_+=uint32_t(count);result.indexCount_+=uint32_t(count);
-                result.sourceBytes_+=count*(sizeof(Vertex)+sizeof(unsigned char));
-                page->clusters.push_back(std::move(cluster));first+=count;
-            }
-            page->center={float((double(lo.x)+hi.x)*.5),float((double(lo.y)+hi.y)*.5),float((double(lo.z)+hi.z)*.5)};
-            double radius=0.;
-            for(const auto& cluster:page->clusters)for(const auto& vertex:cluster.vertices){
-                const auto& v=vertex.position;
-                const double x=double(v.x)-page->center.x,y=double(v.y)-page->center.y,z=double(v.z)-page->center.z;
-                radius=std::max(radius,std::sqrt(x*x+y*y+z*z));
-            }
-            page->radius=std::nextafter(float(radius),std::numeric_limits<float>::infinity());
-            if(!std::isfinite(page->radius))Fail("MG2 authored bounds");
-            page->error=0.f; // exact relative to the authored cut, NOT its descendants
-            result.pagesByMesh_[mesh.mesh].push_back(pageIndex);
-            result.pages_.push_back(std::move(page));
-        }
-    }
-    result.nextClusterId_=uint32_t(result.sourceClusters_.size());
-    result.hasParent_.assign(result.pages_.size(),0u);
-    result.sourceSegments_.push_back({{}, {result.SourceVirtualBytes(SourceStream::Vertices),result.SourceVirtualBytes(SourceStream::Indices)}});
-    result.BuildGpuCatalog();
-    return result;
-}
-
-bool Mg2Pages::IsAncestorOf(const Mg2Pages& next)const{
-    return revision_<=next.revision_&&segmentIdentities_.size()<=next.segmentIdentities_.size()&&
-        std::equal(segmentIdentities_.begin(),segmentIdentities_.end(),next.segmentIdentities_.begin());
-}
-bool Mg2Pages::IsPrefixOf(const Mg2Pages& next)const{
-    return metadataEpoch_==next.metadataEpoch_&&pages_.size()<=next.pages_.size()&&IsAncestorOf(next);
-}
-
-std::shared_ptr<const Mg2Pages> Mg2Pages::Extend(const Mg2Pages& segment,
-    std::span<const std::pair<uint32_t,uint32_t>> meshRemap)const{
-    if(segment.pages_.empty()||segment.retiredClusters_)Fail("MG2 empty or retired catalog segment");
-    const auto checked=[](uint64_t base,uint64_t count,uint64_t limit){
-        if(base>limit||count>limit-base)Fail("MG2 catalog append ABI");
-        return uint32_t(base+count);
-    };
-    // Seal the last tile of each existing stream, including non-power-of-two
-    // Vertex strides. New data cannot change a tile mapped by an older cut.
-    const auto alignedElements=[&](SourceStream stream,uint32_t count){
-        const auto step=SourceTileBytes/std::gcd(SourceTileBytes,SourceStride(stream));
-        return checked(0,((uint64_t(count)+step-1u)/step)*step,UINT32_MAX);
-    };
-    const uint32_t vertexBase=alignedElements(SourceStream::Vertices,vertexCount_);
-    const uint32_t indexBase=alignedElements(SourceStream::Indices,indexCount_);
-    const uint32_t vertexEnd=checked(vertexBase,segment.vertexCount_,UINT32_MAX);
-    const uint32_t indexEnd=checked(indexBase,segment.indexCount_,UINT32_MAX);
-    const uint32_t pageBase=checked(0,pages_.size(),INT32_MAX);
-    checked(pageBase,segment.pages_.size(),INT32_MAX);
-    const uint32_t idBase=nextClusterId_;
-    const uint32_t idEnd=checked(idBase,segment.nextClusterId_,UINT32_MAX-1u);
-    const uint32_t clusterBase=checked(0,gpuClusters_.size(),UINT32_MAX-1u);
-    checked(clusterBase,segment.gpuClusters_.size(),UINT32_MAX-1u);
-    const uint32_t nodeBase=checked(0,gpuNodes_.size(),UINT32_MAX-1u);
-    checked(nodeBase,segment.gpuNodes_.size(),UINT32_MAX-1u);
-    const uint32_t structuralBase=checked(0,gpuStructural_.size(),UINT32_MAX-1u);
-    checked(structuralBase,segment.gpuStructural_.size(),UINT32_MAX-1u);
-    if(sourceBytes_>UINT64_MAX-segment.sourceBytes_||revision_==UINT64_MAX)
-        Fail("MG2 catalog size overflow");
-    std::unordered_map<uint32_t,uint32_t> remap;
-    for(const auto& [from,to]:meshRemap)
-        if(to>=Mg2ResidentKeyBit||!remap.emplace(from,to).second)
-            Fail("MG2 invalid segment mesh remap");
-    const auto meshId=[&](uint32_t id){
-        if(const auto found=remap.find(id);found!=remap.end())return found->second;
-        return id;
-    };
-    std::unordered_set<uint32_t> used,localMeshes;
-    for(const auto& page:segment.pages_)if(localMeshes.insert(page->mesh).second){
-        const auto id=meshId(page->mesh);
-        if(id>=Mg2ResidentKeyBit||gpuMeshes_.contains(id)||pagesByMesh_.contains(id)||
-           structuralPages_.contains(id)||retiredMeshes_.contains(id)||!used.insert(id).second)
-            Fail("MG2 representation ID already registered");
-    }
-    for(const auto& [from,to]:remap)if(!localMeshes.contains(from))
-        Fail("MG2 unused segment mesh remap");
-    // Copy the metadata snapshot, not the original vertex/index payloads.
-    // All writes below affect only the new snapshot; a failed append cannot
-    // change the live catalog or its CLAS/BLAS keys.
-    auto next=std::shared_ptr<Mg2Pages>(new Mg2Pages(*this));
-    next->pages_.reserve(pages_.size()+segment.pages_.size());
-    for(const auto& old:segment.pages_){
-        auto page=std::make_shared<Page>(*old);
-        page->mesh=meshId(page->mesh);
-        for(auto& cluster:page->clusters){
-            cluster.id+=idBase;
-            if(cluster.refined>=0)cluster.refined+=int(pageBase);
-            cluster.sourceFirstVertex+=vertexBase;
-            cluster.sourceFirstIndex+=indexBase;
-        }
-        next->pages_.push_back(std::move(page));
-    }
-    next->hasParent_.insert(next->hasParent_.end(),segment.hasParent_.begin(),segment.hasParent_.end());
-    for(const auto& [mesh,groups]:segment.pagesByMesh_){
-        auto& dst=next->pagesByMesh_[meshId(mesh)];
-        for(const auto index:groups)dst.push_back(pageBase+index);
-    }
-    for(const auto& [mesh,groups]:segment.structuralPages_){
-        auto& dst=next->structuralPages_[meshId(mesh)];
-        for(const auto index:groups)dst.push_back(pageBase+index);
-    }
-    for(const auto& [page,local]:segment.sourceClusters_)
-        next->sourceClusters_.emplace_back(pageBase+page,local);
-    for(size_t j=0;j<segment.gpuPages_.size();++j){
-        auto page=segment.gpuPages_[j];
-        if(page.firstId!=UINT32_MAX)page.firstId+=idBase;
-        if(!segment.pages_[j]->structural)page.firstCluster+=clusterBase;
-        next->gpuPages_.push_back(page);
-    }
-    for(auto cluster:segment.gpuClusters_){
-        cluster.page+=pageBase;
-        if(cluster.refined!=UINT32_MAX)cluster.refined+=pageBase;
-        next->gpuClusters_.push_back(cluster);
-    }
-    for(auto node:segment.gpuNodes_){
-        if(node.page!=UINT32_MAX)node.page+=pageBase;
-        node.escape+=nodeBase;
-        next->gpuNodes_.push_back(node);
-    }
-    for(auto page:segment.gpuStructural_)next->gpuStructural_.push_back(page+pageBase);
-    for(const auto& [mesh,old]:segment.gpuMeshes_){
-        auto range=old;
-        range.first+=clusterBase;
-        range.structuralFirst+=structuralBase;
-        range.nodeRoot+=nodeBase;range.nodeEnd+=nodeBase;
-        next->gpuMeshes_.emplace(meshId(mesh),range);
-    }
-    next->vertexCount_=vertexEnd;next->indexCount_=indexEnd;
-    next->sourceSegments_.push_back({
-        {uint64_t(vertexBase)*sizeof(Vertex),uint64_t(indexBase)*sizeof(uint32_t)},
-        {next->SourceVirtualBytes(SourceStream::Vertices),next->SourceVirtualBytes(SourceStream::Indices)}});
-
-    next->nextClusterId_=idEnd;
-    next->clusterRefsById_.resize(idEnd,{SIZE_MAX,SIZE_MAX});
-    for(size_t id=0;id<segment.clusterRefsById_.size();++id){
-        const auto [page,local]=segment.clusterRefsById_[id];
-        if(page!=SIZE_MAX)next->clusterRefsById_[idBase+id]={pageBase+page,local};
-    }
-    next->segmentIdentities_.push_back(std::make_shared<const SegmentIdentity>());
-    next->sourceBytes_+=segment.sourceBytes_;
-    ++next->revision_;
-    return next;
-}
-
-std::shared_ptr<const Mg2Pages> Mg2Pages::RetireMeshes(std::span<const uint32_t> ids)const{
-    auto next=std::shared_ptr<Mg2Pages>(new Mg2Pages(*this));
-    bool changed=false;
-    for(const auto id:ids){
-        if(next->retiredMeshes_.contains(id))continue;
-        const auto retirePages=[&](auto& index){
-            const auto found=index.find(id);
-            if(found==index.end())return;
-            for(const auto p:found->second){
-                const auto& page=next->pages_.at(p);
-                if(!page||page->mesh!=id)Fail("MG2 retirement page identity");
-                for(const auto& cluster:page->clusters){
-                    if(cluster.id>=next->nextClusterId_)Fail("MG2 retirement cluster identity");
-                    if(cluster.id>=next->retiredClusterFlags_.size())
-                        next->retiredClusterFlags_.resize(size_t(cluster.id)+1u,0u);
-                    if(next->retiredClusterFlags_[cluster.id])Fail("MG2 duplicate retirement");
-                    next->retiredClusterFlags_[cluster.id]=1u;
-                    ++next->retiredClusters_;
-                    const auto bytes=uint64_t(cluster.vertices.size())*sizeof(Vertex)+cluster.indices.size();
-                    if(bytes>next->sourceBytes_)Fail("MG2 retirement source accounting");
-                    next->sourceBytes_-=bytes;
-                }
-                next->pages_[p].reset();
-            }
-            index.erase(found);changed=true;
-        };
-        retirePages(next->pagesByMesh_);
-        retirePages(next->structuralPages_);
-        next->gpuMeshes_.erase(id);
-        next->retiredMeshes_.insert(id); // never recycle a published identity
-    }
-    if(changed){
-        // Keep address high-water marks and GPU indices stable. Only remove
-        // packing references to dead source payload, preserving sorted order.
-        std::erase_if(next->sourceClusters_,[&](const auto& ref){return !next->pages_[ref.first];});
-        if(next->revision_==UINT64_MAX)Fail("MG2 catalog revision overflow");
-        ++next->revision_;
-        // Amortize worker-side rebuild; not a world or residency limit.
-        const auto dead=std::ranges::count(next->pages_,std::shared_ptr<Page>{});
-        if(dead&&uint64_t(dead)*4u>=next->pages_.size())next->CompactRetiredMetadata();
-    }
-    return next;
-}
-
-void Mg2Pages::CompactRetiredMetadata(){
-    const size_t before=pages_.size();
-    std::vector<size_t> remap(before,SIZE_MAX);
-    std::vector<std::shared_ptr<Page>> live;
-    std::vector<uint8_t> parents;
-    for(size_t i=0;i<before;++i)if(pages_[i]){
-        remap[i]=live.size();live.push_back(pages_[i]);parents.push_back(hasParent_[i]);
-    }
-    // Copy only pages whose refinement ordinals change. Cluster IDs and
-    // source addresses stay stable for every already published generation.
-    for(auto& page:live){
-        bool moved=false;
-        for(const auto& c:page->clusters)if(c.refined>=0){
-            const auto target=remap.at(size_t(c.refined));
-            if(target==SIZE_MAX)Fail("MG2 live refinement points to retired page");
-            moved|=target!=size_t(c.refined);
-        }
-        if(moved){
-            page=std::make_shared<Page>(*page);
-            for(auto& c:page->clusters)if(c.refined>=0)c.refined=int(remap.at(size_t(c.refined)));
-        }
-    }
-    const auto remapIndex=[&](auto& index){
-        for(auto& [mesh,groups]:index)for(auto& id:groups){
-            id=remap.at(id);if(id==SIZE_MAX)Fail("MG2 live mesh index retired");
-        }
-    };
-    remapIndex(pagesByMesh_);remapIndex(structuralPages_);
-    for(auto& [page,local]:sourceClusters_){page=remap.at(page);if(page==SIZE_MAX)Fail("MG2 live source retired");}
-    pages_.swap(live);hasParent_.swap(parents);
-    std::vector<Mg2GpuPage>().swap(gpuPages_);
-    std::vector<Mg2GpuCluster>().swap(gpuClusters_);
-    std::vector<Mg2GpuNode>().swap(gpuNodes_);
-    std::vector<uint32_t>().swap(gpuStructural_);
-    gpuMeshes_.clear();
-    BuildGpuCatalog();
-    if(metadataEpoch_==UINT64_MAX)Fail("MG2 metadata epoch exhausted");
-    ++metadataEpoch_;
-    char line[192];std::snprintf(line,sizeof(line),"lod23_metadata_compact pages_before=%zu pages_live=%zu source_addresses_unchanged=1\r\n",before,pages_.size());
-    DiagnosticLine(line);
-}
-
-bool Mg2Pages::SourceRangeLive(SourceStream stream,uint64_t first,uint64_t bytes)const{
-    if(!bytes||first>=SourceBytes(stream))return false;
-    const bool indices=stream==SourceStream::Indices;
-    const auto start=[&](const auto& ref){
-        const auto& c=pages_[ref.first]->clusters[ref.second];
-        return indices?uint64_t(c.sourceFirstIndex)*sizeof(uint32_t):
-            uint64_t(c.sourceFirstVertex)*sizeof(Vertex);
-    };
-    const auto end=[&](const auto& ref){
-        const auto& c=pages_[ref.first]->clusters[ref.second];
-        return start(ref)+(indices?uint64_t(c.indices.size())*sizeof(uint32_t):
-            uint64_t(c.vertices.size())*sizeof(Vertex));
-    };
-    const auto it=std::partition_point(sourceClusters_.begin(),sourceClusters_.end(),
-        [&](const auto& ref){return end(ref)<=first;});
-    return it!=sourceClusters_.end()&&start(*it)-std::min(start(*it),first)<bytes;
-}
-
-void Mg2Pages::PackSourceTile(SourceStream stream,uint64_t byteOffset,std::span<std::byte> destination)const{
+void Mg2Pages::PackSourceTile(uint64_t byteOffset,std::span<std::byte> destination)const{
     if(destination.size()!=SourceTileBytes||byteOffset%SourceTileBytes||
-       byteOffset>=SourceVirtualBytes(stream))Fail("MG2 source tile range");
+       byteOffset>=SourceVirtualBytes())Fail("MG2 source tile range");
     std::fill(destination.begin(),destination.end(),std::byte{});
-    const bool indices=stream==SourceStream::Indices;
-    const uint64_t first=byteOffset;
+    const bool indices=byteOffset>=SourceIndexOffset();
+    const uint64_t first=indices?byteOffset-SourceIndexOffset():byteOffset;
     const uint64_t last=first+destination.size();
     const auto get=[&](const auto& ref)->const Cluster&{
-        return pages_[ref.first]->clusters[ref.second];
+        return pages_[ref.first].clusters[ref.second];
     };
     const auto start=[&](const Cluster& c)->uint64_t{
         return indices?uint64_t(c.sourceFirstIndex)*sizeof(uint32_t):
@@ -789,8 +485,8 @@ void Mg2Pages::PackSourceTile(SourceStream stream,uint64_t byteOffset,std::span<
     }
 }
 void Mg2Pages::AppendOpacityTriangles(uint32_t mesh,std::vector<std::array<XMFLOAT2,3>>& out)const{
-    for(const auto& page:pages_)if(page&&page->mesh==mesh&&!page->opaque)
-        for(const auto& cluster:page->clusters)
+    for(const auto& page:pages_)if(page.mesh==mesh&&!page.opaque)
+        for(const auto& cluster:page.clusters)
             for(size_t i=0;i<cluster.indices.size();i+=3)
                 out.push_back({cluster.vertices[cluster.indices[i]].uv,
                     cluster.vertices[cluster.indices[i+1]].uv,cluster.vertices[cluster.indices[i+2]].uv});
@@ -807,8 +503,7 @@ bool Mg2Pages::RegistryMesh(uint32_t mesh,Mg2GpuRegistryEntry& entry)const{
     return true;
 }
 Mg2LodCut Mg2Pages::Select(std::span<const Mg2GpuRegistryEntry> requests,uint64_t scratchWords,float errorPixels,
-    const Mg2GpuDispatch& dispatch,std::span<const uint32_t> previous,std::span<const Mg2InstanceRoute> previousRoutes,
-    std::span<const Mg2InstanceRoute> frozenRoutes)const{
+    const Mg2GpuDispatch& dispatch,std::span<const uint32_t> previous,std::span<const Mg2InstanceRoute> previousRoutes)const{
     Mg2LodCut result;
     if(scratchWords+requests.size()+4u>UINT32_MAX||requests.size()>(UINT32_MAX-4u)/2u)
         throw std::length_error("MG2 GPU selection address range");
@@ -817,7 +512,7 @@ Mg2LodCut Mg2Pages::Select(std::span<const Mg2GpuRegistryEntry> requests,uint64_
     struct Variant {std::vector<Selected> clusters;uint32_t part{UINT32_MAX};};
     std::map<std::vector<uint32_t>,Variant> variants;
     std::vector<std::pair<Mg2InstanceRoute,Variant*>> assignments;
-    assignments.reserve(requests.size()+frozenRoutes.size());
+    assignments.reserve(requests.size());
     // Decode compact cuts against persistent camera-independent metadata.
     if(!requests.empty()){
         const size_t headerWords=4u+2u*requests.size();
@@ -846,16 +541,14 @@ Mg2LodCut Mg2Pages::Select(std::span<const Mg2GpuRegistryEntry> requests,uint64_
                 const auto appendLocal=[&](uint32_t local){
                     if(local>=request.count)Fail("MG2 GPU selection cluster range");
                     const auto& c=gpuClusters_.at(size_t(request.first)+local);
-                    if(!pages_.at(c.page))Fail("MG2 stale retired cluster selection");
-                    const auto& page=*pages_[c.page];append(page,page.clusters[c.local]);
+                    const auto& page=pages_[c.page];append(page,page.clusters[c.local]);
                 };
                 if(structural){
                     const size_t index=size_t(structural-1u);
-                    const auto rootPage=gpuClusters_.at(request.first).page;
-                    if(encoding||index>=pages_.size()||!pages_[index]||!pages_[index]->structural||
-                       !pages_.at(rootPage)||pages_[index]->mesh!=pages_[rootPage]->mesh)
+                    if(encoding||index>=pages_.size()||!pages_[index].structural||
+                       pages_[index].mesh!=pages_[gpuClusters_[request.first].page].mesh)
                         Fail("MG2 GPU structural selection");
-                    for(const auto& cluster:pages_[index]->clusters)append(*pages_[index],cluster);
+                    for(const auto& cluster:pages_[index].clusters)append(pages_[index],cluster);
                 }else{
                     const size_t count=encoding&0x7fffffffu;
                     if(count>used-offset-2u)Fail("MG2 GPU compact payload");
@@ -890,39 +583,6 @@ Mg2LodCut Mg2Pages::Select(std::span<const Mg2GpuRegistryEntry> requests,uint64_
         }
         if(unique!=words[1])Fail("MG2 GPU unique count");
     }
-    // Covered descendants retain the last published variant for immediate
-    // fallback. They have no GPU registry entry, no DAG visit and no
-    // compact readback row. Rejoin their immutable variant by cluster ID,
-    // once per distinct frozen variant, not once per descendant geometry.
-    if(!frozenRoutes.empty()){
-        std::vector<std::span<const uint32_t>> prior;
-        for(size_t cursor=0;cursor<previous.size();){
-            const auto count=previous[cursor++];
-            if(!count||count>previous.size()-cursor)Fail("MG2 frozen prior variant");
-            prior.push_back(previous.subspan(cursor,count));cursor+=count;
-        }
-        std::vector<Variant*> resolved(prior.size());
-        for(const auto& route:frozenRoutes){
-            if(route[3]>=prior.size()||Mg2IsCollectiveKey(route))Fail("MG2 frozen route identity");
-            auto*& variant=resolved[route[3]];
-            if(!variant){
-                const auto ids=prior[route[3]];
-                auto [it,inserted]=variants.try_emplace(std::vector<uint32_t>(ids.begin(),ids.end()));
-                variant=&it->second;
-                if(inserted)for(const auto id:ids){
-                    if(!ClusterLive(id)||id>=clusterRefsById_.size())Fail("MG2 frozen retired cluster");
-                    const auto [page,local]=clusterRefsById_[id];
-                    if(page>=pages_.size()||!pages_[page]||
-                       local>=pages_[page]->clusters.size())Fail("MG2 frozen source cluster");
-                    const auto& source=*pages_[page];
-                    variant->clusters.push_back({&source,&source.clusters[local]});
-                }
-            }
-            if(variant->clusters.empty()||variant->clusters.front().page->mesh!=(route[2]&~Mg2ResidentKeyBit))
-                Fail("MG2 frozen mesh mismatch");
-            assignments.emplace_back(route,variant);
-        }
-    }
     // Stable ordinals independent of instance traversal order.
     std::unordered_set<uint32_t> acceptedMeshes;
     for(auto& [ids,variant]:variants){
@@ -936,7 +596,7 @@ Mg2LodCut Mg2Pages::Select(std::span<const Mg2GpuRegistryEntry> requests,uint64_
     for(auto& [key,variant]:assignments){
         key[3]=variant->part;result.routes.push_back(key);
     }
-    if(result.routes.size()!=uint64_t(result.eligible)+frozenRoutes.size())Fail("MG2: incomplete coverage");
+    if(result.routes.size()!=result.eligible)Fail("MG2: incomplete coverage");
     result.selectedRoutes=uint32_t(result.routes.size());
     std::sort(result.routes.begin(),result.routes.end());
     const bool sameGeometry=std::ranges::equal(result.selection,previous);
