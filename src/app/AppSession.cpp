@@ -1634,8 +1634,13 @@ struct PrismBenchmark {
         baseline.solarVisibility=SceneSolarVisibility::Adaptive;
         graphics.SetDlssScale(0.f);
         graphics.EnableDepthDiagnostics();
-        if(lod)DiagnosticLine("lod_version=1 extents=20 warmup_s=6 blocks=5 block_s=16 segment_s=4 walk_kmh=5 jump_windows=1 sun_time=8 dlss=off msaa=1 journal=ram gpu_join=frame_id scene_masks=raster_mg2_ray lights=unchanged resident=unchanged ray_slots=retained\r\n");
-        else DiagnosticLine("prism_version=3 walk_center_offset_m=16 warmup_s=6 blocks=24 block_s=3 walk_kmh=5 yaw_deg=0 pitch_deg=0 sun_time=8 dlss=off msaa=1 journal=ram gpu_join=frame_id scene_masks=camera_only ray_scene=unchanged land=non_tree_non_logo depth_only=scene_color_draws_off resident_sample_period=72\r\n");
+        if(lod){
+            char line[320];
+            std::snprintf(line,sizeof(line),
+                "lod_version=1 extents=%u warmup_s=6 blocks=5 block_s=16 segment_s=4 walk_kmh=5 jump_windows=1 sun_time=8 dlss=off msaa=1 journal=ram gpu_join=frame_id scene_masks=raster_mg2_ray lights=unchanged resident=unchanged ray_slots=retained\r\n",
+                LodExtents);
+            DiagnosticLine(line);
+        }else DiagnosticLine("prism_version=3 walk_center_offset_m=16 warmup_s=6 blocks=24 block_s=3 walk_kmh=5 yaw_deg=0 pitch_deg=0 sun_time=8 dlss=off msaa=1 journal=ram gpu_join=frame_id scene_masks=camera_only ray_scene=unchanged land=non_tree_non_logo depth_only=scene_color_draws_off resident_sample_period=72\r\n");
         Apply(graphics,-1);
     }
     void Apply(Graphics& graphics,int block){
@@ -1983,7 +1988,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool prismTest=LaunchSessionMode()==SessionMode::Prism||lodTest;
     if(prismTest&&(!scene.solarSystem||!building||automated||diagnosticLogPath.empty()))Fail("PRISM requires live VR campus and diagnostic log");
     PrismBenchmark prismBenchmark{lodTest};
-    if(lodTest&&(!building||building->PublishedContinentSteps()!=LodExtents))Fail("LOD requires 20 published extents");
+    if(lodTest&&(!building||building->PublishedContinentSteps()!=LodExtents))Fail("LOD published extent count");
+    const auto lodRouteExtent=lodTest?building->LodRouteExtent(LodRouteReferenceExtents):XMFLOAT4{};
+    if(lodTest&&!(lodRouteExtent.w>0.f))Fail("LOD route bounds");
+    const auto lodOpticalSteps=lodTest?std::optional<uint32_t>{LodRouteReferenceExtents}:std::nullopt;
     const uint32_t sphereCount=scene.sphereObjectOffsets.empty()?1u:uint32_t(scene.sphereObjectOffsets.size()-1u);
     const bool paired=sphereCount>1u;
     PostMessageW(window,OutputWindowMessage,0,0);
@@ -2096,10 +2104,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }
     if(sunTest)mappings.EnableFixedSessionTour(8.);
     if(lodTest){
-        const auto extent=building->LodExtent();
-        if(!(extent.w>0.f))Fail("LOD extent bounds");
-        mappings.EnableLodTour(extent);
-        char line[256];std::snprintf(line,sizeof(line),"lod_extent published=%u center_x=%.3f center_z=%.3f ground_y=%.3f radius=%.3f\r\n",building->PublishedContinentSteps(),extent.x,extent.y,extent.z,extent.w);DiagnosticLine(line);
+        mappings.EnableLodTour(lodRouteExtent);
+        char line[256];
+        std::snprintf(line,sizeof(line),
+            "lod_extent published=%u center_x=%.3f center_z=%.3f ground_y=%.3f radius=%.3f route_reference_extents=%u\r\n",
+            building->PublishedContinentSteps(),lodRouteExtent.x,lodRouteExtent.y,lodRouteExtent.z,
+            lodRouteExtent.w,LodRouteReferenceExtents);
+        DiagnosticLine(line);
     }else if(prismTest)mappings.EnablePrismTour();
     if(scene.solarSystem&&!automated){
         if(!navigation.valid||targetMode){
@@ -2109,7 +2120,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             auto sessionSpawn=spawn;
             const auto body=SolarBodyToCosmos(0u,SolarBody(0u,0.));
             if(targetMode)sessionSpawn=TargetCalibration::Spawn(building->Pilot());
-            else if(lodTest)sessionSpawn=LodPose(0.,building->LodExtent());
+            else if(lodTest)sessionSpawn=LodPose(0.,lodRouteExtent);
             else if(prismTest)sessionSpawn=PrismPose(0.);
             else if(sessionTour)sessionSpawn=SessionForwardTourPose(0.,0.);
             else if(sessionMode==SessionMode::Cosmos){
@@ -2301,7 +2312,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             // Tick has already selected the local territory with the original
             // streaming reach. Only the camera and compositor use this extent.
             const float residencyReach=frame.input.farClipMeters;
-            frame.input.farClipMeters=building->OpticalFarMeters(frame.input.head.p,residencyReach);
+            frame.input.farClipMeters=building->OpticalFarMeters(frame.input.head.p,residencyReach,lodOpticalSteps);
             if(frame.input.farClipMeters!=lastOpticalFar){
                 char line[192];std::snprintf(line,sizeof(line),"sf8_optical far_m=%.0f residency_input_m=%.0f steps=%u\r\n",
                     frame.input.farClipMeters,residencyReach,building->ContinentSteps());DiagnosticLine(line);
@@ -2757,7 +2768,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             building->Install(*campusScene,world,worktop?&*worktop:nullptr,pbr?&*pbr:nullptr);
             MarkDiagnosticStartupProgress();
             DiagnosticLine("mg2_phase=building_install_ready\r\n");
-            if(LaunchSessionMode()==SessionMode::Lod){
+            if(LaunchSessionMode()==SessionMode::Lod&&LodExtents!=0u){
                 DiagnosticLine("lod_extent_prepare=begin\r\n");MarkDiagnosticStartupProgress();
                 building->PrepareLodExtent(world,LodExtents);
                 DiagnosticLine("lod_extent_prepare=ready\r\n");MarkDiagnosticStartupProgress();

@@ -53,9 +53,9 @@ public:
     uint32_t ContinentSteps()const noexcept{return expansion_.Steps();}
     uint32_t PublishedContinentSteps()const noexcept{return expansion_.PublishedSteps();}
     void PrepareLodExtent(WorldRegistry& world,uint32_t count){expansion_.PrepareDiagnosticExtent(world,count);}
-    XMFLOAT4 LodExtent()const noexcept{return expansion_.FogExtent();}
-    float OpticalFarMeters(XMFLOAT3 viewer,float minimum)const noexcept{
-        double reach=expansion_.OpticalReach(viewer);
+    XMFLOAT4 LodRouteExtent(uint32_t referenceSteps)const noexcept{return expansion_.ExtentBounds(referenceSteps);}
+    float OpticalFarMeters(XMFLOAT3 viewer,float minimum,std::optional<uint32_t> referenceSteps={})const noexcept{
+        double reach=expansion_.OpticalReach(viewer,referenceSteps);
         for(const auto& letter:letters_){
             const auto& d=letter->Definition();
             for(float x:{0.f,d.width})for(float y:{d.Elevation(-1),d.height})for(float z:{0.f,d.depth})
