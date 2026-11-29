@@ -1,0 +1,147 @@
+﻿OASIS RTX investigation
+session=20261128-192448-399-lod-33408
+revision=7cf4ad16615f3dca5171654c5c9b17d2b34cf3ad
+exe_sha256=45AA1686CDF58267C7EBEE87E8AD96BC9AB4C319B18E4F7727E088F6649368A2
+mode=lod
+profile=nvml
+lod_complete=True
+lod_segments=20
+startup_submitted_logged=21
+first_submit=xr_startup_end xr=108 prepared=1 submitted=1
+last_submit=xr_startup_end xr=128 prepared=1 submitted=1
+--- engine error / DRED / stall ---
+dred_enabled=1
+lod_result=complete
+blocage_ms=2000 etape=fermeture derniere_image=2789
+blocage_ms=7000 etape=fermeture derniere_image=2789
+resultat=termine
+--- startup / publication (first 20, last 40) ---
+mg2_a18_queue role=direct type=0 foreground=1 baseline=0 high_supported=1 priority=100 policy=foreground_high probe_hr=0x00000000 high_create_hr=0x00000000
+mg2_a18_queue role=compute type=2 foreground=1 baseline=0 high_supported=1 priority=100 policy=foreground_high probe_hr=0x00000000 high_create_hr=0x00000000
+mg2_a18_queue role=copy type=3 foreground=1 baseline=0 high_supported=1 priority=100 policy=foreground_high probe_hr=0x00000000 high_create_hr=0x00000000
+mg2_a18_queue role=mg2_producer type=0 foreground=0 baseline=0 high_supported=0 priority=0 policy=background_normal probe_hr=0x00000001 high_create_hr=0x00000001
+lod_block=0 scene=all mask=15
+gpu_startup phase=begin xr=57 render=0 direct=88/88 compute=0/0 copy=0/0
+gpu_startup phase=begin xr=58 render=0 direct=88/88 compute=0/0 copy=0/0
+lod23_select_stage end=clear ms=12.168 packets=32
+lod23_select_stage end=prepare ms=1.457 packets=41
+lod23_select_stage end=traverse ms=26.421 packets=170
+lod23_select_stage end=compact ms=1.387 packets=179
+gpu_startup phase=begin xr=59 render=0 direct=88/88 compute=0/0 copy=0/0
+gpu_startup phase=begin xr=60 render=0 direct=88/88 compute=0/0 copy=0/0
+gpu_startup phase=begin xr=61 render=0 direct=88/88 compute=0/0 copy=0/0
+gpu_startup phase=begin xr=62 render=0 direct=88/88 compute=0/0 copy=0/0
+gpu_startup phase=begin xr=63 render=0 direct=88/88 compute=0/0 copy=0/0
+gpu_startup phase=begin xr=64 render=0 direct=88/88 compute=0/0 copy=0/0
+gpu_startup phase=begin xr=65 render=0 direct=88/88 compute=0/0 copy=0/0
+gpu_startup phase=begin xr=66 render=0 direct=88/88 compute=0/0 copy=0/0
+gpu_startup phase=begin xr=67 render=0 direct=88/88 compute=0/0 copy=0/0
+lod23_select_stage end=traverse ms=264.674 packets=174
+lod23_select_stage end=compact ms=15.231 packets=183
+mg2_a17 valid=1 backend=2 route_only=0 new_clas=219 new_blas=1 address_readback_bytes=0 timestamp_readback_bytes=24 fence_complete=1 gpu_address_slots=1843
+lod23_territorial_publish raster_nodes=0 ray_nodes=0 raster_routes=0 ray_routes=0 raster_suppressed=0 ray_suppressed=0 parked_both=0
+lod23_select_stage end=clear ms=56.199 packets=32
+lod23_select_stage end=prepare ms=24.241 packets=41
+lod23_select_stage end=traverse ms=243.645 packets=174
+lod23_select_stage end=compact ms=11.298 packets=183
+mg2_a17 valid=1 backend=2 route_only=0 new_clas=160 new_blas=2 address_readback_bytes=0 timestamp_readback_bytes=24 fence_complete=1 gpu_address_slots=1858
+lod23_territorial_publish raster_nodes=0 ray_nodes=0 raster_routes=0 ray_routes=0 raster_suppressed=0 ray_suppressed=0 parked_both=0
+lod23_select_stage end=clear ms=49.836 packets=32
+lod23_select_stage end=prepare ms=28.522 packets=41
+lod23_select_stage end=traverse ms=247.422 packets=174
+lod23_select_stage end=compact ms=10.948 packets=183
+mg2_a17 valid=1 backend=2 route_only=0 new_clas=0 new_blas=0 address_readback_bytes=0 timestamp_readback_bytes=24 fence_complete=1 gpu_address_slots=1848
+lod23_territorial_publish raster_nodes=0 ray_nodes=0 raster_routes=0 ray_routes=0 raster_suppressed=0 ray_suppressed=0 parked_both=0
+lod23_select_stage end=clear ms=49.793 packets=32
+lod23_select_stage end=prepare ms=25.691 packets=41
+lod23_select_stage end=traverse ms=231.444 packets=174
+lod23_select_stage end=compact ms=20.254 packets=183
+lod23_select_stage end=clear ms=72.270 packets=32
+lod23_select_stage end=prepare ms=13.449 packets=41
+lod23_select_stage end=traverse ms=235.614 packets=174
+lod23_select_stage end=compact ms=13.211 packets=183
+lod23_select_stage end=clear ms=52.074 packets=32
+lod23_select_stage end=prepare ms=27.333 packets=41
+lod23_select_stage end=traverse ms=230.443 packets=174
+lod23_select_stage end=compact ms=20.218 packets=183
+lod23_select_stage end=clear ms=51.879 packets=32
+lod23_select_stage end=prepare ms=29.486 packets=41
+lod23_select_stage end=traverse ms=247.738 packets=174
+lod23_select_stage end=compact ms=11.030 packets=183
+lod23_select_stage end=clear ms=61.459 packets=32
+lod23_select_stage end=prepare ms=17.439 packets=41
+lod23_select_stage end=traverse ms=242.529 packets=174
+lod23_select_stage end=compact ms=12.665 packets=183
+lod23_select_stage end=clear ms=51.543 packets=32
+lod23_select_stage end=prepare ms=17.560 packets=41
+lod23_select_stage end=traverse ms=239.077 packets=174
+lod23_select_stage end=compact ms=20.491 packets=183
+event_query_Application=No events were found that match the specified selection criteria.
+event_query_System=No events were found that match the specified selection criteria.
+shader_binary_count=195
+shader_manifest_sha256=D43D6CD98309D55F607B680EF9002276CC07EA731339BFC0C3533D97440DD24C
+shader_source_tree=8547f63c32aba8e560a719088e76eeb88d501023
+meta_ipc_version=
+engine_complete=True
+crash_evidence=False
+--- collector metadata ---
+{
+    "profile":  "nvml",
+    "status":  "captured",
+    "started_utc":  "2026-11-29T00:24:48.4112622Z",
+    "application_exit_code":  0,
+    "application_start_utc":  "2026-11-29T00:24:48.6360244Z",
+    "application_end_utc":  "2026-11-29T00:27:54.2757658Z",
+    "application_seconds":  185.63,
+    "application_pid":  32732,
+    "error":  null,
+    "nvml":  {
+                 "status":  "captured",
+                 "device":  {
+                                "uuid":  "GPU-993fc954-e72f-e287-92a3-28e1858bf576",
+                                "pci":  "00000000:01:00.0",
+                                "name":  "NVIDIA GeForce RTX 5060 Ti",
+                                "driver":  "621.01"
+                            },
+                 "fields":  [
+                                "timestamp",
+                                "uuid",
+                                "pci.bus_id",
+                                "name",
+                                "driver_version",
+                                "pstate",
+                                "utilization.gpu",
+                                "utilization.memory",
+                                "memory.total",
+                                "memory.used",
+                                "memory.free",
+                                "temperature.gpu",
+                                "power.draw",
+                                "clocks.current.graphics",
+                                "clocks.current.sm",
+                                "clocks.current.memory",
+                                "pcie.link.gen.current",
+                                "pcie.link.width.current",
+                                "clocks_event_reasons.active"
+                            ],
+                 "start_utc":  "2026-11-29T00:24:48.5980751Z",
+                 "error":  null,
+                 "pid":  10016,
+                 "stop_utc":  "2026-11-29T00:27:54.2836349Z",
+                 "cpu_seconds":  0.359375,
+                 "exited_before_stop":  false,
+                 "exit_code":  null,
+                 "samples":  185,
+                 "stderr_tail":  [
+
+                                 ],
+                 "coverage_complete":  true,
+                 "first_sample_utc":  "2026-11-29T00:24:48.7170000Z",
+                 "last_sample_utc":  "2026-11-29T00:27:53.4930000Z",
+                 "interval_s_min":  1.003,
+                 "interval_s_max":  1.03,
+                 "interval_s_mean":  1.0042173913043455
+             },
+    "ended_utc":  "2026-11-29T00:27:54.3992342Z",
+    "coverage_complete":  true
+}
