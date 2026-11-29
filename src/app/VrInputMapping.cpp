@@ -211,9 +211,8 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
                 solarPassage_.Resume(lastSolarRaw_,*raw,input,solarRecenterPending_,!aboard,anchorPending_);
                 if(solarRecenterPending_){
                     const auto after=solarPassage_.LocalHead();
-                    char line[320];std::snprintf(line,sizeof(line),"pedestrian_recenter xr=%llu before=%.3f,%.3f,%.3f after=%.3f,%.3f,%.3f continent_steps=%u\r\n",
-                        static_cast<unsigned long long>(input.frameId),before.x,before.y,before.z,after.x,after.y,after.z,
-                        building_?building_->ContinentSteps():0u);DiagnosticLine(line);
+                    char line[320];std::snprintf(line,sizeof(line),"pedestrian_recenter xr=%llu before=%.3f,%.3f,%.3f after=%.3f,%.3f,%.3f\r\n",
+                        static_cast<unsigned long long>(input.frameId),before.x,before.y,before.z,after.x,after.y,after.z);DiagnosticLine(line);
                 }
                 if(aboard){
                     if(anchorPending_)shuttle_->Reanchor(lastSolarRaw_,*raw);
