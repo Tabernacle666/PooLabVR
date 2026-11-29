@@ -91,6 +91,13 @@ VrTravel StandardVrInput::Locomotion(const FrameInput& input,const Pose& raw,FXM
         const float grip=std::clamp(input.Analog(StandardVrActions().grab,0u),0.f,1.f);
         const float boost=solarSystem_?1.f+19.f*grip:1.f;
         shift=Scale(Add(Scale(right,move.x),Scale(forward,move.y)),locomotion_.speed*boost*float(dt));
+        // Independent benchmark input: use the ordinary focused locomotion
+        // step, not the LOD/PRISM branch or an absolute camera trajectory.
+        if(benchmarkForward_&&!freeFlight){
+            const double step=(5./3.6)*dt;
+            shift.x=0.f;shift.z=float(step);
+            benchmarkCommanded_+=step;
+        }
         yaw=turn.x*locomotion_.yawSpeed*float(dt);
         if(freeFlight)pitch=-turn.y*locomotion_.yawSpeed*float(dt);
     }

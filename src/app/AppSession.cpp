@@ -204,10 +204,10 @@ bool StartDiagnostic(const std::wstring& directory){
             }
         }catch(...){rtxTimeline=false;}
     }
-    bufferLoopLog=IsSessionForwardTour(mode)||mode==SessionMode::Prism||mode==SessionMode::Lod;
+    bufferLoopLog=IsSessionForwardTour(mode)||mode==SessionMode::Prism||mode==SessionMode::Lod||IsBench(mode);
     if(mode==SessionMode::Walk)walkLog.resize(128u*1024u*1024u);
     if(mode==SessionMode::Prism)walkLog.resize(32u*1024u*1024u);
-    if(mode==SessionMode::Lod)walkLog.resize(64u*1024u*1024u);
+    if(mode==SessionMode::Lod||IsBench(mode))walkLog.resize(64u*1024u*1024u);
     DiagnosticLine("OASIS\r\n");
     if(rtxVerbose)DiagnosticLine(rtxTimeline?"rtx_timeline=enabled\r\n":"rtx_timeline=disabled\r\n");
     SYSTEMTIME now{};GetLocalTime(&now);
@@ -297,7 +297,7 @@ struct DiagnosticCapture {
     std::wstring path;
     bool interactive{},requested{},attempted{},captured{},dlssLoopCompleted{},sphereBaselineCompleted{},sunCompleted{};
     int64_t firstFrame{};
-    bool mg2{},loopCompleted{},prismCompleted{};
+    bool mg2{},loopCompleted{},prismCompleted{},benchCompleted{};
     std::optional<Pose> sessionForestSpawn;
     std::future<bool> captureWriter;
     void ResetPending(){if(!attempted){firstFrame=0;requested=false;}}
@@ -1972,7 +1972,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool automated=automatedDlss||sphereDiagnostic;
     const bool targetMode=LaunchSessionMode()==SessionMode::Target;
     if(targetMode&&(!scene.solarSystem||!building||!shuttleAssets||automated))Fail("Target requires OASIS campus and shuttle");
-    const bool cosmosRooftop=LaunchSessionMode()==SessionMode::Cosmos&&scene.solarSystem&&building&&!automated;
+    const bool benchTest=IsBench(LaunchSessionMode());
+    const bool benchGround=LaunchSessionMode()==SessionMode::Bench;
+    if(benchTest&&(!scene.solarSystem||!building||automated||diagnosticLogPath.empty()))
+        Fail("Benchmark requires live VR campus and log");
+    const bool cosmosRooftop=(LaunchSessionMode()==SessionMode::Cosmos||LaunchSessionMode()==SessionMode::BenchRoof)&&scene.solarSystem&&building&&!automated;
     if(targetMode||cosmosRooftop)shuttle.SetParkingPosition(TargetCalibration::Parking(building->Pilot()));
     const bool sunTest=LaunchSessionMode()==SessionMode::Sun;
     if(sunTest&&(!scene.solarSystem||!building||automated))Fail("Fixed benchmark requires live OASIS campus");
@@ -2051,9 +2055,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     SessionTrace sessionTrace;
     Mg2Trace mg2Trace;
     CutSessionTrace cutTrace;
-    graphics.SetCutDiagnostic(sessionTraceEnabled&&!routeTest);
+    graphics.SetCutDiagnostic(sessionTraceEnabled&&!routeTest&&!benchTest);
     graphics.SetOpticalDiagnostic(prismTest);
-    DlssDiagnosticCapture dlssTrace{!sphereDiagnostic&&!diagnosticLogPath.empty()&&!routeTest};
+    DlssDiagnosticCapture dlssTrace{!sphereDiagnostic&&!diagnosticLogPath.empty()&&!routeTest&&!benchTest};
     graphics.SetDlssDiagnostic(dlssTrace.enabled);
     if(automatedDlss){
         DiagnosticLine("dlss_loop=preparation_sdk\r\n");
@@ -2122,7 +2126,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(targetMode)sessionSpawn=TargetCalibration::Spawn(building->Pilot());
             else if(prismTest)sessionSpawn=PrismPose(0.);
             else if(sessionTour)sessionSpawn=SessionForwardTourPose(0.,0.);
-            else if(sessionMode==SessionMode::Cosmos){
+            else if(benchGround){
+                // Same initial world location as legacy LOD, no LOD code.
+                const auto eye=LodWalkStart(building->LodExtent());
+                if(!building->GroundHeight(eye))Fail("Benchmark ground start has no support");
+                sessionSpawn=SolarLookAt(eye,Add(eye,{0.f,0.f,1.f}));
+            }
+            else if(sessionMode==SessionMode::Cosmos||sessionMode==SessionMode::BenchRoof){
                 if(building){
                     // Reuse the authored rooftop and its actual helicopter pad.
                     const auto roofEye=TargetCalibration::Spawn(building->Pilot()).p;
@@ -2144,6 +2154,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=attente_image\r\n");FlushDiagnostic();
     int64_t menuClick=0;bool finishCapture=false,exitInitiated=false;
+    int64_t benchOrigin=0,benchLastSubmit=0;
+    uint64_t benchSubmitted=0,benchAttempts=0;
+    int benchLastSecond=-1;
+    XMFLOAT3 benchStart{};
+    if(benchTest)DiagnosticLine(benchGround?
+        "bench_version=1 spawn=ground warmup_s=10 measure_s=180 command=world_plus_z_5kmh journal=ram observer=cpu\r\n":
+        "bench_version=1 spawn=roof warmup_s=10 measure_s=180 command=manual journal=ram observer=cpu\r\n");
     ULONGLONG exitRequestedAt=0;
     bool pageUpHeld=false,pageDownHeld=false,wasAboard=false,hadAvionics=false;
     BasaltStroke laser;
@@ -2332,16 +2349,16 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             timing.ms[DlssDiagnosticCapture::Acquire]=dlssTrace.Elapsed(started);
             if(rtxTimeline)RtxCpuSpan("XR.LocateAcquire",frame.input.frameId,started);
             if(acquired){
-                if(!sunTest&&!routeTest&&!sessionTour&&!buildingTour&&(!automated||captureLoopFrame||
+                if(!sunTest&&!routeTest&&!benchTest&&!sessionTour&&!buildingTour&&(!automated||captureLoopFrame||
                     (calibration&&calibration->CaptureReady()))&&!exitInitiated)
                     diagnostic.BeforeRender(graphics,automated,diagnostic.mg2&&building&&
                         frame.input.insideSphere==0u&&building->ResidentWorktops()>0u);
                 if(feedback&&!sessionTour&&!prismTest&&!automated&&!exitInitiated)liveCapture.Prepare(graphics);
                 started=stamp();
                 if(sessionTraceEnabled)MarkSession(SessionStage::Render);
-                if(sessionTraceEnabled&&!sessionTour&&!routeTest)cutTrace.Collect(graphics);
+                if(sessionTraceEnabled&&!sessionTour&&!routeTest&&!benchTest)cutTrace.Collect(graphics);
                 graphics.Render(frame);
-                if(sessionTraceEnabled&&!sessionTour&&!routeTest)sessionTrace.LogDepthMode(graphics);
+                if(sessionTraceEnabled&&!sessionTour&&!routeTest&&!benchTest)sessionTrace.LogDepthMode(graphics);
                 if(feedback&&!sessionTour&&!prismTest&&!automated)liveCapture.Submitted(graphics);
                 timing.ms[DlssDiagnosticCapture::Render]=dlssTrace.Elapsed(started);
                 if(rtxTimeline)RtxCpuSpan("Graphics.Render",frame.input.frameId,started);
@@ -2379,9 +2396,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(!sessionTour&&!sunTest&&!prismTest&&!sphereDiagnostic&&!exitInitiated&&!orbit.Apply(graphics,atmosphere))DiagnosticLine("orbit_profil=echec_ecriture\r\n");
             if(dlssTrace.enabled||sessionTraceEnabled){
                 timing.ms[DlssDiagnosticCapture::Update]=dlssTrace.Elapsed(started);
-                const auto state=lodTest?DlssDiagnosticState{}:graphics.GetDlssDiagnostic();
+                const auto state=(lodTest||benchTest)?DlssDiagnosticState{}:graphics.GetDlssDiagnostic();
                 if(dlssTrace.enabled)dlssTrace.Record(timing,before,state,frame.input.frameId);
-                if(sessionTraceEnabled&&!sunTest&&!routeTest){
+                if(sessionTraceEnabled&&!sunTest&&!routeTest&&!benchTest){
             
                     const auto metrics=graphics.GetMetrics();
                     sessionTrace.Record(timing,state,metrics,frame.input.frameId,graphics,frame.viewCount,
@@ -2399,7 +2416,56 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(frame.submitted)
             navigation={frame.input.head,true,frame.input.insideSphere!=Invalid};
         if(sessionTraceEnabled)MarkSession(SessionStage::Capture);
-        if(routeTest){
+        if(benchTest){
+            sessionFrame.store(frame.input.frameId,std::memory_order_relaxed);
+            const bool submitted=frame.ready&&frame.tracked&&frame.submitted&&!frame.captureOnly;
+            const auto now=QpcCounter();
+            if(submitted){
+                frameSeen.store(true,std::memory_order_release);
+                if(!benchOrigin){benchOrigin=now;benchStart=frame.input.head.p;}
+            }
+            if(benchOrigin&&!exitInitiated&&!finishCapture){
+                const double elapsed=QpcSeconds(now-benchOrigin);
+                const bool measuring=elapsed>=BenchWarmupSeconds&&elapsed<BenchWarmupSeconds+BenchMeasureSeconds;
+                mappings.SetBenchmarkForward(benchGround&&measuring&&elapsed<BenchWarmupSeconds+BenchMeasureSeconds);
+                const double interval=submitted&&benchLastSubmit?1000.*QpcSeconds(now-benchLastSubmit):-1.;
+                if(submitted)benchLastSubmit=now;
+                if(measuring){++benchAttempts;if(submitted)++benchSubmitted;}
+                const auto& head=frame.input.head;
+                char line[768];
+                std::snprintf(line,sizeof(line),
+                    "bench_image=%llu elapsed_s=%.6f measure=%u wanted=%u prepared=%u submitted=%u interval_ms=%.4f prep_ms=%.3f render_ms=%.3f head_x=%.6f head_y=%.6f head_z=%.6f head_qx=%.6f head_qy=%.6f head_qz=%.6f head_qw=%.6f camera_tiles=%u camera_instances=%u mg2_pages=%u mg2_clusters=%u mg2_triangles=%u mg2_failure=%u command_m=%.4f\r\n",
+                    static_cast<unsigned long long>(frame.input.frameId),elapsed,unsigned(measuring),
+                    unsigned(timing.wanted),unsigned(timing.prepared),unsigned(submitted),interval,
+                    timing.ms[DlssDiagnosticCapture::Prepare],timing.ms[DlssDiagnosticCapture::Render],
+                    head.p.x,head.p.y,head.p.z,head.q.x,head.q.y,head.q.z,head.q.w,
+                    frame.cameraTiles,frame.cameraInstances,frame.forestPages,frame.forestClusters,
+                    frame.forestTriangles,unsigned(frame.forestRequestFailed),mappings.BenchmarkCommanded());
+                DiagnosticLine(line);
+                if(submitted&&int(elapsed)!=benchLastSecond){
+                    benchLastSecond=int(elapsed);
+                    const auto metrics=graphics.GetMetrics();
+                    const auto mg2=graphics.GetMg2ClusterStatus();
+                    const auto state=graphics.GetRenderingState();
+                    std::snprintf(line,sizeof(line),
+                        "bench_sample=%llu elapsed_s=%.3f mg2_publications=%u mg2_pending=%u ptlas_slots=%u width=%u height=%u dlss=%u solar=%u reflections=%u vram_mio=%llu budget_mio=%llu\r\n",
+                        static_cast<unsigned long long>(frame.input.frameId),elapsed,mg2.publications,
+                        unsigned(state.dxrForestBuildPending),state.dxrRaySlots,state.width,state.height,
+                        unsigned(state.dlss),unsigned(state.applied.solarVisibility),unsigned(state.applied.reflections),
+                        static_cast<unsigned long long>(metrics.vramUsed>>20),static_cast<unsigned long long>(metrics.vramBudget>>20));
+                    DiagnosticLine(line);
+                }
+                if(elapsed>=BenchWarmupSeconds+BenchMeasureSeconds){
+                    mappings.SetBenchmarkForward(false);
+                    diagnostic.benchCompleted=benchSubmitted>0&&!loopLogLost.load(std::memory_order_relaxed);
+                    std::snprintf(line,sizeof(line),
+                        "bench_end elapsed_s=%.6f measured_attempts=%llu measured_submitted=%llu commanded_m=%.4f head_delta_z_m=%.4f complete=%u\r\n",
+                        elapsed,static_cast<unsigned long long>(benchAttempts),static_cast<unsigned long long>(benchSubmitted),
+                        mappings.BenchmarkCommanded(),head.p.z-benchStart.z,unsigned(diagnostic.benchCompleted));
+                    DiagnosticLine(line);finishCapture=true;
+                }
+            }
+        }else if(routeTest){
             sessionFrame.store(frame.input.frameId,std::memory_order_relaxed);
             if(frame.submitted){frameSeen.store(true,std::memory_order_release);mappings.StartPrismTour();
                 if(rtxTimeline&&!rtxTourStarted){rtxTourStarted=true;RtxTimelineRecord("rtx_benchmark_start");}
@@ -2442,7 +2508,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(sessionTraceEnabled)MarkSession(SessionStage::Shutdown);
     graphics.WaitIdle();
     if(calibration){calibration->Collect(graphics);diagnostic.sphereBaselineCompleted=calibration->Write();}
-    if(sessionTraceEnabled&&!lodTest){cutTrace.Collect(graphics,true);if(!sunTest&&!prismTest){sessionTrace.CollectOptical(graphics,true);sessionTrace.CollectDepth(graphics,true);}}
+    if(sessionTraceEnabled&&!lodTest&&!benchTest){cutTrace.Collect(graphics,true);if(!sunTest&&!prismTest){sessionTrace.CollectOptical(graphics,true);sessionTrace.CollectDepth(graphics,true);}}
     if(sessionTour)diagnostic.loopCompleted=sessionTrace.FinishLoop();
     if(routeTest)diagnostic.prismCompleted=prismBenchmark.Finish(graphics,diagnostic.prismCompleted);
     graphics.UnloadScene();
@@ -2796,6 +2862,11 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     if(IsSessionForwardTour(LaunchSessionMode())){
         DiagnosticLine(diagnostic.loopCompleted?"resultat=termine\r\n":"resultat=loop_invalide\r\n");
         return diagnostic.loopCompleted?0:1;
+    }
+    if(IsBench(LaunchSessionMode())){
+        const bool complete=diagnostic.benchCompleted&&!loopLogLost.load(std::memory_order_relaxed);
+        DiagnosticLine(complete?"bench_result=complete\r\nresultat=termine\r\n":"bench_result=incomplete\r\nresultat=bench_incomplet\r\n");
+        return complete?0:1;
     }
     if(LaunchSessionMode()==SessionMode::Prism||LaunchSessionMode()==SessionMode::Lod){
         DiagnosticLine(diagnostic.prismCompleted?"resultat=termine\r\n":LaunchSessionMode()==SessionMode::Lod?"resultat=lod_incomplet\r\n":"resultat=prism_incomplet\r\n");

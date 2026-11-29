@@ -47,6 +47,8 @@ class StandardVrInput {
     int64_t prismOrigin_{};
     double prismElapsed_{};
     bool lodTour_{};
+    bool benchmarkForward_{};
+    double benchmarkCommanded_{};
     float lodDistance_{};
     double sessionTourElapsed_{},sessionTourOrigin_{-1.},sessionTourDuration_{24.};
 
@@ -65,6 +67,8 @@ public:
     void EnableFixedSessionTour(double seconds) noexcept {sessionTour_=true;sessionTourFixed_=true;sessionTourElapsed_=seconds;}
     void StartSessionTour() noexcept {sessionTourStarted_=true;}
     void EnablePrismTour() noexcept {sessionTour_=true;prismTour_=true;}
+    void SetBenchmarkForward(bool enabled)noexcept{benchmarkForward_=enabled;}
+    double BenchmarkCommanded()const noexcept{return benchmarkCommanded_;}
     void EnableLodTour() noexcept {lodTour_=true;prismElapsed_=-1.;}
     void StartPrismTour() noexcept {if(!prismOrigin_)prismOrigin_=QpcCounter();}
     double PrismElapsed()const noexcept{return prismElapsed_;}

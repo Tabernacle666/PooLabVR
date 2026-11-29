@@ -2,8 +2,8 @@ param([switch]$Build, [string]$Mode = 'cosmos', [switch]$Nsight, [switch]$Auto, 
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Mode)) { $Mode = 'cosmos' }
 $Mode = $Mode.ToLowerInvariant()
-if ($Mode -notin @('cosmos','foret','bureau','hall','loop','walk','sun','prism','lod','target')) {
-    Write-Host 'Usage: pull_compile_run.bat ou run.bat cosmos|foret|bureau|loop|walk|sun|prism|lod|target'
+if ($Mode -notin @('cosmos','foret','bureau','hall','loop','walk','sun','prism','lod','bench','benchroof','target')) {
+    Write-Host 'Usage: pull_compile_run.bat ou run.bat cosmos|foret|bureau|loop|walk|sun|prism|lod|bench|benchroof|target'
     exit 2
 }
 $repo = Split-Path -Parent $PSScriptRoot
@@ -82,7 +82,7 @@ try {
         }
     }
     if (!$buildCompatible) {
-        if ($Mode -in @('loop','walk','prism','lod')) { throw "Diagnostic $Mode refuse : executable non identifie ou entrees de compilation differentes. Utiliser pull_compile_run.bat $Mode." }
+        if ($Mode -in @('loop','walk','prism','lod','bench','benchroof')) { throw "Diagnostic $Mode refuse : executable non identifie ou entrees de compilation differentes. Utiliser pull_compile_run.bat $Mode." }
         Write-Host 'Attention : executable non identifie ou entrees de compilation differentes. Compilation volontairement ignoree.'
     }
     $env:OASIS_SOURCE_DIRTY = '0'
@@ -90,7 +90,7 @@ try {
     if ($LASTEXITCODE -ne 0) { $env:OASIS_SOURCE_DIRTY = '1' }
     & git diff --cached --quiet
     if ($LASTEXITCODE -ne 0) { $env:OASIS_SOURCE_DIRTY = '1' }
-    if ($Mode -in @('loop','walk','prism','lod') -and $env:OASIS_SOURCE_DIRTY -ne '0') { throw 'Loop refuse : sources modifiees. Committer avant le diagnostic.' }
+    if ($Mode -in @('loop','walk','prism','lod','bench','benchroof') -and $env:OASIS_SOURCE_DIRTY -ne '0') { throw 'Loop refuse : sources modifiees. Committer avant le diagnostic.' }
     $env:OASIS_SESSION_MODE = $Mode
     $env:OASIS_RTX_VERBOSE = if ($VerboseRtx) {'1'} else {'0'}
     $env:OASIS_RTX_TIMELINE = if ($rtxProfile -eq 'timeline') {'1'} else {'0'}
