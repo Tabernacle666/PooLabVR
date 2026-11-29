@@ -135,7 +135,7 @@ function Invoke-RtxDirect([string]$Exe,[string]$Bin,[string]$Folder,[string]$Pro
     $m=[ordered]@{profile=$Profile;status='unavailable';started_utc=(Get-RtxUtc);application_exit_code=$null;application_start_utc=$null;application_end_utc=$null;application_seconds=$null;application_pid=$null;error=$null}
     $nv=$null;$af=$null
     try {
-        if ($Profile -eq 'nvml') {$nv=Start-RtxNvml $dir}
+        if ($Profile -in @('nvml','timeline')) {$nv=Start-RtxNvml $dir}
         if ($Profile -eq 'aftermath') {
             $af=Get-RtxAftermath $dir
             if (!$af.roots.Count) {Write-Host 'Aftermath non configure: voir PLAN_RTX.md. OASIS sera lance normalement.'}
@@ -189,7 +189,7 @@ function Write-RtxSummary([string]$Folder,[string]$Bin,$Meta,$Profile) {
         $submitted=@($entries -match '^xr_startup_end.*submitted=1')
         $lines+=@('startup_submitted_logged='+$submitted.Count)
         if ($submitted.Count) {$lines+=@(('first_submit='+$submitted[0]),('last_submit='+$submitted[-1]))}
-        $errors=@($entries -match '^(erreur|dred_|blocage_ms|reprise=|lod_result=|resultat=)')
+        $errors=@($entries -match '^(erreur|dred_|blocage_ms|reprise=|lod_result=|resultat=|rtx_stop_request |rtx_timeline=)')
         $crashEvidence=[bool]($errors -match '^erreur=|^dred_begin')
         $lines+=@('--- engine error / DRED / stall ---')+$errors
         $lines+=@('--- startup / publication (first 20, last 40) ---')
@@ -234,6 +234,27 @@ function Write-RtxSummary([string]$Folder,[string]$Bin,$Meta,$Profile) {
         $lines+=@(('shader_source_tree='+$Meta.shader_source_tree),('meta_ipc_version='+$Meta.meta_ipc_version))
     } catch {$lines+=('provenance_error='+$_.Exception.Message)}
     if ($Profile.aftermath -and $Profile.aftermath.status -eq 'dump_available') {$Meta.crash_evidence=$true}
+    if ($Meta.rtx_profile -eq 'timeline') {
+        $traceLog=Join-Path $dir 'timeline.log'
+        $Meta['timeline_status']='unavailable'
+        if (Test-Path -LiteralPath $traceLog -PathType Leaf) {
+            $python=Get-Command python.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            $py=Get-Command py.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+            $script=Join-Path $PSScriptRoot 'RtxTimeline.py'
+            $old=$ErrorActionPreference
+            try {
+                $ErrorActionPreference='Continue'
+                if ($py) {$output=@(& $py.Source -3 $script $traceLog 2>&1)}
+                elseif ($python) {$output=@(& $python.Source $script $traceLog 2>&1)}
+                else {throw 'Python 3 unavailable; raw timeline kept locally'}
+                $exitCode=$LASTEXITCODE
+                $output | ForEach-Object {$_.ToString()} | Set-Content -LiteralPath (Join-Path $Folder 'rtx-timeline-summary.log') -Encoding UTF8
+                $Meta.timeline_status=if ($exitCode -eq 0) {'exported'} else {'partial_or_failed'}
+            } catch {$Meta['timeline_error']=$_.Exception.Message}
+            finally {$ErrorActionPreference=$old}
+        }
+        $lines+=('timeline_status='+$Meta.timeline_status)
+    }
     $lines+=@(('engine_complete='+$Meta.engine_complete),('crash_evidence='+$Meta.crash_evidence),'--- collector metadata ---',($Profile | ConvertTo-Json -Depth 8))
     $lines | Set-Content -LiteralPath (Join-Path $Folder 'rtx-summary.log') -Encoding UTF8
 }

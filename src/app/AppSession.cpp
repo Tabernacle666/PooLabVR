@@ -61,9 +61,68 @@ namespace {
     size_t loopLogSize{};
     std::atomic<bool> loopLogLost{};
     bool bufferLoopLog{};
+    bool rtxVerbose{},rtxTimeline{};
+    std::wstring rtxTimelinePath;
+    std::vector<char> rtxJournal;
+    SRWLOCK rtxJournalLock=SRWLOCK_INIT;
+    size_t rtxJournalSize{};
+    std::atomic<uint64_t> rtxJournalLost{};
+    bool RtxEnvFlag(const wchar_t* name)noexcept{
+        wchar_t value[4]{};
+        return GetEnvironmentVariableW(name,value,4)==1&&value[0]==L'1';
+    }
+    bool TimelineMarker(const char* text) noexcept {
+        constexpr const char* prefixes[]={"etape=","mg2_phase=","lod_extent_prepare=","sf8_publish ","cache_cpu ","startup_checkpoint=","mg2_a13_growth ","lod21_patrimony ","lod_block=","lod_segment ","lod_result=","prism_result=","resultat=","blocage_ms=","reprise=","mg2_a17 valid=","lod23_select_stage ","lod23_territorial_publish ","xr_startup_","gpu_startup ","rtx_stop_request ","erreur=","dred_begin","dred_end"};
+        for(const char* prefix:prefixes)if(std::strncmp(text,prefix,std::strlen(prefix))==0)return true;
+        return false;
+    }
+}
+bool RtxVerboseEnabled() noexcept{return rtxVerbose;}
+bool RtxTimelineEnabled() noexcept{return rtxTimeline;}
+void RtxTimelineRecord(const char* text) noexcept {
+    if(!rtxTimeline)return;
+    char prefix[96];
+    const int pn=std::snprintf(prefix,sizeof(prefix),"qpc=%lld tid=%lu ",static_cast<long long>(QpcCounter()),static_cast<unsigned long>(GetCurrentThreadId()));
+    if(pn<=0||size_t(pn)>=sizeof(prefix))return;
+    const size_t n=std::strcspn(text,"\r\n");
+    if(!TryAcquireSRWLockExclusive(&rtxJournalLock)){rtxJournalLost.fetch_add(1,std::memory_order_relaxed);return;}
+    const size_t bytes=size_t(pn)+n+2;
+    if(bytes<=rtxJournal.size()-rtxJournalSize){
+        auto* out=rtxJournal.data()+rtxJournalSize;
+        std::memcpy(out,prefix,size_t(pn));
+        std::memcpy(out+pn,text,n);
+        std::memcpy(out+pn+n,"\r\n",2);
+        rtxJournalSize+=bytes;
+    }else rtxJournalLost.fetch_add(1,std::memory_order_relaxed);
+    ReleaseSRWLockExclusive(&rtxJournalLock);
+}
+namespace {
+    void RtxCpuSpan(const char* name,uint64_t frame,int64_t begin)noexcept{
+        if(!rtxTimeline||!begin)return;
+        const auto end=QpcCounter();
+        char line[192];
+        std::snprintf(line,sizeof(line),"rtx_cpu_span name=%s xr=%llu begin_qpc=%lld end_qpc=%lld",
+            name,static_cast<unsigned long long>(frame),static_cast<long long>(begin),static_cast<long long>(end));
+        RtxTimelineRecord(line);
+    }
+    void FlushRtxTimeline() noexcept {
+        if(!rtxTimeline||!TryAcquireSRWLockExclusive(&rtxJournalLock))return;
+        HANDLE file=CreateFileW(rtxTimelinePath.c_str(),GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(file!=INVALID_HANDLE_VALUE){
+            DWORD written=0;
+            const bool ok=WriteFile(file,rtxJournal.data(),DWORD(rtxJournalSize),&written,nullptr)&&written==rtxJournalSize;
+            if(ok){
+                char footer[100];const int n=std::snprintf(footer,sizeof(footer),"rtx_timeline_lost=%llu\r\n",static_cast<unsigned long long>(rtxJournalLost.load(std::memory_order_relaxed)));
+                if(n>0&&size_t(n)<sizeof(footer)){DWORD ignored=0;WriteFile(file,footer,DWORD(n),&ignored,nullptr);}
+            }
+            CloseHandle(file);
+        }
+        ReleaseSRWLockExclusive(&rtxJournalLock);
+    }
 }
 void DiagnosticLine(const char* text) noexcept {
     if(diagnosticLogPath.empty())return;
+    if(rtxTimeline&&TimelineMarker(text))RtxTimelineRecord(text);
     if(bufferLoopLog){
         const size_t n=std::strlen(text);
         if(!TryAcquireSRWLockExclusive(&loopLogLock)){
@@ -82,6 +141,7 @@ void DiagnosticLine(const char* text) noexcept {
     DWORD written=0;WriteFile(file,text,DWORD(std::strlen(text)),&written,nullptr);CloseHandle(file);
 }
 bool FlushDiagnostic() noexcept {
+    // Preserve the original diagnostic before the optional timeline.
     if(!bufferLoopLog||diagnosticLogPath.empty())return true;
     // Called after render.join(), or on forced termination. Never wait for a stalled writer.
     if(!TryAcquireSRWLockExclusive(&loopLogLock))return false;
@@ -99,6 +159,8 @@ bool FlushDiagnostic() noexcept {
         CloseHandle(file);
     }
     ReleaseSRWLockExclusive(&loopLogLock);
+    // Only existing flush sites; no file IO added to the per-frame path.
+    FlushRtxTimeline();
     return ok;
 }
 void DiagnosticFailure(const char* text) noexcept {
@@ -123,11 +185,31 @@ bool StartDiagnostic(const std::wstring& directory){
     if(file==INVALID_HANDLE_VALUE)return false;
     CloseHandle(file);diagnosticLogPath=path;failureSink=DiagnosticFailure;startupCheckpointSink=DiagnosticStartupCheckpoint;
     const auto mode=LaunchSessionMode();
+    rtxVerbose=RtxEnvFlag(L"OASIS_RTX_VERBOSE");
+    if(rtxVerbose&&RtxEnvFlag(L"OASIS_RTX_TIMELINE")&&(mode==SessionMode::Lod||mode==SessionMode::Prism)){
+        try{
+            std::error_code timelineError;
+            std::filesystem::create_directories(std::filesystem::path(directory)/L"rtx",timelineError);
+            if(!timelineError){
+                rtxTimelinePath=directory+L"\\rtx\\timeline.log";
+                // Diagnostic storage only, independent of the original journal.
+                rtxJournal.resize(64u*1024u*1024u);
+                rtxTimeline=true;
+                FILETIME utc{};const auto q0=QpcCounter();GetSystemTimePreciseAsFileTime(&utc);const auto q1=QpcCounter();
+                ULARGE_INTEGER ft{};ft.LowPart=utc.dwLowDateTime;ft.HighPart=utc.dwHighDateTime;
+                char anchor[240];std::snprintf(anchor,sizeof(anchor),"rtx_anchor qpc_mid=%lld frequency=%lld utc_filetime=%llu bracket_ticks=%lld",
+                    static_cast<long long>(q0+(q1-q0)/2),static_cast<long long>(QpcFrequency()),
+                    static_cast<unsigned long long>(ft.QuadPart),static_cast<long long>(q1-q0));
+                RtxTimelineRecord(anchor);
+            }
+        }catch(...){rtxTimeline=false;}
+    }
     bufferLoopLog=IsSessionForwardTour(mode)||mode==SessionMode::Prism||mode==SessionMode::Lod;
     if(mode==SessionMode::Walk)walkLog.resize(128u*1024u*1024u);
     if(mode==SessionMode::Prism)walkLog.resize(32u*1024u*1024u);
     if(mode==SessionMode::Lod)walkLog.resize(64u*1024u*1024u);
     DiagnosticLine("OASIS\r\n");
+    if(rtxVerbose)DiagnosticLine(rtxTimeline?"rtx_timeline=enabled\r\n":"rtx_timeline=disabled\r\n");
     SYSTEMTIME now{};GetLocalTime(&now);
     char line[160];std::snprintf(line,sizeof(line),"date=%04u-%02u-%02u %02u:%02u:%02u\r\n",unsigned(now.wYear),unsigned(now.wMonth),unsigned(now.wDay),unsigned(now.wHour),unsigned(now.wMinute),unsigned(now.wSecond));DiagnosticLine(line);
     char revision[80]{};const DWORD n=GetEnvironmentVariableA("OASIS_SOURCE_REVISION",revision,DWORD(sizeof(revision)));
@@ -2063,6 +2145,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     double previousBuildingTime=0.;
     auto stamp=[&]{return sphereDiagnostic||sessionTraceEnabled?QpcCounter():dlssTrace.Stamp();};
     unsigned startupXrAttempts=0;
+    bool rtxTourStarted=false;
     float lastOpticalFar=0.f;
     continentKeyPresses.exchange(0u,std::memory_order_relaxed);
     while(!xr.ExitRequested()){
@@ -2080,8 +2163,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(sessionTraceEnabled)MarkSession(SessionStage::Begin);
         const bool startupXrTrace=sessionTraceEnabled&&startupXrAttempts++<128u;
         if(startupXrTrace)DiagnosticLine("xr_startup_begin_enter\r\n");
-        if(!xr.BeginFrame(frame,(dlssTrace.enabled||sessionTraceEnabled||sphereDiagnostic)?&timing.ms[DlssDiagnosticCapture::Wait]:nullptr,
-                          !fixedDiagnosticFraming))continue;
+        const auto rtxBegin=rtxTimeline?QpcCounter():0;
+        const bool began=xr.BeginFrame(frame,(dlssTrace.enabled||sessionTraceEnabled||sphereDiagnostic)?&timing.ms[DlssDiagnosticCapture::Wait]:nullptr,
+                          !fixedDiagnosticFraming);
+        if(rtxTimeline)RtxCpuSpan("XR.BeginFrame",frame.input.frameId,rtxBegin);
+        if(!began)continue;
         if(startupXrTrace){
             char line[256];
             std::snprintf(line,sizeof(line),"xr_startup_begin_return xr=%llu wants_render=%u focused=%u\r\n",
@@ -2173,7 +2259,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 liveCapture.Queue();
             if(frame.input.Pressed(actions.quit,0)){
                 const int64_t now=QpcCounter();
-                if(menuClick&&now-menuClick<=2*QpcFrequency()){stop.store(true,std::memory_order_relaxed);menuClick=0;}
+                if(menuClick&&now-menuClick<=2*QpcFrequency()){stop.store(true,std::memory_order_relaxed);if(rtxVerbose)DiagnosticLine("rtx_stop_request source=vr_menu\r\n");menuClick=0;}
                 else menuClick=now;
             }
         }
@@ -2233,6 +2319,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         timing.prepared=frame.render&&graphics.Prepare(frame.input);
         if(frame.render&&!timing.prepared)frame.presentationFailure=XRFrameFailure::Prepare;
         timing.ms[DlssDiagnosticCapture::Prepare]=dlssTrace.Elapsed(started);
+        if(rtxTimeline)RtxCpuSpan("Graphics.Prepare",frame.input.frameId,started);
         if(timing.prepared){
             started=stamp();
             if(sessionTraceEnabled)MarkSession(SessionStage::Acquire);
@@ -2242,6 +2329,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(calibration)calibration->ApplyView(frame);
             const bool acquired=frame.tracked&&xr.AcquireSwapchains(frame);
             timing.ms[DlssDiagnosticCapture::Acquire]=dlssTrace.Elapsed(started);
+            if(rtxTimeline)RtxCpuSpan("XR.LocateAcquire",frame.input.frameId,started);
             if(acquired){
                 if(!sunTest&&!prismTest&&!sessionTour&&!buildingTour&&(!automated||captureLoopFrame||
                     (calibration&&calibration->CaptureReady()))&&!exitInitiated)
@@ -2255,11 +2343,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 if(sessionTraceEnabled&&!sessionTour&&!prismTest)sessionTrace.LogDepthMode(graphics);
                 if(feedback&&!sessionTour&&!prismTest&&!automated)liveCapture.Submitted(graphics);
                 timing.ms[DlssDiagnosticCapture::Render]=dlssTrace.Elapsed(started);
+                if(rtxTimeline)RtxCpuSpan("Graphics.Render",frame.input.frameId,started);
             }
         }
         started=stamp();
         if(sessionTraceEnabled)MarkSession(SessionStage::Submit);
         xr.EndFrame(frame);
+        if(rtxTimeline)RtxCpuSpan("XR.EndFrame",frame.input.frameId,started);
         if(startupXrTrace){
             char line[192];
             std::snprintf(line,sizeof(line),"xr_startup_end xr=%llu prepared=%u submitted=%u\r\n",
@@ -2310,10 +2400,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(sessionTraceEnabled)MarkSession(SessionStage::Capture);
         if(prismTest){
             sessionFrame.store(frame.input.frameId,std::memory_order_relaxed);
-            if(frame.submitted){frameSeen.store(true,std::memory_order_release);mappings.StartPrismTour();}
+            if(frame.submitted){frameSeen.store(true,std::memory_order_release);mappings.StartPrismTour();
+                if(rtxTimeline&&!rtxTourStarted){rtxTourStarted=true;RtxTimelineRecord("rtx_benchmark_start");}
+            }
             if(!exitInitiated){
                 prismBenchmark.Record(graphics,frame,timing,prismElapsed);
-                if(prismElapsed>=prismBenchmark.Duration()){diagnostic.prismCompleted=true;finishCapture=true;}
+                if(prismElapsed>=prismBenchmark.Duration()){diagnostic.prismCompleted=true;finishCapture=true;if(rtxTimeline)RtxTimelineRecord("rtx_benchmark_end");}
             }
         }else if(sunTest){
             sessionFrame.store(frame.input.frameId,std::memory_order_relaxed);
@@ -2396,7 +2488,7 @@ LoopResult RunDesktop(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND 
         const auto controls=controller.Poll(++frameId,width,height,input.ActionCount(),GetForegroundWindow()==window);
         navigation={controls.input.head,true,controls.input.insideSphere!=Invalid};
         if(controls.toggleDeveloper){developer=!developer;graphics.SetDeveloperMode(developer);}
-        if(controls.quit){stop.store(true,std::memory_order_relaxed);break;}
+        if(controls.quit){stop.store(true,std::memory_order_relaxed);if(rtxVerbose)DiagnosticLine("rtx_stop_request source=desktop_controls\r\n");break;}
         if(controls.toggleOutput){switchOutput=true;break;}
         XRFrame frame{};frame.begun=frame.render=frame.ready=frame.tracked=true;frame.viewCount=1;
         frame.color=desktop.CurrentIndex();frame.depth=0;frame.input=controls.input;
@@ -2793,7 +2885,7 @@ LRESULT CALLBACK OutputWindowProcedure(HWND window,UINT message,WPARAM wparam,LP
         return DefWindowProcW(window,message,wparam,lparam);
     }
     if(message==OutputWindowMessage){ShowWindow(window,wparam?SW_SHOW:SW_HIDE);if(wparam)SetForegroundWindow(window);return 0;}
-    if(message==WM_CLOSE){PostQuitMessage(0);return 0;}
+    if(message==WM_CLOSE){if(rtxVerbose)DiagnosticLine("rtx_stop_request source=WM_CLOSE\r\n");PostQuitMessage(0);return 0;}
     if(message==WM_DESTROY){PostQuitMessage(0);return 0;}
     return DefWindowProcW(window,message,wparam,lparam);
 }

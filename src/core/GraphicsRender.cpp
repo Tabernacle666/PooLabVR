@@ -7,6 +7,7 @@
 
 namespace OASIS {
 void DiagnosticLine(const char*) noexcept;
+bool RtxTimelineEnabled() noexcept;
 namespace {
 float Halton(uint32_t index,uint32_t base){
     float sample=0.f,weight=1.f;
@@ -3345,11 +3346,13 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
             sample.directPassMask=timer.directPassMask;sample.computePassMask=timer.computePassMask;
             sample.dlssScale=useDlss?float(renderWidth)/float(width):0.f;
             sample.dlssCpuMs=dlssCpuMs;
-            if(dlssDiagnosticEnabled){
+            if(dlssDiagnosticEnabled||RtxTimelineEnabled()){
                 std::array<uint32_t,GraphQueueCount> ordinal{};
                 for(const auto& batch:frameGraph.executionBatches){
                     const auto queue=QI(batch.queue);
-                    auto& name=sample.batchNames[queue][ordinal[queue]++];
+                    const auto batchOrdinal=ordinal[queue]++;
+                    if(batchOrdinal>=GpuBatchTimer::MaxBatches)continue;
+                    auto& name=sample.batchNames[queue][batchOrdinal];
                     const auto& first=frameGraph.Node(batch.nodes.front()).name;
                     const auto& last=frameGraph.Node(batch.nodes.back()).name;
                     if(batch.nodes.size()==1u)std::snprintf(name.data(),name.size(),"%s",first.c_str());

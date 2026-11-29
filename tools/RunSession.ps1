@@ -25,8 +25,9 @@ try {
     $rtxProfile=$null
     if ($VerboseRtx) {
         if ($Mode -eq 'target') {throw 'verbose exige une session avec journal, par exemple cosmos ou lod'}
-        $rtxProfile=if ($env:OASIS_RTX_PROFILE) {$env:OASIS_RTX_PROFILE.ToLowerInvariant()} elseif ($Nsight) {'nsight-metrics'} else {'nvml'}
-        if ($rtxProfile -notin @('nvml','aftermath','nsight-wddm','nsight-metrics')) {throw "Unknown RTX profile: $rtxProfile"}
+        $rtxProfile=if ($env:OASIS_RTX_PROFILE) {$env:OASIS_RTX_PROFILE.ToLowerInvariant()} elseif ($Nsight) {'nsight-metrics'} elseif ($Mode -in @('lod','prism')) {'timeline'} else {'nvml'}
+        if ($rtxProfile -notin @('nvml','timeline','aftermath','nsight-wddm','nsight-metrics')) {throw "Unknown RTX profile: $rtxProfile"}
+        if ($rtxProfile -eq 'timeline' -and $Mode -notin @('lod','prism')) {throw 'timeline exige lod ou prism'}
         . (Join-Path $PSScriptRoot 'RtxSession.ps1')
         $Nsight=$rtxProfile -like 'nsight-*'
         if ($Nsight) {
@@ -70,7 +71,7 @@ try {
                 ':(exclude)tools/LaunchSession.ps1', ':(exclude)tools/RunSession.ps1',
                 ':(exclude)tools/RtxSession.ps1', ':(exclude)tools/NsightSession.ps1',
                 ':(exclude)tools/NsightPassive.ps1', ':(exclude)tools/NsightOneClick.ps1',
-                ':(exclude)tools/NsightGpuMetrics.py')
+                ':(exclude)tools/NsightGpuMetrics.py', ':(exclude)tools/RtxTimeline.py')
             & git diff --quiet --no-ext-diff --no-renames $env:OASIS_SOURCE_REVISION $checkoutRevision -- @paths
             if ($LASTEXITCODE -eq 0) {
                 $buildCompatible = $true
@@ -90,6 +91,8 @@ try {
     if ($LASTEXITCODE -ne 0) { $env:OASIS_SOURCE_DIRTY = '1' }
     if ($Mode -in @('loop','walk','prism','lod') -and $env:OASIS_SOURCE_DIRTY -ne '0') { throw 'Loop refuse : sources modifiees. Committer avant le diagnostic.' }
     $env:OASIS_SESSION_MODE = $Mode
+    $env:OASIS_RTX_VERBOSE = if ($VerboseRtx) {'1'} else {'0'}
+    $env:OASIS_RTX_TIMELINE = if ($rtxProfile -eq 'timeline') {'1'} else {'0'}
     if ([string]::IsNullOrWhiteSpace($env:OASIS_BAKE_CACHE)) {
         $env:OASIS_BAKE_CACHE = Join-Path $repo '.oasis-local\cache\session-bake'
     }
