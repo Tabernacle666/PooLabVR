@@ -1,0 +1,10 @@
+﻿{
+    "mode":  "lod",
+    "revision":  "748b5d048368f00a5eef92761b2616d63d4ba4e4",
+    "checkout_revision":  "748b5d048368f00a5eef92761b2616d63d4ba4e4",
+    "exe_sha256":  "748F642F18F582CF4DF41785A0622161EDFB565FA96E0EE6B3527B385BB834BA",
+    "build_compatibility":  "exact_revision",
+    "dirty":  "0",
+    "exit_code":  -1073740791,
+    "date":  "2026-11-29T05:40:03.6939041-05:00"
+}
