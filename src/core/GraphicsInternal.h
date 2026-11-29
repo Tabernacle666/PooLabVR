@@ -566,6 +566,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         // Route-only generations borrow the original geometry descriptors.
         std::shared_ptr<ForestGeneration> geometryOwner;
         uint32_t routeBytes{},variants{};
+        std::array<uint32_t,9> architecturalLevels{};
         Commands commands;
         ComPtr<ID3D12Resource> buildReadback;
         // Shared reserved source resource and fence-owned physical backing.

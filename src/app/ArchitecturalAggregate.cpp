@@ -12,6 +12,7 @@
 #include <cmath>
 #include <fstream>
 #include <map>
+#include <set>
 #include <tuple>
 #include <unordered_set>
 #include <limits>
@@ -23,9 +24,62 @@ using Json=nlohmann::json;
 bool Finite(XMFLOAT3 p){return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z);}
 Json XYZ(XMFLOAT3 p){return Json::array({p.x,p.y,p.z});}
 void Require(bool condition,const char* message){if(!condition)throw std::runtime_error(message);}
+// For a source triangle, the distance to one fixed target triangle is
+// convex. The greatest of the three vertex distances therefore bounds
+// every point of the source triangle. Use this witness in BOTH directions.
+float SegmentDistance2(XMFLOAT3 p,XMFLOAT3 a,XMFLOAT3 b){
+    const auto ab=Sub(b,a);const float d=Dot(ab,ab);
+    const auto v=Sub(p,Add(a,Scale(ab,d>1.e-20f?std::clamp(Dot(Sub(p,a),ab)/d,0.f,1.f):0.f)));
+    return Dot(v,v);
+}
+float TriangleDistance2(XMFLOAT3 p,XMFLOAT3 a,XMFLOAT3 b,XMFLOAT3 c){
+    const auto u=Sub(b,a),v=Sub(c,a),q=Sub(p,a);
+    const float uu=Dot(u,u),uv=Dot(u,v),vv=Dot(v,v),qu=Dot(q,u),qv=Dot(q,v);
+    const float det=uu*vv-uv*uv;
+    if(det>1.e-20f){
+        const float s=(qu*vv-qv*uv)/det,t=(qv*uu-qu*uv)/det;
+        if(s>=0.f&&t>=0.f&&s+t<=1.f){
+            const auto d=Sub(q,Add(Scale(u,s),Scale(v,t)));return Dot(d,d);
+        }
+    }
+    return std::min({SegmentDistance2(p,a,b),SegmentDistance2(p,b,c),SegmentDistance2(p,c,a)});
+}
+float DirectedWitness(const std::vector<Vertex>& v,const std::vector<uint32_t>& from,
+                      const std::vector<uint32_t>& to,float limit){
+    if(to.empty()||uint64_t(from.size()/3)*uint64_t(to.size()/3)>250000u)
+        return std::numeric_limits<float>::infinity();
+    float worst=0.f;const float limit2=limit*limit;
+    for(size_t i=0;i<from.size();i+=3){
+        const auto a=v[from[i]].position,b=v[from[i+1]].position,c=v[from[i+2]].position;
+        float best=std::numeric_limits<float>::infinity();
+        for(size_t j=0;j<to.size();j+=3){
+            const auto x=v[to[j]].position,y=v[to[j+1]].position,z=v[to[j+2]].position;
+            const float e=std::max({TriangleDistance2(a,x,y,z),TriangleDistance2(b,x,y,z),TriangleDistance2(c,x,y,z)});
+            best=std::min(best,e);if(best<=1.e-12f)break;
+        }
+        worst=std::max(worst,best);if(worst>limit2)return std::sqrt(worst)+1.e-5f;
+    }
+    return std::sqrt(worst)+1.e-5f;
+}
+float CertifiedBound(const std::vector<Vertex>& v,const std::vector<uint32_t>& source,
+                     const std::vector<uint32_t>& candidate,float limit){
+    const float a=DirectedWitness(v,source,candidate,limit);
+    if(a>limit)return a;
+    return std::max(a,DirectedWitness(v,candidate,source,limit));
+}
+std::vector<uint32_t> LargestTriangle(const std::vector<Vertex>& v,const std::vector<uint32_t>& ix){
+    float best=-1.f;size_t winner=0;
+    for(size_t i=0;i<ix.size();i+=3){
+        const auto a=Sub(v[ix[i+1]].position,v[ix[i]].position),b=Sub(v[ix[i+2]].position,v[ix[i]].position);
+        const float ab=Dot(a,b),area=Dot(a,a)*Dot(b,b)-ab*ab;
+        if(area>best){best=area;winner=i;}
+    }
+    return {ix[winner],ix[winner+1],ix[winner+2]};
+}
+constexpr std::array<float,8> ArchitecturalBudgets{.02f,.04f,.08f,.12f,.16f,.20f,.24f,.30f};
 }
 ArchitecturalAggregate FabricateArchitecturalAggregate(const SceneData& scene,
-    std::span<const ArchitecturalInput> input,XMFLOAT3 origin,float targetErrorMeters){
+    std::span<const ArchitecturalInput> input,XMFLOAT3 origin,float targetErrorMeters,bool certify){
     Require(Finite(origin)&&std::isfinite(targetErrorMeters)&&targetErrorMeters>=0.f,
         "Invalid architectural aggregate origin/error");
     ArchitecturalAggregate result;result.origin=origin;
@@ -94,23 +148,47 @@ ArchitecturalAggregate FabricateArchitecturalAggregate(const SceneData& scene,
         // same generic attribute-aware simplifier, never a furniture whitelist.
         // Error is an exploratory metric, not a conservative Hausdorff bound.
         std::vector<uint32_t> reduced=indices;
+        const auto& material=scene.materials[o.material];
+        const bool emissive=material.emissionMetallic.x>0.f||material.emissionMetallic.y>0.f||
+            material.emissionMetallic.z>0.f;
         if(!source.context&&!blended&&!(o.flags&StructuralBoxObject)&&
-           scene.materials[o.material].alphaMode==0u&&indices.size()>36&&targetErrorMeters>0.f){
+           material.alphaMode==0u&&indices.size()>(certify?3u:36u)&&targetErrorMeters>0.f&&(!certify||!emissive)){
             static_assert(offsetof(Vertex,uv)==offsetof(Vertex,normal)+sizeof(XMFLOAT3));
             static_assert(offsetof(Vertex,uv1)==offsetof(Vertex,uv)+sizeof(XMFLOAT2));
             constexpr float weights[]{.5f,.5f,.5f,.5f,.5f,.5f,.5f};
             std::vector<uint32_t> candidate(indices.size());
             float metric=0.f;
             const size_t target=std::max<size_t>(3,(indices.size()/12)*3);
-            const size_t count=meshopt_simplifyWithAttributes(candidate.data(),indices.data(),
+            // An extremely small part may be represented by one original
+            // triangle; retain its material and prove its geometric error.
+            if(certify){
+                auto single=LargestTriangle(vertices,indices);
+                const float e=CertifiedBound(vertices,indices,single,targetErrorMeters);
+                if(e<=targetErrorMeters){reduced=std::move(single);group.simplifyMetric=std::max(group.simplifyMetric,e);}
+            }
+            const size_t count=reduced.size()==3?0:meshopt_simplifyWithAttributes(candidate.data(),indices.data(),
                 indices.size(),&vertices.front().position.x,vertices.size(),sizeof(Vertex),
                 &vertices.front().normal.x,sizeof(Vertex),weights,std::size(weights),nullptr,
                 target,targetErrorMeters*OasisSceneUnitsPerMeter,
-                meshopt_SimplifyErrorAbsolute|meshopt_SimplifyLockBorder,&metric);
+                meshopt_SimplifyErrorAbsolute|(certify?0u:meshopt_SimplifyLockBorder),&metric);
             if(count>=3&&count<=indices.size()&&count%3==0&&std::isfinite(metric)&&
                metric<=targetErrorMeters*OasisSceneUnitsPerMeter){
-                candidate.resize(count);reduced=std::move(candidate);
-                group.simplifyMetric=std::max(group.simplifyMetric,metric);
+                candidate.resize(count);
+                const float e=certify?CertifiedBound(vertices,indices,candidate,targetErrorMeters):metric;
+                if(e<=targetErrorMeters&&candidate.size()<reduced.size()){
+                    reduced=std::move(candidate);group.simplifyMetric=std::max(group.simplifyMetric,e);
+                }
+            }
+        }
+        if(certify&&reduced.size()<indices.size()){
+            // One row per distinct source/scale/level/result, not per placement.
+            static std::set<std::tuple<uint32_t,uint32_t,float,float,float,float,size_t>> reported;
+            if(reported.emplace(o.mesh,o.material,o.scale.x,o.scale.y,o.scale.z,targetErrorMeters,reduced.size()).second){
+                const float e=CertifiedBound(vertices,indices,reduced,targetErrorMeters);
+                char line[384];std::snprintf(line,sizeof(line),
+                    "arch_object_candidate mesh=%u material=%u scale=%.5f,%.5f,%.5f budget_m=%.3f bound_m=%.6f triangles_before=%zu triangles_after=%zu\r\n",
+                    o.mesh,o.material,o.scale.x,o.scale.y,o.scale.z,targetErrorMeters,e,indices.size()/3,reduced.size()/3);
+                DiagnosticLine(line);
             }
         }
         for(auto index:indices)group.exactIndices.push_back(first+index);
@@ -394,10 +472,16 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
     // material groups, consider same-mesh subgroups of mixed compositions.
     // They can repeat even when the room's other furniture varies.
     using Key=std::tuple<uint64_t,uint32_t,uint32_t>;
-    std::map<CompositionKey,ArchitecturalComposition> catalogue;
+    std::map<CompositionKey,ArchitecturalComposition> catalogue,coarseCatalogue;
+    const bool variants=GetEnvironmentVariableW(L"OASIS_ARCHITECTURAL_VARIANTS",nullptr,0)!=0;
+    struct SourceAudit {uint64_t instances{},small140{},small260{};float max140{},max260{},maxDiameter{};};
+    std::map<std::pair<uint32_t,uint32_t>,SourceAudit> audit;
+    const float facade=campus.Pilot().Scene({0.f,0.f,0.f}).z;
+    const float eyeY=campus.LodExtent().z+1.52f;
     uint64_t considered=0,eligible=0;
     for(const auto& [tileKey,tile]:tiles){
         std::map<Key,std::vector<ArchitecturalInput>> groups;
+        std::map<std::pair<uint32_t,uint32_t>,std::vector<ArchitecturalInput>> coarseGroups;
         for(const auto& o:tile.objects){
             if(!o.identity||!o.enabled||!(o.flags&BuildingObject)||
                (o.flags&(DynamicObject|DeformedObject|AlphaBlendObject)))continue;
@@ -405,8 +489,22 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
             if(owner==ownership.end()||o.mesh>=scene.meshes.ranges.size()||
                o.material>=scene.materials.size()||scene.materials[o.material].alphaMode!=0u)continue;
             groups[{owner->second,o.material,o.flags}].push_back({o,false});
+            if(variants){
+                coarseGroups[{o.material,o.flags}].push_back({o,false});
+                const auto& b=scene.meshes.ranges[o.mesh].bounds;
+                const float scale=std::max({std::abs(o.scale.x),std::abs(o.scale.y),std::abs(o.scale.z)});
+                const float radius=b.w*scale;
+                const auto center=TransformPoint({b.x,b.y,b.z},XMMatrixScaling(o.scale.x,o.scale.y,o.scale.z)*
+                    Matrix(Pose{{o.position.x,o.position.y,o.position.z},{o.rotation.x,o.rotation.y,o.rotation.z,o.rotation.w}}));
+                const auto projected=[&](float d){return 2.f*radius*982.f/std::max(.001f,Length(Sub(center,{16.f,eyeY,facade-d}))-radius);};
+                auto& a=audit[{o.mesh,o.material}];const float p140=projected(140.f),p260=projected(260.f);
+                ++a.instances;a.small140+=p140<=1.1f;a.small260+=p260<=1.1f;
+                a.max140=std::max(a.max140,p140);a.max260=std::max(a.max260,p260);
+                a.maxDiameter=std::max(a.maxDiameter,2.f*radius);
+            }
             ++eligible;
         }
+        if(variants)for(auto& [key,inputs]:coarseGroups)if(inputs.size()>=2)RegisterComposition(scene,tileKey,std::move(inputs),coarseCatalogue);
         for(auto& [key,inputs]:groups){
             if(inputs.size()<2)continue;
             ++considered;
@@ -509,6 +607,109 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
     scene.meshes.skin.resize(scene.meshes.vertices.size());
     const auto count=routes.size();
     if(count)world.InstallArchitecturalRoutes(std::move(routes));
+    if(variants){
+        for(const auto& [key,a]:audit){
+            auto name=key.first<scene.meshNodeNames.size()?scene.meshNodeNames[key.first]:std::string("unnamed");
+            for(auto& c:name)if(c==' '||c=='\t'||c=='\r'||c=='\n')c='_';
+            char line[512];std::snprintf(line,sizeof(line),
+                "arch_object_measure mesh=%u material=%u name=%.100s instances=%llu diameter_m_max=%.5f px140_max=%.4f px260_max=%.4f subpixel140=%llu subpixel260=%llu estimated_focal_px=982\r\n",
+                key.first,key.second,name.c_str(),(unsigned long long)a.instances,a.maxDiameter,a.max140,a.max260,
+                (unsigned long long)a.small140,(unsigned long long)a.small260);
+            DiagnosticLine(line);
+        }
+        // Coarse candidates combine real material-compatible objects across
+        // room ownership, but never across a 10m residency tile. The exact
+        // previous cut remains available when the coarse cohort is invalid.
+        std::vector<const ArchitecturalComposition*> coarseRank;
+        for(const auto& [key,c]:coarseCatalogue)
+            if(c.occurrences.size()>1||c.occurrences.front().inputs.size()>=4)coarseRank.push_back(&c);
+        std::stable_sort(coarseRank.begin(),coarseRank.end(),[&](auto a,auto b){return merit(*a)>merit(*b);});
+        uint64_t newTriangles=0,newVertices=0,newMeshes=0,skipped=0;
+        std::array<uint64_t,9> cooked{},placements{};
+        std::vector<WorldRegistry::ArchitecturalRoute> coarseRoutes;
+        for(const auto* c:coarseRank){
+            if(newMeshes>=meshBudget||newTriangles>=triangleBudget||newVertices>=vertexBudget)break;
+            if(c->triangles>triangleBudget||c->vertices>vertexBudget){++skipped;continue;}
+            const auto& representative=c->occurrences.front();
+            std::vector<WorldRegistry::ArchitecturalVariant> levels;
+            XMFLOAT3 center{};float radius=0.f;
+            uint64_t previousTriangles=c->triangles;
+            // Most coarse first? No: retain every distinct improvement in
+            // ascending error; report omitted levels rather than inventing them.
+            for(size_t tier=0;tier<ArchitecturalBudgets.size();++tier){
+                const float target=ArchitecturalBudgets[tier];
+                auto candidate=FabricateArchitecturalAggregate(scene,representative.inputs,representative.origin,target,true);
+                if(candidate.groups.size()!=1||candidate.exactTriangles!=c->triangles)continue;
+                auto& group=candidate.groups.front();
+                if(candidate.candidateTriangles>=previousTriangles||group.candidateIndices.empty())continue;
+                if(group.simplifyMetric>target)continue;
+                if(levels.empty()){
+                    XMFLOAT3 lo{FLT_MAX,FLT_MAX,FLT_MAX},hi{-FLT_MAX,-FLT_MAX,-FLT_MAX};
+                    for(const auto& v:group.vertices){
+                        lo={std::min(lo.x,v.position.x),std::min(lo.y,v.position.y),std::min(lo.z,v.position.z)};
+                        hi={std::max(hi.x,v.position.x),std::max(hi.y,v.position.y),std::max(hi.z,v.position.z)};
+                    }
+                    center=Scale(Add(lo,hi),.5f);radius=Length(Sub(hi,center));
+                }
+                std::vector<uint32_t> remap(group.vertices.size(),Invalid),indices;
+                std::vector<Vertex> compact;indices.reserve(group.candidateIndices.size());
+                for(const auto old:group.candidateIndices){
+                    auto& id=remap.at(old);if(id==Invalid){id=uint32_t(compact.size());compact.push_back(group.vertices[old]);}
+                    indices.push_back(id);
+                }
+                if(newMeshes>=meshBudget||candidate.candidateTriangles>triangleBudget-newTriangles||
+                   compact.size()>vertexBudget-newVertices){++skipped;continue;}
+                auto& m=scene.meshes;
+                if(m.vertices.size()+compact.size()>UINT32_MAX||m.indices.size()+indices.size()>UINT32_MAX||m.ranges.size()>=0x7fffffffu)
+                    throw std::length_error("Architectural variant address space");
+                MeshRange range{};range.firstVertex=uint32_t(m.vertices.size());
+                range.firstIndex=uint32_t(m.indices.size());range.firstMeshlet=uint32_t(m.meshlets.size());
+                m.vertices.insert(m.vertices.end(),compact.begin(),compact.end());
+                for(auto index:indices)m.indices.push_back(range.firstVertex+index);
+                FinishRange(m,range);const auto mesh=uint32_t(m.ranges.size());
+                m.ranges.push_back(range);m.deformations.emplace_back();m.motions.emplace_back();
+                if(solidMetadata)scene.triangleSolids.insert(scene.triangleSolids.end(),range.indexCount/3,Invalid);
+                scene.mg2ForestParts.push_back({mesh,group.material});
+                const auto level=uint32_t(tier+1);
+                scene.architecturalVariants.emplace(mesh,SceneData::ArchitecturalVariantInfo{group.simplifyMetric,level});
+                levels.push_back({mesh,level,group.simplifyMetric});
+                ++cooked[level];placements[level]+=c->occurrences.size();
+                ++newMeshes;newTriangles+=range.indexCount/3;newVertices+=range.vertexCount;
+                previousTriangles=candidate.candidateTriangles;
+                char line[512];std::snprintf(line,sizeof(line),
+                    "arch_variant_cook mesh=%u level=%u budget_m=%.3f error_m=%.6f source_triangles=%llu triangles=%u children=%zu placements=%zu radius_m=%.5f\r\n",
+                    mesh,level,target,group.simplifyMetric,(unsigned long long)c->triangles,range.indexCount/3,
+                    representative.inputs.size(),c->occurrences.size(),radius);
+                DiagnosticLine(line);
+            }
+            if(!levels.empty())for(const auto& occurrence:c->occurrences){
+                WorldRegistry::ArchitecturalRoute route{};route.tile=occurrence.tile;route.variants=levels;
+                for(const auto& input:occurrence.inputs)route.children.push_back(input.object);
+                const auto origin=occurrence.origin;route.center=Add(origin,center);route.radius=radius;
+                const auto& first=occurrence.inputs.front().object;
+                auto& o=route.aggregate;o.mesh=levels.front().mesh;o.material=first.material;
+                o.flags=first.flags&~uint32_t(StructuralBoxObject);
+                o.position=o.previousPosition={origin.x,origin.y,origin.z,1.f};
+                o.rotation=o.previousRotation={0,0,0,1};o.scale={1,1,1,0};
+                o.cell=0;o.cellX=float((double(route.tile.x)+.5)*TerritorialTileMeters);
+                o.cellZ=float((double(route.tile.z)+.5)*TerritorialTileMeters);
+                o.cellRadius=std::hypot(route.center.x-o.cellX,route.center.z-o.cellZ)+radius;
+                o.enabled=1;coarseRoutes.push_back(std::move(route));
+            }
+            MarkDiagnosticStartupProgress();
+        }
+        const auto coarseCount=coarseRoutes.size();
+        if(coarseCount)world.InstallArchitecturalVariants(std::move(coarseRoutes));
+        scene.meshes.skin.resize(scene.meshes.vertices.size());
+        char line[384];std::snprintf(line,sizeof(line),
+            "arch_variant_catalog recipes=%zu routes=%zu meshes=%llu triangles=%llu vertices=%llu budget_skipped=%llu\r\n",
+            coarseCatalogue.size(),coarseCount,(unsigned long long)newMeshes,(unsigned long long)newTriangles,
+            (unsigned long long)newVertices,(unsigned long long)skipped);DiagnosticLine(line);
+        for(size_t i=1;i<cooked.size();++i){
+            std::snprintf(line,sizeof(line),"arch_variant_level level=%zu target_m=%.3f unique=%llu placements=%llu\r\n",
+                i,ArchitecturalBudgets[i-1],(unsigned long long)cooked[i],(unsigned long long)placements[i]);DiagnosticLine(line);
+        }
+    }
     // A zero-hit catalogue is an informative result, not a crash. Keep
     // native source routes and explicitly report that no comparison exists.
     char line[768];

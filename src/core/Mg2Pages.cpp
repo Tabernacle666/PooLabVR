@@ -50,6 +50,7 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
     std::array<BakeStats,2> stats{}; // opaque, alpha-tested; authored cuts excluded
     static_assert(offsetof(Vertex,normal)==12&&offsetof(Vertex,uv)==24&&offsetof(Vertex,uv1)==32);
     const auto& mesh=asset.meshes;
+    architecturalVariants_=asset.architecturalVariants;
     uint32_t nextCluster=0;
     std::unordered_set<uint32_t> botanicalMeshes;
     // A10: base-level alpha-tested area of the canonical botanical atlas.
@@ -195,7 +196,11 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
             report.clusters+=count;
             report.maxDepth=std::max(report.maxDepth,unsigned(group.depth));
             const auto& bounds=group.simplified;
-            Page page{{bounds.center[0],bounds.center[1],bounds.center[2]},bounds.radius,bounds.error,
+            const auto authored=architecturalVariants_.find(object.mesh);
+            const float sourceError=authored==architecturalVariants_.end()?0.f:authored->second.error;
+            // The authored substitution and the DAG refinement share ONE
+            // projected error budget; never grant each a separate 1.1 px.
+            Page page{{bounds.center[0],bounds.center[1],bounds.center[2]},bounds.radius+sourceError,bounds.error+sourceError,
                 object.material,object.mesh,surface.alphaMode==0u,{}};
             page.clusters.reserve(count);
             for(size_t i=0;i<count;++i){
@@ -595,6 +600,8 @@ Mg2LodCut Mg2Pages::Select(std::span<const Mg2GpuRegistryEntry> requests,uint64_
     result.routes.reserve(assignments.size());
     for(auto& [key,variant]:assignments){
         key[3]=variant->part;result.routes.push_back(key);
+        const auto authored=architecturalVariants_.find(variant->clusters.front().page->mesh);
+        if(authored!=architecturalVariants_.end())++result.architecturalLevels.at(authored->second.level);
     }
     if(result.routes.size()!=result.eligible)Fail("MG2: incomplete coverage");
     result.selectedRoutes=uint32_t(result.routes.size());

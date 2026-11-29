@@ -127,6 +127,9 @@ struct SceneData {
     // reuse the exact uploaded image when their decoded bytes match.
     std::unordered_map<uint64_t,std::vector<uint32_t>> textureCache;
     std::vector<Mg2ForestPart> mg2ForestParts;
+    // Runtime-only post-campus-bake architectural candidate source error.
+    struct ArchitecturalVariantInfo {float error{};uint32_t level{};};
+    std::unordered_map<uint32_t,ArchitecturalVariantInfo> architecturalVariants;
     std::vector<TerrainTileSpan> terrainSpans;
     // Set only after the authored terrain has been transferred to WorldRegistry.
     bool territorialTerrain{};

@@ -1126,6 +1126,13 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
             forestStatus.variants=pending.variants;
             forestStatus.rasterMeshlets=pending.rasterMeshlets;
             forestStatus.routedInstances=uint32_t(pending.instanceRoutes.size());
+            if(GetEnvironmentVariableW(L"OASIS_ARCHITECTURAL_VARIANTS",nullptr,0)){
+                const auto& a=pending.architecturalLevels;
+                char line[384];std::snprintf(line,sizeof(line),
+                    "arch_variant_mg2_published frame=%llu publication=%u l1=%u l2=%u l3=%u l4=%u l5=%u l6=%u l7=%u l8=%u\r\n",
+                    (unsigned long long)xr.input.frameId,forestStatus.publications,a[1],a[2],a[3],a[4],a[5],a[6],a[7],a[8]);
+                DiagnosticLine(line);
+            }
             if(pending.geometryOwner){
                 ++forestStatus.routeOnlyPublications;
                 const auto* previousGeometry=forestResident?
@@ -1293,6 +1300,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
                     if(work->succeeded){
                         work->candidate->selection=std::move(cut.selection);
                         work->candidate->instanceRoutes=std::move(cut.routes);
+                        work->candidate->architecturalLevels=cut.architecturalLevels;
                         work->candidate->cpuRoutes=std::move(prepared->routes);
                     }
                     // Large packed CPU vectors must also die on this worker.
