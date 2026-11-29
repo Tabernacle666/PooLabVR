@@ -72,7 +72,9 @@ inline Pose PrismPose(double elapsed)noexcept{
     return SolarLookAt(eye,target);
 }
 // LOD-00: five identical passes; three short walking windows and a pause.
-inline constexpr unsigned LodExtents=20u,LodBlocks=5u,LodSegments=4u;
+inline constexpr unsigned LodExtents=0u;
+inline constexpr unsigned LodRouteReferenceExtents=20u; // Preserve the original camera positions and projection.
+inline constexpr unsigned LodBlocks=5u,LodSegments=4u;
 inline constexpr double LodWarmup=6.,LodSegmentSeconds=4.,LodBlockSeconds=LodSegments*LodSegmentSeconds;
 inline constexpr double LodDuration=LodWarmup+LodBlocks*LodBlockSeconds;
 static_assert(LodDuration<=90.);

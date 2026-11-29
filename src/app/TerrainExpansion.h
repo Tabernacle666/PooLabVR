@@ -671,15 +671,19 @@ public:
         auto plan=PrepareGrowth(0u,steps_);PublishGrowth(world,plan);
         if(lastSteps_!=count)Fail("LOD extent publication");
     }
+    XMFLOAT4 ExtentBounds(uint32_t steps)const noexcept{
+        if(!ready_)return {};
+        return {float(center_.x),float(center_.z),groundY_,float(Radius(steps))};
+    }
     XMFLOAT4 FogExtent()const noexcept{
         // Published extent only; no requested or in-flight growth leaks into fog.
-        if(!ready_||!lastSteps_)return {};
-        return {float(center_.x),float(center_.z),groundY_,float(Radius(lastSteps_))};
+        return lastSteps_?ExtentBounds(lastSteps_):XMFLOAT4{};
     }
-    double OpticalReach(XMFLOAT3 viewer)const noexcept{
+    double OpticalReach(XMFLOAT3 viewer,std::optional<uint32_t> referenceSteps={})const noexcept{
         if(!ready_||!std::isfinite(viewer.x)||!std::isfinite(viewer.y)||!std::isfinite(viewer.z))return 0.;
         // Include the logical extent, full boundary cells and canopy clearance.
-        const double horizontal=std::hypot(double(viewer.x)-center_.x,double(viewer.z)-center_.z)+Radius(lastSteps_)+2.*Side;
+        const auto steps=referenceSteps.value_or(lastSteps_);
+        const double horizontal=std::hypot(double(viewer.x)-center_.x,double(viewer.z)-center_.z)+Radius(steps)+2.*Side;
         return std::hypot(horizontal,std::abs(double(viewer.y)-groundY_)+64.);
     }
     bool Grow(){
