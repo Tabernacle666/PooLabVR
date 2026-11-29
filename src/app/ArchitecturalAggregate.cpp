@@ -327,90 +327,203 @@ void BuildingSession::CollectArchitecturalOwnership(WorldRegistry& world,
     MarkDiagnosticStartupProgress();
 }
 
+namespace {
+// Translation-invariant recipe. Material and every source transform
+// component must match; no rounding, approximate mesh or assumed symmetry.
+// Canonical sorting removes dependence on handle/publication order.
+struct ArchitecturalOccurrence {
+    GpuTileKey tile{};
+    XMFLOAT3 origin{};
+    std::vector<ArchitecturalInput> inputs;
+};
+struct ArchitecturalComposition {
+    uint64_t triangles{},vertices{};
+    std::vector<ArchitecturalOccurrence> occurrences;
+};
+using CompositionKey=std::vector<uint64_t>;
+uint32_t FloatKey(float v){return std::bit_cast<uint32_t>(v==0.f?0.f:v);}
+uint64_t RelativeKey(float a,float b){
+    // The represented input positions are float, but subtract in double.
+    // Matching double differences ensures the same translated placement,
+    // rather than accepting a quantization collision.
+    const double v=double(a)-double(b);
+    return std::bit_cast<uint64_t>(v==0.?0.:v);
+}
+auto SourceOrder(const ArchitecturalInput& in){
+    const auto& o=in.object;
+    return std::tuple{o.mesh,o.material,o.flags,
+        FloatKey(o.scale.x),FloatKey(o.scale.y),FloatKey(o.scale.z),
+        FloatKey(o.rotation.x),FloatKey(o.rotation.y),FloatKey(o.rotation.z),FloatKey(o.rotation.w),
+        o.position.x,o.position.y,o.position.z};
+}
+void RegisterComposition(const SceneData& scene,GpuTileKey tile,
+    std::vector<ArchitecturalInput> inputs,
+    std::map<CompositionKey,ArchitecturalComposition>& catalogue){
+    if(inputs.size()<2)return;
+    std::sort(inputs.begin(),inputs.end(),[](const auto& a,const auto& b){
+        return SourceOrder(a)<SourceOrder(b);
+    });
+    const auto& anchor=inputs.front().object.position;
+    XMFLOAT3 origin{anchor.x,anchor.y,anchor.z};
+    CompositionKey key;key.reserve(inputs.size()*13+1);
+    key.push_back(inputs.size());
+    uint64_t tris=0,verts=0;
+    for(const auto& input:inputs){
+        const auto& o=input.object;
+        key.insert(key.end(),{o.mesh,o.material,o.flags,
+            FloatKey(o.scale.x),FloatKey(o.scale.y),FloatKey(o.scale.z),
+            FloatKey(o.rotation.x),FloatKey(o.rotation.y),FloatKey(o.rotation.z),FloatKey(o.rotation.w),
+            RelativeKey(o.position.x,origin.x),RelativeKey(o.position.y,origin.y),
+            RelativeKey(o.position.z,origin.z)});
+        const auto& r=scene.meshes.ranges.at(o.mesh);
+        tris+=r.indexCount/3;verts+=r.vertexCount;
+    }
+    auto& composition=catalogue[std::move(key)];
+    composition.triangles=tris;composition.vertices=verts;
+    composition.occurrences.push_back({tile,origin,std::move(inputs)});
+}
+}
 void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,BuildingCampus& campus){
     std::unordered_map<uint64_t,uint64_t> ownership;
     for(const auto& letter:campus.Letters())letter->CollectArchitecturalOwnership(world,ownership);
-    // Cook an exact union per territorial tile, source residency cohort,
-    // material and compatible flags. Do not cook or merge transparent panes,
-    // moving lifts, alpha masks, or dynamic/deformed sources. They remain
-    // present through their existing routes; no population is dropped.
-    using Key=std::tuple<uint64_t,uint32_t,uint32_t>;
-    std::vector<WorldRegistry::ArchitecturalRoute> routes;
-    uint64_t triangles=0,children=0,vertices=0;
     const auto& tiles=world.Resident().ResidentTiles();
     const size_t initialVertices=scene.meshes.vertices.size();
     const bool solidMetadata=!scene.triangleSolids.empty();
+
+    // Enumerate recipes before allocating ANY mesh. In addition to complete
+    // material groups, consider same-mesh subgroups of mixed compositions.
+    // They can repeat even when the room's other furniture varies.
+    using Key=std::tuple<uint64_t,uint32_t,uint32_t>;
+    std::map<CompositionKey,ArchitecturalComposition> catalogue;
+    uint64_t considered=0,eligible=0;
     for(const auto& [tileKey,tile]:tiles){
         std::map<Key,std::vector<ArchitecturalInput>> groups;
         for(const auto& o:tile.objects){
             if(!o.identity||!o.enabled||!(o.flags&BuildingObject)||
                (o.flags&(DynamicObject|DeformedObject|AlphaBlendObject)))continue;
             const auto owner=ownership.find(o.identity);
-            if(owner==ownership.end()||o.material>=scene.materials.size()||
-               scene.materials[o.material].alphaMode!=0u)continue;
-            // Keep object roles separate even if the resulting mesh no
-            // longer has the unit-box camera optimization.
+            if(owner==ownership.end()||o.mesh>=scene.meshes.ranges.size()||
+               o.material>=scene.materials.size()||scene.materials[o.material].alphaMode!=0u)continue;
             groups[{owner->second,o.material,o.flags}].push_back({o,false});
+            ++eligible;
         }
         for(auto& [key,inputs]:groups){
             if(inputs.size()<2)continue;
-            // Work in a small local frame, in scene metres. A tile origin is
-            // independent of camera, and a floor's vertical centroid keeps
-            // vertex coordinates small.
-            XMFLOAT3 origin{inputs.front().object.position.x,inputs.front().object.position.y,
-                inputs.front().object.position.z};
-            auto exact=FabricateArchitecturalAggregate(scene,inputs,origin,0.f);
-            if(exact.groups.size()!=1||exact.sources!=inputs.size()||
-               exact.exactTriangles!=exact.candidateTriangles)
-                throw std::runtime_error("Architectural exact coverage");
-            auto& group=exact.groups.front();
-            auto& m=scene.meshes;
-            if(m.vertices.size()+group.vertices.size()>UINT32_MAX||
-               m.indices.size()+group.exactIndices.size()>UINT32_MAX||
-               m.ranges.size()>=0x7fffffffu)
-                throw std::length_error("Architectural geometry address space");
-            MeshRange range{};
-            range.firstVertex=uint32_t(m.vertices.size());
-            range.firstIndex=uint32_t(m.indices.size());
-            range.firstMeshlet=uint32_t(m.meshlets.size());
-            m.vertices.insert(m.vertices.end(),group.vertices.begin(),group.vertices.end());
-            for(auto index:group.exactIndices)m.indices.push_back(range.firstVertex+index);
-            FinishRange(m,range);
-            const auto mesh=uint32_t(m.ranges.size());
-            m.ranges.push_back(range);m.deformations.emplace_back();m.motions.emplace_back();
-            if(solidMetadata)scene.triangleSolids.insert(scene.triangleSolids.end(),range.indexCount/3,Invalid);
-            scene.mg2ForestParts.push_back({mesh,group.material});
+            ++considered;
+            std::map<uint32_t,std::vector<ArchitecturalInput>> subgroups;
+            for(const auto& input:inputs)subgroups[input.object.mesh].push_back(input);
+            if(subgroups.size()>1)for(auto& [mesh,sub]:subgroups)
+                RegisterComposition(scene,tileKey,std::move(sub),catalogue);
+            RegisterComposition(scene,tileKey,std::move(inputs),catalogue);
+        }
+        MarkDiagnosticStartupProgress();
+    }
+
+    // The first experiment expanded 286k unique source triangles into
+    // 24.68M. Admit only repeated recipes, and cap the added catalogue by
+    // the existing MG2 source catalogue in all three dimensions. This is
+    // an experimental startup admission guard, NOT the target VRAM budget
+    // or a camera/quality threshold. Existing source ranges remain intact.
+    uint64_t triangleBudget=0,vertexBudget=0,meshBudget=0;
+    std::unordered_set<uint32_t> sourceMeshes;
+    for(const auto& part:scene.mg2ForestParts){
+        if(!sourceMeshes.insert(part.mesh).second)continue;
+        const auto& range=scene.meshes.ranges.at(part.mesh);
+        triangleBudget+=range.indexCount/3;vertexBudget+=range.vertexCount;++meshBudget;
+    }
+    std::vector<const ArchitecturalComposition*> ranked;
+    uint64_t oneOff=0;
+    for(const auto& [key,composition]:catalogue){
+        if(composition.occurrences.size()<2){++oneOff;continue;}
+        ranked.push_back(&composition);
+    }
+    const auto merit=[](const ArchitecturalComposition& c){
+        return double(c.occurrences.size())*double(c.occurrences.front().inputs.size()-1)/
+            double(std::max<uint64_t>(1,c.triangles));
+    };
+    // Catalogue map order provides deterministic tie-breaking.
+    std::stable_sort(ranked.begin(),ranked.end(),[&](auto a,auto b){return merit(*a)>merit(*b);});
+    std::unordered_set<uint64_t> covered;
+    std::vector<WorldRegistry::ArchitecturalRoute> routes;
+    uint64_t triangles=0,vertices=0,children=0,meshes=0,reuse=0,budgetSkipped=0;
+    for(const auto* candidate:ranked){
+        std::vector<const ArchitecturalOccurrence*> available;
+        for(const auto& occurrence:candidate->occurrences){
+            if(std::none_of(occurrence.inputs.begin(),occurrence.inputs.end(),[&](const auto& i){
+                return covered.contains(i.object.identity);
+            }))available.push_back(&occurrence);
+        }
+        if(available.size()<2)continue;
+        if(meshes>=meshBudget||candidate->triangles>triangleBudget-triangles||
+           candidate->vertices>vertexBudget-vertices){++budgetSkipped;continue;}
+        const auto& representative=*available.front();
+        auto exact=FabricateArchitecturalAggregate(scene,representative.inputs,representative.origin,0.f);
+        if(exact.groups.size()!=1||exact.sources!=representative.inputs.size()||
+           exact.exactTriangles!=candidate->triangles||exact.exactTriangles!=exact.candidateTriangles)
+            throw std::runtime_error("Architectural exact composition coverage");
+        auto& group=exact.groups.front();
+        auto& m=scene.meshes;
+        if(m.vertices.size()+group.vertices.size()>UINT32_MAX||
+           m.indices.size()+group.exactIndices.size()>UINT32_MAX||m.ranges.size()>=0x7fffffffu)
+            throw std::length_error("Architectural geometry address space");
+        MeshRange range{};
+        range.firstVertex=uint32_t(m.vertices.size());
+        range.firstIndex=uint32_t(m.indices.size());
+        range.firstMeshlet=uint32_t(m.meshlets.size());
+        m.vertices.insert(m.vertices.end(),group.vertices.begin(),group.vertices.end());
+        for(auto index:group.exactIndices)m.indices.push_back(range.firstVertex+index);
+        FinishRange(m,range);
+        const auto mesh=uint32_t(m.ranges.size());
+        m.ranges.push_back(range);m.deformations.emplace_back();m.motions.emplace_back();
+        if(solidMetadata)scene.triangleSolids.insert(scene.triangleSolids.end(),range.indexCount/3,Invalid);
+        scene.mg2ForestParts.push_back({mesh,group.material});
+        // One mesh and one MG2 hierarchy, any number of placement routes.
+        for(const auto* occurrence:available){
             WorldRegistry::ArchitecturalRoute route{};
-            route.tile=tileKey;
-            route.children.reserve(inputs.size());
-            for(const auto& input:inputs)route.children.push_back(input.object);
+            route.tile=occurrence->tile;
+            route.children.reserve(occurrence->inputs.size());
+            for(const auto& input:occurrence->inputs){
+                if(!covered.insert(input.object.identity).second)
+                    throw std::runtime_error("Architectural overlapping composition");
+                route.children.push_back(input.object);
+            }
+            const auto origin=occurrence->origin;
             auto& o=route.aggregate;
             o.mesh=mesh;o.material=group.material;o.flags=group.flags;
             o.position=o.previousPosition={origin.x,origin.y,origin.z,1.f};
             o.rotation=o.previousRotation={0,0,0,1};o.scale={1,1,1,0};
-            o.cell=0;o.cellX=float((double(tileKey.x)+.5)*TerritorialTileMeters);
-            o.cellZ=float((double(tileKey.z)+.5)*TerritorialTileMeters);
+            o.cell=0;o.cellX=float((double(route.tile.x)+.5)*TerritorialTileMeters);
+            o.cellZ=float((double(route.tile.z)+.5)*TerritorialTileMeters);
             const float dx=origin.x+range.bounds.x-o.cellX,dz=origin.z+range.bounds.z-o.cellZ;
             o.cellRadius=std::hypot(dx,dz)+range.bounds.w;
             o.enabled=1;
-            triangles+=range.indexCount/3;vertices+=range.vertexCount;children+=inputs.size();
+            children+=route.children.size();
             routes.push_back(std::move(route));
         }
+        ++meshes;reuse+=available.size()-1;
+        triangles+=range.indexCount/3;vertices+=range.vertexCount;
         MarkDiagnosticStartupProgress();
     }
-    if(routes.empty())throw std::runtime_error("Architectural benchmark produced no collective routes");
-    // Follow AppendBuildingBox's immutable rigid mesh ABI; keep all source
-    // ranges and materials intact for the native detailed representation.
     if(scene.meshes.skin.size()>initialVertices)
         throw std::runtime_error("Architectural source skin layout");
     scene.meshes.skin.resize(scene.meshes.vertices.size());
     const auto count=routes.size();
-    world.InstallArchitecturalRoutes(std::move(routes));
-    char line[256];
+    if(count)world.InstallArchitecturalRoutes(std::move(routes));
+    // A zero-hit catalogue is an informative result, not a crash. Keep
+    // native source routes and explicitly report that no comparison exists.
+    char line[768];
     std::snprintf(line,sizeof(line),
-        "terr_architecture_exact groups=%llu children=%llu vertices=%llu triangles=%llu source_error_m=0 mg2_error_px=1.1\r\n",
-        (unsigned long long)count,(unsigned long long)children,
-        (unsigned long long)vertices,(unsigned long long)triangles);
+        "terr_architecture_shared considered=%llu eligible=%llu recipes=%llu repeated=%llu one_off=%llu "
+        "unique_meshes=%llu groups=%llu reuse=%llu children=%llu routes_saved=%llu "
+        "unique_vertices=%llu vertex_budget=%llu unique_triangles=%llu triangle_budget=%llu "
+        "mesh_budget=%llu budget_skipped=%llu source_error_m=0 mg2_error_px=1.1 active=%u\r\n",
+        (unsigned long long)considered,(unsigned long long)eligible,
+        (unsigned long long)catalogue.size(),(unsigned long long)ranked.size(),(unsigned long long)oneOff,
+        (unsigned long long)meshes,(unsigned long long)count,(unsigned long long)reuse,
+        (unsigned long long)children,(unsigned long long)(children-count),
+        (unsigned long long)vertices,(unsigned long long)vertexBudget,
+        (unsigned long long)triangles,(unsigned long long)triangleBudget,
+        (unsigned long long)meshBudget,(unsigned long long)budgetSkipped,unsigned(count!=0));
     DiagnosticLine(line);
 }
 }
