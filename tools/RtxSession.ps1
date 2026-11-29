@@ -222,7 +222,7 @@ function Write-RtxSummary([string]$Folder,[string]$Bin,$Meta,$Profile) {
     if (Test-Path -LiteralPath $log -PathType Leaf) {
         $entries=@(Get-Content -LiteralPath $log)
         $lodComplete=[bool]($entries -match '^lod_result=complete\s*$')
-        foreach ($entry in ($entries -match '^lod_version=2 ' | Select-Object -First 1)) {
+        foreach ($entry in ($entries -match '^lod_version=[2-5] ' | Select-Object -First 1)) {
             if ($entry -match '\bblocks=(\d+)\s+segments=(\d+)\b') {
                 $lodExpectedSegments=[int]$Matches[1]*[int]$Matches[2]
             }

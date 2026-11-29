@@ -17,6 +17,9 @@ Commande : pull_compile_run.bat lod ; option verbose disponible.
 ## Incident TERR-01 (4d366426)
 La compilation Windows réussit. Session 04:33:50 : sol 130 triangles, 112536 instances, première génération MG2 publiée (283 clusters), dernière soumission XR 74 à 0,577 s, VRAM 2335 Mio / budget 15284 Mio. Aprèsmath : page fault lecture 0x81ff000, DEVICE_HUNG. Pas de causalité démontrée. Correction du contrat des ranges vides (descripteur Invalid, contrôle d'appartenance à la range), et appel DRED avant Fail/ExitProcess lors de la détection de perte du GPU. Ne pas valider TERR-01 ni entamer TERR-02 avant un run complet. Aucun changement de MG2, PTLAS, géométrie ou far clip.
 
+## LOD v5 — expérience jeu libre
+Le propriétaire observe que le défaut suit lod et ne se produit pas en jeu libre. Dissocier LOD de PRISM : mêmes contrôleurs réels, profil Orbit et soleil, locomotion V03/collision, aucun diagnostic GPU profond/optique/pass-timing forcé, aucun screenshot automatique. Seuls le spawn, la commande horizontale +Z à 5 km/h, la durée 180 s et l'observateur des compteurs existants restent spécifiques. Garder le format prism_image/lod_segment pour comparaison ; aucun changement du moteur graphique ni du territoire. Comparaison FPS avec v4 non strictement contrôlée (options graphiques et soleil libres). Validation Windows/Quest en attente.
+
 ## TERR-01 — invariants artistiques (intégration sol, validation en attente)
 - Continent permanent carré 10 000 x 10 000 m, plat, sol le plus simple possible, bord net. Immeuble OASIS au centre, intégralement inchangé.
 - Tuile de 10 x 10 m : un gros feuillu actuel et une plante fruitière existante, placement pseudo-aléatoire déterministe. Variabilité de taille actuelle si compatible MG2, sinon 12–18 m. Refuser ou réduire l'arbre chevauchant le bâtiment, aucun dégagement arbitraire.

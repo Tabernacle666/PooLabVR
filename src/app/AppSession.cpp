@@ -522,7 +522,7 @@ struct SessionTrace {
                 r.forestFailed=frame.forestRequestFailed;
             }
             // Delayed draw count belongs to its original image, not the current one.
-            if(frame.forestDrawSampleFrame){
+            if(!lod&&frame.forestDrawSampleFrame){
                 if(auto* owner=LoopLookup(frame.forestDrawSampleFrame)){
                     if(owner->drawMatched)++loopDrawDuplicates;
                     else{owner->drawMatched=true;owner->forestDrawClusters=frame.forestDrawClusters;}
@@ -1623,30 +1623,28 @@ struct PrismBenchmark {
     int64_t lastSubmit{};
     void Start(Graphics& graphics){
         baseline=graphics.GetRenderingOptions();
+        if(lod){
+            char line[384];
+            std::snprintf(line,sizeof(line),
+                "lod_version=5 extents=%u blocks=%u segments=%u segment_s=%.0f walk_max_s=%.0f walk_kmh=%.0f jump_windows=0 fixed_altitude=0 scene=all sun_time=live profile=live controllers=live observer=passive journal=ram\r\n",
+                LodExtents,LodBlocks,LodSegments,LodSegmentSeconds,LodDuration,SessionWalkKmh);
+            DiagnosticLine(line);
+            return;
+        }
         baseline.antialiasing=SceneAntialiasing::Native;
         baseline.peripheral=PeripheralShading::Auto;
         baseline.reflections=SceneReflections::Full;
         baseline.solarVisibility=SceneSolarVisibility::Adaptive;
         graphics.SetDlssScale(0.f);
         graphics.EnableDepthDiagnostics();
-        if(lod){
-            char line[320];
-            std::snprintf(line,sizeof(line),
-                "lod_version=4 extents=%u blocks=%u segments=%u segment_s=%.0f walk_max_s=%.0f walk_kmh=%.0f jump_windows=0 fixed_altitude=1 scene=all sun_time=8 dlss=off msaa=1 journal=ram gpu_join=frame_id\r\n",
-                LodExtents,LodBlocks,LodSegments,LodSegmentSeconds,LodDuration,SessionWalkKmh);
-            DiagnosticLine(line);
-        }else DiagnosticLine("prism_version=3 walk_center_offset_m=16 warmup_s=6 blocks=24 block_s=3 walk_kmh=5 yaw_deg=0 pitch_deg=0 sun_time=8 dlss=off msaa=1 journal=ram gpu_join=frame_id scene_masks=camera_only ray_scene=unchanged land=non_tree_non_logo depth_only=scene_color_draws_off resident_sample_period=72\r\n");
+        DiagnosticLine("prism_version=3 walk_center_offset_m=16 warmup_s=6 blocks=24 block_s=3 walk_kmh=5 yaw_deg=0 pitch_deg=0 sun_time=8 dlss=off msaa=1 journal=ram gpu_join=frame_id scene_masks=camera_only ray_scene=unchanged land=non_tree_non_logo depth_only=scene_color_draws_off resident_sample_period=72\r\n");
         Apply(graphics,-1);
     }
     void Apply(Graphics& graphics,int block){
         if(block==appliedBlock||block>=int(Blocks()))return;
         appliedBlock=block;
         if(lod){
-            if(block<0){
-                graphics.SetPrismProfile(0u);
-                graphics.SetPrismSceneMask(0u);
-                if(!graphics.SetRenderingOptions(baseline))Fail("LOD rendering options");
-            }else DiagnosticLine("lod_block=1 scene=all mask=0\r\n");
+            if(block>=0)DiagnosticLine("lod_block=1 scene=all mask=0 observer=passive\r\n");
             return;
         }
         const unsigned b=unsigned(std::max(0,block)),profileIndex=b%Profiles.size(),maskIndex=b/Profiles.size();
@@ -1716,7 +1714,7 @@ struct PrismBenchmark {
     void Record(Graphics& graphics,const XRFrame& frame,const DlssDiagnosticCapture::Sample& timing,double elapsed){
         const int block=Block(elapsed);
         const auto now=QpcCounter();
-        Collect(graphics);
+        if(!lod)Collect(graphics);
         if(block<0||block>=int(Blocks()))return;
         const unsigned segment=lod?LodSegment(elapsed):0u;
         const int window=lod?block*int(LodSegments)+int(segment):block;
@@ -1787,7 +1785,7 @@ struct PrismBenchmark {
         }
     }
     bool Finish(Graphics& graphics,bool durationReached){
-        Collect(graphics);
+        if(!lod)Collect(graphics);
         bool valid=durationReached;
         for(unsigned b=0;b<Blocks();++b){
             char line[128];std::snprintf(line,sizeof(line),"prism_block_end=%u submitted=%llu\r\n",b+1,
@@ -1798,9 +1796,11 @@ struct PrismBenchmark {
             for(unsigned i=0;i<lodSubmitted.size();++i){char line[160];std::snprintf(line,sizeof(line),"lod_segment_end block=%u segment=%u submitted=%llu\r\n",i/LodSegments+1u,i%LodSegments+1u,static_cast<unsigned long long>(lodSubmitted[i]));DiagnosticLine(line);valid=valid&&lodSubmitted[i]>0;}
             DiagnosticLine(valid?"lod_result=complete\r\n":"lod_result=incomplete\r\n");
         }else DiagnosticLine(valid?"prism_result=complete\r\n":"prism_result=incomplete\r\n");
-        graphics.SetPrismProfile(0u);
-        graphics.SetPrismSceneMask(0u);
-        graphics.SetRenderingOptions(baseline);
+        if(!lod){
+            graphics.SetPrismProfile(0u);
+            graphics.SetPrismSceneMask(0u);
+            graphics.SetRenderingOptions(baseline);
+        }
         return valid;
     }
 };
@@ -1978,8 +1978,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(sunTest&&(!scene.solarSystem||!building||automated))Fail("Fixed benchmark requires live OASIS campus");
     SunBenchmark sunBenchmark;
     const bool lodTest=LaunchSessionMode()==SessionMode::Lod;
-    const bool prismTest=LaunchSessionMode()==SessionMode::Prism||lodTest;
-    if(prismTest&&(!scene.solarSystem||!building||automated||diagnosticLogPath.empty()))Fail("PRISM requires live VR campus and diagnostic log");
+    const bool prismTest=LaunchSessionMode()==SessionMode::Prism;
+    const bool routeTest=prismTest||lodTest;
+    if(routeTest&&(!scene.solarSystem||!building||automated||diagnosticLogPath.empty()))Fail("PRISM requires live VR campus and diagnostic log");
     PrismBenchmark prismBenchmark{lodTest};
     const auto lodRouteExtent=lodTest?building->LodExtent():XMFLOAT4{};
     if(lodTest&&!(lodRouteExtent.w>0.f))Fail("LOD route bounds");
@@ -2044,15 +2045,15 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     graphics.SetDeveloperMode(!targetMode);
     orbit.Restore(graphics,atmosphere);
     if(sunTest)sunBenchmark.Start(graphics);
-    if(prismTest)prismBenchmark.Start(graphics);
+    if(routeTest)prismBenchmark.Start(graphics);
     DlssLoop dlssLoop;
     const bool sessionTraceEnabled=!automated&&!diagnosticLogPath.empty();
     SessionTrace sessionTrace;
     Mg2Trace mg2Trace;
     CutSessionTrace cutTrace;
-    graphics.SetCutDiagnostic(sessionTraceEnabled&&!prismTest);
+    graphics.SetCutDiagnostic(sessionTraceEnabled&&!routeTest);
     graphics.SetOpticalDiagnostic(prismTest);
-    DlssDiagnosticCapture dlssTrace{!sphereDiagnostic&&!diagnosticLogPath.empty()&&!prismTest};
+    DlssDiagnosticCapture dlssTrace{!sphereDiagnostic&&!diagnosticLogPath.empty()&&!routeTest};
     graphics.SetDlssDiagnostic(dlssTrace.enabled);
     if(automatedDlss){
         DiagnosticLine("dlss_loop=preparation_sdk\r\n");
@@ -2096,7 +2097,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(lodTest){
         const auto eye=LodWalkStart(lodRouteExtent);
         const float distance=LodWalkMetersPerSecond*float(LodDuration);
-        // Preserve the historical route and the original soil datum.
+        // Preserve the historical spawn; normal V03 body/collision controls altitude.
         if(!building->GroundHeight(eye))Fail("LOD walking start has no ground support");
         mappings.SetInitialPose(SolarLookAt(eye,Add(eye,{0.f,0.f,1.f})));
         mappings.EnableLodTour();
@@ -2193,7 +2194,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             ApplyOasisDiagnosticControllers(frame.input,actions,sphereDiagnostic);
         if(sunTest||prismTest)ApplyOasisDiagnosticControllers(frame.input,actions,true);
         const double prismElapsed=mappings.PrismElapsed();
-        if(prismTest&&!exitInitiated)prismBenchmark.Apply(graphics,prismBenchmark.Block(prismElapsed));
+        if(routeTest&&!exitInitiated)prismBenchmark.Apply(graphics,prismBenchmark.Block(prismElapsed));
         passages.Update(frame,sessionTraceEnabled||passageCalibration||shuttleCalibration);
         if(buildingTour){
             buildingTour->PoseForFrame(frame,building->Pilot());
@@ -2298,7 +2299,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         if(sessionTraceEnabled)MarkSession(SessionStage::Prepare);
         if(building&&scene.solarSystem)building->AtmosphereContext(frame.input);
-        if(building&&scene.solarSystem&&!automated&&!buildingTour&&!sessionTour&&!sunTest&&(!prismTest||lodTest)&&!targetMode){
+        if(building&&scene.solarSystem&&!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!targetMode){
             // Optical reach follows the permanent square; it does not admit routes.
             const float residencyReach=frame.input.farClipMeters;
             frame.input.farClipMeters=building->OpticalFarMeters(frame.input.head.p,residencyReach);
@@ -2314,7 +2315,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             materialRevision=materialProfiles.Revision();
         }
         started=stamp();
-        frame.headLockedDiagnostic=!lodTest&&(sphereDiagnostic||buildingTour.has_value()||sunTest||sessionTour||prismTest);
+        frame.headLockedDiagnostic=sphereDiagnostic||buildingTour.has_value()||sunTest||sessionTour||prismTest;
         frame.captureOnly=captureView!=nullptr;
         timing.prepared=frame.render&&graphics.Prepare(frame.input);
         if(frame.render&&!timing.prepared)frame.presentationFailure=XRFrameFailure::Prepare;
@@ -2331,16 +2332,16 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             timing.ms[DlssDiagnosticCapture::Acquire]=dlssTrace.Elapsed(started);
             if(rtxTimeline)RtxCpuSpan("XR.LocateAcquire",frame.input.frameId,started);
             if(acquired){
-                if(!sunTest&&!prismTest&&!sessionTour&&!buildingTour&&(!automated||captureLoopFrame||
+                if(!sunTest&&!routeTest&&!sessionTour&&!buildingTour&&(!automated||captureLoopFrame||
                     (calibration&&calibration->CaptureReady()))&&!exitInitiated)
                     diagnostic.BeforeRender(graphics,automated,diagnostic.mg2&&building&&
                         frame.input.insideSphere==0u&&building->ResidentWorktops()>0u);
                 if(feedback&&!sessionTour&&!prismTest&&!automated&&!exitInitiated)liveCapture.Prepare(graphics);
                 started=stamp();
                 if(sessionTraceEnabled)MarkSession(SessionStage::Render);
-                if(sessionTraceEnabled&&!sessionTour&&!prismTest)cutTrace.Collect(graphics);
+                if(sessionTraceEnabled&&!sessionTour&&!routeTest)cutTrace.Collect(graphics);
                 graphics.Render(frame);
-                if(sessionTraceEnabled&&!sessionTour&&!prismTest)sessionTrace.LogDepthMode(graphics);
+                if(sessionTraceEnabled&&!sessionTour&&!routeTest)sessionTrace.LogDepthMode(graphics);
                 if(feedback&&!sessionTour&&!prismTest&&!automated)liveCapture.Submitted(graphics);
                 timing.ms[DlssDiagnosticCapture::Render]=dlssTrace.Elapsed(started);
                 if(rtxTimeline)RtxCpuSpan("Graphics.Render",frame.input.frameId,started);
@@ -2378,9 +2379,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(!sessionTour&&!sunTest&&!prismTest&&!sphereDiagnostic&&!exitInitiated&&!orbit.Apply(graphics,atmosphere))DiagnosticLine("orbit_profil=echec_ecriture\r\n");
             if(dlssTrace.enabled||sessionTraceEnabled){
                 timing.ms[DlssDiagnosticCapture::Update]=dlssTrace.Elapsed(started);
-                const auto state=graphics.GetDlssDiagnostic();
+                const auto state=lodTest?DlssDiagnosticState{}:graphics.GetDlssDiagnostic();
                 if(dlssTrace.enabled)dlssTrace.Record(timing,before,state,frame.input.frameId);
-                if(sessionTraceEnabled&&!sunTest&&!prismTest){
+                if(sessionTraceEnabled&&!sunTest&&!routeTest){
             
                     const auto metrics=graphics.GetMetrics();
                     sessionTrace.Record(timing,state,metrics,frame.input.frameId,graphics,frame.viewCount,
@@ -2398,7 +2399,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(frame.submitted)
             navigation={frame.input.head,true,frame.input.insideSphere!=Invalid};
         if(sessionTraceEnabled)MarkSession(SessionStage::Capture);
-        if(prismTest){
+        if(routeTest){
             sessionFrame.store(frame.input.frameId,std::memory_order_relaxed);
             if(frame.submitted){frameSeen.store(true,std::memory_order_release);mappings.StartPrismTour();
                 if(rtxTimeline&&!rtxTourStarted){rtxTourStarted=true;RtxTimelineRecord("rtx_benchmark_start");}
@@ -2407,8 +2408,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 prismBenchmark.Record(graphics,frame,timing,prismElapsed);
                 if(prismElapsed>=prismBenchmark.Duration()){
                     if(lodTest){
-                        char route[192];std::snprintf(route,sizeof(route),"lod_walk_end actual_m=%.3f nominal_m=%.3f duration_s=%.3f\r\n",
-                            mappings.LodDistance(),LodWalkMetersPerSecond*float(LodDuration),prismElapsed);
+                        char route[256];std::snprintf(route,sizeof(route),"lod_walk_end commanded_m=%.3f nominal_m=%.3f head_delta_z_m=%.3f duration_s=%.3f\r\n",
+                            mappings.LodDistance(),LodWalkMetersPerSecond*float(LodDuration),
+                            frame.input.head.p.z-LodWalkStart(lodRouteExtent).z,prismElapsed);
                         DiagnosticLine(route);
                     }
                     diagnostic.prismCompleted=true;finishCapture=true;if(rtxTimeline)RtxTimelineRecord("rtx_benchmark_end");
@@ -2440,9 +2442,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(sessionTraceEnabled)MarkSession(SessionStage::Shutdown);
     graphics.WaitIdle();
     if(calibration){calibration->Collect(graphics);diagnostic.sphereBaselineCompleted=calibration->Write();}
-    if(sessionTraceEnabled){cutTrace.Collect(graphics,true);if(!sunTest&&!prismTest){sessionTrace.CollectOptical(graphics,true);sessionTrace.CollectDepth(graphics,true);}}
+    if(sessionTraceEnabled&&!lodTest){cutTrace.Collect(graphics,true);if(!sunTest&&!prismTest){sessionTrace.CollectOptical(graphics,true);sessionTrace.CollectDepth(graphics,true);}}
     if(sessionTour)diagnostic.loopCompleted=sessionTrace.FinishLoop();
-    if(prismTest)diagnostic.prismCompleted=prismBenchmark.Finish(graphics,diagnostic.prismCompleted);
+    if(routeTest)diagnostic.prismCompleted=prismBenchmark.Finish(graphics,diagnostic.prismCompleted);
     graphics.UnloadScene();
     if(!automated&&!sunTest&&!prismTest&&!shuttle.SaveSettings())DiagnosticLine("navette_profil=echec_ecriture\r\n");
     return LoopResult::Exit;
