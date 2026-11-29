@@ -17,6 +17,8 @@ void GpuSceneCache::RefreshGeneration() {
 void GpuSceneCache::Reset() {
     instances_.clear();
     ClearTileRecords();
+    architecturalSectors_.clear();
+    architecturalDirtySectors_.clear();
     nextTileTopologyGeneration_=0;
     for (auto& ranges : pending_) ranges.clear();
     stats_ = {};

@@ -803,7 +803,8 @@ void Graphics::Impl::ResetForest(){
     territorialCatalog={};architecturalPatrimony={};
     territorialCoverage.clear();territorialCoverageChosen.clear();territorialFrameCut.reset();
     territorialRayChosen.clear();territorialRayCut.reset();territorialParkCut.reset();
-    territorialCoverageSerial=territorialCoverageRevision=0;territorialCoverageSource=nullptr;
+    territorialCoverageSerial=territorialCoverageRevision=territorialCoverageBindingRevision=0;
+    territorialCoverageSource=nullptr;
     if(forestSelection.completion.valid())forestSelection.completion.wait();
     forestSelection.completion={};
     // Stop the producer before releasing the hierarchy, NVAPI configuration,
@@ -1143,13 +1144,60 @@ void Graphics::Impl::PrepareTerritorialCatalog(const GpuSceneCache* tiles){
     // No live tile references cross the worker boundary.
     // Leave the mandatory initial publication untouched. The independent
     // journal retains all changes until the architectural owner starts.
-    auto architectureChanges=forestInitialReady?architecturalPatrimony.Refresh(tiles):ArchitecturalPatrimony::Nodes{};
-    for(auto& [key,node]:architectureChanges){
+    const auto architectureChanges=forestInitialReady?architecturalPatrimony.Refresh(tiles):ArchitecturalPatrimony::Nodes{};
+    if(!architectureChanges.empty())++work.architectureBindingRevision;
+    size_t warmBindings=0,detached=0,coldSources=0;
+    for(const auto& [key,node]:architectureChanges){
         const TerritorialCatalogKey identity(key);
-        retireActive(identity);
-        work.pending.insert_or_assign(identity,CollectiveInput{{},std::move(node)});
+        const auto source=node?node->source:nullptr;
+        if(const auto active=work.active.find(identity);active!=work.active.end()){
+            if(active->second.architecture==source)continue;
+            retireActive(identity);
+            ++detached;
+        }
+        if(!source){
+            const auto pending=work.pending.find(identity);
+            if(pending!=work.pending.end()&&pending->second.architecture)work.pending.erase(pending);
+            continue;
+        }
+        work.pending.erase(identity);
+        if(work.architecturalLibrary){
+            const auto cached=work.architecturalLibrary->find(key);
+            if(cached!=work.architecturalLibrary->end()&&cached->second.prepared.architecture==source){
+                const auto& prepared=cached->second.prepared;
+                if(!prepared.representations.empty()){
+                    work.active.emplace(identity,prepared);
+                    ++work.activeRevision;
+                }
+                ++warmBindings;
+                continue;
+            }
+        }
+        if(work.inFlight){
+            const auto cooking=work.inFlight->find(identity);
+            if(cooking!=work.inFlight->end()&&cooking->second.architecture==source)continue;
+        }
+        if(source->sourceRoutes<2u||source->children.size()==1u)continue;
+        work.pending.emplace(identity,CollectiveInput{{},source});
+        ++coldSources;
     }
-    if(!architectureChanges.empty())work.blocked=false;
+    for(const auto& key:architecturalPatrimony.TakeRemovedSources()){
+        if(architecturalPatrimony.FindSource(key))continue;
+        const TerritorialCatalogKey identity(key);
+        const bool cached=(work.architecturalLibrary&&work.architecturalLibrary->contains(key))||
+            (work.architecturalMemo&&work.architecturalMemo->contains(key));
+        if(cached||(work.inFlight&&work.inFlight->contains(identity))){
+            work.pending.insert_or_assign(identity,CollectiveInput{});
+            work.blocked=false;
+        }
+    }
+    if(coldSources)work.blocked=false;
+    if(warmBindings||detached||coldSources){
+        char line[192];
+        std::snprintf(line,sizeof(line),
+            "lod25_arch_binding warm=%zu detached=%zu cold=%zu\r\n",warmBindings,detached,coldSources);
+        DiagnosticLine(line);
+    }
     // Only the session/render owner drains changed node pointers. The CPU
     // worker never accesses the registry, materials, or live catalog.
     for(const bool forest:{false,true}){
@@ -1185,8 +1233,17 @@ void Graphics::Impl::PrepareTerritorialCatalog(const GpuSceneCache* tiles){
         if(patrimony&&patrimony->HasChanges())accept(patrimony->TakeChanges());
     }
     const auto restore=[&]{
-        if(work.inFlight)for(const auto& [key,node]:*work.inFlight)
+        if(work.inFlight)for(const auto& [key,node]:*work.inFlight){
+            if(key.IsArchitecture()){
+                const auto& live=architecturalPatrimony.Live();
+                const auto binding=live.find(key.architectural);
+                const bool needed=node.architecture?
+                    binding!=live.end()&&binding->second->source==node.architecture:
+                    !architecturalPatrimony.FindSource(key.architectural);
+                if(!needed)continue;
+            }
             work.pending.try_emplace(key,node); // a newer change always wins
+        }
         if(work.inFlightRetired)work.retired.insert(work.inFlightRetired->begin(),work.inFlightRetired->end());
         work.inFlight.reset();work.inFlightRetired.reset();work.blocked=true;
     };
@@ -1217,18 +1274,29 @@ void Graphics::Impl::PrepareTerritorialCatalog(const GpuSceneCache* tiles){
                     for(const auto& rep:node.representations)obsolete.insert(rep.mesh);
             }
             work.retired.merge(obsolete);
+            bool activeChanged=false;
             while(!candidate.replacements.empty()){
                 auto entry=candidate.replacements.extract(candidate.replacements.begin());
-                work.active.erase(entry.key());
+                if(entry.key().IsArchitecture()){
+                    const auto& live=architecturalPatrimony.Live();
+                    const auto binding=live.find(entry.key().architectural);
+                    if(binding==live.end()||binding->second->source!=entry.mapped().architecture)continue;
+                }
+                activeChanged|=work.active.erase(entry.key())!=0;
                 // A superseded revision may not become active; its IDs
                 // are already queued for the next retirement snapshot.
-                if(!work.pending.contains(entry.key())&&!entry.mapped().representations.empty())
+                if(!work.pending.contains(entry.key())&&!entry.mapped().representations.empty()){
                     work.active.insert(std::move(entry));
+                    activeChanged=true;
+                }
             }
+            const bool plants=(work.inFlightRetired&&!work.inFlightRetired->empty())||
+                (work.inFlight&&std::ranges::any_of(*work.inFlight,
+                    [](const auto& entry){return !entry.first.IsArchitecture();}));
             forestHierarchy=std::move(candidate.catalog);
             work.architecturalMemo=std::move(candidate.architecturalMemo);
             work.architecturalLibrary=std::move(candidate.architecturalLibrary);
-            ++work.activeRevision;
+            if(activeChanged||plants)++work.activeRevision;
             work.nextId=candidate.nextId;
             forestStatus.sourcePages=uint32_t(forestHierarchy->PageCount());
             forestStatus.sourceGeometryBytes=forestHierarchy->SourceBytes();
@@ -1313,48 +1381,78 @@ void Graphics::Impl::PrepareTerritorialCatalog(const GpuSceneCache* tiles){
                 auto& replacement=result.replacements[key];
                 if(key.IsArchitecture()){
                     result.architecturalScope=uint32_t(key.architectural.scope);
-                    if(!input.architecture){memo.erase(key.architectural);continue;}
+                    replacement.architecture=input.architecture;
                     const auto material=key.architectural.material;
-                    if(material>=alphaModes.size()||alphaModes[material]!=0u){memo.erase(key.architectural);continue;}
+                    const auto previous=library.find(key.architectural);
+                    if(!input.architecture){
+                        if(previous!=library.end()){
+                            if(!previous->second.prepared.representations.empty())
+                                replacedArchitecture.push_back(previous->second.prepared.representations.front().mesh);
+                            library.erase(previous);
+                        }
+                        memo.erase(key.architectural);
+                        continue;
+                    }
+                    const auto save=[&](const ArchitecturalPatrimony::Cooked* cooked){
+                        if(previous!=library.end()&&!previous->second.prepared.representations.empty()){
+                            const auto old=previous->second.prepared.representations.front().mesh;
+                            if(replacement.representations.empty()||replacement.representations.front().mesh!=old)
+                                replacedArchitecture.push_back(old);
+                        }
+                        ArchitecturalStored entry;
+                        entry.prepared=replacement;
+                        if(cooked){
+                            entry.fingerprint=cooked->fingerprint;
+                            entry.fingerprinted=cooked->fingerprinted;
+                        }
+                        library.insert_or_assign(key.architectural,std::move(entry));
+                    };
                     ++result.architectureGroups;
-                    if(material>=twoSided.size()){memo.erase(key.architectural);continue;}
-                    // Unchanged children are shared across the ancestor bakes.
+                    if(material>=alphaModes.size()||alphaModes[material]!=0u||material>=twoSided.size()){
+                        memo.erase(key.architectural);
+                        save(nullptr);
+                        continue;
+                    }
+                    // Hot bindings bypass this worker, including empty cuts.
                     const auto cooked=ArchitecturalPatrimony::Cook(input.architecture,*sourceMeshes,twoSided[material],memo);
                     result.architectureSourceTriangles+=cooked->sourceTriangles;
                     result.architectureHits+=cooked->hit;result.architectureWrites+=cooked->written;
-                    if(input.architecture->sourceRoutes<2u||input.architecture->children.size()==1u||
-                       cooked->triangles.empty()||!std::isfinite(cooked->error))continue;
-                    const auto cached=library.find(key.architectural);
-                    const bool reuse=cached!=library.end()&&cached->second.fingerprinted&&cooked->fingerprinted&&
-                        cached->second.fingerprint==cooked->fingerprint;
+                    if(cooked->triangles.empty()||!std::isfinite(cooked->error)){
+                        save(cooked.get());
+                        continue;
+                    }
+                    const bool reuse=previous!=library.end()&&!previous->second.prepared.representations.empty()&&
+                        previous->second.fingerprinted&&cooked->fingerprinted&&previous->second.fingerprint==cooked->fingerprint;
                     const bool reduced=cooked->triangles.size()/3u<cooked->sourceTriangles;
-                    // An exact structural leaf is a separate, lossless route
-                    // consolidation. Admit it only with fewer actual meshlets.
-                    // Never collapse a whole facade/building merely because
-                    // identical triangles have zero projected error.
+                    // An exact structural leaf must reduce actual meshlets.
                     if(!reduced){
-                        if(!key.architectural.Structural()||key.architectural.scope!=ArchitecturalPatrimony::Scope::Room||!cooked->exact)continue;
+                        if(!key.architectural.Structural()||key.architectural.scope!=ArchitecturalPatrimony::Scope::Room||!cooked->exact){
+                            save(cooked.get());
+                            continue;
+                        }
                         if(!reuse){
                             const auto clusters=Mg2Pages::ArchitecturalMeshletCount(cooked->triangles);
-                            if(!clusters||clusters>=cooked->sourceMeshlets)continue;
+                            if(!clusters||clusters>=cooked->sourceMeshlets){
+                                save(cooked.get());
+                                continue;
+                            }
                         }
                     }
                     uint32_t mesh{};
                     if(reuse){
-                        mesh=cached->second.mesh;++result.architectureReused;
+                        mesh=previous->second.prepared.representations.front().mesh;
+                        ++result.architectureReused;
                     }else{
                         if(result.nextId<nativeMeshes||!result.nextId)Fail("LOD25 representation identity exhausted");
                         mesh=result.nextId--; ++result.architectureNew;
-                        if(cached!=library.end())replacedArchitecture.push_back(cached->second.mesh);
-                        library.insert_or_assign(key.architectural,ArchitecturalStored{mesh,cooked->fingerprint,cooked->fingerprinted});
                         result.triangles+=cooked->triangles.size()/3u;
                         meshes.push_back({mesh,material,true,cooked->triangles,true});
                     }
-                    replacement.architecture=input.architecture;
                     replacement.architecturalSupport=cooked->support;
                     replacement.architecturalError=cooked->error;
                     replacement.architecturalExact=cooked->exact;
                     replacement.representations.push_back({mesh,material,0u,cooked->origin,cooked->bounds,cooked->error,0.f});
+                    save(cooked.get());
                     result.architectureTriangles+=cooked->triangles.size()/3u;
                     result.architectureStructural+=key.architectural.Structural();
                     result.architectureExact+=cooked->exact;
@@ -1440,8 +1538,9 @@ void Graphics::Impl::UpdateForestFrameShadows(Frame& f,const GpuSceneCache* tile
 void Graphics::Impl::PrepareTerritorialFrame(Frame& f,const XRFrame& xr,const GpuSceneCache* tiles){
     const auto serial=f.forestRaster?f.forestRaster->serial:0u;
     const auto revision=territorialCatalog.activeRevision;
+    const auto bindingRevision=territorialCatalog.architectureBindingRevision;
     const bool changed=serial!=territorialCoverageSerial||revision!=territorialCoverageRevision||
-        tiles!=territorialCoverageSource;
+        bindingRevision!=territorialCoverageBindingRevision||tiles!=territorialCoverageSource;
     if(changed){
         // Geometry variants may republish without changing semantic ownership.
         // Reuse validated architectural descendant lists when the immutable
@@ -1453,7 +1552,10 @@ void Graphics::Impl::PrepareTerritorialFrame(Frame& f,const XRFrame& xr,const Gp
         territorialRayChosen.clear();territorialRayCut.reset();
         // Preserve the intersection owner when the rebuilt cut covers the
         // same identities; geometry ordinals are separately regenerated.
-        territorialCoverageSerial=serial;territorialCoverageRevision=revision;territorialCoverageSource=tiles;
+        territorialCoverageSerial=serial;
+        territorialCoverageRevision=revision;
+        territorialCoverageBindingRevision=bindingRevision;
+        territorialCoverageSource=tiles;
         if(tiles&&f.forestRaster){
             std::map<TerritorialCatalogKey,std::vector<const TerritorialDrawRoute*>> groups;
             for(const auto& draw:f.forestRaster->collectiveRoutes)groups[draw.territory].push_back(&draw);
@@ -1464,7 +1566,7 @@ void Graphics::Impl::PrepareTerritorialFrame(Frame& f,const XRFrame& xr,const Gp
                     const auto& nodes=architecturalPatrimony.Live();
                     const auto live=nodes.find(key.architectural);
                     if(active==territorialCatalog.active.end()||live==nodes.end()||
-                       active->second.architecture!=live->second||draws.size()!=1u||
+                       active->second.architecture!=live->second->source||draws.size()!=1u||
                        active->second.representations.size()!=1u||
                        active->second.representations.front().mesh!=draws.front()->key[2])continue;
                     TerritorialCoverageGroup group;group.key=key;
@@ -2812,7 +2914,7 @@ void Graphics::Impl::PrepareTerritorialSelection(ForestSelectionWork& work){
             instance.rotation={0,0,0,1};instance.scale={1,1,1};
             instance.mesh=rep.mesh;instance.material=rep.material;instance.id=rep.mesh;
             instance.flags=NoCollision; // category flags added at consumer admission
-            desired.emplace(rep.mesh,TerritorialDrawRoute{key,node.node,Mg2CollectiveKey(rep.mesh),instance,rep.bounds,node.architecture});
+            desired.emplace(rep.mesh,TerritorialDrawRoute{key,node.node,Mg2CollectiveKey(rep.mesh),instance,rep.bounds});
         }
     }
     // Actual MG2 registry; native entries remain until substitution is ready.

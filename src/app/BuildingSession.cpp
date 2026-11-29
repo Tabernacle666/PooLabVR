@@ -13,6 +13,7 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <set>
 #include <unordered_set>
 #include <utility>
 
@@ -275,10 +276,11 @@ void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t car
             }
     }
     roomDecor_.clear();
+    roomDecorRecipes_.clear();
     roomDecorViewer_.reset();
     roomDecorRevision_=0;
-    roomDecorGeometryRevision_=0;
     worktops_.clear();
+    worktopRecipes_.clear();
     worktopViewer_.reset();
     mesh_=AppendBuildingBox(scene);
     paneMesh_=AppendBuildingBox(scene,true);
@@ -378,6 +380,7 @@ void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t car
         // Relief Ultra captures see the complete structural model at startup.
         for(const auto& room:sector->rooms)residentRooms_.insert(room.id);
         const auto* initial=sector.get();
+        PublishArchitecturalSector(world,*initial);
         Publish(world,std::span(&initial,1));
     }
     PublishMoving(world);
@@ -810,27 +813,34 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
        roomDecorRevision_==publicationRevision_&&
        dist2(*roomDecorViewer_)<.16f)return;
     roomDecorViewer_=view;
-    // Residency changes update the list of rooms to publish, but they
-    // must NEVER regenerate decorations already resident in unchanged rooms.
-    // Only structural geometry changes or an explicit FIX-ROOM request may
-    // rebuild an existing room's props.
-    const bool rebuild=roomDecorGeometryRevision_!=geometryRevision_;
+    // Only a sector edit or a FIX-ROOM request invalidates a recipe.
+    for(const auto room:forceRoomDecor_)roomDecorRecipes_.erase(room);
     roomDecorRevision_=publicationRevision_;
-    roomDecorGeometryRevision_=geometryRevision_;
     constexpr float units=OasisSceneUnitsPerMeter;
     std::unordered_set<uint64_t> keep;
     struct Pending {uint64_t room;size_t first,count;};
     std::vector<Pending> pending;
     std::vector<WorldObject> added;
+    const auto appendRecipe=[&](uint64_t room,const std::vector<WorldObject>& recipe){
+        if(recipe.empty())return;
+        pending.push_back({room,added.size(),recipe.size()});
+        added.insert(added.end(),recipe.begin(),recipe.end());
+    };
+    const auto rememberRecipe=[&](uint64_t room,size_t first){
+        auto& recipe=roomDecorRecipes_[room];
+        recipe.assign(added.begin()+first,added.end());
+        if(!recipe.empty())pending.push_back({room,first,recipe.size()});
+    };
     for(const auto& sector:sectors_){
         const float floor=definition_.Elevation(sector->level);
         for(const auto& room:sector->rooms){
             if(!residentRooms_.contains(room.id))continue;
             const auto& b=room.bounds;
             const Point center{(b.left+b.right)*.5f,floor+.7f,(b.front+b.back)*.5f};
-            const auto existing=roomDecor_.find(room.id);
-            if(existing!=roomDecor_.end()&&!rebuild&&!forceRoomDecor_.contains(room.id)){
-                keep.insert(room.id);continue;
+            if(const auto recipe=roomDecorRecipes_.find(room.id);recipe!=roomDecorRecipes_.end()){
+                if(roomDecor_.contains(room.id))keep.insert(room.id);
+                else appendRecipe(room.id,recipe->second);
+                continue;
             }
             const uint64_t hash=RoomDecorHash(definition_,room);
             // Programme prioritaire puis identite individuelle. An occupied
@@ -1126,8 +1136,8 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
                 for(size_t n=start;n<added.size();++n)
                     added[n].architecture={definition_.id,room.id,room.id,room.id,
                         sector->level,uint32_t(n-start),ArchitecturalKind::RoomDecor};
-                pending.push_back({room.id,start,added.size()-start});
             }
+            rememberRecipe(room.id,start);
         }
         // Corridors, washrooms and exposed technical services are outside
         // sector->rooms. They must share the exact same resident dressing
@@ -1139,11 +1149,11 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
             std::ranges::any_of(sector->rooms,[&](const auto& room){
                 return residentRooms_.contains(room.id);
             })||forceRoomDecor_.contains(hallKey);
-        const auto existingHall=roomDecor_.find(hallKey);
         if(!hallResident){
             // An offscreen floor's prior hall assets are retired below.
-        }else if(existingHall!=roomDecor_.end()&&!rebuild&&!forceRoomDecor_.contains(hallKey)){
-            keep.insert(hallKey);
+        }else if(const auto recipe=roomDecorRecipes_.find(hallKey);recipe!=roomDecorRecipes_.end()){
+            if(roomDecor_.contains(hallKey))keep.insert(hallKey);
+            else appendRecipe(hallKey,recipe->second);
         }else{
             const size_t hallStart=added.size();
             const auto hallHero=[&](Mg2Worktop::HeroSlot kind,Point p,float yaw,
@@ -1191,8 +1201,8 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
                 for(size_t n=hallStart;n<added.size();++n)
                     added[n].architecture={definition_.id,hallKey,hallKey,hallKey,
                         sector->level,uint32_t(n-hallStart),ArchitecturalKind::HallDecor};
-                pending.push_back({hallKey,hallStart,added.size()-hallStart});
             }
+            rememberRecipe(hallKey,hallStart);
         }
     }
     std::vector<uint64_t> removed;
@@ -1250,22 +1260,28 @@ void BuildingSession::StreamWorktops(WorldRegistry& world,XMFLOAT3 head){
                 keep.insert(mount->host);
                 continue;
             }
-            const auto layout=FitWorktop(*worktop_,*mount,definition_.xScale);
-            if(layout.parts.empty())continue;
-            pending.push_back({{*mount,sector->level,{},layout.keyboards},added.size(),layout.parts.size()});
-            const auto& bounds=mount->support;
-            const auto position=Scene({(bounds.left+bounds.right)*.5f,mount->height,
-                                       (bounds.front+bounds.back)*.5f});
-            uint32_t subroute=0;
-            for(auto part:layout.parts){
-                part.architecture={definition_.id,mount->room,mount->host,mount->host,
-                    sector->level,subroute++,ArchitecturalKind::Worktop};
-                part.current.p=Add(position,Scale(part.current.p,units));
-                part.previous=part.current;
-                part.scale={units,units,units};
-                part.tileLayer=int32_t(definition_.id%16384u)*64+sector->level+2;
-                added.push_back(part);
+            auto recipe=worktopRecipes_.find(mount->host);
+            if(recipe==worktopRecipes_.end()||recipe->second.mount!=*mount){
+                auto layout=FitWorktop(*worktop_,*mount,definition_.xScale);
+                const auto& bounds=mount->support;
+                const auto position=Scene({(bounds.left+bounds.right)*.5f,mount->height,
+                                           (bounds.front+bounds.back)*.5f});
+                uint32_t subroute=0;
+                for(auto& part:layout.parts){
+                    part.architecture={definition_.id,mount->room,mount->host,mount->host,
+                        sector->level,subroute++,ArchitecturalKind::Worktop};
+                    part.current.p=Add(position,Scale(part.current.p,units));
+                    part.previous=part.current;
+                    part.scale={units,units,units};
+                    part.tileLayer=int32_t(definition_.id%16384u)*64+sector->level+2;
+                }
+                recipe=worktopRecipes_.insert_or_assign(mount->host,
+                    WorktopRecipe{*mount,std::move(layout.parts),layout.keyboards}).first;
             }
+            const auto& props=recipe->second;
+            if(props.parts.empty())continue;
+            pending.push_back({{*mount,sector->level,{},props.keyboards},added.size(),props.parts.size()});
+            added.insert(added.end(),props.parts.begin(),props.parts.end());
         }
     }
     std::vector<WorldRegistry::Change> changes;
@@ -1336,6 +1352,17 @@ void BuildingSession::AppendLights(std::vector<SceneLight>& lights,uint32_t beac
             uint32_t(sector->level+1)*64u+uint32_t(i);
         lights.push_back(light);
     }
+}
+void BuildingSession::PublishArchitecturalSector(WorldRegistry& world,const Sector& sector)const{
+    std::vector<WorldObject> structure;
+    structure.reserve(sector.parts.size());
+    for(const auto& part:sector.parts){
+        auto visual=Visual(part,sector.level);
+        if(visual.enabled&&!(visual.flags&AlphaBlendObject))structure.push_back(std::move(visual));
+    }
+    std::set<uint64_t> rooms{HallDecorKey(definition_.id,sector.level)};
+    for(const auto& room:sector.rooms)rooms.insert(room.id);
+    world.SetArchitecturalSector(definition_.id,sector.level,structure,std::move(rooms));
 }
 void BuildingSession::Publish(WorldRegistry& world,std::span<const Sector* const> sectors,bool replace){
     std::unordered_set<uint64_t> keep;
@@ -1523,6 +1550,13 @@ void BuildingSession::Tick(WorldRegistry& world,XMFLOAT3 head,float dt,
                 heroRecipes_.at(size_t(sector.level+1))=BuildHeroRecipe(sector);
         }
         Publish(world,changed,true);
+        for(const auto* sector:changed){
+            PublishArchitecturalSector(world,*sector);
+            const auto& previous=*sectors_.at(size_t(sector->level+1));
+            roomDecorRecipes_.erase(HallDecorKey(definition_.id,sector->level));
+            for(const auto& room:previous.rooms)roomDecorRecipes_.erase(room.id);
+            for(const auto& mount:previous.mounts)worktopRecipes_.erase(mount.host);
+        }
         for(size_t i=0;i<next.sectors.size();++i){
             auto& sector=next.sectors[i];
             const auto index=size_t(sector.level+1);

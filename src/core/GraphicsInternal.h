@@ -613,7 +613,6 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         Mg2InstanceRoute key{};
         GpuInstance instance{};
         XMFLOAT4 bounds{};
-        std::shared_ptr<const ArchitecturalPatrimony::Node> architecture;
     };
     struct ForestGeneration {
         std::map<std::pair<uint32_t,uint32_t>,ForestClasEntry> clasCache;
@@ -671,7 +670,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     std::future<Mg2Pages> forestBake;
     struct CollectiveInput {
         std::shared_ptr<const TerritorialPatrimony::Node> node;
-        std::shared_ptr<const ArchitecturalPatrimony::Node> architecture;
+        std::shared_ptr<const ArchitecturalPatrimony::Source> architecture;
     };
     using TerritorialCatalogChanges=std::map<TerritorialCatalogKey,CollectiveInput>;
     struct TerritorialRepresentation {
@@ -683,7 +682,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     struct TerritorialCatalogNode {
         std::shared_ptr<const TerritorialPatrimony::Node> node;
         std::vector<TerritorialRepresentation> representations;
-        std::shared_ptr<const ArchitecturalPatrimony::Node> architecture;
+        std::shared_ptr<const ArchitecturalPatrimony::Source> architecture;
         XMFLOAT4 architecturalSupport{};
         float architecturalError{};
         bool architecturalExact{};
@@ -691,7 +690,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     // Source identities are cached independently of live route ownership.
     // A room leaving residence does not retire an unchanged mesh or its CLAS.
     struct ArchitecturalStored {
-        uint32_t mesh{};
+        TerritorialCatalogNode prepared;
         std::array<unsigned char,32> fingerprint{};
         bool fingerprinted{};
     };
@@ -717,7 +716,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         std::shared_ptr<const ArchitecturalLibrary> architecturalLibrary;
         // Identity-only bindings, never dereferenced by the worker.
         std::array<const TerritorialPatrimony*,2> sources{};
-        uint64_t activeRevision{1};
+        uint64_t activeRevision{1},architectureBindingRevision{1};
         uint32_t nextId{Mg2ResidentKeyBit-1u};
         bool blocked{};
     } territorialCatalog;
@@ -741,7 +740,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         std::shared_ptr<const ArchitecturalPatrimony::Node> architecture;
     };
     std::vector<TerritorialCoverageGroup> territorialCoverage;
-    uint64_t territorialCoverageSerial{},territorialCoverageRevision{};
+    uint64_t territorialCoverageSerial{},territorialCoverageRevision{},territorialCoverageBindingRevision{};
     const GpuSceneCache* territorialCoverageSource{};
     std::vector<size_t> territorialCoverageChosen,territorialRayChosen;
     std::shared_ptr<const TerritorialFrameCut> territorialFrameCut,territorialRayCut,territorialParkCut;

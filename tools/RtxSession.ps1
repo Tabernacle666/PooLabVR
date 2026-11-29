@@ -218,10 +218,15 @@ function Write-RtxSummary([string]$Folder,[string]$Bin,$Meta,$Profile) {
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
     $lines=@('OASIS RTX investigation',('session='+[IO.Path]::GetFileName($Folder)),('revision='+$Meta.revision),('exe_sha256='+$Meta.exe_sha256),('mode='+$Meta.mode),('profile='+$Meta.rtx_profile))
     $log=Join-Path $Folder 'OASIS.log'
-    $lodSegments=0;$lodComplete=$false;$crashEvidence=$false
+    $lodSegments=0;$lodExpectedSegments=20;$lodComplete=$false;$crashEvidence=$false
     if (Test-Path -LiteralPath $log -PathType Leaf) {
         $entries=@(Get-Content -LiteralPath $log)
         $lodComplete=[bool]($entries -match '^lod_result=complete\s*$')
+        foreach ($entry in ($entries -match '^lod_version=2 ' | Select-Object -First 1)) {
+            if ($entry -match '\bblocks=(\d+)\s+segments=(\d+)\b') {
+                $lodExpectedSegments=[int]$Matches[1]*[int]$Matches[2]
+            }
+        }
         $lodSegments=@($entries -match '^lod_segment_end block=\d+ segment=\d+ submitted=[1-9]\d*').Count
         $lines+=@(('lod_complete='+$lodComplete),('lod_segments='+$lodSegments))
         $submitted=@($entries -match '^xr_startup_end.*submitted=1')
@@ -234,7 +239,7 @@ function Write-RtxSummary([string]$Folder,[string]$Bin,$Meta,$Profile) {
         $events=@($entries -match '^(gpu_startup phase=|mg2_a17 valid=|lod23_territorial_publish|lod23_select_stage end=|mg2_a18_queue|lod_block=)')
         $lines+=@($events | Select-Object -First 20)+@($events | Select-Object -Last 40)
     } else {$lines+='engine log absent'}
-    $Meta['engine_complete']=($Meta.exit_code -eq 0 -and (Test-Path -LiteralPath $log -PathType Leaf) -and ($Meta.mode -ne 'lod' -or ($lodComplete -and $lodSegments -eq 20)))
+    $Meta['engine_complete']=($Meta.exit_code -eq 0 -and (Test-Path -LiteralPath $log -PathType Leaf) -and ($Meta.mode -ne 'lod' -or ($lodComplete -and $lodSegments -eq $lodExpectedSegments)))
     $Meta['lod_segments']=$lodSegments
     $Meta['crash_evidence']=$crashEvidence
     try {

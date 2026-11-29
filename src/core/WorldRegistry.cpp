@@ -61,6 +61,15 @@ GpuResidentTileObject WorldRegistry::Record(const WorldObject& o,uint64_t id,uin
     value.architecture=o.architecture;
     return value;
 }
+void WorldRegistry::SetArchitecturalSector(uint64_t building,int32_t level,
+        std::span<const WorldObject> structure,std::set<uint64_t> rooms){
+    GpuSceneCache::ArchitecturalSector sector;
+    sector.structure.reserve(structure.size());
+    sector.rooms=std::move(rooms);
+    for(const auto& object:structure)
+        sector.structure.push_back(Record(object,object.architecture.source,0));
+    cache_.SetArchitecturalSector({building,level},std::move(sector));
+}
 GpuResidentTile WorldRegistry::CopyTile(GpuTileKey key)const {
     auto it=cache_.ResidentTiles().find(key);
     if(it!=cache_.ResidentTiles().end())return it->second;

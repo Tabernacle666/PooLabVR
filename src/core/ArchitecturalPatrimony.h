@@ -10,6 +10,7 @@
 #include <set>
 #include <optional>
 #include <cstring>
+#include <utility>
 #include <meshoptimizer.h>
 
 namespace OASIS {
@@ -48,19 +49,29 @@ public:
         uint32_t mesh{};
         GpuFloat4 position{},rotation{},scale{};
         ArchitecturalRoute owner{};
-        bool Same(const Placement& b)const noexcept{
-            return id==b.id&&revision==b.revision&&mesh==b.mesh&&owner==b.owner&&
+        bool SameSource(const Placement& b)const noexcept{
+            return mesh==b.mesh&&owner==b.owner&&
                 std::memcmp(&position,&b.position,sizeof(position))==0&&
                 std::memcmp(&rotation,&b.rotation,sizeof(rotation))==0&&
                 std::memcmp(&scale,&b.scale,sizeof(scale))==0;
+        }
+        bool Same(const Placement& b)const noexcept{
+            return id==b.id&&revision==b.revision&&SameSource(b);
         }
         bool Matches(const GpuResidentTileObject& o)const noexcept{
             return Same({o.identity,o.revision,o.mesh,o.position,o.rotation,o.scale,o.architecture});
         }
     };
+    struct Source {
+        Key key;
+        std::vector<Placement> placements;
+        std::vector<std::shared_ptr<const Source>> children;
+        uint64_t sourceRoutes{};
+    };
     struct Node {
-        Key key;std::vector<Placement> placements;
+        std::vector<Placement> placements;
         std::vector<std::shared_ptr<const Node>> children;
+        std::shared_ptr<const Source> source;
         uint64_t sourceRoutes{};
         template<class F> bool Visit(F&& visitor)const{
             for(const auto& p:placements)if(!visitor(p))return false;
@@ -79,7 +90,7 @@ public:
         bool exact{},hit{},written{},fingerprinted{};
         std::array<unsigned char,32> fingerprint{};
     };
-    struct MemoEntry {std::shared_ptr<const Node> node;std::shared_ptr<const Cooked> cooked;};
+    struct MemoEntry {std::shared_ptr<const Source> source;std::shared_ptr<const Cooked> cooked;};
     using Memo=std::map<Key,MemoEntry>;
     static bool Eligible(const GpuResidentTileObject& o) noexcept {
         const auto kind=o.architecture.kind;
@@ -97,112 +108,178 @@ public:
             std::memcmp(&o.rotation,&o.previousRotation,sizeof(o.rotation))==0;
     }
     const Nodes& Live()const noexcept{return live_;}
+    std::shared_ptr<const Source> FindSource(const Key& key)const noexcept{
+        const auto it=sources_.find(key);
+        return it==sources_.end()?nullptr:it->second;
+    }
+    std::set<Key> TakeRemovedSources(){
+        return std::exchange(removedSources_,{});
+    }
+
     Nodes Refresh(const GpuSceneCache* cache){
         Nodes changes;
-        std::set<Key> touched;
-        const auto remove=[&](const GpuTileKey& key){
-            const auto found=tileMembers_.find(key);
-            if(found==tileMembers_.end())return;
-            for(const auto& [group,id]:found->second){
-                auto& members=members_.at(group);
-                members.erase(id);touched.insert(group);
-                if(members.empty())members_.erase(group);
-            }
-            tileMembers_.erase(found);
+        std::set<Key> touched,sourceParents;
+        const auto setSource=[&](const Key& key,std::shared_ptr<const Source> source){
+            if(source)sources_.insert_or_assign(key,std::move(source));
+            else if(sources_.erase(key))removedSources_.insert(key);
+            UpdateParent(sourceChildren_,key,sources_.contains(key),sourceParents);
+            touched.insert(key);
         };
-        const auto insert=[&](const GpuTileKey& key,const GpuResidentTile& tile){
-            if(!tile.architecturalRoutes)return;
-            std::vector<std::pair<Key,uint64_t>> owned;
-            for(const auto& o:tile.objects){
-                if(!Eligible(o))continue;
-                const auto& a=o.architecture;
-                // Keep facade, common structural parts and room structure
-                // separate from furnishing; never pull the interior behind a
-                // facade into its own representation.
-                const auto branch=a.kind==ArchitecturalKind::HallDecor||a.kind==ArchitecturalKind::Worktop?
-                    ArchitecturalKind::RoomDecor:a.kind;
-                const Key group{a.building,a.room,a.level,o.material,o.flags,Scope::Room,branch};
-                if(!members_[group].emplace(o.identity,Placement{o.identity,o.revision,o.mesh,o.position,o.rotation,o.scale,o.architecture}).second)
-                    Fail("LOD25 duplicate architectural route");
-                owned.emplace_back(group,o.identity);touched.insert(group);
-            }
-            if(!owned.empty())tileMembers_.emplace(key,std::move(owned));
-        };
-        const bool reset=source_!=cache||(cache&&cache->ArchitecturalResetPending());
-        if(reset){
-            for(const auto& [key,node]:live_)touched.insert(key);
-            members_.clear();tileMembers_.clear();parentChildren_.clear();source_=cache;
-            if(cache)for(const auto& [key,tile]:cache->ResidentTiles())insert(key,tile);
-        }else if(cache){
-            // Remove every previous owner before inserting migrated identities.
-            for(const auto& key:cache->ArchitecturalDirtyTiles())remove(key);
+        const bool sourceChanged=source_!=cache;
+        if(sourceChanged){
+            for(const auto& [key,source]:sources_)removedSources_.insert(key);
+            sources_.clear();
+            sourceChildren_.clear();
+            sectorKeys_.clear();
+        }
+        if(!cache||sourceChanged||cache->ArchitecturalResetPending()){
+            for(const auto& [key,node]:live_)changes.emplace(key,nullptr);
+            live_.clear();
+            members_.clear();
+            tileMembers_.clear();
+            liveChildren_.clear();
+            source_=cache;
+            if(cache)for(const auto& [key,tile]:cache->ResidentTiles())InsertTile(key,tile,touched);
+        }else{
+            for(const auto& key:cache->ArchitecturalDirtyTiles())RemoveTile(key,touched);
             for(const auto& key:cache->ArchitecturalDirtyTiles()){
                 const auto it=cache->ResidentTiles().find(key);
-                if(it!=cache->ResidentTiles().end())insert(key,it->second);
+                if(it!=cache->ResidentTiles().end())InsertTile(key,it->second,touched);
             }
         }
-        if(cache)cache->CommitArchitecturalTiles();
-        const auto setNode=[&](const Key& key,std::shared_ptr<const Node> node){
-            if(node)live_.insert_or_assign(key,node);else live_.erase(key);
-            changes.insert_or_assign(key,std::move(node));
-            if(const auto upper=Parent(key)){
-                if(live_.contains(key))parentChildren_[*upper].insert(key);
-                else if(auto it=parentChildren_.find(*upper);it!=parentChildren_.end()){
-                    it->second.erase(key);if(it->second.empty())parentChildren_.erase(it);
+        if(cache){
+            const auto refreshSector=[&](const auto& key,const auto& sector){
+                std::map<Key,std::vector<Placement>> groups;
+                for(const auto& object:sector.structure){
+                    const auto group=Group(object);
+                    if(group.Structural()&&Eligible(object))groups[group].push_back(Place(object));
                 }
-                touched.insert(*upper);
+                auto& previous=sectorKeys_[key];
+                for(const auto& part:previous)
+                    if(!groups.contains(part))setSource(part,nullptr);
+                previous.clear();
+                for(auto& [group,placements]:groups){
+                    previous.insert(group);
+                    Sort(placements);
+                    if(!SameSources(FindSource(group),placements))
+                        setSource(group,MakeSource(group,std::move(placements)));
+                }
+                // Remove sources of rooms deleted in the authored sector.
+                for(const auto branch:{ArchitecturalKind::RoomDecor,ArchitecturalKind::Worktop}){
+                    const Key first{key.first,0,key.second,0,0,Scope::Room,branch};
+                    for(auto it=sources_.lower_bound(first);it!=sources_.end();){
+                        const auto part=(it++)->first;
+                        if(part.scope!=Scope::Room||part.building!=key.first||
+                           part.branch!=branch||part.level!=key.second)break;
+                        if(!sector.rooms.contains(part.room))setSource(part,nullptr);
+                    }
+                }
+            };
+            if(sourceChanged||cache->ArchitecturalResetPending()){
+                for(auto it=sectorKeys_.begin();it!=sectorKeys_.end();){
+                    const auto current=it++;
+                    if(cache->ArchitecturalSectors().contains(current->first))continue;
+                    refreshSector(current->first,GpuSceneCache::ArchitecturalSector{});
+                    sectorKeys_.erase(current);
+                }
+                for(const auto& [key,sector]:cache->ArchitecturalSectors())refreshSector(key,sector);
+            }else{
+                for(const auto& key:cache->ArchitecturalDirtySectors())
+                    refreshSector(key,cache->ArchitecturalSectors().at(key));
             }
+        }
+        const auto setLive=[&](const Key& key,std::shared_ptr<const Node> node){
+            if(node)live_.insert_or_assign(key,node);
+            else live_.erase(key);
+            changes.insert_or_assign(key,std::move(node));
+            UpdateParent(liveChildren_,key,live_.contains(key),touched);
         };
-        // Ascending scope: each changed leaf is committed before its parent.
-        while(!touched.empty()){
-            const auto key=*touched.begin();touched.erase(touched.begin());
+        // Bottom-up order lets a parent bind only a complete authored cut.
+        while(!touched.empty()||!sourceParents.empty()){
+            const auto key=sourceParents.empty()||
+                (!touched.empty()&&*touched.begin()<*sourceParents.begin())?
+                *touched.begin():*sourceParents.begin();
+            const bool sourceParent=sourceParents.erase(key)!=0;
+            touched.erase(key);
+            if(sourceParent){
+                auto source=std::make_shared<Source>();
+                source->key=key;
+                if(const auto children=sourceChildren_.find(key);children!=sourceChildren_.end()){
+                    for(const auto& child:children->second){
+                        const auto& ptr=sources_.at(child);
+                        source->children.push_back(ptr);
+                        source->sourceRoutes+=ptr->sourceRoutes;
+                    }
+                }
+                const auto previous=FindSource(key);
+                if(source->children.empty()){
+                    if(previous)setSource(key,nullptr);
+                }else if(!previous||previous->children!=source->children){
+                    setSource(key,std::move(source));
+                }
+                touched.erase(key);
+            }
             const auto old=live_.find(key);
-            auto node=std::make_shared<Node>();node->key=key;
+            auto node=std::make_shared<Node>();
             if(key.scope==Scope::Room){
                 const auto members=members_.find(key);
                 if(members==members_.end()){
-                    if(old!=live_.end())setNode(key,nullptr);
+                    if(old!=live_.end())setLive(key,nullptr);
                     continue;
                 }
                 node->placements.reserve(members->second.size());
                 for(const auto& [id,placement]:members->second)node->placements.push_back(placement);
-                // Semantic recipe order survives allocation/re-entry of world handles.
-                std::sort(node->placements.begin(),node->placements.end(),[](const auto& a,const auto& b){
-                    return std::tie(a.owner.kind,a.owner.source,a.owner.subroute,a.mesh,a.id)<
-                           std::tie(b.owner.kind,b.owner.source,b.owner.subroute,b.mesh,b.id);
-                });
+                Sort(node->placements);
                 node->sourceRoutes=node->placements.size();
-                if(!reset&&old!=live_.end()&&old->second->placements.size()==node->placements.size()&&
-                    std::equal(node->placements.begin(),node->placements.end(),old->second->placements.begin(),
+                auto source=FindSource(key);
+                bool matches=SameSources(source,node->placements);
+                if(!key.Structural()&&!matches){
+                    // Keep the dressing source after its first instantiation.
+                    source=MakeSource(key,node->placements);
+                    setSource(key,source);
+                    touched.erase(key);
+                    matches=true;
+                }
+                if(matches)node->source=std::move(source);
+                if(old!=live_.end()&&old->second->source==node->source&&
+                   old->second->placements.size()==node->placements.size()&&
+                   std::equal(node->placements.begin(),node->placements.end(),old->second->placements.begin(),
                         [](const auto& a,const auto& b){return a.Same(b);}))continue;
             }else{
-                const auto children=parentChildren_.find(key);
-                if(children==parentChildren_.end()){
-                    if(old!=live_.end())setNode(key,nullptr);
+                const auto children=liveChildren_.find(key);
+                if(children==liveChildren_.end()){
+                    if(old!=live_.end())setLive(key,nullptr);
                     continue;
                 }
                 for(const auto& child:children->second){
                     const auto& ptr=live_.at(child);
-                    node->children.push_back(ptr);node->sourceRoutes+=ptr->sourceRoutes;
+                    node->children.push_back(ptr);
+                    node->sourceRoutes+=ptr->sourceRoutes;
                 }
-                if(!reset&&old!=live_.end()&&old->second->children==node->children)continue;
+                const auto source=FindSource(key);
+                if(source&&source->children.size()==node->children.size()&&
+                   std::equal(source->children.begin(),source->children.end(),node->children.begin(),
+                        [](const auto& authored,const auto& live){return live->source==authored;}))
+                    node->source=source;
+                if(old!=live_.end()&&old->second->source==node->source&&old->second->children==node->children)continue;
             }
-            setNode(key,std::move(node));
+            setLive(key,std::move(node));
         }
+        if(cache)cache->CommitArchitecturalChanges();
         return changes;
     }
     // Worker-only. CPU source meshes are immutable for the lifetime of
     // this task; ResetForest joins the catalog worker before clearing them.
-    static std::shared_ptr<const Cooked> Cook(const std::shared_ptr<const Node>& node,
+    static std::shared_ptr<const Cooked> Cook(const std::shared_ptr<const Source>& node,
         const MeshData& source,uint32_t twoSided,Memo& memo){
-        if(const auto it=memo.find(node->key);it!=memo.end()&&it->second.node==node)return it->second.cooked;
+        if(const auto it=memo.find(node->key);it!=memo.end()&&it->second.source==node)return it->second.cooked;
         const auto result=node->children.size()==1u?Cook(node->children.front(),source,twoSided,memo):
             std::make_shared<const Cooked>(CookNode(*node,source,twoSided,memo));
         memo.insert_or_assign(node->key,MemoEntry{node,result});
         return result;
     }
 private:
-    static Cooked CookNode(const Node& node,const MeshData& source,uint32_t twoSided,Memo& memo){
+    static Cooked CookNode(const Source& node,const MeshData& source,uint32_t twoSided,Memo& memo){
         Cooked result;
         if(!node.sourceRoutes)return result;
         float inheritedError=0.f;
@@ -351,10 +428,75 @@ private:
         result.error+=inheritedError+slack;
         return result;
     }
+    using ParentIndex=std::map<Key,std::set<Key>>;
+
+    static Key Group(const GpuResidentTileObject& object)noexcept{
+        const auto& owner=object.architecture;
+        const auto branch=owner.kind==ArchitecturalKind::HallDecor?ArchitecturalKind::RoomDecor:owner.kind;
+        return {owner.building,owner.room,owner.level,object.material,object.flags,Scope::Room,branch};
+    }
+    static Placement Place(const GpuResidentTileObject& object)noexcept{
+        return {object.identity,object.revision,object.mesh,object.position,object.rotation,object.scale,
+                object.architecture};
+    }
+    static void Sort(std::vector<Placement>& placements){
+        std::sort(placements.begin(),placements.end(),[](const auto& a,const auto& b){
+            return std::tie(a.owner.kind,a.owner.source,a.owner.subroute,a.mesh,a.id)<
+                   std::tie(b.owner.kind,b.owner.source,b.owner.subroute,b.mesh,b.id);
+        });
+    }
+    static bool SameSources(const std::shared_ptr<const Source>& source,const std::vector<Placement>& placements){
+        return source&&source->placements.size()==placements.size()&&
+            std::equal(source->placements.begin(),source->placements.end(),placements.begin(),
+                [](const auto& a,const auto& b){return a.SameSource(b);});
+    }
+    static std::shared_ptr<const Source> MakeSource(const Key& key,std::vector<Placement> placements){
+        for(auto& placement:placements)placement.id=placement.revision=0;
+        const auto count=placements.size();
+        return std::make_shared<const Source>(Source{key,std::move(placements),{},count});
+    }
+    static void UpdateParent(ParentIndex& index,const Key& key,bool present,std::set<Key>& touched){
+        if(const auto upper=Parent(key)){
+            if(present)index[*upper].insert(key);
+            else if(auto it=index.find(*upper);it!=index.end()){
+                it->second.erase(key);
+                if(it->second.empty())index.erase(it);
+            }
+            touched.insert(*upper);
+        }
+    }
+    void RemoveTile(const GpuTileKey& key,std::set<Key>& touched){
+        const auto found=tileMembers_.find(key);
+        if(found==tileMembers_.end())return;
+        for(const auto& [group,id]:found->second){
+            auto& members=members_.at(group);
+            members.erase(id);
+            if(members.empty())members_.erase(group);
+            touched.insert(group);
+        }
+        tileMembers_.erase(found);
+    }
+    void InsertTile(const GpuTileKey& key,const GpuResidentTile& tile,std::set<Key>& touched){
+        if(!tile.architecturalRoutes)return;
+        std::vector<std::pair<Key,uint64_t>> owned;
+        for(const auto& object:tile.objects){
+            if(!Eligible(object))continue;
+            const auto group=Group(object);
+            if(!members_[group].emplace(object.identity,Place(object)).second)
+                Fail("LOD25 duplicate architectural route");
+            owned.emplace_back(group,object.identity);
+            touched.insert(group);
+        }
+        if(!owned.empty())tileMembers_.emplace(key,std::move(owned));
+    }
+
     const GpuSceneCache* source_{};
     Nodes live_;
+    std::map<Key,std::shared_ptr<const Source>> sources_;
+    std::set<Key> removedSources_;
+    std::map<GpuSceneCache::ArchitecturalSectorKey,std::set<Key>> sectorKeys_;
     std::map<Key,std::map<uint64_t,Placement>> members_;
     std::map<GpuTileKey,std::vector<std::pair<Key,uint64_t>>> tileMembers_;
-    std::map<Key,std::set<Key>> parentChildren_;
+    ParentIndex liveChildren_,sourceChildren_;
 };
 }

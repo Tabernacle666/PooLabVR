@@ -71,37 +71,26 @@ inline Pose PrismPose(double elapsed)noexcept{
     const XMFLOAT3 target{x+1.f,PrismHeight,PrismCorridorZ};
     return SolarLookAt(eye,target);
 }
-// LOD-00: five identical passes; three short walking windows and a pause.
+// LOD: one ground-level approach with three telemetry windows.
 inline constexpr unsigned LodExtents=0u;
-inline constexpr unsigned LodRouteReferenceExtents=20u; // Preserve the original camera positions and projection.
-inline constexpr unsigned LodBlocks=5u,LodSegments=4u;
-inline constexpr double LodWarmup=6.,LodSegmentSeconds=4.,LodBlockSeconds=LodSegments*LodSegmentSeconds;
-inline constexpr double LodDuration=LodWarmup+LodBlocks*LodBlockSeconds;
-static_assert(LodDuration<=90.);
+inline constexpr unsigned LodRouteReferenceExtents=20u;
+inline constexpr unsigned LodBlocks=1u,LodSegments=3u;
+inline constexpr double LodSegmentSeconds=10.,LodDuration=LodSegments*LodSegmentSeconds;
+inline constexpr float LodWalkMetersPerSecond=float(SessionWalkKmh/3.6);
+static_assert(LodDuration<=30.);
 inline int LodBlock(double elapsed)noexcept{
-    return elapsed<LodWarmup?-1:std::min(int(LodBlocks),int((elapsed-LodWarmup)/LodBlockSeconds));
+    return elapsed<0.?-1:elapsed<LodDuration?0:int(LodBlocks);
 }
 inline unsigned LodSegment(double elapsed)noexcept{
-    const int b=LodBlock(elapsed);
-    if(b<0)return 0u;
-    if(b>=int(LodBlocks))return LodSegments-1u;
-    return std::min(LodSegments-1u,unsigned((elapsed-LodWarmup-double(b)*LodBlockSeconds)/LodSegmentSeconds));
+    return unsigned(std::clamp(elapsed/LodSegmentSeconds,0.,double(LodSegments-1u)));
 }
-inline Pose LodPose(double elapsed,const XMFLOAT4& extent)noexcept{
-    const int block=LodBlock(elapsed);
-    const unsigned segment=LodSegment(elapsed);
-    const double local=block<0?0.:block>=int(LodBlocks)?LodSegmentSeconds:
-        std::clamp(elapsed-LodWarmup-double(block)*LodBlockSeconds-double(segment)*LodSegmentSeconds,0.,LodSegmentSeconds);
-    constexpr float x=float(PrismWalkOffsetMeters),nearZ=PrismCorridorZ;
-    constexpr float walk=float(SessionWalkKmh/3.6),span=walk*float(LodSegmentSeconds);
+inline XMFLOAT3 LodWalkStart(const XMFLOAT4& extent)noexcept{
+    constexpr float x=float(PrismWalkOffsetMeters);
     const float dx=x-extent.x;
     const float edge=extent.y-std::sqrt(std::max(0.f,extent.w*extent.w-dx*dx))+5.f;
-    const float middle=std::lerp(edge,nearZ-span,.5f);
-    const float z=segment==0?edge+float(local)*walk:segment==1?middle+float(local)*walk:
-        segment==2?nearZ-span+float(local)*walk:nearZ;
-    const float y=segment==0?std::max(PrismHeight,extent.z+35.f):
-        segment==1?std::max(PrismHeight,extent.z+24.f):PrismHeight;
-    return SolarLookAt({x,y,z},{x,21.8446602f,161.650485f});
+    // Center the walk around the former mid-distance sample.
+    const float mid=std::lerp(edge,PrismCorridorZ-4.f*LodWalkMetersPerSecond,.5f);
+    return {x,0.f,mid+(2.f-float(LodDuration*.5))*LodWalkMetersPerSecond};
 }
 // Retain original checkpoint positions 1, 2, 3 and 6.
 inline constexpr std::array<double,4> SessionTourCaptureTimes{0.,4.,8.,20.};

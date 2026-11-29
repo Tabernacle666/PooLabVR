@@ -168,6 +168,7 @@ public:
             input.forestExterior=true;
         }
     }
+    std::optional<float> GroundHeight(XMFLOAT3 position)const{return ground_.Height(position);}
     uint64_t Revision()const{return revision_;}
     size_t GroundCraterCount()const{return ground_.CraterCount();}
     size_t ResidentRooms()const{

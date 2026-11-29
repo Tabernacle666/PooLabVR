@@ -118,6 +118,41 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
                                 XMFLOAT2 turn,bool recenter,bool boardShuttle,int liftStep){
     input.solarTime=(solarOrigin_||(raw&&input.focused))?
         SolarElapsed(input.targetDisplayTime,solarOrigin_):0.;
+    if(lodTour_){
+        prismElapsed_=prismOrigin_?QpcSeconds(QpcCounter()-prismOrigin_):-1.;
+        input.solarTime=8.;
+        if(raw){
+            if(!anchored_){
+                building_->ResetVrBody();
+                solarPassage_.Start(initialPose_,*raw,input.solarTime);
+                solarPassage_.SetLocalHead(building_->MoveVrBody(solarPassage_.LocalHead(),{},0.,true,
+                    XMMatrixIdentity()));
+                anchored_=true;
+                initialPosePending_=anchorPending_=false;
+                ++trackingRevision_;
+            }else{
+                const bool continuous=trackingContinuous_&&input.focused&&!anchorPending_;
+                const double elapsed=std::clamp(prismElapsed_,0.,LodDuration);
+                const double dt=continuous?std::clamp(elapsed-lodWalkTime_,0.,.08):0.;
+                // Keep the physical HMD pose on the V03 rig while the body
+                // walks through normal terrain support and collisions.
+                solarPassage_.Resume(lastSolarRaw_,*raw,input,false,true,anchorPending_);
+                if(dt>0.){
+                    const XMFLOAT3 step{0.f,0.f,LodWalkMetersPerSecond*float(dt)};
+                    const auto proposed=Add(solarPassage_.LocalHead(),step);
+                    solarPassage_.SetLocalHead(building_->MoveVrBody(proposed,step,dt,true,XMMatrixIdentity()));
+                }
+                if(anchorPending_)++trackingRevision_;
+                anchorPending_=false;
+                lodWalkTime_=elapsed;
+            }
+            lastSolarRaw_=*raw;
+        }else lodWalkTime_=std::clamp(prismElapsed_,0.,LodDuration);
+        trackingContinuous_=raw&&input.focused;
+        if(anchored_)solarPassage_.Publish(lastSolarRaw_,input,trackingToWorld);
+        input.trackingRevision=trackingRevision_;
+        return;
+    }
     if(sessionTour_){
         if(prismTour_){
             prismElapsed_=prismOrigin_?QpcSeconds(QpcCounter()-prismOrigin_):0.;
@@ -132,12 +167,7 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
                     sessionTourElapsed_=std::clamp(input.solarTime-sessionTourOrigin_,0.,sessionTourDuration_);
             }
             sessionTourStarted_=false;
-            if(lodTour_){
-                const int block=LodBlock(prismElapsed_);
-                const int window=block<0?-1:block*int(LodSegments)+int(LodSegment(prismElapsed_));
-                if(window!=lodWindow_){lodWindow_=window;++trackingRevision_;}
-            }
-            const auto pose=lodTour_?LodPose(prismElapsed_,lodExtent_):prismTour_?PrismPose(prismElapsed_):sessionTourFixed_?SessionTourPose(sessionTourElapsed_,input.solarTime):
+            const auto pose=prismTour_?PrismPose(prismElapsed_):sessionTourFixed_?SessionTourPose(sessionTourElapsed_,input.solarTime):
                 SessionForwardTourPose(sessionTourElapsed_,input.solarTime,sessionTourDuration_);
             solarPassage_.Scripted(pose,*raw,input,!anchored_);
             if(!anchored_||input.crossingCount)++trackingRevision_;

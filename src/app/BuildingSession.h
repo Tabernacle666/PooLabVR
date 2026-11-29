@@ -74,6 +74,7 @@ class BuildingSession {
     const Mg2Worktop* worktop_{};
     struct RoomDecorResident {std::vector<uint64_t> handles;};
     std::unordered_map<uint64_t,RoomDecorResident> roomDecor_;
+    std::unordered_map<uint64_t,std::vector<WorldObject>> roomDecorRecipes_;
     std::unordered_set<uint64_t> forceRoomDecor_;
     struct HeroPlacement {
         uint32_t kind{};
@@ -94,9 +95,15 @@ class BuildingSession {
     SectorHeroRecipe BuildHeroRecipe(const Buildings::Sector&)const;
     std::optional<Point> roomDecorViewer_;
     uint64_t roomDecorRevision_{};
-    uint64_t roomDecorGeometryRevision_{};
     void StreamRoomDecor(WorldRegistry&,XMFLOAT3 head);
+    void PublishArchitecturalSector(WorldRegistry&,const Buildings::Sector&)const;
+    struct WorktopRecipe {
+        Buildings::Mount mount;
+        std::vector<WorldObject> parts;
+        size_t keyboards{};
+    };
     std::unordered_map<uint64_t,WorktopResident> worktops_;
+    std::unordered_map<uint64_t,WorktopRecipe> worktopRecipes_;
     std::optional<Point> worktopViewer_;
     uint64_t worktopRevision_{};
     std::future<Candidate> job_;

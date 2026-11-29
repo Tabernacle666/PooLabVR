@@ -133,6 +133,17 @@ public:
     void CommitRayTileChanges(uint32_t frameSlot,GpuTileKey key,
         uint64_t topologyGeneration,
         std::span<const std::pair<uint32_t,uint64_t>> updates) const;
+    using ArchitecturalSectorKey=std::pair<uint64_t,int32_t>;
+    struct ArchitecturalSector {
+        std::vector<GpuResidentTileObject> structure;
+        std::set<uint64_t> rooms;
+    };
+    void SetArchitecturalSector(ArchitecturalSectorKey key,ArchitecturalSector sector){
+        architecturalSectors_.insert_or_assign(key,std::move(sector));
+        architecturalDirtySectors_.insert(key);
+    }
+    const auto& ArchitecturalSectors()const noexcept{return architecturalSectors_;}
+    const auto& ArchitecturalDirtySectors()const noexcept{return architecturalDirtySectors_;}
     void ClearTileRecords() noexcept {
         residentTiles_.clear();
         residentIdentityOwners_.clear();
@@ -160,7 +171,11 @@ public:
     // Independent architectural producer; do not drain the MG2 selection journal.
     const std::set<GpuTileKey>& ArchitecturalDirtyTiles()const noexcept{return architecturalDirtyTiles_;}
     bool ArchitecturalResetPending()const noexcept{return architecturalReset_;}
-    void CommitArchitecturalTiles()const noexcept{architecturalDirtyTiles_.clear();architecturalReset_=false;}
+    void CommitArchitecturalChanges()const noexcept{
+        architecturalDirtyTiles_.clear();
+        architecturalDirtySectors_.clear();
+        architecturalReset_=false;
+    }
     const std::map<GpuTileKey,GpuResidentTile>& ResidentTiles()const noexcept{
         return residentTiles_;
     }
@@ -198,6 +213,8 @@ private:
     mutable bool forestTileReset_{true};
     mutable std::set<GpuTileKey> forestAdmissionDirtyTiles_;
     mutable bool forestAdmissionReset_{true};
+    std::map<ArchitecturalSectorKey,ArchitecturalSector> architecturalSectors_;
+    mutable std::set<ArchitecturalSectorKey> architecturalDirtySectors_;
     mutable std::set<GpuTileKey> architecturalDirtyTiles_;
     mutable bool architecturalReset_{true};
     uint64_t nextTileTopologyGeneration_{};

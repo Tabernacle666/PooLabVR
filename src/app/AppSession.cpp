@@ -1637,8 +1637,8 @@ struct PrismBenchmark {
         if(lod){
             char line[320];
             std::snprintf(line,sizeof(line),
-                "lod_version=1 extents=%u warmup_s=6 blocks=5 block_s=16 segment_s=4 walk_kmh=5 jump_windows=1 sun_time=8 dlss=off msaa=1 journal=ram gpu_join=frame_id scene_masks=raster_mg2_ray lights=unchanged resident=unchanged ray_slots=retained\r\n",
-                LodExtents);
+                "lod_version=2 extents=%u blocks=%u segments=%u segment_s=%.0f walk_max_s=%.0f walk_kmh=%.0f jump_windows=0 scene=all sun_time=8 dlss=off msaa=1 journal=ram gpu_join=frame_id\r\n",
+                LodExtents,LodBlocks,LodSegments,LodSegmentSeconds,LodDuration,SessionWalkKmh);
             DiagnosticLine(line);
         }else DiagnosticLine("prism_version=3 walk_center_offset_m=16 warmup_s=6 blocks=24 block_s=3 walk_kmh=5 yaw_deg=0 pitch_deg=0 sun_time=8 dlss=off msaa=1 journal=ram gpu_join=frame_id scene_masks=camera_only ray_scene=unchanged land=non_tree_non_logo depth_only=scene_color_draws_off resident_sample_period=72\r\n");
         Apply(graphics,-1);
@@ -1647,13 +1647,11 @@ struct PrismBenchmark {
         if(block==appliedBlock||block>=int(Blocks()))return;
         appliedBlock=block;
         if(lod){
-            constexpr std::array<uint32_t,LodBlocks> masks{15u,2u,4u,1u,8u};
-            constexpr std::array<const char*,LodBlocks> names{"all","onlylogo","onlyland","onlytree","onlyvegetation"};
-            const unsigned index=unsigned(std::max(0,block));
-            graphics.SetPrismProfile(0u);
-            graphics.SetPrismSceneMask(16u|masks[index]);
-            if(block<0&&!graphics.SetRenderingOptions(baseline))Fail("LOD rendering options");
-            char line[160];std::snprintf(line,sizeof(line),"lod_block=%d scene=%s mask=%u\r\n",block+1,names[index],masks[index]);DiagnosticLine(line);
+            if(block<0){
+                graphics.SetPrismProfile(0u);
+                graphics.SetPrismSceneMask(16u|15u);
+                if(!graphics.SetRenderingOptions(baseline))Fail("LOD rendering options");
+            }else DiagnosticLine("lod_block=1 scene=all mask=15\r\n");
             return;
         }
         const unsigned b=unsigned(std::max(0,block)),profileIndex=b%Profiles.size(),maskIndex=b/Profiles.size();
@@ -2108,7 +2106,24 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }
     if(sunTest)mappings.EnableFixedSessionTour(8.);
     if(lodTest){
-        mappings.EnableLodTour(lodRouteExtent);
+        auto eye=LodWalkStart(lodRouteExtent);
+        const float distance=LodWalkMetersPerSecond*float(LodDuration);
+        const auto supported=[&](XMFLOAT3 start){
+            for(float offset=0.f;offset<distance;offset+=1.f)
+                if(!building->GroundHeight(Add(start,{0.f,0.f,offset})))return false;
+            return building->GroundHeight(Add(start,{0.f,0.f,distance})).has_value();
+        };
+        // The old reference extent includes hypothetical ground. Pick the
+        // starting position once, on terrain actually published for this run.
+        while(eye.z+distance<=PrismCorridorZ&&!supported(eye))eye.z+=5.f;
+        if(eye.z+distance>PrismCorridorZ)Fail("LOD walking route has no ground support");
+        eye.y=building->GroundHeight(eye).value()+1.52f;
+        mappings.SetInitialPose(SolarLookAt(eye,Add(eye,{0.f,0.f,1.f})));
+        mappings.EnableLodTour();
+        char walk[160];
+        std::snprintf(walk,sizeof(walk),"lod_walk_start x=%.3f y=%.3f z=%.3f direction=+Z max_distance_m=%.3f\r\n",
+            eye.x,eye.y,eye.z,distance);
+        DiagnosticLine(walk);
         char line[256];
         std::snprintf(line,sizeof(line),
             "lod_extent published=%u center_x=%.3f center_z=%.3f ground_y=%.3f radius=%.3f route_reference_extents=%u\r\n",
@@ -2117,14 +2132,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         DiagnosticLine(line);
     }else if(prismTest)mappings.EnablePrismTour();
     if(scene.solarSystem&&!automated){
-        if(!navigation.valid||targetMode){
+        if(!lodTest&&(!navigation.valid||targetMode)){
             const auto worktop=building&&diagnostic.mg2?building->Pilot().WorktopSpawn():std::nullopt;
             if(diagnostic.mg2)DiagnosticLine(worktop?"mg2_depart=bureau\r\n":"mg2_depart=parvis\r\n");
             const auto spawn=building?worktop.value_or(building->Pilot().Spawn()):SolarOasisApproach(0.);
             auto sessionSpawn=spawn;
             const auto body=SolarBodyToCosmos(0u,SolarBody(0u,0.));
             if(targetMode)sessionSpawn=TargetCalibration::Spawn(building->Pilot());
-            else if(lodTest)sessionSpawn=LodPose(0.,lodRouteExtent);
             else if(prismTest)sessionSpawn=PrismPose(0.);
             else if(sessionTour)sessionSpawn=SessionForwardTourPose(0.,0.);
             else if(sessionMode==SessionMode::Cosmos){

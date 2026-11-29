@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <optional>
@@ -87,6 +88,8 @@ public:
     // Deferred additions must use stable or pre-reserved identities.
     std::optional<std::vector<uint64_t>> TryApplyBatch(std::span<const Change>,std::span<const uint64_t> removed,
                                      std::span<const WorldObject> added,std::span<const uint64_t> stableIdentities={});
+    void SetArchitecturalSector(uint64_t building,int32_t level,std::span<const WorldObject> structure,
+                                std::set<uint64_t> rooms);
     uint32_t RenderId(uint64_t identity)const;
     bool Update(uint64_t identity,const WorldObject&);
     bool Erase(uint64_t identity);
