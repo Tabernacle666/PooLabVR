@@ -1,10 +1,7 @@
 #include "GraphicsInternal.h"
 #include <cmath>
-#include <cstdio>
 
 namespace OASIS {
-    bool RtxTimelineEnabled() noexcept;
-    void RtxTimelineRecord(const char*) noexcept;
     void Graphics::SetCutDiagnostic(bool enabled){impl_->cutDiagnosticEnabled=enabled;}
     void Graphics::SetOpticalDiagnostic(bool enabled){impl_->opticalDiagnosticEnabled=enabled;}
 
@@ -168,23 +165,6 @@ namespace OASIS {
                 }
             }
             if(valid){
-                // Use existing resolved timestamp pairs and queue calibration.
-                // No added query, GPU wait, Map or submission.
-                if(RtxTimelineEnabled()&&crossQueueTiming){
-                    constexpr const char* queueNames[]={"copy","compute","direct"};
-                    for(uint32_t q=0;q<GraphQueueCount;++q){
-                        if(!timerQueues[q].calibrationValid||!timerQueues[q].frequency)continue;
-                        for(uint32_t n=0;n<sample.counts[q];++n){
-                            const auto& span=intervals[q][n];
-                            if(!std::isfinite(span.first)||!std::isfinite(span.second)||span.second<span.first)continue;
-                            char line[320];
-                            std::snprintf(line,sizeof(line),"rtx_gpu_batch queue=%s frame=%llu xr=%llu batch=%u begin_qpc_ms=%.6f end_qpc_ms=%.6f name=%.63s",
-                                queueNames[q],static_cast<unsigned long long>(sample.renderFrame),static_cast<unsigned long long>(sample.diagnosticFrame),
-                                n,span.first,span.second,sample.batchNames[q][n].data());
-                            RtxTimelineRecord(line);
-                        }
-                    }
-                }
                 if(calibrated&&std::isfinite(firstGlobal)&&std::isfinite(lastDirect)&&lastDirect>=firstGlobal){
                     timings.gpuFrameSpanMs=float(lastGlobal-firstGlobal);
                     timings.gpuImageSpanMs=float(lastDirect-firstGlobal);

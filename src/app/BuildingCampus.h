@@ -15,8 +15,6 @@ class BuildingCampus {
     std::array<std::unique_ptr<BuildingSession>,5> letters_;
     WorldRegistry* world_{};
     BuildingSession* walking_{};
-    // V03: nominal eye-height point of the simulated collision body, not the HMD.
-    std::optional<XMFLOAT3> vrBodyReference_;
     std::array<uint64_t,5> revisions_{};
     uint64_t revision_{1};
     std::vector<SceneLight> lights_;
@@ -55,9 +53,9 @@ public:
     uint32_t ContinentSteps()const noexcept{return expansion_.Steps();}
     uint32_t PublishedContinentSteps()const noexcept{return expansion_.PublishedSteps();}
     void PrepareLodExtent(WorldRegistry& world,uint32_t count){expansion_.PrepareDiagnosticExtent(world,count);}
-    XMFLOAT4 LodRouteExtent(uint32_t referenceSteps)const noexcept{return expansion_.ExtentBounds(referenceSteps);}
-    float OpticalFarMeters(XMFLOAT3 viewer,float minimum,std::optional<uint32_t> referenceSteps={})const noexcept{
-        double reach=expansion_.OpticalReach(viewer,referenceSteps);
+    XMFLOAT4 LodExtent()const noexcept{return expansion_.FogExtent();}
+    float OpticalFarMeters(XMFLOAT3 viewer,float minimum)const noexcept{
+        double reach=expansion_.OpticalReach(viewer);
         for(const auto& letter:letters_){
             const auto& d=letter->Definition();
             for(float x:{0.f,d.width})for(float y:{d.Elevation(-1),d.height})for(float z:{0.f,d.depth})
@@ -139,7 +137,7 @@ public:
         const auto forward=Unit(TransformDirection({0.f,0.f,1.f},Matrix(head)));
         for(size_t i=0;i<letters_.size();++i){
             auto& letter=*letters_[i];
-            letter.Tick(world,head.p,dt,forward,farMeters,vrBodyReference_);
+            letter.Tick(world,head.p,dt,forward,farMeters);
             letter.StreamWorktops(world,head.p);
             if(revisions_[i]!=letter.PublicationRevision()){
                 revisions_[i]=letter.PublicationRevision();changed=true;
@@ -168,7 +166,6 @@ public:
             input.forestExterior=true;
         }
     }
-    std::optional<float> GroundHeight(XMFLOAT3 position)const{return ground_.Height(position);}
     uint64_t Revision()const{return revision_;}
     size_t GroundCraterCount()const{return ground_.CraterCount();}
     size_t ResidentRooms()const{
@@ -192,21 +189,6 @@ public:
     const auto& Letters()const{return letters_;}
     BuildingSession& Select(XMFLOAT3 position){return Nearest(position);}
     void RequestLift(XMFLOAT3 p,int direction){Nearest(p).RequestLift(p,direction);}
-    void ResetVrBody()noexcept{vrBodyReference_.reset();}
-    const std::optional<XMFLOAT3>& VrBodyReference()const noexcept{return vrBodyReference_;}
-    void RequestVrLift(XMFLOAT3 head,int direction){RequestLift(vrBodyReference_.value_or(head),direction);}
-    // head contains the full physical pose and commanded motion. Only the
-    // artificial rigid motion is applied to the persistent collision body.
-    // Apply the resulting body correction equally to the tracking rig.
-    XMFLOAT3 MoveVrBody(XMFLOAT3 head,XMFLOAT3 artificial,double elapsed,bool gravity,FXMMATRIX turn){
-        const auto pivot=Sub(head,artificial);
-        const bool reset=!vrBodyReference_.has_value();
-        const auto before=vrBodyReference_.value_or(pivot);
-        const auto proposed=Add(Add(pivot,TransformDirection(Sub(before,pivot),turn)),artificial);
-        const auto corrected=Move(before,proposed,elapsed,gravity,reset);
-        vrBodyReference_=corrected;
-        return Add(head,Sub(corrected,proposed));
-    }
     XMFLOAT3 Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapsed,bool gravity,bool reset){
         auto& next=Nearest(proposed);
         if(world_)next.PrepareRooms(*world_,reset?proposed:previous,proposed);

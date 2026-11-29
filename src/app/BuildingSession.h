@@ -141,8 +141,7 @@ public:
     void SetGround(const BuildingGround& ground){ground_=&ground;}
     void ContinueWalk(const BuildingSession* previous);
     void AppendLights(std::vector<SceneLight>&,uint32_t beaconStep=0u)const;
-    void Tick(WorldRegistry&,XMFLOAT3 head,float dt,XMFLOAT3 forward,float farMeters,
-              std::optional<XMFLOAT3> bodyReference={});
+    void Tick(WorldRegistry&,XMFLOAT3 head,float dt,XMFLOAT3 forward,float farMeters);
     void Request(Buildings::Command);
     // On-demand semantic re-dressing of one room (or corridor/bathroom).
     // Does not rewrite wall geometry, damage, or any other room's content.
@@ -151,7 +150,6 @@ public:
     size_t JointCount(Buildings::JointKind)const;
     void Repair(uint64_t joint,Buildings::JointKind,Buildings::PatchQuality,uint64_t revision);
     void RequestLift(XMFLOAT3 head,int direction);
-    // previous/proposed refer to the nominal body reference, never the physical HMD.
     XMFLOAT3 Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapsed,bool gravity,bool reset);
     Target Locate(XMFLOAT3);
     XMFLOAT3 Scene(Point)const;

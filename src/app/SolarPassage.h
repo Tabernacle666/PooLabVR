@@ -41,22 +41,12 @@ public:
         SetRotation(XMMatrixTranspose(XMMatrixRotationQuaternion(XMLoadFloat4(&raw.q)))*
                     XMMatrixRotationQuaternion(XMLoadFloat4(&spawn.q)));
     }
-    void Resume(const Pose& previous,const Pose& raw,FrameInput&,bool recenter,bool level=true,
-                bool unknownSpaceChange=false)noexcept{
-        // Focus loss, slow frames and tracking gaps are not changes of basis.
-        // A known OpenXR space change is already normalized by XR before here.
-        if(!unknownSpaceChange)
-            head_=Add(head_,TransformDirection(Sub(raw.p,previous.p),Rotation()));
+    void Resume(const Pose& previous,const Pose& raw,FrameInput&,bool recenter,bool level=true)noexcept{
         if(recenter)SetRotation(XMMatrixRotationY(-Yaw(raw)));
-        else if(unknownSpaceChange){
-            // No runtime transform exists: keep position, recover heading only
-            // for a pedestrian. Never bake physical head tilt into its rig.
-            if(level)SetRotation(XMMatrixRotationY(Yaw(previous)-Yaw(raw))*Rotation());
-            else{
-                const auto prior=XMMatrixRotationQuaternion(XMLoadFloat4(&previous.q));
-                const auto next=XMMatrixRotationQuaternion(XMLoadFloat4(&raw.q));
-                SetRotation(XMMatrixTranspose(next)*prior*Rotation());
-            }
+        else{
+            const auto prior=XMMatrixRotationQuaternion(XMLoadFloat4(&previous.q));
+            const auto next=XMMatrixRotationQuaternion(XMLoadFloat4(&raw.q));
+            SetRotation(XMMatrixTranspose(next)*prior*Rotation());
         }
         if(recenter&&level)AlignLocalUp();
     }

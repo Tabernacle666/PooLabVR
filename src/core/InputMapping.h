@@ -7,7 +7,7 @@
 namespace OASIS {
 class InputSystem;
 
-enum class TrackingEvent {SessionStopped,ReferenceSpaceChanged,ReferenceSpaceRebased};
+enum class TrackingEvent {SessionStopped,ReferenceSpaceChanged};
 enum class InputActionType:uint8_t {Boolean,Float,Vector2,Pose,Haptic};
 enum class InputActionError:uint8_t {None,InvalidName,DuplicateName,InvalidType,CapacityExceeded,InvalidHandle,IncompatibleBinding,UnknownPhysicalControl};
 

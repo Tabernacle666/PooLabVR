@@ -105,10 +105,7 @@ class XR {
     XrGraphicsRequirementsD3D12KHR requirements_{XR_TYPE_GRAPHICS_REQUIREMENTS_D3D12_KHR};
     XrViewConfigurationType viewConfigurationType_{};uint32_t viewCount_{};std::array<XrView,MaxViews> views_{};XrSessionState state_{XR_SESSION_STATE_UNKNOWN};
     uint64_t frameSerial_{};uint32_t width_{},height_{},submitWidth_{},submitHeight_{};DXGI_FORMAT format_{};bool running_{},exit_{},stage_{},touchPlusExtension_{};
-    XMFLOAT4X4 trackingToWorld_{},rawToStable_{};
-    std::vector<XrEventDataReferenceSpaceChangePending> pendingSpaceChanges_;
-    void ApplyReferenceSpaceChanges(XrTime);
-    PFN_xrRequestDisplayRefreshRateFB refresh_{};
+    XMFLOAT4X4 trackingToWorld_{};PFN_xrRequestDisplayRefreshRateFB refresh_{};
     PFN_xrGetDisplayRefreshRateFB getRefresh_{};
     float headsetTargetHz_{RequestedHeadsetHz};PFN_xrConvertTimeToWin32PerformanceCounterKHR timeToQpc_{};
     XrPath Path(const char*);std::string PathString(XrPath)const;void Actions();void SuggestProfile(const char*,uint32_t);void UpdateInteractionProfiles();void Swapchains();void LocateInput(XRFrame&,bool pollControllers);LARGE_INTEGER ToQpc(XrTime)const;
