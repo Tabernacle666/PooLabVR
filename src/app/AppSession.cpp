@@ -2865,6 +2865,17 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             building->Install(*campusScene,world,worktop?&*worktop:nullptr,pbr?&*pbr:nullptr);
             MarkDiagnosticStartupProgress();
             DiagnosticLine("mg2_phase=building_install_ready\r\n");
+            // Opt-in offline authoring only; normal VR/COOLPRIT paths unchanged.
+            if(const DWORD count=GetEnvironmentVariableW(L"OASIS_EXPORT_ARCHITECTURE",nullptr,0)){
+                std::wstring directory(count,L'\0');
+                const DWORD length=GetEnvironmentVariableW(L"OASIS_EXPORT_ARCHITECTURE",directory.data(),count);
+                if(!length||length>=count)Fail("Architectural export directory");
+                directory.resize(length);
+                building->Pilot().ExportFirstArchitecturalOffice(*campusScene,world,std::filesystem::path(directory));
+                DiagnosticLine("architectural_export=complete\r\nresultat=termine\r\n");
+                jobs.Stop();
+                return 0;
+            }
             if(LaunchSessionMode()==SessionMode::Terr||LaunchSessionMode()==SessionMode::Coolprit){
                 terrFlora.emplace();terrFlora->Prepare(*campusScene);
                 MarkDiagnosticStartupProgress();

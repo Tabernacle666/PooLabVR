@@ -1,0 +1,303 @@
+#include "ArchitecturalAggregate.h"
+#include "BuildingSession.h"
+#include "OasisMetric.h"
+#include "AppSession.h"
+#include <meshoptimizer.h>
+#include <nlohmann/json.hpp>
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <map>
+#include <tuple>
+#include <unordered_set>
+#include <limits>
+#include <stdexcept>
+
+namespace OASIS {
+namespace {
+using Json=nlohmann::json;
+bool Finite(XMFLOAT3 p){return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z);}
+Json XYZ(XMFLOAT3 p){return Json::array({p.x,p.y,p.z});}
+void Require(bool condition,const char* message){if(!condition)throw std::runtime_error(message);}
+}
+ArchitecturalAggregate FabricateArchitecturalAggregate(const SceneData& scene,
+    std::span<const ArchitecturalInput> input,XMFLOAT3 origin,float targetErrorMeters){
+    Require(Finite(origin)&&std::isfinite(targetErrorMeters)&&targetErrorMeters>=0.f,
+        "Invalid architectural aggregate origin/error");
+    ArchitecturalAggregate result;result.origin=origin;
+    // Do not combine translucent objects: their individual sorting remains
+    // meaningful. Keep context separate from exclusive room ownership.
+    using Key=std::tuple<uint32_t,uint32_t,bool,uint64_t>;
+    std::map<Key,size_t> groups;
+    std::unordered_set<uint64_t> seen;
+    for(const auto& source:input){
+        const auto& o=source.object;
+        if(!o.enabled)continue;
+        Require(o.identity&&seen.insert(o.identity).second,"Duplicate architectural input");
+        Require(o.mesh<scene.meshes.ranges.size()&&o.material<scene.materials.size(),
+            "Architectural source index");
+        Require((o.flags&(DynamicObject|DeformedObject))==0,"Nonrigid architectural source");
+        const auto& range=scene.meshes.ranges[o.mesh];
+        Require(range.vertexCount&&range.indexCount&&range.indexCount%3u==0&&
+            uint64_t(range.firstVertex)+range.vertexCount<=scene.meshes.vertices.size()&&
+            uint64_t(range.firstIndex)+range.indexCount<=scene.meshes.indices.size(),
+            "Invalid architectural mesh range");
+        const bool blended=(o.flags&AlphaBlendObject)||scene.materials[o.material].alphaMode==2u;
+        // These are input flags, not a declaration that an aggregate is a
+        // structural unit box. Never propagate StructuralBoxObject onto it.
+        const uint32_t flags=o.flags&~uint32_t(StructuralBoxObject);
+        const Key key{o.material,flags,source.context,blended?o.identity:0u};
+        const auto [it,inserted]=groups.try_emplace(key,result.groups.size());
+        if(inserted){
+            ArchitecturalGroup group;group.material=o.material;group.flags=flags;
+            group.context=source.context;result.groups.push_back(std::move(group));
+        }
+        auto& group=result.groups[it->second];
+        Require(group.vertices.size()+range.vertexCount<=UINT32_MAX,
+            "Architectural aggregate vertex overflow");
+        const uint32_t first=uint32_t(group.vertices.size());
+        const Pose pose{{o.position.x-origin.x,o.position.y-origin.y,o.position.z-origin.z},
+            {o.rotation.x,o.rotation.y,o.rotation.z,o.rotation.w}};
+        Require(Finite(pose.p)&&std::isfinite(o.scale.x)&&std::isfinite(o.scale.y)&&
+            std::isfinite(o.scale.z)&&o.scale.x!=0&&o.scale.y!=0&&o.scale.z!=0,
+            "Invalid architectural transform");
+        const auto matrix=XMMatrixScaling(o.scale.x,o.scale.y,o.scale.z)*Matrix(pose);
+        const auto normalMatrix=XMMatrixTranspose(XMMatrixInverse(nullptr,matrix));
+        const bool flipped=XMVectorGetX(XMMatrixDeterminant(matrix))<0.f;
+        std::vector<Vertex> vertices;vertices.reserve(range.vertexCount);
+        for(uint32_t i=0;i<range.vertexCount;++i){
+            auto v=scene.meshes.vertices[range.firstVertex+i];
+            v.position=TransformPoint(v.position,matrix);
+            v.normal=Unit(TransformDirection(v.normal,normalMatrix));
+            Require(Finite(v.position)&&Finite(v.normal)&&Length(v.normal)>.5f,
+                "Invalid architectural vertex/normal");
+            vertices.push_back(v);
+        }
+        std::vector<uint32_t> indices;indices.reserve(range.indexCount);
+        for(uint32_t i=0;i<range.indexCount;i+=3){
+            uint32_t tri[3]{};
+            for(uint32_t j=0;j<3;++j){
+                const auto index=scene.meshes.indices[range.firstIndex+i+j];
+                Require(index>=range.firstVertex&&index-range.firstVertex<range.vertexCount,
+                    "Architectural source index outside range");
+                tri[j]=index-range.firstVertex;
+            }
+            if(flipped)std::swap(tri[1],tri[2]);
+            indices.insert(indices.end(),tri,tri+3);
+        }
+        // Preserve architectural solids, panes, masked materials and shared
+        // context exactly. For all other rigid opaque source parts use the
+        // same generic attribute-aware simplifier, never a furniture whitelist.
+        // Error is an exploratory metric, not a conservative Hausdorff bound.
+        std::vector<uint32_t> reduced=indices;
+        if(!source.context&&!blended&&!(o.flags&StructuralBoxObject)&&
+           scene.materials[o.material].alphaMode==0u&&indices.size()>36&&targetErrorMeters>0.f){
+            static_assert(offsetof(Vertex,uv)==offsetof(Vertex,normal)+sizeof(XMFLOAT3));
+            static_assert(offsetof(Vertex,uv1)==offsetof(Vertex,uv)+sizeof(XMFLOAT2));
+            constexpr float weights[]{.5f,.5f,.5f,.5f,.5f,.5f,.5f};
+            std::vector<uint32_t> candidate(indices.size());
+            float metric=0.f;
+            const size_t target=std::max<size_t>(3,(indices.size()/12)*3);
+            const size_t count=meshopt_simplifyWithAttributes(candidate.data(),indices.data(),
+                indices.size(),&vertices.front().position.x,vertices.size(),sizeof(Vertex),
+                &vertices.front().normal.x,sizeof(Vertex),weights,std::size(weights),nullptr,
+                target,targetErrorMeters*OasisSceneUnitsPerMeter,
+                meshopt_SimplifyErrorAbsolute|meshopt_SimplifyLockBorder,&metric);
+            if(count>=3&&count<=indices.size()&&count%3==0&&std::isfinite(metric)&&
+               metric<=targetErrorMeters*OasisSceneUnitsPerMeter){
+                candidate.resize(count);reduced=std::move(candidate);
+                group.simplifyMetric=std::max(group.simplifyMetric,metric);
+            }
+        }
+        for(auto index:indices)group.exactIndices.push_back(first+index);
+        for(auto index:reduced){
+            Require(index<vertices.size(),"Invalid architectural simplified index");
+            group.candidateIndices.push_back(first+index);
+        }
+        group.vertices.insert(group.vertices.end(),vertices.begin(),vertices.end());
+        group.identities.push_back(o.identity);
+        result.exactTriangles+=indices.size()/3;
+        result.candidateTriangles+=reduced.size()/3;
+        ++result.sources;
+    }
+    Require(result.sources&&!result.groups.empty(),"Empty architectural aggregate");
+    return result;
+}
+
+namespace {
+struct Glb {
+    Json j={{"asset",{{"version","2.0"},{"generator","OASIS architectural aggregate"}}},
+        {"scene",0},{"scenes",Json::array({Json{{"nodes",Json::array()}}})},
+        {"nodes",Json::array()},{"meshes",Json::array()},{"materials",Json::array()},
+        {"bufferViews",Json::array()},{"accessors",Json::array()}};
+    std::vector<uint8_t> bin;
+    template<class T> uint32_t Access(std::span<const T> values,uint32_t count,
+        uint32_t component,const char* type,uint32_t target,Json bounds=Json::object()){
+        while(bin.size()%4)bin.push_back(0);
+        const auto offset=bin.size();
+        const auto* data=reinterpret_cast<const uint8_t*>(values.data());
+        bin.insert(bin.end(),data,data+values.size_bytes());
+        auto& views=j["bufferViews"];
+        const auto view=uint32_t(views.size());
+        views.push_back({{"buffer",0},{"byteOffset",offset},{"byteLength",values.size_bytes()},{"target",target}});
+        auto& access=j["accessors"];const auto index=uint32_t(access.size());
+        Json a={{"bufferView",view},{"componentType",component},{"count",count},{"type",type}};
+        a.update(bounds);access.push_back(std::move(a));return index;
+    }
+    void Write(const std::filesystem::path& path){
+        while(bin.size()%4)bin.push_back(0);
+        j["buffers"]=Json::array({Json{{"byteLength",bin.size()}}});
+        auto json=j.dump();while(json.size()%4)json.push_back(' ');
+        Require(28ull+json.size()+bin.size()<=UINT32_MAX,"Architectural GLB size");
+        std::ofstream out(path,std::ios::binary|std::ios::trunc);
+        const auto word=[&](uint32_t v){out.write(reinterpret_cast<const char*>(&v),4);};
+        word(0x46546c67);word(2);word(uint32_t(28+json.size()+bin.size()));
+        word(uint32_t(json.size()));word(0x4e4f534a);out.write(json.data(),std::streamsize(json.size()));
+        word(uint32_t(bin.size()));word(0x004e4942);
+        out.write(reinterpret_cast<const char*>(bin.data()),std::streamsize(bin.size()));
+        out.close();Require(bool(out),"Architectural GLB write failed");
+    }
+};
+void WriteRepresentation(const SceneData& scene,const ArchitecturalAggregate& aggregate,
+    const std::filesystem::path& file,bool candidate){
+    Glb glb;
+    for(const auto& group:aggregate.groups){
+        const auto& indices=candidate?group.candidateIndices:group.exactIndices;
+        // Compact actually used vertices. Engine LH -> glTF RH: invert Z
+        // and reverse winding, exactly inverse to the existing importer.
+        std::vector<uint32_t> remap(group.vertices.size(),Invalid),outIndices;
+        std::vector<float> pos,norm,uv,uv1;
+        XMFLOAT3 lo{FLT_MAX,FLT_MAX,FLT_MAX},hi{-FLT_MAX,-FLT_MAX,-FLT_MAX};
+        const auto append=[&](uint32_t old){
+            auto& id=remap.at(old);if(id!=Invalid){outIndices.push_back(id);return;}
+            id=uint32_t(pos.size()/3);outIndices.push_back(id);
+            const auto& v=group.vertices[old];
+            const XMFLOAT3 p{v.position.x,v.position.y,-v.position.z};
+            pos.insert(pos.end(),{p.x,p.y,p.z});norm.insert(norm.end(),{v.normal.x,v.normal.y,-v.normal.z});
+            uv.insert(uv.end(),{v.uv.x,v.uv.y});uv1.insert(uv1.end(),{v.uv1.x,v.uv1.y});
+            lo={std::min(lo.x,p.x),std::min(lo.y,p.y),std::min(lo.z,p.z)};
+            hi={std::max(hi.x,p.x),std::max(hi.y,p.y),std::max(hi.z,p.z)};
+        };
+        for(size_t i=0;i<indices.size();i+=3){append(indices[i]);append(indices[i+2]);append(indices[i+1]);}
+        const auto count=uint32_t(pos.size()/3);
+        const auto p=glb.Access<float>(pos,count,5126,"VEC3",34962,{{"min",XYZ(lo)},{"max",XYZ(hi)}});
+        const auto n=glb.Access<float>(norm,count,5126,"VEC3",34962);
+        const auto u=glb.Access<float>(uv,count,5126,"VEC2",34962);
+        const auto u1=glb.Access<float>(uv1,count,5126,"VEC2",34962);
+        const auto ix=glb.Access<uint32_t>(outIndices,uint32_t(outIndices.size()),5125,"SCALAR",34963);
+        const auto& m=scene.materials[group.material];
+        const auto clamp=[](float x){return std::clamp(x,0.f,1.f);};
+        const auto name=group.material<scene.materialNames.size()?scene.materialNames[group.material]:"material";
+        Json material={{"name",name},{"pbrMetallicRoughness",{
+            {"baseColorFactor",Json::array({clamp(m.colorRoughness.x),clamp(m.colorRoughness.y),
+                clamp(m.colorRoughness.z),clamp(m.alpha)})},
+            {"metallicFactor",clamp(m.emissionMetallic.w)},{"roughnessFactor",clamp(m.colorRoughness.w)}}},
+            {"doubleSided",bool(m.doubleSided)},{"emissiveFactor",Json::array({
+                clamp(m.emissionMetallic.x),clamp(m.emissionMetallic.y),clamp(m.emissionMetallic.z)})},
+            {"extras",{{"oasisMaterial",group.material},{"oasisUnlit",m.unlit},
+                {"oasisAlbedoTexture",m.albedo},{"oasisNormalTexture",m.normal},
+                {"oasisEmissiveTexture",m.emissive}}}};
+        if(m.alphaMode==2u||(group.flags&AlphaBlendObject))material["alphaMode"]="BLEND";
+        else if(m.alphaMode==1u){material["alphaMode"]="MASK";material["alphaCutoff"]=clamp(m.cutoff);}
+        const auto mi=uint32_t(glb.j["materials"].size());
+        glb.j["materials"].push_back(std::move(material));
+        const auto mesh=uint32_t(glb.j["meshes"].size());
+        glb.j["meshes"].push_back({{"name",name},{"primitives",Json::array({Json{
+            {"attributes",{{"POSITION",p},{"NORMAL",n},{"TEXCOORD_0",u},{"TEXCOORD_1",u1}}},
+            {"indices",ix},{"material",mi},{"mode",4}}})},
+            {"extras",{{"sharedContext",group.context},{"sourceFlags",group.flags}}}});
+        const auto node=uint32_t(glb.j["nodes"].size());
+        glb.j["nodes"].push_back({{"name",name},{"mesh",mesh}});
+        glb.j["scenes"][0]["nodes"].push_back(node);
+    }
+    glb.Write(file);
+}
+}
+void ExportArchitecturalAggregate(const SceneData& scene,const ArchitecturalAggregate& aggregate,
+    const std::filesystem::path& directory,uint64_t building,int level,uint64_t room,uint64_t revision){
+    std::filesystem::create_directories(directory);
+    WriteRepresentation(scene,aggregate,directory/"room_exact.glb",false);
+    WriteRepresentation(scene,aggregate,directory/"room_candidate.glb",true);
+    Json manifest={{"building",std::to_string(building)},{"level",level},{"room",std::to_string(room)},
+        {"geometryRevision",std::to_string(revision)},{"originEngineMeters",XYZ(aggregate.origin)},
+        {"sourceRoutes",aggregate.sources},{"collectiveRoutes",aggregate.groups.size()},
+        {"exactTriangles",aggregate.exactTriangles},{"candidateTriangles",aggregate.candidateTriangles},
+        {"certifiedErrorMeters",nullptr},{"materialPolicy","factor-only GLB preview; source material IDs retained"},
+        {"groups",Json::array()}};
+    for(const auto& g:aggregate.groups){
+        Json ids=Json::array();for(auto id:g.identities)ids.push_back(std::to_string(id));
+        manifest["groups"].push_back({{"material",g.material},{"sourceFlags",g.flags},{"sharedContext",g.context},
+            {"sourceIdentities",std::move(ids)},{"exactTriangles",g.exactIndices.size()/3},
+            {"candidateTriangles",g.candidateIndices.size()/3},{"simplifierMetric",g.simplifyMetric}});
+    }
+    std::ofstream out(directory/"room_manifest.json",std::ios::binary|std::ios::trunc);
+    out<<manifest.dump(2)<<'\n';out.close();Require(bool(out),"Architectural manifest write failed");
+}
+
+// Explicit authoring operation after Install(), before Configure(). The
+// normal room/worktop producers are the source of all actual furniture,
+// door transforms, lights, decorations and placed GLB parts.
+void BuildingSession::ExportFirstArchitecturalOffice(const SceneData& scene,WorldRegistry& world,
+    const std::filesystem::path& directory){
+    Require(worktop_!=nullptr,"Architectural export requires campus catalog");
+    const Buildings::Sector* selected=nullptr;const Buildings::Room* room=nullptr;
+    for(const auto& sector:sectors_){
+        if(sector->level<0)continue;
+        for(const auto& r:sector->rooms){
+            if(r.use!=Buildings::Use::Office)continue;
+            if(!std::any_of(sector->parts.begin(),sector->parts.end(),[&](const auto& p){
+                return p.facade&&p.paneRoom==r.id&&p.material==Buildings::Material::Glass;}))continue;
+            selected=sector.get();room=&r;break;
+        }
+        if(room)break;
+    }
+    Require(room&&selected,"No authored exterior office found");
+    const auto& b=room->bounds;
+    const float floor=definition_.Elevation(selected->level),top=definition_.Elevation(selected->level+1);
+    const auto origin=Scene({(b.left+b.right)*.5f,floor,(b.front+b.back)*.5f});
+    // On the initial install all rooms are resident. Materialize the normal
+    // resolved placements, not a synthetic reconstruction of the 27 profiles.
+    StreamWorktops(world,origin);
+    MarkDiagnosticStartupProgress();
+    const auto decor=roomDecor_.find(room->id);
+    Require(decor!=roomDecor_.end(),"Office decoration recipe did not publish");
+    std::vector<ArchitecturalInput> inputs;
+    std::unordered_set<uint64_t> seen;
+    const auto add=[&](uint64_t handle,bool context){
+        if(!seen.insert(handle).second)return;
+        uint32_t index=0;
+        const auto* tile=world.Resident().FindResidentOwner(handle,index);
+        Require(tile&&index<tile->objects.size(),"Missing architectural resident source");
+        const auto& object=tile->objects[index];
+        if(object.enabled)inputs.push_back({object,context});
+    };
+    // Room-owned parts, bound facade panes, and the actual shared structural
+    // volumes touching the room. Walls are emitted before a.room is set in
+    // BuildingGeometry.cpp; a room-only ID filter would lose its back wall.
+    // Context stays tagged: it must not later be retired twice across rooms.
+    const float margin=.45f;
+    for(const auto& p:selected->parts){
+        const bool owned=p.room==room->id||p.paneRoom==room->id;
+        const auto& q=p.bounds;
+        const bool context=!p.room&&!p.paneRoom&&
+            q.hi.x>=b.left-margin/definition_.xScale&&q.lo.x<=b.right+margin/definition_.xScale&&
+            q.hi.z>=b.front-margin&&q.lo.z<=b.back+margin&&
+            q.hi.y>=floor-.05f&&q.lo.y<=top+.05f;
+        if(!owned&&!context)continue;
+        const auto found=resident_.find(p.id);
+        Require(found!=resident_.end(),"Missing authored office structural part");
+        add(found->second.handle,context&&!owned);
+    }
+    for(auto handle:decor->second.handles)add(handle,false);
+    size_t worktopCount=0;
+    for(const auto& entry:worktops_)if(entry.second.mount.room==room->id){
+        for(auto handle:entry.second.handles)add(handle,false);
+        ++worktopCount;
+    }
+    Require(worktopCount!=0,"Office worktop recipe did not publish");
+    // A deliberately conservative exploratory cook target, not an activation
+    // threshold and not proof of the 1.1 pixel error contract.
+    const auto result=FabricateArchitecturalAggregate(scene,inputs,origin,.10f);
+    ExportArchitecturalAggregate(scene,result,directory,definition_.id,selected->level,room->id,geometryRevision_);
+}
+}
