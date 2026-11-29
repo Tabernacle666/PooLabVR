@@ -13,7 +13,7 @@ struct Data {
     Mg2Worktop worktop;
     Mg2ArchitecturalPalette palette;
 };
-inline fs::path Key(const fs::path& pack,const fs::path& profile,bool desktop,bool replacesLowVegetation){
+inline fs::path Key(const fs::path& pack,const fs::path& profile,bool desktop,bool replacesLowVegetation,bool targetMode=false){
     try{
         std::vector<fs::path> files{
             AssetPath(L"oasis_logo.glb"),AssetPath(L"navette_organes.glb"),
@@ -33,7 +33,8 @@ inline fs::path Key(const fs::path& pack,const fs::path& profile,bool desktop,bo
         // File identity participates as well as bytes, so a renamed override
         // or a removed recipe cannot accidentally reuse another file's bake.
         std::string version=OASIS_CAMPUS_BAKE_KEY;
-        version+=desktop?":flat_territory10_v3":":vr_territory10_v3";
+        version+=desktop?":flat_terr01_square_v1":":vr_terr01_square_v1";
+        version+=targetMode?":target_ship":":no_ship";
         version+=profile.empty()?":factory":":profile";
         version+=replacesLowVegetation?":forest_replaces_low_vegetation":":original_low_vegetation";
         for(const auto& file:files){

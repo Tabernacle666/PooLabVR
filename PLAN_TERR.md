@@ -1,6 +1,8 @@
 # OASIS — TERR-00 / TERR-01
 
-Statut TERR-00 : intégré dans les sources, qualification Windows/Quest en attente.
+Statut TERR-00 : référence acceptée par le propriétaire (« Nice exposant yeah »), capture ef0f3ca3, moteur e8e8af8e, exit 0. Parcours 180 s / 227,9 m longitudinaux observés ; 83 publications MG2. Référence de performance non équivalente aux anciens masques.
+
+Statut TERR-01 : premier sol carré permanent intégré dans les sources, qualification Windows/Quest en attente. Géométrie et hauteur partagent le datum du sol historique et les empreintes des sous-sols ; un seul objet natif permanent, sans fixture SF8, sans forêt ni rivière. Navette non chargée en production (exception diagnostic target). Cache campus séparé. Le cycle soleil/lune et les cratères du sol permanent restent à qualifier/intégrer ; aucun changement de bâtiment ou de précision MG2. TERR-02 reste à faire.
 
 ## Références
 - Architecture territoriale pré-SF8 : d6e643f8.
@@ -12,7 +14,7 @@ Statut TERR-00 : intégré dans les sources, qualification Windows/Quest en atte
 Restaurer le moteur de oh yeah, conserver V03, les assets/patches et les diagnostics indépendants. L'ancien producteur SF8 n'est conservé que comme fixture de démarrage du benchmark à 20 extents, pour isoler le changement de parcours ; PageUp ne déclenche plus la croissance. Ne pas confondre cette fixture avec le futur continent permanent. Pas de LOD-21/23/24/25. Benchmark lod : une scène complète, altitude artificielle constante au niveau du sol, pose physique OpenXR vivante, translation +Z à 5 km/h, six fenêtres de 30 s, 250 m nominaux, aucun saut ni masque. En cas de blocage, pas de rattrapage par téléportation ; tracer la distance effectivement parcourue. Un seul point de départ avant la première image. Comparer les logs sans prétendre à une comparaison FPS identique aux anciens masques.
 Commande : pull_compile_run.bat lod ; option verbose disponible.
 
-## TERR-01 — invariants artistiques (non intégré)
+## TERR-01 — invariants artistiques (intégration sol, validation en attente)
 - Continent permanent carré 10 000 x 10 000 m, plat, sol le plus simple possible, bord net. Immeuble OASIS au centre, intégralement inchangé.
 - Tuile de 10 x 10 m : un gros feuillu actuel et une plante fruitière existante, placement pseudo-aléatoire déterministe. Variabilité de taille actuelle si compatible MG2, sinon 12–18 m. Refuser ou réduire l'arbre chevauchant le bâtiment, aucun dégagement arbitraire.
 - Rivière supprimée, navette non chargée. Soleil au-dessus le jour, lune à l'autre extrémité la nuit ; pas de soleil sous le continent. Vérifier trajectoire et azimut.

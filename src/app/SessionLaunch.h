@@ -73,8 +73,8 @@ inline Pose PrismPose(double elapsed)noexcept{
 }
 // LOD: one ground-level approach with three telemetry windows.
 // TERR-00: historical geometry only; one uninterrupted ground-level approach.
-inline constexpr unsigned LodExtents=20u;
-inline constexpr unsigned LodRouteReferenceExtents=LodExtents;
+inline constexpr unsigned LodExtents=0u;
+inline constexpr unsigned LodRouteReferenceExtents=20u;
 inline constexpr unsigned LodBlocks=1u,LodSegments=6u;
 inline constexpr double LodSegmentSeconds=30.,LodDuration=LodSegments*LodSegmentSeconds;
 inline constexpr float LodWalkMetersPerSecond=float(SessionWalkKmh/3.6);

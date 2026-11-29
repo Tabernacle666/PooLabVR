@@ -1,7 +1,6 @@
 #pragma once
 #include "BuildingSession.h"
-#include "TerrainTerritory.h"
-#include "TerrainExpansion.h"
+#include "PermanentTerrain.h"
 #include "OasisMetric.h"
 #include "LaserSweep.h"
 #include "Graphics.h"
@@ -23,8 +22,7 @@ class BuildingCampus {
     float beaconElapsed_{};
     uint32_t beaconStep_{};
     BuildingGround ground_;
-    TerrainTerritory terrain_;
-    TerrainExpansion expansion_;
+    PermanentTerrain terrain_;
     BuildingSession* laserOwner_{};
     uint64_t laserSource_{};
     XMFLOAT3 laserPosition_{};
@@ -49,21 +47,19 @@ public:
             revisions_[i]=letters_[i]->PublicationRevision();
         }
     }
-    void SetExpansionSource(const SceneData& scene,unsigned density){expansion_.Capture(scene,density);}
-    ExpansionFlora& GrowthFlora(){return expansion_.Flora();}
-    uint32_t ContinentSteps()const noexcept{return expansion_.Steps();}
-    uint32_t PublishedContinentSteps()const noexcept{return expansion_.PublishedSteps();}
-    void PrepareLodExtent(WorldRegistry& world,uint32_t count){expansion_.PrepareDiagnosticExtent(world,count);}
-    XMFLOAT4 LodExtent()const noexcept{return expansion_.FogExtent();}
+    void SetPermanentTerrain(SceneData& scene,std::span<const BuildingFootprint> sites){
+        terrain_.PrepareSource(scene,sites);
+        SetGround(std::span<const TerrainTriangle>{});
+    }
+    XMFLOAT4 LodExtent()const noexcept{return terrain_.Bounds();}
     float OpticalFarMeters(XMFLOAT3 viewer,float minimum)const noexcept{
-        double reach=expansion_.OpticalReach(viewer);
+        double reach=terrain_.OpticalReach(viewer);
         for(const auto& letter:letters_){
             const auto& d=letter->Definition();
             for(float x:{0.f,d.width})for(float y:{d.Elevation(-1),d.height})for(float z:{0.f,d.depth})
                 reach=std::max(reach,double(Length(Sub(letter->Scene({x,y,z}),viewer)))+10.);
         }
-        // Grow the finite reversed-Z projection by powers of two, independently
-        // of residency. Keep the original near-world projection until needed.
+        // Extend the finite reversed-Z projection independently of residency.
         if(!std::isfinite(reach)||reach<=minimum)return minimum;
         return float(std::exp2(std::ceil(std::log2(reach))));
     }
@@ -73,10 +69,9 @@ public:
     }
     void Install(SceneData& scene,WorldRegistry& world,const Mg2Worktop* worktop=nullptr,const Mg2ArchitecturalPalette* pbr=nullptr){
         world_=&world;
-        terrain_.Install(scene,world,Pilot().Spawn().p);
-        expansion_.Install(scene,world);
-        ground_.SetExtension(&expansion_,[](const void* context,XMFLOAT3 p){
-            return static_cast<const TerrainExpansion*>(context)->Height(p);
+        terrain_.Install(scene,world);
+        ground_.SetExtension(&terrain_,[](const void* context,XMFLOAT3 p){
+            return static_cast<const PermanentTerrain*>(context)->Height(p);
         });
         ground_.ResetCraters();
         EndLaser();
@@ -132,8 +127,6 @@ public:
         UpdateLights();
     }
     void Tick(WorldRegistry& world,const Pose& head,float dt,float farMeters){
-        terrain_.Update(world,head.p,farMeters);
-        expansion_.Tick(world,head.p,farMeters);
         bool changed=false;
         const auto forward=Unit(TransformDirection({0.f,0.f,1.f},Matrix(head)));
         for(size_t i=0;i<letters_.size();++i){
@@ -161,7 +154,6 @@ public:
         for(const auto& letter:letters_)
             if(letter->Locate(input.head.p).inside)return;
         // Fog is a world field, not a volume attached to the headset.
-        input.forestFogExtension=expansion_.FogExtent();
         if(const auto height=ground_.Height(input.head.p)){
             input.forestGroundY=*height;
             input.forestExterior=true;

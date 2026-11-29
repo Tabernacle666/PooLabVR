@@ -1632,7 +1632,7 @@ struct PrismBenchmark {
         if(lod){
             char line[320];
             std::snprintf(line,sizeof(line),
-                "lod_version=3 extents=%u blocks=%u segments=%u segment_s=%.0f walk_max_s=%.0f walk_kmh=%.0f jump_windows=0 fixed_altitude=1 scene=all sun_time=8 dlss=off msaa=1 journal=ram gpu_join=frame_id\r\n",
+                "lod_version=4 extents=%u blocks=%u segments=%u segment_s=%.0f walk_max_s=%.0f walk_kmh=%.0f jump_windows=0 fixed_altitude=1 scene=all sun_time=8 dlss=off msaa=1 journal=ram gpu_join=frame_id\r\n",
                 LodExtents,LodBlocks,LodSegments,LodSegmentSeconds,LodDuration,SessionWalkKmh);
             DiagnosticLine(line);
         }else DiagnosticLine("prism_version=3 walk_center_offset_m=16 warmup_s=6 blocks=24 block_s=3 walk_kmh=5 yaw_deg=0 pitch_deg=0 sun_time=8 dlss=off msaa=1 journal=ram gpu_join=frame_id scene_masks=camera_only ray_scene=unchanged land=non_tree_non_logo depth_only=scene_color_draws_off resident_sample_period=72\r\n");
@@ -1981,14 +1981,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool prismTest=LaunchSessionMode()==SessionMode::Prism||lodTest;
     if(prismTest&&(!scene.solarSystem||!building||automated||diagnosticLogPath.empty()))Fail("PRISM requires live VR campus and diagnostic log");
     PrismBenchmark prismBenchmark{lodTest};
-    if(lodTest&&(!building||building->PublishedContinentSteps()!=LodExtents))Fail("LOD published extent count");
     const auto lodRouteExtent=lodTest?building->LodExtent():XMFLOAT4{};
     if(lodTest&&!(lodRouteExtent.w>0.f))Fail("LOD route bounds");
     const uint32_t sphereCount=scene.sphereObjectOffsets.empty()?1u:uint32_t(scene.sphereObjectOffsets.size()-1u);
     const bool paired=sphereCount>1u;
     PostMessageW(window,OutputWindowMessage,0,0);
     auto atmosphere=DefaultAtmosphere(logo);
-    if(scene.solarSystem){atmosphere.radius=0.f;atmosphere.density=0.f;atmosphere.membrane=false;atmosphere.forestAtmosphere=building!=nullptr;}
+    if(scene.solarSystem){atmosphere.radius=0.f;atmosphere.density=0.f;atmosphere.membrane=false;atmosphere.forestAtmosphere=false;}
     const auto city=CityAtmosphere();
     OrbitTool orbit(profile,logo,atmosphere.density);
     if(building)orbit.SetBuilding(&building->Pilot());
@@ -2097,7 +2096,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(lodTest){
         const auto eye=LodWalkStart(lodRouteExtent);
         const float distance=LodWalkMetersPerSecond*float(LodDuration);
-        // Fixed altitude; the reference terrain can include a river.
+        // Preserve the historical route and the original soil datum.
         if(!building->GroundHeight(eye))Fail("LOD walking start has no ground support");
         mappings.SetInitialPose(SolarLookAt(eye,Add(eye,{0.f,0.f,1.f})));
         mappings.EnableLodTour();
@@ -2107,8 +2106,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         DiagnosticLine(walk);
         char line[256];
         std::snprintf(line,sizeof(line),
-            "lod_extent published=%u center_x=%.3f center_z=%.3f ground_y=%.3f radius=%.3f route_reference_extents=%u\r\n",
-            building->PublishedContinentSteps(),lodRouteExtent.x,lodRouteExtent.y,lodRouteExtent.z,
+            "lod_territory extents=%u center_x=%.3f center_z=%.3f ground_y=%.3f half_side=%.3f route_reference_extents=%u\r\n",
+            LodExtents,lodRouteExtent.x,lodRouteExtent.y,lodRouteExtent.z,
             lodRouteExtent.w,LodRouteReferenceExtents);
         DiagnosticLine(line);
     }else if(prismTest)mappings.EnablePrismTour();
@@ -2252,7 +2251,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const bool pageUp=(GetAsyncKeyState(VK_PRIOR)&0x8000)!=0;
             const bool pageDown=(GetAsyncKeyState(VK_NEXT)&0x8000)!=0;
             if(building&&scene.solarSystem){
-                // TERR-00: no runtime continent growth.
+                // TERR-01: the permanent square never grows.
                 if(frame.input.focused)scaleStep=-int(pageDown&&!pageDownHeld);
             }else if(frame.input.focused)scaleStep=int(pageUp&&!pageUpHeld)-int(pageDown&&!pageDownHeld);
             pageUpHeld=pageUp;
@@ -2300,13 +2299,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(sessionTraceEnabled)MarkSession(SessionStage::Prepare);
         if(building&&scene.solarSystem)building->AtmosphereContext(frame.input);
         if(building&&scene.solarSystem&&!automated&&!buildingTour&&!sessionTour&&!sunTest&&(!prismTest||lodTest)&&!targetMode){
-            // Tick has already selected the local territory with the original
-            // streaming reach. Only the camera and compositor use this extent.
+            // Optical reach follows the permanent square; it does not admit routes.
             const float residencyReach=frame.input.farClipMeters;
             frame.input.farClipMeters=building->OpticalFarMeters(frame.input.head.p,residencyReach);
             if(frame.input.farClipMeters!=lastOpticalFar){
-                char line[192];std::snprintf(line,sizeof(line),"sf8_optical far_m=%.0f residency_input_m=%.0f steps=%u\r\n",
-                    frame.input.farClipMeters,residencyReach,building->ContinentSteps());DiagnosticLine(line);
+                char line[192];std::snprintf(line,sizeof(line),"terr_optical far_m=%.0f residency_input_m=%.0f extents=%u\r\n",
+                    frame.input.farClipMeters,residencyReach,LodExtents);DiagnosticLine(line);
                 lastOpticalFar=frame.input.farClipMeters;
             }
         }
@@ -2468,7 +2466,7 @@ LoopResult RunDesktop(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND 
         output.depths.push_back(desktop.Depth());graphics.ConfigureOutput(output,scene,jobs,contributions);
         DiagnosticLine(graphics.StartupCacheReport());
         auto atmosphere=DefaultAtmosphere(logo);
-        if(scene.solarSystem){atmosphere.radius=0.f;atmosphere.density=0.f;atmosphere.membrane=false;atmosphere.forestAtmosphere=building!=nullptr;}
+        if(scene.solarSystem){atmosphere.radius=0.f;atmosphere.density=0.f;atmosphere.membrane=false;atmosphere.forestAtmosphere=false;}
         profile.RestoreAtmosphere(atmosphere);
         profile.RestoreRendering(graphics);
         graphics.SetAtmosphere(atmosphere);graphics.SetDeveloperMode(developer);
@@ -2587,22 +2585,11 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     std::optional<Mg2Catalog> mg2Catalog;
     const bool useCampus=logo&&!sphereDiagnostic&&!automatedDlss;
     const auto pack=std::filesystem::path(AssetPath(L"packs/oasis_mg2_v1"));
-    char density[4]{};
-    const auto densityLength=GetEnvironmentVariableA("OASIS_MG2_FOREST",density,DWORD(sizeof(density)));
-    const std::string_view densitySetting(density,densityLength<sizeof(density)?densityLength:0u);
-    const unsigned multiplier=densitySetting=="80"?1u:densitySetting=="320"?4u:2u;
-    // ARB-3 ships the four botanical life-stage morphologies by default.
-    // An explicit single-variant setting remains available for isolation.
-    char canopyVariantsSetting[8]{};
-    const auto canopyLength=GetEnvironmentVariableA("OASIS_CANOPY_VARIANTS",canopyVariantsSetting,DWORD(sizeof(canopyVariantsSetting)));
-    const std::string_view canopySetting(canopyVariantsSetting,canopyLength<sizeof(canopyVariantsSetting)?canopyLength:0u);
-    const unsigned canopyVariants=canopySetting=="1"?1u:4u;
     std::filesystem::path campusKey;
     const auto campusStart=GetTickCount64();
     if(mg2||(useCampus&&!sphereDiagnostic&&!buildingLoop&&std::filesystem::exists(pack/"pack.json"))){
         try{
-            // Campus assembly resolves its cache after forest placement decides
-            // whether the original low vegetation remains in the source.
+            // The campus cache retains architecture independently of the territory.
             mg2Catalog.emplace(pack,useCampus&&!buildingLoop);
         }catch(const std::bad_alloc&){throw;}
         catch(const std::exception& error){
@@ -2620,8 +2607,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             const auto line=std::string("asset_unavailable source=building_recipe reason=")+e.what()+"\r\n";DiagnosticLine(line.c_str());
         }
     }
-    bool replacesLowVegetation=false;
-    ForestFloor forestFloor;
+    const bool replacesLowVegetation=true;
     if(building){
         std::vector<BuildingFootprint> sites;
         for(const auto& letter:building->Letters()){
@@ -2633,29 +2619,12 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                     (band.right-band.left)*d.xScale*units,d.depth*units});
             }
         }
-        building->SetExpansionSource(scene,multiplier);
-        auto terrain=PrepareBuildingSite(scene,sites);
-        if(mg2Catalog){
-            try{
-                if(mg2Catalog->PrepareForest(terrain,sites,multiplier,canopyVariants)){
-                    replacesLowVegetation=true;
-                    const auto forestRoots=mg2Catalog->ForestRoots();
-                    forestFloor.Prepare(terrain,sites,forestRoots);
-                    std::erase_if(scene.objects,[&](const RenderObject& object){
-                        return scene.materialNames[object.material]=="Low vegetation";
-                    });
-                }
-            }catch(const std::bad_alloc&){throw;}
-            catch(const std::exception& error){
-                const auto line=std::string("asset_unavailable source=forest_recipe reason=")+error.what()+"\r\n";DiagnosticLine(line.c_str());
-            }
-        }
-        terrain.soil.insert(terrain.soil.end(),terrain.banks.begin(),terrain.banks.end());
-        building->SetGround(terrain.soil);
+        building->SetPermanentTerrain(scene,sites);
+        DiagnosticLine("terr01_source=ready legacy_forest=0 river=0\r\n");
     }
     if(mg2Catalog&&useCampus&&!buildingLoop){
         const auto keyStart=GetTickCount64();
-        campusKey=CampusBake::Key(pack,local.parent_path(),desktop,replacesLowVegetation);
+        campusKey=CampusBake::Key(pack,local.parent_path(),desktop,replacesLowVegetation,LaunchSessionMode()==SessionMode::Target);
         char line[128];std::snprintf(line,sizeof(line),"arb0_campus_key_ms=%llu\r\n",
             static_cast<unsigned long long>(GetTickCount64()-keyStart));
         DiagnosticLine(line);
@@ -2670,7 +2639,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         pair->sphereObjectOffsets.clear();
         pair->lights.clear();
         PrepareSpectacleGeometry(*pair);
-        if(pair->solarSystem&&(!sphereDiagnostic||shuttleCalibration))try{shuttleAssets.emplace(*pair);}
+        if(pair->solarSystem&&(!useCampus||LaunchSessionMode()==SessionMode::Target)&&(!sphereDiagnostic||shuttleCalibration))try{shuttleAssets.emplace(*pair);}
         catch(const AssetImportError& error){pair->assetDegraded=true;const auto line=std::string("asset_unavailable source=navette_organes.glb reason=")+error.what()+"\r\n";DiagnosticLine(line.c_str());}
         if(!local.empty())materialProfiles.Install(*pair);
     }
@@ -2707,10 +2676,9 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         std::optional<Mg2ArchitecturalPalette> pbr;
         if(building){
             world=WorldRegistry{};
-            building->GrowthFlora()=ExpansionFlora{};
             if(mg2Catalog){
                 if(campusKeyDesktop!=desktop){
-                    campusKey=CampusBake::Key(pack,local.parent_path(),desktop,replacesLowVegetation);
+                    campusKey=CampusBake::Key(pack,local.parent_path(),desktop,replacesLowVegetation,LaunchSessionMode()==SessionMode::Target);
                     campusKeyDesktop=desktop;
                 }
                 const auto bakeStart=GetTickCount64();
@@ -2754,21 +2722,12 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                     static_cast<unsigned long long>(GetTickCount64()-campusStart));
                 DiagnosticLine(bakeLine);
                 MarkDiagnosticStartupProgress();
-                DiagnosticLine("mg2_phase=forest_install_begin\r\n");
-                mg2Catalog->InstallForest(*campusScene,world,canopyVariants);
-                forestFloor.Install(*campusScene,world,&building->GrowthFlora(),LaunchSessionMode()==SessionMode::Lod);
-                DiagnosticLine("mg2_phase=forest_install_ready\r\n");
             }else campusScene.emplace(source);
             MarkDiagnosticStartupProgress();
             DiagnosticLine("mg2_phase=building_install_begin\r\n");
             building->Install(*campusScene,world,worktop?&*worktop:nullptr,pbr?&*pbr:nullptr);
             MarkDiagnosticStartupProgress();
             DiagnosticLine("mg2_phase=building_install_ready\r\n");
-            if(LaunchSessionMode()==SessionMode::Lod){
-                DiagnosticLine("lod_extent_prepare=begin\r\n");MarkDiagnosticStartupProgress();
-                building->PrepareLodExtent(world,LodExtents);
-                DiagnosticLine("lod_extent_prepare=ready\r\n");MarkDiagnosticStartupProgress();
-            }
             DiagnosticLine("mg2_phase=static_meshlets_ready\r\n");
         }
         if(LaunchSessionMode()==SessionMode::Target){
