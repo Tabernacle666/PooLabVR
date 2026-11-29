@@ -1,0 +1,384 @@
+OASIS
+date=2026-11-29 16:34:41
+revision=2ff43e9fe7a52a82aa6d893aed263ed9d931c545
+modifications_locales=0
+diagnostic=complet
+session_mode=coolprit
+sf8_keyboard=raw_input_sink
+terr01_source=ready legacy_forest=0 river=0
+arb0_campus_key_ms=10188
+mg2_catalog pack_revision=19 assets=132 triangles=300174 assets_prepares=0 triangles_prepares=0 meshes_prepares=0 materials_prepares=0 textures_preparees=0 preparation_ms=43.75
+mg2_liaisons bureau=29 reunion=16 bandes_foret=2
+mg2_hero_preflight=begin
+mg2_hero_preflight_asset=oasis.services.fire_extinguisher01
+mg2_hero_preflight_asset=oasis.lighting.light_panel01
+mg2_hero_preflight_asset=oasis.arch.door_office_solid01
+mg2_portal_contact rosette_nodes=1 sides=2 negative_shift_m=0.0240 positive_shift_m=-0.0520
+mg2_hero_preflight_asset=oasis.furniture.desk_office01
+mg2_hero_preflight_asset=oasis.furniture.chair_ergonomic01
+mg2_hero_preflight_asset=oasis.services.server_rack_cluster01
+mg2_hero_preflight_asset=oasis.restroom.toilet_floor01
+mg2_hero_preflight_asset=oasis.restroom.sink_wall01
+mg2_hero_preflight_asset=oasis.restroom.mirror_wall01
+mg2_hero_preflight_asset=oasis.restroom.soap_dispenser01
+mg2_hero_preflight_asset=oasis.services.service_pipe01
+mg2_hero_preflight_asset=oasis.services.network_bundle01
+mg2_hero_preflight_asset=oasis.electronics.monitor_24in01
+mg2_hero_preflight_asset=oasis.electronics.keyboard_full01
+mg2_hero_preflight_asset=oasis.electronics.mouse_office01
+mg2_hero_preflight=ready
+mg2_phase=pbr_begin
+mg2_pbr_arch sources=8 surfaces=19 statut=material_maps_embedded
+mg2_phase=worktop_begin
+mg2_worktop_base=begin
+mg2_worktop_prepare asset=oasis.electronics.monitor_24in01
+mg2_worktop_prepare asset=oasis.electronics.keyboard_full01
+mg2_worktop_prepare asset=oasis.electronics.mouse_office01
+mg2_worktop_prepare asset=oasis.props.supply_set01
+mg2_worktop_prepare asset=oasis.props.coffee_mug02
+mg2_worktop_prepare asset=oasis.lighting.desk_lamp_arch02
+mg2_worktop_prepare asset=oasis.props.sticky_notes01
+mg2_worktop_prepare asset=oasis.props.stapler_office01
+mg2_worktop_prepare asset=oasis.props.notebook01
+mg2_worktop_prepare asset=oasis.props.paper_tray01
+mg2_worktop_prepare asset=oasis.props.water_bottle01
+mg2_worktop_prepare asset=oasis.props.desk_organizer02
+mg2_worktop_prepare asset=oasis.electronics.phone_office01
+mg2_worktop_prepare asset=oasis.electronics.docking_station01
+mg2_worktop_prepare asset=oasis.electronics.headset_stand01
+mg2_worktop_prepare asset=oasis.plants.potted_succulent01
+mg2_worktop_prepare asset=oasis.props.binder_row01
+mg2_worktop_prepare asset=oasis.electronics.power_strip01
+mg2_worktop_prepare asset=oasis.electronics.laptop_open01
+mg2_worktop_prepare asset=oasis.electronics.keyboard_compact01
+mg2_worktop_prepare asset=oasis.plants.desk_plant_mini01
+mg2_worktop_prepare asset=oasis.props.coffee_mug_liberte55
+mg2_worktop_prepare asset=oasis.electronics.conference_camera01
+mg2_worktop_prepare asset=oasis.electronics.conference_speaker01
+mg2_worktop_prepare asset=oasis.electronics.conference_projector01
+mg2_worktop_base=ready
+mg2_hero_recipe=begin
+mg2_hero_recipe=ready
+mg2_hero_prepare asset=oasis.services.fire_extinguisher01
+mg2_hero_append asset=oasis.services.fire_extinguisher01
+mg2_hero_ready asset=oasis.services.fire_extinguisher01
+mg2_hero_prepare asset=oasis.lighting.light_panel01
+mg2_hero_append asset=oasis.lighting.light_panel01
+mg2_hero_ready asset=oasis.lighting.light_panel01
+mg2_hero_prepare asset=oasis.arch.door_office_solid01
+mg2_hero_append asset=oasis.arch.door_office_solid01
+mg2_door_split=fixed_frame_leaf_only
+mg2_hero_ready asset=oasis.arch.door_office_solid01
+mg2_hero_prepare asset=oasis.furniture.desk_office01
+mg2_hero_append asset=oasis.furniture.desk_office01
+mg2_hero_ready asset=oasis.furniture.desk_office01
+mg2_hero_prepare asset=oasis.furniture.chair_ergonomic01
+mg2_hero_append asset=oasis.furniture.chair_ergonomic01
+mg2_hero_ready asset=oasis.furniture.chair_ergonomic01
+mg2_hero_prepare asset=oasis.services.server_rack_cluster01
+mg2_hero_append asset=oasis.services.server_rack_cluster01
+mg2_hero_ready asset=oasis.services.server_rack_cluster01
+mg2_hero_prepare asset=oasis.restroom.toilet_floor01
+mg2_hero_append asset=oasis.restroom.toilet_floor01
+mg2_hero_ready asset=oasis.restroom.toilet_floor01
+mg2_hero_prepare asset=oasis.restroom.sink_wall01
+mg2_hero_append asset=oasis.restroom.sink_wall01
+mg2_hero_ready asset=oasis.restroom.sink_wall01
+mg2_hero_prepare asset=oasis.restroom.mirror_wall01
+mg2_hero_append asset=oasis.restroom.mirror_wall01
+mg2_hero_ready asset=oasis.restroom.mirror_wall01
+mg2_hero_prepare asset=oasis.restroom.soap_dispenser01
+mg2_hero_append asset=oasis.restroom.soap_dispenser01
+mg2_hero_ready asset=oasis.restroom.soap_dispenser01
+mg2_hero_prepare asset=oasis.services.service_pipe01
+mg2_hero_append asset=oasis.services.service_pipe01
+mg2_hero_ready asset=oasis.services.service_pipe01
+mg2_hero_prepare asset=oasis.services.network_bundle01
+mg2_hero_append asset=oasis.services.network_bundle01
+mg2_hero_ready asset=oasis.services.network_bundle01
+mg2_hero_prepare asset=oasis.electronics.monitor_24in01
+mg2_hero_ready asset=oasis.electronics.monitor_24in01
+mg2_hero_prepare asset=oasis.electronics.keyboard_full01
+mg2_hero_ready asset=oasis.electronics.keyboard_full01
+mg2_hero_prepare asset=oasis.electronics.mouse_office01
+mg2_hero_ready asset=oasis.electronics.mouse_office01
+mg2_hero=preparation_complete
+mg2_room_prepare asset=oasis.furniture.cabinet_2drawer01
+mg2_room_prepare asset=oasis.furniture.coat_rack01
+mg2_room_prepare asset=oasis.props.trash_bin01
+mg2_room_prepare asset=oasis.furniture.bookcase_open02
+mg2_room_prepare asset=oasis.props.clock_wall01
+mg2_room_prepare asset=oasis.furniture.desk_drawer_mobile02
+mg2_room_prepare asset=oasis.furniture.cabinet_glass02
+mg2_room_prepare asset=oasis.furniture.armchair_lounge02
+mg2_room_prepare asset=oasis.lighting.floor_lamp_arc01
+mg2_room_prepare asset=oasis.props.pinboard_cork01
+mg2_room_prepare asset=oasis.furniture.stool_bar02
+mg2_room_prepare asset=oasis.plants.planter_tall01
+mg2_room_prepare asset=oasis.furniture.shelf_office01
+mg2_room_prepare asset=oasis.furniture.cabinet_tall01
+mg2_room_prepare asset=oasis.plants.plant_potted01
+mg2_room_prepare asset=oasis.furniture.chair_task02
+mg2_room_prepare asset=oasis.electronics.printer_office01
+mg2_room_prepare asset=oasis.services.coffee_machine01
+mg2_room_prepare asset=oasis.furniture.lounge_rug01
+mg2_room_prepare asset=oasis.furniture.coffee_table_round01
+mg2_room_prepare asset=oasis.furniture.sofa_lounge01
+mg2_room_prepare asset=oasis.plants.plant_bonsai02
+mg2_room_prepare asset=oasis.furniture.reception_counter01
+mg2_room_prepare asset=oasis.furniture.desk_corner02
+mg2_room_prepare asset=oasis.furniture.chair_meeting01
+mg2_room_prepare asset=oasis.services.cable_tray01
+mg2_room_prepare asset=oasis.furniture.desk_sitstand03
+mg2_room_prepare asset=oasis.hospitality.luggage_cart01
+mg2_room_prepare asset=oasis.hospitality.elevator_portal01
+mg2_room_prepare asset=oasis.hospitality.phone_booth01
+mg2_room_prepare asset=oasis.services.water_cooler01
+mg2_room_prepare asset=oasis.hospitality.market_fridge01
+mg2_room_prepare asset=oasis.electronics.monitor_32in02
+mg2_room_prepare asset=oasis.services.security_reader01
+mg2_room_prepare asset=oasis.hospitality.gas_range01
+mg2_room_prepare asset=oasis.furniture.kitchenette_base01
+mg2_room_prepare asset=oasis.services.floor_drain01
+mg2_room_prepare asset=oasis.hospitality.treadmill01
+mg2_room_prepare asset=oasis.hospitality.weights_rack01
+mg2_room_prepare asset=oasis.hospitality.hot_tub01
+mg2_room_prepare asset=oasis.hospitality.sauna_bench01
+mg2_room_prepare asset=oasis.hospitality.sauna_heater01
+mg2_room_prepare asset=oasis.hospitality.hotel_bed01
+mg2_room_prepare asset=oasis.hospitality.roof_hvac01
+mg2_rooftop_hvac=ready
+mg2_room_profiles loaded=351 skipped=0
+mg2_posters sheets=5 identifiers=100 components=200
+cache_campus=miss_written assemblage_ms=47500 ecriture_ms=3000 total_avant_foret_ms=60828
+mg2_phase=building_install_begin
+terr02_catalog cells=1000000 pages=62500 cell_m=10 page_m=40 support_routes=1 plant_routes=0 source_meshes=1 source_triangles=130 implicit=1 validated=1
+terr01_ground center_x=-0.157 center_z=160.481 y=0.583 side_m=10000 area_km2=100 routes=1 triangles=130 extents=0
+mg2_phase=building_install_ready
+terr_architecture_exact groups=32208 children=149286 vertices=22934837 triangles=24393814 source_error_m=0 mg2_error_px=1.1
+mg2_a09_source species=0 variant=0 bark_mesh=32955 foliage_mesh=32956 legacy_bark_triangles=10908 source_bark_triangles=21816 expected_bark_triangles=21816 source_foliage_triangles=2642 expected_foliage_triangles=2642 legacy_ring_sagitta_scene=0.0157608166 source_ring_sagitta_scene=0.0039703697 cache_hit=1 validated=1
+mg2_a09_source species=1 variant=0 bark_mesh=32957 foliage_mesh=32958 legacy_bark_triangles=14944 source_bark_triangles=29888 expected_bark_triangles=29888 source_foliage_triangles=3666 expected_foliage_triangles=3666 legacy_ring_sagitta_scene=0.0169530045 source_ring_sagitta_scene=0.00427069794 cache_hit=1 validated=1
+mg2_a09_source species=2 variant=0 bark_mesh=32959 foliage_mesh=32960 legacy_bark_triangles=7830 source_bark_triangles=15660 expected_bark_triangles=15660 source_foliage_triangles=1320 expected_foliage_triangles=1320 legacy_ring_sagitta_scene=0.023225734 source_ring_sagitta_scene=0.00585088599 cache_hit=1 validated=1
+arb1_botanical recipes_hits=3 recipes_misses=0 recipes_writes=0 geometry_hits=3 geometry_misses=0 geometry_writes=0 atlas_hits=9 atlas_misses=0 atlas_writes=0 read_bytes=143800173 written_bytes=0 total_ms=812
+arb5_3_assets forms=32 unique_triangles=75196 mesh_hits=32 mesh_writes=0 atlas_hits=1 atlas_writes=0 read_bytes=6009921 written_bytes=0 total_ms=63
+mg2_phase=static_meshlets_ready
+cache_cpu glb_hits=90 glb_misses=0 glb_writes=0 secteurs_hits=5 secteurs_misses=0 secteurs_writes=0 preparation_cpu_ms=67125
+arb0_scene_cache payload_read_bytes=12473935684 payload_written_bytes=0 payload_reused_bytes=742479604 manifest_read_bytes=17249723 manifest_written_bytes=1235484 read_ms=22240 write_ms=3000 process_working_set_peak_bytes=13313232896 process_private_bytes=5168623616 process_commit_peak_bytes=13347840000 memory_measured=1
+arb0_key_memo hits=0 misses=1 unavailable=0 records_written=1
+etape=openxr
+etape=dx12
+dred_enabled=1
+mg2_a18_queue role=direct type=0 foreground=1 baseline=0 high_supported=1 priority=100 policy=foreground_high probe_hr=0x00000000 high_create_hr=0x00000000
+mg2_a18_queue role=compute type=2 foreground=1 baseline=0 high_supported=1 priority=100 policy=foreground_high probe_hr=0x00000000 high_create_hr=0x00000000
+mg2_a18_queue role=copy type=3 foreground=1 baseline=0 high_supported=1 priority=100 policy=foreground_high probe_hr=0x00000000 high_create_hr=0x00000000
+etape=session_vr
+terr_phase=0 name=ground elapsed_walk_s=-10 campus=0 flora=0 fruit=0 routes=1
+etape=chargement
+mg2_a18_queue role=mg2_producer type=0 foreground=0 baseline=0 high_supported=0 priority=0 policy=background_normal probe_hr=0x00000001 high_create_hr=0x00000001
+startup_checkpoint=omm_hierarchy_begin
+mg2_a08_canopy validated=1 mesh=32956 source_cards=1321 finest_cards=1321 root_cards=17 proxy_cards=1262 groups=128 depth=7 root_area_ratio=1.000000 max_merge_area_error=0.00000161
+mg2_a08_bounds mesh=32956 support_error_max=7.9814744 geometric_error_max=6.08153582 fixed_center_radius_max=7.54297256 tight_radius_max=6.14843559
+mg2_a10_optical mesh=32956 atlas_coverage=0.201187 merges=127 optical_dominant=1 coverage_error_max=0.56610471 normal_error_max=0.19641228 uv_frame_error_max=0.674529195 optical_error_max=0.674529195 geometric_error_max=6.08153582
+mg2_a08_canopy validated=1 mesh=32958 source_cards=1833 finest_cards=1833 root_cards=17 proxy_cards=1459 groups=128 depth=7 root_area_ratio=1.000000 max_merge_area_error=0.00000222
+mg2_a08_bounds mesh=32958 support_error_max=7.98064375 geometric_error_max=5.6964879 fixed_center_radius_max=7.11272478 tight_radius_max=6.00743103
+mg2_a10_optical mesh=32958 atlas_coverage=0.213898 merges=127 optical_dominant=0 coverage_error_max=0.594798803 normal_error_max=0.143244639 uv_frame_error_max=0.508886039 optical_error_max=0.594798803 geometric_error_max=5.6964879
+mg2_a08_canopy validated=1 mesh=32960 source_cards=660 finest_cards=660 root_cards=9 proxy_cards=499 groups=64 depth=6 root_area_ratio=1.000000 max_merge_area_error=0.00000046
+mg2_a08_bounds mesh=32960 support_error_max=9.96164608 geometric_error_max=4.99484777 fixed_center_radius_max=8.63583565 tight_radius_max=8.26230717
+mg2_a10_optical mesh=32960 atlas_coverage=0.467041 merges=63 optical_dominant=1 coverage_error_max=1.82939041 normal_error_max=0.166211069 uv_frame_error_max=0.669152856 optical_error_max=1.82939041 geometric_error_max=4.99484777
+mg2_a09_hierarchy mesh=32955 part=bark source_triangles=21816 finest_triangles=21816 root_triangles=81 hierarchy_triangles=43363 groups=27 root_groups=1 clusters=626 refinement_depth=8 authored_cuts=2 dag_payload_bytes=2573636 validated=1
+mg2_a09_hierarchy mesh=32956 part=foliage source_triangles=2642 finest_triangles=2642 root_triangles=34 hierarchy_triangles=5166 groups=128 root_groups=1 clusters=191 refinement_depth=7 authored_cuts=0 dag_payload_bytes=475272 validated=1
+mg2_a09_hierarchy mesh=32957 part=bark source_triangles=29888 finest_triangles=29888 root_triangles=53 hierarchy_triangles=59312 groups=35 root_groups=1 clusters=874 refinement_depth=9 authored_cuts=2 dag_payload_bytes=3551664 validated=1
+mg2_a09_hierarchy mesh=32958 part=foliage source_triangles=3666 finest_triangles=3666 root_triangles=34 hierarchy_triangles=6584 groups=128 root_groups=1 clusters=191 refinement_depth=7 authored_cuts=0 dag_payload_bytes=605728 validated=1
+mg2_a09_hierarchy mesh=32959 part=bark source_triangles=15660 finest_triangles=15660 root_triangles=58 hierarchy_triangles=31134 groups=18 root_groups=1 clusters=443 refinement_depth=8 authored_cuts=2 dag_payload_bytes=1792408 validated=1
+mg2_a09_hierarchy mesh=32960 part=foliage source_triangles=1320 finest_triangles=1320 root_triangles=18 hierarchy_triangles=2318 groups=64 root_groups=1 clusters=95 refinement_depth=6 authored_cuts=0 dag_payload_bytes=213256 validated=1
+mg2_a05_bake profile=opaque cluster_triangles=128 cluster_vertices=128 group_target=32 normal_weight=0.5 uv_weight=0.5 uv_protect=0x78 sloppy=1 error_clamped=1 fold_meshes=232 meshes=32965 source_triangles=24679922 finest_triangles=24679922 groups=112332 clusters=563138 hierarchy_triangles=46274625 root_groups=32965 root_triangles=2248331 max_depth=9
+mg2_a05_bake profile=masked cluster_triangles=128 cluster_vertices=128 group_target=32 normal_weight=0.5 uv_weight=0.7 uv_protect=0x78 sloppy=0 error_clamped=1 fold_meshes=3 meshes=3 source_triangles=182 finest_triangles=182 groups=4 clusters=5 hierarchy_triangles=237 root_groups=6 root_triangles=213 max_depth=1
+startup_checkpoint=omm_hierarchy_ready
+startup_checkpoint=omm_cpu_begin mesh=32956 unique=2 degenerate=0
+startup_checkpoint=omm_cpu_ready
+startup_checkpoint=omm_cpu_begin mesh=32958 unique=2 degenerate=0
+startup_checkpoint=omm_cpu_ready
+startup_checkpoint=omm_cpu_begin mesh=32960 unique=2 degenerate=0
+startup_checkpoint=omm_cpu_ready
+startup_checkpoint=omm_gpu_submit
+startup_checkpoint=omm_gpu_ready
+arb0_graphics_configure ms=102828 scene_upload_staging_bytes=3995226008 reused_logical_bytes=0 local_usage_bytes=9558351872 nonlocal_usage_bytes=1375342592 local_measured=1 nonlocal_measured=1 terrain_meshes=0 terrain_geometry=shared_committed
+startup_checkpoint=graphics_configured
+coolprit_route x=16.000 y=2.103 start_z=-37.379 facade_z=152.621 end_z=2.621 speed_kmh=0.800 nominal_m=40.000
+etape=attente_image
+coolprit_version=1 reference=0f619368 mg2_baseline=e20aaebe warmup_s=10 measure_s=180 schedule=0,20,40,60,80,100,120,140,160 scene=real_resident_routes
+bench_version=1 spawn=ground warmup_s=10 measure_s=180 command=world_plus_z_0.8kmh journal=ram observer=cpu
+xr_startup_begin_enter
+xr_startup_begin_return xr=1 wants_render=0 focused=0
+terr_optical far_m=8192 residency_input_m=400 extents=0
+xr_startup_end xr=1 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=2 wants_render=0 focused=0
+xr_startup_end xr=2 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=3 wants_render=0 focused=0
+xr_startup_end xr=3 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=4 wants_render=0 focused=0
+xr_startup_end xr=4 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=5 wants_render=0 focused=0
+xr_startup_end xr=5 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=6 wants_render=0 focused=0
+xr_startup_end xr=6 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=7 wants_render=0 focused=0
+xr_startup_end xr=7 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=8 wants_render=0 focused=0
+xr_startup_end xr=8 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=9 wants_render=0 focused=0
+xr_startup_end xr=9 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=10 wants_render=0 focused=0
+xr_startup_end xr=10 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=11 wants_render=0 focused=0
+xr_startup_end xr=11 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=12 wants_render=0 focused=0
+xr_startup_end xr=12 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=13 wants_render=0 focused=0
+xr_startup_end xr=13 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=14 wants_render=0 focused=0
+xr_startup_end xr=14 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=15 wants_render=0 focused=0
+xr_startup_end xr=15 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=16 wants_render=0 focused=0
+xr_startup_end xr=16 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=17 wants_render=0 focused=0
+xr_startup_end xr=17 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=18 wants_render=0 focused=0
+xr_startup_end xr=18 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=19 wants_render=0 focused=0
+xr_startup_end xr=19 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=20 wants_render=0 focused=0
+xr_startup_end xr=20 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=21 wants_render=0 focused=0
+xr_startup_end xr=21 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=22 wants_render=0 focused=0
+xr_startup_end xr=22 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=23 wants_render=0 focused=0
+xr_startup_end xr=23 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=24 wants_render=0 focused=0
+xr_startup_end xr=24 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=25 wants_render=0 focused=0
+xr_startup_end xr=25 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=26 wants_render=0 focused=0
+xr_startup_end xr=26 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=27 wants_render=0 focused=0
+xr_startup_end xr=27 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=28 wants_render=0 focused=0
+xr_startup_end xr=28 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=29 wants_render=0 focused=0
+xr_startup_end xr=29 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=30 wants_render=0 focused=0
+xr_startup_end xr=30 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=31 wants_render=0 focused=0
+xr_startup_end xr=31 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=32 wants_render=0 focused=0
+xr_startup_end xr=32 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=33 wants_render=0 focused=0
+xr_startup_end xr=33 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=34 wants_render=0 focused=0
+xr_startup_end xr=34 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=35 wants_render=0 focused=0
+xr_startup_end xr=35 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=36 wants_render=0 focused=0
+xr_startup_end xr=36 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=37 wants_render=0 focused=0
+xr_startup_end xr=37 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=38 wants_render=0 focused=0
+xr_startup_end xr=38 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=39 wants_render=0 focused=0
+xr_startup_end xr=39 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=40 wants_render=0 focused=0
+xr_startup_end xr=40 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=41 wants_render=0 focused=0
+xr_startup_end xr=41 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=42 wants_render=0 focused=0
+xr_startup_end xr=42 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=43 wants_render=0 focused=0
+xr_startup_end xr=43 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=44 wants_render=0 focused=0
+xr_startup_end xr=44 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=45 wants_render=0 focused=0
+xr_startup_end xr=45 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=46 wants_render=0 focused=0
+xr_startup_end xr=46 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=47 wants_render=0 focused=0
+xr_startup_end xr=47 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=48 wants_render=0 focused=0
+xr_startup_end xr=48 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=49 wants_render=0 focused=0
+xr_startup_end xr=49 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=50 wants_render=0 focused=0
+xr_startup_end xr=50 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=51 wants_render=0 focused=0
+xr_startup_end xr=51 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=52 wants_render=0 focused=0
+xr_startup_end xr=52 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=53 wants_render=0 focused=0
+xr_startup_end xr=53 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=54 wants_render=0 focused=0
+xr_startup_end xr=54 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=55 wants_render=0 focused=0
+xr_startup_end xr=55 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=56 wants_render=0 focused=0
+xr_startup_end xr=56 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=57 wants_render=1 focused=1
+gpu_startup phase=begin xr=57 render=0 direct=81/81 compute=0/0 copy=0/0
+erreur=Temporary GPU resource exceeds available VRAM budget
+capture=aucune
