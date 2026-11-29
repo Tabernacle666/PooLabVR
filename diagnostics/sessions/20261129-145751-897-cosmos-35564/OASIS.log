@@ -1,0 +1,18 @@
+OASIS
+date=2026-11-29 14:57:52
+revision=8a0626da8dac184aec448dd28e39ab6805ad64ac
+modifications_locales=0
+diagnostic=complet
+session_mode=cosmos
+sf8_keyboard=raw_input_sink
+terr01_source=ready legacy_forest=0 river=0
+arb0_campus_key_ms=32
+mg2_catalog pack_revision=19 assets=132 triangles=300174 assets_prepares=0 triangles_prepares=0 meshes_prepares=0 materials_prepares=0 textures_preparees=0 preparation_ms=41.95
+mg2_liaisons bureau=29 reunion=16 bandes_foret=2
+cache_campus=hit assemblage_ms=1328 ecriture_ms=0 total_avant_foret_ms=1516
+mg2_phase=building_install_begin
+terr02_catalog cells=1000000 pages=62500 cell_m=10 page_m=40 support_routes=1 plant_routes=0 source_meshes=1 source_triangles=130 implicit=1 validated=1
+terr01_ground center_x=-0.157 center_z=160.481 y=0.583 side_m=10000 area_km2=100 routes=1 triangles=130 extents=0
+mg2_phase=building_install_ready
+architectural_export=complete
+resultat=termine
