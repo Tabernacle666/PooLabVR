@@ -90,7 +90,8 @@ inline XMFLOAT3 LodWalkStart(const XMFLOAT4& extent)noexcept{
     const float edge=extent.y-std::sqrt(std::max(0.f,extent.w*extent.w-dx*dx))+5.f;
     // Center the walk between the original terrain edge and the campus approach.
     const float mid=std::lerp(edge,PrismCorridorZ-4.f*LodWalkMetersPerSecond,.5f);
-    return {x,0.f,std::min(mid+(2.f-float(LodDuration*.5))*LodWalkMetersPerSecond,\n                          PrismCorridorZ-float(LodDuration)*LodWalkMetersPerSecond)};
+    return {x,0.f,std::min(mid+(2.f-float(LodDuration*.5))*LodWalkMetersPerSecond,
+                          PrismCorridorZ-float(LodDuration)*LodWalkMetersPerSecond)};
 }
 // Retain original checkpoint positions 1, 2, 3 and 6.
 inline constexpr std::array<double,4> SessionTourCaptureTimes{0.,4.,8.,20.};
