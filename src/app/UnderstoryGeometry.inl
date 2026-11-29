@@ -308,18 +308,18 @@ void UConifer(Triangles& g,const Understory::Species& s,XMFLOAT3 root,float h,ui
         }
     }
 }
-Triangles UMakePatch(unsigned model){
+Triangles UMakePatch(unsigned model,bool singlePlant){
     const unsigned species=model/Understory::Variants,variant=model%Understory::Variants;
     const auto& s=Understory::SpeciesList[species];
     const uint32_t seed=0x55355242u^(model+1u)*0x9e3779b9u;
     Triangles g;
-    const auto count=Understory::Individuals(species);
+    const auto count=singlePlant?1u:Understory::Individuals(species);
     constexpr std::array<float,Understory::Variants> maturity{.10f,.24f,.38f,.52f,.65f,.77f,.88f,.98f};
     for(unsigned i=0;i<count;++i){
         const uint32_t individual=seed^(i+1u)*0x85ebca6bu;
         const float angle=2.399963f*float(i)+.65f*Variation(individual,3);
         const float radius=.74f*std::sqrt((float(i)+.5f)/float(count))*(.84f+.22f*Variation(individual,4));
-        const XMFLOAT3 root{radius*std::cos(angle),0,radius*std::sin(angle)};
+        const XMFLOAT3 root=singlePlant?XMFLOAT3{0.f,0.f,0.f}:XMFLOAT3{radius*std::cos(angle),0.f,radius*std::sin(angle)};
         const float h=std::lerp(s.minHeight,s.maxHeight,std::clamp(maturity[variant]+(Variation(individual,5)-.5f)*.38f,0.f,1.f));
         auto shape=s;
         shape.spread*=.72f+.56f*Variation(individual,117);
@@ -371,7 +371,7 @@ TextureData UPalette(){
 }
 }
 std::array<WorldObject,Understory::ModelCount> BuildUnderstorySources(SceneData& scene,
-        const std::array<bool,Understory::ModelCount>& used){
+        const std::array<bool,Understory::ModelCount>& used,bool singlePlant){
     std::array<WorldObject,Understory::ModelCount> result{};
     BotanicalBake::Stats stats,atlasStats;
     const auto start=GetTickCount64();
@@ -401,7 +401,7 @@ std::array<WorldObject,Understory::ModelCount> BuildUnderstorySources(SceneData&
             materials[kind]=material;
         }
         const auto key=BotanicalBake::Key(L"botanical-understory-geometry",
-            "understory-v3/"+std::string(definition.name)+"/"+std::to_string(model%Understory::Variants)+"/"+std::to_string(BotanicalBake::MeshRevision)+"/"+
+            std::string(singlePlant?"understory-single-v1/":"understory-v3/")+definition.name+"/"+std::to_string(model%Understory::Variants)+"/"+std::to_string(BotanicalBake::MeshRevision)+"/"+
             std::to_string(sizeof(Vertex))+"/"+std::to_string(sizeof(MeshRange))+"/"+std::to_string(sizeof(Meshlet)));
         MeshData mesh;bool hit=false;
         if(!key.empty()){
@@ -412,7 +412,7 @@ std::array<WorldObject,Understory::ModelCount> BuildUnderstorySources(SceneData&
         }
         if(hit){++stats.hits;stats.readBytes+=BotanicalBake::Size(key);}
         else{
-            ++stats.misses;mesh=CookMesh(UMakePatch(model));
+            ++stats.misses;mesh=CookMesh(UMakePatch(model,singlePlant));
             if(!key.empty()){
                 DiskBake::Writer io(key);
                 if(BotanicalBake::MeshFields(io,mesh)&&io.Finish()){++stats.writes;stats.writtenBytes+=BotanicalBake::Size(key);}

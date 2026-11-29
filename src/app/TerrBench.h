@@ -2,21 +2,29 @@
 #include "BuildingCampus.h"
 #include "OrganicForest.h"
 #include "BotanicalVariation.h"
+#include "Understory.h"
 #include <iterator>
 namespace OASIS {
-struct TerrBenchPhase {double start;bool campus,flora;const char* name;};
-inline constexpr std::array<TerrBenchPhase,7> TerrBenchPhases{{
-    {0.,false,false,"ground"}, {10.,true,false,"building"},
-    {55.,false,false,"ground_after_building"}, {115.,false,true,"broadleaf"},
-    {130.,false,false,"ground_after_flora"}, {140.,true,false,"building_return"},
-    {155.,true,true,"combined"}
+struct TerrBenchPhase {double start;bool campus,flora,fruit;const char* name;};
+inline constexpr std::array<TerrBenchPhase,10> TerrBenchPhases{{
+    {0.,false,false,false,"ground"}, {10.,true,false,false,"building"},
+    {55.,false,false,false,"ground_after_building"}, {75.,false,false,true,"fruit"},
+    {100.,false,false,false,"ground_after_fruit"}, {115.,false,true,false,"broadleaf"},
+    {130.,false,false,false,"ground_after_flora"}, {140.,true,false,false,"building_return"},
+    {155.,true,true,false,"combined"}, {165.,true,true,true,"combined_fruit"}
 }};
+inline constexpr unsigned TerrBenchExpectedMask=(1u<<TerrBenchPhases.size())-1u;
 inline unsigned TerrBenchPhaseAt(double seconds)noexcept{
     unsigned i=0;
     while(i+1<TerrBenchPhases.size()&&seconds>=TerrBenchPhases[i+1].start)++i;
     return i;
 }
-class TerrBenchFlora {
+class TerrBenchPlantProducer {
+    bool fruit_{};
+    // Existing fruit-bearing shrub species; no new botanical assets or patches.
+    static constexpr std::array<unsigned,4> FruitSpecies{1u,3u,4u,30u};
+    std::array<WorldObject,Understory::ModelCount> fruitSources_{};
+    bool prepared_{};
     std::array<WorldObject,2> parts_{};
     uint32_t assembly_{Invalid};
     float radius_{};
@@ -26,7 +34,23 @@ class TerrBenchFlora {
     bool haveBounds_{};
     uint64_t live_{};
 public:
+    explicit TerrBenchPlantProducer(bool fruit):fruit_(fruit){}
     void Prepare(SceneData& scene){
+        if(fruit_){
+            std::array<bool,Understory::ModelCount> used{};
+            for(const unsigned species:FruitSpecies)
+                for(unsigned variant=0;variant<Understory::Variants;++variant)
+                    used[species*Understory::Variants+variant]=true;
+            fruitSources_=BuildUnderstorySources(scene,used,true);
+            for(size_t i=0;i<used.size();++i)if(used[i]){
+                auto& source=fruitSources_[i];
+                if(source.mesh>=scene.meshes.ranges.size()||source.boundRadius<=0.f)
+                    Fail("TERR-04 fruit source unavailable");
+                source.tileLayer=64; // existing understory native tile domain
+            }
+            prepared_=true;
+            return;
+        }
         const auto sources=BuildOrganicTreeSources(scene,1u);
         const auto envelopes=BuildOrganicTreeEnvelopes(1u);
         constexpr unsigned broadleaf=2;
@@ -37,13 +61,14 @@ public:
         std::copy_n(sources[broadleaf].parts.begin(),2,parts_.begin());
         radius_=envelopes[broadleaf].radius;
         for(auto& part:parts_)part.tileLayer=ExpansionCanopyTileLayer;
+        prepared_=true;
     }
     uint64_t Routes()const noexcept{return live_;}
     void Update(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer,float reach,bool enabled){
         const auto& cat=building.Territory();
         std::vector<Page> wanted;
         if(enabled){
-            if(assembly_==Invalid||!std::isfinite(reach)||reach<=0.f)Fail("TERR-03 invalid demand");
+            if(!prepared_||!std::isfinite(reach)||reach<=0.f)Fail("TERR plant invalid demand");
             const auto d=cat.Domain();
             constexpr double step=TerritorialTileMeters*TerritorialCatalog::PageCells;
             const auto lo=[&](double x){return int(std::floor(x/step));};
@@ -62,8 +87,22 @@ public:
         std::set_difference(wanted.begin(),wanted.end(),pages_.begin(),pages_.end(),std::back_inserter(admit));
         std::set_difference(pages_.begin(),pages_.end(),wanted.begin(),wanted.end(),std::back_inserter(evict));
         const auto start=GetTickCount64();
-        const auto delta=cat.Publish(world,TerritorialProducer::Tree,admit,evict,[&](TerritorialCatalog::Cell c){
+        const auto delta=cat.Publish(world,fruit_?TerritorialProducer::Fruit:TerritorialProducer::Tree,admit,evict,[&](TerritorialCatalog::Cell c){
             TerritorialCatalog::Recipe recipe{};
+            if(fruit_){
+                const auto pos=cat.Position(c,0x46525549u);
+                const auto seed=TerritorialCatalog::Seed(c,0x04u);
+                const auto species=FruitSpecies[seed%FruitSpecies.size()];
+                const auto variant=TerritorialCatalog::Seed(c,0x46564152u)%Understory::Variants;
+                auto part=fruitSources_[species*Understory::Variants+variant];
+                const float scale=BotanicalVariation::Plant(BotanicalVariation::Random(seed^0x5343414cu),.4f,2.2f);
+                if(!building.AllowsTree(pos,part.boundRadius*scale))return recipe;
+                const float halfYaw=XM_PI*BotanicalVariation::Random(seed^0x816u);
+                part.current=part.previous=Pose{pos,{0.f,std::sin(halfYaw),0.f,std::cos(halfYaw)}};
+                part.scale={scale,scale,scale};
+                recipe.count=1;recipe.routes[0]=part;
+                return recipe;
+            }
             const auto pos=cat.Position(c,0x54455252u);
             const auto seed=TerritorialCatalog::Seed(c,0x03u);
             const float scale=BotanicalVariation::Tree(BotanicalVariation::Random(seed));
@@ -77,15 +116,27 @@ public:
             }
             return recipe;
         });
-        if(delta.retired>live_)Fail("TERR-03 retirement accounting");
+        if(delta.retired>live_)Fail("TERR plant retirement accounting");
         live_=live_-delta.retired+delta.admitted;
         pages_=std::move(wanted);
-        if(!enabled&&live_)Fail("TERR-03 flora not fully retired");
+        if(!enabled&&live_)Fail("TERR plant not fully retired");
         char line[384];
-        std::snprintf(line,sizeof(line),"terr03_publish enabled=%u demand_m=%.1f pages=%zu admitted=%zu retired=%zu routes=%llu publish_ms=%llu\r\n",
-            unsigned(enabled),double(reach),pages_.size(),delta.admitted,delta.retired,
+        std::snprintf(line,sizeof(line),"%s enabled=%u demand_m=%.1f pages=%zu admitted=%zu retired=%zu routes=%llu publish_ms=%llu\r\n",
+            fruit_?"terr04_publish":"terr03_publish",unsigned(enabled),double(reach),pages_.size(),delta.admitted,delta.retired,
             static_cast<unsigned long long>(live_),static_cast<unsigned long long>(GetTickCount64()-start));
         DiagnosticLine(line);
+    }
+};
+class TerrBenchFlora {
+    TerrBenchPlantProducer broadleaf_{false},fruit_{true};
+public:
+    void Prepare(SceneData& scene){broadleaf_.Prepare(scene);fruit_.Prepare(scene);}
+    uint64_t BroadleafRoutes()const noexcept{return broadleaf_.Routes();}
+    uint64_t FruitRoutes()const noexcept{return fruit_.Routes();}
+    uint64_t Routes()const noexcept{return BroadleafRoutes()+FruitRoutes();}
+    void Update(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer,float reach,bool broadleaf,bool fruit){
+        broadleaf_.Update(world,building,viewer,reach,broadleaf);
+        fruit_.Update(world,building,viewer,reach,fruit);
     }
 };
 }

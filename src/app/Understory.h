@@ -63,5 +63,5 @@ inline constexpr unsigned Variants=8u;
 inline constexpr size_t ModelCount=SpeciesList.size()*Variants;
 inline constexpr unsigned Individuals(unsigned species){return SpeciesList[species].family==Family::Sapling?3u:6u;}
 }
-std::array<WorldObject,Understory::ModelCount> BuildUnderstorySources(SceneData& scene,const std::array<bool,Understory::ModelCount>& used);
+std::array<WorldObject,Understory::ModelCount> BuildUnderstorySources(SceneData& scene,const std::array<bool,Understory::ModelCount>& used,bool singlePlant=false);
 }

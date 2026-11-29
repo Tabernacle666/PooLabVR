@@ -2041,7 +2041,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         orbit.SetBuilding(nullptr);orbit.ClearBuildingContext();
         graphics.SetBuildingRevision(0,{});
         if(world.Count()!=1u)Fail("TERR benchmark initial ground is not isolated");
-        DiagnosticLine("terr_phase=0 name=ground elapsed_walk_s=-10 campus=0 flora=0 routes=1\r\n");
+        DiagnosticLine("terr_phase=0 name=ground elapsed_walk_s=-10 campus=0 flora=0 fruit=0 routes=1\r\n");
     }else if(building)graphics.SetBuildingRevision(building->Revision(),building->Lights());
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=chargement\r\n");FlushDiagnostic();
@@ -2169,7 +2169,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     uint64_t benchSubmitted=0,benchAttempts=0;
     int benchLastSecond=-1;
     XMFLOAT3 benchStart{};
-    if(terrTest)DiagnosticLine("terr_version=1 baseline=0f619368 warmup_s=10 measure_s=180 schedule=0,10,55,115,130,140,155 scene=real_resident_routes\r\n");
+    if(terrTest)DiagnosticLine("terr_version=2 baseline=9ce37007 warmup_s=10 measure_s=180 schedule=0,10,55,75,100,115,130,140,155,165 scene=real_resident_routes\r\n");
     if(benchTest)DiagnosticLine(benchGround?
         "bench_version=1 spawn=ground warmup_s=10 measure_s=180 command=world_plus_z_5kmh journal=ram observer=cpu\r\n":
         "bench_version=1 spawn=roof warmup_s=10 measure_s=180 command=manual journal=ram observer=cpu\r\n");
@@ -2210,8 +2210,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     else graphics.SetBuildingRevision(building->Revision(),building->Lights());
                 }
                 char line[384];
-                std::snprintf(line,sizeof(line),"terr_phase=%u name=%s elapsed_walk_s=%.6f campus=%u flora=%u routes_before_flora_delta=%llu campus_switch_ms=%llu\r\n",
-                    terrPhase,phase.name,walk,unsigned(phase.campus),unsigned(phase.flora),
+                std::snprintf(line,sizeof(line),"terr_phase=%u name=%s elapsed_walk_s=%.6f campus=%u flora=%u fruit=%u routes_before_flora_delta=%llu campus_switch_ms=%llu\r\n",
+                    terrPhase,phase.name,walk,unsigned(phase.campus),unsigned(phase.flora),unsigned(phase.fruit),
                     static_cast<unsigned long long>(world.Count()),static_cast<unsigned long long>(GetTickCount64()-changeStart));
                 DiagnosticLine(line);
             }
@@ -2348,7 +2348,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         if(sessionTraceEnabled)MarkSession(SessionStage::Prepare);
         if(terrTest&&!exitInitiated&&!finishCapture){
-            terrFlora->Update(world,*building,frame.input.head.p,frame.input.farClipMeters,TerrBenchPhases[terrPhase].flora);
+            terrFlora->Update(world,*building,frame.input.head.p,frame.input.farClipMeters,TerrBenchPhases[terrPhase].flora,TerrBenchPhases[terrPhase].fruit);
             if(!campusActive&&world.Count()!=1u+terrFlora->Routes())Fail("TERR benchmark ground/flora route isolation");
         }
         if(building&&scene.solarSystem)building->AtmosphereContext(frame.input);
@@ -2479,11 +2479,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     frame.forestTriangles,unsigned(frame.forestRequestFailed),mappings.BenchmarkCommanded());
                 DiagnosticLine(line);
                 if(terrTest&&submitted&&int(elapsed)!=benchLastSecond){
-                    std::snprintf(line,sizeof(line),"terr_sample=%llu elapsed_walk_s=%.6f phase=%u campus=%u flora=%u world_routes=%llu plant_routes=%llu resident_slots=%llu\r\n",
+                    std::snprintf(line,sizeof(line),"terr_sample=%llu elapsed_walk_s=%.6f phase=%u campus=%u flora=%u fruit=%u world_routes=%llu plant_routes=%llu resident_slots=%llu broadleaf_routes=%llu fruit_routes=%llu\r\n",
                         static_cast<unsigned long long>(frame.input.frameId),elapsed-BenchWarmupSeconds,terrPhase,
-                        unsigned(campusActive),unsigned(TerrBenchPhases[terrPhase].flora),
+                        unsigned(campusActive),unsigned(TerrBenchPhases[terrPhase].flora),unsigned(TerrBenchPhases[terrPhase].fruit),
                         static_cast<unsigned long long>(world.Count()),static_cast<unsigned long long>(terrFlora->Routes()),
-                        static_cast<unsigned long long>(world.Resident().ResidentSlotCount()));
+                        static_cast<unsigned long long>(world.Resident().ResidentSlotCount()),
+                        static_cast<unsigned long long>(terrFlora->BroadleafRoutes()),static_cast<unsigned long long>(terrFlora->FruitRoutes()));
                     DiagnosticLine(line);
                 }
                 if(submitted&&int(elapsed)!=benchLastSecond){
@@ -2502,8 +2503,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 if(elapsed>=BenchWarmupSeconds+BenchMeasureSeconds){
                     mappings.SetBenchmarkForward(false);
                     diagnostic.benchCompleted=benchSubmitted>0&&!loopLogLost.load(std::memory_order_relaxed)&&
-                        (!terrTest||(terrObserved==((1u<<TerrBenchPhases.size())-1u)&&terrFlora->Routes()>0));
-                    if(terrTest){std::snprintf(line,sizeof(line),"terr_end observed_phase_mask=%u expected=127 complete=%u\r\n",terrObserved,unsigned(diagnostic.benchCompleted));DiagnosticLine(line);}
+                        (!terrTest||(terrObserved==TerrBenchExpectedMask&&terrFlora->BroadleafRoutes()>0&&terrFlora->FruitRoutes()>0));
+                    if(terrTest){std::snprintf(line,sizeof(line),"terr_end observed_phase_mask=%u expected=%u complete=%u\r\n",terrObserved,TerrBenchExpectedMask,unsigned(diagnostic.benchCompleted));DiagnosticLine(line);}
                     std::snprintf(line,sizeof(line),
                         "bench_end elapsed_s=%.6f measured_attempts=%llu measured_submitted=%llu commanded_m=%.4f head_delta_z_m=%.4f complete=%u\r\n",
                         elapsed,static_cast<unsigned long long>(benchAttempts),static_cast<unsigned long long>(benchSubmitted),
