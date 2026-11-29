@@ -17,8 +17,6 @@ void GpuSceneCache::RefreshGeneration() {
 void GpuSceneCache::Reset() {
     instances_.clear();
     ClearTileRecords();
-    architecturalSectors_.clear();
-    architecturalDirtySectors_.clear();
     nextTileTopologyGeneration_=0;
     for (auto& ranges : pending_) ranges.clear();
     stats_ = {};
@@ -106,7 +104,6 @@ void ChangeTileUsage(GpuResidentTile& tile,const GpuResidentTileObject& o,bool a
             --count;
         }
     };
-    if(o.architecture.kind!=ArchitecturalKind::None)adjust(tile.architecturalRoutes);
     if(add)adjust(tile.materialCounts[o.material]);
     else{
         auto it=tile.materialCounts.find(o.material);
@@ -133,7 +130,7 @@ bool SameResidentState(const GpuResidentTileObject& a,const GpuResidentTileObjec
     return a.renderId==b.renderId&&a.mesh==b.mesh&&a.material==b.material&&
         a.flags==b.flags&&a.cell==b.cell&&
         a.cellX==b.cellX&&a.cellZ==b.cellZ&&a.cellRadius==b.cellRadius&&
-        a.enabled==b.enabled&&a.architecture==b.architecture&&
+        a.enabled==b.enabled&&
         std::memcmp(&a.position,&b.position,sizeof(GpuFloat4))==0&&
         std::memcmp(&a.previousPosition,&b.previousPosition,sizeof(GpuFloat4))==0&&
         std::memcmp(&a.rotation,&b.rotation,sizeof(GpuFloat4))==0&&
@@ -193,7 +190,7 @@ void GpuSceneCache::UpsertTile(GpuResidentTile tile) {
     auto previous=residentTiles_.find(tile.key);
     tile.byIdentity.clear();
     tile.byRenderId.clear();
-    tile.materialCounts.clear();tile.architecturalRoutes=0;
+    tile.materialCounts.clear();
     tile.deformableMeshes.clear();
     for(auto& cell:tile.cellObjects)cell.clear();
     if(previous!=residentTiles_.end()){
@@ -300,8 +297,6 @@ void GpuSceneCache::UpsertTile(GpuResidentTile tile) {
         ChangeResidentUsage(tile,true);
         forestDirtyTiles_.insert(tile.key);
         forestAdmissionDirtyTiles_.insert(tile.key);
-        if(tile.architecturalRoutes||(previous!=residentTiles_.end()&&previous->second.architecturalRoutes))
-            architecturalDirtyTiles_.insert(tile.key);
     }
     residentTiles_.insert_or_assign(tile.key,std::move(tile));
 }
@@ -321,8 +316,6 @@ bool GpuSceneCache::PatchTileObject(GpuTileKey key,uint64_t identity,
     if(object.revision==UINT64_MAX||tile.revision==UINT64_MAX)
         Fail("GPU resident tile revision exhausted");
     const uint64_t nextRevision=object.revision+1;
-    if(object.architecture.kind!=ArchitecturalKind::None||value.architecture.kind!=ArchitecturalKind::None)
-        architecturalDirtyTiles_.insert(key);
     const uint32_t previousCell=object.cell;
     if(previousCell!=value.cell){
         std::erase(tile.cellObjects[previousCell],identity);
@@ -377,8 +370,6 @@ void GpuSceneCache::RemoveTile(GpuTileKey key){
     ChangeResidentUsage(found->second,false);
     forestDirtyTiles_.insert(key);
     forestAdmissionDirtyTiles_.insert(key);
-    if(found->second.architecturalRoutes)
-        architecturalDirtyTiles_.insert(key);
     residentTiles_.erase(found);
 }
 

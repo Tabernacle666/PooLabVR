@@ -1649,9 +1649,9 @@ struct PrismBenchmark {
         if(lod){
             if(block<0){
                 graphics.SetPrismProfile(0u);
-                graphics.SetPrismSceneMask(16u|15u);
+                graphics.SetPrismSceneMask(0u);
                 if(!graphics.SetRenderingOptions(baseline))Fail("LOD rendering options");
-            }else DiagnosticLine("lod_block=1 scene=all mask=15\r\n");
+            }else DiagnosticLine("lod_block=1 scene=all mask=0\r\n");
             return;
         }
         const unsigned b=unsigned(std::max(0,block)),profileIndex=b%Profiles.size(),maskIndex=b/Profiles.size();
@@ -1715,10 +1715,6 @@ struct PrismBenchmark {
                 static_cast<unsigned long long>(s.counts[9]),static_cast<unsigned long long>(s.counts[10]),
                 static_cast<unsigned long long>(s.counts[11]),static_cast<unsigned long long>(s.counts[12]),
                 static_cast<unsigned long long>(s.counts[13]));
-            DiagnosticLine(line);
-            std::snprintf(line,sizeof(line),"lod25_arch_hiz frame=%llu groups=%llu rejected=%llu routes_skipped=%llu\r\n",
-                static_cast<unsigned long long>(s.frame),static_cast<unsigned long long>(s.counts[14]),
-                static_cast<unsigned long long>(s.counts[15]),static_cast<unsigned long long>(s.counts[16]));
             DiagnosticLine(line);
         }
     }
@@ -1993,7 +1989,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(lodTest&&(!building||building->PublishedContinentSteps()!=LodExtents))Fail("LOD published extent count");
     const auto lodRouteExtent=lodTest?building->LodRouteExtent(LodRouteReferenceExtents):XMFLOAT4{};
     if(lodTest&&!(lodRouteExtent.w>0.f))Fail("LOD route bounds");
-    const auto lodOpticalSteps=lodTest?std::optional<uint32_t>{LodRouteReferenceExtents}:std::nullopt;
     const uint32_t sphereCount=scene.sphereObjectOffsets.empty()?1u:uint32_t(scene.sphereObjectOffsets.size()-1u);
     const bool paired=sphereCount>1u;
     PostMessageW(window,OutputWindowMessage,0,0);
@@ -2113,8 +2108,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 if(!building->GroundHeight(Add(start,{0.f,0.f,offset})))return false;
             return building->GroundHeight(Add(start,{0.f,0.f,distance})).has_value();
         };
-        // The old reference extent includes hypothetical ground. Pick the
-        // starting position once, on terrain actually published for this run.
+        // Pick the starting position once, on terrain actually published for this run.
         while(eye.z+distance<=PrismCorridorZ&&!supported(eye))eye.z+=5.f;
         if(eye.z+distance>PrismCorridorZ)Fail("LOD walking route has no ground support");
         eye.y=building->GroundHeight(eye).value()+1.52f;
@@ -2330,7 +2324,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             // Tick has already selected the local territory with the original
             // streaming reach. Only the camera and compositor use this extent.
             const float residencyReach=frame.input.farClipMeters;
-            frame.input.farClipMeters=building->OpticalFarMeters(frame.input.head.p,residencyReach,lodOpticalSteps);
+            frame.input.farClipMeters=building->OpticalFarMeters(frame.input.head.p,residencyReach);
             if(frame.input.farClipMeters!=lastOpticalFar){
                 char line[192];std::snprintf(line,sizeof(line),"sf8_optical far_m=%.0f residency_input_m=%.0f steps=%u\r\n",
                     frame.input.farClipMeters,residencyReach,building->ContinentSteps());DiagnosticLine(line);
@@ -2343,7 +2337,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             materialRevision=materialProfiles.Revision();
         }
         started=stamp();
-        frame.headLockedDiagnostic=sphereDiagnostic||buildingTour.has_value()||sunTest||sessionTour||prismTest;
+        frame.headLockedDiagnostic=!lodTest&&(sphereDiagnostic||buildingTour.has_value()||sunTest||sessionTour||prismTest);
         frame.captureOnly=captureView!=nullptr;
         timing.prepared=frame.render&&graphics.Prepare(frame.input);
         if(frame.render&&!timing.prepared)frame.presentationFailure=XRFrameFailure::Prepare;
@@ -2786,11 +2780,6 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             building->Install(*campusScene,world,worktop?&*worktop:nullptr,pbr?&*pbr:nullptr);
             MarkDiagnosticStartupProgress();
             DiagnosticLine("mg2_phase=building_install_ready\r\n");
-            if(LaunchSessionMode()==SessionMode::Lod&&LodExtents!=0u){
-                DiagnosticLine("lod_extent_prepare=begin\r\n");MarkDiagnosticStartupProgress();
-                building->PrepareLodExtent(world,LodExtents);
-                DiagnosticLine("lod_extent_prepare=ready\r\n");MarkDiagnosticStartupProgress();
-            }
             DiagnosticLine("mg2_phase=static_meshlets_ready\r\n");
         }
         if(LaunchSessionMode()==SessionMode::Target){

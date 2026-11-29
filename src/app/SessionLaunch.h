@@ -73,7 +73,7 @@ inline Pose PrismPose(double elapsed)noexcept{
 }
 // LOD: one ground-level approach with three telemetry windows.
 inline constexpr unsigned LodExtents=0u;
-inline constexpr unsigned LodRouteReferenceExtents=20u;
+inline constexpr unsigned LodRouteReferenceExtents=LodExtents;
 inline constexpr unsigned LodBlocks=1u,LodSegments=3u;
 inline constexpr double LodSegmentSeconds=10.,LodDuration=LodSegments*LodSegmentSeconds;
 inline constexpr float LodWalkMetersPerSecond=float(SessionWalkKmh/3.6);
@@ -88,9 +88,9 @@ inline XMFLOAT3 LodWalkStart(const XMFLOAT4& extent)noexcept{
     constexpr float x=float(PrismWalkOffsetMeters);
     const float dx=x-extent.x;
     const float edge=extent.y-std::sqrt(std::max(0.f,extent.w*extent.w-dx*dx))+5.f;
-    // Center the walk around the former mid-distance sample.
+    // Center the walk between the original terrain edge and the campus approach.
     const float mid=std::lerp(edge,PrismCorridorZ-4.f*LodWalkMetersPerSecond,.5f);
-    return {x,0.f,mid+(2.f-float(LodDuration*.5))*LodWalkMetersPerSecond};
+    return {x,0.f,std::min(mid+(2.f-float(LodDuration*.5))*LodWalkMetersPerSecond,\n                          PrismCorridorZ-float(LodDuration)*LodWalkMetersPerSecond)};
 }
 // Retain original checkpoint positions 1, 2, 3 and 6.
 inline constexpr std::array<double,4> SessionTourCaptureTimes{0.,4.,8.,20.};

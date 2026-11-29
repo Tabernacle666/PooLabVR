@@ -3,7 +3,6 @@
 #include "Assets.h"
 #include "Mg2Pages.h"
 #include "TerritorialPatrimony.h"
-#include "ArchitecturalPatrimony.h"
 #include "SolarSystem.h"
 #include "Animation.h"
 #include "GpuMemory.h"
@@ -87,7 +86,7 @@ enum LightingBinding:uint32_t {
 };
 enum HistoryBinding:uint32_t {HistoryHierarchy,HistoryDepthMS,HistoryColorResolved,HistoryReflectionResolved,HistoryPrevious,HistoryDepthPrevious,HistoryOutput,HistoryDepthOutput,HistoryCurrent,HistoryDepthResolved,HistoryHiZMipBase};
 enum AnimationBinding:uint32_t {AnimationDynamicVertices,AnimationDynamicVerticesUAV,AnimationDeformations,AnimationMotions,AnimationBones,AnimationWeights,AnimationSkin,AnimationMorphs,AnimationDeformedBounds,AnimationDeformedBoundsUAV,AnimationBindingCount};
-enum VisibilityBinding:uint32_t {VisibilityHotBounds,VisibilityHotBoundsUAV,VisibilityHotMeshes,VisibilityHotMeshesUAV,VisibilityDepthStatsUAV,VisibilityBuildingBoxes,VisibilityArchitectureBounds,VisibilityArchitectureMarks,VisibilityBindingCount};
+enum VisibilityBinding:uint32_t {VisibilityHotBounds,VisibilityHotBoundsUAV,VisibilityHotMeshes,VisibilityHotMeshesUAV,VisibilityDepthStatsUAV,VisibilityBuildingBoxes,VisibilityBindingCount};
 enum RayBinding:uint32_t {RayTLAS,RayDescriptors,RayBlasAddresses,RayInstanceMap,RayBindingCount};
 using DescriptorHandle=GpuResourceHandle;
 struct DomainDirectoryEntry {uint32_t descriptor{Invalid},generation{},count{},reserved{};};
@@ -364,26 +363,15 @@ std::vector<GpuStream*> streams;RenderScene visualFrame{};RenderContributions co
         uint32_t first{},count{},mask{},reserved{},category{};
         bool operator==(const ResidentMaterialRun&)const=default;
     };
-    struct CameraRange {uint32_t first{},count{},group{};};
     struct ResidentTileGpu {
         uint32_t page{Invalid},firstElement{},objectCapacity{},objectCount{};
         uint64_t topologyGeneration{};
         std::vector<uint32_t> opaqueOrder;
         uint64_t opaqueOrderRevision{};
         std::vector<ResidentMaterialRun> runs;
-        // Territorial replacement coverage applies to raster/shadow as before.
-        // Architectural frustum rejection is camera-only; never park ray routes.
         std::vector<uint32_t> coveredLocals,filteredOrder;
         std::vector<GpuSceneDirtyRange> uncoveredSpans;
-        std::vector<CameraRange> cameraSpans;
         std::vector<ResidentMaterialRun> filteredRuns;
-        struct ArchitecturalCameraGroup {
-            XMFLOAT3 lo{},hi{};
-            std::vector<uint32_t> locals;
-        };
-        std::vector<ArchitecturalCameraGroup> architectureGroups;
-        std::vector<uint8_t> architectureVisible;
-        std::vector<uint32_t> architectureRejectedLocals,cameraExcludedLocals,architectureGroupByLocal;
         XMFLOAT3 cameraBoundsMin{},cameraBoundsMax{};
         bool cameraBoundsValid{},cameraBoundsUnbounded{};
     };
@@ -400,12 +388,9 @@ std::vector<GpuStream*> streams;RenderScene visualFrame{};RenderContributions co
         std::vector<TileBatchDispatch> tileBatchDispatch;
         std::vector<OpaqueMaterialRun> opaqueRuns;
         std::vector<ResidentOpaqueBucket> residentBuckets;
-        std::vector<CameraRange> cameraRanges;
-        std::vector<GpuSceneDirtyRange> shadowRanges;
-        std::vector<BuildingOcclusionBox> architectureBounds;
+        std::vector<GpuSceneDirtyRange> cameraRanges,shadowRanges;
         uint32_t tileBatchBlocks{},forestCounter{};
         uint32_t residentCpuRejected{},residentOrderBoundaries{};
-        uint64_t architectureGroups{},architectureRejectedGroups{},architectureRejectedRoutes{},architectureGroupedRoutes{};
     };
     struct RayTileAck {
         GpuTileKey key{};
@@ -579,34 +564,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         uint64_t collectedRetiredClusters{},collectedGenerations{},clock{};
         void Reset(){arenas.clear();admittedSegments=0;blocks.clear();collectedRetiredClusters=collectedGenerations=clock=0;}
     } forestSourcePool;
-    enum class CollectiveDomain:uint8_t { Vegetation,Forest,Architecture };
-    struct TerritorialCatalogKey {
-        CollectiveDomain first{};
-        TerritorialPatrimony::Key second{};
-        ArchitecturalPatrimony::Key architectural{};
-        TerritorialCatalogKey()=default;
-        TerritorialCatalogKey(bool forest,TerritorialPatrimony::Key cell):
-            first(forest?CollectiveDomain::Forest:CollectiveDomain::Vegetation),second(cell){}
-        explicit TerritorialCatalogKey(ArchitecturalPatrimony::Key key):first(CollectiveDomain::Architecture),architectural(key){}
-        bool IsArchitecture()const noexcept{return first==CollectiveDomain::Architecture;}
-        bool IsForest()const noexcept{return first==CollectiveDomain::Forest;}
-        bool operator==(const TerritorialCatalogKey&)const=default;
-        bool operator<(const TerritorialCatalogKey& b)const noexcept{
-            return std::tie(first,second,architectural)<std::tie(b.first,b.second,b.architectural);
-        }
-    };
-    static std::optional<TerritorialCatalogKey> TerritorialParent(TerritorialCatalogKey k){
-        if(k.IsArchitecture()){
-            if(const auto upper=ArchitecturalPatrimony::Parent(k.architectural))return TerritorialCatalogKey(*upper);
-            return {};
-        }
-        auto& cell=k.second;
-        if(cell.level+1u>=TerritorialPatrimony::Levels)return {};
-        ++cell.level;
-        const int64_t side=int64_t(1)<<(2u*cell.level);
-        const auto align=[&](int64_t v){const auto r=v%side;return v-(r<0?r+side:r);};
-        cell.x=align(cell.x);cell.z=align(cell.z);return k;
-    }
+    using TerritorialCatalogKey=std::pair<bool,TerritorialPatrimony::Key>;
     struct TerritorialDrawRoute {
         TerritorialCatalogKey territory;
         std::shared_ptr<const TerritorialPatrimony::Node> node;
@@ -668,11 +626,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     // Cook RTXMG source pages independently of the first VR frame.
     // Native full-resolution mesh buffers stay resident during the bake.
     std::future<Mg2Pages> forestBake;
-    struct CollectiveInput {
-        std::shared_ptr<const TerritorialPatrimony::Node> node;
-        std::shared_ptr<const ArchitecturalPatrimony::Source> architecture;
-    };
-    using TerritorialCatalogChanges=std::map<TerritorialCatalogKey,CollectiveInput>;
+    using TerritorialCatalogChanges=std::map<TerritorialCatalogKey,std::shared_ptr<const TerritorialPatrimony::Node>>;
     struct TerritorialRepresentation {
         uint32_t mesh{},material{},kind{};
         XMFLOAT3 origin{};
@@ -682,28 +636,12 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     struct TerritorialCatalogNode {
         std::shared_ptr<const TerritorialPatrimony::Node> node;
         std::vector<TerritorialRepresentation> representations;
-        std::shared_ptr<const ArchitecturalPatrimony::Source> architecture;
-        XMFLOAT4 architecturalSupport{};
-        float architecturalError{};
-        bool architecturalExact{};
     };
-    // Source identities are cached independently of live route ownership.
-    // A room leaving residence does not retire an unchanged mesh or its CLAS.
-    struct ArchitecturalStored {
-        TerritorialCatalogNode prepared;
-        std::array<unsigned char,32> fingerprint{};
-        bool fingerprinted{};
-    };
-    using ArchitecturalLibrary=std::map<ArchitecturalPatrimony::Key,ArchitecturalStored>;
     struct TerritorialCatalogResult {
         std::shared_ptr<const Mg2Pages> catalog;
         std::map<TerritorialCatalogKey,TerritorialCatalogNode> replacements;
         uint32_t nextId{};
-        uint64_t triangles{},architectureGroups{},architectureSourceTriangles{},architectureTriangles{},architectureHits{},architectureWrites{},architectureReused{},architectureNew{},architectureExact{},architectureStructural{};
-        uint32_t architecturalScope{Invalid};
-        float architecturalCookMs{};
-        std::shared_ptr<const ArchitecturalPatrimony::Memo> architecturalMemo;
-        std::shared_ptr<const ArchitecturalLibrary> architecturalLibrary;
+        uint64_t triangles{};
     };
     struct TerritorialCatalogWork {
         std::future<TerritorialCatalogResult> completion;
@@ -712,16 +650,13 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         std::set<uint32_t> retired;
         std::shared_ptr<const std::vector<uint32_t>> inFlightRetired;
         std::map<TerritorialCatalogKey,TerritorialCatalogNode> active;
-        std::shared_ptr<const ArchitecturalPatrimony::Memo> architecturalMemo;
-        std::shared_ptr<const ArchitecturalLibrary> architecturalLibrary;
         // Identity-only bindings, never dereferenced by the worker.
         std::array<const TerritorialPatrimony*,2> sources{};
-        uint64_t activeRevision{1},architectureBindingRevision{1};
+        uint64_t activeRevision{1};
         uint32_t nextId{Mg2ResidentKeyBit-1u};
         bool blocked{};
     } territorialCatalog;
-    ArchitecturalPatrimony architecturalPatrimony;
-    void PrepareTerritorialCatalog(const GpuSceneCache*);
+    void PrepareTerritorialCatalog();
     // A render-only cut owns its exact descendant identities. Frame slots
     // retain it independently from the latest CPU catalog and ray mapping.
     struct TerritorialFrameCut {
@@ -736,11 +671,9 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         std::vector<uint64_t> descendants;
         XMFLOAT4 support{};
         float error{};
-        bool rasterOnly{};
-        std::shared_ptr<const ArchitecturalPatrimony::Node> architecture;
     };
     std::vector<TerritorialCoverageGroup> territorialCoverage;
-    uint64_t territorialCoverageSerial{},territorialCoverageRevision{},territorialCoverageBindingRevision{};
+    uint64_t territorialCoverageSerial{},territorialCoverageRevision{};
     const GpuSceneCache* territorialCoverageSource{};
     std::vector<size_t> territorialCoverageChosen,territorialRayChosen;
     std::shared_ptr<const TerritorialFrameCut> territorialFrameCut,territorialRayCut,territorialParkCut;
@@ -910,7 +843,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     RoomProbeUpdate PrepareRoomProbes(Frame&,XMFLOAT3 viewer,double now);
     static constexpr uint32_t OpticalStatWords=38u*64u;
     bool PrepareOpticalSample(Frame&);
-    static constexpr uint32_t DepthStatWords=17u*64u;
+    static constexpr uint32_t DepthStatWords=14u*64u;
     bool PrepareDepthSample(Frame&);
     void PublishFrameObjects(Frame&);
     void RebaseSolarFrame(Frame&,XRFrame&,FXMMATRIX bodyToCosmos,CXMMATRIX cosmosToBody);
@@ -1146,9 +1079,6 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         std::shared_ptr<const TerritorialFrameCut> territorialCut,territorialRayCut,territorialTlasCut;
         DescriptorHandle territorialInstanceSRV,territorialSuppressionSRV,territorialCameraSRV;
         DescriptorHandle territorialRayInstanceSRV,territorialRaySuppressionSRV,territorialShadowSRV;
-        DescriptorHandle architectureBoundsSRV,architectureMarksUAV;
-        ComPtr<ID3D12Resource> architectureMarks;
-        uint32_t architectureMarkCapacity{};
         uint32_t lodRayMask{15u};
         ComPtr<ID3D12Resource> forestDrawReadback,forestRayProofReadback;
         bool forestRayProofPending{};
