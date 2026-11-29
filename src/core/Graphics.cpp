@@ -5,7 +5,6 @@
 #include <atomic>
 namespace OASIS {
 void DiagnosticLine(const char*) noexcept;
-namespace {
 void DumpRemovedDevice(ID3D12Device* device) noexcept {
     if(!device)return;
     const HRESULT reason=device->GetDeviceRemovedReason();
@@ -59,7 +58,6 @@ void DumpRemovedDevice(ID3D12Device* device) noexcept {
         allocations(fault.pHeadRecentFreedAllocationNode,"freed");
     }else DiagnosticLine("dred_page_fault_unavailable\r\n");
     DiagnosticLine("dred_end\r\n");
-}
 }
 namespace graphics_internal {
 thread_local TextureDependencies textureDependencies;

@@ -192,7 +192,7 @@ namespace OASIS {
             sortOpaque(dynamicOrder,entry);
         }
         uint32_t first=worldCount;
-        f.instanceRangeData[0]={0,worldCount,worldCount?Physical(f.worldInstanceSRV):0u,
+        f.instanceRangeData[0]={0,worldCount,worldCount?Physical(f.worldInstanceSRV):Invalid,
                                  tileCount+2};
         uint32_t route=1;
         auto& tileBatchDispatch=result.tileBatchDispatch;
@@ -399,7 +399,7 @@ namespace OASIS {
         }
         if(first!=f.cpuCount)Fail("GPU tile source size changed after preparation");
         f.instanceRangeData[route]={f.cpuCount,f.instanceCount-f.cpuCount,
-                                    (f.instanceCount>f.cpuCount)?Physical(f.publishedInstanceSRV):0u,2};
+                                    (f.instanceCount>f.cpuCount)?Physical(f.publishedInstanceSRV):Invalid,2};
         if(coreSceneWork)EnsureVisibilityBuffers(f,f.cpuCount,f.instanceCount-f.cpuCount);
 
 

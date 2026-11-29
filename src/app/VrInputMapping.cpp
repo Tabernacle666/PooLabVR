@@ -118,35 +118,7 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
                                 XMFLOAT2 turn,bool recenter,bool boardShuttle,int liftStep){
     input.solarTime=(solarOrigin_||(raw&&input.focused))?
         SolarElapsed(input.targetDisplayTime,solarOrigin_):0.;
-    if(lodTour_){
-        prismElapsed_=prismOrigin_?QpcSeconds(QpcCounter()-prismOrigin_):-1.;
-        input.solarTime=8.;
-        const double elapsed=std::clamp(prismElapsed_,0.,LodDuration);
-        if(raw){
-            if(!anchored_){
-                solarPassage_.Start(initialPose_,*raw,input.solarTime);
-                anchored_=true;
-                initialPosePending_=anchorPending_=false;
-                ++trackingRevision_;
-            }else{
-                const bool continuous=trackingContinuous_&&input.focused&&!anchorPending_;
-                // Keep physical HMD motion live; synthetic locomotion is horizontal.
-                solarPassage_.Resume(lastSolarRaw_,*raw,input,false,true,anchorPending_);
-                const double dt=continuous?std::clamp(elapsed-lodWalkTime_,0.,.08):0.;
-                const float distance=LodWalkMetersPerSecond*float(dt);
-                solarPassage_.SetLocalHead(Add(solarPassage_.LocalHead(),{0.f,0.f,distance}));
-                lodDistance_+=distance;
-                if(anchorPending_)++trackingRevision_;
-                anchorPending_=false;
-            }
-            lastSolarRaw_=*raw;
-        }
-        lodWalkTime_=elapsed;
-        trackingContinuous_=raw&&input.focused;
-        if(anchored_)solarPassage_.Publish(lastSolarRaw_,input,trackingToWorld);
-        input.trackingRevision=trackingRevision_;
-        return;
-    }
+    if(lodTour_)prismElapsed_=prismOrigin_?QpcSeconds(QpcCounter()-prismOrigin_):-1.;
     if(sessionTour_){
         if(prismTour_){
             prismElapsed_=prismOrigin_?QpcSeconds(QpcCounter()-prismOrigin_):0.;
@@ -183,8 +155,16 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
         const bool continuous=input.focused&&!starting&&!boardShuttle&&!anchorPending_&&!solarRecenterPending_&&trackingContinuous_&&
             elapsed>0.&&elapsed<=.25;
         if(continuous){
-            const auto travel=aboard?shuttle_->Advance(elapsed,solarPassage_,lastSolarRaw_):
+            auto travel=aboard?shuttle_->Advance(elapsed,solarPassage_,lastSolarRaw_):
                 Locomotion(input,*raw,solarPassage_.TrackingToFrame(*raw),turn);
+            if(lodTour_&&!aboard){
+                // Only the horizontal command is scripted. All tracking,
+                // rotation, gravity and collision use the normal V03 path.
+                const double dt=prismElapsed_>=0.?std::clamp(LodDuration-prismElapsed_+elapsed,0.,elapsed):0.;
+                const float distance=LodWalkMetersPerSecond*float(dt);
+                travel.meters.x=0.f;travel.meters.z=distance;
+                lodDistance_+=distance;
+            }
             if(aboard){locomotionTime_=input.targetDisplayTime;locomotionFocused_=input.focused;}
             const auto beforeTurn=solarPassage_.RigRotation();
             solarPassage_.Advance(travel,Sub(raw->p,lastSolarRaw_.p),lastSolarTime_,input,aboard);
