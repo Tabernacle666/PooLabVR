@@ -477,7 +477,7 @@ struct SessionTrace {
         std::array<double,DlssDiagnosticCapture::StageCount> cpu{};
         float residentMs{-1.f},mg2Ms{-1.f},rayMs{-1.f},graphMs{-1.f},publishMs{-1.f};
         SphereGpuTimings gpu;
-        std::array<uint64_t,14> depth{};
+        decltype(DepthDiagnosticSample::counts) depth{};
     };
     std::vector<LoopFrame> loopRecords;
     uint64_t loopFirstFrame{},loopLastFrame{},loopSubmissions{},loopBegun{};
