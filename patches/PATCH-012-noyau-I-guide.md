@@ -9,16 +9,18 @@ Cinq niveaux en mètres. Origine au centre du plancher N01 et +Z vers le haut. E
 | Dalle de béton | 0,28 m |
 | Pas entre deux planchers | 4,00 m |
 | Conduit traversable, largeur × hauteur intérieures | 0,75 × 0,50 m |
+| Trémie unique de la cage commune | 2,58 × 2,66 m |
 | Escalier de coin | 24 contremarches par niveau de 167 mm et giron de 280 mm |
 
 ## Modifier dans Blender
 
-- **01 Atelier · coupe** montre les cinq étages avec leurs plafonds suspendus. **02 Complet · enveloppe** remet les façades. **03 Réseaux · plénums ouverts** retire visuellement le plafond pour montrer les conduits et les réseaux. **04 Ouvertures · trémies et façades** montre les volumes de découpe.
+- **01 Atelier · coupe** montre les cinq étages avec leurs plafonds suspendus. **02 Complet · enveloppe** remet les façades. **03 Réseaux · plénums ouverts** dégage les conduits d’étage. **04 Ouvertures · trémies et façades** montre les volumes de découpe. **05 Cage seule · échelle et réseaux** isole l’intérieur derrière la paroi sud.
 - **00 · COTES DU BÂTIMENT** → Propriétés d’objet → Propriétés personnalisées. Change l’emprise, le pas d’étage, la dalle ou le plénum. La hauteur libre est calculée. Vérifie le coin d’escalier et replace les baies si tu changes l’emprise.
 - **CTRL · CONDUITS TRAVERSABLES** règle la largeur et la hauteur libres ainsi que l’altitude sous la dalle. Dans **Parcours des conduits**, les repères **coude A**, **coude B** et **sortie** ajustent le tracé de chaque étage. Le départ suit le mur de cage, les mitres suivent les coudes. Garde la première section perpendiculaire au mur et vérifie les dégagements après modification.
-- Le conduit ouvre directement dans la cage à chaque étage et se termine par une grille et un accès depuis le bureau. Sur une **GRILLE AMOVIBLE**, mets la propriété **ouvrir** à 1 pour dégager la bouche. Sur le **panneau accès conduit**, la même propriété coulisse le panneau du faux plafond. Ces objets sont séparés pour permettre une interaction ultérieure.
-- **TOIT · POSER LA BOUCHE** déplace ou oriente la bouche au-dessus de la cage. Le solin et la réservation dans la dalle suivent. La grille en façade de la bouche masque le coude à 90° qui descend dans la cage.
-- Les volumes **DIM** règlent les trémies de l’ascenseur, de la gaine technique et de l’escalier. Les **FENÊTRES** déplacent l’ouverture et leur cadre. Les **CTRL** de réseau règlent les colonnes et les piquages distincts du parcours traversable. Gaz jaune, électricité rouge, données bleues, drain noir, ventilation métallique, eau chaude bronze, eau froide PEX blanc.
+- **Cage commune**. Le mur est porte les six réseaux. Le mur ouest porte une échelle continue de 65 barreaux jusqu’à la bouche de toit. Les murs nord et sud s’ouvrent vis-à-vis à chacun des cinq niveaux. Au-dessus de l’ouverture nord, le conduit du plénum débouche dans la cage. Le volume d’air libre autour de la cabine assure la continuité verticale.
+- Sur une **GRILLE AMOVIBLE**, la propriété **ouvrir** à 1 dégage la bouche. Sur le **panneau accès conduit**, la même propriété coulisse le panneau du faux plafond.
+- **TOIT · POSER LA BOUCHE** règle la position de la bouche et son décalage latéral depuis l’échelle. Le solin et la réservation dans la dalle suivent. L’échelle reste à portée de la descente par le coude.
+- Les volumes **DIM** règlent les trémies de la cage commune et de l’escalier. Les **FENÊTRES** déplacent l’ouverture et son cadre. Les **CTRL** des réseaux règlent l’implantation des colonnes, les diamètres et les piquages. Les traversées individuelles dans le mur est suivent les réseaux. Gaz jaune, électricité rouge, données bleues, drain noir, eau chaude bronze, eau froide PEX blanc. Les conduits horizontaux sont métalliques.
 
 ## Référence bâtiment et règles OASIS
 
