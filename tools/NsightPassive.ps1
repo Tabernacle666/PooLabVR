@@ -1,7 +1,7 @@
-# Hardware GPU counters only, driven by an independent sentinel process.
+# Independent WDDM or hardware metrics, never both.
 # The sentinel is the only nsys target. OASIS is launched by the normal user.
 param([Parameter(Mandatory=$true)][string]$Folder,
-      [string]$Nsys,[int]$LauncherId,[switch]$Sentinel)
+      [string]$Nsys,[int]$LauncherId,[switch]$Sentinel,[string]$CaptureProfile='nsight-metrics')
 $ErrorActionPreference='Stop'
 $dir=Join-Path $Folder 'nsight'
 $ready=Join-Path $dir 'collector.ready'
@@ -38,10 +38,18 @@ try {
     if ($h.ExitCode -ne 0) {throw 'Nsight CLI capability check failed'}
     # Isolate hardware sampling from the WDDM capture that accompanied a
     # DEVICE_HUNG on the identical, normally working nice-run executable.
-    $required=@('--trace','--sample','--cpuctxsw','--stop-on-exit','--wait','--gpu-metrics-devices','--gpu-metrics-frequency','--gpu-metrics-set')
+    $required=@('--trace','--sample','--cpuctxsw','--stop-on-exit','--wait')
+    if ($CaptureProfile -eq 'nsight-metrics') {$required+=@('--gpu-metrics-devices','--gpu-metrics-frequency','--gpu-metrics-set')}
     foreach ($flag in $required) {
         if ($help -notmatch ('(?<![\w-])'+[regex]::Escape($flag)+'(?![\w-])')) {throw "Required CLI option missing: $flag"}
     }
+    if ($CaptureProfile -eq 'nsight-wddm') {
+        $profileArgs=@('profile','--trace=wddm','--sample=none','--cpuctxsw=none','--stop-on-exit=true','--wait=primary')
+        foreach ($arg in @('--wddm-memory-trace=false','--wddm-additional-events=false')) {
+            $flag=($arg -split '=',2)[0]
+            if ($help -match ('(?<![\w-])'+[regex]::Escape($flag)+'(?![\w-])')) {$profileArgs+=$arg}
+        }
+    } else {
     $deviceOut=Join-Path $dir 'devices.stdout.txt'
     $deviceErr=Join-Path $dir 'devices.stderr.txt'
     $d=Start-Process -FilePath $Nsys -ArgumentList @('profile','--gpu-metrics-devices=help') -RedirectStandardOutput $deviceOut -RedirectStandardError $deviceErr -PassThru -Wait
@@ -65,6 +73,7 @@ try {
     $meta['gpu_metric_set']=$set
     $meta['gpu_frequency_hz']=100
     $profileArgs=@('profile','--trace=none','--sample=none','--cpuctxsw=none','--stop-on-exit=true','--wait=primary',('--gpu-metrics-devices='+$device),('--gpu-metrics-set='+$set),'--gpu-metrics-frequency=100')
+    }
     foreach ($arg in @('--stats=false','--export=none')) {
         $flag=($arg -split '=',2)[0]
         if ($help -match ('(?<![\w-])'+[regex]::Escape($flag)+'(?![\w-])')) {$profileArgs+=$arg}
@@ -93,6 +102,7 @@ try {
         }
         # Export only the two documented hardware metric tables, after exit.
         # Never export ETW, stacks or the complete report.
+        if ($CaptureProfile -eq 'nsight-metrics') {
         try {
             $eh=Start-Process -FilePath $Nsys -ArgumentList @('export','--help') -RedirectStandardOutput (Join-Path $dir 'export-help.stdout.txt') -RedirectStandardError (Join-Path $dir 'export-help.stderr.txt') -PassThru -Wait
             $exportHelp=(Get-Content -LiteralPath (Join-Path $dir 'export-help.stdout.txt') -Raw)+' '+(Get-Content -LiteralPath (Join-Path $dir 'export-help.stderr.txt') -Raw)
@@ -104,6 +114,7 @@ try {
                 $meta['metric_sqlite']='nsight/gpu-metrics.sqlite'
             }
         } catch {$meta['metric_export_error']=$_.Exception.Message}
+        }
     }
 } catch {$meta.error=$_.Exception.Message;$meta.status='failed'}
 finally {

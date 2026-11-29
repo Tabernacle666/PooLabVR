@@ -46,16 +46,17 @@ function Find-OasisNsys {
 }
 
 function Invoke-OasisNsight {
-    param([string]$Nsys,[string]$Exe,[string]$Bin,[string]$Folder)
+    param([string]$Nsys,[string]$Exe,[string]$Bin,[string]$Folder,[string]$CaptureProfile='nsight-metrics')
     $dir=Join-Path $Folder 'nsight'
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    $meta=[ordered]@{status='not_started';tool='Nsight Systems';version=(Get-OasisNsysVersion $Nsys).ToString();trace_mode='hardware-gpu-metrics';directory='nsight';trace_sources=@('gpu-metrics');omitted_options=@();profiler_exit_code=$null;application_exit_code=$null;report=$null;report_bytes=$null;sqlite=$null;started_utc=(Get-Date).ToUniversalTime().ToString('o');ended_utc=$null}
+    $meta=[ordered]@{status='not_started';tool='Nsight Systems';version=(Get-OasisNsysVersion $Nsys).ToString();trace_mode=$CaptureProfile;directory='nsight';trace_sources=@();profile=$CaptureProfile;omitted_options=@();profiler_exit_code=$null;application_exit_code=$null;report=$null;report_bytes=$null;sqlite=$null;started_utc=(Get-Date).ToUniversalTime().ToString('o');ended_utc=$null}
+    $meta.trace_sources=if ($CaptureProfile -eq 'nsight-wddm') {@('wddm')} else {@('gpu-metrics')}
     $collector=$null
     try {
         # Only this independent ETW collector is elevated; never launch OASIS
         # from nsys, and never inject DX12/OpenXR into OASIS.
         $worker=Join-Path $PSScriptRoot 'NsightPassive.ps1'
-        $workerArgs=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$worker+'"'),'-Nsys',('"'+$Nsys+'"'),'-Folder',('"'+$Folder+'"'),'-LauncherId',"$PID")
+        $workerArgs=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"'+$worker+'"'),'-Nsys',('"'+$Nsys+'"'),'-Folder',('"'+$Folder+'"'),'-LauncherId',"$PID",'-CaptureProfile',$CaptureProfile)
         $collector=Start-Process -FilePath powershell.exe -Verb RunAs -ArgumentList $workerArgs -WorkingDirectory $Bin -PassThru
     } catch {
         $meta['error']='Collector: '+$_.Exception.Message
@@ -132,7 +133,7 @@ function Invoke-OasisNsight {
     if ($meta.collector_ready_before_launch -and $meta.collector -and $meta.collector.status -eq 'finished' -and (Test-Path -LiteralPath $stopFile) -and $meta.application_end_utc) {
         $meta.coverage_complete=([datetime]::Parse((Get-Content -LiteralPath $stopFile -Raw)).ToUniversalTime() -ge [datetime]::Parse($meta.application_end_utc).ToUniversalTime())
     }
-    if ($meta.application_exit_code -eq 0 -and $meta.oasis_log_present -and $meta.profiler_exit_code -eq 0 -and $meta.report_bytes -gt 0 -and $meta.coverage_complete -and ($env:OASIS_SESSION_MODE -ne 'lod' -or ($meta.lod_complete -and $meta.lod_segments -eq 20))) {$meta.status='captured'}
+    if ($meta.profiler_exit_code -eq 0 -and $meta.report_bytes -gt 0 -and $meta.coverage_complete) {$meta.status='captured'}
     elseif ($meta.report_bytes -gt 0) {$meta.status='partial_report'}
     else {$meta.status='capture_unavailable'}
     # The compact statistics are computed on the ordinary desktop token
@@ -157,6 +158,27 @@ function Invoke-OasisNsight {
             $meta['metric_summary_present']=($summaryExit -eq 0)
         } catch {$meta['metric_summary_error']=$_.Exception.Message}
     }
+    $meta['envelope_coverage_complete']=$meta.coverage_complete
+    if ($CaptureProfile -eq 'nsight-metrics') {
+        $meta['sample_coverage_complete']=$false
+        $survey=Join-Path $dir 'survey.stdout.txt'
+        if ($meta.metric_summary_present -and (Test-Path -LiteralPath $survey)) {
+            $firstLine=Get-Content -LiteralPath $metricLog -TotalCount 1
+            $reportText=Get-Content -LiteralPath $survey -Raw
+            if ($firstLine -match 'samples=(\d+) first_ns=(\d+) last_ns=(\d+)') {
+                $first=[double]$Matches[2]/1e9;$last=[double]$Matches[3]/1e9
+                $meta['first_sample_s']=$first;$meta['last_sample_s']=$last
+                if ($reportText -match 'Duration \(s\):\s*([\d.]+)') {
+                    $duration=[double]::Parse($Matches[1],[Globalization.CultureInfo]::InvariantCulture)
+                    $meta['report_duration_s']=$duration
+                    $meta.sample_coverage_complete=($first -le 2 -and $last -ge ($duration-2))
+                }
+            }
+        }
+        $meta.coverage_complete=($meta.envelope_coverage_complete -and $meta.sample_coverage_complete)
+        if (!$meta.coverage_complete -and $meta.status -eq 'captured') {$meta.status='partial_report'}
+    }
+    $meta['engine_complete']=($meta.application_exit_code -eq 0 -and $meta.oasis_log_present -and ($env:OASIS_SESSION_MODE -ne 'lod' -or ($meta.lod_complete -and $meta.lod_segments -eq 20)))
     $meta.ended_utc=(Get-Date).ToUniversalTime().ToString('o')
     return $meta
 }

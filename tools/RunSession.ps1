@@ -1,4 +1,4 @@
-param([switch]$Build, [string]$Mode = 'cosmos', [switch]$Nsight, [switch]$Auto)
+param([switch]$Build, [string]$Mode = 'cosmos', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx)
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Mode)) { $Mode = 'cosmos' }
 $Mode = $Mode.ToLowerInvariant()
@@ -21,8 +21,19 @@ try {
         Invoke-Checked git @('pull','--ff-only','origin','main')
         Invoke-Checked powershell.exe @('-NoProfile','-ExecutionPolicy','Bypass','-File', (Join-Path $PSScriptRoot 'Build.ps1'),'-Target','all')
     }
-    if ($Nsight -and $Mode -eq 'target') { throw 'Nsight exige une session avec journal, par exemple lod.' }
-    if ($Nsight) { . (Join-Path $PSScriptRoot 'NsightSession.ps1'); $nsys = Find-OasisNsys }
+    if ($Nsight) {$VerboseRtx=$true}
+    $rtxProfile=$null
+    if ($VerboseRtx) {
+        if ($Mode -eq 'target') {throw 'verbose exige une session avec journal, par exemple cosmos ou lod'}
+        $rtxProfile=if ($env:OASIS_RTX_PROFILE) {$env:OASIS_RTX_PROFILE.ToLowerInvariant()} elseif ($Nsight) {'nsight-metrics'} else {'nvml'}
+        if ($rtxProfile -notin @('nvml','aftermath','nsight-wddm','nsight-metrics')) {throw "Unknown RTX profile: $rtxProfile"}
+        . (Join-Path $PSScriptRoot 'RtxSession.ps1')
+        $Nsight=$rtxProfile -like 'nsight-*'
+        if ($Nsight) {
+            . (Join-Path $PSScriptRoot 'NsightSession.ps1')
+            try {$nsys=Find-OasisNsys} catch {$nsys=$null;$nsightUnavailable=$_.Exception.Message;Write-Host "Nsight indisponible: $nsightUnavailable"}
+        }
+    }
     $bin = Join-Path $repo 'build\bin\Release'
     $exe = Join-Path $bin 'OASIS.exe'
     if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'OASIS.exe absent. Utiliser pull_compile_run.bat.' }
@@ -72,15 +83,20 @@ try {
     if ($Mode -notin @('loop','walk','sun','prism','lod')) { New-Item -ItemType Directory -Path (Join-Path $folder 'live') | Out-Null }
     Write-Host "Session : $folder"
     $profile = $null
-    if ($Nsight) {
-        $profile = Invoke-OasisNsight -Nsys $nsys -Exe $exe -Bin $bin -Folder $folder
-        $code = if ($null -eq $profile.application_exit_code) { 1 } else { $profile.application_exit_code }
+    if ($VerboseRtx) {
+        if ($Nsight -and $nsys) {$profile=Invoke-OasisNsight -Nsys $nsys -Exe $exe -Bin $bin -Folder $folder -CaptureProfile $rtxProfile}
+        else {
+            $profile=Invoke-RtxDirect -Exe $exe -Bin $bin -Folder $folder -Profile $rtxProfile
+            if ($Nsight) {$profile.error=$nsightUnavailable;$profile.status='unavailable';$Nsight=$false}
+        }
+        $code=if ($null -eq $profile.application_exit_code) {1} else {$profile.application_exit_code}
     } else {
         $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive','--diagnostic',('"' + $folder + '"')) -Wait -PassThru
         $code = $process.ExitCode
     }
     $metadata = [ordered]@{mode=$Mode;revision=$env:OASIS_SOURCE_REVISION;checkout_revision=$checkoutRevision;exe_sha256=$exeHash;dirty=$env:OASIS_SOURCE_DIRTY;exit_code=$code;date=(Get-Date).ToString('o')}
     if ($Nsight) {
+        try {
         $metadata['exit_code'] = $profile.application_exit_code
         $metadata['nsight'] = $profile
         $summary = @('Nsight Systems capture', ('status=' + $profile.status), ('profiler_exit_code=' + $profile.profiler_exit_code), ('report=' + $profile.report), ('sqlite=' + $profile.sqlite), ('version=' + $profile.version), ('trace_sources=' + ($profile.trace_sources -join ',')), ('omitted_options=' + ($profile.omitted_options -join ',')), ('error=' + $profile.error))
@@ -102,9 +118,17 @@ try {
             foreach ($event in $events) {$summary+=@('',('event_id='+$event.Id),('event_time='+$event.TimeCreated.ToString('o')),$event.Message)}
         } catch {}
         $summary | Set-Content -LiteralPath (Join-Path $folder 'nsight-summary.log') -Encoding UTF8
+        } catch {$metadata['nsight_summary_error']=$_.Exception.Message}
     }
-    $metadata | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $folder 'session.json') -Encoding UTF8
-    if ($Nsight) { Write-Host "Fin OASIS ($code), capture $($profile.status). Journaux : $folder" } else { Write-Host "Fin OASIS ($code). Journaux et captures : $folder" }
+    if ($VerboseRtx) {
+        $metadata['rtx_profile']=$rtxProfile
+        $metadata['rtx']=$profile
+        $metadata['exit_code']=$profile.application_exit_code
+        try {Write-RtxSummary -Folder $folder -Bin $bin -Meta $metadata -Profile $profile}
+        catch {$metadata['summary_error']=$_.Exception.Message}
+    }
+    $metadata | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $folder 'session.json') -Encoding UTF8
+    if ($VerboseRtx) { Write-Host "Fin OASIS ($code), capture $($profile.status). Journaux : $folder" } else { Write-Host "Fin OASIS ($code). Journaux et captures : $folder" }
     # Consolidate actual runtime material omissions in the post-compile ticket.
     # The session commit continues to contain logs and metadata only.
     try {
@@ -124,8 +148,8 @@ try {
             }
         }
     } catch {Write-Host "Billet materiaux : $($_.Exception.Message)"}
-    $comment = if ($Auto -or $Nsight) { '' } else { Read-Host 'Commentaire du commit local (Entree = commentaire automatique)' }
-    if ([string]::IsNullOrWhiteSpace($comment)) { $comment = "OASIS session $Mode $stamp (exit $code)" ; if ($Nsight) { $comment = "OASIS Nsight $Mode $stamp (app exit $code; capture $($profile.status))" } }
+    $comment = if ($Auto -or $VerboseRtx) { '' } else { Read-Host 'Commentaire du commit local (Entree = commentaire automatique)' }
+    if ([string]::IsNullOrWhiteSpace($comment)) { $comment = "OASIS session $Mode $stamp (exit $code)" ; if ($VerboseRtx) { $comment = "OASIS RTX $rtxProfile $Mode $stamp (app exit $code; capture $($profile.status))" } }
     # Only session logs and provenance metadata belong in Git.
     # Other modes may retain local screenshots. Loop never creates them.
     $files = @(Get-ChildItem -LiteralPath $folder -File | Where-Object { $_.Extension -eq '.log' -or $_.Name -eq 'session.json' } | ForEach-Object { $_.FullName })
