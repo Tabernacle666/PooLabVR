@@ -218,7 +218,9 @@ float Halton(uint32_t index,uint32_t base){
             ranges.reserve(residentBatches.cameraRanges.size()+1u);
             ranges.push_back({uint32_t(residentBatches.cameraRanges.size()),0u,0u,0u});
             for(const auto& range:residentBatches.cameraRanges){
-                if(range.count>UINT32_MAX-cameraDispatchCount)Fail("LOD23 camera compact ABI");
+                if(range.count>UINT32_MAX-cameraDispatchCount||range.first>f.cpuCount||
+                   range.count>f.cpuCount-range.first||range.group>residentBatches.architectureBounds.size())
+                    Fail("LOD25 camera compact ABI");
                 ranges.push_back({range.first,range.count,cameraDispatchCount,range.group});
                 cameraDispatchCount+=range.count;
             }
@@ -595,10 +597,23 @@ float Halton(uint32_t index,uint32_t base){
                 f.architectureBoundsSRV,slice.offset/sizeof(XMFLOAT4));
             if(f.architectureMarkCapacity<architectureGroupCount){
                 const auto capacity=GrowCapacity(f.architectureMarkCapacity,architectureGroupCount);
+                // The graph tracks native resource identities. Forget the
+                // previous allocation before replacing the per-frame UAV.
+                passGraph.Forget(f.architectureMarks.Get());
+                f.architectureMarks.Reset();
                 f.architectureMarks=Temporary(Buffer(UINT64(capacity)*sizeof(uint32_t),
                     D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),D3D12_RESOURCE_STATE_COMMON);
                 f.architectureMarksUAV=UavBuffer(f.architectureMarks.Get(),capacity,sizeof(uint32_t),f.architectureMarksUAV);
                 f.architectureMarkCapacity=capacity;
+                f.architectureMarks->SetName(L"OASIS.LOD25.ArchitectureMarks");
+                char allocation[224];
+                std::snprintf(allocation,sizeof(allocation),
+                    "lod25_hiz_allocation frame=%llu gpu_va=0x%016llx bytes=%llu groups=%u capacity=%u\r\n",
+                    static_cast<unsigned long long>(frameNumber),
+                    static_cast<unsigned long long>(f.architectureMarks->GetGPUVirtualAddress()),
+                    static_cast<unsigned long long>(f.architectureMarks->GetDesc().Width),
+                    architectureGroupCount,capacity);
+                DiagnosticLine(allocation);
             }
         }
         if((prismSceneMask&16u)!=0u&&frameNumber%8u==0u){
