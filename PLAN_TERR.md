@@ -2,7 +2,7 @@
 
 Statut TERR-00 : référence acceptée par le propriétaire (« Nice exposant yeah »), capture ef0f3ca3, moteur e8e8af8e, exit 0. Parcours 180 s / 227,9 m longitudinaux observés ; 83 publications MG2. Référence de performance non équivalente aux anciens masques.
 
-Statut TERR-01 : premier sol carré permanent intégré dans les sources, qualification Windows/Quest en attente. Géométrie et hauteur partagent le datum du sol historique et les empreintes des sous-sols ; un seul objet natif permanent, sans fixture SF8, sans forêt ni rivière. Navette non chargée en production (exception diagnostic target). Cache campus séparé. Le cycle soleil/lune et les cratères du sol permanent restent à qualifier/intégrer ; aucun changement de bâtiment ou de précision MG2. TERR-02 reste à faire.
+Statut TERR-01 : sol carré permanent intégré, benchmark LOD v5 complet (09002fab), anomalie visuelle signalée et expérience locale des primitives intégrée ; qualification visuelle en attente. Géométrie et hauteur partagent le datum du sol historique et les empreintes des sous-sols ; un seul objet natif permanent, sans fixture SF8, sans forêt ni rivière. Navette non chargée en production (exception diagnostic target). Cache campus séparé. Le cycle soleil/lune et les cratères du sol permanent restent à qualifier/intégrer ; aucun changement de bâtiment ou de précision MG2. TERR-02 reste à faire.
 
 ## Références
 - Architecture territoriale pré-SF8 : d6e643f8.
@@ -19,6 +19,9 @@ La compilation Windows réussit. Session 04:33:50 : sol 130 triangles, 112536 in
 
 ## LOD v5 — expérience jeu libre
 Le propriétaire observe que le défaut suit lod et ne se produit pas en jeu libre. Dissocier LOD de PRISM : mêmes contrôleurs réels, profil Orbit et soleil, locomotion V03/collision, aucun diagnostic GPU profond/optique/pass-timing forcé, aucun screenshot automatique. Seuls le spawn, la commande horizontale +Z à 5 km/h, la durée 180 s et l'observateur des compteurs existants restent spécifiques. Garder le format prism_image/lod_segment pour comparaison ; aucun changement du moteur graphique ni du territoire. Comparaison FPS avec v4 non strictement contrôlée (options graphiques et soleil libres). Validation Windows/Quest en attente.
+
+## TERR-01 — incident visuel (09002fab)
+LOD v5 sur ce515b9c : 7381 images soumises / 180.013 s, 250.296 m en Z, 627 publications MG2, fin 2800 Mio, lod_result=complete. Le propriétaire observe un flicker de grands cristaux bruns du sol ; disparaît de façon répétable avec une inclinaison du casque de +/-45 degrés ou le tool placé devant le regard, même loin. Pas de capture des orientations, poses du tool ou profondeur soumise dans ce log, donc cause exacte non démontrée. La combinaison horizon/foreground justifie de conserver comme hypothèse la reprojection XR et la cohérence profondeur/couleur. Expérience locale de représentation TERR-01 : découpe fixe du sol par quadrillage 62.5 m, frontières des sous-sols conservées, ordre spatial 4x4, un seul objet natif, pas de streaming ni d'extents. Élimine les primitives kilométriques sans modifier la surface, les UV, les collisions, le far clip, le bâtiment ni MG2. Le coût supplémentaire de tessellation et la résolution du symptôme restent à mesurer dans le produit ; ne pas pérenniser cette représentation si elle ne sert pas la résolution causale. Aucun nouveau test demandé au propriétaire ; validation visuelle non disponible ici.
 
 ## TERR-01 — invariants artistiques (intégration sol, validation en attente)
 - Continent permanent carré 10 000 x 10 000 m, plat, sol le plus simple possible, bord net. Immeuble OASIS au centre, intégralement inchangé.
