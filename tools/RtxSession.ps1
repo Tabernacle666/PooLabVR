@@ -90,40 +90,78 @@ function Get-RtxDumpCandidates([string[]]$Roots) {
     }
 }
 function Get-RtxAftermath([string]$Dir) {
-    # Only explicit, dedicated folders. Never reset somebody else's whitelist.
-    $roots=@($env:OASIS_AFTERMATH_DIR,$env:OASIS_AFTERMATH_DEBUG_DIR) | Where-Object {$_} | Select-Object -Unique
-    $monitor=@(Get-Process -ErrorAction SilentlyContinue | Where-Object {$_.ProcessName -match '(?i)aftermath.*monitor|aftermath-monitor'})
+    $roots=@(@($env:OASIS_AFTERMATH_DIR,$env:OASIS_AFTERMATH_DEBUG_DIR) | Where-Object {$_} | ForEach-Object {[IO.Path]::GetFullPath($_).TrimEnd('\')} | Select-Object -Unique)
+    $monitor=@(Get-Process -Name 'nv-aftermath-monitor' -ErrorAction SilentlyContinue)
     $before=@{}
     foreach ($f in (Get-RtxDumpCandidates $roots)) {$before[$f.FullName]="$($f.Length):$($f.LastWriteTimeUtc.Ticks)"}
-    [ordered]@{status='external_setup_required';roots=@($roots);monitor_pids=@($monitor | ForEach-Object {$_.Id});before=$before;error=$null}
+    [ordered]@{status='external_setup_required';roots=$roots;monitor_pids=@($monitor | ForEach-Object {$_.Id});before=$before;error=$null;whitelist_verified=$false}
+}
+function Get-RtxNewDumps($A) {
+    @(Get-RtxDumpCandidates $A.roots | Where-Object {
+        !$A.before.ContainsKey($_.FullName) -or $A.before[$_.FullName] -ne "$($_.Length):$($_.LastWriteTimeUtc.Ticks)"
+    } | Sort-Object FullName -Unique)
+}
+function Copy-RtxStableDump($File,[string]$Destination) {
+    # Reject concurrent writers. Keep original names for NVIDIA shader lookup.
+    $source=$null;$target=$null
+    try {
+        $source=[IO.File]::Open($File.FullName,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+        if ($source.Length -le 0) {throw 'empty dump'}
+        $target=[IO.File]::Open($Destination,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+        $source.CopyTo($target)
+        $target.Dispose();$target=$null
+        $source.Dispose();$source=$null
+        return $true
+    } catch {
+        if ($target) {$target.Dispose();$target=$null;Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue}
+        return $false
+    } finally {
+        if ($source) {$source.Dispose()}
+        if ($target) {$target.Dispose()}
+    }
 }
 function Save-RtxAftermath($A,[string]$Dir,$App,[bool]$Selected) {
+    $artifacts=@();$copied=@{}
+    $watch=[Diagnostics.Stopwatch]::StartNew()
     if ($A.roots.Count) {
         $dest=Join-Path $Dir 'aftermath'
         New-Item -ItemType Directory -Path $dest -Force | Out-Null
-        # The monitor can finish writing after process exit; wait only for a
-        # crash, and only in the explicit Aftermath profile.
-        if ($Selected -and $App.application_exit_code -ne 0) {
-            $deadline=[DateTime]::UtcNow.AddSeconds(10)
-            while ([DateTime]::UtcNow -lt $deadline) {
-                $new=@(Get-RtxDumpCandidates $A.roots | Where-Object {$_.Extension -eq '.nv-gpudmp' -and !$A.before.ContainsKey($_.FullName)})
-                if ($new.Count) {Start-Sleep -Seconds 2;break}
-                Start-Sleep -Seconds 1
-            }
-        }
-        $artifacts=@()
-        foreach ($f in (Get-RtxDumpCandidates $A.roots)) {
-            $signature="$($f.Length):$($f.LastWriteTimeUtc.Ticks)"
-            if ($A.before.ContainsKey($f.FullName) -and $A.before[$f.FullName] -eq $signature) {continue}
-            try {
-                $name=('{0:D4}-{1}' -f $artifacts.Count,$f.Name)
+        $crashed=$Selected -and $null -ne $App.application_exit_code -and $App.application_exit_code -ne 0
+        $lastChange=0.0
+        do {
+            $pending=0
+            foreach ($f in (Get-RtxNewDumps $A)) {
+                if ($copied.ContainsKey($f.FullName)) {continue}
+                $pending++
+                $rootIndex=-1
+                for ($i=0;$i -lt $A.roots.Count;$i++) {
+                    if ($f.FullName.StartsWith($A.roots[$i]+'\',[StringComparison]::OrdinalIgnoreCase)) {$rootIndex=$i;break}
+                }
+                if ($rootIndex -lt 0) {continue}
+                $relative=$f.FullName.Substring($A.roots[$rootIndex].Length+1)
+                $name=Join-Path ('root-'+$rootIndex) $relative
                 $copy=Join-Path $dest $name
-                Copy-Item -LiteralPath $f.FullName -Destination $copy -ErrorAction Stop
-                $artifacts+=@([ordered]@{file=$name;bytes=(Get-Item -LiteralPath $copy).Length;sha256=(Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash;source_utc=$f.LastWriteTimeUtc.ToString('o');attribution='dedicated configured folder, verify dump PID in inspector'})
-            } catch {$A.error=$_.Exception.Message}
-        }
+                try {
+                    New-Item -ItemType Directory -Path (Split-Path -Parent $copy) -Force | Out-Null
+                    if (!(Copy-RtxStableDump $f $copy)) {continue}
+                    $artifacts+=@([ordered]@{file=$name;bytes=(Get-Item -LiteralPath $copy).Length;sha256=(Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash;source_utc=$f.LastWriteTimeUtc.ToString('o');attribution='dedicated folder; verify dump PID in inspector'})
+                    $copied[$f.FullName]=$true
+                    $pending--
+                    $lastChange=$watch.Elapsed.TotalSeconds
+                } catch {$A.error=$_.Exception.Message}
+            }
+            $dumpCount=@($artifacts | Where-Object {$_.file -like '*.nv-gpudmp'}).Count
+            # Post-exit collection only. No timeout imposed on the application.
+            if (!$crashed -or ($dumpCount -gt 0 -and $pending -eq 0 -and ($watch.Elapsed.TotalSeconds-$lastChange) -ge 3) -or $watch.Elapsed.TotalSeconds -ge 30) {break}
+            Start-Sleep -Seconds 1
+        } while ($true)
         $A['artifacts']=$artifacts
-        $A.status=if (@($artifacts | Where-Object {$_.file -like '*.nv-gpudmp'}).Count) {'dump_available'} elseif ($A.monitor_pids.Count) {'monitor_seen_no_dump'} else {'monitor_not_verified'}
+        $A['dump_count']=$dumpCount
+        $A['pending_files']=$pending
+        $A['post_exit_collection_seconds']=[Math]::Round($watch.Elapsed.TotalSeconds,3)
+        $A.status=if ($dumpCount -gt 0) {'dump_available'} elseif ($A.monitor_pids.Count) {'monitor_seen_no_dump'} else {'monitor_not_verified'}
+        if ($crashed -and !$dumpCount) {Write-Host 'Aftermath: aucun dump collecte; verifier whitelist et dossiers. Un dump tardif peut rester dans le dossier source.'}
+        if ($dumpCount -gt 0) {Write-Host "Aftermath: $dumpCount dump(s) local(aux) dans $dest"}
     }
     $null=$A.Remove('before')
     return $A
@@ -210,6 +248,37 @@ function Write-RtxSummary([string]$Folder,[string]$Bin,$Meta,$Profile) {
                 $events=@(Get-WinEvent -FilterHashtable $filter -ErrorAction Stop | Where-Object {$channel -eq 'System' -or $_.Message -match '(?i)OASIS\.exe|RuntimeIPCServiceClient_64\.dll|OVRServer|nsys\.exe'} | Select-Object -First 20)
                 foreach ($event in $events) {
                     $lines+=@(('--- Windows '+$channel+' (system-wide unless PID matched) ---'),('id='+$event.Id+' provider='+$event.ProviderName+' utc='+$event.TimeCreated.ToUniversalTime().ToString('o')),$event.Message)
+                    # A missing formatted driver message must not discard EventData.
+                    try {
+                        $raw=$event.ToXml()
+                        $eventFile=Join-Path $dir ('event-'+$channel+'-'+$event.RecordId+'.xml')
+                        [IO.File]::WriteAllText($eventFile,$raw,[Text.UTF8Encoding]::new($false))
+                        $xml=[xml]$raw
+                        $data=@(foreach ($node in @($xml.Event.EventData.Data)) {
+                            if ($node -is [System.Xml.XmlElement]) {[ordered]@{name=$node.GetAttribute('Name');value=$node.InnerText}}
+                            elseif ($null -ne $node) {[ordered]@{name='';value=[string]$node}}
+                        })
+                        $lines+=('event_record_id='+$event.RecordId)
+                        $lines+=('event_data='+(ConvertTo-Json -InputObject $data -Compress -Depth 4))
+                        if ($xml.Event.EventData.Binary) {$lines+=('event_binary='+[string]$xml.Event.EventData.Binary)}
+                        if ($channel -eq 'Application') {
+                            $appName=@($data | Where-Object {$_.name -eq 'AppName'} | Select-Object -First 1)
+                            $appPid=@($data | Where-Object {$_.name -eq 'ProcessId'} | Select-Object -First 1)
+                            if ($appName.Count -and $appName[0].value -ieq 'OASIS.exe' -and $appPid.Count) {
+                                $parsedPid=0L
+                                $pidText=[string]$appPid[0].value
+                                if ($pidText -match '^0x[0-9a-fA-F]+$') {$parsedPid=[Convert]::ToInt64($pidText.Substring(2),16)}
+                                elseif ($pidText -match '^\d+$') {$parsedPid=[long]$pidText}
+                                $matched=($parsedPid -gt 0 -and $parsedPid -eq $Profile.application_pid)
+                                $lines+=('event_oasis_pid_match='+$matched)
+                                if ($matched) {
+                                    $module=@($data | Where-Object {$_.name -eq 'ModuleName'} | Select-Object -First 1)
+                                    $version=@($data | Where-Object {$_.name -eq 'ModuleVersion'} | Select-Object -First 1)
+                                    if ($module.Count -and $module[0].value -ieq 'RuntimeIPCServiceClient_64.dll' -and $version.Count) {$Meta['meta_ipc_version']=$version[0].value}
+                                }
+                            }
+                        }
+                    } catch {$lines+=('event_xml_error='+$_.Exception.Message)}
                     if ($channel -eq 'Application' -and $event.Message -match '(?i)OASIS\.exe') {$Meta.crash_evidence=$true}
                 }
             } catch {$lines+=('event_query_'+$channel+'='+$_.Exception.Message)}
@@ -229,8 +298,13 @@ function Write-RtxSummary([string]$Folder,[string]$Bin,$Meta,$Profile) {
             $tree=@(& git rev-parse ($Meta.revision+':shaders') 2>$null)
             if ($LASTEXITCODE -eq 0 -and $tree.Count -eq 1) {$Meta['shader_source_tree']=$tree[0]}
         }
-        $metaDll=Join-Path $env:ProgramFiles 'Oculus\Support\oculus-runtime\RuntimeIPCServiceClient_64.dll'
-        if (Test-Path -LiteralPath $metaDll -PathType Leaf) {$Meta['meta_ipc_version']=(Get-Item -LiteralPath $metaDll).VersionInfo.FileVersion}
+        if (!$Meta.meta_ipc_version) {
+            $parents=@($env:ProgramW6432,$env:ProgramFiles,[Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) | Where-Object {$_} | Select-Object -Unique
+            foreach ($parent in $parents) {
+                $metaDll=Join-Path $parent 'Oculus\Support\oculus-runtime\RuntimeIPCServiceClient_64.dll'
+                if (Test-Path -LiteralPath $metaDll -PathType Leaf) {$Meta['meta_ipc_version']=(Get-Item -LiteralPath $metaDll).VersionInfo.FileVersion;break}
+            }
+        }
         $lines+=@(('shader_source_tree='+$Meta.shader_source_tree),('meta_ipc_version='+$Meta.meta_ipc_version))
     } catch {$lines+=('provenance_error='+$_.Exception.Message)}
     if ($Profile.aftermath -and $Profile.aftermath.status -eq 'dump_available') {$Meta.crash_evidence=$true}

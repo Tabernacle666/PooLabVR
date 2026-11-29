@@ -71,7 +71,8 @@ try {
                 ':(exclude)tools/LaunchSession.ps1', ':(exclude)tools/RunSession.ps1',
                 ':(exclude)tools/RtxSession.ps1', ':(exclude)tools/NsightSession.ps1',
                 ':(exclude)tools/NsightPassive.ps1', ':(exclude)tools/NsightOneClick.ps1',
-                ':(exclude)tools/NsightGpuMetrics.py', ':(exclude)tools/RtxTimeline.py')
+                ':(exclude)tools/NsightGpuMetrics.py', ':(exclude)tools/RtxTimeline.py',
+                ':(exclude)aftermath.bat', ':(exclude)tools/AftermathSetup.ps1')
             & git diff --quiet --no-ext-diff --no-renames $env:OASIS_SOURCE_REVISION $checkoutRevision -- @paths
             if ($LASTEXITCODE -eq 0) {
                 $buildCompatible = $true
