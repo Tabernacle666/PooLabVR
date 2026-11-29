@@ -132,6 +132,8 @@ public:
     BuildingSession(const std::filesystem::path& profile,std::filesystem::path save);
     void Install(SceneData&,WorldRegistry&,uint32_t carpetNormal,const Mg2Worktop* worktop=nullptr,const Mg2ArchitecturalPalette* pbr=nullptr);
     void StreamWorktops(WorldRegistry&,XMFLOAT3 head);
+    // Resolved static routes grouped by their existing room-residency owner.
+    void CollectArchitecturalOwnership(WorldRegistry&,std::unordered_map<uint64_t,uint64_t>&);
     void ExportFirstArchitecturalOffice(const SceneData&,WorldRegistry&,const std::filesystem::path&);
     void PrepareRooms(WorldRegistry&,XMFLOAT3 from,XMFLOAT3 to,
                       std::optional<XMFLOAT3> forward={},float farMeters=0.f);

@@ -1,5 +1,9 @@
 #include "ArchitecturalAggregate.h"
 #include "BuildingSession.h"
+#include "BuildingCampus.h"
+#include <bit>
+#include <cfloat>
+#include <cstring>
 #include "OasisMetric.h"
 #include "AppSession.h"
 #include <meshoptimizer.h>
@@ -299,5 +303,114 @@ void BuildingSession::ExportFirstArchitecturalOffice(const SceneData& scene,Worl
     // threshold and not proof of the 1.1 pixel error contract.
     const auto result=FabricateArchitecturalAggregate(scene,inputs,origin,.10f);
     ExportArchitecturalAggregate(scene,result,directory,definition_.id,selected->level,room->id,geometryRevision_);
+}
+
+// The real producers are called once before Graphics::Configure. No camera
+// filter is used to build the catalogue; each room's independent residency
+// remains authoritative during the benchmark.
+void BuildingSession::CollectArchitecturalOwnership(WorldRegistry& world,
+    std::unordered_map<uint64_t,uint64_t>& ownership){
+    StreamWorktops(world,Spawn().p);
+    const auto add=[&](uint64_t handle,uint64_t cohort){
+        if(!ownership.emplace(handle,cohort).second)
+            throw std::runtime_error("Duplicate architectural source ownership");
+    };
+    for(const auto& sector:sectors_){
+        for(const auto& part:sector->parts){
+            const auto found=resident_.find(part.id);
+            if(found!=resident_.end())add(found->second.handle,
+                part.room?part.room:part.paneRoom?part.paneRoom:0u);
+        }
+    }
+    for(const auto& [room,decor]:roomDecor_)for(auto handle:decor.handles)add(handle,room);
+    for(const auto& [host,worktop]:worktops_)for(auto handle:worktop.handles)add(handle,worktop.mount.room);
+    MarkDiagnosticStartupProgress();
+}
+
+void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,BuildingCampus& campus){
+    std::unordered_map<uint64_t,uint64_t> ownership;
+    for(const auto& letter:campus.Letters())letter->CollectArchitecturalOwnership(world,ownership);
+    // Cook an exact union per territorial tile, source residency cohort,
+    // material and compatible flags. Do not cook or merge transparent panes,
+    // moving lifts, alpha masks, or dynamic/deformed sources. They remain
+    // present through their existing routes; no population is dropped.
+    using Key=std::tuple<uint64_t,uint32_t,uint32_t>;
+    std::vector<WorldRegistry::ArchitecturalRoute> routes;
+    uint64_t triangles=0,children=0,vertices=0;
+    const auto& tiles=world.Resident().ResidentTiles();
+    const size_t initialVertices=scene.meshes.vertices.size();
+    const bool solidMetadata=!scene.triangleSolids.empty();
+    for(const auto& [tileKey,tile]:tiles){
+        std::map<Key,std::vector<ArchitecturalInput>> groups;
+        for(const auto& o:tile.objects){
+            if(!o.identity||!o.enabled||!(o.flags&BuildingObject)||
+               (o.flags&(DynamicObject|DeformedObject|AlphaBlendObject)))continue;
+            const auto owner=ownership.find(o.identity);
+            if(owner==ownership.end()||o.material>=scene.materials.size()||
+               scene.materials[o.material].alphaMode!=0u)continue;
+            // Keep object roles separate even if the resulting mesh no
+            // longer has the unit-box camera optimization.
+            groups[{owner->second,o.material,o.flags}].push_back({o,false});
+        }
+        for(auto& [key,inputs]:groups){
+            if(inputs.size()<2)continue;
+            // Work in a small local frame, in scene metres. A tile origin is
+            // independent of camera, and a floor's vertical centroid keeps
+            // vertex coordinates small.
+            XMFLOAT3 origin{inputs.front().object.position.x,inputs.front().object.position.y,
+                inputs.front().object.position.z};
+            auto exact=FabricateArchitecturalAggregate(scene,inputs,origin,0.f);
+            if(exact.groups.size()!=1||exact.sources!=inputs.size()||
+               exact.exactTriangles!=exact.candidateTriangles)
+                throw std::runtime_error("Architectural exact coverage");
+            auto& group=exact.groups.front();
+            auto& m=scene.meshes;
+            if(m.vertices.size()+group.vertices.size()>UINT32_MAX||
+               m.indices.size()+group.exactIndices.size()>UINT32_MAX||
+               m.ranges.size()>=0x7fffffffu)
+                throw std::length_error("Architectural geometry address space");
+            MeshRange range{};
+            range.firstVertex=uint32_t(m.vertices.size());
+            range.firstIndex=uint32_t(m.indices.size());
+            range.firstMeshlet=uint32_t(m.meshlets.size());
+            m.vertices.insert(m.vertices.end(),group.vertices.begin(),group.vertices.end());
+            for(auto index:group.exactIndices)m.indices.push_back(range.firstVertex+index);
+            FinishRange(m,range);
+            const auto mesh=uint32_t(m.ranges.size());
+            m.ranges.push_back(range);m.deformations.emplace_back();m.motions.emplace_back();
+            if(solidMetadata)scene.triangleSolids.insert(scene.triangleSolids.end(),range.indexCount/3,Invalid);
+            scene.mg2ForestParts.push_back({mesh,group.material});
+            WorldRegistry::ArchitecturalRoute route{};
+            route.tile=tileKey;
+            route.children.reserve(inputs.size());
+            for(const auto& input:inputs)route.children.push_back(input.object);
+            auto& o=route.aggregate;
+            o.mesh=mesh;o.material=group.material;o.flags=group.flags;
+            o.position=o.previousPosition={origin.x,origin.y,origin.z,1.f};
+            o.rotation=o.previousRotation={0,0,0,1};o.scale={1,1,1,0};
+            o.cell=0;o.cellX=float((double(tileKey.x)+.5)*TerritorialTileMeters);
+            o.cellZ=float((double(tileKey.z)+.5)*TerritorialTileMeters);
+            const float dx=origin.x+range.bounds.x-o.cellX,dz=origin.z+range.bounds.z-o.cellZ;
+            o.cellRadius=std::hypot(dx,dz)+range.bounds.w;
+            o.enabled=1;
+            triangles+=range.indexCount/3;vertices+=range.vertexCount;children+=inputs.size();
+            routes.push_back(std::move(route));
+        }
+        MarkDiagnosticStartupProgress();
+    }
+    if(routes.empty())throw std::runtime_error("Architectural benchmark produced no collective routes");
+    // Follow AppendBuildingBox's immutable rigid mesh ABI; keep all source
+    // ranges and materials intact for the native detailed representation.
+    if(scene.meshes.skin.size()>initialVertices)
+        throw std::runtime_error("Architectural source skin layout");
+    scene.meshes.skin.resize(scene.meshes.vertices.size());
+    const auto count=routes.size();
+    world.InstallArchitecturalRoutes(std::move(routes));
+    char line[256];
+    std::snprintf(line,sizeof(line),
+        "terr_architecture_exact groups=%llu children=%llu vertices=%llu triangles=%llu source_error_m=0 mg2_error_px=1.1\r\n",
+        (unsigned long long)count,(unsigned long long)children,
+        (unsigned long long)vertices,(unsigned long long)triangles);
+    DiagnosticLine(line);
 }
 }

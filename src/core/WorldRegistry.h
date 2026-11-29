@@ -38,7 +38,20 @@ struct CanopyPlant {
     uint64_t morphologyRevision{1},transformRevision{1},stateRevision{1};
 };
 class WorldRegistry {
+public:
+    struct ArchitecturalRoute {
+        GpuTileKey tile{};
+        std::vector<GpuResidentTileObject> children;
+        GpuResidentTileObject aggregate{};
+    };
+private:
     GpuSceneCache cache_;
+    // The canonical owner map remains the sole gameplay truth. This is a
+    // benchmark-only derived render cut, shared by raster, shadows and DXR.
+    GpuSceneCache architecturalRenderCut_;
+    std::map<GpuTileKey,std::vector<ArchitecturalRoute>> architecturalRoutes_;
+    bool architecturalCutEnabled_{};
+    const GpuSceneCache& ArchitecturalRenderCut();
     std::vector<GpuResidentTile> benchCampus_; // detached CPU archive
     bool benchCampusEnabled_{true};
     std::unordered_map<uint64_t,CanopyPlant> canopyPlants_;
@@ -51,6 +64,7 @@ class WorldRegistry {
     static GpuResidentTileObject Record(const WorldObject&,uint64_t,uint32_t);
     GpuResidentTile CopyTile(GpuTileKey) const;
 public:
+    void InstallArchitecturalRoutes(std::vector<ArchitecturalRoute>);
     uint64_t Create(const WorldObject&);
 
 

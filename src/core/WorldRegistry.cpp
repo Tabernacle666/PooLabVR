@@ -5,6 +5,8 @@
 #include <limits>
 #include <map>
 #include <unordered_set>
+#include <cstring>
+#include <cstdio>
 
 namespace OASIS {
 namespace {
@@ -285,11 +287,98 @@ void WorldRegistry::SetBenchmarkCampus(bool enabled) {
     }
     benchCampusEnabled_=enabled;
 }
+void WorldRegistry::InstallArchitecturalRoutes(std::vector<ArchitecturalRoute> routes){
+    if(architecturalCutEnabled_||routes.empty())Fail("Architectural benchmark route installation");
+    std::unordered_set<uint64_t> owned;
+    for(auto& route:routes){
+        if(route.children.size()<2||!route.aggregate.enabled||
+           nextIdentity_>=(1ull<<63)||nextRenderId_>=0x80000000u)
+            Fail("Architectural benchmark invalid route");
+        for(const auto& child:route.children)
+            if(!child.identity||!owned.insert(child.identity).second)
+                Fail("Architectural benchmark overlapping ownership");
+        // Reserve identities without inserting alternate objects into
+        // gameplay ownership. Canonical IDs never collide with render IDs.
+        route.aggregate.identity=nextIdentity_++;
+        route.aggregate.renderId=nextRenderId_++;
+        architecturalRoutes_[route.tile].push_back(std::move(route));
+    }
+    architecturalCutEnabled_=true;
+}
+namespace {
+bool SameArchitecturalSource(const GpuResidentTileObject& current,const GpuResidentTileObject& source){
+    // Publication revisions can change on TERR detach/reattach; compare
+    // actual identity, geometry, material and transform, not revision alone.
+    return current.enabled&&current.identity==source.identity&&current.mesh==source.mesh&&
+        current.material==source.material&&current.flags==source.flags&&
+        std::memcmp(&current.position,&source.position,sizeof(GpuFloat4))==0&&
+        std::memcmp(&current.rotation,&source.rotation,sizeof(GpuFloat4))==0&&
+        std::memcmp(&current.scale,&source.scale,sizeof(GpuFloat4))==0&&
+        std::memcmp(&current.previousPosition,&source.previousPosition,sizeof(GpuFloat4))==0&&
+        std::memcmp(&current.previousRotation,&source.previousRotation,sizeof(GpuFloat4))==0;
+}
+}
+const GpuSceneCache& WorldRegistry::ArchitecturalRenderCut(){
+    if(!architecturalCutEnabled_)return cache_;
+    architecturalRenderCut_.SetTileViewer(cache_.TileViewerX(),cache_.TileViewerZ());
+    const auto& source=cache_.ResidentTiles();
+    const bool reset=cache_.ForestTileResetPending();
+    if(!reset&&cache_.ForestDirtyTiles().empty())return architecturalRenderCut_;
+    if(reset){
+        // Retain monotonically increasing topology generations even across
+        // complete source resets; GPU leases must never confuse generations.
+        std::vector<GpuTileKey> old;
+        for(const auto& [key,tile]:architecturalRenderCut_.ResidentTiles())old.push_back(key);
+        for(const auto& key:old)architecturalRenderCut_.RemoveTile(key);
+    }
+    const auto project=[&](GpuTileKey key){
+        const auto it=source.find(key);
+        if(it==source.end()){architecturalRenderCut_.RemoveTile(key);return;}
+        const auto& tile=it->second;
+        GpuResidentTile cut{};cut.key=key;
+        std::unordered_set<uint64_t> covered;
+        const auto alternatives=architecturalRoutes_.find(key);
+        if(alternatives!=architecturalRoutes_.end())for(const auto& route:alternatives->second){
+            bool valid=true;
+            for(const auto& child:route.children){
+                const auto found=tile.byIdentity.find(child.identity);
+                if(found==tile.byIdentity.end()||!SameArchitecturalSource(tile.objects[found->second],child)){
+                    valid=false;break;
+                }
+            }
+            // Exact union has zero geometric substitution error at any
+            // distance. MG2 selects the cluster cut of this collective mesh
+            // using its normal projected 1.1 px budget. If a source is absent
+            // or altered, use its existing local detailed routes instead.
+            if(!valid)continue;
+            for(const auto& child:route.children)
+                if(!covered.insert(child.identity).second)Fail("Architectural duplicate active coverage");
+            cut.objects.push_back(route.aggregate);
+        }
+        for(const auto& o:tile.objects)
+            if(o.identity&&!covered.contains(o.identity))cut.objects.push_back(o);
+        if(cut.objects.empty()){architecturalRenderCut_.RemoveTile(key);return;}
+        const auto prior=architecturalRenderCut_.ResidentTiles().find(key);
+        // Upsert normally retains vacant slots to preserve IDs. When the
+        // selected cut is smaller, explicitly retire that tile topology so
+        // the candidate ranges and DXR leases actually shrink.
+        if(prior!=architecturalRenderCut_.ResidentTiles().end()&&
+           prior->second.objects.size()>cut.objects.size())
+            architecturalRenderCut_.RemoveTile(key);
+        architecturalRenderCut_.UpsertTile(std::move(cut));
+    };
+    if(reset)for(const auto& [key,tile]:source)project(key);
+    else for(const auto& key:cache_.ForestDirtyTiles())project(key);
+    // Canonical journal is private to this derived cut in benchmark mode;
+    // the render consumer acknowledges the derived cache's own journal.
+    cache_.CommitForestTiles();
+    return architecturalRenderCut_;
+}
 RenderContributions WorldRegistry::Contributions()noexcept {
     RenderContributions result{};
     result.context=this;
     result.residentTiles=[](void* ptr)->const GpuSceneCache*{
-        return &static_cast<WorldRegistry*>(ptr)->cache_;
+        return &static_cast<WorldRegistry*>(ptr)->ArchitecturalRenderCut();
     };
     return result;
 }

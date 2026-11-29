@@ -5,6 +5,10 @@
 #include <span>
 
 namespace OASIS {
+class WorldRegistry;
+class BuildingCampus;
+// Opt-in intact benchmark; source geometry is exact before MG2 simplification.
+void PrepareArchitecturalBenchmark(SceneData&,WorldRegistry&,BuildingCampus&);
 // Source ownership is retained separately from the collective mesh.
 // Context is shared architecture, never an exclusive substitution claim.
 struct ArchitecturalInput {

@@ -15,6 +15,7 @@
 #include "BuildingTour.h"
 #include "Mg2Catalog.h"
 #include "BuildingCampus.h"
+#include "ArchitecturalAggregate.h"
 #include "TerrBench.h"
 #include "WorldRegistry.h"
 #include "DesktopInput.h"
@@ -2875,6 +2876,14 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 DiagnosticLine("architectural_export=complete\r\nresultat=termine\r\n");
                 jobs.Stop();
                 return 0;
+            }
+            wchar_t architecturalBench[4]{};
+            if(GetEnvironmentVariableW(L"OASIS_ARCHITECTURAL_BENCH",architecturalBench,4)==1&&
+               architecturalBench[0]==L'1'){
+                if(LaunchSessionMode()!=SessionMode::Terr&&LaunchSessionMode()!=SessionMode::Coolprit)
+                    Fail("Architectural benchmark requires TERR or COOLPRIT");
+                PrepareArchitecturalBenchmark(*campusScene,world,*building);
+                MarkDiagnosticStartupProgress();
             }
             if(LaunchSessionMode()==SessionMode::Terr||LaunchSessionMode()==SessionMode::Coolprit){
                 terrFlora.emplace();terrFlora->Prepare(*campusScene);
