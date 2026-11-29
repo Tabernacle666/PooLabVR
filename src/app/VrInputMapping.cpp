@@ -94,7 +94,7 @@ VrTravel StandardVrInput::Locomotion(const FrameInput& input,const Pose& raw,FXM
         // Independent benchmark input: use the ordinary focused locomotion
         // step, not the LOD/PRISM branch or an absolute camera trajectory.
         if(benchmarkForward_&&!freeFlight){
-            const double step=(5./3.6)*dt;
+            const double step=benchmarkMetersPerSecond_*dt;
             shift.x=0.f;shift.z=float(step);
             benchmarkCommanded_+=step;
         }

@@ -49,6 +49,7 @@ class StandardVrInput {
     bool lodTour_{};
     bool benchmarkForward_{};
     double benchmarkCommanded_{};
+    double benchmarkMetersPerSecond_{5./3.6};
     float lodDistance_{};
     double sessionTourElapsed_{},sessionTourOrigin_{-1.},sessionTourDuration_{24.};
 
@@ -68,6 +69,7 @@ public:
     void StartSessionTour() noexcept {sessionTourStarted_=true;}
     void EnablePrismTour() noexcept {sessionTour_=true;prismTour_=true;}
     void SetBenchmarkForward(bool enabled)noexcept{benchmarkForward_=enabled;}
+    void SetBenchmarkSpeedKmh(double kmh)noexcept{benchmarkMetersPerSecond_=kmh/3.6;}
     double BenchmarkCommanded()const noexcept{return benchmarkCommanded_;}
     void EnableLodTour() noexcept {lodTour_=true;prismElapsed_=-1.;}
     void StartPrismTour() noexcept {if(!prismOrigin_)prismOrigin_=QpcCounter();}

@@ -4,6 +4,7 @@
 #include "BotanicalVariation.h"
 #include "Understory.h"
 #include <iterator>
+#include <span>
 namespace OASIS {
 struct TerrBenchPhase {double start;bool campus,flora,fruit;const char* name;};
 inline constexpr std::array<TerrBenchPhase,10> TerrBenchPhases{{
@@ -14,9 +15,18 @@ inline constexpr std::array<TerrBenchPhase,10> TerrBenchPhases{{
     {155.,true,true,false,"combined"}, {165.,true,true,true,"combined_fruit"}
 }};
 inline constexpr unsigned TerrBenchExpectedMask=(1u<<TerrBenchPhases.size())-1u;
-inline unsigned TerrBenchPhaseAt(double seconds)noexcept{
+// TERR-06.B: same real admission/retirement, mirrored around coexistence.
+inline constexpr std::array<TerrBenchPhase,9> CoolpritBenchPhases{{
+    {0.,false,false,false,"ground"}, {20.,true,false,false,"building"},
+    {40.,false,true,false,"broadleaf"}, {60.,false,false,true,"fruit"},
+    {80.,true,true,true,"all"}, {100.,false,false,true,"fruit_return"},
+    {120.,false,true,false,"broadleaf_return"}, {140.,true,false,false,"building_return"},
+    {160.,false,false,false,"ground_return"}
+}};
+inline unsigned TerrBenchPhaseAt(double seconds,
+        std::span<const TerrBenchPhase> phases=TerrBenchPhases)noexcept{
     unsigned i=0;
-    while(i+1<TerrBenchPhases.size()&&seconds>=TerrBenchPhases[i+1].start)++i;
+    while(i+1<phases.size()&&seconds>=phases[i+1].start)++i;
     return i;
 }
 class TerrBenchPlantProducer {

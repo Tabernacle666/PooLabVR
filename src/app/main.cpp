@@ -78,6 +78,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
             case OASIS::SessionMode::Bench:OASIS::DiagnosticLine("session_mode=bench\r\n");break;
             case OASIS::SessionMode::BenchRoof:OASIS::DiagnosticLine("session_mode=benchroof\r\n");break;
             case OASIS::SessionMode::Terr:OASIS::DiagnosticLine("session_mode=terr\r\n");break;
+            case OASIS::SessionMode::Coolprit:OASIS::DiagnosticLine("session_mode=coolprit\r\n");break;
             default:break;
         }
     }

@@ -1974,7 +1974,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool targetMode=LaunchSessionMode()==SessionMode::Target;
     if(targetMode&&(!scene.solarSystem||!building||!shuttleAssets||automated))Fail("Target requires OASIS campus and shuttle");
     const bool benchTest=IsBench(LaunchSessionMode());
-    const bool terrTest=LaunchSessionMode()==SessionMode::Terr;
+    const bool coolpritTest=LaunchSessionMode()==SessionMode::Coolprit;
+    const bool terrTest=LaunchSessionMode()==SessionMode::Terr||coolpritTest;
+    const std::span<const TerrBenchPhase> terrPhases=coolpritTest?
+        std::span<const TerrBenchPhase>(CoolpritBenchPhases):std::span<const TerrBenchPhase>(TerrBenchPhases);
+    const unsigned terrExpectedMask=(1u<<terrPhases.size())-1u;
+    if(coolpritTest)mappings.SetBenchmarkSpeedKmh(CoolpritWalkKmh);
     const bool benchGround=LaunchSessionMode()==SessionMode::Bench||terrTest;
     if(terrTest&&!terrFlora)Fail("TERR benchmark requires prepared flora");
     unsigned terrPhase=0,terrObserved=0;
@@ -2139,7 +2144,19 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             else if(sessionTour)sessionSpawn=SessionForwardTourPose(0.,0.);
             else if(benchGround){
                 // Same initial world location as legacy LOD, no LOD code.
-                const auto eye=LodWalkStart(building->LodExtent());
+                auto eye=LodWalkStart(building->LodExtent());
+                if(coolpritTest){
+                    // Same X and eye height as BENCH; reference the actual front
+                    // plane of the authored campus, not the terrain centre.
+                    const float facadeZ=building->Pilot().Scene({0.f,0.f,0.f}).z;
+                    eye.z=facadeZ-CoolpritStartDistanceMeters;
+                    char line[256];
+                    std::snprintf(line,sizeof(line),
+                        "coolprit_route x=%.3f y=%.3f start_z=%.3f facade_z=%.3f end_z=%.3f speed_kmh=%.3f nominal_m=%.3f\r\n",
+                        eye.x,eye.y,eye.z,facadeZ,eye.z+float(BenchMeasureSeconds*CoolpritWalkKmh/3.6),
+                        CoolpritWalkKmh,BenchMeasureSeconds*CoolpritWalkKmh/3.6);
+                    DiagnosticLine(line);
+                }
                 if(!building->GroundHeight(eye))Fail("Benchmark ground start has no support");
                 sessionSpawn=SolarLookAt(eye,Add(eye,{0.f,0.f,1.f}));
             }
@@ -2169,8 +2186,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     uint64_t benchSubmitted=0,benchAttempts=0;
     int benchLastSecond=-1;
     XMFLOAT3 benchStart{};
-    if(terrTest)DiagnosticLine("terr_version=2 baseline=9ce37007 warmup_s=10 measure_s=180 schedule=0,10,55,75,100,115,130,140,155,165 scene=real_resident_routes\r\n");
-    if(benchTest)DiagnosticLine(benchGround?
+    if(coolpritTest)DiagnosticLine("coolprit_version=1 reference=0f619368 mg2_baseline=e20aaebe warmup_s=10 measure_s=180 schedule=0,20,40,60,80,100,120,140,160 scene=real_resident_routes\r\n");
+    else if(terrTest)DiagnosticLine("terr_version=2 baseline=9ce37007 warmup_s=10 measure_s=180 schedule=0,10,55,75,100,115,130,140,155,165 scene=real_resident_routes\r\n");
+    if(coolpritTest)DiagnosticLine("bench_version=1 spawn=ground warmup_s=10 measure_s=180 command=world_plus_z_0.8kmh journal=ram observer=cpu\r\n");
+    else if(benchTest)DiagnosticLine(benchGround?
         "bench_version=1 spawn=ground warmup_s=10 measure_s=180 command=world_plus_z_5kmh journal=ram observer=cpu\r\n":
         "bench_version=1 spawn=roof warmup_s=10 measure_s=180 command=manual journal=ram observer=cpu\r\n");
     ULONGLONG exitRequestedAt=0;
@@ -2198,9 +2217,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(!xr.Running()){Sleep(5);continue;}
         if(terrTest&&benchOrigin&&!exitInitiated&&!finishCapture){
             const double walk=QpcSeconds(QpcCounter()-benchOrigin)-BenchWarmupSeconds;
-            const unsigned next=TerrBenchPhaseAt(walk);
+            const unsigned next=TerrBenchPhaseAt(walk,terrPhases);
             if(next!=terrPhase){
-                terrPhase=next;const auto& phase=TerrBenchPhases[terrPhase];
+                terrPhase=next;const auto& phase=terrPhases[terrPhase];
                 const auto changeStart=GetTickCount64();
                 if(campusActive!=phase.campus){
                     building->SetBenchmarkCampus(world,phase.campus);
@@ -2348,7 +2367,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         if(sessionTraceEnabled)MarkSession(SessionStage::Prepare);
         if(terrTest&&!exitInitiated&&!finishCapture){
-            terrFlora->Update(world,*building,frame.input.head.p,frame.input.farClipMeters,TerrBenchPhases[terrPhase].flora,TerrBenchPhases[terrPhase].fruit);
+            terrFlora->Update(world,*building,frame.input.head.p,frame.input.farClipMeters,terrPhases[terrPhase].flora,terrPhases[terrPhase].fruit);
             if(!campusActive&&world.Count()!=1u+terrFlora->Routes())Fail("TERR benchmark ground/flora route isolation");
         }
         if(building&&scene.solarSystem)building->AtmosphereContext(frame.input);
@@ -2481,7 +2500,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 if(terrTest&&submitted&&int(elapsed)!=benchLastSecond){
                     std::snprintf(line,sizeof(line),"terr_sample=%llu elapsed_walk_s=%.6f phase=%u campus=%u flora=%u fruit=%u world_routes=%llu plant_routes=%llu resident_slots=%llu broadleaf_routes=%llu fruit_routes=%llu\r\n",
                         static_cast<unsigned long long>(frame.input.frameId),elapsed-BenchWarmupSeconds,terrPhase,
-                        unsigned(campusActive),unsigned(TerrBenchPhases[terrPhase].flora),unsigned(TerrBenchPhases[terrPhase].fruit),
+                        unsigned(campusActive),unsigned(terrPhases[terrPhase].flora),unsigned(terrPhases[terrPhase].fruit),
                         static_cast<unsigned long long>(world.Count()),static_cast<unsigned long long>(terrFlora->Routes()),
                         static_cast<unsigned long long>(world.Resident().ResidentSlotCount()),
                         static_cast<unsigned long long>(terrFlora->BroadleafRoutes()),static_cast<unsigned long long>(terrFlora->FruitRoutes()));
@@ -2503,8 +2522,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 if(elapsed>=BenchWarmupSeconds+BenchMeasureSeconds){
                     mappings.SetBenchmarkForward(false);
                     diagnostic.benchCompleted=benchSubmitted>0&&!loopLogLost.load(std::memory_order_relaxed)&&
-                        (!terrTest||(terrObserved==TerrBenchExpectedMask&&terrFlora->BroadleafRoutes()>0&&terrFlora->FruitRoutes()>0));
-                    if(terrTest){std::snprintf(line,sizeof(line),"terr_end observed_phase_mask=%u expected=%u complete=%u\r\n",terrObserved,TerrBenchExpectedMask,unsigned(diagnostic.benchCompleted));DiagnosticLine(line);}
+                        (!terrTest||(terrObserved==terrExpectedMask&&
+                            (coolpritTest?(!campusActive&&terrFlora->Routes()==0u&&world.Count()==1u):
+                                (terrFlora->BroadleafRoutes()>0&&terrFlora->FruitRoutes()>0))));
+                    if(terrTest){std::snprintf(line,sizeof(line),"terr_end observed_phase_mask=%u expected=%u complete=%u\r\n",terrObserved,terrExpectedMask,unsigned(diagnostic.benchCompleted));DiagnosticLine(line);}
                     std::snprintf(line,sizeof(line),
                         "bench_end elapsed_s=%.6f measured_attempts=%llu measured_submitted=%llu commanded_m=%.4f head_delta_z_m=%.4f complete=%u\r\n",
                         elapsed,static_cast<unsigned long long>(benchAttempts),static_cast<unsigned long long>(benchSubmitted),
@@ -2844,7 +2865,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             building->Install(*campusScene,world,worktop?&*worktop:nullptr,pbr?&*pbr:nullptr);
             MarkDiagnosticStartupProgress();
             DiagnosticLine("mg2_phase=building_install_ready\r\n");
-            if(LaunchSessionMode()==SessionMode::Terr){
+            if(LaunchSessionMode()==SessionMode::Terr||LaunchSessionMode()==SessionMode::Coolprit){
                 terrFlora.emplace();terrFlora->Prepare(*campusScene);
                 MarkDiagnosticStartupProgress();
             }
