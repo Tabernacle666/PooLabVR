@@ -1,6 +1,6 @@
 #pragma once
 #include "Assets.h"
-#include "WorldRegistry.h"
+#include "TerritorialCatalog.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -13,7 +13,8 @@ void DiagnosticLine(const char*) noexcept;
 // TERR-01: one immutable square, independent of the viewer and of SF8.
 // TERR-02 may partition this exact domain without changing its surface.
 class PermanentTerrain {
-    static constexpr float Half=5000.f;
+    static constexpr float Half=float(TerritorialCatalog::Side*.5);
+    TerritorialCatalog catalogue_;
     float cx_{},cz_{},y_{};
     std::vector<BuildingFootprint> sites_;
     bool ready_{};
@@ -66,10 +67,13 @@ public:
         retain(soil.emissive);retain(soil.occlusion);retain(soil.roughnessOverride);
         clean.materials.push_back(soil);clean.materialNames.emplace_back("Island soil");
         scene=std::move(clean);
+        catalogue_.Set(cx_,cz_,y_);
         ready_=true;
     }
+    const TerritorialCatalog& Catalogue()const noexcept{return catalogue_;}
     XMFLOAT4 Bounds()const noexcept{return {cx_,cz_,y_,ready_?Half:0.f};}
     std::optional<float> Height(XMFLOAT3 p)const noexcept{
+        // Preserve the original TERR-01 collision predicate exactly.
         if(!ready_||!std::isfinite(p.x)||!std::isfinite(p.z)||
            std::abs(p.x-cx_)>Half||std::abs(p.z-cz_)>Half||InSite(p.x,p.z))return std::nullopt;
         return y_;
@@ -110,7 +114,27 @@ public:
         object.tileLayer=TerrainTileLayer;
         m.ranges.push_back(range);m.deformations.emplace_back();m.motions.emplace_back();m.skin.resize(m.vertices.size());
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
-        world.Create(object);
+        // The support is permanent, not a million render routes. The
+        // logical grid is used for content which actually needs streaming.
+        const auto id=TerritorialCatalog::Identity(TerritorialProducer::PermanentGround,{0,0});
+        world.CreateBatch(std::span<const WorldObject>(&object,1),std::span<const uint64_t>(&id,1));
+        if(world.RenderId(id)==Invalid)Fail("TERR-02 permanent support not published");
+        const auto domain=catalogue_.Domain();
+        const auto first=catalogue_.Locate(domain.left,domain.front);
+        const auto last=catalogue_.Locate(domain.right-.001,domain.back-.001);
+        const auto corner=catalogue_.Bounds(TerritorialCatalog::Page{0,0});
+        const auto cornerPages=catalogue_.Intersecting(corner);
+        if(!first||!last||*first!=TerritorialCatalog::Cell{0,0}||
+           *last!=TerritorialCatalog::Cell{999,999}||
+           catalogue_.Locate(domain.right,domain.back)||
+           cornerPages.size()!=1u||cornerPages.front()!=TerritorialCatalog::Page{0,0})
+            Fail("TERR-02 grid coverage");
+        char audit[320];std::snprintf(audit,sizeof(audit),
+            "terr02_catalog cells=%llu pages=%llu cell_m=%.0f page_m=%.0f support_routes=1 plant_routes=0 source_meshes=1 source_triangles=%u implicit=1 validated=1\r\n",
+            static_cast<unsigned long long>(TerritorialCatalog::CellCount),
+            static_cast<unsigned long long>(TerritorialCatalog::PageCount),TerritorialTileMeters,
+            TerritorialTileMeters*TerritorialCatalog::PageCells,range.indexCount/3u);
+        DiagnosticLine(audit);
         char line[256];std::snprintf(line,sizeof(line),
             "terr01_ground center_x=%.3f center_z=%.3f y=%.3f side_m=10000 area_km2=100 routes=1 triangles=%u extents=0\r\n",
             cx_,cz_,y_,range.indexCount/3u);DiagnosticLine(line);

@@ -2,7 +2,7 @@
 
 Statut TERR-00 : référence acceptée par le propriétaire (« Nice exposant yeah »), capture ef0f3ca3, moteur e8e8af8e, exit 0. Parcours 180 s / 227,9 m longitudinaux observés ; 83 publications MG2. Référence de performance non équivalente aux anciens masques.
 
-Statut TERR-01 : sol carré permanent intégré, LOD v5 complet sur 09002fab ; défaut visuel ouvert. Expérience de tessellation ab44b1c2 annulée (glitch inchangé selon le créateur, capture 2b1225b8). TERR-02 peut avancer sans considérer TERR-01 visuellement qualifié. Géométrie et hauteur partagent le datum du sol historique et les empreintes des sous-sols ; un seul objet natif permanent, sans fixture SF8, sans forêt ni rivière. Navette non chargée en production (exception diagnostic target). Cache campus séparé. Le cycle soleil/lune et les cratères du sol permanent restent à qualifier/intégrer ; aucun changement de bâtiment ou de précision MG2. TERR-02 reste à faire.
+Statut TERR-01 : sol carré permanent intégré, LOD v5 complet sur 09002fab ; défaut visuel ouvert. Expérience de tessellation ab44b1c2 annulée (glitch inchangé selon le créateur, capture 2b1225b8). TERR-02 peut avancer sans considérer TERR-01 visuellement qualifié. Géométrie et hauteur partagent le datum du sol historique et les empreintes des sous-sols ; un seul objet natif permanent, sans fixture SF8, sans forêt ni rivière. Navette non chargée en production (exception diagnostic target). Cache campus séparé. Le cycle soleil/lune et les cratères du sol permanent restent à qualifier/intégrer ; aucun changement de bâtiment ou de précision MG2. TERR-02 : catalogue implicite et publication de pages intégrés ; qualification du chemin sol seul en attente. TERR-03 raccordera la première source vivante et sa demande.
 
 ## Références
 - Architecture territoriale pré-SF8 : d6e643f8.
@@ -23,8 +23,11 @@ Le propriétaire observe que le défaut suit lod et ne se produit pas en jeu lib
 ## Incident visuel et décision de poursuite
 Sur 09002fab (ce515b9c), LOD v5 complet : 7381 images / 180.013 s. Le créateur observe des cristaux bruns du sol et un flicker qui cessent lorsque le regard est incliné de +/-45 degrés ou que le tool est devant lui. L'expérience ab44b1c2 (130 -> 56698 triangles) ne supprime pas le glitch ; 7022 images / 180.011 s sur 2b1225b8. Le sol originel est restauré, sans perte du journal ni du manifeste. Cause non établie ; conserver la piste profondeur/couleur/reprojection XR, sans nouveau test dédié demandé. Ne pas confondre ce défaut avec le streaming territorial.
 
-## TERR-02 — prochaine intervention
+## TERR-02 — intégration
 Conserver le sol plat analytique et l'intégralité du carré permanent. Dissocier les sources immuables (géométrie et matériaux partagés), les identités territoriales déterministes et les routes résidentes. Réutiliser WorldRegistry/GpuSceneCache et leurs fences de retraite ; pas de second registre, pas de SF8, pas de plafond VRAM arbitraire. Le fond continu reste visible à l'horizon et les collisions restent indépendantes de la résidence. Étudier le coût des routes caméra/ray avant de créer des pages supplémentaires ; ne pas streamer pour le seul principe de streamer une surface plane. Construire le catalogue et l'admission/éviction qui serviront ensuite aux feuillus et fruitiers. Aucun changement d'architecture ni d'assets du bâtiment. Le glitch reste une anomalie ouverte distincte.
+
+### Acquis TERR-02
+Catalogue implicite 1000 x 1000 cellules de 10 m, 250 x 250 pages logiques de 4 x 4 cellules (40 m) ; ce découpage ne remplace pas les pages physiques WorldRegistry. Identités stables par producteur/cellule/sous-route ; positions reproductibles dans la cellule, requête de pages par rectangle de demande sans balayage du continent ; empreintes et collisions restent dans PermanentTerrain. Une seule route de support, 130 triangles, géométrie/matériau identiques et cache campus existant inchangé. Le catalogue ne consomme pas un million de records et ne fabrique pas de géométrie en jeu. Publication/éviction explicites des pages demandées, différentielles par identité, paires canopy indivisibles à l'admission ; WorldRegistry est l'unique registre résident. Le producteur choisit la demande et prépare les recettes de sources partagées ; aucune portée imposée ni plafond VRAM. TERR-02 ne fabrique pas de fausse végétation pour tester le streaming, donc le chemin d'admission des plantes n'est pas encore exercé dans le produit. TERR-03 devra raccorder la demande, la préparation hors boucle et les sources de feuillus, mesurer la latence de publication, puis TERR-04 les fruitiers. Glitch XR toujours ouvert. Compilation Windows non exécutée.
 
 ## TERR-01 — invariants artistiques (intégration sol, validation en attente)
 - Continent permanent carré 10 000 x 10 000 m, plat, sol le plus simple possible, bord net. Immeuble OASIS au centre, intégralement inchangé.
@@ -36,7 +39,7 @@ Conserver le sol plat analytique et l'intégralité du carré permanent. Dissoci
 ## Ordre
 TERR-00 : qualifier le nouveau benchmark.
 TERR-01 : sol seul 100 km², supprimer la fixture et le chemin SF8 du runtime de production.
-TERR-02 : catalogue permanent et cache, streaming du sol seul.
+TERR-02 : catalogue permanent implicite, cache partagé existant, sol continu épinglé et interface de publication/éviction différentielle (intégré, qualification en attente).
 TERR-03 : un feuillu par tuile, qualification indépendante.
 TERR-04 : une plante fruitière par tuile, qualification indépendante.
 TERR-05 : coexistence complète avec OASIS. Runs indépendants à parcours continu et identique ; ne pas utiliser de masque seulement visuel pour simuler une réduction de résidence.

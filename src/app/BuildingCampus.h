@@ -51,6 +51,7 @@ public:
         terrain_.PrepareSource(scene,sites);
         SetGround(std::span<const TerrainTriangle>{});
     }
+    const TerritorialCatalog& Territory()const noexcept{return terrain_.Catalogue();}
     XMFLOAT4 LodExtent()const noexcept{return terrain_.Bounds();}
     float OpticalFarMeters(XMFLOAT3 viewer,float minimum)const noexcept{
         double reach=terrain_.OpticalReach(viewer);
