@@ -1,0 +1,174 @@
+﻿OASIS RTX investigation
+session=20261129-031811-267-lod-19784
+revision=98f8cf8bca31e54112d0b504f6badae0936aafe8
+exe_sha256=97AB3E81419948009DAFD8535FE876D2507AFC5D72AFB61F34A1E5B5F1E6580A
+mode=lod
+profile=timeline
+lod_complete=False
+lod_segments=0
+startup_submitted_logged=0
+--- engine error / DRED / stall ---
+rtx_timeline=enabled
+dred_enabled=1
+blocage_ms=2000 etape=xr_debut derniere_image=158
+reprise=progression
+erreur=D3D12 device removed (HRESULT 0x887A0006)
+--- startup / publication (first 20, last 40) ---
+mg2_a18_queue role=direct type=0 foreground=1 baseline=0 high_supported=1 priority=100 policy=foreground_high probe_hr=0x00000000 high_create_hr=0x00000000
+mg2_a18_queue role=compute type=2 foreground=1 baseline=0 high_supported=1 priority=100 policy=foreground_high probe_hr=0x00000000 high_create_hr=0x00000000
+mg2_a18_queue role=copy type=3 foreground=1 baseline=0 high_supported=1 priority=100 policy=foreground_high probe_hr=0x00000000 high_create_hr=0x00000000
+mg2_a18_queue role=mg2_producer type=0 foreground=0 baseline=0 high_supported=0 priority=0 policy=background_normal probe_hr=0x00000001 high_create_hr=0x00000001
+gpu_startup phase=begin xr=58 render=0 direct=88/88 compute=0/0 copy=0/0
+gpu_startup phase=begin xr=59 render=0 direct=88/88 compute=0/0 copy=0/0
+lod23_select_stage end=clear ms=7.956 packets=16
+lod23_select_stage end=prepare ms=0.947 packets=21
+lod23_select_stage end=traverse ms=12.433 packets=95
+lod23_select_stage end=compact ms=0.764 packets=100
+gpu_startup phase=begin xr=60 render=0 direct=88/88 compute=0/0 copy=0/0
+gpu_startup phase=begin xr=61 render=0 direct=88/88 compute=0/0 copy=0/0
+gpu_startup phase=begin xr=62 render=0 direct=88/88 compute=0/0 copy=0/0
+gpu_startup phase=begin xr=63 render=0 direct=88/88 compute=0/0 copy=0/0
+gpu_startup phase=begin xr=64 render=0 direct=88/88 compute=0/0 copy=0/0
+gpu_startup phase=begin xr=65 render=0 direct=88/88 compute=0/0 copy=0/0
+gpu_startup phase=begin xr=66 render=0 direct=88/88 compute=0/0 copy=0/0
+gpu_startup phase=begin xr=67 render=0 direct=88/88 compute=0/0 copy=0/0
+gpu_startup phase=begin xr=68 render=0 direct=88/88 compute=0/0 copy=0/0
+gpu_startup phase=begin xr=69 render=0 direct=88/88 compute=0/0 copy=0/0
+gpu_startup phase=after_submit xr=147 render=5 direct=133/142 compute=37/44 copy=6/6
+gpu_startup phase=begin xr=148 render=6 direct=137/142 compute=44/44 copy=6/6
+gpu_startup phase=before_submit xr=148 render=6 direct=142/142 compute=44/44 copy=6/6
+gpu_startup phase=after_submit xr=148 render=6 direct=142/151 compute=44/51 copy=7/7
+gpu_startup phase=begin xr=149 render=7 direct=146/151 compute=51/51 copy=7/7
+gpu_startup phase=before_submit xr=149 render=7 direct=146/151 compute=51/51 copy=7/7
+gpu_startup phase=after_submit xr=149 render=7 direct=146/160 compute=51/57 copy=8/8
+gpu_startup phase=begin xr=150 render=8 direct=160/160 compute=57/57 copy=8/8
+gpu_startup phase=before_submit xr=150 render=8 direct=160/160 compute=57/57 copy=8/8
+gpu_startup phase=after_submit xr=150 render=8 direct=160/169 compute=58/63 copy=9/9
+gpu_startup phase=begin xr=151 render=9 direct=169/169 compute=63/63 copy=9/9
+gpu_startup phase=before_submit xr=151 render=9 direct=169/169 compute=63/63 copy=9/9
+gpu_startup phase=after_submit xr=151 render=9 direct=169/178 compute=64/69 copy=10/10
+gpu_startup phase=begin xr=152 render=10 direct=178/178 compute=69/69 copy=10/10
+gpu_startup phase=before_submit xr=152 render=10 direct=178/178 compute=69/69 copy=10/10
+gpu_startup phase=after_submit xr=152 render=10 direct=178/187 compute=70/75 copy=11/11
+gpu_startup phase=begin xr=153 render=11 direct=187/187 compute=75/75 copy=11/11
+gpu_startup phase=before_submit xr=153 render=11 direct=187/187 compute=75/75 copy=11/11
+gpu_startup phase=after_submit xr=153 render=11 direct=187/196 compute=76/81 copy=12/12
+gpu_startup phase=begin xr=154 render=12 direct=196/196 compute=81/81 copy=12/12
+gpu_startup phase=before_submit xr=154 render=12 direct=196/196 compute=81/81 copy=12/12
+gpu_startup phase=after_submit xr=154 render=12 direct=196/205 compute=82/88 copy=13/13
+gpu_startup phase=begin xr=155 render=13 direct=205/205 compute=88/88 copy=13/13
+gpu_startup phase=before_submit xr=155 render=13 direct=205/205 compute=88/88 copy=13/13
+gpu_startup phase=after_submit xr=155 render=13 direct=205/214 compute=88/95 copy=13/14
+mg2_a17 valid=1 backend=2 route_only=0 new_clas=918 new_blas=17 address_readback_bytes=0 timestamp_readback_bytes=24 fence_complete=1 gpu_address_slots=1933
+gpu_startup phase=begin xr=156 render=14 direct=209/214 compute=95/95 copy=14/14
+lod23_territorial_publish raster_nodes=0 ray_nodes=0 raster_routes=0 ray_routes=0 raster_suppressed=0 ray_suppressed=0 parked_both=0
+gpu_startup phase=before_submit xr=156 render=14 direct=214/214 compute=95/95 copy=14/14
+gpu_startup phase=after_submit xr=156 render=14 direct=216/223 compute=98/102 copy=15/15
+gpu_startup phase=begin xr=157 render=15 direct=223/223 compute=102/102 copy=15/15
+gpu_startup phase=before_submit xr=157 render=15 direct=223/223 compute=102/102 copy=15/15
+lod23_select_stage end=clear ms=2.436 packets=16
+gpu_startup phase=after_submit xr=157 render=15 direct=223/232 compute=103/109 copy=16/16
+gpu_startup phase=begin xr=158 render=16 direct=225/232 compute=105/109 copy=16/16
+gpu_startup phase=before_submit xr=158 render=16 direct=225/232 compute=105/109 copy=16/16
+gpu_startup phase=after_submit xr=158 render=16 direct=225/241 compute=105/116 copy=17/17
+lod23_select_stage end=prepare ms=1859.926 packets=21
+lod23_select_stage end=traverse ms=11.512 packets=95
+lod23_select_stage end=compact ms=0.697 packets=100
+--- Windows Application (system-wide unless PID matched) ---
+id=1000 provider=Application Error utc=2026-11-29T08:19:19.3432182Z
+Faulting application name: OASIS.exe, version: 0.0.0.0, time stamp: 0x6b0bdf9f
+Faulting module name: RuntimeIPCServiceClient_64.dll, version: 208.0.84.535, time stamp: 0xf880ed5e
+Exception code: 0xc0000409
+Fault offset: 0x0000000000248571
+Faulting process id: 0x9270
+Faulting application start time: 0x01dd7fda2c6aab74
+Faulting application path: D:\GITLINK\PooLabVR\build\bin\Release\OASIS.exe
+Faulting module path: C:\Program Files\Oculus\Support\oculus-runtime\RuntimeIPCServiceClient_64.dll
+Report Id: bcf7a1f0-5aee-48aa-a67e-aa3a33901898
+Faulting package full name: 
+Faulting package-relative application ID: 
+event_record_id=206833
+event_data=[{"name":"","value":"OASIS.exe"},{"name":"","value":"0.0.0.0"},{"name":"","value":"6b0bdf9f"},{"name":"","value":"RuntimeIPCServiceClient_64.dll"},{"name":"","value":"208.0.84.535"},{"name":"","value":"f880ed5e"},{"name":"","value":"c0000409"},{"name":"","value":"0000000000248571"},{"name":"","value":"9270"},{"name":"","value":"01dd7fda2c6aab74"},{"name":"","value":"D:\\GITLINK\\PooLabVR\\build\\bin\\Release\\OASIS.exe"},{"name":"","value":"C:\\Program Files\\Oculus\\Support\\oculus-runtime\\RuntimeIPCServiceClient_64.dll"},{"name":"","value":"bcf7a1f0-5aee-48aa-a67e-aa3a33901898"},{"name":"","value":""},{"name":"","value":""}]
+--- Windows System (system-wide unless PID matched) ---
+id=153 provider=nvlddmkm utc=2026-11-29T08:19:07.5245729Z
+event_record_id=114577
+event_data=[{"name":"","value":"\\Device\\00000148"},{"name":"","value":"Error occurred on GPUID: 100"}]
+event_binary=00000000020030000000000099000000000000000000000000000000000000000000000000000000
+--- Windows System (system-wide unless PID matched) ---
+id=153 provider=nvlddmkm utc=2026-11-29T08:19:04.4980962Z
+event_record_id=114576
+event_data=[{"name":"","value":"\\Device\\00000148"},{"name":"","value":"Error occurred on GPUID: 100"}]
+event_binary=00000000020030000000000099000000000000000000000000000000000000000000000000000000
+--- Windows System (system-wide unless PID matched) ---
+id=153 provider=nvlddmkm utc=2026-11-29T08:19:02.6867271Z
+event_record_id=114575
+event_data=[{"name":"","value":"\\Device\\00000148"},{"name":"","value":"Error occurred on GPUID: 100"}]
+event_binary=00000000020030000000000099000000000000000000000000000000000000000000000000000000
+shader_binary_count=195
+shader_manifest_sha256=D43D6CD98309D55F607B680EF9002276CC07EA731339BFC0C3533D97440DD24C
+shader_source_tree=8547f63c32aba8e560a719088e76eeb88d501023
+meta_ipc_version=
+timeline_status=partial_or_failed
+engine_complete=False
+crash_evidence=True
+--- collector metadata ---
+{
+    "profile":  "timeline",
+    "status":  "captured",
+    "started_utc":  "2026-11-29T08:18:11.2817020Z",
+    "application_exit_code":  -1073740791,
+    "application_start_utc":  "2026-11-29T08:18:11.5077669Z",
+    "application_end_utc":  "2026-11-29T08:19:25.0428267Z",
+    "application_seconds":  73.524,
+    "application_pid":  37488,
+    "error":  null,
+    "nvml":  {
+                 "status":  "captured",
+                 "device":  {
+                                "uuid":  "GPU-993fc954-e72f-e287-92a3-28e1858bf576",
+                                "pci":  "00000000:01:00.0",
+                                "name":  "NVIDIA GeForce RTX 5060 Ti",
+                                "driver":  "621.01"
+                            },
+                 "fields":  [
+                                "timestamp",
+                                "uuid",
+                                "pci.bus_id",
+                                "name",
+                                "driver_version",
+                                "pstate",
+                                "utilization.gpu",
+                                "utilization.memory",
+                                "memory.total",
+                                "memory.used",
+                                "memory.free",
+                                "temperature.gpu",
+                                "power.draw",
+                                "clocks.current.graphics",
+                                "clocks.current.sm",
+                                "clocks.current.memory",
+                                "pcie.link.gen.current",
+                                "pcie.link.width.current",
+                                "clocks_event_reasons.active"
+                            ],
+                 "start_utc":  "2026-11-29T08:18:11.4643877Z",
+                 "error":  null,
+                 "pid":  12976,
+                 "stop_utc":  "2026-11-29T08:19:25.0516699Z",
+                 "cpu_seconds":  0.234375,
+                 "exited_before_stop":  false,
+                 "exit_code":  null,
+                 "samples":  74,
+                 "stderr_tail":  [
+
+                                 ],
+                 "coverage_complete":  true,
+                 "first_sample_utc":  "2026-11-29T08:18:11.5900000Z",
+                 "last_sample_utc":  "2026-11-29T08:19:24.9490000Z",
+                 "interval_s_min":  1.003,
+                 "interval_s_max":  1.038,
+                 "interval_s_mean":  1.0049178082191779
+             },
+    "ended_utc":  "2026-11-29T08:19:25.1606055Z",
+    "coverage_complete":  true
+}

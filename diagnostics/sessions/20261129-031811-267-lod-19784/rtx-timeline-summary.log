@@ -1,0 +1,50 @@
+﻿OASIS RTX timeline; seconds relative to QPC/UTC anchor
+anchor_utc=2026-11-29T08:18:11.675180+00:00 qpc_frequency=10000000 anchor_bracket_us=0.500
+records=1511 lost=0 malformed=0
+raw_and_trace_local=rtx/timeline.log,rtx/timeline.trace.json
+span_counts={"CPU": 677, "GPU.compute": 102, "GPU.copy": 15, "GPU.direct": 135}
+markers: seconds|thread|event (CPU observation)
+2.048429|35764|mg2_phase=forest_install_begin
+6.895922|35764|mg2_phase=forest_install_ready
+6.895926|35764|mg2_phase=building_install_begin
+12.884549|35764|mg2_phase=building_install_ready
+12.884552|35764|mg2_phase=static_meshlets_ready
+12.884556|35764|cache_cpu glb_hits=2 glb_misses=0 glb_writes=0 secteurs_hits=0 secteurs_misses=5 secteurs_writes=5 preparation_cpu_ms=12875
+12.886192|35764|etape=openxr
+13.397521|35764|etape=dx12
+13.910106|35764|etape=session_vr
+14.129855|35764|etape=chargement
+17.533765|35764|startup_checkpoint=omm_hierarchy_begin
+29.106926|35764|startup_checkpoint=omm_hierarchy_ready
+29.116661|35764|startup_checkpoint=omm_cpu_begin mesh=1613 unique=2 degenerate=0
+29.129538|35764|startup_checkpoint=omm_cpu_ready
+29.141658|35764|startup_checkpoint=omm_cpu_begin mesh=1615 unique=2 degenerate=0
+29.153753|35764|startup_checkpoint=omm_cpu_ready
+29.165541|35764|startup_checkpoint=omm_cpu_begin mesh=1617 unique=2 degenerate=0
+29.176111|35764|startup_checkpoint=omm_cpu_ready
+29.196195|35764|startup_checkpoint=omm_gpu_submit
+29.227809|35764|startup_checkpoint=omm_gpu_ready
+47.209055|35764|startup_checkpoint=graphics_configured
+47.304271|35764|etape=attente_image
+50.126384|35764|rtx_benchmark_start
+50.129148|35764|lod_block=1 scene=all mask=0
+50.234352|35764|lod_segment block=1 segment=1 image=143 elapsed_s=0.003 xyz=16.001,2.103,85.184
+53.068532|34144|blocage_ms=2000 etape=xr_debut derniere_image=158
+55.884453|35764|erreur=D3D12 device removed (HRESULT 0x887A0006)
+union_of_measured_spans_per_second: category|second|seconds (not hardware busy)
+CPU|47|0.365904
+CPU|48|0.995618
+CPU|49|0.995507
+CPU|50|0.992774
+CPU|51|0.999333
+CPU|52|1.000000
+CPU|53|1.000000
+CPU|54|1.000000
+CPU|55|0.854576
+GPU.compute|50|0.059425
+GPU.copy|50|0.007902
+GPU.direct|50|0.591043
+benchmark_boundaries_complete=false
+measured_queues=copy,compute,direct
+last_observation_s=55.884453
+status=partial
