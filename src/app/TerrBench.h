@@ -44,9 +44,21 @@ public:
             fruitSources_=BuildUnderstorySources(scene,used,true);
             for(size_t i=0;i<used.size();++i)if(used[i]){
                 auto& source=fruitSources_[i];
-                if(source.mesh>=scene.meshes.ranges.size()||source.boundRadius<=0.f)
-                    Fail("TERR-04 fruit source unavailable");
-                source.tileLayer=64; // existing understory native tile domain
+                if(source.mesh>=scene.meshes.ranges.size()||source.material>=scene.materials.size()||
+                   !std::isfinite(source.boundRadius)||source.boundRadius<=0.f)
+                    Fail("TERR-05 fruit source unavailable");
+                // AppendGeometry already registers the unchanged opaque, two-sided
+                // fruit mesh in MG2. Keep exactly one source and one resident route.
+                // Unlike a tree, this geometry is not a bark/alpha-card assembly.
+                const auto registered=std::count_if(scene.mg2ForestParts.begin(),scene.mg2ForestParts.end(),
+                    [&](const auto& part){return part.mesh==source.mesh&&part.material==source.material;});
+                if(registered!=1||(source.flags&OASIS_INSTANCE_FOREST)==0u||
+                   scene.materials[source.material].alphaMode!=0u)
+                    Fail("TERR-05 fruit MG2 source contract");
+                // Same physical 4x4-cell pages as MG2 broadleaf, instead of
+                // thousands of single-cell native-domain tiles. Producer/cell
+                // identity remains distinct; no second route or canopy pair.
+                source.tileLayer=ExpansionCanopyTileLayer;
             }
             prepared_=true;
             return;
