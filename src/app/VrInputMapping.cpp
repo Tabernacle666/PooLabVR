@@ -153,34 +153,38 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
     const bool aboard=shuttle_&&shuttle_->Active();
     const auto move=input.Vector(StandardVrActions().move);
     if(move.x==0.f&&move.y==0.f)solarEntryBrake_=false;
-    if(raw&&(input.focused||!anchored_)){
+    if(raw){
         const double elapsed=input.solarTime-lastSolarTime_;
         const bool starting=!anchored_||initialPosePending_;
-        const bool continuous=!starting&&!boardShuttle&&!anchorPending_&&!solarRecenterPending_&&trackingContinuous_&&
+        const bool continuous=input.focused&&!starting&&!boardShuttle&&!anchorPending_&&!solarRecenterPending_&&trackingContinuous_&&
             elapsed>0.&&elapsed<=.25;
         if(continuous){
             const auto travel=aboard?shuttle_->Advance(elapsed,solarPassage_,lastSolarRaw_):
                 Locomotion(input,*raw,solarPassage_.TrackingToFrame(*raw),turn);
             if(aboard){locomotionTime_=input.targetDisplayTime;locomotionFocused_=input.focused;}
-            const auto oldPosition=solarPassage_.LocalHead();
-            const auto oldOwner=solarPassage_.Sphere();
+            const auto beforeTurn=solarPassage_.RigRotation();
             solarPassage_.Advance(travel,Sub(raw->p,lastSolarRaw_.p),lastSolarTime_,input,aboard);
             if(building_&&!aboard&&solarPassage_.Sphere()==0u){
-                if(liftStep)building_->RequestLift(solarPassage_.LocalHead(),liftStep);
-                const auto corrected=building_->Move(oldPosition,solarPassage_.LocalHead(),elapsed,
-                    buildingGravity_,oldOwner!=0u||input.crossingCount!=0);
+                if(input.crossingCount)building_->ResetVrBody();
+                if(liftStep)building_->RequestVrLift(solarPassage_.LocalHead(),liftStep);
+                const auto turnDelta=XMMatrixTranspose(beforeTurn)*solarPassage_.RigRotation();
+                const auto corrected=building_->MoveVrBody(solarPassage_.LocalHead(),travel.meters,elapsed,
+                    buildingGravity_,turnDelta);
                 solarPassage_.SetLocalHead(corrected);
             }
             if(aboard)shuttle_->Crossed({input.crossings.data(),input.crossingCount});
             trackingRevision_+=input.crossingCount;
         }else{
+            const bool revision=starting||boardShuttle||anchorPending_||solarRecenterPending_||
+                trackingContinuous_!=input.focused||(input.focused&&(elapsed<=0.||elapsed>.25));
             if(boardShuttle||starting){
+                if(building_)building_->ResetVrBody();
                 const auto spawn=boardShuttle?shuttle_->ParkingPose(input.solarTime):
                     initialPosePending_?initialPose_:SolarOasisApproach(input.solarTime);
                 solarPassage_.Start(spawn,*raw,input.solarTime);
             }else{
                 const auto before=solarPassage_.LocalHead();
-                solarPassage_.Resume(lastSolarRaw_,*raw,input,solarRecenterPending_,!aboard);
+                solarPassage_.Resume(lastSolarRaw_,*raw,input,solarRecenterPending_,!aboard,anchorPending_);
                 if(solarRecenterPending_){
                     const auto after=solarPassage_.LocalHead();
                     char line[320];std::snprintf(line,sizeof(line),"pedestrian_recenter xr=%llu before=%.3f,%.3f,%.3f after=%.3f,%.3f,%.3f continent_steps=%u\r\n",
@@ -188,13 +192,16 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
                         building_?building_->ContinentSteps():0u);DiagnosticLine(line);
                 }
                 if(aboard){
-                    shuttle_->Reanchor(lastSolarRaw_,*raw);
+                    if(anchorPending_)shuttle_->Reanchor(lastSolarRaw_,*raw);
                     shuttle_->Crossed({input.crossings.data(),input.crossingCount});
                 }
             }
+            if(building_&&!aboard&&solarPassage_.Sphere()==0u&&!building_->VrBodyReference())
+                solarPassage_.SetLocalHead(building_->MoveVrBody(solarPassage_.LocalHead(),{},0.,
+                    buildingGravity_,XMMatrixIdentity()));
             anchored_=true;initialPosePending_=anchorPending_=solarRecenterPending_=false;
             locomotionTime_=input.targetDisplayTime;locomotionFocused_=input.focused;
-            ++trackingRevision_;
+            if(revision)++trackingRevision_;
         }
         lastSolarRaw_=*raw;
     }
@@ -219,6 +226,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         aboard=shuttle_->Active();
         if(aboard!=wasAboard){
             boardShuttle=aboard;
+            if(building_)building_->ResetVrBody();
             if(!aboard)solarPassage_.LevelRig();
             if(orbit_)orbit_->Suspend();
             ++trackingRevision_;
@@ -247,20 +255,25 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         SolarFrame(input,raw,trackingToWorld,turn,recenter,boardShuttle,liftStep);
         return false;
     }
-    if(recenter)anchorPending_=true;
+    if(recenter){
+        if(raw&&anchored_&&!anchorPending_&&!initialPosePending_)
+            lastHead_=TransformPoint(raw->p,XMLoadFloat4x4(&trackingToWorld));
+        anchorPending_=true;
+    }
     if(raw){
         const bool reanchor=anchorPending_||!anchored_;
         const bool continuous=input.focused&&trackingContinuous_&&hasLastHead_&&!reanchor;
-        if(reanchor)Anchor(*raw,stage,trackingToWorld);
-        else if(spectacleEnabled_&&hasLastHead_&&!continuous)
-            ReanchorTracking(trackingToWorld,*raw,lastHead_,spectacle_.UnitsPerMeter());
+        if(reanchor){
+            if(initialPosePending_&&building_)building_->ResetVrBody();
+            Anchor(*raw,stage,trackingToWorld);
+        }
 
         const auto transform=XMLoadFloat4x4(&trackingToWorld);
         const auto travel=Locomotion(input,*raw,transform,turn);
+        const float units=spectacleEnabled_?spectacle_.UnitsPerMeter():1.f;
+        const auto shift=Scale(travel.meters,units);
         if(travel.yaw!=0.f||Dot(travel.meters,travel.meters)>0.f){
             const auto head=TransformPoint(raw->p,transform);
-            const float units=spectacleEnabled_?spectacle_.UnitsPerMeter():1.f;
-            const auto shift=Scale(travel.meters,units);
             XMStoreFloat4x4(&trackingToWorld,transform*XMMatrixTranslation(-head.x,0,-head.z)*
                 XMMatrixRotationY(travel.yaw)*XMMatrixTranslation(head.x+shift.x,shift.y,head.z+shift.z));
         }
@@ -278,9 +291,11 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
             const auto now=input.targetDisplayTime;
             const double dt=buildingTime_?double(now-buildingTime_)*1.e-9:0.;
             buildingTime_=now;
-            if(continuous&&liftStep&&spectacle_.Inside())building_->RequestLift(input.head.p,liftStep);
-            if(spectacle_.Inside()&&!input.crossingCount){
-                const auto corrected=building_->Move(lastHead_,input.head.p,dt,buildingGravity_,!continuous);
+            if(!spectacle_.Inside()||input.crossingCount)building_->ResetVrBody();
+            if(continuous&&liftStep&&spectacle_.Inside())building_->RequestVrLift(input.head.p,liftStep);
+            if(spectacle_.Inside()&&!input.crossingCount&&(continuous||!building_->VrBodyReference())){
+                const auto corrected=building_->MoveVrBody(input.head.p,shift,continuous?dt:0.,buildingGravity_,
+                    XMMatrixRotationY(travel.yaw));
                 const auto correction=Sub(corrected,input.head.p);
                 XMStoreFloat4x4(&trackingToWorld,XMLoadFloat4x4(&trackingToWorld)*
                     XMMatrixTranslation(correction.x,correction.y,correction.z));
@@ -303,6 +318,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     return false;
 }
 void StandardVrInput::Event(TrackingEvent event){
+    if(event==TrackingEvent::ReferenceSpaceRebased){++trackingRevision_;return;}
     trackingContinuous_=false;
     if(event==TrackingEvent::SessionStopped){locomotionTime_=0;locomotionFocused_=false;nextStanceStep_=0;}
     else anchorPending_=true;

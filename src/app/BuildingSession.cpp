@@ -19,6 +19,7 @@
 namespace OASIS {
 namespace {
 using namespace Buildings;
+// Nominal collision-body reference above the feet; not a tracked eye constraint.
 constexpr float EyeHeight=1.52f,Radius=.25f;
 constexpr float Pi=3.14159265358979323846f;
 uint64_t HallDecorKey(uint64_t definitionId,int level){
@@ -1481,7 +1482,7 @@ void BuildingSession::Repair(uint64_t id,JointKind kind,PatchQuality quality,uin
     });
 }
 void BuildingSession::Tick(WorldRegistry& world,XMFLOAT3 head,float dt,
-                           XMFLOAT3 forward,float farMeters){
+                           XMFLOAT3 forward,float farMeters,std::optional<XMFLOAT3> bodyReference){
     AdvanceLifts(world,dt);
     PrepareRooms(world,head,head,forward,farMeters);
     const auto ready=[](const auto& f){return f.valid()&&f.wait_for(std::chrono::seconds(0))==std::future_status::ready;};
@@ -1501,7 +1502,7 @@ void BuildingSession::Tick(WorldRegistry& world,XMFLOAT3 head,float dt,
     if(!candidate_){StartBreach();return;}
     auto& next=*candidate_;
     if(!next.changed){status_=next.status;activeBreaches_.clear();candidate_.reset();return;}
-    auto feet=Local(head);feet.y-=EyeHeight;
+    auto feet=Local(bodyReference.value_or(head));feet.y-=EyeHeight;
     for(const auto& sector:next.sectors){
         if(next.onlyRemoves)break;
         if(std::abs(definition_.Elevation(sector.level)-feet.y)>4.f)continue;
