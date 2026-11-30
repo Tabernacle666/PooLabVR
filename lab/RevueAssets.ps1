@@ -26,7 +26,8 @@ if (!$blender) {
                 throw "SHA-256 incorrect pour $zip."
             }
             Write-Host 'Extraction de Blender portable...'
-            Expand-Archive -LiteralPath $archive -DestinationPath $staging
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [System.IO.Compression.ZipFile]::ExtractToDirectory($archive, $staging)
             $extracted = Join-Path $staging $package
             if (!(Test-Path -LiteralPath (Join-Path $extracted 'blender.exe') -PathType Leaf)) {
                 throw 'blender.exe absent du ZIP.'
