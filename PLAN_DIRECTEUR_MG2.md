@@ -2,6 +2,8 @@
 Document de travail actif. Révision initiale : 29 novembre 2026.
 Source de vérité des décisions MG2, à tenir à jour à chaque intervention. Les plans TERR et LOD antérieurs sont historiques là où ils contredisent ce document. Respecter `le parfait assistant au createur.md`. Main uniquement, un commit cohérent par intervention, aucun reset destructif.
 
+> **Nouvelle revue indépendante demandée par le créateur :** [DOSSIER_WORK_OASIS.md](DOSSIER_WORK_OASIS.md). Le présent plan et E01–E08 sont des preuves historiques, pas une obligation de conserver MG2, les seuils ou l'architecture. L'expérience audiovisuelle immersive et interactive du joueur est l'invariant produit. Les contraintes du plan restent celles des expériences historiques ; la revue peut les remettre en cause. Aucun chantier moteur ouvert pendant la revue.
+
 ## 1. Objectif produit et invariants
 - OASIS commercialisable, VR Quest 3S à 72 Hz (13,889 ms par image), RTX 5060 Ti 16 Go ; qualité visuelle, interaction et destruction persistante. Pas de suppression d'éléments du monde pour atteindre un chiffre.
 - Une seule vérité canonique : objets, composants, matériaux, identité, transformations locales, état, propriétaire, révision. Hiérarchie sémantique (vis > ordinateur > bureau > étage > immeuble > quartier > ville) distincte de la hiérarchie GPU. Pas de BLAS imbriqués.
