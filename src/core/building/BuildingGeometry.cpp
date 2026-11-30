@@ -680,14 +680,16 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
         }
         if(d.leanNative){
             const auto b=room.bounds;
-            const bool front=b.front<=.65f,rear=b.back>=d.depth-.65f;
-            if((!front&&!rear)||(b.right-b.left)*d.xScale<1.65f||b.back-b.front<1.75f)continue;
-            // Only rooms actually adjoining an existing external glazed span.
+            // LEAN keeps the street-facing interior only. Do not generate
+            // rear room shells, furniture, fixtures or room lights. Exterior
+            // glazing and structural envelope are unchanged.
+            if(b.front>.65f||(b.right-b.left)*d.xScale<1.65f||b.back-b.front<1.75f)continue;
+            // Only rooms actually adjoining an existing front glazed span.
             const bool visible=std::any_of(sector.parts.begin(),sector.parts.end(),[&](const Part& pane){
                 if(!pane.facade||pane.material!=Material::Glass)return false;
                 const auto& q=pane.bounds;
                 const float z=(q.lo.z+q.hi.z)*.5f;
-                return ((front&&z<=.45f)||(rear&&z>=d.depth-.45f))&&
+                return z<=.45f&&
                     std::min(b.right,q.hi.x)>std::max(b.left,q.lo.x);
             });
             if(!visible)continue;

@@ -15,3 +15,8 @@ Les assets sont importés une fois, les placements utilisent la résidence exist
 - Aucun nouveau bureau dans une ancienne salle de réunion, boutique, suite ou autre programme. Seuls les anciens hôtes de bureau Office/Research/Reception au-dessus du sol et en façade peuvent porter le mobilier original. Les autres volumes existants restent vides, sans porte ajoutée ni luminaire.
 - Aucun plafond arbitraire ni partage des sources lumineuses. Chaque bureau meublé conservé garde son luminaire et sa source lumineuse. Les volumes vidés ne génèrent ni luminaire ni source. Éclairage extérieur inchangé.
 - `lean_inventory` compte les vrais hôtes du mobilier, portes et plafonniers des deux variantes, sans assimiler toutes les pièces à des bureaux. Les recettes de sanitaires ne sont plus générées. Le cache campus standard ne reçoit jamais les assets partiels LEAN.
+
+## Périmètre façade avant
+- LEAN conserve uniquement les pièces côté rue (front <= 0,65 m, vitrage avant). Aucun intérieur arrière généré : ni cloison de pièce, ni mobilier, ni porte, ni luminaire, ni lumière de pièce. Enveloppe, vitrages arrière, dalles et toit inchangés.
+- Sur le plan initial, prévision de 191 bureaux meublés avant, 0 arrière (contre 191 + 197 auparavant). Les cinq GLB originaux restent intacts. Aucune redistribution de mobilier, aucun plafond d'éclairage, aucun changement de moteur. L'arrière vitré donne désormais sur un volume vide.
+- Ce périmètre est fixe dans le patrimoine LEAN; il ne dépend pas du regard ni de la distance. Le mode historique reste uniquement pour le benchmark comparatif. Décompte exact à confirmer par lean_inventory, compilation et VR non exécutées.
