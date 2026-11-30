@@ -1,0 +1,10 @@
+﻿{
+    "mode":  "terr",
+    "revision":  "f0891a26fc2a5b3db98c0d1fe5d65c89eafc4847",
+    "checkout_revision":  "f0891a26fc2a5b3db98c0d1fe5d65c89eafc4847",
+    "exe_sha256":  "3184C736BA6469B44DAF7603DF98630D75436DA018E526340116AF1B21F90064",
+    "build_compatibility":  "exact_revision",
+    "dirty":  "0",
+    "exit_code":  -1073740791,
+    "date":  "2026-11-30T10:19:32.0279411-05:00"
+}
