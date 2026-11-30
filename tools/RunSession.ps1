@@ -17,7 +17,7 @@ try {
     $branch = (& git branch --show-current).Trim()
     if ($LASTEXITCODE -ne 0 -or $branch -notin @('main','lab/vehicules')) { throw 'Ce lanceur exige main ou lab/vehicules.' }
     if ($vehicleSession) {
-        if ($Vehicle -notin @('bike','bigred')) { throw "Vehicule non raccorde : $Vehicle. Utiliser bike ou bigred." }
+        if ($Vehicle -notin @('bike','bigred','truck')) { throw "Vehicule inconnu : $Vehicle." }
         if ($Nsight -or $VerboseRtx) { throw 'Cette session utilise le journal vehicule.' }
     }
     if ($Build) {

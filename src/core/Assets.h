@@ -122,6 +122,7 @@ struct SceneData {
     std::vector<SamplerData> samplers;
     std::vector<SceneNode> nodes;std::vector<uint32_t> nodeOrder;std::vector<BoneBinding> bones;std::vector<float> weights;std::vector<AnimationClip> animations;
     std::vector<std::string> nodeNames;
+    const std::vector<float>* liveMorphWeights{};
     const std::vector<SceneNode>* liveNodePoses{}; // Read on the render thread before Prepare.
     std::vector<std::string> materialNames;
     std::vector<std::string> meshNodeNames;

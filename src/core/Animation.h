@@ -8,6 +8,7 @@ class SceneAnimation {
 
     std::vector<SceneNode> baseNodes_,nodes_;
     const std::vector<SceneNode>* liveNodePoses_{};
+    const std::vector<float>* liveMorphWeights_{};
     std::vector<uint32_t> nodeOrder_;
     std::vector<BoneBinding> bindings_;
     std::vector<float> baseWeights_,weights_;

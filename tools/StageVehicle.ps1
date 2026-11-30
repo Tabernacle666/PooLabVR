@@ -1,15 +1,17 @@
 # Stage the selected GLB and rig metadata for the vehicle session.
-param([Parameter(Mandatory=$true)][ValidateSet('bike','bigred')][string]$Vehicle)
+param([Parameter(Mandatory=$true)][ValidateSet('bike','bigred','truck')][string]$Vehicle)
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
 $package = switch ($Vehicle) {
     'bike' { @{Archive='PATCH-013-xl500r-1982.zip';Model='xl500r-1982'} }
     'bigred' { @{Archive='PATCH-014-atc250es-1985.zip';Model='atc250es-1985'} }
+    'truck' { @{Archive='PATCH-019-f150-1994';Model='f150-1994-chassis'} }
 }
 $archive = Join-Path (Join-Path $repo 'patches') $package.Archive
 $cache = Join-Path $repo 'build\vehicle-lab'
-$hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+$hashSource = if ($Vehicle -eq 'truck') { Join-Path $archive 'archive.json' } else { $archive }
+$hash = (Get-FileHash -LiteralPath $hashSource -Algorithm SHA256).Hash.ToLowerInvariant()
 $destination = Join-Path $cache ("$Vehicle-" + $hash)
 $files = @("$($package.Model).glb", "$($package.Model)-rig.json")
 
@@ -17,8 +19,17 @@ if (!(Test-Path -LiteralPath $destination -PathType Container)) {
     $temporary = Join-Path $cache ([guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $temporary -Force | Out-Null
     try {
-        # Python zipfile also handles ZIP LZMA used by the asset catalogue.
-        $extract = @'
+        if ($Vehicle -eq 'truck') {
+            $unpacked = Join-Path $temporary 'unpacked'
+            & py -3 (Join-Path $archive 'Reconstituer.py') --destination $unpacked | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw 'Extraction impossible : PATCH-019.' }
+            foreach ($file in $files) {
+                Move-Item -LiteralPath (Join-Path $unpacked $file) -Destination $temporary
+            }
+            Remove-Item -LiteralPath $unpacked -Recurse -Force
+        } else {
+            # Python zipfile also handles ZIP LZMA used by the asset catalogue.
+            $extract = @'
 import sys
 from zipfile import ZipFile
 
@@ -28,8 +39,9 @@ with ZipFile(sys.argv[1]) as archive:
             raise ValueError('Empty asset: ' + name)
         archive.extract(name, sys.argv[2])
 '@
-        & py -3 -c $extract $archive $temporary @files
-        if ($LASTEXITCODE -ne 0) { throw "Extraction impossible : $archive" }
+            & py -3 -c $extract $archive $temporary @files
+            if ($LASTEXITCODE -ne 0) { throw "Extraction impossible : $archive" }
+        }
         try { [IO.Directory]::Move($temporary, $destination) }
         catch [IO.IOException] {
             if (!(Test-Path -LiteralPath $destination -PathType Container)) { throw }

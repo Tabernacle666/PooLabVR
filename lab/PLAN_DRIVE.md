@@ -10,7 +10,7 @@
 
 `drive` donne les commandes du véhicule au joueur. `demo` lance un parcours reproductible et laisse le joueur observer avec le suivi de tête OpenXR. Les deux modes utilisent le même terrain, le même véhicule, la même simulation et le même rig. Seule la source des commandes de conduite change. La démo journalise le véhicule, le scénario, la révision, les temps de frame et les événements de conduite pour l'analyse. Elle se termine à la fin de son parcours et garde le journal. Chaque commande choisit un véhicule par session.
 
-Ordre de livraison : bike, bigred, truck. Bike et Big Red sont raccordés au moteur. Le Ford attend son intégration.
+Ordre de livraison : bike, bigred, truck. Bike, Big Red et Ford partagent le lanceur et la boucle VR.
 
 ## Première livraison · Honda XL500R 1982
 
@@ -58,8 +58,25 @@ Les réductions du manuel d'atelier sont conservées. Primaire 65/27, finale (19
 
 [Manuel d’atelier Honda ATC250ES](https://www.emanualonline.com/motorbikes/honda/atc-series/atc-250/atc250es-big-red-service-manual-repair-1985-1987-atc-250es-emo-34107)
 
+## Ford F-150 XL 1994
+
+`pull_compile_run.bat drive truck` extrait et vérifie les volumes du PATCH-019 via Python 3.12 ou ultérieur. Après compilation, `run.bat drive truck` donne les commandes du châssis; `run.bat demo truck` déroule l'essai de 32 secondes. Le joueur s'assoit à gauche, derrière le volant. Le modèle reste un châssis nu.
+
+| Entrée Quest | Fonction |
+|---|---|
+| Rotation du plan dessinée par la ligne entre les poignets | Volant |
+| Stick droit vers l'avant | Accélérateur |
+| Gâchette gauche / droite | Embrayage / frein |
+| Stick gauche haut / bas, embrayage enfoncé | Monter / descendre un rapport |
+| Stick gauche vers le bas au neutre, arrêté, embrayage enfoncé | Marche arrière |
+| Clic stick gauche | Recentrer le siège et les mains |
+
+La M5OD-R2 utilise 3,90 / 2,25 / 1,49 / 1,00 / 0,80 et 3,39 en marche arrière. Le pont suit le 39/11 du rig. Le modèle calcule le régime du moteur, les vitesses des arbres et des roues. La courbe de couple, la masse et l'adhérence sont des réglages de labo. Le terrain est plat, sans charge de suspension simulée. Le journal contient les marqueurs `truck_frame` et `truck_end`.
+
+[Rapports M5OD-R2](https://www.f150hub.com/trans/m5od-r2.html)
+
 ## Validation
 
 Depuis la racine du worktree, lancer `pull_compile_run.bat drive bike`. Orienter le casque et les poignets comme en position de conduite, puis cliquer le stick gauche pour recentrer au besoin. Au point mort, presser l'embrayage et pousser le stick gauche vers le bas pour passer en première. Relâcher progressivement la gâchette en ouvrant les gaz. Une fois l'essai terminé, lancer `run.bat demo bike`. Le scénario de 25 secondes écrit le journal `diagnostics/sessions/*-demo-*/OASIS.log`, avec les lignes `bike_frame` et `bike_end`. Le lanceur conserve les journaux localement.
 
-Vérifier les cinq réductions à régime connu, l'absence de traction au neutre, le démarrage progressif à l'embrayage, les deux freins, la perte de suivi et la continuité de la chaîne. Faire ensuite une session Quest avec démarrage, changements de rapports, freinage et arrêt. Relever le temps de frame et confirmer l'échelle de déplacement et le braquage en stéréo. Ajouter ensuite le F‑150 avec le rig PATCH-019 et son interface de régimes indépendants.
+Vérifier les cinq réductions à régime connu, l'absence de traction au neutre, le démarrage progressif à l'embrayage, les deux freins, la perte de suivi et la continuité de la chaîne. Faire ensuite une session Quest avec démarrage, changements de rapports, freinage et arrêt. Relever le temps de frame et confirmer l'échelle de déplacement et le braquage en stéréo.

@@ -13,6 +13,7 @@
 #include "VrInputMapping.h"
 #include "VehicleBikeSession.h"
 #include "VehicleBigRedSession.h"
+#include "VehicleTruckSession.h"
 #include "OrbitTool.h"
 #include "BuildingTour.h"
 #include "Mg2Catalog.h"
@@ -2889,6 +2890,8 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             result=RunVehicleVr<VehicleLab::BikeSession>(stop,frameSeen,input,jobs,demo,"bike");
         else if(!std::wcscmp(model,L"bigred"))
             result=RunVehicleVr<VehicleLab::BigRedSession>(stop,frameSeen,input,jobs,demo,"bigred");
+        else if(!std::wcscmp(model,L"truck"))
+            result=RunVehicleVr<VehicleLab::TruckSession>(stop,frameSeen,input,jobs,demo,"truck");
         else Fail("Vehicle not connected");
         jobs.Stop();
         return result;
