@@ -147,6 +147,7 @@ Graphics::DepthMode Graphics::RequestedDepthMode()const{
 Graphics::DepthMode Graphics::ActiveDepthMode()const{
     return impl_->depthHybridActive?DepthMode::Hybrid:impl_->depthSplitActive?DepthMode::Selective:DepthMode::Baseline;
 }
+void Graphics::SetGpuTimestampTiming(bool enabled){impl_->gpuTimestampTiming=enabled;}
 void Graphics::EnableSphereBaselineTiming(bool scenePasses){
     impl_->sphereBaselineTiming=true;
     impl_->scenePassTiming=scenePasses;

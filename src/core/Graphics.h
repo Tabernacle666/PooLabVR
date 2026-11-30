@@ -207,6 +207,8 @@ public:
     DlssScaleControl GetDlssScaleControl()const;
     void SetDlssDiagnostic(bool enabled);
     void EnableSphereBaselineTiming(bool scenePasses=false);
+    // Before Configure: disable timestamp command injection, not CPU observation.
+    void SetGpuTimestampTiming(bool enabled);
     void EnableDepthDiagnostics();
     enum class DepthMode { Baseline, Selective, Hybrid };
     DepthMode RequestedDepthMode()const;

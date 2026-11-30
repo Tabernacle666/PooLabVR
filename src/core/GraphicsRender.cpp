@@ -34,6 +34,9 @@ float Halton(uint32_t index,uint32_t base){
         };
         startupFences("begin");
         const bool measureRender=developerMode||dlssDiagnosticEnabled||sphereBaselineTiming||depthDiagnosticEnabled;
+        // CPU clocks remain active; no query heaps, EndQuery, ResolveQueryData
+        // or timing-tail command lists when the timestamp experiment is off.
+        const bool measureGpu=measureRender&&gpuTimestampTiming;
         const int64_t cpuRenderStart=measureRender?QpcCounter():0;
         forestStatus.traceRenderFrame=outputFrame.input.frameId;
         forestStatus.traceResidentMs=forestStatus.traceForestMs=forestStatus.traceRayMs=forestStatus.traceGraphMs=0.f;
@@ -43,7 +46,7 @@ float Halton(uint32_t index,uint32_t base){
         forestStatus.traceHudTick=false;
         const auto traceClock=[&]{return measureRender?QpcCounter():int64_t(0);};
         const auto traceMs=[](int64_t start){return start?float(1000.*QpcSeconds(QpcCounter()-start)):0.f;};
-        if(measureRender){
+        if(measureGpu){
             if(!timerInitialized){
                 timerInitialized=true;
                 D3D12_FEATURE_DATA_D3D12_OPTIONS3 options{};
@@ -3079,7 +3082,7 @@ float Halton(uint32_t index,uint32_t base){
         };
         bool recordTiming=false;
         uint32_t dlssBatch=Invalid;
-        if(measureRender){
+        if(measureGpu){
             std::array<uint32_t,GraphQueueCount> counts{};
             for(const auto& batch:frameGraph.executionBatches){
                 auto& count=counts[QI(batch.queue)];
