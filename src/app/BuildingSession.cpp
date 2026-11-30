@@ -456,35 +456,6 @@ void BuildingSession::WriteLeanInventory(const Mg2Catalog& catalog)const{
     std::snprintf(line,sizeof(line),"lean3_hall_floor letter=%llu target_parts=%zu other_ceramic_parts=%zu material=%u exterior_margin_m=0.5 hall_parts=%zu other_floor_parts=%zu\r\n",
         static_cast<unsigned long long>(definition_.id),interiorFloorParts,otherCeramicParts,interiorCeramicFloorMaterial_,hallFloorParts,interiorFloorParts-hallFloorParts);
     DiagnosticLine(line);
-    // Report the actual baked source states, using the same policy as BuildSector.
-    size_t eligible=0,longViews=0,shortViews=0,uncertain=0,excluded=0,savedDamage=0;
-    size_t openBefore=0,closedBefore=0,openAfter=0,closedAfter=0,closedByPolicy=0,openedByPolicy=0;
-    size_t mismatch=0;
-    for(const auto& source:sources_){
-        if(!source)continue;
-        for(const auto& leaf:source->parts){
-            if(!leaf.officeDoor)continue;
-            const auto decision=DecideOfficeDoor(definition_,plan_,*source,leaf);
-            const bool actualOpen=!leaf.solid;
-            openBefore+=decision.historicalOpen;closedBefore+=!decision.historicalOpen;
-            openAfter+=actualOpen;closedAfter+=!actualOpen;
-            switch(decision.sightline){
-            case DoorSightline::Long:
-                ++eligible;++longViews;closedByPolicy+=decision.historicalOpen&&!actualOpen;
-                mismatch+=actualOpen;break;
-            case DoorSightline::Short:
-                ++eligible;++shortViews;openedByPolicy+=!decision.historicalOpen&&actualOpen;
-                mismatch+=!actualOpen;break;
-            case DoorSightline::Uncertain:++eligible;++uncertain;break;
-            case DoorSightline::SavedDamage:++savedDamage;++excluded;break;
-            case DoorSightline::Excluded:++excluded;break;
-            }
-        }
-    }
-    std::snprintf(line,sizeof(line),"lean3_doors letter=%llu audit_only=0 eligible=%zu long=%zu short=%zu uncertain=%zu excluded=%zu open_before=%zu closed_before=%zu open_after=%zu closed_after=%zu changed_closed=%zu changed_open=%zu saved_damage=%zu mismatch=%zu\r\n",
-        static_cast<unsigned long long>(definition_.id),eligible,longViews,shortViews,uncertain,excluded,
-        openBefore,closedBefore,openAfter,closedAfter,closedByPolicy,openedByPolicy,savedDamage,mismatch);
-    DiagnosticLine(line);
     for(size_t i=0;i<heroes.size();++i){
         std::snprintf(line,sizeof(line),"lean_hero letter=%llu slot=%zu instances=%zu\r\n",static_cast<unsigned long long>(definition_.id),i,heroes[i]);
         DiagnosticLine(line);

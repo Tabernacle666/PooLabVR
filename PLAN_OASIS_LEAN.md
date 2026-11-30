@@ -15,7 +15,7 @@ Capture II-E.2 : diagnostics/sessions/20261130-102519-227-chokepoint-35104/OASIS
 | III-C | Luminaire plat 24 x 48 pouces (609,6 x 1219,2 mm), diffuseur blanc rugueux intégré à la tuile du plafond suspendu, sans mesh additionnel; lumière projetée conservée | Retenu : gain majeur, visuel amélioré; réserve inventaire et journal |
 | III-D | Marbre RDC : conserver les réflexions intérieures; depuis l'extérieur ne pas calculer les réflexions intérieures visibles par transmission; pas de nouveau reflet de forêt | Retenu : aucune régression visuelle signalée, creux médian résorbé; causalité non isolée |
 | III-D.1 | Tous les sols intérieurs en céramique : même politique de réflexion; cloisons mates | Retenu : 47/47, performance stable; réserve crash démarrage à froid |
-| III-E | Portes stratégiques, état initial déterministe selon les chaînes de visibilité; destructible, pas de changement selon la caméra | Validé Windows, états stratégiques conservés |
+| III-E | Portes stratégiques | Annulé sur ordre créateur : états sources non probants visuellement; reporté |
 | III-F | Stores verticaux blancs en plastique, lame canonique répétée aux 10 cm, trois états (fermés, pivotés, tirés sur le côté); compositions mutualisées | À faire |
 | III-G | Optique des accessoires, étude effectuée et proposition acceptée | À faire |
 | III-H | Résidence granulaire des corridors, sanitaires, locaux techniques | À faire |
@@ -89,3 +89,6 @@ III-H : sections de corridor plutôt qu'une résidence collective d'étage, pré
 
 ## Handoff
 Après chaque livraison : donner le hash main, le test à lancer (benchmark_lean.bat sauf justification spécifique), et le texte à copier à l'agent suivant. Attendre le hash de capture et retour visuel avant le lot suivant. Documenter mesures et régressions, jamais de gain inventé. Les lots III-D/E/F nécessitent aussi un contrôle visuel intérieur et extérieur approprié.
+
+## III-E — annulé, reporté
+Le créateur indique que les portes de bureaux ont historiquement été visibles ouvertes, battants sur Z et cadres sur X. Les compteurs `solid` (280/264 -> 251/293) ne démontrent pas la fermeture réelle. Revenir exactement aux trois fichiers moteur de III-D.1 932dee8233ec70fc3e1b07438f782e7c2b9fc855; conserver la capture 7a977673 et toutes les décisions. Avant reprise, mesurer les sommets transformés du battant et du cadre effectivement publiés (orientation X/Z, recouvrement, absents, résidence), pas uniquement les volumes de collision. Le modèle source b64 présente un battant parallèle à X; pipeline final non vérifié. III-F autorisé sans attendre III-E.
