@@ -1,0 +1,10 @@
+﻿{
+    "mode":  "chokepoint",
+    "revision":  "c6794c26918ee10663802a34a150666caa977669",
+    "checkout_revision":  "c6794c26918ee10663802a34a150666caa977669",
+    "exe_sha256":  "D82AA4B77561903B479991C3A2B3B55125DE28D0974E59A3C327EA76E3721A83",
+    "build_compatibility":  "exact_revision",
+    "dirty":  "0",
+    "exit_code":  0,
+    "date":  "2026-11-30T07:55:23.4043134-05:00"
+}
