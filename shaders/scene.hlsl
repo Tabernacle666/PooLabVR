@@ -716,6 +716,26 @@ float3 MappedSurfaceNormal(Surface s,float3 n,float3 world,float2 uv0,float2 uv1
     return normalize(tangent*xy.x+bitangent*xy.y+n*sqrt(saturate(1-dot(xy,xy))));
 }
 #include "reflection_hit.hlsli"
+
+// LEAN III-D: classify conservatively with the existing camera-only
+// building envelopes. Both eyes must be outside every expanded envelope.
+// Missing or empty bounds, a boundary, or an interior eye retain full detail.
+bool HallFloorCameraCertainlyOutside(){
+    const uint descriptor=DomainResource(ResourceDomainVisibility,VisibilityBuildingBoxes);
+    if(descriptor==0xffffffffu||ViewCount==0u||ViewCount>MaxViews)return false;
+    StructuredBuffer<BuildingOcclusionBox> boxes=ResourceDescriptorHeap[descriptor];
+    uint count,stride;boxes.GetDimensions(count,stride);
+    if(count==0u)return false;
+    const float margin=.5f; // Native scene coordinates are metres.
+    [loop]for(uint b=0u;b<count;++b){
+        const BuildingOcclusionBox box=boxes[b];
+        [loop]for(uint view=0u;view<ViewCount;++view){
+            const float3 p=eye[view].xyz;
+            if(all(p>=box.lo.xyz-margin)&&all(p<=box.hi.xyz+margin))return false;
+        }
+    }
+    return true;
+}
 // The prepass writes depth. Color passes only read it, including alpha-masked surfaces.
 [earlydepthstencil]
 ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
@@ -1035,6 +1055,11 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
             roughness<reflectionSettings.x&&reflectionSettings.y>0.f&&RayInstanceCount!=0;
         if(s.opticalPolicy.x>.5f)OpticalCount(opticalSample,4u);
         if(!traceEligible)detail=0.f;
+        // The hall finish retains the exact interior BRDF, direct specular and
+        // reflection path. Outside, use the existing broad environment only.
+        [branch]if(traceEligible&&detail>0.f&&s.opticalPolicy.x>1.5f){
+            if(HallFloorCameraCertainlyOutside())detail=0.f;
+        }
         const bool indoors=s.extra.w==7u||s.extra.w==9u||roomRadiance.w>0.f;
         const float3 environment=indoors?roomRadiance.rgb:
             lerp(float3(.018f,.021f,.025f),float3(.035f,.049f,.075f),

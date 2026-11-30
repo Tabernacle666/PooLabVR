@@ -101,6 +101,7 @@ struct Part {
     uint64_t paneRoom{},paneFixture{};
     Material paneLens{Material::LampOff};
     bool ceilingFixture{},officeDoor{},fireExtinguisher{},bathroomFixture{},technicalPlaceholder{};
+    bool hallFloor{}; // RDC lobby/concierge finish only; copied by clipping and damage
     bool operator==(const Part&)const=default;
 };
 

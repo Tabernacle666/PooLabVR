@@ -625,7 +625,10 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
         case Use::Lounge:floorFinish=Material::Floor;break;
         default:break;
         }
+        const size_t finishBegin=sector.parts.size();
         a.Layer(b,y+.006f,y+.018f,floorFinish,false);
+        if(l==0&&(room.use==Use::Lobby||room.use==Use::Concierge))
+            for(size_t i=finishBegin;i<sector.parts.size();++i)sector.parts[i].hallFloor=true;
         sector.mounts.push_back({floorHost,room.id,b,y+.018f});
         a.Layer(b,ceiling,ceiling+.05f,penthouse?Material::BlackCeiling:Material::Ceiling);
         RoomLighting(a,b,y,ceiling,d.seed^room.variant^room.id,penthouse,d.xScale);
