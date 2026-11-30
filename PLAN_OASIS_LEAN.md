@@ -13,5 +13,5 @@ Les assets sont importés une fois, les placements utilisent la résidence exist
 
 ## Correction soustractive
 - Aucun nouveau bureau dans une ancienne salle de réunion, boutique, suite ou autre programme. Seuls les anciens hôtes de bureau Office/Research/Reception au-dessus du sol et en façade peuvent porter le mobilier original. Les autres volumes existants restent vides, sans porte ajoutée ni luminaire.
-- Maximum une lumière intérieure calculée par étage et par lettre (150 pour le logo entier); choix de la façade alterné par étage. Les autres luminaires conservés sont les GLB émissifs d'origine. Ce plafond est une hypothèse de budget à valider visuellement, pas un résultat mesuré.
+- Aucun plafond arbitraire ni partage des sources lumineuses. Chaque bureau meublé conservé garde son luminaire et sa source lumineuse. Les volumes vidés ne génèrent ni luminaire ni source. Éclairage extérieur inchangé.
 - `lean_inventory` compte les vrais hôtes du mobilier, portes et plafonniers des deux variantes, sans assimiler toutes les pièces à des bureaux. Les recettes de sanitaires ne sont plus générées. Le cache campus standard ne reçoit jamais les assets partiels LEAN.
