@@ -5,12 +5,14 @@
 | Véhicule | Conduite libre en VR | Démo automatique et benchmark |
 |---|---|---|
 | Honda XL500R | `run.bat drive bike` | `run.bat demo bike` |
-| Honda Big Red | `run.bat drive bigred` ou `run.bat bigred` | `run.bat demo bigred` |
-| Ford F-150 | `run.bat drive truck` ou `run.bat truck` | `run.bat demo truck` |
+| Honda Big Red | `run.bat drive bigred` | `run.bat demo bigred` |
+| Ford F-150 | `run.bat drive truck` | `run.bat demo truck` |
 
 `drive` donne les commandes du véhicule au joueur. `demo` lance un parcours reproductible et laisse le joueur observer avec le suivi de tête OpenXR. Les deux modes utilisent le même terrain, le même véhicule, la même simulation et le même rig. Seule la source des commandes de conduite change. La démo journalise le véhicule, le scénario, la révision, les temps de frame et les événements de conduite pour l'analyse. Elle se termine à la fin de son parcours et garde le journal. Chaque commande choisit un véhicule par session.
 
 Ordre de livraison : bike, bigred, truck. Ces commandes sont la cible du plan.
+
+Le module `src/app/VehicleLabControls.h` fournit les réductions exactes, l'état des commandes de la moto et le scénario de démo de 25 secondes. Le branchement au lanceur, à OpenXR et à la simulation reste à faire.
 
 ## Première livraison · Honda XL500R 1982
 
