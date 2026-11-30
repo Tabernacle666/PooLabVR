@@ -1,5 +1,17 @@
 # Conduite VR · labo véhicules
 
+## Commandes du labo
+
+| Véhicule | Conduite libre en VR | Démo automatique et benchmark |
+|---|---|---|
+| Honda XL500R | `run.bat drive bike` | `run.bat demo bike` |
+| Honda Big Red | `run.bat drive bigred` ou `run.bat bigred` | `run.bat demo bigred` |
+| Ford F-150 | `run.bat drive truck` ou `run.bat truck` | `run.bat demo truck` |
+
+`drive` donne les commandes du véhicule au joueur. `demo` lance un parcours reproductible et laisse le joueur observer avec le suivi de tête OpenXR. Les deux modes utilisent le même terrain, le même véhicule, la même simulation et le même rig. Seule la source des commandes de conduite change. La démo journalise le véhicule, le scénario, la révision, les temps de frame et les événements de conduite pour l'analyse. Elle se termine à la fin de son parcours et garde le journal. Chaque commande choisit un véhicule par session.
+
+Ordre de livraison : bike, bigred, truck. Ces commandes sont la cible du plan.
+
 ## Première livraison · Honda XL500R 1982
 
 Commande cible `run.bat drive bike` après compilation via `pull_compile_run.bat drive bike`. Ajouter un mode explicite à LaunchSession.ps1, RunSession.ps1 et SessionLaunch.h. Dans AppSession, réutiliser le terrain permanent de TERR (10 × 10 km) et son échantillonnage de hauteur. Créer la scène de test avec le sol et la moto uniquement et laisser le joueur rouler librement. Démarrer assis sur la moto au point mort. La pose du siège fournit l'ancrage de conduite et OpenXR conserve les six degrés de liberté de la tête. Le mode de conduite est choisi au lancement, sans état monter/descendre ni traitement de locomotion à pied. Les 72 Hz sont à mesurer au casque.
