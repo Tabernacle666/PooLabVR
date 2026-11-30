@@ -38,14 +38,14 @@ struct BikeCommand {
 
 class BikeQuestControls {
     Gear gear_{Gear::Neutral};
-    bool ready_{};
+    bool trackingArmed_{}, shiftArmed_{};
 
 public:
     constexpr BikeCommand Update(const BikeQuestSample& sample) {
         BikeCommand command{};
         command.gear = gear_;
         if (!sample.trackingValid) {
-            ready_ = false;
+            trackingArmed_ = shiftArmed_ = false;
             command.clutch = 1.;
             return command;
         }
@@ -54,10 +54,13 @@ public:
         const double right = Clamp(sample.rightTwist, 0., 1.);
         const double throttle = left > right ? left : right;
         const double shift = Clamp(sample.leftStickY, -1., 1.);
-        if (shift >= -.25 && shift <= .25 && throttle <= .05)
-            ready_ = true;
+        const bool centered = shift >= -.25 && shift <= .25;
+        if (centered && throttle <= .05)
+            trackingArmed_ = true;
+        if (trackingArmed_ && centered)
+            shiftArmed_ = true;
 
-        if (ready_ && (shift >= .65 || shift <= -.65)) {
+        if (shiftArmed_ && (shift >= .65 || shift <= -.65)) {
             const int current = static_cast<int>(gear_);
             const int requested = current + (shift > 0. ? 1 : -1);
             if (requested >= static_cast<int>(Gear::First) &&
@@ -70,8 +73,8 @@ public:
         command.steering = Clamp(sample.steering, -1., 1.);
         command.frontBrake = Clamp(sample.rightTrigger, 0., 1.);
         command.rearBrake = Clamp(-sample.rightStickY, 0., 1.);
-        command.clutch = Clamp(sample.leftTrigger, 0., 1.);
-        command.throttle = throttle;
+        command.clutch = trackingArmed_ ? Clamp(sample.leftTrigger, 0., 1.) : 1.;
+        command.throttle = trackingArmed_ ? throttle : 0.;
         return command;
     }
 };
