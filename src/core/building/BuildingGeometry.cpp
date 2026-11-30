@@ -37,6 +37,14 @@ struct Emit {
     void Layer(Rect r,float lower,float upper,Material material,bool solid=true){
         BoxAt(r.left,lower,r.front,r.right,upper,r.back,material,solid);
     }
+    // Interior ceramic floor finish has a camera-context reflection policy.
+    // Do not infer it from dimensions: clipping and damage retain the source role.
+    void FloorFinish(Rect r,float lower,float upper,Material material,bool solid=true){
+        const auto begin=target.parts.size();
+        Layer(r,lower,upper,material,solid);
+        if(material==Material::Ceramic)
+            for(size_t i=begin;i<target.parts.size();++i)target.parts[i].interiorCeramicFloor=true;
+    }
     void Opening(Rect r,float y,float top,float middle,float width,Material material){
         Layer({r.left,r.front,middle-width*.5f,r.back},y,top,material);
         Layer({middle+width*.5f,r.front,r.right,r.back},y,top,material);
@@ -144,11 +152,13 @@ void Bathroom(Sector& sector,const Definition& d,int level,unsigned wing,uint64_
     const float shaft=wing?d.width-2.75f:9.44f;
     const float door=room.right-.55f/d.xScale;
     Emit bath{sector,id+0x20u},pipes{sector,id+0x80u};
-    bath.Layer(room,y+.004f,y+.029f,Material::Ceramic);
-    bath.Layer({room.left-.09f,room.front,room.left,room.back},y,ceiling,Material::Ceramic);
-    bath.Layer({room.right,room.front,room.right+.09f,room.back},y,ceiling,Material::Ceramic);
-    bath.Layer({room.left-.09f,room.back,room.right+.09f,room.back+.09f},y,ceiling,Material::Ceramic);
-    bath.Opening({room.left,room.front-.09f,room.right,room.front},y,ceiling,door,1.02f/d.xScale,Material::Ceramic);
+    bath.FloorFinish(room,y+.004f,y+.029f,Material::Ceramic);
+    // Whole partition boxes expose both faces: never use glossy porcelain as
+    // a wall substrate. Keep any future tile finish separate from this wall.
+    bath.Layer({room.left-.09f,room.front,room.left,room.back},y,ceiling,Material::Wall);
+    bath.Layer({room.right,room.front,room.right+.09f,room.back},y,ceiling,Material::Wall);
+    bath.Layer({room.left-.09f,room.back,room.right+.09f,room.back+.09f},y,ceiling,Material::Wall);
+    bath.Opening({room.left,room.front-.09f,room.right,room.front},y,ceiling,door,1.02f/d.xScale,Material::Wall);
     // A wood leaf is the stable hinge/portal host. The hero mesh replaces
     // its render silhouette while leaving original collision unchanged.
     bath.BoxAt(door-.51f/d.xScale,y,room.front-.075f,
@@ -626,7 +636,7 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
         default:break;
         }
         const size_t finishBegin=sector.parts.size();
-        a.Layer(b,y+.006f,y+.018f,floorFinish,false);
+        a.FloorFinish(b,y+.006f,y+.018f,floorFinish,false);
         if(l==0&&(room.use==Use::Lobby||room.use==Use::Concierge))
             for(size_t i=finishBegin;i<sector.parts.size();++i)sector.parts[i].hallFloor=true;
         sector.mounts.push_back({floorHost,room.id,b,y+.018f});

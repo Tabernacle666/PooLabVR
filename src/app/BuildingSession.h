@@ -122,7 +122,7 @@ class BuildingSession {
     uint32_t mesh_{},paneMesh_{};
     std::array<uint32_t,size_t(Buildings::Material::Count)> materials_{};
     std::array<uint32_t,4> paneMaterials_{},fixtureMaterials_{};
-    uint32_t hallFloorMaterial_{Invalid};
+    uint32_t interiorCeramicFloorMaterial_{Invalid};
     std::vector<Buildings::Part> movingParts_;
     const BuildingGround* ground_{};
 

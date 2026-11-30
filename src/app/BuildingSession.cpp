@@ -204,8 +204,8 @@ WorldObject BuildingSession::Visual(const Part& part,int level)const{
     // Imported campus furniture and organic trees must not inherit this flag.
     o.flags=BuildingObject|StructuralBoxObject;
     o.mesh=mesh_;o.material=materials_[size_t(part.material)];o.boundRadius=.87f;
-    if(part.hallFloor&&level==0&&part.material==Material::Ceramic&&hallFloorMaterial_!=Invalid)
-        o.material=hallFloorMaterial_;
+    if(part.interiorCeramicFloor&&part.material==Material::Ceramic&&interiorCeramicFloorMaterial_!=Invalid)
+        o.material=interiorCeramicFloorMaterial_;
     if(worktop_){
         // Render-only suppression: retain the original structural host ID
         // for collisions, destruction and mounted workstation props.
@@ -393,14 +393,15 @@ void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t car
         scene.materials.push_back(m);
         scene.materialNames.emplace_back("Room window");
     }
-    // LEAN III-D: identical physical material, distinct reflection admission role.
+    // LEAN III-D.1: all semantic interior ceramic floor finishes share the
+    // identical physical material with a distinct reflection admission role.
     // 2 denotes structured detail only for a camera not certainly outside;
     // all historical >.5 eligibility tests continue to treat it as structured.
-    auto hallFloor=scene.materials[materials_[size_t(Material::Ceramic)]];
-    if(hallFloor.opticalPolicy.x==1.f)hallFloor.opticalPolicy.x=2.f;
-    hallFloorMaterial_=uint32_t(scene.materials.size());
-    scene.materials.push_back(hallFloor);
-    scene.materialNames.emplace_back("OASIS ceramique hall RDC");
+    auto interiorCeramicFloor=scene.materials[materials_[size_t(Material::Ceramic)]];
+    if(interiorCeramicFloor.opticalPolicy.x==1.f)interiorCeramicFloor.opticalPolicy.x=2.f;
+    interiorCeramicFloorMaterial_=uint32_t(scene.materials.size());
+    scene.materials.push_back(interiorCeramicFloor);
+    scene.materialNames.emplace_back("OASIS ceramique sols interieurs");
     for(const auto& sector:sectors_){
         // Relief Ultra captures see the complete structural model at startup.
         for(const auto& room:sector->rooms)residentRooms_.insert(room.id);
@@ -411,7 +412,7 @@ void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t car
 }
 void BuildingSession::WriteLeanInventory(const Mg2Catalog& catalog)const{
     size_t rooms=0,parts=0,glass=0,fixtures=0,lights=0,roofLights=0,desks=0,meeting=0,doors=0,services=0;
-    size_t fixtureLit=0,fixtureOff=0,hallFloorParts=0,otherCeramicParts=0;
+    size_t fixtureLit=0,fixtureOff=0,hallFloorParts=0,otherCeramicParts=0,interiorFloorParts=0;
     std::array<size_t,Mg2Worktop::HeroCount> heroes{};
     std::map<size_t,size_t> placed;
     for(const auto& sector:sectors_){
@@ -420,7 +421,10 @@ void BuildingSession::WriteLeanInventory(const Mg2Catalog& catalog)const{
             glass+=part.facade&&part.material==Material::Glass;
             fixtures+=part.ceilingFixture;doors+=part.officeDoor;
             if(part.material==Material::Ceramic){
-                if(part.hallFloor&&sector->level==0)++hallFloorParts;else ++otherCeramicParts;
+                if(part.interiorCeramicFloor){
+                    ++interiorFloorParts;
+                    if(part.hallFloor&&sector->level==0)++hallFloorParts;
+                }else ++otherCeramicParts;
             }
             if(part.ceilingFixture){
                 if(part.material==Material::LampOff)++fixtureOff;else ++fixtureLit;
@@ -449,8 +453,8 @@ void BuildingSession::WriteLeanInventory(const Mg2Catalog& catalog)const{
     std::snprintf(line,sizeof(line),"lean3_fixture letter=%llu panels=%zu lit=%zu off=%zu hero_instances=%zu shared_box=1 width_mm=1219.2 depth_mm=609.6 thickness_mm=3\r\n",
         static_cast<unsigned long long>(definition_.id),fixtures,fixtureLit,fixtureOff,heroes[Mg2Worktop::CeilingFixture]);
     DiagnosticLine(line);
-    std::snprintf(line,sizeof(line),"lean3_hall_floor letter=%llu target_parts=%zu other_ceramic_parts=%zu material=%u exterior_margin_m=0.5\r\n",
-        static_cast<unsigned long long>(definition_.id),hallFloorParts,otherCeramicParts,hallFloorMaterial_);
+    std::snprintf(line,sizeof(line),"lean3_hall_floor letter=%llu target_parts=%zu other_ceramic_parts=%zu material=%u exterior_margin_m=0.5 hall_parts=%zu other_floor_parts=%zu\r\n",
+        static_cast<unsigned long long>(definition_.id),interiorFloorParts,otherCeramicParts,interiorCeramicFloorMaterial_,hallFloorParts,interiorFloorParts-hallFloorParts);
     DiagnosticLine(line);
     for(size_t i=0;i<heroes.size();++i){
         std::snprintf(line,sizeof(line),"lean_hero letter=%llu slot=%zu instances=%zu\r\n",static_cast<unsigned long long>(definition_.id),i,heroes[i]);

@@ -717,10 +717,10 @@ float3 MappedSurfaceNormal(Surface s,float3 n,float3 world,float2 uv0,float2 uv1
 }
 #include "reflection_hit.hlsli"
 
-// LEAN III-D: classify conservatively with the existing camera-only
+// LEAN III-D.1: classify interior-floor reflection context with the existing camera-only
 // building envelopes. Both eyes must be outside every expanded envelope.
 // Missing or empty bounds, a boundary, or an interior eye retain full detail.
-bool HallFloorCameraCertainlyOutside(){
+bool InteriorFloorCameraCertainlyOutside(){
     const uint descriptor=DomainResource(ResourceDomainVisibility,VisibilityBuildingBoxes);
     if(descriptor==0xffffffffu||ViewCount==0u||ViewCount>MaxViews)return false;
     StructuredBuffer<BuildingOcclusionBox> boxes=ResourceDescriptorHeap[descriptor];
@@ -1055,10 +1055,10 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
             roughness<reflectionSettings.x&&reflectionSettings.y>0.f&&RayInstanceCount!=0;
         if(s.opticalPolicy.x>.5f)OpticalCount(opticalSample,4u);
         if(!traceEligible)detail=0.f;
-        // The hall finish retains the exact interior BRDF, direct specular and
+        // Interior ceramic floor finishes retain the exact BRDF, direct specular and
         // reflection path. Outside, use the existing broad environment only.
         [branch]if(traceEligible&&detail>0.f&&s.opticalPolicy.x>1.5f){
-            if(HallFloorCameraCertainlyOutside())detail=0.f;
+            if(InteriorFloorCameraCertainlyOutside())detail=0.f;
         }
         const bool indoors=s.extra.w==7u||s.extra.w==9u||roomRadiance.w>0.f;
         const float3 environment=indoors?roomRadiance.rgb:
