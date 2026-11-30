@@ -26,7 +26,7 @@ enum class Material : uint8_t {
     Concrete, Metal, Wall, Floor, Glass, Wood, Lamp, Safety, Cable,
     Ceiling, BlackCeiling, Sage, Sand, Mist, Lilac, Cherry, Moulding,
     BlueCarpet, GreyCarpet, VioletCarpet, Ceramic, DrainPipe, WaterPipe,
-    LampAmber, LampRed, LampOff, Count
+    LampAmber, LampRed, LampOff, Blind, Count
 };
 enum class DamageKind : uint8_t { Explosion, Perforation, Impact, Sawing, Fire, Water, Electricity, Count };
 
@@ -102,6 +102,7 @@ struct Part {
     Material paneLens{Material::LampOff};
     bool ceilingFixture{},officeDoor{},fireExtinguisher{},bathroomFixture{},technicalPlaceholder{};
     bool hallFloor{}; // RDC lobby/concierge inventory subset; copied by clipping and damage
+    uint8_t blindState{}; // 1 closed, 2 pivoted, 3 stacked; visual assembly only
     bool interiorCeramicFloor{}; // semantic floor finish, all levels; copied by clipping and damage
     bool operator==(const Part&)const=default;
 };

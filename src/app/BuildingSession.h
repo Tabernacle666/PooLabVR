@@ -120,6 +120,7 @@ class BuildingSession {
     float fallSpeed_{};
     bool grounded_{};
     uint32_t mesh_{},paneMesh_{};
+    std::vector<std::array<uint32_t,3>> blindMeshes_; // shared by count and state
     std::array<uint32_t,size_t(Buildings::Material::Count)> materials_{};
     std::array<uint32_t,4> paneMaterials_{},fixtureMaterials_{};
     uint32_t interiorCeramicFloorMaterial_{Invalid};

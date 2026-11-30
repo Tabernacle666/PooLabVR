@@ -22,6 +22,49 @@ using namespace Buildings;
 // Nominal collision-body reference above the feet; not a tracked eye constraint.
 constexpr float EyeHeight=1.52f,Radius=.25f;
 constexpr float Pi=3.14159265358979323846f;
+unsigned BlindBladeCount(float width){
+    return std::max(1u,unsigned(std::ceil(width/.10f)));
+}
+// Exact compound geometry: a rail and repeated canonical opaque PVC slats.
+// Unit envelope; X/Y/Z scaled once per window. No per-blade world objects.
+uint32_t AppendBlindAssembly(SceneData& scene,uint32_t box,unsigned count,unsigned state){
+    auto& mesh=scene.meshes;
+    const auto base=mesh.ranges.at(box);
+    const std::vector<Vertex> vertices(mesh.vertices.begin()+base.firstVertex,
+        mesh.vertices.begin()+base.firstVertex+base.vertexCount);
+    const std::vector<uint32_t> indices(mesh.indices.begin()+base.firstIndex,
+        mesh.indices.begin()+base.firstIndex+base.indexCount);
+    MeshRange range{};
+    range.firstVertex=uint32_t(mesh.vertices.size());
+    range.firstIndex=uint32_t(mesh.indices.size());
+    range.firstMeshlet=uint32_t(mesh.meshlets.size());
+    auto cube=[&](float x,float y,float z,float sx,float sy,float sz){
+        const auto first=uint32_t(mesh.vertices.size());
+        for(auto v:vertices){
+            v.position={x+v.position.x*sx,y+v.position.y*sy,z+v.position.z*sz};
+            // Unit cube face normals are axis-aligned, even after nonuniform scale.
+            mesh.vertices.push_back(v);
+        }
+        for(auto index:indices)mesh.indices.push_back(first+index-base.firstVertex);
+    };
+    cube(0.f,.477f,0.f,1.f,.046f,1.f);
+    const float pitch=1.f/float(count);
+    for(unsigned i=0;i<count;++i){
+        float x=-.5f+(float(i)+.5f)*pitch;
+        if(state==0u){
+            // Adjacent slats cover the aperture; alternating depth reveals seams.
+            cube(x,-.02f,(i&1u)?.012f:-.012f,pitch,.94f,.028f);
+        }else{
+            if(state==2u)x=-.5f+(.18f+.12f*float(i))*pitch;
+            cube(x,-.02f,0.f,.028f*pitch,.94f,.91f);
+        }
+    }
+    FinishRange(mesh,range);
+    const auto index=uint32_t(mesh.ranges.size());
+    mesh.ranges.push_back(range);mesh.deformations.emplace_back();mesh.motions.emplace_back();
+    mesh.skin.resize(mesh.vertices.size());
+    return index;
+}
 uint64_t HallDecorKey(uint64_t definitionId,int level){
     return 0x8000000000000000ull|
         ((definitionId&0x7fffffffull)<<32)|
@@ -204,6 +247,11 @@ WorldObject BuildingSession::Visual(const Part& part,int level)const{
     // Imported campus furniture and organic trees must not inherit this flag.
     o.flags=BuildingObject|StructuralBoxObject;
     o.mesh=mesh_;o.material=materials_[size_t(part.material)];o.boundRadius=.87f;
+    if(part.blindState){
+        const auto count=BlindBladeCount((b.x-a.x)*definition_.xScale);
+        o.mesh=blindMeshes_.at(count).at(size_t(part.blindState-1u));
+        o.flags=BuildingObject; // compound geometry, not a single structural unit cube
+    }
     if(part.interiorCeramicFloor&&part.material==Material::Ceramic&&interiorCeramicFloorMaterial_!=Invalid)
         o.material=interiorCeramicFloorMaterial_;
     if(worktop_){
@@ -286,11 +334,17 @@ void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t car
     worktopViewer_.reset();
     mesh_=AppendBuildingBox(scene);
     paneMesh_=AppendBuildingBox(scene,true);
+    // Precompile all possible counts for this facade module, including clipped
+    // office spans after a room regeneration. No runtime mesh allocation.
+    blindMeshes_.resize(size_t(BlindBladeCount(3.65f*definition_.xScale))+2u);
+    for(unsigned n=1;n<blindMeshes_.size();++n)
+        for(unsigned state=0;state<3;++state)
+            blindMeshes_[n][state]=AppendBlindAssembly(scene,mesh_,n,state);
     for(size_t i=0;i<materials_.size();++i){
         const auto& spec=Describe(Material(i));
         AssetMaterial m{};
         const auto material=Material(i);
-        const uint32_t pbrIndex=pbr?pbr->material[i]:Invalid;
+        const uint32_t pbrIndex=pbr&&material!=Material::Blind?pbr->material[i]:Invalid;
         const bool scanned=pbrIndex!=Invalid&&pbrIndex<scene.materials.size();
         if(scanned){
             m=scene.materials[pbrIndex];
@@ -357,7 +411,7 @@ void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t car
             m.normalScale=std::min(m.normalScale,.08f);
             m.macroVariation=std::min(m.macroVariation,.015f);
         }else if((material>=Material::Moulding&&material<=Material::Ceramic)||
-                 material==Material::Wood)
+                 material==Material::Wood||material==Material::Blind)
             m.unlit=7u;
         if(material==Material::Lamp||material==Material::LampAmber||material==Material::LampRed||
            material==Material::LampOff)m.unlit=6u;
@@ -414,12 +468,18 @@ void BuildingSession::WriteLeanInventory(const Mg2Catalog& catalog)const{
     size_t rooms=0,parts=0,glass=0,fixtures=0,lights=0,roofLights=0,desks=0,meeting=0,doors=0,services=0;
     size_t fixtureLit=0,fixtureOff=0,hallFloorParts=0,otherCeramicParts=0,interiorFloorParts=0;
     std::array<size_t,Mg2Worktop::HeroCount> heroes{};
+    std::array<size_t,3> blindStates{};
+    size_t blindBlades=0;
     std::map<size_t,size_t> placed;
     for(const auto& sector:sectors_){
         rooms+=sector->rooms.size();parts+=sector->parts.size();services+=sector->services.size();
         for(const auto& part:sector->parts){
             glass+=part.facade&&part.material==Material::Glass;
             fixtures+=part.ceilingFixture;doors+=part.officeDoor;
+            if(part.blindState){
+                ++blindStates.at(size_t(part.blindState-1u));
+                blindBlades+=BlindBladeCount((part.bounds.hi.x-part.bounds.lo.x)*definition_.xScale);
+            }
             if(part.material==Material::Ceramic){
                 if(part.interiorCeramicFloor){
                     ++interiorFloorParts;
@@ -455,6 +515,11 @@ void BuildingSession::WriteLeanInventory(const Mg2Catalog& catalog)const{
     DiagnosticLine(line);
     std::snprintf(line,sizeof(line),"lean3_hall_floor letter=%llu target_parts=%zu other_ceramic_parts=%zu material=%u exterior_margin_m=0.5 hall_parts=%zu other_floor_parts=%zu\r\n",
         static_cast<unsigned long long>(definition_.id),interiorFloorParts,otherCeramicParts,interiorCeramicFloorMaterial_,hallFloorParts,interiorFloorParts-hallFloorParts);
+    DiagnosticLine(line);
+    std::snprintf(line,sizeof(line),"lean3_blinds letter=%llu assemblies=%zu closed=%zu pivoted=%zu stacked=%zu blades=%zu source_routes=%zu pitch_max_mm=100\\r\\n",
+        static_cast<unsigned long long>(definition_.id),blindStates[0]+blindStates[1]+blindStates[2],
+        blindStates[0],blindStates[1],blindStates[2],blindBlades,
+        blindStates[0]+blindStates[1]+blindStates[2]);
     DiagnosticLine(line);
     for(size_t i=0;i<heroes.size();++i){
         std::snprintf(line,sizeof(line),"lean_hero letter=%llu slot=%zu instances=%zu\r\n",static_cast<unsigned long long>(definition_.id),i,heroes[i]);
