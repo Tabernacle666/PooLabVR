@@ -21,7 +21,7 @@ class BikeSession final : private XL::RigSink {
     BikeDynamics bike_;
     BikeCommand demand_;
     XMFLOAT4 ground_;
-    bool demo_, anchored_{};
+    bool demo_, anchored_{}, running_{};
     XMFLOAT3 origin_{};
     float originYaw_{};
     int64_t previousTime_{};
@@ -126,8 +126,8 @@ class BikeSession final : private XL::RigSink {
         });
 
         double dt = previousTime_ ? double(frame.targetDisplayTime-previousTime_)*1.e-9 : 0.;
-        previousTime_ = raw && frame.focused ? frame.targetDisplayTime : 0;
-        dt = raw && frame.focused ? std::clamp(dt,0.,.1) : 0.;
+        previousTime_ = running_ && raw && frame.focused ? frame.targetDisplayTime : 0;
+        dt = running_ && raw && frame.focused ? std::clamp(dt,0.,.1) : 0.;
         remainder_ += dt;
         double radians = 0.;
         const auto previousGear = bike_.gear;
@@ -184,6 +184,7 @@ public:
             }};
     }
 
+    void Start() {running_=true;}
     bool Complete() const {return demo_ && ticks_>=unsigned(BikeDemoSeconds/BikeDynamics::Tick);}
     double Elapsed() const {return ticks_*BikeDynamics::Tick;}
     const BikeDynamics& State() const {return bike_;}

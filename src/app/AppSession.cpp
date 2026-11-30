@@ -2824,6 +2824,7 @@ static int RunBikeVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,InputS
         MarkSession(SessionStage::Submit);
         xr.EndFrame(frame);
         if(frame.submitted){
+            bike.Start();
             frameSeen.store(true,std::memory_order_release);
             ++submitted;
         }
