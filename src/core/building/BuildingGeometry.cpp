@@ -770,37 +770,6 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
             }
         }
     }
-    // LEAN III-F: one persistent visual assembly for each office frontage span.
-    // Use final clipped glazing, never the storefront or rear service facade.
-    // The separate source-ID domain leaves all historical part IDs untouched.
-    if(l>0){
-        std::vector<Part> blinds;
-        uint64_t next=id|0x40000000ull;
-        for(const auto& pane:sector.parts){
-            if(!pane.facade||pane.material!=Material::Glass||pane.bounds.hi.z>.60f)continue;
-            const auto& b=pane.bounds;
-            for(const auto& room:sector.rooms){
-                if(room.bounds.front>.65f||(room.use!=Use::Office&&
-                   room.use!=Use::Research&&room.use!=Use::Meeting))continue;
-                const float left=std::max(b.lo.x,room.bounds.left)+.008f/d.xScale;
-                const float right=std::min(b.hi.x,room.bounds.right)-.008f/d.xScale;
-                if((right-left)*d.xScale<.12f||b.hi.y-b.lo.y<.40f)continue;
-                uint64_t hash=pane.id^(room.id*0x9e3779b97f4a7c15ull)^d.seed;
-                hash^=hash>>30;hash*=0xbf58476d1ce4e5b9ull;
-                hash^=hash>>27;hash*=0x94d049bb133111ebull;hash^=hash>>31;
-                Part blind{};
-                blind.id=next++;
-                blind.bounds={{left,b.lo.y+.012f,b.hi.z+.012f},
-                              {right,b.hi.y-.008f,b.hi.z+.122f}};
-                blind.material=Material::Blind;
-                blind.blindState=uint8_t(1u+hash%3u);
-                // Always published with the envelope, even when the room sleeps.
-                // Not a solid aperture-sized collision proxy.
-                blinds.push_back(blind);
-            }
-        }
-        sector.parts.insert(sector.parts.end(),blinds.begin(),blinds.end());
-    }
     return sector;
 }
 

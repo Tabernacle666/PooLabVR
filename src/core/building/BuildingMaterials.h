@@ -52,8 +52,7 @@ inline constexpr auto MaterialSpecs=std::to_array<MaterialSpec>({
     {"OASIS conduite eau","metal.copper",{.45f,.22f,.10f},.61f,Copper},
     {"OASIS diffuseur ambre","electronic.emissive_diffuser",{.74f,.46f,.20f},.78f,Fixture,0.f,{.80f,.49f,.21f}},
     {"OASIS diffuseur rouge","electronic.emissive_diffuser",{.59f,.20f,.18f},.83f,Fixture,0.f,{.65f,.20f,.17f}},
-    {"OASIS diffuseur eteint","polymer.polycarbonate_matte",{.26f,.25f,.24f},.82f,Fixture},
-    {"OASIS store vertical blanc","polymer.pvc",{.91f,.90f,.87f},.90f,Polymer}
+    {"OASIS diffuseur eteint","polymer.polycarbonate_matte",{.26f,.25f,.24f},.82f,Fixture}
 });
 static_assert(MaterialSpecs.size()==size_t(Material::Count));
 
