@@ -10,26 +10,22 @@ $destination = Join-Path $cache ("bike-" + $hash)
 $files = @('xl500r-1982.glb', 'xl500r-1982-rig.json')
 
 if (!(Test-Path -LiteralPath $destination -PathType Container)) {
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
     $temporary = Join-Path $cache ([guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $temporary -Force | Out-Null
     try {
-        $zip = [IO.Compression.ZipFile]::OpenRead($archive)
-        try {
-            foreach ($file in $files) {
-                $entry = $zip.GetEntry($file)
-                if ($null -eq $entry -or $entry.Length -eq 0) {
-                    throw "Fichier absent ou vide dans PATCH-013 : $file"
-                }
-                $outputPath = Join-Path $temporary $file
-                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $outputPath)
-                if ((Get-Item -LiteralPath $outputPath).Length -ne $entry.Length) {
-                    throw "Extraction incomplete : $file"
-                }
-            }
-        } finally {
-            $zip.Dispose()
-        }
+        # Python zipfile also handles ZIP LZMA used by the asset catalogue.
+        $extract = @'
+import sys
+from zipfile import ZipFile
+
+with ZipFile(sys.argv[1]) as archive:
+    for name in sys.argv[3:]:
+        if archive.getinfo(name).file_size == 0:
+            raise ValueError('Empty asset: ' + name)
+        archive.extract(name, sys.argv[2])
+'@
+        & py -3 -c $extract $archive $temporary @files
+        if ($LASTEXITCODE -ne 0) { throw 'Extraction du PATCH-013 impossible.' }
         try { [IO.Directory]::Move($temporary, $destination) }
         catch [IO.IOException] {
             if (!(Test-Path -LiteralPath $destination -PathType Container)) { throw }
