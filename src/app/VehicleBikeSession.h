@@ -97,7 +97,7 @@ class BikeSession final : private XL::RigSink {
         }
     }
 
-    bool Frame(FrameInput& frame, const Pose* raw, XMFLOAT4X4& trackingToWorld) {
+    bool Frame(FrameInput& frame, const Pose* raw, XMFLOAT4X4& trackingToWorld, const XMFLOAT4X4* walking = nullptr) {
         const auto& actions = StandardVrActions();
         const bool active = running_ && raw && frame.focused;
         const double dt = active && previousTime_ ?
@@ -114,12 +114,13 @@ class BikeSession final : private XL::RigSink {
         const bool wasRunning = rider_.EngineRunning();
         if (!demo_) {
             rider_.Update(dt,active,frame.Pressed(actions.shuttle,1),frame.Down(actions.shuttle,1),
-                          raw && !wasMounted && camera_.Near(*raw,float(bike_.x),ground_.z,float(bike_.z)),
+                          walking && !wasMounted,
                           leftGrip,rightGrip);
             if (wasMounted != rider_.Mounted()) {
                 if (!rider_.Mounted()) {
                     camera_.Park(float(bike_.x),float(bike_.z),float(bike_.yaw));
                     headlampOn_ = false;
+                    bike_.speed=0.;
                 }
                 if (raw) camera_.Anchor(*raw);
             }
@@ -130,7 +131,8 @@ class BikeSession final : private XL::RigSink {
         const auto vehicleToWorld = XMMatrixRotationY(float(bike_.yaw)) *
             XMMatrixTranslation(float(bike_.x),ground_.z,float(bike_.z));
         const auto handSpace = rider_.Mounted() ? trackingToBike :
-            camera_.Beside(ground_.z) * XMMatrixInverse(nullptr,vehicleToWorld);
+            (walking ? XMLoadFloat4x4(walking) : camera_.Beside(ground_.z)) *
+            XMMatrixInverse(nullptr,vehicleToWorld);
         XL::Inputs hands;
         hands.mounted = rider_.Mounted();
         hands.focused = active && !demo_;
@@ -220,6 +222,15 @@ public:
         scene.liveNodePoses=&poses_;
     }
 
+    bool Mounted() const {return rider_.Mounted();}
+    void Relocate(float x,float z) {
+        bike_.x=x; bike_.z=z;
+        camera_.Park(x,z,0.f);
+        Apply({},0.,0.,bike_.gear);
+    }
+    void Tick(FrameInput& frame,const Pose* raw,XMFLOAT4X4& transform,const XMFLOAT4X4* walking) {
+        Frame(frame,raw,transform,walking);
+    }
     bool Ignition() const {return demo_ || rider_.Mounted();}
     void AppendPilotLamps(RenderScene& scene) const {
         neutralLamp_.Append(scene,Ignition() && bike_.gear==Gear::Neutral);

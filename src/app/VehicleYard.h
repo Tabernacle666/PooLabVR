@@ -1,0 +1,267 @@
+#pragma once
+
+#include "VehicleBikeSession.h"
+#include "VehicleBigRedSession.h"
+#include "VehicleTruckSession.h"
+#include <cwchar>
+#include <memory>
+#include <type_traits>
+
+namespace OASIS::VehicleLab {
+
+inline SceneData LoadVehicleModel(const wchar_t* variable) {
+    const DWORD count=GetEnvironmentVariableW(variable,nullptr,0);
+    if(!count)Fail("Vehicle GLB absent from launcher");
+    std::wstring path(count,L'\0');
+    const DWORD length=GetEnvironmentVariableW(variable,path.data(),count);
+    if(!length||length>=count)Fail("Vehicle model path");
+    path.resize(length);
+    auto model=LoadSceneGLTF(path,false,true);
+    if(model.objects.empty())Fail("Vehicle GLB has no visible parts");
+    return model;
+}
+
+class VehicleYard {
+public:
+    struct Motion {
+        double speed{},rpm{},x{},z{},yaw{};
+    };
+    struct Slot {
+        SceneData source;
+        LiveRigOffsets offsets{};
+        size_t nodeCount{};
+        const char* name;
+        EngineModel sound;
+        Slot(const wchar_t* variable,const char* tag,EngineModel model)
+            :source(LoadVehicleModel(variable)),name(tag),sound(model){}
+        virtual ~Slot()=default;
+        virtual void Start()=0;
+        virtual bool Complete() const=0;
+        virtual bool Mounted() const=0;
+        virtual double Elapsed() const=0;
+        virtual Motion Read() const=0;
+        virtual EngineTelemetry EngineSound() const=0;
+        virtual void Tick(FrameInput&,const Pose*,XMFLOAT4X4&,const XMFLOAT4X4*)=0;
+        virtual void Event(TrackingEvent)=0;
+        virtual void Lights(SceneLight&) const=0;
+        virtual void Append(RenderScene&) const=0;
+    };
+
+private:
+    template<class Session>
+    struct Vehicle final : Slot {
+        Session session;
+        HandlebarRider truckRider;
+        bool demo{},yard{},running{};
+        int64_t previousTime{};
+        Vehicle(SceneData& scene,XMFLOAT4 bounds,const wchar_t* variable,const char* name,
+                bool scripted,bool shared,float x,float z)
+            :Slot(variable,name,Session::SoundModel),session(source,bounds,scripted),demo(scripted),yard(shared) {
+            session.Relocate(x,z);
+            nodeCount=source.nodes.size();
+            offsets=AppendLiveRig(scene,source);
+            // Keep the bind poses and live pointers owned by this slot.
+            source.meshes={};
+            source.objects={};
+            source.materials={};
+            source.textures={};
+            source.samplers={};
+        }
+        void Start() override {running=true;session.Start();}
+        bool Complete() const override {return session.Complete();}
+        bool Mounted() const override {
+            if(demo)return true;
+            if constexpr(std::is_same_v<Session,TruckSession>)return !yard||truckRider.Mounted();
+            else return session.Mounted();
+        }
+        double Elapsed() const override {return session.Elapsed();}
+        Motion Read() const override {
+            const auto& state=session.State();
+            return {state.speed,state.Rpm(),state.x,state.z,state.yaw};
+        }
+        EngineTelemetry EngineSound() const override {return Mounted()?session.EngineSound():EngineTelemetry{};}
+        void Tick(FrameInput& frame,const Pose* raw,XMFLOAT4X4& transform,const XMFLOAT4X4* walking) override {
+            if constexpr(std::is_same_v<Session,TruckSession>){
+                if(yard){
+                    const auto& actions=StandardVrActions();
+                    const bool active=running&&raw&&frame.focused;
+                    const double dt=active&&previousTime?
+                        std::clamp(double(frame.targetDisplayTime-previousTime)*1.e-9,0.,.1):0.;
+                    previousTime=active?frame.targetDisplayTime:0;
+                    const bool wasMounted=truckRider.Mounted();
+                    truckRider.Update(dt,active,frame.Pressed(actions.shuttle,1),frame.Down(actions.shuttle,1),
+                                      walking!=nullptr,false,false);
+                    if(wasMounted!=truckRider.Mounted()){
+                        Event(TrackingEvent::ReferenceSpaceChanged);
+                        if(!truckRider.Mounted())session.Park();
+                    }
+                    if(!truckRider.Mounted())return;
+                }
+            }
+            session.Tick(frame,raw,transform,walking);
+        }
+        void Event(TrackingEvent event) override {
+            previousTime=0;
+            const auto mapping=session.Mapping();
+            mapping.event(mapping.context,event);
+        }
+        void Lights(SceneLight& light) const override {
+            if constexpr(requires{session.AdjustLight(light);}){
+                if(light.animationNode==Invalid||light.animationNode<offsets.node||
+                   light.animationNode-offsets.node>=nodeCount)return;
+                light.animationNode-=offsets.node;
+                session.AdjustLight(light);
+                light.animationNode+=offsets.node;
+            }
+        }
+        void Append(RenderScene& render) const override {
+            if constexpr(requires{session.AppendPilotLamps(render);}){
+                const auto first=render.objects.size();
+                session.AppendPilotLamps(render);
+                for(size_t i=first;i<render.objects.size();++i){
+                    auto& object=render.objects[i];
+                    object.mesh+=offsets.mesh;
+                    object.material+=offsets.material;
+                    object.id=0x60000000u|object.mesh;
+                }
+            }
+        }
+    };
+
+    std::vector<std::unique_ptr<Slot>> slots_;
+    Slot* rider_{};
+    StandardVrInput walking_;
+    std::vector<SceneNode> poses_;
+    std::vector<float> weights_;
+    XMFLOAT4 bounds_;
+    XMFLOAT4X4 walkingTransform_{};
+    Pose footPose_{};
+    bool anchorFoot_{true};
+    uint64_t revision_{},lastRevision_{};
+
+    static Pose OnFoot(const Motion& state,float height) {
+        const float yaw=float(state.yaw);
+        auto pose=FromMatrix(XMMatrixRotationY(yaw));
+        pose.p={float(state.x)-std::cos(yaw),height,float(state.z)+std::sin(yaw)};
+        return pose;
+    }
+
+    void PublishRig() {
+        for(const auto& slot:slots_){
+            const auto& source=slot->source;
+            std::copy(source.liveNodePoses->begin(),source.liveNodePoses->end(),
+                      poses_.begin()+slot->offsets.node);
+            if(source.liveMorphWeights)
+                std::copy(source.liveMorphWeights->begin(),source.liveMorphWeights->end(),
+                          weights_.begin()+slot->offsets.weight);
+        }
+    }
+
+    bool Frame(FrameInput& frame,const Pose* raw,bool stage,XMFLOAT4X4& transform) {
+        const auto& actions=StandardVrActions();
+        const auto updateFoot=[&]{
+            if(anchorFoot_||frame.Pressed(actions.recenter)){
+                walking_.SetInitialPose(footPose_);
+                if(raw)anchorFoot_=false;
+            }
+            const auto mapping=walking_.Mapping();
+            mapping.frame(mapping.context,frame,raw,stage,walkingTransform_);
+            if(raw)footPose_=frame.head;
+            transform=walkingTransform_;
+        };
+
+        Slot* previous=rider_;
+        if(rider_){
+            rider_->Tick(frame,raw,transform,nullptr);
+            if(!rider_->Mounted()){
+                footPose_=OnFoot(rider_->Read(),bounds_.z+1.55f);
+                if(rider_->sound==EngineModel::Ford300){
+                    const auto side=TransformDirection({-1.3f,0,0},Matrix(footPose_));
+                    footPose_.p=Add(footPose_.p,side);
+                }
+                anchorFoot_=true;
+                rider_=nullptr;
+                updateFoot();
+            }
+        }else{
+            updateFoot();
+            if(raw&&frame.focused){
+                Slot* nearby=nullptr;
+                double closest=1.8;
+                for(const auto& slot:slots_){
+                    const auto state=slot->Read();
+                    const bool truck=slot->sound==EngineModel::Ford300;
+                    const double yaw=state.yaw;
+                    const double seatX=truck?state.x-.58*std::cos(yaw)-1.31*std::sin(yaw):state.x;
+                    const double seatZ=truck?state.z+.58*std::sin(yaw)-1.31*std::cos(yaw):state.z;
+                    const double distance=std::hypot(frame.head.p.x-seatX,frame.head.p.z-seatZ);
+                    if(distance<closest){closest=distance;nearby=slot.get();}
+                }
+                if(nearby){
+                    auto seatTransform=walkingTransform_;
+                    FrameInput seated=frame;
+                    nearby->Tick(seated,raw,seatTransform,&walkingTransform_);
+                    if(nearby->Mounted()){
+                        rider_=nearby;
+                        frame.head=seated.head;
+                        frame.farClipMeters=seated.farClipMeters;
+                        frame.trackingRevision=seated.trackingRevision;
+                        transform=seatTransform;
+                    }
+                }
+            }
+        }
+        if(previous!=rider_||lastRevision_!=frame.trackingRevision)++revision_;
+        lastRevision_=frame.trackingRevision;
+        frame.trackingRevision=revision_;
+        PublishRig();
+        return false;
+    }
+
+public:
+    VehicleYard(SceneData& scene,XMFLOAT4 bounds,const wchar_t* model,bool demo,
+                const std::wstring& config,const std::filesystem::path& user)
+        :bounds_(bounds) {
+        const bool all=!std::wcscmp(model,L"all");
+        if(all||!std::wcscmp(model,L"bike"))
+            slots_.push_back(std::make_unique<Vehicle<BikeSession>>(scene,bounds,
+                all?L"OASIS_BIKE_GLB":L"OASIS_VEHICLE_GLB","bike",demo,all,bounds.x-(all?4.f:0.f),bounds.y));
+        if(all||!std::wcscmp(model,L"bigred"))
+            slots_.push_back(std::make_unique<Vehicle<BigRedSession>>(scene,bounds,
+                all?L"OASIS_BIGRED_GLB":L"OASIS_VEHICLE_GLB","bigred",demo,all,bounds.x,bounds.y));
+        if(all||!std::wcscmp(model,L"truck"))
+            slots_.push_back(std::make_unique<Vehicle<TruckSession>>(scene,bounds,
+                all?L"OASIS_TRUCK_GLB":L"OASIS_VEHICLE_GLB","truck",demo,all,bounds.x+(all?4.f:0.f),bounds.y));
+        if(slots_.empty())Fail("Vehicle not connected");
+        if(!all&&slots_.front()->Mounted())rider_=slots_.front().get();
+        footPose_=OnFoot({0.,0.,bounds.x,bounds.y,0.},bounds.z+1.55f);
+        if(!walking_.LoadConfiguration(config,user))DiagnosticLine("vehicle_walk_profile=factory\r\n");
+        walking_.SetNavigationOptions(true,false);
+        poses_=scene.nodes;
+        weights_=scene.weights;
+        PublishRig();
+        scene.liveNodePoses=&poses_;
+        scene.liveMorphWeights=&weights_;
+    }
+
+    const Slot* Rider() const {return rider_;}
+    const Slot& TelemetrySlot() const {return rider_?*rider_:*slots_.front();}
+    void Start(){for(const auto& slot:slots_)slot->Start();}
+    bool Complete() const {return TelemetrySlot().Complete();}
+    double Elapsed() const {return TelemetrySlot().Elapsed();}
+    void Lights(SceneLight& light) const {for(const auto& slot:slots_)slot->Lights(light);}
+    void Append(RenderScene& render) const {for(const auto& slot:slots_)slot->Append(render);}
+    TrackingMapping Mapping() {
+        return {this,[](void* ptr,FrameInput& frame,const Pose* raw,bool stage,XMFLOAT4X4& transform){
+            return static_cast<VehicleYard*>(ptr)->Frame(frame,raw,stage,transform);
+        },[](void* ptr,TrackingEvent event){
+            auto& self=*static_cast<VehicleYard*>(ptr);
+            for(const auto& slot:self.slots_)slot->Event(event);
+            const auto walk=self.walking_.Mapping();
+            walk.event(walk.context,event);
+            if(event==TrackingEvent::ReferenceSpaceChanged)self.anchorFoot_=true;
+        }};
+    }
+};
+
+} // namespace OASIS::VehicleLab

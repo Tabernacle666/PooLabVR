@@ -48,11 +48,6 @@ public:
                XMMatrixTranslation(parked_.x,groundY,parked_.z);
     }
 
-    bool Near(const Pose& raw, float x, float groundY, float z) const {
-        const auto head = FromMatrix(Matrix(raw) * Beside(groundY)).p;
-        return std::hypot(head.x-x,head.z-z) < 1.8f;
-    }
-
     XMMATRIX Body(XMFLOAT2 stick, float seatHeight, double dt, bool reset) {
         if (reset) forward_ = lean_ = 0.f;
         const float blend = float(1. - std::exp(-12. * dt));

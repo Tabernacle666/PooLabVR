@@ -12,6 +12,10 @@
 
 Ordre de livraison : bike, bigred, truck. Bike, Big Red et Ford partagent le lanceur et la boucle VR.
 
+`pull_compile_run.bat drive all` ouvre les trois véhicules dans la même clairière. Marche avec le stick gauche et tourne avec le droit. Appuie brièvement sur B près d’une selle ou du côté conducteur du Ford. Maintiens B 0,75 s en conduite pour revenir à pied. Les essais Honda en solo réutilisent la même marche hors selle et conservent leur départ.
+
+Le site véhicules utilise l’éclairage fixe de cette branche. Le soleil orbital existe dans le code commun, mais le relais soleil-lune n’est pas raccordé au labo.
+
 ## Première livraison · Honda XL500R 1982
 
 Après `pull_compile_run.bat drive bike`, le terrain permanent TERR de 10 × 10 km sert de session VR dédiée. En mode `drive`, le joueur apparaît à côté de la moto au point mort. Après l’embarquement, l’ancrage suit la translation et le cap de la moto en préservant les six degrés de liberté du casque. En mode `demo`, le parcours démarre en selle. Les modes `drive` et `demo` passent par la même dynamique à 120 pas par seconde et par le même rig.

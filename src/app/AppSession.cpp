@@ -12,9 +12,7 @@
 #include "InputSystem.h"
 #include "VrInputMapping.h"
 #include "VehicleEngineAudio.h"
-#include "VehicleBikeSession.h"
-#include "VehicleBigRedSession.h"
-#include "VehicleTruckSession.h"
+#include "VehicleYard.h"
 #include "OrbitTool.h"
 #include "BuildingTour.h"
 #include "Mg2Catalog.h"
@@ -2741,18 +2739,12 @@ LoopResult RunDesktop(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND 
     return switchOutput&&!stop.load(std::memory_order_relaxed)?LoopResult::SwitchOutput:LoopResult::Exit;
 }
 
-template<class VehicleSession>
-static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,InputSystem& input,JobSystem& jobs,bool demo,const char* name){
-    const DWORD count=GetEnvironmentVariableW(L"OASIS_VEHICLE_GLB",nullptr,0);
-    if(!count)Fail("Vehicle GLB absent from launcher");
-    std::wstring model(count,L'\0');
-    const DWORD length=GetEnvironmentVariableW(L"OASIS_VEHICLE_GLB",model.data(),count);
-    if(!length||length>=count)Fail("Vehicle model path");
-    model.resize(length);
-
-    auto scene=LoadSceneGLTF(model,false,true);
-    if(scene.objects.empty())Fail("Vehicle GLB has no visible parts");
-    MarkDiagnosticStartupProgress();
+static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,InputSystem& input,JobSystem& jobs,
+                        bool demo,const wchar_t* model,const std::wstring& config,
+                        const std::filesystem::path& controlsProfile){
+    const bool all=!std::wcscmp(model,L"all");
+    const char* name=all?"all":!std::wcscmp(model,L"bike")?"bike":!std::wcscmp(model,L"bigred")?"bigred":"truck";
+    SceneData scene;
     PermanentTerrain terrain;
     {
         auto soil=LoadSceneGLTF(AssetPath(L"oasis_logo.glb"));
@@ -2762,13 +2754,14 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
     WorldRegistry world;
     terrain.Install(scene,world);
     const auto bounds=terrain.Bounds();
-    VehicleSession vehicle(scene,bounds,demo);
+    VehicleLab::VehicleYard vehicle(scene,bounds,model,demo,config,controlsProfile);
+    MarkDiagnosticStartupProgress();
     TerrBenchPlantProducer forest(false);
     forest.Prepare(scene);
     MarkDiagnosticStartupProgress();
     const auto allowsTree=[&](XMFLOAT3 pos,float radius){
         const auto distance=std::hypot(pos.x-bounds.x,pos.z-bounds.y);
-        return distance>=5.f+radius&&terrain.AllowsTree(pos,radius);
+        return distance>=(all?10.f:5.f)+radius&&terrain.AllowsTree(pos,radius);
     };
     constexpr float forestReach=112.f;
     forest.Update(world,terrain.Catalogue(),allowsTree,{bounds.x,bounds.z,bounds.y},forestReach,true);
@@ -2786,30 +2779,28 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
     auto contributions=WorldContributions(world,false);
     struct VehicleRenderContext {
         RenderContributions base;
-        const VehicleSession* vehicle;
+        const VehicleLab::VehicleYard* yard;
     } renderContext{contributions,&vehicle};
-    if constexpr(requires(const VehicleSession& v,SceneLight& light){v.AdjustLight(light);}){
-        if(!demo){
-            const auto& actions=StandardVrActions();
-            const auto primary=input.FindPhysicalControl("primary_click");
-            const auto secondary=input.FindPhysicalControl("secondary_click");
-            if(!input.SetBooleanSources(actions.vehicleRearBrake,2u,{primary}) ||
-               !input.SetBooleanSources(actions.gravity,1u,{primary}) ||
-               !input.SetBooleanSources(actions.shuttle,2u,{secondary}))
-                Fail("Quest vehicle buttons");
-        }
-        contributions.context=&renderContext;
-        contributions.residentTiles=[](void* context)->const GpuSceneCache*{
-            const auto& base=static_cast<VehicleRenderContext*>(context)->base;
-            return base.residentTiles(base.context);
-        };
-        contributions.lightContext=[](void* context,SceneLight& light,double){
-            static_cast<VehicleRenderContext*>(context)->vehicle->AdjustLight(light);
-        };
-        contributions.appendContext=[](void* context,RenderScene& render,const FrameInput&,double){
-            static_cast<VehicleRenderContext*>(context)->vehicle->AppendPilotLamps(render);
-        };
+    if(!demo&&(all||std::wcscmp(model,L"truck"))){
+        const auto& actions=StandardVrActions();
+        const auto primary=input.FindPhysicalControl("primary_click");
+        const auto secondary=input.FindPhysicalControl("secondary_click");
+        if(!input.SetBooleanSources(actions.vehicleRearBrake,2u,{primary}) ||
+           !input.SetBooleanSources(actions.gravity,1u,{primary}) ||
+           !input.SetBooleanSources(actions.shuttle,2u,{secondary}))
+            Fail("Quest vehicle buttons");
     }
+    contributions.context=&renderContext;
+    contributions.residentTiles=[](void* context)->const GpuSceneCache*{
+        const auto& base=static_cast<VehicleRenderContext*>(context)->base;
+        return base.residentTiles(base.context);
+    };
+    contributions.lightContext=[](void* context,SceneLight& light,double){
+        static_cast<VehicleRenderContext*>(context)->yard->Lights(light);
+    };
+    contributions.appendContext=[](void* context,RenderScene& render,const FrameInput&,double){
+        static_cast<VehicleRenderContext*>(context)->yard->Append(render);
+    };
     XR xr;
     Graphics graphics;
     MarkDiagnosticStartupProgress();
@@ -2824,8 +2815,10 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
     DiagnosticLine(graphics.StartupCacheReport());
     MarkDiagnosticStartupProgress();
 
-    VehicleLab::VehicleEngineAudio engineAudio(VehicleSession::SoundModel);
-    auto audioStatus=VehicleLab::VehicleEngineAudio::Status::Starting;
+    using EngineAudio=VehicleLab::VehicleEngineAudio;
+    std::array<std::unique_ptr<EngineAudio>,3> audio;
+    std::array<EngineAudio::Status,3> audioStatus{};
+    EngineAudio* playing=nullptr;
     std::string samples;
     if(demo)samples.reserve(640*72*32);
     int64_t lastSubmit=0;
@@ -2842,7 +2835,7 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
             if(GetTickCount64()-exitTime>=2500)break;
         }
         if(!xr.Running()){
-            engineAudio.Update({});
+            if(playing)playing->Update({});
             Sleep(5);
             continue;
         }
@@ -2853,14 +2846,22 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
         sessionFrame.store(frame.input.frameId,std::memory_order_relaxed);
         double prepareMs=0.,renderMs=0.;
         const bool wanted=frame.render&&!exitInitiated;
-        engineAudio.Update(submitted&&wanted&&frame.input.focused ?
-                           vehicle.EngineSound() : VehicleLab::EngineTelemetry{});
-        const auto currentAudioStatus=engineAudio.CurrentStatus();
-        if(currentAudioStatus!=audioStatus){
-            audioStatus=currentAudioStatus;
-            DiagnosticLine(audioStatus==VehicleLab::VehicleEngineAudio::Status::Playing ?
-                           "vehicle_audio=xaudio2_procedural_48khz\r\n" : "vehicle_audio=unavailable\r\n");
+        auto* active=vehicle.Rider();
+        EngineAudio* desired=nullptr;
+        if(active&&submitted&&wanted&&frame.input.focused){
+            const auto index=size_t(active->sound);
+            if(!audio[index])audio[index]=std::make_unique<EngineAudio>(active->sound);
+            desired=audio[index].get();
+            desired->Update(active->EngineSound());
+            const auto status=desired->CurrentStatus();
+            if(status!=audioStatus[index]){
+                audioStatus[index]=status;
+                DiagnosticLine(status==EngineAudio::Status::Playing ?
+                               "vehicle_audio=xaudio2_procedural_48khz\r\n" : "vehicle_audio=unavailable\r\n");
+            }
         }
+        if(playing&&playing!=desired)playing->Update({});
+        playing=desired;
         if(wanted){
             const auto head=frame.input.head.p;
             forest.Update(world,terrain.Catalogue(),allowsTree,head,forestReach,true);
@@ -2892,19 +2893,19 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
             const auto stamp=QpcCounter();
             const double interval=frame.submitted&&lastSubmit?1000.*QpcSeconds(stamp-lastSubmit):-1.;
             if(frame.submitted)lastSubmit=stamp;
-            const auto& state=vehicle.State();
+            const auto state=vehicle.TelemetrySlot().Read();
             if(demo||frames%72==1||frames==1){
                 char line[320];
                 std::snprintf(line,sizeof(line),
                     "%s_frame=%llu elapsed_s=%.4f submitted=%u interval_ms=%.3f prep_ms=%.3f render_cpu_ms=%.3f target_hz=%.3f kmh=%.2f rpm=%.0f x=%.2f z=%.2f\r\n",
                     name,static_cast<unsigned long long>(frame.input.frameId),vehicle.Elapsed(),unsigned(frame.submitted),
-                    interval,prepareMs,renderMs,double(frame.headsetTargetHz),state.speed*3.6,state.Rpm(),state.x,state.z);
+                    interval,prepareMs,renderMs,double(frame.headsetTargetHz),state.speed*3.6,state.rpm,state.x,state.z);
                 if(demo)samples+=line;
                 else DiagnosticLine(line);
             }
         }
     }
-    engineAudio.Update({});
+    if(playing)playing->Update({});
     MarkSession(SessionStage::Shutdown);
     graphics.WaitIdle();
     graphics.UnloadScene();
@@ -2940,14 +2941,8 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         const DWORD modelLength=GetEnvironmentVariableW(L"OASIS_VEHICLE",model,DWORD(std::size(model)));
         if(!modelLength||modelLength>=std::size(model))Fail("Vehicle selector");
         const bool demo=launchMode==SessionMode::Demo;
-        int result=1;
-        if(!std::wcscmp(model,L"bike"))
-            result=RunVehicleVr<VehicleLab::BikeSession>(stop,frameSeen,input,jobs,demo,"bike");
-        else if(!std::wcscmp(model,L"bigred"))
-            result=RunVehicleVr<VehicleLab::BigRedSession>(stop,frameSeen,input,jobs,demo,"bigred");
-        else if(!std::wcscmp(model,L"truck"))
-            result=RunVehicleVr<VehicleLab::TruckSession>(stop,frameSeen,input,jobs,demo,"truck");
-        else Fail("Vehicle not connected");
+        if(demo&&!std::wcscmp(model,L"all"))Fail("Use drive all");
+        const int result=RunVehicleVr(stop,frameSeen,input,jobs,demo,model,config,controlProfile);
         jobs.Stop();
         return result;
     }

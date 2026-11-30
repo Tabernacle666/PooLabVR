@@ -17,7 +17,7 @@ try {
     $branch = (& git branch --show-current).Trim()
     if ($LASTEXITCODE -ne 0 -or $branch -notin @('main','lab/vehicules')) { throw 'Ce lanceur exige main ou lab/vehicules.' }
     if ($vehicleSession) {
-        if ($Vehicle -notin @('bike','bigred','truck')) { throw "Vehicule inconnu : $Vehicle." }
+        if ($Vehicle -notin @('bike','bigred','truck') -and !($Mode -eq 'drive' -and $Vehicle -eq 'all')) { throw "Vehicule inconnu : $Vehicle." }
         if ($Nsight -or $VerboseRtx) { throw 'Cette session utilise le journal vehicule.' }
     }
     if ($Build) {
@@ -44,9 +44,17 @@ try {
     $exe = Join-Path $bin 'OASIS.exe'
     if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'OASIS.exe absent. Utiliser pull_compile_run.bat.' }
     if ($vehicleSession) {
-        $asset = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle $Vehicle
         $env:OASIS_VEHICLE = $Vehicle
-        $env:OASIS_VEHICLE_GLB = $asset.Model
+        $stage = Join-Path $PSScriptRoot 'StageVehicle.ps1'
+        if ($Vehicle -eq 'all') {
+            foreach ($kind in @('bike','bigred','truck')) {
+                $asset = & $stage -Vehicle $kind
+                [Environment]::SetEnvironmentVariable('OASIS_' + $kind.ToUpperInvariant() + '_GLB', $asset.Model)
+            }
+        } else {
+            $asset = & $stage -Vehicle $Vehicle
+            $env:OASIS_VEHICLE_GLB = $asset.Model
+        }
     }
     $sourcePack = Join-Path $repo 'assets\packs\oasis_mg2_v1'
     if (!$vehicleSession -and !$Build -and (Test-Path (Join-Path $sourcePack 'pack.json'))) {

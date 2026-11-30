@@ -177,6 +177,21 @@ public:
         scene.liveNodePoses=&poses_;
         scene.liveMorphWeights=&weights_;
     }
+    void Relocate(float x,float z) {
+        truck_.x=x;truck_.z=z;
+        Apply(0.);
+    }
+    void Park() {
+        truck_.speed=0.;
+        truck_.engine=TruckDynamics::Idle;
+        truck_.combustionLoad=0.;
+        truck_.gear=Ford::Gear::Neutral;
+        command_={};
+        Apply(0.);
+    }
+    void Tick(FrameInput& frame,const Pose* raw,XMFLOAT4X4& transform,const XMFLOAT4X4*) {
+        Frame(frame,raw,transform);
+    }
     TrackingMapping Mapping(){
         return {this,[](void* p,FrameInput& input,const Pose* raw,bool,XMFLOAT4X4& m){
             return static_cast<TruckSession*>(p)->Frame(input,raw,m);

@@ -3,8 +3,8 @@ param([switch]$Build,[switch]$SelfTest)
 $ErrorActionPreference='Stop'
 function Resolve-OasisArgs([string]$First,[string]$Second,[string]$Third,[bool]$IsBuild) {
     if ($First -in @('drive','demo')) {
-        if ($Third -or $Second -notin @('bike','bigred','truck')) {
-            throw 'Usage: run.bat drive|demo bike|bigred|truck'
+        if ($Third -or ($Second -notin @('bike','bigred','truck') -and !($First -ieq 'drive' -and $Second -ieq 'all'))) {
+            throw 'Usage: run.bat drive bike|bigred|truck|all or demo bike|bigred|truck'
         }
         return [pscustomobject]@{Mode=$First.ToLowerInvariant();Vehicle=$Second.ToLowerInvariant();VerboseRtx=$false}
     }
@@ -57,6 +57,11 @@ function Test-OasisLauncher {
             if (!$rejected) {throw 'Launcher accepted invalid vehicle arguments'}
         }
     }
+    $yard=Resolve-OasisArgs 'drive' 'all' '' $false
+    if ($yard.Mode -ne 'drive' -or $yard.Vehicle -ne 'all') {throw 'Vehicle yard arguments'}
+    $rejected=$false
+    try {$null=Resolve-OasisArgs 'demo' 'all' '' $false} catch {$rejected=$true}
+    if (!$rejected) {throw 'Vehicle yard must use drive'}
     # Real Windows PowerShell parser, never execute these scripts in self-test.
     foreach ($name in @('LaunchSession.ps1','RunSession.ps1','RtxSession.ps1','NsightSession.ps1','NsightPassive.ps1','NsightOneClick.ps1','AftermathSetup.ps1','StageVehicle.ps1')) {
         $tokens=$null;$errors=$null

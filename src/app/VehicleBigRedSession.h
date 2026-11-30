@@ -93,7 +93,7 @@ class BigRedSession final : private ATC::RigSink {
             DiagnosticLine(line);
         }
     }
-    bool Frame(FrameInput& frame,const Pose* raw,XMFLOAT4X4& trackingToWorld) {
+    bool Frame(FrameInput& frame,const Pose* raw,XMFLOAT4X4& trackingToWorld, const XMFLOAT4X4* walking = nullptr) {
         const auto& actions=StandardVrActions();
         const bool active=running_&&raw&&frame.focused;
         const double dt=active&&previousTime_?
@@ -109,12 +109,13 @@ class BigRedSession final : private ATC::RigSink {
         const bool wasMounted=rider_.Mounted();
         if(!demo_){
             rider_.Update(dt,active,frame.Pressed(actions.shuttle,1),frame.Down(actions.shuttle,1),
-                          raw&&!wasMounted&&camera_.Near(*raw,float(vehicle_.x),terrain_.z,float(vehicle_.z)),
+                          walking && !wasMounted,
                           leftGrip,rightGrip);
             if(wasMounted!=rider_.Mounted()){
                 if(!rider_.Mounted()){
                     camera_.Park(float(vehicle_.x),float(vehicle_.z),float(vehicle_.yaw));
                     headlampOn_=false;
+                    vehicle_.speed=0.;
                 }
                 if(raw)camera_.Anchor(*raw);
             }
@@ -125,7 +126,8 @@ class BigRedSession final : private ATC::RigSink {
         const auto vehicleToWorld=XMMatrixRotationY(float(vehicle_.yaw))*
             XMMatrixTranslation(float(vehicle_.x),terrain_.z,float(vehicle_.z));
         const auto handSpace=rider_.Mounted()?seat:
-            camera_.Beside(terrain_.z)*XMMatrixInverse(nullptr,vehicleToWorld);
+            (walking ? XMLoadFloat4x4(walking) : camera_.Beside(terrain_.z)) *
+            XMMatrixInverse(nullptr,vehicleToWorld);
         ATC::Inputs hands;
         hands.focused=active&&!demo_;
         hands.mounted=rider_.Mounted();
@@ -205,6 +207,15 @@ public:
         camera_.Park(terrain_.x,terrain_.y,0.f);
         Apply({},0.,0.,AtcGear::Neutral);
         scene.liveNodePoses=&poses_;
+    }
+    bool Mounted() const {return rider_.Mounted();}
+    void Relocate(float x,float z) {
+        vehicle_.x=x; vehicle_.z=z;
+        camera_.Park(x,z,0.f);
+        Apply({},0.,0.,vehicle_.gear);
+    }
+    void Tick(FrameInput& frame,const Pose* raw,XMFLOAT4X4& transform,const XMFLOAT4X4* walking) {
+        Frame(frame,raw,transform,walking);
     }
     bool Ignition() const {return demo_||rider_.Mounted();}
     void AppendPilotLamps(RenderScene& scene) const {
