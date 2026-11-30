@@ -456,108 +456,34 @@ void BuildingSession::WriteLeanInventory(const Mg2Catalog& catalog)const{
     std::snprintf(line,sizeof(line),"lean3_hall_floor letter=%llu target_parts=%zu other_ceramic_parts=%zu material=%u exterior_margin_m=0.5 hall_parts=%zu other_floor_parts=%zu\r\n",
         static_cast<unsigned long long>(definition_.id),interiorFloorParts,otherCeramicParts,interiorCeramicFloorMaterial_,hallFloorParts,interiorFloorParts-hallFloorParts);
     DiagnosticLine(line);
-    // LEAN III-E.0: source-only architectural audit; no state mutation.
-    // A closed solid leaf has no player opening route yet. Do not create
-    // inaccessible rooms, or reinterpret old world-space damage records.
-    size_t eligible=0,longViews=0,shortViews=0,uncertain=0,excluded=0;
-    size_t openBefore=0,closedBefore=0,wouldClose=0,wouldOpen=0;
-    size_t rearPortals=0,damagedLevels=0;
+    // Report the actual baked source states, using the same policy as BuildSector.
+    size_t eligible=0,longViews=0,shortViews=0,uncertain=0,excluded=0,savedDamage=0;
+    size_t openBefore=0,closedBefore=0,openAfter=0,closedAfter=0,closedByPolicy=0,openedByPolicy=0;
+    size_t mismatch=0;
     for(const auto& source:sources_){
         if(!source)continue;
-        const auto& sector=*source;
-        const bool damaged=std::any_of(plan_.damage.begin(),plan_.damage.end(),
-            [&](const Damage& cut){return DamageLevel(cut)==sector.level;});
-        damagedLevels+=damaged;
-        for(const auto& leaf:sector.parts){
+        for(const auto& leaf:source->parts){
             if(!leaf.officeDoor)continue;
-            const auto room=std::find_if(sector.rooms.begin(),sector.rooms.end(),
-                [&](const Room& r){return r.id==leaf.room;});
-            const bool open=!leaf.solid;
-            openBefore+=open;closedBefore+=!open;
-            // Limit recommendations to noncritical offices; damaged levels
-            // and clipped/ambiguous hosts remain entirely historical.
-            if(damaged||sector.level<0||room==sector.rooms.end()||
-               (room->use!=Use::Office&&room->use!=Use::Meeting&&room->use!=Use::Research)){
-                ++excluded;continue;
+            const auto decision=DecideOfficeDoor(definition_,plan_,*source,leaf);
+            const bool actualOpen=!leaf.solid;
+            openBefore+=decision.historicalOpen;closedBefore+=!decision.historicalOpen;
+            openAfter+=actualOpen;closedAfter+=!actualOpen;
+            switch(decision.sightline){
+            case DoorSightline::Long:
+                ++eligible;++longViews;closedByPolicy+=decision.historicalOpen&&!actualOpen;
+                mismatch+=actualOpen;break;
+            case DoorSightline::Short:
+                ++eligible;++shortViews;openedByPolicy+=!decision.historicalOpen&&actualOpen;
+                mismatch+=!actualOpen;break;
+            case DoorSightline::Uncertain:++eligible;++uncertain;break;
+            case DoorSightline::SavedDamage:++savedDamage;++excluded;break;
+            case DoorSightline::Excluded:++excluded;break;
             }
-            ++eligible;
-            const auto b=room->bounds;
-            const bool rear=b.front>6.f;
-            const float hinge=b.left+std::max(.93f,.65f/definition_.xScale)-.51f/definition_.xScale;
-            const float right=hinge+1.02f/definition_.xScale;
-            const float portalZ=rear?b.front:b.back-.11f;
-            const float low=leaf.bounds.lo.y+.82f,high=leaf.bounds.lo.y+2.07f;
-            constexpr float eps=.002f;
-            const auto bands=GlyphBands(definition_,sector.level);
-            if(!std::any_of(bands.begin(),bands.end(),[&](const Rect& band){
-                return hinge>=band.left&&right<=band.right;
-            })||std::abs(leaf.bounds.lo.x-hinge)>eps||
-               right>b.right||leaf.bounds.hi.y<high-eps||
-               (open?std::abs((leaf.bounds.hi.z-leaf.bounds.lo.z)-.94f)>eps:
-                    std::abs(leaf.bounds.hi.x-right)>eps)){
-                ++uncertain;continue;
-            }
-            // Project the complete portal width along its normal into the
-            // corridor, only within this level. Keep partial obstructions
-            // uncertain rather than infer visibility from one center ray.
-            const auto depth=[&](const Box& box){
-                return rear?portalZ-box.hi.z:box.lo.z-portalZ;
-            };
-            const auto overlapsOpening=[&](const Box& box){
-                return std::min(right,box.hi.x)>std::max(hinge,box.lo.x)+eps&&
-                    std::min(high,box.hi.y)>std::max(low,box.lo.y)+eps;
-            };
-            float target=std::numeric_limits<float>::infinity();
-            for(const auto& p:sector.parts){
-                if(!p.facade||p.material!=Material::Glass||!overlapsOpening(p.bounds))continue;
-                const float z=(p.bounds.lo.z+p.bounds.hi.z)*.5f;
-                if(rear?z>.45f:z<definition_.depth-.45f)continue;
-                const float dist=depth(p.bounds);
-                if(dist>.11f+eps)target=std::min(target,dist);
-            }
-            // Also recognize an actual opposing room portal, independent
-            // of its historical leaf orientation. Never use unbuilt rooms.
-            for(const auto& other:sector.parts){
-                if(!other.officeDoor||other.room==leaf.room||!other.room)continue;
-                const auto r=std::find_if(sector.rooms.begin(),sector.rooms.end(),
-                    [&](const Room& item){return item.id==other.room;});
-                if(r==sector.rooms.end()||(r->bounds.front>6.f)==rear)continue;
-                const auto ob=r->bounds;
-                const float x=ob.left+std::max(.93f,.65f/definition_.xScale)-.51f/definition_.xScale;
-                const float z=rear?ob.back-.11f:ob.front;
-                const Box portal{{x,other.bounds.lo.y,z},
-                    {x+1.02f/definition_.xScale,other.bounds.lo.y+2.07f,z+.05f}};
-                const float dist=depth(portal);
-                if(dist>.11f+eps&&overlapsOpening(portal)){
-                    target=std::min(target,dist);++rearPortals;
-                }
-            }
-            float fullStop=std::numeric_limits<float>::infinity();
-            bool partial=false;
-            for(const auto& p:sector.parts){
-                if(!p.solid||p.room||p.facade||p.officeDoor||!overlapsOpening(p.bounds))continue;
-                switch(p.material){
-                case Material::Concrete:case Material::Wall:case Material::Metal:
-                case Material::Sage:case Material::Sand:case Material::Mist:
-                case Material::Lilac:case Material::Cherry:break;
-                default:continue;
-                }
-                const auto& box=p.bounds;
-                const float dist=depth(box);
-                if(dist<=.11f+eps||dist>=target-eps)continue;
-                if(box.lo.x<=hinge+eps&&box.hi.x>=right-eps&&
-                   box.lo.y<=leaf.bounds.lo.y+eps&&box.hi.y>=high-eps)
-                    fullStop=std::min(fullStop,dist);
-                else partial=true;
-            }
-            if(std::isfinite(fullStop)){++shortViews;wouldOpen+=!open;}
-            else if(std::isfinite(target)&&!partial){++longViews;wouldClose+=open;}
-            else ++uncertain;
         }
     }
-    std::snprintf(line,sizeof(line),"lean3_doors letter=%llu audit_only=1 eligible=%zu long=%zu short=%zu uncertain=%zu excluded=%zu open_before=%zu closed_before=%zu open_after=%zu closed_after=%zu would_close=%zu would_open=%zu opposing_portal_matches=%zu damaged_levels=%zu\r\n",
+    std::snprintf(line,sizeof(line),"lean3_doors letter=%llu audit_only=0 eligible=%zu long=%zu short=%zu uncertain=%zu excluded=%zu open_before=%zu closed_before=%zu open_after=%zu closed_after=%zu changed_closed=%zu changed_open=%zu saved_damage=%zu mismatch=%zu\r\n",
         static_cast<unsigned long long>(definition_.id),eligible,longViews,shortViews,uncertain,excluded,
-        openBefore,closedBefore,openBefore,closedBefore,wouldClose,wouldOpen,rearPortals,damagedLevels);
+        openBefore,closedBefore,openAfter,closedAfter,closedByPolicy,openedByPolicy,savedDamage,mismatch);
     DiagnosticLine(line);
     for(size_t i=0;i<heroes.size();++i){
         std::snprintf(line,sizeof(line),"lean_hero letter=%llu slot=%zu instances=%zu\r\n",static_cast<unsigned long long>(definition_.id),i,heroes[i]);

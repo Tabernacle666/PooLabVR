@@ -247,6 +247,126 @@ bool BathroomFitsGlyph(const Definition& d,int level,unsigned wing){
     });
 }
 
+namespace {
+// Same canonical hinge, dimensions and orientation as the historical generator.
+Box OfficeLeafBounds(const Definition& d,const Room& room,float y,bool opened){
+    const auto b=room.bounds;
+    const bool rear=b.front>6.f;
+    const float wallZ=rear?b.front:b.back-.11f;
+    const float door=b.left+std::max(.93f,.65f/d.xScale);
+    const float side=door-.51f/d.xScale;
+    if(opened)return {{side,y,rear?wallZ-.94f:wallZ},
+                      {side+.05f,y+2.07f,rear?wallZ:wallZ+.94f}};
+    return {{side,y,wallZ},{side+1.02f/d.xScale,y+2.07f,wallZ+.05f}};
+}
+bool DoorStructuralOpaque(const Part& p){
+    if(!p.solid||p.room||p.officeDoor)return false;
+    switch(p.material){
+    case Material::Concrete:case Material::Wall:case Material::Metal:
+    case Material::Sage:case Material::Sand:case Material::Mist:
+    case Material::Lilac:case Material::Cherry:return true;
+    default:return false;
+    }
+}
+bool HasDoorAperture(const std::vector<Rect>& areas,float xScale){
+    return std::any_of(areas.begin(),areas.end(),[&](Rect a){
+        return (a.right-a.left)*xScale>.002f&&a.back-a.front>.002f;
+    });
+}
+}
+
+DoorDecision DecideOfficeDoor(const Definition& d,const Plan& plan,const Sector& sector,const Part& leaf){
+    DoorDecision result{DoorSightline::Excluded,!leaf.solid,!leaf.solid,leaf.bounds};
+    if(!leaf.officeDoor||!leaf.room)return result;
+    const auto r=std::find_if(sector.rooms.begin(),sector.rooms.end(),
+        [&](const Room& room){return room.id==leaf.room;});
+    if(r==sector.rooms.end())return result;
+    result.historicalOpen=(((r->variant^r->id^d.seed)>>3u)&1u)!=0;
+    if(sector.level<0||leaf.source||
+       (r->use!=Use::Office&&r->use!=Use::Meeting&&r->use!=Use::Research))return result;
+    result.sightline=DoorSightline::Uncertain;
+    const float y=d.Elevation(sector.level);
+    const Box opened=OfficeLeafBounds(d,*r,y,true),closed=OfficeLeafBounds(d,*r,y,false);
+    const auto bands=GlyphBands(d,sector.level);
+    const float hinge=closed.lo.x,right=closed.hi.x;
+    if(!(leaf.bounds==opened||leaf.bounds==closed)||right>r->bounds.right||
+       !std::any_of(bands.begin(),bands.end(),[&](Rect band){
+           return hinge>=band.left&&std::max(right,opened.hi.x)<=band.right;
+       }))return result;
+
+    // Existing cuts use exact world-space source bounds. Keep whichever
+    // canonical state was cut (including a new strategic state after reload).
+    bool hasDamage=false;
+    for(auto cut=plan.damage.rbegin();cut!=plan.damage.rend();++cut){
+        if(cut->part!=leaf.id)continue;
+        hasDamage=true;
+        if(cut->original==opened||cut->original==closed){
+            result.sightline=DoorSightline::SavedDamage;
+            result.opened=cut->original==opened;
+            result.bounds=cut->original;
+            return result;
+        }
+    }
+    if(hasDamage){result.sightline=DoorSightline::SavedDamage;return result;}
+
+    const bool rear=r->bounds.front>6.f;
+    const float portalZ=closed.lo.z;
+    // Project the useful glazed-height band of the doorway in X/Y along
+    // its corridor normal. Rect::front/back are height in this projection.
+    const Rect aperture{hinge,y+.82f,right,y+2.07f};
+    constexpr float epsilon=.002f;
+    const auto depth=[&](const Box& b){return rear?portalZ-b.hi.z:b.lo.z-portalZ;};
+    const auto projection=[](const Box& b){return Rect{b.lo.x,b.lo.y,b.hi.x,b.hi.y};};
+    const auto intersection=[](Rect a,Rect b){
+        return Rect{std::max(a.left,b.left),std::max(a.front,b.front),
+                    std::min(a.right,b.right),std::min(a.back,b.back)};
+    };
+    const auto valid=[](Rect a){return a.left<a.right&&a.front<a.back;};
+    struct Occluder {float distance;Rect area;};
+    std::vector<Occluder> blockers;
+    std::vector<Occluder> targets;
+    for(const auto& part:sector.parts){
+        const float dist=depth(part.bounds);
+        if(dist<=.11f+epsilon)continue; // the portal's own wall thickness
+        const auto area=intersection(aperture,projection(part.bounds));
+        if(!valid(area))continue;
+        if(DoorStructuralOpaque(part))blockers.push_back({dist,area});
+        if(part.facade&&part.material==Material::Glass){
+            const float z=(part.bounds.lo.z+part.bounds.hi.z)*.5f;
+            if(rear?z<=.45f:z>=d.depth-.45f)targets.push_back({dist,area});
+        }
+    }
+    // Only actual retained opposing portals are targets, never rooms that
+    // were omitted by the current frontage/glyph generation policy.
+    for(const auto& other:sector.parts){
+        if(!other.officeDoor||other.room==leaf.room||!other.room)continue;
+        const auto q=std::find_if(sector.rooms.begin(),sector.rooms.end(),
+            [&](const Room& room){return room.id==other.room;});
+        if(q==sector.rooms.end()||(q->bounds.front>6.f)==rear)continue;
+        const Box opposing=OfficeLeafBounds(d,*q,y,false);
+        if(other.bounds!=opposing&&other.bounds!=OfficeLeafBounds(d,*q,y,true))continue;
+        const float dist=depth(opposing);
+        const auto area=intersection(aperture,projection(opposing));
+        if(dist>.11f+epsilon&&valid(area))targets.push_back({dist,area});
+    }
+    // Union of opaque silhouettes, not a center ray or a door-count quota.
+    // A partially open chain is long if any nondegenerate patch survives
+    // all intervening structural silhouettes.
+    for(const auto& target:targets){
+        std::vector<Rect> visible{target.area};
+        for(const auto& blocker:blockers)
+            if(blocker.distance<target.distance-epsilon)Subtract(visible,blocker.area);
+        if(HasDoorAperture(visible,d.xScale)){
+            return {DoorSightline::Long,result.historicalOpen,false,closed};
+        }
+    }
+    std::vector<Rect> remaining{aperture};
+    for(const auto& blocker:blockers)Subtract(remaining,blocker.area);
+    if(!HasDoorAperture(remaining,d.xScale))
+        return {DoorSightline::Short,result.historicalOpen,true,opened};
+    return result;
+}
+
 Sector BuildSector(const Definition& d,const Plan& plan,int l){
     Sector sector{};
     sector.level=l;
@@ -731,6 +851,15 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
             for(const Rect above:GlyphBands(d,sector.level+1))if(above.left<above.right)Subtract(terrace,above);
             for(const Rect roof:terrace)skin.Layer(roof,top-d.slab,top,Material::Concrete);
         }
+    }
+    // LEAN III-E: all structural walls and the final glyph clipping are now
+    // present. Change only intact canonical leaves, never frames or IDs.
+    // The decisions are independent of the orientation of other leaves.
+    for(auto& part:sector.parts){
+        if(!part.officeDoor)continue;
+        const auto decision=DecideOfficeDoor(d,plan,sector,part);
+        part.bounds=decision.bounds;
+        part.solid=!decision.opened;
     }
     // Match the frontage, independently of residency. A span can straddle
     // a partition, so use the room with the largest frontage on that pane.

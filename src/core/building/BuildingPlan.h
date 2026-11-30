@@ -172,6 +172,13 @@ bool Save(const std::filesystem::path&,const Definition&,const Plan&);
 bool Apply(const Definition&,Plan&,const Command&,std::string&);
 void BuildContactIndex(Sector&);
 int DamageLevel(const Damage&);
+enum class DoorSightline : uint8_t { Excluded, Uncertain, Long, Short, SavedDamage };
+struct DoorDecision {
+    DoorSightline sightline{};
+    bool historicalOpen{},opened{};
+    Box bounds{};
+};
+DoorDecision DecideOfficeDoor(const Definition&,const Plan&,const Sector&,const Part&);
 Sector BuildSector(const Definition&,const Plan&,int level);
 void ApplyDamage(const Definition&,Sector&,std::span<const Damage>,
                  const Sector* previous=nullptr,std::span<const uint64_t> changed={});
