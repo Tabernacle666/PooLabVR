@@ -305,48 +305,6 @@ void WorldRegistry::InstallArchitecturalRoutes(std::vector<ArchitecturalRoute> r
     }
     architecturalCutEnabled_=true;
 }
-void WorldRegistry::InstallArchitecturalVariants(std::vector<ArchitecturalRoute> routes){
-    // H04: siblings must be disjoint, but ancestors intentionally cover
-    // the same canonical descendants as finer families.
-    std::array<std::unordered_set<uint64_t>,5> owned;
-    for(auto& route:routes){
-        if(route.children.empty()||route.variants.size()!=1||nextIdentity_>=(1ull<<63)||nextRenderId_>=0x80000000u)
-            Fail("Architectural variant installation");
-        const auto level=route.variants.front().level;
-        if(level==0||level>=owned.size())Fail("Architectural family level");
-        for(const auto& child:route.children)
-            if(!child.identity||!owned[level].insert(child.identity).second)Fail("Architectural family sibling overlap");
-        route.aggregate.identity=nextIdentity_++;route.aggregate.renderId=nextRenderId_++;
-        architecturalVariantRoutes_[route.tile].push_back(std::move(route));
-    }
-    for(auto& [tile,cohorts]:architecturalVariantRoutes_)
-        std::stable_sort(cohorts.begin(),cohorts.end(),[](const auto& a,const auto& b){
-            return a.variants.front().level>b.variants.front().level;
-        });
-    if(!architecturalVariantRoutes_.empty())architecturalCutEnabled_=true;
-}
-void WorldRegistry::SetArchitecturalView(XMFLOAT3 eye,float focal){
-    if(architecturalVariantRoutes_.empty()||!std::isfinite(focal)||focal<=0.f)return;
-    if(architecturalViewValid_&&Length(Sub(eye,architecturalLastEye_))<.5f&&focal<=architecturalLastFocal_)return;
-    architecturalViewValid_=true;architecturalLastEye_=eye;architecturalLastFocal_=focal;
-    for(auto& [tile,routes]:architecturalVariantRoutes_)for(auto& route:routes){
-        // The whole original source sphere, both eyes and forward motion.
-        // Reserve a 1.5m guard for stereo offsets, sampling and approach.
-        const float distance=std::max(.001f,Length(Sub(eye,route.center))-route.radius-1.5f);
-        int selected=-1;
-        for(size_t i=0;i<route.variants.size();++i){
-            const auto& variant=route.variants[i];
-            const float budget=route.selected==int(i)?1.1f:1.1f*.8f;
-            if(variant.error*focal<=budget*distance)selected=int(i);
-        }
-        if(selected!=route.selected){route.selected=selected;architecturalVariantDirty_.insert(tile);}
-    }
-}
-std::array<uint64_t,9> WorldRegistry::ArchitecturalActiveVariants()const{
-    std::array<uint64_t,9> result{};
-    for(const auto& [key,counts]:architecturalActive_)for(size_t i=0;i<counts.size();++i)result[i]+=counts[i];
-    return result;
-}
 namespace {
 bool SameArchitecturalSource(const GpuResidentTileObject& current,const GpuResidentTileObject& source){
     // Publication revisions can change on TERR detach/reattach; compare
@@ -365,9 +323,8 @@ const GpuSceneCache& WorldRegistry::ArchitecturalRenderCut(){
     architecturalRenderCut_.SetTileViewer(cache_.TileViewerX(),cache_.TileViewerZ());
     const auto& source=cache_.ResidentTiles();
     const bool reset=cache_.ForestTileResetPending();
-    if(!reset&&cache_.ForestDirtyTiles().empty()&&architecturalVariantDirty_.empty())return architecturalRenderCut_;
+    if(!reset&&cache_.ForestDirtyTiles().empty())return architecturalRenderCut_;
     if(reset){
-        architecturalActive_.clear();
         // Retain monotonically increasing topology generations even across
         // complete source resets; GPU leases must never confuse generations.
         std::vector<GpuTileKey> old;
@@ -376,35 +333,16 @@ const GpuSceneCache& WorldRegistry::ArchitecturalRenderCut(){
     }
     const auto project=[&](GpuTileKey key){
         const auto it=source.find(key);
-        if(it==source.end()){architecturalRenderCut_.RemoveTile(key);architecturalActive_.erase(key);return;}
+        if(it==source.end()){architecturalRenderCut_.RemoveTile(key);return;}
         const auto& tile=it->second;
         GpuResidentTile cut{};cut.key=key;
         std::unordered_set<uint64_t> covered;
-        std::array<uint64_t,9> active{};
-        const auto coarse=architecturalVariantRoutes_.find(key);
-        if(coarse!=architecturalVariantRoutes_.end())for(const auto& route:coarse->second){
-            if(route.selected<0)continue;
-            bool valid=true;
-            for(const auto& child:route.children){
-                const auto found=tile.byIdentity.find(child.identity);
-                // An admitted ancestor replaces its entire cohort. Never
-                // emit a finer representation that overlaps that cut.
-                if(covered.contains(child.identity)||found==tile.byIdentity.end()||
-                   !SameArchitecturalSource(tile.objects[found->second],child)){valid=false;break;}
-            }
-            if(!valid)continue;
-            auto object=route.aggregate;
-            const auto& variant=route.variants.at(size_t(route.selected));object.mesh=variant.mesh;
-            for(const auto& child:route.children)
-                if(!covered.insert(child.identity).second)Fail("Architectural duplicate coarse coverage");
-            cut.objects.push_back(object);++active.at(variant.level);
-        }
         const auto alternatives=architecturalRoutes_.find(key);
         if(alternatives!=architecturalRoutes_.end())for(const auto& route:alternatives->second){
             bool valid=true;
             for(const auto& child:route.children){
                 const auto found=tile.byIdentity.find(child.identity);
-                if(covered.contains(child.identity)||found==tile.byIdentity.end()||!SameArchitecturalSource(tile.objects[found->second],child)){
+                if(found==tile.byIdentity.end()||!SameArchitecturalSource(tile.objects[found->second],child)){
                     valid=false;break;
                 }
             }
@@ -415,9 +353,8 @@ const GpuSceneCache& WorldRegistry::ArchitecturalRenderCut(){
             if(!valid)continue;
             for(const auto& child:route.children)
                 if(!covered.insert(child.identity).second)Fail("Architectural duplicate active coverage");
-            cut.objects.push_back(route.aggregate);++active[0];
+            cut.objects.push_back(route.aggregate);
         }
-        architecturalActive_[key]=active;
         for(const auto& o:tile.objects)
             if(o.identity&&!covered.contains(o.identity))cut.objects.push_back(o);
         if(cut.objects.empty()){architecturalRenderCut_.RemoveTile(key);return;}
@@ -431,12 +368,7 @@ const GpuSceneCache& WorldRegistry::ArchitecturalRenderCut(){
         architecturalRenderCut_.UpsertTile(std::move(cut));
     };
     if(reset)for(const auto& [key,tile]:source)project(key);
-    else{
-        std::set<GpuTileKey> changed(architecturalVariantDirty_);
-        for(const auto& key:cache_.ForestDirtyTiles())changed.insert(key);
-        for(const auto& key:changed)project(key);
-    }
-    architecturalVariantDirty_.clear();
+    else for(const auto& key:cache_.ForestDirtyTiles())project(key);
     // Canonical journal is private to this derived cut in benchmark mode;
     // the render consumer acknowledges the derived cache's own journal.
     cache_.CommitForestTiles();

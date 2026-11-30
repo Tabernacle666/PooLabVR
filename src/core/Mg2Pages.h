@@ -37,7 +37,6 @@ struct Mg2LodCut {
     std::vector<uint32_t> selection;
     std::vector<Mg2InstanceRoute> routes;
     uint32_t variants{},candidates{},eligible{},selectedRoutes{};
-    std::array<uint32_t,9> architecturalLevels{};
 };
 
 // Selection-only GPU ABI. The source geometry and downstream cut ABI are unchanged.
@@ -95,7 +94,6 @@ class Mg2Pages {
     std::vector<uint8_t> hasParent_;
     struct GpuMesh { uint32_t first,count,structuralFirst,structuralCount,nodeRoot,nodeEnd; };
     std::unordered_map<uint32_t,GpuMesh> gpuMeshes_;
-    std::unordered_map<uint32_t,SceneData::ArchitecturalVariantInfo> architecturalVariants_;
     std::vector<Mg2GpuPage> gpuPages_;
     std::vector<Mg2GpuNode> gpuNodes_;
     std::vector<Mg2GpuCluster> gpuClusters_;

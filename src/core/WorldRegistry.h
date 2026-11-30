@@ -39,14 +39,10 @@ struct CanopyPlant {
 };
 class WorldRegistry {
 public:
-    struct ArchitecturalVariant {uint32_t mesh{},level{};float error{};};
     struct ArchitecturalRoute {
         GpuTileKey tile{};
         std::vector<GpuResidentTileObject> children;
         GpuResidentTileObject aggregate{};
-        std::vector<ArchitecturalVariant> variants;
-        XMFLOAT3 center{};float radius{};
-        int selected{-1};
     };
 private:
     GpuSceneCache cache_;
@@ -55,11 +51,6 @@ private:
     GpuSceneCache architecturalRenderCut_;
     std::map<GpuTileKey,std::vector<ArchitecturalRoute>> architecturalRoutes_;
     bool architecturalCutEnabled_{};
-    std::map<GpuTileKey,std::vector<ArchitecturalRoute>> architecturalVariantRoutes_;
-    std::set<GpuTileKey> architecturalVariantDirty_;
-    std::map<GpuTileKey,std::array<uint64_t,9>> architecturalActive_;
-    XMFLOAT3 architecturalLastEye_{};float architecturalLastFocal_{};
-    bool architecturalViewValid_{};
     const GpuSceneCache& ArchitecturalRenderCut();
     std::vector<GpuResidentTile> benchCampus_; // detached CPU archive
     bool benchCampusEnabled_{true};
@@ -74,9 +65,6 @@ private:
     GpuResidentTile CopyTile(GpuTileKey) const;
 public:
     void InstallArchitecturalRoutes(std::vector<ArchitecturalRoute>);
-    void InstallArchitecturalVariants(std::vector<ArchitecturalRoute>);
-    void SetArchitecturalView(XMFLOAT3 eye,float focal);
-    std::array<uint64_t,9> ArchitecturalActiveVariants()const;
     uint64_t Create(const WorldObject&);
 
 

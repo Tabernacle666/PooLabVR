@@ -31,7 +31,7 @@ struct ArchitecturalAggregate {
 // Input is the actual resolved render population. No asset whitelist,
 // camera, distance bands, or changes to the source scene or world.
 ArchitecturalAggregate FabricateArchitecturalAggregate(const SceneData&,
-    std::span<const ArchitecturalInput>,XMFLOAT3 origin,float targetErrorMeters,bool certify=false);
+    std::span<const ArchitecturalInput>,XMFLOAT3 origin,float targetErrorMeters);
 // Standalone inspection output; GLB has original UVs and material IDs in
 // extras, factor-only PBR preview. Not a runtime replacement or error certificate.
 void ExportArchitecturalAggregate(const SceneData&,const ArchitecturalAggregate&,

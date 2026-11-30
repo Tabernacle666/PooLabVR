@@ -1978,8 +1978,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool coolpritTest=LaunchSessionMode()==SessionMode::Coolprit;
     const bool chokepointTest=LaunchSessionMode()==SessionMode::Chokepoint;
     const double benchMeasureSeconds=chokepointTest?ChokepointMeasureSeconds:BenchMeasureSeconds;
-    float chokepointFacadeZ=0.f,architecturalFocal=0.f;
-    const bool architecturalVariants=chokepointTest&&GetEnvironmentVariableW(L"OASIS_ARCHITECTURAL_VARIANTS",nullptr,0)!=0;
+    float chokepointFacadeZ=0.f;
     const bool terrTest=LaunchSessionMode()==SessionMode::Terr||coolpritTest||chokepointTest;
     const std::span<const TerrBenchPhase> terrPhases=chokepointTest?std::span<const TerrBenchPhase>(ChokepointBenchPhases):coolpritTest?
         std::span<const TerrBenchPhase>(CoolpritBenchPhases):std::span<const TerrBenchPhase>(TerrBenchPhases);
@@ -2421,7 +2420,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 lastOpticalFar=frame.input.farClipMeters;
             }
         }
-        if(architecturalVariants)world.SetArchitecturalView(frame.input.head.p,architecturalFocal);
         world.SetViewer(frame.input.head.p.x,frame.input.head.p.z);
         if(materialRevision!=materialProfiles.Revision()){
             graphics.SetMaterialTuning(materialProfiles.Values());
@@ -2438,14 +2436,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             started=stamp();
             if(sessionTraceEnabled)MarkSession(SessionStage::Acquire);
             xr.LocateLate(frame,captureView);
-            if(architecturalVariants&&frame.tracked){
-                const auto state=graphics.GetRenderingState();
-                for(uint32_t eye=0;eye<frame.viewCount;++eye){
-                    const auto& f=frame.fov[eye];
-                    const float h=std::tan(f.angleRight)-std::tan(f.angleLeft),v=std::tan(f.angleUp)-std::tan(f.angleDown);
-                    if(h>.01f&&v>.01f)architecturalFocal=std::max({architecturalFocal,float(state.width)/h,float(state.height)/v});
-                }
-            }
             if(!frame.tracked)frame.presentationFailure=XRFrameFailure::Tracking;
             if(targetMode)frame.targetOrigin=TargetCalibration::Ruler(building->Pilot());
             if(calibration)calibration->ApplyView(frame);
@@ -2562,13 +2552,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 }
                 if(submitted&&int(elapsed)!=benchLastSecond){
                     benchLastSecond=int(elapsed);
-                    if(architecturalVariants){
-                        const auto a=world.ArchitecturalActiveVariants();
-                        std::snprintf(line,sizeof(line),"arch_variant_active frame=%llu distance_m=%.6f focal_px=%.5f exact=%llu l1=%llu l2=%llu l3=%llu l4=%llu l5=%llu l6=%llu l7=%llu l8=%llu\r\n",
-                            (unsigned long long)frame.input.frameId,double(chokepointFacadeZ-head.p.z),architecturalFocal,
-                            (unsigned long long)a[0],(unsigned long long)a[1],(unsigned long long)a[2],(unsigned long long)a[3],(unsigned long long)a[4],(unsigned long long)a[5],(unsigned long long)a[6],(unsigned long long)a[7],(unsigned long long)a[8]);
-                        DiagnosticLine(line);
-                    }
                     const auto metrics=graphics.GetMetrics();
                     const auto mg2=graphics.GetMg2ClusterStatus();
                     const auto state=graphics.GetRenderingState();
