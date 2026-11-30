@@ -17,7 +17,7 @@ namespace {
 using Vaisseaux::Vec3;
 using Vaisseaux::Cross;
 
-constexpr int64_t ReadyTime=2'000'000'000, ExitTime=3'000'000'000;
+constexpr int64_t ReadyTime=2'000'000'000, ControlHoldTime=900'000'000;
 constexpr float Degrees=XM_PI/180.f;
 constexpr float Mass=Vaisseaux::Lunaire::DryKg+Vaisseaux::Lunaire::FuelCapacityKg;
 constexpr Vec3 Inertia{1900.,3300.,3600.};
@@ -370,13 +370,13 @@ void ShuttlePilot::ReadOptions(const FrameInput& input,const VrInputActions& act
     }
 }
 
-void ShuttlePilot::ReadInput(const FrameInput& input,const Pose* raw,const VrInputActions& actions) {
+void ShuttlePilot::ReadInput(const FrameInput& input,const Pose* raw,const VrInputActions& actions,bool nearCockpit) {
     menuChanged_=false;
     const int64_t now=input.targetDisplayTime;
     const bool discontinuity=lastSample_&&(now<=lastSample_||now-lastSample_>250'000'000);
     lastSample_=now;
     if(!input.focused||!raw||discontinuity){
-        exitHeldSince_=0;
+        boardHeldSince_=exitHeldSince_=0;
         hasAlignedSince_=false;
         heldFraction_=0.f;
         aligned_={};
@@ -386,15 +386,21 @@ void ShuttlePilot::ReadInput(const FrameInput& input,const Pose* raw,const VrInp
     }
 
     if(!occupied_){
-        if(input.Pressed(actions.shuttle,1u))Board(*raw);
-        else return;
+        if(!nearCockpit||!input.Down(actions.shuttle,1u)){
+            boardHeldSince_=0;
+            return;
+        }
+        if(!boardHeldSince_)boardHeldSince_=now;
+        if(now-boardHeldSince_<ControlHoldTime)return;
+        boardHeldSince_=0;
+        Board(*raw);
     }
     if(!input.Down(actions.shuttle,1u)){
         exitArmed_=true;
         exitHeldSince_=0;
     }else if(exitArmed_){
         if(!exitHeldSince_)exitHeldSince_=now;
-        if(now-exitHeldSince_>=ExitTime){Leave();return;}
+        if(now-exitHeldSince_>=ControlHoldTime){Leave();return;}
     }
     AdjustSettings(input,actions);
     const auto& hands=input.State(actions.handPose).pose;

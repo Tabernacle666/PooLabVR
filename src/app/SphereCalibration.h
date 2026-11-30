@@ -99,7 +99,7 @@ class SphereCalibration {
         board.pressed[1]=board.down[1]=!shuttle_->Active();
         const Pose head{};
         input.controlContext=ControlContext::Diagnostic;
-        shuttle_->ReadInput(input,raw?&head:nullptr,actions);
+        shuttle_->ReadInput(input,raw?&head:nullptr,actions,true);
         shuttle_->Publish(toWorld,input);
         for(auto& grip:grips.pose)
             grip.pose=FromMatrix(Matrix(grip.pose)*toWorld);

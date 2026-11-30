@@ -31,7 +31,7 @@ public:
     bool AvionicsOn() const noexcept {return avionics_;}
     uint32_t Craft() const noexcept {return uint32_t(craft_);}
 
-    void ReadInput(const FrameInput&,const Pose*,const VrInputActions&);
+    void ReadInput(const FrameInput&,const Pose*,const VrInputActions&,bool nearCockpit=false);
     VrTravel Advance(double seconds,SolarPassage& passage,const Pose& previousHead);
     void Crossed(std::span<const MembraneCrossing>);
     void Reanchor(const Pose& previous,const Pose& head);
@@ -73,7 +73,7 @@ private:
     std::array<int,uint32_t(Mixer::Count)> mix_=DefaultMix;
     ShuttleWake wake_;
     std::span<const ShuttleWake::Triangle> canopy_;
-    int64_t alignedSince_{},exitHeldSince_{},lastSample_{};
+    int64_t alignedSince_{},boardHeldSince_{},exitHeldSince_{},lastSample_{};
     XMFLOAT4X4 modelToTracking_{},modelToWorld_{};
     std::array<Pose,2> neutral_{};
     std::array<int,2> offset_{};

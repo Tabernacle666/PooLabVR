@@ -244,7 +244,13 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     bool aboard=false,boardShuttle=false;
     if(solarSystem_&&shuttle_&&!sessionTour_){
         const bool wasAboard=shuttle_->Active();
-        shuttle_->ReadInput(input,raw,controls);
+        // Published trackingToWorld is the walking view from the last frame.
+        // Compare in world metres with the parked cockpit before re-anchoring.
+        constexpr float approach=2.4f*OasisSceneUnitsPerMeter;
+        const auto cockpit=shuttle_->ParkingPose(std::max(0.,lastSolarTime_)).p;
+        const bool nearCockpit=raw&&anchored_&&Length(Sub(
+            TransformPoint(raw->p,XMLoadFloat4x4(&trackingToWorld)),cockpit))<=approach;
+        shuttle_->ReadInput(input,raw,controls,nearCockpit);
         aboard=shuttle_->Active();
         if(aboard!=wasAboard){
             boardShuttle=aboard;
