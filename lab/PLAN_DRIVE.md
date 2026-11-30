@@ -12,11 +12,11 @@
 
 Ordre de livraison : bike, bigred, truck. Ces commandes sont la cible du plan.
 
-Le module `src/app/VehicleLabControls.h` fournit les réductions exactes, l'état des commandes de la moto et le scénario de démo de 25 secondes. Le branchement au lanceur, à OpenXR et à la simulation reste à faire.
+Le module `src/app/VehicleLabControls.h` fournit les réductions exactes, l'état des commandes de la moto et le scénario de démo de 25 secondes. Le lanceur reconnaît les six commandes du tableau. Pour `bike`, il extrait le modèle et les repères du PATCH-013 dans `build/vehicle-lab` avec `py -3`, puis signale que le branchement moteur est en attente. Le cache est indexé par le SHA-256 de l’archive. OpenXR, la scène TERR, la simulation et le rig restent à relier.
 
 ## Première livraison · Honda XL500R 1982
 
-Commande cible `run.bat drive bike` après compilation via `pull_compile_run.bat drive bike`. Ajouter un mode explicite à LaunchSession.ps1, RunSession.ps1 et SessionLaunch.h. Dans AppSession, réutiliser le terrain permanent de TERR (10 × 10 km) et son échantillonnage de hauteur. Créer la scène de test avec le sol et la moto uniquement et laisser le joueur rouler librement. Démarrer assis sur la moto au point mort. La pose du siège fournit l'ancrage de conduite et OpenXR conserve les six degrés de liberté de la tête. Le mode de conduite est choisi au lancement, sans état monter/descendre ni traitement de locomotion à pied. Les 72 Hz sont à mesurer au casque.
+Commande cible `run.bat drive bike` après compilation via `pull_compile_run.bat drive bike`. Prolonger le routage de LaunchSession.ps1 vers RunSession.ps1 et SessionLaunch.h lorsque la session moteur est prête. Dans AppSession, réutiliser le terrain permanent de TERR (10 × 10 km) et son échantillonnage de hauteur. Créer la scène de test avec le sol et la moto uniquement et laisser le joueur rouler librement. Démarrer assis sur la moto au point mort. La pose du siège fournit l'ancrage de conduite et OpenXR conserve les six degrés de liberté de la tête. Le mode de conduite est choisi au lancement, sans état monter/descendre ni traitement de locomotion à pied. Les 72 Hz sont à mesurer au casque.
 
 Le lanceur extrait le GLB et le fichier de repères du PATCH-013 vers le build ignoré. Réutiliser XL500R82Rig.hpp et résoudre les nœuds une fois au chargement. Appliquer les deltas aux poses de repos et remplacer le clip de démonstration par les poses calculées. Employer le repère métrique du GLB et la conversion au point d'appel. Empattement 1,405 m, selle 0,895 m et rayons de roulement 0,343 m avant et 0,323 m arrière selon le rig. Conserver les rayons des roues en géométrie à 2 m.
 
@@ -49,5 +49,7 @@ Stocker les fractions exactes. Grille 1–N–2–3–4–5. Au point mort, aucu
 [Manuel d'atelier Honda](https://www.hondaxl.it/download/Manuali/1_15_HondaXL400R_XL500R.pdf) · [Denture 15/43 répertoriée par JT](https://www.jtsprockets.com/catalogue/model/s518/)
 
 ## Validation
+
+Depuis la racine du worktree, lancer `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/LaunchSession.ps1 -SelfTest` pour valider le routage. Puis `run.bat drive bike` doit préparer le PATCH-013 et afficher le message d’attente moteur. Un second appel avec `run.bat demo bike` doit réutiliser le cache.
 
 Vérifier les cinq réductions à régime connu, l'absence de traction au neutre, le démarrage progressif à l'embrayage, les deux freins, la perte de suivi et la continuité de la chaîne. Faire ensuite une session Quest avec démarrage, changements de rapports, freinage et arrêt. Relever le temps de frame et confirmer l'échelle de déplacement et le braquage en stéréo. Après la moto, ajouter le Big Red comme profil dédié, puis le F‑150 avec le rig PATCH-019 et son interface de régimes indépendants.
