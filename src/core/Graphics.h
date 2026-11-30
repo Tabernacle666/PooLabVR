@@ -69,7 +69,6 @@ struct RenderingState {
     bool ptlasActive{};
     uint32_t solarHistoryRejectMask{};
     bool solarDisplayGap{},solarPrepassActive{};
-    uint32_t lightSources{},buildingLightSources{},lightClusterCount{};
 };
 
 struct DlssScaleControl {

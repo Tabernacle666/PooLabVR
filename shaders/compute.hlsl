@@ -755,14 +755,7 @@ void LightBvhRefitParents(uint3 id:SV_DispatchThreadID){
 uint ClusterTotal(){
     return ((Width+63)/64)*((Height+63)/64)*24*ViewCount;
 }
-// LEAN II-E: a cluster is a truncated view pyramid, not a sphere.
-// Keep the existing enclosing sphere and additionally retain the enclosing
-// world-space box. Both are computed from the same eight unprojected corners.
-struct ClusterLightBounds {
-    float4 sphere;
-    float4 halfExtent;
-};
-ClusterLightBounds ClusterVolume(uint index){
+float4 ClusterSphere(uint index){
     uint x=(Width+63)/64,y=(Height+63)/64;
     uint cx=index%x,cy=(index/x)%y,cz=(index/(x*y))%24,view=index/(x*y*24);
     float z0=timing.x*pow(timing.y/timing.x,float(cz)/24);
@@ -773,45 +766,11 @@ ClusterLightBounds ClusterVolume(uint index){
     float3 b=Unproject(uv1,DepthAt(z1),view);
     float3 center=(a+b)*.5;
     float radius=0;
-    float3 extent=0;
-    bool valid=all(isfinite(center));
     [unroll]for(uint i=0;i<8;i++){
         float2 uv=float2((i&1)?uv0.x:uv1.x,(i&2)?uv0.y:uv1.y);
-        const float3 delta=Unproject(uv,DepthAt((i&4)?z0:z1),view)-center;
-        radius=max(radius,length(delta));
-        extent=max(extent,abs(delta));
-        valid=valid&&all(isfinite(delta));
+        radius=max(radius,length(Unproject(uv,DepthAt((i&4)?z0:z1),view)-center));
     }
-    // Conservative numerical guard for reversed-Z unprojection, slice
-    // boundaries and raster precision. Invalid bounds use the old query.
-    extent+=0.02f+(abs(center)+extent)*0.001f;
-    ClusterLightBounds result;
-    result.sphere=float4(center,radius);
-    result.halfExtent=float4(extent,valid&&all(isfinite(extent))?1.f:0.f);
-    return result;
-}
-// Use the existing BVH and its certified room volumes, but reject subtrees
-// disjoint from the cluster box as well as the original sphere. Only direct
-// cluster lists use this traversal: reflected hits retain the global BVH.
-uint NextClusterLight(inout uint cursor,uint leaves,ClusterLightBounds bounds){
-    if(LightCount==0u||leaves==0u){cursor=0u;return 0xffffffffu;}
-    StructuredBuffer<LightBvhNode> nodes=ResourceDescriptorHeap[LightBvhNodes];
-    const float3 low=bounds.sphere.xyz-bounds.halfExtent.xyz;
-    const float3 high=bounds.sphere.xyz+bounds.halfExtent.xyz;
-    [loop]while(cursor!=0u){
-        const uint nodeIndex=cursor;
-        const LightBvhNode node=nodes[nodeIndex];
-        const bool disjoint=bounds.halfExtent.w!=0.f&&
-            (any(node.low>high)||any(node.high<low));
-        if(disjoint||!LightBvhTouches(node,bounds.sphere.xyz,bounds.sphere.w)){
-            cursor=LightBvhAfter(nodeIndex);
-            continue;
-        }
-        if(nodeIndex<leaves){cursor=nodeIndex*2u;continue;}
-        cursor=LightBvhAfter(nodeIndex);
-        if(node.lightIndex<LightCount)return node.lightIndex;
-    }
-    return 0xffffffffu;
+    return float4(center,radius);
 }
 bool InCluster(Light light,float4 sphere){
     return distance(sphere.xyz,light.positionRadius.xyz)<
@@ -844,13 +803,12 @@ void ClusterCountMain(uint lane:SV_GroupIndex,uint3 group:SV_GroupID) {
     StructuredBuffer<Light> lights=ResourceDescriptorHeap[Lights];
     uint count=0u;
     if(cluster<ClusterTotal()){
-        const ClusterLightBounds volume=ClusterVolume(cluster);
-        RWStructuredBuffer<ClusterLightBounds> bounds=ResourceDescriptorHeap[ClusterBoundsUAV];
-        bounds[cluster]=volume;
-        const float4 sphere=volume.sphere;
+        const float4 sphere=ClusterSphere(cluster);
+        RWStructuredBuffer<float4> bounds=ResourceDescriptorHeap[ClusterBoundsUAV];
+        bounds[cluster]=sphere;
         uint cursor=1u;
         for(;;){
-            const uint index=NextClusterLight(cursor,LightBvhLeafCount,volume);
+            const uint index=LightBvhNextLight(cursor,LightBvhLeafCount,sphere.xyz,sphere.w);
             if(index==0xffffffffu)break;
             const Light light=lights[index];
             if(((uint)light.parameters.z&2u)==0u&&InCluster(light,sphere))++count;
@@ -910,12 +868,11 @@ void ClusterFillMain(uint3 thread:SV_DispatchThreadID,uint3 group:SV_GroupID) {
     if(local.y==0u)return;
     StructuredBuffer<Light> lights=ResourceDescriptorHeap[Lights];
     RWStructuredBuffer<uint> indices=ResourceDescriptorHeap[ClusterIndicesUAV];
-    StructuredBuffer<ClusterLightBounds> bounds=ResourceDescriptorHeap[ClusterBounds];
-    const ClusterLightBounds volume=bounds[cluster];
-    const float4 sphere=volume.sphere;
+    StructuredBuffer<float4> bounds=ResourceDescriptorHeap[ClusterBounds];
+    const float4 sphere=bounds[cluster];
     uint cursor=1u,count=0u;
     for(;;){
-        const uint index=NextClusterLight(cursor,LightBvhLeafCount,volume);
+        const uint index=LightBvhNextLight(cursor,LightBvhLeafCount,sphere.xyz,sphere.w);
         if(index==0xffffffffu)break;
         const Light light=lights[index];
         if(((uint)light.parameters.z&2u)==0u&&InCluster(light,sphere))

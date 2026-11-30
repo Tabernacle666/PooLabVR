@@ -2562,14 +2562,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                         unsigned(state.dlss),unsigned(state.applied.solarVisibility),unsigned(state.applied.reflections),
                         static_cast<unsigned long long>(metrics.vramUsed>>20),static_cast<unsigned long long>(metrics.vramBudget>>20));
                     DiagnosticLine(line);
-                    if(chokepointTest){
-                        std::snprintf(line,sizeof(line),
-                            "lean2_lighting image=%llu sources=%u building_sources=%u clusters=%u probe_dispatches=%u dxr_queries=%u reflections_mode=%u\r\n",
-                            static_cast<unsigned long long>(frame.input.frameId),state.lightSources,
-                            state.buildingLightSources,state.lightClusterCount,state.dxrProbeDispatches,
-                            unsigned(state.dxrQueries),unsigned(state.applied.reflections));
-                        DiagnosticLine(line);
-                    }
                 }
                 if(elapsed>=BenchWarmupSeconds+benchMeasureSeconds&&(!chokepointTest||(submitted&&chokepointFacadeZ-head.p.z<=ChokepointEndMeters+.001f))){
                     mappings.SetBenchmarkForward(false);

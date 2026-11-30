@@ -296,14 +296,12 @@ void DiagnosticLine(const char*) noexcept;
                 D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),D3D12_RESOURCE_STATE_COMMON);
             f.clusterSRV=Srv(f.clusters.Get(),clustersCount,sizeof(XMUINT2),f.clusterSRV);
             f.clusterUAV=UavBuffer(f.clusters.Get(),clustersCount,sizeof(XMUINT2),f.clusterUAV);
-            // Matches ClusterLightBounds in compute.hlsl: sphere and box.
-            constexpr UINT clusterBoundsStride=2u*sizeof(XMFLOAT4);
-            f.clusterBounds=Temporary(Buffer(UINT64(clustersCount)*clusterBoundsStride,
+            f.clusterBounds=Temporary(Buffer(UINT64(clustersCount)*sizeof(XMFLOAT4),
                 D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),D3D12_RESOURCE_STATE_COMMON);
             f.clusterBoundsSRV=Srv(f.clusterBounds.Get(),clustersCount,
-                clusterBoundsStride,f.clusterBoundsSRV);
+                sizeof(XMFLOAT4),f.clusterBoundsSRV);
             f.clusterBoundsUAV=UavBuffer(f.clusterBounds.Get(),clustersCount,
-                clusterBoundsStride,f.clusterBoundsUAV);
+                sizeof(XMFLOAT4),f.clusterBoundsUAV);
         }
         if(!f.clusterDirectionalCount){
             f.clusterDirectionalCount=Temporary(
