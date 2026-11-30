@@ -2043,7 +2043,16 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool loopRequested=IsSessionForwardTour(LaunchSessionMode());
     if(sphereDiagnostic||diagnostic.mg2||sunTest||loopRequested||prismTest||chokepointTest)
         graphics.EnableSphereBaselineTiming(diagnostic.mg2||sunTest||loopRequested||prismTest||chokepointTest);
+    // Isolate timestamp injection from the scripted route. Preserve the
+    // existing scene counters and CPU telemetry; do not alter the renderer's
+    // developer mode, XR framing, MG2 cut, or sampling of non-timing counters.
+    const bool chokepointGpuTiming=chokepointTest&&GetEnvironmentVariableW(L"OASIS_CHOKEPOINT_GPU_TIMING",nullptr,0)!=0;
+    if(chokepointTest){
+        graphics.SetGpuTimestampTiming(chokepointGpuTiming);
+        DiagnosticLine(chokepointGpuTiming?"chokepoint_gpu_timing=on\r\n":"chokepoint_gpu_timing=off cpu_observer=on\r\n");
+    }
     auto collectChokepointGpu=[&](){
+        if(!chokepointGpuTiming)return;
         std::array<SphereGpuTimings,12> gpu{};
         const auto n=graphics.ReadSphereGpuTimings(gpu);
         for(size_t i=0;i<n;++i){const auto& s=gpu[i];
@@ -2213,7 +2222,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     uint64_t benchSubmitted=0,benchAttempts=0;
     int benchLastSecond=-1;
     XMFLOAT3 benchStart{};
-    if(chokepointTest)DiagnosticLine("chokepoint_version=1 warmup_s=10 measure_s=212.4 scene=architecture_continuous pose=scripted_view_space journal=ram gpu_join=frame_id\r\n");
+    if(chokepointTest)DiagnosticLine(chokepointGpuTiming?
+        "chokepoint_version=1 warmup_s=10 measure_s=212.4 scene=architecture_continuous pose=scripted_view_space journal=ram gpu_join=frame_id\r\n":
+        "chokepoint_version=1 warmup_s=10 measure_s=212.4 scene=architecture_continuous pose=scripted_view_space journal=ram gpu_join=off\r\n");
     else if(coolpritTest)DiagnosticLine("coolprit_version=1 reference=0f619368 mg2_baseline=e20aaebe warmup_s=10 measure_s=180 schedule=0,20,40,60,80,100,120,140,160 scene=real_resident_routes\r\n");
     else if(terrTest)DiagnosticLine("terr_version=2 baseline=9ce37007 warmup_s=10 measure_s=180 schedule=0,10,55,75,100,115,130,140,155,165 scene=real_resident_routes\r\n");
     if(chokepointTest)DiagnosticLine("bench_version=1 spawn=ground warmup_s=10 measure_s=212.4 command=scripted_world_plus_z_5kmh journal=ram observer=cpu\r\n");

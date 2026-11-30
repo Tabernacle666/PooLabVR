@@ -326,6 +326,7 @@ struct Graphics::Impl : GpuDomainServices {
     bool dlssDiagnosticEnabled{};
     DlssDiagnosticState dlssDiagnostic;
     bool sphereBaselineTiming{};
+    bool gpuTimestampTiming{true};
     bool scenePassTiming{},depthDiagnosticEnabled{};
     bool depthBaselineRequested{},depthHybridRequested{},depthSplitActive{},depthHybridActive{};
     uint32_t visibilityDiagnosticMask{}; // H0: zero in normal play, bit 32 freezes MG2.
