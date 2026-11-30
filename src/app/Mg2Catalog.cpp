@@ -2,6 +2,10 @@
 #include "AppSession.h"
 #include "SolarSystem.h"
 #include <algorithm>
+#include <array>
+#include <cstring>
+#include <set>
+#include <type_traits>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -129,6 +133,122 @@ void LeanRigidProp(SceneData& source,const std::string& key){
     std::snprintf(line,sizeof(line),
         "lean2_rigid asset=%.180s parts_before=%zu parts_after=%zu triangles=%zu\r\n",
         key.c_str(),before,source.objects.size(),triangles);
+    DiagnosticLine(line);
+}
+
+// LEAN II-B: exact vertex reuse within an existing opaque rigid route.
+// Preserve every triangle ordinal, winding, material and object identity.
+// Coincident faces are audited only: exposure after damage is not certified.
+void LeanExactSurface(SceneData& source,const std::string& key){
+    if(!(key.starts_with("oasis.furniture.")||key.starts_with("oasis.props."))||
+       key=="oasis.furniture.desk_office01"||!source.meshNodeNames.empty()||
+       !source.animations.empty()||!source.bones.empty()||
+       !source.triangleSolids.empty()||!source.meshes.morphs.empty())return;
+    const auto& input=source.meshes;
+    const size_t count=input.ranges.size();
+    if(!count||source.objects.size()!=count||input.motions.size()!=count||
+       input.deformations.size()!=count)return;
+    std::vector<bool> used(count,false);
+    for(const auto& object:source.objects){
+        if(object.flags!=0u||object.mesh>=count||used[object.mesh]||
+           object.material>=source.materials.size()||
+           source.materials[object.material].alphaMode!=0u||
+           source.materials[object.material].unlit!=0u)return;
+        used[object.mesh]=true;
+        const auto& motion=input.motions[object.mesh];
+        if(motion.node!=Invalid||motion.boneCount||motion.morphCount||
+           input.deformations[object.mesh].axisAmplitude.w!=0.f)return;
+    }
+    using Vertex=typename std::decay_t<decltype(input.vertices)>::value_type;
+    if(!std::is_trivially_copyable_v<Vertex>)return;
+    using VertexKey=std::array<unsigned char,sizeof(Vertex)>;
+    using PositionKey=std::array<unsigned char,sizeof(float)*3u>;
+    using Face=std::array<uint32_t,3>;
+    const auto vertexKey=[](const Vertex& v){
+        VertexKey bytes{};
+        std::memcpy(bytes.data(),&v,sizeof(v));
+        return bytes;
+    };
+    const auto positionKey=[](const Vertex& v){
+        PositionKey bytes{};
+        std::memcpy(bytes.data(),&v.position.x,sizeof(float));
+        std::memcpy(bytes.data()+sizeof(float),&v.position.y,sizeof(float));
+        std::memcpy(bytes.data()+2u*sizeof(float),&v.position.z,sizeof(float));
+        return bytes;
+    };
+    const auto cyclic=[](Face f){
+        return std::min({f,Face{f[1],f[2],f[0]},Face{f[2],f[0],f[1]}});
+    };
+    MeshData cooked;
+    cooked.vertices.reserve(input.vertices.size());
+    cooked.indices.reserve(input.indices.size());
+    size_t coveredVertices=0,coveredIndices=0,duplicateFaces=0,oppositeFaces=0;
+    for(size_t mesh=0;mesh<count;++mesh){
+        const auto& old=input.ranges[mesh];
+        const size_t ve=size_t(old.firstVertex)+old.vertexCount;
+        const size_t ie=size_t(old.firstIndex)+old.indexCount;
+        if(old.firstVertex!=coveredVertices||old.firstIndex!=coveredIndices||
+           !old.vertexCount||!old.indexCount||old.indexCount%3u||
+           ve>input.vertices.size()||ie>input.indices.size())return;
+        coveredVertices=ve;coveredIndices=ie;
+        MeshRange range{};
+        range.firstVertex=uint32_t(cooked.vertices.size());
+        range.firstIndex=uint32_t(cooked.indices.size());
+        range.firstMeshlet=uint32_t(cooked.meshlets.size());
+        std::map<VertexKey,uint32_t> unique;
+        std::map<PositionKey,uint32_t> positions;
+        std::vector<uint32_t> remap(old.vertexCount),positionIds(old.vertexCount);
+        for(size_t j=old.firstVertex;j<ve;++j){
+            const auto& v=input.vertices[j];
+            const auto [it,fresh]=unique.emplace(vertexKey(v),uint32_t(cooked.vertices.size()));
+            if(fresh)cooked.vertices.push_back(v);
+            remap[j-old.firstVertex]=it->second;
+            const auto p=positions.emplace(positionKey(v),uint32_t(positions.size()));
+            positionIds[j-old.firstVertex]=p.first->second;
+        }
+        std::set<Face> exactFaces,geometricFaces;
+        for(size_t j=old.firstIndex;j<ie;j+=3u){
+            Face face{},geometry{};
+            for(size_t k=0;k<3u;++k){
+                const auto index=input.indices[j+k];
+                if(index<old.firstVertex||index>=ve)return;
+                const auto local=index-old.firstVertex;
+                face[k]=remap[local];geometry[k]=positionIds[local];
+                cooked.indices.push_back(face[k]);
+            }
+            if(geometry[0]==geometry[1]||geometry[1]==geometry[2]||
+               geometry[2]==geometry[0])continue;
+            if(!exactFaces.insert(cyclic(face)).second)++duplicateFaces;
+            const auto oriented=cyclic(geometry);
+            const auto reverse=cyclic(Face{geometry[0],geometry[2],geometry[1]});
+            if(geometricFaces.insert(oriented).second&&geometricFaces.contains(reverse))
+                ++oppositeFaces;
+        }
+        FinishRange(cooked,range);
+        if(range.indexCount!=old.indexCount||range.firstIndex!=old.firstIndex||
+           cooked.indices.size()!=ie)return;
+        // Verify every original corner after the normal meshlet builder.
+        for(size_t j=old.firstIndex;j<ie;++j){
+            const auto index=cooked.indices[j];
+            if(index>=cooked.vertices.size()||
+               vertexKey(input.vertices[input.indices[j]])!=vertexKey(cooked.vertices[index]))return;
+        }
+        cooked.ranges.push_back(range);
+        cooked.motions.push_back(input.motions[mesh]);
+        cooked.deformations.push_back(input.deformations[mesh]);
+    }
+    if(coveredVertices!=input.vertices.size()||coveredIndices!=input.indices.size()||
+       cooked.indices.size()!=input.indices.size())return;
+    const size_t before=input.vertices.size(),after=cooked.vertices.size();
+    const size_t triangles=input.indices.size()/3u;
+    if(after<before){
+        cooked.skin.resize(after);
+        source.meshes=std::move(cooked);
+    }
+    char line[384];
+    std::snprintf(line,sizeof(line),
+        "lean2_surface asset=%.160s routes=%zu vertices_before=%zu vertices_after=%zu triangles=%zu duplicate_oriented=%zu coincident_opposite=%zu faces_removed=0\r\n",
+        key.c_str(),count,before,after,triangles,duplicateFaces,oppositeFaces);
     DiagnosticLine(line);
 }
 
@@ -450,6 +570,7 @@ void Mg2Catalog::PrepareEntry(size_t index){
         hi.x=std::max(hi.x,p.x);hi.y=std::max(hi.y,p.y);hi.z=std::max(hi.z,p.z);
     }
     LeanRigidProp(loaded,entry.key);
+    LeanExactSurface(loaded,entry.key);
     entry.runtimeLower=lo;entry.runtimeUpper=hi;
     entry.scene.emplace(std::move(loaded));
     MarkDiagnosticStartupProgress();
