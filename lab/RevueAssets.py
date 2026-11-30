@@ -90,8 +90,14 @@ def main():
     scene.frame_start = 1
     scene.frame_end = len(entries)*PERIOD
     scene.sync_mode = 'FRAME_DROP'
-    bpy.ops.mesh.primitive_plane_add(size=200)
-    ground = bpy.context.object
+    ground_mesh = bpy.data.meshes.new('Sol de revue')
+    ground_mesh.from_pydata(
+        [(-100, -100, 0), (100, -100, 0), (100, 100, 0), (-100, 100, 0)],
+        [], [(0, 1, 2, 3)],
+    )
+    ground_mesh.update()
+    ground = bpy.data.objects.new('Sol de revue', ground_mesh)
+    scene.collection.objects.link(ground)
     ground.location.z = -.015
     for screen in bpy.data.screens:
         for area in screen.areas:
@@ -123,7 +129,19 @@ def main():
     scene.frame_set(1)
     update(scene)
     if not bpy.app.background:
-        bpy.ops.screen.animation_play()
+        def start_playback():
+            for window in bpy.context.window_manager.windows:
+                if window.scene != scene:
+                    continue
+                area = next((area for area in window.screen.areas if area.type == 'VIEW_3D'), None)
+                if area is not None:
+                    with bpy.context.temp_override(window=window, area=area):
+                        if not window.screen.is_animation_playing:
+                            bpy.ops.screen.animation_play()
+                    return None
+            return 0.1
+
+        bpy.app.timers.register(start_playback, first_interval=0.1)
 
 
 if __name__ == '__main__':
