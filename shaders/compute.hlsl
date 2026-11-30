@@ -755,8 +755,7 @@ void LightBvhRefitParents(uint3 id:SV_DispatchThreadID){
 uint ClusterTotal(){
     return ((Width+63)/64)*((Height+63)/64)*24*ViewCount;
 }
-// LEAN II-E.1: room-only refinement, local registers; ClusterBounds stays float4.
-float4 ClusterSphere(uint index,out float4 roomExtent){
+float4 ClusterSphere(uint index){
     uint x=(Width+63)/64,y=(Height+63)/64;
     uint cx=index%x,cy=(index/x)%y,cz=(index/(x*y))%24,view=index/(x*y*24);
     float z0=timing.x*pow(timing.y/timing.x,float(cz)/24);
@@ -767,41 +766,15 @@ float4 ClusterSphere(uint index,out float4 roomExtent){
     float3 b=Unproject(uv1,DepthAt(z1),view);
     float3 center=(a+b)*.5;
     float radius=0;
-    float3 extent=0;
-    // Edge slices are clamped by ClusterIndex; keep their old selection.
-    bool valid=cz>0u&&cz<23u&&all(isfinite(center));
     [unroll]for(uint i=0;i<8;i++){
         float2 uv=float2((i&1)?uv0.x:uv1.x,(i&2)?uv0.y:uv1.y);
-        const float3 delta=Unproject(uv,DepthAt((i&4)?z0:z1),view)-center;
-        radius=max(radius,length(delta));
-        extent=max(extent,abs(delta));
-        valid=valid&&all(isfinite(delta));
+        radius=max(radius,length(Unproject(uv,DepthAt((i&4)?z0:z1),view)-center));
     }
-    // Conservative allowance for projection and raster/slice rounding.
-    extent+=0.02f+(abs(center)+extent)*0.001f;
-    roomExtent=float4(extent,valid&&all(isfinite(extent))?1.f:0.f);
     return float4(center,radius);
 }
 bool InCluster(Light light,float4 sphere){
     return distance(sphere.xyz,light.positionRadius.xyz)<
         sphere.w+light.positionRadius.w;
-}
-// Use exactly the same predicate for count and fill. Only certified room
-// volumes are refined; other lights and the global BVH are untouched.
-bool InDirectCluster(Light light,float4 sphere,float4 roomExtent,float3 roomCenter){
-    if(((uint)light.parameters.z&2u)!=0u||!InCluster(light,sphere))return false;
-    if(roomExtent.w==0.f||!IsRoomLight(light)||
-        !all(isfinite(light.directionOuter))||!all(isfinite(light.positionRadius.xyz))||
-        any(light.directionOuter<0.f))return true;
-    const float3 p=light.positionRadius.xyz;
-    const float3 below=light.directionOuter.xyz;
-    const float3 above=float3(below.x,light.directionOuter.w,below.z);
-    const float3 guard=RoomLightMargin+max(float3(.002f,.002f,.002f),
-        (abs(p)+max(max(below,above),0.f))*.00001f);
-    const float3 low=p-below-guard;
-    const float3 high=p+above+guard;
-    if(!all(isfinite(low))||!all(isfinite(high)))return true;
-    return !(any(low>roomCenter+roomExtent.xyz)||any(high<roomCenter-roomExtent.xyz));
 }
 
 
@@ -830,8 +803,7 @@ void ClusterCountMain(uint lane:SV_GroupIndex,uint3 group:SV_GroupID) {
     StructuredBuffer<Light> lights=ResourceDescriptorHeap[Lights];
     uint count=0u;
     if(cluster<ClusterTotal()){
-        float4 roomExtent;
-        const float4 sphere=ClusterSphere(cluster,roomExtent);
+        const float4 sphere=ClusterSphere(cluster);
         RWStructuredBuffer<float4> bounds=ResourceDescriptorHeap[ClusterBoundsUAV];
         bounds[cluster]=sphere;
         uint cursor=1u;
@@ -839,7 +811,7 @@ void ClusterCountMain(uint lane:SV_GroupIndex,uint3 group:SV_GroupID) {
             const uint index=LightBvhNextLight(cursor,LightBvhLeafCount,sphere.xyz,sphere.w);
             if(index==0xffffffffu)break;
             const Light light=lights[index];
-            if(InDirectCluster(light,sphere,roomExtent,sphere.xyz))++count;
+            if(((uint)light.parameters.z&2u)==0u&&InCluster(light,sphere))++count;
         }
     }
     const uint inclusive=ClusterInclusiveScan(lane,count);
@@ -898,22 +870,14 @@ void ClusterFillMain(uint3 thread:SV_DispatchThreadID,uint3 group:SV_GroupID) {
     RWStructuredBuffer<uint> indices=ResourceDescriptorHeap[ClusterIndicesUAV];
     StructuredBuffer<float4> bounds=ResourceDescriptorHeap[ClusterBounds];
     const float4 sphere=bounds[cluster];
-    // Recompute the local room bounds rather than changing the GPU ABI.
-    float4 roomExtent;
-    const float4 roomSphere=ClusterSphere(cluster,roomExtent);
     uint cursor=1u,count=0u;
     for(;;){
         const uint index=LightBvhNextLight(cursor,LightBvhLeafCount,sphere.xyz,sphere.w);
         if(index==0xffffffffu)break;
         const Light light=lights[index];
-        if(InDirectCluster(light,sphere,roomExtent,roomSphere.xyz)){
-            // Never write beyond the range reserved by Count. On divergence,
-            // PixelMain uses its existing complete BVH overflow path.
-            if(count>=local.y){clusters[cluster]=uint2(0u,ClusterOverflow);return;}
+        if(((uint)light.parameters.z&2u)==0u&&InCluster(light,sphere))
             indices[first+count++]=index;
-        }
     }
-    if(count!=local.y)clusters[cluster]=uint2(0u,ClusterOverflow);
 }
 [numthreads(8,8,1)]
 void DenoiseMain(uint3 id:SV_DispatchThreadID){
