@@ -19,14 +19,29 @@ namespace OASIS {
             f.lightBvhSortedCount!=f.lightCount||
             ((bvhSourceChanged||bvhGpuLightsMayMove)&&bvhAge>=256u);
         f.lightBvhPendingSort=bvhSortNeeded;
+        // Only the CPU-owned, static source path can reuse a completed BVH.
+        // Unknown publications or external domains retain the original path.
+        f.lightBvhRefitEligible=coreSceneWork&&!bvhGpuLightsMayMove&&
+            externalDomains.empty()&&meshDomain->Bindings().empty();
+        const auto sameBounds=[](const Light& a,const Light& b){
+            return std::memcmp(&a.positionRadius,&b.positionRadius,sizeof(a.positionRadius))==0&&
+                std::memcmp(&a.directionOuter,&b.directionOuter,sizeof(a.directionOuter))==0&&
+                std::memcmp(&a.parameters.z,&b.parameters.z,sizeof(float))==0;
+        };
+        const bool reuseRefit=f.lightBvhRefitEligible&&!bvhSortNeeded&&
+            f.lightBvhRefitSnapshot.size()==f.lightData.size()&&
+            std::equal(f.lightData.begin(),f.lightData.end(),f.lightBvhRefitSnapshot.begin(),sameBounds);
+        f.lightBvhRefitReused=reuseRefit;
         if(coreSceneWork){
             const uint32_t leaves=f.lightBvhLeaves;
             const uint32_t boundGroups=uint32_t(
                 (uint64_t(std::max(1u,f.lightCount))+255u)/256u);
             const auto bvhNode=frameGraph.AddPass(
                 "Light.BVH",GraphQueue::Compute,29,
-                [this,frame=&f,leaves,boundGroups,bvhSortNeeded]
+                [this,frame=&f,leaves,boundGroups,bvhSortNeeded,reuseRefit]
                 (const CompiledNode&,ID3D12GraphicsCommandList7* l){
+                    // Keep the graph node and all resource dependencies unchanged.
+                    if(reuseRefit)return;
                     auto& f=*frame;
                     Bind(l,f,false);
                     uint32_t args[5]{leaves,0u,boundGroups,0u,0u};

@@ -1308,6 +1308,8 @@ float Halton(uint32_t index,uint32_t base){
 
 
 
+        f.lightBvhRefitEligible=false;
+        f.lightBvhRefitReused=false;
         const bool bvhSortNeeded=useLightBvh&&AddLightBvhPass(f,coreSceneWork);
 
         if(coreSceneWork){
@@ -3222,6 +3224,11 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
             f.lightBvhSortSnapshot=f.lightData;
             f.lightBvhLastSortFrame=frameNumber;
         }
+
+        // Publish only after graph submission, and never across an unowned path.
+        if(useLightBvh&&f.lightBvhRefitEligible){
+            if(!f.lightBvhRefitReused)f.lightBvhRefitSnapshot=f.lightData;
+        }else f.lightBvhRefitSnapshot.clear();
 
         if(copyStatic)sceneCache.Commit(frameSlot);
 
