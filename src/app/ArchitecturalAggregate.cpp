@@ -13,6 +13,7 @@
 #include <cmath>
 #include <fstream>
 #include <map>
+#include <set>
 #include <tuple>
 #include <unordered_set>
 #include <limits>
@@ -310,7 +311,8 @@ void BuildingSession::ExportFirstArchitecturalOffice(const SceneData& scene,Worl
 // filter is used to build the catalogue; each room's independent residency
 // remains authoritative during the benchmark.
 void BuildingSession::CollectArchitecturalOwnership(WorldRegistry& world,
-    std::unordered_map<uint64_t,uint64_t>& ownership){
+    std::unordered_map<uint64_t,uint64_t>& ownership,
+    std::unordered_set<uint64_t>* interior){
     StreamWorktops(world,Spawn().p);
     const auto add=[&](uint64_t handle,uint64_t cohort){
         if(!ownership.emplace(handle,cohort).second)
@@ -323,8 +325,12 @@ void BuildingSession::CollectArchitecturalOwnership(WorldRegistry& world,
                 part.room?part.room:part.paneRoom?part.paneRoom:0u);
         }
     }
-    for(const auto& [room,decor]:roomDecor_)for(auto handle:decor.handles)add(handle,room);
-    for(const auto& [host,worktop]:worktops_)for(auto handle:worktop.handles)add(handle,worktop.mount.room);
+    const auto addInterior=[&](uint64_t handle,uint64_t room){
+        add(handle,room);
+        if(interior&&room)interior->insert(handle);
+    };
+    for(const auto& [room,decor]:roomDecor_)for(auto handle:decor.handles)addInterior(handle,room);
+    for(const auto& [host,worktop]:worktops_)for(auto handle:worktop.handles)addInterior(handle,worktop.mount.room);
     MarkDiagnosticStartupProgress();
 }
 
@@ -336,6 +342,7 @@ struct ArchitecturalOccurrence {
     GpuTileKey tile{};
     XMFLOAT3 origin{};
     std::vector<ArchitecturalInput> inputs;
+    bool interiorPair{};
 };
 struct ArchitecturalComposition {
     uint64_t triangles{},vertices{};
@@ -360,7 +367,8 @@ auto SourceOrder(const ArchitecturalInput& in){
 }
 void RegisterComposition(const SceneData& scene,GpuTileKey tile,
     std::vector<ArchitecturalInput> inputs,
-    std::map<CompositionKey,ArchitecturalComposition>& catalogue,bool structuralPattern=false){
+    std::map<CompositionKey,ArchitecturalComposition>& catalogue,bool structuralPattern=false,
+    bool interiorPair=false){
     if(inputs.size()<2)return;
     std::sort(inputs.begin(),inputs.end(),[](const auto& a,const auto& b){
         return SourceOrder(a)<SourceOrder(b);
@@ -384,7 +392,7 @@ void RegisterComposition(const SceneData& scene,GpuTileKey tile,
     if(composition.occurrences.empty())composition.structuralPattern=structuralPattern;
     else if(!structuralPattern)composition.structuralPattern=false;
     composition.triangles=tris;composition.vertices=verts;
-    composition.occurrences.push_back({tile,origin,std::move(inputs)});
+    composition.occurrences.push_back({tile,origin,std::move(inputs),interiorPair});
 }
 
 // LEAN II-C: exact structural runs inside the existing tile, owner,
@@ -438,10 +446,52 @@ void RegisterStructuralPatterns(const SceneData& scene,GpuTileKey tile,
         }
     }
 }
+
+// LEAN III-B: discover repeated local mixed-mesh interior pairs hidden
+// inside otherwise unique room/material compositions. The three sorted
+// adjacency passes generate at most 3*(n-1) candidates, not all pairs.
+// A pair of different meshes cannot duplicate the existing same-mesh
+// subgroup; a complete two-object group is already offered by the caller.
+void RegisterInteriorPairs(const SceneData& scene,GpuTileKey tile,
+    const std::vector<ArchitecturalInput>& inputs,
+    const std::unordered_set<uint64_t>& interior,
+    std::map<CompositionKey,ArchitecturalComposition>& catalogue){
+    if(inputs.size()<3)return;
+    std::vector<const ArchitecturalInput*> items;
+    for(const auto& in:inputs){
+        const auto& o=in.object;
+        if(!interior.contains(o.identity)||(o.flags&StructuralBoxObject)||
+           !Finite({o.position.x,o.position.y,o.position.z}))continue;
+        items.push_back(&in);
+    }
+    if(items.size()<2)return;
+    std::set<std::pair<uint64_t,uint64_t>> seen;
+    const auto coordinate=[](const ArchitecturalInput* in,unsigned axis){
+        const auto& p=in->object.position;
+        return axis==0?p.x:axis==1?p.y:p.z;
+    };
+    for(unsigned axis=0;axis<3;++axis){
+        std::sort(items.begin(),items.end(),[&](const auto* a,const auto* b){
+            return std::tuple{coordinate(a,axis),coordinate(a,(axis+1)%3),
+                coordinate(a,(axis+2)%3),a->object.identity}<
+                std::tuple{coordinate(b,axis),coordinate(b,(axis+1)%3),
+                coordinate(b,(axis+2)%3),b->object.identity};
+        });
+        for(size_t i=1;i<items.size();++i){
+            const auto& a=*items[i-1];const auto& b=*items[i];
+            if(a.object.mesh==b.object.mesh)continue;
+            const auto lo=std::min(a.object.identity,b.object.identity);
+            const auto hi=std::max(a.object.identity,b.object.identity);
+            if(!seen.emplace(lo,hi).second)continue;
+            RegisterComposition(scene,tile,{a,b},catalogue,false,true);
+        }
+    }
+}
 }
 void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,BuildingCampus& campus){
     std::unordered_map<uint64_t,uint64_t> ownership;
-    for(const auto& letter:campus.Letters())letter->CollectArchitecturalOwnership(world,ownership);
+    std::unordered_set<uint64_t> interior;
+    for(const auto& letter:campus.Letters())letter->CollectArchitecturalOwnership(world,ownership,&interior);
     const auto& tiles=world.Resident().ResidentTiles();
     const size_t initialVertices=scene.meshes.vertices.size();
     const bool solidMetadata=!scene.triangleSolids.empty();
@@ -471,6 +521,7 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
             if(subgroups.size()>1)for(auto& [mesh,sub]:subgroups)
                 RegisterComposition(scene,tileKey,std::move(sub),catalogue);
             RegisterStructuralPatterns(scene,tileKey,inputs,catalogue);
+            RegisterInteriorPairs(scene,tileKey,inputs,interior,catalogue);
             RegisterComposition(scene,tileKey,std::move(inputs),catalogue);
         }
         MarkDiagnosticStartupProgress();
@@ -490,6 +541,13 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
     }
     std::vector<const ArchitecturalComposition*> ranked;
     uint64_t oneOff=0,structuralRecipes=0,structuralRepeated=0;
+    uint64_t pairRecipes=0,pairRepeated=0,pairOccurrences=0;
+    for(const auto& [key,composition]:catalogue){
+        const auto n=std::count_if(composition.occurrences.begin(),composition.occurrences.end(),
+            [](const auto& o){return o.interiorPair;});
+        if(n){++pairRecipes;pairOccurrences+=uint64_t(n);
+            if(composition.occurrences.size()>=2)++pairRepeated;}
+    }
     for(const auto& [key,composition]:catalogue)if(composition.structuralPattern){
         ++structuralRecipes;
         if(composition.occurrences.size()>=2)++structuralRepeated;
@@ -508,6 +566,7 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
     std::vector<WorldRegistry::ArchitecturalRoute> routes;
     uint64_t triangles=0,vertices=0,children=0,meshes=0,reuse=0,budgetSkipped=0;
     uint64_t patternMeshes=0,patternRoutes=0,patternChildren=0;
+    uint64_t pairMeshes=0,pairRoutes=0,pairChildren=0;
     for(const auto* candidate:ranked){
         std::vector<const ArchitecturalOccurrence*> available;
         std::unordered_set<uint64_t> pending;
@@ -543,7 +602,10 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
         if(solidMetadata)scene.triangleSolids.insert(scene.triangleSolids.end(),range.indexCount/3,Invalid);
         scene.mg2ForestParts.push_back({mesh,group.material});
         // One mesh and one MG2 hierarchy, any number of placement routes.
+        bool usesInteriorPair=false;
         for(const auto* occurrence:available){
+            if(occurrence->interiorPair){usesInteriorPair=true;++pairRoutes;
+                pairChildren+=occurrence->inputs.size();}
             WorldRegistry::ArchitecturalRoute route{};
             route.tile=occurrence->tile;
             route.children.reserve(occurrence->inputs.size());
@@ -566,6 +628,7 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
             routes.push_back(std::move(route));
         }
         ++meshes;reuse+=available.size()-1;
+        if(usesInteriorPair)++pairMeshes;
         if(candidate->structuralPattern){
             ++patternMeshes;patternRoutes+=available.size();
             patternChildren+=available.size()*representative.inputs.size();
@@ -602,5 +665,14 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
         (unsigned long long)patternMeshes,(unsigned long long)patternRoutes,
         (unsigned long long)patternChildren,(unsigned long long)(patternChildren-patternRoutes));
     DiagnosticLine(lean);
+    char interiorLine[384];
+    std::snprintf(interiorLine,sizeof(interiorLine),
+        "lean3_interior pair_recipes=%llu pair_repeated=%llu pair_occurrences=%llu "
+        "pair_meshes=%llu pair_routes=%llu pair_children=%llu pair_routes_saved=%llu\r\n",
+        (unsigned long long)pairRecipes,(unsigned long long)pairRepeated,
+        (unsigned long long)pairOccurrences,(unsigned long long)pairMeshes,
+        (unsigned long long)pairRoutes,(unsigned long long)pairChildren,
+        (unsigned long long)(pairChildren-pairRoutes));
+    DiagnosticLine(interiorLine);
 }
 }
