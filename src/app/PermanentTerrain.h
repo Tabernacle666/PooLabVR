@@ -24,10 +24,10 @@ class PermanentTerrain {
         return false;
     }
 public:
-    void PrepareSource(SceneData& scene,std::span<const BuildingFootprint> sites){
-        if(sites.empty())Fail("TERR-01 requires OASIS footprint");
+    void PrepareSource(SceneData& scene,std::span<const BuildingFootprint> sites,XMFLOAT2 emptyCenter={}){
         sites_.assign(sites.begin(),sites.end());
-        float lx=sites.front().origin.x,rx=lx,lz=sites.front().origin.z,rz=lz;
+        float lx=sites.empty()?emptyCenter.x:sites.front().origin.x,rx=lx;
+        float lz=sites.empty()?emptyCenter.y:sites.front().origin.z,rz=lz;
         for(const auto& s:sites_){
             lx=std::min(lx,s.origin.x);rx=std::max(rx,s.origin.x+s.width);
             lz=std::min(lz,s.origin.z);rz=std::max(rz,s.origin.z+s.depth);

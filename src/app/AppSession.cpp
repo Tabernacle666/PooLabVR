@@ -11,6 +11,7 @@
 #include "Assets.h"
 #include "InputSystem.h"
 #include "VrInputMapping.h"
+#include "VehicleBikeSession.h"
 #include "OrbitTool.h"
 #include "BuildingTour.h"
 #include "Mg2Catalog.h"
@@ -2737,6 +2738,124 @@ LoopResult RunDesktop(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND 
     return switchOutput&&!stop.load(std::memory_order_relaxed)?LoopResult::SwitchOutput:LoopResult::Exit;
 }
 
+static int RunBikeVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,InputSystem& input,JobSystem& jobs,bool demo){
+    const DWORD count=GetEnvironmentVariableW(L"OASIS_BIKE_GLB",nullptr,0);
+    if(!count)Fail("PATCH-013 absent. Lancer run.bat drive bike ou run.bat demo bike.");
+    std::wstring model(count,L'\0');
+    const DWORD length=GetEnvironmentVariableW(L"OASIS_BIKE_GLB",model.data(),count);
+    if(!length||length>=count)Fail("PATCH-013 model path");
+    model.resize(length);
+
+    auto scene=LoadSceneGLTF(model,false,true);
+    if(scene.objects.empty())Fail("XL500R GLB has no visible parts");
+    MarkDiagnosticStartupProgress();
+    PermanentTerrain terrain;
+    {
+        auto soil=LoadSceneGLTF(AssetPath(L"oasis_logo.glb"));
+        terrain.PrepareSource(soil,{});
+        AppendAssetMaterials(scene,soil);
+    }
+    WorldRegistry world;
+    terrain.Install(scene,world);
+    VehicleLab::BikeSession bike(scene,terrain.Bounds(),demo);
+    SceneLight sun;
+    sun.direction={.39f,-.87f,.30f};
+    sun.color={1.f,.96f,.87f};
+    sun.power=2.1f;
+    sun.flags=3u;
+    scene.lights.push_back(sun);
+
+    DiagnosticLine(demo?"vehicle_session=demo bike=xl500r_1982 ticks_hz=120\r\n":
+                        "vehicle_session=drive bike=xl500r_1982 ticks_hz=120\r\n");
+    XR xr;
+    Graphics graphics;
+    MarkDiagnosticStartupProgress();
+    xr.InitializeInstance({"OASIS","OASIS",1},input,bike.Mapping());
+    MarkDiagnosticStartupProgress();
+    graphics.Initialize(xr.GraphicsRequirements());
+    MarkDiagnosticStartupProgress();
+    xr.InitializeSession(graphics.Device(),graphics.Queue());
+    MarkDiagnosticStartupProgress();
+    graphics.Configure(xr,scene,jobs,WorldContributions(world,false));
+    graphics.SetAtmosphere({});
+    DiagnosticLine(graphics.StartupCacheReport());
+    MarkDiagnosticStartupProgress();
+
+    std::string samples;
+    if(demo)samples.reserve(640*72*25);
+    int64_t lastSubmit=0;
+    uint64_t frames=0,submitted=0;
+    bool exitInitiated=false;
+    ULONGLONG exitTime=0;
+    while(!xr.ExitRequested()){
+        MarkSession(SessionStage::Loop);
+        xr.PollEvents();
+        if(xr.ExitRequested())break;
+        if(stop.load(std::memory_order_relaxed)||bike.Complete()){
+            if(!xr.Running())break;
+            if(!exitInitiated){xr.RequestExit();exitInitiated=true;exitTime=GetTickCount64();}
+            if(GetTickCount64()-exitTime>=2500)break;
+        }
+        if(!xr.Running()){Sleep(5);continue;}
+
+        XRFrame frame;
+        MarkSession(SessionStage::Begin);
+        if(!xr.BeginFrame(frame))continue;
+        sessionFrame.store(frame.input.frameId,std::memory_order_relaxed);
+        double prepareMs=0.,renderMs=0.;
+        const bool wanted=frame.render&&!exitInitiated;
+        if(wanted){
+            world.SetViewer(frame.input.head.p.x,frame.input.head.p.z);
+            MarkSession(SessionStage::Prepare);
+            auto start=QpcCounter();
+            const bool prepared=graphics.Prepare(frame.input);
+            prepareMs=1000.*QpcSeconds(QpcCounter()-start);
+            if(prepared){
+                MarkSession(SessionStage::Acquire);
+                xr.LocateLate(frame);
+                if(frame.tracked&&xr.AcquireSwapchains(frame)){
+                    MarkSession(SessionStage::Render);
+                    start=QpcCounter();
+                    graphics.Render(frame);
+                    renderMs=1000.*QpcSeconds(QpcCounter()-start);
+                }
+            }
+        }
+        MarkSession(SessionStage::Submit);
+        xr.EndFrame(frame);
+        if(frame.submitted){
+            frameSeen.store(true,std::memory_order_release);
+            ++submitted;
+        }
+        if(wanted){
+            ++frames;
+            const auto stamp=QpcCounter();
+            const double interval=frame.submitted&&lastSubmit?1000.*QpcSeconds(stamp-lastSubmit):-1.;
+            if(frame.submitted)lastSubmit=stamp;
+            const auto& state=bike.State();
+            if(demo||frames%72==1||frames==1){
+                char line[320];
+                std::snprintf(line,sizeof(line),
+                    "bike_frame=%llu elapsed_s=%.4f submitted=%u interval_ms=%.3f prep_ms=%.3f render_cpu_ms=%.3f target_hz=%.3f kmh=%.2f rpm=%.0f x=%.2f z=%.2f\r\n",
+                    static_cast<unsigned long long>(frame.input.frameId),bike.Elapsed(),unsigned(frame.submitted),
+                    interval,prepareMs,renderMs,double(frame.headsetTargetHz),state.speed*3.6,state.Rpm(),state.x,state.z);
+                if(demo)samples+=line;
+                else DiagnosticLine(line);
+            }
+        }
+    }
+    MarkSession(SessionStage::Shutdown);
+    graphics.WaitIdle();
+    graphics.UnloadScene();
+    const bool complete=submitted>0&&(!demo||bike.Complete());
+    char end[160];
+    std::snprintf(end,sizeof(end),"bike_end elapsed_s=%.4f wanted=%llu submitted=%llu complete=%u\r\n",
+        bike.Elapsed(),static_cast<unsigned long long>(frames),static_cast<unsigned long long>(submitted),unsigned(complete));
+    if(!samples.empty())DiagnosticLine(samples.c_str());
+    DiagnosticLine(end);
+    return complete?0:1;
+}
+
 int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLONG>& startupProgress,HWND window,const std::wstring& worldPath,
         const std::wstring& capturePath,bool interactive,bool desktop,bool automatedDlss,
         bool solarCalibration,bool shuttleCalibration,uint32_t passageOwner,
@@ -2752,6 +2871,14 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     const auto controlProfile=orbitProfile.LocalFile().parent_path()/"controls.ini";
     if(!input.LoadConfiguration(config,automatedDlss||sphereDiagnostic?std::wstring{}:controlProfile.wstring()))
         DiagnosticLine("controls_ini=repli_usine\r\n");
+    const auto launchMode=LaunchSessionMode();
+    if(IsVehicleSession(launchMode)){
+        if(desktop||automatedDlss||buildingPilot||buildingLoop||mg2||!worldPath.empty())
+            Fail("Vehicle lab requires its dedicated VR session");
+        const int result=RunBikeVr(stop,frameSeen,input,jobs,launchMode==SessionMode::Demo);
+        jobs.Stop();
+        return result;
+    }
     const bool logo=worldPath.empty();
     MaterialProfiles materialProfiles;
     const OrbitProfile diagnosticFolder(shuttleCalibration?config:std::wstring{});

@@ -295,12 +295,12 @@ static std::vector<std::byte> ImageBytes(const cgltf_image& image,const std::fil
     std::string decoded;for(size_t i=0;i<uri.size();i++){if(uri[i]=='%'&&i+2<uri.size()){int a=hex(uri[i+1]),b=hex(uri[i+2]);if(a<0||b<0)AssetFail("glTF URI escape");decoded.push_back(char(a*16+b));i+=2;}else decoded.push_back(uri[i]);}
     return ReadBytes((folder/Wide(decoded.c_str())).wstring());
 }
-SceneData LoadSceneGLTF(const std::wstring& path,bool keepMeshNodeNames) {
+SceneData LoadSceneGLTF(const std::wstring& path,bool keepMeshNodeNames,bool liveRig) {
     AssetImportScope recover;
     std::filesystem::path baked;
     // Only GLB files proven to contain all dependencies are ever published.
     // File content (not timestamp or path) selects the bake.
-    if(std::filesystem::path(path).extension()==L".glb"){
+    if(!liveRig&&std::filesystem::path(path).extension()==L".glb"){
         try{
             baked=DiskBake::Key(L"glb",keepMeshNodeNames?OASIS_ASSET_BAKE_KEY "-names":OASIS_ASSET_BAKE_KEY "-plain",{std::filesystem::path(path),PhysicalMaterialLibraryPath(),PhysicalMaterialBindingsPath()});
             if(!baked.empty()){
@@ -352,14 +352,17 @@ SceneData LoadSceneGLTF(const std::wstring& path,bool keepMeshNodeNames) {
     }
     uint32_t defaultMaterial=uint32_t(result.materials.size());result.materials.push_back({});
     result.materialNames.emplace_back();
-    result.nodes.resize(data->nodes_count);std::vector<bool> animated(data->nodes_count);
+    result.nodes.resize(data->nodes_count);std::vector<bool> animated(data->nodes_count,liveRig);
+    if(liveRig)result.nodeNames.reserve(data->nodes_count);
     for(size_t i=0;i<data->nodes_count;i++){
-        const auto& source=data->nodes[i];auto& node=result.nodes[i];node.parent=source.parent?uint32_t(source.parent-data->nodes):Invalid;node.matrixOnly=source.has_matrix;
+        const auto& source=data->nodes[i];auto& node=result.nodes[i];
+        if(liveRig)result.nodeNames.emplace_back(source.name?source.name:"");
+        node.parent=source.parent?uint32_t(source.parent-data->nodes):Invalid;node.matrixOnly=source.has_matrix;
         node.pose.p={source.translation[0],source.translation[1],source.translation[2]};node.pose.q={source.rotation[0],source.rotation[1],source.rotation[2],source.rotation[3]};node.scale={source.scale[0],source.scale[1],source.scale[2]};memcpy(&node.matrix,source.matrix,sizeof(node.matrix));
         node.weightStart=uint32_t(result.weights.size());node.weightCount=source.mesh&&source.mesh->primitives_count?uint32_t(source.mesh->primitives[0].targets_count):0;
         for(uint32_t w=0;w<node.weightCount;w++)result.weights.push_back(w<source.weights_count?source.weights[w]:source.mesh&&w<source.mesh->weights_count?source.mesh->weights[w]:0);
     }
-    for(size_t a=0;a<data->animations_count;a++){
+    for(size_t a=0;!liveRig&&a<data->animations_count;a++){
         AnimationClip clip;const auto& source=data->animations[a];
         for(size_t c=0;c<source.channels_count;c++){
             const auto& channel=source.channels[c];if(!channel.target_node||!channel.sampler)AssetFail("glTF animation target");

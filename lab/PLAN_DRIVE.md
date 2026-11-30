@@ -10,15 +10,15 @@
 
 `drive` donne les commandes du véhicule au joueur. `demo` lance un parcours reproductible et laisse le joueur observer avec le suivi de tête OpenXR. Les deux modes utilisent le même terrain, le même véhicule, la même simulation et le même rig. Seule la source des commandes de conduite change. La démo journalise le véhicule, le scénario, la révision, les temps de frame et les événements de conduite pour l'analyse. Elle se termine à la fin de son parcours et garde le journal. Chaque commande choisit un véhicule par session.
 
-Ordre de livraison : bike, bigred, truck. Ces commandes sont la cible du plan.
-
-Le module `src/app/VehicleLabControls.h` fournit les réductions exactes, l'état des commandes de la moto et le scénario de démo de 25 secondes. Le lanceur reconnaît les six commandes du tableau. Pour `bike`, il extrait le modèle et les repères du PATCH-013 dans `build/vehicle-lab` avec `py -3`, puis signale que le branchement moteur est en attente. Le cache est indexé par le SHA-256 de l’archive. OpenXR, la scène TERR, la simulation et le rig restent à relier.
+Ordre de livraison : bike, bigred, truck. Bike est raccordé au moteur. Big Red et Ford attendent leur intégration.
 
 ## Première livraison · Honda XL500R 1982
 
-Commande cible `run.bat drive bike` après compilation via `pull_compile_run.bat drive bike`. Prolonger le routage de LaunchSession.ps1 vers RunSession.ps1 et SessionLaunch.h lorsque la session moteur est prête. Dans AppSession, réutiliser le terrain permanent de TERR (10 × 10 km) et son échantillonnage de hauteur. Créer la scène de test avec le sol et la moto uniquement et laisser le joueur rouler librement. Démarrer assis sur la moto au point mort. La pose du siège fournit l'ancrage de conduite et OpenXR conserve les six degrés de liberté de la tête. Le mode de conduite est choisi au lancement, sans état monter/descendre ni traitement de locomotion à pied. Les 72 Hz sont à mesurer au casque.
+Après `pull_compile_run.bat drive bike`, le terrain permanent TERR de 10 × 10 km sert de session VR dédiée. Le joueur démarre assis sur la moto au point mort. L'ancrage du casque est fixé au départ à la position assise du joueur, puis suit la translation et le cap de la moto en préservant les six degrés de liberté du casque. Un clic du stick gauche recale cet ancrage et les poignets. Les modes `drive` et `demo` passent par la même dynamique à 120 pas par seconde et par le même rig.
 
-Le lanceur extrait le GLB et le fichier de repères du PATCH-013 vers le build ignoré. Réutiliser XL500R82Rig.hpp et résoudre les nœuds une fois au chargement. Appliquer les deltas aux poses de repos et remplacer le clip de démonstration par les poses calculées. Employer le repère métrique du GLB et la conversion au point d'appel. Empattement 1,405 m, selle 0,895 m et rayons de roulement 0,343 m avant et 0,323 m arrière selon le rig. Conserver les rayons des roues en géométrie à 2 m.
+Ce premier modèle simule le moteur, le glissement de l'embrayage, la traction arrière, le braquage et les deux freins sur le terrain plat. La courbe de couple, l'inertie et l'adhérence sont des valeurs de réglage. Le comportement sur bosses, les suspensions chargées et le roulis restent à modéliser. Les 72 Hz sont à mesurer au casque.
+
+Le lanceur extrait le GLB et le fichier de repères du PATCH-013 vers le build ignoré. Le rig du PATCH-013 est repris dans `XL500R82Rig.h`. Le moteur indexe les nœuds du GLB au chargement et applique les poses calculées du guidon, des aiguilles, des roues et de la chaîne. Employer le repère métrique du GLB et la conversion au point d'appel. Empattement 1,405 m, selle 0,895 m et rayons de roulement 0,343 m avant et 0,323 m arrière selon le rig. Conserver les rayons des roues en géométrie à 2 m.
 
 ## Commandes Quest dédiées
 
@@ -50,6 +50,6 @@ Stocker les fractions exactes. Grille 1–N–2–3–4–5. Au point mort, aucu
 
 ## Validation
 
-Depuis la racine du worktree, lancer `powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/LaunchSession.ps1 -SelfTest` pour valider le routage. Puis `run.bat drive bike` doit préparer le PATCH-013 et afficher le message d’attente moteur. Un second appel avec `run.bat demo bike` doit réutiliser le cache.
+Depuis la racine du worktree, lancer `pull_compile_run.bat drive bike`. Orienter le casque et les poignets comme en position de conduite, puis cliquer le stick gauche pour recentrer au besoin. Au point mort, presser l'embrayage et pousser le stick gauche vers le bas pour passer en première. Relâcher progressivement la gâchette en ouvrant les gaz. Une fois l'essai terminé, lancer `run.bat demo bike`. Le scénario de 25 secondes écrit le journal `diagnostics/sessions/*-demo-*/OASIS.log`, avec les lignes `bike_frame` et `bike_end`. Le lanceur conserve les journaux localement.
 
 Vérifier les cinq réductions à régime connu, l'absence de traction au neutre, le démarrage progressif à l'embrayage, les deux freins, la perte de suivi et la continuité de la chaîne. Faire ensuite une session Quest avec démarrage, changements de rapports, freinage et arrêt. Relever le temps de frame et confirmer l'échelle de déplacement et le braquage en stéréo. Après la moto, ajouter le Big Red comme profil dédié, puis le F‑150 avec le rig PATCH-019 et son interface de régimes indépendants.

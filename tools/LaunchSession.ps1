@@ -68,14 +68,8 @@ function Test-OasisLauncher {
 try {
     if ($SelfTest) {Test-OasisLauncher;exit 0}
     $r=Resolve-OasisArgs $env:OASIS_LAUNCH_FIRST $env:OASIS_LAUNCH_SECOND $env:OASIS_LAUNCH_THIRD ([bool]$Build)
-    if ($r.Vehicle) {
-        if ($r.Vehicle -eq 'bike') {
-            $null = & (Join-Path $PSScriptRoot 'StageVehicleBike.ps1') -PrepareOnly
-        }
-        throw "Session '$($r.Mode) $($r.Vehicle)' : branchement moteur en attente."
-    }
     if ($r.VerboseRtx) {Test-OasisLauncher}
-    $opts=@{Mode=$r.Mode;Build=[bool]$Build;VerboseRtx=[bool]$r.VerboseRtx}
+    $opts=@{Mode=$r.Mode;Vehicle=$r.Vehicle;Build=[bool]$Build;VerboseRtx=[bool]$r.VerboseRtx}
     & (Join-Path $PSScriptRoot 'RunSession.ps1') @opts
     exit $LASTEXITCODE
 } catch {Write-Host "[OASIS LAUNCH] $($_.Exception.Message)";exit 2}

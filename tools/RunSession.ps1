@@ -1,8 +1,9 @@
-param([switch]$Build, [string]$Mode = 'cosmos', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx)
+param([switch]$Build, [string]$Mode = 'cosmos', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx, [string]$Vehicle)
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Mode)) { $Mode = 'cosmos' }
 $Mode = $Mode.ToLowerInvariant()
-if ($Mode -notin @('cosmos','foret','bureau','hall','loop','walk','sun','prism','lod','bench','benchroof','terr','coolprit','chokepoint','target')) {
+$vehicleSession = $Mode -in @('drive','demo')
+if (!$vehicleSession -and $Mode -notin @('cosmos','foret','bureau','hall','loop','walk','sun','prism','lod','bench','benchroof','terr','coolprit','chokepoint','target')) {
     Write-Host 'Usage: pull_compile_run.bat ou run.bat cosmos|foret|bureau|loop|walk|sun|prism|lod|bench|benchroof|terr|coolprit|chokepoint|target'
     exit 2
 }
@@ -15,6 +16,11 @@ function Invoke-Checked([string]$Program, [string[]]$Arguments) {
 try {
     $branch = (& git branch --show-current).Trim()
     if ($LASTEXITCODE -ne 0 -or $branch -notin @('main','lab/vehicules')) { throw 'Ce lanceur exige main ou lab/vehicules.' }
+    if ($vehicleSession) {
+        if ($branch -ne 'lab/vehicules') { throw 'La session vehicule exige lab/vehicules.' }
+        if ($Vehicle -ne 'bike') { throw "Vehicule non raccorde : $Vehicle. Utiliser bike." }
+        if ($Nsight -or $VerboseRtx) { throw 'Cette session utilise le journal vehicule.' }
+    }
     if ($Build) {
         $env:GIT_TERMINAL_PROMPT = '0'
         $env:GCM_INTERACTIVE = 'Never'
@@ -38,12 +44,16 @@ try {
     $bin = Join-Path $repo 'build\bin\Release'
     $exe = Join-Path $bin 'OASIS.exe'
     if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'OASIS.exe absent. Utiliser pull_compile_run.bat.' }
+    if ($vehicleSession) {
+        $bike = & (Join-Path $PSScriptRoot 'StageVehicleBike.ps1') -PrepareOnly
+        $env:OASIS_BIKE_GLB = $bike.Model
+    }
     $sourcePack = Join-Path $repo 'assets\packs\oasis_mg2_v1'
-    if (!$Build -and (Test-Path (Join-Path $sourcePack 'pack.json'))) {
+    if (!$vehicleSession -and !$Build -and (Test-Path (Join-Path $sourcePack 'pack.json'))) {
         Invoke-Checked cmake @("-DSOURCE_ROOT=$sourcePack", "-DTARGET_ROOT=$bin\packs\oasis_mg2_v1", '-P', (Join-Path $PSScriptRoot 'stage_oasis_mg2.cmake'))
     }
     $dress = Join-Path $repo 'assets\packs\oasis_dressing_v1'
-    if (!$Build -and (Test-Path (Join-Path $dress 'wear_rules.json'))) {
+    if (!$vehicleSession -and !$Build -and (Test-Path (Join-Path $dress 'wear_rules.json'))) {
         Invoke-Checked cmake @('-E','copy_directory_if_different',$dress,"$bin\packs\oasis_dressing_v1")
     }
     $checkoutRevision = (& git rev-parse HEAD).Trim()
@@ -82,7 +92,7 @@ try {
         }
     }
     if (!$buildCompatible) {
-        if ($Mode -in @('loop','walk','prism','lod','bench','benchroof','terr','coolprit','chokepoint')) { throw "Diagnostic $Mode refuse : executable non identifie ou entrees de compilation differentes. Utiliser pull_compile_run.bat $Mode." }
+        if ($vehicleSession -or $Mode -in @('loop','walk','prism','lod','bench','benchroof','terr','coolprit','chokepoint')) { throw "Diagnostic $Mode refuse : executable non identifie ou entrees de compilation differentes. Utiliser pull_compile_run.bat $Mode." }
         Write-Host 'Attention : executable non identifie ou entrees de compilation differentes. Compilation volontairement ignoree.'
     }
     $env:OASIS_SOURCE_DIRTY = '0'
@@ -121,7 +131,7 @@ try {
         $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive','--diagnostic',('"' + $folder + '"')) -Wait -PassThru
         $code = $process.ExitCode
     }
-    $metadata = [ordered]@{mode=$Mode;revision=$env:OASIS_SOURCE_REVISION;checkout_revision=$checkoutRevision;exe_sha256=$exeHash;build_compatibility=$buildCompatibility;dirty=$env:OASIS_SOURCE_DIRTY;exit_code=$code;date=(Get-Date).ToString('o')}
+    $metadata = [ordered]@{mode=$Mode;vehicle=$Vehicle;revision=$env:OASIS_SOURCE_REVISION;checkout_revision=$checkoutRevision;exe_sha256=$exeHash;build_compatibility=$buildCompatibility;dirty=$env:OASIS_SOURCE_DIRTY;exit_code=$code;date=(Get-Date).ToString('o')}
     if ($Nsight) {
         try {
         $metadata['exit_code'] = $profile.application_exit_code
@@ -156,6 +166,7 @@ try {
     }
     $metadata | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $folder 'session.json') -Encoding UTF8
     if ($VerboseRtx) { Write-Host "Fin OASIS ($code), capture $($profile.status). Journaux : $folder" } else { Write-Host "Fin OASIS ($code). Journaux et captures : $folder" }
+    if ($vehicleSession) { exit $code }
     # Consolidate actual runtime material omissions in the post-compile ticket.
     # The session commit continues to contain logs and metadata only.
     try {
