@@ -20,3 +20,18 @@ B : benchmark_chokepoint.bat (mutualisation exacte active, timestamps GPU absent
 C : benchmark_lean.bat sur le nouveau main (mutualisation exacte active, timestamps GPU absents).
 Même 300 -> 5 m, 5 km/h, 10 s warmup, 212.4 s mesure, forêt désactivée, caméra verrouillée, soleil 8. Comparer bench_image/chokepoint_image par distance, P50/P95, durée du creux, résidence, VRAM, pas seulement FPS moyens. Les mesures A/B historiques ne sont pas certifiées ici; une observation 22 -> 36 FPS correspond à +63.6%.
 lean_inventory / lean_hero / lean_worktop par lettre : compte de patrimoine et fit théorique des surfaces, pas résidence instantanée. Les profils d'accessoires des pièces sont conservés, non inventoriés individuellement dans ce premier compteur. La mesure effective de la résidence reste dans CHOKEPOINT. Compilation MSVC et VR à valider. Ne pas déclarer un gain mesuré avant un résultat Windows.
+
+## LEAN II — Lightweight (travail en cours, 30 novembre 2026)
+
+Référence mesurée et visuellement validée : 916254d7dcd20e53695b8936e99f5d4b07c78329 (exécutable cf959c06). CHOKEPOINT : 12 278 images, 57.80 FPS moyens, intervalle P95 28.34 ms, 95 272 routes résidentes initiales, 87 893 candidats caméra sur le plateau. Le prochain résultat doit conserver exactement le parcours et la configuration de cette capture.
+
+Ordre de travail retenu : II-A mobilier rigide exact ; II-B surfaces internes et doublons certifiés ; II-C consolidation architecturale compatible avec les identités de destruction ; II-D résidence dormante et réactivation anticipée selon les façades et l'intérieur ; II-E éclairage non contributif, sans plafond arbitraire. Les lots B à E ne sont pas livrés. Chaque lot est comparé au précédent, pas de réduction arbitraire du patrimoine visible.
+
+### II-A — livré dans 9d7d2159335f55d5caf5919a99212cfe620d8ed9
+- Regroupement au chargement des GLB de mobilier et accessoires rigides opaques par matériau original exact. Aucun remplacement de modèle, décimation, suppression de triangle, réécriture des UV ou changement de matériau.
+- Exclusion des assemblages nommés (porte, bureau), animés, transparents, des matériaux à traitement unlit et des données de volume destructible. Les groupes non compatibles conservent leurs routes originales. Reconstruction des meshlets par FinishRange, vérification des comptes de sommets/indices avant publication.
+- Le producteur Mg2Catalog.cpp est déjà inclus dans la clé du cache CampusBake ; le nouveau patrimoine sera recuit. Journal lean2_rigid : clé d'asset, nombre de primitives avant/après, triangles conservés. Ces lignes sont produites à la préparation, éventuellement absentes au cache chaud.
+- Aucun changement de forêt, seuil MG2, éclairage, parcours, géométrie structurelle ou placement. Aucune compilation MSVC ni validation VR disponible côté agent.
+- Lancer uniquement benchmark_lean.bat (mutualisation active, timestamps GPU absents). Comparer frametime par distance, candidats caméra, routes résidentes, triangles MG2 sélectionnés, P95 et largeur du creux. Les triangles source sont invariants ; le nombre de triangles sélectionnés par MG2 peut varier car les partitions changent. Ne pas modifier le diagnostic pour ce lot.
+
+Suite après capture : déterminer le gain réel et le volume de routes retirées. Auditer ensuite les interfaces internes sans supprimer les surfaces susceptibles d'être exposées par la destruction ; conserver les sources et les identités de dommage. La restauration dynamique du patrimoine arrière et intérieur reste un chantier distinct, à brancher sur le système de résidence des pièces déjà existant.
