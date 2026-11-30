@@ -14,11 +14,11 @@ function Invoke-Checked([string]$Program, [string[]]$Arguments) {
 }
 try {
     $branch = (& git branch --show-current).Trim()
-    if ($LASTEXITCODE -ne 0 -or $branch -ne 'main') { throw 'Ce lanceur exige main.' }
+    if ($LASTEXITCODE -ne 0 -or $branch -notin @('main','lab/vehicules')) { throw 'Ce lanceur exige main ou lab/vehicules.' }
     if ($Build) {
         $env:GIT_TERMINAL_PROMPT = '0'
         $env:GCM_INTERACTIVE = 'Never'
-        Invoke-Checked git @('pull','--ff-only','origin','main')
+        Invoke-Checked git @('pull','--ff-only','origin',$branch)
         Invoke-Checked powershell.exe @('-NoProfile','-ExecutionPolicy','Bypass','-File', (Join-Path $PSScriptRoot 'Build.ps1'),'-Target','all')
     }
     if ($Nsight) {$VerboseRtx=$true}
