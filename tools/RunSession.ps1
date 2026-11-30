@@ -13,6 +13,7 @@ function Invoke-Checked([string]$Program, [string[]]$Arguments) {
     & $Program @Arguments
     if ($LASTEXITCODE -ne 0) { throw "$Program a echoue ($LASTEXITCODE)" }
 }
+$phase = 'verification du depot'
 try {
     $branch = (& git branch --show-current).Trim()
     if ($LASTEXITCODE -ne 0 -or $branch -notin @('main','lab/vehicules')) { throw 'Ce lanceur exige main ou lab/vehicules.' }
@@ -23,7 +24,9 @@ try {
     if ($Build) {
         $env:GIT_TERMINAL_PROMPT = '0'
         $env:GCM_INTERACTIVE = 'Never'
+        $phase = 'mise a jour Git'
         Invoke-Checked git @('pull','--ff-only','origin',$branch)
+        $phase = 'compilation Windows'
         Invoke-Checked powershell.exe @('-NoProfile','-ExecutionPolicy','Bypass','-File', (Join-Path $PSScriptRoot 'Build.ps1'),'-Target','all')
     }
     if ($Nsight) {$VerboseRtx=$true}
@@ -40,6 +43,7 @@ try {
             try {$nsys=Find-OasisNsys} catch {$nsys=$null;$nsightUnavailable=$_.Exception.Message;Write-Host "Nsight indisponible: $nsightUnavailable"}
         }
     }
+    $phase = 'verification de OASIS.exe'
     $bin = Join-Path $repo 'build\bin\Release'
     $exe = Join-Path $bin 'OASIS.exe'
     if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'OASIS.exe absent. Utiliser pull_compile_run.bat.' }
@@ -48,10 +52,12 @@ try {
         $stage = Join-Path $PSScriptRoot 'StageVehicle.ps1'
         if ($Vehicle -eq 'all') {
             foreach ($kind in @('bike','bigred','truck')) {
+                $phase = "preparation du vehicule $kind"
                 $asset = & $stage -Vehicle $kind
                 [Environment]::SetEnvironmentVariable('OASIS_' + $kind.ToUpperInvariant() + '_GLB', $asset.Model)
             }
         } else {
+            $phase = "preparation du vehicule $Vehicle"
             $asset = & $stage -Vehicle $Vehicle
             $env:OASIS_VEHICLE_GLB = $asset.Model
         }
@@ -64,6 +70,7 @@ try {
     if (!$vehicleSession -and !$Build -and (Test-Path (Join-Path $dress 'wear_rules.json'))) {
         Invoke-Checked cmake @('-E','copy_directory_if_different',$dress,"$bin\packs\oasis_dressing_v1")
     }
+    $phase = 'verification de la revision compilee'
     $checkoutRevision = (& git rev-parse HEAD).Trim()
     $buildIdentity = Join-Path $bin 'OASIS.session-revision.json'
     $exeHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash
@@ -127,6 +134,7 @@ try {
     New-Item -ItemType Directory -Path $folder | Out-Null
     if ($Mode -notin @('loop','walk','sun','prism','lod')) { New-Item -ItemType Directory -Path (Join-Path $folder 'live') | Out-Null }
     Write-Host "Session : $folder"
+    $phase = 'demarrage de OASIS.exe'
     $profile = $null
     if ($VerboseRtx) {
         if ($Nsight -and $nsys) {$profile=Invoke-OasisNsight -Nsys $nsys -Exe $exe -Bin $bin -Folder $folder -CaptureProfile $rtxProfile}
@@ -174,7 +182,16 @@ try {
     }
     $metadata | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $folder 'session.json') -Encoding UTF8
     if ($VerboseRtx) { Write-Host "Fin OASIS ($code), capture $($profile.status). Journaux : $folder" } else { Write-Host "Fin OASIS ($code). Journaux et captures : $folder" }
-    if ($vehicleSession) { exit $code }
+    if ($vehicleSession) {
+        if ($code -ne 0) {
+            $runtimeLog = Join-Path $folder 'OASIS.log'
+            if (Test-Path -LiteralPath $runtimeLog -PathType Leaf) {
+                Write-Host "[OASIS] Dernieres lignes de $runtimeLog"
+                Get-Content -LiteralPath $runtimeLog -Tail 12 | ForEach-Object { Write-Host $_ }
+            }
+        }
+        exit $code
+    }
     # Consolidate actual runtime material omissions in the post-compile ticket.
     # The session commit continues to contain logs and metadata only.
     try {
@@ -211,6 +228,6 @@ try {
     Write-Host 'Aucun push automatique. Verifier et publier dans GitHub Desktop.'
     exit $code
 } catch {
-    Write-Host "[OASIS] $($_.Exception.Message)"
+    Write-Host "[OASIS] $phase - $($_.Exception.Message)"
     exit 1
 }

@@ -2765,13 +2765,6 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
     };
     constexpr float forestReach=112.f;
     forest.Update(world,terrain.Catalogue(),allowsTree,{bounds.x,bounds.z,bounds.y},forestReach,true);
-    SceneLight sun;
-    sun.direction={.39f,-.87f,.30f};
-    sun.color={1.f,.96f,.87f};
-    sun.power=2.1f;
-    sun.flags=3u;
-    scene.lights.push_back(sun);
-
     char startLine[128];
     std::snprintf(startLine,sizeof(startLine),"vehicle_session=%s vehicle=%s ticks_hz=120\r\n",
                   demo?"demo":"drive",name);
@@ -2811,7 +2804,11 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
     xr.InitializeSession(graphics.Device(),graphics.Queue());
     MarkDiagnosticStartupProgress();
     graphics.Configure(xr,scene,jobs,contributions);
-    graphics.SetAtmosphere({});
+    AtmosphereSettings terrainAtmosphere;
+    terrainAtmosphere.center={bounds.x,bounds.z,bounds.y};
+    terrainAtmosphere.terrainDayNight=true;
+    graphics.SetAtmosphere(terrainAtmosphere);
+    DiagnosticLine("vehicle_sky=terrain_day_night period_s=150\r\n");
     DiagnosticLine(graphics.StartupCacheReport());
     MarkDiagnosticStartupProgress();
 

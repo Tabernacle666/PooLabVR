@@ -552,7 +552,7 @@ float Visibility(float3 p,float3 n,Light light,uint index,uint opticalSample=Opt
     if(staticVisibility<=0.f)return 0.f;
     if((Quality==0&&index>=4)||RayInstanceCount==0)return staticVisibility;
     RaytracingAccelerationStructure scene=ResourceDescriptorHeap[TLAS];RayDesc ray;ray.Origin=p+visibilityNormal*0.0582524271f;ray.Direction=normalize(direction);ray.TMin=0.0582524271f;ray.TMax=max(0.0873786407f,distance-0.291262136f);
-    if(solarSun.w>0.f&&sphereScene.z==0u){
+    if(solarSun.w>0.f&&sphereScene.z==0u&&nativeSky.x==0.f){
         // Only the active body's geometry occupies this canonical space.
         const float3 local=ray.Origin-atmosphereSphere.xyz;
         const float along=dot(local,ray.Direction);
@@ -954,18 +954,16 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     [branch]if(IsHelperLane()){
         ColorOut helper;helper.direct=0.f;helper.reflection=0.f;return helper;
     }
-    float3 color=base*(.026+.018*saturate(n.y))*occlusion+emission;
+    const float ambientScale=nativeSky.x>0.f?lerp(.015f,1.f,nativeSky.z):1.f;
+    float3 ambient=base*(.026+.018*saturate(n.y))*occlusion;
     // Low-frequency interior ambient fill for plaster and ceiling surfaces.
-    if(s.extra.w==9u)color+=base*(.075f+.035f*saturate(n.y))*occlusion;
-    if((sphereScene.y!=0u||sphereScene.z!=0u)&&s.extra.w!=7u&&s.extra.w!=9u)color+=base*(.095f*occlusion);
-
-
+    if(s.extra.w==9u)ambient+=base*(.075f+.035f*saturate(n.y))*occlusion;
+    if((sphereScene.y!=0u||sphereScene.z!=0u)&&s.extra.w!=7u&&s.extra.w!=9u)ambient+=base*(.095f*occlusion);
     if(s.extra.w==2){
-
-
-        float hemisphere=.27+.49*saturate(n.y);
-        color+=base*occlusion*hemisphere*float3(.32,.39,.52);
+        const float hemisphere=.27+.49*saturate(n.y);
+        ambient+=base*occlusion*hemisphere*float3(.32,.39,.52);
     }
+    float3 color=ambient*ambientScale+emission;
     const float specularScale=BarkSpecularScale(s);
     const uint opticalSample=OpticalSampleIndex(i.position.xy,i.view);
     float4 roomRadiance=0.f;
@@ -1039,7 +1037,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         const float3 environment=indoors?roomRadiance.rgb:
             lerp(float3(.018f,.021f,.025f),float3(.035f,.049f,.075f),
                  smoothstep(-.55f,.55f,mirrorDirection.y));
-        color+=environment*weight*(1.f-detail);
+        color+=environment*weight*(1.f-detail)*(indoors?1.f:ambientScale);
         [branch]if(detail>0.f){
             reflective=true;
             RayDesc ray;

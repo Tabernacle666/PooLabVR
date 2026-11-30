@@ -125,6 +125,7 @@ struct AtmosphereSettings {
     float forestFogTone{.50f},forestFogContrast{.75f}; // unsigned appearance controls
     float forestBarkSpecular{.20f}; // unsigned multiplier of the complete bark specular lobe
     bool forestAtmosphere{};
+    bool terrainDayNight{};
 };
 struct OutputSurface {
     uint32_t width{},height{},viewCount{};

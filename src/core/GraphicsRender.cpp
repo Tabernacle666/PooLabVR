@@ -1,4 +1,5 @@
 #include "GraphicsInternal.h"
+#include "TerrainSolarCycle.h"
 #include "../../shaders/debris_layout.hlsli"
 #include <cmath>
 #include <cstring>
@@ -130,6 +131,9 @@ float Halton(uint32_t index,uint32_t base){
         const bool sphereProxy=false;
         auto atmosphere=SphereAtmosphere(0u);
         if(solarSystem){atmosphere.radius=0.f;atmosphere.density=0.f;atmosphere.membrane=false;}
+        const bool terrainDayNight=atmosphere.terrainDayNight&&!solarSystem;
+        const auto terrainSun=terrainDayNight?SampleTerrainSun(f.simulationTime):TerrainSolarSample{};
+        const XMFLOAT3 terrainSunDirection{terrainSun.x,terrainSun.y,terrainSun.z};
         const auto sceneSun=sun;
         auto& membrane=RenderMembrane();
         auto& debris=RenderDebris();
@@ -152,14 +156,24 @@ float Halton(uint32_t index,uint32_t base){
             (!sphereProxy&&(f.cpuCount!=0||!meshDomain->Bindings().empty()));
         const bool proxyOnly=sphereProxy&&!coreSceneWork;
         const auto timingPath=coreSceneWork?TimingPath::Native:TimingPath::Sky;
-        if(dense||buildingRevision||solarSystem){
+        if(dense||buildingRevision||solarSystem||terrainDayNight){
             std::optional<SceneLight> globalSun;
             if(renderSphere!=0u||sphereProxy)
                 std::erase_if(visualFrame.lights,[](const SceneLight& light){return (light.flags&BuildingLightFlag)!=0u;});
             if(buildingRevision)
                 std::erase_if(visualFrame.lights,[](const SceneLight& light){return light.id==0x70000001u;});
             if(coreSceneWork){
-                if(solarSystem){
+                if(terrainDayNight){
+                    if(terrainSun.AboveHorizon()){
+                        SceneLight light{};
+                        light.direction=Scale(terrainSunDirection,-1.f);
+                        light.color=SunColor;
+                        light.power=2.1f*terrainSun.direct;
+                        light.id=0x70000000u;
+                        light.flags=1u|2u|4u;
+                        globalSun=light;
+                    }
+                }else if(solarSystem){
                     SceneLight light{};
                     light.position=sceneSun;light.radius=SunLightRange;light.color=SunColor;light.power=SunPower;
                     light.id=0x70000000u;light.flags=sphereProxy?0u:1u|4u;
@@ -537,8 +551,16 @@ float Halton(uint32_t index,uint32_t base){
             c.solarPreviousVP[view]=solarLastVP[view];
             c.solarPreviousInverseVP[view]=solarLastInverseVP[view];
         }
-        const bool blendSky=(dense||solarSystem)&&f.transparentCount!=0u;
+        const bool blendSky=(dense||solarSystem||terrainDayNight)&&f.transparentCount!=0u;
+        c.nativeSky.x=terrainDayNight?1.f:0.f;
         c.nativeSky.y=blendSky?1.f:0.f;
+        c.nativeSky.z=terrainSun.sky;
+        if(terrainDayNight&&terrainSun.AboveHorizon()){
+            constexpr float distance=24000.f;
+            const auto disk=Add(atmosphere.center,Scale(terrainSunDirection,distance));
+            c.solarSun={disk.x,disk.y,disk.z,distance*SunRadius/OasisOrbitRadius};
+            c.solarOrientation={0.f,0.f,0.f,1.f};
+        }
         if(paired){
             c.spherePair={dense?2u:1u,renderSphere,0u,staticCount};
             c.sphereScene.x=staticCount; // all static geometry remains native

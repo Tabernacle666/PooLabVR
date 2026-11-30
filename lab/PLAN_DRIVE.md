@@ -14,7 +14,7 @@ Ordre de livraison : bike, bigred, truck. Bike, Big Red et Ford partagent le lan
 
 `pull_compile_run.bat drive all` ouvre les trois véhicules dans la même clairière. Marche avec le stick gauche et tourne avec le droit. Appuie brièvement sur B près d’une selle ou du côté conducteur du Ford. Maintiens B 0,75 s en conduite pour revenir à pied. Les essais Honda en solo réutilisent la même marche hors selle et conservent leur départ.
 
-Le site véhicules utilise l’éclairage fixe de cette branche. Le soleil orbital existe dans le code commun, mais le relais soleil-lune n’est pas raccordé au labo.
+Le soleil visible fournit l’éclairage directionnel dans toutes les sessions véhicules. Le cycle dure 150 secondes et commence en fin d’après-midi. Le soleil se couche après environ 25 secondes de simulation d’affichage. Pendant la nuit, les phares et les instruments restent actifs selon leurs commandes. Le soleil suivant se lève après environ 100 secondes.
 
 ## Première livraison · Honda XL500R 1982
 

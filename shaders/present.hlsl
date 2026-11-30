@@ -428,7 +428,8 @@ Present Tonemap(Out i){
 #endif
     const bool dense=spherePair.x==2u;
     const bool fixedWorld=sphereScene.z!=0u;
-    const bool stellarSky=dense||fixedWorld;
+    const bool terrainSky=nativeSky.x>0.f;
+    const bool stellarSky=dense||fixedWorld||terrainSky;
     const bool drawMembrane=membraneField.x!=0xffffffffu;
     SpherePath path=(SpherePath)0;
     bool hasPath=false,bent=false;
@@ -456,15 +457,20 @@ Present Tonemap(Out i){
     if(stellarSky)fieldRay=hasPath?path.ray:ViewRay(uv,i.view);
     const bool sky=stellarSky&&(bent?PresentSceneDepth(xy,i.view)==0.f:z==0.f);
     float3 color=sky?CosmicBackground(fieldRay):PresentSceneColor(pixel,source,xy,i.view,bent);
+    if(sky&&terrainSky){
+        const float elevation=smoothstep(0.f,.8f,fieldRay.y);
+        const float3 day=lerp(float3(.36f,.49f,.59f),float3(.065f,.19f,.38f),elevation);
+        color=lerp(color*.14f,day,nativeSky.z);
+    }
     const float4 passage=membranePassagePulses[0];
     // After crossing, the local surface is behind the view rays. Keep its
     // refraction beside the eyes until the short passage veil has faded.
     [branch]if(passage.w>=1.f&&passage.w<1.18f)
         color=ApplyPassageRefraction(color,pixel,uv,i.view,passage);
     float depth=z;
-    float distance=(spherePair.x!=0u||fixedWorld)&&z>0.f?length(Unproject(uv,z,i.view)-eye[i.view].xyz):1.e20f;
+    float distance=(spherePair.x!=0u||fixedWorld||terrainSky)&&z>0.f?length(Unproject(uv,z,i.view)-eye[i.view].xyz):1.e20f;
     if(stellarSky){
-        CompositeSun(i,fieldRay,color,distance,depth);
+        if(!terrainSky||fieldRay.y>0.f)CompositeSun(i,fieldRay,color,distance,depth);
         // Full native geometry contributes true scene depth and shading;
         // translucent sky objects are blended on top of its actual raster.
         [branch]if(sky&&nativeSky.y>0.f){
