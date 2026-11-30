@@ -1,0 +1,1072 @@
+OASIS
+date=2026-11-30 09:38:00
+revision=da7b5b1acd6ab138555f711ba06ac65640deeb50
+modifications_locales=0
+diagnostic=complet
+session_mode=chokepoint
+sf8_keyboard=raw_input_sink
+terr01_source=ready legacy_forest=0 river=0
+arb0_campus_key_ms=31
+mg2_catalog pack_revision=19 assets=132 triangles=300174 assets_prepares=0 triangles_prepares=0 meshes_prepares=0 materials_prepares=0 textures_preparees=0 preparation_ms=42.48
+mg2_liaisons bureau=27 reunion=15 bandes_foret=2
+cache_campus=hit assemblage_ms=1312 ecriture_ms=0 total_avant_foret_ms=1453
+mg2_phase=building_install_begin
+terr02_catalog cells=1000000 pages=62500 cell_m=10 page_m=40 support_routes=1 plant_routes=0 source_meshes=1 source_triangles=130 implicit=1 validated=1
+terr01_ground center_x=-0.157 center_z=160.481 y=0.583 side_m=10000 area_km2=100 routes=1 triangles=130 extents=0
+lean_inventory letter=1001 rooms=117 parts=8401 glass=668 desk_hosts=65 meeting_hosts=25 doors=116 fixtures=201 interior_lights=179 roof_lights=4 services=4
+lean_hero letter=1001 slot=0 instances=90
+lean_hero letter=1001 slot=1 instances=201
+lean_hero letter=1001 slot=2 instances=116
+lean_hero letter=1001 slot=3 instances=65
+lean_hero letter=1001 slot=4 instances=65
+lean_hero letter=1001 slot=5 instances=0
+lean_hero letter=1001 slot=6 instances=0
+lean_hero letter=1001 slot=7 instances=0
+lean_hero letter=1001 slot=8 instances=0
+lean_hero letter=1001 slot=9 instances=0
+lean_hero letter=1001 slot=10 instances=0
+lean_hero letter=1001 slot=11 instances=0
+lean_hero letter=1001 slot=12 instances=0
+lean_hero letter=1001 slot=13 instances=0
+lean_hero letter=1001 slot=14 instances=0
+lean_worktop letter=1001 asset=oasis.electronics.monitor_24in01 fitted=65
+lean_worktop letter=1001 asset=oasis.electronics.keyboard_full01 fitted=65
+lean_worktop letter=1001 asset=oasis.electronics.mouse_office01 fitted=65
+lean_worktop letter=1001 asset=oasis.props.supply_set01 fitted=62
+lean_worktop letter=1001 asset=oasis.electronics.docking_station01 fitted=23
+lean_worktop letter=1001 asset=oasis.electronics.keyboard_compact01 fitted=15
+lean_worktop letter=1001 asset=oasis.plants.potted_succulent01 fitted=1
+lean_worktop letter=1001 asset=oasis.electronics.phone_office01 fitted=17
+lean_worktop letter=1001 asset=oasis.props.paper_tray01 fitted=32
+lean_worktop letter=1001 asset=oasis.props.binder_row01 fitted=5
+lean_worktop letter=1001 asset=oasis.props.water_bottle01 fitted=69
+lean_worktop letter=1001 asset=oasis.props.notebook01 fitted=78
+lean_worktop letter=1001 asset=oasis.electronics.power_strip01 fitted=19
+lean_worktop letter=1001 asset=oasis.props.coffee_mug02 fitted=90
+lean_worktop letter=1001 asset=oasis.lighting.desk_lamp_arch02 fitted=40
+lean_worktop letter=1001 asset=oasis.props.sticky_notes01 fitted=76
+lean_worktop letter=1001 asset=oasis.props.desk_organizer02 fitted=40
+lean_worktop letter=1001 asset=oasis.electronics.laptop_open01 fitted=7
+lean_worktop letter=1001 asset=oasis.electronics.headset_stand01 fitted=26
+lean_worktop letter=1001 asset=oasis.plants.desk_plant_mini01 fitted=10
+lean_worktop letter=1001 asset=oasis.electronics.conference_projector01 fitted=4
+lean_worktop letter=1001 asset=oasis.electronics.conference_speaker01 fitted=25
+lean_worktop letter=1001 asset=oasis.electronics.conference_camera01 fitted=25
+lean_worktop letter=1001 asset=oasis.props.stapler_office01 fitted=65
+lean_inventory letter=1003 rooms=115 parts=6292 glass=692 desk_hosts=44 meeting_hosts=39 doors=114 fixtures=227 interior_lights=201 roof_lights=4 services=2
+lean_hero letter=1003 slot=0 instances=72
+lean_hero letter=1003 slot=1 instances=227
+lean_hero letter=1003 slot=2 instances=114
+lean_hero letter=1003 slot=3 instances=44
+lean_hero letter=1003 slot=4 instances=44
+lean_hero letter=1003 slot=5 instances=0
+lean_hero letter=1003 slot=6 instances=0
+lean_hero letter=1003 slot=7 instances=0
+lean_hero letter=1003 slot=8 instances=0
+lean_hero letter=1003 slot=9 instances=0
+lean_hero letter=1003 slot=10 instances=0
+lean_hero letter=1003 slot=11 instances=0
+lean_hero letter=1003 slot=12 instances=0
+lean_hero letter=1003 slot=13 instances=0
+lean_hero letter=1003 slot=14 instances=0
+lean_worktop letter=1003 asset=oasis.electronics.monitor_24in01 fitted=44
+lean_worktop letter=1003 asset=oasis.electronics.keyboard_full01 fitted=44
+lean_worktop letter=1003 asset=oasis.electronics.mouse_office01 fitted=44
+lean_worktop letter=1003 asset=oasis.props.supply_set01 fitted=39
+lean_worktop letter=1003 asset=oasis.electronics.docking_station01 fitted=10
+lean_worktop letter=1003 asset=oasis.electronics.keyboard_compact01 fitted=8
+lean_worktop letter=1003 asset=oasis.electronics.phone_office01 fitted=19
+lean_worktop letter=1003 asset=oasis.props.paper_tray01 fitted=38
+lean_worktop letter=1003 asset=oasis.props.binder_row01 fitted=10
+lean_worktop letter=1003 asset=oasis.props.water_bottle01 fitted=67
+lean_worktop letter=1003 asset=oasis.props.notebook01 fitted=77
+lean_worktop letter=1003 asset=oasis.electronics.power_strip01 fitted=14
+lean_worktop letter=1003 asset=oasis.props.coffee_mug02 fitted=83
+lean_worktop letter=1003 asset=oasis.lighting.desk_lamp_arch02 fitted=26
+lean_worktop letter=1003 asset=oasis.props.sticky_notes01 fitted=53
+lean_worktop letter=1003 asset=oasis.props.desk_organizer02 fitted=25
+lean_worktop letter=1003 asset=oasis.electronics.laptop_open01 fitted=8
+lean_worktop letter=1003 asset=oasis.electronics.headset_stand01 fitted=15
+lean_worktop letter=1003 asset=oasis.plants.desk_plant_mini01 fitted=6
+lean_worktop letter=1003 asset=oasis.electronics.conference_projector01 fitted=11
+lean_worktop letter=1003 asset=oasis.electronics.conference_speaker01 fitted=39
+lean_worktop letter=1003 asset=oasis.electronics.conference_camera01 fitted=39
+lean_worktop letter=1003 asset=oasis.props.stapler_office01 fitted=44
+lean_inventory letter=1002 rooms=90 parts=5440 glass=608 desk_hosts=31 meeting_hosts=33 doors=89 fixtures=186 interior_lights=173 roof_lights=4 services=4
+lean_hero letter=1002 slot=0 instances=61
+lean_hero letter=1002 slot=1 instances=186
+lean_hero letter=1002 slot=2 instances=89
+lean_hero letter=1002 slot=3 instances=31
+lean_hero letter=1002 slot=4 instances=31
+lean_hero letter=1002 slot=5 instances=0
+lean_hero letter=1002 slot=6 instances=0
+lean_hero letter=1002 slot=7 instances=0
+lean_hero letter=1002 slot=8 instances=0
+lean_hero letter=1002 slot=9 instances=0
+lean_hero letter=1002 slot=10 instances=0
+lean_hero letter=1002 slot=11 instances=0
+lean_hero letter=1002 slot=12 instances=0
+lean_hero letter=1002 slot=13 instances=0
+lean_hero letter=1002 slot=14 instances=0
+lean_worktop letter=1002 asset=oasis.electronics.monitor_24in01 fitted=31
+lean_worktop letter=1002 asset=oasis.electronics.keyboard_full01 fitted=31
+lean_worktop letter=1002 asset=oasis.electronics.mouse_office01 fitted=31
+lean_worktop letter=1002 asset=oasis.props.supply_set01 fitted=20
+lean_worktop letter=1002 asset=oasis.electronics.docking_station01 fitted=11
+lean_worktop letter=1002 asset=oasis.electronics.keyboard_compact01 fitted=3
+lean_worktop letter=1002 asset=oasis.plants.potted_succulent01 fitted=2
+lean_worktop letter=1002 asset=oasis.electronics.phone_office01 fitted=11
+lean_worktop letter=1002 asset=oasis.props.paper_tray01 fitted=41
+lean_worktop letter=1002 asset=oasis.props.binder_row01 fitted=12
+lean_worktop letter=1002 asset=oasis.props.water_bottle01 fitted=52
+lean_worktop letter=1002 asset=oasis.props.notebook01 fitted=61
+lean_worktop letter=1002 asset=oasis.electronics.power_strip01 fitted=12
+lean_worktop letter=1002 asset=oasis.props.coffee_mug02 fitted=64
+lean_worktop letter=1002 asset=oasis.lighting.desk_lamp_arch02 fitted=5
+lean_worktop letter=1002 asset=oasis.props.sticky_notes01 fitted=38
+lean_worktop letter=1002 asset=oasis.props.desk_organizer02 fitted=17
+lean_worktop letter=1002 asset=oasis.electronics.laptop_open01 fitted=8
+lean_worktop letter=1002 asset=oasis.electronics.headset_stand01 fitted=11
+lean_worktop letter=1002 asset=oasis.plants.desk_plant_mini01 fitted=5
+lean_worktop letter=1002 asset=oasis.electronics.conference_projector01 fitted=7
+lean_worktop letter=1002 asset=oasis.electronics.conference_speaker01 fitted=33
+lean_worktop letter=1002 asset=oasis.electronics.conference_camera01 fitted=33
+lean_worktop letter=1002 asset=oasis.props.stapler_office01 fitted=31
+lean_inventory letter=1004 rooms=143 parts=8746 glass=660 desk_hosts=32 meeting_hosts=81 doors=142 fixtures=273 interior_lights=236 roof_lights=4 services=4
+lean_hero letter=1004 slot=0 instances=79
+lean_hero letter=1004 slot=1 instances=273
+lean_hero letter=1004 slot=2 instances=142
+lean_hero letter=1004 slot=3 instances=32
+lean_hero letter=1004 slot=4 instances=32
+lean_hero letter=1004 slot=5 instances=0
+lean_hero letter=1004 slot=6 instances=0
+lean_hero letter=1004 slot=7 instances=0
+lean_hero letter=1004 slot=8 instances=0
+lean_hero letter=1004 slot=9 instances=0
+lean_hero letter=1004 slot=10 instances=0
+lean_hero letter=1004 slot=11 instances=0
+lean_hero letter=1004 slot=12 instances=0
+lean_hero letter=1004 slot=13 instances=0
+lean_hero letter=1004 slot=14 instances=0
+lean_worktop letter=1004 asset=oasis.electronics.monitor_24in01 fitted=32
+lean_worktop letter=1004 asset=oasis.electronics.keyboard_full01 fitted=32
+lean_worktop letter=1004 asset=oasis.electronics.mouse_office01 fitted=32
+lean_worktop letter=1004 asset=oasis.electronics.docking_station01 fitted=6
+lean_worktop letter=1004 asset=oasis.electronics.keyboard_compact01 fitted=6
+lean_worktop letter=1004 asset=oasis.electronics.phone_office01 fitted=14
+lean_worktop letter=1004 asset=oasis.props.paper_tray01 fitted=31
+lean_worktop letter=1004 asset=oasis.props.binder_row01 fitted=14
+lean_worktop letter=1004 asset=oasis.props.water_bottle01 fitted=98
+lean_worktop letter=1004 asset=oasis.props.notebook01 fitted=100
+lean_worktop letter=1004 asset=oasis.props.coffee_mug02 fitted=113
+lean_worktop letter=1004 asset=oasis.props.sticky_notes01 fitted=59
+lean_worktop letter=1004 asset=oasis.props.desk_organizer02 fitted=30
+lean_worktop letter=1004 asset=oasis.electronics.headset_stand01 fitted=14
+lean_worktop letter=1004 asset=oasis.plants.desk_plant_mini01 fitted=5
+lean_worktop letter=1004 asset=oasis.electronics.conference_projector01 fitted=19
+lean_worktop letter=1004 asset=oasis.electronics.conference_speaker01 fitted=81
+lean_worktop letter=1004 asset=oasis.electronics.conference_camera01 fitted=81
+lean_worktop letter=1004 asset=oasis.props.stapler_office01 fitted=32
+lean_inventory letter=1005 rooms=84 parts=5424 glass=608 desk_hosts=19 meeting_hosts=39 doors=83 fixtures=180 interior_lights=166 roof_lights=4 services=4
+lean_hero letter=1005 slot=0 instances=54
+lean_hero letter=1005 slot=1 instances=180
+lean_hero letter=1005 slot=2 instances=83
+lean_hero letter=1005 slot=3 instances=19
+lean_hero letter=1005 slot=4 instances=19
+lean_hero letter=1005 slot=5 instances=0
+lean_hero letter=1005 slot=6 instances=0
+lean_hero letter=1005 slot=7 instances=0
+lean_hero letter=1005 slot=8 instances=0
+lean_hero letter=1005 slot=9 instances=0
+lean_hero letter=1005 slot=10 instances=0
+lean_hero letter=1005 slot=11 instances=0
+lean_hero letter=1005 slot=12 instances=0
+lean_hero letter=1005 slot=13 instances=0
+lean_hero letter=1005 slot=14 instances=0
+lean_worktop letter=1005 asset=oasis.electronics.monitor_24in01 fitted=19
+lean_worktop letter=1005 asset=oasis.electronics.keyboard_full01 fitted=19
+lean_worktop letter=1005 asset=oasis.electronics.mouse_office01 fitted=19
+lean_worktop letter=1005 asset=oasis.props.supply_set01 fitted=14
+lean_worktop letter=1005 asset=oasis.electronics.docking_station01 fitted=3
+lean_worktop letter=1005 asset=oasis.electronics.keyboard_compact01 fitted=1
+lean_worktop letter=1005 asset=oasis.plants.potted_succulent01 fitted=1
+lean_worktop letter=1005 asset=oasis.electronics.phone_office01 fitted=6
+lean_worktop letter=1005 asset=oasis.props.paper_tray01 fitted=30
+lean_worktop letter=1005 asset=oasis.props.binder_row01 fitted=11
+lean_worktop letter=1005 asset=oasis.props.water_bottle01 fitted=49
+lean_worktop letter=1005 asset=oasis.props.notebook01 fitted=58
+lean_worktop letter=1005 asset=oasis.electronics.power_strip01 fitted=5
+lean_worktop letter=1005 asset=oasis.props.coffee_mug02 fitted=58
+lean_worktop letter=1005 asset=oasis.lighting.desk_lamp_arch02 fitted=5
+lean_worktop letter=1005 asset=oasis.props.sticky_notes01 fitted=40
+lean_worktop letter=1005 asset=oasis.props.desk_organizer02 fitted=11
+lean_worktop letter=1005 asset=oasis.electronics.laptop_open01 fitted=2
+lean_worktop letter=1005 asset=oasis.electronics.headset_stand01 fitted=9
+lean_worktop letter=1005 asset=oasis.plants.desk_plant_mini01 fitted=1
+lean_worktop letter=1005 asset=oasis.electronics.conference_projector01 fitted=9
+lean_worktop letter=1005 asset=oasis.electronics.conference_speaker01 fitted=39
+lean_worktop letter=1005 asset=oasis.electronics.conference_camera01 fitted=39
+lean_worktop letter=1005 asset=oasis.props.stapler_office01 fitted=19
+mg2_phase=building_install_ready
+terr_architecture_shared considered=13133 eligible=84144 recipes=4301 repeated=1192 one_off=3109 unique_meshes=628 groups=12862 reuse=12234 children=42684 routes_saved=29822 unique_vertices=97806 vertex_budget=106479 unique_triangles=67730 triangle_budget=112806 mesh_budget=628 budget_skipped=37 source_error_m=0 mg2_error_px=1.1 active=1
+lean2_architecture pattern_recipes=1329 pattern_repeated=738 pattern_meshes=372 pattern_routes=2637 pattern_children=5939 pattern_routes_saved=3302
+mg2_a09_source species=0 variant=0 bark_mesh=1276 foliage_mesh=1277 legacy_bark_triangles=10908 source_bark_triangles=21816 expected_bark_triangles=21816 source_foliage_triangles=2642 expected_foliage_triangles=2642 legacy_ring_sagitta_scene=0.0157608166 source_ring_sagitta_scene=0.0039703697 cache_hit=1 validated=1
+mg2_a09_source species=1 variant=0 bark_mesh=1278 foliage_mesh=1279 legacy_bark_triangles=14944 source_bark_triangles=29888 expected_bark_triangles=29888 source_foliage_triangles=3666 expected_foliage_triangles=3666 legacy_ring_sagitta_scene=0.0169530045 source_ring_sagitta_scene=0.00427069794 cache_hit=1 validated=1
+mg2_a09_source species=2 variant=0 bark_mesh=1280 foliage_mesh=1281 legacy_bark_triangles=7830 source_bark_triangles=15660 expected_bark_triangles=15660 source_foliage_triangles=1320 expected_foliage_triangles=1320 legacy_ring_sagitta_scene=0.023225734 source_ring_sagitta_scene=0.00585088599 cache_hit=1 validated=1
+arb1_botanical recipes_hits=3 recipes_misses=0 recipes_writes=0 geometry_hits=3 geometry_misses=0 geometry_writes=0 atlas_hits=9 atlas_misses=0 atlas_writes=0 read_bytes=143800173 written_bytes=0 total_ms=828
+arb5_3_assets forms=32 unique_triangles=75196 mesh_hits=32 mesh_writes=0 atlas_hits=1 atlas_writes=0 read_bytes=6009921 written_bytes=0 total_ms=78
+mg2_phase=static_meshlets_ready
+cache_cpu glb_hits=1 glb_misses=0 glb_writes=0 secteurs_hits=5 secteurs_misses=0 secteurs_writes=0 preparation_cpu_ms=2765
+arb0_scene_cache payload_read_bytes=739733036 payload_written_bytes=0 payload_reused_bytes=0 manifest_read_bytes=1471328 manifest_written_bytes=0 read_ms=1327 write_ms=0 process_working_set_peak_bytes=1110482944 process_private_bytes=1115144192 process_commit_peak_bytes=1138380800 memory_measured=1
+arb0_key_memo hits=1 misses=0 unavailable=0 records_written=0
+etape=openxr
+etape=dx12
+dred_enabled=1
+mg2_a18_queue role=direct type=0 foreground=1 baseline=0 high_supported=1 priority=100 policy=foreground_high probe_hr=0x00000000 high_create_hr=0x00000000
+mg2_a18_queue role=compute type=2 foreground=1 baseline=0 high_supported=1 priority=100 policy=foreground_high probe_hr=0x00000000 high_create_hr=0x00000000
+mg2_a18_queue role=copy type=3 foreground=1 baseline=0 high_supported=1 priority=100 policy=foreground_high probe_hr=0x00000000 high_create_hr=0x00000000
+etape=session_vr
+chokepoint_gpu_timing=off cpu_observer=on
+terr_phase=0 name=architecture_continuous elapsed_walk_s=-10 campus=1 flora=0 fruit=0
+etape=chargement
+mg2_a18_queue role=mg2_producer type=0 foreground=0 baseline=0 high_supported=0 priority=0 policy=background_normal probe_hr=0x00000001 high_create_hr=0x00000001
+startup_checkpoint=omm_hierarchy_begin
+mg2_a08_canopy validated=1 mesh=1277 source_cards=1321 finest_cards=1321 root_cards=17 proxy_cards=1262 groups=128 depth=7 root_area_ratio=1.000000 max_merge_area_error=0.00000161
+mg2_a08_bounds mesh=1277 support_error_max=7.9814744 geometric_error_max=6.08153582 fixed_center_radius_max=7.54297256 tight_radius_max=6.14843559
+mg2_a10_optical mesh=1277 atlas_coverage=0.201187 merges=127 optical_dominant=1 coverage_error_max=0.56610471 normal_error_max=0.19641228 uv_frame_error_max=0.674529195 optical_error_max=0.674529195 geometric_error_max=6.08153582
+mg2_a08_canopy validated=1 mesh=1279 source_cards=1833 finest_cards=1833 root_cards=17 proxy_cards=1459 groups=128 depth=7 root_area_ratio=1.000000 max_merge_area_error=0.00000222
+mg2_a08_bounds mesh=1279 support_error_max=7.98064375 geometric_error_max=5.6964879 fixed_center_radius_max=7.11272478 tight_radius_max=6.00743103
+mg2_a10_optical mesh=1279 atlas_coverage=0.213898 merges=127 optical_dominant=0 coverage_error_max=0.594798803 normal_error_max=0.143244639 uv_frame_error_max=0.508886039 optical_error_max=0.594798803 geometric_error_max=5.6964879
+mg2_a08_canopy validated=1 mesh=1281 source_cards=660 finest_cards=660 root_cards=9 proxy_cards=499 groups=64 depth=6 root_area_ratio=1.000000 max_merge_area_error=0.00000046
+mg2_a08_bounds mesh=1281 support_error_max=9.96164608 geometric_error_max=4.99484777 fixed_center_radius_max=8.63583565 tight_radius_max=8.26230717
+mg2_a10_optical mesh=1281 atlas_coverage=0.467041 merges=63 optical_dominant=1 coverage_error_max=1.82939041 normal_error_max=0.166211069 uv_frame_error_max=0.669152856 optical_error_max=1.82939041 geometric_error_max=4.99484777
+mg2_a09_hierarchy mesh=1276 part=bark source_triangles=21816 finest_triangles=21816 root_triangles=81 hierarchy_triangles=43363 groups=27 root_groups=1 clusters=626 refinement_depth=8 authored_cuts=2 dag_payload_bytes=2573636 validated=1
+mg2_a09_hierarchy mesh=1277 part=foliage source_triangles=2642 finest_triangles=2642 root_triangles=34 hierarchy_triangles=5166 groups=128 root_groups=1 clusters=191 refinement_depth=7 authored_cuts=0 dag_payload_bytes=475272 validated=1
+mg2_a09_hierarchy mesh=1278 part=bark source_triangles=29888 finest_triangles=29888 root_triangles=53 hierarchy_triangles=59312 groups=35 root_groups=1 clusters=874 refinement_depth=9 authored_cuts=2 dag_payload_bytes=3551664 validated=1
+mg2_a09_hierarchy mesh=1279 part=foliage source_triangles=3666 finest_triangles=3666 root_triangles=34 hierarchy_triangles=6584 groups=128 root_groups=1 clusters=191 refinement_depth=7 authored_cuts=0 dag_payload_bytes=605728 validated=1
+mg2_a09_hierarchy mesh=1280 part=bark source_triangles=15660 finest_triangles=15660 root_triangles=58 hierarchy_triangles=31134 groups=18 root_groups=1 clusters=443 refinement_depth=8 authored_cuts=2 dag_payload_bytes=1792408 validated=1
+mg2_a09_hierarchy mesh=1281 part=foliage source_triangles=1320 finest_triangles=1320 root_triangles=18 hierarchy_triangles=2318 groups=64 root_groups=1 clusters=95 refinement_depth=6 authored_cuts=0 dag_payload_bytes=213256 validated=1
+mg2_a05_bake profile=opaque cluster_triangles=128 cluster_vertices=128 group_target=32 normal_weight=0.5 uv_weight=0.5 uv_protect=0x78 sloppy=1 error_clamped=1 fold_meshes=232 meshes=1288 source_triangles=322914 finest_triangles=322914 groups=2139 clusters=8565 hierarchy_triangles=579853 root_groups=1288 root_triangles=56276 max_depth=9
+mg2_a05_bake profile=masked cluster_triangles=128 cluster_vertices=128 group_target=32 normal_weight=0.5 uv_weight=0.7 uv_protect=0x78 sloppy=0 error_clamped=1 fold_meshes=3 meshes=3 source_triangles=182 finest_triangles=182 groups=4 clusters=5 hierarchy_triangles=237 root_groups=6 root_triangles=213 max_depth=1
+startup_checkpoint=omm_hierarchy_ready
+startup_checkpoint=omm_cpu_begin mesh=1277 unique=2 degenerate=0
+startup_checkpoint=omm_cpu_ready
+startup_checkpoint=omm_cpu_begin mesh=1279 unique=2 degenerate=0
+startup_checkpoint=omm_cpu_ready
+startup_checkpoint=omm_cpu_begin mesh=1281 unique=2 degenerate=0
+startup_checkpoint=omm_cpu_ready
+startup_checkpoint=omm_gpu_submit
+startup_checkpoint=omm_gpu_ready
+arb0_graphics_configure ms=15969 scene_upload_staging_bytes=917161208 reused_logical_bytes=0 local_usage_bytes=2135392256 nonlocal_usage_bytes=151126016 local_measured=1 nonlocal_measured=1 terrain_meshes=0 terrain_geometry=shared_committed
+startup_checkpoint=graphics_configured
+chokepoint_route x=16.000 y=2.103 start_z=-147.379 facade_z=152.621 end_z=147.621 speed_kmh=5.000 nominal_m=295.000 camera=locked_forward solar_time=8
+etape=attente_image
+chokepoint_version=1 warmup_s=10 measure_s=212.4 scene=architecture_continuous pose=scripted_view_space journal=ram gpu_join=off
+bench_version=1 spawn=ground warmup_s=10 measure_s=212.4 command=scripted_world_plus_z_5kmh journal=ram observer=cpu
+xr_startup_begin_enter
+xr_startup_begin_return xr=1 wants_render=0 focused=0
+lean2_dormancy letter=1001 rooms_before=117 rooms_after=0 dormant_parts=1002 changed_sectors=30
+lean2_dormancy letter=1003 rooms_before=115 rooms_after=0 dormant_parts=1053 changed_sectors=30
+lean2_dormancy letter=1002 rooms_before=90 rooms_after=0 dormant_parts=826 changed_sectors=30
+lean2_dormancy letter=1004 rooms_before=143 rooms_after=0 dormant_parts=1515 changed_sectors=30
+lean2_dormancy letter=1005 rooms_before=84 rooms_after=0 dormant_parts=832 changed_sectors=30
+terr_optical far_m=8192 residency_input_m=400 extents=0
+xr_startup_end xr=1 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=2 wants_render=0 focused=0
+xr_startup_end xr=2 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=3 wants_render=0 focused=0
+xr_startup_end xr=3 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=4 wants_render=0 focused=0
+xr_startup_end xr=4 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=5 wants_render=0 focused=0
+xr_startup_end xr=5 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=6 wants_render=0 focused=0
+xr_startup_end xr=6 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=7 wants_render=0 focused=0
+xr_startup_end xr=7 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=8 wants_render=0 focused=0
+xr_startup_end xr=8 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=9 wants_render=0 focused=0
+xr_startup_end xr=9 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=10 wants_render=0 focused=0
+xr_startup_end xr=10 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=11 wants_render=0 focused=0
+xr_startup_end xr=11 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=12 wants_render=0 focused=0
+xr_startup_end xr=12 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=13 wants_render=0 focused=0
+xr_startup_end xr=13 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=14 wants_render=0 focused=0
+xr_startup_end xr=14 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=15 wants_render=0 focused=0
+xr_startup_end xr=15 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=16 wants_render=0 focused=0
+xr_startup_end xr=16 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=17 wants_render=0 focused=0
+xr_startup_end xr=17 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=18 wants_render=0 focused=0
+xr_startup_end xr=18 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=19 wants_render=0 focused=0
+xr_startup_end xr=19 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=20 wants_render=0 focused=0
+xr_startup_end xr=20 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=21 wants_render=0 focused=0
+xr_startup_end xr=21 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=22 wants_render=0 focused=0
+xr_startup_end xr=22 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=23 wants_render=0 focused=0
+xr_startup_end xr=23 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=24 wants_render=0 focused=0
+xr_startup_end xr=24 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=25 wants_render=0 focused=0
+xr_startup_end xr=25 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=26 wants_render=0 focused=0
+xr_startup_end xr=26 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=27 wants_render=0 focused=0
+xr_startup_end xr=27 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=28 wants_render=0 focused=0
+xr_startup_end xr=28 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=29 wants_render=0 focused=0
+xr_startup_end xr=29 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=30 wants_render=0 focused=0
+xr_startup_end xr=30 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=31 wants_render=0 focused=0
+xr_startup_end xr=31 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=32 wants_render=0 focused=0
+xr_startup_end xr=32 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=33 wants_render=0 focused=0
+xr_startup_end xr=33 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=34 wants_render=0 focused=0
+xr_startup_end xr=34 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=35 wants_render=0 focused=0
+xr_startup_end xr=35 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=36 wants_render=0 focused=0
+xr_startup_end xr=36 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=37 wants_render=0 focused=0
+xr_startup_end xr=37 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=38 wants_render=0 focused=0
+xr_startup_end xr=38 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=39 wants_render=0 focused=0
+xr_startup_end xr=39 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=40 wants_render=0 focused=0
+xr_startup_end xr=40 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=41 wants_render=0 focused=0
+xr_startup_end xr=41 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=42 wants_render=0 focused=0
+xr_startup_end xr=42 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=43 wants_render=0 focused=0
+xr_startup_end xr=43 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=44 wants_render=0 focused=0
+xr_startup_end xr=44 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=45 wants_render=0 focused=0
+xr_startup_end xr=45 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=46 wants_render=0 focused=0
+xr_startup_end xr=46 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=47 wants_render=0 focused=0
+xr_startup_end xr=47 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=48 wants_render=0 focused=0
+xr_startup_end xr=48 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=49 wants_render=0 focused=0
+xr_startup_end xr=49 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=50 wants_render=0 focused=0
+xr_startup_end xr=50 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=51 wants_render=0 focused=0
+xr_startup_end xr=51 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=52 wants_render=0 focused=0
+xr_startup_end xr=52 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=53 wants_render=0 focused=0
+xr_startup_end xr=53 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=54 wants_render=0 focused=0
+xr_startup_end xr=54 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=55 wants_render=0 focused=0
+xr_startup_end xr=55 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=56 wants_render=0 focused=0
+xr_startup_end xr=56 prepared=0 submitted=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=57 wants_render=1 focused=1
+gpu_startup phase=begin xr=57 render=0 direct=81/81 compute=0/0 copy=0/0
+gpu_startup_resident xr=57 render=0 tiles=1134 visible_tiles=1134 cpu_instances=22804 buckets=3 candidates=18790 mg2_raster=0 inside=0 pos=16.000,2.103,-147.379
+mg2_a16 ray_capacity frame_slot=0 ptlas=1 previous=0 required=93239 capacity=131072 raster_capacity=32768 result_bytes=30675456 scratch_bytes=5700352 allocation_ms=2.701
+mg2_a12 render=0 tiles=1134 resident_slots=22804 material_keys=119 deformation_keys=0 ray_ack_tiles=1134 summary_tile_walks=0 ray_ack_extra_walks=0
+mg2_a16 ptlas_full render=0 frame_slot=0 slots=93239 capacity=131072 writes=93239 spare_skipped=37833
+mg2_a19 render=0 completed=0 pending=0 shader_only=0 other=0 exact_resources=0 heap_fence=0 copy_nodes=0 copy_gated=0 copy_fence=0 waits_copy=0 waits_compute=0 waits_direct=0 global_waits=0
+gpu_startup_batch render=0 queue=0 signal=1 passes=1 first=Upload last=Upload
+gpu_startup_batch render=0 queue=1 signal=1 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=0 queue=2 signal=82 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=0 queue=1 signal=2 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=0 queue=2 signal=83 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=0 queue=2 signal=84 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=0 queue=1 signal=3 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=0 queue=1 signal=4 passes=1 first=DeformCull last=DeformCull
+gpu_startup_batch render=0 queue=1 signal=5 passes=1 first=DXR.Acceleration last=DXR.Acceleration
+gpu_startup_batch render=0 queue=1 signal=6 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=0 queue=2 signal=85 passes=1 first=Depth last=Depth
+gpu_startup_batch render=0 queue=2 signal=86 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=0 queue=1 signal=7 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=0 queue=1 signal=8 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=0 queue=2 signal=87 passes=1 first=VRS.Build last=VRS.Build
+gpu_startup_batch render=0 queue=2 signal=88 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=0 queue=2 signal=89 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=0 queue=2 signal=90 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=57 render=0 direct=81/81 compute=0/0 copy=0/0
+gpu_startup phase=after_submit xr=57 render=0 direct=85/90 compute=8/8 copy=1/1
+xr_startup_end xr=57 prepared=1 submitted=1
+bench_image=57 elapsed_s=0.000000 measure=0 wanted=1 prepared=1 submitted=1 interval_ms=-1.0000 prep_ms=23.553 render_ms=89.018 head_x=16.000000 head_y=2.102524 head_z=-147.378647 head_qx=0.000000 head_qy=0.000000 head_qz=0.000000 head_qw=1.000000 camera_tiles=1134 camera_instances=22804 mg2_pages=0 mg2_clusters=0 mg2_triangles=0 mg2_failure=0 command_m=0.0000
+chokepoint_image=57 distance_m=300.000000 campus=1 plant_routes=0 resident_slots=29934
+terr_sample=57 elapsed_walk_s=-10.000000 phase=0 campus=1 flora=0 fruit=0 world_routes=29934 plant_routes=0 resident_slots=29934 broadleaf_routes=0 fruit_routes=0
+bench_sample=57 elapsed_s=0.000 mg2_publications=0 mg2_pending=1 ptlas_slots=93239 width=1520 height=1728 dlss=3 solar=1 reflections=0 vram_mio=2114 budget_mio=15284
+lean2_lighting image=57 sources=512 building_sources=512 clusters=31104 probe_dispatches=48 dxr_queries=1 reflections_mode=0
+xr_startup_begin_enter
+xr_startup_begin_return xr=58 wants_render=1 focused=1
+gpu_startup phase=begin xr=58 render=1 direct=90/90 compute=8/8 copy=1/1
+gpu_startup_resident xr=58 render=1 tiles=1134 visible_tiles=1134 cpu_instances=22804 buckets=3 candidates=18790 mg2_raster=0 inside=0 pos=16.000,2.103,-147.379
+mg2_a16 ray_capacity frame_slot=1 ptlas=1 previous=0 required=93239 capacity=131072 raster_capacity=32768 result_bytes=30675456 scratch_bytes=5700352 allocation_ms=2.517
+mg2_a16 ptlas_full render=1 frame_slot=1 slots=93239 capacity=131072 writes=93239 spare_skipped=37833
+gpu_startup_batch render=1 queue=0 signal=2 passes=1 first=Upload last=Upload
+gpu_startup_batch render=1 queue=1 signal=9 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=1 queue=2 signal=91 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=1 queue=1 signal=10 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=1 queue=2 signal=92 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=1 queue=2 signal=93 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=1 queue=1 signal=11 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=1 queue=1 signal=12 passes=1 first=DeformCull last=DeformCull
+gpu_startup_batch render=1 queue=1 signal=13 passes=1 first=DXR.Acceleration last=DXR.Acceleration
+gpu_startup_batch render=1 queue=1 signal=14 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=1 queue=2 signal=94 passes=1 first=Depth last=Depth
+gpu_startup_batch render=1 queue=2 signal=95 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=1 queue=1 signal=15 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=1 queue=1 signal=16 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=1 queue=2 signal=96 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=1 queue=2 signal=97 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=1 queue=2 signal=98 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=58 render=1 direct=90/90 compute=8/8 copy=1/1
+gpu_startup phase=after_submit xr=58 render=1 direct=94/98 compute=11/16 copy=2/2
+xr_startup_end xr=58 prepared=1 submitted=1
+bench_image=58 elapsed_s=0.041533 measure=0 wanted=1 prepared=1 submitted=1 interval_ms=41.5333 prep_ms=0.043 render_ms=30.187 head_x=16.000000 head_y=2.102524 head_z=-147.378647 head_qx=0.000000 head_qy=0.000000 head_qz=0.000000 head_qw=1.000000 camera_tiles=1134 camera_instances=22804 mg2_pages=0 mg2_clusters=0 mg2_triangles=0 mg2_failure=0 command_m=0.0000
+chokepoint_image=58 distance_m=300.000000 campus=1 plant_routes=0 resident_slots=29934
+xr_startup_begin_enter
+mg2_a17 valid=1 backend=2 route_only=0 new_clas=533 new_blas=502 address_readback_bytes=0 timestamp_readback_bytes=24 fence_complete=1 gpu_address_slots=502
+mg2_a06_residency validated=1 persistent=1 catalog_bytes=38867184 resident_bytes=6356992 demand_bytes=6356992 unique_clusters=533 selected_cluster_refs=533 uploaded_bytes=6356992 retained_bytes=0 evicted_bytes=0 reused_gpu_bytes=0 mapped_blocks=20 gpu_va=16150167552
+mg2_a07_shared validated=1 clusters=533 raster_meshlets=533 triangles=21937 raster_triangle_copy_bytes=0 raster_remap_copy_bytes=0 ray_index_bytes=263244 generation_bytes=1357056
+xr_startup_begin_return xr=59 wants_render=1 focused=1
+gpu_startup phase=begin xr=59 render=2 direct=98/98 compute=16/16 copy=2/2
+gpu_startup_resident xr=59 render=2 tiles=1134 visible_tiles=1134 cpu_instances=22804 buckets=3 candidates=18790 mg2_raster=1 inside=0 pos=16.000,2.103,-147.379
+mg2_a16 ray_capacity frame_slot=2 ptlas=1 previous=0 required=93239 capacity=131072 raster_capacity=32768 result_bytes=30675456 scratch_bytes=5700352 allocation_ms=2.688
+mg2_a16 ptlas_full render=2 frame_slot=2 slots=93239 capacity=131072 writes=93239 spare_skipped=37833
+gpu_startup_batch render=2 queue=0 signal=3 passes=1 first=Upload last=Upload
+gpu_startup_batch render=2 queue=1 signal=17 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=2 queue=2 signal=99 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=2 queue=1 signal=18 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=2 queue=2 signal=100 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=2 queue=2 signal=101 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=2 queue=1 signal=19 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=2 queue=1 signal=20 passes=1 first=DeformCull last=DeformCull
+gpu_startup_batch render=2 queue=1 signal=21 passes=1 first=DXR.Acceleration last=DXR.Acceleration
+gpu_startup_batch render=2 queue=1 signal=22 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=2 queue=2 signal=102 passes=1 first=Depth last=Depth
+gpu_startup_batch render=2 queue=2 signal=103 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=2 queue=1 signal=23 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=2 queue=1 signal=24 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=2 queue=2 signal=104 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=2 queue=2 signal=105 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=2 queue=2 signal=106 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=59 render=2 direct=98/98 compute=16/16 copy=2/2
+gpu_startup phase=after_submit xr=59 render=2 direct=102/106 compute=19/24 copy=3/3
+xr_startup_end xr=59 prepared=1 submitted=1
+bench_image=59 elapsed_s=0.102052 measure=0 wanted=1 prepared=1 submitted=1 interval_ms=60.5188 prep_ms=0.041 render_ms=34.083 head_x=16.000000 head_y=2.102524 head_z=-147.378647 head_qx=0.000000 head_qy=0.000000 head_qz=0.000000 head_qw=1.000000 camera_tiles=1134 camera_instances=22804 mg2_pages=502 mg2_clusters=533 mg2_triangles=21937 mg2_failure=0 command_m=0.0000
+chokepoint_image=59 distance_m=300.000000 campus=1 plant_routes=0 resident_slots=29934
+xr_startup_begin_enter
+xr_startup_begin_return xr=60 wants_render=1 focused=1
+gpu_startup phase=begin xr=60 render=3 direct=106/106 compute=24/24 copy=3/3
+gpu_startup_resident xr=60 render=3 tiles=1134 visible_tiles=1134 cpu_instances=22804 buckets=3 candidates=18790 mg2_raster=1 inside=0 pos=16.000,2.103,-147.379
+gpu_startup_batch render=3 queue=0 signal=4 passes=1 first=Upload last=Upload
+gpu_startup_batch render=3 queue=1 signal=25 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=3 queue=2 signal=107 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=3 queue=1 signal=26 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=3 queue=2 signal=108 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=3 queue=2 signal=109 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=3 queue=1 signal=27 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=3 queue=1 signal=28 passes=2 first=DeformCull last=DXR.Acceleration
+gpu_startup_batch render=3 queue=1 signal=29 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=3 queue=2 signal=110 passes=1 first=Depth last=Depth
+gpu_startup_batch render=3 queue=2 signal=111 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=3 queue=1 signal=30 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=3 queue=1 signal=31 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=3 queue=2 signal=112 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=3 queue=2 signal=113 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=3 queue=2 signal=114 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=60 render=3 direct=106/106 compute=24/24 copy=3/3
+gpu_startup phase=after_submit xr=60 render=3 direct=108/114 compute=27/31 copy=4/4
+xr_startup_end xr=60 prepared=1 submitted=1
+bench_image=60 elapsed_s=0.125537 measure=0 wanted=1 prepared=1 submitted=1 interval_ms=23.4851 prep_ms=0.480 render_ms=13.081 head_x=16.000000 head_y=2.102524 head_z=-147.378647 head_qx=0.000000 head_qy=0.000000 head_qz=0.000000 head_qw=1.000000 camera_tiles=1134 camera_instances=22804 mg2_pages=502 mg2_clusters=533 mg2_triangles=21937 mg2_failure=0 command_m=0.0000
+chokepoint_image=60 distance_m=300.000000 campus=1 plant_routes=0 resident_slots=29934
+xr_startup_begin_enter
+xr_startup_begin_return xr=61 wants_render=1 focused=1
+gpu_startup phase=begin xr=61 render=4 direct=114/114 compute=31/31 copy=4/4
+gpu_startup_resident xr=61 render=4 tiles=1134 visible_tiles=1134 cpu_instances=22804 buckets=3 candidates=18790 mg2_raster=1 inside=0 pos=16.000,2.103,-147.379
+gpu_startup_batch render=4 queue=0 signal=5 passes=1 first=Upload last=Upload
+gpu_startup_batch render=4 queue=1 signal=32 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=4 queue=2 signal=115 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=4 queue=1 signal=33 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=4 queue=2 signal=116 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=4 queue=2 signal=117 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=4 queue=1 signal=34 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=4 queue=1 signal=35 passes=2 first=DeformCull last=DXR.Acceleration
+gpu_startup_batch render=4 queue=1 signal=36 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=4 queue=2 signal=118 passes=1 first=Depth last=Depth
+gpu_startup_batch render=4 queue=2 signal=119 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=4 queue=1 signal=37 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=4 queue=1 signal=38 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=4 queue=2 signal=120 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=4 queue=2 signal=121 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=4 queue=2 signal=122 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=61 render=4 direct=114/114 compute=31/31 copy=4/4
+gpu_startup phase=after_submit xr=61 render=4 direct=118/122 compute=34/38 copy=5/5
+xr_startup_end xr=61 prepared=1 submitted=1
+bench_image=61 elapsed_s=0.162771 measure=0 wanted=1 prepared=1 submitted=1 interval_ms=37.2336 prep_ms=0.038 render_ms=12.551 head_x=16.000000 head_y=2.102524 head_z=-147.378647 head_qx=0.000000 head_qy=0.000000 head_qz=0.000000 head_qw=1.000000 camera_tiles=1134 camera_instances=22804 mg2_pages=502 mg2_clusters=533 mg2_triangles=21937 mg2_failure=0 command_m=0.0000
+chokepoint_image=61 distance_m=300.000000 campus=1 plant_routes=0 resident_slots=29934
+xr_startup_begin_enter
+xr_startup_begin_return xr=62 wants_render=1 focused=1
+gpu_startup phase=begin xr=62 render=5 direct=122/122 compute=38/38 copy=5/5
+gpu_startup_resident xr=62 render=5 tiles=1134 visible_tiles=1134 cpu_instances=22804 buckets=3 candidates=18790 mg2_raster=1 inside=0 pos=16.000,2.103,-147.379
+gpu_startup_batch render=5 queue=0 signal=6 passes=1 first=Upload last=Upload
+gpu_startup_batch render=5 queue=1 signal=39 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=5 queue=2 signal=123 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=5 queue=1 signal=40 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=5 queue=2 signal=124 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=5 queue=2 signal=125 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=5 queue=1 signal=41 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=5 queue=1 signal=42 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=5 queue=2 signal=126 passes=1 first=Depth last=Depth
+gpu_startup_batch render=5 queue=2 signal=127 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=5 queue=1 signal=43 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=5 queue=1 signal=44 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=5 queue=2 signal=128 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=5 queue=2 signal=129 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=5 queue=2 signal=130 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=62 render=5 direct=122/122 compute=38/38 copy=5/5
+gpu_startup phase=after_submit xr=62 render=5 direct=123/130 compute=39/44 copy=6/6
+xr_startup_end xr=62 prepared=1 submitted=1
+bench_image=62 elapsed_s=0.195192 measure=0 wanted=1 prepared=1 submitted=1 interval_ms=32.4215 prep_ms=0.040 render_ms=2.960 head_x=16.000000 head_y=2.102524 head_z=-147.378647 head_qx=0.000000 head_qy=0.000000 head_qz=0.000000 head_qw=1.000000 camera_tiles=1134 camera_instances=22804 mg2_pages=502 mg2_clusters=533 mg2_triangles=21937 mg2_failure=0 command_m=0.0000
+chokepoint_image=62 distance_m=300.000000 campus=1 plant_routes=0 resident_slots=29934
+xr_startup_begin_enter
+xr_startup_begin_return xr=63 wants_render=1 focused=1
+gpu_startup phase=begin xr=63 render=6 direct=130/130 compute=44/44 copy=6/6
+gpu_startup_resident xr=63 render=6 tiles=1134 visible_tiles=1134 cpu_instances=22804 buckets=3 candidates=18790 mg2_raster=1 inside=0 pos=16.000,2.103,-147.379
+gpu_startup_batch render=6 queue=0 signal=7 passes=1 first=Upload last=Upload
+gpu_startup_batch render=6 queue=1 signal=45 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=6 queue=2 signal=131 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=6 queue=1 signal=46 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=6 queue=2 signal=132 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=6 queue=2 signal=133 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=6 queue=1 signal=47 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=6 queue=1 signal=48 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=6 queue=2 signal=134 passes=1 first=Depth last=Depth
+gpu_startup_batch render=6 queue=2 signal=135 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=6 queue=1 signal=49 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=6 queue=1 signal=50 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=6 queue=2 signal=136 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=6 queue=2 signal=137 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=6 queue=2 signal=138 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=63 render=6 direct=130/130 compute=44/44 copy=6/6
+gpu_startup phase=after_submit xr=63 render=6 direct=131/138 compute=45/50 copy=7/7
+xr_startup_end xr=63 prepared=1 submitted=1
+bench_image=63 elapsed_s=0.222252 measure=0 wanted=1 prepared=1 submitted=1 interval_ms=27.0595 prep_ms=0.038 render_ms=2.711 head_x=16.000000 head_y=2.102524 head_z=-147.378647 head_qx=0.000000 head_qy=0.000000 head_qz=0.000000 head_qw=1.000000 camera_tiles=1134 camera_instances=22804 mg2_pages=502 mg2_clusters=533 mg2_triangles=21937 mg2_failure=0 command_m=0.0000
+chokepoint_image=63 distance_m=300.000000 campus=1 plant_routes=0 resident_slots=29934
+xr_startup_begin_enter
+xr_startup_begin_return xr=64 wants_render=1 focused=1
+gpu_startup phase=begin xr=64 render=7 direct=138/138 compute=50/50 copy=7/7
+gpu_startup_resident xr=64 render=7 tiles=1134 visible_tiles=1134 cpu_instances=22804 buckets=3 candidates=18790 mg2_raster=1 inside=0 pos=16.000,2.103,-147.379
+gpu_startup_batch render=7 queue=0 signal=8 passes=1 first=Upload last=Upload
+gpu_startup_batch render=7 queue=1 signal=51 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=7 queue=2 signal=139 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=7 queue=1 signal=52 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=7 queue=2 signal=140 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=7 queue=2 signal=141 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=7 queue=1 signal=53 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=7 queue=1 signal=54 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=7 queue=2 signal=142 passes=1 first=Depth last=Depth
+gpu_startup_batch render=7 queue=2 signal=143 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=7 queue=1 signal=55 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=7 queue=1 signal=56 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=7 queue=2 signal=144 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=7 queue=2 signal=145 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=7 queue=2 signal=146 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=64 render=7 direct=138/138 compute=50/50 copy=7/7
+gpu_startup phase=after_submit xr=64 render=7 direct=139/146 compute=51/56 copy=8/8
+xr_startup_end xr=64 prepared=1 submitted=1
+bench_image=64 elapsed_s=0.250769 measure=0 wanted=1 prepared=1 submitted=1 interval_ms=28.5175 prep_ms=0.041 render_ms=3.181 head_x=16.000000 head_y=2.102524 head_z=-147.378647 head_qx=0.000000 head_qy=0.000000 head_qz=0.000000 head_qw=1.000000 camera_tiles=1134 camera_instances=22804 mg2_pages=502 mg2_clusters=533 mg2_triangles=21937 mg2_failure=0 command_m=0.0000
+chokepoint_image=64 distance_m=300.000000 campus=1 plant_routes=0 resident_slots=29934
+xr_startup_begin_enter
+xr_startup_begin_return xr=65 wants_render=1 focused=1
+gpu_startup phase=begin xr=65 render=8 direct=146/146 compute=56/56 copy=8/8
+gpu_startup_resident xr=65 render=8 tiles=1134 visible_tiles=1134 cpu_instances=22804 buckets=3 candidates=18790 mg2_raster=1 inside=0 pos=16.000,2.103,-147.379
+gpu_startup_batch render=8 queue=0 signal=9 passes=1 first=Upload last=Upload
+gpu_startup_batch render=8 queue=1 signal=57 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=8 queue=2 signal=147 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=8 queue=1 signal=58 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=8 queue=2 signal=148 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=8 queue=2 signal=149 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=8 queue=1 signal=59 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=8 queue=1 signal=60 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=8 queue=2 signal=150 passes=1 first=Depth last=Depth
+gpu_startup_batch render=8 queue=2 signal=151 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=8 queue=1 signal=61 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=8 queue=1 signal=62 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=8 queue=2 signal=152 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=8 queue=2 signal=153 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=8 queue=2 signal=154 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=65 render=8 direct=146/146 compute=56/56 copy=8/8
+gpu_startup phase=after_submit xr=65 render=8 direct=147/154 compute=57/62 copy=9/9
+xr_startup_end xr=65 prepared=1 submitted=1
+bench_image=65 elapsed_s=0.265734 measure=0 wanted=1 prepared=1 submitted=1 interval_ms=14.9646 prep_ms=0.043 render_ms=2.925 head_x=16.000000 head_y=2.102524 head_z=-147.378647 head_qx=0.000000 head_qy=0.000000 head_qz=0.000000 head_qw=1.000000 camera_tiles=1134 camera_instances=22804 mg2_pages=502 mg2_clusters=533 mg2_triangles=21937 mg2_failure=0 command_m=0.0000
+chokepoint_image=65 distance_m=300.000000 campus=1 plant_routes=0 resident_slots=29934
+xr_startup_begin_enter
+xr_startup_begin_return xr=66 wants_render=1 focused=1
+gpu_startup phase=begin xr=66 render=9 direct=154/154 compute=62/62 copy=9/9
+gpu_startup_resident xr=66 render=9 tiles=1134 visible_tiles=1134 cpu_instances=22804 buckets=3 candidates=18790 mg2_raster=1 inside=0 pos=16.000,2.103,-147.379
+gpu_startup_batch render=9 queue=0 signal=10 passes=1 first=Upload last=Upload
+gpu_startup_batch render=9 queue=1 signal=63 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=9 queue=2 signal=155 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=9 queue=1 signal=64 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=9 queue=2 signal=156 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=9 queue=2 signal=157 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=9 queue=1 signal=65 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=9 queue=1 signal=66 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=9 queue=2 signal=158 passes=1 first=Depth last=Depth
+gpu_startup_batch render=9 queue=2 signal=159 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=9 queue=1 signal=67 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=9 queue=1 signal=68 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=9 queue=2 signal=160 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=9 queue=2 signal=161 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=9 queue=2 signal=162 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=66 render=9 direct=154/154 compute=62/62 copy=9/9
+gpu_startup phase=after_submit xr=66 render=9 direct=155/162 compute=63/68 copy=10/10
+xr_startup_end xr=66 prepared=1 submitted=1
+bench_image=66 elapsed_s=0.278741 measure=0 wanted=1 prepared=1 submitted=1 interval_ms=13.0072 prep_ms=0.041 render_ms=3.342 head_x=16.000000 head_y=2.102524 head_z=-147.378647 head_qx=0.000000 head_qy=0.000000 head_qz=0.000000 head_qw=1.000000 camera_tiles=1134 camera_instances=22804 mg2_pages=502 mg2_clusters=533 mg2_triangles=21937 mg2_failure=0 command_m=0.0000
+chokepoint_image=66 distance_m=300.000000 campus=1 plant_routes=0 resident_slots=29934
+xr_startup_begin_enter
+xr_startup_begin_return xr=67 wants_render=1 focused=1
+gpu_startup phase=begin xr=67 render=10 direct=162/162 compute=68/68 copy=10/10
+gpu_startup_resident xr=67 render=10 tiles=1134 visible_tiles=1134 cpu_instances=22804 buckets=3 candidates=18790 mg2_raster=1 inside=0 pos=16.000,2.103,-147.379
+gpu_startup_batch render=10 queue=0 signal=11 passes=1 first=Upload last=Upload
+gpu_startup_batch render=10 queue=1 signal=69 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=10 queue=2 signal=163 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=10 queue=1 signal=70 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=10 queue=2 signal=164 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=10 queue=2 signal=165 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=10 queue=1 signal=71 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=10 queue=1 signal=72 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=10 queue=2 signal=166 passes=1 first=Depth last=Depth
+gpu_startup_batch render=10 queue=2 signal=167 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=10 queue=1 signal=73 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=10 queue=1 signal=74 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=10 queue=2 signal=168 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=10 queue=2 signal=169 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=10 queue=2 signal=170 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=67 render=10 direct=162/162 compute=68/68 copy=10/10
+gpu_startup phase=after_submit xr=67 render=10 direct=163/170 compute=69/74 copy=11/11
+xr_startup_end xr=67 prepared=1 submitted=1
+bench_image=67 elapsed_s=0.291305 measure=0 wanted=1 prepared=1 submitted=1 interval_ms=12.5638 prep_ms=0.037 render_ms=3.631 head_x=16.000000 head_y=2.102524 head_z=-147.378647 head_qx=0.000000 head_qy=0.000000 head_qz=0.000000 head_qw=1.000000 camera_tiles=1134 camera_instances=22804 mg2_pages=502 mg2_clusters=533 mg2_triangles=21937 mg2_failure=0 command_m=0.0000
+chokepoint_image=67 distance_m=300.000000 campus=1 plant_routes=0 resident_slots=29934
+xr_startup_begin_enter
+xr_startup_begin_return xr=68 wants_render=1 focused=1
+gpu_startup phase=begin xr=68 render=11 direct=170/170 compute=74/74 copy=11/11
+gpu_startup_resident xr=68 render=11 tiles=1134 visible_tiles=1134 cpu_instances=22804 buckets=3 candidates=18790 mg2_raster=1 inside=0 pos=16.000,2.103,-147.379
+gpu_startup_batch render=11 queue=0 signal=12 passes=1 first=Upload last=Upload
+gpu_startup_batch render=11 queue=1 signal=75 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=11 queue=2 signal=171 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=11 queue=1 signal=76 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=11 queue=2 signal=172 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=11 queue=2 signal=173 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=11 queue=1 signal=77 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=11 queue=1 signal=78 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=11 queue=2 signal=174 passes=1 first=Depth last=Depth
+gpu_startup_batch render=11 queue=2 signal=175 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=11 queue=1 signal=79 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=11 queue=1 signal=80 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=11 queue=2 signal=176 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=11 queue=2 signal=177 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=11 queue=2 signal=178 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=68 render=11 direct=170/170 compute=74/74 copy=11/11
+gpu_startup phase=after_submit xr=68 render=11 direct=170/178 compute=75/80 copy=12/12
+xr_startup_end xr=68 prepared=1 submitted=1
+bench_image=68 elapsed_s=0.304962 measure=0 wanted=1 prepared=1 submitted=1 interval_ms=13.6568 prep_ms=0.039 render_ms=2.572 head_x=16.000000 head_y=2.102524 head_z=-147.378647 head_qx=0.000000 head_qy=0.000000 head_qz=0.000000 head_qw=1.000000 camera_tiles=1134 camera_instances=22804 mg2_pages=502 mg2_clusters=533 mg2_triangles=21937 mg2_failure=0 command_m=0.0000
+chokepoint_image=68 distance_m=300.000000 campus=1 plant_routes=0 resident_slots=29934
+xr_startup_begin_enter
+xr_startup_begin_return xr=69 wants_render=1 focused=1
+gpu_startup phase=begin xr=69 render=12 direct=178/178 compute=80/80 copy=12/12
+gpu_startup_resident xr=69 render=12 tiles=1134 visible_tiles=1134 cpu_instances=22804 buckets=3 candidates=18790 mg2_raster=1 inside=0 pos=16.000,2.103,-147.379
+gpu_startup_batch render=12 queue=0 signal=13 passes=1 first=Upload last=Upload
+gpu_startup_batch render=12 queue=1 signal=81 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=12 queue=2 signal=179 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=12 queue=1 signal=82 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=12 queue=2 signal=180 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=12 queue=2 signal=181 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=12 queue=1 signal=83 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=12 queue=1 signal=84 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=12 queue=2 signal=182 passes=1 first=Depth last=Depth
+gpu_startup_batch render=12 queue=2 signal=183 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=12 queue=1 signal=85 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=12 queue=1 signal=86 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=12 queue=2 signal=184 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=12 queue=2 signal=185 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=12 queue=2 signal=186 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=69 render=12 direct=178/178 compute=80/80 copy=12/12
+gpu_startup phase=after_submit xr=69 render=12 direct=178/186 compute=81/86 copy=13/13
+xr_startup_end xr=69 prepared=1 submitted=1
+bench_image=69 elapsed_s=0.318409 measure=0 wanted=1 prepared=1 submitted=1 interval_ms=13.4474 prep_ms=0.037 render_ms=3.133 head_x=16.000000 head_y=2.102524 head_z=-147.378647 head_qx=0.000000 head_qy=0.000000 head_qz=0.000000 head_qw=1.000000 camera_tiles=1134 camera_instances=22804 mg2_pages=502 mg2_clusters=533 mg2_triangles=21937 mg2_failure=0 command_m=0.0000
+chokepoint_image=69 distance_m=300.000000 campus=1 plant_routes=0 resident_slots=29934
+xr_startup_begin_enter
+xr_startup_begin_return xr=70 wants_render=1 focused=1
+gpu_startup phase=begin xr=70 render=13 direct=186/186 compute=86/86 copy=13/13
+gpu_startup_resident xr=70 render=13 tiles=1134 visible_tiles=1134 cpu_instances=22804 buckets=3 candidates=18790 mg2_raster=1 inside=0 pos=16.000,2.103,-147.379
+gpu_startup_batch render=13 queue=0 signal=14 passes=1 first=Upload last=Upload
+gpu_startup_batch render=13 queue=1 signal=87 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=13 queue=2 signal=187 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=13 queue=1 signal=88 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=13 queue=2 signal=188 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=13 queue=2 signal=189 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=13 queue=1 signal=89 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=13 queue=1 signal=90 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=13 queue=2 signal=190 passes=1 first=Depth last=Depth
+gpu_startup_batch render=13 queue=2 signal=191 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=13 queue=1 signal=91 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=13 queue=1 signal=92 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=13 queue=2 signal=192 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=13 queue=2 signal=193 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=13 queue=2 signal=194 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=70 render=13 direct=186/186 compute=86/86 copy=13/13
+gpu_startup phase=after_submit xr=70 render=13 direct=186/194 compute=86/92 copy=14/14
+xr_startup_end xr=70 prepared=1 submitted=1
+bench_image=70 elapsed_s=0.332176 measure=0 wanted=1 prepared=1 submitted=1 interval_ms=13.7674 prep_ms=0.039 render_ms=3.016 head_x=16.000000 head_y=2.102524 head_z=-147.378647 head_qx=0.000000 head_qy=0.000000 head_qz=0.000000 head_qw=1.000000 camera_tiles=1134 camera_instances=22804 mg2_pages=502 mg2_clusters=533 mg2_triangles=21937 mg2_failure=0 command_m=0.0000
+chokepoint_image=70 distance_m=300.000000 campus=1 plant_routes=0 resident_slots=29934
+xr_startup_begin_enter
+xr_startup_begin_return xr=71 wants_render=1 focused=1
+gpu_startup phase=begin xr=71 render=14 direct=194/194 compute=92/92 copy=14/14
+gpu_startup_resident xr=71 render=14 tiles=1134 visible_tiles=1134 cpu_instances=22804 buckets=3 candidates=18790 mg2_raster=1 inside=0 pos=16.000,2.103,-147.379
+gpu_startup_batch render=14 queue=0 signal=15 passes=1 first=Upload last=Upload
+gpu_startup_batch render=14 queue=1 signal=93 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=14 queue=2 signal=195 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=14 queue=1 signal=94 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=14 queue=2 signal=196 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=14 queue=2 signal=197 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=14 queue=1 signal=95 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=14 queue=1 signal=96 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=14 queue=2 signal=198 passes=1 first=Depth last=Depth
+gpu_startup_batch render=14 queue=2 signal=199 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=14 queue=1 signal=97 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=14 queue=1 signal=98 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=14 queue=2 signal=200 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=14 queue=2 signal=201 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=14 queue=2 signal=202 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=71 render=14 direct=194/194 compute=92/92 copy=14/14
+gpu_startup phase=after_submit xr=71 render=14 direct=194/202 compute=92/98 copy=15/15
+xr_startup_end xr=71 prepared=1 submitted=1
+bench_image=71 elapsed_s=0.345445 measure=0 wanted=1 prepared=1 submitted=1 interval_ms=13.2681 prep_ms=0.038 render_ms=2.927 head_x=16.000000 head_y=2.102524 head_z=-147.378647 head_qx=0.000000 head_qy=0.000000 head_qz=0.000000 head_qw=1.000000 camera_tiles=1134 camera_instances=22804 mg2_pages=502 mg2_clusters=533 mg2_triangles=21937 mg2_failure=0 command_m=0.0000
+chokepoint_image=71 distance_m=300.000000 campus=1 plant_routes=0 resident_slots=29934
+xr_startup_begin_enter
+xr_startup_begin_return xr=72 wants_render=1 focused=1
+gpu_startup phase=begin xr=72 render=15 direct=202/202 compute=98/98 copy=15/15
+gpu_startup_resident xr=72 render=15 tiles=1134 visible_tiles=1134 cpu_instances=22804 buckets=3 candidates=18790 mg2_raster=1 inside=0 pos=16.000,2.103,-147.379
+gpu_startup_batch render=15 queue=0 signal=16 passes=1 first=Upload last=Upload
+gpu_startup_batch render=15 queue=1 signal=99 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=15 queue=2 signal=203 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=15 queue=1 signal=100 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=15 queue=2 signal=204 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=15 queue=2 signal=205 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=15 queue=1 signal=101 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=15 queue=1 signal=102 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=15 queue=2 signal=206 passes=1 first=Depth last=Depth
+gpu_startup_batch render=15 queue=2 signal=207 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=15 queue=1 signal=103 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=15 queue=1 signal=104 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=15 queue=2 signal=208 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=15 queue=2 signal=209 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=15 queue=2 signal=210 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=72 render=15 direct=202/202 compute=98/98 copy=15/15
+gpu_startup phase=after_submit xr=72 render=15 direct=202/210 compute=98/104 copy=16/16
+xr_startup_end xr=72 prepared=1 submitted=1
+bench_image=72 elapsed_s=0.406767 measure=0 wanted=1 prepared=1 submitted=1 interval_ms=61.3228 prep_ms=0.039 render_ms=2.776 head_x=16.000000 head_y=2.102524 head_z=-147.378647 head_qx=0.000000 head_qy=0.000000 head_qz=0.000000 head_qw=1.000000 camera_tiles=1134 camera_instances=22804 mg2_pages=502 mg2_clusters=533 mg2_triangles=21937 mg2_failure=0 command_m=0.0000
+chokepoint_image=72 distance_m=300.000000 campus=1 plant_routes=0 resident_slots=29934
+xr_startup_begin_enter
+xr_startup_begin_return xr=73 wants_render=1 focused=1
+gpu_startup phase=begin xr=73 render=16 direct=202/210 compute=99/104 copy=16/16
+gpu_startup_resident xr=73 render=16 tiles=1134 visible_tiles=1134 cpu_instances=22804 buckets=3 candidates=18790 mg2_raster=1 inside=0 pos=16.000,2.103,-147.379
+gpu_startup_batch render=16 queue=0 signal=17 passes=1 first=Upload last=Upload
+gpu_startup_batch render=16 queue=1 signal=105 passes=1 first=CpuScene.Visibility last=CpuScene.Visibility
+gpu_startup_batch render=16 queue=2 signal=211 passes=1 first=CpuScene.DepthOccluders last=CpuScene.DepthOccluders
+gpu_startup_batch render=16 queue=1 signal=106 passes=1 first=CpuScene.EarlyVisibility last=CpuScene.EarlyVisibility
+gpu_startup_batch render=16 queue=2 signal=212 passes=1 first=CpuScene.RasterOcclusion last=CpuScene.RasterOcclusion
+gpu_startup_batch render=16 queue=2 signal=213 passes=1 first=CpuScene.Depth last=CpuScene.Depth
+gpu_startup_batch render=16 queue=1 signal=107 passes=1 first=Light.BVH last=Light.BVH
+gpu_startup_batch render=16 queue=1 signal=108 passes=1 first=Light.Clusters last=Light.Clusters
+gpu_startup_batch render=16 queue=2 signal=214 passes=1 first=Depth last=Depth
+gpu_startup_batch render=16 queue=2 signal=215 passes=1 first=Lighting.RoomProbes last=Lighting.RoomProbes
+gpu_startup_batch render=16 queue=1 signal=109 passes=1 first=Visibility last=Visibility
+gpu_startup_batch render=16 queue=1 signal=110 passes=1 first=CpuScene.BatchOpaque last=CpuScene.BatchOpaque
+gpu_startup_batch render=16 queue=2 signal=216 passes=1 first=Opaque last=Opaque
+gpu_startup_batch render=16 queue=2 signal=217 passes=1 first=Opaque.Resident last=Opaque.Resident
+gpu_startup_batch render=16 queue=2 signal=218 passes=3 first=Opaque.Tail last=Present
+gpu_startup phase=before_submit xr=73 render=16 direct=202/210 compute=99/104 copy=16/16
+gpu_startup phase=after_submit xr=73 render=16 direct=202/218 compute=99/110 copy=17/17
+xr_startup_end xr=73 prepared=1 submitted=1
+bench_image=73 elapsed_s=0.425068 measure=0 wanted=1 prepared=1 submitted=1 interval_ms=18.3005 prep_ms=0.038 render_ms=11.175 head_x=16.000000 head_y=2.102524 head_z=-147.378647 head_qx=0.000000 head_qy=0.000000 head_qz=0.000000 head_qw=1.000000 camera_tiles=1134 camera_instances=22804 mg2_pages=502 mg2_clusters=533 mg2_triangles=21937 mg2_failure=0 command_m=0.0000
+chokepoint_image=73 distance_m=300.000000 campus=1 plant_routes=0 resident_slots=29934
+xr_startup_begin_enter
+blocage_ms=2000 etape=xr_debut derniere_image=73
+xr_startup_begin_return xr=74 wants_render=1 focused=1
+dred_begin reason=0x887a0006
+dred_list queue=? list=? completed=0 total=34 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=6 completed=0
+dred_list queue=? list=? completed=0 total=22 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=6 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=6 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=9 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=6 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=27 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=6 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=9 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=13 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=12 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=6 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=34 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=6 completed=0
+dred_list queue=? list=? completed=0 total=22 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=6 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=6 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=9 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=6 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=27 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=6 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=9 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=13 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=4 total=6 has_counter=1
+dred_op index=0 operation=46 completed=1
+dred_op index=1 operation=45 completed=1
+dred_op index=2 operation=45 completed=1
+dred_op index=3 operation=14 completed=1
+dred_op index=4 operation=5 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=12 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=6 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=7 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=4 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=4 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=6 completed=0
+dred_list queue=? list=? completed=0 total=7 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=12 completed=0
+dred_list queue=? list=? completed=0 total=5 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=3274 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=42 completed=0
+dred_list queue=? list=? completed=0 total=51 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=15 completed=0
+dred_op index=2 operation=8 completed=0
+dred_op index=3 operation=15 completed=0
+dred_op index=4 operation=8 completed=0
+dred_op index=5 operation=1 completed=0
+dred_list queue=? list=? completed=0 total=6 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=14 completed=0
+dred_op index=4 operation=5 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=12 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=6 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=7 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=4 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=4 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=6 completed=0
+dred_list queue=? list=? completed=0 total=7 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=12 completed=0
+dred_list queue=? list=? completed=0 total=5 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_list queue=? list=? completed=0 total=3274 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=45 completed=0
+dred_op index=2 operation=45 completed=0
+dred_op index=3 operation=45 completed=0
+dred_op index=4 operation=45 completed=0
+dred_op index=5 operation=42 completed=0
+dred_list queue=? list=? completed=0 total=51 has_counter=1
+dred_op index=0 operation=46 completed=0
+dred_op index=1 operation=15 completed=0
+dred_op index=2 operation=8 completed=0
+dred_op index=3 operation=15 completed=0
+dred_op index=4 operation=8 completed=0
+dred_op index=5 operation=1 completed=0
+dred_nodes_examined=75
+dred_page_fault_va=0x0
+dred_end
+erreur=D3D12 device removed (HRESULT 0x887A0006)
+capture=aucune
