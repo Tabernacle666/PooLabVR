@@ -1,7 +1,6 @@
 #include "Mg2Catalog.h"
 #include "AppSession.h"
 #include "SolarSystem.h"
-#include "PhysicalMaterials.h"
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -73,111 +72,6 @@ bool LeanResidualProp(std::string_view key){
 bool LeanPropFamily(std::string_view key){
     return key.starts_with("oasis.furniture.")||
            key.starts_with("oasis.props.")||LeanResidualProp(key);
-}
-
-// LEAN III-G: explicit asset/slot/physical-identity allowlist from the canonical
-// bindings. Only the private appended prop copy changes, never the source or
-// architectural palette (which may import the same sink/desk asset).
-struct LeanOpticalTarget {std::string_view key,slot,identity;};
-constexpr LeanOpticalTarget LeanOpticalTargets[]{
-    {"oasis.electronics.laptop_open01","chrome","metal.chrome"},
-    {"oasis.furniture.cabinet_2drawer01","chrome","metal.chrome"},
-    {"oasis.furniture.cabinet_glass02","chrome","metal.chrome"},
-    {"oasis.furniture.cabinet_tall01","chrome","metal.chrome"},
-    {"oasis.furniture.chair_ergonomic01","chrome","metal.chrome"},
-    {"oasis.furniture.chair_task02","chrome","metal.chrome"},
-    {"oasis.furniture.coat_hanger_wall01","chrome","metal.chrome"},
-    {"oasis.furniture.coat_rack01","chrome","metal.chrome"},
-    {"oasis.furniture.desk_drawer_mobile02","chrome","metal.chrome"},
-    {"oasis.furniture.desk_office01","chrome","metal.chrome"},
-    {"oasis.furniture.kitchenette_base01","chrome","metal.chrome"},
-    {"oasis.hospitality.gas_range01","chrome","metal.chrome"},
-    {"oasis.hospitality.hot_tub01","chrome","metal.chrome"},
-    {"oasis.hospitality.luggage_cart01","chrome","metal.chrome"},
-    {"oasis.hospitality.market_fridge01","chrome","metal.chrome"},
-    {"oasis.hospitality.roof_hvac01","chrome","metal.chrome"},
-    {"oasis.hospitality.sauna_heater01","chrome","metal.chrome"},
-    {"oasis.hospitality.weights_rack01","chrome","metal.chrome"},
-    {"oasis.lighting.desk_lamp_arch02","ceramic","ceramic.porcelain_glazed"},
-    {"oasis.lighting.desk_lamp_arch02","chrome","metal.chrome"},
-    {"oasis.lighting.downlight01","chrome","metal.chrome"},
-    {"oasis.lighting.light_panel01","chrome","metal.chrome"},
-    {"oasis.plants.desk_plant_mini01","ceramic","ceramic.porcelain_glazed"},
-    {"oasis.plants.plant_bonsai02","ceramic","ceramic.porcelain_glazed"},
-    {"oasis.plants.plant_potted01","ceramic","ceramic.porcelain_glazed"},
-    {"oasis.plants.planter_tall01","ceramic","ceramic.porcelain_glazed"},
-    {"oasis.plants.potted_succulent01","ceramic","ceramic.porcelain_glazed"},
-    {"oasis.props.coffee_mug_liberte55","ceramic","ceramic.porcelain_glazed"},
-    {"oasis.props.coffee_mug_liberte55","chrome","ceramic.porcelain_glazed"},
-    {"oasis.props.coffee_mug_liberte55","white_print","ceramic.porcelain_glazed"},
-    {"oasis.props.coffee_mug_liberte55","wood_oiled","liquid.coffee"},
-    {"oasis.props.coffee_mug02","ceramic","ceramic.porcelain_glazed"},
-    {"oasis.props.coffee_mug02","wood_oiled","liquid.coffee"},
-    {"oasis.props.desk_organizer02","chrome","metal.chrome"},
-    {"oasis.props.stapler_office01","chrome","metal.chrome"},
-    {"oasis.props.supply_set01","ceramic","ceramic.porcelain_glazed"},
-    {"oasis.props.water_bottle01","chrome","metal.chrome"},
-    {"oasis.props.whiteboard_mobile02","ceramic","ceramic.enamel"},
-    {"oasis.props.whiteboard01","ceramic","ceramic.enamel"},
-    {"oasis.restroom.grabbar_wall01","chrome","metal.chrome"},
-    {"oasis.restroom.mirror_wall01","chrome","metal.chrome"},
-    {"oasis.restroom.sink_wall01","ceramic","ceramic.porcelain_glazed"},
-    {"oasis.restroom.sink_wall01","chrome","metal.chrome"},
-    {"oasis.restroom.soap_dispenser01","ceramic","polymer.abs_gloss"},
-    {"oasis.restroom.soap_dispenser01","chrome","metal.chrome"},
-    {"oasis.restroom.toilet_floor01","ceramic","ceramic.porcelain_glazed"},
-    {"oasis.restroom.toilet_floor01","chrome","metal.chrome"},
-    {"oasis.restroom.toilet_paper01","chrome","metal.chrome"},
-    {"oasis.restroom.toilet_wall01","ceramic","ceramic.porcelain_glazed"},
-    {"oasis.restroom.toilet_wall01","chrome","metal.chrome"},
-    {"oasis.services.coffee_machine01","chrome","metal.chrome"},
-    {"oasis.services.fire_extinguisher01","chrome","metal.chrome"},
-    {"oasis.services.network_bundle01","chrome","metal.chrome"},
-    {"oasis.services.radiator_wall01","chrome","metal.chrome"},
-    {"oasis.services.server_rack_cluster01","chrome","metal.chrome"},
-    {"oasis.services.service_pipe01","chrome","metal.chrome"},
-    {"oasis.services.water_cooler01","chrome","metal.chrome"},
-};
-void LeanAccessoryOptics(SceneData& scene,const SceneData& source,
-                         uint32_t firstMaterial,const std::string& key){
-    size_t expected=0,converted=0,sourceRoutes=0;
-    for(const auto& target:LeanOpticalTargets){
-        if(target.key!=key)continue;
-        ++expected;
-        AssetMaterial canonical{};
-        ApplyPhysicalMaterial(canonical,target.identity);
-        if(canonical.opticalPolicy.x!=1.f)continue;
-        for(size_t i=0;i<source.materials.size()&&i<source.materialNames.size();++i){
-            if(source.materialNames[i]!=target.slot)continue;
-            auto& material=scene.materials.at(size_t(firstMaterial)+i);
-            if(material.physicalMaterialId!=canonical.physicalMaterialId||
-               material.opticalPolicy.x!=1.f||material.alphaMode!=0u||
-               material.unlit!=0u||material.viewRole!=0u||
-               material.opticalTransmission.y!=0.f)continue;
-            const auto routes=std::count_if(source.objects.begin(),source.objects.end(),
-                [i](const auto& object){return object.material==i;});
-            if(routes==0)continue;
-            // Existing broad policy: preserve every other field, including
-            // canonical identity, roughness, metal, F0, textures and layers.
-            material.opticalPolicy.x=.25f;
-            ++converted;
-            sourceRoutes+=size_t(routes);
-            char line[384];
-            std::snprintf(line,sizeof(line),
-                "lean3_optical_slot asset=%.100s slot=%.64s identity=%.*s material=%zu "
-                "structured_before=1 broad_after=1 source_routes=%zu\r\n",
-                key.c_str(),source.materialNames[i].c_str(),int(target.identity.size()),
-                target.identity.data(),size_t(firstMaterial)+i,size_t(routes));
-            DiagnosticLine(line);
-        }
-    }
-    if(expected){
-        char line[256];
-        std::snprintf(line,sizeof(line),
-            "lean3_optical asset=%.120s target_associations=%zu converted_materials=%zu source_routes=%zu\r\n",
-            key.c_str(),expected,converted,sourceRoutes);
-        DiagnosticLine(line);
-    }
 }
 
 // LEAN II-A: opaque rigid props share one route per original material.
@@ -724,7 +618,6 @@ std::vector<WorldObject> Mg2Catalog::AppendParts(SceneData& scene,size_t index)c
     // animated screensaver; conference, telephone and other displays retain
     // their authored black/off state.
     const auto& key=entries_[index].key;
-    LeanAccessoryOptics(scene,source,firstMaterial,key);
     if(key=="oasis.services.server_rack_cluster01"){
         for(size_t material=0;material<source.materialNames.size();++material){
             const auto& name=source.materialNames[material];
