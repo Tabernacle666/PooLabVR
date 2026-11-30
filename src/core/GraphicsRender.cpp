@@ -3321,6 +3321,13 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
         renderingState.dxrForestBuildPending=forestSelection.requested||forestBuild.requested||bool(forestPending);
         renderingState.dxrRaySlots=f.rayInstanceCount;
         renderingState.dxrProbeDispatches=roomProbe.dispatchCount;
+        renderingState.lightSources=coreSceneWork?f.lightCount:0u;
+        renderingState.buildingLightSources=coreSceneWork?uint32_t(std::count_if(
+            f.lightData.begin(),f.lightData.end(),[](const Light& light){
+                return (uint32_t(light.parameters.z)&BuildingLightFlag)!=0u;
+            })):0u;
+        renderingState.lightClusterCount=passPlan.clusteredLights?
+            ((renderWidth+63u)/64u)*((renderHeight+63u)/64u)*24u*xr.viewCount:0u;
         renderingState.ptlasActive=passPlan.rayQueries&&f.tlasPartitioned;
         renderingState.ptlasCapacity=renderingState.ptlasActive?f.ptlasCapacity:0u;
         renderingState.ptlasWrites=ptlasWriteCount;
