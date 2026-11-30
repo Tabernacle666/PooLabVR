@@ -478,6 +478,9 @@ void BuildingSession::PrepareRooms(WorldRegistry& world,XMFLOAT3 from,XMFLOAT3 t
     const bool sameDirection=!forward||(roomForward_&&
         Dot(*roomForward_,*direction)>.996f);
     const bool sameRange=!forward||std::abs(viewRange-roomViewFarMeters_)<.5f;
+    // Hall sections can change on a head-only turn even when room IDs do not.
+    // Force the dressing pass before the usual positional early-out.
+    if(!sameDirection||!sameRange||preparingBreach)roomDecorViewer_.reset();
     if(preparingBreach)roomViewer_.reset();
     else{
         const auto nearby=[&](Point p){
@@ -1216,7 +1219,7 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
             bool needed=forced||(hallResident&&(section<0||roofFloor||conservative));
             if(!needed&&hallResident){
                 const float left=float(section)*sectionMeters/definition_.xScale;
-                const float right=std::min(definition_.width,
+                const float right=std::min(float(definition_.width),
                     float(section+1)*sectionMeters/definition_.xScale);
                 // Pad for props spanning a section boundary, including door
                 // frames. A resident room touching a section always wakes it.
@@ -1226,7 +1229,7 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
                         room.bounds.right>=left-pad&&room.bounds.left<=right+pad;
                 });
                 const float dx=(view.x-std::clamp(view.x,left,right))*definition_.xScale;
-                const float dz=view.z-std::clamp(view.z,0.f,definition_.depth);
+                const float dz=view.z-std::clamp(view.z,0.f,float(definition_.depth));
                 const float vertical=existing?5.5f:4.f;
                 const float reachNear=existing?20.f:16.f;
                 needed|=view.y>=floor-vertical&&view.y-EyeHeight<=top+vertical&&
