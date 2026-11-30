@@ -166,15 +166,14 @@ std::optional<float> BuildingGround::Height(XMFLOAT3 position)const{
     return highest;
 }
 
-BuildingSession::BuildingSession(const std::filesystem::path& profile,std::filesystem::path save,bool leanNative)
-    :definition_(ReadDefinition(profile)),savePath_(leanNative?std::filesystem::path{}:std::move(save)),
+BuildingSession::BuildingSession(const std::filesystem::path& profile,std::filesystem::path save)
+    :definition_(ReadDefinition(profile)),savePath_(std::move(save)),
      plan_(Load(savePath_,definition_)){
-    definition_.leanNative=leanNative;
     std::vector<Sector> initial;
     std::filesystem::path baked;
     bool restored=false;
     try{
-        if(!definition_.leanNative)baked=DiskBake::Key(L"building",OASIS_SECTOR_BAKE_KEY,{profile,savePath_});
+        baked=DiskBake::Key(L"building",OASIS_SECTOR_BAKE_KEY,{profile,savePath_});
         if(!baked.empty()){
             restored=SectorBake::Read(baked,initial,sources_,definition_.floors);
             if(restored)++DiskBake::building.hits;else ++DiskBake::building.misses;
@@ -259,7 +258,6 @@ void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t car
     roomForward_.reset();
     roomViewFarMeters_=0.f;
     worktop_=worktop;
-    if(definition_.leanNative&&!worktop_)throw std::runtime_error("LEAN requires original office assets; no surrogate furniture");
     heroRecipes_.clear();
     if(worktop_){
         heroRecipes_.reserve(sectors_.size());
@@ -378,21 +376,47 @@ void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t car
         const auto* initial=sector.get();
         Publish(world,std::span(&initial,1));
     }
-    if(!definition_.leanNative)PublishMoving(world);
+    PublishMoving(world);
 }
-std::array<size_t,9> BuildingSession::ContentInventory()const{
-    std::array<size_t,9> count{};
+void BuildingSession::WriteLeanInventory(const Mg2Catalog& catalog)const{
+    size_t rooms=0,parts=0,glass=0,fixtures=0,lights=0,roofLights=0,desks=0,meeting=0,doors=0,services=0;
+    std::array<size_t,Mg2Worktop::HeroCount> heroes{};
+    std::map<size_t,size_t> placed;
     for(const auto& sector:sectors_){
-        count[0]+=sector->rooms.size();count[1]+=sector->parts.size();count[5]+=sector->services.size();
+        rooms+=sector->rooms.size();parts+=sector->parts.size();services+=sector->services.size();
         for(const auto& part:sector->parts){
-            count[2]+=part.facade&&part.material==Material::Glass;
-            count[7]+=part.officeDoor;
-            count[8]+=part.ceilingFixture;
+            glass+=part.facade&&part.material==Material::Glass;
+            fixtures+=part.ceilingFixture;doors+=part.officeDoor;
         }
-        for(const auto& mount:sector->mounts)count[6]+=mount.surface==MountSurface::OfficeDesktop;
-        for(const auto& light:sector->lights)++count[light.position.y>definition_.Elevation(definition_.floors)?4u:3u];
+        for(const auto& light:sector->lights){
+            if(light.position.y>definition_.Elevation(definition_.floors))++roofLights;else ++lights;
+        }
+        for(const auto& mount:sector->mounts){
+            desks+=mount.surface==MountSurface::OfficeDesktop;
+            meeting+=mount.surface==MountSurface::MeetingTable;
+            if(!worktop_||!worktop_->Has(mount.surface))continue;
+            const auto layout=FitWorktop(*worktop_,mount,definition_.xScale);
+            for(auto entry:layout.placedSources)++placed[entry];
+        }
+        if(worktop_){
+            const auto& recipe=heroRecipes_.at(size_t(sector->level+1));
+            for(const auto& [id,room]:recipe.rooms)for(const auto& hero:room.placements)++heroes.at(hero.kind);
+            for(const auto& hero:recipe.hall)++heroes.at(hero.kind);
+        }
     }
-    return count;
+    char line[512];
+    std::snprintf(line,sizeof(line),"lean_inventory letter=%llu rooms=%zu parts=%zu glass=%zu desk_hosts=%zu meeting_hosts=%zu doors=%zu fixtures=%zu interior_lights=%zu roof_lights=%zu services=%zu\r\n",
+        static_cast<unsigned long long>(definition_.id),rooms,parts,glass,desks,meeting,doors,fixtures,lights,roofLights,services);
+    DiagnosticLine(line);
+    for(size_t i=0;i<heroes.size();++i){
+        std::snprintf(line,sizeof(line),"lean_hero letter=%llu slot=%zu instances=%zu\r\n",static_cast<unsigned long long>(definition_.id),i,heroes[i]);
+        DiagnosticLine(line);
+    }
+    for(const auto& [entry,count]:placed){
+        const auto key=catalog.AssetKey(entry);
+        std::snprintf(line,sizeof(line),"lean_worktop letter=%llu asset=%.*s fitted=%zu\r\n",static_cast<unsigned long long>(definition_.id),int(key.size()),key.data(),count);
+        DiagnosticLine(line);
+    }
 }
 void BuildingSession::PrepareRooms(WorldRegistry& world,XMFLOAT3 from,XMFLOAT3 to,
                                    std::optional<XMFLOAT3> forward,float farMeters){
@@ -567,37 +591,6 @@ BuildingSession::SectorHeroRecipe BuildingSession::BuildHeroRecipe(const Buildin
                                bool lit=true,float portalYaw=0.f){
             recipe.placements.push_back({uint32_t(kind),position,yaw,lit,portalYaw});
         };
-        if(definition_.leanNative){
-            const auto& desk=worktop_->heroes[Mg2Worktop::Desk];
-            const auto& chair=worktop_->heroes[Mg2Worktop::OfficeChair];
-            const auto& monitor=worktop_->heroes[Mg2Worktop::SysadminMonitor];
-            const float sign=b.front>6.f?-1.f:1.f;
-            const float screenSide=worktop_->screenSideZ*sign;
-            for(const auto* mount:roomMounts[room.id]){
-                if(mount->surface!=MountSurface::OfficeDesktop)continue;
-                const auto& r=mount->support;
-                const float x=(r.left+r.right)*.5f,z=(r.front+r.back)*.5f;
-                addHero(Mg2Worktop::Desk,{x,floor-desk.lower.y+.018f,z},sign>0.f?0.f:Pi);
-                const float cz=std::clamp(z-screenSide*worktop_->seatDistance,b.front+.40f,b.back-.40f);
-                addHero(Mg2Worktop::OfficeChair,{x,floor-chair.lower.y+.018f,cz},
-                        ResolveHeroFacingYaw(chair,0.f,screenSide));
-                addHero(Mg2Worktop::SysadminMonitor,{x,floor-desk.lower.y+.018f+worktop_->deskSurfaceY-monitor.lower.y,z+screenSide*.15f},
-                        ResolveHeroFacingYaw(monitor,0.f,-screenSide));
-            }
-            for(const auto* part:roomParts[room.id]){
-                const auto& lo=part->bounds.lo;const auto& hi=part->bounds.hi;
-                if(part->officeDoor){
-                    const bool opened=hi.z-lo.z>(hi.x-lo.x)*definition_.xScale*2.f;
-                    addHero(Mg2Worktop::Door,{lo.x,lo.y,opened&&sign<0.f?hi.z:lo.z},
-                            opened?(sign>0.f?-Pi*.5f:Pi*.5f):0.f,true,0.f);
-                }
-                if(part->ceilingFixture)
-                    addHero(Mg2Worktop::CeilingFixture,{(lo.x+hi.x)*.5f,
-                        hi.y-worktop_->heroes[Mg2Worktop::CeilingFixture].upper.y,
-                        (lo.z+hi.z)*.5f},0.f);
-            }
-            continue;
-        }
             const bool office=room.use==Buildings::Use::Office||
                               room.use==Buildings::Use::Research;
             auto& occupied=recipe.occupied;
@@ -642,18 +635,7 @@ BuildingSession::SectorHeroRecipe BuildingSession::BuildHeroRecipe(const Buildin
                     addHero(Mg2Worktop::OfficeChair,actual,seatYaw);
                     occupied.push_back({(chairX-center.x)*definition_.xScale-.40f,chairZ-center.z-.40f,
                                         (chairX-center.x)*definition_.xScale+.40f,chairZ-center.z+.40f});
-                    if((hash&7ull)==3ull&&roomWidth>4.5f){
-                        const float visitorX=std::clamp(midX-.93f/definition_.xScale,
-                            b.left+.49f/definition_.xScale,b.right-.49f/definition_.xScale);
-                        const float visitorZ=std::clamp(midZ-screenSide*.88f,
-                            b.front+worktop_->seatClearance,b.back-worktop_->seatClearance);
-                        const float visitorYaw=ResolveHeroFacingYaw(
-                            worktop_->heroes[Mg2Worktop::OfficeChair],0.f,screenSide)
-                            +(float((hash>>12)&255ull)/255.f-.5f)*.35f;
-                        addHero(Mg2Worktop::OfficeChair,
-                            {visitorX,floor-worktop_->heroes[Mg2Worktop::OfficeChair].lower.y,visitorZ},
-                            visitorYaw);
-                    }
+                    // No second visitor chair at an ordinary workstation.
                 }
             }
             if(office&&hash%2ull==0ull){
@@ -753,7 +735,6 @@ BuildingSession::SectorHeroRecipe BuildingSession::BuildHeroRecipe(const Buildin
             }
 
     }
-    if(definition_.leanNative)return result; // no restroom or technical placement recipes
     const auto hallHero=[&](Mg2Worktop::HeroSlot kind,Point position,float yaw,
                             bool lit=true,float portalYaw=0.f){
         result.hall.push_back({uint32_t(kind),position,yaw,lit,portalYaw});
@@ -785,26 +766,7 @@ BuildingSession::SectorHeroRecipe BuildingSession::BuildHeroRecipe(const Buildin
                         0.f,part.material!=Material::LampOff);
                 }
             }
-            // Real ceramic fixtures and wall accessories, both restroom
-            // wings on all levels, including the basement.
-            for(unsigned wing=0;wing<2u;++wing){
-                // Share the structural generator's occupancy test: never
-                // stream a porcelain fixture into an absent A/S building arm.
-                if(!BathroomFitsGlyph(definition_,sector->level,wing))continue;
-                const auto b=BathroomBounds(definition_,wing);
-                const float basin=b.right-.37f/definition_.xScale;
-                const float toilet=b.left+.38f/definition_.xScale;
-                const float wall=b.back-.05f;
-                const auto& toiletMesh=worktop_->heroes[Mg2Worktop::Toilet];
-                const auto& sinkMesh=worktop_->heroes[Mg2Worktop::Sink];
-                hallHero(Mg2Worktop::Toilet,
-                    {toilet,floor-toiletMesh.lower.y,b.back-.60f},0.f);
-                hallHero(Mg2Worktop::Sink,
-                    {basin,floor-sinkMesh.lower.y,b.back-.41f},0.f);
-                hallHero(Mg2Worktop::Mirror,{basin,floor+1.22f,wall},3.141592654f);
-                hallHero(Mg2Worktop::Soap,
-                    {basin-.49f/definition_.xScale,floor+.93f,wall},3.141592654f);
-            }
+            // No sanitary placements: the physical hosts have been removed.
             // Detailed PBR-surface pipes and distinct network cable jackets
             // at the existing real risers: no fabricated service endpoints.
             for(const auto& service:sector->services){
@@ -913,10 +875,6 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
             const auto& heroRecipe=heroRecipes_.at(size_t(sector->level+1)).rooms.at(room.id);
             for(const auto& item:heroRecipe.placements)
                 addHero(static_cast<Mg2Worktop::HeroSlot>(item.kind),item.position,item.yaw,item.lit,item.portalYaw);
-            if(definition_.leanNative){
-                if(added.size()!=start)pending.push_back({room.id,start,added.size()-start});
-                continue;
-            }
             auto occupied=heroRecipe.occupied;
             const auto& catalog=worktop_->roomProfiles[profile];
             // Countertop and wall objects are *not* floor decorations.
@@ -1245,7 +1203,6 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
 void BuildingSession::StreamWorktops(WorldRegistry& world,XMFLOAT3 head){
     if(!worktop_)return;
     StreamRoomDecor(world,head);
-    if(definition_.leanNative)return; // original monitor already in office recipe
     const auto view=Local(head);
     const auto distanceSquared=[&](Point point){
         const float x=(view.x-point.x)*definition_.xScale,y=view.y-point.y,z=view.z-point.z;
@@ -1493,7 +1450,7 @@ void BuildingSession::Repair(uint64_t id,JointKind kind,PatchQuality quality,uin
 }
 void BuildingSession::Tick(WorldRegistry& world,XMFLOAT3 head,float dt,
                            XMFLOAT3 forward,float farMeters,std::optional<XMFLOAT3> bodyReference){
-    if(!definition_.leanNative)AdvanceLifts(world,dt);
+    AdvanceLifts(world,dt);
     PrepareRooms(world,head,head,forward,farMeters);
     const auto ready=[](const auto& f){return f.valid()&&f.wait_for(std::chrono::seconds(0))==std::future_status::ready;};
     if(ready(saving_)){
@@ -1601,7 +1558,6 @@ void BuildingSession::AdvanceLifts(WorldRegistry& world,float dt){
     if(dirty)PublishMoving(world);
 }
 void BuildingSession::RequestLift(XMFLOAT3 head,int direction){
-    if(definition_.leanNative)return;
     auto p=Local(head);p.y-=EyeHeight;
     const int level=std::clamp(int(std::floor((p.y+.17f)*definition_.floors/definition_.height)),-1,definition_.floors-1);
     for(unsigned i=0;i<lifts_.size();++i){
@@ -1692,7 +1648,7 @@ XMFLOAT3 BuildingSession::Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapse
     if(grounded_){p.y=floor;fallSpeed_=0;}
     else p.y-=fallSpeed_*dt;
     riding_=-1;
-    if(!definition_.leanNative)for(unsigned i=0;i<lifts_.size();++i)
+    for(unsigned i=0;i<lifts_.size();++i)
         if(In(p.x,p.z,Shafts[i])&&std::abs(p.y-lifts_[i].height)<.025f)riding_=int(i);
     if(p.y<-19.f){
         const auto fallen=Scene(p);
@@ -1709,12 +1665,6 @@ Buildings::Target BuildingSession::Locate(XMFLOAT3 head){
     int floor=std::clamp(int(std::floor(p.y*definition_.floors/definition_.height)),-1,definition_.floors-1);
     const auto bands=GlyphBands(definition_,floor);
     if(std::none_of(bands.begin(),bands.end(),[&](Rect band){return In(p.x,p.z,band);}))return {};
-    if(definition_.leanNative){
-        if(floor<0)return {};
-        for(const auto& r:sectors_.at(size_t(floor+1))->rooms)
-            if(In(p.x,p.z,r.bounds))return {floor,r.id,true};
-        return {floor,0,true};
-    }
     if(In(p.x,p.z,StairOpening)||In(p.x,p.z,StairAt(EastStairOffset))){
         const auto feet=p.y-EyeHeight;
         if(std::abs(feet-definition_.Elevation(floor))>.21f)floor=lastLevel_;
@@ -1724,10 +1674,8 @@ Buildings::Target BuildingSession::Locate(XMFLOAT3 head){
         return {lifts_[i].stop,UINT64_MAX-1-i,true};
     }
     lastLevel_=floor;
-    const auto* l=plan_.At(floor);
-    for(unsigned wing=0;wing<2;++wing)
-        if(In(p.x,p.z,BathroomBounds(definition_,wing)))return {floor,BathroomTarget,true};
-    for(const auto& r:l->rooms)
+    const auto& retained=*sectors_.at(size_t(floor+1));
+    for(const auto& r:retained.rooms)
         if(In(p.x,p.z,r.bounds)&&std::any_of(bands.begin(),bands.end(),[&](Rect band){
             return In(p.x,p.z,band)&&(std::min(r.bounds.right,band.right)-std::max(r.bounds.left,band.left))*definition_.xScale>=1.65f;
         }))return {floor,r.id,true};
@@ -1741,7 +1689,6 @@ const char* BuildingSession::RoomLabel(Target t)const{
     if(t.room==UINT64_MAX-1||t.room==UINT64_MAX-2)return "ASCENSEUR";
     if(t.room==UINT64_MAX-3)return "VIDE";
     if(t.room==BathroomTarget)return "SALLE DE BAIN";
-    if(definition_.leanNative&&t.room)return "BUREAU";
     if(t.room)for(const auto& r:plan_.At(t.level)->rooms)if(r.id==t.room)return Label(r.use);
     return "CIRCULATION";
 }

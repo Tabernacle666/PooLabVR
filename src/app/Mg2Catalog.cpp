@@ -113,11 +113,16 @@ Mg2Catalog::Mg2Catalog(const std::filesystem::path& directory,bool deferGeometry
         auto& recipe=worktops_[size_t(surface)];
         for(const auto& placement:placements){
             if(!socket.empty()&&placement.value("socket",std::string{})!=socket)continue;
-            const auto entry=EntryIndex(placement.at("asset").get<std::string>());
+            const auto key=placement.at("asset").get<std::string>();
+            const auto entry=EntryIndex(key);
             if(entry>=entries_.size()){degraded_=true;continue;}
             const float chance=placement.value("chance",1.f);
             if(!std::isfinite(chance)||chance<0.f||chance>1.f)
                 throw std::runtime_error("MG2: worktop probability invalid");
+            // One original cup candidate per physical support; no category loss.
+            if(key=="oasis.props.coffee_mug02"||key=="oasis.props.coffee_mug_liberte55"){
+                if(key!="oasis.props.coffee_mug02"||std::any_of(recipe.begin(),recipe.end(),[&](const auto& item){return item.entry==entry;}))continue;
+            }
             recipe.push_back({entry,placement.contains("offset_m")?ReadPoint(placement.at("offset_m")):XMFLOAT3{},
                               0.f,chance});
         }
@@ -199,7 +204,9 @@ void Mg2Catalog::PrepareGeometry(){
     // Fail fast on incompatible required geometry before decoding the full
     // optional catalogue. Decoded GLBs are kept and reused for real placement.
     DiagnosticLine("mg2_hero_preflight=begin\r\n");
-    for(const auto key:MandatoryHeroKeys){
+    for(size_t i=0;i<MandatoryHeroKeys.size();++i){
+        if(i==Mg2Worktop::Toilet||i==Mg2Worktop::Sink||i==Mg2Worktop::Mirror||i==Mg2Worktop::Soap||i==Mg2Worktop::ServerRack||i==Mg2Worktop::ServicePipe||i==Mg2Worktop::CableBundle)continue;
+        const auto key=MandatoryHeroKeys[i];
         char progress[320];
         std::snprintf(progress,sizeof(progress),"mg2_hero_preflight_asset=%.*s\r\n",
             int(key.size()),key.data());
@@ -451,12 +458,12 @@ Mg2ArchitecturalPalette Mg2Catalog::AppendArchitecturalMaterials(SceneData& scen
     return palette;
 }
 
-Mg2Worktop Mg2Catalog::AppendWorktop(SceneData& scene,bool leanNative){
-    if(!leanNative)PrepareGeometry();
+Mg2Worktop Mg2Catalog::AppendWorktop(SceneData& scene){
+    PrepareGeometry();
     DiagnosticLine("mg2_worktop_base=begin\r\n");
     Mg2Worktop result;
     std::vector<std::vector<WorldObject>> models(entries_.size());
-    if(!leanNative)for(size_t surface=0;surface<worktops_.size();++surface){
+    for(size_t surface=0;surface<worktops_.size();++surface){
         auto& props=result.surfaces[surface];
         for(const auto& placement:worktops_[surface]){
             const auto& entry=entries_[placement.entry];
@@ -476,7 +483,17 @@ Mg2Worktop Mg2Catalog::AppendWorktop(SceneData& scene,bool leanNative){
                 entry.runtimeLower,entry.runtimeUpper,
                 kind,placement.chance,placement.entry});
         }
-        std::stable_sort(props.begin(),props.end(),[](const auto& a,const auto& b){return a.kind<b.kind;});
+        std::stable_sort(props.begin(),props.end(),[&](const auto& a,const auto& b){
+            const auto priority=[&](const auto& v){
+                if(surface!=size_t(Buildings::MountSurface::OfficeDesktop))return int(v.kind);
+                const auto& key=entries_[v.sourceEntry].key;
+                if(key=="oasis.electronics.keyboard_full01")return 0;
+                if(key=="oasis.electronics.monitor_24in01")return 1;
+                if(key=="oasis.electronics.mouse_office01")return 2;
+                if(key=="oasis.props.coffee_mug02")return 3;
+                return 4+int(v.kind);
+            };return priority(a)<priority(b);
+        });
     }
     DiagnosticLine("mg2_worktop_base=ready\r\n");
     DiagnosticLine("mg2_hero_recipe=begin\r\n");
@@ -534,7 +551,7 @@ Mg2Worktop Mg2Catalog::AppendWorktop(SceneData& scene,bool leanNative){
     DiagnosticLine("mg2_hero_recipe=ready\r\n");
     MarkDiagnosticStartupProgress();
     for(size_t i=0;i<MandatoryHeroKeys.size();++i){
-        if(leanNative&&i!=Mg2Worktop::Desk&&i!=Mg2Worktop::OfficeChair&&i!=Mg2Worktop::SysadminMonitor&&i!=Mg2Worktop::Door&&i!=Mg2Worktop::CeilingFixture)continue;
+        if(i==Mg2Worktop::Toilet||i==Mg2Worktop::Sink||i==Mg2Worktop::Mirror||i==Mg2Worktop::Soap||i==Mg2Worktop::ServerRack||i==Mg2Worktop::ServicePipe||i==Mg2Worktop::CableBundle)continue;
         const std::string key(MandatoryHeroKeys[i]);
         char progress[256];
         std::snprintf(progress,sizeof(progress),"mg2_hero_prepare asset=%s\r\n",key.c_str());
@@ -603,7 +620,7 @@ Mg2Worktop Mg2Catalog::AppendWorktop(SceneData& scene,bool leanNative){
             result.heroes[i].parts=std::move(leaf);
             DiagnosticLine("mg2_door_split=fixed_frame_leaf_only\r\n");
         }
-        if(i==Mg2Worktop::CeilingFixture&&!leanNative){
+        if(i==Mg2Worktop::CeilingFixture){
             result.unlitFixture=model;
             for(auto& part:result.unlitFixture){
                 auto material=scene.materials.at(part.material);
@@ -626,14 +643,6 @@ Mg2Worktop Mg2Catalog::AppendWorktop(SceneData& scene,bool leanNative){
             const auto line="asset_unavailable asset="+key+" reason="+error.what()+" action=retain_structural_recipe\r\n";DiagnosticLine(line.c_str());
         }
     }
-    if(leanNative){
-        for(const auto kind:{Mg2Worktop::Desk,Mg2Worktop::OfficeChair,Mg2Worktop::SysadminMonitor,Mg2Worktop::Door,Mg2Worktop::CeilingFixture})
-            if(result.heroes[kind].parts.empty())throw std::runtime_error("LEAN: required original office asset unavailable");
-        if(result.doorFrameParts.empty())throw std::runtime_error("LEAN: original door frame unavailable");
-        const auto index=EntryIndex("oasis.hospitality.roof_hvac01");
-        if(TryPrepareEntry(index))result.rooftopHvac=AppendParts(scene,index);
-        return result;
-    }
     DiagnosticLine("mg2_hero=preparation_complete\r\n");
     // Prepare only real, rigid sources. One unsupported optional prop must
     // never prevent an otherwise healthy campus from reaching the first frame.
@@ -642,6 +651,7 @@ Mg2Worktop Mg2Catalog::AppendWorktop(SceneData& scene,bool leanNative){
     for(size_t profile=0;profile<roomPlacements_.size();++profile){
         auto& props=result.roomProfiles[profile];
         for(const auto& placement:roomPlacements_[profile]){
+            if(placement.mount==Mg2Worktop::RoomMount::Service)continue; // removed concealed service hosts
             const auto& entry=entries_[placement.entry];
             if(unavailable[placement.entry]){++profilesSkipped;continue;}
             auto& model=models[placement.entry];

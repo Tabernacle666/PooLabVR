@@ -119,62 +119,6 @@ void Furnish(Emit& out,const Room& room,float y){
     }
 }
 
-// A single native 3D office recipe. Furniture dimensions are in physical metres;
-// only the room shell, door pose, paint and existing light colour vary.
-void LeanOffice(Emit& out,const Definition& d,const Room& room,float y,float ceiling,bool furnished){
-    const auto b=room.bounds;
-    const bool rear=b.front>6.f;
-    const float inv=1.f/d.xScale;
-    const float x=(b.left+b.right)*.5f;
-    const float depth=b.back-b.front;
-    const float origin=rear?b.back:b.front;
-    auto box=[&](float x0,float y0,float z0,float x1,float y1,float z1,Material mat,bool solid=true){
-        const float a=origin+(rear?-z0:z0),c=origin+(rear?-z1:z1);
-        out.BoxAt(x+x0*inv,y+y0,std::min(a,c),x+x1*inv,y+y1,std::max(a,c),mat,solid);
-    };
-    const uint64_t style=room.variant^room.id^d.seed;
-    constexpr std::array palette{Material::Sage,Material::Sand,Material::Mist,Material::Lilac};
-    const auto wall=palette[style%palette.size()];
-    const float h=ceiling-y;
-    const float backZ=rear?b.front:b.back-.08f;
-    const float doorWidth=1.02f*inv;
-    const float door=std::clamp(b.right-.60f*inv,b.left+.60f*inv,b.right-.60f*inv);
-    const bool opened=((style>>3u)&1u)!=0;
-    // Actual walls, carpet, ceiling and door; no interior painting in glass.
-    out.Layer(b,y+.005f,y+.018f,Material::GreyCarpet,false);
-    out.Layer(b,ceiling,ceiling+.045f,Material::Ceiling);
-    out.Layer({b.left,b.front,b.left+.035f*inv,b.back},y,ceiling,wall);
-    out.Layer({b.right-.035f*inv,b.front,b.right,b.back},y,ceiling,wall);
-    if(!furnished){
-        out.Layer({b.left,backZ,b.right,backZ+.08f},y,ceiling,wall);
-        return;
-    }
-    out.Layer({b.left,backZ,door-doorWidth*.5f,backZ+.08f},y,ceiling,wall);
-    out.Layer({door+doorWidth*.5f,backZ,b.right,backZ+.08f},y,ceiling,wall);
-    out.Layer({door-doorWidth*.5f,backZ,door+doorWidth*.5f,backZ+.08f},y+2.12f,ceiling,wall);
-    // Existing collision hosts; the original authored meshes alone are visible.
-    const float hinge=door-doorWidth*.5f;
-    if(opened){
-        out.BoxAt(hinge,y,rear?backZ-1.02f:backZ,hinge+.05f*inv,y+2.07f,
-                  rear?backZ:backZ+1.02f,Material::Wood,false);
-    }else out.BoxAt(hinge,y,backZ,hinge+doorWidth,y+2.07f,backZ+.05f,Material::Wood);
-    out.target.parts.back().officeDoor=true;
-    const float z=depth*.53f;
-    const float mid=origin+(rear?-z:z);
-    const uint64_t desk=out.next;
-    box(-.765f,.65f,z-.39f,.765f,.762f,z+.39f,Material::Wood);
-    box(-.725f,.018f,z-.32f,-.645f,.65f,z+.32f,Material::Metal);
-    box(.645f,.018f,z-.32f,.725f,.65f,z+.32f,Material::Metal);
-    out.target.mounts.push_back({desk,room.id,{x-.765f*inv,mid-.39f,x+.765f*inv,mid+.39f},y+.762f,0,MountSurface::OfficeDesktop});
-    // One real luminaire, one existing light per visible office.
-    const auto lens=((style>>4u)&1u)?Material::Lamp:Material::LampAmber;
-    const auto host=out.next;
-    box(-.62f,h-.08f,depth*.5f-.30f,.62f,h,depth*.5f+.30f,lens);
-    out.target.parts.back().ceilingFixture=true;
-    out.target.lights.push_back({host,{{b.left,y,b.front},{b.right,ceiling,b.back}},
-        {x,ceiling-.11f,(b.front+b.back)*.5f},lens});
-}
-
 void RoomLighting(Emit& out,Rect room,float y,float ceiling,uint64_t seed,bool penthouse,bool small=false){
     const float x=(room.left+room.right)*.5f,z=(room.front+room.back)*.5f;
     const float half=std::min(small?.25f:.48f,(room.right-room.left)*.13f);
@@ -291,7 +235,6 @@ bool BathroomFitsGlyph(const Definition& d,int level,unsigned wing){
 Sector BuildSector(const Definition& d,const Plan& plan,int l){
     Sector sector{};
     sector.level=l;
-    if(d.leanNative&&l<0)return sector;
     const auto& floor=*plan.At(l);
     const float y=d.Elevation(l),top=d.Elevation(l+1),ceiling=top-d.slab-d.plenum;
     const uint64_t id=(d.id<<32)|(uint64_t(l+2)<<16);
@@ -309,22 +252,12 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
         if(l==15)slabs.push_back({d.atrium.left,4.02f,d.atrium.right,6.02f});
     }
     e.facade=true;
-    if(d.leanNative){
-        std::vector<Rect> leanSlabs{footprint};
-        if(atrium){
-            Subtract(leanSlabs,d.atrium);
-            if(l==15)leanSlabs.push_back({d.atrium.left,4.02f,d.atrium.right,6.02f});
-        }
-        // Reserve the original source ID range, preserving every facade ID.
-        const auto facadeStart=e.next+slabs.size();
-        for(const auto r:leanSlabs)e.Layer(r,y-d.slab,y,Material::Concrete);
-        e.next=facadeStart;
-    }else for(const auto r:slabs){
+    for(const auto r:slabs){
         e.Layer(r,y-d.slab,y,Material::Concrete);
     }
     e.facade=false;
     // Independent ranges preserve existing slab and landing damage IDs.
-    if(l>=0&&!d.leanNative){
+    if(l>=0){
         Emit joints{sector,id+0xd400u};
         // Firestop the service penetration around the protected risers.
         for(float x:{9.44f,d.width-2.75f})
@@ -446,7 +379,6 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
         }
     }
     e.facade=false;
-    if(!d.leanNative){
     for(float x:{0.f,EastStairOffset}){
         e.offset=x;
         e.Opening({.72f,6.75f,5.82f,6.91f},y,top-d.slab,2.85f,3.7f,Material::Concrete);
@@ -499,8 +431,7 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
              std::array<Rect,2>{{{.22f,3.17f,d.width-.22f,5.66f},{}}}){
         if(hall.left>=hall.right)continue;
         e.Layer({hall.left,4.12f,hall.right,5.65f},ceiling,ceiling+.045f,Material::Ceiling);
-        e.Layer({hall.left,3.97f,hall.right,4.10f},ceiling+.11f,ceiling+.22f,Material::Cable,false);
-        e.Layer({hall.left,3.73f,hall.right,3.94f},ceiling+.23f,ceiling+.40f,Material::Metal,false);
+        e.next+=2; // concealed cable/duct above the retained ceiling removed
         // Public office corridors use a physically rough, scanned textile
         // runner. Mechanical basement stays non-fabric for maintenance.
         e.Layer(hall,y+.012f,y+.031f,l<0?Material::Floor:Material::GreyCarpet,false);
@@ -513,78 +444,8 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
                 {x+.58f,ceiling-.10f,5.03f},Material::Lamp});
         }
     }
-    for(unsigned wing=0;wing<2;++wing){
-        if(BathroomFitsGlyph(d,l,wing))
-            Bathroom(sector,d,l,wing,id+0xe400u+wing*0x100u,y,top,ceiling);
-        const float x=wing?d.width-2.75f:9.44f;
-        const uint64_t serviceBase=id+0xe000u+wing*0x100u;
-        const uint64_t chase=serviceBase+1;
-        sector.services.push_back({chase,0,l>-1?chase-0x10000u:0,ServiceKind::Chase,
-            {{x-.23f,y,9.26f},{x+.23f,top,9.72f}}});
-        const float end=wing?d.width-.43f:.49f;
-        const Rect route{std::min(x,end),3.32f,std::max(x,end),3.63f};
-        sector.services.push_back({serviceBase+2,0,chase,ServiceKind::Plenum,
-            {{route.left,ceiling,3.18f},{route.right,top-d.slab,4.10f}}});
-        Emit utility{sector,serviceBase+32};
-        utility.BoxAt(x-.29f,y,9.20f,x-.23f,top,9.78f,Material::Concrete);
-        utility.BoxAt(x+.23f,y,9.20f,x+.29f,top,9.78f,Material::Concrete);
-        utility.BoxAt(x-.23f,y,9.72f,x+.23f,top,9.78f,Material::Concrete);
-        // The raised branch feeds through the top of the enclosure.
-        utility.BoxAt(x-.23f,y,9.20f,x+.23f,ceiling+.06f,9.26f,Material::Concrete);
-        constexpr std::array media{ServiceKind::Air,ServiceKind::Data,ServiceKind::Power,ServiceKind::Fluid};
-        for(unsigned i=0;i<media.size();++i){
-            const float z=3.31f+.13f*float(i);
-            const float thickness=i==0?.11f:.046f;
-            const float raised=ceiling+.09f+float(i)*.065f;
-            const Box riser{{x-.042f+float(i)*.04f,y,9.43f},{x-.015f+float(i)*.04f,top,9.50f}};
-            const Box run{{std::min(route.left,riser.lo.x),raised,z},
-                          {std::max(route.right,riser.hi.x),raised+thickness,z+thickness}};
-            const Box branch{{riser.lo.x,raised,z},{riser.hi.x,raised+thickness,riser.hi.z}};
-            const auto trunk=serviceBase+3+i*3;
-            sector.services.push_back({trunk,utility.next,l>-1?trunk-0x10000u:0,media[i],riser});
-            utility.SolidBox(riser,i==0?Material::Metal:Material::Cable);
-            sector.services.push_back({trunk+1,utility.next,trunk,media[i],branch});
-            utility.SolidBox(branch,i==0?Material::Metal:Material::Cable);
-            sector.services.push_back({trunk+2,utility.next,trunk+1,media[i],run});
-            utility.SolidBox(run,i==0?Material::Metal:Material::Cable);
-        }
-        // Distinct gas service route, with an independent persistent
-        // identity and exposed pipe finish in the technical corridor.
-        const float gasX=x+.20f;
-        const Box gasRiser{{gasX-.024f,y,9.43f},
-                           {gasX+.024f,top,9.48f}};
-        const Box gasRun{{std::min(end,gasX),ceiling+.15f,3.83f},
-                         {std::max(end,gasX),ceiling+.20f,3.88f}};
-        sector.services.push_back({serviceBase+40,utility.next,chase,ServiceKind::Gas,gasRiser});
-        utility.SolidBox(gasRiser,Material::WaterPipe);
-        sector.services.push_back({serviceBase+41,utility.next,serviceBase+40,ServiceKind::Gas,gasRun});
-        utility.SolidBox(gasRun,Material::WaterPipe);
-        const float vent=wing?d.width-4.25f:4.08f;
-        const Box frame{{vent,ceiling-.05f,3.24f},{vent+.42f,ceiling+.02f,3.75f}};
-        const Box drop{{vent+.10f,ceiling-.03f,3.31f},{vent+.34f,ceiling+.20f,3.63f}};
-        sector.services.push_back({serviceBase+15,utility.next,serviceBase+5,ServiceKind::Air,drop});
-        utility.BoxAt(drop.lo.x,drop.lo.y,drop.lo.z,drop.hi.x,drop.hi.y,drop.lo.z+.026f,Material::Metal);
-        utility.BoxAt(drop.lo.x,drop.lo.y,drop.hi.z-.026f,drop.hi.x,drop.hi.y,drop.hi.z,Material::Metal);
-        sector.services.push_back({serviceBase+16,utility.next,serviceBase+15,ServiceKind::Grille,frame});
-        for(unsigned slot=0;slot<6;++slot){
-            const float at=frame.lo.x+.07f*float(slot);
-            utility.BoxAt(at,frame.lo.y,frame.lo.z,at+.028f,frame.hi.y,frame.hi.z,Material::Metal);
-        }
-    }
-    if(l==-1){
-        const uint64_t idChamber=id+0xe200u;
-        const auto shaft=Shafts[0];
-        const Box cavity{{shaft.left+.12f,y,shaft.back},
-                         {shaft.right-.12f,ceiling,11.32f}};
-        const auto [lo,hi]=cavity;
-        Emit wall{sector,idChamber+2};
-        wall.BoxAt(lo.x-.12f,y,lo.z,lo.x,ceiling,hi.z+.12f,Material::Concrete);
-        wall.BoxAt(hi.x,y,lo.z,hi.x+.12f,ceiling,hi.z+.12f,Material::Concrete);
-        wall.BoxAt(lo.x,y,hi.z,hi.x,ceiling,hi.z+.12f,Material::Concrete);
-        wall.Layer({lo.x-.12f,lo.z,hi.x+.12f,hi.z+.12f},ceiling,ceiling+.12f,Material::Concrete);
-        sector.services.push_back({idChamber+1,idChamber+2,id+0xe001u,ServiceKind::Chamber,cavity});
-    }
-    }
+    // Hidden sanitary and technical contents removed at source. Existing
+    // circulation, structural slabs, shafts and exterior remain intact.
     e.facade=true;
     if(l==d.floors-1){
         e.Layer(footprint,top-d.slab,top,Material::Metal);
@@ -613,7 +474,7 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
             const uint64_t service=id+0xf200u+wing*16u;
             const uint64_t host=roof.next;
             roof.BoxAt(ductX-.65f*metersX,h,z-.72f,ductX+.65f*metersX,h+.16f,z+.72f,Material::Metal);
-            sector.services.push_back({service,host,id+0xe000u+wing*0x100u+3u,
+            sector.services.push_back({service,host,0,
                 ServiceKind::Air,{{ductX-.34f*metersX,h,z-.34f},
                                   {ductX+.34f*metersX,h+1.25f,z+.34f}}});
             // Closed roof channel physically connects the ventilation stack.
@@ -668,6 +529,8 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
         }
     }
     for(Room room:floor.rooms){
+        // Fixed street-facing content scope; no view-dependent substitute.
+        if(l<0||room.bounds.front>.65f)continue;
         if(d.letter=='A'||d.letter=='S'){
             auto retained=room.bounds;
             float width=0.f;
@@ -678,30 +541,13 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
             if(width*d.xScale<1.65f)continue;
             room.bounds=retained;
         }
-        if(d.leanNative){
-            const auto b=room.bounds;
-            // LEAN keeps the street-facing interior only. Do not generate
-            // rear room shells, furniture, fixtures or room lights. Exterior
-            // glazing and structural envelope are unchanged.
-            if(b.front>.65f||(b.right-b.left)*d.xScale<1.65f||b.back-b.front<1.75f)continue;
-            // Only rooms actually adjoining an existing front glazed span.
-            const bool visible=std::any_of(sector.parts.begin(),sector.parts.end(),[&](const Part& pane){
-                if(!pane.facade||pane.material!=Material::Glass)return false;
-                const auto& q=pane.bounds;
-                const float z=(q.lo.z+q.hi.z)*.5f;
-                return z<=.45f&&
-                    std::min(b.right,q.hi.x)>std::max(b.left,q.lo.x);
-            });
-            if(!visible)continue;
-            // Strict subset of the original above-ground workstation hosts.
-            // Never convert a meeting room, shop, suite or lobby to an office.
-            const bool furnished=room.use==Use::Office||room.use==Use::Research||room.use==Use::Reception;
-            Emit office{sector,id+uint64_t(room.id&0xffffu)*1024,0.f,false,room.id};
-            LeanOffice(office,d,room,y,ceiling,furnished);
-            sector.rooms.push_back(room);
-            continue;
-        }
         const auto b=room.bounds;
+        const bool glazed=std::any_of(sector.parts.begin(),sector.parts.end(),[&](const Part& pane){
+            if(!pane.facade||pane.material!=Material::Glass)return false;
+            const auto& q=pane.bounds;
+            return (q.lo.z+q.hi.z)*.5f<=.45f&&std::min(b.right,q.hi.x)>std::max(b.left,q.lo.x);
+        });
+        if(!glazed)continue;
         const bool back=b.front>6.f;
         const float door=b.left+std::max(.93f,.65f/d.xScale);
         const float wallZ=back?b.front:b.back-.11f;
@@ -746,8 +592,10 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
         a.room=room.id;
         if(room.use!=Use::Lobby){
             const float side=door-.51f/d.xScale;
-            a.BoxAt(side,y,back?wallZ-.94f:wallZ,side+.05f,y+2.07f,
+            const bool opened=(((room.variant^room.id^d.seed)>>3u)&1u)!=0;
+            if(opened)a.BoxAt(side,y,back?wallZ-.94f:wallZ,side+.05f,y+2.07f,
                     back?wallZ:wallZ+.94f,Material::Wood,false);
+            else a.BoxAt(side,y,wallZ,side+1.02f/d.xScale,y+2.07f,wallZ+.05f,Material::Wood);
             sector.parts.back().officeDoor=true;
         }
         sector.rooms.push_back(room);
@@ -864,7 +712,6 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
             for(const Rect roof:terrace)skin.Layer(roof,top-d.slab,top,Material::Concrete);
         }
     }
-    if(d.leanNative){sector.services.clear();sector.joints.clear();}
     // Match the frontage, independently of residency. A span can straddle
     // a partition, so use the room with the largest frontage on that pane.
     for(auto& pane:sector.parts){

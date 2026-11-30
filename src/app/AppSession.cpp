@@ -2780,12 +2780,9 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     if(!local.empty())materialProfiles.Install(scene);
     WorldRegistry world;
     std::optional<BuildingCampus> building;
-    const bool leanNative=GetEnvironmentVariableW(L"OASIS_LEAN_NATIVE",nullptr,0)!=0;
-    const bool leanCompare=GetEnvironmentVariableW(L"OASIS_LEAN_COMPARE",nullptr,0)!=0;
-    if(leanNative)DiagnosticLine("oasis_lean=native_content_only\r\n");
     if(useCampus){
-        const auto save=(buildingLoop||leanNative||leanCompare)?std::filesystem::path{}:local.parent_path()/"buildings"/"oasis-metric";
-        try{building.emplace(AssetPath(L"buildings/oasis"),save,leanNative);}
+        const auto save=buildingLoop?std::filesystem::path{}:local.parent_path()/"buildings"/"oasis-metric";
+        try{building.emplace(AssetPath(L"buildings/oasis"),save);}
         catch(const std::bad_alloc&){throw;}
         catch(const std::exception& e){
             const auto line=std::string("asset_unavailable source=building_recipe reason=")+e.what()+"\r\n";DiagnosticLine(line.c_str());
@@ -2868,7 +2865,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 }
                 const auto bakeStart=GetTickCount64();
                 CampusBake::Data baked;
-                const bool restored=!leanNative&&CampusBake::Read(campusKey,baked);
+                const bool restored=CampusBake::Read(campusKey,baked);
                 if(restored){
                     campusScene.emplace(std::move(baked.scene));
                     pbr.emplace(baked.palette);
@@ -2876,7 +2873,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 }else{
                     campusScene.emplace(source);
                     try{
-                        if(!leanNative)mg2Catalog->PrepareGeometry();
+                        mg2Catalog->PrepareGeometry();
                         DiagnosticLine("mg2_phase=pbr_begin\r\n");
                         pbr.emplace(mg2Catalog->AppendArchitecturalMaterials(*campusScene));
                         MarkDiagnosticStartupProgress();
@@ -2887,7 +2884,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                     }
                     try{
                         DiagnosticLine("mg2_phase=worktop_begin\r\n");
-                        worktop.emplace(mg2Catalog->AppendWorktop(*campusScene,leanNative));
+                        worktop.emplace(mg2Catalog->AppendWorktop(*campusScene));
                         MarkDiagnosticStartupProgress();
                     }catch(const std::bad_alloc&){throw;}
                     catch(const std::exception& error){
@@ -2897,7 +2894,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 }
                 mg2Catalog->ReleasePreparedGeometry();
                 const auto assembled=GetTickCount64();
-                const bool written=!leanNative&&!restored&&worktop&&pbr&&!mg2Catalog->Degraded()&&!campusScene->assetDegraded&&CampusBake::Write(campusKey,*campusScene,*worktop,*pbr);
+                const bool written=!restored&&worktop&&pbr&&!mg2Catalog->Degraded()&&!campusScene->assetDegraded&&CampusBake::Write(campusKey,*campusScene,*worktop,*pbr);
                 char bakeLine[256];
                 std::snprintf(bakeLine,sizeof(bakeLine),
                     "cache_campus=%s assemblage_ms=%llu ecriture_ms=%llu total_avant_foret_ms=%llu\r\n",
@@ -2910,19 +2907,9 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             }else campusScene.emplace(source);
             MarkDiagnosticStartupProgress();
             DiagnosticLine("mg2_phase=building_install_begin\r\n");
-            if(leanNative&&!worktop)Fail("LEAN: original office assets missing; no replacement geometry");
             building->Install(*campusScene,world,worktop?&*worktop:nullptr,pbr?&*pbr:nullptr);
-            if(leanNative||leanCompare){
-                std::array<size_t,9> total{};
-                for(const auto& letter:building->Letters()){
-                    const auto n=letter->ContentInventory();
-                    for(size_t i=0;i<total.size();++i)total[i]+=n[i];
-                }
-                char line[384];
-                std::snprintf(line,sizeof(line),"lean_inventory native=%u rooms=%zu parts=%zu windows=%zu interior_lights=%zu roof_lights=%zu service_nodes=%zu workstation_hosts=%zu door_hosts=%zu ceiling_fixture_hosts=%zu\r\n",
-                    unsigned(leanNative),total[0],total[1],total[2],total[3],total[4],total[5],total[6],total[7],total[8]);
-                DiagnosticLine(line);
-            }
+            if(mg2Catalog&&LaunchSessionMode()==SessionMode::Chokepoint)
+                for(const auto& letter:building->Letters())letter->WriteLeanInventory(*mg2Catalog);
             MarkDiagnosticStartupProgress();
             DiagnosticLine("mg2_phase=building_install_ready\r\n");
             // Opt-in offline authoring only; normal VR/COOLPRIT paths unchanged.

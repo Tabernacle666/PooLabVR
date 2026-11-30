@@ -214,6 +214,7 @@ Mg2Worktop::Layout Mg2Worktop::Fit(Buildings::MountSurface surface,float width,f
         if(!std::isfinite(best))continue;
         occupied.push_back(footprint);
         placedEntries.push_back(prop.sourceEntry);
+        result.placedSources.push_back(prop.sourceEntry);
         result.keyboards+=(prop.kind==PropKind::Keyboard);
         for(auto part:prop.parts){
             part.current.p=offset;

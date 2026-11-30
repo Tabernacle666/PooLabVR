@@ -27,6 +27,7 @@ struct Mg2Worktop {
     struct Layout {
         std::vector<WorldObject> parts;
         size_t keyboards{};
+        std::vector<size_t> placedSources; // semantic asset IDs, not mesh counts
     };
     enum class RoomMount : uint8_t { Floor, Wall, Countertop, Service };
     struct RoomProp {
@@ -132,6 +133,7 @@ public:
     void WriteSummary()const;
     bool Degraded()const{return degraded_||std::any_of(entries_.begin(),entries_.end(),[](const Entry& e){return e.unavailable;});}
     Mg2ArchitecturalPalette AppendArchitecturalMaterials(SceneData& scene);
-    Mg2Worktop AppendWorktop(SceneData& scene,bool leanNative=false);
+    Mg2Worktop AppendWorktop(SceneData& scene);
+    std::string_view AssetKey(size_t index)const{return entries_.at(index).key;}
 };
 }

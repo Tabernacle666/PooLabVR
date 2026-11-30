@@ -40,11 +40,11 @@ class BuildingCampus {
         return *best;
     }
 public:
-    BuildingCampus(const std::filesystem::path& directory,const std::filesystem::path& save,bool leanNative=false){
+    BuildingCampus(const std::filesystem::path& directory,const std::filesystem::path& save){
         constexpr std::array files{"pilot","a","s-west","i","s-east"};
         for(size_t i=0;i<files.size();++i){
             const auto path=save.empty()?save:save/(i==0?"building.json":std::string(files[i])+".json");
-            letters_[i]=std::make_unique<BuildingSession>(directory/(std::string(files[i])+".json"),path,leanNative);
+            letters_[i]=std::make_unique<BuildingSession>(directory/(std::string(files[i])+".json"),path);
             revisions_[i]=letters_[i]->PublicationRevision();
         }
     }
