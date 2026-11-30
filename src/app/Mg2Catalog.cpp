@@ -53,6 +53,85 @@ std::filesystem::path Resolve(const std::filesystem::path& root,const std::strin
     return root/relative;
 }
 
+// LEAN II-A: opaque rigid props share one route per original material.
+// Keep every source vertex, triangle, UV and normal. Named, animated and
+// transparent assemblies retain the original independent mesh routes.
+void LeanRigidProp(SceneData& source,const std::string& key){
+    if(!(key.starts_with("oasis.furniture.")||key.starts_with("oasis.props."))||
+       !source.meshNodeNames.empty()||key=="oasis.furniture.desk_office01"||
+       !source.triangleSolids.empty()||!source.meshes.morphs.empty())return;
+    const auto& input=source.meshes;
+    const size_t before=source.objects.size();
+    if(before<2||before!=input.ranges.size()||
+       input.motions.size()!=before||input.deformations.size()!=before)return;
+    struct Group {uint32_t material;std::vector<uint32_t> meshes;};
+    std::vector<Group> groups;
+    std::map<uint32_t,size_t> byMaterial;
+    std::vector<bool> used(before,false);
+    for(const auto& object:source.objects){
+        if(object.flags!=0u||object.mesh>=before||used[object.mesh]||
+           object.material>=source.materials.size()||
+           source.materials[object.material].alphaMode!=0u||
+           source.materials[object.material].unlit!=0u)return;
+        const auto& motion=input.motions[object.mesh];
+        const auto& deformation=input.deformations[object.mesh];
+        if(motion.node!=Invalid||motion.boneCount||motion.morphCount||
+           deformation.axisAmplitude.w!=0.f)return;
+        used[object.mesh]=true;
+        const auto& range=input.ranges[object.mesh];
+        const size_t vertexEnd=size_t(range.firstVertex)+range.vertexCount;
+        const size_t indexEnd=size_t(range.firstIndex)+range.indexCount;
+        if(!range.vertexCount||!range.indexCount||range.indexCount%3u||
+           vertexEnd>input.vertices.size()||indexEnd>input.indices.size())return;
+        for(size_t j=range.firstIndex;j<indexEnd;++j)
+            if(input.indices[j]<range.firstVertex||input.indices[j]>=vertexEnd)return;
+        auto [at,inserted]=byMaterial.emplace(object.material,groups.size());
+        if(inserted)groups.push_back({object.material,{}});
+        groups[at->second].meshes.push_back(object.mesh);
+    }
+    if(groups.size()==before)return;
+    MeshData cooked;
+    cooked.vertices.reserve(input.vertices.size());
+    cooked.indices.reserve(input.indices.size());
+    std::vector<RenderObject> objects;
+    objects.reserve(groups.size());
+    for(const auto& group:groups){
+        MeshRange range{};
+        range.firstVertex=uint32_t(cooked.vertices.size());
+        range.firstIndex=uint32_t(cooked.indices.size());
+        range.firstMeshlet=uint32_t(cooked.meshlets.size());
+        for(uint32_t mesh:group.meshes){
+            const auto& old=input.ranges[mesh];
+            const auto base=uint32_t(cooked.vertices.size());
+            cooked.vertices.insert(cooked.vertices.end(),
+                input.vertices.begin()+old.firstVertex,
+                input.vertices.begin()+old.firstVertex+old.vertexCount);
+            for(size_t j=old.firstIndex;j<size_t(old.firstIndex)+old.indexCount;++j)
+                cooked.indices.push_back(base+(input.indices[j]-old.firstVertex));
+        }
+        FinishRange(cooked,range);
+        RenderObject object{};
+        object.mesh=uint32_t(cooked.ranges.size());
+        object.material=group.material;
+        object.id=uint32_t(objects.size());
+        cooked.ranges.push_back(range);
+        cooked.motions.push_back({});
+        cooked.deformations.push_back({});
+        objects.push_back(object);
+    }
+    if(cooked.vertices.size()!=input.vertices.size()||
+       cooked.indices.size()!=input.indices.size())return;
+    cooked.skin.resize(cooked.vertices.size());
+    const size_t triangles=cooked.indices.size()/3u;
+    source.meshes=std::move(cooked);
+    source.objects=std::move(objects);
+    char line[384];
+    std::snprintf(line,sizeof(line),
+        "lean2_rigid asset=%.180s parts_before=%zu parts_after=%zu triangles=%zu\r\n",
+        key.c_str(),before,source.objects.size(),triangles);
+    DiagnosticLine(line);
+}
+
 std::optional<float> GroundHeight(std::span<const TerrainTriangle> triangles,float x,float z){
     std::optional<float> highest;
     for(const auto& [a,b,c]:triangles){
@@ -370,6 +449,7 @@ void Mg2Catalog::PrepareEntry(size_t index){
         lo.x=std::min(lo.x,p.x);lo.y=std::min(lo.y,p.y);lo.z=std::min(lo.z,p.z);
         hi.x=std::max(hi.x,p.x);hi.y=std::max(hi.y,p.y);hi.z=std::max(hi.z,p.z);
     }
+    LeanRigidProp(loaded,entry.key);
     entry.runtimeLower=lo;entry.runtimeUpper=hi;
     entry.scene.emplace(std::move(loaded));
     MarkDiagnosticStartupProgress();
