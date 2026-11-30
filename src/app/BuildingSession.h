@@ -169,8 +169,9 @@ public:
     uint64_t GeometryRevision()const{return geometryRevision_;}
     uint64_t PublicationRevision()const{return publicationRevision_;}
     size_t ResidentRooms()const{return residentRooms_.size();}
-    // rooms, parts, windows, interior lights, roof lights, services.
-    std::array<size_t,6> ContentInventory()const;
+    // rooms, parts, windows, interior lights, roof lights, services,
+    // workstation hosts, door hosts, ceiling fixture hosts.
+    std::array<size_t,9> ContentInventory()const;
     const Buildings::Definition& Definition()const{return definition_;}
     const Buildings::Plan& Plan()const{return plan_;}
     const char* RoomLabel(Target)const;

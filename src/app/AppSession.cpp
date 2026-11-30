@@ -2897,7 +2897,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 }
                 mg2Catalog->ReleasePreparedGeometry();
                 const auto assembled=GetTickCount64();
-                const bool written=!restored&&worktop&&pbr&&!mg2Catalog->Degraded()&&!campusScene->assetDegraded&&CampusBake::Write(campusKey,*campusScene,*worktop,*pbr);
+                const bool written=!leanNative&&!restored&&worktop&&pbr&&!mg2Catalog->Degraded()&&!campusScene->assetDegraded&&CampusBake::Write(campusKey,*campusScene,*worktop,*pbr);
                 char bakeLine[256];
                 std::snprintf(bakeLine,sizeof(bakeLine),
                     "cache_campus=%s assemblage_ms=%llu ecriture_ms=%llu total_avant_foret_ms=%llu\r\n",
@@ -2913,15 +2913,14 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             if(leanNative&&!worktop)Fail("LEAN: original office assets missing; no replacement geometry");
             building->Install(*campusScene,world,worktop?&*worktop:nullptr,pbr?&*pbr:nullptr);
             if(leanNative||leanCompare){
-                std::array<size_t,6> total{};
+                std::array<size_t,9> total{};
                 for(const auto& letter:building->Letters()){
                     const auto n=letter->ContentInventory();
                     for(size_t i=0;i<total.size();++i)total[i]+=n[i];
                 }
                 char line[384];
-                std::snprintf(line,sizeof(line),"lean_inventory native=%u rooms=%zu parts=%zu windows=%zu interior_lights=%zu roof_lights=%zu service_nodes=%zu master_offices=%u desks=%zu chairs=%zu computers=%zu doors=%zu luminaires=%zu\r\n",
-                    unsigned(leanNative),total[0],total[1],total[2],total[3],total[4],total[5],unsigned(leanNative),
-                    leanNative?total[0]:0u,leanNative?total[0]:0u,leanNative?total[0]:0u,leanNative?total[0]:0u,leanNative?total[0]:0u);
+                std::snprintf(line,sizeof(line),"lean_inventory native=%u rooms=%zu parts=%zu windows=%zu interior_lights=%zu roof_lights=%zu service_nodes=%zu workstation_hosts=%zu door_hosts=%zu ceiling_fixture_hosts=%zu\r\n",
+                    unsigned(leanNative),total[0],total[1],total[2],total[3],total[4],total[5],total[6],total[7],total[8]);
                 DiagnosticLine(line);
             }
             MarkDiagnosticStartupProgress();

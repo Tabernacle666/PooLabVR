@@ -10,3 +10,8 @@ Les assets sont importés une fois, les placements utilisent la résidence exist
 - benchmark_lean.bat baseline : même parcours, contenu historique, plan frais dans les deux modes.
 - lean_inventory : cumul des cinq lettres, pièces, parties structurelles, fenêtres, lumières, services et placements logiques de mobilier.
 - Compilation MSVC et VR non exécutées dans le connecteur. Vérifier les contacts, les portes, l'éclairage et la visibilité intérieure/extérieure. Comparer ensuite les performances. Le patrimoine natif doit être validé avant toute représentation dérivée.
+
+## Correction soustractive
+- Aucun nouveau bureau dans une ancienne salle de réunion, boutique, suite ou autre programme. Seuls les anciens hôtes de bureau Office/Research/Reception au-dessus du sol et en façade peuvent porter le mobilier original. Les autres volumes existants restent vides, sans porte ajoutée ni luminaire.
+- Maximum une lumière intérieure calculée par étage et par lettre (150 pour le logo entier); choix de la façade alterné par étage. Les autres luminaires conservés sont les GLB émissifs d'origine. Ce plafond est une hypothèse de budget à valider visuellement, pas un résultat mesuré.
+- `lean_inventory` compte les vrais hôtes du mobilier, portes et plafonniers des deux variantes, sans assimiler toutes les pièces à des bureaux. Les recettes de sanitaires ne sont plus générées. Le cache campus standard ne reçoit jamais les assets partiels LEAN.

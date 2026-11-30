@@ -121,7 +121,7 @@ void Furnish(Emit& out,const Room& room,float y){
 
 // A single native 3D office recipe. Furniture dimensions are in physical metres;
 // only the room shell, door pose, paint and existing light colour vary.
-void LeanOffice(Emit& out,const Definition& d,const Room& room,float y,float ceiling){
+void LeanOffice(Emit& out,const Definition& d,const Room& room,float y,float ceiling,bool furnished,bool activeLight){
     const auto b=room.bounds;
     const bool rear=b.front>6.f;
     const float inv=1.f/d.xScale;
@@ -145,6 +145,10 @@ void LeanOffice(Emit& out,const Definition& d,const Room& room,float y,float cei
     out.Layer(b,ceiling,ceiling+.045f,Material::Ceiling);
     out.Layer({b.left,b.front,b.left+.035f*inv,b.back},y,ceiling,wall);
     out.Layer({b.right-.035f*inv,b.front,b.right,b.back},y,ceiling,wall);
+    if(!furnished){
+        out.Layer({b.left,backZ,b.right,backZ+.08f},y,ceiling,wall);
+        return;
+    }
     out.Layer({b.left,backZ,door-doorWidth*.5f,backZ+.08f},y,ceiling,wall);
     out.Layer({door+doorWidth*.5f,backZ,b.right,backZ+.08f},y,ceiling,wall);
     out.Layer({door-doorWidth*.5f,backZ,door+doorWidth*.5f,backZ+.08f},y+2.12f,ceiling,wall);
@@ -167,7 +171,7 @@ void LeanOffice(Emit& out,const Definition& d,const Room& room,float y,float cei
     const auto host=out.next;
     box(-.62f,h-.08f,depth*.5f-.30f,.62f,h,depth*.5f+.30f,lens);
     out.target.parts.back().ceilingFixture=true;
-    out.target.lights.push_back({host,{{b.left,y,b.front},{b.right,ceiling,b.back}},
+    if(activeLight)out.target.lights.push_back({host,{{b.left,y,b.front},{b.right,ceiling,b.back}},
         {x,ceiling-.11f,(b.front+b.back)*.5f},lens});
 }
 
@@ -663,6 +667,7 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
             stairBox(-.24f,top-.15f,3.79f,1.12f,top,5.14f,Material::Concrete);
         }
     }
+    bool leanLightAllocated=false;
     for(Room room:floor.rooms){
         if(d.letter=='A'||d.letter=='S'){
             auto retained=room.bounds;
@@ -687,10 +692,15 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
                     std::min(b.right,q.hi.x)>std::max(b.left,q.lo.x);
             });
             if(!visible)continue;
-            // Keep room identity, use the same office recipe for all programmes.
-            room.use=Use::Office;
+            // Strict subset of the original above-ground workstation hosts.
+            // Never convert a meeting room, shop, suite or lobby to an office.
+            const bool furnished=room.use==Use::Office||room.use==Use::Research||room.use==Use::Reception;
+            // A single calculated room light per floor at most. Alternate
+            // sides by floor; other retained fixtures are emissive geometry.
+            const bool activeLight=furnished&&!leanLightAllocated&&(rear==(l%2!=0));
+            leanLightAllocated|=activeLight;
             Emit office{sector,id+uint64_t(room.id&0xffffu)*1024,0.f,false,room.id};
-            LeanOffice(office,d,room,y,ceiling);
+            LeanOffice(office,d,room,y,ceiling,furnished,activeLight);
             sector.rooms.push_back(room);
             continue;
         }

@@ -380,11 +380,16 @@ void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t car
     }
     if(!definition_.leanNative)PublishMoving(world);
 }
-std::array<size_t,6> BuildingSession::ContentInventory()const{
-    std::array<size_t,6> count{};
+std::array<size_t,9> BuildingSession::ContentInventory()const{
+    std::array<size_t,9> count{};
     for(const auto& sector:sectors_){
         count[0]+=sector->rooms.size();count[1]+=sector->parts.size();count[5]+=sector->services.size();
-        for(const auto& part:sector->parts)count[2]+=part.facade&&part.material==Material::Glass;
+        for(const auto& part:sector->parts){
+            count[2]+=part.facade&&part.material==Material::Glass;
+            count[7]+=part.officeDoor;
+            count[8]+=part.ceilingFixture;
+        }
+        for(const auto& mount:sector->mounts)count[6]+=mount.surface==MountSurface::OfficeDesktop;
         for(const auto& light:sector->lights)++count[light.position.y>definition_.Elevation(definition_.floors)?4u:3u];
     }
     return count;
@@ -748,6 +753,7 @@ BuildingSession::SectorHeroRecipe BuildingSession::BuildHeroRecipe(const Buildin
             }
 
     }
+    if(definition_.leanNative)return result; // no restroom or technical placement recipes
     const auto hallHero=[&](Mg2Worktop::HeroSlot kind,Point position,float yaw,
                             bool lit=true,float portalYaw=0.f){
         result.hall.push_back({uint32_t(kind),position,yaw,lit,portalYaw});
