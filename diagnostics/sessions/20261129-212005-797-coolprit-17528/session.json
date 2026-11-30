@@ -1,0 +1,10 @@
+﻿{
+    "mode":  "coolprit",
+    "revision":  "fba6ab1ba999062a64e66da7ece8d51de1845b71",
+    "checkout_revision":  "fba6ab1ba999062a64e66da7ece8d51de1845b71",
+    "exe_sha256":  "564C9AC04FAD15ED646B699ADE7A6C043EB58BB450F63C2A41F6922FE459F022",
+    "build_compatibility":  "exact_revision",
+    "dirty":  "0",
+    "exit_code":  0,
+    "date":  "2026-11-29T21:23:39.1381607-05:00"
+}
