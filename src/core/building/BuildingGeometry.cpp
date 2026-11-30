@@ -119,16 +119,21 @@ void Furnish(Emit& out,const Room& room,float y){
     }
 }
 
-void RoomLighting(Emit& out,Rect room,float y,float ceiling,uint64_t seed,bool penthouse,bool small=false){
+// LEAN III-C: one existing structural host, no imported luminaire geometry.
+// The 3 mm diffuser sits against the underside of the suspended ceiling.
+// xScale compensates the letter's horizontal scale to keep real dimensions.
+void CeilingDiffuser(Emit& out,float x,float z,float ceiling,float xScale,Material lens,bool solid=true){
+    const float halfX=.6096f/xScale,halfZ=.3048f;
+    out.BoxAt(x-halfX,ceiling-.003f,z-halfZ,x+halfX,ceiling,z+halfZ,lens,solid);
+    out.target.parts.back().ceilingFixture=true;
+}
+void RoomLighting(Emit& out,Rect room,float y,float ceiling,uint64_t seed,bool penthouse,float xScale){
     const float x=(room.left+room.right)*.5f,z=(room.front+room.back)*.5f;
-    const float half=std::min(small?.25f:.48f,(room.right-room.left)*.13f);
-    const float depth=small?.065f:.095f;
     // Color and occupancy are stable across regeneration of unrelated rooms.
     const auto colored=penthouse?Material::LampRed:((seed/5u)&1u)?Material::Lamp:Material::LampAmber;
     const auto lens=seed%5u==0u?Material::LampOff:colored;
     const auto host=out.next;
-    out.BoxAt(x-half,ceiling-.08f,z-depth,x+half,ceiling,z+depth,lens);
-    out.target.parts.back().ceilingFixture=true;
+    CeilingDiffuser(out,x,z,ceiling,xScale,lens);
     if(lens!=Material::LampOff)
         out.target.lights.push_back({host,{{room.left,y,room.front},{room.right,ceiling,room.back}},
             {x,ceiling-.11f,z},lens});
@@ -151,7 +156,7 @@ void Bathroom(Sector& sector,const Definition& d,int level,unsigned wing,uint64_
     sector.parts.back().officeDoor=true;
     bath.Layer(room,ceiling,ceiling+.045f,Material::Ceiling);
     bath.Layer({shaft-.24f,9.70f,shaft+.24f,room.front},ceiling,ceiling+.045f,Material::Ceiling);
-    RoomLighting(bath,room,y,ceiling,d.seed+unsigned(level+1)+wing,false,true);
+    RoomLighting(bath,room,y,ceiling,d.seed+unsigned(level+1)+wing,false,d.xScale);
     const float basin=room.right-.37f/d.xScale,drain=room.left+.38f/d.xScale;
     const float fixtureZ=room.back-.34f;
     bath.BoxAt(drain-.20f/d.xScale,y,fixtureZ-.22f,drain+.20f/d.xScale,y+.42f,fixtureZ+.20f,Material::Ceramic);
@@ -437,8 +442,9 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
         e.Layer(hall,y+.012f,y+.031f,l<0?Material::Floor:Material::GreyCarpet,false);
         for(float x=hall.left+1.25f;x+1.16f<hall.right;x+=9.f){
             const auto lightHost=e.next;
-            e.BoxAt(x,ceiling-.09f,4.91f,x+1.16f,ceiling,5.15f,Material::Lamp,false);
-            sector.parts.back().ceilingFixture=true;
+            const float halfX=.6096f/d.xScale;
+            const float panelX=std::clamp(x+.58f,hall.left+halfX,hall.right-halfX);
+            CeilingDiffuser(e,panelX,5.03f,ceiling,d.xScale,Material::Lamp,false);
             sector.lights.push_back({lightHost,
                 {{x-1.f,y,3.18f},{x+2.15f,ceiling,5.66f}},
                 {x+.58f,ceiling-.10f,5.03f},Material::Lamp});
@@ -622,12 +628,13 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
         a.Layer(b,y+.006f,y+.018f,floorFinish,false);
         sector.mounts.push_back({floorHost,room.id,b,y+.018f});
         a.Layer(b,ceiling,ceiling+.05f,penthouse?Material::BlackCeiling:Material::Ceiling);
-        RoomLighting(a,b,y,ceiling,d.seed^room.variant^room.id,penthouse);
+        RoomLighting(a,b,y,ceiling,d.seed^room.variant^room.id,penthouse,d.xScale);
         if(room.use==Use::Lobby){
             for(float lx=b.left+3.f;lx<b.right-1.f;lx+=5.2f){
                 const uint64_t host=a.next;
-                a.BoxAt(lx-.60f,ceiling-.085f,4.45f,lx+.60f,ceiling,4.63f,Material::Lamp,false);
-                sector.parts.back().ceilingFixture=true;
+                const float halfX=.6096f/d.xScale;
+                const float panelX=std::clamp(lx,b.left+halfX,b.right-halfX);
+                CeilingDiffuser(a,panelX,4.53f,ceiling,d.xScale,Material::Lamp,false);
                 sector.lights.push_back({host,{{lx-1.8f,y,3.f},{lx+1.8f,ceiling,5.65f}},
                     {lx,ceiling-.09f,4.53f},Material::Lamp});
             }

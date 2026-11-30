@@ -210,14 +210,17 @@ WorldObject BuildingSession::Visual(const Part& part,int level)const{
         if(heroDeskProxyIds_.contains(part.id))o.enabled=false;
         if(part.officeDoor&&!worktop_->heroes[Mg2Worktop::Door].parts.empty())
             o.enabled=false;
-        if(part.ceilingFixture&&!worktop_->heroes[Mg2Worktop::CeilingFixture].parts.empty())
-            o.enabled=false;
         if(part.fireExtinguisher&&!worktop_->heroes[Mg2Worktop::Extinguisher].parts.empty())
             o.enabled=false;
         if(part.bathroomFixture&&!worktop_->heroes[Mg2Worktop::Toilet].parts.empty())
             o.enabled=false;
         if(part.technicalPlaceholder&&!worktop_->heroes[Mg2Worktop::ServerRack].parts.empty())
             o.enabled=false;
+    }
+    if(part.ceilingFixture){
+        const size_t lens=part.material==Material::Lamp?1u:part.material==Material::LampAmber?2u:
+            part.material==Material::LampRed?3u:0u;
+        o.material=fixtureMaterials_[lens];
     }
     // Internal steel-looking planar shaft walls in the corridor were
     // mistakenly rendered with glossy exterior metal. Their actual
@@ -360,6 +363,21 @@ void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t car
         materials_[i]=uint32_t(scene.materials.size());
         scene.materials.push_back(m);scene.materialNames.emplace_back(spec.name);
     }
+    // LEAN III-C: white rough diffuser on the existing structural box.
+    // Preserve colored emission and the independent RoomLight recipe.
+    constexpr std::array<Material,4> fixtureLenses{
+        Material::LampOff,Material::Lamp,Material::LampAmber,Material::LampRed};
+    for(size_t i=0;i<fixtureLenses.size();++i){
+        auto m=scene.materials[materials_[size_t(fixtureLenses[i])]];
+        m.colorRoughness={.92f,.92f,.90f,.92f};
+        m.emissionMetallic.w=0.f;
+        m.albedo=m.normal=m.metalRough=m.emissive=Invalid;
+        m.normalScale=0.f;m.macroVariation=0.f;
+        if(i==0)m.unlit=9u; // off: white matte surface under room lighting
+        fixtureMaterials_[i]=uint32_t(scene.materials.size());
+        scene.materials.push_back(m);
+        scene.materialNames.emplace_back("OASIS diffuseur plafond plat");
+    }
     // Publish structural opaque solids too; pane meshes remain translucent.
     scene.mg2ForestParts.push_back({mesh_,materials_[size_t(Material::Concrete)]});
     constexpr std::array<XMFLOAT4,4> light{{
@@ -383,6 +401,7 @@ void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t car
 }
 void BuildingSession::WriteLeanInventory(const Mg2Catalog& catalog)const{
     size_t rooms=0,parts=0,glass=0,fixtures=0,lights=0,roofLights=0,desks=0,meeting=0,doors=0,services=0;
+    size_t fixtureLit=0,fixtureOff=0;
     std::array<size_t,Mg2Worktop::HeroCount> heroes{};
     std::map<size_t,size_t> placed;
     for(const auto& sector:sectors_){
@@ -390,6 +409,9 @@ void BuildingSession::WriteLeanInventory(const Mg2Catalog& catalog)const{
         for(const auto& part:sector->parts){
             glass+=part.facade&&part.material==Material::Glass;
             fixtures+=part.ceilingFixture;doors+=part.officeDoor;
+            if(part.ceilingFixture){
+                if(part.material==Material::LampOff)++fixtureOff;else ++fixtureLit;
+            }
         }
         for(const auto& light:sector->lights){
             if(light.position.y>definition_.Elevation(definition_.floors))++roofLights;else ++lights;
@@ -410,6 +432,9 @@ void BuildingSession::WriteLeanInventory(const Mg2Catalog& catalog)const{
     char line[512];
     std::snprintf(line,sizeof(line),"lean_inventory letter=%llu rooms=%zu parts=%zu glass=%zu desk_hosts=%zu meeting_hosts=%zu doors=%zu fixtures=%zu interior_lights=%zu roof_lights=%zu services=%zu\r\n",
         static_cast<unsigned long long>(definition_.id),rooms,parts,glass,desks,meeting,doors,fixtures,lights,roofLights,services);
+    DiagnosticLine(line);
+    std::snprintf(line,sizeof(line),"lean3_fixture letter=%llu panels=%zu lit=%zu off=%zu hero_instances=%zu shared_box=1 width_mm=1219.2 depth_mm=609.6 thickness_mm=3\r\n",
+        static_cast<unsigned long long>(definition_.id),fixtures,fixtureLit,fixtureOff,heroes[Mg2Worktop::CeilingFixture]);
     DiagnosticLine(line);
     for(size_t i=0;i<heroes.size();++i){
         std::snprintf(line,sizeof(line),"lean_hero letter=%llu slot=%zu instances=%zu\r\n",static_cast<unsigned long long>(definition_.id),i,heroes[i]);
@@ -592,7 +617,7 @@ BuildingSession::SectorHeroRecipe BuildingSession::BuildHeroRecipe(const Buildin
     std::unordered_map<uint64_t,std::vector<const Buildings::Part*>> roomParts;
     std::unordered_map<uint64_t,std::vector<const Buildings::Mount*>> roomMounts;
     for(const auto& part:sector->parts)
-        if(part.room&&(part.officeDoor||part.ceilingFixture))roomParts[part.room].push_back(&part);
+        if(part.room&&part.officeDoor)roomParts[part.room].push_back(&part);
     for(const auto& mount:sector->mounts)roomMounts[mount.room].push_back(&mount);
     for(const auto& room:sector->rooms){
         auto& recipe=result.rooms[room.id];
@@ -689,10 +714,6 @@ BuildingSession::SectorHeroRecipe BuildingSession::BuildHeroRecipe(const Buildin
                         addHero(Mg2Worktop::Door,{lo.x,lo.y,lo.z},0.f,true,0.f);
                     }
                 }
-                if(part.ceilingFixture)
-                    addHero(Mg2Worktop::CeilingFixture,
-                        {(lo.x+hi.x)*.5f,hi.y-worktop_->heroes[Mg2Worktop::CeilingFixture].upper.y,
-                         (lo.z+hi.z)*.5f},0.f,part.material!=Material::LampOff);
             }
             if(sector->level==-1){
                 // Rack face is glTF +Z, but loader maps it to ENGINE -Z.
@@ -753,8 +774,7 @@ BuildingSession::SectorHeroRecipe BuildingSession::BuildHeroRecipe(const Buildin
         result.hall.push_back({uint32_t(kind),position,yaw,lit,portalYaw});
     };
             for(const auto& part:sector->parts){
-                if(part.room||!(part.officeDoor||part.fireExtinguisher||
-                                 part.ceilingFixture))continue;
+                if(part.room||!(part.officeDoor||part.fireExtinguisher))continue;
                 const auto& lo=part.bounds.lo;
                 const auto& hi=part.bounds.hi;
                 const Point p{(lo.x+hi.x)*.5f,lo.y,(lo.z+hi.z)*.5f};
@@ -773,10 +793,6 @@ BuildingSession::SectorHeroRecipe BuildingSession::BuildHeroRecipe(const Buildin
                     }else{
                         hallHero(Mg2Worktop::Door,{lo.x,lo.y,hi.z},1.570796327f);
                     }
-                }else if(part.ceilingFixture){
-                    hallHero(Mg2Worktop::CeilingFixture,
-                        {p.x,hi.y-worktop_->heroes[Mg2Worktop::CeilingFixture].upper.y,p.z},
-                        0.f,part.material!=Material::LampOff);
                 }
             }
             // No sanitary placements: the physical hosts have been removed.

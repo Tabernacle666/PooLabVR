@@ -421,7 +421,7 @@ void Mg2Catalog::PrepareGeometry(){
     // optional catalogue. Decoded GLBs are kept and reused for real placement.
     DiagnosticLine("mg2_hero_preflight=begin\r\n");
     for(size_t i=0;i<MandatoryHeroKeys.size();++i){
-        if(i==Mg2Worktop::Toilet||i==Mg2Worktop::Sink||i==Mg2Worktop::Mirror||i==Mg2Worktop::Soap||i==Mg2Worktop::ServerRack||i==Mg2Worktop::ServicePipe||i==Mg2Worktop::CableBundle)continue;
+        if(i==Mg2Worktop::CeilingFixture||i==Mg2Worktop::Toilet||i==Mg2Worktop::Sink||i==Mg2Worktop::Mirror||i==Mg2Worktop::Soap||i==Mg2Worktop::ServerRack||i==Mg2Worktop::ServicePipe||i==Mg2Worktop::CableBundle)continue;
         const auto key=MandatoryHeroKeys[i];
         char progress[320];
         std::snprintf(progress,sizeof(progress),"mg2_hero_preflight_asset=%.*s\r\n",
@@ -787,7 +787,7 @@ Mg2Worktop Mg2Catalog::AppendWorktop(SceneData& scene){
     DiagnosticLine("mg2_hero_recipe=ready\r\n");
     MarkDiagnosticStartupProgress();
     for(size_t i=0;i<MandatoryHeroKeys.size();++i){
-        if(i==Mg2Worktop::Toilet||i==Mg2Worktop::Sink||i==Mg2Worktop::Mirror||i==Mg2Worktop::Soap||i==Mg2Worktop::ServerRack||i==Mg2Worktop::ServicePipe||i==Mg2Worktop::CableBundle)continue;
+        if(i==Mg2Worktop::CeilingFixture||i==Mg2Worktop::Toilet||i==Mg2Worktop::Sink||i==Mg2Worktop::Mirror||i==Mg2Worktop::Soap||i==Mg2Worktop::ServerRack||i==Mg2Worktop::ServicePipe||i==Mg2Worktop::CableBundle)continue;
         const std::string key(MandatoryHeroKeys[i]);
         char progress[256];
         std::snprintf(progress,sizeof(progress),"mg2_hero_prepare asset=%s\r\n",key.c_str());
@@ -855,18 +855,6 @@ Mg2Worktop Mg2Catalog::AppendWorktop(SceneData& scene){
             result.doorFrameParts=std::move(fixed);
             result.heroes[i].parts=std::move(leaf);
             DiagnosticLine("mg2_door_split=fixed_frame_leaf_only\r\n");
-        }
-        if(i==Mg2Worktop::CeilingFixture){
-            result.unlitFixture=model;
-            for(auto& part:result.unlitFixture){
-                auto material=scene.materials.at(part.material);
-                material.emissionMetallic.x=material.emissionMetallic.y=material.emissionMetallic.z=0.f;
-                material.emissive=Invalid;
-                const auto name=scene.materialNames.at(part.material);
-                part.material=uint32_t(scene.materials.size());
-                scene.materials.push_back(material);
-                scene.materialNames.push_back(name);
-            }
         }
         std::snprintf(progress,sizeof(progress),"mg2_hero_ready asset=%s\r\n",key.c_str());
         DiagnosticLine(progress);
