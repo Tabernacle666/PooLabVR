@@ -11,6 +11,7 @@
 #include "Assets.h"
 #include "InputSystem.h"
 #include "VrInputMapping.h"
+#include "VehicleEngineAudio.h"
 #include "VehicleBikeSession.h"
 #include "VehicleBigRedSession.h"
 #include "VehicleTruckSession.h"
@@ -2786,6 +2787,8 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
     DiagnosticLine(graphics.StartupCacheReport());
     MarkDiagnosticStartupProgress();
 
+    VehicleLab::VehicleEngineAudio engineAudio(VehicleSession::SoundModel);
+    auto audioStatus=VehicleLab::VehicleEngineAudio::Status::Starting;
     std::string samples;
     if(demo)samples.reserve(640*72*32);
     int64_t lastSubmit=0;
@@ -2801,7 +2804,11 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
             if(!exitInitiated){xr.RequestExit();exitInitiated=true;exitTime=GetTickCount64();}
             if(GetTickCount64()-exitTime>=2500)break;
         }
-        if(!xr.Running()){Sleep(5);continue;}
+        if(!xr.Running()){
+            engineAudio.Update({});
+            Sleep(5);
+            continue;
+        }
 
         XRFrame frame;
         MarkSession(SessionStage::Begin);
@@ -2809,6 +2816,14 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
         sessionFrame.store(frame.input.frameId,std::memory_order_relaxed);
         double prepareMs=0.,renderMs=0.;
         const bool wanted=frame.render&&!exitInitiated;
+        engineAudio.Update(submitted&&wanted&&frame.input.focused ?
+                           vehicle.EngineSound() : VehicleLab::EngineTelemetry{});
+        const auto currentAudioStatus=engineAudio.CurrentStatus();
+        if(currentAudioStatus!=audioStatus){
+            audioStatus=currentAudioStatus;
+            DiagnosticLine(audioStatus==VehicleLab::VehicleEngineAudio::Status::Playing ?
+                           "vehicle_audio=xaudio2_procedural_48khz\r\n" : "vehicle_audio=unavailable\r\n");
+        }
         if(wanted){
             world.SetViewer(frame.input.head.p.x,frame.input.head.p.z);
             MarkSession(SessionStage::Prepare);
@@ -2850,6 +2865,7 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
             }
         }
     }
+    engineAudio.Update({});
     MarkSession(SessionStage::Shutdown);
     graphics.WaitIdle();
     graphics.UnloadScene();

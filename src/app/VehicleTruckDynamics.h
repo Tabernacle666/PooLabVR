@@ -15,7 +15,7 @@ constexpr double TruckGearRatio(Ford::Gear gear){
 
 struct TruckDynamics {
     static constexpr double Idle=750.*Ford::pi/30.;
-    double x{},z{},yaw{},speed{},engine{Idle},distance{};
+    double x{},z{},yaw{},speed{},engine{Idle},distance{},combustionLoad{};
     Ford::Gear gear{Ford::Gear::Neutral};
 
     // Same full-size rolling radius and 39:11 as the exported chassis.
@@ -30,8 +30,9 @@ struct TruckDynamics {
         const double rpm=Rpm();
         const double torque=std::max(0.,325.-110.*std::pow((rpm-2000.)/2400.,2));
         const double idleTorque=Clamp((Idle-engine)*3.1+17.,0.,105.);
-        engine=std::clamp(engine+TruckTick*(input.throttle*torque*Clamp((4500.-rpm)/350.,0.,1.)+
-                   idleTorque-12.-.065*engine-transmitted)/1.4,0.,4750.*Ford::pi/30.);
+        const double combustionTorque=input.throttle*torque*Clamp((4500.-rpm)/350.,0.,1.)+idleTorque;
+        combustionLoad=combustionTorque/325.;
+        engine=std::clamp(engine+TruckTick*(combustionTorque-12.-.065*engine-transmitted)/1.4,0.,4750.*Ford::pi/30.);
         const double drive=transmitted*ratio*.87/Ford::axleZ;
         const double brake=10500.*input.brake+144.+.8*speed*speed;
         const double freeSpeed=speed+drive*TruckTick/mass;

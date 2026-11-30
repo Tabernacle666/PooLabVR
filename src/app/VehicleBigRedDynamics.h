@@ -33,7 +33,7 @@ struct AtcDynamics {
     static constexpr double Tick=1./120.;
     static constexpr double radius=.3175;
     static constexpr double idle=1400.*Pi/30.;
-    double x{},z{},yaw{},speed{},engine{idle};
+    double x{},z{},yaw{},speed{},engine{idle},combustionLoad{};
     AtcGear gear{AtcGear::Neutral};
 
     // Dry mass is 184 kg. Loaded mass, clutch engagement and torque curve
@@ -49,8 +49,9 @@ struct AtcDynamics {
         const double coupling=std::clamp((engine-sync)*.33,-cap,cap)*(reduction>0.);
         const double idleTorque=Clamp((idle-engine)*.7+2.7,0.,9.);
         const double torque=std::max(0.,22.-14.*std::pow((rpm-4700.)/4000.,2));
-        engine=std::clamp(engine+Tick*(input.throttle*torque*Clamp((7800.-rpm)/400.,0.,1.)
-                    +idleTorque-1.7-.0065*engine-coupling)/.19,0.,8000.*Pi/30.);
+        const double combustionTorque=input.throttle*torque*Clamp((7800.-rpm)/400.,0.,1.)+idleTorque;
+        combustionLoad=combustionTorque/22.;
+        engine=std::clamp(engine+Tick*(combustionTorque-1.7-.0065*engine-coupling)/.19,0.,8000.*Pi/30.);
         const double thrust=direction*coupling*reduction*.85/radius;
         const double resist=38.+.58*speed*speed+1400.*input.front+850.*input.rear;
         const double freeSpeed=speed+thrust*Tick/266.;

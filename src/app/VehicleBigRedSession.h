@@ -1,4 +1,5 @@
 #pragma once
+#include "VehicleEngineDsp.h"
 #include "ATC250ES85Rig.h"
 #include "VehicleBigRedDynamics.h"
 #include "PermanentTerrain.h"
@@ -184,6 +185,10 @@ public:
     void Start(){running_=true;}
     bool Complete() const{return demo_&&ticks_>=unsigned(AtcDemoSeconds/AtcDynamics::Tick);}
     double Elapsed() const{return ticks_*AtcDynamics::Tick;}
+    static constexpr EngineModel SoundModel = EngineModel::BigRed250;
+    EngineTelemetry EngineSound() const {
+        return {float(vehicle_.Rpm()), float(command_.throttle), float(vehicle_.combustionLoad)};
+    }
     const AtcDynamics& State() const{return vehicle_;}
 };
 } // namespace OASIS::VehicleLab

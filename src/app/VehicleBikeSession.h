@@ -1,4 +1,5 @@
 #pragma once
+#include "VehicleEngineDsp.h"
 #include "PermanentTerrain.h"
 #include "VehicleBikeDynamics.h"
 #include "VrInputMapping.h"
@@ -187,6 +188,10 @@ public:
     void Start() {running_=true;}
     bool Complete() const {return demo_ && ticks_>=unsigned(BikeDemoSeconds/BikeDynamics::Tick);}
     double Elapsed() const {return ticks_*BikeDynamics::Tick;}
+    static constexpr EngineModel SoundModel = EngineModel::XL500R;
+    EngineTelemetry EngineSound() const {
+        return {float(bike_.Rpm()), float(demand_.throttle), float(bike_.combustionLoad)};
+    }
     const BikeDynamics& State() const {return bike_;}
 };
 } // namespace OASIS::VehicleLab

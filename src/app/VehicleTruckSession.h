@@ -1,4 +1,5 @@
 #pragma once
+#include "VehicleEngineDsp.h"
 #include "VehicleTruckDynamics.h"
 #include "PermanentTerrain.h"
 #include "VrInputMapping.h"
@@ -188,6 +189,10 @@ public:
     void Start(){running_=true;}
     bool Complete() const{return demo_&&ticks_>=unsigned(TruckDemoSeconds/TruckTick);}
     double Elapsed() const{return ticks_*TruckTick;}
+    static constexpr EngineModel SoundModel = EngineModel::Ford300;
+    EngineTelemetry EngineSound() const {
+        return {float(truck_.Rpm()), float(command_.throttle), float(truck_.combustionLoad)};
+    }
     const TruckDynamics& State() const{return truck_;}
 };
 

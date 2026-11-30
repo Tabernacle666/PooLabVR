@@ -80,3 +80,13 @@ La M5OD-R2 utilise 3,90 / 2,25 / 1,49 / 1,00 / 0,80 et 3,39 en marche arrière. 
 Depuis la racine du worktree, lancer `pull_compile_run.bat drive bike`. Orienter le casque et les poignets comme en position de conduite, puis cliquer le stick gauche pour recentrer au besoin. Au point mort, presser l'embrayage et pousser le stick gauche vers le bas pour passer en première. Relâcher progressivement la gâchette en ouvrant les gaz. Une fois l'essai terminé, lancer `run.bat demo bike`. Le scénario de 25 secondes écrit le journal `diagnostics/sessions/*-demo-*/OASIS.log`, avec les lignes `bike_frame` et `bike_end`. Le lanceur conserve les journaux localement.
 
 Vérifier les cinq réductions à régime connu, l'absence de traction au neutre, le démarrage progressif à l'embrayage, les deux freins, la perte de suivi et la continuité de la chaîne. Faire ensuite une session Quest avec démarrage, changements de rapports, freinage et arrêt. Relever le temps de frame et confirmer l'échelle de déplacement et le braquage en stéréo.
+
+## Son moteur procédural
+
+Les modes `drive` et `demo` utilisent les mêmes profils acoustiques. La simulation à 120 Hz fournit le régime du vilebrequin, l’ouverture des gaz et le couple de combustion normalisé. Le DSP interpole ces valeurs et produit le son à 48 kHz sur un thread CPU dédié à XAudio2. Le journal indique `vehicle_audio=xaudio2_procedural_48khz` quand la voix démarre ou `vehicle_audio=unavailable` si elle échoue.
+
+`src/app/VehicleEngineDsp.cpp` regroupe les trois profils. Le cylindre émet une impulsion par cycle de 720°. Le Ford répartit ses six impulsions selon l’ordre 1–5–3–6–2–4. Le bloc, l’admission et le silencieux transforment séparément ces impulsions. Les dimensions acoustiques, les amortissements et les gains sont des réglages de labo. Les plages de régime et les commandes viennent de la simulation existante.
+
+Pour étalonner à l’oreille, maintenir un régime stable au neutre, puis retrouver ce régime en charge. Comparer la réponse à la fermeture des gaz ainsi que les trois ralentis. Le rendu actuel est mono centré.
+
+[Ordre d’allumage du Ford 4,9 L](https://charm.li/Ford/1994/F%20150%202WD%20Pickup%20L6-300%204.9L/Repair%20and%20Diagnosis/Powertrain%20Management/Ignition%20System/Firing%20Order/Specifications/)

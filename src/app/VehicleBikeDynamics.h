@@ -12,7 +12,7 @@ struct BikeDynamics {
     static constexpr double Tick = 1. / 120.;
     static constexpr double Wheelbase = 1.405;
     static constexpr double Idle = 1200. * Pi / 30.;
-    double x{}, z{}, yaw{}, speed{}, engine{Idle};
+    double x{}, z{}, yaw{}, speed{}, engine{Idle}, combustionLoad{};
     Gear gear{Gear::Neutral};
 
     double Step(const BikeCommand& input, double minX, double maxX, double minZ, double maxZ) {
@@ -29,7 +29,9 @@ struct BikeDynamics {
         const double torqueCurve = std::clamp(39. - 22. * std::pow((rpm - 4750.) / 3900., 2), 0., 39.);
         const double limiter = std::clamp((7600. - rpm) / 350., 0., 1.);
         const double idleTorque = std::clamp((Idle - engine) * .95 + 2.6, 0., 13.);
-        const double engineTorque = input.throttle * torqueCurve * limiter + idleTorque - (1.8 + .006 * engine);
+        const double combustionTorque = input.throttle * torqueCurve * limiter + idleTorque;
+        combustionLoad = combustionTorque / 39.;
+        const double engineTorque = combustionTorque - (1.8 + .006 * engine);
         engine = std::clamp(engine + (engineTorque - clutchTorque) / engineInertia * Tick, 0., 7900. * Pi / 30.);
 
         const double force = clutchTorque * reduction * .90 / radius;
