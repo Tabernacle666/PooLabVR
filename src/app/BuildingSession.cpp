@@ -866,6 +866,7 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
     struct Pending {uint64_t room;size_t first,count;};
     std::vector<Pending> pending;
     std::vector<WorldObject> added;
+    size_t hallSections=0,hallAwake=0,hallSleeping=0,hallHeroesAwake=0;
     for(const auto& sector:sectors_){
         const float floor=definition_.Elevation(sector->level);
         for(const auto& room:sector->rooms){
@@ -1168,22 +1169,91 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
             }
             if(added.size()!=start)pending.push_back({room.id,start,added.size()-start});
         }
-        // Corridors, washrooms and exposed technical services are outside
-        // sector->rooms. They must share the exact same resident dressing
-        // lifecycle rather than leave their original prism proxies in view.
+        // LEAN III-H: split only hall dressing into stable 10 m world-X sections.
+        // Structure, room recipes, collision, lighting and services remain unchanged.
         const uint64_t hallKey=HallDecorKey(definition_.id,sector->level);
-        // Corridors and bathrooms follow the same visible-floor residency
-        // as their rooms. Roof equipment belongs to the real exterior.
-        const bool hallResident=sector->level==definition_.floors-1||
+        const bool forceHall=forceRoomDecor_.contains(hallKey);
+        const bool roofFloor=sector->level==definition_.floors-1;
+        const bool hallResident=roofFloor||forceHall||
             std::ranges::any_of(sector->rooms,[&](const auto& room){
                 return residentRooms_.contains(room.id);
-            })||forceRoomDecor_.contains(hallKey);
-        const auto existingHall=roomDecor_.find(hallKey);
-        if(!hallResident){
-            // An offscreen floor's prior hall assets are retired below.
-        }else if(existingHall!=roomDecor_.end()&&!rebuild&&!forceRoomDecor_.contains(hallKey)){
-            keep.insert(hallKey);
-        }else{
+            });
+        constexpr float sectionMeters=10.f;
+        const float widthMeters=definition_.width*definition_.xScale;
+        const float top=definition_.Elevation(sector->level+1);
+        const auto& hall=heroRecipes_.at(size_t(sector->level+1)).hall;
+        std::map<int,std::vector<const HeroPlacement*>> sections;
+        for(const auto& item:hall){
+            const float x=item.position.x*definition_.xScale;
+            // Out-of-envelope anchors and invalid coordinates retain the floor owner.
+            int section=-1;
+            if(std::isfinite(x)&&x>=0.f&&x<widthMeters&&x/sectionMeters<65280.f)
+                section=int(x/sectionMeters);
+            sections[section].push_back(&item);
+        }
+        if(roofFloor&&!worktop_->rooftopHvac.empty())sections.try_emplace(-1);
+        const bool inside=view.x>=-.5f/definition_.xScale&&
+            view.x<=definition_.width+.5f/definition_.xScale&&
+            view.z>=-.5f&&view.z<=definition_.depth+.5f&&
+            view.y>=definition_.Elevation(-1)-.5f&&
+            view.y<=definition_.Elevation(definition_.floors)+.5f;
+        const bool damaged=std::ranges::any_of(plan_.damage,[&](const auto& damage){
+            return DamageLevel(damage)==sector->level;
+        });
+        const bool conservative=inside||!roomForward_||roomViewFarMeters_<=0.f||
+            damaged||!breaches_.empty()||!activeBreaches_.empty();
+        for(const auto& [section,items]:sections){
+            // Low 16 bits are reserved by HallDecorKey; 0xf1 remains the
+            // historical roof/unknown owner, 0x100..0xffff are section owners.
+            const uint64_t key=section<0?hallKey:
+                ((hallKey&~0xffffull)|uint64_t(0x100+section));
+            const bool existing=roomDecor_.contains(key);
+            if(forceHall){
+                forceRoomDecor_.insert(key);
+                dormantDecor_.erase(key);
+            }
+            const bool forced=forceRoomDecor_.contains(key);
+            bool needed=forced||(hallResident&&(section<0||roofFloor||conservative));
+            if(!needed&&hallResident){
+                const float left=float(section)*sectionMeters/definition_.xScale;
+                const float right=std::min(definition_.width,
+                    float(section+1)*sectionMeters/definition_.xScale);
+                // Pad for props spanning a section boundary, including door
+                // frames. A resident room touching a section always wakes it.
+                const float pad=2.f/definition_.xScale;
+                needed=std::ranges::any_of(sector->rooms,[&](const auto& room){
+                    return residentRooms_.contains(room.id)&&
+                        room.bounds.right>=left-pad&&room.bounds.left<=right+pad;
+                });
+                const float dx=(view.x-std::clamp(view.x,left,right))*definition_.xScale;
+                const float dz=view.z-std::clamp(view.z,0.f,definition_.depth);
+                const float vertical=existing?5.5f:4.f;
+                const float reachNear=existing?20.f:16.f;
+                needed|=view.y>=floor-vertical&&view.y-EyeHeight<=top+vertical&&
+                    dx*dx+dz*dz<=reachNear*reachNear;
+                if(!needed){
+                    // Same conservative stereo cone, hysteresis and approach lead
+                    // as window-room residency; use the full section envelope.
+                    const Point center{(left+right)*.5f,(floor+top)*.5f,definition_.depth*.5f};
+                    const auto delta=Scale(Sub(Scene(center),head),1.f/units);
+                    const float radius=.5f*Length({
+                        (right-left)*definition_.xScale,top-floor,definition_.depth})+2.f;
+                    const float distance2=Dot(delta,delta);
+                    const float depth=Dot(delta,*roomForward_);
+                    const float margin=existing?4.f:2.f;
+                    const float reach=roomViewFarMeters_+radius+margin+5.f;
+                    const float aperture=std::max(0.f,depth)*1.90f+radius+margin;
+                    needed=depth>=-radius-margin&&distance2<=reach*reach&&
+                        std::max(0.f,distance2-depth*depth)<=aperture*aperture;
+                }
+            }
+            ++hallSections;
+            if(!needed){++hallSleeping;continue;}
+            ++hallAwake;
+            hallHeroesAwake+=items.size();
+            if(existing&&!rebuild&&!forced){
+                keep.insert(key);continue;
+            }
             const size_t hallStart=added.size();
             const auto hallHero=[&](Mg2Worktop::HeroSlot kind,Point p,float yaw,
                                    bool lit=true,float portalYaw=0.f){
@@ -1208,7 +1278,7 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
             };
             // Place the actual PBR-ready HVAC meshes over their geometry
             // source's stable roof pads, not in a synthetic room coordinate.
-            if(sector->level==definition_.floors-1&&!worktop_->rooftopHvac.empty()){
+            if(section<0&&sector->level==definition_.floors-1&&!worktop_->rooftopHvac.empty()){
                 const float roof=definition_.Elevation(definition_.floors)+.265f;
                 for(unsigned wing=0;wing<2u;++wing){
                     const float x=wing?definition_.width-2.75f:9.44f;
@@ -1224,10 +1294,10 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
                     }
                 }
             }
-            for(const auto& item:heroRecipes_.at(size_t(sector->level+1)).hall)
-                hallHero(static_cast<Mg2Worktop::HeroSlot>(item.kind),item.position,item.yaw,item.lit,item.portalYaw);
+            for(const auto* item:items)
+                hallHero(static_cast<Mg2Worktop::HeroSlot>(item->kind),item->position,item->yaw,item->lit,item->portalYaw);
             if(added.size()!=hallStart)
-                pending.push_back({hallKey,hallStart,added.size()-hallStart});
+                pending.push_back({key,hallStart,added.size()-hallStart});
         }
     }
     std::vector<uint64_t> removed;
@@ -1245,6 +1315,11 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
         forceRoomDecor_.clear();
         return;
     }
+    char hallLine[256];
+    std::snprintf(hallLine,sizeof(hallLine),
+        "lean3_hall_sections letter=%llu sections=%zu awake=%zu sleeping=%zu heroes_awake=%zu\r\n",
+        static_cast<unsigned long long>(definition_.id),hallSections,hallAwake,hallSleeping,hallHeroesAwake);
+    DiagnosticLine(hallLine);
     const std::vector<WorldRegistry::Change> changes;
     std::vector<WorldRegistry::RouteIdentity> revived(added.size());
     for(const auto& item:pending){
