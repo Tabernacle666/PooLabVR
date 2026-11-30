@@ -125,11 +125,16 @@ bool WorldRegistry::EraseCanopyPlant(uint64_t identity){
 }
 std::vector<uint64_t> WorldRegistry::ApplyBatch(std::span<const Change> changes,
         std::span<const uint64_t> removed,std::span<const WorldObject> objects,
-        std::span<const uint64_t> stableIdentities) {
+        std::span<const uint64_t> stableIdentities,
+        std::span<const RouteIdentity> revived,bool compactRemoved) {
     if(!stableIdentities.empty()&&stableIdentities.size()!=objects.size())
         Fail("Territorial identity count mismatch");
-    if(objects.size()>uint64_t(0x80000000u-nextRenderId_)||
-       (stableIdentities.empty()&&objects.size()>(1ull<<63)-nextIdentity_))
+    if(!revived.empty()&&(revived.size()!=objects.size()||!stableIdentities.empty()))
+        Fail("Building dormant identity count mismatch");
+    size_t fresh=objects.size();
+    for(const auto& token:revived)if(token.identity)--fresh;
+    if(fresh>uint64_t(0x80000000u-nextRenderId_)||
+       (stableIdentities.empty()&&fresh>(1ull<<63)-nextIdentity_))
         Fail("World registry identity range exhausted");
 
     struct TileEdits {
@@ -168,17 +173,29 @@ std::vector<uint64_t> WorldRegistry::ApplyBatch(std::span<const Change> changes,
     auto identity=nextIdentity_;
     auto renderId=nextRenderId_;
     std::unordered_set<uint64_t> batchIdentities;
-    if(!stableIdentities.empty())batchIdentities.reserve(objects.size());
+    if(!stableIdentities.empty()||!revived.empty())batchIdentities.reserve(objects.size());
+    std::unordered_set<uint32_t> revivedRenderIds;
     for(size_t i=0;i<objects.size();++i){
         const auto& object=objects[i];
-        const auto id=stableIdentities.empty()?identity++:stableIdentities[i];
-        if(!stableIdentities.empty()&&(!(id&(1ull<<63))||owners_.contains(id)||
-           !batchIdentities.insert(id).second))Fail("Duplicate or invalid territorial identity");
+        const auto token=revived.empty()?RouteIdentity{}:revived[i];
+        uint64_t id{};
+        uint32_t drawId{};
+        if(token.identity){
+            if(token.identity>=nextIdentity_||!token.renderId||token.renderId>=nextRenderId_||
+               owners_.contains(token.identity)||!batchIdentities.insert(token.identity).second||
+               !revivedRenderIds.insert(token.renderId).second)
+                Fail("Duplicate or invalid dormant building identity");
+            id=token.identity;drawId=token.renderId;
+        }else{
+            id=stableIdentities.empty()?identity++:stableIdentities[i];
+            if(!stableIdentities.empty()&&(!(id&(1ull<<63))||owners_.contains(id)||
+               !batchIdentities.insert(id).second))Fail("Duplicate or invalid territorial identity");
+            drawId=renderId++;
+        }
         const auto key=TileOf(object);
-        edits[key].added.push_back(Record(object,id,renderId));
+        edits[key].added.push_back(Record(object,id,drawId));
         identities.push_back(id);
         moved.emplace_back(id,key);
-        ++renderId;
     }
 
     // Remove cross-tile identities before inserting at the destination. The
@@ -190,15 +207,23 @@ std::vector<uint64_t> WorldRegistry::ApplyBatch(std::span<const Change> changes,
             continue;
         }
         auto tile=CopyTile(key);
+        const auto oldSlots=tile.objects.size();
         std::erase_if(tile.objects,[&](GpuResidentTileObject& record){
-            if(edit.removed.contains(record.identity))return true;
+            if(edit.removed.contains(record.identity)||
+               (compactRemoved&&!edit.removed.empty()&&!record.identity))return true;
             if(auto patch=edit.patched.find(record.identity);patch!=edit.patched.end())
                 record=patch->second;
             return false;
         });
         tile.objects.insert(tile.objects.end(),edit.added.begin(),edit.added.end());
         if(tile.objects.empty())cache_.RemoveTile(key);
-        else cache_.UpsertTile(std::move(tile));
+        else{
+            // Building-only residency transitions shrink the actual slots.
+            // Remove/Upsert issues a fresh monotonic topology generation.
+            if(compactRemoved&&!edit.removed.empty()&&tile.objects.size()<oldSlots)
+                cache_.RemoveTile(key);
+            cache_.UpsertTile(std::move(tile));
+        }
     }
     for(uint64_t id:removed){owners_.erase(id);ForgetCanopyRoute(id);}
     for(const auto& [id,key]:moved)owners_.insert_or_assign(id,key);

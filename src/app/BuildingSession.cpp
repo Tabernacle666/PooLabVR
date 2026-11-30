@@ -250,6 +250,9 @@ WorldObject BuildingSession::Visual(const Part& part,int level)const{
 }
 void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t carpetNormal,const Mg2Worktop* worktop,const Mg2ArchitecturalPalette* pbr){
     resident_.clear();
+    dormantParts_.clear();
+    dormantDecor_.clear();
+    dormantWorktops_.clear();
     partByRenderId_.clear();
     residentRooms_.clear();
     heroDeskProxyIds_.clear();
@@ -486,7 +489,10 @@ void BuildingSession::PrepareRooms(WorldRegistry& world,XMFLOAT3 from,XMFLOAT3 t
                     b.hi.y-b.lo.y,b.hi.z-b.lo.z});
                 const bool alreadyResident=residentRooms_.contains(part.paneRoom);
                 const float margin=alreadyResident?4.f:2.f;
-                const float reach=roomViewFarMeters_+paneRadius+margin;
+                // Five metres of approach lead, without shrinking the
+                // original stereo cone or removing any visible-room recipe.
+                constexpr float wakeLead=5.f;
+                const float reach=roomViewFarMeters_+paneRadius+margin+wakeLead;
                 // 62-degree half-angle encloses the union of both eyes plus
                 // a margin. Geometry behind a wall remains depth-occluded.
                 const float aperture=std::max(0.f,depth)*1.90f+paneRadius+margin;
@@ -519,9 +525,16 @@ void BuildingSession::PrepareRooms(WorldRegistry& world,XMFLOAT3 from,XMFLOAT3 t
         if(sectorChanged)changed.push_back(sector.get());
     }
     if(changed.empty()&&requested.size()==residentRooms_.size())return;
+    const auto previousRooms=residentRooms_.size();
     residentRooms_.swap(requested);
     Publish(world,changed,true);
     ++publicationRevision_;
+    char line[256];
+    std::snprintf(line,sizeof(line),
+        "lean2_dormancy letter=%llu rooms_before=%zu rooms_after=%zu dormant_parts=%zu changed_sectors=%zu\r\n",
+        static_cast<unsigned long long>(definition_.id),previousRooms,residentRooms_.size(),
+        dormantParts_.size(),changed.size());
+    DiagnosticLine(line);
 }
 std::optional<Mount> BuildingSession::WorktopSupport(const Mount& mount,int level)const{
     if(!worktop_||!worktop_->Has(mount.surface)||
@@ -808,6 +821,8 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
     // Only structural geometry changes or an explicit FIX-ROOM request may
     // rebuild an existing room's props.
     const bool rebuild=roomDecorGeometryRevision_!=geometryRevision_;
+    if(rebuild)dormantDecor_.clear();
+    for(const auto key:forceRoomDecor_)dormantDecor_.erase(key);
     roomDecorRevision_=publicationRevision_;
     roomDecorGeometryRevision_=geometryRevision_;
     constexpr float units=OasisSceneUnitsPerMeter;
@@ -1182,6 +1197,11 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
     std::vector<uint64_t> removed;
     for(auto it=roomDecor_.begin();it!=roomDecor_.end();){
         if(keep.contains(it->first)){++it;continue;}
+        if(!rebuild&&!forceRoomDecor_.contains(it->first)){
+            auto& tokens=dormantDecor_[it->first];
+            tokens.clear();
+            for(const auto handle:it->second.handles)tokens.push_back(world.IdentityForDormancy(handle));
+        }
         removed.insert(removed.end(),it->second.handles.begin(),it->second.handles.end());
         it=roomDecor_.erase(it);
     }
@@ -1190,7 +1210,15 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
         return;
     }
     const std::vector<WorldRegistry::Change> changes;
-    const auto handles=world.ApplyBatch(changes,removed,added);
+    std::vector<WorldRegistry::RouteIdentity> revived(added.size());
+    for(const auto& item:pending){
+        const auto old=dormantDecor_.find(item.room);
+        if(old==dormantDecor_.end())continue;
+        if(old->second.size()==item.count)
+            std::copy(old->second.begin(),old->second.end(),revived.begin()+item.first);
+        dormantDecor_.erase(old);
+    }
+    const auto handles=world.ApplyBatch(changes,removed,added,{},revived,true);
     for(const auto& item:pending){
         RoomDecorResident state;
         state.handles.assign(handles.begin()+item.first,handles.begin()+item.first+item.count);
@@ -1261,13 +1289,24 @@ void BuildingSession::StreamWorktops(WorldRegistry& world,XMFLOAT3 head){
             ++it;
         }else{
             showPlaceholder(item,true);
+            auto& asleep=dormantWorktops_[it->first];
+            asleep.mount=item.mount;asleep.routes.clear();
+            for(const auto handle:item.handles)asleep.routes.push_back(world.IdentityForDormancy(handle));
             removed.insert(removed.end(),item.handles.begin(),item.handles.end());
             it=worktops_.erase(it);
         }
     }
     for(const auto& entry:pending)showPlaceholder(entry.item,false);
     if(changes.empty()&&removed.empty()&&added.empty())return;
-    const auto handles=world.ApplyBatch(changes,removed,added);
+    std::vector<WorldRegistry::RouteIdentity> revived(added.size());
+    for(const auto& entry:pending){
+        const auto old=dormantWorktops_.find(entry.item.mount.host);
+        if(old==dormantWorktops_.end())continue;
+        if(old->second.mount==entry.item.mount&&old->second.routes.size()==entry.count)
+            std::copy(old->second.routes.begin(),old->second.routes.end(),revived.begin()+entry.first);
+        dormantWorktops_.erase(old);
+    }
+    const auto handles=world.ApplyBatch(changes,removed,added,{},revived,true);
     for(auto& entry:pending){
         const auto first=handles.begin()+entry.first;
         entry.item.handles.assign(first,first+entry.count);
@@ -1316,6 +1355,7 @@ void BuildingSession::Publish(WorldRegistry& world,std::span<const Sector* const
     std::vector<WorldRegistry::Change> changes;
     std::vector<std::pair<Part,int>> added;
     std::vector<WorldObject> visuals;
+    std::vector<WorldRegistry::RouteIdentity> revived;
     for(const auto* sector:sectors)for(const auto& part:sector->parts){
         if(!RoomResident(part))continue;
         if(!keep.insert(part.id).second)Fail("Duplicate building component identity");
@@ -1323,6 +1363,12 @@ void BuildingSession::Publish(WorldRegistry& world,std::span<const Sector* const
         if(i==resident_.end()){
             visuals.push_back(Visual(part,sector->level));
             added.emplace_back(part,sector->level);
+            const auto asleep=dormantParts_.find(part.id);
+            if(asleep==dormantParts_.end())revived.push_back({});
+            else{
+                revived.push_back(asleep->second);
+                dormantParts_.erase(asleep);
+            }
         }else if(i->second.part!=part){
             const auto& old=i->second.part;
             if((part.id&0xf0000000u)==0x80000000u&&
@@ -1337,12 +1383,14 @@ void BuildingSession::Publish(WorldRegistry& world,std::span<const Sector* const
             if(keep.contains(part.id))continue;
             const auto i=resident_.find(part.id);
             if(i==resident_.end())continue;
+            if(sector==sectors_.at(size_t(sector->level+1)).get()&&part.room)
+                dormantParts_.insert_or_assign(part.id,world.IdentityForDormancy(i->second.handle));
             partByRenderId_.erase(world.RenderId(i->second.handle));
             removed.push_back(i->second.handle);
             resident_.erase(i);
         }
     }
-    const auto handles=world.ApplyBatch(changes,removed,visuals);
+    const auto handles=world.ApplyBatch(changes,removed,visuals,{},revived,true);
     for(size_t i=0;i<handles.size();++i){
         const auto& part=added[i].first;
         resident_.emplace(part.id,Resident{part,handles[i]});
@@ -1482,6 +1530,11 @@ void BuildingSession::Tick(WorldRegistry& world,XMFLOAT3 head,float dt,
         }
     }
     if(!next.sectors.empty()){
+        // Geometry edits invalidate dormant placement recipes. Live IDs
+        // remain subject to the existing exact source/damage checks.
+        dormantParts_.clear();
+        dormantDecor_.clear();
+        dormantWorktops_.clear();
         std::vector<const Sector*> changed;
         changed.reserve(next.sectors.size());
         for(const auto& sector:next.sectors)changed.push_back(&sector);

@@ -69,6 +69,11 @@ public:
 
 
     struct Change {uint64_t identity;WorldObject object;};
+    // Dormant building routes keep their original identities, not GPU slots.
+    struct RouteIdentity {uint64_t identity{};uint32_t renderId{};};
+    RouteIdentity IdentityForDormancy(uint64_t identity)const{
+        return {identity,RenderId(identity)};
+    }
     std::vector<uint64_t> CreateBatch(std::span<const WorldObject>,std::span<const uint64_t> stableIdentities={});
     // Pairs are opaque bark and cutout foliage, in that order.
     void CreateCanopyBatch(std::span<const WorldObject>,std::span<const uint32_t> assemblies,
@@ -79,7 +84,9 @@ public:
     bool EraseCanopyPlant(uint64_t identity);
     std::vector<uint64_t> ApplyBatch(std::span<const Change>,std::span<const uint64_t> removed,
                                      std::span<const WorldObject> added,
-                                     std::span<const uint64_t> stableIdentities={});
+                                     std::span<const uint64_t> stableIdentities={},
+                                     std::span<const RouteIdentity> revived={},
+                                     bool compactRemoved=false);
     uint32_t RenderId(uint64_t identity)const;
     bool Update(uint64_t identity,const WorldObject&);
     bool Erase(uint64_t identity);

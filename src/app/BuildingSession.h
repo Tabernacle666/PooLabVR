@@ -65,6 +65,13 @@ class BuildingSession {
     std::array<int,2> roomDestinations_{};
     uint64_t roomGeometryRevision_{};
     std::unordered_map<uint64_t,Resident> resident_;
+    std::unordered_map<uint64_t,WorldRegistry::RouteIdentity> dormantParts_;
+    std::unordered_map<uint64_t,std::vector<WorldRegistry::RouteIdentity>> dormantDecor_;
+    struct DormantWorktop {
+        Buildings::Mount mount;
+        std::vector<WorldRegistry::RouteIdentity> routes;
+    };
+    std::unordered_map<uint64_t,DormantWorktop> dormantWorktops_;
     std::unordered_map<uint32_t,uint64_t> partByRenderId_;
     struct WorktopResident {
         Buildings::Mount mount;
