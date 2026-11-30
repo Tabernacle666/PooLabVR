@@ -4,16 +4,16 @@ $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
 $package = switch ($Vehicle) {
-    'bike' { @{Archive='PATCH-013-xl500r-1982.zip';Model='xl500r-1982'} }
-    'bigred' { @{Archive='PATCH-014-atc250es-1985.zip';Model='atc250es-1985'} }
-    'truck' { @{Archive='PATCH-019-f150-1994';Model='f150-1994-chassis'} }
+    'bike' { @{Archive='PATCH-013-xl500r-1982.zip';Model='xl500r-1982.glb';Rig='xl500r-1982-rig.json'} }
+    'bigred' { @{Archive='PATCH-014-atc250es-1985.zip';Model='atc250es-1985.glb';Rig='atc250es-1985-rig.json'} }
+    'truck' { @{Archive='PATCH-019-f150-1994';Model='f150-1994-chassis.glb';Rig='f150-1994-rig.json'} }
 }
 $archive = Join-Path (Join-Path $repo 'patches') $package.Archive
 $cache = Join-Path $repo 'build\vehicle-lab'
 $hashSource = if ($Vehicle -eq 'truck') { Join-Path $archive 'archive.json' } else { $archive }
 $hash = (Get-FileHash -LiteralPath $hashSource -Algorithm SHA256).Hash.ToLowerInvariant()
 $destination = Join-Path $cache ("$Vehicle-" + $hash)
-$files = @("$($package.Model).glb", "$($package.Model)-rig.json")
+$files = @($package.Model, $package.Rig)
 
 if (!(Test-Path -LiteralPath $destination -PathType Container)) {
     $temporary = Join-Path $cache ([guid]::NewGuid().ToString('N'))
