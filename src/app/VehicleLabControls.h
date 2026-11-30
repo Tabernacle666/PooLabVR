@@ -66,7 +66,7 @@ public:
             if (requested >= static_cast<int>(Gear::First) &&
                 requested <= static_cast<int>(Gear::Fifth))
                 gear_ = static_cast<Gear>(requested);
-            ready_ = false;
+            shiftArmed_ = false;
         }
 
         command.gear = gear_;
