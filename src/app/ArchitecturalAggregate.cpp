@@ -76,7 +76,11 @@ std::vector<uint32_t> LargestTriangle(const std::vector<Vertex>& v,const std::ve
     }
     return {ix[winner],ix[winner+1],ix[winner+2]};
 }
-constexpr std::array<float,8> ArchitecturalBudgets{.02f,.04f,.08f,.12f,.16f,.20f,.24f,.30f};
+// MG2-H04: R0 is the unchanged exact source; R1-R4 are distinct
+// spatial ownership families, not eight error variants of the same group.
+// These are cook targets, never activation distances. Actual certified
+// bounds and the unchanged 1.1px selector decide the cut.
+constexpr std::array<float,4> ArchitecturalBudgets{.04f,.10f,.20f,.30f};
 }
 ArchitecturalAggregate FabricateArchitecturalAggregate(const SceneData& scene,
     std::span<const ArchitecturalInput> input,XMFLOAT3 origin,float targetErrorMeters,bool certify){
@@ -436,8 +440,8 @@ auto SourceOrder(const ArchitecturalInput& in){
 }
 void RegisterComposition(const SceneData& scene,GpuTileKey tile,
     std::vector<ArchitecturalInput> inputs,
-    std::map<CompositionKey,ArchitecturalComposition>& catalogue){
-    if(inputs.size()<2)return;
+    std::map<CompositionKey,ArchitecturalComposition>& catalogue,bool allowSingle=false){
+    if(inputs.empty()||(!allowSingle&&inputs.size()<2))return;
     std::sort(inputs.begin(),inputs.end(),[](const auto& a,const auto& b){
         return SourceOrder(a)<SourceOrder(b);
     });
@@ -472,7 +476,8 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
     // material groups, consider same-mesh subgroups of mixed compositions.
     // They can repeat even when the room's other furniture varies.
     using Key=std::tuple<uint64_t,uint32_t,uint32_t>;
-    std::map<CompositionKey,ArchitecturalComposition> catalogue,coarseCatalogue;
+    std::map<CompositionKey,ArchitecturalComposition> catalogue;
+    std::array<std::map<CompositionKey,ArchitecturalComposition>,4> familyCatalogues;
     const bool variants=GetEnvironmentVariableW(L"OASIS_ARCHITECTURAL_VARIANTS",nullptr,0)!=0;
     struct SourceAudit {uint64_t instances{},small140{},small260{};float max140{},max260{},maxDiameter{};};
     std::map<std::pair<uint32_t,uint32_t>,SourceAudit> audit;
@@ -481,7 +486,12 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
     uint64_t considered=0,eligible=0;
     for(const auto& [tileKey,tile]:tiles){
         std::map<Key,std::vector<ArchitecturalInput>> groups;
-        std::map<std::pair<uint32_t,uint32_t>,std::vector<ArchitecturalInput>> coarseGroups;
+        // Tile keys already encode building and storey. Material/flags
+        // remain separate. Every R1 group is contained in an R2 group,
+        // every R2 in an R3, and every R3 in an R4. The coarse building
+        // representation is distributed over its existing residency tiles.
+        using FamilyKey=std::vector<uint64_t>;
+        std::array<std::map<FamilyKey,std::vector<ArchitecturalInput>>,4> familyGroups;
         for(const auto& o:tile.objects){
             if(!o.identity||!o.enabled||!(o.flags&BuildingObject)||
                (o.flags&(DynamicObject|DeformedObject|AlphaBlendObject)))continue;
@@ -490,7 +500,19 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
                o.material>=scene.materials.size()||scene.materials[o.material].alphaMode!=0u)continue;
             groups[{owner->second,o.material,o.flags}].push_back({o,false});
             if(variants){
-                coarseGroups[{o.material,o.flags}].push_back({o,false});
+                const uint64_t section=(double(o.position.x)-double(tileKey.x)*TerritorialTileMeters>=TerritorialTileMeters*.5?1u:0u)|
+                    (double(o.position.z)-double(tileKey.z)*TerritorialTileMeters>=TerritorialTileMeters*.5?2u:0u);
+                FamilyKey key{o.material,o.flags};
+                familyGroups[3][key].push_back({o,false}); // R4 building tile
+                key.push_back(section);
+                familyGroups[2][key].push_back({o,false}); // R3 local section
+                key.push_back(owner->second);
+                familyGroups[1][key].push_back({o,false}); // R2 room fragment
+                // R1 placement cohort: common authored transform within
+                // the room. Distinct transforms remain separate sources.
+                key.insert(key.end(),{FloatKey(o.position.x),FloatKey(o.position.y),FloatKey(o.position.z),
+                    FloatKey(o.rotation.x),FloatKey(o.rotation.y),FloatKey(o.rotation.z),FloatKey(o.rotation.w)});
+                familyGroups[0][key].push_back({o,false});
                 const auto& b=scene.meshes.ranges[o.mesh].bounds;
                 const float scale=std::max({std::abs(o.scale.x),std::abs(o.scale.y),std::abs(o.scale.z)});
                 const float radius=b.w*scale;
@@ -504,7 +526,9 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
             }
             ++eligible;
         }
-        if(variants)for(auto& [key,inputs]:coarseGroups)if(inputs.size()>=2)RegisterComposition(scene,tileKey,std::move(inputs),coarseCatalogue);
+        if(variants)for(size_t family=0;family<familyGroups.size();++family)
+            for(auto& [key,inputs]:familyGroups[family])
+                RegisterComposition(scene,tileKey,std::move(inputs),familyCatalogues[family],family==0);
         for(auto& [key,inputs]:groups){
             if(inputs.size()<2)continue;
             ++considered;
@@ -617,33 +641,44 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
                 (unsigned long long)a.small140,(unsigned long long)a.small260);
             DiagnosticLine(line);
         }
-        // Coarse candidates combine real material-compatible objects across
-        // room ownership, but never across a 10m residency tile. The exact
-        // previous cut remains available when the coarse cohort is invalid.
-        std::vector<const ArchitecturalComposition*> coarseRank;
-        for(const auto& [key,c]:coarseCatalogue)
-            if(c.occurrences.size()>1||c.occurrences.front().inputs.size()>=4)coarseRank.push_back(&c);
-        std::stable_sort(coarseRank.begin(),coarseRank.end(),[&](auto a,auto b){return merit(*a)>merit(*b);});
-        uint64_t newTriangles=0,newVertices=0,newMeshes=0,skipped=0;
+        // Admit larger cohorts first. A single cooked mesh per family
+        // and recipe frees budget formerly consumed by multiple error
+        // variants of identical ownership. The original total guards stay.
+        uint64_t newTriangles=0,newVertices=0,newMeshes=0,skipped=0,recipeCount=0;
         std::array<uint64_t,9> cooked{},placements{};
         std::vector<WorldRegistry::ArchitecturalRoute> coarseRoutes;
-        for(const auto* c:coarseRank){
-            if(newMeshes>=meshBudget||newTriangles>=triangleBudget||newVertices>=vertexBudget)break;
-            if(c->triangles>triangleBudget||c->vertices>vertexBudget){++skipped;continue;}
-            const auto& representative=c->occurrences.front();
-            std::vector<WorldRegistry::ArchitecturalVariant> levels;
-            XMFLOAT3 center{};float radius=0.f;
-            uint64_t previousTriangles=c->triangles;
-            // Most coarse first? No: retain every distinct improvement in
-            // ascending error; report omitted levels rather than inventing them.
-            for(size_t tier=0;tier<ArchitecturalBudgets.size();++tier){
-                const float target=ArchitecturalBudgets[tier];
+        constexpr std::array<uint64_t,4> cumulativePercent{100,90,70,40};
+        const auto familyMerit=[](const ArchitecturalComposition& c){
+            const auto n=c.occurrences.front().inputs.size();
+            return double(c.occurrences.size())*double(n>1?n-1:1)/
+                double(std::max<uint64_t>(1,c.triangles));
+        };
+        for(size_t reverse=familyCatalogues.size();reverse>0;--reverse){
+            const size_t family=reverse-1;
+            const auto& recipes=familyCatalogues[family];
+            recipeCount+=recipes.size();
+            const auto percent=cumulativePercent[family];
+            const auto triangleLimit=triangleBudget*percent/100;
+            const auto vertexLimit=vertexBudget*percent/100;
+            const auto meshLimit=meshBudget*percent/100;
+            std::vector<const ArchitecturalComposition*> rankedFamily;
+            for(const auto& [key,c]:recipes)rankedFamily.push_back(&c);
+            std::stable_sort(rankedFamily.begin(),rankedFamily.end(),[&](auto a,auto b){
+                return familyMerit(*a)>familyMerit(*b);
+            });
+            const float target=ArchitecturalBudgets[family];
+            for(const auto* c:rankedFamily){
+                if(newMeshes>=meshLimit||newTriangles>=triangleLimit||newVertices>=vertexLimit)break;
+                if(c->triangles>triangleBudget||c->vertices>vertexBudget){++skipped;continue;}
+                const auto& representative=c->occurrences.front();
+                std::vector<WorldRegistry::ArchitecturalVariant> levels;
+                XMFLOAT3 center{};float radius=0.f;
                 auto candidate=FabricateArchitecturalAggregate(scene,representative.inputs,representative.origin,target,true);
                 if(candidate.groups.size()!=1||candidate.exactTriangles!=c->triangles)continue;
                 auto& group=candidate.groups.front();
-                if(candidate.candidateTriangles>=previousTriangles||group.candidateIndices.empty())continue;
+                if(candidate.candidateTriangles>=c->triangles||group.candidateIndices.empty())continue;
                 if(group.simplifyMetric>target)continue;
-                if(levels.empty()){
+                {
                     XMFLOAT3 lo{FLT_MAX,FLT_MAX,FLT_MAX},hi{-FLT_MAX,-FLT_MAX,-FLT_MAX};
                     for(const auto& v:group.vertices){
                         lo={std::min(lo.x,v.position.x),std::min(lo.y,v.position.y),std::min(lo.z,v.position.z)};
@@ -657,8 +692,8 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
                     auto& id=remap.at(old);if(id==Invalid){id=uint32_t(compact.size());compact.push_back(group.vertices[old]);}
                     indices.push_back(id);
                 }
-                if(newMeshes>=meshBudget||candidate.candidateTriangles>triangleBudget-newTriangles||
-                   compact.size()>vertexBudget-newVertices){++skipped;continue;}
+                if(newMeshes>=meshLimit||candidate.candidateTriangles>triangleLimit-newTriangles||
+                   compact.size()>vertexLimit-newVertices){++skipped;continue;}
                 auto& m=scene.meshes;
                 if(m.vertices.size()+compact.size()>UINT32_MAX||m.indices.size()+indices.size()>UINT32_MAX||m.ranges.size()>=0x7fffffffu)
                     throw std::length_error("Architectural variant address space");
@@ -670,18 +705,16 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
                 m.ranges.push_back(range);m.deformations.emplace_back();m.motions.emplace_back();
                 if(solidMetadata)scene.triangleSolids.insert(scene.triangleSolids.end(),range.indexCount/3,Invalid);
                 scene.mg2ForestParts.push_back({mesh,group.material});
-                const auto level=uint32_t(tier+1);
+                const auto level=uint32_t(family+1);
                 scene.architecturalVariants.emplace(mesh,SceneData::ArchitecturalVariantInfo{group.simplifyMetric,level});
                 levels.push_back({mesh,level,group.simplifyMetric});
                 ++cooked[level];placements[level]+=c->occurrences.size();
                 ++newMeshes;newTriangles+=range.indexCount/3;newVertices+=range.vertexCount;
-                previousTriangles=candidate.candidateTriangles;
                 char line[512];std::snprintf(line,sizeof(line),
                     "arch_variant_cook mesh=%u level=%u budget_m=%.3f error_m=%.6f source_triangles=%llu triangles=%u children=%zu placements=%zu radius_m=%.5f\r\n",
                     mesh,level,target,group.simplifyMetric,(unsigned long long)c->triangles,range.indexCount/3,
                     representative.inputs.size(),c->occurrences.size(),radius);
                 DiagnosticLine(line);
-            }
             if(!levels.empty())for(const auto& occurrence:c->occurrences){
                 WorldRegistry::ArchitecturalRoute route{};route.tile=occurrence.tile;route.variants=levels;
                 for(const auto& input:occurrence.inputs)route.children.push_back(input.object);
@@ -697,15 +730,16 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
                 o.enabled=1;coarseRoutes.push_back(std::move(route));
             }
             MarkDiagnosticStartupProgress();
+            }
         }
         const auto coarseCount=coarseRoutes.size();
         if(coarseCount)world.InstallArchitecturalVariants(std::move(coarseRoutes));
         scene.meshes.skin.resize(scene.meshes.vertices.size());
         char line[384];std::snprintf(line,sizeof(line),
             "arch_variant_catalog recipes=%zu routes=%zu meshes=%llu triangles=%llu vertices=%llu budget_skipped=%llu\r\n",
-            coarseCatalogue.size(),coarseCount,(unsigned long long)newMeshes,(unsigned long long)newTriangles,
+            size_t(recipeCount),coarseCount,(unsigned long long)newMeshes,(unsigned long long)newTriangles,
             (unsigned long long)newVertices,(unsigned long long)skipped);DiagnosticLine(line);
-        for(size_t i=1;i<cooked.size();++i){
+        for(size_t i=1;i<=ArchitecturalBudgets.size();++i){
             std::snprintf(line,sizeof(line),"arch_variant_level level=%zu target_m=%.3f unique=%llu placements=%llu\r\n",
                 i,ArchitecturalBudgets[i-1],(unsigned long long)cooked[i],(unsigned long long)placements[i]);DiagnosticLine(line);
         }

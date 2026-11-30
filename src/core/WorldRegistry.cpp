@@ -306,15 +306,23 @@ void WorldRegistry::InstallArchitecturalRoutes(std::vector<ArchitecturalRoute> r
     architecturalCutEnabled_=true;
 }
 void WorldRegistry::InstallArchitecturalVariants(std::vector<ArchitecturalRoute> routes){
-    std::unordered_set<uint64_t> owned;
+    // H04: siblings must be disjoint, but ancestors intentionally cover
+    // the same canonical descendants as finer families.
+    std::array<std::unordered_set<uint64_t>,5> owned;
     for(auto& route:routes){
-        if(route.children.size()<2||route.variants.empty()||nextIdentity_>=(1ull<<63)||nextRenderId_>=0x80000000u)
+        if(route.children.empty()||route.variants.size()!=1||nextIdentity_>=(1ull<<63)||nextRenderId_>=0x80000000u)
             Fail("Architectural variant installation");
+        const auto level=route.variants.front().level;
+        if(level==0||level>=owned.size())Fail("Architectural family level");
         for(const auto& child:route.children)
-            if(!child.identity||!owned.insert(child.identity).second)Fail("Architectural variant overlapping ownership");
+            if(!child.identity||!owned[level].insert(child.identity).second)Fail("Architectural family sibling overlap");
         route.aggregate.identity=nextIdentity_++;route.aggregate.renderId=nextRenderId_++;
         architecturalVariantRoutes_[route.tile].push_back(std::move(route));
     }
+    for(auto& [tile,cohorts]:architecturalVariantRoutes_)
+        std::stable_sort(cohorts.begin(),cohorts.end(),[](const auto& a,const auto& b){
+            return a.variants.front().level>b.variants.front().level;
+        });
     if(!architecturalVariantRoutes_.empty())architecturalCutEnabled_=true;
 }
 void WorldRegistry::SetArchitecturalView(XMFLOAT3 eye,float focal){
@@ -379,7 +387,10 @@ const GpuSceneCache& WorldRegistry::ArchitecturalRenderCut(){
             bool valid=true;
             for(const auto& child:route.children){
                 const auto found=tile.byIdentity.find(child.identity);
-                if(found==tile.byIdentity.end()||!SameArchitecturalSource(tile.objects[found->second],child)){valid=false;break;}
+                // An admitted ancestor replaces its entire cohort. Never
+                // emit a finer representation that overlaps that cut.
+                if(covered.contains(child.identity)||found==tile.byIdentity.end()||
+                   !SameArchitecturalSource(tile.objects[found->second],child)){valid=false;break;}
             }
             if(!valid)continue;
             auto object=route.aggregate;
