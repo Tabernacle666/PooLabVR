@@ -9,6 +9,7 @@
 #include <meshoptimizer.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <map>
@@ -338,6 +339,7 @@ struct ArchitecturalOccurrence {
 };
 struct ArchitecturalComposition {
     uint64_t triangles{},vertices{};
+    bool structuralPattern{};
     std::vector<ArchitecturalOccurrence> occurrences;
 };
 using CompositionKey=std::vector<uint64_t>;
@@ -358,7 +360,7 @@ auto SourceOrder(const ArchitecturalInput& in){
 }
 void RegisterComposition(const SceneData& scene,GpuTileKey tile,
     std::vector<ArchitecturalInput> inputs,
-    std::map<CompositionKey,ArchitecturalComposition>& catalogue){
+    std::map<CompositionKey,ArchitecturalComposition>& catalogue,bool structuralPattern=false){
     if(inputs.size()<2)return;
     std::sort(inputs.begin(),inputs.end(),[](const auto& a,const auto& b){
         return SourceOrder(a)<SourceOrder(b);
@@ -379,8 +381,62 @@ void RegisterComposition(const SceneData& scene,GpuTileKey tile,
         tris+=r.indexCount/3;verts+=r.vertexCount;
     }
     auto& composition=catalogue[std::move(key)];
+    if(composition.occurrences.empty())composition.structuralPattern=structuralPattern;
+    else if(!structuralPattern)composition.structuralPattern=false;
     composition.triangles=tris;composition.vertices=verts;
     composition.occurrences.push_back({tile,origin,std::move(inputs)});
+}
+
+// LEAN II-C: exact structural runs inside the existing tile, owner,
+// material and flags group. No geometry or canonical damage ID changes.
+// Every candidate still goes through the original exact composition key.
+void RegisterStructuralPatterns(const SceneData& scene,GpuTileKey tile,
+    const std::vector<ArchitecturalInput>& inputs,
+    std::map<CompositionKey,ArchitecturalComposition>& catalogue){
+    if(inputs.size()<3||!(inputs.front().object.flags&StructuralBoxObject))return;
+    using LineKey=std::array<uint32_t,10>;
+    std::map<uint32_t,size_t> meshCounts;
+    for(const auto& in:inputs)++meshCounts[in.object.mesh];
+    const auto coordinate=[](const ArchitecturalInput& in,unsigned axis){
+        const auto& p=in.object.position;
+        return axis==0?p.x:axis==1?p.y:p.z;
+    };
+    for(unsigned axis=0;axis<3;++axis){
+        std::map<LineKey,std::vector<ArchitecturalInput>> lines;
+        for(const auto& in:inputs){
+            const auto& o=in.object;
+            const LineKey key{o.mesh,FloatKey(o.scale.x),FloatKey(o.scale.y),FloatKey(o.scale.z),
+                FloatKey(o.rotation.x),FloatKey(o.rotation.y),FloatKey(o.rotation.z),FloatKey(o.rotation.w),
+                FloatKey(coordinate(in,(axis+1)%3)),FloatKey(coordinate(in,(axis+2)%3))};
+            lines[key].push_back(in);
+        }
+        for(auto& [key,line]:lines){
+            if(line.size()<2)continue;
+            std::sort(line.begin(),line.end(),[&](const auto& a,const auto& b){
+                const auto x=coordinate(a,axis),y=coordinate(b,axis);
+                return x==y?a.object.identity<b.object.identity:x<y;
+            });
+            bool distinct=true;
+            for(size_t i=1;i<line.size();++i)
+                if(!(coordinate(line[i-1],axis)<coordinate(line[i],axis))){distinct=false;break;}
+            if(!distinct)continue;
+            const auto add=[&](size_t first,size_t n){
+                // Existing enumerator already offers whole material/mesh groups.
+                if(n==inputs.size()||meshCounts.at(line[first].object.mesh)==n)return;
+                RegisterComposition(scene,tile,
+                    std::vector<ArchitecturalInput>(line.begin()+first,line.begin()+first+n),
+                    catalogue,true);
+            };
+            add(0,line.size());
+            // Non-overlapping binary blocks at each level. All levels
+            // compete for the same original admission budget.
+            for(size_t n=2;n<line.size();){
+                for(size_t first=0;first<=line.size()-n;first+=n)add(first,n);
+                if(n>line.size()/2)break;
+                n*=2;
+            }
+        }
+    }
 }
 }
 void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,BuildingCampus& campus){
@@ -414,6 +470,7 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
             for(const auto& input:inputs)subgroups[input.object.mesh].push_back(input);
             if(subgroups.size()>1)for(auto& [mesh,sub]:subgroups)
                 RegisterComposition(scene,tileKey,std::move(sub),catalogue);
+            RegisterStructuralPatterns(scene,tileKey,inputs,catalogue);
             RegisterComposition(scene,tileKey,std::move(inputs),catalogue);
         }
         MarkDiagnosticStartupProgress();
@@ -432,7 +489,11 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
         triangleBudget+=range.indexCount/3;vertexBudget+=range.vertexCount;++meshBudget;
     }
     std::vector<const ArchitecturalComposition*> ranked;
-    uint64_t oneOff=0;
+    uint64_t oneOff=0,structuralRecipes=0,structuralRepeated=0;
+    for(const auto& [key,composition]:catalogue)if(composition.structuralPattern){
+        ++structuralRecipes;
+        if(composition.occurrences.size()>=2)++structuralRepeated;
+    }
     for(const auto& [key,composition]:catalogue){
         if(composition.occurrences.size()<2){++oneOff;continue;}
         ranked.push_back(&composition);
@@ -446,12 +507,16 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
     std::unordered_set<uint64_t> covered;
     std::vector<WorldRegistry::ArchitecturalRoute> routes;
     uint64_t triangles=0,vertices=0,children=0,meshes=0,reuse=0,budgetSkipped=0;
+    uint64_t patternMeshes=0,patternRoutes=0,patternChildren=0;
     for(const auto* candidate:ranked){
         std::vector<const ArchitecturalOccurrence*> available;
+        std::unordered_set<uint64_t> pending;
         for(const auto& occurrence:candidate->occurrences){
-            if(std::none_of(occurrence.inputs.begin(),occurrence.inputs.end(),[&](const auto& i){
-                return covered.contains(i.object.identity);
-            }))available.push_back(&occurrence);
+            if(std::any_of(occurrence.inputs.begin(),occurrence.inputs.end(),[&](const auto& i){
+                return covered.contains(i.object.identity)||pending.contains(i.object.identity);
+            }))continue;
+            for(const auto& i:occurrence.inputs)pending.insert(i.object.identity);
+            available.push_back(&occurrence);
         }
         if(available.size()<2)continue;
         if(meshes>=meshBudget||candidate->triangles>triangleBudget-triangles||
@@ -501,6 +566,10 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
             routes.push_back(std::move(route));
         }
         ++meshes;reuse+=available.size()-1;
+        if(candidate->structuralPattern){
+            ++patternMeshes;patternRoutes+=available.size();
+            patternChildren+=available.size()*representative.inputs.size();
+        }
         triangles+=range.indexCount/3;vertices+=range.vertexCount;
         MarkDiagnosticStartupProgress();
     }
@@ -525,5 +594,13 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
         (unsigned long long)triangles,(unsigned long long)triangleBudget,
         (unsigned long long)meshBudget,(unsigned long long)budgetSkipped,unsigned(count!=0));
     DiagnosticLine(line);
+    char lean[384];
+    std::snprintf(lean,sizeof(lean),
+        "lean2_architecture pattern_recipes=%llu pattern_repeated=%llu pattern_meshes=%llu "
+        "pattern_routes=%llu pattern_children=%llu pattern_routes_saved=%llu\r\n",
+        (unsigned long long)structuralRecipes,(unsigned long long)structuralRepeated,
+        (unsigned long long)patternMeshes,(unsigned long long)patternRoutes,
+        (unsigned long long)patternChildren,(unsigned long long)(patternChildren-patternRoutes));
+    DiagnosticLine(lean);
 }
 }
