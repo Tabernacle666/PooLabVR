@@ -1977,6 +1977,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool benchTest=IsBench(LaunchSessionMode());
     const bool coolpritTest=LaunchSessionMode()==SessionMode::Coolprit;
     const bool chokepointTest=LaunchSessionMode()==SessionMode::Chokepoint;
+    const bool leanBlastTest=chokepointTest&&building&&building->Pilot().Definition().leanExterior&&GetEnvironmentVariableW(L"OASIS_LEAN_BLAST",nullptr,0)!=0;
+    bool leanBlastQueued=false;
     const double benchMeasureSeconds=chokepointTest?ChokepointMeasureSeconds:BenchMeasureSeconds;
     float chokepointFacadeZ=0.f;
     const bool terrTest=LaunchSessionMode()==SessionMode::Terr||coolpritTest||chokepointTest;
@@ -2315,6 +2317,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             auto local=frame.input;
             // The campus, headset and aim already use the same fixed world frame.
             building->Projectiles(graphics.DrainBuildingImpacts());
+            if(leanBlastTest&&!leanBlastQueued&&benchOrigin&&QpcSeconds(QpcCounter()-benchOrigin)>=BenchWarmupSeconds&&
+               chokepointFacadeZ-local.head.p.z<=45.f){
+                auto& pilot=building->Pilot();
+                leanBlastQueued=true;
+                if(!pilot.LeanBlast(pilot.Scene({7.75f,5.2f,.1f}),2.3f))Fail("LEAN synthetic impact missed facade");
+            }
             // Residency, view reach and building geometry all use metres.
             const float campusFarMeters=local.farClipMeters;
             building->Tick(world,local.head,float(std::clamp(dt,0.,.075)),
@@ -2780,9 +2788,11 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     if(!local.empty())materialProfiles.Install(scene);
     WorldRegistry world;
     std::optional<BuildingCampus> building;
+    const bool leanExterior=(LaunchSessionMode()==SessionMode::Chokepoint||LaunchSessionMode()==SessionMode::Coolprit)&&GetEnvironmentVariableW(L"OASIS_LEAN",nullptr,0)!=0;
+    if(leanExterior)DiagnosticLine("oasis_lean=exterior_native_proxy_v1\r\n");
     if(useCampus){
         const auto save=buildingLoop?std::filesystem::path{}:local.parent_path()/"buildings"/"oasis-metric";
-        try{building.emplace(AssetPath(L"buildings/oasis"),save);}
+        try{building.emplace(AssetPath(L"buildings/oasis"),save,leanExterior);}
         catch(const std::bad_alloc&){throw;}
         catch(const std::exception& e){
             const auto line=std::string("asset_unavailable source=building_recipe reason=")+e.what()+"\r\n";DiagnosticLine(line.c_str());
@@ -2865,7 +2875,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 }
                 const auto bakeStart=GetTickCount64();
                 CampusBake::Data baked;
-                const bool restored=CampusBake::Read(campusKey,baked);
+                const bool restored=!leanExterior&&CampusBake::Read(campusKey,baked);
                 if(restored){
                     campusScene.emplace(std::move(baked.scene));
                     pbr.emplace(baked.palette);
@@ -2884,7 +2894,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                     }
                     try{
                         DiagnosticLine("mg2_phase=worktop_begin\r\n");
-                        worktop.emplace(mg2Catalog->AppendWorktop(*campusScene));
+                        if(!leanExterior)worktop.emplace(mg2Catalog->AppendWorktop(*campusScene));
                         MarkDiagnosticStartupProgress();
                     }catch(const std::bad_alloc&){throw;}
                     catch(const std::exception& error){

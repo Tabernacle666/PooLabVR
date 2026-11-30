@@ -235,6 +235,7 @@ bool BathroomFitsGlyph(const Definition& d,int level,unsigned wing){
 Sector BuildSector(const Definition& d,const Plan& plan,int l){
     Sector sector{};
     sector.level=l;
+    if(d.leanExterior&&l<0)return sector;
     const auto& floor=*plan.At(l);
     const float y=d.Elevation(l),top=d.Elevation(l+1),ceiling=top-d.slab-d.plenum;
     const uint64_t id=(d.id<<32)|(uint64_t(l+2)<<16);
@@ -242,11 +243,13 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
     const Rect footprint{0,0,d.width,d.depth};
     const bool atrium=d.letter=='O'&&d.HasVoid(l);
     std::vector<Rect> slabs{footprint};
+    if(!d.leanExterior){
     if(l>-1){Subtract(slabs,StairOpening);Subtract(slabs,StairAt(EastStairOffset));}
     if(l>-1)Subtract(slabs,Shafts[0]);
     if(l>0)Subtract(slabs,Shafts[1]);
     if(l>=0)for(float x:{9.44f,d.width-2.75f})
         Subtract(slabs,{x-.23f,9.26f,x+.23f,9.72f});
+    }
     if(atrium){
         Subtract(slabs,d.atrium);
         if(l==15)slabs.push_back({d.atrium.left,4.02f,d.atrium.right,6.02f});
@@ -257,7 +260,7 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
     }
     e.facade=false;
     // Independent ranges preserve existing slab and landing damage IDs.
-    if(l>=0){
+    if(l>=0&&!d.leanExterior){
         Emit joints{sector,id+0xd400u};
         // Firestop the service penetration around the protected risers.
         for(float x:{9.44f,d.width-2.75f})
@@ -379,6 +382,7 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
         }
     }
     e.facade=false;
+    if(!d.leanExterior){
     for(float x:{0.f,EastStairOffset}){
         e.offset=x;
         e.Opening({.72f,6.75f,5.82f,6.91f},y,top-d.slab,2.85f,3.7f,Material::Concrete);
@@ -517,6 +521,7 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
         sector.services.push_back({idChamber+1,idChamber+2,id+0xe001u,ServiceKind::Chamber,cavity});
     }
     e.facade=true;
+    }
     if(l==d.floors-1){
         e.Layer(footprint,top-d.slab,top,Material::Metal);
         // Helipad geometry and amber perimeter markers on the actual roof.
@@ -598,7 +603,7 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
             stairBox(-.24f,top-.15f,3.79f,1.12f,top,5.14f,Material::Concrete);
         }
     }
-    for(Room room:floor.rooms){
+    if(!d.leanExterior)for(Room room:floor.rooms){
         if(d.letter=='A'||d.letter=='S'){
             auto retained=room.bounds;
             float width=0.f;
@@ -771,6 +776,10 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
             for(const Rect above:GlyphBands(d,sector.level+1))if(above.left<above.right)Subtract(terrace,above);
             for(const Rect roof:terrace)skin.Layer(roof,top-d.slab,top,Material::Concrete);
         }
+    }
+    if(d.leanExterior){
+        sector.lights.clear();sector.services.clear();sector.joints.clear();sector.mounts.clear();
+        return sector;
     }
     // Match the frontage, independently of residency. A span can straddle
     // a partition, so use the room with the largest frontage on that pane.
