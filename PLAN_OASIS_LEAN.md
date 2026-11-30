@@ -1,16 +1,15 @@
-# OASIS LEAN — lot 1, proxy extérieur natif expérimental
+# OASIS LEAN — nettoyage du contenu natif, exclusivement
 
-Base 4da422e6a73593317d6adbb1ddf2765a5907cbc8. Mode opt-in, moteur normal inchangé dans son comportement prévu. Une pièce analytique partagée, trois axes (porte ouverte/fermée, trois températures, quatre couleurs de mur), zéro mobilier et lumière intérieure résidentiels. Sous-sols, réseaux, ascenseurs et pièces non générés dans la scène LEAN. Façades, silhouette, toit et escalier extérieur conservés. Le plan logique original subsiste. Cache secteur/campus contourné; journal utilisateur non réutilisé. AppendWorktop non appelé dans le mode LEAN.
+Annule intégralement le lot 8c4f09e0 (shader de faux bureau, faux impact benchmark et branche relief). Base fonctionnelle 4da422e6a73593317d6adbb1ddf2765a5907cbc8. Pas de modification du moteur de rendu, de HLSL, MG2, de la forêt, du chemin VR, des algorithmes de destruction, ni du parcours CHOKEPOINT.
 
-Le shader approxime les meubles et volumes de la pièce par intersection analytique par œil; pas encore de bake photoréaliste. Les fenêtres distantes convergent vers une radiance moyenne. Le chemin vitrage reste natif transparent. Un bureau visuel par baie. L'agrégation de façade et la reconstruction d'un véritable relief texturé restent à faire.
+## Contenu
+Une seule recette géométrique native de bureau, utilisée pour chaque pièce d'origine réellement adjacente à une baie vitrée extérieure, y compris les anciennes fonctions non-bureau. Le plan d'origine conserve les positions et identités. Une table, une chaise, un CRT, une porte ouverte ou fermée, un luminaire et une vraie lumière chaude/neutre par bureau. Quatre teintes existantes de mur. Les meubles sont des solides simples partageant le maillage natif de boîte; ce n'est pas un atlas ni un nouveau maillage fusionné. Les dimensions physiques du mobilier sont constantes; les murs suivent les pièces existantes. Le catalogue des meubles détaillés n'est pas importé dans LEAN. Aucune tasse, clavier, décoration, plomberie, toilette, évier, réseau, ascenseur, escalier intérieur ou sous-sol n'est généré. Les dalles sont simplifiées sans boucher le vide du O. Façades, vitrages, toits, escaliers extérieurs et terrain sont conservés. La porte de chaque bureau est géométrique, pas un état simulé par shader.
 
-Impact XYZ synthétique par intersection des parties de façade avec une boîte locale; vitrages touchés retirés, journal et reconstruction locale existants. Pas une bombe simulée en vol, ni une mise à jour de texture de relief. La forêt et le parcours sont inchangés.
+Les sources natives participent au même rendu et à la même admission existante que les autres parties du bâtiment. La simplification ne force pas MG2 et n'ajoute pas de sélection LOD. Les dégâts existants s'appliquent aux parties effectivement présentes. Le mode LEAN utilise une recette fraîche et ne touche pas au journal joueur existant; le cache secteur est contourné. Le moteur standard demeure inchangé hors option.
 
-## Benchmark
-- benchmark_lean.bat baseline : CHOKEPOINT normal, sans agrégation expérimentale.
-- benchmark_lean.bat clean : même CHOKEPOINT, LEAN sans impact.
-- benchmark_lean.bat : LEAN avec événement synthétique à 45 m de la façade, journal lean_blast (XYZ et parties touchées).
-Comparer intervalles image, temps de préparation/rendu, VRAM, routes, et stabilité. GPU timing facultatif identique pour chaque run. Isoler les images transitoires de publication. Vérifier MSVC/DXC, rendu deux yeux, persistance de la brèche. Aucun résultat compilé ou VR revendiqué.
-
-## Suite
-Retrouver projection de pièce (6d1fdbbfbe75a55d8e9333ce932829260eec6285), publication de relief modifié (78f9bbf31a8bd4b61e22005335249d830d95baf4), sans restaurer globalement le moteur supprimé (5f7047be2824d2ae3530eee86c780278ffbfecd5). Remplacer le proxy natif par façade agrégée couleur/profondeur, atlas de la seule pièce, invalidation locale de page par XYZ et publication atomique. Comparer au présent lot, pas de nouveau moteur généraliste.
+## Exécution
+- benchmark_lean.bat : CHOKEPOINT standard, contenu natif LEAN.
+- benchmark_lean.bat baseline : même parcours et scène d'origine, plan frais dans les deux modes.
+- Une seule ligne lean_inventory agrège les cinq lettres: pièces, parties natives sources, fenêtres, lumières intérieures/toit, services, et quantités de la recette LEAN. Les colonnes mobilier de la baseline sont des valeurs non comptées (0), pas un inventaire de l'original.
+- Comparer les logs par distance, intervalle des images, temps de préparation/rendu, routes, VRAM, stabilité. Aucune explosion injectée ni changement de parcours.
+- Aucun résultat de compilation MSVC ou VR n'est revendiqué. Valider l'apparence, les vrais volumes en stéréo et la performance avant d'envisager le relief ou le prochain chantier.

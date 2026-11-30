@@ -113,7 +113,7 @@ class BuildingSession {
     bool grounded_{};
     uint32_t mesh_{},paneMesh_{};
     std::array<uint32_t,size_t(Buildings::Material::Count)> materials_{};
-    std::array<uint32_t,24> paneMaterials_{};
+    std::array<uint32_t,4> paneMaterials_{};
     std::vector<Buildings::Part> movingParts_;
     const BuildingGround* ground_{};
 
@@ -129,7 +129,7 @@ class BuildingSession {
     float Support(Point,float,float)const;
     bool RoomResident(const Buildings::Part& part)const{return !part.room||residentRooms_.contains(part.room);}
 public:
-    BuildingSession(const std::filesystem::path& profile,std::filesystem::path save,bool leanExterior=false);
+    BuildingSession(const std::filesystem::path& profile,std::filesystem::path save,bool leanNative=false);
     void Install(SceneData&,WorldRegistry&,uint32_t carpetNormal,const Mg2Worktop* worktop=nullptr,const Mg2ArchitecturalPalette* pbr=nullptr);
     void StreamWorktops(WorldRegistry&,XMFLOAT3 head);
     // Resolved static routes grouped by their existing room-residency owner.
@@ -163,13 +163,14 @@ public:
     struct Hit {float fraction{};Buildings::Part part;};
     std::optional<Hit> Trace(XMFLOAT3 from,XMFLOAT3 to)const;
     void Breach(const Hit&,XMFLOAT3);
-    size_t LeanBlast(XMFLOAT3 position,float radiusMeters);
     void Saw(const Hit&,XMFLOAT3 from,XMFLOAT3 to);
     bool Projectile(uint32_t renderId,XMFLOAT3 position);
     uint64_t Revision()const{return plan_.revision;}
     uint64_t GeometryRevision()const{return geometryRevision_;}
     uint64_t PublicationRevision()const{return publicationRevision_;}
     size_t ResidentRooms()const{return residentRooms_.size();}
+    // rooms, parts, windows, interior lights, roof lights, services.
+    std::array<size_t,6> ContentInventory()const;
     const Buildings::Definition& Definition()const{return definition_;}
     const Buildings::Plan& Plan()const{return plan_;}
     const char* RoomLabel(Target)const;

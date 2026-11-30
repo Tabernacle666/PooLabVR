@@ -166,15 +166,15 @@ std::optional<float> BuildingGround::Height(XMFLOAT3 position)const{
     return highest;
 }
 
-BuildingSession::BuildingSession(const std::filesystem::path& profile,std::filesystem::path save,bool leanExterior)
-    :definition_(ReadDefinition(profile)),savePath_(leanExterior?std::filesystem::path{}:std::move(save)),
+BuildingSession::BuildingSession(const std::filesystem::path& profile,std::filesystem::path save,bool leanNative)
+    :definition_(ReadDefinition(profile)),savePath_(leanNative?std::filesystem::path{}:std::move(save)),
      plan_(Load(savePath_,definition_)){
-    definition_.leanExterior=leanExterior;
+    definition_.leanNative=leanNative;
     std::vector<Sector> initial;
     std::filesystem::path baked;
     bool restored=false;
     try{
-        if(!definition_.leanExterior)baked=DiskBake::Key(L"building",OASIS_SECTOR_BAKE_KEY,{profile,savePath_});
+        if(!definition_.leanNative)baked=DiskBake::Key(L"building",OASIS_SECTOR_BAKE_KEY,{profile,savePath_});
         if(!baked.empty()){
             restored=SectorBake::Read(baked,initial,sources_,definition_.floors);
             if(restored)++DiskBake::building.hits;else ++DiskBake::building.misses;
@@ -238,12 +238,7 @@ WorldObject BuildingSession::Visual(const Part& part,int level)const{
             o.current.q=o.previous.q={0.f,.70710678f,0.f,.70710678f};
         }
     }
-    if(definition_.leanExterior&&part.facade&&part.material==Material::Glass){
-        uint64_t seed=(part.source?part.source:part.id)^definition_.seed;
-        seed^=seed>>30;seed*=0xbf58476d1ce4e5b9ull;seed^=seed>>27;
-        o.material=paneMaterials_[size_t(seed%24u)];
-        if(a.z>definition_.depth*.5f&&b.x-a.x>=b.z-a.z)o.current.q=o.previous.q={0.f,1.f,0.f,0.f};
-    }else if(part.paneRoom){
+    if(part.paneRoom){
         const size_t lens=part.paneLens==Material::Lamp?1u:part.paneLens==Material::LampAmber?2u:
             part.paneLens==Material::LampRed?3u:0u;
         // Facade glazing remains identical regardless of room streaming.
@@ -263,7 +258,7 @@ void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t car
     roomViewer_.reset();
     roomForward_.reset();
     roomViewFarMeters_=0.f;
-    worktop_=definition_.leanExterior?nullptr:worktop;
+    worktop_=definition_.leanNative?nullptr:worktop;
     heroRecipes_.clear();
     if(worktop_){
         heroRecipes_.reserve(sectors_.size());
@@ -368,19 +363,7 @@ void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t car
     constexpr std::array<XMFLOAT4,4> light{{
         {0.f,0.f,0.f,0.f},{1.f,.94f,.84f,0.f},{1.f,.68f,.36f,0.f},{1.f,.055f,.10f,0.f}
     }};
-    if(definition_.leanExterior){
-        constexpr std::array<XMFLOAT3,4> walls{{{.55f,.63f,.57f},{.72f,.64f,.54f},{.60f,.67f,.72f},{.67f,.61f,.69f}}};
-        constexpr std::array<XMFLOAT3,3> lamps{{{1.f,.73f,.48f},{1.f,.94f,.84f},{.76f,.88f,1.f}}};
-        for(size_t variant=0;variant<paneMaterials_.size();++variant){
-            auto m=scene.materials[materials_[size_t(Material::Glass)]];
-            const auto wall=walls[variant%4u],lamp=lamps[(variant/4u)%3u];
-            m.colorRoughness={wall.x,wall.y,wall.z,.23f};
-            m.alpha=1.f;m.emissionMetallic={lamp.x,lamp.y,lamp.z,float(variant/12u)};
-            m.macroVariation=0.f;
-            paneMaterials_[variant]=uint32_t(scene.materials.size());
-            scene.materials.push_back(m);scene.materialNames.emplace_back("LEAN master office");
-        }
-    }else for(size_t lens=0;lens<light.size();++lens){
+    for(size_t lens=0;lens<light.size();++lens){
         auto m=scene.materials[materials_[size_t(Material::Glass)]];
         m.emissionMetallic=light[lens];
         m.macroVariation=0.f;
@@ -394,17 +377,19 @@ void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t car
         const auto* initial=sector.get();
         Publish(world,std::span(&initial,1));
     }
-    if(!definition_.leanExterior)PublishMoving(world);
-    else{
-        size_t parts=0,windows=0;
-        for(const auto& sector:sectors_)for(const auto& part:sector->parts){++parts;windows+=part.facade&&part.material==Material::Glass;}
-        char line[256];std::snprintf(line,sizeof(line),"lean_source building=%llu parts=%zu windows=%zu rooms=0 interior_lights=0 master_offices=1\r\n",static_cast<unsigned long long>(definition_.id),parts,windows);
-        DiagnosticLine(line);
+    if(!definition_.leanNative)PublishMoving(world);
+}
+std::array<size_t,6> BuildingSession::ContentInventory()const{
+    std::array<size_t,6> count{};
+    for(const auto& sector:sectors_){
+        count[0]+=sector->rooms.size();count[1]+=sector->parts.size();count[5]+=sector->services.size();
+        for(const auto& part:sector->parts)count[2]+=part.facade&&part.material==Material::Glass;
+        for(const auto& light:sector->lights)++count[light.position.y>definition_.Elevation(definition_.floors)?4u:3u];
     }
+    return count;
 }
 void BuildingSession::PrepareRooms(WorldRegistry& world,XMFLOAT3 from,XMFLOAT3 to,
                                    std::optional<XMFLOAT3> forward,float farMeters){
-    if(definition_.leanExterior)return;
     const auto a=Local(from),b=Local(to);
     std::array<int,2> destinations{};
     for(size_t i=0;i<lifts_.size();++i)
@@ -1465,7 +1450,7 @@ void BuildingSession::Repair(uint64_t id,JointKind kind,PatchQuality quality,uin
 }
 void BuildingSession::Tick(WorldRegistry& world,XMFLOAT3 head,float dt,
                            XMFLOAT3 forward,float farMeters,std::optional<XMFLOAT3> bodyReference){
-    if(!definition_.leanExterior)AdvanceLifts(world,dt);
+    if(!definition_.leanNative)AdvanceLifts(world,dt);
     PrepareRooms(world,head,head,forward,farMeters);
     const auto ready=[](const auto& f){return f.valid()&&f.wait_for(std::chrono::seconds(0))==std::future_status::ready;};
     if(ready(saving_)){
@@ -1573,6 +1558,7 @@ void BuildingSession::AdvanceLifts(WorldRegistry& world,float dt){
     if(dirty)PublishMoving(world);
 }
 void BuildingSession::RequestLift(XMFLOAT3 head,int direction){
+    if(definition_.leanNative)return;
     auto p=Local(head);p.y-=EyeHeight;
     const int level=std::clamp(int(std::floor((p.y+.17f)*definition_.floors/definition_.height)),-1,definition_.floors-1);
     for(unsigned i=0;i<lifts_.size();++i){
@@ -1663,7 +1649,7 @@ XMFLOAT3 BuildingSession::Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapse
     if(grounded_){p.y=floor;fallSpeed_=0;}
     else p.y-=fallSpeed_*dt;
     riding_=-1;
-    for(unsigned i=0;i<lifts_.size();++i)
+    if(!definition_.leanNative)for(unsigned i=0;i<lifts_.size();++i)
         if(In(p.x,p.z,Shafts[i])&&std::abs(p.y-lifts_[i].height)<.025f)riding_=int(i);
     if(p.y<-19.f){
         const auto fallen=Scene(p);
@@ -1680,6 +1666,12 @@ Buildings::Target BuildingSession::Locate(XMFLOAT3 head){
     int floor=std::clamp(int(std::floor(p.y*definition_.floors/definition_.height)),-1,definition_.floors-1);
     const auto bands=GlyphBands(definition_,floor);
     if(std::none_of(bands.begin(),bands.end(),[&](Rect band){return In(p.x,p.z,band);}))return {};
+    if(definition_.leanNative){
+        if(floor<0)return {};
+        for(const auto& r:sectors_.at(size_t(floor+1))->rooms)
+            if(In(p.x,p.z,r.bounds))return {floor,r.id,true};
+        return {floor,0,true};
+    }
     if(In(p.x,p.z,StairOpening)||In(p.x,p.z,StairAt(EastStairOffset))){
         const auto feet=p.y-EyeHeight;
         if(std::abs(feet-definition_.Elevation(floor))>.21f)floor=lastLevel_;
@@ -1706,6 +1698,7 @@ const char* BuildingSession::RoomLabel(Target t)const{
     if(t.room==UINT64_MAX-1||t.room==UINT64_MAX-2)return "ASCENSEUR";
     if(t.room==UINT64_MAX-3)return "VIDE";
     if(t.room==BathroomTarget)return "SALLE DE BAIN";
+    if(definition_.leanNative&&t.room)return "BUREAU";
     if(t.room)for(const auto& r:plan_.At(t.level)->rooms)if(r.id==t.room)return Label(r.use);
     return "CIRCULATION";
 }
@@ -1771,25 +1764,6 @@ void BuildingSession::Breach(const Hit& hit,XMFLOAT3 position){
         if(axis!=2){hole.lo.z=c.z-half;hole.hi.z=c.z+half;}
     }
     QueueBreach({source,original,hole});
-}
-size_t BuildingSession::LeanBlast(XMFLOAT3 position,float radiusMeters){
-    if(!definition_.leanExterior||!(radiusMeters>0.f)||!std::isfinite(radiusMeters))return 0;
-    const auto c=Local(position);
-    const float rx=radiusMeters/definition_.xScale;
-    const Box aperture{{c.x-rx,c.y-radiusMeters,c.z-radiusMeters},
-                       {c.x+rx,c.y+radiusMeters,c.z+radiusMeters}};
-    size_t count=0;
-    for(const auto& sector:sources_)for(const auto& part:sector->parts){
-        if(!part.facade||!Overlaps(aperture,part.bounds))continue;
-        const auto original=part.source?part.original:part.bounds;
-        Box hole{{std::max(aperture.lo.x,part.bounds.lo.x),std::max(aperture.lo.y,part.bounds.lo.y),std::max(aperture.lo.z,part.bounds.lo.z)},
-                 {std::min(aperture.hi.x,part.bounds.hi.x),std::min(aperture.hi.y,part.bounds.hi.y),std::min(aperture.hi.z,part.bounds.hi.z)}};
-        if(hole.hi.x-hole.lo.x<.001f||hole.hi.y-hole.lo.y<.001f||hole.hi.z-hole.lo.z<.001f)continue;
-        if(part.material==Material::Glass)hole=original;
-        QueueBreach({part.id,original,hole});++count;
-    }
-    char line[320];std::snprintf(line,sizeof(line),"lean_blast world_x=%.6f world_y=%.6f world_z=%.6f local_x=%.3f local_y=%.3f local_z=%.3f radius_m=%.3f affected_parts=%zu\r\n",position.x,position.y,position.z,c.x,c.y,c.z,radiusMeters,count);
-    DiagnosticLine(line);return count;
 }
 void BuildingSession::Saw(const Hit& hit,XMFLOAT3 from,XMFLOAT3 to){
     const auto& part=hit.part;

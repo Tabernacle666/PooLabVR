@@ -41,7 +41,7 @@ struct Definition {
     std::array<uint32_t,4> roomWeights{};
     float xScale{1.f};
     char letter{'O'};
-    bool leanExterior{}; // opt-in exterior benchmark only
+    bool leanNative{}; // isolated content comparison, not a render mode
     float Elevation(int level)const;
     bool HasVoid(int level)const{return voidStart>0&&level>=voidStart&&level<=voidEnd;}
 };

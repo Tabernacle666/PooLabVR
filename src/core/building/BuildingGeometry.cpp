@@ -119,6 +119,60 @@ void Furnish(Emit& out,const Room& room,float y){
     }
 }
 
+// A single native 3D office recipe. Furniture dimensions are in physical metres;
+// only the room shell, door pose, paint and existing light colour vary.
+void LeanOffice(Emit& out,const Definition& d,const Room& room,float y,float ceiling){
+    const auto b=room.bounds;
+    const bool rear=b.front>6.f;
+    const float inv=1.f/d.xScale;
+    const float x=(b.left+b.right)*.5f;
+    const float depth=b.back-b.front;
+    const float origin=rear?b.back:b.front;
+    auto box=[&](float x0,float y0,float z0,float x1,float y1,float z1,Material mat,bool solid=true){
+        const float a=origin+(rear?-z0:z0),c=origin+(rear?-z1:z1);
+        out.BoxAt(x+x0*inv,y+y0,std::min(a,c),x+x1*inv,y+y1,std::max(a,c),mat,solid);
+    };
+    const uint64_t style=room.variant^room.id^d.seed;
+    constexpr std::array palette{Material::Sage,Material::Sand,Material::Mist,Material::Lilac};
+    const auto wall=palette[style%palette.size()];
+    const float h=ceiling-y;
+    const float backZ=rear?b.front:b.back-.08f;
+    const float doorWidth=.80f*inv;
+    const float door=std::clamp(b.right-.47f*inv,b.left+.45f*inv,b.right-.45f*inv);
+    const bool opened=((style>>3u)&1u)!=0;
+    // Actual walls, carpet, ceiling and door; no interior painting in glass.
+    out.Layer(b,y+.005f,y+.018f,Material::GreyCarpet,false);
+    out.Layer(b,ceiling,ceiling+.045f,Material::Ceiling);
+    out.Layer({b.left,b.front,b.left+.035f*inv,b.back},y,ceiling,wall);
+    out.Layer({b.right-.035f*inv,b.front,b.right,b.back},y,ceiling,wall);
+    out.Layer({b.left,backZ,door-doorWidth*.5f,backZ+.08f},y,ceiling,wall);
+    out.Layer({door+doorWidth*.5f,backZ,b.right,backZ+.08f},y,ceiling,wall);
+    out.Layer({door-doorWidth*.5f,backZ,door+doorWidth*.5f,backZ+.08f},y+2.08f,ceiling,wall);
+    if(opened){
+        const float hinge=door-doorWidth*.5f;
+        out.BoxAt(hinge,y, rear?backZ+.08f:backZ-.80f,hinge+.045f*inv,y+2.06f,
+                  rear?backZ+.88f:backZ,Material::Wood);
+    }else out.BoxAt(door-doorWidth*.5f,y,backZ,door+doorWidth*.5f,y+2.06f,backZ+.045f,Material::Wood);
+    // One desk (three solids), one chair (three), one CRT (two).
+    // No detailed asset or small props are imported for these placements.
+    const float z=depth*.53f;
+    const float half=.61f;
+    box(-half,.70f,z-.30f,half,.76f,z+.30f,Material::Wood);
+    box(-half+.04f,.018f,z-.26f,-half+.12f,.70f,z+.26f,Material::Metal);
+    box(half-.12f,.018f,z-.26f,half-.04f,.70f,z+.26f,Material::Metal);
+    box(-.19f,.018f,z-.67f,.19f,.39f,z-.34f,Material::Metal);
+    box(-.22f,.39f,z-.72f,.22f,.46f,z-.29f,Material::Metal);
+    box(-.22f,.46f,z-.73f,.22f,.91f,z-.65f,Material::Metal);
+    box(-.20f,.76f,z+.04f,.20f,1.13f,z+.29f,Material::Metal);
+    box(-.17f,.80f,z+.025f,.17f,1.09f,z+.04f,Material::BlackCeiling,false);
+    // One real luminaire, one existing light per visible office.
+    const auto lens=((style>>4u)&1u)?Material::Lamp:Material::LampAmber;
+    const auto host=out.next;
+    box(-.48f,h-.08f,depth*.5f-.095f,.48f,h,depth*.5f+.095f,lens);
+    out.target.lights.push_back({host,{{b.left,y,b.front},{b.right,ceiling,b.back}},
+        {x,ceiling-.11f,(b.front+b.back)*.5f},lens});
+}
+
 void RoomLighting(Emit& out,Rect room,float y,float ceiling,uint64_t seed,bool penthouse,bool small=false){
     const float x=(room.left+room.right)*.5f,z=(room.front+room.back)*.5f;
     const float half=std::min(small?.25f:.48f,(room.right-room.left)*.13f);
@@ -235,7 +289,7 @@ bool BathroomFitsGlyph(const Definition& d,int level,unsigned wing){
 Sector BuildSector(const Definition& d,const Plan& plan,int l){
     Sector sector{};
     sector.level=l;
-    if(d.leanExterior&&l<0)return sector;
+    if(d.leanNative&&l<0)return sector;
     const auto& floor=*plan.At(l);
     const float y=d.Elevation(l),top=d.Elevation(l+1),ceiling=top-d.slab-d.plenum;
     const uint64_t id=(d.id<<32)|(uint64_t(l+2)<<16);
@@ -243,24 +297,32 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
     const Rect footprint{0,0,d.width,d.depth};
     const bool atrium=d.letter=='O'&&d.HasVoid(l);
     std::vector<Rect> slabs{footprint};
-    if(!d.leanExterior){
     if(l>-1){Subtract(slabs,StairOpening);Subtract(slabs,StairAt(EastStairOffset));}
     if(l>-1)Subtract(slabs,Shafts[0]);
     if(l>0)Subtract(slabs,Shafts[1]);
     if(l>=0)for(float x:{9.44f,d.width-2.75f})
         Subtract(slabs,{x-.23f,9.26f,x+.23f,9.72f});
-    }
     if(atrium){
         Subtract(slabs,d.atrium);
         if(l==15)slabs.push_back({d.atrium.left,4.02f,d.atrium.right,6.02f});
     }
     e.facade=true;
-    for(const auto r:slabs){
+    if(d.leanNative){
+        std::vector<Rect> leanSlabs{footprint};
+        if(atrium){
+            Subtract(leanSlabs,d.atrium);
+            if(l==15)leanSlabs.push_back({d.atrium.left,4.02f,d.atrium.right,6.02f});
+        }
+        // Reserve the original source ID range, preserving every facade ID.
+        const auto facadeStart=e.next+slabs.size();
+        for(const auto r:leanSlabs)e.Layer(r,y-d.slab,y,Material::Concrete);
+        e.next=facadeStart;
+    }else for(const auto r:slabs){
         e.Layer(r,y-d.slab,y,Material::Concrete);
     }
     e.facade=false;
     // Independent ranges preserve existing slab and landing damage IDs.
-    if(l>=0&&!d.leanExterior){
+    if(l>=0&&!d.leanNative){
         Emit joints{sector,id+0xd400u};
         // Firestop the service penetration around the protected risers.
         for(float x:{9.44f,d.width-2.75f})
@@ -382,7 +444,7 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
         }
     }
     e.facade=false;
-    if(!d.leanExterior){
+    if(!d.leanNative){
     for(float x:{0.f,EastStairOffset}){
         e.offset=x;
         e.Opening({.72f,6.75f,5.82f,6.91f},y,top-d.slab,2.85f,3.7f,Material::Concrete);
@@ -520,8 +582,8 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
         wall.Layer({lo.x-.12f,lo.z,hi.x+.12f,hi.z+.12f},ceiling,ceiling+.12f,Material::Concrete);
         sector.services.push_back({idChamber+1,idChamber+2,id+0xe001u,ServiceKind::Chamber,cavity});
     }
-    e.facade=true;
     }
+    e.facade=true;
     if(l==d.floors-1){
         e.Layer(footprint,top-d.slab,top,Material::Metal);
         // Helipad geometry and amber perimeter markers on the actual roof.
@@ -603,7 +665,7 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
             stairBox(-.24f,top-.15f,3.79f,1.12f,top,5.14f,Material::Concrete);
         }
     }
-    if(!d.leanExterior)for(Room room:floor.rooms){
+    for(Room room:floor.rooms){
         if(d.letter=='A'||d.letter=='S'){
             auto retained=room.bounds;
             float width=0.f;
@@ -613,6 +675,26 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
             }
             if(width*d.xScale<1.65f)continue;
             room.bounds=retained;
+        }
+        if(d.leanNative){
+            const auto b=room.bounds;
+            const bool front=b.front<=.65f,rear=b.back>=d.depth-.65f;
+            if((!front&&!rear)||(b.right-b.left)*d.xScale<1.65f||b.back-b.front<1.75f)continue;
+            // Only rooms actually adjoining an existing external glazed span.
+            const bool visible=std::any_of(sector.parts.begin(),sector.parts.end(),[&](const Part& pane){
+                if(!pane.facade||pane.material!=Material::Glass)return false;
+                const auto& q=pane.bounds;
+                const float z=(q.lo.z+q.hi.z)*.5f;
+                return ((front&&z<=.45f)||(rear&&z>=d.depth-.45f))&&
+                    std::min(b.right,q.hi.x)>std::max(b.left,q.lo.x);
+            });
+            if(!visible)continue;
+            // Keep room identity, use the same office recipe for all programmes.
+            room.use=Use::Office;
+            Emit office{sector,id+uint64_t(room.id&0xffffu)*1024,0.f,false,room.id};
+            LeanOffice(office,d,room,y,ceiling);
+            sector.rooms.push_back(room);
+            continue;
         }
         const auto b=room.bounds;
         const bool back=b.front>6.f;
@@ -777,10 +859,7 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
             for(const Rect roof:terrace)skin.Layer(roof,top-d.slab,top,Material::Concrete);
         }
     }
-    if(d.leanExterior){
-        sector.lights.clear();sector.services.clear();sector.joints.clear();sector.mounts.clear();
-        return sector;
-    }
+    if(d.leanNative){sector.services.clear();sector.mounts.clear();sector.joints.clear();}
     // Match the frontage, independently of residency. A span can straddle
     // a partition, so use the room with the largest frontage on that pane.
     for(auto& pane:sector.parts){

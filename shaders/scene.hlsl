@@ -717,42 +717,6 @@ float3 MappedSurfaceNormal(Surface s,float3 n,float3 world,float2 uv0,float2 uv1
 }
 #include "reflection_hit.hlsli"
 // The prepass writes depth. Color passes only read it, including alpha-masked surfaces.
-// LEAN: one analytic office, per-eye view ray, shared style only.
-float LeanRoomBox(float3 p,float3 ray,float3 lo,float3 hi){
-    float3 safe=lerp(-1.f,1.f,step(0.f,ray))*max(abs(ray),1.e-5f);
-    float3 a=(lo-p)/safe,b=(hi-p)/safe;
-    float3 enter=min(a,b),leave=max(a,b);
-    float t=max(enter.x,max(enter.y,enter.z));
-    return t>=0.f&&t<=min(leave.x,min(leave.y,leave.z))?t:1.e6f;
-}
-float3 LeanOffice(float2 uv,float3 n,float3 v,float3 wall,float3 lamp,bool doorOpen,float pixels){
-    float3 distant=wall*lamp*.42f;
-    if(pixels<5.f)return distant;
-    float3 side=normalize(cross(n,float3(0,1,0)));
-    float3 ray=float3(dot(-v,side)*.9f,-v.y,max(dot(v,n),.001f));
-    float3 p=float3(saturate(uv.x),.27f+.56f*saturate(uv.y),0.f);
-    float3 boundary=float3(ray.x<0.f?0.f:1.f,ray.y<0.f?0.f:1.f,1.65f);
-    float3 travel=abs(boundary-p)/max(abs(ray),1.e-5f);
-    float t=min(travel.x,min(travel.y,travel.z));
-    float3 q=p+ray*t;
-    float3 color=wall*.67f;
-    if(t==travel.y)color=ray.y<0.f?float3(.25f,.28f,.30f):float3(.81f,.80f,.76f);
-    if(t==travel.z&&q.x>.68f&&q.x<.89f&&q.y<.77f)
-        color=doorOpen?float3(.07f,.075f,.08f):float3(.36f,.25f,.17f);
-    float h=LeanRoomBox(p,ray,float3(.21f,.28f,.65f),float3(.72f,.32f,1.13f));
-    if(h<t){t=h;color=float3(.43f,.31f,.23f);}
-    h=LeanRoomBox(p,ray,float3(.25f,.02f,.69f),float3(.36f,.28f,1.08f));
-    if(h<t){t=h;color=float3(.25f,.27f,.27f);}
-    h=LeanRoomBox(p,ray,float3(.40f,.33f,.85f),float3(.61f,.52f,.98f));
-    if(h<t){t=h;color=float3(.15f,.17f,.18f);}
-    h=LeanRoomBox(p,ray,float3(.41f,.16f,.39f),float3(.58f,.38f,.45f));
-    if(h<t){t=h;color=float3(.19f,.21f,.23f);}
-    h=LeanRoomBox(p,ray,float3(.41f,.15f,.43f),float3(.59f,.19f,.65f));
-    if(h<t){t=h;color=float3(.20f,.23f,.25f);}
-    h=LeanRoomBox(p,ray,float3(.30f,.94f,.62f),float3(.70f,.98f,.98f));
-    if(h<t)color=float3(1.4f,1.4f,1.4f);
-    return lerp(distant,color*lamp,smoothstep(5.f,24.f,pixels));
-}
 [earlydepthstencil]
 ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     
@@ -768,7 +732,6 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     // Derivatives before divergent material/ray branches, in the actual per-eye render space.
     const float2 worldDerivatives=float2(length(ddx(i.world)),length(ddy(i.world)));
     const float pixelWidth=max(worldDerivatives.x,worldDerivatives.y);
-    const float2 leanUvFootprint=fwidth(i.uv);
     const float solarFootprint=max(worldDerivatives.x,worldDerivatives.y);
     const float diffuseTransmission=s.extra.z!=0u?saturate(s.opticalLayers.w):0.f;
     const float3 solarNormal=diffuseTransmission>0.f&&HasGlobalSun&&dot(n,SolarDirection(i.world))<0.f?-n:n;
@@ -855,13 +818,6 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         const float3 environment=lerp(float3(.047f,.079f,.087f),float3(.19f,.28f,.36f),sky);
         const float opacity=saturate(fresnel+alpha*(1.f-fresnel)*.55f);
         ColorOut pane;
-        if(alpha>.99f){
-            const float pixels=1.f/max(max(leanUvFootprint.x,leanUvFootprint.y),1.e-5f);
-            const float3 room=LeanOffice(i.uv,n,v,base,emission,metal>.5f,pixels);
-            pane.direct=float4(lerp(room,environment,fresnel),1.f);
-            pane.reflection=float4(0,0,0,1);
-            return pane;
-        }
         const float4 glass=float4((environment*fresnel+tint*(opacity-fresnel))/max(opacity,.001f),opacity);
         // Genuine transparent PBR glazing: the geometry rasterized behind
         // the pane supplies the interior. Neither streaming nor distance
