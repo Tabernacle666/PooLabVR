@@ -1,15 +1,12 @@
-# OASIS LEAN — nettoyage du contenu natif, exclusivement
+# OASIS LEAN — nettoyage du contenu natif exclusivement
 
-Annule intégralement le lot 8c4f09e0 (shader de faux bureau, faux impact benchmark et branche relief). Base fonctionnelle 4da422e6a73593317d6adbb1ddf2765a5907cbc8. Pas de modification du moteur de rendu, de HLSL, MG2, de la forêt, du chemin VR, des algorithmes de destruction, ni du parcours CHOKEPOINT.
+Base fonctionnelle 4da422e6. Annule les faux bureaux par shader et les meubles cubiques visibles. Aucun changement HLSL, moteur de rendu, sélection MG2, forêt, destruction ou parcours CHOKEPOINT.
 
-## Contenu
-Une seule recette géométrique native de bureau, utilisée pour chaque pièce d'origine réellement adjacente à une baie vitrée extérieure, y compris les anciennes fonctions non-bureau. Le plan d'origine conserve les positions et identités. Une table, une chaise, un CRT, une porte ouverte ou fermée, un luminaire et une vraie lumière chaude/neutre par bureau. Quatre teintes existantes de mur. Les meubles sont des solides simples partageant le maillage natif de boîte; ce n'est pas un atlas ni un nouveau maillage fusionné. Les dimensions physiques du mobilier sont constantes; les murs suivent les pièces existantes. Le catalogue des meubles détaillés n'est pas importé dans LEAN. Aucune tasse, clavier, décoration, plomberie, toilette, évier, réseau, ascenseur, escalier intérieur ou sous-sol n'est généré. Les dalles sont simplifiées sans boucher le vide du O. Façades, vitrages, toits, escaliers extérieurs et terrain sont conservés. La porte de chaque bureau est géométrique, pas un état simulé par shader.
+Une recette de bureau avec les GLB originaux, sans réduction de leurs triangles: desk_office01, chair_ergonomic01, monitor_24in01, door_office_solid01 (cadre + battant), light_panel01. Un de chaque par bureau retenu, aucune décoration supplémentaire, deux couleurs de lumière, quatre teintes de mur, porte ouverte/fermée. Le moniteur existant est un écran 24 pouces, pas un CRT. Les supports de collision du bureau, de la porte et du luminaire ne sont pas dessinés lorsque les GLB sont présents. Si un GLB requis manque, LEAN échoue au lieu d'afficher des cubes.
 
-Les sources natives participent au même rendu et à la même admission existante que les autres parties du bâtiment. La simplification ne force pas MG2 et n'ajoute pas de sélection LOD. Les dégâts existants s'appliquent aux parties effectivement présentes. Le mode LEAN utilise une recette fraîche et ne touche pas au journal joueur existant; le cache secteur est contourné. Le moteur standard demeure inchangé hors option.
+Les assets sont importés une fois, les placements utilisent la résidence existante des pièces, sans substitution de modèle à l'entrée ou selon la distance. Aucune toilette, pièce technique, réseau, ascenseur, escalier intérieur ou sous-sol généré. Dalles simplifiées sans boucher le vide du O. Façades, toit et escaliers extérieurs conservés. Journal joueur intact. Le mode comparatif ne modifie pas le moteur standard.
 
-## Exécution
-- benchmark_lean.bat : CHOKEPOINT standard, contenu natif LEAN.
-- benchmark_lean.bat baseline : même parcours et scène d'origine, plan frais dans les deux modes.
-- Une seule ligne lean_inventory agrège les cinq lettres: pièces, parties natives sources, fenêtres, lumières intérieures/toit, services, et quantités de la recette LEAN. Les colonnes mobilier de la baseline sont des valeurs non comptées (0), pas un inventaire de l'original.
-- Comparer les logs par distance, intervalle des images, temps de préparation/rendu, routes, VRAM, stabilité. Aucune explosion injectée ni changement de parcours.
-- Aucun résultat de compilation MSVC ou VR n'est revendiqué. Valider l'apparence, les vrais volumes en stéréo et la performance avant d'envisager le relief ou le prochain chantier.
+- benchmark_lean.bat : CHOKEPOINT avec contenu LEAN.
+- benchmark_lean.bat baseline : même parcours, contenu historique, plan frais dans les deux modes.
+- lean_inventory : cumul des cinq lettres, pièces, parties structurelles, fenêtres, lumières, services et placements logiques de mobilier.
+- Compilation MSVC et VR non exécutées dans le connecteur. Vérifier les contacts, les portes, l'éclairage et la visibilité intérieure/extérieure. Comparer ensuite les performances. Le patrimoine natif doit être validé avant toute représentation dérivée.

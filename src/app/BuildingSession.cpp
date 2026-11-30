@@ -258,7 +258,8 @@ void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t car
     roomViewer_.reset();
     roomForward_.reset();
     roomViewFarMeters_=0.f;
-    worktop_=definition_.leanNative?nullptr:worktop;
+    worktop_=worktop;
+    if(definition_.leanNative&&!worktop_)throw std::runtime_error("LEAN requires original office assets; no surrogate furniture");
     heroRecipes_.clear();
     if(worktop_){
         heroRecipes_.reserve(sectors_.size());
@@ -561,6 +562,37 @@ BuildingSession::SectorHeroRecipe BuildingSession::BuildHeroRecipe(const Buildin
                                bool lit=true,float portalYaw=0.f){
             recipe.placements.push_back({uint32_t(kind),position,yaw,lit,portalYaw});
         };
+        if(definition_.leanNative){
+            const auto& desk=worktop_->heroes[Mg2Worktop::Desk];
+            const auto& chair=worktop_->heroes[Mg2Worktop::OfficeChair];
+            const auto& monitor=worktop_->heroes[Mg2Worktop::SysadminMonitor];
+            const float sign=b.front>6.f?-1.f:1.f;
+            const float screenSide=worktop_->screenSideZ*sign;
+            for(const auto* mount:roomMounts[room.id]){
+                if(mount->surface!=MountSurface::OfficeDesktop)continue;
+                const auto& r=mount->support;
+                const float x=(r.left+r.right)*.5f,z=(r.front+r.back)*.5f;
+                addHero(Mg2Worktop::Desk,{x,floor-desk.lower.y+.018f,z},sign>0.f?0.f:Pi);
+                const float cz=std::clamp(z-screenSide*worktop_->seatDistance,b.front+.40f,b.back-.40f);
+                addHero(Mg2Worktop::OfficeChair,{x,floor-chair.lower.y+.018f,cz},
+                        ResolveHeroFacingYaw(chair,0.f,screenSide));
+                addHero(Mg2Worktop::SysadminMonitor,{x,floor-desk.lower.y+.018f+worktop_->deskSurfaceY-monitor.lower.y,z+screenSide*.15f},
+                        ResolveHeroFacingYaw(monitor,0.f,-screenSide));
+            }
+            for(const auto* part:roomParts[room.id]){
+                const auto& lo=part->bounds.lo;const auto& hi=part->bounds.hi;
+                if(part->officeDoor){
+                    const bool opened=hi.z-lo.z>(hi.x-lo.x)*definition_.xScale*2.f;
+                    addHero(Mg2Worktop::Door,{lo.x,lo.y,opened&&sign<0.f?hi.z:lo.z},
+                            opened?(sign>0.f?-Pi*.5f:Pi*.5f):0.f,true,0.f);
+                }
+                if(part->ceilingFixture)
+                    addHero(Mg2Worktop::CeilingFixture,{(lo.x+hi.x)*.5f,
+                        hi.y-worktop_->heroes[Mg2Worktop::CeilingFixture].upper.y,
+                        (lo.z+hi.z)*.5f},0.f);
+            }
+            continue;
+        }
             const bool office=room.use==Buildings::Use::Office||
                               room.use==Buildings::Use::Research;
             auto& occupied=recipe.occupied;
@@ -875,6 +907,10 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
             const auto& heroRecipe=heroRecipes_.at(size_t(sector->level+1)).rooms.at(room.id);
             for(const auto& item:heroRecipe.placements)
                 addHero(static_cast<Mg2Worktop::HeroSlot>(item.kind),item.position,item.yaw,item.lit,item.portalYaw);
+            if(definition_.leanNative){
+                if(added.size()!=start)pending.push_back({room.id,start,added.size()-start});
+                continue;
+            }
             auto occupied=heroRecipe.occupied;
             const auto& catalog=worktop_->roomProfiles[profile];
             // Countertop and wall objects are *not* floor decorations.
@@ -1203,6 +1239,7 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
 void BuildingSession::StreamWorktops(WorldRegistry& world,XMFLOAT3 head){
     if(!worktop_)return;
     StreamRoomDecor(world,head);
+    if(definition_.leanNative)return; // original monitor already in office recipe
     const auto view=Local(head);
     const auto distanceSquared=[&](Point point){
         const float x=(view.x-point.x)*definition_.xScale,y=view.y-point.y,z=view.z-point.z;

@@ -137,8 +137,8 @@ void LeanOffice(Emit& out,const Definition& d,const Room& room,float y,float cei
     const auto wall=palette[style%palette.size()];
     const float h=ceiling-y;
     const float backZ=rear?b.front:b.back-.08f;
-    const float doorWidth=.80f*inv;
-    const float door=std::clamp(b.right-.47f*inv,b.left+.45f*inv,b.right-.45f*inv);
+    const float doorWidth=1.02f*inv;
+    const float door=std::clamp(b.right-.60f*inv,b.left+.60f*inv,b.right-.60f*inv);
     const bool opened=((style>>3u)&1u)!=0;
     // Actual walls, carpet, ceiling and door; no interior painting in glass.
     out.Layer(b,y+.005f,y+.018f,Material::GreyCarpet,false);
@@ -147,28 +147,26 @@ void LeanOffice(Emit& out,const Definition& d,const Room& room,float y,float cei
     out.Layer({b.right-.035f*inv,b.front,b.right,b.back},y,ceiling,wall);
     out.Layer({b.left,backZ,door-doorWidth*.5f,backZ+.08f},y,ceiling,wall);
     out.Layer({door+doorWidth*.5f,backZ,b.right,backZ+.08f},y,ceiling,wall);
-    out.Layer({door-doorWidth*.5f,backZ,door+doorWidth*.5f,backZ+.08f},y+2.08f,ceiling,wall);
+    out.Layer({door-doorWidth*.5f,backZ,door+doorWidth*.5f,backZ+.08f},y+2.12f,ceiling,wall);
+    // Existing collision hosts; the original authored meshes alone are visible.
+    const float hinge=door-doorWidth*.5f;
     if(opened){
-        const float hinge=door-doorWidth*.5f;
-        out.BoxAt(hinge,y, rear?backZ+.08f:backZ-.80f,hinge+.045f*inv,y+2.06f,
-                  rear?backZ+.88f:backZ,Material::Wood);
-    }else out.BoxAt(door-doorWidth*.5f,y,backZ,door+doorWidth*.5f,y+2.06f,backZ+.045f,Material::Wood);
-    // One desk (three solids), one chair (three), one CRT (two).
-    // No detailed asset or small props are imported for these placements.
+        out.BoxAt(hinge,y,rear?backZ-1.02f:backZ,hinge+.05f*inv,y+2.07f,
+                  rear?backZ:backZ+1.02f,Material::Wood,false);
+    }else out.BoxAt(hinge,y,backZ,hinge+doorWidth,y+2.07f,backZ+.05f,Material::Wood);
+    out.target.parts.back().officeDoor=true;
     const float z=depth*.53f;
-    const float half=.61f;
-    box(-half,.70f,z-.30f,half,.76f,z+.30f,Material::Wood);
-    box(-half+.04f,.018f,z-.26f,-half+.12f,.70f,z+.26f,Material::Metal);
-    box(half-.12f,.018f,z-.26f,half-.04f,.70f,z+.26f,Material::Metal);
-    box(-.19f,.018f,z-.67f,.19f,.39f,z-.34f,Material::Metal);
-    box(-.22f,.39f,z-.72f,.22f,.46f,z-.29f,Material::Metal);
-    box(-.22f,.46f,z-.73f,.22f,.91f,z-.65f,Material::Metal);
-    box(-.20f,.76f,z+.04f,.20f,1.13f,z+.29f,Material::Metal);
-    box(-.17f,.80f,z+.025f,.17f,1.09f,z+.04f,Material::BlackCeiling,false);
+    const float mid=origin+(rear?-z:z);
+    const uint64_t desk=out.next;
+    box(-.765f,.65f,z-.39f,.765f,.762f,z+.39f,Material::Wood);
+    box(-.725f,.018f,z-.32f,-.645f,.65f,z+.32f,Material::Metal);
+    box(.645f,.018f,z-.32f,.725f,.65f,z+.32f,Material::Metal);
+    out.target.mounts.push_back({desk,room.id,{x-.765f*inv,mid-.39f,x+.765f*inv,mid+.39f},y+.762f,0,MountSurface::OfficeDesktop});
     // One real luminaire, one existing light per visible office.
     const auto lens=((style>>4u)&1u)?Material::Lamp:Material::LampAmber;
     const auto host=out.next;
-    box(-.48f,h-.08f,depth*.5f-.095f,.48f,h,depth*.5f+.095f,lens);
+    box(-.62f,h-.08f,depth*.5f-.30f,.62f,h,depth*.5f+.30f,lens);
+    out.target.parts.back().ceilingFixture=true;
     out.target.lights.push_back({host,{{b.left,y,b.front},{b.right,ceiling,b.back}},
         {x,ceiling-.11f,(b.front+b.back)*.5f},lens});
 }
@@ -859,7 +857,7 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
             for(const Rect roof:terrace)skin.Layer(roof,top-d.slab,top,Material::Concrete);
         }
     }
-    if(d.leanNative){sector.services.clear();sector.mounts.clear();sector.joints.clear();}
+    if(d.leanNative){sector.services.clear();sector.joints.clear();}
     // Match the frontage, independently of residency. A span can straddle
     // a partition, so use the room with the largest frontage on that pane.
     for(auto& pane:sector.parts){

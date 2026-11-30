@@ -451,12 +451,12 @@ Mg2ArchitecturalPalette Mg2Catalog::AppendArchitecturalMaterials(SceneData& scen
     return palette;
 }
 
-Mg2Worktop Mg2Catalog::AppendWorktop(SceneData& scene){
-    PrepareGeometry();
+Mg2Worktop Mg2Catalog::AppendWorktop(SceneData& scene,bool leanNative){
+    if(!leanNative)PrepareGeometry();
     DiagnosticLine("mg2_worktop_base=begin\r\n");
     Mg2Worktop result;
     std::vector<std::vector<WorldObject>> models(entries_.size());
-    for(size_t surface=0;surface<worktops_.size();++surface){
+    if(!leanNative)for(size_t surface=0;surface<worktops_.size();++surface){
         auto& props=result.surfaces[surface];
         for(const auto& placement:worktops_[surface]){
             const auto& entry=entries_[placement.entry];
@@ -534,6 +534,7 @@ Mg2Worktop Mg2Catalog::AppendWorktop(SceneData& scene){
     DiagnosticLine("mg2_hero_recipe=ready\r\n");
     MarkDiagnosticStartupProgress();
     for(size_t i=0;i<MandatoryHeroKeys.size();++i){
+        if(leanNative&&i!=Mg2Worktop::Desk&&i!=Mg2Worktop::OfficeChair&&i!=Mg2Worktop::SysadminMonitor&&i!=Mg2Worktop::Door&&i!=Mg2Worktop::CeilingFixture)continue;
         const std::string key(MandatoryHeroKeys[i]);
         char progress[256];
         std::snprintf(progress,sizeof(progress),"mg2_hero_prepare asset=%s\r\n",key.c_str());
@@ -602,7 +603,7 @@ Mg2Worktop Mg2Catalog::AppendWorktop(SceneData& scene){
             result.heroes[i].parts=std::move(leaf);
             DiagnosticLine("mg2_door_split=fixed_frame_leaf_only\r\n");
         }
-        if(i==Mg2Worktop::CeilingFixture){
+        if(i==Mg2Worktop::CeilingFixture&&!leanNative){
             result.unlitFixture=model;
             for(auto& part:result.unlitFixture){
                 auto material=scene.materials.at(part.material);
@@ -624,6 +625,14 @@ Mg2Worktop Mg2Catalog::AppendWorktop(SceneData& scene){
             entries_[entry].unavailable=true;degraded_=true;
             const auto line="asset_unavailable asset="+key+" reason="+error.what()+" action=retain_structural_recipe\r\n";DiagnosticLine(line.c_str());
         }
+    }
+    if(leanNative){
+        for(const auto kind:{Mg2Worktop::Desk,Mg2Worktop::OfficeChair,Mg2Worktop::SysadminMonitor,Mg2Worktop::Door,Mg2Worktop::CeilingFixture})
+            if(result.heroes[kind].parts.empty())throw std::runtime_error("LEAN: required original office asset unavailable");
+        if(result.doorFrameParts.empty())throw std::runtime_error("LEAN: original door frame unavailable");
+        const auto index=EntryIndex("oasis.hospitality.roof_hvac01");
+        if(TryPrepareEntry(index))result.rooftopHvac=AppendParts(scene,index);
+        return result;
     }
     DiagnosticLine("mg2_hero=preparation_complete\r\n");
     // Prepare only real, rigid sources. One unsupported optional prop must

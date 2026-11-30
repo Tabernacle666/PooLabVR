@@ -132,6 +132,6 @@ public:
     void WriteSummary()const;
     bool Degraded()const{return degraded_||std::any_of(entries_.begin(),entries_.end(),[](const Entry& e){return e.unavailable;});}
     Mg2ArchitecturalPalette AppendArchitecturalMaterials(SceneData& scene);
-    Mg2Worktop AppendWorktop(SceneData& scene);
+    Mg2Worktop AppendWorktop(SceneData& scene,bool leanNative=false);
 };
 }

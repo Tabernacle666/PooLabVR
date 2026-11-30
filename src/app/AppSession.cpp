@@ -2876,7 +2876,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 }else{
                     campusScene.emplace(source);
                     try{
-                        mg2Catalog->PrepareGeometry();
+                        if(!leanNative)mg2Catalog->PrepareGeometry();
                         DiagnosticLine("mg2_phase=pbr_begin\r\n");
                         pbr.emplace(mg2Catalog->AppendArchitecturalMaterials(*campusScene));
                         MarkDiagnosticStartupProgress();
@@ -2887,7 +2887,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                     }
                     try{
                         DiagnosticLine("mg2_phase=worktop_begin\r\n");
-                        if(!leanNative)worktop.emplace(mg2Catalog->AppendWorktop(*campusScene));
+                        worktop.emplace(mg2Catalog->AppendWorktop(*campusScene,leanNative));
                         MarkDiagnosticStartupProgress();
                     }catch(const std::bad_alloc&){throw;}
                     catch(const std::exception& error){
@@ -2910,6 +2910,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             }else campusScene.emplace(source);
             MarkDiagnosticStartupProgress();
             DiagnosticLine("mg2_phase=building_install_begin\r\n");
+            if(leanNative&&!worktop)Fail("LEAN: original office assets missing; no replacement geometry");
             building->Install(*campusScene,world,worktop?&*worktop:nullptr,pbr?&*pbr:nullptr);
             if(leanNative||leanCompare){
                 std::array<size_t,6> total{};
