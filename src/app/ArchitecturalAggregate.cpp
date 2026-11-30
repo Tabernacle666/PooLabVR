@@ -446,11 +446,6 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
     std::unordered_set<uint64_t> covered;
     std::vector<WorldRegistry::ArchitecturalRoute> routes;
     uint64_t triangles=0,vertices=0,children=0,meshes=0,reuse=0,budgetSkipped=0;
-    uint64_t legacyVertices=0,legacyRoutes=0,legacyChildren=0,legacyMeshes=0,legacyTriangles=0;
-    // D01: preserve the original admission decisions in pass 0, using
-    // the pre-compaction vertex cost. Only pass 1 spends reclaimed space.
-    // Both passes emit the same exact collective representation.
-    for(unsigned pass=0;pass<2;++pass){
     for(const auto* candidate:ranked){
         std::vector<const ArchitecturalOccurrence*> available;
         for(const auto& occurrence:candidate->occurrences){
@@ -460,46 +455,23 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
         }
         if(available.size()<2)continue;
         if(meshes>=meshBudget||candidate->triangles>triangleBudget-triangles||
-           (pass==0&&candidate->vertices>vertexBudget-legacyVertices)||
-           (pass==1&&vertices>=vertexBudget)){if(pass==0)++budgetSkipped;continue;}
-        // Bound scratch as well: pass 1 may compact a recipe larger than
-        // the residual budget, but not larger than the original catalogue.
-        if(candidate->vertices>vertexBudget){if(pass==0)++budgetSkipped;continue;}
+           candidate->vertices>vertexBudget-vertices){++budgetSkipped;continue;}
         const auto& representative=*available.front();
         auto exact=FabricateArchitecturalAggregate(scene,representative.inputs,representative.origin,0.f);
         if(exact.groups.size()!=1||exact.sources!=representative.inputs.size()||
            exact.exactTriangles!=candidate->triangles||exact.exactTriangles!=exact.candidateTriangles)
             throw std::runtime_error("Architectural exact composition coverage");
         auto& group=exact.groups.front();
-        // meshoptimizer's binary equivalence remap: position, normal, UV0
-        // and UV1 must all match. No tolerance, simplification or triangle
-        // deletion. Verify every original triangle corner before publishing.
-        static_assert(sizeof(Vertex)==10*sizeof(float));
-        Require(group.vertices.size()==candidate->vertices,"Architectural source vertex accounting");
-        std::vector<unsigned int> remap(group.vertices.size());
-        const auto unique=meshopt_generateVertexRemap(remap.data(),group.exactIndices.data(),
-            group.exactIndices.size(),group.vertices.data(),group.vertices.size(),sizeof(Vertex));
-        Require(unique>0&&unique<=group.vertices.size(),"Architectural exact remap count");
-        if(unique>vertexBudget-vertices){if(pass==0)throw std::runtime_error("Architectural legacy admission invariant");continue;}
-        std::vector<Vertex> compact(unique);
-        std::vector<uint32_t> compactIndices(group.exactIndices.size());
-        meshopt_remapVertexBuffer(compact.data(),group.vertices.data(),group.vertices.size(),sizeof(Vertex),remap.data());
-        meshopt_remapIndexBuffer(compactIndices.data(),group.exactIndices.data(),group.exactIndices.size(),remap.data());
-        for(size_t i=0;i<compactIndices.size();++i){
-            const auto idx=compactIndices[i];
-            Require(idx<compact.size()&&std::memcmp(&compact[idx],
-                &group.vertices[group.exactIndices[i]],sizeof(Vertex))==0,"Architectural exact remap changed corner");
-        }
         auto& m=scene.meshes;
-        if(m.vertices.size()+compact.size()>UINT32_MAX||
-           m.indices.size()+compactIndices.size()>UINT32_MAX||m.ranges.size()>=0x7fffffffu)
+        if(m.vertices.size()+group.vertices.size()>UINT32_MAX||
+           m.indices.size()+group.exactIndices.size()>UINT32_MAX||m.ranges.size()>=0x7fffffffu)
             throw std::length_error("Architectural geometry address space");
         MeshRange range{};
         range.firstVertex=uint32_t(m.vertices.size());
         range.firstIndex=uint32_t(m.indices.size());
         range.firstMeshlet=uint32_t(m.meshlets.size());
-        m.vertices.insert(m.vertices.end(),compact.begin(),compact.end());
-        for(auto index:compactIndices)m.indices.push_back(range.firstVertex+index);
+        m.vertices.insert(m.vertices.end(),group.vertices.begin(),group.vertices.end());
+        for(auto index:group.exactIndices)m.indices.push_back(range.firstVertex+index);
         FinishRange(m,range);
         const auto mesh=uint32_t(m.ranges.size());
         m.ranges.push_back(range);m.deformations.emplace_back();m.motions.emplace_back();
@@ -530,23 +502,8 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
         }
         ++meshes;reuse+=available.size()-1;
         triangles+=range.indexCount/3;vertices+=range.vertexCount;
-        if(pass==0)legacyVertices+=candidate->vertices;
         MarkDiagnosticStartupProgress();
     }
-    if(pass==0){
-        legacyRoutes=routes.size();legacyChildren=children;legacyMeshes=meshes;legacyTriangles=triangles;
-        char d01[384];std::snprintf(d01,sizeof(d01),
-            "mg2_d01_legacy routes=%llu children=%llu meshes=%llu triangles=%llu source_vertices=%llu compact_vertices=%llu reclaimed_vertices=%llu\r\n",
-            (unsigned long long)legacyRoutes,(unsigned long long)legacyChildren,(unsigned long long)legacyMeshes,
-            (unsigned long long)legacyTriangles,(unsigned long long)legacyVertices,(unsigned long long)vertices,
-            (unsigned long long)(legacyVertices-vertices));DiagnosticLine(d01);
-    }
-    }
-    char d01[384];std::snprintf(d01,sizeof(d01),
-        "mg2_d01_extension routes=%llu children=%llu routes_saved=%llu meshes=%llu triangles=%llu\r\n",
-        (unsigned long long)(routes.size()-legacyRoutes),(unsigned long long)(children-legacyChildren),
-        (unsigned long long)((children-legacyChildren)-(routes.size()-legacyRoutes)),
-        (unsigned long long)(meshes-legacyMeshes),(unsigned long long)(triangles-legacyTriangles));DiagnosticLine(d01);
     if(scene.meshes.skin.size()>initialVertices)
         throw std::runtime_error("Architectural source skin layout");
     scene.meshes.skin.resize(scene.meshes.vertices.size());
