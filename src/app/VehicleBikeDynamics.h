@@ -15,6 +15,16 @@ struct BikeDynamics {
     double x{}, z{}, yaw{}, speed{}, engine{Idle}, combustionLoad{};
     Gear gear{Gear::Neutral};
 
+    bool engineRunning{true};
+
+    void SetEngine(bool enabled) {
+        if (engineRunning != enabled) {
+            engineRunning = enabled;
+            engine = enabled ? Idle : 0.;
+            combustionLoad = 0.;
+        }
+    }
+
     double Step(const BikeCommand& input, double minX, double maxX, double minZ, double maxZ) {
         constexpr double mass = 238.;
         constexpr double engineInertia = .24;
@@ -23,16 +33,18 @@ struct BikeDynamics {
         const double reduction = BikeReduction(gear);
         const double synchronized = speed * reduction / radius;
         const double clutchCapacity = 42. * (1. - input.clutch);
-        const double clutchTorque = reduction > 0. ?
+        const double clutchTorque = engineRunning && reduction > 0. ?
             std::clamp((engine - synchronized) * .42, -clutchCapacity, clutchCapacity) : 0.;
-        const double rpm = Rpm();
-        const double torqueCurve = std::clamp(39. - 22. * std::pow((rpm - 4750.) / 3900., 2), 0., 39.);
-        const double limiter = std::clamp((7600. - rpm) / 350., 0., 1.);
-        const double idleTorque = std::clamp((Idle - engine) * .95 + 2.6, 0., 13.);
-        const double combustionTorque = input.throttle * torqueCurve * limiter + idleTorque;
-        combustionLoad = combustionTorque / 39.;
-        const double engineTorque = combustionTorque - (1.8 + .006 * engine);
-        engine = std::clamp(engine + (engineTorque - clutchTorque) / engineInertia * Tick, 0., 7900. * Pi / 30.);
+        if (engineRunning) {
+            const double rpm = Rpm();
+            const double torqueCurve = std::clamp(39. - 22. * std::pow((rpm - 4750.) / 3900., 2), 0., 39.);
+            const double limiter = std::clamp((7600. - rpm) / 350., 0., 1.);
+            const double idleTorque = std::clamp((Idle - engine) * .95 + 2.6, 0., 13.);
+            const double combustionTorque = input.throttle * torqueCurve * limiter + idleTorque;
+            combustionLoad = combustionTorque / 39.;
+            const double engineTorque = combustionTorque - (1.8 + .006 * engine);
+            engine = std::clamp(engine + (engineTorque - clutchTorque) / engineInertia * Tick, 0., 7900. * Pi / 30.);
+        }
 
         const double force = clutchTorque * reduction * .90 / radius;
         const double brakes = input.frontBrake * 1350. + input.rearBrake * 700.;

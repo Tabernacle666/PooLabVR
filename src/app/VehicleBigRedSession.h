@@ -3,7 +3,7 @@
 #include "ATC250ES85Rig.h"
 #include "VehicleBigRedDynamics.h"
 #include "PermanentTerrain.h"
-#include "VrInputMapping.h"
+#include "VehicleRiderCamera.h"
 #include <unordered_map>
 
 namespace OASIS::VehicleLab {
@@ -20,11 +20,13 @@ class BigRedSession final : private ATC::RigSink {
     AtcDynamics vehicle_;
     AtcCommand command_;
     XMFLOAT4 terrain_;
-    bool demo_,running_{},anchored_{},armed_{};
-    XMFLOAT3 origin_{};
-    float heading_{};
+    HandlebarRider rider_;
+    RiderCamera camera_;
+    StickShift shift_;
+    ThrottleArm throttle_;
+    uint32_t headlampNode_{Invalid};
+    bool demo_,running_{},headlampOn_{};
     int64_t previousTime_{};
-    uint64_t revision_{};
     unsigned ticks_{};
     double accumulated_{};
 
@@ -57,8 +59,8 @@ class BigRedSession final : private ATC::RigSink {
         poses_[i].scale=Vector(scale);
     }
     void Headlamp(std::string_view,ATC::Pose,int) override {
-        // This session leaves low beam on. The GLB spot is parented to the
-        // movable ATC_HEADLAMP and follows its live pose through SceneAnimation.
+        // The GLB beam follows the detachable lamp through SceneAnimation.
+        // AdjustLight gates the render light independently of the bulb mesh.
     }
     ATC::Vehicle Feedback(double radians=0.) const {
         ATC::Vehicle state;
@@ -66,7 +68,9 @@ class BigRedSession final : private ATC::RigSink {
         state.frontWheelDelta=state.rearAxleDelta=radians;
         state.neutral=vehicle_.gear==AtcGear::Neutral;
         state.reverse=vehicle_.gear==AtcGear::Reverse;
-        state.ignition=state.lighting=state.headlampOn=true;
+        state.ignition=demo_||rider_.Mounted();
+        state.headlampOn=state.ignition&&(demo_||headlampOn_);
+        state.lighting=state.headlampOn;
         state.braking=command_.front>.03||command_.rear>.03;
         return state;
     }
@@ -87,50 +91,67 @@ class BigRedSession final : private ATC::RigSink {
     }
     bool Frame(FrameInput& frame,const Pose* raw,XMFLOAT4X4& trackingToWorld) {
         const auto& actions=StandardVrActions();
-        const bool recenter=frame.Pressed(actions.recenter);
-        if(raw&&(!anchored_||recenter)){
-            origin_=raw->p;
-            const auto forward=TransformDirection({0,0,1},Matrix(*raw));
-            if(std::hypot(forward.x,forward.z)>.01f)heading_=std::atan2(forward.x,forward.z);
-            anchored_=true;
-            ++revision_;
-        }
-        const auto seat=XMMatrixTranslation(-origin_.x,-origin_.y,-origin_.z)*
-            XMMatrixRotationY(-heading_)*XMMatrixTranslation(0,1.32f,-.26f);
+        const bool active=running_&&raw&&frame.focused;
+        const double dt=active&&previousTime_?
+            std::clamp(double(frame.targetDisplayTime-previousTime_)*1.e-9,0.,.1):0.;
+        previousTime_=active?frame.targetDisplayTime:0;
+        const bool recenter=!demo_&&frame.Pressed(actions.recenter);
+        camera_.UpdateAnchor(raw,recenter);
 
+        const auto& left=frame.PoseState(actions.handPose,0);
+        const auto& right=frame.PoseState(actions.handPose,1);
+        const bool leftGrip=left.tracked&&frame.Down(actions.grab,0);
+        const bool rightGrip=right.tracked&&frame.Down(actions.grab,1);
+        const bool wasMounted=rider_.Mounted();
+        if(!demo_){
+            rider_.Update(dt,active,frame.Pressed(actions.shuttle,1),frame.Down(actions.shuttle,1),
+                          raw&&!wasMounted&&camera_.Near(*raw,float(vehicle_.x),terrain_.z,float(vehicle_.z)),
+                          leftGrip,rightGrip);
+            if(wasMounted!=rider_.Mounted()){
+                if(!rider_.Mounted()){
+                    camera_.Park(float(vehicle_.x),float(vehicle_.z),float(vehicle_.yaw));
+                    headlampOn_=false;
+                }
+                if(raw)camera_.Anchor(*raw);
+            }
+            vehicle_.SetEngine(rider_.EngineRunning());
+        }
+
+        const auto seat=camera_.Local(1.32f,-.26f);
+        const auto vehicleToWorld=XMMatrixRotationY(float(vehicle_.yaw))*
+            XMMatrixTranslation(float(vehicle_.x),terrain_.z,float(vehicle_.z));
+        const auto handSpace=rider_.Mounted()?seat:
+            camera_.Beside(terrain_.z)*XMMatrixInverse(nullptr,vehicleToWorld);
         ATC::Inputs hands;
-        hands.focused=raw&&frame.focused&&!demo_;
-        hands.mounted=true;
-        hands.calibrate=recenter;
-        hands.reverseButton=frame.Down(actions.shuttle,1);
+        hands.focused=active&&!demo_;
+        hands.mounted=rider_.Mounted();
+        hands.calibrate=recenter||(rider_.Mounted()&&!wasMounted);
+        hands.triggerDrive=true;
         for(uint32_t i=0;i<2;++i){
             const auto& pose=frame.PoseState(actions.handPose,i);
             auto& hand=hands.hands[i];
             hand.tracked=hands.focused&&pose.tracked;
-            hand.onHandlebar=hand.tracked;
-            hand.grab=frame.Down(actions.grab,i);
-            hand.indexTrigger=frame.Analog(i==0?actions.primary:actions.secondary,i);
+            hand.grab=i==0?leftGrip:rightGrip;
+            hand.onHandlebar=hands.mounted&&hand.grab;
             if(hand.tracked){
-                const auto p=FromMatrix(Matrix(pose.pose)*seat);
+                const auto p=FromMatrix(Matrix(pose.pose)*handSpace);
                 hand.grip={{p.p.x,p.p.y,-p.p.z},{-p.q.x,-p.q.y,p.q.z,p.q.w}};
             }
         }
-        const double stick=frame.Vector(actions.move).y;
-        hands.hands[0].stickY=stick;
-        const bool valid=hands.hands[0].tracked&&hands.hands[1].tracked;
-        auto gestures=rig_.ReadDrive(hands,Feedback(),bind_);
         const auto before=vehicle_.gear;
         if(!demo_){
-            if(!valid||recenter)armed_=false;
-            if(valid&&std::abs(stick)<.29&&gestures.throttle<=.05)armed_=true;
-            command_={-gestures.steering,armed_?gestures.throttle:0.,
-                     gestures.frontBrake,gestures.rearBrake,
-                     armed_?AtcShift(command_.gear,gestures.shiftStep,gestures.selectReverse,vehicle_.speed):vehicle_.gear};
+            const bool seated=active&&rider_.Mounted();
+            const bool handsOn=seated&&(leftGrip||rightGrip);
+            if(seated&&frame.Pressed(actions.gravity,0))headlampOn_=!headlampOn_;
+            const auto gestures=rig_.ReadDrive(hands,Feedback(),bind_);
+            const int step=shift_.Update(frame.Vector(actions.turn).x,handsOn);
+            const bool rear=seated&&frame.Down(actions.vehicleRearBrake,1);
+            const double front=seated?frame.Analog(actions.primary,0):0.;
+            command_={-gestures.steering,
+                      throttle_.Update(frame.Analog(actions.secondary,1),handsOn&&vehicle_.engineRunning&&right.tracked),
+                      front,rear?1.:0.,
+                      AtcShift(command_.gear,step,front>.25,vehicle_.speed)};
         }
-        const bool advance=running_&&raw&&frame.focused;
-        const double dt=advance&&previousTime_?
-            std::clamp(double(frame.targetDisplayTime-previousTime_)*1.e-9,0.,.1):0.;
-        previousTime_=advance?frame.targetDisplayTime:0;
         accumulated_+=dt;
         double radians=0.;
         while(accumulated_>=AtcDynamics::Tick&&!Complete()){
@@ -141,11 +162,14 @@ class BigRedSession final : private ATC::RigSink {
             ++ticks_;
         }
         Apply(hands,radians,dt,before);
-        const auto transform=seat*XMMatrixRotationY(float(vehicle_.yaw))*
-                             XMMatrixTranslation(float(vehicle_.x),terrain_.z,float(vehicle_.z));
+        const bool mounted=demo_||rider_.Mounted();
+        const auto posture=camera_.Body(!demo_&&mounted&&active?frame.Vector(actions.move):XMFLOAT2{},
+                                        .79f,dt,recenter||!mounted);
+        const auto transform=mounted?seat*posture*XMMatrixRotationY(float(vehicle_.yaw))*
+            XMMatrixTranslation(float(vehicle_.x),terrain_.z,float(vehicle_.z)):camera_.Beside(terrain_.z);
         XMStoreFloat4x4(&trackingToWorld,transform);
         if(raw)frame.head=FromMatrix(Matrix(*raw)*transform);
-        frame.trackingRevision=revision_;
+        frame.trackingRevision=camera_.Revision();
         frame.farClipMeters=float(std::min(double(FarZ),std::hypot(
             std::abs(vehicle_.x-terrain_.x)+terrain_.w,std::abs(vehicle_.z-terrain_.y)+terrain_.w)+10.));
         return false;
@@ -165,11 +189,13 @@ public:
             const auto p=FromMatrix(Matrix(rest_[grip].pose)*Matrix(rest_[steering].pose));
             bind_.handleGrips[i]={{p.p.x,p.p.y,p.p.z},{p.q.x,p.q.y,p.q.z,p.q.w}};
         }
-        const auto beam=Node("ATC_HEADLAMP_BEAM");
+        headlampNode_=Node("ATC_HEADLAMP_BEAM");
         for(auto& light:scene.lights)
-            if(light.animationNode==beam)light.radius=45.f;
+            if(light.animationNode==headlampNode_)light.radius=45.f;
         vehicle_.x=terrain_.x;
         vehicle_.z=terrain_.y;
+        vehicle_.SetEngine(demo_);
+        camera_.Park(terrain_.x,terrain_.y,0.f);
         Apply({},0.,0.,AtcGear::Neutral);
         scene.liveNodePoses=&poses_;
     }
@@ -179,8 +205,14 @@ public:
         },[](void* self,TrackingEvent event){
             auto& session=*static_cast<BigRedSession*>(self);
             session.previousTime_=0;
-            if(event!=TrackingEvent::ReferenceSpaceRebased)session.anchored_=false;
+            session.camera_.ResetTracking(event);
         }};
+    }
+    void AdjustLight(SceneLight& light) const {
+        if(light.animationNode==headlampNode_&&!demo_&&(!rider_.Mounted()||!headlampOn_)){
+            light.power=0.f;
+            light.flags=0;
+        }
     }
     void Start(){running_=true;}
     bool Complete() const{return demo_&&ticks_>=unsigned(AtcDemoSeconds/AtcDynamics::Tick);}

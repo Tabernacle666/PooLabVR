@@ -36,6 +36,16 @@ struct AtcDynamics {
     double x{},z{},yaw{},speed{},engine{idle},combustionLoad{};
     AtcGear gear{AtcGear::Neutral};
 
+    bool engineRunning{true};
+
+    void SetEngine(bool enabled) {
+        if (engineRunning != enabled) {
+            engineRunning = enabled;
+            engine = enabled ? idle : 0.;
+            combustionLoad = 0.;
+        }
+    }
+
     // Dry mass is 184 kg. Loaded mass, clutch engagement and torque curve
     // are lab estimates. Signed axle travel also drives the front wheel.
     double Step(AtcCommand input,double minX,double maxX,double minZ,double maxZ) {
@@ -46,12 +56,14 @@ struct AtcDynamics {
         const double engagement=Clamp((rpm-1650.)/1050.,0.,1.);
         const double sync=speed*direction*reduction/radius;
         const double cap=28.*engagement;
-        const double coupling=std::clamp((engine-sync)*.33,-cap,cap)*(reduction>0.);
-        const double idleTorque=Clamp((idle-engine)*.7+2.7,0.,9.);
-        const double torque=std::max(0.,22.-14.*std::pow((rpm-4700.)/4000.,2));
-        const double combustionTorque=input.throttle*torque*Clamp((7800.-rpm)/400.,0.,1.)+idleTorque;
-        combustionLoad=combustionTorque/22.;
-        engine=std::clamp(engine+Tick*(combustionTorque-1.7-.0065*engine-coupling)/.19,0.,8000.*Pi/30.);
+        const double coupling=engineRunning&&reduction>0.?std::clamp((engine-sync)*.33,-cap,cap):0.;
+        if (engineRunning) {
+            const double idleTorque=Clamp((idle-engine)*.7+2.7,0.,9.);
+            const double torque=std::max(0.,22.-14.*std::pow((rpm-4700.)/4000.,2));
+            const double combustionTorque=input.throttle*torque*Clamp((7800.-rpm)/400.,0.,1.)+idleTorque;
+            combustionLoad=combustionTorque/22.;
+            engine=std::clamp(engine+Tick*(combustionTorque-1.7-.0065*engine-coupling)/.19,0.,8000.*Pi/30.);
+        }
         const double thrust=direction*coupling*reduction*.85/radius;
         const double resist=38.+.58*speed*speed+1400.*input.front+850.*input.rear;
         const double freeSpeed=speed+thrust*Tick/266.;

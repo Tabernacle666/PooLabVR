@@ -2773,6 +2773,30 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
     std::snprintf(startLine,sizeof(startLine),"vehicle_session=%s vehicle=%s ticks_hz=120\r\n",
                   demo?"demo":"drive",name);
     DiagnosticLine(startLine);
+    auto contributions=WorldContributions(world,false);
+    struct VehicleRenderContext {
+        RenderContributions base;
+        const VehicleSession* vehicle;
+    } renderContext{contributions,&vehicle};
+    if constexpr(requires(const VehicleSession& v,SceneLight& light){v.AdjustLight(light);}){
+        if(!demo){
+            const auto& actions=StandardVrActions();
+            const auto primary=input.FindPhysicalControl("primary_click");
+            const auto secondary=input.FindPhysicalControl("secondary_click");
+            if(!input.SetBooleanSources(actions.vehicleRearBrake,2u,{primary}) ||
+               !input.SetBooleanSources(actions.gravity,1u,{primary}) ||
+               !input.SetBooleanSources(actions.shuttle,2u,{secondary}))
+                Fail("Quest vehicle buttons");
+        }
+        contributions.context=&renderContext;
+        contributions.residentTiles=[](void* context)->const GpuSceneCache*{
+            const auto& base=static_cast<VehicleRenderContext*>(context)->base;
+            return base.residentTiles(base.context);
+        };
+        contributions.lightContext=[](void* context,SceneLight& light,double){
+            static_cast<VehicleRenderContext*>(context)->vehicle->AdjustLight(light);
+        };
+    }
     XR xr;
     Graphics graphics;
     MarkDiagnosticStartupProgress();
@@ -2782,7 +2806,7 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
     MarkDiagnosticStartupProgress();
     xr.InitializeSession(graphics.Device(),graphics.Queue());
     MarkDiagnosticStartupProgress();
-    graphics.Configure(xr,scene,jobs,WorldContributions(world,false));
+    graphics.Configure(xr,scene,jobs,contributions);
     graphics.SetAtmosphere({});
     DiagnosticLine(graphics.StartupCacheReport());
     MarkDiagnosticStartupProgress();

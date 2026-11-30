@@ -72,6 +72,7 @@ struct Inputs {
     bool focused{};
     bool mounted{};
     bool calibrate{};
+    bool gripSteering{};
 };
 struct RideCommand {
     double steeringRad{}, throttle{}, clutch{}, frontBrake{}, rearBrake{};
@@ -81,6 +82,7 @@ struct Feedback {
     double rearWheelRadiansAdvanced{}; // Positive for forward rolling, signed for reverse.
     double speedKmh{}, rpm{}, frontTravelM{}, rearTravelM{};
     bool lighting{}, highBeam{}, neutral{}, braking{};
+    bool separateHeadlamp{}, headlampOn{};
     bool turnLeftLit{}, turnRightLit{}; // Blinker timing belongs to the host.
 };
 
@@ -97,6 +99,8 @@ class Controls {
     std::array<Quat,2> neutral_{};
     std::array<bool,2> ready_{};
     int shiftLatch_{};
+    double steering_{};
+    Vec steeringNeutral_{};
 
     static Vec InPlane(Vec v, Vec axis) { return (v-axis*Dot(v,axis)).unit(); }
     static double Throttle(double degrees) {
@@ -109,19 +113,30 @@ public:
         if (!input.focused || !input.mounted) {
             ready_={};
             shiftLatch_=0;
+            steering_=0.;
+            steeringNeutral_={};
             return command;
         }
         const auto& left=input.hands[0];
         const auto& right=input.hands[1];
         const Vec axis=rest.steeringAxis.unit();
-        if (left.trackingValid && right.trackingValid) {
-            const Vec baseline=InPlane(rest.grips[1].position-rest.grips[0].position,axis);
-            const Vec span=InPlane(right.grip.position-left.grip.position,axis);
-            if (span.length()>.9 && baseline.length()>.9) {
-                command.steeringRad=std::clamp(
-                    std::atan2(Dot(axis,Cross(baseline,span)),Dot(baseline,span)),-.65,.65);
-            }
+        const bool bothTracked=left.trackingValid && right.trackingValid;
+        const bool bothHeld=left.gripHeld && right.gripHeld;
+        const Vec span=InPlane(right.grip.position-left.grip.position,axis);
+        const Vec bindSpan=InPlane(rest.grips[1].position-rest.grips[0].position,axis);
+        if (input.gripSteering && input.calibrate) {
+            steeringNeutral_=bothTracked ? span : Vec{};
+            steering_=0.;
         }
+        if (bothTracked && (!input.gripSteering || bothHeld) && span.length()>.9) {
+            if (input.gripSteering && steeringNeutral_.length()<.9) steeringNeutral_=span;
+            const Vec baseline=input.gripSteering ? steeringNeutral_ : bindSpan;
+            if (baseline.length()>.9)
+                steering_=std::clamp(std::atan2(Dot(axis,Cross(baseline,span)),Dot(baseline,span)),-.65,.65);
+        } else if (!input.gripSteering || (!left.gripHeld && !right.gripHeld)) {
+            steering_=0.;
+        }
+        command.steeringRad=steering_;
         const Quat steering=Around(axis,command.steeringRad);
         for (std::size_t i=0; i<input.hands.size(); ++i) {
             const auto& hand=input.hands[i];
@@ -134,7 +149,9 @@ public:
             if (input.calibrate || !ready_[i]) {
                 neutral_[i]=relative;
                 ready_[i]=true;
+                continue;
             }
+            if (input.gripSteering && !hand.gripHeld) continue;
             const double sign=i==0 ? -1. : 1.;
             const double degrees=SignedTwist(neutral_[i],relative,AxisUp)*sign*180/Pi;
             command.throttle=std::max(command.throttle,Throttle(degrees));
@@ -353,9 +370,9 @@ public:
         Glow(sink,"NEUTRAL_PILOT_LAMP_GLOW",vehicle.neutral);
         Glow(sink,"HIGH_BEAM_PILOT_LAMP_GLOW",vehicle.highBeam);
         Glow(sink,"TURN_TELLTALE_PILOT_LAMP_GLOW",vehicle.turnLeftLit||vehicle.turnRightLit);
-        Glow(sink,"HEADLAMP_GLOW",vehicle.lighting||vehicle.highBeam);
+        Glow(sink,"HEADLAMP_GLOW",(vehicle.separateHeadlamp ? vehicle.headlampOn : vehicle.lighting)||vehicle.highBeam);
         Glow(sink,"HEADLAMP_HIGH_FILAMENT_GLOW",vehicle.highBeam);
-        Glow(sink,"TAIL_AND_STOP_GLOW",vehicle.lighting||vehicle.braking);
+        Glow(sink,"TAIL_AND_STOP_GLOW",(vehicle.separateHeadlamp ? vehicle.headlampOn : vehicle.lighting)||vehicle.braking);
         Glow(sink,"TAIL_AND_STOP_HIGH_FILAMENT_GLOW",vehicle.braking);
         Glow(sink,"FRONT_L_TURN_SIGNAL_GLOW",vehicle.turnLeftLit);
         Glow(sink,"REAR_L_TURN_SIGNAL_GLOW",vehicle.turnLeftLit);

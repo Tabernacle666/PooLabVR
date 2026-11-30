@@ -21,63 +21,83 @@ constexpr double Clamp(double value, double low, double high) {
     return value >= low ? (value <= high ? value : high) : low;
 }
 
-// Values after grip calibration. The rig supplies signed steering and grip twist.
-struct BikeQuestSample {
-    bool trackingValid{};
-    double steering{};
-    double leftTwist{}, rightTwist{};
-    double leftTrigger{}, rightTrigger{};
-    double rightStickY{}, leftStickY{};
+// B taps board immediately. A press used to board must be released before it
+// can become a dismount hold. Ignition is on while seated, including after a stall.
+class HandlebarRider {
+    bool mounted_{}, engine_{}, dismountArmed_{};
+    double buttonTime_{}, gripTime_{};
+
+public:
+    void Update(double dt, bool active, bool boardPressed, bool boardDown, bool nearSeat,
+                bool leftGrip, bool rightGrip) {
+        if (!active) {
+            engine_ = dismountArmed_ = false;
+            buttonTime_ = gripTime_ = 0.;
+            return;
+        }
+        if (!mounted_ && boardPressed && nearSeat) {
+            mounted_ = true;
+            dismountArmed_ = false;
+        }
+        if (!mounted_) return;
+
+        if (!boardDown) {
+            dismountArmed_ = true;
+            buttonTime_ = 0.;
+        } else if (dismountArmed_) {
+            buttonTime_ += dt;
+            if (buttonTime_ >= .75) {
+                *this = {};
+                return;
+            }
+        }
+        if (!leftGrip && !rightGrip) engine_ = false;
+        if (!engine_ && leftGrip && rightGrip) {
+            gripTime_ += dt;
+            if (gripTime_ >= .30) engine_ = true;
+        } else {
+            gripTime_ = 0.;
+        }
+    }
+
+    bool Mounted() const { return mounted_; }
+    bool EngineRunning() const { return engine_; }
 };
 
-// One input to the vehicle simulation, independent of headset or demo timing.
+class StickShift {
+    bool armed_{};
+public:
+    int Update(double stick, bool active) {
+        if (!active) armed_ = false;
+        else if (stick >= -.25 && stick <= .25) armed_ = true;
+        else if (armed_ && (stick >= .65 || stick <= -.65)) {
+            armed_ = false;
+            return stick > 0. ? 1 : -1;
+        }
+        return 0;
+    }
+};
+
+class ThrottleArm {
+    bool armed_{};
+public:
+    double Update(double throttle, bool active) {
+        if (!active) armed_ = false;
+        else if (throttle <= .05) armed_ = true;
+        return armed_ ? Clamp(throttle, 0., 1.) : 0.;
+    }
+};
+
+// One command to the simulation, independent of headset or demo timing.
 struct BikeCommand {
     double steering{}, throttle{}, clutch{}, frontBrake{}, rearBrake{};
     Gear gear{Gear::Neutral};
 };
 
-class BikeQuestControls {
-    Gear gear_{Gear::Neutral};
-    bool trackingArmed_{}, shiftArmed_{};
-
-public:
-    constexpr BikeCommand Update(const BikeQuestSample& sample) {
-        BikeCommand command{};
-        command.gear = gear_;
-        if (!sample.trackingValid) {
-            trackingArmed_ = shiftArmed_ = false;
-            command.clutch = 1.;
-            return command;
-        }
-
-        const double left = Clamp(sample.leftTwist, 0., 1.);
-        const double right = Clamp(sample.rightTwist, 0., 1.);
-        const double throttle = left > right ? left : right;
-        const double shift = Clamp(sample.leftStickY, -1., 1.);
-        const bool centered = shift >= -.25 && shift <= .25;
-        if (centered && throttle <= .05)
-            trackingArmed_ = true;
-        if (trackingArmed_ && centered)
-            shiftArmed_ = true;
-
-        if (shiftArmed_ && (shift >= .65 || shift <= -.65)) {
-            const int current = static_cast<int>(gear_);
-            const int requested = current + (shift > 0. ? 1 : -1);
-            if (requested >= static_cast<int>(Gear::First) &&
-                requested <= static_cast<int>(Gear::Fifth))
-                gear_ = static_cast<Gear>(requested);
-            shiftArmed_ = false;
-        }
-
-        command.gear = gear_;
-        command.steering = Clamp(sample.steering, -1., 1.);
-        command.frontBrake = Clamp(sample.rightTrigger, 0., 1.);
-        command.rearBrake = Clamp(-sample.rightStickY, 0., 1.);
-        command.clutch = trackingArmed_ ? Clamp(sample.leftTrigger, 0., 1.) : 1.;
-        command.throttle = trackingArmed_ ? throttle : 0.;
-        return command;
-    }
-};
+inline Gear BikeShift(Gear gear, int step) {
+    return static_cast<Gear>(static_cast<int>(Clamp(static_cast<int>(gear) + step,
+                                                   int(Gear::First), int(Gear::Fifth))));
+}
 
 // Sample using elapsed simulation seconds. The session owns the fixed timestep,
 // terrain, logging and completion at BikeDemoSeconds.

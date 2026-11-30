@@ -21,6 +21,7 @@ void DeclareStandardVrInputActions(InputSystem& input){VrInputActions a;a.naviga
     a.shuttleSystems=input.RegisterAction(a.shuttleSet,"shuttle.systems","Shuttle systems stick",InputActionType::Vector2);
     a.shuttleCalibrate=input.RegisterAction(a.shuttleSet,"shuttle.calibrate","Shuttle calibrate",InputActionType::Boolean);
     a.shuttleBrake=input.RegisterAction(a.shuttleSet,"shuttle.brake","Shuttle brakes",InputActionType::Float);
+    a.vehicleRearBrake=input.RegisterAction(a.interactionSet,"vehicle.rear_brake","Vehicle rear brake",InputActionType::Boolean);
     standardVrActions=a;}
 namespace {
 void ReanchorTracking(XMFLOAT4X4& trackingToWorld,const Pose& raw,

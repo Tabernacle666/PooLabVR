@@ -93,6 +93,7 @@ struct Inputs {
     bool calibrate{};
     bool serviceToggle{};
     bool reverseButton{};
+    bool triggerDrive{};
 };
 struct Vehicle {
     double speedKmh{}, frontWheelDelta{}, rearAxleDelta{};
@@ -159,25 +160,37 @@ class Rig {
         return SteerPivot+q.apply(p-SteerPivot);
     }
 
+    Vec steeringNeutral_{};
+
     Driving drive(const Inputs& input,const Vehicle& vehicle,const Bind& bind) {
         Driving result{};
         if (!input.mounted || !input.focused) {
             ready_={};
             lastShift_=0;
             steering_=0.;
+            steeringNeutral_={};
             return result;
         }
         const auto& left=input.hands[0];
         const auto& right=input.hands[1];
         const auto projected=[](Vec v){return (v-SteerAxis*Dot(v,SteerAxis)).unit();};
-        if (left.tracked && right.tracked && left.onHandlebar && right.onHandlebar) {
-            const Vec neutral=projected(bind.handleGrips[1].position-bind.handleGrips[0].position);
-            const Vec current=projected(right.grip.position-left.grip.position);
-            if (current.length()>.9 && neutral.length()>.9) {
+        const bool tracked=left.tracked && right.tracked;
+        const Vec current=projected(right.grip.position-left.grip.position);
+        if (input.triggerDrive && input.calibrate) {
+            steeringNeutral_=tracked ? current : Vec{};
+            steering_=0.;
+        }
+        if (tracked && left.onHandlebar && right.onHandlebar && current.length()>.9) {
+            if (input.triggerDrive && steeringNeutral_.length()<.9) steeringNeutral_=current;
+            const Vec neutral=input.triggerDrive ? steeringNeutral_ :
+                projected(bind.handleGrips[1].position-bind.handleGrips[0].position);
+            if (neutral.length()>.9) {
                 steering_=std::clamp(std::atan2(Dot(SteerAxis,Cross(neutral,current)),Dot(neutral,current)),-.65,.65);
             }
         }
+        if (input.triggerDrive && !left.onHandlebar && !right.onHandlebar) steering_=0.;
         result.steering=steering_;
+        if (input.triggerDrive) return result;
         const Quat steer=Around(SteerAxis,steering_);
         for (int hand=0; hand<2; ++hand) {
             const auto& h=input.hands[hand];

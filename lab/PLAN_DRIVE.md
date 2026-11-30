@@ -14,7 +14,7 @@ Ordre de livraison : bike, bigred, truck. Bike, Big Red et Ford partagent le lan
 
 ## Première livraison · Honda XL500R 1982
 
-Après `pull_compile_run.bat drive bike`, le terrain permanent TERR de 10 × 10 km sert de session VR dédiée. Le joueur démarre assis sur la moto au point mort. L'ancrage du casque est fixé au départ à la position assise du joueur, puis suit la translation et le cap de la moto en préservant les six degrés de liberté du casque. Un clic du stick gauche recale cet ancrage et les poignets. Les modes `drive` et `demo` passent par la même dynamique à 120 pas par seconde et par le même rig.
+Après `pull_compile_run.bat drive bike`, le terrain permanent TERR de 10 × 10 km sert de session VR dédiée. En mode `drive`, le joueur apparaît à côté de la moto au point mort. Après l’embarquement, l’ancrage suit la translation et le cap de la moto en préservant les six degrés de liberté du casque. En mode `demo`, le parcours démarre en selle. Les modes `drive` et `demo` passent par la même dynamique à 120 pas par seconde et par le même rig.
 
 Ce premier modèle simule le moteur, le glissement de l'embrayage, la traction arrière, le braquage et les deux freins sur le terrain plat. La courbe de couple, l'inertie et l'adhérence sont des valeurs de réglage. Le comportement sur bosses, les suspensions chargées et le roulis restent à modéliser. Les 72 Hz sont à mesurer au casque.
 
@@ -24,13 +24,17 @@ Le lanceur extrait le GLB et le fichier de repères du PATCH-013 vers le build i
 
 | Entrée | Action |
 |---|---|
-| Ligne entre les poignets | Braquage du guidon |
-| Twist des poignets, axe de chaque poignée | Gaz selon la plus grande ouverture, poignée droite animée |
-| Index gauche / droit | Embrayage / frein avant |
-| Stick droit vers le bas | Frein arrière |
-| Stick gauche haut / bas | Monter / descendre d'un rapport, recentrage avant le prochain ordre |
+| B près de la selle | Appui bref pour monter, maintenir 0,75 s pour descendre |
+| Deux grips | Tenir 0,30 s pour démarrer. Un seul suffit ensuite. Relâcher les deux coupe le moteur, avec le contact encore allumé en selle. |
+| Ligne entre les poignets | Braquage du guidon avec les deux grips |
+| Twist de chaque poignée | Gaz de la XL500R, seulement sur la poignée tenue. Clic stick gauche pour fixer le zéro aux poses courantes. |
+| Gâchettes gauche / droite | XL500R, embrayage / frein avant. Big Red, frein avant / accélérateur. |
+| A / X | Frein arrière / interrupteur du phare |
+| Stick droit X+ / X− | Monter / descendre d’un rapport, recentrer entre deux ordres |
+| Stick gauche X− / X+ | Avancer / reculer le torse |
+| Stick gauche Y+ / Y− | Incliner le torse à droite / à gauche |
 
-Calibrer les poses neutres au démarrage. En cas de perte de suivi, couper la demande de gaz et inhiber les changements de rapport jusqu'au retour du suivi et des commandes au neutre. La caméra reste liée au siège et à la pose du casque.
+L’embarquement allume les instruments avec le moteur à l’arrêt. Le mouvement du torse agit sur la vue. Le centre de gravité physique reste fixe.
 
 ## Transmission à l'échelle du PATCH-013
 
@@ -52,9 +56,9 @@ Stocker les fractions exactes. Grille 1–N–2–3–4–5. Au point mort, aucu
 
 Compiler et lancer avec `pull_compile_run.bat drive bigred`. Après compilation, `run.bat drive bigred` reprend la conduite et `run.bat demo bigred` lance le scénario de 32 secondes sur le même terrain. Les journaux portent les marqueurs `bigred_frame` et `bigred_end`.
 
-Le Big Red démarre au neutre. Le guidon et les gaz reprennent la logique de la moto. Index gauche pour le frein arrière, index droit pour le frein avant. Stick gauche vers le haut pour N → SL → 1 → 2 → 3 → 4, vers le bas pour redescendre. Pour reculer, immobiliser le véhicule au neutre, tenir le frein arrière et le bouton B droit, puis pousser le stick gauche vers le bas. Le sélecteur physique est aussi saisissable. Pour sortir de la marche arrière, s'arrêter et remonter au neutre. Un clic du stick gauche recale la position assise.
+Le Big Red démarre au neutre et utilise les commandes communes du tableau. Pour passer en marche arrière, s’immobiliser au neutre, tenir le frein avant et pousser le stick droit vers X−. Pour revenir au neutre, s’immobiliser et pousser vers X+.
 
-Les réductions du manuel d'atelier sont conservées. Primaire 65/27, finale (19/13) × (35/9), boîte 49/12 (SL), 43/18, 37/23, 33/28 et 29/32. En marche arrière, la boîte utilise (34/12) × (44/17). Le modèle de terrain plat utilise des estimations pour la courbe de couple, la masse en charge et la progressivité de l'embrayage centrifuge. Le phare reste allumé en code. Le projecteur du GLB suit son boîtier détachable.
+Les réductions du manuel d'atelier sont conservées. Primaire 65/27, finale (19/13) × (35/9), boîte 49/12 (SL), 43/18, 37/23, 33/28 et 29/32. En marche arrière, la boîte utilise (34/12) × (44/17). Le modèle de terrain plat utilise des estimations pour la courbe de couple, la masse en charge et la progressivité de l'embrayage centrifuge. Le projecteur du GLB suit son boîtier détachable.
 
 [Manuel d’atelier Honda ATC250ES](https://www.emanualonline.com/motorbikes/honda/atc-series/atc-250/atc250es-big-red-service-manual-repair-1985-1987-atc-250es-emo-34107)
 
@@ -77,7 +81,7 @@ La M5OD-R2 utilise 3,90 / 2,25 / 1,49 / 1,00 / 0,80 et 3,39 en marche arrière. 
 
 ## Validation
 
-Depuis la racine du worktree, lancer `pull_compile_run.bat drive bike`. Orienter le casque et les poignets comme en position de conduite, puis cliquer le stick gauche pour recentrer au besoin. Au point mort, presser l'embrayage et pousser le stick gauche vers le bas pour passer en première. Relâcher progressivement la gâchette en ouvrant les gaz. Une fois l'essai terminé, lancer `run.bat demo bike`. Le scénario de 25 secondes écrit le journal `diagnostics/sessions/*-demo-*/OASIS.log`, avec les lignes `bike_frame` et `bike_end`. Le lanceur conserve les journaux localement.
+Depuis la racine du worktree, lancer `pull_compile_run.bat drive bike`. Appuyer sur B près de la moto. Orienter le casque et les poignets comme en position de conduite, puis cliquer le stick gauche. Vérifier que le twist est à zéro. Tenir les deux grips pour démarrer. Au point mort, presser l’embrayage et pousser le stick droit vers X− pour passer en première. Relâcher progressivement la gâchette en ouvrant les gaz. Une fois l'essai terminé, lancer `run.bat demo bike`. Le scénario de 25 secondes écrit le journal `diagnostics/sessions/*-demo-*/OASIS.log`, avec les lignes `bike_frame` et `bike_end`. Le lanceur conserve les journaux localement.
 
 Vérifier les cinq réductions à régime connu, l'absence de traction au neutre, le démarrage progressif à l'embrayage, les deux freins, la perte de suivi et la continuité de la chaîne. Faire ensuite une session Quest avec démarrage, changements de rapports, freinage et arrêt. Relever le temps de frame et confirmer l'échelle de déplacement et le braquage en stéréo.
 

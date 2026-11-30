@@ -2,7 +2,7 @@
 #include "VehicleEngineDsp.h"
 #include "PermanentTerrain.h"
 #include "VehicleBikeDynamics.h"
-#include "VrInputMapping.h"
+#include "VehicleRiderCamera.h"
 #include "XL500R82Rig.h"
 #include <unordered_map>
 
@@ -18,15 +18,16 @@ class BikeSession final : private XL::RigSink {
     XL::Controls controls_;
     XL::Rig rig_;
     XL::GripRest grips_;
-    BikeQuestControls inputControls_;
+    HandlebarRider rider_;
+    RiderCamera camera_;
+    StickShift shift_;
+    ThrottleArm throttle_;
+    uint32_t headlampNode_{Invalid};
     BikeDynamics bike_;
     BikeCommand demand_;
     XMFLOAT4 ground_;
-    bool demo_, anchored_{}, running_{};
-    XMFLOAT3 origin_{};
-    float originYaw_{};
+    bool demo_, running_{}, headlampOn_{}, clutchReady_{true};
     int64_t previousTime_{};
-    uint64_t trackingRevision_{};
     unsigned ticks_{};
     double remainder_{};
 
@@ -79,8 +80,11 @@ class BikeSession final : private XL::RigSink {
         state.rearWheelRadiansAdvanced = distanceRadians;
         state.speedKmh = bike_.speed * 3.6;
         state.rpm = bike_.Rpm();
-        state.neutral = bike_.gear == Gear::Neutral;
-        state.lighting = true;
+        const bool ignition = demo_ || rider_.Mounted();
+        state.neutral = ignition && bike_.gear == Gear::Neutral;
+        state.lighting = ignition;
+        state.separateHeadlamp = true;
+        state.headlampOn = ignition && (demo_ || headlampOn_);
         state.braking = demand_.frontBrake > .03 || demand_.rearBrake > .03;
         rig_.Apply(hands,command,state,dt,*this);
         if (command.shiftStep) {
@@ -93,42 +97,68 @@ class BikeSession final : private XL::RigSink {
 
     bool Frame(FrameInput& frame, const Pose* raw, XMFLOAT4X4& trackingToWorld) {
         const auto& actions = StandardVrActions();
-        const bool recenter = frame.Pressed(actions.recenter);
-        if (raw && (!anchored_ || recenter)) {
-            origin_ = raw->p;
-            const auto forward = TransformDirection({0,0,1},Matrix(*raw));
-            if (std::hypot(forward.x,forward.z) > .01f)
-                originYaw_ = std::atan2(forward.x,forward.z);
-            anchored_ = true;
-            ++trackingRevision_;
+        const bool active = running_ && raw && frame.focused;
+        const double dt = active && previousTime_ ?
+            std::clamp(double(frame.targetDisplayTime-previousTime_)*1.e-9,0.,.1) : 0.;
+        previousTime_ = active ? frame.targetDisplayTime : 0;
+        const bool recenter = !demo_ && frame.Pressed(actions.recenter);
+        camera_.UpdateAnchor(raw,recenter);
+
+        const auto& left = frame.PoseState(actions.handPose,0);
+        const auto& right = frame.PoseState(actions.handPose,1);
+        const bool leftGrip = left.tracked && frame.Down(actions.grab,0);
+        const bool rightGrip = right.tracked && frame.Down(actions.grab,1);
+        const bool wasMounted = rider_.Mounted();
+        const bool wasRunning = rider_.EngineRunning();
+        if (!demo_) {
+            rider_.Update(dt,active,frame.Pressed(actions.shuttle,1),frame.Down(actions.shuttle,1),
+                          raw && !wasMounted && camera_.Near(*raw,float(bike_.x),ground_.z,float(bike_.z)),
+                          leftGrip,rightGrip);
+            if (wasMounted != rider_.Mounted()) {
+                if (!rider_.Mounted()) {
+                    camera_.Park(float(bike_.x),float(bike_.z),float(bike_.yaw));
+                    headlampOn_ = false;
+                }
+                if (raw) camera_.Anchor(*raw);
+            }
+            bike_.SetEngine(rider_.EngineRunning());
         }
 
-        const auto trackingToBike = XMMatrixTranslation(-origin_.x,-origin_.y,-origin_.z)
-            * XMMatrixRotationY(-originYaw_) * XMMatrixTranslation(0,1.51f,-.24f);
+        const auto trackingToBike = camera_.Local(1.51f,-.24f);
+        const auto vehicleToWorld = XMMatrixRotationY(float(bike_.yaw)) *
+            XMMatrixTranslation(float(bike_.x),ground_.z,float(bike_.z));
+        const auto handSpace = rider_.Mounted() ? trackingToBike :
+            camera_.Beside(ground_.z) * XMMatrixInverse(nullptr,vehicleToWorld);
         XL::Inputs hands;
-        hands.mounted = true;
-        hands.focused = raw && frame.focused && !demo_;
-        hands.calibrate = recenter;
+        hands.mounted = rider_.Mounted();
+        hands.focused = active && !demo_;
+        hands.calibrate = recenter || (rider_.Mounted() && !wasMounted);
+        hands.gripSteering = true;
         for (uint32_t i=0;i<2;++i) {
             const auto& pose = frame.PoseState(actions.handPose,i);
             hands.hands[i].trackingValid = hands.focused && pose.tracked;
+            hands.hands[i].gripHeld = i==0 ? leftGrip : rightGrip;
             if (hands.hands[i].trackingValid)
-                hands.hands[i].grip = GltfPose(FromMatrix(Matrix(pose.pose)*trackingToBike));
-            hands.hands[i].gripHeld = frame.Down(actions.grab,i);
+                hands.hands[i].grip = GltfPose(FromMatrix(Matrix(pose.pose)*handSpace));
         }
-        const auto leftStick = frame.Vector(actions.move);
-        const auto rightStick = frame.Vector(actions.turn);
-        const auto gesture = controls_.Update(hands,grips_);
-        demand_ = inputControls_.Update({
-            hands.focused && hands.hands[0].trackingValid && hands.hands[1].trackingValid,
-            -gesture.steeringRad, gesture.throttle, 0.,
-            frame.Analog(actions.primary,0),frame.Analog(actions.secondary,1),
-            rightStick.y,leftStick.y
-        });
+        if (!demo_) {
+            const bool seated = active && rider_.Mounted();
+            const bool handsOn = seated && (leftGrip || rightGrip);
+            if (seated && frame.Pressed(actions.gravity,0)) headlampOn_ = !headlampOn_;
+            const auto gesture = controls_.Update(hands,grips_);
+            const int step = shift_.Update(frame.Vector(actions.turn).x,handsOn);
+            demand_.gear = BikeShift(demand_.gear,step);
+            demand_.steering = -gesture.steeringRad;
+            demand_.throttle = throttle_.Update(gesture.throttle,handsOn && bike_.engineRunning);
+            demand_.frontBrake = seated ? frame.Analog(actions.secondary,1) : 0.;
+            demand_.rearBrake = seated && frame.Down(actions.vehicleRearBrake,1) ? 1. : 0.;
+            const double clutch = seated ? frame.Analog(actions.primary,0) : 0.;
+            if (!wasRunning && bike_.engineRunning)
+                clutchReady_ = bike_.gear == Gear::Neutral || clutch >= .65;
+            if (demand_.gear == Gear::Neutral || clutch >= .65) clutchReady_ = true;
+            demand_.clutch = bike_.engineRunning && !clutchReady_ ? 1. : clutch;
+        }
 
-        double dt = previousTime_ ? double(frame.targetDisplayTime-previousTime_)*1.e-9 : 0.;
-        previousTime_ = running_ && raw && frame.focused ? frame.targetDisplayTime : 0;
-        dt = running_ && raw && frame.focused ? std::clamp(dt,0.,.1) : 0.;
         remainder_ += dt;
         double radians = 0.;
         const auto previousGear = bike_.gear;
@@ -141,11 +171,14 @@ class BikeSession final : private XL::RigSink {
         }
         if (demo_ && dt == 0.) demand_ = BikeDemo(Elapsed());
         Apply(hands,radians,dt,previousGear);
-        const auto transform = trackingToBike * XMMatrixRotationY(float(bike_.yaw))
-            * XMMatrixTranslation(float(bike_.x),ground_.z,float(bike_.z));
+        const bool mounted = demo_ || rider_.Mounted();
+        const auto posture = camera_.Body(!demo_ && mounted && active ? frame.Vector(actions.move) : XMFLOAT2{},
+                                          .90f,dt,recenter || !mounted);
+        const auto transform = mounted ? trackingToBike * posture * XMMatrixRotationY(float(bike_.yaw)) *
+            XMMatrixTranslation(float(bike_.x),ground_.z,float(bike_.z)) : camera_.Beside(ground_.z);
         XMStoreFloat4x4(&trackingToWorld,transform);
         if (raw) frame.head = FromMatrix(Matrix(*raw)*transform);
-        frame.trackingRevision = trackingRevision_;
+        frame.trackingRevision = camera_.Revision();
         frame.farClipMeters = float(std::min(double(FarZ),std::hypot(
             std::abs(bike_.x-ground_.x)+ground_.w,std::abs(bike_.z-ground_.y)+ground_.w)+10.));
         return false;
@@ -169,6 +202,17 @@ public:
         }
         bike_.x=ground.x;
         bike_.z=ground.y;
+        bike_.SetEngine(demo_);
+        camera_.Park(ground.x,ground.y,0.f);
+        headlampNode_=Find("HEADLAMP_CLEAR_LENS");
+        SceneLight beam;
+        beam.animationNode=headlampNode_;
+        beam.radius=48.f;
+        beam.outerCos=.91f;
+        beam.innerCos=.97f;
+        beam.color={1.f,.86f,.66f};
+        beam.power=500.f;
+        scene.lights.push_back(beam);
         Apply({},0.,0.,Gear::Neutral);
         scene.liveNodePoses=&poses_;
     }
@@ -181,10 +225,20 @@ public:
             [](void* self, TrackingEvent event) {
                 auto& bike=*static_cast<BikeSession*>(self);
                 bike.previousTime_=0;
-                if (event!=TrackingEvent::ReferenceSpaceRebased) bike.anchored_=false;
+                bike.camera_.ResetTracking(event);
             }};
     }
 
+    void AdjustLight(SceneLight& light) const {
+        if (light.animationNode!=headlampNode_) return;
+        if (!demo_ && (!rider_.Mounted() || !headlampOn_)) {
+            light.power=0.f;
+            light.flags=0;
+            return;
+        }
+        const auto direction=Add(light.direction,{0.f,-.07f,0.f});
+        XMStoreFloat3(&light.direction,XMVector3Normalize(XMLoadFloat3(&direction)));
+    }
     void Start() {running_=true;}
     bool Complete() const {return demo_ && ticks_>=unsigned(BikeDemoSeconds/BikeDynamics::Tick);}
     double Elapsed() const {return ticks_*BikeDynamics::Tick;}

@@ -7,7 +7,7 @@ struct VrInputActions {
     ActionSetId navigationSet{},interactionSet{},trackingSet{},shuttleSet{};
     ActionId move{},turn{},recenter{},heightUp{},heightDown{},gravity{};
     ActionId grab{},primary{},secondary{},touch{},physical{},proximity{},equipRightTool{},shuttle{},capture{},next{},quit{},feedback{};
-    ActionId handPose{},aimPose{},shuttleMixReset{},shuttleOptions{},shuttleOptionsPage{},shuttleSystems{},shuttleCalibrate{},shuttleBrake{};
+    ActionId vehicleRearBrake{},handPose{},aimPose{},shuttleMixReset{},shuttleOptions{},shuttleOptionsPage{},shuttleSystems{},shuttleCalibrate{},shuttleBrake{};
 };
 const VrInputActions& StandardVrActions() noexcept;
 void DeclareStandardVrInputActions(InputSystem& input);
