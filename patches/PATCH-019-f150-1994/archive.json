@@ -1,0 +1,10 @@
+{
+  "volumes": [
+    "chassis.tar.xz.00",
+    "chassis.tar.xz.01",
+    "chassis.tar.xz.02",
+    "chassis.tar.xz.03",
+    "chassis.tar.xz.04"
+  ],
+  "sha256": "9ed65fcd88b65b99916e2b16647a14a7b4737c92ccdc10187e0d20e1cc788c7a"
+}
