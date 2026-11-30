@@ -19,11 +19,11 @@ constexpr double AtcReduction(AtcGear gear) {
     return (65./27.)*(19./13.)*(35./9.)*ratios[static_cast<unsigned>(gear)];
 }
 
-constexpr AtcGear AtcShift(AtcGear gear,int step,bool reverseArmed,double speed) {
+constexpr AtcGear AtcShift(AtcGear gear,int step,double speed) {
     const bool stopped=speed>-.5/3.6 && speed<.5/3.6;
     if(step==0)return gear;
     if(gear==AtcGear::Reverse)return stopped&&step>0?AtcGear::Neutral:gear;
-    if(gear==AtcGear::Neutral && step<0)return stopped&&reverseArmed?AtcGear::Reverse:gear;
+    if(gear==AtcGear::Neutral && step<0)return stopped?AtcGear::Reverse:gear;
     return static_cast<AtcGear>(std::clamp(
         static_cast<int>(gear)+(step>0?1:-1),int(AtcGear::Neutral),int(AtcGear::Fourth)));
 }

@@ -88,7 +88,13 @@ public:
     }
     uint64_t Routes()const noexcept{return live_;}
     void Update(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer,float reach,bool enabled){
-        const auto& cat=building.Territory();
+        Update(world,building.Territory(),
+               [&](XMFLOAT3 pos,float radius){return building.AllowsTree(pos,radius);},
+               viewer,reach,enabled);
+    }
+    template<class AllowTree>
+    void Update(WorldRegistry& world,const TerritorialCatalog& cat,AllowTree&& allowsTree,
+                XMFLOAT3 viewer,float reach,bool enabled){
         std::vector<Page> wanted;
         if(enabled){
             if(!prepared_||!std::isfinite(reach)||reach<=0.f)Fail("TERR plant invalid demand");
@@ -119,7 +125,7 @@ public:
                 const auto variant=TerritorialCatalog::Seed(c,0x46564152u)%Understory::Variants;
                 auto part=fruitSources_[species*Understory::Variants+variant];
                 const float scale=BotanicalVariation::Plant(BotanicalVariation::Random(seed^0x5343414cu),.4f,2.2f);
-                if(!building.AllowsTree(pos,part.boundRadius*scale))return recipe;
+                if(!allowsTree(pos,part.boundRadius*scale))return recipe;
                 const float halfYaw=XM_PI*BotanicalVariation::Random(seed^0x816u);
                 part.current=part.previous=Pose{pos,{0.f,std::sin(halfYaw),0.f,std::cos(halfYaw)}};
                 part.scale={scale,scale,scale};
@@ -129,7 +135,7 @@ public:
             const auto pos=cat.Position(c,0x54455252u);
             const auto seed=TerritorialCatalog::Seed(c,0x03u);
             const float scale=BotanicalVariation::Tree(BotanicalVariation::Random(seed));
-            if(!building.AllowsTree(pos,radius_*scale))return recipe;
+            if(!allowsTree(pos,radius_*scale))return recipe;
             const float halfYaw=XM_PI*BotanicalVariation::Random(seed^0x816u);
             const Pose pose{pos,{0.f,std::sin(halfYaw),0.f,std::cos(halfYaw)}};
             recipe.count=2;recipe.assembly=assembly_;

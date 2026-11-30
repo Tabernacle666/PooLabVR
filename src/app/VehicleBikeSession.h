@@ -3,6 +3,7 @@
 #include "PermanentTerrain.h"
 #include "VehicleBikeDynamics.h"
 #include "VehicleRiderCamera.h"
+#include "VehiclePilotLamp.h"
 #include "XL500R82Rig.h"
 #include <unordered_map>
 
@@ -23,6 +24,7 @@ class BikeSession final : private XL::RigSink {
     StickShift shift_;
     ThrottleArm throttle_;
     uint32_t headlampNode_{Invalid};
+    VehiclePilotLamp neutralLamp_;
     BikeDynamics bike_;
     BikeCommand demand_;
     XMFLOAT4 ground_;
@@ -80,7 +82,7 @@ class BikeSession final : private XL::RigSink {
         state.rearWheelRadiansAdvanced = distanceRadians;
         state.speedKmh = bike_.speed * 3.6;
         state.rpm = bike_.Rpm();
-        const bool ignition = demo_ || rider_.Mounted();
+        const bool ignition = Ignition();
         state.neutral = ignition && bike_.gear == Gear::Neutral;
         state.lighting = ignition;
         state.separateHeadlamp = true;
@@ -204,6 +206,7 @@ public:
         bike_.z=ground.y;
         bike_.SetEngine(demo_);
         camera_.Park(ground.x,ground.y,0.f);
+        neutralLamp_.Prepare(scene,Find("NEUTRAL_PILOT_LAMP_COLORED_LENS"),{.10f,1.9f,.32f});
         headlampNode_=Find("HEADLAMP_CLEAR_LENS");
         SceneLight beam;
         beam.animationNode=headlampNode_;
@@ -215,6 +218,11 @@ public:
         scene.lights.push_back(beam);
         Apply({},0.,0.,Gear::Neutral);
         scene.liveNodePoses=&poses_;
+    }
+
+    bool Ignition() const {return demo_ || rider_.Mounted();}
+    void AppendPilotLamps(RenderScene& scene) const {
+        neutralLamp_.Append(scene,Ignition() && bike_.gear==Gear::Neutral);
     }
 
     TrackingMapping Mapping() {

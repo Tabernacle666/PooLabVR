@@ -4,6 +4,7 @@
 #include "VehicleBigRedDynamics.h"
 #include "PermanentTerrain.h"
 #include "VehicleRiderCamera.h"
+#include "VehiclePilotLamp.h"
 #include <unordered_map>
 
 namespace OASIS::VehicleLab {
@@ -24,7 +25,8 @@ class BigRedSession final : private ATC::RigSink {
     RiderCamera camera_;
     StickShift shift_;
     ThrottleArm throttle_;
-    uint32_t headlampNode_{Invalid};
+    uint32_t headlampNode_{Invalid}, reverseFilament_{Invalid};
+    VehiclePilotLamp neutralLamp_, reverseLamp_;
     bool demo_,running_{},headlampOn_{};
     int64_t previousTime_{};
     unsigned ticks_{};
@@ -49,8 +51,10 @@ class BigRedSession final : private ATC::RigSink {
     }
     void LocalScale(std::string_view name,ATC::Vec multiplier) override {
         const auto i=Node(name);
-        const auto& s=rest_[i].scale;
-        poses_[i].scale={float(s.x*multiplier.x),float(s.y*multiplier.y),float(s.z*multiplier.z)};
+        // The authored reverse filament starts hidden at 0.001 scale.
+        const auto bindScale=i==reverseFilament_?XMFLOAT3{1.f,1.f,1.f}:rest_[i].scale;
+        poses_[i].scale={float(bindScale.x*multiplier.x),float(bindScale.y*multiplier.y),
+                         float(bindScale.z*multiplier.z)};
     }
     void RootSpace(std::string_view name,ATC::Pose pose,ATC::Vec scale) override {
         const auto i=Node(name);
@@ -68,7 +72,7 @@ class BigRedSession final : private ATC::RigSink {
         state.frontWheelDelta=state.rearAxleDelta=radians;
         state.neutral=vehicle_.gear==AtcGear::Neutral;
         state.reverse=vehicle_.gear==AtcGear::Reverse;
-        state.ignition=demo_||rider_.Mounted();
+        state.ignition=Ignition();
         state.headlampOn=state.ignition&&(demo_||headlampOn_);
         state.lighting=state.headlampOn;
         state.braking=command_.front>.03||command_.rear>.03;
@@ -150,7 +154,7 @@ class BigRedSession final : private ATC::RigSink {
             command_={-gestures.steering,
                       throttle_.Update(frame.Analog(actions.secondary,1),handsOn&&vehicle_.engineRunning&&right.tracked),
                       front,rear?1.:0.,
-                      AtcShift(command_.gear,step,front>.25,vehicle_.speed)};
+                      AtcShift(command_.gear,step,vehicle_.speed)};
         }
         accumulated_+=dt;
         double radians=0.;
@@ -189,6 +193,9 @@ public:
             const auto p=FromMatrix(Matrix(rest_[grip].pose)*Matrix(rest_[steering].pose));
             bind_.handleGrips[i]={{p.p.x,p.p.y,p.p.z},{p.q.x,p.q.y,p.q.z,p.q.w}};
         }
+        reverseFilament_=Node("ATC_REVERSE_FILAMENT_LOW");
+        neutralLamp_.Prepare(scene,Node("Pilot lamp NEUTRAL"),{.10f,1.9f,.32f});
+        reverseLamp_.Prepare(scene,Node("Pilot lamp REVERSE"),{2.1f,.05f,.012f});
         headlampNode_=Node("ATC_HEADLAMP_BEAM");
         for(auto& light:scene.lights)
             if(light.animationNode==headlampNode_)light.radius=45.f;
@@ -199,6 +206,12 @@ public:
         Apply({},0.,0.,AtcGear::Neutral);
         scene.liveNodePoses=&poses_;
     }
+    bool Ignition() const {return demo_||rider_.Mounted();}
+    void AppendPilotLamps(RenderScene& scene) const {
+        neutralLamp_.Append(scene,Ignition()&&vehicle_.gear==AtcGear::Neutral);
+        reverseLamp_.Append(scene,Ignition()&&vehicle_.gear==AtcGear::Reverse);
+    }
+
     TrackingMapping Mapping() {
         return {this,[](void* self,FrameInput& input,const Pose* raw,bool,XMFLOAT4X4& transform){
             return static_cast<BigRedSession*>(self)->Frame(input,raw,transform);

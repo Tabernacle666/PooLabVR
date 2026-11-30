@@ -2761,7 +2761,17 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
     }
     WorldRegistry world;
     terrain.Install(scene,world);
-    VehicleSession vehicle(scene,terrain.Bounds(),demo);
+    const auto bounds=terrain.Bounds();
+    VehicleSession vehicle(scene,bounds,demo);
+    TerrBenchPlantProducer forest(false);
+    forest.Prepare(scene);
+    MarkDiagnosticStartupProgress();
+    const auto allowsTree=[&](XMFLOAT3 pos,float radius){
+        const auto distance=std::hypot(pos.x-bounds.x,pos.z-bounds.y);
+        return distance>=5.f+radius&&terrain.AllowsTree(pos,radius);
+    };
+    constexpr float forestReach=112.f;
+    forest.Update(world,terrain.Catalogue(),allowsTree,{bounds.x,bounds.z,bounds.y},forestReach,true);
     SceneLight sun;
     sun.direction={.39f,-.87f,.30f};
     sun.color={1.f,.96f,.87f};
@@ -2795,6 +2805,9 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
         };
         contributions.lightContext=[](void* context,SceneLight& light,double){
             static_cast<VehicleRenderContext*>(context)->vehicle->AdjustLight(light);
+        };
+        contributions.appendContext=[](void* context,RenderScene& render,const FrameInput&,double){
+            static_cast<VehicleRenderContext*>(context)->vehicle->AppendPilotLamps(render);
         };
     }
     XR xr;
@@ -2849,6 +2862,8 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
                            "vehicle_audio=xaudio2_procedural_48khz\r\n" : "vehicle_audio=unavailable\r\n");
         }
         if(wanted){
+            const auto head=frame.input.head.p;
+            forest.Update(world,terrain.Catalogue(),allowsTree,head,forestReach,true);
             world.SetViewer(frame.input.head.p.x,frame.input.head.p.z);
             MarkSession(SessionStage::Prepare);
             auto start=QpcCounter();

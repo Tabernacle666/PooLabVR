@@ -8,7 +8,7 @@
 | Honda Big Red | `run.bat drive bigred` | `run.bat demo bigred` |
 | Ford F-150 | `run.bat drive truck` | `run.bat demo truck` |
 
-`drive` donne les commandes du véhicule au joueur. `demo` lance un parcours reproductible et laisse le joueur observer avec le suivi de tête OpenXR. Les deux modes utilisent le même terrain, le même véhicule, la même simulation et le même rig. Seule la source des commandes de conduite change. La démo journalise le véhicule, le scénario, la révision, les temps de frame et les événements de conduite pour l'analyse. Elle se termine à la fin de son parcours et garde le journal. Chaque commande choisit un véhicule par session.
+`drive` donne les commandes du véhicule au joueur. `demo` lance un parcours reproductible et laisse le joueur observer avec le suivi de tête OpenXR. Les deux modes utilisent le même terrain, le même véhicule, la même simulation et le même rig. Les feuillus d’OASIS se chargent par tuiles autour du joueur dans les six modes. La zone d’embarquement reste dégagée. Les arbres servent de repères visuels sans collision dans le labo. La démo journalise le véhicule, le scénario, la révision, les temps de frame et les événements de conduite pour l'analyse. Elle se termine à la fin de son parcours et garde le journal. Chaque commande choisit un véhicule par session.
 
 Ordre de livraison : bike, bigred, truck. Bike, Big Red et Ford partagent le lanceur et la boucle VR.
 
@@ -56,7 +56,7 @@ Stocker les fractions exactes. Grille 1–N–2–3–4–5. Au point mort, aucu
 
 Compiler et lancer avec `pull_compile_run.bat drive bigred`. Après compilation, `run.bat drive bigred` reprend la conduite et `run.bat demo bigred` lance le scénario de 32 secondes sur le même terrain. Les journaux portent les marqueurs `bigred_frame` et `bigred_end`.
 
-Le Big Red démarre au neutre et utilise les commandes communes du tableau. Pour passer en marche arrière, s’immobiliser au neutre, tenir le frein avant et pousser le stick droit vers X−. Pour revenir au neutre, s’immobiliser et pousser vers X+.
+Le Big Red démarre au neutre. Avec le contact allumé, le témoin vert indique le neutre et le rouge indique la marche arrière. À l’arrêt au neutre, pousser directement le stick droit vers X− pour reculer. À l’arrêt en marche arrière, pousser vers X+ pour revenir au neutre.
 
 Les réductions du manuel d'atelier sont conservées. Primaire 65/27, finale (19/13) × (35/9), boîte 49/12 (SL), 43/18, 37/23, 33/28 et 29/32. En marche arrière, la boîte utilise (34/12) × (44/17). Le modèle de terrain plat utilise des estimations pour la courbe de couple, la masse en charge et la progressivité de l'embrayage centrifuge. Le projecteur du GLB suit son boîtier détachable.
 
