@@ -10,7 +10,7 @@
 
 `drive` donne les commandes du véhicule au joueur. `demo` lance un parcours reproductible et laisse le joueur observer avec le suivi de tête OpenXR. Les deux modes utilisent le même terrain, le même véhicule, la même simulation et le même rig. Seule la source des commandes de conduite change. La démo journalise le véhicule, le scénario, la révision, les temps de frame et les événements de conduite pour l'analyse. Elle se termine à la fin de son parcours et garde le journal. Chaque commande choisit un véhicule par session.
 
-Ordre de livraison : bike, bigred, truck. Bike est raccordé au moteur. Big Red et Ford attendent leur intégration.
+Ordre de livraison : bike, bigred, truck. Bike et Big Red sont raccordés au moteur. Le Ford attend son intégration.
 
 ## Première livraison · Honda XL500R 1982
 
@@ -48,8 +48,18 @@ Stocker les fractions exactes. Grille 1–N–2–3–4–5. Au point mort, aucu
 
 [Manuel d'atelier Honda](https://www.hondaxl.it/download/Manuali/1_15_HondaXL400R_XL500R.pdf) · [Denture 15/43 répertoriée par JT](https://www.jtsprockets.com/catalogue/model/s518/)
 
+## Honda Big Red 250ES 1985
+
+Compiler et lancer avec `pull_compile_run.bat drive bigred`. Après compilation, `run.bat drive bigred` reprend la conduite et `run.bat demo bigred` lance le scénario de 32 secondes sur le même terrain. Les journaux portent les marqueurs `bigred_frame` et `bigred_end`.
+
+Le Big Red démarre au neutre. Le guidon et les gaz reprennent la logique de la moto. Index gauche pour le frein arrière, index droit pour le frein avant. Stick gauche vers le haut pour N → SL → 1 → 2 → 3 → 4, vers le bas pour redescendre. Pour reculer, immobiliser le véhicule au neutre, tenir le frein arrière et le bouton B droit, puis pousser le stick gauche vers le bas. Le sélecteur physique est aussi saisissable. Pour sortir de la marche arrière, s'arrêter et remonter au neutre. Un clic du stick gauche recale la position assise.
+
+Les réductions du manuel d'atelier sont conservées. Primaire 65/27, finale (19/13) × (35/9), boîte 49/12 (SL), 43/18, 37/23, 33/28 et 29/32. En marche arrière, la boîte utilise (34/12) × (44/17). Le modèle de terrain plat utilise des estimations pour la courbe de couple, la masse en charge et la progressivité de l'embrayage centrifuge. Le phare reste allumé en code. Le projecteur du GLB suit son boîtier détachable.
+
+[Manuel d’atelier Honda ATC250ES](https://www.emanualonline.com/motorbikes/honda/atc-series/atc-250/atc250es-big-red-service-manual-repair-1985-1987-atc-250es-emo-34107)
+
 ## Validation
 
 Depuis la racine du worktree, lancer `pull_compile_run.bat drive bike`. Orienter le casque et les poignets comme en position de conduite, puis cliquer le stick gauche pour recentrer au besoin. Au point mort, presser l'embrayage et pousser le stick gauche vers le bas pour passer en première. Relâcher progressivement la gâchette en ouvrant les gaz. Une fois l'essai terminé, lancer `run.bat demo bike`. Le scénario de 25 secondes écrit le journal `diagnostics/sessions/*-demo-*/OASIS.log`, avec les lignes `bike_frame` et `bike_end`. Le lanceur conserve les journaux localement.
 
-Vérifier les cinq réductions à régime connu, l'absence de traction au neutre, le démarrage progressif à l'embrayage, les deux freins, la perte de suivi et la continuité de la chaîne. Faire ensuite une session Quest avec démarrage, changements de rapports, freinage et arrêt. Relever le temps de frame et confirmer l'échelle de déplacement et le braquage en stéréo. Après la moto, ajouter le Big Red comme profil dédié, puis le F‑150 avec le rig PATCH-019 et son interface de régimes indépendants.
+Vérifier les cinq réductions à régime connu, l'absence de traction au neutre, le démarrage progressif à l'embrayage, les deux freins, la perte de suivi et la continuité de la chaîne. Faire ensuite une session Quest avec démarrage, changements de rapports, freinage et arrêt. Relever le temps de frame et confirmer l'échelle de déplacement et le braquage en stéréo. Ajouter ensuite le F‑150 avec le rig PATCH-019 et son interface de régimes indépendants.

@@ -58,7 +58,7 @@ function Test-OasisLauncher {
         }
     }
     # Real Windows PowerShell parser, never execute these scripts in self-test.
-    foreach ($name in @('LaunchSession.ps1','RunSession.ps1','RtxSession.ps1','NsightSession.ps1','NsightPassive.ps1','NsightOneClick.ps1','AftermathSetup.ps1','StageVehicleBike.ps1')) {
+    foreach ($name in @('LaunchSession.ps1','RunSession.ps1','RtxSession.ps1','NsightSession.ps1','NsightPassive.ps1','NsightOneClick.ps1','AftermathSetup.ps1','StageVehicle.ps1')) {
         $tokens=$null;$errors=$null
         $null=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot $name),[ref]$tokens,[ref]$errors)
         if ($errors.Count) {throw "$name syntax: $($errors -join '; ')"}

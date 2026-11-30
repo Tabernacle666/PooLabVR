@@ -17,8 +17,7 @@ try {
     $branch = (& git branch --show-current).Trim()
     if ($LASTEXITCODE -ne 0 -or $branch -notin @('main','lab/vehicules')) { throw 'Ce lanceur exige main ou lab/vehicules.' }
     if ($vehicleSession) {
-        if ($branch -ne 'lab/vehicules') { throw 'La session vehicule exige lab/vehicules.' }
-        if ($Vehicle -ne 'bike') { throw "Vehicule non raccorde : $Vehicle. Utiliser bike." }
+        if ($Vehicle -notin @('bike','bigred')) { throw "Vehicule non raccorde : $Vehicle. Utiliser bike ou bigred." }
         if ($Nsight -or $VerboseRtx) { throw 'Cette session utilise le journal vehicule.' }
     }
     if ($Build) {
@@ -45,8 +44,9 @@ try {
     $exe = Join-Path $bin 'OASIS.exe'
     if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'OASIS.exe absent. Utiliser pull_compile_run.bat.' }
     if ($vehicleSession) {
-        $bike = & (Join-Path $PSScriptRoot 'StageVehicleBike.ps1') -PrepareOnly
-        $env:OASIS_BIKE_GLB = $bike.Model
+        $asset = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle $Vehicle
+        $env:OASIS_VEHICLE = $Vehicle
+        $env:OASIS_VEHICLE_GLB = $asset.Model
     }
     $sourcePack = Join-Path $repo 'assets\packs\oasis_mg2_v1'
     if (!$vehicleSession -and !$Build -and (Test-Path (Join-Path $sourcePack 'pack.json'))) {
