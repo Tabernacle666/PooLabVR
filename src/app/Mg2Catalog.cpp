@@ -57,11 +57,28 @@ std::filesystem::path Resolve(const std::filesystem::path& root,const std::strin
     return root/relative;
 }
 
+// LEAN III-A: extend the established exact recipes to the remaining
+// architectural dressing families. Structural architecture and forest use
+// their own producers. Named assemblies and incompatible meshes keep the
+// existing guards in the recipes below.
+bool LeanResidualProp(std::string_view key){
+    return key.starts_with("oasis.electronics.")||
+           key.starts_with("oasis.services.")||
+           key.starts_with("oasis.restroom.")||
+           key.starts_with("oasis.plants.")||
+           key.starts_with("oasis.lighting.")||
+           key.starts_with("oasis.hospitality.");
+}
+bool LeanPropFamily(std::string_view key){
+    return key.starts_with("oasis.furniture.")||
+           key.starts_with("oasis.props.")||LeanResidualProp(key);
+}
+
 // LEAN II-A: opaque rigid props share one route per original material.
 // Keep every source vertex, triangle, UV and normal. Named, animated and
 // transparent assemblies retain the original independent mesh routes.
 void LeanRigidProp(SceneData& source,const std::string& key){
-    if(!(key.starts_with("oasis.furniture.")||key.starts_with("oasis.props."))||
+    if(!LeanPropFamily(key)||
        !source.meshNodeNames.empty()||key=="oasis.furniture.desk_office01"||
        !source.triangleSolids.empty()||!source.meshes.morphs.empty())return;
     const auto& input=source.meshes;
@@ -140,7 +157,7 @@ void LeanRigidProp(SceneData& source,const std::string& key){
 // Preserve every triangle ordinal, winding, material and object identity.
 // Coincident faces are audited only: exposure after damage is not certified.
 void LeanExactSurface(SceneData& source,const std::string& key){
-    if(!(key.starts_with("oasis.furniture.")||key.starts_with("oasis.props."))||
+    if(!LeanPropFamily(key)||
        key=="oasis.furniture.desk_office01"||!source.meshNodeNames.empty()||
        !source.animations.empty()||!source.bones.empty()||
        !source.triangleSolids.empty()||!source.meshes.morphs.empty())return;
@@ -569,8 +586,26 @@ void Mg2Catalog::PrepareEntry(size_t index){
         lo.x=std::min(lo.x,p.x);lo.y=std::min(lo.y,p.y);lo.z=std::min(lo.z,p.z);
         hi.x=std::max(hi.x,p.x);hi.y=std::max(hi.y,p.y);hi.z=std::max(hi.z,p.z);
     }
+    const bool residual=LeanResidualProp(entry.key);
+    const size_t originalRoutes=loaded.objects.size();
+    const size_t originalVertices=loaded.meshes.vertices.size();
+    const size_t originalTriangles=loaded.meshes.indices.size()/3u;
     LeanRigidProp(loaded,entry.key);
+    const size_t mergedRoutes=loaded.objects.size();
     LeanExactSurface(loaded,entry.key);
+    if(residual){
+        char line[448];
+        std::snprintf(line,sizeof(line),
+            "lean3_residual asset=%.180s routes_before=%zu routes_after=%zu "
+            "vertices_before=%zu vertices_after=%zu triangles_before=%zu triangles_after=%zu "
+            "merged=%u compacted=%u\r\n",
+            entry.key.c_str(),originalRoutes,mergedRoutes,
+            originalVertices,loaded.meshes.vertices.size(),
+            originalTriangles,loaded.meshes.indices.size()/3u,
+            unsigned(mergedRoutes<originalRoutes),
+            unsigned(loaded.meshes.vertices.size()<originalVertices));
+        DiagnosticLine(line);
+    }
     entry.runtimeLower=lo;entry.runtimeUpper=hi;
     entry.scene.emplace(std::move(loaded));
     MarkDiagnosticStartupProgress();
