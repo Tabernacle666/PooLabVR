@@ -14,7 +14,8 @@ namespace OASIS {
 namespace { VrInputActions standardVrActions;constexpr std::array<float,4> stanceOffsets{-1.15f,-.72f,-.36f,0.f}; }
 const VrInputActions& StandardVrActions() noexcept{return standardVrActions;}
 void DeclareStandardVrInputActions(InputSystem& input){VrInputActions a;a.navigationSet=input.RegisterActionSet("navigation","Navigation");a.interactionSet=input.RegisterActionSet("interaction","Interaction");a.trackingSet=input.RegisterActionSet("tracking","Tracking");a.move=input.RegisterAction(a.navigationSet,"navigation.move","Move",InputActionType::Vector2);a.turn=input.RegisterAction(a.navigationSet,"navigation.turn","Turn",InputActionType::Vector2);a.recenter=input.RegisterAction(a.navigationSet,"navigation.recenter","Recenter",InputActionType::Boolean);a.heightUp=input.RegisterAction(a.navigationSet,"navigation.height_up","Height up",InputActionType::Boolean);a.heightDown=input.RegisterAction(a.navigationSet,"navigation.height_down","Height down",InputActionType::Boolean);a.grab=input.RegisterAction(a.interactionSet,"interaction.grab","Grab",InputActionType::Float);a.primary=input.RegisterAction(a.interactionSet,"interaction.primary","Primary",InputActionType::Float);a.secondary=input.RegisterAction(a.interactionSet,"interaction.secondary","Secondary",InputActionType::Float);a.touch=input.RegisterAction(a.interactionSet,"interaction.touch","Touch",InputActionType::Boolean);a.physical=input.RegisterAction(a.interactionSet,"interaction.physical","Physical hand",InputActionType::Boolean);a.proximity=input.RegisterAction(a.interactionSet,"interaction.proximity","Proximity",InputActionType::Boolean);a.equipRightTool=input.RegisterAction(a.interactionSet,"interaction.mode","Cycle right-hand tool",InputActionType::Boolean);a.shuttle=input.RegisterAction(a.interactionSet,"interaction.shuttle","Board or leave shuttle",InputActionType::Boolean);a.capture=input.RegisterAction(a.interactionSet,"interaction.capture","Capture",InputActionType::Boolean);a.next=input.RegisterAction(a.interactionSet,"interaction.next","Capture (legacy)",InputActionType::Boolean);a.quit=input.RegisterAction(a.interactionSet,"interaction.quit","Quit",InputActionType::Boolean);a.feedback=input.RegisterAction(a.interactionSet,"interaction.feedback","Feedback",InputActionType::Haptic);a.handPose=input.RegisterAction(a.trackingSet,"tracking.hand_pose","Hand pose",InputActionType::Pose);a.aimPose=input.RegisterAction(a.trackingSet,"tracking.aim_pose","Aim pose",InputActionType::Pose);a.shuttleMixReset=input.RegisterAction(a.interactionSet,"interaction.shuttle_mix_reset","Reset shuttle mixer setting",InputActionType::Boolean);
-    a.gravity=input.RegisterAction(a.navigationSet,"navigation.gravity","Toggle gravity",InputActionType::Boolean);
+    a.gravity=input.RegisterAction(a.navigationSet,"navigation.gravity","Gravity / BETA posture",InputActionType::Boolean);
+    a.noclip=input.RegisterAction(a.navigationSet,"navigation.noclip","BETA developer noclip",InputActionType::Boolean);
     a.shuttleSet=input.RegisterActionSet("shuttle","Shuttle");
     a.shuttleOptions=input.RegisterAction(a.shuttleSet,"shuttle.options","Shuttle option stick",InputActionType::Vector2);
     a.shuttleOptionsPage=input.RegisterAction(a.shuttleSet,"shuttle.options_page","Shuttle option page",InputActionType::Boolean);
@@ -200,7 +201,7 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
             const bool revision=starting||boardShuttle||anchorPending_||solarRecenterPending_||
                 trackingContinuous_!=input.focused||(input.focused&&(elapsed<=0.||elapsed>.25));
             if(boardShuttle||starting){
-                betaPosture_=0;betaPostureOffset_=0.f;posturePressArmed_=false;
+                betaPosture_=0;betaPostureOffset_=0.f;
                 if(building_)building_->ResetVrBody();
                 const auto spawn=boardShuttle?shuttle_->ParkingPose(input.solarTime):
                     initialPosePending_?initialPose_:SolarOasisApproach(input.solarTime);
@@ -268,7 +269,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         aboard=shuttle_->Active();
         if(aboard!=wasAboard){
             boardShuttle=aboard;
-            betaPosture_=0;betaPostureOffset_=0.f;posturePressArmed_=false;
+            betaPosture_=0;betaPostureOffset_=0.f;
             if(building_)building_->ResetVrBody();
             if(!aboard)solarPassage_.LevelRig();
             if(orbit_)orbit_->Suspend();
@@ -277,33 +278,21 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         if(input.Pressed(controls.shuttle,1u))
             input.State(controls.equipRightTool).pressed[1]=false;
     }
+    // Right stick click is reserved for BETA noclip, not a second weapon cycle.
+    if(betaPostureEnabled_&&input.Pressed(controls.noclip,1u))
+        input.State(controls.equipRightTool).pressed[1]=false;
     const bool toolOwnsStick=orbit_&&!aboard&&orbit_->ReadInput(input);
     if(aboard)shuttle_->ReadOptions(input,controls);
     input.controlContext=aboard?ControlContext::Shuttle:
         toolOwnsStick?ControlContext::PedestrianTool:ControlContext::Pedestrian;
     if(betaPostureEnabled_){
-        // The existing left primary_click (X) is not free: it owns gravity.
-        // Short release changes stance; long hold retains the old function.
-        if(!building_||aboard||toolOwnsStick||!input.focused||!raw){
-            posturePressArmed_=false;postureLongHandled_=false;
-        }else{
-            const bool down=input.Down(controls.gravity,0);
-            if(input.Pressed(controls.gravity,0)){
-                posturePressArmed_=true;postureLongHandled_=false;
-                posturePressedAt_=input.targetDisplayTime;
+        if(building_&&!aboard&&!toolOwnsStick&&input.focused&&raw){
+            if(input.Pressed(controls.noclip,1u)){
+                buildingGravity_=!buildingGravity_;
+                betaPosture_=0;
             }
-            if(posturePressArmed_){
-                const auto duration=input.targetDisplayTime-posturePressedAt_;
-                if(down&&!postureLongHandled_&&duration>=650000000){
-                    buildingGravity_=!buildingGravity_;
-                    betaPosture_=0;postureLongHandled_=true;
-                }
-                if(!down){
-                    if(!postureLongHandled_&&duration>=0&&duration<650000000&&buildingGravity_)
-                        betaPosture_=(betaPosture_+1u)%3u;
-                    posturePressArmed_=false;
-                }
-            }
+            if(buildingGravity_&&input.Pressed(controls.gravity,0u))
+                betaPosture_=(betaPosture_+1u)%3u;
         }
     }else if(building_&&!aboard&&input.focused&&input.Pressed(controls.gravity,0))
         buildingGravity_=!buildingGravity_;

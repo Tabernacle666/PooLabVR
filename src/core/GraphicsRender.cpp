@@ -139,7 +139,12 @@ float Halton(uint32_t index,uint32_t base){
         // an unlit interval before/after the faint, opposite night moon.
         const float daylight=betaSky?smooth(0.f,.045f,elevation):1.f;
         const float moon=betaSky?smooth(.035f,.080f,-elevation):0.f;
-        const float skyAmbient=daylight+.015f*moon;
+        const float skyAmbient=daylight+.045f*moon;
+        const float lunarTint=std::clamp(atmosphere.moonTint,0.f,1.f);
+        // Same direction as the visible disc in CompositeMoon, one global light at a time.
+        const auto lunarPosition=Sub(Scale(SpectacleCenter,2.f),sceneSun);
+        const XMFLOAT3 lunarColor{.82f-.19f*lunarTint,.84f+.025f*lunarTint,.87f+.13f*lunarTint};
+        const float lunarPower=SunPower*.025f*moon;
         const bool solarLightActive=!betaSky||elevation>0.f;
         auto& membrane=RenderMembrane();
         auto& debris=RenderDebris();
@@ -173,6 +178,11 @@ float Halton(uint32_t index,uint32_t base){
                     SceneLight light{};
                     light.position=sceneSun;light.radius=SunLightRange;light.color=SunColor;light.power=SunPower*daylight;
                     light.id=0x70000000u;light.flags=sphereProxy?0u:1u|4u;
+                    globalSun=light;
+                }else if(betaSky&&moon>0.f){
+                    SceneLight light{};
+                    light.position=lunarPosition;light.radius=SunLightRange;light.color=lunarColor;light.power=lunarPower;
+                    light.id=0x70000002u;light.flags=1u|4u;
                     globalSun=light;
                 }else if(!solarSystem){
                     if(buildingRevision){
@@ -668,7 +678,8 @@ float Halton(uint32_t index,uint32_t base){
         c.forestFogBounds=forestFogBounds;
         c.forestFogStyle={atmosphere.forestFogTone,atmosphere.forestFogContrast,forestFogHeight.x,forestFogHeight.y};
         c.forestFogBinding={forestFogTexture==Invalid?Invalid:Physical(textures[forestFogTexture].descriptor),
-            uint32_t(std::lround(100.f*atmosphere.forestBarkSpecular)),0u,0u};
+            uint32_t(std::lround(100.f*atmosphere.forestBarkSpecular)),
+            betaSky?uint32_t(std::lround(100.f*std::clamp(atmosphere.forestFogAltitude,0.f,4.f))):0u,0u};
         auto lightFor=[&](const AtmosphereSettings& profile){
             uint32_t best=0u;
             if(paired){
@@ -691,6 +702,10 @@ float Halton(uint32_t index,uint32_t base){
             // Same physical solar light as the native terrain and buildings.
             c.atmosphereLight={sceneSun.x,sceneSun.y,sceneSun.z,solarLightActive?SunLightRange:0.f};
             c.atmosphereEmission={SunColor.x,SunColor.y,SunColor.z,SunPower*daylight};
+            if(betaSky&&moon>0.f){
+                c.atmosphereLight={lunarPosition.x,lunarPosition.y,lunarPosition.z,SunLightRange};
+                c.atmosphereEmission={lunarColor.x,lunarColor.y,lunarColor.z,lunarPower};
+            }
         }else if(const auto* light=lightFor(atmosphere)){
             c.atmosphereLight=light->positionRadius;c.atmosphereEmission=light->colorPower;
             c.atmosphereParams.x=light->parameters.y;

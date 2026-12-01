@@ -50,6 +50,8 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"weather_intensity",0.f,1.f,.05f,nullptr,&AtmosphereSettings::weatherIntensity,true},
     {"weather_rain",0.f,1.f,.05f,nullptr,&AtmosphereSettings::weatherRain,true},
     {"weather_snow",0.f,1.f,.05f,nullptr,&AtmosphereSettings::weatherSnow,true},
+    {"forest_fog_altitude",0.f,4.f,.1f,nullptr,&AtmosphereSettings::forestFogAltitude,true},
+    {"moon_tint",0.f,1.f,.05f,nullptr,&AtmosphereSettings::moonTint,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -393,6 +395,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     const float live=setting.exterior?atmosphere.*setting.exterior:setting.member?atmosphere.film.*setting.member:
         scaling?pendingDlss_.value_or(dlss.value):discrete?GraphicsChoice(feature,options):atmosphere.density;
     if(setting.exterior&&(!setting.appearance||feature==OrbitFeature::WeatherRain||feature==OrbitFeature::WeatherSnow))display_.graphicsText[0]=PackOrbitText(live>0.f?"ON":"OFF");
+    if(feature==OrbitFeature::MoonTint)display_.graphicsText[0]=PackOrbitText(live<.025f?"CENDRE":live>.975f?"BLEU PALE":"CENDRE BLEU");
     if(discrete){
         auto applied=GraphicsChoiceLabel(feature,GraphicsChoice(feature,rendered.applied));
         if(rendered.dlss==DlssRenderStatus::Pending)applied="EN ATTENTE";
@@ -412,7 +415,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     }
     const auto user=UserValue(feature);
     auto normalize=[&](float v){return std::clamp((v-minimum)/(maximum-minimum),0.f,1.f);};
-    const bool percent=(setting.exterior&&feature!=OrbitFeature::WeatherRadius)||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
+    const bool percent=(setting.exterior&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude)||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
         feature==OrbitFeature::WaveStrength;
     const float magnitude=setting.exterior?std::abs(live):live;
     display_.value=percent?100.f*magnitude:magnitude;
@@ -562,7 +565,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                 auto& live=atmosphere.*member;
                 const float magnitude=std::abs(live);
                 const float next=std::clamp(setting.minimum+(std::round((magnitude-setting.minimum)/setting.step)+float(direction*count))*setting.step,setting.minimum,setting.maximum);
-                if(feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::WeatherSnow){
+                if(feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::MoonTint){
                     float target=next;
                     const float factory=FactoryAtmosphere.*member;
                     if(Crossed(live,next,factory))target=factory;
@@ -637,7 +640,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
             display_.lastTouched=feature;
             if(const auto exterior=Definition(feature).exterior){
                 auto& live=atmosphere.*exterior;
-                if(feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::WeatherSnow){
+                if(feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::MoonTint){
                     if(steps_<0){
                         live=FactoryAtmosphere.*exterior;
                         profile_.Remember(feature,live);

@@ -520,6 +520,7 @@ Present Tonemap(Out i){
         const float segmentMeters=length(segment);
         const float3 direction=segment/max(segmentMeters,.00001f);
         const bool extended=forestFogExtension.w!=0.f;
+        const float fogAltitude=float(forestFogBinding.z)*.01f;
         float startMeters=0.f,endMeters=min(segmentMeters,110.f);
         if(extended){
             // Sample the actual near-ground height band, even for a distant
@@ -527,7 +528,7 @@ Present Tonemap(Out i){
             // 110 m of empty air in front of the headset.
             const bool localBeta=nativeSky.z>0.f;
             const float lower=localBeta?forestFogExtension.z:min(forestFogStyle.z,forestFogExtension.z);
-            const float upper=(localBeta?forestFogExtension.z:max(forestFogStyle.z+forestFogStyle.w,forestFogExtension.z))+16.f;
+            const float upper=(localBeta?forestFogExtension.z:max(forestFogStyle.z+forestFogStyle.w,forestFogExtension.z))+16.f+fogAltitude;
             endMeters=localBeta?min(segmentMeters,110.f):segmentMeters;
             if(abs(direction.y)>1.e-6f){
                 const float a=(lower-origin.y)/direction.y,b=(upper-origin.y)/direction.y;
@@ -589,7 +590,7 @@ Present Tonemap(Out i){
                     horizontal=authored;
                 }
             }
-            const float h=max(0.f,(p.y-ground)/units);
+            const float h=abs(max(0.f,(p.y-ground)/units)-fogAltitude);
             // Continuous near-ground shoulder, then a long declining tail.
             const float vertical=rcp(1.f+.30f*h*h)*(1.f-smoothstep(9.f,16.f,h));
             // Local optical budget: stable world noise, soft viewer-distance fade.

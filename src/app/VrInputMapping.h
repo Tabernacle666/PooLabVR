@@ -5,7 +5,7 @@
 namespace OASIS {
 struct VrInputActions {
     ActionSetId navigationSet{},interactionSet{},trackingSet{},shuttleSet{};
-    ActionId move{},turn{},recenter{},heightUp{},heightDown{},gravity{};
+    ActionId move{},turn{},recenter{},heightUp{},heightDown{},gravity{},noclip{};
     ActionId grab{},primary{},secondary{},touch{},physical{},proximity{},equipRightTool{},shuttle{},capture{},next{},quit{},feedback{};
     ActionId handPose{},aimPose{},shuttleMixReset{},shuttleOptions{},shuttleOptionsPage{},shuttleSystems{},shuttleCalibrate{},shuttleBrake{};
 };
@@ -32,9 +32,8 @@ class StandardVrInput {
     float heightOffset_{};
     int stance_{3};
     int64_t nextStanceStep_{};
-    bool betaPostureEnabled_{},posturePressArmed_{},postureLongHandled_{};
+    bool betaPostureEnabled_{};
     unsigned betaPosture_{}; // standing, crouched, prone
-    int64_t posturePressedAt_{};
     float betaPostureOffset_{};
     Pose initialPose_{};
     bool initialPosePending_{};

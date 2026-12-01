@@ -127,6 +127,7 @@ struct AtmosphereSettings {
     bool forestAtmosphere{};
     float weatherRadius{42.f},weatherIntensity{.18f};
     float weatherRain{},weatherSnow{}; // 0 = off; 0..1 = precipitation density
+    float forestFogAltitude{},moonTint{.5f}; // BETA: metres, ash to pale blue
     std::array<XMFLOAT4,5> weatherCenters{},weatherHalves{};
     bool betaDayNight{}; // Product-only horizon, local fog and nocturnal sky.
 };
