@@ -6,6 +6,7 @@
 #include "VehicleRiderCamera.h"
 #include "VehiclePilotLamp.h"
 #include <unordered_map>
+#include <optional>
 
 namespace OASIS::VehicleLab {
 
@@ -25,6 +26,8 @@ class BigRedSession final : private ATC::RigSink {
     RiderCamera camera_;
     StickShift shift_;
     ThrottleArm throttle_;
+    bool handLamp_{};
+    std::optional<Pose> aimLamp_;
     uint32_t headlampNode_{Invalid}, reverseFilament_{Invalid};
     VehiclePilotLamp neutralLamp_, reverseLamp_;
     bool demo_,running_{},headlampOn_{};
@@ -73,7 +76,8 @@ class BigRedSession final : private ATC::RigSink {
         state.neutral=vehicle_.gear==AtcGear::Neutral;
         state.reverse=vehicle_.gear==AtcGear::Reverse;
         state.ignition=Ignition();
-        state.headlampOn=state.ignition&&(demo_||headlampOn_);
+        state.handLampPowered=handLamp_&&aimLamp_.has_value();
+        state.headlampOn=(state.ignition&&(demo_||headlampOn_))||(handLamp_&&aimLamp_.has_value());
         state.lighting=state.headlampOn;
         state.braking=command_.front>.03||command_.rear>.03;
         return state;
@@ -200,7 +204,12 @@ public:
         reverseLamp_.Prepare(scene,Node("Pilot lamp REVERSE"),{2.1f,.05f,.012f});
         headlampNode_=Node("ATC_HEADLAMP_BEAM");
         for(auto& light:scene.lights)
-            if(light.animationNode==headlampNode_)light.radius=45.f;
+            if(light.animationNode==headlampNode_){
+                light.radius=38.f;
+                light.color={1.f,.78f,.51f};
+                light.outerCos=.87f;
+                light.innerCos=.96f;
+            }
         vehicle_.x=terrain_.x;
         vehicle_.z=terrain_.y;
         vehicle_.SetEngine(demo_);
@@ -214,7 +223,8 @@ public:
         vehicle_.speed=0.;
         command_={};
         command_.gear=vehicle_.gear;
-        headlampOn_=false;
+        headlampOn_=handLamp_=false;
+        aimLamp_.reset();
         Apply({},0.,0.,vehicle_.gear);
     }
     float SeatTravel() const {return demo_?1.f:rider_.Travel();}
@@ -242,8 +252,30 @@ public:
             session.camera_.ResetTracking(event);
         }};
     }
+    void ToggleHandLamp() {
+        handLamp_=!handLamp_;
+        if(!handLamp_){
+            headlampOn_=false;
+            aimLamp_.reset();
+            Apply({},0.,0.,vehicle_.gear);
+        }
+    }
+    void UpdateHandLamp(const PoseActionState& aim,FXMMATRIX tracking) {
+        if(!handLamp_)return;
+        if(!aim.tracked){aimLamp_.reset();return;}
+        aimLamp_=FromMatrix(Matrix(aim.pose)*tracking);
+        const auto root=XMMatrixRotationY(float(vehicle_.yaw))*
+            XMMatrixTranslation(float(vehicle_.x),terrain_.z,float(vehicle_.z));
+        auto lamp=FromMatrix(Matrix(*aimLamp_)*XMMatrixInverse(nullptr,root));
+        RootSpace("ATC_HEADLAMP",{{lamp.p.x,lamp.p.y,-lamp.p.z},
+                  {-lamp.q.x,-lamp.q.y,lamp.q.z,lamp.q.w}},{1,1,1});
+    }
     void AdjustLight(SceneLight& light) const {
-        if(light.animationNode==headlampNode_&&!demo_&&(!rider_.Seated()||!headlampOn_)){
+        if(light.animationNode!=headlampNode_)return;
+        if(handLamp_&&aimLamp_){
+            light.position=TransformPoint({0.f,0.f,.07f},Matrix(*aimLamp_));
+            light.direction=TransformDirection({0.f,0.f,1.f},Matrix(*aimLamp_));
+        }else if(handLamp_||(!demo_&&(!rider_.Seated()||!headlampOn_))){
             light.power=0.f;
             light.flags=0;
         }

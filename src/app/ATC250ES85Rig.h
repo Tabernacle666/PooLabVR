@@ -99,6 +99,7 @@ struct Vehicle {
     double speedKmh{}, frontWheelDelta{}, rearAxleDelta{};
     double frontTravelM{}, rearTravelM{}, localGroundYM{};
     std::array<double,3> tireSquashM{};
+    bool handLampPowered{};
     bool neutral{}, reverse{}, ignition{}, headlampOn{}, highBeam{}, lighting{}, braking{}, parkingBrake{};
 };
 struct Driving {
@@ -368,7 +369,7 @@ class Rig {
         for (int side=0; side<2; ++side)
             sink.LocalOffset(side==0?"ATC_HEADLAMP_PIN_L":"ATC_HEADLAMP_PIN_R",
                              Right*((side==0?-1.:1.)*pins_[side].offset));
-        const int level=vehicle.ignition && vehicle.headlampOn ? (vehicle.highBeam?2:1) : 0;
+        const int level=(vehicle.ignition || vehicle.handLampPowered) && vehicle.headlampOn ? (vehicle.highBeam?2:1) : 0;
         Glow(sink,"ATC_HEADLAMP_FILAMENT_LOW",level==1);
         Glow(sink,"ATC_HEADLAMP_FILAMENT_HIGH",level==2);
         sink.Headlamp("ATC_HEADLAMP_BEAM",Apply(lamp_,{BeamOffset,{}}),level);

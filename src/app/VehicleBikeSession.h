@@ -24,7 +24,7 @@ class BikeSession final : private XL::RigSink {
     StickShift shift_;
     ThrottleArm throttle_;
     uint32_t headlampNode_{Invalid};
-    VehiclePilotLamp neutralLamp_;
+    VehiclePilotLamp neutralLamp_, blueLamp_;
     BikeDynamics bike_;
     BikeCommand demand_;
     XMFLOAT4 ground_;
@@ -209,6 +209,7 @@ public:
         bike_.SetEngine(demo_);
         camera_.Park(ground.x,ground.y,0.f);
         neutralLamp_.Prepare(scene,Find("NEUTRAL_PILOT_LAMP_COLORED_LENS"),{.10f,1.9f,.32f});
+        blueLamp_.Prepare(scene,Find("HIGH_BEAM_PILOT_LAMP_COLORED_LENS"),{.025f,.25f,2.1f});
         headlampNode_=Find("HEADLAMP_CLEAR_LENS");
         SceneLight beam;
         beam.animationNode=headlampNode_;
@@ -244,6 +245,7 @@ public:
     bool Ignition() const {return demo_ || rider_.Seated();}
     void AppendPilotLamps(RenderScene& scene) const {
         neutralLamp_.Append(scene,Ignition() && bike_.gear==Gear::Neutral);
+        blueLamp_.Append(scene,Ignition() && (demo_||headlampOn_));
     }
 
     TrackingMapping Mapping() {

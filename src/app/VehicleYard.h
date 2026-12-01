@@ -42,6 +42,8 @@ public:
         virtual bool Mounted() const=0;
         virtual float Travel() const=0;
         virtual void Leave()=0;
+        virtual void ToggleLamp()=0;
+        virtual void HandLamp(const PoseActionState&,FXMMATRIX)=0;
         virtual double Elapsed() const=0;
         virtual Motion Read() const=0;
         virtual EngineTelemetry EngineSound() const=0;
@@ -111,6 +113,12 @@ private:
         void Leave() override {
             if constexpr(std::is_same_v<Session,TruckSession>){truckRider={};session.Park();}
             else session.LeaveSeat();
+        }
+        void ToggleLamp() override {
+            if constexpr(requires{session.ToggleHandLamp();})session.ToggleHandLamp();
+        }
+        void HandLamp(const PoseActionState& aim,FXMMATRIX tracking) override {
+            if constexpr(requires{session.UpdateHandLamp(aim,tracking);})session.UpdateHandLamp(aim,tracking);
         }
         double Elapsed() const override {return session.Elapsed();}
         Motion Read() const override {
@@ -313,6 +321,12 @@ private:
             if(raw)frame.head=FromMatrix(Matrix(*raw)*XMLoadFloat4x4(&transform));
             if(travel>=1.f)exitTravelStart_=0;
         }
+        if(!demo_&&frame.focused&&frame.Pressed(actions.shuttle,1)){
+            auto* target=rider_?rider_:nearby;
+            if(target)target->ToggleLamp();
+        }
+        const auto& aim=frame.PoseState(actions.aimPose,1);
+        for(const auto& slot:slots_)slot->HandLamp(aim,XMLoadFloat4x4(&transform));
         if(previous!=rider_||lastRevision_!=frame.trackingRevision)++revision_;
         lastRevision_=frame.trackingRevision;
         frame.trackingRevision=revision_;
