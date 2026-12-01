@@ -1,10 +1,13 @@
 # Stage the selected GLB and rig metadata for the vehicle session.
-param([Parameter(Mandatory=$true)][ValidateSet('bike','bigred','truck','lamp')][string]$Vehicle)
+param([Parameter(Mandatory=$true)][ValidateSet('bike','bigred','truck','lamp','hydrant','shelter','shed')][string]$Vehicle)
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
 $package = switch ($Vehicle) {
     'lamp' { @{Archive='PATCH-003-lampadaire.zip';Model='lampadaire_ambre01.glb'} }
+    'hydrant' { @{Archive='PATCH-002-borne-fontaine.zip';Model='borne_fontaine_rouge01.glb'} }
+    'shelter' { @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/abribus_montreal_patine.gltf'} }
+    'shed' { @{Archive='PATCH-016-cabanon-1994.zip';Model='cabanon-assemble.glb'} }
     'bike' { @{Archive='PATCH-013-xl500r-1982.zip';Model='xl500r-1982.glb';Rig='xl500r-1982-rig.json'} }
     'bigred' { @{Archive='PATCH-014-atc250es-1985.zip';Model='atc250es-1985.glb';Rig='atc250es-1985-rig.json'} }
     'truck' { @{Archive='PATCH-019-f150-1994';Model='f150-1994-chassis.glb';Rig='f150-1994-rig.json'} }
@@ -32,14 +35,50 @@ if (!(Test-Path -LiteralPath $destination -PathType Container)) {
         } else {
             # Python zipfile also handles ZIP LZMA used by the asset catalogue.
             $extract = @'
+import json
+import math
+import struct
 import sys
+from pathlib import Path, PurePosixPath
 from zipfile import ZipFile
 
+def extract(archive, name, destination):
+    if archive.getinfo(name).file_size == 0:
+        raise ValueError('Empty asset: ' + name)
+    return Path(archive.extract(name, destination))
+
+def pose_shed(path):
+    # Preserve the source package. Bake the display pose with the door open
+    # so the yard can show the assembled tools as a rigid asset.
+    raw = path.read_bytes()
+    magic, version, size, json_size, chunk = struct.unpack_from('<4sIII4s', raw)
+    if (magic, version, size, chunk) != (b'glTF', 2, len(raw), b'JSON'):
+        raise ValueError('Invalid shed GLB header')
+    end = 20 + json_size
+    document = json.loads(raw[20:end])
+    door = next(node for node in document['nodes'] if node.get('name') == 'CABANON_DOOR')
+    # The shed door faces local -Z and rotates outward around the left hinge.
+    half_angle = math.radians(95) / 2
+    door['rotation'] = [0., math.sin(half_angle), 0., math.cos(half_angle)]
+    del document['animations']
+    baked = json.dumps(document, separators=(',', ':')).encode('utf-8')
+    baked += b' ' * (-len(baked) % 4)
+    header = struct.pack('<4sIII4s', magic, version, 20 + len(baked) + len(raw) - end,
+                         len(baked), chunk)
+    path.write_bytes(header + baked + raw[end:])
+
 with ZipFile(sys.argv[1]) as archive:
+    destination = sys.argv[2]
     for name in sys.argv[3:]:
-        if archive.getinfo(name).file_size == 0:
-            raise ValueError('Empty asset: ' + name)
-        archive.extract(name, sys.argv[2])
+        path = extract(archive, name, destination)
+        if path.suffix == '.gltf':
+            document = json.loads(path.read_text(encoding='utf-8'))
+            for entry in document.get('buffers', []) + document.get('images', []):
+                uri = entry.get('uri', '')
+                if uri and not uri.startswith('data:'):
+                    extract(archive, str(PurePosixPath(name).parent / uri), destination)
+        elif name == 'cabanon-assemble.glb':
+            pose_shed(path)
 '@
             & py -3 -c $extract $archive $temporary @files
             if ($LASTEXITCODE -ne 0) { throw "Extraction impossible : $archive" }

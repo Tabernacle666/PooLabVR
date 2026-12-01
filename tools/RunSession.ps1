@@ -53,6 +53,11 @@ try {
         $phase = 'preparation du lampadaire'
         $lamp = & $stage -Vehicle lamp
         $env:OASIS_LAMP_GLB = $lamp.Model
+        foreach ($kind in @('hydrant','shelter','shed')) {
+            $phase = "preparation du decor $kind"
+            $asset = & $stage -Vehicle $kind
+            [Environment]::SetEnvironmentVariable('OASIS_' + $kind.ToUpperInvariant() + '_MODEL', $asset.Model)
+        }
         if ($Vehicle -eq 'all') {
             foreach ($kind in @('bike','bigred','truck')) {
                 $phase = "preparation du vehicule $kind"

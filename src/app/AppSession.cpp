@@ -2757,13 +2757,14 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
     VehicleLab::VehicleYard vehicle(scene,bounds,model,demo,config,controlsProfile);
     const auto lampSites=VehicleLab::VehicleLampSites(bounds);
     const VehicleLab::VehicleStreetLamps streetLamps(scene,bounds);
+    VehicleLab::InstallVehicleYardProps(scene,bounds);
     MarkDiagnosticStartupProgress();
     TerrBenchPlantProducer forest(false);
     forest.Prepare(scene);
     MarkDiagnosticStartupProgress();
     const auto allowsTree=[&](XMFLOAT3 pos,float radius){
         const auto distance=std::hypot(pos.x-bounds.x,pos.z-bounds.y);
-        if(distance<(all?18.f:7.f)+radius||!terrain.AllowsTree(pos,radius)||
+        if(distance<18.f+radius||!terrain.AllowsTree(pos,radius)||
            !streetLamps.AllowsTree(pos,radius))return false;
         return std::none_of(lampSites.begin()+1,lampSites.end(),[&](XMFLOAT3 site){
             return std::hypot(pos.x-site.x,pos.z-site.z)<4.f+radius;

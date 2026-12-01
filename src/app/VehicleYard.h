@@ -13,13 +13,13 @@ namespace OASIS::VehicleLab {
 
 inline SceneData LoadVehicleModel(const wchar_t* variable,bool liveRig=true) {
     const DWORD count=GetEnvironmentVariableW(variable,nullptr,0);
-    if(!count)Fail("Vehicle GLB absent from launcher");
+    if(!count)Fail("Vehicle yard asset absent from launcher");
     std::wstring path(count,L'\0');
     const DWORD length=GetEnvironmentVariableW(variable,path.data(),count);
     if(!length||length>=count)Fail("Vehicle model path");
     path.resize(length);
     auto model=LoadSceneGLTF(path,false,liveRig);
-    if(model.objects.empty())Fail("Vehicle GLB has no visible parts");
+    if(model.objects.empty())Fail("Vehicle yard asset has no visible parts");
     return model;
 }
 
@@ -105,6 +105,31 @@ public:
         render.lightCount=uint32_t(render.lights.size());
     }
 };
+
+inline void InstallVehicleYardProps(SceneData& scene,XMFLOAT4 bounds) {
+    struct YardProp {const wchar_t* variable;float x,z,yaw;};
+    constexpr std::array props{
+        YardProp{L"OASIS_HYDRANT_MODEL",10.f,0.f,-XM_PIDIV2},
+        YardProp{L"OASIS_SHELTER_MODEL",0.f,10.f,0.f},
+        YardProp{L"OASIS_SHED_MODEL",-10.f,0.f,XM_PIDIV2}
+    };
+    for(const auto& prop:props){
+        auto asset=LoadVehicleModel(prop.variable,false);
+        const auto registered=scene.mg2ForestParts.size();
+        const auto offsets=AppendRigidAsset(scene,asset);
+        scene.mg2ForestParts.resize(registered);
+        const auto placement=XMMatrixRotationY(prop.yaw)*
+            XMMatrixTranslation(bounds.x+prop.x,bounds.z,bounds.y+prop.z);
+        for(auto part:asset.objects){
+            part.mesh+=offsets.firstMesh;
+            part.material+=offsets.firstMaterial;
+            part.id=uint32_t(scene.objects.size());
+            part.current=FromMatrix(Matrix(part.current)*placement);
+            part.previous=part.current;
+            scene.objects.push_back(part);
+        }
+    }
+}
 
 class VehicleYard {
 public:
@@ -424,13 +449,13 @@ public:
         const bool all=!std::wcscmp(model,L"all");
         if(all||!std::wcscmp(model,L"bike"))
             slots_.push_back(std::make_unique<Vehicle<BikeSession>>(scene,bounds,
-                all?L"OASIS_BIKE_GLB":L"OASIS_VEHICLE_GLB","bike",demo,bounds.x-(all?12.f:0.f),bounds.y+(demo?0.f:4.f)));
+                all?L"OASIS_BIKE_GLB":L"OASIS_VEHICLE_GLB","bike",demo,bounds.x-(all?2.5f:0.f),bounds.y+(demo?0.f:all?16.f:4.f)));
         if(all||!std::wcscmp(model,L"bigred"))
             slots_.push_back(std::make_unique<Vehicle<BigRedSession>>(scene,bounds,
-                all?L"OASIS_BIGRED_GLB":L"OASIS_VEHICLE_GLB","bigred",demo,bounds.x,bounds.y+(demo?0.f:4.f)));
+                all?L"OASIS_BIGRED_GLB":L"OASIS_VEHICLE_GLB","bigred",demo,bounds.x+(all?2.5f:0.f),bounds.y+(demo?0.f:all?16.f:4.f)));
         if(all||!std::wcscmp(model,L"truck"))
             slots_.push_back(std::make_unique<Vehicle<TruckSession>>(scene,bounds,
-                all?L"OASIS_TRUCK_GLB":L"OASIS_VEHICLE_GLB","truck",demo,bounds.x+(all?12.f:0.f),bounds.y+(demo?0.f:4.f)));
+                all?L"OASIS_TRUCK_GLB":L"OASIS_VEHICLE_GLB","truck",demo,bounds.x+(all?12.f:0.f),bounds.y+(demo?0.f:all?10.f:4.f)));
         if(slots_.empty())Fail("Vehicle not connected");
         if(!all&&slots_.front()->Mounted())rider_=slots_.front().get();
         footPose_=OnFoot({0.,0.,bounds.x,bounds.y,0.},bounds.z+1.55f);
