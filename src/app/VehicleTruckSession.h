@@ -2,6 +2,7 @@
 #include "VehicleEngineDsp.h"
 #include "VehicleTruckDynamics.h"
 #include "PermanentTerrain.h"
+#include "VehicleStreetContact.h"
 #include "VrInputMapping.h"
 #include <unordered_map>
 
@@ -19,6 +20,11 @@ class TruckSession final : private Ford::Sink {
     Ford::Controls command_;
     TruckDynamics truck_;
     XMFLOAT4 terrain_;
+    const StreetProfile* street_{};
+    VehicleStreetContact Contact() const {
+        return VehicleStreetContact::Sample(street_,terrain_.z,truck_.x,truck_.z,truck_.yaw,
+                                           {0.f,-float(Ford::wheelbaseM),float(Ford::trackM),float(Ford::trackM)});
+    }
     bool demo_,running_{},anchored_{},wheelReady_{},shiftReady_{};
     XMFLOAT3 origin_{};
     float heading_{};
@@ -86,9 +92,10 @@ class TruckSession final : private Ford::Sink {
         XMStoreFloat4(&poses_[i].pose.q,XMQuaternionMultiply(q,XMLoadFloat4(&rest_[i].pose.q)));
     }
     void Apply(double dt) {
+        const auto support=Contact();
         auto& base=poses_[root_].pose;
-        base.p={float(truck_.x),terrain_.z,float(-truck_.z)};
-        XMStoreFloat4(&base.q,XMQuaternionRotationNormal(XMVectorSet(0,1,0,0),float(-truck_.yaw)));
+        base.p={float(truck_.x),support.height,float(-truck_.z)};
+        base.q=support.GltfRotation(float(truck_.yaw));
         rig_.update(*this,command_,truck_.Speeds(command_),dt);
     }
     bool Frame(FrameInput& frame,const Pose* raw,XMFLOAT4X4& trackingToWorld) {
@@ -151,17 +158,17 @@ class TruckSession final : private Ford::Sink {
             Apply(TruckTick);
             ++ticks_;
         }
-        const auto world=seat*XMMatrixRotationY(float(truck_.yaw))*
-                         XMMatrixTranslation(float(truck_.x),terrain_.z,float(truck_.z));
+        const auto world=seat*Contact().Rotation(float(truck_.yaw))*
+                         XMMatrixTranslation(float(truck_.x),Contact().height,float(truck_.z));
         XMStoreFloat4x4(&trackingToWorld,world);
         if(raw)frame.head=FromMatrix(Matrix(*raw)*world);
         frame.trackingRevision=revision_;
         return false;
     }
 public:
-    TruckSession(SceneData& scene,XMFLOAT4 terrain,bool demo)
+    TruckSession(SceneData& scene,XMFLOAT4 terrain,bool demo,const StreetProfile* street=nullptr)
         :rest_(scene.nodes),poses_(scene.nodes),bindWorld_(rest_.size()),
-         weights_(scene.weights),aimLength_(rest_.size()),terrain_(terrain),demo_(demo) {
+         weights_(scene.weights),aimLength_(rest_.size()),terrain_(terrain),street_(street),demo_(demo) {
         if(scene.nodeNames.size()!=rest_.size())Fail("F150 rig names");
         for(uint32_t i=0;i<scene.nodeNames.size();++i)names_.emplace(scene.nodeNames[i],i);
         root_=Node("F150_1994_CHASSIS_4X2");

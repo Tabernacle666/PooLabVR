@@ -1,6 +1,7 @@
 #pragma once
 #include "VehicleEngineDsp.h"
 #include "PermanentTerrain.h"
+#include "VehicleStreetContact.h"
 #include "VehicleBikeDynamics.h"
 #include "VehicleRiderCamera.h"
 #include "VehiclePilotLamp.h"
@@ -28,6 +29,11 @@ class BikeSession final : private XL::RigSink {
     BikeDynamics bike_;
     BikeCommand demand_;
     XMFLOAT4 ground_;
+    const StreetProfile* street_{};
+    VehicleStreetContact Contact() const {
+        return VehicleStreetContact::Sample(street_,ground_.z,bike_.x,bike_.z,bike_.yaw,
+                                           {.7025f,-.7025f,0.f,0.f});
+    }
     bool demo_, running_{}, headlampOn_{}, clutchReady_{true};
     int64_t previousTime_{};
     unsigned ticks_{};
@@ -68,9 +74,10 @@ class BikeSession final : private XL::RigSink {
     }
 
     void Apply(const XL::Inputs& hands, double distanceRadians, double dt, Gear previousGear) {
+        const auto support=Contact();
         auto& base = poses_[root_].pose;
-        base.p = {float(bike_.x),ground_.z,float(-bike_.z)};
-        base.q = Quaternion(XL::Around(XL::AxisUp,-bike_.yaw));
+        base.p = {float(bike_.x),support.height,float(-bike_.z)};
+        base.q=support.GltfRotation(float(bike_.yaw));
         XL::RideCommand command;
         command.steeringRad = -demand_.steering;
         command.throttle = demand_.throttle;
@@ -128,10 +135,10 @@ class BikeSession final : private XL::RigSink {
         }
 
         const auto trackingToBike = camera_.Local(1.51f,-.24f);
-        const auto vehicleToWorld = XMMatrixRotationY(float(bike_.yaw)) *
-            XMMatrixTranslation(float(bike_.x),ground_.z,float(bike_.z));
+        const auto vehicleToWorld = Contact().Rotation(float(bike_.yaw)) *
+            XMMatrixTranslation(float(bike_.x),Contact().height,float(bike_.z));
         const auto handSpace = rider_.Mounted() ? trackingToBike :
-            (walking ? XMLoadFloat4x4(walking) : camera_.Beside(ground_.z)) *
+            (walking ? XMLoadFloat4x4(walking) : camera_.Beside(Contact().height)) *
             XMMatrixInverse(nullptr,vehicleToWorld);
         XL::Inputs hands;
         hands.mounted = rider_.Mounted();
@@ -178,8 +185,8 @@ class BikeSession final : private XL::RigSink {
         const bool mounted = demo_ || rider_.Mounted();
         const auto posture = camera_.Body(!demo_ && mounted && active ? frame.Vector(actions.move) : XMFLOAT2{},
                                           .90f,dt,recenter || !mounted);
-        const auto transform = mounted ? trackingToBike * posture * XMMatrixRotationY(float(bike_.yaw)) *
-            XMMatrixTranslation(float(bike_.x),ground_.z,float(bike_.z)) : camera_.Beside(ground_.z);
+        const auto transform = mounted ? trackingToBike * posture * Contact().Rotation(float(bike_.yaw)) *
+            XMMatrixTranslation(float(bike_.x),Contact().height,float(bike_.z)) : camera_.Beside(Contact().height);
         XMStoreFloat4x4(&trackingToWorld,transform);
         if (raw) frame.head = FromMatrix(Matrix(*raw)*transform);
         frame.trackingRevision = camera_.Revision();
@@ -189,8 +196,8 @@ class BikeSession final : private XL::RigSink {
     }
 
 public:
-    BikeSession(SceneData& scene, XMFLOAT4 ground, bool demo)
-        : restNodes_(scene.nodes), poses_(scene.nodes), ground_(ground), demo_(demo) {
+    BikeSession(SceneData& scene, XMFLOAT4 ground, bool demo,const StreetProfile* street=nullptr)
+        : restNodes_(scene.nodes), poses_(scene.nodes), ground_(ground), street_(street), demo_(demo) {
         if (scene.nodeNames.size()!=poses_.size()) Fail("XL500R rig names");
         for(uint32_t i=0;i<scene.nodeNames.size();++i)
             index_.emplace(scene.nodeNames[i],i);

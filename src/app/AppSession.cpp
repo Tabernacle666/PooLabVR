@@ -13,6 +13,7 @@
 #include "VrInputMapping.h"
 #include "VehicleEngineAudio.h"
 #include "VehicleYard.h"
+#include "../../patches/PATCH-020-rue-1994/StreetGeometry.h"
 #include "OrbitTool.h"
 #include "BuildingTour.h"
 #include "Mg2Catalog.h"
@@ -2754,10 +2755,16 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
     WorldRegistry world;
     terrain.Install(scene,world);
     const auto bounds=terrain.Bounds();
-    VehicleLab::VehicleYard vehicle(scene,bounds,model,demo,config,controlsProfile);
+    const VehicleLab::StreetProfile streetProfile{bounds.x,bounds.y+VehicleLab::StreetProfile::CenterOffset};
+    const auto* street=all&&!demo?&streetProfile:nullptr;
+    if(street){
+        auto palette=VehicleLab::LoadVehicleModel(L"OASIS_STREET_SURFACES",false);
+        VehicleLab::StreetGeometry::Install(scene,world,*street,bounds.z,palette);
+    }
+    VehicleLab::VehicleYard vehicle(scene,bounds,model,demo,config,controlsProfile,street);
     const auto lampSites=VehicleLab::VehicleLampSites(bounds);
-    const VehicleLab::VehicleStreetLamps streetLamps(scene,bounds);
-    VehicleLab::InstallVehicleYardProps(scene,bounds);
+    const VehicleLab::VehicleStreetLamps streetLamps(scene,bounds,street);
+    VehicleLab::InstallVehicleYardProps(scene,bounds,street);
     MarkDiagnosticStartupProgress();
     TerrBenchPlantProducer forest(false);
     forest.Prepare(scene);
@@ -2765,7 +2772,7 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
     const auto allowsTree=[&](XMFLOAT3 pos,float radius){
         const auto distance=std::hypot(pos.x-bounds.x,pos.z-bounds.y);
         if(distance<18.f+radius||!terrain.AllowsTree(pos,radius)||
-           !streetLamps.AllowsTree(pos,radius))return false;
+           !streetLamps.AllowsTree(pos,radius)||(street&&!street->AllowsTree(pos.x,pos.z,radius)))return false;
         return std::none_of(lampSites.begin()+1,lampSites.end(),[&](XMFLOAT3 site){
             return std::hypot(pos.x-site.x,pos.z-site.z)<4.f+radius;
         });

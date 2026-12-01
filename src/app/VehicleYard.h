@@ -35,18 +35,20 @@ class VehicleStreetLamps {
     static constexpr float LightRadius=30.f;
     XMFLOAT4 bounds_;
     std::vector<RenderObject> parts_;
+    const StreetProfile* street_;
 
-    void AppendLamp(RenderScene& render,XMFLOAT3 site,uint32_t index) const {
+    void AppendLamp(RenderScene& render,XMFLOAT3 site,uint32_t index,float yaw=0.f) const {
+        const auto pose=XMMatrixRotationY(yaw)*XMMatrixTranslation(site.x,site.y,site.z);
         for(size_t i=0;i<parts_.size();++i){
             auto part=parts_[i];
             part.id=0x50000000u+uint32_t(index*parts_.size()+i);
-            part.current.p=Add(part.current.p,site);
+            part.current=FromMatrix(Matrix(part.current)*pose);
             part.previous=part.current;
             render.objects.push_back(part);
         }
         SceneLight light;
         light.id=0x62000000u+index;
-        light.position=Add(site,{.886f,3.565f,0.f});
+        light.position=TransformPoint({.886f,3.565f,0.f},pose);
         light.direction={0.f,-1.f,0.f};
         light.color={1.f,.58f,.23f};
         light.power=620.f;
@@ -58,7 +60,8 @@ class VehicleStreetLamps {
     }
 
 public:
-    VehicleStreetLamps(SceneData& scene,XMFLOAT4 bounds):bounds_(bounds) {
+    VehicleStreetLamps(SceneData& scene,XMFLOAT4 bounds,const StreetProfile* street=nullptr)
+        :bounds_(bounds),street_(street) {
         auto lamp=LoadVehicleModel(L"OASIS_LAMP_GLB",false);
         for(size_t i=0;i<lamp.materialNames.size();++i)
             if(lamp.materialNames[i]=="ampoule_ambre")
@@ -101,16 +104,23 @@ public:
                     AppendLamp(render,site,uint32_t((z+edge)*width+x+edge));
             }
         }
+        if(street_){
+            for(uint32_t i=0;i<6;++i){
+                const float x=street_->x-87.5f+35.f*float(i),z=street_->z-6.05f;
+                if(std::hypot(head.x-x,head.z-z)<=reach)
+                    AppendLamp(render,{x,bounds_.z+street_->Height(x,z),z},uint32_t(width*width)+8u+i,-XM_PIDIV2);
+            }
+        }
         render.count=uint32_t(render.objects.size());
         render.lightCount=uint32_t(render.lights.size());
     }
 };
 
-inline void InstallVehicleYardProps(SceneData& scene,XMFLOAT4 bounds) {
+inline void InstallVehicleYardProps(SceneData& scene,XMFLOAT4 bounds,const StreetProfile* street=nullptr) {
     struct YardProp {const wchar_t* variable;float x,z,yaw;};
-    constexpr std::array props{
-        YardProp{L"OASIS_HYDRANT_MODEL",10.f,0.f,-XM_PIDIV2},
-        YardProp{L"OASIS_SHELTER_MODEL",0.f,10.f,0.f},
+    const std::array props{
+        YardProp{L"OASIS_HYDRANT_MODEL",street?21.f:10.f,street?17.85f:0.f,street?XM_PI:-XM_PIDIV2},
+        YardProp{L"OASIS_SHELTER_MODEL",street?-15.f:0.f,street?17.08f:10.f,street?XM_PI:0.f},
         YardProp{L"OASIS_SHED_MODEL",-10.f,0.f,XM_PIDIV2}
     };
     for(const auto& prop:props){
@@ -118,8 +128,9 @@ inline void InstallVehicleYardProps(SceneData& scene,XMFLOAT4 bounds) {
         const auto registered=scene.mg2ForestParts.size();
         const auto offsets=AppendRigidAsset(scene,asset);
         scene.mg2ForestParts.resize(registered);
-        const auto placement=XMMatrixRotationY(prop.yaw)*
-            XMMatrixTranslation(bounds.x+prop.x,bounds.z,bounds.y+prop.z);
+        const float x=bounds.x+prop.x,z=bounds.y+prop.z;
+        const float ground=bounds.z+(street?street->Height(x,z):0.f);
+        const auto placement=XMMatrixRotationY(prop.yaw)*XMMatrixTranslation(x,ground,z);
         for(auto part:asset.objects){
             part.mesh+=offsets.firstMesh;
             part.material+=offsets.firstMaterial;
@@ -172,8 +183,8 @@ private:
         std::vector<MeshMotion> partMotions;
         std::vector<XMFLOAT4X4> partWorld;
         Vehicle(SceneData& scene,XMFLOAT4 bounds,const wchar_t* variable,const char* name,
-                bool scripted,float x,float z)
-            :Slot(variable,name,Session::SoundModel),session(source,bounds,scripted),demo(scripted) {
+                bool scripted,float x,float z,const StreetProfile* street)
+            :Slot(variable,name,Session::SoundModel),session(source,bounds,scripted,street),demo(scripted) {
             session.Relocate(x,z);
             nodeCount=source.nodes.size();
             partWorld.resize(nodeCount);
@@ -320,7 +331,8 @@ private:
     std::vector<SceneNode> poses_;
     std::vector<float> weights_;
     XMFLOAT4 bounds_;
-    XMFLOAT4X4 walkingTransform_{};
+    const StreetProfile* street_;
+    XMFLOAT4X4 walkingBase_{},walkingTransform_{};
     Pose footPose_{};
     bool anchorFoot_{true};
     uint64_t revision_{},lastRevision_{};
@@ -354,8 +366,16 @@ private:
                 if(raw)anchorFoot_=false;
             }
             const auto mapping=walking_.Mapping();
-            mapping.frame(mapping.context,frame,raw,stage,walkingTransform_);
-            if(raw)footPose_=frame.head;
+            mapping.frame(mapping.context,frame,raw,stage,walkingBase_);
+            walkingTransform_=walkingBase_;
+            if(raw){
+                footPose_=frame.head;
+                if(street_){
+                    const float lift=street_->Height(frame.head.p.x,frame.head.p.z);
+                    frame.head.p.y+=lift;
+                    walkingTransform_._42+=lift;
+                }
+            }
             transform=walkingTransform_;
         };
 
@@ -444,18 +464,19 @@ private:
 
 public:
     VehicleYard(SceneData& scene,XMFLOAT4 bounds,const wchar_t* model,bool demo,
-                const std::wstring& config,const std::filesystem::path& user)
-        :bounds_(bounds),demo_(demo) {
+                const std::wstring& config,const std::filesystem::path& user,const StreetProfile* street=nullptr)
+        :bounds_(bounds),street_(street),demo_(demo) {
         const bool all=!std::wcscmp(model,L"all");
+        const float smallVehicleZ=bounds.y+(demo?0.f:(all?(street?11.f:16.f):4.f));
         if(all||!std::wcscmp(model,L"bike"))
             slots_.push_back(std::make_unique<Vehicle<BikeSession>>(scene,bounds,
-                all?L"OASIS_BIKE_GLB":L"OASIS_VEHICLE_GLB","bike",demo,bounds.x-(all?2.5f:0.f),bounds.y+(demo?0.f:all?16.f:4.f)));
+                all?L"OASIS_BIKE_GLB":L"OASIS_VEHICLE_GLB","bike",demo,bounds.x-(all?2.5f:0.f),smallVehicleZ,street));
         if(all||!std::wcscmp(model,L"bigred"))
             slots_.push_back(std::make_unique<Vehicle<BigRedSession>>(scene,bounds,
-                all?L"OASIS_BIGRED_GLB":L"OASIS_VEHICLE_GLB","bigred",demo,bounds.x+(all?2.5f:0.f),bounds.y+(demo?0.f:all?16.f:4.f)));
+                all?L"OASIS_BIGRED_GLB":L"OASIS_VEHICLE_GLB","bigred",demo,bounds.x+(all?2.5f:0.f),smallVehicleZ,street));
         if(all||!std::wcscmp(model,L"truck"))
             slots_.push_back(std::make_unique<Vehicle<TruckSession>>(scene,bounds,
-                all?L"OASIS_TRUCK_GLB":L"OASIS_VEHICLE_GLB","truck",demo,bounds.x+(all?12.f:0.f),bounds.y+(demo?0.f:all?10.f:4.f)));
+                all?L"OASIS_TRUCK_GLB":L"OASIS_VEHICLE_GLB","truck",demo,bounds.x+(all?12.f:0.f),bounds.y+(demo?0.f:all?10.f:4.f),street));
         if(slots_.empty())Fail("Vehicle not connected");
         if(!all&&slots_.front()->Mounted())rider_=slots_.front().get();
         footPose_=OnFoot({0.,0.,bounds.x,bounds.y,0.},bounds.z+1.55f);

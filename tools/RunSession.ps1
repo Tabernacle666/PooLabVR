@@ -59,6 +59,11 @@ try {
             [Environment]::SetEnvironmentVariable('OASIS_' + $kind.ToUpperInvariant() + '_MODEL', $asset.Model)
         }
         if ($Vehicle -eq 'all') {
+            if ($Mode -eq 'drive') {
+                $phase = 'preparation de la rue 1994'
+                $street = & $stage -Vehicle street
+                $env:OASIS_STREET_SURFACES = $street.Model
+            }
             foreach ($kind in @('bike','bigred','truck')) {
                 $phase = "preparation du vehicule $kind"
                 $asset = & $stage -Vehicle $kind

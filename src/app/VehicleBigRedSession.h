@@ -3,6 +3,7 @@
 #include "ATC250ES85Rig.h"
 #include "VehicleBigRedDynamics.h"
 #include "PermanentTerrain.h"
+#include "VehicleStreetContact.h"
 #include "VehicleRiderCamera.h"
 #include "VehiclePilotLamp.h"
 #include <unordered_map>
@@ -22,6 +23,11 @@ class BigRedSession final : private ATC::RigSink {
     AtcDynamics vehicle_;
     AtcCommand command_;
     XMFLOAT4 terrain_;
+    const StreetProfile* street_{};
+    VehicleStreetContact Contact() const {
+        return VehicleStreetContact::Sample(street_,terrain_.z,vehicle_.x,vehicle_.z,vehicle_.yaw,
+                                           {.6085f,-.6285f,0.f,.84f});
+    }
     HandlebarRider rider_;
     RiderCamera camera_;
     StickShift shift_;
@@ -95,9 +101,10 @@ class BigRedSession final : private ATC::RigSink {
         return state;
     }
     void Apply(const ATC::Inputs& input,double radians,double dt,AtcGear previous) {
+        const auto support=Contact();
         auto& root=poses_[root_].pose;
-        root.p={float(vehicle_.x),terrain_.z,float(-vehicle_.z)};
-        root.q=Quaternion(ATC::Around(ATC::Up,-vehicle_.yaw));
+        root.p={float(vehicle_.x),support.height,float(-vehicle_.z)};
+        root.q=support.GltfRotation(float(vehicle_.yaw));
         const int gearStep=(int(vehicle_.gear)>int(previous))-(int(vehicle_.gear)<int(previous));
         rig_.ApplyFrame(input,Feedback(radians),
             {-command_.steering,command_.throttle,command_.front,command_.rear,gearStep,
@@ -139,10 +146,10 @@ class BigRedSession final : private ATC::RigSink {
         }
 
         const auto seat=camera_.Local(1.32f,-.26f);
-        const auto vehicleToWorld=XMMatrixRotationY(float(vehicle_.yaw))*
-            XMMatrixTranslation(float(vehicle_.x),terrain_.z,float(vehicle_.z));
+        const auto vehicleToWorld=Contact().Rotation(float(vehicle_.yaw))*
+            XMMatrixTranslation(float(vehicle_.x),Contact().height,float(vehicle_.z));
         const auto handSpace=rider_.Mounted()?seat:
-            (walking ? XMLoadFloat4x4(walking) : camera_.Beside(terrain_.z)) *
+            (walking ? XMLoadFloat4x4(walking) : camera_.Beside(Contact().height)) *
             XMMatrixInverse(nullptr,vehicleToWorld);
         ATC::Inputs hands;
         hands.focused=active&&!demo_;
@@ -187,8 +194,8 @@ class BigRedSession final : private ATC::RigSink {
         const bool mounted=demo_||rider_.Mounted();
         const auto posture=camera_.Body(!demo_&&mounted&&active?frame.Vector(actions.move):XMFLOAT2{},
                                         .79f,dt,recenter||!mounted);
-        const auto transform=mounted?seat*posture*XMMatrixRotationY(float(vehicle_.yaw))*
-            XMMatrixTranslation(float(vehicle_.x),terrain_.z,float(vehicle_.z)):camera_.Beside(terrain_.z);
+        const auto transform=mounted?seat*posture*Contact().Rotation(float(vehicle_.yaw))*
+            XMMatrixTranslation(float(vehicle_.x),Contact().height,float(vehicle_.z)):camera_.Beside(Contact().height);
         XMStoreFloat4x4(&trackingToWorld,transform);
         if(raw)frame.head=FromMatrix(Matrix(*raw)*transform);
         frame.trackingRevision=camera_.Revision();
@@ -198,8 +205,8 @@ class BigRedSession final : private ATC::RigSink {
     }
 
 public:
-    BigRedSession(SceneData& scene,XMFLOAT4 terrain,bool demo)
-        :rest_(scene.nodes),poses_(scene.nodes),terrain_(terrain),demo_(demo) {
+    BigRedSession(SceneData& scene,XMFLOAT4 terrain,bool demo,const StreetProfile* street=nullptr)
+        :rest_(scene.nodes),poses_(scene.nodes),terrain_(terrain),street_(street),demo_(demo) {
         if(scene.nodeNames.size()!=poses_.size())Fail("ATC250ES rig names");
         for(uint32_t i=0;i<scene.nodeNames.size();++i)names_.emplace(scene.nodeNames[i],i);
         root_=Node("ATC_ROOT");
@@ -277,8 +284,8 @@ public:
         if(!handLamp_)return;
         if(!aim.tracked){aimLamp_.reset();return;}
         aimLamp_=FromMatrix(Matrix(aim.pose)*tracking);
-        const auto root=XMMatrixRotationY(float(vehicle_.yaw))*
-            XMMatrixTranslation(float(vehicle_.x),terrain_.z,float(vehicle_.z));
+        const auto root=Contact().Rotation(float(vehicle_.yaw))*
+            XMMatrixTranslation(float(vehicle_.x),Contact().height,float(vehicle_.z));
         auto lamp=FromMatrix(Matrix(*aimLamp_)*XMMatrixInverse(nullptr,root));
         RootSpace("ATC_HEADLAMP",{{lamp.p.x,lamp.p.y,-lamp.p.z},
                   {-lamp.q.x,-lamp.q.y,lamp.q.z,lamp.q.w}},{1,1,1});
