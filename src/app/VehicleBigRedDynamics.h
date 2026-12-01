@@ -1,5 +1,6 @@
 #pragma once
 #include "VehicleLabControls.h"
+#include "VehicleDrivetrain.h"
 #include <algorithm>
 #include <cmath>
 
@@ -37,38 +38,46 @@ struct AtcDynamics {
     AtcGear gear{AtcGear::Neutral};
 
     bool engineRunning{true};
+    double shiftClutch{1.};
 
     void SetEngine(bool enabled) {
         if (engineRunning != enabled) {
             engineRunning = enabled;
             engine = enabled ? idle : 0.;
             combustionLoad = 0.;
+            shiftClutch = 1.;
         }
     }
 
     // Dry mass is 184 kg. Loaded mass, clutch engagement and torque curve
     // are lab estimates. Signed axle travel also drives the front wheel.
     double Step(AtcCommand input,double minX,double maxX,double minZ,double maxZ) {
+        constexpr double mass=266.;
+        constexpr double inertia=.09;
+        constexpr double limit=7800./RpmPerRadSecond;
+        constexpr std::array curve{
+            TorquePoint{1200.,5.4}, TorquePoint{2200.,7.4}, TorquePoint{3000.,15.},
+            TorquePoint{4700.,22.}, TorquePoint{6300.,21.}, TorquePoint{7750.,18.}
+        };
+        if(gear!=input.gear)shiftClutch=0.;
         gear=input.gear;
-        const double reduction=AtcReduction(gear);
-        const double direction=gear==AtcGear::Reverse?-1.:1.;
-        const double rpm=Rpm();
-        const double engagement=Clamp((rpm-1650.)/1050.,0.,1.);
-        const double sync=speed*direction*reduction/radius;
-        const double cap=28.*engagement;
-        const double coupling=engineRunning&&reduction>0.?std::clamp((engine-sync)*.33,-cap,cap):0.;
-        if (engineRunning) {
-            const double idleTorque=Clamp((idle-engine)*.7+2.7,0.,9.);
-            const double torque=std::max(0.,22.-14.*std::pow((rpm-4700.)/4000.,2));
-            const double combustionTorque=input.throttle*torque*Clamp((7800.-rpm)/400.,0.,1.)+idleTorque;
-            combustionLoad=combustionTorque/22.;
-            engine=std::clamp(engine+Tick*(combustionTorque-1.7-.0065*engine-coupling)/.19,0.,8000.*Pi/30.);
+        // The selector unloads the semi-automatic clutch. As it returns,
+        // friction transfers torque according to the actual shaft speed difference.
+        shiftClutch+=(1.-shiftClutch)*(1.-std::exp(-Tick/.14));
+        const double reduction=AtcReduction(gear)*(gear==AtcGear::Reverse?-1.:1.);
+        const double before=speed;
+        if(engineRunning){
+            const auto free=FreeCrank(engine,idle,input.throttle,TorqueAt(curve,Rpm()),
+                inertia,1.15,.006,.24,1.4,limit,Tick);
+            engine=free.speed;
+            combustionLoad=free.combustion/22.;
+            const double backDrivenRpm=speed*reduction/radius*RpmPerRadSecond;
+            const double engagement=Clamp((std::max(Rpm(),backDrivenRpm)-1650.)/950.,0.,1.);
+            CoupleCrank(engine,speed,reduction,radius,inertia,mass,29.*engagement*shiftClutch,Tick);
         }
-        const double thrust=direction*coupling*reduction*.85/radius;
         const double resist=38.+.58*speed*speed+1400.*input.front+850.*input.rear;
-        const double freeSpeed=speed+thrust*Tick/266.;
-        const double nextSpeed=std::copysign(std::max(0.,std::abs(freeSpeed)-resist*Tick/266.),freeSpeed);
-        const double distance=(speed+nextSpeed)*.5*Tick;
+        const double nextSpeed=ApplyRoadResistance(speed,resist,mass,Tick);
+        const double distance=(before+nextSpeed)*.5*Tick;
         const double turn=distance*std::tan(input.steering)/1.237;
         const double nextX=x+std::sin(yaw+turn*.5)*distance;
         const double nextZ=z+std::cos(yaw+turn*.5)*distance;

@@ -12,7 +12,7 @@
 
 Ordre de livraison : bike, bigred, truck. Bike, Big Red et Ford partagent le lanceur et la boucle VR.
 
-`pull_compile_run.bat drive all` ouvre les trois véhicules dans la même clairière. Marche avec le stick gauche et tourne avec le droit. Appuie brièvement sur B près d’une selle ou du côté conducteur du Ford. Maintiens B 0,75 s en conduite pour revenir à pied. Les essais Honda en solo réutilisent la même marche hors selle et conservent leur départ.
+`pull_compile_run.bat drive all` ouvre les trois véhicules dans la même clairière, avec 12 m entre les emplacements. Marche avec le stick gauche et tourne avec le droit. Appuie brièvement sur B près d’une selle ou du côté conducteur du Ford. Maintiens B 0,75 s en conduite pour revenir à pied. Les essais Honda en solo réutilisent la même marche hors selle et conservent leur départ.
 
 Le soleil visible fournit l’éclairage directionnel dans toutes les sessions véhicules. Le cycle dure 150 secondes et commence en fin d’après-midi. Le soleil se couche après environ 25 secondes de simulation d’affichage. Pendant la nuit, les phares et les instruments restent actifs selon leurs commandes. Le soleil suivant se lève après environ 100 secondes.
 
@@ -93,8 +93,14 @@ Vérifier les cinq réductions à régime connu, l'absence de traction au neutre
 
 Les modes `drive` et `demo` utilisent les mêmes profils acoustiques. La simulation à 120 Hz fournit le régime du vilebrequin, l’ouverture des gaz et le couple de combustion normalisé. Le DSP interpole ces valeurs et produit le son à 48 kHz sur un thread CPU dédié à XAudio2. Le journal indique `vehicle_audio=xaudio2_procedural_48khz` quand la voix démarre ou `vehicle_audio=unavailable` si elle échoue.
 
-`src/app/VehicleEngineDsp.cpp` regroupe les trois profils. Le cylindre émet une impulsion par cycle de 720°. Le Ford répartit ses six impulsions selon l’ordre 1–5–3–6–2–4. Le bloc, l’admission et le silencieux transforment séparément ces impulsions. Les dimensions acoustiques, les amortissements et les gains sont des réglages de labo. Les plages de régime et les commandes viennent de la simulation existante.
+`src/app/VehicleEngineDsp.cpp` regroupe les trois profils. Le cylindre émet une impulsion par cycle de 720°. Le Ford répartit ses six impulsions selon l’ordre 1–5–3–6–2–4. Le bloc, l’admission et le silencieux transforment séparément ces impulsions. Les dimensions acoustiques, les amortissements et les gains sont des réglages de labo. Une chambre plus volumineuse et des chicanes plus absorbantes atténuent les aigus du Big Red. Le profil de la XL500R conserve davantage d’harmoniques quand les gaz s’ouvrent et que les combustions se rapprochent.
 
 Pour étalonner à l’oreille, maintenir un régime stable au neutre, puis retrouver ce régime en charge. Comparer la réponse à la fermeture des gaz ainsi que les trois ralentis. Le rendu actuel est mono centré.
 
 [Ordre d’allumage du Ford 4,9 L](https://charm.li/Ford/1994/F%20150%202WD%20Pickup%20L6-300%204.9L/Repair%20and%20Diagnosis/Powertrain%20Management/Ignition%20System/Firing%20Order/Specifications/)
+
+## Réponse du groupe motopropulseur
+
+Les courbes de couple alimentent le vilebrequin avec les gaz ouverts. Gaz fermés, les pertes par pompage et les frottements le ralentissent. Au point mort, le régulateur ramène le moteur à son ralenti. En prise, l’embrayage échange du couple entre le vilebrequin et l’inertie ramenée des roues par le rapport engagé. Les courbes et les inerties sont des paramètres de labo.
+
+La XL500R engage directement le nouveau rapport au pas de simulation, y compris sans actionner la gâchette d’embrayage. Lorsque l’embrayage est fermé et que la vitesse permet de reprendre le rapport dans la plage moteur, cet échange synchronise les deux côtés au même pas. Sur le Big Red, le changement relâche l’embrayage semi-automatique puis la capacité de transmettre du couple revient progressivement pendant que les arbres se resynchronisent. Le son suit les vitesses et le couple calculés à chaque pas.

@@ -20,18 +20,18 @@ constexpr float ForceReference = 22000.f;
 // Bore and displacement from the Honda and Ford specifications. Pipe geometry,
 // damping, pulse widths and gains are first-pass acoustic calibration values.
 constexpr EngineSoundProfile XL500R{
-    {1, {1}, {}, {}, .4977f, .089f, 41.f, 135.f, 365.f, 236.f, .21f, 49.f},
+    {1, {1}, {}, {}, .4977f, .089f, 34.f, 135.f, 365.f, 236.f, .21f, 49.f},
     {.25f, .040f, .0028f, .076f, .046f, .70f},
     {.38f, .036f, .00045f, .065f, .043f, .12f},
-    .44f, .043f, {.26f, .096f, .37f}, .11f, .039f, {.19f, .088f, .50f},
+    .44f, .043f, {.24f, .089f, .26f}, .11f, .039f, {.17f, .078f, .34f},
     .13f, .031f, 700.f, .015f, 1.0f, 1.5f, 12.f
 };
 constexpr EngineSoundProfile BigRed250{
     {1, {1}, {}, {}, .246f, .074f, 57.f, 140.f, 362.f, 348.f, .26f, 34.f},
     {.20f, .028f, .0018f, .095f, .031f, .88f},
     {.23f, .026f, .00033f, .078f, .034f, .22f},
-    .57f, .034f, {.21f, .092f, .54f}, .14f, .031f, {.16f, .081f, .66f},
-    .17f, .024f, 640.f, .015f, 1.20f, .95f, 8.2f
+    .57f, .034f, {.28f, .112f, .76f}, .14f, .031f, {.22f, .100f, .82f},
+    .17f, .024f, 640.f, .015f, .72f, .67f, 17.f
 };
 constexpr EngineSoundProfile Ford300{
     {6, {1, 5, 3, 6, 2, 4}, {}, {.15f, .07f, .01f, .02f, .08f, .16f},
@@ -60,6 +60,19 @@ float Transmission(float from, float to) {
 
 float Reflection(float from, float to) {
     return std::clamp((Area(from) - Area(to)) / (Area(from) + Area(to)), -.98f, .98f);
+}
+
+float ChamberFilterStep(const MufflerChamber& chamber,float outlet,float neck,float soundSpeed) {
+    const float volume=Area(chamber.diameterM)*chamber.lengthM;
+    const float effectiveNeck=neck+.85f*outlet;
+    const float frequency=soundSpeed/TwoPi*std::sqrt(Area(outlet)/(volume*effectiveNeck));
+    return 1.f-std::exp(-TwoPi*frequency/VehicleEngineDsp::SampleRate);
+}
+
+float ChamberRadiation(float input,float absorption,float rate,float& state) {
+    state+=rate*(input-state);
+    if(std::abs(state)<1.e-20f)state=0.f;
+    return std::lerp(input,state,absorption);
 }
 
 float Approach(float current, float target, float coefficient) {
@@ -164,14 +177,13 @@ VehicleEngineDsp::VehicleEngineDsp(const EngineSoundProfile& profile)
 void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
     const auto& p = profile_;
     const auto& engine = p.engine;
-    const float rpm = std::isfinite(target.rpm) ? std::clamp(target.rpm, 0.f, 8200.f) : 0.f;
+    const float rpm = std::isfinite(target.rpm) ? std::clamp(target.rpm, 0.f, 12000.f) : 0.f;
     const float throttle = Unit(target.throttle);
     // OASIS gives RPM and normalized indicated torque, not air or fuel flow.
     // Estimate the trapped charge from these signals before applying Fairlady's
     // fuel-energy -> cylinder pressure -> piston force conversion.
     const float running = std::clamp((rpm - 100.f) / 350.f, 0.f, 1.f);
-    const float charge = running * (p.idleCharge * (1.f - throttle) + .26f * throttle +
-                                    .72f * Unit(target.combustionLoad));
+    const float charge = running * (p.idleCharge * (1.f - throttle) + .98f * Unit(target.combustionLoad));
     const float cylinderVolume = engine.displacementL * .001f / float(engine.count);
     const float fuelPerFullCharge = cylinderVolume * AirDensity / StoichiometricAfr;
     const float peakPressure = fuelPerFullCharge * FuelEnergy * CombustionEfficiency *
@@ -194,6 +206,8 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
     const float secondT = Transmission(p.interconnectDiameterM, p.secondChamber.diameterM);
     const float secondR = Reflection(p.interconnectDiameterM, p.secondChamber.diameterM) * (1.f - p.secondChamber.absorption);
     const float tailT = Transmission(p.secondChamber.diameterM, p.tailpipeDiameterM);
+    const float firstFilter=ChamberFilterStep(p.firstChamber,p.interconnectDiameterM,p.interconnectM,exhaustSpeed);
+    const float secondFilter=ChamberFilterStep(p.secondChamber,p.tailpipeDiameterM,p.tailpipeM,exhaustSpeed);
     const float valveExhaust = engine.exhaustOpenAfterFire / 720.f;
     const float valveIntake = 1.f - engine.intakeOpenBeforeFire / 720.f;
     const float inverseCount = 1.f / float(engine.count);
@@ -237,11 +251,15 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         const float first = downpipe_.Process(collector, p.downpipeM * exhaustSamplesM) * downpipeLoss * firstT;
         const float firstEcho = chamber1_.Process(first, 2.f * p.firstChamber.lengthM * exhaustSamplesM,
                                                  firstR, p.firstChamber.absorption);
-        const float second = interconnect_.Process((.62f * first + .52f * firstEcho) * interT,
+        const float firstRadiation=ChamberRadiation(.62f*first+.52f*firstEcho,
+            p.firstChamber.absorption,firstFilter,chamber1Filtered_);
+        const float second = interconnect_.Process(firstRadiation * interT,
                                                    p.interconnectM * exhaustSamplesM) * secondT;
         const float secondEcho = chamber2_.Process(second, 2.f * p.secondChamber.lengthM * exhaustSamplesM,
                                                    secondR, p.secondChamber.absorption);
-        const float tail = tailpipe_.Process((.62f * second + .52f * secondEcho) * tailT,
+        const float secondRadiation=ChamberRadiation(.62f*second+.52f*secondEcho,
+            p.secondChamber.absorption,secondFilter,chamber2Filtered_);
+        const float tail = tailpipe_.Process(secondRadiation * tailT,
                                              p.tailpipeM * exhaustSamplesM) * tailLoss * p.exhaustGain;
 
         const float mix = blockAir + intakeAir + tail;

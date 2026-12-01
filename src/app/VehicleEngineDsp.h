@@ -105,6 +105,7 @@ private:
     Delay downpipe_, chamber1_, interconnect_, chamber2_, tailpipe_;
     Resonator block_, plenum_, manifold_;
     float phase_{}, rpm_{}, throttle_{}, charge_{};
+    float chamber1Filtered_{}, chamber2Filtered_{};
     float previous_{}, dc_{};
 };
 

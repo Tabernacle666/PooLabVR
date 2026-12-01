@@ -29,6 +29,7 @@ public:
     struct Slot {
         SceneData source;
         LiveRigOffsets offsets{};
+        XMFLOAT3 placement{};
         size_t nodeCount{};
         const char* name;
         EngineModel sound;
@@ -59,7 +60,16 @@ private:
             :Slot(variable,name,Session::SoundModel),session(source,bounds,scripted),demo(scripted),yard(shared) {
             session.Relocate(x,z);
             nodeCount=source.nodes.size();
+            // Park at the instance level. The deformation pass now works in
+            // the vehicle's parking frame while the simulation stays in world space.
+            placement=shared?XMFLOAT3{x-bounds.x,0.f,z-bounds.y}:XMFLOAT3{};
+            const auto firstObject=scene.objects.size();
             offsets=AppendLiveRig(scene,source);
+            for(size_t i=firstObject;i<scene.objects.size();++i){
+                auto& object=scene.objects[i];
+                object.current.p=Add(object.current.p,placement);
+                object.previous.p=Add(object.previous.p,placement);
+            }
             // Keep the bind poses and live pointers owned by this slot.
             source.meshes={};
             source.objects={};
@@ -106,9 +116,10 @@ private:
             mapping.event(mapping.context,event);
         }
         void Lights(SceneLight& light) const override {
+            if(light.animationNode==Invalid||light.animationNode<offsets.node||
+               light.animationNode-offsets.node>=nodeCount)return;
+            light.position=Add(light.position,placement);
             if constexpr(requires{session.AdjustLight(light);}){
-                if(light.animationNode==Invalid||light.animationNode<offsets.node||
-                   light.animationNode-offsets.node>=nodeCount)return;
                 light.animationNode-=offsets.node;
                 session.AdjustLight(light);
                 light.animationNode+=offsets.node;
@@ -123,6 +134,8 @@ private:
                     object.mesh+=offsets.mesh;
                     object.material+=offsets.material;
                     object.id=0x60000000u|object.mesh;
+                    object.current.p=Add(object.current.p,placement);
+                    object.previous.p=Add(object.previous.p,placement);
                 }
             }
         }
@@ -149,8 +162,12 @@ private:
     void PublishRig() {
         for(const auto& slot:slots_){
             const auto& source=slot->source;
-            std::copy(source.liveNodePoses->begin(),source.liveNodePoses->end(),
-                      poses_.begin()+slot->offsets.node);
+            const auto first=poses_.begin()+slot->offsets.node;
+            std::copy(source.liveNodePoses->begin(),source.liveNodePoses->end(),first);
+            for(const auto index:source.nodeOrder){
+                auto& pose=first[index];
+                if(pose.parent==Invalid)pose.pose.p=Sub(pose.pose.p,slot->placement);
+            }
             if(source.liveMorphWeights)
                 std::copy(source.liveMorphWeights->begin(),source.liveMorphWeights->end(),
                           weights_.begin()+slot->offsets.weight);
@@ -225,13 +242,13 @@ public:
         const bool all=!std::wcscmp(model,L"all");
         if(all||!std::wcscmp(model,L"bike"))
             slots_.push_back(std::make_unique<Vehicle<BikeSession>>(scene,bounds,
-                all?L"OASIS_BIKE_GLB":L"OASIS_VEHICLE_GLB","bike",demo,all,bounds.x-(all?4.f:0.f),bounds.y));
+                all?L"OASIS_BIKE_GLB":L"OASIS_VEHICLE_GLB","bike",demo,all,bounds.x-(all?12.f:0.f),bounds.y));
         if(all||!std::wcscmp(model,L"bigred"))
             slots_.push_back(std::make_unique<Vehicle<BigRedSession>>(scene,bounds,
                 all?L"OASIS_BIGRED_GLB":L"OASIS_VEHICLE_GLB","bigred",demo,all,bounds.x,bounds.y));
         if(all||!std::wcscmp(model,L"truck"))
             slots_.push_back(std::make_unique<Vehicle<TruckSession>>(scene,bounds,
-                all?L"OASIS_TRUCK_GLB":L"OASIS_VEHICLE_GLB","truck",demo,all,bounds.x+(all?4.f:0.f),bounds.y));
+                all?L"OASIS_TRUCK_GLB":L"OASIS_VEHICLE_GLB","truck",demo,all,bounds.x+(all?12.f:0.f),bounds.y));
         if(slots_.empty())Fail("Vehicle not connected");
         if(!all&&slots_.front()->Mounted())rider_=slots_.front().get();
         footPose_=OnFoot({0.,0.,bounds.x,bounds.y,0.},bounds.z+1.55f);

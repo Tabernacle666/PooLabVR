@@ -2761,7 +2761,7 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
     MarkDiagnosticStartupProgress();
     const auto allowsTree=[&](XMFLOAT3 pos,float radius){
         const auto distance=std::hypot(pos.x-bounds.x,pos.z-bounds.y);
-        return distance>=(all?10.f:5.f)+radius&&terrain.AllowsTree(pos,radius);
+        return distance>=(all?18.f:5.f)+radius&&terrain.AllowsTree(pos,radius);
     };
     constexpr float forestReach=112.f;
     forest.Update(world,terrain.Catalogue(),allowsTree,{bounds.x,bounds.z,bounds.y},forestReach,true);

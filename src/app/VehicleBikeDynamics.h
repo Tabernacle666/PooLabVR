@@ -1,5 +1,6 @@
 #pragma once
 #include "VehicleLabControls.h"
+#include "VehicleDrivetrain.h"
 #include <algorithm>
 #include <cmath>
 
@@ -27,30 +28,31 @@ struct BikeDynamics {
 
     double Step(const BikeCommand& input, double minX, double maxX, double minZ, double maxZ) {
         constexpr double mass = 238.;
-        constexpr double engineInertia = .24;
+        constexpr double engineInertia = .082;
         constexpr double radius = BikeRearRollingRadiusM;
-        gear = input.gear;
-        const double reduction = BikeReduction(gear);
-        const double synchronized = speed * reduction / radius;
-        const double clutchCapacity = 42. * (1. - input.clutch);
-        const double clutchTorque = engineRunning && reduction > 0. ?
-            std::clamp((engine - synchronized) * .42, -clutchCapacity, clutchCapacity) : 0.;
-        if (engineRunning) {
-            const double rpm = Rpm();
-            const double torqueCurve = std::clamp(39. - 22. * std::pow((rpm - 4750.) / 3900., 2), 0., 39.);
-            const double limiter = std::clamp((7600. - rpm) / 350., 0., 1.);
-            const double idleTorque = std::clamp((Idle - engine) * .95 + 2.6, 0., 13.);
-            const double combustionTorque = input.throttle * torqueCurve * limiter + idleTorque;
-            combustionLoad = combustionTorque / 39.;
-            const double engineTorque = combustionTorque - (1.8 + .006 * engine);
-            engine = std::clamp(engine + (engineTorque - clutchTorque) / engineInertia * Tick, 0., 7900. * Pi / 30.);
+        constexpr double limit = 8000. / RpmPerRadSecond;
+        constexpr std::array curve{
+            TorquePoint{1000.,7.5}, TorquePoint{1900.,11.5}, TorquePoint{3000.,27.},
+            TorquePoint{4800.,39.}, TorquePoint{6400.,35.}, TorquePoint{7950.,25.}
+        };
+        const auto previousGear=gear;
+        gear=input.gear;
+        const double reduction=BikeReduction(gear);
+        const double before=speed;
+        if(engineRunning){
+            const auto free=FreeCrank(engine,Idle,input.throttle,TorqueAt(curve,Rpm()),
+                engineInertia,1.25,.005,.27,1.6,limit,Tick);
+            engine=free.speed;
+            combustionLoad=free.combustion/39.;
+            const double synchronized=speed*reduction/radius;
+            const bool directShift=previousGear!=gear && input.clutch<=.06 &&
+                synchronized>Idle && synchronized<limit;
+            CoupleCrank(engine,speed,reduction,radius,engineInertia,mass,
+                        46.*(1.-input.clutch),Tick,directShift);
         }
-
-        const double force = clutchTorque * reduction * .90 / radius;
-        const double brakes = input.frontBrake * 1350. + input.rearBrake * 700.;
-        const double drag = speed > 0. ? 34. + .45 * speed * speed : 0.;
-        const double before = speed;
-        speed = std::max(0., speed + (force - brakes - drag) / mass * Tick);
+        const double resistance=34.+.45*speed*speed+
+            input.frontBrake*1350.+input.rearBrake*700.;
+        speed=std::max(0.,ApplyRoadResistance(speed,resistance,mass,Tick));
         const double distance = (before + speed) * .5 * Tick;
         const double rotation = distance * std::tan(input.steering) / Wheelbase;
         const double nextX = x + std::sin(yaw + rotation * .5) * distance;

@@ -1,6 +1,7 @@
 #pragma once
 #include "F15094Rig.h"
 #include "VehicleLabControls.h"
+#include "VehicleDrivetrain.h"
 
 namespace OASIS::VehicleLab {
 namespace Ford=OASIS::F15094;
@@ -22,22 +23,23 @@ struct TruckDynamics {
     // Simulated loaded mass, torque curve and friction are lab estimates.
     void Step(const Ford::Controls& input,double minX,double maxX,double minZ,double maxZ){
         constexpr double mass=1720.;
+        constexpr double inertia=.84;
+        constexpr double limit=4450./RpmPerRadSecond;
+        constexpr std::array curve{
+            TorquePoint{700.,135.}, TorquePoint{1200.,249.}, TorquePoint{2000.,325.},
+            TorquePoint{3200.,315.}, TorquePoint{4250.,240.}
+        };
         gear=input.gear;
         const double ratio=TruckGearRatio(gear)*TruckFinal;
-        const double synchronized=speed*ratio/Ford::axleZ;
-        const double capacity=355.*(1.-input.clutch);
-        const double transmitted=ratio==0.?0.:std::clamp((engine-synchronized)*3.8,-capacity,capacity);
-        const double rpm=Rpm();
-        const double torque=std::max(0.,325.-110.*std::pow((rpm-2000.)/2400.,2));
-        const double idleTorque=Clamp((Idle-engine)*3.1+17.,0.,105.);
-        const double combustionTorque=input.throttle*torque*Clamp((4500.-rpm)/350.,0.,1.)+idleTorque;
-        combustionLoad=combustionTorque/325.;
-        engine=std::clamp(engine+TruckTick*(combustionTorque-12.-.065*engine-transmitted)/1.4,0.,4750.*Ford::pi/30.);
-        const double drive=transmitted*ratio*.87/Ford::axleZ;
-        const double brake=10500.*input.brake+144.+.8*speed*speed;
-        const double freeSpeed=speed+drive*TruckTick/mass;
-        const double next=std::copysign(std::max(0.,std::abs(freeSpeed)-brake*TruckTick/mass),freeSpeed);
-        const double travel=(speed+next)*.5*TruckTick;
+        const double before=speed;
+        const auto free=FreeCrank(engine,Idle,input.throttle,TorqueAt(curve,Rpm()),
+            inertia,12.,.062,1.2,4.6,limit,TruckTick);
+        engine=free.speed;
+        combustionLoad=free.combustion/325.;
+        CoupleCrank(engine,speed,ratio,Ford::axleZ,inertia,mass,355.*(1.-input.clutch),TruckTick);
+        const double resistance=10500.*input.brake+144.+.8*speed*speed;
+        const double next=ApplyRoadResistance(speed,resistance,mass,TruckTick);
+        const double travel=(before+next)*.5*TruckTick;
         const double angle=travel*std::tan(input.steeringWheelRadians*.42/(1.55*2.*Ford::pi))/Ford::wheelbaseM;
         const double nextX=x+std::sin(yaw+angle*.5)*travel;
         const double nextZ=z+std::cos(yaw+angle*.5)*travel;
