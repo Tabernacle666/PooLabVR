@@ -1,0 +1,10 @@
+﻿{
+    "mode":  "cosmos",
+    "revision":  "17225a36cec5c22edcb4ff5f38ef87f1372fe1b0",
+    "checkout_revision":  "17225a36cec5c22edcb4ff5f38ef87f1372fe1b0",
+    "exe_sha256":  "74EE58BA52686413464E6C55617B272AE123E93504BC3BA9E49F11F301DECD7F",
+    "build_compatibility":  "exact_revision",
+    "dirty":  "0",
+    "exit_code":  0,
+    "date":  "2026-11-30T20:06:21.3140925-05:00"
+}
