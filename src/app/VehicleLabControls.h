@@ -21,47 +21,38 @@ constexpr double Clamp(double value, double low, double high) {
     return value >= low ? (value <= high ? value : high) : low;
 }
 
-// B taps board immediately. A press used to board must be released before it
-// can become a dismount hold. Ignition is on while seated, including after a stall.
+// The first squeeze moves the viewpoint into the seat. Once seated, two
+// grips start the engine and a short release does not change ownership.
 class HandlebarRider {
-    bool mounted_{}, engine_{}, dismountArmed_{};
-    double buttonTime_{}, gripTime_{};
+    bool mounted_{}, seated_{}, engine_{};
+    double travel_{}, released_{}, gripTime_{};
 
 public:
-    void Update(double dt, bool active, bool boardPressed, bool boardDown, bool nearSeat,
-                bool leftGrip, bool rightGrip) {
-        if (!active) {
-            engine_ = dismountArmed_ = false;
-            buttonTime_ = gripTime_ = 0.;
-            return;
+    void Update(double dt,bool active,bool nearSeat,double left,double right) {
+        if(!active){gripTime_=0.;return;}
+        const double grip=Clamp(left>right?left:right,0.,1.);
+        if(!mounted_){
+            if(!nearSeat||grip<.05)return;
+            mounted_=true;
         }
-        if (!mounted_ && boardPressed && nearSeat) {
-            mounted_ = true;
-            dismountArmed_ = false;
+        if(!seated_){
+            if(grip<.035){*this={};return;}
+            travel_=grip;
+            if(grip<.94)return;
+            seated_=true;
+            travel_=1.;
         }
-        if (!mounted_) return;
-
-        if (!boardDown) {
-            dismountArmed_ = true;
-            buttonTime_ = 0.;
-        } else if (dismountArmed_) {
-            buttonTime_ += dt;
-            if (buttonTime_ >= .75) {
-                *this = {};
-                return;
-            }
-        }
-        if (!leftGrip && !rightGrip) engine_ = false;
-        if (!engine_ && leftGrip && rightGrip) {
-            gripTime_ += dt;
-            if (gripTime_ >= .30) engine_ = true;
-        } else {
-            gripTime_ = 0.;
-        }
+        released_=grip<.10?released_+dt:0.;
+        if(released_>=1.4){*this={};return;}
+        if(!engine_&&left>=.65&&right>=.65){
+            gripTime_+=dt;
+            if(gripTime_>=.30)engine_=true;
+        }else gripTime_=0.;
     }
-
-    bool Mounted() const { return mounted_; }
-    bool EngineRunning() const { return engine_; }
+    bool Mounted() const {return mounted_;}
+    bool Seated() const {return seated_;}
+    bool EngineRunning() const {return engine_;}
+    float Travel() const {return float(travel_);}
 };
 
 class StickShift {

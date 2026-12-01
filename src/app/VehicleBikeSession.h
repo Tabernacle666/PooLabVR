@@ -113,9 +113,9 @@ class BikeSession final : private XL::RigSink {
         const bool wasMounted = rider_.Mounted();
         const bool wasRunning = rider_.EngineRunning();
         if (!demo_) {
-            rider_.Update(dt,active,frame.Pressed(actions.shuttle,1),frame.Down(actions.shuttle,1),
-                          walking && !wasMounted,
-                          leftGrip,rightGrip);
+            rider_.Update(dt,active,walking!=nullptr,
+                          left.tracked?frame.Analog(actions.grab,0):0.,
+                          right.tracked?frame.Analog(actions.grab,1):0.);
             if (wasMounted != rider_.Mounted()) {
                 if (!rider_.Mounted()) {
                     camera_.Park(float(bike_.x),float(bike_.z),float(bike_.yaw));
@@ -146,7 +146,7 @@ class BikeSession final : private XL::RigSink {
                 hands.hands[i].grip = GltfPose(FromMatrix(Matrix(pose.pose)*handSpace));
         }
         if (!demo_) {
-            const bool seated = active && rider_.Mounted();
+            const bool seated = active && rider_.Seated();
             const bool handsOn = seated && (leftGrip || rightGrip);
             if (seated && frame.Pressed(actions.gravity,0)) headlampOn_ = !headlampOn_;
             const auto gesture = controls_.Update(hands,grips_);
@@ -222,6 +222,16 @@ public:
         scene.liveNodePoses=&poses_;
     }
 
+    void LeaveSeat() {
+        rider_={};
+        bike_.SetEngine(false);
+        bike_.speed=0.;
+        demand_={};
+        demand_.gear=bike_.gear;
+        headlampOn_=false;
+        Apply({},0.,0.,bike_.gear);
+    }
+    float SeatTravel() const {return demo_?1.f:rider_.Travel();}
     bool Mounted() const {return rider_.Mounted();}
     void Relocate(float x,float z) {
         bike_.x=x; bike_.z=z;
@@ -231,7 +241,7 @@ public:
     void Tick(FrameInput& frame,const Pose* raw,XMFLOAT4X4& transform,const XMFLOAT4X4* walking) {
         Frame(frame,raw,transform,walking);
     }
-    bool Ignition() const {return demo_ || rider_.Mounted();}
+    bool Ignition() const {return demo_ || rider_.Seated();}
     void AppendPilotLamps(RenderScene& scene) const {
         neutralLamp_.Append(scene,Ignition() && bike_.gear==Gear::Neutral);
     }

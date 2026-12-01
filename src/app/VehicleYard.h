@@ -4,6 +4,7 @@
 #include "VehicleBigRedSession.h"
 #include "VehicleTruckSession.h"
 #include <cwchar>
+#include <array>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -39,6 +40,8 @@ public:
         virtual void Start()=0;
         virtual bool Complete() const=0;
         virtual bool Mounted() const=0;
+        virtual float Travel() const=0;
+        virtual void Leave()=0;
         virtual double Elapsed() const=0;
         virtual Motion Read() const=0;
         virtual EngineTelemetry EngineSound() const=0;
@@ -53,14 +56,14 @@ private:
     struct Vehicle final : Slot {
         Session session;
         HandlebarRider truckRider;
-        bool demo{},yard{},running{};
+        bool demo{},running{};
         int64_t previousTime{};
         std::vector<RenderObject> parts;
         std::vector<MeshMotion> partMotions;
         std::vector<XMFLOAT4X4> partWorld;
         Vehicle(SceneData& scene,XMFLOAT4 bounds,const wchar_t* variable,const char* name,
-                bool scripted,bool shared,float x,float z)
-            :Slot(variable,name,Session::SoundModel),session(source,bounds,scripted),demo(scripted),yard(shared) {
+                bool scripted,float x,float z)
+            :Slot(variable,name,Session::SoundModel),session(source,bounds,scripted),demo(scripted) {
             session.Relocate(x,z);
             nodeCount=source.nodes.size();
             partWorld.resize(nodeCount);
@@ -97,8 +100,17 @@ private:
         bool Complete() const override {return session.Complete();}
         bool Mounted() const override {
             if(demo)return true;
-            if constexpr(std::is_same_v<Session,TruckSession>)return !yard||truckRider.Mounted();
+            if constexpr(std::is_same_v<Session,TruckSession>)return truckRider.Mounted();
             else return session.Mounted();
+        }
+        float Travel() const override {
+            if(demo)return 1.f;
+            if constexpr(std::is_same_v<Session,TruckSession>)return truckRider.Travel();
+            else return session.SeatTravel();
+        }
+        void Leave() override {
+            if constexpr(std::is_same_v<Session,TruckSession>){truckRider={};session.Park();}
+            else session.LeaveSeat();
         }
         double Elapsed() const override {return session.Elapsed();}
         Motion Read() const override {
@@ -108,20 +120,28 @@ private:
         EngineTelemetry EngineSound() const override {return Mounted()?session.EngineSound():EngineTelemetry{};}
         void Tick(FrameInput& frame,const Pose* raw,XMFLOAT4X4& transform,const XMFLOAT4X4* walking) override {
             if constexpr(std::is_same_v<Session,TruckSession>){
-                if(yard){
+                if(!demo){
                     const auto& actions=StandardVrActions();
                     const bool active=running&&raw&&frame.focused;
                     const double dt=active&&previousTime?
                         std::clamp(double(frame.targetDisplayTime-previousTime)*1.e-9,0.,.1):0.;
                     previousTime=active?frame.targetDisplayTime:0;
                     const bool wasMounted=truckRider.Mounted();
-                    truckRider.Update(dt,active,frame.Pressed(actions.shuttle,1),frame.Down(actions.shuttle,1),
-                                      walking!=nullptr,false,false);
+                    const auto grip=[&](uint32_t hand){
+                        return frame.PoseState(actions.handPose,hand).tracked?frame.Analog(actions.grab,hand):0.f;
+                    };
+                    truckRider.Update(dt,active,walking!=nullptr,grip(0),grip(1));
                     if(wasMounted!=truckRider.Mounted()){
                         Event(TrackingEvent::ReferenceSpaceChanged);
                         if(!truckRider.Mounted())session.Park();
                     }
                     if(!truckRider.Mounted())return;
+                    if(!truckRider.Seated()){
+                        FrameInput preview=frame;
+                        preview.focused=false;
+                        session.Tick(preview,raw,transform,walking);
+                        return;
+                    }
                 }
             }
             session.Tick(frame,raw,transform,walking);
@@ -188,6 +208,9 @@ private:
     Pose footPose_{};
     bool anchorFoot_{true};
     uint64_t revision_{},lastRevision_{};
+    bool demo_{};
+    int64_t exitTravelStart_{};
+    XMFLOAT4X4 dismountFrom_{};
 
     static Pose OnFoot(const Motion& state,float height) {
         const float yaw=float(state.yaw);
@@ -220,23 +243,28 @@ private:
             transform=walkingTransform_;
         };
 
+        const auto now=frame.targetDisplayTime;
+        const auto incomingTransform=transform;
         Slot* previous=rider_;
+        Slot* nearby=nullptr;
         if(rider_){
+            const bool completedSeat=rider_->Travel()>=1.f;
             rider_->Tick(frame,raw,transform,nullptr);
             if(!rider_->Mounted()){
-                footPose_=OnFoot(rider_->Read(),bounds_.z+1.55f);
-                if(rider_->sound==EngineModel::Ford300){
+                if(completedSeat)footPose_=OnFoot(rider_->Read(),bounds_.z+1.55f);
+                if(completedSeat&&rider_->sound==EngineModel::Ford300){
                     const auto side=TransformDirection({-1.3f,0,0},Matrix(footPose_));
                     footPose_.p=Add(footPose_.p,side);
                 }
                 anchorFoot_=true;
                 rider_=nullptr;
+                dismountFrom_=incomingTransform;
+                exitTravelStart_=now;
                 updateFoot();
             }
         }else{
             updateFoot();
             if(raw&&frame.focused){
-                Slot* nearby=nullptr;
                 double closest=1.8;
                 for(const auto& slot:slots_){
                     const auto state=slot->Read();
@@ -247,7 +275,7 @@ private:
                     const double distance=std::hypot(frame.head.p.x-seatX,frame.head.p.z-seatZ);
                     if(distance<closest){closest=distance;nearby=slot.get();}
                 }
-                if(nearby){
+                if(nearby&&!exitTravelStart_){
                     auto seatTransform=walkingTransform_;
                     FrameInput seated=frame;
                     nearby->Tick(seated,raw,seatTransform,&walkingTransform_);
@@ -261,6 +289,17 @@ private:
                 }
             }
         }
+        if(!demo_&&rider_&&rider_->Travel()<1.f){
+            XMStoreFloat4x4(&transform,Matrix(Blend(FromMatrix(XMLoadFloat4x4(&walkingTransform_)),
+                FromMatrix(XMLoadFloat4x4(&transform)),rider_->Travel())));
+            if(raw)frame.head=FromMatrix(Matrix(*raw)*XMLoadFloat4x4(&transform));
+        }else if(exitTravelStart_){
+            const float travel=float(Clamp(double(now-exitTravelStart_)/280000000.,0.,1.));
+            XMStoreFloat4x4(&transform,Matrix(Blend(FromMatrix(XMLoadFloat4x4(&dismountFrom_)),
+                FromMatrix(XMLoadFloat4x4(&walkingTransform_)),travel)));
+            if(raw)frame.head=FromMatrix(Matrix(*raw)*XMLoadFloat4x4(&transform));
+            if(travel>=1.f)exitTravelStart_=0;
+        }
         if(previous!=rider_||lastRevision_!=frame.trackingRevision)++revision_;
         lastRevision_=frame.trackingRevision;
         frame.trackingRevision=revision_;
@@ -271,17 +310,17 @@ private:
 public:
     VehicleYard(SceneData& scene,XMFLOAT4 bounds,const wchar_t* model,bool demo,
                 const std::wstring& config,const std::filesystem::path& user)
-        :bounds_(bounds) {
+        :bounds_(bounds),demo_(demo) {
         const bool all=!std::wcscmp(model,L"all");
         if(all||!std::wcscmp(model,L"bike"))
             slots_.push_back(std::make_unique<Vehicle<BikeSession>>(scene,bounds,
-                all?L"OASIS_BIKE_GLB":L"OASIS_VEHICLE_GLB","bike",demo,all,bounds.x-(all?12.f:0.f),bounds.y));
+                all?L"OASIS_BIKE_GLB":L"OASIS_VEHICLE_GLB","bike",demo,bounds.x-(all?12.f:0.f),bounds.y));
         if(all||!std::wcscmp(model,L"bigred"))
             slots_.push_back(std::make_unique<Vehicle<BigRedSession>>(scene,bounds,
-                all?L"OASIS_BIGRED_GLB":L"OASIS_VEHICLE_GLB","bigred",demo,all,bounds.x,bounds.y));
+                all?L"OASIS_BIGRED_GLB":L"OASIS_VEHICLE_GLB","bigred",demo,bounds.x,bounds.y));
         if(all||!std::wcscmp(model,L"truck"))
             slots_.push_back(std::make_unique<Vehicle<TruckSession>>(scene,bounds,
-                all?L"OASIS_TRUCK_GLB":L"OASIS_VEHICLE_GLB","truck",demo,all,bounds.x+(all?12.f:0.f),bounds.y));
+                all?L"OASIS_TRUCK_GLB":L"OASIS_VEHICLE_GLB","truck",demo,bounds.x+(all?12.f:0.f),bounds.y));
         if(slots_.empty())Fail("Vehicle not connected");
         if(!all&&slots_.front()->Mounted())rider_=slots_.front().get();
         footPose_=OnFoot({0.,0.,bounds.x,bounds.y,0.},bounds.z+1.55f);

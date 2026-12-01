@@ -108,9 +108,9 @@ class BigRedSession final : private ATC::RigSink {
         const bool rightGrip=right.tracked&&frame.Down(actions.grab,1);
         const bool wasMounted=rider_.Mounted();
         if(!demo_){
-            rider_.Update(dt,active,frame.Pressed(actions.shuttle,1),frame.Down(actions.shuttle,1),
-                          walking && !wasMounted,
-                          leftGrip,rightGrip);
+            rider_.Update(dt,active,walking!=nullptr,
+                          left.tracked?frame.Analog(actions.grab,0):0.,
+                          right.tracked?frame.Analog(actions.grab,1):0.);
             if(wasMounted!=rider_.Mounted()){
                 if(!rider_.Mounted()){
                     camera_.Park(float(vehicle_.x),float(vehicle_.z),float(vehicle_.yaw));
@@ -146,7 +146,7 @@ class BigRedSession final : private ATC::RigSink {
         }
         const auto before=vehicle_.gear;
         if(!demo_){
-            const bool seated=active&&rider_.Mounted();
+            const bool seated=active&&rider_.Seated();
             const bool handsOn=seated&&(leftGrip||rightGrip);
             if(seated&&frame.Pressed(actions.gravity,0))headlampOn_=!headlampOn_;
             const auto gestures=rig_.ReadDrive(hands,Feedback(),bind_);
@@ -208,6 +208,16 @@ public:
         Apply({},0.,0.,AtcGear::Neutral);
         scene.liveNodePoses=&poses_;
     }
+    void LeaveSeat() {
+        rider_={};
+        vehicle_.SetEngine(false);
+        vehicle_.speed=0.;
+        command_={};
+        command_.gear=vehicle_.gear;
+        headlampOn_=false;
+        Apply({},0.,0.,vehicle_.gear);
+    }
+    float SeatTravel() const {return demo_?1.f:rider_.Travel();}
     bool Mounted() const {return rider_.Mounted();}
     void Relocate(float x,float z) {
         vehicle_.x=x; vehicle_.z=z;
@@ -217,7 +227,7 @@ public:
     void Tick(FrameInput& frame,const Pose* raw,XMFLOAT4X4& transform,const XMFLOAT4X4* walking) {
         Frame(frame,raw,transform,walking);
     }
-    bool Ignition() const {return demo_||rider_.Mounted();}
+    bool Ignition() const {return demo_||rider_.Seated();}
     void AppendPilotLamps(RenderScene& scene) const {
         neutralLamp_.Append(scene,Ignition()&&vehicle_.gear==AtcGear::Neutral);
         reverseLamp_.Append(scene,Ignition()&&vehicle_.gear==AtcGear::Reverse);
@@ -233,7 +243,7 @@ public:
         }};
     }
     void AdjustLight(SceneLight& light) const {
-        if(light.animationNode==headlampNode_&&!demo_&&(!rider_.Mounted()||!headlampOn_)){
+        if(light.animationNode==headlampNode_&&!demo_&&(!rider_.Seated()||!headlampOn_)){
             light.power=0.f;
             light.flags=0;
         }
