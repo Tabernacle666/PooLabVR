@@ -186,9 +186,11 @@ public:
         const bool atReach=Length(Sub(left.pose.p,shoulder))>=ArmReach;
         const bool heldBefore=gesture_.held;
         const bool canRead=!belowPelvis&&!atReach;
-        if(!canRead)gesture_.reading=false;
+        const float grip=frame.Analog(a.grab,0);
+        // Moving an already-open book never counts as a fresh release.
+        if(!canRead&&grip>.12f)gesture_.reading=false;
         const auto grabPoint=storedInBag_?pocket:TransformPoint({-.079f,0,0},Matrix(pose_));
-        const bool grabbed=gesture_.EvaluateGrip(frame.Analog(a.grab,0),
+        const bool grabbed=gesture_.EvaluateGrip(grip,
                                                 Length(Sub(left.pose.p,grabPoint))<.145f,canRead);
         if(grabbed){
             if(storedInBag_){
