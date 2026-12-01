@@ -47,10 +47,11 @@ public:
 private:
     GpuSceneCache cache_;
     // The canonical owner map remains the sole gameplay truth. This is a
-    // benchmark-only derived render cut, shared by raster, shadows and DXR.
+    // derived render cut, shared by raster, shadows and DXR.
     GpuSceneCache architecturalRenderCut_;
     std::map<GpuTileKey,std::vector<ArchitecturalRoute>> architecturalRoutes_;
-    bool architecturalCutEnabled_{};
+    bool architecturalCutEnabled_{},architecturalCutReported_{};
+    std::unordered_map<uint32_t,std::pair<GpuTileKey,size_t>> architecturalImpactOwners_;
     const GpuSceneCache& ArchitecturalRenderCut();
     std::vector<GpuResidentTile> benchCampus_; // detached CPU archive
     bool benchCampusEnabled_{true};
@@ -65,6 +66,7 @@ private:
     GpuResidentTile CopyTile(GpuTileKey) const;
 public:
     void InstallArchitecturalRoutes(std::vector<ArchitecturalRoute>);
+    std::span<const GpuResidentTileObject> ArchitecturalChildren(uint32_t renderId)const;
     uint64_t Create(const WorldObject&);
 
 

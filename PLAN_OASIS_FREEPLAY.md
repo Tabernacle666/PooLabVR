@@ -55,3 +55,9 @@ Pas de test de présence demandé au créateur avant l'intégration effective de
 Deux commits moteur, chacun orthogonal, sur main; pas de branche, reset ou force-push. Le présent dépôt du plan n'est pas un des deux commits moteur et ne les exécute pas. Mettre à jour ce plan avec les deux SHA et les résultats, dans les commits correspondants si possible, sans multiplier les commits triviaux.
 
 **Message au prochain agent :** Lis `PLAN_OASIS_FREEPLAY.md` sur main et exécute FREEPLAY-01 puis FREEPLAY-02. LEAN est définitivement clos sur III-D.1. Active la représentation collective exacte en jeu libre, puis génère les bureaux de l'autre façade et réutilise la résidence multidirectionnelle existante. Préserve les suppressions intentionnelles, les identités et les fonctions. Ne demande pas au créateur de vérifier une capacité avant son intégration; termine avec les SHA, le test final à rouler et les limites réelles de validation.
+
+### FREEPLAY-01 — intégration moteur
+
+- AppSession active le producteur exact avant Configure en Default/Cosmos/Forest/Hall avec catalogue MG2; export et diagnostics gardent leur contrat. Le cache campus est écrit avant l'agrégation; aucun mesh collectif n'est sauvegardé deux fois. Le registre dérivé est recréé à chaque installation.
+- La coupe effective journalise une fois `freeplay_architecture_cut` (routes réellement substituées, descendants remplacés, routes installées). Les comparaisons de l'identité, des transformations, des matériaux et des états restent inchangées; les changements de résidence et dégâts restituent les sources natives. Le projectile résout maintenant l'identité collective vers ses seuls descendants canoniques, par surface de la pièce touchée, sans toucher à la collision/laser existants.
+- Validation par lecture statique; compilation Windows et VR non effectuées ici. Aucun test intermédiaire demandé au créateur.

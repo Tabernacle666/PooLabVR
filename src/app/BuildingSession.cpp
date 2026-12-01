@@ -1914,6 +1914,34 @@ bool BuildingSession::Projectile(uint32_t renderId,XMFLOAT3 position){
     return true;
 }
 
+bool BuildingSession::ProjectileAggregate(std::span<const GpuResidentTileObject> children,XMFLOAT3 position){
+    const auto point=Local(position);
+    constexpr float tolerance=.025f;
+    const Part* selected=nullptr;
+    float best=std::numeric_limits<float>::infinity();
+    for(const auto& child:children){
+        const auto identity=partByRenderId_.find(child.renderId);
+        if(identity==partByRenderId_.end())continue;
+        const auto& part=resident_.at(identity->second).part;
+        const auto& b=part.bounds;
+        if(point.x<b.lo.x-tolerance||point.x>b.hi.x+tolerance||
+           point.y<b.lo.y-tolerance||point.y>b.hi.y+tolerance||
+           point.z<b.lo.z-tolerance||point.z>b.hi.z+tolerance)continue;
+        // The exact aggregate preserves the structural box surfaces.
+        // Choose the closest source surface, not the nearest room or an
+        // unrelated part behind the actual GPU impact.
+        const float distance=std::min({std::abs(point.x-b.lo.x)*definition_.xScale,
+            std::abs(point.x-b.hi.x)*definition_.xScale,std::abs(point.y-b.lo.y),
+            std::abs(point.y-b.hi.y),std::abs(point.z-b.lo.z),std::abs(point.z-b.hi.z)});
+        if(distance<best||(distance==best&&selected&&part.id<selected->id)){
+            best=distance;selected=&part;
+        }
+    }
+    if(!selected)return false;
+    Breach(Hit{0.f,*selected},position);
+    return true;
+}
+
 Pose BuildingSession::Spawn()const{
     return SolarLookAt(Scene({7.75f,EyeHeight,-3.1f}),Scene({7.75f,EyeHeight,3.8f}));
 }

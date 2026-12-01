@@ -9,6 +9,7 @@
 #include <cstdio>
 
 namespace OASIS {
+void DiagnosticLine(const char*) noexcept;
 namespace {
 // Logical spatial cells remain 10m. Expansion canopy groups those cells
 // into stable ownership pages; actual GPU storage and PTLAS partitions are
@@ -326,9 +327,18 @@ void WorldRegistry::InstallArchitecturalRoutes(std::vector<ArchitecturalRoute> r
         // gameplay ownership. Canonical IDs never collide with render IDs.
         route.aggregate.identity=nextIdentity_++;
         route.aggregate.renderId=nextRenderId_++;
-        architecturalRoutes_[route.tile].push_back(std::move(route));
+        auto& alternatives=architecturalRoutes_[route.tile];
+        architecturalImpactOwners_.emplace(route.aggregate.renderId,
+            std::make_pair(route.tile,alternatives.size()));
+        alternatives.push_back(std::move(route));
     }
     architecturalCutEnabled_=true;
+}
+std::span<const GpuResidentTileObject> WorldRegistry::ArchitecturalChildren(uint32_t renderId)const{
+    const auto found=architecturalImpactOwners_.find(renderId);
+    if(found==architecturalImpactOwners_.end())return {};
+    const auto& [tile,index]=found->second;
+    return architecturalRoutes_.at(tile).at(index).children;
 }
 namespace {
 bool SameArchitecturalSource(const GpuResidentTileObject& current,const GpuResidentTileObject& source){
@@ -356,6 +366,7 @@ const GpuSceneCache& WorldRegistry::ArchitecturalRenderCut(){
         for(const auto& [key,tile]:architecturalRenderCut_.ResidentTiles())old.push_back(key);
         for(const auto& key:old)architecturalRenderCut_.RemoveTile(key);
     }
+    size_t active=0,descendants=0;
     const auto project=[&](GpuTileKey key){
         const auto it=source.find(key);
         if(it==source.end()){architecturalRenderCut_.RemoveTile(key);return;}
@@ -379,6 +390,7 @@ const GpuSceneCache& WorldRegistry::ArchitecturalRenderCut(){
             for(const auto& child:route.children)
                 if(!covered.insert(child.identity).second)Fail("Architectural duplicate active coverage");
             cut.objects.push_back(route.aggregate);
+            ++active;descendants+=route.children.size();
         }
         for(const auto& o:tile.objects)
             if(o.identity&&!covered.contains(o.identity))cut.objects.push_back(o);
@@ -394,9 +406,15 @@ const GpuSceneCache& WorldRegistry::ArchitecturalRenderCut(){
     };
     if(reset)for(const auto& [key,tile]:source)project(key);
     else for(const auto& key:cache_.ForestDirtyTiles())project(key);
-    // Canonical journal is private to this derived cut in benchmark mode;
-    // the render consumer acknowledges the derived cache's own journal.
+    // The render consumer acknowledges the derived cache's own journal.
     cache_.CommitForestTiles();
+    if(!architecturalCutReported_){
+        architecturalCutReported_=true;
+        char line[192];
+        std::snprintf(line,sizeof(line),"freeplay_architecture_cut active_routes=%zu replaced_descendants=%zu installed_routes=%zu\r\n",
+            active,descendants,architecturalImpactOwners_.size());
+        DiagnosticLine(line);
+    }
     return architecturalRenderCut_;
 }
 RenderContributions WorldRegistry::Contributions()noexcept {

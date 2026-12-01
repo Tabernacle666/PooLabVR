@@ -235,9 +235,14 @@ public:
                 if(nearest)owner->Breach(*nearest,Add(hit.origin,Scale(Sub(end,hit.origin),nearest->fraction)));
                 continue;
             }
+            // A collective DXR hit carries an alternate render ID, not a
+            // gameplay part ID. Resolve only its own canonical descendants.
+            const auto children=world_?world_->ArchitecturalChildren(hit.renderId):
+                std::span<const GpuResidentTileObject>{};
             for(auto& letter:letters_)
                 if(letter->LotDistance(hit.position)<.05f&&
-                   letter->Projectile(hit.renderId,hit.position))break;
+                   (children.empty()?letter->Projectile(hit.renderId,hit.position):
+                    letter->ProjectileAggregate(children,hit.position)))break;
         }
     }
     void EndLaser(){laserOwner_=nullptr;}

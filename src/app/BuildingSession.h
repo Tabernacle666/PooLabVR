@@ -175,6 +175,7 @@ public:
     void Breach(const Hit&,XMFLOAT3);
     void Saw(const Hit&,XMFLOAT3 from,XMFLOAT3 to);
     bool Projectile(uint32_t renderId,XMFLOAT3 position);
+    bool ProjectileAggregate(std::span<const GpuResidentTileObject>,XMFLOAT3 position);
     uint64_t Revision()const{return plan_.revision;}
     uint64_t GeometryRevision()const{return geometryRevision_;}
     uint64_t PublicationRevision()const{return publicationRevision_;}

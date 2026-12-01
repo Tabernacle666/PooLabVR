@@ -2924,13 +2924,21 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 return 0;
             }
             wchar_t architecturalBench[4]{};
-            if(GetEnvironmentVariableW(L"OASIS_ARCHITECTURAL_BENCH",architecturalBench,4)==1&&
-               architecturalBench[0]==L'1'){
-                if(LaunchSessionMode()!=SessionMode::Terr&&LaunchSessionMode()!=SessionMode::Coolprit&&LaunchSessionMode()!=SessionMode::Chokepoint)
-                    Fail("Architectural benchmark requires TERR, COOLPRIT or CHOKEPOINT");
+            const bool architectureBench=GetEnvironmentVariableW(L"OASIS_ARCHITECTURAL_BENCH",architecturalBench,4)==1&&
+                architecturalBench[0]==L'1';
+            const auto mode=LaunchSessionMode();
+            const bool architectureFreeplay=!buildingLoop&&
+                (mode==SessionMode::Default||mode==SessionMode::Cosmos||
+                 mode==SessionMode::Forest||mode==SessionMode::Hall);
+            if(architectureBench&&mode!=SessionMode::Terr&&mode!=SessionMode::Coolprit&&mode!=SessionMode::Chokepoint)
+                Fail("Architectural benchmark requires TERR, COOLPRIT or CHOKEPOINT");
+            if(architectureBench||(architectureFreeplay&&mg2Catalog)){
+                DiagnosticLine(architectureBench?"freeplay_architecture mode=benchmark\r\n":
+                    "freeplay_architecture mode=live\r\n");
                 PrepareArchitecturalBenchmark(*campusScene,world,*building);
                 MarkDiagnosticStartupProgress();
-            }
+            }else if(architectureFreeplay)
+                DiagnosticLine("freeplay_architecture mode=live fallback=no_mg2_catalog\r\n");
             if(LaunchSessionMode()==SessionMode::Terr||LaunchSessionMode()==SessionMode::Coolprit||LaunchSessionMode()==SessionMode::Chokepoint){
                 terrFlora.emplace();terrFlora->Prepare(*campusScene);
                 MarkDiagnosticStartupProgress();
