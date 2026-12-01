@@ -23,6 +23,7 @@ class BookSession {
     Pose pose_{},stand_{};
     XMFLOAT4X4 gripOffset_{};
     double previousTime_{};
+    bool storedInBag_{};
     float ground_{},fallSpeed_{};
 
     static std::wstring Asset() {
@@ -58,6 +59,10 @@ class BookSession {
         const auto book=Matrix(pose_);
         const auto identity=XMMatrixIdentity();
         Publish(scene,Stand,identity,Matrix(stand_));
+        if(storedInBag_){
+            scene.count=uint32_t(scene.objects.size());
+            return;
+        }
         if(!gesture_.held&&distance>12.f){
             Publish(scene,Proxy,identity,book);
             scene.count=uint32_t(scene.objects.size());
@@ -166,14 +171,38 @@ public:
         if(gesture_.held)pose_=FromMatrix(XMLoadFloat4x4(&gripOffset_)*Matrix(left.pose));
         const auto readPosition=TransformPoint({-.045f,0,0},Matrix(pose_));
         const auto relative=TransformPoint(readPosition,XMMatrixInverse(nullptr,Matrix(frame.head)));
-        const bool read=relative.z>(gesture_.reading?.28f:.34f)&&relative.z<(gesture_.reading?.66f:.58f)&&
-            std::abs(relative.x)<.30f&&relative.y>-.52f&&relative.y<.04f;
-        const auto grabPoint=TransformPoint({-.079f,0,0},Matrix(pose_));
-        const bool grabbed=gesture_.EvaluateGrip(frame.Analog(a.grab,0),Length(Sub(left.pose.p,grabPoint))<.145f,read);
+        // Estimate the shoulder and pelvis from the head's position and
+        // horizontal heading. Head pitch and book orientation do not gate reading.
+        static constexpr float ArmReach=.64f;
+        static constexpr float ShoulderBelowHead=.25f;
+        static constexpr float PelvisBelowHead=.64f;
+        const auto forward=TransformDirection({0,0,1},Matrix(frame.head));
+        const float heading=std::atan2(forward.x,forward.z);
+        const auto body=XMMatrixRotationY(heading)*
+            XMMatrixTranslation(frame.head.p.x,frame.head.p.y,frame.head.p.z);
+        const auto shoulder=TransformPoint({-.18f,-ShoulderBelowHead,0},body);
+        const auto pocket=TransformPoint({-.25f,-PelvisBelowHead-.09f,.12f},body);
+        const bool belowPelvis=left.pose.p.y<frame.head.p.y-PelvisBelowHead;
+        const bool atReach=Length(Sub(left.pose.p,shoulder))>=ArmReach;
+        const bool heldBefore=gesture_.held;
+        const bool canRead=!belowPelvis&&!atReach;
+        if(!canRead)gesture_.reading=false;
+        const auto grabPoint=storedInBag_?pocket:TransformPoint({-.079f,0,0},Matrix(pose_));
+        const bool grabbed=gesture_.EvaluateGrip(frame.Analog(a.grab,0),
+                                                Length(Sub(left.pose.p,grabPoint))<.145f,canRead);
         if(grabbed){
+            if(storedInBag_){
+                pose_.p=left.pose.p;
+                storedInBag_=false;
+            }
             XMStoreFloat4x4(&gripOffset_,Matrix(pose_)*XMMatrixInverse(nullptr,Matrix(left.pose)));
             fallSpeed_=0.f;
         }
+        if(heldBefore&&!gesture_.held&&belowPelvis){
+            storedInBag_=true;
+            fallSpeed_=0.f;
+        }
+        if(storedInBag_)return;
         if(!gesture_.held){
             const bool overStand=std::abs(pose_.p.x-stand_.p.x)<.22f&&std::abs(pose_.p.z-stand_.p.z)<.13f&&pose_.p.y>stand_.p.y-.01f;
             const float support=overStand?stand_.p.y+.039f:ground+.027f;
