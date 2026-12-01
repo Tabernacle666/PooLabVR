@@ -44,10 +44,16 @@ float3 WeatherLeafWorld(Vertex v,GpuInstance inst){
     const float anchor=saturate((p.y-weatherPlayer.w)*.55f);
     const float oscillation=sin(dot(p,float3(.51f,.19f,.41f))-weatherParams.w*1.8f);
     const float micro=sin(dot(p,float3(3.1f,1.7f,2.7f))-weatherParams.w*7.f);
-    return p+weight*anchor*(wind*.004f*(.45f+.55f*oscillation)+float3(micro,.4f*micro,-micro)*(.018f*flutter*detail));
+    // The same traveling envelope drives audio and a deliberately visible
+    // crown flex; no independent gust oscillator or bark deformation.
+    const float3 bend=wind*(.004f+.008f*gust)*(.45f+.55f*oscillation);
+    const float3 tremor=float3(micro,.4f*micro,-micro)*((.018f*flutter+.035f*gust)*detail);
+    const float3 displacement=weight*anchor*(bend+tremor);
+    return p+displacement*min(1.f,.22f*rsqrt(max(1.e-8f,dot(displacement,displacement))));
 }
 bool WeatherParticleId(uint id){return id>=0x53000001u&&id<=0x53000003u;}
-float3 WeatherParticleVertex(Vertex v,GpuInstance inst){
+struct WeatherParticleFrame {float3 center,axisX,axisY;};
+WeatherParticleFrame WeatherParticleBasis(Vertex v,GpuInstance inst){
     const uint kind=inst.id-0x53000001u;
     const float t=weatherParams.w;
     const float reach=min(weatherParams.x,v.uv1.x<.5f?6.f:v.uv1.x<1.5f?18.f:v.uv1.x<2.5f?45.f:112.f);
@@ -59,8 +65,17 @@ float3 WeatherParticleVertex(Vertex v,GpuInstance inst){
     const float3 mean=float3(cos(angle),0,sin(angle))*(.12f+5.f*weatherParams.y);
     const float3 drift=mean*min(t,1.e7f)-float3(0,fall*t,0);
     float3 p=viewer+(frac(v.position+(drift-viewer)/period+.5f)-.5f)*period;
+    WeatherParticleFrame result=(WeatherParticleFrame)0;
+    result.center=p;
+    const float density=kind==0u?max(0.f,weatherParams.z):kind==1u?max(0.f,-weatherParams.z):1.f;
+    // Skip invisible particles before turbulence. A stable rank, not a new
+    // random per frame, makes density changes free of temporal scintillation.
+    [branch]if(v.uv1.y>=density||dot(p-viewer,p-viewer)>pow(reach+30.f,2.f))return result;
     float gust,flutter;
-    const float3 wind=WeatherWind(p,gust,flutter,true);
+    // Preserve close rain eddies and all snow/leaf wakes; distant rain uses
+    // the shared traveling wind without five obstacle evaluations.
+    const float3 delta=p-viewer;
+    const float3 wind=WeatherWind(p,gust,flutter,kind!=0u||dot(delta,delta)<144.f);
     const float phase=t*.8f+v.uv1.y*6.2831853f;
     // Bounded secondary advection; ascending wake offsets may overcome snow fall.
     p+=(wind-mean)*sin(phase)*(.6f+(kind==0u?0.f:.8f));
@@ -74,5 +89,10 @@ float3 WeatherParticleVertex(Vertex v,GpuInstance inst){
     const float3 up=kind==0u?normalize(float3(0,fall,0)-wind*.65f):cross(facing,right);
     const float width=kind==0u?.006f:kind==1u?.022f:.055f;
     const float height=kind==0u?.14f:kind==1u?.027f:.065f;
-    return p+visible*(right*v.uv.x*width+up*v.uv.y*height);
+    result.center=p;result.axisX=visible*right*width;result.axisY=visible*up*height;
+    return result;
+}
+float3 WeatherParticleVertex(Vertex v,GpuInstance inst){
+    const WeatherParticleFrame f=WeatherParticleBasis(v,inst);
+    return f.center+f.axisX*v.uv.x+f.axisY*v.uv.y;
 }

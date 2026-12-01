@@ -67,7 +67,7 @@ float3 ForestInsectVertex(Vertex vertex,GpuInstance instance,uint view){
 
 float4 WorldMeshletSphere(GpuInstance instance,float4 local){
     const float3 scale=abs(instance.scale.xyz);
-    return float4(World(local.xyz,instance),local.w*max(scale.x,max(scale.y,scale.z))+0.00291262136f+(weatherParams.x>0.f&&(instance.flags&OASIS_INSTANCE_FOREST)!=0u?.10f:0.f));
+    return float4(World(local.xyz,instance),local.w*max(scale.x,max(scale.y,scale.z))+0.00291262136f+(weatherParams.x>0.f&&(instance.flags&OASIS_INSTANCE_FOREST)!=0u&&(instance.flags&(OASIS_INSTANCE_METRIC_BARK|OASIS_INSTANCE_FOREST_INSECTS))==0u?.23f:0.f));
 }
 bool MeshletSphereInAnyView(float4 sphere){
     const float4 center=float4(sphere.xyz,1.f);
@@ -127,6 +127,31 @@ void MeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_ViewID,
     }
     // DXIL mesh validation requires exactly one dominating output-count call.
     SetMeshOutputCounts(vertexCount,triangleCount);
+#if !OASIS_SHUTTLE_CRT
+    [branch]if(WeatherParticleId(inst.id)){
+        // Weather sources have exactly three consecutive vertices per leaf,
+        // flake or drop. Evaluate the field once, expand the three corners
+        // and write their shared attributes without the general rigid path.
+        for(uint particle=tid;particle<triangleCount;particle+=64u){
+            StructuredBuffer<Vertex> vertices=ResourceDescriptorHeap[
+                NonUniformResourceIndex(MeshResource(inst.mesh,MeshVertices,Mg2Vertices))];
+            const uint first=particle*3u;
+            const Vertex seed=vertices[MeshletVertexIndex(inst.mesh,m.vertexOffset+first)];
+            const WeatherParticleFrame f=WeatherParticleBasis(seed,inst);
+            [unroll]for(uint k=0;k<3u;++k){
+                const float2 corner=k==0u?float2(-.8f,-1.f):k==1u?float2(.8f,-1.f):float2(0.f,1.f);
+                const float3 world=f.center+f.axisX*corner.x+f.axisY*corner.y;
+                const uint j=first+k;
+                verts[j].position=mul(float4(world,1),vp[view]);
+                verts[j].world=world;verts[j].normal=float3(0,1,0);
+                verts[j].uv=corner;verts[j].uv1=seed.uv1;
+                verts[j].material=inst.material;verts[j].view=view;verts[j].receiver=inst.id;
+            }
+            tris[particle]=uint3(first,first+1u,first+2u);
+        }
+    }else
+#endif
+    {
     for(uint vertex=tid;vertex<vertexCount;vertex+=64u){
         StructuredBuffer<Vertex> vertices=ResourceDescriptorHeap[
             NonUniformResourceIndex(MeshResource(inst.mesh,MeshVertices,Mg2Vertices))];
@@ -141,7 +166,6 @@ void MeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_ViewID,
 #if !OASIS_SHUTTLE_CRT
         if((inst.flags&ShuttleSpeedDustFlag)!=0u)world=ShuttleDustVertex(v,inst,view);
         if((inst.flags&OASIS_INSTANCE_FOREST_INSECTS)!=0u)world=ForestInsectVertex(v,inst,view);
-        if(WeatherParticleId(inst.id))world=WeatherParticleVertex(v,inst);
 #endif
         verts[vertex].position=mul(float4(world,1),vp[view]);
         verts[vertex].world=world;
@@ -156,6 +180,7 @@ void MeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_ViewID,
     }
     for(uint t=tid;t<triangleCount;t+=64u){
         tris[t]=MeshletTriangle(inst.mesh,m.triangleOffset,t);
+    }
     }
 }
 [outputtopology("triangle")]
@@ -746,6 +771,13 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     
     StructuredBuffer<Surface> materials=ResourceDescriptorHeap[Materials];Surface s=materials[i.material];float3 base=s.colorRoughness.rgb,emission=s.emissionMetallic.rgb;float roughness=s.colorRoughness.a,metal=s.emissionMetallic.a,alpha=s.opacity.x;float3 n=normalize(i.normal);if(s.extra.z&&!front)n=-n;float3 v=normalize(eye[i.view].xyz-i.world);
     const uint prism=solarCacheInfo.w;
+    // The particle material is already unlit and untextured. Preserve its
+    // exact existing color/alpha/reflection output without derivatives,
+    // material optics, light-list traversal or PBR work.
+    [branch]if(WeatherParticleId(i.receiver)&&prism==0u){
+        ColorOut weather;weather.direct=float4(base+emission,saturate(alpha));
+        weather.reflection=float4(0.f,0.f,0.f,saturate(alpha));return weather;
+    }
     [branch]if(prism==5u){
         if(s.extra.y==1u){
             clip(CameraCoverageAlpha(s,i.uv,i.uv1)-s.opacity.y);

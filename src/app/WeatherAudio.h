@@ -234,7 +234,7 @@ public:
                 target.direction=relative(dir);target.gust=field.gust;
                 target.kind=settings.rain?2u:1u;
                 target.brightness=input.forestExterior?1.f:.22f;
-                target.gain=(settings.rain?.07f:std::min(.045f,.004f+.004f*speed))*
+                target.gain=(settings.rain?(.012f+.058f*std::sqrt(std::clamp(a.weatherRain,0.f,1.f))):std::min(.045f,.004f+.004f*speed))*
                     (input.forestExterior?1.f:.10f);
             }
         }

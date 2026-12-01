@@ -10,7 +10,7 @@ inline Vec operator*(Vec a,float b){return {a.x*b,a.y*b,a.z*b};}
 inline float Dot(Vec a,Vec b){return a.x*b.x+a.y*b.y+a.z*b.z;}
 inline float Len(Vec a){return std::sqrt(Dot(a,a));}
 inline float Smooth(float a,float b,float x){float t=std::clamp((x-a)/(b-a),0.f,1.f);return t*t*(3.f-2.f*t);}
-struct Settings {float radius=112.f,intensity=.18f;bool rain=false,snow=false;};
+struct Settings {float radius=42.f,intensity=.18f;bool rain=false,snow=false;};
 struct Obstacle {Vec center,half;};
 struct Sample {Vec wind;float flutter{},gust{},weight{};};
 inline float RadiusWeight(float d,float r){r=std::clamp(r,3.f,112.f);return 1.f-Smooth(.75f*r,r,d);}

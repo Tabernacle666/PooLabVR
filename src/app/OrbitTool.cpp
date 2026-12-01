@@ -48,8 +48,8 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"forest_bark_specular",0.f,1.f,.05f,nullptr,&AtmosphereSettings::forestBarkSpecular,true},
     {"weather_radius",3.f,112.f,1.f,nullptr,&AtmosphereSettings::weatherRadius,true},
     {"weather_intensity",0.f,1.f,.05f,nullptr,&AtmosphereSettings::weatherIntensity,true},
-    {"weather_rain",0.f,1.f,1.f,nullptr,&AtmosphereSettings::weatherRain},
-    {"weather_snow",0.f,1.f,1.f,nullptr,&AtmosphereSettings::weatherSnow},
+    {"weather_rain",0.f,1.f,.05f,nullptr,&AtmosphereSettings::weatherRain,true},
+    {"weather_snow",0.f,1.f,.05f,nullptr,&AtmosphereSettings::weatherSnow,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -199,7 +199,7 @@ void OrbitProfile::RestoreAtmosphere(AtmosphereSettings& atmosphere)const{
         if(const auto member=Settings[i].exterior)
             if(const auto value=Effective(OrbitFeature(i+1u)))atmosphere.*member=*value;
     }
-    if(atmosphere.weatherRain>0.f&&atmosphere.weatherSnow>0.f)atmosphere.weatherSnow=-1.f;
+    if(atmosphere.weatherRain>0.f&&atmosphere.weatherSnow>0.f)atmosphere.weatherSnow=0.f;
     if(atmosphere.radius<=0.f)return;
     if(const auto density=Effective(OrbitFeature::FogDensity))atmosphere.density=*density;
     if(!atmosphere.membrane)return;
@@ -392,7 +392,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
         discrete?(feature==OrbitFeature::Antialiasing?float(factoryAntialiasing_):0.f):factoryFog_;
     const float live=setting.exterior?atmosphere.*setting.exterior:setting.member?atmosphere.film.*setting.member:
         scaling?pendingDlss_.value_or(dlss.value):discrete?GraphicsChoice(feature,options):atmosphere.density;
-    if(setting.exterior&&!setting.appearance)display_.graphicsText[0]=PackOrbitText(live>0.f?"ON":"OFF");
+    if(setting.exterior&&(!setting.appearance||feature==OrbitFeature::WeatherRain||feature==OrbitFeature::WeatherSnow))display_.graphicsText[0]=PackOrbitText(live>0.f?"ON":"OFF");
     if(discrete){
         auto applied=GraphicsChoiceLabel(feature,GraphicsChoice(feature,rendered.applied));
         if(rendered.dlss==DlssRenderStatus::Pending)applied="EN ATTENTE";
@@ -418,7 +418,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     display_.value=percent?100.f*magnitude:magnitude;
     display_.rangeKnown=!scaling||minimum>0.f;
     display_.liveMark=normalize(magnitude);
-    display_.factoryMark=normalize(factory);
+    display_.factoryMark=normalize(setting.exterior?std::abs(factory):factory);
     if(user){
         display_.userMark=normalize(setting.exterior?std::abs(*user):*user);
         if(std::abs(live-*user)<=SameStep)display_.setTravel=.17f;
@@ -562,16 +562,28 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                 auto& live=atmosphere.*member;
                 const float magnitude=std::abs(live);
                 const float next=std::clamp(setting.minimum+(std::round((magnitude-setting.minimum)/setting.step)+float(direction*count))*setting.step,setting.minimum,setting.maximum);
-                const float signedNext=!setting.appearance&&std::signbit(live)?-next:next;
-                if(signedNext!=live){
-                    live=signedNext;profile_.Remember(feature,live);saved=profile_.Set(feature,live);
-                    if(live>0.f&&(feature==OrbitFeature::WeatherRain||feature==OrbitFeature::WeatherSnow)){
-                        const bool rain=feature==OrbitFeature::WeatherRain;
-                        auto& other=rain?atmosphere.weatherSnow:atmosphere.weatherRain;
-                        const auto otherFeature=rain?OrbitFeature::WeatherSnow:OrbitFeature::WeatherRain;
-                        other=-1.f;profile_.Remember(otherFeature,other);saved=profile_.Set(otherFeature,other)&&saved;
+                if(feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::WeatherSnow){
+                    float target=next;
+                    const float factory=FactoryAtmosphere.*member;
+                    if(Crossed(live,next,factory))target=factory;
+                    if(const auto user=UserValue(feature);user&&Crossed(live,next,*user)&&
+                       std::abs(*user-live)<=std::abs(target-live))target=*user;
+                    if(target!=next)snapDirection_=direction;
+                    if(target!=live){
+                        live=target;profile_.Remember(feature,live);
+                        if(live>0.f&&(feature==OrbitFeature::WeatherRain||feature==OrbitFeature::WeatherSnow)){
+                            const bool rain=feature==OrbitFeature::WeatherRain;
+                            auto& other=rain?atmosphere.weatherSnow:atmosphere.weatherRain;
+                            other=0.f;profile_.Remember(rain?OrbitFeature::WeatherSnow:OrbitFeature::WeatherRain,other);
+                        }
+                        graphics.SetAtmosphere(atmosphere);
                     }
-                    graphics.SetAtmosphere(atmosphere);
+                }else{
+                    const float signedNext=!setting.appearance&&std::signbit(live)?-next:next;
+                    if(signedNext!=live){
+                        live=signedNext;profile_.Remember(feature,live);saved=profile_.Set(feature,live);
+                        graphics.SetAtmosphere(atmosphere);
+                    }
                 }
             }else if(IsGraphicsChoice(feature)){
                 const auto& setting=Definition(feature);
@@ -625,15 +637,25 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
             display_.lastTouched=feature;
             if(const auto exterior=Definition(feature).exterior){
                 auto& live=atmosphere.*exterior;
+                if(feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::WeatherSnow){
+                    if(steps_<0){
+                        live=FactoryAtmosphere.*exterior;
+                        profile_.Remember(feature,live);
+                        saved=profile_.Set(feature,std::nullopt);
+                        graphics.SetAtmosphere(atmosphere);
+                    }else{
+                        profile_.Remember(feature,live);saved=profile_.Set(feature,live);
+                        if(live>0.f&&(feature==OrbitFeature::WeatherRain||feature==OrbitFeature::WeatherSnow)){
+                            const auto other=feature==OrbitFeature::WeatherRain?OrbitFeature::WeatherSnow:OrbitFeature::WeatherRain;
+                            // A saved active precipitation is exclusive; last explicit SET wins.
+                            if(const auto prior=profile_.Get(other);prior&&*prior>0.f)saved=profile_.Set(other,std::nullopt)&&saved;
+                        }
+                    }
+                    break;
+                }
                 if(steps_<0){
                     live=Definition(feature).appearance?FactoryAtmosphere.*exterior:
-                        live==0.f?((feature==OrbitFeature::WeatherRain||feature==OrbitFeature::WeatherSnow)?1.f:FactoryAtmosphere.*exterior):-live;
-                    if(live>0.f&&(feature==OrbitFeature::WeatherRain||feature==OrbitFeature::WeatherSnow)){
-                        const bool rain=feature==OrbitFeature::WeatherRain;
-                        auto& other=rain?atmosphere.weatherSnow:atmosphere.weatherRain;
-                        const auto otherFeature=rain?OrbitFeature::WeatherSnow:OrbitFeature::WeatherRain;
-                        other=-1.f;profile_.Remember(otherFeature,other);profile_.Set(otherFeature,other);
-                    }
+                        live==0.f?FactoryAtmosphere.*exterior:-live;
                     graphics.SetAtmosphere(atmosphere);
                 }
                 profile_.Remember(feature,live);saved=profile_.Set(feature,live);
