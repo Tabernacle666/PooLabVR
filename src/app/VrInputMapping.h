@@ -7,7 +7,7 @@ struct VrInputActions {
     ActionSetId navigationSet{},interactionSet{},trackingSet{},shuttleSet{};
     ActionId move{},turn{},recenter{},heightUp{},heightDown{},gravity{},noclip{};
     ActionId grab{},primary{},secondary{},touch{},physical{},proximity{},equipRightTool{},shuttle{},capture{},next{},quit{},feedback{};
-    ActionId handPose{},aimPose{},shuttleMixReset{},shuttleOptions{},shuttleOptionsPage{},shuttleSystems{},shuttleCalibrate{},shuttleBrake{};
+    ActionId vehicleRearBrake{},handPose{},aimPose{},shuttleMixReset{},shuttleOptions{},shuttleOptionsPage{},shuttleSystems{},shuttleCalibrate{},shuttleBrake{};
 };
 const VrInputActions& StandardVrActions() noexcept;
 void DeclareStandardVrInputActions(InputSystem& input);
@@ -20,6 +20,7 @@ struct LocomotionSettings {
 class OrbitTool;
 class BuildingCampus;
 class ShuttlePilot;
+class BetaVehicleManager;
 class StandardVrInput {
     LocomotionSettings locomotion_;
     OrbitTool* orbit_{};
@@ -28,6 +29,8 @@ class StandardVrInput {
     int liftStick_{};
     int64_t buildingTime_{};
     ShuttlePilot* shuttle_{};
+    BetaVehicleManager* vehicles_{};
+    bool vehicleInteractionBlocked_{};
     bool shuttleSeatTransition_{},shuttleReturn_{},shuttleCancel_{};
     XMFLOAT4X4 shuttleBoardFrom_{};
     int64_t locomotionTime_{};uint64_t trackingRevision_{};
@@ -97,6 +100,8 @@ public:
     void SetBuilding(BuildingCampus* building)noexcept{building_=building;}
     void SetOrbitTool(OrbitTool* orbit)noexcept{orbit_=orbit;}
     void SetShuttlePilot(ShuttlePilot* pilot) noexcept {shuttle_=pilot;}
+    void SetVehicles(BetaVehicleManager* vehicles) noexcept {vehicles_=vehicles;}
+    void SetVehicleInteractionBlocked(bool blocked) noexcept {vehicleInteractionBlocked_=blocked;}
     bool LocomotionEnabled()const noexcept{return locomotionEnabled_;}
     bool HeightAdjustEnabled()const noexcept{return heightAdjustEnabled_;}
     TrackingMapping Mapping();

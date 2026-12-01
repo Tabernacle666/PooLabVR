@@ -3,6 +3,7 @@
 #include "BuildingCampus.h"
 #include "OrbitTool.h"
 #include "ShuttlePilot.h"
+#include "BetaVehicleManager.h"
 #include "LocalProfile.h"
 #include "AppSession.h"
 #include <cstdio>
@@ -16,6 +17,7 @@ const VrInputActions& StandardVrActions() noexcept{return standardVrActions;}
 void DeclareStandardVrInputActions(InputSystem& input){VrInputActions a;a.navigationSet=input.RegisterActionSet("navigation","Navigation");a.interactionSet=input.RegisterActionSet("interaction","Interaction");a.trackingSet=input.RegisterActionSet("tracking","Tracking");a.move=input.RegisterAction(a.navigationSet,"navigation.move","Move",InputActionType::Vector2);a.turn=input.RegisterAction(a.navigationSet,"navigation.turn","Turn",InputActionType::Vector2);a.recenter=input.RegisterAction(a.navigationSet,"navigation.recenter","Recenter",InputActionType::Boolean);a.heightUp=input.RegisterAction(a.navigationSet,"navigation.height_up","Height up",InputActionType::Boolean);a.heightDown=input.RegisterAction(a.navigationSet,"navigation.height_down","Height down",InputActionType::Boolean);a.grab=input.RegisterAction(a.interactionSet,"interaction.grab","Grab",InputActionType::Float);a.primary=input.RegisterAction(a.interactionSet,"interaction.primary","Primary",InputActionType::Float);a.secondary=input.RegisterAction(a.interactionSet,"interaction.secondary","Secondary",InputActionType::Float);a.touch=input.RegisterAction(a.interactionSet,"interaction.touch","Touch",InputActionType::Boolean);a.physical=input.RegisterAction(a.interactionSet,"interaction.physical","Physical hand",InputActionType::Boolean);a.proximity=input.RegisterAction(a.interactionSet,"interaction.proximity","Proximity",InputActionType::Boolean);a.equipRightTool=input.RegisterAction(a.interactionSet,"interaction.mode","Cycle right-hand tool",InputActionType::Boolean);a.shuttle=input.RegisterAction(a.interactionSet,"interaction.shuttle","Board or leave shuttle",InputActionType::Boolean);a.capture=input.RegisterAction(a.interactionSet,"interaction.capture","Capture",InputActionType::Boolean);a.next=input.RegisterAction(a.interactionSet,"interaction.next","Capture (legacy)",InputActionType::Boolean);a.quit=input.RegisterAction(a.interactionSet,"interaction.quit","Quit",InputActionType::Boolean);a.feedback=input.RegisterAction(a.interactionSet,"interaction.feedback","Feedback",InputActionType::Haptic);a.handPose=input.RegisterAction(a.trackingSet,"tracking.hand_pose","Hand pose",InputActionType::Pose);a.aimPose=input.RegisterAction(a.trackingSet,"tracking.aim_pose","Aim pose",InputActionType::Pose);a.shuttleMixReset=input.RegisterAction(a.interactionSet,"interaction.shuttle_mix_reset","Reset shuttle mixer setting",InputActionType::Boolean);
     a.gravity=input.RegisterAction(a.navigationSet,"navigation.gravity","Gravity / BETA posture",InputActionType::Boolean);
     a.noclip=input.RegisterAction(a.navigationSet,"navigation.noclip","BETA developer noclip",InputActionType::Boolean);
+    a.vehicleRearBrake=input.RegisterAction(a.interactionSet,"vehicle.rear_brake","Vehicle rear brake",InputActionType::Boolean);
     a.shuttleSet=input.RegisterActionSet("shuttle","Shuttle");
     a.shuttleOptions=input.RegisterAction(a.shuttleSet,"shuttle.options","Shuttle option stick",InputActionType::Vector2);
     a.shuttleOptionsPage=input.RegisterAction(a.shuttleSet,"shuttle.options_page","Shuttle option page",InputActionType::Boolean);
@@ -283,6 +285,37 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     // locomotion can use this frame's thumbstick for turning or stance.
     const auto& controls=StandardVrActions();
     bool aboard=false,boardShuttle=false;
+    if(betaPostureEnabled_&&vehicles_&&solarSystem_&&(!shuttle_||!shuttle_->Active())){
+        const auto walking=solarPassage_.TrackingToFrame(lastSolarRaw_);
+        XMFLOAT4X4 before{};XMStoreFloat4x4(&before,walking);
+        const bool candidate=raw&&anchored_&&!vehicleInteractionBlocked_&&
+            (!orbit_||orbit_->Display().locked==OrbitControl::None);
+        const auto head=raw?TransformPoint(raw->p,walking):solarPassage_.LocalHead();
+        const bool shuttleNear=candidate&&shuttle_&&shuttle_->NearSeat(head,std::max(0.,lastSolarTime_));
+        const bool allow=candidate&&!shuttleNear;
+        const bool wasMounted=vehicles_->Mounted();
+        const bool owns=vehicles_->Frame(input,raw,before,allow,trackingToWorld);
+        if(owns){
+            if(wasMounted!=vehicles_->Mounted()){
+                betaPosture_=0;betaPostureOffset_=0.f;
+                if(building_)building_->ResetVrBody();
+                if(orbit_)orbit_->Suspend();
+                ++trackingRevision_;
+            }
+            if(raw){
+                solarPassage_.SetTrackingToFrame(XMLoadFloat4x4(&trackingToWorld),*raw);
+                input.solarTime=SolarElapsed(input.targetDisplayTime,solarOrigin_);
+                solarPassage_.Publish(*raw,input,trackingToWorld);
+                lastSolarRaw_=*raw;lastSolarTime_=input.solarTime;
+                anchored_=true;trackingContinuous_=input.focused;
+                initialPosePending_=anchorPending_=solarRecenterPending_=false;
+            }
+            locomotionTime_=input.targetDisplayTime;locomotionFocused_=input.focused;
+            input.trackingRevision=trackingRevision_;
+            input.controlContext=ControlContext::GroundVehicle;
+            return false;
+        }
+    }
     if(solarSystem_&&shuttle_&&!sessionTour_){
         const bool wasAboard=shuttle_->Active();
         const bool wasSeated=wasAboard&&shuttle_->SeatReached();
@@ -407,6 +440,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     return false;
 }
 void StandardVrInput::Event(TrackingEvent event){
+    if(vehicles_)vehicles_->TrackingChanged(event);
     if(event==TrackingEvent::ReferenceSpaceRebased){++trackingRevision_;return;}
     trackingContinuous_=false;
     if(event==TrackingEvent::SessionStopped){locomotionTime_=0;locomotionFocused_=false;nextStanceStep_=0;}

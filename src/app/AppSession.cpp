@@ -18,6 +18,7 @@
 #include "BuildingCampus.h"
 #include "ArchitecturalAggregate.h"
 #include "TerrBench.h"
+#include "BetaVehicleManager.h"
 #include "WorldRegistry.h"
 #include "DesktopInput.h"
 #include "DesktopOutput.h"
@@ -2061,6 +2062,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         contributions=shuttleContribution->Bind();
     }
     if(betaMode)contributions=terrFlora->BindFreeplay(contributions,atmosphere);
+    std::optional<BetaVehicleManager> vehicles;
+    if(betaMode){
+        vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building));
+        mappings.SetVehicles(&*vehicles);
+        contributions=vehicles->Bind(contributions);
+    }
     const bool fixedDiagnosticFraming=automated&&logo;
     if(building&&!navigation.valid&&!scene.solarSystem)mappings.SetInitialPose(building->Pilot().Spawn());
     if(fixedDiagnosticFraming)mappings.SetInitialPose(OasisDiagnosticHead());
@@ -2356,6 +2363,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         int scaleStep=0;
         const auto& actions=StandardVrActions();
         const bool aboard=shuttle.Active();
+        const bool groundVehicle=vehicles&&frame.input.controlContext==ControlContext::GroundVehicle;
+        if(vehicles)vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated);
         if(fixedDiagnosticFraming&&!(shuttleCalibration&&aboard))
             ApplyOasisDiagnosticControllers(frame.input,actions,sphereDiagnostic);
         if(sunTest||prismTest||chokepointTest)ApplyOasisDiagnosticControllers(frame.input,actions,true);
@@ -2388,7 +2397,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         frame.orbit=orbit.Display();
         if(buildingTour)frame.orbit.buildingPage=true;
-        if(!aboard){
+        if(!aboard&&!groundVehicle){
             frame.glovePoses[0]=VrGlovePose(frame.input.PoseState(actions.handPose,0),0);
             frame.glovePoses[1]=VrGlovePose(frame.input.PoseState(actions.handPose,1),1);
             frame.rightTool=fixedDiagnosticFraming?RightHandTool::Basalt:orbit.EquippedTool();
@@ -2396,7 +2405,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const bool liveInput=!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!chokepointTest&&!exitInitiated&&frame.input.focused;
         if(book){
             const auto support=building->GroundHeight(book->Position()).value_or(book->Ground());
-            book->Tick(frame.input,liveInput&&!aboard&&frame.headValid,support);
+            book->Tick(frame.input,liveInput&&!aboard&&!groundVehicle&&frame.headValid,support);
+            mappings.SetVehicleInteractionBlocked(book->Held());
             if(book->Held())frame.rightTool=RightHandTool::Empty;
         }
         const bool ignition=shuttle.ConsumeIgnition();
@@ -2410,7 +2420,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         wasAboard=aboard;
         const auto reversals=shuttle.ConsumeRotorReversals();
-        TrackRightTool(frame,actions,liveInput&&(!book||!book->Held()));
+        if(groundVehicle||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
+        TrackRightTool(frame,actions,liveInput&&!groundVehicle&&(!book||!book->Held()));
         laser.Prepare(frame);
         if(building&&campusActive&&liveInput&&frame.basaltRay&&frame.laserHeld&&
            (frame.input.insideSphere==0u||frame.input.insideSphere==Invalid)){

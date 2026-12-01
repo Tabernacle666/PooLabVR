@@ -42,6 +42,7 @@ class TerrBenchPlantProducer {
     std::array<WorldObject,2> parts_{};
     uint32_t assembly_{Invalid};
     float radius_{};
+    std::array<float,64> lowRadius_{};
     using Page=TerritorialCatalog::Page;
     std::vector<Page> pages_;
     std::array<int,4> bounds_{};
@@ -108,10 +109,54 @@ public:
         std::copy_n(sources[broadleaf].parts.begin(),2,parts_.begin());
         radius_=envelopes[broadleaf].radius;
         for(auto& part:parts_)part.tileLayer=ExpansionCanopyTileLayer;
-        if(contactSamples)barkContact_=ContactSamples(scene,parts_[0]);
+        if(contactSamples){
+            barkContact_=ContactSamples(scene,parts_[0]);
+            // Conservative horizontal envelope of every triangle intersecting
+            // each height slab, including roots and low foliage.
+            for(const auto& part:parts_){
+                const auto& range=scene.meshes.ranges.at(part.mesh);
+                for(uint32_t i=range.firstIndex;i+2<range.firstIndex+range.indexCount;i+=3){
+                    const auto a=scene.meshes.vertices.at(scene.meshes.indices.at(i)).position;
+                    const auto b=scene.meshes.vertices.at(scene.meshes.indices.at(i+1)).position;
+                    const auto c=scene.meshes.vertices.at(scene.meshes.indices.at(i+2)).position;
+                    const auto bin=std::clamp(int(std::floor(4.f*std::min({a.y,b.y,c.y}))),0,63);
+                    const auto reach=std::max({std::hypot(a.x,a.z),std::hypot(b.x,b.z),std::hypot(c.x,c.z)});
+                    lowRadius_[bin]=std::max(lowRadius_[bin],reach);
+                }
+            }
+            for(size_t i=1;i<lowRadius_.size();++i)lowRadius_[i]=std::max(lowRadius_[i],lowRadius_[i-1]);
+        }
         prepared_=true;
     }
     uint64_t Routes()const noexcept{return live_;}
+    bool SpawnClear(const BuildingCampus& building,XMFLOAT3 site,float clearance,float height)const{
+        const auto& cat=building.Territory();
+        const auto cell=cat.Locate(site.x,site.z);
+        if(!prepared_||!cell)return false;
+        float maxRadius=radius_*4.f;
+        if(fruit_)for(const auto& model:fruitSources_)maxRadius=std::max(maxRadius,model.boundRadius*2.2f);
+        const int reach=int(std::ceil((maxRadius+clearance)/float(TerritorialTileMeters)))+1;
+        for(int z=-reach;z<=reach;++z)for(int x=-reach;x<=reach;++x){
+            const TerritorialCatalog::Cell c{cell->x+x,cell->z+z};
+            if(!TerritorialCatalog::Valid(c))continue;
+            const auto pos=cat.Position(c,fruit_?0x46525549u:0x54455252u);
+            const auto seed=TerritorialCatalog::Seed(c,fruit_?0x04u:0x03u);
+            float full{},lower{};
+            if(fruit_){
+                const auto species=FruitSpecies[seed%FruitSpecies.size()];
+                const auto variant=TerritorialCatalog::Seed(c,0x46564152u)%Understory::Variants;
+                full=lower=fruitSources_[species*Understory::Variants+variant].boundRadius*
+                    BotanicalVariation::Plant(BotanicalVariation::Random(seed^0x5343414cu),.4f,2.2f);
+            }else{
+                const float scale=BotanicalVariation::Tree(BotanicalVariation::Random(seed));
+                full=radius_*scale;
+                const int bin=int(std::ceil(4.f*height/scale));
+                lower=bin>=int(lowRadius_.size())?full:(lowRadius_[std::max(0,bin)]+.15f)*scale;
+            }
+            if(building.AllowsTree(pos,full)&&std::hypot(pos.x-site.x,pos.z-site.z)<clearance+lower)return false;
+        }
+        return true;
+    }
     // The same seed, scale, pose and stable ID as the published instance.
     template<class Visit> void VisitFireflyContacts(const WorldRegistry& world,const BuildingCampus& building,
                                                     TerritorialCatalog::Cell c,Visit&& visit)const{
@@ -232,6 +277,9 @@ class TerrBenchFlora {
 public:
     // Same residence distance as the tested vehicle laboratory.
     static constexpr float FreeplayReach=112.f;
+    bool VehicleSpawnClear(const BuildingCampus& building,XMFLOAT3 p,float radius,float height)const{
+        return broadleaf_.SpawnClear(building,p,radius,height)&&fruit_.SpawnClear(building,p,radius,height);
+    }
     void Prepare(SceneData& scene,bool beta=false){
         broadleaf_.Prepare(scene,beta);fruit_.Prepare(scene,beta);
         if(beta){
