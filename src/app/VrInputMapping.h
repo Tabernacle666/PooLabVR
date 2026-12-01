@@ -28,6 +28,8 @@ class StandardVrInput {
     int liftStick_{};
     int64_t buildingTime_{};
     ShuttlePilot* shuttle_{};
+    bool shuttleSeatTransition_{},shuttleReturn_{},shuttleCancel_{};
+    XMFLOAT4X4 shuttleBoardFrom_{};
     int64_t locomotionTime_{};uint64_t trackingRevision_{};
     float heightOffset_{};
     int stance_{3};

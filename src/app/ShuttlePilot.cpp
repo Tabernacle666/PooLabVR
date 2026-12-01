@@ -374,7 +374,51 @@ void ShuttlePilot::ReadOptions(const FrameInput& input,const VrInputActions& act
     }
 }
 
-void ShuttlePilot::ReadInput(const FrameInput& input,const Pose* raw,const VrInputActions& actions) {
+void ShuttlePilot::ReadUnified(const FrameInput& input,const Pose* raw,const VrInputActions& actions,bool near) {
+    menuChanged_=false;
+    const auto now=input.targetDisplayTime;
+    const bool discontinuity=lastSample_&&(now<=lastSample_||now-lastSample_>250'000'000);
+    lastSample_=now;
+    const auto& hands=input.State(actions.handPose).pose;
+    const bool active=input.focused&&raw&&!discontinuity;
+    const auto grip=[&](uint32_t hand){return hands[hand].tracked?input.Analog(actions.grab,hand):0.f;};
+    const auto event=interaction_.Update(active,near,grip(0),grip(1),input.Down(actions.shuttle,1u),now);
+    demand_={};brake_={};
+    if(event==VehicleInteraction::Event::Board){
+        Board(*raw);
+        avionics_=true;
+    }else if(event==VehicleInteraction::Event::Cancel){
+        Leave();return;
+    }else if(event==VehicleInteraction::Event::Leave){
+        parkedRoot_=modelToWorld_;
+        Leave();return;
+    }else if(event==VehicleInteraction::Event::Feature){
+        nightLighting_=!nightLighting_;
+    }
+    if(!active||!occupied_||!interaction_.Seated())return;
+    AdjustSettings(input,actions);
+    if(interaction_.Running()&&power_!=Power::Running&&hands[0].tracked&&hands[1].tracked){
+        for(uint32_t hand=0;hand<2;++hand)neutral_[hand]=hands[hand].pose;
+        power_=Power::Running;
+        heldFraction_=1.f;
+        ignition_=event==VehicleInteraction::Event::Start;
+        avionics_=true;
+    }
+    if(!Ready())return;
+    // Same flight demand and airbrakes as the original pilot. Grip release
+    // does not affect power or ownership.
+    demand_.powered=hands[0].tracked||hands[1].tracked;
+    for(uint32_t hand=0;hand<2;++hand){
+        demand_.hands[hand]=HandAxes(hands[hand],hand);
+        if(hands[hand].tracked){
+            const float dead=.01f*float(deadZone_);
+            brake_[hand]=std::clamp((input.Analog(actions.shuttleBrake,hand)-dead)/(1.f-dead),0.f,1.f);
+        }
+    }
+}
+
+void ShuttlePilot::ReadInput(const FrameInput& input,const Pose* raw,const VrInputActions& actions,bool near) {
+    if(unifiedMode_){ReadUnified(input,raw,actions,near);return;}
     menuChanged_=false;
     const int64_t now=input.targetDisplayTime;
     const bool discontinuity=lastSample_&&(now<=lastSample_||now-lastSample_>250'000'000);
@@ -433,7 +477,7 @@ void ShuttlePilot::ReadInput(const FrameInput& input,const Pose* raw,const VrInp
 }
 
 VrTravel ShuttlePilot::Advance(double seconds,SolarPassage& passage,const Pose& previousHead) {
-    if(!Active()||seconds<=0.)return {};
+    if(!Active()||seconds<=0.||(unifiedMode_&&!Ready()))return {};
     auto model=XMLoadFloat4x4(&modelToTracking_);
     const auto modelRotation=RotationOnly(model);
     const auto inverseModel=XMMatrixTranspose(modelRotation);
@@ -523,7 +567,7 @@ void ShuttlePilot::Reanchor(const Pose& previous,const Pose& head) {
 }
 
 void ShuttlePilot::Publish(FXMMATRIX trackingToWorld,const FrameInput& input) {
-    if(!Active())return;
+    if(!Active()||(unifiedMode_&&!SeatReached()))return;
     XMStoreFloat4x4(&modelToWorld_,XMLoadFloat4x4(&modelToTracking_)*trackingToWorld);
     const auto model=RotationOnly(XMLoadFloat4x4(&modelToTracking_));
     const auto frame=trackingToWorld;
@@ -548,6 +592,27 @@ XMFLOAT3 ShuttlePilot::HandleAngles(uint32_t hand) const noexcept {
 
 bool ShuttlePilot::ConsumeIgnition() noexcept {return std::exchange(ignition_,false);}
 uint32_t ShuttlePilot::ConsumeRotorReversals() noexcept {return std::exchange(rotorReversals_,0u);}
+
+XMMATRIX ShuttlePilot::ParkedRoot(double time) const noexcept {
+    if(unifiedMode_&&parkedRoot_)return XMLoadFloat4x4(&*parkedRoot_);
+    const auto p=ParkingPosition();
+    return XMMatrixScaling(OasisSceneUnitsPerMeter,OasisSceneUnitsPerMeter,OasisSceneUnitsPerMeter)*
+        XMMatrixRotationY(-XM_PIDIV2)*XMMatrixTranslation(p.x,p.y,p.z)*SolarBodyToCosmos(0u,SolarBody(0u,time));
+}
+bool ShuttlePilot::NearSeat(XMFLOAT3 head,double time) const noexcept {
+    const auto eye=TransformPoint(ShuttleLayout::Eye,ParkedRoot(time));
+    return Length(Sub(head,eye))<=VehicleInteraction::ApproachMeters;
+}
+XMMATRIX ShuttlePilot::SeatTracking(double time) const noexcept {
+    return XMMatrixInverse(nullptr,XMLoadFloat4x4(&modelToTracking_))*ParkedRoot(time);
+}
+Pose ShuttlePilot::ExitPose() const noexcept {
+    const auto root=XMLoadFloat4x4(&modelToWorld_);
+    const auto side=TransformPoint({ShuttleLayout::Eye.x,.725f,-1.65f},root);
+    const auto forward=TransformDirection({1.f,0.f,0.f},root);
+    const float yaw=std::atan2(forward.x,forward.z);
+    return FromMatrix(XMMatrixRotationY(yaw)*XMMatrixTranslation(side.x,side.y,side.z));
+}
 
 XMFLOAT3 ShuttlePilot::ParkingPosition() const noexcept {
     return parkingOverride_.value_or(ShuttleLayout::Parking);

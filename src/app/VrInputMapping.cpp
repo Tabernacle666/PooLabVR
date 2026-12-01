@@ -155,6 +155,26 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
     }
     solarRecenterPending_|=recenter;
     const bool aboard=shuttle_&&shuttle_->Active();
+    if(raw&&betaPostureEnabled_&&shuttle_&&(shuttleSeatTransition_||shuttleReturn_)){
+        if(shuttleReturn_){
+            if(shuttleCancel_)solarPassage_.SetTrackingToFrame(XMLoadFloat4x4(&shuttleBoardFrom_),*raw);
+            else solarPassage_.Start(shuttle_->ExitPose(),*raw,input.solarTime);
+            shuttleReturn_=shuttleCancel_=false;
+        }else if(aboard){
+            const auto from=FromMatrix(XMLoadFloat4x4(&shuttleBoardFrom_));
+            const auto to=FromMatrix(shuttle_->SeatTracking(input.solarTime));
+            solarPassage_.SetTrackingToFrame(Matrix(Blend(from,to,shuttle_->SeatTravel())),*raw);
+            shuttleSeatTransition_=!shuttle_->SeatReached();
+        }
+        solarPassage_.Publish(*raw,input,trackingToWorld);
+        if(aboard)shuttle_->Publish(XMLoadFloat4x4(&trackingToWorld),input);
+        lastSolarRaw_=*raw;lastSolarTime_=input.solarTime;
+        anchored_=true;trackingContinuous_=input.focused;
+        initialPosePending_=anchorPending_=solarRecenterPending_=false;
+        locomotionTime_=input.targetDisplayTime;locomotionFocused_=input.focused;
+        input.trackingRevision=trackingRevision_;
+        return;
+    }
     const auto move=input.Vector(StandardVrActions().move);
     if(move.x==0.f&&move.y==0.f)solarEntryBrake_=false;
     if(raw){
@@ -265,8 +285,21 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     bool aboard=false,boardShuttle=false;
     if(solarSystem_&&shuttle_&&!sessionTour_){
         const bool wasAboard=shuttle_->Active();
-        shuttle_->ReadInput(input,raw,controls);
+        const bool wasSeated=wasAboard&&shuttle_->SeatReached();
+        const bool near=betaPostureEnabled_&&raw&&anchored_&&
+            (!orbit_||orbit_->Display().locked==OrbitControl::None)&&
+            shuttle_->NearSeat(TransformPoint(raw->p,solarPassage_.TrackingToFrame(lastSolarRaw_)),
+                               std::max(0.,lastSolarTime_));
+        shuttle_->ReadInput(input,raw,controls,near);
         aboard=shuttle_->Active();
+        if(betaPostureEnabled_&&aboard!=wasAboard){
+            if(aboard){
+                XMStoreFloat4x4(&shuttleBoardFrom_,solarPassage_.TrackingToFrame(lastSolarRaw_));
+                shuttleSeatTransition_=true;
+            }else{
+                shuttleSeatTransition_=false;shuttleReturn_=true;shuttleCancel_=!wasSeated;
+            }
+        }
         if(aboard!=wasAboard){
             boardShuttle=aboard;
             betaPosture_=0;betaPostureOffset_=0.f;

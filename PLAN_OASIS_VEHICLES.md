@@ -1,0 +1,12 @@
+# OASIS — véhicules BETA
+Mandat créateur du 1 décembre 2026. Sources : main 574f051cb21550b08ef720ad4f5d313305d0d3ed, lab/vehicules 3161b8c0f430c8851077c3c65127ab25f92ecec7.
+Invariant : expérience du joueur. 72 Hz VR, aucune réduction de contenu.
+## Contrat
+Premier grip à proximité = travel to seat + contact, deuxième grip indépendamment de l'ordre = démarrage. Relâcher les grips en selle ne coupe ni moteur ni occupation. B court = feature contextuelle (proche du Big Red : phare à la main droite ; en selle navette : jour/nuit). B long 2300 ms = arrêt mécanique et sortie, sans action courte concomitante. État électrique indépendant du moteur, conservé à la sortie. Le vaisseau apparaît au toit et ne peut plus être appelé de loin en BETA. Les freins aériens restent strictement inchangés, aucun verrou artificiel. Super Low déjà présent au sélecteur Big Red.
+## Lots
+- VEH-01 : contrat commun VehicleInteraction, vaisseau BETA de proximité, transitions siège/pied, parking et éclairages conservés. Modes historiques inchangés. Validation Windows/VR requise.
+- VEH-02 : porter sans réécriture VehicleEngineDsp et VehicleEngineAudio, quatre profils présents (BigRed250, XL500R, Ford300, L6_japan), conserver architecture multi-cylindres extensible V6/V8. Ne pas inventer de profils validés.
+- VEH-03 : porter le Big Red, rig ATC250ES85, dynamique 120 Hz, commandes et phares, en adaptant uniquement les interfaces du monde BETA. Archive PATCH-014 déjà sur main. Remplacer HandlebarRider par le contrat commun ; conserver les autres comportements validés. Aucun merge global.
+- VEH-04 : registre d'instances, positions et états mécaniques/électriques individuels ; réutilisation des ressources ; spawn Big Red à 20 m de l'emprise du bâtiment, recherche déterministe sans chevauchement avec arbres ni suppression de végétation. Éviter une simulation/DSP actif des véhicules arrêtés. Publier rig, éclairages et pose effective via les chemins BETA. Aucun conflit avec ascenseur, livre, Orbit, vaisseau ; préserver toutes les commandes piétonnes hors contexte véhicule.
+## Tests VEH-01
+pull_compile_run.bat beta. B au sol n'appelle rien. Monter au toit, presser un grip, puis l'autre. Relâcher les deux : propulsion toujours active et freins libérés. B court change le groupe éclairage jour/nuit, B long 2300 ms ferme et débarque, lumières et dernière pose conservées. Réembarquer près du vaisseau. Aucun changement de freinage.

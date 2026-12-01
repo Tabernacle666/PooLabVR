@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <optional>
 #include "SolarPassage.h"
+#include "VehicleInteraction.h"
 #include "ShuttleWake.h"
 #include "FeedbackProfiles.h"
 #include "shuttle/ProfilNavette.h"
@@ -34,7 +35,18 @@ public:
     float NightHeadlights() const noexcept {return .01f*nightHeadlights_;}
     uint32_t Craft() const noexcept {return uint32_t(craft_);}
 
-    void ReadInput(const FrameInput&,const Pose*,const VrInputActions&);
+    void ReadInput(const FrameInput&,const Pose*,const VrInputActions&,bool near=false);
+    void SetUnifiedInteraction(bool enabled) noexcept {unifiedMode_=enabled;}
+    bool UnifiedInteraction() const noexcept {return unifiedMode_;}
+    bool SeatReached() const noexcept {return !unifiedMode_||interaction_.Seated();}
+    float SeatTravel() const noexcept {return unifiedMode_?interaction_.Travel():1.f;}
+    bool NearSeat(XMFLOAT3 head,double time) const noexcept;
+    XMMATRIX ParkedRoot(double time) const noexcept;
+    XMMATRIX SeatTracking(double time) const noexcept;
+    Pose ExitPose() const noexcept;
+    bool NightLighting(bool naturalNight) const noexcept {
+        return unifiedMode_?nightLighting_:naturalNight&&AvionicsOn();
+    }
     VrTravel Advance(double seconds,SolarPassage& passage,const Pose& previousHead);
     void Crossed(std::span<const MembraneCrossing>);
     void Reanchor(const Pose& previous,const Pose& head);
@@ -60,6 +72,10 @@ private:
     enum class Power { Off,Aligning,Running };
 
     std::optional<XMFLOAT3> parkingOverride_;
+    std::optional<XMFLOAT4X4> parkedRoot_;
+    VehicleInteraction interaction_;
+    bool unifiedMode_{},nightLighting_{};
+    void ReadUnified(const FrameInput&,const Pose*,const VrInputActions&,bool near);
     bool occupied_{},exitArmed_{},ignition_{},hasAlignedSince_{},requireUpright_{true};
     Power power_{Power::Off};
     bool avionics_{},mixStickLatched_{},menuChanged_{};
