@@ -1324,6 +1324,12 @@ void InstallGroundPigment(SceneData& scene,BotanicalBake::Stats& stats){
     }
 }
 }
+// Restore the existing MAT1.1a pigment independently of legacy floor meshes.
+void InstallForestGroundMaterial(SceneData& scene){
+    BotanicalBake::Stats atlases;
+    InstallGroundPigment(scene,atlases);
+    MarkDiagnosticStartupProgress();
+}
 std::array<WorldObject,9> BuildForestFloorSources(SceneData& scene){
     std::array<WorldObject,9> models{};
     BotanicalBake::Stats meshes,atlases;

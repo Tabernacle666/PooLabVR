@@ -2994,6 +2994,9 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             }else campusScene.emplace(source);
             MarkDiagnosticStartupProgress();
             DiagnosticLine("mg2_phase=building_install_begin\r\n");
+            // BETA only: restore MAT1.1a after the campus cache, before the
+            // permanent ground is installed. Its world-metric UVs repeat at 4 m.
+            if(betaMode)InstallForestGroundMaterial(*campusScene);
             building->Install(*campusScene,world,worktop?&*worktop:nullptr,pbr?&*pbr:nullptr);
             if(mg2Catalog&&LaunchSessionMode()==SessionMode::Chokepoint)
                 for(const auto& letter:building->Letters())letter->WriteLeanInventory(*mg2Catalog);
