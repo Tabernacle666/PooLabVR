@@ -208,8 +208,8 @@ private:
     Pose footPose_{};
     bool anchorFoot_{true};
     uint64_t revision_{},lastRevision_{};
-    bool demo_{};
-    int64_t exitTravelStart_{};
+    bool demo_{},releaseBeforeBoard_{};
+    int64_t menuClick_{},exitTravelStart_{};
     XMFLOAT4X4 dismountFrom_{};
 
     static Pose OnFoot(const Motion& state,float height) {
@@ -244,6 +244,19 @@ private:
         };
 
         const auto now=frame.targetDisplayTime;
+        if(!demo_&&frame.focused&&frame.Pressed(actions.quit,0)){
+            if(menuClick_&&now-menuClick_<=2000000000ll)return true;
+            menuClick_=now;
+            if(rider_)rider_->Leave();
+            rider_=nullptr;
+            exitTravelStart_=0;
+            releaseBeforeBoard_=true;
+            footPose_=OnFoot({0.,0.,bounds_.x,bounds_.y,0.},bounds_.z+1.55f);
+            anchorFoot_=true;
+            ++revision_;
+        }
+        if(frame.Analog(actions.grab,0)<.05f&&frame.Analog(actions.grab,1)<.05f)
+            releaseBeforeBoard_=false;
         const auto incomingTransform=transform;
         Slot* previous=rider_;
         Slot* nearby=nullptr;
@@ -275,7 +288,7 @@ private:
                     const double distance=std::hypot(frame.head.p.x-seatX,frame.head.p.z-seatZ);
                     if(distance<closest){closest=distance;nearby=slot.get();}
                 }
-                if(nearby&&!exitTravelStart_){
+                if(nearby&&!releaseBeforeBoard_&&!exitTravelStart_){
                     auto seatTransform=walkingTransform_;
                     FrameInput seated=frame;
                     nearby->Tick(seated,raw,seatTransform,&walkingTransform_);

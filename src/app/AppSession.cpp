@@ -2741,7 +2741,7 @@ LoopResult RunDesktop(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND 
 
 static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,InputSystem& input,JobSystem& jobs,
                         bool demo,const wchar_t* model,const std::wstring& config,
-                        const std::filesystem::path& controlsProfile){
+                        const std::filesystem::path& controlsProfile,const std::wstring& capturePath){
     const bool all=!std::wcscmp(model,L"all");
     const char* name=all?"all":!std::wcscmp(model,L"bike")?"bike":!std::wcscmp(model,L"bigred")?"bigred":"truck";
     SceneData scene;
@@ -2774,13 +2774,16 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
         RenderContributions base;
         VehicleLab::VehicleYard* yard;
     } renderContext{contributions,&vehicle};
-    if(!demo&&(all||std::wcscmp(model,L"truck"))){
+    if(!demo){
         const auto& actions=StandardVrActions();
         const auto primary=input.FindPhysicalControl("primary_click");
         const auto secondary=input.FindPhysicalControl("secondary_click");
         if(!input.SetBooleanSources(actions.vehicleRearBrake,2u,{primary}) ||
            !input.SetBooleanSources(actions.gravity,1u,{primary}) ||
-           !input.SetBooleanSources(actions.shuttle,2u,{secondary}))
+           !input.SetBooleanSources(actions.shuttle,2u,{secondary}) ||
+           !input.SetBooleanSources(actions.capture,1u,{secondary}) ||
+           !input.SetBooleanSources(actions.quit,1u,{input.FindPhysicalControl("menu_click")}) ||
+           !input.SetBooleanSources(actions.recenter,1u,{input.FindPhysicalControl("thumbstick_click")}))
             Fail("Quest vehicle buttons");
     }
     contributions.context=&renderContext;
@@ -2812,6 +2815,7 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
     DiagnosticLine(graphics.StartupCacheReport());
     MarkDiagnosticStartupProgress();
 
+    LiveCapture liveCapture(config,capturePath);
     using EngineAudio=VehicleLab::VehicleEngineAudio;
     std::array<std::unique_ptr<EngineAudio>,3> audio;
     std::array<EngineAudio::Status,3> audioStatus{};
@@ -2840,6 +2844,10 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
         XRFrame frame;
         MarkSession(SessionStage::Begin);
         if(!xr.BeginFrame(frame))continue;
+        if(!demo&&frame.input.focused&&frame.input.Pressed(StandardVrActions().capture,0))
+            liveCapture.Queue();
+        if(const auto saved=liveCapture.Poll();saved&&!*saved)
+            DiagnosticLine("capture_live=echec_ecriture\r\n");
         sessionFrame.store(frame.input.frameId,std::memory_order_relaxed);
         double prepareMs=0.,renderMs=0.;
         const bool wanted=frame.render&&!exitInitiated;
@@ -2873,7 +2881,9 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
                 if(frame.tracked&&xr.AcquireSwapchains(frame)){
                     MarkSession(SessionStage::Render);
                     start=QpcCounter();
+                    liveCapture.Prepare(graphics);
                     graphics.Render(frame);
+                    liveCapture.Submitted(graphics);
                     renderMs=1000.*QpcSeconds(QpcCounter()-start);
                 }
             }
@@ -2939,7 +2949,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         if(!modelLength||modelLength>=std::size(model))Fail("Vehicle selector");
         const bool demo=launchMode==SessionMode::Demo;
         if(demo&&!std::wcscmp(model,L"all"))Fail("Use drive all");
-        const int result=RunVehicleVr(stop,frameSeen,input,jobs,demo,model,config,controlProfile);
+        const int result=RunVehicleVr(stop,frameSeen,input,jobs,demo,model,config,controlProfile,capturePath);
         jobs.Stop();
         return result;
     }
