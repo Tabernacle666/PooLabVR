@@ -212,10 +212,11 @@ struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previ
     XMFLOAT4 targetOrigin,targetFov[MaxViews];
     XMFLOAT4 forestAtmosphere; // fog, dew, insects, terrain height
     XMFLOAT4 forestFogBounds,forestFogStyle; // world XZ mapping; tone, contrast, min Y, Y span
-    XMUINT4 forestFogBinding; // immutable atlas descriptor, bark specular percent, reserved
+    XMUINT4 forestFogBinding; // atlas, bark specular percent, fog altitude cm, glowing firefly count
     XMFLOAT4 forestFogExtension; // center XZ, ground Y, circle radius (+) or square half-side (-)
     XMFLOAT4 weatherPlayer,weatherParams;
     XMFLOAT4 weatherCenters[5],weatherHalves[5];
+    XMFLOAT4 fireflies[10],fireflyScreenBounds[MaxViews]; // compact glowing subset, per-eye UV union
     XMFLOAT4X4 prevDlssVP[2];XMFLOAT4 dlssJitter;XMUINT4 dlssOutput;};
 static_assert(sizeof(Constants)%256==0);
 static_assert(sizeof(Constants)<=16u*D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT);

@@ -438,6 +438,52 @@ float ExtensionFogNoise(float2 p,uint salt){
                      float(ExtensionFogHash(xx^zz^salt)&0xffffffu),a.x),a.y)*scale;
 }
 struct Present {float4 color:SV_Target0;float depth:SV_Depth;};
+// Local bioluminescence in the existing stereo composite. The opaque depth
+// stops the luminous core and atmospheric halo; the nearest surface receives
+// a tiny local tint. No ray queries, additional light clusters or bloom pass.
+float3 FireflyComposite(float3 color,float2 uv,float3 ray,float surfaceDistance,bool hasSurface,uint view){
+    const uint count=min(forestFogBinding.w,10u);
+    [branch]if(count==0u)return color;
+    const float4 bounds=fireflyScreenBounds[view];
+    [branch]if(any(uv<bounds.xy)||any(uv>bounds.zw))return color;
+    const float3 origin=eye[view].xyz;
+    const float3 surface=origin+ray*(hasSurface?surfaceDistance:0.f);
+    float3 glow=0.f;
+    [loop]for(uint index=0u;index<count;++index){
+        const float4 fly=fireflies[index];
+        const float3 delta=fly.xyz-origin;
+        const float along=dot(delta,ray);
+        const float strength=abs(fly.w);
+        const float3 tint=fly.w<0.f?float3(.66f,.025f,1.f):float3(.035f,.36f,1.f);
+        // Core is millimetric, with a low-intensity centimetric optical halo.
+        // Integrate only the segment before the first opaque surface.
+        if(along>0.f){
+            const float perpendicular2=max(0.f,dot(delta,delta)-along*along);
+            if(perpendicular2<.28f*.28f){
+                const float radial=sqrt(perpendicular2);
+                const float halfChord=sqrt(max(0.f,.28f*.28f-perpendicular2));
+                const float segment=max(0.f,min(surfaceDistance,along+halfChord)-max(0.f,along-halfChord));
+                const float core=along<surfaceDistance?1.f-smoothstep(.0015f,.0055f,radial):0.f;
+                const float halo=along<surfaceDistance?.075f*pow(saturate(1.f-radial/.045f),3.f):0.f;
+                const float fog=.19f*saturate(forestAtmosphere.x)*segment/.56f*
+                    pow(saturate(1.f-radial/.28f),2.f);
+                glow+=tint*strength*(2.7f*core+halo+fog);
+            }
+        }
+        if(hasSurface){
+            const float3 offset=surface-fly.xyz;
+            const float d2=dot(offset,offset);
+            if(d2<.22f*.22f){
+                // A local, approximate bounce on visible bark, leaves or
+                // nearby ground, never a light added to the global registry.
+                const float fall=saturate(1.f-sqrt(d2)/.22f);
+                glow+=tint*strength*.095f*fall*fall;
+            }
+        }
+    }
+    return color+glow;
+}
+
 Present Tonemap(Out i){
     // SV_Position is in the full swapchain; UV is local to the cropped scene.
     float2 pixel=i.uv*float2(outputDimensions.xy);
@@ -603,6 +649,8 @@ Present Tonemap(Out i){
         const float grey=lerp(lerp(.018f,.075f,tone),lerp(.13f,.68f,tone),daylight)*SkyAmbient();
         color=lerp(color,grey.xxx,opacity);
     }
+    [branch]if(fixedWorld&&forestFogBinding.w!=0u)
+        color=FireflyComposite(color,uv,fieldRay,distance,z>0.f,i.view);
     color=color*optics.transmission+optics.glow;
     if(spherePair.x!=0u)color=PairMarks(i,color);
     Present o;

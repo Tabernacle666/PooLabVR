@@ -215,10 +215,11 @@ cbuffer Frame:register(b0){
     float4 targetOrigin,targetFov[MaxViews];
     float4 forestAtmosphere; // fog, dew, insects, terrain height
     float4 forestFogBounds,forestFogStyle;
-    uint4 forestFogBinding; // atlas descriptor, bark specular percent, reserved
+    uint4 forestFogBinding; // atlas, bark specular percent, fog altitude cm, glowing firefly count
     float4 forestFogExtension; // center XZ, ground Y, circle radius (+) or square half-side (-)
     float4 weatherPlayer,weatherParams;
     float4 weatherCenters[5],weatherHalves[5];
+    float4 fireflies[10],fireflyScreenBounds[MaxViews];
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];
     float4 dlssJitter;

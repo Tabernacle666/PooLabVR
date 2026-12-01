@@ -1,4 +1,5 @@
 #include "GraphicsInternal.h"
+#include "Fireflies.h"
 #include "../../shaders/debris_layout.hlsli"
 #include <cmath>
 #include <cstring>
@@ -389,7 +390,7 @@ float Halton(uint32_t index,uint32_t base){
             return OASIS_PRISM_VISIBLE(prismSceneMask,category);
         };
         const bool forestExterior=solarSystem&&atmosphere.forestAtmosphere&&xr.input.forestExterior;
-        const bool drawForestInsects=forestExterior&&atmosphere.forestInsects>0.f;
+        const bool drawForestInsects=forestExterior&&atmosphere.forestInsects>0.f&&(!betaSky||elevation>0.f);
         uint32_t staticCount=sceneCache.StaticCount();f.transparentCount=0;bool hasReflections=false;
         if(coreSceneWork){
             auto alpha=[&](uint32_t index,uint32_t mesh,const auto& p){
@@ -401,7 +402,8 @@ float Halton(uint32_t index,uint32_t base){
             }
             hasReflections=!sphereProxy&&staticReflectionCandidates[reflectionProfile];
             for(uint32_t i=0;i<f.dynamicCount;i++){const auto& object=f.objects[i];
-                if(i<f.snapshotCount&&(object.flags&AlphaBlendObject)&&prismCameraVisible(object.flags))
+                if(i<f.snapshotCount&&(object.flags&AlphaBlendObject)&&prismCameraVisible(object.flags)&&
+                   ((object.flags&OASIS_INSTANCE_FOREST_INSECTS)==0u||!betaSky||drawForestInsects))
                     alpha(staticCount+i,object.mesh,object.positionRadius);
                 if(!sphereProxy&&!(object.flags&128u)&&!hasReflections&&object.material<surfaceData.size())
                     hasReflections=SurfaceMayReflect(surfaceData[object.material],reflectionProfile);
@@ -667,7 +669,7 @@ float Halton(uint32_t index,uint32_t base){
         c.atmosphereColor={atmosphere.color.x,atmosphere.color.y,atmosphere.color.z,atmosphere.density};
         c.atmosphereParams={-1.f,1.f,0,0};
         c.forestAtmosphere=forestExterior?XMFLOAT4{std::max(0.f,atmosphere.forestFog),
-            std::max(0.f,atmosphere.forestDew),std::max(0.f,atmosphere.forestInsects),xr.input.forestGroundY}:XMFLOAT4{};
+            std::max(0.f,atmosphere.forestDew),drawForestInsects?std::max(0.f,atmosphere.forestInsects):0.f,xr.input.forestGroundY}:XMFLOAT4{};
         c.weatherPlayer={xr.input.head.p.x,xr.input.head.p.y,xr.input.head.p.z,atmosphere.center.y};
         c.weatherParams={betaSky?std::clamp(atmosphere.weatherRadius,3.f,112.f):0.f,
             std::clamp(atmosphere.weatherIntensity,0.f,1.f),atmosphere.weatherRain>0.f?std::clamp(atmosphere.weatherRain,0.f,1.f):-std::clamp(atmosphere.weatherSnow,0.f,1.f),float(xr.input.weatherTime)};
@@ -680,6 +682,51 @@ float Halton(uint32_t index,uint32_t base){
         c.forestFogBinding={forestFogTexture==Invalid?Invalid:Physical(textures[forestFogTexture].descriptor),
             uint32_t(std::lround(100.f*atmosphere.forestBarkSpecular)),
             betaSky?uint32_t(std::lround(100.f*std::clamp(atmosphere.forestFogAltitude,0.f,4.f))):0u,0u};
+        // Exactly ten local flights during the unlit horizon interval. Publish
+        // only the glowing subset; typically one or two, no dynamic lights.
+        const float heightAboveGround=xr.input.head.p.y-xr.input.forestGroundY;
+        if(betaSky&&forestExterior&&!solarLightActive&&moon<=0.f&&
+           heightAboveGround>=0.f&&heightAboveGround<=4.f){
+            const auto head=xr.input.head.p;
+            for(unsigned i=0;i<Fireflies::Count;++i){
+                const auto fly=Fireflies::Evaluate(i,xr.input.weatherTime,-heightAboveGround);
+                if(std::abs(fly.flash)<=.0001f)continue;
+                c.fireflies[c.forestFogBinding.w++]={head.x+fly.x,head.y+fly.y,head.z+fly.z,fly.flash};
+            }
+            // Conservative projection of each influence cube (8 corners).
+            // The present shader runs only inside the visible union. If a cube
+            // intersects the near plane, fail open, never clip its glow.
+            for(uint32_t view=0;view<xr.viewCount;++view){
+                XMFLOAT4 bounds{1.f,1.f,0.f,0.f};
+                const auto matrix=XMLoadFloat4x4(&c.vp[view]);
+                for(uint32_t i=0;i<c.forestFogBinding.w;++i){
+                    const auto& fly=c.fireflies[i];
+                    XMFLOAT4 box{1.e6f,1.e6f,-1.e6f,-1.e6f};
+                    bool crossesNear=false,hasFront=false;
+                    for(unsigned corner=0;corner<8;++corner){
+                        constexpr float radius=Fireflies::GlowReach;
+                        XMFLOAT4 clip;
+                        XMStoreFloat4(&clip,XMVector4Transform(XMVectorSet(
+                            fly.x+((corner&1u)?radius:-radius),
+                            fly.y+((corner&2u)?radius:-radius),
+                            fly.z+((corner&4u)?radius:-radius),1.f),matrix));
+                        if(clip.w<=.01f){crossesNear=true;continue;}
+                        hasFront=true;
+                        const float u=.5f+.5f*clip.x/clip.w,v=.5f-.5f*clip.y/clip.w;
+                        box.x=std::min(box.x,u);box.y=std::min(box.y,v);
+                        box.z=std::max(box.z,u);box.w=std::max(box.w,v);
+                    }
+                    if(!hasFront)continue;
+                    if(crossesNear){bounds={0.f,0.f,1.f,1.f};break;}
+                    if(box.z<0.f||box.w<0.f||box.x>1.f||box.y>1.f)continue;
+                    bounds.x=std::min(bounds.x,std::clamp(box.x-.01f,0.f,1.f));
+                    bounds.y=std::min(bounds.y,std::clamp(box.y-.01f,0.f,1.f));
+                    bounds.z=std::max(bounds.z,std::clamp(box.z+.01f,0.f,1.f));
+                    bounds.w=std::max(bounds.w,std::clamp(box.w+.01f,0.f,1.f));
+                }
+                c.fireflyScreenBounds[view]=bounds;
+            }
+        }
         auto lightFor=[&](const AtmosphereSettings& profile){
             uint32_t best=0u;
             if(paired){

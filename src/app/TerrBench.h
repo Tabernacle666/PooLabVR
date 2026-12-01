@@ -218,6 +218,9 @@ public:
                 scene.count=uint32_t(scene.objects.size());
             }
             if(!c.swarmSource_||!c.atmosphere_||c.atmosphere_->forestInsects<=0.f||!input.forestExterior)return;
+            // BETA flies are diurnal. Same astronomical horizon as the renderer.
+            const auto sun=OasisSunPosition(std::max(0.,input.solarTime));
+            if(c.atmosphere_->betaDayNight&&sun.y<=c.atmosphere_->center.y)return;
             const float aboveGround=input.head.p.y-input.forestGroundY;
             if(aboveGround<0.f||aboveGround>4.f)return;
             const auto& source=*c.swarmSource_;
