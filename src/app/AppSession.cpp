@@ -2171,6 +2171,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::optional<WeatherAudio> weatherAudio;
     if(betaMode)weatherAudio.emplace();
     std::optional<double> weatherEpoch;
+    double previousRainClock=0.;
+    float shuttleRainPhase=0.f;
     if(solarCalibration||shuttleCalibration||passageCalibration)calibration->StartSolarSystem();
     const auto sessionMode=LaunchSessionMode();
     const bool sessionTour=IsSessionForwardTour(sessionMode)&&scene.solarSystem&&!automated&&building;
@@ -2476,6 +2478,15 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const double now=frame.input.targetDisplayQpc?QpcSeconds(frame.input.targetDisplayQpc):frame.input.time;
             if(!weatherEpoch&&now>0.)weatherEpoch=now;
             frame.input.weatherTime=weatherEpoch?std::max(0.,now-*weatherEpoch):0.;
+            const double rainDt=std::clamp(frame.input.weatherTime-previousRainClock,0.,.1);
+            previousRainClock=frame.input.weatherTime;
+            // Accumulate four discrete impacts, then complete the mechanical cycle.
+            // The phase is shared by both eyes and resets when rain stops.
+            if(atmosphere.weatherRain>0.f){
+                const float rate=shuttleRainPhase<4.f?(.5f+2.5f*std::clamp(atmosphere.weatherRain,0.f,1.f)):2.5f;
+                shuttleRainPhase=std::fmod(shuttleRainPhase+float(rainDt)*rate,7.f);
+            }else shuttleRainPhase=0.f;
+            frame.input.shuttleRainPhase=shuttleRainPhase;
             if(!exitInitiated)terrFlora->UpdateFireflyFlights(frame.input,world,*building);
             if(weatherAudio)weatherAudio->Update(frame.input,atmosphere,*terrFlora,*building,!exitInitiated);
             if(shuttle.Active()){

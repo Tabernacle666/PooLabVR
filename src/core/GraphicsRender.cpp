@@ -683,6 +683,7 @@ float Halton(uint32_t index,uint32_t base){
             uint32_t(std::lround(100.f*atmosphere.forestBarkSpecular)),
             betaSky?uint32_t(std::lround(100.f*std::clamp(atmosphere.forestFogAltitude,0.f,4.f))):0u,0u};
         if(betaSky){
+            c.shuttleRainCycle={xr.input.shuttleRainPhase,0.f,0.f,0.f};
             for(const auto& lamp:visualFrame.lights)if(lamp.id>=0x75003100u&&lamp.id<=0x75003101u){
                 const auto i=lamp.id-0x75003100u;
                 c.shuttleLamp[i]={lamp.position.x,lamp.position.y,lamp.position.z,lamp.power/10500.f};

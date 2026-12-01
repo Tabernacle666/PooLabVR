@@ -765,13 +765,40 @@ bool InteriorFloorCameraCertainlyOutside(){
     }
     return true;
 }
-// Small flowing droplet glints on the shuttle canopy, gated by rain and roof lamps.
-float ShuttleCanopyRain(Out i){
-    [branch]if(i.receiver<0x50032000u||i.receiver>=0x50032100u||weatherParams.z<=0.f||shuttleLamp[0].w+shuttleLamp[1].w<=0.f)return 0.f;
-    const float2 q=i.uv*float2(100.f,52.f);const float2 cell=floor(q);
+// Surface-local canopy cycle: four impacts, a dark blade and a wet bubble wake.
+void ApplyShuttleCanopyRain(Out i,inout float3 rgb,inout float alpha){
+    [branch]if(i.receiver<0x50032000u||i.receiver>=0x50032100u||weatherParams.z<=0.f)return;
+    const float2 uv=i.uv;
+    const float phase=shuttleRainCycle.x;
+    const float sweep=saturate(phase-4.f);
+    const float bladeX=lerp(-.035f,1.035f,phase<5.f?sweep:saturate(6.f-phase));
+    float wet=0.f;
+    [unroll]for(uint k=0u;k<4u;++k){
+        const float impact=float(k)+1.f;
+        const float age=phase-impact;
+        const float2 seed=float2(.19f+.20f*float(k),.27f+.43f*frac(.37f+float(k)*.6180339f));
+        const float2 center=seed+float2(.015f*max(0.f,age),-.012f*max(0.f,age));
+        const float cleared=step(center.x,lerp(-.035f,1.035f,sweep));
+        const float2 d=(uv-center)*float2(1.f,1.3f);
+        const float radius=length(d);
+        const float splash=.010f+.027f*saturate(age*6.f);
+        const float ring=1.f-smoothstep(.002f,.005f,abs(radius-splash));
+        const float body=1.f-smoothstep(.008f,.023f,radius);
+        wet+=step(0.f,age)*(1.f-cleared)*(.45f*body+.55f*ring);
+    }
+    const float2 q=uv*float2(160.f,90.f);
+    const float2 cell=floor(q);
     const float seed=frac(sin(dot(cell,float2(12.9898f,78.233f)))*43758.5453f);
-    const float2 d=float2(frac(q.x)-seed,frac(q.y-weatherParams.w*(.25f+.5f*seed))-.5f);
-    return step(seed,weatherParams.z)*(.16f+.45f*seed)*(1.f-smoothstep(.04f,.15f,length(d*float2(1.f,.22f))));
+    const float ring=1.f-smoothstep(.025f,.075f,abs(length(frac(q)-.5f)-(.12f+.15f*seed)));
+    const float bubbleAge=phase-4.f-saturate((uv.x+.035f)/1.07f);
+    const float bubbles=step(0.f,bubbleAge)*(1.f-smoothstep(0.f,1.8f,bubbleAge))*step(.72f,seed)*ring;
+    const float light=.35f+.65f*saturate(nativeSky.w+shuttleLamp[0].w+shuttleLamp[1].w);
+    const float water=saturate(wet+.35f*bubbles);
+    rgb+=float3(.65f,.82f,1.f)*water*light;
+    alpha=max(alpha,.38f*water);
+    const float blade=step(4.f,phase)*(1.f-step(6.f,phase))*(1.f-smoothstep(.006f,.011f,abs(uv.x-bladeX)))*smoothstep(.02f,.05f,uv.y)*(1.f-smoothstep(.95f,.98f,uv.y));
+    rgb=lerp(rgb,float3(.025f,.028f,.030f)*light,blade);
+    alpha=max(alpha,.94f*blade);
 }
 // The prepass writes depth. Color passes only read it, including alpha-masked surfaces.
 [earlydepthstencil]
@@ -887,7 +914,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         // the pane supplies the interior. Neither streaming nor distance
         // may substitute a painted room, silhouette or opaque proxy.
         pane.direct=glass;
-        pane.direct.rgb+=float3(.65f,.82f,1.f)*ShuttleCanopyRain(i);
+        ApplyShuttleCanopyRain(i,pane.direct.rgb,pane.direct.a);
         pane.reflection=float4(0,0,0,pane.direct.a);
         return pane;
     }
@@ -913,7 +940,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         ColorOut glass;
         glass.direct=float4(AuthorColor(s,sheen*glassTexture.rgb)*(.40f+.60f*edge)*(1.f+.4f*s.metallicBias)+emission,
             saturate(glassTexture.a*s.opacity.w*(crtGlass?.073f+.36f*edge+.12f*panelGlint:.085f+.53f*edge+.18f*sunGlint)));
-        if(!crtGlass)glass.direct.rgb+=float3(.65f,.82f,1.f)*ShuttleCanopyRain(i);
+        if(!crtGlass)ApplyShuttleCanopyRain(i,glass.direct.rgb,glass.direct.a);
         glass.reflection=float4(0,0,0,glass.direct.a);
         return glass;
     }
@@ -1123,7 +1150,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
             reflection*=weight*detail;
         }
     }
-    color+=float3(.65f,.82f,1.f)*ShuttleCanopyRain(i);
+    ApplyShuttleCanopyRain(i,color,alpha);
     ColorOut output;output.direct=float4(color,saturate(alpha));output.reflection=float4(reflection,s.extra.y==2?saturate(alpha):(reflective?1:0));return output;
 }
 #endif

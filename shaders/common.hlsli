@@ -221,6 +221,7 @@ cbuffer Frame:register(b0){
     float4 weatherCenters[5],weatherHalves[5];
     float4 fireflies[10],fireflyScreenBounds[MaxViews];
     float4 shuttleLamp[2],shuttleLampAxis[2],shuttleWash[4],shuttleWashAxis;
+    float4 shuttleRainCycle;
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];
     float4 dlssJitter;

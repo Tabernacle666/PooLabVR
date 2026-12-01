@@ -91,6 +91,7 @@ struct FrameInput {
     bool forestExterior{};
     float forestGroundY{};
     double weatherTime{}; // common BETA weather clock, independent of frame cadence
+    float shuttleRainPhase{}; // four impacts, outward wipe, return and bubble decay
     std::array<XMFLOAT4,10> fireflyFlights{}; // world positions and original signed pulse, CPU only
     bool fireflyFlightsPrepared{};
     std::array<XMFLOAT4,4> shuttleWash{}; // fan world position, normalized RPM
