@@ -3,6 +3,7 @@
 #include "TerrBench.h"
 #include <xaudio2.h>
 #if __has_include(<hrtfapoapi.h>)
+#include <xapo.h> // IXAPO must be declared before the HRTF factory header.
 #include <hrtfapoapi.h>
 #define OASIS_WEATHER_NATIVE_HRTF 1
 #else

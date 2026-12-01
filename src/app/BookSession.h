@@ -101,7 +101,7 @@ public:
     static bool Enabled(){return GetEnvironmentVariableW(L"OASIS_FABLES_ASSET",nullptr,0)!=0;}
 
     BookSession(SceneData& scene,const Pose& eye,float ground):ground_(ground) {
-        auto book=LoadSceneGLTF(Asset(),true,false);
+        auto book=LoadSceneGLTF(Asset(),true);
         if(book.meshNodeNames.size()!=book.objects.size())Fail("Fables mesh nodes");
         const auto bookPart=[&](std::string_view name){
             const auto found=std::find(book.meshNodeNames.begin(),book.meshNodeNames.end(),name);
