@@ -181,6 +181,8 @@ void Graphics::SetAtmosphere(const AtmosphereSettings& settings){
        !std::isfinite(settings.windVolume)||settings.windVolume<0.f||settings.windVolume>1.f||
        !std::isfinite(settings.rainVolume)||settings.rainVolume<0.f||settings.rainVolume>1.f||
        !std::isfinite(settings.audioTail)||settings.audioTail<0.f||settings.audioTail>30.f)Fail("Invalid weather audio/cycle setting");
+    if(!std::isfinite(settings.skyCycle)||settings.skyCycle<.25f||settings.skyCycle>4.f||
+       !std::isfinite(settings.skyHour)||settings.skyHour<0.f||settings.skyHour>24.f)Fail("Invalid sky setting");
     const auto& film=settings.film;
     const float filmValues[]{film.patternSpeed,film.opacity,film.deformation,film.glitter,
         film.glitterWidth,film.waveStrength,film.waveSpeed,film.waveDuration};
@@ -205,6 +207,10 @@ bool Graphics::CapturePending()const{
     return capture.requested||capture.recorded||capture.failed;
 }
 std::future<bool> Graphics::FinishCaptureAsync(){return impl_->FinishCaptureAsync();}
+OrbitGpuMetrics Graphics::GetOrbitGpuMetrics()const{
+    const auto& sample=impl_->orbitGpuMetrics;
+    return sample.frame&&impl_->frameNumber>=sample.frame&&impl_->frameNumber-sample.frame<=120u?sample:OrbitGpuMetrics{};
+}
 GraphicsMetrics Graphics::GetMetrics()const{
     const auto budget=impl_->managedMemory.Budget();
     return {impl_->hudFps,budget.usage,budget.budget,impl_->width,impl_->height};

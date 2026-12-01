@@ -41,8 +41,10 @@ struct alignas(256) OrbitConstants {
     std::array<XMUINT4,4> shellInfo,shellRight;
     std::array<XMFLOAT4,80> shellHistory;
     XMFLOAT4 shellTelemetry;
+    std::array<XMFLOAT4,80> shellGpuHistory;
+    XMFLOAT4 shellSky;
 };
-static_assert(MaxViews==4&&sizeof(OrbitConstants)==2560);
+static_assert(MaxViews==4&&sizeof(OrbitConstants)==3840);
 
 XMFLOAT2 NeedleDirection(float percent){
     constexpr float pi=3.14159265f;
@@ -257,6 +259,7 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
     constants.shellMeta=display.shellMeta;constants.shellContext=display.shellContext;
     constants.shellRows=display.shellRows;constants.shellInfo=display.shellInfo;constants.shellRight=display.shellRight;
     constants.shellHistory=display.shellHistory;constants.shellTelemetry=display.shellTelemetry;
+    constants.shellGpuHistory=display.shellGpuHistory;constants.shellSky=display.shellSky;
     result.orbit=write(PhosphorOrbitModel(*left,units),constants);
     return result;
 }

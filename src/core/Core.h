@@ -86,6 +86,7 @@ struct FrameInput {
     uint64_t frameId{},trackingRevision{};int64_t targetDisplayTime{},targetDisplayQpc{};double time{};Pose head;uint32_t actionCount{};std::array<InputActionState,MaxActions> actions{};bool focused{};
     float sceneUnitsPerMeter{1.f},farClipMeters{FarZ};
     double solarTime{-1.};
+    double skyTime{-1.}; // independent BETA light clock; negative uses solarTime
     std::array<MembraneCrossing,4> crossings{};
     uint32_t crossingCount{},insideSphere{Invalid};
     bool forestExterior{};

@@ -18,6 +18,8 @@ cbuffer OrbitFrame : register(b0) {
     uint4 shellInfo[4],shellRight[4];
     float4 shellHistory[80];
     float4 shellTelemetry;
+    float4 shellGpuHistory[80];
+    float4 shellSky;
 };
 cbuffer OrbitDraw : register(b1) {
     uint vertexDescriptor;
@@ -390,19 +392,37 @@ float3 ShellPanel(float2 p,float3 green,float3 amber){
         const float2 e=float2(107.f*sin(a),-107.f*cos(a));
         c+=amber*(DemoSegment(p,pivot,pivot+e)+DemoSegment(p,pivot,pivot+float2(-e.x,e.y)));
         c+=green*.6f*DemoSegment(p,pivot,pivot+float2(0,-110));
+    }else if(shellMeta.z==0u&&(shellContext.z&64u)!=0u&&shellSky.x>=0.f){
+        const float2 center=float2(328,112);
+        const float phase=(shellSky.x-12.f)*Pi/12.f;
+        const float2 sun=center+float2(sin(phase)*72.f,-cos(phase)*72.f);
+        const float2 moon=center-(sun-center);
+        c+=green*.35f*Line(length(p-center)-72.f,.7f);
+        c+=green*.65f*DemoSegment(p,center-float2(105,0),center+float2(105,0));
+        c+=amber*(Line(length(p-sun)-9.f,1.f)+.5f*shellSky.z*step(length(p-sun),8.f));
+        c+=float3(.55f,.73f,1.f)*(Line(length(p-moon)-7.f,1.f)+.5f*shellSky.w*step(length(p-moon),6.f));
+        c+=green*Number(p,float2(290,106),shellSky.x,1.6f,2u,false);
     }else if(graph||kind==7u||(kind==6u&&feature==WeatherIntensityFeature)){
         const bool weather=kind==6u&&!graph;
         if(p.x>=202.f&&p.x<=454.f&&p.y>=43.f&&p.y<=175.f){
             const float t=(p.x-202.f)/252.f;
             const float j=t*79.f;
             const uint index=min((uint)j,78u);
-            const float4 a=shellHistory[index],b=shellHistory[index+1u];
+            const bool gpuGraph=(shellContext.z&16u)!=0u;
+            const bool splitGpu=(shellContext.z&32u)!=0u;
+            const float4 a=gpuGraph?shellGpuHistory[index]:shellHistory[index];
+            const float4 b=gpuGraph?shellGpuHistory[index+1u]:shellHistory[index+1u];
             const float4 v=lerp(a,b,saturate(j-index));
             const float maximum=weather?200.f:56.f;
             c+=green*.18f*(Line(frac((p.y-43.f)/33.f)*33.f,.6f)+Line(frac((p.x-202.f)/42.f)*42.f,.6f));
             if((shellContext.z&8u)!=0u){
                 if(weather){
                     if(a.w>=0.f&&b.w>=0.f)c+=green*Line(p.y-(175.f-132.f*saturate(v.w*.5f)),1.3f);
+                }else if(gpuGraph){
+                    if(splitGpu){
+                        if(a.y>=0.f&&b.y>=0.f)c+=green*Line(p.y-(175.f-132.f*saturate(v.y/maximum)),1.3f);
+                        if(a.z>=0.f&&b.z>=0.f)c+=amber*Line(p.y-(175.f-132.f*saturate(v.z/maximum)),1.0f);
+                    }else if(a.x>=0.f&&b.x>=0.f)c+=green*Line(p.y-(175.f-132.f*saturate(v.x/maximum)),1.3f);
                 }else{
                     if(a.x>=0.f&&b.x>=0.f)c+=green*Line(p.y-(175.f-132.f*saturate(v.x/maximum)),1.3f);
                     if(a.y>=0.f&&b.y>=0.f)c+=amber*Line(p.y-(175.f-132.f*saturate(v.y/maximum)),1.0f);
@@ -414,7 +434,7 @@ float3 ShellPanel(float2 p,float3 green,float3 amber){
                 }
             }
         }
-        c+=green*.8f*Word(p,float2(206,34),weather?uint4(0x4c454552u,0u,0u,0u):uint4(0x2f425553u,0x20555043u,0x3032u,0u),1.25f);
+        c+=green*.8f*Word(p,float2(206,34),weather?uint4(0x4c454552u,0u,0u,0u):(shellContext.z&16u)!=0u?((shellContext.z&32u)!=0u?uint4(0x45524944u,0x43205443u,0x55504d4fu,0x4554u):uint4(0x20555047u,0x2058414du,0x454c4946u,0u)):uint4(0x2f425553u,0x20555043u,0x3032u,0u),1.25f);
         c+=amber*.8f*Word(p,float2(206,178),weather?uint4(0x303032u,0u,0u,0u):uint4(0x4d203635u,0x53u,0u,0u),1.15f);
     }else if(kind==6u||kind==3u){
         if(p.x>=202.f&&p.x<=454.f&&p.y>=43.f&&p.y<=175.f){

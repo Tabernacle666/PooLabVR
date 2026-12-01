@@ -8,13 +8,13 @@ enum class OrbitFeature : uint32_t {
     None, FogDensity, DlssScale, PatternSpeed, Opacity, Deformation,
     Glitter, GlitterWidth, WaveStrength, WaveSpeed, WaveDuration,
     SceneReflections, Antialiasing, PeripheralShading, SolarVisibility,
-    ForestFog, ForestDew, ForestInsects, ForestFogTone, ForestFogContrast, ForestBarkSpecular, WeatherRadius, WeatherIntensity, WeatherRain, WeatherSnow, ForestFogAltitude, MoonTint, WeatherCycle, WindVolume, RainVolume, AudioTail, Count
+    ForestFog, ForestDew, ForestInsects, ForestFogTone, ForestFogContrast, ForestBarkSpecular, WeatherRadius, WeatherIntensity, WeatherRain, WeatherSnow, ForestFogAltitude, MoonTint, WeatherCycle, WindVolume, RainVolume, AudioTail, SkyCycle, SkyHour, Count
 };
 inline constexpr uint32_t OrbitFeatureCount=uint32_t(OrbitFeature::Count)-1u;
 inline constexpr uint32_t OrbitVisibleRows=8u;
-static_assert(uint32_t(OrbitFeature::Count)<=32u);
+static_assert(uint32_t(OrbitFeature::Count)<=64u);
 
-constexpr uint32_t OrbitFeatureBit(OrbitFeature feature){return 1u<<uint32_t(feature);}
+constexpr uint64_t OrbitFeatureBit(OrbitFeature feature){return uint64_t{1}<<uint32_t(feature);}
 
 struct OrbitControlZone {
     OrbitControl control;
@@ -33,7 +33,8 @@ inline constexpr std::array<OrbitControlZone,5> OrbitControlZones{{
 }};
 
 struct OrbitDisplay {
-    uint32_t features{},rows{},rowsHigh{},color{};
+    uint64_t features{};
+    uint32_t rows{},rowsHigh{},color{};
     OrbitFeature selected{},lastTouched{};
     OrbitControl hover{},locked{};
     float selectAngle{},adjustAngle{},colorTravel{},setTravel{};
@@ -51,6 +52,8 @@ struct OrbitDisplay {
     // adjustment request flag, physical weather intensity. Negative = unavailable.
     std::array<XMFLOAT4,80> shellHistory{};
     XMFLOAT4 shellTelemetry{-1.f,-1.f,-1.f,-1.f};
+    std::array<XMFLOAT4,80> shellGpuHistory{};
+    XMFLOAT4 shellSky{-1.f,0.f,0.f,0.f};
 };
 
 inline std::optional<Pose> VrGlovePose(const PoseActionState& grip,uint32_t hand){

@@ -126,7 +126,8 @@ float Halton(uint32_t index,uint32_t base){
         outputFrame.sphereLevels[0]=SphereRepresentation::Geometry;
         PublishFrameObjects(f);
         auto& xr=outputFrame;
-        const auto sun=solarSystem?OasisSunPosition(std::max(0.,xr.input.solarTime)):XMFLOAT3{};
+        const double lightTime=xr.input.skyTime>=0.?xr.input.skyTime:xr.input.solarTime;
+        const auto sun=solarSystem?OasisSunPosition(std::max(0.,lightTime)):XMFLOAT3{};
 
         const bool sphereProxy=false;
         auto atmosphere=SphereAtmosphere(0u);
@@ -141,6 +142,8 @@ float Halton(uint32_t index,uint32_t base){
         const float daylight=betaSky?smooth(0.f,.045f,elevation):1.f;
         const float moon=betaSky?smooth(.035f,.080f,-elevation):0.f;
         const float skyAmbient=daylight+.045f*moon;
+        if(betaSky)xr.orbitSky={float(std::fmod(12.+24.*std::max(0.,lightTime)/SolarOrbits[0].period,24.)),
+            XMConvertToDegrees(std::asin(std::clamp(elevation,-1.f,1.f))),daylight,moon};
         const float lunarTint=std::clamp(atmosphere.moonTint,0.f,1.f);
         // Same direction as the visible disc in CompositeMoon, one global light at a time.
         const auto lunarPosition=Sub(Scale(SpectacleCenter,2.f),sceneSun);

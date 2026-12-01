@@ -2180,6 +2180,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(betaMode)weatherAudio.emplace();
     std::optional<double> weatherEpoch;
     double weatherIntensityClock=0.;
+    double skyClock=0.,previousSkySource=-1.;
+    float previousSkyHour=atmosphere.skyHour;
+    bool skyClockInitialized=false;
     double previousRainClock=0.;
     float shuttleRainPhase=0.f;
     double weatherDriftX=0.,weatherDriftZ=0.;
@@ -2491,6 +2494,22 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             terrFlora->UpdateFreeplay(world,*building,frame.input.head.p);
         if(building&&scene.solarSystem)building->AtmosphereContext(frame.input,betaMode);
         if(betaMode){
+            // Only the analytic light uses this clock; leave vehicle and world time alone.
+            if(frame.input.solarTime>=0.){
+                const double source=frame.input.solarTime,period=SolarOrbits[0].period;
+                const auto phaseSeconds=[&](float hour){return std::fmod((double(hour)+12.)*period/24.,period);};
+                if(!skyClockInitialized){
+                    skyClock=source;
+                    if(profile.Effective(OrbitFeature::SkyHour))skyClock=phaseSeconds(atmosphere.skyHour);
+                    skyClockInitialized=true;
+                }else if(std::abs(atmosphere.skyHour-previousSkyHour)>.0001f){
+                    skyClock=std::floor(skyClock/period)*period+phaseSeconds(atmosphere.skyHour);
+                }else if(source>=previousSkySource)skyClock+=(source-previousSkySource)*double(atmosphere.skyCycle);
+                previousSkySource=source;
+                frame.input.skyTime=skyClock;
+                atmosphere.skyHour=float(std::fmod(12.+24.*skyClock/period,24.));
+                previousSkyHour=atmosphere.skyHour;
+            }
             const double now=frame.input.targetDisplayQpc?QpcSeconds(frame.input.targetDisplayQpc):frame.input.time;
             if(!weatherEpoch&&now>0.)weatherEpoch=now;
             frame.input.weatherTime=weatherEpoch?std::max(0.,now-*weatherEpoch):0.;
@@ -2601,7 +2620,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(sessionTour&&sessionTraceEnabled)sessionTrace.LogDepthMode(graphics);
         timing.ms[DlssDiagnosticCapture::End]=dlssTrace.Elapsed(started);
         timing.submitted=frame.submitted;
-        if(orbitTelemetry)orbit.RecordFrame(graphics,frame.input,frame.submitted&&!frame.captureOnly,frame.headValid,orbitRenderCpuMs,world.Count());
+        if(orbitTelemetry)orbit.RecordFrame(graphics,frame,orbitRenderCpuMs,world.Count());
         {
             if(sessionTraceEnabled)MarkSession(SessionStage::Options);
             const auto before=dlssTrace.enabled||automatedDlss?graphics.GetDlssDiagnostic():DlssDiagnosticState{};

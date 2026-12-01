@@ -324,6 +324,7 @@ struct Graphics::Impl : GpuDomainServices {
     int64_t hudStart{};
     uint64_t hudFrames{};
     float hudFps{-1};
+    OrbitGpuMetrics orbitGpuMetrics;
     float cpuPrepareMs{};
     enum class TimingPath { Sky, Relief, Local, Native, Count };
     struct FrameCost { uint64_t frame{}; float ms{-1.f}; };

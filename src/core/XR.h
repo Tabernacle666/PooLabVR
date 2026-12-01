@@ -43,6 +43,7 @@ struct XRFrame {
     std::array<SphereRepresentation,SpectacleSphereCount> sphereLevels{};
     std::array<uint32_t,MaxViews> visibleSpheres{};
     uint32_t cameraTiles{},cameraInstances{};
+    XMFLOAT4 orbitSky{-1.f,0.f,0.f,0.f};
     bool sceneRaster{},sphereInView{};
     uint32_t forestPages{},forestClusters{},forestTriangles{},forestGeometryBytes{},forestRayPages{};
     Mg2RayBackend forestRayBackend{};

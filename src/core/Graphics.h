@@ -36,6 +36,10 @@ struct BuildingImpact {
     uint64_t geometryRevision{},reserved{};
 };
 static_assert(sizeof(BuildingImpact)==64);
+struct OrbitGpuMetrics {
+    uint64_t frame{};
+    float queueMaxMs{-1.f},directMs{-1.f},computeMs{-1.f};
+};
 struct GraphicsMetrics {
     float fps{-1};
     uint64_t vramUsed{},vramBudget{};
@@ -130,6 +134,7 @@ struct AtmosphereSettings {
     float forestFogAltitude{},moonTint{.5f}; // BETA: metres, ash to pale blue
     // Unit multipliers preserve the existing weather/audio defaults.
     float weatherCycle{1.f},windVolume{1.f},rainVolume{1.f},audioTail{17.f};
+    float skyCycle{1.f},skyHour{12.f};
     std::array<XMFLOAT4,5> weatherCenters{},weatherHalves{};
     bool betaDayNight{}; // Product-only horizon, local fog and nocturnal sky.
 };
@@ -267,6 +272,7 @@ public:
     bool CapturePending()const;
     std::future<bool> FinishCaptureAsync();
     GraphicsMetrics GetMetrics()const;
+    OrbitGpuMetrics GetOrbitGpuMetrics()const;
 
     ID3D12Device* Device()const;
     ID3D12RootSignature* BindlessRootSignature()const;

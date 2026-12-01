@@ -57,6 +57,8 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"wind_volume",0.f,1.f,.05f,nullptr,&AtmosphereSettings::windVolume,true},
     {"rain_volume",0.f,1.f,.05f,nullptr,&AtmosphereSettings::rainVolume,true},
     {"weather_audio_tail",0.f,30.f,1.f,nullptr,&AtmosphereSettings::audioTail,true},
+    {"sky_cycle",.25f,4.f,.05f,nullptr,&AtmosphereSettings::skyCycle,true},
+    {"sky_hour",0.f,24.f,.25f,nullptr,&AtmosphereSettings::skyHour,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -401,6 +403,8 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     display_.rows=display_.rowsHigh=0u;
     const uint32_t first=std::min(selected,count>OrbitVisibleRows?count-OrbitVisibleRows:0u);
     for(uint32_t i=0;i<OrbitVisibleRows&&first+i<count;++i){
+        // Legacy rows are only five bits; the current menu uses shellRows.
+        if(uint32_t(active[first+i])>=32u)continue;
         if(i<6u)display_.rows|=uint32_t(active[first+i])<<(5u*i);
         else display_.rowsHigh|=uint32_t(active[first+i])<<(5u*(i-6u));
     }
@@ -442,7 +446,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     }
     const auto user=UserValue(feature);
     auto normalize=[&](float v){return maximum>minimum?std::clamp((v-minimum)/(maximum-minimum),0.f,1.f):0.f;};
-    const bool percent=(setting.exterior&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail)||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
+    const bool percent=(setting.exterior&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour)||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
         feature==OrbitFeature::WaveStrength;
     const float magnitude=setting.exterior?std::abs(live):live;
     display_.value=percent?100.f*magnitude:magnitude;
@@ -571,14 +575,21 @@ void OrbitTool::OpenEditorPage(){
     }
 }
 
-void OrbitTool::RecordFrame(Graphics& graphics,const FrameInput& input,bool submitted,bool headValid,float renderCpuMs,uint64_t residentCount){
-    playerValid_=headValid;
-    if(headValid)playerPosition_=input.head.p;
+void OrbitTool::RecordFrame(Graphics& graphics,const XRFrame& frame,float renderCpuMs,uint64_t residentCount){
+    const auto& input=frame.input;
+    playerValid_=frame.headValid;
+    if(frame.headValid)playerPosition_=input.head.p;
     residentCount_=residentCount;
     physicalWeather_=input.weatherPhysicalIntensity;
     const auto wind=Weather::MeanWind(physicalWeather_,input.weatherTime);
     windSpeed_=Weather::Len(wind);
-    if(!submitted)return;
+    if(!frame.submitted||frame.captureOnly)return;
+    cameraInstances_=frame.cameraInstances;cameraTiles_=frame.cameraTiles;
+    forestTriangles_=frame.forestTriangles;forestClusters_=frame.forestClusters;
+    display_.shellSky=frame.orbitSky;
+    const auto gpu=graphics.GetOrbitGpuMetrics();
+    gpuLatest_={gpu.queueMaxMs,gpu.directMs,gpu.computeMs,0.f};
+    gpuPeak_.x=std::max(gpuPeak_.x,gpuLatest_.x);gpuPeak_.y=std::max(gpuPeak_.y,gpuLatest_.y);gpuPeak_.z=std::max(gpuPeak_.z,gpuLatest_.z);
     const auto now=QpcCounter();
     const float interval=lastSubmit_?float(1000.*QpcSeconds(now-lastSubmit_)):-1.f;
     lastSubmit_=now;
@@ -589,13 +600,16 @@ void OrbitTool::RecordFrame(Graphics& graphics,const FrameInput& input,bool subm
     const auto metrics=graphics.GetMetrics();
     vramUsed_=metrics.vramUsed;vramBudget_=metrics.vramBudget;
     history_[historyNext_]={peakInterval_,peakRender_,historyMark_?1.f:0.f,physicalWeather_};
+    gpuHistory_[historyNext_]=gpuPeak_;gpuPeak_={-1.f,-1.f,-1.f,0.f};
     historyNext_=(historyNext_+1u)%unsigned(history_.size());
     historyCount_=std::min(historyCount_+1u,unsigned(history_.size()));
     peakInterval_=peakRender_=-1.f;historyMark_=false;binStart_=now;
     const unsigned pad=unsigned(history_.size())-historyCount_;
-    for(unsigned i=0;i<pad;++i)display_.shellHistory[i]={-1.f,-1.f,0.f,-1.f};
-    for(unsigned i=0;i<historyCount_;++i)
-        display_.shellHistory[pad+i]=history_[(historyNext_+unsigned(history_.size())-historyCount_+i)%unsigned(history_.size())];
+    for(unsigned i=0;i<pad;++i){display_.shellHistory[i]={-1.f,-1.f,0.f,-1.f};display_.shellGpuHistory[i]={-1.f,-1.f,-1.f,0.f};}
+    for(unsigned i=0;i<historyCount_;++i){
+        const auto j=(historyNext_+unsigned(history_.size())-historyCount_+i)%unsigned(history_.size());
+        display_.shellHistory[pad+i]=history_[j];display_.shellGpuHistory[pad+i]=gpuHistory_[j];
+    }
 }
 
 void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
@@ -607,7 +621,10 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     const bool connected=entry&&KnownFeature(entry->feature)&&entry->feature==feature;
     const auto first=std::min(shell_.Cursor(),shell_.Count()>OrbitVisibleRows?shell_.Count()-OrbitVisibleRows:0u);
     display_.shellMeta={shell_.Level(),shell_.Cursor()-first,shell_.View(),shell_.ViewCount()};
-    const uint32_t entryFlags=(entry?(1u|(uint32_t(entry->feature)<<8u)):0u)|
+    const bool gpuGraph=root==0u&&group&&std::string_view(group->label)=="GPU"&&(!entry||std::string_view(entry->label)!="VRAM");
+    const bool splitGpu=gpuGraph&&entry&&std::string_view(entry->label)=="DIRECT COMPUTE";
+    const bool skyPanel=root==2u&&group&&std::string_view(group->label)=="SKY";
+    const uint32_t entryFlags=(gpuGraph?16u:0u)|(splitGpu?32u:0u)|(skyPanel?64u:0u)|(entry?(1u|(uint32_t(entry->feature)<<8u)):0u)|
         (display_.locked==OrbitControl::Aux?2u:0u)|(connected?4u:0u)|(historyCount_?8u:0u);
     display_.shellContext={root,uint32_t(shell_.Kind()),entryFlags,connected&&display_.rangeKnown?1u:0u};
     display_.shellRows={};display_.shellInfo={};display_.shellRight={};
@@ -628,10 +645,17 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     const std::string_view category=group?group->label:"";
     if(root==0){
         if(category=="GPU"){
-            line(0,"VRAM MIO");line(1,vramBudget_?std::to_string(vramUsed_/(1024ull*1024ull)):"-");
-            line(2,"BUDGET MIO");line(3,vramBudget_?std::to_string(vramBudget_/(1024ull*1024ull)):"-");
+            if(gpuGraph){
+                line(0,"DIRECT MS");line(1,gpuLatest_.y>=0.f?fmt(gpuLatest_.y,2):"-");
+                line(2,"COMPUTE MS");line(3,gpuLatest_.z>=0.f?fmt(gpuLatest_.z,2):"-");
+            }else{
+                line(0,"VRAM MIO");line(1,vramBudget_?std::to_string(vramUsed_/(1024ull*1024ull)):"-");
+                line(2,"BUDGET MIO");line(3,vramBudget_?std::to_string(vramBudget_/(1024ull*1024ull)):"-");
+            }
         }else if(category=="SCENE"){
-            line(0,"REGISTRE");line(1,std::to_string(residentCount_));line(2,"ROUTES CPU");line(3,"VISIBLES -");
+            const std::string_view name=entry?entry->label:"";
+            if(name=="TRIANGLES"){line(0,"TRI MG2");line(1,std::to_string(forestTriangles_));line(2,"CLUSTERS");line(3,std::to_string(forestClusters_));}
+            else{line(0,"ROUTES CPU");line(1,std::to_string(residentCount_));line(2,"CAM CANDIDATS");line(3,std::to_string(cameraInstances_));}
         }
     }else if(root==1){
         line(0,"GRAPHICS");line(1,connected?"LIVE":"SELECT");
@@ -653,7 +677,8 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
             line(0,"VENT M/S");line(1,atmosphere.betaDayNight&&windSpeed_>=0.f?fmt(windSpeed_,1):"-");
             line(2,"REEL %");line(3,atmosphere.betaDayNight&&physicalWeather_>=0.f?fmt(100.f*physicalWeather_,0):"-");
         }else if(category=="SKY"){
-            line(0,"LUNE");line(1,fmt(100.f*atmosphere.moonTint,0)+"%");
+            line(0,"HEURE");line(1,display_.shellSky.x>=0.f?fmt(display_.shellSky.x,2)+" H":"-");
+            line(2,"SOLEIL DEG");line(3,display_.shellSky.x>=0.f?fmt(display_.shellSky.y,2):"-");
         }else if(connected){
             line(0,"VALEUR LIVE");line(1,fmt(display_.value,2));
             if(display_.graphicsText[0].x){line(2,"ETAT");display_.shellRight[3]=display_.graphicsText[0];}
@@ -672,6 +697,11 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
             const std::string_view name=entry->label;
             if(name=="FRAMETIME")display_.shellInfo[3]=PackOrbitText(display_.shellTelemetry.x>0.f?fmt(display_.shellTelemetry.x,2)+" MS":"-");
             else if(name=="VRAM")display_.shellInfo[3]=PackOrbitText(vramBudget_?std::to_string(vramUsed_/(1024ull*1024ull))+" MIO":"-");
+            else if(name=="GPU MS")display_.shellInfo[3]=PackOrbitText(gpuLatest_.x>=0.f?fmt(gpuLatest_.x,2)+" MS":"-");
+            else if(name=="DIRECT COMPUTE")display_.shellInfo[3]=PackOrbitText(gpuLatest_.x>=0.f?"LIVE":"INDISPONIBLE");
+            else if(name=="OBJETS")display_.shellInfo[3]=PackOrbitText(std::to_string(residentCount_));
+            else if(name=="TRIANGLES")display_.shellInfo[3]=PackOrbitText(std::to_string(forestTriangles_));
+            else if(name=="INSTANCES")display_.shellInfo[3]=PackOrbitText(std::to_string(cameraInstances_));
             else if(name=="FPS"||name=="RENDER"||name=="HEADROOM")display_.shellInfo[3]=PackOrbitText("LIVE");
         }
         return;
@@ -680,7 +710,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     if(IsGraphicsChoice(feature)||feature==OrbitFeature::DlssScale){
         display_.shellInfo[3]=display_.graphicsText[0];
     }else{
-        const bool percent=(setting.exterior&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail)||
+        const bool percent=(setting.exterior&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour)||
             feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||feature==OrbitFeature::WaveStrength;
         const int precision=percent?0:setting.step<.1f?2:setting.step<1.f?1:0;
         display_.shellInfo[3]=PackOrbitText(fmt(display_.value,precision)+(percent?"%":(*entry->unit?std::string(" ")+entry->unit:"")));
@@ -735,7 +765,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                 auto& live=atmosphere.*member;
                 const float magnitude=std::abs(live);
                 const float next=std::clamp(setting.minimum+(std::round((magnitude-setting.minimum)/setting.step)+float(direction*count))*setting.step,setting.minimum,setting.maximum);
-                if(feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::AudioTail){
+                if(feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::SkyHour){
                     float target=next;
                     const float factory=FactoryAtmosphere.*member;
                     if(Crossed(live,next,factory))target=factory;
@@ -811,7 +841,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
             display_.lastTouched=feature;
             if(const auto exterior=Definition(feature).exterior){
                 auto& live=atmosphere.*exterior;
-                if(feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::AudioTail){
+                if(feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::SkyHour){
                     if(steps_<0){
                         live=FactoryAtmosphere.*exterior;
                         profile_.Remember(feature,live);

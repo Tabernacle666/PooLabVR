@@ -22,13 +22,13 @@ inline constexpr Entry perfGlobal[]={
     {"RENDER",F::None,0,0,0,0,Dial,"RENDU / CIBLE","MESURE EXISTANTE",""},
     {"HEADROOM",F::None,0,0,0,0,Dial,"MARGE RENDU","MESURE EXISTANTE",""}};
 inline constexpr Entry perfGpu[]={
-    {"GPU MS",F::None,0,0,0,0,Graph,"TEMPS GPU","NON CONNECTE","MS"},
-    {"DIRECT COMPUTE",F::None,0,0,0,0,Graph,"FILES GPU","NON CONNECTE","MS"},
-    {"VRAM",F::None,0,0,0,0,Overview,"MEMOIRE GPU","NON CONNECTE",""}};
+    {"GPU MS",F::None,0,0,0,0,Graph,"MAX FILE GPU","SOMME PAR FILE","MS"},
+    {"DIRECT COMPUTE",F::None,0,0,0,0,Graph,"FILES GPU","D / C DISTINCTS","MS"},
+    {"VRAM",F::None,0,0,0,0,Overview,"MEMOIRE GPU","USAGE / BUDGET",""}};
 inline constexpr Entry perfScene[]={
-    {"OBJETS",F::None,0,0,0,0,Geometry,"OBJETS VISIBLES","NON CONNECTE",""},
-    {"TRIANGLES",F::None,0,0,0,0,Geometry,"TRIANGLES","NON CONNECTE",""},
-    {"INSTANCES",F::None,0,0,0,0,Geometry,"INSTANCES","NON CONNECTE",""}};
+    {"OBJETS",F::None,0,0,0,0,Geometry,"REGISTRE CPU","ROUTES ACTIVES",""},
+    {"TRIANGLES",F::None,0,0,0,0,Geometry,"TRIANGLES MG2","CUT SOUMIS",""},
+    {"INSTANCES",F::None,0,0,0,0,Geometry,"INSTANCES CAMERA","CANDIDATS CPU",""}};
 inline constexpr Entry resolution[]={
     {"DLSS SCALE",F::DlssScale,50,100,1,100,Optical,"RESOLUTION INTERNE","PIXELS VARIENT","%"}};
 inline constexpr Entry image[]={
@@ -56,8 +56,8 @@ inline constexpr Entry forest[]={
     {"BARK SPECULAR",F::ForestBarkSpecular,0,100,5,20,Optical,"REFLET ECORCE","SEC / HUMIDE","%"}};
 inline constexpr Entry sky[]={
     {"LUNE TEINTE",F::MoonTint,0,100,5,50,Optical,"CENDRE / BLEU","TEINTE LUNAIRE","%"},
-    {"CYCLE JOUR NUIT",F::None,0,100,5,50,Wave,"CYCLE DU CIEL","A RACCORDER","%"},
-    {"HEURE",F::None,0,24,.25f,12,Spatial,"HEURE DU MONDE","A RACCORDER","H"}};
+    {"CYCLE JOUR NUIT",F::SkyCycle,25,400,5,100,Spatial,"VITESSE DU CIEL","100% HISTORIQUE","%"},
+    {"HEURE",F::SkyHour,0,24,.25f,12,Spatial,"PHASE SOLAIRE","0 / 24 MINUIT","H"}};
 inline constexpr Entry membrane[]={
     {"MOTIF SPEED",F::PatternSpeed,0,3,.1f,.8f,Wave,"VITESSE MOTIF","DEPLACEMENT","X"},
     {"OPACITY",F::Opacity,0,45,1,5,Optical,"TRANSMISSION","OPACITE","%"},

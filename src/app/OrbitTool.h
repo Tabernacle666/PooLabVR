@@ -13,6 +13,7 @@ struct AtmosphereSettings;
 struct DlssScaleControl;
 struct RenderingOptions;
 struct RenderingState;
+struct XRFrame;
 
 class OrbitProfile {
     std::filesystem::path path_;
@@ -38,7 +39,9 @@ class OrbitTool {
     OrbitDisplay display_;
     OrbitPreview::Shell shell_;
     void RefreshShell(const AtmosphereSettings&);
-    std::array<XMFLOAT4,80> history_{};
+    std::array<XMFLOAT4,80> history_{},gpuHistory_{};
+    XMFLOAT4 gpuLatest_{-1.f,-1.f,-1.f,0.f},gpuPeak_{-1.f,-1.f,-1.f,0.f};
+    uint32_t cameraInstances_{},cameraTiles_{},forestTriangles_{},forestClusters_{};
     unsigned historyNext_{},historyCount_{};
     int64_t lastSubmit_{},binStart_{};
     float peakInterval_{-1.f},peakRender_{-1.f},physicalWeather_{-1.f},windSpeed_{-1.f};
@@ -81,7 +84,7 @@ public:
     bool PlasterPage()const{return display_.plasterPage;}
     void Suspend(){Drop();display_.hover=OrbitControl::None;display_.pointer.reset();}
     bool Apply(Graphics&,AtmosphereSettings&);
-    void RecordFrame(Graphics&,const FrameInput&,bool submitted,bool headValid,float renderCpuMs,uint64_t residentCount);
+    void RecordFrame(Graphics&,const XRFrame&,float renderCpuMs,uint64_t residentCount);
     RightHandTool EquippedTool()const{return rightTool_;}
     const OrbitDisplay& Display()const{return display_;}
 };

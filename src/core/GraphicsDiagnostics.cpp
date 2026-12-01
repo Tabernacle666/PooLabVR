@@ -162,8 +162,8 @@ namespace OASIS {
                     if(q==QI(GraphQueue::Compute))timings.computeSpanMs=span;
                 }
                 gpuMs=std::max(gpuMs,elapsedMs);
+                queueMs[q]=float(elapsedMs);
                 if(diagnosticSample||sample.directPassMask){
-                    queueMs[q]=float(elapsedMs);
                     peakMs[q]=float(1000.0*double(peakTicks)/double(t.frequency));
                 }
             }
@@ -217,6 +217,11 @@ namespace OASIS {
                     timings.directMs=queueMs[QI(GraphQueue::Direct)];
                     timings.computeMs=queueMs[QI(GraphQueue::Compute)];
                     sphereGpuTimings[sphereGpuTimingCount++]=timings;
+                }
+                if(sample.renderFrame>orbitGpuMetrics.frame){
+                    const auto dq=QI(GraphQueue::Direct),cq=QI(GraphQueue::Compute);
+                    orbitGpuMetrics={sample.renderFrame,float(gpuMs),
+                        sample.counts[dq]?queueMs[dq]:-1.f,sample.counts[cq]?queueMs[cq]:-1.f};
                 }
                 const float ms=std::max(sample.cpuMs,float(gpuMs));
                 auto& cost=frameCosts[size_t(sample.path)];
