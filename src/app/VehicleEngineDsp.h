@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 
 namespace OASIS::VehicleLab {
@@ -67,6 +68,7 @@ struct EngineSoundProfile {
     float blockGain;
     float intakeGain;
     float exhaustGain;
+    float redlineRpm;
 };
 
 const EngineSoundProfile& EngineProfile(EngineModel model);
@@ -107,6 +109,9 @@ private:
     float phase_{}, rpm_{}, throttle_{}, charge_{};
     float chamber1Filtered_{}, chamber2Filtered_{};
     float previous_{}, dc_{};
+    float afterfireWindow_{}, afterfire_{}, valveRattle_{};
+    float previousThrottle_{};
+    std::uint32_t pulseSeed_{0x19a7235du};
 };
 
 } // namespace OASIS::VehicleLab

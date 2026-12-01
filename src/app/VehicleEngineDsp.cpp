@@ -24,14 +24,14 @@ constexpr EngineSoundProfile XL500R{
     {.25f, .040f, .0028f, .076f, .046f, .70f},
     {.38f, .036f, .00045f, .065f, .043f, .12f},
     .44f, .043f, {.24f, .089f, .26f}, .11f, .039f, {.17f, .078f, .34f},
-    .13f, .031f, 700.f, .015f, 1.0f, 1.5f, 12.f
+    .13f, .031f, 700.f, .015f, 1.0f, 1.5f, 12.f, 8000.f
 };
 constexpr EngineSoundProfile BigRed250{
     {1, {1}, {}, {}, .246f, .074f, 57.f, 140.f, 362.f, 348.f, .26f, 34.f},
     {.20f, .028f, .0018f, .095f, .031f, .88f},
     {.23f, .026f, .00033f, .078f, .034f, .22f},
     .57f, .034f, {.28f, .112f, .76f}, .14f, .031f, {.22f, .100f, .82f},
-    .17f, .024f, 640.f, .015f, .72f, .67f, 17.f
+    .17f, .024f, 640.f, .015f, .72f, .67f, 17.f, 7800.f
 };
 constexpr EngineSoundProfile Ford300{
     {6, {1, 5, 3, 6, 2, 4}, {}, {.15f, .07f, .01f, .02f, .08f, .16f},
@@ -39,7 +39,7 @@ constexpr EngineSoundProfile Ford300{
     {.32f, .043f, .0061f, .14f, .064f, .44f},
     {.24f, .039f, .0016f, .15f, .054f, .16f},
     1.05f, .054f, {.38f, .145f, .27f}, .18f, .049f, {.29f, .128f, .44f},
-    1.28f, .054f, 615.f, .080f, 2.7f, 4.5f, 49.f
+    1.28f, .054f, 615.f, .080f, 2.7f, 4.5f, 49.f, 4450.f
 };
 
 float Area(float diameter) {
@@ -220,15 +220,34 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         firePhase[sequence] = float(sequence) * inverseCount + engine.ignitionTrimDegrees[cylinder] / 720.f;
     }
 
+    if(previousThrottle_>.45f&&throttle<.12f&&rpm_>.94f*p.redlineRpm)
+        afterfireWindow_=.30f;
+    previousThrottle_=throttle;
     constexpr float smooth = .00116f; // 18 ms at 48 kHz.
     constexpr float dcPole = .99935f; // Approximately 5 Hz to retain mono-cylinder idle.
     for (float& sample : out) {
         rpm_ = Approach(rpm_, rpm, smooth);
         throttle_ = Approach(throttle_, throttle, smooth);
         charge_ = Approach(charge_, charge, smooth);
+        const float lastPhase=phase_;
         phase_ = Wrap(phase_ + rpm_ / (120.f * SampleRate));
 
-        const float exhaustAmplitude = pressureScale * charge_ * (.62f + .65f * throttle_);
+        // Closed throttle still pumps air. Valve events excite the block and
+        // the travelling pressure wave still crosses the pipes and chambers.
+        const float overrun=(1.f-throttle_)*(1.f-throttle_)*running*
+            std::clamp((rpm_-900.f)/(p.redlineRpm-900.f),0.f,1.f);
+        if(int(lastPhase*float(engine.count))!=int(phase_*float(engine.count))||phase_<lastPhase){
+            pulseSeed_=pulseSeed_*1664525u+1013904223u;
+            valveRattle_=.35f+.65f*float((pulseSeed_>>16u)&255u)/255.f;
+            if(afterfireWindow_>0.f&&overrun>.20f&&(pulseSeed_>>26u)==0u){
+                afterfire_=.85f;
+                afterfireWindow_=0.f;
+            }
+        }
+        afterfireWindow_=std::max(0.f,afterfireWindow_-1.f/SampleRate);
+        afterfire_*=.981f;
+        valveRattle_*=.986f;
+        const float exhaustAmplitude = pressureScale * (charge_+.10f*overrun) * (.62f + .65f * throttle_);
         const float intakeAmplitude = pressureScale * charge_ * (.20f + .82f * throttle_);
         float blockForce = 0.f;
         float intake = 0.f;
@@ -242,12 +261,13 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
             exhaust += exhaustRunners_[i].Process(exhaustSource, exhaustSamples[i]) * exhaustLoss[i];
         }
 
-        const float blockAir = block_.Process(blockForce * pistonForce * charge_ * inverseCount *
+        const float blockAir = block_.Process(blockForce * pistonForce * (charge_+.045f*overrun) * inverseCount *
                                                engineMassScale) * p.blockGain;
         intake *= inverseCount;
         const float intakeAir = (.45f * intake * intakeDirect + .85f * plenum_.Process(intake)) * p.intakeGain;
         exhaust *= inverseCount * exhaustDirect;
-        const float collector = .58f * exhaust + .82f * manifold_.Process(exhaust);
+        const float pop=afterfire_*pressureScale;
+        const float collector = .58f * exhaust + .82f * manifold_.Process(exhaust+pop)+pop;
         const float first = downpipe_.Process(collector, p.downpipeM * exhaustSamplesM) * downpipeLoss * firstT;
         const float firstEcho = chamber1_.Process(first, 2.f * p.firstChamber.lengthM * exhaustSamplesM,
                                                  firstR, p.firstChamber.absorption);
@@ -262,7 +282,9 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         const float tail = tailpipe_.Process(secondRadiation * tailT,
                                              p.tailpipeM * exhaustSamplesM) * tailLoss * p.exhaustGain;
 
-        const float mix = blockAir + intakeAir + tail;
+        const float valveNoise=float((pulseSeed_>>8u)&127u)/63.5f-1.f;
+        const float mechanical=overrun*valveRattle_*(.7f*valveNoise+.3f)*.045f;
+        const float mix = blockAir + intakeAir + tail + mechanical;
         dc_ = mix - previous_ + dcPole * dc_;
         if (std::abs(dc_) < 1.e-20f) dc_ = 0.f;
         previous_ = mix;
