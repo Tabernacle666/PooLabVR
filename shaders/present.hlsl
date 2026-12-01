@@ -496,7 +496,7 @@ Present Tonemap(Out i){
         const float3 segment=(end-origin)/units;
         const float segmentMeters=length(segment);
         const float3 direction=segment/max(segmentMeters,.00001f);
-        const bool extended=forestFogExtension.w>0.f;
+        const bool extended=forestFogExtension.w!=0.f;
         float startMeters=0.f,endMeters=min(segmentMeters,110.f);
         if(extended){
             // Sample the actual near-ground height band, even for a distant
@@ -522,7 +522,9 @@ Present Tonemap(Out i){
             float horizontal=1.f;
             // Same 10 m cell-center eligibility as TerrainExpansion.
             const float2 tileCenter=(floor(p.xz/10.f)+.5f)*10.f;
-            const bool extensionCell=extended&&length(tileCenter-forestFogExtension.xy)<=forestFogExtension.w;
+            const bool extensionCell=extended&&(forestFogExtension.w<0.f?
+                all(abs(p.xz-forestFogExtension.xy)<=-forestFogExtension.w):
+                length(tileCenter-forestFogExtension.xy)<=forestFogExtension.w);
             if(extended){
                 ground=forestFogExtension.z;
                 horizontal=0.f;

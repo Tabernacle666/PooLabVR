@@ -32,9 +32,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
         else OASIS::Fail("Unknown option");
     }
     LocalFree(args);
-    if(OASIS::LaunchSessionMode()==OASIS::SessionMode::Target){
+    const bool betaMode=OASIS::LaunchSessionMode()==OASIS::SessionMode::Beta;
+    if(betaMode||OASIS::LaunchSessionMode()==OASIS::SessionMode::Target){
         if(desktop||automatedDlss||solarCalibration||passageCalibration||shuttleCalibration||buildingLoop||mg2||!worldPath.empty())
-            OASIS::Fail("Target requires free VR on OASIS");
+            OASIS::Fail("Target/BETA requires free VR on OASIS");
         interactive=true;
         diagnosticDirectory.clear();
     }
@@ -80,6 +81,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
             case OASIS::SessionMode::Terr:OASIS::DiagnosticLine("session_mode=terr\r\n");break;
             case OASIS::SessionMode::Coolprit:OASIS::DiagnosticLine("session_mode=coolprit\r\n");break;
             case OASIS::SessionMode::Chokepoint:OASIS::DiagnosticLine("session_mode=chokepoint\r\n");break;
+            case OASIS::SessionMode::Beta:break;
             default:break;
         }
     }
@@ -99,9 +101,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
             char line[640];
             std::snprintf(line,sizeof(line),"erreur=exception_render_non_interceptee raison=%.480s\r\n",error.what());
             OASIS::DiagnosticLine(line);
+            if(betaMode)MessageBoxA(window,error.what(),"OASIS BETA",MB_OK|MB_ICONERROR);
             result=1;
         }catch(...){
             OASIS::DiagnosticLine("erreur=exception_render_inconnue\r\n");
+            if(betaMode)MessageBoxW(window,L"Erreur moteur non identifiee.",L"OASIS BETA",MB_OK|MB_ICONERROR);
             result=1;
         }
         finished.store(true,std::memory_order_release);

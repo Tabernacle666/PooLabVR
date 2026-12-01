@@ -2,8 +2,8 @@ param([switch]$Build, [string]$Mode = 'cosmos', [switch]$Nsight, [switch]$Auto, 
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Mode)) { $Mode = 'cosmos' }
 $Mode = $Mode.ToLowerInvariant()
-if ($Mode -notin @('cosmos','foret','bureau','hall','loop','walk','sun','prism','lod','bench','benchroof','terr','coolprit','chokepoint','target')) {
-    Write-Host 'Usage: pull_compile_run.bat ou run.bat cosmos|foret|bureau|loop|walk|sun|prism|lod|bench|benchroof|terr|coolprit|chokepoint|target'
+if ($Mode -notin @('cosmos','foret','bureau','hall','loop','walk','sun','prism','lod','bench','benchroof','terr','coolprit','chokepoint','target','beta')) {
+    Write-Host 'Usage: pull_compile_run.bat ou run.bat cosmos|foret|bureau|loop|walk|sun|prism|lod|bench|benchroof|terr|coolprit|chokepoint|target|beta'
     exit 2
 }
 $repo = Split-Path -Parent $PSScriptRoot
@@ -22,6 +22,7 @@ try {
         Invoke-Checked powershell.exe @('-NoProfile','-ExecutionPolicy','Bypass','-File', (Join-Path $PSScriptRoot 'Build.ps1'),'-Target','all')
     }
     if ($Nsight) {$VerboseRtx=$true}
+    if ($Mode -eq 'beta' -and $VerboseRtx) {throw 'BETA est une session libre sans profilage.'}
     $rtxProfile=$null
     if ($VerboseRtx) {
         if ($Mode -eq 'target') {throw 'verbose exige une session avec journal, par exemple cosmos ou lod'}
@@ -82,6 +83,7 @@ try {
         }
     }
     if (!$buildCompatible) {
+        if ($Mode -eq 'beta') {throw 'BETA exige un executable compatible. Utiliser pull_compile_run.bat beta.'}
         if ($Mode -in @('loop','walk','prism','lod','bench','benchroof','terr','coolprit','chokepoint')) { throw "Diagnostic $Mode refuse : executable non identifie ou entrees de compilation differentes. Utiliser pull_compile_run.bat $Mode." }
         Write-Host 'Attention : executable non identifie ou entrees de compilation differentes. Compilation volontairement ignoree.'
     }
@@ -98,8 +100,11 @@ try {
         $env:OASIS_BAKE_CACHE = Join-Path $repo '.oasis-local\cache\session-bake'
     }
     New-Item -ItemType Directory -Force -Path $env:OASIS_BAKE_CACHE | Out-Null
-    if ($Mode -eq 'target') {
-        # Free play: no diagnostic directory, capture or session commit.
+    if ($Mode -in @('target','beta')) {
+        # Free play: no diagnostic directory, automatic capture or session commit.
+        if ($Mode -eq 'beta') {
+            Remove-Item Env:OASIS_ARCHITECTURAL_BENCH, Env:OASIS_EXPORT_ARCHITECTURE -ErrorAction SilentlyContinue
+        }
         $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive') -Wait -PassThru
         exit $process.ExitCode
     }

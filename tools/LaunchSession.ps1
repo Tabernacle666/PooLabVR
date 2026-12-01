@@ -8,10 +8,10 @@ function Resolve-OasisArgs([string]$First,[string]$Second,[string]$Third,[bool]$
         if ($Second) {throw 'verbose alone selects cosmos; use mode verbose for other modes'}
         $verboseRtx=$true
     } elseif ($First) {$mode=$First.ToLowerInvariant()}
-    if ($mode -notin @('cosmos','foret','bureau','hall','loop','walk','sun','prism','lod','bench','benchroof','terr','coolprit','chokepoint','target')) {throw "Unknown mode: $mode"}
+    if ($mode -notin @('cosmos','foret','bureau','hall','loop','walk','sun','prism','lod','bench','benchroof','terr','coolprit','chokepoint','target','beta')) {throw "Unknown mode: $mode"}
     if ($Second -ieq 'verbose') {$verboseRtx=$true}
     elseif ($Second) {throw 'Second argument must be verbose'}
-    if ($verboseRtx -and $mode -eq 'target') {throw 'verbose requires a diagnostic session; use cosmos instead of target'}
+    if ($verboseRtx -and $mode -in @('target','beta')) {throw 'verbose requires a diagnostic session; use cosmos instead'}
     [pscustomobject]@{Mode=$mode;VerboseRtx=$verboseRtx}
 }
 function Test-OasisLauncher {
@@ -27,13 +27,15 @@ function Test-OasisLauncher {
         @{a='coolprit';b='';build=$true;mode='coolprit';v=$false},
         @{a='coolprit';b='';build=$false;mode='coolprit';v=$false},
         @{a='chokepoint';b='';build=$true;mode='chokepoint';v=$false},
+        @{a='beta';b='';build=$true;mode='beta';v=$false},
+        @{a='beta';b='';build=$false;mode='beta';v=$false},
         @{a='';b='';build=$false;mode='cosmos';v=$false}
     )
     foreach ($t in $tests) {
         $r=Resolve-OasisArgs $t.a $t.b '' $t.build
         if ($r.Mode -ne $t.mode -or $r.VerboseRtx -ne $t.v) {throw 'Launcher argument self-test failed'}
     }
-    foreach ($t in @(@{a='target';b='verbose';c='';build=$false},@{a='lod';b='verbose';c='extra';build=$false},@{a='lod';b='hybrid';c='';build=$true},@{a='lod';b='baseline';c='';build=$false},@{a='unknown';b='';c='';build=$false})) {
+    foreach ($t in @(@{a='target';b='verbose';c='';build=$false},@{a='beta';b='verbose';c='';build=$false},@{a='lod';b='verbose';c='extra';build=$false},@{a='lod';b='hybrid';c='';build=$true},@{a='lod';b='baseline';c='';build=$false},@{a='unknown';b='';c='';build=$false})) {
         $rejected=$false
         try {$null=Resolve-OasisArgs $t.a $t.b $t.c $t.build} catch {$rejected=$true}
         if (!$rejected) {throw 'Launcher accepted invalid arguments'}

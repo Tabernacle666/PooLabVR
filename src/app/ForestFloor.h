@@ -237,9 +237,8 @@ public:
     }
     // A shared immutable two-meshlet particle source. Colonies use the
     // resident world registry; flight is evaluated from stable IDs on GPU.
-    void InstallInsects(SceneData& scene,WorldRegistry& world,ExpansionFlora* expansion=nullptr)const{
-        if(understory_.empty())return;
-        constexpr uint32_t Count=32u,GroupSize=21u,ColonyCount=128u;
+    static WorldObject BuildInsectSource(SceneData& scene){
+        constexpr uint32_t Count=32u,GroupSize=21u;
         auto& mesh=scene.meshes;
         const uint32_t firstVertex=uint32_t(mesh.vertices.size()),firstIndex=uint32_t(mesh.indices.size());
         const uint32_t firstMeshlet=uint32_t(mesh.meshlets.size());
@@ -272,6 +271,12 @@ public:
         material.emissionMetallic={.035f,.030f,.019f,0.f};
         material.alphaMode=2u;material.alpha=.78f;material.doubleSided=1u;material.unlit=1u;
         scene.materials.push_back(material);scene.materialNames.emplace_back("Forest microfauna");
+        return source;
+    }
+    void InstallInsects(SceneData& scene,WorldRegistry& world,ExpansionFlora* expansion=nullptr)const{
+        if(understory_.empty())return;
+        constexpr uint32_t Count=32u,ColonyCount=128u;
+        const auto source=BuildInsectSource(scene);
         if(expansion)expansion->insects=source;
         const auto colonies=std::min<size_t>(ColonyCount,understory_.size());
         std::vector<WorldObject> objects;objects.reserve(colonies);

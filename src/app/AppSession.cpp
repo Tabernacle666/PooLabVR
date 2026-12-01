@@ -1954,6 +1954,14 @@ struct SunBenchmark {
     }
 };
 
+// Same physical endpoint as CHOKEPOINT, without its scripted pose or timing.
+Pose BetaSpawn(const BuildingCampus& building){
+    auto eye=LodWalkStart(building.LodExtent());
+    eye.z=building.Pilot().Scene({0.f,0.f,0.f}).z-ChokepointEndMeters;
+    if(!building.GroundHeight(eye))Fail("BETA spawn has no ground support");
+    return SolarLookAt(eye,Add(eye,{0.f,0.f,1.f}));
+}
+
 LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND window,InputSystem& input,
                  const std::wstring& config,const SceneData& scene,WorldRegistry& world,JobSystem& jobs,
                  RenderContributions contributions,bool logo,NavigationContinuity& navigation,
@@ -1973,7 +1981,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool sphereDiagnostic=calibration.has_value();
     const bool automated=automatedDlss||sphereDiagnostic;
     const bool targetMode=LaunchSessionMode()==SessionMode::Target;
-    if(targetMode&&(!scene.solarSystem||!building||!shuttleAssets||automated))Fail("Target requires OASIS campus and shuttle");
+    const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
+    if((targetMode||betaMode)&&(!scene.solarSystem||!building||!shuttleAssets||automated))Fail("Target/BETA requires OASIS campus and shuttle");
+    if(betaMode&&!terrFlora)Fail("BETA requires territorial flora");
     const bool benchTest=IsBench(LaunchSessionMode());
     const bool coolpritTest=LaunchSessionMode()==SessionMode::Coolprit;
     const bool chokepointTest=LaunchSessionMode()==SessionMode::Chokepoint;
@@ -1991,7 +2001,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(benchTest&&(!scene.solarSystem||!building||automated||diagnosticLogPath.empty()))
         Fail("Benchmark requires live VR campus and log");
     const bool cosmosRooftop=(LaunchSessionMode()==SessionMode::Cosmos||LaunchSessionMode()==SessionMode::BenchRoof)&&scene.solarSystem&&building&&!automated;
-    if(targetMode||cosmosRooftop)shuttle.SetParkingPosition(TargetCalibration::Parking(building->Pilot()));
+    if(targetMode||cosmosRooftop||betaMode)shuttle.SetParkingPosition(TargetCalibration::Parking(building->Pilot()));
     const bool sunTest=LaunchSessionMode()==SessionMode::Sun;
     if(sunTest&&(!scene.solarSystem||!building||automated))Fail("Fixed benchmark requires live OASIS campus");
     SunBenchmark sunBenchmark;
@@ -2006,7 +2016,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool paired=sphereCount>1u;
     PostMessageW(window,OutputWindowMessage,0,0);
     auto atmosphere=DefaultAtmosphere(logo);
-    if(scene.solarSystem){atmosphere.radius=0.f;atmosphere.density=0.f;atmosphere.membrane=false;atmosphere.forestAtmosphere=false;}
+    if(scene.solarSystem){atmosphere.radius=0.f;atmosphere.density=0.f;atmosphere.membrane=false;atmosphere.forestAtmosphere=betaMode;}
     const auto city=CityAtmosphere();
     OrbitTool orbit(profile,logo,atmosphere.density);
     if(building)orbit.SetBuilding(&building->Pilot());
@@ -2076,6 +2086,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(world.Count()!=1u)Fail("TERR benchmark initial ground is not isolated");
         DiagnosticLine("terr_phase=0 name=ground elapsed_walk_s=-10 campus=0 flora=0 fruit=0 routes=1\r\n");
     }else if(building)graphics.SetBuildingRevision(building->Revision(),building->Lights());
+    const auto betaSpawn=betaMode?std::optional<Pose>(BetaSpawn(*building)):std::nullopt;
+    if(betaSpawn){
+        // Publish the initial territory before Configure/first stereo image.
+        world.SetViewer(betaSpawn->p.x,betaSpawn->p.z);
+        terrFlora->UpdateFreeplay(world,*building,betaSpawn->p,OasisWorldFarMeters);
+    }
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=chargement\r\n");FlushDiagnostic();
     graphics.Configure(xr,scene,jobs,contributions);
@@ -2167,7 +2183,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const auto spawn=building?worktop.value_or(building->Pilot().Spawn()):SolarOasisApproach(0.);
             auto sessionSpawn=spawn;
             const auto body=SolarBodyToCosmos(0u,SolarBody(0u,0.));
-            if(targetMode)sessionSpawn=TargetCalibration::Spawn(building->Pilot());
+            if(betaSpawn)sessionSpawn=*betaSpawn;
+            else if(targetMode)sessionSpawn=TargetCalibration::Spawn(building->Pilot());
             else if(prismTest)sessionSpawn=PrismPose(0.);
             else if(sessionTour)sessionSpawn=SessionForwardTourPose(0.,0.);
             else if(benchGround){
@@ -2409,7 +2426,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             terrFlora->Update(world,*building,frame.input.head.p,frame.input.farClipMeters,terrPhases[terrPhase].flora,terrPhases[terrPhase].fruit);
             if(!campusActive&&world.Count()!=1u+terrFlora->Routes())Fail("TERR benchmark ground/flora route isolation");
         }
-        if(building&&scene.solarSystem)building->AtmosphereContext(frame.input);
+        if(betaMode&&!exitInitiated)
+            terrFlora->UpdateFreeplay(world,*building,frame.input.head.p,frame.input.farClipMeters);
+        if(building&&scene.solarSystem)building->AtmosphereContext(frame.input,betaMode);
         if(building&&scene.solarSystem&&!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!targetMode){
             // Optical reach follows the permanent square; it does not admit routes.
             const float residencyReach=frame.input.farClipMeters;
@@ -2741,6 +2760,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         const std::wstring& capturePath,bool interactive,bool desktop,bool automatedDlss,
         bool solarCalibration,bool shuttleCalibration,uint32_t passageOwner,
         bool buildingPilot,bool buildingLoop,bool mg2){
+    const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
     mg2StartupProgress=(mg2||LaunchSessionMode()!=SessionMode::Default)?&startupProgress:nullptr;
     const auto launchStarted=GetTickCount64();
     ComScope com;JobSystem jobs;jobs.Start();
@@ -2788,6 +2808,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             const auto line=std::string("asset_unavailable source=building_recipe reason=")+e.what()+"\r\n";DiagnosticLine(line.c_str());
         }
     }
+    if(betaMode&&(!mg2Catalog||!building))Fail("BETA requires MG2 catalogue and OASIS campus");
     const bool replacesLowVegetation=true;
     if(building){
         std::vector<BuildingFootprint> sites;
@@ -2805,7 +2826,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     }
     if(mg2Catalog&&useCampus&&!buildingLoop){
         const auto keyStart=GetTickCount64();
-        campusKey=CampusBake::Key(pack,local.parent_path(),desktop,replacesLowVegetation,LaunchSessionMode()==SessionMode::Target);
+        campusKey=CampusBake::Key(pack,local.parent_path(),desktop,replacesLowVegetation,betaMode||LaunchSessionMode()==SessionMode::Target);
         char line[128];std::snprintf(line,sizeof(line),"arb0_campus_key_ms=%llu\r\n",
             static_cast<unsigned long long>(GetTickCount64()-keyStart));
         DiagnosticLine(line);
@@ -2820,7 +2841,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         pair->sphereObjectOffsets.clear();
         pair->lights.clear();
         PrepareSpectacleGeometry(*pair);
-        if(pair->solarSystem&&(!useCampus||LaunchSessionMode()==SessionMode::Target)&&(!sphereDiagnostic||shuttleCalibration))try{shuttleAssets.emplace(*pair);}
+        if(pair->solarSystem&&(!useCampus||betaMode||LaunchSessionMode()==SessionMode::Target)&&(!sphereDiagnostic||shuttleCalibration))try{shuttleAssets.emplace(*pair);}
         catch(const AssetImportError& error){pair->assetDegraded=true;const auto line=std::string("asset_unavailable source=navette_organes.glb reason=")+error.what()+"\r\n";DiagnosticLine(line.c_str());}
         if(!local.empty())materialProfiles.Install(*pair);
     }
@@ -2860,7 +2881,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             world=WorldRegistry{};
             if(mg2Catalog){
                 if(campusKeyDesktop!=desktop){
-                    campusKey=CampusBake::Key(pack,local.parent_path(),desktop,replacesLowVegetation,LaunchSessionMode()==SessionMode::Target);
+                    campusKey=CampusBake::Key(pack,local.parent_path(),desktop,replacesLowVegetation,betaMode||LaunchSessionMode()==SessionMode::Target);
                     campusKeyDesktop=desktop;
                 }
                 const auto bakeStart=GetTickCount64();
@@ -2913,7 +2934,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             MarkDiagnosticStartupProgress();
             DiagnosticLine("mg2_phase=building_install_ready\r\n");
             // Opt-in offline authoring only; normal VR/COOLPRIT paths unchanged.
-            if(const DWORD count=GetEnvironmentVariableW(L"OASIS_EXPORT_ARCHITECTURE",nullptr,0)){
+            if(const DWORD count=betaMode?0u:GetEnvironmentVariableW(L"OASIS_EXPORT_ARCHITECTURE",nullptr,0)){
                 std::wstring directory(count,L'\0');
                 const DWORD length=GetEnvironmentVariableW(L"OASIS_EXPORT_ARCHITECTURE",directory.data(),count);
                 if(!length||length>=count)Fail("Architectural export directory");
@@ -2924,12 +2945,12 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 return 0;
             }
             wchar_t architecturalBench[4]{};
-            const bool architectureBench=GetEnvironmentVariableW(L"OASIS_ARCHITECTURAL_BENCH",architecturalBench,4)==1&&
+            const bool architectureBench=!betaMode&&GetEnvironmentVariableW(L"OASIS_ARCHITECTURAL_BENCH",architecturalBench,4)==1&&
                 architecturalBench[0]==L'1';
             const auto mode=LaunchSessionMode();
             const bool architectureFreeplay=!buildingLoop&&
                 (mode==SessionMode::Default||mode==SessionMode::Cosmos||
-                 mode==SessionMode::Forest||mode==SessionMode::Hall);
+                 mode==SessionMode::Forest||mode==SessionMode::Hall||mode==SessionMode::Beta);
             if(architectureBench&&mode!=SessionMode::Terr&&mode!=SessionMode::Coolprit&&mode!=SessionMode::Chokepoint)
                 Fail("Architectural benchmark requires TERR, COOLPRIT or CHOKEPOINT");
             if(architectureBench||(architectureFreeplay&&mg2Catalog)){
@@ -2941,8 +2962,8 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 MarkDiagnosticStartupProgress();
             }else if(architectureFreeplay)
                 DiagnosticLine("freeplay_architecture mode=live fallback=no_mg2_catalog\r\n");
-            if(LaunchSessionMode()==SessionMode::Terr||LaunchSessionMode()==SessionMode::Coolprit||LaunchSessionMode()==SessionMode::Chokepoint){
-                terrFlora.emplace();terrFlora->Prepare(*campusScene);
+            if(betaMode||LaunchSessionMode()==SessionMode::Terr||LaunchSessionMode()==SessionMode::Coolprit||LaunchSessionMode()==SessionMode::Chokepoint){
+                terrFlora.emplace();terrFlora->Prepare(*campusScene,betaMode);
                 MarkDiagnosticStartupProgress();
             }
             DiagnosticLine("mg2_phase=static_meshlets_ready\r\n");

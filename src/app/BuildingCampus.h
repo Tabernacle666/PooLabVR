@@ -156,12 +156,15 @@ public:
         // No world revision for light-only animation: avoids recapturing OASIS.
         if(changed)++revision_;
     }
-    void AtmosphereContext(FrameInput& input){
+    void AtmosphereContext(FrameInput& input,bool squareFog=false){
         input.forestExterior=false;
         input.forestFogExtension={};
         if(benchCampusEnabled_)for(const auto& letter:letters_)
             if(letter->Locate(input.head.p).inside)return;
         // Fog is a world field, not a volume attached to the headset.
+        // Positive extension W is the historical circle; negative W is the
+        // half-side of the permanent square, with the same ecological shader.
+        if(squareFog){const auto b=terrain_.Bounds();input.forestFogExtension={b.x,b.y,b.z,-b.w};}
         if(const auto height=ground_.Height(input.head.p)){
             input.forestGroundY=*height;
             input.forestExterior=true;
