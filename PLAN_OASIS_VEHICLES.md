@@ -13,3 +13,6 @@ pull_compile_run.bat beta. B au sol n'appelle rien. Monter au toit, presser un g
 
 ## VEH-02 — état de livraison
 Le build Windows de VEH-01 a échoué sur C2059 (VehicleInteraction.h, macro Win32 `near`). Renommage ciblé en `nearSeat` sur les quatre fichiers concernés. Import byte-for-byte des quatre sources DSP/audio du laboratoire, ajout à la cible OASIS existante (XAudio2 déjà lié). Aucun flux supplémentaire actif avant intégration Big Red. Compilation CI et test VR encore requis. Le chargeur de rig animé et son chemin de publication ne sont pas présents sur main : les porter de façon additive, sans écraser les changements Core/Graphics/Assets de la BETA. Prochain état visible : Big Red à 20 m du bâtiment, intégré au contrat commun. Ne pas demander de montée au toit pour valider ce lot DSP.
+
+## VEH-03A — socle du rig vivant
+VEH-02 : CI Windows réussie (run 46644914605). Portage additif du chargeur glTF live, import des rigs et pose/morph live, sans modifier les animations existantes ni les chemins statiques. Import à l'identique des composants rig ATC, mécanique 120 Hz, transmission, caméra et témoins. Le mode BETA n'instancie pas encore le véhicule à cette frontière technique ; VEH-03B doit connecter les commandes communes, le spawn à 20 m, l'audio et les contributions au monde. CI à confirmer. Aucun test créateur intermédiaire nécessaire.

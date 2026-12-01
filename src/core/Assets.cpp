@@ -295,12 +295,12 @@ static std::vector<std::byte> ImageBytes(const cgltf_image& image,const std::fil
     std::string decoded;for(size_t i=0;i<uri.size();i++){if(uri[i]=='%'&&i+2<uri.size()){int a=hex(uri[i+1]),b=hex(uri[i+2]);if(a<0||b<0)AssetFail("glTF URI escape");decoded.push_back(char(a*16+b));i+=2;}else decoded.push_back(uri[i]);}
     return ReadBytes((folder/Wide(decoded.c_str())).wstring());
 }
-SceneData LoadSceneGLTF(const std::wstring& path,bool keepMeshNodeNames) {
+SceneData LoadSceneGLTF(const std::wstring& path,bool keepMeshNodeNames,bool liveRig) {
     AssetImportScope recover;
     std::filesystem::path baked;
     // Only GLB files proven to contain all dependencies are ever published.
     // File content (not timestamp or path) selects the bake.
-    if(std::filesystem::path(path).extension()==L".glb"){
+    if(!liveRig&&std::filesystem::path(path).extension()==L".glb"){
         try{
             baked=DiskBake::Key(L"glb",keepMeshNodeNames?OASIS_ASSET_BAKE_KEY "-names":OASIS_ASSET_BAKE_KEY "-plain",{std::filesystem::path(path),PhysicalMaterialLibraryPath(),PhysicalMaterialBindingsPath()});
             if(!baked.empty()){
@@ -352,14 +352,17 @@ SceneData LoadSceneGLTF(const std::wstring& path,bool keepMeshNodeNames) {
     }
     uint32_t defaultMaterial=uint32_t(result.materials.size());result.materials.push_back({});
     result.materialNames.emplace_back();
-    result.nodes.resize(data->nodes_count);std::vector<bool> animated(data->nodes_count);
+    result.nodes.resize(data->nodes_count);std::vector<bool> animated(data->nodes_count,liveRig);
+    if(liveRig)result.nodeNames.reserve(data->nodes_count);
     for(size_t i=0;i<data->nodes_count;i++){
-        const auto& source=data->nodes[i];auto& node=result.nodes[i];node.parent=source.parent?uint32_t(source.parent-data->nodes):Invalid;node.matrixOnly=source.has_matrix;
+        const auto& source=data->nodes[i];auto& node=result.nodes[i];
+        if(liveRig)result.nodeNames.emplace_back(source.name?source.name:"");
+        node.parent=source.parent?uint32_t(source.parent-data->nodes):Invalid;node.matrixOnly=source.has_matrix;
         node.pose.p={source.translation[0],source.translation[1],source.translation[2]};node.pose.q={source.rotation[0],source.rotation[1],source.rotation[2],source.rotation[3]};node.scale={source.scale[0],source.scale[1],source.scale[2]};memcpy(&node.matrix,source.matrix,sizeof(node.matrix));
         node.weightStart=uint32_t(result.weights.size());node.weightCount=source.mesh&&source.mesh->primitives_count?uint32_t(source.mesh->primitives[0].targets_count):0;
         for(uint32_t w=0;w<node.weightCount;w++)result.weights.push_back(w<source.weights_count?source.weights[w]:source.mesh&&w<source.mesh->weights_count?source.mesh->weights[w]:0);
     }
-    for(size_t a=0;a<data->animations_count;a++){
+    for(size_t a=0;!liveRig&&a<data->animations_count;a++){
         AnimationClip clip;const auto& source=data->animations[a];
         for(size_t c=0;c<source.channels_count;c++){
             const auto& channel=source.channels[c];if(!channel.target_node||!channel.sampler)AssetFail("glTF animation target");
@@ -443,13 +446,13 @@ SceneData LoadSceneGLTF(const std::wstring& path,bool keepMeshNodeNames) {
     return result;
 }
 namespace {
-template<class Source> uint32_t AppendRigidMeshes(SceneData& scene,Source& source) {
+template<class Source> uint32_t AppendRigidMeshes(SceneData& scene,Source& source,bool liveRig=false) {
     auto& dst=scene.meshes;
     auto& src=source.meshes;
     const uint32_t mesh=uint32_t(dst.ranges.size()),vertex=uint32_t(dst.vertices.size());
     const uint32_t indices=uint32_t(dst.indices.size()),meshlet=uint32_t(dst.meshlets.size());
     const uint32_t remap=uint32_t(dst.remap.size()),triangle=uint32_t(dst.triangles.size());
-    if(!source.animations.empty()||!source.bones.empty()||!src.morphs.empty())
+    if(!liveRig&&(!source.animations.empty()||!source.bones.empty()||!src.morphs.empty()))
         Fail("Rigid asset contains animated geometry");
     auto adjustRange=[&](auto& range){
         range.firstVertex+=vertex;range.firstIndex+=indices;range.firstMeshlet+=meshlet;
@@ -472,7 +475,8 @@ template<class Source> uint32_t AppendRigidMeshes(SceneData& scene,Source& sourc
         for(size_t i=remap;i<dst.remap.size();++i)dst.remap[i]+=vertex;
     }
     append(dst.deformations,src.deformations);append(dst.motions,src.motions);
-    dst.skin.resize(dst.vertices.size());
+    if(liveRig)append(dst.skin,src.skin);
+    else dst.skin.resize(dst.vertices.size());
     if(!scene.triangleSolids.empty())scene.triangleSolids.resize(dst.indices.size()/3u,Invalid);
     return mesh;
 }
@@ -549,6 +553,42 @@ template<class Source> AppendedRigidAsset AppendRigidAssetImpl(SceneData& scene,
 uint32_t AppendAssetMaterials(SceneData& scene,const SceneData& source){scene.assetDegraded|=source.assetDegraded;return AppendMaterials(scene,source);}
 AppendedRigidAsset AppendRigidAsset(SceneData& scene,SceneData& source){return AppendRigidAssetImpl(scene,source);}
 AppendedRigidAsset AppendRigidAsset(SceneData& scene,const SceneData& source){return AppendRigidAssetImpl(scene,source);}
+
+LiveRigOffsets AppendLiveRig(SceneData& scene,const SceneData& source){
+    const LiveRigOffsets offsets{uint32_t(scene.meshes.ranges.size()),uint32_t(scene.materials.size()),
+                                 uint32_t(scene.nodes.size()),uint32_t(scene.weights.size())};
+    const auto bone=uint32_t(scene.bones.size()),morph=uint32_t(scene.meshes.morphs.size());
+    AppendRigidMeshes(scene,source,true);
+    AppendAssetMaterials(scene,source);
+    for(size_t i=offsets.mesh;i<scene.meshes.motions.size();++i){
+        auto& motion=scene.meshes.motions[i];
+        if(motion.node!=Invalid)motion.node+=offsets.node;
+        if(motion.boneCount)motion.boneStart+=bone;
+        if(motion.morphCount){motion.morphStart+=morph;motion.weightStart+=offsets.weight;}
+    }
+    scene.meshes.morphs.insert(scene.meshes.morphs.end(),source.meshes.morphs.begin(),source.meshes.morphs.end());
+    scene.weights.insert(scene.weights.end(),source.weights.begin(),source.weights.end());
+    for(auto node:source.nodes){
+        if(node.parent!=Invalid)node.parent+=offsets.node;
+        node.weightStart+=offsets.weight;
+        scene.nodes.push_back(node);
+    }
+    for(auto index:source.nodeOrder)scene.nodeOrder.push_back(index+offsets.node);
+    for(auto binding:source.bones){
+        binding.node+=offsets.node;
+        scene.bones.push_back(binding);
+    }
+    for(auto object:source.objects){
+        object.mesh+=offsets.mesh;
+        object.material+=offsets.material;
+        scene.objects.push_back(object);
+    }
+    for(auto light:source.lights){
+        if(light.animationNode!=Invalid)light.animationNode+=offsets.node;
+        scene.lights.push_back(light);
+    }
+    return offsets;
+}
 
 BuildingSiteTerrain PrepareBuildingSite(SceneData& scene,std::span<const BuildingFootprint> sites){
     BuildingSiteTerrain terrain;

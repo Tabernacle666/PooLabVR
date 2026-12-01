@@ -121,6 +121,9 @@ struct SceneData {
     bool assetDegraded{};
     std::vector<SamplerData> samplers;
     std::vector<SceneNode> nodes;std::vector<uint32_t> nodeOrder;std::vector<BoneBinding> bones;std::vector<float> weights;std::vector<AnimationClip> animations;
+    std::vector<std::string> nodeNames;
+    const std::vector<float>* liveMorphWeights{};
+    const std::vector<SceneNode>* liveNodePoses{};
     std::vector<std::string> materialNames;
     std::vector<std::string> meshNodeNames;
     // Authoring-time texture deduplication: across GLBs, all furniture instances
@@ -148,8 +151,10 @@ TextureData LoadKTX2(const std::wstring&,bool);
 TextureData DecodeTexture(std::span<const std::byte>,TextureUse);
 TextureData TryLoadOverrideTexture(const std::filesystem::path&,TextureUse);
 TextureData LoadTexture(const std::wstring&,TextureUse);
-SceneData LoadSceneGLTF(const std::wstring&,bool keepMeshNodeNames=false);
+SceneData LoadSceneGLTF(const std::wstring&,bool keepMeshNodeNames=false,bool liveRig=false);
 SceneData BuildEmergencySite();
+struct LiveRigOffsets {uint32_t mesh{},material{},node{},weight{};};
+LiveRigOffsets AppendLiveRig(SceneData& scene,const SceneData& source);
 struct AppendedRigidAsset {uint32_t firstMesh{},firstMaterial{};};
 AppendedRigidAsset AppendRigidAsset(SceneData& scene,SceneData& source);
 AppendedRigidAsset AppendRigidAsset(SceneData& scene,const SceneData& source);

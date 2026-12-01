@@ -1,6 +1,8 @@
 #include "Animation.h"
 namespace OASIS {
 void SceneAnimation::Initialize(const SceneData& scene) {
+    liveNodePoses_=scene.liveNodePoses;
+    liveMorphWeights_=scene.liveMorphWeights;
     baseNodes_=scene.nodes;nodes_=baseNodes_;nodeOrder_=scene.nodeOrder;bindings_=scene.bones;
     baseWeights_=scene.weights;weights_=baseWeights_;animations_=scene.animations;meshMotions_=scene.meshes.motions;
     if(meshMotions_.size()!=scene.meshes.ranges.size())Fail("animation mesh motion table");
@@ -9,7 +11,11 @@ void SceneAnimation::Initialize(const SceneData& scene) {
 XMMATRIX SceneAnimation::NodeMatrix(uint32_t node)const {return node<world_.size()?XMLoadFloat4x4(&world_[node]):XMMatrixIdentity();}
 void SceneAnimation::Evaluate(double time,uint32_t clipIndex) {
     if(nodes_.size()!=baseNodes_.size()||weights_.size()!=baseWeights_.size())Fail("animation storage shape");
-    std::copy(baseNodes_.begin(),baseNodes_.end(),nodes_.begin());std::copy(baseWeights_.begin(),baseWeights_.end(),weights_.begin());
+    const auto& pose=liveNodePoses_?*liveNodePoses_:baseNodes_;
+    const auto& weights=liveMorphWeights_?*liveMorphWeights_:baseWeights_;
+    if(pose.size()!=nodes_.size()||weights.size()!=weights_.size())Fail("animation live storage shape");
+    std::copy(pose.begin(),pose.end(),nodes_.begin());
+    std::copy(weights.begin(),weights.end(),weights_.begin());
     if(clipIndex<animations_.size()) {
         const auto& clip=animations_[clipIndex];float t=clip.duration>0?float(std::fmod(std::max(0.0,time),double(clip.duration))):0;
         for(const auto& track:clip.tracks){
