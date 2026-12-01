@@ -2772,7 +2772,7 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
     auto contributions=WorldContributions(world,false);
     struct VehicleRenderContext {
         RenderContributions base;
-        const VehicleLab::VehicleYard* yard;
+        VehicleLab::VehicleYard* yard;
     } renderContext{contributions,&vehicle};
     if(!demo&&(all||std::wcscmp(model,L"truck"))){
         const auto& actions=StandardVrActions();

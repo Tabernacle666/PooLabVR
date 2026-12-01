@@ -6,6 +6,7 @@
 #include <cwchar>
 #include <memory>
 #include <type_traits>
+#include <utility>
 
 namespace OASIS::VehicleLab {
 
@@ -29,7 +30,6 @@ public:
     struct Slot {
         SceneData source;
         LiveRigOffsets offsets{};
-        XMFLOAT3 placement{};
         size_t nodeCount{};
         const char* name;
         EngineModel sound;
@@ -45,7 +45,7 @@ public:
         virtual void Tick(FrameInput&,const Pose*,XMFLOAT4X4&,const XMFLOAT4X4*)=0;
         virtual void Event(TrackingEvent)=0;
         virtual void Lights(SceneLight&) const=0;
-        virtual void Append(RenderScene&) const=0;
+        virtual void Append(RenderScene&)=0;
     };
 
 private:
@@ -55,24 +55,40 @@ private:
         HandlebarRider truckRider;
         bool demo{},yard{},running{};
         int64_t previousTime{};
+        std::vector<RenderObject> parts;
+        std::vector<MeshMotion> partMotions;
+        std::vector<XMFLOAT4X4> partWorld;
         Vehicle(SceneData& scene,XMFLOAT4 bounds,const wchar_t* variable,const char* name,
                 bool scripted,bool shared,float x,float z)
             :Slot(variable,name,Session::SoundModel),session(source,bounds,scripted),demo(scripted),yard(shared) {
             session.Relocate(x,z);
             nodeCount=source.nodes.size();
-            // Park at the instance level. The deformation pass now works in
-            // the vehicle's parking frame while the simulation stays in world space.
-            placement=shared?XMFLOAT3{x-bounds.x,0.f,z-bounds.y}:XMFLOAT3{};
+            partWorld.resize(nodeCount);
             const auto firstObject=scene.objects.size();
             offsets=AppendLiveRig(scene,source);
-            for(size_t i=firstObject;i<scene.objects.size();++i){
-                auto& object=scene.objects[i];
-                object.current.p=Add(object.current.p,placement);
-                object.previous.p=Add(object.previous.p,placement);
+            // All pieces are submitted with their assembled world pose. The
+            // GPU only needs to deform meshes with weights or local morph targets.
+            scene.objects.resize(firstObject);
+            const auto localMorphNode=uint32_t(scene.nodes.size());
+            bool hasLocalMorphs=false;
+            for(size_t i=offsets.mesh;i<scene.meshes.motions.size();++i){
+                auto& motion=scene.meshes.motions[i];
+                if(motion.boneCount)continue;
+                if(motion.morphCount){
+                    motion.node=localMorphNode;
+                    hasLocalMorphs=true;
+                }else{
+                    motion.node=Invalid;
+                }
             }
+            if(hasLocalMorphs){
+                scene.nodes.emplace_back();
+                scene.nodeOrder.push_back(localMorphNode);
+            }
+            parts=std::move(source.objects);
+            partMotions=std::move(source.meshes.motions);
             // Keep the bind poses and live pointers owned by this slot.
             source.meshes={};
-            source.objects={};
             source.materials={};
             source.textures={};
             source.samplers={};
@@ -118,26 +134,47 @@ private:
         void Lights(SceneLight& light) const override {
             if(light.animationNode==Invalid||light.animationNode<offsets.node||
                light.animationNode-offsets.node>=nodeCount)return;
-            light.position=Add(light.position,placement);
             if constexpr(requires{session.AdjustLight(light);}){
                 light.animationNode-=offsets.node;
                 session.AdjustLight(light);
                 light.animationNode+=offsets.node;
             }
         }
-        void Append(RenderScene& render) const override {
-            if constexpr(requires{session.AppendPilotLamps(render);}){
-                const auto first=render.objects.size();
-                session.AppendPilotLamps(render);
-                for(size_t i=first;i<render.objects.size();++i){
-                    auto& object=render.objects[i];
-                    object.mesh+=offsets.mesh;
-                    object.material+=offsets.material;
-                    object.id=0x60000000u|object.mesh;
-                    object.current.p=Add(object.current.p,placement);
-                    object.previous.p=Add(object.previous.p,placement);
-                }
+        void Append(RenderScene& render) override {
+            // Mesh vertices were mirrored at import. Use the same basis
+            // conversion as SceneAnimation, after composing the glTF hierarchy.
+            const auto mirror=XMMatrixScaling(1.f,1.f,-1.f);
+            const auto& poses=*source.liveNodePoses;
+            for(const auto index:source.nodeOrder){
+                const auto& node=poses[index];
+                auto world=node.matrixOnly?XMLoadFloat4x4(&node.matrix):
+                    XMMatrixScaling(node.scale.x,node.scale.y,node.scale.z)*Matrix(node.pose);
+                if(node.parent!=Invalid)world=world*XMLoadFloat4x4(&partWorld[node.parent]);
+                XMStoreFloat4x4(&partWorld[index],world);
             }
+            const auto first=render.objects.size();
+            render.objects.insert(render.objects.end(),parts.begin(),parts.end());
+            if constexpr(requires{session.AppendPilotLamps(render);})
+                session.AppendPilotLamps(render);
+            for(size_t i=first;i<render.objects.size();++i){
+                auto& object=render.objects[i];
+                const auto& motion=partMotions[object.mesh];
+                if(motion.node!=Invalid&&!motion.boneCount){
+                    const auto world=mirror*XMLoadFloat4x4(&partWorld[motion.node])*mirror;
+                    XMVECTOR scale,rotation,translation;
+                    if(!XMMatrixDecompose(&scale,&rotation,&translation,world))
+                        Fail("Vehicle part world transform");
+                    XMStoreFloat3(&object.current.p,translation);
+                    XMStoreFloat4(&object.current.q,rotation);
+                    XMStoreFloat3(&object.scale,scale);
+                    object.previous=object.current;
+                    if(!motion.morphCount)object.flags&=~DeformedObject;
+                }
+                object.mesh+=offsets.mesh;
+                object.material+=offsets.material;
+                object.id=0x60000000u|object.mesh;
+            }
+            render.count=uint32_t(render.objects.size());
         }
     };
 
@@ -162,12 +199,8 @@ private:
     void PublishRig() {
         for(const auto& slot:slots_){
             const auto& source=slot->source;
-            const auto first=poses_.begin()+slot->offsets.node;
-            std::copy(source.liveNodePoses->begin(),source.liveNodePoses->end(),first);
-            for(const auto index:source.nodeOrder){
-                auto& pose=first[index];
-                if(pose.parent==Invalid)pose.pose.p=Sub(pose.pose.p,slot->placement);
-            }
+            std::copy(source.liveNodePoses->begin(),source.liveNodePoses->end(),
+                      poses_.begin()+slot->offsets.node);
             if(source.liveMorphWeights)
                 std::copy(source.liveMorphWeights->begin(),source.liveMorphWeights->end(),
                           weights_.begin()+slot->offsets.weight);
@@ -267,7 +300,7 @@ public:
     bool Complete() const {return TelemetrySlot().Complete();}
     double Elapsed() const {return TelemetrySlot().Elapsed();}
     void Lights(SceneLight& light) const {for(const auto& slot:slots_)slot->Lights(light);}
-    void Append(RenderScene& render) const {for(const auto& slot:slots_)slot->Append(render);}
+    void Append(RenderScene& render){for(const auto& slot:slots_)slot->Append(render);}
     TrackingMapping Mapping() {
         return {this,[](void* ptr,FrameInput& frame,const Pose* raw,bool stage,XMFLOAT4X4& transform){
             return static_cast<VehicleYard*>(ptr)->Frame(frame,raw,stage,transform);
