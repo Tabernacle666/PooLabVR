@@ -109,7 +109,10 @@ public:
         // The GLB opens in Blender with its preview poses. Read its rigid bind
         // meshes here, then publish their real poses from the analog grip.
         auto book=LoadSceneGLTF(Asset(),true,true);
-        if(book.meshNodeNames.size()!=book.objects.size()||book.assetDegraded)Fail("Fables bind asset");
+        // Authored materials without library bindings also set assetDegraded.
+        // Rig validity depends on its named geometry, independent of that classification.
+        if(book.meshNodeNames.size()!=book.objects.size())
+            throw AssetImportError("Fables bind mesh names");
         for(auto& motion:book.meshes.motions)motion={};
         for(auto& obj:book.objects)obj.flags=NoCollision;
         const auto n=scene.mg2ForestParts.size();
@@ -127,7 +130,7 @@ public:
                 part.id=0x56000000u|part.mesh;
                 parts_[index].push_back(part);
             }
-            if(parts_[index].empty())Fail("Fables mesh part missing");
+            if(parts_[index].empty())throw AssetImportError("Fables mesh part missing: "+std::string(name));
         };
         constexpr std::array names{"plat_gauche","plat_droite","dos_souple","bloc_gauche",
                                    "bloc_droite","papier_gauche","papier_droite","pupitre","silhouette_fermee"};
@@ -143,7 +146,7 @@ public:
             char title[12];
             std::snprintf(title,sizeof(title),"Page %02u",i);
             const auto found=std::find(book.materialNames.begin(),book.materialNames.end(),title);
-            if(found==book.materialNames.end())Fail("Fables page material missing");
+            if(found==book.materialNames.end())throw AssetImportError(std::string("Fables material missing: ")+title);
             paper_[i]=offsets.firstMaterial+uint32_t(found-book.materialNames.begin());
         }
         stand_.p={site.x,ground_+1.f,site.z};
