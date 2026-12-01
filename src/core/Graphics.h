@@ -125,6 +125,9 @@ struct AtmosphereSettings {
     float forestFogTone{.50f},forestFogContrast{.75f}; // unsigned appearance controls
     float forestBarkSpecular{.20f}; // unsigned multiplier of the complete bark specular lobe
     bool forestAtmosphere{};
+    float weatherRadius{112.f},weatherIntensity{.18f};
+    float weatherRain{-1.f},weatherSnow{-1.f};
+    std::array<XMFLOAT4,5> weatherCenters{},weatherHalves{};
     bool betaDayNight{}; // Product-only horizon, local fog and nocturnal sky.
 };
 struct OutputSurface {

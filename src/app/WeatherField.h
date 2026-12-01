@@ -1,0 +1,45 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <span>
+namespace OASIS::Weather {
+struct Vec {float x{},y{},z{};};
+inline Vec operator+(Vec a,Vec b){return {a.x+b.x,a.y+b.y,a.z+b.z};}
+inline Vec operator-(Vec a,Vec b){return {a.x-b.x,a.y-b.y,a.z-b.z};}
+inline Vec operator*(Vec a,float b){return {a.x*b,a.y*b,a.z*b};}
+inline float Dot(Vec a,Vec b){return a.x*b.x+a.y*b.y+a.z*b.z;}
+inline float Len(Vec a){return std::sqrt(Dot(a,a));}
+inline float Smooth(float a,float b,float x){float t=std::clamp((x-a)/(b-a),0.f,1.f);return t*t*(3.f-2.f*t);}
+struct Settings {float radius=112.f,intensity=.18f;bool rain=false,snow=false;};
+struct Obstacle {Vec center,half;};
+struct Sample {Vec wind;float flutter{},gust{},weight{};};
+inline float RadiusWeight(float d,float r){r=std::clamp(r,3.f,112.f);return 1.f-Smooth(.75f*r,r,d);}
+inline float DetailRate(float d){const float q=std::max(1.f,d/12.f);return 1.f/(q*q);}
+inline Sample Evaluate(Vec p,Vec viewer,double t,const Settings& settings,std::span<const Obstacle> obstacles={}){
+    const float weight=RadiusWeight(Len(p-viewer),settings.radius);
+    if(weight<=0.f)return {};
+    const float i=std::clamp(settings.intensity,0.f,1.f),a=.4f+.25f*float(std::sin(t*.008));
+    const Vec along{std::cos(a),0,std::sin(a)},side{-along.z,0,along.x};
+    const float down=Dot(p,along),cross=Dot(p,side);
+    const double phase=(double(down)-t*5.)*.024;
+    const float gust=Smooth(.66f,.98f,float(.65*std::sin(phase)+.35*std::sin(phase*.593+1.7)));
+    const float local=float(.5+.5*std::sin(double(down)*.13+double(cross)*.18-t*1.05));
+    const float speed=.12f+5.f*i+(.8f+1.5f*i)*Smooth(.3f,.9f,local)+(5.f+5.f*i)*gust;
+    Vec v=along*speed+side*(.25f*float(std::sin(t*.7+cross*.12)));
+    for(const auto& b:obstacles){
+        if(b.half.x<=0||b.half.y<=0||b.half.z<=0)continue;
+        const Vec q=p-b.center;
+        const float length=std::abs(along.x)*b.half.x+std::abs(along.z)*b.half.z;
+        const float width=std::abs(side.x)*b.half.x+std::abs(side.z)*b.half.z;
+        const float x=Dot(q,along),z=Dot(q,side);
+        const float height=1.f-Smooth(b.half.y,b.half.y+10.f,std::abs(q.y));
+        const float wake=Smooth(length*.7f,length+2.f,x)*(1.f-Smooth(length+3.f,length+4.f*width+8.f,x))*(1.f-Smooth(width*.6f,width*1.5f+2.f,std::abs(z)))*height;
+        const float edge=(1.f-Smooth(2.f,10.f,std::abs(std::abs(z)-width)))*(1.f-Smooth(length,length+12.f,std::abs(x)))*height;
+        const float front=(1.f-Smooth(2.f,12.f,std::abs(x+length)))*(1.f-Smooth(width*.5f,width+5.f,std::abs(z)))*height;
+        const float swirl=float(std::sin(t*.65+x*.17+z*.3));
+        v=v+along*(speed*(.45f*edge-.80f*wake))+side*(wake*swirl*speed*.45f);
+        v.y+=speed*(wake*.20f*swirl-front*.18f+edge*.08f);
+    }
+    return {v*weight,(.025f+.12f*i+.25f*local+.6f*gust)*weight,gust*weight,weight};
+}
+}

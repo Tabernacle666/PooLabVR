@@ -1,0 +1,78 @@
+// WEATHER-01: world-anchored analytic field; no additional dispatch or texture.
+float WeatherWeight(float d){
+    return 1.f-smoothstep(.75f*max(3.f,weatherParams.x),max(3.f,weatherParams.x),d);
+}
+float3 WeatherWind(float3 p,out float gust,out float flutter,bool obstacles){
+    const float t=timing.z,i=weatherParams.y;
+    const float angle=.4f+.25f*sin(t*.008f);
+    const float3 along=float3(cos(angle),0,sin(angle)),side=float3(-along.z,0,along.x);
+    const float down=dot(p,along),across=dot(p,side);
+    const float phase=(down-t*5.f)*.024f;
+    gust=smoothstep(.66f,.98f,.65f*sin(phase)+.35f*sin(phase*.593f+1.7f));
+    const float local=.5f+.5f*sin(down*.13f+across*.18f-t*1.05f);
+    const float speed=.12f+5.f*i+(.8f+1.5f*i)*smoothstep(.3f,.9f,local)+(5.f+5.f*i)*gust;
+    float3 v=along*speed+side*(.25f*sin(t*.7f+across*.12f));
+    flutter=.025f+.12f*i+.25f*local+.6f*gust;
+    if(obstacles){
+        [unroll]for(uint j=0;j<5u;++j){
+            const float3 h=weatherHalves[j].xyz,q=p-weatherCenters[j].xyz;
+            if(any(h<=0.f))continue;
+            const float len=dot(abs(along),h),wid=dot(abs(side),h);
+            const float x=dot(q,along),z=dot(q,side);
+            const float height=1.f-smoothstep(h.y,h.y+10.f,abs(q.y));
+            const float wake=smoothstep(len*.7f,len+2.f,x)*(1.f-smoothstep(len+3.f,len+4.f*wid+8.f,x))*(1.f-smoothstep(wid*.6f,wid*1.5f+2.f,abs(z)))*height;
+            const float edge=(1.f-smoothstep(2.f,10.f,abs(abs(z)-wid)))*(1.f-smoothstep(len,len+12.f,abs(x)))*height;
+            const float front=(1.f-smoothstep(2.f,12.f,abs(x+len)))*(1.f-smoothstep(wid*.5f,wid+5.f,abs(z)))*height;
+            const float swirl=sin(t*.65f+x*.17f+z*.3f);
+            v+=along*(speed*(.45f*edge-.80f*wake))+side*(wake*swirl*speed*.45f);
+            v.y+=speed*(wake*.20f*swirl-front*.18f+edge*.08f);
+        }
+    }
+    return v;
+}
+float3 WeatherLeafWorld(Vertex v,GpuInstance inst){
+    const float3 p=World(v.position,inst);
+    [branch]if(weatherParams.x<=0.f||(inst.flags&OASIS_INSTANCE_FOREST)==0u||
+        (inst.flags&(OASIS_INSTANCE_METRIC_BARK|OASIS_INSTANCE_FOREST_INSECTS))!=0u)return p;
+    const float3 delta=p-weatherPlayer.xyz;
+    const float d2=dot(delta,delta);
+    [branch]if(d2>=weatherParams.x*weatherParams.x)return p;
+    const float d=sqrt(d2),weight=WeatherWeight(d);
+    float gust,flutter;
+    const float3 wind=WeatherWind(p,gust,flutter,false);
+    const float detail=rcp(max(1.f,d2/144.f));
+    const float anchor=saturate((p.y-weatherPlayer.w)*.55f);
+    const float oscillation=sin(dot(p,float3(.51f,.19f,.41f))-timing.z*1.8f);
+    const float micro=sin(dot(p,float3(3.1f,1.7f,2.7f))-timing.z*7.f);
+    return p+weight*anchor*(wind*.004f*(.45f+.55f*oscillation)+float3(micro,.4f*micro,-micro)*(.018f*flutter*detail));
+}
+bool WeatherParticleId(uint id){return id>=0x53000001u&&id<=0x53000003u;}
+float3 WeatherParticleVertex(Vertex v,GpuInstance inst){
+    const uint kind=inst.id-0x53000001u;
+    const float t=timing.z;
+    const float reach=min(weatherParams.x,v.uv1.x<.5f?6.f:v.uv1.x<1.5f?18.f:v.uv1.x<2.5f?45.f:112.f);
+    const float period=2.f*max(3.f,reach);
+    const float3 viewer=weatherPlayer.xyz;
+    const float fall=kind==0u?7.5f:kind==1u?.65f:.95f;
+    // Periodic world lattice: recentering does not translate visible particles.
+    const float angle=.4f+.25f*sin(t*.008f);
+    const float3 mean=float3(cos(angle),0,sin(angle))*(.12f+5.f*weatherParams.y);
+    const float3 drift=mean*min(t,1.e7f)-float3(0,fall*t,0);
+    float3 p=viewer+(frac(v.position+(drift-viewer)/period+.5f)-.5f)*period;
+    float gust,flutter;
+    const float3 wind=WeatherWind(p,gust,flutter,true);
+    const float phase=t*.8f+v.uv1.y*6.2831853f;
+    // Bounded secondary advection; ascending wake offsets may overcome snow fall.
+    p+=(wind-mean)*sin(phase)*(.6f+(kind==0u?0.f:.8f));
+    if(kind==2u)p.y=weatherPlayer.w+.1f+frac(v.position.y+t*.15f)*(1.f+gust*5.f);
+    float visible=WeatherWeight(length(p-viewer))*(1.f-smoothstep(.87f,1.f,length(p-viewer)/max(3.f,reach)));
+    if(p.y<weatherPlayer.w+.04f)visible=0.f;
+    [unroll]for(uint j=0;j<5u;++j)if(all(abs(p-weatherCenters[j].xyz)<weatherHalves[j].xyz))visible=0.f;
+    if(kind==2u)visible*=smoothstep(.55f,.85f,gust);
+    const float3 facing=normalize(viewer-p+float3(.00001f,0,0));
+    const float3 right=normalize(cross(float3(0,1,0),facing)+float3(.00001f,0,0));
+    const float3 up=kind==0u?normalize(float3(0,fall,0)-wind*.65f):cross(facing,right);
+    const float width=kind==0u?.006f:kind==1u?.022f:.055f;
+    const float height=kind==0u?.14f:kind==1u?.027f:.065f;
+    return p+visible*(right*v.uv.x*width+up*v.uv.y*height);
+}

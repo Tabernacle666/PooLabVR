@@ -217,6 +217,8 @@ cbuffer Frame:register(b0){
     float4 forestFogBounds,forestFogStyle;
     uint4 forestFogBinding; // atlas descriptor, bark specular percent, reserved
     float4 forestFogExtension; // center XZ, ground Y, circle radius (+) or square half-side (-)
+    float4 weatherPlayer,weatherParams;
+    float4 weatherCenters[5],weatherHalves[5];
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];
     float4 dlssJitter;

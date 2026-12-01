@@ -2021,6 +2021,20 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const auto bounds=building->LodExtent();
         atmosphere.center={bounds.x,bounds.z,bounds.y}; // actual permanent ground horizon
         atmosphere.betaDayNight=true;
+        // Static building envelopes; future city producers can supply local envelopes.
+        size_t weatherIndex=0;
+        for(const auto& letter:building->Letters()){
+            const auto& d=letter->Definition();
+            XMFLOAT3 lo{1.e20f,1.e20f,1.e20f},hi{-1.e20f,-1.e20f,-1.e20f};
+            for(float x:{0.f,d.width})for(float y:{0.f,d.height})for(float z:{0.f,d.depth}){
+                const auto p=letter->Scene({x,y,z});
+                lo={std::min(lo.x,p.x),std::min(lo.y,p.y),std::min(lo.z,p.z)};
+                hi={std::max(hi.x,p.x),std::max(hi.y,p.y),std::max(hi.z,p.z)};
+            }
+            atmosphere.weatherCenters[weatherIndex]={(lo.x+hi.x)*.5f,(lo.y+hi.y)*.5f,(lo.z+hi.z)*.5f,0.f};
+            atmosphere.weatherHalves[weatherIndex]={(hi.x-lo.x)*.5f,(hi.y-lo.y)*.5f,(hi.z-lo.z)*.5f,0.f};
+            ++weatherIndex;
+        }
     }
     const auto city=CityAtmosphere();
     OrbitTool orbit(profile,logo,atmosphere.density);

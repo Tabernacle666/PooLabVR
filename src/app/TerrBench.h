@@ -4,6 +4,7 @@
 #include "BotanicalVariation.h"
 #include "Understory.h"
 #include "ForestFloor.h"
+#include "WeatherParticles.h"
 #include <iterator>
 #include <span>
 namespace OASIS {
@@ -154,6 +155,8 @@ public:
 class TerrBenchFlora {
     TerrBenchPlantProducer broadleaf_{false},fruit_{true};
     std::optional<WorldObject> swarmSource_;
+    std::array<WorldObject,3> weatherSources_{};
+    bool weatherReady_{};
     RenderContributions base_{};
     const AtmosphereSettings* atmosphere_{};
 public:
@@ -161,7 +164,11 @@ public:
     static constexpr float FreeplayReach=112.f;
     void Prepare(SceneData& scene,bool beta=false){
         broadleaf_.Prepare(scene);fruit_.Prepare(scene);
-        if(beta)swarmSource_=ForestFloor::BuildInsectSource(scene);
+        if(beta){
+            swarmSource_=ForestFloor::BuildInsectSource(scene);
+            for(unsigned i=0;i<weatherSources_.size();++i)weatherSources_[i]=BuildWeatherSource(scene,i);
+            weatherReady_=true;
+        }
     }
     // One player-local particle source through the existing dynamic snapshot.
     // No territorial colonies, resident-tile updates, BLAS or shadow work.
@@ -172,6 +179,22 @@ public:
         result.appendContext=[](void* context,RenderScene& scene,const FrameInput& input,double time){
             const auto& c=*static_cast<TerrBenchFlora*>(context);
             if(c.base_.appendContext)c.base_.appendContext(c.base_.context,scene,input,time);
+            if(c.weatherReady_&&c.atmosphere_&&input.forestExterior){
+                const auto& a=*c.atmosphere_;
+                for(unsigned kind=0;kind<3;++kind){
+                    if(kind==0&&a.weatherRain<=0.f)continue;
+                    if(kind==1&&a.weatherSnow<=0.f)continue;
+                    if(kind==2&&a.weatherIntensity<=0.f)continue;
+                    const auto& source=c.weatherSources_[kind];
+                    RenderObject object{};
+                    object.current=object.previous=Pose{input.head.p};
+                    object.scale=source.scale;object.mesh=source.mesh;object.material=source.material;
+                    object.id=0x53000001u+kind;
+                    object.flags=(source.flags&~uint32_t(BuildingObject))|DynamicObject|SolarWorldVisual;
+                    scene.objects.push_back(object);
+                }
+                scene.count=uint32_t(scene.objects.size());
+            }
             if(!c.swarmSource_||!c.atmosphere_||c.atmosphere_->forestInsects<=0.f||!input.forestExterior)return;
             const float aboveGround=input.head.p.y-input.forestGroundY;
             if(aboveGround<0.f||aboveGround>4.f)return;

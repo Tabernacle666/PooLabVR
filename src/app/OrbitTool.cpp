@@ -46,6 +46,10 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"forest_fog_tone",0.f,1.f,.05f,nullptr,&AtmosphereSettings::forestFogTone,true},
     {"forest_fog_contrast",0.f,1.f,.05f,nullptr,&AtmosphereSettings::forestFogContrast,true},
     {"forest_bark_specular",0.f,1.f,.05f,nullptr,&AtmosphereSettings::forestBarkSpecular,true},
+    {"weather_radius",3.f,112.f,1.f,nullptr,&AtmosphereSettings::weatherRadius,true},
+    {"weather_intensity",0.f,1.f,.05f,nullptr,&AtmosphereSettings::weatherIntensity,true},
+    {"weather_rain",0.f,1.f,1.f,nullptr,&AtmosphereSettings::weatherRain},
+    {"weather_snow",0.f,1.f,1.f,nullptr,&AtmosphereSettings::weatherSnow},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -190,9 +194,12 @@ bool OrbitProfile::Flush(){
 }
 
 void OrbitProfile::RestoreAtmosphere(AtmosphereSettings& atmosphere)const{
-    if(atmosphere.forestAtmosphere)for(uint32_t i=0;i<Settings.size();++i)
+    if(atmosphere.forestAtmosphere)for(uint32_t i=0;i<Settings.size();++i){
+        if(!atmosphere.betaDayNight&&i+1u>=uint32_t(OrbitFeature::WeatherRadius))continue;
         if(const auto member=Settings[i].exterior)
             if(const auto value=Effective(OrbitFeature(i+1u)))atmosphere.*member=*value;
+    }
+    if(atmosphere.weatherRain>0.f&&atmosphere.weatherSnow>0.f)atmosphere.weatherSnow=-1.f;
     if(atmosphere.radius<=0.f)return;
     if(const auto density=Effective(OrbitFeature::FogDensity))atmosphere.density=*density;
     if(!atmosphere.membrane)return;
@@ -352,7 +359,8 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     uint32_t count=0,selected=0;
     for(uint32_t i=1;i<uint32_t(OrbitFeature::Count);++i){
         const auto feature=OrbitFeature(i);
-        const bool enabled=Definition(feature).exterior?atmosphere.forestAtmosphere:
+        const bool enabled=feature>=OrbitFeature::WeatherRadius?atmosphere.betaDayNight:
+            Definition(feature).exterior?atmosphere.forestAtmosphere:
             feature==OrbitFeature::FogDensity?atmosphere.radius>0.f:
             feature==OrbitFeature::DlssScale?logo_:IsGraphicsChoice(feature)||
             (atmosphere.membrane&&atmosphere.radius>0.f);
@@ -404,7 +412,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     }
     const auto user=UserValue(feature);
     auto normalize=[&](float v){return std::clamp((v-minimum)/(maximum-minimum),0.f,1.f);};
-    const bool percent=setting.exterior||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
+    const bool percent=(setting.exterior&&feature!=OrbitFeature::WeatherRadius)||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
         feature==OrbitFeature::WaveStrength;
     const float magnitude=setting.exterior?std::abs(live):live;
     display_.value=percent?100.f*magnitude:magnitude;
@@ -553,10 +561,16 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                 const auto& setting=Definition(feature);
                 auto& live=atmosphere.*member;
                 const float magnitude=std::abs(live);
-                const float next=std::clamp((std::round(magnitude/setting.step)+float(direction*count))*setting.step,0.f,1.f);
+                const float next=std::clamp(setting.minimum+(std::round((magnitude-setting.minimum)/setting.step)+float(direction*count))*setting.step,setting.minimum,setting.maximum);
                 const float signedNext=!setting.appearance&&std::signbit(live)?-next:next;
                 if(signedNext!=live){
                     live=signedNext;profile_.Remember(feature,live);saved=profile_.Set(feature,live);
+                    if(live>0.f&&(feature==OrbitFeature::WeatherRain||feature==OrbitFeature::WeatherSnow)){
+                        const bool rain=feature==OrbitFeature::WeatherRain;
+                        auto& other=rain?atmosphere.weatherSnow:atmosphere.weatherRain;
+                        const auto otherFeature=rain?OrbitFeature::WeatherSnow:OrbitFeature::WeatherRain;
+                        other=-1.f;profile_.Remember(otherFeature,other);saved=profile_.Set(otherFeature,other)&&saved;
+                    }
                     graphics.SetAtmosphere(atmosphere);
                 }
             }else if(IsGraphicsChoice(feature)){
@@ -613,7 +627,13 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                 auto& live=atmosphere.*exterior;
                 if(steps_<0){
                     live=Definition(feature).appearance?FactoryAtmosphere.*exterior:
-                        live==0.f?FactoryAtmosphere.*exterior:-live;
+                        live==0.f?((feature==OrbitFeature::WeatherRain||feature==OrbitFeature::WeatherSnow)?1.f:FactoryAtmosphere.*exterior):-live;
+                    if(live>0.f&&(feature==OrbitFeature::WeatherRain||feature==OrbitFeature::WeatherSnow)){
+                        const bool rain=feature==OrbitFeature::WeatherRain;
+                        auto& other=rain?atmosphere.weatherSnow:atmosphere.weatherRain;
+                        const auto otherFeature=rain?OrbitFeature::WeatherSnow:OrbitFeature::WeatherRain;
+                        other=-1.f;profile_.Remember(otherFeature,other);profile_.Set(otherFeature,other);
+                    }
                     graphics.SetAtmosphere(atmosphere);
                 }
                 profile_.Remember(feature,live);saved=profile_.Set(feature,live);

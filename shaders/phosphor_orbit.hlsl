@@ -52,6 +52,7 @@ static const uint DeformationFeature=5u,GlitterFeature=6u,WidthFeature=7u;
 static const uint StrengthFeature=8u,WaveSpeedFeature=9u,DurationFeature=10u;
 static const uint ReflectionsFeature=11u,AntialiasingFeature=12u,PeripheralFeature=13u,SolarVisibilityFeature=14u;
 static const uint ForestFogFeature=15u,ForestDewFeature=16u,ForestInsectsFeature=17u,ForestFogToneFeature=18u,ForestFogContrastFeature=19u,ForestBarkSpecularFeature=20u;
+static const uint WeatherRadiusFeature=21u,WeatherIntensityFeature=22u,WeatherRainFeature=23u,WeatherSnowFeature=24u;
 
 float2 Rotate(float2 p,float2 direction){
     return float2(p.x*direction.x-p.y*direction.y,p.x*direction.y+p.y*direction.x);
@@ -111,6 +112,10 @@ uint4 FeatureLabel(uint feature){
     case ForestFogToneFeature:return uint4(0x53495247u,0x55524220u,0x0000454du,0x00000000u);
     case ForestFogContrastFeature:return uint4(0x544e4f43u,0x54534152u,0x52422045u,0x00454d55u);
     case ForestBarkSpecularFeature:return uint4(0x4b524142u,0x45505320u,0x414c5543u,0x00000052u); // BARK SPECULAR
+    case WeatherRadiusFeature:return uint4(0x4554454du,0x4152204fu,0x004e4f59u,0x00000000u);
+    case WeatherIntensityFeature:return uint4(0x4554454du,0x4e49204fu,0x534e4554u,0x00455449u);
+    case WeatherRainFeature:return uint4(0x49554c50u,0x00000045u,0x00000000u,0x00000000u);
+    case WeatherSnowFeature:return uint4(0x4749454eu,0x00000045u,0x00000000u,0x00000000u);
     default:return 0u;
     }
 }
@@ -262,12 +267,12 @@ float3 RadioBand(float2 p,float3 phosphor,float3 amber){
             Word(p,float2(390,255),graphicsText[1],1.56f))+
             amber*Word(p,float2(194,255),graphicsText[0],1.56f);
     }
-    const bool exterior=feature>=ForestFogFeature&&feature<=ForestBarkSpecularFeature;
-    const bool percent=exterior||feature==DlssFeature||feature==OpacityFeature||
+    const bool exterior=feature>=ForestFogFeature&&feature<=WeatherSnowFeature;
+    const bool percent=(exterior&&feature!=WeatherRadiusFeature)||feature==DlssFeature||feature==OpacityFeature||
         feature==GlitterFeature||feature==StrengthFeature;
     const bool speed=feature==PatternFeature||feature==WaveSpeedFeature;
     const uint decimals=feature==FogFeature||feature==DurationFeature||speed?2u:0u;
-    const uint4 unit=speed?uint4(0x00000058u,0x00000000u,0x00000000u,0x00000000u):
+    const uint4 unit=feature==WeatherRadiusFeature?uint4(0x4du,0u,0u,0u):speed?uint4(0x00000058u,0x00000000u,0x00000000u,0x00000000u):
         feature==DeformationFeature?uint4(0x00005850u,0x00000000u,0x00000000u,0x00000000u):
         feature==WidthFeature?uint4(0x00474544u,0x00000000u,0x00000000u,0x00000000u):
         feature==DurationFeature?uint4(0x00000053u,0x00000000u,0x00000000u,0x00000000u):0u;
@@ -275,7 +280,7 @@ float3 RadioBand(float2 p,float3 phosphor,float3 amber){
         Number(p,float2(507,248),marks.w,2.02f,decimals,percent)+
         Word(p,float2(570,251),unit,1.2f);
     float3 color=phosphor*.84f*text;
-    if(exterior&&feature<=ForestInsectsFeature)color+=phosphor*Word(p,float2(507,265),graphicsText[0],1.2f);
+    if(exterior&&(feature<=ForestInsectsFeature||feature==WeatherRainFeature||feature==WeatherSnowFeature))color+=phosphor*Word(p,float2(507,265),graphicsText[0],1.2f);
     if(p.x>=180.f&&p.x<=474.f){
         color+=phosphor*.38f*Line(p.y-257.f,.51f);
         if((features.w&1u)!=0u)color+=phosphor*.20f*Line(p.y-257.f,2.7f)*
