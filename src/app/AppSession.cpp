@@ -13,6 +13,7 @@
 #include "VrInputMapping.h"
 #include "VehicleEngineAudio.h"
 #include "VehicleYard.h"
+#include "BookSession.h"
 #include "../../patches/PATCH-020-rue-1994/StreetGeometry.h"
 #include "OrbitTool.h"
 #include "BuildingTour.h"
@@ -2765,6 +2766,11 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
     const auto lampSites=VehicleLab::VehicleLampSites(bounds);
     const VehicleLab::VehicleStreetLamps streetLamps(scene,bounds,street);
     VehicleLab::InstallVehicleYardProps(scene,bounds,street);
+    std::optional<BookSession> fables;
+    if(street){
+        const float x=bounds.x-11.8f,z=bounds.y+16.7f;
+        fables.emplace(scene,XMFLOAT3{x,bounds.z+street->Height(x,z),z});
+    }
     MarkDiagnosticStartupProgress();
     TerrBenchPlantProducer forest(false);
     forest.Prepare(scene);
@@ -2814,6 +2820,7 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
         ctx.yard->Append(render);
         ctx.streetLamps->Append(render,input);
     };
+    if(fables)contributions=fables->Bind(contributions);
     XR xr;
     Graphics graphics;
     MarkDiagnosticStartupProgress();
@@ -2869,6 +2876,11 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
         double prepareMs=0.,renderMs=0.;
         const bool wanted=frame.render&&!exitInitiated;
         auto* active=vehicle.Rider();
+        if(fables){
+            const auto p=fables->Position();
+            const auto support=terrain.Height(p).value_or(bounds.z)+street->Height(p.x,p.z);
+            fables->Tick(frame.input,wanted&&frame.input.focused&&frame.headValid&&!active,support);
+        }
         EngineAudio* desired=nullptr;
         if(active&&submitted&&wanted&&frame.input.focused){
             const auto index=size_t(active->sound);

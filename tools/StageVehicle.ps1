@@ -1,5 +1,5 @@
 # Stage the selected GLB and rig metadata for the vehicle session.
-param([Parameter(Mandatory=$true)][ValidateSet('bike','bigred','truck','lamp','hydrant','shelter','shed','street')][string]$Vehicle)
+param([Parameter(Mandatory=$true)][ValidateSet('bike','bigred','truck','lamp','hydrant','shelter','shed','street','book')][string]$Vehicle)
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
@@ -11,11 +11,12 @@ $package = switch ($Vehicle) {
     'shed' { @{Archive='PATCH-016-cabanon-1994.zip';Model='cabanon-assemble.glb'} }
     'bike' { @{Archive='PATCH-013-xl500r-1982.zip';Model='xl500r-1982.glb';Rig='xl500r-1982-rig.json'} }
     'bigred' { @{Archive='PATCH-014-atc250es-1985.zip';Model='atc250es-1985.glb';Rig='atc250es-1985-rig.json'} }
+    'book' { @{Archive='PATCH-021-fables-1668';Model='Fables-1668.glb'} }
     'truck' { @{Archive='PATCH-019-f150-1994';Model='f150-1994-chassis.glb';Rig='f150-1994-rig.json'} }
 }
 $archive = Join-Path (Join-Path $repo 'patches') $package.Archive
 $cache = Join-Path $repo 'build\vehicle-lab'
-$hashSource = if ($Vehicle -eq 'truck') { Join-Path $archive 'archive.json' } else { $archive }
+$hashSource = if ($Vehicle -in @('truck','book')) { Join-Path $archive 'archive.json' } else { $archive }
 $hash = (Get-FileHash -LiteralPath $hashSource -Algorithm SHA256).Hash.ToLowerInvariant()
 $destination = Join-Path $cache ("$Vehicle-" + $hash)
 $files = @($package.Model)
@@ -25,10 +26,10 @@ if (!(Test-Path -LiteralPath $destination -PathType Container)) {
     $temporary = Join-Path $cache ([guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $temporary -Force | Out-Null
     try {
-        if ($Vehicle -eq 'truck') {
+        if ($Vehicle -in @('truck','book')) {
             $unpacked = Join-Path $temporary 'unpacked'
             & py -3 (Join-Path $archive 'Reconstituer.py') --destination $unpacked | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw 'Extraction impossible : PATCH-019.' }
+            if ($LASTEXITCODE -ne 0) { throw "Extraction impossible : $archive" }
             foreach ($file in $files) {
                 Move-Item -LiteralPath (Join-Path $unpacked $file) -Destination $temporary
             }

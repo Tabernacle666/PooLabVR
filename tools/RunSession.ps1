@@ -63,6 +63,9 @@ try {
                 $phase = 'preparation de la rue 1994'
                 $street = & $stage -Vehicle street
                 $env:OASIS_STREET_SURFACES = $street.Model
+                $phase = 'preparation du livre de La Fontaine'
+                $book = & $stage -Vehicle book
+                $env:OASIS_FABLES_ASSET = $book.Model
             }
             foreach ($kind in @('bike','bigred','truck')) {
                 $phase = "preparation du vehicule $kind"
