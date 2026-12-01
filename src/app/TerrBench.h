@@ -89,6 +89,29 @@ public:
         prepared_=true;
     }
     uint64_t Routes()const noexcept{return live_;}
+    // Reuse precisely the resident plant recipe, not a synthetic audio forest.
+    std::optional<XMFLOAT3> WeatherEmitter(const BuildingCampus& building,TerritorialCatalog::Cell c)const{
+        if(!prepared_||!TerritorialCatalog::Valid(c)||
+           !std::binary_search(pages_.begin(),pages_.end(),TerritorialCatalog::Owner(c)))return {};
+        const auto& cat=building.Territory();
+        if(fruit_){
+            auto pos=cat.Position(c,0x46525549u);
+            const auto seed=TerritorialCatalog::Seed(c,0x04u);
+            const auto species=FruitSpecies[seed%FruitSpecies.size()];
+            const auto variant=TerritorialCatalog::Seed(c,0x46564152u)%Understory::Variants;
+            const float scale=BotanicalVariation::Plant(BotanicalVariation::Random(seed^0x5343414cu),.4f,2.2f);
+            const float radius=fruitSources_[species*Understory::Variants+variant].boundRadius*scale;
+            if(!building.AllowsTree(pos,radius))return {};
+            pos.y+=std::clamp(radius*.45f,.25f,2.4f);
+            return pos;
+        }
+        auto pos=cat.Position(c,0x54455252u);
+        const auto seed=TerritorialCatalog::Seed(c,0x03u);
+        const float scale=BotanicalVariation::Tree(BotanicalVariation::Random(seed));
+        if(!building.AllowsTree(pos,radius_*scale))return {};
+        pos.y+=std::clamp(radius_*scale*.65f,1.2f,7.f);
+        return pos;
+    }
     void Update(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer,float reach,bool enabled){
         const auto& cat=building.Territory();
         std::vector<Page> wanted;
@@ -184,7 +207,6 @@ public:
                 for(unsigned kind=0;kind<3;++kind){
                     if(kind==0&&a.weatherRain<=0.f)continue;
                     if(kind==1&&a.weatherSnow<=0.f)continue;
-                    if(kind==2&&a.weatherIntensity<=0.f)continue;
                     const auto& source=c.weatherSources_[kind];
                     RenderObject object{};
                     object.current=object.previous=Pose{input.head.p};
@@ -217,6 +239,31 @@ public:
             const auto& c=*static_cast<TerrBenchFlora*>(context);
             return c.base_.residentTiles(c.base_.context);
         };
+        return result;
+    }
+    // One candidate per world-fixed compass sector; bounded local query (not every frame).
+    std::array<std::optional<XMFLOAT3>,8> WeatherEmitters(const BuildingCampus& building,XMFLOAT3 viewer,float radius)const{
+        std::array<std::optional<XMFLOAT3>,8> result{};
+        std::array<float,8> score{};score.fill(1.e20f);
+        const auto cell=building.Territory().Locate(viewer.x,viewer.z);
+        if(!cell)return result;
+        const int reach=int(std::ceil(std::clamp(radius,3.f,112.f)/float(TerritorialTileMeters)))+1;
+        for(int z=-reach;z<=reach;++z)for(int x=-reach;x<=reach;++x){
+            const TerritorialCatalog::Cell candidate{cell->x+x,cell->z+z};
+            if(!TerritorialCatalog::Valid(candidate))continue;
+            const auto consider=[&](std::optional<XMFLOAT3> source){
+                if(!source)return;
+                const auto d=Sub(*source,viewer);const float dist=Length(d);
+                if(dist>=radius||dist<.05f)return;
+                const float phase=std::atan2(d.z,d.x)+XM_PI;
+                const unsigned sector=unsigned(std::floor(phase*(8.f/XM_2PI)+.5f))%8u;
+                const float preferred=(sector&1u)?std::min(7.f,radius*.35f):std::min(28.f,radius*.65f);
+                const float s=std::abs(dist-preferred);
+                if(s<score[sector]){score[sector]=s;result[sector]=source;}
+            };
+            consider(broadleaf_.WeatherEmitter(building,candidate));
+            consider(fruit_.WeatherEmitter(building,candidate));
+        }
         return result;
     }
     uint64_t BroadleafRoutes()const noexcept{return broadleaf_.Routes();}

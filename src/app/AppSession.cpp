@@ -23,6 +23,7 @@
 #include "SpectacleSpace.h"
 #include "SphereCalibration.h"
 #include "Feedback.h"
+#include "WeatherAudio.h"
 #include "LocalProfile.h"
 #include "MaterialProfiles.h"
 #include "ShuttlePilot.h"
@@ -2159,6 +2160,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(!automated)feedback.emplace(profileFolder/"audio",shuttle.Profiles(),
                                   StandardVrActions().feedback,shuttleAssets!=nullptr,
                                   std::filesystem::path(config).parent_path()/"audio");
+    std::optional<WeatherAudio> weatherAudio;
+    if(betaMode)weatherAudio.emplace();
+    std::optional<double> weatherEpoch;
     if(solarCalibration||shuttleCalibration||passageCalibration)calibration->StartSolarSystem();
     const auto sessionMode=LaunchSessionMode();
     const bool sessionTour=IsSessionForwardTour(sessionMode)&&scene.solarSystem&&!automated&&building;
@@ -2455,6 +2459,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(betaMode&&!exitInitiated)
             terrFlora->UpdateFreeplay(world,*building,frame.input.head.p);
         if(building&&scene.solarSystem)building->AtmosphereContext(frame.input,betaMode);
+        if(betaMode){
+            const double now=frame.input.targetDisplayQpc?QpcSeconds(frame.input.targetDisplayQpc):frame.input.time;
+            if(!weatherEpoch&&now>0.)weatherEpoch=now;
+            frame.input.weatherTime=weatherEpoch?std::max(0.,now-*weatherEpoch):0.;
+            if(weatherAudio)weatherAudio->Update(frame.input,atmosphere,*terrFlora,*building,!exitInitiated);
+        }
         if(building&&scene.solarSystem&&!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!targetMode){
             // Optical reach follows the permanent square; it does not admit routes.
             const float residencyReach=frame.input.farClipMeters;

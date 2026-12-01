@@ -90,6 +90,7 @@ struct FrameInput {
     uint32_t crossingCount{},insideSphere{Invalid};
     bool forestExterior{};
     float forestGroundY{};
+    double weatherTime{}; // common BETA weather clock, independent of frame cadence
     XMFLOAT4 forestFogExtension{}; // center XZ, ground Y, circle radius (+) or square half-side (-), 0 inactive
     float SceneNearZ() const noexcept {return NearZ*sceneUnitsPerMeter;}
     float SceneFarZ() const noexcept {return farClipMeters*sceneUnitsPerMeter;}

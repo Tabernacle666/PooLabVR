@@ -1,0 +1,245 @@
+#pragma once
+#include "WeatherField.h"
+#include "TerrBench.h"
+#include <xaudio2.h>
+#if __has_include(<hrtfapoapi.h>)
+#include <hrtfapoapi.h>
+#define OASIS_WEATHER_NATIVE_HRTF 1
+#else
+#define OASIS_WEATHER_NATIVE_HRTF 0
+#endif
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <mutex>
+#include <thread>
+
+namespace OASIS {
+// BETA only. Dedicated CPU producer + XAudio2 mixer; no render waits, no GPU
+// resource, no audio per tree. XAPO HRTF uses Windows' native HRIR dataset.
+class WeatherAudio {
+    static constexpr unsigned Count=10,Block=1024,Rate=48000;
+    struct Target {XMFLOAT3 direction{0,0,1};float gain{},gust{},brightness{1.f};unsigned kind{};};
+    struct Snapshot {std::array<Target,Count> targets{};};
+    std::mutex mutex_;
+    Snapshot pending_{};
+    std::array<std::optional<XMFLOAT3>,8> emitters_{};
+    double nextSelection_{};
+    float selectedRadius_{};
+    std::jthread worker_;
+    static Weather::Vec V(XMFLOAT3 p){return {p.x,p.y,p.z};}
+    static Weather::Vec V4(XMFLOAT4 p){return {p.x,p.y,p.z};}
+    static XMFLOAT3 P(Weather::Vec p){return {p.x,p.y,p.z};}
+    static bool Occluded(Weather::Vec a,Weather::Vec b,const Weather::Obstacle& o){
+        float lo=0.f,hi=1.f;const auto d=b-a;
+        const float origin[3]{a.x,a.y,a.z},delta[3]{d.x,d.y,d.z};
+        const float center[3]{o.center.x,o.center.y,o.center.z},half[3]{o.half.x,o.half.y,o.half.z};
+        if(half[0]<=0.f||half[1]<=0.f||half[2]<=0.f)return false;
+        for(unsigned k=0;k<3;++k){
+            if(std::abs(delta[k])<1.e-6f){
+                if(std::abs(origin[k]-center[k])>half[k])return false;
+            }else{
+                float x=(center[k]-half[k]-origin[k])/delta[k],y=(center[k]+half[k]-origin[k])/delta[k];
+                if(x>y)std::swap(x,y);
+                lo=std::max(lo,x);hi=std::min(hi,y);
+                if(lo>=hi)return false;
+            }
+        }
+        return hi>0.f&&lo<1.f;
+    }
+    struct Voice {
+        IXAudio2SourceVoice* source{};
+        IXAudio2SubmixVoice* submix{};
+#if OASIS_WEATHER_NATIVE_HRTF
+        IXAPOHrtfParameters* parameters{};
+#endif
+        std::array<std::array<float,Block>,3> buffers{};
+        unsigned next{};
+        uint32_t rng{1};
+        float low{},slow{},high{},crackle{},gain{},bright{1.f},grain{},envelope{};
+        float Noise(){
+            rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;
+            return float(rng&0xffffffu)*(2.f/16777216.f)-1.f;
+        }
+        void Fill(std::array<float,Block>& buffer,const Target& target){
+            for(float& sample:buffer){
+                const float white=Noise();
+                low+=.055f*(white-low);slow+=.003f*(white-slow);
+                high+=.38f*(white-high);
+                const float mid=high-low,air=white-high;
+                // Independent, irregular leaf grains; no repeated audio loop.
+                const float trigger=Noise();
+                if(trigger>.9992f){
+                    crackle=.18f+.55f*target.gust;grain=Noise();
+                }
+                crackle*=.982f;
+                envelope+=.0009f*(std::abs(Noise())-envelope);
+                const float rustle=mid*(.55f+.65f*target.gust)+air*(.12f+.23f*target.gust)+
+                    low*.32f+crackle*(.55f*mid+.25f*grain);
+                const float wind=low*.55f+slow*1.65f+mid*.12f;
+                const float rain=air*.33f+mid*.65f+crackle*mid*.7f;
+                float signal=target.kind==0?rustle:target.kind==2?rain:wind;
+                gain+=.0012f*(target.gain-gain);
+                bright+=.0008f*(target.brightness-bright);
+                // Occluded sources lose their upper band, retain diffuse body.
+                signal=signal*bright+low*.52f*(1.f-bright);
+                sample=std::clamp(signal*gain*(.85f+.30f*envelope),-.2f,.2f);
+            }
+        }
+        void Destroy(){
+            if(source){source->DestroyVoice();source=nullptr;}
+            if(submix){submix->DestroyVoice();submix=nullptr;}
+#if OASIS_WEATHER_NATIVE_HRTF
+            if(parameters){parameters->Release();parameters=nullptr;}
+#endif
+        }
+    };
+    void Run(std::stop_token stop){
+        IXAudio2* engine{};IXAudio2MasteringVoice* master{};
+        std::array<Voice,Count> voices{};
+#if OASIS_WEATHER_NATIVE_HRTF
+        HMODULE module=LoadLibraryExW(L"HrtfApo.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+        const auto create=module?reinterpret_cast<decltype(&CreateHrtfApo)>(GetProcAddress(module,"CreateHrtfApo")):nullptr;
+#else
+        HMODULE module{};
+#endif
+        bool quantum=false;
+#if OASIS_WEATHER_NATIVE_HRTF && defined(XAUDIO2_1024_QUANTUM)
+        quantum=SUCCEEDED(XAudio2Create(&engine,XAUDIO2_1024_QUANTUM));
+#endif
+        if(!engine&&FAILED(XAudio2Create(&engine)))engine=nullptr;
+        if(engine&&SUCCEEDED(engine->CreateMasteringVoice(&master,2,Rate))){
+            const WAVEFORMATEX format{WAVE_FORMAT_IEEE_FLOAT,1,Rate,Rate*4u,4,32,0};
+            unsigned hrtfCount=0;
+            for(unsigned i=0;i<Count;++i){
+                auto& voice=voices[i];voice.rng=(i+1u)*0x9e3779b9u;
+#if OASIS_WEATHER_NATIVE_HRTF
+                if(quantum&&create){
+                    HrtfApoInit init{};IXAPO* apo{};
+                    if(SUCCEEDED(create(&init,&apo))&&apo){
+                        if(SUCCEEDED(apo->QueryInterface(__uuidof(IXAPOHrtfParameters),reinterpret_cast<void**>(&voice.parameters)))){
+                            XAUDIO2_EFFECT_DESCRIPTOR fx{apo,TRUE,2};
+                            XAUDIO2_EFFECT_CHAIN chain{1,&fx};
+                            XAUDIO2_SEND_DESCRIPTOR out{0,master};
+                            XAUDIO2_VOICE_SENDS sends{1,&out};
+                            if(FAILED(engine->CreateSubmixVoice(&voice.submix,1,Rate,0,0,&sends,&chain))){
+                                voice.parameters->Release();voice.parameters=nullptr;
+                            }
+                        }
+                        apo->Release();
+                    }
+                }
+#endif
+                if(voice.submix){
+                    XAUDIO2_SEND_DESCRIPTOR out{0,voice.submix};
+                    XAUDIO2_VOICE_SENDS sends{1,&out};
+                    if(FAILED(engine->CreateSourceVoice(&voice.source,&format,0,1.f,nullptr,&sends)))voice.Destroy();
+                }
+                if(!voice.source)engine->CreateSourceVoice(&voice.source,&format,0,1.f);
+                if(voice.source){
+#if OASIS_WEATHER_NATIVE_HRTF
+                    if(voice.parameters)++hrtfCount;
+#endif
+                    voice.source->Start();
+                }
+            }
+            OutputDebugStringA(hrtfCount==Count?"OASIS weather: native HRTF active\n":
+                hrtfCount?"OASIS weather: partial HRTF; remaining voices stereo\n":"OASIS weather: stereo fallback (HRTF unavailable)\n");
+            Snapshot current{};
+            while(!stop.stop_requested()){
+                if(mutex_.try_lock()){current=pending_;mutex_.unlock();}
+                for(unsigned i=0;i<Count;++i){
+                    auto& voice=voices[i];if(!voice.source)continue;
+                    const auto& target=current.targets[i];
+                    const auto dir=Unit(target.direction);
+#if OASIS_WEATHER_NATIVE_HRTF
+                    if(voice.parameters){
+                        // Engine +Z forward; HRTF is right-handed, -Z forward.
+                        const HrtfPosition position{dir.x,dir.y,-dir.z};
+                        voice.parameters->SetSourcePosition(&position);
+                    }else
+#endif
+                    {
+                        const float pan=std::clamp(dir.x,-1.f,1.f);
+                        const float matrix[]{std::sqrt(.5f*(1.f-pan)),std::sqrt(.5f*(1.f+pan))};
+                        voice.source->SetOutputMatrix(master,1,2,matrix);
+                    }
+                    XAUDIO2_VOICE_STATE state{};
+                    voice.source->GetState(&state,XAUDIO2_VOICE_NOSAMPLESPLAYED);
+                    // At most two submitted buffers, three immutable storage slots.
+                    for(unsigned n=state.BuffersQueued;n<2u;++n){
+                        auto& buffer=voice.buffers[voice.next];
+                        voice.Fill(buffer,target);
+                        XAUDIO2_BUFFER block{};
+                        block.AudioBytes=uint32_t(sizeof(buffer));
+                        block.pAudioData=reinterpret_cast<const BYTE*>(buffer.data());
+                        if(FAILED(voice.source->SubmitSourceBuffer(&block)))break;
+                        voice.next=(voice.next+1u)%unsigned(voice.buffers.size());
+                    }
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        }else OutputDebugStringA("OASIS weather: audio output unavailable\n");
+        for(auto& voice:voices)voice.Destroy();
+        if(master)master->DestroyVoice();
+        if(engine)engine->Release();
+        if(module)FreeLibrary(module);
+    }
+public:
+    WeatherAudio():worker_([this](std::stop_token stop){Run(stop);}){}
+    ~WeatherAudio(){worker_.request_stop();if(worker_.joinable())worker_.join();}
+    WeatherAudio(const WeatherAudio&)=delete;
+    WeatherAudio& operator=(const WeatherAudio&)=delete;
+    void Update(const FrameInput& input,const AtmosphereSettings& a,const TerrBenchFlora& flora,
+                const BuildingCampus& building,bool enabled){
+        Snapshot snapshot{};
+        const float radius=std::clamp(a.weatherRadius,3.f,112.f);
+        const auto head=V(input.head.p);
+        const auto basis=Matrix(input.head);
+        const auto right=TransformDirection({1,0,0},basis),up=TransformDirection({0,1,0},basis),
+                   front=TransformDirection({0,0,1},basis);
+        const auto relative=[&](Weather::Vec delta){const auto p=P(delta);return XMFLOAT3{Dot(p,right),Dot(p,up),Dot(p,front)};};
+        std::array<Weather::Obstacle,5> obstacles{};
+        for(unsigned i=0;i<obstacles.size();++i)obstacles[i]={V4(a.weatherCenters[i]),V4(a.weatherHalves[i])};
+        const Weather::Settings settings{radius,std::clamp(a.weatherIntensity,0.f,1.f),a.weatherRain>0.f,a.weatherSnow>0.f};
+        if(enabled&&input.focused){
+            if(input.weatherTime>=nextSelection_||std::abs(radius-selectedRadius_)>.5f){
+                // Keep prior sources inside to allow a muffled exterior instead of silence.
+                if(input.forestExterior||selectedRadius_==0.f)
+                    emitters_=flora.WeatherEmitters(building,input.head.p,radius);
+                nextSelection_=input.weatherTime+.20;selectedRadius_=radius;
+            }
+            for(unsigned i=0;i<emitters_.size();++i){
+                if(!emitters_[i])continue;
+                const auto p=V(*emitters_[i]),delta=p-head;
+                const float distance=Weather::Len(delta);
+                if(distance>=radius)continue;
+                const auto field=Weather::Evaluate(p,head,input.weatherTime,settings,obstacles);
+                bool blocked=!input.forestExterior;
+                for(const auto& o:obstacles)blocked=blocked||Occluded(head,p,o);
+                auto& target=snapshot.targets[i];
+                target.direction=relative(delta);target.kind=0;target.gust=field.gust;
+                target.brightness=blocked?.20f:std::clamp(1.f-distance*.009f,.35f,1.f);
+                // Residual rustling, then coherent traveling gusts. Bounded total gain.
+                target.gain=(.016f+.075f*field.flutter+.035f*field.gust)*field.weight*
+                    (blocked?.15f:1.f)/(1.f+.075f*distance);
+            }
+            const auto field=Weather::Evaluate(head,head,input.weatherTime,settings,obstacles);
+            const float speed=Weather::Len(field.wind);
+            for(unsigned i=8;i<Count;++i){
+                auto& target=snapshot.targets[i];
+                const float sign=i==8?1.f:-1.f;
+                const Weather::Vec dir{sign*(field.wind.x+.35f),settings.rain?.9f:.2f,sign*(field.wind.z+.15f)};
+                target.direction=relative(dir);target.gust=field.gust;
+                target.kind=settings.rain?2u:1u;
+                target.brightness=input.forestExterior?1.f:.22f;
+                target.gain=(settings.rain?.07f:std::min(.045f,.004f+.004f*speed))*
+                    (input.forestExterior?1.f:.10f);
+            }
+        }
+        // Never wait on the graphics thread. A missed update retains the prior snapshot.
+        if(mutex_.try_lock()){pending_=snapshot;mutex_.unlock();}
+    }
+};
+}
+#undef OASIS_WEATHER_NATIVE_HRTF

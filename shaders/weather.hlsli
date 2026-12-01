@@ -3,7 +3,7 @@ float WeatherWeight(float d){
     return 1.f-smoothstep(.75f*max(3.f,weatherParams.x),max(3.f,weatherParams.x),d);
 }
 float3 WeatherWind(float3 p,out float gust,out float flutter,bool obstacles){
-    const float t=timing.z,i=weatherParams.y;
+    const float t=weatherParams.w,i=weatherParams.y;
     const float angle=.4f+.25f*sin(t*.008f);
     const float3 along=float3(cos(angle),0,sin(angle)),side=float3(-along.z,0,along.x);
     const float down=dot(p,along),across=dot(p,side);
@@ -42,14 +42,14 @@ float3 WeatherLeafWorld(Vertex v,GpuInstance inst){
     const float3 wind=WeatherWind(p,gust,flutter,false);
     const float detail=rcp(max(1.f,d2/144.f));
     const float anchor=saturate((p.y-weatherPlayer.w)*.55f);
-    const float oscillation=sin(dot(p,float3(.51f,.19f,.41f))-timing.z*1.8f);
-    const float micro=sin(dot(p,float3(3.1f,1.7f,2.7f))-timing.z*7.f);
+    const float oscillation=sin(dot(p,float3(.51f,.19f,.41f))-weatherParams.w*1.8f);
+    const float micro=sin(dot(p,float3(3.1f,1.7f,2.7f))-weatherParams.w*7.f);
     return p+weight*anchor*(wind*.004f*(.45f+.55f*oscillation)+float3(micro,.4f*micro,-micro)*(.018f*flutter*detail));
 }
 bool WeatherParticleId(uint id){return id>=0x53000001u&&id<=0x53000003u;}
 float3 WeatherParticleVertex(Vertex v,GpuInstance inst){
     const uint kind=inst.id-0x53000001u;
-    const float t=timing.z;
+    const float t=weatherParams.w;
     const float reach=min(weatherParams.x,v.uv1.x<.5f?6.f:v.uv1.x<1.5f?18.f:v.uv1.x<2.5f?45.f:112.f);
     const float period=2.f*max(3.f,reach);
     const float3 viewer=weatherPlayer.xyz;
