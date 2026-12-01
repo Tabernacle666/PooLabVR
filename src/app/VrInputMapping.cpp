@@ -286,11 +286,11 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     if(solarSystem_&&shuttle_&&!sessionTour_){
         const bool wasAboard=shuttle_->Active();
         const bool wasSeated=wasAboard&&shuttle_->SeatReached();
-        const bool near=betaPostureEnabled_&&raw&&anchored_&&
+        const bool nearSeat=betaPostureEnabled_&&raw&&anchored_&&
             (!orbit_||orbit_->Display().locked==OrbitControl::None)&&
             shuttle_->NearSeat(TransformPoint(raw->p,solarPassage_.TrackingToFrame(lastSolarRaw_)),
                                std::max(0.,lastSolarTime_));
-        shuttle_->ReadInput(input,raw,controls,near);
+        shuttle_->ReadInput(input,raw,controls,nearSeat);
         aboard=shuttle_->Active();
         if(betaPostureEnabled_&&aboard!=wasAboard){
             if(aboard){

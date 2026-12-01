@@ -374,7 +374,7 @@ void ShuttlePilot::ReadOptions(const FrameInput& input,const VrInputActions& act
     }
 }
 
-void ShuttlePilot::ReadUnified(const FrameInput& input,const Pose* raw,const VrInputActions& actions,bool near) {
+void ShuttlePilot::ReadUnified(const FrameInput& input,const Pose* raw,const VrInputActions& actions,bool nearSeat) {
     menuChanged_=false;
     const auto now=input.targetDisplayTime;
     const bool discontinuity=lastSample_&&(now<=lastSample_||now-lastSample_>250'000'000);
@@ -382,7 +382,7 @@ void ShuttlePilot::ReadUnified(const FrameInput& input,const Pose* raw,const VrI
     const auto& hands=input.State(actions.handPose).pose;
     const bool active=input.focused&&raw&&!discontinuity;
     const auto grip=[&](uint32_t hand){return hands[hand].tracked?input.Analog(actions.grab,hand):0.f;};
-    const auto event=interaction_.Update(active,near,grip(0),grip(1),input.Down(actions.shuttle,1u),now);
+    const auto event=interaction_.Update(active,nearSeat,grip(0),grip(1),input.Down(actions.shuttle,1u),now);
     demand_={};brake_={};
     if(event==VehicleInteraction::Event::Board){
         Board(*raw);
@@ -417,8 +417,8 @@ void ShuttlePilot::ReadUnified(const FrameInput& input,const Pose* raw,const VrI
     }
 }
 
-void ShuttlePilot::ReadInput(const FrameInput& input,const Pose* raw,const VrInputActions& actions,bool near) {
-    if(unifiedMode_){ReadUnified(input,raw,actions,near);return;}
+void ShuttlePilot::ReadInput(const FrameInput& input,const Pose* raw,const VrInputActions& actions,bool nearSeat) {
+    if(unifiedMode_){ReadUnified(input,raw,actions,nearSeat);return;}
     menuChanged_=false;
     const int64_t now=input.targetDisplayTime;
     const bool discontinuity=lastSample_&&(now<=lastSample_||now-lastSample_>250'000'000);

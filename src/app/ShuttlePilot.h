@@ -35,7 +35,7 @@ public:
     float NightHeadlights() const noexcept {return .01f*nightHeadlights_;}
     uint32_t Craft() const noexcept {return uint32_t(craft_);}
 
-    void ReadInput(const FrameInput&,const Pose*,const VrInputActions&,bool near=false);
+    void ReadInput(const FrameInput&,const Pose*,const VrInputActions&,bool nearSeat=false);
     void SetUnifiedInteraction(bool enabled) noexcept {unifiedMode_=enabled;}
     bool UnifiedInteraction() const noexcept {return unifiedMode_;}
     bool SeatReached() const noexcept {return !unifiedMode_||interaction_.Seated();}
@@ -75,7 +75,7 @@ private:
     std::optional<XMFLOAT4X4> parkedRoot_;
     VehicleInteraction interaction_;
     bool unifiedMode_{},nightLighting_{};
-    void ReadUnified(const FrameInput&,const Pose*,const VrInputActions&,bool near);
+    void ReadUnified(const FrameInput&,const Pose*,const VrInputActions&,bool nearSeat);
     bool occupied_{},exitArmed_{},ignition_{},hasAlignedSince_{},requireUpright_{true};
     Power power_{Power::Off};
     bool avionics_{},mixStickLatched_{},menuChanged_{};

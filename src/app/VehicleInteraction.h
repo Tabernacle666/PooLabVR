@@ -13,13 +13,13 @@ public:
     bool Seated() const noexcept {return seated_;}
     bool Running() const noexcept {return running_;}
     float Travel() const noexcept {return travel_;}
-    Event Update(bool active,bool near,float left,float right,bool b,int64_t now) noexcept {
+    Event Update(bool active,bool nearSeat,float left,float right,bool b,int64_t now) noexcept {
         if(!active){bSince_=0;buttonArmed_=false;return Event::None;}
         if(left<.05f&&right<.05f)requireGripRelease_=false;
         const float grip=std::max(left,right);
         bool boarded=false;
         if(!occupied_){
-            if(!near||requireGripRelease_||grip<.05f)return Event::None;
+            if(!nearSeat||requireGripRelease_||grip<.05f)return Event::None;
             occupied_=true;boarded=true;buttonArmed_=!b;
         }
         if(!seated_){
