@@ -114,7 +114,9 @@ class BetaVehicleManager {
                 }
                 object.mesh+=offsets_.mesh;object.material+=offsets_.material;
                 object.id=0x60000000u|object.mesh;
-                object.flags|=DynamicObject|SolarWorldVisual;
+                // Ground vehicles already publish native OASIS world metres.
+                // SolarWorldVisual is reserved for visual-only cosmos contributors.
+                object.flags=(object.flags&~uint32_t(SolarWorldVisual))|DynamicObject;
             }
             render.count=uint32_t(render.objects.size());
         }
