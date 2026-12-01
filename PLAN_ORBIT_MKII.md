@@ -19,3 +19,8 @@ Lancer la commande BETA habituelle après pull/compile. Vérifier la lisibilité
 - Courbes temporelles réelles: intervalle QPC des images soumises (pas cadence physique du casque), temps CPU de Graphics.Render (pas GPU), maxima par fenêtre ~250 ms, 80 points, marqueur de demande de réglage; seuils cible et demi-cadence. Météo: intensité physique, vitesse du vent, rayon audio, transmission fog; VRAM et nombre de routes CPU. Aucun nouveau readback GPU.
 - EDITOR: coordonnées de la tête, accès direct aux pages Building/Plaster historiques par clic sur une feuille. Asset/transform/matériau universels, nouvelles consignes météo/audio/ciel et statistiques GPU/visibilité indisponibles restent à connecter; pas de faux slider actif. Les pictogrammes théoriques sont distincts des graphes mesurés.
 - Test BETA: vérifier les valeurs existantes au démarrage, régler puis mémoriser une valeur et relancer, tester snap/ON-OFF/pluie-neige, graphe réel, DLSS selon disponibilité, AUX et navigation. Compilation Windows/XR non réalisée côté agent.
+
+## ORBIT-03 — extensions météo/audio live
+- CYCLE: vitesse de l'enveloppe météo 25–400%, 100% conserve le cycle historique (déjà cinq fois ralenti). Horloge intégrée sans saut de phase; ne change pas les autres horloges.
+- VOLUME VENT / PLUIE: 0–100%, gain linéaire, usine 100%. FONDU SPATIAL: 0–30 m, usine 17 m; zéro coupe à la limite physique sans division par zéro. Les profils conservent les nouvelles clés indépendamment des anciennes. Aucun changement de défaut.
+- Test: régler le vent et la pluie séparément, revenir aux repères usine, vérifier le rayon+fondu, la persistance et le cycle. Le plafond de recherche d'émetteurs existant reste 112 m. Le ciel et l'éditeur universel ne sont pas inclus.

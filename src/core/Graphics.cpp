@@ -177,6 +177,10 @@ void Graphics::SetAtmosphere(const AtmosphereSettings& settings){
         if(!std::isfinite(value)||std::abs(value)>1.f)Fail("Invalid forest atmosphere setting");
     for(float value:{settings.forestFogTone,settings.forestFogContrast,settings.forestBarkSpecular})
         if(!std::isfinite(value)||value<0.f||value>1.f)Fail("Invalid forest appearance");
+    if(!std::isfinite(settings.weatherCycle)||settings.weatherCycle<.25f||settings.weatherCycle>4.f||
+       !std::isfinite(settings.windVolume)||settings.windVolume<0.f||settings.windVolume>1.f||
+       !std::isfinite(settings.rainVolume)||settings.rainVolume<0.f||settings.rainVolume>1.f||
+       !std::isfinite(settings.audioTail)||settings.audioTail<0.f||settings.audioTail>30.f)Fail("Invalid weather audio/cycle setting");
     const auto& film=settings.film;
     const float filmValues[]{film.patternSpeed,film.opacity,film.deformation,film.glitter,
         film.glitterWidth,film.waveStrength,film.waveSpeed,film.waveDuration};

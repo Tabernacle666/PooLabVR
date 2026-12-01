@@ -46,7 +46,7 @@ inline constexpr Entry atmosphere[]={
 inline constexpr Entry wind[]={
     {"METEO RAYON",F::WeatherRadius,3,112,1,42,Spatial,"RAYON PHYSIQUE","FONDU AUDIO","M"},
     {"METEO INTENSITE",F::WeatherIntensity,0,100,5,18,Weather,"CONSIGNE MAX","INTENSITE REELLE","%"},
-    {"CYCLE",F::None,0,100,5,50,Wave,"PERIODE METEO","A RACCORDER","%"}};
+    {"CYCLE",F::WeatherCycle,25,400,5,100,Wave,"VITESSE CYCLE","100% HISTORIQUE","%"}};
 inline constexpr Entry precipitation[]={
     {"PLUIE",F::WeatherRain,0,100,5,0,Weather,"DENSITE PLUIE","PRECIPITATION","%"},
     {"NEIGE",F::WeatherSnow,0,100,5,0,Weather,"DENSITE NEIGE","PRECIPITATION","%"}};
@@ -68,9 +68,9 @@ inline constexpr Entry membrane[]={
     {"WAVE SPEED",F::WaveSpeed,.25f,2.5f,.05f,1,Wave,"PROPAGATION","VITESSE ONDE","X"},
     {"WAVE DAMPING",F::WaveDuration,.25f,2,.05f,1.05f,Wave,"AMORTISSEMENT","DUREE DE VAGUE","S"}};
 inline constexpr Entry audio[]={
-    {"VOLUME VENT",F::None,0,100,5,100,Wave,"VOLUME VENT","A RACCORDER","%"},
-    {"VOLUME PLUIE",F::None,0,100,5,100,Wave,"VOLUME PLUIE","A RACCORDER","%"},
-    {"FONDU SPATIAL",F::None,0,30,1,17,Spatial,"PORTEE AUDIO","A RACCORDER","M"}};
+    {"VOLUME VENT",F::WindVolume,0,100,5,100,Wave,"VOLUME VENT","GAIN LINEAIRE","%"},
+    {"VOLUME PLUIE",F::RainVolume,0,100,5,100,Wave,"VOLUME PLUIE","GAIN LINEAIRE","%"},
+    {"FONDU SPATIAL",F::AudioTail,0,30,1,17,Spatial,"PORTEE AUDIO","APRES RAYON","M"}};
 inline constexpr Entry inspect[]={
     {"ASSET",F::None,0,0,0,0,Geometry,"IDENTITE ASSET","VISER UN OBJET",""},
     {"POS JOUEUR",F::None,0,0,0,0,Spatial,"POSITION JOUEUR","NON CONNECTE",""},

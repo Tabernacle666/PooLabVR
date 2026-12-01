@@ -128,6 +128,8 @@ struct AtmosphereSettings {
     float weatherRadius{42.f},weatherIntensity{.18f};
     float weatherRain{},weatherSnow{}; // 0 = off; 0..1 = precipitation density
     float forestFogAltitude{},moonTint{.5f}; // BETA: metres, ash to pale blue
+    // Unit multipliers preserve the existing weather/audio defaults.
+    float weatherCycle{1.f},windVolume{1.f},rainVolume{1.f},audioTail{17.f};
     std::array<XMFLOAT4,5> weatherCenters{},weatherHalves{};
     bool betaDayNight{}; // Product-only horizon, local fog and nocturnal sky.
 };

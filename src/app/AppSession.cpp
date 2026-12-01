@@ -2179,6 +2179,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::optional<WeatherAudio> weatherAudio;
     if(betaMode)weatherAudio.emplace();
     std::optional<double> weatherEpoch;
+    double weatherIntensityClock=0.;
     double previousRainClock=0.;
     float shuttleRainPhase=0.f;
     double weatherDriftX=0.,weatherDriftZ=0.;
@@ -2493,9 +2494,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const double now=frame.input.targetDisplayQpc?QpcSeconds(frame.input.targetDisplayQpc):frame.input.time;
             if(!weatherEpoch&&now>0.)weatherEpoch=now;
             frame.input.weatherTime=weatherEpoch?std::max(0.,now-*weatherEpoch):0.;
-            const double rainDt=std::clamp(frame.input.weatherTime-previousRainClock,0.,.1);
+            const double weatherDt=std::max(0.,frame.input.weatherTime-previousRainClock);
+            const double rainDt=std::min(weatherDt,.1);
             previousRainClock=frame.input.weatherTime;
-            frame.input.weatherPhysicalIntensity=Weather::EffectiveIntensity(atmosphere.weatherIntensity,frame.input.weatherTime);
+            // Integrate only the storm envelope clock: changing speed does not jump
+            // its phase or change the movement/wiper/audio sampling clocks.
+            weatherIntensityClock+=weatherDt*double(atmosphere.weatherCycle);
+            frame.input.weatherPhysicalIntensity=Weather::EffectiveIntensity(atmosphere.weatherIntensity,weatherIntensityClock);
             const auto meanWind=Weather::MeanWind(frame.input.weatherPhysicalIntensity,frame.input.weatherTime);
             weatherDriftX+=double(meanWind.x)*rainDt;
             weatherDriftZ+=double(meanWind.z)*rainDt;

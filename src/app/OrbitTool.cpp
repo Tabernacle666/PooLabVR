@@ -53,6 +53,10 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"weather_snow",0.f,1.f,.05f,nullptr,&AtmosphereSettings::weatherSnow,true},
     {"forest_fog_altitude",0.f,4.f,.1f,nullptr,&AtmosphereSettings::forestFogAltitude,true},
     {"moon_tint",0.f,1.f,.05f,nullptr,&AtmosphereSettings::moonTint,true},
+    {"weather_cycle",.25f,4.f,.05f,nullptr,&AtmosphereSettings::weatherCycle,true},
+    {"wind_volume",0.f,1.f,.05f,nullptr,&AtmosphereSettings::windVolume,true},
+    {"rain_volume",0.f,1.f,.05f,nullptr,&AtmosphereSettings::rainVolume,true},
+    {"weather_audio_tail",0.f,30.f,1.f,nullptr,&AtmosphereSettings::audioTail,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -438,7 +442,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     }
     const auto user=UserValue(feature);
     auto normalize=[&](float v){return maximum>minimum?std::clamp((v-minimum)/(maximum-minimum),0.f,1.f):0.f;};
-    const bool percent=(setting.exterior&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude)||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
+    const bool percent=(setting.exterior&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail)||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
         feature==OrbitFeature::WaveStrength;
     const float magnitude=setting.exterior?std::abs(live):live;
     display_.value=percent?100.f*magnitude:magnitude;
@@ -644,7 +648,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
             line(2,"TRANS 5M");line(3,fmt(100.f*std::exp(-5.f*atmosphere.density),1)+"%");
         }else if(category=="AUDIO"){
             line(0,"RAYON M");line(1,fmt(atmosphere.weatherRadius,0));
-            line(2,"PORTEE M");line(3,fmt(atmosphere.weatherRadius+17.f,0));
+            line(2,"PORTEE M");line(3,fmt(atmosphere.weatherRadius+atmosphere.audioTail,0));
         }else if(category=="WIND"||category=="PRECIPITATION"||!group){
             line(0,"VENT M/S");line(1,atmosphere.betaDayNight&&windSpeed_>=0.f?fmt(windSpeed_,1):"-");
             line(2,"REEL %");line(3,atmosphere.betaDayNight&&physicalWeather_>=0.f?fmt(100.f*physicalWeather_,0):"-");
@@ -676,7 +680,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     if(IsGraphicsChoice(feature)||feature==OrbitFeature::DlssScale){
         display_.shellInfo[3]=display_.graphicsText[0];
     }else{
-        const bool percent=(setting.exterior&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude)||
+        const bool percent=(setting.exterior&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail)||
             feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||feature==OrbitFeature::WaveStrength;
         const int precision=percent?0:setting.step<.1f?2:setting.step<1.f?1:0;
         display_.shellInfo[3]=PackOrbitText(fmt(display_.value,precision)+(percent?"%":(*entry->unit?std::string(" ")+entry->unit:"")));
@@ -731,7 +735,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                 auto& live=atmosphere.*member;
                 const float magnitude=std::abs(live);
                 const float next=std::clamp(setting.minimum+(std::round((magnitude-setting.minimum)/setting.step)+float(direction*count))*setting.step,setting.minimum,setting.maximum);
-                if(feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::MoonTint){
+                if(feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::AudioTail){
                     float target=next;
                     const float factory=FactoryAtmosphere.*member;
                     if(Crossed(live,next,factory))target=factory;
@@ -807,7 +811,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
             display_.lastTouched=feature;
             if(const auto exterior=Definition(feature).exterior){
                 auto& live=atmosphere.*exterior;
-                if(feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::MoonTint){
+                if(feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::AudioTail){
                     if(steps_<0){
                         live=FactoryAtmosphere.*exterior;
                         profile_.Remember(feature,live);

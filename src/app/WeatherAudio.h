@@ -196,8 +196,8 @@ public:
                 const BuildingCampus& building,bool enabled){
         Snapshot snapshot{};
         const float radius=std::clamp(a.weatherRadius,3.f,112.f);
-        constexpr float AudioTail=17.f;
-        const float audibleEnd=radius+AudioTail;
+        const float tail=std::clamp(a.audioTail,0.f,30.f);
+        const float audibleEnd=radius+tail;
         const auto head=V(input.head.p);
         const auto basis=Matrix(input.head);
         const auto right=TransformDirection({1,0,0},basis),up=TransformDirection({0,1,0},basis),
@@ -230,7 +230,7 @@ public:
                 const auto p=V(*emitters_[i]),delta=p-head;
                 const float distance=Weather::Len(delta);
                 if(distance>=audibleEnd)continue;
-                const float audioWeight=1.f-Weather::Smooth(radius,audibleEnd,distance);
+                const float audioWeight=tail>0.f?1.f-Weather::Smooth(radius,audibleEnd,distance):1.f;
                 const auto field=Weather::Evaluate(p,head,input.weatherTime,settings,obstacles,audioWeight);
                 bool blocked=!input.forestExterior;
                 for(const auto& o:obstacles)blocked=blocked||Occluded(head,p,o);
@@ -239,7 +239,7 @@ public:
                 target.brightness=blocked?.20f:std::clamp(1.f-distance*.009f,.35f,1.f);
                 // Residual rustling, then coherent traveling gusts. Bounded total gain.
                 target.gain=(.016f+.075f*field.flutter+.035f*field.gust)*field.weight*
-                    (blocked?.15f:1.f)/(1.f+.075f*distance);
+                    (blocked?.15f:1.f)/(1.f+.075f*distance)*a.windVolume;
             }
             const auto field=Weather::Evaluate(head,head,input.weatherTime,settings,obstacles);
             const float speed=Weather::Len(field.wind);
@@ -251,7 +251,7 @@ public:
                 target.kind=settings.rain?2u:1u;
                 target.brightness=input.forestExterior?1.f:.22f;
                 target.gain=(settings.rain?(.012f+.058f*std::sqrt(std::clamp(a.weatherRain,0.f,1.f))):std::min(.045f,.004f+.004f*speed))*
-                    (input.forestExterior?1.f:.10f);
+                    (input.forestExterior?1.f:.10f)*(settings.rain?a.rainVolume:a.windVolume);
             }
         }
         // Never wait on the graphics thread. A missed update retains the prior snapshot.
