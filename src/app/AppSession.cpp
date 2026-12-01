@@ -2476,6 +2476,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const double now=frame.input.targetDisplayQpc?QpcSeconds(frame.input.targetDisplayQpc):frame.input.time;
             if(!weatherEpoch&&now>0.)weatherEpoch=now;
             frame.input.weatherTime=weatherEpoch?std::max(0.,now-*weatherEpoch):0.;
+            if(!exitInitiated)terrFlora->UpdateFireflyFlights(frame.input,world,*building);
             if(weatherAudio)weatherAudio->Update(frame.input,atmosphere,*terrFlora,*building,!exitInitiated);
             if(shuttle.Active()){
                 const auto root=shuttle.ModelToWorld();

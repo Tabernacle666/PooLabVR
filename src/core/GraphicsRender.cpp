@@ -698,9 +698,14 @@ float Halton(uint32_t index,uint32_t base){
            heightAboveGround>=0.f&&heightAboveGround<=4.f){
             const auto head=xr.input.head.p;
             for(unsigned i=0;i<Fireflies::Count;++i){
-                const auto fly=Fireflies::Evaluate(i,xr.input.weatherTime,-heightAboveGround);
-                if(std::abs(fly.flash)<=.0001f)continue;
-                c.fireflies[c.forestFogBinding.w++]={head.x+fly.x,head.y+fly.y,head.z+fly.z,fly.flash};
+                XMFLOAT4 flight;
+                if(xr.input.fireflyFlightsPrepared)flight=xr.input.fireflyFlights[i];
+                else{
+                    const auto fly=Fireflies::Evaluate(i,xr.input.weatherTime,-heightAboveGround);
+                    flight={head.x+fly.x,head.y+fly.y,head.z+fly.z,fly.flash};
+                }
+                if(std::abs(flight.w)<=.0001f)continue;
+                c.fireflies[c.forestFogBinding.w++]=flight;
             }
             // Conservative projection of each influence cube (8 corners).
             // The present shader runs only inside the visible union. If a cube

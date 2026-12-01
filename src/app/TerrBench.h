@@ -5,6 +5,7 @@
 #include "Understory.h"
 #include "ForestFloor.h"
 #include "WeatherParticles.h"
+#include "Fireflies.h"
 #include <iterator>
 #include <span>
 namespace OASIS {
@@ -46,9 +47,29 @@ class TerrBenchPlantProducer {
     std::array<int,4> bounds_{};
     bool haveBounds_{};
     uint64_t live_{};
+    // Sparse, deterministic points on authored surfaces, never collision meshes.
+    std::array<std::vector<XMFLOAT3>,Understory::ModelCount> fruitContact_{};
+    std::vector<XMFLOAT3> barkContact_;
+    static std::vector<XMFLOAT3> ContactSamples(const SceneData& scene,const WorldObject& source){
+        const auto& range=scene.meshes.ranges.at(source.mesh);
+        std::array<uint32_t,128> selected{},rank{};
+        selected.fill(Invalid);rank.fill(Invalid);
+        for(uint32_t i=range.firstVertex;i<range.firstVertex+range.vertexCount;++i){
+            const auto p=scene.meshes.vertices[i].position;
+            if(p.y<.03f||p.y>=8.f)continue;
+            const unsigned h=std::min(15u,unsigned(p.y*2.f));
+            const unsigned a=std::min(7u,unsigned((std::atan2(p.z,p.x)+XM_PI)*(8.f/XM_2PI)));
+            const unsigned bin=h*8u+a;
+            const uint32_t key=Fireflies::Hash(i-range.firstVertex);
+            if(key<rank[bin]){rank[bin]=key;selected[bin]=i;}
+        }
+        std::vector<XMFLOAT3> result;
+        for(const auto i:selected)if(i!=Invalid)result.push_back(scene.meshes.vertices[i].position);
+        return result;
+    }
 public:
     explicit TerrBenchPlantProducer(bool fruit):fruit_(fruit){}
-    void Prepare(SceneData& scene){
+    void Prepare(SceneData& scene,bool contactSamples=false){
         if(fruit_){
             std::array<bool,Understory::ModelCount> used{};
             for(const unsigned species:FruitSpecies)
@@ -72,6 +93,7 @@ public:
                 // thousands of single-cell native-domain tiles. Producer/cell
                 // identity remains distinct; no second route or canopy pair.
                 source.tileLayer=ExpansionCanopyTileLayer;
+                if(contactSamples)fruitContact_[i]=ContactSamples(scene,source);
             }
             prepared_=true;
             return;
@@ -86,9 +108,32 @@ public:
         std::copy_n(sources[broadleaf].parts.begin(),2,parts_.begin());
         radius_=envelopes[broadleaf].radius;
         for(auto& part:parts_)part.tileLayer=ExpansionCanopyTileLayer;
+        if(contactSamples)barkContact_=ContactSamples(scene,parts_[0]);
         prepared_=true;
     }
     uint64_t Routes()const noexcept{return live_;}
+    // The same seed, scale, pose and stable ID as the published instance.
+    template<class Visit> void VisitFireflyContacts(const WorldRegistry& world,const BuildingCampus& building,
+                                                    TerritorialCatalog::Cell c,Visit&& visit)const{
+        if(!prepared_||!TerritorialCatalog::Valid(c)||
+           !std::binary_search(pages_.begin(),pages_.end(),TerritorialCatalog::Owner(c)))return;
+        const auto producer=fruit_?TerritorialProducer::Fruit:TerritorialProducer::Tree;
+        if(world.RenderId(TerritorialCatalog::Identity(producer,c))==Invalid)return;
+        const auto& cat=building.Territory();
+        const auto seed=TerritorialCatalog::Seed(c,fruit_?0x04u:0x03u);
+        const auto pos=cat.Position(c,fruit_?0x46525549u:0x54455252u);
+        float scale{};
+        const std::vector<XMFLOAT3>* points=&barkContact_;
+        if(fruit_){
+            const auto species=FruitSpecies[seed%FruitSpecies.size()];
+            const auto variant=TerritorialCatalog::Seed(c,0x46564152u)%Understory::Variants;
+            points=&fruitContact_[species*Understory::Variants+variant];
+            scale=BotanicalVariation::Plant(BotanicalVariation::Random(seed^0x5343414cu),.4f,2.2f);
+        }else scale=BotanicalVariation::Tree(BotanicalVariation::Random(seed));
+        const float halfYaw=XM_PI*BotanicalVariation::Random(seed^0x816u);
+        const Pose pose{pos,{0.f,std::sin(halfYaw),0.f,std::cos(halfYaw)}};
+        for(const auto point:*points)visit(Transform(Scale(point,scale),pose));
+    }
     // Reuse precisely the resident plant recipe, not a synthetic audio forest.
     std::optional<XMFLOAT3> WeatherEmitter(const BuildingCampus& building,TerritorialCatalog::Cell c)const{
         if(!prepared_||!TerritorialCatalog::Valid(c)||
@@ -182,11 +227,13 @@ class TerrBenchFlora {
     bool weatherReady_{};
     RenderContributions base_{};
     const AtmosphereSettings* atmosphere_{};
+    struct FlyTrack {bool lit{},anchored{};XMFLOAT3 anchor{},nominal{};};
+    std::array<FlyTrack,Fireflies::Count> flyTracks_{};
 public:
     // Same residence distance as the tested vehicle laboratory.
     static constexpr float FreeplayReach=112.f;
     void Prepare(SceneData& scene,bool beta=false){
-        broadleaf_.Prepare(scene);fruit_.Prepare(scene);
+        broadleaf_.Prepare(scene,beta);fruit_.Prepare(scene,beta);
         if(beta){
             swarmSource_=ForestFloor::BuildInsectSource(scene);
             for(unsigned i=0;i<weatherSources_.size();++i)weatherSources_[i]=BuildWeatherSource(scene,i);
@@ -268,6 +315,60 @@ public:
             consider(fruit_.WeatherEmitter(building,candidate));
         }
         return result;
+    }
+    // Choose a nearby contact only at the start of an invisible-to-visible
+    // pulse. Keep it fixed in world space until the pulse ends; the original
+    // erratic flight supplies the short visible excursion. No gaze dependency.
+    void UpdateFireflyFlights(FrameInput& input,const WorldRegistry& world,const BuildingCampus& building){
+        input.fireflyFlightsPrepared=false;
+        const auto head=input.head.p;
+        const float height=head.y-input.forestGroundY;
+        const auto sun=OasisSunPosition(std::max(0.,input.solarTime));
+        if(!atmosphere_||!input.forestExterior||height<0.f||height>4.f||sun.y>atmosphere_->center.y){
+            flyTracks_={};return;
+        }
+        input.fireflyFlightsPrepared=true;
+        const auto cell=building.Territory().Locate(head.x,head.z);
+        for(unsigned i=0;i<Fireflies::Count;++i){
+            const auto fly=Fireflies::Evaluate(i,input.weatherTime,-height);
+            auto& track=flyTracks_[i];
+            const auto nominal=Add(head,{fly.x,fly.y,fly.z});
+            auto pos=nominal;
+            if(std::abs(fly.flash)<=.0001f){track={};}
+            else{
+                if(!track.lit){
+                    track.lit=true;track.nominal=nominal;
+                    float best=4.f; // at most 2 m from the original flight
+                    auto consider=[&](XMFLOAT3 surface){
+                        const auto towardHead=Sub(head,surface);
+                        const float r=Length(towardHead);
+                        if(r<1.35f||r>2.9f)return;
+                        const auto target=Add(surface,Scale(towardHead,.10f/r));
+                        const float y=target.y-head.y;
+                        if(y<-.85f||y>.95f||target.y<input.forestGroundY+.12f)return;
+                        const auto delta=Sub(target,nominal);
+                        const float score=Dot(delta,delta);
+                        if(score<best){best=score;track.anchor=target;track.anchored=true;}
+                    };
+                    if(cell)for(int z=-1;z<=1;++z)for(int x=-1;x<=1;++x){
+                        const TerritorialCatalog::Cell candidate{cell->x+x,cell->z+z};
+                        broadleaf_.VisitFireflyContacts(world,building,candidate,consider);
+                        fruit_.VisitFireflyContacts(world,building,candidate,consider);
+                    }
+                }
+                if(track.anchored){
+                    auto motion=Scale(Sub(nominal,track.nominal),.35f);
+                    const float d=Length(motion);
+                    if(d>.09f)motion=Scale(motion,.09f/d);
+                    pos=Add(track.anchor,motion);
+                    // Preserve the original player envelope continuously.
+                    const auto delta=Sub(pos,head);
+                    const float r=Length(delta);
+                    if(r>1.e-5f)pos=Add(head,Scale(delta,std::clamp(r,1.f,3.f)/r));
+                }
+            }
+            input.fireflyFlights[i]={pos.x,pos.y,pos.z,fly.flash};
+        }
     }
     uint64_t BroadleafRoutes()const noexcept{return broadleaf_.Routes();}
     uint64_t FruitRoutes()const noexcept{return fruit_.Routes();}
