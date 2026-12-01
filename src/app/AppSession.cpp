@@ -13,6 +13,7 @@
 #include "VrInputMapping.h"
 #include "OrbitTool.h"
 #include "BuildingTour.h"
+#include "BookSession.h"
 #include "Mg2Catalog.h"
 #include "BuildingCampus.h"
 #include "ArchitecturalAggregate.h"
@@ -1964,7 +1965,7 @@ Pose BetaSpawn(const BuildingCampus& building){
 }
 
 LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND window,InputSystem& input,
-                 const std::wstring& config,const SceneData& scene,WorldRegistry& world,JobSystem& jobs,
+                 const std::wstring& config,SceneData& scene,WorldRegistry& world,JobSystem& jobs,
                  RenderContributions contributions,bool logo,NavigationContinuity& navigation,
                  DiagnosticCapture& diagnostic,bool automatedDlss,
                  bool solarCalibration,bool shuttleCalibration,uint32_t passageOwner,OrbitProfile& profile,MaterialProfiles& materialProfiles,
@@ -2108,6 +2109,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         DiagnosticLine("terr_phase=0 name=ground elapsed_walk_s=-10 campus=0 flora=0 fruit=0 routes=1\r\n");
     }else if(building)graphics.SetBuildingRevision(building->Revision(),building->Lights());
     const auto betaSpawn=betaMode?std::optional<Pose>(BetaSpawn(*building)):std::nullopt;
+    std::optional<BookSession> book;
+    if(betaSpawn&&BookSession::Enabled()){
+        book.emplace(scene,*betaSpawn,building->GroundHeight(betaSpawn->p).value());
+        contributions=book->Bind(contributions);
+        DiagnosticLine("fables=1668 spreads=4\r\n");
+    }
     if(betaSpawn){
         // Publish the initial territory before Configure/first stereo image.
         world.SetViewer(betaSpawn->p.x,betaSpawn->p.z);
@@ -2382,6 +2389,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             frame.rightTool=fixedDiagnosticFraming?RightHandTool::Basalt:orbit.EquippedTool();
         }
         const bool liveInput=!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!chokepointTest&&!exitInitiated&&frame.input.focused;
+        if(book){
+            const auto support=building->GroundHeight(book->Position()).value_or(book->Ground());
+            book->Tick(frame.input,liveInput&&!aboard&&frame.headValid,support);
+            if(book->Held())frame.rightTool=RightHandTool::Empty;
+        }
         const bool ignition=shuttle.ConsumeIgnition();
         const bool booting=shuttle.AvionicsOn()&&!hadAvionics;
         hadAvionics=shuttle.AvionicsOn();
@@ -2393,7 +2405,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         wasAboard=aboard;
         const auto reversals=shuttle.ConsumeRotorReversals();
-        TrackRightTool(frame,actions,liveInput);
+        TrackRightTool(frame,actions,liveInput&&(!book||!book->Held()));
         laser.Prepare(frame);
         if(building&&campusActive&&liveInput&&frame.basaltRay&&frame.laserHeld&&
            (frame.input.insideSphere==0u||frame.input.insideSphere==Invalid)){
@@ -2914,7 +2926,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     while(!stop.load(std::memory_order_relaxed)){
         startupProgress.store(GetTickCount64(),std::memory_order_release);
         frameSeen.store(false,std::memory_order_release);
-        const auto& source=desktop||!pair?scene:*pair;
+        auto& source=desktop||!pair?scene:*pair;
         std::optional<SceneData> campusScene;
         std::optional<Mg2Worktop> worktop;
         std::optional<Mg2ArchitecturalPalette> pbr;
@@ -3046,7 +3058,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 static_cast<unsigned long long>(memo.unavailable.load()),static_cast<unsigned long long>(memo.recordsWritten.load()));
             DiagnosticLine(line);
         }
-        const auto& activeScene=campusScene?*campusScene:source;
+        auto& activeScene=campusScene?*campusScene:source;
         const auto result=desktop?RunDesktop(stop,frameSeen,window,input,activeScene,world,jobs,contributions,
                   logo,developer,navigation,diagnostic,orbitProfile,materialProfiles,building?&*building:nullptr):
             RunVr(stop,frameSeen,window,input,config,activeScene,world,jobs,

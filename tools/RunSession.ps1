@@ -103,6 +103,9 @@ try {
     if ($Mode -in @('target','beta')) {
         # Free play: no diagnostic directory, automatic capture or session commit.
         if ($Mode -eq 'beta') {
+            $book = Join-Path $repo 'patches\PATCH-021-fables-1668\volume.gltf'
+            if (!(Test-Path -LiteralPath $book -PathType Leaf)) { throw 'Le volume PATCH-021 est absent.' }
+            $env:OASIS_FABLES_ASSET = $book
             Remove-Item Env:OASIS_ARCHITECTURAL_BENCH, Env:OASIS_EXPORT_ARCHITECTURE -ErrorAction SilentlyContinue
         }
         $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive') -Wait -PassThru
