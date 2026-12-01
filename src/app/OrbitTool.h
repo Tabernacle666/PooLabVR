@@ -1,5 +1,6 @@
 #pragma once
 #include "PhosphorOrbit.h"
+#include "OrbitShell.h"
 #include "LaserSweep.h"
 #include "building/BuildingPlan.h"
 #include <filesystem>
@@ -35,6 +36,8 @@ public:
 class OrbitTool {
     OrbitProfile& profile_;
     OrbitDisplay display_;
+    OrbitPreview::Shell shell_;
+    void RefreshShell();
     float factoryFog_;
     float dlssMinimum_{},dlssMaximum_{};
     bool logo_{};

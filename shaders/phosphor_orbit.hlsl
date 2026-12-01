@@ -13,6 +13,9 @@ cbuffer OrbitFrame : register(b0) {
     uint4 buildingText[6];
     uint4 graphicsText[4];
     float4 jointWire[8];
+    uint4 shellMeta,shellContext;
+    uint4 shellRows[8];
+    uint4 shellInfo[4],shellRight[4];
 };
 cbuffer OrbitDraw : register(b1) {
     uint vertexDescriptor;
@@ -46,7 +49,7 @@ struct OrbitFragment {
     nointerpolation uint part : TEXCOORD7;
 };
 
-static const uint SelectPart=1u,AdjustPart=2u,ColorPart=3u,SetPart=4u;
+static const uint SelectPart=1u,AdjustPart=2u,ColorPart=3u,SetPart=4u,AuxPart=10u;
 static const uint FogFeature=1u,DlssFeature=2u,PatternFeature=3u,OpacityFeature=4u;
 static const uint DeformationFeature=5u,GlitterFeature=6u,WidthFeature=7u;
 static const uint StrengthFeature=8u,WaveSpeedFeature=9u,DurationFeature=10u;
@@ -74,6 +77,8 @@ OrbitFragment PhosphorOrbitVertex(uint vertexId : SV_VertexID, uint view : SV_Vi
         local.z+=travelAndContext.x;
     }else if(vertex.part==SetPart){
         local.z+=travelAndContext.y;
+    }else if(vertex.part==AuxPart){
+        local.z+=(shellContext.z&2u)!=0u?.07f:0.f;
     }
     OrbitFragment result;
     result.position = mul(float4(local,1),viewProjection[view]);
@@ -316,6 +321,142 @@ float JointMesh(float2 p,bool second){
         intensity=max(intensity,JointSegment(p,JointCorner(edges[i].x,second),JointCorner(edges[i].y,second)));
     return intensity;
 }
+
+bool ShellDial(){return shellContext.y==7u&&shellMeta.z==0u;}
+float ShellRows(float2 p){
+    if(p.y<31.f||p.y>=199.f)return 0.f;
+    const uint row=uint((p.y-31.f)/21.f);
+    const float y=21.f*float(row);
+    const bool selected=row==shellMeta.y;
+    const float border=Box(p,float2(9,32+y),float2(171,51+y));
+    return (selected?.085f*step(border,0.f)+.56f*Line(border,.47f):0.f)+
+        (selected?.97f:.72f)*Word(p,float2(18,38+y),shellRows[row],1.42f);
+}
+float DemoSegment(float2 p,float2 a,float2 b){
+    const float2 d=b-a;
+    return 1.f-smoothstep(.5f,1.6f,length(p-a-d*saturate(dot(p-a,d)/max(.001f,dot(d,d)))));
+}
+float3 ShellPanel(float2 p,float3 green,float3 amber){
+    float3 c=green*(Word(p,float2(193,14),shellInfo[0],1.75f)+
+        .75f*Word(p,float2(193,190),shellInfo[1],1.50f)+.65f*Word(p,float2(193,207),shellInfo[2],1.38f));
+    c+=amber*Ink(65u+min(shellMeta.z,25u),(p-float2(457,14))/1.8f);
+    const uint kind=shellContext.y;
+    const uint feature=shellContext.z>>8u;
+    const bool graph=kind==1u||shellMeta.z==2u;
+    const float2 d=p-float2(328,112);
+    if(shellMeta.z==1u&&kind!=7u){
+        c+=green*.5f*Line(p.y-100.f,.55f)*step(208.f,p.x)*step(p.x,448.f);
+        c+=green*Word(p,float2(211,66),shellInfo[1],1.75f);
+        c+=amber*Word(p,float2(211,116),shellInfo[2],1.45f);
+        c+=green*.7f*Word(p,float2(211,143),shellInfo[3],1.8f);
+    }else if(shellMeta.z==0u&&feature==DlssFeature){
+        const float scale=saturate(marks.w*.01f);
+        const float2 halfSize=float2(92,61);
+        c+=green*.45f*Line(Box(p, float2(328,110)-halfSize,float2(328,110)+halfSize),.7f);
+        c+=green*.25f*step(Box(p,float2(328,110)-halfSize*scale,float2(328,110)+halfSize*scale),0.f);
+        c+=green*Line(Box(p,float2(328,110)-halfSize*scale,float2(328,110)+halfSize*scale),1.2f);
+        c+=amber*Number(p,float2(299,103),100.f*scale*scale,1.7f,0u,true);
+    }else if(shellMeta.z==0u&&feature==FogFeature){
+        if(p.x>=202.f&&p.x<=454.f&&p.y>=43.f&&p.y<=175.f){
+            const float t=(p.x-202.f)/252.f;
+            c+=green*.16f*(Line(frac((p.y-43.f)/33.f)*33.f,.6f)+Line(frac((p.x-202.f)/42.f)*42.f,.6f));
+            c+=green*Line(p.y-(175.f-132.f*exp(-max(marks.w,0.f)*t*10.f)),1.3f);
+        }
+    }else if(shellMeta.z==0u&&feature==ForestFogAltitudeFeature){
+        const float h=160.f-90.f*marks.x;
+        if(p.x>=205.f&&p.x<=451.f){
+            c+=green*.7f*Line(p.y-161.f,1.2f);
+            const float treeX=frac((p.x-205.f)/61.f)*61.f-30.f;
+            c+=green*.55f*step(abs(treeX),max(0.f,(p.y-58.f)*.29f))*step(58.f,p.y)*step(p.y,145.f);
+            c+=green*.20f*exp(-pow((p.y-h)/12.f,2.f));
+            c+=amber*.65f*Line(p.y-h,.75f);
+        }
+    }else if(shellMeta.z==0u&&feature==MoonTintFeature){
+        const float disk=step(length(d),53.f);
+        c+=disk*lerp(float3(.55f,.54f,.50f),float3(.51f,.72f,.91f),marks.x)*.88f;
+        c+=green*.5f*Line(length(d)-53.f,1.f);
+    }else if(shellMeta.z==0u&&feature==AntialiasingFeature){
+        if(p.x>=212.f&&p.x<=444.f&&p.y>=43.f&&p.y<=175.f){
+            const float stair=166.f-12.f*floor((p.x-212.f)/22.f);
+            const float smooth=166.f-(p.x-212.f)*.54f;
+            c+=green*.22f*(Line(frac((p.x-212.f)/22.f)*22.f,.55f)+Line(frac((p.y-43.f)/12.f)*12.f,.55f));
+            c+=green*Line(p.y-lerp(stair,smooth,marks.x),2.f);
+        }
+    }else if(shellMeta.z==0u&&feature==WidthFeature){
+        const float2 pivot=float2(328,170);
+        const float a=marks.w*Pi/180.f;
+        const float2 e=float2(107.f*sin(a),-107.f*cos(a));
+        c+=amber*(DemoSegment(p,pivot,pivot+e)+DemoSegment(p,pivot,pivot+float2(-e.x,e.y)));
+        c+=green*.6f*DemoSegment(p,pivot,pivot+float2(0,-110));
+    }else if(graph||kind==7u||kind==6u||kind==3u){
+        if(p.x>=202.f&&p.x<=454.f&&p.y>=43.f&&p.y<=175.f){
+            const float t=(p.x-202.f)/252.f;
+            c+=green*.18f*(Line(frac((p.y-43.f)/33.f)*33.f,.6f)+Line(frac((p.x-202.f)/42.f)*42.f,.6f));
+            const float strength=shellContext.w?marks.x:.65f;
+            float y=112.f;
+            if(kind==3u&&!graph){
+                const float amplitude=feature==StrengthFeature?strength:.75f;
+                const float frequency=feature==WaveSpeedFeature||feature==PatternFeature?8.f+strength*35.f:25.f;
+                const float damping=feature==DurationFeature?3.f/max(.25f,marks.w):1.5f;
+                y-=52.f*amplitude*sin(t*frequency)*exp(-t*damping);
+            }
+            else if(kind==6u&&!graph)y-=42.f*strength*(.35f+pow(max(0.f,sin(t*15.f)),5.f));
+            else y+=t<.5f?-18.f:28.f;
+            if(graph||kind==7u)y+=5.f*sin(t*110.f)+3.f*sin(t*61.f);
+            c+=green*Line(p.y-y,1.2f);
+            if(graph||kind==7u)c+=amber*.75f*(Line(p.x-328.f,.6f)+Line(p.y-107.f,.5f));
+        }
+        c+=amber*.75f*Word(p,float2(206,34),uint4(0x4f4d4544u,0u,0u,0u),1.25f);
+    }else if(kind==2u){
+        const float r=18.f+47.f*(shellContext.w?marks.x:.65f);
+        c+=green*(Line(length(d)-r,1.f)+.38f*Line(length(d)-68.f,.7f)+
+            .7f*Line(d.y,.7f)*step(0.f,d.x)*step(d.x,r)+.9f*step(length(d),3.f));
+    }else if(kind==4u){
+        const float r=55.f;
+        const float v=shellContext.w?marks.x:.5f;
+        c+=green*(Line(length(d)-r,1.1f)+.25f*step(length(d),r)*saturate((d.x+r)/(2.f*r)));
+        c+=amber*.85f*Line(length(d-float2(-16.f,-18.f))-lerp(4.f,32.f,v),1.4f)*step(length(d),r);
+    }else if(kind==5u){
+        const float2 a=float2(267,83),b=float2(327,54),e=float2(390,83),f=float2(330,112);
+        const float2 dy=float2(0,49);
+        c+=green*(DemoSegment(p,a,b)+DemoSegment(p,b,e)+DemoSegment(p,e,f)+DemoSegment(p,f,a)+
+            DemoSegment(p,a,a+dy)+DemoSegment(p,e,e+dy)+DemoSegment(p,f,f+dy)+
+            DemoSegment(p,a+dy,f+dy)+DemoSegment(p,f+dy,e+dy));
+        c+=amber*(DemoSegment(p,f,f+float2(86,0))+DemoSegment(p,f,f+float2(0,-73))+DemoSegment(p,f,f+float2(-67,53)));
+    }
+    return c;
+}
+float3 ShellBand(float2 p,float3 green,float3 amber){
+    if(shellContext.x==0u&&(shellContext.z&1u)==0u){
+        return green*(Word(p,float2(20,250),uint4(0x47445542u,0x49205445u,0x4547414du,0u),1.5f)+
+            Number(p,float2(435,248),metrics.w>0.f?metrics.w:-1000.f,2.f,2u,false)+
+            Word(p,float2(562,251),uint4(0x534du,0u,0u,0u),1.3f));
+    }
+    float3 c=green*.85f*Word(p,float2(20,250),shellInfo[0],1.48f);
+    c+=amber*Word(p,float2(480,250),shellInfo[3],1.12f);
+    if(shellContext.w){
+        if(p.x>=180.f&&p.x<=474.f)c+=green*(.38f*Line(p.y-257.f,.51f)+
+            .20f*Line(p.y-257.f,2.7f)*Line(frac((p.x-181.f)/29.2f+.5f)*29.2f-14.6f,.49f));
+        c+=green*.44f*(BandMark(p,0.f,257.f,5.f,.75f)+BandMark(p,1.f,257.f,5.f,.75f));
+        c+=float3(.36f,.75f,1.f)*BandMark(p,marks.y,248.f,3.5f,1.15f);
+        if(marks.z>=0.f)c+=amber*BandMark(p,marks.z,267.f,3.5f,1.15f);
+        c+=float3(.69f,1.f,.62f)*BandMark(p,marks.x,257.f,6.1f,1.85f);
+    }
+    return c;
+}
+float3 ShellRight(float2 p,float3 green){
+    if(shellContext.x==0u){
+        const float period=metrics.x>0.f?1000.f/metrics.x:-1000.f;
+        return green*(Number(p,float2(493,44),metrics.x,2.23f,1u,false)+
+            .65f*Word(p,float2(493,85),uint4(0x4d20534du,0x594fu,0u,0u),1.67f)+
+            Number(p,float2(493,104),period,2.0f,2u,false));
+    }
+    float r=0.f;
+    [unroll]for(uint row=0;row<4u;++row)
+        r+=Word(p,float2(484,36+46*row),shellRight[row],1.08f);
+    return green*r;
+}
+
 float3 Hologram(float2 uv){
     const float2 p=saturate(uv)*ScreenSize;
     const float3 phosphor=float3(.43f,1.f,.45f);
@@ -324,15 +465,20 @@ float3 Hologram(float2 uv){
     const float margin=metrics.z;
     Texture2D<float2> plate=ResourceDescriptorHeap[plateDescriptor];
     SamplerState linearClamp=SamplerDescriptorHeap[2];
-    const float2 intensity=plate.SampleLevel(linearClamp,uv,0.f);
+    float2 intensity=plate.SampleLevel(linearClamp,uv,0.f);
+    const bool shell=shellMeta.x!=0u&&(features.w&6u)==0u;
+    if(shell&&p.y<224.f&&((p.x>=181.f&&p.x<476.f&&!ShellDial())||(p.x>=478.f&&shellContext.x!=0u)))intensity=0.f;
     float3 color=float3(.007f,.025f,.016f)*(1.f-.10f*cos(p.y*Pi));
     color+=phosphor*(intensity.x+.05f*saturate(1.f-length(uv-.5f)))+amber*intensity.y;
 
     if(p.y<224.f){
         if(p.x>=478.f){
-            color+=phosphor*(.97f*Number(p,float2(493,44),metrics.x>=0.f?metrics.x:-1000.f,2.23f,1u,false)+
+            if(shell)color+=ShellRight(p,phosphor);
+            else color+=phosphor*(.97f*Number(p,float2(493,44),metrics.x>=0.f?metrics.x:-1000.f,2.23f,1u,false)+
                 ContextReadings(p));
         }else if(p.x>=181.f){
+            if(shell&&!ShellDial())color+=ShellPanel(p,phosphor,amber);
+            else{
             const float2 d=p-DialPivot;
             const float r=length(d);
             if(r<99.f){
@@ -343,8 +489,12 @@ float3 Hologram(float2 uv){
             }
             color+=phosphor*Number(p,float2(219,196),green,2.26f,0u,true);
             color+=amber*Number(p,float2(358,196),margin,2.26f,0u,true);
-        }else color+=phosphor*FeatureRows(p);
-    }else if(features.y&&p.y<281.f)color+=RadioBand(p,phosphor,amber);
+            }
+        }else color+=phosphor*(shell?ShellRows(p):FeatureRows(p));
+    }else if(p.y<281.f){
+        if(shell)color+=ShellBand(p,phosphor,amber);
+        else if(features.y)color+=RadioBand(p,phosphor,amber);
+    }
     if((features.w&4u)!=0u){
         color=float3(.007f,.024f,.016f);
         [unroll] for(uint row=0;row<6;++row)
@@ -426,15 +576,22 @@ float4 PhosphorOrbitPixel(OrbitFragment i) : SV_Target0 {
     const float light=.39f+.60f*saturate(dot(n,key));
     const float metal=min(i.emissionMetallic.w,i.opticalPolicy.w);
     const float specular=lerp(i.opticalPolicy.y,.32f,metal);
-    const float3 emission=i.part>SetPart&&i.part!=SetPart+1u+controls.z?
+    const float3 emission=i.part>SetPart&&i.part<AuxPart&&i.part!=SetPart+1u+controls.z?
         i.emissionMetallic.rgb*.13f:i.emissionMetallic.rgb;
     float3 color=base*light*(.91f+.18f*grain)+
         float3(.70f,.60f,.39f)*glint*specular*(i.surface==4u?.32f:1.f)+emission;
-    if(i.part&&i.part<=SetPart){
+    if((i.part&&i.part<=SetPart)||i.part==AuxPart){
         const float lit=i.part==controls.y?.74f:i.part==controls.x?.44f:
             (i.part==SetPart&&travelAndContext.y>0.f?.51f:0.f);
         color=lerp(color,highlight,lit);
     }
     color=lerp(color,highlight,spot);
+    if(i.part==AuxPart&&n.z<-.5f){
+        static const float3 accents[5]={float3(.28f,.95f,.38f),float3(.20f,.78f,1.f),
+            float3(.58f,.36f,1.f),float3(1.f,.32f,.79f),float3(1.f,.55f,.16f)};
+        const float2 glyph=float2((i.local.x-3.49f)/.035f+2.5f,(-i.local.y-.74f)/.027f+3.5f);
+        const float ink=Ink(65u+min(shellMeta.z,25u),glyph);
+        color=lerp(color,accents[min(controls.z,4u)],ink);
+    }
     return float4(saturate(color),1.f);
 }

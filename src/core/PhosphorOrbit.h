@@ -3,7 +3,7 @@
 #include <optional>
 
 namespace OASIS {
-enum class OrbitControl : uint32_t { None, Select, Adjust, Color, Set };
+enum class OrbitControl : uint32_t { None, Select, Adjust, Color, Set, Aux=10 };
 enum class OrbitFeature : uint32_t {
     None, FogDensity, DlssScale, PatternSpeed, Opacity, Deformation,
     Glitter, GlitterWidth, WaveStrength, WaveSpeed, WaveDuration,
@@ -24,11 +24,12 @@ struct OrbitControlZone {
 
 // Face coordinates of the movable pieces in assets/phosphor_orbit.glb,
 // with a little extra room around each piece for controller aim.
-inline constexpr std::array<OrbitControlZone,4> OrbitControlZones{{
+inline constexpr std::array<OrbitControlZone,5> OrbitControlZones{{
     {OrbitControl::Select,{-3.37f,.66f},{.66f,.66f},-.991f},
     {OrbitControl::Adjust,{-3.37f,-.80f},{.66f,.66f},-.991f},
     {OrbitControl::Color,{1.90f,1.63f},{.57f,.38f},-.73f},
-    {OrbitControl::Set,{3.49f,.39f},{.53f,.67f},-.92f}
+    {OrbitControl::Set,{3.49f,.39f},{.53f,.67f},-.92f},
+    {OrbitControl::Aux,{3.49f,-.74f},{.39f,.24f},-.76f}
 }};
 
 struct OrbitDisplay {
@@ -43,6 +44,9 @@ struct OrbitDisplay {
     std::array<XMUINT4,4> graphicsText{};
     std::array<XMFLOAT4,8> jointWire{};
     bool buildingPage{},plasterPage{},jointPreview{};
+    XMUINT4 shellMeta{},shellContext{};
+    std::array<XMUINT4,8> shellRows{};
+    std::array<XMUINT4,4> shellInfo{},shellRight{};
 };
 
 inline std::optional<Pose> VrGlovePose(const PoseActionState& grip,uint32_t hand){

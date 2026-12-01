@@ -36,8 +36,11 @@ struct alignas(256) OrbitConstants {
     std::array<XMUINT4,6> buildingText;
     std::array<XMUINT4,4> graphicsText;
     std::array<XMFLOAT4,8> jointWire;
+    XMUINT4 shellMeta,shellContext;
+    std::array<XMUINT4,8> shellRows;
+    std::array<XMUINT4,4> shellInfo,shellRight;
 };
-static_assert(MaxViews==4&&sizeof(OrbitConstants)==768);
+static_assert(MaxViews==4&&sizeof(OrbitConstants)==1280);
 
 XMFLOAT2 NeedleDirection(float percent){
     constexpr float pi=3.14159265f;
@@ -49,6 +52,7 @@ XMFLOAT2 NeedleDirection(float percent){
 uint32_t OrbitPartFor(std::string_view name){
     if(name=="Raised set key"||name=="Set engraving")return uint32_t(OrbitControl::Set);
     if(name=="Accent cycle switch")return uint32_t(OrbitControl::Color);
+    if(name=="Sound and haptic toggle")return uint32_t(OrbitControl::Aux);
     if(name.starts_with("Accent lamp ")&&name.back()>='1'&&name.back()<='5')
         return uint32_t(OrbitControl::Set)+uint32_t(name.back()-'0');
     if(name.ends_with(" knurl")||name.ends_with(" inlay")||
@@ -67,7 +71,9 @@ void AppendViewModel(const SceneData& asset,std::vector<OrbitVertex>& vertices,
         const auto& range=asset.meshes.ranges[object.mesh];
         const auto& material=asset.materials[object.material];
         const auto surface=ViewModelSurface(material.viewRole);
-        const uint32_t part=asset.meshNodeNames.empty()?0u:OrbitPartFor(asset.meshNodeNames[object.mesh]);
+        const auto name=asset.meshNodeNames.empty()?std::string_view{}:std::string_view(asset.meshNodeNames[object.mesh]);
+        if(name=="Feedback label")continue; // Replaced by the dynamic backlit AUX glyph.
+        const uint32_t part=OrbitPartFor(name);
         for(uint32_t i=range.firstVertex;i<range.firstVertex+range.vertexCount;++i){
             const auto& vertex=asset.meshes.vertices[i];
             vertices[vertexBase+i]={vertex.position,vertex.normal,vertex.uv,material.colorRoughness,
@@ -225,7 +231,7 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
     const auto renderDirection=NeedleDirection(renderPercent);
     const auto marginDirection=NeedleDirection(margin);
     const auto& display=xr.orbit;
-    constants.metrics={hud.x,renderPercent,margin,0.f};
+    constants.metrics={hud.x,renderPercent,margin,xr.headsetTargetHz>0.f?1000.f/xr.headsetTargetHz:0.f};
     constants.needleDirections={renderDirection.x,renderDirection.y,marginDirection.x,marginDirection.y};
     constants.controls={uint32_t(display.hover),uint32_t(display.locked),display.color,display.pointer?1u:0u};
     constants.features={display.rows,uint32_t(display.selected),uint32_t(display.lastTouched),
@@ -246,6 +252,8 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
     constants.buildingText=display.buildingText;
     constants.graphicsText=display.graphicsText;
     constants.jointWire=display.jointWire;
+    constants.shellMeta=display.shellMeta;constants.shellContext=display.shellContext;
+    constants.shellRows=display.shellRows;constants.shellInfo=display.shellInfo;constants.shellRight=display.shellRight;
     result.orbit=write(PhosphorOrbitModel(*left,units),constants);
     return result;
 }

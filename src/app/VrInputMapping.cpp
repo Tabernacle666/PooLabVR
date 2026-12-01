@@ -348,6 +348,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     if(betaPostureEnabled_&&input.Pressed(controls.noclip,1u))
         input.State(controls.equipRightTool).pressed[1]=false;
     const bool toolOwnsStick=orbit_&&!aboard&&orbit_->ReadInput(input);
+    if(toolOwnsStick)input.State(controls.noclip).pressed[1]=false;
     if(aboard)shuttle_->ReadOptions(input,controls);
     input.controlContext=aboard?ControlContext::Shuttle:
         toolOwnsStick?ControlContext::PedestrianTool:ControlContext::Pedestrian;

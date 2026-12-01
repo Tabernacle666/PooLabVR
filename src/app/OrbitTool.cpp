@@ -234,6 +234,7 @@ void OrbitTool::Restore(Graphics& graphics,AtmosphereSettings& atmosphere){
     profile_.RestoreRendering(graphics);
     if(logo_)pendingDlss_=profile_.Effective(OrbitFeature::DlssScale);
     Refresh(graphics.GetDlssScaleControl(),graphics.GetRenderingOptions(),graphics.GetRenderingState(),atmosphere);
+    RefreshShell();
 }
 
 void OrbitTool::UpdatePointer(const PoseActionState& aim,FXMMATRIX model){
@@ -254,7 +255,7 @@ void OrbitTool::UpdatePointer(const PoseActionState& aim,FXMMATRIX model){
 
     float best=1.f;
     for(const auto& zone:OrbitControlZones){
-        if(!display_.features&&zone.control!=OrbitControl::Color)continue;
+        // The preview catalogue and AUX are available independently of live features.
         const float t=(zone.front-origin.z)/direction.z;
         if(t<0.f||t>1.2f)continue;
         const float dx=(intercept.x+slope.x*zone.front-zone.center.x)/zone.halfSize.x;
@@ -272,7 +273,7 @@ void OrbitTool::UpdatePointer(const PoseActionState& aim,FXMMATRIX model){
 }
 
 void OrbitTool::Drop(){
-    if(display_.locked!=OrbitControl::None)awaitNeutral_=true;
+    if(display_.locked!=OrbitControl::None){awaitNeutral_=true;shell_.Drop();}
     display_.locked=OrbitControl::None;
     turning_=false;
     accumulatedAngle_=0.f;
@@ -312,9 +313,7 @@ bool OrbitTool::ReadInput(const FrameInput& input){
     steps_=0;
     display_.colorTravel=.13f*std::clamp(float((colorReturn_-input.time)/ColorReturnTime),0.f,1.f);
     const auto& actions=StandardVrActions();
-    if(input.focused&&input.Pressed(actions.equipRightTool,Right))
-        rightTool_=rightTool_==RightHandTool::Basalt?RightHandTool::Scoria:
-            rightTool_==RightHandTool::Scoria?RightHandTool::Empty:RightHandTool::Basalt;
+    const bool click=input.focused&&input.Pressed(actions.noclip,Right);
     const auto left=VrGlovePose(input.PoseState(actions.handPose,0),0);
     const auto& right=input.PoseState(actions.aimPose,Right);
     const auto& turn=input.State(actions.turn);
@@ -332,8 +331,24 @@ bool OrbitTool::ReadInput(const FrameInput& input){
         display_.locked=display_.hover;
         gestureArmed_=neutral;
         awaitNeutral_=false;
+        if(display_.locked==OrbitControl::Aux&&!display_.buildingPage&&!display_.plasterPage)
+            shell_.NextView();
+    }
+    // A held Orbit control owns the click before equip / noclip can see it.
+    if(input.focused&&input.Pressed(actions.equipRightTool,Right)&&
+       !(click&&display_.locked!=OrbitControl::None)){
+        rightTool_=rightTool_==RightHandTool::Basalt?RightHandTool::Scoria:
+            rightTool_==RightHandTool::Scoria?RightHandTool::Empty:RightHandTool::Basalt;
+        Drop();display_.hover=OrbitControl::None;display_.pointer.reset();
     }
     if(display_.locked!=OrbitControl::None){
+        if(click){
+            if(display_.locked==OrbitControl::Select&&!display_.buildingPage&&!display_.plasterPage)
+                shell_.Click();
+            gestureArmed_=false;turning_=false;accumulatedAngle_=0.f;
+            return true;
+        }
+        if(display_.locked==OrbitControl::Aux)return true;
         if(turn.active[Right])ReadGesture(stick,input.time);
         else{
             gestureArmed_=false;
@@ -531,6 +546,91 @@ void OrbitTool::BuildingContext(const FrameInput& input){
         (operation_==4?"S : CORRIGER SALLE":"S POUR APPLIQUER"):building_->Status());
 }
 
+
+void OrbitTool::RefreshShell(){
+    using namespace OrbitPreview;
+    const auto* entry=shell_.CurrentEntry();
+    const auto* group=shell_.CurrentGroup();
+    const auto root=shell_.RootIndex();
+    auto* draft=shell_.CurrentDraft();
+    const auto first=std::min(shell_.Cursor(),shell_.Count()>OrbitVisibleRows?shell_.Count()-OrbitVisibleRows:0u);
+    display_.shellMeta={shell_.Level(),shell_.Cursor()-first,shell_.View(),shell_.ViewCount()};
+    const uint32_t entryFlags=(entry?(1u|(uint32_t(entry->feature)<<8u)):0u)|(display_.locked==OrbitControl::Aux?2u:0u);
+    display_.shellContext={root,uint32_t(shell_.Kind()),entryFlags,draft?1u:0u};
+    display_.shellRows={};display_.shellInfo={};display_.shellRight={};
+    for(unsigned i=0;i<OrbitVisibleRows&&first+i<shell_.Count();++i)
+        display_.shellRows[i]=PackOrbitText(shell_.Label(first+i));
+    display_.shellInfo[0]=PackOrbitText(entry?entry->label:group?group->label:shell_.CurrentRoot().label);
+    display_.shellInfo[1]=PackOrbitText(entry?entry->detail:
+        root==0?"MESURES RENDU":root==1?"IMAGE ET GPU":root==2?"MONDE EXTERIEUR":"OBJETS DU MONDE");
+    display_.shellInfo[2]=PackOrbitText(entry?entry->hint:
+        shell_.Level()==1?"CLICK POUR ENTRER":"SELECT / CLICK");
+    display_.shellInfo[3]=PackOrbitText("NON CONNECTE");
+    if(display_.buildingPage||display_.plasterPage){display_.shellMeta.z=0u;display_.shellMeta.w=1u;return;} // Legacy pages untouched.
+    display_.rangeKnown=false;display_.userMark=-1.f;display_.setTravel=0.f;
+    if(root==1){
+        display_.shellRight[0]=PackOrbitText("GRAPHICS");
+        display_.shellRight[1]=PackOrbitText("DEMO");
+        display_.shellRight[2]=PackOrbitText("APPLIQUE");
+        display_.shellRight[3]=PackOrbitText("-");
+    }else if(root==2){
+        display_.shellRight[0]=PackOrbitText("METEO");
+        display_.shellRight[1]=PackOrbitText("DEMO");
+        display_.shellRight[2]=PackOrbitText("REEL");
+        display_.shellRight[3]=PackOrbitText("-");
+    }else if(root==3){
+        display_.shellRight[0]=PackOrbitText("ASSET -");
+        display_.shellRight[1]=PackOrbitText("JOUEUR -");
+        display_.shellRight[2]=PackOrbitText("OBJET -");
+        display_.shellRight[3]=PackOrbitText("NON CONNECTE");
+    }
+    // Right-hand contextual instruments: layout is real, unavailable values are dashes.
+    if(entry&&entry->feature==OrbitFeature::DlssScale){
+        display_.shellRight[0]=PackOrbitText("ENTREE -");
+        display_.shellRight[1]=PackOrbitText("SORTIE -");
+        display_.shellRight[2]=PackOrbitText("APPLIQUE -");
+        display_.shellRight[3]=PackOrbitText("DEMO");
+    }else if(entry&&entry->feature==OrbitFeature::FogDensity){
+        display_.shellRight[0]=PackOrbitText("TRANS 1M -");
+        display_.shellRight[1]=PackOrbitText("TRANS 5M -");
+        display_.shellRight[2]=PackOrbitText("DENSITE -");
+        display_.shellRight[3]=PackOrbitText("DEMO");
+    }else if(root==2&&group){
+        const std::string_view category=group->label;
+        if(category=="WIND"||category=="PRECIPITATION"){
+            display_.shellRight[0]=PackOrbitText("VENT M/S -");
+            display_.shellRight[1]=PackOrbitText("RAYON M -");
+            display_.shellRight[2]=PackOrbitText("REEL -");
+        }else if(category=="SKY"){
+            display_.shellRight[0]=PackOrbitText("HEURE -");
+            display_.shellRight[1]=PackOrbitText("SOLEIL DEG -");
+            display_.shellRight[2]=PackOrbitText("LUNE -");
+        }else if(category=="AUDIO"){
+            display_.shellRight[0]=PackOrbitText("PORTEE M -");
+            display_.shellRight[1]=PackOrbitText("GAIN -");
+            display_.shellRight[2]=PackOrbitText("REEL -");
+        }
+        display_.shellRight[3]=PackOrbitText("DEMO");
+    }
+    if(!draft||!entry)return;
+    auto norm=[&](float v){return std::clamp((v-entry->minimum)/(entry->maximum-entry->minimum),0.f,1.f);};
+    display_.rangeKnown=true;display_.liveMark=norm(draft->live);display_.factoryMark=norm(entry->factory);
+    display_.value=draft->live;
+    if(draft->custom){
+        display_.userMark=norm(*draft->custom);
+        if(std::abs(draft->live-*draft->custom)<=SameStep)display_.setTravel=.17f;
+    }
+    std::string value;
+    if(IsGraphicsChoice(entry->feature))value=GraphicsChoiceLabel(entry->feature,draft->live);
+    else{
+        std::ostringstream out;out.imbue(std::locale::classic());
+        out<<std::fixed<<std::setprecision(entry->step<.1f?2:entry->step<1.f?1:0)<<draft->live;
+        if(*entry->unit)out<<' '<<entry->unit;
+        value=out.str();
+    }
+    display_.shellInfo[3]=PackOrbitText(value);
+}
+
 bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
     const auto rendered=graphics.GetRenderingState();
     if(pendingDlss_&&rendered.canAdjustDlss){
@@ -540,6 +640,13 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
     const auto dlss=graphics.GetDlssScaleControl();
     auto options=graphics.GetRenderingOptions();
     bool saved=true;
+    // ORBIT-01: all new menu interactions operate on private in-memory drafts.
+    // COLOR and the existing building/plaster pages keep their old paths.
+    if(steps_&&!display_.buildingPage&&!display_.plasterPage){
+        if(display_.locked==OrbitControl::Select){shell_.Move(steps_);steps_=0;}
+        else if(display_.locked==OrbitControl::Adjust){shell_.Adjust(steps_);steps_=0;}
+        else if(display_.locked==OrbitControl::Set){shell_.Set(steps_);steps_=0;}
+    }
     if(steps_){
         const auto feature=display_.selected;
         const bool scaling=feature==OrbitFeature::DlssScale;
@@ -688,6 +795,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
         profile_.Remember(feature,GraphicsChoice(feature,requested));
     }
     Refresh(updated,requested,rendered,atmosphere);
+    RefreshShell();
     return saved;
 }
 }
