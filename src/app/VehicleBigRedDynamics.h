@@ -42,11 +42,12 @@ struct AtcDynamics {
 
     bool engineRunning{true};
     double shiftClutch{1.};
+    bool neutralTakeUp{};
 
     // Timers count only while operating in their respective range.
     struct Ignition {
         std::uint32_t seed{0x9e3779b9u};
-        double idleWait{Wait(3.,8.)}, redlineWait{Wait(1.,7.)};
+        double idleWait{Wait(.7,2.)}, redlineWait{Wait(.25,1.25)};
         double missedCycle{};
 
         double Wait(double min,double max) {
@@ -56,20 +57,23 @@ struct AtcDynamics {
             return std::lerp(min,max,double(seed)/4294967296.);
         }
 
-        bool Fires(double rpm,double throttle) {
+        bool Fires(double rpm) {
             if(missedCycle>0.){
                 missedCycle-=Tick;
                 return false;
             }
-            const bool atIdle=throttle<.04&&std::abs(rpm-idleRpm)<130.;
-            const bool atRedline=throttle>.5&&rpm>=.95*redlineRpm;
+            if(rpm<=0.)return true; // No rotating combustion cycle to skip.
+            const bool atIdle=rpm<=1050.;
+            const bool atRedline=rpm>=7200.;
+            // Bound the skipped interval during near-stall recovery.
+            const double cycle=120./std::max(rpm,600.);
             if(atIdle&&(idleWait-=Tick)<=0.){
-                idleWait=Wait(3.,8.)-120./rpm;
+                idleWait=Wait(.7,2.)-cycle;
             }else if(atRedline&&(redlineWait-=Tick)<=0.){
-                redlineWait=Wait(1.,7.)-120./rpm;
+                redlineWait=Wait(.25,1.25)-cycle;
             }else return true;
             // One skipped combustion cycle on the four-stroke single.
-            missedCycle=120./rpm-Tick;
+            missedCycle=cycle-Tick;
             return false;
         }
     } ignition;
@@ -80,6 +84,7 @@ struct AtcDynamics {
             engine = enabled ? idle : 0.;
             combustionLoad = 0.;
             shiftClutch = 1.;
+            neutralTakeUp=false;
             ignition.missedCycle=0.;
         }
     }
@@ -88,13 +93,17 @@ struct AtcDynamics {
     // are lab estimates. Signed axle travel also drives the front wheel.
     double Step(AtcCommand input,double minX,double maxX,double minZ,double maxZ) {
         constexpr double mass=266.;
-        constexpr double inertia=.09;
+        constexpr double inertia=.065;
         constexpr double limit=redlineRpm/RpmPerRadSecond;
         constexpr std::array curve{
-            TorquePoint{1200.,12.5}, TorquePoint{2200.,14.}, TorquePoint{3000.,15.},
+            TorquePoint{1200.,15.5}, TorquePoint{2200.,17.}, TorquePoint{3000.,18.},
             TorquePoint{4700.,22.}, TorquePoint{6300.,21.}, TorquePoint{7750.,18.}
         };
-        if(gear!=input.gear)shiftClutch=0.;
+        if(gear!=input.gear){
+            neutralTakeUp=gear==AtcGear::Neutral&&
+                (input.gear==AtcGear::Reverse||input.gear==AtcGear::SuperLow||input.gear==AtcGear::First);
+            shiftClutch=0.;
+        }
         gear=input.gear;
         // The selector unloads the semi-automatic clutch. As it returns,
         // friction transfers torque according to the actual shaft speed difference.
@@ -106,8 +115,11 @@ struct AtcDynamics {
             const bool lowRange=gear==AtcGear::Reverse||gear==AtcGear::SuperLow||gear==AtcGear::First;
             // Selector and wet-clutch drag rise during engagement. The centrifugal
             // clutch still opens below take-up speed, so the ATC stays put at idle.
-            const double takeUpDrag=lowRange?5.5*(1.-shiftClutch)*(1.-Clamp((rpm-idleRpm)/600.,0.,1.)):0.;
-            const bool fires=ignition.Fires(rpm,input.throttle);
+            // At the new inertia, 8.2 Nm gives a ~850 RPM neutral-to-drive
+            // dip at closed throttle without changing centrifugal clutch capacity.
+            const double dragPeak=neutralTakeUp?8.2:5.5;
+            const double takeUpDrag=lowRange?dragPeak*(1.-shiftClutch)*(1.-Clamp((rpm-idleRpm)/600.,0.,1.)):0.;
+            const bool fires=ignition.Fires(rpm);
             // Intake vacuum falls rapidly as the throttle opens.
             const double closed=1.-Clamp(input.throttle,0.,1.);
             const double pumping=.24*closed*closed*closed;
