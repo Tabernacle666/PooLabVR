@@ -253,6 +253,7 @@ public:
     bool Prepare(const FrameInput&);
     void Render(XRFrame&,const GpuProducerCoordinator& coordinator={});
     void WaitIdle();
+    void WaitBootstrapFrame(); // BETA startup-only full queue completion, checked and bounded.
     void RequestCapture(const std::wstring& path);
     bool CaptureDone()const;
     bool CaptureFailed()const;

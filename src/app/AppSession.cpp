@@ -2114,6 +2114,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }
     graphics.SetDeveloperMode(!targetMode);
     orbit.Restore(graphics,atmosphere);
+    // Temporary product-only workaround for the historical first-image
+    // GPU page fault: no overlap of engine queue work across bootstrap frames.
+    // Count actual rendered stereo frames, not XR attempts or elapsed time.
+    constexpr unsigned BetaBootstrapFrames=32u;
+    unsigned betaBootstrapCompleted=0u;
+    if(betaMode)graphics.WaitBootstrapFrame();
     if(sunTest)sunBenchmark.Start(graphics);
     if(routeTest)prismBenchmark.Start(graphics);
     DlssLoop dlssLoop;
@@ -2477,6 +2483,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 if(sessionTraceEnabled)MarkSession(SessionStage::Render);
                 if(sessionTraceEnabled&&!sessionTour&&!routeTest&&!benchTest)cutTrace.Collect(graphics);
                 graphics.Render(frame);
+                if(betaMode&&frame.submitted&&betaBootstrapCompleted<BetaBootstrapFrames){
+                    // Complete Direct/Compute/Copy before releasing the XR
+                    // swapchains and before the next frame can recycle resources.
+                    graphics.WaitBootstrapFrame();
+                    ++betaBootstrapCompleted;
+                }
                 if(sessionTraceEnabled&&!sessionTour&&!routeTest&&!benchTest)sessionTrace.LogDepthMode(graphics);
                 if(feedback&&!sessionTour&&!prismTest&&!automated)liveCapture.Submitted(graphics);
                 timing.ms[DlssDiagnosticCapture::Render]=dlssTrace.Elapsed(started);

@@ -284,5 +284,27 @@ Graphics::Graphics():impl_(std::make_unique<Impl>()){}Graphics::~Graphics(){if(i
     const bool ready=impl_->Prepare(s);
     impl_->cpuPrepareMs=float(QpcSeconds(QpcCounter()-start)*1000.0);
     return ready;
-}void Graphics::Render(XRFrame& f,const GpuProducerCoordinator& coordinator){try{impl_->Render(f,coordinator);}catch(...){DumpRemovedDevice(impl_->device.Get());throw;}}void Graphics::WaitIdle(){impl_->WaitStartup(impl_->direct);impl_->WaitStartup(impl_->compute);impl_->WaitStartup(impl_->copy);}ID3D12Device* Graphics::Device()const{return impl_->device.Get();}ID3D12RootSignature* Graphics::BindlessRootSignature()const{return impl_->root.Get();}ID3D12DescriptorHeap* Graphics::BindlessResourceHeap()const{return impl_->descriptors.Get();}ID3D12DescriptorHeap* Graphics::BindlessSamplerHeap()const{return impl_->samplers.Get();}GpuResourceLease Graphics::CreateManagedBuffer(const GpuBufferDesc& d){return impl_->CreateManagedBuffer(d);}GpuResourceLease Graphics::CreateManagedTexture2D(const GpuTextureDesc& d){return impl_->CreateManagedTexture2D(d);}GpuResourceLease Graphics::CreateManagedTexture3D(const GpuTextureDesc& d){return impl_->CreateManagedTexture3D(d);}GpuResourceLease Graphics::UploadStaticBuffer(std::span<const std::byte> bytes,uint32_t stride,const wchar_t* name){return impl_->UploadStaticBuffer(bytes,stride,name);}GpuResourceLease Graphics::UploadStaticTexture2D(const GpuTextureDesc& d,std::span<const GpuSubresourceUpload> subresources){return impl_->UploadStaticTexture2D(d,subresources);}uint32_t Graphics::DescriptorIndex(GpuResourceHandle h)const{return h.Valid()?impl_->DescriptorIndex(h):Invalid;}uint32_t Graphics::DescriptorGeneration(GpuResourceHandle h)const{return h.Valid()?impl_->DescriptorGeneration(h):0;}ID3D12CommandQueue* Graphics::Queue()const{return impl_->direct.queue.Get();}
+}void Graphics::Render(XRFrame& f,const GpuProducerCoordinator& coordinator){try{impl_->Render(f,coordinator);}catch(...){DumpRemovedDevice(impl_->device.Get());throw;}}void Graphics::WaitIdle(){impl_->WaitStartup(impl_->direct);impl_->WaitStartup(impl_->compute);impl_->WaitStartup(impl_->copy);}
+void Graphics::WaitBootstrapFrame(){
+    // All submissions have already been issued. Signal every engine queue
+    // before waiting, so inter-queue dependencies can continue to progress.
+    QueueState* queues[]{&impl_->direct,&impl_->compute,&impl_->copy};
+    UINT64 targets[3]{};
+    for(unsigned i=0;i<3;++i)targets[i]=queues[i]->Signal();
+    const auto started=GetTickCount64();
+    for(;;){
+        const HRESULT removed=impl_->device->GetDeviceRemovedReason();
+        if(FAILED(removed)){DumpRemovedDevice(impl_->device.Get());Hr(removed,"D3D12 device removed during BETA bootstrap");}
+        bool complete=true;
+        for(unsigned i=0;i<3;++i){
+            const auto done=queues[i]->fence->GetCompletedValue();
+            if(done==UINT64_MAX){DumpRemovedDevice(impl_->device.Get());Hr(impl_->device->GetDeviceRemovedReason(),"D3D12 device removed during BETA bootstrap");Fail("BETA bootstrap invalid fence");}
+            complete=complete&&done>=targets[i];
+        }
+        if(complete)return;
+        if(GetTickCount64()-started>=30000ull)Fail("BETA bootstrap GPU completion timeout");
+        Sleep(1); // yield CPU while waiting for actual fence completion, not a fixed delay
+    }
+}
+ID3D12Device* Graphics::Device()const{return impl_->device.Get();}ID3D12RootSignature* Graphics::BindlessRootSignature()const{return impl_->root.Get();}ID3D12DescriptorHeap* Graphics::BindlessResourceHeap()const{return impl_->descriptors.Get();}ID3D12DescriptorHeap* Graphics::BindlessSamplerHeap()const{return impl_->samplers.Get();}GpuResourceLease Graphics::CreateManagedBuffer(const GpuBufferDesc& d){return impl_->CreateManagedBuffer(d);}GpuResourceLease Graphics::CreateManagedTexture2D(const GpuTextureDesc& d){return impl_->CreateManagedTexture2D(d);}GpuResourceLease Graphics::CreateManagedTexture3D(const GpuTextureDesc& d){return impl_->CreateManagedTexture3D(d);}GpuResourceLease Graphics::UploadStaticBuffer(std::span<const std::byte> bytes,uint32_t stride,const wchar_t* name){return impl_->UploadStaticBuffer(bytes,stride,name);}GpuResourceLease Graphics::UploadStaticTexture2D(const GpuTextureDesc& d,std::span<const GpuSubresourceUpload> subresources){return impl_->UploadStaticTexture2D(d,subresources);}uint32_t Graphics::DescriptorIndex(GpuResourceHandle h)const{return h.Valid()?impl_->DescriptorIndex(h):Invalid;}uint32_t Graphics::DescriptorGeneration(GpuResourceHandle h)const{return h.Valid()?impl_->DescriptorGeneration(h):0;}ID3D12CommandQueue* Graphics::Queue()const{return impl_->direct.queue.Get();}
 }
