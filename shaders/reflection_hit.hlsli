@@ -131,13 +131,13 @@ float3 ReflectedSurfaceRadiance(uint material,Vertex a,Vertex b,Vertex c,float2 
 
     float occlusion=(s.extra.x==0xffffffff?1:
         lerp(1,SampleReflectedMaterial(s.extra.x,s,4u,uv0,uv1,a,b,c,footprint).r,s.opacity.z))*surfaceAo;
-    if(s.extra.w==6u)return base*.12f+emission;
+    if(s.extra.w==6u)return base*.12f*SkyAmbient()+emission;
     if(s.extra.w==1)return base+emission;
-    float3 color=base*(.026+.018*saturate(n.y))*occlusion+emission;
-    if(s.extra.w==9u)color+=base*(.075f+.035f*saturate(n.y))*occlusion;
+    float3 color=base*(.026+.018*saturate(n.y))*occlusion*SkyAmbient()+emission;
+    if(s.extra.w==9u)color+=base*(.075f+.035f*saturate(n.y))*occlusion*SkyAmbient();
     if(s.extra.w==2) {
         float hemisphere=.27+.49*saturate(n.y);
-        color+=base*occlusion*hemisphere*float3(.32,.39,.52);
+        color+=base*occlusion*hemisphere*float3(.32,.39,.52)*SkyAmbient();
     }
 
 

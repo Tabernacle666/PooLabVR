@@ -127,8 +127,7 @@ public:
     template<class Build> Delta Publish(WorldRegistry& world,TerritorialProducer producer,
             std::span<const Page> admit,std::span<const Page> evict,Build&& build)const{
         if(!ready_)Fail("TERR-02 catalogue not prepared");
-        if(producer!=TerritorialProducer::Tree&&producer!=TerritorialProducer::Fruit&&
-           producer!=TerritorialProducer::Insect)
+        if(producer!=TerritorialProducer::Tree&&producer!=TerritorialProducer::Fruit)
             Fail("TERR-02 unsupported page producer");
         const bool canopy=producer==TerritorialProducer::Tree;
         auto unique=[](std::span<const Page> input){

@@ -835,10 +835,10 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         const float spread=.25f+.75f*saturate(AuthorRoughness(s,roughness,i.uv,false));
         const float sky=smoothstep(-spread,spread,mirror.y);
         const float3 tint=AuthorColor(s,base);
-        const float3 environment=lerp(float3(.047f,.079f,.087f),float3(.19f,.28f,.36f),sky);
+        const float3 environment=lerp(float3(.047f,.079f,.087f),float3(.19f,.28f,.36f),sky)*SkyAmbient();
         const float opacity=saturate(fresnel+alpha*(1.f-fresnel)*.55f);
         ColorOut pane;
-        const float4 glass=float4((environment*fresnel+tint*(opacity-fresnel))/max(opacity,.001f),opacity);
+        const float4 glass=float4((environment*fresnel+tint*(opacity-fresnel)*SkyAmbient())/max(opacity,.001f),opacity);
         // Genuine transparent PBR glazing: the geometry rasterized behind
         // the pane supplies the interior. Neither streaming nor distance
         // may substitute a painted room, silhouette or opaque proxy.
@@ -858,13 +858,13 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         const float3 reflected=reflect(-v,n);
         const float sky=smoothstep(-.40f,.70f,reflected.y);
         const float3 sun=normalize(solarSun.xyz-i.world+float3(.0001f,.0002f,0.f));
-        const float sunGlint=pow(saturate(dot(reflected,sun)),27.f*sharpness);
+        const float sunGlint=pow(saturate(dot(reflected,sun)),27.f*sharpness)*(nativeSky.z>0.f&&solarSun.w<=0.f?0.f:SkyAmbient());
         const float panelGlint=pow(saturate(dot(reflected,normalize(float3(-.19f,.87f,.46f)))),13.f*sharpness);
         const float horizon=1.f-smoothstep(.03f,.52f,abs(reflected.y-.09f));
         const float3 cool=float3(.15f,.24f,.34f)*(.32f+.68f*sky);
         const float3 amber=float3(.42f,.24f,.085f);
-        const float3 sheen=crtGlass?cool*.54f+amber*panelGlint*.50f:
-            cool+float3(.14f,.18f,.23f)*horizon+amber*sunGlint;
+        const float3 sheen=crtGlass?cool*.54f*SkyAmbient()+amber*panelGlint*.50f:
+            (cool+float3(.14f,.18f,.23f)*horizon)*SkyAmbient()+amber*sunGlint;
         ColorOut glass;
         glass.direct=float4(AuthorColor(s,sheen*glassTexture.rgb)*(.40f+.60f*edge)*(1.f+.4f*s.metallicBias)+emission,
             saturate(glassTexture.a*s.opacity.w*(crtGlass?.073f+.36f*edge+.12f*panelGlint:.085f+.53f*edge+.18f*sunGlint)));
@@ -875,7 +875,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
 
     if(s.extra.w==6u){
         ColorOut fitting;
-        fitting.direct=float4(base*.12f+emission,1.f);
+        fitting.direct=float4(base*.12f*SkyAmbient()+emission,1.f);
         fitting.reflection=0;
         return fitting;
     }
@@ -974,17 +974,17 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     [branch]if(IsHelperLane()){
         ColorOut helper;helper.direct=0.f;helper.reflection=0.f;return helper;
     }
-    float3 color=base*(.026+.018*saturate(n.y))*occlusion+emission;
+    float3 color=base*(.026+.018*saturate(n.y))*occlusion*SkyAmbient()+emission;
     // Low-frequency interior ambient fill for plaster and ceiling surfaces.
-    if(s.extra.w==9u)color+=base*(.075f+.035f*saturate(n.y))*occlusion;
-    if((sphereScene.y!=0u||sphereScene.z!=0u)&&s.extra.w!=7u&&s.extra.w!=9u)color+=base*(.095f*occlusion);
+    if(s.extra.w==9u)color+=base*(.075f+.035f*saturate(n.y))*occlusion*SkyAmbient();
+    if((sphereScene.y!=0u||sphereScene.z!=0u)&&s.extra.w!=7u&&s.extra.w!=9u)color+=base*(.095f*occlusion)*SkyAmbient();
 
 
     if(s.extra.w==2){
 
 
         float hemisphere=.27+.49*saturate(n.y);
-        color+=base*occlusion*hemisphere*float3(.32,.39,.52);
+        color+=base*occlusion*hemisphere*float3(.32,.39,.52)*SkyAmbient();
     }
     const float specularScale=BarkSpecularScale(s);
     const uint opticalSample=OpticalSampleIndex(i.position.xy,i.view);
@@ -1063,7 +1063,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         const bool indoors=s.extra.w==7u||s.extra.w==9u||roomRadiance.w>0.f;
         const float3 environment=indoors?roomRadiance.rgb:
             lerp(float3(.018f,.021f,.025f),float3(.035f,.049f,.075f),
-                 smoothstep(-.55f,.55f,mirrorDirection.y));
+                 smoothstep(-.55f,.55f,mirrorDirection.y))*SkyAmbient();
         color+=environment*weight*(1.f-detail);
         [branch]if(detail>0.f){
             reflective=true;

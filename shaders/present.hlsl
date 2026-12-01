@@ -362,11 +362,12 @@ float3 CosmicBackground(float3 ray){
     uint seed=cell.x*1597334677u^cell.y*3812015801u;
     seed=(seed^(seed>>16u))*2246822519u;
     seed=(seed^(seed>>13u))*3266489917u;
-    if((seed&63u)>1u)return float3(.008f,.013f,.021f);
+    const float3 background=float3(.008f,.013f,.021f)*SkyAmbient();
+    if((seed&63u)>1u)return background;
     const float2 center=.25f+.5f*float2((seed>>8u)&255u,(seed>>16u)&255u)/255.f;
     const float star=1.f-smoothstep(.035f,.115f,length(frac(grid)-center));
     const float strength=.06f+float(seed>>24u)*(.24f/255.f);
-    return float3(.008f,.013f,.021f)+float3(.77f,.87f,1.f)*(star*strength);
+    return background+float3(.77f,.87f,1.f)*(star*strength);
 }
 void CompositeSun(Out i,float3 ray,inout float3 color,inout float distance,inout float depth){
     [branch]if(solarSun.w<=0.f)return;
@@ -376,14 +377,35 @@ void CompositeSun(Out i,float3 ray,inout float3 color,inout float distance,inout
     const float radial=length(delta-along*ray)/solarSun.w;
     if((along<=0.f&&dot(delta,delta)>=solarSun.w*solarSun.w)||radial>=2.5f)return;
     const float3 glow=float3(1.f,.59f,.27f);
-    if(along<distance)color+=glow*(.20f*exp2(-2.3f*radial*radial)*(1.f-smoothstep(1.f,2.5f,radial)));
+    if(along<distance)color+=glow*(.20f*exp2(-2.3f*radial*radial)*(1.f-smoothstep(1.f,2.5f,radial)))*SkyAmbient();
     if(radial>=1.f)return;
     const float halfChord=solarSun.w*sqrt(max(0.f,1.f-radial*radial));
     const float near=along-halfChord,far=along+halfChord;
     const float hit=near>0.f?near:far;
     if(hit<=0.f||hit>=distance)return;
     const float limb=saturate(halfChord/solarSun.w);
-    color=lerp(float3(3.8f,1.56f,.40f),float3(7.2f,4.5f,2.2f),limb);
+    color=lerp(float3(3.8f,1.56f,.40f),float3(7.2f,4.5f,2.2f),limb)*SkyAmbient();
+    distance=hit;
+    const float4 clip=mul(float4(origin+hit*ray,1.f),vp[i.view]);
+    depth=saturate(clip.z/max(.0001f,clip.w));
+}
+// One opposite lunar disc, in the existing sky composite, with correct
+// depth against terrain/buildings. It does not allocate a second solar pass.
+void CompositeMoon(Out i,float3 ray,inout float3 color,inout float distance,inout float depth){
+    [branch]if(nativeSky.z<=0.f||nativeSky.x<=0.f)return;
+    const float radius=40.f;
+    const float3 origin=eye[i.view].xyz;
+    const float3 center=2.f*atmosphereSphere.xyz-solarSun.xyz;
+    const float3 delta=center-origin;
+    const float along=dot(delta,ray);
+    const float radial2=dot(delta-along*ray,delta-along*ray)/(radius*radius);
+    if(along<=0.f||radial2>=1.f)return;
+    const float hit=along-radius*sqrt(1.f-radial2);
+    if(hit<=0.f||hit>=distance)return;
+    const float3 normal=(origin+hit*ray-center)/radius;
+    const float mottling=.72f+.12f*sin(dot(normal,float3(8.f,15.f,6.f)))*sin(dot(normal,float3(17.f,-5.f,10.f)));
+    const float limb=.60f+.40f*sqrt(1.f-radial2);
+    color=lerp(color,float3(.52f,.56f,.64f)*mottling*limb,nativeSky.x);
     distance=hit;
     const float4 clip=mul(float4(origin+hit*ray,1.f),vp[i.view]);
     depth=saturate(clip.z/max(.0001f,clip.w));
@@ -465,6 +487,7 @@ Present Tonemap(Out i){
     float distance=(spherePair.x!=0u||fixedWorld)&&z>0.f?length(Unproject(uv,z,i.view)-eye[i.view].xyz):1.e20f;
     if(stellarSky){
         CompositeSun(i,fieldRay,color,distance,depth);
+        CompositeMoon(i,fieldRay,color,distance,depth);
         // Full native geometry contributes true scene depth and shading;
         // translucent sky objects are blended on top of its actual raster.
         [branch]if(sky&&nativeSky.y>0.f){
@@ -502,9 +525,10 @@ Present Tonemap(Out i){
             // Sample the actual near-ground height band, even for a distant
             // aerial eye. Integrate the finite visible ray, not the first
             // 110 m of empty air in front of the headset.
-            const float lower=min(forestFogStyle.z,forestFogExtension.z);
-            const float upper=max(forestFogStyle.z+forestFogStyle.w,forestFogExtension.z)+16.f;
-            endMeters=segmentMeters;
+            const bool localBeta=nativeSky.z>0.f;
+            const float lower=localBeta?forestFogExtension.z:min(forestFogStyle.z,forestFogExtension.z);
+            const float upper=(localBeta?forestFogExtension.z:max(forestFogStyle.z+forestFogStyle.w,forestFogExtension.z))+16.f;
+            endMeters=localBeta?min(segmentMeters,110.f):segmentMeters;
             if(abs(direction.y)>1.e-6f){
                 const float a=(lower-origin.y)/direction.y,b=(upper-origin.y)/direction.y;
                 startMeters=max(0.f,min(a,b));
@@ -515,6 +539,7 @@ Present Tonemap(Out i){
         const float daylight=saturate(normalize(solarSun.xyz-origin).y*2.f);
         const float contrast=forestFogStyle.y;
         float density=0.f;
+        [branch]if(rayMeters>0.f){
         [unroll]for(uint j=0u;j<3u;++j){
             const float d=startMeters+rayMeters*(float(j)+.5f)/3.f;
             const float3 p=origin+direction*(d*units);
@@ -567,11 +592,14 @@ Present Tonemap(Out i){
             const float h=max(0.f,(p.y-ground)/units);
             // Continuous near-ground shoulder, then a long declining tail.
             const float vertical=rcp(1.f+.30f*h*h)*(1.f-smoothstep(9.f,16.f,h));
+            // Local optical budget: stable world noise, soft viewer-distance fade.
+            if(nativeSky.z>0.f)horizontal*=1.f-smoothstep(80.f,110.f,d);
             density+=vertical*horizontal;
+        }
         }
         const float opacity=min(.58f,1.f-exp(-forestAtmosphere.x*.064f*rayMeters*density/3.f));
         const float tone=forestFogStyle.x;
-        const float grey=lerp(lerp(.018f,.075f,tone),lerp(.13f,.68f,tone),daylight);
+        const float grey=lerp(lerp(.018f,.075f,tone),lerp(.13f,.68f,tone),daylight)*SkyAmbient();
         color=lerp(color,grey.xxx,opacity);
     }
     color=color*optics.transmission+optics.glow;

@@ -2017,6 +2017,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     PostMessageW(window,OutputWindowMessage,0,0);
     auto atmosphere=DefaultAtmosphere(logo);
     if(scene.solarSystem){atmosphere.radius=0.f;atmosphere.density=0.f;atmosphere.membrane=false;atmosphere.forestAtmosphere=betaMode;}
+    if(betaMode){
+        const auto bounds=building->LodExtent();
+        atmosphere.center={bounds.x,bounds.z,bounds.y}; // actual permanent ground horizon
+        atmosphere.betaDayNight=true;
+    }
     const auto city=CityAtmosphere();
     OrbitTool orbit(profile,logo,atmosphere.density);
     if(building)orbit.SetBuilding(&building->Pilot());
@@ -2037,6 +2042,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         shuttleContribution.emplace(ShuttleAssets::Contribution{contributions,*shuttleAssets,shuttle});
         contributions=shuttleContribution->Bind();
     }
+    if(betaMode)contributions=terrFlora->BindFreeplay(contributions,atmosphere);
     const bool fixedDiagnosticFraming=automated&&logo;
     if(building&&!navigation.valid&&!scene.solarSystem)mappings.SetInitialPose(building->Pilot().Spawn());
     if(fixedDiagnosticFraming)mappings.SetInitialPose(OasisDiagnosticHead());
@@ -2090,7 +2096,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(betaSpawn){
         // Publish the initial territory before Configure/first stereo image.
         world.SetViewer(betaSpawn->p.x,betaSpawn->p.z);
-        terrFlora->UpdateFreeplay(world,*building,betaSpawn->p,OasisWorldFarMeters);
+        terrFlora->UpdateFreeplay(world,*building,betaSpawn->p);
     }
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=chargement\r\n");FlushDiagnostic();
@@ -2427,7 +2433,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(!campusActive&&world.Count()!=1u+terrFlora->Routes())Fail("TERR benchmark ground/flora route isolation");
         }
         if(betaMode&&!exitInitiated)
-            terrFlora->UpdateFreeplay(world,*building,frame.input.head.p,frame.input.farClipMeters);
+            terrFlora->UpdateFreeplay(world,*building,frame.input.head.p);
         if(building&&scene.solarSystem)building->AtmosphereContext(frame.input,betaMode);
         if(building&&scene.solarSystem&&!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!targetMode){
             // Optical reach follows the permanent square; it does not admit routes.

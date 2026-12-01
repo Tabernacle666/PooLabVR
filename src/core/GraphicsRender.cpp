@@ -131,6 +131,16 @@ float Halton(uint32_t index,uint32_t base){
         auto atmosphere=SphereAtmosphere(0u);
         if(solarSystem){atmosphere.radius=0.f;atmosphere.density=0.f;atmosphere.membrane=false;}
         const auto sceneSun=sun;
+        const bool betaSky=solarSystem&&atmosphere.betaDayNight;
+        const auto sunOffset=Sub(sun,atmosphere.center);
+        const float elevation=betaSky?sunOffset.y/std::max(1.f,Length(sunOffset)):1.f;
+        const auto smooth=[](float a,float b,float value){const float t=std::clamp((value-a)/(b-a),0.f,1.f);return t*t*(3.f-2.f*t);};
+        // Disable the actual global light below the terrain horizon. Allow
+        // an unlit interval before/after the faint, opposite night moon.
+        const float daylight=betaSky?smooth(0.f,.045f,elevation):1.f;
+        const float moon=betaSky?smooth(.035f,.080f,-elevation):0.f;
+        const float skyAmbient=daylight+.015f*moon;
+        const bool solarLightActive=!betaSky||elevation>0.f;
         auto& membrane=RenderMembrane();
         auto& debris=RenderDebris();
         xr.sphereRepresentation=SphereRepresentation::Geometry;
@@ -159,9 +169,9 @@ float Halton(uint32_t index,uint32_t base){
             if(buildingRevision)
                 std::erase_if(visualFrame.lights,[](const SceneLight& light){return light.id==0x70000001u;});
             if(coreSceneWork){
-                if(solarSystem){
+                if(solarSystem&&solarLightActive){
                     SceneLight light{};
-                    light.position=sceneSun;light.radius=SunLightRange;light.color=SunColor;light.power=SunPower;
+                    light.position=sceneSun;light.radius=SunLightRange;light.color=SunColor;light.power=SunPower*daylight;
                     light.id=0x70000000u;light.flags=sphereProxy?0u:1u|4u;
                     globalSun=light;
                 }else if(!solarSystem){
@@ -538,14 +548,14 @@ float Halton(uint32_t index,uint32_t base){
             c.solarPreviousInverseVP[view]=solarLastInverseVP[view];
         }
         const bool blendSky=(dense||solarSystem)&&f.transparentCount!=0u;
-        c.nativeSky.y=blendSky?1.f:0.f;
+        c.nativeSky={moon,blendSky?1.f:0.f,betaSky?1.f:0.f,skyAmbient};
         if(paired){
             c.spherePair={dense?2u:1u,renderSphere,0u,staticCount};
             c.sphereScene.x=staticCount; // all static geometry remains native
         }
         if(solarSystem){
             c.sphereScene.z=1u; // fixed native world, not orbital instance transforms
-            c.solarSun={sun.x,sun.y,sun.z,SunRadius};
+            c.solarSun={sun.x,sun.y,sun.z,solarLightActive?SunRadius:0.f};
             c.solarOrientation={0.f,0.f,0.f,1.f};
         }
         if(tileCatalog){
@@ -675,8 +685,8 @@ float Halton(uint32_t index,uint32_t base){
         };
         if(solarSystem){
             // Same physical solar light as the native terrain and buildings.
-            c.atmosphereLight={sceneSun.x,sceneSun.y,sceneSun.z,SunLightRange};
-            c.atmosphereEmission={SunColor.x,SunColor.y,SunColor.z,SunPower};
+            c.atmosphereLight={sceneSun.x,sceneSun.y,sceneSun.z,solarLightActive?SunLightRange:0.f};
+            c.atmosphereEmission={SunColor.x,SunColor.y,SunColor.z,SunPower*daylight};
         }else if(const auto* light=lightFor(atmosphere)){
             c.atmosphereLight=light->positionRadius;c.atmosphereEmission=light->colorPower;
             c.atmosphereParams.x=light->parameters.y;

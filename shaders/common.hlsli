@@ -198,7 +198,7 @@ cbuffer Frame:register(b0){
     float4 membranePassagePulses[4];
     uint4 debrisBindings;
     uint4 projectileOverlay;
-    float4 nativeSky;
+    float4 nativeSky; // moon, alpha sky blend, beta mode, ambient sky factor
     float4 membraneTint;
     uint4 spherePair;
     uint4 sphereScene;
@@ -400,6 +400,7 @@ uint RenderInstanceForRay(uint compactIndex){
 #define AdditionalCount counts.y
 #define LightCount counts.z
 #define HasGlobalSun (lightBvhLayout.w!=0u)
+float SkyAmbient(){return nativeSky.z>0.f?nativeSky.w:1.f;}
 
 static const uint ClusterOverflow=0xffffffffu;
 

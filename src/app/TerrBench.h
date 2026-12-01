@@ -32,9 +32,7 @@ inline unsigned TerrBenchPhaseAt(double seconds,
     return i;
 }
 class TerrBenchPlantProducer {
-    TerritorialProducer producer_;
-    bool IsFruit()const noexcept{return producer_==TerritorialProducer::Fruit;}
-    bool IsInsect()const noexcept{return producer_==TerritorialProducer::Insect;}
+    bool fruit_{};
     // Existing fruit-bearing shrub species; no new botanical assets or patches.
     static constexpr std::array<unsigned,4> FruitSpecies{1u,3u,4u,30u};
     std::array<WorldObject,Understory::ModelCount> fruitSources_{};
@@ -48,14 +46,9 @@ class TerrBenchPlantProducer {
     bool haveBounds_{};
     uint64_t live_{};
 public:
-    explicit TerrBenchPlantProducer(TerritorialProducer producer):producer_(producer){}
+    explicit TerrBenchPlantProducer(bool fruit):fruit_(fruit){}
     void Prepare(SceneData& scene){
-        if(IsInsect()){
-            parts_[0]=ForestFloor::BuildInsectSource(scene);
-            prepared_=true;
-            return;
-        }
-        if(IsFruit()){
+        if(fruit_){
             std::array<bool,Understory::ModelCount> used{};
             for(const unsigned species:FruitSpecies)
                 for(unsigned variant=0;variant<Understory::Variants;++variant)
@@ -118,20 +111,9 @@ public:
         std::set_difference(wanted.begin(),wanted.end(),pages_.begin(),pages_.end(),std::back_inserter(admit));
         std::set_difference(pages_.begin(),pages_.end(),wanted.begin(),wanted.end(),std::back_inserter(evict));
         const auto start=GetTickCount64();
-        const auto delta=cat.Publish(world,producer_,admit,evict,[&](TerritorialCatalog::Cell c){
+        const auto delta=cat.Publish(world,fruit_?TerritorialProducer::Fruit:TerritorialProducer::Tree,admit,evict,[&](TerritorialCatalog::Cell c){
             TerritorialCatalog::Recipe recipe{};
-            if(IsInsect()){
-                // Historical two-meshlet colony, sparse stable world habitat.
-                // The shader fades individual insects completely by 22 m.
-                if(TerritorialCatalog::Seed(c,0x41544d33u)%4u)return recipe;
-                const auto pos=cat.Position(c,0x46525549u);
-                auto part=parts_[0];
-                if(!building.AllowsTree(pos,part.boundRadius))return recipe;
-                part.current=part.previous=Pose{pos};
-                recipe.count=1;recipe.routes[0]=part;
-                return recipe;
-            }
-            if(IsFruit()){
+            if(fruit_){
                 const auto pos=cat.Position(c,0x46525549u);
                 const auto seed=TerritorialCatalog::Seed(c,0x04u);
                 const auto species=FruitSpecies[seed%FruitSpecies.size()];
@@ -164,18 +146,55 @@ public:
         if(!enabled&&live_)Fail("TERR plant not fully retired");
         char line[384];
         std::snprintf(line,sizeof(line),"%s enabled=%u demand_m=%.1f pages=%zu admitted=%zu retired=%zu routes=%llu publish_ms=%llu\r\n",
-            IsInsect()?"beta_insects_publish":IsFruit()?"terr04_publish":"terr03_publish",unsigned(enabled),double(reach),pages_.size(),delta.admitted,delta.retired,
+            fruit_?"terr04_publish":"terr03_publish",unsigned(enabled),double(reach),pages_.size(),delta.admitted,delta.retired,
             static_cast<unsigned long long>(live_),static_cast<unsigned long long>(GetTickCount64()-start));
         DiagnosticLine(line);
     }
 };
 class TerrBenchFlora {
-    TerrBenchPlantProducer broadleaf_{TerritorialProducer::Tree},fruit_{TerritorialProducer::Fruit};
-    std::optional<TerrBenchPlantProducer> insects_;
+    TerrBenchPlantProducer broadleaf_{false},fruit_{true};
+    std::optional<WorldObject> swarmSource_;
+    RenderContributions base_{};
+    const AtmosphereSettings* atmosphere_{};
 public:
+    // Same residence distance as the tested vehicle laboratory.
+    static constexpr float FreeplayReach=112.f;
     void Prepare(SceneData& scene,bool beta=false){
         broadleaf_.Prepare(scene);fruit_.Prepare(scene);
-        if(beta){insects_.emplace(TerritorialProducer::Insect);insects_->Prepare(scene);}
+        if(beta)swarmSource_=ForestFloor::BuildInsectSource(scene);
+    }
+    // One player-local particle source through the existing dynamic snapshot.
+    // No territorial colonies, resident-tile updates, BLAS or shadow work.
+    RenderContributions BindFreeplay(RenderContributions base,const AtmosphereSettings& atmosphere){
+        base_=base;atmosphere_=&atmosphere;
+        auto result=base;
+        result.context=this;
+        result.appendContext=[](void* context,RenderScene& scene,const FrameInput& input,double time){
+            const auto& c=*static_cast<TerrBenchFlora*>(context);
+            if(c.base_.appendContext)c.base_.appendContext(c.base_.context,scene,input,time);
+            if(!c.swarmSource_||!c.atmosphere_||c.atmosphere_->forestInsects<=0.f||!input.forestExterior)return;
+            const float aboveGround=input.head.p.y-input.forestGroundY;
+            if(aboveGround<0.f||aboveGround>4.f)return;
+            const auto& source=*c.swarmSource_;
+            RenderObject swarm{};
+            // World-up swarm, independent of gaze and head rotation.
+            swarm.current=swarm.previous=Pose{{input.head.p.x,input.head.p.y-1.15f,input.head.p.z}};
+            swarm.scale=source.scale;
+            swarm.mesh=source.mesh;swarm.material=source.material;
+            swarm.id=0x53000000u;
+            swarm.flags=(source.flags&~uint32_t(BuildingObject))|DynamicObject|SolarWorldVisual;
+            scene.objects.push_back(swarm);
+            scene.count=uint32_t(scene.objects.size());
+        };
+        if(base.lightContext)result.lightContext=[](void* context,SceneLight& light,double time){
+            const auto& c=*static_cast<TerrBenchFlora*>(context);
+            c.base_.lightContext(c.base_.context,light,time);
+        };
+        if(base.residentTiles)result.residentTiles=[](void* context){
+            const auto& c=*static_cast<TerrBenchFlora*>(context);
+            return c.base_.residentTiles(c.base_.context);
+        };
+        return result;
     }
     uint64_t BroadleafRoutes()const noexcept{return broadleaf_.Routes();}
     uint64_t FruitRoutes()const noexcept{return fruit_.Routes();}
@@ -184,11 +203,8 @@ public:
         broadleaf_.Update(world,building,viewer,reach,broadleaf);
         fruit_.Update(world,building,viewer,reach,fruit);
     }
-    void UpdateFreeplay(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer,float reach){
-        Update(world,building,viewer,reach,true,true);
-        // Only insect colonies that could reach the shader's 22 m visibility
-        // envelope, plus their 3.5 m source bound; normal page ownership applies.
-        if(insects_)insects_->Update(world,building,viewer,22.f+3.5f,true);
+    void UpdateFreeplay(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer){
+        Update(world,building,viewer,FreeplayReach,true,true);
     }
 };
 }

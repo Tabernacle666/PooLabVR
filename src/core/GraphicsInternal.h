@@ -196,7 +196,7 @@ inline bool SurfaceMayReflect(const Surface& s,uint32_t quality){
     return minimum<threshold;
 }
 struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previousVP[MaxViews],shadowVP[ShadowSlots*6];XMFLOAT4 eye[MaxViews];XMUINT4 resourceAbi,dimensions,outputDimensions,counts,topology;XMFLOAT4 timing,tileViewer;XMUINT4 lightBvhLayout;XMFLOAT4 hud,atmosphereSphere,atmosphereColor,atmosphereLight,atmosphereEmission,atmosphereParams;XMUINT4 cutGeometry,cutRaster,membraneField;XMFLOAT4 membraneAnimation,membraneOptics,membraneHandPulses[HandCount*2u],membraneStrokeStart[HandCount],membraneStrokeEnd[HandCount],membranePassagePulses[MembranePassagePulseCount];XMUINT4 debrisBindings;
-    XMUINT4 projectileOverlay;XMFLOAT4 nativeSky;
+    XMUINT4 projectileOverlay;XMFLOAT4 nativeSky; // moon, alpha sky blend, beta mode, ambient sky factor
     XMFLOAT4 membraneTint;XMUINT4 spherePair;
     XMUINT4 sphereScene; // Native static geometry and solar transformations.
     XMFLOAT4 solarSun,solarOrientation;
