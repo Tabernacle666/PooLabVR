@@ -205,7 +205,7 @@ public:
         const auto relative=[&](Weather::Vec delta){const auto p=P(delta);return XMFLOAT3{Dot(p,right),Dot(p,up),Dot(p,front)};};
         std::array<Weather::Obstacle,5> obstacles{};
         for(unsigned i=0;i<obstacles.size();++i)obstacles[i]={V4(a.weatherCenters[i]),V4(a.weatherHalves[i])};
-        const Weather::Settings settings{radius,std::clamp(a.weatherIntensity,0.f,1.f),a.weatherRain>0.f,a.weatherSnow>0.f};
+        const Weather::Settings settings{radius,std::clamp(input.weatherPhysicalIntensity,0.f,2.f),a.weatherRain>0.f,a.weatherSnow>0.f};
         if(enabled&&input.focused){
             if(input.weatherTime>=nextSelection_||std::abs(radius-selectedRadius_)>.5f){
                 // Keep prior sources inside to allow a muffled exterior instead of silence.

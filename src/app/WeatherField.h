@@ -15,10 +15,28 @@ struct Obstacle {Vec center,half;};
 struct Sample {Vec wind;float flutter{},gust{},weight{};};
 inline float RadiusWeight(float d,float r){r=std::clamp(r,3.f,112.f);return 1.f-Smooth(.75f*r,r,d);}
 inline float DetailRate(float d){const float q=std::max(1.f,d/12.f);return 1.f/(q*q);}
+// The Orbit value is a ceiling, not a permanently sustained storm.
+inline float EffectiveIntensity(float ceiling,double seconds){
+    ceiling=std::clamp(ceiling,0.f,1.f);
+    const double t=seconds*.2; // five times the old meteorological period
+    const float normal=std::min(.30f,ceiling);
+    const float baseline=normal*(.95f+.05f*float(std::sin(t*.071+1.2)));
+    const float crest=std::max(0.f,float(std::sin(t*.12-1.57079632679)));
+    const float rare=std::pow(crest,32.f);
+    return 2.f*(baseline+(ceiling-baseline)*rare);
+}
+inline Vec MeanWind(float intensity,double seconds){
+    const float i=std::clamp(intensity,0.f,2.f);
+    const float a=.4f+.25f*float(std::sin(seconds*.2*.008));
+    const float speed=(.12f+5.f*std::min(1.f,i))*std::max(1.f,i);
+    return {std::cos(a)*speed,0.f,std::sin(a)*speed};
+}
 inline Sample Evaluate(Vec p,Vec viewer,double t,const Settings& settings,std::span<const Obstacle> obstacles={},float audioWeight=-1.f){
     const float weight=audioWeight>=0.f?std::clamp(audioWeight,0.f,1.f):RadiusWeight(Len(p-viewer),settings.radius);
     if(weight<=0.f)return {};
-    const float i=std::clamp(settings.intensity,0.f,1.f),a=.4f+.25f*float(std::sin(t*.008));
+    t*=.2;
+    const float physical=std::clamp(settings.intensity,0.f,2.f),i=std::min(1.f,physical),severity=std::max(1.f,physical);
+    const float a=.4f+.25f*float(std::sin(t*.008));
     const Vec along{std::cos(a),0,std::sin(a)},side{-along.z,0,along.x};
     const float down=Dot(p,along),cross=Dot(p,side);
     const double phase=(double(down)-t*5.)*.024;
@@ -40,6 +58,6 @@ inline Sample Evaluate(Vec p,Vec viewer,double t,const Settings& settings,std::s
         v=v+along*(speed*(.45f*edge-.80f*wake))+side*(wake*swirl*speed*.45f);
         v.y+=speed*(wake*.20f*swirl-front*.18f+edge*.08f);
     }
-    return {v*weight,(.025f+.12f*i+.25f*local+.6f*gust)*weight,gust*weight,weight};
+    return {v*(weight*severity),(.025f+.12f*i+.25f*local+.6f*gust)*weight*severity,gust*weight,weight};
 }
 }

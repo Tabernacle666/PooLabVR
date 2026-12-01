@@ -3,7 +3,8 @@ float WeatherWeight(float d){
     return 1.f-smoothstep(.75f*max(3.f,weatherParams.x),max(3.f,weatherParams.x),d);
 }
 float3 WeatherWind(float3 p,out float gust,out float flutter,bool obstacles){
-    const float t=weatherParams.w,i=weatherParams.y;
+    const float t=weatherParams.w*.2f,physical=clamp(weatherParams.y,0.f,2.f);
+    const float i=min(1.f,physical),severity=max(1.f,physical);
     const float angle=.4f+.25f*sin(t*.008f);
     const float3 along=float3(cos(angle),0,sin(angle)),side=float3(-along.z,0,along.x);
     const float down=dot(p,along),across=dot(p,side);
@@ -28,7 +29,8 @@ float3 WeatherWind(float3 p,out float gust,out float flutter,bool obstacles){
             v.y+=speed*(wake*.20f*swirl-front*.18f+edge*.08f);
         }
     }
-    return v;
+    flutter*=severity;
+    return v*severity;
 }
 float3 WeatherLeafWorld(Vertex v,GpuInstance inst){
     const float3 p=World(v.position,inst);
@@ -61,9 +63,12 @@ WeatherParticleFrame WeatherParticleBasis(Vertex v,GpuInstance inst){
     const float3 viewer=weatherPlayer.xyz;
     const float fall=kind==0u?7.5f:kind==1u?.65f:.95f;
     // Periodic world lattice: recentering does not translate visible particles.
-    const float angle=.4f+.25f*sin(t*.008f);
-    const float3 mean=float3(cos(angle),0,sin(angle))*(.12f+5.f*weatherParams.y);
-    const float3 drift=mean*min(t,1.e7f)-float3(0,fall*t,0);
+    const float angle=.4f+.25f*sin(t*.2f*.008f);
+    const float physical=clamp(weatherParams.y,0.f,2.f);
+    const float3 mean=float3(cos(angle),0,sin(angle))*(.12f+5.f*min(1.f,physical))*max(1.f,physical);
+    // Integral published once by the CPU: changing intensity does not shift
+    // the entire particle lattice by the new velocity times session age.
+    const float3 drift=weatherDrift.xyz-float3(0,fall*t,0);
     float3 p=viewer+(frac(v.position+(drift-viewer)/period+.5f)-.5f)*period;
     WeatherParticleFrame result=(WeatherParticleFrame)0;
     result.center=p;

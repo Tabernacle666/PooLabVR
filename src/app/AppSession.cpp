@@ -2173,6 +2173,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::optional<double> weatherEpoch;
     double previousRainClock=0.;
     float shuttleRainPhase=0.f;
+    double weatherDriftX=0.,weatherDriftZ=0.;
     if(solarCalibration||shuttleCalibration||passageCalibration)calibration->StartSolarSystem();
     const auto sessionMode=LaunchSessionMode();
     const bool sessionTour=IsSessionForwardTour(sessionMode)&&scene.solarSystem&&!automated&&building;
@@ -2480,6 +2481,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             frame.input.weatherTime=weatherEpoch?std::max(0.,now-*weatherEpoch):0.;
             const double rainDt=std::clamp(frame.input.weatherTime-previousRainClock,0.,.1);
             previousRainClock=frame.input.weatherTime;
+            frame.input.weatherPhysicalIntensity=Weather::EffectiveIntensity(atmosphere.weatherIntensity,frame.input.weatherTime);
+            const auto meanWind=Weather::MeanWind(frame.input.weatherPhysicalIntensity,frame.input.weatherTime);
+            weatherDriftX+=double(meanWind.x)*rainDt;
+            weatherDriftZ+=double(meanWind.z)*rainDt;
+            frame.input.weatherDrift={float(weatherDriftX),0.f,float(weatherDriftZ)};
             // Accumulate four discrete impacts, then complete the mechanical cycle.
             // The phase is shared by both eyes and resets when rain stops.
             if(atmosphere.weatherRain>0.f){
