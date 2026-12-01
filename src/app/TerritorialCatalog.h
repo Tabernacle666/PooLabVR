@@ -160,11 +160,14 @@ public:
                 if(canopy&&(live!=2u||world.RenderId(Identity(producer,c,1u))==Invalid||
                             !world.FindCanopyPlant(Identity(producer,c))))
                     Fail("TERR-02 incomplete resident canopy pair");
+                if(!canopy&&(live!=1u||world.RenderId(Identity(producer,c,0u))==Invalid))
+                    Fail("TERR-05 invalid resident low-vegetation route");
                 result.retained+=live;return;
             }
             const Recipe recipe=build(c);
             if(!recipe.count)return; // e.g. footprint exclusion
-            if(recipe.count>recipe.routes.size()||(canopy&&(recipe.count!=2u||recipe.assembly==Invalid)))
+            if(recipe.count>recipe.routes.size()||(canopy&&(recipe.count!=2u||recipe.assembly==Invalid))||
+               (!canopy&&recipe.count!=1u))
                 Fail("TERR-02 invalid shared source recipe");
             if(canopy)assemblies.push_back(recipe.assembly);
             for(uint32_t sub=0;sub<recipe.count;++sub){
