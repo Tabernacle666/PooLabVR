@@ -30,34 +30,81 @@ inline std::array<XMFLOAT3,5> VehicleLampSites(XMFLOAT4 bounds) {
              {bounds.x+edge,bounds.z,bounds.y-edge},{bounds.x+edge,bounds.z,bounds.y+edge}}};
 }
 
-inline void InstallVehicleLamps(SceneData& scene,const std::array<XMFLOAT3,5>& sites) {
-    auto lamp=LoadVehicleModel(L"OASIS_LAMP_GLB",false);
-    for(size_t i=0;i<lamp.materialNames.size();++i)
-        if(lamp.materialNames[i]=="ampoule_ambre")
-            lamp.materials[i].emissionMetallic={4.f,1.42f,.21f,0.f};
-    const auto registered=scene.mg2ForestParts.size();
-    const auto offsets=AppendRigidAsset(scene,lamp);
-    scene.mg2ForestParts.resize(registered);
-    for(const auto& site:sites){
-        for(auto object:lamp.objects){
-            object.mesh+=offsets.firstMesh;
-            object.material+=offsets.firstMaterial;
-            object.current.p=Add(object.current.p,site);
-            object.previous=object.current;
-            scene.objects.push_back(object);
+class VehicleStreetLamps {
+    static constexpr float Spacing=100.f;
+    static constexpr float LightRadius=30.f;
+    XMFLOAT4 bounds_;
+    std::vector<RenderObject> parts_;
+
+    void AppendLamp(RenderScene& render,XMFLOAT3 site,uint32_t index) const {
+        for(size_t i=0;i<parts_.size();++i){
+            auto part=parts_[i];
+            part.id=0x50000000u+uint32_t(index*parts_.size()+i);
+            part.current.p=Add(part.current.p,site);
+            part.previous=part.current;
+            render.objects.push_back(part);
         }
         SceneLight light;
+        light.id=0x62000000u+index;
         light.position=Add(site,{.886f,3.565f,0.f});
         light.direction={0.f,-1.f,0.f};
-        light.color={1.f,.57f,.24f};
-        light.power=120.f;
-        light.radius=18.f;
-        light.outerCos=.50f;
-        light.innerCos=.82f;
+        light.color={1.f,.58f,.23f};
+        light.power=620.f;
+        light.radius=LightRadius;
+        light.outerCos=.14f;
+        light.innerCos=.42f;
         light.flags=0u;
-        scene.lights.push_back(light);
+        render.lights.push_back(light);
     }
-}
+
+public:
+    VehicleStreetLamps(SceneData& scene,XMFLOAT4 bounds):bounds_(bounds) {
+        auto lamp=LoadVehicleModel(L"OASIS_LAMP_GLB",false);
+        for(size_t i=0;i<lamp.materialNames.size();++i)
+            if(lamp.materialNames[i]=="ampoule_ambre")
+                lamp.materials[i].emissionMetallic={7.f,2.6f,.38f,0.f};
+        const auto registered=scene.mg2ForestParts.size();
+        const auto offsets=AppendRigidAsset(scene,lamp);
+        scene.mg2ForestParts.resize(registered);
+        parts_=std::move(lamp.objects);
+        for(auto& part:parts_){
+            part.mesh+=offsets.firstMesh;
+            part.material+=offsets.firstMaterial;
+        }
+    }
+
+    bool AllowsTree(XMFLOAT3 pos,float radius) const {
+        const auto dx=std::remainder(pos.x-bounds_.x,Spacing);
+        const auto dz=std::remainder(pos.z-bounds_.y,Spacing);
+        return std::hypot(dx,dz)>=4.f+radius;
+    }
+
+    void Append(RenderScene& render,const FrameInput& input) const {
+        const auto head=input.head.p;
+        const float reach=input.SceneFarZ()+LightRadius;
+        const int edge=int(bounds_.w/Spacing);
+        const int width=2*edge+1;
+        const int minX=std::max(-edge,int(std::ceil((head.x-bounds_.x-reach)/Spacing)));
+        const int maxX=std::min(edge,int(std::floor((head.x-bounds_.x+reach)/Spacing)));
+        const int minZ=std::max(-edge,int(std::ceil((head.z-bounds_.y-reach)/Spacing)));
+        const int maxZ=std::min(edge,int(std::floor((head.z-bounds_.y+reach)/Spacing)));
+        const auto sites=VehicleLampSites(bounds_);
+        for(size_t i=1;i<sites.size();++i){
+            const auto& site=sites[i];
+            if(std::hypot(head.x-site.x,head.z-site.z)<=reach)
+                AppendLamp(render,site,uint32_t(width*width+i));
+        }
+        for(int z=minZ;z<=maxZ;++z){
+            for(int x=minX;x<=maxX;++x){
+                const XMFLOAT3 site{bounds_.x+Spacing*x,bounds_.z,bounds_.y+Spacing*z};
+                if(std::hypot(head.x-site.x,head.z-site.z)<=reach)
+                    AppendLamp(render,site,uint32_t((z+edge)*width+x+edge));
+            }
+        }
+        render.count=uint32_t(render.objects.size());
+        render.lightCount=uint32_t(render.lights.size());
+    }
+};
 
 class VehicleYard {
 public:

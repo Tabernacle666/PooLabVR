@@ -2756,14 +2756,15 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
     const auto bounds=terrain.Bounds();
     VehicleLab::VehicleYard vehicle(scene,bounds,model,demo,config,controlsProfile);
     const auto lampSites=VehicleLab::VehicleLampSites(bounds);
-    VehicleLab::InstallVehicleLamps(scene,lampSites);
+    const VehicleLab::VehicleStreetLamps streetLamps(scene,bounds);
     MarkDiagnosticStartupProgress();
     TerrBenchPlantProducer forest(false);
     forest.Prepare(scene);
     MarkDiagnosticStartupProgress();
     const auto allowsTree=[&](XMFLOAT3 pos,float radius){
         const auto distance=std::hypot(pos.x-bounds.x,pos.z-bounds.y);
-        if(distance<(all?18.f:7.f)+radius||!terrain.AllowsTree(pos,radius))return false;
+        if(distance<(all?18.f:7.f)+radius||!terrain.AllowsTree(pos,radius)||
+           !streetLamps.AllowsTree(pos,radius))return false;
         return std::none_of(lampSites.begin()+1,lampSites.end(),[&](XMFLOAT3 site){
             return std::hypot(pos.x-site.x,pos.z-site.z)<4.f+radius;
         });
@@ -2778,7 +2779,8 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
     struct VehicleRenderContext {
         RenderContributions base;
         VehicleLab::VehicleYard* yard;
-    } renderContext{contributions,&vehicle};
+        const VehicleLab::VehicleStreetLamps* streetLamps;
+    } renderContext{contributions,&vehicle,&streetLamps};
     if(!demo){
         const auto& actions=StandardVrActions();
         const auto primary=input.FindPhysicalControl("primary_click");
@@ -2799,8 +2801,10 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
     contributions.lightContext=[](void* context,SceneLight& light,double){
         static_cast<VehicleRenderContext*>(context)->yard->Lights(light);
     };
-    contributions.appendContext=[](void* context,RenderScene& render,const FrameInput&,double){
-        static_cast<VehicleRenderContext*>(context)->yard->Append(render);
+    contributions.appendContext=[](void* context,RenderScene& render,const FrameInput& input,double){
+        const auto& ctx=*static_cast<VehicleRenderContext*>(context);
+        ctx.yard->Append(render);
+        ctx.streetLamps->Append(render,input);
     };
     XR xr;
     Graphics graphics;
