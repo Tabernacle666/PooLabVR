@@ -1212,7 +1212,103 @@ GroundSample GroundPigment(float u,float v,const GroundLeaves& leaves){
     }
     return {height,color};
 }
-std::array<TextureData,2> GroundAtlases(){
+// BETA floor: texture bombing at bake time, not per eye or per pixel in
+// the renderer. Stamp tapered, paired fern leaflets into the existing
+// pigment and height fields; all coordinates are metres on the 4 m atlas.
+void StampGroundFerns(std::vector<uint8_t>& color,std::vector<float>& height){
+    constexpr int N=int(GroundResolution);
+    constexpr float metres=4.f,ppm=float(N)/metres;
+    const auto srgb=[](float c){return c<=.0031308f?12.92f*c:1.055f*std::pow(c,1.f/2.4f)-.055f;};
+    const auto linear=[](float c){return c<=.04045f?c/12.92f:std::pow((c+.055f)/1.055f,2.4f);};
+    std::array<float,256> decode{};
+    for(unsigned i=0;i<decode.size();++i)decode[i]=linear(float(i)/255.f);
+    const auto stamp=[&](float cx,float cy,float angle,float length,float width,
+                         XMFLOAT3 pigment,float relief,bool shadow){
+        const float cs=std::cos(angle),sn=std::sin(angle);
+        const float extent=length+width;
+        const int x0=int(std::floor((cx-extent)*ppm)),x1=int(std::ceil((cx+extent)*ppm));
+        const int y0=int(std::floor((cy-extent)*ppm)),y1=int(std::ceil((cy+extent)*ppm));
+        for(int y=y0;y<y1;++y)for(int x=x0;x<x1;++x){
+            const float dx=(float(x)+.5f)/ppm-cx,dy=(float(y)+.5f)/ppm-cy;
+            const float t=(dx*cs+dy*sn)/length;
+            if(std::abs(t)>=1.f)continue;
+            const float w=width*std::pow(std::max(0.f,1.f-t*t),.72f);
+            const float lateral=std::abs(-dx*sn+dy*cs);
+            const float cover=std::clamp((w-lateral)*ppm*.8f,0.f,1.f);
+            if(cover<=0.f)continue;
+            const size_t at=size_t(uint32_t(y)&uint32_t(N-1))*N+(uint32_t(x)&uint32_t(N-1));
+            auto* dst=color.data()+at*4u;
+            if(shadow){
+                for(unsigned k=0;k<3;++k)
+                    dst[k]=uint8_t(std::clamp(srgb(decode[dst[k]]*(1.f-.20f*cover)),0.f,1.f)*255.f+.5f);
+                continue;
+            }
+            const float ridge=std::max(0.f,1.f-lateral/std::max(w,1.e-6f));
+            const float crown=std::max(0.f,1.f-t*t);
+            const float rib=std::max(0.f,1.f-lateral*ppm*.7f);
+            const float gain=.80f+.20f*ridge+.12f*rib;
+            const float channels[3]={pigment.x,pigment.y,pigment.z};
+            for(unsigned k=0;k<3;++k)
+                dst[k]=uint8_t(std::clamp(srgb(std::lerp(decode[dst[k]],channels[k]*gain,cover)),0.f,1.f)*255.f+.5f);
+            height[at]+=cover*relief*crown*(.30f+.70f*ridge);
+        }
+    };
+    struct Frond {float x,y,angle,length,bend;XMFLOAT3 pigment;};
+    std::vector<Frond> fronds;
+    constexpr unsigned grid=6u;
+    for(unsigned z=0;z<grid;++z)for(unsigned x=0;x<grid;++x){
+        const uint32_t seed=0x4645524eu^x*0x9e3779b9u^z*0x85ebca6bu;
+        if(Random(seed^0x10u)>.68f)continue;
+        const float cx=(float(x)+.12f+.76f*Random(seed^0x21u))*metres/grid;
+        const float cy=(float(z)+.12f+.76f*Random(seed^0x32u))*metres/grid;
+        const float size=.19f+.17f*Random(seed^0x43u);
+        const float spin=Tau*Random(seed^0x54u);
+        const unsigned count=4u+std::min(2u,unsigned(Random(seed^0x65u)*3.f));
+        const auto green=Lerp({.045f,.115f,.024f},{.14f,.29f,.063f},Random(seed^0x76u));
+        for(unsigned i=0;i<count;++i){
+            const auto s=seed^((i+1u)*0x27d4eb2du);
+            fronds.push_back({cx,cy,spin+Tau*(float(i)+.35f*(Random(s)-.5f))/count,
+                size*(.70f+.45f*Random(s^0x87u)),(Random(s^0x98u)-.5f)*.75f,green});
+        }
+    }
+    // Two offline passes: short contact shadows first, then foliage. This
+    // never shadows another frond that was already composited.
+    for(unsigned pass=0;pass<2;++pass)for(const auto& f:fronds){
+        const bool shadow=pass==0;
+        const auto point=[&](float t){
+            return XMFLOAT2{f.x+f.length*t*std::cos(f.angle)+f.length*f.bend*t*t*-std::sin(f.angle),
+                            f.y+f.length*t*std::sin(f.angle)+f.length*f.bend*t*t*std::cos(f.angle)};
+        };
+        const auto tangent=[&](float t){return f.angle+std::atan(2.f*f.bend*t);};
+        const float offset=shadow?.003f:0.f;
+        for(unsigned j=0;j<9u;++j){
+            const float t0=float(j)/9.f,t1=float(j+1u)/9.f;
+            const auto a=point(t0),b=point(t1);
+            stamp((a.x+b.x)*.5f+offset,(a.y+b.y)*.5f+offset,
+                std::atan2(b.y-a.y,b.x-a.x),
+                std::hypot(b.x-a.x,b.y-a.y)*.57f,
+                f.length*(.009f-.004f*t0)+(shadow?.0015f:0.f),
+                Scale(f.pigment,1.12f),.022f,shadow);
+        }
+        for(unsigned j=0;j<9u;++j){
+            const float t=.13f+.085f*float(j);
+            for(int side:{-1,1}){
+                const float tt=t+(side>0?.018f:0.f);
+                const auto p=point(tt);
+                const float len=f.length*(.052f+.16f*std::sin(Pi*std::pow(tt,.63f)))*(1.f-.30f*tt);
+                const float angle=tangent(tt)+float(side)*(1.14f-.47f*tt);
+                const float half=len*.54f;
+                stamp(p.x+half*.82f*std::cos(angle)+offset,p.y+half*.82f*std::sin(angle)+offset,
+                    angle,half+(shadow?.0015f:0.f),len*.25f+(shadow?.0015f:0.f),
+                    f.pigment,.065f,shadow);
+            }
+        }
+        const auto tip=point(.93f);
+        stamp(tip.x+offset,tip.y+offset,tangent(.93f),f.length*.074f,
+            f.length*.017f+(shadow?.0015f:0.f),f.pigment,.035f,shadow);
+    }
+}
+std::array<TextureData,2> GroundAtlases(bool fernFloor){
     constexpr unsigned N=GroundResolution;
     const size_t count=size_t(N)*N;
     std::array<TextureData,2> result{};
@@ -1232,6 +1328,7 @@ std::array<TextureData,2> GroundAtlases(){
             auto* dst=pixels[0].data()+at*4u;
             dst[0]=byte(srgb(s.color.x));dst[1]=byte(srgb(s.color.y));dst[2]=byte(srgb(s.color.z));dst[3]=255u;
         }
+        if(fernFloor)StampGroundFerns(pixels[0],height);
         constexpr float slope=1.7f*float(N)/512.f;
         const auto h=[&](unsigned x,unsigned y){return height[size_t(y&(N-1u))*N+(x&(N-1u))];};
         for(unsigned y=0;y<N;++y)for(unsigned x=0;x<N;++x){
@@ -1273,7 +1370,7 @@ std::array<TextureData,2> GroundAtlases(){
     }
     return result;
 }
-void InstallGroundPigment(SceneData& scene,BotanicalBake::Stats& stats){
+void InstallGroundPigment(SceneData& scene,BotanicalBake::Stats& stats,bool fernFloor=false){
     std::vector<uint32_t> soilMaterials;
     for(uint32_t i=0;i<scene.materialNames.size()&&i<scene.materials.size();++i)
         if(scene.materialNames[i]=="Island soil"&&scene.materials[i].albedo==Invalid)soilMaterials.push_back(i);
@@ -1287,7 +1384,7 @@ void InstallGroundPigment(SceneData& scene,BotanicalBake::Stats& stats){
     std::array<bool,2> hits{};
     for(unsigned channel=0;channel<2u;++channel){
         const bool normal=channel==1u;
-        keys[channel]=BotanicalBake::Key(L"botanical-floor-atlases","soil-v"+std::to_string(GroundRevision)+(normal?"/normal":"/albedo"));
+        keys[channel]=BotanicalBake::Key(L"botanical-floor-atlases","soil-v"+std::to_string(fernFloor?4u:GroundRevision)+(normal?"/normal":"/albedo"));
         const auto format=normal?DXGI_FORMAT_R8G8B8A8_UNORM:DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
         hits[channel]=BotanicalBake::Load(keys[channel],atlases[channel],stats,[&](const auto& m){
             return BotanicalBake::Valid(m,format)&&m.normal==normal&&
@@ -1295,7 +1392,7 @@ void InstallGroundPigment(SceneData& scene,BotanicalBake::Stats& stats){
         });
     }
     if(!hits[0]||!hits[1]){
-        auto baked=GroundAtlases();
+        auto baked=GroundAtlases(fernFloor);
         for(unsigned channel=0;channel<2u;++channel)if(!hits[channel]){
             atlases[channel]=std::move(baked[channel]);
             BotanicalBake::Save(keys[channel],atlases[channel],stats);
@@ -1324,10 +1421,10 @@ void InstallGroundPigment(SceneData& scene,BotanicalBake::Stats& stats){
     }
 }
 }
-// Restore the existing MAT1.1a pigment independently of legacy floor meshes.
+// BETA uses the enriched MAT1.1a atlas; legacy floor recipes keep v3.
 void InstallForestGroundMaterial(SceneData& scene){
     BotanicalBake::Stats atlases;
-    InstallGroundPigment(scene,atlases);
+    InstallGroundPigment(scene,atlases,true);
     MarkDiagnosticStartupProgress();
 }
 std::array<WorldObject,9> BuildForestFloorSources(SceneData& scene){
