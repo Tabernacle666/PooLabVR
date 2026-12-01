@@ -2341,6 +2341,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             }
         }
         DlssDiagnosticCapture::Sample timing;
+        float orbitRenderCpuMs=-1.f;
+        const bool orbitTelemetry=!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!sphereDiagnostic&&!benchTest&&!exitInitiated;
         auto started=stamp();
         XRFrame frame;
         if(sessionTraceEnabled)MarkSession(SessionStage::Begin);
@@ -2560,7 +2562,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 started=stamp();
                 if(sessionTraceEnabled)MarkSession(SessionStage::Render);
                 if(sessionTraceEnabled&&!sessionTour&&!routeTest&&!benchTest)cutTrace.Collect(graphics);
+                const auto orbitRenderStart=orbitTelemetry?QpcCounter():0;
                 graphics.Render(frame);
+                if(orbitRenderStart)orbitRenderCpuMs=float(1000.*QpcSeconds(QpcCounter()-orbitRenderStart));
                 if(betaMode&&frame.submitted&&betaBootstrapCompleted<BetaBootstrapFrames){
                     // Complete Direct/Compute/Copy before releasing the XR
                     // swapchains and before the next frame can recycle resources.
@@ -2592,6 +2596,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(sessionTour&&sessionTraceEnabled)sessionTrace.LogDepthMode(graphics);
         timing.ms[DlssDiagnosticCapture::End]=dlssTrace.Elapsed(started);
         timing.submitted=frame.submitted;
+        if(orbitTelemetry)orbit.RecordFrame(graphics,frame.input,frame.submitted&&!frame.captureOnly,frame.headValid,orbitRenderCpuMs,world.Count());
         {
             if(sessionTraceEnabled)MarkSession(SessionStage::Options);
             const auto before=dlssTrace.enabled||automatedDlss?graphics.GetDlssDiagnostic():DlssDiagnosticState{};

@@ -13,3 +13,9 @@ Base: 62861bdc97f24f10793f47ec71abafb0de6cc557 (VEH-03B conservé). Mandat: test
 
 ## Validation BETA
 Lancer la commande BETA habituelle après pull/compile. Vérifier la lisibilité en casque, les quatre racines, RETOUR, toutes les lignes y compris la neuvième dans MEMBRANE, l'absence de noclip et d'équipement accidentel, AUX A/B/C et cinq couleurs, ADJUST + S + snap sur brouillons, et COLOR / pages historiques. Vérifier qu'un changement de brouillon ne modifie ni le monde ni le profil. La compilation Windows et le test XR restent à exécuter.
+
+## ORBIT-02 — approuvé, raccordement historique
+- Les 26 OrbitFeature sont pilotés par les setters, plages, crans, valeurs usine et clés de profil historiques, sans changement de valeurs au démarrage. Les entrées hors contexte sont inactives.
+- Courbes temporelles réelles: intervalle QPC des images soumises (pas cadence physique du casque), temps CPU de Graphics.Render (pas GPU), maxima par fenêtre ~250 ms, 80 points, marqueur de demande de réglage; seuils cible et demi-cadence. Météo: intensité physique, vitesse du vent, rayon audio, transmission fog; VRAM et nombre de routes CPU. Aucun nouveau readback GPU.
+- EDITOR: coordonnées de la tête, accès direct aux pages Building/Plaster historiques par clic sur une feuille. Asset/transform/matériau universels, nouvelles consignes météo/audio/ciel et statistiques GPU/visibilité indisponibles restent à connecter; pas de faux slider actif. Les pictogrammes théoriques sont distincts des graphes mesurés.
+- Test BETA: vérifier les valeurs existantes au démarrage, régler puis mémoriser une valeur et relancer, tester snap/ON-OFF/pluie-neige, graphe réel, DLSS selon disponibilité, AUX et navigation. Compilation Windows/XR non réalisée côté agent.

@@ -6,7 +6,7 @@
 #include <span>
 
 namespace OASIS::OrbitPreview {
-// ORBIT-01: UI-only catalogue. Never write these drafts to the world or OrbitProfile.
+// ORBIT-02: navigation catalogue; OrbitFeature remains the authoritative live setting ID.
 enum Visual : uint32_t { Overview, Graph, Spatial, Wave, Optical, Geometry, Weather, Dial };
 struct Entry {
     const char* label;
@@ -17,7 +17,7 @@ struct Entry {
 };
 using F=OrbitFeature;
 inline constexpr Entry perfGlobal[]={
-    {"FRAMETIME",F::None,0,0,0,0,Graph,"FRAME INTERVAL","LIVE IN PHASE 2","MS"},
+    {"FRAMETIME",F::None,0,0,0,0,Graph,"FRAME INTERVAL","INTERVAL SOUMIS","MS"},
     {"FPS",F::None,0,0,0,0,Dial,"CADENCE RENDU","MESURE EXISTANTE",""},
     {"RENDER",F::None,0,0,0,0,Dial,"RENDU / CIBLE","MESURE EXISTANTE",""},
     {"HEADROOM",F::None,0,0,0,0,Dial,"MARGE RENDU","MESURE EXISTANTE",""}};
@@ -109,10 +109,8 @@ inline constexpr Group weatherGroups[]={{"ATMOSPHERE",atmosphere,Optical},{"WIND
 inline constexpr Group editorGroups[]={{"INSPECT",inspect,Geometry},{"TRANSFORM",transform,Geometry},{"MATERIAL",material,Optical},{"BUILDING",building,Geometry},{"PLASTER",plaster,Geometry}};
 struct Root {const char* label;std::span<const Group> groups;Visual visual;};
 inline constexpr Root roots[]={{"PERFORMANCE",perfGroups,Dial},{"GRAPHICS",graphicsGroups,Optical},{"WEATHER",weatherGroups,Weather},{"EDITOR",editorGroups,Geometry}};
-struct Draft {float live{};std::optional<float> custom;bool initialized{};int snap{};};
 class Shell {
     unsigned level_{1},root_{},group_{},cursor_{},view_{};
-    Draft drafts_[4][8][12]{};
 public:
     unsigned Level()const{return level_;}
     unsigned RootIndex()const{return level_==1?cursor_:root_;}
@@ -153,26 +151,5 @@ public:
         else if(level_==2){group_=cursor_;level_=3;cursor_=view_=0;}
     }
     void NextView(){view_=(view_+1)%ViewCount();}
-    Draft* CurrentDraft(){
-        const auto* e=CurrentEntry();if(!e||e->step<=0)return nullptr;
-        auto& d=drafts_[root_][group_][cursor_];
-        if(!d.initialized){d.live=e->factory;d.initialized=true;}
-        return &d;
-    }
-    void Drop(){if(auto* d=CurrentDraft())d->snap=0;}
-    void Adjust(int delta){
-        const auto* e=CurrentEntry();auto* d=CurrentDraft();if(!d||!delta)return;
-        const int dir=delta>0?1:-1;
-        const int count=std::abs(delta)-(d->snap==dir?1:0);
-        d->snap=0;if(!count)return;
-        const float target=std::clamp(e->minimum+(std::round((d->live-e->minimum)/e->step)+float(dir*count))*e->step,e->minimum,e->maximum);
-        float next=target;
-        auto crosses=[&](float v){return dir>0?d->live<v&&v<=target:d->live>v&&v>=target;};
-        if(crosses(e->factory))next=e->factory;
-        if(d->custom&&crosses(*d->custom)&&std::abs(*d->custom-d->live)<=std::abs(next-d->live))next=*d->custom;
-        if(std::abs(next-target)>1e-5f)d->snap=dir;
-        d->live=next;
-    }
-    void Set(int delta){if(auto* d=CurrentDraft()){if(delta>0)d->custom=d->live;else if(delta<0)d->custom.reset();}}
 };
 }

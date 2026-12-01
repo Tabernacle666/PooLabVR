@@ -47,6 +47,10 @@ struct OrbitDisplay {
     XMUINT4 shellMeta{},shellContext{};
     std::array<XMUINT4,8> shellRows{};
     std::array<XMUINT4,4> shellInfo{},shellRight{};
+    // Chronological 250 ms bins: submit interval peak, Render CPU peak,
+    // adjustment request flag, physical weather intensity. Negative = unavailable.
+    std::array<XMFLOAT4,80> shellHistory{};
+    XMFLOAT4 shellTelemetry{-1.f,-1.f,-1.f,-1.f};
 };
 
 inline std::optional<Pose> VrGlovePose(const PoseActionState& grip,uint32_t hand){

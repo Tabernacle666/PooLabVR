@@ -16,6 +16,8 @@ cbuffer OrbitFrame : register(b0) {
     uint4 shellMeta,shellContext;
     uint4 shellRows[8];
     uint4 shellInfo[4],shellRight[4];
+    float4 shellHistory[80];
+    float4 shellTelemetry;
 };
 cbuffer OrbitDraw : register(b1) {
     uint vertexDescriptor;
@@ -341,7 +343,7 @@ float3 ShellPanel(float2 p,float3 green,float3 amber){
         .75f*Word(p,float2(193,190),shellInfo[1],1.50f)+.65f*Word(p,float2(193,207),shellInfo[2],1.38f));
     c+=amber*Ink(65u+min(shellMeta.z,25u),(p-float2(457,14))/1.8f);
     const uint kind=shellContext.y;
-    const uint feature=shellContext.z>>8u;
+    const uint feature=(shellContext.z&4u)!=0u?shellContext.z>>8u:0u;
     const bool graph=kind==1u||shellMeta.z==2u;
     const float2 d=p-float2(328,112);
     if(shellMeta.z==1u&&kind!=7u){
@@ -388,7 +390,33 @@ float3 ShellPanel(float2 p,float3 green,float3 amber){
         const float2 e=float2(107.f*sin(a),-107.f*cos(a));
         c+=amber*(DemoSegment(p,pivot,pivot+e)+DemoSegment(p,pivot,pivot+float2(-e.x,e.y)));
         c+=green*.6f*DemoSegment(p,pivot,pivot+float2(0,-110));
-    }else if(graph||kind==7u||kind==6u||kind==3u){
+    }else if(graph||kind==7u||(kind==6u&&feature==WeatherIntensityFeature)){
+        const bool weather=kind==6u&&!graph;
+        if(p.x>=202.f&&p.x<=454.f&&p.y>=43.f&&p.y<=175.f){
+            const float t=(p.x-202.f)/252.f;
+            const float j=t*79.f;
+            const uint index=min((uint)j,78u);
+            const float4 a=shellHistory[index],b=shellHistory[index+1u];
+            const float4 v=lerp(a,b,saturate(j-index));
+            const float maximum=weather?200.f:56.f;
+            c+=green*.18f*(Line(frac((p.y-43.f)/33.f)*33.f,.6f)+Line(frac((p.x-202.f)/42.f)*42.f,.6f));
+            if((shellContext.z&8u)!=0u){
+                if(weather){
+                    if(a.w>=0.f&&b.w>=0.f)c+=green*Line(p.y-(175.f-132.f*saturate(v.w*.5f)),1.3f);
+                }else{
+                    if(a.x>=0.f&&b.x>=0.f)c+=green*Line(p.y-(175.f-132.f*saturate(v.x/maximum)),1.3f);
+                    if(a.y>=0.f&&b.y>=0.f)c+=amber*Line(p.y-(175.f-132.f*saturate(v.y/maximum)),1.0f);
+                    if(metrics.w>0.f){
+                        c+=green*.3f*Line(p.y-(175.f-132.f*saturate(metrics.w/maximum)),.6f);
+                        c+=green*.3f*Line(p.y-(175.f-132.f*saturate(2.f*metrics.w/maximum)),.6f);
+                    }
+                    if(shellHistory[min((uint)round(j),79u)].z>.5f)c+=float3(.3f,.5f,.7f)*.3f;
+                }
+            }
+        }
+        c+=green*.8f*Word(p,float2(206,34),weather?uint4(0x4c454552u,0u,0u,0u):uint4(0x2f425553u,0x20555043u,0x3032u,0u),1.25f);
+        c+=amber*.8f*Word(p,float2(206,178),weather?uint4(0x303032u,0u,0u,0u):uint4(0x4d203635u,0x53u,0u,0u),1.15f);
+    }else if(kind==6u||kind==3u){
         if(p.x>=202.f&&p.x<=454.f&&p.y>=43.f&&p.y<=175.f){
             const float t=(p.x-202.f)/252.f;
             c+=green*.18f*(Line(frac((p.y-43.f)/33.f)*33.f,.6f)+Line(frac((p.x-202.f)/42.f)*42.f,.6f));
@@ -433,7 +461,7 @@ float3 ShellBand(float2 p,float3 green,float3 amber){
             Word(p,float2(562,251),uint4(0x534du,0u,0u,0u),1.3f));
     }
     float3 c=green*.85f*Word(p,float2(20,250),shellInfo[0],1.48f);
-    c+=amber*Word(p,float2(480,250),shellInfo[3],1.12f);
+    c+=amber*Word(p,float2(shellContext.w?480:206,250),shellInfo[3],1.12f);
     if(shellContext.w){
         if(p.x>=180.f&&p.x<=474.f)c+=green*(.38f*Line(p.y-257.f,.51f)+
             .20f*Line(p.y-257.f,2.7f)*Line(frac((p.x-181.f)/29.2f+.5f)*29.2f-14.6f,.49f));
@@ -445,15 +473,17 @@ float3 ShellBand(float2 p,float3 green,float3 amber){
     return c;
 }
 float3 ShellRight(float2 p,float3 green){
-    if(shellContext.x==0u){
-        const float period=metrics.x>0.f?1000.f/metrics.x:-1000.f;
+    if(shellContext.x==0u&&shellRight[0].x==0u){
+        const float period=shellTelemetry.x;
         return green*(Number(p,float2(493,44),metrics.x,2.23f,1u,false)+
-            .65f*Word(p,float2(493,85),uint4(0x4d20534du,0x594fu,0u,0u),1.67f)+
-            Number(p,float2(493,104),period,2.0f,2u,false));
+            .65f*Word(p,float2(493,85),uint4(0x454d4152u,0x534d2053u,0u,0u),1.67f)+
+            Number(p,float2(493,104),period,2.0f,2u,false)+
+            .65f*Word(p,float2(493,145),uint4(0x20555043u,0x534du,0u,0u),1.67f)+
+            Number(p,float2(493,164),shellTelemetry.y,2.0f,2u,false));
     }
     float r=0.f;
     [unroll]for(uint row=0;row<4u;++row)
-        r+=Word(p,float2(484,36+46*row),shellRight[row],1.08f);
+        r+=Word(p,float2(484,36+46*row),shellRight[row],1.00f);
     return green*r;
 }
 

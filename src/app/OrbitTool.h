@@ -37,7 +37,16 @@ class OrbitTool {
     OrbitProfile& profile_;
     OrbitDisplay display_;
     OrbitPreview::Shell shell_;
-    void RefreshShell();
+    void RefreshShell(const AtmosphereSettings&);
+    std::array<XMFLOAT4,80> history_{};
+    unsigned historyNext_{},historyCount_{};
+    int64_t lastSubmit_{},binStart_{};
+    float peakInterval_{-1.f},peakRender_{-1.f},physicalWeather_{-1.f},windSpeed_{-1.f};
+    bool historyMark_{};
+    XMFLOAT3 playerPosition_{};
+    bool playerValid_{};
+    uint64_t residentCount_{},vramUsed_{},vramBudget_{};
+    void OpenEditorPage();
     float factoryFog_;
     float dlssMinimum_{},dlssMaximum_{};
     bool logo_{};
@@ -72,6 +81,7 @@ public:
     bool PlasterPage()const{return display_.plasterPage;}
     void Suspend(){Drop();display_.hover=OrbitControl::None;display_.pointer.reset();}
     bool Apply(Graphics&,AtmosphereSettings&);
+    void RecordFrame(Graphics&,const FrameInput&,bool submitted,bool headValid,float renderCpuMs,uint64_t residentCount);
     RightHandTool EquippedTool()const{return rightTool_;}
     const OrbitDisplay& Display()const{return display_;}
 };

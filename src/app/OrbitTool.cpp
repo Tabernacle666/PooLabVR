@@ -3,6 +3,7 @@
 #include "Graphics.h"
 #include "LocalProfile.h"
 #include "VrInputMapping.h"
+#include "WeatherField.h"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -234,7 +235,7 @@ void OrbitTool::Restore(Graphics& graphics,AtmosphereSettings& atmosphere){
     profile_.RestoreRendering(graphics);
     if(logo_)pendingDlss_=profile_.Effective(OrbitFeature::DlssScale);
     Refresh(graphics.GetDlssScaleControl(),graphics.GetRenderingOptions(),graphics.GetRenderingState(),atmosphere);
-    RefreshShell();
+    RefreshShell(atmosphere);
 }
 
 void OrbitTool::UpdatePointer(const PoseActionState& aim,FXMMATRIX model){
@@ -273,7 +274,7 @@ void OrbitTool::UpdatePointer(const PoseActionState& aim,FXMMATRIX model){
 }
 
 void OrbitTool::Drop(){
-    if(display_.locked!=OrbitControl::None){awaitNeutral_=true;shell_.Drop();}
+    if(display_.locked!=OrbitControl::None){awaitNeutral_=true;}
     display_.locked=OrbitControl::None;
     turning_=false;
     accumulatedAngle_=0.f;
@@ -344,7 +345,7 @@ bool OrbitTool::ReadInput(const FrameInput& input){
     if(display_.locked!=OrbitControl::None){
         if(click){
             if(display_.locked==OrbitControl::Select&&!display_.buildingPage&&!display_.plasterPage)
-                shell_.Click();
+                {if(shell_.Level()==3&&shell_.RootIndex()==3u)OpenEditorPage();else shell_.Click();}
             gestureArmed_=false;turning_=false;accumulatedAngle_=0.f;
             return true;
         }
@@ -389,7 +390,10 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
         active[count++]=feature;
         display_.features|=OrbitFeatureBit(feature);
     }
-    display_.selected=active[selected];
+    // The selected leaf, not the former flat-list cursor, owns all live operations.
+    const auto* entry=shell_.CurrentEntry();
+    display_.selected=entry&&KnownFeature(entry->feature)&&
+        (display_.features&OrbitFeatureBit(entry->feature))?entry->feature:OrbitFeature::None;
     display_.rows=display_.rowsHigh=0u;
     const uint32_t first=std::min(selected,count>OrbitVisibleRows?count-OrbitVisibleRows:0u);
     for(uint32_t i=0;i<OrbitVisibleRows&&first+i<count;++i){
@@ -398,6 +402,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     }
 
     display_.rangeKnown=false;
+    display_.value=display_.liveMark=display_.factoryMark=0.f;
     display_.userMark=-1.f;
     display_.setTravel=0.f;
     display_.graphicsText={};
@@ -432,12 +437,12 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
         display_.graphicsText[3]=PackOrbitText(dimensions(rendered.outputWidth,rendered.outputHeight));
     }
     const auto user=UserValue(feature);
-    auto normalize=[&](float v){return std::clamp((v-minimum)/(maximum-minimum),0.f,1.f);};
+    auto normalize=[&](float v){return maximum>minimum?std::clamp((v-minimum)/(maximum-minimum),0.f,1.f):0.f;};
     const bool percent=(setting.exterior&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude)||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
         feature==OrbitFeature::WaveStrength;
     const float magnitude=setting.exterior?std::abs(live):live;
     display_.value=percent?100.f*magnitude:magnitude;
-    display_.rangeKnown=!scaling||minimum>0.f;
+    display_.rangeKnown=!scaling||(minimum>0.f&&maximum>minimum);
     display_.liveMark=normalize(magnitude);
     display_.factoryMark=normalize(setting.exterior?std::abs(factory):factory);
     if(user){
@@ -547,16 +552,60 @@ void OrbitTool::BuildingContext(const FrameInput& input){
 }
 
 
-void OrbitTool::RefreshShell(){
+void OrbitTool::OpenEditorPage(){
+    const auto* group=shell_.CurrentGroup();const auto* entry=shell_.CurrentEntry();
+    if(!group||!entry){shell_.Click();return;}
+    if(!building_)return;
+    const std::string_view category=group->label;
+    if(category=="BUILDING"){
+        display_.buildingPage=true;display_.plasterPage=false;
+        const auto i=shell_.Cursor();
+        if(i<3u)scope_=int(i);
+        else operation_=int(i-3u);
+    }else if(category=="PLASTER"){
+        display_.buildingPage=false;display_.plasterPage=true;joint_.reset();
+    }
+}
+
+void OrbitTool::RecordFrame(Graphics& graphics,const FrameInput& input,bool submitted,bool headValid,float renderCpuMs,uint64_t residentCount){
+    playerValid_=headValid;
+    if(headValid)playerPosition_=input.head.p;
+    residentCount_=residentCount;
+    physicalWeather_=input.weatherPhysicalIntensity;
+    const auto wind=Weather::MeanWind(physicalWeather_,input.weatherTime);
+    windSpeed_=Weather::Len(wind);
+    if(!submitted)return;
+    const auto now=QpcCounter();
+    const float interval=lastSubmit_?float(1000.*QpcSeconds(now-lastSubmit_)):-1.f;
+    lastSubmit_=now;
+    display_.shellTelemetry={interval,renderCpuMs,physicalWeather_,windSpeed_};
+    peakInterval_=std::max(peakInterval_,interval);peakRender_=std::max(peakRender_,renderCpuMs);
+    if(!binStart_)binStart_=now;
+    if(QpcSeconds(now-binStart_)<.25)return;
+    const auto metrics=graphics.GetMetrics();
+    vramUsed_=metrics.vramUsed;vramBudget_=metrics.vramBudget;
+    history_[historyNext_]={peakInterval_,peakRender_,historyMark_?1.f:0.f,physicalWeather_};
+    historyNext_=(historyNext_+1u)%unsigned(history_.size());
+    historyCount_=std::min(historyCount_+1u,unsigned(history_.size()));
+    peakInterval_=peakRender_=-1.f;historyMark_=false;binStart_=now;
+    const unsigned pad=unsigned(history_.size())-historyCount_;
+    for(unsigned i=0;i<pad;++i)display_.shellHistory[i]={-1.f,-1.f,0.f,-1.f};
+    for(unsigned i=0;i<historyCount_;++i)
+        display_.shellHistory[pad+i]=history_[(historyNext_+unsigned(history_.size())-historyCount_+i)%unsigned(history_.size())];
+}
+
+void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     using namespace OrbitPreview;
     const auto* entry=shell_.CurrentEntry();
     const auto* group=shell_.CurrentGroup();
     const auto root=shell_.RootIndex();
-    auto* draft=shell_.CurrentDraft();
+    const auto feature=display_.selected;
+    const bool connected=entry&&KnownFeature(entry->feature)&&entry->feature==feature;
     const auto first=std::min(shell_.Cursor(),shell_.Count()>OrbitVisibleRows?shell_.Count()-OrbitVisibleRows:0u);
     display_.shellMeta={shell_.Level(),shell_.Cursor()-first,shell_.View(),shell_.ViewCount()};
-    const uint32_t entryFlags=(entry?(1u|(uint32_t(entry->feature)<<8u)):0u)|(display_.locked==OrbitControl::Aux?2u:0u);
-    display_.shellContext={root,uint32_t(shell_.Kind()),entryFlags,draft?1u:0u};
+    const uint32_t entryFlags=(entry?(1u|(uint32_t(entry->feature)<<8u)):0u)|
+        (display_.locked==OrbitControl::Aux?2u:0u)|(connected?4u:0u)|(historyCount_?8u:0u);
+    display_.shellContext={root,uint32_t(shell_.Kind()),entryFlags,connected&&display_.rangeKnown?1u:0u};
     display_.shellRows={};display_.shellInfo={};display_.shellRight={};
     for(unsigned i=0;i<OrbitVisibleRows&&first+i<shell_.Count();++i)
         display_.shellRows[i]=PackOrbitText(shell_.Label(first+i));
@@ -565,70 +614,73 @@ void OrbitTool::RefreshShell(){
         root==0?"MESURES RENDU":root==1?"IMAGE ET GPU":root==2?"MONDE EXTERIEUR":"OBJETS DU MONDE");
     display_.shellInfo[2]=PackOrbitText(entry?entry->hint:
         shell_.Level()==1?"CLICK POUR ENTRER":"SELECT / CLICK");
-    display_.shellInfo[3]=PackOrbitText("NON CONNECTE");
-    if(display_.buildingPage||display_.plasterPage){display_.shellMeta.z=0u;display_.shellMeta.w=1u;return;} // Legacy pages untouched.
-    display_.rangeKnown=false;display_.userMark=-1.f;display_.setTravel=0.f;
-    if(root==1){
-        display_.shellRight[0]=PackOrbitText("GRAPHICS");
-        display_.shellRight[1]=PackOrbitText("DEMO");
-        display_.shellRight[2]=PackOrbitText("APPLIQUE");
-        display_.shellRight[3]=PackOrbitText("-");
-    }else if(root==2){
-        display_.shellRight[0]=PackOrbitText("METEO");
-        display_.shellRight[1]=PackOrbitText("DEMO");
-        display_.shellRight[2]=PackOrbitText("REEL");
-        display_.shellRight[3]=PackOrbitText("-");
-    }else if(root==3){
-        display_.shellRight[0]=PackOrbitText("ASSET -");
-        display_.shellRight[1]=PackOrbitText("JOUEUR -");
-        display_.shellRight[2]=PackOrbitText("OBJET -");
-        display_.shellRight[3]=PackOrbitText("NON CONNECTE");
-    }
-    // Right-hand contextual instruments: layout is real, unavailable values are dashes.
-    if(entry&&entry->feature==OrbitFeature::DlssScale){
-        display_.shellRight[0]=PackOrbitText("ENTREE -");
-        display_.shellRight[1]=PackOrbitText("SORTIE -");
-        display_.shellRight[2]=PackOrbitText("APPLIQUE -");
-        display_.shellRight[3]=PackOrbitText("DEMO");
-    }else if(entry&&entry->feature==OrbitFeature::FogDensity){
-        display_.shellRight[0]=PackOrbitText("TRANS 1M -");
-        display_.shellRight[1]=PackOrbitText("TRANS 5M -");
-        display_.shellRight[2]=PackOrbitText("DENSITE -");
-        display_.shellRight[3]=PackOrbitText("DEMO");
-    }else if(root==2&&group){
-        const std::string_view category=group->label;
-        if(category=="WIND"||category=="PRECIPITATION"){
-            display_.shellRight[0]=PackOrbitText("VENT M/S -");
-            display_.shellRight[1]=PackOrbitText("RAYON M -");
-            display_.shellRight[2]=PackOrbitText("REEL -");
-        }else if(category=="SKY"){
-            display_.shellRight[0]=PackOrbitText("HEURE -");
-            display_.shellRight[1]=PackOrbitText("SOLEIL DEG -");
-            display_.shellRight[2]=PackOrbitText("LUNE -");
-        }else if(category=="AUDIO"){
-            display_.shellRight[0]=PackOrbitText("PORTEE M -");
-            display_.shellRight[1]=PackOrbitText("GAIN -");
-            display_.shellRight[2]=PackOrbitText("REEL -");
-        }
-        display_.shellRight[3]=PackOrbitText("DEMO");
-    }
-    if(!draft||!entry)return;
-    auto norm=[&](float v){return std::clamp((v-entry->minimum)/(entry->maximum-entry->minimum),0.f,1.f);};
-    display_.rangeKnown=true;display_.liveMark=norm(draft->live);display_.factoryMark=norm(entry->factory);
-    display_.value=draft->live;
-    if(draft->custom){
-        display_.userMark=norm(*draft->custom);
-        if(std::abs(draft->live-*draft->custom)<=SameStep)display_.setTravel=.17f;
-    }
-    std::string value;
-    if(IsGraphicsChoice(entry->feature))value=GraphicsChoiceLabel(entry->feature,draft->live);
-    else{
+    display_.shellInfo[3]=PackOrbitText(entry?"NON CONNECTE":"");
+    if(display_.buildingPage||display_.plasterPage){display_.shellMeta.z=0u;display_.shellMeta.w=1u;return;}
+    auto fmt=[](float value,int decimals){
         std::ostringstream out;out.imbue(std::locale::classic());
-        out<<std::fixed<<std::setprecision(entry->step<.1f?2:entry->step<1.f?1:0)<<draft->live;
-        if(*entry->unit)out<<' '<<entry->unit;
-        value=out.str();
+        out<<std::fixed<<std::setprecision(decimals)<<value;return out.str();
+    };
+    auto line=[&](unsigned row,std::string text){display_.shellRight[row]=PackOrbitText(text);};
+    const std::string_view category=group?group->label:"";
+    if(root==0){
+        if(category=="GPU"){
+            line(0,"VRAM MIO");line(1,vramBudget_?std::to_string(vramUsed_/(1024ull*1024ull)):"-");
+            line(2,"BUDGET MIO");line(3,vramBudget_?std::to_string(vramBudget_/(1024ull*1024ull)):"-");
+        }else if(category=="SCENE"){
+            line(0,"REGISTRE");line(1,std::to_string(residentCount_));line(2,"ROUTES CPU");line(3,"VISIBLES -");
+        }
+    }else if(root==1){
+        line(0,"GRAPHICS");line(1,connected?"LIVE":"SELECT");
+        if(feature==OrbitFeature::DlssScale){
+            line(0,"ENTREE");display_.shellRight[1]=display_.graphicsText[2];
+            line(2,"SORTIE");display_.shellRight[3]=display_.graphicsText[3];
+        }else if(connected&&IsGraphicsChoice(feature)){
+            line(0,"DEMANDE");display_.shellRight[1]=display_.graphicsText[0];
+            line(2,"APPLIQUE");display_.shellRight[3]=display_.graphicsText[1];
+        }
+    }else if(root==2){
+        if(feature==OrbitFeature::FogDensity){
+            line(0,"TRANS 1M");line(1,fmt(100.f*std::exp(-atmosphere.density),1)+"%");
+            line(2,"TRANS 5M");line(3,fmt(100.f*std::exp(-5.f*atmosphere.density),1)+"%");
+        }else if(category=="AUDIO"){
+            line(0,"RAYON M");line(1,fmt(atmosphere.weatherRadius,0));
+            line(2,"PORTEE M");line(3,fmt(atmosphere.weatherRadius+17.f,0));
+        }else if(category=="WIND"||category=="PRECIPITATION"||!group){
+            line(0,"VENT M/S");line(1,atmosphere.betaDayNight&&windSpeed_>=0.f?fmt(windSpeed_,1):"-");
+            line(2,"REEL %");line(3,atmosphere.betaDayNight&&physicalWeather_>=0.f?fmt(100.f*physicalWeather_,0):"-");
+        }else if(category=="SKY"){
+            line(0,"LUNE");line(1,fmt(100.f*atmosphere.moonTint,0)+"%");
+        }else if(connected){
+            line(0,"VALEUR LIVE");line(1,fmt(display_.value,2));
+            if(display_.graphicsText[0].x){line(2,"ETAT");display_.shellRight[3]=display_.graphicsText[0];}
+        }
+    }else if(root==3){
+        line(0,"ASSET -");
+        line(1,playerValid_?"JX "+fmt(playerPosition_.x,1):"JOUEUR -");
+        line(2,playerValid_?"JY "+fmt(playerPosition_.y,1):"-");
+        line(3,playerValid_?"JZ "+fmt(playerPosition_.z,1):"OBJET -");
+        if(category=="BUILDING"||category=="PLASTER")display_.shellInfo[3]=PackOrbitText("CLICK POUR OUVRIR");
     }
-    display_.shellInfo[3]=PackOrbitText(value);
+    if(!connected){
+        display_.rangeKnown=false;display_.userMark=-1.f;display_.setTravel=0.f;
+        if(entry&&KnownFeature(entry->feature))display_.shellInfo[3]=PackOrbitText("HORS CONTEXTE");
+        if(root==0&&entry){
+            const std::string_view name=entry->label;
+            if(name=="FRAMETIME")display_.shellInfo[3]=PackOrbitText(display_.shellTelemetry.x>0.f?fmt(display_.shellTelemetry.x,2)+" MS":"-");
+            else if(name=="VRAM")display_.shellInfo[3]=PackOrbitText(vramBudget_?std::to_string(vramUsed_/(1024ull*1024ull))+" MIO":"-");
+            else if(name=="FPS"||name=="RENDER"||name=="HEADROOM")display_.shellInfo[3]=PackOrbitText("LIVE");
+        }
+        return;
+    }
+    const auto& setting=Definition(feature);
+    if(IsGraphicsChoice(feature)||feature==OrbitFeature::DlssScale){
+        display_.shellInfo[3]=display_.graphicsText[0];
+    }else{
+        const bool percent=(setting.exterior&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude)||
+            feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||feature==OrbitFeature::WaveStrength;
+        const int precision=percent?0:setting.step<.1f?2:setting.step<1.f?1:0;
+        display_.shellInfo[3]=PackOrbitText(fmt(display_.value,precision)+(percent?"%":(*entry->unit?std::string(" ")+entry->unit:"")));
+    }
 }
 
 bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
@@ -640,12 +692,16 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
     const auto dlss=graphics.GetDlssScaleControl();
     auto options=graphics.GetRenderingOptions();
     bool saved=true;
-    // ORBIT-01: all new menu interactions operate on private in-memory drafts.
-    // COLOR and the existing building/plaster pages keep their old paths.
-    if(steps_&&!display_.buildingPage&&!display_.plasterPage){
-        if(display_.locked==OrbitControl::Select){shell_.Move(steps_);steps_=0;}
-        else if(display_.locked==OrbitControl::Adjust){shell_.Adjust(steps_);steps_=0;}
-        else if(display_.locked==OrbitControl::Set){shell_.Set(steps_);steps_=0;}
+    // Navigation only selects an existing parameter ID. Apply the original
+    // setter/snap/profile path, never the preview catalogue's illustrative ranges.
+    if(steps_&&!display_.buildingPage&&!display_.plasterPage&&display_.locked==OrbitControl::Select){
+        shell_.Move(steps_);steps_=0;snapDirection_=0;
+    }
+    Refresh(dlss,options,rendered,atmosphere);
+    if(steps_&&!display_.buildingPage&&!display_.plasterPage&&
+       (display_.locked==OrbitControl::Adjust||display_.locked==OrbitControl::Set)){
+        if(display_.selected==OrbitFeature::None)steps_=0;
+        else historyMark_=true;
     }
     if(steps_){
         const auto feature=display_.selected;
@@ -795,7 +851,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
         profile_.Remember(feature,GraphicsChoice(feature,requested));
     }
     Refresh(updated,requested,rendered,atmosphere);
-    RefreshShell();
+    RefreshShell(atmosphere);
     return saved;
 }
 }
