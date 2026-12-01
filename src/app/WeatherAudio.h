@@ -80,7 +80,8 @@ class WeatherAudio {
                 const float wind=low*.55f+slow*1.65f+mid*.12f;
                 const float rain=air*.33f+mid*.65f+crackle*mid*.7f;
                 float signal=target.kind==0?rustle:target.kind==2?rain:wind;
-                gain+=.0012f*(target.gain-gain);
+                // Rustle voices also ease in after a silent sector replacement.
+                gain+=(target.kind==0u?.0002f:.0012f)*(target.gain-gain);
                 bright+=.0008f*(target.brightness-bright);
                 // Occluded sources lose their upper band, retain diffuse body.
                 signal=signal*bright+low*.52f*(1.f-bright);
@@ -195,6 +196,8 @@ public:
                 const BuildingCampus& building,bool enabled){
         Snapshot snapshot{};
         const float radius=std::clamp(a.weatherRadius,3.f,112.f);
+        constexpr float AudioTail=17.f;
+        const float audibleEnd=radius+AudioTail;
         const auto head=V(input.head.p);
         const auto basis=Matrix(input.head);
         const auto right=TransformDirection({1,0,0},basis),up=TransformDirection({0,1,0},basis),
@@ -206,16 +209,29 @@ public:
         if(enabled&&input.focused){
             if(input.weatherTime>=nextSelection_||std::abs(radius-selectedRadius_)>.5f){
                 // Keep prior sources inside to allow a muffled exterior instead of silence.
-                if(input.forestExterior||selectedRadius_==0.f)
-                    emitters_=flora.WeatherEmitters(building,input.head.p,radius);
+                if(input.forestExterior||selectedRadius_==0.f){
+                    const auto candidates=flora.WeatherEmitters(building,input.head.p,std::min(112.f,audibleEnd));
+                    // A selected tree is a world-fixed voice: do not jump to
+                    // a better-scoring neighbor during its audible tail.
+                    for(auto& emitter:emitters_)
+                        if(emitter&&Weather::Len(V(*emitter)-head)>=audibleEnd)emitter.reset();
+                    for(unsigned i=0;i<emitters_.size();++i){
+                        if(emitters_[i]||!candidates[i])continue;
+                        bool duplicate=false;
+                        for(const auto& other:emitters_)
+                            if(other&&Weather::Len(V(*other)-V(*candidates[i]))<.05f)duplicate=true;
+                        if(!duplicate)emitters_[i]=candidates[i];
+                    }
+                }
                 nextSelection_=input.weatherTime+.20;selectedRadius_=radius;
             }
             for(unsigned i=0;i<emitters_.size();++i){
                 if(!emitters_[i])continue;
                 const auto p=V(*emitters_[i]),delta=p-head;
                 const float distance=Weather::Len(delta);
-                if(distance>=radius)continue;
-                const auto field=Weather::Evaluate(p,head,input.weatherTime,settings,obstacles);
+                if(distance>=audibleEnd)continue;
+                const float audioWeight=1.f-Weather::Smooth(radius,audibleEnd,distance);
+                const auto field=Weather::Evaluate(p,head,input.weatherTime,settings,obstacles,audioWeight);
                 bool blocked=!input.forestExterior;
                 for(const auto& o:obstacles)blocked=blocked||Occluded(head,p,o);
                 auto& target=snapshot.targets[i];

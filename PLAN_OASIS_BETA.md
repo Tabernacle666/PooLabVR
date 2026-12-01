@@ -73,3 +73,7 @@ Conserver exactement les dix vols, cycles, couleurs, proportions, portée et bla
 
 ### BETA-WEATHER-04 — essuie-glace
 Quatre impacts séquentiels sur la verrière, puis balayage aller-retour et microbulles décroissantes. Phase CPU commune aux yeux, remise à zéro sans pluie; vitesse des impacts proportionnelle à la pluie, balayage à vitesse fixe. Lame et eau représentées dans le shader de la verrière (UV existants, pas de mesh physique ni collision), de jour comme de nuit; aucun nouveau draw. Constantes C++/HLSL synchronisées. Valider continuité UV des deux coques, aspect et timing en casque; DXC/MSVC non exécutés.
+
+
+### BETA-WEATHER-05 — continuité sonore
+Le rayon Orbit reste le rayon visuel et le début de la queue audio. Atténuation spatiale smoothstep sur 17 m au-delà (42→59 m, 0 à 59 m); sélection audio dans la résidence existante (112 m maximum), huit voix d'arbres conservées en monde jusqu'au silence, remplacement sans doublon et attaque de gain adoucie. Aucun changement des particules, du rayon graphique ni de résidence. Tester marche lente en forêt à 42 m, comparativement à l'ancien 59 m, et écoute des transitions; pas de validation audio Windows ici.

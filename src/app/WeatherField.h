@@ -15,8 +15,8 @@ struct Obstacle {Vec center,half;};
 struct Sample {Vec wind;float flutter{},gust{},weight{};};
 inline float RadiusWeight(float d,float r){r=std::clamp(r,3.f,112.f);return 1.f-Smooth(.75f*r,r,d);}
 inline float DetailRate(float d){const float q=std::max(1.f,d/12.f);return 1.f/(q*q);}
-inline Sample Evaluate(Vec p,Vec viewer,double t,const Settings& settings,std::span<const Obstacle> obstacles={}){
-    const float weight=RadiusWeight(Len(p-viewer),settings.radius);
+inline Sample Evaluate(Vec p,Vec viewer,double t,const Settings& settings,std::span<const Obstacle> obstacles={},float audioWeight=-1.f){
+    const float weight=audioWeight>=0.f?std::clamp(audioWeight,0.f,1.f):RadiusWeight(Len(p-viewer),settings.radius);
     if(weight<=0.f)return {};
     const float i=std::clamp(settings.intensity,0.f,1.f),a=.4f+.25f*float(std::sin(t*.008));
     const Vec along{std::cos(a),0,std::sin(a)},side{-along.z,0,along.x};
