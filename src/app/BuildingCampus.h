@@ -200,16 +200,20 @@ public:
     // head contains the full physical pose and commanded motion. Only the
     // artificial rigid motion is applied to the persistent collision body.
     // Apply the resulting body correction equally to the tracking rig.
-    XMFLOAT3 MoveVrBody(XMFLOAT3 head,XMFLOAT3 artificial,double elapsed,bool gravity,FXMMATRIX turn){
+    XMFLOAT3 MoveVrBody(XMFLOAT3 head,XMFLOAT3 artificial,double elapsed,bool gravity,FXMMATRIX turn,float clearance=1.65f){
         const auto pivot=Sub(head,artificial);
         const bool reset=!vrBodyReference_.has_value();
         const auto before=vrBodyReference_.value_or(pivot);
         const auto proposed=Add(Add(pivot,TransformDirection(Sub(before,pivot),turn)),artificial);
-        const auto corrected=Move(before,proposed,elapsed,gravity,reset);
+        const auto corrected=Move(before,proposed,elapsed,gravity,reset,clearance);
         vrBodyReference_=corrected;
         return Add(head,Sub(corrected,proposed));
     }
-    XMFLOAT3 Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapsed,bool gravity,bool reset){
+    bool CanVrHeight(XMFLOAT3 nominal,float clearance)const{
+        const auto reference=vrBodyReference_.value_or(nominal);
+        return Nearest(reference).ClearVrHeight(reference,clearance);
+    }
+    XMFLOAT3 Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapsed,bool gravity,bool reset,float clearance=1.65f){
         // TERR exterior route stays outside the campus footprint.
         if(!benchCampusEnabled_){
             if(gravity&&terrain_.Catalogue().Contains(proposed.x,proposed.z))proposed.y=previous.y;
@@ -221,7 +225,7 @@ public:
             next.ContinueWalk(walking_);
             walking_=&next;
         }
-        return next.Move(previous,proposed,elapsed,gravity,reset);
+        return next.Move(previous,proposed,elapsed,gravity,reset,clearance);
     }
     void Projectiles(std::span<const BuildingImpact> hits){
         for(const auto& hit:hits){

@@ -2042,6 +2042,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     OrbitTool orbit(profile,logo,atmosphere.density);
     if(building)orbit.SetBuilding(&building->Pilot());
     mappings.SetBuilding(buildingLoop?nullptr:building);
+    mappings.SetBetaPosture(betaMode);
     std::optional<BuildingTour> buildingTour;
     if(buildingLoop)buildingTour.emplace(std::filesystem::path(diagnostic.path).parent_path());
     mappings.SetNavigationOptions((!automated||passageCalibration)&&!buildingLoop&&!sunTest&&!prismTest,!automated&&!buildingLoop&&!sunTest&&!prismTest);

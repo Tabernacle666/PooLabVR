@@ -112,7 +112,7 @@ VrTravel StandardVrInput::Locomotion(const FrameInput& input,const Pose& raw,FXM
             heightOffset_=height;
         }
     }
-    const float stanceAxis=locomotionEnabled_&&!freeFlight?turn.y:0.f;
+    const float stanceAxis=locomotionEnabled_&&!freeFlight&&!betaPostureEnabled_?turn.y:0.f;
     const int direction=stanceAxis>.6f?1:stanceAxis<-.6f?-1:0;
     if(direction&&input.targetDisplayTime>=nextStanceStep_){
         const int next=std::clamp(stance_+direction,0,int(stanceOffsets.size())-1);
@@ -179,8 +179,19 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
                 if(input.crossingCount)building_->ResetVrBody();
                 if(liftStep)building_->RequestVrLift(solarPassage_.LocalHead(),liftStep);
                 const auto turnDelta=XMMatrixTranspose(beforeTurn)*solarPassage_.RigRotation();
+                if(betaPostureEnabled_){
+                    constexpr std::array<float,3> offsets{0.f,-.72f,-1.20f};
+                    const float goal=buildingGravity_?offsets[betaPosture_]:0.f;
+                    const float step=2.5f*float(elapsed);
+                    const float candidate=betaPostureOffset_+std::clamp(goal-betaPostureOffset_,-step,step);
+                    // Rising under a desk/ceiling is blocked. Descending is
+                    // always possible; body reference remains at nominal eye height.
+                    if(candidate<=betaPostureOffset_||!buildingGravity_||
+                       building_->CanVrHeight(solarPassage_.LocalHead(),1.65f+candidate))
+                        betaPostureOffset_=candidate;
+                }
                 const auto corrected=building_->MoveVrBody(solarPassage_.LocalHead(),travel.meters,elapsed,
-                    buildingGravity_,turnDelta);
+                    buildingGravity_,turnDelta,betaPostureEnabled_?1.65f+betaPostureOffset_:1.65f);
                 solarPassage_.SetLocalHead(corrected);
             }
             if(aboard)shuttle_->Crossed({input.crossings.data(),input.crossingCount});
@@ -189,6 +200,7 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
             const bool revision=starting||boardShuttle||anchorPending_||solarRecenterPending_||
                 trackingContinuous_!=input.focused||(input.focused&&(elapsed<=0.||elapsed>.25));
             if(boardShuttle||starting){
+                betaPosture_=0;betaPostureOffset_=0.f;posturePressArmed_=false;
                 if(building_)building_->ResetVrBody();
                 const auto spawn=boardShuttle?shuttle_->ParkingPose(input.solarTime):
                     initialPosePending_?initialPose_:SolarOasisApproach(input.solarTime);
@@ -220,6 +232,14 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
     if(anchored_){
         solarPassage_.Publish(lastSolarRaw_,input,trackingToWorld);
         if(aboard)shuttle_->Publish(XMLoadFloat4x4(&trackingToWorld),input);
+        else if(betaPostureEnabled_&&betaPostureOffset_!=0.f){
+            // Artificial offset belongs to the tracking rig, not to the
+            // gravity-controlled reference. Preserve full physical 6DoF,
+            // hand transforms and late-located stereo eyes.
+            XMStoreFloat4x4(&trackingToWorld,XMLoadFloat4x4(&trackingToWorld)*
+                XMMatrixTranslation(0.f,betaPostureOffset_,0.f));
+            input.head.p.y+=betaPostureOffset_;
+        }
     }
     trackingContinuous_=raw&&input.focused;
     lastSolarTime_=input.solarTime;
@@ -248,6 +268,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         aboard=shuttle_->Active();
         if(aboard!=wasAboard){
             boardShuttle=aboard;
+            betaPosture_=0;betaPostureOffset_=0.f;posturePressArmed_=false;
             if(building_)building_->ResetVrBody();
             if(!aboard)solarPassage_.LevelRig();
             if(orbit_)orbit_->Suspend();
@@ -260,7 +281,31 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     if(aboard)shuttle_->ReadOptions(input,controls);
     input.controlContext=aboard?ControlContext::Shuttle:
         toolOwnsStick?ControlContext::PedestrianTool:ControlContext::Pedestrian;
-    if(building_&&!aboard&&input.focused&&input.Pressed(controls.gravity,0))
+    if(betaPostureEnabled_){
+        // The existing left primary_click (X) is not free: it owns gravity.
+        // Short release changes stance; long hold retains the old function.
+        if(!building_||aboard||toolOwnsStick||!input.focused||!raw){
+            posturePressArmed_=false;postureLongHandled_=false;
+        }else{
+            const bool down=input.Down(controls.gravity,0);
+            if(input.Pressed(controls.gravity,0)){
+                posturePressArmed_=true;postureLongHandled_=false;
+                posturePressedAt_=input.targetDisplayTime;
+            }
+            if(posturePressArmed_){
+                const auto duration=input.targetDisplayTime-posturePressedAt_;
+                if(down&&!postureLongHandled_&&duration>=650000000){
+                    buildingGravity_=!buildingGravity_;
+                    betaPosture_=0;postureLongHandled_=true;
+                }
+                if(!down){
+                    if(!postureLongHandled_&&duration>=0&&duration<650000000&&buildingGravity_)
+                        betaPosture_=(betaPosture_+1u)%3u;
+                    posturePressArmed_=false;
+                }
+            }
+        }
+    }else if(building_&&!aboard&&input.focused&&input.Pressed(controls.gravity,0))
         buildingGravity_=!buildingGravity_;
     const bool recenter=!aboard&&input.Pressed(controls.recenter);
     auto turn=aboard||toolOwnsStick?XMFLOAT2{}:input.Vector(controls.turn);

@@ -1,0 +1,4 @@
+# OASIS — BETA posture
+
+### BETA-POSTURE — lot indépendant préparé
+X est déjà bind.navigation.gravity.left=primary_click; en BETA seulement, appui court (relâchement avant 650 ms) debout→accroupi→couché→debout, appui long (650 ms) bascule gravité sans posture. Aucune action en navette, dans le contrôle Orbit ou hors focus. Position nominale V03 et simulation gravité inchangées; offset artificiel lissé 2,5 m/s sur le rig complet (yeux et mains), -0,72/-1,20 m, hauteur nominale 1,52 m. Clearances verticales 1,65/0,93/0,45 m; redressement refusé tant que plafond/obstacle bloque. Le corps reste un volume vertical de rayon .25 m, pas un avatar horizontal ni une locomotion rampée anatomique. Pas de modification de la vitesse de marche ou des benchmarks, ni du stick historique hors BETA. Test debout/accroupi/couché, marche sous obstacle, redressement, tracking physique, appui long X, navette et Orbit; MSVC/VR non réalisés.

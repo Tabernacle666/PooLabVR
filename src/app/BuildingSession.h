@@ -166,7 +166,8 @@ public:
     void Repair(uint64_t joint,Buildings::JointKind,Buildings::PatchQuality,uint64_t revision);
     void RequestLift(XMFLOAT3 head,int direction);
     // previous/proposed refer to the nominal body reference, never the physical HMD.
-    XMFLOAT3 Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapsed,bool gravity,bool reset);
+    XMFLOAT3 Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapsed,bool gravity,bool reset,float clearance=1.65f);
+    bool ClearVrHeight(XMFLOAT3 nominal,float clearance)const;
     Target Locate(XMFLOAT3);
     XMFLOAT3 Scene(Point)const;
     Pose Spawn()const;

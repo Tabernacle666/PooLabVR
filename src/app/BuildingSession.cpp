@@ -1792,7 +1792,12 @@ void BuildingSession::ContinueWalk(const BuildingSession* previous){
     fallSpeed_=previous?previous->fallSpeed_:0.f;
     riding_=-1;
 }
-XMFLOAT3 BuildingSession::Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapsed,bool gravity,bool reset){
+bool BuildingSession::ClearVrHeight(XMFLOAT3 nominal,float clearance)const{
+    auto feet=Local(nominal);feet.y-=EyeHeight;
+    return Clear(feet,std::clamp(clearance,.40f,EyeHeight+.13f));
+}
+XMFLOAT3 BuildingSession::Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapsed,bool gravity,bool reset,float clearance){
+    const float bodyClearance=std::clamp(clearance,.40f,EyeHeight+.13f);
     const auto a=Local(previous),b=Local(proposed);
     if(reset){
         ContinueWalk(nullptr);
@@ -1816,10 +1821,10 @@ XMFLOAT3 BuildingSession::Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapse
                 const float level=Support(trial,p.y-.19f,p.y+.23f);
                 if(std::isfinite(level)){
                     Point supported{trial.x,level,trial.z};
-                    if(Clear(supported,EyeHeight+.13f)){p=supported;return;}
+                    if(Clear(supported,bodyClearance)){p=supported;return;}
                 }
             }
-            if(Clear(trial,EyeHeight+.13f))p=trial;
+            if(Clear(trial,bodyClearance))p=trial;
         };
         move(dx/steps,0);move(0,dz/steps);
     }
