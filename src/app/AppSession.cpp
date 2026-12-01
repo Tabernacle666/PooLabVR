@@ -2056,7 +2056,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(shuttleAssets){
         mappings.SetShuttlePilot(&shuttle);
         shuttle.SetCanopy(shuttleAssets->Canopy(shuttle.Craft()));
-        shuttleContribution.emplace(ShuttleAssets::Contribution{contributions,*shuttleAssets,shuttle});
+        shuttleContribution.emplace(ShuttleAssets::Contribution{contributions,*shuttleAssets,shuttle,betaMode?&atmosphere:nullptr,&orbit});
         contributions=shuttleContribution->Bind();
     }
     if(betaMode)contributions=terrFlora->BindFreeplay(contributions,atmosphere);
@@ -2477,6 +2477,17 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(!weatherEpoch&&now>0.)weatherEpoch=now;
             frame.input.weatherTime=weatherEpoch?std::max(0.,now-*weatherEpoch):0.;
             if(weatherAudio)weatherAudio->Update(frame.input,atmosphere,*terrFlora,*building,!exitInitiated);
+            if(shuttle.Active()){
+                const auto root=shuttle.ModelToWorld();
+                const auto axis=Unit(TransformDirection({0,1,0},root));
+                frame.input.shuttleWashAxis={axis.x,axis.y,axis.z,1.f};
+                for(unsigned i=0;i<4;++i){
+                    const auto& mount=Vaisseaux::Lunaire::Mounts[4u+i];
+                    const auto p=TransformPoint({float(mount.positionMetres.x),float(mount.positionMetres.z),float(mount.positionMetres.y)},root);
+                    const float rpm=std::clamp(float(shuttle.Loads()[4u+i].rpm/3850.),0.f,1.f);
+                    frame.input.shuttleWash[i]={p.x,p.y,p.z,rpm};
+                }
+            }
         }
         if(building&&scene.solarSystem&&!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!targetMode){
             // Optical reach follows the permanent square; it does not admit routes.

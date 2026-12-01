@@ -251,18 +251,27 @@ float3 ShuttleCrt(Surface surface,float2 uv,float2 uv1,uint packed){
         else if(selected==6u)label=uint4(0x49474552u,0x5220454du,0x524f544fu,0x00000053u);
         else if(selected==7u)label=uint4(0x544e4f4du,0x52204545u,0x524f544fu,0x00000053u);
         else if(selected==8u)label=uint4(0x49535341u,0x00004553u,0x00000000u,0x00000000u);
+        else if(selected==9u)label=uint4(0x4d414c46u,0x0053454du,0x00000000u,0x00000000u);
+        else if(selected==10u)label=uint4(0x49424148u,0x4c434154u,0x554e2045u,0x00005449u);
+        else if(selected==11u)label=uint4(0x52414850u,0x4e205345u,0x00544955u,0x00000000u);
         ink+=amber*Word(p,float2(12,68),label,2.2);
+        if(selected>=9u&&selected<=11u){
+            const float fraction=selected==9u?saturate((float(value)-30.f)/40.f):saturate(float(value)/100.f);
+            if(p.y>=88.f&&p.y<92.f&&p.x>=12.f&&p.x<244.f)ink+=inkColor*(p.x<12.f+232.f*fraction?.8f:.12f);
+        }
         if(selected==4u)ink+=inkColor*Word(p,float2(18,98),uint4(0x43494c43u,0x49545320u,0x47204b43u,0x00000000u),1.95);
         else{
             if(selected<2u)value-=40;
             if(selected==6u)value*=50;
-            ink+=inkColor*SettingNumber(p,float2(3,96),value,selected==7u);
+            ink+=inkColor*SettingNumber(p,float2(3,96),value,selected==7u||selected==9u);
             uint4 unit=0u;
             if(selected<2u)unit=uint4(0x00474544u,0x00000000u,0x00000000u,0x00000000u);
             else if(selected==2u||selected==5u)unit=uint4(0x00000025u,0x00000000u,0x00000000u,0x00000000u);
             else if(selected==6u)unit=uint4(0x4d2f5254u,0x00004e49u,0x00000000u,0x00000000u);
             else if(selected==7u)unit=uint4(0x00000053u,0x00000000u,0x00000000u,0x00000000u);
             else if(selected==8u)unit=uint4(0x0030312fu,0x00000000u,0x00000000u,0x00000000u);
+            else if(selected==9u)unit=uint4(0x00000058u,0x00000000u,0x00000000u,0x00000000u);
+            else if(selected>=10u&&selected<=11u)unit=uint4(0x00000025u,0x00000000u,0x00000000u,0x00000000u);
             ink+=inkColor*Word(p,float2(86,98),unit,1.65);
             ink+=inkColor*.6*Word(p,float2(143,99),uint4(0x43495453u,0x0047204bu,0x00000000u,0x00000000u),1.7);
         }

@@ -4,6 +4,8 @@
 #include "ShuttleVisuals.h"
 #include "ShuttlePilot.h"
 #include "VrInputMapping.h"
+#include "OrbitTool.h"
+#include "Graphics.h"
 
 #include <charconv>
 #include <iterator>
@@ -14,6 +16,7 @@ namespace {
 constexpr uint32_t FirstId=0x50000000u;
 constexpr uint32_t FirstFlameId=FirstId+0x10000u;
 constexpr uint32_t FirstWakeId=FirstId+0x20000u;
+constexpr uint32_t FirstTrimId=FirstId+0x30000u,FirstRoofLampId=FirstId+0x31000u,FirstCanopyId=FirstId+0x32000u;
 
 XMMATRIX At(XMFLOAT3 target,FXMMATRIX base) {
     auto model=base;
@@ -92,7 +95,7 @@ RenderObject MakeSpeedDust(SceneData& scene) {
     return object;
 }
 
-std::array<RenderObject,2> MakeFlame(SceneData& scene) {
+std::array<RenderObject,2> MakeFlame(SceneData& scene,bool blue=false) {
     constexpr uint32_t sides=8;
     auto& m=scene.meshes;
     const uint32_t vertex=uint32_t(m.vertices.size()),index=uint32_t(m.indices.size()),
@@ -130,8 +133,8 @@ std::array<RenderObject,2> MakeFlame(SceneData& scene) {
     TextureData gradient{};
     gradient.width=64;gradient.height=gradient.mips=1;
     gradient.format=DXGI_FORMAT_R8G8B8A8_UNORM;gradient.offsets={0};
-    constexpr std::array<XMFLOAT3,5> stops{{{.42f,.66f,1.f},{1.f,.93f,.71f},
-        {1.f,.46f,.096f},{.44f,.062f,.008f},{.16f,.014f,.002f}}};
+    const std::array<XMFLOAT3,5> stops=blue?std::array<XMFLOAT3,5>{{{.65f,.83f,1.f},{1.f,1.f,1.f},{.39f,.70f,1.f},{.09f,.25f,.70f},{.01f,.035f,.13f}}}:
+        std::array<XMFLOAT3,5>{{{.42f,.66f,1.f},{1.f,.93f,.71f},{1.f,.46f,.096f},{.44f,.062f,.008f},{.16f,.014f,.002f}}};
     for(uint32_t i=0;i<gradient.width;++i){
         const float t=float(i)*float(stops.size()-1u)/float(gradient.width-1u);
         const size_t segment=std::min(size_t(t),stops.size()-2u);
@@ -145,14 +148,15 @@ std::array<RenderObject,2> MakeFlame(SceneData& scene) {
     scene.textures.push_back(std::move(gradient));
     const uint32_t sampler=uint32_t(scene.samplers.size());
     scene.samplers.push_back({9729,9729,33071,33071});
-    constexpr std::array<XMFLOAT4,2> colors{{{1.8f,.84f,.35f,.27f},{5.f,4.f,3.8f,1.f}}};
+    const std::array<XMFLOAT4,2> colors=blue?std::array<XMFLOAT4,2>{{{2.4f,3.8f,6.f,.30f},{8.f,9.f,11.f,1.f}}}:
+        std::array<XMFLOAT4,2>{{{1.8f,.84f,.35f,.27f},{5.f,4.f,3.8f,1.f}}};
     std::array<RenderObject,2> result{};
     for(size_t layer=0;layer<result.size();++layer){
         auto& object=result[layer];
         const auto color=colors[layer];
         object.mesh=mesh;
         object.material=uint32_t(scene.materials.size());
-        object.flags=DynamicObject|NoCollision|NoRayTracing|NoShadow;
+        object.flags=DynamicObject|NoCollision|NoRayTracing|NoShadow|(blue&&layer==0u?AlphaBlendObject:0u);
         AssetMaterial material{};
         material.colorRoughness={0.f,0.f,0.f,1.f};
         material.emissionMetallic={color.x,color.y,color.z,0.f};
@@ -266,7 +270,8 @@ ShuttleAssets::ShuttleAssets(SceneData& scene) {
         }
         for(auto object:z31.objects){
             const auto name=std::string_view(z31.meshNodeNames[object.mesh]);
-            if(name=="Z31_Glass"||name.starts_with("Z31_TTopGlass")){
+            const bool canopy=name=="Z31_Glass"||name.starts_with("Z31_TTopGlass");
+            if(canopy){
                 const auto& range=scene.meshes.ranges[firstMesh+object.mesh];
                 for(uint32_t index=0;index+2u<range.indexCount;index+=3u){
                     ShuttleWake::Triangle triangle;
@@ -281,7 +286,7 @@ ShuttleAssets::ShuttleAssets(SceneData& scene) {
             object.material+=firstMaterial;
             object.flags=DynamicObject|NoCollision|NoRayTracing|
                 (translucent?(AlphaBlendObject|NoShadow):0u);
-            z31Hull_.push_back({object,powered});
+            z31Hull_.push_back({object,powered,canopy});
         }
     }catch(const AssetImportError& error){
         scene.assetDegraded=true;
@@ -323,13 +328,34 @@ ShuttleAssets::ShuttleAssets(SceneData& scene) {
         scene.materials.push_back(ink);scene.materialNames.emplace_back("Navette / carte");
     }
     flame_=MakeFlame(scene);
+    blueFlame_=MakeFlame(scene,true);
+    // Exact wrist-tool shell palette. The only luminous cabin surfaces are
+    // narrow matte trim strips above selected instrument housings.
+    constexpr std::array<XMFLOAT3,5> palette{{{.105f,.112f,.068f},{.042f,.15f,.18f},{.125f,.078f,.19f},{.21f,.06f,.143f},{.25f,.107f,.035f}}};
+    for(size_t i=0;i<palette.size();++i){
+        AssetMaterial ink{};ink.colorRoughness={0,0,0,1};
+        ink.emissionMetallic={palette[i].x,palette[i].y,palette[i].z,0};ink.doubleSided=ink.unlit=1;
+        trimMaterials_[i]=uint32_t(scene.materials.size());scene.materials.push_back(ink);scene.materialNames.emplace_back("Navette / liseret mat");
+    }
+    AssetMaterial lamp{};lamp.colorRoughness={0,0,0,1};lamp.emissionMetallic={6.f,7.f,8.f,0};lamp.doubleSided=lamp.unlit=1;
+    lampMaterial_=uint32_t(scene.materials.size());scene.materials.push_back(lamp);scene.materialNames.emplace_back("Navette / phare toit");
+    const auto roof=[](std::span<const ShuttleWake::Triangle> glass){
+        float ymax=-1.e6f,front=-1.e6f,lateral=0.f;
+        for(const auto& tri:glass)for(const auto& v:tri)ymax=std::max(ymax,v.y);
+        for(const auto& tri:glass)for(const auto& v:tri)if(v.y>=ymax-.18f){front=std::max(front,v.x);lateral=std::max(lateral,std::abs(v.z));}
+        if(glass.empty()||front<-1.e5f)return XMFLOAT3{.75f,1.15f,.60f};
+        return XMFLOAT3{front+.035f,ymax+.055f,std::clamp(lateral*.8f,.30f,.85f)};
+    };
+    roofLamp_[0]=roof(canopy_);roofLamp_[1]=z31Canopy_.empty()?roofLamp_[0]:roof(z31Canopy_);
     BuildWakeMaterials(scene);
     speedDust_=MakeSpeedDust(scene);
 }
 
 void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const ShuttlePilot& pilot,
-                           const VrInputActions& actions) const {
+                           const VrInputActions& actions,const AtmosphereSettings* atmosphere,const OrbitTool* orbit) const {
     if(input.solarTime<0.)return;
+    const bool beta=atmosphere&&atmosphere->betaDayNight;
+    const bool night=beta&&OasisSunPosition(input.solarTime).y<=atmosphere->center.y;
     const bool occupied=pilot.Active();
     const auto oasis=SolarBody(0u,input.solarTime);
     const auto oasisToCosmos=SolarBodyToCosmos(0u,oasis);
@@ -356,15 +382,20 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
         }
         scene.objects.push_back(object);
     };
+    uint32_t canopyId=FirstCanopyId;
     if(pilot.Craft()==2u&&!z31Hull_.empty()){
         for(const auto& part:z31Hull_){
             auto object=part.object;
             if(pilot.AvionicsOn()&&part.poweredMaterial!=Invalid)object.material=part.poweredMaterial;
-            append(object,root);
+            append(object,root,false,0u,beta&&part.canopy?canopyId++:Invalid);
+            if(beta&&part.canopy)++id; // retain following hull identities
         }
     }else{
         for(const auto module:ShuttleLayout::HullModules)
-            for(auto object:modules_[module])append(object,root);
+            for(auto object:modules_[module]){
+                append(object,root,false,0u,beta&&module==2u?canopyId++:Invalid);
+                if(beta&&module==2u)++id;
+            }
     }
 
     const auto& hands=input.State(actions.handPose).pose;
@@ -391,10 +422,13 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
                         Vaisseaux::Lunaire::Propulsion.reactor.curve.back().forceN);
                     if(thrust>.001f){
                         const float size=std::sqrt(thrust);
+                        const float visual=beta?pilot.FlameVisual():1.f;
+                        const float width=std::sqrt(visual);
+                        const auto& flames=beta?blueFlame_:flame_;
                         const auto jet=XMMatrixTranslation(ShuttleLayout::JetExitX,0.f,0.f)*model;
-                        append(flame_[0],XMMatrixScaling(1.34f*size,.116f*size,.116f*size)*jet,
+                        append(flames[0],XMMatrixScaling(1.34f*size*visual,.116f*size*width,.116f*size*width)*jet,
                             false,0u,FirstFlameId+2u*slot);
-                        append(flame_[1],XMMatrixScaling(.88f*size,.045f*size,.045f*size)*jet,
+                        append(flames[1],XMMatrixScaling(.88f*size*visual,.045f*size*width,.045f*size*width)*jet,
                             false,0u,FirstFlameId+2u*slot+1u);
                     }
                     break;
@@ -420,8 +454,29 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
             }
         }
         XMStoreFloat4x4(&transforms[i],model);
+        if(night&&pilot.AvionicsOn()&&pilot.NightTrim()>0.f&&part.motion==ShuttleLayout::Motion::Panel&&
+           (part.slot==0u||part.slot==3u||part.slot==6u)){
+            auto trim=mapDot_;trim.material=trimMaterials_[orbit?std::min(orbit->Display().color,4u):0u];
+            const float width=.0015f+.006f*pilot.NightTrim();
+            append(trim,XMMatrixScaling(1.f,width,.105f)*XMMatrixTranslation(-.085f,.079f,0.f)*model,false,0u,FirstTrimId+part.slot);
+        }
         if(part.module!=ShuttleLayout::None)for(auto object:modules_[part.module])
             append(object,model,part.motion==ShuttleLayout::Motion::Crt,part.slot);
+    }
+    if(night&&pilot.AvionicsOn()&&pilot.NightHeadlights()>0.f){
+        const auto roof=roofLamp_[pilot.Craft()==2u?1u:0u];
+        const float outer=std::atan((roof.z+.025f)/15.f); // parallel cones touch at 15 m
+        for(unsigned side=0;side<2;++side){
+            const XMFLOAT3 local{roof.x,roof.y,side?roof.z:-roof.z};
+            auto lamp=mapDot_;lamp.material=lampMaterial_;
+            append(lamp,XMMatrixScaling(1.f,.035f,.070f)*XMMatrixTranslation(local.x,local.y,local.z)*root,false,0u,FirstRoofLampId+side);
+            SceneLight light{};light.id=0x75003100u+side;light.position=TransformPoint(Add(local,{.018f,0,0}),root);
+            light.direction=Unit(TransformDirection({1.f,-.105f,0.f},root));light.radius=36.f;
+            light.color={.82f,.92f,1.f};light.power=10500.f*pilot.NightHeadlights();
+            light.outerCos=std::cos(outer);light.innerCos=std::cos(outer*.72f);light.flags=4u;
+            scene.lights.push_back(light);
+        }
+        scene.lightCount=uint32_t(scene.lights.size());
     }
     if(mapVisible&&pilot.AvionicsOn()){
         const auto panel=XMLoadFloat4x4(&nav);
@@ -498,7 +553,7 @@ RenderContributions ShuttleAssets::Contribution::Bind(){
     result.appendContext=[](void* context,RenderScene& scene,const FrameInput& input,double time){
         const auto& c=*static_cast<Contribution*>(context);
         if(c.base.appendContext)c.base.appendContext(c.base.context,scene,input,time);
-        c.assets.Append(scene,input,c.pilot,StandardVrActions());
+        c.assets.Append(scene,input,c.pilot,StandardVrActions(),c.atmosphere,c.orbit);
     };
     if(base.lightContext)result.lightContext=[](void* context,SceneLight& light,double time){
         const auto& c=*static_cast<Contribution*>(context);

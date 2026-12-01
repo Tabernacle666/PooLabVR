@@ -150,6 +150,7 @@ OrbitProfile::OrbitProfile(const std::wstring& runtimeConfig){
         if(!std::getline(entry,key,'=')||!(entry>>value)||!std::isfinite(value))continue;
         entry>>std::ws;
         if(!entry.eof())continue;
+        if(key=="shell_color"&&value>=0.f&&value<=4.f&&std::trunc(value)==value){shellColor_=uint32_t(value);continue;}
         for(size_t i=0;i<Settings.size();++i){
             const auto& setting=Settings[i];
             if(key==setting.key&&(setting.exterior&&!setting.appearance?std::abs(value)>=setting.minimum&&std::abs(value)<=setting.maximum:value>=setting.minimum&&value<=setting.maximum)&&
@@ -188,6 +189,7 @@ bool OrbitProfile::Flush(){
     if(!WriteLocalProfile(path_,[&](std::ostream& out){
         out.imbue(std::locale::classic());
         out<<std::setprecision(std::numeric_limits<float>::max_digits10);
+        out<<"shell_color="<<shellColor_<<'\n';
         for(size_t i=0;i<values_.size();++i)
             if(values_[i])out<<Settings[i].key<<'='<<*values_[i]<<'\n';
     }))return false;
@@ -226,6 +228,7 @@ void OrbitProfile::RestoreRendering(Graphics& graphics)const{
 
 void OrbitTool::Restore(Graphics& graphics,AtmosphereSettings& atmosphere){
     profile_.RestoreAtmosphere(atmosphere);
+    display_.color=profile_.ShellColor();
     graphics.SetAtmosphere(atmosphere);
     factoryAntialiasing_=uint32_t(graphics.GetRenderingOptions().antialiasing);
     profile_.RestoreRendering(graphics);
@@ -634,6 +637,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
         }
         case OrbitControl::Color:
             display_.color=(display_.color+1u)%5u;
+            profile_.SetShellColor(display_.color);
             break;
         case OrbitControl::Set:{
             if(feature==OrbitFeature::None)break;

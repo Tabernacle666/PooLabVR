@@ -80,6 +80,7 @@ WeatherParticleFrame WeatherParticleBasis(Vertex v,GpuInstance inst){
     // Bounded secondary advection; ascending wake offsets may overcome snow fall.
     p+=(wind-mean)*sin(phase)*(.6f+(kind==0u?0.f:.8f));
     if(kind==2u)p.y=weatherPlayer.w+.1f+frac(v.position.y+t*.15f)*(1.f+gust*5.f);
+    if(shuttleWashAxis.w>0.f&&dot(delta,delta)<64.f)p+=ShuttleWashAt(p)*(.4f+.3f*sin(phase));
     float visible=WeatherWeight(length(p-viewer))*(1.f-smoothstep(.87f,1.f,length(p-viewer)/max(3.f,reach)));
     if(p.y<weatherPlayer.w+.04f)visible=0.f;
     [unroll]for(uint j=0;j<5u;++j)if(all(abs(p-weatherCenters[j].xyz)<weatherHalves[j].xyz))visible=0.f;

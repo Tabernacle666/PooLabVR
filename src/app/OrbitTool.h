@@ -17,10 +17,13 @@ class OrbitProfile {
     std::filesystem::path path_;
     std::array<std::optional<float>,OrbitFeatureCount> values_{},live_{};
     bool dirty_{};
+    uint32_t shellColor_{};
 public:
     const std::filesystem::path& LocalFile() const noexcept {return path_;}
     explicit OrbitProfile(const std::wstring& runtimeConfig);
     bool Flush();
+    uint32_t ShellColor()const noexcept{return shellColor_;}
+    void SetShellColor(uint32_t color)noexcept{if(color!=shellColor_){shellColor_=color;dirty_=true;}}
     std::optional<float> Get(OrbitFeature)const;
     std::optional<float> Effective(OrbitFeature)const;
     void Remember(OrbitFeature,float);

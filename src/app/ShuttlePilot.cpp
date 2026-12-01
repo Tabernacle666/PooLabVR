@@ -51,7 +51,7 @@ const auto Centre=Vaisseaux::CentreOfMass(Vaisseaux::Lunaire::DryKg,Vaisseaux::L
                                          Vaisseaux::Lunaire::FuelCapacityKg,Vaisseaux::Lunaire::FuelCentreMetres);
 }
 
-std::array<ShuttlePilot::PersistentSetting,16> ShuttlePilot::PersistentSettings() noexcept {
+std::array<ShuttlePilot::PersistentSetting,19> ShuttlePilot::PersistentSettings() noexcept {
     return {{{"angle_g",offset_[0],-40,40},{"angle_d",offset_[1],-40,40},{"zone_neutre",deadZone_,0,45},
              {"couleur",theme_,0,int(Vaisseaux::Lunaire::Themes.size())-1},
              {"reacteurs",reactorLimit_,0,125},{"helices_rpm",fanRpmSteps_,12,120},
@@ -59,7 +59,8 @@ std::array<ShuttlePilot::PersistentSetting,16> ShuttlePilot::PersistentSettings(
              {"reacteurs_volume_min",mix_[0],0,100},{"reacteurs_volume_max",mix_[1],0,100},
              {"helices_volume_min",mix_[2],0,100},{"helices_volume_max",mix_[3],0,100},
              {"impacts_volume",mix_[4],0,100},{"ignition_volume",mix_[5],0,100},
-             {"poussiere_densite",mix_[6],0,100},{"exterieur_volume",mix_[7],0,100}}};
+             {"poussiere_densite",mix_[6],0,100},{"exterieur_volume",mix_[7],0,100},
+             {"flammes_visuelles",flameVisual_,30,70},{"habitacle_nuit",nightTrim_,0,100},{"phares_nuit",nightHeadlights_,0,100}}};
 }
 
 void ShuttlePilot::ApplyPropulsionSettings() {
@@ -209,6 +210,9 @@ void ShuttlePilot::AdjustSettings(const FrameInput& input,const VrInputActions& 
                 case Setting::FanRpm:fanRpmSteps_=std::clamp(fanRpmSteps_+step,12,120);break;
                 case Setting::FanRise:fanRiseTenths_=std::clamp(fanRiseTenths_+step,1,50);break;
                 case Setting::Seat:seat_=std::clamp(seat_+step,0,10);break;
+                case Setting::FlameVisual:flameVisual_=std::clamp(flameVisual_+step,30,70);break;
+                case Setting::NightTrim:nightTrim_=std::clamp(nightTrim_+5*step,0,100);break;
+                case Setting::NightHeadlights:nightHeadlights_=std::clamp(nightHeadlights_+5*step,0,100);break;
                 default:break;
             }
             ApplyPropulsionSettings();
@@ -222,7 +226,7 @@ void ShuttlePilot::AdjustSettings(const FrameInput& input,const VrInputActions& 
         menuChanged_=true;
     }else if(factoryReady_){
         const size_t selected=size_t(setting_);
-        const size_t index=selected>size_t(Setting::Calibrate)?selected-1u:selected;
+        const size_t index=selected>=size_t(Setting::FlameVisual)?16u+selected-size_t(Setting::FlameVisual):selected>size_t(Setting::Calibrate)?selected-1u:selected;
         auto option=PersistentSettings()[index];
         if(option.value!=factorySettings_[index]){
             option.value=factorySettings_[index];
@@ -597,6 +601,9 @@ uint32_t ShuttlePilot::DisplayData(uint32_t page) const noexcept {
             case Setting::FanRpm:value=fanRpmSteps_;break;
             case Setting::FanRise:value=fanRiseTenths_;break;
             case Setting::Seat:value=seat_;break;
+            case Setting::FlameVisual:value=flameVisual_;break;
+            case Setting::NightTrim:value=nightTrim_;break;
+            case Setting::NightHeadlights:value=nightHeadlights_;break;
             default:break;
         }
         const uint32_t state=power_==Power::Running?21u:uint32_t(heldFraction_*20.f);

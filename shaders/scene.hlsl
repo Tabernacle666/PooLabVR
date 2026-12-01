@@ -765,6 +765,14 @@ bool InteriorFloorCameraCertainlyOutside(){
     }
     return true;
 }
+// Small flowing droplet glints on the shuttle canopy, gated by rain and roof lamps.
+float ShuttleCanopyRain(Out i){
+    [branch]if(i.receiver<0x50032000u||i.receiver>=0x50032100u||weatherParams.z<=0.f||shuttleLamp[0].w+shuttleLamp[1].w<=0.f)return 0.f;
+    const float2 q=i.uv*float2(100.f,52.f);const float2 cell=floor(q);
+    const float seed=frac(sin(dot(cell,float2(12.9898f,78.233f)))*43758.5453f);
+    const float2 d=float2(frac(q.x)-seed,frac(q.y-weatherParams.w*(.25f+.5f*seed))-.5f);
+    return step(seed,weatherParams.z)*(.16f+.45f*seed)*(1.f-smoothstep(.04f,.15f,length(d*float2(1.f,.22f))));
+}
 // The prepass writes depth. Color passes only read it, including alpha-masked surfaces.
 [earlydepthstencil]
 ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
@@ -879,6 +887,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         // the pane supplies the interior. Neither streaming nor distance
         // may substitute a painted room, silhouette or opaque proxy.
         pane.direct=glass;
+        pane.direct.rgb+=float3(.65f,.82f,1.f)*ShuttleCanopyRain(i);
         pane.reflection=float4(0,0,0,pane.direct.a);
         return pane;
     }
@@ -904,6 +913,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         ColorOut glass;
         glass.direct=float4(AuthorColor(s,sheen*glassTexture.rgb)*(.40f+.60f*edge)*(1.f+.4f*s.metallicBias)+emission,
             saturate(glassTexture.a*s.opacity.w*(crtGlass?.073f+.36f*edge+.12f*panelGlint:.085f+.53f*edge+.18f*sunGlint)));
+        if(!crtGlass)glass.direct.rgb+=float3(.65f,.82f,1.f)*ShuttleCanopyRain(i);
         glass.reflection=float4(0,0,0,glass.direct.a);
         return glass;
     }
@@ -1113,6 +1123,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
             reflection*=weight*detail;
         }
     }
+    color+=float3(.65f,.82f,1.f)*ShuttleCanopyRain(i);
     ColorOut output;output.direct=float4(color,saturate(alpha));output.reflection=float4(reflection,s.extra.y==2?saturate(alpha):(reflective?1:0));return output;
 }
 #endif

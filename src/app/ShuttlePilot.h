@@ -15,7 +15,7 @@ class ShuttlePilot {
 public:
     static constexpr uint32_t PropulsorCount=uint32_t(Vaisseaux::Lunaire::Mounts.size());
     enum class Setting : uint32_t {
-        LeftAngle,RightAngle,DeadZone,Color,Calibrate,ReactorLimit,FanRpm,FanRise,Seat,Count
+        LeftAngle,RightAngle,DeadZone,Color,Calibrate,ReactorLimit,FanRpm,FanRise,Seat,FlameVisual,NightTrim,NightHeadlights,Count
     };
 
     enum class Mixer : uint32_t {JetMin,JetMax,FanMin,FanMax,DustImpact,Ignition,DustDensity,Exterior,Count};
@@ -29,6 +29,9 @@ public:
     void SetCanopy(std::span<const ShuttleWake::Triangle> canopy) noexcept {canopy_=canopy;}
     const ShuttleWake& Wake() const noexcept {return wake_;}
     bool AvionicsOn() const noexcept {return avionics_;}
+    float FlameVisual() const noexcept {return .1f*flameVisual_;}
+    float NightTrim() const noexcept {return .01f*nightTrim_;}
+    float NightHeadlights() const noexcept {return .01f*nightHeadlights_;}
     uint32_t Craft() const noexcept {return uint32_t(craft_);}
 
     void ReadInput(const FrameInput&,const Pose*,const VrInputActions&);
@@ -79,6 +82,7 @@ private:
     std::array<int,2> offset_{};
     int deadZone_{10};
     int reactorLimit_{100},fanRpmSteps_{77},fanRiseTenths_{8},seat_{8};
+    int flameVisual_{30},nightTrim_{35},nightHeadlights_{100};
     // Separate airframes share the original flight controls and propulsion model.
     int craft_{1};
     float seatPosition_{8.f};
@@ -86,13 +90,13 @@ private:
     int theme_{};
     std::filesystem::path settingsPath_;
     bool settingsDirty_{};
-    std::array<int,16> factorySettings_{};
+    std::array<int,19> factorySettings_{};
     bool factoryReady_{};
     float dustTravel_{};
     std::array<int,2> rotorDirection_{};
     uint32_t rotorReversals_{};
     struct PersistentSetting {const char* key;int& value;int min,max;};
-    std::array<PersistentSetting,16> PersistentSettings() noexcept;
+    std::array<PersistentSetting,19> PersistentSettings() noexcept;
     void ApplyPropulsionSettings();
     void OverwriteFactory();
     Setting setting_{Setting::DeadZone};

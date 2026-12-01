@@ -220,6 +220,7 @@ cbuffer Frame:register(b0){
     float4 weatherPlayer,weatherParams;
     float4 weatherCenters[5],weatherHalves[5];
     float4 fireflies[10],fireflyScreenBounds[MaxViews];
+    float4 shuttleLamp[2],shuttleLampAxis[2],shuttleWash[4],shuttleWashAxis;
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];
     float4 dlssJitter;
@@ -404,6 +405,28 @@ uint RenderInstanceForRay(uint compactIndex){
 #define LightCount counts.z
 #define HasGlobalSun (lightBvhLayout.w!=0u)
 float SkyAmbient(){return nativeSky.z>0.f?nativeSky.w:1.f;}
+// Analytic local rotor column, shared by precipitation and the fog composite.
+float3 ShuttleWashAt(float3 p){
+    float3 flow=0.f;
+    [branch]if(shuttleWashAxis.w<=0.f)return flow;
+    [unroll]for(uint k=0u;k<4u;++k){
+        const float4 fan=shuttleWash[k];const float3 d=p-fan.xyz;
+        const float h=dot(d,shuttleWashAxis.xyz);const float3 radial=d-h*shuttleWashAxis.xyz;
+        const float radius=.48f+.12f*max(0.f,h);
+        const float gate=fan.w*saturate(1.f-dot(radial,radial)/(radius*radius))*smoothstep(-.2f,.2f,h)*(1.f-smoothstep(2.f,4.f,h));
+        flow+=gate*(shuttleWashAxis.xyz*1.6f+cross(shuttleWashAxis.xyz,radial)*sin(weatherParams.w*7.f+h*3.f+float(k))*1.4f);
+    }
+    return flow;
+}
+float ShuttleLampAt(float3 p){
+    float result=0.f;
+    [unroll]for(uint k=0u;k<2u;++k){
+        const float4 lamp=shuttleLamp[k];const float3 d=p-lamp.xyz;const float d2=dot(d,d);
+        const float cone=dot(d,shuttleLampAxis[k].xyz)*rsqrt(max(d2,.01f));
+        result+=lamp.w*smoothstep(shuttleLampAxis[k].w,min(1.f,shuttleLampAxis[k].w+.0005f),cone)*(1.f-smoothstep(25.f*25.f,36.f*36.f,d2))/(1.f+.025f*d2);
+    }
+    return result;
+}
 
 static const uint ClusterOverflow=0xffffffffu;
 

@@ -682,6 +682,15 @@ float Halton(uint32_t index,uint32_t base){
         c.forestFogBinding={forestFogTexture==Invalid?Invalid:Physical(textures[forestFogTexture].descriptor),
             uint32_t(std::lround(100.f*atmosphere.forestBarkSpecular)),
             betaSky?uint32_t(std::lround(100.f*std::clamp(atmosphere.forestFogAltitude,0.f,4.f))):0u,0u};
+        if(betaSky){
+            for(const auto& lamp:visualFrame.lights)if(lamp.id>=0x75003100u&&lamp.id<=0x75003101u){
+                const auto i=lamp.id-0x75003100u;
+                c.shuttleLamp[i]={lamp.position.x,lamp.position.y,lamp.position.z,lamp.power/10500.f};
+                c.shuttleLampAxis[i]={lamp.direction.x,lamp.direction.y,lamp.direction.z,lamp.outerCos};
+            }
+            c.shuttleWashAxis=xr.input.shuttleWashAxis;
+            for(size_t i=0;i<4;++i)c.shuttleWash[i]=xr.input.shuttleWash[i];
+        }
         // Exactly ten local flights during the unlit horizon interval. Publish
         // only the glowing subset; typically one or two, no dynamic lights.
         const float heightAboveGround=xr.input.head.p.y-xr.input.forestGroundY;

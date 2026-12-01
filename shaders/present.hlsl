@@ -641,6 +641,9 @@ Present Tonemap(Out i){
             const float vertical=rcp(1.f+.30f*h*h)*(1.f-smoothstep(9.f,16.f,h));
             // Local optical budget: stable world noise, soft viewer-distance fade.
             if(nativeSky.z>0.f)horizontal*=1.f-smoothstep(80.f,110.f,d);
+            if(shuttleWashAxis.w>0.f&&d<8.f){
+                const float3 wash=ShuttleWashAt(p);horizontal*=1.f-.65f*saturate(length(wash));
+            }
             density+=vertical*horizontal;
         }
         }
@@ -648,6 +651,19 @@ Present Tonemap(Out i){
         const float tone=forestFogStyle.x;
         const float grey=lerp(lerp(.018f,.075f,tone),lerp(.13f,.68f,tone),daylight)*SkyAmbient();
         color=lerp(color,grey.xxx,opacity);
+        // Bounded, near-field scatter from the two narrow roof beams. The
+        // opaque scene depth clips the interval; no volumetric pass/grid.
+        [branch]if(shuttleLamp[0].w+shuttleLamp[1].w>0.f){
+            const float endBeam=min(segmentMeters,36.f);
+            float scatter=0.f;
+            [unroll]for(uint j=0u;j<4u;++j){
+                const float d=endBeam*(float(j)+.5f)/4.f;
+                const float3 p=origin+direction*d;
+                const float h=abs(max(0.f,p.y-forestAtmosphere.w)-fogAltitude);
+                scatter+=ShuttleLampAt(p)/(1.f+.30f*h*h);
+            }
+            color+=float3(.72f,.85f,1.f)*min(.55f,.055f*endBeam*forestAtmosphere.x*scatter);
+        }
     }
     [branch]if(fixedWorld&&forestFogBinding.w!=0u)
         color=FireflyComposite(color,uv,fieldRay,distance,z>0.f,i.view);
