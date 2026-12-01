@@ -2769,7 +2769,11 @@ static int RunVehicleVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,Inp
     std::optional<BookSession> fables;
     if(street){
         const float x=bounds.x-11.8f,z=bounds.y+16.7f;
-        fables.emplace(scene,XMFLOAT3{x,bounds.z+street->Height(x,z),z});
+        try{fables.emplace(scene,XMFLOAT3{x,bounds.z+street->Height(x,z),z});}
+        catch(const AssetImportError& error){
+            const auto line=std::string("fables_import_failed reason=")+error.what()+"\r\n";
+            DiagnosticLine(line.c_str());
+        }
     }
     MarkDiagnosticStartupProgress();
     TerrBenchPlantProducer forest(false);

@@ -22,6 +22,16 @@ $destination = Join-Path $cache ("$Vehicle-" + $hash)
 $files = @($package.Model)
 if ($package.Rig) { $files += $package.Rig }
 
+if ($Vehicle -eq 'book' -and (Test-Path -LiteralPath $destination -PathType Container)) {
+    $expected = (Get-Content -LiteralPath $hashSource -Raw | ConvertFrom-Json).sha256
+    $cachedBook = Join-Path $destination $package.Model
+    if (!(Test-Path -LiteralPath $cachedBook -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $cachedBook -Algorithm SHA256).Hash -ine $expected) {
+        Write-Host '[OASIS LAB] Cache du livre invalide, reconstruction.'
+        $destination += '-' + [guid]::NewGuid().ToString('N')
+    }
+}
+
 if (!(Test-Path -LiteralPath $destination -PathType Container)) {
     $temporary = Join-Path $cache ([guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $temporary -Force | Out-Null

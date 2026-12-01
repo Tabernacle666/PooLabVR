@@ -61,10 +61,20 @@ static std::wstring Wide(const char* s) {
     MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s,-1,result.data(),n); result.pop_back(); return result;
 }
 struct Document {
+    std::vector<std::byte> embedded;
     cgltf_data* data{};
     explicit Document(const std::wstring& path) {
         cgltf_options options{}; auto name=Utf8(path);
-        if(cgltf_parse_file(&options,name.c_str(),&data)!=cgltf_result_success) AssetFail("glTF 2.0 parse");
+        cgltf_result parsed;
+        if(std::filesystem::path(path).extension()==L".glb"){
+            // Keep the GLB buffer alive for cgltf and open the Windows path as UTF-16.
+            embedded=ReadBytes(path);
+            parsed=cgltf_parse(&options,embedded.data(),embedded.size(),&data);
+        }else parsed=cgltf_parse_file(&options,name.c_str(),&data);
+        if(parsed!=cgltf_result_success){
+            const auto message="glTF 2.0 parse code="+std::to_string(int(parsed))+" path="+name;
+            AssetFail(message.c_str());
+        }
         if(cgltf_load_buffers(&options,data,name.c_str())!=cgltf_result_success){cgltf_free(data);data=nullptr;AssetFail("glTF buffers");}
         if(cgltf_validate(data)!=cgltf_result_success){cgltf_free(data);data=nullptr;AssetFail("glTF structure");}
     }
