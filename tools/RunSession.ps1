@@ -50,6 +50,9 @@ try {
     if ($vehicleSession) {
         $env:OASIS_VEHICLE = $Vehicle
         $stage = Join-Path $PSScriptRoot 'StageVehicle.ps1'
+        $phase = 'preparation du lampadaire'
+        $lamp = & $stage -Vehicle lamp
+        $env:OASIS_LAMP_GLB = $lamp.Model
         if ($Vehicle -eq 'all') {
             foreach ($kind in @('bike','bigred','truck')) {
                 $phase = "preparation du vehicule $kind"

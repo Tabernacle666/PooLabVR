@@ -11,16 +11,52 @@
 
 namespace OASIS::VehicleLab {
 
-inline SceneData LoadVehicleModel(const wchar_t* variable) {
+inline SceneData LoadVehicleModel(const wchar_t* variable,bool liveRig=true) {
     const DWORD count=GetEnvironmentVariableW(variable,nullptr,0);
     if(!count)Fail("Vehicle GLB absent from launcher");
     std::wstring path(count,L'\0');
     const DWORD length=GetEnvironmentVariableW(variable,path.data(),count);
     if(!length||length>=count)Fail("Vehicle model path");
     path.resize(length);
-    auto model=LoadSceneGLTF(path,false,true);
+    auto model=LoadSceneGLTF(path,false,liveRig);
     if(model.objects.empty())Fail("Vehicle GLB has no visible parts");
     return model;
+}
+
+inline std::array<XMFLOAT3,5> VehicleLampSites(XMFLOAT4 bounds) {
+    constexpr float edge=4750.f;
+    return {{{bounds.x,bounds.z,bounds.y},
+             {bounds.x-edge,bounds.z,bounds.y-edge},{bounds.x-edge,bounds.z,bounds.y+edge},
+             {bounds.x+edge,bounds.z,bounds.y-edge},{bounds.x+edge,bounds.z,bounds.y+edge}}};
+}
+
+inline void InstallVehicleLamps(SceneData& scene,const std::array<XMFLOAT3,5>& sites) {
+    auto lamp=LoadVehicleModel(L"OASIS_LAMP_GLB",false);
+    for(size_t i=0;i<lamp.materialNames.size();++i)
+        if(lamp.materialNames[i]=="ampoule_ambre")
+            lamp.materials[i].emissionMetallic={4.f,1.42f,.21f,0.f};
+    const auto registered=scene.mg2ForestParts.size();
+    const auto offsets=AppendRigidAsset(scene,lamp);
+    scene.mg2ForestParts.resize(registered);
+    for(const auto& site:sites){
+        for(auto object:lamp.objects){
+            object.mesh+=offsets.firstMesh;
+            object.material+=offsets.firstMaterial;
+            object.current.p=Add(object.current.p,site);
+            object.previous=object.current;
+            scene.objects.push_back(object);
+        }
+        SceneLight light;
+        light.position=Add(site,{.886f,3.565f,0.f});
+        light.direction={0.f,-1.f,0.f};
+        light.color={1.f,.57f,.24f};
+        light.power=120.f;
+        light.radius=18.f;
+        light.outerCos=.50f;
+        light.innerCos=.82f;
+        light.flags=0u;
+        scene.lights.push_back(light);
+    }
 }
 
 class VehicleYard {
@@ -341,13 +377,13 @@ public:
         const bool all=!std::wcscmp(model,L"all");
         if(all||!std::wcscmp(model,L"bike"))
             slots_.push_back(std::make_unique<Vehicle<BikeSession>>(scene,bounds,
-                all?L"OASIS_BIKE_GLB":L"OASIS_VEHICLE_GLB","bike",demo,bounds.x-(all?12.f:0.f),bounds.y));
+                all?L"OASIS_BIKE_GLB":L"OASIS_VEHICLE_GLB","bike",demo,bounds.x-(all?12.f:0.f),bounds.y+(demo?0.f:4.f)));
         if(all||!std::wcscmp(model,L"bigred"))
             slots_.push_back(std::make_unique<Vehicle<BigRedSession>>(scene,bounds,
-                all?L"OASIS_BIGRED_GLB":L"OASIS_VEHICLE_GLB","bigred",demo,bounds.x,bounds.y));
+                all?L"OASIS_BIGRED_GLB":L"OASIS_VEHICLE_GLB","bigred",demo,bounds.x,bounds.y+(demo?0.f:4.f)));
         if(all||!std::wcscmp(model,L"truck"))
             slots_.push_back(std::make_unique<Vehicle<TruckSession>>(scene,bounds,
-                all?L"OASIS_TRUCK_GLB":L"OASIS_VEHICLE_GLB","truck",demo,bounds.x+(all?12.f:0.f),bounds.y));
+                all?L"OASIS_TRUCK_GLB":L"OASIS_VEHICLE_GLB","truck",demo,bounds.x+(all?12.f:0.f),bounds.y+(demo?0.f:4.f)));
         if(slots_.empty())Fail("Vehicle not connected");
         if(!all&&slots_.front()->Mounted())rider_=slots_.front().get();
         footPose_=OnFoot({0.,0.,bounds.x,bounds.y,0.},bounds.z+1.55f);
