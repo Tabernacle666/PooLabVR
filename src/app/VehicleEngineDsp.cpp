@@ -33,13 +33,23 @@ constexpr EngineSoundProfile BigRed250{
     .57f, .034f, {.28f, .112f, .76f}, .14f, .031f, {.22f, .100f, .82f},
     .17f, .024f, 640.f, .015f, .72f, .67f, 17.f, 7800.f
 };
-constexpr EngineSoundProfile Ford300{
+constexpr EngineSoundProfile L6_japan{
     {6, {1, 5, 3, 6, 2, 4}, {}, {.15f, .07f, .01f, .02f, .08f, .16f},
      4.9f, .1016f, 40.f, 137.f, 364.f, 172.f, .23f, 178.f},
     {.32f, .043f, .0061f, .14f, .064f, .44f},
     {.24f, .039f, .0016f, .15f, .054f, .16f},
     1.05f, .054f, {.38f, .145f, .27f}, .18f, .049f, {.29f, .128f, .44f},
     1.28f, .054f, 615.f, .080f, 2.7f, 4.5f, 49.f, 4450.f
+};
+
+// Include the unequal paths from the two three-cylinder manifolds to the Y-pipe merge.
+constexpr EngineSoundProfile Ford300{
+    {6, {1, 5, 3, 6, 2, 4}, {}, {.09f, .03f, .06f, .81f, .75f, .87f},
+     4.9f, .1016f, 40.f, 137.f, 364.f, 136.f, .34f, 178.f},
+    {.39f, .052f, .0076f, .18f, .064f, .55f},
+    {.29f, .047f, .0024f, .19f, .054f, .23f},
+    1.73f, .054f, {.51f, .176f, .58f}, .27f, .049f, {.38f, .156f, .66f},
+    1.72f, .054f, 615.f, .080f, 1.5f, .8f, 63.f, 4200.f
 };
 
 float Area(float diameter) {
@@ -95,6 +105,7 @@ const EngineSoundProfile& EngineProfile(EngineModel model) {
         case EngineModel::XL500R: return XL500R;
         case EngineModel::BigRed250: return BigRed250;
         case EngineModel::Ford300: return Ford300;
+        case EngineModel::L6_japan: return L6_japan;
     }
     return XL500R;
 }

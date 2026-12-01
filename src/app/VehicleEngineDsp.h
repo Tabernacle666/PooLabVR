@@ -6,7 +6,7 @@
 
 namespace OASIS::VehicleLab {
 
-enum class EngineModel { XL500R, BigRed250, Ford300 };
+enum class EngineModel { XL500R, BigRed250, Ford300, L6_japan };
 
 struct EngineTelemetry {
     float rpm{};

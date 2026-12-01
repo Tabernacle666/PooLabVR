@@ -24,10 +24,10 @@ struct TruckDynamics {
     void Step(const Ford::Controls& input,double minX,double maxX,double minZ,double maxZ){
         constexpr double mass=1720.;
         constexpr double inertia=.84;
-        constexpr double limit=4450./RpmPerRadSecond;
+        constexpr double limit=4200./RpmPerRadSecond;
         constexpr std::array curve{
-            TorquePoint{700.,135.}, TorquePoint{1200.,249.}, TorquePoint{2000.,325.},
-            TorquePoint{3200.,315.}, TorquePoint{4250.,240.}
+            TorquePoint{700.,135.}, TorquePoint{1200.,275.}, TorquePoint{2000.,352.5},
+            TorquePoint{3400.,314.2}, TorquePoint{3900.,260.}, TorquePoint{4200.,205.}
         };
         gear=input.gear;
         const double ratio=TruckGearRatio(gear)*TruckFinal;
@@ -35,7 +35,7 @@ struct TruckDynamics {
         const auto free=FreeCrank(engine,Idle,input.throttle,TorqueAt(curve,Rpm()),
             inertia,12.,.062,1.2,4.6,limit,TruckTick);
         engine=free.speed;
-        combustionLoad=free.combustion/325.;
+        combustionLoad=free.combustion/352.5;
         CoupleCrank(engine,speed,ratio,Ford::axleZ,inertia,mass,355.*(1.-input.clutch),TruckTick);
         const double resistance=10500.*input.brake+144.+.8*speed*speed;
         const double next=ApplyRoadResistance(speed,resistance,mass,TruckTick);
