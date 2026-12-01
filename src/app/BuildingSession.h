@@ -151,6 +151,7 @@ public:
     size_t ResidentRoomDecor()const{return roomDecor_.size();}
     size_t ResidentKeyboards()const;
     void WriteLeanInventory(const Mg2Catalog&)const;
+    void WriteFreeplayInventory()const;
     void SetGround(const BuildingGround& ground){ground_=&ground;}
     void ContinueWalk(const BuildingSession* previous);
     void AppendLights(std::vector<SceneLight>&,uint32_t beaconStep=0u)const;

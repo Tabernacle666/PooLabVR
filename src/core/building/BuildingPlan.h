@@ -22,6 +22,15 @@ inline constexpr uint32_t PlacementRecipeRevision=3u;
 enum class Action : uint8_t { Regenerate, Approve, Unlock };
 enum class Use : uint8_t { Office, Meeting, Reception, Research, Service, Machine, Penthouse,
     Lobby, Shop, Concierge, Gym, Spa, Sauna, Kitchen, Lounge, Suite, Maintenance };
+// FREEPLAY restores only the canonical rear work programmes. Hidden
+// service/maintenance, basement and leisure recipes are not resurrected.
+inline constexpr bool FreeplayRearWork(Use use){
+    switch(use){
+    case Use::Office: case Use::Meeting: case Use::Reception: case Use::Research:
+    case Use::Shop: case Use::Concierge: case Use::Penthouse: return true;
+    default: return false;
+    }
+}
 enum class Material : uint8_t {
     Concrete, Metal, Wall, Floor, Glass, Wood, Lamp, Safety, Cable,
     Ceiling, BlackCeiling, Sage, Sand, Mist, Lilac, Cherry, Moulding,

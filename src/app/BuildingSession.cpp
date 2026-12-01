@@ -466,6 +466,99 @@ void BuildingSession::WriteLeanInventory(const Mg2Catalog& catalog)const{
         DiagnosticLine(line);
     }
 }
+// Exhaustive startup audit, requested by the architectural benchmark
+// only. No new per-frame sampling or user play-through is required.
+void BuildingSession::WriteFreeplayInventory()const{
+    std::unordered_set<uint64_t> roomIds,partIds;
+    size_t duplicateRooms=0,duplicateParts=0,unboundRear=0;
+    for(const auto& current:sectors_){
+        const auto& sector=*current;
+        const auto& intact=*sources_.at(size_t(sector.level+1));
+        const auto* planned=plan_.At(sector.level);
+        if(!planned)continue;
+        std::unordered_set<uint64_t> generated,sourceRooms;
+        std::unordered_map<uint64_t,size_t> linked,sourceLinked,mounts,lights,fixtures,doors,decor,work;
+        std::array<size_t,4> panes{},unlinked{};
+        for(const auto& r:intact.rooms)sourceRooms.insert(r.id);
+        for(const auto& p:intact.parts)
+            if(p.facade&&p.material==Material::Glass&&p.paneRoom)++sourceLinked[p.paneRoom];
+        for(const auto& r:sector.rooms){
+            generated.insert(r.id);
+            if(!roomIds.insert(r.id).second)++duplicateRooms;
+            const auto found=roomDecor_.find(r.id);
+            if(found!=roomDecor_.end())decor[r.id]=found->second.handles.size();
+        }
+        std::unordered_map<uint64_t,uint64_t> roomByPart;
+        for(const auto& p:sector.parts){
+            if(!partIds.insert(p.id).second)++duplicateParts;
+            if(p.room){
+                roomByPart.emplace(p.id,p.room);
+                if(p.ceilingFixture)++fixtures[p.room];
+                if(p.officeDoor)++doors[p.room];
+            }
+            if(!p.facade||p.material!=Material::Glass)continue;
+            const float x=(p.bounds.lo.x+p.bounds.hi.x)*.5f;
+            const float z=(p.bounds.lo.z+p.bounds.hi.z)*.5f;
+            const int side=z<=.45f?0:z>=definition_.depth-.45f?1:
+                x<=.45f?2:x>=definition_.width-.45f?3:-1;
+            if(side<0)continue;
+            ++panes[size_t(side)];
+            if(p.paneRoom&&generated.contains(p.paneRoom))++linked[p.paneRoom];
+            else ++unlinked[size_t(side)];
+        }
+        for(const auto& m:sector.mounts)if(m.room){
+            ++mounts[m.room];
+            const auto found=worktops_.find(m.host);
+            if(found!=worktops_.end())++work[m.room];
+        }
+        for(const auto& l:sector.lights){
+            const auto found=roomByPart.find(l.liveHost?l.liveHost:l.host);
+            if(found!=roomByPart.end())++lights[found->second];
+        }
+        for(const auto& r:planned->rooms){
+            const bool rear=r.bounds.front>.65f;
+            const bool authored=sourceRooms.contains(r.id),present=generated.contains(r.id);
+            const char* reason="generated";
+            if(!authored){
+                if(sector.level<0)reason="basement";
+                else if(rear&&(r.bounds.back<definition_.depth-.65f||!FreeplayRearWork(r.use)))reason="rear_scope";
+                else{
+                    float width=0.f;
+                    for(const auto band:GlyphBands(definition_,sector.level))
+                        width=std::max(width,std::min(r.bounds.right,band.right)-std::max(r.bounds.left,band.left));
+                    reason=(definition_.letter=='A'||definition_.letter=='S')&&
+                        width*definition_.xScale<1.65f?"glyph_clip":"no_glazing";
+                }
+            }else if(!present)reason="not_current";
+            else if(!sourceLinked[r.id])reason="no_source_pane_binding";
+            else if(!linked[r.id])reason="no_current_pane_binding";
+            if(rear&&authored&&!sourceLinked[r.id])++unboundRear;
+            char line[512];
+            std::snprintf(line,sizeof(line),
+                "freeplay_room letter=%llu level=%d facade=%s room=%llu use=%u planned=1 generated=%u present=%u "
+                "source_panes=%zu panes=%zu mount_hosts=%zu worktops=%zu decor_routes=%zu fixtures=%zu lights=%zu doors=%zu reason=%s\r\n",
+                static_cast<unsigned long long>(definition_.id),sector.level,rear?"rear":"front",
+                static_cast<unsigned long long>(r.id),unsigned(r.use),unsigned(authored),unsigned(present),
+                sourceLinked[r.id],linked[r.id],mounts[r.id],work[r.id],decor[r.id],
+                fixtures[r.id],lights[r.id],doors[r.id],reason);
+            DiagnosticLine(line);
+        }
+        char line[384];
+        std::snprintf(line,sizeof(line),
+            "freeplay_panes letter=%llu level=%d front=%zu front_unlinked=%zu rear=%zu rear_unlinked=%zu "
+            "west=%zu west_unlinked=%zu east=%zu east_unlinked=%zu\r\n",
+            static_cast<unsigned long long>(definition_.id),sector.level,panes[0],unlinked[0],panes[1],unlinked[1],
+            panes[2],unlinked[2],panes[3],unlinked[3]);
+        DiagnosticLine(line);
+    }
+    char line[256];
+    std::snprintf(line,sizeof(line),
+        "freeplay_identity letter=%llu rooms=%zu parts=%zu duplicate_rooms=%zu duplicate_parts=%zu rear_source_unbound=%zu\r\n",
+        static_cast<unsigned long long>(definition_.id),roomIds.size(),partIds.size(),
+        duplicateRooms,duplicateParts,unboundRear);
+    DiagnosticLine(line);
+}
+
 void BuildingSession::PrepareRooms(WorldRegistry& world,XMFLOAT3 from,XMFLOAT3 to,
                                    std::optional<XMFLOAT3> forward,float farMeters){
     const auto a=Local(from),b=Local(to);

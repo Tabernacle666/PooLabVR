@@ -2936,6 +2936,8 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 DiagnosticLine(architectureBench?"freeplay_architecture mode=benchmark\r\n":
                     "freeplay_architecture mode=live\r\n");
                 PrepareArchitecturalBenchmark(*campusScene,world,*building);
+                if(architectureBench)
+                    for(const auto& letter:building->Letters())letter->WriteFreeplayInventory();
                 MarkDiagnosticStartupProgress();
             }else if(architectureFreeplay)
                 DiagnosticLine("freeplay_architecture mode=live fallback=no_mg2_catalog\r\n");

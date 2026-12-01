@@ -545,8 +545,11 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
         }
     }
     for(Room room:floor.rooms){
-        // Fixed street-facing content scope; no view-dependent substitute.
-        if(l<0||room.bounds.front>.65f)continue;
+        // Preserve the street-facing scope. Extend only to independently
+        // authored rear work rooms, never to hidden technical programmes.
+        if(l<0)continue;
+        const bool rear=room.bounds.front>.65f;
+        if(rear&&(room.bounds.back<d.depth-.65f||!FreeplayRearWork(room.use)))continue;
         if(d.letter=='A'||d.letter=='S'){
             auto retained=room.bounds;
             float width=0.f;
@@ -561,10 +564,15 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
         const bool glazed=std::any_of(sector.parts.begin(),sector.parts.end(),[&](const Part& pane){
             if(!pane.facade||pane.material!=Material::Glass)return false;
             const auto& q=pane.bounds;
-            return (q.lo.z+q.hi.z)*.5f<=.45f&&std::min(b.right,q.hi.x)>std::max(b.left,q.lo.x);
+            const float z=(q.lo.z+q.hi.z)*.5f;
+            const float overlap=std::min(b.right,q.hi.x)-std::max(b.left,q.lo.x);
+            // Rear test uses the real rear pane and the already clipped
+            // room frontage. A sliver removed by glyph clipping is not a bay.
+            return rear?(z>=d.depth-.45f&&overlap>=.001f):
+                        (z<=.45f&&overlap>0.f);
         });
         if(!glazed)continue;
-        const bool back=b.front>6.f;
+        const bool back=rear;
         const float door=b.left+std::max(.93f,.65f/d.xScale);
         const float wallZ=back?b.front:b.back-.11f;
         const auto roomBase=id+uint64_t(room.id&0xffffu)*1024;
@@ -637,7 +645,7 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
         }
         const size_t finishBegin=sector.parts.size();
         a.FloorFinish(b,y+.006f,y+.018f,floorFinish,false);
-        if(l==0&&(room.use==Use::Lobby||room.use==Use::Concierge))
+        if(l==0&&!back&&(room.use==Use::Lobby||room.use==Use::Concierge))
             for(size_t i=finishBegin;i<sector.parts.size();++i)sector.parts[i].hallFloor=true;
         sector.mounts.push_back({floorHost,room.id,b,y+.018f});
         a.Layer(b,ceiling,ceiling+.05f,penthouse?Material::BlackCeiling:Material::Ceiling);
