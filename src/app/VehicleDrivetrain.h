@@ -28,15 +28,16 @@ struct CrankStep {
 
 inline CrankStep FreeCrank(double speed,double idle,double throttle,double fullTorque,
                             double inertia,double friction,double viscous,double pumping,
-                            double idleGain,double limit,double tick) {
+                            double idleGain,double limit,double tick,
+                            bool fires=true,double auxiliaryDrag=0.) {
     const double opening=std::clamp(throttle,0.,1.);
     const double frictionTorque=friction+viscous*speed;
     const double pumpingTorque=(1.-opening)*pumping*std::max(0.,speed-idle);
     const double idleTorque=std::clamp(friction+viscous*idle+idleGain*(idle-speed),
                                        0.,friction+viscous*idle+fullTorque*.45);
     const double governor=std::clamp((limit-speed)*RpmPerRadSecond/220.,0.,1.);
-    const double combustion=opening*fullTorque*governor+idleTorque*(1.-opening);
-    const double next=speed+(combustion-frictionTorque-pumpingTorque)*tick/inertia;
+    const double combustion=fires?(opening*fullTorque*governor+idleTorque*(1.-opening)):0.;
+    const double next=speed+(combustion-frictionTorque-pumpingTorque-auxiliaryDrag)*tick/inertia;
     return {std::max(0.,next),combustion};
 }
 

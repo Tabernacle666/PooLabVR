@@ -65,9 +65,21 @@ class BigRedSession final : private ATC::RigSink {
         poses_[i].pose={Vector(pose.position),Quaternion(pose.orientation)};
         poses_[i].scale=Vector(scale);
     }
-    void Headlamp(std::string_view,ATC::Pose,int) override {
-        // The GLB beam follows the detachable lamp through SceneAnimation.
-        // AdjustLight gates the render light independently of the bulb mesh.
+    float HeadlampLevel() const {
+        if(!vehicle_.engineRunning)return handLamp_?.12f:0.f;
+        const double rpm=vehicle_.Rpm();
+        const double voltage=std::clamp(rpm/4000.,0.,1.);
+        const double intensity=voltage*std::sqrt(voltage);
+        const double belowIdle=std::clamp((AtcDynamics::idleRpm-rpm)/140.,0.,1.);
+        const double pulse=.55+.45*std::sin(rpm*Elapsed()*.031+.7*std::sin(Elapsed()*79.));
+        return float(intensity*(1.-belowIdle*pulse*.85));
+    }
+    void Headlamp(std::string_view,ATC::Pose,int level) override {
+        if(!level)return;
+        // Scale the emissive filament's visible area with the light output.
+        const double scale=std::max(.001,std::sqrt(double(HeadlampLevel())));
+        LocalScale(level==2?"ATC_HEADLAMP_FILAMENT_HIGH":"ATC_HEADLAMP_FILAMENT_LOW",
+                   {scale,scale,scale});
     }
     ATC::Vehicle Feedback(double radians=0.) const {
         ATC::Vehicle state;
@@ -205,8 +217,9 @@ public:
         headlampNode_=Node("ATC_HEADLAMP_BEAM");
         for(auto& light:scene.lights)
             if(light.animationNode==headlampNode_){
-                light.radius=38.f;
-                light.color={1.f,.78f,.51f};
+                light.radius=27.f;
+                light.power=360.f;
+                light.color={1.f,.60f,.25f};
                 light.outerCos=.87f;
                 light.innerCos=.96f;
             }
@@ -279,6 +292,7 @@ public:
             light.power=0.f;
             light.flags=0;
         }
+        light.power*=HeadlampLevel();
     }
     void Start(){running_=true;}
     bool Complete() const{return demo_&&ticks_>=unsigned(AtcDemoSeconds/AtcDynamics::Tick);}

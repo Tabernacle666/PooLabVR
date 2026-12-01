@@ -3,6 +3,7 @@
 #include "VehicleDrivetrain.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace OASIS::VehicleLab {
 
@@ -33,12 +34,45 @@ struct AtcDynamics {
     static constexpr double Pi=3.14159265358979323846;
     static constexpr double Tick=1./120.;
     static constexpr double radius=.3175;
-    static constexpr double idle=1400.*Pi/30.;
+    static constexpr double idleRpm=920.;
+    static constexpr double redlineRpm=7800.;
+    static constexpr double idle=idleRpm/RpmPerRadSecond;
     double x{},z{},yaw{},speed{},engine{idle},combustionLoad{};
     AtcGear gear{AtcGear::Neutral};
 
     bool engineRunning{true};
     double shiftClutch{1.};
+
+    // Timers count only while operating in their respective range.
+    struct Ignition {
+        std::uint32_t seed{0x9e3779b9u};
+        double idleWait{Wait(3.,8.)}, redlineWait{Wait(1.,7.)};
+        double missedCycle{};
+
+        double Wait(double min,double max) {
+            seed^=seed<<13;
+            seed^=seed>>17;
+            seed^=seed<<5;
+            return std::lerp(min,max,double(seed)/4294967296.);
+        }
+
+        bool Fires(double rpm,double throttle) {
+            if(missedCycle>0.){
+                missedCycle-=Tick;
+                return false;
+            }
+            const bool atIdle=throttle<.04&&std::abs(rpm-idleRpm)<130.;
+            const bool atRedline=throttle>.5&&rpm>=.95*redlineRpm;
+            if(atIdle&&(idleWait-=Tick)<=0.){
+                idleWait=Wait(3.,8.)-120./rpm;
+            }else if(atRedline&&(redlineWait-=Tick)<=0.){
+                redlineWait=Wait(1.,7.)-120./rpm;
+            }else return true;
+            // One skipped combustion cycle on the four-stroke single.
+            missedCycle=120./rpm-Tick;
+            return false;
+        }
+    } ignition;
 
     void SetEngine(bool enabled) {
         if (engineRunning != enabled) {
@@ -46,6 +80,7 @@ struct AtcDynamics {
             engine = enabled ? idle : 0.;
             combustionLoad = 0.;
             shiftClutch = 1.;
+            ignition.missedCycle=0.;
         }
     }
 
@@ -54,9 +89,9 @@ struct AtcDynamics {
     double Step(AtcCommand input,double minX,double maxX,double minZ,double maxZ) {
         constexpr double mass=266.;
         constexpr double inertia=.09;
-        constexpr double limit=7800./RpmPerRadSecond;
+        constexpr double limit=redlineRpm/RpmPerRadSecond;
         constexpr std::array curve{
-            TorquePoint{1200.,5.4}, TorquePoint{2200.,7.4}, TorquePoint{3000.,15.},
+            TorquePoint{1200.,12.5}, TorquePoint{2200.,14.}, TorquePoint{3000.,15.},
             TorquePoint{4700.,22.}, TorquePoint{6300.,21.}, TorquePoint{7750.,18.}
         };
         if(gear!=input.gear)shiftClutch=0.;
@@ -67,12 +102,21 @@ struct AtcDynamics {
         const double reduction=AtcReduction(gear)*(gear==AtcGear::Reverse?-1.:1.);
         const double before=speed;
         if(engineRunning){
-            const auto free=FreeCrank(engine,idle,input.throttle,TorqueAt(curve,Rpm()),
-                inertia,1.15,.006,.24,1.4,limit,Tick);
+            const double rpm=Rpm();
+            const bool lowRange=gear==AtcGear::Reverse||gear==AtcGear::SuperLow||gear==AtcGear::First;
+            // Selector and wet-clutch drag rise during engagement. The centrifugal
+            // clutch still opens below take-up speed, so the ATC stays put at idle.
+            const double takeUpDrag=lowRange?5.5*(1.-shiftClutch)*(1.-Clamp((rpm-idleRpm)/600.,0.,1.)):0.;
+            const bool fires=ignition.Fires(rpm,input.throttle);
+            // Intake vacuum falls rapidly as the throttle opens.
+            const double closed=1.-Clamp(input.throttle,0.,1.);
+            const double pumping=.24*closed*closed*closed;
+            const auto free=FreeCrank(engine,idle,input.throttle,TorqueAt(curve,rpm),
+                inertia,1.15,.006,pumping,.34,limit,Tick,fires,takeUpDrag);
             engine=free.speed;
             combustionLoad=free.combustion/22.;
             const double backDrivenRpm=speed*reduction/radius*RpmPerRadSecond;
-            const double engagement=Clamp((std::max(Rpm(),backDrivenRpm)-1650.)/950.,0.,1.);
+            const double engagement=Clamp((std::max(Rpm(),backDrivenRpm)-1250.)/1200.,0.,1.);
             CoupleCrank(engine,speed,reduction,radius,inertia,mass,29.*engagement*shiftClutch,Tick);
         }
         const double resist=38.+.58*speed*speed+1400.*input.front+850.*input.rear;
