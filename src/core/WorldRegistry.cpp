@@ -402,6 +402,35 @@ const GpuSceneCache& WorldRegistry::ArchitecturalRenderCut(){
         std::vector<GpuTileKey> old;
         for(const auto& [key,tile]:architecturalRenderCut_.ResidentTiles())old.push_back(key);
         for(const auto& key:old)architecturalRenderCut_.RemoveTile(key);
+    }else{
+        // A canonical batch can move identities between several dirty tiles
+        // (including swaps). The derived cache still owns their old routes.
+        // Retire departures from ALL dirty origins before projecting any
+        // destination, regardless of the dirty set's spatial sort order.
+        // Keep untouched tiles and surviving slots; no global cache reset.
+        for(const auto& key:cache_.ForestDirtyTiles()){
+            const auto prior=architecturalRenderCut_.ResidentTiles().find(key);
+            if(prior==architecturalRenderCut_.ResidentTiles().end())continue;
+            const auto current=source.find(key);
+            if(current==source.end()){
+                architecturalRenderCut_.RemoveTile(key);
+                continue;
+            }
+            const auto departed=[&](const GpuResidentTileObject& object){
+                if(!object.identity||current->second.byIdentity.contains(object.identity))return false;
+                uint32_t index{};
+                const auto* owner=cache_.FindResidentOwner(object.identity,index);
+                // Architectural aggregate identities have no canonical
+                // owner; their normal validity/substitution path is below.
+                return owner&&!(owner->key==key);
+            };
+            if(std::none_of(prior->second.objects.begin(),prior->second.objects.end(),departed))continue;
+            GpuResidentTile retained{};retained.key=key;
+            for(const auto& object:prior->second.objects)
+                if(object.identity&&!departed(object))retained.objects.push_back(object);
+            if(retained.objects.empty())architecturalRenderCut_.RemoveTile(key);
+            else architecturalRenderCut_.UpsertTile(std::move(retained));
+        }
     }
     size_t active=0,descendants=0;
     const auto project=[&](GpuTileKey key){
