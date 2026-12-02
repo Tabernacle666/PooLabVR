@@ -156,6 +156,8 @@ public:
 
     uint32_t StaticCount() const noexcept { return uint32_t(instances_.size()); }
     uint64_t ContentGeneration() const noexcept { return contentGeneration_; }
+    uint64_t FloraRevision()const noexcept{return floraRevision_;}
+    void SetFloraRevision(uint64_t revision)noexcept{floraRevision_=revision;}
     std::span<const GpuInstance> StaticInstances() const noexcept { return instances_; }
     const GpuSceneCacheStats& Stats() const noexcept { return stats_; }
 
@@ -174,7 +176,7 @@ private:
     double tileViewerX_{},tileViewerZ_{};
     std::array<std::vector<GpuSceneDirtyRange>, FrameSlots> pending_;
     GpuSceneCacheStats stats_{};
-    uint64_t contentGeneration_{};
+    uint64_t contentGeneration_{},floraRevision_{};
 
     void MarkRange(uint32_t first, uint32_t count);
     void RefreshGeneration();

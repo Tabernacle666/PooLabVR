@@ -96,6 +96,7 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"forest_fruit_density",0.f,1.f,.05f,nullptr,&AtmosphereSettings::fruitDensity,true},
     {"broadleaf_fullness",0.f,1.f,.05f,nullptr,&AtmosphereSettings::broadleafFullness,true},
     {"broadleaf_blade_size",.15f,1.5f,.05f,nullptr,&AtmosphereSettings::broadleafBladeSize,true},
+    {"broadleaf_regression",0.f,1.f,.05f,nullptr,&AtmosphereSettings::broadleafRegression,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -755,7 +756,10 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         line(1,fps>=0.f?fmt(fps,1):"-");
         if(feature==OrbitFeature::FirShare||feature==OrbitFeature::SpruceShare){
             line(2,"FEUILLUS %");line(3,fmt(100.f*std::max(0.f,1.f-atmosphere.firShare-atmosphere.spruceShare),0));
+        }else if(feature==OrbitFeature::BroadleafRegression){
+            line(2,"PORTEE M");line(3,fmt(atmosphere.treeReach,0));
         }else{line(2,"TRI MG2");line(3,std::to_string(forestTriangles_));}
+        if(floraStatus_){line(0,floraStatus_==1u?"ATTENTE 1S":floraStatus_==2u?"MG2 EN COURS":"APPLIQUE");}
     }else if(root==4){
         line(0,category=="MOUCHE"?"ESSAIM UNIQUE":"10 LUCIOLES");
         line(1,connected?"LIVE":"SELECT");
@@ -813,7 +817,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
     if(steps_&&!display_.buildingPage&&!display_.plasterPage&&
        (display_.locked==OrbitControl::Adjust||display_.locked==OrbitControl::Set)){
         if(display_.selected==OrbitFeature::None)steps_=0;
-        else historyMark_=true;
+        else if(display_.selected<OrbitFeature::TreeReach)historyMark_=true;
     }
     if(steps_){
         const auto feature=display_.selected;

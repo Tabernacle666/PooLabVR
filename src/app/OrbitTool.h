@@ -51,6 +51,7 @@ class OrbitTool {
     int64_t lastSubmit_{},binStart_{};
     float peakInterval_{-1.f},peakRender_{-1.f},physicalWeather_{-1.f},windSpeed_{-1.f};
     bool historyMark_{};
+    unsigned floraStatus_{};
     XMFLOAT3 playerPosition_{};
     bool playerValid_{};
     uint64_t residentCount_{},vramUsed_{},vramBudget_{};
@@ -83,6 +84,7 @@ public:
         :profile_(profile),factoryFog_(factoryFog),logo_(logo){}
     void BindBigRed(VehicleLab::BigRedTuning& settings){bigRed_=&settings;}
     void SetBigRedTelemetry(VehicleLab::BigRedTelemetry state){bigRedTelemetry_=state;}
+    void SetFloraStatus(unsigned state,bool applied){floraStatus_=state;if(applied)historyMark_=true;}
     void Restore(Graphics&,AtmosphereSettings&);
     bool ReadInput(const FrameInput&);
     void SetBuilding(BuildingSession*);

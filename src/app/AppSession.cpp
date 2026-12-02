@@ -2495,8 +2495,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             terrFlora->Update(world,*building,frame.input.head.p,frame.input.farClipMeters,terrPhases[terrPhase].flora,terrPhases[terrPhase].fruit);
             if(!campusActive&&world.Count()!=1u+terrFlora->Routes())Fail("TERR benchmark ground/flora route isolation");
         }
-        if(betaMode&&!exitInitiated)
-            terrFlora->UpdateFreeplay(world,*building,frame.input.head.p);
+        if(betaMode&&!exitInitiated){
+            const auto mg2=graphics.GetMg2ClusterStatus();
+            const auto renderState=graphics.GetRenderingState();
+            terrFlora->UpdateFreeplay(world,*building,frame.input.head.p,mg2.floraRevision,
+                mg2.meshes!=0u&&renderState.dxrEnabled);
+            orbit.SetFloraStatus(terrFlora->FloraStatus(),terrFlora->ConsumeAppliedMark());
+        }
         if(building&&scene.solarSystem)building->AtmosphereContext(frame.input,betaMode);
         if(betaMode){
             // Only the analytic light uses this clock; leave vehicle and world time alone.

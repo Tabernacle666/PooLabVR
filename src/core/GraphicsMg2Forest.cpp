@@ -1122,6 +1122,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
             pending.viewRequests={};
             pending.published=true;
             forestStatus.lastPublished=pending.backend;
+            forestStatus.floraRevision=pending.floraRevision;
             ++forestStatus.publications;
             forestStatus.variants=pending.variants;
             forestStatus.rasterMeshlets=pending.rasterMeshlets;
@@ -1251,6 +1252,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
         if(cut.routes.empty()){
             if(forestResident&&!cut.selection.empty()&&cut.selection==forestResident->selection){
                 ++forestStatus.unchangedSelections;
+                forestStatus.floraRevision=forestSelection.floraRevision;
                 forestRequestFailed=false;
                 forestRetryUsed=false;
                 forestStatus.lastFailure="aucune";
@@ -1284,6 +1286,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
                 forestBuild.opaqueMaterials.push_back(uint8_t(material.extra.y==0u));
         }
         forestBuild.candidate=std::make_shared<ForestGeneration>();
+        forestBuild.candidate->floraRevision=forestSelection.floraRevision;
         try{
             forestBuild.completion=std::async(std::launch::async,
                 [this,work=&forestBuild,previous=forestResident,cut=std::move(cut),prepared=std::move(prepared)]() mutable{
@@ -1431,7 +1434,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
     const bool lodMaskChanged=selection.lodSelectionMask!=lodMask;
     const bool rebuild=lodMaskChanged||selection.tileSource!=tiles||
         (tiles&&tiles->ForestTileResetPending());
-    const bool sceneChanged=rebuild||(tiles&&!tiles->ForestDirtyTiles().empty())||
+    const bool sceneChanged=rebuild||(tiles&&(!tiles->ForestDirtyTiles().empty()||tiles->FloraRevision()!=selection.floraRevision))||
         !selection.staticCaptured||selection.staticGeneration!=sceneCache.ContentGeneration();
     const float nearPlane=xr.input.SceneNearZ();
     std::array<float,MaxViews> focal{};
@@ -1564,6 +1567,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
         tiles->CommitForestTiles();
     }
     selection.tileSource=tiles;
+    selection.floraRevision=tiles?tiles->FloraRevision():0u;
     uint64_t staticScanned=0;
     if(lodMaskChanged||!selection.staticCaptured||selection.staticGeneration!=sceneCache.ContentGeneration()){
         removeInputs(selection.staticInputs);
@@ -1590,6 +1594,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
     forestStatus.inputFullRebuild=rebuild;
     // Snapshot and GPU-published objects still use native geometry.
     if(selection.registry.empty()){
+        forestStatus.floraRevision=selection.floraRevision;
         forestStatus.traceForestRequestMs=float(1000.*QpcSeconds(QpcCounter()-requestStart));
         return;
     }

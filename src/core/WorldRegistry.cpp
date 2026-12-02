@@ -118,6 +118,42 @@ bool WorldRegistry::UpdateCanopyPlant(uint64_t identity,uint32_t assembly,
     if(state)++plant.stateRevision;
     return true;
 }
+bool WorldRegistry::Matches(uint64_t identity,const WorldObject& object)const{
+    uint32_t index{};
+    const auto* tile=cache_.FindResidentOwner(identity,index);
+    if(!tile)return false;
+    const auto& a=tile->objects[index];
+    const auto b=Record(object,identity,a.renderId);
+    return tile->key==TileOf(object)&&a.mesh==b.mesh&&a.material==b.material&&a.flags==b.flags&&
+        a.enabled==b.enabled&&a.cellRadius==b.cellRadius&&
+        std::memcmp(&a.position,&b.position,sizeof(GpuFloat4))==0&&
+        std::memcmp(&a.previousPosition,&b.previousPosition,sizeof(GpuFloat4))==0&&
+        std::memcmp(&a.rotation,&b.rotation,sizeof(GpuFloat4))==0&&
+        std::memcmp(&a.previousRotation,&b.previousRotation,sizeof(GpuFloat4))==0&&
+        std::memcmp(&a.scale,&b.scale,sizeof(GpuFloat4))==0;
+}
+void WorldRegistry::ApplyCanopyReconcile(std::span<const Change> changes,
+        std::span<const uint64_t> removed,std::span<const WorldObject> added,
+        std::span<const uint64_t> identities,std::span<const std::pair<uint64_t,uint32_t>> assemblies){
+    canopyPlants_.reserve(canopyPlants_.size()+added.size()/2u);
+    for(const auto& [id,assembly]:assemblies){
+        if(assembly==Invalid)Fail("Invalid canopy reconcile assembly");
+        if(const auto* plant=FindCanopyPlant(id);plant&&
+           (plant->morphologyRevision==UINT64_MAX||plant->transformRevision==UINT64_MAX))
+            Fail("Canopy plant revision exhausted");
+    }
+    ApplyBatch(changes,removed,added,identities,{},true);
+    for(const auto& [id,assembly]:assemblies){
+        if(RenderId(id)==Invalid||RenderId(id+1u)==Invalid)Fail("Incomplete reconciled canopy");
+        const auto it=canopyPlants_.find(id);
+        if(it==canopyPlants_.end())canopyPlants_.emplace(id,CanopyPlant{id,{id,id+1u},assembly});
+        else{
+            auto& p=it->second;
+            if(p.assembly!=assembly){p.assembly=assembly;++p.morphologyRevision;}
+            ++p.transformRevision;
+        }
+    }
+}
 bool WorldRegistry::EraseCanopyPlant(uint64_t identity){
     const auto it=canopyPlants_.find(identity);
     if(it==canopyPlants_.end())return false;
@@ -356,6 +392,7 @@ bool SameArchitecturalSource(const GpuResidentTileObject& current,const GpuResid
 const GpuSceneCache& WorldRegistry::ArchitecturalRenderCut(){
     if(!architecturalCutEnabled_)return cache_;
     architecturalRenderCut_.SetTileViewer(cache_.TileViewerX(),cache_.TileViewerZ());
+    architecturalRenderCut_.SetFloraRevision(cache_.FloraRevision());
     const auto& source=cache_.ResidentTiles();
     const bool reset=cache_.ForestTileResetPending();
     if(!reset&&cache_.ForestDirtyTiles().empty())return architecturalRenderCut_;

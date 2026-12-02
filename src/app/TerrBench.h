@@ -41,7 +41,10 @@ class TerrBenchPlantProducer {
     bool prepared_{};
     struct TreeModel {std::array<WorldObject,2> parts{};float radius{};std::array<float,64> lowRadius{};std::vector<XMFLOAT3> barkContact;};
     std::vector<TreeModel> trees_;
-    float firShare_{},spruceShare_{},fullness_{},bladeSize_{1.f};
+    float firShare_{},spruceShare_{},fullness_{},bladeSize_{1.f},regression_{};
+    XMFLOAT3 recipeViewer_{};
+    float recipeReach_{112.f};
+    bool recipeViewValid_{};
     float minimum_{},maximum_{},density_{1.f};
     bool distributionDirty_{};
     float ScaleFor(uint32_t seed)const{
@@ -56,14 +59,18 @@ class TerrBenchPlantProducer {
         const float r=BotanicalVariation::Random(seed^0x53504543u);
         return firShare_>=1.f||r<firShare_?0u:firShare_+spruceShare_>=1.f||r<firShare_+spruceShare_?1u:2u;
     }
-    unsigned ModelFor(uint32_t seed)const{
+    unsigned ModelFor(uint32_t seed,XMFLOAT3 pos)const{
         const unsigned species=SpeciesFor(seed);
         if(species!=2u||trees_.size()==3u||(fullness_==0.f&&bladeSize_==1.f))return species;
-        const unsigned full=fullness_>=1.f||(fullness_>0.f&&BotanicalVariation::Random(seed^0x46554c4cu)<fullness_)?1u:0u;
+        const float x=std::clamp(std::hypot(pos.x-recipeViewer_.x,pos.z-recipeViewer_.z)/recipeReach_,0.f,1.f);
+        const float weight=std::lerp(1.f-x,1.f-std::log1p(9.f*x)/std::log(10.f),regression_);
+        const float fullness=std::clamp(fullness_*weight,0.f,1.f);
+        const float bladeSize=std::lerp(1.f,bladeSize_,std::clamp(weight,0.f,1.f));
+        const unsigned full=fullness>=1.f||(fullness>0.f&&BotanicalVariation::Random(seed^0x46554c4cu)<fullness)?1u:0u;
         unsigned blade=0u;
-        while(blade+1u<BroadleafBladeSizes.size()&&bladeSize_>=BroadleafBladeSizes[blade+1u])++blade;
+        while(blade+1u<BroadleafBladeSizes.size()&&bladeSize>=BroadleafBladeSizes[blade+1u])++blade;
         if(blade+1u<BroadleafBladeSizes.size()){
-            const float mix=(bladeSize_-BroadleafBladeSizes[blade])/(BroadleafBladeSizes[blade+1u]-BroadleafBladeSizes[blade]);
+            const float mix=(bladeSize-BroadleafBladeSizes[blade])/(BroadleafBladeSizes[blade+1u]-BroadleafBladeSizes[blade]);
             if(mix>0.f&&BotanicalVariation::Random(seed^0x424c4144u)<mix)++blade;
         }
         return BroadleafPaletteIndex(full,blade);
@@ -75,9 +82,9 @@ class TerrBenchPlantProducer {
         if(ordinal){
             if(density_<=1.f||(density_<2.f&&BotanicalVariation::Random(seed^0x44454e53u)>=density_-1.f))return {};
         }else if(!Includes(seed))return {};
-        const unsigned species=ModelFor(seed);
-        const float scale=ScaleFor(seed);
         const auto pos=cat.Position(c,ordinal?0x54455253u:0x54455252u);
+        const unsigned species=ModelFor(seed,pos);
+        const float scale=ScaleFor(seed);
         if(!building.AllowsTree(pos,trees_[species].radius*scale))return {};
         if(ordinal){
             const auto first=TreeAt(building,c,0u);
@@ -113,9 +120,16 @@ class TerrBenchPlantProducer {
     }
 public:
     explicit TerrBenchPlantProducer(bool fruit):fruit_(fruit),minimum_(fruit?.4f:.35f),maximum_(fruit?2.2f:4.f){}
-    void SetDistribution(float lo,float hi,float density=1.f,float fir=0.f,float spruce=0.f,float fullness=0.f,float bladeSize=1.f){
-        if(lo==minimum_&&hi==maximum_&&density==density_&&fir==firShare_&&spruce==spruceShare_&&fullness==fullness_&&bladeSize==bladeSize_)return;
-        minimum_=lo;maximum_=hi;density_=density;firShare_=fir;spruceShare_=spruce;fullness_=fullness;bladeSize_=bladeSize;distributionDirty_=true;
+    void SetDistribution(float lo,float hi,float density=1.f,float fir=0.f,float spruce=0.f,float fullness=0.f,float bladeSize=1.f,float regression=0.f){
+        if(lo==minimum_&&hi==maximum_&&density==density_&&fir==firShare_&&spruce==spruceShare_&&fullness==fullness_&&bladeSize==bladeSize_&&regression==regression_)return;
+        minimum_=lo;maximum_=hi;density_=density;firShare_=fir;spruceShare_=spruce;fullness_=fullness;bladeSize_=bladeSize;regression_=regression;distributionDirty_=true;
+    }
+    bool SetRecipeView(XMFLOAT3 viewer,float reach,bool force){
+        const bool active=fullness_!=0.f||bladeSize_!=1.f;
+        if(recipeViewValid_&&reach==recipeReach_&&!force&&(!active||std::hypot(viewer.x-recipeViewer_.x,viewer.z-recipeViewer_.z)<2.f))return false;
+        recipeViewValid_=true;recipeViewer_=viewer;recipeReach_=reach;
+        if(active)distributionDirty_=true;
+        return active;
     }
     void Prepare(SceneData& scene,bool contactSamples=false){
         if(fruit_){
@@ -255,11 +269,8 @@ public:
         return pos;
     }
     void Update(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer,float reach,bool enabled){
-        if(distributionDirty_){
-            distributionDirty_=false;
-            // Reuse the existing page retirement/publication path, never rebake sources.
-            if(!pages_.empty())Update(world,building,viewer,reach,false);
-        }
+        const bool refresh=enabled&&distributionDirty_;
+        distributionDirty_=false;
         const auto& cat=building.Territory();
         std::vector<Page> wanted;
         if(enabled){
@@ -270,7 +281,7 @@ public:
             const auto hi=[&](double x){return int(std::ceil(x/step));};
             const std::array<int,4> bounds{lo(viewer.x-reach-d.left),lo(viewer.z-reach-d.front),
                                            hi(viewer.x+reach-d.left),hi(viewer.z+reach-d.front)};
-            if(haveBounds_&&bounds==bounds_)return;
+            if(haveBounds_&&bounds==bounds_&&!refresh)return;
             bounds_=bounds;haveBounds_=true;
             wanted=cat.Intersecting({viewer.x-reach,viewer.z-reach,viewer.x+reach,viewer.z+reach});
         }else{
@@ -279,7 +290,8 @@ public:
         }
         std::sort(wanted.begin(),wanted.end());
         std::vector<Page> admit,evict;
-        std::set_difference(wanted.begin(),wanted.end(),pages_.begin(),pages_.end(),std::back_inserter(admit));
+        if(refresh)admit=wanted;
+        else std::set_difference(wanted.begin(),wanted.end(),pages_.begin(),pages_.end(),std::back_inserter(admit));
         std::set_difference(pages_.begin(),pages_.end(),wanted.begin(),wanted.end(),std::back_inserter(evict));
         const auto start=GetTickCount64();
         const auto delta=cat.Publish(world,fruit_?TerritorialProducer::Fruit:TerritorialProducer::Tree,admit,evict,[&](TerritorialCatalog::Cell c){
@@ -311,7 +323,7 @@ public:
                 }
             }
             return recipe;
-        });
+        },refresh);
         if(delta.retired>live_)Fail("TERR plant retirement accounting");
         live_=live_-delta.retired+delta.admitted;
         pages_=std::move(wanted);
@@ -330,15 +342,29 @@ class TerrBenchFlora {
     bool weatherReady_{};
     RenderContributions base_{};
     const AtmosphereSettings* atmosphere_{};
+    struct FloraRecipe {
+        float treeReach{112.f},fruitReach{112.f},treeMin{.35f},treeMax{4.f},fruitMin{.4f},fruitMax{2.2f},treeDensity{1.f},fir{},spruce{},fruitDensity{1.f},fullness{},blade{1.f},regression{};
+        bool operator==(const FloraRecipe&)const=default;
+        static FloraRecipe Read(const AtmosphereSettings& a){return {a.treeReach,a.fruitReach,a.treeMin,a.treeMax,a.fruitMin,a.fruitMax,a.treeDensity,a.firShare,a.spruceShare,a.fruitDensity,a.broadleafFullness,a.broadleafBladeSize,a.broadleafRegression};}
+    };
+    FloraRecipe applied_{},requested_{};
+    uint64_t changedAt_{},lastSpatial_{},floraRevision_{};
+    bool recipeInitialized_{},markPending_{},appliedMark_{};
+    unsigned floraStatus_{};
+    void ApplyRecipe(const FloraRecipe& a){
+        broadleaf_.SetDistribution(a.treeMin,a.treeMax,a.treeDensity,a.fir,a.spruce,a.fullness,a.blade,a.regression);
+        fruit_.SetDistribution(a.fruitMin,a.fruitMax,a.fruitDensity);
+    }
     struct FlyTrack {bool lit{},anchored{};XMFLOAT3 anchor{},nominal{};};
     std::array<FlyTrack,Fireflies::Count> flyTracks_{};
 public:
     // Same residence distance as the tested vehicle laboratory.
     static constexpr float FreeplayReach=112.f;
     void ConfigureFreeplay(const AtmosphereSettings& a){
-        broadleaf_.SetDistribution(a.treeMin,a.treeMax,a.treeDensity,a.firShare,a.spruceShare,a.broadleafFullness,a.broadleafBladeSize);
-        fruit_.SetDistribution(a.fruitMin,a.fruitMax,a.fruitDensity);
+        requested_=applied_=FloraRecipe::Read(a);ApplyRecipe(applied_);
     }
+    unsigned FloraStatus()const noexcept{return floraStatus_;}
+    bool ConsumeAppliedMark()noexcept{const bool mark=appliedMark_;appliedMark_=false;return mark;}
     bool VehicleSpawnClear(const BuildingCampus& building,XMFLOAT3 p,float radius,float height)const{
         return broadleaf_.SpawnClear(building,p,radius,height)&&fruit_.SpawnClear(building,p,radius,height);
     }
@@ -422,7 +448,7 @@ public:
                 if(s<score[sector]){score[sector]=s;result[sector]=source;}
             };
             consider(broadleaf_.WeatherEmitter(building,candidate));
-            if(atmosphere_&&atmosphere_->treeDensity>1.f)consider(broadleaf_.WeatherEmitter(building,candidate,1u));
+            if(applied_.treeDensity>1.f)consider(broadleaf_.WeatherEmitter(building,candidate,1u));
             consider(fruit_.WeatherEmitter(building,candidate));
         }
         return result;
@@ -488,11 +514,38 @@ public:
         broadleaf_.Update(world,building,viewer,reach,broadleaf);
         fruit_.Update(world,building,viewer,reach,fruit);
     }
-    void UpdateFreeplay(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer){
+    void UpdateFreeplay(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer,
+                        uint64_t gpuRevision=0u,bool expectMg2=false){
         if(!atmosphere_){Update(world,building,viewer,FreeplayReach,true,true);return;}
-        ConfigureFreeplay(*atmosphere_);
-        broadleaf_.Update(world,building,viewer,atmosphere_->treeReach,true);
-        fruit_.Update(world,building,viewer,atmosphere_->fruitReach,true);
+        const auto now=GetTickCount64();
+        if(!recipeInitialized_){
+            recipeInitialized_=true;
+            broadleaf_.SetRecipeView(viewer,applied_.treeReach,true);
+            lastSpatial_=now;
+        }
+        const auto desired=FloraRecipe::Read(*atmosphere_);
+        if(desired!=requested_){requested_=desired;changedAt_=now;}
+        const bool acknowledged=!expectMg2||gpuRevision>=floraRevision_;
+        if(acknowledged&&markPending_){markPending_=false;appliedMark_=true;}
+        bool transaction=false;
+        if(acknowledged&&requested_!=applied_&&now-changedAt_>=1000u){
+            applied_=requested_;ApplyRecipe(applied_);
+            broadleaf_.SetRecipeView(viewer,applied_.treeReach,true);
+            lastSpatial_=now;transaction=true;markPending_=true;
+        }else if(acknowledged&&requested_==applied_&&now-lastSpatial_>=1000u){
+            lastSpatial_=now;
+            transaction=broadleaf_.SetRecipeView(viewer,applied_.treeReach,false);
+        }
+        broadleaf_.Update(world,building,viewer,applied_.treeReach,true);
+        fruit_.Update(world,building,viewer,applied_.fruitReach,true);
+        if(transaction){
+            world.SetFloraRevision(++floraRevision_);
+            char line[192];
+            std::snprintf(line,sizeof(line),"flora_recipe revision=%llu reach=%.1f fullness=%.3f blade=%.3f regression=%.3f\r\n",
+                static_cast<unsigned long long>(floraRevision_),double(applied_.treeReach),double(applied_.fullness),double(applied_.blade),double(applied_.regression));
+            DiagnosticLine(line);
+        }
+        floraStatus_=requested_!=applied_?(acknowledged?1u:2u):((expectMg2&&(transaction||!acknowledged))?2u:3u);
     }
 };
 }

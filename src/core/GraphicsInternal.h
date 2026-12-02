@@ -563,7 +563,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         // Same immutable hash table as the GPU; native route is Invalid.
         std::vector<Mg2InstanceRoute> cpuRoutes;
         struct RayChange {Mg2InstanceRoute key{};bool addressOnly{};};
-        uint64_t serial{},rayChangeBase{};
+        uint64_t serial{},rayChangeBase{},floraRevision{};
         D3D12_GPU_VIRTUAL_ADDRESS routeGpuAddress{};
         std::vector<RayChange> rayChanges;
         static void DiffRayRoutes(const ForestGeneration*,const ForestGeneration*,std::vector<RayChange>&);
@@ -617,7 +617,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         uint64_t registryScratchWords{},registryUploadBytes{},registryGpuBytes{};
         bool registryUploadValid{};
         const GpuSceneCache* tileSource{}; // identity only; worker never dereferences
-        uint64_t staticGeneration{};
+        uint64_t staticGeneration{},floraRevision{};
         bool staticCaptured{};
         uint32_t lodSelectionMask{};
         std::array<XMFLOAT4X4,MaxViews> vp{};

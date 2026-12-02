@@ -125,7 +125,7 @@ public:
     // batch prepared by that producer. No scan of the continent, no duplicate
     // resident table; WorldRegistry alone answers whether a route is live.
     template<class Build> Delta Publish(WorldRegistry& world,TerritorialProducer producer,
-            std::span<const Page> admit,std::span<const Page> evict,Build&& build)const{
+            std::span<const Page> admit,std::span<const Page> evict,Build&& build,bool refresh=false)const{
         if(!ready_)Fail("TERR-02 catalogue not prepared");
         if(producer!=TerritorialProducer::Tree&&producer!=TerritorialProducer::Fruit)
             Fail("TERR-02 unsupported page producer");
@@ -151,6 +151,47 @@ public:
                     if(world.RenderId(id)!=Invalid)removed.push_back(id);
                 }
             });
+        }
+        if(refresh){
+            std::vector<WorldRegistry::Change> changes;
+            std::vector<std::pair<uint64_t,uint32_t>> models;
+            for(const auto p:incoming)Visit(p,[&](Cell c){
+                ++result.cellsVisited;
+                const Recipe recipe=build(c);
+                if(recipe.count>4u||(canopy?(recipe.count%2u!=0u):recipe.count>1u)||
+                   (canopy&&recipe.count&&recipe.assembly==Invalid)||
+                   (canopy&&recipe.count==4u&&recipe.secondAssembly==Invalid))
+                    Fail("Invalid territorial refresh recipe");
+                const unsigned stride=canopy?2u:1u;
+                for(unsigned sub=0;sub<(canopy?4u:1u);sub+=stride){
+                    const auto id=Identity(producer,c,sub);
+                    const bool exists=world.RenderId(id)!=Invalid;
+                    if(canopy&&((world.RenderId(id+1u)!=Invalid)!=exists||
+                       (exists&&!world.FindCanopyPlant(id))))Fail("Incomplete territorial refresh pair");
+                    if(sub>=recipe.count){
+                        if(exists)for(unsigned k=0;k<stride;++k)removed.push_back(id+k);
+                        continue;
+                    }
+                    bool changed=false;
+                    if(exists){
+                        for(unsigned k=0;k<stride;++k){
+                            if(world.Matches(id+k,recipe.routes[sub+k]))continue;
+                            changes.push_back({id+k,recipe.routes[sub+k]});changed=true;
+                        }
+                        result.retained+=stride;
+                    }else{
+                        for(unsigned k=0;k<stride;++k){ids.push_back(id+k);objects.push_back(recipe.routes[sub+k]);}
+                        changed=true;
+                    }
+                    if(canopy&&changed)models.emplace_back(id,sub?recipe.secondAssembly:recipe.assembly);
+                }
+            });
+            if(!changes.empty()||!removed.empty()||!objects.empty()){
+                if(canopy)world.ApplyCanopyReconcile(changes,removed,objects,ids,models);
+                else world.ApplyBatch(changes,removed,objects,ids,{},true);
+            }
+            result.retired=removed.size();result.admitted=objects.size();
+            return result;
         }
         for(const auto p:incoming)Visit(p,[&](Cell c){
             ++result.cellsVisited;

@@ -139,6 +139,7 @@ struct AtmosphereSettings {
     float treeDensity{1.f};
     float firShare{},spruceShare{},fruitDensity{1.f};
     float broadleafFullness{},broadleafBladeSize{1.f};
+    float broadleafRegression{}; // 0=linear, 1=normalized negative log
     float weatherRadius{42.f},weatherIntensity{.18f};
     float weatherRain{},weatherSnow{}; // 0 = off; 0..1 = precipitation density
     float forestFogAltitude{},moonTint{.5f}; // BETA: metres, ash to pale blue
@@ -210,6 +211,7 @@ struct Mg2ClusterStatus {
     uint64_t registryUploadBytes{},registryGpuBytes{},registryInstances{};
     uint32_t retiredGenerations{},retireBacklog{},unchangedSelections{},discardedSelections{};
     uint64_t scheduleRequests{},scheduleIdleSkips{},scheduleRetries{},scheduleFailureSkips{};
+    uint64_t floraRevision{}; // accepted MG2 snapshot, not requested UI value
     float scheduleIntervalMs{},scheduleMinIntervalMs{},scheduleLeadMs{},schedulePredictionMs{};
     // CPU timings of the last render invocation, no GPU wait or query.
     uint64_t traceRenderFrame{};

@@ -90,6 +90,9 @@ public:
                                      std::span<const RouteIdentity> revived={},
                                      bool compactRemoved=false);
     uint32_t RenderId(uint64_t identity)const;
+    bool Matches(uint64_t identity,const WorldObject&)const;
+    void ApplyCanopyReconcile(std::span<const Change>,std::span<const uint64_t>,std::span<const WorldObject>,std::span<const uint64_t>,std::span<const std::pair<uint64_t,uint32_t>>);
+    void SetFloraRevision(uint64_t revision){cache_.SetFloraRevision(revision);}
     bool Update(uint64_t identity,const WorldObject&);
     bool Erase(uint64_t identity);
     uint64_t EraseBatch(std::span<const uint64_t> identities);
