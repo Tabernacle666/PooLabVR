@@ -451,6 +451,50 @@ void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t car
     }
     PublishMoving(world);
 }
+namespace {
+// One shared local anchor for the mast and analytical light. Keep clear of
+// the central helipad and rooftop HVAC; respect the top glyph's real band.
+Buildings::Point AviationMastAnchor(const Buildings::Definition& d){
+    const auto bands=Buildings::GlyphBands(d,d.floors-1);
+    const auto& band=bands[0];
+    return {band.left+.85f/d.xScale,d.Elevation(d.floors),.85f};
+}
+constexpr float AviationBeaconHeight=5.f;
+}
+XMFLOAT3 BuildingSession::AviationBeaconPosition()const{
+    auto anchor=AviationMastAnchor(definition_);
+    anchor.y+=AviationBeaconHeight;
+    return Scene(anchor);
+}
+void BuildingSession::InstallAviationMast(SceneData& scene,WorldRegistry& world)const{
+    const auto a=AviationMastAnchor(definition_);
+    // Native lightweight rooftop accessory, independent of room ownership
+    // and architectural MG2 recipes. The lens is passive; flashing is optical.
+    AssetMaterial lens{};
+    lens.colorRoughness={.30f,.008f,.006f,.34f};
+    const auto lensMaterial=uint32_t(scene.materials.size());
+    scene.materials.push_back(lens);scene.materialNames.emplace_back("Aviation red Fresnel lens (passive)");
+    const auto metal=materials_[size_t(Material::Metal)];
+    std::vector<WorldObject> parts;
+    const auto box=[&](float x,float y,float z,float sx,float sy,float sz,uint32_t material){
+        WorldObject o{};
+        o.current.p=Scene({a.x+x/definition_.xScale,a.y+y,a.z+z});
+        XMStoreFloat4(&o.current.q,XMQuaternionRotationRollPitchYaw(0.f,PlacementYaw(),0.f));
+        o.previous=o.current;
+        o.scale=Scale({sx,sy,sz},OasisSceneUnitsPerMeter);
+        o.mesh=mesh_;o.material=material;o.boundRadius=.87f;
+        o.flags=NoCollision;
+        parts.push_back(o);
+    };
+    box(0.f,.075f,0.f,.65f,.15f,.65f,metal);
+    box(0.f,2.45f,0.f,.12f,4.65f,.12f,metal);
+    // Three antenna crossarms, dark lens housing and cap.
+    for(float y:{1.45f,2.65f,3.85f})box(0.f,y,0.f,1.10f,.045f,.045f,metal);
+    box(0.f,4.76f,0.f,.28f,.16f,.28f,metal);
+    box(0.f,AviationBeaconHeight,0.f,.30f,.32f,.30f,lensMaterial);
+    box(0.f,5.19f,0.f,.32f,.06f,.32f,metal);
+    world.CreateBatch(parts);
+}
 void BuildingSession::WriteLeanInventory(const Mg2Catalog& catalog)const{
     size_t rooms=0,parts=0,glass=0,fixtures=0,lights=0,roofLights=0,desks=0,meeting=0,doors=0,services=0;
     size_t fixtureLit=0,fixtureOff=0,hallFloorParts=0,otherCeramicParts=0,interiorFloorParts=0;

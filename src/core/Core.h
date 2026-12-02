@@ -104,6 +104,7 @@ struct FrameInput {
     bool fireflyFlightsPrepared{};
     std::array<XMFLOAT4,4> shuttleWash{}; // fan world position, normalized RPM
     XMFLOAT4 shuttleWashAxis{}; // craft up, active flag
+    std::array<XMFLOAT4,5> aviationBeacons{}; // world optical center, instantaneous candela
     XMFLOAT4 forestFogExtension{}; // center XZ, ground Y, circle radius (+) or square half-side (-), 0 inactive
     float SceneNearZ() const noexcept {return NearZ*sceneUnitsPerMeter;}
     float SceneFarZ() const noexcept {return farClipMeters*sceneUnitsPerMeter;}

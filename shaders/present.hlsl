@@ -563,6 +563,55 @@ float3 FireflyComposite(float3 color,float2 uv,float3 ray,float surfaceDistance,
     return color+glow;
 }
 
+// Five CL-864-inspired lights, not room lamps. Their luminous intensity
+// is in candela; inverse-square illuminance is integrated over the projected
+// lens / unresolved optical point spread. No additional scene light or pass.
+float3 AviationBeaconComposite(float3 color,float2 pixel,float2 uv,uint view,float sceneZ){
+    [branch]if(nativeSky.z<=0.f)return color;
+    const float3 origin=eye[view].xyz;
+    [unroll]for(uint j=0u;j<5u;++j){
+        const float4 beacon=aviationBeacons[j];
+        if(beacon.w<=0.f)continue;
+        const float4 clip=mul(float4(beacon.xyz,1.f),vp[view]);
+        if(clip.w<=.01f)continue;
+        const float3 ndc=clip.xyz/clip.w;
+        if(ndc.z<=0.f||ndc.z>1.f)continue;
+        const float2 centerUV=ndc.xy*float2(.5f,-.5f)+.5f;
+        const float2 center=centerUV*float2(outputDimensions.xy);
+        // Angular resolution from the actual per-eye projection, including
+        // the cropped FOV. Physical lens radius is 15 cm.
+        const float3 delta=beacon.xyz-origin;
+        const float d2=max(.01f,dot(delta,delta));
+        const float distance=sqrt(d2);
+        // _22 contains view pitch as well: derive a stable projection scale
+        // from the length of the VP's vertical column instead.
+        const float focalY=.5f*float(outputDimensions.y)*length(float3(vp[view]._12,vp[view]._22,vp[view]._32));
+        const float radius=max(.85f,.15f*focalY/max(.01f,clip.w));
+        const float halo=radius+clamp(2.5f+forestAtmosphere.x*5.f,2.5f,7.f);
+        const float2 offset=pixel-center;
+        const float radial2=dot(offset,offset);
+        if(radial2>halo*halo)continue;
+        if(any(centerUV<0.f)||any(centerUV>1.f))continue;
+        // Test actual scene depth at the emitter and at the current pixel.
+        // Allow the passive lens itself (30 cm housing) to be in front.
+        const float centerZ=PresentSceneDepth(PresentSourceCoord(PresentSourcePixel(center)),view);
+        if(centerZ>ndc.z&&length(Unproject(centerUV,centerZ,view)-origin)<distance-.35f)continue;
+        if(sceneZ>ndc.z&&length(Unproject(uv,sceneZ,view)-origin)<distance-.35f)continue;
+        const float vertical=abs(delta.y)/distance;
+        // Horizontal omnidirectional main beam plus reduced vertical spill.
+        const float beam=lerp(.12f,1.f,1.f-smoothstep(.035f,.24f,vertical));
+        // Illuminance (lux) = I/r^2. Approximate the headset's angular PSF;
+        // .02 is the scene exposure calibration, not additional lamp power.
+        const float signal=.02f*beacon.w*beam*focalY*focalY/(d2*max(1.f,radius*radius));
+        const float fog=saturate(forestAtmosphere.x);
+        const float transmission=exp(-(.000035f+.00018f*fog)*distance);
+        const float core=exp(-2.f*radial2/(radius*radius));
+        const float spread=exp(-3.f*radial2/(halo*halo))*(1.f-smoothstep(.7f,1.f,sqrt(radial2)/halo));
+        color+=float3(1.f,.012f,.006f)*min(signal,24.f)*transmission*(core+(.08f+.12f*fog)*spread);
+    }
+    return color;
+}
+
 Present Tonemap(Out i){
     // SV_Position is in the full swapchain; UV is local to the cropped scene.
     float2 pixel=i.uv*float2(outputDimensions.xy);
@@ -694,6 +743,7 @@ Present Tonemap(Out i){
     [branch]if(fixedWorld&&microInfo.x!=0u)color+=MicroFogScatter(eye[i.view].xyz,fieldRay,distance);
     [branch]if(fixedWorld&&forestFogBinding.w!=0u)
         color=FireflyComposite(color,uv,fieldRay,distance,z>0.f,i.view);
+    color=AviationBeaconComposite(color,i.uv*float2(outputDimensions.xy),i.uv,i.view,z);
     color=color*optics.transmission+optics.glow;
     if(spherePair.x!=0u)color=PairMarks(i,color);
     Present o;

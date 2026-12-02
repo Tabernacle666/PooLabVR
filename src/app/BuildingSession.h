@@ -150,6 +150,8 @@ public:
     BuildingSession(const std::filesystem::path& profile,std::filesystem::path save);
     void Install(SceneData&,WorldRegistry&,uint32_t carpetNormal,const Mg2Worktop* worktop=nullptr,const Mg2ArchitecturalPalette* pbr=nullptr);
     void StreamWorktops(WorldRegistry&,XMFLOAT3 head);
+    XMFLOAT3 AviationBeaconPosition()const;
+    void InstallAviationMast(SceneData&,WorldRegistry&)const;
     // Resolved static routes grouped by their existing room-residency owner.
     void CollectArchitecturalOwnership(WorldRegistry&,std::unordered_map<uint64_t,uint64_t>&,
                                        std::unordered_map<uint64_t,Pose>&);

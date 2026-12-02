@@ -227,6 +227,7 @@ struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previ
     XMFLOAT4X4 organicPortalToTube;
     XMFLOAT4 organicFilmAnimation,organicFilmOptics,organicFilmTint;
     XMFLOAT4 organicHandPulses[HandCount*2u],organicStrokeStart[HandCount],organicStrokeEnd[HandCount];
+    XMFLOAT4 aviationBeacons[5];
     XMFLOAT4X4 prevDlssVP[2];XMFLOAT4 dlssJitter;XMUINT4 dlssOutput;};
 static_assert(sizeof(Constants)%256==0);
 static_assert(sizeof(Constants)<=16u*D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT);

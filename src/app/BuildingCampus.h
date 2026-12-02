@@ -211,6 +211,7 @@ public:
                 appendBox(0.f,d.width,-1,d.floors);
             }
             letter->Install(scene,world,carpetNormal,worktop,pbr);
+            if(letter->Dispersed())letter->InstallAviationMast(scene,world);
         }
         UpdateLights();
     }
@@ -240,6 +241,21 @@ public:
     void AtmosphereContext(FrameInput& input,bool squareFog=false){
         input.forestExterior=false;
         input.forestFogExtension={};
+        if(squareFog&&benchCampusEnabled_){
+            // O, A, S-west, I, S-east: distinct fixed signatures. Use a
+            // double clock independent of sky speed, frame rate and residency.
+            constexpr std::array<float,5> flashesPerMinute{20.f,25.f,30.f,35.f,40.f};
+            constexpr std::array<double,5> offsets{0.,.37,.73,1.09,1.41};
+            const double time=std::max(0.,input.solarTime);
+            for(size_t i=0;i<letters_.size();++i){
+                const auto p=letters_[i]->AviationBeaconPosition();
+                const double period=60./flashesPerMinute[i];
+                const double age=std::fmod(time+offsets[i],period);
+                // Incandescent envelope: .05 s rise, .15 s plateau, .10 s decay.
+                const float intensity=2000.f*float(std::clamp(age/.05,0.,1.)*std::clamp((.30-age)/.10,0.,1.));
+                input.aviationBeacons[i]={p.x,p.y,p.z,intensity};
+            }
+        }
         if(benchCampusEnabled_)for(const auto& letter:letters_)
             if(letter->Locate(input.head.p).inside)return;
         // Fog is a world field, not a volume attached to the headset.
