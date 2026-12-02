@@ -217,7 +217,9 @@ struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previ
     XMFLOAT4 weatherPlayer,weatherParams,weatherDrift;
     XMFLOAT4 weatherCenters[5],weatherHalves[5];
     XMFLOAT4 faunaOptics,faunaFlight;
-    XMFLOAT4 fireflies[10],fireflyScreenBounds[MaxViews]; // compact glowing subset, per-eye UV union
+    XMFLOAT4 fireflies[12],fireflyScreenBounds[MaxViews];
+    XMFLOAT4 fireflyMemory[3];
+    XMUINT4 fireflyMemoryInfo; // compact glowing subset, per-eye UV union
     XMUINT4 microInfo; // count, firefly mode, vehicle mode, other mode
     XMFLOAT4 microLow,microHigh,microTuning;
     Light microLights[MicroLightCapacity]; // position/range, RGB/power, axis/outer, inner/radius/family/DXR

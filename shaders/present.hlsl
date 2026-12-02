@@ -520,8 +520,34 @@ float3 MicroFogScatter(float3 origin,float3 ray,float surfaceDistance){
     return scatter;
 }
 
+// Reconstruct an actual visible surface from current depth. The three
+// records are world-space contact anchors, never an image/history trail.
+// No glow/fog/emitter geometry; reject a nearer intervening surface.
+float3 FireflySurfaceMemory(float3 color,float2 uv,float z,uint view){
+    [branch]if(fireflyMemoryInfo.x==0u||z<=0.f)return color;
+    const float3 surface=Unproject(uv,z,view);
+    [loop]for(uint j=0;j<min(fireflyMemoryInfo.x,3u);++j){
+        const float4 m=fireflyMemory[j];
+        const float3 delta=surface-m.xyz;
+        const float d2=dot(delta,delta);
+        // Smaller than the original .22 m surface footprint.
+        if(d2>=.18f*.18f)continue;
+        const float4 clip=mul(float4(m.xyz,1.f),vp[view]);
+        if(clip.w<=.01f)continue;
+        const float2 center=clip.xy/clip.w*float2(.5f,-.5f)+.5f;
+        if(any(center<0.f)||any(center>1.f))continue;
+        const float anchorZ=PresentSceneDepth(PresentSourceCoord(PresentSourcePixel(center*float2(outputDimensions.xy))),view);
+        if(anchorZ<=0.f)continue;
+        const float3 actual=Unproject(center,anchorZ,view);
+        if(length(actual-m.xyz)>.16f)continue;
+        const float fall=saturate(1.f-sqrt(d2)/.18f);
+        const float3 tint=m.w<0.f?float3(.66f,.025f,1.f):float3(.035f,.36f,1.f);
+        color+=tint*abs(m.w)*.095f*fall*fall;
+    }
+    return color;
+}
 float3 FireflyComposite(float3 color,float2 uv,float3 ray,float surfaceDistance,bool hasSurface,uint view){
-    const uint count=min(forestFogBinding.w,10u);
+    const uint count=min(forestFogBinding.w,12u);
     [branch]if(count==0u)return color;
     const float4 bounds=fireflyScreenBounds[view];
     [branch]if(any(uv<bounds.xy)||any(uv>bounds.zw))return color;
@@ -743,6 +769,8 @@ Present Tonemap(Out i){
     [branch]if(fixedWorld&&microInfo.x!=0u)color+=MicroFogScatter(eye[i.view].xyz,fieldRay,distance);
     [branch]if(fixedWorld&&forestFogBinding.w!=0u)
         color=FireflyComposite(color,uv,fieldRay,distance,z>0.f,i.view);
+    [branch]if(fixedWorld&&fireflyMemoryInfo.x!=0u)
+        color=FireflySurfaceMemory(color,uv,z,i.view);
     color=AviationBeaconComposite(color,i.uv*float2(outputDimensions.xy),i.uv,i.view,z);
     color=color*optics.transmission+optics.glow;
     if(spherePair.x!=0u)color=PairMarks(i,color);

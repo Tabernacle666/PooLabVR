@@ -396,12 +396,10 @@ float Halton(uint32_t index,uint32_t base){
         const bool forestExterior=solarSystem&&atmosphere.forestAtmosphere&&xr.input.forestExterior;
         std::array<XMFLOAT4,Fireflies::Count> glowingFireflies{};uint32_t glowingCount=0;
         const float heightAboveGround=xr.input.head.p.y-xr.input.forestGroundY;
-        if(betaSky&&forestExterior&&!solarLightActive&&moon<=0.f&&atmosphere.fireflyPower>0.f&&heightAboveGround>=0.f&&heightAboveGround<=4.f){
-            const auto head=xr.input.head.p;
+        const bool fireflyNight=betaSky&&forestExterior&&!solarLightActive&&moon<=0.f&&atmosphere.fireflyPower>0.f&&heightAboveGround>=0.f&&heightAboveGround<=4.f;
+        if(fireflyNight&&xr.input.fireflyFlightsPrepared){
             for(unsigned i=0;i<Fireflies::Count;++i){
-                XMFLOAT4 flight;
-                if(xr.input.fireflyFlightsPrepared)flight=xr.input.fireflyFlights[i];
-                else{const auto fly=Fireflies::Evaluate(i,xr.input.weatherTime,-heightAboveGround,atmosphere.fireflyDuty);flight={head.x+fly.x,head.y+fly.y,head.z+fly.z,fly.flash};}
+                XMFLOAT4 flight=xr.input.fireflyFlights[i];
                 if(std::abs(flight.w)<=.0001f)continue;
                 flight.w*=atmosphere.fireflyPower;glowingFireflies[glowingCount++]=flight;
                 MicroLight light{};light.position={flight.x,flight.y,flight.z};
@@ -770,6 +768,12 @@ float Halton(uint32_t index,uint32_t base){
                 {l.direction.x,l.direction.y,l.direction.z,l.outerCos},{l.innerCos,l.emitterRadius,float(l.family),microModes[uint32_t(l.family)]==2u&&passPlan.rayQueries&&f.rayInstanceCount?1.f:0.f}};
         }
         c.forestFogBinding.w=glowingCount;
+        // Memory is surface-only; never enters micro light, fog or insect lists.
+        if(fireflyNight&&atmosphere.fireflyMemoryMs>0.f)for(auto memory:xr.input.fireflyMemory){
+            if(std::abs(memory.w)<=.0001f)continue;
+            memory.w*=atmosphere.fireflyPower;
+            c.fireflyMemory[c.fireflyMemoryInfo.x++]=memory;
+        }
         for(uint32_t i=0;i<glowingCount;++i)c.fireflies[i]=glowingFireflies[i];
         if(glowingCount){
             // Conservative projection of each influence cube (8 corners).
