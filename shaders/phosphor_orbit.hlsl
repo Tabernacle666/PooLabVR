@@ -349,7 +349,26 @@ float3 ShellPanel(float2 p,float3 green,float3 amber){
     const uint feature=(shellContext.z&4u)!=0u?shellContext.z>>8u:0u;
     const bool graph=kind==1u||shellMeta.z==2u;
     const float2 d=p-float2(328,112);
-    if(shellMeta.z==1u&&kind!=7u){
+    if(shellContext.x==6u&&shellMeta.z==0u){
+        const float target=metrics.w>0.f?1000.f/metrics.w:72.f;
+        const float maximum=max(90.f,target*1.25f);
+        if(p.x>=202.f&&p.x<=454.f&&p.y>=43.f&&p.y<=175.f){
+            const float j=(p.x-202.f)*(79.f/252.f);
+            const uint index=min((uint)j,78u);
+            const float a=shellGpuHistory[index].w,b=shellGpuHistory[index+1u].w;
+            c+=green*.15f*(Line(frac((p.y-43.f)/33.f)*33.f,.6f)+Line(frac((p.x-202.f)/42.f)*42.f,.6f));
+            c+=amber*.5f*Line(p.y-(175.f-132.f*saturate(target/maximum)),.7f);
+            if((shellContext.z&8u)!=0u&&a>=0.f&&b>=0.f){
+                const float fps=lerp(a,b,saturate(j-index));
+                c+=green*Line(p.y-(175.f-132.f*saturate(fps/maximum)),1.3f);
+                if(shellHistory[min((uint)round(j),79u)].z>.5f)c+=float3(.3f,.5f,.7f)*.3f;
+            }
+        }
+        c+=green*.8f*Word(p,float2(206,34),uint4(0x20535046u,0x5330322fu,0u,0u),1.25f);
+        if((shellContext.z&8u)!=0u)c+=amber*Number(p,float2(292,34),shellGpuHistory[79].w,1.25f,1u,false);
+        c+=amber*.7f*Number(p,float2(206,178),target,1.15f,0u,false);
+        c+=green*.8f*Number(p,float2(375,178),maximum,1.15f,0u,false);
+    }else if(shellMeta.z==1u&&kind!=7u){
         c+=green*.5f*Line(p.y-100.f,.55f)*step(208.f,p.x)*step(p.x,448.f);
         c+=green*Word(p,float2(211,66),shellInfo[1],1.75f);
         c+=amber*Word(p,float2(211,116),shellInfo[2],1.45f);

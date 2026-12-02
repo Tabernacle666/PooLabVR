@@ -47,7 +47,7 @@ class OrbitTool {
     std::array<XMFLOAT4,80> history_{},gpuHistory_{};
     XMFLOAT4 gpuLatest_{-1.f,-1.f,-1.f,0.f},gpuPeak_{-1.f,-1.f,-1.f,0.f};
     uint32_t cameraInstances_{},cameraTiles_{},forestTriangles_{},forestClusters_{};
-    unsigned historyNext_{},historyCount_{};
+    unsigned historyNext_{},historyCount_{},submittedInBin_{};
     int64_t lastSubmit_{},binStart_{};
     float peakInterval_{-1.f},peakRender_{-1.f},physicalWeather_{-1.f},windSpeed_{-1.f};
     bool historyMark_{};

@@ -623,17 +623,21 @@ void OrbitTool::RecordFrame(Graphics& graphics,const XRFrame& frame,float render
     display_.shellTelemetry={interval,renderCpuMs,physicalWeather_,windSpeed_};
     peakInterval_=std::max(peakInterval_,interval);peakRender_=std::max(peakRender_,renderCpuMs);
     if(!binStart_)binStart_=now;
-    if(QpcSeconds(now-binStart_)<.25)return;
+    else ++submittedInBin_;
+    const double binSeconds=QpcSeconds(now-binStart_);
+    if(binSeconds<.25)return;
     const auto metrics=graphics.GetMetrics();
     vramUsed_=metrics.vramUsed;vramBudget_=metrics.vramBudget;
     history_[historyNext_]={peakInterval_,peakRender_,historyMark_?1.f:0.f,physicalWeather_};
+    gpuPeak_.w=float(double(submittedInBin_)/binSeconds);
+    submittedInBin_=0;
     gpuHistory_[historyNext_]=gpuPeak_;gpuPeak_={-1.f,-1.f,-1.f,0.f};
     historyNext_=(historyNext_+1u)%unsigned(history_.size());
     historyCount_=std::min(historyCount_+1u,unsigned(history_.size()));
     peakInterval_=peakRender_=-1.f;historyMark_=false;binStart_=now;
     if(bigRed_){bigRedHistory_[bigRedNext_]=bigRedTelemetry_.running?bigRedTelemetry_.rpm:0.f;bigRedNext_=(bigRedNext_+1u)%40u;bigRedCount_=std::min(40u,bigRedCount_+1u);}
     const unsigned pad=unsigned(history_.size())-historyCount_;
-    for(unsigned i=0;i<pad;++i){display_.shellHistory[i]={-1.f,-1.f,0.f,-1.f};display_.shellGpuHistory[i]={-1.f,-1.f,-1.f,0.f};}
+    for(unsigned i=0;i<pad;++i){display_.shellHistory[i]={-1.f,-1.f,0.f,-1.f};display_.shellGpuHistory[i]={-1.f,-1.f,-1.f,-1.f};}
     for(unsigned i=0;i<historyCount_;++i){
         const auto j=(historyNext_+unsigned(history_.size())-historyCount_+i)%unsigned(history_.size());
         display_.shellHistory[pad+i]=history_[j];display_.shellGpuHistory[pad+i]=gpuHistory_[j];
@@ -660,7 +664,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         display_.shellRows[i]=PackOrbitText(shell_.Label(first+i));
     display_.shellInfo[0]=PackOrbitText(entry?entry->label:group?group->label:shell_.CurrentRoot().label);
     display_.shellInfo[1]=PackOrbitText(entry?entry->detail:
-        root==0?"MESURES RENDU":root==1?"IMAGE ET GPU":root==2?"MONDE EXTERIEUR":root==4?"MICROFAUNE":root==5?"MECANIQUE":"OBJETS DU MONDE");
+        root==0?"MESURES RENDU":root==1?"IMAGE ET GPU":root==2?"MONDE EXTERIEUR":root==4?"MICROFAUNE":root==5?"MECANIQUE":root==6?"FLORE / FPS LIVE":"OBJETS DU MONDE");
     display_.shellInfo[2]=PackOrbitText(entry?entry->hint:
         shell_.Level()==1?"CLICK POUR ENTRER":"SELECT / CLICK");
     display_.shellInfo[3]=PackOrbitText(entry?"NON CONNECTE":"");
@@ -732,6 +736,11 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         line(1,"GEAR "+std::string(gears[std::clamp(bigRedTelemetry_.gear,0,6)]));
         line(2,"GAIN "+fmt(display_.shellVehicleState.z,0)+"%");
         line(3,bigRedTelemetry_.running?"MOTEUR ON":"MOTEUR OFF");
+    }else if(root==6){
+        line(0,"FPS SOUMIS");
+        const float fps=historyCount_?gpuHistory_[(historyNext_+unsigned(history_.size())-1u)%unsigned(history_.size())].w:-1.f;
+        line(1,fps>=0.f?fmt(fps,1):"-");
+        line(2,"TRI MG2");line(3,std::to_string(forestTriangles_));
     }else if(root==4){
         line(0,category=="MOUCHE"?"ESSAIM UNIQUE":"10 LUCIOLES");
         line(1,connected?"LIVE":"SELECT");
