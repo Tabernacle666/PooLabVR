@@ -11,3 +11,6 @@ SHA-256 des fichiers remis :
 
 - GLSL : `b5d0b787c8e43dae62821978fcd900da22e5d88ab747fbf5443ded3e806b611f`
 - HLSL : `aaca307b99c8bc6b5bd9f5e1b90f1b04fca60e0f415a93d667fc612687cc4c61`
+
+## Mandat d'intégration
+[ORGANIC-TUBE-01](../../BILLET_ORGANIC_TUBE_01.md) : sens privilégié -Z, portail BETA NIGHT à 30 m d'OASIS, tube sans sortie physique, MENU simple pour respawn et double MENU historique pour quitter. Sources archivées intactes.
