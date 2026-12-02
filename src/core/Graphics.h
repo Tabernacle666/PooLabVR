@@ -58,7 +58,7 @@ struct RenderingOptions {
     PeripheralShading peripheral{PeripheralShading::Auto};
     SceneSolarVisibility solarVisibility{SceneSolarVisibility::Adaptive};
     bool shaderReordering{}; // requested, independent of RT effect selection
-    std::array<uint32_t,3> microModes{1u,1u,0u}; // emissive, direct PBR, optional DXR
+    std::array<uint32_t,3> microModes{2u,2u,0u}; // emissive, direct PBR, optional DXR
 };
 
 struct RenderingState {

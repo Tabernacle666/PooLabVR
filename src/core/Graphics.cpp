@@ -254,7 +254,7 @@ bool Graphics::SetRenderingOptions(const RenderingOptions& options){
     impl_->solarVisibilityMode=options.solarVisibility;
     impl_->serRequested=options.shaderReordering;
     impl_->microModes=options.microModes;
-    for(auto& mode:impl_->microModes)mode=std::min(mode,1u);
+    for(auto& mode:impl_->microModes)mode=std::min(mode,2u);
     return true;
 }
 bool Graphics::SetAntialiasing(uint32_t mode){

@@ -642,14 +642,43 @@ float3 ThinSurfaceBRDF(float3 base,float roughness,float metal,float3 n,float3 v
     return base*irradiance*((1.f-dielectricF0)*(1.f-metal)*diffuseTransmission*
                             saturate(-nl)/Pi);
 }
-float3 ShadeMicroLights(float3 p,float3 base,float roughness,float metal,float3 n,float3 v,float dielectricF0,float diffuseTransmission,float specularScale){
+float MicroVisibility(float3 p,float3 geometricNormal,Light source,float3 l,float distance){
+    if(source.parameters.w<=0.f||RayInstanceCount==0u)return 1.f;
+    // Millimetric bias, not the luminaire's 5.8 cm / 29.1 cm offsets.
+    const float3 side=dot(geometricNormal,l)>=0.f?geometricNormal:-geometricNormal;
+    RayDesc ray;ray.Origin=p+side*.0005f;
+    const float3 delta=source.positionRadius.xyz-ray.Origin;
+    const float lengthToSource=length(delta);
+    ray.Direction=delta/max(lengthToSource,1.e-6f);
+    ray.TMin=.0005f;ray.TMax=lengthToSource-source.parameters.y;
+    if(ray.TMax<=ray.TMin)return 1.f;
+    const bool useCut=CutRayActive();
+    RaytracingAccelerationStructure scene=ResourceDescriptorHeap[TLAS];
+    RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH|RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
+    q.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(3u,useCut),ray);
+    float transmission=1.f;
+    while(q.Proceed()){
+        if(q.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;
+        const uint instance=q.CandidateInstanceID();
+        if(useCut&&RayUsesCutReplacement(instance))continue;
+        const float2 opacity=RayOpacity(instance,q.CandidatePrimitiveIndex(),q.CandidateGeometryIndex(),q.CandidateTriangleBarycentrics());
+        if(opacity.y==2.f)transmission*=1.f-opacity.x;
+        else if(opacity.x>0.f)q.CommitNonOpaqueTriangleHit();
+    }
+    if(q.CommittedStatus()==COMMITTED_TRIANGLE_HIT)return 0.f;
+    if(useCut&&TraceCutRay(ray,3u,true).descriptor!=0xffffffffu)return 0.f;
+    return transmission;
+}
+float3 ShadeMicroLights(float3 p,float3 base,float roughness,float metal,float3 n,float3 v,float3 geometricNormal,float dielectricF0,float diffuseTransmission,float specularScale){
     [branch]if(microInfo.x==0u||any(p<microLow.xyz)||any(p>microHigh.xyz))return 0.f;
     float3 result=0.f;
     [loop]for(uint j=0;j<microInfo.x;++j){
         float3 l;float distance;
         const float3 irradiance=MicroIrradiance(microLights[j],p,l,distance);
         if(all(irradiance<=0.f))continue;
-        result+=ThinSurfaceBRDF(base,roughness,metal,n,v,l,irradiance,dielectricF0,diffuseTransmission,specularScale);
+        const float3 contribution=ThinSurfaceBRDF(base,roughness,metal,n,v,l,irradiance,dielectricF0,diffuseTransmission,specularScale);
+        if(all(contribution<=0.f))continue;
+        result+=contribution*MicroVisibility(p,geometricNormal,microLights[j],l,distance);
     }
     return result;
 }
@@ -1109,7 +1138,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
 
 
-    if(s.extra.w!=1u&&prism!=3u)color+=ShadeMicroLights(i.world,base,roughness,metal,n,v,s.opticalPolicy.y,diffuseTransmission,specularScale);
+    if(s.extra.w!=1u&&prism!=3u)color+=ShadeMicroLights(i.world,base,roughness,metal,n,v,normalize(i.normal),s.opticalPolicy.y,diffuseTransmission,specularScale);
     if(HasGlobalSun&&s.extra.w!=1u)
         color+=ShadeLight(i.world,base,roughness,metal,n,v,globalSun,LightCount,
                           s.extra.w==7u||s.extra.w==9u,s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale,opticalSample,

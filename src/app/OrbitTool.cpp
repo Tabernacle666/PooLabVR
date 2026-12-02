@@ -100,9 +100,9 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"shader_reordering",0.f,1.f,1.f},
     {"broadleaf_curve_x",1.f,299.f,1.f,nullptr,&AtmosphereSettings::broadleafCurveX,true},
     {"broadleaf_curve_y",0.f,1.f,.05f,nullptr,&AtmosphereSettings::broadleafCurveY,true},
-    {"micro_firefly_mode",0.f,1.f,1.f},
-    {"micro_vehicle_mode",0.f,1.f,1.f},
-    {"micro_other_mode",0.f,1.f,1.f},
+    {"micro_firefly_mode",0.f,2.f,1.f},
+    {"micro_vehicle_mode",0.f,2.f,1.f},
+    {"micro_other_mode",0.f,2.f,1.f},
     {"micro_firefly_gain",0.f,5.f,.05f,nullptr,&AtmosphereSettings::microFireflyGain,true},
     {"micro_vehicle_gain",0.f,5.f,.05f,nullptr,&AtmosphereSettings::microVehicleGain,true},
 }};
@@ -111,7 +111,7 @@ const AtmosphereSettings FactoryAtmosphere{};
 
 bool IsMicroChoice(OrbitFeature feature){return feature>=OrbitFeature::MicroFireflyMode&&feature<=OrbitFeature::MicroOtherMode;}
 uint32_t MicroChoiceIndex(OrbitFeature feature){return uint32_t(feature)-uint32_t(OrbitFeature::MicroFireflyMode);}
-float MicroFactory(OrbitFeature feature){return feature==OrbitFeature::MicroOtherMode?0.f:1.f;}
+float MicroFactory(OrbitFeature feature){return feature==OrbitFeature::MicroOtherMode?0.f:2.f;}
 bool IsGraphicsChoice(OrbitFeature feature){
     return IsMicroChoice(feature)||feature==OrbitFeature::ShaderReordering||(feature>=OrbitFeature::SceneReflections&&feature<=OrbitFeature::SolarVisibility);
 }
@@ -141,7 +141,7 @@ void ChangeGraphicsChoice(OrbitFeature feature,float value,RenderingOptions& val
 }
 
 std::string_view GraphicsChoiceLabel(OrbitFeature feature,float value){
-    if(IsMicroChoice(feature))return value<.5f?"EMISSIF":"PBR";
+    if(IsMicroChoice(feature))return value<.5f?"EMISSIF":value<1.5f?"PBR":"PBR + DXR";
     constexpr std::array reflections{"COMPLET","SELECTIF","AMBIANCE"};
     constexpr std::array antialiasing{"NATIF","FXAA LEGER","FXAA FORT","MSAA 4X"};
     constexpr std::array peripheral{"AUTO","1X1"};

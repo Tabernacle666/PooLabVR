@@ -413,6 +413,7 @@ float Halton(uint32_t index,uint32_t base){
         // list, shadow atlas, cluster rebuild, or per-emitter scene geometry.
         std::array<MicroLight,MicroLightCapacity> activeMicro{};uint32_t microCount=0;
         XMFLOAT3 microLow{},microHigh{};
+        bool microDxrWanted=false;
         if(coreSceneWork)for(auto light:visualFrame.microLights){
             const auto family=uint32_t(light.family);
             if(family>=microModes.size()||microModes[family]==0u||!(light.range>0.f))continue;
@@ -422,6 +423,7 @@ float Halton(uint32_t index,uint32_t base){
             const auto p=light.position;const float r=light.range;
             if(!microCount){microLow={p.x-r,p.y-r,p.z-r};microHigh={p.x+r,p.y+r,p.z+r};}
             else{microLow={std::min(microLow.x,p.x-r),std::min(microLow.y,p.y-r),std::min(microLow.z,p.z-r)};microHigh={std::max(microHigh.x,p.x+r),std::max(microHigh.y,p.y+r),std::max(microHigh.z,p.z+r)};}
+            microDxrWanted|=microModes[family]==2u;
             activeMicro[microCount++]=light;
         }
         const bool drawForestInsects=forestExterior&&atmosphere.forestInsects>0.f&&(!betaSky||elevation>0.f);
@@ -532,7 +534,7 @@ float Halton(uint32_t index,uint32_t base){
             passPlan.clusteredLights=f.lightCount>DirectLightLimit;
             passPlan.reflections=temporalReflections;
             passPlan.shadowAtlas=f.hasShadowAtlasLights;
-            passPlan.rayQueries=allowDxr&&!sphereProxy&&(temporalReflections||f.hasShadowedLights||cutActive||roomProbe.dispatchCount);
+            passPlan.rayQueries=allowDxr&&!sphereProxy&&(temporalReflections||f.hasShadowedLights||cutActive||roomProbe.dispatchCount||microDxrWanted);
             if(!passPlan.rayQueries&&f.forestTlas&&f.forestTlas!=f.forestRaster){
                 f.tlasBuilt=false;
                 // The old descriptors may still contain retired MG2 addresses.
@@ -748,7 +750,7 @@ float Halton(uint32_t index,uint32_t base){
         for(uint32_t i=0;i<microCount;++i){
             const auto& l=activeMicro[i];
             c.microLights[i]={{l.position.x,l.position.y,l.position.z,l.range},{l.color.x,l.color.y,l.color.z,l.power},
-                {l.direction.x,l.direction.y,l.direction.z,l.outerCos},{l.innerCos,l.emitterRadius,float(l.family),0.f}};
+                {l.direction.x,l.direction.y,l.direction.z,l.outerCos},{l.innerCos,l.emitterRadius,float(l.family),microModes[uint32_t(l.family)]==2u&&passPlan.rayQueries&&f.rayInstanceCount?1.f:0.f}};
         }
         c.forestFogBinding.w=glowingCount;
         for(uint32_t i=0;i<glowingCount;++i)c.fireflies[i]=glowingFireflies[i];
@@ -3462,6 +3464,7 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
         renderingState={xr.input.frameId,renderWidth,renderHeight,width,height,
             {reflectionMode,appliedAa,shadingRateImage?PeripheralShading::Auto:PeripheralShading::FullRate,solarVisibilityMode,serActive,microModes},
             dlssStatus,dlssUsable&&(!useDlss||dlssPresented),msaa4Supported,msaa4AllocationFailed};
+        if(!allowDxr||!passPlan.rayQueries||!f.rayInstanceCount)for(auto& mode:renderingState.applied.microModes)if(mode==2u)mode=1u;
         renderingState.opticalCacheBytes=solarSamplesActive?uint32_t(uint64_t(width)*height*viewCount*40u+uint64_t(SolarSpatialSlots)*4u+solarTileWork->GetDesc().Width):0u;
         renderingState.solarHistoryRejectMask=solarHistoryRejectMask;
         renderingState.solarDisplayGap=displayGap;

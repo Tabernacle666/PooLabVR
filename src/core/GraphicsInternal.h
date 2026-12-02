@@ -931,7 +931,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     ComPtr<ID3D12PipelineState> solarSamplesPSO,solarSpatialClearPSO,solarSpatialBuildPSO;
     bool solarRayGenRequested{}; // SER-01 diagnostic override
     bool serRequested{},serHardware{},solarRayGenAttempted{};
-    std::array<uint32_t,3> microModes{1u,1u,0u};
+    std::array<uint32_t,3> microModes{2u,2u,0u};
     uint32_t lastSerRoute{UINT32_MAX};
     ComPtr<ID3D12StateObject> solarRayGenState;
     ComPtr<ID3D12Resource> solarRayGenTable;

@@ -38,9 +38,9 @@ inline constexpr Entry lighting[]={
     {"REFLETS DE SCENE",F::SceneReflections,0,2,1,0,Optical,"REFLETS SURFACE","COMPLET A AMB",""},
     {"OMBRES SOLEIL",F::SolarVisibility,0,2,1,0,Spatial,"SOLEIL / OBJET","DXR OU ADAPT",""},
     {"SER",F::ShaderReordering,0,1,1,0,Spatial,"REORDRE GPU","SOLAIRE ADAPT",""},
-    {"RT LUCIOLES",F::MicroFireflyMode,0,1,1,1,Optical,"MICRO LUMIERE","EMISSIF / PBR",""},
-    {"RT VEHICULES",F::MicroVehicleMode,0,1,1,1,Optical,"MICRO LUMIERE","EMISSIF / PBR",""},
-    {"RT AUTRES",F::MicroOtherMode,0,1,1,0,Optical,"MICRO LUMIERE","EMISSIF / PBR",""}};
+    {"RT LUCIOLES",F::MicroFireflyMode,0,2,1,2,Optical,"MICRO LUMIERE","EMISSIF/PBR/DXR",""},
+    {"RT VEHICULES",F::MicroVehicleMode,0,2,1,2,Optical,"MICRO LUMIERE","EMISSIF/PBR/DXR",""},
+    {"RT AUTRES",F::MicroOtherMode,0,2,1,0,Optical,"MICRO LUMIERE","EMISSIF/PBR/DXR",""}};
 inline constexpr Entry atmosphere[]={
     {"FOG DENSITY",F::FogDensity,0,.4f,.01f,.1f,Optical,"TRANSMISSION","DENSITE BRUME",""},
     {"BRUME FORET",F::ForestFog,0,100,5,20,Optical,"BRUME LOCALE","INTENSITE","%"},
