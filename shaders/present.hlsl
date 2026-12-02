@@ -514,7 +514,7 @@ float3 MicroFogScatter(float3 origin,float3 ray,float surfaceDistance){
             const float3 irradiance=MicroIrradiance(source,p,l,dist);
             // Isotropic single scatter; soft cap near emitter for scatter only.
             const float density=MicroFogDensity(p,d);
-            scatter+=min(irradiance,2.f.xxx)*(forestAtmosphere.x*.064f*density*stepLength/(4.f*Pi));
+            scatter+=min(irradiance,2.f.xxx)*(forestAtmosphere.x*.064f*density*stepLength/(4.f*Pi))*(source.parameters.z==0.f? .12f:1.f);
         }
     }
     return scatter;
@@ -572,7 +572,8 @@ float3 FireflyComposite(float3 color,float2 uv,float3 ray,float surfaceDistance,
                 const float halo=along<surfaceDistance?.075f*pow(saturate(1.f-radial/.045f),3.f):0.f;
                 const float fog=(microInfo.y==0u?.19f:0.f)*saturate(forestAtmosphere.x)*segment/.56f*
                     pow(saturate(1.f-radial/.28f),2.f);
-                glow+=tint*strength*(2.7f*core+halo+fog);
+                // The visible insect is secondary to its reflected light.
+                glow+=tint*strength*faunaFlight.y*(2.7f*core+halo+fog);
             }
         }
         if(hasSurface&&microInfo.y==0u){
@@ -582,7 +583,7 @@ float3 FireflyComposite(float3 color,float2 uv,float3 ray,float surfaceDistance,
                 // A local, approximate bounce on visible bark, leaves or
                 // nearby ground, never a light added to the global registry.
                 const float fall=saturate(1.f-sqrt(d2)/.22f);
-                glow+=tint*strength*.095f*fall*fall;
+                glow+=tint*strength*.16f*fall*fall;
             }
         }
     }

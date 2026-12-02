@@ -132,12 +132,13 @@ inline constexpr Entry flies[]={
     {"HAUTEUR",F::FlyHeight,0.4f,1.8f,0.05f,1.15f,Spatial,"HAUTEUR","REGLAGE LIVE","M"}};
 inline constexpr Entry firefly[]={
     {"PULSATION",F::FireflyDuty,0.05f,0.4f,0.01f,0.15f,Wave,"PULSATION","REGLAGE LIVE","%"},
-    {"INTENSITE",F::FireflyPower,0.f,3.f,0.05f,1.f,Optical,"INTENSITE","REGLAGE LIVE","%"},
+    {"ENERGIE",F::FireflyPower,0.f,3.f,0.05f,1.f,Optical,"ENERGIE SURFACES","REGLAGE LIVE","%"},
     {"PUISSANCE PBR",F::MicroFireflyGain,0,2000,25,100,Optical,"LUMIERE SURFACES","HALO INCHANGE","%"},
     {"PORTEE PBR",F::MicroFireflyRange,.25f,2.f,.05f,.75f,Spatial,"PORTEE SURFACES","HALO INCHANGE","M"},
     {"BOOST ECORCE",F::MicroBarkBoost,0,400,10,200,Optical,"ECORCE PBR","HALO INCHANGE","%"},
     {"REMANENCE",F::FireflyMemory,0,5000,100,2500,Wave,"SURFACES FIXES","3 TRACES MAX","MS"},
-    {"GUIDAGE",F::FireflyGuide,0,100,5,100,Spatial,"FRUSTUM / TUILE","GUIDE CONTINU","%"}};
+    {"GUIDAGE",F::FireflyGuide,0,100,5,100,Spatial,"VEGETATION VISIBLE","REPARTITION","%"},
+    {"CORPS LUMINEUX",F::FireflyBodyGain,0,15,1,4,Optical,"POINT / HALO","PBR INCHANGE","%"}};
 inline constexpr Entry bigRed[]={
     {"IDLE RPM",F::BigRedIdle,750.f,1200.f,10.f,920.f,Dial,"IDLE RPM","REGLAGE LIVE","RPM"},
     {"INERTIA",F::BigRedInertia,0.03f,0.15f,0.001f,0.065f,Geometry,"INERTIA","REGLAGE LIVE","KG M2"},

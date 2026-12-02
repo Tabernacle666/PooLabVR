@@ -177,6 +177,9 @@ public:
             for(auto& part:model.parts)part.tileLayer=ExpansionCanopyTileLayer;
             if(contactSamples){
                 model.barkContact=ContactSamples(scene,model.parts[0]);
+                // Keep bounded samples from the actual leaf mesh too; no new geometry.
+                const auto leaves=ContactSamples(scene,model.parts[1]);
+                model.barkContact.insert(model.barkContact.end(),leaves.begin(),leaves.end());
                 for(const auto& part:model.parts){
                     const auto& range=scene.meshes.ranges.at(part.mesh);
                     for(uint32_t i=range.firstIndex;i+2<range.firstIndex+range.indexCount;i+=3){
@@ -361,7 +364,7 @@ class TerrBenchFlora {
     }
     struct FlyTrack {
         bool initialized{},contact{},lit{};
-        XMFLOAT3 position{},target{},surface{};
+        XMFLOAT3 position{},target{},surface{},grazing{};
         float peak{};
         double retargetAt{-1.};
     };
@@ -496,6 +499,19 @@ public:
             broadleaf_.VisitFireflyContacts(world,building,*cell,collect);
             fruit_.VisitFireflyContacts(world,building,*cell,collect);
             flyContactTime_=now;
+            // Retired flora must immediately retire its light and surface memory.
+            const auto exists=[&](XMFLOAT3 anchor){
+                return std::any_of(flyContacts_.begin(),flyContacts_.end(),[&](XMFLOAT3 p){
+                    const auto delta=Sub(p,anchor);return Dot(delta,delta)<.035f*.035f;
+                });
+            };
+            for(auto& track:flyTracks_)if(track.contact&&!exists(track.surface)){
+                track.contact=false;track.peak=0.f;track.retargetAt=now;
+            }
+            for(auto& m:flyMemory_)if(m.strength!=0.f&&!exists(m.surface))m={};
+        }
+        if(flyContacts_.empty()){
+            flyTracks_={};flyMemory_={};return;
         }
         const auto basis=Matrix(input.head);
         const auto forward=Unit(TransformDirection({0,0,1},basis));
@@ -506,14 +522,16 @@ public:
         };
         const auto admission=[&](XMFLOAT3 p){
             const auto delta=Sub(p,head);const float r=Length(delta),z=Dot(delta,forward);
-            if(!inCell(p)||p.y<input.forestGroundY+.12f||r<1.f||r>3.f)return 0.f;
+            if(!inCell(p)||p.y<input.forestGroundY+.12f||r<1.8f||r>5.f)return 0.f;
             const float margin=std::min({float(p.x-bounds.left),float(bounds.right-p.x),
                                          float(p.z-bounds.front),float(bounds.back-p.z)});
             const float edge=Fireflies::Smooth(0.f,.18f,margin);
             const float view=Fireflies::Smooth(0.f,.15f,z)*
                 (1.f-Fireflies::Smooth(.52f,.70f,std::abs(Dot(delta,right))/std::max(.01f,z)))*
                 (1.f-Fireflies::Smooth(.38f,.58f,std::abs(Dot(delta,up))/std::max(.01f,z)));
-            return edge*std::lerp(1.f,view,atmosphere_->fireflyGuide);
+            // Even at zero guidance, never light a point behind the player.
+            const float nearFade=Fireflies::Smooth(1.8f,2.6f,r);
+            return edge*nearFade*view;
         };
         const float memorySeconds=.001f*std::clamp(atmosphere_->fireflyMemoryMs,0.f,5000.f);
         const auto remember=[&](const FlyTrack& track){
@@ -538,58 +556,68 @@ public:
             if(track.lit&&!lit){remember(track);track.peak=0.f;track.retargetAt=now;}
             if(!track.initialized||(!lit&&(changed||now>=track.retargetAt))){
                 track.retargetAt=now+.20;
-                const auto nominal=Add(head,{fly.x,fly.y,fly.z});
-                const float lateral=.42f*std::sin(float(i)*2.399963f+float(now)*.45f);
-                const float vertical=.28f*std::cos(float(i)*2.399963f+float(now)*.37f);
-                const auto direction=Unit(Add(forward,Add(Scale(right,lateral),Scale(up,vertical))));
-                const auto desired=Add(head,Scale(direction,1.35f+1.25f*Fireflies::Unit(i*73u+17u)));
-                const auto preferred=Add(nominal,Scale(Sub(desired,nominal),atmosphere_->fireflyGuide));
-                float best=1.e20f;XMFLOAT3 target=track.initialized?track.position:head,surface{};bool contact=false;
-                const auto consider=[&](XMFLOAT3 p,bool touches,XMFLOAT3 anchor){
-                    const float visible=admission(p);
-                    if(visible<=.05f)return;
-                    const auto delta=Sub(p,preferred);
-                    const float score=Dot(delta,delta)+(1.f-visible)*4.f-(touches?.65f:0.f);
-                    if(score<best){best=score;target=p;surface=anchor;contact=touches;}
-                };
-                // Fixed candidate grid for the intersection of view and tile.
-                for(float d:{1.25f,1.8f,2.45f,2.9f})for(float x:{-.48f,0.f,.48f})for(float y:{-.32f,0.f,.32f}){
-                    const auto dir=Unit(Add(forward,Add(Scale(right,x),Scale(up,y))));
-                    auto p=Add(head,Scale(dir,d));
-                    p.y=std::max(p.y,input.forestGroundY+.14f);
-                    consider(p,false,{});
-                    const XMFLOAT3 ground{p.x,input.forestGroundY,p.z};
-                    if(building.GroundHeight({ground.x,ground.y+.02f,ground.z}))
-                        consider(Add(ground,{0,.14f,0}),true,ground);
-                }
-                consider(nominal,false,{});
+                // The only legal target is a sample of resident vegetation.
+                // Never substitute a head-relative flight, bare ground or a
+                // synthetic frustum grid when the forest offers no contact.
+                float best=1.e20f;XMFLOAT3 target{},surface{};
                 for(const auto anchor:flyContacts_){
-                    const auto toward=Sub(head,anchor);const float r=Length(toward);
-                    if(r<1.05f||r>3.15f)continue;
-                    consider(Add(anchor,Scale(toward,.12f/r)),true,anchor);
+                    const auto toward=Sub(head,anchor);const float distance=Length(toward);
+                    if(distance<2.05f||distance>5.1f||!inCell(anchor))continue;
+                    const auto p=Add(anchor,Scale(toward,.12f/distance));
+                    const float visible=admission(p);
+                    if(visible<=.05f)continue;
+                    const auto delta=Sub(anchor,head);
+                    const float preferred=3.0f+1.6f*Fireflies::Unit(i*73u+17u);
+                    const float lateral=Dot(delta,right)/distance;
+                    const float band=.48f*std::sin(float(i)*2.399963f);
+                    float score=std::abs(distance-preferred)+(1.f-visible)*2.f+
+                        atmosphere_->fireflyGuide*2.f*std::abs(lateral-band);
+                    // Distribute the finite budget across different details;
+                    // do not stack twelve emitters onto the same leaf.
+                    bool occupied=false;
+                    for(unsigned j=0;j<Fireflies::Count;++j)if(j!=i&&flyTracks_[j].contact){
+                        const auto gap=Sub(anchor,flyTracks_[j].surface);
+                        if(Dot(gap,gap)<.24f*.24f){occupied=true;break;}
+                    }
+                    if(occupied)continue;
+                    if(track.initialized)score+=.18f*Length(Sub(track.position,p));
+                    if(score<best){best=score;target=p;surface=anchor;}
                 }
                 if(best<1.e19f){
-                    track.target=target;track.surface=surface;track.contact=contact;
+                    track.target=target;track.surface=surface;track.contact=true;
+                    // An adjacent real sample defines a short grazing arc.
+                    // Do not interpolate across empty gaps between branches.
+                    track.grazing={};
+                    float nearest=.18f*.18f;
+                    for(const auto neighbour:flyContacts_){
+                        const auto offset=Sub(neighbour,surface);const float d2=Dot(offset,offset);
+                        if(d2>.035f*.035f&&d2<nearest){nearest=d2;track.grazing=Scale(offset,.45f);}
+                    }
                     if(!track.initialized){track.position=target;track.initialized=true;}
-                }
+                }else{track.contact=false;track.peak=0.f;}
             }
-            if(!track.initialized)continue;
+            if(!track.initialized||!track.contact)continue;
             // No teleport on tile crossings, even for dark flights. A track
             // outside the new tile is invisible until it has flown inside.
-            const auto delta=Sub(track.target,track.position);const float r=Length(delta);
+            const auto goal=Add(track.target,Scale(track.grazing,.5f+.5f*float(std::sin(now*3.1+i*1.7))));
+            const auto delta=Sub(goal,track.position);const float r=Length(delta);
             if(r>.0001f)track.position=Add(track.position,Scale(delta,std::min(1.f,3.f*dt/r)));
             const float visible=admission(track.position);
             const float sign=Fireflies::Hash(i^uint32_t(std::fmod(std::floor(cycle),4294967296.)))%100u==0u?-1.f:1.f;
-            const float strength=sign*pulse*visible;
-            if(track.contact&&Length(Sub(track.position,track.surface))<.19f&&std::abs(strength)>std::abs(track.peak))
-                track.peak=strength;
+            // Dark travel between samples; illuminate only within the
+            // vegetation's immediate skin. Small continuous grazing motion
+            // while lit, with no camera-relative luminous orbit.
+            const float touchDistance=Length(Sub(track.position,track.surface));
+            const float contactWeight=1.f-Fireflies::Smooth(.14f,.22f,touchDistance);
+            const float strength=sign*pulse*visible*contactWeight;
+            if(std::abs(strength)>std::abs(track.peak))track.peak=strength;
             track.lit=lit;
             input.fireflyFlights[i]={track.position.x,track.position.y,track.position.z,strength};
         }
         if(memorySeconds<=0.f){flyMemory_={};return;}
         for(size_t i=0;i<flyMemory_.size();++i){
             auto& m=flyMemory_[i];const double age=now-m.time;
-            if(age<0.||age>=memorySeconds||!inCell(m.surface)||Length(Sub(m.surface,head))>4.f){m={};continue;}
+            if(age<0.||age>=memorySeconds||!inCell(m.surface)||Length(Sub(m.surface,head))>5.2f){m={};continue;}
             const float decay=1.f-float(age)/memorySeconds;
             input.fireflyMemory[i]={m.surface.x,m.surface.y,m.surface.z,m.strength*decay*decay};
         }
