@@ -128,6 +128,12 @@ struct ShuttleAudio::Mixer {
         const float pan=std::clamp(Dot(direction,TransformDirection({1,0,0},view)),-1.f,1.f);
         const float front=Dot(direction,TransformDirection({0,0,1},view));
         const float up=Dot(direction,TransformDirection({0,1,0},view));
+        // XAudio2 must never receive a NaN matrix, pitch, filter or gain.
+        if(!std::isfinite(pan)||!std::isfinite(front)||!std::isfinite(up)||
+           !std::isfinite(pitch)||!std::isfinite(gain)||!std::isfinite(cutoff)){
+            voice.source->SetVolume(0.f);
+            return;
+        }
         if(channels>=2u&&channels<=XAUDIO2_MAX_AUDIO_CHANNELS){
             std::array<float,XAUDIO2_MAX_AUDIO_CHANNELS> volumes{};
             volumes[0]=std::sqrt(.5f*(1.f-.87f*pan));
@@ -157,7 +163,7 @@ struct ShuttleAudio::Mixer {
 
     void Update(const ShuttlePilot& pilot,const FrameInput& input,bool enabled,bool booting){
         using Channel=ShuttlePilot::Mixer;
-        if(!enabled||!pilot.AvionicsOn()){
+        if(!enabled||!pilot.AvionicsOn()||!pilot.HasValidWorldPose()){
             for(auto& voice:motors)if(voice.playing){
                 voice.source->Stop();
                 voice.source->FlushSourceBuffers();
@@ -170,6 +176,17 @@ struct ShuttleAudio::Mixer {
         if(booting)
             OneShot(ignition,boot,input.head,TransformPoint({1.1f,.16f,0.f},root),1.f,
                     .57f*pilot.Mix(Channel::Ignition),6800.f,FeedbackCue::ShuttleBoot);
+        // Avionics boot belongs to boarding; motor loops belong to a seated,
+        // running pilot. Preserve the boot cue at the parked hull.
+        if(!pilot.SeatReached()||!pilot.Ready()){
+            for(auto& voice:motors)if(voice.playing){
+                voice.source->Stop();
+                voice.source->FlushSourceBuffers();
+                voice.playing=false;
+            }
+            nextUpdate_=0.;
+            return;
+        }
         const auto& hit=pilot.Wake().LastImpact();
         if(hit.strength>0.f){
             const auto local=TransformPoint(hit.position,XMMatrixInverse(nullptr,root));

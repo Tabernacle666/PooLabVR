@@ -62,6 +62,7 @@ public:
     float DustTravel() const noexcept {return dustTravel_;}
     XMFLOAT3 LocalVelocity() const noexcept {return localVelocity_;}
     XMMATRIX ModelToWorld() const noexcept;
+    bool HasValidWorldPose() const noexcept;
     XMFLOAT3 HandleAngles(uint32_t hand) const noexcept;
     uint32_t DisplayData(uint32_t page) const noexcept;
     float Brake(uint32_t side) const noexcept {return brake_[side];}

@@ -436,9 +436,12 @@ float SkyAmbient(){return nativeSky.z>0.f?nativeSky.w:1.f;}
 // Analytic local rotor column, shared by precipitation and the fog composite.
 float3 ShuttleWashAt(float3 p){
     float3 flow=0.f;
-    [branch]if(shuttleWashAxis.w<=0.f)return flow;
+    [branch]if(shuttleWashAxis.w<=0.f||!all(isfinite(shuttleWashAxis)))return flow;
     [unroll]for(uint k=0u;k<4u;++k){
-        const float4 fan=shuttleWash[k];const float3 d=p-fan.xyz;
+        const float4 fan=shuttleWash[k];
+        // Zero RPM is not a numerical guard: 0 * NaN is still NaN.
+        if(fan.w<=0.f||!all(isfinite(fan)))continue;
+        const float3 d=p-fan.xyz;
         const float h=dot(d,shuttleWashAxis.xyz);const float3 radial=d-h*shuttleWashAxis.xyz;
         const float radius=.48f+.12f*max(0.f,h);
         const float gate=fan.w*saturate(1.f-dot(radial,radial)/(radius*radius))*smoothstep(-.2f,.2f,h)*(1.f-smoothstep(2.f,4.f,h));

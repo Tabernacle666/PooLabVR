@@ -41,6 +41,12 @@ double Shape(double radians,double travel,int percent) {
     return std::copysign(std::pow(std::max(0.,(std::abs(axis)-dead)/(1.-dead)),1.35),axis);
 }
 
+bool ValidShuttleRoot(FXMMATRIX root) noexcept {
+    if(XMMatrixIsNaN(root)||XMMatrixIsInfinite(root))return false;
+    const float determinant=XMVectorGetX(XMMatrixDeterminant(root));
+    return std::isfinite(determinant)&&std::abs(determinant)>1.e-8f;
+}
+
 XMMATRIX RotationOnly(FXMMATRIX matrix) {
     auto result=matrix;
     result.r[3]=XMVectorSet(0,0,0,1);
@@ -385,6 +391,9 @@ void ShuttlePilot::ReadUnified(const FrameInput& input,const Pose* raw,const VrI
     const auto event=interaction_.Update(active,nearSeat,grip(0),grip(1),input.Down(actions.shuttle,1u),now);
     demand_={};brake_={};
     if(event==VehicleInteraction::Event::Board){
+        // The hull stays parked until SeatReached. Publish that same root
+        // before avionics/audio can consume it on the very first grip frame.
+        XMStoreFloat4x4(&modelToWorld_,ParkedRoot(std::max(0.,input.solarTime)));
         Board(*raw);
         avionics_=true;
     }else if(event==VehicleInteraction::Event::Cancel){
@@ -568,11 +577,14 @@ void ShuttlePilot::Reanchor(const Pose& previous,const Pose& head) {
 
 void ShuttlePilot::Publish(FXMMATRIX trackingToWorld,const FrameInput& input) {
     if(!Active()||(unifiedMode_&&!SeatReached()))return;
-    XMStoreFloat4x4(&modelToWorld_,XMLoadFloat4x4(&modelToTracking_)*trackingToWorld);
+    const auto root=XMLoadFloat4x4(&modelToTracking_)*trackingToWorld;
+    // Never replace the last valid parked/flight pose with a singular or
+    // non-finite transform. Consumers must not see a partially published pose.
+    if(!ValidShuttleRoot(root))return;
+    XMStoreFloat4x4(&modelToWorld_,root);
     const auto model=RotationOnly(XMLoadFloat4x4(&modelToTracking_));
     const auto frame=trackingToWorld;
     const auto orientation=Matrix(FromMatrix(model*frame));
-    const auto root=XMLoadFloat4x4(&modelToTracking_)*frame;
     localVelocity_=TransformDirection(velocity_,XMMatrixTranspose(RotationOnly(orientation)));
     const auto forward=TransformDirection({1.f,0.f,0.f},orientation);
     pitchDegrees_=XMConvertToDegrees(std::asin(std::clamp(forward.y,-1.f,1.f)));
@@ -627,6 +639,7 @@ Pose ShuttlePilot::ParkingPose(double time) const noexcept {
 }
 
 XMMATRIX ShuttlePilot::ModelToWorld() const noexcept {return XMLoadFloat4x4(&modelToWorld_);}
+bool ShuttlePilot::HasValidWorldPose() const noexcept {return ValidShuttleRoot(ModelToWorld());}
 
 void ShuttlePilot::LogSample(uint64_t frame) const noexcept {
     const auto& g=demand_.hands[0];

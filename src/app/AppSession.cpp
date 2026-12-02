@@ -2718,16 +2718,28 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             frame.input.shuttleRainPhase=shuttleRainPhase;
             if(!exitInitiated)terrFlora->UpdateFireflyFlights(frame.input,world,*building);
             if(weatherAudio)weatherAudio->Update(frame.input,atmosphere,*terrFlora,*building,!exitInitiated);
-            if(shuttle.Active()){
+            // Ownership starts with the first grip, not with a valid running
+            // flight pose. Publish rotor wash only from a seated running craft.
+            frame.input.shuttleWashAxis={};
+            frame.input.shuttleWash={};
+            if(shuttle.Active()&&shuttle.SeatReached()&&shuttle.Ready()&&shuttle.HasValidWorldPose()){
                 const auto root=shuttle.ModelToWorld();
                 const auto axis=Unit(TransformDirection({0,1,0},root));
-                frame.input.shuttleWashAxis={axis.x,axis.y,axis.z,1.f};
-                for(unsigned i=0;i<4;++i){
-                    const auto& mount=Vaisseaux::Lunaire::Mounts[4u+i];
-                    const auto p=TransformPoint({float(mount.positionMetres.x),float(mount.positionMetres.z),float(mount.positionMetres.y)},root);
-                    const float rpm=std::clamp(float(shuttle.Loads()[4u+i].rpm/3850.),0.f,1.f);
-                    frame.input.shuttleWash[i]={p.x,p.y,p.z,rpm};
+                const auto finite=[](XMFLOAT3 p){
+                    return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z);
+                };
+                bool anyRunning=false;
+                if(finite(axis)&&Dot(axis,axis)>.5f){
+                    for(unsigned i=0;i<4;++i){
+                        const auto& mount=Vaisseaux::Lunaire::Mounts[4u+i];
+                        const auto p=TransformPoint({float(mount.positionMetres.x),float(mount.positionMetres.z),float(mount.positionMetres.y)},root);
+                        const float rpm=float(shuttle.Loads()[4u+i].rpm/3850.);
+                        if(!finite(p)||!std::isfinite(rpm)||rpm<=0.f)continue;
+                        frame.input.shuttleWash[i]={p.x,p.y,p.z,std::clamp(rpm,0.f,1.f)};
+                        anyRunning=true;
+                    }
                 }
+                if(anyRunning)frame.input.shuttleWashAxis={axis.x,axis.y,axis.z,1.f};
             }
         }
         if(building&&scene.solarSystem&&!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!targetMode){
