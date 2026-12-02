@@ -9,6 +9,12 @@ namespace OASIS {
         c.organicParams={input.organicTubeTime,1.555f,.055f,input.organicPortalYaw};
         c.organicPortalToTube=input.organicPortalToTube;
         c.organicOptics={atmosphere.organicCrystals,atmosphere.organicFog,0.f,0.f};
+        // Use the original membrane profile even though the large world shell
+        // is disabled in native BETA. Only the hand-wave clock is slower.
+        const auto& film=atmosphere.film;
+        c.organicFilmAnimation={input.organicTubeTime*film.patternSpeed,0.f,film.waveDuration,film.waveStrength};
+        c.organicFilmOptics={film.opacity,film.deformation,film.glitter,std::cos(XMConvertToRadians(film.glitterWidth))};
+        c.organicFilmTint={film.tint.x,film.tint.y,film.tint.z,1.f};
     }
     void Graphics::Impl::CollectOrganicSample(Frame& f){
         const auto slot=size_t(&f-frames.data());if(!organicSampleMode[slot])return;

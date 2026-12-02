@@ -595,6 +595,11 @@ float Halton(uint32_t index,uint32_t base){
         uint32_t depthSampleNode=UINT32_MAX;
         auto& c=*f.constants;c={};
         PrepareOrganicConstants(c,xr.input);
+        if(xr.input.organicTubeMode==1u){
+            std::copy(xr.organicHandPulses.begin(),xr.organicHandPulses.end(),c.organicHandPulses);
+            std::copy(xr.organicStrokeStart.begin(),xr.organicStrokeStart.end(),c.organicStrokeStart);
+            std::copy(xr.organicStrokeEnd.begin(),xr.organicStrokeEnd.end(),c.organicStrokeEnd);
+        }
         c.targetOrigin=xr.targetOrigin;
         if(c.targetOrigin.w>0.f)for(uint32_t view=0;view<xr.viewCount;++view){
             const auto& fov=xr.fov[view];

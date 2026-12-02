@@ -1,6 +1,7 @@
 #define OASIS_DLSS_FRAME
 #include "common.hlsli"
 #include "organic_tube_v18_2.hlsli"
+#include "membrane_shared.hlsli"
 struct TubeIn {float4 position:SV_POSITION;float2 uv:TEXCOORD0;nointerpolation uint view:TEXCOORD1;};
 struct TubeOut {float4 color:SV_Target;float depth:SV_Depth;};
 float3 OrganicRay(float2 uv,uint view){return normalize(Unproject(uv,.0001,view)-eye[view].xyz);}
@@ -51,9 +52,39 @@ TubeOut OrganicTubePortal(TubeIn i){
     if(OrganicSceneDepth(uv,i.view)>z+.000002)discard;
     TubeOut o;o.depth=z;
     if(rim){o.color=float4(.36,.74,.91,1);return o;}
-    float3 tr=mul(float4(p,1),organicPortalToTube).xyz;
-    float3 td=normalize(mul(float4(worldRd,0),organicPortalToTube).xyz);
-    float distance;o.color=float4(OrganicTrace(tr,td,OrganicVignette(uv,i.view,worldRd),distance),1);return o;
+    // The same liquid film as OASIS, evaluated analytically only over the
+    // aperture. No second trace, texture, fullscreen pass or sphere dispatch.
+    const float3 surface=float3((ro+rd*aperture).xy/(radius-width),0.f);
+    const float3 planeNormal=float3(0.f,0.f,1.f);
+    float3 gradient=MembraneIdleGradient(surface,organicFilmAnimation.x);
+    float crest=0.f;
+    [unroll]for(uint j=0;j<4u;++j)
+        MembraneHandRipple(surface,organicHandPulses[j],organicFilmAnimation.z,organicFilmAnimation.w,gradient,crest);
+    [unroll]for(uint h=0;h<2u;++h)
+        MembraneHandStroke(surface,organicStrokeStart[h],organicStrokeEnd[h],gradient,crest);
+    const float4 film=float4(gradient,min(crest,4.f));
+    const float3 lamp=atmosphereLight.xyz-p;
+    const float lampPower=max(atmosphereEmission.w,0.f)/(1.f+dot(lamp,lamp));
+    MembraneLiquid liquid=MembraneLiquidOptics(rd,planeNormal,film,organicFilmOptics.x,atmosphereEmission.rgb*lampPower);
+    // Rotate only the optical tangent back to the world; the contact field
+    // stays in the same portal-local plane for both eyes.
+    liquid.tangent=float3(cs*liquid.tangent.x+sn*liquid.tangent.z,liquid.tangent.y,
+                         -sn*liquid.tangent.x+cs*liquid.tangent.z);
+    const float3 worldNormal=float3(sn,0.f,cs);
+    const float pixels=organicFilmOptics.y*float(outputDimensions.x)/2720.f;
+    const float2 shift=MembraneLiquidShift(liquid,worldNormal,uv,vp[i.view],saturate(liquid.facing*6.f),pixels);
+    float3 bent=worldRd;
+    [branch]if(dot(shift,shift)>.25f)
+        bent=OrganicRay(saturate(uv+shift/float2(outputDimensions.xy)),i.view);
+    const float3 tr=mul(float4(p,1),organicPortalToTube).xyz;
+    const float3 td=normalize(mul(float4(bent,0),organicPortalToTube).xyz);
+    float distance;
+    const float3 tube=OrganicTrace(tr,td,OrganicVignette(uv,i.view,worldRd),distance);
+    // The aperture is also backlit by the tube. Use its existing sample as
+    // the local light for the same wet ridge instead of another light/trace.
+    const float3 backlight=tube*(.018f+.12f*liquid.rim)*liquid.ridge;
+    o.color=float4(saturate(tube*liquid.transmission+(liquid.glow+backlight)*organicFilmTint.rgb),1);
+    return o;
 }
 TubeOut OrganicTubeInside(TubeIn i){
     float3 ro=eye[i.view].xyz,rd=OrganicRay(i.uv,i.view);

@@ -235,6 +235,8 @@ cbuffer Frame:register(b0){
     float4 shuttleRainCycle;
     float4 organicPortal,organicParams,organicOptics;
     row_major float4x4 organicPortalToTube;
+    float4 organicFilmAnimation,organicFilmOptics,organicFilmTint;
+    float4 organicHandPulses[4],organicStrokeStart[2],organicStrokeEnd[2];
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];
     float4 dlssJitter;

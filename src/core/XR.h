@@ -67,6 +67,9 @@ struct XRFrame {
     std::array<XMFLOAT4,HandCount*2u> membraneHandPulses{};
     std::array<XMFLOAT4,MembranePassagePulseCount> membranePassagePulses{};
     std::array<XMFLOAT4,HandCount> membraneStrokeStart{},membraneStrokeEnd{};
+    // Portal-local normalized disk coordinates; one contact state for both eyes.
+    std::array<XMFLOAT4,HandCount*2u> organicHandPulses{};
+    std::array<XMFLOAT4,HandCount> organicStrokeStart{},organicStrokeEnd{};
     bool begun{},render{},ready{},tracked{},submitted{},captureOnly{},headValid{};
     XRFrameFailure presentationFailure{XRFrameFailure::None};
     uint32_t color{},depth{},viewCount{};

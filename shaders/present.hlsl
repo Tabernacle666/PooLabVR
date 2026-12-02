@@ -1,4 +1,5 @@
 #include "common.hlsli"
+#include "membrane_shared.hlsli"
 #include "debris_layout.hlsli"
 #include "projectile_overlay.hlsli"
 struct Out {float4 position:SV_Position;float2 uv:TEXCOORD0;nointerpolation uint view:TEXCOORD1;};
@@ -211,18 +212,11 @@ MembraneOptics ShadeMembrane(SpherePath path,float2 uv,uint view,bool refract){
     Texture2D<float4> field=ResourceDescriptorHeap[membraneField.x];
     SamplerState linearClamp=SamplerDescriptorHeap[2];
     const float4 film=field.SampleLevel(linearClamp,MembraneUV(surface),0.f);
-    const float3 tangent=film.xyz-surface*dot(film.xyz,surface);
-    const float3 normal=normalize(surface-tangent);
-    const float facing=saturate(abs(dot(path.ray,normal)));
-    const float graze=1.f-facing,rim=graze*graze;
-    const float idleFacing=saturate(abs(dot(path.ray,surface)));
-    const float idleGraze=1.f-idleFacing,idleRim=idleGraze*idleGraze;
-    optics.transmission=1.f-membraneOptics.x*(1.f+.30f*idleRim);
     const float3 lamp=atmosphereLight.xyz-world;
     const float lampPower=max(atmosphereEmission.w,0.f)/(1.f+dot(lamp,lamp));
-    const float ridge=smoothstep(.04f,.28f,length(tangent));
-    optics.glow=atmosphereEmission.rgb*lampPower*(.018f+.12f*rim)*ridge;
-    optics.glow+=float3(.15f,.23f,.20f)*film.w*(.22f+.20f*rim);
+    const MembraneLiquid liquid=MembraneLiquidOptics(path.ray,surface,film,membraneOptics.x,atmosphereEmission.rgb*lampPower);
+    optics.transmission=liquid.transmission;
+    optics.glow=liquid.glow;
 
     [branch]if(membraneAnimation.w>0.f&&path.entry>0.f&&path.sceneDistance>path.exit){
         const float chord=(path.exit-path.entry)/atmosphereSphere.w;
@@ -233,15 +227,10 @@ MembraneOptics ShadeMembrane(SpherePath path,float2 uv,uint view,bool refract){
 
     [branch]if(refract&&membraneOptics.y>0.f){
         const float gap=path.sceneDistance-surfaceDistance;
-        const float strength=saturate(gap/max(.1f,atmosphereSphere.w*.48f))*saturate(facing*6.f);
+        const float strength=saturate(gap/max(.1f,atmosphereSphere.w*.48f))*saturate(liquid.facing*6.f);
         const float4 clip=mul(float4(world,1.f),vp[view]);
-        const float3 bend=tangent*(1.4f+.9f*ridge)+surface*(.04f*graze);
-        const float4 projected=mul(float4(bend,0.f),vp[view]);
-        const float2 ndc=uv*float2(2.f,-2.f)+float2(-1.f,1.f);
-        const float2 screenShift=(projected.xy-projected.w*ndc)*float2(.5f,-.5f);
         const float pixels=membraneOptics.y*float(outputDimensions.x)/2720.f;
-        const float2 shift=screenShift*(7.f*strength);
-        optics.shift=pixels*shift*rsqrt(max(1.f,dot(shift,shift)));
+        optics.shift=MembraneLiquidShift(liquid,surface,uv,vp[view],strength,pixels);
         optics.depth=clip.z/max(clip.w,.0001f);
     }
     optics.glow*=membraneTint.rgb;

@@ -1607,6 +1607,68 @@ public:
     }
 };
 
+// Flat 3 m aperture, using the very same metric contact and feedback as
+// MembraneHands. The old film is optically thin; its physical interaction
+// band remains +/- .26 m, with .025 m crossing hysteresis.
+class OrganicMembraneHands {
+    static constexpr float Radius=1.5f,WaveClock=.40f;
+    struct DiskSurface {
+        float Distance(XMFLOAT3 p)const{return p.z;}
+        XMFLOAT3 Project(XMFLOAT3 p)const{return {p.x,p.y,0.f};}
+    };
+    struct Pulse {XMFLOAT3 center{};double time{};bool active{};};
+    struct Hand {SurfaceContact contact;std::array<Pulse,2> pulses{};uint32_t next{};};
+    std::array<Hand,HandCount> hands_{};
+    uint64_t revision_{};
+public:
+    void Update(XRFrame& frame,const MembraneSettings& film,Feedback& feedback,XR& xr,bool enabled){
+        const auto& input=frame.input;
+        if(input.trackingRevision!=revision_){hands_={};revision_=input.trackingRevision;}
+        if(input.organicTubeMode!=1u||!enabled){hands_={};return;}
+        const auto inverse=XMMatrixRotationY(-input.organicPortalYaw);
+        const auto rotation=XMMatrixRotationY(input.organicPortalYaw);
+        const auto toWorld=[&](XMFLOAT3 p){return Add(input.organicPortalCenter,TransformDirection(p,rotation));};
+        const auto onDisk=[](XMFLOAT3 p){return p.x*p.x+p.y*p.y<=Radius*Radius;};
+        const DiskSurface surface{};
+        const SurfaceContactTuning tuning{};
+        for(uint32_t hand=0;hand<HandCount;++hand){
+            auto& state=hands_[hand];
+            const auto& glove=frame.glovePoses[hand];
+            if(glove){
+                const auto palm=Transform({0.f,0.f,.045f},*glove);
+                const auto point=TransformDirection(Sub(palm,input.organicPortalCenter),inverse);
+                // A motion around the rim must not count as crossing the film.
+                if(std::hypot(point.x,point.y)<=Radius+tuning.band&&std::abs(point.z)<=1.f){
+                    const auto sample=state.contact.Update(point,input.time,surface,tuning);
+                    if(sample.crossing&&onDisk(sample.crossing->position)){
+                        const auto& crossing=*sample.crossing;
+                        state.pulses[state.next]={Scale(crossing.position,1.f/Radius),input.time,true};
+                        state.next=(state.next+1u)%uint32_t(state.pulses.size());
+                        feedback.Emit(xr,input.head,{crossing.entering?FeedbackCue::SurfaceEnter:FeedbackCue::SurfaceExit,
+                            hand,input.time,input.frameId,1.f,toWorld(crossing.position)},1.f);
+                    }
+                    if(sample.stroke&&onDisk(sample.stroke->start)&&onDisk(sample.stroke->end)){
+                        const auto& stroke=*sample.stroke;
+                        const auto first=Scale(stroke.start,1.f/Radius),last=Scale(stroke.end,1.f/Radius);
+                        frame.organicStrokeStart[hand]={first.x,first.y,0.f,std::clamp(.085f/Radius,.021f,.12f)};
+                        frame.organicStrokeEnd[hand]={last.x,last.y,0.f,stroke.strength};
+                        feedback.Emit(xr,input.head,{FeedbackCue::SurfaceSlide,hand,input.time,input.frameId,
+                                                     stroke.strength,toWorld(stroke.end)},1.f);
+                    }
+                }else state.contact.Reset();
+            }else state.contact.Reset();
+            for(uint32_t i=0;i<state.pulses.size();++i){
+                auto& pulse=state.pulses[i];
+                // Slow the complete original ripple envelope, not just its
+                // leading crest. Factory 1.05 s becomes 2.625 real seconds.
+                const double age=(input.time-pulse.time)*WaveClock;
+                if(!pulse.active||age<0.||age>=film.waveDuration){pulse.active=false;continue;}
+                frame.organicHandPulses[hand*2u+i]={pulse.center.x,pulse.center.y,0.f,1.f+float(age)};
+            }
+        }
+    }
+};
+
 // PRISM: readbacks are joined by the producing frame, never arrival block.
 struct PrismBenchmark {
     bool lod{};
@@ -2386,6 +2448,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     size_t tourCheckpoint=0;
     std::array<MembraneHands,SpectacleSphereCount> membraneHands;
     MembranePassages passages;
+    OrganicMembraneHands organicMembraneHands;
     uint64_t materialRevision=materialProfiles.Revision();
     double previousBuildingTime=0.;
     auto stamp=[&]{return sphereDiagnostic||sessionTraceEnabled?QpcCounter():dlssTrace.Stamp();};
@@ -2447,6 +2510,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         int scaleStep=0;
         const auto& actions=StandardVrActions();
         if(frame.input.organicTubeMode==2u){
+            if(feedback)organicMembraneHands.Update(frame,atmosphere.film,*feedback,xr,false);
             handleMenu(frame.input);
             orbit.SetOrganicContext(true);
             if(!exitInitiated&&!orbit.Apply(graphics,atmosphere))DiagnosticLine("orbit_profil=echec_ecriture\r\n");
@@ -2559,6 +2623,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(feedback&&!automated)feedback->Tick(xr,frame.input);
         if(feedback&&!automated){
             feedback->UpdateShuttle(xr,shuttle,frame.input,aboard&&liveInput,booting,ignition,reversals);
+            if(betaNight)organicMembraneHands.Update(frame,atmosphere.film,*feedback,xr,
+                liveInput&&!aboard&&!groundVehicle&&!climbing&&frame.headValid);
             if(!scene.solarSystem){
                 const auto owner=NearestSpectacle(frame.input.head.p,sphereCount,frame.input.solarTime);
                 auto local=owner==0u?atmosphere:city;
