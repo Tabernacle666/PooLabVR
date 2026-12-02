@@ -2062,6 +2062,69 @@ void InstallBetaStreetLamp(SceneData& scene,WorldRegistry& world,const BuildingC
     scene.lights.push_back(light);
 }
 
+void InstallBetaRockstar(SceneData& scene,WorldRegistry& world,const BuildingCampus& building,
+                         const TerrBenchFlora& flora,XMFLOAT3 bigRedSite){
+    const DWORD count=GetEnvironmentVariableW(L"OASIS_ROCKSTAR_GLB",nullptr,0);
+    if(!count)return;
+    std::wstring path(count,L'\0');
+    const DWORD length=GetEnvironmentVariableW(L"OASIS_ROCKSTAR_GLB",path.data(),count);
+    if(!length||length>=count)Fail("BETA Rockstar path");
+    path.resize(length);
+
+    const auto& master=building.MasterSpawn();
+    // Stay on the Big Red's side of the facade, with room to walk around both.
+    constexpr XMFLOAT3 offsets[]={{3.4f,0.f,0.f},{-3.4f,0.f,0.f},{4.6f,0.f,0.f},
+        {-4.6f,0.f,0.f},{3.4f,0.f,-2.f},{-3.4f,0.f,-2.f},{3.4f,0.f,2.f},
+        {-3.4f,0.f,2.f},{0.f,0.f,-3.8f},{0.f,0.f,3.8f},{5.8f,0.f,0.f},{-5.8f,0.f,0.f}};
+    std::optional<XMFLOAT3> site;
+    for(const auto& offset:offsets){
+        auto point=Add(bigRedSite,master.PlaceDirection(offset));
+        const auto ground=building.GroundHeight(point);
+        if(!ground)continue;
+        point.y=*ground;
+        constexpr float clearance=1.34f;
+        if(!flora.VehicleSpawnClear(building,point,clearance,1.4f))continue;
+        bool level=true;
+        for(const float x:{-.96f,.96f})for(const float z:{-.90f,.90f}){
+            const auto corner=Add(point,master.PlaceDirection({x,0.f,z}));
+            const auto support=building.GroundHeight(corner);
+            if(!support||std::abs(*support-point.y)>.08f)level=false;
+        }
+        if(level){site=point;break;}
+    }
+    if(!site){DiagnosticLine("beta_rockstar absent=no_clear_site\r\n");return;}
+
+    SceneData drums;
+    try{drums=LoadSceneGLTF(path,false,false);}
+    catch(const AssetImportError& error){
+        const auto line=std::string("beta_rockstar absent=asset_import reason=")+error.what()+"\r\n";
+        DiagnosticLine(line.c_str());return;
+    }
+    if(drums.objects.empty()){DiagnosticLine("beta_rockstar absent=no_visible_parts\r\n");return;}
+    const auto pose=XMMatrixRotationY(master.PlacementYaw())*XMMatrixTranslation(site->x,site->y,site->z);
+    const auto registered=scene.mg2ForestParts.size();
+    const auto imported=AppendRigidAsset(scene,drums);
+    scene.mg2ForestParts.resize(registered);
+    std::vector<WorldObject> objects;
+    objects.reserve(drums.objects.size());
+    for(const auto& part:drums.objects){
+        WorldObject object{};
+        object.current=object.previous=FromMatrix(Matrix(part.current)*pose);
+        object.scale=part.scale;
+        object.mesh=part.mesh+imported.firstMesh;
+        object.material=part.material+imported.firstMaterial;
+        object.flags=part.flags;
+        const auto& bounds=scene.meshes.ranges[object.mesh].bounds;
+        object.boundRadius=std::max(.001f,bounds.w+Length({bounds.x,bounds.y,bounds.z}));
+        objects.push_back(object);
+    }
+    world.CreateBatch(objects);
+    char line[168];
+    std::snprintf(line,sizeof(line),"beta_rockstar xyz=%.3f,%.3f,%.3f bigred_offset_m=%.3f\r\n",
+        site->x,site->y,site->z,std::hypot(site->x-bigRedSite.x,site->z-bigRedSite.z));
+    DiagnosticLine(line);
+}
+
 // Same physical endpoint as CHOKEPOINT, without its scripted pose or timing.
 Pose BetaSpawn(const BuildingCampus& building){
     const auto& master=building.MasterSpawn();
@@ -2186,6 +2249,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::optional<BetaVehicleManager> vehicles;
     if(betaMode){
         vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),betaNight);
+        InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
         mappings.SetVehicles(&*vehicles);
         orbit.BindBigRed(vehicles->BigRedSettings());
         contributions=vehicles->Bind(contributions);

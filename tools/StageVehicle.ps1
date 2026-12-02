@@ -1,5 +1,5 @@
-# Stage the selected GLB and rig metadata for the vehicle session.
-param([Parameter(Mandatory=$true)][ValidateSet('bike','bigred','truck','lamp','hydrant','shelter','shed','street','book')][string]$Vehicle)
+# Stage the selected GLB and any rig metadata for the lab or BETA session.
+param([Parameter(Mandatory=$true)][ValidateSet('bike','bigred','truck','lamp','hydrant','shelter','shed','street','book','rockstar')][string]$Vehicle)
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
@@ -12,6 +12,7 @@ $package = switch ($Vehicle) {
     'bike' { @{Archive='PATCH-013-xl500r-1982.zip';Model='xl500r-1982.glb';Rig='xl500r-1982-rig.json'} }
     'bigred' { @{Archive='PATCH-014-atc250es-1985.zip';Model='atc250es-1985.glb';Rig='atc250es-1985-rig.json'} }
     'book' { @{Archive='PATCH-021-fables-1668';Model='Fables-1668.glb'} }
+    'rockstar' { @{Archive='PATCH-022-rockstar-1994.zip';Model='rockstar-1994.glb'} }
     'truck' { @{Archive='PATCH-019-f150-1994';Model='f150-1994-chassis.glb';Rig='f150-1994-rig.json'} }
 }
 $archive = Join-Path (Join-Path $repo 'patches') $package.Archive

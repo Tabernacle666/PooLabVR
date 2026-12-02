@@ -168,6 +168,7 @@ class BetaVehicleManager {
         }
     };
     VehicleLab::BigRedTuning bigRedTuning_;
+    XMFLOAT3 bigRedSpawn_;
     std::vector<std::unique_ptr<Slot>> slots_;
     std::vector<SceneNode> poses_;
     std::vector<float> weights_;
@@ -184,12 +185,14 @@ class BetaVehicleManager {
         return *selected;
     }
 public:
-    BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player,bool night=false){
-        slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,Spawn(building,flora,player),L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
+    BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player,bool night=false)
+        :bigRedSpawn_(Spawn(building,flora,player)){
+        slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
         poses_=scene.nodes;weights_=scene.weights;
         for(const auto& slot:slots_)slot->Publish(poses_);
         scene.liveNodePoses=&poses_;scene.liveMorphWeights=&weights_;
     }
+    XMFLOAT3 BigRedSpawnSite()const{return bigRedSpawn_;}
     VehicleLab::BigRedTuning& BigRedSettings(){return bigRedTuning_;}
     VehicleLab::BigRedTelemetry BigRedState()const{return slots_.empty()?VehicleLab::BigRedTelemetry{}:slots_.front()->BigRedState();}
     bool Mounted()const{return rider_!=nullptr;}
