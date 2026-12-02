@@ -1,6 +1,7 @@
 #pragma once
 #include "InputSystem.h"
 #include "SolarPassage.h"
+#include "TreeClimbing.h"
 #include <filesystem>
 namespace OASIS {
 struct VrInputActions {
@@ -37,6 +38,8 @@ class StandardVrInput {
     float heightOffset_{};
     int stance_{3};
     int64_t nextStanceStep_{};
+    TreeClimbing climbing_;
+    bool climbingOwnsFrame_{};
     bool betaPostureEnabled_{};
     unsigned betaPosture_{}; // standing, crouched, prone
     float betaPostureOffset_{};
@@ -73,6 +76,9 @@ public:
     void SetNavigationOptions(bool locomotion,bool heightAdjust)noexcept{locomotionEnabled_=locomotion;heightAdjustEnabled_=heightAdjust;if(!locomotion&&!heightAdjust){locomotionTime_=0;locomotionFocused_=false;}}
     void SetLocomotionEnabled(bool enabled)noexcept{SetNavigationOptions(enabled,heightAdjustEnabled_);}
     void SetBetaPosture(bool enabled)noexcept{betaPostureEnabled_=enabled;}
+    void BindClimbing(const SceneData& scene,const WorldRegistry& world){climbing_.Bind(scene,world);}
+    bool ClimbingOwnsFrame()const noexcept{return climbingOwnsFrame_;}
+    void ApplyClimbingGloves(std::array<std::optional<Pose>,HandCount>& gloves)const{climbing_.ApplyGloves(gloves);}
     void SetInitialPose(const Pose& pose)noexcept{
         initialPose_=pose;initialPosePending_=anchorPending_=true;
     }

@@ -269,6 +269,7 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
     input.trackingRevision=trackingRevision_;
 }
 bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT4X4& trackingToWorld){
+    climbingOwnsFrame_=false;
     if(chokepoint_){
         // Fixed world pose for visibility, residence and VIEW-space stereo.
         // Wall-clock translation cannot be altered by physical head or controllers.
@@ -288,7 +289,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     if(betaPostureEnabled_&&vehicles_&&solarSystem_&&(!shuttle_||!shuttle_->Active())){
         const auto walking=solarPassage_.TrackingToFrame(lastSolarRaw_);
         XMFLOAT4X4 before{};XMStoreFloat4x4(&before,walking);
-        const bool candidate=raw&&anchored_&&!vehicleInteractionBlocked_&&
+        const bool candidate=raw&&anchored_&&!vehicleInteractionBlocked_&&!climbing_.Active()&&
             (!orbit_||orbit_->Display().locked==OrbitControl::None);
         const auto head=raw?TransformPoint(raw->p,walking):solarPassage_.LocalHead();
         const bool shuttleNear=candidate&&shuttle_&&shuttle_->NearSeat(head,std::max(0.,lastSolarTime_));
@@ -314,6 +315,54 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
             input.trackingRevision=trackingRevision_;
             input.controlContext=ControlContext::GroundVehicle;
             return false;
+        }
+    }
+    if(betaPostureEnabled_&&solarSystem_&&building_&&(!vehicles_||!vehicles_->Mounted())&&
+       (!shuttle_||!shuttle_->Active())&&!shuttleSeatTransition_&&!shuttleReturn_){
+        const bool wasClimbing=climbing_.Active();
+        if(wasClimbing&&!raw){
+            climbing_.TrackingChanged(false);
+            input.solarTime=SolarElapsed(input.targetDisplayTime,solarOrigin_);
+            lastSolarTime_=input.solarTime;
+            solarPassage_.Publish(lastSolarRaw_,input,trackingToWorld);
+            climbingOwnsFrame_=true;input.controlContext=ControlContext::Pedestrian;
+            input.trackingRevision=trackingRevision_;trackingContinuous_=false;
+            return false;
+        }
+        if(raw&&anchored_){
+            const auto walking=solarPassage_.TrackingToFrame(lastSolarRaw_)*
+                XMMatrixTranslation(0.f,betaPostureOffset_,0.f);
+            const auto head=TransformPoint(raw->p,walking);
+            const bool allow=buildingGravity_&&!vehicleInteractionBlocked_&&!anchorPending_&&!initialPosePending_&&
+                (!orbit_||orbit_->Display().locked==OrbitControl::None)&&
+                (!shuttle_||!shuttle_->NearSeat(head,std::max(0.,lastSolarTime_)));
+            const auto result=climbing_.Step(input,*raw,controls.grab,controls.handPose,*building_,walking,allow,trackingToWorld);
+            if(result!=TreeClimbing::Result::None){
+                climbingOwnsFrame_=true;
+                if(!wasClimbing){if(orbit_)orbit_->Suspend();building_->ResetVrBody();++trackingRevision_;DiagnosticLine("beta_climb=begin\r\n");}
+                const bool landed=result==TreeClimbing::Result::Landed;
+                betaPosture_=landed?2u:0u;betaPostureOffset_=landed?-1.20f:0.f;
+                auto rig=XMLoadFloat4x4(&trackingToWorld);
+                if(landed){
+                    rig=rig*XMMatrixTranslation(0.f,-betaPostureOffset_,0.f);
+                    building_->ResetVrBody();
+                    ++trackingRevision_;DiagnosticLine("beta_climb=landed_prone\r\n");
+                }
+                solarPassage_.SetTrackingToFrame(rig,*raw);
+                if(landed)building_->MoveVrBody(climbing_.NominalLandedBody(),{},0.,true,XMMatrixIdentity(),.45f);
+                input.solarTime=SolarElapsed(input.targetDisplayTime,solarOrigin_);
+                solarPassage_.Publish(*raw,input,trackingToWorld);
+                if(landed){
+                    XMStoreFloat4x4(&trackingToWorld,XMLoadFloat4x4(&trackingToWorld)*XMMatrixTranslation(0.f,betaPostureOffset_,0.f));
+                    input.head.p.y+=betaPostureOffset_;
+                }
+                lastSolarRaw_=*raw;lastSolarTime_=input.solarTime;
+                trackingContinuous_=input.focused;locomotionTime_=input.targetDisplayTime;locomotionFocused_=input.focused;
+                initialPosePending_=anchorPending_=solarRecenterPending_=false;
+                input.crossingCount=0;input.controlContext=ControlContext::Pedestrian;
+                input.trackingRevision=trackingRevision_;
+                return false;
+            }
         }
     }
     if(solarSystem_&&shuttle_&&!sessionTour_){
@@ -442,6 +491,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
 }
 void StandardVrInput::Event(TrackingEvent event){
     if(vehicles_)vehicles_->TrackingChanged(event);
+    if(climbing_.Active()&&event!=TrackingEvent::ReferenceSpaceRebased)climbing_.TrackingChanged(event==TrackingEvent::ReferenceSpaceChanged);
     if(event==TrackingEvent::ReferenceSpaceRebased){++trackingRevision_;return;}
     trackingContinuous_=false;
     if(event==TrackingEvent::SessionStopped){locomotionTime_=0;locomotionFocused_=false;nextStanceStep_=0;}
