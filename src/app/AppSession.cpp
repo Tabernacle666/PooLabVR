@@ -1319,7 +1319,10 @@ AtmosphereSettings CityAtmosphere(){
     return profile;
 }
 
-void TrackRightTool(XRFrame& frame,const VrInputActions& actions,bool liveInput){
+// BETA uses a local, metric BASALT reach; legacy sessions retain their reach.
+constexpr float BetaBasaltReachMeters=5.f;
+
+void TrackRightTool(XRFrame& frame,const VrInputActions& actions,bool liveInput,bool betaMode){
     if(frame.rightTool==RightHandTool::Empty)return;
     constexpr uint32_t right=1u;
     const auto& grip=frame.input.PoseState(actions.handPose,right);
@@ -1347,10 +1350,12 @@ void TrackRightTool(XRFrame& frame,const VrInputActions& actions,bool liveInput)
     const bool switching=frame.input.Pressed(actions.equipRightTool,right);
     if(basalt){
         const auto owner=frame.input.insideSphere;
-        const float length=frame.input.solarTime<0.&&owner<SpectacleSphereCount?
+        const float maxReach=(betaMode?BetaBasaltReachMeters:LaserReach)*units;
+        const float legacyLength=frame.input.solarTime<0.&&owner<SpectacleSphereCount?
             LaserReachToMembrane(exit,forward,SolarSceneCenter(owner,frame.input.solarTime),
                 SolarSceneRadius(owner,frame.input.solarTime)):
-            LaserReach*units;
+            maxReach;
+        const float length=betaMode?std::min(maxReach,legacyLength):legacyLength;
         if(length>0.f){
             frame.basaltRay=LaserRay{exit,Add(exit,Scale(forward,length))};
             frame.laserHeld=!switching&&frame.input.Down(actions.secondary,right);
@@ -1381,7 +1386,7 @@ struct BasaltStroke {
         return {TransformPoint(ray.origin,transform),TransformPoint(ray.end,transform)};
     }
 
-    void Prepare(XRFrame& frame){
+    void Prepare(XRFrame& frame,bool betaMode){
         if(frame.input.trackingRevision!=trackingRevision){
             previous.reset();
             next=count=0;
@@ -1411,7 +1416,7 @@ struct BasaltStroke {
         // Compare motion at a fixed distance. A change in shell-exit distance
         // or an extended interior reach is independent of wrist motion.
         const auto aimDelta=Sub(Unit(Sub(now.end,now.origin)),Unit(Sub(previous->end,previous->origin)));
-        const auto endDelta=Add(originDelta,Scale(aimDelta,LaserReach*frame.input.sceneUnitsPerMeter));
+        const auto endDelta=Add(originDelta,Scale(aimDelta,(betaMode?BetaBasaltReachMeters:LaserReach)*frame.input.sceneUnitsPerMeter));
         const auto sceneDelta=Add(Scale(originDelta,.67f),Scale(endDelta,.33f));
         // Keep accumulating movement below the kerf scale while the aim holds.
         frame.laserCut=std::max(Length(originDelta),Length(sceneDelta))>=
@@ -2621,9 +2626,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         wasAboard=aboard;
         const auto reversals=shuttle.ConsumeRotorReversals();
         if(groundVehicle||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
-        TrackRightTool(frame,actions,liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()));
+        TrackRightTool(frame,actions,liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
         if(streetLamp)streetLamp->Tick(frame.input.time);
-        laser.Prepare(frame);
+        laser.Prepare(frame,betaMode);
         if(building&&campusActive&&liveInput&&frame.basaltRay&&frame.laserHeld&&
            (frame.input.insideSphere==0u||frame.input.insideSphere==Invalid)){
             // The closest CPU target owns the stroke. Never send a lamp cut
