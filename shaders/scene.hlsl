@@ -593,12 +593,13 @@ float Visibility(float3 p,float3 n,Light light,uint index,uint opticalSample=Opt
     if(geometricSun)ray.TMax=SolarTraceLimit(ray.Origin,ray.Direction);
     if(sun)OpticalCount(opticalSample,0u);
     // 0: adaptive two-anchor visibility, 1: original exact per-fragment DXR,
-    // 2: diagnostic bypass of global solar shadows only. Local lights unchanged.
+    // 2: diagnostic bypass only; 3: LOW 4x4 surface-validated prepass.
+    // Local lights and their atlas are independent of solar quality.
     if(sun&&reflectionSettings.w==2.f){
         OpticalCount(opticalSample,20u);
         return 1.f;
     }
-    if(sun&&reflectionSettings.w==0.f&&!useCut&&opaqueReceiver&&view<ViewCount){
+    if(sun&&(reflectionSettings.w==0.f||reflectionSettings.w==3.f)&&!useCut&&opaqueReceiver&&view<ViewCount){
         float sampled;
         if(SolarResolvedVisibility(screen,view,receiverDepth,visibilityNormal,receiver,opticalSample,sampled))
             return sampled;

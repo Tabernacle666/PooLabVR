@@ -47,7 +47,8 @@ struct GraphicsMetrics {
 };
 enum class DlssPreset { Default, E };
 enum class SceneReflections : uint32_t { Full, Selective, Ambient };
-enum class SceneSolarVisibility : uint32_t { Adaptive, Exact, NoShadows };
+// Preserve diagnostic enum IDs; LOW is not the diagnostic bypass.
+enum class SceneSolarVisibility : uint32_t { Adaptive, Exact, NoShadows, Low };
 enum class SceneAntialiasing : uint32_t { Native, FxaaLight, FxaaStrong, Msaa4 };
 enum class PeripheralShading : uint32_t { Auto, FullRate };
 enum class DlssRenderStatus : uint32_t { Pending, Disabled, Unavailable, SceneBlocked, MsaaBlocked, Active, EvaluationFailed };

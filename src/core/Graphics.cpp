@@ -244,7 +244,7 @@ void Graphics::SetPrismSceneMask(uint32_t mask){
 }
 bool Graphics::SetRenderingOptions(const RenderingOptions& options){
     if(options.reflections>SceneReflections::Ambient||options.antialiasing>SceneAntialiasing::Msaa4||
-       options.peripheral>PeripheralShading::FullRate||options.solarVisibility>SceneSolarVisibility::NoShadows)return false;
+       options.peripheral>PeripheralShading::FullRate||options.solarVisibility>SceneSolarVisibility::Low)return false;
     const bool msaa=options.antialiasing==SceneAntialiasing::Msaa4;
     if(!SetMultisampling(msaa?4u:1u))return false;
     if(!msaa){
@@ -253,6 +253,16 @@ bool Graphics::SetRenderingOptions(const RenderingOptions& options){
     }
     if(impl_->reflectionMode!=options.reflections)impl_->historyReady=false;
     impl_->reflectionMode=options.reflections;
+    if(impl_->solarVisibilityMode!=options.solarVisibility||impl_->peripheralShading!=options.peripheral){
+        impl_->solarHistoryValid=false;
+        char line[192];
+        const char* quality=options.solarVisibility==SceneSolarVisibility::Low?"LOW":
+            options.solarVisibility==SceneSolarVisibility::Adaptive?"MEDIUM":
+            options.solarVisibility==SceneSolarVisibility::Exact?"HIGH":"DIAGNOSTIC_NO_SHADOWS";
+        std::snprintf(line,sizeof(line),"e067_shadow_quality=%s vrs_requested=%s stereo=independent\r\n",
+            quality,options.peripheral==PeripheralShading::Auto?"ON":"OFF");
+        DiagnosticLine(line);
+    }
     impl_->peripheralShading=options.peripheral;
     impl_->solarVisibilityMode=options.solarVisibility;
     impl_->serRequested=options.shaderReordering;

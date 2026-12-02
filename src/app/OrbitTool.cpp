@@ -42,7 +42,7 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"scene_reflections",0.f,2.f,1.f},
     {"scene_antialiasing",0.f,3.f,1.f},
     {"peripheral_shading",0.f,1.f,1.f},
-    {"solar_visibility",0.f,2.f,1.f},
+    {"shadow_quality",0.f,2.f,1.f},
     {"forest_fog",0.f,1.f,.05f,nullptr,&AtmosphereSettings::forestFog},
     {"forest_dew",0.f,1.f,.05f,nullptr,&AtmosphereSettings::forestDew},
     {"forest_insects",0.f,1.f,.05f,nullptr,&AtmosphereSettings::forestInsects},
@@ -130,7 +130,7 @@ float GraphicsChoice(OrbitFeature feature,const RenderingOptions& values){
         case OrbitFeature::SceneReflections:return float(values.reflections);
         case OrbitFeature::Antialiasing:return float(values.antialiasing);
         case OrbitFeature::PeripheralShading:return float(values.peripheral);
-        case OrbitFeature::SolarVisibility:return float(values.solarVisibility);
+        case OrbitFeature::SolarVisibility:return values.solarVisibility==SceneSolarVisibility::Low?0.f:values.solarVisibility==SceneSolarVisibility::Exact?2.f:1.f;
         case OrbitFeature::ShaderReordering:return values.shaderReordering?1.f:0.f;
         default:return 0.f;
     }
@@ -142,7 +142,7 @@ void ChangeGraphicsChoice(OrbitFeature feature,float value,RenderingOptions& val
         case OrbitFeature::SceneReflections:values.reflections=SceneReflections(uint32_t(value));break;
         case OrbitFeature::Antialiasing:values.antialiasing=SceneAntialiasing(uint32_t(value));break;
         case OrbitFeature::PeripheralShading:values.peripheral=PeripheralShading(uint32_t(value));break;
-        case OrbitFeature::SolarVisibility:values.solarVisibility=SceneSolarVisibility(uint32_t(value));break;
+        case OrbitFeature::SolarVisibility:values.solarVisibility=value<.5f?SceneSolarVisibility::Low:value<1.5f?SceneSolarVisibility::Adaptive:SceneSolarVisibility::Exact;break;
         case OrbitFeature::ShaderReordering:values.shaderReordering=value>=.5f;break;
         default:break;
     }
@@ -152,8 +152,8 @@ std::string_view GraphicsChoiceLabel(OrbitFeature feature,float value){
     if(IsMicroChoice(feature))return value<.5f?"EMISSIF":value<1.5f?"PBR":"PBR + DXR";
     constexpr std::array reflections{"COMPLET","SELECTIF","AMBIANCE"};
     constexpr std::array antialiasing{"NATIF","FXAA LEGER","FXAA FORT","MSAA 4X"};
-    constexpr std::array peripheral{"AUTO","1X1"};
-    constexpr std::array solar{"ADAPTATIF","EXACT DXR","SANS OMBRES"};
+    constexpr std::array peripheral{"VRS ON","VRS OFF"};
+    constexpr std::array solar{"LOW","MEDIUM","HIGH"};
     const auto index=uint32_t(value);
     switch(feature){
         case OrbitFeature::SceneReflections:return reflections[index];
@@ -234,6 +234,16 @@ OrbitProfile::OrbitProfile(const std::wstring& runtimeConfig){
         if(!entry.eof())continue;
         if(key=="shell_color"&&value>=0.f&&value<=4.f&&std::trunc(value)==value){shellColor_=uint32_t(value);continue;}
         const bool liveKey=key.starts_with("live.");if(liveKey)key.erase(0,5);
+        if(key=="solar_visibility"){
+            if(value==0.f||value==1.f||value==2.f){
+                const auto i=uint32_t(OrbitFeature::SolarVisibility)-1u;
+                const float migrated=value==1.f?2.f:1.f;
+                if(liveKey){if(!savedLive_[i])savedLive_[i]=live_[i]=migrated;}
+                else if(!values_[i])values_[i]=migrated;
+                dirty_=true;
+            }
+            continue;
+        }
         for(size_t i=0;i<Settings.size();++i){
             const auto& setting=Settings[i];
             if(key==setting.key&&(setting.exterior&&!setting.appearance?std::abs(value)>=setting.minimum&&std::abs(value)<=setting.maximum:value>=setting.minimum&&value<=setting.maximum)&&
@@ -554,7 +564,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     const float maximum=feature==OrbitFeature::BroadleafCurveX?atmosphere.treeReach-1.f:setting.maximum;
     const bool discrete=IsGraphicsChoice(feature);
     const float factory=setting.vehicle?VehicleLab::FactoryBigRed.*setting.vehicle:setting.exterior?FactoryAtmosphere.*setting.exterior:setting.member?FactoryFilm.*setting.member:scaling?1.f:
-        discrete?(IsMicroChoice(feature)?MicroFactory(feature):feature==OrbitFeature::Antialiasing?float(factoryAntialiasing_):0.f):factoryFog_;
+        discrete?(IsMicroChoice(feature)?MicroFactory(feature):feature==OrbitFeature::Antialiasing?float(factoryAntialiasing_):feature==OrbitFeature::SolarVisibility?1.f:0.f):factoryFog_;
     const float live=setting.vehicle?bigRed_->*setting.vehicle:setting.exterior?atmosphere.*setting.exterior:setting.member?atmosphere.film.*setting.member:
         scaling?pendingDlss_.value_or(dlss.value):discrete?GraphicsChoice(feature,options):atmosphere.density;
     if(setting.exterior&&(!setting.appearance||feature==OrbitFeature::WeatherRain||feature==OrbitFeature::WeatherSnow))display_.graphicsText[0]=PackOrbitText(live>0.f?"ON":"OFF");

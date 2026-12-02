@@ -33,10 +33,10 @@ inline constexpr Entry resolution[]={
     {"DLSS SCALE",F::DlssScale,50,100,1,100,Optical,"RESOLUTION INTERNE","PIXELS VARIENT","%"}};
 inline constexpr Entry image[]={
     {"ANTICRENELAGE",F::Antialiasing,0,3,1,0,Optical,"CONTOURS IMAGE","NATIF / FXAA",""},
-    {"OMBRAGE PERIPH",F::PeripheralShading,0,1,1,0,Spatial,"CHAMP VISUEL","AUTO / 1X1",""}};
+    {"VRS",F::PeripheralShading,0,1,1,0,Spatial,"CHAMP VISUEL","ON / OFF",""}};
 inline constexpr Entry lighting[]={
     {"REFLETS DE SCENE",F::SceneReflections,0,2,1,0,Optical,"REFLETS SURFACE","COMPLET A AMB",""},
-    {"OMBRES SOLEIL",F::SolarVisibility,0,2,1,0,Spatial,"SOLEIL / OBJET","DXR OU ADAPT",""},
+    {"OMBRES SOLEIL",F::SolarVisibility,0,2,1,1,Spatial,"STEREO IDENTIQUE","LOW MEDIUM HIGH",""},
     {"SER",F::ShaderReordering,0,1,1,0,Spatial,"REORDRE GPU","SOLAIRE ADAPT",""},
     {"RT LUCIOLES",F::MicroFireflyMode,0,2,1,2,Optical,"MICRO LUMIERE","EMISSIF/PBR/DXR",""},
     {"RT VEHICULES",F::MicroVehicleMode,0,2,1,2,Optical,"MICRO LUMIERE","EMISSIF/PBR/DXR",""},

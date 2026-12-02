@@ -565,12 +565,12 @@ float Halton(uint32_t index,uint32_t base){
             f.instanceCount==f.cpuCount&&meshDomain->Bindings().empty();
         const uint32_t solarOutput=uint32_t(frameNumber&1u),solarPrevious=solarOutput^1u;
         auto& solarSamples=solarHistory[solarOutput];
-        const bool solarSamplesActive=coreSceneWork&&solarSystem&&solarSamples.resource&&solarSpatial&&solarTileWork&&solarTileResetPSO&&solarTileCompactPSO&&solarTileFinalizePSO&&solarReceivers.resource&&solarDepthPSO&&solarDepthSeedPSO&&
+        const bool solarSamplesActive=coreSceneWork&&solarSystem&&solarSamples.resource&&solarTileWork&&solarTileResetPSO&&solarTileCompactPSO&&solarTileFinalizePSO&&solarReceivers.resource&&solarDepthPSO&&solarDepthSeedPSO&&
             passPlan.rayQueries&&f.rayInstanceCount&&f.hasGlobalSun&&
             (uint32_t(f.globalSun.parameters.z)&1u)!=0u&&f.globalSun.colorPower.w>0.f&&
             !cutWorkSubmitted&&!cutActive&&
             !hybridDepth&&MsaaSamples==1u&&prismProfile<5u&&
-            solarVisibilityMode==SceneSolarVisibility::Adaptive;
+            (solarVisibilityMode==SceneSolarVisibility::Adaptive||solarVisibilityMode==SceneSolarVisibility::Low);
         const bool serActive=solarSamplesActive&&serRequested&&serHardware&&solarRayGenState&&solarRayGenTable;
         const bool solarRayGenActive=solarSamplesActive&&(solarRayGenRequested||serActive)&&solarRayGenState&&solarRayGenTable;
         // 0 historical compute, 1 RayGen reference, 2 actual SER.
@@ -697,7 +697,7 @@ float Halton(uint32_t index,uint32_t base){
             opticalSample?f.opticalStatsUAV:DescriptorHandle{},
             DescriptorHandle{},
             DescriptorHandle{},
-            solarSamplesActive?solarSpatialUAV:DescriptorHandle{},
+            DescriptorHandle{}, // E-067: no reference-eye table
             solarTemporal?solarHistorySRV[solarPrevious]:DescriptorHandle{},
             solarSamplesActive?solarReceiversSRV:DescriptorHandle{}});
         SetDomain(f,ResourceDomain::History,{hierarchySRV,depthSRV,hdrResolvedSRV,reflectionsResolvedSRV,historySRV[previous],historyDepthSRV[previous],historyUAV[output],historyDepthUAV[output],
@@ -2286,20 +2286,9 @@ float Halton(uint32_t index,uint32_t base){
                 }
                 l->SetComputeRoot32BitConstant(1,0u,4u);
             };
-            l->SetPipelineState(solarSamplesPSO.Get());dispatchEye(0u);
-            if(viewCount>1u){
-                l->SetPipelineState(solarSpatialClearPSO.Get());l->Dispatch(SolarSpatialSlots/256u,1,1);
-                BBarrier(l,solarSpatial.Get(),D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_SYNC_COMPUTE_SHADING,
-                    D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
-                solarOutputBarrier();
-                l->SetPipelineState(solarSpatialBuildPSO.Get());
-                l->Dispatch((renderWidth+15u)/16u,(renderHeight+15u)/16u,1u);
-                BBarrier(l,solarSpatial.Get(),D3D12_BARRIER_SYNC_COMPUTE_SHADING,solarSync,
-                    D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
-                l->SetPipelineState(solarSamplesPSO.Get());
-                for(uint32_t eye=1u;eye<viewCount;++eye)dispatchEye(eye);
-                l->SetComputeRoot32BitConstant(1,0u,1u);
-            }
+            // Identical policy per eye; no cross-eye visibility witnesses.
+            for(uint32_t eye=0u;eye<viewCount;++eye)dispatchEye(eye);
+            l->SetComputeRoot32BitConstant(1,0u,1u);
             timeDirectPass(l,DirectGpuPass::SolarVisibility,true);
                     });
                 frameGraph.Dependency(depthNode,solarNode);
@@ -2312,9 +2301,6 @@ float Halton(uint32_t index,uint32_t base){
                 useTexture(solarNode,depth,GraphMode::Read,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,
                     solarSync,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
                 useBuffer(solarNode,solarTileWork.Get(),GraphMode::ReadWrite,solarSync,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,solarSync|D3D12_BARRIER_SYNC_EXECUTE_INDIRECT,D3D12_BARRIER_ACCESS_SHADER_RESOURCE|D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT);
-        useBuffer(solarNode,solarSpatial.Get(),GraphMode::ReadWrite,
-                    solarSync,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
-                    solarSync,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
                 useTexture(solarNode,solarSamples,GraphMode::ReadWrite,D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS,
                     solarSync,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
                 useBuffer(solarNode,f.tlas.Get(),GraphMode::Read,solarSync,

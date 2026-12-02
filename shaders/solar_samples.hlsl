@@ -288,11 +288,10 @@ void SolarSamplesMain(uint3 group:SV_GroupID,uint3 thread:SV_GroupThreadID,uint 
     SolarReceiver r=(SolarReceiver)0;r.value=-1.f;
     const uint sample=OpticalSampleIndex(float2(id.xy)+.5f,id.z);
     if(inside)r=SolarReadReceiver(depth,id.xy,id.z,sample);
-    const bool anchor=(id.x&1u)==(id.y&1u);
-    if(r.valid&&id.z>0u){
-        float sharedVisibility;
-        if(SolarSpatialLookup(output,r,sharedVisibility)){r.value=sharedVisibility;OpticalCount(sample,28u);}
-    }
+    const bool low=reflectionSettings.w==3.f;
+    // One central witness per aligned 4x4 block; MEDIUM retains 2x2.
+    const uint first4=(lane&~27u)+9u;
+    const bool anchor=low?lane==first4:(id.x&1u)==(id.y&1u);
     if(r.valid&&anchor&&r.value<0.f){
         OpticalCount(sample,25u);r.value=SolarTraceReceiver(r,id.z,sample);
     }
@@ -302,11 +301,21 @@ void SolarSamplesMain(uint3 group:SV_GroupID,uint3 thread:SV_GroupThreadID,uint 
     GroupMemoryBarrierWithGroupSync();
     if(r.valid&&r.value<0.f){
         const uint first=lane&~9u;
-        SolarReceiver a=SolarGroupReceiver(first),b=SolarGroupReceiver(first+9u);
-        if(a.value==b.value&&(a.value==0.f||a.value==1.f)&&
-           SolarCompatible(r,a)&&SolarCompatible(r,b)){
-            r.value=a.value;OpticalCount(sample,26u);
-        }else if(param2==0u)r.value=SolarTraceReceiver(r,id.z,sample);
+        SolarReceiver a=SolarGroupReceiver(low?first4:first);
+        SolarReceiver b=SolarGroupReceiver(first+9u);
+        bool shared=false;
+        if(low){
+            const float width=max(r.footprint,a.footprint);
+            const float3 delta=r.p-a.p;
+            shared=a.valid&&a.receiver==r.receiver&&(a.value==0.f||a.value==1.f)&&
+                dot(r.n,a.n)>.999f&&length(delta)<=4.f*width&&
+                abs(dot(delta,r.n))<=.116504854f+.05f*width&&
+                max(r.footprint,a.footprint)<=2.f*min(r.footprint,a.footprint)&&
+                dot(SolarDirection(r.p),SolarDirection(a.p))>.99999f;
+        }else shared=a.value==b.value&&(a.value==0.f||a.value==1.f)&&
+            SolarCompatible(r,a)&&SolarCompatible(r,b);
+        if(shared){r.value=a.value;OpticalCount(sample,26u);}
+        else if(param2==0u)r.value=SolarTraceReceiver(r,id.z,sample);
         // Defer only the unresolved non-anchor ray after existing witnesses.
     }
     if(inside)output[uint3(id.xy,id.z)]=r.valid?
