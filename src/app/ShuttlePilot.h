@@ -36,10 +36,12 @@ public:
     uint32_t Craft() const noexcept {return uint32_t(craft_);}
     bool LightbeamVision() const noexcept {return Active()&&AvionicsOn()&&optionPage_==OptionPage::Lightbeam;}
     bool LightbeamOptics() const noexcept {return Active()&&AvionicsOn()&&optionPage_==OptionPage::Optics;}
-    bool LightbeamActive() const noexcept {return (LightbeamVision()||LightbeamOptics())&&beamValid_;}
+    bool LightbeamActive() const noexcept {return LightbeamVision();}
     XMFLOAT3 BeamTarget() const noexcept {return beamTarget_;}
+    bool BeamWorldLocked() const noexcept {return beamValid_&&beamMoved_;}
     float BeamFocus() const noexcept {return beamFocus_;}
     float BeamWidth() const noexcept {return beamWidth_;}
+    float RoadWidth() const noexcept {return roadWidth_;}
     unsigned BeamState() const noexcept {return beamAssist_?2u:beamNeutral_?1u:0u;}
     unsigned BeamField() const noexcept {return unsigned(optionField_);}
 
@@ -90,7 +92,7 @@ private:
     Power power_{Power::Off};
     bool avionics_{},mixStickLatched_{},menuChanged_{};
     enum class OptionPage : uint32_t {Mix,Audio,Haptics,Factory,Materials,Lightbeam,Optics};
-    float beamFocus_{15.f},beamWidth_{5.f};
+    float beamFocus_{15.f},beamWidth_{5.f},roadWidth_{40.f};
     XMFLOAT3 beamTarget_{};
     bool beamValid_{},beamAssist_{},beamMoved_{};
     int64_t beamNeutral_{},beamTime_{};

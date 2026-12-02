@@ -368,12 +368,17 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
         (occupied&&pilot.SeatReached()?pilot.ModelToWorld():pilot.ParkedRoot(input.solarTime)):
         (occupied?pilot.ModelToWorld():XMMatrixScaling(u,u,u)*XMMatrixRotationY(-XM_PIDIV2)*
         XMMatrixTranslation(parking.x,parking.y,parking.z)*oasisToCosmos);
+    // In road mode the same constant carries the hull's world-space lateral
+    // axis and the full horizontal opening; SEEK keeps its original reticle.
+    const auto roadRight=Unit(TransformDirection({0.f,0.f,1.f},root));
+    if(!pilot.LightbeamActive())scene.lightbeamAim={roadRight.x,roadRight.y,roadRight.z,pilot.RoadWidth()};
+    const auto seekTarget=pilot.BeamWorldLocked()?pilot.BeamTarget():TransformPoint({pilot.BeamFocus(),0,0},root);
     if(pilot.LightbeamVision()||pilot.LightbeamOptics()){
         scene.lightbeamOptics={pilot.BeamFocus(),pilot.BeamWidth(),float(pilot.BeamField()),float(pilot.BeamState())};
         const auto inv=XMMatrixInverse(nullptr,root);
-        const auto aim=TransformPoint(pilot.BeamTarget(),inv);
+        const auto aim=TransformPoint(seekTarget,inv);
         const float front=std::max(.001f,aim.x);
-        scene.lightbeamAim={-aim.z/front,2.f*aim.y/front,aim.x>0.f?1.f:0.f,0.f};
+        if(pilot.LightbeamActive())scene.lightbeamAim={-aim.z/front,2.f*aim.y/front,aim.x>0.f?1.f:0.f,0.f};
         if(pilot.LightbeamVision()){
             std::array<unsigned,512> heat{};
             for(const auto& light:scene.lights){
@@ -491,17 +496,24 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
     }
     if(pilot.NightLighting(night)&&pilot.NightHeadlights()>0.f){
         const auto roof=roofLamp_[pilot.Craft()==2u?1u:0u];
-        const float outer=std::atan((roof.z+.025f)/15.f); // parallel cones touch at 15 m
         for(unsigned side=0;side<2;++side){
             const XMFLOAT3 local{roof.x,roof.y,side?roof.z:-roof.z};
             auto lamp=mapDot_;lamp.material=lampMaterial_;
             append(lamp,XMMatrixScaling(1.f,.035f,.070f)*XMMatrixTranslation(local.x,local.y,local.z)*root,false,0u,FirstRoofLampId+side);
             SceneLight light{};light.id=0x75003100u+side;light.position=TransformPoint(Add(local,{.018f,0,0}),root);
-            light.direction=pilot.LightbeamActive()?Unit(Sub(pilot.BeamTarget(),light.position)):Unit(TransformDirection({1.f,-.105f,0.f},root));
-            light.radius=pilot.LightbeamActive()?std::max(36.f,pilot.BeamFocus()*2.f):36.f;
-            light.color={.82f,.92f,1.f};light.power=10500.f*pilot.NightHeadlights();
-            const float aperture=pilot.LightbeamActive()?XMConvertToRadians(pilot.BeamWidth()*.5f):outer;
-            light.outerCos=std::min(std::cos(aperture),std::nextafter(1.f,0.f));light.innerCos=std::max(light.outerCos,std::cos(aperture*.72f));light.flags=4u;
+            light.direction=pilot.LightbeamActive()?Unit(Sub(seekTarget,light.position)):Unit(TransformDirection({1.f,-.105f,0.f},root));
+            light.radius=pilot.LightbeamActive()?std::max(36.f,pilot.BeamFocus()*2.f):120.f;
+            light.color={.82f,.92f,1.f};light.power=(pilot.LightbeamActive()?10500.f:21000.f)*pilot.NightHeadlights();
+            if(pilot.LightbeamActive()){
+                const float aperture=XMConvertToRadians(pilot.BeamWidth()*.5f);
+                light.outerCos=std::min(std::cos(aperture),std::nextafter(1.f,0.f));
+                light.innerCos=std::max(light.outerCos,std::cos(aperture*.72f));
+            }else{
+                // Dedicated rectangular projector sentinel (not an omni
+                // light). Both lamps illuminate one shared 16:9 envelope.
+                light.outerCos=-2.f;light.innerCos=1.f;
+            }
+            light.flags=4u;
             scene.lights.push_back(light);
         }
         scene.lightCount=uint32_t(scene.lights.size());

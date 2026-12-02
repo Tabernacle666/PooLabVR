@@ -184,7 +184,9 @@ float3 LightbeamPanel(float2 p,uint page){
         c+=(lightbeamOptics.z==0.f?hot:ink)*Word(p,float2(9,44),uint4(0x55434f46u,0x4d2053u,0x0u,0x0u),1.8f);
         c+=(lightbeamOptics.z==1.f?hot:ink)*Word(p,float2(9,76),uint4(0x54444957u,0x45442048u,0x47u,0x0u),1.8f);
         c+=hot*(BeamNumber(p,float2(143,44),lightbeamOptics.x)+BeamNumber(p,float2(143,76),lightbeamOptics.y));
-        c+=ink*.6f*Word(p,float2(9,108),uint4(0x53204455u,0x43454c45u,0x524c2054u,0x54455320u),1.5f);
+        // OPTICS is road mode, so aim.w is the road horizontal width.
+        c+=(lightbeamOptics.z==2.f?hot:ink)*Word(p,float2(9,108),uint4(0x44414f52u,0x3a363120u,0x39u,0x0u),1.8f);
+        c+=hot*BeamNumber(p,float2(143,108),lightbeamAim.w);
         return c;
     }
     float2 q=(p-float2(0,16))/float2(256,96)*float2(32,16)-.5f;
@@ -193,7 +195,7 @@ float3 LightbeamPanel(float2 p,uint page){
     float3 c=(p.y>=16.f&&p.y<112.f)?lerp(float3(.014,.025,.017),hot,heat):0.f;
     const float2 center=float2(128,64),delta=abs(p-center);
     if((delta.x<.7f&&delta.y>3.f&&delta.y<12.f)||(delta.y<.7f&&delta.x>3.f&&delta.x<12.f))c+=ink;
-    if(lightbeamAim.z>0.f){
+    if(lightbeamAim.w==0.f&&lightbeamAim.z>0.f){
         float2 target=center+clamp(lightbeamAim.xy,-1.f,1.f)*float2(128,-48);
         c+=ink*(1.f-smoothstep(.5f,1.3f,abs(length(p-target)-6.f)));
     }

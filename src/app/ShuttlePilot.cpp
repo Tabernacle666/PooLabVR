@@ -97,11 +97,12 @@ void ShuttlePilot::LoadSettings(const std::filesystem::path& path) {
             if(ProfileInt(text,selected))craft_=std::clamp(selected,1,2);
             return;
         }
-        if(!factory&&(key=="lightbeam_focus_m"||key=="lightbeam_width_deg")){
+        if(!factory&&(key=="lightbeam_focus_m"||key=="lightbeam_width_deg"||key=="roadbeam_width_deg")){
             float v{};const auto result=std::from_chars(text.data(),text.data()+text.size(),v);
             if(result.ec==std::errc{}&&result.ptr==text.data()+text.size()&&std::isfinite(v)&&v>0.f){
                 if(key=="lightbeam_focus_m"&&std::isfinite(v*2.f))beamFocus_=v;
                 if(key=="lightbeam_width_deg"&&v<180.f)beamWidth_=v;
+                if(key=="roadbeam_width_deg"&&v>=1.f&&v<=150.f)roadWidth_=v;
             }
             return;
         }
@@ -135,7 +136,8 @@ bool ShuttlePilot::SaveSettings() {
         }
         out<<"vaisseau="<<craft_<<'\n';
         out<<std::setprecision(std::numeric_limits<float>::max_digits10)
-           <<"lightbeam_focus_m="<<beamFocus_<<'\n'<<"lightbeam_width_deg="<<beamWidth_<<'\n';
+           <<"lightbeam_focus_m="<<beamFocus_<<'\n'<<"lightbeam_width_deg="<<beamWidth_<<'\n'
+           <<"roadbeam_width_deg="<<roadWidth_<<'\n';
     }))settingsDirty_=false;
     return saved&&(!settingsDirty_||settingsPath_.empty());
 }
@@ -304,22 +306,28 @@ void ShuttlePilot::ReadBeam(const FrameInput& input,const VrInputActions& action
     if(!dt){beamNeutral_=0;beamAssist_=false;}beamTime_=now;
     const auto& s=input.State(actions.shuttleOptions);
     const auto stick=input.Vector(actions.shuttleOptions);
-    const auto& hands=input.State(actions.handPose).pose;
-    const bool grips=hands[0].tracked&&hands[1].tracked&&input.Analog(actions.grab,0)>=.65f&&input.Analog(actions.grab,1)>=.65f;
     bool manual=false;
     for(const auto& h:demand_.hands)manual|=std::max({std::abs(h.longitudinal),std::abs(h.lateral),std::abs(h.vertical)})>.025;
-    if(!(s.active[0]||s.active[1])||!beamValid_||!Ready()||!SeatReached()){CancelBeam();return;}
+    const bool bothBrakes=brake_[0]>=.65f&&brake_[1]>=.65f;
+    if(!(s.active[0]||s.active[1])||!beamValid_||!Ready()||!SeatReached()){CancelBeam();beamValid_=false;return;}
+    const auto root=ModelToWorld();
     if(std::hypot(stick.x,stick.y)>.12f){
-        beamAssist_=false;beamNeutral_=0;beamMoved_=true;
-        const auto root=ModelToWorld();
-        const auto p=TransformPoint(beamTarget_,XMMatrixInverse(nullptr,root));
+        beamAssist_=false;beamNeutral_=0;
+        const auto p=beamMoved_?TransformPoint(beamTarget_,XMMatrixInverse(nullptr,root)):XMFLOAT3{beamFocus_,0,0};
         const float az=std::clamp(std::atan2(-p.z,p.x)+stick.x*dt*.9f,-XM_PIDIV4,XM_PIDIV4);
         const float el=std::clamp(std::atan2(p.y,std::hypot(p.x,p.z))+stick.y*dt*.9f,-std::atan(.5f),std::atan(.5f));
         const auto target=TransformPoint(Scale({std::cos(el)*std::cos(az),std::sin(el),-std::cos(el)*std::sin(az)},beamFocus_),root);
-        if(std::isfinite(target.x)&&std::isfinite(target.y)&&std::isfinite(target.z))beamTarget_=target;
+        if(std::isfinite(target.x)&&std::isfinite(target.y)&&std::isfinite(target.z)){beamTarget_=target;beamMoved_=true;}
         return;
     }
-    if(!grips||manual||!beamMoved_){beamAssist_=false;beamNeutral_=0;return;}
+    // Flight is still SEEK, but with the narrow spot carried forward by
+    // the hull. Releasing a completed brake-assisted observation also
+    // returns the spot to the forward axis, never to road optics.
+    if(manual||(!bothBrakes&&(beamNeutral_||beamAssist_))){
+        beamMoved_=beamAssist_=false;beamNeutral_=0;
+    }
+    if(!beamMoved_)beamTarget_=TransformPoint({beamFocus_,0,0},root);
+    if(manual||!bothBrakes||!beamMoved_){beamAssist_=false;beamNeutral_=0;return;}
     if(!beamNeutral_)beamNeutral_=now;
     if(!beamAssist_&&now-beamNeutral_>=250'000'000&&Length(velocity_)<=.25f)beamAssist_=true;
 }
@@ -337,8 +345,8 @@ void ShuttlePilot::ReadOptions(const FrameInput& input,const VrInputActions& act
         else if(optionPage_==OptionPage::Optics)optionPage_=OptionPage::Mix;
         else optionPage_=OptionPage(uint32_t(optionPage_)+1u);
         CancelBeam();
-        if(optionPage_==OptionPage::Lightbeam||optionPage_==OptionPage::Optics)InitBeam();
-        else beamValid_=false;
+        beamValid_=false;
+        if(optionPage_==OptionPage::Lightbeam)InitBeam();
         optionField_=0;
         mixStickLatched_=true;
         factoryConfirmUntil_=0.;
@@ -373,20 +381,12 @@ void ShuttlePilot::ReadOptions(const FrameInput& input,const VrInputActions& act
     const bool vertical=step&&std::abs(stick.y)>std::abs(stick.x);
     const int direction=stick.x>0.f?1:-1;
     if(optionPage_==OptionPage::Optics){
-        InitBeam();
-        if(vertical){optionField_=1-optionField_;menuChanged_=true;return;}
+        if(vertical){optionField_=(optionField_+(stick.y>0.f?2:1))%3;menuChanged_=true;return;}
         if(click||step){
-            auto& v=optionField_?beamWidth_:beamFocus_;
-            const float next=click?(optionField_?5.f:15.f):v*(direction>0?1.1f:1.f/1.1f);
+            auto& v=optionField_==2?roadWidth_:optionField_==1?beamWidth_:beamFocus_;
+            float next=click?(optionField_==2?40.f:optionField_==1?5.f:15.f):v*(direction>0?1.1f:1.f/1.1f);
+            if(optionField_==2)next=std::clamp(next,1.f,150.f);
             if(std::isfinite(next)&&next>0.f&&(optionField_?next<180.f:std::isfinite(next*2.f))){
-                if(!optionField_&&beamValid_){
-                    const auto origin=TransformPoint({0,0,0},ModelToWorld());
-                    auto delta=Sub(beamTarget_,origin);
-                    if(Length(delta)<1.e-5f)delta=TransformDirection({1,0,0},ModelToWorld());
-                    const auto p=Add(origin,Scale(Unit(delta),next));
-                    if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z))return;
-                    beamTarget_=p;
-                }
                 v=next;settingsDirty_=menuChanged_=true;
             }
         }
@@ -609,6 +609,9 @@ VrTravel ShuttlePilot::Advance(double seconds,SolarPassage& passage,const Pose& 
     const auto fromPivot=Add(Sub(previousHead.p,pivotRaw),Scale(eyeShift,-1.f));
     auto demand=demand_;
     const float braking=.5f*(brake_[0]+brake_[1]);
+    bool verticalNeutral=true;
+    for(const auto& hand:demand_.hands)verticalNeutral&=std::abs(hand.vertical)<=.025;
+    const float verticalBrake=verticalNeutral?braking:0.f;
     // Either active airbrake returns the four lift fans to an equal fore/aft split.
     // Braking itself remains proportional and independent of the lift distribution.
     demand.liftBalance=std::max(brake_[0],brake_[1])>0.001f?1.:0.;
@@ -637,6 +640,13 @@ VrTravel ShuttlePilot::Advance(double seconds,SolarPassage& passage,const Pose& 
             }
         }
         velocity_=Add(velocity_,Scale(acceleration,float(dt)));
+        // Gentle world-Y damping, independent of hull pitch. Manual
+        // vertical thrust is not opposed; no absolute altitude lock.
+        if(verticalBrake>0.f){
+            const float speed=std::abs(velocity_.y);
+            const float amount=float(verticalBrake*std::min(2.8f,1.05f*speed)*dt);
+            velocity_.y=std::copysign(std::max(0.f,speed-amount),velocity_.y);
+        }
         if(density>0.f)velocity_=Scale(velocity_,float(1./(1.+.09*Length(velocity_)*dt)));
         translation=Add(translation,Scale(velocity_,float(dt)));
 

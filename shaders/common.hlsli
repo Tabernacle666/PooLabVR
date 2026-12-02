@@ -454,12 +454,29 @@ float3 ShuttleWashAt(float3 p){
     }
     return flow;
 }
+// One shared road rectangle centered between the two physical roof lamps.
+float ShuttleRoadMask(float3 p){
+    const float3 origin=.5f*(shuttleLamp[0].xyz+shuttleLamp[1].xyz);
+    const float3 axis=shuttleLampAxis[0].xyz;
+    const float3 right=lightbeamAim.xyz;
+    const float3 up=normalize(cross(right,axis));
+    const float3 d=p-origin;
+    const float z=dot(d,axis);
+    if(z<=0.f)return 0.f;
+    const float w=max(.0001f,tan(radians(.5f*lightbeamAim.w)))*z;
+    const float2 uv=abs(float2(dot(d,right),dot(d,up)))/float2(w,w*9.f/16.f);
+    return 1.f-smoothstep(.70f,1.f,max(uv.x,uv.y));
+}
 float ShuttleLampAt(float3 p){
     float result=0.f;
     [unroll]for(uint k=0u;k<2u;++k){
         const float4 lamp=shuttleLamp[k];const float3 d=p-lamp.xyz;const float d2=dot(d,d);
         const float cone=dot(d,shuttleLampAxis[k].xyz)*rsqrt(max(d2,.01f));
-        result+=lamp.w*smoothstep(shuttleLampAxis[k].w,min(1.f,shuttleLampAxis[k].w+.0005f),cone)*(1.f-smoothstep(25.f*25.f,36.f*36.f,d2))/(1.f+.025f*d2);
+        const float aperture=shuttleLampAxis[k].w<-1.5f?ShuttleRoadMask(p):
+            smoothstep(shuttleLampAxis[k].w,min(1.f,shuttleLampAxis[k].w+.0005f),cone);
+        const bool road=shuttleLampAxis[k].w<-1.5f;
+        const float range=road?max(36.f,shuttleLampRange[k]):36.f;
+        result+=lamp.w*aperture*(1.f-smoothstep(.48f*range*range,range*range,d2))/(1.f+.025f*d2);
     }
     return result;
 }
