@@ -2164,7 +2164,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     Mg2Trace mg2Trace;
     CutSessionTrace cutTrace;
     graphics.SetCutDiagnostic(sessionTraceEnabled&&!routeTest&&!benchTest);
-    graphics.SetOpticalDiagnostic(prismTest);
+    wchar_t microDiag[8]{};
+    const bool microDiagnostic=GetEnvironmentVariableW(L"OASIS_MICRO_DIAG",microDiag,DWORD(std::size(microDiag)))==1u&&microDiag[0]==L'1';
+    graphics.SetOpticalDiagnostic(prismTest||microDiagnostic);
     DlssDiagnosticCapture dlssTrace{!sphereDiagnostic&&!diagnosticLogPath.empty()&&!routeTest&&!benchTest};
     graphics.SetDlssDiagnostic(dlssTrace.enabled);
     if(automatedDlss){
@@ -2641,6 +2643,17 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             }
             if(!sessionTour&&!sunTest&&!prismTest&&!sphereDiagnostic&&(!automatedDlss||dlssLoop.phase!=DlssLoop::Phase::Native))
                 graphics.UpdateDlss(scaleStep);
+            if(microDiagnostic&&!prismTest){
+                std::array<OpticalDiagnosticSample,6> samples{};
+                const auto count=graphics.ReadOpticalDiagnostics(samples);
+                for(size_t k=0;k<count;++k){
+                    const auto& s=samples[k];char line[256];
+                    std::snprintf(line,sizeof(line),"micro_sample=%llu contributions=%llu rays=%llu nonopaque=%llu blocked=%llu sample_1_per_256=1\r\n",
+                        static_cast<unsigned long long>(s.frame),static_cast<unsigned long long>(s.counts[38]),
+                        static_cast<unsigned long long>(s.counts[39]),static_cast<unsigned long long>(s.counts[40]),static_cast<unsigned long long>(s.counts[41]));
+                    DiagnosticLine(line);
+                }
+            }
             if(vehicles)orbit.SetBigRedTelemetry(vehicles->BigRedState());
             if(!sessionTour&&!sunTest&&!prismTest&&!sphereDiagnostic&&!exitInitiated&&!orbit.Apply(graphics,atmosphere))DiagnosticLine("orbit_profil=echec_ecriture\r\n");
             if(dlssTrace.enabled||sessionTraceEnabled){

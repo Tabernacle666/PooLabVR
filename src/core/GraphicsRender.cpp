@@ -579,6 +579,9 @@ float Halton(uint32_t index,uint32_t base){
                 unsigned(serRequested),unsigned(serHardware&&bool(solarRayGenState)),unsigned(solarSamplesActive));
             DiagnosticLine(line);
         }
+        const uint32_t microRoute=microModes[0]|(microModes[1]<<2u)|(microModes[2]<<4u)|(microDxrWanted?64u:0u)|(serRequested?128u:0u);
+        if(lastMicroRoute!=microRoute){lastMicroRoute=microRoute;char line[200];
+            std::snprintf(line,sizeof(line),"micro_route firefly=%u vehicle=%u other=%u active=%u dxr_requested=%u ser_requested=%u micro_ser=0\r\n",microModes[0],microModes[1],microModes[2],microCount,unsigned(microDxrWanted),unsigned(serRequested));DiagnosticLine(line);}
         const D3D12_BARRIER_SYNC solarSync=solarRayGenActive?(D3D12_BARRIER_SYNC_COMPUTE_SHADING|D3D12_BARRIER_SYNC_RAYTRACING):D3D12_BARRIER_SYNC_COMPUTE_SHADING;
         // Only the ordinary split-depth path is extended. Diagnostic bypass,
         // MSAA and hybrid depth preserve their original behavior.

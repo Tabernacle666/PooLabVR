@@ -709,7 +709,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     uint64_t roomProbeWideRevision{},roomProbeAllCellsRevision{},roomProbeNonresidentRevision{};
     double roomProbeNextCellScan{-1.},roomProbeLastSchedule{-1.},roomProbeCredits{};
     RoomProbeUpdate PrepareRoomProbes(Frame&,XMFLOAT3 viewer,double now);
-    static constexpr uint32_t OpticalStatWords=38u*64u;
+    static constexpr uint32_t OpticalStatWords=42u*64u;
     bool PrepareOpticalSample(Frame&);
     static constexpr uint32_t DepthStatWords=14u*64u;
     bool PrepareDepthSample(Frame&);
@@ -933,6 +933,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     bool serRequested{},serHardware{},solarRayGenAttempted{};
     std::array<uint32_t,3> microModes{2u,2u,0u};
     uint32_t lastSerRoute{UINT32_MAX};
+    uint32_t lastMicroRoute{UINT32_MAX};
     ComPtr<ID3D12StateObject> solarRayGenState;
     ComPtr<ID3D12Resource> solarRayGenTable;
     void PrepareSolarRayGen();

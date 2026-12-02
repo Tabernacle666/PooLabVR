@@ -177,7 +177,7 @@ struct DepthDiagnosticSample {
 struct OpticalDiagnosticSample {
     uint64_t frame{};
     // Actual sampled invocations, not extrapolated whole-frame ray totals.
-    std::array<uint64_t,38> counts{};
+    std::array<uint64_t,42> counts{};
 };
 struct CutDiagnosticSample {
     uint64_t frame{};
