@@ -109,6 +109,8 @@ try {
             $env:OASIS_FABLES_ASSET = $book
             $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
             $env:OASIS_BIGRED_GLB = $bigred.Model
+            $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp
+            $env:OASIS_LAMP_GLB = $lamp.Model
             Remove-Item Env:OASIS_ARCHITECTURAL_BENCH, Env:OASIS_EXPORT_ARCHITECTURE -ErrorAction SilentlyContinue
         }
         $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive') -Wait -PassThru

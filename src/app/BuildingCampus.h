@@ -25,7 +25,7 @@ class BuildingCampus {
     BuildingGround ground_;
     PermanentTerrain terrain_;
     std::optional<XMFLOAT3> fixedTerrainCenter_;
-    std::array<XMFLOAT4,4> masterClearances_{};
+    std::array<XMFLOAT4,5> masterClearances_{};
     BuildingSession* laserOwner_{};
     uint64_t laserSource_{};
     XMFLOAT3 laserPosition_{};
@@ -100,14 +100,16 @@ public:
             if(!found)Fail("OASIS dispersed layout exhausted");
         }
         char line[128];std::snprintf(line,sizeof(line),"oasis_layout minimum_gap_lower_bound_m=%.3f\r\n",minGap);DiagnosticLine(line);
-        // Reserve only the four interaction footprints, in both day/night.
+        // Reserve the four existing interaction footprints and the single test lamp, in both day/night.
         // No vegetation radius/density setting or territorial grid changes.
         const std::array<float,4> distances{MasterPlayerDistance,20.f,30.f,20.f};
         const std::array<float,4> clearances{.75f,2.f,2.5f,3.5f};
-        for(size_t i=0;i<masterClearances_.size();++i){
+        for(size_t i=0;i<distances.size();++i){
             const auto p=MasterFacadePoint(distances[i],i==3);
             masterClearances_[i]={p.x,p.y,p.z,clearances[i]};
         }
+        const auto lamp=MasterLampSite();
+        masterClearances_.back()={lamp.x,lamp.y,lamp.z,1.5f};
     }
     void SetPermanentTerrain(SceneData& scene,std::span<const BuildingFootprint> sites){
         terrain_.PrepareSource(scene,sites,fixedTerrainCenter_);
@@ -279,6 +281,9 @@ public:
             best=band.right-band.left;x=(band.left+band.right)*.5f;
         }
         return master.Scene({x,0.f,rear?d.depth+distance:-distance});
+    }
+    XMFLOAT3 MasterLampSite()const{
+        return Add(MasterFacadePoint(MasterPlayerDistance,false),MasterSpawn().PlaceDirection({-4.f,0.f,0.f}));
     }
     const BuildingSession& Letter(size_t index)const{return *letters_.at(index);}
     const auto& Letters()const{return letters_;}
