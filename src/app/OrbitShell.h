@@ -36,7 +36,8 @@ inline constexpr Entry image[]={
     {"OMBRAGE PERIPH",F::PeripheralShading,0,1,1,0,Spatial,"CHAMP VISUEL","AUTO / 1X1",""}};
 inline constexpr Entry lighting[]={
     {"REFLETS DE SCENE",F::SceneReflections,0,2,1,0,Optical,"REFLETS SURFACE","COMPLET A AMB",""},
-    {"OMBRES SOLEIL",F::SolarVisibility,0,2,1,0,Spatial,"SOLEIL / OBJET","DXR OU ADAPT",""}};
+    {"OMBRES SOLEIL",F::SolarVisibility,0,2,1,0,Spatial,"SOLEIL / OBJET","DXR OU ADAPT",""},
+    {"SER",F::ShaderReordering,0,1,1,0,Spatial,"REORDRE GPU","SOLAIRE ADAPT",""}};
 inline constexpr Entry atmosphere[]={
     {"FOG DENSITY",F::FogDensity,0,.4f,.01f,.1f,Optical,"TRANSMISSION","DENSITE BRUME",""},
     {"BRUME FORET",F::ForestFog,0,100,5,20,Optical,"BRUME LOCALE","INTENSITE","%"},

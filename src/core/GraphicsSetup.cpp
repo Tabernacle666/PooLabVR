@@ -94,11 +94,17 @@ void DiagnosticLine(const char*) noexcept;
     std::vector<std::byte> Graphics::Impl::Shader(const wchar_t* name){std::wstring path=L"shaders/";path+=name;path+=L".cso";return ReadBytes(AssetPath(path.c_str()));}
 
     void Graphics::Impl::PrepareSolarRayGen(){
-        if(!solarRayGenRequested||solarRayGenState)return;
+        if(solarRayGenAttempted)return;
+        solarRayGenAttempted=true;
 #if OASIS_MG2_PREVIEW
         DiagnosticLine("ser01_raygen=unsupported_cluster_preview\r\n");
         solarRayGenRequested=false;
 #else
+        D3D12_FEATURE_DATA_D3D12_OPTIONS22 serOptions{};
+        serHardware=SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS22,&serOptions,sizeof(serOptions)))&&
+            serOptions.ShaderExecutionReorderingActuallyReorders;
+        DiagnosticLine(serHardware?"ser02_hardware=actually_reorders\r\n":"ser02_hardware=no_reorder\r\n");
+        if(!serHardware&&!solarRayGenRequested)return;
         const auto bytes=Shader(L"SolarFallbackRayGen");
         D3D12_EXPORT_DESC entry{L"SolarFallbackRayGen",nullptr,D3D12_EXPORT_FLAG_NONE};
         D3D12_DXIL_LIBRARY_DESC libraryDesc{{bytes.data(),bytes.size()},1u,&entry};
@@ -136,7 +142,7 @@ void DiagnosticLine(const char*) noexcept;
         memcpy(mapped,identifier,D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES);
         table->Unmap(0,nullptr);
         solarRayGenTable=std::move(table);solarRayGenState=std::move(state);
-        solarRayGenState->SetName(L"SER-01 Solar fallback RayGen");
+        solarRayGenState->SetName(L"SER-02 Solar fallback RayGen");
         DiagnosticLine("ser01_raygen=ready_reorder_off\r\n");
 #endif
     }

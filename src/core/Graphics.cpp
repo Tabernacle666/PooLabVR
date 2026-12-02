@@ -218,11 +218,12 @@ GraphicsMetrics Graphics::GetMetrics()const{
 
 RenderingOptions Graphics::GetRenderingOptions()const{
     const auto aa=impl_->requestedSamples==4u?SceneAntialiasing::Msaa4:SceneAntialiasing(impl_->aaMode);
-    return {impl_->reflectionMode,aa,impl_->peripheralShading,impl_->solarVisibilityMode};
+    return {impl_->reflectionMode,aa,impl_->peripheralShading,impl_->solarVisibilityMode,impl_->serRequested};
 }
 RenderingState Graphics::GetRenderingState()const{
     auto state=impl_->renderingState;
     state.msaa4Supported=impl_->msaa4Supported;
+    state.serSupported=impl_->serHardware&&bool(impl_->solarRayGenState);
     if(!state.outputWidth){
         state.outputWidth=impl_->width;
         state.outputHeight=impl_->height;
@@ -251,6 +252,7 @@ bool Graphics::SetRenderingOptions(const RenderingOptions& options){
     impl_->reflectionMode=options.reflections;
     impl_->peripheralShading=options.peripheral;
     impl_->solarVisibilityMode=options.solarVisibility;
+    impl_->serRequested=options.shaderReordering;
     return true;
 }
 bool Graphics::SetAntialiasing(uint32_t mode){

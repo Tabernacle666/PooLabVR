@@ -535,7 +535,17 @@ float Halton(uint32_t index,uint32_t base){
             !cutWorkSubmitted&&!cutActive&&
             !hybridDepth&&MsaaSamples==1u&&prismProfile<5u&&
             solarVisibilityMode==SceneSolarVisibility::Adaptive;
-        const bool solarRayGenActive=solarSamplesActive&&solarRayGenRequested&&solarRayGenState&&solarRayGenTable;
+        const bool serActive=solarSamplesActive&&serRequested&&serHardware&&solarRayGenState&&solarRayGenTable;
+        const bool solarRayGenActive=solarSamplesActive&&(solarRayGenRequested||serActive)&&solarRayGenState&&solarRayGenTable;
+        // 0 historical compute, 1 RayGen reference, 2 actual SER.
+        const uint32_t serRoute=serActive?2u:solarRayGenActive?1u:0u;
+        if(lastSerRoute!=serRoute){
+            lastSerRoute=serRoute;
+            char line[160];
+            std::snprintf(line,sizeof(line),"ser02_route=%u requested=%u available=%u solar_prepass=%u\r\n",serRoute,
+                unsigned(serRequested),unsigned(serHardware&&bool(solarRayGenState)),unsigned(solarSamplesActive));
+            DiagnosticLine(line);
+        }
         const D3D12_BARRIER_SYNC solarSync=solarRayGenActive?(D3D12_BARRIER_SYNC_COMPUTE_SHADING|D3D12_BARRIER_SYNC_RAYTRACING):D3D12_BARRIER_SYNC_COMPUTE_SHADING;
         // Only the ordinary split-depth path is extended. Diagnostic bypass,
         // MSAA and hybrid depth preserve their original behavior.
@@ -2217,7 +2227,7 @@ float Halton(uint32_t index,uint32_t base){
             auto dispatchEye=[&](uint32_t eye){
                 l->SetPipelineState(solarSamplesPSO.Get());
                 l->SetComputeRoot32BitConstant(1,eye,1u);
-                l->SetComputeRoot32BitConstant(1,solarRayGenActive?1u:0u,4u);
+                l->SetComputeRoot32BitConstant(1,serRoute,4u);
                 l->ExecuteIndirect(dispatchIndirect.Get(),1u,solarTileWork.Get(),uint64_t(eye)*16u+4u,nullptr,0u);
                 if(solarRayGenActive){
                     solarOutputBarrier();
@@ -3424,12 +3434,14 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
         const auto appliedAa=MsaaSamples>1u?SceneAntialiasing::Msaa4:
             useFxaa?SceneAntialiasing(aaMode):SceneAntialiasing::Native;
         renderingState={xr.input.frameId,renderWidth,renderHeight,width,height,
-            {reflectionMode,appliedAa,shadingRateImage?PeripheralShading::Auto:PeripheralShading::FullRate,solarVisibilityMode},
+            {reflectionMode,appliedAa,shadingRateImage?PeripheralShading::Auto:PeripheralShading::FullRate,solarVisibilityMode,serActive},
             dlssStatus,dlssUsable&&(!useDlss||dlssPresented),msaa4Supported,msaa4AllocationFailed};
         renderingState.opticalCacheBytes=solarSamplesActive?uint32_t(uint64_t(width)*height*viewCount*40u+uint64_t(SolarSpatialSlots)*4u+solarTileWork->GetDesc().Width):0u;
         renderingState.solarHistoryRejectMask=solarHistoryRejectMask;
         renderingState.solarDisplayGap=displayGap;
         renderingState.solarPrepassActive=solarSamplesActive;
+        renderingState.solarRayGenActive=solarRayGenActive;
+        renderingState.serSupported=serHardware&&bool(solarRayGenState);
         solarHistoryValid=solarSamplesActive;
         if(solarSamplesActive){
             solarLastFrame=frameNumber;solarLastWidth=renderWidth;solarLastHeight=renderHeight;

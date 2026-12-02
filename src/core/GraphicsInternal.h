@@ -926,7 +926,9 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     DescriptorHandle solarTileWorkSRV,solarTileWorkUAV;
     ComPtr<ID3D12PipelineState> solarTileResetPSO,solarTileCompactPSO,solarTileFinalizePSO;
     ComPtr<ID3D12PipelineState> solarSamplesPSO,solarSpatialClearPSO,solarSpatialBuildPSO;
-    bool solarRayGenRequested{};
+    bool solarRayGenRequested{}; // SER-01 diagnostic override
+    bool serRequested{},serHardware{},solarRayGenAttempted{};
+    uint32_t lastSerRoute{UINT32_MAX};
     ComPtr<ID3D12StateObject> solarRayGenState;
     ComPtr<ID3D12Resource> solarRayGenTable;
     void PrepareSolarRayGen();

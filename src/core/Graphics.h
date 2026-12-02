@@ -57,6 +57,7 @@ struct RenderingOptions {
     SceneAntialiasing antialiasing{SceneAntialiasing::Native};
     PeripheralShading peripheral{PeripheralShading::Auto};
     SceneSolarVisibility solarVisibility{SceneSolarVisibility::Adaptive};
+    bool shaderReordering{}; // requested, independent of RT effect selection
 };
 
 struct RenderingState {
@@ -73,6 +74,7 @@ struct RenderingState {
     bool ptlasActive{};
     uint32_t solarHistoryRejectMask{};
     bool solarDisplayGap{},solarPrepassActive{};
+    bool serSupported{},solarRayGenActive{};
 };
 
 struct DlssScaleControl {

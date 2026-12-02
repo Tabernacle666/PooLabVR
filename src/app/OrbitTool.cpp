@@ -97,12 +97,13 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"broadleaf_fullness",0.f,1.f,.05f,nullptr,&AtmosphereSettings::broadleafFullness,true},
     {"broadleaf_blade_size",.15f,1.5f,.05f,nullptr,&AtmosphereSettings::broadleafBladeSize,true},
     {"broadleaf_regression",0.f,1.f,.05f,nullptr,&AtmosphereSettings::broadleafRegression,true},
+    {"shader_reordering",0.f,1.f,1.f},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
 
 bool IsGraphicsChoice(OrbitFeature feature){
-    return feature>=OrbitFeature::SceneReflections&&feature<=OrbitFeature::SolarVisibility;
+    return feature==OrbitFeature::ShaderReordering||(feature>=OrbitFeature::SceneReflections&&feature<=OrbitFeature::SolarVisibility);
 }
 
 float GraphicsChoice(OrbitFeature feature,const RenderingOptions& values){
@@ -111,6 +112,7 @@ float GraphicsChoice(OrbitFeature feature,const RenderingOptions& values){
         case OrbitFeature::Antialiasing:return float(values.antialiasing);
         case OrbitFeature::PeripheralShading:return float(values.peripheral);
         case OrbitFeature::SolarVisibility:return float(values.solarVisibility);
+        case OrbitFeature::ShaderReordering:return values.shaderReordering?1.f:0.f;
         default:return 0.f;
     }
 }
@@ -121,6 +123,7 @@ void ChangeGraphicsChoice(OrbitFeature feature,float value,RenderingOptions& val
         case OrbitFeature::Antialiasing:values.antialiasing=SceneAntialiasing(uint32_t(value));break;
         case OrbitFeature::PeripheralShading:values.peripheral=PeripheralShading(uint32_t(value));break;
         case OrbitFeature::SolarVisibility:values.solarVisibility=SceneSolarVisibility(uint32_t(value));break;
+        case OrbitFeature::ShaderReordering:values.shaderReordering=value>=.5f;break;
         default:break;
     }
 }
@@ -136,6 +139,7 @@ std::string_view GraphicsChoiceLabel(OrbitFeature feature,float value){
         case OrbitFeature::Antialiasing:return antialiasing[index];
         case OrbitFeature::PeripheralShading:return peripheral[index];
         case OrbitFeature::SolarVisibility:return solar[index];
+        case OrbitFeature::ShaderReordering:return value>=.5f?"ON":"OFF";
         default:return {};
     }
 }
@@ -266,6 +270,7 @@ void OrbitProfile::RestoreRendering(Graphics& graphics)const{
         const auto feature=OrbitFeature(i);
         if(const auto value=Effective(feature))ChangeGraphicsChoice(feature,*value,options);
     }
+    if(const auto value=Effective(OrbitFeature::ShaderReordering))ChangeGraphicsChoice(OrbitFeature::ShaderReordering,*value,options);
     if(!graphics.SetRenderingOptions(options)){
         options.antialiasing=defaults.antialiasing;
         graphics.SetRenderingOptions(options);
@@ -274,7 +279,7 @@ void OrbitProfile::RestoreRendering(Graphics& graphics)const{
 
 void OrbitTool::Restore(Graphics& graphics,AtmosphereSettings& atmosphere){
     profile_.RestoreAtmosphere(atmosphere);
-    if(bigRed_)for(uint32_t i=uint32_t(OrbitFeature::BigRedIdle);i<uint32_t(OrbitFeature::Count);++i)
+    if(bigRed_)for(uint32_t i=uint32_t(OrbitFeature::BigRedIdle);i<=uint32_t(OrbitFeature::BigRedVolumeY3);++i)
         if(const auto value=profile_.Effective(OrbitFeature(i)))bigRed_->*Definition(OrbitFeature(i)).vehicle=*value;
     display_.color=profile_.ShellColor();
     graphics.SetAtmosphere(atmosphere);
@@ -427,7 +432,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     uint32_t count=0,selected=0;
     for(uint32_t i=1;i<uint32_t(OrbitFeature::Count);++i){
         const auto feature=OrbitFeature(i);
-        const bool enabled=Definition(feature).vehicle?bigRed_!=nullptr:feature>=OrbitFeature::WeatherRadius?atmosphere.betaDayNight:
+        const bool enabled=feature==OrbitFeature::ShaderReordering?true:Definition(feature).vehicle?bigRed_!=nullptr:feature>=OrbitFeature::WeatherRadius?atmosphere.betaDayNight:
             Definition(feature).exterior?atmosphere.forestAtmosphere:
             feature==OrbitFeature::FogDensity?atmosphere.radius>0.f:
             feature==OrbitFeature::DlssScale?logo_:IsGraphicsChoice(feature)||
@@ -473,6 +478,11 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
         if(rendered.dlss==DlssRenderStatus::Pending)applied="EN ATTENTE";
         else if(feature==OrbitFeature::Antialiasing&&rendered.msaa4AllocationFailed)
             applied="MSAA MEMOIRE";
+        if(feature==OrbitFeature::ShaderReordering){
+            if(!rendered.serSupported)applied="INDISPONIBLE";
+            else if(live>0.f&&!rendered.applied.shaderReordering)applied="EN ATTENTE";
+            else if(live==0.f&&rendered.solarRayGenActive)applied="REF RAYGEN";
+        }
         display_.graphicsText[0]=PackOrbitText(GraphicsChoiceLabel(feature,live));
         display_.graphicsText[1]=PackOrbitText(applied);
     }else if(scaling){
@@ -969,6 +979,9 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                 profile_.Remember(feature,live);saved=profile_.Set(feature,live);
                 break;
             }
+            if(feature==OrbitFeature::ShaderReordering&&steps_<0){
+                options.shaderReordering=false;graphics.SetRenderingOptions(options);
+            }
             const auto member=Definition(feature).member;
             const float live=member?atmosphere.film.*member:scaling?pendingDlss_.value_or(dlss.value):
                 IsGraphicsChoice(feature)?GraphicsChoice(feature,options):atmosphere.density;
@@ -988,6 +1001,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
         const auto feature=OrbitFeature(i);
         profile_.Remember(feature,GraphicsChoice(feature,requested));
     }
+    profile_.Remember(OrbitFeature::ShaderReordering,GraphicsChoice(OrbitFeature::ShaderReordering,requested));
     Refresh(updated,requested,rendered,atmosphere);
     RefreshShell(atmosphere);
     return saved;

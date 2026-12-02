@@ -237,6 +237,13 @@ float SolarTraceReceiver(inout SolarReceiver r,uint view,uint sample){
     // interval and its full fallback use exactly the same origin/direction/limit.
     float3 delta;float previousT;
     const bool hasHint=SolarTemporalHint(r,view,delta,previousT);
+#ifdef OASIS_SOLAR_RAYGEN
+    // Reorder only the independent residual RayGen lanes, before traversal.
+    // Hint separates the short-history search from full-interval searches.
+    // The hint never changes ray limits or visibility. No live RayQuery
+    // object crosses the reorder point, and compute shaders see no intrinsic.
+    if(param2==2u)dx::MaybeReorderThread(hasHint?1u:0u,1u);
+#endif
     RayDesc ray;ray.Origin=r.p+r.n*0.0582524271f;ray.Direction=SolarDirection(r.p);
     ray.TMin=0.0582524271f;ray.TMax=SolarTraceLimit(ray.Origin,ray.Direction);
     if(hasHint){

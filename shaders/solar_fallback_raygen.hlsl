@@ -1,4 +1,4 @@
-// SER-01: same solar fallback inline query in RayGen; no reorder.
+// SER-02: same solar fallback query, optional native SER in SolarTraceReceiver.
 #define OASIS_SOLAR_RAYGEN 1
 #include "solar_samples.hlsl"
 [shader("raygeneration")]
