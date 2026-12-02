@@ -6,6 +6,7 @@
 #include "RenderContributions.h"
 #include "VrInputMapping.h"
 #include <cstdio>
+#include <string_view>
 
 namespace OASIS {
 
@@ -13,8 +14,8 @@ class BookSession {
     static constexpr unsigned Strips=20;
     static constexpr float Width=.171f;
     static constexpr float StackDepth=.019f;
-    enum Part : unsigned { Back,Front,Spine,LeftStack,RightStack,LeftPaper,RightPaper,Stand,Recto,Verso=Recto+Strips,Count=Verso+Strips };
-    std::array<RenderObject,Count> parts_{};
+    enum Part : unsigned { Back,Front,Spine,LeftStack,RightStack,LeftPaper,RightPaper,Stand,Proxy,Recto,Verso=Recto+Strips,Count=Verso+Strips };
+    std::array<std::vector<RenderObject>,Count> parts_{};
     std::array<uint32_t,BookGesture::SpreadCount*2> paper_{};
     BookGesture gesture_;
     BookAudio audio_;
@@ -75,25 +76,36 @@ class BookSession {
 
     void Publish(RenderScene& scene,unsigned part,FXMMATRIX local,FXMMATRIX world,
                  XMFLOAT3 scale={1,1,1},uint32_t material=Invalid) const {
-        auto obj=parts_[part];
-        obj.current=FromMatrix(local*world);
-        obj.previous=obj.current;
-        obj.scale=scale;
-        if(material!=Invalid)obj.material=material;
-        scene.objects.push_back(obj);
+        const auto pose=FromMatrix(local*world);
+        for(auto obj:parts_[part]){
+            obj.current=obj.previous=pose;
+            obj.scale=scale;
+            if(material!=Invalid)obj.material=material;
+            scene.objects.push_back(obj);
+        }
     }
 
-    void Render(RenderScene& scene) const {
+    void Render(RenderScene& scene,const FrameInput& input) const {
         if(!placed_)return;
         const auto book=Matrix(pose_);
         const auto identity=XMMatrixIdentity();
+        // The table stays at the spawn site even when the book is carried away.
+        const float distance=Length(Sub(pose_.p,input.head.p));
+        const float reach=input.SceneFarZ()+2.f;
+        if(Length(Sub(stand_.p,input.head.p))<=reach)Publish(scene,Stand,identity,Matrix(stand_));
+        if(!gesture_.held&&distance>reach){scene.count=uint32_t(scene.objects.size());return;}
+        // The low-detail mesh represents the closed volume only.
+        if(!gesture_.held&&gesture_.opening<.01f&&distance>12.f){
+            Publish(scene,Proxy,identity,book);
+            scene.count=uint32_t(scene.objects.size());
+            return;
+        }
         const float angle=(1.f-gesture_.opening)*XM_PI;
         const auto right=XMMatrixRotationY(angle)*XMMatrixTranslation(0,0,StackDepth*(1.f-gesture_.opening));
-        Publish(scene,Stand,identity,Matrix(stand_));
         Publish(scene,Back,identity,book);
         Publish(scene,Front,right,book);
-        Publish(scene,Spine,XMMatrixTranslation(0,0,.006f*gesture_.opening),book,
-                {.46f+.54f*gesture_.opening,1.f,1.f-.39f*gesture_.opening});
+        const auto spine=XMMatrixRotationY(angle*.5f)*XMMatrixTranslation(0,0,.010f+.007f*gesture_.opening);
+        Publish(scene,Spine,spine,book,{.87f+.13f*gesture_.opening,1.f,1.f-.25f*gesture_.opening});
         int left=2*gesture_.spread,rightPage=left+1;
         const bool moving=gesture_.direction!=0;
         if(moving&&gesture_.direction>0)rightPage+=2;
@@ -133,42 +145,56 @@ public:
     static bool Enabled(){return GetEnvironmentVariableW(L"OASIS_FABLES_ASSET",nullptr,0)!=0;}
 
     BookSession(SceneData& scene,const Pose& eye,float ground):ground_(ground) {
-        auto book=LoadSceneGLTF(Asset(),true);
-        if(book.meshNodeNames.size()!=book.objects.size())Fail("Fables mesh nodes");
-        const auto bookPart=[&](std::string_view name){
-            const auto found=std::find(book.meshNodeNames.begin(),book.meshNodeNames.end(),name);
-            if(found==book.meshNodeNames.end())Fail("Fables mesh part missing");
-            return book.objects[found-book.meshNodeNames.begin()];
-        };
+        // The GLB opens in Blender with its preview poses. Read its rigid bind
+        // meshes here, then publish their real poses from the analog grip.
+        auto book=LoadSceneGLTF(Asset(),true,true);
+        // Authored materials without library bindings also set assetDegraded.
+        // Rig validity depends on its named geometry, independent of that classification.
+        if(book.meshNodeNames.size()!=book.objects.size())
+            throw AssetImportError("Fables bind mesh names");
+        for(auto& motion:book.meshes.motions)motion={};
+        for(auto& obj:book.objects)obj.flags=NoCollision;
         const auto n=scene.mg2ForestParts.size();
         const auto offsets=AppendRigidAsset(scene,book);
         scene.mg2ForestParts.resize(n);
+        unsigned triangles=0;
+        const auto add=[&](unsigned index,std::string_view name){
+            for(size_t i=0;i<book.objects.size();++i){
+                if(book.meshNodeNames[i]!=name)continue;
+                auto part=book.objects[i];
+                if(index!=Stand&&index!=Proxy)
+                    triangles+=book.meshes.ranges[part.mesh].indexCount/3u;
+                part.mesh+=offsets.firstMesh;
+                part.material+=offsets.firstMaterial;
+                part.id=0x56000000u|part.mesh;
+                parts_[index].push_back(part);
+            }
+            if(parts_[index].empty())throw AssetImportError("Fables mesh part missing: "+std::string(name));
+        };
         constexpr std::array names{"plat_gauche","plat_droite","dos_souple","bloc_gauche",
-                                   "bloc_droite","papier_gauche","papier_droite","pupitre"};
-        for(unsigned i=0;i<names.size();++i)parts_[i]=bookPart(names[i]);
+                                   "bloc_droite","papier_gauche","papier_droite","pupitre","silhouette_fermee"};
+        for(unsigned i=0;i<names.size();++i)add(i,names[i]);
         for(unsigned i=0;i<Strips;++i){
             char name[16];
             std::snprintf(name,sizeof(name),"recto_%02u",i);
-            parts_[Recto+i]=bookPart(name);
+            add(Recto+i,name);
             std::snprintf(name,sizeof(name),"verso_%02u",i);
-            parts_[Verso+i]=bookPart(name);
-        }
-        for(auto& p:parts_){
-            p.material+=offsets.firstMaterial;
-            p.mesh+=offsets.firstMesh;
-            p.id=0x56000000u|p.mesh;
+            add(Verso+i,name);
         }
         for(unsigned i=0;i<paper_.size();++i){
             char title[12];
             std::snprintf(title,sizeof(title),"Page %02u",i);
             const auto found=std::find(book.materialNames.begin(),book.materialNames.end(),title);
-            if(found==book.materialNames.end())Fail("Fables page material missing");
+            if(found==book.materialNames.end())throw AssetImportError(std::string("Fables material missing: ")+title);
             paper_[i]=offsets.firstMaterial+uint32_t(found-book.materialNames.begin());
         }
         const auto site=TransformPoint({-.58f,0.f,.91f},Matrix(eye));
         stand_.p={site.x,ground+1.f,site.z};
         pose_=FromMatrix(XMMatrixRotationX(XM_PIDIV2)*XMMatrixTranslation(site.x+.078f,ground+1.039f,site.z));
         placed_=true;
+        char line[120];
+        std::snprintf(line,sizeof(line),"fables=1668 source_triangles=%u x=%.3f z=%.3f\r\n",triangles,site.x,site.z);
+        DiagnosticLine(line);
     }
 
     void Tick(const FrameInput& frame,bool enabled,float ground) {
@@ -227,7 +253,7 @@ public:
             const auto& self=*static_cast<BookSession*>(p);
             auto upstream=self.underlying_;
             if(upstream.appendContext)upstream.appendContext(upstream.context,render,frame,time);
-            self.Render(render);
+            self.Render(render,frame);
         };
         if(base.lightContext)base.lightContext=[](void* p,SceneLight& light,double t){
             auto upstream=static_cast<BookSession*>(p)->underlying_;

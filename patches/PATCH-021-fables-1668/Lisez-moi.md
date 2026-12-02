@@ -1,16 +1,20 @@
-# Fables choisies, Paris, Claude Barbin, 1668
+# PATCH-021 · Fables choisies, Paris, Claude Barbin, 1668
 
-Le volume reprend le format fermé de 243 × 177 mm d'un exemplaire historique en veau havane granité. La reliure est reconstituée en géométrie et en PBR. Son épaisseur est estimée. Les plats, le dos à nerfs, les piles de papier et le feuillet recto verso existent séparément. La page de titre utilise la numérisation de l'original. Les trois fables sont intégrales, en orthographe modernisée et composées en EB Garamond. Les vignettes de François Chauveau proviennent de reproductions du recueil.
+Version gros plan pour le lab véhicules. Le volume fermé conserve le format de 243 × 177 mm. Il compte **325 500 triangles source**, table et modèle de distance exclus. Les plats arrondis, les empreintes des filets, les nerfs, les petits fers dorés et les rives des feuillets modèlent la silhouette. Le grain de veau, la fibre et le jaspage ont leurs propres cartes de matière. L'épaisseur et les fers sont reconstruits d'après la planche de référence.
 
-Dans `beta`, le livre repose sur un pupitre à gauche du point de départ. Le grip gauche le prend, l'approche du regard arme l'ouverture analogique et le livre reste calé en main à grip zéro. Pour tourner ou revenir, amener la main droite au coin inférieur et la ramener vers le milieu. Refermer à fond hors de la zone de lecture pour le déposer. La présente scène comporte un exemplaire. Le pupitre et le sol servent d'appuis au livre posé.
+## Ouvrir dans Blender
 
-## Sources et génération
+Depuis la racine du dépôt Windows, exécuter `py -3 patches\PATCH-021-fables-1668\Reconstituer.py`. Le script vérifie les fragments du patch et écrit `build\revue-assets\Fables-1668.glb`. Importer ce GLB autonome dans Blender et avancer sur la timeline pour ouvrir le volume. Il contient la table et les textures. Le lancement de `drive all` fait aussi l'extraction automatiquement dans son cache et affiche le dossier du GLB.
 
+Dans `drive all`, la table est dans le gazon côté cour, près de l'abribus, à environ 3 m vers l'entrée carrossable. Prendre le livre avec le grip gauche. Près du regard, relâcher progressivement le grip pour l'ouvrir. Amener la main droite vers un coin inférieur, puis vers le dos pour feuilleter. Refermer à fond hors de la zone de lecture pour déposer le volume.
+
+### Sources et génération
+
+- [Exemplaire en veau d'époque, 243 × 177 mm, notice et photographie du catalogue](https://ilab.org/assets/catalogues/catalogs_files_catalogue-camille-sourget-31-bd-planche-eJE0j%281%29.pdf#page=27)
 - [Notice BnF, Barbin 1668](https://catalogue.bnf.fr/ark:/12148/cb30715795f)
-- [Exemplaire en reliure d'époque, 243 × 177 mm](https://www.camillesourget.com/ouvrages/17935-la-fontaine-fables-choisies-mises-en-vers-exceptionnel-exemplaire-contenant-3-corrections/)
 - [Page de titre](https://commons.wikimedia.org/wiki/File:La_Fontaine_-_Fables_-_1668.png)
-- [Gravures, série de François Chauveau](https://commons.wikimedia.org/wiki/Category:Illustrations_of_Jean_de_La_Fontaine%27s_fables_by_Fran%C3%A7ois_Chauveau), fichiers 01-01 à 01-03
-- [Texte de La Fontaine, livres du premier recueil](https://www.gutenberg.org/ebooks/17941)
+- [Gravures de François Chauveau](https://commons.wikimedia.org/wiki/Category:Illustrations_of_Jean_de_La_Fontaine%27s_fables_by_Fran%C3%A7ois_Chauveau), fichiers 01-01 à 01-03
+- [Texte de La Fontaine, recueil](https://www.gutenberg.org/ebooks/17941), ici en orthographe modernisée
 - [EB Garamond, SIL Open Font License](https://github.com/google/fonts/tree/main/ofl/ebgaramond)
 
-Pour refaire le maillage et les cartes, exécuter `python Fabriquer.py dossier-references EBGaramond.ttf` avec Pillow et NumPy. Le dossier de références contient la page de titre à `0.png` et les trois gravures à `1.png`, `2.png` et `3.png`, dans l'ordre des fables.
+Pour refaire le maillage et les cartes, exécuter `python Fabriquer.py dossier-references EBGaramond.ttf --output dossier-sortie` avec Pillow et NumPy. Les références sont la page de titre à `0.png` et les gravures à `1.png`, `2.png` et `3.png`.

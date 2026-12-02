@@ -104,9 +104,8 @@ try {
     if ($Mode -in @('target','beta')) {
         # Free play: no diagnostic directory, automatic capture or session commit.
         if ($Mode -eq 'beta') {
-            $book = Join-Path $repo 'patches\PATCH-021-fables-1668\volume.gltf'
-            if (!(Test-Path -LiteralPath $book -PathType Leaf)) { throw 'Le volume PATCH-021 est absent.' }
-            $env:OASIS_FABLES_ASSET = $book
+            $book = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle book
+            $env:OASIS_FABLES_ASSET = $book.Model
             $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
             $env:OASIS_BIGRED_GLB = $bigred.Model
             $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp

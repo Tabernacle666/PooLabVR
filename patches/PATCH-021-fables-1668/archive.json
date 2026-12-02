@@ -1,0 +1,65 @@
+{
+  "sha256": "41f1888faf9b7a31d45036e92f8555d1f52aca48be0e5ef1131b24ccb57d4bfd",
+  "parts": [
+    {
+      "name": "Fables-1668.glb.xz.00",
+      "sha256": "f491659b8b37da8d0cccca32bc3f28b018d8cb97d96442352724f8150ccafb4e"
+    },
+    {
+      "name": "Fables-1668.glb.xz.01",
+      "sha256": "3c41c75e54486d60ec0132b78ad627df3c0018db70de069df0076bbf2a2263f7"
+    },
+    {
+      "name": "Fables-1668.glb.xz.02",
+      "sha256": "8ed551f8af67b67f3c6d28646a5dd8a667559d84b2349d1117b83af2c32827aa"
+    },
+    {
+      "name": "Fables-1668.glb.xz.03",
+      "sha256": "050031e015110bbcdc86b65883b21cf35138752be54f006cf0e80f5b48362b59"
+    },
+    {
+      "name": "Fables-1668.glb.xz.04",
+      "sha256": "c1f25b915dd50c517a82ba8ae8fe6ec075284442f2ccaede5f459bd703002b77"
+    },
+    {
+      "name": "Fables-1668.glb.xz.05",
+      "sha256": "4589fc403d06a3423786aab43f63895eaa396aef7c465589ab97c0e2e4f6f507"
+    },
+    {
+      "name": "Fables-1668.glb.xz.06",
+      "sha256": "82f4a9fec5bf09c066ee9fa413eb849dd6c0569e08c4e629be70b86869b39c3e"
+    },
+    {
+      "name": "Fables-1668.glb.xz.07",
+      "sha256": "885bd285282e6c8c0a788bf8faa0f576b80cddb5438968db41507101ed8e8f4d"
+    },
+    {
+      "name": "Fables-1668.glb.xz.08",
+      "sha256": "ad00fd48190307461b68ae6ca3030355c36086de468c289ffe6750cc0ff722fd"
+    },
+    {
+      "name": "Fables-1668.glb.xz.09",
+      "sha256": "bc1a604a0c8ab91018c537740f1da29fdc9d9295bd5a91d2d2163abb6051755c"
+    },
+    {
+      "name": "Fables-1668.glb.xz.10",
+      "sha256": "cc7d4a5d4cd6dab09bd82ffa9300e43c3bd7c1c46d7620bf697129d9e3470deb"
+    },
+    {
+      "name": "Fables-1668.glb.xz.11",
+      "sha256": "92006347c3a5f56988907afc7d68e491004c3cc116337bbd7494b020d24d717b"
+    },
+    {
+      "name": "Fables-1668.glb.xz.12",
+      "sha256": "9052568d314b37033d7e5fe81beb3b5bd454dd161353a21c6f2fc53e7bd70309"
+    },
+    {
+      "name": "Fables-1668.glb.xz.13",
+      "sha256": "0a29cd4699d7585e0a63cf52d85b2125bfc24275fe30c3b12efdf26cd7f7a798"
+    },
+    {
+      "name": "Fables-1668.glb.xz.14",
+      "sha256": "d93f1173ad951b9734b6acd656a8aba48a62b6539c658520b83ed5eea611bad3"
+    }
+  ]
+}
