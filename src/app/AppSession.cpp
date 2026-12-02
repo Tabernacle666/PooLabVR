@@ -2144,6 +2144,28 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         DiagnosticLine("terr_phase=0 name=ground elapsed_walk_s=-10 campus=0 flora=0 fruit=0 routes=1\r\n");
     }else if(building)graphics.SetBuildingRevision(building->Revision(),building->Lights());
     const auto betaSpawn=betaMode?std::optional<Pose>(BetaSpawn(*building)):std::nullopt;
+    if(betaNight){
+        std::optional<XMFLOAT3> portal;float best=std::numeric_limits<float>::max();
+        for(const auto& letter:building->Letters()){
+            const auto& d=letter->Definition();
+            const auto a=letter->Scene({0,0,0}),b=letter->Scene({d.width,0,0});
+            for(float x=std::min(a.x,b.x)+.5f;x<std::max(a.x,b.x);x+=1.f){
+                XMFLOAT3 p{x,betaSpawn->p.y,std::min(a.z,b.z)-30.f};
+                const auto h=building->GroundHeight(p);if(!h)continue;p.y=*h;
+                if(!terrFlora->VehicleSpawnClear(*building,p,2.5f,3.3f))continue;
+                bool supported=true;
+                for(float dx:{-1.5f,0.f,1.5f})for(float dz:{-1.5f,0.f,1.5f}){
+                    const auto y=building->GroundHeight({p.x+dx,p.y,p.z+dz});
+                    if(!y||std::abs(*y-p.y)>.25f)supported=false;
+                }
+                const float score=Length(Sub(p,betaSpawn->p));
+                if(supported&&score<best){best=score;portal=Add(p,{0,1.65f,0});}
+            }
+        }
+        if(!portal)Fail("ORGANIC-TUBE-01 no clear 30m facade site");
+        mappings.EnableOrganicTube(*portal,*betaSpawn);graphics.EnableOrganicTube();
+        char line[192];std::snprintf(line,sizeof(line),"organic_portal xyz=%.3f,%.3f,%.3f facade_m=30 diameter_m=3\r\n",portal->x,portal->y,portal->z);DiagnosticLine(line);
+    }
     std::optional<BookSession> book;
     if(betaSpawn&&BookSession::Enabled()){
         book.emplace(scene,*betaSpawn,building->GroundHeight(betaSpawn->p).value());
@@ -2315,6 +2337,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=attente_image\r\n");FlushDiagnostic();
     int64_t menuClick=0;bool finishCapture=false,exitInitiated=false;
+    auto handleMenu=[&](const FrameInput& input){
+        if(!input.Pressed(StandardVrActions().quit,0))return;
+        const int64_t now=QpcCounter();
+        if(menuClick&&now-menuClick<=2*QpcFrequency()){
+            stop.store(true,std::memory_order_relaxed);if(rtxVerbose)DiagnosticLine("rtx_stop_request source=vr_menu\r\n");menuClick=0;
+        }else{menuClick=now;if(mappings.OrganicInside())mappings.ExitOrganicTube();}
+    };
     int64_t benchOrigin=0,benchLastSubmit=0;
     uint64_t benchSubmitted=0,benchAttempts=0;
     int benchLastSecond=-1;
@@ -2396,6 +2425,23 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         timing.wanted=frame.render;
         int scaleStep=0;
         const auto& actions=StandardVrActions();
+        if(frame.input.organicTubeMode==2u){
+            handleMenu(frame.input);
+            if(vehicles)vehicles->UpdateAudio(false);
+            if(weatherAudio)weatherAudio->Update(frame.input,atmosphere,*terrFlora,*building,false);
+            if(frame.input.Pressed(actions.capture)||frame.input.Pressed(actions.next))liveCapture.Queue();
+            liveCapture.Poll();
+            if(frame.render&&graphics.Prepare(frame.input)){
+                xr.LocateLate(frame);
+                if(!frame.tracked)frame.presentationFailure=XRFrameFailure::Tracking;
+                if(frame.tracked&&xr.AcquireSwapchains(frame)){
+                    liveCapture.Prepare(graphics);graphics.Render(frame);liveCapture.Submitted(graphics);
+                }
+            }else if(frame.render)frame.presentationFailure=XRFrameFailure::Prepare;
+            xr.EndFrame(frame);
+            if(frame.submitted)frameSeen.store(true,std::memory_order_release);
+            continue;
+        }
         const bool aboard=shuttle.Active();
         const bool groundVehicle=vehicles&&frame.input.controlContext==ControlContext::GroundVehicle;
         const bool climbing=mappings.ClimbingOwnsFrame();
@@ -2477,11 +2523,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             pageDownHeld=pageDown;
             if(liveInput&&(frame.input.Pressed(actions.capture)||frame.input.Pressed(actions.next)))
                 liveCapture.Queue();
-            if(frame.input.Pressed(actions.quit,0)){
-                const int64_t now=QpcCounter();
-                if(menuClick&&now-menuClick<=2*QpcFrequency()){stop.store(true,std::memory_order_relaxed);if(rtxVerbose)DiagnosticLine("rtx_stop_request source=vr_menu\r\n");menuClick=0;}
-                else menuClick=now;
-            }
+            handleMenu(frame.input);
         }
         if(feedback&&!automated)feedback->Tick(xr,frame.input);
         if(feedback&&!automated){

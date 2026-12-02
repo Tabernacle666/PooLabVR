@@ -184,6 +184,23 @@ void DiagnosticLine(const char*) noexcept;
         const D3D12_PIPELINE_STATE_STREAM_DESC presentDesc{sizeof(present),&present};
         const auto fullscreenHash=Hash(vs);
         presentPSO=Pipeline(L"present_rect",presentDesc,Hash(tone,fullscreenHash));
+        if(organicTubeEnabled){
+            const auto aperture=Shader(L"OrganicTubePortal"),interior=Shader(L"OrganicTubeInside");
+            present.ps.data={aperture.data(),aperture.size()};
+            organicPortalPSO=Pipeline(L"organic_portal",presentDesc,Hash(aperture,fullscreenHash));
+            present.ps.data={interior.data(),interior.size()};
+            organicInsidePSO=Pipeline(L"organic_inside",presentDesc,Hash(interior,fullscreenHash));
+            present.ps.data={tone.data(),tone.size()};
+            if(!organicTimestamps){
+                for(auto& commands:organicCommands)CommandsInit(commands,D3D12_COMMAND_LIST_TYPE_DIRECT);
+                D3D12_QUERY_HEAP_DESC q{};q.Type=D3D12_QUERY_HEAP_TYPE_TIMESTAMP;q.Count=6;
+                Hr(device->CreateQueryHeap(&q,IID_PPV_ARGS(&organicTimestamps)),"organic timestamp heap");
+                q.Type=D3D12_QUERY_HEAP_TYPE_OCCLUSION;q.Count=3;
+                Hr(device->CreateQueryHeap(&q,IID_PPV_ARGS(&organicVisibility)),"organic visibility heap");
+                organicReadback=Host(9*sizeof(UINT64),D3D12_HEAP_TYPE_READBACK);
+                Hr(direct.queue->GetTimestampFrequency(&organicFrequency),"organic timestamp frequency");
+            }
+        }
         if(dlss.available&&MsaaSamples==1u&&!dlssPresentPSO){
             const auto dlssTone=Shader(L"TonemapDlss");
             present.ps.data={dlssTone.data(),dlssTone.size()};

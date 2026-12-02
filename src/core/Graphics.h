@@ -269,6 +269,7 @@ public:
     Graphics();~Graphics();
     void Initialize(const XrGraphicsRequirementsD3D12KHR&);
     void InitializeDesktop();
+    void EnableOrganicTube();
     void Configure(const XR&,const SceneData&,JobSystem&,RenderContributions={});
     void ConfigureOutput(const OutputSurface&,const SceneData&,JobSystem&,RenderContributions={});
     const char* StartupCacheReport() const noexcept;

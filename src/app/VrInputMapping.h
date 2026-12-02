@@ -1,6 +1,7 @@
 #pragma once
 #include "InputSystem.h"
 #include "SolarPassage.h"
+#include "OrganicTube.h"
 #include "TreeClimbing.h"
 #include <filesystem>
 namespace OASIS {
@@ -54,6 +55,13 @@ class StandardVrInput {
     double lastSolarTime_{-1.};
     Pose lastSolarRaw_{};
     SolarPassage solarPassage_;
+    bool tubeEnabled_{},tubeInside_{},tubeExitPending_{};
+    XMFLOAT3 tubePortal_{},tubeBody_{},tubeRawPivot_{};
+    XMFLOAT4X4 tubePortalTransform_{},tubeTracking_{};
+    Pose tubeRespawn_{},tubeLastRaw_{};
+    double tubeZ_{};int64_t tubeEpoch_{};
+    void TubeFrame(FrameInput&,const Pose*,XMFLOAT4X4&);
+    void EnterTube(FrameInput&,const Pose&,XMFLOAT3,XMFLOAT4X4&);
     bool sessionTour_{},sessionTourStarted_{},sessionTourFixed_{},prismTour_{};
     int64_t prismOrigin_{};
     double prismElapsed_{};
@@ -75,6 +83,12 @@ public:
     bool LoadConfiguration(const std::wstring&,const std::filesystem::path& user={});
     void SetNavigationOptions(bool locomotion,bool heightAdjust)noexcept{locomotionEnabled_=locomotion;heightAdjustEnabled_=heightAdjust;if(!locomotion&&!heightAdjust){locomotionTime_=0;locomotionFocused_=false;}}
     void SetLocomotionEnabled(bool enabled)noexcept{SetNavigationOptions(enabled,heightAdjustEnabled_);}
+    void EnableOrganicTube(XMFLOAT3 p,const Pose& spawn){
+        tubeEnabled_=true;tubePortal_=p;tubeRespawn_=spawn;
+        XMStoreFloat4x4(&tubePortalTransform_,OrganicPortalTransform(p));
+    }
+    bool OrganicInside()const noexcept{return tubeInside_;}
+    void ExitOrganicTube()noexcept{tubeExitPending_=tubeInside_;}
     void SetBetaPosture(bool enabled)noexcept{betaPostureEnabled_=enabled;}
     void BindClimbing(const SceneData& scene,const WorldRegistry& world){climbing_.Bind(scene,world);}
     bool ClimbingOwnsFrame()const noexcept{return climbingOwnsFrame_;}

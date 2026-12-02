@@ -226,6 +226,8 @@ cbuffer Frame:register(b0){
     Light microLights[32];
     float4 shuttleLamp[2],shuttleLampAxis[2],shuttleWash[4],shuttleWashAxis;
     float4 shuttleRainCycle;
+    float4 organicPortal,organicParams;
+    row_major float4x4 organicPortalToTube;
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];
     float4 dlssJitter;

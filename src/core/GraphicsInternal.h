@@ -223,6 +223,8 @@ struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previ
     Light microLights[MicroLightCapacity]; // position/range, RGB/power, axis/outer, inner/radius/family/DXR
     XMFLOAT4 shuttleLamp[2],shuttleLampAxis[2],shuttleWash[4],shuttleWashAxis;
     XMFLOAT4 shuttleRainCycle;
+    XMFLOAT4 organicPortal,organicParams;
+    XMFLOAT4X4 organicPortalToTube;
     XMFLOAT4X4 prevDlssVP[2];XMFLOAT4 dlssJitter;XMUINT4 dlssOutput;};
 static_assert(sizeof(Constants)%256==0);
 static_assert(sizeof(Constants)<=16u*D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT);
@@ -1227,6 +1229,18 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     void CancelReservedStreams();
     void ReturnUnusedPublication(const GpuPublication& publication);
     void RequestCapture(const std::wstring& path);
+    bool organicTubeEnabled{};
+    ComPtr<ID3D12PipelineState> organicPortalPSO,organicInsidePSO;
+    std::array<Commands,3> organicCommands;
+    ComPtr<ID3D12QueryHeap> organicTimestamps,organicVisibility;
+    ComPtr<ID3D12Resource> organicReadback;
+    std::array<uint64_t,3> organicSampleFrame{};
+    std::array<uint32_t,3> organicSampleMode{};
+    UINT64 organicFrequency{};int64_t organicLastSample{};
+    void PrepareOrganicConstants(Constants&,const FrameInput&);
+    void CollectOrganicSample(Frame&);
+    void DrawOrganicSample(ID3D12GraphicsCommandList7*,Frame&,const XRFrame&);
+    void RenderOrganicTube(XRFrame&);
     struct PresentComposite {
         uint32_t dlssStatus{};
         bool blendReflection{},useDlss{};

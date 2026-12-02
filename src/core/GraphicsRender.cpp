@@ -21,6 +21,7 @@ float Halton(uint32_t index,uint32_t base){
 }
     void Graphics::Impl::Render(XRFrame& outputFrame,const GpuProducerCoordinator& coordinator){
         if(!active)return;
+        if(outputFrame.input.organicTubeMode==2u){RenderOrganicTube(outputFrame);return;}
         const bool startupTrace=frameNumber<32u;
         auto startupFences=[&](const char* phase){
             if(!startupTrace)return;
@@ -593,6 +594,7 @@ float Halton(uint32_t index,uint32_t base){
         depthSplitActive=splitDepth;
         uint32_t depthSampleNode=UINT32_MAX;
         auto& c=*f.constants;c={};
+        PrepareOrganicConstants(c,xr.input);
         c.targetOrigin=xr.targetOrigin;
         if(c.targetOrigin.w>0.f)for(uint32_t view=0;view<xr.viewCount;++view){
             const auto& fov=xr.fov[view];

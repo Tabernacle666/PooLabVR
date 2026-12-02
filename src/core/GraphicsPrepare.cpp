@@ -36,12 +36,22 @@ namespace OASIS {
 
     bool Graphics::Impl::Prepare(const FrameInput& input) {
         if(!sceneLoaded)return false;
-        ApplyMultisampling();
+        if(input.organicTubeMode!=2u)ApplyMultisampling();
         active=nullptr;std::array<UINT64,GraphQueueCount> completed={copy.fence->GetCompletedValue(),compute.fence->GetCompletedValue(),direct.fence->GetCompletedValue()};for(auto value:completed)if(value==UINT64_MAX){DumpRemovedDevice(device.Get());Hr(device->GetDeviceRemovedReason(),"D3D12 device removed");Fail("Invalid GPU completion fence");}
         for(uint32_t i=0;i<3;i++){auto& candidate=frames[(frameNumber+i)%3];bool ready=true;for(uint32_t q=0;q<GraphQueueCount;q++)ready&=completed[q]>=candidate.queueFences[q];if(ready){active=&candidate;break;}}
         // A20: do not evaluate contributions or enumerate a scene when no
         // frame slot can be submitted. Do not wait on an in-flight frame.
         if(!active)return false;
+        if(organicTubeEnabled)CollectOrganicSample(*active);
+        if(input.organicTubeMode==2u){
+            auto& f=*active;
+            auto upload=std::atomic_load_explicit(&uploadGeneration,std::memory_order_acquire);
+            if(!upload)Fail("organic upload generation unavailable");
+            f.uploadGeneration=upload;f.base=UINT64(&f-frames.data())*upload->chunk;f.bump=0;
+            f.constantsOffset=Reserve(f,sizeof(Constants));
+            f.constants=reinterpret_cast<Constants*>(upload->mapped+f.constantsOffset);
+            *f.constants={};PrepareOrganicConstants(*f.constants,input);return true;
+        }
         const auto& snapshot=Visuals(input);
         const GpuSceneCache* tileCatalog=contributions.residentTiles?
             contributions.residentTiles(contributions.context):nullptr;

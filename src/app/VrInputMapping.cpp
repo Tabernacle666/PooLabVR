@@ -66,8 +66,8 @@ VrTravel StandardVrInput::Locomotion(const FrameInput& input,const Pose& raw,FXM
     double dt=locomotionTime_?double(input.targetDisplayTime-locomotionTime_)*1e-9:0;locomotionTime_=input.targetDisplayTime;
     bool advance=input.focused&&locomotionFocused_&&dt>0&&dt<=.25;locomotionFocused_=input.focused;
     if(!advance)return {};
-    const bool freeFlight=(solarSystem_&&!solarPassage_.Inside())||
-        (building_&&!buildingGravity_&&(solarSystem_?solarPassage_.Sphere()==0u:spectacle_.Inside()));
+    const bool freeFlight=!tubeInside_&&((solarSystem_&&!solarPassage_.Inside())||
+        (building_&&!buildingGravity_&&(solarSystem_?solarPassage_.Sphere()==0u:spectacle_.Inside())));
     XMFLOAT3 shift{};float yaw{},pitch{};
     if(locomotionEnabled_){
         Pose reference=FromMatrix(Matrix(raw)*transform);
@@ -81,7 +81,7 @@ VrTravel StandardVrInput::Locomotion(const FrameInput& input,const Pose& raw,FXM
         auto forward=TransformDirection({0.f,0.f,1.f},basis);
         auto right=TransformDirection({1.f,0.f,0.f},basis);
         if(!freeFlight){
-            if(worldReference)forward={0.f,0.f,1.f};
+            if(worldReference)forward=tubeInside_?Unit(Sub(OrganicCenter(tubeZ_-3.),OrganicCenter(tubeZ_))):XMFLOAT3{0.f,0.f,1.f};
             forward.y=0.f;
             if(Length(forward)<.001f){
                 forward=TransformDirection({0.f,0.f,1.f},Matrix(FromMatrix(transform)));
@@ -268,8 +268,65 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
     lastSolarTime_=input.solarTime;
     input.trackingRevision=trackingRevision_;
 }
+void StandardVrInput::EnterTube(FrameInput& input,const Pose& raw,XMFLOAT3 body,XMFLOAT4X4& tracking){
+    const auto map=XMLoadFloat4x4(&tubePortalTransform_);
+    const auto rig=XMLoadFloat4x4(&tracking)*map;
+    XMStoreFloat4x4(&tubeTracking_,rig);tracking=tubeTracking_;
+    tubeBody_=TransformPoint(body,map);tubeZ_=tubeBody_.z;
+    tubeRawPivot_=TransformPoint(tubeBody_,XMMatrixInverse(nullptr,rig));
+    tubeLastRaw_=raw;tubeInside_=true;input.organicTubeMode=2;
+    input.head=FromMatrix(Matrix(raw)*rig);input.trackingRevision=++trackingRevision_;
+    if(orbit_)orbit_->Suspend();
+    DiagnosticLine("organic_tube=entry direction=-Z wave=+Z\r\n");
+}
+void StandardVrInput::TubeFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& tracking){
+    input.solarTime=SolarElapsed(input.targetDisplayTime,solarOrigin_);
+    input.insideSphere=0u;input.controlContext=ControlContext::Pedestrian;
+    if(tubeExitPending_&&raw){
+        tubeInside_=tubeExitPending_=false;input.organicTubeMode=1;
+        betaPosture_=0;betaPostureOffset_=0;building_->ResetVrBody();
+        SetInitialPose(tubeRespawn_);
+        SolarFrame(input,raw,tracking,{},false,false,0);
+        DiagnosticLine("organic_tube=exit respawn=BetaSpawn\r\n");return;
+    }
+    if(raw){
+        auto rig=XMLoadFloat4x4(&tubeTracking_);
+        if(anchorPending_){
+            const auto head=TransformPoint(tubeLastRaw_.p,rig);
+            const auto delta=Sub(head,TransformPoint(raw->p,rig));
+            rig=rig*XMMatrixTranslation(delta.x,delta.y,delta.z);
+            tubeRawPivot_=TransformPoint(tubeBody_,XMMatrixInverse(nullptr,rig));
+            anchorPending_=false;locomotionTime_=0;++trackingRevision_;
+        }
+        auto travel=Locomotion(input,*raw,rig,input.Vector(StandardVrActions().turn));
+        const auto derivative=OrganicDerivative(tubeZ_);
+        const double dz=(travel.meters.x*derivative.x+travel.meters.y*derivative.y+travel.meters.z)/double(derivative.x*derivative.x+derivative.y*derivative.y+1.f);
+        const auto old=OrganicBasis(tubeZ_),next=OrganicBasis(tubeZ_+dz);
+        const auto bend=XMMatrixTranspose(old)*next;
+        auto offset=TransformDirection(Sub(tubeBody_,OrganicCenter(tubeZ_)),bend);
+        offset=Add(offset,Sub(travel.meters,{float(dz)*derivative.x,float(dz)*derivative.y,float(dz)}));
+        const float distance=Length(offset);
+        if(distance>1.5f)offset={offset.x*1.5f/distance,offset.y*1.5f/distance,offset.z*1.5f/distance};
+        tubeZ_+=dz;tubeBody_=Add(OrganicCenter(tubeZ_),offset);
+        rig.r[3]=XMVectorSet(0,0,0,1);
+        rig=rig*XMMatrixRotationY(travel.yaw)*bend;
+        const auto pivot=TransformPoint(tubeRawPivot_,rig);
+        const auto t=Sub(tubeBody_,pivot);
+        rig=rig*XMMatrixTranslation(t.x,t.y,t.z);
+        XMStoreFloat4x4(&tubeTracking_,rig);tubeLastRaw_=*raw;
+    }else{locomotionTime_=0;locomotionFocused_=false;}
+    tracking=tubeTracking_;input.head=FromMatrix(Matrix(tubeLastRaw_)*XMLoadFloat4x4(&tracking));
+    input.trackingRevision=trackingRevision_;
+}
 bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT4X4& trackingToWorld){
     climbingOwnsFrame_=false;
+    if(tubeEnabled_){
+        if(!tubeEpoch_)tubeEpoch_=input.targetDisplayTime;
+        input.organicTubeMode=tubeInside_?2u:1u;
+        input.organicPortalCenter=tubePortal_;input.organicPortalToTube=tubePortalTransform_;
+        input.organicTubeTime=float(double(input.targetDisplayTime-tubeEpoch_)*1.e-9);
+        if(tubeInside_){TubeFrame(input,raw,trackingToWorld);return false;}
+    }
     if(chokepoint_){
         // Fixed world pose for visibility, residence and VIEW-space stereo.
         // Wall-clock translation cannot be altered by physical head or controllers.
@@ -424,7 +481,13 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         liftStep=int(input.Pressed(controls.heightUp,0))-int(input.Pressed(controls.heightDown,0));
     input.crossingCount=0;
     if(solarSystem_){
+        const bool test=tubeEnabled_&&raw&&buildingGravity_&&!aboard&&!boardShuttle&&!toolOwnsStick&&
+            !recenter&&!anchorPending_&&!initialPosePending_&&trackingContinuous_&&input.focused&&
+            building_&&building_->VrBodyReference().has_value();
+        const auto before=test?*building_->VrBodyReference():XMFLOAT3{};
         SolarFrame(input,raw,trackingToWorld,turn,recenter,boardShuttle,liftStep);
+        if(test&&building_->VrBodyReference()&&OrganicCrossed(before,*building_->VrBodyReference(),tubePortal_))
+            EnterTube(input,*raw,*building_->VrBodyReference(),trackingToWorld);
         return false;
     }
     if(recenter){

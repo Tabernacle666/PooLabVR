@@ -1,6 +1,59 @@
 #include "GraphicsInternal.h"
 
 namespace OASIS {
+    void Graphics::Impl::PrepareOrganicConstants(Constants& c,const FrameInput& input){
+        if(!input.organicTubeMode)return;
+        const auto p=input.organicPortalCenter;
+        c.organicPortal={p.x,p.y,p.z,float(input.organicTubeMode)};
+        c.organicParams={input.organicTubeTime,1.555f,.055f,0.f};
+        c.organicPortalToTube=input.organicPortalToTube;
+    }
+    void Graphics::Impl::CollectOrganicSample(Frame& f){
+        const auto slot=size_t(&f-frames.data());if(!organicSampleMode[slot])return;
+        const D3D12_RANGE range{slot*24,slot*24+24};void* data=nullptr;
+        Hr(organicReadback->Map(0,&range,&data),"organic timing readback");
+        const auto values=static_cast<const UINT64*>(data)+slot*3;
+        char line[220];std::snprintf(line,sizeof(line),"organic_gpu frame=%llu mode=%s pixels=%llu ms=%.3f\r\n",
+            static_cast<unsigned long long>(organicSampleFrame[slot]),
+            organicSampleMode[slot]==2?"tube":values[2]?"aperture_visible":"aperture_masked",
+            static_cast<unsigned long long>(values[2]),1000.*double(values[1]-values[0])/double(organicFrequency));
+        DiagnosticLine(line);
+        const D3D12_RANGE written{0,0};organicReadback->Unmap(0,&written);organicSampleMode[slot]=0;
+    }
+    void Graphics::Impl::DrawOrganicSample(ID3D12GraphicsCommandList7* l,Frame& f,const XRFrame& xr){
+        const auto mode=xr.input.organicTubeMode;const auto slot=UINT(&f-frames.data());
+        l->SetPipelineState(mode==2?organicInsidePSO.Get():organicPortalPSO.Get());
+        const auto now=QpcCounter();
+        const bool sample=!organicSampleMode[slot]&&(!organicLastSample||now-organicLastSample>=QpcFrequency());
+        if(sample){
+            organicLastSample=now;
+            l->EndQuery(organicTimestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,slot*2);
+            l->BeginQuery(organicVisibility.Get(),D3D12_QUERY_TYPE_OCCLUSION,slot);
+        }
+        l->DrawInstanced(3,1,0,0);
+        if(sample){
+            l->EndQuery(organicVisibility.Get(),D3D12_QUERY_TYPE_OCCLUSION,slot);
+            l->EndQuery(organicTimestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,slot*2+1);
+            l->ResolveQueryData(organicTimestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,slot*2,2,organicReadback.Get(),slot*24);
+            l->ResolveQueryData(organicVisibility.Get(),D3D12_QUERY_TYPE_OCCLUSION,slot,1,organicReadback.Get(),slot*24+16);
+            organicSampleFrame[slot]=xr.input.frameId;organicSampleMode[slot]=mode;
+        }
+    }
+    void Graphics::Impl::RenderOrganicTube(XRFrame& xr){
+        if(!xr.ready||!xr.tracked)return;
+        auto& f=*active;auto& c=*f.constants;
+        for(uint32_t i=0;i<xr.viewCount;++i){
+            c.vp[i]=xr.vp[i];c.inverseVP[i]=xr.inverseVP[i];
+            const auto p=xr.eyes[i];c.eye[i]={p.x,p.y,p.z,1};
+        }
+        auto& commands=organicCommands[size_t(&f-frames.data())];commands.Reset();
+        auto* l=commands.list.Get();uint32_t params[4]{};
+        DrawPresentComposite(l,f,xr,params,{});
+        RecordCapture(l,xrColorTargets[xr.color].Get());
+        commands.Submit(direct);f.fenceValue=direct.Signal();f.queueFences={0,0,f.fenceValue};
+        historyReady=false;dlss.historyReady=false;solarHistoryValid=false;
+        ++frameNumber;active=nullptr;xr.submitted=true;
+    }
     void Graphics::Impl::DrawPresentComposite(ID3D12GraphicsCommandList7* l,Frame& f,const XRFrame& xr,
                                               const uint32_t (&params)[4],const PresentComposite& options){
         const auto target=Rtv(xrRTV[xr.color]),ds=Dsv(xrDSV[xr.depth]);
@@ -29,7 +82,9 @@ namespace OASIS {
         l->SetGraphicsRoot32BitConstant(1,options.dlssStatus,4);
         l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         // The present stage always composites the native 3D frame.
+        if(xr.input.organicTubeMode==2u){DrawOrganicSample(l,f,xr);return;}
         l->SetPipelineState(options.useDlss?dlssPresentPSO.Get():presentPSO.Get());
         l->DrawInstanced(3,1,0,0);
+        if(xr.input.organicTubeMode==1u)DrawOrganicSample(l,f,xr);
     }
 }
