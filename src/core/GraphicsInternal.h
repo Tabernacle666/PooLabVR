@@ -218,6 +218,9 @@ struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previ
     XMFLOAT4 weatherCenters[5],weatherHalves[5];
     XMFLOAT4 faunaOptics,faunaFlight;
     XMFLOAT4 fireflies[10],fireflyScreenBounds[MaxViews]; // compact glowing subset, per-eye UV union
+    XMUINT4 microInfo; // count, firefly mode, vehicle mode, other mode
+    XMFLOAT4 microLow,microHigh;
+    Light microLights[MicroLightCapacity]; // position/range, RGB/power, axis/outer, inner/radius/family/DXR
     XMFLOAT4 shuttleLamp[2],shuttleLampAxis[2],shuttleWash[4],shuttleWashAxis;
     XMFLOAT4 shuttleRainCycle;
     XMFLOAT4X4 prevDlssVP[2];XMFLOAT4 dlssJitter;XMUINT4 dlssOutput;};
@@ -928,6 +931,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     ComPtr<ID3D12PipelineState> solarSamplesPSO,solarSpatialClearPSO,solarSpatialBuildPSO;
     bool solarRayGenRequested{}; // SER-01 diagnostic override
     bool serRequested{},serHardware{},solarRayGenAttempted{};
+    std::array<uint32_t,3> microModes{1u,1u,0u};
     uint32_t lastSerRoute{UINT32_MAX};
     ComPtr<ID3D12StateObject> solarRayGenState;
     ComPtr<ID3D12Resource> solarRayGenTable;

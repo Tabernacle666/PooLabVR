@@ -100,15 +100,24 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"shader_reordering",0.f,1.f,1.f},
     {"broadleaf_curve_x",1.f,299.f,1.f,nullptr,&AtmosphereSettings::broadleafCurveX,true},
     {"broadleaf_curve_y",0.f,1.f,.05f,nullptr,&AtmosphereSettings::broadleafCurveY,true},
+    {"micro_firefly_mode",0.f,1.f,1.f},
+    {"micro_vehicle_mode",0.f,1.f,1.f},
+    {"micro_other_mode",0.f,1.f,1.f},
+    {"micro_firefly_gain",0.f,5.f,.05f,nullptr,&AtmosphereSettings::microFireflyGain,true},
+    {"micro_vehicle_gain",0.f,5.f,.05f,nullptr,&AtmosphereSettings::microVehicleGain,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
 
+bool IsMicroChoice(OrbitFeature feature){return feature>=OrbitFeature::MicroFireflyMode&&feature<=OrbitFeature::MicroOtherMode;}
+uint32_t MicroChoiceIndex(OrbitFeature feature){return uint32_t(feature)-uint32_t(OrbitFeature::MicroFireflyMode);}
+float MicroFactory(OrbitFeature feature){return feature==OrbitFeature::MicroOtherMode?0.f:1.f;}
 bool IsGraphicsChoice(OrbitFeature feature){
-    return feature==OrbitFeature::ShaderReordering||(feature>=OrbitFeature::SceneReflections&&feature<=OrbitFeature::SolarVisibility);
+    return IsMicroChoice(feature)||feature==OrbitFeature::ShaderReordering||(feature>=OrbitFeature::SceneReflections&&feature<=OrbitFeature::SolarVisibility);
 }
 
 float GraphicsChoice(OrbitFeature feature,const RenderingOptions& values){
+    if(IsMicroChoice(feature))return float(values.microModes[MicroChoiceIndex(feature)]);
     switch(feature){
         case OrbitFeature::SceneReflections:return float(values.reflections);
         case OrbitFeature::Antialiasing:return float(values.antialiasing);
@@ -120,6 +129,7 @@ float GraphicsChoice(OrbitFeature feature,const RenderingOptions& values){
 }
 
 void ChangeGraphicsChoice(OrbitFeature feature,float value,RenderingOptions& values){
+    if(IsMicroChoice(feature)){values.microModes[MicroChoiceIndex(feature)]=uint32_t(value);return;}
     switch(feature){
         case OrbitFeature::SceneReflections:values.reflections=SceneReflections(uint32_t(value));break;
         case OrbitFeature::Antialiasing:values.antialiasing=SceneAntialiasing(uint32_t(value));break;
@@ -131,6 +141,7 @@ void ChangeGraphicsChoice(OrbitFeature feature,float value,RenderingOptions& val
 }
 
 std::string_view GraphicsChoiceLabel(OrbitFeature feature,float value){
+    if(IsMicroChoice(feature))return value<.5f?"EMISSIF":"PBR";
     constexpr std::array reflections{"COMPLET","SELECTIF","AMBIANCE"};
     constexpr std::array antialiasing{"NATIF","FXAA LEGER","FXAA FORT","MSAA 4X"};
     constexpr std::array peripheral{"AUTO","1X1"};
@@ -301,6 +312,7 @@ void OrbitProfile::RestoreRendering(Graphics& graphics)const{
         if(const auto value=Effective(feature))ChangeGraphicsChoice(feature,*value,options);
     }
     if(const auto value=Effective(OrbitFeature::ShaderReordering))ChangeGraphicsChoice(OrbitFeature::ShaderReordering,*value,options);
+    for(uint32_t i=uint32_t(OrbitFeature::MicroFireflyMode);i<=uint32_t(OrbitFeature::MicroOtherMode);++i)if(const auto value=Effective(OrbitFeature(i)))ChangeGraphicsChoice(OrbitFeature(i),*value,options);
     if(!graphics.SetRenderingOptions(options)){
         options.antialiasing=defaults.antialiasing;
         graphics.SetRenderingOptions(options);
@@ -462,7 +474,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     uint32_t count=0,selected=0;
     for(uint32_t i=1;i<uint32_t(OrbitFeature::Count);++i){
         const auto feature=OrbitFeature(i);
-        const bool enabled=feature==OrbitFeature::ShaderReordering?true:Definition(feature).vehicle?bigRed_!=nullptr:feature>=OrbitFeature::WeatherRadius?atmosphere.betaDayNight:
+        const bool enabled=(feature==OrbitFeature::ShaderReordering||IsMicroChoice(feature))?true:Definition(feature).vehicle?bigRed_!=nullptr:feature>=OrbitFeature::WeatherRadius?atmosphere.betaDayNight:
             Definition(feature).exterior?atmosphere.forestAtmosphere:
             feature==OrbitFeature::FogDensity?atmosphere.radius>0.f:
             feature==OrbitFeature::DlssScale?logo_:IsGraphicsChoice(feature)||
@@ -498,7 +510,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     const float maximum=feature==OrbitFeature::BroadleafCurveX?atmosphere.treeReach-1.f:setting.maximum;
     const bool discrete=IsGraphicsChoice(feature);
     const float factory=setting.vehicle?VehicleLab::FactoryBigRed.*setting.vehicle:setting.exterior?FactoryAtmosphere.*setting.exterior:setting.member?FactoryFilm.*setting.member:scaling?1.f:
-        discrete?(feature==OrbitFeature::Antialiasing?float(factoryAntialiasing_):0.f):factoryFog_;
+        discrete?(IsMicroChoice(feature)?MicroFactory(feature):feature==OrbitFeature::Antialiasing?float(factoryAntialiasing_):0.f):factoryFog_;
     const float live=setting.vehicle?bigRed_->*setting.vehicle:setting.exterior?atmosphere.*setting.exterior:setting.member?atmosphere.film.*setting.member:
         scaling?pendingDlss_.value_or(dlss.value):discrete?GraphicsChoice(feature,options):atmosphere.density;
     if(setting.exterior&&(!setting.appearance||feature==OrbitFeature::WeatherRain||feature==OrbitFeature::WeatherSnow))display_.graphicsText[0]=PackOrbitText(live>0.f?"ON":"OFF");
@@ -859,7 +871,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
     if(steps_&&!display_.buildingPage&&!display_.plasterPage&&
        (display_.locked==OrbitControl::Adjust||display_.locked==OrbitControl::Set)){
         if(display_.selected==OrbitFeature::None)steps_=0;
-        else if(display_.selected<OrbitFeature::TreeReach||display_.selected==OrbitFeature::ShaderReordering)historyMark_=true;
+        else if(display_.selected<OrbitFeature::TreeReach||display_.selected==OrbitFeature::ShaderReordering||display_.selected>=OrbitFeature::MicroFireflyMode)historyMark_=true;
     }
     if(steps_){
         const auto feature=display_.selected;
@@ -1022,6 +1034,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                 profile_.Remember(feature,live);saved=profile_.Set(feature,live);
                 break;
             }
+            if(IsMicroChoice(feature)&&steps_<0){ChangeGraphicsChoice(feature,MicroFactory(feature),options);graphics.SetRenderingOptions(options);}
             if(feature==OrbitFeature::ShaderReordering&&steps_<0){
                 options.shaderReordering=false;graphics.SetRenderingOptions(options);
             }
@@ -1045,6 +1058,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
         profile_.Remember(feature,GraphicsChoice(feature,requested));
     }
     profile_.Remember(OrbitFeature::ShaderReordering,GraphicsChoice(OrbitFeature::ShaderReordering,requested));
+    for(uint32_t i=uint32_t(OrbitFeature::MicroFireflyMode);i<=uint32_t(OrbitFeature::MicroOtherMode);++i)profile_.Remember(OrbitFeature(i),GraphicsChoice(OrbitFeature(i),requested));
     Refresh(updated,requested,rendered,atmosphere);
     RefreshShell(atmosphere);
     return profile_.FlushIfDue()&&saved;

@@ -393,6 +393,37 @@ float Halton(uint32_t index,uint32_t base){
             return OASIS_PRISM_VISIBLE(prismSceneMask,category);
         };
         const bool forestExterior=solarSystem&&atmosphere.forestAtmosphere&&xr.input.forestExterior;
+        std::array<XMFLOAT4,Fireflies::Count> glowingFireflies{};uint32_t glowingCount=0;
+        const float heightAboveGround=xr.input.head.p.y-xr.input.forestGroundY;
+        if(betaSky&&forestExterior&&!solarLightActive&&moon<=0.f&&atmosphere.fireflyPower>0.f&&heightAboveGround>=0.f&&heightAboveGround<=4.f){
+            const auto head=xr.input.head.p;
+            for(unsigned i=0;i<Fireflies::Count;++i){
+                XMFLOAT4 flight;
+                if(xr.input.fireflyFlightsPrepared)flight=xr.input.fireflyFlights[i];
+                else{const auto fly=Fireflies::Evaluate(i,xr.input.weatherTime,-heightAboveGround,atmosphere.fireflyDuty);flight={head.x+fly.x,head.y+fly.y,head.z+fly.z,fly.flash};}
+                if(std::abs(flight.w)<=.0001f)continue;
+                flight.w*=atmosphere.fireflyPower;glowingFireflies[glowingCount++]=flight;
+                MicroLight light{};light.position={flight.x,flight.y,flight.z};
+                light.color=flight.w<0.f?XMFLOAT3{.66f,.025f,1.f}:XMFLOAT3{.035f,.36f,1.f};
+                light.power=.045f*std::abs(flight.w);light.family=MicroFamily::Firefly;
+                visualFrame.microLights.push_back(light);
+            }
+        }
+        // Compact only contributors enabled by their family. No global light
+        // list, shadow atlas, cluster rebuild, or per-emitter scene geometry.
+        std::array<MicroLight,MicroLightCapacity> activeMicro{};uint32_t microCount=0;
+        XMFLOAT3 microLow{},microHigh{};
+        if(coreSceneWork)for(auto light:visualFrame.microLights){
+            const auto family=uint32_t(light.family);
+            if(family>=microModes.size()||microModes[family]==0u||!(light.range>0.f))continue;
+            light.power*=family==0u?atmosphere.microFireflyGain:family==1u?atmosphere.microVehicleGain:1.f;
+            if(!(light.power>0.f))continue;
+            if(microCount>=MicroLightCapacity)Fail("MicroLight batch capacity exceeded");
+            const auto p=light.position;const float r=light.range;
+            if(!microCount){microLow={p.x-r,p.y-r,p.z-r};microHigh={p.x+r,p.y+r,p.z+r};}
+            else{microLow={std::min(microLow.x,p.x-r),std::min(microLow.y,p.y-r),std::min(microLow.z,p.z-r)};microHigh={std::max(microHigh.x,p.x+r),std::max(microHigh.y,p.y+r),std::max(microHigh.z,p.z+r)};}
+            activeMicro[microCount++]=light;
+        }
         const bool drawForestInsects=forestExterior&&atmosphere.forestInsects>0.f&&(!betaSky||elevation>0.f);
         uint32_t staticCount=sceneCache.StaticCount();f.transparentCount=0;bool hasReflections=false;
         if(coreSceneWork){
@@ -712,21 +743,16 @@ float Halton(uint32_t index,uint32_t base){
         c.faunaFlight={atmosphere.flySize,0.f,0.f,0.f};
         // Exactly ten local flights during the unlit horizon interval. Publish
         // only the glowing subset; typically one or two, no dynamic lights.
-        const float heightAboveGround=xr.input.head.p.y-xr.input.forestGroundY;
-        if(betaSky&&forestExterior&&!solarLightActive&&moon<=0.f&&atmosphere.fireflyPower>0.f&&
-           heightAboveGround>=0.f&&heightAboveGround<=4.f){
-            const auto head=xr.input.head.p;
-            for(unsigned i=0;i<Fireflies::Count;++i){
-                XMFLOAT4 flight;
-                if(xr.input.fireflyFlightsPrepared)flight=xr.input.fireflyFlights[i];
-                else{
-                    const auto fly=Fireflies::Evaluate(i,xr.input.weatherTime,-heightAboveGround,atmosphere.fireflyDuty);
-                    flight={head.x+fly.x,head.y+fly.y,head.z+fly.z,fly.flash};
-                }
-                if(std::abs(flight.w)<=.0001f)continue;
-                flight.w*=atmosphere.fireflyPower;
-                c.fireflies[c.forestFogBinding.w++]=flight;
-            }
+        c.microInfo={microCount,microModes[0],microModes[1],microModes[2]};
+        c.microLow={microLow.x,microLow.y,microLow.z,0.f};c.microHigh={microHigh.x,microHigh.y,microHigh.z,0.f};
+        for(uint32_t i=0;i<microCount;++i){
+            const auto& l=activeMicro[i];
+            c.microLights[i]={{l.position.x,l.position.y,l.position.z,l.range},{l.color.x,l.color.y,l.color.z,l.power},
+                {l.direction.x,l.direction.y,l.direction.z,l.outerCos},{l.innerCos,l.emitterRadius,float(l.family),0.f}};
+        }
+        c.forestFogBinding.w=glowingCount;
+        for(uint32_t i=0;i<glowingCount;++i)c.fireflies[i]=glowingFireflies[i];
+        if(glowingCount){
             // Conservative projection of each influence cube (8 corners).
             // The present shader runs only inside the visible union. If a cube
             // intersects the near plane, fail open, never clip its glow.
@@ -3434,7 +3460,7 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
         const auto appliedAa=MsaaSamples>1u?SceneAntialiasing::Msaa4:
             useFxaa?SceneAntialiasing(aaMode):SceneAntialiasing::Native;
         renderingState={xr.input.frameId,renderWidth,renderHeight,width,height,
-            {reflectionMode,appliedAa,shadingRateImage?PeripheralShading::Auto:PeripheralShading::FullRate,solarVisibilityMode,serActive},
+            {reflectionMode,appliedAa,shadingRateImage?PeripheralShading::Auto:PeripheralShading::FullRate,solarVisibilityMode,serActive,microModes},
             dlssStatus,dlssUsable&&(!useDlss||dlssPresented),msaa4Supported,msaa4AllocationFailed};
         renderingState.opticalCacheBytes=solarSamplesActive?uint32_t(uint64_t(width)*height*viewCount*40u+uint64_t(SolarSpatialSlots)*4u+solarTileWork->GetDesc().Width):0u;
         renderingState.solarHistoryRejectMask=solarHistoryRejectMask;

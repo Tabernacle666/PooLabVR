@@ -642,6 +642,17 @@ float3 ThinSurfaceBRDF(float3 base,float roughness,float metal,float3 n,float3 v
     return base*irradiance*((1.f-dielectricF0)*(1.f-metal)*diffuseTransmission*
                             saturate(-nl)/Pi);
 }
+float3 ShadeMicroLights(float3 p,float3 base,float roughness,float metal,float3 n,float3 v,float dielectricF0,float diffuseTransmission,float specularScale){
+    [branch]if(microInfo.x==0u||any(p<microLow.xyz)||any(p>microHigh.xyz))return 0.f;
+    float3 result=0.f;
+    [loop]for(uint j=0;j<microInfo.x;++j){
+        float3 l;float distance;
+        const float3 irradiance=MicroIrradiance(microLights[j],p,l,distance);
+        if(all(irradiance<=0.f))continue;
+        result+=ThinSurfaceBRDF(base,roughness,metal,n,v,l,irradiance,dielectricF0,diffuseTransmission,specularScale);
+    }
+    return result;
+}
 float3 ShadeLight(float3 p,float3 base,float roughness,float metal,float3 n,float3 v,Light light,uint index,bool indoors,float dielectricF0,inout float4 roomRadiance,float diffuseTransmission=0.f,float specularScale=1.f,uint opticalSample=OpticalNoSample,
                   uint receiver=0xffffffffu,uint receiverMaterial=0xffffffffu,float3 receiverNormal=float3(0,0,0),float footprint=0.f,
                   float2 screen=float2(0,0),uint view=0xffffffffu,bool opaqueReceiver=false,float receiverDepth=0.f){
@@ -1098,6 +1109,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
 
 
+    if(s.extra.w!=1u&&prism!=3u)color+=ShadeMicroLights(i.world,base,roughness,metal,n,v,s.opticalPolicy.y,diffuseTransmission,specularScale);
     if(HasGlobalSun&&s.extra.w!=1u)
         color+=ShadeLight(i.world,base,roughness,metal,n,v,globalSun,LightCount,
                           s.extra.w==7u||s.extra.w==9u,s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale,opticalSample,

@@ -391,6 +391,21 @@ public:
         scene.count=uint32_t(scene.objects.size());
     }
 
+    // Publish one red emitter from the actual tail rig. The rear axis is
+    // native -Z; a small outward offset avoids starting inside the housing.
+    void AppendMicroLights(RenderScene& scene,const std::vector<XMFLOAT4X4>& world)const{
+        const float level=std::max(TailLevel(),BrakeLevel());
+        if(level<=0.f||tailLow_==Invalid||tailLow_>=world.size()||root_>=world.size())return;
+        const auto mirror=XMMatrixScaling(1.f,1.f,-1.f);
+        const auto tail=mirror*XMLoadFloat4x4(&world[tailLow_])*mirror;
+        const auto body=mirror*XMLoadFloat4x4(&world[root_])*mirror;
+        const auto rear=Unit(TransformDirection({0.f,0.f,-1.f},body));
+        MicroLight light{};light.position=Add(TransformPoint({0.f,0.f,0.f},tail),Scale(rear,.06f));
+        light.range=1.5f;light.emitterRadius=.025f;light.color={1.f,.035f,.012f};
+        light.power=.45f*level;light.direction=rear;light.outerCos=-.05f;light.innerCos=.72f;
+        light.family=MicroFamily::Vehicle;scene.microLights.push_back(light);
+    }
+
     TrackingMapping Mapping() {
         return {this,[](void* self,FrameInput& input,const Pose* raw,bool,XMFLOAT4X4& transform){
             return static_cast<BigRedSession*>(self)->Frame(input,raw,transform);

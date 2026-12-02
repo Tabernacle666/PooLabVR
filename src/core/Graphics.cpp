@@ -218,7 +218,7 @@ GraphicsMetrics Graphics::GetMetrics()const{
 
 RenderingOptions Graphics::GetRenderingOptions()const{
     const auto aa=impl_->requestedSamples==4u?SceneAntialiasing::Msaa4:SceneAntialiasing(impl_->aaMode);
-    return {impl_->reflectionMode,aa,impl_->peripheralShading,impl_->solarVisibilityMode,impl_->serRequested};
+    return {impl_->reflectionMode,aa,impl_->peripheralShading,impl_->solarVisibilityMode,impl_->serRequested,impl_->microModes};
 }
 RenderingState Graphics::GetRenderingState()const{
     auto state=impl_->renderingState;
@@ -253,6 +253,8 @@ bool Graphics::SetRenderingOptions(const RenderingOptions& options){
     impl_->peripheralShading=options.peripheral;
     impl_->solarVisibilityMode=options.solarVisibility;
     impl_->serRequested=options.shaderReordering;
+    impl_->microModes=options.microModes;
+    for(auto& mode:impl_->microModes)mode=std::min(mode,1u);
     return true;
 }
 bool Graphics::SetAntialiasing(uint32_t mode){

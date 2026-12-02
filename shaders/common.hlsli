@@ -221,6 +221,9 @@ cbuffer Frame:register(b0){
     float4 weatherCenters[5],weatherHalves[5];
     float4 faunaOptics,faunaFlight;
     float4 fireflies[10],fireflyScreenBounds[MaxViews];
+    uint4 microInfo;
+    float4 microLow,microHigh;
+    Light microLights[32];
     float4 shuttleLamp[2],shuttleLampAxis[2],shuttleWash[4],shuttleWashAxis;
     float4 shuttleRainCycle;
 #ifdef OASIS_DLSS_FRAME
@@ -230,6 +233,17 @@ cbuffer Frame:register(b0){
 #endif
 };
 cbuffer Draw:register(b1){uint objectIndex;uint passIndex;uint param0;uint param1;uint param2;};
+// Same finite emitter and inverse-square attenuation for surfaces and fog.
+float3 MicroIrradiance(Light source,float3 p,out float3 l,out float d){
+    const float3 delta=source.positionRadius.xyz-p;
+    const float d2=dot(delta,delta),range=source.positionRadius.w;
+    d=sqrt(d2);l=delta/max(d,1.e-6f);
+    if(d>=range||d<1.e-6f)return 0.f;
+    const float t=d/range;const float fade=saturate(1.f-t*t*t*t);
+    float cone=1.f;
+    if(source.directionOuter.w>-1.f)cone=saturate((dot(-l,source.directionOuter.xyz)-source.directionOuter.w)/max(.001f,source.parameters.x-source.directionOuter.w));
+    return source.colorPower.rgb*(source.colorPower.w*fade*fade*cone/max(source.parameters.y*source.parameters.y,d2));
+}
 
 uint DomainTableDescriptor(uint domain){StructuredBuffer<uint4> directory=ResourceDescriptorHeap[resourceAbi.x];return directory[domain].x;}
 uint DomainResource(uint domain,uint slot){StructuredBuffer<uint2> table=ResourceDescriptorHeap[NonUniformResourceIndex(DomainTableDescriptor(domain))];return table[slot].x;}

@@ -120,6 +120,7 @@ class BetaVehicleManager {
                 // SolarWorldVisual is reserved for visual-only cosmos contributors.
                 object.flags=(object.flags&~uint32_t(SolarWorldVisual))|DynamicObject;
             }
+            if constexpr(requires{session_.AppendMicroLights(render,world_);})session_.AppendMicroLights(render,world_);
             render.count=uint32_t(render.objects.size());
         }
         VehicleLab::BigRedTelemetry BigRedState()const override{

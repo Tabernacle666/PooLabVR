@@ -58,6 +58,7 @@ struct RenderingOptions {
     PeripheralShading peripheral{PeripheralShading::Auto};
     SceneSolarVisibility solarVisibility{SceneSolarVisibility::Adaptive};
     bool shaderReordering{}; // requested, independent of RT effect selection
+    std::array<uint32_t,3> microModes{1u,1u,0u}; // emissive, direct PBR, optional DXR
 };
 
 struct RenderingState {
@@ -157,6 +158,7 @@ struct AtmosphereSettings {
     float fireflyFogRadius{0.6f};
     float fireflySurfaceGain{0.38f};
     float fireflyFogGain{0.65f};
+    float microFireflyGain{1.f},microVehicleGain{1.f};
     std::array<XMFLOAT4,5> weatherCenters{},weatherHalves{};
     bool betaDayNight{}; // Product-only horizon, local fog and nocturnal sky.
 };

@@ -37,7 +37,10 @@ inline constexpr Entry image[]={
 inline constexpr Entry lighting[]={
     {"REFLETS DE SCENE",F::SceneReflections,0,2,1,0,Optical,"REFLETS SURFACE","COMPLET A AMB",""},
     {"OMBRES SOLEIL",F::SolarVisibility,0,2,1,0,Spatial,"SOLEIL / OBJET","DXR OU ADAPT",""},
-    {"SER",F::ShaderReordering,0,1,1,0,Spatial,"REORDRE GPU","SOLAIRE ADAPT",""}};
+    {"SER",F::ShaderReordering,0,1,1,0,Spatial,"REORDRE GPU","SOLAIRE ADAPT",""},
+    {"RT LUCIOLES",F::MicroFireflyMode,0,1,1,1,Optical,"MICRO LUMIERE","EMISSIF / PBR",""},
+    {"RT VEHICULES",F::MicroVehicleMode,0,1,1,1,Optical,"MICRO LUMIERE","EMISSIF / PBR",""},
+    {"RT AUTRES",F::MicroOtherMode,0,1,1,0,Optical,"MICRO LUMIERE","EMISSIF / PBR",""}};
 inline constexpr Entry atmosphere[]={
     {"FOG DENSITY",F::FogDensity,0,.4f,.01f,.1f,Optical,"TRANSMISSION","DENSITE BRUME",""},
     {"BRUME FORET",F::ForestFog,0,100,5,20,Optical,"BRUME LOCALE","INTENSITE","%"},
@@ -127,7 +130,8 @@ inline constexpr Entry flies[]={
     {"HAUTEUR",F::FlyHeight,0.4f,1.8f,0.05f,1.15f,Spatial,"HAUTEUR","REGLAGE LIVE","M"}};
 inline constexpr Entry firefly[]={
     {"PULSATION",F::FireflyDuty,0.05f,0.4f,0.01f,0.15f,Wave,"PULSATION","REGLAGE LIVE","%"},
-    {"INTENSITE",F::FireflyPower,0.f,3.f,0.05f,1.f,Optical,"INTENSITE","REGLAGE LIVE","%"}};
+    {"INTENSITE",F::FireflyPower,0.f,3.f,0.05f,1.f,Optical,"INTENSITE","REGLAGE LIVE","%"},
+    {"PUISSANCE PBR",F::MicroFireflyGain,0,500,5,100,Optical,"LUMIERE SURFACES","HALO INCHANGE","%"}};
 inline constexpr Entry bigRed[]={
     {"IDLE RPM",F::BigRedIdle,750.f,1200.f,10.f,920.f,Dial,"IDLE RPM","REGLAGE LIVE","RPM"},
     {"INERTIA",F::BigRedInertia,0.03f,0.15f,0.001f,0.065f,Geometry,"INERTIA","REGLAGE LIVE","KG M2"},
@@ -139,6 +143,7 @@ inline constexpr Entry bigRed[]={
     {"HEADLIGHT",F::BigRedHeadlamp,0.f,720.f,10.f,360.f,Optical,"HEADLIGHT","REGLAGE LIVE","X"},
     {"TAIL LIGHT",F::BigRedTail,0.f,200.f,5.f,100.f,Optical,"TAIL LIGHT","REGLAGE LIVE","%"},
     {"BRAKE LIGHT",F::BigRedBrake,0.f,200.f,5.f,100.f,Optical,"BRAKE LIGHT","REGLAGE LIVE","%"},
+    {"TAIL PBR",F::MicroVehicleGain,0,500,5,100,Optical,"LUMIERE SURFACES","GAIN FEU ARRIERE","%"},
     {"VOL P1 RPM",F::BigRedVolumeX1,500.f,2500.f,50.f,920.f,Wave,"VOL P1 RPM","COURBE AUDIO","RPM"},
     {"VOL P1 GAIN",F::BigRedVolumeY1,0.f,500.f,5.f,300.f,Wave,"VOL P1 GAIN","COURBE AUDIO","%"},
     {"VOL P2 RPM",F::BigRedVolumeX2,2600.f,5500.f,50.f,3500.f,Wave,"VOL P2 RPM","COURBE AUDIO","RPM"},

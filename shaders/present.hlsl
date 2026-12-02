@@ -470,7 +470,7 @@ float3 FireflyComposite(float3 color,float2 uv,float3 ray,float surfaceDistance,
                 glow+=tint*strength*(2.7f*core+halo+fog);
             }
         }
-        if(hasSurface){
+        if(hasSurface&&microInfo.y==0u){
             const float3 offset=surface-fly.xyz;
             const float d2=dot(offset,offset);
             if(d2<.22f*.22f){

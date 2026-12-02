@@ -116,7 +116,11 @@ enum ObjectFlags:uint32_t { DynamicObject=1, DeformedObject=2, NoShadow=4, NoCol
 struct SceneLight { XMFLOAT3 position{}; float radius{7}; XMFLOAT3 color{1,1,1}; float power{1}; XMFLOAT3 direction{0,0,1}; float outerCos{-1}; float innerCos{1}; uint32_t id{}, revision{}, flags{1}, animationNode{Invalid}; };
 inline constexpr uint32_t BuildingLightFlag=OASIS_LIGHT_BUILDING;
 struct RenderObject {Pose previous,current;XMFLOAT3 scale{1,1,1};uint32_t mesh{},material{},id{},flags{},cockpitDisplay{},speedDust{};};
-struct RenderScene {uint64_t inputFrameId{},simulationTick{};double time{};uint32_t count{},lightCount{};std::vector<SceneLight> lights;std::vector<RenderObject> objects;};
+enum class MicroFamily : uint32_t { Firefly, Vehicle, Other, Count };
+// Compact emitters in native metres; power is calibrated renderer intensity (not lumens).
+struct MicroLight {XMFLOAT3 position{};float range{.75f};XMFLOAT3 color{1,1,1};float power{};XMFLOAT3 direction{0,0,1};float outerCos{-1.f};float innerCos{1.f},emitterRadius{.003f};MicroFamily family{MicroFamily::Other};};
+inline constexpr uint32_t MicroLightCapacity=32u;
+struct RenderScene {uint64_t inputFrameId{},simulationTick{};double time{};uint32_t count{},lightCount{};std::vector<SceneLight> lights;std::vector<RenderObject> objects;std::vector<MicroLight> microLights;};
 struct HapticEvent {uint32_t hand{};float amplitude{},duration{};uint64_t inputFrameId{};ActionId action{};};
 
 }
