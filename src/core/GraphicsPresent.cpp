@@ -1,6 +1,7 @@
 #include "GraphicsInternal.h"
 
 namespace OASIS {
+    void DiagnosticLine(const char*) noexcept;
     void Graphics::Impl::PrepareOrganicConstants(Constants& c,const FrameInput& input){
         if(!input.organicTubeMode)return;
         const auto p=input.organicPortalCenter;
