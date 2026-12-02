@@ -671,12 +671,12 @@ float MicroVisibility(float3 p,float3 geometricNormal,Light source,float3 l,floa
     if(useCut&&TraceCutRay(ray,3u,true).descriptor!=0xffffffffu){OpticalCount(sampleIndex,41u);return 0.f;}
     return transmission;
 }
-float3 ShadeMicroLights(float3 p,float3 base,float roughness,float metal,float3 n,float3 v,float3 geometricNormal,float dielectricF0,float diffuseTransmission,float specularScale,uint sampleIndex){
+float3 ShadeMicroLights(float3 p,float3 base,float roughness,float metal,float3 n,float3 v,float3 geometricNormal,float dielectricF0,float diffuseTransmission,float specularScale,uint sampleIndex,bool bark){
     [branch]if(microInfo.x==0u||any(p<microLow.xyz)||any(p>microHigh.xyz))return 0.f;
     float3 result=0.f;
     [loop]for(uint j=0;j<microInfo.x;++j){
         float3 l;float distance;
-        const float3 irradiance=MicroIrradiance(microLights[j],p,l,distance);
+        const float3 irradiance=MicroIrradiance(microLights[j],p,l,distance)*(bark&&microLights[j].parameters.z==0.f?microTuning.y:1.f);
         if(all(irradiance<=0.f))continue;
         const float3 contribution=ThinSurfaceBRDF(base,roughness,metal,n,v,l,irradiance,dielectricF0,diffuseTransmission,specularScale);
         if(all(contribution<=0.f))continue;
@@ -1141,7 +1141,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
 
 
-    if(s.extra.w!=1u&&prism!=3u)color+=ShadeMicroLights(i.world,base,roughness,metal,n,v,normalize(i.normal),s.opticalPolicy.y,diffuseTransmission,specularScale,opticalSample);
+    if(s.extra.w!=1u&&prism!=3u)color+=ShadeMicroLights(i.world,base,roughness,metal,n,v,normalize(i.normal),s.opticalPolicy.y,diffuseTransmission,specularScale,opticalSample,s.extra.w==15u);
     if(HasGlobalSun&&s.extra.w!=1u)
         color+=ShadeLight(i.world,base,roughness,metal,n,v,globalSun,LightCount,
                           s.extra.w==7u||s.extra.w==9u,s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale,opticalSample,

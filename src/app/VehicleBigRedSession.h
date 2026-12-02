@@ -45,6 +45,7 @@ class BigRedSession final : private ATC::RigSink {
         RenderObject object{};
         std::array<uint32_t,LampSteps+1> material{};
         unsigned channel{}; // 0 front, 1 tail, 2 brake, 3 tail lens
+        bool frontLens{};
     };
     std::vector<LampPart> lampParts_;
     uint32_t lowFilament_{Invalid}, highFilament_{Invalid},tailLow_{Invalid},tailHigh_{Invalid};
@@ -155,7 +156,7 @@ class BigRedSession final : private ATC::RigSink {
             if(!filament&&!lens){++it;continue;}
             if(lens&&!inLamp)channel=3;
             LampPart part;
-            part.object=*it;part.channel=channel;
+            part.object=*it;part.channel=channel;part.frontLens=lens&&channel==0u;
             if(channel)++tailCount;else if(filament)++filamentCount;else ++lensCount;
             for(unsigned step=0;step<=LampSteps;++step){
                 auto m=source;
@@ -169,6 +170,7 @@ class BigRedSession final : private ATC::RigSink {
                     m.emissionMetallic.x=.85f*level;
                     m.emissionMetallic.y=.57f*level;
                     m.emissionMetallic.z=.29f*level;
+                    if(part.frontLens){m.emissionMetallic.x*=12.f;m.emissionMetallic.y*=12.f;m.emissionMetallic.z*=12.f;}
                 }else{
                     m.emissionMetallic={9.f*level,5.8f*level,2.7f*level,0.f};
                     m.alphaMode=0;m.alpha=1.f;
@@ -385,7 +387,7 @@ public:
         for(const auto& part:lampParts_){
             auto object=part.object;
             const float brightness=part.channel==1?tail:part.channel==2?brake:part.channel==3?std::max(tail,brake):level;
-            object.material=part.material[MaterialStep(brightness)];
+            object.material=part.material[MaterialStep(part.frontLens?brightness*vehicle_.Tuning().headlampLensGain/1200.f:brightness)];
             scene.objects.push_back(object);
         }
         scene.count=uint32_t(scene.objects.size());

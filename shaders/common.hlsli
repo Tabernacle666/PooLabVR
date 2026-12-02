@@ -222,7 +222,7 @@ cbuffer Frame:register(b0){
     float4 faunaOptics,faunaFlight;
     float4 fireflies[10],fireflyScreenBounds[MaxViews];
     uint4 microInfo;
-    float4 microLow,microHigh;
+    float4 microLow,microHigh,microTuning;
     Light microLights[32];
     float4 shuttleLamp[2],shuttleLampAxis[2],shuttleWash[4],shuttleWashAxis;
     float4 shuttleRainCycle;
@@ -242,7 +242,8 @@ float3 MicroIrradiance(Light source,float3 p,out float3 l,out float d){
     const float t=d/range;const float fade=saturate(1.f-t*t*t*t);
     float cone=1.f;
     if(source.directionOuter.w>-1.f)cone=saturate((dot(-l,source.directionOuter.xyz)-source.directionOuter.w)/max(.001f,source.parameters.x-source.directionOuter.w));
-    return source.colorPower.rgb*(source.colorPower.w*fade*fade*cone/max(source.parameters.y*source.parameters.y,d2));
+    const float boost=source.parameters.z==1.f?lerp(1.f,microTuning.x,1.f-smoothstep(.05f,.60f,d)):1.f;
+    return source.colorPower.rgb*(source.colorPower.w*fade*fade*cone*boost/max(source.parameters.y*source.parameters.y,d2));
 }
 
 uint DomainTableDescriptor(uint domain){StructuredBuffer<uint4> directory=ResourceDescriptorHeap[resourceAbi.x];return directory[domain].x;}

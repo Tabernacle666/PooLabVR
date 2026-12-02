@@ -418,6 +418,8 @@ float Halton(uint32_t index,uint32_t base){
             const auto family=uint32_t(light.family);
             if(family>=microModes.size()||microModes[family]==0u||!(light.range>0.f))continue;
             light.power*=family==0u?atmosphere.microFireflyGain:family==1u?atmosphere.microVehicleGain:1.f;
+            if(family==0u)light.range=atmosphere.microFireflyRange;
+            else if(family==1u)light.range=atmosphere.microTailRange;
             if(!(light.power>0.f))continue;
             if(microCount>=MicroLightCapacity)Fail("MicroLight batch capacity exceeded");
             const auto p=light.position;const float r=light.range;
@@ -749,6 +751,7 @@ float Halton(uint32_t index,uint32_t base){
         // Exactly ten local flights during the unlit horizon interval. Publish
         // only the glowing subset; typically one or two, no dynamic lights.
         c.microInfo={microCount,microModes[0],microModes[1],microModes[2]};
+        c.microTuning={atmosphere.microTailNearBoost,atmosphere.microBarkBoost,0.f,0.f};
         c.microLow={microLow.x,microLow.y,microLow.z,0.f};c.microHigh={microHigh.x,microHigh.y,microHigh.z,0.f};
         for(uint32_t i=0;i<microCount;++i){
             const auto& l=activeMicro[i];

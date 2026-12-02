@@ -103,8 +103,13 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"micro_firefly_mode",0.f,2.f,1.f},
     {"micro_vehicle_mode",0.f,2.f,1.f},
     {"micro_other_mode",0.f,2.f,1.f},
-    {"micro_firefly_gain",0.f,5.f,.05f,nullptr,&AtmosphereSettings::microFireflyGain,true},
-    {"micro_vehicle_gain",0.f,5.f,.05f,nullptr,&AtmosphereSettings::microVehicleGain,true},
+    {"micro_firefly_gain",0.f,20.f,.25f,nullptr,&AtmosphereSettings::microFireflyGain,true},
+    {"micro_vehicle_gain",0.f,20.f,.25f,nullptr,&AtmosphereSettings::microVehicleGain,true},
+    {"micro_firefly_range",.25f,2.f,.05f,nullptr,&AtmosphereSettings::microFireflyRange,true},
+    {"micro_tail_range",.25f,3.f,.05f,nullptr,&AtmosphereSettings::microTailRange,true},
+    {"micro_tail_near",1.f,6.f,.25f,nullptr,&AtmosphereSettings::microTailNearBoost,true},
+    {"micro_bark_boost",0.f,4.f,.1f,nullptr,&AtmosphereSettings::microBarkBoost,true},
+    {"bigred_lens_gain",0.f,1200.f,25.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::headlampLensGain},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -321,8 +326,9 @@ void OrbitProfile::RestoreRendering(Graphics& graphics)const{
 
 void OrbitTool::Restore(Graphics& graphics,AtmosphereSettings& atmosphere){
     profile_.RestoreAtmosphere(atmosphere);
-    if(bigRed_)for(uint32_t i=uint32_t(OrbitFeature::BigRedIdle);i<=uint32_t(OrbitFeature::BigRedVolumeY3);++i)
-        if(const auto value=profile_.Effective(OrbitFeature(i)))bigRed_->*Definition(OrbitFeature(i)).vehicle=*value;
+    if(bigRed_)for(uint32_t i=1u;i<uint32_t(OrbitFeature::Count);++i)
+        if(const auto member=Definition(OrbitFeature(i)).vehicle)
+            if(const auto value=profile_.Effective(OrbitFeature(i)))bigRed_->*member=*value;
     display_.color=profile_.ShellColor();
     graphics.SetAtmosphere(atmosphere);
     factoryAntialiasing_=uint32_t(graphics.GetRenderingOptions().antialiasing);
@@ -539,7 +545,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     }
     const auto user=UserValue(feature);
     auto normalize=[&](float v){return maximum>minimum?std::clamp((v-minimum)/(maximum-minimum),0.f,1.f):0.f;};
-    const bool percent=(setting.exterior&&feature!=OrbitFeature::BroadleafCurveX&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
+    const bool percent=(setting.exterior&&feature!=OrbitFeature::BroadleafCurveX&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::MicroFireflyRange&&feature!=OrbitFeature::MicroTailRange&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
         feature==OrbitFeature::WaveStrength;
     const float magnitude=setting.exterior?std::abs(live):live;
     display_.value=percent?100.f*magnitude:magnitude;
@@ -846,7 +852,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     if(IsGraphicsChoice(feature)||feature==OrbitFeature::DlssScale){
         display_.shellInfo[3]=display_.graphicsText[0];
     }else{
-        const bool percent=(setting.exterior&&feature!=OrbitFeature::BroadleafCurveX&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||
+        const bool percent=(setting.exterior&&feature!=OrbitFeature::BroadleafCurveX&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::MicroFireflyRange&&feature!=OrbitFeature::MicroTailRange&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||
             feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||feature==OrbitFeature::WaveStrength;
         const int precision=percent?0:setting.step<.01f?3:setting.step<.1f?2:setting.step<1.f?1:0;
         display_.shellInfo[3]=PackOrbitText(fmt(display_.value,precision)+(percent?"%":(*entry->unit?std::string(" ")+entry->unit:"")));

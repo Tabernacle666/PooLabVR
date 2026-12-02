@@ -12,6 +12,7 @@ struct BigRedTuning {
     float misfireLow{100.f};
     float misfireHigh{100.f};
     float headlampPower{360.f};
+    float headlampLensGain{400.f};
     float tailGain{100.f};
     float brakeGain{100.f};
     float volumeX1{920.f};
