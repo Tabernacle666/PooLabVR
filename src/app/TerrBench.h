@@ -321,7 +321,7 @@ public:
             const auto& source=*c.swarmSource_;
             RenderObject swarm{};
             // World-up swarm, independent of gaze and head rotation.
-            swarm.current=swarm.previous=Pose{{input.head.p.x,input.head.p.y-1.15f,input.head.p.z}};
+            swarm.current=swarm.previous=Pose{{input.head.p.x,input.head.p.y-c.atmosphere_->flyHeight,input.head.p.z}};
             swarm.scale=source.scale;
             swarm.mesh=source.mesh;swarm.material=source.material;
             swarm.id=0x53000000u;
@@ -378,7 +378,7 @@ public:
         input.fireflyFlightsPrepared=true;
         const auto cell=building.Territory().Locate(head.x,head.z);
         for(unsigned i=0;i<Fireflies::Count;++i){
-            const auto fly=Fireflies::Evaluate(i,input.weatherTime,-height);
+            const auto fly=Fireflies::Evaluate(i,input.weatherTime,-height,atmosphere_->fireflyDuty);
             auto& track=flyTracks_[i];
             const auto nominal=Add(head,{fly.x,fly.y,fly.z});
             auto pos=nominal;

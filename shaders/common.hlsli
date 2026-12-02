@@ -219,6 +219,7 @@ cbuffer Frame:register(b0){
     float4 forestFogExtension; // center XZ, ground Y, circle radius (+) or square half-side (-)
     float4 weatherPlayer,weatherParams,weatherDrift;
     float4 weatherCenters[5],weatherHalves[5];
+    float4 faunaOptics,faunaFlight;
     float4 fireflies[10],fireflyScreenBounds[MaxViews];
     float4 shuttleLamp[2],shuttleLampAxis[2],shuttleWash[4],shuttleWashAxis;
     float4 shuttleRainCycle;

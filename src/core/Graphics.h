@@ -135,6 +135,14 @@ struct AtmosphereSettings {
     // Unit multipliers preserve the existing weather/audio defaults.
     float weatherCycle{1.f},windVolume{1.f},rainVolume{1.f},audioTail{17.f};
     float skyCycle{1.f},skyHour{12.f};
+    float flySize{1.f};
+    float flyHeight{1.15f};
+    float fireflyDuty{0.15f};
+    float fireflyPower{1.f};
+    float fireflySurfaceRadius{0.75f};
+    float fireflyFogRadius{0.6f};
+    float fireflySurfaceGain{0.38f};
+    float fireflyFogGain{0.65f};
     std::array<XMFLOAT4,5> weatherCenters{},weatherHalves{};
     bool betaDayNight{}; // Product-only horizon, local fog and nocturnal sky.
 };

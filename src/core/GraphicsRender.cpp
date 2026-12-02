@@ -696,20 +696,23 @@ float Halton(uint32_t index,uint32_t base){
             c.shuttleWashAxis=xr.input.shuttleWashAxis;
             for(size_t i=0;i<4;++i)c.shuttleWash[i]=xr.input.shuttleWash[i];
         }
+        c.faunaOptics={atmosphere.fireflySurfaceRadius,atmosphere.fireflyFogRadius,atmosphere.fireflySurfaceGain,atmosphere.fireflyFogGain};
+        c.faunaFlight={atmosphere.flySize,0.f,0.f,0.f};
         // Exactly ten local flights during the unlit horizon interval. Publish
         // only the glowing subset; typically one or two, no dynamic lights.
         const float heightAboveGround=xr.input.head.p.y-xr.input.forestGroundY;
-        if(betaSky&&forestExterior&&!solarLightActive&&moon<=0.f&&
+        if(betaSky&&forestExterior&&!solarLightActive&&moon<=0.f&&atmosphere.fireflyPower>0.f&&
            heightAboveGround>=0.f&&heightAboveGround<=4.f){
             const auto head=xr.input.head.p;
             for(unsigned i=0;i<Fireflies::Count;++i){
                 XMFLOAT4 flight;
                 if(xr.input.fireflyFlightsPrepared)flight=xr.input.fireflyFlights[i];
                 else{
-                    const auto fly=Fireflies::Evaluate(i,xr.input.weatherTime,-heightAboveGround);
+                    const auto fly=Fireflies::Evaluate(i,xr.input.weatherTime,-heightAboveGround,atmosphere.fireflyDuty);
                     flight={head.x+fly.x,head.y+fly.y,head.z+fly.z,fly.flash};
                 }
                 if(std::abs(flight.w)<=.0001f)continue;
+                flight.w*=atmosphere.fireflyPower;
                 c.fireflies[c.forestFogBinding.w++]=flight;
             }
             // Conservative projection of each influence cube (8 corners).
@@ -723,7 +726,7 @@ float Halton(uint32_t index,uint32_t base){
                     XMFLOAT4 box{1.e6f,1.e6f,-1.e6f,-1.e6f};
                     bool crossesNear=false,hasFront=false;
                     for(unsigned corner=0;corner<8;++corner){
-                        constexpr float radius=Fireflies::GlowReach;
+                        const float radius=std::max(atmosphere.fireflySurfaceRadius,atmosphere.fireflyFogRadius);
                         XMFLOAT4 clip;
                         XMStoreFloat4(&clip,XMVector4Transform(XMVectorSet(
                             fly.x+((corner&1u)?radius:-radius),

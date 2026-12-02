@@ -102,13 +102,25 @@ inline constexpr Entry plaster[]={
     {"JOINT",F::None,0,0,0,0,Geometry,"INSPECTION","COLOR EXISTANT",""},
     {"QUALITE",F::None,1,3,1,2,Geometry,"QUALITE JOINT","COLOR EXISTANT",""},
     {"VALIDATION",F::None,0,0,0,0,Geometry,"VALIDER JOINT","COLOR EXISTANT",""}};
+inline constexpr Entry flies[]={
+    {"ACTIVITE",F::ForestInsects,0,100,5,40,Weather,"ESSAIM UNIQUE","DENSITE","%"},
+    {"TAILLE",F::FlySize,0.25f,2.f,0.05f,1.f,Spatial,"TAILLE","REGLAGE LIVE","%"},
+    {"HAUTEUR",F::FlyHeight,0.4f,1.8f,0.05f,1.15f,Spatial,"HAUTEUR","REGLAGE LIVE","M"}};
+inline constexpr Entry firefly[]={
+    {"PULSATION",F::FireflyDuty,0.05f,0.4f,0.01f,0.15f,Wave,"PULSATION","REGLAGE LIVE","%"},
+    {"INTENSITE",F::FireflyPower,0.f,3.f,0.05f,1.f,Optical,"INTENSITE","REGLAGE LIVE","%"},
+    {"RAYON SURFACE",F::FireflySurfaceRadius,0.1f,1.5f,0.05f,0.75f,Spatial,"RAYON SURFACE","REGLAGE LIVE","M"},
+    {"RAYON BRUME",F::FireflyFogRadius,0.1f,1.5f,0.05f,0.6f,Spatial,"RAYON BRUME","REGLAGE LIVE","M"},
+    {"GAIN SURFACE",F::FireflySurfaceGain,0.f,1.5f,0.025f,0.38f,Optical,"GAIN SURFACE","REGLAGE LIVE","X"},
+    {"GAIN BRUME",F::FireflyFogGain,0.f,2.f,0.05f,0.65f,Optical,"GAIN BRUME","REGLAGE LIVE","X"}};
 struct Group {const char* label;std::span<const Entry> entries;Visual visual;};
 inline constexpr Group perfGroups[]={{"GLOBAL",perfGlobal,Dial},{"GPU",perfGpu,Graph},{"SCENE",perfScene,Geometry}};
 inline constexpr Group graphicsGroups[]={{"RESOLUTION",resolution,Optical},{"IMAGE",image,Optical},{"LIGHTING",lighting,Spatial}};
 inline constexpr Group weatherGroups[]={{"ATMOSPHERE",atmosphere,Optical},{"WIND",wind,Weather},{"PRECIPITATION",precipitation,Weather},{"FOREST",forest,Spatial},{"SKY",sky,Spatial},{"MEMBRANE",membrane,Wave},{"AUDIO",audio,Wave}};
 inline constexpr Group editorGroups[]={{"INSPECT",inspect,Geometry},{"TRANSFORM",transform,Geometry},{"MATERIAL",material,Optical},{"BUILDING",building,Geometry},{"PLASTER",plaster,Geometry}};
+inline constexpr Group faunaGroups[]={{"MOUCHE",flies,Spatial},{"LUCIOLE",firefly,Optical}};
 struct Root {const char* label;std::span<const Group> groups;Visual visual;};
-inline constexpr Root roots[]={{"PERFORMANCE",perfGroups,Dial},{"GRAPHICS",graphicsGroups,Optical},{"WEATHER",weatherGroups,Weather},{"EDITOR",editorGroups,Geometry}};
+inline constexpr Root roots[]={{"PERFORMANCE",perfGroups,Dial},{"GRAPHICS",graphicsGroups,Optical},{"WEATHER",weatherGroups,Weather},{"EDITOR",editorGroups,Geometry},{"FAUNE",faunaGroups,Spatial}};
 class Shell {
     unsigned level_{1},root_{},group_{},cursor_{},view_{};
 public:
@@ -124,7 +136,7 @@ public:
         const auto* g=CurrentGroup();
         return level_==3&&g&&cursor_<g->entries.size()?&g->entries[cursor_]:nullptr;
     }
-    unsigned Count()const{return level_==1?4u:level_==2?unsigned(CurrentRoot().groups.size()+1):unsigned(CurrentGroup()->entries.size()+1);}
+    unsigned Count()const{return level_==1?unsigned(sizeof(roots)/sizeof(roots[0])):level_==2?unsigned(CurrentRoot().groups.size()+1):unsigned(CurrentGroup()->entries.size()+1);}
     unsigned Cursor()const{return cursor_;}
     unsigned View()const{return view_;}
     Visual Kind()const{

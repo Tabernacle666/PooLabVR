@@ -16,14 +16,14 @@ inline float Unit(uint32_t x) noexcept {return float(Hash(x)&0xffffffu)/16777216
 inline float Smooth(float lo,float hi,float x) noexcept {
     const float t=std::clamp((x-lo)/(hi-lo),0.f,1.f);return t*t*(3.f-2.f*t);
 }
-inline Fly Evaluate(unsigned id,double seconds,float groundRelative) noexcept {
+inline Fly Evaluate(unsigned id,double seconds,float groundRelative,float duty=.15f) noexcept {
     const uint32_t seed=0x4c554349u+id*0x9e3779b9u;
     const double period=1.3+2.6*Unit(seed^31u);
     const double cycle=std::max(0.,seconds)/period+Unit(seed^73u);
     const double whole=std::floor(cycle);
     const float phase=float(cycle-whole);
     // 15% total luminous duty including both fades, 5% plateau.
-    const float pulse=Smooth(0.f,.05f,phase)*(1.f-Smooth(.10f,.15f,phase));
+    const float pulse=Smooth(0.f,duty/3.f,phase)*(1.f-Smooth(2.f*duty/3.f,duty,phase));
     const auto serial=uint32_t(std::fmod(whole,4294967296.));
     const bool violet=Hash(seed^Hash(serial))%100u==0u;
     // Independent, continuous, incommensurate flight harmonics. No head

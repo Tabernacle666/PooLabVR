@@ -59,6 +59,14 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"weather_audio_tail",0.f,30.f,1.f,nullptr,&AtmosphereSettings::audioTail,true},
     {"sky_cycle",.25f,4.f,.05f,nullptr,&AtmosphereSettings::skyCycle,true},
     {"sky_hour",0.f,24.f,.25f,nullptr,&AtmosphereSettings::skyHour,true},
+    {"fly_size",0.25f,2.f,0.05f,nullptr,&AtmosphereSettings::flySize,true},
+    {"fly_height",0.4f,1.8f,0.05f,nullptr,&AtmosphereSettings::flyHeight,true},
+    {"firefly_duty",0.05f,0.4f,0.01f,nullptr,&AtmosphereSettings::fireflyDuty,true},
+    {"firefly_power",0.f,3.f,0.05f,nullptr,&AtmosphereSettings::fireflyPower,true},
+    {"firefly_surface_radius",0.1f,1.5f,0.05f,nullptr,&AtmosphereSettings::fireflySurfaceRadius,true},
+    {"firefly_fog_radius",0.1f,1.5f,0.05f,nullptr,&AtmosphereSettings::fireflyFogRadius,true},
+    {"firefly_surface_gain",0.f,1.5f,0.025f,nullptr,&AtmosphereSettings::fireflySurfaceGain,true},
+    {"firefly_fog_gain",0.f,2.f,0.05f,nullptr,&AtmosphereSettings::fireflyFogGain,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -446,7 +454,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     }
     const auto user=UserValue(feature);
     auto normalize=[&](float v){return maximum>minimum?std::clamp((v-minimum)/(maximum-minimum),0.f,1.f):0.f;};
-    const bool percent=(setting.exterior&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour)||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
+    const bool percent=(setting.exterior&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain)||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
         feature==OrbitFeature::WaveStrength;
     const float magnitude=setting.exterior?std::abs(live):live;
     display_.value=percent?100.f*magnitude:magnitude;
@@ -632,7 +640,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         display_.shellRows[i]=PackOrbitText(shell_.Label(first+i));
     display_.shellInfo[0]=PackOrbitText(entry?entry->label:group?group->label:shell_.CurrentRoot().label);
     display_.shellInfo[1]=PackOrbitText(entry?entry->detail:
-        root==0?"MESURES RENDU":root==1?"IMAGE ET GPU":root==2?"MONDE EXTERIEUR":"OBJETS DU MONDE");
+        root==0?"MESURES RENDU":root==1?"IMAGE ET GPU":root==2?"MONDE EXTERIEUR":root==4?"MICROFAUNE":"OBJETS DU MONDE");
     display_.shellInfo[2]=PackOrbitText(entry?entry->hint:
         shell_.Level()==1?"CLICK POUR ENTRER":"SELECT / CLICK");
     display_.shellInfo[3]=PackOrbitText(entry?"NON CONNECTE":"");
@@ -683,6 +691,11 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
             line(0,"VALEUR LIVE");line(1,fmt(display_.value,2));
             if(display_.graphicsText[0].x){line(2,"ETAT");display_.shellRight[3]=display_.graphicsText[0];}
         }
+    }else if(root==4){
+        line(0,category=="MOUCHE"?"ESSAIM UNIQUE":"10 LUCIOLES");
+        line(1,connected?"LIVE":"SELECT");
+        line(2,category=="MOUCHE"?"JOUR":"NUIT SANS LUNE");
+        line(3,connected?fmt(display_.value,2):"-");
     }else if(root==3){
         line(0,"ASSET -");
         line(1,playerValid_?"JX "+fmt(playerPosition_.x,1):"JOUEUR -");
@@ -710,7 +723,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     if(IsGraphicsChoice(feature)||feature==OrbitFeature::DlssScale){
         display_.shellInfo[3]=display_.graphicsText[0];
     }else{
-        const bool percent=(setting.exterior&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour)||
+        const bool percent=(setting.exterior&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain)||
             feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||feature==OrbitFeature::WaveStrength;
         const int precision=percent?0:setting.step<.1f?2:setting.step<1.f?1:0;
         display_.shellInfo[3]=PackOrbitText(fmt(display_.value,precision)+(percent?"%":(*entry->unit?std::string(" ")+entry->unit:"")));
@@ -765,7 +778,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                 auto& live=atmosphere.*member;
                 const float magnitude=std::abs(live);
                 const float next=std::clamp(setting.minimum+(std::round((magnitude-setting.minimum)/setting.step)+float(direction*count))*setting.step,setting.minimum,setting.maximum);
-                if(feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::SkyHour){
+                if(feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::FireflyFogGain){
                     float target=next;
                     const float factory=FactoryAtmosphere.*member;
                     if(Crossed(live,next,factory))target=factory;
@@ -841,7 +854,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
             display_.lastTouched=feature;
             if(const auto exterior=Definition(feature).exterior){
                 auto& live=atmosphere.*exterior;
-                if(feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::SkyHour){
+                if(feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::FireflyFogGain){
                     if(steps_<0){
                         live=FactoryAtmosphere.*exterior;
                         profile_.Remember(feature,live);

@@ -61,7 +61,7 @@ float3 ForestInsectVertex(Vertex vertex,GpuInstance instance,uint view){
     const float visible=gate<forestAtmosphere.z?1.f:0.f;
     const float distance=length(delta)/units;
     const float size=lerp(.001f,.005f,vertex.uv1.y)*(.75f+.25f*pulse);
-    const float radius=units*size*visible*smoothstep(.05f,.22f,distance)*(1.f-smoothstep(12.f,22.f,distance));
+    const float radius=units*size*faunaFlight.x*visible*smoothstep(.05f,.22f,distance)*(1.f-smoothstep(12.f,22.f,distance));
     return flightCenter+radius*(right*vertex.uv.x+up*vertex.uv.y);
 }
 
@@ -1060,6 +1060,22 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         color+=base*occlusion*hemisphere*float3(.32,.39,.52)*SkyAmbient();
     }
     const float specularScale=BarkSpecularScale(s);
+    // Wet botanical BRDF, no registered light or shadow ray.
+    [branch]if(forestFogBinding.w!=0u&&s.extra.w>=12u&&s.extra.w<=15u&&
+        dot(i.world-weatherPlayer.xyz,i.world-weatherPlayer.xyz)<(3.f+faunaOptics.x)*(3.f+faunaOptics.x)){
+        const float r2=faunaOptics.x*faunaOptics.x;
+        [loop]for(uint f=0u;f<min(10u,forestFogBinding.w);++f){
+            const float4 fly=fireflies[f];
+            const float3 delta=fly.xyz-i.world;
+            const float d2=dot(delta,delta);
+            if(d2>=r2||d2<1.e-8f)continue;
+            const float fall=saturate(1.f-sqrt(d2)/faunaOptics.x);
+            const float3 tint=fly.w<0.f?float3(.66f,.025f,1.f):float3(.035f,.36f,1.f);
+            const float3 irradiance=tint*(abs(fly.w)*faunaOptics.z*fall*fall);
+            color+=ThinSurfaceBRDF(base,roughness,metal,n,v,delta*rsqrt(d2),irradiance,
+                s.opticalPolicy.y,diffuseTransmission,specularScale);
+        }
+    }
     const uint opticalSample=OpticalSampleIndex(i.position.xy,i.view);
     float4 roomRadiance=0.f;
     StructuredBuffer<Light> lights=ResourceDescriptorHeap[Lights];
