@@ -108,11 +108,7 @@ inline constexpr Entry flies[]={
     {"HAUTEUR",F::FlyHeight,0.4f,1.8f,0.05f,1.15f,Spatial,"HAUTEUR","REGLAGE LIVE","M"}};
 inline constexpr Entry firefly[]={
     {"PULSATION",F::FireflyDuty,0.05f,0.4f,0.01f,0.15f,Wave,"PULSATION","REGLAGE LIVE","%"},
-    {"INTENSITE",F::FireflyPower,0.f,3.f,0.05f,1.f,Optical,"INTENSITE","REGLAGE LIVE","%"},
-    {"RAYON SURFACE",F::FireflySurfaceRadius,0.1f,1.5f,0.05f,0.75f,Spatial,"RAYON SURFACE","REGLAGE LIVE","M"},
-    {"RAYON BRUME",F::FireflyFogRadius,0.1f,1.5f,0.05f,0.6f,Spatial,"RAYON BRUME","REGLAGE LIVE","M"},
-    {"GAIN SURFACE",F::FireflySurfaceGain,0.f,1.5f,0.025f,0.38f,Optical,"GAIN SURFACE","REGLAGE LIVE","X"},
-    {"GAIN BRUME",F::FireflyFogGain,0.f,2.f,0.05f,0.65f,Optical,"GAIN BRUME","REGLAGE LIVE","X"}};
+    {"INTENSITE",F::FireflyPower,0.f,3.f,0.05f,1.f,Optical,"INTENSITE","REGLAGE LIVE","%"}};
 inline constexpr Entry bigRed[]={
     {"IDLE RPM",F::BigRedIdle,750.f,1200.f,10.f,920.f,Dial,"IDLE RPM","REGLAGE LIVE","RPM"},
     {"INERTIA",F::BigRedInertia,0.03f,0.15f,0.001f,0.065f,Geometry,"INERTIA","REGLAGE LIVE","KG M2"},

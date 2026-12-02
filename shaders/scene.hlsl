@@ -1060,22 +1060,6 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         color+=base*occlusion*hemisphere*float3(.32,.39,.52)*SkyAmbient();
     }
     const float specularScale=BarkSpecularScale(s);
-    // Wet botanical BRDF, no registered light or shadow ray.
-    [branch]if(forestFogBinding.w!=0u&&s.extra.w>=12u&&s.extra.w<=15u&&
-        dot(i.world-weatherPlayer.xyz,i.world-weatherPlayer.xyz)<(3.f+faunaOptics.x)*(3.f+faunaOptics.x)){
-        const float r2=faunaOptics.x*faunaOptics.x;
-        [loop]for(uint f=0u;f<min(10u,forestFogBinding.w);++f){
-            const float4 fly=fireflies[f];
-            const float3 delta=fly.xyz-i.world;
-            const float d2=dot(delta,delta);
-            if(d2>=r2||d2<1.e-8f)continue;
-            const float fall=saturate(1.f-sqrt(d2)/faunaOptics.x);
-            const float3 tint=fly.w<0.f?float3(.66f,.025f,1.f):float3(.035f,.36f,1.f);
-            const float3 irradiance=tint*(abs(fly.w)*faunaOptics.z*fall*fall);
-            color+=ThinSurfaceBRDF(base,roughness,metal,n,v,delta*rsqrt(d2),irradiance,
-                s.opticalPolicy.y,diffuseTransmission,specularScale);
-        }
-    }
     const uint opticalSample=OpticalSampleIndex(i.position.xy,i.view);
     float4 roomRadiance=0.f;
     StructuredBuffer<Light> lights=ResourceDescriptorHeap[Lights];

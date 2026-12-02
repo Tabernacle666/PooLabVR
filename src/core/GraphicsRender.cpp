@@ -726,7 +726,7 @@ float Halton(uint32_t index,uint32_t base){
                     XMFLOAT4 box{1.e6f,1.e6f,-1.e6f,-1.e6f};
                     bool crossesNear=false,hasFront=false;
                     for(unsigned corner=0;corner<8;++corner){
-                        const float radius=std::max(atmosphere.fireflySurfaceRadius,atmosphere.fireflyFogRadius);
+                        constexpr float radius=Fireflies::GlowReach;
                         XMFLOAT4 clip;
                         XMStoreFloat4(&clip,XMVector4Transform(XMVectorSet(
                             fly.x+((corner&1u)?radius:-radius),
