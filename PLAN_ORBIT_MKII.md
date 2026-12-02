@@ -61,3 +61,6 @@ PBR luciole et feu AR 0–2000 %, portée luciole .25–2 m, feu AR .25–3 m (u
 
 ## BETA-NIGHT-01 — preset de test rapide
 `run.bat beta night` et `pull_compile_run.bat beta night`. Second argument réservé à BETA. Cherche l'élévation solaire réelle proche de -0.0175, fige la seule horloge du ciel pendant ce preset (ni physique ni météo ni temps global figés). Réutilise la même horloge pour la faune et le vaisseau. Big Red même position et allumé, pas de moteur démarré artificiellement. Vaisseau allumé, recherche terrain libre côté opposé de la façade, fallback toit journalisé si aucun emplacement. Les valeurs lumière restent modifiables, profil normal inchangé au lancement. Compilation/VR non testées par l'agent.
+
+## Backlog après BETA-NIGHT-01
+Les travaux restant à faire et les critères d'acceptation de la nuit noire, de l'optique locale, des ombres stéréo et de la navigation UDLR sont regroupés dans [todo_engine.md](todo_engine.md), P09 E-061 à E-069. Ce backlog prime sur les anciennes propositions contradictoires ; aucune validation de MICRO-TUNE-05 ou BETA-NIGHT-01 n'est présumée.
