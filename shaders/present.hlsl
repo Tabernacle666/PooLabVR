@@ -441,6 +441,96 @@ struct Present {float4 color:SV_Target0;float depth:SV_Depth;};
 // Local bioluminescence in the existing stereo composite. The opaque depth
 // stops the luminous core and atmospheric halo; the nearest surface receives
 // a tiny local tint. No ray queries, additional light clusters or bloom pass.
+// Same ecological density law as the existing fog pass.
+float MicroFogDensity(float3 p,float d){
+    const bool extended=forestFogExtension.w!=0.f;
+    const float fogAltitude=float(forestFogBinding.z)*.01f;
+    const float contrast=forestFogStyle.y;
+            float ground=forestAtmosphere.w;
+            float horizontal=1.f;
+            // Same 10 m cell-center eligibility as TerrainExpansion.
+            const float2 tileCenter=(floor(p.xz/10.f)+.5f)*10.f;
+            const bool extensionCell=extended&&(forestFogExtension.w<0.f?
+                all(abs(p.xz-forestFogExtension.xy)<=-forestFogExtension.w):
+                length(tileCenter-forestFogExtension.xy)<=forestFogExtension.w);
+            if(extended){
+                ground=forestFogExtension.z;
+                horizontal=0.f;
+                if(extensionCell){
+                    const float broad=ExtensionFogNoise(p.xz/float2(18.f,12.f),0x41544d31u);
+                    const float fine=ExtensionFogNoise(p.xz/float2(5.f,8.f),0x464f4732u);
+                    // Flat extension has no authored waterway. Preserve the
+                    // atlas's broad/fine habitat scales and forest retention.
+                    const float retention=.12f+.34f*broad+.16f*fine+.38f*.65f;
+                    const float exposure=(1.f-.65f)*(.55f+.45f*broad);
+                    horizontal=lerp(1.f,(.35f+1.45f*retention)*(1.f-.42f*exposure),contrast);
+                }
+            }
+            [branch]if(forestFogBinding.x!=0xffffffffu){
+                Texture2D<float4> field=ResourceDescriptorHeap[forestFogBinding.x];
+                SamplerState linearClamp=SamplerDescriptorHeap[2];
+                const float2 fieldUv=(p.xz-forestFogBounds.xy)*forestFogBounds.zw;
+                const float4 habitat=field.SampleLevel(linearClamp,saturate(fieldUv),0.f);
+                const float authoredGround=forestFogStyle.z+habitat.a*forestFogStyle.w;
+                const float edge=saturate(1.f-512.f*max(max(-fieldUv.x,-fieldUv.y),max(fieldUv.x-1.f,fieldUv.y-1.f)));
+                // Independent ecological inputs for later weather control:
+                // static retention, river humidity and open-canopy exposure.
+                const float retention=habitat.r;
+                const float humidity=habitat.g;
+                const float exposure=habitat.b;
+                const float local=(.35f+1.45f*retention+.55f*humidity)*(1.f-.42f*exposure);
+                const float authored=lerp(1.f,local,contrast)*edge;
+                if(extensionCell){
+                    // The old atlas's R channel already includes land
+                    // coverage. Fade to extension ecology over its shoreline
+                    // rather than fading the whole forest atmosphere to zero.
+                    const float weight=smoothstep(0.f,.12f,habitat.r)*edge;
+                    ground=lerp(ground,authoredGround,weight);
+                    horizontal=lerp(horizontal,authored,weight);
+                }else{
+                    ground=authoredGround;
+                    horizontal=authored;
+                }
+            }
+            const float h=abs(max(0.f,p.y-ground)-fogAltitude);
+            // Continuous near-ground shoulder, then a long declining tail.
+            const float vertical=rcp(1.f+.30f*h*h)*(1.f-smoothstep(9.f,16.f,h));
+            // Local optical budget: stable world noise, soft viewer-distance fade.
+            if(nativeSky.z>0.f)horizontal*=1.f-smoothstep(80.f,110.f,d);
+            if(shuttleWashAxis.w>0.f&&d<8.f){
+                const float3 wash=ShuttleWashAt(p);horizontal*=1.f-.65f*saturate(length(wash));
+            }
+
+    return vertical*horizontal;
+}
+float3 MicroFogScatter(float3 origin,float3 ray,float surfaceDistance){
+    if(microInfo.x==0u||forestAtmosphere.x<=0.f)return 0.f;
+    float3 scatter=0.f;
+    [loop]for(uint j=0;j<microInfo.x;++j){
+        const Light source=microLights[j];
+        const float3 delta=source.positionRadius.xyz-origin;
+        const float along=dot(delta,ray);
+        const float perp2=max(0.f,dot(delta,delta)-along*along);
+        // Preserve the accepted firefly's atmospheric footprint.
+        const float radius=source.parameters.z==0.f?min(.28f,source.positionRadius.w):source.positionRadius.w;
+        if(perp2>=radius*radius)continue;
+        const float halfLength=sqrt(radius*radius-perp2);
+        const float start=max(0.f,along-halfLength),end=min(min(surfaceDistance,110.f),along+halfLength);
+        if(end<=start)continue;
+        const float stepLength=(end-start)/3.f;
+        [unroll]for(uint k=0;k<3u;++k){
+            const float d=start+(float(k)+.5f)*stepLength;
+            const float3 p=origin+ray*d;
+            float3 l;float dist;
+            const float3 irradiance=MicroIrradiance(source,p,l,dist);
+            // Isotropic single scatter; soft cap near emitter for scatter only.
+            const float density=MicroFogDensity(p,d);
+            scatter+=min(irradiance,2.f.xxx)*(forestAtmosphere.x*.064f*density*stepLength/(4.f*Pi));
+        }
+    }
+    return scatter;
+}
+
 float3 FireflyComposite(float3 color,float2 uv,float3 ray,float surfaceDistance,bool hasSurface,uint view){
     const uint count=min(forestFogBinding.w,10u);
     [branch]if(count==0u)return color;
@@ -465,7 +555,7 @@ float3 FireflyComposite(float3 color,float2 uv,float3 ray,float surfaceDistance,
                 const float segment=max(0.f,min(surfaceDistance,along+halfChord)-max(0.f,along-halfChord));
                 const float core=along<surfaceDistance?1.f-smoothstep(.0015f,.0055f,radial):0.f;
                 const float halo=along<surfaceDistance?.075f*pow(saturate(1.f-radial/.045f),3.f):0.f;
-                const float fog=.19f*saturate(forestAtmosphere.x)*segment/.56f*
+                const float fog=(microInfo.y==0u?.19f:0.f)*saturate(forestAtmosphere.x)*segment/.56f*
                     pow(saturate(1.f-radial/.28f),2.f);
                 glow+=tint*strength*(2.7f*core+halo+fog);
             }
@@ -590,61 +680,8 @@ Present Tonemap(Out i){
         [unroll]for(uint j=0u;j<3u;++j){
             const float d=startMeters+rayMeters*(float(j)+.5f)/3.f;
             const float3 p=origin+direction*(d*units);
-            float ground=forestAtmosphere.w;
-            float horizontal=1.f;
-            // Same 10 m cell-center eligibility as TerrainExpansion.
-            const float2 tileCenter=(floor(p.xz/10.f)+.5f)*10.f;
-            const bool extensionCell=extended&&(forestFogExtension.w<0.f?
-                all(abs(p.xz-forestFogExtension.xy)<=-forestFogExtension.w):
-                length(tileCenter-forestFogExtension.xy)<=forestFogExtension.w);
-            if(extended){
-                ground=forestFogExtension.z;
-                horizontal=0.f;
-                if(extensionCell){
-                    const float broad=ExtensionFogNoise(p.xz/float2(18.f,12.f),0x41544d31u);
-                    const float fine=ExtensionFogNoise(p.xz/float2(5.f,8.f),0x464f4732u);
-                    // Flat extension has no authored waterway. Preserve the
-                    // atlas's broad/fine habitat scales and forest retention.
-                    const float retention=.12f+.34f*broad+.16f*fine+.38f*.65f;
-                    const float exposure=(1.f-.65f)*(.55f+.45f*broad);
-                    horizontal=lerp(1.f,(.35f+1.45f*retention)*(1.f-.42f*exposure),contrast);
-                }
-            }
-            [branch]if(forestFogBinding.x!=0xffffffffu){
-                Texture2D<float4> field=ResourceDescriptorHeap[forestFogBinding.x];
-                SamplerState linearClamp=SamplerDescriptorHeap[2];
-                const float2 fieldUv=(p.xz-forestFogBounds.xy)*forestFogBounds.zw;
-                const float4 habitat=field.SampleLevel(linearClamp,saturate(fieldUv),0.f);
-                const float authoredGround=forestFogStyle.z+habitat.a*forestFogStyle.w;
-                const float edge=saturate(1.f-512.f*max(max(-fieldUv.x,-fieldUv.y),max(fieldUv.x-1.f,fieldUv.y-1.f)));
-                // Independent ecological inputs for later weather control:
-                // static retention, river humidity and open-canopy exposure.
-                const float retention=habitat.r;
-                const float humidity=habitat.g;
-                const float exposure=habitat.b;
-                const float local=(.35f+1.45f*retention+.55f*humidity)*(1.f-.42f*exposure);
-                const float authored=lerp(1.f,local,contrast)*edge;
-                if(extensionCell){
-                    // The old atlas's R channel already includes land
-                    // coverage. Fade to extension ecology over its shoreline
-                    // rather than fading the whole forest atmosphere to zero.
-                    const float weight=smoothstep(0.f,.12f,habitat.r)*edge;
-                    ground=lerp(ground,authoredGround,weight);
-                    horizontal=lerp(horizontal,authored,weight);
-                }else{
-                    ground=authoredGround;
-                    horizontal=authored;
-                }
-            }
-            const float h=abs(max(0.f,(p.y-ground)/units)-fogAltitude);
-            // Continuous near-ground shoulder, then a long declining tail.
-            const float vertical=rcp(1.f+.30f*h*h)*(1.f-smoothstep(9.f,16.f,h));
-            // Local optical budget: stable world noise, soft viewer-distance fade.
-            if(nativeSky.z>0.f)horizontal*=1.f-smoothstep(80.f,110.f,d);
-            if(shuttleWashAxis.w>0.f&&d<8.f){
-                const float3 wash=ShuttleWashAt(p);horizontal*=1.f-.65f*saturate(length(wash));
-            }
-            density+=vertical*horizontal;
+            density+=MicroFogDensity(p,d);
+
         }
         }
         const float opacity=min(.58f,1.f-exp(-forestAtmosphere.x*.064f*rayMeters*density/3.f));
@@ -665,6 +702,7 @@ Present Tonemap(Out i){
             color+=float3(.72f,.85f,1.f)*min(.55f,.055f*endBeam*forestAtmosphere.x*scatter);
         }
     }
+    [branch]if(fixedWorld&&microInfo.x!=0u)color+=MicroFogScatter(eye[i.view].xyz,fieldRay,distance);
     [branch]if(fixedWorld&&forestFogBinding.w!=0u)
         color=FireflyComposite(color,uv,fieldRay,distance,z>0.f,i.view);
     color=color*optics.transmission+optics.glow;

@@ -49,3 +49,6 @@ Source commune MicroLight, mètres natifs, puissance relative au rendu (pas de c
 
 ## MICRO-02 — visibilité sélective
 Modes 0 EMISSIF (rendu historique), 1 PBR direct, 2 PBR + DXR. Défaut proposé 2 lucioles/feu, 0 autres ; bascule live indépendante de SER. Segment limité à la source, origine et Tmin 0.5 mm, retrait rayon émetteur, alpha/OMM et remplacement cut historiques. Le ray tracing n'est demandé que pour les contributions actives de famille 2 ; en absence de DXR le rendu retombe sur PBR. Le mode 2 teste la visibilité de l'éclairage direct, pas un nouveau rebond spéculaire de scène. Aucun changement aux luminaires normaux.
+
+## MICRO-03 — fog local
+Réutilise la loi de densité écologique (atlas/extension, altitude, contraste, fade et souffle), trois échantillons dans chaque intervalle sphère/rayon visible, tronqué à la profondeur. Même intensité et couleur que le PBR, diffusion simple isotrope approximative sans grille ni rayon volumétrique ; empreinte atmosphérique luciole plafonnée à .28 m pour ne pas recréer le halo refusé. Noyau et halo optique historiques inchangés ; ancien fog/tint conservés en EMISSIF. Pas d'occlusion source-volume DXR (seule la visibilité caméra est tronquée par la profondeur). Coût à mesurer.
