@@ -51,8 +51,19 @@ inline constexpr Entry precipitation[]={
     {"PLUIE",F::WeatherRain,0,100,5,0,Weather,"DENSITE PLUIE","PRECIPITATION","%"},
     {"NEIGE",F::WeatherSnow,0,100,5,0,Weather,"DENSITE NEIGE","PRECIPITATION","%"}};
 inline constexpr Entry forest[]={
+    {"DISTANCE",F::TreeReach,20.f,300.f,5.f,112.f,Spatial,"DISTANCE","REGLAGE LIVE","M"},
+    {"TAILLE MIN",F::TreeMin,0.1f,1.f,0.05f,0.35f,Spatial,"TAILLE MIN","REGLAGE LIVE","X"},
+    {"TAILLE MAX",F::TreeMax,1.f,6.f,0.1f,4.f,Spatial,"TAILLE MAX","REGLAGE LIVE","X"},
+    {"DENSITE",F::TreeDensity,0.f,100.f,5.f,100.f,Spatial,"DENSITE","REGLAGE LIVE","%"},
+    {"GRIS BRUME",F::ForestFogTone,0,100,5,50,Optical,"TEINTE BRUME","CLAIR / SOMBRE","%"},
+    {"CONTRASTE BRUME",F::ForestFogContrast,0,100,5,75,Optical,"CONTRASTE","DOUX / MARQUE","%"},
     {"ROSEE",F::ForestDew,0,100,5,35,Optical,"HUMIDITE","FEUILLES","%"},
     {"BARK SPECULAR",F::ForestBarkSpecular,0,100,5,20,Optical,"REFLET ECORCE","SEC / HUMIDE","%"}};
+inline constexpr Entry vegetation[]={
+    {"DISTANCE",F::FruitReach,20.f,300.f,5.f,112.f,Spatial,"DISTANCE","REGLAGE LIVE","M"},
+    {"TAILLE MIN",F::FruitMin,0.1f,1.f,0.05f,0.4f,Spatial,"TAILLE MIN","REGLAGE LIVE","X"},
+    {"TAILLE MAX",F::FruitMax,1.f,4.f,0.1f,2.2f,Spatial,"TAILLE MAX","REGLAGE LIVE","X"}
+};
 inline constexpr Entry sky[]={
     {"LUNE TEINTE",F::MoonTint,0,100,5,50,Optical,"CENDRE / BLEU","TEINTE LUNAIRE","%"},
     {"CYCLE JOUR NUIT",F::SkyCycle,25,400,5,100,Spatial,"VITESSE DU CIEL","100% HISTORIQUE","%"},
@@ -129,7 +140,7 @@ struct Group {const char* label;std::span<const Entry> entries;Visual visual;};
 inline constexpr Group perfGroups[]={{"GLOBAL",perfGlobal,Dial},{"GPU",perfGpu,Graph},{"SCENE",perfScene,Geometry}};
 inline constexpr Group graphicsGroups[]={{"RESOLUTION",resolution,Optical},{"IMAGE",image,Optical},{"LIGHTING",lighting,Spatial}};
 inline constexpr Group weatherGroups[]={{"ATMOSPHERE",atmosphere,Optical},{"WIND",wind,Weather},{"PRECIPITATION",precipitation,Weather},{"SKY",sky,Spatial},{"MEMBRANE",membrane,Wave},{"AUDIO",audio,Wave}};
-inline constexpr Group floraGroups[]={{"FORET",forest,Spatial},{"VEGETATION",std::span<const Entry>{},Spatial},{"SOL",std::span<const Entry>{},Optical}};
+inline constexpr Group floraGroups[]={{"FORET",forest,Spatial},{"VEGETATION",vegetation,Spatial},{"SOL",std::span<const Entry>{},Optical}};
 inline constexpr Group editorGroups[]={{"INSPECT",inspect,Geometry},{"TRANSFORM",transform,Geometry},{"MATERIAL",material,Optical},{"BUILDING",building,Geometry},{"PLASTER",plaster,Geometry}};
 inline constexpr Group faunaGroups[]={{"MOUCHE",flies,Spatial},{"LUCIOLE",firefly,Optical}};
 inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry}};

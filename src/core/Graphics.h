@@ -129,6 +129,14 @@ struct AtmosphereSettings {
     float forestFogTone{.50f},forestFogContrast{.75f}; // unsigned appearance controls
     float forestBarkSpecular{.20f}; // unsigned multiplier of the complete bark specular lobe
     bool forestAtmosphere{};
+    // BETA territorial flora; no GPU allocation or render pass.
+    float treeReach{112.f};
+    float fruitReach{112.f};
+    float treeMin{0.35f};
+    float treeMax{4.f};
+    float fruitMin{0.4f};
+    float fruitMax{2.2f};
+    float treeDensity{1.f};
     float weatherRadius{42.f},weatherIntensity{.18f};
     float weatherRain{},weatherSnow{}; // 0 = off; 0..1 = precipitation density
     float forestFogAltitude{},moonTint{.5f}; // BETA: metres, ash to pale blue

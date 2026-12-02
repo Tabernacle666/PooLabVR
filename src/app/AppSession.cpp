@@ -2061,7 +2061,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         shuttleContribution.emplace(ShuttleAssets::Contribution{contributions,*shuttleAssets,shuttle,betaMode?&atmosphere:nullptr,&orbit});
         contributions=shuttleContribution->Bind();
     }
-    if(betaMode)contributions=terrFlora->BindFreeplay(contributions,atmosphere);
+    if(betaMode){
+        profile.RestoreAtmosphere(atmosphere);
+        terrFlora->ConfigureFreeplay(atmosphere);
+        contributions=terrFlora->BindFreeplay(contributions,atmosphere);
+    }
     std::optional<BetaVehicleManager> vehicles;
     if(betaMode){
         vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building));

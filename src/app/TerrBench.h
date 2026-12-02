@@ -42,6 +42,15 @@ class TerrBenchPlantProducer {
     std::array<WorldObject,2> parts_{};
     uint32_t assembly_{Invalid};
     float radius_{};
+    float minimum_{},maximum_{},density_{1.f};
+    bool distributionDirty_{};
+    float ScaleFor(uint32_t seed)const{
+        if(fruit_)return BotanicalVariation::Plant(BotanicalVariation::Random(seed^0x5343414cu),minimum_,maximum_);
+        const float t=BotanicalVariation::Tree(BotanicalVariation::Random(seed));
+        if(minimum_==.35f&&maximum_==4.f)return t;
+        return t<=1.f?std::lerp(minimum_,1.f,(t-.35f)/.65f):std::lerp(1.f,maximum_,(t-1.f)/3.f);
+    }
+    bool Includes(uint32_t seed)const{return density_>=1.f||(density_>0.f&&BotanicalVariation::Random(seed^0x44454e53u)<density_);}
     std::array<float,64> lowRadius_{};
     using Page=TerritorialCatalog::Page;
     std::vector<Page> pages_;
@@ -69,7 +78,11 @@ class TerrBenchPlantProducer {
         return result;
     }
 public:
-    explicit TerrBenchPlantProducer(bool fruit):fruit_(fruit){}
+    explicit TerrBenchPlantProducer(bool fruit):fruit_(fruit),minimum_(fruit?.4f:.35f),maximum_(fruit?2.2f:4.f){}
+    void SetDistribution(float lo,float hi,float density=1.f){
+        if(lo==minimum_&&hi==maximum_&&density==density_)return;
+        minimum_=lo;maximum_=hi;density_=density;distributionDirty_=true;
+    }
     void Prepare(SceneData& scene,bool contactSamples=false){
         if(fruit_){
             std::array<bool,Understory::ModelCount> used{};
@@ -133,22 +146,23 @@ public:
         const auto& cat=building.Territory();
         const auto cell=cat.Locate(site.x,site.z);
         if(!prepared_||!cell)return false;
-        float maxRadius=radius_*4.f;
-        if(fruit_)for(const auto& model:fruitSources_)maxRadius=std::max(maxRadius,model.boundRadius*2.2f);
+        float maxRadius=radius_*maximum_;
+        if(fruit_)for(const auto& model:fruitSources_)maxRadius=std::max(maxRadius,model.boundRadius*maximum_);
         const int reach=int(std::ceil((maxRadius+clearance)/float(TerritorialTileMeters)))+1;
         for(int z=-reach;z<=reach;++z)for(int x=-reach;x<=reach;++x){
             const TerritorialCatalog::Cell c{cell->x+x,cell->z+z};
             if(!TerritorialCatalog::Valid(c))continue;
             const auto pos=cat.Position(c,fruit_?0x46525549u:0x54455252u);
             const auto seed=TerritorialCatalog::Seed(c,fruit_?0x04u:0x03u);
+            if(!Includes(seed))continue;
             float full{},lower{};
             if(fruit_){
                 const auto species=FruitSpecies[seed%FruitSpecies.size()];
                 const auto variant=TerritorialCatalog::Seed(c,0x46564152u)%Understory::Variants;
                 full=lower=fruitSources_[species*Understory::Variants+variant].boundRadius*
-                    BotanicalVariation::Plant(BotanicalVariation::Random(seed^0x5343414cu),.4f,2.2f);
+                    ScaleFor(seed);
             }else{
-                const float scale=BotanicalVariation::Tree(BotanicalVariation::Random(seed));
+                const float scale=ScaleFor(seed);
                 full=radius_*scale;
                 const int bin=int(std::ceil(4.f*height/scale));
                 lower=bin>=int(lowRadius_.size())?full:(lowRadius_[std::max(0,bin)]+.15f)*scale;
@@ -173,8 +187,8 @@ public:
             const auto species=FruitSpecies[seed%FruitSpecies.size()];
             const auto variant=TerritorialCatalog::Seed(c,0x46564152u)%Understory::Variants;
             points=&fruitContact_[species*Understory::Variants+variant];
-            scale=BotanicalVariation::Plant(BotanicalVariation::Random(seed^0x5343414cu),.4f,2.2f);
-        }else scale=BotanicalVariation::Tree(BotanicalVariation::Random(seed));
+            scale=ScaleFor(seed);
+        }else scale=ScaleFor(seed);
         const float halfYaw=XM_PI*BotanicalVariation::Random(seed^0x816u);
         const Pose pose{pos,{0.f,std::sin(halfYaw),0.f,std::cos(halfYaw)}};
         for(const auto point:*points)visit(Transform(Scale(point,scale),pose));
@@ -189,7 +203,7 @@ public:
             const auto seed=TerritorialCatalog::Seed(c,0x04u);
             const auto species=FruitSpecies[seed%FruitSpecies.size()];
             const auto variant=TerritorialCatalog::Seed(c,0x46564152u)%Understory::Variants;
-            const float scale=BotanicalVariation::Plant(BotanicalVariation::Random(seed^0x5343414cu),.4f,2.2f);
+            const float scale=ScaleFor(seed);
             const float radius=fruitSources_[species*Understory::Variants+variant].boundRadius*scale;
             if(!building.AllowsTree(pos,radius))return {};
             pos.y+=std::clamp(radius*.45f,.25f,2.4f);
@@ -197,12 +211,18 @@ public:
         }
         auto pos=cat.Position(c,0x54455252u);
         const auto seed=TerritorialCatalog::Seed(c,0x03u);
-        const float scale=BotanicalVariation::Tree(BotanicalVariation::Random(seed));
+        if(!Includes(seed))return {};
+        const float scale=ScaleFor(seed);
         if(!building.AllowsTree(pos,radius_*scale))return {};
         pos.y+=std::clamp(radius_*scale*.65f,1.2f,7.f);
         return pos;
     }
     void Update(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer,float reach,bool enabled){
+        if(distributionDirty_){
+            distributionDirty_=false;
+            // Reuse the existing page retirement/publication path, never rebake sources.
+            if(!pages_.empty())Update(world,building,viewer,reach,false);
+        }
         const auto& cat=building.Territory();
         std::vector<Page> wanted;
         if(enabled){
@@ -233,7 +253,7 @@ public:
                 const auto species=FruitSpecies[seed%FruitSpecies.size()];
                 const auto variant=TerritorialCatalog::Seed(c,0x46564152u)%Understory::Variants;
                 auto part=fruitSources_[species*Understory::Variants+variant];
-                const float scale=BotanicalVariation::Plant(BotanicalVariation::Random(seed^0x5343414cu),.4f,2.2f);
+                const float scale=ScaleFor(seed);
                 if(!building.AllowsTree(pos,part.boundRadius*scale))return recipe;
                 const float halfYaw=XM_PI*BotanicalVariation::Random(seed^0x816u);
                 part.current=part.previous=Pose{pos,{0.f,std::sin(halfYaw),0.f,std::cos(halfYaw)}};
@@ -243,7 +263,8 @@ public:
             }
             const auto pos=cat.Position(c,0x54455252u);
             const auto seed=TerritorialCatalog::Seed(c,0x03u);
-            const float scale=BotanicalVariation::Tree(BotanicalVariation::Random(seed));
+            if(!Includes(seed))return recipe;
+            const float scale=ScaleFor(seed);
             if(!building.AllowsTree(pos,radius_*scale))return recipe;
             const float halfYaw=XM_PI*BotanicalVariation::Random(seed^0x816u);
             const Pose pose{pos,{0.f,std::sin(halfYaw),0.f,std::cos(halfYaw)}};
@@ -277,6 +298,10 @@ class TerrBenchFlora {
 public:
     // Same residence distance as the tested vehicle laboratory.
     static constexpr float FreeplayReach=112.f;
+    void ConfigureFreeplay(const AtmosphereSettings& a){
+        broadleaf_.SetDistribution(a.treeMin,a.treeMax,a.treeDensity);
+        fruit_.SetDistribution(a.fruitMin,a.fruitMax);
+    }
     bool VehicleSpawnClear(const BuildingCampus& building,XMFLOAT3 p,float radius,float height)const{
         return broadleaf_.SpawnClear(building,p,radius,height)&&fruit_.SpawnClear(building,p,radius,height);
     }
@@ -426,7 +451,10 @@ public:
         fruit_.Update(world,building,viewer,reach,fruit);
     }
     void UpdateFreeplay(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer){
-        Update(world,building,viewer,FreeplayReach,true,true);
+        if(!atmosphere_){Update(world,building,viewer,FreeplayReach,true,true);return;}
+        ConfigureFreeplay(*atmosphere_);
+        broadleaf_.Update(world,building,viewer,atmosphere_->treeReach,true);
+        fruit_.Update(world,building,viewer,atmosphere_->fruitReach,true);
     }
 };
 }

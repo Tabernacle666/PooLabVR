@@ -84,6 +84,13 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"bigred_volumeY2",0.f,500.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::volumeY2},
     {"bigred_volumeX3",5600.f,7800.f,50.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::volumeX3},
     {"bigred_volumeY3",0.f,500.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::volumeY3},
+    {"forest_tree_reach",20.f,300.f,5.f,nullptr,&AtmosphereSettings::treeReach,true},
+    {"forest_fruit_reach",20.f,300.f,5.f,nullptr,&AtmosphereSettings::fruitReach,true},
+    {"forest_tree_min",0.1f,1.f,0.05f,nullptr,&AtmosphereSettings::treeMin,true},
+    {"forest_tree_max",1.f,6.f,0.1f,nullptr,&AtmosphereSettings::treeMax,true},
+    {"forest_fruit_min",0.1f,1.f,0.05f,nullptr,&AtmosphereSettings::fruitMin,true},
+    {"forest_fruit_max",1.f,4.f,0.1f,nullptr,&AtmosphereSettings::fruitMax,true},
+    {"forest_tree_density",0.f,1.f,0.05f,nullptr,&AtmosphereSettings::treeDensity,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -473,7 +480,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     }
     const auto user=UserValue(feature);
     auto normalize=[&](float v){return maximum>minimum?std::clamp((v-minimum)/(maximum-minimum),0.f,1.f):0.f;};
-    const bool percent=(setting.exterior&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain)||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
+    const bool percent=(setting.exterior&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
         feature==OrbitFeature::WaveStrength;
     const float magnitude=setting.exterior?std::abs(live):live;
     display_.value=percent?100.f*magnitude:magnitude;
@@ -773,7 +780,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     if(IsGraphicsChoice(feature)||feature==OrbitFeature::DlssScale){
         display_.shellInfo[3]=display_.graphicsText[0];
     }else{
-        const bool percent=(setting.exterior&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain)||
+        const bool percent=(setting.exterior&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||
             feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||feature==OrbitFeature::WaveStrength;
         const int precision=percent?0:setting.step<.01f?3:setting.step<.1f?2:setting.step<1.f?1:0;
         display_.shellInfo[3]=PackOrbitText(fmt(display_.value,precision)+(percent?"%":(*entry->unit?std::string(" ")+entry->unit:"")));
@@ -840,7 +847,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                 auto& live=atmosphere.*member;
                 const float magnitude=std::abs(live);
                 const float next=std::clamp(setting.minimum+(std::round((magnitude-setting.minimum)/setting.step)+float(direction*count))*setting.step,setting.minimum,setting.maximum);
-                if(feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::FireflyFogGain){
+                if(((feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::FireflyFogGain)||feature>=OrbitFeature::TreeReach)){
                     float target=next;
                     const float factory=FactoryAtmosphere.*member;
                     if(Crossed(live,next,factory))target=factory;
@@ -924,7 +931,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
             }
             if(const auto exterior=Definition(feature).exterior){
                 auto& live=atmosphere.*exterior;
-                if(feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::FireflyFogGain){
+                if(((feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::FireflyFogGain)||feature>=OrbitFeature::TreeReach)){
                     if(steps_<0){
                         live=FactoryAtmosphere.*exterior;
                         profile_.Remember(feature,live);
