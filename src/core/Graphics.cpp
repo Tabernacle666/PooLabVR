@@ -185,6 +185,14 @@ void Graphics::SetAtmosphere(const AtmosphereSettings& settings){
        !std::isfinite(settings.skyHour)||settings.skyHour<0.f||settings.skyHour>24.f)Fail("Invalid sky setting");
     if(!std::isfinite(settings.organicCrystals)||settings.organicCrystals<0.f||settings.organicCrystals>1.f||
        !std::isfinite(settings.organicFog)||settings.organicFog<0.f||settings.organicFog>4.f)Fail("Invalid organic optics");
+    const auto valid=[](float v,float lo,float hi){return std::isfinite(v)&&v>=lo&&v<=hi;};
+    if(!valid(settings.organicFilmOpacity,0.f,PortalFilmLimits::OpacityMax)||
+       !valid(settings.organicFilmRefraction,0.f,PortalFilmLimits::RefractionMax)||
+       !valid(settings.organicFilmPattern,0.f,PortalFilmLimits::PatternMax)||
+       !valid(settings.organicRippleStrength,0.f,PortalFilmLimits::StrengthMax)||
+       !valid(settings.organicRippleDuration,PortalFilmLimits::DurationMin,PortalFilmLimits::DurationMax)||
+       !valid(settings.organicFilmTintR,0.f,1.f)||!valid(settings.organicFilmTintG,0.f,1.f)||
+       !valid(settings.organicFilmTintB,0.f,1.f))Fail("Invalid portal film setting");
     const auto& film=settings.film;
     const float filmValues[]{film.patternSpeed,film.opacity,film.deformation,film.glitter,
         film.glitterWidth,film.waveStrength,film.waveSpeed,film.waveDuration};

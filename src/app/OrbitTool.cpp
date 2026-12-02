@@ -4,6 +4,7 @@
 #include "LocalProfile.h"
 #include "VrInputMapping.h"
 #include "WeatherField.h"
+#include "VehicleInteraction.h"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -113,10 +114,21 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"bigred_lens_gain",0.f,1200.f,25.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::headlampLensGain},
     {"organic_crystals",0.f,1.f,.01f,nullptr,&AtmosphereSettings::organicCrystals,true},
     {"organic_fog",0.f,4.f,.05f,nullptr,&AtmosphereSettings::organicFog,true},
+    {"exit_vehicle_ms",float(VehicleInteraction::ExitMinMs),float(VehicleInteraction::ExitMaxMs),10.f},
+    {"portal_film_opacity",0.f,PortalFilmLimits::OpacityMax,.005f,nullptr,&AtmosphereSettings::organicFilmOpacity,true},
+    {"portal_film_refraction",0.f,PortalFilmLimits::RefractionMax,1.f,nullptr,&AtmosphereSettings::organicFilmRefraction,true},
+    {"portal_film_pattern",0.f,PortalFilmLimits::PatternMax,.1f,nullptr,&AtmosphereSettings::organicFilmPattern,true},
+    {"portal_ripple_strength",0.f,PortalFilmLimits::StrengthMax,.05f,nullptr,&AtmosphereSettings::organicRippleStrength,true},
+    {"portal_ripple_duration",PortalFilmLimits::DurationMin,PortalFilmLimits::DurationMax,.01f,nullptr,&AtmosphereSettings::organicRippleDuration,true},
+    {"portal_film_tint_r",0.f,1.f,.01f,nullptr,&AtmosphereSettings::organicFilmTintR,true},
+    {"portal_film_tint_g",0.f,1.f,.01f,nullptr,&AtmosphereSettings::organicFilmTintG,true},
+    {"portal_film_tint_b",0.f,1.f,.01f,nullptr,&AtmosphereSettings::organicFilmTintB,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
 
+bool IsPortalFilm(OrbitFeature f){return f>=OrbitFeature::PortalOpacity&&f<=OrbitFeature::PortalTintB;}
+bool RawPortalValue(OrbitFeature f){return f==OrbitFeature::PortalRefraction||f==OrbitFeature::PortalPattern||f==OrbitFeature::PortalRippleDuration;}
 bool IsMicroChoice(OrbitFeature feature){return feature>=OrbitFeature::MicroFireflyMode&&feature<=OrbitFeature::MicroOtherMode;}
 uint32_t MicroChoiceIndex(OrbitFeature feature){return uint32_t(feature)-uint32_t(OrbitFeature::MicroFireflyMode);}
 float MicroFactory(OrbitFeature feature){return feature==OrbitFeature::MicroOtherMode?0.f:2.f;}
@@ -310,6 +322,8 @@ void OrbitProfile::RestoreAtmosphere(AtmosphereSettings& atmosphere)const{
         if(const auto member=Settings[i].exterior)
             if(const auto value=Effective(OrbitFeature(i+1u)))atmosphere.*member=*value;
     }
+    if(atmosphere.organicPortalEnabled)for(uint32_t i=uint32_t(OrbitFeature::PortalOpacity);i<=uint32_t(OrbitFeature::PortalTintB);++i)
+        if(const auto value=Effective(OrbitFeature(i)))atmosphere.*Definition(OrbitFeature(i)).exterior=*value;
     if(atmosphere.weatherRain>0.f&&atmosphere.weatherSnow>0.f)atmosphere.weatherSnow=0.f;
     atmosphere.spruceShare=std::min(atmosphere.spruceShare,1.f-atmosphere.firShare);
     atmosphere.broadleafCurveX=std::clamp(atmosphere.broadleafCurveX,1.f,atmosphere.treeReach-1.f);
@@ -339,6 +353,7 @@ void OrbitProfile::RestoreRendering(Graphics& graphics)const{
 
 void OrbitTool::Restore(Graphics& graphics,AtmosphereSettings& atmosphere){
     profile_.RestoreAtmosphere(atmosphere);
+    VehicleInteraction::SetExitMilliseconds(int(std::lround(profile_.Effective(OrbitFeature::ExitVehicle).value_or(float(VehicleInteraction::ExitDefaultMs)))));
     if(bigRed_)for(uint32_t i=1u;i<uint32_t(OrbitFeature::Count);++i)
         if(const auto member=Definition(OrbitFeature(i)).vehicle)
             if(const auto value=profile_.Effective(OrbitFeature(i)))bigRed_->*member=*value;
@@ -528,7 +543,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     uint32_t count=0,selected=0;
     for(uint32_t i=1;i<uint32_t(OrbitFeature::Count);++i){
         const auto feature=OrbitFeature(i);
-        const bool enabled=(feature==OrbitFeature::OrganicCrystals||feature==OrbitFeature::OrganicFog)?atmosphere.organicPortalEnabled:(feature==OrbitFeature::ShaderReordering||IsMicroChoice(feature))?true:Definition(feature).vehicle?bigRed_!=nullptr:feature>=OrbitFeature::WeatherRadius?atmosphere.betaDayNight:
+        const bool enabled=feature==OrbitFeature::ExitVehicle?true:(feature==OrbitFeature::OrganicCrystals||feature==OrbitFeature::OrganicFog||IsPortalFilm(feature))?atmosphere.organicPortalEnabled:(feature==OrbitFeature::ShaderReordering||IsMicroChoice(feature))?true:Definition(feature).vehicle?bigRed_!=nullptr:feature>=OrbitFeature::WeatherRadius?atmosphere.betaDayNight:
             Definition(feature).exterior?atmosphere.forestAtmosphere:
             feature==OrbitFeature::FogDensity?atmosphere.radius>0.f:
             feature==OrbitFeature::DlssScale?logo_:IsGraphicsChoice(feature)||
@@ -563,9 +578,9 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     const float minimum=scaling?dlssMinimum_:setting.minimum;
     const float maximum=feature==OrbitFeature::BroadleafCurveX?atmosphere.treeReach-1.f:setting.maximum;
     const bool discrete=IsGraphicsChoice(feature);
-    const float factory=setting.vehicle?VehicleLab::FactoryBigRed.*setting.vehicle:setting.exterior?FactoryAtmosphere.*setting.exterior:setting.member?FactoryFilm.*setting.member:scaling?1.f:
+    const float factory=feature==OrbitFeature::ExitVehicle?float(VehicleInteraction::ExitDefaultMs):setting.vehicle?VehicleLab::FactoryBigRed.*setting.vehicle:setting.exterior?FactoryAtmosphere.*setting.exterior:setting.member?FactoryFilm.*setting.member:scaling?1.f:
         discrete?(IsMicroChoice(feature)?MicroFactory(feature):feature==OrbitFeature::Antialiasing?float(factoryAntialiasing_):feature==OrbitFeature::SolarVisibility?1.f:0.f):factoryFog_;
-    const float live=setting.vehicle?bigRed_->*setting.vehicle:setting.exterior?atmosphere.*setting.exterior:setting.member?atmosphere.film.*setting.member:
+    const float live=feature==OrbitFeature::ExitVehicle?float(VehicleInteraction::ExitMilliseconds()):setting.vehicle?bigRed_->*setting.vehicle:setting.exterior?atmosphere.*setting.exterior:setting.member?atmosphere.film.*setting.member:
         scaling?pendingDlss_.value_or(dlss.value):discrete?GraphicsChoice(feature,options):atmosphere.density;
     if(setting.exterior&&(!setting.appearance||feature==OrbitFeature::WeatherRain||feature==OrbitFeature::WeatherSnow))display_.graphicsText[0]=PackOrbitText(live>0.f?"ON":"OFF");
     if(feature==OrbitFeature::MoonTint)display_.graphicsText[0]=PackOrbitText(live<.025f?"CENDRE":live>.975f?"BLEU PALE":"CENDRE BLEU");
@@ -593,7 +608,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     }
     const auto user=UserValue(feature);
     auto normalize=[&](float v){return maximum>minimum?std::clamp((v-minimum)/(maximum-minimum),0.f,1.f):0.f;};
-    const bool percent=(setting.exterior&&feature!=OrbitFeature::BroadleafCurveX&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::MicroFireflyRange&&feature!=OrbitFeature::MicroTailRange&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
+    const bool percent=(setting.exterior&&!RawPortalValue(feature)&&feature!=OrbitFeature::BroadleafCurveX&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::MicroFireflyRange&&feature!=OrbitFeature::MicroTailRange&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
         feature==OrbitFeature::WaveStrength;
     const float magnitude=setting.exterior?std::abs(live):live;
     display_.value=percent?100.f*magnitude:magnitude;
@@ -792,7 +807,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         display_.shellRows[i]=PackOrbitText(shell_.Label(first+i));
     display_.shellInfo[0]=PackOrbitText(entry?entry->label:group?group->label:shell_.CurrentRoot().label);
     display_.shellInfo[1]=PackOrbitText(entry?entry->detail:
-        root==0?"MESURES RENDU":root==1?"IMAGE ET GPU":root==2?"MONDE EXTERIEUR":root==4?"MICROFAUNE":root==5?"MECANIQUE":root==6?"FLORE / FPS LIVE":"OBJETS DU MONDE");
+        root==0?"MESURES RENDU":root==1?"IMAGE ET GPU":root==2?"MONDE EXTERIEUR":root==4?"MICROFAUNE":root==5?"MECANIQUE":root==6?"FLORE / FPS LIVE":root==7?"COMMANDES JOUEUR":"OBJETS DU MONDE");
     display_.shellInfo[2]=PackOrbitText(entry?entry->hint:
         shell_.Count()==0?"VIDE / GAUCHE":shell_.Level()==1?"DROITE POUR ENTRER":"GAUCHE / DROITE");
     display_.shellInfo[3]=PackOrbitText(entry?"NON CONNECTE":"");
@@ -864,11 +879,15 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         line(1,"GEAR "+std::string(gears[std::clamp(bigRedTelemetry_.gear,0,6)]));
         line(2,"GAIN "+fmt(display_.shellVehicleState.z,0)+"%");
         line(3,bigRedTelemetry_.running?"MOTEUR ON":"MOTEUR OFF");
+    }else if(root==7){
+        line(0,"HOLD B SORTIE");
+        line(1,std::to_string(VehicleInteraction::ExitMilliseconds())+" MS");
+        line(2,"USINE 1400 MS");line(3,"TOUS VEHICULES");
     }else if(root==6&&category=="PORTAIL"){
         line(0,organicInside_?"DANS PORTAIL":"APERCU PORTAIL");
         line(1,"CRISTAUX "+fmt(100.f*atmosphere.organicCrystals,0)+"%");
         line(2,"FOG "+fmt(100.f*atmosphere.organicFog,0)+"%");
-        line(3,"V18.2 / LIVE");
+        line(3,connected&&IsPortalFilm(feature)?"FILM / LIVE":"V18.2 / LIVE");
     }else if(root==6){
         line(0,"FPS SOUMIS");
         const float fps=historyCount_?gpuHistory_[(historyNext_+unsigned(history_.size())-1u)%unsigned(history_.size())].w:-1.f;
@@ -911,7 +930,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     if(IsGraphicsChoice(feature)||feature==OrbitFeature::DlssScale){
         display_.shellInfo[3]=display_.graphicsText[0];
     }else{
-        const bool percent=(setting.exterior&&feature!=OrbitFeature::BroadleafCurveX&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::MicroFireflyRange&&feature!=OrbitFeature::MicroTailRange&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||
+        const bool percent=(setting.exterior&&!RawPortalValue(feature)&&feature!=OrbitFeature::BroadleafCurveX&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::MicroFireflyRange&&feature!=OrbitFeature::MicroTailRange&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||
             feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||feature==OrbitFeature::WaveStrength;
         const int precision=percent?0:setting.step<.01f?3:setting.step<.1f?2:setting.step<1.f?1:0;
         display_.shellInfo[3]=PackOrbitText(fmt(display_.value,precision)+(percent?"%":(*entry->unit?std::string(" ")+entry->unit:"")));
@@ -950,7 +969,17 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
             const int count=std::abs(steps_)-(snapDirection_==direction?1:0);
             snapDirection_=0;
             if(!count)break;
-            if(const auto member=Definition(feature).vehicle){
+            if(feature==OrbitFeature::ExitVehicle){
+                const int live=VehicleInteraction::ExitMilliseconds();
+                const auto& setting=Definition(feature);
+                const float target=std::clamp(float(live)+float(direction*count)*setting.step,setting.minimum,setting.maximum);
+                float next=target;
+                if(Crossed(float(live),target,float(VehicleInteraction::ExitDefaultMs)))next=float(VehicleInteraction::ExitDefaultMs);
+                if(const auto user=UserValue(feature);user&&Crossed(float(live),target,*user)&&std::abs(*user-live)<=std::abs(next-live))next=*user;
+                if(next!=target)snapDirection_=direction;
+                VehicleInteraction::SetExitMilliseconds(int(std::lround(next)));
+                if(live!=VehicleInteraction::ExitMilliseconds())profile_.Remember(feature,float(VehicleInteraction::ExitMilliseconds()),true);
+            }else if(const auto member=Definition(feature).vehicle){
                 if(!bigRed_)break;
                 const auto& setting=Definition(feature);
                 auto& live=bigRed_->*member;
@@ -1050,6 +1079,13 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
         case OrbitControl::Set:{
             if(feature==OrbitFeature::None)break;
             display_.lastTouched=feature;
+            if(feature==OrbitFeature::ExitVehicle){
+                if(steps_<0)VehicleInteraction::SetExitMilliseconds(VehicleInteraction::ExitDefaultMs);
+                const float live=float(VehicleInteraction::ExitMilliseconds());
+                profile_.Remember(feature,live);
+                saved=profile_.Set(feature,steps_>0?std::optional{live}:std::nullopt);
+                break;
+            }
             if(const auto member=Definition(feature).vehicle){
                 if(!bigRed_)break;
                 auto& live=bigRed_->*member;

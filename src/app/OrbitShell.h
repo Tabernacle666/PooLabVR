@@ -1,5 +1,7 @@
 #pragma once
 #include "PhosphorOrbit.h"
+#include "PortalFilmLimits.h"
+#include "VehicleInteraction.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -161,13 +163,23 @@ inline constexpr Group graphicsGroups[]={{"RESOLUTION",resolution,Optical},{"IMA
 inline constexpr Group weatherGroups[]={{"ATMOSPHERE",atmosphere,Optical},{"WIND",wind,Weather},{"PRECIPITATION",precipitation,Weather},{"SKY",sky,Spatial},{"MEMBRANE",membrane,Wave},{"AUDIO",audio,Wave}};
 inline constexpr Entry portal[]={
     {"CRISTAUX ACTIFS",F::OrganicCrystals,0,100,1,100,Optical,"FACETTES SOURCE","REFRACTION COLOREE","%"},
-    {"FOG",F::OrganicFog,0,400,5,100,Optical,"DENSITE UNIFORME","V18.2 = 100%","%"}};
+    {"FOG",F::OrganicFog,0,400,5,100,Optical,"DENSITE UNIFORME","V18.2 = 100%","%"},
+    {"FILM OPACITY",F::PortalOpacity,0,100*PortalFilmLimits::OpacityMax,.5f,5,Optical,"TRANSMISSION","MEMBRANE LIQUIDE","%"},
+    {"FILM REFRACTION",F::PortalRefraction,0,PortalFilmLimits::RefractionMax,1,8,Optical,"DEPLACEMENT UV","PX REF 2720","PX"},
+    {"FILM SPEED",F::PortalPattern,0,PortalFilmLimits::PatternMax,.1f,.8f,Wave,"ONDE AU REPOS","LIMITE 72 HZ","X"},
+    {"RIPPLE STRENGTH",F::PortalRippleStrength,0,100*PortalFilmLimits::StrengthMax,5,100,Wave,"AMPLITUDE CONTACT","CRETE LIQUIDE","%"},
+    {"RIPPLE DURATION",F::PortalRippleDuration,PortalFilmLimits::DurationMin,PortalFilmLimits::DurationMax,.01f,1.05f,Wave,"DUREE ONDE","HORLOGE X0.4","S"},
+    {"FILM TINT R",F::PortalTintR,0,100,1,100,Optical,"TEINTE ROUGE","GAIN LINEAIRE","%"},
+    {"FILM TINT G",F::PortalTintG,0,100,1,100,Optical,"TEINTE VERTE","GAIN LINEAIRE","%"},
+    {"FILM TINT B",F::PortalTintB,0,100,1,100,Optical,"TEINTE BLEUE","GAIN LINEAIRE","%"}};
+inline constexpr Entry timing[]={{"EXITVEHICULE",F::ExitVehicle,float(VehicleInteraction::ExitMinMs),float(VehicleInteraction::ExitMaxMs),10.f,float(VehicleInteraction::ExitDefaultMs),Overview,"HOLD B / SORTIE","DELAI COMMUN","MS"}};
+inline constexpr Group gameplayGroups[]={{"TIMING",timing,Overview}};
 inline constexpr Group floraGroups[]={{"FORET",forest,Spatial},{"VEGETATION",vegetation,Spatial},{"SOL",std::span<const Entry>{},Optical},{"PORTAIL",portal,Optical}};
 inline constexpr Group editorGroups[]={{"INSPECT",inspect,Geometry},{"TRANSFORM",transform,Geometry},{"MATERIAL",material,Optical},{"BUILDING",building,Geometry},{"PLASTER",plaster,Geometry}};
 inline constexpr Group faunaGroups[]={{"MOUCHE",flies,Spatial},{"LUCIOLE",firefly,Optical}};
 inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry}};
 struct Root {const char* label;std::span<const Group> groups;Visual visual;};
-inline constexpr Root roots[]={{"PERFORMANCE",perfGroups,Dial},{"GRAPHICS",graphicsGroups,Optical},{"WEATHER",weatherGroups,Weather},{"EDITOR",editorGroups,Geometry},{"FAUNE",faunaGroups,Spatial},{"VEHICLES",vehicleGroups,Geometry},{"FLORE",floraGroups,Spatial}};
+inline constexpr Root roots[]={{"PERFORMANCE",perfGroups,Dial},{"GRAPHICS",graphicsGroups,Optical},{"WEATHER",weatherGroups,Weather},{"EDITOR",editorGroups,Geometry},{"FAUNE",faunaGroups,Spatial},{"VEHICLES",vehicleGroups,Geometry},{"FLORE",floraGroups,Spatial},{"GAMEPLAY",gameplayGroups,Overview}};
 class Shell {
     unsigned level_{1},root_{},group_{},cursor_{},view_{};
 public:

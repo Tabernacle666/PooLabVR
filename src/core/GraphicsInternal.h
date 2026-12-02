@@ -1242,6 +1242,9 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     std::array<uint64_t,3> organicSampleFrame{};
     std::array<uint32_t,3> organicSampleMode{};
     UINT64 organicFrequency{};int64_t organicLastSample{};
+    double organicFilmPhase{};
+    float organicFilmLastTime{};
+    bool organicFilmClockValid{};
     void PrepareOrganicConstants(Constants&,const FrameInput&);
     void CollectOrganicSample(Frame&);
     void DrawOrganicSample(ID3D12GraphicsCommandList7*,Frame&,const XRFrame&);

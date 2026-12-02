@@ -7,7 +7,12 @@ namespace OASIS {
 class VehicleInteraction {
 public:
     enum class Event { None, Board, Cancel, Start, Feature, Leave };
-    static constexpr int64_t ExitNs=2'300'000'000ll;
+    static constexpr int ExitDefaultMs=1400,ExitMinMs=50,ExitMaxMs=2000;
+    static void SetExitMilliseconds(int ms) noexcept {exitMilliseconds_=std::clamp(ms,ExitMinMs,ExitMaxMs);}
+    static int ExitMilliseconds() noexcept {return exitMilliseconds_;}
+    static int64_t ExitHoldNs() noexcept {return int64_t(exitMilliseconds_)*1'000'000ll;}
+    // Compatibility with callers using the original factory constant.
+    static constexpr int64_t ExitNs=int64_t(ExitDefaultMs)*1'000'000ll;
     static constexpr float ApproachMeters=1.8f;
     bool Occupied() const noexcept {return occupied_;}
     bool Seated() const noexcept {return seated_;}
@@ -32,7 +37,7 @@ public:
         if(b){
             if(buttonArmed_){
                 if(!bSince_)bSince_=now;
-                if(now-bSince_>=ExitNs){Clear();return Event::Leave;}
+                if(now-bSince_>=ExitHoldNs()){Clear();return Event::Leave;}
             }
         }else{
             const bool shortPress=buttonArmed_&&bSince_!=0;
@@ -43,6 +48,7 @@ public:
         return Event::None;
     }
 private:
+    inline static int exitMilliseconds_=ExitDefaultMs;
     bool occupied_{},seated_{},running_{},requireGripRelease_{},buttonArmed_{};
     float travel_{};
     int64_t bSince_{};

@@ -19,7 +19,7 @@ namespace {
 using Vaisseaux::Vec3;
 using Vaisseaux::Cross;
 
-constexpr int64_t ReadyTime=2'000'000'000, ExitTime=3'000'000'000;
+constexpr int64_t ReadyTime=2'000'000'000;
 constexpr float Degrees=XM_PI/180.f;
 constexpr float Mass=Vaisseaux::Lunaire::DryKg+Vaisseaux::Lunaire::FuelCapacityKg;
 constexpr Vec3 Inertia{1900.,3300.,3600.};
@@ -520,7 +520,7 @@ void ShuttlePilot::ReadInput(const FrameInput& input,const Pose* raw,const VrInp
         exitHeldSince_=0;
     }else if(exitArmed_){
         if(!exitHeldSince_)exitHeldSince_=now;
-        if(now-exitHeldSince_>=ExitTime){Leave();return;}
+        if(now-exitHeldSince_>=VehicleInteraction::ExitHoldNs()){Leave();return;}
     }
     AdjustSettings(input,actions);
     const auto& hands=input.State(actions.handPose).pose;

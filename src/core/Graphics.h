@@ -14,6 +14,7 @@
 #include "MaterialTuning.h"
 #include "Jobs.h"
 #include "RuntimeConfig.h"
+#include "PortalFilmLimits.h"
 namespace OASIS {
 struct GpuProducerCoordinator {
     std::shared_ptr<GpuSubmissionProgress> progress;
@@ -163,6 +164,10 @@ struct AtmosphereSettings {
     float microFireflyRange{.75f},microTailRange{2.5f},microTailNearBoost{1.f},microBarkBoost{2.f};
     std::array<XMFLOAT4,5> weatherCenters{},weatherHalves{};
     float organicCrystals{1.f},organicFog{1.f}; // fraction of transmitting facets; V18.2 fog multiplier
+    // Independent from the historical spherical membrane.
+    float organicFilmOpacity{.05f},organicFilmRefraction{8.f},organicFilmPattern{.8f};
+    float organicRippleStrength{1.f},organicRippleDuration{1.05f};
+    float organicFilmTintR{1.f},organicFilmTintG{1.f},organicFilmTintB{1.f};
     bool organicPortalEnabled{};
     bool betaDayNight{}; // Product-only horizon, local fog and nocturnal sky.
 };

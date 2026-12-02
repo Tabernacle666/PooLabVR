@@ -1,0 +1,7 @@
+# Gameplay timing / portal film live
+
+GAMEPLAY / TIMING / EXITVEHICULE: 50–2000 ms, factory 1400, 10 ms detents. Shared VehicleInteraction reads the configured delay; old standalone shuttle path also reads it. Short B press and grip behavior unchanged. Profile restore and SET/auto-snap.
+
+FLORE / PORTAIL: existing crystals and fog unchanged. New independent liquid film controls: opacity 0..1/1.30 (nonnegative transmission), refraction 0..2720 reference pixels (one screen width), idle speed 0..pi*72/.53 (temporal Nyquist at 72 Hz), ripple gain 0..4/.55 (single crest reaches existing saturation), duration .40/72..(2+.022)/.514 shader seconds (one frame to last intersection of ripple inner edge with the disk), tint RGB 0..1 (attenuation of film glow only). These are engineering ranges derived from current shader, not artistic tuning. Ripple duration still uses 0.40× clock. Default look unchanged; new film settings do not affect legacy spherical membrane or tube interior. Idle phase remains continuous when speed changes. No new GPU pass or allocation. Existing stroke response remains unchanged; ripple strength affects the contact pulses only.
+
+Validation: pull_compile_run.bat beta night; verify B hold at factory and endpoints on Big Red and shuttle, short press, persistent settings after relaunch; verify film sliders from outside and via profile from inside, restore defaults. Compilation and VR not performed in integration environment.

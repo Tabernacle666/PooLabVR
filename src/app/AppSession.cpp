@@ -1622,7 +1622,7 @@ class OrganicMembraneHands {
     std::array<Hand,HandCount> hands_{};
     uint64_t revision_{};
 public:
-    void Update(XRFrame& frame,const MembraneSettings& film,Feedback& feedback,XR& xr,bool enabled){
+    void Update(XRFrame& frame,float rippleDuration,Feedback& feedback,XR& xr,bool enabled){
         const auto& input=frame.input;
         if(input.trackingRevision!=revision_){hands_={};revision_=input.trackingRevision;}
         if(input.organicTubeMode!=1u||!enabled){hands_={};return;}
@@ -1663,7 +1663,7 @@ public:
                 // Slow the complete original ripple envelope, not just its
                 // leading crest. Factory 1.05 s becomes 2.625 real seconds.
                 const double age=(input.time-pulse.time)*WaveClock;
-                if(!pulse.active||age<0.||age>=film.waveDuration){pulse.active=false;continue;}
+                if(!pulse.active||age<0.||age>=rippleDuration){pulse.active=false;continue;}
                 frame.organicHandPulses[hand*2u+i]={pulse.center.x,pulse.center.y,0.f,1.f+float(age)};
             }
         }
@@ -2533,7 +2533,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         int scaleStep=0;
         const auto& actions=StandardVrActions();
         if(frame.input.organicTubeMode==2u){
-            if(feedback)organicMembraneHands.Update(frame,atmosphere.film,*feedback,xr,false);
+            if(feedback)organicMembraneHands.Update(frame,atmosphere.organicRippleDuration,*feedback,xr,false);
             handleMenu(frame.input);
             orbit.SetOrganicContext(true);
             if(!exitInitiated&&!orbit.Apply(graphics,atmosphere))DiagnosticLine("orbit_profil=echec_ecriture\r\n");
@@ -2653,7 +2653,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(feedback&&!automated)feedback->Tick(xr,frame.input);
         if(feedback&&!automated){
             feedback->UpdateShuttle(xr,shuttle,frame.input,aboard&&liveInput,booting,ignition,reversals);
-            if(betaNight)organicMembraneHands.Update(frame,atmosphere.film,*feedback,xr,
+            if(betaNight)organicMembraneHands.Update(frame,atmosphere.organicRippleDuration,*feedback,xr,
                 liveInput&&!aboard&&!groundVehicle&&!climbing&&frame.headValid);
             if(!scene.solarSystem){
                 const auto owner=NearestSpectacle(frame.input.head.p,sphereCount,frame.input.solarTime);
