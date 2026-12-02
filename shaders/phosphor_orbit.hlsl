@@ -347,7 +347,8 @@ float3 ShellPanel(float2 p,float3 green,float3 amber){
     c+=amber*Ink(65u+min(shellMeta.z,25u),(p-float2(457,14))/1.8f);
     const uint kind=shellContext.y;
     const uint feature=(shellContext.z&4u)!=0u?shellContext.z>>8u:0u;
-    const bool graph=kind==1u||shellMeta.z==2u;
+    const bool flora=shellContext.x==6u;
+    const bool graph=kind==1u||(flora?shellMeta.z==1u:shellMeta.z==2u);
     const float2 d=p-float2(328,112);
     if(shellContext.x==6u&&shellMeta.z==0u){
         const float target=metrics.w>0.f?1000.f/metrics.w:72.f;
@@ -368,7 +369,7 @@ float3 ShellPanel(float2 p,float3 green,float3 amber){
         if((shellContext.z&8u)!=0u)c+=amber*Number(p,float2(292,34),shellGpuHistory[79].w,1.25f,1u,false);
         c+=amber*.7f*Number(p,float2(206,178),target,1.15f,0u,false);
         c+=green*.8f*Number(p,float2(375,178),maximum,1.15f,0u,false);
-    }else if(shellMeta.z==1u&&kind!=7u){
+    }else if((flora?shellMeta.z==2u:shellMeta.z==1u)&&kind!=7u){
         c+=green*.5f*Line(p.y-100.f,.55f)*step(208.f,p.x)*step(p.x,448.f);
         c+=green*Word(p,float2(211,66),shellInfo[1],1.75f);
         c+=amber*Word(p,float2(211,116),shellInfo[2],1.45f);

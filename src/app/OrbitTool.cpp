@@ -94,6 +94,8 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"forest_fir_share",0.f,1.f,.05f,nullptr,&AtmosphereSettings::firShare,true},
     {"forest_spruce_share",0.f,1.f,.05f,nullptr,&AtmosphereSettings::spruceShare,true},
     {"forest_fruit_density",0.f,1.f,.05f,nullptr,&AtmosphereSettings::fruitDensity,true},
+    {"broadleaf_fullness",0.f,1.f,.05f,nullptr,&AtmosphereSettings::broadleafFullness,true},
+    {"broadleaf_blade_size",.15f,1.5f,.05f,nullptr,&AtmosphereSettings::broadleafBladeSize,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};

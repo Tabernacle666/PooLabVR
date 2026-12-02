@@ -138,6 +138,7 @@ struct AtmosphereSettings {
     float fruitMax{2.2f};
     float treeDensity{1.f};
     float firShare{},spruceShare{},fruitDensity{1.f};
+    float broadleafFullness{},broadleafBladeSize{1.f};
     float weatherRadius{42.f},weatherIntensity{.18f};
     float weatherRain{},weatherSnow{}; // 0 = off; 0..1 = precipitation density
     float forestFogAltitude{},moonTint{.5f}; // BETA: metres, ash to pale blue

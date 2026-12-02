@@ -40,8 +40,8 @@ class TerrBenchPlantProducer {
     std::array<WorldObject,Understory::ModelCount> fruitSources_{};
     bool prepared_{};
     struct TreeModel {std::array<WorldObject,2> parts{};float radius{};std::array<float,64> lowRadius{};std::vector<XMFLOAT3> barkContact;};
-    std::array<TreeModel,3> trees_{};
-    float firShare_{},spruceShare_{};
+    std::vector<TreeModel> trees_;
+    float firShare_{},spruceShare_{},fullness_{},bladeSize_{1.f};
     float minimum_{},maximum_{},density_{1.f};
     bool distributionDirty_{};
     float ScaleFor(uint32_t seed)const{
@@ -56,6 +56,18 @@ class TerrBenchPlantProducer {
         const float r=BotanicalVariation::Random(seed^0x53504543u);
         return firShare_>=1.f||r<firShare_?0u:firShare_+spruceShare_>=1.f||r<firShare_+spruceShare_?1u:2u;
     }
+    unsigned ModelFor(uint32_t seed)const{
+        const unsigned species=SpeciesFor(seed);
+        if(species!=2u||trees_.size()==3u||(fullness_==0.f&&bladeSize_==1.f))return species;
+        const unsigned full=fullness_>=1.f||(fullness_>0.f&&BotanicalVariation::Random(seed^0x46554c4cu)<fullness_)?1u:0u;
+        unsigned blade=0u;
+        while(blade+1u<BroadleafBladeSizes.size()&&bladeSize_>=BroadleafBladeSizes[blade+1u])++blade;
+        if(blade+1u<BroadleafBladeSizes.size()){
+            const float mix=(bladeSize_-BroadleafBladeSizes[blade])/(BroadleafBladeSizes[blade+1u]-BroadleafBladeSizes[blade]);
+            if(mix>0.f&&BotanicalVariation::Random(seed^0x424c4144u)<mix)++blade;
+        }
+        return BroadleafPaletteIndex(full,blade);
+    }
     std::optional<Specimen> TreeAt(const BuildingCampus& building,TerritorialCatalog::Cell c,unsigned ordinal)const{
         if(ordinal>1u)return {};
         const auto& cat=building.Territory();
@@ -63,7 +75,7 @@ class TerrBenchPlantProducer {
         if(ordinal){
             if(density_<=1.f||(density_<2.f&&BotanicalVariation::Random(seed^0x44454e53u)>=density_-1.f))return {};
         }else if(!Includes(seed))return {};
-        const unsigned species=SpeciesFor(seed);
+        const unsigned species=ModelFor(seed);
         const float scale=ScaleFor(seed);
         const auto pos=cat.Position(c,ordinal?0x54455253u:0x54455252u);
         if(!building.AllowsTree(pos,trees_[species].radius*scale))return {};
@@ -101,9 +113,9 @@ class TerrBenchPlantProducer {
     }
 public:
     explicit TerrBenchPlantProducer(bool fruit):fruit_(fruit),minimum_(fruit?.4f:.35f),maximum_(fruit?2.2f:4.f){}
-    void SetDistribution(float lo,float hi,float density=1.f,float fir=0.f,float spruce=0.f){
-        if(lo==minimum_&&hi==maximum_&&density==density_&&fir==firShare_&&spruce==spruceShare_)return;
-        minimum_=lo;maximum_=hi;density_=density;firShare_=fir;spruceShare_=spruce;distributionDirty_=true;
+    void SetDistribution(float lo,float hi,float density=1.f,float fir=0.f,float spruce=0.f,float fullness=0.f,float bladeSize=1.f){
+        if(lo==minimum_&&hi==maximum_&&density==density_&&fir==firShare_&&spruce==spruceShare_&&fullness==fullness_&&bladeSize==bladeSize_)return;
+        minimum_=lo;maximum_=hi;density_=density;firShare_=fir;spruceShare_=spruce;fullness_=fullness;bladeSize_=bladeSize;distributionDirty_=true;
     }
     void Prepare(SceneData& scene,bool contactSamples=false){
         if(fruit_){
@@ -134,8 +146,9 @@ public:
             prepared_=true;
             return;
         }
-        const auto sources=BuildOrganicTreeSources(scene,1u);
-        const auto envelopes=BuildOrganicTreeEnvelopes(1u);
+        const auto sources=BuildOrganicTreeSources(scene,1u,contactSamples);
+        const auto envelopes=BuildOrganicTreeEnvelopes(1u,contactSamples);
+        trees_.resize(sources.size());
         for(unsigned species=0;species<trees_.size();++species){
             if(sources.size()<=species||envelopes.size()<=species||
                sources[species].parts.size()!=2u||scene.canopy.assemblies.size()<=species)
@@ -170,6 +183,7 @@ public:
         float maxRadius=fruit_?0.f:trees_[2].radius*maximum_;
         if(!fruit_&&firShare_>0.f)maxRadius=std::max(maxRadius,trees_[0].radius*maximum_);
         if(!fruit_&&spruceShare_>0.f)maxRadius=std::max(maxRadius,trees_[1].radius*maximum_);
+        if(!fruit_&&(fullness_!=0.f||bladeSize_!=1.f))for(size_t i=3;i<trees_.size();++i)maxRadius=std::max(maxRadius,trees_[i].radius*maximum_);
         if(fruit_)for(const auto& model:fruitSources_)maxRadius=std::max(maxRadius,model.boundRadius*maximum_);
         const int reach=int(std::ceil((maxRadius+clearance)/float(TerritorialTileMeters)))+1;
         for(int z=-reach;z<=reach;++z)for(int x=-reach;x<=reach;++x){
@@ -322,7 +336,7 @@ public:
     // Same residence distance as the tested vehicle laboratory.
     static constexpr float FreeplayReach=112.f;
     void ConfigureFreeplay(const AtmosphereSettings& a){
-        broadleaf_.SetDistribution(a.treeMin,a.treeMax,a.treeDensity,a.firShare,a.spruceShare);
+        broadleaf_.SetDistribution(a.treeMin,a.treeMax,a.treeDensity,a.firShare,a.spruceShare,a.broadleafFullness,a.broadleafBladeSize);
         fruit_.SetDistribution(a.fruitMin,a.fruitMax,a.fruitDensity);
     }
     bool VehicleSpawnClear(const BuildingCampus& building,XMFLOAT3 p,float radius,float height)const{

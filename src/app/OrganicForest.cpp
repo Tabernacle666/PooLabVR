@@ -341,7 +341,7 @@ CanopyAssembly MakeConifer(CanopyLibrary& library,unsigned seed,bool spruce,cons
     }
     return std::move(tree.assembly);
 }
-CanopyAssembly MakeBroadleaf(CanopyLibrary& library,unsigned seed,const GrowthForm& form){
+CanopyAssembly MakeBroadleaf(CanopyLibrary& library,unsigned seed,const GrowthForm& form,bool bushy=false){
     AssemblyBuilder tree{library,{}};
     const float height=10.7f*form.height*Range(seed,85,0,0,.82f,1.20f);
     const float radius=.46f*form.radius*Range(seed,85,1,0,.70f,1.35f);
@@ -378,7 +378,7 @@ CanopyAssembly MakeBroadleaf(CanopyLibrary& library,unsigned seed,const GrowthFo
             const auto fork=Grow(tree,CanopyPartKind::Branch,at.position,
                 Add(at.position,Add(Scale(at.direction,len*.35f),Scale(delta,.27f))),
                 Add(at.position,delta),std::min(at.radius*.65f,.075f),.005f,8u,3u,at.parent,1.1f);
-            const unsigned shoots=3u+unsigned(Variation(seed,id,j,91)*2.f);
+            const unsigned shoots=3u+unsigned(Variation(seed,id,j,91)*2.f)+(bushy?1u:0u);
             for(unsigned k=0;k<shoots;++k){
                 const int key=int(j*8u+k);
                 const float u=.29f+.68f*(float(k)+Range(seed,id,key,92,.15f,.9f))/float(shoots);
@@ -389,8 +389,9 @@ CanopyAssembly MakeBroadleaf(CanopyLibrary& library,unsigned seed,const GrowthFo
                 const auto twig=Grow(tree,CanopyPartKind::Twig,origin.position,
                     Add(origin.position,Scale(d,.40f)),Add(origin.position,d),
                     std::min(origin.radius*.67f,.017f),.0025f,6u,2u,origin.parent,1.15f);
-                for(unsigned m=0;m<4u;++m){
-                    const auto stalk=twig.At(.22f+.70f*(float(m)+Variation(seed,id,key,100+m))/4.f);
+                const unsigned sprigs=bushy?6u:4u;
+                for(unsigned m=0;m<sprigs;++m){
+                    const auto stalk=twig.At(.22f+.70f*(float(m)+Variation(seed,id,key,100+m))/float(sprigs));
                     const float az=a+((m&1u)?1.f:-1.f)*Range(seed,id,key,110+m,.55f,1.45f);
                     const float sprig=Range(seed,id,key,120+m,.32f,.51f);
                     const auto tip=Add(stalk.position,Add(Scale(Radial(az),sprig),{0,sprig*Range(seed,id,key,130+m,-.16f,.48f),0}));
@@ -420,6 +421,21 @@ CanopyAssembly MakeBroadleaf(CanopyLibrary& library,unsigned seed,const GrowthFo
 }
 CanopyAssembly MakeVariant(CanopyLibrary& library,uint32_t species,uint32_t variation){
     constexpr std::array<uint32_t,3> baseSeeds{0x46495231u,0x53505243u,0x4d41504cu};
+    if(species==2u&&variation>=BroadleafPaletteBase&&variation<BroadleafPaletteBase+8u){
+        const unsigned code=variation-BroadleafPaletteBase;
+        const bool bushy=code>=4u;
+        auto form=GrowthForms[0];
+        if(bushy){form.firstBroadleaf*=.5f;form.branchCount*=1.5f;}
+        auto assembly=MakeBroadleaf(library,baseSeeds[2],form,bushy);
+        const float extent=std::max(1.f,BroadleafBladeSizes[code%4u]);
+        if(extent!=1.f)for(auto& p:assembly.placements){
+            if(library.parts.at(p.part).kind!=CanopyPartKind::Leaves)continue;
+            p.tip=Add(p.root,Scale(Sub(p.tip,p.root),extent));p.radius0*=extent;
+        }
+        assembly.species=species;assembly.variation=variation;assembly.seed=baseSeeds[2];
+        assembly.rigidity=.90f+.20f*Variation(baseSeeds[2],16);
+        return assembly;
+    }
     const auto seed=baseSeeds.at(species)^(variation*0x9e3779b9u);
     const auto& form=GrowthForms[variation%GrowthForms.size()];
     auto assembly=species<2u?MakeConifer(library,seed,species==1u,form):MakeBroadleaf(library,seed,form);
@@ -561,7 +577,8 @@ CanopyLodNode CookStructuralFoliage(const CanopyLibrary& library,const CanopyAss
 }
 // Author the actual alpha/color texture consumed by raster and the OMM baker.
 // Source and hierarchy UV triangles are cooked together in GraphicsFoliageOmm.
-TextureData FoliageAtlas(bool conifer,bool spruce,XMFLOAT3 crown){
+TextureData FoliageAtlas(bool conifer,bool spruce,XMFLOAT3 crown,float bladeScale=1.f){
+    const float extent=std::max(1.f,bladeScale);
     constexpr unsigned N=256;
     TextureData t{};t.width=N;t.height=N;t.format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     std::vector<uint8_t> pixels(size_t(N)*N*4);
@@ -574,16 +591,17 @@ TextureData FoliageAtlas(bool conifer,bool spruce,XMFLOAT3 crown){
         return std::clamp((w-d)*float(N)+.5f,0.f,1.f);
     };
     for(unsigned y=0;y<N;++y)for(unsigned x=0;x<N;++x){
-        const float u=(x+.5f)/N,v=(y+.5f)/N;
+        const float u=extent==1.f?(x+.5f)/N:((x+.5f)/N-.5f)*extent+.5f,v=(y+.5f)/N*extent;
         float alpha=0.f,vein=0.f;
         const unsigned count=conifer?(spruce?13u:12u):7u;
         for(unsigned k=0;k<count;++k){
             const float f=(k+.55f)/float(count);
             const float sign=(k&1u)?1.f:-1.f;
-            const float a=.5f+sign*(conifer?.43f:.40f);
-            const float b=std::min(.98f,f*(conifer?.78f:.70f)+(conifer?.16f:.26f));
             const float base=.04f+f*(conifer?.79f:.69f);
-            const float coverage=leaf(u,v,.5f,base,a,b,conifer?.018f:.105f);
+            const float a=.5f+sign*(conifer?.43f:.40f)*bladeScale;
+            const float originalB=std::min(.98f,f*(conifer?.78f:.70f)+(conifer?.16f:.26f));
+            const float b=bladeScale==1.f?originalB:base+(originalB-base)*bladeScale;
+            const float coverage=leaf(u,v,.5f,base,a,b,(conifer?.018f:.105f)*bladeScale);
             alpha=std::max(alpha,coverage); // unchanged OMM coverage
             if(coverage>0.f){
                 const float dx=a-.5f,dy=b-base,l2=dx*dx+dy*dy;
@@ -844,12 +862,13 @@ CanopyAssembly ImportRecipe(CanopyLibrary& library,BotanicalBake::Recipe&& recip
     return std::move(recipe.assembly);
 }
 }
-std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerSpecies){
-    std::vector<OrganicTreeEnvelope> result(size_t(variantsPerSpecies)*3u);
+std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerSpecies,bool betaPalette){
+    if(betaPalette&&variantsPerSpecies!=1u)Fail("BETA broadleaf palette requires canonical sources");
+    std::vector<OrganicTreeEnvelope> result(size_t(variantsPerSpecies)*3u+(betaPalette?BroadleafPaletteExtra:0u));
     BotanicalBake::Stats stats;
-    for(unsigned v=0;v<variantsPerSpecies;++v)for(unsigned s=0;s<3u;++s){
+    auto prepare=[&](unsigned s,unsigned v,size_t index){
         const auto recipe=LoadRecipe(s,v,stats);
-        auto& out=result[size_t(v)*3u+s];
+        auto& out=result[index];
         for(const auto& part:recipe.assembly.placements){
             // Tubes and sprigs lie inside the convex hull of these endpoint
             // spheres. The extra margin covers structural LOD/wind motion.
@@ -861,12 +880,16 @@ std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerS
             }
         }
         out.radius+=.25f;out.low-=.10f;out.high+=.15f;
-    }
+    };
+    for(unsigned v=0;v<variantsPerSpecies;++v)for(unsigned s=0;s<3u;++s)prepare(s,v,size_t(v)*3u+s);
+    if(betaPalette)for(unsigned code=0;code<8u;++code)if(code!=2u)
+        prepare(2u,BroadleafPaletteBase+code,BroadleafPaletteIndex(code/4u,code%4u));
     return result;
 }
-std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned variantsPerSpecies){
+std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned variantsPerSpecies,bool betaPalette){
     if(!variantsPerSpecies||variantsPerSpecies>UINT32_MAX/3u)Fail("Invalid botanical variant count");
-    const auto count=size_t(variantsPerSpecies)*3u;
+    if(betaPalette&&variantsPerSpecies!=1u)Fail("BETA broadleaf palette requires canonical sources");
+    const auto count=size_t(variantsPerSpecies)*3u+(betaPalette?BroadleafPaletteExtra:0u);
     std::vector<OrganicTreeSource> result(count);
     auto& library=scene.canopy;
     library=CanopyLibrary{};
@@ -878,6 +901,12 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
             library.species[species].assemblies.push_back(uint32_t(library.assemblies.size()));
             library.assemblies.push_back(ImportRecipe(library,LoadRecipe(species,variation,recipes)));
         }
+    if(betaPalette)for(unsigned code=0;code<8u;++code)if(code!=2u){
+        if(library.assemblies.size()!=BroadleafPaletteIndex(code/4u,code%4u))Fail("BETA broadleaf palette order");
+        library.species[2].assemblies.push_back(uint32_t(library.assemblies.size()));
+        library.assemblies.push_back(ImportRecipe(library,LoadRecipe(2u,BroadleafPaletteBase+code,recipes)));
+    }
+    std::array<uint32_t,4> bladeMaterials{};bladeMaterials.fill(Invalid);
     const std::array<XMFLOAT3,3> crowns{{
         {.085f,.205f,.075f},{.075f,.170f,.093f},{.18f,.31f,.095f}
     }};
@@ -973,6 +1002,25 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
             // acceleration keys still distinguish incompatible shapes.
             const auto& canonical=library.assemblies[species];
             bark=canonical.materials[0];foliage=canonical.materials[1];
+        }
+        if(betaPalette&&species==2u&&assembly.variation>=BroadleafPaletteBase){
+            const unsigned blade=(assembly.variation-BroadleafPaletteBase)%4u;
+            if(blade!=2u){
+                if(bladeMaterials[blade]==Invalid){
+                    auto material=scene.materials[foliage];
+                    const auto key=BotanicalBake::Key(L"botanical-atlases","beta-broadleaf-blade-v1/"+std::to_string(blade));
+                    TextureData atlas;
+                    if(!BotanicalBake::Load(key,atlas,atlases,[](const auto& t){return BotanicalBake::Valid(t);})){
+                        atlas=FoliageAtlas(false,false,crowns[2],BroadleafBladeSizes[blade]);
+                        BotanicalBake::Save(key,atlas,atlases);
+                    }
+                    material.albedo=uint32_t(scene.textures.size());
+                    scene.textures.push_back(std::move(atlas));
+                    bladeMaterials[blade]=uint32_t(scene.materials.size());
+                    scene.materials.push_back(material);scene.materialNames.emplace_back("OrganicForest BETA leaf size");
+                }
+                foliage=bladeMaterials[blade];
+            }
         }
         auto& source=result[i];
         source.parts.push_back(AppendGeometry(scene,geometry.parts[0],bark));

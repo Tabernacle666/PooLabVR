@@ -57,6 +57,8 @@ inline constexpr Entry forest[]={
     {"DENSITE",F::TreeDensity,0.f,200.f,5.f,100.f,Spatial,"DENSITE","REGLAGE LIVE","%"},
     {"SAPIN",F::FirShare,0,100,5,0,Spatial,"PART SAPIN","SOLDE FEUILLUS","%"},
     {"EPINETTE",F::SpruceShare,0,100,5,0,Spatial,"PART EPINETTE","SOLDE FEUILLUS","%"},
+    {"FEUILLU TOUFFU",F::BroadleafFullness,0,100,5,0,Spatial,"BRANCHES BASSES","BRANCHES + FEUILLES","%"},
+    {"TAILLE FEUILLES",F::BroadleafBladeSize,15,150,5,100,Spatial,"FEUILLE / FEUILLU","TAILLE LAME","%"},
     {"GRIS BRUME",F::ForestFogTone,0,100,5,50,Optical,"TEINTE BRUME","CLAIR / SOMBRE","%"},
     {"CONTRASTE BRUME",F::ForestFogContrast,0,100,5,75,Optical,"CONTRASTE","DOUX / MARQUE","%"},
     {"ROSEE",F::ForestDew,0,100,5,35,Optical,"HUMIDITE","FEUILLES","%"},
@@ -173,7 +175,7 @@ public:
         return CurrentRoot().visual;
     }
     unsigned ViewCount()const{
-        return RootIndex()==5u?2u:Kind()==Dial||Kind()==Graph?2u:RootIndex()==1u?3u:2u; // Views are context-owned; no hardcoded global AUX cycle.
+        return RootIndex()==6u?3u:RootIndex()==5u?2u:Kind()==Dial||Kind()==Graph?2u:RootIndex()==1u?3u:2u; // Views are context-owned; no hardcoded global AUX cycle.
     }
     const char* Label(unsigned i)const{
         if(level_==1)return roots[i].label;
