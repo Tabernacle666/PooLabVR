@@ -743,6 +743,8 @@ float Halton(uint32_t index,uint32_t base){
         c.forestFogBinding={forestFogTexture==Invalid?Invalid:Physical(textures[forestFogTexture].descriptor),
             uint32_t(std::lround(100.f*atmosphere.forestBarkSpecular)),
             betaSky?uint32_t(std::lround(100.f*std::clamp(atmosphere.forestFogAltitude,0.f,4.f))):0u,0u};
+        c.lightbeamOptics=visualFrame.lightbeamOptics;c.lightbeamAim=visualFrame.lightbeamAim;
+        std::memcpy(c.lightbeamHeat,visualFrame.lightbeamHeat.data(),sizeof(c.lightbeamHeat));
         if(betaSky){
             c.shuttleRainCycle={xr.input.shuttleRainPhase,0.f,0.f,0.f};
             std::copy(xr.input.aviationBeacons.begin(),xr.input.aviationBeacons.end(),c.aviationBeacons);
@@ -750,6 +752,7 @@ float Halton(uint32_t index,uint32_t base){
                 const auto i=lamp.id-0x75003100u;
                 c.shuttleLamp[i]={lamp.position.x,lamp.position.y,lamp.position.z,lamp.power/10500.f};
                 c.shuttleLampAxis[i]={lamp.direction.x,lamp.direction.y,lamp.direction.z,lamp.outerCos};
+                if(i==0u)c.shuttleLampRange.x=lamp.radius;else c.shuttleLampRange.y=lamp.radius;
             }
             c.shuttleWashAxis=xr.input.shuttleWashAxis;
             for(size_t i=0;i<4;++i)c.shuttleWash[i]=xr.input.shuttleWash[i];

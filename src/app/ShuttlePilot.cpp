@@ -10,6 +10,8 @@
 #include <fstream>
 #include <string_view>
 #include <utility>
+#include <iomanip>
+#include <limits>
 
 namespace OASIS {
 void DiagnosticLine(const char*) noexcept;
@@ -95,6 +97,14 @@ void ShuttlePilot::LoadSettings(const std::filesystem::path& path) {
             if(ProfileInt(text,selected))craft_=std::clamp(selected,1,2);
             return;
         }
+        if(!factory&&(key=="lightbeam_focus_m"||key=="lightbeam_width_deg")){
+            float v{};const auto result=std::from_chars(text.data(),text.data()+text.size(),v);
+            if(result.ec==std::errc{}&&result.ptr==text.data()+text.size()&&std::isfinite(v)&&v>0.f){
+                if(key=="lightbeam_focus_m"&&std::isfinite(v*2.f))beamFocus_=v;
+                if(key=="lightbeam_width_deg"&&v<180.f)beamWidth_=v;
+            }
+            return;
+        }
         int value{};
         if(!ProfileInt(text,value))return;
         for(size_t i=0;i<settings.size();++i){
@@ -124,6 +134,8 @@ bool ShuttlePilot::SaveSettings() {
             if(factoryReady_)out<<"factory."<<option.key<<'='<<factorySettings_[i]<<'\n';
         }
         out<<"vaisseau="<<craft_<<'\n';
+        out<<std::setprecision(std::numeric_limits<float>::max_digits10)
+           <<"lightbeam_focus_m="<<beamFocus_<<'\n'<<"lightbeam_width_deg="<<beamWidth_<<'\n';
     }))settingsDirty_=false;
     return saved&&(!settingsDirty_||settingsPath_.empty());
 }
@@ -145,7 +157,7 @@ void ShuttlePilot::Board(const Pose& head) {
     eye.y+=(seatPosition_-8.f)*SeatStepMetres;
     const auto origin=Sub(head.p,TransformDirection(eye,rotation));
     XMStoreFloat4x4(&modelToTracking_,rotation*XMMatrixTranslation(origin.x,origin.y,origin.z));
-    occupied_=true;
+    occupied_=true;CancelBeam();beamValid_=false;
     map_.periodSeconds=Vaisseaux::Lunaire::MapPeriodSeconds;
     exitArmed_=false;
     exitHeldSince_=0;
@@ -162,7 +174,7 @@ void ShuttlePilot::Board(const Pose& head) {
 }
 
 void ShuttlePilot::Leave() {
-    occupied_=avionics_=false;
+    occupied_=avionics_=false;CancelBeam();beamValid_=false;
     wake_.Clear();
     dustTravel_=0.f;
     rotorDirection_={};
@@ -281,22 +293,59 @@ Vaisseaux::HandDemand ShuttlePilot::HandAxes(const PoseActionState& hand,uint32_
             Shape(twist*(slot==0?1.:-1.),30.*Degrees,deadZone_)};
 }
 
+void ShuttlePilot::CancelBeam() noexcept {beamAssist_=false;beamNeutral_=beamTime_=0;beamMoved_=false;}
+void ShuttlePilot::InitBeam(){
+    if(beamValid_||!HasValidWorldPose())return;
+    beamTarget_=TransformPoint({beamFocus_,0,0},ModelToWorld());beamValid_=true;
+}
+void ShuttlePilot::ReadBeam(const FrameInput& input,const VrInputActions& actions){
+    InitBeam();const auto now=input.targetDisplayTime;
+    const float dt=beamTime_&&now>beamTime_&&now-beamTime_<=250'000'000?float(double(now-beamTime_)*1.e-9):0.f;
+    if(!dt){beamNeutral_=0;beamAssist_=false;}beamTime_=now;
+    const auto& s=input.State(actions.shuttleOptions);
+    const auto stick=input.Vector(actions.shuttleOptions);
+    const auto& hands=input.State(actions.handPose).pose;
+    const bool grips=hands[0].tracked&&hands[1].tracked&&input.Analog(actions.grab,0)>=.65f&&input.Analog(actions.grab,1)>=.65f;
+    bool manual=false;
+    for(const auto& h:demand_.hands)manual|=std::max({std::abs(h.longitudinal),std::abs(h.lateral),std::abs(h.vertical)})>.025;
+    if(!(s.active[0]||s.active[1])||!beamValid_||!Ready()||!SeatReached()){CancelBeam();return;}
+    if(std::hypot(stick.x,stick.y)>.12f){
+        beamAssist_=false;beamNeutral_=0;beamMoved_=true;
+        const auto root=ModelToWorld();
+        const auto p=TransformPoint(beamTarget_,XMMatrixInverse(nullptr,root));
+        const float az=std::clamp(std::atan2(-p.z,p.x)+stick.x*dt*.9f,-XM_PIDIV4,XM_PIDIV4);
+        const float el=std::clamp(std::atan2(p.y,std::hypot(p.x,p.z))+stick.y*dt*.9f,-std::atan(.5f),std::atan(.5f));
+        const auto target=TransformPoint(Scale({std::cos(el)*std::cos(az),std::sin(el),-std::cos(el)*std::sin(az)},beamFocus_),root);
+        if(std::isfinite(target.x)&&std::isfinite(target.y)&&std::isfinite(target.z))beamTarget_=target;
+        return;
+    }
+    if(!grips||manual||!beamMoved_){beamAssist_=false;beamNeutral_=0;return;}
+    if(!beamNeutral_)beamNeutral_=now;
+    if(!beamAssist_&&now-beamNeutral_>=250'000'000&&Length(velocity_)<=.25f)beamAssist_=true;
+}
 void ShuttlePilot::ReadOptions(const FrameInput& input,const VrInputActions& actions) {
     if(!input.focused||!avionics_){
         mixStickLatched_=true;
-        factoryConfirmUntil_=0.;
+        factoryConfirmUntil_=0.;CancelBeam();
         return;
     }
     if(input.Pressed(actions.shuttleOptionsPage)){
-        if(optionPage_==OptionPage::Haptics&&materialProfiles_)optionPage_=OptionPage::Materials;
+        if(optionPage_==OptionPage::Haptics)optionPage_=materialProfiles_?OptionPage::Materials:OptionPage::Factory;
         else if(optionPage_==OptionPage::Materials)optionPage_=OptionPage::Factory;
-        else optionPage_=OptionPage((uint32_t(optionPage_)+1u)%4u);
+        else if(optionPage_==OptionPage::Factory)optionPage_=OptionPage::Lightbeam;
+        else if(optionPage_==OptionPage::Lightbeam)optionPage_=OptionPage::Optics;
+        else if(optionPage_==OptionPage::Optics)optionPage_=OptionPage::Mix;
+        else optionPage_=OptionPage(uint32_t(optionPage_)+1u);
+        CancelBeam();
+        if(optionPage_==OptionPage::Lightbeam||optionPage_==OptionPage::Optics)InitBeam();
+        else beamValid_=false;
         optionField_=0;
         mixStickLatched_=true;
         factoryConfirmUntil_=0.;
         menuChanged_=true;
         return;
     }
+    if(optionPage_==OptionPage::Lightbeam){ReadBeam(input,actions);return;}
     const bool click=input.Pressed(actions.shuttleMixReset,1u);
     if(optionPage_==OptionPage::Factory){
         factoryBlink_=std::fmod(input.time,1.)<.5;
@@ -323,6 +372,26 @@ void ShuttlePilot::ReadOptions(const FrameInput& input,const VrInputActions& act
     if(step)mixStickLatched_=true;
     const bool vertical=step&&std::abs(stick.y)>std::abs(stick.x);
     const int direction=stick.x>0.f?1:-1;
+    if(optionPage_==OptionPage::Optics){
+        InitBeam();
+        if(vertical){optionField_=1-optionField_;menuChanged_=true;return;}
+        if(click||step){
+            auto& v=optionField_?beamWidth_:beamFocus_;
+            const float next=click?(optionField_?5.f:15.f):v*(direction>0?1.1f:1.f/1.1f);
+            if(std::isfinite(next)&&next>0.f&&(optionField_?next<180.f:std::isfinite(next*2.f))){
+                if(!optionField_&&beamValid_){
+                    const auto origin=TransformPoint({0,0,0},ModelToWorld());
+                    auto delta=Sub(beamTarget_,origin);
+                    if(Length(delta)<1.e-5f)delta=TransformDirection({1,0,0},ModelToWorld());
+                    const auto p=Add(origin,Scale(Unit(delta),next));
+                    if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z))return;
+                    beamTarget_=p;
+                }
+                v=next;settingsDirty_=menuChanged_=true;
+            }
+        }
+        return;
+    }
     if(optionPage_==OptionPage::Mix){
         if(vertical){
             const int count=int(Mixer::Count);
@@ -485,6 +554,47 @@ void ShuttlePilot::ReadInput(const FrameInput& input,const Pose* raw,const VrInp
     }
 }
 
+void ShuttlePilot::AllocateBeam(Vaisseaux::FlightDemand& demand,FXMMATRIX rotation,XMFLOAT3 origin,double density) const{
+    if(!beamAssist_||!demand.powered)return;
+    const auto inverse=XMMatrixTranspose(rotation);
+    const auto p=TransformDirection(Sub(beamTarget_,origin),inverse);
+    if(Length(p)<1.e-4f)return;
+    const auto up=TransformDirection({0,1,0},inverse);
+    const double yaw=std::atan2(double(p.z),double(p.x));
+    const double pitch=std::atan2(double(p.y),std::hypot(double(p.x),double(p.z)));
+    const double roll=-std::atan2(double(up.z),double(up.y));
+    const Vec3 torque{Inertia.x*(.65*roll-1.8*angularVelocity_.x),Inertia.y*(-.85*pitch-2.*angularVelocity_.y),Inertia.z*(.85*yaw-1.7*angularVelocity_.z)};
+    const auto speed=TransformDirection(velocity_,inverse);
+    const double fx=-Mass*.6*speed.x,fz=-Mass*.6*speed.y;
+    const auto curveForce=[](const Vaisseaux::PowerCurve& curve,double x){
+        for(size_t i=1;i<curve.size();++i)if(x<=curve[i].rpmFraction){
+            const auto& a=curve[i-1];const auto& b=curve[i];
+            return std::lerp(a.forceN,b.forceN,(x-a.rpmFraction)/(b.rpmFraction-a.rpmFraction));
+        }return curve.back().forceN;
+    };
+    const auto invert=[](double force,const auto& evaluate){
+        if(force<=0.)return 0.;double lo=0.,hi=1.;
+        for(int i=0;i<12;++i){const double mid=(lo+hi)*.5;if(evaluate(mid)<force)lo=mid;else hi=mid;}
+        return (lo+hi)*.5;
+    };
+    demand.independent=true;
+    const auto& fan=propulsion_.fan;
+    for(size_t i=0;i<Vaisseaux::Lunaire::Mounts.size();++i){
+        const auto& m=Vaisseaux::Lunaire::Mounts[i];auto& cmd=demand.devices[i];cmd={};
+        if(m.organ==Vaisseaux::Organ::Reactor){
+            const double force=.5*fx-torque.z*m.positionMetres.y/(2.*1.32*1.32);
+            cmd.longitudinal=m.direction*invert(std::max(0.,force*m.direction),[&](double x){return curveForce(propulsion_.reactor.curve,x);});
+        }else{
+            const double force=.25*fz+torque.x*m.positionMetres.y/(4.*1.32*1.32)-torque.y*m.positionMetres.x/(4.*.76*.76);
+            cmd.vertical=std::copysign(invert(std::abs(force),[&](double x){
+                const double rpm=std::lerp(fan.idleRpm,fan.maxRpm,x);
+                const double lift=std::sin(x*fan.pitchMaxRad)/std::sin(fan.pitchMaxRad);
+                return lift*(curveForce(fan.curve,rpm/fan.maxRpm)*density/fan.referenceDensityKgM3+
+                    fan.vacuumGasMaxN*x*(1.-std::min(1.,density/fan.referenceDensityKgM3)));
+            }),force);
+        }
+    }
+}
 VrTravel ShuttlePilot::Advance(double seconds,SolarPassage& passage,const Pose& previousHead) {
     if(!Active()||seconds<=0.||(unifiedMode_&&!Ready()))return {};
     auto model=XMLoadFloat4x4(&modelToTracking_);
@@ -511,6 +621,10 @@ VrTravel ShuttlePilot::Advance(double seconds,SolarPassage& passage,const Pose& 
         const auto forward=TransformDirection({1.f,0.f,0.f},toFrame);
         const auto up=TransformDirection({0.f,1.f,0.f},toFrame);
         demand.longitudinalSpeedMps=Dot(velocity_,forward);
+        if(beamAssist_){
+            const auto root=model*passage.TrackingToFrame(previousHead);
+            AllocateBeam(demand,toFrame,Add(TransformPoint({0,0,0},root),translation),density);
+        }
         const auto wrench=Vaisseaux::StepPropulsion(propulsion_,Vaisseaux::Lunaire::Mounts,
             demand,density,Centre,dt,devices_,loads_);
         const auto acceleration=TransformDirection(ModelDirection(wrench.forceN*(1./Mass)),toFrame);
@@ -530,7 +644,7 @@ VrTravel ShuttlePilot::Advance(double seconds,SolarPassage& passage,const Pose& 
         // Trim the fore/aft centre-of-mass offset without removing the commanded lift bias.
         const Vec3 trim{0.,Centre.x*wrench.forceN.z,0.};
         const auto torque=wrench.torqueNm-trim-Cross(angularVelocity_,momentum);
-        angularVelocity_=angularVelocity_*std::exp(-(1.4+8.*demand.liftBalance)*dt)+
+        angularVelocity_=angularVelocity_*std::exp(-(1.4+8.*(demand.independent?0.:demand.liftBalance))*dt)+
             Vec3{torque.x/Inertia.x,torque.y/Inertia.y,torque.z/Inertia.z}*dt;
         const double rate=std::sqrt(angularVelocity_.x*angularVelocity_.x+
                                     angularVelocity_.y*angularVelocity_.y+angularVelocity_.z*angularVelocity_.z);
@@ -701,7 +815,8 @@ uint32_t ShuttlePilot::DisplayData(uint32_t page) const noexcept {
         const auto channel=uint32_t(mixer_);
         // Group, field and value are decoded by FeedbackPanel in shuttle_crt.hlsli.
         payload=uint32_t(optionPage_)<<18u;
-        if(optionPage_==OptionPage::Mix)payload|=channel|(uint32_t(mix_[channel])<<3u);
+        if(optionPage_==OptionPage::Lightbeam||optionPage_==OptionPage::Optics)payload|=0u;
+        else if(optionPage_==OptionPage::Mix)payload|=channel|(uint32_t(mix_[channel])<<3u);
         else if(optionPage_==OptionPage::Factory)
             payload|=uint32_t(factoryBlink_)|(uint32_t(factoryConfirmUntil_>0.)<<1u)|(uint32_t(factoryDoneUntil_>0.)<<2u);
         else if(optionPage_==OptionPage::Materials&&materialProfiles_){

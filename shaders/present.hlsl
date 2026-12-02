@@ -729,7 +729,7 @@ Present Tonemap(Out i){
         // Bounded, near-field scatter from the two narrow roof beams. The
         // opaque scene depth clips the interval; no volumetric pass/grid.
         [branch]if(shuttleLamp[0].w+shuttleLamp[1].w>0.f){
-            const float endBeam=min(segmentMeters,36.f);
+            const float endBeam=min(segmentMeters,max(shuttleLampRange.x,shuttleLampRange.y));
             float scatter=0.f;
             [unroll]for(uint j=0u;j<4u;++j){
                 const float d=endBeam*(float(j)+.5f)/4.f;

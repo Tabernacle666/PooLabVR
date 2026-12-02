@@ -34,6 +34,14 @@ public:
     float NightTrim() const noexcept {return .01f*nightTrim_;}
     float NightHeadlights() const noexcept {return .01f*nightHeadlights_;}
     uint32_t Craft() const noexcept {return uint32_t(craft_);}
+    bool LightbeamVision() const noexcept {return Active()&&AvionicsOn()&&optionPage_==OptionPage::Lightbeam;}
+    bool LightbeamOptics() const noexcept {return Active()&&AvionicsOn()&&optionPage_==OptionPage::Optics;}
+    bool LightbeamActive() const noexcept {return (LightbeamVision()||LightbeamOptics())&&beamValid_;}
+    XMFLOAT3 BeamTarget() const noexcept {return beamTarget_;}
+    float BeamFocus() const noexcept {return beamFocus_;}
+    float BeamWidth() const noexcept {return beamWidth_;}
+    unsigned BeamState() const noexcept {return beamAssist_?2u:beamNeutral_?1u:0u;}
+    unsigned BeamField() const noexcept {return unsigned(optionField_);}
 
     void ReadInput(const FrameInput&,const Pose*,const VrInputActions&,bool nearSeat=false);
     void SetUnifiedInteraction(bool enabled) noexcept {unifiedMode_=enabled;}
@@ -81,7 +89,15 @@ private:
     bool occupied_{},exitArmed_{},ignition_{},hasAlignedSince_{},requireUpright_{true};
     Power power_{Power::Off};
     bool avionics_{},mixStickLatched_{},menuChanged_{};
-    enum class OptionPage : uint32_t {Mix,Audio,Haptics,Factory,Materials};
+    enum class OptionPage : uint32_t {Mix,Audio,Haptics,Factory,Materials,Lightbeam,Optics};
+    float beamFocus_{15.f},beamWidth_{5.f};
+    XMFLOAT3 beamTarget_{};
+    bool beamValid_{},beamAssist_{},beamMoved_{};
+    int64_t beamNeutral_{},beamTime_{};
+    void InitBeam();
+    void CancelBeam() noexcept;
+    void ReadBeam(const FrameInput&,const VrInputActions&);
+    void AllocateBeam(Vaisseaux::FlightDemand&,FXMMATRIX,XMFLOAT3,double) const;
     OptionPage optionPage_{};
     int optionField_{};
     uint32_t optionCue_{},materialSlot_{};

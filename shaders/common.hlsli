@@ -238,6 +238,8 @@ cbuffer Frame:register(b0){
     float4 organicFilmAnimation,organicFilmOptics,organicFilmTint;
     float4 organicHandPulses[4],organicStrokeStart[2],organicStrokeEnd[2];
     float4 aviationBeacons[5];
+    float4 lightbeamOptics,lightbeamAim,shuttleLampRange;
+    uint4 lightbeamHeat[32];
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];
     float4 dlssJitter;

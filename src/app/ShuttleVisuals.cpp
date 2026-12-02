@@ -368,6 +368,30 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
         (occupied&&pilot.SeatReached()?pilot.ModelToWorld():pilot.ParkedRoot(input.solarTime)):
         (occupied?pilot.ModelToWorld():XMMatrixScaling(u,u,u)*XMMatrixRotationY(-XM_PIDIV2)*
         XMMatrixTranslation(parking.x,parking.y,parking.z)*oasisToCosmos);
+    if(pilot.LightbeamVision()||pilot.LightbeamOptics()){
+        scene.lightbeamOptics={pilot.BeamFocus(),pilot.BeamWidth(),float(pilot.BeamField()),float(pilot.BeamState())};
+        const auto inv=XMMatrixInverse(nullptr,root);
+        const auto aim=TransformPoint(pilot.BeamTarget(),inv);
+        const float front=std::max(.001f,aim.x);
+        scene.lightbeamAim={-aim.z/front,2.f*aim.y/front,aim.x>0.f?1.f:0.f,0.f};
+        if(pilot.LightbeamVision()){
+            std::array<unsigned,512> heat{};
+            for(const auto& light:scene.lights){
+                if((light.flags&2u)!=0u||light.power<=0.f)continue;
+                const auto p=TransformPoint(light.position,inv);
+                if(p.x<=.01f)continue;
+                const float sx=(-p.z/p.x*.5f+.5f)*32.f,sy=(.5f-p.y/p.x)*16.f;
+                if(!(sx>=-2.f&&sx<34.f&&sy>=-2.f&&sy<18.f))continue;
+                const unsigned value=unsigned(std::clamp(std::log1p(light.power/(1.f+Dot(p,p)))*45.f,0.f,255.f));
+                const int x=int(std::floor(sx)),y=int(std::floor(sy));
+                for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx){
+                    const int px=x+dx,py=y+dy;if(px<0||px>=32||py<0||py>=16)continue;
+                    auto& cell=heat[py*32+px];cell=std::max(cell,value/unsigned(1+dx*dx+dy*dy));
+                }
+            }
+            for(unsigned i=0;i<heat.size();++i)scene.lightbeamHeat[i/4]|=heat[i]<<((i%4)*8);
+        }
+    }
     uint32_t id=FirstId;
     auto append=[&](RenderObject object,FXMMATRIX transform,bool crt=false,uint32_t page=0u,uint32_t stableId=Invalid){
         XMVECTOR scale,rotation,position;
@@ -473,9 +497,11 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
             auto lamp=mapDot_;lamp.material=lampMaterial_;
             append(lamp,XMMatrixScaling(1.f,.035f,.070f)*XMMatrixTranslation(local.x,local.y,local.z)*root,false,0u,FirstRoofLampId+side);
             SceneLight light{};light.id=0x75003100u+side;light.position=TransformPoint(Add(local,{.018f,0,0}),root);
-            light.direction=Unit(TransformDirection({1.f,-.105f,0.f},root));light.radius=36.f;
+            light.direction=pilot.LightbeamActive()?Unit(Sub(pilot.BeamTarget(),light.position)):Unit(TransformDirection({1.f,-.105f,0.f},root));
+            light.radius=pilot.LightbeamActive()?std::max(36.f,pilot.BeamFocus()*2.f):36.f;
             light.color={.82f,.92f,1.f};light.power=10500.f*pilot.NightHeadlights();
-            light.outerCos=std::cos(outer);light.innerCos=std::cos(outer*.72f);light.flags=4u;
+            const float aperture=pilot.LightbeamActive()?XMConvertToRadians(pilot.BeamWidth()*.5f):outer;
+            light.outerCos=std::min(std::cos(aperture),std::nextafter(1.f,0.f));light.innerCos=std::max(light.outerCos,std::cos(aperture*.72f));light.flags=4u;
             scene.lights.push_back(light);
         }
         scene.lightCount=uint32_t(scene.lights.size());

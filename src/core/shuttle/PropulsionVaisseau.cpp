@@ -173,6 +173,7 @@ Wrench StepPropulsion(const PropulsionProfile& profile, std::span<const Mount> m
         !std::isfinite(atmosphericDensityKgM3) || !Finite(centreOfMassMetres))
         throw std::invalid_argument("Vaisseau: pas ou référentiel invalide");
 
+    if(demand.independent&&mounts.size()>demand.devices.size())throw std::invalid_argument("Independent propulsion command count");
     Wrench result{};
     const double density = std::max(0.0, atmosphericDensityKgM3);
     std::array<unsigned, 2> fanPositions{};
@@ -193,9 +194,9 @@ Wrench StepPropulsion(const PropulsionProfile& profile, std::span<const Mount> m
     for (std::size_t i = 0; i < mounts.size(); ++i) {
         const auto& mount = mounts[i];
         const unsigned side = mount.side == Side::Left ? 0u : 1u;
-        const auto& hand = demand.hands[side];
+        const auto& hand = demand.independent?demand.devices[i]:demand.hands[side];
         const double frontShare = fore[side];
-        const double share = fanPositions[side] != 3u ? 1.0 :
+        const double share = demand.independent||fanPositions[side] != 3u ? 1.0 :
             (mount.positionMetres.x >= centreOfMassMetres.x ? frontShare : 1.0 - frontShare) /
             std::max(frontShare, 1.0 - frontShare);
         auto& load = loads[i];

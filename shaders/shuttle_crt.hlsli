@@ -154,9 +154,57 @@ float3 MaterialsPanel(float2 p,uint payload,float3 ink,float3 amber){
     return result;
 }
 
+float BeamHeatCell(int2 cell){
+    cell=clamp(cell,int2(0,0),int2(31,15));
+    const uint index=uint(cell.y*32+cell.x);
+    const uint word=lightbeamHeat[index/16u][(index/4u)%4u];
+    return float((word>>((index%4u)*8u))&255u)/255.f;
+}
+float BeamNumber(float2 p,float2 origin,float value){
+    int exponent=int(floor(log10(max(value,1.e-37f))));
+    int digits=int(round(value/pow(10.f,float(exponent))*100.f));
+    if(digits>=1000){digits/=10;exponent++;}
+    float2 q=(p-origin)/1.7f;
+    if(any(q<0.f)||q.x>=48.f||q.y>=7.f)return 0.f;
+    uint cell=uint(q.x)/6u,ch=32u;
+    if(cell==0u)ch=48u+uint(digits/100)%10u;
+    if(cell==1u)ch=46u;
+    if(cell==2u)ch=48u+uint(digits/10)%10u;
+    if(cell==3u)ch=48u+uint(digits)%10u;
+    if(cell==4u)ch=69u;
+    if(cell==5u)ch=exponent<0?45u:43u;
+    if(cell==6u)ch=48u+uint(abs(exponent)/10)%10u;
+    if(cell==7u)ch=48u+uint(abs(exponent))%10u;
+    return Ink(ch,float2(q.x-6.f*cell,q.y));
+}
+float3 LightbeamPanel(float2 p,uint page){
+    const float3 ink=float3(.48f,.85f,.54f),hot=float3(.92f,1.f,.90f);
+    if(page==6u){
+        float3 c=ink*Word(p,float2(9,8),uint4(0x4847494cu,0x41454254u,0x504f204du,0x53434954u),1.8f);
+        c+=(lightbeamOptics.z==0.f?hot:ink)*Word(p,float2(9,44),uint4(0x55434f46u,0x4d2053u,0x0u,0x0u),1.8f);
+        c+=(lightbeamOptics.z==1.f?hot:ink)*Word(p,float2(9,76),uint4(0x54444957u,0x45442048u,0x47u,0x0u),1.8f);
+        c+=hot*(BeamNumber(p,float2(143,44),lightbeamOptics.x)+BeamNumber(p,float2(143,76),lightbeamOptics.y));
+        c+=ink*.6f*Word(p,float2(9,108),uint4(0x53204455u,0x43454c45u,0x524c2054u,0x54455320u),1.5f);
+        return c;
+    }
+    float2 q=(p-float2(0,16))/float2(256,96)*float2(32,16)-.5f;
+    int2 cell=int2(floor(q));float2 t=frac(q);
+    float heat=lerp(lerp(BeamHeatCell(cell),BeamHeatCell(cell+int2(1,0)),t.x),lerp(BeamHeatCell(cell+int2(0,1)),BeamHeatCell(cell+int2(1,1)),t.x),t.y);
+    float3 c=(p.y>=16.f&&p.y<112.f)?lerp(float3(.014,.025,.017),hot,heat):0.f;
+    const float2 center=float2(128,64),delta=abs(p-center);
+    if((delta.x<.7f&&delta.y>3.f&&delta.y<12.f)||(delta.y<.7f&&delta.x>3.f&&delta.x<12.f))c+=ink;
+    if(lightbeamAim.z>0.f){
+        float2 target=center+clamp(lightbeamAim.xy,-1.f,1.f)*float2(128,-48);
+        c+=ink*(1.f-smoothstep(.5f,1.3f,abs(length(p-target)-6.f)));
+    }
+    c+=ink*Word(p,float2(8,3),uint4(0x4847494cu,0x41454254u,0x5249204du,0x0u),1.6f);
+    uint4 status=lightbeamOptics.w>1.5f?uint4(0x45434552u,0x5245544eu,0x0u,0x0u):lightbeamOptics.w>.5f?uint4(0x54494157u,0x30353220u,0x534du,0x0u):uint4(0x554e414du,0x4c41u,0x0u,0x0u);
+    c+=ink*Word(p,float2(8,115),status,1.55f);return c;
+}
 float3 FeedbackPanel(float2 p,uint payload,float3 ink,float3 amber){
     // Matches ShuttlePilot::DisplayData for the right-hand CRT.
     const uint page=payload>>18u;
+    if(page==5u||page==6u)return LightbeamPanel(p,page);
     if(page==4u)return MaterialsPanel(p,payload,ink,amber);
     if(page==0u)return MixerPanel(p,payload,ink,amber);
     if(page==3u){
