@@ -381,8 +381,8 @@ float3 ShellPanel(float2 p,float3 green,float3 amber){
                 level*lerp(1.f-t,1.f-log(1.f+9.f*t)/log(10.f),slope);
             c+=green*.15f*(Line(frac((p.y-43.f)/33.f)*33.f,.6f)+Line(frac((p.x-202.f)/63.f)*63.f,.6f));
             c+=green*Line(p.y-(175.f-132.f*saturate(w)),1.2f);
-            const float2 point=float2(202.f+252.f*pivot,175.f-132.f*level);
-            c+=amber*(.35f*Line(p.x-point.x,.6f)+Line(length(p-point)-4.f,1.f));
+            const float2 curvePivot=float2(202.f+252.f*pivot,175.f-132.f*level);
+            c+=amber*(.35f*Line(p.x-curvePivot.x,.6f)+Line(length(p-curvePivot)-4.f,1.f));
         }
         c+=green*.8f*Number(p,float2(206,34),100.f,1.2f,0u,false);
         c+=amber*Number(p,float2(297,34),curve.y,1.2f,0u,false);
@@ -452,7 +452,7 @@ float3 ShellPanel(float2 p,float3 green,float3 amber){
                 const float4 a=shellVehicleGraph[j],b=shellVehicleGraph[j+1u];
                 const float4 v=lerp(a,b,saturate(x-j));
                 c+=green*.18f*(Line(frac((p.y-43.f)/33.f)*33.f,.6f)+Line(frac((p.x-202.f)/42.f)*42.f,.6f));
-                if(volume||a.x>=0.f&&b.x>=0.f){
+                if(volume||(a.x>=0.f&&b.x>=0.f)){
                     const float y=175.f-132.f*saturate(volume?v.y/500.f:v.x/7800.f);
                     c+=green*Line(p.y-y,1.4f);
                 }
