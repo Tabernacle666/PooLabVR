@@ -90,7 +90,10 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"forest_tree_max",1.f,6.f,0.1f,nullptr,&AtmosphereSettings::treeMax,true},
     {"forest_fruit_min",0.1f,1.f,0.05f,nullptr,&AtmosphereSettings::fruitMin,true},
     {"forest_fruit_max",1.f,4.f,0.1f,nullptr,&AtmosphereSettings::fruitMax,true},
-    {"forest_tree_density",0.f,1.f,0.05f,nullptr,&AtmosphereSettings::treeDensity,true},
+    {"forest_tree_density",0.f,2.f,.05f,nullptr,&AtmosphereSettings::treeDensity,true},
+    {"forest_fir_share",0.f,1.f,.05f,nullptr,&AtmosphereSettings::firShare,true},
+    {"forest_spruce_share",0.f,1.f,.05f,nullptr,&AtmosphereSettings::spruceShare,true},
+    {"forest_fruit_density",0.f,1.f,.05f,nullptr,&AtmosphereSettings::fruitDensity,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -243,6 +246,7 @@ void OrbitProfile::RestoreAtmosphere(AtmosphereSettings& atmosphere)const{
             if(const auto value=Effective(OrbitFeature(i+1u)))atmosphere.*member=*value;
     }
     if(atmosphere.weatherRain>0.f&&atmosphere.weatherSnow>0.f)atmosphere.weatherSnow=0.f;
+    atmosphere.spruceShare=std::min(atmosphere.spruceShare,1.f-atmosphere.firShare);
     if(atmosphere.radius<=0.f)return;
     if(const auto density=Effective(OrbitFeature::FogDensity))atmosphere.density=*density;
     if(!atmosphere.membrane)return;
@@ -415,7 +419,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
         dlssMinimum_=dlss.minimum;
         dlssMaximum_=dlss.maximum;
     }
-    display_.features=0u;
+    display_.features.reset();
     std::array<OrbitFeature,OrbitFeatureCount> active{};
     uint32_t count=0,selected=0;
     for(uint32_t i=1;i<uint32_t(OrbitFeature::Count);++i){
@@ -433,7 +437,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     // The selected leaf, not the former flat-list cursor, owns all live operations.
     const auto* entry=shell_.CurrentEntry();
     display_.selected=entry&&KnownFeature(entry->feature)&&
-        (display_.features&OrbitFeatureBit(entry->feature))?entry->feature:OrbitFeature::None;
+        (display_.features&OrbitFeatureBit(entry->feature)).any()?entry->feature:OrbitFeature::None;
     display_.rows=display_.rowsHigh=0u;
     const uint32_t first=std::min(selected,count>OrbitVisibleRows?count-OrbitVisibleRows:0u);
     for(uint32_t i=0;i<OrbitVisibleRows&&first+i<count;++i){
@@ -747,7 +751,9 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         line(0,"FPS SOUMIS");
         const float fps=historyCount_?gpuHistory_[(historyNext_+unsigned(history_.size())-1u)%unsigned(history_.size())].w:-1.f;
         line(1,fps>=0.f?fmt(fps,1):"-");
-        line(2,"TRI MG2");line(3,std::to_string(forestTriangles_));
+        if(feature==OrbitFeature::FirShare||feature==OrbitFeature::SpruceShare){
+            line(2,"FEUILLUS %");line(3,fmt(100.f*std::max(0.f,1.f-atmosphere.firShare-atmosphere.spruceShare),0));
+        }else{line(2,"TRI MG2");line(3,std::to_string(forestTriangles_));}
     }else if(root==4){
         line(0,category=="MOUCHE"?"ESSAIM UNIQUE":"10 LUCIOLES");
         line(1,connected?"LIVE":"SELECT");
@@ -814,11 +820,11 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
         case OrbitControl::Select:{
             const int direction=steps_>0?1:-1;
             int index=int(feature)-1;
-            for(int i=0;display_.features&&i<std::abs(steps_);++i){
+            for(int i=0;display_.features.any()&&i<std::abs(steps_);++i){
                 do{index=(index+direction+int(OrbitFeatureCount))%int(OrbitFeatureCount);}
-                while(!(display_.features&OrbitFeatureBit(OrbitFeature(index+1))));
+                while((display_.features&OrbitFeatureBit(OrbitFeature(index+1))).none());
             }
-            if(display_.features)display_.selected=OrbitFeature(index+1);
+            if(display_.features.any())display_.selected=OrbitFeature(index+1);
             break;
         }
         case OrbitControl::Adjust:{
@@ -853,6 +859,8 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                     if(Crossed(live,next,factory))target=factory;
                     if(const auto user=UserValue(feature);user&&Crossed(live,next,*user)&&
                        std::abs(*user-live)<=std::abs(target-live))target=*user;
+                    if(feature==OrbitFeature::FirShare)target=std::min(target,1.f-atmosphere.spruceShare);
+                    if(feature==OrbitFeature::SpruceShare)target=std::min(target,1.f-atmosphere.firShare);
                     if(target!=next)snapDirection_=direction;
                     if(target!=live){
                         live=target;profile_.Remember(feature,live);

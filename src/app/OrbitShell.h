@@ -54,12 +54,15 @@ inline constexpr Entry forest[]={
     {"DISTANCE",F::TreeReach,20.f,300.f,5.f,112.f,Spatial,"DISTANCE","REGLAGE LIVE","M"},
     {"TAILLE MIN",F::TreeMin,0.1f,1.f,0.05f,0.35f,Spatial,"TAILLE MIN","REGLAGE LIVE","X"},
     {"TAILLE MAX",F::TreeMax,1.f,6.f,0.1f,4.f,Spatial,"TAILLE MAX","REGLAGE LIVE","X"},
-    {"DENSITE",F::TreeDensity,0.f,100.f,5.f,100.f,Spatial,"DENSITE","REGLAGE LIVE","%"},
+    {"DENSITE",F::TreeDensity,0.f,200.f,5.f,100.f,Spatial,"DENSITE","REGLAGE LIVE","%"},
+    {"SAPIN",F::FirShare,0,100,5,0,Spatial,"PART SAPIN","SOLDE FEUILLUS","%"},
+    {"EPINETTE",F::SpruceShare,0,100,5,0,Spatial,"PART EPINETTE","SOLDE FEUILLUS","%"},
     {"GRIS BRUME",F::ForestFogTone,0,100,5,50,Optical,"TEINTE BRUME","CLAIR / SOMBRE","%"},
     {"CONTRASTE BRUME",F::ForestFogContrast,0,100,5,75,Optical,"CONTRASTE","DOUX / MARQUE","%"},
     {"ROSEE",F::ForestDew,0,100,5,35,Optical,"HUMIDITE","FEUILLES","%"},
     {"BARK SPECULAR",F::ForestBarkSpecular,0,100,5,20,Optical,"REFLET ECORCE","SEC / HUMIDE","%"}};
 inline constexpr Entry vegetation[]={
+    {"DENSITE",F::FruitDensity,0,100,5,100,Spatial,"OCCUPATION TUILE","REGLAGE LIVE","%"},
     {"DISTANCE",F::FruitReach,20.f,300.f,5.f,112.f,Spatial,"DISTANCE","REGLAGE LIVE","M"},
     {"TAILLE MIN",F::FruitMin,0.1f,1.f,0.05f,0.4f,Spatial,"TAILLE MIN","REGLAGE LIVE","X"},
     {"TAILLE MAX",F::FruitMax,1.f,4.f,0.1f,2.2f,Spatial,"TAILLE MAX","REGLAGE LIVE","X"}

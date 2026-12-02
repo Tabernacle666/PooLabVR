@@ -1,6 +1,7 @@
 #pragma once
 #include "Core.h"
 #include <optional>
+#include <bitset>
 
 namespace OASIS {
 enum class OrbitControl : uint32_t { None, Select, Adjust, Color, Set, Aux=10 };
@@ -8,13 +9,12 @@ enum class OrbitFeature : uint32_t {
     None, FogDensity, DlssScale, PatternSpeed, Opacity, Deformation,
     Glitter, GlitterWidth, WaveStrength, WaveSpeed, WaveDuration,
     SceneReflections, Antialiasing, PeripheralShading, SolarVisibility,
-    ForestFog, ForestDew, ForestInsects, ForestFogTone, ForestFogContrast, ForestBarkSpecular, WeatherRadius, WeatherIntensity, WeatherRain, WeatherSnow, ForestFogAltitude, MoonTint, WeatherCycle, WindVolume, RainVolume, AudioTail, SkyCycle, SkyHour, FlySize, FlyHeight, FireflyDuty, FireflyPower, FireflySurfaceRadius, FireflyFogRadius, FireflySurfaceGain, FireflyFogGain, BigRedIdle, BigRedInertia, BigRedTorque, BigRedClutch, BigRedShiftDip, BigRedMisfireLow, BigRedMisfireHigh, BigRedHeadlamp, BigRedTail, BigRedBrake, BigRedVolumeX1, BigRedVolumeY1, BigRedVolumeX2, BigRedVolumeY2, BigRedVolumeX3, BigRedVolumeY3, TreeReach, FruitReach, TreeMin, TreeMax, FruitMin, FruitMax, TreeDensity, Count
+    ForestFog, ForestDew, ForestInsects, ForestFogTone, ForestFogContrast, ForestBarkSpecular, WeatherRadius, WeatherIntensity, WeatherRain, WeatherSnow, ForestFogAltitude, MoonTint, WeatherCycle, WindVolume, RainVolume, AudioTail, SkyCycle, SkyHour, FlySize, FlyHeight, FireflyDuty, FireflyPower, FireflySurfaceRadius, FireflyFogRadius, FireflySurfaceGain, FireflyFogGain, BigRedIdle, BigRedInertia, BigRedTorque, BigRedClutch, BigRedShiftDip, BigRedMisfireLow, BigRedMisfireHigh, BigRedHeadlamp, BigRedTail, BigRedBrake, BigRedVolumeX1, BigRedVolumeY1, BigRedVolumeX2, BigRedVolumeY2, BigRedVolumeX3, BigRedVolumeY3, TreeReach, FruitReach, TreeMin, TreeMax, FruitMin, FruitMax, TreeDensity, FirShare, SpruceShare, FruitDensity, Count
 };
 inline constexpr uint32_t OrbitFeatureCount=uint32_t(OrbitFeature::Count)-1u;
 inline constexpr uint32_t OrbitVisibleRows=8u;
-static_assert(uint32_t(OrbitFeature::Count)<=64u);
-
-constexpr uint64_t OrbitFeatureBit(OrbitFeature feature){return uint64_t{1}<<uint32_t(feature);}
+using OrbitFeatureMask=std::bitset<uint32_t(OrbitFeature::Count)>;
+inline OrbitFeatureMask OrbitFeatureBit(OrbitFeature feature){OrbitFeatureMask bits;bits.set(uint32_t(feature));return bits;}
 
 struct OrbitControlZone {
     OrbitControl control;
@@ -33,7 +33,7 @@ inline constexpr std::array<OrbitControlZone,5> OrbitControlZones{{
 }};
 
 struct OrbitDisplay {
-    uint64_t features{};
+    OrbitFeatureMask features{};
     uint32_t rows{},rowsHigh{},color{};
     OrbitFeature selected{},lastTouched{};
     OrbitControl hover{},locked{};

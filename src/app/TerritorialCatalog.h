@@ -31,7 +31,7 @@ public:
     // A canopy pair has one logical plant and two consecutive routes.
     struct Recipe {
         std::array<WorldObject,4> routes{};
-        uint32_t count{},assembly{Invalid};
+        uint32_t count{},assembly{Invalid},secondAssembly{Invalid};
     };
     struct Delta {size_t admitted{},retired{},retained{},cellsVisited{};};
 private:
@@ -157,8 +157,10 @@ public:
             unsigned live=0;
             for(uint32_t sub=0;sub<4u;++sub)live+=world.RenderId(Identity(producer,c,sub))!=Invalid;
             if(live){
-                if(canopy&&(live!=2u||world.RenderId(Identity(producer,c,1u))==Invalid||
-                            !world.FindCanopyPlant(Identity(producer,c))))
+                if(canopy&&((live!=2u&&live!=4u)||world.RenderId(Identity(producer,c,1u))==Invalid||
+                            !world.FindCanopyPlant(Identity(producer,c))||
+                            (live==4u&&!world.FindCanopyPlant(Identity(producer,c,2u)))||
+                            (live==2u&&world.RenderId(Identity(producer,c,2u))!=Invalid)))
                     Fail("TERR-02 incomplete resident canopy pair");
                 if(!canopy&&(live!=1u||world.RenderId(Identity(producer,c,0u))==Invalid))
                     Fail("TERR-05 invalid resident low-vegetation route");
@@ -166,10 +168,10 @@ public:
             }
             const Recipe recipe=build(c);
             if(!recipe.count)return; // e.g. footprint exclusion
-            if(recipe.count>recipe.routes.size()||(canopy&&(recipe.count!=2u||recipe.assembly==Invalid))||
+            if(recipe.count>recipe.routes.size()||(canopy&&((recipe.count!=2u&&recipe.count!=4u)||recipe.assembly==Invalid||(recipe.count==4u&&recipe.secondAssembly==Invalid)))||
                (!canopy&&recipe.count!=1u))
                 Fail("TERR-02 invalid shared source recipe");
-            if(canopy)assemblies.push_back(recipe.assembly);
+            if(canopy){assemblies.push_back(recipe.assembly);if(recipe.count==4u)assemblies.push_back(recipe.secondAssembly);}
             for(uint32_t sub=0;sub<recipe.count;++sub){
                 objects.push_back(recipe.routes[sub]);ids.push_back(Identity(producer,c,sub));
             }
