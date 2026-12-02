@@ -535,6 +535,8 @@ float Halton(uint32_t index,uint32_t base){
             !cutWorkSubmitted&&!cutActive&&
             !hybridDepth&&MsaaSamples==1u&&prismProfile<5u&&
             solarVisibilityMode==SceneSolarVisibility::Adaptive;
+        const bool solarRayGenActive=solarSamplesActive&&solarRayGenRequested&&solarRayGenState&&solarRayGenTable;
+        const D3D12_BARRIER_SYNC solarSync=solarRayGenActive?(D3D12_BARRIER_SYNC_COMPUTE_SHADING|D3D12_BARRIER_SYNC_RAYTRACING):D3D12_BARRIER_SYNC_COMPUTE_SHADING;
         // Only the ordinary split-depth path is extended. Diagnostic bypass,
         // MSAA and hybrid depth preserve their original behavior.
         const bool rasterActive=splitDepth&&!hybridDepth&&rasterOcclusionPSO&&MsaaSamples==1u&&
@@ -2203,7 +2205,7 @@ float Halton(uint32_t index,uint32_t base){
                 D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_ACCESS_SHADER_RESOURCE|D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT);
             auto solarOutputBarrier=[&]{
                 D3D12_TEXTURE_BARRIER barrier{};
-                barrier.SyncBefore=barrier.SyncAfter=D3D12_BARRIER_SYNC_COMPUTE_SHADING;
+                barrier.SyncBefore=barrier.SyncAfter=solarSync;
                 barrier.AccessBefore=barrier.AccessAfter=D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
                 barrier.LayoutBefore=barrier.LayoutAfter=D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS;
                 barrier.pResource=solarSamples.resource.Get();
@@ -2213,8 +2215,24 @@ float Halton(uint32_t index,uint32_t base){
             };
             solarOutputBarrier();
             auto dispatchEye=[&](uint32_t eye){
+                l->SetPipelineState(solarSamplesPSO.Get());
                 l->SetComputeRoot32BitConstant(1,eye,1u);
+                l->SetComputeRoot32BitConstant(1,solarRayGenActive?1u:0u,4u);
                 l->ExecuteIndirect(dispatchIndirect.Get(),1u,solarTileWork.Get(),uint64_t(eye)*16u+4u,nullptr,0u);
+                if(solarRayGenActive){
+                    solarOutputBarrier();
+                    if(opticalSample)BBarrier(l,f.opticalStats.Get(),solarSync,solarSync,
+                        D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+                    l->SetPipelineState1(solarRayGenState.Get());
+                    D3D12_DISPATCH_RAYS_DESC rays{};
+                    rays.RayGenerationShaderRecord={solarRayGenTable->GetGPUVirtualAddress(),D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES};
+                    rays.Width=renderWidth;rays.Height=renderHeight;rays.Depth=1u;
+                    l->DispatchRays(&rays);
+                    solarOutputBarrier();
+                    if(opticalSample)BBarrier(l,f.opticalStats.Get(),solarSync,solarSync,
+                        D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+                }
+                l->SetComputeRoot32BitConstant(1,0u,4u);
             };
             l->SetPipelineState(solarSamplesPSO.Get());dispatchEye(0u);
             if(viewCount>1u){
@@ -2224,7 +2242,7 @@ float Halton(uint32_t index,uint32_t base){
                 solarOutputBarrier();
                 l->SetPipelineState(solarSpatialBuildPSO.Get());
                 l->Dispatch((renderWidth+15u)/16u,(renderHeight+15u)/16u,1u);
-                BBarrier(l,solarSpatial.Get(),D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+                BBarrier(l,solarSpatial.Get(),D3D12_BARRIER_SYNC_COMPUTE_SHADING,solarSync,
                     D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
                 l->SetPipelineState(solarSamplesPSO.Get());
                 for(uint32_t eye=1u;eye<viewCount;++eye)dispatchEye(eye);
@@ -2236,24 +2254,24 @@ float Halton(uint32_t index,uint32_t base){
                 waitRayBuild(solarNode);
                 frameGraph.Dependency(solarNode,opaqueNode);
                 if(solarTemporal)useTexture(solarNode,solarHistory[solarPrevious],GraphMode::Read,
-                    D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
+                    D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,solarSync,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
                 useTexture(solarNode,solarReceivers,GraphMode::Read,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,
-                    D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
+                    solarSync,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
                 useTexture(solarNode,depth,GraphMode::Read,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,
-                    D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
-                useBuffer(solarNode,solarTileWork.Get(),GraphMode::ReadWrite,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_SYNC_COMPUTE_SHADING|D3D12_BARRIER_SYNC_EXECUTE_INDIRECT,D3D12_BARRIER_ACCESS_SHADER_RESOURCE|D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT);
+                    solarSync,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
+                useBuffer(solarNode,solarTileWork.Get(),GraphMode::ReadWrite,solarSync,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,solarSync|D3D12_BARRIER_SYNC_EXECUTE_INDIRECT,D3D12_BARRIER_ACCESS_SHADER_RESOURCE|D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT);
         useBuffer(solarNode,solarSpatial.Get(),GraphMode::ReadWrite,
-                    D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
-                    D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+                    solarSync,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+                    solarSync,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
                 useTexture(solarNode,solarSamples,GraphMode::ReadWrite,D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS,
-                    D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
-                useBuffer(solarNode,f.tlas.Get(),GraphMode::Read,D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+                    solarSync,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+                useBuffer(solarNode,f.tlas.Get(),GraphMode::Read,solarSync,
                     D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ,
-                    D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ);
+                    solarSync,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ);
                 for(auto* source:{materials.Get(),f.rayInstanceMap.Get(),f.worldInstances.Get(),f.publishedInstances.Get()})
-                    if(source)useBuffer(solarNode,source,GraphMode::Read,D3D12_BARRIER_SYNC_COMPUTE_SHADING,
-                        D3D12_BARRIER_ACCESS_SHADER_RESOURCE,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
-                useTileSources(solarNode,D3D12_BARRIER_SYNC_COMPUTE_SHADING);
+                    if(source)useBuffer(solarNode,source,GraphMode::Read,solarSync,
+                        D3D12_BARRIER_ACCESS_SHADER_RESOURCE,solarSync,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
+                useTileSources(solarNode,solarSync);
                 for(auto node:{opaqueNode,opaqueTileNode,opaqueTailNode}){
                     useTexture(node,solarSamples,GraphMode::Read,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,
                         D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
@@ -2263,8 +2281,8 @@ float Halton(uint32_t index,uint32_t base){
                 if(opticalSample){
                     frameGraph.Dependency(clearOptical,solarNode);
                     useBuffer(solarNode,f.opticalStats.Get(),GraphMode::ReadWrite,
-                        D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
-                        D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+                        solarSync,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+                        solarSync,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
                 }
             }
             if(opticalSample){

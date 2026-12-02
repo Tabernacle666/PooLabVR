@@ -215,6 +215,20 @@ shader(solar_samples.hlsl SolarTileFinalizeMain ${OASIS_SOLAR_PROFILE})
 shader(solar_samples.hlsl SolarSamplesMain ${OASIS_SOLAR_PROFILE})
 shader(solar_samples.hlsl SolarSpatialClearMain ${OASIS_SOLAR_PROFILE})
 shader(solar_samples.hlsl SolarSpatialBuildMain ${OASIS_SOLAR_PROFILE})
+# SER-01: standard DXR 1.2 experimental RayGen; preview retains compute.
+if(NOT OASIS_MG2_PREVIEW)
+    set(solar_raygen_output "${SHADER_DIR}/SolarFallbackRayGen.cso")
+    add_custom_command(OUTPUT "${solar_raygen_output}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${SHADER_DIR}"
+        COMMAND "${DXC_EXE}" -T lib_6_9 -exports SolarFallbackRayGen -HV 2021
+            -D OASIS_MSAA_SAMPLES=${OASIS_MSAA_SAMPLES} -O3 -Zpr
+            -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders" -Fo "${solar_raygen_output}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/solar_fallback_raygen.hlsl"
+        DEPENDS shaders/solar_fallback_raygen.hlsl shaders/solar_samples.hlsl
+            shaders/solar_visibility.hlsli shaders/common.hlsli shaders/impact_shared.hlsli
+            src/core/GpuInstanceVisual.h VERBATIM)
+    list(APPEND SHADER_OUTPUTS "${solar_raygen_output}")
+endif()
 shader(compute.hlsl MergeReflection cs_6_6)
 shader(fxaa.hlsl FxaaMain cs_6_6)
 shader(vrs.hlsl BuildShadingRateImage cs_6_6)

@@ -926,6 +926,10 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     DescriptorHandle solarTileWorkSRV,solarTileWorkUAV;
     ComPtr<ID3D12PipelineState> solarTileResetPSO,solarTileCompactPSO,solarTileFinalizePSO;
     ComPtr<ID3D12PipelineState> solarSamplesPSO,solarSpatialClearPSO,solarSpatialBuildPSO;
+    bool solarRayGenRequested{};
+    ComPtr<ID3D12StateObject> solarRayGenState;
+    ComPtr<ID3D12Resource> solarRayGenTable;
+    void PrepareSolarRayGen();
     std::array<TextureResource,2> history,historyDepth;
     uint32_t width{},height{},viewCount{},renderWidth{},renderHeight{},renderMips{},mips{},clustersCount{};DXGI_FORMAT colorFormat{};
     uint32_t hdrRTV{},hdrResolvedRTV{Invalid},reflectionsRTV{},depthDSV{},depthReadDSV{},shadowDSV{};DescriptorHandle depthSRV,hierarchySRV,hdrResolvedSRV,hdrResolvedUAV,reflectionsResolvedSRV,shadowSRV;std::vector<DescriptorHandle> hierarchyUAV;std::array<DescriptorHandle,2> historySRV{},historyUAV{},historyDepthSRV{},historyDepthUAV{};

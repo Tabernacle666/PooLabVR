@@ -93,6 +93,54 @@ void DiagnosticLine(const char*) noexcept;
 
     std::vector<std::byte> Graphics::Impl::Shader(const wchar_t* name){std::wstring path=L"shaders/";path+=name;path+=L".cso";return ReadBytes(AssetPath(path.c_str()));}
 
+    void Graphics::Impl::PrepareSolarRayGen(){
+        if(!solarRayGenRequested||solarRayGenState)return;
+#if OASIS_MG2_PREVIEW
+        DiagnosticLine("ser01_raygen=unsupported_cluster_preview\r\n");
+        solarRayGenRequested=false;
+#else
+        const auto bytes=Shader(L"SolarFallbackRayGen");
+        D3D12_EXPORT_DESC entry{L"SolarFallbackRayGen",nullptr,D3D12_EXPORT_FLAG_NONE};
+        D3D12_DXIL_LIBRARY_DESC libraryDesc{{bytes.data(),bytes.size()},1u,&entry};
+        D3D12_GLOBAL_ROOT_SIGNATURE signature{root.Get()};
+        D3D12_RAYTRACING_SHADER_CONFIG shaderConfig{0u,8u};
+        D3D12_RAYTRACING_PIPELINE_CONFIG1 pipelineConfig{1u,D3D12_RAYTRACING_PIPELINE_FLAG_NONE};
+        const D3D12_STATE_SUBOBJECT objects[]={
+            {D3D12_STATE_SUBOBJECT_TYPE_DXIL_LIBRARY,&libraryDesc},
+            {D3D12_STATE_SUBOBJECT_TYPE_GLOBAL_ROOT_SIGNATURE,&signature},
+            {D3D12_STATE_SUBOBJECT_TYPE_RAYTRACING_SHADER_CONFIG,&shaderConfig},
+            {D3D12_STATE_SUBOBJECT_TYPE_RAYTRACING_PIPELINE_CONFIG1,&pipelineConfig}};
+        const D3D12_STATE_OBJECT_DESC desc{D3D12_STATE_OBJECT_TYPE_RAYTRACING_PIPELINE,UINT(std::size(objects)),objects};
+        ComPtr<ID3D12StateObject> state;
+        if(FAILED(device->CreateStateObject(&desc,IID_PPV_ARGS(&state)))){
+            DiagnosticLine("ser01_raygen=state_object_failed_fallback_compute\r\n");
+            solarRayGenRequested=false;return;
+        }
+        ComPtr<ID3D12StateObjectProperties> properties;
+        if(FAILED(state.As(&properties))){
+            DiagnosticLine("ser01_raygen=properties_failed_fallback_compute\r\n");
+            solarRayGenRequested=false;return;
+        }
+        const void* identifier=properties->GetShaderIdentifier(L"SolarFallbackRayGen");
+        if(!identifier){
+            DiagnosticLine("ser01_raygen=identifier_failed_fallback_compute\r\n");
+            solarRayGenRequested=false;return;
+        }
+        auto table=Host(D3D12_RAYTRACING_SHADER_TABLE_BYTE_ALIGNMENT,D3D12_HEAP_TYPE_UPLOAD);
+        void* mapped{};const D3D12_RANGE read{0,0};
+        if(FAILED(table->Map(0,&read,&mapped))){
+            DiagnosticLine("ser01_raygen=table_map_failed_fallback_compute\r\n");
+            solarRayGenRequested=false;return;
+        }
+        memset(mapped,0,D3D12_RAYTRACING_SHADER_TABLE_BYTE_ALIGNMENT);
+        memcpy(mapped,identifier,D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES);
+        table->Unmap(0,nullptr);
+        solarRayGenTable=std::move(table);solarRayGenState=std::move(state);
+        solarRayGenState->SetName(L"SER-01 Solar fallback RayGen");
+        DiagnosticLine("ser01_raygen=ready_reorder_off\r\n");
+#endif
+    }
+
     void Graphics::Impl::Pipelines(){
         const auto vs=Shader(L"Fullscreen"),tone=Shader(L"Tonemap");
         std::array<D3D12_VIEW_INSTANCE_LOCATION,MaxViews> locations{};
@@ -257,6 +305,7 @@ void DiagnosticLine(const char*) noexcept;
          cs(L"SolarTileFinalizeMain",solarTileFinalizePSO);
          cs(L"SolarSpatialClearMain",solarSpatialClearPSO);
          cs(L"SolarSpatialBuildMain",solarSpatialBuildPSO);
+        PrepareSolarRayGen();
          cs(L"LightBvhRefitParents",lightBvhParentsPSO);cs(L"DenoiseMain",denoisePSO);cs(L"MergeReflection",mergeReflectionPSO);cs(L"FxaaMain",fxaaPSO);cs(L"DeformMain",deformPSO);cs(L"DeformBoundsMain",deformBoundsPSO);cs(L"HotDataMain",hotDataPSO);cs(L"RayBuildMain",rayBuildPSO);cs(L"PtlasPackMain",ptlasPackPSO);cs(L"RayMapFillMain",rayMapFillPSO);
         // Prepare the cut PSOs at scene startup, never on the first VR trigger.
         EnsureCutPipelines();
@@ -279,6 +328,8 @@ void DiagnosticLine(const char*) noexcept;
         if(!adapter)Fail("No hardware DXGI adapter");InitializeDevice();
     }
     void Graphics::Impl::InitializeDevice(){
+        wchar_t serMode[8]{};
+        solarRayGenRequested=GetEnvironmentVariableW(L"OASIS_SER_ARCH",serMode,DWORD(std::size(serMode)))==1u&&serMode[0]==L'1';
         wchar_t depthMode[16]{};
         const auto depthModeLength=GetEnvironmentVariableW(L"OASIS_DEPTH_MODE",depthMode,DWORD(std::size(depthMode)));
         if(depthModeLength&&depthModeLength<std::size(depthMode)){

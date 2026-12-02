@@ -27,6 +27,7 @@ struct SolarReceiver {float3 p,n;float depth,footprint;float value,hit;uint rece
 // screen tile ordinals, partitioned by eye and current render extent.
 static const uint SolarTileHeaderWords=MaxViews*4u;
 uint2 SolarTileGrid(){return (uint2(Width,Height)+7u)/8u;}
+#ifndef OASIS_SOLAR_RAYGEN
 [numthreads(4,1,1)]
 void SolarTileResetMain(uint3 id:SV_DispatchThreadID){
     RWStructuredBuffer<uint> work=ResourceDescriptorHeap[solarCacheInfo.x];
@@ -76,6 +77,7 @@ void SolarTileFinalizeMain(uint3 id:SV_DispatchThreadID){
     work[base+2u]=rows;
     work[base+3u]=1u;
 }
+#endif
 bool SolarActiveTile(uint3 group,uint view,out uint2 tile){
     tile=0u;
     StructuredBuffer<uint> work=ResourceDescriptorHeap[solarCacheInfo.y];
@@ -163,6 +165,7 @@ SolarReceiver SolarStored(RWTexture2DArray<float4> output,uint2 pixel){
     r.valid=all(isfinite(r.p))&&r.footprint>0.f&&isfinite(r.footprint);
     return r;
 }
+#ifndef OASIS_SOLAR_RAYGEN
 [numthreads(256,1,1)]
 void SolarSpatialClearMain(uint3 id:SV_DispatchThreadID){
     RWByteAddressBuffer table=ResourceDescriptorHeap[DomainResource(ResourceDomainLighting,LightingSolarSpatialUAV)];
@@ -179,6 +182,7 @@ void SolarSpatialBuildMain(uint3 id:SV_DispatchThreadID){
     RWByteAddressBuffer table=ResourceDescriptorHeap[DomainResource(ResourceDomainLighting,LightingSolarSpatialUAV)];
     uint old;table.InterlockedMin(hash*4u,pixel.y*Width+pixel.x,old);
 }
+#endif
 bool SolarSpatialWitness(RWTexture2DArray<float4> output,SolarReceiver r,uint2 pixel,out float value){
     value=-1.f;
     if(any(pixel+1u>=uint2(Width,Height)))return false;
@@ -254,6 +258,7 @@ float SolarTraceReceiver(inout SolarReceiver r,uint view,uint sample){
 // One pixel per lane. Two diagonal witnesses per 2x2 tile are evaluated
 // first, then shared across the group. Keep the wave's ray state small and
 // avoid serializing four independent ray queries inside each thread.
+#ifndef OASIS_SOLAR_RAYGEN
 groupshared float4 solarGroupPosition[64];
 groupshared float4 solarGroupNormal[64];
 groupshared uint solarGroupOwner[64];
@@ -294,8 +299,11 @@ void SolarSamplesMain(uint3 group:SV_GroupID,uint3 thread:SV_GroupThreadID,uint 
         if(a.value==b.value&&(a.value==0.f||a.value==1.f)&&
            SolarCompatible(r,a)&&SolarCompatible(r,b)){
             r.value=a.value;OpticalCount(sample,26u);
-        }else r.value=SolarTraceReceiver(r,id.z,sample);
+        }else if(param2==0u)r.value=SolarTraceReceiver(r,id.z,sample);
+        // Defer only the unresolved non-anchor ray after existing witnesses.
     }
-    if(inside)output[uint3(id.xy,id.z)]=r.valid?float4(r.depth,SolarEncodeNormal(r.n),
-        r.value==0.f&&r.hit>0.f?-r.hit:r.value):0.f;
+    if(inside)output[uint3(id.xy,id.z)]=r.valid?
+        (r.value<0.f?float4(-r.depth,0.f,0.f,0.f):
+         float4(r.depth,SolarEncodeNormal(r.n),r.value==0.f&&r.hit>0.f?-r.hit:r.value)):0.f;
 }
+#endif
