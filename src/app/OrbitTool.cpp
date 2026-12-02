@@ -17,7 +17,8 @@ namespace {
 constexpr uint32_t Right=1;
 constexpr float FogMax=.40f,FogStep=.01f;
 constexpr float Neutral=.16f,SameStep=.0001f;
-constexpr float Detent=XM_2PI/16.f;
+constexpr float DirectionEnter=.52f,DirectionHold=.28f,DirectionDominance=1.10f;
+constexpr double RepeatDelay=.42,RepeatInterval=.12;
 constexpr double ColorReturnTime=.13;
 struct Setting {
     std::string_view key;
@@ -375,41 +376,83 @@ void OrbitTool::UpdatePointer(const PoseActionState& aim,FXMMATRIX model){
     }
 }
 
+void OrbitTool::ResetDirection(bool armed)noexcept{
+    gestureArmed_=armed;
+    heldDirection_=Direction::None;
+    repeatAt_=0.;
+}
+
 void OrbitTool::Drop(){
-    if(display_.locked!=OrbitControl::None){awaitNeutral_=true;}
+    if(display_.locked!=OrbitControl::None)awaitNeutral_=true;
     display_.locked=OrbitControl::None;
-    turning_=false;
-    accumulatedAngle_=0.f;
+    ResetDirection();
+    steps_=0;snapDirection_=0;
+}
+
+void OrbitTool::Navigate(Direction direction){
+    if(direction==Direction::Left){
+        if(display_.buildingPage||display_.plasterPage){
+            display_.buildingPage=display_.plasterPage=display_.jointPreview=false;
+            joint_.reset();
+        }else shell_.Back();
+        snapDirection_=0;
+        return;
+    }
+    if(display_.buildingPage){
+        if(direction==Direction::Up||direction==Direction::Down)
+            scope_=std::clamp(scope_+(direction==Direction::Up?-1:1),0,2);
+        return;
+    }
+    if(display_.plasterPage)return;
+    if(direction==Direction::Right){
+        if(shell_.Level()==3&&shell_.RootIndex()==3u)OpenEditorPage();
+        else shell_.Enter();
+    }else if(direction==Direction::Up||direction==Direction::Down)
+        shell_.Move(direction==Direction::Up?-1:1);
     snapDirection_=0;
 }
 
 void OrbitTool::ReadGesture(XMFLOAT2 stick,double time){
     const float radius=std::hypot(stick.x,stick.y);
-    if(radius<=Neutral)gestureArmed_=true;
-    if(!gestureArmed_)return;
-    if(display_.locked==OrbitControl::Select||display_.locked==OrbitControl::Adjust){
-        if(radius<(turning_?.28f:.40f)){
-            turning_=false;
-            return;
-        }
-        const float angle=std::atan2(stick.y,stick.x);
-        const float delta=turning_?std::remainder(previousAngle_-angle,XM_2PI):0.f;
-        previousAngle_=angle;
-        turning_=true;
-        if(std::abs(delta)>XM_PIDIV2)return;
-        auto& dial=display_.locked==OrbitControl::Select?display_.selectAngle:display_.adjustAngle;
-        dial=std::remainder(dial+delta,XM_2PI);
-        accumulatedAngle_+=delta;
-        const float detent=display_.locked==OrbitControl::Select?3.f*Detent:Detent;
-        steps_=int(accumulatedAngle_/detent);
-        accumulatedAngle_-=float(steps_)*detent;
+    if(radius<=Neutral){
+        ResetDirection(true);
         return;
     }
-    if(std::abs(stick.y)<.52f||std::abs(stick.y)<1.1f*std::abs(stick.x))return;
-    if(display_.locked==OrbitControl::Color&&stick.y<0.f&&!building_)return;
-    steps_=stick.y>0.f?1:-1;
+    if(!gestureArmed_)return;
+    const auto control=display_.locked;
+    const bool select=control==OrbitControl::Select,adjust=control==OrbitControl::Adjust;
+    const auto direction=[&](float threshold){
+        const float x=std::abs(stick.x),y=std::abs(stick.y);
+        if((select||adjust)&&x>=threshold&&x>=DirectionDominance*y)
+            return stick.x>0.f?Direction::Right:Direction::Left;
+        if(!adjust&&y>=threshold&&y>=DirectionDominance*x)
+            return stick.y>0.f?Direction::Up:Direction::Down;
+        return Direction::None;
+    };
+    bool fire=false;
+    if(heldDirection_==Direction::None){
+        const auto next=direction(DirectionEnter);
+        if(next==Direction::None)return;
+        heldDirection_=next;repeatAt_=time+RepeatDelay;fire=true;
+    }else{
+        // Changing axes requires a genuine return to neutral. Diagonal drift
+        // cannot enter/leave a menu or reverse an active adjustment.
+        if(direction(DirectionHold)!=heldDirection_){repeatAt_=time+RepeatDelay;return;}
+        const bool repeat=adjust||(select&&(heldDirection_==Direction::Up||heldDirection_==Direction::Down));
+        if(!repeat||time<repeatAt_)return;
+        repeatAt_=time+RepeatInterval;fire=true;
+    }
+    if(!fire)return;
+    if(select){Navigate(heldDirection_);return;}
+    if(adjust){
+        steps_=heldDirection_==Direction::Right?1:-1;
+        return;
+    }
+    // SET and COLOR keep their original single-shot vertical gestures.
+    if(control==OrbitControl::Color&&heldDirection_==Direction::Down&&!building_)return;
+    steps_=heldDirection_==Direction::Up?1:-1;
     gestureArmed_=false;
-    if(display_.locked==OrbitControl::Color)colorReturn_=time+ColorReturnTime;
+    if(control==OrbitControl::Color)colorReturn_=time+ColorReturnTime;
 }
 
 bool OrbitTool::ReadInput(const FrameInput& input){
@@ -432,7 +475,7 @@ bool OrbitTool::ReadInput(const FrameInput& input){
     if(!canPoint||!input.Down(grab,Right))Drop();
     if(canPoint&&input.Pressed(grab,Right)&&display_.hover!=OrbitControl::None){
         display_.locked=display_.hover;
-        gestureArmed_=neutral;
+        ResetDirection(neutral);
         awaitNeutral_=false;
         if(display_.locked==OrbitControl::Aux&&!display_.buildingPage&&!display_.plasterPage)
             shell_.NextView();
@@ -445,18 +488,11 @@ bool OrbitTool::ReadInput(const FrameInput& input){
         Drop();display_.hover=OrbitControl::None;display_.pointer.reset();
     }
     if(display_.locked!=OrbitControl::None){
-        if(click){
-            if(display_.locked==OrbitControl::Select&&!display_.buildingPage&&!display_.plasterPage)
-                {if(shell_.Level()==3&&shell_.RootIndex()==3u)OpenEditorPage();else shell_.Click();}
-            gestureArmed_=false;turning_=false;accumulatedAngle_=0.f;
-            return true;
-        }
+        // Stick click never navigates ORBIT, but is still consumed here
+        // so it cannot leak into noclip or weapon equip.
         if(display_.locked==OrbitControl::Aux)return true;
         if(turn.active[Right])ReadGesture(stick,input.time);
-        else{
-            gestureArmed_=false;
-            turning_=false;
-        }
+        else ResetDirection();
         return true;
     }
     const bool consume=awaitNeutral_;
@@ -602,7 +638,7 @@ void OrbitTool::BuildingContext(const FrameInput& input){
            aim.tracked&&input.focused&&rightTool_==RightHandTool::Empty&&input.insideSphere==0u)
             if(const auto* hit=building_->Inspect(aim.pose))joint_=*hit;
         if(steps_&&display_.locked==OrbitControl::Adjust)
-            patchQuality_=(patchQuality_-1+3+(steps_>0?1:-1))%3+1;
+            patchQuality_=std::clamp(patchQuality_+steps_,1,3);
         if(steps_&&joint_&&display_.locked==OrbitControl::Set)
             building_->Repair(joint_->id,joint_->kind,PatchQuality(patchQuality_),jointRevision_);
         steps_=0;
@@ -639,8 +675,7 @@ void OrbitTool::BuildingContext(const FrameInput& input){
         return;
     }else if(steps_&&display_.buildingPage){
         const int direction=steps_>0?1:-1;
-        if(display_.locked==OrbitControl::Select)scope_=(scope_+3+direction)%3;
-        if(display_.locked==OrbitControl::Adjust)operation_=(operation_+5+direction)%5;
+        if(display_.locked==OrbitControl::Adjust)operation_=std::clamp(operation_+direction,0,4);
         if(display_.locked==OrbitControl::Set){
             if(operation_==3)variantStep_=std::clamp(variantStep_+direction,1,99);
             else if(same&&target.inside){
@@ -670,7 +705,7 @@ void OrbitTool::BuildingContext(const FrameInput& input){
 
 void OrbitTool::OpenEditorPage(){
     const auto* group=shell_.CurrentGroup();const auto* entry=shell_.CurrentEntry();
-    if(!group||!entry){shell_.Click();return;}
+    if(!group||!entry)return;
     if(!building_||organicInside_)return;
     const std::string_view category=group->label;
     if(category=="BUILDING"){
@@ -749,7 +784,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     display_.shellInfo[1]=PackOrbitText(entry?entry->detail:
         root==0?"MESURES RENDU":root==1?"IMAGE ET GPU":root==2?"MONDE EXTERIEUR":root==4?"MICROFAUNE":root==5?"MECANIQUE":root==6?"FLORE / FPS LIVE":"OBJETS DU MONDE");
     display_.shellInfo[2]=PackOrbitText(entry?entry->hint:
-        shell_.Level()==1?"CLICK POUR ENTRER":"SELECT / CLICK");
+        shell_.Count()==0?"VIDE / GAUCHE":shell_.Level()==1?"DROITE POUR ENTRER":"GAUCHE / DROITE");
     display_.shellInfo[3]=PackOrbitText(entry?"NON CONNECTE":"");
     if(display_.buildingPage||display_.plasterPage){display_.shellMeta.z=0u;display_.shellMeta.w=1u;return;}
     auto fmt=[](float value,int decimals){
@@ -844,7 +879,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         line(1,playerValid_?"JX "+fmt(playerPosition_.x,1):"JOUEUR -");
         line(2,playerValid_?"JY "+fmt(playerPosition_.y,1):"-");
         line(3,playerValid_?"JZ "+fmt(playerPosition_.z,1):"OBJET -");
-        if(category=="BUILDING"||category=="PLASTER")display_.shellInfo[3]=PackOrbitText("CLICK POUR OUVRIR");
+        if(category=="BUILDING"||category=="PLASTER")display_.shellInfo[3]=PackOrbitText("DROITE OUVRIR");
     }
     if(!connected){
         display_.rangeKnown=false;display_.userMark=-1.f;display_.setTravel=0.f;
@@ -882,12 +917,11 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
     const auto dlss=graphics.GetDlssScaleControl();
     auto options=graphics.GetRenderingOptions();
     bool saved=true;
-    // Navigation only selects an existing parameter ID. Apply the original
+    // Navigation has already updated the shell in ReadInput. Apply the original
     // setter/snap/profile path, never the preview catalogue's illustrative ranges.
-    if(steps_&&!display_.buildingPage&&!display_.plasterPage&&display_.locked==OrbitControl::Select){
-        shell_.Move(steps_);steps_=0;snapDirection_=0;
-    }
     Refresh(dlss,options,rendered,atmosphere);
+    // Special editor pages are handled solely by BuildingContext.
+    if(display_.buildingPage||display_.plasterPage)steps_=0;
     if(steps_&&!display_.buildingPage&&!display_.plasterPage&&
        (display_.locked==OrbitControl::Adjust||display_.locked==OrbitControl::Set)){
         if(display_.selected==OrbitFeature::None)steps_=0;
@@ -897,16 +931,6 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
         const auto feature=display_.selected;
         const bool scaling=feature==OrbitFeature::DlssScale;
         switch(display_.locked){
-        case OrbitControl::Select:{
-            const int direction=steps_>0?1:-1;
-            int index=int(feature)-1;
-            for(int i=0;display_.features.any()&&i<std::abs(steps_);++i){
-                do{index=(index+direction+int(OrbitFeatureCount))%int(OrbitFeatureCount);}
-                while((display_.features&OrbitFeatureBit(OrbitFeature(index+1))).none());
-            }
-            if(display_.features.any())display_.selected=OrbitFeature(index+1);
-            break;
-        }
         case OrbitControl::Adjust:{
             if(feature==OrbitFeature::None)break;
             display_.lastTouched=feature;

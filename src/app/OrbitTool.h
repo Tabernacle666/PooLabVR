@@ -64,9 +64,12 @@ class OrbitTool {
     std::optional<float> pendingDlss_;
     uint32_t factoryAntialiasing_{};
     RightHandTool rightTool_{RightHandTool::Basalt};
-    bool awaitNeutral_{},gestureArmed_{},turning_{};
-    float previousAngle_{},accumulatedAngle_{};
-    double colorReturn_{};
+    enum class Direction : uint8_t { None, Up, Down, Left, Right };
+    bool awaitNeutral_{},gestureArmed_{};
+    Direction heldDirection_{Direction::None};
+    double repeatAt_{},colorReturn_{};
+    void ResetDirection(bool armed=false)noexcept;
+    void Navigate(Direction);
     int steps_{},snapDirection_{};
     BuildingSession* building_{};
     Buildings::Target shown_{};

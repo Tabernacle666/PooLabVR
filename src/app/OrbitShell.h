@@ -183,7 +183,12 @@ public:
         const auto* g=CurrentGroup();
         return level_==3&&g&&cursor_<g->entries.size()?&g->entries[cursor_]:nullptr;
     }
-    unsigned Count()const{return level_==1?unsigned(sizeof(roots)/sizeof(roots[0])):level_==2?unsigned(CurrentRoot().groups.size()+1):unsigned(CurrentGroup()->entries.size()+1);}
+    unsigned Count()const{
+        if(level_==1)return unsigned(std::size(roots));
+        if(level_==2)return unsigned(CurrentRoot().groups.size());
+        const auto* group=CurrentGroup();
+        return group?unsigned(group->entries.size()):0u;
+    }
     unsigned Cursor()const{return cursor_;}
     unsigned View()const{return view_;}
     Visual Kind()const{
@@ -195,19 +200,25 @@ public:
         return RootIndex()==6u?4u:RootIndex()==5u?2u:Kind()==Dial||Kind()==Graph?2u:RootIndex()==1u?3u:2u; // Views are context-owned; no hardcoded global AUX cycle.
     }
     const char* Label(unsigned i)const{
+        if(i>=Count())return "";
         if(level_==1)return roots[i].label;
-        if(i==Count()-1)return "RETOUR";
         if(level_==2)return CurrentRoot().groups[i].label;
         return CurrentGroup()->entries[i].label;
     }
     void Move(int delta){
-        const auto n=int(Count());cursor_=unsigned(((int(cursor_)+delta)%n+n)%n);view_=0;
+        const auto n=int(Count());
+        if(!n)return;
+        const auto next=unsigned(std::clamp(int(cursor_)+delta,0,n-1));
+        if(next!=cursor_){cursor_=next;view_=0;}
     }
-    void Click(){
-        if(level_>1&&cursor_==Count()-1){
-            cursor_=level_==3?group_:root_;--level_;view_=0;
-        }else if(level_==1){root_=cursor_;level_=2;cursor_=view_=0;}
+    void Enter(){
+        if(!Count())return;
+        if(level_==1){root_=cursor_;level_=2;cursor_=view_=0;}
         else if(level_==2){group_=cursor_;level_=3;cursor_=view_=0;}
+    }
+    void Back(){
+        if(level_==1)return;
+        cursor_=level_==3?group_:root_;--level_;view_=0;
     }
     void NextView(){view_=(view_+1)%ViewCount();}
 };
