@@ -1,4 +1,9 @@
 // WEATHER-01: world-anchored analytic field; no additional dispatch or texture.
+float3 WeatherBuildingLocal(float3 p,float yaw){
+    if(yaw==0.f)return p;
+    float sn,cs;sincos(yaw,sn,cs);
+    return float3(cs*p.x-sn*p.z,p.y,sn*p.x+cs*p.z);
+}
 float WeatherWeight(float d){
     return 1.f-smoothstep(.75f*max(3.f,weatherParams.x),max(3.f,weatherParams.x),d);
 }
@@ -18,7 +23,8 @@ float3 WeatherWind(float3 p,out float gust,out float flutter,bool obstacles){
         [unroll]for(uint j=0;j<5u;++j){
             const float3 h=weatherHalves[j].xyz,q=p-weatherCenters[j].xyz;
             if(any(h<=0.f))continue;
-            const float len=dot(abs(along),h),wid=dot(abs(side),h);
+            const float yaw=weatherCenters[j].w;
+            const float len=dot(abs(WeatherBuildingLocal(along,yaw)),h),wid=dot(abs(WeatherBuildingLocal(side,yaw)),h);
             const float x=dot(q,along),z=dot(q,side);
             const float height=1.f-smoothstep(h.y,h.y+10.f,abs(q.y));
             const float wake=smoothstep(len*.7f,len+2.f,x)*(1.f-smoothstep(len+3.f,len+4.f*wid+8.f,x))*(1.f-smoothstep(wid*.6f,wid*1.5f+2.f,abs(z)))*height;
@@ -88,7 +94,7 @@ WeatherParticleFrame WeatherParticleBasis(Vertex v,GpuInstance inst){
     if(shuttleWashAxis.w>0.f&&dot(delta,delta)<64.f)p+=ShuttleWashAt(p)*(.4f+.3f*sin(phase));
     float visible=WeatherWeight(length(p-viewer))*(1.f-smoothstep(.87f,1.f,length(p-viewer)/max(3.f,reach)));
     if(p.y<weatherPlayer.w+.04f)visible=0.f;
-    [unroll]for(uint j=0;j<5u;++j)if(all(abs(p-weatherCenters[j].xyz)<weatherHalves[j].xyz))visible=0.f;
+    [unroll]for(uint j=0;j<5u;++j)if(all(abs(WeatherBuildingLocal(p-weatherCenters[j].xyz,weatherCenters[j].w))<weatherHalves[j].xyz))visible=0.f;
     if(kind==2u)visible*=smoothstep(.55f,.85f,gust);
     const float3 facing=normalize(viewer-p+float3(.00001f,0,0));
     const float3 right=normalize(cross(float3(0,1,0),facing)+float3(.00001f,0,0));

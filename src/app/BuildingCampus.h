@@ -24,6 +24,8 @@ class BuildingCampus {
     uint32_t beaconStep_{};
     BuildingGround ground_;
     PermanentTerrain terrain_;
+    std::optional<XMFLOAT3> fixedTerrainCenter_;
+    std::array<XMFLOAT4,4> masterClearances_{};
     BuildingSession* laserOwner_{};
     uint64_t laserSource_{};
     XMFLOAT3 laserPosition_{};
@@ -40,20 +42,86 @@ class BuildingCampus {
         return *best;
     }
 public:
-    BuildingCampus(const std::filesystem::path& directory,const std::filesystem::path& save){
+    BuildingCampus(const std::filesystem::path& directory,const std::filesystem::path& save,bool disperse=false){
         constexpr std::array files{"pilot","a","s-west","i","s-east"};
         for(size_t i=0;i<files.size();++i){
             const auto path=save.empty()?save:save/(i==0?"building.json":std::string(files[i])+".json");
             letters_[i]=std::make_unique<BuildingSession>(directory/(std::string(files[i])+".json"),path);
             revisions_[i]=letters_[i]->PublicationRevision();
         }
+        if(disperse)Disperse();
+    }
+    // The fixed seed controls layout only. Architectural seeds/IDs stay canonical.
+    void Disperse(){
+        float lx=1.e20f,lz=1.e20f,rx=-1.e20f,rz=-1.e20f;
+        for(const auto& letter:letters_){
+            const auto& d=letter->Definition();
+            for(const auto band:Buildings::GlyphBands(d,0)){
+                if(band.left>=band.right)continue;
+                const auto a=letter->Scene({band.left,0,0}),b=letter->Scene({band.right,0,d.depth});
+                lx=std::min(lx,a.x);lz=std::min(lz,a.z);rx=std::max(rx,b.x);rz=std::max(rz,b.z);
+            }
+        }
+        fixedTerrainCenter_=XMFLOAT3{(lx+rx)*.5f,0,(lz+rz)*.5f};
+        constexpr uint64_t seed=0x4f41534953504154ull;
+        uint64_t state=seed;
+        const auto random=[&](){
+            state=state*6364136223846793005ull+1442695040888963407ull;
+            return double(state>>11)*0x1p-53;
+        };
+        std::array<XMFLOAT3,5> centers{};
+        std::array<float,5> radii{};
+        float minGap=1.e20f;
+        for(size_t i=0;i<letters_.size();++i){
+            auto& letter=*letters_[i];const auto& d=letter.Definition();
+            const float hx=.5f*d.width*d.xScale*OasisSceneUnitsPerMeter,hz=.5f*d.depth*OasisSceneUnitsPerMeter;
+            const float radius=std::hypot(hx,hz);
+            // Reserve room at the continent edge for local access and the master spawns.
+            const double limit=5000.-radius-100.;
+            bool found=false;
+            for(unsigned trial=0;trial<4096&&!found;++trial){
+                const XMFLOAT3 center{fixedTerrainCenter_->x+float((2.*random()-1.)*limit),d.origin.y,
+                                      fixedTerrainCenter_->z+float((2.*random()-1.)*limit)};
+                const float yaw=float(random()*6.283185307179586);
+                float gap=1.e20f;
+                for(size_t j=0;j<i;++j)
+                    gap=std::min(gap,std::hypot(center.x-centers[j].x,center.z-centers[j].z)-radius-radii[j]);
+                // Circumscribed circles provide a conservative edge-to-edge guarantee.
+                if(gap<200.01f)continue;
+                const float c=std::cos(yaw),s=std::sin(yaw);
+                const XMFLOAT3 origin{center.x-c*hx-s*hz,center.y,center.z+s*hx-c*hz};
+                letter.SetPlacement(origin,yaw);centers[i]=center;radii[i]=radius;
+                minGap=std::min(minGap,gap);found=true;
+                char line[256];std::snprintf(line,sizeof(line),
+                    "oasis_layout=v1 seed=%llu id=%llu glyph=%c master=%u origin=%.3f,%.3f,%.3f yaw_rad=%.6f\r\n",
+                    static_cast<unsigned long long>(seed),static_cast<unsigned long long>(d.id),d.letter,unsigned(i==0),
+                    origin.x,origin.y,origin.z,yaw);DiagnosticLine(line);
+            }
+            if(!found)Fail("OASIS dispersed layout exhausted");
+        }
+        char line[128];std::snprintf(line,sizeof(line),"oasis_layout minimum_gap_lower_bound_m=%.3f\r\n",minGap);DiagnosticLine(line);
+        // Reserve only the four interaction footprints, in both day/night.
+        // No vegetation radius/density setting or territorial grid changes.
+        const std::array<float,4> distances{MasterPlayerDistance,20.f,30.f,20.f};
+        const std::array<float,4> clearances{.75f,2.f,2.5f,3.5f};
+        for(size_t i=0;i<masterClearances_.size();++i){
+            const auto p=MasterFacadePoint(distances[i],i==3);
+            masterClearances_[i]={p.x,p.y,p.z,clearances[i]};
+        }
     }
     void SetPermanentTerrain(SceneData& scene,std::span<const BuildingFootprint> sites){
-        terrain_.PrepareSource(scene,sites);
+        terrain_.PrepareSource(scene,sites,fixedTerrainCenter_);
         SetGround(std::span<const TerrainTriangle>{});
     }
     const TerritorialCatalog& Territory()const noexcept{return terrain_.Catalogue();}
-    bool AllowsTree(XMFLOAT3 root,float radius)const noexcept{return terrain_.AllowsTree(root,radius);}
+    bool AllowsTree(XMFLOAT3 root,float radius)const noexcept{
+        if(!terrain_.AllowsTree(root,radius))return false;
+        if(fixedTerrainCenter_)for(const auto& site:masterClearances_){
+            const float dx=root.x-site.x,dz=root.z-site.z,r=radius+site.w;
+            if(dx*dx+dz*dz<r*r)return false;
+        }
+        return true;
+    }
     void SetBenchmarkCampus(WorldRegistry& world,bool enabled){
         world.SetBenchmarkCampus(enabled);benchCampusEnabled_=enabled;
         if(!enabled)EndLaser();
@@ -109,9 +177,20 @@ public:
         for(const auto& letter:letters_){
             const auto& d=letter->Definition();
             const auto appendBox=[&](float left,float right,int first,int end){
-                const auto lo=letter->Scene({left,d.Elevation(first),0.f});
-                const auto hi=letter->Scene({right,d.Elevation(end),d.depth});
-                scene.buildingOcclusionBoxes.push_back({{lo.x,lo.y,lo.z,0.f},{hi.x,hi.y,hi.z,0.f}});
+                if(!letter->Dispersed()){
+                    const auto lo=letter->Scene({left,d.Elevation(first),0.f});
+                    const auto hi=letter->Scene({right,d.Elevation(end),d.depth});
+                    scene.buildingOcclusionBoxes.push_back({{lo.x,lo.y,lo.z,0.f},{hi.x,hi.y,hi.z,1.f}});
+                    return;
+                }
+                const auto center=letter->Scene({(left+right)*.5f,(d.Elevation(first)+d.Elevation(end))*.5f,d.depth*.5f});
+                const XMFLOAT3 half{(right-left)*d.xScale*.5f*OasisSceneUnitsPerMeter,
+                    (d.Elevation(end)-d.Elevation(first))*.5f*OasisSceneUnitsPerMeter,
+                    d.depth*.5f*OasisSceneUnitsPerMeter};
+                const auto lo=Sub(center,half),hi=Add(center,half);
+                // XYZ holds the unrotated box around its world centre, W holds sin/cos.
+                scene.buildingOcclusionBoxes.push_back({{lo.x,lo.y,lo.z,std::sin(letter->PlacementYaw())},
+                    {hi.x,hi.y,hi.z,std::cos(letter->PlacementYaw())}});
             };
             if(d.letter=='S'){
                 // Follow the actual S silhouette; merge consecutive identical
@@ -190,6 +269,17 @@ public:
     }
     std::span<const SceneLight> Lights()const{return lights_;}
     BuildingSession& Pilot()const{return *letters_.front();}
+    // One explicit master owns every BETA session-start anchor.
+    BuildingSession& MasterSpawn()const{return Pilot();}
+    static constexpr float MasterPlayerDistance=5.f;
+    XMFLOAT3 MasterFacadePoint(float distance,bool rear)const{
+        const auto& master=MasterSpawn();const auto& d=master.Definition();
+        float x=d.width*.5f,best=-1.f;
+        for(const auto band:Buildings::GlyphBands(d,0))if(band.right-band.left>best){
+            best=band.right-band.left;x=(band.left+band.right)*.5f;
+        }
+        return master.Scene({x,0.f,rear?d.depth+distance:-distance});
+    }
     const BuildingSession& Letter(size_t index)const{return *letters_.at(index);}
     const auto& Letters()const{return letters_;}
     BuildingSession& Select(XMFLOAT3 position){return Nearest(position);}

@@ -33,7 +33,10 @@ float OrganicRing(float3 ro,float3 rd,float radius,float width){
 }
 TubeOut OrganicTubePortal(TubeIn i){
     float2 uv=i.uv+dlssJitter.xy/float2(Width,Height);
-    float3 origin=eye[i.view].xyz,rd=OrganicRay(uv,i.view),ro=origin-organicPortal.xyz;
+    float3 origin=eye[i.view].xyz,worldRd=OrganicRay(uv,i.view),ro=origin-organicPortal.xyz;
+    float sn,cs;sincos(organicParams.w,sn,cs);
+    ro=float3(cs*ro.x-sn*ro.z,ro.y,sn*ro.x+cs*ro.z);
+    float3 rd=float3(cs*worldRd.x-sn*worldRd.z,worldRd.y,sn*worldRd.x+cs*worldRd.z);
     float radius=organicParams.y,width=organicParams.z;
     float b=dot(ro,rd);if(b>0&&length(ro)>radius+width)discard;
     if(dot(ro,ro)-b*b>(radius+width)*(radius+width))discard;
@@ -43,14 +46,14 @@ TubeOut OrganicTubePortal(TubeIn i){
     }
     bool rim=ring>=0&&(aperture<0||ring<aperture);
     if(!rim&&aperture<0)discard;
-    float3 p=origin+rd*(rim?ring:aperture);
+    float3 p=origin+worldRd*(rim?ring:aperture);
     float z=OrganicDepth(p,i.view);
     if(OrganicSceneDepth(uv,i.view)>z+.000002)discard;
     TubeOut o;o.depth=z;
     if(rim){o.color=float4(.36,.74,.91,1);return o;}
     float3 tr=mul(float4(p,1),organicPortalToTube).xyz;
-    float3 td=normalize(mul(float4(rd,0),organicPortalToTube).xyz);
-    float distance;o.color=float4(OrganicTrace(tr,td,OrganicVignette(uv,i.view,rd),distance),1);return o;
+    float3 td=normalize(mul(float4(worldRd,0),organicPortalToTube).xyz);
+    float distance;o.color=float4(OrganicTrace(tr,td,OrganicVignette(uv,i.view,worldRd),distance),1);return o;
 }
 TubeOut OrganicTubeInside(TubeIn i){
     float3 ro=eye[i.view].xyz,rd=OrganicRay(i.uv,i.view);

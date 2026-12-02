@@ -162,7 +162,7 @@ uint32_t AppendAssetMaterials(SceneData& scene,SceneData& source); // shared tex
 uint32_t AppendAssetMaterials(SceneData& scene,const SceneData& source);
 // Append native rigid, indexed geometry with the same meshlet encoding as glTF.
 void FinishRange(MeshData&,MeshRange&);
-struct BuildingFootprint { XMFLOAT3 origin; float width,depth; };
+struct BuildingFootprint { XMFLOAT3 origin; float width,depth; float yaw{}; };
 using TerrainTriangle=std::array<XMFLOAT3,3>;
 struct BuildingSiteTerrain {
     std::vector<TerrainTriangle> soil,banks,waterway;

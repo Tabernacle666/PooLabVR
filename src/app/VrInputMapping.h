@@ -57,6 +57,7 @@ class StandardVrInput {
     SolarPassage solarPassage_;
     bool tubeEnabled_{},tubeInside_{},tubeExitPending_{};
     XMFLOAT3 tubePortal_{},tubeBody_{},tubeRawPivot_{};
+    float tubePortalYaw_{};
     XMFLOAT4X4 tubePortalTransform_{},tubeTracking_{};
     Pose tubeRespawn_{},tubeLastRaw_{};
     double tubeZ_{};int64_t tubeEpoch_{};
@@ -83,9 +84,9 @@ public:
     bool LoadConfiguration(const std::wstring&,const std::filesystem::path& user={});
     void SetNavigationOptions(bool locomotion,bool heightAdjust)noexcept{locomotionEnabled_=locomotion;heightAdjustEnabled_=heightAdjust;if(!locomotion&&!heightAdjust){locomotionTime_=0;locomotionFocused_=false;}}
     void SetLocomotionEnabled(bool enabled)noexcept{SetNavigationOptions(enabled,heightAdjustEnabled_);}
-    void EnableOrganicTube(XMFLOAT3 p,const Pose& spawn){
-        tubeEnabled_=true;tubePortal_=p;tubeRespawn_=spawn;
-        XMStoreFloat4x4(&tubePortalTransform_,OrganicPortalTransform(p));
+    void EnableOrganicTube(XMFLOAT3 p,const Pose& spawn,float yaw=0.f){
+        tubeEnabled_=true;tubePortal_=p;tubeRespawn_=spawn;tubePortalYaw_=yaw;
+        XMStoreFloat4x4(&tubePortalTransform_,OrganicPortalTransform(p,yaw));
     }
     bool OrganicInside()const noexcept{return tubeInside_;}
     void ExitOrganicTube()noexcept{tubeExitPending_=tubeInside_;}

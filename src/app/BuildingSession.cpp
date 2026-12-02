@@ -185,19 +185,54 @@ BuildingSession::BuildingSession(const std::filesystem::path& profile,std::files
     }
     for(auto& sector:initial)sectors_.push_back(std::make_shared<Sector>(std::move(sector)));
 }
-XMFLOAT3 BuildingSession::Scene(Point p)const{
+XMFLOAT3 BuildingSession::CanonicalScene(Point p)const{
     const auto o=definition_.origin;
     return Add({o.x,o.y,o.z},Scale({p.x*definition_.xScale,p.y,p.z},OasisSceneUnitsPerMeter));
 }
-Buildings::Point BuildingSession::Local(XMFLOAT3 p)const{
+XMFLOAT3 BuildingSession::PlaceDirection(XMFLOAT3 p)const{
+    if(!dispersed_)return p;
+    const float c=std::cos(placementYaw_),s=std::sin(placementYaw_);
+    return {c*p.x+s*p.z,p.y,-s*p.x+c*p.z};
+}
+XMFLOAT3 BuildingSession::UnplaceDirection(XMFLOAT3 p)const{
+    if(!dispersed_)return p;
+    const float c=std::cos(placementYaw_),s=std::sin(placementYaw_);
+    return {c*p.x-s*p.z,p.y,s*p.x+c*p.z};
+}
+Pose BuildingSession::PlacePose(Pose p)const{
+    if(!dispersed_)return p;
     const auto o=definition_.origin;
-    const auto value=Scale(Sub(p,{o.x,o.y,o.z}),1.f/OasisSceneUnitsPerMeter);
+    p.p=Add(placementOrigin_,PlaceDirection(Sub(p.p,{o.x,o.y,o.z})));
+    XMStoreFloat4(&p.q,XMQuaternionMultiply(XMLoadFloat4(&p.q),XMQuaternionRotationRollPitchYaw(0.f,placementYaw_,0.f)));
+    return p;
+}
+XMFLOAT3 BuildingSession::Scene(Point p)const{
+    const auto canonical=CanonicalScene(p);
+    if(!dispersed_)return canonical;
+    const auto o=definition_.origin;
+    return Add(placementOrigin_,PlaceDirection(Sub(canonical,{o.x,o.y,o.z})));
+}
+Buildings::Point BuildingSession::Local(XMFLOAT3 p)const{
+    const auto value=Scale(UnplaceDirection(Sub(p,PlacementOrigin())),1.f/OasisSceneUnitsPerMeter);
     return {value.x/definition_.xScale,value.y,value.z};
 }
-WorldObject BuildingSession::Visual(const Part& part,int level)const{
+void BuildingSession::PlaceDecorBatch(std::vector<WorldObject>& objects,std::vector<Pose>& canonical)const{
+    if(!dispersed_)return;
+    canonical.reserve(objects.size());
+    for(auto& o:objects){
+        canonical.push_back(o.current);
+        o.current=PlacePose(o.current);o.previous=PlacePose(o.previous);
+    }
+}
+void BuildingSession::RememberDecor(std::span<const uint64_t> removed,std::span<const uint64_t> handles,std::span<const Pose> poses){
+    if(!dispersed_)return;
+    for(auto id:removed)canonicalDecorPoses_.erase(id);
+    for(size_t i=0;i<handles.size();++i)canonicalDecorPoses_.insert_or_assign(handles[i],poses[i]);
+}
+WorldObject BuildingSession::CanonicalVisual(const Part& part,int level)const{
     const auto [a,b]=part.bounds;
     WorldObject o{};
-    o.current.p=Scene({(a.x+b.x)*.5f,(a.y+b.y)*.5f,(a.z+b.z)*.5f});
+    o.current.p=CanonicalScene({(a.x+b.x)*.5f,(a.y+b.y)*.5f,(a.z+b.z)*.5f});
     o.previous=o.current;
     o.scale=Scale({(b.x-a.x)*definition_.xScale,b.y-a.y,b.z-a.z},OasisSceneUnitsPerMeter);
     // AppendBuildingBox emits the exact centered unit cube or pane.
@@ -253,8 +288,14 @@ WorldObject BuildingSession::Visual(const Part& part,int level)const{
     o.tileLayer=int32_t(definition_.id%16384u)*64+level+2;
     return o;
 }
+WorldObject BuildingSession::Visual(const Part& part,int level)const{
+    auto o=CanonicalVisual(part,level);
+    o.current=PlacePose(o.current);o.previous=PlacePose(o.previous);
+    return o;
+}
 void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t carpetNormal,const Mg2Worktop* worktop,const Mg2ArchitecturalPalette* pbr){
     resident_.clear();
+    canonicalDecorPoses_.clear();
     dormantParts_.clear();
     dormantDecor_.clear();
     dormantWorktops_.clear();
@@ -1001,7 +1042,7 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
                                   bool lit=true,float portalYaw=0.f){
                 const auto& hero=worktop_->heroes[size_t(kind)];
                 if(hero.parts.empty())return;
-                const auto at=Scene(position);
+                const auto at=CanonicalScene(position);
                 const auto emit=[&](const std::vector<WorldObject>& parts,float angle){
                     const float half=angle*.5f;
                     for(auto part:parts){
@@ -1076,7 +1117,7 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
                 const float z=std::clamp(prop.nz*travelZ+(unit(32)-.5f)*.16f,-travelZ,travelZ);
                 const Buildings::Rect footprint{x+minX,z+minZ,x+maxX,z+maxZ};
                 const auto emitRoomProp=[&](Point at,float yaw){
-                    const auto position=Scene(at);
+                    const auto position=CanonicalScene(at);
                     const float halfYaw=yaw*.5f;
                     for(auto part:prop.parts){
                         part.current.p=position;
@@ -1247,7 +1288,7 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
                             if(alongX)at.z+=side;
                             else at.x+=side/definition_.xScale;
                         }
-                        const auto position=Scene(at);
+                        const auto position=CanonicalScene(at);
                         for(auto part:poster){
                             part.current.p=position;
                             part.current.q={0.f,std::sin(yaw*.5f),0.f,std::cos(yaw*.5f)};
@@ -1284,7 +1325,7 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
                 if(source.parts.empty())return;
                 const auto& models=kind==Mg2Worktop::CeilingFixture&&!lit?
                     worktop_->unlitFixture:source.parts;
-                const auto at=Scene(p);
+                const auto at=CanonicalScene(p);
                 const auto emit=[&](const std::vector<WorldObject>& parts,float angle){
                     const float half=angle*.5f;
                     for(auto part:parts){
@@ -1306,7 +1347,7 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
                 for(unsigned wing=0;wing<2u;++wing){
                     const float x=wing?definition_.width-2.75f:9.44f;
                     const Point anchor{x,roof,12.f};
-                    const auto at=Scene(anchor);
+                    const auto at=CanonicalScene(anchor);
                     for(auto part:worktop_->rooftopHvac){
                         part.current.p=at;
                         part.current.q={0.f,0.f,0.f,1.f};
@@ -1347,7 +1388,10 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
             std::copy(old->second.begin(),old->second.end(),revived.begin()+item.first);
         dormantDecor_.erase(old);
     }
+    std::vector<Pose> canonical;
+    PlaceDecorBatch(added,canonical);
     const auto handles=world.ApplyBatch(changes,removed,added,{},revived,true);
+    RememberDecor(removed,handles,canonical);
     for(const auto& item:pending){
         RoomDecorResident state;
         state.handles.assign(handles.begin()+item.first,handles.begin()+item.first+item.count);
@@ -1391,7 +1435,7 @@ void BuildingSession::StreamWorktops(WorldRegistry& world,XMFLOAT3 head){
             if(layout.parts.empty())continue;
             pending.push_back({{*mount,sector->level,{},layout.keyboards},added.size(),layout.parts.size()});
             const auto& bounds=mount->support;
-            const auto position=Scene({(bounds.left+bounds.right)*.5f,mount->height,
+            const auto position=CanonicalScene({(bounds.left+bounds.right)*.5f,mount->height,
                                        (bounds.front+bounds.back)*.5f});
             for(auto part:layout.parts){
                 part.current.p=Add(position,Scale(part.current.p,units));
@@ -1435,7 +1479,10 @@ void BuildingSession::StreamWorktops(WorldRegistry& world,XMFLOAT3 head){
             std::copy(old->second.routes.begin(),old->second.routes.end(),revived.begin()+entry.first);
         dormantWorktops_.erase(old);
     }
+    std::vector<Pose> canonical;
+    PlaceDecorBatch(added,canonical);
     const auto handles=world.ApplyBatch(changes,removed,added,{},revived,true);
+    RememberDecor(removed,handles,canonical);
     for(auto& entry:pending){
         const auto first=handles.begin()+entry.first;
         entry.item.handles.assign(first,first+entry.count);
@@ -1473,6 +1520,8 @@ void BuildingSession::AppendLights(std::vector<SceneLight>& lights,uint32_t beac
             light.radius*=1.45f;
         }
         light.flags=BuildingLightFlag;
+        // Room-light GPU contract: innerCos is yaw for BuildingLightFlag only.
+        light.innerCos=PlacementYaw();
         light.id=0x71000000u+((uint32_t(definition_.id)&0xfffu)<<12u)+
             uint32_t(sector->level+1)*64u+uint32_t(i);
         lights.push_back(light);
@@ -1571,7 +1620,8 @@ void BuildingSession::Request(Command command){
 }
 const Buildings::Joint* BuildingSession::Inspect(const Pose& aim)const{
     const auto origin=Local(aim.p);
-    const auto forward=Sub(Transform({0,0,1},aim),aim.p);
+    auto forward=Sub(Transform({0,0,1},aim),aim.p);
+    if(dispersed_){forward=Scale(UnplaceDirection(forward),1.f/OasisSceneUnitsPerMeter);forward.x/=definition_.xScale;}
     const std::array p{origin.x,origin.y,origin.z};
     const std::array direction{forward.x,forward.y,forward.z};
     float nearest=4.f;
@@ -1772,7 +1822,7 @@ float BuildingSession::Support(Point p,float bottom,float top)const{
     float best=-std::numeric_limits<float>::infinity();
     // The floor of a crater can be well below the original grade.
     if(ground_&&bottom<=.40f)if(const auto ground=ground_->Height(Scene(p))){
-        const float localY=(*ground-definition_.origin.y)/OasisSceneUnitsPerMeter;
+        const float localY=(*ground-PlacementOrigin().y)/OasisSceneUnitsPerMeter;
         if(localY>=bottom&&localY<=top)best=localY;
     }
     auto check=[&](const Part& part){

@@ -15,14 +15,16 @@ inline XMMATRIX OrganicBasis(double z){
     const auto r=Unit(OrganicCross({0,1,0},f)),u=OrganicCross(f,r);
     return XMMATRIX(r.x,r.y,r.z,0,u.x,u.y,u.z,0,f.x,f.y,f.z,0,0,0,0,1);
 }
-inline XMMATRIX OrganicPortalTransform(XMFLOAT3 p){
+inline XMMATRIX OrganicPortalTransform(XMFLOAT3 p,float yaw=0.f){
     const auto c=OrganicCenter(0.);
-    return XMMatrixTranslation(-p.x,-p.y,-p.z)*OrganicBasis(0.)*XMMatrixTranslation(c.x,c.y,c.z);
+    return XMMatrixTranslation(-p.x,-p.y,-p.z)*XMMatrixRotationY(-yaw)*OrganicBasis(0.)*XMMatrixTranslation(c.x,c.y,c.z);
 }
-inline bool OrganicCrossed(XMFLOAT3 a,XMFLOAT3 b,XMFLOAT3 center){
-    if(!(a.z>center.z&&b.z<=center.z))return false;
-    const float t=(center.z-a.z)/(b.z-a.z);
-    const float x=a.x+(b.x-a.x)*t-center.x,y=a.y+(b.y-a.y)*t-center.y;
+inline bool OrganicCrossed(XMFLOAT3 a,XMFLOAT3 b,XMFLOAT3 center,float yaw=0.f){
+    const auto inverse=XMMatrixRotationY(-yaw);
+    a=TransformDirection(Sub(a,center),inverse);b=TransformDirection(Sub(b,center),inverse);
+    if(!(a.z>0.f&&b.z<=0.f))return false;
+    const float t=-a.z/(b.z-a.z);
+    const float x=a.x+(b.x-a.x)*t,y=a.y+(b.y-a.y)*t;
     return x*x+y*y<=2.25f;
 }
 }

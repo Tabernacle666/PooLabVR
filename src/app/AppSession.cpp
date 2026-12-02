@@ -1959,10 +1959,13 @@ struct SunBenchmark {
 
 // Same physical endpoint as CHOKEPOINT, without its scripted pose or timing.
 Pose BetaSpawn(const BuildingCampus& building){
-    auto eye=LodWalkStart(building.LodExtent());
-    eye.z=building.Pilot().Scene({0.f,0.f,0.f}).z-ChokepointEndMeters;
-    if(!building.GroundHeight(eye))Fail("BETA spawn has no ground support");
-    return SolarLookAt(eye,Add(eye,{0.f,0.f,1.f}));
+    const auto& master=building.MasterSpawn();
+    static_assert(BuildingCampus::MasterPlayerDistance==ChokepointEndMeters);
+    auto eye=building.MasterFacadePoint(BuildingCampus::MasterPlayerDistance,false);
+    const auto ground=building.GroundHeight(eye);
+    if(!ground)Fail("BETA master spawn has no ground support");
+    eye.y=*ground+1.52f;
+    return SolarLookAt(eye,Add(eye,master.PlaceDirection({0.f,0.f,1.f})));
 }
 
 LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND window,InputSystem& input,
@@ -2006,7 +2009,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(benchTest&&(!scene.solarSystem||!building||automated||diagnosticLogPath.empty()))
         Fail("Benchmark requires live VR campus and log");
     const bool cosmosRooftop=(LaunchSessionMode()==SessionMode::Cosmos||LaunchSessionMode()==SessionMode::BenchRoof)&&scene.solarSystem&&building&&!automated;
-    if(targetMode||cosmosRooftop||betaMode)shuttle.SetParkingPosition(TargetCalibration::Parking(building->Pilot()));
+    if(targetMode||cosmosRooftop)shuttle.SetParkingPosition(TargetCalibration::Parking(building->Pilot()));
     const bool sunTest=LaunchSessionMode()==SessionMode::Sun;
     if(sunTest&&(!scene.solarSystem||!building||automated))Fail("Fixed benchmark requires live OASIS campus");
     SunBenchmark sunBenchmark;
@@ -2030,14 +2033,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         size_t weatherIndex=0;
         for(const auto& letter:building->Letters()){
             const auto& d=letter->Definition();
-            XMFLOAT3 lo{1.e20f,1.e20f,1.e20f},hi{-1.e20f,-1.e20f,-1.e20f};
-            for(float x:{0.f,d.width})for(float y:{0.f,d.height})for(float z:{0.f,d.depth}){
-                const auto p=letter->Scene({x,y,z});
-                lo={std::min(lo.x,p.x),std::min(lo.y,p.y),std::min(lo.z,p.z)};
-                hi={std::max(hi.x,p.x),std::max(hi.y,p.y),std::max(hi.z,p.z)};
-            }
-            atmosphere.weatherCenters[weatherIndex]={(lo.x+hi.x)*.5f,(lo.y+hi.y)*.5f,(lo.z+hi.z)*.5f,0.f};
-            atmosphere.weatherHalves[weatherIndex]={(hi.x-lo.x)*.5f,(hi.y-lo.y)*.5f,(hi.z-lo.z)*.5f,0.f};
+            const auto center=letter->Scene({d.width*.5f,d.height*.5f,d.depth*.5f});
+            atmosphere.weatherCenters[weatherIndex]={center.x,center.y,center.z,letter->PlacementYaw()};
+            atmosphere.weatherHalves[weatherIndex]={d.width*d.xScale*.5f,d.height*.5f,d.depth*.5f,0.f};
             ++weatherIndex;
         }
     }
@@ -2067,24 +2065,16 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(betaMode){
         profile.RestoreAtmosphere(atmosphere);
         terrFlora->ConfigureFreeplay(atmosphere);
-        if(betaNight){
-            shuttle.EnableNightTestLighting();
-            // The ordinary BETA player and Big Red remain on the front side.
-            // Find a grounded, vegetation-clear parking site beyond the back facade.
-            float back=-std::numeric_limits<float>::max();
-            for(const auto& letter:building->Letters()){
-                const auto& def=letter->Definition();
-                const auto a=letter->Scene({0.f,0.f,0.f}),b=letter->Scene({def.width,0.f,def.depth});
-                back=std::max(back,std::max(a.z,b.z));
-            }
-            const auto front=BetaSpawn(*building).p;bool found=false;
-            for(float dz=20.f;dz<=72.f&&!found;dz+=2.f)for(int offset=0;offset<=40&&!found;++offset){
-                const float dx=float((offset+1)/2)*2.f*(offset%2?1.f:-1.f);
-                XMFLOAT3 p{front.x+dx,front.y,back+dz};
-                if(const auto y=building->GroundHeight(p)){p.y=*y;if(terrFlora->VehicleSpawnClear(*building,p,3.5f,3.f)){p.y+=.925f;shuttle.SetParkingPosition(p);found=true;}}
-            }
-            DiagnosticLine(found?"beta_night shuttle=forest_back\r\n":"beta_night shuttle=roof_fallback_no_clear_site\r\n");
-        }
+        if(betaNight)shuttle.EnableNightTestLighting();
+        const auto masterSpawn=BetaSpawn(*building);
+        const auto parking=BetaFacadeSite(*building,*terrFlora,masterSpawn,20.f,true,3.5f,3.f);
+        if(!parking)Fail("BETA shuttle: no master rear facade spawn at 20 m");
+        shuttle.SetParkingPosition(Add(*parking,{0.f,.925f,0.f}));
+        char masterLine[240];std::snprintf(masterLine,sizeof(masterLine),
+            "beta_master id=%llu player=%.3f,%.3f,%.3f shuttle_rear_m=20 xyz=%.3f,%.3f,%.3f\r\n",
+            static_cast<unsigned long long>(building->MasterSpawn().Definition().id),
+            masterSpawn.p.x,masterSpawn.p.y,masterSpawn.p.z,parking->x,parking->y,parking->z);
+        DiagnosticLine(masterLine);
         contributions=terrFlora->BindFreeplay(contributions,atmosphere);
     }
     std::optional<BetaVehicleManager> vehicles;
@@ -2145,26 +2135,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }else if(building)graphics.SetBuildingRevision(building->Revision(),building->Lights());
     const auto betaSpawn=betaMode?std::optional<Pose>(BetaSpawn(*building)):std::nullopt;
     if(betaNight){
-        std::optional<XMFLOAT3> portal;float best=std::numeric_limits<float>::max();
-        for(const auto& letter:building->Letters()){
-            const auto& d=letter->Definition();
-            const auto a=letter->Scene({0,0,0}),b=letter->Scene({d.width,0,0});
-            for(float x=std::min(a.x,b.x)+.5f;x<std::max(a.x,b.x);x+=1.f){
-                XMFLOAT3 p{x,betaSpawn->p.y,std::min(a.z,b.z)-30.f};
-                const auto h=building->GroundHeight(p);if(!h)continue;p.y=*h;
-                if(!terrFlora->VehicleSpawnClear(*building,p,2.5f,3.3f))continue;
-                bool supported=true;
-                for(float dx:{-1.5f,0.f,1.5f})for(float dz:{-1.5f,0.f,1.5f}){
-                    const auto y=building->GroundHeight({p.x+dx,p.y,p.z+dz});
-                    if(!y||std::abs(*y-p.y)>.25f)supported=false;
-                }
-                const float score=Length(Sub(p,betaSpawn->p));
-                if(supported&&score<best){best=score;portal=Add(p,{0,1.65f,0});}
-            }
-        }
-        if(!portal)Fail("ORGANIC-TUBE-01 no clear 30m facade site");
-        mappings.EnableOrganicTube(*portal,*betaSpawn);graphics.EnableOrganicTube();
-        char line[192];std::snprintf(line,sizeof(line),"organic_portal xyz=%.3f,%.3f,%.3f facade_m=30 diameter_m=3\r\n",portal->x,portal->y,portal->z);DiagnosticLine(line);
+        const auto site=BetaFacadeSite(*building,*terrFlora,*betaSpawn,30.f,false,2.5f,3.3f);
+        if(!site)Fail("ORGANIC-TUBE-01 no clear master front facade site at 30 m");
+        const auto portal=Add(*site,{0.f,1.65f,0.f});
+        const auto& master=building->MasterSpawn();
+        mappings.EnableOrganicTube(portal,*betaSpawn,master.PlacementYaw());graphics.EnableOrganicTube();
+        char line[192];std::snprintf(line,sizeof(line),"organic_portal master=%llu xyz=%.3f,%.3f,%.3f facade_m=30 diameter_m=3\r\n",
+            static_cast<unsigned long long>(master.Definition().id),portal.x,portal.y,portal.z);DiagnosticLine(line);
     }
     std::optional<BookSession> book;
     if(betaSpawn&&BookSession::Enabled()){
@@ -2280,7 +2257,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         DiagnosticLine(line);
     }else if(prismTest)mappings.EnablePrismTour();
     if(scene.solarSystem&&!automated){
-        if(!lodTest&&(!navigation.valid||targetMode||chokepointTest)){
+        if(!lodTest&&(!navigation.valid||betaMode||targetMode||chokepointTest)){
             const auto worktop=building&&diagnostic.mg2?building->Pilot().WorktopSpawn():std::nullopt;
             if(diagnostic.mg2)DiagnosticLine(worktop?"mg2_depart=bureau\r\n":"mg2_depart=parvis\r\n");
             const auto spawn=building?worktop.value_or(building->Pilot().Spawn()):SolarOasisApproach(0.);
@@ -3027,7 +3004,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     std::optional<BuildingCampus> building;
     if(useCampus){
         const auto save=buildingLoop?std::filesystem::path{}:local.parent_path()/"buildings"/"oasis-metric";
-        try{building.emplace(AssetPath(L"buildings/oasis"),save);}
+        try{building.emplace(AssetPath(L"buildings/oasis"),save,betaMode);}
         catch(const std::bad_alloc&){throw;}
         catch(const std::exception& e){
             const auto line=std::string("asset_unavailable source=building_recipe reason=")+e.what()+"\r\n";DiagnosticLine(line.c_str());
@@ -3042,8 +3019,8 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             for(const auto band:Buildings::GlyphBands(d,0)){
                 if(band.left>=band.right)continue;
                 const float units=OasisSceneUnitsPerMeter;
-                sites.push_back({{d.origin.x+band.left*d.xScale*units,d.origin.y,d.origin.z},
-                    (band.right-band.left)*d.xScale*units,d.depth*units});
+                sites.push_back({letter->Scene({band.left,0.f,0.f}),
+                    (band.right-band.left)*d.xScale*units,d.depth*units,letter->PlacementYaw()});
             }
         }
         building->SetPermanentTerrain(scene,sites);
@@ -3051,7 +3028,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     }
     if(mg2Catalog&&useCampus&&!buildingLoop){
         const auto keyStart=GetTickCount64();
-        campusKey=CampusBake::Key(pack,local.parent_path(),desktop,replacesLowVegetation,betaMode||LaunchSessionMode()==SessionMode::Target);
+        campusKey=CampusBake::Key(pack,local.parent_path(),desktop,replacesLowVegetation,betaMode||LaunchSessionMode()==SessionMode::Target,betaMode);
         char line[128];std::snprintf(line,sizeof(line),"arb0_campus_key_ms=%llu\r\n",
             static_cast<unsigned long long>(GetTickCount64()-keyStart));
         DiagnosticLine(line);
@@ -3106,7 +3083,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             world=WorldRegistry{};
             if(mg2Catalog){
                 if(campusKeyDesktop!=desktop){
-                    campusKey=CampusBake::Key(pack,local.parent_path(),desktop,replacesLowVegetation,betaMode||LaunchSessionMode()==SessionMode::Target);
+                    campusKey=CampusBake::Key(pack,local.parent_path(),desktop,replacesLowVegetation,betaMode||LaunchSessionMode()==SessionMode::Target,betaMode);
                     campusKeyDesktop=desktop;
                 }
                 const auto bakeStart=GetTickCount64();

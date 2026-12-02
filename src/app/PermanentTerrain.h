@@ -18,22 +18,72 @@ class PermanentTerrain {
     float cx_{},cz_{},y_{};
     std::vector<BuildingFootprint> sites_;
     bool ready_{};
+    static XMFLOAT3 SiteLocal(const BuildingFootprint& site,float x,float z)noexcept{
+        const float dx=x-site.origin.x,dz=z-site.origin.z;
+        const float c=std::cos(site.yaw),s=std::sin(site.yaw);
+        return {c*dx-s*dz,0.f,s*dx+c*dz};
+    }
+    static XMFLOAT3 SiteWorld(const BuildingFootprint& site,float x,float z)noexcept{
+        const float c=std::cos(site.yaw),s=std::sin(site.yaw);
+        return {site.origin.x+c*x+s*z,site.origin.y,site.origin.z-s*x+c*z};
+    }
     bool InSite(float x,float z)const noexcept{
-        for(const auto& s:sites_)
-            if(x>s.origin.x&&x<s.origin.x+s.width&&z>s.origin.z&&z<s.origin.z+s.depth)return true;
+        for(const auto& site:sites_){
+            if(site.yaw==0.f){
+                if(x>site.origin.x&&x<site.origin.x+site.width&&z>site.origin.z&&z<site.origin.z+site.depth)return true;
+            }else{
+                const auto p=SiteLocal(site,x,z);
+                if(p.x>0.f&&p.x<site.width&&p.z>0.f&&p.z<site.depth)return true;
+            }
+        }
         return false;
     }
+    using Polygon=std::vector<XMFLOAT3>;
+    // Subtract oriented basement rectangles from the permanent support.
+    // Split convex pieces by the four half-planes; retain only outside
+    // pieces, so neither a rectangular hole nor a duplicate ground route
+    // appears around a rotated building.
+    static std::vector<Polygon> SubtractSite(std::vector<Polygon> input,const BuildingFootprint& site){
+        std::vector<Polygon> output;
+        const auto distance=[&](XMFLOAT3 p,unsigned edge){
+            const auto q=SiteLocal(site,p.x,p.z);
+            switch(edge){case 0:return q.x;case 1:return site.width-q.x;case 2:return q.z;default:return site.depth-q.z;}
+        };
+        const auto clip=[&](const Polygon& polygon,unsigned edge,bool inside){
+            Polygon result;if(polygon.empty())return result;
+            auto a=polygon.back();float da=distance(a,edge)*(inside?1.f:-1.f);
+            for(const auto b:polygon){
+                const float db=distance(b,edge)*(inside?1.f:-1.f);
+                if((da>=0.f)!=(db>=0.f)){
+                    const double k=double(da)/(double(da)-double(db));
+                    result.push_back({float(double(a.x)+(double(b.x)-a.x)*k),a.y,
+                                      float(double(a.z)+(double(b.z)-a.z)*k)});
+                }
+                if(db>=0.f)result.push_back(b);
+                a=b;da=db;
+            }
+            return result;
+        };
+        for(auto& polygon:input){
+            for(unsigned edge=0;edge<4&&polygon.size()>=3;++edge){
+                auto outside=clip(polygon,edge,false);
+                if(outside.size()>=3)output.push_back(std::move(outside));
+                polygon=clip(polygon,edge,true);
+            }
+        }
+        return output;
+    }
 public:
-    void PrepareSource(SceneData& scene,std::span<const BuildingFootprint> sites){
+    void PrepareSource(SceneData& scene,std::span<const BuildingFootprint> sites,std::optional<XMFLOAT3> fixedCenter={}){
         if(sites.empty())Fail("TERR-01 requires OASIS footprint");
         sites_.assign(sites.begin(),sites.end());
         float lx=sites.front().origin.x,rx=lx,lz=sites.front().origin.z,rz=lz;
-        for(const auto& s:sites_){
-            lx=std::min(lx,s.origin.x);rx=std::max(rx,s.origin.x+s.width);
-            lz=std::min(lz,s.origin.z);rz=std::max(rz,s.origin.z+s.depth);
+        for(const auto& site:sites_)for(float x:{0.f,site.width})for(float z:{0.f,site.depth}){
+            const auto p=SiteWorld(site,x,z);
+            lx=std::min(lx,p.x);rx=std::max(rx,p.x);lz=std::min(lz,p.z);rz=std::max(rz,p.z);
         }
-        cx_=(lx+rx)*.5f;cz_=(lz+rz)*.5f;
-        if(rx-lx>=2.f*Half||rz-lz>=2.f*Half)Fail("TERR-01 footprint exceeds continent");
+        cx_=fixedCenter?fixedCenter->x:(lx+rx)*.5f;cz_=fixedCenter?fixedCenter->z:(lz+rz)*.5f;
+        if(lx<=cx_-Half||rx>=cx_+Half||lz<=cz_-Half||rz>=cz_+Half)Fail("TERR-01 footprint exceeds continent");
         uint32_t material=Invalid;
         y_=-std::numeric_limits<float>::max();
         for(const auto& o:scene.objects){
@@ -74,9 +124,14 @@ public:
     bool AllowsTree(XMFLOAT3 p,float radius)const noexcept{
         if(!catalogue_.Contains(p.x,p.z))return false;
         for(const auto& site:sites_){
-            const float x=std::clamp(p.x,site.origin.x,site.origin.x+site.width);
-            const float z=std::clamp(p.z,site.origin.z,site.origin.z+site.depth);
-            if(std::hypot(p.x-x,p.z-z)<radius)return false;
+            if(site.yaw==0.f){
+                const float x=std::clamp(p.x,site.origin.x,site.origin.x+site.width);
+                const float z=std::clamp(p.z,site.origin.z,site.origin.z+site.depth);
+                if(std::hypot(p.x-x,p.z-z)<radius)return false;
+            }else{
+                const auto q=SiteLocal(site,p.x,p.z);
+                if(std::hypot(q.x-std::clamp(q.x,0.f,site.width),q.z-std::clamp(q.z,0.f,site.depth))<radius)return false;
+            }
         }
         return true;
     }
@@ -107,7 +162,21 @@ public:
         auto& m=scene.meshes;MeshRange range{};
         range.firstVertex=uint32_t(m.vertices.size());range.firstIndex=uint32_t(m.indices.size());
         range.firstMeshlet=uint32_t(m.meshlets.size());
-        for(size_t x=1;x<xs.size();++x)for(size_t z=1;z<zs.size();++z){
+        const bool oriented=std::any_of(sites_.begin(),sites_.end(),[](const auto& site){return site.yaw!=0.f;});
+        if(oriented){
+            std::vector<Polygon> pieces{{{cx_-Half,0,cz_-Half},{cx_-Half,0,cz_+Half},
+                                         {cx_+Half,0,cz_+Half},{cx_+Half,0,cz_-Half}}};
+            for(const auto& site:sites_)pieces=SubtractSite(std::move(pieces),site);
+            for(const auto& polygon:pieces){
+                const auto first=uint32_t(m.vertices.size());
+                for(const auto p:polygon)m.vertices.push_back(Vertex{{p.x-cx_,0.f,p.z-cz_},{0.f,1.f,0.f},{p.x*.25f,p.z*.25f}});
+                for(uint32_t k=1;k+1<polygon.size();++k){
+                    const auto a=polygon[0],b=polygon[k],c=polygon[k+1];
+                    const double area=(double(b.z)-a.z)*(double(c.x)-a.x)-(double(b.x)-a.x)*(double(c.z)-a.z);
+                    if(area>1.e-8)m.indices.insert(m.indices.end(),{first,first+k,first+k+1});
+                }
+            }
+        }else for(size_t x=1;x<xs.size();++x)for(size_t z=1;z<zs.size();++z){
             const float a=xs[x-1],b=xs[x],c=zs[z-1],d=zs[z];
             if(InSite((a+b)*.5f,(c+d)*.5f))continue;
             const uint32_t i=uint32_t(m.vertices.size());

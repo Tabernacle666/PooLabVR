@@ -90,7 +90,7 @@ struct FrameInput {
     uint32_t organicTubeMode{}; // 0 off, 1 aperture, 2 interior
     XMFLOAT3 organicPortalCenter{};
     XMFLOAT4X4 organicPortalToTube{};
-    float organicTubeTime{};
+    float organicTubeTime{},organicPortalYaw{};
     std::array<MembraneCrossing,4> crossings{};
     uint32_t crossingCount{},insideSphere{Invalid};
     bool forestExterior{};

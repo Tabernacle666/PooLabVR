@@ -324,6 +324,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         if(!tubeEpoch_)tubeEpoch_=input.targetDisplayTime;
         input.organicTubeMode=tubeInside_?2u:1u;
         input.organicPortalCenter=tubePortal_;input.organicPortalToTube=tubePortalTransform_;
+        input.organicPortalYaw=tubePortalYaw_;
         input.organicTubeTime=float(double(input.targetDisplayTime-tubeEpoch_)*1.e-9);
         if(tubeInside_){TubeFrame(input,raw,trackingToWorld);return false;}
     }
@@ -486,7 +487,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
             building_&&building_->VrBodyReference().has_value();
         const auto before=test?*building_->VrBodyReference():XMFLOAT3{};
         SolarFrame(input,raw,trackingToWorld,turn,recenter,boardShuttle,liftStep);
-        if(test&&building_->VrBodyReference()&&OrganicCrossed(before,*building_->VrBodyReference(),tubePortal_))
+        if(test&&building_->VrBodyReference()&&OrganicCrossed(before,*building_->VrBodyReference(),tubePortal_,tubePortalYaw_))
             EnterTube(input,*raw,*building_->VrBodyReference(),trackingToWorld);
         return false;
     }

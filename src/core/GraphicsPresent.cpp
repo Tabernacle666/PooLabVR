@@ -5,7 +5,7 @@ namespace OASIS {
         if(!input.organicTubeMode)return;
         const auto p=input.organicPortalCenter;
         c.organicPortal={p.x,p.y,p.z,float(input.organicTubeMode)};
-        c.organicParams={input.organicTubeTime,1.555f,.055f,0.f};
+        c.organicParams={input.organicTubeTime,1.555f,.055f,input.organicPortalYaw};
         c.organicPortalToTube=input.organicPortalToTube;
     }
     void Graphics::Impl::CollectOrganicSample(Frame& f){

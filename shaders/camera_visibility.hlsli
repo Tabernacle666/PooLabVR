@@ -93,6 +93,14 @@ bool CameraInstanceFrustum(GpuInstance instance,float4 sphere,float4 box,
 // this point. Ignore holes, sphere coverage and the eye being inside a box.
 struct BuildingOcclusionBox {float4 lo,hi;};
 bool ForestBehindBuildingBox(float3 root,float3 camera,BuildingOcclusionBox box){
+    // Rotate both endpoints into the box's own axes, retaining the original slab test.
+    const float s=box.lo.w,c=box.hi.w;
+    if(s!=0.f||c!=1.f){
+        const float3 center=(box.lo.xyz+box.hi.xyz)*.5f;
+        float3 r=root-center,e=camera-center;
+        root=center+float3(c*r.x-s*r.z,r.y,s*r.x+c*r.z);
+        camera=center+float3(c*e.x-s*e.z,e.y,s*e.x+c*e.z);
+    }
     const float3 delta=root-camera;
     float enter=0.f,leave=1.f;
     [unroll]for(uint axis=0u;axis<3u;++axis){

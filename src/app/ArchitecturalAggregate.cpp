@@ -310,7 +310,7 @@ void BuildingSession::ExportFirstArchitecturalOffice(const SceneData& scene,Worl
 // filter is used to build the catalogue; each room's independent residency
 // remains authoritative during the benchmark.
 void BuildingSession::CollectArchitecturalOwnership(WorldRegistry& world,
-    std::unordered_map<uint64_t,uint64_t>& ownership){
+    std::unordered_map<uint64_t,uint64_t>& ownership,std::unordered_map<uint64_t,Pose>& canonical){
     StreamWorktops(world,Spawn().p);
     const auto add=[&](uint64_t handle,uint64_t cohort){
         if(!ownership.emplace(handle,cohort).second)
@@ -319,12 +319,15 @@ void BuildingSession::CollectArchitecturalOwnership(WorldRegistry& world,
     for(const auto& sector:sectors_){
         for(const auto& part:sector->parts){
             const auto found=resident_.find(part.id);
-            if(found!=resident_.end())add(found->second.handle,
-                part.room?part.room:part.paneRoom?part.paneRoom:0u);
+            if(found!=resident_.end()){
+                add(found->second.handle,part.room?part.room:part.paneRoom?part.paneRoom:0u);
+                if(dispersed_)canonical.emplace(found->second.handle,CanonicalVisual(part,sector->level).current);
+            }
         }
     }
     for(const auto& [room,decor]:roomDecor_)for(auto handle:decor.handles)add(handle,room);
     for(const auto& [host,worktop]:worktops_)for(auto handle:worktop.handles)add(handle,worktop.mount.room);
+    if(dispersed_)for(const auto& [id,pose]:canonicalDecorPoses_)canonical.emplace(id,pose);
     MarkDiagnosticStartupProgress();
 }
 
@@ -336,6 +339,7 @@ struct ArchitecturalOccurrence {
     GpuTileKey tile{};
     XMFLOAT3 origin{};
     std::vector<ArchitecturalInput> inputs;
+    const BuildingSession* placement{};
 };
 struct ArchitecturalComposition {
     uint64_t triangles{},vertices{};
@@ -360,7 +364,8 @@ auto SourceOrder(const ArchitecturalInput& in){
 }
 void RegisterComposition(const SceneData& scene,GpuTileKey tile,
     std::vector<ArchitecturalInput> inputs,
-    std::map<CompositionKey,ArchitecturalComposition>& catalogue,bool structuralPattern=false){
+    std::map<CompositionKey,ArchitecturalComposition>& catalogue,bool structuralPattern=false,
+    const BuildingSession* placement=nullptr){
     if(inputs.size()<2)return;
     std::sort(inputs.begin(),inputs.end(),[](const auto& a,const auto& b){
         return SourceOrder(a)<SourceOrder(b);
@@ -384,7 +389,7 @@ void RegisterComposition(const SceneData& scene,GpuTileKey tile,
     if(composition.occurrences.empty())composition.structuralPattern=structuralPattern;
     else if(!structuralPattern)composition.structuralPattern=false;
     composition.triangles=tris;composition.vertices=verts;
-    composition.occurrences.push_back({tile,origin,std::move(inputs)});
+    composition.occurrences.push_back({tile,origin,std::move(inputs),placement});
 }
 
 // LEAN II-C: exact structural runs inside the existing tile, owner,
@@ -392,7 +397,7 @@ void RegisterComposition(const SceneData& scene,GpuTileKey tile,
 // Every candidate still goes through the original exact composition key.
 void RegisterStructuralPatterns(const SceneData& scene,GpuTileKey tile,
     const std::vector<ArchitecturalInput>& inputs,
-    std::map<CompositionKey,ArchitecturalComposition>& catalogue){
+    std::map<CompositionKey,ArchitecturalComposition>& catalogue,const BuildingSession* placement){
     if(inputs.size()<3||!(inputs.front().object.flags&StructuralBoxObject))return;
     using LineKey=std::array<uint32_t,10>;
     std::map<uint32_t,size_t> meshCounts;
@@ -425,7 +430,7 @@ void RegisterStructuralPatterns(const SceneData& scene,GpuTileKey tile,
                 if(n==inputs.size()||meshCounts.at(line[first].object.mesh)==n)return;
                 RegisterComposition(scene,tile,
                     std::vector<ArchitecturalInput>(line.begin()+first,line.begin()+first+n),
-                    catalogue,true);
+                    catalogue,true,placement);
             };
             add(0,line.size());
             // Non-overlapping binary blocks at each level. All levels
@@ -441,7 +446,12 @@ void RegisterStructuralPatterns(const SceneData& scene,GpuTileKey tile,
 }
 void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,BuildingCampus& campus){
     std::unordered_map<uint64_t,uint64_t> ownership;
-    for(const auto& letter:campus.Letters())letter->CollectArchitecturalOwnership(world,ownership);
+    std::unordered_map<uint64_t,Pose> canonical;
+    std::unordered_map<int32_t,const BuildingSession*> placements;
+    for(const auto& letter:campus.Letters()){
+        letter->CollectArchitecturalOwnership(world,ownership,canonical);
+        if(letter->Dispersed())placements.emplace(int32_t(letter->Definition().id%16384u),letter.get());
+    }
     const auto& tiles=world.Resident().ResidentTiles();
     const size_t initialVertices=scene.meshes.vertices.size();
     const bool solidMetadata=!scene.triangleSolids.empty();
@@ -453,6 +463,8 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
     std::map<CompositionKey,ArchitecturalComposition> catalogue;
     uint64_t considered=0,eligible=0;
     for(const auto& [tileKey,tile]:tiles){
+        const auto p=placements.find(tileKey.layer/64);
+        const BuildingSession* placement=p==placements.end()?nullptr:p->second;
         std::map<Key,std::vector<ArchitecturalInput>> groups;
         for(const auto& o:tile.objects){
             if(!o.identity||!o.enabled||!(o.flags&BuildingObject)||
@@ -460,7 +472,17 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
             const auto owner=ownership.find(o.identity);
             if(owner==ownership.end()||o.mesh>=scene.meshes.ranges.size()||
                o.material>=scene.materials.size()||scene.materials[o.material].alphaMode!=0u)continue;
-            groups[{owner->second,o.material,o.flags}].push_back({o,false});
+            // Group only within the existing physical tile, but use exact
+            // pre-placement transforms for recipe identity and fabrication.
+            auto source=o;
+            if(placement){
+                const auto found=canonical.find(o.identity);
+                if(found==canonical.end())Fail("Missing canonical architectural pose");
+                const auto& pose=found->second;
+                source.position=source.previousPosition={pose.p.x,pose.p.y,pose.p.z,1.f};
+                source.rotation=source.previousRotation={pose.q.x,pose.q.y,pose.q.z,pose.q.w};
+            }
+            groups[{owner->second,o.material,o.flags}].push_back({source,false});
             ++eligible;
         }
         for(auto& [key,inputs]:groups){
@@ -469,9 +491,9 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
             std::map<uint32_t,std::vector<ArchitecturalInput>> subgroups;
             for(const auto& input:inputs)subgroups[input.object.mesh].push_back(input);
             if(subgroups.size()>1)for(auto& [mesh,sub]:subgroups)
-                RegisterComposition(scene,tileKey,std::move(sub),catalogue);
-            RegisterStructuralPatterns(scene,tileKey,inputs,catalogue);
-            RegisterComposition(scene,tileKey,std::move(inputs),catalogue);
+                RegisterComposition(scene,tileKey,std::move(sub),catalogue,false,placement);
+            RegisterStructuralPatterns(scene,tileKey,inputs,catalogue,placement);
+            RegisterComposition(scene,tileKey,std::move(inputs),catalogue,false,placement);
         }
         MarkDiagnosticStartupProgress();
     }
@@ -550,16 +572,25 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
             for(const auto& input:occurrence->inputs){
                 if(!covered.insert(input.object.identity).second)
                     throw std::runtime_error("Architectural overlapping composition");
-                route.children.push_back(input.object);
+                // Route invalidation must compare actual world-space children,
+                // not the canonical transforms used only during fabrication.
+                if(occurrence->placement){
+                    const auto& tile=tiles.at(occurrence->tile);
+                    route.children.push_back(tile.objects.at(tile.byIdentity.at(input.object.identity)));
+                }else route.children.push_back(input.object);
             }
-            const auto origin=occurrence->origin;
+            Pose pose{occurrence->origin,{0,0,0,1}};
+            if(occurrence->placement)pose=occurrence->placement->PlacePose(pose);
+            const auto origin=pose.p;
             auto& o=route.aggregate;
             o.mesh=mesh;o.material=group.material;o.flags=group.flags;
             o.position=o.previousPosition={origin.x,origin.y,origin.z,1.f};
-            o.rotation=o.previousRotation={0,0,0,1};o.scale={1,1,1,0};
+            o.rotation=o.previousRotation={pose.q.x,pose.q.y,pose.q.z,pose.q.w};o.scale={1,1,1,0};
             o.cell=0;o.cellX=float((double(route.tile.x)+.5)*TerritorialTileMeters);
             o.cellZ=float((double(route.tile.z)+.5)*TerritorialTileMeters);
-            const float dx=origin.x+range.bounds.x-o.cellX,dz=origin.z+range.bounds.z-o.cellZ;
+            XMFLOAT3 center{range.bounds.x,range.bounds.y,range.bounds.z};
+            if(occurrence->placement)center=occurrence->placement->PlaceDirection(center);
+            const float dx=origin.x+center.x-o.cellX,dz=origin.z+center.z-o.cellZ;
             o.cellRadius=std::hypot(dx,dz)+range.bounds.w;
             o.enabled=1;
             children+=route.children.size();

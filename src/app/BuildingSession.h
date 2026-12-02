@@ -52,6 +52,15 @@ class BuildingSession {
         uint32_t phase{};
     };
     Buildings::Definition definition_;
+    // Placement is a world transform, never part of the saved canonical plan.
+    XMFLOAT3 placementOrigin_{};
+    float placementYaw_{};
+    bool dispersed_{};
+    std::unordered_map<uint64_t,Pose> canonicalDecorPoses_;
+    XMFLOAT3 CanonicalScene(Point)const;
+    WorldObject CanonicalVisual(const Buildings::Part&,int)const;
+    void PlaceDecorBatch(std::vector<WorldObject>&,std::vector<Pose>&)const;
+    void RememberDecor(std::span<const uint64_t>,std::span<const uint64_t>,std::span<const Pose>);
     std::filesystem::path savePath_;
     Buildings::Plan plan_;
     std::vector<std::shared_ptr<const Buildings::Sector>> sectors_,sources_;
@@ -142,7 +151,8 @@ public:
     void Install(SceneData&,WorldRegistry&,uint32_t carpetNormal,const Mg2Worktop* worktop=nullptr,const Mg2ArchitecturalPalette* pbr=nullptr);
     void StreamWorktops(WorldRegistry&,XMFLOAT3 head);
     // Resolved static routes grouped by their existing room-residency owner.
-    void CollectArchitecturalOwnership(WorldRegistry&,std::unordered_map<uint64_t,uint64_t>&);
+    void CollectArchitecturalOwnership(WorldRegistry&,std::unordered_map<uint64_t,uint64_t>&,
+                                       std::unordered_map<uint64_t,Pose>&);
     void ExportFirstArchitecturalOffice(const SceneData&,WorldRegistry&,const std::filesystem::path&);
     void PrepareRooms(WorldRegistry&,XMFLOAT3 from,XMFLOAT3 to,
                       std::optional<XMFLOAT3> forward={},float farMeters=0.f);
@@ -169,6 +179,13 @@ public:
     XMFLOAT3 Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapsed,bool gravity,bool reset,float clearance=1.65f);
     bool ClearVrHeight(XMFLOAT3 nominal,float clearance)const;
     Target Locate(XMFLOAT3);
+    void SetPlacement(XMFLOAT3 origin,float yaw){placementOrigin_=origin;placementYaw_=yaw;dispersed_=true;}
+    bool Dispersed()const noexcept{return dispersed_;}
+    float PlacementYaw()const noexcept{return placementYaw_;}
+    XMFLOAT3 PlacementOrigin()const noexcept{return dispersed_?placementOrigin_:XMFLOAT3{definition_.origin.x,definition_.origin.y,definition_.origin.z};}
+    XMFLOAT3 PlaceDirection(XMFLOAT3)const;
+    XMFLOAT3 UnplaceDirection(XMFLOAT3)const;
+    Pose PlacePose(Pose)const;
     XMFLOAT3 Scene(Point)const;
     Pose Spawn()const;
     float LotDistance(XMFLOAT3)const;

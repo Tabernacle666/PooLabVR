@@ -123,8 +123,15 @@ struct Light {float4 positionRadius;float4 colorPower;float4 directionOuter;floa
 
 bool IsRoomLight(Light light){return ((uint)light.parameters.z&OASIS_LIGHT_BUILDING)!=0;}
 static const float RoomLightMargin=.002f;
+// For building lights only, parameters.x encodes the room's horizontal yaw.
+float3 RoomLightLocal(Light light,float3 delta){
+    const float yaw=light.parameters.x;
+    if(yaw==0.f)return delta;
+    float s,c;sincos(yaw,s,c);
+    return float3(c*delta.x-s*delta.z,delta.y,s*delta.x+c*delta.z);
+}
 bool RoomLightReaches(Light light,float3 position){
-    const float3 offset=position-light.positionRadius.xyz;
+    const float3 offset=RoomLightLocal(light,position-light.positionRadius.xyz);
     // Room walls and ceilings sit exactly on these planes. Give rasterized
     // positions a two millimetre margin in OASIS scene units.
     return abs(offset.x)<=light.directionOuter.x+RoomLightMargin&&
@@ -136,7 +143,7 @@ bool RoomLightReaches(Light light,float3 position){
 float3 RoomBounceFallback(Light light,float3 position,float3 normal,float3 albedo,float metallic){
     const float3 delta=position-light.positionRadius.xyz;
     const float3 roomExtent=max(light.directionOuter.xyz,0.0291262136f);
-    const float3 local=delta/roomExtent;
+    const float3 local=RoomLightLocal(light,delta)/roomExtent;
     const float transfer=rcp(1.f+dot(local,local));
     const float floorWeight=.5f-.25f*normal.y;
     const float3 roomReflectance=lerp(float3(.54f,.51f,.47f),float3(.34f,.31f,.28f),floorWeight);

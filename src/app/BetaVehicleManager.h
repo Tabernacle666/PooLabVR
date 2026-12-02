@@ -6,6 +6,37 @@
 #include <memory>
 
 namespace OASIS {
+// The shared master facade frame is independent of the world's axes.
+// Distances are physical metres, from the actual ground-level glyph band.
+inline std::optional<XMFLOAT3> BetaFacadeSite(const BuildingCampus& campus,const TerrBenchFlora& flora,
+    const Pose& player,float distance,bool rear,float clearance,float height){
+    const auto& master=campus.MasterSpawn();const auto& d=master.Definition();
+    float best=std::numeric_limits<float>::max();std::optional<XMFLOAT3> selected;
+    const auto consider=[&](XMFLOAT3 p){
+        const auto y=campus.GroundHeight(p);if(!y)return;p.y=*y;
+        const float score=std::hypot(p.x-player.p.x,p.z-player.p.z);
+        if(score>=best||!flora.VehicleSpawnClear(campus,p,clearance,height))return;
+        for(float dx:{-clearance,0.f,clearance})for(float dz:{-clearance,0.f,clearance}){
+            if(dx*dx+dz*dz>clearance*clearance+.001f)continue;
+            const auto q=Add(p,master.PlaceDirection({dx,0,dz}));
+            const auto support=campus.GroundHeight(q);
+            if(!support||std::abs(*support-p.y)>.25f)return;
+        }
+        best=score;selected=p;
+    };
+    // Fixed local reservations make the same anchors available after relaunch
+    // or forest tuning. The search below is only a fallback.
+    consider(campus.MasterFacadePoint(distance,rear));
+    if(selected)return selected;
+    const float z=rear?d.depth+distance:-distance;
+    for(const auto band:Buildings::GlyphBands(d,0)){
+        if(band.left>=band.right)continue;
+        const float step=.5f/d.xScale;
+        for(float x=band.left+step*.5f;x<band.right;x+=step)
+            consider(master.Scene({x,0.f,z}));
+    }
+    return selected;
+}
 // Ground vehicles share ownership, rig publication and audio lifecycle;
 // model-specific steering, mechanics and features remain in each session.
 class BetaVehicleManager {
@@ -145,38 +176,11 @@ class BetaVehicleManager {
     XMFLOAT4X4 boardFrom_{};
     bool releaseBeforeBoard_{},bHeld_{};
     static XMFLOAT3 Spawn(const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player){
-        float best=std::numeric_limits<float>::max();
-        std::optional<XMFLOAT3> selected;
-        auto consider=[&](float x,float z){
-            XMFLOAT3 p{x,player.p.y,z};
-            float d=std::numeric_limits<float>::max();
-            for(const auto& letter:building.Letters()){
-                const auto& def=letter->Definition();
-                const auto a=letter->Scene({0.f,0.f,0.f});
-                const auto b=letter->Scene({def.width,0.f,def.depth});
-                const float xx=std::clamp(x,std::min(a.x,b.x),std::max(a.x,b.x));
-                const float zz=std::clamp(z,std::min(a.z,b.z),std::max(a.z,b.z));
-                d=std::min(d,std::hypot(x-xx,z-zz));
-            }
-            if(std::abs(d-20.f)>.015f)return;
-            const float score=std::hypot(x-player.p.x,z-player.p.z);
-            if(score>=best)return;
-            const auto y=building.GroundHeight(p);
-            if(!y)return;
-            p.y=*y;
-            if(!flora.VehicleSpawnClear(building,p,2.f,2.4f))return;
-            best=score;selected=p;
-        };
-        for(const auto& letter:building.Letters()){
-            const auto& def=letter->Definition();
-            const auto a=letter->Scene({0.f,0.f,0.f});
-            const auto b=letter->Scene({def.width,0.f,def.depth});
-            const float left=std::min(a.x,b.x),right=std::max(a.x,b.x);
-            const float front=std::min(a.z,b.z),back=std::max(a.z,b.z);
-            for(float x=left;x<=right;x+=.5f){consider(x,front-20.f);consider(x,back+20.f);}
-            for(float z=front;z<=back;z+=.5f){consider(left-20.f,z);consider(right+20.f,z);}
-        }
-        if(!selected)Fail("BETA Big Red: no tree-free spawn at 20 m");
+        const auto selected=BetaFacadeSite(building,flora,player,20.f,false,2.f,2.4f);
+        if(!selected)Fail("BETA Big Red: no master front facade spawn at 20 m");
+        char line[160];std::snprintf(line,sizeof(line),"beta_bigred master=%llu facade_m=20 xyz=%.3f,%.3f,%.3f\r\n",
+            static_cast<unsigned long long>(building.MasterSpawn().Definition().id),selected->x,selected->y,selected->z);
+        DiagnosticLine(line);
         return *selected;
     }
 public:
