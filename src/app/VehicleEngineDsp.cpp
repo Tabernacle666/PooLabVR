@@ -240,6 +240,7 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         rpm_ = Approach(rpm_, rpm, smooth);
         throttle_ = Approach(throttle_, throttle, smooth);
         charge_ = Approach(charge_, charge, smooth);
+        gain_ = Approach(gain_, std::clamp(target.gain,0.f,5.f), smooth);
         const float lastPhase=phase_;
         phase_ = Wrap(phase_ + rpm_ / (120.f * SampleRate));
 
@@ -299,7 +300,7 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         dc_ = mix - previous_ + dcPole * dc_;
         if (std::abs(dc_) < 1.e-20f) dc_ = 0.f;
         previous_ = mix;
-        sample = .8f * std::tanh(dc_);
+        sample = .8f * std::tanh(dc_*gain_);
     }
 }
 

@@ -24,6 +24,7 @@ class BetaVehicleManager {
         virtual void Publish(std::vector<SceneNode>&)=0;
         virtual void TrackingChanged(TrackingEvent)=0;
         virtual void UpdateAudio(bool)=0;
+        virtual VehicleLab::BigRedTelemetry BigRedState()const{return {};}
     };
     static SceneData Load(const wchar_t* env){
         const DWORD n=GetEnvironmentVariableW(env,nullptr,0);
@@ -44,10 +45,11 @@ class BetaVehicleManager {
         std::unique_ptr<VehicleLab::VehicleEngineAudio> audio_;
         uint32_t identity_{};
     public:
-        Model(SceneData& scene,const BuildingCampus& building,XMFLOAT3 site,const wchar_t* env,uint32_t identity)
+        Model(SceneData& scene,const BuildingCampus& building,XMFLOAT3 site,const wchar_t* env,uint32_t identity,const VehicleLab::BigRedTuning& tuning)
             :source_(Load(env)),session_(source_,building.LodExtent(),false,&building,
               [](const void* p,XMFLOAT3 pos){return static_cast<const BuildingCampus*>(p)->GroundHeight(pos);}),
               identity_(identity){
+            if constexpr(requires{session_.BindTuning(tuning);})session_.BindTuning(tuning);
             session_.Relocate(site.x,site.z);session_.Start();
             world_.resize(source_.nodes.size());
             const auto first=scene.objects.size(),firstLight=scene.lights.size();
@@ -120,6 +122,10 @@ class BetaVehicleManager {
             }
             render.count=uint32_t(render.objects.size());
         }
+        VehicleLab::BigRedTelemetry BigRedState()const override{
+            if constexpr(requires{session_.Telemetry();})return session_.Telemetry();
+            else return {};
+        }
         void UpdateAudio(bool enabled)override{
             if(enabled&&session_.Running()){
                 if(!audio_)audio_=std::make_unique<VehicleLab::VehicleEngineAudio>(Session::SoundModel);
@@ -128,6 +134,7 @@ class BetaVehicleManager {
             else if(audio_)audio_->Update({});
         }
     };
+    VehicleLab::BigRedTuning bigRedTuning_;
     std::vector<std::unique_ptr<Slot>> slots_;
     std::vector<SceneNode> poses_;
     std::vector<float> weights_;
@@ -172,11 +179,13 @@ class BetaVehicleManager {
     }
 public:
     BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player){
-        slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,Spawn(building,flora,player),L"OASIS_BIGRED_GLB",0u));
+        slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,Spawn(building,flora,player),L"OASIS_BIGRED_GLB",0u,bigRedTuning_));
         poses_=scene.nodes;weights_=scene.weights;
         for(const auto& slot:slots_)slot->Publish(poses_);
         scene.liveNodePoses=&poses_;scene.liveMorphWeights=&weights_;
     }
+    VehicleLab::BigRedTuning& BigRedSettings(){return bigRedTuning_;}
+    VehicleLab::BigRedTelemetry BigRedState()const{return slots_.empty()?VehicleLab::BigRedTelemetry{}:slots_.front()->BigRedState();}
     bool Mounted()const{return rider_!=nullptr;}
     bool HandLampActive()const{for(const auto& slot:slots_)if(slot->HandLampActive())return true;return false;}
     bool Frame(FrameInput& frame,const Pose* raw,const XMFLOAT4X4& walking,bool allowBoard,XMFLOAT4X4& out){

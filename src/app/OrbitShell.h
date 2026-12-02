@@ -113,14 +113,32 @@ inline constexpr Entry firefly[]={
     {"RAYON BRUME",F::FireflyFogRadius,0.1f,1.5f,0.05f,0.6f,Spatial,"RAYON BRUME","REGLAGE LIVE","M"},
     {"GAIN SURFACE",F::FireflySurfaceGain,0.f,1.5f,0.025f,0.38f,Optical,"GAIN SURFACE","REGLAGE LIVE","X"},
     {"GAIN BRUME",F::FireflyFogGain,0.f,2.f,0.05f,0.65f,Optical,"GAIN BRUME","REGLAGE LIVE","X"}};
+inline constexpr Entry bigRed[]={
+    {"IDLE RPM",F::BigRedIdle,750.f,1200.f,10.f,920.f,Dial,"IDLE RPM","REGLAGE LIVE","RPM"},
+    {"INERTIA",F::BigRedInertia,0.03f,0.15f,0.001f,0.065f,Geometry,"INERTIA","REGLAGE LIVE","KG M2"},
+    {"LOW TORQUE",F::BigRedTorque,50.f,150.f,5.f,100.f,Geometry,"LOW TORQUE","REGLAGE LIVE","%"},
+    {"CLUTCH",F::BigRedClutch,15.f,45.f,1.f,29.f,Geometry,"CLUTCH","REGLAGE LIVE","NM"},
+    {"SHIFT DIP",F::BigRedShiftDip,0.f,150.f,5.f,70.f,Dial,"SHIFT DIP","REGLAGE LIVE","RPM"},
+    {"MISFIRE LOW",F::BigRedMisfireLow,0.f,300.f,5.f,100.f,Wave,"MISFIRE LOW","REGLAGE LIVE","%"},
+    {"MISFIRE HIGH",F::BigRedMisfireHigh,0.f,300.f,5.f,100.f,Wave,"MISFIRE HIGH","REGLAGE LIVE","%"},
+    {"HEADLIGHT",F::BigRedHeadlamp,0.f,720.f,10.f,360.f,Optical,"HEADLIGHT","REGLAGE LIVE","X"},
+    {"TAIL LIGHT",F::BigRedTail,0.f,200.f,5.f,100.f,Optical,"TAIL LIGHT","REGLAGE LIVE","%"},
+    {"BRAKE LIGHT",F::BigRedBrake,0.f,200.f,5.f,100.f,Optical,"BRAKE LIGHT","REGLAGE LIVE","%"},
+    {"VOL P1 RPM",F::BigRedVolumeX1,500.f,2500.f,50.f,920.f,Wave,"VOL P1 RPM","COURBE AUDIO","RPM"},
+    {"VOL P1 GAIN",F::BigRedVolumeY1,0.f,500.f,5.f,300.f,Wave,"VOL P1 GAIN","COURBE AUDIO","%"},
+    {"VOL P2 RPM",F::BigRedVolumeX2,2600.f,5500.f,50.f,3500.f,Wave,"VOL P2 RPM","COURBE AUDIO","RPM"},
+    {"VOL P2 GAIN",F::BigRedVolumeY2,0.f,500.f,5.f,200.f,Wave,"VOL P2 GAIN","COURBE AUDIO","%"},
+    {"VOL P3 RPM",F::BigRedVolumeX3,5600.f,7800.f,50.f,7800.f,Wave,"VOL P3 RPM","COURBE AUDIO","RPM"},
+    {"VOL P3 GAIN",F::BigRedVolumeY3,0.f,500.f,5.f,150.f,Wave,"VOL P3 GAIN","COURBE AUDIO","%"}};
 struct Group {const char* label;std::span<const Entry> entries;Visual visual;};
 inline constexpr Group perfGroups[]={{"GLOBAL",perfGlobal,Dial},{"GPU",perfGpu,Graph},{"SCENE",perfScene,Geometry}};
 inline constexpr Group graphicsGroups[]={{"RESOLUTION",resolution,Optical},{"IMAGE",image,Optical},{"LIGHTING",lighting,Spatial}};
 inline constexpr Group weatherGroups[]={{"ATMOSPHERE",atmosphere,Optical},{"WIND",wind,Weather},{"PRECIPITATION",precipitation,Weather},{"FOREST",forest,Spatial},{"SKY",sky,Spatial},{"MEMBRANE",membrane,Wave},{"AUDIO",audio,Wave}};
 inline constexpr Group editorGroups[]={{"INSPECT",inspect,Geometry},{"TRANSFORM",transform,Geometry},{"MATERIAL",material,Optical},{"BUILDING",building,Geometry},{"PLASTER",plaster,Geometry}};
 inline constexpr Group faunaGroups[]={{"MOUCHE",flies,Spatial},{"LUCIOLE",firefly,Optical}};
+inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry}};
 struct Root {const char* label;std::span<const Group> groups;Visual visual;};
-inline constexpr Root roots[]={{"PERFORMANCE",perfGroups,Dial},{"GRAPHICS",graphicsGroups,Optical},{"WEATHER",weatherGroups,Weather},{"EDITOR",editorGroups,Geometry},{"FAUNE",faunaGroups,Spatial}};
+inline constexpr Root roots[]={{"PERFORMANCE",perfGroups,Dial},{"GRAPHICS",graphicsGroups,Optical},{"WEATHER",weatherGroups,Weather},{"EDITOR",editorGroups,Geometry},{"FAUNE",faunaGroups,Spatial},{"VEHICLES",vehicleGroups,Geometry}};
 class Shell {
     unsigned level_{1},root_{},group_{},cursor_{},view_{};
 public:
@@ -145,7 +163,7 @@ public:
         return CurrentRoot().visual;
     }
     unsigned ViewCount()const{
-        return Kind()==Dial||Kind()==Graph?2u:RootIndex()==1u?3u:2u; // Views are context-owned; no hardcoded global AUX cycle.
+        return RootIndex()==5u?2u:Kind()==Dial||Kind()==Graph?2u:RootIndex()==1u?3u:2u; // Views are context-owned; no hardcoded global AUX cycle.
     }
     const char* Label(unsigned i)const{
         if(level_==1)return roots[i].label;

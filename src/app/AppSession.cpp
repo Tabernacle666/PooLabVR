@@ -2066,6 +2066,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(betaMode){
         vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building));
         mappings.SetVehicles(&*vehicles);
+        orbit.BindBigRed(vehicles->BigRedSettings());
         contributions=vehicles->Bind(contributions);
     }
     const bool fixedDiagnosticFraming=automated&&logo;
@@ -2631,6 +2632,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             }
             if(!sessionTour&&!sunTest&&!prismTest&&!sphereDiagnostic&&(!automatedDlss||dlssLoop.phase!=DlssLoop::Phase::Native))
                 graphics.UpdateDlss(scaleStep);
+            if(vehicles)orbit.SetBigRedTelemetry(vehicles->BigRedState());
             if(!sessionTour&&!sunTest&&!prismTest&&!sphereDiagnostic&&!exitInitiated&&!orbit.Apply(graphics,atmosphere))DiagnosticLine("orbit_profil=echec_ecriture\r\n");
             if(dlssTrace.enabled||sessionTraceEnabled){
                 timing.ms[DlssDiagnosticCapture::Update]=dlssTrace.Elapsed(started);

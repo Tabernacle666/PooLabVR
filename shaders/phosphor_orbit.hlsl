@@ -20,6 +20,7 @@ cbuffer OrbitFrame : register(b0) {
     float4 shellTelemetry;
     float4 shellGpuHistory[80];
     float4 shellSky;
+    float4 shellVehiclePoints[3],shellVehicleGraph[40],shellVehicleState;
 };
 cbuffer OrbitDraw : register(b1) {
     uint vertexDescriptor;
@@ -402,6 +403,33 @@ float3 ShellPanel(float2 p,float3 green,float3 amber){
         c+=amber*(Line(length(p-sun)-9.f,1.f)+.5f*shellSky.z*step(length(p-sun),8.f));
         c+=float3(.55f,.73f,1.f)*(Line(length(p-moon)-7.f,1.f)+.5f*shellSky.w*step(length(p-moon),6.f));
         c+=green*Number(p,float2(290,106),shellSky.x,1.6f,2u,false);
+    }else if((shellContext.z&128u)!=0u){
+        const bool volume=(shellContext.w&2u)!=0u;
+        if(volume||shellMeta.z!=0u){
+            if(p.x>=202.f&&p.x<=454.f&&p.y>=43.f&&p.y<=175.f){
+                const float x=saturate((p.x-202.f)/252.f)*39.f;
+                const uint j=min((uint)x,38u);
+                const float4 a=shellVehicleGraph[j],b=shellVehicleGraph[j+1u];
+                const float4 v=lerp(a,b,saturate(x-j));
+                c+=green*.18f*(Line(frac((p.y-43.f)/33.f)*33.f,.6f)+Line(frac((p.x-202.f)/42.f)*42.f,.6f));
+                if(volume||a.x>=0.f&&b.x>=0.f){
+                    const float y=175.f-132.f*saturate(volume?v.y/500.f:v.x/7800.f);
+                    c+=green*Line(p.y-y,1.4f);
+                }
+                if(volume){
+                    [unroll]for(uint k=0u;k<3u;++k){
+                        const float2 xy=float2(202.f+252.f*shellVehiclePoints[k].x/7800.f,175.f-132.f*shellVehiclePoints[k].y/500.f);
+                        c+=amber*(Line(length(p-xy)-4.f,.8f)+.55f*step(length(p-xy),2.f));
+                    }
+                    if(shellVehicleState.w>0.f)c+=amber*.55f*Line(p.x-(202.f+252.f*saturate(shellVehicleState.x/7800.f)),.7f);
+                }
+            }
+            c+=amber*.8f*Word(p,float2(206,34),volume?uint4(0x4e494147u,0x5052202fu,0x4du,0u):uint4(0x204d5052u,0x2056494cu,0x53303145u,0u),1.15f);
+        }else{
+            const float r=54.f;
+            c+=green*(Line(length(d)-r,1.f)+.4f*Line(length(d)-r-8.f,.7f));
+            c+=amber*Number(p,float2(295,101),shellVehicleState.x,2.f,0u,false);
+        }
     }else if(graph||kind==7u||(kind==6u&&feature==WeatherIntensityFeature)){
         const bool weather=kind==6u&&!graph;
         if(p.x>=202.f&&p.x<=454.f&&p.y>=43.f&&p.y<=175.f){

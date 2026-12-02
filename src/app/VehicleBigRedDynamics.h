@@ -1,6 +1,7 @@
 #pragma once
 #include "VehicleLabControls.h"
 #include "VehicleDrivetrain.h"
+#include "BigRedTuning.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -43,6 +44,8 @@ struct AtcDynamics {
     bool engineRunning{true};
     double shiftClutch{1.};
     bool neutralTakeUp{};
+    const BigRedTuning* settings{};
+    const BigRedTuning& Tuning()const{return settings?*settings:FactoryBigRed;}
 
     // Timers count only while operating in their respective range.
     struct Ignition {
@@ -57,20 +60,20 @@ struct AtcDynamics {
             return std::lerp(min,max,double(seed)/4294967296.);
         }
 
-        bool Fires(double rpm) {
+        bool Fires(double rpm,const BigRedTuning& tune) {
             if(missedCycle>0.){
                 missedCycle-=Tick;
                 return false;
             }
             if(rpm<=0.)return true; // No rotating combustion cycle to skip.
-            const bool atIdle=rpm<=1050.;
-            const bool atRedline=rpm>=7200.;
+            const bool atIdle=rpm<=tune.idleRpm+130.&&tune.misfireLow>0.f;
+            const bool atRedline=rpm>=7200.&&tune.misfireHigh>0.f;
             // Bound the skipped interval during near-stall recovery.
             const double cycle=120./std::max(rpm,600.);
-            if(atIdle&&(idleWait-=Tick)<=0.){
-                idleWait=Wait(.7,2.)-cycle;
-            }else if(atRedline&&(redlineWait-=Tick)<=0.){
-                redlineWait=Wait(.25,1.25)-cycle;
+            if(atIdle&&(idleWait-=Tick*tune.misfireLow*.01)<=0.){
+                idleWait=std::max(0.,Wait(.7,2.)-cycle*tune.misfireLow*.01);
+            }else if(atRedline&&(redlineWait-=Tick*tune.misfireHigh*.01)<=0.){
+                redlineWait=std::max(0.,Wait(.25,1.25)-cycle*tune.misfireHigh*.01);
             }else return true;
             // One skipped combustion cycle on the four-stroke single.
             missedCycle=cycle-Tick;
@@ -81,7 +84,7 @@ struct AtcDynamics {
     void SetEngine(bool enabled) {
         if (engineRunning != enabled) {
             engineRunning = enabled;
-            engine = enabled ? idle : 0.;
+            engine = enabled ? Tuning().idleRpm/RpmPerRadSecond : 0.;
             combustionLoad = 0.;
             shiftClutch = 1.;
             neutralTakeUp=false;
@@ -93,10 +96,13 @@ struct AtcDynamics {
     // are lab estimates. Signed axle travel also drives the front wheel.
     double Step(AtcCommand input,double minX,double maxX,double minZ,double maxZ) {
         constexpr double mass=266.;
-        constexpr double inertia=.065;
+        const auto& tune=Tuning();
+        const double inertia=tune.inertia;
+        const double idle=tune.idleRpm/RpmPerRadSecond;
         constexpr double limit=redlineRpm/RpmPerRadSecond;
-        constexpr std::array curve{
-            TorquePoint{1200.,15.5}, TorquePoint{2200.,17.}, TorquePoint{3000.,18.},
+        const double low=tune.lowTorque*.01;
+        const std::array curve{
+            TorquePoint{1200.,std::min(22.,15.5*low)}, TorquePoint{2200.,std::min(22.,17.*low)}, TorquePoint{3000.,std::min(22.,18.*low)},
             TorquePoint{4700.,22.}, TorquePoint{6300.,21.}, TorquePoint{7750.,18.}
         };
         if(gear!=input.gear){
@@ -117,9 +123,9 @@ struct AtcDynamics {
             // clutch still opens below take-up speed, so the ATC stays put at idle.
             // At the new inertia, 8.2 Nm gives a ~850 RPM neutral-to-drive
             // dip at closed throttle without changing centrifugal clutch capacity.
-            const double dragPeak=neutralTakeUp?8.2:5.5;
-            const double takeUpDrag=lowRange?dragPeak*(1.-shiftClutch)*(1.-Clamp((rpm-idleRpm)/600.,0.,1.)):0.;
-            const bool fires=ignition.Fires(rpm);
+            const double dragPeak=neutralTakeUp?8.2*(tune.shiftDip/70.)*std::sqrt(inertia/.065):5.5;
+            const double takeUpDrag=lowRange?dragPeak*(1.-shiftClutch)*(1.-Clamp((rpm-tune.idleRpm)/600.,0.,1.)):0.;
+            const bool fires=ignition.Fires(rpm,tune);
             // Intake vacuum falls rapidly as the throttle opens.
             const double closed=1.-Clamp(input.throttle,0.,1.);
             const double pumping=.24*closed*closed*closed;
@@ -129,7 +135,7 @@ struct AtcDynamics {
             combustionLoad=free.combustion/22.;
             const double backDrivenRpm=speed*reduction/radius*RpmPerRadSecond;
             const double engagement=Clamp((std::max(Rpm(),backDrivenRpm)-1250.)/1200.,0.,1.);
-            CoupleCrank(engine,speed,reduction,radius,inertia,mass,29.*engagement*shiftClutch,Tick);
+            CoupleCrank(engine,speed,reduction,radius,inertia,mass,tune.clutchNm*engagement*shiftClutch,Tick);
         }
         const double resist=38.+.58*speed*speed+1400.*input.front+850.*input.rear;
         const double nextSpeed=ApplyRoadResistance(speed,resist,mass,Tick);

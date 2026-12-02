@@ -12,6 +12,7 @@ struct EngineTelemetry {
     float rpm{};
     float throttle{};
     float combustionLoad{}; // Positive simulated combustion torque / peak torque.
+    float gain{1.f}; // Model-specific gain before existing soft limiter.
 };
 
 struct CylinderSound {
@@ -106,7 +107,7 @@ private:
     std::array<Delay, CylinderSound::MaxCylinders> intakeRunners_, exhaustRunners_;
     Delay downpipe_, chamber1_, interconnect_, chamber2_, tailpipe_;
     Resonator block_, plenum_, manifold_;
-    float phase_{}, rpm_{}, throttle_{}, charge_{};
+    float phase_{}, rpm_{}, throttle_{}, charge_{}, gain_{1.f};
     float chamber1Filtered_{}, chamber2Filtered_{};
     float previous_{}, dc_{};
     float afterfireWindow_{}, afterfire_{}, valveRattle_{};

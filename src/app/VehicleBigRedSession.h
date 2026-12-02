@@ -44,9 +44,10 @@ class BigRedSession final : private ATC::RigSink {
     struct LampPart {
         RenderObject object{};
         std::array<uint32_t,LampSteps+1> material{};
+        unsigned channel{}; // 0 front, 1 tail, 2 brake, 3 tail lens
     };
     std::vector<LampPart> lampParts_;
-    uint32_t lowFilament_{Invalid}, highFilament_{Invalid};
+    uint32_t lowFilament_{Invalid}, highFilament_{Invalid},tailLow_{Invalid},tailHigh_{Invalid};
     bool demo_,running_{},headlampOn_{};
     int64_t previousTime_{};
     unsigned ticks_{};
@@ -73,7 +74,7 @@ class BigRedSession final : private ATC::RigSink {
         const auto i=Node(name);
         // The authored reverse filament starts hidden at 0.001 scale.
         const auto authored=rest_[i].scale;
-        const bool hiddenHeadFilament=(i==lowFilament_||i==highFilament_)&&
+        const bool hiddenHeadFilament=(i==lowFilament_||i==highFilament_||i==tailLow_||i==tailHigh_)&&
             std::abs(authored.x)<=.0011f&&std::abs(authored.y)<=.0011f&&std::abs(authored.z)<=.0011f;
         const auto bindScale=(i==reverseFilament_||hiddenHeadFilament)?XMFLOAT3{1.f,1.f,1.f}:authored;
         poses_[i].scale={float(bindScale.x*multiplier.x),float(bindScale.y*multiplier.y),
@@ -85,18 +86,30 @@ class BigRedSession final : private ATC::RigSink {
         poses_[i].pose={Vector(pose.position),Quaternion(pose.orientation)};
         poses_[i].scale=Vector(scale);
     }
-    float HeadlampLevel() const {
+    float GeneratorLevel() const {
         if(!vehicle_.engineRunning){
-            if(handLamp_)return aimLamp_?.12f:0.f; // Preserve the portable lamp.
-            constexpr double v=AtcDynamics::idleRpm/4000.;
-            return (demo_||headlampOn_)?float(v*std::sqrt(v)):0.f;
+            const double v=vehicle_.Tuning().idleRpm/4000.;
+            return float(v*std::sqrt(v));
         }
         const double rpm=vehicle_.Rpm();
         const double voltage=std::clamp(rpm/4000.,0.,1.);
         const double intensity=voltage*std::sqrt(voltage);
-        const double belowIdle=std::clamp((AtcDynamics::idleRpm-rpm)/140.,0.,1.);
+        const double belowIdle=std::clamp((vehicle_.Tuning().idleRpm-rpm)/140.,0.,1.);
         const double pulse=.55+.45*std::sin(rpm*Elapsed()*.031+.7*std::sin(Elapsed()*79.));
         return float(intensity*(1.-belowIdle*pulse*.85));
+    }
+    float HeadlampLevel() const {
+        if(!vehicle_.engineRunning&&handLamp_)return aimLamp_?.12f:0.f;
+        return GeneratorLevel();
+    }
+    float TailLevel() const {
+        return (demo_||headlampOn_)?.25f*GeneratorLevel()*vehicle_.Tuning().tailGain*.01f:0.f;
+    }
+    float BrakeLevel() const {
+        return Ignition()&&(command_.front>.03||command_.rear>.03)?vehicle_.Tuning().brakeGain*.01f:0.f;
+    }
+    static unsigned MaterialStep(float level){
+        return unsigned(std::clamp(std::lround(std::sqrt(std::clamp(level,0.f,2.f)*.5f)*LampSteps),0L,long(LampSteps)));
     }
     void Headlamp(std::string_view,ATC::Pose,int) override {
         // Rig::Glow owns on/off visibility. Keep the authored filament size;
@@ -114,31 +127,40 @@ class BigRedSession final : private ATC::RigSink {
         const auto lampRoot=Node("ATC_HEADLAMP");
         lowFilament_=Node("ATC_HEADLAMP_FILAMENT_LOW");
         highFilament_=Node("ATC_HEADLAMP_FILAMENT_HIGH");
+        tailLow_=Node("ATC_TAIL_FILAMENT_LOW");tailHigh_=Node("ATC_TAIL_FILAMENT_HIGH");
+        const auto tailRoot=rest_[tailLow_].parent;
+        unsigned tailCount=0;
         unsigned filamentCount=0,lensCount=0;
         for(auto it=scene.objects.begin();it!=scene.objects.end();){
             const auto node=scene.meshes.motions.at(it->mesh).node;
             if(node==Invalid){++it;continue;}
-            bool inLamp=false,filament=false;
+            bool inLamp=false,filament=false,inTail=false;
+            unsigned channel=0;
             for(auto n=node;n!=Invalid;n=rest_[n].parent){
                 if(n==lowFilament_||n==highFilament_)filament=true;
+                if(n==tailLow_){filament=true;channel=1;}
+                if(n==tailHigh_){filament=true;channel=2;}
+                if(n==tailRoot&&tailRoot!=root_)inTail=true;
                 if(n==lampRoot){inLamp=true;break;}
             }
-            if(!inLamp){++it;continue;}
+            if(!inLamp&&!inTail&&!channel){++it;continue;}
             const auto source=scene.materials.at(it->material);
             const auto name=Lower(scene.nodeNames[node])+" "+Lower(scene.materialNames.at(it->material));
             const auto has=[&](std::string_view token){return name.find(token)!=std::string::npos;};
             // Match only optical surfaces of this detachable headlamp, not the
             // housing, reflector, instrument glass or other vehicle materials.
-            const bool lens=!filament&&!has("reflector")&&!has("housing")&&
+            const bool lens=!filament&&(inLamp||inTail)&&!has("reflector")&&!has("housing")&&
                 !has("bezel")&&!has("bulb")&&
                 (has("lens")||has("glass")||has("cabochon")||has("verre")||has("diffuser"));
             if(!filament&&!lens){++it;continue;}
+            if(lens&&!inLamp)channel=3;
             LampPart part;
-            part.object=*it;
-            if(filament)++filamentCount;else ++lensCount;
+            part.object=*it;part.channel=channel;
+            if(channel)++tailCount;else if(filament)++filamentCount;else ++lensCount;
             for(unsigned step=0;step<=LampSteps;++step){
                 auto m=source;
-                const float level=float(step)/float(LampSteps);
+                const float t=float(step)/float(LampSteps);
+                const float level=2.f*t*t;
                 // Keep the authored glass geometry, textures and normal detail.
                 // A subtle warm diffuse glow makes the glass readable at idle.
                 if(lens){
@@ -151,6 +173,10 @@ class BigRedSession final : private ATC::RigSink {
                     m.emissionMetallic={9.f*level,5.8f*level,2.7f*level,0.f};
                     m.alphaMode=0;m.alpha=1.f;
                 }
+                if(channel){
+                    const float intensity=lens?4.f:12.f;
+                    m.emissionMetallic={intensity*level,.035f*intensity*level,.012f*intensity*level,0.f};
+                }
                 m.emissive=Invalid;
                 part.material[step]=uint32_t(scene.materials.size());
                 scene.materials.push_back(m);
@@ -160,7 +186,7 @@ class BigRedSession final : private ATC::RigSink {
             it=scene.objects.erase(it);
         }
         char line[128];
-        std::snprintf(line,sizeof(line),"bigred_headlamp optics filament_parts=%u lens_parts=%u\r\n",filamentCount,lensCount);
+        std::snprintf(line,sizeof(line),"bigred_headlamp optics filament_parts=%u lens_parts=%u tail_parts=%u\r\n",filamentCount,lensCount,tailCount);
         DiagnosticLine(line);
     }
     ATC::Vehicle Feedback(double radians=0.) const {
@@ -172,8 +198,8 @@ class BigRedSession final : private ATC::RigSink {
         state.ignition=Ignition();
         state.handLampPowered=(handLamp_&&aimLamp_.has_value())||headlampOn_;
         state.headlampOn=demo_||headlampOn_||(handLamp_&&aimLamp_.has_value());
-        state.lighting=state.headlampOn;
-        state.braking=command_.front>.03||command_.rear>.03;
+        state.lighting=demo_||headlampOn_;
+        state.braking=Ignition()&&(command_.front>.03||command_.rear>.03);
         return state;
     }
     void Apply(const ATC::Inputs& input,double radians,double dt,AtcGear previous) {
@@ -319,6 +345,8 @@ public:
         Apply({},0.,0.,AtcGear::Neutral);
         scene.liveNodePoses=&poses_;
     }
+    void BindTuning(const BigRedTuning& tune){vehicle_.settings=&tune;}
+    BigRedTelemetry Telemetry()const{return {float(vehicle_.Rpm()),int(vehicle_.gear),vehicle_.engineRunning};}
     void LeaveSeat() {
         rider_={};
         vehicle_.SetEngine(false);
@@ -352,11 +380,12 @@ public:
     void AppendPilotLamps(RenderScene& scene) const {
         neutralLamp_.Append(scene,Ignition()&&vehicle_.gear==AtcGear::Neutral);
         reverseLamp_.Append(scene,Ignition()&&vehicle_.gear==AtcGear::Reverse);
-        const float level=LampPowered()?HeadlampLevel():0.f;
-        const unsigned step=unsigned(std::clamp(std::lround(level*LampSteps),0L,long(LampSteps)));
+        const float level=LampPowered()?HeadlampLevel()*vehicle_.Tuning().headlampPower/360.f:0.f;
+        const float tail=TailLevel(),brake=BrakeLevel();
         for(const auto& part:lampParts_){
             auto object=part.object;
-            object.material=part.material[step];
+            const float brightness=part.channel==1?tail:part.channel==2?brake:part.channel==3?std::max(tail,brake):level;
+            object.material=part.material[MaterialStep(brightness)];
             scene.objects.push_back(object);
         }
         scene.count=uint32_t(scene.objects.size());
@@ -400,14 +429,14 @@ public:
             light.power=0.f;
             light.flags=0;
         }
-        light.power*=HeadlampLevel();
+        light.power*=HeadlampLevel()*vehicle_.Tuning().headlampPower/360.f;
     }
     void Start(){running_=true;}
     bool Complete() const{return demo_&&ticks_>=unsigned(AtcDemoSeconds/AtcDynamics::Tick);}
     double Elapsed() const{return ticks_*AtcDynamics::Tick;}
     static constexpr EngineModel SoundModel = EngineModel::BigRed250;
     EngineTelemetry EngineSound() const {
-        return {float(vehicle_.Rpm()), float(command_.throttle), float(vehicle_.combustionLoad)};
+        return {float(vehicle_.Rpm()), float(command_.throttle), float(vehicle_.combustionLoad),vehicle_.Tuning().Volume(float(vehicle_.Rpm()))};
     }
     const AtcDynamics& State() const{return vehicle_;}
 };

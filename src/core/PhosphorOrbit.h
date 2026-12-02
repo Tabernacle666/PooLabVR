@@ -8,7 +8,7 @@ enum class OrbitFeature : uint32_t {
     None, FogDensity, DlssScale, PatternSpeed, Opacity, Deformation,
     Glitter, GlitterWidth, WaveStrength, WaveSpeed, WaveDuration,
     SceneReflections, Antialiasing, PeripheralShading, SolarVisibility,
-    ForestFog, ForestDew, ForestInsects, ForestFogTone, ForestFogContrast, ForestBarkSpecular, WeatherRadius, WeatherIntensity, WeatherRain, WeatherSnow, ForestFogAltitude, MoonTint, WeatherCycle, WindVolume, RainVolume, AudioTail, SkyCycle, SkyHour, FlySize, FlyHeight, FireflyDuty, FireflyPower, FireflySurfaceRadius, FireflyFogRadius, FireflySurfaceGain, FireflyFogGain, Count
+    ForestFog, ForestDew, ForestInsects, ForestFogTone, ForestFogContrast, ForestBarkSpecular, WeatherRadius, WeatherIntensity, WeatherRain, WeatherSnow, ForestFogAltitude, MoonTint, WeatherCycle, WindVolume, RainVolume, AudioTail, SkyCycle, SkyHour, FlySize, FlyHeight, FireflyDuty, FireflyPower, FireflySurfaceRadius, FireflyFogRadius, FireflySurfaceGain, FireflyFogGain, BigRedIdle, BigRedInertia, BigRedTorque, BigRedClutch, BigRedShiftDip, BigRedMisfireLow, BigRedMisfireHigh, BigRedHeadlamp, BigRedTail, BigRedBrake, BigRedVolumeX1, BigRedVolumeY1, BigRedVolumeX2, BigRedVolumeY2, BigRedVolumeX3, BigRedVolumeY3, Count
 };
 inline constexpr uint32_t OrbitFeatureCount=uint32_t(OrbitFeature::Count)-1u;
 inline constexpr uint32_t OrbitVisibleRows=8u;
@@ -54,6 +54,9 @@ struct OrbitDisplay {
     XMFLOAT4 shellTelemetry{-1.f,-1.f,-1.f,-1.f};
     std::array<XMFLOAT4,80> shellGpuHistory{};
     XMFLOAT4 shellSky{-1.f,0.f,0.f,0.f};
+    std::array<XMFLOAT4,3> shellVehiclePoints{};
+    std::array<XMFLOAT4,40> shellVehicleGraph{}; // RPM history, volume curve samples
+    XMFLOAT4 shellVehicleState{};
 };
 
 inline std::optional<Pose> VrGlovePose(const PoseActionState& grip,uint32_t hand){

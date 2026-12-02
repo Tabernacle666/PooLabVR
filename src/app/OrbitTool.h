@@ -1,6 +1,7 @@
 #pragma once
 #include "PhosphorOrbit.h"
 #include "OrbitShell.h"
+#include "BigRedTuning.h"
 #include "LaserSweep.h"
 #include "building/BuildingPlan.h"
 #include <filesystem>
@@ -38,6 +39,10 @@ class OrbitTool {
     OrbitProfile& profile_;
     OrbitDisplay display_;
     OrbitPreview::Shell shell_;
+    VehicleLab::BigRedTuning* bigRed_{};
+    VehicleLab::BigRedTelemetry bigRedTelemetry_{};
+    std::array<float,40> bigRedHistory_{};
+    unsigned bigRedNext_{},bigRedCount_{};
     void RefreshShell(const AtmosphereSettings&);
     std::array<XMFLOAT4,80> history_{},gpuHistory_{};
     XMFLOAT4 gpuLatest_{-1.f,-1.f,-1.f,0.f},gpuPeak_{-1.f,-1.f,-1.f,0.f};
@@ -76,6 +81,8 @@ class OrbitTool {
 public:
     OrbitTool(OrbitProfile& profile,bool logo,float factoryFog)
         :profile_(profile),factoryFog_(factoryFog),logo_(logo){}
+    void BindBigRed(VehicleLab::BigRedTuning& settings){bigRed_=&settings;}
+    void SetBigRedTelemetry(VehicleLab::BigRedTelemetry state){bigRedTelemetry_=state;}
     void Restore(Graphics&,AtmosphereSettings&);
     bool ReadInput(const FrameInput&);
     void SetBuilding(BuildingSession*);

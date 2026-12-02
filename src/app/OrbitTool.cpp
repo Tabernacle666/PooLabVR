@@ -25,6 +25,7 @@ struct Setting {
     float MembraneSettings::* member{};
     float AtmosphereSettings::* exterior{};
     bool appearance{}; // a zero-valued appearance parameter is not an OFF state
+    float VehicleLab::BigRedTuning::* vehicle{};
 };
 constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"fog_density",0.f,FogMax,FogStep},
@@ -67,6 +68,22 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"firefly_fog_radius",0.1f,1.5f,0.05f,nullptr,&AtmosphereSettings::fireflyFogRadius,true},
     {"firefly_surface_gain",0.f,1.5f,0.025f,nullptr,&AtmosphereSettings::fireflySurfaceGain,true},
     {"firefly_fog_gain",0.f,2.f,0.05f,nullptr,&AtmosphereSettings::fireflyFogGain,true},
+    {"bigred_idleRpm",750.f,1200.f,10.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::idleRpm},
+    {"bigred_inertia",0.03f,0.15f,0.001f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::inertia},
+    {"bigred_lowTorque",50.f,150.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::lowTorque},
+    {"bigred_clutchNm",15.f,45.f,1.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::clutchNm},
+    {"bigred_shiftDip",0.f,150.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::shiftDip},
+    {"bigred_misfireLow",0.f,300.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::misfireLow},
+    {"bigred_misfireHigh",0.f,300.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::misfireHigh},
+    {"bigred_headlampPower",0.f,720.f,10.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::headlampPower},
+    {"bigred_tailGain",0.f,200.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tailGain},
+    {"bigred_brakeGain",0.f,200.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::brakeGain},
+    {"bigred_volumeX1",500.f,2500.f,50.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::volumeX1},
+    {"bigred_volumeY1",0.f,500.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::volumeY1},
+    {"bigred_volumeX2",2600.f,5500.f,50.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::volumeX2},
+    {"bigred_volumeY2",0.f,500.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::volumeY2},
+    {"bigred_volumeX3",5600.f,7800.f,50.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::volumeX3},
+    {"bigred_volumeY3",0.f,500.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::volumeY3},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -243,6 +260,8 @@ void OrbitProfile::RestoreRendering(Graphics& graphics)const{
 
 void OrbitTool::Restore(Graphics& graphics,AtmosphereSettings& atmosphere){
     profile_.RestoreAtmosphere(atmosphere);
+    if(bigRed_)for(uint32_t i=uint32_t(OrbitFeature::BigRedIdle);i<uint32_t(OrbitFeature::Count);++i)
+        if(const auto value=profile_.Effective(OrbitFeature(i)))bigRed_->*Definition(OrbitFeature(i)).vehicle=*value;
     display_.color=profile_.ShellColor();
     graphics.SetAtmosphere(atmosphere);
     factoryAntialiasing_=uint32_t(graphics.GetRenderingOptions().antialiasing);
@@ -394,7 +413,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     uint32_t count=0,selected=0;
     for(uint32_t i=1;i<uint32_t(OrbitFeature::Count);++i){
         const auto feature=OrbitFeature(i);
-        const bool enabled=feature>=OrbitFeature::WeatherRadius?atmosphere.betaDayNight:
+        const bool enabled=Definition(feature).vehicle?bigRed_!=nullptr:feature>=OrbitFeature::WeatherRadius?atmosphere.betaDayNight:
             Definition(feature).exterior?atmosphere.forestAtmosphere:
             feature==OrbitFeature::FogDensity?atmosphere.radius>0.f:
             feature==OrbitFeature::DlssScale?logo_:IsGraphicsChoice(feature)||
@@ -429,9 +448,9 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     const float minimum=scaling?dlssMinimum_:setting.minimum;
     const float maximum=setting.maximum;
     const bool discrete=IsGraphicsChoice(feature);
-    const float factory=setting.exterior?FactoryAtmosphere.*setting.exterior:setting.member?FactoryFilm.*setting.member:scaling?1.f:
+    const float factory=setting.vehicle?VehicleLab::FactoryBigRed.*setting.vehicle:setting.exterior?FactoryAtmosphere.*setting.exterior:setting.member?FactoryFilm.*setting.member:scaling?1.f:
         discrete?(feature==OrbitFeature::Antialiasing?float(factoryAntialiasing_):0.f):factoryFog_;
-    const float live=setting.exterior?atmosphere.*setting.exterior:setting.member?atmosphere.film.*setting.member:
+    const float live=setting.vehicle?bigRed_->*setting.vehicle:setting.exterior?atmosphere.*setting.exterior:setting.member?atmosphere.film.*setting.member:
         scaling?pendingDlss_.value_or(dlss.value):discrete?GraphicsChoice(feature,options):atmosphere.density;
     if(setting.exterior&&(!setting.appearance||feature==OrbitFeature::WeatherRain||feature==OrbitFeature::WeatherSnow))display_.graphicsText[0]=PackOrbitText(live>0.f?"ON":"OFF");
     if(feature==OrbitFeature::MoonTint)display_.graphicsText[0]=PackOrbitText(live<.025f?"CENDRE":live>.975f?"BLEU PALE":"CENDRE BLEU");
@@ -612,6 +631,7 @@ void OrbitTool::RecordFrame(Graphics& graphics,const XRFrame& frame,float render
     historyNext_=(historyNext_+1u)%unsigned(history_.size());
     historyCount_=std::min(historyCount_+1u,unsigned(history_.size()));
     peakInterval_=peakRender_=-1.f;historyMark_=false;binStart_=now;
+    if(bigRed_){bigRedHistory_[bigRedNext_]=bigRedTelemetry_.running?bigRedTelemetry_.rpm:0.f;bigRedNext_=(bigRedNext_+1u)%40u;bigRedCount_=std::min(40u,bigRedCount_+1u);}
     const unsigned pad=unsigned(history_.size())-historyCount_;
     for(unsigned i=0;i<pad;++i){display_.shellHistory[i]={-1.f,-1.f,0.f,-1.f};display_.shellGpuHistory[i]={-1.f,-1.f,-1.f,0.f};}
     for(unsigned i=0;i<historyCount_;++i){
@@ -640,7 +660,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         display_.shellRows[i]=PackOrbitText(shell_.Label(first+i));
     display_.shellInfo[0]=PackOrbitText(entry?entry->label:group?group->label:shell_.CurrentRoot().label);
     display_.shellInfo[1]=PackOrbitText(entry?entry->detail:
-        root==0?"MESURES RENDU":root==1?"IMAGE ET GPU":root==2?"MONDE EXTERIEUR":root==4?"MICROFAUNE":"OBJETS DU MONDE");
+        root==0?"MESURES RENDU":root==1?"IMAGE ET GPU":root==2?"MONDE EXTERIEUR":root==4?"MICROFAUNE":root==5?"MECANIQUE":"OBJETS DU MONDE");
     display_.shellInfo[2]=PackOrbitText(entry?entry->hint:
         shell_.Level()==1?"CLICK POUR ENTRER":"SELECT / CLICK");
     display_.shellInfo[3]=PackOrbitText(entry?"NON CONNECTE":"");
@@ -691,6 +711,27 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
             line(0,"VALEUR LIVE");line(1,fmt(display_.value,2));
             if(display_.graphicsText[0].x){line(2,"ETAT");display_.shellRight[3]=display_.graphicsText[0];}
         }
+    }else if(root==5&&bigRed_){
+        const auto& b=*bigRed_;
+        const bool volume=feature>=OrbitFeature::BigRedVolumeX1&&feature<=OrbitFeature::BigRedVolumeY3;
+        // Separate flag from historical performance flags. Volume graph is
+        // displayed for all six coordinates; AUX B selects measured RPM otherwise.
+        display_.shellContext.z|=128u;
+        if(volume)display_.shellContext.w|=2u;
+        display_.shellVehiclePoints={XMFLOAT4{b.volumeX1,b.volumeY1,0,0},
+            XMFLOAT4{b.volumeX2,b.volumeY2,0,0},XMFLOAT4{b.volumeX3,b.volumeY3,0,0}};
+        display_.shellVehicleState={bigRedTelemetry_.rpm,float(bigRedTelemetry_.gear),
+            100.f*b.Volume(bigRedTelemetry_.rpm),bigRedTelemetry_.running?1.f:0.f};
+        for(unsigned i=0;i<40;++i){
+            const unsigned pad=40u-bigRedCount_;
+            const float rpm=i<pad?-1.f:bigRedHistory_[(bigRedNext_+i)%40u];
+            display_.shellVehicleGraph[i]={rpm,100.f*b.Volume(7800.f*float(i)/39.f),0,0};
+        }
+        constexpr const char* gears[]={"R","N","SL","1","2","3","4"};
+        line(0,"RPM "+fmt(bigRedTelemetry_.rpm,0));
+        line(1,"GEAR "+std::string(gears[std::clamp(bigRedTelemetry_.gear,0,6)]));
+        line(2,"GAIN "+fmt(display_.shellVehicleState.z,0)+"%");
+        line(3,bigRedTelemetry_.running?"MOTEUR ON":"MOTEUR OFF");
     }else if(root==4){
         line(0,category=="MOUCHE"?"ESSAIM UNIQUE":"10 LUCIOLES");
         line(1,connected?"LIVE":"SELECT");
@@ -725,7 +766,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     }else{
         const bool percent=(setting.exterior&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain)||
             feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||feature==OrbitFeature::WaveStrength;
-        const int precision=percent?0:setting.step<.1f?2:setting.step<1.f?1:0;
+        const int precision=percent?0:setting.step<.01f?3:setting.step<.1f?2:setting.step<1.f?1:0;
         display_.shellInfo[3]=PackOrbitText(fmt(display_.value,precision)+(percent?"%":(*entry->unit?std::string(" ")+entry->unit:"")));
     }
 }
@@ -773,7 +814,19 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
             const int count=std::abs(steps_)-(snapDirection_==direction?1:0);
             snapDirection_=0;
             if(!count)break;
-            if(const auto member=Definition(feature).exterior){
+            if(const auto member=Definition(feature).vehicle){
+                if(!bigRed_)break;
+                const auto& setting=Definition(feature);
+                auto& live=bigRed_->*member;
+                const float target=std::clamp(live+float(direction*count)*setting.step,setting.minimum,setting.maximum);
+                float next=target;
+                const float factory=VehicleLab::FactoryBigRed.*member;
+                if(Crossed(live,target,factory))next=factory;
+                if(const auto user=UserValue(feature);user&&Crossed(live,target,*user)&&
+                    std::abs(*user-live)<=std::abs(next-live))next=*user;
+                if(next!=target)snapDirection_=direction;
+                live=next;profile_.Remember(feature,live);
+            }else if(const auto member=Definition(feature).exterior){
                 const auto& setting=Definition(feature);
                 auto& live=atmosphere.*member;
                 const float magnitude=std::abs(live);
@@ -852,6 +905,14 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
         case OrbitControl::Set:{
             if(feature==OrbitFeature::None)break;
             display_.lastTouched=feature;
+            if(const auto member=Definition(feature).vehicle){
+                if(!bigRed_)break;
+                auto& live=bigRed_->*member;
+                if(steps_<0)live=VehicleLab::FactoryBigRed.*member;
+                profile_.Remember(feature,live);
+                saved=profile_.Set(feature,steps_>0?std::optional{live}:std::nullopt);
+                break;
+            }
             if(const auto exterior=Definition(feature).exterior){
                 auto& live=atmosphere.*exterior;
                 if(feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::FireflyFogGain){
