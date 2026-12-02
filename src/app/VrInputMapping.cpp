@@ -320,13 +320,14 @@ void StandardVrInput::TubeFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& tr
 }
 bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT4X4& trackingToWorld){
     climbingOwnsFrame_=false;
+    climbing_.BeginCameraFrame();
     if(tubeEnabled_){
         if(!tubeEpoch_)tubeEpoch_=input.targetDisplayTime;
         input.organicTubeMode=tubeInside_?2u:1u;
         input.organicPortalCenter=tubePortal_;input.organicPortalToTube=tubePortalTransform_;
         input.organicPortalYaw=tubePortalYaw_;
         input.organicTubeTime=float(double(input.targetDisplayTime-tubeEpoch_)*1.e-9);
-        if(tubeInside_){TubeFrame(input,raw,trackingToWorld);return false;}
+        if(tubeInside_){climbing_.ClearPreview();TubeFrame(input,raw,trackingToWorld);return false;}
     }
     if(chokepoint_){
         // Fixed world pose for visibility, residence and VIEW-space stereo.
@@ -355,6 +356,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         const bool wasMounted=vehicles_->Mounted();
         const bool owns=vehicles_->Frame(input,raw,before,allow,trackingToWorld);
         if(owns){
+            climbing_.ClearPreview();
             if(wasMounted!=vehicles_->Mounted()){
                 betaPosture_=0;betaPostureOffset_=0.f;
                 if(building_)building_->ResetVrBody();
@@ -380,6 +382,8 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         const bool wasClimbing=climbing_.Active();
         if(wasClimbing&&!raw){
             climbing_.TrackingChanged(false);
+            climbing_.ProtectLastCamera();
+            input.cameraWoodGuard=true;
             input.solarTime=SolarElapsed(input.targetDisplayTime,solarOrigin_);
             lastSolarTime_=input.solarTime;
             solarPassage_.Publish(lastSolarRaw_,input,trackingToWorld);
@@ -394,11 +398,18 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
             const bool allow=buildingGravity_&&!vehicleInteractionBlocked_&&!anchorPending_&&!initialPosePending_&&
                 (!orbit_||orbit_->Display().locked==OrbitControl::None)&&
                 (!shuttle_||!shuttle_->NearSeat(head,std::max(0.,lastSolarTime_)));
-            const auto result=climbing_.Step(input,*raw,controls.grab,controls.handPose,*building_,walking,allow,trackingToWorld);
+            const auto result=climbing_.Step(input,*raw,controls.grab,controls.handPose,*building_,walking,allow,
+                input.Vector(controls.turn),locomotion_.yawSpeed,trackingToWorld);
+            if(result==TreeClimbing::Result::None&&climbing_.Previewing()){
+                climbingOwnsFrame_=true;
+                if(orbit_)orbit_->Suspend();
+            }
             if(result!=TreeClimbing::Result::None){
                 climbingOwnsFrame_=true;
                 if(!wasClimbing){if(orbit_)orbit_->Suspend();building_->ResetVrBody();++trackingRevision_;DiagnosticLine("beta_climb=begin\r\n");}
                 const bool landed=result==TreeClimbing::Result::Landed;
+                climbing_.ProtectCamera(*building_,*raw,trackingToWorld);
+                input.cameraWoodGuard=true;
                 betaPosture_=landed?2u:0u;betaPostureOffset_=landed?-1.20f:0.f;
                 auto rig=XMLoadFloat4x4(&trackingToWorld);
                 if(landed){
@@ -454,7 +465,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     // Right stick click is reserved for BETA noclip, not a second weapon cycle.
     if(betaPostureEnabled_&&input.Pressed(controls.noclip,1u))
         input.State(controls.equipRightTool).pressed[1]=false;
-    const bool toolOwnsStick=orbit_&&!aboard&&orbit_->ReadInput(input);
+    const bool toolOwnsStick=orbit_&&!aboard&&!climbingOwnsFrame_&&orbit_->ReadInput(input);
     if(toolOwnsStick)input.State(controls.noclip).pressed[1]=false;
     if(aboard)shuttle_->ReadOptions(input,controls);
     input.controlContext=aboard?ControlContext::Shuttle:
@@ -472,7 +483,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         buildingGravity_=!buildingGravity_;
     const bool recenter=!aboard&&input.Pressed(controls.recenter);
     auto turn=aboard||toolOwnsStick?XMFLOAT2{}:input.Vector(controls.turn);
-    const bool liftControl=building_&&!aboard&&!toolOwnsStick&&input.focused&&input.Down(controls.grab,0)&&
+    const bool liftControl=building_&&!aboard&&!toolOwnsStick&&!climbingOwnsFrame_&&input.focused&&input.Down(controls.grab,0)&&
         (solarSystem_?solarPassage_.Sphere()==0u:spectacle_.Inside());
     const int liftDirection=liftControl?(turn.y>.65f?1:turn.y<-.65f?-1:0):0;
     int liftStep=liftDirection!=liftStick_?liftDirection:0;
@@ -561,7 +572,7 @@ void StandardVrInput::Event(TrackingEvent event){
     if(event==TrackingEvent::SessionStopped){locomotionTime_=0;locomotionFocused_=false;nextStanceStep_=0;}
     else anchorPending_=true;
 }
-TrackingMapping StandardVrInput::Mapping(){return {this,[](void* context,FrameInput& input,const Pose* raw,bool stage,XMFLOAT4X4& transform){return static_cast<StandardVrInput*>(context)->Frame(input,raw,stage,transform);},[](void* context,TrackingEvent event){static_cast<StandardVrInput*>(context)->Event(event);}};}
+TrackingMapping StandardVrInput::Mapping(){return {this,[](void* context,FrameInput& input,const Pose* raw,bool stage,XMFLOAT4X4& transform){return static_cast<StandardVrInput*>(context)->Frame(input,raw,stage,transform);},[](void* context,TrackingEvent event){static_cast<StandardVrInput*>(context)->Event(event);},[](void* context,XMFLOAT3& center,float radius){return static_cast<StandardVrInput*>(context)->climbing_.LateCamera(center,radius);}};}
 bool StandardVrInput::LoadConfiguration(const std::wstring& path,const std::filesystem::path& user){
     auto read=[](const std::filesystem::path& file,LocomotionSettings& settings){
         bool valid=true;

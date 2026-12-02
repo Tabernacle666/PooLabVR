@@ -15,6 +15,9 @@ struct TrackingMapping {
     void* context{};
     bool (*frame)(void*,FrameInput&,const Pose*,bool,XMFLOAT4X4&){};
     void (*event)(void*,TrackingEvent){};
+    // Optional common world-space correction for late stereo camera poses.
+    // False means no safe stereo pose; do not render from inside the solid.
+    bool (*constrainCamera)(void*,XMFLOAT3&,float){};
 };
 
 struct InputTransform {

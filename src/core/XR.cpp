@@ -199,6 +199,26 @@ void XR::LocateLate(XRFrame& f,const XRCaptureView* capture){XrViewLocateInfo l{
         tracking=XMMatrixInverse(nullptr,Matrix(Convert(views_[0].pose)))*Matrix(capture->eye);
         f.captureOnly=true;
     }
+    if(!capture&&!f.headLockedDiagnostic&&f.input.cameraWoodGuard&&mapping_.constrainCamera&&viewCount_){
+        // Enclose both eyes AND the corners of their near planes in one
+        // sphere. Translate the rig once, never correct each eye separately.
+        XMFLOAT3 center{};
+        for(uint32_t i=0;i<viewCount_;++i)
+            center=Add(center,FromMatrix(Matrix(Convert(views_[i].pose))*tracking).p);
+        center=Scale(center,1.f/float(viewCount_));
+        float radius=0.f;
+        for(uint32_t i=0;i<viewCount_;++i){
+            const auto eye=FromMatrix(Matrix(Convert(views_[i].pose))*tracking).p;
+            const auto fov=CroppedFov(views_[i].fov);
+            const float x=std::max(std::abs(std::tan(fov.angleLeft)),std::abs(std::tan(fov.angleRight)));
+            const float y=std::max(std::abs(std::tan(fov.angleDown)),std::abs(std::tan(fov.angleUp)));
+            radius=std::max(radius,Length(Sub(eye,center))+f.input.SceneNearZ()*std::sqrt(1.f+x*x+y*y));
+        }
+        auto corrected=center;
+        if(!mapping_.constrainCamera(mapping_.context,corrected,radius)){f.tracked=false;return;}
+        const auto d=Sub(corrected,center);
+        tracking=tracking*XMMatrixTranslation(d.x,d.y,d.z);
+    }
     for(uint32_t i=0;i<viewCount_;i++){
         const auto m=capture&&i==0?Matrix(capture->eye):Matrix(Convert(views_[i].pose))*tracking;
         const auto fullFov=capture&&i==0?capture->fov:views_[i].fov;

@@ -18,6 +18,12 @@ inline constexpr unsigned BroadleafPaletteIndex(unsigned fullness,unsigned blade
     return code==2u?2u:3u+code-unsigned(code>2u);
 }
 std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerSpecies,bool betaPalette=false);
+// CPU interaction uses the exact authored ring frames, not the render LOD.
+struct ClimbWoodSection {
+    uint32_t placement{},sides{};
+    XMFLOAT3 axis0{},axis1{},side0{},side1{};
+};
+std::vector<ClimbWoodSection> BuildClimbWoodSections(const CanopyLibrary&,const CanopyAssembly&);
 struct OrganicTreeSource {
     std::vector<WorldObject> parts;
     uint64_t triangles{};

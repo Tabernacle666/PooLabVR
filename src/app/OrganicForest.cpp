@@ -862,6 +862,17 @@ CanopyAssembly ImportRecipe(CanopyLibrary& library,BotanicalBake::Recipe&& recip
     return std::move(recipe.assembly);
 }
 }
+std::vector<ClimbWoodSection> BuildClimbWoodSections(const CanopyLibrary& library,const CanopyAssembly& assembly){
+    const auto frames=WoodFrames(library,assembly);
+    std::vector<ClimbWoodSection> result;
+    for(uint32_t i=0;i<assembly.placements.size();++i){
+        const auto& part=library.parts.at(assembly.placements[i].part);
+        if(part.kind!=CanopyPartKind::Trunk&&part.kind!=CanopyPartKind::Branch)continue;
+        const auto& f=frames[i];
+        result.push_back({i,SourceWoodSides(part),f.axis0,f.axis1,f.side0,f.side1});
+    }
+    return result;
+}
 std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerSpecies,bool betaPalette){
     if(betaPalette&&variantsPerSpecies!=1u)Fail("BETA broadleaf palette requires canonical sources");
     std::vector<OrganicTreeEnvelope> result(size_t(variantsPerSpecies)*3u+(betaPalette?BroadleafPaletteExtra:0u));

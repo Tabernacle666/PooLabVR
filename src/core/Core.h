@@ -93,6 +93,7 @@ struct FrameInput {
     float organicTubeTime{},organicPortalYaw{};
     std::array<MembraneCrossing,4> crossings{};
     uint32_t crossingCount{},insideSphere{Invalid};
+    bool cameraWoodGuard{}; // BETA climbing only: late stereo camera constraint
     bool forestExterior{};
     float forestGroundY{};
     double weatherTime{}; // common BETA weather clock, independent of frame cadence
