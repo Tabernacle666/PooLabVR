@@ -369,7 +369,27 @@ float3 ShellPanel(float2 p,float3 green,float3 amber){
         if((shellContext.z&8u)!=0u)c+=amber*Number(p,float2(292,34),shellGpuHistory[79].w,1.25f,1u,false);
         c+=amber*.7f*Number(p,float2(206,178),target,1.15f,0u,false);
         c+=green*.8f*Number(p,float2(375,178),maximum,1.15f,0u,false);
-    }else if((flora?shellMeta.z==2u:shellMeta.z==1u)&&kind!=7u){
+    }else if(flora&&shellMeta.z==2u){
+        const float4 curve=shellVehiclePoints[0];
+        const float reach=max(20.f,curve.x);
+        const float pivot=clamp(curve.y,1.f,reach-1.f)/reach;
+        const float level=saturate(curve.z),slope=saturate(curve.w);
+        if(p.x>=202.f&&p.x<=454.f&&p.y>=43.f&&p.y<=175.f){
+            const float x=(p.x-202.f)/252.f;
+            const float t=saturate((x-pivot)/(1.f-pivot));
+            const float w=x<=pivot?lerp(1.f,level,x/pivot):
+                level*lerp(1.f-t,1.f-log(1.f+9.f*t)/log(10.f),slope);
+            c+=green*.15f*(Line(frac((p.y-43.f)/33.f)*33.f,.6f)+Line(frac((p.x-202.f)/63.f)*63.f,.6f));
+            c+=green*Line(p.y-(175.f-132.f*saturate(w)),1.2f);
+            const float2 point=float2(202.f+252.f*pivot,175.f-132.f*level);
+            c+=amber*(.35f*Line(p.x-point.x,.6f)+Line(length(p-point)-4.f,1.f));
+        }
+        c+=green*.8f*Number(p,float2(206,34),100.f,1.2f,0u,false);
+        c+=amber*Number(p,float2(297,34),curve.y,1.2f,0u,false);
+        c+=amber*Number(p,float2(365,34),100.f*level,1.2f,0u,false);
+        c+=green*.8f*Number(p,float2(206,178),0.f,1.2f,0u,false);
+        c+=green*.8f*Number(p,float2(375,178),reach,1.2f,0u,false);
+    }else if((flora?shellMeta.z==3u:shellMeta.z==1u)&&kind!=7u){
         c+=green*.5f*Line(p.y-100.f,.55f)*step(208.f,p.x)*step(p.x,448.f);
         c+=green*Word(p,float2(211,66),shellInfo[1],1.75f);
         c+=amber*Word(p,float2(211,116),shellInfo[2],1.45f);

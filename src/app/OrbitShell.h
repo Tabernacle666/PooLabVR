@@ -60,7 +60,9 @@ inline constexpr Entry forest[]={
     {"EPINETTE",F::SpruceShare,0,100,5,0,Spatial,"PART EPINETTE","SOLDE FEUILLUS","%"},
     {"FEUILLU TOUFFU",F::BroadleafFullness,0,100,5,0,Spatial,"BRANCHES BASSES","BRANCHES + FEUILLES","%"},
     {"TAILLE FEUILLES",F::BroadleafBladeSize,15,150,5,100,Spatial,"FEUILLE / FEUILLU","TAILLE LAME","%"},
-    {"PENTE FEUILLU",F::BroadleafRegression,0,100,5,0,Spatial,"0 LINEAIRE","100 LOG RAPIDE","%"},
+    {"PENTE FEUILLES",F::BroadleafRegression,0,100,5,0,Spatial,"0 LINEAIRE","100 LOG RAPIDE","%"},
+    {"COURBE X",F::BroadleafCurveX,1,299,1,42,Spatial,"POINT DISTANCE","DISTANCE EN M","M"},
+    {"COURBE Y",F::BroadleafCurveY,0,100,5,100,Spatial,"POINT DETAIL","IMPACT FEUILLES","%"},
     {"GRIS BRUME",F::ForestFogTone,0,100,5,50,Optical,"TEINTE BRUME","CLAIR / SOMBRE","%"},
     {"CONTRASTE BRUME",F::ForestFogContrast,0,100,5,75,Optical,"CONTRASTE","DOUX / MARQUE","%"},
     {"ROSEE",F::ForestDew,0,100,5,35,Optical,"HUMIDITE","FEUILLES","%"},
@@ -177,7 +179,7 @@ public:
         return CurrentRoot().visual;
     }
     unsigned ViewCount()const{
-        return RootIndex()==6u?3u:RootIndex()==5u?2u:Kind()==Dial||Kind()==Graph?2u:RootIndex()==1u?3u:2u; // Views are context-owned; no hardcoded global AUX cycle.
+        return RootIndex()==6u?4u:RootIndex()==5u?2u:Kind()==Dial||Kind()==Graph?2u:RootIndex()==1u?3u:2u; // Views are context-owned; no hardcoded global AUX cycle.
     }
     const char* Label(unsigned i)const{
         if(level_==1)return roots[i].label;

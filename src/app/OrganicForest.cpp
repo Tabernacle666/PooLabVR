@@ -427,11 +427,8 @@ CanopyAssembly MakeVariant(CanopyLibrary& library,uint32_t species,uint32_t vari
         auto form=GrowthForms[0];
         if(bushy){form.firstBroadleaf*=.5f;form.branchCount*=1.5f;}
         auto assembly=MakeBroadleaf(library,baseSeeds[2],form,bushy);
-        const float extent=std::max(1.f,BroadleafBladeSizes[code%4u]);
-        if(extent!=1.f)for(auto& p:assembly.placements){
-            if(library.parts.at(p.part).kind!=CanopyPartKind::Leaves)continue;
-            p.tip=Add(p.root,Scale(Sub(p.tip,p.root),extent));p.radius0*=extent;
-        }
+        // Blade atlas variants share the exact same physical sprig envelope.
+        // Never enlarge a card or change branch topology as the viewer moves.
         assembly.species=species;assembly.variation=variation;assembly.seed=baseSeeds[2];
         assembly.rigidity=.90f+.20f*Variation(baseSeeds[2],16);
         return assembly;
@@ -578,7 +575,6 @@ CanopyLodNode CookStructuralFoliage(const CanopyLibrary& library,const CanopyAss
 // Author the actual alpha/color texture consumed by raster and the OMM baker.
 // Source and hierarchy UV triangles are cooked together in GraphicsFoliageOmm.
 TextureData FoliageAtlas(bool conifer,bool spruce,XMFLOAT3 crown,float bladeScale=1.f){
-    const float extent=std::max(1.f,bladeScale);
     constexpr unsigned N=256;
     TextureData t{};t.width=N;t.height=N;t.format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     std::vector<uint8_t> pixels(size_t(N)*N*4);
@@ -591,22 +587,26 @@ TextureData FoliageAtlas(bool conifer,bool spruce,XMFLOAT3 crown,float bladeScal
         return std::clamp((w-d)*float(N)+.5f,0.f,1.f);
     };
     for(unsigned y=0;y<N;++y)for(unsigned x=0;x<N;++x){
-        const float u=extent==1.f?(x+.5f)/N:((x+.5f)/N-.5f)*extent+.5f,v=(y+.5f)/N*extent;
+        const float u=(x+.5f)/N,v=(y+.5f)/N;
         float alpha=0.f,vein=0.f;
         const unsigned count=conifer?(spruce?13u:12u):7u;
         for(unsigned k=0;k<count;++k){
             const float f=(k+.55f)/float(count);
             const float sign=(k&1u)?1.f:-1.f;
-            const float base=.04f+f*(conifer?.79f:.69f);
-            const float a=.5f+sign*(conifer?.43f:.40f)*bladeScale;
+            float base=.04f+f*(conifer?.79f:.69f);
+            // Larger blades extend inward across the axial stem rather than
+            // enlarging the physical card. Keep endpoints in the same atlas.
+            const float origin=.5f-sign*.36f*std::max(0.f,bladeScale-1.f);
+            const float a=origin+sign*(conifer?.43f:.40f)*bladeScale;
             const float originalB=std::min(.98f,f*(conifer?.78f:.70f)+(conifer?.16f:.26f));
-            const float b=bladeScale==1.f?originalB:base+(originalB-base)*bladeScale;
-            const float coverage=leaf(u,v,.5f,base,a,b,(conifer?.018f:.105f)*bladeScale);
+            float b=bladeScale==1.f?originalB:base+(originalB-base)*bladeScale;
+            if(bladeScale>1.f&&b>.98f){base-=b-.98f;b=.98f;}
+            const float coverage=leaf(u,v,origin,base,a,b,(conifer?.018f:.105f)*bladeScale);
             alpha=std::max(alpha,coverage); // unchanged OMM coverage
             if(coverage>0.f){
-                const float dx=a-.5f,dy=b-base,l2=dx*dx+dy*dy;
-                const float along=((u-.5f)*dx+(v-base)*dy)/l2;
-                const float across=std::abs((u-.5f)*dy-(v-base)*dx)/std::sqrt(l2);
+                const float dx=a-origin,dy=b-base,l2=dx*dx+dy*dy;
+                const float along=((u-origin)*dx+(v-base)*dy)/l2;
+                const float across=std::abs((u-origin)*dy-(v-base)*dx)/std::sqrt(l2);
                 const float midrib=std::max(0.f,1.f-across/(conifer?.009f:.013f));
                 const float ribs=conifer?0.f:.15f*std::max(0.f,1.f-std::abs(std::sin(36.f*along-48.f*across))*5.f);
                 vein=std::max(vein,coverage*(.14f*midrib+ribs));
@@ -1008,7 +1008,7 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
             if(blade!=2u){
                 if(bladeMaterials[blade]==Invalid){
                     auto material=scene.materials[foliage];
-                    const auto key=BotanicalBake::Key(L"botanical-atlases","beta-broadleaf-blade-v1/"+std::to_string(blade));
+                    const auto key=BotanicalBake::Key(L"botanical-atlases",std::string(blade==3u?"beta-broadleaf-blade-v2/":"beta-broadleaf-blade-v1/")+std::to_string(blade));
                     TextureData atlas;
                     if(!BotanicalBake::Load(key,atlas,atlases,[](const auto& t){return BotanicalBake::Valid(t);})){
                         atlas=FoliageAtlas(false,false,crowns[2],BroadleafBladeSizes[blade]);

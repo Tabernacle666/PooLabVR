@@ -142,6 +142,7 @@ struct AtmosphereSettings {
     float firShare{},spruceShare{},fruitDensity{1.f};
     float broadleafFullness{},broadleafBladeSize{1.f};
     float broadleafRegression{}; // 0=linear, 1=normalized negative log
+    float broadleafCurveX{42.f},broadleafCurveY{1.f}; // metres, remaining blade recipe
     float weatherRadius{42.f},weatherIntensity{.18f};
     float weatherRain{},weatherSnow{}; // 0 = off; 0..1 = precipitation density
     float forestFogAltitude{},moonTint{.5f}; // BETA: metres, ash to pale blue

@@ -17,19 +17,21 @@ struct RenderingState;
 struct XRFrame;
 
 class OrbitProfile {
-    std::filesystem::path path_;
-    std::array<std::optional<float>,OrbitFeatureCount> values_{},live_{};
+    std::filesystem::path path_,storagePath_;
+    std::array<std::optional<float>,OrbitFeatureCount> values_{},live_{},savedLive_{};
     bool dirty_{};
+    uint64_t dirtyAt_{};
     uint32_t shellColor_{};
 public:
     const std::filesystem::path& LocalFile() const noexcept {return path_;}
     explicit OrbitProfile(const std::wstring& runtimeConfig);
     bool Flush();
+    bool FlushIfDue();
     uint32_t ShellColor()const noexcept{return shellColor_;}
     void SetShellColor(uint32_t color)noexcept{if(color!=shellColor_){shellColor_=color;dirty_=true;}}
     std::optional<float> Get(OrbitFeature)const;
     std::optional<float> Effective(OrbitFeature)const;
-    void Remember(OrbitFeature,float);
+    void Remember(OrbitFeature,float,bool persist=false);
     bool Set(OrbitFeature,std::optional<float>);
     void RestoreAtmosphere(AtmosphereSettings&)const;
     void RestoreRendering(Graphics&)const;
