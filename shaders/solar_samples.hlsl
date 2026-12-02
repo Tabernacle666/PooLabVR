@@ -303,18 +303,18 @@ void SolarSamplesMain(uint3 group:SV_GroupID,uint3 thread:SV_GroupThreadID,uint 
         const uint first=lane&~9u;
         SolarReceiver a=SolarGroupReceiver(low?first4:first);
         SolarReceiver b=SolarGroupReceiver(first+9u);
-        bool shared=false;
+        bool canReuseShadow=false;
         if(low){
             const float width=max(r.footprint,a.footprint);
             const float3 delta=r.p-a.p;
-            shared=a.valid&&a.receiver==r.receiver&&(a.value==0.f||a.value==1.f)&&
+            canReuseShadow=a.valid&&a.receiver==r.receiver&&(a.value==0.f||a.value==1.f)&&
                 dot(r.n,a.n)>.999f&&length(delta)<=4.f*width&&
                 abs(dot(delta,r.n))<=.116504854f+.05f*width&&
                 max(r.footprint,a.footprint)<=2.f*min(r.footprint,a.footprint)&&
                 dot(SolarDirection(r.p),SolarDirection(a.p))>.99999f;
-        }else shared=a.value==b.value&&(a.value==0.f||a.value==1.f)&&
+        }else canReuseShadow=a.value==b.value&&(a.value==0.f||a.value==1.f)&&
             SolarCompatible(r,a)&&SolarCompatible(r,b);
-        if(shared){r.value=a.value;OpticalCount(sample,26u);}
+        if(canReuseShadow){r.value=a.value;OpticalCount(sample,26u);}
         else if(param2==0u)r.value=SolarTraceReceiver(r,id.z,sample);
         // Defer only the unresolved non-anchor ray after existing witnesses.
     }
