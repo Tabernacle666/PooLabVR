@@ -437,9 +437,42 @@ void DiagnosticLine(const char*) noexcept;
         uint64_t generation=HashMemory(&abiHash,sizeof(abiHash),hash);if(!hash)hash=1;if(!generation)generation=1;return {hash,generation,CacheStaticBlas};
     }
 
+    const RuntimeMeshPage* Graphics::Impl::RuntimePage(uint32_t mesh)const{
+        if(runtimeMeshPages.empty()||mesh<runtimeMeshPages.front().mesh)return nullptr;
+        const auto index=mesh-runtimeMeshPages.front().mesh;
+        return index<runtimeMeshPages.size()&&runtimeMeshPages[index].mesh==mesh?&runtimeMeshPages[index]:nullptr;
+    }
+
+    void Graphics::Impl::AllocateRuntimeBlas(){
+        runtimeMeshUploads.resize(runtimeMeshPages.size());
+        blas.resize(meshes.ranges.size());
+        for(const auto& page:runtimeMeshPages){
+            const auto& range=meshes.ranges[page.mesh];
+            D3D12_RAYTRACING_GEOMETRY_DESC g{};
+            g.Type=D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+            g.Flags=D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+            g.Triangles.VertexBuffer.StartAddress=vertices->GetGPUVirtualAddress();
+            g.Triangles.VertexBuffer.StrideInBytes=sizeof(Vertex);
+            g.Triangles.VertexCount=uint32_t(meshes.vertices.size());
+            g.Triangles.VertexFormat=DXGI_FORMAT_R32G32B32_FLOAT;
+            g.Triangles.IndexBuffer=indices->GetGPUVirtualAddress()+UINT64(range.firstIndex)*sizeof(uint32_t);
+            g.Triangles.IndexCount=page.triangleCapacity*3u;
+            g.Triangles.IndexFormat=DXGI_FORMAT_R32_UINT;
+            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS in{};
+            in.Type=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+            in.Flags=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+            in.NumDescs=1;in.DescsLayout=D3D12_ELEMENTS_LAYOUT_ARRAY;in.pGeometryDescs=&g;
+            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
+            device->GetRaytracingAccelerationStructurePrebuildInfo(&in,&info);
+            if(!info.ResultDataMaxSizeInBytes)Fail("runtime BLAS capacity");
+            blas[page.mesh]=Temporary(Buffer(info.ResultDataMaxSizeInBytes,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
+                D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+        }
+    }
+
     void Graphics::Impl::BuildBLAS(){
         uint32_t meshCount=uint32_t(meshes.ranges.size());blas.resize(meshCount);if(!meshCount)return;std::vector<GpuCacheKey> keys(meshCount);std::vector<uint32_t> missing;missing.reserve(meshCount);
-        for(uint32_t i=0;i<meshCount;i++){if(blas[i])continue;keys[i]=StaticBlasKey(i);auto hit=vramCache.AcquireExisting(keys[i],true);if(hit)blas[i]=hit.resource;else missing.push_back(i);}
+        for(uint32_t i=0;i<meshCount;i++){if(RuntimePage(i)||blas[i])continue;keys[i]=StaticBlasKey(i);auto hit=vramCache.AcquireExisting(keys[i],true);if(hit)blas[i]=hit.resource;else missing.push_back(i);}
         if(missing.empty())return;
         vramCache.RequireActive();if(!residency.Prepare(direct.fence->GetCompletedValue(),managedMemory.Budget().headroom))Fail("Static BLAS build exceeds available VRAM budget");residency.Wait(direct.queue.Get());
         startup.Reset();uint32_t missCount=uint32_t(missing.size());std::vector<ComPtr<ID3D12Resource>> scratch(missCount),uncompacted(missCount);auto sizes=Temporary(Buffer(UINT64(missCount)*8,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),D3D12_RESOURCE_STATE_UNORDERED_ACCESS);auto readback=Host(UINT64(missCount)*8,D3D12_HEAP_TYPE_READBACK);
@@ -514,8 +547,9 @@ void DiagnosticLine(const char*) noexcept;
         residentTileGpu.clear();residentInstancePages.clear();retiredResidentSpans.clear();
         releaseCached(residentStaticInstances);sceneCache.Reset();rayScene.Reset();raySlotLeases.clear();raySlotCount=0;staticMaterialBits.clear();staticTransparent.clear();staticDeformedMeshes.clear();staticDeformedRtMeshes.clear();staticReflectionCandidates={};baseLights.clear();baseLightCount=0;
         for(uint32_t i=0;i<blas.size();++i){
-            if(FindFoliageOmm(i))resetResource(blas[i]);else releaseCached(blas[i]);
+            if(RuntimePage(i)||FindFoliageOmm(i))resetResource(blas[i]);else releaseCached(blas[i]);
         }
+        runtimeMeshUploads.clear();runtimeMeshPages.clear();
         blas.clear();foliageOmms.clear();dynamicMeshes.clear();meshDynamicIndex.clear();meshes={};animation=SceneAnimation{};visualFrame={};contributions={};
         release(roomProbesSRV);release(roomProbesUAV);
         resetResource(roomProbes);
@@ -700,7 +734,7 @@ void DiagnosticLine(const char*) noexcept;
         xrColorTargets.clear();for(auto* image:output.colors){xrRTV.push_back(MakeRTV(image,colorFormat));xrColorTargets.emplace_back(image);}
         for(auto* image:output.depths)xrDSV.push_back(MakeDSV(image));
         auto texture=[&](TextureResource& r,DXGI_FORMAT format,UINT samples,UINT layers,UINT levels,D3D12_RESOURCE_FLAGS flags,UINT w=0,UINT h=0){auto desc=Texture(w?w:width,h?h:height,format,samples,layers,levels,flags);if(r.resource&&SameResourceDesc(r.resource->GetDesc(),desc)){passGraph.Forget(r.resource.Get());return;}D3D12_CLEAR_VALUE clear{};clear.Format=format==DXGI_FORMAT_R32_TYPELESS?DXGI_FORMAT_D32_FLOAT:format;clear.DepthStencil.Depth=0;passGraph.Forget(r.resource.Get());r.resource.Reset();r.layout=D3D12_BARRIER_LAYOUT_COMMON;r.resource=Placed(desc,D3D12_RESOURCE_STATE_COMMON,(flags&(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET|D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL))?&clear:nullptr);};
-        meshes=assets.meshes;writableSceneMeshes=assets.writableStaticGeometry;if(writableSceneMeshes&&++geometryGenerationSerial==0)Fail("writable geometry generation overflow");hdrResolvedRTV=Invalid;if(!ConfigureSampleTargets(true))Fail("Initial sample targets");
+        meshes=assets.meshes;runtimeMeshPages=assets.runtimeMeshPages;writableSceneMeshes=assets.writableStaticGeometry;const bool privateGeometry=writableSceneMeshes||!runtimeMeshPages.empty();if(privateGeometry&&++geometryGenerationSerial==0)Fail("writable geometry generation overflow");hdrResolvedRTV=Invalid;if(!ConfigureSampleTargets(true))Fail("Initial sample targets");
         if(!assets.meshes.ranges.empty()) {
         if(vrsTileSize&&!output.desktop&&viewCount==2u){
             const uint32_t tileWidth=(width+vrsTileSize-1u)/vrsTileSize;
@@ -739,13 +773,13 @@ void DiagnosticLine(const char*) noexcept;
         // meshes are immutable-size assets. Only their live territorial
         // instances grow; sparse backing adds no scalability benefit here.
         const auto geometryFlags=writableSceneMeshes?D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS:D3D12_RESOURCE_FLAG_NONE;
-        const uint64_t geometryRevision=writableSceneMeshes?geometryGenerationSerial:0u;
-        vertices=CachedUploadVector(meshes.vertices,writableSceneMeshes?CacheWritableVertices:CacheVertices,geometryRevision,nullptr,geometryFlags);
-        indices=CachedUploadVector(meshes.indices,writableSceneMeshes?CacheWritableIndices:CacheIndices,geometryRevision,nullptr,geometryFlags);
-        meshlets=CachedUploadVector(meshes.meshlets,writableSceneMeshes?CacheWritableMeshlets:CacheMeshlets,geometryRevision,nullptr,geometryFlags);
-        remap=CachedUploadVector(meshes.remap,writableSceneMeshes?CacheWritableRemap:CacheRemap,geometryRevision,nullptr,geometryFlags);
-        triangles=CachedUploadVector(meshes.triangles,writableSceneMeshes?CacheWritableTriangles:CacheTriangles,geometryRevision,nullptr,geometryFlags);
-        ranges=writableSceneMeshes?CachedUploadVector(meshes.ranges,CacheWritableRanges,geometryGenerationSerial,nullptr,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS):CachedUploadVector(meshes.ranges,CacheRanges);indicesSRV=Srv(indices.Get(),uint32_t(meshes.indices.size()),4,indicesSRV);verticesSRV=Srv(vertices.Get(),uint32_t(meshes.vertices.size()),sizeof(Vertex),verticesSRV);meshletsSRV=Srv(meshlets.Get(),uint32_t(meshes.meshlets.size()),sizeof(Meshlet),meshletsSRV);remapSRV=Srv(remap.Get(),uint32_t(meshes.remap.size()),4,remapSRV);trianglesSRV=Srv(triangles.Get(),uint32_t(meshes.triangles.size()),12,trianglesSRV);rangesSRV=Srv(ranges.Get(),uint32_t(meshes.ranges.size()),sizeof(MeshRange),rangesSRV);
+        const uint64_t geometryRevision=privateGeometry?geometryGenerationSerial:0u;
+        vertices=CachedUploadVector(meshes.vertices,privateGeometry?CacheWritableVertices:CacheVertices,geometryRevision,nullptr,geometryFlags);
+        indices=CachedUploadVector(meshes.indices,privateGeometry?CacheWritableIndices:CacheIndices,geometryRevision,nullptr,geometryFlags);
+        meshlets=CachedUploadVector(meshes.meshlets,privateGeometry?CacheWritableMeshlets:CacheMeshlets,geometryRevision,nullptr,geometryFlags);
+        remap=CachedUploadVector(meshes.remap,privateGeometry?CacheWritableRemap:CacheRemap,geometryRevision,nullptr,geometryFlags);
+        triangles=CachedUploadVector(meshes.triangles,privateGeometry?CacheWritableTriangles:CacheTriangles,geometryRevision,nullptr,geometryFlags);
+        ranges=privateGeometry?CachedUploadVector(meshes.ranges,CacheWritableRanges,geometryGenerationSerial,nullptr,geometryFlags):CachedUploadVector(meshes.ranges,CacheRanges);indicesSRV=Srv(indices.Get(),uint32_t(meshes.indices.size()),4,indicesSRV);verticesSRV=Srv(vertices.Get(),uint32_t(meshes.vertices.size()),sizeof(Vertex),verticesSRV);meshletsSRV=Srv(meshlets.Get(),uint32_t(meshes.meshlets.size()),sizeof(Meshlet),meshletsSRV);remapSRV=Srv(remap.Get(),uint32_t(meshes.remap.size()),4,remapSRV);trianglesSRV=Srv(triangles.Get(),uint32_t(meshes.triangles.size()),12,trianglesSRV);rangesSRV=Srv(ranges.Get(),uint32_t(meshes.ranges.size()),sizeof(MeshRange),rangesSRV);
         // Camera boxes are runtime metadata, not part of the disk scene or ray ABI.
         // The existing sphere center is the local AABB center; measure extents
         // against the actual vertices, never against an assumed unit cube.
@@ -867,7 +901,7 @@ void DiagnosticLine(const char*) noexcept;
             if(materialSlots[i]!=Invalid)materialSurfacesBySlot[materialSlots[i]].push_back(i);
         ApplySurfaceEdits();
         materialResidencyPages.clear();materialResidencyPages.reserve(surfaceData.size()*2);for(uint32_t material=0;material<surfaceData.size();material++){materialResidencyOffsets[material]=uint32_t(materialResidencyPages.size());const auto& surface=surfaceData[material];const uint32_t descriptors[]={surface.albedo,surface.normal,surface.metalRough,surface.emissive,surface.extra.x,surface.roughnessOverride};for(uint32_t descriptor:descriptors){if(descriptor==Invalid)continue;if(descriptor>=textureResidencyByDescriptor.size()||textureResidencyByDescriptor[descriptor]==Invalid)Fail("material texture residency dependency");uint32_t page=textureResidencyByDescriptor[descriptor];bool duplicate=false;for(uint32_t i=materialResidencyOffsets[material];i<materialResidencyPages.size();i++)if(materialResidencyPages[i]==page){duplicate=true;break;}if(!duplicate)materialResidencyPages.push_back(page);}}materialResidencyOffsets[surfaceData.size()]=uint32_t(materialResidencyPages.size());residencyPageSeen.assign(textures.empty()?0:maxTextureResidency+1,0);requiredResidencyPages.clear();requiredResidencyPages.reserve(textures.size());std::vector<GpuInstance> staticInstances;staticInstances.resize(assets.objects.size());staticMaterialBits.assign(visibleMaterialBits.size(),0);staticTransparent.clear();staticTransparent.reserve(assets.objects.size());staticDeformedMeshes.clear();staticDeformedRtMeshes.clear();staticReflectionCandidates={};std::vector<uint8_t> staticDeformedSeen(dynamicMeshes.size(),0),staticDeformedRtSeen(dynamicMeshes.size(),0);for(uint32_t i=0;i<assets.objects.size();i++){auto object=assets.objects[i];object.id=0x80000000u+i;auto gpu=ConvertObject(object,1.f);staticInstances[i]=gpu;if(gpu.material<surfaceData.size()){staticMaterialBits[gpu.material>>6]|=uint64_t(1)<<(gpu.material&63);for(uint32_t q=0;q<staticReflectionCandidates.size();q++)staticReflectionCandidates[q]|=SurfaceMayReflect(surfaceData[gpu.material],q);}if(gpu.flags&AlphaBlendObject)staticTransparent.push_back(i);if(gpu.flags&DeformedObject){uint32_t dynamicIndex=meshDynamicIndex[gpu.mesh];if(dynamicIndex==Invalid)Fail("DeformedObject references mesh without dynamic deformation capability");if(!staticDeformedSeen[dynamicIndex]){staticDeformedSeen[dynamicIndex]=1;staticDeformedMeshes.push_back(dynamicIndex);}if(!(gpu.flags&NoRayTracing)&&!staticDeformedRtSeen[dynamicIndex]){staticDeformedRtSeen[dynamicIndex]=1;staticDeformedRtMeshes.push_back(dynamicIndex);}}}
-        sceneCache.Replace(std::move(staticInstances));rayScene.ReplaceStatic(sceneCache.StaticInstances());if(sceneCache.StaticCount())residentStaticInstances=CachedUploadBuffer(sceneCache.StaticInstances().data(),uint64_t(sceneCache.StaticCount())*sizeof(GpuInstance),CacheStaticInstances,sceneCache.ContentGeneration());materials=UploadVector(surfaceData);dirtySurfaces.clear();materialsSRV=Srv(materials.Get(),uint32_t(surfaceData.size()),sizeof(Surface),materialsSRV);deformations=CachedUploadVector(meshes.deformations,CacheDeformations);deformationsSRV=Srv(deformations.Get(),uint32_t(meshes.deformations.size()),sizeof(Deformation),deformationsSRV);skinVertices=CachedUploadVector(meshes.skin,CacheSkin);skinSRV=Srv(skinVertices.Get(),uint32_t(meshes.skin.size()),sizeof(SkinVertex),skinSRV);if(meshes.morphs.empty()){MorphVertex zero;morphVertices=CachedUploadBuffer(&zero,sizeof(zero),CacheMorphs);}else morphVertices=CachedUploadVector(meshes.morphs,CacheMorphs);morphSRV=Srv(morphVertices.Get(),uint32_t(std::max(size_t(1),meshes.morphs.size())),sizeof(MorphVertex),morphSRV);InitializeCutSource(assets);startup.Submit(direct);WaitStartup(direct);residency.Submitted(direct.serial);uploads.clear();ConfigureForest(assets);PrepareFoliageOmm(assets);BuildBLAS();
+        sceneCache.Replace(std::move(staticInstances));rayScene.ReplaceStatic(sceneCache.StaticInstances());if(sceneCache.StaticCount())residentStaticInstances=CachedUploadBuffer(sceneCache.StaticInstances().data(),uint64_t(sceneCache.StaticCount())*sizeof(GpuInstance),CacheStaticInstances,sceneCache.ContentGeneration());materials=UploadVector(surfaceData);dirtySurfaces.clear();materialsSRV=Srv(materials.Get(),uint32_t(surfaceData.size()),sizeof(Surface),materialsSRV);deformations=CachedUploadVector(meshes.deformations,CacheDeformations);deformationsSRV=Srv(deformations.Get(),uint32_t(meshes.deformations.size()),sizeof(Deformation),deformationsSRV);skinVertices=CachedUploadVector(meshes.skin,CacheSkin);skinSRV=Srv(skinVertices.Get(),uint32_t(meshes.skin.size()),sizeof(SkinVertex),skinSRV);if(meshes.morphs.empty()){MorphVertex zero;morphVertices=CachedUploadBuffer(&zero,sizeof(zero),CacheMorphs);}else morphVertices=CachedUploadVector(meshes.morphs,CacheMorphs);morphSRV=Srv(morphVertices.Get(),uint32_t(std::max(size_t(1),meshes.morphs.size())),sizeof(MorphVertex),morphSRV);InitializeCutSource(assets);startup.Submit(direct);WaitStartup(direct);residency.Submitted(direct.serial);uploads.clear();ConfigureForest(assets);PrepareFoliageOmm(assets);AllocateRuntimeBlas();BuildBLAS();
         for(auto& f:frames){
             if(!meshes.ranges.empty()) {
                 DynamicResources(f);
@@ -962,4 +996,101 @@ void DiagnosticLine(const char*) noexcept;
         else if(visual==ShuttleSpeedDust)out.visualData=o.speedDust;
         out.mesh=o.mesh;out.material=o.material;out.id=o.id;out.flags=o.flags;if(surfaceData[o.material].extra.y==2)out.flags|=DynamicObject|AlphaBlendObject;return out;
     }
+// Runtime pages are append-only for the current BETA session. No live mesh
+// is overwritten. CPU ownership is published after the direct queue fence.
+std::optional<uint32_t> Graphics::Impl::CreateRuntimeMesh(std::span<const Vertex> input){
+    if(!sceneLoaded||input.empty()||input.size()%3u)return {};
+    for(const auto& v:input)if(!std::isfinite(v.position.x)||!std::isfinite(v.position.y)||!std::isfinite(v.position.z))return {};
+    size_t slot=0;
+    for(;slot<runtimeMeshPages.size();++slot)
+        if(!runtimeMeshUploads[slot].fence&&input.size()/3u<=runtimeMeshPages[slot].triangleCapacity)break;
+    if(slot==runtimeMeshPages.size())return {};
+    const auto& page=runtimeMeshPages[slot];
+    const auto reserved=meshes.ranges[page.mesh];
+    MeshData local;MeshRange r{};
+    local.vertices.assign(input.begin(),input.end());
+    local.indices.resize(input.size());
+    for(uint32_t i=0;i<local.indices.size();++i)local.indices[i]=i;
+    FinishRange(local,r);
+    if(r.meshletCount>(page.triangleCapacity+20u)/21u)return {};
+    r.firstVertex=reserved.firstVertex;r.firstIndex=reserved.firstIndex;r.firstMeshlet=reserved.firstMeshlet;
+    for(auto& i:local.indices)i+=r.firstVertex;
+    for(auto& i:local.remap)i+=r.firstVertex;
+    for(auto& m:local.meshlets){m.vertexOffset+=page.firstRemap;m.triangleOffset+=page.firstTriangle;}
+    auto& upload=runtimeMeshUploads[slot];
+    D3D12_RAYTRACING_GEOMETRY_DESC g{};
+    g.Type=D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;g.Flags=D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+    g.Triangles.VertexBuffer.StartAddress=vertices->GetGPUVirtualAddress();
+    g.Triangles.VertexBuffer.StrideInBytes=sizeof(Vertex);
+    g.Triangles.VertexCount=uint32_t(meshes.vertices.size());g.Triangles.VertexFormat=DXGI_FORMAT_R32G32B32_FLOAT;
+    g.Triangles.IndexBuffer=indices->GetGPUVirtualAddress()+UINT64(r.firstIndex)*sizeof(uint32_t);
+    g.Triangles.IndexCount=r.indexCount;g.Triangles.IndexFormat=DXGI_FORMAT_R32_UINT;
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS in{};
+    in.Type=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+    in.Flags=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+    in.NumDescs=1;in.DescsLayout=D3D12_ELEMENTS_LAYOUT_ARRAY;in.pGeometryDescs=&g;
+    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
+    device->GetRaytracingAccelerationStructurePrebuildInfo(&in,&info);
+    if(!info.ScratchDataSizeInBytes||info.ResultDataMaxSizeInBytes>blas[page.mesh]->GetDesc().Width)return {};
+    upload.scratch=Temporary(Buffer(info.ScratchDataSizeInBytes,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
+        D3D12_RESOURCE_STATE_UNORDERED_ACCESS,false);
+    if(!upload.scratch)return {};
+    struct Copy {ID3D12Resource* dst;UINT64 offset,bytes;const void* data;};
+    const Copy copies[]{
+        {vertices.Get(),UINT64(r.firstVertex)*sizeof(Vertex),local.vertices.size()*sizeof(Vertex),local.vertices.data()},
+        {indices.Get(),UINT64(r.firstIndex)*sizeof(uint32_t),local.indices.size()*sizeof(uint32_t),local.indices.data()},
+        {meshlets.Get(),UINT64(r.firstMeshlet)*sizeof(Meshlet),local.meshlets.size()*sizeof(Meshlet),local.meshlets.data()},
+        {remap.Get(),UINT64(page.firstRemap)*sizeof(uint32_t),local.remap.size()*sizeof(uint32_t),local.remap.data()},
+        {triangles.Get(),UINT64(page.firstTriangle)*sizeof(std::array<uint32_t,3>),local.triangles.size()*sizeof(std::array<uint32_t,3>),local.triangles.data()},
+        {ranges.Get(),UINT64(page.mesh)*sizeof(MeshRange),sizeof(MeshRange),&r}};
+    UINT64 bytes=0;for(const auto& c:copies)bytes+=c.bytes;
+    upload.staging=Host(bytes,D3D12_HEAP_TYPE_UPLOAD);
+    void* mapped=nullptr;D3D12_RANGE empty{0,0};
+    Hr(upload.staging->Map(0,&empty,&mapped),"runtime mesh staging");
+    CommandsInit(upload.commands,D3D12_COMMAND_LIST_TYPE_DIRECT);upload.commands.Reset();
+    auto* list=upload.commands.list.Get();UINT64 at=0;
+    for(const auto& c:copies){
+        std::memcpy(static_cast<std::byte*>(mapped)+at,c.data,size_t(c.bytes));
+        // Previously submitted queues are ordered below; only these page
+        // byte ranges change. End in readable state before the BLAS build.
+        BBarrier(list,c.dst,D3D12_BARRIER_SYNC_ALL,D3D12_BARRIER_SYNC_COPY,
+                 D3D12_BARRIER_ACCESS_COMMON,D3D12_BARRIER_ACCESS_COPY_DEST);
+        list->CopyBufferRegion(c.dst,c.offset,upload.staging.Get(),at,c.bytes);
+        BBarrier(list,c.dst,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_SYNC_ALL,
+                 D3D12_BARRIER_ACCESS_COPY_DEST,D3D12_BARRIER_ACCESS_COMMON);
+        at+=c.bytes;
+    }
+    D3D12_RANGE written{0,SIZE_T(bytes)};upload.staging->Unmap(0,&written);
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build{};
+    build.Inputs=in;build.DestAccelerationStructureData=blas[page.mesh]->GetGPUVirtualAddress();
+    build.ScratchAccelerationStructureData=upload.scratch->GetGPUVirtualAddress();
+    list->BuildRaytracingAccelerationStructure(&build,0,nullptr);
+    BBarrier(list,blas[page.mesh].Get(),D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE,
+             D3D12_BARRIER_SYNC_ALL,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE,
+             D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ);
+    // GPU dependencies, not a CPU WaitIdle. New frames may continue once
+    // this small upload is ordered ahead of their shared-buffer readers.
+    if(compute.serial)direct.Wait(compute,compute.serial);
+    if(copy.serial)direct.Wait(copy,copy.serial);
+    upload.commands.Submit(direct);upload.fence=direct.Signal();
+    compute.Wait(direct,upload.fence);copy.Wait(direct,upload.fence);
+    residency.Submitted(direct.serial);
+    std::copy(local.vertices.begin(),local.vertices.end(),meshes.vertices.begin()+r.firstVertex);
+    std::copy(local.indices.begin(),local.indices.end(),meshes.indices.begin()+r.firstIndex);
+    std::copy(local.meshlets.begin(),local.meshlets.end(),meshes.meshlets.begin()+r.firstMeshlet);
+    std::copy(local.remap.begin(),local.remap.end(),meshes.remap.begin()+page.firstRemap);
+    std::copy(local.triangles.begin(),local.triangles.end(),meshes.triangles.begin()+page.firstTriangle);
+    meshes.ranges[page.mesh]=r;
+    return page.mesh;
+}
+bool Graphics::Impl::RuntimeMeshReady(uint32_t mesh){
+    const auto* page=RuntimePage(mesh);if(!page)return false;
+    auto& upload=runtimeMeshUploads[mesh-runtimeMeshPages.front().mesh];
+    if(!upload.fence||direct.fence->GetCompletedValue()<upload.fence)return false;
+    upload.staging.Reset();upload.scratch.Reset();upload.commands={};
+    return true;
+}
+std::optional<uint32_t> Graphics::CreateRuntimeMesh(std::span<const Vertex> v){return impl_->CreateRuntimeMesh(v);}
+bool Graphics::RuntimeMeshReady(uint32_t mesh){return impl_->RuntimeMeshReady(mesh);}
+
 }

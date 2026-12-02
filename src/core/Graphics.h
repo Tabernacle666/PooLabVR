@@ -1,5 +1,6 @@
 #pragma once
 #include <future>
+#include <optional>
 #include "XR.h"
 #include "RenderContributions.h"
 #include <memory>
@@ -287,6 +288,10 @@ public:
     void ReplaceScene(const SceneData&,RenderContributions={});
     void UnloadScene();
     bool SceneLoaded()const;
+    // Submit an immutable triangle-soup mesh into a free local page. Publish
+    // WorldRegistry routes only after RuntimeMeshReady. No scene replacement.
+    std::optional<uint32_t> CreateRuntimeMesh(std::span<const Vertex> triangles);
+    bool RuntimeMeshReady(uint32_t mesh);
 
     void RegisterDomain(std::unique_ptr<GpuDomain>);
     void RegisterSharedDomain(std::shared_ptr<GpuDomain>);

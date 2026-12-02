@@ -20,6 +20,7 @@
 #include "TerrBench.h"
 #include "BetaVehicleManager.h"
 #include "BetaStreetLamp.h"
+#include "BetaMugGun.h"
 #include "WorldRegistry.h"
 #include "DesktopInput.h"
 #include "DesktopOutput.h"
@@ -2218,6 +2219,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         contributions=vehicles->Bind(contributions);
     }
     if(streetLamp)contributions=streetLamp->Bind(contributions);
+    std::optional<BetaMugGun> mugGun;
+    if(betaMode)mugGun.emplace(scene,world);
     const bool fixedDiagnosticFraming=automated&&logo;
     if(building&&!navigation.valid&&!scene.solarSystem)mappings.SetInitialPose(building->Pilot().Spawn());
     if(fixedDiagnosticFraming)mappings.SetInitialPose(OasisDiagnosticHead());
@@ -2627,6 +2630,15 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const auto reversals=shuttle.ConsumeRotorReversals();
         if(groundVehicle||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
         TrackRightTool(frame,actions,liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
+        if(mugGun){
+            mugGun->Tick(graphics,*building,frame.input.time);
+            auto& shot=frame.shotHands[1u];
+            if(shot.fired){
+                if(frame.input.insideSphere==0u||frame.input.insideSphere==Invalid)
+                    mugGun->Shoot(graphics,shot.aim.pose,frame.input.solarTime);
+                shot.fired=false;
+            }
+        }
         if(streetLamp)streetLamp->Tick(frame.input.time);
         laser.Prepare(frame,betaMode);
         if(building&&campusActive&&liveInput&&frame.basaltRay&&frame.laserHeld&&

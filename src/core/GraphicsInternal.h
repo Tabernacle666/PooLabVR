@@ -1186,6 +1186,17 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     std::vector<FoliageOmm> foliageOmms;
     const FoliageOmm* FindFoliageOmm(uint32_t mesh) const;
     void PrepareFoliageOmm(const SceneData&);
+    struct RuntimeMeshUpload {
+        uint64_t fence{};
+        Commands commands;
+        ComPtr<ID3D12Resource> staging,scratch;
+    };
+    std::vector<RuntimeMeshPage> runtimeMeshPages;
+    std::vector<RuntimeMeshUpload> runtimeMeshUploads;
+    const RuntimeMeshPage* RuntimePage(uint32_t mesh)const;
+    void AllocateRuntimeBlas();
+    std::optional<uint32_t> CreateRuntimeMesh(std::span<const Vertex>);
+    bool RuntimeMeshReady(uint32_t);
     void BuildBLAS();
     D3D12_RAYTRACING_GEOMETRY_DESC DynamicGeometry(Frame& f,uint32_t mesh) ;
     void DynamicResources(Frame& f) ;

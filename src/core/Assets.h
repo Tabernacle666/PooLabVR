@@ -112,12 +112,15 @@ struct TerrainTileSpan {
     uint32_t firstTriangle{},triangleCount{},reserved{};
 };
 static_assert(sizeof(TerrainTileSpan)==64);
+// Fixed-capacity native geometry pages, reserved before Configure; no live routes yet.
+struct RuntimeMeshPage {uint32_t mesh{},firstRemap{},firstTriangle{},triangleCapacity{};};
 struct SceneData {
     MeshData meshes;std::vector<TextureData> textures;std::vector<AssetMaterial> materials;std::vector<RenderObject> objects;std::vector<SceneLight> lights;
     // One source-volume identifier per triangle in meshes.indices. A value of
     // Invalid denotes a surface that does not bound a closed volume.
     std::vector<uint32_t> triangleSolids;
     bool writableStaticGeometry{};
+    std::vector<RuntimeMeshPage> runtimeMeshPages;
     bool assetDegraded{};
     std::vector<SamplerData> samplers;
     std::vector<SceneNode> nodes;std::vector<uint32_t> nodeOrder;std::vector<BoneBinding> bones;std::vector<float> weights;std::vector<AnimationClip> animations;
