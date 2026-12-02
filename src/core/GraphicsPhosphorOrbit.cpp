@@ -46,8 +46,10 @@ struct alignas(256) OrbitConstants {
     std::array<XMFLOAT4,3> shellVehiclePoints;
     std::array<XMFLOAT4,40> shellVehicleGraph;
     XMFLOAT4 shellVehicleState;
+    XMFLOAT4X4 organicModel;
+    XMFLOAT4 organicParams,organicOptics;
 };
-static_assert(MaxViews==4&&sizeof(OrbitConstants)==4352);
+static_assert(MaxViews==4&&sizeof(OrbitConstants)==4608);
 
 XMFLOAT2 NeedleDirection(float percent){
     constexpr float pi=3.14159265f;
@@ -211,6 +213,12 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
     if(!phosphorOrbit.opaquePSO||!xr.tracked)return result;
     auto write=[&](const XMMATRIX& model,OrbitConstants& constants){
         const auto local=XMMatrixInverse(nullptr,model);
+        XMStoreFloat4x4(&constants.organicModel,model);
+        if(xr.input.organicTubeMode==2u){
+            constants.organicParams=frame.constants->organicParams;
+            constants.organicOptics=frame.constants->organicOptics;
+            constants.organicOptics.z=1.f;
+        }
         for(uint32_t view=0;view<xr.viewCount;++view){
             XMStoreFloat4x4(&constants.viewProjection[view],model*XMLoadFloat4x4(&xr.vp[view]));
             XMStoreFloat4(&constants.eye[view],

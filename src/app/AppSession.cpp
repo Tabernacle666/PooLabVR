@@ -2083,6 +2083,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
     }
     const auto city=CityAtmosphere();
+    atmosphere.organicPortalEnabled=betaNight;
     OrbitTool orbit(profile,logo,atmosphere.density);
     if(building)orbit.SetBuilding(&building->Pilot());
     mappings.SetBuilding(buildingLoop?nullptr:building);
@@ -2447,6 +2448,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const auto& actions=StandardVrActions();
         if(frame.input.organicTubeMode==2u){
             handleMenu(frame.input);
+            orbit.SetOrganicContext(true);
+            if(!exitInitiated&&!orbit.Apply(graphics,atmosphere))DiagnosticLine("orbit_profil=echec_ecriture\r\n");
+            frame.orbit=orbit.Display();
+            frame.glovePoses[0]=VrGlovePose(frame.input.PoseState(actions.handPose,0),0);
+            frame.glovePoses[1]=VrGlovePose(frame.input.PoseState(actions.handPose,1),1);
+            frame.rightTool=RightHandTool::Empty;
             if(vehicles)vehicles->UpdateAudio(false);
             if(weatherAudio)weatherAudio->Update(frame.input,atmosphere,*terrFlora,*building,false);
             if(frame.input.Pressed(actions.capture)||frame.input.Pressed(actions.next))liveCapture.Queue();
@@ -2455,10 +2462,14 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 xr.LocateLate(frame);
                 if(!frame.tracked)frame.presentationFailure=XRFrameFailure::Tracking;
                 if(frame.tracked&&xr.AcquireSwapchains(frame)){
-                    liveCapture.Prepare(graphics);graphics.Render(frame);liveCapture.Submitted(graphics);
+                    liveCapture.Prepare(graphics);
+                    const auto tubeRenderStart=QpcCounter();graphics.Render(frame);
+                    orbitRenderCpuMs=float(1000.*QpcSeconds(QpcCounter()-tubeRenderStart));
+                    liveCapture.Submitted(graphics);
                 }
             }else if(frame.render)frame.presentationFailure=XRFrameFailure::Prepare;
             xr.EndFrame(frame);
+            if(orbitTelemetry)orbit.RecordFrame(graphics,frame,orbitRenderCpuMs,0);
             if(frame.submitted)frameSeen.store(true,std::memory_order_release);
             continue;
         }

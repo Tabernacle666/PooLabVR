@@ -161,6 +161,8 @@ struct AtmosphereSettings {
     float microFireflyGain{1.f},microVehicleGain{1.f};
     float microFireflyRange{.75f},microTailRange{2.5f},microTailNearBoost{1.f},microBarkBoost{2.f};
     std::array<XMFLOAT4,5> weatherCenters{},weatherHalves{};
+    float organicCrystals{1.f},organicFog{1.f}; // fraction of transmitting facets; V18.2 fog multiplier
+    bool organicPortalEnabled{};
     bool betaDayNight{}; // Product-only horizon, local fog and nocturnal sky.
 };
 struct OutputSurface {

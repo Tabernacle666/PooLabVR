@@ -21,6 +21,8 @@ cbuffer OrbitFrame : register(b0) {
     float4 shellGpuHistory[80];
     float4 shellSky;
     float4 shellVehiclePoints[3],shellVehicleGraph[40],shellVehicleState;
+    row_major float4x4 organicModel;
+    float4 organicParams,organicOptics;
 };
 cbuffer OrbitDraw : register(b1) {
     uint vertexDescriptor;
@@ -100,6 +102,7 @@ OrbitFragment PhosphorOrbitVertex(uint vertexId : SV_VertexID, uint view : SV_Vi
 }
 
 #include "phosphor_glyphs.hlsli"
+#include "organic_tube_v18_2.hlsli"
 
 uint4 FeatureLabel(uint feature){
     switch(feature){
@@ -698,6 +701,15 @@ float4 PhosphorOrbitPixel(OrbitFragment i) : SV_Target0 {
         i.emissionMetallic.rgb*.13f:i.emissionMetallic.rgb;
     float3 color=base*light*(.91f+.18f*grain)+
         float3(.70f,.60f,.39f)*glint*specular*(i.surface==4u?.32f:1.f)+emission;
+    // Only covered view-model pixels in the tube evaluate one transmitted source.
+    // The hologram is emissive and returns before this branch.
+    [branch] if(organicOptics.z>0.f){
+        const float3 world=mul(float4(i.local,1.f),organicModel).xyz;
+        if(distanceTube(world)<0.f){
+            const float3 beam=lumiereTransmise(world,false,FOG_BEAM_WIDTH);
+            color+=base*beam;
+        }
+    }
     if((i.part&&i.part<=SetPart)||i.part==AuxPart){
         const float lit=i.part==controls.y?.74f:i.part==controls.x?.44f:
             (i.part==SetPart&&travelAndContext.y>0.f?.51f:0.f);

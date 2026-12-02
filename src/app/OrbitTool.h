@@ -60,7 +60,7 @@ class OrbitTool {
     void OpenEditorPage();
     float factoryFog_;
     float dlssMinimum_{},dlssMaximum_{};
-    bool logo_{};
+    bool logo_{},organicInside_{};
     std::optional<float> pendingDlss_;
     uint32_t factoryAntialiasing_{};
     RightHandTool rightTool_{RightHandTool::Basalt};
@@ -91,6 +91,7 @@ public:
     bool ReadInput(const FrameInput&);
     void SetBuilding(BuildingSession*);
     void ClearBuildingContext();
+    void SetOrganicContext(bool inside);
     void BuildingContext(const FrameInput&);
     bool PlasterPage()const{return display_.plasterPage;}
     void Suspend(){Drop();display_.hover=OrbitControl::None;display_.pointer.reset();}

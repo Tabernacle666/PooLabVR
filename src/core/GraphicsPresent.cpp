@@ -8,6 +8,7 @@ namespace OASIS {
         c.organicPortal={p.x,p.y,p.z,float(input.organicTubeMode)};
         c.organicParams={input.organicTubeTime,1.555f,.055f,input.organicPortalYaw};
         c.organicPortalToTube=input.organicPortalToTube;
+        c.organicOptics={atmosphere.organicCrystals,atmosphere.organicFog,0.f,0.f};
     }
     void Graphics::Impl::CollectOrganicSample(Frame& f){
         const auto slot=size_t(&f-frames.data());if(!organicSampleMode[slot])return;
@@ -47,9 +48,18 @@ namespace OASIS {
             c.vp[i]=xr.vp[i];c.inverseVP[i]=xr.inverseVP[i];
             const auto p=xr.eyes[i];c.eye[i]={p.x,p.y,p.z,1};
         }
+        const auto now=QpcCounter();
+        if(!hudStart)hudStart=now;
+        else if(++hudFrames&&now-hudStart>=QpcFrequency()){
+            hudFps=float(double(hudFrames)*double(QpcFrequency())/double(now-hudStart));
+            hudFrames=0;hudStart=now;
+        }
+        c.hud={hudFps,-1.f,-1000.f,developerMode?1.f:0.f};
+        const auto viewModels=PrepareVrViewModels(f,xr);
         auto& commands=organicCommands[size_t(&f-frames.data())];commands.Reset();
         auto* l=commands.list.Get();uint32_t params[4]{};
         DrawPresentComposite(l,f,xr,params,{});
+        if(viewModels)DrawVrViewModels(l,viewModels);
         RecordCapture(l,xrColorTargets[xr.color].Get());
         commands.Submit(direct);f.fenceValue=direct.Signal();f.queueFences={0,0,f.fenceValue};
         historyReady=false;dlss.historyReady=false;solarHistoryValid=false;

@@ -12,7 +12,7 @@ float4(.77,.42,1,14),float4(.10,.35,0,0)
 #define iTime organicParams.x
 #define VITESSE_ONDE Behaviour0.x
 #define ONDULATION Behaviour0.y
-#define FOG_DENSITE Behaviour0.z
+#define FOG_DENSITE (Behaviour0.z*organicOptics.y)
 #define FOG_RAYONS Behaviour0.w
 #define EXT_PUISSANCE Behaviour1.x
 #define FOG_CONTRASTE Behaviour1.y
@@ -104,7 +104,7 @@ float sortieHex(float2 q,float2 v){float outT=1e4;
 }
 // Membrane stable : distribution morphante par cellule, teinte permanente.
 void microVitrail(float2 q,float2 parent,float ph,float dist,
-                  out float2 slope,out float trans,out float seam,out float3 tint){
+                  out float2 slope,out float trans,out float seam,out float3 tint,out float crystal){
     float strain=ELASTICITE*sin(ph+.035*parent.x);
     float2 elastic=mul(rot2(.17*strain),float2(q.x*(1.+.28*strain),q.y*(1.-.21*strain)));
     float2 warp=float2(
@@ -162,6 +162,7 @@ void microVitrail(float2 q,float2 parent,float ph,float dist,
         opaMin = VIOLET_OPA_MIN;
         opaMax = VIOLET_OPA_MAX;
     }
+    crystal=hash21(nr+parent*.923+float2(19.7,41.3));
     float force = lerp(opaMin, opaMax, pick.y) * quality;
     tint = lerp(float3(1.0,1.0,1.0), clamp(pigment, float3(0.0,0.0,0.0), float3(1.0,1.0,1.0)),
                clamp(force, 0.0, 1.0));
@@ -183,8 +184,9 @@ float3 contributionSource(float3 x,float3 src,float width){
     float2 rel=src.xy-axe(src.z);float a=atan2(rel.y,rel.x);
     float2 uv=float2((a+rotationTube(src.z))*CELLULES_TOUR/TAU,src.z*CELLULES_LONG);
     float4 h=hexCell(uv);float2 id=float2(glsl_mod(h.z,2.*CELLULES_TOUR),h.w);
-    float2 slope;float tr,seam;float3 tint;
-    microVitrail(h.xy,id,phaseOnde(src.z),length(src-x),slope,tr,seam,tint);
+    float2 slope;float tr,seam,crystal;float3 tint;
+    microVitrail(h.xy,id,phaseOnde(src.z),length(src-x),slope,tr,seam,tint,crystal);
+    if(organicOptics.x<1.f&&(organicOptics.x<=0.f||crystal>=organicOptics.x))return float3(0.,0.,0.);
     float3 N=normaleTube(src);
     float2 rad=normalize(rel);
     float3 tangentA=float3(-rad.y,rad.x,0.);
@@ -257,8 +259,8 @@ float3 surfaceVisible(float3 p,float3 rd,float t){
     float depth=clamp(tFlanc/max(tFond,.001),0.,1.);
     float cadre=1.-smoothstep(.005,.022,edge);
     float2 q=h.xy+duv*tFond;
-    float2 slope;float tr,seam;float3 tint;
-    microVitrail(q,id,phaseOnde(p.z),t,slope,tr,seam,tint);
+    float2 slope;float tr,seam,crystal;float3 tint;
+    microVitrail(q,id,phaseOnde(p.z),t,slope,tr,seam,tint,crystal);
     float3 tangA=float3(-radial.y,radial.x,0.);
     float3 tangZ=normalize(float3(axeDerive(p.z),1.));
     float3 face=normalize(N+slope.x*tangA+slope.y*tangZ);

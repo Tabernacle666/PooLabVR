@@ -276,7 +276,7 @@ void StandardVrInput::EnterTube(FrameInput& input,const Pose& raw,XMFLOAT3 body,
     tubeRawPivot_=TransformPoint(tubeBody_,XMMatrixInverse(nullptr,rig));
     tubeLastRaw_=raw;tubeInside_=true;input.organicTubeMode=2;
     input.head=FromMatrix(Matrix(raw)*rig);input.trackingRevision=++trackingRevision_;
-    if(orbit_)orbit_->Suspend();
+    if(orbit_)orbit_->SetOrganicContext(true);
     DiagnosticLine("organic_tube=entry direction=-Z wave=+Z\r\n");
 }
 void StandardVrInput::TubeFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& tracking){
@@ -284,11 +284,14 @@ void StandardVrInput::TubeFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& tr
     input.insideSphere=0u;input.controlContext=ControlContext::Pedestrian;
     if(tubeExitPending_&&raw){
         tubeInside_=tubeExitPending_=false;input.organicTubeMode=1;
+        if(orbit_)orbit_->SetOrganicContext(false);
         betaPosture_=0;betaPostureOffset_=0;building_->ResetVrBody();
         SetInitialPose(tubeRespawn_);
         SolarFrame(input,raw,tracking,{},false,false,0);
         DiagnosticLine("organic_tube=exit respawn=BetaSpawn\r\n");return;
     }
+    const bool toolOwnsStick=orbit_&&orbit_->ReadInput(input);
+    if(toolOwnsStick)input.controlContext=ControlContext::PedestrianTool;
     if(raw){
         auto rig=XMLoadFloat4x4(&tubeTracking_);
         if(anchorPending_){
@@ -298,7 +301,7 @@ void StandardVrInput::TubeFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& tr
             tubeRawPivot_=TransformPoint(tubeBody_,XMMatrixInverse(nullptr,rig));
             anchorPending_=false;locomotionTime_=0;++trackingRevision_;
         }
-        auto travel=Locomotion(input,*raw,rig,input.Vector(StandardVrActions().turn));
+        auto travel=Locomotion(input,*raw,rig,toolOwnsStick?XMFLOAT2{}:input.Vector(StandardVrActions().turn));
         const auto derivative=OrganicDerivative(tubeZ_);
         const double dz=(travel.meters.x*derivative.x+travel.meters.y*derivative.y+travel.meters.z)/double(derivative.x*derivative.x+derivative.y*derivative.y+1.f);
         const auto old=OrganicBasis(tubeZ_),next=OrganicBasis(tubeZ_+dz);

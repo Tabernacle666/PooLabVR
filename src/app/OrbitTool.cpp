@@ -110,6 +110,8 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"micro_tail_near",1.f,6.f,.25f,nullptr,&AtmosphereSettings::microTailNearBoost,true},
     {"micro_bark_boost",0.f,4.f,.1f,nullptr,&AtmosphereSettings::microBarkBoost,true},
     {"bigred_lens_gain",0.f,1200.f,25.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::headlampLensGain},
+    {"organic_crystals",0.f,1.f,.01f,nullptr,&AtmosphereSettings::organicCrystals,true},
+    {"organic_fog",0.f,4.f,.05f,nullptr,&AtmosphereSettings::organicFog,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -420,7 +422,7 @@ bool OrbitTool::ReadInput(const FrameInput& input){
     const auto& turn=input.State(actions.turn);
     const auto stick=turn.vector[Right];
     const bool neutral=turn.active[Right]&&std::hypot(stick.x,stick.y)<=Neutral;
-    const bool canPoint=input.focused&&right.tracked&&rightTool_==RightHandTool::Empty&&left;
+    const bool canPoint=input.focused&&right.tracked&&(organicInside_||rightTool_==RightHandTool::Empty)&&left;
     const auto grab=actions.grab;
     if(canPoint)UpdatePointer(right,PhosphorOrbitModel(*left));
     else{
@@ -436,7 +438,7 @@ bool OrbitTool::ReadInput(const FrameInput& input){
             shell_.NextView();
     }
     // A held Orbit control owns the click before equip / noclip can see it.
-    if(input.focused&&input.Pressed(actions.equipRightTool,Right)&&
+    if(!organicInside_&&input.focused&&input.Pressed(actions.equipRightTool,Right)&&
        !(click&&display_.locked!=OrbitControl::None)){
         rightTool_=rightTool_==RightHandTool::Basalt?RightHandTool::Scoria:
             rightTool_==RightHandTool::Scoria?RightHandTool::Empty:RightHandTool::Basalt;
@@ -480,7 +482,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     uint32_t count=0,selected=0;
     for(uint32_t i=1;i<uint32_t(OrbitFeature::Count);++i){
         const auto feature=OrbitFeature(i);
-        const bool enabled=(feature==OrbitFeature::ShaderReordering||IsMicroChoice(feature))?true:Definition(feature).vehicle?bigRed_!=nullptr:feature>=OrbitFeature::WeatherRadius?atmosphere.betaDayNight:
+        const bool enabled=(feature==OrbitFeature::OrganicCrystals||feature==OrbitFeature::OrganicFog)?atmosphere.organicPortalEnabled:(feature==OrbitFeature::ShaderReordering||IsMicroChoice(feature))?true:Definition(feature).vehicle?bigRed_!=nullptr:feature>=OrbitFeature::WeatherRadius?atmosphere.betaDayNight:
             Definition(feature).exterior?atmosphere.forestAtmosphere:
             feature==OrbitFeature::FogDensity?atmosphere.radius>0.f:
             feature==OrbitFeature::DlssScale?logo_:IsGraphicsChoice(feature)||
@@ -562,6 +564,13 @@ void OrbitTool::SetBuilding(BuildingSession* building){
     if(building_==building)return;
     building_=building;
     joint_.reset();shown_={};shownRevision_=0;
+}
+void OrbitTool::SetOrganicContext(bool inside){
+    if(organicInside_==inside)return;
+    organicInside_=inside;Suspend();steps_=0;
+    display_.buildingPage=display_.plasterPage=false;
+    ClearBuildingContext();
+    if(inside)display_.buildingText={PackOrbitText("DANS LE PORTAIL")};
 }
 void OrbitTool::ClearBuildingContext(){
     joint_.reset();shown_={};shownRevision_=0;
@@ -662,7 +671,7 @@ void OrbitTool::BuildingContext(const FrameInput& input){
 void OrbitTool::OpenEditorPage(){
     const auto* group=shell_.CurrentGroup();const auto* entry=shell_.CurrentEntry();
     if(!group||!entry){shell_.Click();return;}
-    if(!building_)return;
+    if(!building_||organicInside_)return;
     const std::string_view category=group->label;
     if(category=="BUILDING"){
         display_.buildingPage=true;display_.plasterPage=false;
@@ -687,7 +696,7 @@ void OrbitTool::RecordFrame(Graphics& graphics,const XRFrame& frame,float render
     forestTriangles_=frame.forestTriangles;forestClusters_=frame.forestClusters;
     display_.shellSky=frame.orbitSky;
     const auto gpu=graphics.GetOrbitGpuMetrics();
-    gpuLatest_={gpu.queueMaxMs,gpu.directMs,gpu.computeMs,0.f};
+    gpuLatest_=organicInside_?XMFLOAT4{-1.f,-1.f,-1.f,0.f}:XMFLOAT4{gpu.queueMaxMs,gpu.directMs,gpu.computeMs,0.f};
     gpuPeak_.x=std::max(gpuPeak_.x,gpuLatest_.x);gpuPeak_.y=std::max(gpuPeak_.y,gpuLatest_.y);gpuPeak_.z=std::max(gpuPeak_.z,gpuLatest_.z);
     const auto now=QpcCounter();
     const float interval=lastSubmit_?float(1000.*QpcSeconds(now-lastSubmit_)):-1.f;
@@ -810,6 +819,11 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         line(1,"GEAR "+std::string(gears[std::clamp(bigRedTelemetry_.gear,0,6)]));
         line(2,"GAIN "+fmt(display_.shellVehicleState.z,0)+"%");
         line(3,bigRedTelemetry_.running?"MOTEUR ON":"MOTEUR OFF");
+    }else if(root==6&&category=="PORTAIL"){
+        line(0,organicInside_?"DANS PORTAIL":"APERCU PORTAIL");
+        line(1,"CRISTAUX "+fmt(100.f*atmosphere.organicCrystals,0)+"%");
+        line(2,"FOG "+fmt(100.f*atmosphere.organicFog,0)+"%");
+        line(3,"V18.2 / LIVE");
     }else if(root==6){
         line(0,"FPS SOUMIS");
         const float fps=historyCount_?gpuHistory_[(historyNext_+unsigned(history_.size())-1u)%unsigned(history_.size())].w:-1.f;

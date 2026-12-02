@@ -190,7 +190,7 @@ function(shader source entry profile)
             list(APPEND shader_deps shaders/shuttle_crt.hlsli shaders/phosphor_glyphs.hlsli)
         endif()
     elseif(source STREQUAL "phosphor_orbit.hlsl")
-        list(APPEND shader_deps shaders/phosphor_glyphs.hlsli)
+        list(APPEND shader_deps shaders/phosphor_glyphs.hlsli shaders/organic_tube_v18_2.hlsli)
     endif()
     add_custom_command(OUTPUT "${output}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${SHADER_DIR}"

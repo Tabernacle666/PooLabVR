@@ -223,7 +223,7 @@ struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previ
     Light microLights[MicroLightCapacity]; // position/range, RGB/power, axis/outer, inner/radius/family/DXR
     XMFLOAT4 shuttleLamp[2],shuttleLampAxis[2],shuttleWash[4],shuttleWashAxis;
     XMFLOAT4 shuttleRainCycle;
-    XMFLOAT4 organicPortal,organicParams;
+    XMFLOAT4 organicPortal,organicParams,organicOptics;
     XMFLOAT4X4 organicPortalToTube;
     XMFLOAT4X4 prevDlssVP[2];XMFLOAT4 dlssJitter;XMUINT4 dlssOutput;};
 static_assert(sizeof(Constants)%256==0);

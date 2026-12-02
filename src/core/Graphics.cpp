@@ -183,6 +183,8 @@ void Graphics::SetAtmosphere(const AtmosphereSettings& settings){
        !std::isfinite(settings.audioTail)||settings.audioTail<0.f||settings.audioTail>30.f)Fail("Invalid weather audio/cycle setting");
     if(!std::isfinite(settings.skyCycle)||settings.skyCycle<.25f||settings.skyCycle>4.f||
        !std::isfinite(settings.skyHour)||settings.skyHour<0.f||settings.skyHour>24.f)Fail("Invalid sky setting");
+    if(!std::isfinite(settings.organicCrystals)||settings.organicCrystals<0.f||settings.organicCrystals>1.f||
+       !std::isfinite(settings.organicFog)||settings.organicFog<0.f||settings.organicFog>4.f)Fail("Invalid organic optics");
     const auto& film=settings.film;
     const float filmValues[]{film.patternSpeed,film.opacity,film.deformation,film.glitter,
         film.glitterWidth,film.waveStrength,film.waveSpeed,film.waveDuration};
