@@ -35,6 +35,38 @@ class BookSession {
         return path;
     }
 
+    // LoadSceneGLTF converts glTF +Z (the printed face) to engine -Z.
+    // Keep the physical grip pivot fixed when presenting that face to the reader.
+    static constexpr float GripX=-.079f;
+    static Pose FaceReader(const Pose& current,const Pose& eye) {
+        const auto pivot=TransformPoint({GripX,0,0},Matrix(current));
+        const auto head=Matrix(eye);
+        auto away=XMLoadFloat3(&pivot)-XMLoadFloat3(&eye.p);
+        if(XMVectorGetX(XMVector3LengthSq(away))<.0001f)
+            away=XMVector3TransformNormal(XMVectorSet(0,0,1,0),head);
+        const auto z=XMVector3Normalize(away);
+        const auto headUp=XMVector3TransformNormal(XMVectorSet(0,1,0,0),head);
+        auto x=XMVector3Cross(headUp,z);
+        if(XMVectorGetX(XMVector3LengthSq(x))<.0001f)
+            x=XMVector3Cross(XMVector3TransformNormal(XMVectorSet(0,0,1,0),head),z);
+        x=XMVector3Normalize(x);
+        const auto y=XMVector3Cross(z,x);
+        const XMMATRIX basis(XMVectorSetW(x,0.f),XMVectorSetW(y,0.f),XMVectorSetW(z,0.f),XMVectorSet(0,0,0,1));
+        return FromMatrix(XMMatrixTranslation(-GripX,0,0)*basis*
+            XMMatrixTranslation(pivot.x,pivot.y,pivot.z));
+    }
+
+    static bool ReadingFaceTowardEye(const Pose& current,const Pose& eye) {
+        const auto model=Matrix(current);
+        const auto center=TransformPoint({0,0,0},model);
+        const auto toward=XMLoadFloat3(&eye.p)-XMLoadFloat3(&center);
+        const auto face=XMVector3TransformNormal(XMVectorSet(0,0,-1,0),model);
+        const auto up=XMVector3TransformNormal(XMVectorSet(0,1,0,0),model);
+        const auto headUp=XMVector3TransformNormal(XMVectorSet(0,1,0,0),Matrix(eye));
+        return XMVectorGetX(XMVector3Dot(face,toward))>0.f&&
+               XMVectorGetX(XMVector3Dot(up,headUp))>0.f;
+    }
+
     float Thickness(int left) const {
         // A complete codex remains in hand. The three sampled turns transfer
         // leaves between the two stacks without making either stack disappear.
@@ -151,11 +183,19 @@ public:
         const auto relative=TransformPoint(readPosition,XMMatrixInverse(nullptr,Matrix(frame.head)));
         const bool read=relative.z>(gesture_.reading?.28f:.34f)&&relative.z<(gesture_.reading?.66f:.58f)&&
             std::abs(relative.x)<.30f&&relative.y>-.52f&&relative.y<.04f;
-        const auto grabPoint=TransformPoint({-.079f,0,0},Matrix(pose_));
+        const auto grabPoint=TransformPoint({GripX,0,0},Matrix(pose_));
+        const bool wasReading=gesture_.reading;
         const bool grabbed=gesture_.EvaluateGrip(frame.Analog(a.grab,0),Length(Sub(left.pose.p,grabPoint))<.145f,read);
         if(grabbed){
+            pose_=FaceReader(pose_,frame.head);
             XMStoreFloat4x4(&gripOffset_,Matrix(pose_)*XMMatrixInverse(nullptr,Matrix(left.pose)));
             fallSpeed_=0.f;
+        }else if(gesture_.held&&!wasReading&&gesture_.reading&&!ReadingFaceTowardEye(pose_,frame.head)){
+            // Raising the closed volume can rotate the wrist by a half-turn.
+            // Correct only on entry to reading, never while freely inspecting
+            // the open volume or deliberately turning its leather back around.
+            pose_=FaceReader(pose_,frame.head);
+            XMStoreFloat4x4(&gripOffset_,Matrix(pose_)*XMMatrixInverse(nullptr,Matrix(left.pose)));
         }
         if(!gesture_.held){
             const bool overStand=std::abs(pose_.p.x-stand_.p.x)<.22f&&std::abs(pose_.p.z-stand_.p.z)<.13f&&pose_.p.y>stand_.p.y-.01f;
