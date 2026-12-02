@@ -1,3 +1,4 @@
+#include "matrix_core.hlsli"
 
 
 
@@ -88,6 +89,7 @@ float3 ReflectedSurfaceRadiance(uint material,Vertex a,Vertex b,Vertex c,float2 
 
     StructuredBuffer<Surface> materials=ResourceDescriptorHeap[Materials];
     Surface s=materials[material];
+    if(s.extra.w==16u)return MatrixCoreColor(uv0,0.f,timing.z,1.f-saturate(diameter/.006f));
     const float diffuseTransmission=s.extra.z!=0u?saturate(s.opticalLayers.w):0.f;
     float3 base=s.colorRoughness.rgb;
     float3 emission=s.emissionMetallic.rgb;

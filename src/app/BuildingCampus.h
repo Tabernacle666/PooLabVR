@@ -363,6 +363,11 @@ public:
                     letter->ProjectileAggregate(children,hit.position)))break;
         }
     }
+    // Read-only arbitration: use exactly the same building trace as Laser.
+    bool LaserOccluded(XMFLOAT3 a,XMFLOAT3 b,float fraction){
+        const auto nearest=ClosestPart(a,b).second;
+        return nearest&&nearest->fraction<=fraction;
+    }
     void EndLaser(){laserOwner_=nullptr;}
     bool Laser(LaserRay& ray,double solarTime){
         const auto body=solarTime>=0.?SolarBodyToCosmos(0,SolarBody(0,solarTime)):XMMatrixIdentity();

@@ -19,6 +19,7 @@
 #include "ArchitecturalAggregate.h"
 #include "TerrBench.h"
 #include "BetaVehicleManager.h"
+#include "BetaStreetLamp.h"
 #include "WorldRegistry.h"
 #include "DesktopInput.h"
 #include "DesktopOutput.h"
@@ -2019,49 +2020,6 @@ struct SunBenchmark {
     }
 };
 
-// PATCH-003: one original vehicle-lab street lamp, not a new street system.
-// Its source geometry stays separate from the building/cut/forest assets.
-void InstallBetaStreetLamp(SceneData& scene,WorldRegistry& world,const BuildingCampus& building){
-    const DWORD count=GetEnvironmentVariableW(L"OASIS_LAMP_GLB",nullptr,0);
-    if(!count)Fail("BETA street lamp asset absent from launcher");
-    std::wstring path(count,L'\0');
-    const DWORD length=GetEnvironmentVariableW(L"OASIS_LAMP_GLB",path.data(),count);
-    if(!length||length>=count)Fail("BETA street lamp path");
-    path.resize(length);
-    auto lamp=LoadSceneGLTF(path,false,false);
-    if(lamp.objects.empty())Fail("BETA street lamp has no visible parts");
-    for(size_t i=0;i<lamp.materialNames.size();++i)
-        if(lamp.materialNames[i]=="ampoule_ambre")
-            lamp.materials[i].emissionMetallic={7.f,2.6f,.38f,0.f};
-    auto site=building.MasterLampSite();
-    const auto support=building.GroundHeight(site);
-    if(!support)Fail("BETA street lamp has no ground support");
-    site.y=*support;
-    const auto pose=XMMatrixRotationY(building.MasterSpawn().PlacementYaw())*
-        XMMatrixTranslation(site.x,site.y,site.z);
-    const auto registered=scene.mg2ForestParts.size();
-    const auto offsets=AppendRigidAsset(scene,lamp);
-    // A single independent native rigid asset, as in the vehicle lab.
-    scene.mg2ForestParts.resize(registered);
-    std::vector<WorldObject> objects;objects.reserve(lamp.objects.size());
-    for(const auto& part:lamp.objects){
-        WorldObject o{};
-        o.current=o.previous=FromMatrix(Matrix(part.current)*pose);
-        o.scale=part.scale;o.mesh=part.mesh+offsets.firstMesh;
-        o.material=part.material+offsets.firstMaterial;o.flags=part.flags;
-        o.boundRadius=std::max(.001f,scene.meshes.ranges[o.mesh].bounds.w);
-        objects.push_back(o);
-    }
-    world.CreateBatch(objects);
-    // Exact vehicle-lab sodium light; no new shadow pass or extra lamps.
-    SceneLight light{};
-    light.position=TransformPoint({.886f,3.565f,0.f},pose);
-    light.direction={0.f,-1.f,0.f};
-    light.color={1.f,.58f,.23f};light.power=620.f;light.radius=30.f;
-    light.outerCos=.14f;light.innerCos=.42f;light.flags=0u;
-    scene.lights.push_back(light);
-}
-
 void InstallBetaRockstar(SceneData& scene,WorldRegistry& world,const BuildingCampus& building,
                          const TerrBenchFlora& flora,XMFLOAT3 bigRedSite){
     const DWORD count=GetEnvironmentVariableW(L"OASIS_ROCKSTAR_GLB",nullptr,0);
@@ -2141,7 +2099,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                  RenderContributions contributions,bool logo,NavigationContinuity& navigation,
                  DiagnosticCapture& diagnostic,bool automatedDlss,
                  bool solarCalibration,bool shuttleCalibration,uint32_t passageOwner,OrbitProfile& profile,MaterialProfiles& materialProfiles,
-                 const ShuttleAssets* shuttleAssets,BuildingCampus* building,bool buildingLoop,bool buildingPilot,TerrBenchFlora* terrFlora){
+                 const ShuttleAssets* shuttleAssets,BuildingCampus* building,bool buildingLoop,bool buildingPilot,TerrBenchFlora* terrFlora,BetaStreetLamp* streetLamp){
     StandardVrInput mappings;
     ShuttlePilot shuttle;
     shuttle.SetMaterialProfiles(materialProfiles);
@@ -2254,6 +2212,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         orbit.BindBigRed(vehicles->BigRedSettings());
         contributions=vehicles->Bind(contributions);
     }
+    if(streetLamp)contributions=streetLamp->Bind(contributions);
     const bool fixedDiagnosticFraming=automated&&logo;
     if(building&&!navigation.valid&&!scene.solarSystem)mappings.SetInitialPose(building->Pilot().Spawn());
     if(fixedDiagnosticFraming)mappings.SetInitialPose(OasisDiagnosticHead());
@@ -2663,10 +2622,17 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const auto reversals=shuttle.ConsumeRotorReversals();
         if(groundVehicle||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
         TrackRightTool(frame,actions,liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()));
+        if(streetLamp)streetLamp->Tick(frame.input.time);
         laser.Prepare(frame);
         if(building&&campusActive&&liveInput&&frame.basaltRay&&frame.laserHeld&&
            (frame.input.insideSphere==0u||frame.input.insideSphere==Invalid)){
-            if(building->Laser(*frame.basaltRay,frame.input.solarTime)){
+            // The closest CPU target owns the stroke. Never send a lamp cut
+            // into the legacy GPU sweep or its hot debris pipeline.
+            if(streetLamp&&streetLamp->Laser(*frame.basaltRay,*building,frame.input.solarTime,frame.input.time)){
+                building->EndLaser();
+                frame.laserCut=false;
+                laser.EndGpuSweep();
+            }else if(building->Laser(*frame.basaltRay,frame.input.solarTime)){
                 frame.laserCut=false;
                 laser.EndGpuSweep();
             }
@@ -3199,7 +3165,8 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     WorldRegistry world;
     std::optional<BuildingCampus> building;
     if(useCampus){
-        const auto save=buildingLoop?std::filesystem::path{}:local.parent_path()/"buildings"/"oasis-metric";
+        // BETA damage testing is disposable; leave non-BETA saves and all user tuning untouched.
+        const auto save=(buildingLoop||betaMode)?std::filesystem::path{}:local.parent_path()/"buildings"/"oasis-metric";
         try{building.emplace(AssetPath(L"buildings/oasis"),save,betaMode);}
         catch(const std::bad_alloc&){throw;}
         catch(const std::exception& e){
@@ -3275,6 +3242,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         std::optional<Mg2Worktop> worktop;
         std::optional<Mg2ArchitecturalPalette> pbr;
         std::optional<TerrBenchFlora> terrFlora;
+        std::optional<BetaStreetLamp> streetLamp;
         if(building){
             world=WorldRegistry{};
             if(mg2Catalog){
@@ -3365,7 +3333,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 DiagnosticLine("freeplay_architecture mode=live fallback=no_mg2_catalog\r\n");
             if(betaMode||LaunchSessionMode()==SessionMode::Terr||LaunchSessionMode()==SessionMode::Coolprit||LaunchSessionMode()==SessionMode::Chokepoint){
                 terrFlora.emplace();terrFlora->Prepare(*campusScene,betaMode);
-                if(betaMode)InstallBetaStreetLamp(*campusScene,world,*building);
+                if(betaMode)streetLamp.emplace(*campusScene,world,*building);
                 MarkDiagnosticStartupProgress();
             }
             DiagnosticLine("mg2_phase=static_meshlets_ready\r\n");
@@ -3413,7 +3381,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                   pair?WorldContributions(world,false,true):contributions,logo,navigation,diagnostic,
                   automatedDlss,solarCalibration,shuttleCalibration,
                   passageOwner,orbitProfile,materialProfiles,
-                  shuttleAssets?&*shuttleAssets:nullptr,building?&*building:nullptr,buildingLoop,buildingPilot,terrFlora?&*terrFlora:nullptr);
+                  shuttleAssets?&*shuttleAssets:nullptr,building?&*building:nullptr,buildingLoop,buildingPilot,terrFlora?&*terrFlora:nullptr,streetLamp?&*streetLamp:nullptr);
         if(result!=LoopResult::SwitchOutput)break;
         desktop=!desktop;diagnostic.ResetPending();
     }

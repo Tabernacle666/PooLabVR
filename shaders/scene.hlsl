@@ -3,6 +3,7 @@
 #include "cut_ray.hlsli"
 #include "solar_visibility.hlsli"
 #include "weather.hlsli"
+#include "matrix_core.hlsli"
 #ifndef OASIS_MATERIAL_MASK
 #define OASIS_MATERIAL_MASK -1
 #endif
@@ -866,6 +867,22 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
     // Derivatives before divergent material/ray branches, in the actual per-eye render space.
     const float2 worldDerivatives=float2(length(ddx(i.world)),length(ddy(i.world)));
+    [branch]if(s.extra.w==16u){
+        // UV gradients recover the moving fragment's tangent frame. Both
+        // virtual layers follow the same world-space depth in stereo.
+        const float3 px=ddx(i.world),py=ddy(i.world);
+        const float2 ux=ddx(i.uv),uy=ddy(i.uv);
+        const float det=dot(px,cross(py,n));
+        float2 parallax=0.f;
+        if(abs(det)>1.e-12f){
+            const float3 gu=(cross(py,n)*ux.x+cross(n,px)*uy.x)/det;
+            const float3 gv=(cross(py,n)*ux.y+cross(n,px)*uy.y)/det;
+            parallax=clamp(float2(dot(v,gu),dot(v,gv))*.009f/max(.22f,abs(dot(n,v))),-.018f,.018f);
+        }
+        const float detail=1.f-saturate(max(length(ux),length(uy))/.004f);
+        ColorOut core;core.direct=float4(MatrixCoreColor(i.uv,parallax,timing.z,detail),1.f);
+        core.reflection=0.f;return core;
+    }
     const float pixelWidth=max(worldDerivatives.x,worldDerivatives.y);
     const float solarFootprint=max(worldDerivatives.x,worldDerivatives.y);
     const float diffuseTransmission=s.extra.z!=0u?saturate(s.opticalLayers.w):0.f;
