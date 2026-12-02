@@ -23,4 +23,6 @@ Inventaire du créateur, 2026-12-02. Les capacités désignent ce qui est à con
 | BANLIEUE | Enfant, monde sans vie, cassette, pieuvre, base et portail sous-marins, planète d'eau, rêve | |
 | CooLabVR / PooLabVR historique | Capacité distinctive à retrouver | |
 
+| VRShaderExplorer / Shadertoy — Organic Tube V18.2 | Cordon organique numérique, prismes, membranes, péristaltique, caustiques et fog | Nuit noire : portail circulaire en forêt, traversée vers le cordon (à intégrer) |
+
 Sources : précisions du créateur dans la conversation du 2 décembre 2026 ; registre provisoire du 19 juillet 2026 ; traces de PHOSPHOR DESCENT LAB du 5 juillet 2026. Inventaire non exhaustif, aucune intégration présumée par similitude de capacité. Le DSP moteur est déclaré intégré par le créateur et le dépôt contient `src/app/VehicleEngineDsp.cpp`. BANLIEUE reprend l'idée narrative de ConsoleVR, sans obligation de ressusciter son ABI.
