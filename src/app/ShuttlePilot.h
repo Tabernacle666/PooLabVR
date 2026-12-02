@@ -44,6 +44,7 @@ public:
     XMMATRIX ParkedRoot(double time) const noexcept;
     XMMATRIX SeatTracking(double time) const noexcept;
     Pose ExitPose() const noexcept;
+    void EnableNightTestLighting() noexcept {nightLighting_=true;if(nightHeadlights_==0)nightHeadlights_=100;if(nightTrim_==0)nightTrim_=35;}
     bool NightLighting(bool naturalNight) const noexcept {
         return unifiedMode_?nightLighting_:naturalNight&&AvionicsOn();
     }

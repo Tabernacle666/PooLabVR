@@ -1987,6 +1987,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
     if((targetMode||betaMode)&&(!scene.solarSystem||!building||!shuttleAssets||automated))Fail("Target/BETA requires OASIS campus and shuttle");
     if(betaMode&&!terrFlora)Fail("BETA requires territorial flora");
+    wchar_t betaNightValue[4]{};
+    const bool betaNight=betaMode&&GetEnvironmentVariableW(L"OASIS_BETA_NIGHT",betaNightValue,4u)==1u&&betaNightValue[0]==L'1';
     const bool benchTest=IsBench(LaunchSessionMode());
     const bool coolpritTest=LaunchSessionMode()==SessionMode::Coolprit;
     const bool chokepointTest=LaunchSessionMode()==SessionMode::Chokepoint;
@@ -2064,11 +2066,29 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(betaMode){
         profile.RestoreAtmosphere(atmosphere);
         terrFlora->ConfigureFreeplay(atmosphere);
+        if(betaNight){
+            shuttle.EnableNightTestLighting();
+            // The ordinary BETA player and Big Red remain on the front side.
+            // Find a grounded, vegetation-clear parking site beyond the back facade.
+            float back=-std::numeric_limits<float>::max();
+            for(const auto& letter:building->Letters()){
+                const auto& def=letter->Definition();
+                const auto a=letter->Scene({0.f,0.f,0.f}),b=letter->Scene({def.width,0.f,def.depth});
+                back=std::max(back,std::max(a.z,b.z));
+            }
+            const auto front=BetaSpawn(*building).p;bool found=false;
+            for(float dz=20.f;dz<=72.f&&!found;dz+=2.f)for(int offset=0;offset<=40&&!found;++offset){
+                const float dx=float((offset+1)/2)*2.f*(offset%2?1.f:-1.f);
+                XMFLOAT3 p{front.x+dx,front.y,back+dz};
+                if(const auto y=building->GroundHeight(p)){p.y=*y;if(terrFlora->VehicleSpawnClear(*building,p,3.5f,3.f)){p.y+=.925f;shuttle.SetParkingPosition(p);found=true;}}
+            }
+            DiagnosticLine(found?"beta_night shuttle=forest_back\r\n":"beta_night shuttle=roof_fallback_no_clear_site\r\n");
+        }
         contributions=terrFlora->BindFreeplay(contributions,atmosphere);
     }
     std::optional<BetaVehicleManager> vehicles;
     if(betaMode){
-        vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building));
+        vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),betaNight);
         mappings.SetVehicles(&*vehicles);
         orbit.BindBigRed(vehicles->BigRedSettings());
         contributions=vehicles->Bind(contributions);
@@ -2512,11 +2532,22 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 const auto phaseSeconds=[&](float hour){return std::fmod((double(hour)+12.)*period/24.,period);};
                 if(!skyClockInitialized){
                     skyClock=source;
-                    if(profile.Effective(OrbitFeature::SkyHour))skyClock=phaseSeconds(atmosphere.skyHour);
+                    if(betaNight){
+                        // Choose the actual black horizon interval, not an arbitrary clock hour.
+                        float best=std::numeric_limits<float>::max();
+                        for(unsigned i=0;i<4096u;++i){
+                            const double t=period*double(i)/4096.;
+                            const auto delta=Sub(OasisSunPosition(t),atmosphere.center);
+                            const float elev=delta.y/std::max(1.f,Length(delta));
+                            const float error=std::abs(elev+.0175f);
+                            if(error<best){best=error;skyClock=t;}
+                        }
+                        DiagnosticLine("beta_night sky=black_interval_frozen\r\n");
+                    }else if(profile.Effective(OrbitFeature::SkyHour))skyClock=phaseSeconds(atmosphere.skyHour);
                     skyClockInitialized=true;
-                }else if(std::abs(atmosphere.skyHour-previousSkyHour)>.0001f){
+                }else if(!betaNight&&std::abs(atmosphere.skyHour-previousSkyHour)>.0001f){
                     skyClock=std::floor(skyClock/period)*period+phaseSeconds(atmosphere.skyHour);
-                }else if(source>=previousSkySource)skyClock+=(source-previousSkySource)*double(atmosphere.skyCycle);
+                }else if(!betaNight&&source>=previousSkySource)skyClock+=(source-previousSkySource)*double(atmosphere.skyCycle);
                 previousSkySource=source;
                 frame.input.skyTime=skyClock;
                 atmosphere.skyHour=float(std::fmod(12.+24.*skyClock/period,24.));

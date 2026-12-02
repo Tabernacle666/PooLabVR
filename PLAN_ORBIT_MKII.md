@@ -58,3 +58,6 @@ Compteurs optiques existants étendus de 38 à 42 : contributions PBR non nulles
 
 ## MICRO-TUNE-05 — retour visuel créateur
 PBR luciole et feu AR 0–2000 %, portée luciole .25–2 m, feu AR .25–3 m (usine 2.5), boost proximité feu 100–600 % décroissant entre .05 et .60 m, boost écorce 0–400 % (usine 200). Le cabochon avant dispose d'un gain indépendant 0–1200 % (usine 400) dans les variantes de matériaux existantes, sans modifier le beam. Le coeur et le halo de la luciole ne changent pas. Le profil préserve les valeurs existantes. Gains et portées à calibrer visuellement ; pas de validation VR. Frustum, rémanence et mode beta night restent des chantiers distincts.
+
+## BETA-NIGHT-01 — preset de test rapide
+`run.bat beta night` et `pull_compile_run.bat beta night`. Second argument réservé à BETA. Cherche l'élévation solaire réelle proche de -0.0175, fige la seule horloge du ciel pendant ce preset (ni physique ni météo ni temps global figés). Réutilise la même horloge pour la faune et le vaisseau. Big Red même position et allumé, pas de moteur démarré artificiellement. Vaisseau allumé, recherche terrain libre côté opposé de la façade, fallback toit journalisé si aucun emplacement. Les valeurs lumière restent modifiables, profil normal inchangé au lancement. Compilation/VR non testées par l'agent.

@@ -355,7 +355,7 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
                            const VrInputActions& actions,const AtmosphereSettings* atmosphere,const OrbitTool* orbit) const {
     if(input.solarTime<0.)return;
     const bool beta=atmosphere&&atmosphere->betaDayNight;
-    const bool night=beta&&OasisSunPosition(input.solarTime).y<=atmosphere->center.y;
+    const bool night=beta&&OasisSunPosition(input.skyTime>=0.?input.skyTime:input.solarTime).y<=atmosphere->center.y;
     const bool occupied=pilot.Active();
     const auto oasis=SolarBody(0u,input.solarTime);
     const auto oasisToCosmos=SolarBodyToCosmos(0u,oasis);

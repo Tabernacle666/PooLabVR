@@ -45,12 +45,13 @@ class BetaVehicleManager {
         std::unique_ptr<VehicleLab::VehicleEngineAudio> audio_;
         uint32_t identity_{};
     public:
-        Model(SceneData& scene,const BuildingCampus& building,XMFLOAT3 site,const wchar_t* env,uint32_t identity,const VehicleLab::BigRedTuning& tuning)
+        Model(SceneData& scene,const BuildingCampus& building,XMFLOAT3 site,const wchar_t* env,uint32_t identity,const VehicleLab::BigRedTuning& tuning,bool night=false)
             :source_(Load(env)),session_(source_,building.LodExtent(),false,&building,
               [](const void* p,XMFLOAT3 pos){return static_cast<const BuildingCampus*>(p)->GroundHeight(pos);}),
               identity_(identity){
             if constexpr(requires{session_.BindTuning(tuning);})session_.BindTuning(tuning);
             session_.Relocate(site.x,site.z);session_.Start();
+            if constexpr(requires{session_.EnableNightTestLighting();})if(night)session_.EnableNightTestLighting();
             world_.resize(source_.nodes.size());
             const auto first=scene.objects.size(),firstLight=scene.lights.size();
             offsets_=AppendLiveRig(scene,source_);
@@ -179,8 +180,8 @@ class BetaVehicleManager {
         return *selected;
     }
 public:
-    BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player){
-        slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,Spawn(building,flora,player),L"OASIS_BIGRED_GLB",0u,bigRedTuning_));
+    BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player,bool night=false){
+        slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,Spawn(building,flora,player),L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
         poses_=scene.nodes;weights_=scene.weights;
         for(const auto& slot:slots_)slot->Publish(poses_);
         scene.liveNodePoses=&poses_;scene.liveMorphWeights=&weights_;

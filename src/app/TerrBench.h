@@ -406,7 +406,7 @@ public:
             }
             if(!c.swarmSource_||!c.atmosphere_||c.atmosphere_->forestInsects<=0.f||!input.forestExterior)return;
             // BETA flies are diurnal. Same astronomical horizon as the renderer.
-            const auto sun=OasisSunPosition(std::max(0.,input.solarTime));
+            const auto sun=OasisSunPosition(std::max(0.,input.skyTime>=0.?input.skyTime:input.solarTime));
             if(c.atmosphere_->betaDayNight&&sun.y<=c.atmosphere_->center.y)return;
             const float aboveGround=input.head.p.y-input.forestGroundY;
             if(aboveGround<0.f||aboveGround>4.f)return;
@@ -464,7 +464,7 @@ public:
         input.fireflyFlightsPrepared=false;
         const auto head=input.head.p;
         const float height=head.y-input.forestGroundY;
-        const auto sun=OasisSunPosition(std::max(0.,input.solarTime));
+        const auto sun=OasisSunPosition(std::max(0.,input.skyTime>=0.?input.skyTime:input.solarTime));
         if(!atmosphere_||!input.forestExterior||height<0.f||height>4.f||sun.y>atmosphere_->center.y){
             flyTracks_={};return;
         }

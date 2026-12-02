@@ -2,7 +2,7 @@
 param([switch]$Build,[switch]$SelfTest)
 $ErrorActionPreference='Stop'
 function Resolve-OasisArgs([string]$First,[string]$Second,[string]$Third,[bool]$IsBuild) {
-    $mode='cosmos';$verboseRtx=$false
+    $mode='cosmos';$verboseRtx=$false;$night=$false
     if ($Third) {throw 'Too many arguments. Usage: [mode] [verbose]'}
     if ($First -ieq 'verbose') {
         if ($Second) {throw 'verbose alone selects cosmos; use mode verbose for other modes'}
@@ -10,9 +10,10 @@ function Resolve-OasisArgs([string]$First,[string]$Second,[string]$Third,[bool]$
     } elseif ($First) {$mode=$First.ToLowerInvariant()}
     if ($mode -notin @('cosmos','foret','bureau','hall','loop','walk','sun','prism','lod','bench','benchroof','terr','coolprit','chokepoint','target','beta')) {throw "Unknown mode: $mode"}
     if ($Second -ieq 'verbose') {$verboseRtx=$true}
-    elseif ($Second) {throw 'Second argument must be verbose'}
+    elseif ($Second -ieq 'night' -and $mode -eq 'beta') {$night=$true}
+    elseif ($Second) {throw 'Second argument must be verbose, or night for beta'}
     if ($verboseRtx -and $mode -in @('target','beta')) {throw 'verbose requires a diagnostic session; use cosmos instead'}
-    [pscustomobject]@{Mode=$mode;VerboseRtx=$verboseRtx}
+    [pscustomobject]@{Mode=$mode;VerboseRtx=$verboseRtx;Night=$night}
 }
 function Test-OasisLauncher {
     $tests=@(
@@ -40,6 +41,8 @@ function Test-OasisLauncher {
         try {$null=Resolve-OasisArgs $t.a $t.b $t.c $t.build} catch {$rejected=$true}
         if (!$rejected) {throw 'Launcher accepted invalid arguments'}
     }
+    $nightTest=Resolve-OasisArgs 'beta' 'night' '' $true
+    if (!$nightTest.Night -or $nightTest.Mode -ne 'beta') {throw 'BETA night argument self-test failed'}
     # Real Windows PowerShell parser, never execute these scripts in self-test.
     foreach ($name in @('LaunchSession.ps1','RunSession.ps1','RtxSession.ps1','NsightSession.ps1','NsightPassive.ps1','NsightOneClick.ps1','AftermathSetup.ps1')) {
         $tokens=$null;$errors=$null
@@ -52,7 +55,7 @@ try {
     if ($SelfTest) {Test-OasisLauncher;exit 0}
     $r=Resolve-OasisArgs $env:OASIS_LAUNCH_FIRST $env:OASIS_LAUNCH_SECOND $env:OASIS_LAUNCH_THIRD ([bool]$Build)
     if ($r.VerboseRtx) {Test-OasisLauncher}
-    $opts=@{Mode=$r.Mode;Build=[bool]$Build;VerboseRtx=[bool]$r.VerboseRtx}
+    $opts=@{Mode=$r.Mode;Build=[bool]$Build;VerboseRtx=[bool]$r.VerboseRtx;Night=[bool]$r.Night}
     & (Join-Path $PSScriptRoot 'RunSession.ps1') @opts
     exit $LASTEXITCODE
 } catch {Write-Host "[OASIS LAUNCH] $($_.Exception.Message)";exit 2}

@@ -448,6 +448,7 @@ public:
         }
         light.power*=HeadlampLevel()*vehicle_.Tuning().headlampPower/360.f;
     }
+    void EnableNightTestLighting(){headlampOn_=true;handLamp_=false;aimLamp_.reset();Apply({},0.,0.,vehicle_.gear);}
     void Start(){running_=true;}
     bool Complete() const{return demo_&&ticks_>=unsigned(AtcDemoSeconds/AtcDynamics::Tick);}
     double Elapsed() const{return ticks_*AtcDynamics::Tick;}

@@ -1,4 +1,4 @@
-param([switch]$Build, [string]$Mode = 'cosmos', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx)
+param([switch]$Build, [string]$Mode = 'cosmos', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night)
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Mode)) { $Mode = 'cosmos' }
 $Mode = $Mode.ToLowerInvariant()
@@ -93,6 +93,7 @@ try {
     & git diff --cached --quiet
     if ($LASTEXITCODE -ne 0) { $env:OASIS_SOURCE_DIRTY = '1' }
     if ($Mode -in @('loop','walk','prism','lod','bench','benchroof','terr','coolprit','chokepoint') -and $env:OASIS_SOURCE_DIRTY -ne '0') { throw 'Loop refuse : sources modifiees. Committer avant le diagnostic.' }
+    $env:OASIS_BETA_NIGHT = if ($Night -and $Mode -eq 'beta') {'1'} else {'0'}
     $env:OASIS_SESSION_MODE = $Mode
     $env:OASIS_RTX_VERBOSE = if ($VerboseRtx) {'1'} else {'0'}
     $env:OASIS_RTX_TIMELINE = if ($rtxProfile -eq 'timeline') {'1'} else {'0'}
