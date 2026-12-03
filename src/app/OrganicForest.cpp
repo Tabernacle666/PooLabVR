@@ -574,7 +574,7 @@ CanopyLodNode CookStructuralFoliage(const CanopyLibrary& library,const CanopyAss
 }
 // Author the actual alpha/color texture consumed by raster and the OMM baker.
 // Source and hierarchy UV triangles are cooked together in GraphicsFoliageOmm.
-TextureData FoliageAtlas(bool conifer,bool spruce,XMFLOAT3 crown,float bladeScale=1.f,bool single=false){
+TextureData FoliageAtlas(bool conifer,bool spruce,XMFLOAT3 crown,float bladeScale=1.f,bool single=false,bool fern=false){
     constexpr unsigned N=256;
     TextureData t{};t.width=N;t.height=N;t.format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     std::vector<uint8_t> pixels(size_t(N)*N*4);
@@ -589,8 +589,19 @@ TextureData FoliageAtlas(bool conifer,bool spruce,XMFLOAT3 crown,float bladeScal
     for(unsigned y=0;y<N;++y)for(unsigned x=0;x<N;++x){
         const float u=(x+.5f)/N,v=(y+.5f)/N;
         float alpha=0.f,vein=0.f;
-        const unsigned count=single?0u:conifer?(spruce?13u:12u):7u;
+        const unsigned count=(single||fern)?0u:conifer?(spruce?13u:12u):7u;
         if(single)alpha=leaf(u,v,.5f,.02f,.5f,.98f,.46f);
+        if(fern){
+            // A pinnate fern frond: paired tapering pinnae along the rachis,
+            // widest in the lower-middle third, narrowing to its terminal tip.
+            for(unsigned k=0;k<11u;++k){
+                const float t=float(k)/11.f,base=.10f+.80f*t;
+                const float span=.42f*std::pow(std::sin(Pi*(.18f+.80f*t)),.8f);
+                for(float side:{-1.f,1.f})
+                    alpha=std::max(alpha,leaf(u,v,.5f,base,.5f+side*span,std::min(.98f,base+.11f-.035f*t),.045f*(1.f-.55f*t)));
+            }
+            alpha=std::max(alpha,leaf(u,v,.5f,.80f,.5f,.99f,.05f));
+        }
         for(unsigned k=0;k<count;++k){
             const float f=(k+.55f)/float(count);
             const float sign=(k&1u)?1.f:-1.f;
@@ -619,7 +630,7 @@ TextureData FoliageAtlas(bool conifer,bool spruce,XMFLOAT3 crown,float bladeScal
         const float stemEnd=conifer?.79f:.72f;
         const float stemWidth=(conifer?.052f:.021f)*std::max(0.f,1.f-v/stemEnd)+.004f;
         const float stem=!single&&v<=stemEnd?std::clamp((stemWidth-std::abs(u-.5f))*N+.5f,0.f,1.f):0.f;
-        const float barkWeight=stem/std::max(.0001f,alpha+stem);
+        const float barkWeight=fern?0.f:stem/std::max(.0001f,alpha+stem);
         alpha=std::max(alpha,stem);
         auto srgb=[](float c){return c<=.0031308f?12.92f*c:1.055f*std::pow(c,1.f/2.4f)-.055f;};
         const float light=shade<=.04045f?shade/12.92f:std::pow((shade+.055f)/1.055f,2.4f);
@@ -940,6 +951,53 @@ FarCanopySources BuildFarCanopySources(SceneData& scene){
         size_t(FarCanopySources::Forms)*CanopyFoliagePolicy::Counts.size()*CanopyFoliagePolicy::Sizes.size(),
         static_cast<unsigned long long>(triangles));
     DiagnosticLine(line);
+    return result;
+}
+FernCoverSources BuildFernCoverSources(SceneData& scene){
+    FernCoverSources result{};
+    const XMFLOAT3 color{.12f,.29f,.065f};
+    const auto material=AppendMaterial(scene,"Forest floor CANOPY fern OMM","plant.leaf_living",color,.85f);
+    auto& m=scene.materials[material];
+    m.alphaMode=1u;m.doubleSided=1u;m.alpha=1.f;m.cutoff=.5f;
+    m.colorRoughness.x=m.colorRoughness.y=m.colorRoughness.z=1.f;
+    m.albedo=uint32_t(scene.textures.size());
+    SamplerData sampler{};sampler.wrapS=sampler.wrapT=33071u;
+    m.samplers[0]=uint32_t(scene.samplers.size());scene.samplers.push_back(sampler);
+    scene.textures.push_back(FoliageAtlas(false,false,color,1.f,false,true));
+    constexpr unsigned side=unsigned(TerritorialTileMeters);
+    constexpr unsigned pageCells=ExpansionCanopyPageCells;
+    static_assert(side==10u&&pageCells==4u);
+    const auto patch=[&](Triangles& g,float x,float z,unsigned variant,unsigned density){
+        // 4x4 stratified positions, nested deterministic density selection.
+        // Each rosette has four real tilted fronds, each two triangles.
+        for(unsigned k=0;k<4u*density;++k){
+            const unsigned slot=(k*5u+variant*3u)%16u;
+            const uint32_t seed=0x4645524eu^uint32_t(variant*977u+slot*311u);
+            const float px=x+(float(slot%4u)+.5f+.6f*(Variation(seed,1)-.5f))*2.5f-5.f;
+            const float pz=z+(float(slot/4u)+.5f+.6f*(Variation(seed,2)-.5f))*2.5f-5.f;
+            const float a0=Tau*Variation(seed,3);
+            const float length=.85f+.55f*Variation(seed,4);
+            const float width=.30f+.15f*Variation(seed,5);
+            for(unsigned j=0;j<4u;++j){
+                const float a=a0+float(j)*Pi*.5f+.20f*(Variation(seed,6,int(j))-.5f);
+                const XMFLOAT3 root{px,.065f,pz};
+                const auto tip=Add(root,Add(Scale(Radial(a),length),{0.f,.42f+.38f*Variation(seed,7,int(j)),0.f}));
+                g.Sprig(root,tip,Radial(a+Pi*.5f),width);
+            }
+        }
+    };
+    for(unsigned v=0;v<4u;++v)for(unsigned d=0;d<4u;++d){
+        Triangles small,whole;
+        patch(small,0.f,0.f,v,d+1u);
+        for(unsigned z=0;z<pageCells;++z)for(unsigned x=0;x<pageCells;++x)
+            patch(whole,(float(x)-1.5f)*10.f,(float(z)-1.5f)*10.f,(v+x+3u*z)%4u,d+1u);
+        result.cell[v][d]=AppendGeometry(scene,CookMesh(std::move(small)),material);
+        result.page[v][d]=AppendGeometry(scene,CookMesh(std::move(whole)),material);
+        result.cell[v][d].tileLayer=result.page[v][d].tileLayer=ExpansionCanopyTileLayer;
+    }
+    scene.meshes.skin.resize(scene.meshes.vertices.size());
+    if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3u,Invalid);
+    DiagnosticLine("canopy03 fern_sources=32 page_max_triangles=2048 cell_max_triangles=128 alpha_omm=1\r\n");
     return result;
 }
 std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerSpecies,bool betaPalette){

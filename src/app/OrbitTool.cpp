@@ -1,5 +1,6 @@
 #include "OrbitTool.h"
 #include "CanopyFoliagePolicy.h"
+#include "CanopyWoodPolicy.h"
 #include "BuildingSession.h"
 #include "Graphics.h"
 #include "LocalProfile.h"
@@ -213,12 +214,17 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"forest_canopy_size10k",.5f,10.f,.1f,nullptr,&AtmosphereSettings::canopySize10k,true},
     {"forest_canopy_count112",1.f,128.f,1.f,nullptr,&AtmosphereSettings::canopyCount112,true},
     {"forest_canopy_count10k",1.f,128.f,1.f,nullptr,&AtmosphereSettings::canopyCount10k,true},
+    {"forest_wood_at30",40.f,20000.f,5.f,nullptr,&AtmosphereSettings::woodAt30,true},
+    {"forest_wood_at60",40.f,20000.f,5.f,nullptr,&AtmosphereSettings::woodAt60,true},
+    {"forest_wood_at120",40.f,20000.f,5.f,nullptr,&AtmosphereSettings::woodAt120,true},
+    {"forest_fern_reach",0.f,1000.f,10.f,nullptr,&AtmosphereSettings::fernReach,true},
+    {"forest_fern_density",0.f,1.f,.25f,nullptr,&AtmosphereSettings::fernDensity,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
 
 bool IsCanopyFeature(OrbitFeature f){return f>=OrbitFeature::CanopyMode&&f<=OrbitFeature::CanopyCount10k;}
-bool IsWoodFeature(OrbitFeature f){return f>=OrbitFeature::WoodMode&&f<=OrbitFeature::WoodHysteresis;}
+bool IsWoodFeature(OrbitFeature f){return (f>=OrbitFeature::WoodMode&&f<=OrbitFeature::WoodHysteresis)||(f>=OrbitFeature::WoodAt30&&f<=OrbitFeature::WoodAt120);}
 bool IsBikeTool(OrbitFeature f){return (f>=OrbitFeature::BikeIdle&&f<=OrbitFeature::BikeWheelieCg)||(f>=OrbitFeature::BikeTorque1000&&f<=OrbitFeature::BikeTorque7950);}
 const VehicleLab::BigRedTuning& VehicleFactory(OrbitFeature f){return IsBikeTool(f)?VehicleLab::FactoryBike:VehicleLab::FactoryBigRed;}
 bool IsShuttleTool(OrbitFeature f){return (f>=OrbitFeature::ShuttleJetMin&&f<=OrbitFeature::ShuttleFactory)||(f>=OrbitFeature::ShipAngleL&&f<=OrbitFeature::ShipFlames)||(f>=OrbitFeature::ShipAirImpurity&&f<=OrbitFeature::ShipCondensationRate);}
@@ -743,7 +749,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     }
     const auto user=UserValue(feature);
     auto normalize=[&](float v){return maximum>minimum?std::clamp((v-minimum)/(maximum-minimum),0.f,1.f):0.f;};
-    const bool percent=(setting.exterior&&!IsWoodFeature(feature)&&!IsCanopyFeature(feature)&&!RawPortalValue(feature)&&feature!=OrbitFeature::FireflyMemory&&feature!=OrbitFeature::BroadleafCurveX&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::MicroFireflyRange&&feature!=OrbitFeature::MicroTailRange&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
+    const bool percent=(setting.exterior&&!IsWoodFeature(feature)&&!IsCanopyFeature(feature)&&feature!=OrbitFeature::FernReach&&!RawPortalValue(feature)&&feature!=OrbitFeature::FireflyMemory&&feature!=OrbitFeature::BroadleafCurveX&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::MicroFireflyRange&&feature!=OrbitFeature::MicroTailRange&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
         feature==OrbitFeature::WaveStrength;
     const float magnitude=setting.exterior?std::abs(live):live;
     display_.value=percent?100.f*magnitude:magnitude;
@@ -1141,10 +1147,12 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         line(2,"10KM "+fmt(p.size10k,1)+"M / "+fmt(p.count10k,0));
         line(3,"0-40M ORIGINAL");
     }else if(root==7&&category=="LOD"&&IsWoodFeature(feature)){
+        const float alt=playerValid_?std::max(0.f,playerPosition_.y-atmosphere.center.y):0.f;
+        const float d=CanopyWoodPolicy::AltitudeDistance(alt,atmosphere.woodDistance,atmosphere.woodAt30,atmosphere.woodAt60,atmosphere.woodAt120);
         line(0,atmosphere.woodMode>=.5f?"BOIS DISTANT ON":"OFF / REFERENCE");
-        line(1,"D "+fmt(atmosphere.woodDistance,0)+" M");
-        line(2,"H "+fmt(std::min(atmosphere.woodHysteresis,atmosphere.woodDistance-24.f),0)+" M");
-        line(3,"RETOUR D-H");
+        line(1,"ALT "+fmt(alt,0)+" M");
+        line(2,"D LIVE "+fmt(d,0)+" M");
+        line(3,"H "+fmt(std::min(atmosphere.woodHysteresis,d-24.f),0)+" M");
     }else if(root==7&&category=="LOD"){
         const auto& curve=atmosphere.forestAltitude;
         const float altitude=playerValid_?std::max(0.f,playerPosition_.y-atmosphere.center.y):0.f;
@@ -1157,6 +1165,11 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         line(0,"HOLD B SORTIE");
         line(1,std::to_string(VehicleInteraction::ExitMilliseconds())+" MS");
         line(2,"USINE 1400 MS");line(3,"TOUS VEHICULES");
+    }else if(root==6&&category=="FOUGERE"){
+        line(0,"FOUGERE MG2 / OMM");
+        line(1,"R "+fmt(atmosphere.fernReach,0)+" M");
+        line(2,fmt(atmosphere.fernDensity*100.f,0)+"% ROSETTES");
+        line(3,"PATCH 40 X 40 M");
     }else if(root==6&&category=="PORTAIL"){
         line(0,organicInside_?"DANS PORTAIL":"APERCU PORTAIL");
         line(1,"CRISTAUX "+fmt(100.f*atmosphere.organicCrystals,0)+"%");
@@ -1214,7 +1227,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     }else if(IsGraphicsChoice(feature)||feature==OrbitFeature::DlssScale){
         display_.shellInfo[3]=display_.graphicsText[0];
     }else{
-        const bool percent=(setting.exterior&&!IsWoodFeature(feature)&&!IsCanopyFeature(feature)&&!RawPortalValue(feature)&&feature!=OrbitFeature::FireflyMemory&&feature!=OrbitFeature::BroadleafCurveX&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::MicroFireflyRange&&feature!=OrbitFeature::MicroTailRange&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||
+        const bool percent=(setting.exterior&&!IsWoodFeature(feature)&&!IsCanopyFeature(feature)&&feature!=OrbitFeature::FernReach&&!RawPortalValue(feature)&&feature!=OrbitFeature::FireflyMemory&&feature!=OrbitFeature::BroadleafCurveX&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::MicroFireflyRange&&feature!=OrbitFeature::MicroTailRange&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||
             feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||feature==OrbitFeature::WaveStrength;
         const int precision=percent?0:setting.step<.01f?3:setting.step<.1f?2:setting.step<1.f?1:0;
         display_.shellInfo[3]=PackOrbitText(fmt(display_.value,precision)+(percent?"%":(*entry->unit?std::string(" ")+entry->unit:"")));

@@ -13,7 +13,7 @@ namespace OASIS {
 // Identity is independent of the resident tile, publication order and GPU slot.
 // High-half namespace: producer (3 bits), signed lattice X/Z (29 bits each),
 // and up to four subroutes. Adjacent bark/foliage routes remain consecutive.
-enum class TerritorialProducer : uint32_t { Tree=1, Floor=2, Understory=3, Insect=4, PermanentGround=5, Fruit=7 };
+enum class TerritorialProducer : uint32_t { Tree=1, Floor=2, Understory=3, Insect=4, PermanentGround=5, Fern=6, Fruit=7 };
 inline uint64_t TerritorialIdentity(TerritorialProducer producer,int32_t x,int32_t z,uint32_t sub=0){
     constexpr int32_t limit=1<<28;
     if(x<-limit||x>=limit||z<-limit||z>=limit||sub>=4u)Fail("Territorial identity range exhausted");

@@ -13,6 +13,17 @@ struct CanopyWoodPolicy {
         h=std::isfinite(h)?std::clamp(h,0.f,d-NearSafety):10.f;
         return {on>=.5f,d,h};
     }
+    // Independent absolute distance controls at ground, crown and flight.
+    // Quantize the interpolated distance during vertical travel so a small
+    // head movement does not invalidate the resident wood plan every frame.
+    static float AltitudeDistance(float altitude,float ground,float at30,float at60,float at120)noexcept{
+        altitude=std::max(0.f,altitude);
+        const float d=altitude<=30.f?std::lerp(ground,at30,altitude/30.f):
+            altitude<=60.f?std::lerp(at30,at60,(altitude-30.f)/30.f):
+            altitude<=120.f?std::lerp(at60,at120,(altitude-60.f)/60.f):at120;
+        if(altitude<=.1f)return ground;
+        return std::clamp(ground+5.f*std::round((d-ground)/5.f),40.f,20000.f);
+    }
     float RestoreDistance()const noexcept{return distance-hysteresis;}
     bool Hidden(float supportDistance,bool wasHidden)const noexcept{
         if(!on||supportDistance<=NearSafety)return false;

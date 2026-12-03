@@ -10,6 +10,7 @@
 #include <span>
 #include <map>
 #include "CanopyWoodPolicy.h"
+#include "TerrFernCover.h"
 namespace OASIS {
 struct TerrBenchPhase {double start;bool campus,flora,fruit;const char* name;};
 inline constexpr std::array<TerrBenchPhase,10> TerrBenchPhases{{
@@ -571,6 +572,7 @@ public:
 };
 class TerrBenchFlora {
     TerrBenchPlantProducer broadleaf_{false},fruit_{true};
+    TerrFernCover ferns_;
     std::optional<WorldObject> swarmSource_;
     std::array<WorldObject,3> weatherSources_{};
     bool weatherReady_{};
@@ -617,6 +619,7 @@ public:
     void Prepare(SceneData& scene,bool beta=false){
         broadleaf_.Prepare(scene,beta);fruit_.Prepare(scene,beta);
         if(beta){
+            ferns_.Prepare(scene);
             swarmSource_=ForestFloor::BuildInsectSource(scene);
             for(unsigned i=0;i<weatherSources_.size();++i)weatherSources_[i]=BuildWeatherSource(scene,i);
             weatherReady_=true;
@@ -834,7 +837,7 @@ public:
     }
     uint64_t BroadleafRoutes()const noexcept{return broadleaf_.Routes();}
     uint64_t FruitRoutes()const noexcept{return fruit_.Routes();}
-    uint64_t Routes()const noexcept{return BroadleafRoutes()+FruitRoutes();}
+    uint64_t Routes()const noexcept{return BroadleafRoutes()+FruitRoutes()+ferns_.Routes();}
     void Update(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer,float reach,bool broadleaf,bool fruit){
         broadleaf_.Update(world,building,viewer,reach,broadleaf);
         fruit_.Update(world,building,viewer,reach,fruit);
@@ -871,11 +874,14 @@ public:
             if(!altitudeShrinkAt_)altitudeShrinkAt_=now;
             if(now-altitudeShrinkAt_>=2000u){altitudeReach_=target;altitudeShrinkAt_=0;}
         }else altitudeShrinkAt_=0;
-        broadleaf_.SetWoodPolicy(CanopyWoodPolicy::Make(atmosphere_->woodMode,atmosphere_->woodDistance,atmosphere_->woodHysteresis));
+        const float woodDistance=CanopyWoodPolicy::AltitudeDistance(altitude,atmosphere_->woodDistance,
+            atmosphere_->woodAt30,atmosphere_->woodAt60,atmosphere_->woodAt120);
+        broadleaf_.SetWoodPolicy(CanopyWoodPolicy::Make(atmosphere_->woodMode,woodDistance,atmosphere_->woodHysteresis));
         broadleaf_.SetFoliagePolicy(CanopyFoliagePolicy::Make(atmosphere_->canopyMode,atmosphere_->canopySize112,atmosphere_->canopySize10k,
             atmosphere_->canopyCount112,atmosphere_->canopyCount10k));
         broadleaf_.Update(world,building,viewer,std::max(10.f,altitudeReach_),true,true);
         fruit_.Update(world,building,viewer,applied_.fruitReach,true);
+        ferns_.Update(world,building,viewer,atmosphere_->fernReach,atmosphere_->fernDensity);
         recipePublishing_|=transaction;
         if(recipePublishing_&&!broadleaf_.RefreshPending()){
             recipePublishing_=false;

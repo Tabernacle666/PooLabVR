@@ -32,6 +32,12 @@ struct FarCanopySources {
     std::array<std::array<std::array<WorldObject,CanopyFoliagePolicy::Sizes.size()>,CanopyFoliagePolicy::Counts.size()>,Forms> parts{};
 };
 FarCanopySources BuildFarCanopySources(SceneData&);
+struct FernCoverSources {
+    // One collective source per 40m page; a 10m cell source only where
+    // whole-page admission intersects a protected building/site.
+    std::array<std::array<WorldObject,4>,4> page{},cell{};
+};
+FernCoverSources BuildFernCoverSources(SceneData&);
 struct OrganicTreeSource {
     std::vector<WorldObject> parts;
     uint64_t triangles{};

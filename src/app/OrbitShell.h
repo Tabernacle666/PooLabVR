@@ -212,9 +212,15 @@ inline constexpr Entry altitudeLod[]={
     {"SIZE 112M",F::CanopySize112,.5f,5.f,.1f,1.5f,Graph,"TAILLE PHYSIQUE","POINT 112 M","M"},
     {"SIZE 10KM",F::CanopySize10k,.5f,10.f,.1f,5.f,Graph,"TAILLE LOG","POINT 10 KM","M"},
     {"COUNT 112M",F::CanopyCount112,1.f,128.f,1.f,32.f,Graph,"FEUILLES / ARBRE","POINT 112 M",""},
-    {"COUNT 10KM",F::CanopyCount10k,1.f,128.f,1.f,1.f,Graph,"FEUILLES / ARBRE","POINT 10 KM",""}};
+    {"COUNT 10KM",F::CanopyCount10k,1.f,128.f,1.f,1.f,Graph,"FEUILLES / ARBRE","POINT 10 KM",""},
+    {"WOOD 30M",F::WoodAt30,40.f,20000.f,5.f,112.f,Spatial,"PORTEE A LA CIME","ALTITUDE 30 M","M"},
+    {"WOOD 60M",F::WoodAt60,40.f,20000.f,5.f,250.f,Spatial,"PORTEE EN VOL","ALTITUDE 60 M","M"},
+    {"WOOD 120M",F::WoodAt120,40.f,20000.f,5.f,500.f,Spatial,"PORTEE HAUTE","ALTITUDE 120 M +","M"}};
 inline constexpr Group gameplayGroups[]={{"TIMING",timing,Overview},{"LOD",altitudeLod,Graph}};
-inline constexpr Group floraGroups[]={{"FORET",forest,Spatial},{"VEGETATION",vegetation,Spatial},{"SOL",std::span<const Entry>{},Optical},{"PORTAIL",portal,Optical}};
+inline constexpr Entry ferns[]={
+    {"DISTANCE",F::FernReach,0.f,1000.f,10.f,350.f,Spatial,"COUVERTURE AU SOL","0 = OFF / RAYON","M"},
+    {"DENSITE",F::FernDensity,0.f,100.f,25.f,100.f,Spatial,"ROSETTES / PATCH","0 = OFF","%"}};
+inline constexpr Group floraGroups[]={{"FORET",forest,Spatial},{"VEGETATION",vegetation,Spatial},{"SOL",std::span<const Entry>{},Optical},{"PORTAIL",portal,Optical},{"FOUGERE",ferns,Spatial}};
 inline constexpr Group editorGroups[]={{"INSPECT",inspect,Geometry},{"TRANSFORM",transform,Geometry},{"MATERIAL",material,Optical},{"BUILDING",building,Geometry},{"PLASTER",plaster,Geometry}};
 inline constexpr Group faunaGroups[]={{"MOUCHE",flies,Spatial},{"LUCIOLE",firefly,Optical}};
 inline constexpr Entry shuttleMix[]={
