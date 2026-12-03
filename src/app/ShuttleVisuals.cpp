@@ -356,7 +356,6 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
                            const VrInputActions& actions,const AtmosphereSettings* atmosphere,const OrbitTool* orbit) const {
     if(input.solarTime<0.)return;
     const bool beta=atmosphere&&atmosphere->betaDayNight;
-    const bool night=beta&&OasisSunPosition(input.skyTime>=0.?input.skyTime:input.solarTime).y<=atmosphere->center.y;
     const bool occupied=pilot.Active();
     const auto oasis=SolarBody(0u,input.solarTime);
     const auto oasisToCosmos=SolarBodyToCosmos(0u,oasis);
@@ -496,7 +495,7 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
             }
         }
         XMStoreFloat4x4(&transforms[i],model);
-        if(pilot.NightLighting(night)&&pilot.NightTrim()>0.f&&part.motion==ShuttleLayout::Motion::Panel&&
+        if(pilot.LightingEnabled()&&pilot.NightTrim()>0.f&&part.motion==ShuttleLayout::Motion::Panel&&
            (part.slot==0u||part.slot==3u||part.slot==6u)){
             auto trim=mapDot_;trim.material=trimMaterials_[orbit?std::min(orbit->Display().color,4u):0u];
             const float width=.0015f+.006f*pilot.NightTrim();
@@ -505,7 +504,7 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
         if(part.module!=ShuttleLayout::None)for(auto object:modules_[part.module])
             append(object,model,part.motion==ShuttleLayout::Motion::Crt,part.slot);
     }
-    if(pilot.NightLighting(night)&&pilot.NightHeadlights()>0.f){
+    if(pilot.LightingEnabled()&&pilot.NightHeadlights()>0.f){
         const auto roof=roofLamp_[pilot.Craft()==2u?1u:0u];
         for(unsigned side=0;side<2;++side){
             const XMFLOAT3 local{roof.x,roof.y,side?roof.z:-roof.z};

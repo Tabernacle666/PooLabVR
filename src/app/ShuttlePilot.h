@@ -67,8 +67,9 @@ public:
     XMMATRIX SeatTracking(double time) const noexcept;
     Pose ExitPose() const noexcept;
     void EnableNightTestLighting() noexcept {nightLighting_=true;if(nightHeadlights_==0)nightHeadlights_=100;if(nightTrim_==0)nightTrim_=35;}
-    bool NightLighting(bool naturalNight) const noexcept {
-        return unifiedMode_?nightLighting_:naturalNight&&AvionicsOn();
+    // Vehicle electrical state is independent of the sky clock.
+    bool LightingEnabled() const noexcept {
+        return unifiedMode_?nightLighting_:AvionicsOn();
     }
     VrTravel Advance(double seconds,SolarPassage& passage,const Pose& previousHead);
     void Crossed(std::span<const MembraneCrossing>);
@@ -98,7 +99,7 @@ private:
     std::optional<XMFLOAT3> parkingOverride_;
     std::optional<XMFLOAT4X4> parkedRoot_;
     VehicleInteraction interaction_;
-    bool unifiedMode_{},nightLighting_{};
+    bool unifiedMode_{},nightLighting_{true}; // B toggles; state survives dismount
     void ReadUnified(const FrameInput&,const Pose*,const VrInputActions&,bool nearSeat);
     bool occupied_{},exitArmed_{},ignition_{},hasAlignedSince_{},requireUpright_{true};
     Power power_{Power::Off};

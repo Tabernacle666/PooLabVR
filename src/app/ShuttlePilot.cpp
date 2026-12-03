@@ -26,6 +26,12 @@ constexpr Vec3 Inertia{1900.,3300.,3600.};
 constexpr float UprightTolerance=27.f*Degrees;
 constexpr float StickEngage=.68f, StickRelease=.24f;
 constexpr float SeatStepMetres=.025f;
+constexpr float SeatReference=8.f;
+XMFLOAT3 SeatEye(float position) noexcept {
+    auto eye=ShuttleLayout::Eye;
+    eye.y+=(position-SeatReference)*SeatStepMetres;
+    return eye;
+}
 constexpr int FanRpmStep=50;
 
 // The right-handed propulsion frame is X forward, Y left, Z up.
@@ -159,8 +165,7 @@ void ShuttlePilot::Board(const Pose& head) {
     const float yaw=std::atan2(direction.x,direction.z);
     const auto rotation=XMMatrixRotationY(yaw-XM_PIDIV2);
     seatPosition_=float(seat_);
-    auto eye=ShuttleLayout::Eye;
-    eye.y+=(seatPosition_-8.f)*SeatStepMetres;
+    const auto eye=SeatEye(seatPosition_);
     const auto origin=Sub(head.p,TransformDirection(eye,rotation));
     XMStoreFloat4x4(&modelToTracking_,rotation*XMMatrixTranslation(origin.x,origin.y,origin.z));
     occupied_=true;CancelBeam();beamValid_=false;cruiseLevel_=cruiseBoost_=false;cruiseStableSeconds_=0.;optionPage_=OptionPage::Travel;
@@ -555,7 +560,7 @@ void ShuttlePilot::AllocateBeam(Vaisseaux::FlightDemand& demand,FXMMATRIX rotati
     }
 }
 VrTravel ShuttlePilot::Advance(double seconds,SolarPassage& passage,const Pose& previousHead) {
-    if(!Active()||seconds<=0.||(unifiedMode_&&!Ready()))return {};
+    if(!Active()||seconds<=0.||(unifiedMode_&&!SeatReached()))return {};
     auto model=XMLoadFloat4x4(&modelToTracking_);
     const auto modelRotation=RotationOnly(model);
     const auto inverseModel=XMMatrixTranspose(modelRotation);
@@ -564,6 +569,11 @@ VrTravel ShuttlePilot::Advance(double seconds,SolarPassage& passage,const Pose& 
     const auto eyeShift=TransformDirection({0.f,seatMovement*SeatStepMetres,0.f},modelRotation);
     model.r[3]=XMVectorSubtract(model.r[3],XMLoadFloat3(&eyeShift));
     XMStoreFloat4x4(&modelToTracking_,model);
+    // Seat travel is a tracking-rig adjustment, not engine thrust. Apply
+    // the matching world-space displacement even before ignition so the
+    // camera moves relative to the hull and the parked hull stays fixed.
+    const auto seatTravel=TransformDirection(eyeShift,passage.RigRotation());
+    if(unifiedMode_&&!Ready())return {seatTravel};
     const auto pivotRaw=TransformPoint(ModelDirection(Centre),model);
     const auto fromPivot=Add(Sub(previousHead.p,pivotRaw),Scale(eyeShift,-1.f));
     auto demand=demand_;
@@ -577,7 +587,7 @@ VrTravel ShuttlePilot::Advance(double seconds,SolarPassage& passage,const Pose& 
     const float density=passage.Inside()?1.f:0.f;
     const unsigned steps=unsigned(std::ceil(seconds*120.));
     const double dt=seconds/steps;
-    XMFLOAT3 translation=TransformDirection(eyeShift,passage.RigRotation());
+    XMFLOAT3 translation=seatTravel;
     for(unsigned i=0;i<steps;++i){
         const auto toFrame=modelRotation*passage.RigRotation();
         const auto forward=TransformDirection({1.f,0.f,0.f},toFrame);
@@ -731,7 +741,7 @@ XMMATRIX ShuttlePilot::ParkedRoot(double time) const noexcept {
         XMMatrixRotationY(-XM_PIDIV2)*XMMatrixTranslation(p.x,p.y,p.z)*SolarBodyToCosmos(0u,SolarBody(0u,time));
 }
 bool ShuttlePilot::NearSeat(XMFLOAT3 head,double time) const noexcept {
-    const auto eye=TransformPoint(ShuttleLayout::Eye,ParkedRoot(time));
+    const auto eye=TransformPoint(SeatEye(float(seat_)),ParkedRoot(time));
     return Length(Sub(head,eye))<=VehicleInteraction::ApproachMeters;
 }
 XMMATRIX ShuttlePilot::SeatTracking(double time) const noexcept {
@@ -750,8 +760,7 @@ XMFLOAT3 ShuttlePilot::ParkingPosition() const noexcept {
 }
 
 Pose ShuttlePilot::ParkingPose(double time) const noexcept {
-    auto eye=ShuttleLayout::Eye;
-    eye.y+=(seatPosition_-8.f)*SeatStepMetres;
+    const auto eye=SeatEye(seatPosition_);
     const auto spot=Add(ParkingPosition(),
         Scale({-eye.z,eye.y,eye.x},OasisSceneUnitsPerMeter));
     return FromMatrix(XMMatrixTranslation(spot.x,spot.y,spot.z)*SolarBodyToCosmos(0u,SolarBody(0u,time)));
