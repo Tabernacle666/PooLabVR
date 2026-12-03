@@ -109,13 +109,24 @@ class OfficePcRuntime {
             if(!log)return;
             STARTUPINFOW si{};si.cb=sizeof(si);si.dwFlags=STARTF_USESTDHANDLES;
             si.hStdInput=childInput.value;si.hStdOutput=childOutput.value;si.hStdError=log.value;
+            // Kill-on-close prevents orphan Node/v86 even after a game crash.
+            Handle job(CreateJobObjectW(nullptr,nullptr));
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+            limits.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            if(!job||!SetInformationJobObject(job.value,JobObjectExtendedLimitInformation,&limits,sizeof(limits))){
+                DiagnosticLine("PC03 worker job setup failed\r\n");return;
+            }
             PROCESS_INFORMATION pi{};
             std::wstring command=L"\""+exe.wstring()+L"\" \""+script.wstring()+L"\" \""+storage_.wstring()+L"\"";
             if(!CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,TRUE,
-                CREATE_NO_WINDOW|BELOW_NORMAL_PRIORITY_CLASS,nullptr,root_.c_str(),&si,&pi)){
+                CREATE_NO_WINDOW|BELOW_NORMAL_PRIORITY_CLASS|CREATE_SUSPENDED,nullptr,root_.c_str(),&si,&pi)){
                 DiagnosticLine("PC02 worker launch failed\r\n");return;
             }
             Handle process(pi.hProcess),mainThread(pi.hThread);
+            if(!AssignProcessToJobObject(job.value,process.value)||ResumeThread(mainThread.value)==DWORD(-1)){
+                TerminateProcess(process.value,1);WaitForSingleObject(process.value,1000);
+                DiagnosticLine("PC03 worker job assignment failed\r\n");return;
+            }
             childInput.Reset();childOutput.Reset();log.Reset();
             DiagnosticLine("PC02 worker launched\r\n");
             std::string lastKey;bool lastAwake=false,pipeOk=true;
@@ -158,7 +169,10 @@ class OfficePcRuntime {
             }
             if(pipeOk)Write(parentInput.value,"quit\n");
             parentInput.Reset();parentOutput.Reset();
-            if(WaitForSingleObject(process.value,6000)!=WAIT_OBJECT_0){
+            // Orderly exit saves the current PC before destroying v86.
+            // Only a hung worker gets terminated; the prior atomic save survives.
+            if(WaitForSingleObject(process.value,10000)!=WAIT_OBJECT_0){
+                DiagnosticLine("PC03 worker shutdown timeout; terminating\r\n");
                 TerminateProcess(process.value,1);WaitForSingleObject(process.value,1000);
             }
             DiagnosticLine(pipeOk?"PC02 worker stopped\r\n":"PC02 worker transport failed; see office-pc/worker.log\r\n");
@@ -169,7 +183,8 @@ class OfficePcRuntime {
 public:
     OfficePcRuntime(std::filesystem::path root,std::filesystem::path storage)
         :root_(std::move(root)),storage_(std::move(storage)),thread_([this](std::stop_token stop){Run(stop);}){}
-    ~OfficePcRuntime(){thread_.request_stop();changed_.notify_all();}
+    void RequestStop(){thread_.request_stop();changed_.notify_all();}
+    ~OfficePcRuntime(){RequestStop();}
     OfficePcRuntime(const OfficePcRuntime&)=delete;
     OfficePcRuntime& operator=(const OfficePcRuntime&)=delete;
     void Tick(const FrameInput& input,Graphics& graphics){

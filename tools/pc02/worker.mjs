@@ -16,14 +16,24 @@ const ab=b=>b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength);
 const bios=fs.readFileSync(path.join(here,'seabios.bin'));
 const vgabios=fs.readFileSync(path.join(here,'vgabios.bin'));
 const masterPath=path.join(here,'..','master.img');
-const floppy=!fs.existsSync(masterPath);
-const master=floppy?Buffer.alloc(1440*1024):fs.readFileSync(masterPath);
-if(floppy){
+const cdPath=path.join(here,'xwoaf_rebuild4.iso');
+// A real bootable Linux/X11 image is the default. Never silently boot the
+// diagnostic sector if the Linux download failed. The 1994 raw disk overrides it.
+const historical=fs.existsSync(masterPath);
+const probe=process.env.OASIS_PC_VGA_PROBE==='1';
+const kind=probe?'probe':historical?'disk':'xwoaf';
+const master=probe?Buffer.alloc(1440*1024):fs.readFileSync(historical?masterPath:cdPath);
+if(probe){
     const boot=Buffer.from(fs.readFileSync(path.join(here,'probe.hex'),'utf8').trim(),'hex');
     boot.copy(master);master[510]=0x55;master[511]=0xaa;
 }
-if(master.length%512||master.length>128*1024*1024)throw Error('Invalid master disk size');
-const fingerprint=createHash('sha256').update(master).update(bios).update(vgabios).update(wasmBytes).digest('hex').slice(0,24);
+if(master.length%512||master.length>128*1024*1024)throw Error('Invalid guest image size');
+if(kind==='xwoaf'&&master.length!==2205696)throw Error('Invalid Xwoaf ISO size');
+const memory=kind==='xwoaf'?16*1024*1024:8*1024*1024;
+const video=kind==='xwoaf'?2*1024*1024:512*1024;
+const fingerprint=createHash('sha256').update(master).update(bios).update(vgabios).update(wasmBytes)
+    .update(kind+':'+memory+':'+video).digest('hex').slice(0,24);
+console.error('PC03 guest',kind,'image bytes',master.length,'RAM',memory,'VRAM',video);
 const saves=path.join(process.argv[2],fingerprint);
 fs.mkdirSync(saves,{recursive:true});
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -77,6 +87,10 @@ function attachVga(emu){
             }
         }
     };
+    screen.get_text_screen=()=>Array.from({length:rows},(_,r)=>{
+        let line='';for(let c=0;c<cols;c++)line+=String.fromCharCode(cells[(r*cols+c)*4]&255);
+        return line;
+    });
     screen.set_size_text(80,25);
     vga.complete_redraw?.();vga.set_font_bitmap?.(true);
     return ()=>{
@@ -99,10 +113,11 @@ function attachVga(emu){
                 }
             }
         }
-        return {w,h,pixels};
+        return {w,h,pixels,graphical};
     };
 }
 let vm=null,scanout=null,key='',last=null,buttons=0,ran=false;
+let autoLogin=false,autoX=false;
 const saveFile=k=>path.join(saves,k+'.state.gz');
 async function closeGuest(){
     if(!vm)return;
@@ -123,8 +138,8 @@ async function openGuest(k){
     const candidate=new V86({
         wasm_fn:async env=>(await WebAssembly.instantiate(wasm,env)).exports,
         bios:{buffer:ab(bios)},vga_bios:{buffer:ab(vgabios)},
-        ...(floppy?{fda:disk}:{hda:disk}),
-        memory_size:8*1024*1024,vga_memory_size:512*1024,
+        ...(kind==='probe'?{fda:disk}:kind==='disk'?{hda:disk}:{cdrom:disk}),
+        memory_size:memory,vga_memory_size:video,
         autostart:false,disable_keyboard:true,disable_mouse:true,disable_speaker:true,fastboot:true
     });
     await new Promise((resolve,reject)=>{
@@ -133,12 +148,15 @@ async function openGuest(k){
     });
     scanout=attachVga(candidate);
     const file=saveFile(k),initial=path.join(here,'..','master.state.gz');
-    if(fs.existsSync(file)||(!floppy&&fs.existsSync(initial))){
+    const restored=fs.existsSync(file)||(kind==='disk'&&fs.existsSync(initial));
+    if(restored){
         const state=gunzipSync(fs.readFileSync(fs.existsSync(file)?file:initial),{maxOutputLength:160*1024*1024});
         await candidate.restore_state(ab(state));
     }
-    vm=candidate;key=k;last=null;buttons=0;
-    console.error('PC02 selected',key,floppy?'VGA probe':'master.img');
+    vm=candidate;key=k;last=null;buttons=0;autoLogin=autoX=!!restored;
+    console.error('PC03 selected',key,kind,restored?'restored':'cold boot');
+    // The cold guest can start booting during the seat transition.
+    if(!restored){await vm.run();ran=true;}
 }
 async function send(frame){
     const header=Buffer.alloc(16);header.writeUInt32LE(0x3243504f,0);
@@ -150,7 +168,10 @@ async function step(command){
     const next=command.key||'';
     if(next!==key){await closeGuest();if(next)await openGuest(next);}
     if(!vm||!command.awake){
-        if(vm&&vm.is_running()){vm.bus.send('mouse-click',[false,false,false]);buttons=0;await vm.stop();}
+        // Selected but not yet awake: allow the initial guest boot to use
+        // the seat travel interval. Once the mouse has been used, focus loss
+        // pauses the VM; leaving the seat changes key and saves immediately.
+        if(vm&&last&&vm.is_running()){vm.bus.send('mouse-click',[false,false,false]);buttons=0;await vm.stop();}
         last=null;await send(null);return;
     }
     if(!vm.is_running()){await vm.run();ran=true;await sleep(8);}
@@ -163,6 +184,17 @@ async function step(command){
         }
     }
     const frame=scanout();
+    // Some Xwoaf boots enter the shell instead of starting X automatically.
+    // Only respond to a real VGA prompt, once, on the known test distribution.
+    if(kind==='xwoaf'&&!frame.graphical){
+        const lines=vm.screen_adapter.get_text_screen().map(s=>s.replace(/\0/g,'').trim()).filter(Boolean);
+        const tail=lines.at(-1)||'';
+        if(!autoLogin&&/login:\s*$/i.test(tail)){autoLogin=true;await vm.keyboard_send_text('root\n',20);}
+        else if(!autoX&&/(^|\s)[^\n]*#\s*$/.test(tail)){
+            autoX=true;
+            await vm.keyboard_send_text('if [ -x /usr/bin/startx ]; then startx; else xinit; fi\n',15);
+        }
+    }
     if(frame.w&&frame.h&&(!last||last.w!==frame.w||last.h!==frame.h||!last.pixels.equals(frame.pixels))){
         last={w:frame.w,h:frame.h,pixels:Buffer.from(frame.pixels)};await send(last);
     }else await send(null);
@@ -174,4 +206,4 @@ try{
         try{await step(JSON.parse(line));}
         catch(e){console.error('PC02 error',e);await send(null);break;}
     }
-}finally{await closeGuest();}
+}finally{await closeGuest();process.stdin.destroy();console.error('PC03 guest saved; worker exiting');}

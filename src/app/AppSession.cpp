@@ -2562,7 +2562,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         xr.PollEvents();if(xr.ExitRequested())break;
         if(stop.load(std::memory_order_relaxed)||finishCapture){
             if(!xr.Running())break;
-            if(!exitInitiated){mappings.SetOrbitTool(nullptr);xr.RequestExit();exitInitiated=true;exitRequestedAt=GetTickCount64();}
+            if(!exitInitiated){
+                if(officeRuntime)officeRuntime->RequestStop();
+                mappings.SetOrbitTool(nullptr);xr.RequestExit();exitInitiated=true;exitRequestedAt=GetTickCount64();
+            }
             if(GetTickCount64()-exitRequestedAt>=2500)break;
         }
         if(!xr.Running()){Sleep(5);continue;}
@@ -2609,7 +2612,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                           !fixedDiagnosticFraming);
         if(rtxTimeline)RtxCpuSpan("XR.BeginFrame",frame.input.frameId,rtxBegin);
         if(!began)continue;
-        if(officeRuntime)officeRuntime->Tick(frame.input,graphics);
+        if(officeRuntime&&!exitInitiated)officeRuntime->Tick(frame.input,graphics);
         if(startupXrTrace){
             char line[256];
             std::snprintf(line,sizeof(line),"xr_startup_begin_return xr=%llu wants_render=%u focused=%u\r\n",
@@ -3213,6 +3216,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             finishCapture=true;
         }
     }
+    // Join the PC worker (snapshot and process exit) BEFORE GPU/scene teardown.
+    officeRuntime.reset();
     if(dlssTrace.enabled)dlssTrace.Finish(graphics.GetDlssDiagnostic(),automatedDlss);
     if(sessionTraceEnabled)MarkSession(SessionStage::Shutdown);
     graphics.WaitIdle();
