@@ -1,0 +1,87 @@
+[
+  {
+    "fichier": "GLB/CRT14_Vista_Ivoire.glb",
+    "id": "CRT14_Vista_Ivoire",
+    "famille": "CRT",
+    "finition": "ivoire",
+    "diagonale_nominale_po": 14,
+    "diagonale_visible_po": 13
+  },
+  {
+    "fichier": "GLB/CRT14_Vista_Jauni.glb",
+    "id": "CRT14_Vista_Jauni",
+    "famille": "CRT",
+    "finition": "jauni",
+    "diagonale_nominale_po": 14,
+    "diagonale_visible_po": 13
+  },
+  {
+    "fichier": "GLB/CRT15_Vista_Creme.glb",
+    "id": "CRT15_Vista_Creme",
+    "famille": "CRT",
+    "finition": "creme",
+    "diagonale_nominale_po": 15,
+    "diagonale_visible_po": 14
+  },
+  {
+    "fichier": "GLB/CRT15_Vista_Beige.glb",
+    "id": "CRT15_Vista_Beige",
+    "famille": "CRT",
+    "finition": "beige",
+    "diagonale_nominale_po": 15,
+    "diagonale_visible_po": 14
+  },
+  {
+    "fichier": "GLB/CRT17_Vista_Ivoire.glb",
+    "id": "CRT17_Vista_Ivoire",
+    "famille": "CRT",
+    "finition": "ivoire",
+    "diagonale_nominale_po": 17,
+    "diagonale_visible_po": 16
+  },
+  {
+    "fichier": "GLB/Clavier_101_DIN_Blanc.glb",
+    "id": "Clavier_101_DIN_Blanc",
+    "famille": "CLAVIER",
+    "finition": "blanc",
+    "connecteur": "DIN_5"
+  },
+  {
+    "fichier": "GLB/Clavier_101_DIN_Use.glb",
+    "id": "Clavier_101_DIN_Use",
+    "famille": "CLAVIER",
+    "finition": "beige",
+    "connecteur": "DIN_5"
+  },
+  {
+    "fichier": "GLB/Clavier_Compact_PS2.glb",
+    "id": "Clavier_Compact_PS2",
+    "famille": "CLAVIER",
+    "finition": "ivoire",
+    "connecteur": "Mini-DIN_6"
+  },
+  {
+    "fichier": "GLB/Souris_Microsoft_2B_Serie.glb",
+    "id": "Souris_Microsoft_2B_Serie",
+    "famille": "SOURIS",
+    "finition": "blanc",
+    "connecteur": "DB9",
+    "boutons": 2
+  },
+  {
+    "fichier": "GLB/Souris_Angulaire_2B_Serie.glb",
+    "id": "Souris_Angulaire_2B_Serie",
+    "famille": "SOURIS",
+    "finition": "beige",
+    "connecteur": "DB9",
+    "boutons": 2
+  },
+  {
+    "fichier": "GLB/Souris_Compacte_3B_PS2.glb",
+    "id": "Souris_Compacte_3B_PS2",
+    "famille": "SOURIS",
+    "finition": "ivoire",
+    "connecteur": "Mini-DIN_6",
+    "boutons": 3
+  }
+]
