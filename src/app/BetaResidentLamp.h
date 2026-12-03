@@ -19,12 +19,12 @@
 namespace OASIS {
 void DiagnosticLine(const char*) noexcept;
 
-// Keep the first delivery's cross sections and authored fall. Prepare only the
-// plane that was hit, and keep the resulting bodies in the normal world registry.
+// Prepare only the plane through the hit, then keep both resulting bodies in
+// the normal world registry and use the original authored fall.
 class BetaResidentLamp {
     static constexpr int32_t TileLayer=71;
-    static constexpr float FirstPlane=.45f, PlaneStep=.20f;
-    static constexpr unsigned PlaneCount=13;
+    static constexpr float ShaftBottom=.345f,ShaftTop=2.955f;
+    static constexpr float MinSection=.012f;
     static constexpr size_t PageVertices=4096u*3u;
     static constexpr double FallSeconds=1.15;
 
@@ -36,6 +36,15 @@ class BetaResidentLamp {
         }
         XMFLOAT3 Center()const{return Scale(Add(lo,hi),.5f);}
         XMFLOAT3 Size()const{return Sub(hi,lo);}
+    };
+
+    struct Plane {
+        XMFLOAT3 point,normal;
+        float Distance(XMFLOAT3 p)const{return Dot(Sub(p,point),normal);}
+        float Extent(const Bounds& b)const{
+            const auto size=b.Size();
+            return .5f*(size.x*std::abs(normal.x)+size.y*std::abs(normal.y)+size.z*std::abs(normal.z));
+        }
     };
 
     struct Part {
@@ -63,7 +72,7 @@ class BetaResidentLamp {
     struct Split {
         uint64_t parent{};
         Body lower,upper;
-        XMFLOAT3 pivot{};
+        XMFLOAT3 pivot{},normal{};
         double lastProgress{};
     };
 
@@ -89,10 +98,9 @@ class BetaResidentLamp {
         return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};
     }
 
-    static Vertex Interpolate(const Vertex& a,const Vertex& b,float t,float y){
+    static Vertex Interpolate(const Vertex& a,const Vertex& b,float t){
         Vertex v{};
         v.position=Add(a.position,Scale(Sub(b.position,a.position),t));
-        v.position.y=y;
         v.normal=Unit(Add(a.normal,Scale(Sub(b.normal,a.normal),t)));
         v.uv={std::lerp(a.uv.x,b.uv.x,t),std::lerp(a.uv.y,b.uv.y,t)};
         v.uv1={std::lerp(a.uv1.x,b.uv1.x,t),std::lerp(a.uv1.y,b.uv1.y,t)};
@@ -104,17 +112,18 @@ class BetaResidentLamp {
             out.insert(out.end(),{a,b,c});
     }
 
-    static void Clip(std::span<const Vertex,3> triangle,float y,bool upper,std::vector<Vertex>& out){
+    static void Clip(std::span<const Vertex,3> triangle,const std::array<float,3>& distance,
+                     bool upper,std::vector<Vertex>& out){
         std::array<Vertex,6> polygon{};
         size_t count=0;
         for(size_t i=0;i<3;++i){
+            const size_t j=(i+1u)%3u;
             const auto& a=triangle[i];
-            const auto& b=triangle[(i+1u)%3u];
-            const bool inside=upper?a.position.y>=y:a.position.y<=y;
-            const bool next=upper?b.position.y>=y:b.position.y<=y;
+            const bool inside=upper?distance[i]>=0.f:distance[i]<=0.f;
+            const bool next=upper?distance[j]>=0.f:distance[j]<=0.f;
             if(inside)polygon[count++]=a;
             if(inside!=next)
-                polygon[count++]=Interpolate(a,b,(y-a.position.y)/(b.position.y-a.position.y),y);
+                polygon[count++]=Interpolate(a,triangle[j],distance[i]/(distance[i]-distance[j]));
         }
         for(size_t i=1;i+1<count;++i)Emit(out,polygon[0],polygon[i],polygon[i+1]);
     }
@@ -166,46 +175,69 @@ class BetaResidentLamp {
         }
     }
 
-    static std::optional<Split> PrepareSplit(Body source,float y,uint32_t matrix,
+    static std::optional<Split> PrepareSplit(Body source,Plane plane,uint32_t matrix,
                                              const std::vector<uint32_t>& litBulbs,uint32_t unlitBulb){
         Split split;
         split.parent=source.Id();
+        split.normal=plane.normal;
         split.lower.pose=split.upper.pose=source.pose;
         split.lower.anchored=source.anchored;
+        const auto tangent=Unit(Cross(plane.normal,std::abs(plane.normal.z)<.9f?
+            XMFLOAT3{0.f,0.f,1.f}:XMFLOAT3{-1.f,0.f,0.f}));
+        const auto bitangent=Cross(tangent,plane.normal);
+        const auto planeOrigin=Scale(plane.normal,Dot(plane.point,plane.normal));
         std::vector<XMFLOAT2> points;
+        const auto include=[&](XMFLOAT3 p){points.push_back({Dot(p,tangent),Dot(p,bitangent)});};
+        const auto sectionPoint=[&](XMFLOAT2 p){
+            return Add(planeOrigin,Add(Scale(tangent,p.x),Scale(bitangent,p.y)));
+        };
+        const float support=source.bounds.lo.y+MinSection;
         for(auto& part:source.parts){
             const auto& vertices=*part.triangles;
+            const float center=plane.Distance(part.bounds.Center()),extent=plane.Extent(part.bounds);
+            // An attached lamp cannot shed a fragment that still reaches its foot.
+            if(source.anchored&&part.bounds.lo.y<=support&&center+extent>=0.f&&
+                std::any_of(vertices.begin(),vertices.end(),[&](const Vertex& v){
+                    return v.position.y<=support&&plane.Distance(v.position)>=0.f;
+                }))return {};
+
             std::vector<Vertex> lower,upper;
-            const bool crosses=part.bounds.lo.y<y&&part.bounds.hi.y>y;
-            if(part.bounds.lo.y<=y&&part.bounds.hi.y>=y){
+            const bool crosses=center-extent<0.f&&center+extent>0.f;
+            bool hasLower=false,hasUpper=false;
+            if(std::abs(center)<=extent){
                 for(size_t i=0;i<vertices.size();i+=3u){
                     const std::span<const Vertex,3> triangle(vertices.data()+i,3u);
-                    const float low=std::min({triangle[0].position.y,triangle[1].position.y,triangle[2].position.y});
-                    const float high=std::max({triangle[0].position.y,triangle[1].position.y,triangle[2].position.y});
-                    if(high<y||low>y){
-                        if(crosses)Emit(high<y?lower:upper,triangle[0],triangle[1],triangle[2]);
+                    const std::array distance{plane.Distance(triangle[0].position),
+                        plane.Distance(triangle[1].position),plane.Distance(triangle[2].position)};
+                    const float low=std::min({distance[0],distance[1],distance[2]});
+                    const float high=std::max({distance[0],distance[1],distance[2]});
+                    hasLower|=low<0.f;
+                    hasUpper|=high>0.f;
+                    if(high<0.f||low>0.f){
+                        if(crosses)Emit(high<0.f?lower:upper,triangle[0],triangle[1],triangle[2]);
                         continue;
                     }
                     if(crosses){
-                        Clip(triangle,y,false,lower);
-                        Clip(triangle,y,true,upper);
+                        Clip(triangle,distance,false,lower);
+                        Clip(triangle,distance,true,upper);
                     }
                     for(unsigned k=0;k<3u;++k){
-                        const auto a=triangle[k].position,b=triangle[(k+1u)%3u].position;
-                        if((a.y<y&&b.y>y)||(b.y<y&&a.y>y)){
-                            const float f=(y-a.y)/(b.y-a.y);
-                            points.push_back({std::lerp(a.x,b.x,f),std::lerp(a.z,b.z,f)});
-                        }else if(a.y==y)points.push_back({a.x,a.z});
+                        const auto a=triangle[k].position;
+                        const unsigned j=(k+1u)%3u;
+                        const float da=distance[k],db=distance[j];
+                        if((da<0.f&&db>0.f)||(db<0.f&&da>0.f))
+                            include(Add(a,Scale(Sub(triangle[j].position,a),da/(da-db))));
+                        else if(da==0.f)include(a);
                     }
                 }
             }
-            if(part.bounds.hi.y<=y){
+            if(center+extent<=0.f||(crosses&&!hasUpper)){
                 split.lower.AddPart(std::move(part));
                 continue;
             }
             const auto upperMaterial=std::find(litBulbs.begin(),litBulbs.end(),part.material)!=litBulbs.end()?
                 unlitBulb:part.material;
-            if(part.bounds.lo.y>=y){
+            if(center-extent>=0.f||(crosses&&!hasLower)){
                 part.material=upperMaterial;
                 split.upper.AddPart(std::move(part));
                 continue;
@@ -218,19 +250,15 @@ class BetaResidentLamp {
         const auto contour=Hull(std::move(points));
         if(contour.size()<3)return {};
 
-        for(auto p:contour){
-            split.pivot.x+=p.x;
-            split.pivot.z+=p.y;
-        }
-        split.pivot.x/=float(contour.size());
-        split.pivot.y=y;
-        split.pivot.z/=float(contour.size());
+        XMFLOAT2 center{};
+        for(auto p:contour){center.x+=p.x;center.y+=p.y;}
+        split.pivot=sectionPoint({center.x/float(contour.size()),center.y/float(contour.size())});
 
         for(bool upper:{false,true}){
             auto vertex=[&](XMFLOAT2 p){
                 Vertex v{};
-                v.position={p.x,y,p.y};
-                v.normal={0.f,upper?-1.f:1.f,0.f};
+                v.position=sectionPoint(p);
+                v.normal=upper?Scale(plane.normal,-1.f):plane.normal;
                 v.uv=v.uv1=p;
                 return v;
             };
@@ -331,7 +359,7 @@ class BetaResidentLamp {
         if(!drops){
             // A landed piece stays on its support. Open the new seam enough
             // to expose both independently resident sections.
-            auto axis=TransformDirection({0.f,1.f,0.f},Matrix(split.upper.pose));
+            auto axis=TransformDirection(split.normal,Matrix(split.upper.pose));
             axis.y=0.f;
             split.upper.pose.p=Add(split.upper.pose.p,Scale(Unit(axis),.012f));
             SettleOnGround(split.lower);
@@ -499,7 +527,7 @@ public:
         return base;
     }
 
-    bool Laser(LaserRay& ray,double solarTime){
+    bool Laser(LaserRay& ray,const Pose& tool,double solarTime){
         const auto bodyToWorld=solarTime>=0.?SolarBodyToCosmos(0,SolarBody(0,solarTime)):XMMatrixIdentity();
         const auto inv=XMMatrixInverse(nullptr,bodyToWorld);
         const auto a=TransformPoint(ray.origin,inv);
@@ -515,18 +543,17 @@ public:
         ray.end=TransformPoint(point,bodyToWorld);
         if(fired_||fall_||pending_||worker_.valid())return true;
 
-        float y=TransformPoint(point,XMMatrixInverse(nullptr,Matrix(target->pose))).y;
-        if(!cut_){
-            const float index=std::clamp(std::round((y-FirstPlane)/PlaneStep),0.f,float(PlaneCount-1u));
-            const float plane=FirstPlane+index*PlaneStep;
-            if(std::abs(y-plane)>PlaneStep*.5f+.005f)return true;
-            y=plane;
-        }
-        if(y<=target->bounds.lo.y+.012f||y>=target->bounds.hi.y-.012f)return true;
+        const auto partLocal=XMMatrixInverse(nullptr,Matrix(target->pose));
+        // The blade plane contains the beam and the tool's right axis.
+        Plane plane{TransformPoint(point,partLocal),
+            Unit(TransformDirection({0.f,1.f,0.f},Matrix(tool)*inv*partLocal))};
+        if(plane.normal.y<0.f)plane.normal=Scale(plane.normal,-1.f);
+        if(!cut_&&(plane.point.y<ShaftBottom||plane.point.y>ShaftTop))return true;
+        if(plane.Extent(target->bounds)-std::abs(plane.Distance(target->bounds.Center()))<=MinSection)return true;
         fired_=true;
         worker_=std::async(std::launch::async,
-            [body=*target,y,matrix=matrix_,lit=litBulbs_,unlit=unlitBulb_]() mutable {
-                return PrepareSplit(std::move(body),y,matrix,lit,unlit);
+            [body=*target,plane,matrix=matrix_,lit=litBulbs_,unlit=unlitBulb_]() mutable {
+                return PrepareSplit(std::move(body),plane,matrix,lit,unlit);
             });
         return true;
     }

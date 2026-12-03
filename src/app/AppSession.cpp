@@ -2826,7 +2826,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(streetLamp)streetLamp->Tick(graphics,frame.input.time);
         if(building&&campusActive&&liveInput&&frame.basaltRay&&frame.laserHeld&&
            (frame.input.insideSphere==0u||frame.input.insideSphere==Invalid)){
-            if(streetLamp&&streetLamp->Laser(*frame.basaltRay,frame.input.solarTime)){
+            if(streetLamp&&frame.toolExit&&streetLamp->Laser(*frame.basaltRay,*frame.toolExit,frame.input.solarTime)){
                 building->EndLaser();
                 laserContact=true;frame.laserCut=false;
                 laser.EndGpuSweep();
