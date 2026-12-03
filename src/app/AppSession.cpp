@@ -1322,7 +1322,7 @@ AtmosphereSettings CityAtmosphere(){
 }
 
 // BETA uses a local, metric BASALT reach; legacy sessions retain their reach.
-constexpr float BetaBasaltReachMeters=5.f;
+constexpr float BetaBasaltReachMeters=1.f;
 
 void TrackRightTool(XRFrame& frame,const VrInputActions& actions,bool liveInput,bool betaMode){
     if(frame.rightTool==RightHandTool::Empty)return;
@@ -2106,7 +2106,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                  RenderContributions contributions,bool logo,NavigationContinuity& navigation,
                  DiagnosticCapture& diagnostic,bool automatedDlss,
                  bool solarCalibration,bool shuttleCalibration,uint32_t passageOwner,OrbitProfile& profile,MaterialProfiles& materialProfiles,
-                 const ShuttleAssets* shuttleAssets,BuildingCampus* building,bool buildingLoop,bool buildingPilot,TerrBenchFlora* terrFlora,BetaStreetLamp* streetLamp){
+                 const ShuttleAssets* shuttleAssets,BuildingCampus* building,bool buildingLoop,bool buildingPilot,TerrBenchFlora* terrFlora){
     StandardVrInput mappings;
     ShuttlePilot shuttle;
     shuttle.SetMaterialProfiles(materialProfiles);
@@ -2222,7 +2222,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         orbit.BindBike(vehicles->BikeSettings());
         contributions=vehicles->Bind(contributions);
     }
-    if(streetLamp)contributions=streetLamp->Bind(contributions);
     std::optional<BetaMugGun> mugGun;
     if(betaMode)mugGun.emplace(scene,world);
     const bool fixedDiagnosticFraming=automated&&logo;
@@ -2482,7 +2481,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     bool pageUpHeld=false,pageDownHeld=false,wasAboard=false,hadAvionics=false;
     bool hapticStateValid=false,hapticShipReady=false,hapticShipLight=false,hapticVehicle=false,hapticBook=false,hapticLaser=false,hapticClimb=false,hapticGravity=true,hapticTube=false,hapticHandLamp=false,hapticSeek=false,hapticWalk=false,hapticTurn=false;
     unsigned hapticCruise=0,hapticPosture=0,hapticPage=0;
-    size_t hapticLampBodies=streetLamp?streetLamp->BodyCount():0;
     double hapticTime=0.;
     float hapticShipSpeed=0.f;
     XMFLOAT3 hapticVelocity{};
@@ -2760,24 +2758,21 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 shot.fired=false;
             }
         }
-        if(streetLamp){streetLamp->Tick(graphics,frame.input.time);const auto count=streetLamp->BodyCount();if(count>hapticLampBodies){hap(HA::Fragment,1u);hap(HA::CutComplete,1u);}hapticLampBodies=count;}
         bool laserContact=false;
         laser.Prepare(frame,betaMode);
         if(building&&campusActive&&liveInput&&frame.basaltRay&&frame.laserHeld&&
            (frame.input.insideSphere==0u||frame.input.insideSphere==Invalid)){
-            // The closest CPU target owns the stroke. Never send a lamp cut
-            // into the legacy GPU sweep or its hot debris pipeline.
-            if(streetLamp&&streetLamp->Laser(*frame.basaltRay,*building,frame.input.solarTime,frame.input.time)){
-                laserContact=true;building->EndLaser();
-                frame.laserCut=false;
-                laser.EndGpuSweep();
+            // BETA: leave the original one-metre ray and previous aim
+            // available to the historical GPU cut dispatch. The native
+            // campus wall path can act independently along the same ray.
+            if(betaMode){
+                laserContact=building->LaserAll(*frame.basaltRay,frame.input.solarTime);
             }else if(building->Laser(*frame.basaltRay,frame.input.solarTime)){
                 laserContact=true;frame.laserCut=false;
                 laser.EndGpuSweep();
             }
         }else{
             if(building)building->EndLaser();
-            if(streetLamp)streetLamp->EndLaser();
         }
         if(laserContact!=hapticLaser)hap(laserContact?HA::LaserEnter:HA::LaserExit,1u);
         if(laserContact)hap(HA::LaserCutting,1u);
@@ -3388,7 +3383,6 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         std::optional<Mg2Worktop> worktop;
         std::optional<Mg2ArchitecturalPalette> pbr;
         std::optional<TerrBenchFlora> terrFlora;
-        std::optional<BetaStreetLamp> streetLamp;
         if(building){
             world=WorldRegistry{};
             if(mg2Catalog){
@@ -3479,7 +3473,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 DiagnosticLine("freeplay_architecture mode=live fallback=no_mg2_catalog\r\n");
             if(betaMode||LaunchSessionMode()==SessionMode::Terr||LaunchSessionMode()==SessionMode::Coolprit||LaunchSessionMode()==SessionMode::Chokepoint){
                 terrFlora.emplace();terrFlora->Prepare(*campusScene,betaMode);
-                if(betaMode)streetLamp.emplace(*campusScene,world,*building);
+                if(betaMode)BetaStreetLamp::InstallGpuSource(*campusScene,*building);
                 MarkDiagnosticStartupProgress();
             }
             DiagnosticLine("mg2_phase=static_meshlets_ready\r\n");
@@ -3527,7 +3521,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                   pair?WorldContributions(world,false,true):contributions,logo,navigation,diagnostic,
                   automatedDlss,solarCalibration,shuttleCalibration,
                   passageOwner,orbitProfile,materialProfiles,
-                  shuttleAssets?&*shuttleAssets:nullptr,building?&*building:nullptr,buildingLoop,buildingPilot,terrFlora?&*terrFlora:nullptr,streetLamp?&*streetLamp:nullptr);
+                  shuttleAssets?&*shuttleAssets:nullptr,building?&*building:nullptr,buildingLoop,buildingPilot,terrFlora?&*terrFlora:nullptr);
         if(result!=LoopResult::SwitchOutput)break;
         desktop=!desktop;diagnostic.ResetPending();
     }

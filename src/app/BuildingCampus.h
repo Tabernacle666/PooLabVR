@@ -29,6 +29,8 @@ class BuildingCampus {
     BuildingSession* laserOwner_{};
     uint64_t laserSource_{};
     XMFLOAT3 laserPosition_{};
+    struct LaserTrack {BuildingSession* owner{};uint64_t source{};XMFLOAT3 position{};};
+    std::vector<LaserTrack> laserTracks_;
 
     void UpdateLights(){
         lights_.clear();
@@ -370,7 +372,7 @@ public:
         const auto nearest=ClosestPart(a,b).second;
         return nearest&&nearest->fraction<=fraction;
     }
-    void EndLaser(){laserOwner_=nullptr;}
+    void EndLaser(){laserOwner_=nullptr;laserTracks_.clear();}
     bool Laser(LaserRay& ray,double solarTime){
         const auto body=solarTime>=0.?SolarBodyToCosmos(0,SolarBody(0,solarTime)):XMMatrixIdentity();
         const auto toLocal=XMMatrixInverse(nullptr,body);
@@ -388,6 +390,28 @@ public:
         }
         ray.end=TransformPoint(position,body);
         return true;
+    }
+    // The short BETA beam reaches every structural source on its segment.
+    // Preserve the existing wall Saw implementation, without truncating the
+    // GPU ray or carrying a stroke from one building part into another.
+    bool LaserAll(const LaserRay& ray,double solarTime){
+        const auto body=solarTime>=0.?SolarBodyToCosmos(0,SolarBody(0,solarTime)):XMMatrixIdentity();
+        const auto inv=XMMatrixInverse(nullptr,body);
+        const auto a=TransformPoint(ray.origin,inv),b=TransformPoint(ray.end,inv);
+        std::vector<LaserTrack> next;
+        for(auto& letter:letters_)for(const auto& hit:letter->TraceAll(a,b)){
+            auto* owner=letter.get();
+            const uint64_t source=hit.part.source?hit.part.source:hit.part.id;
+            if(std::any_of(next.begin(),next.end(),[&](const LaserTrack& t){return t.owner==owner&&t.source==source;}))continue;
+            const auto position=Add(a,Scale(Sub(b,a),hit.fraction));
+            const auto prior=std::find_if(laserTracks_.begin(),laserTracks_.end(),[&](const LaserTrack& t){return t.owner==owner&&t.source==source;});
+            if(prior==laserTracks_.end()||Length(Sub(position,prior->position))>=.006f*OasisSceneUnitsPerMeter){
+                owner->Saw(hit,prior==laserTracks_.end()?position:prior->position,position);
+                next.push_back({owner,source,position});
+            }else next.push_back(*prior);
+        }
+        laserTracks_=std::move(next);
+        return !laserTracks_.empty();
     }
 private:
     std::pair<BuildingSession*,std::optional<BuildingSession::Hit>> ClosestPart(XMFLOAT3 a,XMFLOAT3 b){

@@ -2018,6 +2018,41 @@ std::optional<BuildingSession::Hit> BuildingSession::Trace(XMFLOAT3 from,XMFLOAT
     for(const auto& part:movingParts_)test(part);
     return result;
 }
+std::vector<BuildingSession::Hit> BuildingSession::TraceAll(XMFLOAT3 from,XMFLOAT3 to)const{
+    const auto a=Local(from),b=Local(to);
+    if(std::max(a.x,b.x)<-1.f||std::min(a.x,b.x)>definition_.width+1.f||
+       std::max(a.z,b.z)<-1.f||std::min(a.z,b.z)>definition_.depth+1.f)return {};
+    const std::array point{a.x,a.y,a.z},direction{b.x-a.x,b.y-a.y,b.z-a.z};
+    std::vector<Hit> result;
+    const auto hitBox=[&](const Box& box)->std::optional<float>{
+        const auto [lo,hi]=box;
+        const std::array lower{lo.x,lo.y,lo.z},upper{hi.x,hi.y,hi.z};
+        float enter=0.f,leave=1.f;
+        for(unsigned i=0;i<3;++i){
+            if(std::abs(direction[i])<1.e-6f){
+                if(point[i]<lower[i]||point[i]>upper[i])return {};
+                continue;
+            }
+            const auto l=(lower[i]-point[i])/direction[i],r=(upper[i]-point[i])/direction[i];
+            enter=std::max(enter,std::min(l,r));
+            leave=std::min(leave,std::max(l,r));
+            if(enter>leave)return {};
+        }
+        return enter;
+    };
+    const auto test=[&](const Part& part){
+        if(!RoomResident(part))return false;
+        if(!part.solid&&part.material!=Material::LampOff&&part.material!=Material::Lamp&&
+           part.material!=Material::LampAmber&&part.material!=Material::LampRed)return false;
+        if(auto hit=hitBox(part.bounds);hit&&*hit<1.f)result.push_back(Hit{*hit,part});
+        return false;
+    };
+    for(const auto& sector:sectors_)
+        VisitParts(*sector,[&](const Box& b){return hitBox(b).has_value();},test);
+    for(const auto& part:movingParts_)test(part);
+    std::sort(result.begin(),result.end(),[](const Hit& a,const Hit& b){return a.fraction!=b.fraction?a.fraction<b.fraction:a.part.id<b.part.id;});
+    return result;
+}
 void BuildingSession::Breach(const Hit& hit,XMFLOAT3 position){
     const auto& part=hit.part;
     const auto source=part.source?part.source:part.id;

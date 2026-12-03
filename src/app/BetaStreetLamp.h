@@ -461,6 +461,43 @@ class BetaStreetLamp {
         if(!changes.empty())world_->ApplyBatch(changes,{},{});
     }
 public:
+    // The live laser uses the historical GPU source/cache, not the BSP
+    // worker below. Keep the latter isolated for future localized impacts.
+    // This installs the original GLB once; no precut planes or duplicates.
+    static void InstallGpuSource(SceneData& scene,const BuildingCampus& campus){
+        const DWORD count=GetEnvironmentVariableW(L"OASIS_LAMP_GLB",nullptr,0);
+        if(!count)Fail("BETA street lamp asset absent from launcher");
+        std::wstring path(count,L'\0');const DWORD len=GetEnvironmentVariableW(L"OASIS_LAMP_GLB",path.data(),count);
+        if(!len||len>=count)Fail("BETA street lamp path");path.resize(len);
+        auto lamp=LoadSceneGLTF(path,false,false);
+        if(lamp.objects.empty())Fail("BETA street lamp has no visible parts");
+        for(size_t i=0;i<lamp.materialNames.size();++i)
+            if(lamp.materialNames[i]=="ampoule_ambre")lamp.materials[i].emissionMetallic={7.f,2.6f,.38f,0.f};
+        auto site=campus.MasterLampSite();const auto support=campus.GroundHeight(site);
+        if(!support)Fail("BETA street lamp has no ground support");site.y=*support;
+        const auto pose=FromMatrix(XMMatrixRotationY(campus.MasterSpawn().PlacementYaw())*XMMatrixTranslation(site.x,site.y,site.z));
+        const auto registered=scene.mg2ForestParts.size();
+        const auto offsets=AppendRigidAsset(scene,static_cast<const SceneData&>(lamp));
+        scene.mg2ForestParts.resize(registered);
+        scene.nativeLampCutFirst=uint32_t(scene.objects.size());
+        for(const auto& object:lamp.objects){
+            if(object.flags&(DynamicObject|DeformedObject))Fail("Lamp must be rigid");
+            RenderObject o{};o.current=o.previous=pose;o.mesh=offsets.firstMesh+object.mesh;
+            o.material=offsets.firstMaterial+object.material;o.flags=object.flags;
+            scene.objects.push_back(o);
+        }
+        scene.nativeLampCutCount=uint32_t(scene.objects.size())-scene.nativeLampCutFirst;
+        // Ordinary matte cut faces during the stroke. Matrix must be a
+        // subsequent presentation change after connectivity/settling.
+        for(unsigned i=0;i<2;++i)if(scene.laserWallMaterials[i]==Invalid){
+            AssetMaterial cap{};cap.colorRoughness=i?XMFLOAT4{.17f,.115f,.068f,.96f}:XMFLOAT4{.084f,.074f,.062f,.84f};
+            cap.doubleSided=1u;scene.laserWallMaterials[i]=uint32_t(scene.materials.size());
+            scene.materials.push_back(cap);scene.materialNames.emplace_back(i?"Laser wall stone":"Laser wall metal");
+        }
+        SceneLight light{};light.position=Transform({.886f,3.565f,0.f},pose);
+        light.direction={0.f,-1.f,0.f};light.color={1.f,.58f,.23f};light.power=620.f;light.radius=30.f;
+        light.outerCos=.14f;light.innerCos=.42f;light.flags=0u;scene.lights.push_back(light);
+    }
     BetaStreetLamp(SceneData& scene,WorldRegistry& world,const BuildingCampus& campus):world_(&world),campus_(&campus){
         const DWORD count=GetEnvironmentVariableW(L"OASIS_LAMP_GLB",nullptr,0);
         if(!count)Fail("BETA street lamp asset absent from launcher");

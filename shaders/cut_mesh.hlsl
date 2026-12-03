@@ -214,7 +214,8 @@ void PublishDebris(){
         if(sample.w==0u||sample.w==0xffffffffu)continue;
         const uint address=DEBRIS_RING_BASE+(header.x&(DEBRIS_RING_SIZE-1u))*DEBRIS_RING_STRIDE;
         debris[address]=uint4(sample.xyz,cutDebris.y);
-        debris[address+1u]=uint4(laser?slot:0u,sample.w-1u,0u,0u);
+        // BETA reuses the existing dust burst, never hot metal/soil.
+        debris[address+1u]=uint4(laser&&cutDebris.w==0u?slot:0u,sample.w-1u,0u,0u);
         ++header.x;
         if(laser)header[min(slot,2u)]=asuint(asfloat(cutDebris.y)+.036f);
     }

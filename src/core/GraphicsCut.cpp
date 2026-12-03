@@ -42,6 +42,7 @@ void Graphics::Impl::BindCutPipeline(ID3D12GraphicsCommandList7* list,CutKernel 
 // Subsequent cuts remain on the GPU; the CPU never reads the modified mesh.
 void Graphics::Impl::InitializeCutSource(const SceneData& scene){
     cutInitialCount=cutCapacity=cutStaticCount=0;
+    cutDustOnly=scene.nativeLampCutFirst!=Invalid;
     if(scene.objects.empty())return;
     std::vector<CutTriangle> source;
     source.reserve(scene.meshes.indices.size()/3);
@@ -85,6 +86,10 @@ void Graphics::Impl::InitializeCutSource(const SceneData& scene){
             if(name=="Brushed charcoal structural metal"||name=="Graphite tower shells")solid=1u;
             else if(name=="Island soil"||name=="Island stone"||name=="Terraced sandstone"||name=="River banks")solid=2u;
         }
+        // Native lamp parts are authored as rigid shells. The legacy
+        // section gather must see their metal interior, not just the skin.
+        if(laserWalls&&cutDustOnly&&instance>=scene.nativeLampCutFirst&&
+           instance-scene.nativeLampCutFirst<scene.nativeLampCutCount)solid=1u;
         if(uint64_t(range.firstIndex)+range.indexCount>scene.meshes.indices.size()||
            range.indexCount%3!=0)Fail("Cut source index range");
         auto transformed=[&](uint32_t index)->Vertex{
@@ -172,7 +177,8 @@ void Graphics::Impl::InitializeCutSource(const SceneData& scene){
             }
     };
     size_t largestSphere=0;
-    const uint32_t cutOwners=scene.solarSystem?SolarPlanetCount:sphereCount;
+    // Fixed BETA has one native campus, not nine copies of the same mesh.
+    const uint32_t cutOwners=cutDustOnly&&sphereCount==1u?1u:(scene.solarSystem?SolarPlanetCount:sphereCount);
     for(uint32_t owner=0;owner<cutOwners;++owner){
         const auto first=sphereCount==1u?0u:sphereObjectOffsets[owner];
         const auto end=sphereCount==1u?uint32_t(scene.objects.size()):sphereObjectOffsets[owner+1u];
@@ -769,8 +775,8 @@ Graphics::Impl::CutDispatch Graphics::Impl::PrepareCutDispatch(Frame& f,const XR
                          cutBrushCandidates?Physical(cutBrushCandidatesUAV):Invalid,
                          cutBrushCells?Physical(cutBrushCellsUAV):Invalid};
         config.laserWalls={cutRange.firstWall,cutWallMaterials[0],cutWallMaterials[1],1u};
-        config.cutDebris={atmosphere.radius>0.f&&debris.eventUAV.Valid()?Physical(debris.eventUAV):Invalid,
-                          std::bit_cast<uint32_t>(float(f.simulationTime)),uint32_t(cutDiagnosticEnabled),0u};
+        config.cutDebris={(atmosphere.radius>0.f||cutDustOnly)&&debris.eventUAV.Valid()?Physical(debris.eventUAV):Invalid,
+                          std::bit_cast<uint32_t>(float(f.simulationTime)),uint32_t(cutDiagnosticEnabled),uint32_t(cutDustOnly)};
         auto xyz=[](XMFLOAT3 p){return XMFLOAT4{p.x,p.y,p.z,0.f};};
         config.gridOrigin=xyz(cutRange.wallOrigin);
         config.gridCellSize=xyz(cutRange.wallCellSize);
@@ -848,7 +854,7 @@ void Graphics::Impl::ResetCutResources(){
     forget(cutShadowPredicates);
     cutWorkSubmitted=false;
     lastCutShadowSlots=0;
-    cutShadowsPending=false;
+    cutShadowsPending=false;cutDustOnly=false;
     release(cutWallSegmentsUAV);release(cutWallCountsUAV);release(cutWallDispatchUAV);
     forget(cutWallSegments);forget(cutWallCounts);forget(cutWallDispatch);
     release(cutBrushesUAV);release(cutBrushCandidatesUAV);release(cutBrushCellsUAV);

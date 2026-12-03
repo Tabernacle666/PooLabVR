@@ -193,6 +193,7 @@ public:
     float LotDistance(XMFLOAT3)const;
     struct Hit {float fraction{};Buildings::Part part;};
     std::optional<Hit> Trace(XMFLOAT3 from,XMFLOAT3 to)const;
+    std::vector<Hit> TraceAll(XMFLOAT3 from,XMFLOAT3 to)const;
     void Breach(const Hit&,XMFLOAT3);
     void Saw(const Hit&,XMFLOAT3 from,XMFLOAT3 to);
     bool Projectile(uint32_t renderId,XMFLOAT3 position);
