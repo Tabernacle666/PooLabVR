@@ -29,6 +29,9 @@ static const uint MaxPolygon=32;
 static const uint PlaneCount=26;
 static const uint FullCutSelection=0xffffffffu;
 static const uint LaserSectionCapacity=768u;
+// CutTriangle.pad0: bits 16..17 = solid class, bit 18 = native BETA lamp.
+// Preserve this tag on generated surfaces; spatial wall blocks are shared.
+static const uint CutNativeLampTag=0x00040000u;
 static const uint3 WallGrid=uint3(4u,2u,4u);
 float LaserSectionEpsilon(){
     // Keep a floor for floating-point precision in the shared scene space.
@@ -519,7 +522,7 @@ void MarkCutBlock(uint blockId) {
     uint ignored;
     InterlockedOr(results[blockId].z,1u,ignored);
 }
-void EmitWallToCells(float3 a,float3 b,float3 c,float3 normal,uint solid,uint outputDescriptor);
+void EmitWallToCells(float3 a,float3 b,float3 c,float3 normal,uint solid,uint sourceTag,uint outputDescriptor);
 
 float3 CraterBottom(float3 position,CutImpact hit,float3 recess){
     if((hit.recess&TerrainRecess)!=0u)position.xz=lerp(hit.position.xz,position.xz,.60f);
@@ -540,7 +543,7 @@ void EmitProjectileRecess(PolyVertex aperture[MaxPolygon],uint count,CutTriangle
     const float3 first=CraterBottom(aperture[0].position,hit,recess);
     for(uint i=1u;i+1u<count;++i)
         EmitWallToCells(first,CraterBottom(aperture[i].position,hit,recess),
-                        CraterBottom(aperture[i+1u].position,hit,recess),bottomNormal,solid,outputDescriptor);
+                        CraterBottom(aperture[i+1u].position,hit,recess),bottomNormal,solid,face.pad0&CutNativeLampTag,outputDescriptor);
 
     // Only brush edges form walls. The internal seams of the source mesh
     // join the adjacent triangles at the same depth.
@@ -559,8 +562,8 @@ void EmitProjectileRecess(PolyVertex aperture[MaxPolygon],uint count,CutTriangle
         const float area=dot(normal,normal);
         if(area<=1.e-16f)continue;
         const float3 wallNormal=normal*rsqrt(area);
-        EmitWallToCells(a,lowA,b,wallNormal,solid,outputDescriptor);
-        EmitWallToCells(b,lowA,lowB,wallNormal,solid,outputDescriptor);
+        EmitWallToCells(a,lowA,b,wallNormal,solid,face.pad0&CutNativeLampTag,outputDescriptor);
+        EmitWallToCells(b,lowA,lowB,wallNormal,solid,face.pad0&CutNativeLampTag,outputDescriptor);
     }
 }
 
@@ -771,7 +774,7 @@ void GatherSectionBlock(CutSpatialBlock block,uint side,uint lane) {
         if(ticket>=LaserSectionCapacity)continue;
         LaserSection result;
         result.endpoints=float4(left,a.y+(left-a.x)*slope,right,a.y+(right-a.x)*slope);
-        result.type=solid*2u+uint(entry);result.padding=0u;
+        result.type=solid*2u+uint(entry);result.padding=face.pad0&CutNativeLampTag;
         sections[side*LaserSectionCapacity+ticket]=result;
     }
 }
@@ -903,7 +906,7 @@ PolyVertex WallVertex(float3 position,float3 normal){
     result.normal=normal;result.uv=position.xz;result.uv1=result.uv;
     return result;
 }
-void EmitWallToCells(float3 a,float3 b,float3 c,float3 normal,uint solid,uint outputDescriptor){
+void EmitWallToCells(float3 a,float3 b,float3 c,float3 normal,uint solid,uint sourceTag,uint outputDescriptor){
     const float3 lower=min(a,min(b,c)),upper=max(a,max(b,c));
     const float3 maxCell=float3(WallGrid)-1.f;
     const uint3 first=uint3(clamp(floor((lower-gridOrigin.xyz)/gridCellSize.xyz),0.f,maxCell));
@@ -928,7 +931,7 @@ void EmitWallToCells(float3 a,float3 b,float3 c,float3 normal,uint solid,uint ou
             const PolyVertex firstVertex=WallVertex(poly[0],normal);
             for(uint i=1u;i+1u<size;++i)
                 EmitTriangle(firstVertex,WallVertex(poly[i],normal),WallVertex(poly[i+1u],normal),
-                             material,owner,solid<<16u,blockId,outputDescriptor);
+                             material,owner,(solid<<16u)|sourceTag,blockId,outputDescriptor);
         }
 }
 float4 LoggedPlane(RWStructuredBuffer<CutBrush> brushes,uint index,uint side,uint count,float radius){
@@ -938,11 +941,11 @@ float4 LoggedPlane(RWStructuredBuffer<CutBrush> brushes,uint index,uint side,uin
     return plane;
 }
 struct WallFragment {float3 a,b,c;uint nextBrush;};
-void EmitNewWall(float3 a,float3 b,float3 c,float3 normal,uint solid,uint outputDescriptor){
+void EmitNewWall(float3 a,float3 b,float3 c,float3 normal,uint solid,uint sourceTag,uint outputDescriptor){
     if(!WallHasArea(a,b,c))return;
     RWByteAddressBuffer candidates=ResourceDescriptorHeap[brushLog.z];
     const uint count=candidates.Load(0u);
-    if(count==0u){EmitWallToCells(a,b,c,normal,solid,outputDescriptor);return;}
+    if(count==0u){EmitWallToCells(a,b,c,normal,solid,sourceTag,outputDescriptor);return;}
     RWStructuredBuffer<CutBrush> brushes=ResourceDescriptorHeap[brushLog.x];
     static const uint MaxFragments=40u;
     WallFragment pending[MaxFragments];
@@ -993,7 +996,7 @@ void EmitNewWall(float3 a,float3 b,float3 c,float3 normal,uint solid,uint output
             break;
         }
         if(overflow)break;
-        if(!changed)EmitWallToCells(face.a,face.b,face.c,normal,solid,outputDescriptor);
+        if(!changed)EmitWallToCells(face.a,face.b,face.c,normal,solid,sourceTag,outputDescriptor);
         if(size==0u)return;
     }
     // Unresolved faces may fill an existing hole. Keep only faces already
@@ -1018,7 +1021,7 @@ void WriteWallStrip(uint side,float left,float right,LaserSection a,LaserSection
         for(uint k=0u;k<count;++k)wall[k]=next[k];
     }
     for(uint i=1u;i+1u<count;++i)
-        EmitNewWall(wall[0],wall[i],wall[i+1u],-plane.xyz,a.type/2u,outputDescriptor);
+        EmitNewWall(wall[0],wall[i],wall[i+1u],-plane.xyz,a.type/2u,a.padding,outputDescriptor);
 }
 
 // One group per distinct U endpoint. Inside each strip, neighboring
@@ -1073,8 +1076,8 @@ void EmitLaserWalls(uint lane:SV_GroupIndex,uint3 group:SV_GroupID){
         for(uint j=0u;j<wallCount;++j){
             const float depth=wallHeights[j];
             if(depth<=low+LaserSectionEpsilon()||depth>=closest)continue;
-            const uint type=sections[base+wallIndices[j]].type;
-            if(type/2u!=entry.type/2u)continue;
+            const LaserSection candidate=sections[base+wallIndices[j]];
+            if(candidate.type/2u!=entry.type/2u||candidate.padding!=entry.padding)continue;
             closest=depth;next=j;
         }
         if(next==0xffffffffu)continue;

@@ -88,8 +88,9 @@ void Graphics::Impl::InitializeCutSource(const SceneData& scene){
         }
         // Native lamp parts are authored as rigid shells. The legacy
         // section gather must see their metal interior, not just the skin.
-        if(laserWalls&&cutDustOnly&&instance>=scene.nativeLampCutFirst&&
-           instance-scene.nativeLampCutFirst<scene.nativeLampCutCount)solid=1u;
+        const bool nativeLamp=cutDustOnly&&instance>=scene.nativeLampCutFirst&&
+            instance-scene.nativeLampCutFirst<scene.nativeLampCutCount;
+        if(laserWalls&&nativeLamp)solid=1u;
         if(uint64_t(range.firstIndex)+range.indexCount>scene.meshes.indices.size()||
            range.indexCount%3!=0)Fail("Cut source index range");
         auto transformed=[&](uint32_t index)->Vertex{
@@ -121,7 +122,9 @@ void Graphics::Impl::InitializeCutSource(const SceneData& scene){
             tri.b=transformed(scene.meshes.indices[range.firstIndex+i+1]);
             tri.c=transformed(scene.meshes.indices[range.firstIndex+i+2]);
             tri.material=object.material;tri.instanceId=instance;
-            tri.padding0=object.flags|(solid<<16u);
+            // Bit 18 is cut-cache provenance, independent of material and block ID.
+            // Match CutNativeLampTag in cut_mesh.hlsl. All lamp shells share it.
+            tri.padding0=object.flags|(solid<<16u)|(nativeLamp?0x00040000u:0u);
             // Bounds are accumulated from the exact transformed positions stored
             // in cutOriginal; no local-space meshlet AABB or second transform.
             if(!block.triangleCount)block=openBlock(uint32_t(source.size()),instance);
