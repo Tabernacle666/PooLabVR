@@ -160,6 +160,7 @@ class HapticLibrary{
     bool dirty_=false,loaded_=false;
     uint64_t due_=0;
     unsigned revision_=0;
+    int masterGain_=300,backend_=1; // diagnostic baseline: CORE, 3x gain
     std::array<HapticPreset,64> presets_{};
     std::array<HapticBinding,HapticActions.size()> bindings_{};
     std::array<bool,HapticActions.size()> connected_{};
@@ -167,7 +168,7 @@ class HapticLibrary{
         auto& p=presets_[id];p.name=name;p.segments[0].v={w,hz,hz,ms,a,d,s,r,100};
     }
     std::string Serialize()const{
-        std::ostringstream o;o<<"version=1\n";
+        std::ostringstream o;o<<"version=1\nmaster_gain="<<masterGain_<<"\nbackend="<<backend_<<'\n';
         for(unsigned i=1;i<presets_.size();++i){const auto& p=presets_[i];
             if(p.name.empty())continue;
             o<<"p."<<i<<".name="<<p.name<<'\n'<<"p."<<i<<".count="<<p.count<<'\n'<<"p."<<i<<".repeats="<<p.repeats<<'\n'<<"p."<<i<<".gap="<<p.gap<<'\n';
@@ -185,6 +186,10 @@ public:
     ~HapticLibrary(){if(writer_.valid())try{if(!writer_.get())dirty_=true;}catch(...){dirty_=true;}if(dirty_&&!file_.empty())try{auto data=Serialize();WriteLocalProfile(file_,[&](auto& o){o<<data;});}catch(...){}}
     void Changed(){dirty_=true;due_=GetTickCount64()+600;++revision_;}
     unsigned Revision()const noexcept{return revision_;}
+    int MasterGain()const noexcept{return masterGain_;}
+    int Backend()const noexcept{return backend_;} // 0 auto, 1 core
+    void SetMasterGain(int n){n=std::clamp(n,0,500);if(n!=masterGain_){masterGain_=n;Changed();}}
+    void SetBackend(int n){n=std::clamp(n,0,1);if(n!=backend_){backend_=n;Changed();}}
     bool Loaded()const noexcept{return loaded_;}
     void MarkConnected(unsigned id){if(id<connected_.size())connected_[id]=true;}
     bool Connected(unsigned id)const{return id<connected_.size()&&connected_[id];}
@@ -193,6 +198,7 @@ public:
         file_=path;if(file_.empty())return;
         ReadLocalProfile(file_,[&](std::string_view key,std::string_view val){
             if(key=="version"){loaded_=val=="1";return;}
+            if(key=="master_gain"||key=="backend"){int n;if(ProfileInt(val,n)){if(key=="master_gain")masterGain_=std::clamp(n,0,500);else backend_=std::clamp(n,0,1);}return;}
             if(key.starts_with("p.")){
                 key.remove_prefix(2);auto sep=key.find('.');int id=0;
                 if(sep==key.npos||!ProfileInt(key.substr(0,sep),id)||id<=0||id>=int(presets_.size()))return;

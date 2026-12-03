@@ -903,7 +903,18 @@ void OrbitTool::RefreshHaptics(){
     auto right=[&](int i,std::string_view s){display_.shellRight[i]=PackOrbitText(s);};
     for(unsigned i=0;i<OrbitVisibleRows&&first+i<shell_.Count();++i){const auto j=first+i;
         if(actions){const auto& b=haptics_.Binding(j);std::string label=HapticActions[j].label;if(!haptics_.Connected(j))label="?"+label;else if(!b.gain||!b.preset)label="-"+label;display_.shellRows[i]=PackOrbitText(label);}
-        else {const int id=haptics_.PresetAt(j);display_.shellRows[i]=PackOrbitText(id?haptics_.Name(id):"+ NEW PRESET");}
+        else if(!shell_.IsHapticOutput()){const int id=haptics_.PresetAt(j);display_.shellRows[i]=PackOrbitText(id?haptics_.Name(id):"+ NEW PRESET");}
+    }
+    if(shell_.IsHapticOutput()){
+        static constexpr const char* names[]={"MASTER GAIN","BACKEND","TEST LEFT","TEST RIGHT","TEST BOTH"};
+        for(unsigned i=0;i<5;++i)display_.shellRows[i]=PackOrbitText(names[i]);
+        info(0,names[row]);info(1,row<2?"ADJUST LIVE":"SET UP TO TEST");
+        info(2,row<2?"SET SAVES":"250 MS CORE");
+        const auto gain=std::to_string(haptics_.MasterGain())+"%";
+        info(3,row==0?gain:row==1?(haptics_.Backend()?"CORE":"AUTO"):"READY");
+        right(0,"MASTER GAIN");right(1,gain);right(2,"BACKEND");right(3,haptics_.Backend()?"CORE":"AUTO");
+        if(row==0){display_.rangeKnown=true;display_.liveMark=float(haptics_.MasterGain())/500.f;display_.factoryMark=.6f;display_.value=float(haptics_.MasterGain());display_.shellContext.w=1u;}
+        return;
     }
     if(actions){const auto& b=haptics_.Binding(row);info(0,HapticActions[row].label);info(1,"SET +/- PRESET");info(2,haptics_.Connected(row)?"RS MUTE / >GROUP":"NOT WIRED / >GRP");info(3,std::to_string(b.gain)+"%");right(0,"PRESET");right(1,haptics_.Name(b.preset));right(2,"INTENSITY");right(3,std::to_string(b.gain)+"%");display_.rangeKnown=true;display_.liveMark=.01f*b.gain;display_.factoryMark=.01f*HapticActions[row].gain;display_.shellContext.w=1u;return;}
     const auto id=haptics_.PresetAt(row);const auto* preset=haptics_.Preset(id);
@@ -919,7 +930,17 @@ void OrbitTool::RefreshHaptics(){
 }
 void OrbitTool::EditHaptics(){
     if(!steps_)return;const int step=steps_>0?1:-1;const auto row=shell_.Cursor();
-    if(shell_.IsHapticActions()){
+    if(shell_.IsHapticOutput()){
+        if(display_.locked==OrbitControl::Adjust){
+            if(row==0)haptics_.SetMasterGain(haptics_.MasterGain()+step*10);
+            else if(row==1)haptics_.SetBackend(haptics_.Backend()+step);
+        }else if(display_.locked==OrbitControl::Set){
+            if(row>=2&&step>0)hapticProbe_=int(row)-1;
+            else if(row==0&&step<0)haptics_.SetMasterGain(300);
+            else if(row==1&&step<0)haptics_.SetBackend(1);
+            haptics_.FlushDue(true);
+        }
+    }else if(shell_.IsHapticActions()){
         if(display_.locked==OrbitControl::Adjust)haptics_.Gain(row,step*5);
         else if(display_.locked==OrbitControl::Set)haptics_.Bind(row,step);
     }else{

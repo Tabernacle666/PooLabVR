@@ -7,3 +7,7 @@ The existing 12 FeedbackCue events are routed through the same runtime; their au
 Runtime chooses PCM, then envelope, then standard OpenXR based on extension availability and success. Diagnostic line haptic_backend reports hand, backend and device rate. Runtime chunks are fixed-size; no scene traversal or GPU compute. Windows build and Meta Link validation are required; no measured frame-time claim.
 
 Acceptance: launch BETA, open tool with empty right hand, test TOC/CLICK left/right/both, create a multi-segment preset and bind it, toggle mute via SELECT + stick click across several actions, restart and verify the preset, binding, intensity and restore gain, test shifts and turbine delta while cruising, validate no persistent vibration after focus or vehicle exit, check existing forest altitude graph and ship air impurity remain functional.
+
+
+## Output calibration / no vibration
+HAPTICS / OUTPUT: MASTER GAIN 0–500%, default 300%; 0 is global mute. BACKEND CORE (default during diagnosis) or AUTO (PCM/envelope/core). TEST LEFT, TEST RIGHT, TEST BOTH: SET up sends a 250 ms core vibration, independent of presets and action bindings, at master gain capped to 1.0. Select a test only when ready. Logs haptic_route (profile, mapping, bound sources, XR state), haptic_probe (actual XR result, amplitude, duration), haptic_submit (result transitions), haptic_backend (selected backend). XR_SUCCESS does not establish physical output. No Windows/Quest test in this environment.

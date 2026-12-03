@@ -396,6 +396,16 @@ XrResult XR::HapticEnvelope(const HapticEvent& e,const float* buffer,uint32_t co
 #endif
     return XR_ERROR_FEATURE_UNSUPPORTED;
 }
+void XR::LogHapticRoute(ActionId id,uint32_t hand){
+    if(!inputSystem_||hand>=HandCount||!session_)return;
+    const auto physical=inputSystem_->ResolveHaptic(id,hand);
+    XrInteractionProfileState profile{XR_TYPE_INTERACTION_PROFILE_STATE};
+    const auto profileResult=xrGetCurrentInteractionProfile(session_,hands_[hand],&profile);
+    uint32_t count=0;XrResult result=XR_ERROR_PATH_UNSUPPORTED;
+    if(physical){XrBoundSourcesForActionEnumerateInfo a{XR_TYPE_BOUND_SOURCES_FOR_ACTION_ENUMERATE_INFO};a.action=physicalActions_[physical.value];result=xrEnumerateBoundSourcesForAction(session_,&a,0,&count,nullptr);}
+    const auto name=profileResult==XR_SUCCESS?PathString(profile.interactionProfile):std::string("unknown");
+    char line[320];std::snprintf(line,sizeof(line),"haptic_route hand=%u profile=%s mapped=%u bound_sources=%u xr_result=%d state=%d pcm=%u envelope=%u\r\n",hand,name.c_str(),unsigned(bool(physical)),count,int(result),int(state_),unsigned(hapticPcm_),unsigned(hapticEnvelope_));DiagnosticLine(line);
+}
 void XR::StopHaptic(ActionId id,uint32_t hand) noexcept{
     if(!session_||!inputSystem_||hand>=HandCount||state_!=XR_SESSION_STATE_FOCUSED)return;
     const auto physical=inputSystem_->ResolveHaptic(id,hand);if(!physical)return;

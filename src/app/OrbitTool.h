@@ -48,7 +48,7 @@ class OrbitTool {
     std::bitset<HapticActions.size()> hapticEvents_{};
     void HapticEvent(HapticAction a){hapticEvents_.set(unsigned(a));}
     unsigned hapticSegment_{},hapticNamePos_{};
-    int hapticPreview_{},hapticPreviewHand_{};
+    int hapticPreview_{},hapticPreviewHand_{},hapticProbe_{};
     void RefreshHaptics();
     void EditHaptics();
     VehicleLab::BigRedTuning* bigRed_{},*bike_{};
@@ -104,6 +104,7 @@ public:
     HapticLibrary& Haptics(){return haptics_;}
     auto TakeHapticEvents(){auto result=hapticEvents_;hapticEvents_.reset();return result;}
     void RefreshHapticCounts(){shell_.SetHapticCounts(haptics_.PresetCount()+1,unsigned(HapticActions.size()));}
+    int ConsumeHapticProbe(){const int n=hapticProbe_;hapticProbe_=0;return n;}
     int ConsumeHapticPreview(int& hand){hand=hapticPreviewHand_;const int p=hapticPreview_;hapticPreview_=0;return p;}
     void BindBigRed(VehicleLab::BigRedTuning& settings){bigRed_=&settings;}
     void BindBike(VehicleLab::BigRedTuning& settings){bike_=&settings;}

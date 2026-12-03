@@ -248,7 +248,7 @@ inline constexpr Entry shipDev[]={
     {"MONTEE X0.1 S",F::ShipFanRise,1,50,1,8,Overview,"VAISSEAU","REGLAGE DEV",""},
     {"FLAMMES X0.1",F::ShipFlames,30,70,1,30,Overview,"VAISSEAU","REGLAGE DEV",""}};
 inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry},{"MOTO",bike,Geometry},{"SHIP MIX",shuttleMix,Overview},{"SHIP AUDIO",shuttleAudio,Overview},{"MATERIALS",shuttleMaterials,Overview},{"SHIP FACTORY",shuttleFactory,Overview},{"SHIP DEV",shipDev,Overview}};
-inline constexpr Group hapticGroups[]={{"PRESETS",std::span<const Entry>{},Wave},{"ACTIONS",std::span<const Entry>{},Overview}};
+inline constexpr Group hapticGroups[]={{"PRESETS",std::span<const Entry>{},Wave},{"ACTIONS",std::span<const Entry>{},Overview},{"OUTPUT",std::span<const Entry>{},Overview}};
 struct Root {const char* label;std::span<const Group> groups;Visual visual;};
 inline constexpr Root roots[]={{"PERFORMANCE",perfGroups,Dial},{"GRAPHICS",graphicsGroups,Optical},{"WEATHER",weatherGroups,Weather},{"EDITOR",editorGroups,Geometry},{"FAUNE",faunaGroups,Spatial},{"VEHICLES",vehicleGroups,Geometry},{"FLORE",floraGroups,Spatial},{"GAMEPLAY",gameplayGroups,Overview},{"HAPTICS",hapticGroups,Wave}};
 class Shell {
@@ -258,6 +258,7 @@ public:
     unsigned Level()const{return level_;}
     bool HapticLeaf()const{return level_==3&&root_==8u;}
     bool IsHapticActions()const{return HapticLeaf()&&group_==1u;}
+    bool IsHapticOutput()const{return HapticLeaf()&&group_==2u;}
     void SetHapticCounts(unsigned p,unsigned a){hapticCounts_={p,a};if(HapticLeaf())cursor_=std::min(cursor_,Count()?Count()-1:0u);}
     void SelectHapticRow(unsigned row){if(HapticLeaf())cursor_=std::min(row,Count()?Count()-1:0u);}
     unsigned RootIndex()const{return level_==1?cursor_:root_;}
@@ -274,6 +275,7 @@ public:
     unsigned Count()const{
         if(level_==1)return unsigned(std::size(roots));
         if(level_==2)return unsigned(CurrentRoot().groups.size());
+        if(IsHapticOutput())return 5u;
         if(HapticLeaf())return hapticCounts_[group_];
         const auto* group=CurrentGroup();
         return group?unsigned(group->entries.size()):0u;
@@ -287,7 +289,7 @@ public:
     }
     unsigned ViewCount()const{
         if(const auto* e=CurrentEntry();e&&e->feature==F::ForestAltitudeRatio)return 6u;
-        return HapticLeaf()?(IsHapticActions()?1u:17u):RootIndex()==6u?4u:RootIndex()==5u?2u:Kind()==Dial||Kind()==Graph?2u:RootIndex()==1u?3u:2u; // Views are context-owned; no hardcoded global AUX cycle.
+        return HapticLeaf()?(IsHapticActions()||IsHapticOutput()?1u:17u):RootIndex()==6u?4u:RootIndex()==5u?2u:Kind()==Dial||Kind()==Graph?2u:RootIndex()==1u?3u:2u; // Views are context-owned; no hardcoded global AUX cycle.
     }
     const char* Label(unsigned i)const{
         if(i>=Count())return "";

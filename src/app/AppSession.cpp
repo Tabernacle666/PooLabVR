@@ -2498,7 +2498,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         HA::VehicleBoard,HA::VehicleIgnition,HA::VehicleStart,HA::VehicleStop,HA::VehicleStall,HA::VehicleRestart,HA::GearUp,HA::GearDown,HA::GearNeutral,HA::GearReverse,HA::ClutchIn,HA::ClutchDrop,HA::VehicleAccel,HA::VehicleBrake,HA::WheelLift,HA::WheelLand,HA::Misfire,HA::Redline,HA::EngineSteady,HA::VehicleLight,HA::LampDetach,HA::LampAttach,HA::VehicleLeave,
         HA::Basalt,HA::Scoria,HA::LaserEnter,HA::LaserCutting,HA::LaserExit,HA::CutComplete,HA::Fragment,HA::Projectile,HA::Mug,HA::PortalEnter,HA::PortalExit};
     for(auto a:wired)orbit.Haptics().MarkConnected(unsigned(a));
-    auto hapticToolEvents=[&](){const auto events=orbit.TakeHapticEvents();for(unsigned i=0;i<events.size();++i)if(events[i])hapticRuntime.Emit(HA(i),1u);int hand=0;const int preset=orbit.ConsumeHapticPreview(hand);if(preset)hapticRuntime.Preview(preset,hand);};
+    auto hapticToolEvents=[&](){const int probe=orbit.ConsumeHapticProbe();if(probe)hapticRuntime.Probe(xr,probe);const auto events=orbit.TakeHapticEvents();for(unsigned i=0;i<events.size();++i)if(events[i])hapticRuntime.Emit(HA(i),1u);int hand=0;const int preset=orbit.ConsumeHapticPreview(hand);if(preset)hapticRuntime.Preview(preset,hand);};
     BasaltStroke laser;
     LiveCapture liveCapture(config,diagnostic.path,sessionTour||prismTest);
     size_t tourCheckpoint=0;

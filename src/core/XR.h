@@ -129,6 +129,7 @@ public:
     XrResult HapticEnvelope(const HapticEvent&,const float*,uint32_t);
     float HapticSampleRate(ActionId,uint32_t);
     void StopHaptic(ActionId,uint32_t) noexcept;
+    void LogHapticRoute(ActionId,uint32_t);
     bool Running()const{return running_;}bool ExitRequested()const{return exit_;}
     const auto& GraphicsRequirements()const{return requirements_;}const auto& Colors()const{return colors_;}const auto& Depths()const{return depths_;}
     DXGI_FORMAT Format()const{return format_;}uint32_t Width()const{return width_;}uint32_t Height()const{return height_;}uint32_t ViewCount()const{return viewCount_;}
