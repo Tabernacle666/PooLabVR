@@ -16,7 +16,7 @@ namespace oasis::lamp {
 struct Point {double x{},y{},z{};};
 inline double dot(Point a,Point b){return a.x*b.x+a.y*b.y+a.z*b.z;}
 inline Point scale(Point p,double s){return {p.x*s,p.y*s,p.z*s};}
-struct Face {std::array<Point,3> p;Point normal;bool cap{};};
+struct Face {std::array<Point,3> p;Point normal;bool cap{};uint32_t sourceId{UINT32_MAX};};
 using Group=std::vector<uint32_t>;
 inline std::vector<Group> partition(const std::vector<Face>& faces){
     if(faces.empty()||faces.size()>std::numeric_limits<uint32_t>::max())return {};

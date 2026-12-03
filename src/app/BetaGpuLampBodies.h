@@ -2,7 +2,8 @@
 #include "Graphics.h"
 #include "WorldRegistry.h"
 #include "BuildingCampus.h"
-#include "LampFragmentPartition.h"
+#include "LampFragmentConnectivity.h"
+#include <memory>
 #include <chrono>
 #include <future>
 #include <map>
@@ -31,6 +32,7 @@ class BetaGpuLampBodies {
     RenderContributions base_{};
     std::array<uint32_t,2> caps_{};
     float baseY_{};
+    std::shared_ptr<const std::vector<oasis::lamp::Face>> original_;
     uint32_t lightId_{Invalid};
     bool handedOff_{};
     double lastTime_{};
@@ -39,15 +41,21 @@ class BetaGpuLampBodies {
     std::vector<Body> bodies_;
 
     static oasis::lamp::Point P(XMFLOAT3 p){return {p.x,p.y,p.z};}
-    static std::optional<Candidate> Group(NativeLampCutSnapshot snapshot,std::array<uint32_t,2> caps,float baseY){
+    static std::optional<Candidate> Group(NativeLampCutSnapshot snapshot,std::array<uint32_t,2> caps,float baseY,
+                                          const std::vector<oasis::lamp::Face>& original){
         std::vector<oasis::lamp::Face> faces;faces.reserve(snapshot.triangles.size());
         for(const auto& t:snapshot.triangles){
             const auto n=Add(Add(t.a.normal,t.b.normal),t.c.normal);
             faces.push_back({{P(t.a.position),P(t.b.position),P(t.c.position)},P(n),
-                t.material==caps[0]||t.material==caps[1]});
+                t.material==caps[0]||t.material==caps[1],t.instanceId});
         }
-        auto groups=oasis::lamp::partition(faces);
-        if(groups.size()<2)return {};
+        auto groups=oasis::lamp::partitionConnected(faces,original);
+        const auto capCount=std::count_if(faces.begin(),faces.end(),[](const auto& f){return f.cap;});
+        char topology[256];std::snprintf(topology,sizeof(topology),
+            "basalt_gpu_topology revision=%llu source=%zu faces=%zu caps=%zu groups=%zu\r\n",
+            static_cast<unsigned long long>(snapshot.strokeRevision),original.size(),faces.size(),size_t(capCount),groups.size());
+        DiagnosticLine(topology);
+        if(groups.empty())return {};
         Candidate candidate;candidate.revision=snapshot.strokeRevision;
         bool anchored=false,unsupported=false;
         for(const auto& group:groups){
@@ -77,7 +85,10 @@ class BetaGpuLampBodies {
             }
             candidate.bodies.push_back(std::move(body));
         }
-        if(!anchored||!unsupported)return {};
+        if(!unsupported){DiagnosticLine("basalt_gpu_handoff no_unsupported_body\r\n");return {};}
+        // A complete cut through the lowest support may leave no grounded
+        // stump. The original base is measured from its actual vertices.
+        if(groups.size()==1&&anchored)return {};
         return candidate;
     }
     static WorldObject Visual(const Body& b,const Part& p,Pose previous){
@@ -142,7 +153,35 @@ class BetaGpuLampBodies {
 public:
     BetaGpuLampBodies(SceneData& scene,WorldRegistry& world,const BuildingCampus& campus)
         :world_(&world),campus_(&campus),caps_(scene.laserWallMaterials){
-        if(scene.nativeLampCutFirst<scene.objects.size())baseY_=scene.objects[scene.nativeLampCutFirst].current.p.y;
+        auto original=std::make_shared<std::vector<oasis::lamp::Face>>();
+        float minimum=std::numeric_limits<float>::infinity();
+        if(scene.nativeLampCutFirst<scene.objects.size()){
+            const auto end=std::min<uint64_t>(scene.objects.size(),uint64_t(scene.nativeLampCutFirst)+scene.nativeLampCutCount);
+            for(uint32_t i=scene.nativeLampCutFirst;i<end;++i){
+                const auto& object=scene.objects[i];
+                if(object.flags&(DynamicObject|DeformedObject|AlphaBlendObject))continue;
+                if(object.mesh>=scene.meshes.ranges.size())continue;
+                const auto& range=scene.meshes.ranges[object.mesh];
+                if(uint64_t(range.firstIndex)+range.indexCount>scene.meshes.indices.size())continue;
+                for(uint32_t j=0;j+2<range.indexCount;j+=3){
+                    oasis::lamp::Face face{};face.sourceId=i;
+                    bool valid=true;
+                    for(uint32_t k=0;k<3;++k){
+                        const auto index=scene.meshes.indices[range.firstIndex+j+k];
+                        if(index>=scene.meshes.vertices.size()){valid=false;break;}
+                        const auto v=scene.meshes.vertices[index].position;
+                        const auto p=Transform({v.x*object.scale.x,v.y*object.scale.y,v.z*object.scale.z},object.current);
+                        if(!std::isfinite(p.x)||!std::isfinite(p.y)||!std::isfinite(p.z)){valid=false;break;}
+                        face.p[k]=P(p);
+                    }
+                    if(!valid)continue;
+                    for(const auto& p:face.p)minimum=std::min(minimum,float(p.y));
+                    original->push_back(face);
+                }
+            }
+            baseY_=std::isfinite(minimum)?minimum:scene.objects[scene.nativeLampCutFirst].current.p.y;
+        }
+        original_=std::move(original);
         if(scene.nativeLampLight!=Invalid)lightId_=0x80010000u+scene.nativeLampLight;
     }
     RenderContributions Bind(RenderContributions base){
@@ -169,7 +208,7 @@ public:
                 auto candidate=worker_.get();
                 if(candidate&&!laserHeld&&graphics.NativeLampSnapshotCurrent(candidate->revision)){
                     candidate->progress=time;pending_=std::move(candidate);
-                }
+                }else if(candidate)DiagnosticLine("basalt_gpu_handoff stale_topology\r\n");
             }catch(const std::exception&){DiagnosticLine("basalt_gpu_handoff topology_rejected\r\n");}
         }
         if(pending_&&(laserHeld||!graphics.NativeLampSnapshotCurrent(pending_->revision)))Abort(graphics);
@@ -190,9 +229,12 @@ public:
             Publish(graphics);return;
         }
         if(worker_.valid())return;
-        if(auto snapshot=graphics.TakeNativeLampCutSnapshot();snapshot&&graphics.NativeLampSnapshotCurrent(snapshot->strokeRevision)){
-            worker_=std::async(std::launch::async,[s=std::move(*snapshot),caps=caps_,y=baseY_]() mutable {
-                return Group(std::move(s),caps,y);
+        if(auto snapshot=graphics.TakeNativeLampCutSnapshot()){
+            if(!graphics.NativeLampSnapshotCurrent(snapshot->strokeRevision)){
+                DiagnosticLine("basalt_gpu_handoff stale_snapshot\r\n");return;
+            }
+            worker_=std::async(std::launch::async,[s=std::move(*snapshot),caps=caps_,y=baseY_,original=original_]() mutable {
+                return Group(std::move(s),caps,y,*original);
             });
         }
     }
