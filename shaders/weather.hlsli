@@ -39,8 +39,7 @@ float3 WeatherWind(float3 p,out float gust,out float flutter,bool obstacles){
     flutter*=severity*altitudeScale;
     return v*(severity*altitudeScale);
 }
-float3 WeatherLeafWorld(Vertex v,GpuInstance inst){
-    const float3 p=World(v.position,inst);
+float3 WeatherLeafWorld(float3 p,GpuInstance inst){
     [branch]if(weatherParams.x<=0.f||(inst.flags&OASIS_INSTANCE_FOREST)==0u||
         (inst.flags&(OASIS_INSTANCE_METRIC_BARK|OASIS_INSTANCE_FOREST_INSECTS))!=0u)return p;
     const float3 delta=p-weatherPlayer.xyz;
@@ -105,7 +104,9 @@ WeatherParticleFrame WeatherParticleBasis(Vertex v,GpuInstance inst){
     result.center=p;result.axisX=visible*right*width;result.axisY=visible*up*height;
     return result;
 }
+float3 WeatherParticlePosition(WeatherParticleFrame f,float2 corner){
+    return f.center+f.axisX*corner.x+f.axisY*corner.y;
+}
 float3 WeatherParticleVertex(Vertex v,GpuInstance inst){
-    const WeatherParticleFrame f=WeatherParticleBasis(v,inst);
-    return f.center+f.axisX*v.uv.x+f.axisY*v.uv.y;
+    return WeatherParticlePosition(WeatherParticleBasis(v,inst),v.uv);
 }

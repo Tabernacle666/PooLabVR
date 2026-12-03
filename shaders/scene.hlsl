@@ -67,6 +67,15 @@ float3 ForestInsectVertex(Vertex vertex,GpuInstance instance,uint view){
     return flightCenter+radius*(right*vertex.uv.x+up*vertex.uv.y);
 }
 
+float3 CameraMeshWorld(Vertex v,GpuInstance inst,uint view,float3 restWorld){
+    float3 world=WeatherLeafWorld(restWorld,inst);
+#if !OASIS_SHUTTLE_CRT
+    if((inst.flags&ShuttleSpeedDustFlag)!=0u)world=ShuttleDustVertex(v,inst,view);
+    if((inst.flags&OASIS_INSTANCE_FOREST_INSECTS)!=0u)world=ForestInsectVertex(v,inst,view);
+#endif
+    return world;
+}
+
 float4 WorldMeshletSphere(GpuInstance instance,float4 local){
     const float3 scale=abs(instance.scale.xyz);
     return float4(World(local.xyz,instance),local.w*max(scale.x,max(scale.y,scale.z))+0.00291262136f+(weatherParams.x>0.f&&(instance.flags&OASIS_INSTANCE_FOREST)!=0u&&(instance.flags&(OASIS_INSTANCE_METRIC_BARK|OASIS_INSTANCE_FOREST_INSECTS))==0u?.23f:0.f));
@@ -142,9 +151,10 @@ void MeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_ViewID,
             const WeatherParticleFrame f=WeatherParticleBasis(seed,inst);
             [unroll]for(uint k=0;k<3u;++k){
                 const float2 corner=k==0u?float2(-.8f,-1.f):k==1u?float2(.8f,-1.f):float2(0.f,1.f);
-                const float3 world=f.center+f.axisX*corner.x+f.axisY*corner.y;
+                const float3 world=WeatherParticlePosition(f,corner);
                 const uint j=first+k;
-                verts[j].position=mul(float4(world,1),vp[view]);
+                precise float4 clipPosition=mul(float4(world,1),vp[view]);
+                verts[j].position=clipPosition;
                 verts[j].world=world;verts[j].normal=float3(0,1,0);
                 verts[j].uv=corner;verts[j].uv1=seed.uv1;
                 verts[j].material=inst.material;verts[j].view=view;verts[j].receiver=inst.id;
@@ -165,19 +175,18 @@ void MeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_ViewID,
                 ResourceDescriptorHeap[DynamicVertices];
             v=deformed[index];
         }
-        float3 world=WeatherLeafWorld(v,inst);
-#if !OASIS_SHUTTLE_CRT
-        if((inst.flags&ShuttleSpeedDustFlag)!=0u)world=ShuttleDustVertex(v,inst,view);
-        if((inst.flags&OASIS_INSTANCE_FOREST_INSECTS)!=0u)world=ForestInsectVertex(v,inst,view);
-#endif
-        verts[vertex].position=mul(float4(world,1),vp[view]);
+        const float3 restWorld=World(v.position,inst);
+        const float3 world=CameraMeshWorld(v,inst,view,restWorld);
+        // Match the depth prepass even when color also uses the rest position.
+        precise float4 clipPosition=mul(float4(world,1),vp[view]);
+        verts[vertex].position=clipPosition;
         verts[vertex].world=world;
         verts[vertex].normal=normalize(Rotate(v.normal/
             (sign(inst.scale.xyz)*max(abs(inst.scale.xyz),.000001)),
             inst.rotation));
         verts[vertex].uv=v.uv*InstanceSurfaceUVScale(inst);verts[vertex].uv1=v.uv1;
         verts[vertex].material=inst.material;verts[vertex].view=view;verts[vertex].receiver=inst.id;
-        verts[vertex].forestTint=ForestGreenFactor(inst,World(v.position,inst));
+        verts[vertex].forestTint=ForestGreenFactor(inst,restWorld);
 #if OASIS_SHUTTLE_CRT
         verts[vertex].crt=(inst.flags&ShuttleCrtFlag)!=0u?inst.visualData:0u;
 #endif
@@ -221,7 +230,7 @@ void ShadowMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,
             NonUniformResourceIndex(MeshResource(inst.mesh,MeshVertices,Mg2Vertices))];
         const uint index=MeshletVertexIndex(inst.mesh,m.vertexOffset+vertex);
         Vertex v=vertices[index];
-        float3 world=WeatherLeafWorld(v,inst);
+        float3 world=WeatherLeafWorld(World(v.position,inst),inst);
         verts[vertex].position=mul(float4(world,1),shadowVP[passIndex]);
         verts[vertex].world=world;
         verts[vertex].normal=Rotate(v.normal,inst.rotation);
@@ -259,7 +268,8 @@ void CutMeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_View
         Vertex v=cutFace.a;
         if(tid%3u==1u)v=cutFace.b;
         else if(tid%3u==2u)v=cutFace.c;
-        verts[tid].position=retiredLamp?float4(0.f,0.f,0.f,1.f):mul(float4(v.position,1),vp[view]);
+        precise float4 clipPosition=retiredLamp?float4(0.f,0.f,0.f,1.f):mul(float4(v.position,1),vp[view]);
+        verts[tid].position=clipPosition;
         verts[tid].world=v.position;
         verts[tid].normal=normalize(v.normal);
         verts[tid].uv=v.uv;
@@ -345,7 +355,7 @@ bool DepthMeshletVisible(GpuInstance inst,uint index){
     return false;
 }
 struct DepthOut {
-    float4 position:SV_Position;
+    precise float4 position:SV_Position;
     float2 uv:TEXCOORD0;
     float2 uv1:TEXCOORD3;
     nointerpolation uint material:TEXCOORD1;
@@ -398,10 +408,8 @@ void DepthMeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_Vi
                 ResourceDescriptorHeap[DynamicVertices];
             v=deformed[index];
         }
-        float3 world=WeatherLeafWorld(v,inst);
+        float3 world=CameraMeshWorld(v,inst,view,World(v.position,inst));
 #if !OASIS_SHUTTLE_CRT
-        if((inst.flags&ShuttleSpeedDustFlag)!=0u)world=ShuttleDustVertex(v,inst,view);
-        if((inst.flags&OASIS_INSTANCE_FOREST_INSECTS)!=0u)world=ForestInsectVertex(v,inst,view);
         if(WeatherParticleId(inst.id))world=WeatherParticleVertex(v,inst);
 #endif
         verts[vertex].position=mul(float4(world,1),vp[view]);
@@ -421,7 +429,7 @@ void DepthMeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_Vi
 #if OASIS_MATERIAL_MASK == 64
 #define DepthSeedOut DepthOut
 #else
-struct DepthSeedOut {float4 position:SV_Position;};
+struct DepthSeedOut {precise float4 position:SV_Position;};
 #endif
 [outputtopology("triangle")]
 [numthreads(64,1,1)]
@@ -467,10 +475,8 @@ void DepthSeedMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_Vi
                 ResourceDescriptorHeap[DynamicVertices];
             v=deformed[index];
         }
-        float3 world=WeatherLeafWorld(v,inst);
+        float3 world=CameraMeshWorld(v,inst,view,World(v.position,inst));
 #if !OASIS_SHUTTLE_CRT
-        if((inst.flags&ShuttleSpeedDustFlag)!=0u)world=ShuttleDustVertex(v,inst,view);
-        if((inst.flags&OASIS_INSTANCE_FOREST_INSECTS)!=0u)world=ForestInsectVertex(v,inst,view);
         if(WeatherParticleId(inst.id))world=WeatherParticleVertex(v,inst);
 #endif
         verts[vertex].position=mul(float4(world,1),vp[view]);
