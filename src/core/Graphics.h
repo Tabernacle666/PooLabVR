@@ -159,7 +159,7 @@ struct AtmosphereSettings {
     float flyHeight{1.15f};
     float fireflyDuty{0.15f};
     float fireflyPower{1.f};
-    float fireflyMemoryMs{2500.f},fireflyGuide{1.f};
+    float fireflyGuide{1.f};
     float fireflyBodyGain{.35f}; // readable local insect, independent of surface power
     float fireflySurfaceRadius{0.75f};
     float fireflyFogRadius{0.6f};

@@ -17,6 +17,8 @@ OASIS vise un produit immersif et interactif de qualité AAA, non une démonstra
 - Le coût est une propriété de l'asset **dans son contexte d'emploi**, et non seulement de son fichier source.
 - Les moyens informatiques doivent servir le monde, pas dicter arbitrairement sa pauvreté.
 
+**Recherche documentaire préalable.** Toute création ou amélioration doit suivre la règle du [guide de l'assistant](le%20parfait%20assistant%20au%20createur.md#2-concevoir-le-chantier) : ancrer l'apparence, le fonctionnement et la présence de l'objet dans des sources réelles, notamment contemporaines de 1990–1994. Justifier les écarts artistiques plutôt que substituer des inventions génériques aux détails attestés. La fidélité recherchée est perceptuelle, historique et fonctionnelle, compatible avec LEAN.
+
 ## 2. Les six axes du level design
 
 Ces axes sont des dimensions complémentaires de toute décision de création, non six chantiers de développement. Les exemples LEAN constituent des preuves ou des contre-exemples contextualisés; ils ne garantissent pas les mêmes gains dans une autre scène.

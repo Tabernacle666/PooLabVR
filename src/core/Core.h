@@ -102,8 +102,7 @@ struct FrameInput {
     std::array<XMFLOAT4,24> shuttleCondensation{},shuttleCondensationTail{};
     float weatherPhysicalIntensity{}; // old 0..1 scale, extended to 2; shared CPU/GPU
     XMFLOAT3 weatherDrift{}; // integrated horizontal particle advection
-    std::array<XMFLOAT4,12> fireflyFlights{};
-    std::array<XMFLOAT4,3> fireflyMemory{}; // world surface anchor, signed fading strength // world positions and original signed pulse, CPU only
+    std::array<XMFLOAT4,24> fireflyFlights{}; // two independent 12-fly cohorts
     bool fireflyFlightsPrepared{};
     std::array<XMFLOAT4,4> shuttleWash{}; // fan world position, normalized RPM
     XMFLOAT4 shuttleWashAxis{}; // craft up, active flag

@@ -396,7 +396,7 @@ float Halton(uint32_t index,uint32_t base){
         const bool forestExterior=solarSystem&&atmosphere.forestAtmosphere&&xr.input.forestExterior;
         std::array<XMFLOAT4,Fireflies::Count> glowingFireflies{};uint32_t glowingCount=0;
         const float heightAboveGround=xr.input.head.p.y-xr.input.forestGroundY;
-        const bool fireflyNight=betaSky&&forestExterior&&!solarLightActive&&moon<=0.f&&atmosphere.fireflyPower>0.f&&heightAboveGround>=0.f&&heightAboveGround<=4.f;
+        const bool fireflyNight=betaSky&&forestExterior&&!solarLightActive&&atmosphere.fireflyPower>0.f&&heightAboveGround>=0.f&&heightAboveGround<=4.f;
         if(fireflyNight&&xr.input.fireflyFlightsPrepared){
             for(unsigned i=0;i<Fireflies::Count;++i){
                 XMFLOAT4 flight=xr.input.fireflyFlights[i];
@@ -768,8 +768,8 @@ float Halton(uint32_t index,uint32_t base){
         }
         c.faunaOptics={atmosphere.fireflySurfaceRadius,atmosphere.fireflyFogRadius,atmosphere.fireflySurfaceGain,atmosphere.fireflyFogGain};
         c.faunaFlight={atmosphere.flySize,std::clamp(atmosphere.fireflyBodyGain,0.f,1.f),0.f,0.f};
-        // Exactly ten local flights during the unlit horizon interval. Publish
-        // only the glowing subset; typically one or two, no dynamic lights.
+        // Publish only the glowing subset of the two local cohorts.
+        // No additional scene lights or per-insect geometry.
         c.microInfo={microCount,microModes[0],microModes[1],microModes[2]};
         c.microTuning={atmosphere.microTailNearBoost,atmosphere.microBarkBoost,0.f,0.f};
         c.microLow={microLow.x,microLow.y,microLow.z,0.f};c.microHigh={microHigh.x,microHigh.y,microHigh.z,0.f};
@@ -779,12 +779,6 @@ float Halton(uint32_t index,uint32_t base){
                 {l.direction.x,l.direction.y,l.direction.z,l.outerCos},{l.innerCos,l.emitterRadius,float(l.family),microModes[uint32_t(l.family)]==2u&&passPlan.rayQueries&&f.rayInstanceCount?1.f:0.f}};
         }
         c.forestFogBinding.w=glowingCount;
-        // Memory is surface-only; never enters micro light, fog or insect lists.
-        if(fireflyNight&&atmosphere.fireflyMemoryMs>0.f)for(auto memory:xr.input.fireflyMemory){
-            if(std::abs(memory.w)<=.0001f)continue;
-            memory.w*=atmosphere.fireflyPower;
-            c.fireflyMemory[c.fireflyMemoryInfo.x++]=memory;
-        }
         for(uint32_t i=0;i<glowingCount;++i)c.fireflies[i]=glowingFireflies[i];
         if(glowingCount){
             // Conservative projection of each influence cube (8 corners).

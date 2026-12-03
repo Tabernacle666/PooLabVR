@@ -136,7 +136,6 @@ inline constexpr Entry firefly[]={
     {"PUISSANCE PBR",F::MicroFireflyGain,0,2000,25,100,Optical,"LUMIERE SURFACES","HALO INCHANGE","%"},
     {"PORTEE PBR",F::MicroFireflyRange,.25f,2.f,.05f,.75f,Spatial,"PORTEE SURFACES","HALO INCHANGE","M"},
     {"BOOST ECORCE",F::MicroBarkBoost,0,400,10,200,Optical,"ECORCE PBR","HALO INCHANGE","%"},
-    {"REMANENCE",F::FireflyMemory,0,5000,100,2500,Wave,"SURFACES FIXES","3 TRACES MAX","MS"},
     {"GUIDAGE",F::FireflyGuide,0,100,5,100,Spatial,"VEGETATION VISIBLE","REPARTITION","%"},
     {"CORPS LUMINEUX",F::FireflyBodyGain,0,100,1,35,Optical,"POINT / HALO","PBR INCHANGE","%"}};
 inline constexpr Entry bigRed[]={

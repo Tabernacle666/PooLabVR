@@ -227,9 +227,7 @@ cbuffer Frame:register(b0){
     float4 weatherPlayer,weatherParams,weatherDrift;
     float4 weatherCenters[5],weatherHalves[5];
     float4 faunaOptics,faunaFlight;
-    float4 fireflies[12],fireflyScreenBounds[MaxViews];
-    float4 fireflyMemory[3];
-    uint4 fireflyMemoryInfo;
+    float4 fireflies[24],fireflyScreenBounds[MaxViews];
     uint4 microInfo;
     float4 microLow,microHigh,microTuning;
     Light microLights[32];
