@@ -43,6 +43,28 @@ class TerrBenchPlantProducer {
     bool prepared_{};
     struct TreeModel {std::array<WorldObject,2> parts{};float radius{};std::array<float,64> lowRadius{};std::vector<XMFLOAT3> barkContact;};
     std::vector<TreeModel> trees_;
+    std::optional<FarCanopySources> farCanopy_;
+    CanopyFoliagePolicy foliagePolicy_{},foliagePlanned_{};
+    XMFLOAT3 foliageViewer_{};
+    bool foliagePlanValid_{},foliageUsed_{};
+    size_t foliageCursor_{},foliageRemaining_{};
+    uint64_t foliageChanges_{},foliageLogAt_{};
+    const WorldObject& FoliageFor(unsigned assembly,uint32_t seed,XMFLOAT3 pos,float scale,XMFLOAT3 viewer)const{
+        const auto& original=trees_[assembly].parts[1];
+        if(!farCanopy_||!foliagePolicy_.on)return original;
+        const float horizontal=std::hypot(pos.x-viewer.x,pos.z-viewer.z);
+        // The reference is horizontal at ground level; altitude above the
+        // conservative crown support contributes to the optical distance.
+        const float above=std::max(0.f,viewer.y-pos.y-original.boundRadius*scale);
+        const float d=std::hypot(horizontal,above);
+        if(!foliagePolicy_.Sparse(d,BotanicalVariation::Random(seed^0x43414e32u)))return original;
+        const unsigned form=assembly<3u?assembly:assembly>=BroadleafPaletteIndex(1u,0u)?3u:2u;
+        const unsigned size=CanopyFoliagePolicy::Bin(CanopyFoliagePolicy::Sizes,
+            foliagePolicy_.Size(d)/std::max(.01f,scale),BotanicalVariation::Random(seed^0x53495a45u));
+        const unsigned count=CanopyFoliagePolicy::Bin(CanopyFoliagePolicy::Counts,
+            foliagePolicy_.Count(d),BotanicalVariation::Random(seed^0x434f554eu));
+        return farCanopy_->parts[form][count][size];
+    }
     float firShare_{},spruceShare_{},fullness_{},bladeSize_{1.f},regression_{},curveX_{42.f},curveY_{1.f};
     XMFLOAT3 recipeViewer_{};
     float recipeReach_{112.f};
@@ -189,6 +211,48 @@ class TerrBenchPlantProducer {
         }
         return !woodWork_.empty()&&woodWork_.back().mode!=WoodMode::Far;
     }
+    void ProcessFoliage(WorldRegistry& world,const TerritorialCatalog& cat,XMFLOAT3 viewer,bool woodPriority){
+        if(!farCanopy_||(!foliagePolicy_.on&&!foliageUsed_))return;
+        const bool changed=!foliagePlanValid_||foliagePolicy_!=foliagePlanned_;
+        const bool moved=!foliagePlanValid_||Length(Sub(viewer,foliageViewer_))>=4.f;
+        auto process=[&](Page page){
+            if(!std::binary_search(pages_.begin(),pages_.end(),page))return;
+            TerritorialCatalog::Visit(page,[&](TerritorialCatalog::Cell c){
+                for(unsigned ordinal=0;ordinal<2u;++ordinal){
+                    const auto id=TerritorialCatalog::Identity(TerritorialProducer::Tree,c,2u*ordinal);
+                    const auto* plant=world.FindCanopyPlant(id);
+                    const auto* wood=world.CanopyWoodRecord(id);
+                    if(!plant||!wood||plant->woodLodProtected||plant->assembly>=trees_.size())continue;
+                    const auto seed=TerritorialCatalog::Seed(c,ordinal?0x23u:0x03u);
+                    const auto& part=FoliageFor(plant->assembly,seed,{wood->position.x,wood->position.y,wood->position.z},wood->scale.x,viewer);
+                    foliageChanges_+=world.SetCanopyFoliageSource(id,part);
+                }
+            });
+        };
+        if(changed||moved){
+            foliagePlanValid_=true;foliagePlanned_=foliagePolicy_;foliageViewer_=viewer;
+            // Don't restart the cursor during continuous movement: each
+            // resident page gets a turn. Immediate near restoration is local.
+            foliageRemaining_=pages_.size();
+            for(const auto page:cat.Intersecting({viewer.x-48.f,viewer.z-48.f,viewer.x+48.f,viewer.z+48.f}))process(page);
+        }
+        if(!woodPriority&&!pages_.empty()){
+            constexpr unsigned Budget=8u;
+            for(unsigned k=0;k<Budget&&foliageRemaining_;++k){
+                foliageCursor_%=pages_.size();process(pages_[foliageCursor_++]);--foliageRemaining_;
+            }
+        }
+        if(foliagePolicy_.on)foliageUsed_=true;
+        else if(!foliageRemaining_)foliageUsed_=false;
+        const auto now=GetTickCount64();
+        if((changed||foliageRemaining_)&&now-foliageLogAt_>=1000u){
+            foliageLogAt_=now;char line[300];
+            std::snprintf(line,sizeof(line),"canopy02 on=%u size112=%.2f size10km=%.2f count112=%.1f count10km=%.1f pages_pending=%zu swaps=%llu\r\n",
+                unsigned(foliagePolicy_.on),double(foliagePolicy_.size112),double(foliagePolicy_.size10k),
+                double(foliagePolicy_.count112),double(foliagePolicy_.count10k),foliageRemaining_,static_cast<unsigned long long>(foliageChanges_));
+            DiagnosticLine(line);
+        }
+    }
     // Sparse, deterministic points on authored surfaces, never collision meshes.
     std::array<std::vector<XMFLOAT3>,Understory::ModelCount> fruitContact_{};
     static std::vector<XMFLOAT3> ContactSamples(const SceneData& scene,const WorldObject& source){
@@ -282,6 +346,7 @@ public:
                 for(size_t i=1;i<model.lowRadius.size();++i)model.lowRadius[i]=std::max(model.lowRadius[i],model.lowRadius[i-1]);
             }
         }
+        if(contactSamples)farCanopy_=BuildFarCanopySources(scene);
         prepared_=true;
     }
     uint64_t Routes()const noexcept{return live_;}
@@ -364,6 +429,7 @@ public:
         return pos;
     }
     void SetWoodPolicy(CanopyWoodPolicy policy){if(!fruit_)woodPolicy_=policy;}
+    void SetFoliagePolicy(CanopyFoliagePolicy policy){if(!fruit_)foliagePolicy_=policy;}
     bool RefreshPending()const noexcept{return distributionDirty_||!pendingRefresh_.empty();}
     bool SpatialPending()const noexcept{return !pendingAdmit_.empty()||!pendingEvict_.empty();}
     void Update(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer,float reach,bool enabled,bool incremental=false){
@@ -372,7 +438,11 @@ public:
         const auto& cat=building.Territory();
         // Reconcile existing wood before allocating any distant page. Leave
         // distributionDirty_ untouched when a restoration batch has priority.
-        if(enabled&&!fruit_&&ProcessWood(world,cat,viewer))return;
+        if(enabled&&!fruit_){
+            const bool woodPriority=ProcessWood(world,cat,viewer);
+            ProcessFoliage(world,cat,viewer,woodPriority);
+            if(woodPriority)return;
+        }
         bool refresh=enabled&&distributionDirty_;
         distributionDirty_=false;
         std::vector<Page> wanted;
@@ -457,6 +527,7 @@ public:
                 const Pose pose{tree->pos,{0.f,std::sin(halfYaw),0.f,std::cos(halfYaw)}};
                 if(ordinal)recipe.secondAssembly=tree->species;else recipe.assembly=tree->species;
                 for(auto part:trees_[tree->species].parts){
+                    if(recipe.count&1u)part=FoliageFor(tree->species,tree->seed,tree->pos,tree->scale,viewer);
                     part.current=part.previous=pose;part.scale={tree->scale,tree->scale,tree->scale};
                     if((recipe.count&1u)==0u&&woodPolicy_.on){
                         const auto id=TerritorialCatalog::Identity(TerritorialProducer::Tree,c,2u*ordinal);
@@ -488,7 +559,7 @@ public:
         if(!fruit_){
             for(const auto page:evict)woodPageModes_.erase(page);
             if(woodPolicy_.on)for(const auto page:admit)RememberWoodPage(page,WoodPage(cat,page,viewer).first);
-            if(!enabled){woodPageModes_.clear();woodWork_.clear();woodPlanValid_=false;}
+            if(!enabled){woodPageModes_.clear();woodWork_.clear();woodPlanValid_=false;foliagePlanValid_=false;foliageUsed_=false;foliageRemaining_=foliageCursor_=0;}
         }
         if(!enabled&&live_)Fail("TERR plant not fully retired");
         char line[384];
@@ -801,6 +872,8 @@ public:
             if(now-altitudeShrinkAt_>=2000u){altitudeReach_=target;altitudeShrinkAt_=0;}
         }else altitudeShrinkAt_=0;
         broadleaf_.SetWoodPolicy(CanopyWoodPolicy::Make(atmosphere_->woodMode,atmosphere_->woodDistance,atmosphere_->woodHysteresis));
+        broadleaf_.SetFoliagePolicy(CanopyFoliagePolicy::Make(atmosphere_->canopyMode,atmosphere_->canopySize112,atmosphere_->canopySize10k,
+            atmosphere_->canopyCount112,atmosphere_->canopyCount10k));
         broadleaf_.Update(world,building,viewer,std::max(10.f,altitudeReach_),true,true);
         fruit_.Update(world,building,viewer,applied_.fruitReach,true);
         recipePublishing_|=transaction;

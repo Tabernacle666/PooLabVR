@@ -574,7 +574,7 @@ CanopyLodNode CookStructuralFoliage(const CanopyLibrary& library,const CanopyAss
 }
 // Author the actual alpha/color texture consumed by raster and the OMM baker.
 // Source and hierarchy UV triangles are cooked together in GraphicsFoliageOmm.
-TextureData FoliageAtlas(bool conifer,bool spruce,XMFLOAT3 crown,float bladeScale=1.f){
+TextureData FoliageAtlas(bool conifer,bool spruce,XMFLOAT3 crown,float bladeScale=1.f,bool single=false){
     constexpr unsigned N=256;
     TextureData t{};t.width=N;t.height=N;t.format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     std::vector<uint8_t> pixels(size_t(N)*N*4);
@@ -589,7 +589,8 @@ TextureData FoliageAtlas(bool conifer,bool spruce,XMFLOAT3 crown,float bladeScal
     for(unsigned y=0;y<N;++y)for(unsigned x=0;x<N;++x){
         const float u=(x+.5f)/N,v=(y+.5f)/N;
         float alpha=0.f,vein=0.f;
-        const unsigned count=conifer?(spruce?13u:12u):7u;
+        const unsigned count=single?0u:conifer?(spruce?13u:12u):7u;
+        if(single)alpha=leaf(u,v,.5f,.02f,.5f,.98f,.46f);
         for(unsigned k=0;k<count;++k){
             const float f=(k+.55f)/float(count);
             const float sign=(k&1u)?1.f:-1.f;
@@ -617,7 +618,7 @@ TextureData FoliageAtlas(bool conifer,bool spruce,XMFLOAT3 crown,float bladeScal
         // Project the tapering axial twig into the same fixed 3D sprig planes.
         const float stemEnd=conifer?.79f:.72f;
         const float stemWidth=(conifer?.052f:.021f)*std::max(0.f,1.f-v/stemEnd)+.004f;
-        const float stem=v<=stemEnd?std::clamp((stemWidth-std::abs(u-.5f))*N+.5f,0.f,1.f):0.f;
+        const float stem=!single&&v<=stemEnd?std::clamp((stemWidth-std::abs(u-.5f))*N+.5f,0.f,1.f):0.f;
         const float barkWeight=stem/std::max(.0001f,alpha+stem);
         alpha=std::max(alpha,stem);
         auto srgb=[](float c){return c<=.0031308f?12.92f*c:1.055f*std::pow(c,1.f/2.4f)-.055f;};
@@ -871,6 +872,74 @@ std::vector<ClimbWoodSection> BuildClimbWoodSections(const CanopyLibrary& librar
         const auto& f=frames[i];
         result.push_back({i,SourceWoodSides(part),f.axis0,f.axis1,f.side0,f.side1});
     }
+    return result;
+}
+FarCanopySources BuildFarCanopySources(SceneData& scene){
+    FarCanopySources result{};
+    const std::array<unsigned,4> forms{0u,1u,2u,BroadleafPaletteIndex(1u,2u)};
+    const std::array<XMFLOAT3,3> colors{{{.085f,.205f,.075f},{.075f,.170f,.093f},{.18f,.31f,.095f}}};
+    std::array<uint32_t,3> materials{};
+    for(unsigned s=0;s<3u;++s){
+        auto m=scene.materials.at(scene.canopy.assemblies.at(s).materials[1]);
+        m.albedo=uint32_t(scene.textures.size());
+        scene.textures.push_back(FoliageAtlas(false,false,colors[s],1.f,true));
+        materials[s]=uint32_t(scene.materials.size());scene.materials.push_back(m);
+        scene.materialNames.emplace_back("OrganicForest CANOPY-02 single leaf");
+    }
+    uint64_t triangles=0;
+    for(unsigned f=0;f<forms.size();++f){
+        const auto& assembly=scene.canopy.assemblies.at(forms[f]);
+        std::vector<XMFLOAT3> candidates;
+        XMFLOAT3 mean{};
+        for(const auto& p:assembly.placements){
+            if(scene.canopy.parts.at(p.part).sides)continue;
+            const auto center=Scale(Add(p.root,p.tip),.5f);
+            candidates.push_back(center);mean=Add(mean,center);
+        }
+        if(candidates.empty())Fail("CANOPY-02 empty canonical crown");
+        mean=Scale(mean,1.f/float(candidates.size()));
+        // Nested, spatially distributed sample: first central leaf, then
+        // maximize coverage of the real crown with each additional leaf.
+        std::vector<XMFLOAT3> centers;centers.reserve(128u);
+        std::vector<float> best(candidates.size(),std::numeric_limits<float>::max());
+        for(unsigned k=0;k<128u;++k){
+            size_t pick=0;
+            if(!k){
+                for(size_t i=1;i<candidates.size();++i)
+                    if(Length(Sub(candidates[i],mean))<Length(Sub(candidates[pick],mean)))pick=i;
+            }else for(size_t i=1;i<candidates.size();++i)if(best[i]>best[pick])pick=i;
+            const auto center=candidates[pick];centers.push_back(center);
+            for(size_t i=0;i<candidates.size();++i)best[i]=std::min(best[i],Length(Sub(candidates[i],center)));
+        }
+        for(unsigned c=0;c<CanopyFoliagePolicy::Counts.size();++c)
+            for(unsigned z=0;z<CanopyFoliagePolicy::Sizes.size();++z){
+                Triangles g;
+                const float width=CanopyFoliagePolicy::Sizes[z];
+                const unsigned n=CanopyFoliagePolicy::Counts[c];
+                for(unsigned k=0;k<n;++k){
+                    const float angle=Tau*Variation(assembly.seed,int(k),302);
+                    // A fixed tilted leaf, facing neither eye nor camera.
+                    // Vary azimuth and pitch; aerial and horizon views both
+                    // have projected green coverage even in the one-card LOD.
+                    const float rise=.35f+.50f*Variation(assembly.seed,int(k),303);
+                    const auto axis=Unit(Add(Radial(angle),{0.f,rise,0.f}));
+                    const auto side=Radial(angle+Pi*.5f);
+                    const auto half=Scale(axis,width*.5f);
+                    g.Sprig(Sub(centers[k],half),Add(centers[k],half),side,width*.5f);
+                }
+                auto part=AppendGeometry(scene,CookMesh(std::move(g)),materials[assembly.species]);
+                part.tileLayer=ExpansionCanopyTileLayer;
+                result.parts[f][c][z]=part;
+                triangles+=2u*n;
+            }
+    }
+    scene.meshes.skin.resize(scene.meshes.vertices.size());
+    if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3u,Invalid);
+    char line[200];
+    std::snprintf(line,sizeof(line),"canopy02_sources shared=%zu triangles=%llu single_leaf_omm=1\r\n",
+        size_t(FarCanopySources::Forms)*CanopyFoliagePolicy::Counts.size()*CanopyFoliagePolicy::Sizes.size(),
+        static_cast<unsigned long long>(triangles));
+    DiagnosticLine(line);
     return result;
 }
 std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerSpecies,bool betaPalette){

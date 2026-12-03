@@ -361,6 +361,19 @@ float3 ShellPanel(float2 p,float3 green,float3 amber){
             c+=green*Line(p.y-(109.f-61.f*v.x),1.1f);
             c+=amber*.55f*(Line(p.y-(109.f-61.f*v.y),.65f)+Line(p.y-(109.f+61.f*v.y),.65f));
         }
+    }else if(shellContext.x==7u&&(shellContext.w&16u)!=0u){
+        if(p.x>=202.f&&p.x<=454.f&&p.y>=43.f&&p.y<=175.f){
+            float x=(p.x-202.f)*39.f/252.f;uint j=min((uint)x,38u);
+            float2 v=lerp(shellVehicleGraph[j].xy,shellVehicleGraph[j+1u].xy,saturate(x-j));
+            c+=green*.15f*(Line(frac((p.y-43.f)/33.f)*33.f,.6f)+Line(p.x-302.8f,.6f));
+            c+=green*Line(p.y-(175.f-132.f*saturate(v.x)),1.2f);
+            c+=amber*Line(p.y-(175.f-132.f*saturate(v.y)),1.2f);
+        }
+        c+=green*Number(p,float2(202,178),40.f,1.05f,0u,false);
+        c+=green*Number(p,float2(291,178),112.f,1.05f,0u,false);
+        c+=green*Number(p,float2(411,178),10000.f,1.05f,0u,false);
+        c+=green*Word(p,float2(202,34),uint4(0x455a4953u,0x4du,0u,0u),1.05f);
+        c+=amber*Word(p,float2(354,34),uint4(0x4e554f43u,0x54u,0u,0u),1.05f);
     }else if(shellContext.x==7u&&(shellContext.w&4u)!=0u){
         if(p.x>=202.f&&p.x<=454.f&&p.y>=43.f&&p.y<=175.f){
             const float altitude=120.f*saturate((p.x-202.f)/252.f);

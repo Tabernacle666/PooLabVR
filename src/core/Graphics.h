@@ -141,6 +141,7 @@ struct AtmosphereSettings {
     ForestAltitudeCurve forestAltitude{};
     // OFF is the factory reference. D/H are independent of A and B.
     float woodMode{},woodDistance{112.f},woodHysteresis{10.f};
+    float canopyMode{1.f},canopySize112{1.5f},canopySize10k{5.f},canopyCount112{32.f},canopyCount10k{1.f};
     float fruitReach{112.f};
     float treeMin{0.35f};
     float treeMax{4.f};

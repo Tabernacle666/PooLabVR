@@ -207,7 +207,12 @@ inline constexpr Entry altitudeLod[]={
     {"FORETALTITUDERATIO",F::ForestAltitudeRatio,10.f,10000.f,1.f,112.f,Graph,"AUX A-F / POINT","ADJUST X OU Y","M"},
     {"WOOD MODE",F::WoodMode,0.f,1.f,1.f,0.f,Spatial,"OFF / REFERENCE","ON / BOIS DISTANT",""},
     {"WOOD DISTANCE",F::WoodDistance,40.f,20000.f,1.f,112.f,Spatial,"RETRAIT DU BOIS","DISTANCE 3D","M"},
-    {"WOOD HYSTERESIS",F::WoodHysteresis,0.f,500.f,1.f,10.f,Spatial,"RETOUR D MOINS H","CONTACT PROTEGE","M"}};
+    {"WOOD HYSTERESIS",F::WoodHysteresis,0.f,500.f,1.f,10.f,Spatial,"RETOUR D MOINS H","CONTACT PROTEGE","M"},
+    {"CANOPY MODE",F::CanopyMode,0.f,1.f,1.f,1.f,Graph,"OFF / REFERENCE","ON / FEUILLES",""},
+    {"SIZE 112M",F::CanopySize112,.5f,5.f,.1f,1.5f,Graph,"TAILLE PHYSIQUE","POINT 112 M","M"},
+    {"SIZE 10KM",F::CanopySize10k,.5f,10.f,.1f,5.f,Graph,"TAILLE LOG","POINT 10 KM","M"},
+    {"COUNT 112M",F::CanopyCount112,1.f,128.f,1.f,32.f,Graph,"FEUILLES / ARBRE","POINT 112 M",""},
+    {"COUNT 10KM",F::CanopyCount10k,1.f,128.f,1.f,1.f,Graph,"FEUILLES / ARBRE","POINT 10 KM",""}};
 inline constexpr Group gameplayGroups[]={{"TIMING",timing,Overview},{"LOD",altitudeLod,Graph}};
 inline constexpr Group floraGroups[]={{"FORET",forest,Spatial},{"VEGETATION",vegetation,Spatial},{"SOL",std::span<const Entry>{},Optical},{"PORTAIL",portal,Optical}};
 inline constexpr Group editorGroups[]={{"INSPECT",inspect,Geometry},{"TRANSFORM",transform,Geometry},{"MATERIAL",material,Optical},{"BUILDING",building,Geometry},{"PLASTER",plaster,Geometry}};

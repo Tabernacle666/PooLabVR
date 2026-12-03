@@ -1,6 +1,7 @@
 #pragma once
 #include "Assets.h"
 #include "WorldRegistry.h"
+#include "CanopyFoliagePolicy.h"
 #include <array>
 #include <vector>
 
@@ -24,6 +25,13 @@ struct ClimbWoodSection {
     XMFLOAT3 axis0{},axis1{},side0{},side1{};
 };
 std::vector<ClimbWoodSection> BuildClimbWoodSections(const CanopyLibrary&,const CanopyAssembly&);
+// Shared sparse geometry, independent size/count axes. Four canonical
+// crown forms, including the bushy broadleaf. No new logical plant.
+struct FarCanopySources {
+    static constexpr unsigned Forms=4u;
+    std::array<std::array<std::array<WorldObject,CanopyFoliagePolicy::Sizes.size()>,CanopyFoliagePolicy::Counts.size()>,Forms> parts{};
+};
+FarCanopySources BuildFarCanopySources(SceneData&);
 struct OrganicTreeSource {
     std::vector<WorldObject> parts;
     uint64_t triangles{};

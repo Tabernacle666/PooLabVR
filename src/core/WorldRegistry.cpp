@@ -116,6 +116,23 @@ bool WorldRegistry::SetCanopyWoodHidden(uint64_t identity,bool hidden){
     const auto owner=owners_.find(identity);
     return owner!=owners_.end()&&cache_.PatchTileObject(owner->second,identity,record);
 }
+bool WorldRegistry::SetCanopyFoliageSource(uint64_t identity,const WorldObject& source){
+    const auto* plant=FindCanopyPlant(identity);
+    if(!plant||plant->woodLodProtected)return false;
+    const auto route=plant->routes[1];
+    uint32_t index{};
+    const auto* tile=cache_.FindResidentOwner(route,index);
+    if(!tile||index>=tile->objects.size())return false;
+    auto record=tile->objects[index];
+    if(!record.enabled||record.identity!=route)return false;
+    const float radius=float(CellSize*.7071067811865476)+
+        std::max({std::abs(record.scale.x),std::abs(record.scale.y),std::abs(record.scale.z)})*source.boundRadius;
+    if(record.mesh==source.mesh&&record.material==source.material&&record.cellRadius==radius)return false;
+    // Only render geometry changes. Do not overwrite transform, gameplay
+    // state, render ID, plant assembly or morphology revision.
+    record.mesh=source.mesh;record.material=source.material;record.cellRadius=radius;
+    return cache_.PatchTileObject(tile->key,route,record);
+}
 void WorldRegistry::ForgetCanopyRoute(uint64_t identity){
     if(canopyPlants_.erase(identity))return;
     if(identity){

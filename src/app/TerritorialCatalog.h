@@ -168,6 +168,7 @@ public:
                     const bool exists=world.RenderId(id)!=Invalid;
                     if(canopy&&((world.RenderId(id+1u)!=Invalid)!=exists||
                        (exists&&!world.FindCanopyPlant(id))))Fail("Incomplete territorial refresh pair");
+                    if(canopy&&exists&&world.FindCanopyPlant(id)->woodLodProtected){result.retained+=stride;continue;}
                     if(sub>=recipe.count){
                         if(exists)for(unsigned k=0;k<stride;++k)removed.push_back(id+k);
                         continue;

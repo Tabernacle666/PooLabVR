@@ -113,10 +113,12 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
         }
         // A08 replaces the generic decimator only for canonical tree foliage.
         // Same cluster/page ABI, same selection, same A06/A07 residency path.
-        const bool botanical=masked&&std::any_of(asset.canopy.assemblies.begin(),
+        const bool canopy02=object.material<asset.materialNames.size()&&
+            asset.materialNames[object.material]=="OrganicForest CANOPY-02 single leaf";
+        const bool botanical=masked&&(canopy02||std::any_of(asset.canopy.assemblies.begin(),
             asset.canopy.assemblies.end(),[&](const auto& a){
                 return a.meshes[1]==object.mesh&&a.materials[1]==object.material;
-            });
+            }));
         if(botanical){
             Mg2Canopy::Hierarchy tree;
             const float atlasCoverage=alphaCoverage(object.material);
