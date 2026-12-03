@@ -855,6 +855,13 @@ Present Tonemap(Out i){
         color=FireflyComposite(color,uv,fieldRay,distance,z>0.f,i.view);
 
     color=AviationBeaconComposite(color,i.uv*float2(outputDimensions.xy),i.uv,i.view,z);
+    // Existing present pass, analytic rain extinction only in the upper layer.
+    [branch]if(fixedWorld&&weatherDrift.w>0.f&&weatherParams.z>0.f){
+        const float storm=weatherDrift.w;
+        const float extinction=1.f-exp(-min(max(distance,0.f),240.f)*(.002f*storm+.020f*storm*storm));
+        const float3 haze=lerp(float3(.018f,.023f,.032f),float3(.34f,.39f,.45f),saturate(nativeSky.w));
+        color=lerp(color,haze,extinction);
+    }
     color=color*optics.transmission+optics.glow;
     if(spherePair.x!=0u)color=PairMarks(i,color);
     Present o;

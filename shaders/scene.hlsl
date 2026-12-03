@@ -843,20 +843,7 @@ void ApplyShuttleCanopyRain(Out i,inout float3 rgb,inout float alpha){
     const float phase=shuttleRainCycle.x;
     const float sweep=saturate(phase-4.f);
     const float bladeX=lerp(-.035f,1.035f,phase<5.f?sweep:saturate(6.f-phase));
-    float wet=0.f;
-    [unroll]for(uint k=0u;k<4u;++k){
-        const float impact=float(k)+1.f;
-        const float age=phase-impact;
-        const float2 seed=float2(.19f+.20f*float(k),.27f+.43f*frac(.37f+float(k)*.6180339f));
-        const float2 center=seed+float2(.015f*max(0.f,age),-.012f*max(0.f,age));
-        const float cleared=step(center.x,lerp(-.035f,1.035f,sweep));
-        const float2 d=(uv-center)*float2(1.f,1.3f);
-        const float radius=length(d);
-        const float splash=.010f+.027f*saturate(age*6.f);
-        const float ring=1.f-smoothstep(.002f,.005f,abs(radius-splash));
-        const float body=1.f-smoothstep(.008f,.023f,radius);
-        wet+=step(0.f,age)*(1.f-cleared)*(.45f*body+.55f*ring);
-    }
+    // Actual canopy drop events now drive the four-impact wiper trigger.
     const float2 q=uv*float2(160.f,90.f);
     const float2 cell=floor(q);
     const float seed=frac(sin(dot(cell,float2(12.9898f,78.233f)))*43758.5453f);
@@ -864,7 +851,7 @@ void ApplyShuttleCanopyRain(Out i,inout float3 rgb,inout float alpha){
     const float bubbleAge=phase-4.f-saturate((uv.x+.035f)/1.07f);
     const float bubbles=step(0.f,bubbleAge)*(1.f-smoothstep(0.f,1.8f,bubbleAge))*step(.72f,seed)*ring;
     const float light=.35f+.65f*saturate(nativeSky.w+shuttleLamp[0].w+shuttleLamp[1].w);
-    const float water=saturate(wet+.35f*bubbles);
+    const float water=saturate(.35f*bubbles);
     rgb+=float3(.65f,.82f,1.f)*water*light;
     alpha=max(alpha,.38f*water);
     const float blade=step(4.f,phase)*(1.f-step(6.f,phase))*(1.f-smoothstep(.006f,.011f,abs(uv.x-bladeX)))*smoothstep(.02f,.05f,uv.y)*(1.f-smoothstep(.95f,.98f,uv.y));

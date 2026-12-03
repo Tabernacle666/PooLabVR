@@ -50,6 +50,11 @@ public:
     float HighBeamElevation() const noexcept {return float(highBeamElevation_);}
     float CruiseVolume() const noexcept {return .01f*cruiseVolume_;}
     const ShuttleWake::Impact& CondensationImpact() const noexcept {return condensationImpact_;}
+    std::span<const ShuttleWake::Impact> CondensationImpacts()const noexcept{return {condensationImpacts_.data(),condensationImpactCount_};}
+    float RainPhase()const noexcept{return rainPhase_;}
+    void SetFlightWeather(float datum,float intensity,float rain,double clock)noexcept{
+        flightWeather_=true;weatherDatum_=datum;weatherIntensity_=intensity;groundRain_=rain;weatherClock_=clock;
+    }
     uint32_t CondensationSerial() const noexcept {return condensationSerial_;}
     void WriteCondensation(FrameInput&) const;
     XMFLOAT3 BeamTarget() const noexcept {return beamTarget_;}
@@ -151,6 +156,11 @@ private:
     struct GlassDrop {XMFLOAT3 point{},tail{},normal{},origin{};float age{},life{},radius{};};
     std::array<GlassDrop,24> condensation_{};
     ShuttleWake::Impact condensationImpact_{};
+    std::array<ShuttleWake::Impact,24> condensationImpacts_{};
+    unsigned condensationImpactCount_{};
+    bool flightWeather_{};
+    float weatherDatum_{},weatherIntensity_{},groundRain_{},rainPhase_{};
+    double weatherClock_{};
     uint32_t condensationSerial_{},condensationSeed_{0x31bf931du};
     double condensationTime_{-1.};
     float condensationHazard_{},condensationNext_{1.f};

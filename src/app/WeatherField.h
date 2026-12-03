@@ -10,6 +10,11 @@ inline Vec operator*(Vec a,float b){return {a.x*b,a.y*b,a.z*b};}
 inline float Dot(Vec a,Vec b){return a.x*b.x+a.y*b.y+a.z*b.z;}
 inline float Len(Vec a){return std::sqrt(Dot(a,a));}
 inline float Smooth(float a,float b,float x){float t=std::clamp((x-a)/(b-a),0.f,1.f);return t*t*(3.f-2.f*t);}
+// Authored vertical boundary, relative to the permanent terrain horizon.
+inline constexpr float StormStart=110.f,StormFull=150.f,FlightCeiling=160.f;
+inline float Storm(float altitude){return Smooth(StormStart,StormFull,altitude);}
+inline float WindScale(float altitude){return 1.f+3.f*Storm(altitude);}
+inline float Rain(float groundRain,float altitude){return std::lerp(std::clamp(groundRain,0.f,1.f),1.f,Storm(altitude));}
 struct Settings {float radius=42.f,intensity=.18f;bool rain=false,snow=false;};
 struct Obstacle {Vec center,half;};
 struct Sample {Vec wind;float flutter{},gust{},weight{};};

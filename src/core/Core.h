@@ -109,6 +109,7 @@ struct FrameInput {
     uint32_t shuttleCondensationCount{};
     std::array<XMFLOAT4,24> shuttleCondensation{},shuttleCondensationTail{};
     float weatherPhysicalIntensity{}; // old 0..1 scale, extended to 2; shared CPU/GPU
+    float weatherRainEffective{-1.f},weatherStorm{}; // local authored atmospheric layer
     XMFLOAT3 weatherDrift{}; // integrated horizontal particle advection
     std::array<XMFLOAT4,24> fireflyFlights{}; // two independent 12-fly cohorts
     bool fireflyFlightsPrepared{};

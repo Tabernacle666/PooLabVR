@@ -735,8 +735,8 @@ float Halton(uint32_t index,uint32_t base){
             std::max(0.f,atmosphere.forestDew),drawForestInsects?std::max(0.f,atmosphere.forestInsects):0.f,xr.input.forestGroundY}:XMFLOAT4{};
         c.weatherPlayer={xr.input.head.p.x,xr.input.head.p.y,xr.input.head.p.z,atmosphere.center.y};
         c.weatherParams={betaSky?std::clamp(atmosphere.weatherRadius,3.f,112.f):0.f,
-            std::clamp(xr.input.weatherPhysicalIntensity,0.f,2.f),atmosphere.weatherRain>0.f?std::clamp(atmosphere.weatherRain,0.f,1.f):-std::clamp(atmosphere.weatherSnow,0.f,1.f),float(xr.input.weatherTime)};
-        c.weatherDrift={xr.input.weatherDrift.x,0.f,xr.input.weatherDrift.z,0.f};
+            std::clamp(xr.input.weatherPhysicalIntensity,0.f,2.f),xr.input.weatherRainEffective>0.f?std::clamp(xr.input.weatherRainEffective,0.f,1.f):atmosphere.weatherRain>0.f?std::clamp(atmosphere.weatherRain,0.f,1.f):-std::clamp(atmosphere.weatherSnow,0.f,1.f),float(xr.input.weatherTime)};
+        c.weatherDrift={xr.input.weatherDrift.x,0.f,xr.input.weatherDrift.z,xr.input.weatherStorm};
         for(size_t i=0;i<5;++i){c.weatherCenters[i]=atmosphere.weatherCenters[i];c.weatherHalves[i]=atmosphere.weatherHalves[i];}
         c.forestFogExtension=xr.input.forestFogExtension;
         if(solarSystem&&atmosphere.forestAtmosphere&&c.forestFogExtension.w!=0.f)

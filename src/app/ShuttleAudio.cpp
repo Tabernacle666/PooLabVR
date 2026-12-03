@@ -62,9 +62,10 @@ std::vector<int16_t> CruiseRattle(){
     }return samples;
 }
 std::vector<int16_t> GlassWater(){
-    std::vector<int16_t> samples(Rate/8u);uint32_t seed=0x71b3u;float n=0.f;
+    std::vector<int16_t> samples(Rate*65u/1000u);uint32_t seed=0x71b3u;float n=0.f;
     for(size_t i=0;i<samples.size();++i){const float t=float(i)/Rate;n=std::lerp(n,Noise(seed),.35f);
-        const float s=(.40f*n+.23f*Tone(1120.f-2800.f*t,t)+.10f*Tone(1810.f,t))*std::min(1.f,t*2200.f)*std::exp(-42.f*t);
+        // Broadband strike plus short damped panel modes, not a metallic bell.
+        const float s=(.46f*n+.25f*Tone(970.f,t)+.13f*Tone(1713.f,t)+.06f*Tone(2489.f,t))*std::min(1.f,t*3600.f)*std::exp(-78.f*t);
         samples[i]=int16_t(18000.f*std::clamp(s,-1.f,1.f));
     }return samples;
 }
@@ -103,7 +104,7 @@ struct ShuttleAudio::Mixer {
     std::array<Voice,MotorCount> motors{};
     std::array<Voice,6> impacts{};
     Voice ignition,cruise,rattle;
-    std::array<Voice,4> waterVoices{};
+    std::array<Voice,24> waterVoices{};
     std::vector<int16_t> cruiseLoop,cruiseRattle,water;
     float cruiseEnvelope_{};bool boost_{};uint32_t waterSerial_{};
     const FeedbackProfiles& profiles;
@@ -242,12 +243,12 @@ struct ShuttleAudio::Mixer {
         }
         if(waterSerial_!=pilot.CondensationSerial()){
             waterSerial_=pilot.CondensationSerial();
-            const auto& drop=pilot.CondensationImpact();
-            if(drop.strength>0.f){
+            for(const auto& drop:pilot.CondensationImpacts()){
+                if(drop.strength<=0.f)continue;
                 for(auto& voice:waterVoices)if(voice.source){
                     XAUDIO2_VOICE_STATE state{};voice.source->GetState(&state,XAUDIO2_VOICE_NOSAMPLESPLAYED);
                     if(state.BuffersQueued)continue;
-                    RawShot(voice,water,input.head,drop.position,.85f+.15f*drop.strength,.075f*drop.strength,6900.f);break;
+                    RawShot(voice,water,input.head,drop.position,1.28f-.46f*drop.strength,.095f*drop.strength,7200.f);break;
                 }
             }
         }

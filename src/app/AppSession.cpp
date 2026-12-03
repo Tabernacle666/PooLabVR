@@ -2213,6 +2213,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(betaMode){
         profile.RestoreAtmosphere(atmosphere);
         terrFlora->ConfigureFreeplay(atmosphere);
+        shuttle.SetFlightWeather(atmosphere.center.y,Weather::EffectiveIntensity(atmosphere.weatherIntensity,0.),atmosphere.weatherRain,0.);
         if(betaNight)shuttle.EnableNightTestLighting();
         const auto masterSpawn=BetaSpawn(*building);
         const auto parking=BetaFacadeSite(*building,*terrFlora,masterSpawn,20.f,true,3.5f,3.f);
@@ -2373,7 +2374,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     float previousSkyHour=atmosphere.skyHour;
     bool skyClockInitialized=false;
     double previousRainClock=0.;
-    float shuttleRainPhase=0.f;
     double weatherDriftX=0.,weatherDriftZ=0.;
     if(solarCalibration||shuttleCalibration||passageCalibration)calibration->StartSolarSystem();
     const auto sessionMode=LaunchSessionMode();
@@ -2937,17 +2937,16 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             // its phase or change the movement/wiper/audio sampling clocks.
             weatherIntensityClock+=weatherDt*double(atmosphere.weatherCycle);
             frame.input.weatherPhysicalIntensity=Weather::EffectiveIntensity(atmosphere.weatherIntensity,weatherIntensityClock);
-            const auto meanWind=Weather::MeanWind(frame.input.weatherPhysicalIntensity,frame.input.weatherTime);
+            const float altitude=frame.input.head.p.y-atmosphere.center.y;
+            frame.input.weatherStorm=Weather::Storm(altitude);
+            frame.input.weatherRainEffective=Weather::Rain(atmosphere.weatherRain,altitude);
+            shuttle.SetFlightWeather(atmosphere.center.y,frame.input.weatherPhysicalIntensity,atmosphere.weatherRain,frame.input.weatherTime);
+            const auto meanWind=Weather::MeanWind(frame.input.weatherPhysicalIntensity,frame.input.weatherTime)*Weather::WindScale(altitude);
             weatherDriftX+=double(meanWind.x)*rainDt;
             weatherDriftZ+=double(meanWind.z)*rainDt;
             frame.input.weatherDrift={float(weatherDriftX),0.f,float(weatherDriftZ)};
-            // Accumulate four discrete impacts, then complete the mechanical cycle.
-            // The phase is shared by both eyes and resets when rain stops.
-            if(atmosphere.weatherRain>0.f){
-                const float rate=shuttleRainPhase<4.f?(.5f+2.5f*std::clamp(atmosphere.weatherRain,0.f,1.f)):2.5f;
-                shuttleRainPhase=std::fmod(shuttleRainPhase+float(rainDt)*rate,7.f);
-            }else shuttleRainPhase=0.f;
-            frame.input.shuttleRainPhase=shuttleRainPhase;
+            // Four real canopy hits initiate the existing wiper animation.
+            frame.input.shuttleRainPhase=shuttle.Active()?shuttle.RainPhase():0.f;
             if(!exitInitiated)terrFlora->UpdateFireflyFlights(frame.input,world,*building);
             if(weatherAudio)weatherAudio->Update(frame.input,atmosphere,*terrFlora,*building,!exitInitiated);
             // Ownership starts with the first grip, not with a valid running

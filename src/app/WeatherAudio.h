@@ -205,7 +205,8 @@ public:
         const auto relative=[&](Weather::Vec delta){const auto p=P(delta);return XMFLOAT3{Dot(p,right),Dot(p,up),Dot(p,front)};};
         std::array<Weather::Obstacle,5> obstacles{};
         for(unsigned i=0;i<obstacles.size();++i)obstacles[i]={V4(a.weatherCenters[i]),V4(a.weatherHalves[i])};
-        const Weather::Settings settings{radius,std::clamp(input.weatherPhysicalIntensity,0.f,2.f),a.weatherRain>0.f,a.weatherSnow>0.f};
+        const float rain=input.weatherRainEffective>=0.f?input.weatherRainEffective:a.weatherRain;
+        const Weather::Settings settings{radius,std::clamp(input.weatherPhysicalIntensity,0.f,2.f),rain>0.f,a.weatherSnow>0.f};
         if(enabled&&input.focused){
             if(input.weatherTime>=nextSelection_||std::abs(radius-selectedRadius_)>.5f){
                 // Keep prior sources inside to allow a muffled exterior instead of silence.
@@ -242,7 +243,7 @@ public:
                     (blocked?.15f:1.f)/(1.f+.075f*distance)*a.windVolume;
             }
             const auto field=Weather::Evaluate(head,head,input.weatherTime,settings,obstacles);
-            const float speed=Weather::Len(field.wind);
+            const float speed=Weather::Len(field.wind)*Weather::WindScale(input.head.p.y-a.center.y);
             for(unsigned i=8;i<Count;++i){
                 auto& target=snapshot.targets[i];
                 const float sign=i==8?1.f:-1.f;
@@ -250,8 +251,8 @@ public:
                 target.direction=relative(dir);target.gust=field.gust;
                 target.kind=settings.rain?2u:1u;
                 target.brightness=input.forestExterior?1.f:.22f;
-                target.gain=(settings.rain?(.012f+.058f*std::sqrt(std::clamp(a.weatherRain,0.f,1.f))):std::min(.045f,.004f+.004f*speed))*
-                    (input.forestExterior?1.f:.10f)*(settings.rain?a.rainVolume:a.windVolume);
+                target.gain=(settings.rain?(.012f+.058f*std::sqrt(std::clamp(rain,0.f,1.f))):std::min(.045f,.004f+.004f*speed))*
+                    (input.forestExterior?1.f:.10f)*(settings.rain?a.rainVolume:a.windVolume)*(1.f+.45f*input.weatherStorm);
             }
         }
         // Never wait on the graphics thread. A missed update retains the prior snapshot.

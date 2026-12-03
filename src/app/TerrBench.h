@@ -637,8 +637,8 @@ public:
             if(c.weatherReady_&&c.atmosphere_&&input.forestExterior){
                 const auto& a=*c.atmosphere_;
                 for(unsigned kind=0;kind<3;++kind){
-                    if(kind==0&&a.weatherRain<=0.f)continue;
-                    if(kind==1&&a.weatherSnow<=0.f)continue;
+                    if(kind==0&&(input.weatherRainEffective>=0.f?input.weatherRainEffective:a.weatherRain)<=0.f)continue;
+                    if(kind==1&&(a.weatherSnow<=0.f||input.weatherRainEffective>0.f))continue;
                     const auto& source=c.weatherSources_[kind];
                     RenderObject object{};
                     object.current=object.previous=Pose{input.head.p};
