@@ -340,6 +340,30 @@ void StandardVrInput::TubeFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& tr
 bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT4X4& trackingToWorld){
     climbingOwnsFrame_=false;climbingLanded_=false;
     climbing_.BeginCameraFrame();
+    // Menu is handled after XR input mapping; apply the request at the
+    // beginning of the next valid frame before any seat/climbing owns the rig.
+    if(respawnPending_&&raw&&input.focused){
+        if(shuttle_)shuttle_->ReleaseForRespawn();
+        if(vehicles_)vehicles_->ReleaseForRespawn();
+        climbing_.ReleaseForRespawn();
+        shuttleSeatTransition_=shuttleReturn_=shuttleCancel_=false;
+        tubeInside_=tubeExitPending_=false;
+        betaPosture_=0;betaPostureOffset_=0.f;buildingGravity_=true;
+        if(building_)building_->ResetVrBody();
+        if(orbit_){orbit_->Suspend();orbit_->SetOrganicContext(false);}
+        SetInitialPose(*respawnPending_);respawnPending_.reset();
+        respawnGripLock_=true;
+        input.organicTubeMode=tubeEnabled_?1u:0u;
+        if(tubeEnabled_){
+            input.organicPortalCenter=tubePortal_;input.organicPortalToTube=tubePortalTransform_;
+            input.organicPortalYaw=tubePortalYaw_;
+            input.organicTubeTime=float(double(input.targetDisplayTime-tubeEpoch_)*1.e-9);
+        }
+        input.controlContext=ControlContext::Pedestrian;input.crossingCount=0;
+        SolarFrame(input,raw,trackingToWorld,{},false,false,0);
+        DiagnosticLine("beta_menu=respawn master_spawn\\r\\n");
+        return false;
+    }
     if(tubeEnabled_){
         if(!tubeEpoch_)tubeEpoch_=input.targetDisplayTime;
         input.organicTubeMode=tubeInside_?2u:1u;
@@ -364,10 +388,11 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     // locomotion can use this frame's thumbstick for turning or stance.
     const auto& controls=StandardVrActions();
     bool aboard=false,boardShuttle=false;
+    if(respawnGripLock_&&input.Analog(controls.grab,0)<.05f&&input.Analog(controls.grab,1)<.05f)respawnGripLock_=false;
     if(betaPostureEnabled_&&vehicles_&&solarSystem_&&(!shuttle_||!shuttle_->Active())){
         const auto walking=solarPassage_.TrackingToFrame(lastSolarRaw_);
         XMFLOAT4X4 before{};XMStoreFloat4x4(&before,walking);
-        const bool candidate=raw&&anchored_&&!vehicleInteractionBlocked_&&!climbing_.Active()&&
+        const bool candidate=raw&&anchored_&&!respawnGripLock_&&!vehicleInteractionBlocked_&&!climbing_.Active()&&
             (!orbit_||orbit_->Display().locked==OrbitControl::None);
         const auto head=raw?TransformPoint(raw->p,walking):solarPassage_.LocalHead();
         const bool shuttleNear=candidate&&shuttle_&&shuttle_->NearSeat(head,std::max(0.,lastSolarTime_));
@@ -414,7 +439,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
             const auto walking=solarPassage_.TrackingToFrame(lastSolarRaw_)*
                 XMMatrixTranslation(0.f,betaPostureOffset_,0.f);
             const auto head=TransformPoint(raw->p,walking);
-            const bool allow=buildingGravity_&&!vehicleInteractionBlocked_&&!anchorPending_&&!initialPosePending_&&
+            const bool allow=buildingGravity_&&!respawnGripLock_&&!vehicleInteractionBlocked_&&!anchorPending_&&!initialPosePending_&&
                 (!orbit_||orbit_->Display().locked==OrbitControl::None)&&
                 (!shuttle_||!shuttle_->NearSeat(head,std::max(0.,lastSolarTime_)));
             const auto result=climbing_.Step(input,*raw,controls.grab,controls.handPose,*building_,walking,allow,
@@ -456,7 +481,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     if(solarSystem_&&shuttle_&&!sessionTour_){
         const bool wasAboard=shuttle_->Active();
         const bool wasSeated=wasAboard&&shuttle_->SeatReached();
-        const bool nearSeat=betaPostureEnabled_&&raw&&anchored_&&
+        const bool nearSeat=betaPostureEnabled_&&raw&&anchored_&&!respawnGripLock_&&
             (!orbit_||orbit_->Display().locked==OrbitControl::None)&&
             shuttle_->NearSeat(TransformPoint(raw->p,solarPassage_.TrackingToFrame(lastSolarRaw_)),
                                std::max(0.,lastSolarTime_));

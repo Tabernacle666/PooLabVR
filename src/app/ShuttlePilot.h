@@ -91,6 +91,7 @@ public:
     void Reanchor(const Pose& previous,const Pose& head);
     bool ApplyCockpitCalibration(SolarPassage&,const Pose& previous,const Pose& current);
     void Publish(FXMMATRIX trackingToWorld,const FrameInput&);
+    void ReleaseForRespawn(){if(occupied_){if(SeatReached())parkedRoot_=modelToWorld_;Leave();}interaction_.ResetSeat();}
     bool Active() const noexcept {return occupied_;}
     bool Ready() const noexcept {return power_==Power::Running;}
     bool ConsumeIgnition() noexcept;

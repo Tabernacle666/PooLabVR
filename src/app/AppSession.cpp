@@ -2125,6 +2125,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(betaMode&&!terrFlora)Fail("BETA requires territorial flora");
     wchar_t betaNightValue[4]{};
     const bool betaNight=betaMode&&GetEnvironmentVariableW(L"OASIS_BETA_NIGHT",betaNightValue,4u)==1u&&betaNightValue[0]==L'1';
+    wchar_t betaSunValue[4]{};
+    const bool betaSun=betaMode&&!betaNight&&GetEnvironmentVariableW(L"OASIS_BETA_SUN",betaSunValue,4u)==1u&&betaSunValue[0]==L'1';
     const bool benchTest=IsBench(LaunchSessionMode());
     const bool coolpritTest=LaunchSessionMode()==SessionMode::Coolprit;
     const bool chokepointTest=LaunchSessionMode()==SessionMode::Chokepoint;
@@ -2461,7 +2463,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const int64_t now=QpcCounter();
         if(menuClick&&now-menuClick<=2*QpcFrequency()){
             stop.store(true,std::memory_order_relaxed);if(rtxVerbose)DiagnosticLine("rtx_stop_request source=vr_menu\r\n");menuClick=0;
-        }else{menuClick=now;if(mappings.OrganicInside())mappings.ExitOrganicTube();}
+        }else{
+            menuClick=now;
+            if(betaSpawn)mappings.RequestRespawn(*betaSpawn);
+            else if(mappings.OrganicInside())mappings.ExitOrganicTube();
+        }
     };
     int64_t benchOrigin=0,benchLastSubmit=0;
     uint64_t benchSubmitted=0,benchAttempts=0;
@@ -2856,11 +2862,22 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                             if(error<best){best=error;skyClock=t;}
                         }
                         DiagnosticLine("beta_night sky=black_interval_frozen\r\n");
+                    }else if(betaSun){
+                        // Freeze at the maximum actual solar elevation, using
+                        // the same analytic orbit/horizon as BETA night.
+                        float best=-std::numeric_limits<float>::max();
+                        for(unsigned i=0;i<4096u;++i){
+                            const double t=period*double(i)/4096.;
+                            const auto delta=Sub(OasisSunPosition(t),atmosphere.center);
+                            const float elev=delta.y/std::max(1.f,Length(delta));
+                            if(elev>best){best=elev;skyClock=t;}
+                        }
+                        DiagnosticLine("beta_sun sky=maximum_elevation_frozen\\r\\n");
                     }else if(profile.Effective(OrbitFeature::SkyHour))skyClock=phaseSeconds(atmosphere.skyHour);
                     skyClockInitialized=true;
-                }else if(!betaNight&&std::abs(atmosphere.skyHour-previousSkyHour)>.0001f){
+                }else if(!betaNight&&!betaSun&&std::abs(atmosphere.skyHour-previousSkyHour)>.0001f){
                     skyClock=std::floor(skyClock/period)*period+phaseSeconds(atmosphere.skyHour);
-                }else if(!betaNight&&source>=previousSkySource)skyClock+=(source-previousSkySource)*double(atmosphere.skyCycle);
+                }else if(!betaNight&&!betaSun&&source>=previousSkySource)skyClock+=(source-previousSkySource)*double(atmosphere.skyCycle);
                 previousSkySource=source;
                 frame.input.skyTime=skyClock;
                 atmosphere.skyHour=float(std::fmod(12.+24.*skyClock/period,24.));

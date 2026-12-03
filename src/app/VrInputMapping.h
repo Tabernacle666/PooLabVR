@@ -45,6 +45,8 @@ class StandardVrInput {
     unsigned betaPosture_{}; // standing, crouched, prone
     float betaPostureOffset_{};
     Pose initialPose_{};
+    std::optional<Pose> respawnPending_;
+    bool respawnGripLock_{};
     bool initialPosePending_{};
     bool locomotionFocused_{},anchored_{},anchorPending_{true},locomotionEnabled_{},heightAdjustEnabled_{};
     bool spectacleEnabled_{},trackingContinuous_{};
@@ -97,6 +99,7 @@ public:
     bool GravityEnabled()const noexcept{return buildingGravity_;}
     unsigned Posture()const noexcept{return betaPosture_;}
     void ApplyClimbingGloves(std::array<std::optional<Pose>,HandCount>& gloves)const{climbing_.ApplyGloves(gloves);}
+    void RequestRespawn(const Pose& pose)noexcept{respawnPending_=pose;}
     void SetInitialPose(const Pose& pose)noexcept{
         initialPose_=pose;initialPosePending_=anchorPending_=true;
     }

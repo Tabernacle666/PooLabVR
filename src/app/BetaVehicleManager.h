@@ -45,6 +45,7 @@ class BetaVehicleManager {
         virtual ~Slot()=default;
         virtual XMFLOAT3 SeatPosition()const=0;
         virtual bool Mounted()const=0;
+        virtual void LeaveSeat()=0;
         virtual bool Seated()const=0;
         virtual bool HandLampActive()const=0;
         virtual bool SupportsHandLamp()const=0;
@@ -105,6 +106,7 @@ class BetaVehicleManager {
         }
         XMFLOAT3 SeatPosition()const override{return session_.SeatPosition();}
         bool Mounted()const override{return session_.Mounted();}
+        void LeaveSeat()override{session_.LeaveSeat();}
         bool Seated()const override{return session_.Seated();}
         bool HandLampActive()const override{return session_.HandLampActive();}
         bool SupportsHandLamp()const override{if constexpr(requires{Session::SupportsHandLamp;})return Session::SupportsHandLamp;else return true;}
@@ -222,6 +224,7 @@ public:
     VehicleLab::BigRedTuning& BikeSettings(){return bikeTuning_;}
     VehicleLab::BigRedTelemetry BikeState()const{return slots_.size()<2?VehicleLab::BigRedTelemetry{}:slots_[1]->BigRedState();}
     VehicleLab::BigRedTelemetry BigRedState()const{return slots_.empty()?VehicleLab::BigRedTelemetry{}:slots_.front()->BigRedState();}
+    void ReleaseForRespawn(){if(rider_){rider_->LeaveSeat();rider_->Publish(poses_);rider_=nullptr;}releaseBeforeBoard_=true;}
     bool Mounted()const{return rider_!=nullptr;}
     VehicleLab::BigRedTelemetry RiderState()const{return rider_?rider_->BigRedState():VehicleLab::BigRedTelemetry{};}
     bool RiderBike()const{return slots_.size()>1&&rider_==slots_[1].get();}

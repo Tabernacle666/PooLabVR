@@ -388,6 +388,7 @@ public:
     }
     bool Previewing()const{return previews_[0].has_value()||previews_[1].has_value();}
     void ClearPreview(){previews_={};gripTravel_={};previousHands_={};nextSearch_={};}
+    void ReleaseForRespawn(){grips_={};ClearPreview();active_=falling_=rebase_=false;lastTime_=0.;lastTree_=0;pitch_=roll_=fallSpeed_=0.f;cameraProtected_=false;safeCamera_.reset();cameraWood_.clear();}
     bool Active()const{return active_;}
     XMFLOAT3 NominalLandedBody()const{return Add(body_,{0.f,1.20f,0.f});}
     void TrackingChanged(bool unknown){
