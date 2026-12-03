@@ -26,5 +26,5 @@ struct LaserSweep {
     std::array<XMFLOAT4,MaxPlanes> axes{};
     std::array<XMFLOAT4,MaxPlanes> limits{};
 };
-LaserSweep MakeLaserSweep(const LaserRay& previous,const LaserRay& current,float unitsPerMeter=1.f);
+LaserSweep MakeLaserSweep(const LaserRay& previous,const LaserRay& current,float unitsPerMeter=1.f,float kerfMeters=0.f);
 }

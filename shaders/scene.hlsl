@@ -593,8 +593,11 @@ float Visibility(float3 p,float3 n,Light light,uint index,uint opticalSample=Opt
         ray.TMax=clamp(-along+sqrt(max(0.f,disc))+0.0873786407f,0.0873786407f,ray.TMax);
     }
     const uint rayMask=slot>=0?2u:3u;
-    const bool useCut=CutRayActive();
     if(geometricSun)ray.TMax=SolarTraceLimit(ray.Origin,ray.Direction);
+    // Solar visibility reuses a small neighborhood of receiver samples.
+    // Keep exact cut tracing over that neighborhood, not the whole forest.
+    const float cutMargin=geometricSun?max(.10f,8.f*max(0.f,footprint)):0.f;
+    const bool useCut=CutRayRelevant(ray,CutRayActive(),cutMargin);
     if(sun)OpticalCount(opticalSample,0u);
     // 0: adaptive two-anchor visibility, 1: original exact per-fragment DXR,
     // 2: diagnostic bypass only; 3: LOW 4x4 surface-validated prepass.
@@ -657,7 +660,7 @@ float MicroVisibility(float3 p,float3 geometricNormal,Light source,float3 l,floa
     ray.Direction=delta/max(lengthToSource,1.e-6f);
     ray.TMin=.0005f;ray.TMax=lengthToSource-source.parameters.y;
     if(ray.TMax<=ray.TMin)return 1.f;
-    const bool useCut=CutRayActive();
+    const bool useCut=CutRayRelevant(ray,CutRayActive());
     RaytracingAccelerationStructure scene=ResourceDescriptorHeap[TLAS];
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH|RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
     OpticalCount(sampleIndex,39u);

@@ -759,7 +759,8 @@ Graphics::Impl::CutDispatch Graphics::Impl::PrepareCutDispatch(Frame& f,const XR
     result.step=stepAddress;
     result.overlay=write(&draw,sizeof(draw));
     const auto sweep=!sphereProxy&&xr.laserCut&&xr.basaltRay&&cutRange.firstWall!=Invalid?
-        MakeLaserSweep(xr.previousLaserRay.value_or(*xr.basaltRay),*xr.basaltRay,units):LaserSweep{};
+        MakeLaserSweep(xr.previousLaserRay.value_or(*xr.basaltRay),*xr.basaltRay,units,
+            cutDustOnly?.003f:0.f):LaserSweep{};
     if(cutRange.count&&(runProjectiles||sweep.count)){
         struct CutParameters{
             uint32_t original,scratchRead,scratchWrite,reserved0,reserved1,stateRead,stateWrite,impacts;

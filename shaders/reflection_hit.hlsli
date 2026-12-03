@@ -169,6 +169,7 @@ float3 ReflectedHitRadiance(uint instanceIndex,uint primitive,uint geometry,floa
    opaque receivers in the current eye and invocation wave. No history or
    extra dispatch. The caller still evaluates its own BRDF and environment. */
 float4 TraceReflectionIncident(RayDesc ray,bool useCut,float pixelWidth,float coneAngle,uint opticalSample){
+    useCut=CutRayRelevant(ray,useCut);
     OpticalCount(opticalSample,5u);
     RaytracingAccelerationStructure scene=ResourceDescriptorHeap[TLAS];
     RayQuery<RAY_FLAG_NONE> query;
@@ -209,7 +210,9 @@ float4 SharedReflectionIncident(RayDesc ray,bool useCut,uint receiver,uint mater
     float coneSpread,float footprintPixels,bool opaque,uint opticalSample){
     // Derivatives were evaluated by the caller; helpers have no color output.
     if(IsHelperLane())return float4(0.f,0.f,0.f,-1.f);
-    // Smooth/narrow lobes, transparent media and cuts retain independent traces.
+    // Independent cut traces are restricted to rays intersecting the actual cut source.
+    useCut=CutRayRelevant(ray,useCut);
+    // Smooth/narrow lobes, transparent media and relevant cuts retain independent traces.
     if(useCut||!opaque||receiver==0xffffffffu||roughness<.15f||footprintPixels<8.f||
         pixelWidth<=0.f||!isfinite(pixelWidth)||!isfinite(coneSpread)||
         !all(isfinite(ray.Origin))||!all(isfinite(ray.Direction)))

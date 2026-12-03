@@ -25,13 +25,13 @@ double HullDot(HullPoint a,HullPoint b){
 }
 }
 
-LaserSweep MakeLaserSweep(const LaserRay& previousRay,const LaserRay& currentRay,float unitsPerMeter){
+LaserSweep MakeLaserSweep(const LaserRay& previousRay,const LaserRay& currentRay,float unitsPerMeter,float kerfMeters){
     const auto anchor=unitsPerMeter==1.f?XMFLOAT3{}:currentRay.origin;
     const auto toMeters=[&](XMFLOAT3 p){return Scale(Sub(p,anchor),1.f/unitsPerMeter);};
     const LaserRay previous{toMeters(previousRay.origin),toMeters(previousRay.end)};
     const LaserRay current{toMeters(currentRay.origin),toMeters(currentRay.end)};
     // A human-scale kerf remains discernible against a full-sized facade.
-    const float halfWidth=unitsPerMeter<1.f?.05f:.02f;
+    const float halfWidth=kerfMeters>0.f?.5f*kerfMeters:(unitsPerMeter<1.f?.05f:.02f);
     constexpr double planeEpsilon=1.e-8;
     const auto oldDirection=Unit(Sub(previous.end,previous.origin));
     const auto newDirection=Unit(Sub(current.end,current.origin));

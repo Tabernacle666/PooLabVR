@@ -42,6 +42,18 @@ bool CutRayIntersects(RayDesc ray,float distance,float3 lower,float3 upper){
     return enter<=leave;
 }
 
+// A BETA lamp cut must not turn off the native optical optimizations for
+// the entire world. For all other modes keep the original global policy.
+// Include the immutable root (including wall cells) and the receiver
+// footprint margin: both old DXR geometry and new cut surfaces live there.
+bool CutRayRelevant(RayDesc ray,bool active,float padding=0.f){
+    if(!active)return false;
+    if(cutSourceRange.z==0u)return true;
+    StructuredBuffer<CutRayNode> nodes=ResourceDescriptorHeap[cutGeometry.y];
+    const CutRayNode root=nodes[cutGeometry.z];
+    return CutRayIntersects(ray,ray.TMax,root.lower-padding,root.upper+padding);
+}
+
 bool IntersectCutFace(RayDesc ray,CutTriangle face,out float distance,out float2 barycentrics){
     const float3 edge=face.b.position-face.a.position,side=face.c.position-face.a.position;
     const float3 crossRay=cross(ray.Direction,side);
