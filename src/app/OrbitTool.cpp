@@ -176,14 +176,21 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"bike_volumeY3",0.f,500.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::volumeY3},
     {"bike_lens_gain",0.f,1200.f,25.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::headlampLensGain},
     {"bike_wheelie_cg_height",.45f,1.15f,.01f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::wheelieCgHeight},
+    {"ShipAngleL",-40.f,40.f,1.f},
+    {"ShipAngleR",-40.f,40.f,1.f},
+    {"ShipDeadZone",0.f,45.f,1.f},
+    {"ShipReactor",0.f,125.f,5.f},
+    {"ShipFanRpm",12.f,120.f,1.f},
+    {"ShipFanRise",1.f,50.f,1.f},
+    {"ShipFlames",30.f,70.f,1.f},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
 
 bool IsBikeTool(OrbitFeature f){return f>=OrbitFeature::BikeIdle&&f<=OrbitFeature::BikeWheelieCg;}
 const VehicleLab::BigRedTuning& VehicleFactory(OrbitFeature f){return IsBikeTool(f)?VehicleLab::FactoryBike:VehicleLab::FactoryBigRed;}
-bool IsShuttleTool(OrbitFeature f){return f>=OrbitFeature::ShuttleJetMin&&f<=OrbitFeature::ShuttleFactory;}
-unsigned ShuttleIndex(OrbitFeature f){return uint32_t(f)-uint32_t(OrbitFeature::ShuttleJetMin);}
+bool IsShuttleTool(OrbitFeature f){return (f>=OrbitFeature::ShuttleJetMin&&f<=OrbitFeature::ShuttleFactory)||(f>=OrbitFeature::ShipAngleL&&f<=OrbitFeature::ShipFlames);}
+unsigned ShuttleIndex(OrbitFeature f){return f>=OrbitFeature::ShipAngleL?31u+uint32_t(f)-uint32_t(OrbitFeature::ShipAngleL):uint32_t(f)-uint32_t(OrbitFeature::ShuttleJetMin);}
 bool IsPortalFilm(OrbitFeature f){return f>=OrbitFeature::PortalOpacity&&f<=OrbitFeature::PortalTintB;}
 bool RawPortalValue(OrbitFeature f){return f==OrbitFeature::PortalRefraction||f==OrbitFeature::PortalPattern||f==OrbitFeature::PortalRippleDuration;}
 bool IsMicroChoice(OrbitFeature feature){return feature>=OrbitFeature::MicroFireflyMode&&feature<=OrbitFeature::MicroOtherMode;}
@@ -1074,7 +1081,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
             if(!count)break;
             if(IsShuttleTool(feature)&&shuttle_){
                 const unsigned i=ShuttleIndex(feature);
-                if(i<30u)shuttle_->ToolEdit(i,direction*count,false);
+                if(i!=30u)shuttle_->ToolEdit(i,direction*count,false);
             }else if(feature==OrbitFeature::ExitVehicle){
                 const int live=VehicleInteraction::ExitMilliseconds();
                 const auto& setting=Definition(feature);

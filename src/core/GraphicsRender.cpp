@@ -747,6 +747,7 @@ float Halton(uint32_t index,uint32_t base){
             uint32_t(std::lround(100.f*atmosphere.forestBarkSpecular)),
             betaSky?uint32_t(std::lround(100.f*std::clamp(atmosphere.forestFogAltitude,0.f,4.f))):0u,0u};
         c.lightbeamOptics=visualFrame.lightbeamOptics;c.lightbeamAim=visualFrame.lightbeamAim;
+        c.shuttleLampRange.z=visualFrame.shuttleAirImpurity;
         std::memcpy(c.lightbeamHeat,visualFrame.lightbeamHeat.data(),sizeof(c.lightbeamHeat));
         if(betaSky){
             c.shuttleRainCycle={xr.input.shuttleRainPhase,0.f,0.f,0.f};

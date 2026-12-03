@@ -318,8 +318,9 @@ float3 ShuttleCrt(Surface surface,float2 uv,float2 uv1,uint packed){
         else if(selected==9u)label=uint4(0x4d414c46u,0x0053454du,0x00000000u,0x00000000u);
         else if(selected==10u)label=uint4(0x49424148u,0x4c434154u,0x554e2045u,0x00005449u);
         else if(selected==11u)label=uint4(0x52414850u,0x4e205345u,0x00544955u,0x00000000u);
+        else if(selected==12u)label=uint4(0x20524941u,0x55504d49u,0x59544952u,0u);
         ink+=amber*Word(p,float2(12,68),label,2.2);
-        if(selected>=9u&&selected<=11u){
+        if(selected>=9u&&selected<=12u){
             const float fraction=selected==9u?saturate((float(value)-30.f)/40.f):saturate(float(value)/100.f);
             if(p.y>=88.f&&p.y<92.f&&p.x>=12.f&&p.x<244.f)ink+=inkColor*(p.x<12.f+232.f*fraction?.8f:.12f);
         }
@@ -335,7 +336,7 @@ float3 ShuttleCrt(Surface surface,float2 uv,float2 uv1,uint packed){
             else if(selected==7u)unit=uint4(0x00000053u,0x00000000u,0x00000000u,0x00000000u);
             else if(selected==8u)unit=uint4(0x0030312fu,0x00000000u,0x00000000u,0x00000000u);
             else if(selected==9u)unit=uint4(0x00000058u,0x00000000u,0x00000000u,0x00000000u);
-            else if(selected>=10u&&selected<=11u)unit=uint4(0x00000025u,0x00000000u,0x00000000u,0x00000000u);
+            else if(selected>=10u&&selected<=12u)unit=uint4(0x00000025u,0x00000000u,0x00000000u,0x00000000u);
             ink+=inkColor*Word(p,float2(86,98),unit,1.65);
             ink+=inkColor*.6*Word(p,float2(143,99),uint4(0x43495453u,0x0047204bu,0x00000000u,0x00000000u),1.7);
         }

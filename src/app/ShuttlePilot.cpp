@@ -65,7 +65,7 @@ const auto Centre=Vaisseaux::CentreOfMass(Vaisseaux::Lunaire::DryKg,Vaisseaux::L
                                          Vaisseaux::Lunaire::FuelCapacityKg,Vaisseaux::Lunaire::FuelCentreMetres);
 }
 
-std::array<ShuttlePilot::PersistentSetting,19> ShuttlePilot::PersistentSettings() noexcept {
+std::array<ShuttlePilot::PersistentSetting,20> ShuttlePilot::PersistentSettings() noexcept {
     return {{{"angle_g",offset_[0],-40,40},{"angle_d",offset_[1],-40,40},{"zone_neutre",deadZone_,0,45},
              {"couleur",theme_,0,int(Vaisseaux::Lunaire::Themes.size())-1},
              {"reacteurs",reactorLimit_,0,125},{"helices_rpm",fanRpmSteps_,12,120},
@@ -74,7 +74,7 @@ std::array<ShuttlePilot::PersistentSetting,19> ShuttlePilot::PersistentSettings(
              {"helices_volume_min",mix_[2],0,100},{"helices_volume_max",mix_[3],0,100},
              {"impacts_volume",mix_[4],0,100},{"ignition_volume",mix_[5],0,100},
              {"poussiere_densite",mix_[6],0,100},{"exterieur_volume",mix_[7],0,100},
-             {"flammes_visuelles",flameVisual_,30,70},{"habitacle_nuit",nightTrim_,0,100},{"phares_nuit",nightHeadlights_,0,100}}};
+             {"flammes_visuelles",flameVisual_,30,70},{"habitacle_nuit",nightTrim_,0,100},{"phares_nuit",nightHeadlights_,0,100},{"air_impurity_pct",airImpurity_,0,100}}};
 }
 
 void ShuttlePilot::ApplyPropulsionSettings() {
@@ -216,9 +216,10 @@ void ShuttlePilot::AdjustSettings(const FrameInput& input,const VrInputActions& 
     if(!stickLatched_&&std::max(std::abs(move.x),std::abs(move.y))>=StickEngage){
         stickLatched_=true;
         if(std::abs(move.y)>std::abs(move.x)){
-            const int count=int(Setting::Count);
-            const int row=(int(setting_)+(move.y>0.f?count-1:1))%count;
-            setting_=Setting(row);
+            constexpr std::array live{Setting::Calibrate,Setting::Seat,Setting::Color,Setting::NightTrim,Setting::NightHeadlights,Setting::AirImpurity};
+            const int count=int(live.size());
+            const int row=int(std::find(live.begin(),live.end(),setting_)-live.begin());
+            setting_=live[(row+(move.y>0.f?count-1:1))%count];
         }else{
             const int step=move.x>0.f?1:-1;
             switch(setting_){
@@ -242,6 +243,7 @@ void ShuttlePilot::AdjustSettings(const FrameInput& input,const VrInputActions& 
                 case Setting::FlameVisual:flameVisual_=std::clamp(flameVisual_+step,30,70);break;
                 case Setting::NightTrim:nightTrim_=std::clamp(nightTrim_+5*step,0,100);break;
                 case Setting::NightHeadlights:nightHeadlights_=std::clamp(nightHeadlights_+5*step,0,100);break;
+                case Setting::AirImpurity:airImpurity_=std::clamp(airImpurity_+step,0,100);break;
                 default:break;
             }
             ApplyPropulsionSettings();
@@ -379,7 +381,9 @@ void ShuttlePilot::ReadOptions(const FrameInput& input,const VrInputActions& act
     settingsDirty_=menuChanged_=true;
 }
 
+namespace {constexpr std::array<unsigned,7> ShipDevSlots{0,1,2,4,5,6,16};constexpr std::array<int,7> ShipDevDefaults{0,0,10,100,77,8,30};}
 int ShuttlePilot::ToolValue(unsigned i) const{
+    if(i>=31u&&i<38u)return const_cast<ShuttlePilot*>(this)->PersistentSettings()[ShipDevSlots[i-31u]].value;
     if(i<8u)return mix_[i];
     if(i==8u||i==11u)return int(optionCue_);
     if(i==9u||i==10u)return profiles_.Value(false,optionCue_,int(i-9u));
@@ -389,6 +393,7 @@ int ShuttlePilot::ToolValue(unsigned i) const{
     return 0;
 }
 int ShuttlePilot::ToolFactory(unsigned i) const{
+    if(i>=31u&&i<38u)return factoryReady_?factorySettings_[ShipDevSlots[i-31u]]:ShipDevDefaults[i-31u];
     if(i<8u)return factoryReady_?factorySettings_[8u+i]:DefaultMix[i];
     if(i==9u||i==10u)return profiles_.FactoryValue(false,optionCue_,int(i-9u));
     if(i>=12u&&i<=18u)return profiles_.FactoryValue(true,optionCue_,int(i-12u));
@@ -401,7 +406,11 @@ const char* ShuttlePilot::ToolName(unsigned i) const{
     return "";
 }
 void ShuttlePilot::ToolEdit(unsigned i,int steps,bool reset){
-    if(i<8u){
+    if(i>=31u&&i<38u){
+        auto option=PersistentSettings()[ShipDevSlots[i-31u]];
+        const int next=std::clamp(reset?ToolFactory(i):option.value+steps*(i==34u?5:1),option.min,option.max);
+        if(next!=option.value){option.value=next;ApplyPropulsionSettings();settingsDirty_=true;}
+    }else if(i<8u){
         const int lo=i==1u||i==3u?mix_[i-1u]:0;
         const int hi=i==0u||i==2u?mix_[i+1u]:100;
         const int next=std::clamp(reset?ToolFactory(i):mix_[i]+5*steps,lo,hi);
@@ -810,6 +819,7 @@ uint32_t ShuttlePilot::DisplayData(uint32_t page) const noexcept {
             case Setting::FlameVisual:value=flameVisual_;break;
             case Setting::NightTrim:value=nightTrim_;break;
             case Setting::NightHeadlights:value=nightHeadlights_;break;
+            case Setting::AirImpurity:value=airImpurity_;break;
             default:break;
         }
         const uint32_t state=power_==Power::Running?21u:uint32_t(heldFraction_*20.f);

@@ -16,7 +16,7 @@ class ShuttlePilot {
 public:
     static constexpr uint32_t PropulsorCount=uint32_t(Vaisseaux::Lunaire::Mounts.size());
     enum class Setting : uint32_t {
-        LeftAngle,RightAngle,DeadZone,Color,Calibrate,ReactorLimit,FanRpm,FanRise,Seat,FlameVisual,NightTrim,NightHeadlights,Count
+        LeftAngle,RightAngle,DeadZone,Color,Calibrate,ReactorLimit,FanRpm,FanRise,Seat,FlameVisual,NightTrim,NightHeadlights,AirImpurity,Count
     };
 
     enum class Mixer : uint32_t {JetMin,JetMax,FanMin,FanMax,DustImpact,Ignition,DustDensity,Exterior,Count};
@@ -33,6 +33,7 @@ public:
     float FlameVisual() const noexcept {return .1f*flameVisual_;}
     float NightTrim() const noexcept {return .01f*nightTrim_;}
     float NightHeadlights() const noexcept {return .01f*nightHeadlights_;}
+    float AirImpurity() const noexcept {return .01f*airImpurity_;}
     uint32_t Craft() const noexcept {return uint32_t(craft_);}
     bool LightbeamVision() const noexcept {return Active()&&AvionicsOn()&&optionPage_==OptionPage::Lightbeam;}
     bool LightbeamOptics() const noexcept {return Active()&&AvionicsOn()&&optionPage_==OptionPage::Optics;}
@@ -134,7 +135,7 @@ private:
     std::array<int,2> offset_{};
     int deadZone_{10};
     int reactorLimit_{100},fanRpmSteps_{77},fanRiseTenths_{8},seat_{8};
-    int flameVisual_{30},nightTrim_{35},nightHeadlights_{100};
+    int flameVisual_{30},nightTrim_{35},nightHeadlights_{100},airImpurity_{10};
     // Separate airframes share the original flight controls and propulsion model.
     int craft_{1};
     float seatPosition_{8.f};
@@ -142,16 +143,16 @@ private:
     int theme_{};
     std::filesystem::path settingsPath_;
     bool settingsDirty_{};
-    std::array<int,19> factorySettings_{};
+    std::array<int,20> factorySettings_{};
     bool factoryReady_{};
     float dustTravel_{};
     std::array<int,2> rotorDirection_{};
     uint32_t rotorReversals_{};
     struct PersistentSetting {const char* key;int& value;int min,max;};
-    std::array<PersistentSetting,19> PersistentSettings() noexcept;
+    std::array<PersistentSetting,20> PersistentSettings() noexcept;
     void ApplyPropulsionSettings();
     void OverwriteFactory();
-    Setting setting_{Setting::DeadZone};
+    Setting setting_{Setting::Calibrate};
     bool stickLatched_{};
     std::array<bool,2> aligned_{};
     std::array<float,2> brake_{};

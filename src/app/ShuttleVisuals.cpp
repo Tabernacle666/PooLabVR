@@ -370,6 +370,7 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
         XMMatrixTranslation(parking.x,parking.y,parking.z)*oasisToCosmos);
     // In road mode the same constant carries the hull's world-space lateral
     // axis and the full horizontal opening; SEEK keeps its original reticle.
+    scene.shuttleAirImpurity=pilot.AirImpurity();
     const auto roadRight=Unit(TransformDirection({0.f,0.f,1.f},root));
     if(!pilot.LightbeamActive())scene.lightbeamAim={roadRight.x,roadRight.y,roadRight.z,pilot.RoadWidth()};
     const auto seekTarget=pilot.BeamWorldLocked()?pilot.BeamTarget():TransformPoint({pilot.BeamFocus(),0,0},root);

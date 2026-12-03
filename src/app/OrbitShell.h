@@ -238,7 +238,15 @@ inline constexpr Entry shuttleMaterials[]={
     {"OPACITY",F::ShuttleMaterialOpacity,0,200,5,100,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"}};
 inline constexpr Entry shuttleFactory[]={
     {"SAVE FACTORY",F::ShuttleFactory,0,1,1,0,Overview,"SET TWICE 4 SEC","TOUS PROFILS",""}};
-inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry},{"MOTO",bike,Geometry},{"SHIP MIX",shuttleMix,Overview},{"SHIP AUDIO",shuttleAudio,Overview},{"SHIP HAPTICS",shuttleHaptic,Overview},{"MATERIALS",shuttleMaterials,Overview},{"SHIP FACTORY",shuttleFactory,Overview}};
+inline constexpr Entry shipDev[]={
+    {"ANGLE G",F::ShipAngleL,-40,40,1,0,Overview,"VAISSEAU","REGLAGE DEV","DEG"},
+    {"ANGLE D",F::ShipAngleR,-40,40,1,0,Overview,"VAISSEAU","REGLAGE DEV","DEG"},
+    {"ZONE NEUTRE",F::ShipDeadZone,0,45,1,10,Overview,"VAISSEAU","REGLAGE DEV","%"},
+    {"REACTEURS",F::ShipReactor,0,125,5,100,Overview,"VAISSEAU","REGLAGE DEV","%"},
+    {"ROTOR RPM X50",F::ShipFanRpm,12,120,1,77,Overview,"VAISSEAU","REGLAGE DEV",""},
+    {"MONTEE X0.1 S",F::ShipFanRise,1,50,1,8,Overview,"VAISSEAU","REGLAGE DEV",""},
+    {"FLAMMES X0.1",F::ShipFlames,30,70,1,30,Overview,"VAISSEAU","REGLAGE DEV",""}};
+inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry},{"MOTO",bike,Geometry},{"SHIP MIX",shuttleMix,Overview},{"SHIP AUDIO",shuttleAudio,Overview},{"SHIP HAPTICS",shuttleHaptic,Overview},{"MATERIALS",shuttleMaterials,Overview},{"SHIP FACTORY",shuttleFactory,Overview},{"SHIP DEV",shipDev,Overview}};
 struct Root {const char* label;std::span<const Group> groups;Visual visual;};
 inline constexpr Root roots[]={{"PERFORMANCE",perfGroups,Dial},{"GRAPHICS",graphicsGroups,Optical},{"WEATHER",weatherGroups,Weather},{"EDITOR",editorGroups,Geometry},{"FAUNE",faunaGroups,Spatial},{"VEHICLES",vehicleGroups,Geometry},{"FLORE",floraGroups,Spatial},{"GAMEPLAY",gameplayGroups,Overview}};
 class Shell {

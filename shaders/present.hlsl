@@ -753,19 +753,23 @@ Present Tonemap(Out i){
         const float tone=forestFogStyle.x;
         const float grey=lerp(lerp(.018f,.075f,tone),lerp(.13f,.68f,tone),daylight)*SkyAmbient();
         color=lerp(color,grey.xxx,opacity);
-        // Bounded, near-field scatter from the two narrow roof beams. The
-        // opaque scene depth clips the interval; no volumetric pass/grid.
-        [branch]if(shuttleLamp[0].w+shuttleLamp[1].w>0.f){
-            const float endBeam=min(segmentMeters,max(shuttleLampRange.x,shuttleLampRange.y));
-            float scatter=0.f;
-            [unroll]for(uint j=0u;j<4u;++j){
-                const float d=endBeam*(float(j)+.5f)/4.f;
-                const float3 p=origin+direction*d;
-                const float h=abs(max(0.f,p.y-forestAtmosphere.w)-fogAltitude);
-                scatter+=ShuttleLampAt(p)/(1.f+.30f*h*h);
-            }
-            color+=float3(.72f,.85f,1.f)*min(.55f,.055f*endBeam*forestAtmosphere.x*scatter);
+    }
+    // Sky pixels have no opaque depth. Clip to the existing finite lamp reach
+    // instead; air scattering is independent of forest fog and altitude.
+    [branch]if(fixedWorld&&shuttleLamp[0].w+shuttleLamp[1].w>0.f){
+        const float endBeam=min(distance,max(shuttleLampRange.x,shuttleLampRange.y));
+        float scatter=0.f;
+        const float fogAltitude=float(forestFogBinding.z)*.01f;
+        [unroll]for(uint j=0u;j<4u;++j){
+            // Nonuniform quadrature resolves near lamps without a new pass.
+            const float a=float(j)*.25f,b=float(j+1u)*.25f;
+            const float lo=endBeam*a*a,hi=endBeam*b*b;
+            const float3 p=eye[i.view].xyz+fieldRay*(.5f*(lo+hi));
+            const float h=abs(max(0.f,p.y-forestAtmosphere.w)-fogAltitude);
+            const float density=.35f*shuttleLampRange.z+forestAtmosphere.x/(1.f+.30f*h*h);
+            scatter+=ShuttleLampAt(p)*density*(hi-lo);
         }
+        color+=float3(.72f,.85f,1.f)*min(.55f,.22f*scatter);
     }
     [branch]if(fixedWorld&&microInfo.x!=0u)color+=MicroFogScatter(eye[i.view].xyz,fieldRay,distance);
     [branch]if(fixedWorld&&forestFogBinding.w!=0u)
