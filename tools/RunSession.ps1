@@ -1,7 +1,8 @@
-param([switch]$Build, [string]$Mode = 'cosmos', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night,[switch]$Sun)
+param([switch]$Build, [string]$Mode = 'cosmos', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night,[switch]$Sun,[switch]$Mg2Review)
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Mode)) { $Mode = 'cosmos' }
 $Mode = $Mode.ToLowerInvariant()
+if ($Mg2Review -and ($Mode -ne 'beta' -or !$Sun -or $Night)) {throw 'MG2 review requires beta sun mg2'}
 if ($Mode -notin @('cosmos','foret','bureau','hall','loop','walk','sun','prism','lod','bench','benchroof','terr','coolprit','chokepoint','target','beta')) {
     Write-Host 'Usage: pull_compile_run.bat ou run.bat cosmos|foret|bureau|loop|walk|sun|prism|lod|bench|benchroof|terr|coolprit|chokepoint|target|beta'
     exit 2
@@ -95,6 +96,7 @@ try {
     if ($Mode -in @('loop','walk','prism','lod','bench','benchroof','terr','coolprit','chokepoint') -and $env:OASIS_SOURCE_DIRTY -ne '0') { throw 'Loop refuse : sources modifiees. Committer avant le diagnostic.' }
     $env:OASIS_BETA_NIGHT = if ($Night -and $Mode -eq 'beta') {'1'} else {'0'}
     $env:OASIS_BETA_SUN = if ($Sun -and !$Night -and $Mode -eq 'beta') {'1'} else {'0'}
+    $env:OASIS_BETA_MG2_REVIEW = if ($Mg2Review) {'1'} else {'0'}
     $env:OASIS_SESSION_MODE = $Mode
     $env:OASIS_RTX_VERBOSE = if ($VerboseRtx) {'1'} else {'0'}
     $env:OASIS_RTX_TIMELINE = if ($rtxProfile -eq 'timeline') {'1'} else {'0'}
@@ -104,7 +106,7 @@ try {
     New-Item -ItemType Directory -Force -Path $env:OASIS_BAKE_CACHE | Out-Null
     if ($Mode -in @('target','beta')) {
         # Free play: no diagnostic directory, automatic capture or session commit.
-        if ($Mode -eq 'beta') {
+        if ($Mode -eq 'beta' -and !$Mg2Review) {
             $book = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle book
             $env:OASIS_FABLES_ASSET = $book.Model
             $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
@@ -119,6 +121,10 @@ try {
             $env:OASIS_BASALT_LOG = Join-Path $repo '.oasis-local\basalt-latest.log'
             Set-Content -LiteralPath $env:OASIS_BASALT_LOG -Encoding UTF8 -Value "basalt_session revision=$($env:OASIS_SOURCE_REVISION) checkout=$checkoutRevision"
             Remove-Item Env:OASIS_ARCHITECTURAL_BENCH, Env:OASIS_EXPORT_ARCHITECTURE -ErrorAction SilentlyContinue
+        }
+        if ($Mg2Review) {
+            Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIGRED_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue
+            Write-Host 'MG2 TERRITORY 01: isolated rooftop reference; collective continental source pending.'
         }
         $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive') -Wait -PassThru
         exit $process.ExitCode

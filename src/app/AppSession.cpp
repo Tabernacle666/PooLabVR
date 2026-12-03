@@ -2111,6 +2111,12 @@ void InstallBetaRockstar(SceneData& scene,WorldRegistry& world,const BuildingCam
     DiagnosticLine(line);
 }
 
+// Review mode is separate from automated diagnostics and normal BETA.
+bool BetaMg2Review(){
+    wchar_t value[4]{};
+    return LaunchSessionMode()==SessionMode::Beta&&GetEnvironmentVariableW(L"OASIS_BETA_MG2_REVIEW",value,4u)==1u&&value[0]==L'1';
+}
+
 // Same physical endpoint as CHOKEPOINT, without its scripted pose or timing.
 Pose BetaSpawn(const BuildingCampus& building){
     const auto& master=building.MasterSpawn();
@@ -2142,6 +2148,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool automated=automatedDlss||sphereDiagnostic;
     const bool targetMode=LaunchSessionMode()==SessionMode::Target;
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
+    const bool mg2Review=BetaMg2Review();
     if((targetMode||betaMode)&&(!scene.solarSystem||!building||!shuttleAssets||automated))Fail("Target/BETA requires OASIS campus and shuttle");
     if(betaMode&&!terrFlora)Fail("BETA requires territorial flora");
     wchar_t betaNightValue[4]{};
@@ -2197,7 +2204,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }
     const auto city=CityAtmosphere();
     atmosphere.organicPortalEnabled=betaNight;
-    OrbitTool orbit(profile,logo,atmosphere.density);
+    OrbitProfile reviewProfile(std::wstring{});
+    OrbitTool orbit(mg2Review?reviewProfile:profile,logo,atmosphere.density);
+    if(mg2Review)orbit.SetMg2Review();
     if(building)orbit.SetBuilding(&building->Pilot());
     mappings.SetBuilding(buildingLoop?nullptr:building);
     mappings.SetBetaPosture(betaMode);
@@ -2209,7 +2218,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(!automated&&!buildingLoop&&!sunTest&&!prismTest)mappings.SetOrbitTool(&orbit);
     const auto profileFolder=profile.LocalFile().empty()?std::filesystem::path(config).parent_path()/".oasis-local":
         profile.LocalFile().parent_path();
-    if(!automated)orbit.LoadHaptics(profile.StorageFile().empty()?profileFolder:profile.StorageFile().parent_path());
+    if(!automated&&!mg2Review)orbit.LoadHaptics(profile.StorageFile().empty()?profileFolder:profile.StorageFile().parent_path());
     if(!passageCalibration&&!mappings.LoadConfiguration(config,automated?std::filesystem::path{}:profileFolder/"controls.ini"))
         DiagnosticLine("controls_ini=locomotion_usine\r\n");
     if(!automated)shuttle.LoadSettings(profileFolder/"shuttle.ini");
@@ -2222,10 +2231,24 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         contributions=shuttleContribution->Bind();
     }
     if(betaMode){
-        profile.RestoreAtmosphere(atmosphere);
+        if(!mg2Review)profile.RestoreAtmosphere(atmosphere);
+        else{
+            atmosphere.treeDensity=1.f;atmosphere.treeReach=112.f;
+            atmosphere.firShare=atmosphere.spruceShare=0.f;
+            atmosphere.broadleafFullness=0.f;atmosphere.broadleafBladeSize=1.f;
+            atmosphere.broadleafRegression=0.f;atmosphere.randomGreen=.45f;
+            atmosphere.woodMode=atmosphere.canopyMode=0.f;
+            atmosphere.fruitDensity=atmosphere.fernDensity=atmosphere.fernReach=0.f;
+            atmosphere.forestFog=atmosphere.forestDew=atmosphere.forestInsects=0.f;
+            atmosphere.weatherRain=atmosphere.weatherSnow=atmosphere.weatherIntensity=0.f;
+            atmosphere.mg2PixelError=1.1f;
+            DiagnosticLine("mg2_territory phase=01 reference_radius_m=112 collective_parent=pending\r\n");
+        }
         terrFlora->ConfigureFreeplay(atmosphere);
         shuttle.SetFlightWeather(atmosphere.center.y,Weather::EffectiveIntensity(atmosphere.weatherIntensity,0.),atmosphere.weatherRain,0.);
         if(betaNight)shuttle.EnableNightTestLighting();
+        if(mg2Review)shuttle.SetParkingPosition(TargetCalibration::Parking(building->MasterSpawn()));
+        else{
         const auto masterSpawn=BetaSpawn(*building);
         const auto parking=BetaFacadeSite(*building,*terrFlora,masterSpawn,20.f,true,3.5f,3.f);
         if(!parking)Fail("BETA shuttle: no master rear facade spawn at 20 m");
@@ -2236,9 +2259,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             masterSpawn.p.x,masterSpawn.p.y,masterSpawn.p.z,parking->x,parking->y,parking->z);
         DiagnosticLine(masterLine);
         contributions=terrFlora->BindFreeplay(contributions,atmosphere);
+        }
     }
     std::optional<BetaVehicleManager> vehicles;
-    if(betaMode){
+    if(betaMode&&!mg2Review){
         vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight);
         InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
         mappings.SetVehicles(&*vehicles);
@@ -2248,7 +2272,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }
     std::optional<BetaMugGun> mugGun;
     std::optional<BetaResidentLamp> streetLamp;
-    if(betaMode){
+    if(betaMode&&!mg2Review){
         streetLamp.emplace(scene,world,*building);
         contributions=streetLamp->Bind(contributions);
         mugGun.emplace(scene,world);
@@ -2302,7 +2326,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(world.Count()!=1u)Fail("TERR benchmark initial ground is not isolated");
         DiagnosticLine("terr_phase=0 name=ground elapsed_walk_s=-10 campus=0 flora=0 fruit=0 routes=1\r\n");
     }else if(building)graphics.SetBuildingRevision(building->Revision(),building->Lights());
-    const auto betaSpawn=betaMode?std::optional<Pose>(BetaSpawn(*building)):std::nullopt;
+    const auto betaSpawn=betaMode?std::optional<Pose>(mg2Review?TargetCalibration::Spawn(building->MasterSpawn()):BetaSpawn(*building)):std::nullopt;
     if(betaNight){
         const auto site=BetaFacadeSite(*building,*terrFlora,*betaSpawn,30.f,false,2.5f,3.3f);
         if(!site)Fail("ORGANIC-TUBE-01 no clear master front facade site at 30 m");
@@ -2313,7 +2337,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             static_cast<unsigned long long>(master.Definition().id),portal.x,portal.y,portal.z);DiagnosticLine(line);
     }
     std::optional<BookSession> book;
-    if(betaSpawn&&BookSession::Enabled()){
+    if(betaSpawn&&!mg2Review&&BookSession::Enabled()){
         book.emplace(scene,*betaSpawn,building->GroundHeight(betaSpawn->p).value());
         contributions=book->Bind(contributions);
         DiagnosticLine("fables=1668 spreads=4\r\n");
@@ -2321,13 +2345,14 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(betaSpawn){
         // Publish the initial territory before Configure/first stereo image.
         world.SetViewer(betaSpawn->p.x,betaSpawn->p.z);
-        terrFlora->UpdateFreeplay(world,*building,betaSpawn->p);
+        if(mg2Review)terrFlora->UpdateMg2Review(world,*building,betaSpawn->p);
+        else terrFlora->UpdateFreeplay(world,*building,betaSpawn->p);
     }
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=chargement\r\n");FlushDiagnostic();
     graphics.Configure(xr,scene,jobs,contributions);
     std::optional<OfficePcRuntime> officeRuntime;
-    if(betaMode&&scene.officePcTexture!=Invalid)
+    if(betaMode&&!mg2Review&&scene.officePcTexture!=Invalid)
         officeRuntime.emplace(std::filesystem::path(AssetPath(L"office1994/runtime")),profileFolder/"office-pc");
     DiagnosticLine(graphics.StartupCacheReport());
     StartupCheckpoint("graphics_configured");
@@ -2342,6 +2367,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }
     graphics.SetDeveloperMode(!targetMode);
     orbit.Restore(graphics,atmosphere);
+    if(mg2Review){graphics.SetDlssScale(0.f);graphics.SetGpuTimestampTiming(true);}
     // Temporary product-only workaround for the historical first-image
     // GPU page fault: no overlap of engine queue work across bootstrap frames.
     // Count actual rendered stereo frames, not XR attempts or elapsed time.
@@ -2378,7 +2404,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                                   StandardVrActions().feedback,shuttleAssets!=nullptr,
                                   std::filesystem::path(config).parent_path()/"audio",&hapticRuntime);
     std::optional<WeatherAudio> weatherAudio;
-    if(betaMode)weatherAudio.emplace();
+    if(betaMode&&!mg2Review)weatherAudio.emplace();
     std::optional<double> weatherEpoch;
     double weatherIntensityClock=0.;
     double skyClock=0.,previousSkySource=-1.;
@@ -2807,7 +2833,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         wasAboard=aboard;
         const auto reversals=shuttle.ConsumeRotorReversals();
         if(officePc||groundVehicle||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
-        TrackRightTool(frame,actions,liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
+        TrackRightTool(frame,actions,!mg2Review&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
+        if(mg2Review){frame.rightTool=RightHandTool::Empty;frame.laserHeld=false;frame.laserCut=false;frame.shotHands[0].fired=frame.shotHands[1].fired=false;}
         if(liveInput&&frame.rightTool!=hapticTool){if(frame.rightTool==RightHandTool::Basalt)hap(HA::Basalt,1u);else if(frame.rightTool==RightHandTool::Scoria)hap(HA::Scoria,1u);}
         hapticTool=frame.rightTool;
         if(!mugGun&&liveInput&&frame.shotHands[1u].fired)hap(HA::Projectile,1u);
@@ -2896,7 +2923,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             terrFlora->Update(world,*building,frame.input.head.p,frame.input.farClipMeters,terrPhases[terrPhase].flora,terrPhases[terrPhase].fruit);
             if(!campusActive&&world.Count()!=1u+terrFlora->Routes())Fail("TERR benchmark ground/flora route isolation");
         }
-        if(betaMode&&!exitInitiated){
+        if(mg2Review&&!exitInitiated)terrFlora->UpdateMg2Review(world,*building,frame.input.head.p);
+        else if(betaMode&&!exitInitiated){
             const auto mg2=graphics.GetMg2ClusterStatus();
             const auto renderState=graphics.GetRenderingState();
             terrFlora->UpdateFreeplay(world,*building,frame.input.head.p,mg2.floraRevision,
@@ -2952,10 +2980,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             // Integrate only the storm envelope clock: changing speed does not jump
             // its phase or change the movement/wiper/audio sampling clocks.
             weatherIntensityClock+=weatherDt*double(atmosphere.weatherCycle);
-            frame.input.weatherPhysicalIntensity=Weather::EffectiveIntensity(atmosphere.weatherIntensity,weatherIntensityClock);
+            frame.input.weatherPhysicalIntensity=mg2Review?0.f:Weather::EffectiveIntensity(atmosphere.weatherIntensity,weatherIntensityClock);
             const float altitude=frame.input.head.p.y-atmosphere.center.y;
-            frame.input.weatherStorm=Weather::Storm(altitude);
-            frame.input.weatherRainEffective=Weather::Rain(atmosphere.weatherRain,altitude);
+            frame.input.weatherStorm=mg2Review?0.f:Weather::Storm(altitude);
+            frame.input.weatherRainEffective=mg2Review?0.f:Weather::Rain(atmosphere.weatherRain,altitude);
             shuttle.SetFlightWeather(atmosphere.center.y,frame.input.weatherPhysicalIntensity,atmosphere.weatherRain,frame.input.weatherTime);
             const auto meanWind=Weather::MeanWind(frame.input.weatherPhysicalIntensity,frame.input.weatherTime)*Weather::WindScale(altitude);
             weatherDriftX+=double(meanWind.x)*rainDt;
@@ -2963,7 +2991,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             frame.input.weatherDrift={float(weatherDriftX),0.f,float(weatherDriftZ)};
             // Four real canopy hits initiate the existing wiper animation.
             frame.input.shuttleRainPhase=shuttle.Active()?shuttle.RainPhase():0.f;
-            if(!exitInitiated)terrFlora->UpdateFireflyFlights(frame.input,world,*building);
+            if(!mg2Review&&!exitInitiated)terrFlora->UpdateFireflyFlights(frame.input,world,*building);
             if(weatherAudio)weatherAudio->Update(frame.input,atmosphere,*terrFlora,*building,!exitInitiated);
             // Ownership starts with the first grip, not with a valid running
             // flight pose. Publish rotor wash only from a seated running craft.
@@ -3228,7 +3256,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(sessionTour)diagnostic.loopCompleted=sessionTrace.FinishLoop();
     if(routeTest)diagnostic.prismCompleted=prismBenchmark.Finish(graphics,diagnostic.prismCompleted);
     graphics.UnloadScene();
-    if(!automated&&!sunTest&&!prismTest&&!shuttle.SaveSettings())DiagnosticLine("navette_profil=echec_ecriture\r\n");
+    if(!mg2Review&&!automated&&!sunTest&&!prismTest&&!shuttle.SaveSettings())DiagnosticLine("navette_profil=echec_ecriture\r\n");
     return LoopResult::Exit;
 }
 
@@ -3345,6 +3373,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         bool solarCalibration,bool shuttleCalibration,uint32_t passageOwner,
         bool buildingPilot,bool buildingLoop,bool mg2){
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
+    const bool mg2Review=BetaMg2Review();
     mg2StartupProgress=(mg2||LaunchSessionMode()!=SessionMode::Default)?&startupProgress:nullptr;
     const auto launchStarted=GetTickCount64();
     ComScope com;JobSystem jobs;jobs.Start();
@@ -3516,7 +3545,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             // BETA only: restore MAT1.1a after the campus cache, before the
             // permanent ground is installed. Its world-metric UVs repeat at 4 m.
             if(betaMode)InstallForestGroundMaterial(*campusScene);
-            if(betaMode&&worktop&&mg2Catalog){
+            if(betaMode&&!mg2Review&&worktop&&mg2Catalog){
                 try{mg2Catalog->InstallOfficePc(*campusScene,*worktop,std::filesystem::path(AssetPath(L"office1994")));}
                 catch(const std::exception& e){const auto line=std::string("PC01 asset error: ")+e.what()+"\r\n";DiagnosticLine(line.c_str());}
             }
@@ -3555,7 +3584,10 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             }else if(architectureFreeplay)
                 DiagnosticLine("freeplay_architecture mode=live fallback=no_mg2_catalog\r\n");
             if(betaMode||LaunchSessionMode()==SessionMode::Terr||LaunchSessionMode()==SessionMode::Coolprit||LaunchSessionMode()==SessionMode::Chokepoint){
-                terrFlora.emplace();terrFlora->Prepare(*campusScene,betaMode);
+                terrFlora.emplace();terrFlora->Prepare(*campusScene,betaMode,mg2Review);
+                // Review excludes BASALT; use the existing native cut-source bypass.
+                // This flag is a legacy routing switch, not a lamp installation.
+                if(mg2Review)campusScene->residentLampCuts=true;
                 MarkDiagnosticStartupProgress();
             }
             DiagnosticLine("mg2_phase=static_meshlets_ready\r\n");

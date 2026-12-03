@@ -71,7 +71,11 @@ class OrbitTool {
     unsigned historyNext_{},historyCount_{},submittedInBin_{};
     int64_t lastSubmit_{},binStart_{};
     float peakInterval_{-1.f},peakRender_{-1.f},physicalWeather_{-1.f},windSpeed_{-1.f};
-    bool historyMark_{};
+    bool historyMark_{},mg2Review_{};
+    uint64_t mg2BlasBuilt_{},mg2BlasReused_{},mg2ClasBuilt_{},mg2ClasReused_{},mg2Registry_{};
+    uint32_t mg2Variants_{},mg2RaySlots_{},mg2PtlasCapacity_{},mg2PtlasWrites_{},mg2RetireBacklog_{},mg2Publications_{};
+    bool mg2PtlasActive_{},mg2Pending_{};
+    float mg2AgeMs_{};
     unsigned floraStatus_{};
     XMFLOAT3 playerPosition_{};
     bool playerValid_{};
@@ -106,6 +110,7 @@ class OrbitTool {
 public:
     OrbitTool(OrbitProfile& profile,bool logo,float factoryFog)
         :profile_(profile),factoryFog_(factoryFog),logo_(logo){}
+    void SetMg2Review(){mg2Review_=true;shell_.Enter();shell_.Move(3);shell_.Enter();}
     void LoadHaptics(const std::filesystem::path& folder){haptics_.Load(folder/"haptic_library.ini");shell_.SetHapticCounts(haptics_.PresetCount()+1,unsigned(HapticActions.size()));}
     HapticLibrary& Haptics(){return haptics_;}
     auto TakeHapticEvents(){auto result=hapticEvents_;hapticEvents_.reset();return result;}

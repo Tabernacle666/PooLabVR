@@ -2,8 +2,7 @@
 param([switch]$Build,[switch]$SelfTest)
 $ErrorActionPreference='Stop'
 function Resolve-OasisArgs([string]$First,[string]$Second,[string]$Third,[bool]$IsBuild) {
-    $mode='cosmos';$verboseRtx=$false;$night=$false;$sun=$false
-    if ($Third) {throw 'Too many arguments. Usage: [mode] [verbose]'}
+    $mode='cosmos';$verboseRtx=$false;$night=$false;$sun=$false;$mg2Review=$false
     if ($First -ieq 'verbose') {
         if ($Second) {throw 'verbose alone selects cosmos; use mode verbose for other modes'}
         $verboseRtx=$true
@@ -13,8 +12,12 @@ function Resolve-OasisArgs([string]$First,[string]$Second,[string]$Third,[bool]$
     elseif ($Second -ieq 'night' -and $mode -eq 'beta') {$night=$true}
     elseif ($Second -ieq 'sun' -and $mode -eq 'beta') {$sun=$true}
     elseif ($Second) {throw 'Second argument must be verbose, or night/sun for beta'}
+    if ($Third) {
+        if ($mode -eq 'beta' -and $sun -and $Third -ieq 'mg2') {$mg2Review=$true}
+        else {throw 'Third argument is supported only for beta sun mg2'}
+    }
     if ($verboseRtx -and $mode -in @('target','beta')) {throw 'verbose requires a diagnostic session; use cosmos instead'}
-    [pscustomobject]@{Mode=$mode;VerboseRtx=$verboseRtx;Night=$night;Sun=$sun}
+    [pscustomobject]@{Mode=$mode;VerboseRtx=$verboseRtx;Night=$night;Sun=$sun;Mg2Review=$mg2Review}
 }
 function Test-OasisLauncher {
     $tests=@(
@@ -46,7 +49,9 @@ function Test-OasisLauncher {
     if (!$nightTest.Night -or $nightTest.Mode -ne 'beta') {throw 'BETA night argument self-test failed'}
     foreach ($buildMode in @($true,$false)) {
         $sunTest=Resolve-OasisArgs 'beta' 'sun' '' $buildMode
-        if (!$sunTest.Sun -or $sunTest.Night -or $sunTest.Mode -ne 'beta') {throw 'BETA sun argument self-test failed'}
+        if (!$sunTest.Sun -or $sunTest.Night -or $sunTest.Mg2Review -or $sunTest.Mode -ne 'beta') {throw 'BETA sun argument self-test failed'}
+        $mg2Test=Resolve-OasisArgs 'beta' 'sun' 'mg2' $buildMode
+        if (!$mg2Test.Mg2Review -or !$mg2Test.Sun -or $mg2Test.Night) {throw 'BETA sun mg2 argument self-test failed'}
     }
     # Real Windows PowerShell parser, never execute these scripts in self-test.
     foreach ($name in @('LaunchSession.ps1','RunSession.ps1','RtxSession.ps1','NsightSession.ps1','NsightPassive.ps1','NsightOneClick.ps1','AftermathSetup.ps1')) {
@@ -60,7 +65,7 @@ try {
     if ($SelfTest) {Test-OasisLauncher;exit 0}
     $r=Resolve-OasisArgs $env:OASIS_LAUNCH_FIRST $env:OASIS_LAUNCH_SECOND $env:OASIS_LAUNCH_THIRD ([bool]$Build)
     if ($r.VerboseRtx) {Test-OasisLauncher}
-    $opts=@{Mode=$r.Mode;Build=[bool]$Build;VerboseRtx=[bool]$r.VerboseRtx;Night=[bool]$r.Night;Sun=[bool]$r.Sun}
+    $opts=@{Mode=$r.Mode;Build=[bool]$Build;VerboseRtx=[bool]$r.VerboseRtx;Night=[bool]$r.Night;Sun=[bool]$r.Sun;Mg2Review=[bool]$r.Mg2Review}
     & (Join-Path $PSScriptRoot 'RunSession.ps1') @opts
     exit $LASTEXITCODE
 } catch {Write-Host "[OASIS LAUNCH] $($_.Exception.Message)";exit 2}

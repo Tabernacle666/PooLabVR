@@ -399,6 +399,7 @@ bool OrbitProfile::Set(OrbitFeature feature,std::optional<float> value){
 
 bool OrbitProfile::Flush(){
     if(!dirty_)return true;
+    if(storagePath_.empty()){dirty_=false;return true;} // ephemeral review profile
     if(!WriteLocalProfile(storagePath_,[&](std::ostream& out){
         out.imbue(std::locale::classic());
         out<<std::setprecision(std::numeric_limits<float>::max_digits10);
@@ -528,6 +529,7 @@ void OrbitTool::Drop(){
 }
 
 void OrbitTool::Navigate(Direction direction){
+    if(mg2Review_)return; // review leaf stays selected; AUX and ADJUST remain live
     HapticEvent(direction==Direction::Up||direction==Direction::Down?HapticAction::ToolSelect:HapticAction::ToolLevel);
     if(direction==Direction::Left){
         if(display_.buildingPage||display_.plasterPage){
@@ -898,6 +900,13 @@ void OrbitTool::RecordFrame(Graphics& graphics,const XRFrame& frame,float render
     if(!frame.submitted||frame.captureOnly)return;
     cameraInstances_=frame.cameraInstances;cameraTiles_=frame.cameraTiles;
     forestTriangles_=frame.forestTriangles;forestClusters_=frame.forestClusters;
+    if(mg2Review_){
+        const auto m=graphics.GetMg2ClusterStatus();const auto r=graphics.GetRenderingState();
+        mg2BlasBuilt_=m.blasBuilt;mg2BlasReused_=m.blasReused;mg2ClasBuilt_=m.clasBuilt;mg2ClasReused_=m.clasReused;
+        mg2Registry_=m.registryInstances;mg2Variants_=m.variants;mg2RaySlots_=r.dxrRaySlots;
+        mg2PtlasCapacity_=r.ptlasCapacity;mg2PtlasWrites_=r.ptlasWrites;mg2PtlasActive_=r.ptlasActive;
+        mg2RetireBacklog_=m.retireBacklog;mg2Publications_=m.publications;mg2Pending_=r.dxrForestBuildPending;mg2AgeMs_=m.generationAgeMs;
+    }
     display_.shellSky=frame.orbitSky;
     const auto gpu=graphics.GetOrbitGpuMetrics();
     gpuLatest_=organicInside_?XMFLOAT4{-1.f,-1.f,-1.f,0.f}:XMFLOAT4{gpu.queueMaxMs,gpu.directMs,gpu.computeMs,0.f};
@@ -1007,8 +1016,9 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     const bool connected=entry&&KnownFeature(entry->feature)&&entry->feature==feature;
     const auto first=std::min(shell_.Cursor(),shell_.Count()>OrbitVisibleRows?shell_.Count()-OrbitVisibleRows:0u);
     display_.shellMeta={shell_.Level(),shell_.Cursor()-first,shell_.View(),shell_.ViewCount()};
-    const bool gpuGraph=root==0u&&group&&std::string_view(group->label)=="GPU"&&(!entry||std::string_view(entry->label)!="VRAM");
-    const bool splitGpu=gpuGraph&&entry&&std::string_view(entry->label)=="DIRECT COMPUTE";
+    const bool reviewQueues=mg2Review_&&feature==OrbitFeature::Mg2PixelError&&shell_.View()==1u;
+    const bool gpuGraph=reviewQueues||(root==0u&&group&&std::string_view(group->label)=="GPU"&&(!entry||std::string_view(entry->label)!="VRAM"));
+    const bool splitGpu=reviewQueues||(gpuGraph&&entry&&std::string_view(entry->label)=="DIRECT COMPUTE");
     const bool skyPanel=root==2u&&group&&std::string_view(group->label)=="SKY";
     const uint32_t entryFlags=(gpuGraph?16u:0u)|(splitGpu?32u:0u)|(skyPanel?64u:0u)|(entry?(1u|(uint32_t(entry->feature)<<8u)):0u)|
         (display_.locked==OrbitControl::Aux?2u:0u)|(connected?4u:0u)|(historyCount_?8u:0u);
@@ -1032,7 +1042,18 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     auto line=[&](unsigned row,std::string text){display_.shellRight[row]=PackOrbitText(text);};
     const std::string_view category=group?group->label:"";
     if(root==0){
-        if(category=="MG2"){
+        if(category=="MG2"&&mg2Review_){
+            const auto ms=[&](float v){return v>=0.f?fmt(v,1):std::string("-");};
+            line(0,"CPU "+ms(display_.shellTelemetry.y)+" MS");line(1,"GPU "+ms(gpuLatest_.x)+" MS");
+            switch(shell_.View()){
+                case 0:line(2,"FRAME "+ms(display_.shellTelemetry.x));line(3,"MS / REFERENCE");break;
+                case 1:line(2,"DIRECT "+ms(gpuLatest_.y));line(3,"COMPUTE "+ms(gpuLatest_.z));break;
+                case 2:line(2,"TRI "+std::to_string(forestTriangles_));line(3,"CLUST "+std::to_string(forestClusters_));break;
+                case 3:line(2,"BLAS+ "+std::to_string(mg2BlasBuilt_));line(3,"BLAS R "+std::to_string(mg2BlasReused_));break;
+                case 4:line(2,(mg2PtlasActive_?"PTLAS ":"TLAS ")+std::to_string(mg2RaySlots_));line(3,mg2PtlasActive_?"WRITE "+std::to_string(mg2PtlasWrites_):"VAR "+std::to_string(mg2Variants_));break;
+                case 5:line(2,"AGE "+ms(mg2AgeMs_));line(3,mg2Pending_?"MG2 PENDING":"MG2 IDLE");break;
+            }
+        }else if(category=="MG2"){
             line(0,"RENDER CPU MS");line(1,display_.shellTelemetry.y>=0.f?fmt(display_.shellTelemetry.y,2):"-");
             line(2,"GPU MAX MS");line(3,gpuLatest_.x>=0.f?fmt(gpuLatest_.x,2):"-");
         }else if(category=="GPU"){

@@ -616,8 +616,10 @@ public:
     bool VehicleSpawnClear(const BuildingCampus& building,XMFLOAT3 p,float radius,float height)const{
         return broadleaf_.SpawnClear(building,p,radius,height)&&fruit_.SpawnClear(building,p,radius,height);
     }
-    void Prepare(SceneData& scene,bool beta=false){
-        broadleaf_.Prepare(scene,beta);fruit_.Prepare(scene,beta);
+    void Prepare(SceneData& scene,bool beta=false,bool mg2Review=false){
+        broadleaf_.Prepare(scene,beta);
+        if(mg2Review)return;
+        fruit_.Prepare(scene,beta);
         if(beta){
             ferns_.Prepare(scene);
             swarmSource_=ForestFloor::BuildInsectSource(scene);
@@ -841,6 +843,12 @@ public:
     void Update(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer,float reach,bool broadleaf,bool fruit){
         broadleaf_.Update(world,building,viewer,reach,broadleaf);
         fruit_.Update(world,building,viewer,reach,fruit);
+    }
+    // Phase 01 reference only: no collective parent yet; no altitude/log curves.
+    void UpdateMg2Review(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer){
+        broadleaf_.SetWoodPolicy(CanopyWoodPolicy::Make(0.f,112.f,10.f));
+        broadleaf_.SetFoliagePolicy(CanopyFoliagePolicy::Make(0.f,1.5f,5.f,32.f,1.f));
+        broadleaf_.Update(world,building,viewer,112.f,true,true);
     }
     void UpdateFreeplay(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer,
                         uint64_t gpuRevision=0u,bool expectMg2=false){
