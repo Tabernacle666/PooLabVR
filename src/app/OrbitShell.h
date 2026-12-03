@@ -219,7 +219,7 @@ inline constexpr Entry altitudeLod[]={
 inline constexpr Group gameplayGroups[]={{"TIMING",timing,Overview},{"LOD",altitudeLod,Graph}};
 inline constexpr Entry ferns[]={
     {"DISTANCE",F::FernReach,0.f,1000.f,10.f,350.f,Spatial,"COUVERTURE AU SOL","0 = OFF / RAYON","M"},
-    {"DENSITE",F::FernDensity,0.f,100.f,25.f,100.f,Spatial,"ROSETTES / PATCH","0 = OFF","%"}};
+    {"DENSITE",F::FernDensity,0.f,400.f,25.f,100.f,Spatial,"ROSETTES / PATCH","0 A 400%","%"}};
 inline constexpr Group floraGroups[]={{"FORET",forest,Spatial},{"VEGETATION",vegetation,Spatial},{"SOL",std::span<const Entry>{},Optical},{"PORTAIL",portal,Optical},{"FOUGERE",ferns,Spatial}};
 inline constexpr Group editorGroups[]={{"INSPECT",inspect,Geometry},{"TRANSFORM",transform,Geometry},{"MATERIAL",material,Optical},{"BUILDING",building,Geometry},{"PLASTER",plaster,Geometry}};
 inline constexpr Group faunaGroups[]={{"MOUCHE",flies,Spatial},{"LUCIOLE",firefly,Optical}};

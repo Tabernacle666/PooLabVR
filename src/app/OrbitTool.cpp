@@ -218,7 +218,7 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"forest_wood_at60",40.f,20000.f,5.f,nullptr,&AtmosphereSettings::woodAt60,true},
     {"forest_wood_at120",40.f,20000.f,5.f,nullptr,&AtmosphereSettings::woodAt120,true},
     {"forest_fern_reach",0.f,1000.f,10.f,nullptr,&AtmosphereSettings::fernReach,true},
-    {"forest_fern_density",0.f,1.f,.25f,nullptr,&AtmosphereSettings::fernDensity,true},
+    {"forest_fern_density",0.f,4.f,.25f,nullptr,&AtmosphereSettings::fernDensity,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
