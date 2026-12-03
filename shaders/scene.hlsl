@@ -17,6 +17,7 @@ struct Out {
     nointerpolation uint material:TEXCOORD1;
     nointerpolation uint view:TEXCOORD2;
     nointerpolation uint receiver:TEXCOORD5;
+    float3 forestTint:TEXCOORD6;
 #if OASIS_SHUTTLE_CRT
     nointerpolation uint crt:TEXCOORD4;
 #endif
@@ -147,6 +148,7 @@ void MeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_ViewID,
                 verts[j].world=world;verts[j].normal=float3(0,1,0);
                 verts[j].uv=corner;verts[j].uv1=seed.uv1;
                 verts[j].material=inst.material;verts[j].view=view;verts[j].receiver=inst.id;
+                verts[j].forestTint=float3(1.f,1.f,1.f);
             }
             tris[particle]=uint3(first,first+1u,first+2u);
         }
@@ -175,6 +177,7 @@ void MeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_ViewID,
             inst.rotation));
         verts[vertex].uv=v.uv*InstanceSurfaceUVScale(inst);verts[vertex].uv1=v.uv1;
         verts[vertex].material=inst.material;verts[vertex].view=view;verts[vertex].receiver=inst.id;
+        verts[vertex].forestTint=ForestGreenFactor(inst,World(v.position,inst));
 #if OASIS_SHUTTLE_CRT
         verts[vertex].crt=(inst.flags&ShuttleCrtFlag)!=0u?inst.visualData:0u;
 #endif
@@ -224,6 +227,7 @@ void ShadowMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,
         verts[vertex].normal=Rotate(v.normal,inst.rotation);
         verts[vertex].uv=v.uv*InstanceSurfaceUVScale(inst);verts[vertex].uv1=v.uv1;
         verts[vertex].material=inst.material;verts[vertex].view=0;verts[vertex].receiver=inst.id;
+        verts[vertex].forestTint=float3(1.f,1.f,1.f);
     }
     for(uint t=tid;t<triangleCount;t+=64u){
         tris[t]=MeshletTriangle(inst.mesh,m.triangleOffset,t);
@@ -262,6 +266,7 @@ void CutMeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_View
         verts[tid].uv1=v.uv1;
         verts[tid].material=cutFace.material;
         verts[tid].receiver=cutFace.instanceId;
+        verts[tid].forestTint=float3(1.f,1.f,1.f);
         verts[tid].view=view;
     }
     if(tid<faceCount)
@@ -297,6 +302,7 @@ void CutShadowMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,
         verts[tid].uv1=v.uv1;
         verts[tid].material=cutFace.material;
         verts[tid].receiver=cutFace.instanceId;
+        verts[tid].forestTint=float3(1.f,1.f,1.f);
         verts[tid].view=0u;
     }
     if(tid<faceCount){
@@ -1040,7 +1046,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
 #elif (OASIS_MATERIAL_MASK & 1)
     {float4 color=SampleMaterial(s.albedo,s,0,surfaceUV,i.uv1);base*=color.rgb;alpha*=color.a;}
 #endif
-    base=AuthorColor(s,base);
+    base=AuthorColor(s,base)*i.forestTint;
     if(s.extra.y==1u){
         // POM modifies material appearance, not the depth silhouette.
         // Ordinary foliage and other cutouts reuse the existing albedo sample.

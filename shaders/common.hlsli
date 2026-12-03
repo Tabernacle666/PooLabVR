@@ -228,6 +228,7 @@ cbuffer Frame:register(b0){
     float4 weatherPlayer,weatherParams,weatherDrift;
     float4 weatherCenters[5],weatherHalves[5];
     float4 faunaOptics,faunaFlight;
+    float4 forestGreen;
     float4 fireflies[24],fireflyScreenBounds[MaxViews];
     uint4 microInfo;
     float4 microLow,microHigh,microTuning;
@@ -657,6 +658,33 @@ struct SkinVertex {uint4 joints;uint4 joints1;float4 weights;float4 weights1;};
 struct MorphVertex {float3 position;float3 normal;};
 struct Motion {row_major float4x4 transform;row_major float4x4 normalTransform;uint4 binding;uint4 morph;};
 struct Bone {row_major float4x4 transform;row_major float4x4 normalTransform;};
+// Seed from the planted world origin, not the render ID, mesh, LOD or page.
+// Smooth within-crown differences are independent of the neighbouring crown.
+// Apply in linear material space; never modify coverage, normals or roughness.
+uint ForestGreenHash(uint x){
+    x^=x>>16u;x*=0x7feb352du;x^=x>>15u;x*=0x846ca68bu;return x^(x>>16u);
+}
+float ForestGreenUnit(uint x){return float(ForestGreenHash(x)&0xffffffu)/16777216.f;}
+float3 ForestGreenFactor(GpuInstance inst,float3 p){
+    const uint excluded=OASIS_INSTANCE_METRIC_BARK|OASIS_INSTANCE_FOREST_INSECTS|OASIS_INSTANCE_LOD_VEGETATION;
+    [branch]if(forestGreen.x<=0.f||(inst.flags&OASIS_INSTANCE_FOREST)==0u||(inst.flags&excluded)!=0u)
+        return float3(1.f,1.f,1.f);
+    const uint3 origin=asuint(inst.positionRadius.xyz);
+    const uint seed=ForestGreenHash(origin.x^ForestGreenHash(origin.z^0xa511e9b3u)^ForestGreenHash(origin.y));
+    const float brightness=2.f*ForestGreenUnit(seed^0x94d049bbu)-1.f;
+    const float warmth=2.f*ForestGreenUnit(seed^0x85ebca6bu)-1.f;
+    const float spread=.055f+.12f*ForestGreenUnit(seed^0xc2b2ae35u);
+    const float3 q=(p-inst.positionRadius.xyz)/max(.01f,abs(inst.scale.x));
+    // Independent phases, two nonparallel aperiodic-in-world directions.
+    // Smooth branch-scale variation survives changing mesh recipes.
+    const float phase1=6.2831853f*ForestGreenUnit(seed^0x27d4eb2fu);
+    const float phase2=6.2831853f*ForestGreenUnit(seed^0x165667b1u);
+    const float local=.62f*sin(dot(q,float3(.89f,1.17f,.71f))+phase1)+
+                      .38f*sin(dot(q,float3(-1.81f,.63f,1.39f))+phase2);
+    const float value=.24f*brightness+spread*local;
+    const float hue=.15f*warmth+.065f*local;
+    return max(.5f.xxx,1.f.xxx+forestGreen.x*float3(value+hue,value+.025f*warmth,value-hue*.8f));
+}
 float3 AuthorColor(Surface material,float3 base){
     base*=material.tintGamma.rgb;
     if(material.tintGamma.w!=1.f)base=pow(max(base,0.f),rcp(material.tintGamma.w));

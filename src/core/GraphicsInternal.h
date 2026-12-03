@@ -217,6 +217,7 @@ struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previ
     XMFLOAT4 weatherPlayer,weatherParams,weatherDrift;
     XMFLOAT4 weatherCenters[5],weatherHalves[5];
     XMFLOAT4 faunaOptics,faunaFlight;
+    XMFLOAT4 forestGreen; // x = composite crown pigment variation
     XMFLOAT4 fireflies[24],fireflyScreenBounds[MaxViews];
     XMUINT4 microInfo; // count, firefly mode, vehicle mode, other mode
     XMFLOAT4 microLow,microHigh,microTuning;

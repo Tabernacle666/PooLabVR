@@ -76,7 +76,7 @@ float4 SampleReflectedMaterial(uint descriptor,Surface s,uint slot,float2 uv0,fl
 }
 
 float3 ReflectedSurfaceRadiance(uint material,Vertex a,Vertex b,Vertex c,float2 barycentric,
-                                 float3 hitPosition,float3 viewDirection,float diameter){
+                                 float3 hitPosition,float3 viewDirection,float diameter,float3 forestTint=float3(1.f,1.f,1.f)){
     float3 w=float3(1-barycentric.x-barycentric.y,barycentric.x,barycentric.y);
     float2 uv0=a.uv*w.x+b.uv*w.y+c.uv*w.z;
     float2 uv1=a.uv1*w.x+b.uv1*w.y+c.uv1*w.z;
@@ -96,7 +96,7 @@ float3 ReflectedSurfaceRadiance(uint material,Vertex a,Vertex b,Vertex c,float2 
     float roughness=s.colorRoughness.w,metal=s.emissionMetallic.w;
     float surfaceAo=1.;
     if(s.albedo!=0xffffffff)base*=SampleReflectedMaterial(s.albedo,s,0u,uv0,uv1,a,b,c,footprint).rgb;
-    base=AuthorColor(s,base);
+    base=AuthorColor(s,base)*forestTint;
     if(s.metalRough!=0xffffffff) {
         float4 properties=SampleReflectedMaterial(s.metalRough,s,2u,uv0,uv1,a,b,c,footprint);
         roughness*=properties.g;metal*=properties.b;
@@ -162,7 +162,12 @@ float3 ReflectedHitRadiance(uint instanceIndex,uint primitive,uint geometry,floa
                            float3 hitPosition,float3 viewDirection,float diameter) {
     Vertex a,b,c;
     const uint material=LoadRayTriangle(instanceIndex,primitive,geometry,a,b,c);
-    return ReflectedSurfaceRadiance(material,a,b,c,barycentric,hitPosition,viewDirection,diameter);
+    const GpuInstance inst=LoadInstanceStable(RenderInstanceForRay(instanceIndex));
+    const float3 w=float3(1.f-barycentric.x-barycentric.y,barycentric.x,barycentric.y);
+    const float3 tint=ForestGreenFactor(inst,a.position)*w.x+
+                      ForestGreenFactor(inst,b.position)*w.y+
+                      ForestGreenFactor(inst,c.position)*w.z;
+    return ReflectedSurfaceRadiance(material,a,b,c,barycentric,hitPosition,viewDirection,diameter,tint);
 }
 
 /* O2: share only broad reflected incident radiance between adjacent, compatible

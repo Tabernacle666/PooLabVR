@@ -772,6 +772,7 @@ float Halton(uint32_t index,uint32_t base){
         }
         c.faunaOptics={atmosphere.fireflySurfaceRadius,atmosphere.fireflyFogRadius,atmosphere.fireflySurfaceGain,atmosphere.fireflyFogGain};
         c.faunaFlight={atmosphere.flySize,std::clamp(atmosphere.fireflyBodyGain,0.f,1.f),0.f,0.f};
+        c.forestGreen={betaSky?std::clamp(atmosphere.randomGreen,0.f,1.f):0.f,0.f,0.f,0.f};
         // Publish only the glowing subset of the two local cohorts.
         // No additional scene lights or per-insect geometry.
         c.microInfo={microCount,microModes[0],microModes[1],microModes[2]};
