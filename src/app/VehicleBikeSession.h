@@ -27,7 +27,7 @@ class BikeSession final : private XL::RigSink {
     RiderCamera camera_;
     StickShift shift_;
     ThrottleArm throttle_;
-    uint32_t headlampNode_{Invalid};
+    uint32_t headlampNode_{Invalid}, steeringNode_{Invalid};
     VehiclePilotLamp neutralLamp_, blueLamp_;
     BikeDynamics bike_;
     BikeCommand demand_;
@@ -102,8 +102,12 @@ class BikeSession final : private XL::RigSink {
     float TailLevel()const{return (demo_||headlampOn_)?.25f*GeneratorLevel()*bike_.Tuning().tailGain*.01f:0.f;}
     float BrakeLevel()const{return Ignition()&&(demand_.frontBrake>.03||demand_.rearBrake>.03)?bike_.Tuning().brakeGain*.01f:0.f;}
     void PrepareOptics(SceneData& scene){
-        const auto tail=index_.find("TAIL_AND_STOP_GLOW");
-        if(tail!=index_.end())tailNode_=tail->second;
+        // Anchor the red surface emitter to the physical lens, not a filament
+        // whose authored visibility scale may change.
+        for(const auto name:{"TAIL_AND_STOP_RED_LENS","TAIL_AND_STOP_LENS","TAIL_AND_STOP_GLOW"}){
+            const auto tail=index_.find(name);
+            if(tail!=index_.end()){tailNode_=tail->second;break;}
+        }
         // Use known rig names, not unrelated instrument lenses. No geometry
         // copies: existing parts select prebuilt emission variants.
         for(auto it=scene.objects.begin();it!=scene.objects.end();){
@@ -266,6 +270,7 @@ public:
             index_.emplace(scene.nodeNames[i],i);
         root_=Find("MOTO_ROOT");
         const auto steering = Find("STEERING");
+        steeringNode_=steering;
         if (restNodes_[root_].parent!=Invalid || restNodes_[steering].parent!=root_)
             Fail("XL500R steering hierarchy");
         for (unsigned i=0;i<2;++i) {
@@ -368,8 +373,18 @@ public:
         if (light.animationNode!=headlampNode_) return;
         if(!demo_&&!headlampOn_){light.power=0.f;light.flags=0;return;}
         light.power*=FrontLevel();
-        const auto direction=Add(light.direction,{0.f,-.07f,0.f});
-        XMStoreFloat3(&light.direction,XMVector3Normalize(XMLoadFloat3(&direction)));
+        // The lens is a mesh pivot, not a glTF punctual-light axis. Aim
+        // along the bike's native +Z, applying the live steering delta
+        // in chassis space, then the chassis yaw, pitch and ground tilt.
+        const auto mirror=XMMatrixScaling(1.f,1.f,-1.f);
+        const auto rest=XMMatrixRotationQuaternion(XMLoadFloat4(&restNodes_[steeringNode_].pose.q));
+        const auto live=XMMatrixRotationQuaternion(XMLoadFloat4(&poses_[steeringNode_].pose.q));
+        const auto steer=mirror*XMMatrixTranspose(rest)*live*mirror;
+        const auto forward=Unit(TransformDirection({0.f,0.f,1.f},steer*Root()));
+        light.direction=Unit(TransformDirection({0.f,-.07f,1.f},steer*Root()));
+        // Start just outside the lens so the housing cannot occlude its
+        // own beam. Graphics already resolved the live lens position.
+        light.position=Add(light.position,Scale(forward,.10f));
     }
     void EnableNightTestLighting(){headlampOn_=true;Apply({},0.,0.,bike_.gear);}
     void Start() {running_=true;}
