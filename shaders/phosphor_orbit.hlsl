@@ -353,7 +353,15 @@ float3 ShellPanel(float2 p,float3 green,float3 amber){
     const bool flora=shellContext.x==6u;
     const bool graph=kind==1u||(flora?shellMeta.z==1u:shellMeta.z==2u);
     const float2 d=p-float2(328,112);
-    if(shellContext.x==7u&&(shellContext.w&4u)!=0u){
+    if(shellContext.x==8u&&(shellContext.z&256u)!=0u){
+        if(p.x>=202.f&&p.x<=454.f&&p.y>=43.f&&p.y<=175.f){
+            float x=(p.x-202.f)*39.f/252.f;uint j=min((uint)x,38u);
+            float2 v=lerp(shellVehicleGraph[j].xy,shellVehicleGraph[j+1u].xy,saturate(x-j));
+            c+=green*.22f*Line(p.y-109.f,.7f);
+            c+=green*Line(p.y-(109.f-61.f*v.x),1.1f);
+            c+=amber*.55f*(Line(p.y-(109.f-61.f*v.y),.65f)+Line(p.y-(109.f+61.f*v.y),.65f));
+        }
+    }else if(shellContext.x==7u&&(shellContext.w&4u)!=0u){
         if(p.x>=202.f&&p.x<=454.f&&p.y>=43.f&&p.y<=175.f){
             const float altitude=120.f*saturate((p.x-202.f)/252.f);
             float radius=shellVehicleGraph[3].y;
@@ -744,7 +752,7 @@ float4 PhosphorOrbitPixel(OrbitFragment i) : SV_Target0 {
         static const float3 accents[5]={float3(.28f,.95f,.38f),float3(.20f,.78f,1.f),
             float3(.58f,.36f,1.f),float3(1.f,.32f,.79f),float3(1.f,.55f,.16f)};
         const float2 glyph=float2((i.local.x-3.49f)/.035f+2.5f,(-i.local.y-.74f)/.027f+3.5f);
-        const float ink=Ink(65u+min(shellMeta.z,25u),glyph);
+        const float ink=Ink(shellContext.x==8u&&shellMeta.x==3u&&(shellContext.z&256u)==0u?77u:65u+min(shellMeta.z,25u),glyph);
         color=lerp(color,accents[min(controls.z,4u)],ink);
     }
     return float4(saturate(color),1.f);

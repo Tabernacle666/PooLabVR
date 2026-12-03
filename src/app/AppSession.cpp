@@ -2185,6 +2185,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(!automated&&!buildingLoop&&!sunTest&&!prismTest)mappings.SetOrbitTool(&orbit);
     const auto profileFolder=profile.LocalFile().empty()?std::filesystem::path(config).parent_path()/".oasis-local":
         profile.LocalFile().parent_path();
+    if(!automated)orbit.LoadHaptics(profileFolder);
     if(!passageCalibration&&!mappings.LoadConfiguration(config,automated?std::filesystem::path{}:profileFolder/"controls.ini"))
         DiagnosticLine("controls_ini=locomotion_usine\r\n");
     if(!automated)shuttle.LoadSettings(profileFolder/"shuttle.ini");

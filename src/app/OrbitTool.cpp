@@ -509,8 +509,9 @@ void OrbitTool::Navigate(Direction direction){
     if(direction==Direction::Right){
         if(shell_.Level()==3&&shell_.RootIndex()==3u)OpenEditorPage();
         else shell_.Enter();
+        if(shell_.HapticLeaf())hapticSegment_=hapticNamePos_=0;
     }else if(direction==Direction::Up||direction==Direction::Down)
-        shell_.Move(direction==Direction::Up?-1:1);
+        {shell_.Move(direction==Direction::Up?-1:1);if(shell_.HapticLeaf())hapticSegment_=hapticNamePos_=0;}
     snapDirection_=0;
 }
 
@@ -579,8 +580,9 @@ bool OrbitTool::ReadInput(const FrameInput& input){
         display_.locked=display_.hover;
         ResetDirection(neutral);
         awaitNeutral_=false;
-        if(display_.locked==OrbitControl::Aux&&!display_.buildingPage&&!display_.plasterPage)
-            shell_.NextView();
+        if(display_.locked==OrbitControl::Aux&&!display_.buildingPage&&!display_.plasterPage){
+            if(shell_.IsHapticActions())haptics_.Mute(shell_.Cursor());else shell_.NextView();
+        }
     }
     // A held Orbit control owns the click before equip / noclip can see it.
     if(!organicInside_&&input.focused&&input.Pressed(actions.equipRightTool,Right)&&
@@ -593,6 +595,7 @@ bool OrbitTool::ReadInput(const FrameInput& input){
         // Stick click never navigates ORBIT, but is still consumed here
         // so it cannot leak into noclip or weapon equip.
         if(display_.locked==OrbitControl::Aux)return true;
+        if(click&&shell_.IsHapticActions()&&display_.locked==OrbitControl::Select){haptics_.Mute(shell_.Cursor());return true;}
         if(turn.active[Right])ReadGesture(stick,input.time);
         else ResetDirection();
         return true;
@@ -881,7 +884,58 @@ void OrbitTool::RecordFrame(Graphics& graphics,const XRFrame& frame,float render
     }
 }
 
+void OrbitTool::RefreshHaptics(){
+    const bool actions=shell_.IsHapticActions();const auto row=shell_.Cursor();
+    const auto first=std::min(row,shell_.Count()>OrbitVisibleRows?shell_.Count()-OrbitVisibleRows:0u);
+    display_.shellMeta={3u,row-first,shell_.View(),shell_.ViewCount()};
+    display_.shellContext={8u,actions?0u:3u,1u|(display_.locked==OrbitControl::Aux?2u:0u),0u};
+    display_.shellRows={};display_.shellInfo={};display_.shellRight={};
+    auto info=[&](int i,std::string_view s){display_.shellInfo[i]=PackOrbitText(s);};
+    auto right=[&](int i,std::string_view s){display_.shellRight[i]=PackOrbitText(s);};
+    for(unsigned i=0;i<OrbitVisibleRows&&first+i<shell_.Count();++i){const auto j=first+i;
+        if(actions){const auto& b=haptics_.Binding(j);std::string label=HapticActions[j].label;if(!b.gain||!b.preset)label="-"+label;display_.shellRows[i]=PackOrbitText(label);}
+        else {const int id=haptics_.PresetAt(j);display_.shellRows[i]=PackOrbitText(id?haptics_.Name(id):"+ NEW PRESET");}
+    }
+    if(actions){const auto& b=haptics_.Binding(row);info(0,HapticActions[row].label);info(1,"SET +/- PRESET");info(2,"AUX / RS MUTE");info(3,std::to_string(b.gain)+"%");right(0,"PRESET");right(1,haptics_.Name(b.preset));right(2,"INTENSITY");right(3,std::to_string(b.gain)+"%");display_.rangeKnown=true;display_.liveMark=.01f*b.gain;display_.factoryMark=.01f*HapticActions[row].gain;display_.shellContext.w=1u;return;}
+    const auto id=haptics_.PresetAt(row);const auto* preset=haptics_.Preset(id);
+    if(!preset){info(0,"NEW PRESET");info(1,"SET UP TO ADD");return;}
+    const auto& s=preset->segments[std::min(hapticSegment_,unsigned(preset->count-1))];
+    const unsigned mode=shell_.View();static constexpr const char* labels[]={"WAVE","START HZ","END HZ","DURATION MS","ATTACK MS","DECAY MS","SUSTAIN %","RELEASE MS","LEVEL %","SEGMENT","SEG COUNT","REPEATS","GAP MS","NAME POS","NAME CHAR","TEST L/R/B","COPY / DELETE"};
+    info(0,preset->name);info(1,labels[mode]);info(2,"ADJUST / SET");right(0,"SEG "+std::to_string(hapticSegment_+1)+"/"+std::to_string(preset->count));right(1,std::to_string(preset->Duration())+" MS");right(2,labels[mode]);
+    std::string value;static constexpr const char* waves[]={"SINE","TRIANGLE","SQUARE","NOISE"};
+    if(mode==0)value=waves[s.v[0]];else if(mode<9)value=std::to_string(s.v[mode]);else if(mode==9)value=std::to_string(hapticSegment_+1);else if(mode==10)value=std::to_string(preset->count);else if(mode==11)value=std::to_string(preset->repeats);else if(mode==12)value=std::to_string(preset->gap);else if(mode==13)value=std::to_string(hapticNamePos_+1);else if(mode==14)value=std::string(1,hapticNamePos_<preset->name.size()?preset->name[hapticNamePos_]:' ');else if(mode==15)value=hapticPreviewHand_==0?"LEFT":hapticPreviewHand_==1?"RIGHT":"BOTH";else value="UP COPY / DN DEL";
+    info(3,value);right(3,value);
+    for(unsigned i=0;i<40;++i){const float t=float(preset->Duration())*i/39.f;display_.shellVehicleGraph[i]={preset->Signal(t),preset->Envelope(t),0,0};}
+    display_.shellContext.z|=256u;
+}
+void OrbitTool::EditHaptics(){
+    if(!steps_)return;const int step=steps_>0?1:-1;const auto row=shell_.Cursor();
+    if(shell_.IsHapticActions()){
+        if(display_.locked==OrbitControl::Adjust)haptics_.Gain(row,step*5);
+        else if(display_.locked==OrbitControl::Set)haptics_.Bind(row,step);
+    }else{
+        const auto id=haptics_.PresetAt(row);auto* p=haptics_.EditPreset(id);const auto m=shell_.View();
+        if(display_.locked==OrbitControl::Set){
+            if(!p&&step>0){if(haptics_.New())shell_.SetHapticCounts(haptics_.PresetCount()+1,unsigned(HapticActions.size()));}
+            else if(p&&m==15&&step>0)hapticPreview_=id;
+            else if(p&&m==16){if(step>0)haptics_.New(id);else haptics_.Delete(id);shell_.SetHapticCounts(haptics_.PresetCount()+1,unsigned(HapticActions.size()));hapticSegment_=0;}
+            haptics_.FlushDue(true);
+        }else if(p&&display_.locked==OrbitControl::Adjust){
+            auto& s=p->segments[std::min(hapticSegment_,unsigned(p->count-1))];
+            if(m<9)s.Set(m,s.v[m]+step*(m==0?1:5));
+            else if(m==9)hapticSegment_=unsigned(std::clamp(int(hapticSegment_)+step,0,p->count-1));
+            else if(m==10){p->count=std::clamp(p->count+step,1,8);hapticSegment_=std::min(hapticSegment_,unsigned(p->count-1));}
+            else if(m==11)p->repeats=std::clamp(p->repeats+step,1,6);
+            else if(m==12)p->gap=std::clamp(p->gap+step*10,0,2000);
+            else if(m==13)hapticNamePos_=unsigned(std::clamp(int(hapticNamePos_)+step,0,15));
+            else if(m==14){static const std::string alphabet=" ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";p->name.resize(std::max(p->name.size(),size_t(hapticNamePos_+1)),' ');auto pos=alphabet.find(p->name[hapticNamePos_]);if(pos==alphabet.npos)pos=0;p->name[hapticNamePos_]=alphabet[(int(pos)+step+int(alphabet.size()))%alphabet.size()];}
+            else if(m==15)hapticPreviewHand_=(hapticPreviewHand_+step+3)%3;
+            if(m!=9&&m!=13&&m!=15&&m!=16)haptics_.Changed();
+        }
+    }steps_=0;
+}
 void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
+    if(shell_.HapticLeaf()&&!display_.buildingPage&&!display_.plasterPage){RefreshHaptics();return;}
     using namespace OrbitPreview;
     const auto* entry=shell_.CurrentEntry();
     const auto* group=shell_.CurrentGroup();
@@ -1092,6 +1146,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
     if(display_.selected!=OrbitFeature::ShuttleFactory)shuttleFactoryUntil_=0;
     // Special editor pages are handled solely by BuildingContext.
     if(display_.buildingPage||display_.plasterPage)steps_=0;
+    if(shell_.HapticLeaf()&&!display_.buildingPage&&!display_.plasterPage)EditHaptics();
     if(steps_&&!display_.buildingPage&&!display_.plasterPage&&
        (display_.locked==OrbitControl::Adjust||display_.locked==OrbitControl::Set)){
         if(display_.selected==OrbitFeature::None)steps_=0;
@@ -1321,6 +1376,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
     for(uint32_t i=uint32_t(OrbitFeature::MicroFireflyMode);i<=uint32_t(OrbitFeature::MicroOtherMode);++i)profile_.Remember(OrbitFeature(i),GraphicsChoice(OrbitFeature(i),requested));
     Refresh(updated,requested,rendered,atmosphere);
     RefreshShell(atmosphere);
-    return profile_.FlushIfDue()&&saved;
+    const bool hapticSaved=haptics_.FlushDue();
+    return profile_.FlushIfDue()&&saved&&hapticSaved;
 }
 }

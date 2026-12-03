@@ -1,6 +1,7 @@
 #pragma once
 #include "PhosphorOrbit.h"
 #include "OrbitShell.h"
+#include "HapticLibrary.h"
 #include "BigRedTuning.h"
 #include "LaserSweep.h"
 #include "building/BuildingPlan.h"
@@ -42,6 +43,11 @@ class OrbitTool {
     OrbitProfile& profile_;
     OrbitDisplay display_;
     OrbitPreview::Shell shell_;
+    HapticLibrary haptics_;
+    unsigned hapticSegment_{},hapticNamePos_{};
+    int hapticPreview_{},hapticPreviewHand_{};
+    void RefreshHaptics();
+    void EditHaptics();
     VehicleLab::BigRedTuning* bigRed_{},*bike_{};
     VehicleLab::BigRedTuning* VehicleSettings(OrbitFeature f)const{return f>=OrbitFeature::BikeIdle&&f<=OrbitFeature::BikeWheelieCg?bike_:bigRed_;}
     ShuttlePilot* shuttle_{};
@@ -91,6 +97,9 @@ class OrbitTool {
 public:
     OrbitTool(OrbitProfile& profile,bool logo,float factoryFog)
         :profile_(profile),factoryFog_(factoryFog),logo_(logo){}
+    void LoadHaptics(const std::filesystem::path& folder){haptics_.Load(folder/"haptic_library.ini");shell_.SetHapticCounts(haptics_.PresetCount()+1,unsigned(HapticActions.size()));}
+    HapticLibrary& Haptics(){return haptics_;}
+    int ConsumeHapticPreview(int& hand){hand=hapticPreviewHand_;const int p=hapticPreview_;hapticPreview_=0;return p;}
     void BindBigRed(VehicleLab::BigRedTuning& settings){bigRed_=&settings;}
     void BindBike(VehicleLab::BigRedTuning& settings){bike_=&settings;}
     void BindShuttle(ShuttlePilot& pilot){shuttle_=&pilot;}
