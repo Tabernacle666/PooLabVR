@@ -7,6 +7,7 @@
 #include "VehicleStreetContact.h"
 #include "VehicleRiderCamera.h"
 #include "VehiclePilotLamp.h"
+#include "VehicleLampOptics.h"
 #include <unordered_map>
 #include <optional>
 #include <cctype>
@@ -88,16 +89,7 @@ class BigRedSession final : private ATC::RigSink {
         poses_[i].scale=Vector(scale);
     }
     float GeneratorLevel() const {
-        if(!vehicle_.engineRunning){
-            const double v=vehicle_.Tuning().idleRpm/4000.;
-            return float(v*std::sqrt(v));
-        }
-        const double rpm=vehicle_.Rpm();
-        const double voltage=std::clamp(rpm/4000.,0.,1.);
-        const double intensity=voltage*std::sqrt(voltage);
-        const double belowIdle=std::clamp((vehicle_.Tuning().idleRpm-rpm)/140.,0.,1.);
-        const double pulse=.55+.45*std::sin(rpm*Elapsed()*.031+.7*std::sin(Elapsed()*79.));
-        return float(intensity*(1.-belowIdle*pulse*.85));
+        return RoadGeneratorLevel(vehicle_.engineRunning,vehicle_.Rpm(),vehicle_.Tuning().idleRpm,Elapsed());
     }
     float HeadlampLevel() const {
         if(!vehicle_.engineRunning&&handLamp_)return aimLamp_?.12f:0.f;
@@ -159,27 +151,8 @@ class BigRedSession final : private ATC::RigSink {
             part.object=*it;part.channel=channel;part.frontLens=lens&&channel==0u;
             if(channel)++tailCount;else if(filament)++filamentCount;else ++lensCount;
             for(unsigned step=0;step<=LampSteps;++step){
-                auto m=source;
                 const float t=float(step)/float(LampSteps);
-                const float level=2.f*t*t;
-                // Keep the authored glass geometry, textures and normal detail.
-                // A subtle warm diffuse glow makes the glass readable at idle.
-                if(lens){
-                    m.colorRoughness.w=std::max(m.colorRoughness.w,.20f);
-                    if(m.alphaMode==2u)m.alpha=std::max(m.alpha,.22f);
-                    m.emissionMetallic.x=.85f*level;
-                    m.emissionMetallic.y=.57f*level;
-                    m.emissionMetallic.z=.29f*level;
-                    if(part.frontLens){m.emissionMetallic.x*=12.f;m.emissionMetallic.y*=12.f;m.emissionMetallic.z*=12.f;}
-                }else{
-                    m.emissionMetallic={9.f*level,5.8f*level,2.7f*level,0.f};
-                    m.alphaMode=0;m.alpha=1.f;
-                }
-                if(channel){
-                    const float intensity=lens?4.f:12.f;
-                    m.emissionMetallic={intensity*level,.035f*intensity*level,.012f*intensity*level,0.f};
-                }
-                m.emissive=Invalid;
+                const auto m=RoadOpticalMaterial(source,2.f*t*t,lens,part.frontLens,channel);
                 part.material[step]=uint32_t(scene.materials.size());
                 scene.materials.push_back(m);
                 scene.materialNames.emplace_back(lens?"Big Red optical glass":"Big Red powered filament");
@@ -333,13 +306,7 @@ public:
         headlampNode_=Node("ATC_HEADLAMP_BEAM");
         PrepareHeadlamp(scene);
         for(auto& light:scene.lights)
-            if(light.animationNode==headlampNode_){
-                light.radius=27.f;
-                light.power=360.f;
-                light.color={1.f,.60f,.25f};
-                light.outerCos=.87f;
-                light.innerCos=.96f;
-            }
+            if(light.animationNode==headlampNode_)ConfigureRoadHeadlamp(light);
         vehicle_.x=terrain_.x;
         vehicle_.z=terrain_.y;
         vehicle_.SetEngine(demo_);
@@ -402,10 +369,7 @@ public:
         const auto tail=mirror*XMLoadFloat4x4(&world[tailLow_])*mirror;
         const auto body=mirror*XMLoadFloat4x4(&world[root_])*mirror;
         const auto rear=Unit(TransformDirection({0.f,0.f,-1.f},body));
-        MicroLight light{};light.position=Add(TransformPoint({0.f,0.f,0.f},tail),Scale(rear,.06f));
-        light.range=1.5f;light.emitterRadius=.025f;light.color={1.f,.035f,.012f};
-        light.power=.45f*level;light.direction=rear;light.outerCos=-.05f;light.innerCos=.72f;
-        light.family=MicroFamily::Vehicle;scene.microLights.push_back(light);
+        scene.microLights.push_back(RoadTailEmitter(TransformPoint({0.f,0.f,0.f},tail),rear,level));
     }
 
     TrackingMapping Mapping() {

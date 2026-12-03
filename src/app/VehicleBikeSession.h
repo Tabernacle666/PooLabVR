@@ -8,6 +8,7 @@
 #include "VehicleBikeDynamics.h"
 #include "VehicleRiderCamera.h"
 #include "VehiclePilotLamp.h"
+#include "VehicleLampOptics.h"
 #include "XL500R82Rig.h"
 #include <unordered_map>
 
@@ -48,7 +49,7 @@ class BikeSession final : private XL::RigSink {
     bool demo_, running_{}, headlampOn_{}, clutchReady_{true}, stalled_{};
     std::array<float,2> stalledGrips_{};
     static constexpr unsigned LampSteps=32;
-    struct LampPart {RenderObject object;std::array<uint32_t,LampSteps+1> material{};unsigned channel{};};
+    struct LampPart {RenderObject object;std::array<uint32_t,LampSteps+1> material{};unsigned channel{};bool frontLens{};};
     std::vector<LampPart> lampParts_;
     uint32_t tailNode_{Invalid};
     int64_t previousTime_{};
@@ -94,10 +95,7 @@ class BikeSession final : private XL::RigSink {
     }
 
     float GeneratorLevel()const{
-        const double rpm=bike_.engineRunning?bike_.Rpm():bike_.Tuning().idleRpm;
-        const double v=std::clamp(rpm/4000.,0.,1.);
-        const double dip=bike_.engineRunning?std::clamp((bike_.Tuning().idleRpm-rpm)/140.,0.,1.):0.;
-        return float(v*std::sqrt(v)*(1.-dip*(.55+.45*std::sin(rpm*Elapsed()*.031))*.85));
+        return RoadGeneratorLevel(bike_.engineRunning,bike_.Rpm(),bike_.Tuning().idleRpm,Elapsed());
     }
     float FrontLevel()const{return (demo_||headlampOn_)?GeneratorLevel()*bike_.Tuning().headlampPower/360.f:0.f;}
     float TailLevel()const{return (demo_||headlampOn_)?.25f*GeneratorLevel()*bike_.Tuning().tailGain*.01f:0.f;}
@@ -114,22 +112,24 @@ class BikeSession final : private XL::RigSink {
         for(auto it=scene.objects.begin();it!=scene.objects.end();){
             const auto node=scene.meshes.motions.at(it->mesh).node;
             if(node==Invalid){++it;continue;}
-            bool front=false,rear=false,brake=false;
+            bool frontLens=false,frontFilament=false,tailLens=false,tailFilament=false,brake=false;
             for(auto n=node;n!=Invalid&&n!=root_;n=restNodes_[n].parent){
                 const auto& name=scene.nodeNames[n];
-                front|=name=="HEADLAMP_CLEAR_LENS"||name=="HEADLAMP_GLOW"||name=="HEADLAMP_HIGH_FILAMENT_GLOW";
+                frontLens|=name=="HEADLAMP_CLEAR_LENS";
+                frontFilament|=name=="HEADLAMP_GLOW"||name=="HEADLAMP_HIGH_FILAMENT_GLOW";
                 brake|=name=="TAIL_AND_STOP_HIGH_FILAMENT_GLOW";
-                rear|=brake||name=="TAIL_AND_STOP_GLOW"||name=="TAIL_AND_STOP_RED_LENS"||name=="TAIL_AND_STOP_LENS";
+                tailFilament|=name=="TAIL_AND_STOP_GLOW";
+                tailLens|=name=="TAIL_AND_STOP_RED_LENS"||name=="TAIL_AND_STOP_LENS";
             }
-            if(!front&&!rear){++it;continue;}
+            if(!frontLens&&!frontFilament&&!tailLens&&!tailFilament&&!brake){++it;continue;}
             LampPart part{};part.object=*it;
-            part.channel=front?0u:brake?2u:1u;
+            part.channel=(frontLens||frontFilament)?0u:brake?2u:tailFilament?1u:3u;
+            part.frontLens=part.channel==0u&&frontLens&&!frontFilament;
+            const bool lens=part.frontLens||part.channel==3u;
             const auto source=scene.materials.at(it->material);
             for(unsigned j=0;j<=LampSteps;++j){
-                auto m=source;const float x=float(j)/LampSteps,level=2.f*x*x;
-                if(front)m.emissionMetallic={10.2f*level,6.84f*level,3.48f*level,source.emissionMetallic.w};
-                else m.emissionMetallic={4.f*level,.14f*level,.048f*level,source.emissionMetallic.w};
-                m.emissive=Invalid;
+                const float x=float(j)/LampSteps;
+                const auto m=RoadOpticalMaterial(source,2.f*x*x,lens,part.frontLens,part.channel);
                 part.material[j]=uint32_t(scene.materials.size());
                 scene.materials.push_back(m);scene.materialNames.emplace_back("XL500R optical variant");
             }
@@ -294,15 +294,10 @@ public:
         headlampNode_=Find("HEADLAMP_CLEAR_LENS");
         SceneLight beam;
         beam.animationNode=headlampNode_;
-        beam.radius=27.f;
-        beam.outerCos=.87f;
-        beam.innerCos=.96f;
-        beam.color={1.f,.60f,.25f};
-        beam.power=360.f;
+        ConfigureRoadHeadlamp(beam);
         bool foundBeam=false;
         for(auto& light:scene.lights)if(light.animationNode==headlampNode_){
-            light.radius=beam.radius;light.outerCos=beam.outerCos;light.innerCos=beam.innerCos;
-            light.color=beam.color;light.power=beam.power;foundBeam=true;
+            ConfigureRoadHeadlamp(light);foundBeam=true;
         }
         if(!foundBeam)scene.lights.push_back(beam);
         PrepareOptics(scene);
@@ -344,15 +339,16 @@ public:
         blueLamp_.Append(scene,Ignition() && (demo_||headlampOn_));
         for(const auto& part:lampParts_){
             auto object=part.object;
-            const float level=part.channel==0?FrontLevel()*bike_.Tuning().headlampLensGain/1200.f:
-                part.channel==2?BrakeLevel():std::max(TailLevel(),BrakeLevel());
+            const float brightness=part.channel==1u?TailLevel():part.channel==2u?BrakeLevel():
+                part.channel==3u?std::max(TailLevel(),BrakeLevel()):FrontLevel();
+            const float level=part.frontLens?brightness*bike_.Tuning().headlampLensGain/1200.f:brightness;
             const auto step=unsigned(std::clamp(std::lround(std::sqrt(std::clamp(level,0.f,2.f)*.5f)*LampSteps),0L,long(LampSteps)));
             object.material=part.material[step];scene.objects.push_back(object);
         }
         scene.count=uint32_t(scene.objects.size());
     }
-    // BETA publishes the same world-space light representation as the shuttle.
-    // Do not retain a second animated source from the asset for this headlamp.
+    // Resolve the fixed lens position directly in BETA. Use the Big Red
+    // optical profile, not the shuttle boost. Do not duplicate the source.
     void UseWorldLights(SceneData& scene)const{
         std::erase_if(scene.lights,[&](const SceneLight& l){return l.animationNode==headlampNode_;});
     }
@@ -368,24 +364,12 @@ public:
             const auto forward=Unit(TransformDirection({0.f,0.f,1.f},steer*body));
             SceneLight lamp{};
             lamp.id=0x640010f0u;
-            lamp.position=Add(TransformPoint({0,0,0},lens),Scale(forward,.16f));
-            lamp.direction=Unit(TransformDirection({0.f,-.15f,1.f},steer*body));
-            lamp.radius=27.f;lamp.outerCos=.87f;lamp.innerCos=.96f;
-            lamp.color={1.f,.60f,.25f};lamp.power=2160.f*front;
-            // Like the road lamps, publish a direct local light without a
-            // shadow-atlas slot or an asset-pivot-dependent animation lookup.
-            lamp.flags=4u;scene.lights.push_back(lamp);
-        }
-        const float rearLevel=std::max(TailLevel(),BrakeLevel());
-        if(rearLevel>0.f&&tailNode_<world.size()){
-            const auto lens=mirror*XMLoadFloat4x4(&world[tailNode_])*mirror;
-            const auto rear=Unit(TransformDirection({0.f,0.f,-1.f},body));
-            SceneLight lamp{};lamp.id=0x640010f1u;
-            lamp.position=Add(TransformPoint({0,0,0},lens),Scale(rear,.10f));
-            lamp.direction=Unit(TransformDirection({0.f,-.28f,-1.f},body));
-            lamp.radius=3.f;lamp.outerCos=-.05f;lamp.innerCos=.72f;
-            lamp.color={1.f,.035f,.012f};lamp.power=36.f*rearLevel;
-            lamp.flags=4u;scene.lights.push_back(lamp);
+            lamp.position=Add(TransformPoint({0,0,0},lens),Scale(forward,.10f));
+            lamp.direction=Unit(TransformDirection({0.f,-.07f,1.f},steer*body));
+            ConfigureRoadHeadlamp(lamp);
+            lamp.power*=front;
+            lamp.flags=1u; // same ordinary shadowed spot as the Big Red
+            scene.lights.push_back(lamp);
         }
         scene.lightCount=uint32_t(scene.lights.size());
     }
@@ -395,10 +379,7 @@ public:
         const auto mirror=XMMatrixScaling(1.f,1.f,-1.f);
         const auto tail=mirror*XMLoadFloat4x4(&world[tailNode_])*mirror;
         const auto rear=Unit(TransformDirection({0,0,-1},Root()));
-        MicroLight light{};light.position=Add(TransformPoint({0,0,0},tail),Scale(rear,.06f));
-        light.range=1.5f;light.emitterRadius=.025f;light.color={1.f,.035f,.012f};
-        light.power=.45f*level;light.direction=rear;light.outerCos=-.05f;light.innerCos=.72f;
-        light.family=MicroFamily::Vehicle;scene.microLights.push_back(light);
+        scene.microLights.push_back(RoadTailEmitter(TransformPoint({0.f,0.f,0.f},tail),rear,level));
     }
 
     TrackingMapping Mapping() {
