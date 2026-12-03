@@ -1530,9 +1530,59 @@ void BuildingSession::StreamWorktops(WorldRegistry& world,XMFLOAT3 head){
     for(auto& entry:pending){
         const auto first=handles.begin()+entry.first;
         entry.item.handles.assign(first,first+entry.count);
+        if(worktop_->pcIdleMaterial!=Invalid&&entry.item.mount.surface==MountSurface::OfficeDesktop){
+            const WorldObject* screen=nullptr;const WorldObject* mouse=nullptr;size_t screenIndex=0;
+            for(size_t i=0;i<entry.count;++i){
+                const auto& part=added[entry.first+i];
+                if(part.material==worktop_->pcIdleMaterial){screen=&part;screenIndex=i;}
+                if(part.mesh==worktop_->pcMouseMesh)mouse=&part;
+            }
+            const auto& roomRecipes=heroRecipes_.at(size_t(entry.item.level+1)).rooms;
+            const auto recipe=roomRecipes.find(entry.item.mount.room);
+            if(screen&&mouse&&recipe!=roomRecipes.end()){
+                const auto& bounds=entry.item.mount.support;
+                const auto desk=Scene({(bounds.left+bounds.right)*.5f,entry.item.mount.height,(bounds.front+bounds.back)*.5f});
+                const HeroPlacement* chair=nullptr;float best=2.f;
+                for(const auto& h:recipe->second.placements)if(h.kind==Mg2Worktop::OfficeChair){
+                    const auto at=Scene(h.position);
+                    const float d=std::hypot(at.x-desk.x,at.z-desk.z);
+                    if(d<best){best=d;chair=&h;}
+                }
+                if(chair){
+                    const auto point=[](const WorldObject& o,XMFLOAT3 local){
+                        return TransformPoint({local.x*o.scale.x,local.y*o.scale.y,local.z*o.scale.z},Matrix(o.current));
+                    };
+                    OfficePcStation pc{};pc.building=definition_.id;pc.host=entry.item.mount.host;
+                    pc.screen=point(*screen,worktop_->pcScreenCenter);
+                    pc.mouse=point(*mouse,worktop_->pcMouseGrip);
+                    const auto floor=Scene({chair->position.x,definition_.Elevation(entry.item.level),chair->position.z});
+                    pc.chair=Add(floor,{0,.78f*units,0});pc.eye=Add(floor,{0,1.18f*units,0});
+                    pc.forward=Unit({pc.screen.x-pc.eye.x,0,pc.screen.z-pc.eye.z});
+                    entry.item.pc=pc;entry.item.screenHandle=handles[entry.first+screenIndex];
+                    entry.item.screenObject=*screen;
+                }
+            }
+        }
         const auto key=entry.item.mount.host;
         worktops_.emplace(key,std::move(entry.item));
     }
+}
+std::optional<OfficePcStation> BuildingSession::NearbyPc(XMFLOAT3 hand,XMFLOAT3 head)const{
+    std::optional<OfficePcStation> found;float best=.38f*OasisSceneUnitsPerMeter;
+    for(const auto& [id,desk]:worktops_)if(desk.pc){
+        const auto& pc=*desk.pc;
+        if(Length(Sub(head,pc.eye))>1.65f*OasisSceneUnitsPerMeter)continue;
+        const float d=std::min(Length(Sub(hand,pc.chair)),Length(Sub(hand,Add(pc.chair,{0,.18f*OasisSceneUnitsPerMeter,0}))));
+        if(d<best){best=d;found=pc;}
+    }
+    return found;
+}
+bool BuildingSession::SetPcScreen(WorldRegistry& world,uint64_t host,bool awake){
+    const auto it=worktops_.find(host);
+    if(it==worktops_.end()||!it->second.pc||!worktop_)return false;
+    auto screen=it->second.screenObject;
+    screen.material=awake?worktop_->pcAwakeMaterial:worktop_->pcIdleMaterial;
+    return world.Update(it->second.screenHandle,screen);
 }
 size_t BuildingSession::ResidentKeyboards()const{
     size_t count=0;

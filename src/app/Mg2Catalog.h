@@ -71,6 +71,9 @@ struct Mg2Worktop {
     // Each poster ID has precisely the authored paper+frame geometry; only
     // selected IDs are instantiated, while all 100 reuse five texture atlases.
     std::array<std::vector<WorldObject>,100> posterParts;
+    // Runtime-only BETA extension, installed after restoring CampusBake.
+    uint32_t pcIdleMaterial{Invalid},pcAwakeMaterial{Invalid},pcMouseMesh{Invalid};
+    XMFLOAT3 pcScreenCenter{},pcMouseGrip{};
     Layout Fit(Buildings::MountSurface,float width,float depth,uint64_t stableHost)const;
     bool Has(Buildings::MountSurface surface)const{return !surfaces[size_t(surface)].empty();}
 };
@@ -134,6 +137,7 @@ public:
     bool Degraded()const{return degraded_||std::any_of(entries_.begin(),entries_.end(),[](const Entry& e){return e.unavailable;});}
     Mg2ArchitecturalPalette AppendArchitecturalMaterials(SceneData& scene);
     Mg2Worktop AppendWorktop(SceneData& scene);
+    void InstallOfficePc(SceneData&,Mg2Worktop&,const std::filesystem::path&)const;
     std::string_view AssetKey(size_t index)const{return entries_.at(index).key;}
 };
 }

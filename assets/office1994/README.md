@@ -1,0 +1,2 @@
+# OASIS PC01
+Original PooLabVR PATCH-022 bureau informatique 1994, lab/vehicules 6cc1c1e5dd978f2972b3c078b53161cf41cc2d95. CRT_SCREEN has 4:3 UV. No external asset added. PC01 is seat + input + a diagnostic raster, not an emulator. PC02: one resident emulator service and direct VGA framebuffer publication per active PC, persistent disk/state keyed by (building, host), no window or screen capture. PC03: curated redistributable 1994 guest image, apps and games with automated license packaging.

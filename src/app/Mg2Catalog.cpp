@@ -694,6 +694,86 @@ Mg2ArchitecturalPalette Mg2Catalog::AppendArchitecturalMaterials(SceneData& scen
     return palette;
 }
 
+void Mg2Catalog::InstallOfficePc(SceneData& scene,Mg2Worktop& worktop,const std::filesystem::path& folder)const{
+    auto& props=worktop.surfaces[size_t(Buildings::MountSurface::OfficeDesktop)];
+    const auto monitorEntry=EntryIndex("oasis.electronics.monitor_24in01");
+    const auto mouseEntry=EntryIndex("oasis.electronics.mouse_office01");
+    // Import original PATCH-022 assets once. Every office reuses the same meshes.
+    auto monitor=LoadSceneGLTF((folder/L"CRT14_Vista_Ivoire.glb").wstring(),true);
+    auto mouse=LoadSceneGLTF((folder/L"Souris_Angulaire_2B_Serie.glb").wstring(),true);
+    const auto screen=std::find(monitor.materialNames.begin(),monitor.materialNames.end(),"CRT_SCREEN");
+    if(screen==monitor.materialNames.end())Fail("PC01: missing CRT_SCREEN material");
+    const uint32_t screenLocal=uint32_t(screen-monitor.materialNames.begin());
+    auto bounds=[](const SceneData& src,std::optional<uint32_t> material={}){
+        XMFLOAT3 lo{1.e9f,1.e9f,1.e9f},hi{-1.e9f,-1.e9f,-1.e9f};
+        for(const auto& object:src.objects){
+            if(material&&object.material!=*material)continue;
+            const auto& range=src.meshes.ranges.at(object.mesh);
+            for(uint32_t i=range.firstVertex;i<range.firstVertex+range.vertexCount;++i){
+                const auto v=src.meshes.vertices.at(i).position;
+                lo={std::min(lo.x,v.x),std::min(lo.y,v.y),std::min(lo.z,v.z)};
+                hi={std::max(hi.x,v.x),std::max(hi.y,v.y),std::max(hi.z,v.z)};
+            }
+        }
+        if(lo.x>hi.x)Fail("PC01: empty asset bounds");
+        return std::pair{lo,hi};
+    };
+    const auto [sl,sh]=bounds(monitor,screenLocal);
+    worktop.pcScreenCenter=Scale(Add(sl,sh),.5f);
+    worktop.pcMouseGrip={0.f,.027f,0.f};
+    // Diagnostic VGA raster only: no mock OS, no capture, no emulator yet.
+    TextureData vga{};vga.width=1440;vga.height=1080;vga.mips=1;
+    vga.format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;vga.offsets={0};
+    vga.bytes.resize(size_t(vga.width)*vga.height*4u);
+    for(unsigned y=0;y<vga.height;++y)for(unsigned x=0;x<vga.width;++x){
+        const bool grid=x%180u<2u||y%135u<2u;
+        const bool cross=(std::abs(int(x)-720)<2&&std::abs(int(y)-540)<56)||
+            (std::abs(int(y)-540)<2&&std::abs(int(x)-720)<56);
+        const bool frame=x<7||y<7||x>=vga.width-7||y>=vga.height-7;
+        const auto i=(size_t(y)*vga.width+x)*4u;
+        vga.bytes[i]=std::byte(cross||frame?110:grid?30:4);
+        vga.bytes[i+1]=std::byte(cross||frame?235:grid?80:16);
+        vga.bytes[i+2]=std::byte(cross||frame?155:grid?52:10);
+        vga.bytes[i+3]=std::byte{255};
+    }
+    const uint32_t texture=uint32_t(scene.textures.size());
+    scene.textures.push_back(std::move(vga));
+    auto replace=[&](SceneData& source,size_t entry,bool crt){
+        auto it=std::find_if(props.begin(),props.end(),[&](const auto& prop){return prop.sourceEntry==entry;});
+        if(it==props.end()||source.objects.empty())Fail("PC01: missing office prop");
+        const auto [lo,hi]=bounds(source);
+        const auto [firstMesh,firstMaterial]=AppendRigidAsset(scene,source);
+        it->parts.clear();it->lower=lo;it->upper=hi;it->chance=1.f;
+        for(const auto& item:source.objects){
+            WorldObject part{};part.mesh=firstMesh+item.mesh;part.material=firstMaterial+item.material;
+            part.boundRadius=std::max(.001f,source.meshes.ranges.at(item.mesh).bounds.w);
+            part.flags=BuildingObject|NoCollision;
+            if(scene.materials[part.material].alphaMode==2u)part.flags|=AlphaBlendObject;
+            it->parts.push_back(part);
+        }
+        if(crt){
+            worktop.pcIdleMaterial=firstMaterial+screenLocal;
+            auto& idle=scene.materials.at(worktop.pcIdleMaterial);
+            idle.unlit=10u;idle.alphaMode=0;idle.alpha=1.f;idle.doubleSided=1u;
+            auto active=idle;active.unlit=1u;active.colorRoughness={1,1,1,1};
+            active.albedo=texture;active.normal=active.metalRough=active.emissive=Invalid;
+            active.emissionMetallic={};active.mapping[0]={};
+            worktop.pcAwakeMaterial=uint32_t(scene.materials.size());
+            scene.materials.push_back(active);scene.materialNames.emplace_back("PC01 VGA 4:3");
+            // Same curved screen mesh, alternate material (no new draw).
+            for(const auto& part:it->parts)if(part.material==worktop.pcIdleMaterial)
+                scene.mg2ForestParts.push_back({part.mesh,worktop.pcAwakeMaterial});
+        }else worktop.pcMouseMesh=it->parts.front().mesh;
+    };
+    replace(monitor,monitorEntry,true);replace(mouse,mouseEntry,false);
+    // Large CRT and mouse have priority over optional desk clutter.
+    std::stable_sort(props.begin(),props.end(),[&](const auto& a,const auto& b){
+        auto priority=[&](const auto& v){return v.sourceEntry==monitorEntry?0:v.sourceEntry==mouseEntry?1:v.kind==Mg2Worktop::PropKind::Keyboard?2:3;};
+        return priority(a)<priority(b);
+    });
+    DiagnosticLine("PC01 CRT14 + mouse + shared 1440x1080 VGA raster installed\r\n");
+}
+
 Mg2Worktop Mg2Catalog::AppendWorktop(SceneData& scene){
     PrepareGeometry();
     DiagnosticLine("mg2_worktop_base=begin\r\n");

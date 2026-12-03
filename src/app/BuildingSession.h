@@ -13,6 +13,13 @@ namespace OASIS {
 struct Mg2Worktop;
 class Mg2Catalog;
 struct Mg2ArchitecturalPalette;
+// Stable desktop identity is (building definition, desk host); no render handle
+// is used as a persistent PC key.
+struct OfficePcStation {
+    uint64_t building{},host{};
+    XMFLOAT3 chair{},eye{},mouse{},screen{};
+    XMFLOAT3 forward{0,0,1};
+};
 class BuildingGround {
     struct Crater {XMFLOAT3 center;float radius;};
     struct Tile {
@@ -87,6 +94,9 @@ class BuildingSession {
         int level;
         std::vector<uint64_t> handles;
         size_t keyboards{};
+        std::optional<OfficePcStation> pc;
+        uint64_t screenHandle{};
+        WorldObject screenObject{};
     };
     const Mg2Worktop* worktop_{};
     struct RoomDecorResident {std::vector<uint64_t> handles;};
@@ -159,6 +169,8 @@ public:
     void PrepareRooms(WorldRegistry&,XMFLOAT3 from,XMFLOAT3 to,
                       std::optional<XMFLOAT3> forward={},float farMeters=0.f);
     std::optional<Pose> WorktopSpawn()const;
+    std::optional<OfficePcStation> NearbyPc(XMFLOAT3 hand,XMFLOAT3 head)const;
+    bool SetPcScreen(WorldRegistry&,uint64_t host,bool awake);
     size_t ResidentWorktops()const{return worktops_.size();}
     size_t ResidentRoomDecor()const{return roomDecor_.size();}
     size_t ResidentKeyboards()const;

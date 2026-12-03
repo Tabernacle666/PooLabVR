@@ -2642,6 +2642,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         const bool aboard=shuttle.Active();
         const bool groundVehicle=vehicles&&frame.input.controlContext==ControlContext::GroundVehicle;
+        const bool officePc=frame.input.controlContext==ControlContext::OfficePc;
         const bool climbing=mappings.ClimbingOwnsFrame();
         if(vehicles)vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated);
         if(fixedDiagnosticFraming&&!(shuttleCalibration&&aboard))
@@ -2681,11 +2682,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             frame.glovePoses[1]=VrGlovePose(frame.input.PoseState(actions.handPose,1),1);
             frame.rightTool=fixedDiagnosticFraming?RightHandTool::Basalt:orbit.EquippedTool();
             if(climbing){mappings.ApplyClimbingGloves(frame.glovePoses);frame.rightTool=RightHandTool::Empty;}
+            if(officePc)frame.rightTool=RightHandTool::Empty;
         }
         const bool liveInput=!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!chokepointTest&&!exitInitiated&&frame.input.focused;
         if(book){
             const auto support=building->GroundHeight(book->Position()).value_or(book->Ground());
-            book->Tick(frame.input,liveInput&&!aboard&&!groundVehicle&&!climbing&&frame.headValid,support);
+            book->Tick(frame.input,liveInput&&!aboard&&!groundVehicle&&!officePc&&!climbing&&frame.headValid,support);
             mappings.SetVehicleInteractionBlocked(book->Held());
             if(book->Held())frame.rightTool=RightHandTool::Empty;
         }
@@ -2785,7 +2787,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         wasAboard=aboard;
         const auto reversals=shuttle.ConsumeRotorReversals();
-        if(groundVehicle||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
+        if(officePc||groundVehicle||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
         TrackRightTool(frame,actions,liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
         if(liveInput&&frame.rightTool!=hapticTool){if(frame.rightTool==RightHandTool::Basalt)hap(HA::Basalt,1u);else if(frame.rightTool==RightHandTool::Scoria)hap(HA::Scoria,1u);}
         hapticTool=frame.rightTool;
@@ -3492,6 +3494,10 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             // BETA only: restore MAT1.1a after the campus cache, before the
             // permanent ground is installed. Its world-metric UVs repeat at 4 m.
             if(betaMode)InstallForestGroundMaterial(*campusScene);
+            if(betaMode&&worktop&&mg2Catalog){
+                try{mg2Catalog->InstallOfficePc(*campusScene,*worktop,std::filesystem::path(AssetPath(L"office1994")));}
+                catch(const std::exception& e){const auto line=std::string("PC01 asset error: ")+e.what()+"\r\n";DiagnosticLine(line.c_str());}
+            }
             building->Install(*campusScene,world,worktop?&*worktop:nullptr,pbr?&*pbr:nullptr);
             if(mg2Catalog&&LaunchSessionMode()==SessionMode::Chokepoint)
                 for(const auto& letter:building->Letters())letter->WriteLeanInventory(*mg2Catalog);

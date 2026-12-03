@@ -308,6 +308,15 @@ public:
     const BuildingSession& Letter(size_t index)const{return *letters_.at(index);}
     const auto& Letters()const{return letters_;}
     BuildingSession& Select(XMFLOAT3 position){return Nearest(position);}
+    std::optional<OfficePcStation> NearbyPc(XMFLOAT3 hand,XMFLOAT3 head)const{
+        return Nearest(head).NearbyPc(hand,head);
+    }
+    void SetPcScreen(const OfficePcStation& pc,bool awake){
+        if(!world_)return;
+        for(const auto& letter:letters_)if(letter->Definition().id==pc.building){
+            letter->SetPcScreen(*world_,pc.host,awake);break;
+        }
+    }
     void RequestLift(XMFLOAT3 p,int direction){if(benchCampusEnabled_)Nearest(p).RequestLift(p,direction);}
     void ResetVrBody()noexcept{vrBodyReference_.reset();}
     const std::optional<XMFLOAT3>& VrBodyReference()const noexcept{return vrBodyReference_;}

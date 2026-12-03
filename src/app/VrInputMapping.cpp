@@ -337,6 +337,87 @@ void StandardVrInput::TubeFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& tr
     tracking=tubeTracking_;input.head=FromMatrix(Matrix(tubeLastRaw_)*XMLoadFloat4x4(&tracking));
     input.trackingRevision=trackingRevision_;
 }
+bool StandardVrInput::OfficePcFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& tracking,bool allow){
+    const auto& a=StandardVrActions();
+    const bool left=input.Down(a.grab,0),right=input.Down(a.grab,1);
+    if(!left&&!right)pc_.waitRelease=false;
+    if(!pc_.station){
+        if(!allow||!raw||!input.focused||!left||pc_.waitRelease)return false;
+        const auto& hand=input.PoseState(a.handPose,0);
+        if(!hand.tracked)return false;
+        const auto walking=solarPassage_.TrackingToFrame(lastSolarRaw_)*XMMatrixTranslation(0,betaPostureOffset_,0);
+        const auto head=TransformPoint(raw->p,walking);
+        pc_.station=building_->NearbyPc(TransformPoint(hand.pose.p,walking),head);
+        if(!pc_.station)return false;
+        const auto& pc=*pc_.station;
+        pc_.standingRig=FromMatrix(walking);
+        const auto gaze=TransformDirection({0,0,1},Matrix(*raw));
+        const float yaw=std::atan2(pc.forward.x,pc.forward.z)-std::atan2(gaze.x,gaze.z);
+        pc_.seatedRig=FromMatrix(XMMatrixTranslation(-raw->p.x,-raw->p.y,-raw->p.z)*
+            XMMatrixRotationY(yaw)*XMMatrixTranslation(pc.eye.x,pc.eye.y,pc.eye.z));
+        pc_.lastTime=input.targetDisplayTime;pc_.travel=0.f;
+        betaPosture_=0;betaPostureOffset_=0.f;building_->ResetVrBody();
+        if(orbit_)orbit_->Suspend();
+        climbing_.ClearPreview();++trackingRevision_;
+        DiagnosticLine("PC01 seat begin\r\n");
+    }
+    const auto& pc=*pc_.station;
+    if(raw&&input.focused){
+        const float dt=float(std::clamp(double(input.targetDisplayTime-pc_.lastTime)*1.e-9,0.,.075));
+        pc_.lastTime=input.targetDisplayTime;
+        const float t=pc_.travel*pc_.travel*(3.f-2.f*pc_.travel);
+        const auto current=Matrix(Blend(pc_.standingRig,pc_.seatedRig,t));
+        const auto& hand=input.PoseState(a.handPose,1);
+        if(!right)pc_.mouseHeld=false;
+        if(right&&hand.tracked&&!pc_.returning){
+            const auto position=TransformPoint(hand.pose.p,current);
+            if(!pc_.mouseHeld&&Length(Sub(position,pc.mouse))<.22f){
+                pc_.mouseHeld=true;pc_.lastMouse.reset();
+                if(!pc_.awake){pc_.awake=true;building_->SetPcScreen(pc,true);DiagnosticLine("PC01 VGA awake\r\n");}
+            }
+            if(pc_.mouseHeld){
+                if(pc_.lastMouse){
+                    const auto delta=Sub(position,*pc_.lastMouse);
+                    const XMFLOAT3 lateral{pc.forward.z,0,-pc.forward.x};
+                    input.officePc.dx=Dot(delta,lateral)*1600.f;
+                    input.officePc.dy=-Dot(delta,pc.forward)*1600.f;
+                }
+                pc_.lastMouse=position;
+            }
+        }else pc_.lastMouse.reset();
+        if(!left&&!pc_.mouseHeld&&!pc_.returning){
+            pc_.returning=true;
+            if(pc_.awake){building_->SetPcScreen(pc,false);pc_.awake=false;}
+            DiagnosticLine("PC01 seat return\r\n");
+        }
+        pc_.travel=std::clamp(pc_.travel+(pc_.returning?-dt:dt)/3.f,0.f,1.f);
+    }else pc_.lastTime=input.targetDisplayTime;
+    const float t=pc_.travel*pc_.travel*(3.f-2.f*pc_.travel);
+    const auto rig=Matrix(Blend(pc_.standingRig,pc_.seatedRig,t));
+    const Pose& h=raw?*raw:lastSolarRaw_;
+    solarPassage_.SetTrackingToFrame(rig,h);
+    input.solarTime=SolarElapsed(input.targetDisplayTime,solarOrigin_);
+    solarPassage_.Publish(h,input,tracking);
+    lastSolarRaw_=h;lastSolarTime_=input.solarTime;
+    anchored_=true;trackingContinuous_=raw&&input.focused;
+    initialPosePending_=anchorPending_=solarRecenterPending_=false;
+    locomotionTime_=input.targetDisplayTime;locomotionFocused_=input.focused;
+    input.controlContext=ControlContext::OfficePc;input.trackingRevision=trackingRevision_;
+    input.officePc.building=pc.building;input.officePc.host=pc.host;
+    input.officePc.travel=pc_.travel;input.officePc.awake=pc_.awake;
+    input.officePc.leftButton=pc_.mouseHeld&&input.Down(a.vehicleRearBrake,1);
+    input.officePc.rightButton=pc_.mouseHeld&&input.Down(a.shuttle,1);
+    // Consume the right controller's A/B aliases before tools see them.
+    for(const auto action:{a.vehicleRearBrake,a.shuttle,a.equipRightTool}){
+        auto& state=input.State(action);state.pressed[1]=state.down[1]=false;state.scalar[1]=0.f;
+    }
+    if(pc_.returning&&pc_.travel<=0.f){
+        pc_={};pc_.waitRelease=true;building_->ResetVrBody();++trackingRevision_;
+        DiagnosticLine("PC01 seat end\r\n");
+    }
+    return true;
+}
+
 bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT4X4& trackingToWorld){
     climbingOwnsFrame_=false;climbingLanded_=false;
     climbing_.BeginCameraFrame();
@@ -345,6 +426,8 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     if(respawnPending_&&raw&&input.focused){
         if(shuttle_)shuttle_->ReleaseForRespawn();
         if(vehicles_)vehicles_->ReleaseForRespawn();
+        if(pc_.station&&building_)building_->SetPcScreen(*pc_.station,false);
+        pc_={};pc_.waitRelease=true;
         climbing_.ReleaseForRespawn();
         shuttleSeatTransition_=shuttleReturn_=shuttleCancel_=false;
         tubeInside_=tubeExitPending_=false;
@@ -389,6 +472,12 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     const auto& controls=StandardVrActions();
     bool aboard=false,boardShuttle=false;
     if(respawnGripLock_&&input.Analog(controls.grab,0)<.05f&&input.Analog(controls.grab,1)<.05f)respawnGripLock_=false;
+    if(betaPostureEnabled_&&solarSystem_&&building_&&
+       (pc_.station||((!vehicles_||!vehicles_->Mounted())&&(!shuttle_||!shuttle_->Active())&&!climbing_.Active()))){
+        const bool allow=anchored_&&!respawnGripLock_&&!vehicleInteractionBlocked_&&!anchorPending_&&!initialPosePending_&&
+            !shuttleSeatTransition_&&!shuttleReturn_&&(!orbit_||orbit_->Display().locked==OrbitControl::None);
+        if(OfficePcFrame(input,raw,trackingToWorld,allow))return false;
+    }
     if(betaPostureEnabled_&&vehicles_&&solarSystem_&&(!shuttle_||!shuttle_->Active())){
         const auto walking=solarPassage_.TrackingToFrame(lastSolarRaw_);
         XMFLOAT4X4 before{};XMStoreFloat4x4(&before,walking);

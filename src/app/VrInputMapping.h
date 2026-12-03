@@ -3,6 +3,7 @@
 #include "SolarPassage.h"
 #include "OrganicTube.h"
 #include "TreeClimbing.h"
+#include "BuildingSession.h"
 #include <filesystem>
 namespace OASIS {
 struct VrInputActions {
@@ -33,6 +34,15 @@ class StandardVrInput {
     ShuttlePilot* shuttle_{};
     BetaVehicleManager* vehicles_{};
     bool vehicleInteractionBlocked_{};
+    struct PcSeat {
+        std::optional<OfficePcStation> station;
+        Pose standingRig{},seatedRig{};
+        float travel{};
+        bool awake{},mouseHeld{},returning{},waitRelease{};
+        int64_t lastTime{};
+        std::optional<XMFLOAT3> lastMouse;
+    } pc_;
+    bool OfficePcFrame(FrameInput&,const Pose*,XMFLOAT4X4&,bool allow);
     bool shuttleSeatTransition_{},shuttleReturn_{},shuttleCancel_{};
     XMFLOAT4X4 shuttleBoardFrom_{};
     int64_t locomotionTime_{};uint64_t trackingRevision_{};
