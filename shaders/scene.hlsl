@@ -110,7 +110,7 @@ void MeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_ViewID,
     if(param2==3u||param2==4u)inst=LoadCameraInstance(instanceIndex);
     else inst=LoadInstance(instanceIndex);
     const bool replaced=generation.y!=0u&&
-        instanceIndex<cutGeometry.w&&
+        instanceIndex>=cutSourceRange.x&&instanceIndex<cutGeometry.w&&
         (inst.id&0x80000000u)!=0u&&(inst.flags&19u)==0u;
     if(!replaced&&(inst.flags&128u)==0u){
         const MeshRange range=LoadMeshRange(inst.mesh);
@@ -198,7 +198,7 @@ void ShadowMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,
     Meshlet m=(Meshlet)0;
     inst=LoadInstanceStable(objectIndex);
     const bool replaced=generation.y!=0u&&
-        objectIndex<cutGeometry.w&&
+        objectIndex>=cutSourceRange.x&&objectIndex<cutGeometry.w&&
         (inst.id&0x80000000u)!=0u&&(inst.flags&19u)==0u;
     if(!replaced){
         StructuredBuffer<Meshlet> meshlets=ResourceDescriptorHeap[
@@ -364,7 +364,7 @@ void DepthMeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_Vi
     const uint instanceIndex=param2==3u?OpaqueRenderIndex(drawOrdinal):drawOrdinal;
     inst=LoadCameraInstance(instanceIndex);
     const bool replaced=generation.y!=0u&&
-        instanceIndex<cutGeometry.w&&
+        instanceIndex>=cutSourceRange.x&&instanceIndex<cutGeometry.w&&
         (inst.id&0x80000000u)!=0u&&(inst.flags&19u)==0u;
     if(!replaced&&(inst.flags&128u)==0u){
         const MeshRange range=LoadMeshRange(inst.mesh);
@@ -433,7 +433,7 @@ void DepthSeedMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_Vi
     const uint instanceIndex=param2==3u?OpaqueRenderIndex(drawOrdinal):drawOrdinal;
     inst=LoadCameraInstance(instanceIndex);
     const bool replaced=generation.y!=0u&&
-        instanceIndex<cutGeometry.w&&
+        instanceIndex>=cutSourceRange.x&&instanceIndex<cutGeometry.w&&
         (inst.id&0x80000000u)!=0u&&(inst.flags&19u)==0u;
     if(!replaced&&(inst.flags&128u)==0u){
         const MeshRange range=LoadMeshRange(inst.mesh);

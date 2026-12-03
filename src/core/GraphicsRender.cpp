@@ -1015,6 +1015,7 @@ float Halton(uint32_t index,uint32_t base){
         const uint32_t shadowWork=f.shadowDirty|predicatedShadowSlots;
         c.resourceAbi.w=drawCut?Physical(cutStateSRV):Invalid;
         c.cutGeometry={Invalid,Invalid,Invalid,cutStaticCount};
+        c.cutSourceRange={cutStaticFirst,cutStaticCount,0u,0u};
         c.cutRaster={Invalid,Invalid,Invalid,Invalid};
         if(drawCut||drawDebris){
             c.cutGeometry={Physical(cutOriginalSRV),

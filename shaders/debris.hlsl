@@ -25,7 +25,13 @@ Grain MakeGrain(uint kind,uint eventSeed,uint id){
     const uint local=id%DEBRIS_DRAW_BLOCK;
     g.fleeting=kind==Projectile?local<20u:local>=12u;
     g.drag=kind==Projectile?.49f:0.f;
-    if(kind==Crust){
+    if(kind==DEBRIS_KIND_BETA_FINE_DUST){
+        g.fleeting=true;g.drag=1.8f;
+        g.velocity=(noise-.5f)*float3(.5f,.35f,.5f);
+        g.velocity.y+=.10f;
+        g.offset=(noise-.5f)*.012f;
+        g.gravity=.9f;g.period=.25f+(DEBRIS_BETA_DUST_DURATION-.25f)*r;
+    }else if(kind==Crust){
         g.fleeting=false;
         g.velocity=(noise-.5f)*float3(5.82524271f,5.24271844f,5.82524271f);
         g.offset=(noise-.5f)*1.33980582f;
@@ -221,6 +227,7 @@ uint DepositEvent(RWStructuredBuffer<uint4> floorMap,float3 origin,float born,
 }
 
 uint BlocksForEvent(uint kind,float age){
+    if(kind==DEBRIS_KIND_BETA_FINE_DUST)return age<DEBRIS_BETA_DUST_DURATION?1u:0u;
     if(kind!=Projectile)return age<MeltDuration?1u:0u;
     if(age<1.1f)return 64u;
     if(age<3.8f)return 24u;
@@ -308,7 +315,12 @@ void BuildDebris(uint lane:SV_GroupIndex){
             const uint slot=(head-1u-i)&(DEBRIS_RING_SIZE-1u);
             const uint address=DEBRIS_RING_BASE+slot*DEBRIS_RING_STRIDE;
             const float born=asfloat(events[address].w);
+            const uint kind=events[address+1u].x;
             if(previous-born>=DustDuration)break;
+            if(kind==DEBRIS_KIND_BETA_FINE_DUST&&previous-born>=DEBRIS_BETA_DUST_DURATION){
+                // Still advance the index: mixed legacy events may be older.
+                ++liveEvents;drawRanges[i]=drawBlocks<<7u;continue;
+            }
             ++liveEvents;
             // Reserve the newest bursts first and keep the selection stable across frames.
             const uint blocks=drawBlocks<DEBRIS_MAX_DRAW_BLOCKS?
@@ -332,7 +344,10 @@ void BuildDebris(uint lane:SV_GroupIndex){
         const uint kind=info.x;
         // One exact support column per burst. The broader dust skirts it.
         float support=NoTerrain;
-        if(info.w==0u){
+        if(kind==DEBRIS_KIND_BETA_FINE_DUST){
+            // Transient visual dust: no support-ray traversal, deposits or detach work.
+            support=NoTerrain;
+        }else if(info.w==0u){
             StructuredBuffer<uint4> state=ResourceDescriptorHeap[cutRaster.x];
             const float lowest=atmosphereSphere.y-atmosphereSphere.w;
             float3 probe=source.xyz;
@@ -343,7 +358,7 @@ void BuildDebris(uint lane:SV_GroupIndex){
         }else support=asfloat(info.z);
         const float age=max(0.f,now-source.w);
         const float previousAge=max(0.f,previous-source.w);
-        const float duration=kind==Projectile?DustDuration:MeltDuration;
+        const float duration=kind==DEBRIS_KIND_BETA_FINE_DUST?DEBRIS_BETA_DUST_DURATION:(kind==Projectile?DustDuration:MeltDuration);
         if(previousAge>=duration)continue;
 
         float3 tint;
@@ -353,7 +368,7 @@ void BuildDebris(uint lane:SV_GroupIndex){
             tint=lerp(float3(.18f,.16f,.13f),saturate(surfaces[info.y].colorRoughness.rgb),.78f);
         }
         const uint seed=DebrisHash(sequence+1u);
-        if(age>previousAge){
+        if(kind!=DEBRIS_KIND_BETA_FINE_DUST&&age>previousAge){
             const uint deposits=DepositEvent(floorMap,source.xyz,source.w,
                 min(age,duration),previousAge,kind,seed,tint,support);
             if(deposits!=0u)InterlockedOr(floorChanged,deposits);
@@ -393,24 +408,25 @@ DebrisVertex DebrisVS(uint vertex:SV_VertexID,uint instance:SV_InstanceID,uint v
     const float distanceSquared=dot(local,local);
     DebrisVertex o=(DebrisVertex)0;
     o.position=float4(2.f,2.f,0.f,1.f);
-    if(age>=g.period||(sphereScene.z==0u&&distanceSquared>=radius*radius))return o;
+    const bool fine=kind==DEBRIS_KIND_BETA_FINE_DUST;
+    if(age>=g.period||(!fine&&sphereScene.z==0u&&distanceSquared>=radius*radius))return o;
     const float support=asfloat(info.z);
-    if(info.w!=0u&&local.y<=support&&
+    if(!fine&&info.w!=0u&&local.y<=support&&
        GrainOverSupport(g,source.xyz-atmosphereSphere.xyz,support))return o;
     const float4 clip=mul(float4(p,1.f),vp[view]);
     if(clip.w<=0.f)return o;
 
     const bool hot=kind==HotMetal||kind==HotSoil;
     const float random=Random(block.y+id*7u+13u);
-    const float size=kind==Crust?0.262135922f+0.466019417f*random:hot?(g.fleeting?0.189320388f:0.349514563f):
+    const float size=fine?(.0015f+.0015f*random):kind==Crust?0.262135922f+0.466019417f*random:hot?(g.fleeting?0.189320388f:0.349514563f):
         (g.fleeting ? (0.262135922f+0.699029125f*age) : (0.116504854f+0.203883495f*random));
     const float minDimension=float(min(outputDimensions.x,outputDimensions.y));
-    const float radiusPx=clamp(size*minDimension*.55f/clip.w,.65f,13.f);
+    const float radiusPx=clamp(size*minDimension*.55f/clip.w,.65f,fine?1.5f:13.f);
     const float2 halfSize=radiusPx*2.f/float2(outputDimensions.xy);
     const float fade=saturate((g.period-age)*(hot?6.f:1.6f));
-    const float edgeFade=sphereScene.z!=0u?1.f:saturate((radius*radius-distanceSquared)/max(8.48336316f,radius*2.62135922f));
+    const float edgeFade=fine||sphereScene.z!=0u?1.f:saturate((radius*radius-distanceSquared)/max(8.48336316f,radius*2.62135922f));
     const float reveal=hot?1.f:saturate(age*(block.z>=8u?9.f:35.f));
-    float opacity=(kind==Crust?.68f:hot?(g.fleeting?.78f:.88f):(g.fleeting?.038f:.12f))*fade*edgeFade*reveal;
+    float opacity=(fine?.34f:kind==Crust?.68f:hot?(g.fleeting?.78f:.88f):(g.fleeting?.038f:.12f))*fade*edgeFade*reveal;
     if(!hot){
         // Fade high-density blocks into the dispersing cloud before drawing fewer.
         if(block.z>=24u)opacity*=saturate((1.1f-age)*3.5f);
@@ -421,6 +437,8 @@ DebrisVertex DebrisVS(uint vertex:SV_VertexID,uint instance:SV_InstanceID,uint v
         const float heat=saturate(1.f-age*(g.fleeting?2.9f:1.1f));
         tint=lerp(float3(.53f,.054f,.012f),
                   kind==HotSoil&&!g.fleeting?float3(1.f,.31f,.08f):float3(1.f,.78f,.32f),heat);
+    }else if(fine){
+        tint=lerp(DustColor(block.w),float3(.68f,.65f,.60f),.35f);
     }else{
         tint=g.fleeting?float3(.54f,.54f,.52f):
             lerp(DustColor(block.w)*.76f,DustColor(block.w)+.25f,random);

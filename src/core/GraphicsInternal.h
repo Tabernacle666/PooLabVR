@@ -195,7 +195,7 @@ inline bool SurfaceMayReflect(const Surface& s,uint32_t quality){
         ?std::max(s.opticalPolicy.z,s.colorRoughness.w+s.roughnessBias):s.opticalPolicy.z;
     return minimum<threshold;
 }
-struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previousVP[MaxViews],shadowVP[ShadowSlots*6];XMFLOAT4 eye[MaxViews];XMUINT4 resourceAbi,dimensions,outputDimensions,counts,topology;XMFLOAT4 timing,tileViewer;XMUINT4 lightBvhLayout;XMFLOAT4 hud,atmosphereSphere,atmosphereColor,atmosphereLight,atmosphereEmission,atmosphereParams;XMUINT4 cutGeometry,cutRaster,membraneField;XMFLOAT4 membraneAnimation,membraneOptics,membraneHandPulses[HandCount*2u],membraneStrokeStart[HandCount],membraneStrokeEnd[HandCount],membranePassagePulses[MembranePassagePulseCount];XMUINT4 debrisBindings;
+struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previousVP[MaxViews],shadowVP[ShadowSlots*6];XMFLOAT4 eye[MaxViews];XMUINT4 resourceAbi,dimensions,outputDimensions,counts,topology;XMFLOAT4 timing,tileViewer;XMUINT4 lightBvhLayout;XMFLOAT4 hud,atmosphereSphere,atmosphereColor,atmosphereLight,atmosphereEmission,atmosphereParams;XMUINT4 cutGeometry,cutRaster,cutSourceRange,membraneField;XMFLOAT4 membraneAnimation,membraneOptics,membraneHandPulses[HandCount*2u],membraneStrokeStart[HandCount],membraneStrokeEnd[HandCount],membranePassagePulses[MembranePassagePulseCount];XMUINT4 debrisBindings;
     XMUINT4 projectileOverlay;XMFLOAT4 nativeSky; // moon, alpha sky blend, beta mode, ambient sky factor
     XMFLOAT4 membraneTint;XMUINT4 spherePair;
     XMUINT4 sphereScene; // Native static geometry and solar transformations.
@@ -880,7 +880,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     DescriptorHandle cutShadowPredicatesUAV;
     uint32_t lastCutShadowSlots{};
     bool cutShadowsPending{},cutWorkSubmitted{},cutDustOnly{};
-    uint32_t cutInitialCount{},cutCapacity{},cutStaticCount{};
+    uint32_t cutInitialCount{},cutCapacity{},cutStaticCount{},cutStaticFirst{};
     ComPtr<ID3D12Resource> cutSpatialBlocks,cutSpatialNodes,cutCandidateSelection;
     DescriptorHandle cutSpatialBlocksSRV,cutSpatialBlocksUAV,cutSpatialNodesSRV,
         cutCandidateSelectionSRV,cutCandidateSelectionUAV;

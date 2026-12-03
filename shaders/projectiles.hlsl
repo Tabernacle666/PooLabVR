@@ -34,6 +34,7 @@ cbuffer ProjectileParameters : register(b0) {
     float4 membraneSphere;
     uint4 collisionScene; // cut-block and static-instance ranges in the active body
     uint4 collisionTree;  // SRV, UAV, leaf capacity, static instance count
+    uint4 cutSourceRange;
 };
 cbuffer CollisionLevel : register(b1) { uint collisionLevel; };
 
@@ -56,7 +57,7 @@ bool CollisionBodyInstance(uint index) {
 
 bool InCutSource(uint index,CutInstance object) {
     return bvhNodesDescriptor!=0xffffffffu&&
-        index<cutStaticCount&&object.id==0x80000000u+index&&
+        index>=cutSourceRange.x&&index<cutStaticCount&&object.id==0x80000000u+index&&
         (object.flags&(1u|2u|16u))==0u;
 }
 
@@ -369,7 +370,7 @@ void StepProjectiles(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
                             uint base=0u;
                             if(!modified){
                                 CutInstance object;
-                                if(block.instanceId>=cutStaticCount||
+                                if(block.instanceId<cutSourceRange.x||block.instanceId>=cutStaticCount||
                                    block.instanceId>=instanceCount||
                                    !LoadCutInstance(instanceRoutesDescriptor,block.instanceId,object)||
                                    object.id!=(0x80000000u+block.instanceId)||

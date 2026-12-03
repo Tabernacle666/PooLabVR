@@ -45,7 +45,7 @@ void Graphics::Impl::BindCutPipeline(ID3D12GraphicsCommandList7* list,CutKernel 
 // triangles, retaining their original per-primitive material and instance ID.
 // Subsequent cuts remain on the GPU; the CPU never reads the modified mesh.
 void Graphics::Impl::InitializeCutSource(const SceneData& scene){
-    cutInitialCount=cutCapacity=cutStaticCount=0;
+    cutInitialCount=cutCapacity=cutStaticCount=cutStaticFirst=0;
     cutLampBlockFirst=Invalid;cutLampBlockCount=cutLampSourceTriangles=0;
     cutDustOnly=scene.nativeLampCutFirst!=Invalid;
     if(scene.objects.empty())return;
@@ -186,10 +186,18 @@ void Graphics::Impl::InitializeCutSource(const SceneData& scene){
     };
     size_t largestSphere=0;
     // Fixed BETA has one native campus, not nine copies of the same mesh.
-    const uint32_t cutOwners=cutDustOnly&&sphereCount==1u?1u:(scene.solarSystem?SolarPlanetCount:sphereCount);
+    const bool localLamp=cutDustOnly&&sphereCount==1u;
+    if(localLamp){
+        if(scene.nativeLampCutFirst>=scene.objects.size()||!scene.nativeLampCutCount||
+           scene.nativeLampCutCount>scene.objects.size()-scene.nativeLampCutFirst)
+            Fail("Native lamp cut range");
+        cutStaticFirst=scene.nativeLampCutFirst;
+    }
+    const uint32_t cutOwners=localLamp?1u:(scene.solarSystem?SolarPlanetCount:sphereCount);
     for(uint32_t owner=0;owner<cutOwners;++owner){
-        const auto first=sphereCount==1u?0u:sphereObjectOffsets[owner];
-        const auto end=sphereCount==1u?uint32_t(scene.objects.size()):sphereObjectOffsets[owner+1u];
+        const auto first=localLamp?cutStaticFirst:(sphereCount==1u?0u:sphereObjectOffsets[owner]);
+        const auto end=localLamp?cutStaticFirst+scene.nativeLampCutCount:
+            (sphereCount==1u?uint32_t(scene.objects.size()):sphereObjectOffsets[owner+1u]);
         auto& range=sphereCutRanges[owner];
         range.first=uint32_t(blocks.size());
         const auto previousCount=source.size();
@@ -310,7 +318,13 @@ void Graphics::Impl::InitializeCutSource(const SceneData& scene){
         std::min<uint64_t>(legacyReserve,16u*uint64_t(cutCapacity)):legacyReserve;
     const uint32_t initialPoolCapacity=uint32_t(std::max<uint64_t>(cutCapacity,initialReserve));
     // No additional lunar objects follow the nine solar bodies.
-    cutStaticCount=uint32_t(scene.objects.size());
+    cutStaticCount=localLamp?cutStaticFirst+scene.nativeLampCutCount:uint32_t(scene.objects.size());
+    if(localLamp){
+        char line[192];std::snprintf(line,sizeof(line),
+            "basalt_gpu_scope first=%u end=%u triangles=%u blocks=%u\r\n",
+            cutStaticFirst,cutStaticCount,cutInitialCount,uint32_t(blocks.size()));
+        DiagnosticLine(line);
+    }
     cutOriginal=UploadVector(source);
     cutOriginalSRV=Srv(cutOriginal.Get(),cutInitialCount,sizeof(CutTriangle));
     // Metadata is UAV-capable from day one for future state/active-range
@@ -621,9 +635,10 @@ Graphics::Impl::CutDispatch Graphics::Impl::PrepareCutDispatch(Frame& f,const XR
             float membraneTime;
             float membraneTravelTime;
             XMFLOAT4 membraneSphere;
-            XMUINT4 collisionScene,collisionTree;
+            XMUINT4 collisionScene,collisionTree,cutSourceRange;
         } step{};
-        static_assert(sizeof(StepParameters)==336);
+        static_assert(sizeof(StepParameters)==352);
+        step.cutSourceRange={cutStaticFirst,cutStaticCount,0u,0u};
         step.collisionScene={cutRange.first,cutRange.first+cutRange.count,staticFirst,staticEnd};
         step.collisionTree={Physical(cf.collisionBoundsSRV),Physical(cf.collisionBoundsUAV),
                             cf.collisionLeaves,staticCount};
@@ -996,7 +1011,7 @@ void Graphics::Impl::ResetCutResources(){
     for(auto& r:cutOverlayActiveCounts)forget(r);
     cutOverlayTileCountX=cutOverlayTileCountY=cutOverlayGeneration=0;
     cutOverlayNeedsInitialization=true;
-    cutInitialCount=cutCapacity=cutStaticCount=0;
+    cutInitialCount=cutCapacity=cutStaticCount=cutStaticFirst=0;
     cutStepSerial=0;cutNextId=1;cutFlightRemaining={};cutDrainPending={};
     cutFlightEpoch={};cutActive=false;
     release(cutPendingImpactsUAV);forget(cutPendingImpacts);
