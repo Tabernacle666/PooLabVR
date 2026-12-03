@@ -68,6 +68,10 @@ class BetaStreetLamp {
     double bottomY_{},lastTick_{};
     uint64_t strokeOwner_{};
     LaserRay strokeRay_{};
+    // Keep the raw aim even when it misses the pole. A stroke crosses
+    // empty space before entry and after exit; neither is a trigger release.
+    std::optional<LaserRay> lastAim_;
+    uint64_t lastAimOwner_{};
     struct Stroke {uint64_t owner{};LaserRay previous,current;};
     std::deque<Stroke> strokes_;
     std::future<std::optional<Candidate>> worker_;
@@ -162,8 +166,31 @@ class BetaStreetLamp {
     // are rebuilt; untouched attachments keep their original native meshes.
     // Reuse the historical swept-beam convex hull and its kerf. Convert
     // its supporting planes to closed BSP polygons in body-local metres.
-    static Mesh Brush(const Stroke& stroke,uint32_t material){
-        const auto sweep=MakeLaserSweep(stroke.previous,stroke.current,1.f);
+    static Mesh Brush(const Stroke& stroke,uint32_t material,const Bounds& target){
+        // Restrict the historical sweep to a slab enclosing this body.
+        // It still follows the original rays, but avoids a five-metre
+        // cutter and badly conditioned planes for a narrow pole.
+        auto previous=stroke.previous,current=stroke.current;
+        const auto forward=LampCut::unit(V(Sub(previous.end,previous.origin))+V(Sub(current.end,current.origin)));
+        if(LampCut::norm(forward)<.5)return {};
+        double lo=1.e100,hi=-1.e100;
+        for(unsigned i=0;i<8;++i){
+            const Vec p{i&1?target.hi.x:target.lo.x,i&2?target.hi.y:target.lo.y,i&4?target.hi.z:target.lo.z};
+            const double d=LampCut::dot(p,forward);lo=std::min(lo,d);hi=std::max(hi,d);
+        }
+        lo-=.06;hi+=.06;
+        const auto clip=[&](LaserRay& ray){
+            const auto a=V(ray.origin),d=V(Sub(ray.end,ray.origin));
+            const double along=LampCut::dot(d,forward);
+            if(along<=1.e-8)return false;
+            const double start=LampCut::dot(a,forward);
+            const double t0=std::clamp((lo-start)/along,0.,1.);
+            const double t1=std::clamp((hi-start)/along,0.,1.);
+            if(t1-t0<=1.e-7)return false;
+            ray.origin=F(a+d*t0);ray.end=F(a+d*t1);return true;
+        };
+        if(!clip(previous)||!clip(current))return {};
+        const auto sweep=MakeLaserSweep(previous,current,1.f);
         if(sweep.count<4)return {};
         struct Plane {Vec n;double w;};
         std::vector<Plane> planes;
@@ -208,7 +235,7 @@ class BetaStreetLamp {
         struct Tool {Mesh mesh;Bounds bounds;};
         std::vector<Tool> tools;
         for(const auto& stroke:strokes){
-            auto brush=Brush(stroke,matrix);
+            auto brush=Brush(stroke,matrix,source.bounds);
             if(!brush.empty()){auto bounds=LampCut::bounds(brush);tools.push_back({std::move(brush),bounds});}
         }
         if(tools.empty())return {};
@@ -342,8 +369,28 @@ class BetaStreetLamp {
         // The local stroke remains continuous across a partial edit of the
         // same body, but a separation invalidates its previous ownership.
         if(strokeOwner_==identity)strokeOwner_=separated?0:candidate.children.front().identity;
-        if(separated)std::erase_if(strokes_,[&](const Stroke& stroke){return stroke.owner==identity;});
-        else for(auto& stroke:strokes_)if(stroke.owner==identity)stroke.owner=candidate.children.front().identity;
+        if(lastAimOwner_==identity)lastAimOwner_=separated?0:candidate.children.front().identity;
+        if(separated){
+            // Pending input was recorded in the parent's local coordinates;
+            // the new bodies inherit those coordinates. Keep strokes that
+            // still intersect a remaining piece instead of deleting them all.
+            for(auto& stroke:strokes_)if(stroke.owner==identity){
+                stroke.owner=0;
+                Bounds swept;
+                for(auto p:{stroke.previous.origin,stroke.previous.end,stroke.current.origin,stroke.current.end})swept.add(V(p));
+                if(std::none_of(candidate.children.begin(),candidate.children.end(),[&](const Body& b){return swept.overlaps(b.bounds,.02);}))continue;
+                const auto steps=SweepSteps(stroke.previous,stroke.current);
+                for(unsigned i=steps+1u;i-->0&&!stroke.owner;){
+                    const auto ray=MixRay(stroke.previous,stroke.current,float(i)/float(steps));
+                    double best=2.;
+                    for(auto& child:candidate.children){
+                        const auto hit=Hit(child,Transform(ray.origin,child.pose),Transform(ray.end,child.pose));
+                        if(hit&&*hit<best){best=*hit;stroke.owner=child.identity;}
+                    }
+                }
+            }
+            std::erase_if(strokes_,[](const Stroke& stroke){return !stroke.owner;});
+        }else for(auto& stroke:strokes_)if(stroke.owner==identity)stroke.owner=candidate.children.front().identity;
         std::erase_if(bodies_,[&](const Body& b){return b.identity==identity;});
         for(auto& child:candidate.children)bodies_.push_back(std::move(child));
         for(auto mesh:retired)graphics.ReleaseRuntimeMesh(mesh);
@@ -481,7 +528,7 @@ public:
         return base;
     }
     size_t BodyCount()const noexcept{return bodies_.size();}
-    void EndLaser(){strokeOwner_=0;}
+    void EndLaser(){strokeOwner_=0;lastAim_.reset();lastAimOwner_=0;}
     void StartWork(){
         if(worker_.valid()||pending_||strokes_.empty())return;
         const auto owner=strokes_.front().owner;
@@ -496,39 +543,91 @@ public:
             return CutBody(std::move(snapshot),std::move(batch),material);
         });
     }
+    // Find the first visible lamp body along a sampled beam. Existing
+    // building occlusion remains authoritative; only the winning body is
+    // passed to the subtraction worker.
+    std::pair<Body*,double> FirstHit(const LaserRay& ray,BuildingCampus& campus){
+        Body* target=nullptr;double nearest=2.;
+        for(auto& body:bodies_)if(auto f=Hit(body,ray.origin,ray.end);f&&*f<nearest){nearest=*f;target=&body;}
+        if(target&&campus.LaserOccluded(ray.origin,ray.end,float(nearest)))return {nullptr,2.};
+        return {target,nearest};
+    }
+    static LaserRay MixRay(const LaserRay& a,const LaserRay& b,float t){
+        return {Add(a.origin,Scale(Sub(b.origin,a.origin),t)),
+                Add(a.end,Scale(Sub(b.end,a.end),t))};
+    }
+    static unsigned SweepSteps(const LaserRay& a,const LaserRay& b){
+        const float motion=std::max(Length(Sub(a.origin,b.origin)),Length(Sub(a.end,b.end)));
+        // Sample only for acquisition, not for material removal. The
+        // continuous historical hull performs the actual subtraction.
+        return std::clamp(unsigned(std::ceil(motion/.015f)),1u,768u);
+    }
+    bool MayCross(const LaserRay& a,const LaserRay& b)const{
+        for(const auto& body:bodies_){
+            const auto local=XMMatrixInverse(nullptr,Matrix(body.pose));
+            Bounds sweep;
+            for(const auto p:{a.origin,a.end,b.origin,b.end})sweep.add(V(TransformPoint(p,local)));
+            if(sweep.overlaps(body.bounds,.02))return true;
+        }
+        return false;
+    }
     bool Laser(LaserRay& ray,BuildingCampus& campus,double solarTime,double time){
+        (void)time;
         const auto planet=solarTime>=0.?SolarBodyToCosmos(0,SolarBody(0,solarTime)):XMMatrixIdentity();
         const auto inv=XMMatrixInverse(nullptr,planet);
-        const auto a=TransformPoint(ray.origin,inv),b=TransformPoint(ray.end,inv);
-        Body* target=nullptr;double nearest=2.;
-        for(auto& body:bodies_)if(auto f=Hit(body,a,b);f&&*f<nearest){nearest=*f;target=&body;}
-        if(!target||campus.LaserOccluded(a,b,float(nearest))){EndLaser();return false;}
-        const auto hit=Add(a,Scale(Sub(b,a),float(nearest)));ray.end=TransformPoint(hit,planet);
-        const auto local=XMMatrixInverse(nullptr,Matrix(target->pose));
-        const auto origin=TransformPoint(a,local),end=TransformPoint(b,local);
-        const auto delta=Sub(end,origin);
+        const LaserRay raw{TransformPoint(ray.origin,inv),TransformPoint(ray.end,inv)};
+        const auto delta=Sub(raw.end,raw.origin);
         const float reach=std::min(5.f,Length(delta));
-        if(reach<=.03f)return true;
-        const auto direction=Unit(delta);
-        // The cut extends through the first body, not just 35 mm into
-        // its surface. The 28.3 mm diagonal kerf margin keeps the complete
-        // sweep inside the five metre reach. No other body is modified.
-        const LaserRay current{origin,Add(origin,Scale(direction,reach-.03f))};
+        if(reach<=.03f){EndLaser();return false;}
+        const LaserRay current{raw.origin,Add(raw.origin,Scale(Unit(delta),reach-.03f))};
+        const auto previousAim=lastAim_;
+        const auto previousOwner=lastAimOwner_;
+        lastAim_=current;lastAimOwner_=0;
+        auto [target,nearest]=FirstHit(current,campus);
+        const bool direct=target!=nullptr;
+        if(direct){
+            lastAimOwner_=target->identity;
+            ray.end=TransformPoint(Add(current.origin,Scale(Sub(current.end,current.origin),float(nearest))),planet);
+        }else if(previousAim&&
+                 std::max(Length(Sub(previousAim->origin,current.origin)),Length(Sub(previousAim->end,current.end)))>=.004f&&
+                 MayCross(*previousAim,current)){
+            // A quick crossing can miss the pole on BOTH sampled frames.
+            // Recover the first visible target along the intervening aim
+            // path, including the exit half of an ordinary slow stroke.
+            const unsigned steps=SweepSteps(*previousAim,current);
+            for(unsigned i=steps;i-->0;){
+                auto sample=MixRay(*previousAim,current,float(i)/float(steps));
+                auto found=FirstHit(sample,campus);
+                if(found.first){target=found.first;nearest=found.second;break;}
+            }
+        }
+        if(!target){strokeOwner_=0;return false;}
+        const auto local=XMMatrixInverse(nullptr,Matrix(target->pose));
+        const auto localRay=[&](const LaserRay& beam){
+            return LaserRay{TransformPoint(beam.origin,local),TransformPoint(beam.end,local)};
+        };
+        const LaserRay now=localRay(current);
         const bool continuous=strokeOwner_==target->identity;
+        // Keep the last accepted ray, including sub-kerf motion, on a
+        // continuing stroke. Otherwise bridge from the preceding raw ray
+        // only if it was not aimed at a different lamp body.
+        const LaserRay previous=continuous?strokeRay_:
+            previousAim&&(!previousOwner||previousOwner==target->identity)?localRay(*previousAim):now;
         if(continuous){
-            const auto oldDirection=Unit(Sub(strokeRay_.end,strokeRay_.origin));
-            const auto motion=Add(Sub(current.origin,strokeRay_.origin),Scale(Sub(direction,oldDirection),float(nearest)*reach));
-            if(Length(motion)<.004f&&Length(Sub(current.origin,strokeRay_.origin))<.004f)return true;
+            const auto oldDirection=Unit(Sub(previous.end,previous.origin));
+            const auto direction=Unit(Sub(now.end,now.origin));
+            const auto motion=Add(Sub(now.origin,previous.origin),Scale(Sub(direction,oldDirection),float(nearest)*reach));
+            if(Length(motion)<.004f&&Length(Sub(now.origin,previous.origin))<.004f)return true;
         }
-        const LaserRay previous=continuous?strokeRay_:current;
-        // Capture every meaningful gesture even during GPU publication.
-        // Bound backlog without drawing a fictitious line across missed input.
         if(strokes_.size()<256u){
-            strokes_.push_back({target->identity,previous,current});
-            strokeOwner_=target->identity;strokeRay_=current;
+            strokes_.push_back({target->identity,previous,now});
+            strokeOwner_=target->identity;strokeRay_=now;
         }else{
-            EndLaser();DiagnosticLine("lamp_cut=stroke_backlog_full\r\n");
+            strokeOwner_=0;DiagnosticLine("lamp_cut=stroke_backlog_full\r\n");
         }
+        // Leaving the object finishes this stroke, not the trigger. The
+        // next frame still knows the unshortened aim for another entry.
+        if(!direct)strokeOwner_=0;
         StartWork();
         return true;
     }
