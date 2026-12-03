@@ -3,8 +3,11 @@
 #include <cmath>
 #include <cstddef>
 #include <numeric>
+#include <cstdio>
+#include <cstring>
 
 namespace OASIS {
+void DiagnosticLine(const char*) noexcept;
 void Graphics::Impl::EnsureCutPipelines(){
     if(cutPipelines[0])return;
     constexpr std::array<const wchar_t*,size_t(CutKernel::Count)> names={
@@ -14,7 +17,8 @@ void Graphics::Impl::EnsureCutPipelines(){
         L"BeginCut",L"ClipCacheBlocks",L"CommitCut",L"FinishCutImpact",
         L"BeginCache",L"ClearCacheResults",L"CountCache",L"ReserveCache",L"ScatterCache",
         L"ValidateCache",L"PublishCacheBlocks",L"CommitCache",
-        L"GatherLaserSections",L"BuildLaserWallArgs",L"EmitLaserWalls"
+        L"GatherLaserSections",L"BuildLaserWallArgs",L"EmitLaserWalls",
+        L"BeginLampSnapshot",L"GatherLampSnapshot"
     };
     std::array<ComPtr<ID3D12PipelineState>,size_t(CutKernel::Count)> prepared;
     for(size_t i=0;i<names.size();++i){
@@ -42,6 +46,7 @@ void Graphics::Impl::BindCutPipeline(ID3D12GraphicsCommandList7* list,CutKernel 
 // Subsequent cuts remain on the GPU; the CPU never reads the modified mesh.
 void Graphics::Impl::InitializeCutSource(const SceneData& scene){
     cutInitialCount=cutCapacity=cutStaticCount=0;
+    cutLampBlockFirst=Invalid;cutLampBlockCount=cutLampSourceTriangles=0;
     cutDustOnly=scene.nativeLampCutFirst!=Invalid;
     if(scene.objects.empty())return;
     std::vector<CutTriangle> source;
@@ -188,7 +193,19 @@ void Graphics::Impl::InitializeCutSource(const SceneData& scene){
         auto& range=sphereCutRanges[owner];
         range.first=uint32_t(blocks.size());
         const auto previousCount=source.size();
-        for(uint32_t instance=first;instance<end;++instance)appendObject(instance);
+        for(uint32_t instance=first;instance<end;++instance){
+            const bool lamp=cutDustOnly&&instance>=scene.nativeLampCutFirst&&
+                instance-scene.nativeLampCutFirst<scene.nativeLampCutCount;
+            const auto oldBlocks=blocks.size(),oldTriangles=source.size();
+            appendObject(instance);
+            if(lamp&&blocks.size()!=oldBlocks){
+                if(cutLampBlockFirst==Invalid)cutLampBlockFirst=uint32_t(oldBlocks);
+                if(uint64_t(cutLampBlockFirst)+cutLampBlockCount!=oldBlocks)
+                    Fail("Noncontiguous native lamp cut blocks");
+                cutLampBlockCount+=uint32_t(blocks.size()-oldBlocks);
+                cutLampSourceTriangles+=uint32_t(source.size()-oldTriangles);
+            }
+        }
         largestSphere=std::max(largestSphere,source.size()-previousCount);
         if(laserWalls&&blocks.size()>range.first)appendWalls(range);
         range.count=uint32_t(blocks.size())-range.first;
@@ -802,6 +819,85 @@ Graphics::Impl::CutDispatch Graphics::Impl::PrepareCutDispatch(Frame& f,const XR
     }
     return result;
 }
+void Graphics::Impl::PollLampSnapshot(){
+    if(!cutLampSnapshotFence||direct.fence->GetCompletedValue()<cutLampSnapshotFence)return;
+    cutLampSnapshotFence=0;
+    const UINT64 bytes=16u+UINT64(cutLampSnapshotCapacity)*sizeof(CutTriangle);
+    const D3D12_RANGE read{0,SIZE_T(bytes)};
+    void* mapped{};
+    Hr(cutLampSnapshotReadback->Map(0,&read,&mapped),"read native lamp snapshot");
+    const auto* header=static_cast<const uint32_t*>(mapped);
+    const uint32_t count=header[0],generation=header[1],modified=header[2],invalid=header[3];
+    if(!invalid&&count<=cutLampSnapshotCapacity&&modified){
+        NativeLampCutSnapshot next;
+        next.generation=generation;next.triangles.resize(count);
+        if(count)std::memcpy(next.triangles.data(),static_cast<const std::byte*>(mapped)+16u,
+                             size_t(count)*sizeof(CutTriangle));
+        cutLampSnapshotReady=std::move(next);
+    }
+    const D3D12_RANGE noWrite{};
+    cutLampSnapshotReadback->Unmap(0,&noWrite);
+    char line[256];
+    std::snprintf(line,sizeof(line),
+        "basalt_gpu_snapshot generation=%u triangles=%u capacity=%u modified=%u invalid=%u overflow=%u\r\n",
+        generation,count,cutLampSnapshotCapacity,modified,invalid,uint32_t(count>cutLampSnapshotCapacity));
+    DiagnosticLine(line);
+    if(!invalid&&count>cutLampSnapshotCapacity){
+        // Never publish a truncated snapshot. Retry from the authoritative
+        // live cache with the exact observed requirement (plus headroom).
+        const uint64_t grown=uint64_t(count)+std::max(4096u,count/4u);
+        if(grown<=UINT32_MAX/sizeof(CutTriangle)){
+            cutLampSnapshotCapacity=uint32_t(grown);
+            ReleaseDescriptor(cutLampSnapshotTrianglesUAV);cutLampSnapshotTrianglesUAV={};
+            passGraph.Forget(cutLampSnapshotTriangles.Get());cutLampSnapshotTriangles.Reset();
+            cutLampSnapshotReadback.Reset();
+            cutLampSnapshotPending=true;
+        }else DiagnosticLine("basalt_gpu_snapshot capacity_address_overflow\r\n");
+    }
+}
+D3D12_GPU_VIRTUAL_ADDRESS Graphics::Impl::PrepareLampSnapshot(Frame& f){
+    if(!cutLampSnapshotPending||cutLampSnapshotFence||cutLampBlockFirst==Invalid||
+       !cutLampBlockCount||!cutCacheBlocks[0]||!cutCachePool)return 0;
+    const auto& range=sphereCutRanges[renderSphere];
+    if(range.firstWall==Invalid||range.firstWall<range.first||
+       range.firstWall>=range.first+range.count)return 0;
+    if(!cutLampSnapshotCapacity){
+        const uint64_t initial=uint64_t(cutLampSourceTriangles)+std::max(4096u,cutLampSourceTriangles/2u);
+        if(initial>UINT32_MAX/sizeof(CutTriangle)){
+            DiagnosticLine("basalt_gpu_snapshot initial_capacity_address_overflow\r\n");
+            cutLampSnapshotPending=false;return 0;
+        }
+        cutLampSnapshotCapacity=uint32_t(initial);
+    }
+    if(!cutLampSnapshotTriangles){
+        const UINT64 bytes=UINT64(cutLampSnapshotCapacity)*sizeof(CutTriangle);
+        cutLampSnapshotTriangles=Temporary(Buffer(bytes,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
+            D3D12_RESOURCE_STATE_COMMON);
+        cutLampSnapshotTrianglesUAV=UavBuffer(cutLampSnapshotTriangles.Get(),cutLampSnapshotCapacity,sizeof(CutTriangle));
+        cutLampSnapshotReadback=Host(16u+bytes,D3D12_HEAP_TYPE_READBACK);
+    }
+    if(!cutLampSnapshotHeader){
+        cutLampSnapshotHeader=Temporary(Buffer(16u,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
+            D3D12_RESOURCE_STATE_COMMON);
+        cutLampSnapshotHeaderUAV=UavBuffer(cutLampSnapshotHeader.Get(),4u,0u);
+    }
+    EnsureCutPipelines();
+    const uint32_t parameters[]{
+        Physical(cutOriginalSRV),Physical(cutCacheBlockSRVs[0]),Physical(cutCachePoolSRV),Physical(cutCacheStateSRV),
+        Physical(cutLampSnapshotTrianglesUAV),Physical(cutLampSnapshotHeaderUAV),cutLampSnapshotCapacity,cutInitialCount,
+        cutLampBlockFirst,cutLampBlockCount,range.firstWall,range.first+range.count-range.firstWall,
+        cutCachePoolCapacity,cutSpatialBlockCount,0u,0u
+    };
+    const UINT64 offset=Reserve(f,sizeof(parameters));
+    std::memcpy(f.uploadGeneration->mapped+offset,parameters,sizeof(parameters));
+    return f.uploadGeneration->resource->GetGPUVirtualAddress()+offset;
+}
+std::optional<NativeLampCutSnapshot> Graphics::TakeNativeLampCutSnapshot(){
+    impl_->PollLampSnapshot();
+    auto result=std::move(impl_->cutLampSnapshotReady);
+    impl_->cutLampSnapshotReady.reset();
+    return result;
+}
 void Graphics::Impl::ResetCutResources(){
     cutBrushCapacity=cutBrushBound=cutBrushSampleBound=0;
     cutBrushSampleFence=0;
@@ -837,6 +933,11 @@ void Graphics::Impl::ResetCutResources(){
     forget(cutCacheResults);forget(cutCacheWork);forget(cutCacheDispatch);
     cutCachePoolCapacity=0;
     cutCacheNeedsGrowth=false;cutScratchNeedsGrowth=false;
+    release(cutLampSnapshotTrianglesUAV);release(cutLampSnapshotHeaderUAV);
+    forget(cutLampSnapshotTriangles);forget(cutLampSnapshotHeader);forget(cutLampSnapshotReadback);
+    cutLampSnapshotFence=0;cutLampSnapshotCapacity=0;
+    cutLampBlockFirst=Invalid;cutLampBlockCount=cutLampSourceTriangles=0;
+    cutLampStrokeOpen=cutLampSnapshotPending=false;cutLampSnapshotReady.reset();
     for(auto& frame:frames){
         frame.retiredCutResources.clear();
         frame.cutImpactReadbackFence=0;

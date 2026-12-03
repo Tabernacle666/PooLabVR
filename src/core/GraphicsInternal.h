@@ -775,7 +775,8 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     enum class CutKernel:uint32_t {
         Projectile,ProjectileBounds,ProjectileRefit,Stamp,Composite,Laser,ClearTiles,BuildTileArgs,
         Begin,Clip,Commit,FinishImpact,CacheBegin,CacheClear,CacheCount,CacheReserve,CacheScatter,
-        CacheValidate,CachePublish,CacheCommit,GatherLaserSections,BuildLaserWallArgs,EmitLaserWalls,Count
+        CacheValidate,CachePublish,CacheCommit,GatherLaserSections,BuildLaserWallArgs,EmitLaserWalls,
+        BeginLampSnapshot,GatherLampSnapshot,Count
     };
     static constexpr uint32_t CutProjectileCapacity=128;
     static constexpr float ScoriaSpeed=22.f;
@@ -797,10 +798,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     };
     static_assert(sizeof(CutImpact)==64 && offsetof(CutImpact,pending)==60);
     static_assert(CutProjectileCapacity==128u); // CutImpactSlots in cut_surface.hlsli
-    struct CutTriangle {
-        Vertex a,b,c;
-        uint32_t material,instanceId,padding0,padding1;
-    };
+    using CutTriangle=NativeLampCutTriangle;
     static_assert(sizeof(CutTriangle)==136);
     // GPU ABI: 48 bytes; all fields remain fixed for the lifetime of a loaded scene.
     // Block ID = index in cutSpatialBlocks, assigned in cutOriginal order.
@@ -882,6 +880,17 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         cutCacheDrawArgumentsUAV;
     uint32_t cutCachePoolCapacity{};
     bool cutCacheNeedsGrowth{},cutScratchNeedsGrowth{};
+    // A single asynchronous BETA snapshot; only lamp blocks plus shared wall
+    // cells are visited. The original cut cache remains the live authority.
+    uint32_t cutLampBlockFirst{Invalid},cutLampBlockCount{},cutLampSourceTriangles{};
+    uint32_t cutLampSnapshotCapacity{};
+    bool cutLampStrokeOpen{},cutLampSnapshotPending{};
+    UINT64 cutLampSnapshotFence{};
+    ComPtr<ID3D12Resource> cutLampSnapshotTriangles,cutLampSnapshotHeader,cutLampSnapshotReadback;
+    DescriptorHandle cutLampSnapshotTrianglesUAV,cutLampSnapshotHeaderUAV;
+    std::optional<NativeLampCutSnapshot> cutLampSnapshotReady;
+    void PollLampSnapshot();
+    D3D12_GPU_VIRTUAL_ADDRESS PrepareLampSnapshot(Frame&);
     static constexpr uint32_t CutPoolFull=2u;
     static constexpr uint32_t CutScratchFull=8u;
     static constexpr uint32_t LaserSectionCapacity=768;

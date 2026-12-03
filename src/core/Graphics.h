@@ -39,6 +39,17 @@ struct BuildingImpact {
     uint64_t geometryRevision{},reserved{};
 };
 static_assert(sizeof(BuildingImpact)==64);
+// Authoritative triangle soup copied from the committed cut cache, never
+// regenerated or clipped by the CPU. Material and source provenance retained.
+struct NativeLampCutTriangle {
+    Vertex a,b,c;
+    uint32_t material,instanceId,padding0,padding1;
+};
+static_assert(sizeof(NativeLampCutTriangle)==136);
+struct NativeLampCutSnapshot {
+    uint32_t generation{};
+    std::vector<NativeLampCutTriangle> triangles;
+};
 struct OrbitGpuMetrics {
     uint64_t frame{};
     float queueMaxMs{-1.f},directMs{-1.f},computeMs{-1.f};
@@ -300,6 +311,8 @@ public:
     bool RuntimeMeshReady(uint32_t mesh);
     // The caller must first retire every live route using this page.
     void ReleaseRuntimeMesh(uint32_t mesh);
+    // Nonblocking; no value until a complete committed GPU snapshot is ready.
+    std::optional<NativeLampCutSnapshot> TakeNativeLampCutSnapshot();
 
     void RegisterDomain(std::unique_ptr<GpuDomain>);
     void RegisterSharedDomain(std::shared_ptr<GpuDomain>);

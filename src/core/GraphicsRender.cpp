@@ -991,6 +991,14 @@ float Halton(uint32_t index,uint32_t base){
         c.projectileOverlay.z=runOverlay?Physical(cutOverlaySRV):Invalid;
         const bool drawCut=cutInitialCount!=0&&!sphereProxy;
         const auto& cutRange=sphereCutRanges[renderSphere];
+        if(cutDustOnly){
+            PollLampSnapshot();
+            if(cutLampStrokeOpen&&!xr.laserHeld){
+                cutLampStrokeOpen=false;cutLampSnapshotPending=true;
+            }
+        }
+        const auto lampSnapshotParameters=drawCut&&cutDustOnly&&!xr.laserHeld?
+            PrepareLampSnapshot(f):D3D12_GPU_VIRTUAL_ADDRESS{};
         // Before the first edit, the ordinary scene mesh is the only draw.
         const bool drawCutBlocks=drawCut&&cutWorkSubmitted&&cutRange.count!=0u;
         const UINT64 cutDrawOffset=UINT64(cutRange.first)*5u*sizeof(uint32_t);
@@ -2982,6 +2990,41 @@ float Halton(uint32_t index,uint32_t base){
                 D3D12_BARRIER_SYNC_EXECUTE_INDIRECT,
                 D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT);
         }
+        uint32_t lampSnapshotReadNode=UINT32_MAX;
+        if(lampSnapshotParameters){
+            const auto gather=frameGraph.AddPass("Cut.LampSnapshot",GraphQueue::Direct,98,
+                [&](const CompiledNode&,ID3D12GraphicsCommandList7* l){
+                    BindCutPipeline(l,CutKernel::BeginLampSnapshot,lampSnapshotParameters);
+                    l->Dispatch(1,1,1);
+                    BBarrier(l,cutLampSnapshotHeader.Get(),D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+                        D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+                        D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+                    BindCutPipeline(l,CutKernel::GatherLampSnapshot,lampSnapshotParameters);
+                    const uint32_t groups=cutLampBlockCount+
+                        cutRange.first+cutRange.count-cutRange.firstWall;
+                    l->Dispatch(std::min(groups,65535u),(groups+65534u)/65535u,1);
+                });
+            if(cutStageNode!=UINT32_MAX)frameGraph.Dependency(cutStageNode,gather);
+            else if(coreColorNode!=UINT32_MAX)frameGraph.Dependency(coreColorNode,gather);
+            for(auto* r:{cutOriginal.Get(),cutCacheBlocks[0].Get(),cutCachePool.Get(),cutCacheState.Get()})
+                useBuffer(gather,r,GraphMode::Read,D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+                    D3D12_BARRIER_ACCESS_SHADER_RESOURCE,D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+                    D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
+            for(auto* r:{cutLampSnapshotHeader.Get(),cutLampSnapshotTriangles.Get()})
+                useBuffer(gather,r,GraphMode::Write,D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+                    D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+                    D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+            lampSnapshotReadNode=frameGraph.AddPass("Cut.ReadLampSnapshot",GraphQueue::Direct,98,
+                [&](const CompiledNode&,ID3D12GraphicsCommandList7* l){
+                    l->CopyBufferRegion(cutLampSnapshotReadback.Get(),0,cutLampSnapshotHeader.Get(),0,16u);
+                    l->CopyBufferRegion(cutLampSnapshotReadback.Get(),16u,cutLampSnapshotTriangles.Get(),0,
+                        UINT64(cutLampSnapshotCapacity)*sizeof(CutTriangle));
+                });
+            frameGraph.Dependency(gather,lampSnapshotReadNode);
+            for(auto* r:{cutLampSnapshotHeader.Get(),cutLampSnapshotTriangles.Get()})
+                useBuffer(lampSnapshotReadNode,r,GraphMode::Read,D3D12_BARRIER_SYNC_COPY,
+                    D3D12_BARRIER_ACCESS_COPY_SOURCE,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_SOURCE);
+        }
         uint32_t buildingImpactReadNode=UINT32_MAX;
         if(cutDispatch.buildingReadback&&(stepProjectiles||cutStageNode!=UINT32_MAX)){
             auto& cf=cutFrames[frameSlot];
@@ -3334,6 +3377,11 @@ float Halton(uint32_t index,uint32_t base){
             ReleaseDescriptor(previousScratchUAV);
             f.retiredCutResources.push_back(std::move(previousScratch));
             cutScratchNeedsGrowth=false;
+        }
+        if(cutDustOnly&&cutDispatch.laserCut&&cutStageNode!=UINT32_MAX)cutLampStrokeOpen=true;
+        if(lampSnapshotReadNode!=UINT32_MAX){
+            cutLampSnapshotFence=frameGraph.Signal(lampSnapshotReadNode);
+            cutLampSnapshotPending=false;
         }
         if(samplePendingImpacts&&cutStageNode!=UINT32_MAX){
             f.cutImpactReadbackFence=frameGraph.Signal(cutStageNode);
