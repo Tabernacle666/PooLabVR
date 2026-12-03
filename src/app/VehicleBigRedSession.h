@@ -348,7 +348,7 @@ public:
         scene.liveNodePoses=&poses_;
     }
     void BindTuning(const BigRedTuning& tune){vehicle_.settings=&tune;}
-    BigRedTelemetry Telemetry()const{return {float(vehicle_.Rpm()),int(vehicle_.gear),vehicle_.engineRunning};}
+    BigRedTelemetry Telemetry()const{return {float(vehicle_.Rpm()),int(vehicle_.gear),vehicle_.engineRunning,float(vehicle_.speed),0.f,0.f,float(std::max(command_.front,command_.rear)),headlampOn_,rider_.Seated(),false};}
     void LeaveSeat() {
         rider_={};
         vehicle_.SetEngine(false);

@@ -18,6 +18,7 @@ class BookSession {
     std::array<std::vector<RenderObject>,Count> parts_{};
     std::array<uint32_t,BookGesture::SpreadCount*2> paper_{};
     BookGesture gesture_;
+    unsigned hapticPageSerial_{};
     BookAudio audio_;
     RenderContributions underlying_{};
     Pose pose_{},stand_{};
@@ -238,11 +239,13 @@ public:
         auto point=TransformPoint({0,0,.025f},Matrix(right.pose));
         point=TransformPoint(point,XMMatrixInverse(nullptr,Matrix(pose_)));
         const auto sound=gesture_.Turn(point.x,point.y,point.z,right.tracked,dt);
+        if(sound==BookGesture::Sound::Settle)++hapticPageSerial_;
         if(sound!=BookGesture::Sound::None)
             audio_.Play(sound==BookGesture::Sound::Settle,relative.x/.33f,Length(relative));
     }
 
     bool Held() const {return gesture_.held;}
+    unsigned HapticPageSerial()const{return hapticPageSerial_;}
     XMFLOAT3 Position() const {return pose_.p;}
     float Ground() const {return ground_;}
 

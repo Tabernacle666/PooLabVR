@@ -421,6 +421,7 @@ public:
         };
         return base;
     }
+    size_t BodyCount()const noexcept{return bodies_.size();}
     void EndLaser(){strokeOwner_=0;}
     bool Laser(LaserRay& ray,BuildingCampus& campus,double solarTime,double time){
         const auto planet=solarTime>=0.?SolarBodyToCosmos(0,SolarBody(0,solarTime)):XMMatrixIdentity();

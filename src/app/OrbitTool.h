@@ -25,6 +25,7 @@ class OrbitProfile {
     uint32_t shellColor_{};
 public:
     const std::filesystem::path& LocalFile() const noexcept {return path_;}
+    const std::filesystem::path& StorageFile()const noexcept{return storagePath_;}
     explicit OrbitProfile(const std::wstring& runtimeConfig);
     bool Flush();
     bool FlushIfDue();
@@ -44,6 +45,8 @@ class OrbitTool {
     OrbitDisplay display_;
     OrbitPreview::Shell shell_;
     HapticLibrary haptics_;
+    std::bitset<HapticActions.size()> hapticEvents_{};
+    void HapticEvent(HapticAction a){hapticEvents_.set(unsigned(a));}
     unsigned hapticSegment_{},hapticNamePos_{};
     int hapticPreview_{},hapticPreviewHand_{};
     void RefreshHaptics();
@@ -99,6 +102,8 @@ public:
         :profile_(profile),factoryFog_(factoryFog),logo_(logo){}
     void LoadHaptics(const std::filesystem::path& folder){haptics_.Load(folder/"haptic_library.ini");shell_.SetHapticCounts(haptics_.PresetCount()+1,unsigned(HapticActions.size()));}
     HapticLibrary& Haptics(){return haptics_;}
+    auto TakeHapticEvents(){auto result=hapticEvents_;hapticEvents_.reset();return result;}
+    void RefreshHapticCounts(){shell_.SetHapticCounts(haptics_.PresetCount()+1,unsigned(HapticActions.size()));}
     int ConsumeHapticPreview(int& hand){hand=hapticPreviewHand_;const int p=hapticPreview_;hapticPreview_=0;return p;}
     void BindBigRed(VehicleLab::BigRedTuning& settings){bigRed_=&settings;}
     void BindBike(VehicleLab::BigRedTuning& settings){bike_=&settings;}

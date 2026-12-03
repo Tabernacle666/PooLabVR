@@ -53,5 +53,5 @@ struct BigRedTuning {
 };
 inline constexpr BigRedTuning FactoryBigRed{};
 inline constexpr BigRedTuning FactoryBike=[](){BigRedTuning t{};t.idleRpm=1200.f;t.inertia=.082f;t.clutchNm=46.f;t.volumeX1=1200.f;return t;}();
-struct BigRedTelemetry {float rpm{};int gear{};bool running{};};
+struct BigRedTelemetry {float rpm{};int gear{};bool running{};float speed{},pitch{},clutch{},brake{};bool light{},seated{},missed{};};
 }

@@ -47,6 +47,7 @@ public:
     float RoadIntensity() const noexcept {return roadIntensity_;}
     float RoadElevation() const noexcept {return roadElevation_;}
     float Speed() const noexcept {return Length(velocity_);}
+    XMFLOAT3 WorldVelocity()const noexcept{return velocity_;}
     float Pitch() const noexcept {return pitchDegrees_;}
     unsigned CruiseState() const noexcept {return cruiseBoost_?2u:cruiseLevel_?1u:0u;}
     float Roll() const noexcept {return rollDegrees_;}

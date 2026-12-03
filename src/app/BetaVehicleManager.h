@@ -221,6 +221,8 @@ public:
     VehicleLab::BigRedTelemetry BikeState()const{return slots_.size()<2?VehicleLab::BigRedTelemetry{}:slots_[1]->BigRedState();}
     VehicleLab::BigRedTelemetry BigRedState()const{return slots_.empty()?VehicleLab::BigRedTelemetry{}:slots_.front()->BigRedState();}
     bool Mounted()const{return rider_!=nullptr;}
+    VehicleLab::BigRedTelemetry RiderState()const{return rider_?rider_->BigRedState():VehicleLab::BigRedTelemetry{};}
+    bool RiderBike()const{return slots_.size()>1&&rider_==slots_[1].get();}
     bool HandLampActive()const{for(const auto& slot:slots_)if(slot->HandLampActive())return true;return false;}
     bool Frame(FrameInput& frame,const Pose* raw,const XMFLOAT4X4& walking,bool allowBoard,XMFLOAT4X4& out){
         const auto& a=StandardVrActions();

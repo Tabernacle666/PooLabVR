@@ -7,6 +7,7 @@
 
 namespace OASIS {
 class ShuttlePilot;
+class HapticRuntime;
 struct FeedbackEvent {
     FeedbackCue cue;
     uint32_t hand;
@@ -21,6 +22,7 @@ class Feedback {
     std::unique_ptr<Audio> audio_;
     const FeedbackProfiles& profiles_;
     ActionId hapticAction_;
+    HapticRuntime* haptics_{};
     struct Hand {
         std::array<double,FeedbackCueCount> next{};
         double echoTime{},busyUntil{},driveUntil{};
@@ -34,7 +36,7 @@ class Feedback {
     void Send(XR&,FeedbackCue,uint32_t hand,float strength,float duration,uint64_t frame);
 public:
     Feedback(const std::filesystem::path& audioDirectory,const FeedbackProfiles&,ActionId hapticAction,bool shuttleAudio=false,
-             const std::filesystem::path& packagedAudio={});
+             const std::filesystem::path& packagedAudio={},HapticRuntime* haptics=nullptr);
     ~Feedback();
     void Emit(XR& xr,const Pose& listener,const FeedbackEvent& event,float sceneUnitsPerMeter=1.f);
     void Tick(XR&,const FrameInput&);

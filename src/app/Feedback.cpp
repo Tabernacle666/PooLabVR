@@ -1,4 +1,5 @@
 #include "Feedback.h"
+#include "HapticRuntime.h"
 #include "AudioClip.h"
 #include "ShuttlePilot.h"
 #include "ShuttleAudio.h"
@@ -90,12 +91,13 @@ struct Feedback::Audio {
 };
 
 Feedback::Feedback(const std::filesystem::path& directory,const FeedbackProfiles& profiles,
-                   ActionId hapticAction,bool shuttleAudio,const std::filesystem::path& packagedAudio)
+                   ActionId hapticAction,bool shuttleAudio,const std::filesystem::path& packagedAudio,HapticRuntime* haptics)
     :audio_(std::make_unique<Audio>(directory,profiles,shuttleAudio,packagedAudio)),
-     profiles_(profiles),hapticAction_(hapticAction){}
+     profiles_(profiles),hapticAction_(hapticAction),haptics_(haptics){}
 Feedback::~Feedback()=default;
 
 void Feedback::Tick(XR& xr,const FrameInput& input){
+    if(haptics_)return;
     if(!input.focused||input.controlContext!=context_||(lastTime_&&
        (input.time<lastTime_||input.time-lastTime_>.25))){
         hands_={};
@@ -145,9 +147,9 @@ void Feedback::UpdateShuttle(XR& xr,const ShuttlePilot& pilot,const FrameInput& 
             Vaisseaux::Lunaire::Propulsion.reactor.curve.back().forceN);
         const float fans=float(std::max(fan(4u+2u*hand),fan(5u+2u*hand))/
             Vaisseaux::Lunaire::Propulsion.fan.maxRpm);
-        if(profiles_.Pulse(FeedbackCue::ShuttleJet).mode==int(FeedbackProfiles::HapticMode::Drive)&&jets>.01f)
+        if((haptics_||profiles_.Pulse(FeedbackCue::ShuttleJet).mode==int(FeedbackProfiles::HapticMode::Drive))&&jets>.01f)
             event(FeedbackCue::ShuttleJet,hand,jets);
-        if(profiles_.Pulse(FeedbackCue::ShuttleFan).mode==int(FeedbackProfiles::HapticMode::Drive)&&fans>.01f)
+        if((haptics_||profiles_.Pulse(FeedbackCue::ShuttleFan).mode==int(FeedbackProfiles::HapticMode::Drive))&&fans>.01f)
             event(FeedbackCue::ShuttleFan,hand,fans);
     }
 }
@@ -156,6 +158,7 @@ void Feedback::Emit(XR& xr,const Pose& listener,const FeedbackEvent& event,float
     const auto index=size_t(event.cue);
     if(index>=FeedbackCueCount)return;
     audio_->Play(index,listener,event,sceneUnitsPerMeter,profiles_.Sound(event.cue));
+    if(haptics_){haptics_->Emit(HapticAction(index),event.hand,event.strength);return;}
     const auto& profile=profiles_.Pulse(event.cue);
     const auto mode=FeedbackProfiles::HapticMode(profile.mode);
     if(profile.strength<=0||event.strength<=0.f||mode==FeedbackProfiles::HapticMode::Off)return;

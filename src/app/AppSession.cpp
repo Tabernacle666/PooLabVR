@@ -27,6 +27,7 @@
 #include "SpectacleSpace.h"
 #include "SphereCalibration.h"
 #include "Feedback.h"
+#include "HapticRuntime.h"
 #include "WeatherAudio.h"
 #include "LocalProfile.h"
 #include "MaterialProfiles.h"
@@ -2185,7 +2186,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(!automated&&!buildingLoop&&!sunTest&&!prismTest)mappings.SetOrbitTool(&orbit);
     const auto profileFolder=profile.LocalFile().empty()?std::filesystem::path(config).parent_path()/".oasis-local":
         profile.LocalFile().parent_path();
-    if(!automated)orbit.LoadHaptics(profileFolder);
+    if(!automated)orbit.LoadHaptics(profile.StorageFile().empty()?profileFolder:profile.StorageFile().parent_path());
     if(!passageCalibration&&!mappings.LoadConfiguration(config,automated?std::filesystem::path{}:profileFolder/"controls.ini"))
         DiagnosticLine("controls_ini=locomotion_usine\r\n");
     if(!automated)shuttle.LoadSettings(profileFolder/"shuttle.ini");
@@ -2339,10 +2340,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         DiagnosticLine(line);
         DiagnosticLine("dlss_loop=natif_avant\r\n");
     }
+    HapticRuntime hapticRuntime(orbit.Haptics(),StandardVrActions().feedback);
+    if(!automated){hapticRuntime.Migrate(shuttle.Profiles());orbit.RefreshHapticCounts();}
     std::optional<Feedback> feedback;
     if(!automated)feedback.emplace(profileFolder/"audio",shuttle.Profiles(),
                                   StandardVrActions().feedback,shuttleAssets!=nullptr,
-                                  std::filesystem::path(config).parent_path()/"audio");
+                                  std::filesystem::path(config).parent_path()/"audio",&hapticRuntime);
     std::optional<WeatherAudio> weatherAudio;
     if(betaMode)weatherAudio.emplace();
     std::optional<double> weatherEpoch;
@@ -2477,6 +2480,25 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         "bench_version=1 spawn=roof warmup_s=10 measure_s=180 command=manual journal=ram observer=cpu\r\n");
     ULONGLONG exitRequestedAt=0;
     bool pageUpHeld=false,pageDownHeld=false,wasAboard=false,hadAvionics=false;
+    bool hapticStateValid=false,hapticShipReady=false,hapticShipLight=false,hapticVehicle=false,hapticBook=false,hapticLaser=false,hapticClimb=false,hapticGravity=true,hapticTube=false,hapticHandLamp=false,hapticSeek=false,hapticWalk=false,hapticTurn=false;
+    unsigned hapticCruise=0,hapticPosture=0,hapticPage=0;
+    size_t hapticLampBodies=streetLamp?streetLamp->BodyCount():0;
+    double hapticTime=0.;
+    float hapticShipSpeed=0.f;
+    XMFLOAT3 hapticVelocity{};
+    std::array<std::array<float,3>,ShuttlePilot::PropulsorCount> hapticLoads{};
+    std::array<float,2> hapticBrake{};
+    std::array<bool,2> hapticGrip{};
+    VehicleLab::BigRedTelemetry hapticRider{};
+    RightHandTool hapticTool=RightHandTool::Empty;
+    using HA=HapticAction;
+    const HA wired[]={HA::CaptureSaved,HA::SurfaceEnter,HA::SurfaceSlide,HA::SurfaceExit,HA::ShuttleBoot,HA::ShuttleIgnition,HA::RotorReverse,HA::ShuttleJet,HA::ShuttleFan,HA::DustGlass,HA::DustHull,HA::MenuDetent,
+        HA::ToolPush,HA::ToolClick,HA::ToolLevel,HA::ToolSelect,HA::ToolAdjust,HA::ToolSnap,HA::ToolSet,HA::ToolAux,HA::ToolCycle,HA::Recenter,HA::GravityOn,HA::GravityOff,HA::Posture,HA::Noclip,HA::BranchGrab,HA::BranchRelease,HA::Landing,HA::Walk,HA::Turn,HA::BookGrab,HA::BookPage,
+        HA::ShipBoard,HA::ShipOff,HA::ShipGrip,HA::ShipRelease,HA::ThrustDelta,HA::ShipAccel,HA::ShipTurn,HA::AirBrake,HA::ShipAssist,HA::TravelOn,HA::TravelOff,HA::SeekTravel,HA::ShipLight,HA::ShipLeave,
+        HA::VehicleBoard,HA::VehicleIgnition,HA::VehicleStart,HA::VehicleStop,HA::VehicleStall,HA::VehicleRestart,HA::GearUp,HA::GearDown,HA::GearNeutral,HA::GearReverse,HA::ClutchIn,HA::ClutchDrop,HA::VehicleAccel,HA::VehicleBrake,HA::WheelLift,HA::WheelLand,HA::Misfire,HA::Redline,HA::EngineSteady,HA::VehicleLight,HA::LampDetach,HA::LampAttach,HA::VehicleLeave,
+        HA::Basalt,HA::Scoria,HA::LaserEnter,HA::LaserCutting,HA::LaserExit,HA::CutComplete,HA::Fragment,HA::Projectile,HA::Mug,HA::PortalEnter,HA::PortalExit};
+    for(auto a:wired)orbit.Haptics().MarkConnected(unsigned(a));
+    auto hapticToolEvents=[&](){const auto events=orbit.TakeHapticEvents();for(unsigned i=0;i<events.size();++i)if(events[i])hapticRuntime.Emit(HA(i),1u);int hand=0;const int preset=orbit.ConsumeHapticPreview(hand);if(preset)hapticRuntime.Preview(preset,hand);};
     BasaltStroke laser;
     LiveCapture liveCapture(config,diagnostic.path,sessionTour||prismTest);
     size_t tourCheckpoint=0;
@@ -2543,11 +2565,18 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         timing.wanted=frame.render;
         int scaleStep=0;
         const auto& actions=StandardVrActions();
+        const bool hapticActive=!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!chokepointTest&&!exitInitiated;
+        hapticRuntime.Begin(xr,frame.input,hapticActive);
+        const bool tubeNow=frame.input.organicTubeMode==2u;
+        if(tubeNow!=hapticTube)hapticRuntime.Emit(tubeNow?HA::PortalEnter:HA::PortalExit,HandCount);
+        hapticTube=tubeNow;
         if(frame.input.organicTubeMode==2u){
+            hapticStateValid=false;
             if(feedback)organicMembraneHands.Update(frame,atmosphere.organicRippleDuration,*feedback,xr,false);
             handleMenu(frame.input);
             orbit.SetOrganicContext(true);
             if(!exitInitiated&&!orbit.Apply(graphics,atmosphere))DiagnosticLine("orbit_profil=echec_ecriture\r\n");
+            hapticToolEvents();hapticRuntime.Tick(xr);
             frame.orbit=orbit.Display();
             frame.glovePoses[0]=VrGlovePose(frame.input.PoseState(actions.handPose,0),0);
             frame.glovePoses[1]=VrGlovePose(frame.input.PoseState(actions.handPose,1),1);
@@ -2621,6 +2650,91 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(book->Held())frame.rightTool=RightHandTool::Empty;
         }
         const bool ignition=shuttle.ConsumeIgnition();
+        const bool fresh=hapticStateValid&&liveInput&&frame.input.time>hapticTime&&frame.input.time-hapticTime<.2;
+        const double hdt=fresh?frame.input.time-hapticTime:.014;
+        const auto both=uint32_t(HandCount);
+        auto hap=[&](HA a,uint32_t hand,float amount=1.f){hapticRuntime.Emit(a,hand,amount);};
+        if(liveInput){
+            if(aboard!=wasAboard)hap(aboard?HA::ShipBoard:HA::ShipLeave,both);
+            const bool ready=shuttle.Ready(),light=shuttle.LightingEnabled();
+            const auto cruise=shuttle.CruiseState();const bool seek=shuttle.LightbeamActive();
+            const auto speed=shuttle.Speed();const auto velocity=shuttle.WorldVelocity();
+            float delta[2]{};
+            if(aboard){
+                for(unsigned i=0;i<ShuttlePilot::PropulsorCount;++i){const auto& load=shuttle.Loads()[i];
+                    const float force=float(Vaisseaux::Lunaire::Propulsion.reactor.curve.back().forceN);
+                    const float rpm=float(Vaisseaux::Lunaire::Propulsion.fan.maxRpm);
+                    std::array<float,3> cur{float(load.forceN.x)/std::max(1.f,force),float(load.forceN.y)/std::max(1.f,force),float(load.rpm)/std::max(1.f,rpm)};
+                    const unsigned hand=(i%4)/2;
+                    if(fresh&&wasAboard&&ready&&hapticShipReady){
+                        const auto& old=hapticLoads[i];
+                        const float d=std::hypot(cur[0]-old[0],cur[1]-old[1])+std::abs(cur[2]-old[2]);
+                        delta[hand]=std::max(delta[hand],float(d/hdt));
+                    }hapticLoads[i]=cur;
+                }
+                if(fresh&&wasAboard&&ready&&hapticShipReady){
+                    for(unsigned hand=0;hand<2;++hand)if(delta[hand]>1.3f)hap(HA::ThrustDelta,hand,std::clamp((delta[hand]-1.3f)/6.f,.12f,1.f));
+                    const float accel=float(std::abs(speed-hapticShipSpeed)/hdt);
+                    if(accel>3.f)hap(HA::ShipAccel,both,std::clamp((accel-3.f)/12.f,.1f,1.f));
+                    if(speed>2.f&&hapticShipSpeed>2.f){const float angle=std::acos(std::clamp(Dot(Unit(velocity),Unit(hapticVelocity)),-1.f,1.f));const float turn=float(angle/hdt);if(turn>1.1f)hap(HA::ShipTurn,both,std::clamp(turn/5.f,.1f,1.f));}
+                    if(light!=hapticShipLight)hap(HA::ShipLight,1u);
+                    if((cruise==2u)!=(hapticCruise==2u))hap(cruise==2u?HA::TravelOn:HA::TravelOff,both);
+                    if(cruise&& !hapticCruise)hap(HA::ShipAssist,both);
+                    if(seek!=hapticSeek)hap(HA::SeekTravel,1u);
+                }
+                for(unsigned hand=0;hand<2;++hand){
+                    const auto brake=shuttle.Brake(hand);const bool grip=frame.input.Down(actions.grab,hand);
+                    if(fresh&&wasAboard){if(brake>.35f&&hapticBrake[hand]<=.35f)hap(HA::AirBrake,hand,brake);if(grip!=hapticGrip[hand])hap(grip?HA::ShipGrip:HA::ShipRelease,hand);}
+                    hapticBrake[hand]=brake;hapticGrip[hand]=grip;
+                }
+            }
+            if(fresh&&wasAboard&&hapticShipReady&&!ready&&aboard)hap(HA::ShipOff,both);
+            hapticShipReady=ready;hapticShipLight=light;hapticCruise=cruise;hapticSeek=seek;hapticShipSpeed=speed;hapticVelocity=velocity;
+            if(groundVehicle!=hapticVehicle){if(!groundVehicle&&hapticRider.running)hap(HA::VehicleStop,both);hap(groundVehicle?HA::VehicleBoard:HA::VehicleLeave,both);}
+            if(vehicles&&groundVehicle){
+                const auto s=vehicles->RiderState();const bool bike=vehicles->RiderBike();
+                if(fresh&&hapticVehicle){
+                    if(s.seated&&!hapticRider.seated)hap(HA::VehicleIgnition,both);
+                    if(s.running!=hapticRider.running)hap(s.running?(hapticRider.seated?HA::VehicleRestart:HA::VehicleStart):HA::VehicleStall,both);
+                    if(s.gear!=hapticRider.gear)hap(s.gear==1?HA::GearNeutral:!bike&&s.gear==0?HA::GearReverse:s.gear>hapticRider.gear?HA::GearUp:HA::GearDown,both);
+                    if(s.light!=hapticRider.light)hap(HA::VehicleLight,1u);
+                    if(bike){if(s.clutch>.65f&&hapticRider.clutch<=.65f)hap(HA::ClutchIn,0u);
+                        if(hapticRider.clutch-s.clutch>.25f&&s.clutch<.3f&&s.gear!=1)hap(HA::ClutchDrop,both,std::clamp(hapticRider.clutch-s.clutch,0.f,1.f));
+                        if(s.pitch>.06f&&hapticRider.pitch<=.06f)hap(HA::WheelLift,both);
+                        if(s.pitch<.015f&&hapticRider.pitch>.015f)hap(HA::WheelLand,both);
+                    }
+                    const float acceleration=float((s.speed-hapticRider.speed)/hdt);
+                    if(acceleration>2.5f)hap(HA::VehicleAccel,both,std::clamp(acceleration/9.f,.1f,1.f));
+                    if(acceleration< -2.5f&&s.brake>.2f)hap(HA::VehicleBrake,both,std::clamp(-acceleration/9.f,.1f,1.f));
+                    if(s.missed&&!hapticRider.missed)hap(HA::Misfire,both);
+                    if(s.rpm>7600&&hapticRider.rpm<=7600)hap(HA::Redline,both);
+                }
+                if(s.running)hap(HA::EngineSteady,both,std::clamp(s.rpm/7800.f,0.f,1.f));
+                hapticRider=s;
+            }else hapticRider={};
+            hapticVehicle=groundVehicle;
+            const bool lamp=vehicles&&vehicles->HandLampActive();
+            if(fresh&&lamp!=hapticHandLamp)hap(lamp?HA::LampDetach:HA::LampAttach,1u);hapticHandLamp=lamp;
+            const bool held=book&&book->Held();
+            if(held&&!hapticBook)hap(HA::BookGrab,0u);
+            if(book&&book->HapticPageSerial()!=hapticPage)hap(HA::BookPage,1u);
+            hapticBook=held;hapticPage=book?book->HapticPageSerial():0;
+            const bool gravity=mappings.GravityEnabled();const unsigned posture=mappings.Posture();
+            if(fresh&&!aboard&&!groundVehicle){
+                if(gravity!=hapticGravity)hap(gravity?HA::GravityOn:HA::GravityOff,0u);
+                if(posture!=hapticPosture&&!climbing)hap(HA::Posture,0u);
+                if(frame.input.Pressed(actions.recenter))hap(HA::Recenter,0u);
+                if(climbing!=hapticClimb)hap(climbing?HA::BranchGrab:HA::BranchRelease,both);
+                if(frame.input.Pressed(actions.noclip,1u)&&gravity!=hapticGravity)hap(HA::Noclip,1u);
+            }
+            if(mappings.ClimbingLanded())hap(HA::Landing,both);
+            const auto move=frame.input.Vector(actions.move),turn=frame.input.Vector(actions.turn);
+            const bool walkNow=frame.input.controlContext==ControlContext::Pedestrian&&!climbing&&std::hypot(move.x,move.y)>.2f;
+            const bool turnNow=frame.input.controlContext==ControlContext::Pedestrian&&!climbing&&std::hypot(turn.x,turn.y)>.2f;
+            if(walkNow&&!hapticWalk)hap(HA::Walk,0u);if(turnNow&&!hapticTurn)hap(HA::Turn,1u);hapticWalk=walkNow;hapticTurn=turnNow;
+            hapticGravity=gravity;hapticPosture=posture;hapticClimb=climbing;
+        }
+        hapticStateValid=liveInput;hapticTime=frame.input.time;
         const bool booting=shuttle.AvionicsOn()&&!hadAvionics;
         hadAvionics=shuttle.AvionicsOn();
         if((sessionTraceEnabled||shuttleCalibration)&&(aboard!=wasAboard||ignition)){
@@ -2633,33 +2747,41 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const auto reversals=shuttle.ConsumeRotorReversals();
         if(groundVehicle||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
         TrackRightTool(frame,actions,liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
+        if(liveInput&&frame.rightTool!=hapticTool){if(frame.rightTool==RightHandTool::Basalt)hap(HA::Basalt,1u);else if(frame.rightTool==RightHandTool::Scoria)hap(HA::Scoria,1u);}
+        hapticTool=frame.rightTool;
+        if(!mugGun&&liveInput&&frame.shotHands[1u].fired)hap(HA::Projectile,1u);
         if(mugGun){
             mugGun->Tick(graphics,*building,frame.input.time);
             auto& shot=frame.shotHands[1u];
             if(shot.fired){
-                if(frame.input.insideSphere==0u||frame.input.insideSphere==Invalid)
-                    mugGun->Shoot(graphics,shot.aim.pose,frame.input.solarTime);
+                if(frame.input.insideSphere==0u||frame.input.insideSphere==Invalid){
+                    mugGun->Shoot(graphics,shot.aim.pose,frame.input.solarTime);hap(HA::Mug,1u);
+                }
                 shot.fired=false;
             }
         }
-        if(streetLamp)streetLamp->Tick(graphics,frame.input.time);
+        if(streetLamp){streetLamp->Tick(graphics,frame.input.time);const auto count=streetLamp->BodyCount();if(count>hapticLampBodies){hap(HA::Fragment,1u);hap(HA::CutComplete,1u);}hapticLampBodies=count;}
+        bool laserContact=false;
         laser.Prepare(frame,betaMode);
         if(building&&campusActive&&liveInput&&frame.basaltRay&&frame.laserHeld&&
            (frame.input.insideSphere==0u||frame.input.insideSphere==Invalid)){
             // The closest CPU target owns the stroke. Never send a lamp cut
             // into the legacy GPU sweep or its hot debris pipeline.
             if(streetLamp&&streetLamp->Laser(*frame.basaltRay,*building,frame.input.solarTime,frame.input.time)){
-                building->EndLaser();
+                laserContact=true;building->EndLaser();
                 frame.laserCut=false;
                 laser.EndGpuSweep();
             }else if(building->Laser(*frame.basaltRay,frame.input.solarTime)){
-                frame.laserCut=false;
+                laserContact=true;frame.laserCut=false;
                 laser.EndGpuSweep();
             }
         }else{
             if(building)building->EndLaser();
             if(streetLamp)streetLamp->EndLaser();
         }
+        if(laserContact!=hapticLaser)hap(laserContact?HA::LaserEnter:HA::LaserExit,1u);
+        if(laserContact)hap(HA::LaserCutting,1u);
+        hapticLaser=laserContact;
         if(!automated&&!exitInitiated&&!sessionTour&&!prismTest&&!chokepointTest){
             const bool pageUp=(GetAsyncKeyState(VK_PRIOR)&0x8000)!=0;
             const bool pageDown=(GetAsyncKeyState(VK_NEXT)&0x8000)!=0;
@@ -2692,6 +2814,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 feedback->Emit(xr,frame.input.head,{FeedbackCue::CaptureSaved,0u,frame.input.time,frame.input.frameId});
             else if(!*saved)DiagnosticLine("capture_live=echec_ecriture\r\n");
         }
+        hapticToolEvents();hapticRuntime.Tick(xr);
         const double tourTime=mappings.SessionTourElapsed();
         if(sessionTour&&!exitInitiated&&tourCheckpoint<SessionTourCaptureTimes.size()&&tourTime>=SessionTourCaptureTimes[tourCheckpoint]*(sessionTourDuration/SessionTourSeconds)){
             char line[256];

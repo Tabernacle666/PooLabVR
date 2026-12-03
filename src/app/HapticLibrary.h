@@ -162,6 +162,7 @@ class HapticLibrary{
     unsigned revision_=0;
     std::array<HapticPreset,64> presets_{};
     std::array<HapticBinding,HapticActions.size()> bindings_{};
+    std::array<bool,HapticActions.size()> connected_{};
     void Seed(int id,const char* name,int hz,int ms,int a,int d,int s,int r,int w=0){
         auto& p=presets_[id];p.name=name;p.segments[0].v={w,hz,hz,ms,a,d,s,r,100};
     }
@@ -185,6 +186,9 @@ public:
     void Changed(){dirty_=true;due_=GetTickCount64()+600;++revision_;}
     unsigned Revision()const noexcept{return revision_;}
     bool Loaded()const noexcept{return loaded_;}
+    void MarkConnected(unsigned id){if(id<connected_.size())connected_[id]=true;}
+    bool Connected(unsigned id)const{return id<connected_.size()&&connected_[id];}
+    void Import(unsigned action,HapticPreset preset,int gain){const unsigned id=9u+action;if(action>=12u||id>=presets_.size())return;presets_[id]=std::move(preset);bindings_[action]={int(id),gain,gain?gain:50};Changed();}
     void Load(const std::filesystem::path& path){
         file_=path;if(file_.empty())return;
         ReadLocalProfile(file_,[&](std::string_view key,std::string_view val){
@@ -193,7 +197,7 @@ public:
                 key.remove_prefix(2);auto sep=key.find('.');int id=0;
                 if(sep==key.npos||!ProfileInt(key.substr(0,sep),id)||id<=0||id>=int(presets_.size()))return;
                 auto& p=presets_[id];key.remove_prefix(sep+1);int n=0;
-                if(key=="name"){if(!val.empty()&&val.size()<=16&&val.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-")==val.npos)p.name=val;return;}
+                if(key=="name"){if(val.size()<=16&&val.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-")==val.npos)p.name=val.empty()?"PRESET "+std::to_string(id):std::string(val);return;}
                 if(!ProfileInt(val,n))return;
                 if(key=="count")p.count=std::clamp(n,1,8);else if(key=="repeats")p.repeats=std::clamp(n,1,6);else if(key=="gap")p.gap=std::clamp(n,0,2000);
                 else if(key.starts_with("s")){key.remove_prefix(1);sep=key.find('.');int j,k;if(sep!=key.npos&&ProfileInt(key.substr(0,sep),j)&&ProfileInt(key.substr(sep+1),k)&&j>=0&&j<8&&k>=0&&k<9)p.segments[j].Set(unsigned(k),n);}

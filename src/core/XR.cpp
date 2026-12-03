@@ -38,7 +38,16 @@ void XR::InitializeInstance(XRIdentity identity,InputSystem& inputSystem,Trackin
 #ifdef XR_META_TOUCH_CONTROLLER_PLUS_EXTENSION_NAME
     touchPlusExtension_=has(XR_META_TOUCH_CONTROLLER_PLUS_EXTENSION_NAME);if(touchPlusExtension_)extensions.push_back(XR_META_TOUCH_CONTROLLER_PLUS_EXTENSION_NAME);
 #endif
+#ifdef XR_FB_haptic_pcm
+    hapticPcm_=has(XR_FB_HAPTIC_PCM_EXTENSION_NAME);if(hapticPcm_)extensions.push_back(XR_FB_HAPTIC_PCM_EXTENSION_NAME);
+#endif
+#ifdef XR_FB_haptic_amplitude_envelope
+    hapticEnvelope_=has(XR_FB_HAPTIC_AMPLITUDE_ENVELOPE_EXTENSION_NAME);if(hapticEnvelope_)extensions.push_back(XR_FB_HAPTIC_AMPLITUDE_ENVELOPE_EXTENSION_NAME);
+#endif
     XrInstanceCreateInfo c{XR_TYPE_INSTANCE_CREATE_INFO};strcpy_s(c.applicationInfo.applicationName,identity_.application);strcpy_s(c.applicationInfo.engineName,identity_.engine);c.applicationInfo.applicationVersion=identity_.version;c.applicationInfo.engineVersion=identity_.version;c.applicationInfo.apiVersion=XR_MAKE_VERSION(1,1,0);c.enabledExtensionCount=uint32_t(extensions.size());c.enabledExtensionNames=extensions.data();Xr(xrCreateInstance(&c,&instance_),"xrCreateInstance 1.1");
+#ifdef XR_FB_haptic_pcm
+    if(hapticPcm_)xrGetInstanceProcAddr(instance_,"xrGetDeviceSampleRateFB",reinterpret_cast<PFN_xrVoidFunction*>(&hapticRate_));
+#endif
     Xr(xrGetInstanceProcAddr(instance_,"xrConvertTimeToWin32PerformanceCounterKHR",reinterpret_cast<PFN_xrVoidFunction*>(&timeToQpc_)),"OpenXR time to QPC");if(!timeToQpc_)Fail("OpenXR Win32 time conversion function required");XrSystemGetInfo s{XR_TYPE_SYSTEM_GET_INFO};s.formFactor=XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;Xr(xrGetSystem(instance_,&s,&system_),"xrGetSystem");
     uint32_t configurationCount=0;Xr(xrEnumerateViewConfigurations(instance_,system_,0,&configurationCount,nullptr),"view configurations");std::vector<XrViewConfigurationType> configurations(configurationCount);Xr(xrEnumerateViewConfigurations(instance_,system_,configurationCount,&configurationCount,configurations.data()),"view configurations");if(std::find(configurations.begin(),configurations.end(),XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO)!=configurations.end())viewConfigurationType_=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;else if(std::find(configurations.begin(),configurations.end(),XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO_WITH_FOVEATED_INSET)!=configurations.end())viewConfigurationType_=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO_WITH_FOVEATED_INSET;else if(std::find(configurations.begin(),configurations.end(),XR_VIEW_CONFIGURATION_TYPE_PRIMARY_MONO)!=configurations.end())viewConfigurationType_=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_MONO;else Fail("No supported primary OpenXR view configuration");
     PFN_xrGetD3D12GraphicsRequirementsKHR requirements;Xr(xrGetInstanceProcAddr(instance_,"xrGetD3D12GraphicsRequirementsKHR",reinterpret_cast<PFN_xrVoidFunction*>(&requirements)),"D3D12 requirements");Xr(requirements(instance_,system_,&requirements_),"D3D12 requirements");if(has(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME)){
@@ -336,7 +345,7 @@ void XR::EndFrame(const XRFrame& f){
         lastFailure_=failure;lastReused_=reuse;
     }
 }
-XrResult XR::Haptic(const HapticEvent& event){
+XrResult XR::Haptic(const HapticEvent& event,float frequency){
     if(state_!=XR_SESSION_STATE_FOCUSED)return XR_SESSION_NOT_FOCUSED;
     if(!inputSystem_)return XR_ERROR_VALIDATION_FAILURE;
     const auto physical=inputSystem_->ResolveHaptic(event.action,event.hand);
@@ -346,9 +355,51 @@ XrResult XR::Haptic(const HapticEvent& event){
     action.subactionPath=hands_[event.hand&1u];
     XrHapticVibration vibration{XR_TYPE_HAPTIC_VIBRATION};
     vibration.amplitude=std::clamp(event.amplitude,0.f,1.f);
-    vibration.frequency=XR_FREQUENCY_UNSPECIFIED;
+    vibration.frequency=frequency;
     vibration.duration=XrDuration(event.duration*1e9);
     return xrApplyHapticFeedback(session_,&action,reinterpret_cast<XrHapticBaseHeader*>(&vibration));
+}
+float XR::HapticSampleRate(ActionId id,uint32_t hand){
+#ifdef XR_FB_haptic_pcm
+    if(hapticRate_&&hapticPcm_&&inputSystem_&&hand<HandCount){
+        const auto physical=inputSystem_->ResolveHaptic(id,hand);
+        if(physical){XrHapticActionInfo a{XR_TYPE_HAPTIC_ACTION_INFO};a.action=physicalActions_[physical.value];a.subactionPath=hands_[hand];
+            XrDevicePcmSampleRateGetInfoFB rate{XR_TYPE_DEVICE_PCM_SAMPLE_RATE_GET_INFO_FB};
+            if(XR_SUCCEEDED(hapticRate_(session_,&a,&rate))&&std::isfinite(rate.sampleRate)&&rate.sampleRate>0.f)return rate.sampleRate;
+        }
+    }
+#endif
+    return 0.f;
+}
+XrResult XR::HapticPCM(const HapticEvent& e,const float* buffer,uint32_t count,float rate,bool append,uint32_t& consumed){
+    consumed=0;
+#ifdef XR_FB_haptic_pcm
+    if(hapticPcm_&&state_==XR_SESSION_STATE_FOCUSED&&inputSystem_&&e.hand<HandCount){
+        const auto physical=inputSystem_->ResolveHaptic(e.action,e.hand);
+        if(!physical)return XR_ERROR_PATH_UNSUPPORTED;
+        XrHapticActionInfo a{XR_TYPE_HAPTIC_ACTION_INFO};a.action=physicalActions_[physical.value];a.subactionPath=hands_[e.hand];
+        XrHapticPcmVibrationFB v{XR_TYPE_HAPTIC_PCM_VIBRATION_FB};v.bufferSize=count;v.buffer=buffer;v.sampleRate=rate;v.append=append?XR_TRUE:XR_FALSE;v.samplesConsumed=&consumed;
+        return xrApplyHapticFeedback(session_,&a,reinterpret_cast<XrHapticBaseHeader*>(&v));
+    }
+#endif
+    return XR_ERROR_FEATURE_UNSUPPORTED;
+}
+XrResult XR::HapticEnvelope(const HapticEvent& e,const float* buffer,uint32_t count){
+#ifdef XR_FB_haptic_amplitude_envelope
+    if(hapticEnvelope_&&state_==XR_SESSION_STATE_FOCUSED&&inputSystem_&&e.hand<HandCount){
+        const auto physical=inputSystem_->ResolveHaptic(e.action,e.hand);
+        if(!physical)return XR_ERROR_PATH_UNSUPPORTED;
+        XrHapticActionInfo a{XR_TYPE_HAPTIC_ACTION_INFO};a.action=physicalActions_[physical.value];a.subactionPath=hands_[e.hand];
+        XrHapticAmplitudeEnvelopeVibrationFB v{XR_TYPE_HAPTIC_AMPLITUDE_ENVELOPE_VIBRATION_FB};v.duration=XrDuration(e.duration*1e9);v.amplitudeCount=count;v.amplitudes=buffer;
+        return xrApplyHapticFeedback(session_,&a,reinterpret_cast<XrHapticBaseHeader*>(&v));
+    }
+#endif
+    return XR_ERROR_FEATURE_UNSUPPORTED;
+}
+void XR::StopHaptic(ActionId id,uint32_t hand) noexcept{
+    if(!session_||!inputSystem_||hand>=HandCount||state_!=XR_SESSION_STATE_FOCUSED)return;
+    const auto physical=inputSystem_->ResolveHaptic(id,hand);if(!physical)return;
+    XrHapticActionInfo a{XR_TYPE_HAPTIC_ACTION_INFO};a.action=physicalActions_[physical.value];a.subactionPath=hands_[hand];xrStopHapticFeedback(session_,&a);
 }
 XR::~XR(){if(color_)xrDestroySwapchain(color_);if(depth_)xrDestroySwapchain(depth_);for(auto& action:poseSpaces_)for(auto space:action)if(space)xrDestroySpace(space);if(viewSpace_)xrDestroySpace(viewSpace_);if(space_)xrDestroySpace(space_);if(session_)xrDestroySession(session_);if(physicalActionsSet_)xrDestroyActionSet(physicalActionsSet_);if(instance_)xrDestroyInstance(instance_);}
 }

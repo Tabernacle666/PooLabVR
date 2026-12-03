@@ -322,7 +322,7 @@ void StandardVrInput::TubeFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& tr
     input.trackingRevision=trackingRevision_;
 }
 bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT4X4& trackingToWorld){
-    climbingOwnsFrame_=false;
+    climbingOwnsFrame_=false;climbingLanded_=false;
     climbing_.BeginCameraFrame();
     if(tubeEnabled_){
         if(!tubeEpoch_)tubeEpoch_=input.targetDisplayTime;
@@ -410,7 +410,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
             if(result!=TreeClimbing::Result::None){
                 climbingOwnsFrame_=true;
                 if(!wasClimbing){if(orbit_)orbit_->Suspend();building_->ResetVrBody();++trackingRevision_;DiagnosticLine("beta_climb=begin\r\n");}
-                const bool landed=result==TreeClimbing::Result::Landed;
+                const bool landed=result==TreeClimbing::Result::Landed;climbingLanded_=landed;
                 climbing_.ProtectCamera(*building_,*raw,trackingToWorld);
                 input.cameraWoodGuard=true;
                 betaPosture_=landed?2u:0u;betaPostureOffset_=landed?-1.20f:0.f;

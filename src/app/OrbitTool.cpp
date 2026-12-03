@@ -492,6 +492,7 @@ void OrbitTool::Drop(){
 }
 
 void OrbitTool::Navigate(Direction direction){
+    HapticEvent(direction==Direction::Up||direction==Direction::Down?HapticAction::ToolSelect:HapticAction::ToolLevel);
     if(direction==Direction::Left){
         if(display_.buildingPage||display_.plasterPage){
             display_.buildingPage=display_.plasterPage=display_.jointPreview=false;
@@ -507,6 +508,10 @@ void OrbitTool::Navigate(Direction direction){
     }
     if(display_.plasterPage)return;
     if(direction==Direction::Right){
+        if(shell_.IsHapticActions()){
+            constexpr unsigned groups[]={0,unsigned(HapticAction::ToolPush),unsigned(HapticAction::Grab),unsigned(HapticAction::LightSwitch),unsigned(HapticAction::ShipBoard),unsigned(HapticAction::VehicleBoard),unsigned(HapticAction::Basalt),unsigned(HapticAction::MembraneEnter)};
+            unsigned next=0;for(auto i:groups)if(i>shell_.Cursor()){next=i;break;}shell_.SelectHapticRow(next);return;
+        }
         if(shell_.Level()==3&&shell_.RootIndex()==3u)OpenEditorPage();
         else shell_.Enter();
         if(shell_.HapticLeaf())hapticSegment_=hapticNamePos_=0;
@@ -549,11 +554,13 @@ void OrbitTool::ReadGesture(XMFLOAT2 stick,double time){
     if(select){Navigate(heldDirection_);return;}
     if(adjust){
         steps_=heldDirection_==Direction::Right?1:-1;
+        HapticEvent(HapticAction::ToolAdjust);
         return;
     }
     // SET and COLOR keep their original single-shot vertical gestures.
     if(control==OrbitControl::Color&&heldDirection_==Direction::Down&&!building_)return;
     steps_=heldDirection_==Direction::Up?1:-1;
+    if(control==OrbitControl::Set)HapticEvent(HapticAction::ToolSet);
     gestureArmed_=false;
     if(control==OrbitControl::Color)colorReturn_=time+ColorReturnTime;
 }
@@ -578,6 +585,7 @@ bool OrbitTool::ReadInput(const FrameInput& input){
     if(!canPoint||!input.Down(grab,Right))Drop();
     if(canPoint&&input.Pressed(grab,Right)&&display_.hover!=OrbitControl::None){
         display_.locked=display_.hover;
+        HapticEvent(display_.locked==OrbitControl::Aux?HapticAction::ToolAux:display_.locked==OrbitControl::Set?HapticAction::ToolPush:HapticAction::ToolClick);
         ResetDirection(neutral);
         awaitNeutral_=false;
         if(display_.locked==OrbitControl::Aux&&!display_.buildingPage&&!display_.plasterPage){
@@ -587,6 +595,7 @@ bool OrbitTool::ReadInput(const FrameInput& input){
     // A held Orbit control owns the click before equip / noclip can see it.
     if(!organicInside_&&input.focused&&input.Pressed(actions.equipRightTool,Right)&&
        !(click&&display_.locked!=OrbitControl::None)){
+        HapticEvent(HapticAction::ToolCycle);
         rightTool_=rightTool_==RightHandTool::Basalt?RightHandTool::Scoria:
             rightTool_==RightHandTool::Scoria?RightHandTool::Empty:RightHandTool::Basalt;
         Drop();display_.hover=OrbitControl::None;display_.pointer.reset();
@@ -893,10 +902,10 @@ void OrbitTool::RefreshHaptics(){
     auto info=[&](int i,std::string_view s){display_.shellInfo[i]=PackOrbitText(s);};
     auto right=[&](int i,std::string_view s){display_.shellRight[i]=PackOrbitText(s);};
     for(unsigned i=0;i<OrbitVisibleRows&&first+i<shell_.Count();++i){const auto j=first+i;
-        if(actions){const auto& b=haptics_.Binding(j);std::string label=HapticActions[j].label;if(!b.gain||!b.preset)label="-"+label;display_.shellRows[i]=PackOrbitText(label);}
+        if(actions){const auto& b=haptics_.Binding(j);std::string label=HapticActions[j].label;if(!haptics_.Connected(j))label="?"+label;else if(!b.gain||!b.preset)label="-"+label;display_.shellRows[i]=PackOrbitText(label);}
         else {const int id=haptics_.PresetAt(j);display_.shellRows[i]=PackOrbitText(id?haptics_.Name(id):"+ NEW PRESET");}
     }
-    if(actions){const auto& b=haptics_.Binding(row);info(0,HapticActions[row].label);info(1,"SET +/- PRESET");info(2,"AUX / RS MUTE");info(3,std::to_string(b.gain)+"%");right(0,"PRESET");right(1,haptics_.Name(b.preset));right(2,"INTENSITY");right(3,std::to_string(b.gain)+"%");display_.rangeKnown=true;display_.liveMark=.01f*b.gain;display_.factoryMark=.01f*HapticActions[row].gain;display_.shellContext.w=1u;return;}
+    if(actions){const auto& b=haptics_.Binding(row);info(0,HapticActions[row].label);info(1,"SET +/- PRESET");info(2,haptics_.Connected(row)?"RS MUTE / >GROUP":"NOT WIRED / >GRP");info(3,std::to_string(b.gain)+"%");right(0,"PRESET");right(1,haptics_.Name(b.preset));right(2,"INTENSITY");right(3,std::to_string(b.gain)+"%");display_.rangeKnown=true;display_.liveMark=.01f*b.gain;display_.factoryMark=.01f*HapticActions[row].gain;display_.shellContext.w=1u;return;}
     const auto id=haptics_.PresetAt(row);const auto* preset=haptics_.Preset(id);
     if(!preset){info(0,"NEW PRESET");info(1,"SET UP TO ADD");return;}
     const auto& s=preset->segments[std::min(hapticSegment_,unsigned(preset->count-1))];
@@ -922,7 +931,7 @@ void OrbitTool::EditHaptics(){
             haptics_.FlushDue(true);
         }else if(p&&display_.locked==OrbitControl::Adjust){
             auto& s=p->segments[std::min(hapticSegment_,unsigned(p->count-1))];
-            if(m<9)s.Set(m,s.v[m]+step*(m==0?1:5));
+            if(m<9)s.Set(m,s.v[m]+step*(m==0?1:(m==3||m==4||m==5||m==7)&&s.v[m]<100?1:5));
             else if(m==9)hapticSegment_=unsigned(std::clamp(int(hapticSegment_)+step,0,p->count-1));
             else if(m==10){p->count=std::clamp(p->count+step,1,8);hapticSegment_=std::min(hapticSegment_,unsigned(p->count-1));}
             else if(m==11)p->repeats=std::clamp(p->repeats+step,1,6);
@@ -1362,6 +1371,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
         }
         default:break;
         }
+        if(snapDirection_)HapticEvent(HapticAction::ToolSnap);
         steps_=0;
     }
     const auto updated=graphics.GetDlssScaleControl();

@@ -40,7 +40,7 @@ class StandardVrInput {
     int stance_{3};
     int64_t nextStanceStep_{};
     TreeClimbing climbing_;
-    bool climbingOwnsFrame_{};
+    bool climbingOwnsFrame_{},climbingLanded_{};
     bool betaPostureEnabled_{};
     unsigned betaPosture_{}; // standing, crouched, prone
     float betaPostureOffset_{};
@@ -93,6 +93,9 @@ public:
     void SetBetaPosture(bool enabled)noexcept{betaPostureEnabled_=enabled;}
     void BindClimbing(const SceneData& scene,const WorldRegistry& world){climbing_.Bind(scene,world);}
     bool ClimbingOwnsFrame()const noexcept{return climbingOwnsFrame_;}
+    bool ClimbingLanded()const noexcept{return climbingLanded_;}
+    bool GravityEnabled()const noexcept{return buildingGravity_;}
+    unsigned Posture()const noexcept{return betaPosture_;}
     void ApplyClimbingGloves(std::array<std::optional<Pose>,HandCount>& gloves)const{climbing_.ApplyGloves(gloves);}
     void SetInitialPose(const Pose& pose)noexcept{
         initialPose_=pose;initialPosePending_=anchorPending_=true;
