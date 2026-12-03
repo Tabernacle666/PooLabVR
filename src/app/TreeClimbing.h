@@ -61,7 +61,7 @@ class TreeClimbing {
         const auto* tile=world_->Resident().FindResidentOwner(plant->routes[0],index);
         if(!tile||index>=tile->objects.size())return {};
         const auto& r=tile->objects[index];
-        if(!r.enabled||r.identity!=plant->routes[0]||r.scale.x<=0.f||
+        if((!r.enabled&&!r.woodLodHidden)||r.identity!=plant->routes[0]||r.scale.x<=0.f||
            std::abs(r.scale.x-r.scale.y)>.001f||std::abs(r.scale.x-r.scale.z)>.001f)return {};
         return Tree{&scene_->canopy.assemblies[plant->assembly],plant->assembly,r.renderId,
             {{r.position.x,r.position.y,r.position.z},{r.rotation.x,r.rotation.y,r.rotation.z,r.rotation.w}},r.scale.x,r.cellRadius};

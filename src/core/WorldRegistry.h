@@ -27,6 +27,7 @@ struct WorldObject {
     float boundRadius{1.f};
     bool enabled{true};
     int32_t tileLayer{};
+    bool woodLodHidden{}; // render-only, never a canonical disable
 };
 
 // Logical plant identity is the first of its two existing resident routes.
@@ -36,6 +37,7 @@ struct CanopyPlant {
     std::array<uint64_t,2> routes{};
     uint32_t assembly{};
     uint64_t morphologyRevision{1},transformRevision{1},stateRevision{1};
+    bool woodLodProtected{}; // explicit gameplay edits bypass distance LOD
 };
 class WorldRegistry {
 public:
@@ -81,6 +83,8 @@ public:
     void CreateCanopyBatch(std::span<const WorldObject>,std::span<const uint32_t> assemblies,
                            std::span<const uint64_t> stableIdentities={});
     const CanopyPlant* FindCanopyPlant(uint64_t identity) const noexcept;
+    const GpuResidentTileObject* CanopyWoodRecord(uint64_t identity)const noexcept;
+    bool SetCanopyWoodHidden(uint64_t identity,bool hidden);
     bool UpdateCanopyPlant(uint64_t identity,uint32_t assembly,
                            const std::array<WorldObject,2>&,bool morphology,bool transform,bool state);
     bool EraseCanopyPlant(uint64_t identity);

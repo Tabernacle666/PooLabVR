@@ -139,6 +139,8 @@ struct AtmosphereSettings {
     // BETA territorial flora; no GPU allocation or render pass.
     float treeReach{112.f};
     ForestAltitudeCurve forestAltitude{};
+    // OFF is the factory reference. D/H are independent of A and B.
+    float woodMode{},woodDistance{112.f},woodHysteresis{10.f};
     float fruitReach{112.f};
     float treeMin{0.35f};
     float treeMax{4.f};

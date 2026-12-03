@@ -59,7 +59,8 @@ GpuResidentTileObject WorldRegistry::Record(const WorldObject& o,uint64_t id,uin
     value.cellX=float((double(cx)+.5)*CellSize);
     value.cellZ=float((double(cz)+.5)*CellSize);
     value.cellRadius=radius;
-    value.enabled=o.enabled?1u:0u;
+    value.woodLodHidden=o.enabled&&o.woodLodHidden;
+    value.enabled=o.enabled&&!value.woodLodHidden?1u:0u;
     return value;
 }
 GpuResidentTile WorldRegistry::CopyTile(GpuTileKey key)const {
@@ -94,6 +95,27 @@ const CanopyPlant* WorldRegistry::FindCanopyPlant(uint64_t identity)const noexce
     const auto it=canopyPlants_.find(identity);
     return it==canopyPlants_.end()?nullptr:&it->second;
 }
+const GpuResidentTileObject* WorldRegistry::CanopyWoodRecord(uint64_t identity)const noexcept{
+    const auto* plant=FindCanopyPlant(identity);
+    if(!plant)return nullptr;
+    uint32_t index{};
+    const auto* tile=cache_.FindResidentOwner(plant->routes[0],index);
+    return tile&&index<tile->objects.size()?&tile->objects[index]:nullptr;
+}
+bool WorldRegistry::SetCanopyWoodHidden(uint64_t identity,bool hidden){
+    const auto* plant=FindCanopyPlant(identity);
+    const auto* source=CanopyWoodRecord(identity);
+    if(!plant||!source)return false;
+    if(plant->woodLodProtected)hidden=false;
+    if(hidden==source->woodLodHidden)return false;
+    // An object already disabled by gameplay is not ours to hide or restore.
+    if(!source->enabled&&!source->woodLodHidden)return false;
+    auto record=*source;
+    record.woodLodHidden=hidden;
+    record.enabled=hidden?0u:1u;
+    const auto owner=owners_.find(identity);
+    return owner!=owners_.end()&&cache_.PatchTileObject(owner->second,identity,record);
+}
 void WorldRegistry::ForgetCanopyRoute(uint64_t identity){
     if(canopyPlants_.erase(identity))return;
     if(identity){
@@ -110,7 +132,12 @@ bool WorldRegistry::UpdateCanopyPlant(uint64_t identity,uint32_t assembly,
     if((morphology&&plant.morphologyRevision==UINT64_MAX)||
        (transform&&plant.transformRevision==UINT64_MAX)||
        (state&&plant.stateRevision==UINT64_MAX))Fail("Canopy plant revision exhausted");
-    const std::array<Change,2> changes{{{plant.routes[0],objects[0]},{plant.routes[1],objects[1]}}};
+    auto canonical=objects;
+    if(morphology||transform||state){
+        plant.woodLodProtected=true;
+        canonical[0].woodLodHidden=false;
+    }
+    const std::array<Change,2> changes{{{plant.routes[0],canonical[0]},{plant.routes[1],canonical[1]}}};
     ApplyBatch(changes,{},{});
     plant.assembly=assembly;
     if(morphology)++plant.morphologyRevision;
@@ -125,7 +152,7 @@ bool WorldRegistry::Matches(uint64_t identity,const WorldObject& object)const{
     const auto& a=tile->objects[index];
     const auto b=Record(object,identity,a.renderId);
     return tile->key==TileOf(object)&&a.mesh==b.mesh&&a.material==b.material&&a.flags==b.flags&&
-        a.enabled==b.enabled&&a.cellRadius==b.cellRadius&&
+        a.enabled==b.enabled&&a.woodLodHidden==b.woodLodHidden&&a.cellRadius==b.cellRadius&&
         std::memcmp(&a.position,&b.position,sizeof(GpuFloat4))==0&&
         std::memcmp(&a.previousPosition,&b.previousPosition,sizeof(GpuFloat4))==0&&
         std::memcmp(&a.rotation,&b.rotation,sizeof(GpuFloat4))==0&&
@@ -279,7 +306,11 @@ bool WorldRegistry::Update(uint64_t id,const WorldObject& object) {
     const GpuTileKey oldKey=owner->second,newKey=TileOf(object);
     const auto& oldTile=cache_.ResidentTiles().at(oldKey);
     const auto& old=oldTile.objects.at(oldTile.byIdentity.at(id));
-    const auto updated=Record(object,id,old.renderId);
+    auto canonical=object;
+    if(auto plant=canopyPlants_.find(id);plant!=canopyPlants_.end()){
+        plant->second.woodLodProtected=true;canonical.woodLodHidden=false;
+    }
+    const auto updated=Record(canonical,id,old.renderId);
     if(oldKey==newKey)
         return cache_.PatchTileObject(oldKey,id,updated);
     auto source=CopyTile(oldKey);

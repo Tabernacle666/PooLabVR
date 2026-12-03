@@ -51,3 +51,10 @@ Tester `pull_compile_run.bat beta` et `pull_compile_run.bat beta night`, compila
 
 ## Relais au prochain agent
 Lis PLAN_CANOPY_INTEGRATION.md et applique CANOPY-01 sur le main actuel : retrait distant du bois en conservant le contrat d'identité MG2, réglage live persistant et hystérésis, puis poursuis les lots A/B/C et la couverture collective vers 400 km² selon les mesures. L'invariant est l'expérience du joueur, pas le nombre de routes, et le créateur ne demande aucune garantie préalable. Préserve les acquis et transmets un état testable, pas une nouvelle étude de faisabilité.
+
+## Journal CANOPY-01 — livraison moteur
+- Socle : `15c8e1594ec58295e1741e7bb052c63c6686cfb9`. Livraison autorisée sur main, un seul commit, sans branche ni force push.
+- ORBIT > GAMEPLAY > LOD : WOOD MODE (OFF usine), WOOD DISTANCE (112 m), WOOD HYSTERESIS (10 m). Réglages live persistants. D/H expérimentaux ; marge effective bornée pour conserver 24 m de protection proche.
+- Deux routes et identités logiques conservées ; état de représentation CPU distinct de la désactivation canonique, bit enabled effectif pour les consommateurs GPU. Traitement prioritaire des restaurations et journal agrégé canopy01.
+- Test créateur : pull_compile_run.bat beta ; comparer OFF/ON à pose identique, étendre A en altitude, approcher/reculer puis descendre et escalader. Répéter beta night. Contrôler feuillage, ombres, réflexions et retour de la référence OFF. A/B et domaine 100 km² inchangés dans ce lot.
+- Points restant à valider : compilation MSVC/DXC, rendu et interaction VR, propagation DXR/fallback, slots encore résidents, protection des objets modifiés à travers les évictions, coût du parcours des pages résidentes à grande échelle. Aucun gain mesuré déclaré. CANOPY-02/03/04 restent à entreprendre.

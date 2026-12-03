@@ -8,6 +8,8 @@
 #include "Fireflies.h"
 #include <iterator>
 #include <span>
+#include <map>
+#include "CanopyWoodPolicy.h"
 namespace OASIS {
 struct TerrBenchPhase {double start;bool campus,flora,fruit;const char* name;};
 inline constexpr std::array<TerrBenchPhase,10> TerrBenchPhases{{
@@ -104,6 +106,89 @@ class TerrBenchPlantProducer {
     bool haveBounds_{};
     std::vector<Page> pendingAdmit_,pendingEvict_,pendingRefresh_;
     uint64_t live_{};
+    using WoodMode=CanopyWoodPolicy::Mode;
+    CanopyWoodPolicy woodPolicy_{},woodPlannedPolicy_{};
+    XMFLOAT3 woodPlannedViewer_{};
+    bool woodPlanValid_{};
+    float maxWoodRadius_{};
+    // Near is implicit. Track only pages with a boundary/far classification.
+    std::map<Page,WoodMode> woodPageModes_;
+    struct WoodWork {Page page;WoodMode mode;float distance;};
+    std::vector<WoodWork> woodWork_;
+    uint64_t woodHiddenTransitions_{},woodRestoredTransitions_{},woodLogAt_{};
+    float WoodRadiusLimit()const noexcept{
+        return maxWoodRadius_*maximum_+float(TerritorialTileMeters*.7071067811865476);
+    }
+    std::pair<WoodMode,float> WoodPage(const TerritorialCatalog& cat,Page page,XMFLOAT3 viewer)const{
+        const auto b=cat.Bounds(page);
+        const float y=cat.Position({page.x*TerritorialCatalog::PageCells,page.z*TerritorialCatalog::PageCells},0u).y;
+        const double dx=std::max({b.left-viewer.x,0.,viewer.x-b.right});
+        const double dz=std::max({b.front-viewer.z,0.,viewer.z-b.back});
+        const double dy=double(y)-viewer.y;
+        const float lower=CanopyWoodPolicy::SupportDistance(float(dx),float(dy),float(dz),WoodRadiusLimit());
+        const float upper=float(std::hypot(std::max(std::abs(b.left-viewer.x),std::abs(b.right-viewer.x)),dy,
+                                          std::max(std::abs(b.front-viewer.z),std::abs(b.back-viewer.z))));
+        return {woodPolicy_.Classify(lower,upper),lower};
+    }
+    void RememberWoodPage(Page p,WoodMode mode){
+        if(mode==WoodMode::Near)woodPageModes_.erase(p);
+        else woodPageModes_.insert_or_assign(p,mode);
+    }
+    bool ProcessWood(WorldRegistry& world,const TerritorialCatalog& cat,XMFLOAT3 viewer){
+        if(!woodPolicy_.on&&woodPageModes_.empty()&&woodWork_.empty()){
+            woodPlanValid_=false;return false;
+        }
+        if(!woodPlanValid_||woodPolicy_!=woodPlannedPolicy_||Length(Sub(viewer,woodPlannedViewer_))>=1.f){
+            woodPlanValid_=true;woodPlannedViewer_=viewer;woodPlannedPolicy_=woodPolicy_;
+            woodWork_.clear();
+            for(const auto page:pages_){
+                const auto found=woodPageModes_.find(page);
+                const auto old=found==woodPageModes_.end()?WoodMode::Near:found->second;
+                const auto [mode,distance]=WoodPage(cat,page,viewer);
+                if(mode!=old||mode==WoodMode::Boundary)woodWork_.push_back({page,mode,distance});
+            }
+            // Pop from the back: potential restorations, nearest first.
+            std::sort(woodWork_.begin(),woodWork_.end(),[](const WoodWork& a,const WoodWork& b){
+                const bool af=a.mode==WoodMode::Far,bf=b.mode==WoodMode::Far;
+                if(af!=bf)return af;
+                return a.distance>b.distance;
+            });
+        }
+        unsigned processed=0;
+        constexpr unsigned Budget=4;
+        while(!woodWork_.empty()){
+            const auto work=woodWork_.back();
+            // Nearby contact protection cannot be deferred behind a far admission.
+            if(processed>=Budget&&work.distance>CanopyWoodPolicy::NearSafety)break;
+            woodWork_.pop_back();
+            if(!std::binary_search(pages_.begin(),pages_.end(),work.page))continue;
+            const auto [mode,unused]=WoodPage(cat,work.page,viewer);
+            TerritorialCatalog::Visit(work.page,[&](TerritorialCatalog::Cell c){
+                for(unsigned ordinal=0;ordinal<2u;++ordinal){
+                    const auto id=TerritorialCatalog::Identity(TerritorialProducer::Tree,c,2u*ordinal);
+                    const auto* r=world.CanopyWoodRecord(id);
+                    if(!r)continue;
+                    const float d=CanopyWoodPolicy::SupportDistance(r->position.x-viewer.x,r->position.y-viewer.y,
+                                                                 r->position.z-viewer.z,r->cellRadius);
+                    const bool hidden=woodPolicy_.Hidden(d,r->woodLodHidden);
+                    const bool wasHidden=r->woodLodHidden;
+                    if(world.SetCanopyWoodHidden(id,hidden)){
+                        if(wasHidden)++woodRestoredTransitions_;else ++woodHiddenTransitions_;
+                    }
+                }
+            });
+            RememberWoodPage(work.page,mode);++processed;
+        }
+        const auto now=GetTickCount64();
+        if(processed&&now-woodLogAt_>=1000u){
+            woodLogAt_=now;char line[256];
+            std::snprintf(line,sizeof(line),"canopy01 wood_on=%u d_m=%.1f h_m=%.1f boundary_far_pages=%zu pending=%zu hidden_transitions=%llu restored_transitions=%llu\r\n",
+                unsigned(woodPolicy_.on),double(woodPolicy_.distance),double(woodPolicy_.hysteresis),woodPageModes_.size(),woodWork_.size(),
+                static_cast<unsigned long long>(woodHiddenTransitions_),static_cast<unsigned long long>(woodRestoredTransitions_));
+            DiagnosticLine(line);
+        }
+        return !woodWork_.empty()&&woodWork_.back().mode!=WoodMode::Far;
+    }
     // Sparse, deterministic points on authored surfaces, never collision meshes.
     std::array<std::vector<XMFLOAT3>,Understory::ModelCount> fruitContact_{};
     static std::vector<XMFLOAT3> ContactSamples(const SceneData& scene,const WorldObject& source){
@@ -127,6 +212,7 @@ public:
     explicit TerrBenchPlantProducer(bool fruit):fruit_(fruit),minimum_(fruit?.4f:.35f),maximum_(fruit?2.2f:4.f){}
     void SetDistribution(float lo,float hi,float density=1.f,float fir=0.f,float spruce=0.f,float fullness=0.f,float bladeSize=1.f,float regression=0.f,float curveX=42.f,float curveY=1.f){
         if(lo==minimum_&&hi==maximum_&&density==density_&&fir==firShare_&&spruce==spruceShare_&&fullness==fullness_&&bladeSize==bladeSize_&&regression==regression_&&curveX==curveX_&&curveY==curveY_)return;
+        if(maximum_!=hi)woodPlanValid_=false;
         minimum_=lo;maximum_=hi;density_=density;firShare_=fir;spruceShare_=spruce;fullness_=fullness;bladeSize_=bladeSize;regression_=regression;curveX_=curveX;curveY_=curveY;distributionDirty_=true;
     }
     bool SetRecipeView(XMFLOAT3 viewer,float reach,bool force){
@@ -175,6 +261,7 @@ public:
             auto& model=trees_[species];
             std::copy_n(sources[species].parts.begin(),2,model.parts.begin());
             model.radius=envelopes[species].radius;
+            maxWoodRadius_=std::max(maxWoodRadius_,model.parts[0].boundRadius);
             for(auto& part:model.parts)part.tileLayer=ExpansionCanopyTileLayer;
             if(contactSamples){
                 model.barkContact=ContactSamples(scene,model.parts[0]);
@@ -276,14 +363,18 @@ public:
         pos.y+=std::clamp(trees_[tree->species].radius*tree->scale*.65f,1.2f,7.f);
         return pos;
     }
-    bool RefreshPending()const noexcept{return !pendingRefresh_.empty();}
+    void SetWoodPolicy(CanopyWoodPolicy policy){if(!fruit_)woodPolicy_=policy;}
+    bool RefreshPending()const noexcept{return distributionDirty_||!pendingRefresh_.empty();}
     bool SpatialPending()const noexcept{return !pendingAdmit_.empty()||!pendingEvict_.empty();}
     void Update(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer,float reach,bool enabled,bool incremental=false){
         // Initial normal ground view retains the legacy synchronous preload.
         incremental=incremental&&(haveBounds_||reach>300.f);
+        const auto& cat=building.Territory();
+        // Reconcile existing wood before allocating any distant page. Leave
+        // distributionDirty_ untouched when a restoration batch has priority.
+        if(enabled&&!fruit_&&ProcessWood(world,cat,viewer))return;
         bool refresh=enabled&&distributionDirty_;
         distributionDirty_=false;
-        const auto& cat=building.Territory();
         std::vector<Page> wanted;
         if(enabled){
             if(!prepared_||!std::isfinite(reach)||reach<=0.f)Fail("TERR plant invalid demand");
@@ -367,6 +458,14 @@ public:
                 if(ordinal)recipe.secondAssembly=tree->species;else recipe.assembly=tree->species;
                 for(auto part:trees_[tree->species].parts){
                     part.current=part.previous=pose;part.scale={tree->scale,tree->scale,tree->scale};
+                    if((recipe.count&1u)==0u&&woodPolicy_.on){
+                        const auto id=TerritorialCatalog::Identity(TerritorialProducer::Tree,c,2u*ordinal);
+                        const auto* previous=world.CanopyWoodRecord(id);
+                        const auto* plant=world.FindCanopyPlant(id);
+                        const float radius=part.boundRadius*tree->scale+float(TerritorialTileMeters*.7071067811865476);
+                        const float d=CanopyWoodPolicy::SupportDistance(tree->pos.x-viewer.x,tree->pos.y-viewer.y,tree->pos.z-viewer.z,radius);
+                        part.woodLodHidden=(!plant||!plant->woodLodProtected)&&woodPolicy_.Hidden(d,previous&&previous->woodLodHidden);
+                    }
                     recipe.routes[recipe.count++]=part;
                 }
             }
@@ -386,6 +485,11 @@ public:
                 }
             }
         }else pages_=std::move(wanted);
+        if(!fruit_){
+            for(const auto page:evict)woodPageModes_.erase(page);
+            if(woodPolicy_.on)for(const auto page:admit)RememberWoodPage(page,WoodPage(cat,page,viewer).first);
+            if(!enabled){woodPageModes_.clear();woodWork_.clear();woodPlanValid_=false;}
+        }
         if(!enabled&&live_)Fail("TERR plant not fully retired");
         char line[384];
         std::snprintf(line,sizeof(line),"%s enabled=%u demand_m=%.1f pages=%zu admitted=%zu retired=%zu routes=%llu publish_ms=%llu\r\n",
@@ -696,6 +800,7 @@ public:
             if(!altitudeShrinkAt_)altitudeShrinkAt_=now;
             if(now-altitudeShrinkAt_>=2000u){altitudeReach_=target;altitudeShrinkAt_=0;}
         }else altitudeShrinkAt_=0;
+        broadleaf_.SetWoodPolicy(CanopyWoodPolicy::Make(atmosphere_->woodMode,atmosphere_->woodDistance,atmosphere_->woodHysteresis));
         broadleaf_.Update(world,building,viewer,std::max(10.f,altitudeReach_),true,true);
         fruit_.Update(world,building,viewer,applied_.fruitReach,true);
         recipePublishing_|=transaction;
