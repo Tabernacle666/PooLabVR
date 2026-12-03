@@ -813,7 +813,29 @@ bool InteriorFloorCameraCertainlyOutside(){
 }
 // Surface-local canopy cycle: four impacts, a dark blade and a wet bubble wake.
 void ApplyShuttleCanopyRain(Out i,inout float3 rgb,inout float alpha){
-    [branch]if(i.receiver<0x50032000u||i.receiver>=0x50032100u||weatherParams.z<=0.f)return;
+    [branch]if(i.receiver<0x50032000u||i.receiver>=0x50032100u)return;
+    // One bounded world-space film shared by both eyes; no particle draws or additional lights.
+    const uint dropCount=min(24u,uint(max(0.f,shuttleRainCycle.y)));
+    [branch]if(dropCount>0u){
+        float wetFilm=0.f,glint=0.f;
+        [loop]for(uint d=0u;d<dropCount;++d){
+            const float4 drop=shuttleCondensation[d],tail=shuttleCondensationTail[d];
+            const float3 trail=tail.xyz-drop.xyz,q=i.world-drop.xyz;
+            const float r=max(tail.w,1.e-5f);
+            const float t=saturate(dot(q,trail)/max(1.e-10f,dot(trail,trail)));
+            const float dist=length(q),trailDist=length(q-trail*t);
+            const float body=1.f-smoothstep(.45f*r,r,dist);
+            const float rim=1.f-smoothstep(.16f*r,.34f*r,abs(dist-.68f*r));
+            const float streak=(1.f-smoothstep(.12f*r,.42f*r,trailDist))*(1.f-t)*.44f;
+            wetFilm=max(wetFilm,drop.w*max(body,streak));
+            glint=max(glint,drop.w*rim);
+        }
+        const float illumination=.14f+.86f*saturate(nativeSky.w+shuttleLamp[0].w+shuttleLamp[1].w);
+        rgb=lerp(rgb,rgb*float3(.67f,.82f,.88f)+float3(.06f,.10f,.13f)*illumination,wetFilm*.5f);
+        rgb+=float3(.48f,.75f,.90f)*glint*illumination*.35f;
+        alpha=max(alpha,wetFilm*.26f+glint*.15f);
+    }
+    [branch]if(weatherParams.z<=0.f)return;
     const float2 uv=i.uv;
     const float phase=shuttleRainCycle.x;
     const float sweep=saturate(phase-4.f);

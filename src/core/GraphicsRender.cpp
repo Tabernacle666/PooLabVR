@@ -753,7 +753,9 @@ float Halton(uint32_t index,uint32_t base){
         c.shuttleLampRange.w=betaSky?(1.f-smooth(-.035f,.035f,elevation))*(1.f-.25f*moon):0.f;
         std::memcpy(c.lightbeamHeat,visualFrame.lightbeamHeat.data(),sizeof(c.lightbeamHeat));
         if(betaSky){
-            c.shuttleRainCycle={xr.input.shuttleRainPhase,0.f,0.f,0.f};
+            c.shuttleRainCycle={xr.input.shuttleRainPhase,float(xr.input.shuttleCondensationCount),0.f,0.f};
+            std::copy(xr.input.shuttleCondensation.begin(),xr.input.shuttleCondensation.end(),c.shuttleCondensation);
+            std::copy(xr.input.shuttleCondensationTail.begin(),xr.input.shuttleCondensationTail.end(),c.shuttleCondensationTail);
             std::copy(xr.input.aviationBeacons.begin(),xr.input.aviationBeacons.end(),c.aviationBeacons);
             for(const auto& lamp:visualFrame.lights)if(lamp.id>=0x75003100u&&lamp.id<=0x75003101u){
                 const auto i=lamp.id-0x75003100u;

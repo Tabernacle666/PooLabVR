@@ -257,8 +257,14 @@ inline constexpr Entry shipBeams[]={
     {"AIR IMPURETE",F::ShipAirImpurity,0,100,1,10,Optical,"AIR HORS BROUILLARD","REGLAGE LIVE","%"},
     {"CONTOURS",F::ShipBeamSoftness,5,80,1,35,Optical,"PENOMBRE OPTIQUE","REGLAGE LIVE","%"},
     {"DIFFUSION",F::ShipBeamScatter,0,300,5,100,Optical,"VOLUME SEULEMENT","PBR INCHANGE","%"},
-    {"QUALITE NUIT",F::ShipBeamSamples,4,24,1,12,Overview,"ECHANTILLONS MAX","ADAPTATIF JOUR NUIT",""}};
-inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry},{"MOTO",bike,Geometry},{"SHIP MIX",shuttleMix,Overview},{"SHIP AUDIO",shuttleAudio,Overview},{"MATERIALS",shuttleMaterials,Overview},{"SHIP FACTORY",shuttleFactory,Overview},{"SHIP DEV",shipDev,Overview},{"SHIP BEAMS",shipBeams,Optical}};
+    {"QUALITE NUIT",F::ShipBeamSamples,4,24,1,12,Overview,"ECHANTILLONS MAX","ADAPTATIF JOUR NUIT",""},
+    {"HIGH PORTEE",F::ShipHighRange,120,400,5,180,Optical,"PHARES DE ROUTE","REGLAGE LIVE","M"},
+    {"HIGH INTENSITE",F::ShipHighIntensity,0,100,5,80,Optical,"PHARES DE ROUTE","REGLAGE LIVE","%"},
+    {"HIGH ELEVATION",F::ShipHighElevation,0,20,1,6,Optical,"RELATIF LOW BEAM","REGLAGE LIVE","DEG"}};
+inline constexpr Entry shipCruiseGlass[]={
+    {"X4 VOLUME",F::ShipCruiseVolume,0,100,5,50,Overview,"RONRONNEMENT ARRIERE","REGLAGE LIVE","%"},
+    {"CONDENSATION",F::ShipCondensationRate,1,12,1,3,Optical,"GOUTTES TOUTE VERRIERE","AU DESSUS DE 110 M","/S"}};
+inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry},{"MOTO",bike,Geometry},{"SHIP MIX",shuttleMix,Overview},{"SHIP AUDIO",shuttleAudio,Overview},{"MATERIALS",shuttleMaterials,Overview},{"SHIP FACTORY",shuttleFactory,Overview},{"SHIP DEV",shipDev,Overview},{"SHIP BEAMS",shipBeams,Optical},{"SHIP CRUISE/GLASS",shipCruiseGlass,Overview}};
 inline constexpr Group hapticGroups[]={{"PRESETS",std::span<const Entry>{},Wave},{"ACTIONS",std::span<const Entry>{},Overview},{"OUTPUT",std::span<const Entry>{},Overview}};
 struct Root {const char* label;std::span<const Group> groups;Visual visual;};
 inline constexpr Root roots[]={{"PERFORMANCE",perfGroups,Dial},{"GRAPHICS",graphicsGroups,Optical},{"WEATHER",weatherGroups,Weather},{"EDITOR",editorGroups,Geometry},{"FAUNE",faunaGroups,Spatial},{"VEHICLES",vehicleGroups,Geometry},{"FLORE",floraGroups,Spatial},{"GAMEPLAY",gameplayGroups,Overview},{"HAPTICS",hapticGroups,Wave}};

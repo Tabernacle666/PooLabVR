@@ -27,7 +27,7 @@ public:
     void SetMaterialProfiles(MaterialProfiles& profiles) {materialProfiles_=&profiles;}
     bool MenuChanged() const noexcept {return menuChanged_;}
     float Mix(Mixer channel) const noexcept {return float(mix_[uint32_t(channel)])*.01f;}
-    void SetCanopy(std::span<const ShuttleWake::Triangle> canopy) noexcept {canopy_=canopy;}
+    void SetCanopy(std::span<const ShuttleWake::Triangle> canopy);
     const ShuttleWake& Wake() const noexcept {return wake_;}
     bool AvionicsOn() const noexcept {return avionics_;}
     float FlameVisual() const noexcept {return .1f*flameVisual_;}
@@ -38,10 +38,20 @@ public:
     float BeamScatterGain() const noexcept {return .01f*beamScatterGain_;}
     int BeamSamples() const noexcept {return beamSamples_;}
     uint32_t Craft() const noexcept {return uint32_t(craft_);}
-    bool LightbeamVision() const noexcept {return Active()&&AvionicsOn()&&optionPage_==OptionPage::Lightbeam;}
-    bool LightbeamOptics() const noexcept {return Active()&&AvionicsOn()&&optionPage_==OptionPage::Optics;}
-    bool TravelScreen() const noexcept {return Active()&&AvionicsOn()&&optionPage_==OptionPage::Travel;}
-    bool LightbeamActive() const noexcept {return LightbeamVision()||LightbeamOptics();}
+    bool Sneaking() const noexcept {return unifiedMode_&&lightMode_==LightMode::Sneaking;}
+    bool HighBeam() const noexcept {return unifiedMode_&&lightMode_==LightMode::High;}
+    bool DashLightingEnabled() const noexcept {return AvionicsOn()&&!Sneaking();}
+    bool LightbeamActive() const noexcept {return Active()&&AvionicsOn()&&optionPage_==OptionPage::Lightbeam;}
+    bool LightbeamVision() const noexcept {return Active()&&AvionicsOn()&&(LightbeamActive()||Sneaking());}
+    bool LightbeamOptics() const noexcept {return false;}
+    bool TravelScreen() const noexcept {return Active()&&AvionicsOn()&&!Sneaking()&&optionPage_==OptionPage::Travel;}
+    float HighBeamRange() const noexcept {return float(highBeamRange_);}
+    float HighBeamIntensity() const noexcept {return float(highBeamIntensity_);}
+    float HighBeamElevation() const noexcept {return float(highBeamElevation_);}
+    float CruiseVolume() const noexcept {return .01f*cruiseVolume_;}
+    const ShuttleWake::Impact& CondensationImpact() const noexcept {return condensationImpact_;}
+    uint32_t CondensationSerial() const noexcept {return condensationSerial_;}
+    void WriteCondensation(FrameInput&) const;
     XMFLOAT3 BeamTarget() const noexcept {return beamTarget_;}
     bool BeamWorldLocked() const noexcept {return beamValid_&&beamMoved_;}
     float BeamFocus() const noexcept {return beamFocus_;}
@@ -71,10 +81,10 @@ public:
     XMMATRIX ParkedRoot(double time) const noexcept;
     XMMATRIX SeatTracking(double time) const noexcept;
     Pose ExitPose() const noexcept;
-    void EnableNightTestLighting() noexcept {nightLighting_=true;if(nightHeadlights_==0)nightHeadlights_=100;if(nightTrim_==0)nightTrim_=35;}
+    void EnableNightTestLighting() noexcept {lightMode_=LightMode::Low;if(nightHeadlights_==0)nightHeadlights_=100;if(nightTrim_==0)nightTrim_=35;}
     // Vehicle electrical state is independent of the sky clock.
     bool LightingEnabled() const noexcept {
-        return unifiedMode_?nightLighting_:AvionicsOn();
+        return unifiedMode_?(lightMode_==LightMode::Low||lightMode_==LightMode::High):AvionicsOn();
     }
     VrTravel Advance(double seconds,SolarPassage& passage,const Pose& previousHead);
     void Crossed(std::span<const MembraneCrossing>);
@@ -104,7 +114,9 @@ private:
     std::optional<XMFLOAT3> parkingOverride_;
     std::optional<XMFLOAT4X4> parkedRoot_;
     VehicleInteraction interaction_;
-    bool unifiedMode_{},nightLighting_{true}; // B toggles; state survives dismount
+    enum class LightMode : unsigned {Sneaking,Off,Low,High};
+    bool unifiedMode_{},freeAttitude_{};
+    LightMode lightMode_{LightMode::Low}; // short B cycles; long B still exits
     void ReadUnified(const FrameInput&,const Pose*,const VrInputActions&,bool nearSeat);
     bool occupied_{},exitArmed_{},ignition_{},hasAlignedSince_{},requireUpright_{true};
     Power power_{Power::Off};
@@ -133,28 +145,39 @@ private:
     std::array<int,uint32_t(Mixer::Count)> mix_=DefaultMix;
     ShuttleWake wake_;
     std::span<const ShuttleWake::Triangle> canopy_;
+    std::vector<float> canopyArea_;
+    struct GlassDrop {XMFLOAT3 point{},tail{},normal{},origin{};float age{},life{},radius{};};
+    std::array<GlassDrop,24> condensation_{};
+    ShuttleWake::Impact condensationImpact_{};
+    uint32_t condensationSerial_{},condensationSeed_{0x31bf931du};
+    double condensationTime_{-1.};
+    float condensationHazard_{},condensationNext_{1.f};
+    float CondensationRandom() noexcept;
+    void StepCondensation(const FrameInput&,FXMMATRIX);
+    void ClearCondensation() noexcept;
     int64_t alignedSince_{},exitHeldSince_{},lastSample_{};
     XMFLOAT4X4 modelToTracking_{},modelToWorld_{};
     std::array<Pose,2> neutral_{};
     std::array<int,2> offset_{};
     int deadZone_{10};
-    int reactorLimit_{100},fanRpmSteps_{77},fanRiseTenths_{8},seat_{8};
+    int reactorLimit_{100},fanRpmSteps_{77},fanRiseTenths_{8},seat_{5};
     int flameVisual_{30},nightTrim_{35},nightHeadlights_{100},airImpurity_{10};
     int beamSoftness_{35},beamScatterGain_{100},beamSamples_{12};
+    int highBeamRange_{180},highBeamIntensity_{80},highBeamElevation_{6},cruiseVolume_{50},condensationRate_{3};
     // Separate airframes share the original flight controls and propulsion model.
     int craft_{1};
-    float seatPosition_{8.f};
+    float seatPosition_{5.f};
     Vaisseaux::PropulsionProfile propulsion_{Vaisseaux::Lunaire::Propulsion};
     int theme_{};
     std::filesystem::path settingsPath_;
     bool settingsDirty_{};
-    std::array<int,23> factorySettings_{};
+    std::array<int,28> factorySettings_{};
     bool factoryReady_{};
     float dustTravel_{};
     std::array<int,2> rotorDirection_{};
     uint32_t rotorReversals_{};
     struct PersistentSetting {const char* key;int& value;int min,max;};
-    std::array<PersistentSetting,23> PersistentSettings() noexcept;
+    std::array<PersistentSetting,28> PersistentSettings() noexcept;
     void ApplyPropulsionSettings();
     void OverwriteFactory();
     Setting setting_{Setting::Calibrate};

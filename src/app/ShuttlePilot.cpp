@@ -65,7 +65,7 @@ const auto Centre=Vaisseaux::CentreOfMass(Vaisseaux::Lunaire::DryKg,Vaisseaux::L
                                          Vaisseaux::Lunaire::FuelCapacityKg,Vaisseaux::Lunaire::FuelCentreMetres);
 }
 
-std::array<ShuttlePilot::PersistentSetting,23> ShuttlePilot::PersistentSettings() noexcept {
+std::array<ShuttlePilot::PersistentSetting,28> ShuttlePilot::PersistentSettings() noexcept {
     return {{{"angle_g",offset_[0],-40,40},{"angle_d",offset_[1],-40,40},{"zone_neutre",deadZone_,0,45},
              {"couleur",theme_,0,int(Vaisseaux::Lunaire::Themes.size())-1},
              {"reacteurs",reactorLimit_,0,125},{"helices_rpm",fanRpmSteps_,12,120},
@@ -75,7 +75,9 @@ std::array<ShuttlePilot::PersistentSetting,23> ShuttlePilot::PersistentSettings(
              {"impacts_volume",mix_[4],0,100},{"ignition_volume",mix_[5],0,100},
              {"poussiere_densite",mix_[6],0,100},{"exterieur_volume",mix_[7],0,100},
              {"flammes_visuelles",flameVisual_,30,70},{"habitacle_nuit",nightTrim_,0,100},{"phares_nuit",nightHeadlights_,0,100},{"air_impurity_pct",airImpurity_,0,100},
-             {"beam_softness_pct",beamSoftness_,5,80},{"beam_scatter_pct",beamScatterGain_,0,300},{"beam_samples",beamSamples_,4,24}}};
+             {"beam_softness_pct",beamSoftness_,5,80},{"beam_scatter_pct",beamScatterGain_,0,300},{"beam_samples",beamSamples_,4,24},
+             {"highbeam_range",highBeamRange_,120,400},{"highbeam_intensity",highBeamIntensity_,0,100},{"highbeam_elevation",highBeamElevation_,0,20},
+             {"cruise_volume",cruiseVolume_,0,100},{"condensation_rate",condensationRate_,1,12}}};
 }
 
 void ShuttlePilot::ApplyPropulsionSettings() {
@@ -178,7 +180,7 @@ void ShuttlePilot::Board(const Pose& head) {
     brake_={};
     stickLatched_=mixStickLatched_=true;
     avionics_=false;
-    wake_.Clear();
+    wake_.Clear();ClearCondensation();freeAttitude_=false;
     dustTravel_=0.f;
     rotorDirection_={};
     rotorReversals_=0u;
@@ -187,7 +189,7 @@ void ShuttlePilot::Board(const Pose& head) {
 
 void ShuttlePilot::Leave() {
     occupied_=avionics_=false;CancelBeam();beamValid_=false;cruiseLevel_=cruiseBoost_=false;cruiseStableSeconds_=0.;
-    wake_.Clear();
+    wake_.Clear();ClearCondensation();freeAttitude_=false;
     dustTravel_=0.f;
     rotorDirection_={};
     rotorReversals_=0u;
@@ -347,14 +349,37 @@ void ShuttlePilot::ReadOptions(const FrameInput& input,const VrInputActions& act
     if(!input.focused||!avionics_){mixStickLatched_=true;CancelBeam();return;}
     if(input.Pressed(actions.shuttleOptionsPage)){
         if(optionPage_==OptionPage::Travel)optionPage_=OptionPage::Lightbeam;
-        else if(optionPage_==OptionPage::Lightbeam)optionPage_=OptionPage::Optics;
         else optionPage_=OptionPage::Travel;
+        stickLatched_=true;
         CancelBeam();beamValid_=false;
         if(optionPage_==OptionPage::Lightbeam)InitBeam();
         optionField_=0;mixStickLatched_=true;menuChanged_=true;
         return;
     }
-    if(optionPage_==OptionPage::Lightbeam){ReadBeam(input,actions);return;}
+    if(optionPage_==OptionPage::Lightbeam){
+        // Left stick owns optics, right stick continues to aim the seeker.
+        const auto left=input.Vector(actions.shuttleSystems);
+        const float extent=std::max(std::abs(left.x),std::abs(left.y));
+        if(extent<StickRelease)stickLatched_=false;
+        if(!stickLatched_&&extent>=StickEngage){
+            stickLatched_=true;
+            const bool focus=std::abs(left.y)>std::abs(left.x);
+            const float axis=focus?left.y:left.x;
+            auto& value=focus?beamFocus_:beamWidth_;
+            const float next=std::clamp(value*(axis>0.f?1.1f:1.f/1.1f),focus?1.f:1.f,focus?1000.f:150.f);
+            if(next!=value){
+                value=next;
+                if(focus&&beamValid_&&HasValidWorldPose()){
+                    const auto origin=TransformPoint({0,0,0},ModelToWorld());
+                    const auto dir=Unit(Sub(beamTarget_,origin));
+                    if(Length(dir)>.5f)beamTarget_=Add(origin,Scale(dir,beamFocus_));
+                }
+                settingsDirty_=menuChanged_=true;
+            }
+        }
+        ReadBeam(input,actions);return;
+    }
+    if(Sneaking())return;
     const auto stick=input.Vector(actions.shuttleOptions);
     const float extent=std::max(std::abs(stick.x),std::abs(stick.y));
     if(extent<StickRelease)mixStickLatched_=false;
@@ -382,9 +407,9 @@ void ShuttlePilot::ReadOptions(const FrameInput& input,const VrInputActions& act
     settingsDirty_=menuChanged_=true;
 }
 
-namespace {constexpr std::array<unsigned,11> ShipDevSlots{0,1,2,4,5,6,16,19,20,21,22};constexpr std::array<int,11> ShipDevDefaults{0,0,10,100,77,8,30,10,35,100,12};}
+namespace {constexpr std::array<unsigned,16> ShipDevSlots{0,1,2,4,5,6,16,19,20,21,22,23,24,25,26,27};constexpr std::array<int,16> ShipDevDefaults{0,0,10,100,77,8,30,10,35,100,12,180,80,6,50,3};}
 int ShuttlePilot::ToolValue(unsigned i) const{
-    if(i>=31u&&i<42u)return const_cast<ShuttlePilot*>(this)->PersistentSettings()[ShipDevSlots[i-31u]].value;
+    if(i>=31u&&i<47u)return const_cast<ShuttlePilot*>(this)->PersistentSettings()[ShipDevSlots[i-31u]].value;
     if(i<8u)return mix_[i];
     if(i==8u||i==11u)return int(optionCue_);
     if(i==9u||i==10u)return profiles_.Value(false,optionCue_,int(i-9u));
@@ -394,7 +419,7 @@ int ShuttlePilot::ToolValue(unsigned i) const{
     return 0;
 }
 int ShuttlePilot::ToolFactory(unsigned i) const{
-    if(i>=31u&&i<42u)return factoryReady_?factorySettings_[ShipDevSlots[i-31u]]:ShipDevDefaults[i-31u];
+    if(i>=31u&&i<47u)return factoryReady_?factorySettings_[ShipDevSlots[i-31u]]:ShipDevDefaults[i-31u];
     if(i<8u)return factoryReady_?factorySettings_[8u+i]:DefaultMix[i];
     if(i==9u||i==10u)return profiles_.FactoryValue(false,optionCue_,int(i-9u));
     if(i>=12u&&i<=18u)return profiles_.FactoryValue(true,optionCue_,int(i-12u));
@@ -407,9 +432,9 @@ const char* ShuttlePilot::ToolName(unsigned i) const{
     return "";
 }
 void ShuttlePilot::ToolEdit(unsigned i,int steps,bool reset){
-    if(i>=31u&&i<42u){
+    if(i>=31u&&i<47u){
         auto option=PersistentSettings()[ShipDevSlots[i-31u]];
-        const int next=std::clamp(reset?ToolFactory(i):option.value+steps*((i==34u||i==40u)?5:1),option.min,option.max);
+        const int next=std::clamp(reset?ToolFactory(i):option.value+steps*((i==34u||i==40u||i==42u||i==43u||i==45u)?5:1),option.min,option.max);
         if(next!=option.value){option.value=next;ApplyPropulsionSettings();settingsDirty_=true;}
     }else if(i<8u){
         const int lo=i==1u||i==3u?mix_[i-1u]:0;
@@ -445,10 +470,11 @@ void ShuttlePilot::ReadUnified(const FrameInput& input,const Pose* raw,const VrI
         parkedRoot_=modelToWorld_;
         Leave();return;
     }else if(event==VehicleInteraction::Event::Feature){
-        nightLighting_=!nightLighting_;
+        lightMode_=LightMode((unsigned(lightMode_)+1u)%4u);
+        menuChanged_=true;
     }
     if(!active||!occupied_||!interaction_.Seated())return;
-    AdjustSettings(input,actions);
+    if(!LightbeamActive()&&!Sneaking())AdjustSettings(input,actions);
     if(interaction_.Running()&&power_!=Power::Running&&hands[0].tracked&&hands[1].tracked){
         for(uint32_t hand=0;hand<2;++hand)neutral_[hand]=hands[hand].pose;
         power_=Power::Running;
@@ -457,11 +483,12 @@ void ShuttlePilot::ReadUnified(const FrameInput& input,const Pose* raw,const VrI
         avionics_=true;
     }
     if(!Ready())return;
+    freeAttitude_=grip(0)<.05f&&grip(1)<.05f;
     // Same flight demand and airbrakes as the original pilot. Grip release
     // does not affect power or ownership.
     demand_.powered=hands[0].tracked||hands[1].tracked;
     for(uint32_t hand=0;hand<2;++hand){
-        demand_.hands[hand]=HandAxes(hands[hand],hand);
+        demand_.hands[hand]=freeAttitude_?Vaisseaux::HandDemand{}:HandAxes(hands[hand],hand);
         if(hands[hand].tracked){
             const float dead=.01f*float(deadZone_);
             brake_[hand]=std::clamp((input.Analog(actions.shuttleBrake,hand)-dead)/(1.f-dead),0.f,1.f);
@@ -496,7 +523,7 @@ void ShuttlePilot::ReadInput(const FrameInput& input,const Pose* raw,const VrInp
         if(!exitHeldSince_)exitHeldSince_=now;
         if(now-exitHeldSince_>=VehicleInteraction::ExitHoldNs()){Leave();return;}
     }
-    AdjustSettings(input,actions);
+    if(!LightbeamActive())AdjustSettings(input,actions);
     const auto& hands=input.State(actions.handPose).pose;
     for(uint32_t hand=0;hand<2;++hand)aligned_[hand]=hands[hand].tracked&&(!requireUpright_||Upright(hands[hand],hand));
     demand_={};
@@ -518,6 +545,7 @@ void ShuttlePilot::ReadInput(const FrameInput& input,const Pose* raw,const VrInp
         avionics_=true;
     }
     // Poses can drop independently. A lost controller cannot leave a command latched.
+    freeAttitude_=false; // legacy session has no grip-based ownership
     demand_.powered=hands[0].tracked||hands[1].tracked;
     for(uint32_t hand=0;hand<2;++hand){
         demand_.hands[hand]=HandAxes(hands[hand],hand);
@@ -619,7 +647,7 @@ VrTravel ShuttlePilot::Advance(double seconds,SolarPassage& passage,const Pose& 
         }
         demand.rearThrustMultiplier=cruiseBoost_?4.:1.;
         demand.longitudinalSpeedMps=Dot(velocity_,forward);
-        if(beamAssist_){
+        if(beamAssist_&&!freeAttitude_){
             const auto root=model*passage.TrackingToFrame(previousHead);
             AllocateBeam(demand,toFrame,Add(TransformPoint({0,0,0},root),translation),density);
         }
@@ -659,7 +687,20 @@ VrTravel ShuttlePilot::Advance(double seconds,SolarPassage& passage,const Pose& 
         // Trim the fore/aft centre-of-mass offset without removing the commanded lift bias.
         const Vec3 trim{0.,Centre.x*wrench.forceN.z,0.};
         auto torque=wrench.torqueNm-trim-Cross(angularVelocity_,momentum);
-        if(cruiseLevel_){
+        if(freeAttitude_){
+            // Shortest tilt correction toward frame-up, independent of yaw.
+            // The antipodal case has no unique axis: choose a continuous roll
+            // direction from angular momentum, or a deterministic one at rest.
+            const double sx=-double(localUp.z),sy=double(localUp.x);
+            const double sine=std::hypot(sx,sy);
+            const double angle=std::atan2(sine,double(localUp.y));
+            double ex=0.,ey=0.;
+            if(sine>1.e-5){ex=angle*sx/sine;ey=angle*sy/sine;}
+            else if(localUp.y<0.f)ex=std::copysign(double(XM_PI),std::abs(angularVelocity_.x)>.01?angularVelocity_.x:1.);
+            torque.x+=Inertia.x*std::clamp(2.2*ex-2.0*angularVelocity_.x,-1.6,1.6);
+            torque.y+=Inertia.y*std::clamp(2.2*ey-2.0*angularVelocity_.y,-1.6,1.6);
+            torque.z-=Inertia.z*1.2*angularVelocity_.z;
+        }else if(cruiseLevel_){
             // Keep at least 75% of manual roll/pitch torque. Assistance
             // contributes bounded leveling acceleration, never changes yaw.
             const double gain=std::clamp((double(speedBefore)-6.)/2.,0.,1.);
@@ -712,6 +753,82 @@ void ShuttlePilot::Reanchor(const Pose& previous,const Pose& head) {
     }
 }
 
+void ShuttlePilot::SetCanopy(std::span<const ShuttleWake::Triangle> canopy){
+    if(canopy.data()==canopy_.data()&&canopy.size()==canopy_.size())return;
+    canopy_=canopy;canopyArea_.clear();canopyArea_.reserve(canopy.size());
+    float total=0.f;
+    for(const auto& t:canopy){
+        total+=.5f*Length(CrossDirection(Sub(t[1],t[0]),Sub(t[2],t[0])));
+        canopyArea_.push_back(total);
+    }
+    ClearCondensation();
+}
+float ShuttlePilot::CondensationRandom() noexcept {
+    condensationSeed_^=condensationSeed_<<13u;condensationSeed_^=condensationSeed_>>17u;condensationSeed_^=condensationSeed_<<5u;
+    return (float(condensationSeed_>>8u)+.5f)*(1.f/16777216.f);
+}
+void ShuttlePilot::ClearCondensation() noexcept {
+    condensation_={};condensationImpact_={};condensationTime_=-1.;
+    condensationHazard_=0.f;condensationNext_=-std::log(std::max(1.e-6f,CondensationRandom()));
+}
+void ShuttlePilot::StepCondensation(const FrameInput& input,FXMMATRIX root){
+    condensationImpact_={};
+    const double elapsed=input.time-condensationTime_;
+    if(condensationTime_<0.||elapsed<0.||elapsed>.25){ClearCondensation();condensationTime_=input.time;return;}
+    condensationTime_=input.time;
+    if(elapsed<=0.)return;
+    const float dt=float(elapsed);
+    const float units=std::max(.0001f,input.sceneUnitsPerMeter);
+    const auto center=TransformPoint({0,0,0},root);
+    const float altitude=(center.y-SolarSceneCenter(0u,input.solarTime).y)/units;
+    const auto down=Unit(TransformDirection({0,-1,0},XMMatrixInverse(nullptr,root)));
+    const auto spin=ModelDirection(angularVelocity_);
+    for(auto& d:condensation_){
+        if(d.age>=d.life)continue;
+        d.age+=dt;
+        auto flow=Add(Scale(localVelocity_,-.035f),Add(Scale(down,.035f),Scale(CrossDirection(spin,Sub(d.point,ShuttleLayout::Eye)),-.12f)));
+        flow=Sub(flow,Scale(d.normal,Dot(flow,d.normal)));
+        const float speed=Length(flow);
+        if(speed>.38f)flow=Scale(flow,.38f/speed);
+        d.point=Add(d.point,Scale(flow,dt));
+        d.tail=Add(d.tail,Scale(Sub(d.point,d.tail),1.f-std::exp(-dt*7.f)));
+        if(Length(Sub(d.point,d.origin))>.22f)d.age=d.life;
+    }
+    if(!input.focused||!Ready()||input.insideSphere!=0u||altitude<=110.f||canopyArea_.empty()||canopyArea_.back()<=0.f){
+        condensationHazard_=0.f;return;
+    }
+    condensationHazard_+=float(condensationRate_)*dt;
+    // Exponential inter-arrival intervals, with a fixed capacity rather than a particle system.
+    for(unsigned emitted=0;condensationHazard_>=condensationNext_&&emitted<24u;++emitted){
+        condensationHazard_-=condensationNext_;
+        condensationNext_=-std::log(std::max(1.e-6f,CondensationRandom()));
+        auto slot=std::find_if(condensation_.begin(),condensation_.end(),[](const auto& d){return d.age>=d.life;});
+        if(slot==condensation_.end())continue;
+        const float sample=CondensationRandom()*canopyArea_.back();
+        const auto index=std::min(size_t(std::upper_bound(canopyArea_.begin(),canopyArea_.end(),sample)-canopyArea_.begin()),canopy_.size()-1u);
+        const auto& t=canopy_[index];
+        const float a=std::sqrt(CondensationRandom()),b=CondensationRandom();
+        const auto point=Add(Scale(t[0],1.f-a),Add(Scale(t[1],a*(1.f-b)),Scale(t[2],a*b)));
+        const auto normal=Unit(CrossDirection(Sub(t[1],t[0]),Sub(t[2],t[0])));
+        *slot={point,point,normal,point,0.f,.8f+.75f*CondensationRandom(),.005f+.009f*CondensationRandom()};
+        condensationImpact_={TransformPoint(point,root),.55f+.45f*CondensationRandom(),true};
+        ++condensationSerial_;
+    }
+}
+void ShuttlePilot::WriteCondensation(FrameInput& input) const{
+    input.shuttleCondensationCount=0u;
+    if(!Active()||!Ready()||!HasValidWorldPose()||input.insideSphere!=0u)return;
+    const auto root=ModelToWorld();
+    const float units=std::max(.0001f,input.sceneUnitsPerMeter);
+    for(const auto& d:condensation_){
+        if(d.age>=d.life)continue;
+        const auto point=TransformPoint(d.point,root),tail=TransformPoint(d.tail,root);
+        const unsigned i=input.shuttleCondensationCount++;
+        const float strength=std::min(1.f,d.age*12.f)*std::clamp((d.life-d.age)*3.f,0.f,1.f);
+        input.shuttleCondensation[i]={point.x,point.y,point.z,strength};
+        input.shuttleCondensationTail[i]={tail.x,tail.y,tail.z,d.radius*units};
+    }
+}
 void ShuttlePilot::Publish(FXMMATRIX trackingToWorld,const FrameInput& input) {
     if(!Active()||(unifiedMode_&&!SeatReached()))return;
     const auto root=XMLoadFloat4x4(&modelToTracking_)*trackingToWorld;
@@ -729,6 +846,7 @@ void ShuttlePilot::Publish(FXMMATRIX trackingToWorld,const FrameInput& input) {
     rollDegrees_=XMConvertToDegrees(-std::atan2(up.z,up.y));
     activeBody_=input.insideSphere;
     wake_.Step(input,root,localVelocity_,loads_,Mix(Mixer::DustDensity),canopy_);
+    StepCondensation(input,root);
     map_.Refresh(input.solarTime,{input.head.p.x,input.head.p.z},activeBody_,[&](size_t owner){
         (void)owner;
         return Vaisseaux::MapDot{SpectacleCenter.x,SpectacleCenter.z};
@@ -805,7 +923,7 @@ void ShuttlePilot::LogSample(uint64_t frame) const noexcept {
 }
 
 uint32_t ShuttlePilot::DisplayData(uint32_t page) const noexcept {
-    if(!avionics_)return 0;
+    if(!avionics_||(Sneaking()&&page!=0u&&page!=2u)||(LightbeamActive()&&page==3u))return 0;
     uint32_t payload=0;
     if(page==3u){
         int value=0;
@@ -838,7 +956,7 @@ uint32_t ShuttlePilot::DisplayData(uint32_t page) const noexcept {
         }
     }else if(page==2u){
         // Right CRT has only the two driving modes / three pages.
-        payload=uint32_t(optionPage_)<<18u;
+        payload=(Sneaking()?uint32_t(OptionPage::Lightbeam):uint32_t(optionPage_))<<18u;
     }else if(page==0u){
         payload=activeBody_==Invalid?15u:activeBody_;
     }else if(page==5u){

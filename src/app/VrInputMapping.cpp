@@ -169,7 +169,8 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
             shuttleSeatTransition_=!shuttle_->SeatReached();
         }
         solarPassage_.Publish(*raw,input,trackingToWorld);
-        if(aboard)shuttle_->Publish(XMLoadFloat4x4(&trackingToWorld),input);
+        if(aboard){shuttle_->Publish(XMLoadFloat4x4(&trackingToWorld),input);shuttle_->WriteCondensation(input);}
+        else input.shuttleCondensationCount=0u;
         lastSolarRaw_=*raw;lastSolarTime_=input.solarTime;
         anchored_=true;trackingContinuous_=input.focused;
         initialPosePending_=anchorPending_=solarRecenterPending_=false;
@@ -253,8 +254,9 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
     if(input.crossingCount)
         solarEntryBrake_=input.crossings[input.crossingCount-1u].entering;
     if(anchored_){
+        input.shuttleCondensationCount=0u;
         solarPassage_.Publish(lastSolarRaw_,input,trackingToWorld);
-        if(aboard)shuttle_->Publish(XMLoadFloat4x4(&trackingToWorld),input);
+        if(aboard){shuttle_->Publish(XMLoadFloat4x4(&trackingToWorld),input);shuttle_->WriteCondensation(input);}
         else if(betaPostureEnabled_&&betaPostureOffset_!=0.f){
             // Artificial offset belongs to the tracking rig, not to the
             // gravity-controlled reference. Preserve full physical 6DoF,

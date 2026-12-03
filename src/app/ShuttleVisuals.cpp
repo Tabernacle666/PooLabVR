@@ -429,7 +429,7 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
     if(pilot.Craft()==2u&&!z31Hull_.empty()){
         for(const auto& part:z31Hull_){
             auto object=part.object;
-            if(pilot.AvionicsOn()&&part.poweredMaterial!=Invalid)object.material=part.poweredMaterial;
+            if(pilot.DashLightingEnabled()&&part.poweredMaterial!=Invalid)object.material=part.poweredMaterial;
             append(object,root,false,0u,beta&&part.canopy?canopyId++:Invalid);
             if(beta&&part.canopy)++id; // retain following hull identities
         }
@@ -497,7 +497,7 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
             }
         }
         XMStoreFloat4x4(&transforms[i],model);
-        if(pilot.LightingEnabled()&&pilot.NightTrim()>0.f&&part.motion==ShuttleLayout::Motion::Panel&&
+        if(pilot.DashLightingEnabled()&&pilot.NightTrim()>0.f&&part.motion==ShuttleLayout::Motion::Panel&&
            (part.slot==0u||part.slot==3u||part.slot==6u)){
             auto trim=mapDot_;trim.material=trimMaterials_[orbit?std::min(orbit->Display().color,4u):0u];
             const float width=.0015f+.006f*pilot.NightTrim();
@@ -507,15 +507,18 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
             append(object,model,part.motion==ShuttleLayout::Motion::Crt,part.slot);
     }
     if(pilot.LightingEnabled()&&pilot.NightHeadlights()>0.f){
+        const float roadElevation=pilot.RoadElevation()+(pilot.HighBeam()?pilot.HighBeamElevation():0.f);
+        const float roadIntensity=pilot.HighBeam()?pilot.HighBeamIntensity():pilot.RoadIntensity();
+        const float roadRange=pilot.HighBeam()?pilot.HighBeamRange():120.f;
         const auto roof=roofLamp_[pilot.Craft()==2u?1u:0u];
         for(unsigned side=0;side<2;++side){
             const XMFLOAT3 local{roof.x,roof.y,side?roof.z:-roof.z};
             auto lamp=mapDot_;lamp.material=lampMaterial_;
             append(lamp,XMMatrixScaling(1.f,.035f,.070f)*XMMatrixTranslation(local.x,local.y,local.z)*root,false,0u,FirstRoofLampId+side);
             SceneLight light{};light.id=0x75003100u+side;light.position=TransformPoint(Add(local,{.018f,0,0}),root);
-            light.direction=pilot.LightbeamActive()?Unit(Sub(seekTarget,light.position)):Unit(TransformDirection({std::cos(XMConvertToRadians(pilot.RoadElevation())),std::sin(XMConvertToRadians(pilot.RoadElevation())),0.f},root));
-            light.radius=pilot.LightbeamActive()?std::max(36.f,pilot.BeamFocus()*2.f):120.f;
-            light.color={.82f,.92f,1.f};light.power=(pilot.LightbeamActive()?10500.f:21000.f*pilot.RoadIntensity()*.01f)*pilot.NightHeadlights();
+            light.direction=pilot.LightbeamActive()?Unit(Sub(seekTarget,light.position)):Unit(TransformDirection({std::cos(XMConvertToRadians(roadElevation)),std::sin(XMConvertToRadians(roadElevation)),0.f},root));
+            light.radius=pilot.LightbeamActive()?std::max(36.f,pilot.BeamFocus()*2.f):roadRange;
+            light.color={.82f,.92f,1.f};light.power=(pilot.LightbeamActive()?10500.f:21000.f*roadIntensity*.01f)*pilot.NightHeadlights();
             if(pilot.LightbeamActive()){
                 const float aperture=XMConvertToRadians(pilot.BeamWidth()*.5f);
                 light.outerCos=std::min(std::cos(aperture),std::nextafter(1.f,0.f));

@@ -41,6 +41,33 @@ std::vector<int16_t> MotorLoop(bool fan) {
     return samples;
 }
 
+std::vector<int16_t> CruiseLoop(){
+    constexpr size_t count=Rate*2u,fade=480u;
+    std::vector<float> rough(count+fade);uint32_t seed=0x581ac1u;float low=0.f,mid=0.f;
+    for(auto& x:rough){const float n=Noise(seed);low=std::lerp(low,n,.025f);mid=std::lerp(mid,n,.15f);x=.85f*low+.25f*mid;}
+    std::vector<int16_t> samples(count);
+    for(size_t i=0;i<count;++i){const float t=float(i)/Rate;
+        const float grain=i<fade?std::lerp(rough[count+i],rough[i],float(i)/fade):rough[i];
+        const float pulse=.78f+.22f*Tone(7.f,t);
+        const float s=pulse*(.36f*Tone(38.f,t)+.24f*Tone(76.f,t)+.15f*Tone(114.f,t)+.08f*Tone(152.f,t))+grain;
+        samples[i]=int16_t(25000.f*std::clamp(s,-1.f,1.f));
+    }return samples;
+}
+std::vector<int16_t> CruiseRattle(){
+    std::vector<int16_t> samples(Rate/2u);uint32_t seed=0x131a1u;float n=0.f;
+    for(size_t i=0;i<samples.size();++i){const float t=float(i)/Rate;n=std::lerp(n,Noise(seed),.30f);
+        const float chatter=std::pow(.5f+.5f*Tone(28.f,t),3.f);
+        const float s=(.48f*n+.26f*Tone(97.f,t)+.11f*Tone(194.f,t))*chatter*std::min(1.f,t*45.f)*std::exp(-6.f*t);
+        samples[i]=int16_t(25000.f*std::clamp(s,-1.f,1.f));
+    }return samples;
+}
+std::vector<int16_t> GlassWater(){
+    std::vector<int16_t> samples(Rate/8u);uint32_t seed=0x71b3u;float n=0.f;
+    for(size_t i=0;i<samples.size();++i){const float t=float(i)/Rate;n=std::lerp(n,Noise(seed),.35f);
+        const float s=(.40f*n+.23f*Tone(1120.f-2800.f*t,t)+.10f*Tone(1810.f,t))*std::min(1.f,t*2200.f)*std::exp(-42.f*t);
+        samples[i]=int16_t(18000.f*std::clamp(s,-1.f,1.f));
+    }return samples;
+}
 std::vector<int16_t> Cue(bool boot,bool glass) {
     std::vector<int16_t> samples(boot?Rate*62u/100u:Rate*13u/100u);
     uint32_t seed=113u;
@@ -75,7 +102,10 @@ struct ShuttleAudio::Mixer {
     IXAudio2MasteringVoice& output;
     std::array<Voice,MotorCount> motors{};
     std::array<Voice,6> impacts{};
-    Voice ignition;
+    Voice ignition,cruise,rattle;
+    std::array<Voice,4> waterVoices{};
+    std::vector<int16_t> cruiseLoop,cruiseRattle,water;
+    float cruiseEnvelope_{};bool boost_{};uint32_t waterSerial_{};
     const FeedbackProfiles& profiles;
     std::vector<int16_t> jetLoop,fanLoop,glassHit,hullHit,boot;
     uint32_t channels{};
@@ -101,13 +131,18 @@ struct ShuttleAudio::Mixer {
         };
         for(auto& voice:motors)create(voice);
         for(auto& voice:impacts)create(voice);
-        create(ignition);
+        create(ignition);create(cruise);create(rattle);
+        for(auto& voice:waterVoices)create(voice);
+        cruiseLoop=CruiseLoop();cruiseRattle=CruiseRattle();water=GlassWater();
     }
 
     ~Mixer(){
         for(auto& voice:motors)if(voice.source)voice.source->DestroyVoice();
         for(auto& voice:impacts)if(voice.source)voice.source->DestroyVoice();
         if(ignition.source)ignition.source->DestroyVoice();
+        if(cruise.source)cruise.source->DestroyVoice();
+        if(rattle.source)rattle.source->DestroyVoice();
+        for(auto& voice:waterVoices)if(voice.source)voice.source->DestroyVoice();
     }
 
     static void Play(Voice& voice,std::span<const int16_t> clip,bool loop){
@@ -161,6 +196,14 @@ struct ShuttleAudio::Mixer {
         Play(voice,clip,false);
     }
 
+    static void Stop(Voice& voice){if(voice.source){voice.source->Stop();voice.source->FlushSourceBuffers();voice.playing=false;}}
+    void StopCruise(){Stop(cruise);Stop(rattle);for(auto& voice:waterVoices)Stop(voice);cruiseEnvelope_=0.f;boost_=false;}
+    void RawShot(Voice& voice,std::span<const int16_t> clip,const Pose& head,XMFLOAT3 origin,float pitch,float gain,float cutoff){
+        if(!voice.source||gain<=0.f)return;
+        XAUDIO2_VOICE_STATE state{};voice.source->GetState(&state,XAUDIO2_VOICE_NOSAMPLESPLAYED);
+        if(state.BuffersQueued)return;
+        Spatial(voice,head,origin,pitch,gain,cutoff);Play(voice,clip,false);
+    }
     void Update(const ShuttlePilot& pilot,const FrameInput& input,bool enabled,bool booting){
         using Channel=ShuttlePilot::Mixer;
         if(!enabled||!pilot.AvionicsOn()||!pilot.HasValidWorldPose()){
@@ -169,7 +212,7 @@ struct ShuttleAudio::Mixer {
                 voice.source->FlushSourceBuffers();
                 voice.playing=false;
             }
-            nextUpdate_=0.;
+            StopCruise();waterSerial_=pilot.CondensationSerial();nextUpdate_=0.;
             return;
         }
         const auto root=pilot.ModelToWorld();
@@ -184,7 +227,7 @@ struct ShuttleAudio::Mixer {
                 voice.source->FlushSourceBuffers();
                 voice.playing=false;
             }
-            nextUpdate_=0.;
+            StopCruise();waterSerial_=pilot.CondensationSerial();nextUpdate_=0.;
             return;
         }
         const auto& hit=pilot.Wake().LastImpact();
@@ -197,8 +240,29 @@ struct ShuttleAudio::Mixer {
                     .84f+.17f*hit.strength,pilot.Mix(Channel::DustImpact)*hit.strength*.55f,
                     hit.glass?6500.f:2900.f,hit.glass?FeedbackCue::DustGlass:FeedbackCue::DustHull);
         }
+        if(waterSerial_!=pilot.CondensationSerial()){
+            waterSerial_=pilot.CondensationSerial();
+            const auto& drop=pilot.CondensationImpact();
+            if(drop.strength>0.f){
+                for(auto& voice:waterVoices)if(voice.source){
+                    XAUDIO2_VOICE_STATE state{};voice.source->GetState(&state,XAUDIO2_VOICE_NOSAMPLESPLAYED);
+                    if(state.BuffersQueued)continue;
+                    RawShot(voice,water,input.head,drop.position,.85f+.15f*drop.strength,.075f*drop.strength,6900.f);break;
+                }
+            }
+        }
         if(input.time<nextUpdate_)return;
+        const float dt=nextUpdate_>0.?float(std::clamp(input.time-nextUpdate_+UpdatePeriod,0.,.15)):UpdatePeriod;
         nextUpdate_=input.time+UpdatePeriod;
+        const bool boost=pilot.CruiseState()==2u;
+        const auto rear=TransformPoint({-1.45f,.2f,0.f},root);
+        const float volume=pilot.CruiseVolume();
+        if(boost!=boost_){boost_=boost;RawShot(rattle,cruiseRattle,input.head,rear,boost?1.f:.82f,.23f*volume,2800.f);}
+        cruiseEnvelope_=std::lerp(cruiseEnvelope_,boost?1.f:0.f,1.f-std::exp(-dt*(boost?3.5f:1.8f)));
+        if(cruise.source&&cruiseEnvelope_>.003f&&volume>0.f){
+            Spatial(cruise,input.head,rear,.85f+.12f*cruiseEnvelope_,.56f*volume*cruiseEnvelope_,2400.f);
+            if(!cruise.playing)Play(cruise,cruiseLoop,true);
+        }else if(cruise.playing)Stop(cruise);
         for(size_t i=0;i<motors.size();++i){
             auto& voice=motors[i];
             if(!voice.source)continue;

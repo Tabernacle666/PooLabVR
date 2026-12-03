@@ -98,6 +98,8 @@ struct FrameInput {
     float forestGroundY{};
     double weatherTime{}; // common BETA weather clock, independent of frame cadence
     float shuttleRainPhase{}; // four impacts, outward wipe, return and bubble decay
+    uint32_t shuttleCondensationCount{};
+    std::array<XMFLOAT4,24> shuttleCondensation{},shuttleCondensationTail{};
     float weatherPhysicalIntensity{}; // old 0..1 scale, extended to 2; shared CPU/GPU
     XMFLOAT3 weatherDrift{}; // integrated horizontal particle advection
     std::array<XMFLOAT4,12> fireflyFlights{};

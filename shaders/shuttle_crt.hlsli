@@ -215,7 +215,10 @@ float3 LightbeamPanel(float2 p,uint page){
     }
     c+=ink*Word(p,float2(8,3),uint4(0x4847494cu,0x41454254u,0x5249204du,0x0u),1.6f);
     uint4 status=lightbeamOptics.w>1.5f?uint4(0x45434552u,0x5245544eu,0x0u,0x0u):lightbeamOptics.w>.5f?uint4(0x54494157u,0x30353220u,0x534du,0x0u):uint4(0x554e414du,0x4c41u,0x0u,0x0u);
-    c+=ink*Word(p,float2(8,115),status,1.55f);return c;
+    c+=ink*Word(p,float2(8,115),status,1.35f);
+    c+=ink*Word(p,float2(106,115),uint4(0x00000046u,0u,0u,0u),1.f);
+    c+=ink*Word(p,float2(188,115),uint4(0x00000057u,0u,0u,0u),1.f);
+    c+=hot*(SettingNumber(p,float2(115,112),int(round(lightbeamOptics.x)),false)+SettingNumber(p,float2(197,112),int(round(lightbeamOptics.y)),false));return c;
 }
 float3 FeedbackPanel(float2 p,uint payload,float3 ink,float3 amber){
     // Matches ShuttlePilot::DisplayData for the right-hand CRT.
@@ -327,6 +330,7 @@ float3 ShuttleCrt(Surface surface,float2 uv,float2 uv1,uint packed){
         if(selected==4u)ink+=inkColor*Word(p,float2(18,98),uint4(0x43494c43u,0x49545320u,0x47204b43u,0x00000000u),1.95);
         else{
             if(selected<2u)value-=40;
+            if(selected==8u)value-=5;
             if(selected==6u)value*=50;
             ink+=inkColor*SettingNumber(p,float2(3,96),value,selected==7u||selected==9u);
             uint4 unit=0u;

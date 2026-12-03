@@ -235,6 +235,7 @@ cbuffer Frame:register(b0){
     Light microLights[32];
     float4 shuttleLamp[2],shuttleLampAxis[2],shuttleWash[4],shuttleWashAxis;
     float4 shuttleRainCycle;
+    float4 shuttleCondensation[24],shuttleCondensationTail[24];
     float4 organicPortal,organicParams,organicOptics;
     row_major float4x4 organicPortalToTube;
     float4 organicFilmAnimation,organicFilmOptics,organicFilmTint;

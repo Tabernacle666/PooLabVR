@@ -199,14 +199,19 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"ShipBeamSoftness",5.f,80.f,1.f},
     {"ShipBeamScatter",0.f,300.f,5.f},
     {"ShipBeamSamples",4.f,24.f,1.f},
+    {"ShipHighRange",120.f,400.f,5.f},
+    {"ShipHighIntensity",0.f,100.f,5.f},
+    {"ShipHighElevation",0.f,20.f,1.f},
+    {"ShipCruiseVolume",0.f,100.f,5.f},
+    {"ShipCondensationRate",1.f,12.f,1.f},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
 
 bool IsBikeTool(OrbitFeature f){return (f>=OrbitFeature::BikeIdle&&f<=OrbitFeature::BikeWheelieCg)||(f>=OrbitFeature::BikeTorque1000&&f<=OrbitFeature::BikeTorque7950);}
 const VehicleLab::BigRedTuning& VehicleFactory(OrbitFeature f){return IsBikeTool(f)?VehicleLab::FactoryBike:VehicleLab::FactoryBigRed;}
-bool IsShuttleTool(OrbitFeature f){return (f>=OrbitFeature::ShuttleJetMin&&f<=OrbitFeature::ShuttleFactory)||(f>=OrbitFeature::ShipAngleL&&f<=OrbitFeature::ShipFlames)||(f>=OrbitFeature::ShipAirImpurity&&f<=OrbitFeature::ShipBeamSamples);}
-unsigned ShuttleIndex(OrbitFeature f){if(f>=OrbitFeature::ShipAirImpurity&&f<=OrbitFeature::ShipBeamSamples)return 38u+uint32_t(f)-uint32_t(OrbitFeature::ShipAirImpurity);return f>=OrbitFeature::ShipAngleL?31u+uint32_t(f)-uint32_t(OrbitFeature::ShipAngleL):uint32_t(f)-uint32_t(OrbitFeature::ShuttleJetMin);}
+bool IsShuttleTool(OrbitFeature f){return (f>=OrbitFeature::ShuttleJetMin&&f<=OrbitFeature::ShuttleFactory)||(f>=OrbitFeature::ShipAngleL&&f<=OrbitFeature::ShipFlames)||(f>=OrbitFeature::ShipAirImpurity&&f<=OrbitFeature::ShipCondensationRate);}
+unsigned ShuttleIndex(OrbitFeature f){if(f>=OrbitFeature::ShipAirImpurity&&f<=OrbitFeature::ShipCondensationRate)return 38u+uint32_t(f)-uint32_t(OrbitFeature::ShipAirImpurity);return f>=OrbitFeature::ShipAngleL?31u+uint32_t(f)-uint32_t(OrbitFeature::ShipAngleL):uint32_t(f)-uint32_t(OrbitFeature::ShuttleJetMin);}
 bool IsPortalFilm(OrbitFeature f){return f>=OrbitFeature::PortalOpacity&&f<=OrbitFeature::PortalTintB;}
 bool RawPortalValue(OrbitFeature f){return f==OrbitFeature::PortalRefraction||f==OrbitFeature::PortalPattern||f==OrbitFeature::PortalRippleDuration;}
 bool IsMicroChoice(OrbitFeature feature){return feature>=OrbitFeature::MicroFireflyMode&&feature<=OrbitFeature::MicroOtherMode;}
