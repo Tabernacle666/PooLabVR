@@ -230,7 +230,7 @@ struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previ
     XMFLOAT4 organicFilmAnimation,organicFilmOptics,organicFilmTint;
     XMFLOAT4 organicHandPulses[HandCount*2u],organicStrokeStart[HandCount],organicStrokeEnd[HandCount];
     XMFLOAT4 aviationBeacons[5];
-    XMFLOAT4 lightbeamOptics,lightbeamAim,shuttleLampRange;
+    XMFLOAT4 lightbeamOptics,lightbeamAim,shuttleLampRange,shuttleBeamTuning;
     XMUINT4 lightbeamHeat[32];
     XMFLOAT4X4 prevDlssVP[2];XMFLOAT4 dlssJitter;XMUINT4 dlssOutput;};
 static_assert(sizeof(Constants)%256==0);

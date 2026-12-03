@@ -639,6 +639,121 @@ float3 AviationBeaconComposite(float3 color,float2 pixel,float2 uv,uint view,flo
     return color;
 }
 
+// Clip a view ray to the finite physical beam, then solve the elliptical
+// cone inequality inside that interval. No screen masks, billboard or
+// arbitrary camera-relative sampling depth. Both eyes use the same world data.
+bool ShuttleBeamInterval(float3 origin,float3 ray,float surfaceDistance,float3 lamp,float3 axis,
+                         float3 right,float3 up,float2 slope,float apex,float range,
+                         out float start,out float end){
+    start=0.f;end=0.f;
+    const float3 d=origin-lamp;
+    const float b=dot(d,ray),c=dot(d,d)-range*range;
+    const float discriminant=b*b-c;
+    if(discriminant<=0.f)return false;
+    const float root=sqrt(discriminant);
+    float lo=max(0.f,-b-root),hi=min(surfaceDistance,-b+root);
+    if(hi<=lo)return false;
+    // Only the forward nappe; the radius sphere bounds even a side-on ray.
+    const float z=dot(d,axis),dz=dot(ray,axis);
+    if(abs(dz)<1.e-6f){if(z<=0.f)return false;}
+    else if(dz>0.f)lo=max(lo,-z/dz);
+    else hi=min(hi,-z/dz);
+    if(hi<=lo)return false;
+    // Work in normalized segment coordinates for numerical conditioning.
+    float3 q=ShuttleBeamCoordinates(d+ray*lo,axis,right,up,slope);
+    q.z+=apex;
+    const float3 v=ShuttleBeamCoordinates(ray*(hi-lo),axis,right,up,slope);
+    float a=dot(v.xy,v.xy)-v.z*v.z;
+    float bb=2.f*(dot(q.xy,v.xy)-q.z*v.z);
+    float cc=dot(q.xy,q.xy)-q.z*q.z;
+    const float norm=max(1.e-20f,max(abs(a),max(abs(bb),abs(cc))));
+    a/=norm;bb/=norm;cc/=norm;
+    float r0=0.f,r1=1.f;
+    if(abs(a)<1.e-7f){
+        if(abs(bb)>1.e-7f)r0=r1=saturate(-cc/bb);
+    }else{
+        const float disc=bb*bb-4.f*a*cc;
+        if(disc>0.f){
+            const float k=-.5f*(bb+(bb>=0.f?1.f:-1.f)*sqrt(disc));
+            if(abs(k)>1.e-12f){
+                const float u=k/a,w=cc/k;
+                r0=saturate(min(u,w));r1=saturate(max(u,w));
+            }else r0=r1=saturate(-bb/(2.f*a));
+        }
+    }
+    const float4 cuts=float4(0.f,r0,r1,1.f);
+    bool hit=false;
+    [unroll]for(uint j=0u;j<3u;++j){
+        const float u=cuts[j],w=cuts[j+1u],mid=.5f*(u+w);
+        if(w>u&&(a*mid+bb)*mid+cc<=0.f){
+            if(!hit)start=lerp(lo,hi,u);
+            end=lerp(lo,hi,w);hit=true;
+        }
+    }
+    return hit&&end>start;
+}
+float ShuttleBeamSample(float3 origin,float3 ray,float t,float stepLength,float4 lamp,float3 axis,
+                        float3 right,float3 up,float2 slope,float apex,float range){
+    const float3 p=origin+ray*t,d=p-lamp.xyz;
+    const float d2=max(.0001f,dot(d,d)),r=sqrt(d2);
+    const float profile=ShuttleBeamProfile(ShuttleBeamCoordinates(d,axis,right,up,slope),apex);
+    if(profile<=0.f)return 0.f;
+    const float fogAltitude=float(forestFogBinding.z)*.01f;
+    const float h=abs(max(0.f,p.y-forestAtmosphere.w)-fogAltitude);
+    // Clear-air particulates exist at altitude; ground haze is additional.
+    // Coefficients are scene exposure calibration, not an aerosol simulation.
+    const float density=.075f*max(0.f,shuttleLampRange.z)+
+        .22f*max(0.f,forestAtmosphere.x)/(1.f+.30f*h*h);
+    const float fade=1.f-smoothstep(.55f,1.f,r/range);
+    const float cosTheta=clamp(dot(d,-ray)/r,-1.f,1.f);
+    // Modest forward scatter (HG phase, normalized relative to isotropic).
+    const float inv=rsqrt(max(.01f,1.0625f-.5f*cosTheta));
+    const float phase=.9375f*inv*inv*inv;
+    const float transmission=exp(-density*(r+t)*.45f);
+    return lamp.w*profile*fade*fade*phase*transmission*density*stepLength/(1.f+.025f*d2);
+}
+float3 ShuttleBeamVolume(float3 origin,float3 ray,float surfaceDistance){
+    float scatter=0.f;
+    const float visibility=saturate(shuttleLampRange.w);
+    const uint count=uint(clamp(ceil(shuttleBeamTuning.z*visibility),1.f,24.f));
+    [loop]for(uint k=0u;k<2u;++k){
+        const float4 lamp=shuttleLamp[k],optical=shuttleLampAxis[k];
+        const float range=shuttleLampRange[k];
+        if(lamp.w<=0.f||range<=0.f||dot(optical.xyz,optical.xyz)<.5f)continue;
+        const float3 axis=normalize(optical.xyz);
+        float3 right,up;float2 slope;float apex;
+        ShuttleBeamBasis(axis,optical.w<-1.5f,optical.w,right,up,slope,apex);
+        float lo,hi;
+        if(!ShuttleBeamInterval(origin,ray,surfaceDistance,lamp.xyz,axis,right,up,slope,apex,range,lo,hi))continue;
+        // Concentrate quadrature near the emitter, on either side of the
+        // closest point of the ray. Every step integrates its actual length.
+        const float closest=clamp(dot(lamp.xyz-origin,ray),lo,hi);
+        const float nearSpan=closest-lo,farSpan=hi-closest;
+        uint nearCount=0u;
+        if(nearSpan>1.e-5f){
+            if(farSpan<=1.e-5f)nearCount=count;
+            else if(count>1u)nearCount=uint(clamp(round(float(count)*sqrt(nearSpan)/(sqrt(nearSpan)+sqrt(farSpan))),1.f,float(count-1u)));
+            else nearCount=nearSpan>farSpan?1u:0u;
+        }
+        if(count==1u){
+            scatter+=ShuttleBeamSample(origin,ray,.5f*(lo+hi),hi-lo,lamp,axis,right,up,slope,apex,range);
+            continue;
+        }
+        [loop]for(uint j=0u;j<count;++j){
+            const bool nearSide=j<nearCount;
+            const uint sideCount=nearSide?nearCount:count-nearCount;
+            const uint index=nearSide?j:j-nearCount;
+            const float span=nearSide?nearSpan:farSpan;
+            const float a=float(index)/float(sideCount),b=float(index+1u)/float(sideCount);
+            const float t=closest+(nearSide?-1.f:1.f)*span*.5f*(a*a+b*b);
+            scatter+=ShuttleBeamSample(origin,ray,t,span*(b*b-a*a),lamp,axis,right,up,slope,apex,range);
+        }
+    }
+    // Linear HDR energy, no hard screen-space brightness ceiling. Existing
+    // ACES handles the final display response.
+    return float3(.72f,.85f,1.f)*scatter*visibility*max(0.f,shuttleBeamTuning.y);
+}
+
 Present Tonemap(Out i){
     // SV_Position is in the full swapchain; UV is local to the cropped scene.
     float2 pixel=i.uv*float2(outputDimensions.xy);
@@ -754,23 +869,11 @@ Present Tonemap(Out i){
         const float grey=lerp(lerp(.018f,.075f,tone),lerp(.13f,.68f,tone),daylight)*SkyAmbient();
         color=lerp(color,grey.xxx,opacity);
     }
-    // Sky pixels have no opaque depth. Clip to the existing finite lamp reach
-    // instead; air scattering is independent of forest fog and altitude.
-    [branch]if(fixedWorld&&shuttleLamp[0].w+shuttleLamp[1].w>0.f){
-        const float endBeam=min(distance,max(shuttleLampRange.x,shuttleLampRange.y));
-        float scatter=0.f;
-        const float fogAltitude=float(forestFogBinding.z)*.01f;
-        [unroll]for(uint j=0u;j<4u;++j){
-            // Nonuniform quadrature resolves near lamps without a new pass.
-            const float a=float(j)*.25f,b=float(j+1u)*.25f;
-            const float lo=endBeam*a*a,hi=endBeam*b*b;
-            const float3 p=eye[i.view].xyz+fieldRay*(.5f*(lo+hi));
-            const float h=abs(max(0.f,p.y-forestAtmosphere.w)-fogAltitude);
-            const float density=.35f*shuttleLampRange.z+forestAtmosphere.x/(1.f+.30f*h*h);
-            scatter+=ShuttleLampAt(p)*density*(hi-lo);
-        }
-        color+=float3(.72f,.85f,1.f)*min(.55f,.22f*scatter);
-    }
+    // No volumetric work in full daylight. Surface PBR stays independent.
+    [branch]if(fixedWorld&&shuttleLampRange.w>.001f&&shuttleBeamTuning.y>0.f&&
+        (shuttleLampRange.z>0.f||forestAtmosphere.x>0.f)&&
+        shuttleLamp[0].w+shuttleLamp[1].w>0.f&&dot(fieldRay,fieldRay)>.5f)
+        color+=ShuttleBeamVolume(eye[i.view].xyz,normalize(fieldRay),distance);
     [branch]if(fixedWorld&&microInfo.x!=0u)color+=MicroFogScatter(eye[i.view].xyz,fieldRay,distance);
     [branch]if(fixedWorld&&forestFogBinding.w!=0u)
         color=FireflyComposite(color,uv,fieldRay,distance,z>0.f,i.view);

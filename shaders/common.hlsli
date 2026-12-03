@@ -240,7 +240,7 @@ cbuffer Frame:register(b0){
     float4 organicFilmAnimation,organicFilmOptics,organicFilmTint;
     float4 organicHandPulses[4],organicStrokeStart[2],organicStrokeEnd[2];
     float4 aviationBeacons[5];
-    float4 lightbeamOptics,lightbeamAim,shuttleLampRange;
+    float4 lightbeamOptics,lightbeamAim,shuttleLampRange,shuttleBeamTuning;
     uint4 lightbeamHeat[32];
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];
@@ -454,31 +454,34 @@ float3 ShuttleWashAt(float3 p){
     }
     return flow;
 }
-// One shared road rectangle centered between the two physical roof lamps.
-float ShuttleRoadMask(float3 p){
-    const float3 origin=.5f*(shuttleLamp[0].xyz+shuttleLamp[1].xyz);
-    const float3 axis=shuttleLampAxis[0].xyz;
-    const float3 right=lightbeamAim.xyz;
-    const float3 up=normalize(cross(right,axis));
-    const float3 d=p-origin;
-    const float z=dot(d,axis);
-    if(z<=0.f)return 0.f;
-    const float w=max(.0001f,tan(radians(.5f*lightbeamAim.w)))*z;
-    const float2 uv=abs(float2(dot(d,right),dot(d,up)))/float2(w,w*9.f/16.f);
-    return 1.f-smoothstep(.70f,1.f,max(uv.x,uv.y));
+// Individual physical emitters. Road optics are elliptical (16:9) and
+// SEEK is circular. Both use the same gradual radial optical falloff.
+void ShuttleBeamBasis(float3 axis,bool road,float outerCos,out float3 right,out float3 up,out float2 slope,out float apex){
+    if(road)right=lightbeamAim.xyz-axis*dot(lightbeamAim.xyz,axis);
+    else right=cross(abs(axis.y)<.95f?float3(0,1,0):float3(0,0,1),axis);
+    if(dot(right,right)<1.e-8f)right=cross(abs(axis.y)<.95f?float3(0,1,0):float3(0,0,1),axis);
+    right=normalize(right);up=normalize(cross(right,axis));
+    const float cosine=clamp(outerCos,.0001f,.99999994f);
+    const float width=road?tan(radians(.5f*clamp(lightbeamAim.w,1.f,150.f))):
+        sqrt(max(1.e-8f,1.f-cosine*cosine))/cosine;
+    slope=max(.0001f,width)*float2(1.f,road?9.f/16.f:1.f);
+    // Finite 7 cm-wide optical aperture, continuous with the widening beam.
+    apex=.035f/slope.x;
 }
-float ShuttleLampAt(float3 p){
-    float result=0.f;
-    [unroll]for(uint k=0u;k<2u;++k){
-        const float4 lamp=shuttleLamp[k];const float3 d=p-lamp.xyz;const float d2=dot(d,d);
-        const float cone=dot(d,shuttleLampAxis[k].xyz)*rsqrt(max(d2,.01f));
-        const float aperture=shuttleLampAxis[k].w<-1.5f?ShuttleRoadMask(p):
-            smoothstep(shuttleLampAxis[k].w,min(1.f,shuttleLampAxis[k].w+.0005f),cone);
-        const bool road=shuttleLampAxis[k].w<-1.5f;
-        const float range=road?max(36.f,shuttleLampRange[k]):36.f;
-        result+=lamp.w*aperture*(1.f-smoothstep(.48f*range*range,range*range,d2))/(1.f+.025f*d2);
-    }
-    return result;
+float3 ShuttleBeamCoordinates(float3 d,float3 axis,float3 right,float3 up,float2 slope){
+    return float3(dot(d,right)/slope.x,dot(d,up)/slope.y,dot(d,axis));
+}
+float ShuttleBeamProfile(float3 q,float apex){
+    if(q.z<=0.f)return 0.f;
+    const float r2=dot(q.xy,q.xy)/max(1.e-8f,(q.z+apex)*(q.z+apex));
+    if(r2>=1.f)return 0.f;
+    const float softness=clamp(shuttleBeamTuning.x,.05f,.80f);
+    return exp(-1.7f*r2)*(1.f-smoothstep(1.f-softness,1.f,sqrt(r2)));
+}
+float ShuttleRoadMask(float3 p,float3 origin,float3 axis){
+    float3 right,up;float2 slope;float apex;
+    ShuttleBeamBasis(axis,true,0.f,right,up,slope,apex);
+    return ShuttleBeamProfile(ShuttleBeamCoordinates(p-origin,axis,right,up,slope),apex);
 }
 
 static const uint ClusterOverflow=0xffffffffu;

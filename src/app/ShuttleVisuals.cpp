@@ -371,6 +371,7 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
     // In road mode the same constant carries the hull's world-space lateral
     // axis and the full horizontal opening; SEEK keeps its original reticle.
     scene.shuttleAirImpurity=pilot.AirImpurity();
+    scene.shuttleBeamTuning={pilot.BeamSoftness(),pilot.BeamScatterGain(),float(pilot.BeamSamples()),0.f};
     const auto roadRight=Unit(TransformDirection({0.f,0.f,1.f},root));
     if(!pilot.LightbeamActive())scene.lightbeamAim={roadRight.x,roadRight.y,roadRight.z,pilot.RoadWidth()};
     const auto seekTarget=pilot.BeamWorldLocked()?pilot.BeamTarget():TransformPoint({pilot.BeamFocus(),0,0},root);
@@ -518,10 +519,10 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
             if(pilot.LightbeamActive()){
                 const float aperture=XMConvertToRadians(pilot.BeamWidth()*.5f);
                 light.outerCos=std::min(std::cos(aperture),std::nextafter(1.f,0.f));
-                light.innerCos=std::max(light.outerCos,std::cos(aperture*.72f));
+                light.innerCos=std::max(light.outerCos,std::cos(aperture*(1.f-pilot.BeamSoftness())));
             }else{
-                // Dedicated rectangular projector sentinel (not an omni
-                // light). Both lamps illuminate one shared 16:9 envelope.
+                // Dedicated elliptical road projector sentinel (not omni).
+                // Each roof lamp owns its own soft 16:9 lobe.
                 light.outerCos=-2.f;light.innerCos=1.f;
             }
             light.flags=4u;

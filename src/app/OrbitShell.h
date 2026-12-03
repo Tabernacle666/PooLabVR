@@ -253,7 +253,12 @@ inline constexpr Entry shipDev[]={
     {"ROTOR RPM X50",F::ShipFanRpm,12,120,1,77,Overview,"VAISSEAU","REGLAGE DEV",""},
     {"MONTEE X0.1 S",F::ShipFanRise,1,50,1,8,Overview,"VAISSEAU","REGLAGE DEV",""},
     {"FLAMMES X0.1",F::ShipFlames,30,70,1,30,Overview,"VAISSEAU","REGLAGE DEV",""}};
-inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry},{"MOTO",bike,Geometry},{"SHIP MIX",shuttleMix,Overview},{"SHIP AUDIO",shuttleAudio,Overview},{"MATERIALS",shuttleMaterials,Overview},{"SHIP FACTORY",shuttleFactory,Overview},{"SHIP DEV",shipDev,Overview}};
+inline constexpr Entry shipBeams[]={
+    {"AIR IMPURETE",F::ShipAirImpurity,0,100,1,10,Optical,"AIR HORS BROUILLARD","REGLAGE LIVE","%"},
+    {"CONTOURS",F::ShipBeamSoftness,5,80,1,35,Optical,"PENOMBRE OPTIQUE","REGLAGE LIVE","%"},
+    {"DIFFUSION",F::ShipBeamScatter,0,300,5,100,Optical,"VOLUME SEULEMENT","PBR INCHANGE","%"},
+    {"QUALITE NUIT",F::ShipBeamSamples,4,24,1,12,Overview,"ECHANTILLONS MAX","ADAPTATIF JOUR NUIT",""}};
+inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry},{"MOTO",bike,Geometry},{"SHIP MIX",shuttleMix,Overview},{"SHIP AUDIO",shuttleAudio,Overview},{"MATERIALS",shuttleMaterials,Overview},{"SHIP FACTORY",shuttleFactory,Overview},{"SHIP DEV",shipDev,Overview},{"SHIP BEAMS",shipBeams,Optical}};
 inline constexpr Group hapticGroups[]={{"PRESETS",std::span<const Entry>{},Wave},{"ACTIONS",std::span<const Entry>{},Overview},{"OUTPUT",std::span<const Entry>{},Overview}};
 struct Root {const char* label;std::span<const Group> groups;Visual visual;};
 inline constexpr Root roots[]={{"PERFORMANCE",perfGroups,Dial},{"GRAPHICS",graphicsGroups,Optical},{"WEATHER",weatherGroups,Weather},{"EDITOR",editorGroups,Geometry},{"FAUNE",faunaGroups,Spatial},{"VEHICLES",vehicleGroups,Geometry},{"FLORE",floraGroups,Spatial},{"GAMEPLAY",gameplayGroups,Overview},{"HAPTICS",hapticGroups,Wave}};

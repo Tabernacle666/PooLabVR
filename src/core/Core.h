@@ -127,7 +127,7 @@ enum class MicroFamily : uint32_t { Firefly, Vehicle, Other, Count };
 // Compact emitters in native metres; power is calibrated renderer intensity (not lumens).
 struct MicroLight {XMFLOAT3 position{};float range{.75f};XMFLOAT3 color{1,1,1};float power{};XMFLOAT3 direction{0,0,1};float outerCos{-1.f};float innerCos{1.f},emitterRadius{.003f};MicroFamily family{MicroFamily::Other};};
 inline constexpr uint32_t MicroLightCapacity=32u;
-struct RenderScene {uint64_t inputFrameId{},simulationTick{};double time{};uint32_t count{},lightCount{};std::vector<SceneLight> lights;std::vector<RenderObject> objects;std::vector<MicroLight> microLights; XMFLOAT4 lightbeamOptics{},lightbeamAim{}; float shuttleAirImpurity{}; std::array<uint32_t,128> lightbeamHeat{};};
+struct RenderScene {uint64_t inputFrameId{},simulationTick{};double time{};uint32_t count{},lightCount{};std::vector<SceneLight> lights;std::vector<RenderObject> objects;std::vector<MicroLight> microLights; XMFLOAT4 lightbeamOptics{},lightbeamAim{}; float shuttleAirImpurity{}; XMFLOAT4 shuttleBeamTuning{}; std::array<uint32_t,128> lightbeamHeat{};};
 struct HapticEvent {uint32_t hand{};float amplitude{},duration{};uint64_t inputFrameId{};ActionId action{};};
 
 }

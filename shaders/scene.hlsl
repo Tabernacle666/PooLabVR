@@ -720,7 +720,7 @@ float3 ShadeLight(float3 p,float3 base,float roughness,float metal,float3 n,floa
         float ratioSquared=ratio*ratio;
         float fade=saturate(1-ratioSquared*ratioSquared);
         falloff=fade*fade/max(16.9667263f,distanceSquared);
-        if(!room&&light.directionOuter.w<-1.5f)falloff*=ShuttleRoadMask(p)*lerp(.4f,1.f,smoothstep(10.f,45.f,distance));
+        if(!room&&light.directionOuter.w<-1.5f)falloff*=ShuttleRoadMask(p,light.positionRadius.xyz,light.directionOuter.xyz)*lerp(.4f,1.f,smoothstep(10.f,45.f,distance));
         else if(!room&&light.directionOuter.w>-1)
             falloff*=saturate((dot(-direction,light.directionOuter.xyz)-light.directionOuter.w)/max(.00001,light.parameters.x-light.directionOuter.w));
         if(falloff<=0)return bounce;
