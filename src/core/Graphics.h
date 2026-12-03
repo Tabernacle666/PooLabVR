@@ -16,6 +16,7 @@
 #include "Jobs.h"
 #include "RuntimeConfig.h"
 #include "PortalFilmLimits.h"
+#include "ForestAltitudeCurve.h"
 namespace OASIS {
 struct GpuProducerCoordinator {
     std::shared_ptr<GpuSubmissionProgress> progress;
@@ -137,6 +138,7 @@ struct AtmosphereSettings {
     bool forestAtmosphere{};
     // BETA territorial flora; no GPU allocation or render pass.
     float treeReach{112.f};
+    ForestAltitudeCurve forestAltitude{};
     float fruitReach{112.f};
     float treeMin{0.35f};
     float treeMax{4.f};

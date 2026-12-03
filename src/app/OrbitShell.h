@@ -198,7 +198,8 @@ inline constexpr Entry portal[]={
     {"FILM TINT G",F::PortalTintG,0,100,1,100,Optical,"TEINTE VERTE","GAIN LINEAIRE","%"},
     {"FILM TINT B",F::PortalTintB,0,100,1,100,Optical,"TEINTE BLEUE","GAIN LINEAIRE","%"}};
 inline constexpr Entry timing[]={{"EXITVEHICULE",F::ExitVehicle,float(VehicleInteraction::ExitMinMs),float(VehicleInteraction::ExitMaxMs),10.f,float(VehicleInteraction::ExitDefaultMs),Overview,"HOLD B / SORTIE","DELAI COMMUN","MS"}};
-inline constexpr Group gameplayGroups[]={{"TIMING",timing,Overview}};
+inline constexpr Entry altitudeLod[]={{"FORETALTITUDERATIO",F::ForestAltitudeRatio,10.f,10000.f,1.f,112.f,Graph,"AUX A-F / POINT","ADJUST X OU Y","M"}};
+inline constexpr Group gameplayGroups[]={{"TIMING",timing,Overview},{"LOD",altitudeLod,Graph}};
 inline constexpr Group floraGroups[]={{"FORET",forest,Spatial},{"VEGETATION",vegetation,Spatial},{"SOL",std::span<const Entry>{},Optical},{"PORTAIL",portal,Optical}};
 inline constexpr Group editorGroups[]={{"INSPECT",inspect,Geometry},{"TRANSFORM",transform,Geometry},{"MATERIAL",material,Optical},{"BUILDING",building,Geometry},{"PLASTER",plaster,Geometry}};
 inline constexpr Group faunaGroups[]={{"MOUCHE",flies,Spatial},{"LUCIOLE",firefly,Optical}};
@@ -278,6 +279,7 @@ public:
         return CurrentRoot().visual;
     }
     unsigned ViewCount()const{
+        if(const auto* e=CurrentEntry();e&&e->feature==F::ForestAltitudeRatio)return 6u;
         return RootIndex()==6u?4u:RootIndex()==5u?2u:Kind()==Dial||Kind()==Graph?2u:RootIndex()==1u?3u:2u; // Views are context-owned; no hardcoded global AUX cycle.
     }
     const char* Label(unsigned i)const{

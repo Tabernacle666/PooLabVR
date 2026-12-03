@@ -102,6 +102,7 @@ class TerrBenchPlantProducer {
     std::vector<Page> pages_;
     std::array<int,4> bounds_{};
     bool haveBounds_{};
+    std::vector<Page> pendingAdmit_,pendingEvict_,pendingRefresh_;
     uint64_t live_{};
     // Sparse, deterministic points on authored surfaces, never collision meshes.
     std::array<std::vector<XMFLOAT3>,Understory::ModelCount> fruitContact_{};
@@ -275,8 +276,12 @@ public:
         pos.y+=std::clamp(trees_[tree->species].radius*tree->scale*.65f,1.2f,7.f);
         return pos;
     }
-    void Update(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer,float reach,bool enabled){
-        const bool refresh=enabled&&distributionDirty_;
+    bool RefreshPending()const noexcept{return !pendingRefresh_.empty();}
+    bool SpatialPending()const noexcept{return !pendingAdmit_.empty()||!pendingEvict_.empty();}
+    void Update(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer,float reach,bool enabled,bool incremental=false){
+        // Initial normal ground view retains the legacy synchronous preload.
+        incremental=incremental&&(haveBounds_||reach>300.f);
+        bool refresh=enabled&&distributionDirty_;
         distributionDirty_=false;
         const auto& cat=building.Territory();
         std::vector<Page> wanted;
@@ -286,20 +291,56 @@ public:
             constexpr double step=TerritorialTileMeters*TerritorialCatalog::PageCells;
             const auto lo=[&](double x){return int(std::floor(x/step));};
             const auto hi=[&](double x){return int(std::ceil(x/step));};
-            const std::array<int,4> bounds{lo(viewer.x-reach-d.left),lo(viewer.z-reach-d.front),
-                                           hi(viewer.x+reach-d.left),hi(viewer.z+reach-d.front)};
-            if(haveBounds_&&bounds==bounds_&&!refresh)return;
+            const int maxPage=TerritorialCatalog::PagesPerSide;
+            const auto clampPage=[&](int i){return std::clamp(i,0,maxPage);};
+            const std::array<int,4> bounds{clampPage(lo(viewer.x-reach-d.left)),clampPage(lo(viewer.z-reach-d.front)),
+                                           clampPage(hi(viewer.x+reach-d.left)),clampPage(hi(viewer.z+reach-d.front))};
+            if(!incremental&&haveBounds_&&bounds==bounds_&&!refresh)return;
+            if(!incremental||!haveBounds_||bounds!=bounds_){
+                wanted=cat.Intersecting({viewer.x-reach,viewer.z-reach,viewer.x+reach,viewer.z+reach});
+                if(incremental){
+                    std::sort(wanted.begin(),wanted.end());
+                    pendingAdmit_.clear();pendingEvict_.clear();
+                    std::set_difference(wanted.begin(),wanted.end(),pages_.begin(),pages_.end(),std::back_inserter(pendingAdmit_));
+                    std::set_difference(pages_.begin(),pages_.end(),wanted.begin(),wanted.end(),std::back_inserter(pendingEvict_));
+                    const auto dist=[&](Page page){const auto b=cat.Bounds(page);return std::max(std::abs((b.left+b.right)*.5-viewer.x),std::abs((b.front+b.back)*.5-viewer.z));};
+                    std::sort(pendingAdmit_.begin(),pendingAdmit_.end(),[&](Page a,Page b){return dist(a)>dist(b);});
+                    std::sort(pendingEvict_.begin(),pendingEvict_.end(),[&](Page a,Page b){return dist(a)<dist(b);});
+                }
+            }
             bounds_=bounds;haveBounds_=true;
-            wanted=cat.Intersecting({viewer.x-reach,viewer.z-reach,viewer.x+reach,viewer.z+reach});
         }else{
             haveBounds_=false;
             if(pages_.empty())return;
         }
         std::sort(wanted.begin(),wanted.end());
         std::vector<Page> admit,evict;
-        if(refresh)admit=wanted;
-        else std::set_difference(wanted.begin(),wanted.end(),pages_.begin(),pages_.end(),std::back_inserter(admit));
-        std::set_difference(pages_.begin(),pages_.end(),wanted.begin(),wanted.end(),std::back_inserter(evict));
+        if(incremental&&enabled){
+            // No geometry build or full-continent publication on altitude change.
+            // Resident page identities survive; pending pages are re-planned only
+            // when the clamped page bounds change.
+            if(refresh)pendingRefresh_=pages_;
+            refresh=false;
+            constexpr unsigned Budget=2;
+            if(!pendingAdmit_.empty()){admit.push_back(pendingAdmit_.back());pendingAdmit_.pop_back();}
+            if(!pendingEvict_.empty()){evict.push_back(pendingEvict_.back());pendingEvict_.pop_back();}
+            while(!pendingAdmit_.empty()&&admit.size()+evict.size()<Budget){admit.push_back(pendingAdmit_.back());pendingAdmit_.pop_back();}
+            while(!pendingEvict_.empty()&&admit.size()+evict.size()<Budget){evict.push_back(pendingEvict_.back());pendingEvict_.pop_back();}
+            if(admit.empty()&&evict.empty()){
+                unsigned visited=0;
+                while(!pendingRefresh_.empty()&&visited++<Budget){
+                    const auto page=pendingRefresh_.back();pendingRefresh_.pop_back();
+                    if(std::binary_search(pages_.begin(),pages_.end(),page))admit.push_back(page);
+                }
+                refresh=!admit.empty();
+            }
+            if(admit.empty()&&evict.empty())return;
+        }else{
+            pendingAdmit_.clear();pendingEvict_.clear();pendingRefresh_.clear();
+            if(refresh)admit=wanted;
+            else std::set_difference(wanted.begin(),wanted.end(),pages_.begin(),pages_.end(),std::back_inserter(admit));
+            std::set_difference(pages_.begin(),pages_.end(),wanted.begin(),wanted.end(),std::back_inserter(evict));
+        }
         const auto start=GetTickCount64();
         const auto delta=cat.Publish(world,fruit_?TerritorialProducer::Fruit:TerritorialProducer::Tree,admit,evict,[&](TerritorialCatalog::Cell c){
             TerritorialCatalog::Recipe recipe{};
@@ -333,7 +374,18 @@ public:
         },refresh);
         if(delta.retired>live_)Fail("TERR plant retirement accounting");
         live_=live_-delta.retired+delta.admitted;
-        pages_=std::move(wanted);
+        if(incremental&&enabled){
+            if(!refresh){
+                for(const auto page:evict){
+                    const auto at=std::lower_bound(pages_.begin(),pages_.end(),page);
+                    if(at!=pages_.end()&&*at==page)pages_.erase(at);
+                }
+                for(const auto page:admit){
+                    const auto at=std::lower_bound(pages_.begin(),pages_.end(),page);
+                    if(at==pages_.end()||!(*at==page))pages_.insert(at,page);
+                }
+            }
+        }else pages_=std::move(wanted);
         if(!enabled&&live_)Fail("TERR plant not fully retired");
         char line[384];
         std::snprintf(line,sizeof(line),"%s enabled=%u demand_m=%.1f pages=%zu admitted=%zu retired=%zu routes=%llu publish_ms=%llu\r\n",
@@ -356,6 +408,9 @@ class TerrBenchFlora {
     };
     FloraRecipe applied_{},requested_{};
     uint64_t changedAt_{},lastSpatial_{},floraRevision_{};
+    float altitudeReach_{};
+    uint64_t altitudeShrinkAt_{};
+    bool recipePublishing_{};
     bool recipeInitialized_{},markPending_{},appliedMark_{};
     unsigned floraStatus_{};
     void ApplyRecipe(const FloraRecipe& a){
@@ -644,27 +699,39 @@ public:
         }
         const auto desired=FloraRecipe::Read(*atmosphere_);
         if(desired!=requested_){requested_=desired;changedAt_=now;}
-        const bool acknowledged=!expectMg2||gpuRevision>=floraRevision_;
+        const bool acknowledged=!recipePublishing_&&(!expectMg2||gpuRevision>=floraRevision_);
         if(acknowledged&&markPending_){markPending_=false;appliedMark_=true;}
         bool transaction=false;
         if(acknowledged&&requested_!=applied_&&now-changedAt_>=1000u){
             applied_=requested_;ApplyRecipe(applied_);
             broadleaf_.SetRecipeView(viewer,applied_.treeReach,true);
             lastSpatial_=now;transaction=true;markPending_=true;
-        }else if(acknowledged&&requested_==applied_&&now-lastSpatial_>=1000u){
+        }else if(acknowledged&&requested_==applied_&&now-lastSpatial_>=1000u&&viewer.y-atmosphere_->center.y<=30.f&&!broadleaf_.SpatialPending()){
             lastSpatial_=now;
             transaction=broadleaf_.SetRecipeView(viewer,applied_.treeReach,false);
         }
-        broadleaf_.Update(world,building,viewer,applied_.treeReach,true);
+        static_assert(ForestAltitudeCurve::MaxRadius==TerritorialCatalog::Side);
+        const float altitude=std::max(0.f,viewer.y-atmosphere_->center.y);
+        const auto domain=building.Territory().Domain();
+        const float cover=float(std::max({std::abs(viewer.x-domain.left),std::abs(viewer.x-domain.right),std::abs(viewer.z-domain.front),std::abs(viewer.z-domain.back)}));
+        const float target=std::min(cover,atmosphere_->forestAltitude.Radius(altitude));
+        if(target>=altitudeReach_){altitudeReach_=target;altitudeShrinkAt_=0;}
+        else if(target<altitudeReach_*.9f){
+            if(!altitudeShrinkAt_)altitudeShrinkAt_=now;
+            if(now-altitudeShrinkAt_>=2000u){altitudeReach_=target;altitudeShrinkAt_=0;}
+        }else altitudeShrinkAt_=0;
+        broadleaf_.Update(world,building,viewer,std::max(10.f,altitudeReach_),true,true);
         fruit_.Update(world,building,viewer,applied_.fruitReach,true);
-        if(transaction){
+        recipePublishing_|=transaction;
+        if(recipePublishing_&&!broadleaf_.RefreshPending()){
+            recipePublishing_=false;
             world.SetFloraRevision(++floraRevision_);
             char line[192];
             std::snprintf(line,sizeof(line),"flora_recipe revision=%llu reach=%.1f fullness=%.3f blade=%.3f regression=%.3f\r\n",
                 static_cast<unsigned long long>(floraRevision_),double(applied_.treeReach),double(applied_.fullness),double(applied_.blade),double(applied_.regression));
             DiagnosticLine(line);
         }
-        floraStatus_=requested_!=applied_?(acknowledged?1u:2u):((expectMg2&&(transaction||!acknowledged))?2u:3u);
+        floraStatus_=requested_!=applied_?(acknowledged?1u:2u):((recipePublishing_||broadleaf_.SpatialPending()||(expectMg2&&(transaction||!acknowledged)))?2u:3u);
     }
 };
 }

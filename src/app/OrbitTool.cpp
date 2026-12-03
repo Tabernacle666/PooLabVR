@@ -183,6 +183,12 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"ShipFanRpm",12.f,120.f,1.f},
     {"ShipFanRise",1.f,50.f,1.f},
     {"ShipFlames",30.f,70.f,1.f},
+    {"ForestAltitudeRatio",10.f,10000.f,1.f},
+    {"ForestAltitudeX1",1.f,119.f,1.f},
+    {"ForestAltitudeR1",10.f,10000.f,1.f},
+    {"ForestAltitudeX2",1.f,119.f,1.f},
+    {"ForestAltitudeR2",10.f,10000.f,1.f},
+    {"ForestAltitudeR3",10.f,10000.f,1.f},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -381,6 +387,12 @@ bool OrbitProfile::FlushIfDue(){
 }
 
 void OrbitProfile::RestoreAtmosphere(AtmosphereSettings& atmosphere)const{
+    auto& curve=atmosphere.forestAltitude;
+    for(unsigned i=0;i<ForestAltitudeCurve::Fields;++i)
+        if(const auto v=Effective(OrbitFeature(uint32_t(OrbitFeature::ForestAltitudeRatio)+i));v&&std::isfinite(*v))curve.values[i]=*v;
+    curve.values[1]=std::clamp(curve.values[1],1.f,118.f);
+    curve.values[3]=std::clamp(curve.values[3],curve.values[1]+1.f,119.f);
+    for(unsigned i=0;i<ForestAltitudeCurve::Fields;++i)curve.Set(i,curve.values[i]);
     if(atmosphere.forestAtmosphere)for(uint32_t i=0;i<Settings.size();++i){
         if(!atmosphere.betaDayNight&&i+1u>=uint32_t(OrbitFeature::WeatherRadius))continue;
         if(const auto member=Settings[i].exterior)
@@ -609,7 +621,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     uint32_t count=0,selected=0;
     for(uint32_t i=1;i<uint32_t(OrbitFeature::Count);++i){
         const auto feature=OrbitFeature(i);
-        const bool enabled=IsShuttleTool(feature)?shuttle_!=nullptr:feature==OrbitFeature::ExitVehicle?true:(feature==OrbitFeature::OrganicCrystals||feature==OrbitFeature::OrganicFog||IsPortalFilm(feature))?atmosphere.organicPortalEnabled:(feature==OrbitFeature::ShaderReordering||IsMicroChoice(feature))?true:Definition(feature).vehicle?VehicleSettings(feature)!=nullptr:feature>=OrbitFeature::WeatherRadius?atmosphere.betaDayNight:
+        const bool enabled=feature==OrbitFeature::ForestAltitudeRatio?atmosphere.betaDayNight:IsShuttleTool(feature)?shuttle_!=nullptr:feature==OrbitFeature::ExitVehicle?true:(feature==OrbitFeature::OrganicCrystals||feature==OrbitFeature::OrganicFog||IsPortalFilm(feature))?atmosphere.organicPortalEnabled:(feature==OrbitFeature::ShaderReordering||IsMicroChoice(feature))?true:Definition(feature).vehicle?VehicleSettings(feature)!=nullptr:feature>=OrbitFeature::WeatherRadius?atmosphere.betaDayNight:
             Definition(feature).exterior?atmosphere.forestAtmosphere:
             feature==OrbitFeature::FogDensity?atmosphere.radius>0.f:
             feature==OrbitFeature::DlssScale?logo_:IsGraphicsChoice(feature)||
@@ -640,6 +652,14 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     if(display_.selected==OrbitFeature::None)return;
     const auto feature=display_.selected;
     const auto& setting=Definition(feature);
+    if(feature==OrbitFeature::ForestAltitudeRatio){
+        const auto i=std::min(shell_.View(),5u);const auto& curve=atmosphere.forestAltitude;
+        const auto normalize=[&](float v){return ForestAltitudeCurve::IsAltitude(i)?v/120.f:ForestAltitudeCurve::Encode(v);};
+        display_.value=curve.values[i];display_.liveMark=normalize(display_.value);
+        display_.factoryMark=normalize(ForestAltitudeCurve{}.values[i]);display_.rangeKnown=true;
+        if(const auto v=profile_.Get(OrbitFeature(uint32_t(feature)+i)))display_.userMark=normalize(*v);
+        return;
+    }
     if(IsShuttleTool(feature)&&shuttle_){
         const unsigned i=ShuttleIndex(feature);
         const auto normal=[&](float x){return std::clamp((x-setting.minimum)/(setting.maximum-setting.minimum),0.f,1.f);};
@@ -983,6 +1003,14 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
             line(2,i==30u?"SET / CONFIRM":"FACTORY");
             line(3,i==30u?(GetTickCount64()<shuttleFactoryUntil_?"ARMED 4 SEC":"NOT ARMED"):fmt(float(shuttle_->ToolFactory(i)),0));
         }else line(0,"SHIP PROFILES");
+    }else if(root==7&&category=="LOD"){
+        const auto& curve=atmosphere.forestAltitude;
+        const float altitude=playerValid_?std::max(0.f,playerPosition_.y-atmosphere.center.y):0.f;
+        for(unsigned i=0;i<4u;++i)display_.shellVehicleGraph[i]={curve.X(i),curve.Y(i),0.f,0.f};
+        display_.shellVehicleState={altitude,curve.Radius(altitude),float(shell_.View()),0.f};
+        if(connected)display_.shellContext.w|=4u;
+        line(0,"ALTITUDE M");line(1,fmt(altitude,0));
+        line(2,"RAYON M");line(3,fmt(curve.Radius(altitude),0));
     }else if(root==7){
         line(0,"HOLD B SORTIE");
         line(1,std::to_string(VehicleInteraction::ExitMilliseconds())+" MS");
@@ -1031,7 +1059,10 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         return;
     }
     const auto& setting=Definition(feature);
-    if(IsShuttleTool(feature)&&shuttle_){
+    if(feature==OrbitFeature::ForestAltitudeRatio){
+        constexpr const char* names[]={"P1 R","P2 ALT","P2 R","P3 ALT","P3 R","P4 R"};
+        display_.shellInfo[3]=PackOrbitText(std::string(names[std::min(shell_.View(),5u)])+" "+fmt(display_.value,0)+" M");
+    }else if(IsShuttleTool(feature)&&shuttle_){
         const unsigned i=ShuttleIndex(feature);
         if(i==8u||i==11u||i==19u)display_.shellInfo[3]=PackOrbitText(shuttle_->ToolName(i));
         else if(i==30u)display_.shellInfo[3]=PackOrbitText(GetTickCount64()<shuttleFactoryUntil_?"CONFIRM SET":"SET TO ARM");
@@ -1079,7 +1110,15 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
             const int count=std::abs(steps_)-(snapDirection_==direction?1:0);
             snapDirection_=0;
             if(!count)break;
-            if(IsShuttleTool(feature)&&shuttle_){
+            if(feature==OrbitFeature::ForestAltitudeRatio){
+                const unsigned i=std::min(shell_.View(),5u);
+                auto& curve=atmosphere.forestAltitude;
+                const float v=curve.values[i];
+                const float next=ForestAltitudeCurve::IsAltitude(i)?v+float(direction*count):
+                    ForestAltitudeCurve::Decode(ForestAltitudeCurve::Encode(v)+float(direction*count)*.004f);
+                curve.Set(i,next);
+                profile_.Remember(OrbitFeature(uint32_t(feature)+i),curve.values[i],true);
+            }else if(IsShuttleTool(feature)&&shuttle_){
                 const unsigned i=ShuttleIndex(feature);
                 if(i!=30u)shuttle_->ToolEdit(i,direction*count,false);
             }else if(feature==OrbitFeature::ExitVehicle){
@@ -1192,6 +1231,15 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
         case OrbitControl::Set:{
             if(feature==OrbitFeature::None)break;
             display_.lastTouched=feature;
+            if(feature==OrbitFeature::ForestAltitudeRatio){
+                const unsigned i=std::min(shell_.View(),5u);auto& curve=atmosphere.forestAltitude;
+                const auto key=OrbitFeature(uint32_t(feature)+i);
+                if(steps_<0)curve.Set(i,ForestAltitudeCurve{}.values[i]);
+                profile_.Remember(key,curve.values[i],true);
+                saved=profile_.Set(key,steps_>0?std::optional{curve.values[i]}:std::nullopt);
+                if(steps_<0)profile_.Remember(key,curve.values[i],true);
+                break;
+            }
             if(IsShuttleTool(feature)&&shuttle_){
                 const unsigned i=ShuttleIndex(feature);
                 if(i==30u){

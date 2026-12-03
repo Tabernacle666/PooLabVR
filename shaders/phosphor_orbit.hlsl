@@ -353,7 +353,31 @@ float3 ShellPanel(float2 p,float3 green,float3 amber){
     const bool flora=shellContext.x==6u;
     const bool graph=kind==1u||(flora?shellMeta.z==1u:shellMeta.z==2u);
     const float2 d=p-float2(328,112);
-    if(shellContext.x==6u&&shellMeta.z==0u){
+    if(shellContext.x==7u&&(shellContext.w&4u)!=0u){
+        if(p.x>=202.f&&p.x<=454.f&&p.y>=43.f&&p.y<=175.f){
+            const float altitude=120.f*saturate((p.x-202.f)/252.f);
+            float radius=shellVehicleGraph[3].y;
+            [unroll]for(uint k=0u;k<3u;++k){
+                const float2 a=shellVehicleGraph[k].xy,b=shellVehicleGraph[k+1u].xy;
+                if(altitude>=a.x&&altitude<=b.x)radius=lerp(a.y,b.y,saturate((altitude-a.x)/max(1.f,b.x-a.x)));
+            }
+            const float y=radius<=140.f?.4f*(radius-10.f)/130.f:.4f+.6f*log(radius/140.f)/log(10000.f/140.f);
+            c+=green*.17f*(Line(frac((p.y-43.f)/33.f)*33.f,.6f)+Line(frac((p.x-202.f)/63.f)*63.f,.6f));
+            c+=green*Line(p.y-(175.f-132.f*y),1.2f);
+            const uint field=min(shellMeta.z,5u);
+            const uint selected=field==0u?0u:field<=2u?1u:field<=4u?2u:3u;
+            [unroll]for(uint k=0u;k<4u;++k){
+                const float2 pt=shellVehicleGraph[k].xy;
+                const float n=pt.y<=140.f?.4f*(pt.y-10.f)/130.f:.4f+.6f*log(pt.y/140.f)/log(10000.f/140.f);
+                const float2 xy=float2(202.f+252.f*pt.x/120.f,175.f-132.f*n);
+                c+=(k==selected?amber:green)*Line(length(p-xy)-4.f,1.f);
+            }
+            c+=amber*.5f*Line(p.x-(202.f+252.f*saturate(shellVehicleState.x/120.f)),.7f);
+        }
+        c+=green*Number(p,float2(202,178),0.f,1.15f,0u,false);
+        c+=green*Number(p,float2(414,178),120.f,1.15f,0u,false);
+        c+=amber*Word(p,float2(202,34),uint4(0x2058414du,0x4d4b3031u,0u,0u),1.15f);
+    }else if(shellContext.x==6u&&shellMeta.z==0u){
         const float target=metrics.w>0.f?1000.f/metrics.w:72.f;
         const float maximum=max(90.f,target*1.25f);
         if(p.x>=202.f&&p.x<=454.f&&p.y>=43.f&&p.y<=175.f){
