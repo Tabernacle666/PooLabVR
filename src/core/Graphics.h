@@ -158,7 +158,7 @@ struct AtmosphereSettings {
     float fireflyDuty{0.15f};
     float fireflyPower{1.f};
     float fireflyMemoryMs{2500.f},fireflyGuide{1.f};
-    float fireflyBodyGain{.04f}; // fraction of the historical visible core/halo, not surface power
+    float fireflyBodyGain{.35f}; // readable local insect, independent of surface power
     float fireflySurfaceRadius{0.75f};
     float fireflyFogRadius{0.6f};
     float fireflySurfaceGain{0.38f};

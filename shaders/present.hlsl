@@ -583,7 +583,7 @@ float3 FireflyComposite(float3 color,float2 uv,float3 ray,float surfaceDistance,
                 // A local, approximate bounce on visible bark, leaves or
                 // nearby ground, never a light added to the global registry.
                 const float fall=saturate(1.f-sqrt(d2)/.22f);
-                glow+=tint*strength*.16f*fall*fall;
+                glow+=tint*strength*.095f*fall*fall;
             }
         }
     }

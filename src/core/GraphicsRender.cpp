@@ -404,7 +404,7 @@ float Halton(uint32_t index,uint32_t base){
                 flight.w*=atmosphere.fireflyPower;glowingFireflies[glowingCount++]=flight;
                 MicroLight light{};light.position={flight.x,flight.y,flight.z};
                 light.color=flight.w<0.f?XMFLOAT3{.66f,.025f,1.f}:XMFLOAT3{.035f,.36f,1.f};
-                light.power=.12f*std::abs(flight.w);light.family=MicroFamily::Firefly;
+                light.power=.045f*std::abs(flight.w);light.family=MicroFamily::Firefly;
                 light.emitterRadius=.025f; // bounded wet-surface highlight, not a pinprick
                 // Contacts are offset toward the viewer. Aim the broad lobe
                 // back into the vegetation, not toward the player's eyes.
@@ -761,7 +761,7 @@ float Halton(uint32_t index,uint32_t base){
             for(size_t i=0;i<4;++i)c.shuttleWash[i]=xr.input.shuttleWash[i];
         }
         c.faunaOptics={atmosphere.fireflySurfaceRadius,atmosphere.fireflyFogRadius,atmosphere.fireflySurfaceGain,atmosphere.fireflyFogGain};
-        c.faunaFlight={atmosphere.flySize,std::clamp(atmosphere.fireflyBodyGain,0.f,.15f),0.f,0.f};
+        c.faunaFlight={atmosphere.flySize,std::clamp(atmosphere.fireflyBodyGain,0.f,1.f),0.f,0.f};
         // Exactly ten local flights during the unlit horizon interval. Publish
         // only the glowing subset; typically one or two, no dynamic lights.
         c.microInfo={microCount,microModes[0],microModes[1],microModes[2]};

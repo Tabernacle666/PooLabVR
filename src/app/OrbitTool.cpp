@@ -126,7 +126,7 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"portal_film_tint_b",0.f,1.f,.01f,nullptr,&AtmosphereSettings::organicFilmTintB,true},
     {"firefly_memory_ms",0.f,5000.f,100.f,nullptr,&AtmosphereSettings::fireflyMemoryMs,true},
     {"firefly_guide",0.f,1.f,.05f,nullptr,&AtmosphereSettings::fireflyGuide,true},
-    {"firefly_body_gain",0.f,.15f,.01f,nullptr,&AtmosphereSettings::fireflyBodyGain,true},
+    {"firefly_body_gain",0.f,1.f,.01f,nullptr,&AtmosphereSettings::fireflyBodyGain,true},
     {"ShuttleJetMin",0.f,100.f,5.f},
     {"ShuttleJetMax",0.f,100.f,5.f},
     {"ShuttleFanMin",0.f,100.f,5.f},

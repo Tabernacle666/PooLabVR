@@ -471,7 +471,7 @@ public:
         }
         return result;
     }
-    // E-065: twelve persistent world tracks in one territorial cell. Dark
+    // E-065: twelve persistent local world tracks, guided by nearby resident flora. Dark
     // flights can retarget; a luminous flight never snaps to the head/gaze.
     // E-066: three bounded surface anchors, independent of flight positions.
     void UpdateFireflyFlights(FrameInput& input,const WorldRegistry& world,const BuildingCampus& building){
@@ -487,7 +487,6 @@ public:
             flyTracks_={};flyMemory_={};flyCell_.reset();flyTime_=flyContactTime_=-1.;return;
         }
         input.fireflyFlightsPrepared=true;
-        const auto bounds=building.Territory().Bounds(*cell);
         const bool changed=!flyCell_||*flyCell_!=*cell;
         const float dt=flyTime_<0.?0.f:float(std::clamp(now-flyTime_,0.,.10));
         if(flyTime_>=0.&&now<flyTime_){flyTracks_={};flyMemory_={};flyContactTime_=-1.;}
@@ -496,8 +495,14 @@ public:
         if(flyContactTime_<0.||now-flyContactTime_>=.25){
             flyContacts_.clear();
             const auto collect=[&](XMFLOAT3 p){flyContacts_.push_back(p);};
-            broadleaf_.VisitFireflyContacts(world,building,*cell,collect);
-            fruit_.VisitFireflyContacts(world,building,*cell,collect);
+            // A tile boundary is not a visibility boundary. At most nine
+            // cells can contain vegetation within the 7 m flight envelope.
+            for(int z=-1;z<=1;++z)for(int x=-1;x<=1;++x){
+                const TerritorialCatalog::Cell candidate{cell->x+x,cell->z+z};
+                if(!TerritorialCatalog::Valid(candidate))continue;
+                broadleaf_.VisitFireflyContacts(world,building,candidate,collect);
+                fruit_.VisitFireflyContacts(world,building,candidate,collect);
+            }
             flyContactTime_=now;
             // Retired flora must immediately retire its light and surface memory.
             const auto exists=[&](XMFLOAT3 anchor){
@@ -517,25 +522,20 @@ public:
         const auto forward=Unit(TransformDirection({0,0,1},basis));
         const auto right=Unit(TransformDirection({1,0,0},basis));
         const auto up=Unit(TransformDirection({0,1,0},basis));
-        const auto inCell=[&](XMFLOAT3 p){
-            return p.x>=bounds.left&&p.x<bounds.right&&p.z>=bounds.front&&p.z<bounds.back;
-        };
         const auto admission=[&](XMFLOAT3 p){
             const auto delta=Sub(p,head);const float r=Length(delta),z=Dot(delta,forward);
-            if(!inCell(p)||p.y<input.forestGroundY+.12f||r<1.8f||r>5.f)return 0.f;
-            const float margin=std::min({float(p.x-bounds.left),float(bounds.right-p.x),
-                                         float(p.z-bounds.front),float(bounds.back-p.z)});
-            const float edge=Fireflies::Smooth(0.f,.18f,margin);
+            if(p.y<input.forestGroundY+.12f||r<1.8f||r>7.f)return 0.f;
             const float view=Fireflies::Smooth(0.f,.15f,z)*
                 (1.f-Fireflies::Smooth(.52f,.70f,std::abs(Dot(delta,right))/std::max(.01f,z)))*
                 (1.f-Fireflies::Smooth(.38f,.58f,std::abs(Dot(delta,up))/std::max(.01f,z)));
             // Even at zero guidance, never light a point behind the player.
             const float nearFade=Fireflies::Smooth(1.8f,2.6f,r);
-            return edge*nearFade*view;
+            const float farFade=1.f-Fireflies::Smooth(6.f,7.f,r);
+            return nearFade*farFade*view;
         };
         const float memorySeconds=.001f*std::clamp(atmosphere_->fireflyMemoryMs,0.f,5000.f);
         const auto remember=[&](const FlyTrack& track){
-            if(memorySeconds<=0.f||!track.contact||std::abs(track.peak)<.05f||!inCell(track.surface))return;
+            if(memorySeconds<=0.f||!track.contact||std::abs(track.peak)<.05f||Length(Sub(track.surface,head))>7.2f)return;
             // Merge revisits of the same actual sampled surface, not screen pixels.
             for(auto& m:flyMemory_)if(std::abs(m.strength)>0.f&&Length(Sub(m.surface,track.surface))<.14f){
                 m={track.surface,now,track.peak};return;
@@ -553,8 +553,12 @@ public:
             const float coordinated=Fireflies::Smooth(0.f,duty/3.f,phase)*(1.f-Fireflies::Smooth(2.f*duty/3.f,duty,phase));
             const float pulse=std::lerp(std::abs(fly.flash),coordinated,atmosphere_->fireflyGuide);
             const bool lit=pulse>.0001f;
-            if(track.lit&&!lit){remember(track);track.peak=0.f;track.retargetAt=now;}
-            if(!track.initialized||(!lit&&(changed||now>=track.retargetAt))){
+            const bool finished=track.lit&&!lit;
+            if(finished){remember(track);track.peak=0.f;}
+            // Retain viable contacts through dark transit instead of chasing
+            // a new target every 200 ms before reaching the previous one.
+            if(now>=track.retargetAt&&(!track.initialized||(!lit&&
+                (finished||!track.contact||changed||admission(track.target)<=.05f)))){
                 track.retargetAt=now+.20;
                 // The only legal target is a sample of resident vegetation.
                 // Never substitute a head-relative flight, bare ground or a
@@ -562,12 +566,12 @@ public:
                 float best=1.e20f;XMFLOAT3 target{},surface{};
                 for(const auto anchor:flyContacts_){
                     const auto toward=Sub(head,anchor);const float distance=Length(toward);
-                    if(distance<2.05f||distance>5.1f||!inCell(anchor))continue;
+                    if(distance<2.05f||distance>7.1f)continue;
                     const auto p=Add(anchor,Scale(toward,.12f/distance));
                     const float visible=admission(p);
                     if(visible<=.05f)continue;
                     const auto delta=Sub(anchor,head);
-                    const float preferred=3.0f+1.6f*Fireflies::Unit(i*73u+17u);
+                    const float preferred=3.0f+2.5f*Fireflies::Unit(i*73u+17u);
                     const float lateral=Dot(delta,right)/distance;
                     const float band=.48f*std::sin(float(i)*2.399963f);
                     float score=std::abs(distance-preferred)+(1.f-visible)*2.f+
@@ -596,9 +600,10 @@ public:
                     if(!track.initialized){track.position=target;track.initialized=true;}
                 }else{track.contact=false;track.peak=0.f;}
             }
+            track.lit=lit;
             if(!track.initialized||!track.contact)continue;
-            // No teleport on tile crossings, even for dark flights. A track
-            // outside the new tile is invisible until it has flown inside.
+            // No teleport on tile crossings, even for dark flights. Visibility
+            // is evaluated in world space against distance and the head view.
             const auto goal=Add(track.target,Scale(track.grazing,.5f+.5f*float(std::sin(now*3.1+i*1.7))));
             const auto delta=Sub(goal,track.position);const float r=Length(delta);
             if(r>.0001f)track.position=Add(track.position,Scale(delta,std::min(1.f,3.f*dt/r)));
@@ -608,16 +613,15 @@ public:
             // vegetation's immediate skin. Small continuous grazing motion
             // while lit, with no camera-relative luminous orbit.
             const float touchDistance=Length(Sub(track.position,track.surface));
-            const float contactWeight=1.f-Fireflies::Smooth(.14f,.22f,touchDistance);
+            const float contactWeight=1.f-Fireflies::Smooth(.15f,.27f,touchDistance);
             const float strength=sign*pulse*visible*contactWeight;
             if(std::abs(strength)>std::abs(track.peak))track.peak=strength;
-            track.lit=lit;
             input.fireflyFlights[i]={track.position.x,track.position.y,track.position.z,strength};
         }
         if(memorySeconds<=0.f){flyMemory_={};return;}
         for(size_t i=0;i<flyMemory_.size();++i){
             auto& m=flyMemory_[i];const double age=now-m.time;
-            if(age<0.||age>=memorySeconds||!inCell(m.surface)||Length(Sub(m.surface,head))>5.2f){m={};continue;}
+            if(age<0.||age>=memorySeconds||Length(Sub(m.surface,head))>7.2f){m={};continue;}
             const float decay=1.f-float(age)/memorySeconds;
             input.fireflyMemory[i]={m.surface.x,m.surface.y,m.surface.z,m.strength*decay*decay};
         }
