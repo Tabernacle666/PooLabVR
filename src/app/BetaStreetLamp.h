@@ -4,6 +4,8 @@
 #include "Graphics.h"
 #include "WorldRegistry.h"
 #include "FiniteCut.h"
+#include "LaserSweep.h"
+#include <deque>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -63,10 +65,11 @@ class BetaStreetLamp {
     uint32_t matrixMaterial_{},lightId_{},bulbOff_{Invalid};
     std::vector<uint32_t> bulbMaterials_;
     bool lightDisconnected_{};
-    double bottomY_{},lastTick_{},lastCut_{};
+    double bottomY_{},lastTick_{};
     uint64_t strokeOwner_{};
-    Vec strokeHit_{};
-    double strokeTime_{};
+    LaserRay strokeRay_{};
+    struct Stroke {uint64_t owner{};LaserRay previous,current;};
+    std::deque<Stroke> strokes_;
     std::future<std::optional<Candidate>> worker_;
     std::optional<Candidate> pending_;
 
@@ -157,19 +160,73 @@ class BetaStreetLamp {
     }
     // Geometry work runs off the XR thread. Only intersected source solids
     // are rebuilt; untouched attachments keep their original native meshes.
-    static std::optional<Candidate> CutBody(Body source,Mesh brush,uint32_t matrix){
-        const auto brushBounds=LampCut::bounds(brush);
+    // Reuse the historical swept-beam convex hull and its kerf. Convert
+    // its supporting planes to closed BSP polygons in body-local metres.
+    static Mesh Brush(const Stroke& stroke,uint32_t material){
+        const auto sweep=MakeLaserSweep(stroke.previous,stroke.current,1.f);
+        if(sweep.count<4)return {};
+        struct Plane {Vec n;double w;};
+        std::vector<Plane> planes;
+        for(uint32_t i=0;i<sweep.count;++i){
+            const auto& p=sweep.planes[i];const Vec n{p.x,p.y,p.z};
+            const auto length=LampCut::norm(n);
+            if(length>1.e-8)planes.push_back({n*(1./length),double(p.w)/length});
+        }
+        // The hull coordinates are relative to sweep.center. All input
+        // rays are shortened by the historical kerf corner allowance.
+        constexpr double tol=2.e-6;
+        std::vector<Vec> corners;
+        for(size_t i=0;i<planes.size();++i)for(size_t j=i+1;j<planes.size();++j)
+            for(size_t k=j+1;k<planes.size();++k){
+                const auto& a=planes[i];const auto& b=planes[j];const auto& c=planes[k];
+                const auto bc=LampCut::cross(b.n,c.n);
+                const double det=LampCut::dot(a.n,bc);if(std::abs(det)<1.e-9)continue;
+                const auto v=(bc*a.w+LampCut::cross(c.n,a.n)*b.w+LampCut::cross(a.n,b.n)*c.w)*(1./det);
+                if(std::any_of(planes.begin(),planes.end(),[&](const Plane& p){return LampCut::dot(p.n,v)>p.w+tol;}))continue;
+                if(std::none_of(corners.begin(),corners.end(),[&](Vec q){return LampCut::norm(q-v)<tol;}))corners.push_back(v);
+            }
+        Mesh brush;
+        for(const auto& p:planes){
+            std::vector<Vec> face;Vec center{};
+            for(auto v:corners)if(std::abs(LampCut::dot(p.n,v)-p.w)<tol*2.){face.push_back(v);center=center+v;}
+            if(face.size()<3)continue;
+            center=center*(1./face.size());
+            const auto u=LampCut::unit(LampCut::cross(std::abs(p.n.y)<.8?Vec{0,1,0}:Vec{1,0,0},p.n));
+            const auto v=LampCut::cross(p.n,u);
+            std::sort(face.begin(),face.end(),[&](Vec a,Vec b){
+                a=a-center;b=b-center;
+                return std::atan2(LampCut::dot(a,v),LampCut::dot(a,u))<std::atan2(LampCut::dot(b,v),LampCut::dot(b,u));
+            });
+            std::vector<LampCut::Vertex> poly;
+            for(auto q:face){q=q+V(sweep.center);poly.push_back({q,p.n,LampCut::dot(q,u),LampCut::dot(q,v)});}
+            try{brush.emplace_back(std::move(poly),material);}catch(const std::invalid_argument&){}
+        }
+        if(brush.size()<4||LampCut::volume(brush)<=1.e-10)return {};
+        return brush;
+    }
+    static std::optional<Candidate> CutBody(Body source,std::vector<Stroke> strokes,uint32_t matrix){
+        struct Tool {Mesh mesh;Bounds bounds;};
+        std::vector<Tool> tools;
+        for(const auto& stroke:strokes){
+            auto brush=Brush(stroke,matrix);
+            if(!brush.empty()){auto bounds=LampCut::bounds(brush);tools.push_back({std::move(brush),bounds});}
+        }
+        if(tools.empty())return {};
         std::vector<Solid> pieces;
         bool changed=false,split=false;
         for(auto& solid:source.solids){
             solid.splitAnchor=false;
-            if(!solid.bounds.overlaps(brushBounds)){
+            if(std::none_of(tools.begin(),tools.end(),[&](const Tool& t){return solid.bounds.overlaps(t.bounds);})){
                 pieces.push_back(std::move(solid));continue;
             }
             const auto oldVolume=solid.volume;
             // Open or non-solid surfaces cannot safely produce a closed cap.
             if(oldVolume<=1.e-10){pieces.push_back(std::move(solid));continue;}
-            auto result=LampCut::subtract(*solid.geometry,brush,matrix);
+            Mesh result=*solid.geometry;
+            for(const auto& tool:tools){
+                if(result.empty())break;
+                if(solid.bounds.overlaps(tool.bounds))result=LampCut::subtract(result,tool.mesh,matrix);
+            }
             const auto newVolume=LampCut::volume(result);
             const double tolerance=std::max(1.e-10,oldVolume*1.e-8);
             if(newVolume< -tolerance)throw std::runtime_error("invalid negative cut volume");
@@ -200,7 +257,7 @@ class BetaStreetLamp {
         std::vector<size_t> parent(pieces.size());std::iota(parent.begin(),parent.end(),0);
         const auto root=[&](size_t i){while(parent[i]!=i){parent[i]=parent[parent[i]];i=parent[i];}return i;};
         if(split)for(size_t i=0;i<pieces.size();++i)for(size_t j=i+1;j<pieces.size();++j)
-            if(pieces[i].bounds.overlaps(pieces[j].bounds,.0015))parent[root(j)]=root(i);
+            if(!pieces[i].splitAnchor&&!pieces[j].splitAnchor&&pieces[i].bounds.overlaps(pieces[j].bounds,.0015))parent[root(j)]=root(i);
         if(!split)for(size_t i=1;i<pieces.size();++i)parent[i]=0;
         // A detached screw or bulb that was not itself sectioned remains
         // attached to the nearest resulting cut component.
@@ -285,6 +342,8 @@ class BetaStreetLamp {
         // The local stroke remains continuous across a partial edit of the
         // same body, but a separation invalidates its previous ownership.
         if(strokeOwner_==identity)strokeOwner_=separated?0:candidate.children.front().identity;
+        if(separated)std::erase_if(strokes_,[&](const Stroke& stroke){return stroke.owner==identity;});
+        else for(auto& stroke:strokes_)if(stroke.owner==identity)stroke.owner=candidate.children.front().identity;
         std::erase_if(bodies_,[&](const Body& b){return b.identity==identity;});
         for(auto& child:candidate.children)bodies_.push_back(std::move(child));
         for(auto mesh:retired)graphics.ReleaseRuntimeMesh(mesh);
@@ -423,6 +482,20 @@ public:
     }
     size_t BodyCount()const noexcept{return bodies_.size();}
     void EndLaser(){strokeOwner_=0;}
+    void StartWork(){
+        if(worker_.valid()||pending_||strokes_.empty())return;
+        const auto owner=strokes_.front().owner;
+        auto* target=Find(owner);
+        if(!target){strokes_.pop_front();return;}
+        std::vector<Stroke> batch;
+        while(!strokes_.empty()&&strokes_.front().owner==owner&&batch.size()<8u){
+            batch.push_back(strokes_.front());strokes_.pop_front();
+        }
+        Body snapshot=*target;
+        worker_=std::async(std::launch::async,[snapshot=std::move(snapshot),batch=std::move(batch),material=matrixMaterial_]()mutable{
+            return CutBody(std::move(snapshot),std::move(batch),material);
+        });
+    }
     bool Laser(LaserRay& ray,BuildingCampus& campus,double solarTime,double time){
         const auto planet=solarTime>=0.?SolarBodyToCosmos(0,SolarBody(0,solarTime)):XMMatrixIdentity();
         const auto inv=XMMatrixInverse(nullptr,planet);
@@ -432,37 +505,33 @@ public:
         if(!target||campus.LaserOccluded(a,b,float(nearest))){EndLaser();return false;}
         const auto hit=Add(a,Scale(Sub(b,a),float(nearest)));ray.end=TransformPoint(hit,planet);
         const auto local=XMMatrixInverse(nullptr,Matrix(target->pose));
-        const auto origin=V(TransformPoint(a,local)),end=V(TransformPoint(b,local)),point=V(TransformPoint(hit,local));
-        const auto z=LampCut::unit(end-origin);
-        if(worker_.valid()||pending_||time-lastCut_<.075)return true;
-        // A finite bite starts just outside the struck surface and advances
-        // a few centimetres. A held beam can deepen the real cavity. An
-        // across-surface gesture sweeps only the same body-local target.
-        Vec travel{};
-        if(strokeOwner_==target->identity&&time-strokeTime_<.35){
-            travel=point-strokeHit_;travel=travel-z*LampCut::dot(travel,z);
-            if(LampCut::norm(travel)>.12)travel={};
+        const auto origin=TransformPoint(a,local),end=TransformPoint(b,local);
+        const auto delta=Sub(end,origin);
+        const float reach=std::min(5.f,Length(delta));
+        if(reach<=.03f)return true;
+        const auto direction=Unit(delta);
+        // The cut extends through the first body, not just 35 mm into
+        // its surface. The 28.3 mm diagonal kerf margin keeps the complete
+        // sweep inside the five metre reach. No other body is modified.
+        const LaserRay current{origin,Add(origin,Scale(direction,reach-.03f))};
+        const bool continuous=strokeOwner_==target->identity;
+        if(continuous){
+            const auto oldDirection=Unit(Sub(strokeRay_.end,strokeRay_.origin));
+            const auto motion=Add(Sub(current.origin,strokeRay_.origin),Scale(Sub(direction,oldDirection),float(nearest)*reach));
+            if(Length(motion)<.004f&&Length(Sub(current.origin,strokeRay_.origin))<.004f)return true;
         }
-        const double span=LampCut::norm(travel);
-        auto x=span>.001?LampCut::unit(travel):LampCut::unit(LampCut::cross(std::abs(z.y)<.8?Vec{0,1,0}:Vec{1,0,0},z));
-        const auto y=LampCut::unit(LampCut::cross(z,x));
-        constexpr double kerf=.012,back=.004;
-        const double available=std::min(5.,LampCut::norm(end-origin))-LampCut::norm(point-origin)-span-2.*kerf;
-        const double depth=std::min(.035,available);
-        if(depth<=.001||LampCut::norm(x)<.5)return true;
-        const auto center=point-travel*.5+z*((depth-back)*.5);
-        auto brush=LampCut::box(center,{kerf+span*.5,kerf,(depth+back)*.5},x,y,z,matrixMaterial_);
-        // Also check every actual brush corner against the emitted range.
-        const double reach=std::min(5.,LampCut::norm(end-origin));
-        for(const auto& face:brush)for(const auto& v:face.vertices)
-            if(LampCut::norm(v.p-origin)>reach+1.e-6)return true;
-        lastCut_=strokeTime_=time;strokeOwner_=target->identity;strokeHit_=point;
-        Body snapshot=*target;
-        worker_=std::async(std::launch::async,[snapshot=std::move(snapshot),brush=std::move(brush),material=matrixMaterial_]()mutable{
-            return CutBody(std::move(snapshot),std::move(brush),material);
-        });
+        const LaserRay previous=continuous?strokeRay_:current;
+        // Capture every meaningful gesture even during GPU publication.
+        // Bound backlog without drawing a fictitious line across missed input.
+        if(strokes_.size()<256u){
+            strokes_.push_back({target->identity,previous,current});
+            strokeOwner_=target->identity;strokeRay_=current;
+        }else{
+            EndLaser();DiagnosticLine("lamp_cut=stroke_backlog_full\r\n");
+        }
+        StartWork();
         return true;
     }
-    void Tick(Graphics& graphics,double time){Physics(time);AdvancePublication(graphics,time);}
+    void Tick(Graphics& graphics,double time){Physics(time);AdvancePublication(graphics,time);StartWork();}
 };
 }
