@@ -114,3 +114,7 @@ Références : [PLAN_ORBIT_MKII.md](PLAN_ORBIT_MKII.md), MICRO-01 à 04, MICRO-T
 - [ ] E-069 Diagnostic optique : vérifier les 3 modes EMISSIF/PBR/PBR+DXR et coût par famille ; SER-02 visuellement accepté sans gain constaté. SER micro non implémenté : ne déplacer vers RayGen que si les mesures le justifient. Conserver BETA/LEAN/FREEPLAY, objectif 72 Hz, validation visuelle du créateur au même niveau que télémétrie.
 
 Aucun arc narratif, portail, nouveau POC ou effet de téléportation n'est autorisé par cette liste. Le caractère troublant de la nuit noire repose d'abord sur l'expérience audiovisuelle de la forêt existante.
+
+## P10 — Canopée continue et voyage aérien
+
+- [ ] E-070 CANOPY — [PLAN_CANOPY_INTEGRATION.md](PLAN_CANOPY_INTEGRATION.md) : coupler étendue selon altitude, détail décroissant des feuilles et retrait distant du bois sans casser les identités MG2 ; réinvestir les gains dans la couverture, puis représentation collective et extension vers 20 × 20 km (400 km²). CANOPY-01 en premier ; plan publié, moteur non modifié.
