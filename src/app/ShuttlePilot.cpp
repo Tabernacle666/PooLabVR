@@ -32,6 +32,17 @@ XMFLOAT3 SeatEye(float position) noexcept {
     eye.y+=(position-SeatReference)*SeatStepMetres;
     return eye;
 }
+// The cabin's +X is forward; OpenXR's application pose +Z is forward.
+// Only the heading is calibrated, never the user's physical pitch/roll.
+XMMATRIX CockpitAnchor(const Pose& head,float seatPosition) noexcept {
+    const auto direction=TransformDirection({0.f,0.f,1.f},Matrix(head));
+    const auto right=TransformDirection({1.f,0.f,0.f},Matrix(head));
+    const float yaw=std::hypot(direction.x,direction.z)>.001f?
+        std::atan2(direction.x,direction.z):std::atan2(-right.z,right.x);
+    const auto rotation=XMMatrixRotationY(yaw-XM_PIDIV2);
+    const auto origin=Sub(head.p,TransformDirection(SeatEye(seatPosition),rotation));
+    return rotation*XMMatrixTranslation(origin.x,origin.y,origin.z);
+}
 constexpr int FanRpmStep=50;
 
 // The right-handed propulsion frame is X forward, Y left, Z up.
@@ -164,13 +175,9 @@ void ShuttlePilot::OverwriteFactory(){
 }
 
 void ShuttlePilot::Board(const Pose& head) {
-    const auto direction=TransformDirection({0.f,0.f,1.f},Matrix(head));
-    const float yaw=std::atan2(direction.x,direction.z);
-    const auto rotation=XMMatrixRotationY(yaw-XM_PIDIV2);
     seatPosition_=float(seat_);
-    const auto eye=SeatEye(seatPosition_);
-    const auto origin=Sub(head.p,TransformDirection(eye,rotation));
-    XMStoreFloat4x4(&modelToTracking_,rotation*XMMatrixTranslation(origin.x,origin.y,origin.z));
+    XMStoreFloat4x4(&modelToTracking_,CockpitAnchor(head,seatPosition_));
+    cockpitCalibrationPending_=false;neutralPending_={};
     occupied_=true;CancelBeam();beamValid_=false;cruiseLevel_=cruiseBoost_=false;cruiseStableSeconds_=0.;optionPage_=OptionPage::Travel;
     map_.periodSeconds=Vaisseaux::Lunaire::MapPeriodSeconds;
     exitArmed_=false;
@@ -188,6 +195,7 @@ void ShuttlePilot::Board(const Pose& head) {
 }
 
 void ShuttlePilot::Leave() {
+    cockpitCalibrationPending_=false;neutralPending_={};
     occupied_=avionics_=false;CancelBeam();beamValid_=false;cruiseLevel_=cruiseBoost_=false;cruiseStableSeconds_=0.;
     wake_.Clear();ClearCondensation();freeAttitude_=false;
     dustTravel_=0.f;
@@ -256,7 +264,15 @@ void ShuttlePilot::AdjustSettings(const FrameInput& input,const VrInputActions& 
     }
     if(!input.Pressed(actions.shuttleCalibrate,0u))return;
     if(setting_==Setting::Calibrate){
-        ResetNeutral(false);
+        // Explicit calibration is a cockpit/controls re-anchor, not an
+        // ignition restart. Keep all existing propulsion state and velocity.
+        cockpitCalibrationPending_=true;
+        const auto& hands=input.State(actions.handPose).pose;
+        for(uint32_t hand=0;hand<2;++hand){
+            neutralPending_[hand]=!hands[hand].tracked;
+            if(hands[hand].tracked)neutral_[hand]=hands[hand].pose;
+        }
+        demand_={};brake_={};
         menuChanged_=true;
     }else if(factoryReady_){
         const size_t selected=size_t(setting_);
@@ -488,7 +504,8 @@ void ShuttlePilot::ReadUnified(const FrameInput& input,const Pose* raw,const VrI
     // does not affect power or ownership.
     demand_.powered=hands[0].tracked||hands[1].tracked;
     for(uint32_t hand=0;hand<2;++hand){
-        demand_.hands[hand]=freeAttitude_?Vaisseaux::HandDemand{}:HandAxes(hands[hand],hand);
+        if(neutralPending_[hand]&&hands[hand].tracked){neutral_[hand]=hands[hand].pose;neutralPending_[hand]=false;}
+        demand_.hands[hand]=freeAttitude_||cockpitCalibrationPending_?Vaisseaux::HandDemand{}:HandAxes(hands[hand],hand);
         if(hands[hand].tracked){
             const float dead=.01f*float(deadZone_);
             brake_[hand]=std::clamp((input.Analog(actions.shuttleBrake,hand)-dead)/(1.f-dead),0.f,1.f);
@@ -740,6 +757,23 @@ void ShuttlePilot::Crossed(std::span<const MembraneCrossing> crossings) {
     }
 }
 
+bool ShuttlePilot::ApplyCockpitCalibration(SolarPassage& passage,const Pose& previous,const Pose& current){
+    if(!cockpitCalibrationPending_||!Active()||!SeatReached())return false;
+    // Preserve H = modelToTracking * trackingToFrame exactly. Change the
+    // tracking basis instead of translating/rotating the actual airframe.
+    const auto hull=XMLoadFloat4x4(&modelToTracking_)*passage.TrackingToFrame(previous);
+    const auto anchor=CockpitAnchor(current,float(seat_));
+    const auto tracking=XMMatrixInverse(nullptr,anchor)*hull;
+    if(!ValidShuttleRoot(hull)||!ValidShuttleRoot(anchor)||!ValidShuttleRoot(tracking))return false;
+    XMStoreFloat4x4(&modelToTracking_,anchor);
+    seatPosition_=float(seat_);
+    passage.SetTrackingToFrame(tracking,current);
+    cockpitCalibrationPending_=false;
+    // Hand neutral is in raw tracking space, which was not changed here.
+    // Retain power, brakes, world velocity, angular velocity and seeker aim.
+    const bool powered=demand_.powered;demand_={};demand_.powered=powered;
+    return true;
+}
 void ShuttlePilot::Reanchor(const Pose& previous,const Pose& head) {
     if(!Active())return;
     const auto change=XMMatrixInverse(nullptr,Matrix(previous))*Matrix(head);

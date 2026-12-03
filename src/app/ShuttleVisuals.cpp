@@ -19,12 +19,6 @@ constexpr uint32_t FirstFlameId=FirstId+0x10000u;
 constexpr uint32_t FirstWakeId=FirstId+0x20000u;
 constexpr uint32_t FirstTrimId=FirstId+0x30000u,FirstRoofLampId=FirstId+0x31000u,FirstCanopyId=FirstId+0x32000u;
 
-XMMATRIX At(XMFLOAT3 target,FXMMATRIX base) {
-    auto model=base;
-    model.r[3]=XMVectorSet(target.x,target.y,target.z,1.f);
-    return model;
-}
-
 XMMATRIX WakeBillboard(XMFLOAT3 position,XMFLOAT3 direction,const Pose& viewer,float width,float length) {
     const auto normal=Unit(Sub(position,viewer.p));
     auto up=Sub(direction,Scale(normal,Dot(direction,normal)));
@@ -41,14 +35,6 @@ XMMATRIX WakeBillboard(XMFLOAT3 position,XMFLOAT3 direction,const Pose& viewer,f
     XMStoreFloat3(&side,XMVector3Cross(XMLoadFloat3(&normal),XMLoadFloat3(&up)));
     return XMMatrixSet(normal.x,normal.y,normal.z,0,up.x*length,up.y*length,up.z*length,0,
         side.x*width,side.y*width,side.z*width,0,position.x,position.y,position.z,1);
-}
-
-XMMATRIX HandModel(XMFLOAT3 palm,XMFLOAT3 angles,FXMMATRIX root) {
-    // Keep the palm position and draw the handle upright at its calibrated rest pose.
-    constexpr XMFLOAT3 center{-.004f,.193f,0.f};
-    return XMMatrixTranslation(-center.x,-center.y,-center.z)*
-           XMMatrixRotationY(angles.z)*XMMatrixRotationZ(-angles.x)*
-           XMMatrixRotationX(angles.y)*At(palm,root);
 }
 
 RenderObject MakeSpeedDust(SceneData& scene) {
@@ -441,11 +427,6 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
             }
     }
 
-    const auto& hands=input.State(actions.handPose).pose;
-    std::array<XMFLOAT4X4,2> handles{};
-    if(occupied)for(uint32_t hand=0;hand<2;++hand)if(hands[hand].tracked)
-        XMStoreFloat4x4(&handles[hand],HandModel(hands[hand].pose.p,pilot.HandleAngles(hand),root));
-
     std::array<XMFLOAT4X4,ShuttleLayout::Parts.size()> transforms;
     XMFLOAT4X4 nav{};
     bool mapVisible=false;
@@ -483,17 +464,32 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
                     model=XMMatrixRotationX(-float(pilot.Loads()[slot].pitchRad)*float(sign))*model;break;
                 }
                 case Motion::Pedestal:
-                    if(hands[slot].tracked)
-                        model=At(FromMatrix(XMLoadFloat4x4(&handles[slot])).p,model);
+                    // The mechanical base belongs to the cockpit, not to
+                    // the controller's absolute physical position.
                     break;
-                case Motion::Grip:
-                    if(hands[slot].tracked)model=XMLoadFloat4x4(&handles[slot]);
+                case Motion::Grip:{
+                    const auto angle=pilot.HandleAngles(slot);
+                    model=XMMatrixRotationY(angle.z)*model;
                     break;
+                }
                 case Motion::Brake:
                     model=XMMatrixRotationX((slot==0u?1.f:-1.f)*pilot.Brake(slot)*.85f)*model;break;
                 case Motion::Panel:
                     if(slot==0u){XMStoreFloat4x4(&nav,model);mapVisible=true;}break;
                 default:break;
+            }
+        }
+        if(occupied){
+            // The two catalog gimbal stages directly follow the normalized
+            // pilot demands. All descendants share the same fixed pedestal.
+            // These indices are the COMMANDE_G/D AVANT_ARRIERE and LATERAL
+            // nodes in ShuttleLayout::Parts, not world-space offsets.
+            if(i==121u||i==131u){
+                const auto angles=pilot.HandleAngles(i==121u?0u:1u);
+                model=XMMatrixRotationZ(-angles.x)*model;
+            }else if(i==123u||i==133u){
+                const auto angles=pilot.HandleAngles(i==123u?0u:1u);
+                model=XMMatrixRotationX(angles.y)*model;
             }
         }
         XMStoreFloat4x4(&transforms[i],model);

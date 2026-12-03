@@ -89,6 +89,7 @@ public:
     VrTravel Advance(double seconds,SolarPassage& passage,const Pose& previousHead);
     void Crossed(std::span<const MembraneCrossing>);
     void Reanchor(const Pose& previous,const Pose& head);
+    bool ApplyCockpitCalibration(SolarPassage&,const Pose& previous,const Pose& current);
     void Publish(FXMMATRIX trackingToWorld,const FrameInput&);
     bool Active() const noexcept {return occupied_;}
     bool Ready() const noexcept {return power_==Power::Running;}
@@ -158,6 +159,8 @@ private:
     int64_t alignedSince_{},exitHeldSince_{},lastSample_{};
     XMFLOAT4X4 modelToTracking_{},modelToWorld_{};
     std::array<Pose,2> neutral_{};
+    std::array<bool,2> neutralPending_{};
+    bool cockpitCalibrationPending_{};
     std::array<int,2> offset_{};
     int deadZone_{10};
     int reactorLimit_{100},fanRpmSteps_{77},fanRiseTenths_{8},seat_{5};

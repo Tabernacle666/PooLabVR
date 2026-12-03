@@ -178,6 +178,20 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
         input.trackingRevision=trackingRevision_;
         return;
     }
+    if(raw&&aboard&&anchored_&&!boardShuttle&&input.focused&&
+       shuttle_->ApplyCockpitCalibration(solarPassage_,lastSolarRaw_,*raw)){
+        // Calibration is an intentional tracking discontinuity. Publish
+        // immediately; do not integrate the raw head delta a second time.
+        solarPassage_.Publish(*raw,input,trackingToWorld);
+        shuttle_->Publish(XMLoadFloat4x4(&trackingToWorld),input);
+        shuttle_->WriteCondensation(input);
+        lastSolarRaw_=*raw;lastSolarTime_=input.solarTime;
+        locomotionTime_=input.targetDisplayTime;locomotionFocused_=input.focused;
+        trackingContinuous_=input.focused;
+        initialPosePending_=anchorPending_=solarRecenterPending_=false;
+        input.trackingRevision=++trackingRevision_;
+        return;
+    }
     const auto move=input.Vector(StandardVrActions().move);
     if(move.x==0.f&&move.y==0.f)solarEntryBrake_=false;
     if(raw){
