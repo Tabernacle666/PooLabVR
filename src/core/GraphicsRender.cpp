@@ -132,11 +132,20 @@ float Halton(uint32_t index,uint32_t base){
         PublishFrameObjects(f);
         auto& xr=outputFrame;
         const double lightTime=xr.input.skyTime>=0.?xr.input.skyTime:xr.input.solarTime;
-        const auto sun=solarSystem?OasisSunPosition(std::max(0.,lightTime)):XMFLOAT3{};
-
         const bool sphereProxy=false;
         auto atmosphere=SphereAtmosphere(0u);
         if(solarSystem){atmosphere.radius=0.f;atmosphere.density=0.f;atmosphere.membrane=false;}
+        // The orbital sun cannot be assumed above the flat territorial datum.
+        // Review uses an explicit overhead source with the same angular size
+        // and centre irradiance as the analytic source.
+        const bool reviewSun=solarSystem&&atmosphere.mg2ReviewSun;
+        const float reviewDistance=40000.f;
+        const float sunScale=reviewSun?reviewDistance/OasisOrbitRadius:1.f;
+        const float sunPower=SunPower*sunScale*sunScale;
+        const float sunRadius=SunRadius*sunScale;
+        const float sunRange=reviewSun?reviewDistance+15000.f:SunLightRange;
+        const auto sun=reviewSun?Add(atmosphere.center,{0.f,reviewDistance,0.f}):
+            solarSystem?OasisSunPosition(std::max(0.,lightTime)):XMFLOAT3{};
         const auto sceneSun=sun;
         const bool betaSky=solarSystem&&atmosphere.betaDayNight;
         const auto sunOffset=Sub(sun,atmosphere.center);
@@ -185,7 +194,7 @@ float Halton(uint32_t index,uint32_t base){
             if(coreSceneWork){
                 if(solarSystem&&solarLightActive){
                     SceneLight light{};
-                    light.position=sceneSun;light.radius=SunLightRange;light.color=SunColor;light.power=SunPower*daylight;
+                    light.position=sceneSun;light.radius=sunRange;light.color=SunColor;light.power=sunPower*daylight;
                     light.id=0x70000000u;light.flags=sphereProxy?0u:1u|4u;
                     globalSun=light;
                 }else if(betaSky&&moon>0.f){
@@ -634,7 +643,7 @@ float Halton(uint32_t index,uint32_t base){
         }
         if(solarSystem){
             c.sphereScene.z=1u; // fixed native world, not orbital instance transforms
-            c.solarSun={sun.x,sun.y,sun.z,solarLightActive?SunRadius:0.f};
+            c.solarSun={sun.x,sun.y,sun.z,solarLightActive?sunRadius:0.f};
             c.solarOrientation={0.f,0.f,0.f,1.f};
         }
         if(tileCatalog){
@@ -840,8 +849,8 @@ float Halton(uint32_t index,uint32_t base){
         };
         if(solarSystem){
             // Same physical solar light as the native terrain and buildings.
-            c.atmosphereLight={sceneSun.x,sceneSun.y,sceneSun.z,solarLightActive?SunLightRange:0.f};
-            c.atmosphereEmission={SunColor.x,SunColor.y,SunColor.z,SunPower*daylight};
+            c.atmosphereLight={sceneSun.x,sceneSun.y,sceneSun.z,solarLightActive?sunRange:0.f};
+            c.atmosphereEmission={SunColor.x,SunColor.y,SunColor.z,sunPower*daylight};
             if(betaSky&&moon>0.f){
                 c.atmosphereLight={lunarPosition.x,lunarPosition.y,lunarPosition.z,SunLightRange};
                 c.atmosphereEmission={lunarColor.x,lunarColor.y,lunarColor.z,lunarPower};

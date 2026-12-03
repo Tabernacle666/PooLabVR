@@ -186,7 +186,7 @@ void MeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_ViewID,
             inst.rotation));
         verts[vertex].uv=v.uv*InstanceSurfaceUVScale(inst);verts[vertex].uv1=v.uv1;
         verts[vertex].material=inst.material;verts[vertex].view=view;verts[vertex].receiver=inst.id;
-        verts[vertex].forestTint=ForestGreenFactor(inst,restWorld);
+        verts[vertex].forestTint=ForestGreenFactor(inst,restWorld,v.uv1);
 #if OASIS_SHUTTLE_CRT
         verts[vertex].crt=(inst.flags&ShuttleCrtFlag)!=0u?inst.visualData:0u;
 #endif

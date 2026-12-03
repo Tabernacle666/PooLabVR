@@ -649,7 +649,7 @@ float3 Hologram(float2 uv){
     SamplerState linearClamp=SamplerDescriptorHeap[2];
     float2 intensity=plate.SampleLevel(linearClamp,uv,0.f);
     const bool shell=shellMeta.x!=0u&&(features.w&6u)==0u;
-    if(shell&&p.y<224.f&&((p.x>=181.f&&p.x<476.f&&!ShellDial())||(p.x>=478.f&&shellContext.x!=0u)))intensity=0.f;
+    if(shell&&p.y<224.f&&((p.x>=181.f&&p.x<476.f&&!ShellDial())||(p.x>=478.f&&(shellContext.x!=0u||shellRight[0].x!=0u))))intensity=0.f;
     float3 color=float3(.007f,.025f,.016f)*(1.f-.10f*cos(p.y*Pi));
     color+=phosphor*(intensity.x+.05f*saturate(1.f-length(uv-.5f)))+amber*intensity.y;
 

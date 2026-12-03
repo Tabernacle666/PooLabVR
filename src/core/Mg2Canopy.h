@@ -174,9 +174,16 @@ inline bool Fit(const std::vector<Card>& cards,std::span<const uint32_t> ids,
         h>along||w>across||radius>support)return false;
     const auto a=Sub(center,Scale(axis,h)),b=Add(center,Scale(axis,h));
     const auto s=Scale(side,w);
+    // Carry source UV1 attributes through a merged card. Territory sources
+    // use UV1 for pigment; their OMM and albedo continue to use UV0.
+    XMFLOAT2 secondary{};
+    for(auto id:ids)for(const auto& v:cards[id].vertices){
+        const float weight=float(double(cards[id].area)/(4.*area));
+        secondary.x+=v.uv1.x*weight;secondary.y+=v.uv1.y*weight;
+    }
     proxy=Describe({{
-        {Sub(a,s),normal,{0,0},{}},{Add(a,s),normal,{1,0},{}},
-        {Add(b,s),normal,{1,1},{}},{Sub(b,s),normal,{0,1},{}}
+        {Sub(a,s),normal,{0,0},secondary},{Add(a,s),normal,{1,0},secondary},
+        {Add(b,s),normal,{1,1},secondary},{Sub(b,s),normal,{0,1},secondary}
     }});
     if(!(proxy.area>0.f)||!std::isfinite(proxy.area)||
         std::abs(double(proxy.area)/area-1.)>1.e-4)return false;

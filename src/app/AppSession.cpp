@@ -2154,7 +2154,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     wchar_t betaNightValue[4]{};
     const bool betaNight=betaMode&&GetEnvironmentVariableW(L"OASIS_BETA_NIGHT",betaNightValue,4u)==1u&&betaNightValue[0]==L'1';
     wchar_t betaSunValue[4]{};
-    const bool betaSun=betaMode&&!betaNight&&GetEnvironmentVariableW(L"OASIS_BETA_SUN",betaSunValue,4u)==1u&&betaSunValue[0]==L'1';
+    const bool betaSun=mg2Review||(betaMode&&!betaNight&&GetEnvironmentVariableW(L"OASIS_BETA_SUN",betaSunValue,4u)==1u&&betaSunValue[0]==L'1');
     const bool benchTest=IsBench(LaunchSessionMode());
     const bool coolpritTest=LaunchSessionMode()==SessionMode::Coolprit;
     const bool chokepointTest=LaunchSessionMode()==SessionMode::Chokepoint;
@@ -2242,7 +2242,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             atmosphere.forestFog=atmosphere.forestDew=atmosphere.forestInsects=0.f;
             atmosphere.weatherRain=atmosphere.weatherSnow=atmosphere.weatherIntensity=0.f;
             atmosphere.mg2PixelError=1.1f;
-            DiagnosticLine("mg2_territory phase=01 reference_radius_m=112 collective_parent=pending\r\n");
+            atmosphere.mg2ReviewSun=true;
+            DiagnosticLine("mg2_territory phase=02 continental_collective=building\r\n");
         }
         terrFlora->ConfigureFreeplay(atmosphere);
         shuttle.SetFlightWeather(atmosphere.center.y,Weather::EffectiveIntensity(atmosphere.weatherIntensity,0.),atmosphere.weatherRain,0.);
@@ -2345,7 +2346,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(betaSpawn){
         // Publish the initial territory before Configure/first stereo image.
         world.SetViewer(betaSpawn->p.x,betaSpawn->p.z);
-        if(mg2Review)terrFlora->UpdateMg2Review(world,*building,betaSpawn->p);
+        if(mg2Review)terrFlora->InstallMg2Territory(scene,world,*building,[]{MarkDiagnosticStartupProgress();});
         else terrFlora->UpdateFreeplay(world,*building,betaSpawn->p);
     }
     MarkDiagnosticStartupProgress();
@@ -2923,8 +2924,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             terrFlora->Update(world,*building,frame.input.head.p,frame.input.farClipMeters,terrPhases[terrPhase].flora,terrPhases[terrPhase].fruit);
             if(!campusActive&&world.Count()!=1u+terrFlora->Routes())Fail("TERR benchmark ground/flora route isolation");
         }
-        if(mg2Review&&!exitInitiated)terrFlora->UpdateMg2Review(world,*building,frame.input.head.p);
-        else if(betaMode&&!exitInitiated){
+        // Collective source routes do not follow the player; MG2 owns the cut.
+        if(betaMode&&!mg2Review&&!exitInitiated){
             const auto mg2=graphics.GetMg2ClusterStatus();
             const auto renderState=graphics.GetRenderingState();
             terrFlora->UpdateFreeplay(world,*building,frame.input.head.p,mg2.floraRevision,

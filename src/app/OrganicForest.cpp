@@ -953,6 +953,35 @@ FarCanopySources BuildFarCanopySources(SceneData& scene){
     DiagnosticLine(line);
     return result;
 }
+WorldObject BuildTerritoryCrownBlock(SceneData& scene,uint32_t material,
+                                    std::span<const TerritoryCrown> crowns){
+    if(crowns.empty())Fail("MG2 TERRITORY empty crown block");
+    Triangles g;
+    g.vertices.reserve(crowns.size()*8u);g.indices.reserve(crowns.size()*12u);
+    for(const auto& c:crowns){
+        // Two stationary, intersecting foliage supports. Derive their size
+        // from the canonical crown bounds, not a distance/altitude curve.
+        // One nearly horizontal surface preserves aerial cover; one inclined
+        // surface preserves oblique silhouettes. These are coarse source
+        // cards; A08/A10 may subsequently aggregate across specimens.
+        for(unsigned j=0;j<2u;++j){
+            const float a=c.yaw+float(j)*Pi*.5f;
+            const auto side=Radial(a+Pi*.5f);
+            const auto horizontal=Radial(a);
+            const float r=std::max(.01f,std::hypot(c.half.x*horizontal.x,c.half.z*horizontal.z));
+            const float w=std::max(.01f,std::hypot(c.half.x*side.x,c.half.z*side.z));
+            const float rise=j?c.half.y:.22f*c.half.y;
+            const auto half=Add(Scale(horizontal,r),{0.f,rise,0.f});
+            const auto base=g.vertices.size();
+            g.Sprig(Sub(c.center,half),Add(c.center,half),side,w);
+            for(size_t k=base;k<g.vertices.size();++k)g.vertices[k].uv1=c.pigment;
+        }
+    }
+    auto part=AppendGeometry(scene,CookMesh(std::move(g)),material);
+    part.flags|=OASIS_INSTANCE_TERRITORY_CROWN;
+    part.tileLayer=ExpansionCanopyTileLayer;
+    return part;
+}
 FernCoverSources BuildFernCoverSources(SceneData& scene){
     FernCoverSources result{};
     const XMFLOAT3 color{.12f,.29f,.065f};

@@ -350,6 +350,72 @@ public:
         if(contactSamples)farCanopy_=BuildFarCanopySources(scene);
         prepared_=true;
     }
+    // Build once, before DX12 configuration, from the same TreeAt catalogue
+    // used by detailed BETA. 250m local blocks are source partitioning, not LOD
+    // boundaries. Every block remains registered; MG2 alone selects its cut.
+    template<class Progress> void InstallMg2Territory(SceneData& scene,WorldRegistry& world,
+                                    const BuildingCampus& building,Progress&& progress){
+        if(fruit_||!prepared_||!farCanopy_)Fail("MG2 TERRITORY source unavailable");
+        constexpr int ParcelCells=250,BlockCells=25;
+        static_assert(TerritorialCatalog::CellsPerSide==4*ParcelCells&&ParcelCells%BlockCells==0);
+        const auto& cat=building.Territory();
+        const auto domain=cat.Domain();
+        struct CrownBounds {XMFLOAT3 center,half;};
+        std::vector<CrownBounds> bounds;bounds.reserve(trees_.size());
+        for(const auto& model:trees_){
+            const auto range=scene.meshes.ranges.at(model.parts[1].mesh);
+            XMFLOAT3 lo{1.e20f,1.e20f,1.e20f},hi{-1.e20f,-1.e20f,-1.e20f};
+            for(uint32_t i=0;i<range.vertexCount;++i){
+                const auto p=scene.meshes.vertices.at(range.firstVertex+i).position;
+                lo={std::min(lo.x,p.x),std::min(lo.y,p.y),std::min(lo.z,p.z)};
+                hi={std::max(hi.x,p.x),std::max(hi.y,p.y),std::max(hi.z,p.z)};
+            }
+            if(!range.vertexCount)Fail("MG2 TERRITORY canonical crown empty");
+            bounds.push_back({Scale(Add(lo,hi),.5f),Scale(Sub(hi,lo),.5f)});
+        }
+        // The isolated review has the canonical broadleaf recipe only.
+        // Same single-leaf OMM atlas and A08/A10 routing as CANOPY-02.
+        const auto material=farCanopy_->parts[2][0][0].material;
+        std::vector<WorldObject> objects;objects.reserve(1600u);
+        std::vector<TerritoryCrown> crowns;crowns.reserve(BlockCells*BlockCells);
+        uint64_t specimens=0;
+        for(int pz=0;pz<4;++pz)for(int px=0;px<4;++px){
+            for(int bz=0;bz<ParcelCells;bz+=BlockCells)for(int bx=0;bx<ParcelCells;bx+=BlockCells){
+                const int x0=px*ParcelCells+bx,z0=pz*ParcelCells+bz;
+                const auto ground=cat.Position({x0,z0},0u).y;
+                const XMFLOAT3 origin{float(domain.left+(x0+BlockCells*.5)*TerritorialTileMeters),ground,
+                                      float(domain.front+(z0+BlockCells*.5)*TerritorialTileMeters)};
+                crowns.clear();
+                for(int z=z0;z<z0+BlockCells;++z)for(int x=x0;x<x0+BlockCells;++x){
+                    const auto tree=TreeAt(building,{x,z},0u);
+                    if(!tree)continue;
+                    if(tree->species!=2u)Fail("MG2 TERRITORY review requires canonical broadleaf");
+                    const auto& b=bounds.at(tree->species);
+                    const float yaw=XM_2PI*BotanicalVariation::Random(tree->seed^0x816u);
+                    const auto offset=TransformDirection(Scale(b.center,tree->scale),XMMatrixRotationY(yaw));
+                    const float angle=-yaw;
+                    // Each crown keeps independent pigment, not the block origin.
+                    const XMFLOAT2 pigment{2.f*BotanicalVariation::Random(tree->seed^0x94d049bbu)-1.f,
+                                           2.f*BotanicalVariation::Random(tree->seed^0x85ebca6bu)-1.f};
+                    crowns.push_back({Add(Sub(tree->pos,origin),offset),Scale(b.half,tree->scale),angle,pigment});
+                }
+                if(!crowns.empty()){
+                    auto part=BuildTerritoryCrownBlock(scene,material,crowns);
+                    part.current=part.previous=Pose{origin};objects.push_back(part);
+                    specimens+=crowns.size();
+                }
+                progress();
+            }
+        }
+        scene.meshes.skin.resize(scene.meshes.vertices.size());
+        if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3u,Invalid);
+        if(objects.empty()||!specimens)Fail("MG2 TERRITORY no continental sources");
+        world.CreateBatch(objects);
+        char line[256];std::snprintf(line,sizeof(line),
+            "mg2_territory phase=02 parcels=16 area_km2=100 blocks=%zu canonical_specimens=%llu source_cards=%llu fixed_routes=1\\r\\n",
+            objects.size(),static_cast<unsigned long long>(specimens),static_cast<unsigned long long>(2u*specimens));
+        DiagnosticLine(line);
+    }
     uint64_t Routes()const noexcept{return live_;}
     bool SpawnClear(const BuildingCampus& building,XMFLOAT3 site,float clearance,float height)const{
         const auto& cat=building.Territory();
@@ -844,11 +910,9 @@ public:
         broadleaf_.Update(world,building,viewer,reach,broadleaf);
         fruit_.Update(world,building,viewer,reach,fruit);
     }
-    // Phase 01 reference only: no collective parent yet; no altitude/log curves.
-    void UpdateMg2Review(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer){
-        broadleaf_.SetWoodPolicy(CanopyWoodPolicy::Make(0.f,112.f,10.f));
-        broadleaf_.SetFoliagePolicy(CanopyFoliagePolicy::Make(0.f,1.5f,5.f,32.f,1.f));
-        broadleaf_.Update(world,building,viewer,112.f,true,true);
+    template<class Progress> void InstallMg2Territory(SceneData& scene,WorldRegistry& world,
+                                    const BuildingCampus& building,Progress&& progress){
+        broadleaf_.InstallMg2Territory(scene,world,building,progress);
     }
     void UpdateFreeplay(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer,
                         uint64_t gpuRevision=0u,bool expectMg2=false){

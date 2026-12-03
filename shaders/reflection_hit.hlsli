@@ -164,9 +164,9 @@ float3 ReflectedHitRadiance(uint instanceIndex,uint primitive,uint geometry,floa
     const uint material=LoadRayTriangle(instanceIndex,primitive,geometry,a,b,c);
     const GpuInstance inst=LoadInstanceStable(RenderInstanceForRay(instanceIndex));
     const float3 w=float3(1.f-barycentric.x-barycentric.y,barycentric.x,barycentric.y);
-    const float3 tint=ForestGreenFactor(inst,a.position)*w.x+
-                      ForestGreenFactor(inst,b.position)*w.y+
-                      ForestGreenFactor(inst,c.position)*w.z;
+    const float3 tint=ForestGreenFactor(inst,a.position,a.uv1)*w.x+
+                      ForestGreenFactor(inst,b.position,b.uv1)*w.y+
+                      ForestGreenFactor(inst,c.position,c.uv1)*w.z;
     return ReflectedSurfaceRadiance(material,a,b,c,barycentric,hitPosition,viewDirection,diameter,tint);
 }
 

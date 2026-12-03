@@ -32,6 +32,15 @@ struct FarCanopySources {
     std::array<std::array<std::array<WorldObject,CanopyFoliagePolicy::Sizes.size()>,CanopyFoliagePolicy::Counts.size()>,Forms> parts{};
 };
 FarCanopySources BuildFarCanopySources(SceneData&);
+// TERRITORY-02: source supports from the actual canonical foliage mesh.
+// Local block-space geometry, no camera-facing billboard or per-tree route.
+struct TerritoryCrown {
+    XMFLOAT3 center{},half{};
+    float yaw{};
+    XMFLOAT2 pigment{};
+};
+WorldObject BuildTerritoryCrownBlock(SceneData&,uint32_t material,
+                                    std::span<const TerritoryCrown> crowns);
 struct FernCoverSources {
     // One collective source per 40m page; a 10m cell source only where
     // whole-page admission intersects a protected building/site.

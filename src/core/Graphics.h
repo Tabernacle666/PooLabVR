@@ -193,7 +193,8 @@ struct AtmosphereSettings {
     float organicRippleStrength{1.f},organicRippleDuration{1.05f};
     float organicFilmTintR{1.f},organicFilmTintG{1.f},organicFilmTintB{1.f};
     bool organicPortalEnabled{};
-    bool betaDayNight{}; // Product-only horizon, local fog and nocturnal sky.
+    bool betaDayNight{};
+    bool mg2ReviewSun{}; // isolated review, explicit overhead light // Product-only horizon, local fog and nocturnal sky.
 };
 struct OutputSurface {
     uint32_t width{},height{},viewCount{};

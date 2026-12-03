@@ -665,10 +665,14 @@ uint ForestGreenHash(uint x){
     x^=x>>16u;x*=0x7feb352du;x^=x>>15u;x*=0x846ca68bu;return x^(x>>16u);
 }
 float ForestGreenUnit(uint x){return float(ForestGreenHash(x)&0xffffffu)/16777216.f;}
-float3 ForestGreenFactor(GpuInstance inst,float3 p){
+float3 ForestGreenFactor(GpuInstance inst,float3 p,float2 pigment=float2(0.f,0.f)){
     const uint excluded=OASIS_INSTANCE_METRIC_BARK|OASIS_INSTANCE_FOREST_INSECTS|OASIS_INSTANCE_LOD_VEGETATION;
     [branch]if(forestGreen.x<=0.f||(inst.flags&OASIS_INSTANCE_FOREST)==0u||(inst.flags&excluded)!=0u)
         return float3(1.f,1.f,1.f);
+    if((inst.flags&OASIS_INSTANCE_TERRITORY_CROWN)!=0u){
+        const float value=.24f*pigment.x,hue=.15f*pigment.y;
+        return max(.5f.xxx,1.f.xxx+forestGreen.x*float3(value+hue,value+.025f*pigment.y,value-hue*.8f));
+    }
     const uint3 origin=asuint(inst.positionRadius.xyz);
     const uint seed=ForestGreenHash(origin.x^ForestGreenHash(origin.z^0xa511e9b3u)^ForestGreenHash(origin.y));
     const float brightness=2.f*ForestGreenUnit(seed^0x94d049bbu)-1.f;
