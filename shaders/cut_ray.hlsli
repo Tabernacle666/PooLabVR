@@ -88,6 +88,7 @@ CutRayHit TraceCutRay(RayDesc ray,uint rayMask,bool anyHit){
         [loop]for(uint i=0;i<size;++i){
             const CutTriangle face=faces[first+i];
             const uint flags=face.pad0;
+            if(cacheState[0].w!=0u&&(flags&0x00040000u)!=0u)continue;
             const uint mask=(flags&4u)?4u:(flags&3u)?2u:1u;
             if((mask&rayMask)==0u)continue;
             float distance;

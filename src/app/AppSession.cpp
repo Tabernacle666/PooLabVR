@@ -21,6 +21,7 @@
 #include "BetaVehicleManager.h"
 #include "BetaStreetLamp.h"
 #include "BetaMugGun.h"
+#include "BetaGpuLampBodies.h"
 #include "WorldRegistry.h"
 #include "DesktopInput.h"
 #include "DesktopOutput.h"
@@ -2233,7 +2234,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         contributions=vehicles->Bind(contributions);
     }
     std::optional<BetaMugGun> mugGun;
-    if(betaMode)mugGun.emplace(scene,world);
+    std::optional<BetaGpuLampBodies> gpuLamp;
+    if(betaMode){
+        mugGun.emplace(scene,world);
+        gpuLamp.emplace(scene,world,*building);
+        contributions=gpuLamp->Bind(contributions);
+    }
     const bool fixedDiagnosticFraming=automated&&logo;
     if(building&&!navigation.valid&&!scene.solarSystem)mappings.SetInitialPose(building->Pilot().Spawn());
     if(fixedDiagnosticFraming)mappings.SetInitialPose(OasisDiagnosticHead());
@@ -2796,6 +2802,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         bool laserContact=false;
         laser.Prepare(frame,betaMode);
+        if(gpuLamp)gpuLamp->Tick(graphics,frame.input.time,frame.laserHeld);
         if(building&&campusActive&&liveInput&&frame.basaltRay&&frame.laserHeld&&
            (frame.input.insideSphere==0u||frame.input.insideSphere==Invalid)){
             // BETA: leave the original one-metre ray and previous aim

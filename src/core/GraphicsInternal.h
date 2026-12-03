@@ -793,7 +793,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         Projectile,ProjectileBounds,ProjectileRefit,Stamp,Composite,Laser,ClearTiles,BuildTileArgs,
         Begin,Clip,Commit,FinishImpact,CacheBegin,CacheClear,CacheCount,CacheReserve,CacheScatter,
         CacheValidate,CachePublish,CacheCommit,GatherLaserSections,BuildLaserWallArgs,EmitLaserWalls,
-        BeginLampSnapshot,GatherLampSnapshot,Count
+        BeginLampSnapshot,GatherLampSnapshot,RetireLampSource,Count
     };
     static constexpr uint32_t CutProjectileCapacity=128;
     static constexpr float ScoriaSpeed=22.f;
@@ -902,12 +902,15 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     uint32_t cutLampBlockFirst{Invalid},cutLampBlockCount{},cutLampSourceTriangles{};
     uint32_t cutLampSnapshotCapacity{};
     bool cutLampStrokeOpen{},cutLampSnapshotPending{};
+    bool cutLampRetired{},cutLampRetirementPending{};
+    uint64_t cutLampStrokeRevision{},cutLampSnapshotSubmittedRevision{};
     UINT64 cutLampSnapshotFence{};
     ComPtr<ID3D12Resource> cutLampSnapshotTriangles,cutLampSnapshotHeader,cutLampSnapshotReadback;
     DescriptorHandle cutLampSnapshotTrianglesUAV,cutLampSnapshotHeaderUAV;
     std::optional<NativeLampCutSnapshot> cutLampSnapshotReady;
     void PollLampSnapshot();
     D3D12_GPU_VIRTUAL_ADDRESS PrepareLampSnapshot(Frame&);
+    D3D12_GPU_VIRTUAL_ADDRESS PrepareLampRetirement(Frame&);
     static constexpr uint32_t CutPoolFull=2u;
     static constexpr uint32_t CutScratchFull=8u;
     static constexpr uint32_t LaserSectionCapacity=768;

@@ -12,7 +12,7 @@ cbuffer CutParameters:register(b0) {
     uint cacheBlocksRead0,cacheBlocksRead1,cacheBlocksWrite0,cacheBlocksWrite1;
     uint cacheAllocator,_allocatorReserved1,_allocatorReserved2,_allocatorReserved3;
     uint cacheResults,cacheWork,cacheDispatch,_allocatorReserved4;
-    uint cacheDrawArguments,shadowPredicates,cachePoolCapacity,_cacheReserved;
+    uint cacheDrawArguments,shadowPredicates,cachePoolCapacity,nativeLampRetired;
     float4 shadowPositions[4];
     uint4 laserWork;
     uint4 laserWalls;
@@ -569,6 +569,7 @@ void EmitProjectileRecess(PolyVertex aperture[MaxPolygon],uint count,CutTriangle
 
 // Only candidate blocks contribute triangles to the new cache generation.
 void EmitCutBlockTriangle(CutTriangle tri,CutImpact hit,uint outputDescriptor){
+    if(nativeLampRetired!=0u&&(tri.pad0&CutNativeLampTag)!=0u)return;
     float radius=max(hit.radius,1e-6f);
     float3 lower=min(tri.a.position,min(tri.b.position,tri.c.position));
     float3 upper=max(tri.a.position,max(tri.b.position,tri.c.position));
@@ -616,6 +617,7 @@ void EmitCutBlockTriangle(CutTriangle tri,CutImpact hit,uint outputDescriptor){
     MarkCutBlock(tri.pad1);
 }
 void EmitLaserTriangle(CutTriangle tri,uint outputDescriptor){
+    if(nativeLampRetired!=0u&&(tri.pad0&CutNativeLampTag)!=0u)return;
     const PolyVertex a=ToPoly(tri.a),b=ToPoly(tri.b),c=ToPoly(tri.c);
     if(!CutBoxOverlap(min(a.position,min(b.position,c.position)),
                       max(a.position,max(b.position,c.position)),laserLower.xyz,laserUpper.xyz)){
@@ -745,6 +747,7 @@ void GatherSectionBlock(CutSpatialBlock block,uint side,uint lane) {
     const float3 vAxis=cross(plane.xyz,axis.xyz);
     for(uint i=lane;i<length;i+=64u){
         const CutTriangle face=source[first+i];
+        if(nativeLampRetired!=0u&&(face.pad0&CutNativeLampTag)!=0u)continue;
         const uint solid=(face.pad0>>16u)&3u;
         if(solid==0u||solid>2u)continue;
         const float3 vertices[3]={face.a.position-laserCenter.xyz,
@@ -1248,5 +1251,6 @@ void CommitCache(uint3 id:SV_DispatchThreadID) {
     RWByteAddressBuffer work=ResourceDescriptorHeap[cacheWork];
     if(work.Load(0u)==0u||work.Load(4u)!=0u)return;
     RWStructuredBuffer<uint4> cache=ResourceDescriptorHeap[cacheStateWrite];
-    cache[0]=uint4(0u,cache[0].y+1u,1u,0u);
+    const uint4 prior=cache[0];
+    cache[0]=uint4(0u,prior.y+1u,1u,prior.w);
 }

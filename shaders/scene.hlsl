@@ -251,10 +251,11 @@ void CutMeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_View
         StructuredBuffer<CutTriangle> source=
             ResourceDescriptorHeap[NonUniformResourceIndex(descriptor)];
         CutTriangle cutFace=source[start+tid/3u];
+        const bool retiredLamp=cacheState[0].w!=0u&&(cutFace.pad0&0x00040000u)!=0u;
         Vertex v=cutFace.a;
         if(tid%3u==1u)v=cutFace.b;
         else if(tid%3u==2u)v=cutFace.c;
-        verts[tid].position=mul(float4(v.position,1),vp[view]);
+        verts[tid].position=retiredLamp?float4(0.f,0.f,0.f,1.f):mul(float4(v.position,1),vp[view]);
         verts[tid].world=v.position;
         verts[tid].normal=normalize(v.normal);
         verts[tid].uv=v.uv;
@@ -285,10 +286,11 @@ void CutShadowMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,
         StructuredBuffer<CutTriangle> source=
             ResourceDescriptorHeap[NonUniformResourceIndex(descriptor)];
         CutTriangle cutFace=source[start+tid/3u];
+        const bool retiredLamp=cacheState[0].w!=0u&&(cutFace.pad0&0x00040000u)!=0u;
         Vertex v=cutFace.a;
         if(tid%3u==1u)v=cutFace.b;
         else if(tid%3u==2u)v=cutFace.c;
-        verts[tid].position=mul(float4(v.position,1),shadowVP[passIndex]);
+        verts[tid].position=retiredLamp?float4(0.f,0.f,0.f,1.f):mul(float4(v.position,1),shadowVP[passIndex]);
         verts[tid].world=v.position;
         verts[tid].normal=normalize(v.normal);
         verts[tid].uv=v.uv;
@@ -496,10 +498,11 @@ void CutDepthMeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV
         StructuredBuffer<CutTriangle> source=
             ResourceDescriptorHeap[NonUniformResourceIndex(descriptor)];
         CutTriangle cutFace=source[start+tid/3u];
+        const bool retiredLamp=cacheState[0].w!=0u&&(cutFace.pad0&0x00040000u)!=0u;
         Vertex v=cutFace.a;
         if(tid%3u==1u)v=cutFace.b;
         else if(tid%3u==2u)v=cutFace.c;
-        verts[tid].position=mul(float4(v.position,1),vp[view]);
+        verts[tid].position=retiredLamp?float4(0.f,0.f,0.f,1.f):mul(float4(v.position,1),vp[view]);
         verts[tid].uv=v.uv;
         verts[tid].uv1=v.uv1;
         verts[tid].material=cutFace.material;

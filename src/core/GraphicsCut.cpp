@@ -18,7 +18,7 @@ void Graphics::Impl::EnsureCutPipelines(){
         L"BeginCache",L"ClearCacheResults",L"CountCache",L"ReserveCache",L"ScatterCache",
         L"ValidateCache",L"PublishCacheBlocks",L"CommitCache",
         L"GatherLaserSections",L"BuildLaserWallArgs",L"EmitLaserWalls",
-        L"BeginLampSnapshot",L"GatherLampSnapshot"
+        L"BeginLampSnapshot",L"GatherLampSnapshot",L"RetireLampSource"
     };
     std::array<ComPtr<ID3D12PipelineState>,size_t(CutKernel::Count)> prepared;
     for(size_t i=0;i<names.size();++i){
@@ -781,7 +781,7 @@ Graphics::Impl::CutDispatch Graphics::Impl::PrepareCutDispatch(Frame& f,const XR
             Physical(cutCacheResultsUAV),Physical(cutCacheWorkUAV),
             Physical(cutCacheDispatchUAV),0u,
             Physical(cutCacheDrawArgumentsUAV),Physical(cutShadowPredicatesUAV),
-            cutCachePoolCapacity,0u,{}
+            cutCachePoolCapacity,uint32_t(cutLampRetired),{}
         };
         static_assert(ShadowSlots==4u);
         static_assert(offsetof(CutParameters,shadowPositions)==40u*sizeof(uint32_t));
@@ -830,7 +830,8 @@ void Graphics::Impl::PollLampSnapshot(){
     const uint32_t count=header[0],generation=header[1],modified=header[2],invalid=header[3];
     if(!invalid&&count<=cutLampSnapshotCapacity&&modified){
         NativeLampCutSnapshot next;
-        next.generation=generation;next.triangles.resize(count);
+        next.generation=generation;next.strokeRevision=cutLampSnapshotSubmittedRevision;
+        next.triangles.resize(count);
         if(count)std::memcpy(next.triangles.data(),static_cast<const std::byte*>(mapped)+16u,
                              size_t(count)*sizeof(CutTriangle));
         cutLampSnapshotReady=std::move(next);
@@ -856,7 +857,7 @@ void Graphics::Impl::PollLampSnapshot(){
     }
 }
 D3D12_GPU_VIRTUAL_ADDRESS Graphics::Impl::PrepareLampSnapshot(Frame& f){
-    if(!cutLampSnapshotPending||cutLampSnapshotFence||cutLampBlockFirst==Invalid||
+    if(cutLampRetired||!cutLampSnapshotPending||cutLampSnapshotFence||cutLampBlockFirst==Invalid||
        !cutLampBlockCount||!cutCacheBlocks[0]||!cutCachePool)return 0;
     const auto& range=sphereCutRanges[renderSphere];
     if(range.firstWall==Invalid||range.firstWall<range.first||
@@ -898,6 +899,25 @@ std::optional<NativeLampCutSnapshot> Graphics::TakeNativeLampCutSnapshot(){
     impl_->cutLampSnapshotReady.reset();
     return result;
 }
+bool Graphics::NativeLampSnapshotCurrent(uint64_t revision)const{
+    return revision&&revision==impl_->cutLampStrokeRevision&&!impl_->cutLampRetired&&
+        !impl_->cutLampStrokeOpen&&!impl_->cutLampSnapshotPending&&!impl_->cutLampSnapshotFence;
+}
+bool Graphics::CommitNativeLampHandoff(uint64_t revision){
+    if(!NativeLampSnapshotCurrent(revision))return false;
+    impl_->cutLampRetired=true;impl_->cutLampRetirementPending=true;
+    impl_->cutLampSnapshotReady.reset();
+    return true;
+}
+D3D12_GPU_VIRTUAL_ADDRESS Graphics::Impl::PrepareLampRetirement(Frame& f){
+    if(!cutLampRetirementPending||!cutCacheStateUAV.Valid())return 0;
+    EnsureCutPipelines();
+    uint32_t parameters[16]{};
+    parameters[14]=Physical(cutCacheStateUAV);
+    const UINT64 offset=Reserve(f,sizeof(parameters));
+    std::memcpy(f.uploadGeneration->mapped+offset,parameters,sizeof(parameters));
+    return f.uploadGeneration->resource->GetGPUVirtualAddress()+offset;
+}
 void Graphics::Impl::ResetCutResources(){
     cutBrushCapacity=cutBrushBound=cutBrushSampleBound=0;
     cutBrushSampleFence=0;
@@ -938,6 +958,8 @@ void Graphics::Impl::ResetCutResources(){
     cutLampSnapshotFence=0;cutLampSnapshotCapacity=0;
     cutLampBlockFirst=Invalid;cutLampBlockCount=cutLampSourceTriangles=0;
     cutLampStrokeOpen=cutLampSnapshotPending=false;cutLampSnapshotReady.reset();
+    cutLampRetired=cutLampRetirementPending=false;
+    cutLampStrokeRevision=cutLampSnapshotSubmittedRevision=0;
     for(auto& frame:frames){
         frame.retiredCutResources.clear();
         frame.cutImpactReadbackFence=0;

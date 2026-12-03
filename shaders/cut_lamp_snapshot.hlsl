@@ -6,7 +6,7 @@ cbuffer LampSnapshotParameters:register(b0){
     uint originalSrv,liveBlocksSrv,poolSrv,stateSrv;
     uint trianglesUav,headerUav,capacity,originalCount;
     uint lampFirst,lampCount,wallFirst,wallCount;
-    uint poolCapacity,blockCount,reserved0,reserved1;
+    uint poolCapacity,blockCount,retireStateUav,reserved1;
 };
 static const uint NativeLampTag=0x00040000u;
 [numthreads(1,1,1)]
@@ -53,4 +53,11 @@ void GatherLampSnapshot(uint lane:SV_GroupIndex,uint3 group:SV_GroupID){
         header.InterlockedAdd(0,1,ticket);
         if(ticket<capacity)target[ticket]=tri;
     }
+}
+
+// The original cut-cache generation remains valid for all other sources.
+[numthreads(1,1,1)]
+void RetireLampSource(uint3 id:SV_DispatchThreadID){
+    RWStructuredBuffer<uint4> state=ResourceDescriptorHeap[retireStateUav];
+    uint4 current=state[0];current.w=1u;state[0]=current;
 }

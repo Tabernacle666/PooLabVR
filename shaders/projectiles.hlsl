@@ -411,6 +411,7 @@ void StepProjectiles(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
                             face=poolFaces[triangleIndex];
                         }else face=sourceFaces[triangleIndex];
                         const uint flags=face.pad0;
+                        if(currentCache.w!=0u&&(flags&0x00040000u)!=0u)continue;
                         const uint mask=(flags&4u)?4u:(flags&3u)?2u:1u;
                         if((flags&8u)!=0u||(mask&instanceMask)==0u)continue;
                         float hit=TriangleDistance(p.position,direction,
@@ -516,6 +517,7 @@ void StepProjectiles(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
                         if(modified)face=pool[first+local];
                         else face=original[first+local];
                         const uint flags=face.pad0;
+                        if(currentCache.w!=0u&&(flags&0x00040000u)!=0u)continue;
                         const uint mask=(flags&4u)?4u:(flags&3u)?2u:1u;
                         if((flags&8u)!=0u||(mask&instanceMask)==0u)continue;
                         const float hit=TriangleDistance(p.position,direction,

@@ -48,6 +48,7 @@ struct NativeLampCutTriangle {
 static_assert(sizeof(NativeLampCutTriangle)==136);
 struct NativeLampCutSnapshot {
     uint32_t generation{};
+    uint64_t strokeRevision{};
     std::vector<NativeLampCutTriangle> triangles;
 };
 struct OrbitGpuMetrics {
@@ -313,6 +314,8 @@ public:
     void ReleaseRuntimeMesh(uint32_t mesh);
     // Nonblocking; no value until a complete committed GPU snapshot is ready.
     std::optional<NativeLampCutSnapshot> TakeNativeLampCutSnapshot();
+    bool NativeLampSnapshotCurrent(uint64_t strokeRevision)const;
+    bool CommitNativeLampHandoff(uint64_t strokeRevision);
 
     void RegisterDomain(std::unique_ptr<GpuDomain>);
     void RegisterSharedDomain(std::shared_ptr<GpuDomain>);

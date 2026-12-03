@@ -496,7 +496,8 @@ public:
         }
         SceneLight light{};light.position=Transform({.886f,3.565f,0.f},pose);
         light.direction={0.f,-1.f,0.f};light.color={1.f,.58f,.23f};light.power=620.f;light.radius=30.f;
-        light.outerCos=.14f;light.innerCos=.42f;light.flags=0u;scene.lights.push_back(light);
+        light.outerCos=.14f;light.innerCos=.42f;light.flags=0u;
+        scene.nativeLampLight=uint32_t(scene.lights.size());scene.lights.push_back(light);
     }
     BetaStreetLamp(SceneData& scene,WorldRegistry& world,const BuildingCampus& campus):world_(&world),campus_(&campus){
         const DWORD count=GetEnvironmentVariableW(L"OASIS_LAMP_GLB",nullptr,0);
