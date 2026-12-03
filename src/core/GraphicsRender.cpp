@@ -3125,6 +3125,7 @@ float Halton(uint32_t index,uint32_t base){
             if(viewModels)DrawVrViewModels(l,viewModels);
             timeDirectPass(l,DirectGpuPass::Present,true);
             RecordCapture(l,output);
+            if(spectator.mode)RecordSpectator(l,output,xr,viewModels);
             if(outputSurface.desktop){
                 displayBarrier.SyncBefore=D3D12_BARRIER_SYNC_ALL;displayBarrier.SyncAfter=D3D12_BARRIER_SYNC_NONE;
                 displayBarrier.AccessBefore=D3D12_BARRIER_ACCESS_RENDER_TARGET;displayBarrier.AccessAfter=D3D12_BARRIER_ACCESS_NO_ACCESS;

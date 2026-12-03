@@ -327,6 +327,9 @@ public:
     void Render(XRFrame&,const GpuProducerCoordinator& coordinator={});
     void WaitIdle();
     void WaitBootstrapFrame(); // BETA startup-only full queue completion, checked and bounded.
+    // Optional desktop witness; no additional scene camera.
+    bool SetSpectator(HWND window,unsigned mode);
+    void PresentSpectator(bool submitted);
     void RequestCapture(const std::wstring& path);
     bool CaptureDone()const;
     bool CaptureFailed()const;

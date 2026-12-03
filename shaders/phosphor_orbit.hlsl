@@ -786,3 +786,36 @@ float4 PhosphorOrbitPixel(OrbitFragment i) : SV_Target0 {
     }
     return float4(saturate(color),1.f);
 }
+
+
+// SPECTATOR-01: a flat copy of the already composited left eye and the
+// original emissive Creator Tool function, not a second world render.
+struct SpectatorFragment { float4 position : SV_Position; float2 uv : TEXCOORD0; };
+SpectatorFragment SpectatorVertex(uint id : SV_VertexID){
+    SpectatorFragment o;
+    o.uv=float2((id<<1u)&2u,id&2u);
+    o.position=float4(o.uv*float2(2.f,-2.f)+float2(-1.f,1.f),0.f,1.f);
+    return o;
+}
+float4 SpectatorEyePixel(SpectatorFragment i) : SV_Target0 {
+    Texture2D<float4> eye=ResourceDescriptorHeap[vertexDescriptor];
+    SamplerState linearClamp=SamplerDescriptorHeap[2];
+    uint w,h;eye.GetDimensions(w,h);
+    float2 lo=float2(indexDescriptor,plateDescriptor);
+    float2 extent=float2(firstIndex,reserved);
+    float2 pixel=clamp(lo+i.uv*extent,lo+.5f,lo+extent-.5f);
+    return float4(eye.SampleLevel(linearClamp,pixel/float2(w,h),0.f).rgb,1.f);
+}
+float4 SpectatorToolPixel(SpectatorFragment i) : SV_Target0 {
+    float3 color=Hologram(i.uv);
+    if(controls.w){
+        const float2 at=pointer.xy+pointer.zw*(-.552f);
+        const float2 uv=float2((at.x-.12f)/5.68f+.5f,.5f-at.y/2.90f);
+        if(all(uv>=0.f)&&all(uv<=1.f)){
+            float2 d=abs((i.uv-uv)*ScreenSize);
+            float crosshair=max(1.f-smoothstep(1.f,2.f,d.x),1.f-smoothstep(1.f,2.f,d.y));
+            color=lerp(color,float3(1.f,.82f,.33f),crosshair*(1.f-smoothstep(5.f,8.f,max(d.x,d.y))));
+        }
+    }
+    return float4(color,1.f);
+}

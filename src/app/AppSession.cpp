@@ -231,12 +231,20 @@ struct ComScope {
     ~ComScope(){CoUninitialize();}
 };
 constexpr UINT OutputWindowMessage=WM_APP+1;
+constexpr UINT SpectatorWindowMessage=WM_APP+2;
 namespace {
 // The Win32 message pump continues receiving keys while OpenXR blocks or
 // the hidden output window has no focus. Only PageUP is retained.
 std::atomic<unsigned> continentKeyPresses{};
 bool continentRawKeyboard=false; // initialized before the render thread
 bool continentKeyDown=false;     // window thread only
+std::atomic<bool> spectatorSession{};
+std::atomic<unsigned> spectatorRequested{};
+bool spectatorHomeDown=false; // window thread only
+void CycleSpectator(){
+    unsigned old=spectatorRequested.load(std::memory_order_relaxed);
+    while(!spectatorRequested.compare_exchange_weak(old,(old+1u)%3u,std::memory_order_relaxed)){}
+}
 }
 enum class LoopResult {Exit,SwitchOutput};
 struct NavigationContinuity {Pose pose{};bool valid{},inside{};};
@@ -2516,6 +2524,17 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     bool rtxTourStarted=false;
     float lastOpticalFar=0.f;
     continentKeyPresses.exchange(0u,std::memory_order_relaxed);
+    struct SpectatorScope {
+        HWND window;
+        ~SpectatorScope(){
+            spectatorSession.store(false,std::memory_order_release);
+            spectatorRequested.store(0u,std::memory_order_relaxed);
+            PostMessageW(window,SpectatorWindowMessage,0,0);
+        }
+    } spectatorScope{window};
+    spectatorRequested.store(0u,std::memory_order_relaxed);
+    spectatorSession.store(!fixedDiagnosticFraming&&!benchTest&&!automated,std::memory_order_release);
+    bool homeFallbackHeld=(GetAsyncKeyState(VK_HOME)&0x8000)!=0;
     while(!xr.ExitRequested()){
         if(sessionTraceEnabled)MarkSession(SessionStage::Loop);
         xr.PollEvents();if(xr.ExitRequested())break;
@@ -2525,6 +2544,16 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(GetTickCount64()-exitRequestedAt>=2500)break;
         }
         if(!xr.Running()){Sleep(5);continue;}
+        if(spectatorSession.load(std::memory_order_acquire)){
+            if(!continentRawKeyboard){
+                const bool down=(GetAsyncKeyState(VK_HOME)&0x8000)!=0;
+                if(down&&!homeFallbackHeld)CycleSpectator();
+                homeFallbackHeld=down;
+            }
+            const unsigned mode=spectatorRequested.load(std::memory_order_relaxed);
+            if(!graphics.SetSpectator(window,mode))
+                spectatorRequested.store(0u,std::memory_order_relaxed);
+        }
         if(terrTest&&benchOrigin&&!exitInitiated&&!finishCapture){
             const double walk=QpcSeconds(QpcCounter()-benchOrigin)-BenchWarmupSeconds;
             const unsigned next=TerrBenchPhaseAt(walk,terrPhases);
@@ -2600,6 +2629,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 }
             }else if(frame.render)frame.presentationFailure=XRFrameFailure::Prepare;
             xr.EndFrame(frame);
+            graphics.PresentSpectator(frame.submitted);
             if(orbitTelemetry)orbit.RecordFrame(graphics,frame,orbitRenderCpuMs,0);
             if(frame.submitted)frameSeen.store(true,std::memory_order_release);
             continue;
@@ -2989,6 +3019,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         started=stamp();
         if(sessionTraceEnabled)MarkSession(SessionStage::Submit);
         xr.EndFrame(frame);
+        graphics.PresentSpectator(frame.submitted);
         if(rtxTimeline)RtxCpuSpan("XR.EndFrame",frame.input.frameId,started);
         if(startupXrTrace){
             char line[192];
@@ -3613,14 +3644,34 @@ LRESULT CALLBACK OutputWindowProcedure(HWND window,UINT message,WPARAM wparam,LP
     if(message==WM_INPUT&&continentRawKeyboard){
         RAWINPUT raw{};UINT bytes=sizeof(raw);
         if(GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam),RID_INPUT,&raw,&bytes,sizeof(RAWINPUTHEADER))!=UINT(-1)&&
-           raw.header.dwType==RIM_TYPEKEYBOARD&&raw.data.keyboard.VKey==VK_PRIOR){
+           raw.header.dwType==RIM_TYPEKEYBOARD){
             const bool down=(raw.data.keyboard.Flags&RI_KEY_BREAK)==0;
-            if(down&&!continentKeyDown)continentKeyPresses.fetch_add(1u,std::memory_order_relaxed);
-            continentKeyDown=down;
+            if(raw.data.keyboard.VKey==VK_PRIOR){
+                if(down&&!continentKeyDown)continentKeyPresses.fetch_add(1u,std::memory_order_relaxed);
+                continentKeyDown=down;
+            }else if(raw.data.keyboard.VKey==VK_HOME){
+                if(down&&!spectatorHomeDown&&spectatorSession.load(std::memory_order_acquire))CycleSpectator();
+                spectatorHomeDown=down;
+            }
         }
         return DefWindowProcW(window,message,wparam,lparam);
     }
-    if(message==OutputWindowMessage){ShowWindow(window,wparam?SW_SHOW:SW_HIDE);if(wparam)SetForegroundWindow(window);return 0;}
+    if(message==SpectatorWindowMessage){
+        if(!wparam){ShowWindow(window,SW_HIDE);return 0;}
+        if(!spectatorSession.load(std::memory_order_acquire)||
+           spectatorRequested.load(std::memory_order_relaxed)!=unsigned(wparam))return 0;
+        RECT area{0,0,LONG(LOWORD(lparam)),LONG(HIWORD(lparam))};
+        AdjustWindowRectEx(&area,DWORD(GetWindowLongPtrW(window,GWL_STYLE)),FALSE,
+                          DWORD(GetWindowLongPtrW(window,GWL_EXSTYLE)));
+        SetWindowTextW(window,wparam==2?L"OASIS - SPECTATOR + TOOL":L"OASIS - SPECTATOR");
+        SetWindowPos(window,nullptr,0,0,area.right-area.left,area.bottom-area.top,
+                     SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+        ShowWindow(window,SW_SHOWNOACTIVATE);return 0;
+    }
+    if(message==OutputWindowMessage){ShowWindow(window,wparam?SW_SHOW:SW_HIDE);if(wparam){SetWindowTextW(window,L"OASIS");SetForegroundWindow(window);}return 0;}
+    if(message==WM_CLOSE&&spectatorSession.load(std::memory_order_acquire)){
+        spectatorRequested.store(0u,std::memory_order_relaxed);ShowWindow(window,SW_HIDE);return 0;
+    }
     if(message==WM_CLOSE){if(rtxVerbose)DiagnosticLine("rtx_stop_request source=WM_CLOSE\r\n");PostQuitMessage(0);return 0;}
     if(message==WM_DESTROY){PostQuitMessage(0);return 0;}
     return DefWindowProcW(window,message,wparam,lparam);

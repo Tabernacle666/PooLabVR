@@ -238,7 +238,7 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
         result.rightTool=xr.toolExit?xr.rightTool:RightHandTool::Empty;
         result.right=write(modelScale*Matrix(xr.toolExit?*xr.toolExit:*right),constants);
     }
-    if(!left)return result;
+    if(!left&&spectator.mode!=2u)return result;
 
     const auto& hud=frame.constants->hud;
     const auto renderPercent=hud.x>=0.f?100.f*hud.x/xr.headsetTargetHz:-1000.f;
@@ -273,7 +273,8 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
     constants.shellGpuHistory=display.shellGpuHistory;constants.shellSky=display.shellSky;
     constants.shellVehiclePoints=display.shellVehiclePoints;constants.shellVehicleGraph=display.shellVehicleGraph;
     constants.shellVehicleState=display.shellVehicleState;
-    result.orbit=write(PhosphorOrbitModel(*left,units),constants);
+    if(left)result.orbit=write(PhosphorOrbitModel(*left,units),constants);
+    if(spectator.mode==2u)result.spectatorOrbit=result.orbit?result.orbit:write(XMMatrixIdentity(),constants);
     return result;
 }
 

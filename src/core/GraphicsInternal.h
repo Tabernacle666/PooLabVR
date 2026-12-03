@@ -727,7 +727,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         uint32_t firstIndex{},indexCount{};
     };
     struct VrViewModelDraws {
-        D3D12_GPU_VIRTUAL_ADDRESS left{},right{},orbit{};
+        D3D12_GPU_VIRTUAL_ADDRESS left{},right{},orbit{},spectatorOrbit{};
         RightHandTool rightTool{RightHandTool::Empty};
         explicit operator bool()const{return left||right||orbit;}
     };
@@ -739,6 +739,23 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         uint32_t opaqueIndexCount{},glassIndexCount{};
         ViewModelRange leftGlove,rightGlove,basalt,scoria;
     } phosphorOrbit;
+    struct SpectatorGpu {
+        ComPtr<IDXGISwapChain3> swapchain;
+        ComPtr<ID3D12DescriptorHeap> rtvHeap;
+        std::array<ComPtr<ID3D12Resource>,3> buffers;
+        ComPtr<ID3D12Resource> eye;
+        DescriptorHandle eyeSrv;
+        ComPtr<ID3D12PipelineState> eyePSO,toolPSO;
+        unsigned mode{},eyeWidth{},eyeHeight{},toolWidth{},toolHeight{};
+        UINT64 fence{};
+        ULONGLONG nextFrame{};
+        bool recorded{};
+        HWND window{};
+    } spectator;
+    bool SetSpectator(HWND,unsigned);
+    void PresentSpectator(bool);
+    void ResetSpectator();
+    void RecordSpectator(ID3D12GraphicsCommandList7*,ID3D12Resource*,const XRFrame&,const VrViewModelDraws&);
     void ConfigurePhosphorOrbit();
     void BakePhosphorOrbitPlate();
     void ResetPhosphorOrbit();

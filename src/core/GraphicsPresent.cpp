@@ -1,4 +1,5 @@
 #include "GraphicsInternal.h"
+#include <cwchar>
 
 namespace OASIS {
     void DiagnosticLine(const char*) noexcept;
@@ -72,6 +73,7 @@ namespace OASIS {
         DrawPresentComposite(l,f,xr,params,{});
         if(viewModels)DrawVrViewModels(l,viewModels);
         RecordCapture(l,xrColorTargets[xr.color].Get());
+        if(spectator.mode)RecordSpectator(l,xrColorTargets[xr.color].Get(),xr,viewModels);
         commands.Submit(direct);f.fenceValue=direct.Signal();f.queueFences={0,0,f.fenceValue};
         historyReady=false;dlss.historyReady=false;solarHistoryValid=false;
         ++frameNumber;active=nullptr;xr.submitted=true;
@@ -109,4 +111,182 @@ namespace OASIS {
         l->DrawInstanced(3,1,0,0);
         if(xr.input.organicTubeMode==1u)DrawOrganicSample(l,f,xr);
     }
+
+    // SPECTATOR-01. The desktop backing canvas is fixed, and DXGI_SCALING_NONE
+    // crops it to the current mode's window; HOME never resizes GPU resources.
+    bool Graphics::Impl::SetSpectator(HWND window,unsigned mode){
+        auto& s=spectator;
+        if(outputSurface.desktop||!outputConfigured||mode>2u)return mode==0u;
+        if(mode==s.mode)return true;
+        if(!mode){
+            s.mode=0;s.recorded=false;PostMessageW(window,WM_APP+2,0,0);return true;
+        }
+        try{
+            if(!s.swapchain){
+                if(xrColorTargets.empty()||!width||!height)Fail("Spectator source");
+                const auto source=xrColorTargets.front()->GetDesc();
+                if(source.SampleDesc.Count!=1||source.Width>UINT_MAX)Fail("Spectator format");
+                s.eyeWidth=640u;
+                s.eyeHeight=std::max(1u,uint32_t(std::lround(640.0*height/width)));
+                // 5.68 x 2.90 authored units, each .034 m (PhosphorOrbitModel).
+                // Windows DPI is an estimate; optional physical-PPI calibration.
+                double ppi=double(GetDpiForWindow(window));
+                if(ppi<=0.)ppi=96.;
+                wchar_t calibration[32]{};
+                const DWORD count=GetEnvironmentVariableW(L"OASIS_SPECTATOR_PPI",calibration,32);
+                if(count&&count<32){const double v=std::wcstod(calibration,nullptr);if(v>=50.&&v<=300.)ppi=v;}
+                s.toolWidth=uint32_t(std::lround(5.68*.034/0.0254*ppi));
+                s.toolHeight=uint32_t(std::lround(2.90*.034/0.0254*ppi));
+                const auto heap=Heap(D3D12_HEAP_TYPE_DEFAULT);
+                const auto eyeDesc=Texture(UINT(source.Width),source.Height,colorFormat);
+                Hr(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&eyeDesc,
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,nullptr,IID_PPV_ARGS(&s.eye)),"Spectator eye copy");
+                s.eyeSrv=TextureSrv(s.eye.Get(),colorFormat);
+                const auto vs=Shader(L"SpectatorVertex");
+                auto pipeline=[&](const wchar_t* shader,const wchar_t* name){
+                    const auto ps=Shader(shader);
+                    PresentPipeline p{};
+                    p.root.data=root.Get();p.vs.data={vs.data(),vs.size()};p.ps.data={ps.data(),ps.size()};
+                    p.mask.data=UINT_MAX;
+                    p.raster.data.FillMode=D3D12_FILL_MODE_SOLID;p.raster.data.CullMode=D3D12_CULL_MODE_NONE;
+                    p.raster.data.DepthClipEnable=TRUE;
+                    p.depth.data.DepthEnable=FALSE;p.depth.data.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ZERO;
+                    p.depth.data.DepthFunc=D3D12_COMPARISON_FUNC_ALWAYS;
+                    p.topology.data=D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+                    p.formats.data.NumRenderTargets=1;p.formats.data.RTFormats[0]=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+                    p.samples.data={1,0};
+                    auto& b=p.blend.data.RenderTarget[0];
+                    b.SrcBlend=D3D12_BLEND_ONE;b.DestBlend=D3D12_BLEND_ZERO;b.BlendOp=D3D12_BLEND_OP_ADD;
+                    b.SrcBlendAlpha=D3D12_BLEND_ONE;b.DestBlendAlpha=D3D12_BLEND_ZERO;b.BlendOpAlpha=D3D12_BLEND_OP_ADD;
+                    b.LogicOp=D3D12_LOGIC_OP_NOOP;b.RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_ALL;
+                    const D3D12_PIPELINE_STATE_STREAM_DESC stream{sizeof(p),&p};
+                    return Pipeline(name,stream,Hash(ps,Hash(vs)));
+                };
+                s.eyePSO=pipeline(L"SpectatorEyePixel",L"spectator_eye");
+                s.toolPSO=pipeline(L"SpectatorToolPixel",L"spectator_tool");
+                ComPtr<IDXGIFactory4> factory;Hr(CreateDXGIFactory2(0,IID_PPV_ARGS(&factory)),"Spectator DXGI");
+                DXGI_SWAP_CHAIN_DESC1 desc{};
+                desc.Width=s.eyeWidth+s.toolWidth;desc.Height=std::max(s.eyeHeight,s.toolHeight);
+                desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;desc.SampleDesc.Count=1;
+                desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;desc.BufferCount=UINT(s.buffers.size());
+                desc.Scaling=DXGI_SCALING_NONE;desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_DISCARD;
+                desc.AlphaMode=DXGI_ALPHA_MODE_IGNORE;
+                ComPtr<IDXGISwapChain1> created;
+                Hr(factory->CreateSwapChainForHwnd(direct.queue.Get(),window,&desc,nullptr,nullptr,&created),"Spectator swapchain");
+                Hr(created.As(&s.swapchain),"Spectator swapchain interface");
+                factory->MakeWindowAssociation(window,DXGI_MWA_NO_ALT_ENTER);
+                D3D12_DESCRIPTOR_HEAP_DESC hd{};hd.Type=D3D12_DESCRIPTOR_HEAP_TYPE_RTV;hd.NumDescriptors=desc.BufferCount;
+                Hr(device->CreateDescriptorHeap(&hd,IID_PPV_ARGS(&s.rtvHeap)),"Spectator RTV heap");
+                auto rtv=s.rtvHeap->GetCPUDescriptorHandleForHeapStart();
+                const UINT stride=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+                D3D12_RENDER_TARGET_VIEW_DESC rd{};rd.Format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+                rd.ViewDimension=D3D12_RTV_DIMENSION_TEXTURE2D;
+                for(UINT n=0;n<desc.BufferCount;++n){
+                    Hr(s.swapchain->GetBuffer(n,IID_PPV_ARGS(&s.buffers[n])),"Spectator backbuffer");
+                    device->CreateRenderTargetView(s.buffers[n].Get(),&rd,rtv);rtv.ptr+=stride;
+                }
+                s.window=window;
+            }
+            s.mode=mode;s.nextFrame=0;
+            const UINT w=s.eyeWidth+(mode==2u?s.toolWidth:0u);
+            const UINT h=mode==2u?std::max(s.eyeHeight,s.toolHeight):s.eyeHeight;
+            PostMessageW(window,WM_APP+2,mode,MAKELPARAM(w,h));
+            DiagnosticLine(mode==2u?"spectator=with_tool\r\n":"spectator=eye\r\n");
+            return true;
+        }catch(...){
+            // Creation is optional; do not abort the VR session.
+            ResetSpectator();PostMessageW(window,WM_APP+2,0,0);
+            DiagnosticLine("spectator=initialization_failed\r\n");return false;
+        }
+    }
+
+    void Graphics::Impl::ResetSpectator(){
+        if(spectator.eyeSrv.Valid())ReleaseDescriptor(spectator.eyeSrv);
+        spectator={};
+    }
+
+    void Graphics::Impl::RecordSpectator(ID3D12GraphicsCommandList7* l,ID3D12Resource* target,
+                                          const XRFrame& xr,const VrViewModelDraws& models){
+        auto& s=spectator;
+        if(!s.mode||!s.swapchain||!target||s.recorded||xr.captureOnly||
+           GetTickCount64()<s.nextFrame||direct.fence->GetCompletedValue()<s.fence||
+           !IsWindowVisible(s.window)||IsIconic(s.window))return;
+        const auto sd=target->GetDesc(),ed=s.eye->GetDesc();
+        if(sd.Width!=ed.Width||sd.Height!=ed.Height||sd.SampleDesc.Count!=1)return;
+        const auto rect=xr.presentRects[0];
+        const UINT x=rect.extent.width>0?UINT(rect.offset.x):0u;
+        const UINT y=rect.extent.height>0?UINT(rect.offset.y):0u;
+        const UINT w=rect.extent.width>0?UINT(rect.extent.width):UINT(sd.Width);
+        const UINT h=rect.extent.height>0?UINT(rect.extent.height):sd.Height;
+        if(!w||!h||uint64_t(x)+w>sd.Width||uint64_t(y)+h>sd.Height)return;
+        const auto index=s.swapchain->GetCurrentBackBufferIndex();
+        auto* back=s.buffers[index].Get();
+        auto rtv=s.rtvHeap->GetCPUDescriptorHandleForHeapStart();
+        rtv.ptr+=SIZE_T(index)*device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+        auto barrier=[&](ID3D12Resource* resource,D3D12_BARRIER_SYNC before,D3D12_BARRIER_SYNC after,
+                         D3D12_BARRIER_ACCESS accessBefore,D3D12_BARRIER_ACCESS accessAfter,
+                         D3D12_BARRIER_LAYOUT layoutBefore,D3D12_BARRIER_LAYOUT layoutAfter){
+            D3D12_TEXTURE_BARRIER b{};b.pResource=resource;b.SyncBefore=before;b.SyncAfter=after;
+            b.AccessBefore=accessBefore;b.AccessAfter=accessAfter;
+            b.LayoutBefore=layoutBefore;b.LayoutAfter=layoutAfter;
+            D3D12_BARRIER_GROUP g{};g.Type=D3D12_BARRIER_TYPE_TEXTURE;g.NumBarriers=1;g.pTextureBarriers=&b;l->Barrier(1,&g);
+        };
+        const bool simultaneous=(sd.Flags&D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS)!=0;
+        const auto rt=simultaneous?D3D12_BARRIER_LAYOUT_COMMON:D3D12_BARRIER_LAYOUT_RENDER_TARGET;
+        const auto copySrc=simultaneous?D3D12_BARRIER_LAYOUT_COMMON:D3D12_BARRIER_LAYOUT_COPY_SOURCE;
+        barrier(target,D3D12_BARRIER_SYNC_RENDER_TARGET,D3D12_BARRIER_SYNC_COPY,
+                D3D12_BARRIER_ACCESS_RENDER_TARGET,D3D12_BARRIER_ACCESS_COPY_SOURCE,rt,copySrc);
+        barrier(s.eye.Get(),D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_SYNC_COPY,
+                D3D12_BARRIER_ACCESS_SHADER_RESOURCE,D3D12_BARRIER_ACCESS_COPY_DEST,
+                D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,D3D12_BARRIER_LAYOUT_COPY_DEST);
+        D3D12_TEXTURE_COPY_LOCATION src{};src.pResource=target;src.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        D3D12_TEXTURE_COPY_LOCATION dst{};dst.pResource=s.eye.Get();dst.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        const D3D12_BOX box{x,y,0,x+w,y+h,1};
+        l->CopyTextureRegion(&dst,x,y,0,&src,&box); // subresource zero = left eye
+        barrier(target,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_SYNC_RENDER_TARGET,
+                D3D12_BARRIER_ACCESS_COPY_SOURCE,D3D12_BARRIER_ACCESS_RENDER_TARGET,copySrc,rt);
+        barrier(s.eye.Get(),D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_SYNC_PIXEL_SHADING,
+                D3D12_BARRIER_ACCESS_COPY_DEST,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
+                D3D12_BARRIER_LAYOUT_COPY_DEST,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE);
+        barrier(back,D3D12_BARRIER_SYNC_NONE,D3D12_BARRIER_SYNC_RENDER_TARGET,
+                D3D12_BARRIER_ACCESS_NO_ACCESS,D3D12_BARRIER_ACCESS_RENDER_TARGET,
+                D3D12_BARRIER_LAYOUT_PRESENT,D3D12_BARRIER_LAYOUT_RENDER_TARGET);
+        const float black[]{0,0,0,1};l->ClearRenderTargetView(rtv,black,0,nullptr);
+        l->OMSetRenderTargets(1,&rtv,FALSE,nullptr);
+        auto viewport=[&](UINT left,UINT top,UINT vw,UINT vh){
+            const D3D12_VIEWPORT v{float(left),float(top),float(vw),float(vh),0,1};
+            const D3D12_RECT sc{LONG(left),LONG(top),LONG(left+vw),LONG(top+vh)};
+            l->RSSetViewports(1,&v);l->RSSetScissorRects(1,&sc);
+        };
+        l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        viewport(0,0,s.eyeWidth,s.eyeHeight);
+        const uint32_t args[]{Physical(s.eyeSrv),x,y,w,h};
+        l->SetGraphicsRoot32BitConstants(1,5,args,0);
+        l->SetPipelineState(s.eyePSO.Get());l->DrawInstanced(3,1,0,0);
+        if(s.mode==2u&&models.spectatorOrbit&&phosphorOrbit.plateSrv.Valid()){
+            viewport(s.eyeWidth,0,s.toolWidth,s.toolHeight);
+            l->SetGraphicsRootConstantBufferView(0,models.spectatorOrbit);
+            l->SetGraphicsRoot32BitConstant(1,Physical(phosphorOrbit.plateSrv),2);
+            l->SetPipelineState(s.toolPSO.Get());l->DrawInstanced(3,1,0,0);
+        }
+        barrier(back,D3D12_BARRIER_SYNC_RENDER_TARGET,D3D12_BARRIER_SYNC_NONE,
+                D3D12_BARRIER_ACCESS_RENDER_TARGET,D3D12_BARRIER_ACCESS_NO_ACCESS,
+                D3D12_BARRIER_LAYOUT_RENDER_TARGET,D3D12_BARRIER_LAYOUT_PRESENT);
+        s.recorded=true;s.nextFrame=GetTickCount64()+50u;
+    }
+
+    void Graphics::Impl::PresentSpectator(bool submitted){
+        auto& s=spectator;
+        if(!s.recorded)return;
+        s.recorded=false;
+        if(!submitted)return;
+        s.fence=direct.serial;
+        if(!s.mode||!s.swapchain)return;
+        const HRESULT hr=s.swapchain->Present(0,DXGI_PRESENT_DO_NOT_WAIT);
+        if(FAILED(hr)&&hr!=DXGI_ERROR_WAS_STILL_DRAWING){
+            s.mode=0;PostMessageW(s.window,WM_APP+2,0,0);
+            DiagnosticLine("spectator=present_failed\r\n");
+        }
+    }
+
 }
