@@ -36,12 +36,24 @@ public:
     uint32_t Craft() const noexcept {return uint32_t(craft_);}
     bool LightbeamVision() const noexcept {return Active()&&AvionicsOn()&&optionPage_==OptionPage::Lightbeam;}
     bool LightbeamOptics() const noexcept {return Active()&&AvionicsOn()&&optionPage_==OptionPage::Optics;}
-    bool LightbeamActive() const noexcept {return LightbeamVision();}
+    bool TravelScreen() const noexcept {return Active()&&AvionicsOn()&&optionPage_==OptionPage::Travel;}
+    bool LightbeamActive() const noexcept {return LightbeamVision()||LightbeamOptics();}
     XMFLOAT3 BeamTarget() const noexcept {return beamTarget_;}
     bool BeamWorldLocked() const noexcept {return beamValid_&&beamMoved_;}
     float BeamFocus() const noexcept {return beamFocus_;}
     float BeamWidth() const noexcept {return beamWidth_;}
     float RoadWidth() const noexcept {return roadWidth_;}
+    float RoadIntensity() const noexcept {return roadIntensity_;}
+    float RoadElevation() const noexcept {return roadElevation_;}
+    float Speed() const noexcept {return Length(velocity_);}
+    float Pitch() const noexcept {return pitchDegrees_;}
+    unsigned CruiseState() const noexcept {return cruiseBoost_?2u:cruiseLevel_?1u:0u;}
+    float Roll() const noexcept {return rollDegrees_;}
+    int ToolValue(unsigned index) const;
+    int ToolFactory(unsigned index) const;
+    void ToolEdit(unsigned index,int steps,bool reset);
+    const char* ToolName(unsigned index) const;
+    void ToolOverwriteFactory(){OverwriteFactory();}
     unsigned BeamState() const noexcept {return beamAssist_?2u:beamNeutral_?1u:0u;}
     unsigned BeamField() const noexcept {return unsigned(optionField_);}
 
@@ -91,8 +103,11 @@ private:
     bool occupied_{},exitArmed_{},ignition_{},hasAlignedSince_{},requireUpright_{true};
     Power power_{Power::Off};
     bool avionics_{},mixStickLatched_{},menuChanged_{};
-    enum class OptionPage : uint32_t {Mix,Audio,Haptics,Factory,Materials,Lightbeam,Optics};
-    float beamFocus_{15.f},beamWidth_{5.f},roadWidth_{40.f};
+    enum class OptionPage : uint32_t {Lightbeam=5,Optics=6,Travel=7};
+    float beamFocus_{15.f},beamWidth_{5.f},roadWidth_{40.f},roadIntensity_{50.f},roadElevation_{0.f};
+    bool cruiseLevel_{},cruiseBoost_{};
+    double cruiseStableSeconds_{};
+    float rollDegrees_{};
     XMFLOAT3 beamTarget_{};
     bool beamValid_{},beamAssist_{},beamMoved_{};
     int64_t beamNeutral_{},beamTime_{};
@@ -100,7 +115,7 @@ private:
     void CancelBeam() noexcept;
     void ReadBeam(const FrameInput&,const VrInputActions&);
     void AllocateBeam(Vaisseaux::FlightDemand&,FXMMATRIX,XMFLOAT3,double) const;
-    OptionPage optionPage_{};
+    OptionPage optionPage_{OptionPage::Travel};
     int optionField_{};
     uint32_t optionCue_{},materialSlot_{};
     MaterialProfiles* materialProfiles_{};

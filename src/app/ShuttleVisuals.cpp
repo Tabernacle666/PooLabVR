@@ -8,6 +8,7 @@
 #include "Graphics.h"
 
 #include <charconv>
+#include <bit>
 #include <iterator>
 #include <string_view>
 
@@ -373,6 +374,16 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
     const auto roadRight=Unit(TransformDirection({0.f,0.f,1.f},root));
     if(!pilot.LightbeamActive())scene.lightbeamAim={roadRight.x,roadRight.y,roadRight.z,pilot.RoadWidth()};
     const auto seekTarget=pilot.BeamWorldLocked()?pilot.BeamTarget():TransformPoint({pilot.BeamFocus(),0,0},root);
+    if(pilot.TravelScreen()){
+        scene.lightbeamOptics={pilot.RoadWidth(),pilot.RoadIntensity(),float(pilot.BeamField()),pilot.RoadElevation()};
+        const auto center=TransformPoint({0,0,0},root);
+        const float altitude=atmosphere?center.y-atmosphere->center.y:center.y;
+        scene.lightbeamHeat[0]=std::bit_cast<uint32_t>(altitude);
+        scene.lightbeamHeat[1]=std::bit_cast<uint32_t>(pilot.Pitch());
+        scene.lightbeamHeat[2]=std::bit_cast<uint32_t>(pilot.Roll());
+        scene.lightbeamHeat[3]=std::bit_cast<uint32_t>(pilot.Speed());
+        scene.lightbeamHeat[4]=pilot.CruiseState();
+    }
     if(pilot.LightbeamVision()||pilot.LightbeamOptics()){
         scene.lightbeamOptics={pilot.BeamFocus(),pilot.BeamWidth(),float(pilot.BeamField()),float(pilot.BeamState())};
         const auto inv=XMMatrixInverse(nullptr,root);
@@ -501,9 +512,9 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
             auto lamp=mapDot_;lamp.material=lampMaterial_;
             append(lamp,XMMatrixScaling(1.f,.035f,.070f)*XMMatrixTranslation(local.x,local.y,local.z)*root,false,0u,FirstRoofLampId+side);
             SceneLight light{};light.id=0x75003100u+side;light.position=TransformPoint(Add(local,{.018f,0,0}),root);
-            light.direction=pilot.LightbeamActive()?Unit(Sub(seekTarget,light.position)):Unit(TransformDirection({1.f,-.105f,0.f},root));
+            light.direction=pilot.LightbeamActive()?Unit(Sub(seekTarget,light.position)):Unit(TransformDirection({std::cos(XMConvertToRadians(pilot.RoadElevation())),std::sin(XMConvertToRadians(pilot.RoadElevation())),0.f},root));
             light.radius=pilot.LightbeamActive()?std::max(36.f,pilot.BeamFocus()*2.f):120.f;
-            light.color={.82f,.92f,1.f};light.power=(pilot.LightbeamActive()?10500.f:21000.f)*pilot.NightHeadlights();
+            light.color={.82f,.92f,1.f};light.power=(pilot.LightbeamActive()?10500.f:21000.f*pilot.RoadIntensity()*.01f)*pilot.NightHeadlights();
             if(pilot.LightbeamActive()){
                 const float aperture=XMConvertToRadians(pilot.BeamWidth()*.5f);
                 light.outerCos=std::min(std::cos(aperture),std::nextafter(1.f,0.f));

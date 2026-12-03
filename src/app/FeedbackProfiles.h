@@ -29,6 +29,7 @@ public:
     bool Save();
     void OverwriteFactory();
     int Value(bool haptic,uint32_t cue,int field) const;
+    int FactoryValue(bool haptic,uint32_t cue,int field) const;
     void Edit(bool haptic,uint32_t cue,int field,int steps,bool reset);
 
 private:

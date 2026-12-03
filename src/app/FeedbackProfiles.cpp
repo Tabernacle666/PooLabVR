@@ -143,6 +143,9 @@ int FeedbackProfiles::Value(bool haptic,uint32_t cue,int field) const{
     return haptic?haptic_[cue].*(PulseFields[field].value):audio_[cue].*(SoundFields[field].value);
 }
 
+int FeedbackProfiles::FactoryValue(bool haptic,uint32_t cue,int field) const{
+    return haptic?factoryHaptic_[cue].*(PulseFields[field].value):factoryAudio_[cue].*(SoundFields[field].value);
+}
 void FeedbackProfiles::Edit(bool haptic,uint32_t cue,int field,int steps,bool reset){
     if(haptic)hapticDirty_|=Adjust(haptic_[cue],factoryHaptic_[cue],PulseFields[field],steps,reset);
     else audioDirty_|=Adjust(audio_[cue],factoryAudio_[cue],SoundFields[field],steps,reset);

@@ -111,6 +111,8 @@ void MaterialProfiles::Install(SceneData& scene) const {
     }
 }
 
+const char* MaterialProfiles::Key(uint32_t slot){return Slots[slot].key;}
+
 bool MaterialProfiles::Edit(uint32_t slot,uint32_t field,int direction,bool restore){
     auto& value=values_[slot][field];
     const auto& range=Fields[field];

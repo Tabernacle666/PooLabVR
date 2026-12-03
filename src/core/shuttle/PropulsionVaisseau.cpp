@@ -203,6 +203,8 @@ Wrench StepPropulsion(const PropulsionProfile& profile, std::span<const Mount> m
         load = mount.organ == Organ::Reactor ?
                Reactor(profile.reactor, mount, hand, demand.powered, dtSeconds, states[i]) :
                Fan(profile.fan, mount, hand, demand.powered, share, density, dtSeconds, states[i]);
+        if(mount.organ==Organ::Reactor&&mount.positionMetres.x<centreOfMassMetres.x&&mount.direction>0)
+            load.forceN=load.forceN*demand.rearThrustMultiplier;
         result.forceN = result.forceN + load.forceN;
         result.torqueNm = result.torqueNm + Cross(load.positionMetres - centreOfMassMetres, load.forceN) +
                           load.freeTorqueNm;

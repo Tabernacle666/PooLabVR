@@ -37,11 +37,14 @@ public:
     void RestoreRendering(Graphics&)const;
 };
 
+class ShuttlePilot;
 class OrbitTool {
     OrbitProfile& profile_;
     OrbitDisplay display_;
     OrbitPreview::Shell shell_;
     VehicleLab::BigRedTuning* bigRed_{};
+    ShuttlePilot* shuttle_{};
+    uint64_t shuttleFactoryUntil_{};
     VehicleLab::BigRedTelemetry bigRedTelemetry_{};
     std::array<float,40> bigRedHistory_{};
     unsigned bigRedNext_{},bigRedCount_{};
@@ -88,6 +91,7 @@ public:
     OrbitTool(OrbitProfile& profile,bool logo,float factoryFog)
         :profile_(profile),factoryFog_(factoryFog),logo_(logo){}
     void BindBigRed(VehicleLab::BigRedTuning& settings){bigRed_=&settings;}
+    void BindShuttle(ShuttlePilot& pilot){shuttle_=&pilot;}
     void SetBigRedTelemetry(VehicleLab::BigRedTelemetry state){bigRedTelemetry_=state;}
     void SetFloraStatus(unsigned state,bool applied){floraStatus_=state;if(applied)historyMark_=true;}
     void Restore(Graphics&,AtmosphereSettings&);

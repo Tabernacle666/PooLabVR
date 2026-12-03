@@ -180,7 +180,43 @@ inline constexpr Group gameplayGroups[]={{"TIMING",timing,Overview}};
 inline constexpr Group floraGroups[]={{"FORET",forest,Spatial},{"VEGETATION",vegetation,Spatial},{"SOL",std::span<const Entry>{},Optical},{"PORTAIL",portal,Optical}};
 inline constexpr Group editorGroups[]={{"INSPECT",inspect,Geometry},{"TRANSFORM",transform,Geometry},{"MATERIAL",material,Optical},{"BUILDING",building,Geometry},{"PLASTER",plaster,Geometry}};
 inline constexpr Group faunaGroups[]={{"MOUCHE",flies,Spatial},{"LUCIOLE",firefly,Optical}};
-inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry}};
+inline constexpr Entry shuttleMix[]={
+    {"JET MIN",F::ShuttleJetMin,0,100,5,10,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"},
+    {"JET MAX",F::ShuttleJetMax,0,100,5,72,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"},
+    {"FAN MIN",F::ShuttleFanMin,0,100,5,8,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"},
+    {"FAN MAX",F::ShuttleFanMax,0,100,5,60,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"},
+    {"IMPACTS",F::ShuttleImpact,0,100,5,65,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"},
+    {"IGNITION",F::ShuttleIgnition,0,100,5,72,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"},
+    {"DUST DENSITY",F::ShuttleDust,0,100,5,65,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"},
+    {"EXTERIOR",F::ShuttleExterior,0,100,5,30,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"}};
+inline constexpr Entry shuttleAudio[]={
+    {"EVENT",F::ShuttleAudioCue,0,11,1,0,Overview,"PROFIL EXISTANT","REGLAGE LIVE",""},
+    {"GAIN",F::ShuttleAudioGain,0,200,5,100,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"},
+    {"PITCH",F::ShuttleAudioPitch,25,200,5,100,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"}};
+inline constexpr Entry shuttleHaptic[]={
+    {"EVENT",F::ShuttleHapticCue,0,11,1,0,Overview,"PROFIL EXISTANT","REGLAGE LIVE",""},
+    {"MODE",F::ShuttleHapticMode,0,3,1,0,Overview,"PROFIL EXISTANT","REGLAGE LIVE",""},
+    {"FORCE",F::ShuttleHapticForce,0,100,5,0,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"},
+    {"DURATION",F::ShuttleHapticDuration,10,2000,10,32,Overview,"PROFIL EXISTANT","REGLAGE LIVE","MS"},
+    {"DELAY",F::ShuttleHapticDelay,0,2000,10,0,Overview,"PROFIL EXISTANT","REGLAGE LIVE","MS"},
+    {"ECHO FORCE",F::ShuttleHapticEcho,0,100,5,100,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"},
+    {"ECHO DURATION",F::ShuttleHapticEchoDuration,10,2000,10,32,Overview,"PROFIL EXISTANT","REGLAGE LIVE","MS"},
+    {"INTERVAL",F::ShuttleHapticInterval,10,2000,10,65,Overview,"PROFIL EXISTANT","REGLAGE LIVE","MS"}};
+inline constexpr Entry shuttleMaterials[]={
+    {"MATERIAL",F::ShuttleMaterialSlot,0,16,1,0,Overview,"PROFIL EXISTANT","REGLAGE LIVE",""},
+    {"RED",F::ShuttleMaterialRed,0,300,5,100,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"},
+    {"GREEN",F::ShuttleMaterialGreen,0,300,5,100,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"},
+    {"BLUE",F::ShuttleMaterialBlue,0,300,5,100,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"},
+    {"GAMMA",F::ShuttleMaterialGamma,25,300,5,100,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"},
+    {"UV",F::ShuttleMaterialUv,10,400,5,100,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"},
+    {"ROUGHNESS",F::ShuttleMaterialRough,-100,100,5,0,Overview,"PROFIL EXISTANT","REGLAGE LIVE","PT"},
+    {"NORMAL",F::ShuttleMaterialNormal,0,300,5,100,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"},
+    {"METALLIC",F::ShuttleMaterialMetal,-100,100,5,0,Overview,"PROFIL EXISTANT","REGLAGE LIVE","PT"},
+    {"EMISSION",F::ShuttleMaterialEmission,0,400,5,100,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"},
+    {"OPACITY",F::ShuttleMaterialOpacity,0,200,5,100,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"}};
+inline constexpr Entry shuttleFactory[]={
+    {"SAVE FACTORY",F::ShuttleFactory,0,1,1,0,Overview,"SET TWICE 4 SEC","TOUS PROFILS",""}};
+inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry},{"SHIP MIX",shuttleMix,Overview},{"SHIP AUDIO",shuttleAudio,Overview},{"SHIP HAPTICS",shuttleHaptic,Overview},{"MATERIALS",shuttleMaterials,Overview},{"SHIP FACTORY",shuttleFactory,Overview}};
 struct Root {const char* label;std::span<const Group> groups;Visual visual;};
 inline constexpr Root roots[]={{"PERFORMANCE",perfGroups,Dial},{"GRAPHICS",graphicsGroups,Optical},{"WEATHER",weatherGroups,Weather},{"EDITOR",editorGroups,Geometry},{"FAUNE",faunaGroups,Spatial},{"VEHICLES",vehicleGroups,Geometry},{"FLORE",floraGroups,Spatial},{"GAMEPLAY",gameplayGroups,Overview}};
 class Shell {

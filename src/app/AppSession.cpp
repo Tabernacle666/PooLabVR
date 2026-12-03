@@ -2190,6 +2190,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(!automated)shuttle.LoadSettings(profileFolder/"shuttle.ini");
     if(shuttleAssets){
         shuttle.SetUnifiedInteraction(betaMode);
+        orbit.BindShuttle(shuttle);
         mappings.SetShuttlePilot(&shuttle);
         shuttle.SetCanopy(shuttleAssets->Canopy(shuttle.Craft()));
         shuttleContribution.emplace(ShuttleAssets::Contribution{contributions,*shuttleAssets,shuttle,betaMode?&atmosphere:nullptr,&orbit});

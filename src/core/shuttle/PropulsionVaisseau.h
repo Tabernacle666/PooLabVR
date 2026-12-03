@@ -68,6 +68,7 @@ struct FlightDemand {
     double liftBalance{}; // 0 follows each handle (10/90..90/10); 1 splits lift 50/50.
     bool independent{};
     std::array<HandDemand,8> devices{};
+    double rearThrustMultiplier{1.};
 };
 
 struct DeviceState {

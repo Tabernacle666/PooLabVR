@@ -97,9 +97,12 @@ void ShuttlePilot::LoadSettings(const std::filesystem::path& path) {
             if(ProfileInt(text,selected))craft_=std::clamp(selected,1,2);
             return;
         }
-        if(!factory&&(key=="lightbeam_focus_m"||key=="lightbeam_width_deg"||key=="roadbeam_width_deg")){
+        if(!factory&&(key=="lightbeam_focus_m"||key=="lightbeam_width_deg"||key=="roadbeam_width_deg"||key=="roadbeam_intensity_pct"||key=="roadbeam_elevation_deg")){
             float v{};const auto result=std::from_chars(text.data(),text.data()+text.size(),v);
-            if(result.ec==std::errc{}&&result.ptr==text.data()+text.size()&&std::isfinite(v)&&v>0.f){
+            if(result.ec==std::errc{}&&result.ptr==text.data()+text.size()&&std::isfinite(v)){
+                if(key=="roadbeam_intensity_pct")roadIntensity_=std::clamp(v,0.f,100.f);
+                if(key=="roadbeam_elevation_deg")roadElevation_=std::clamp(v,-45.f,45.f);
+                if(v<=0.f)return;
                 if(key=="lightbeam_focus_m"&&std::isfinite(v*2.f))beamFocus_=v;
                 if(key=="lightbeam_width_deg"&&v<180.f)beamWidth_=v;
                 if(key=="roadbeam_width_deg"&&v>=1.f&&v<=150.f)roadWidth_=v;
@@ -137,7 +140,8 @@ bool ShuttlePilot::SaveSettings() {
         out<<"vaisseau="<<craft_<<'\n';
         out<<std::setprecision(std::numeric_limits<float>::max_digits10)
            <<"lightbeam_focus_m="<<beamFocus_<<'\n'<<"lightbeam_width_deg="<<beamWidth_<<'\n'
-           <<"roadbeam_width_deg="<<roadWidth_<<'\n';
+           <<"roadbeam_width_deg="<<roadWidth_<<'\n'
+           <<"roadbeam_intensity_pct="<<roadIntensity_<<'\n'<<"roadbeam_elevation_deg="<<roadElevation_<<'\n';
     }))settingsDirty_=false;
     return saved&&(!settingsDirty_||settingsPath_.empty());
 }
@@ -159,7 +163,7 @@ void ShuttlePilot::Board(const Pose& head) {
     eye.y+=(seatPosition_-8.f)*SeatStepMetres;
     const auto origin=Sub(head.p,TransformDirection(eye,rotation));
     XMStoreFloat4x4(&modelToTracking_,rotation*XMMatrixTranslation(origin.x,origin.y,origin.z));
-    occupied_=true;CancelBeam();beamValid_=false;
+    occupied_=true;CancelBeam();beamValid_=false;cruiseLevel_=cruiseBoost_=false;cruiseStableSeconds_=0.;optionPage_=OptionPage::Travel;
     map_.periodSeconds=Vaisseaux::Lunaire::MapPeriodSeconds;
     exitArmed_=false;
     exitHeldSince_=0;
@@ -176,7 +180,7 @@ void ShuttlePilot::Board(const Pose& head) {
 }
 
 void ShuttlePilot::Leave() {
-    occupied_=avionics_=false;CancelBeam();beamValid_=false;
+    occupied_=avionics_=false;CancelBeam();beamValid_=false;cruiseLevel_=cruiseBoost_=false;cruiseStableSeconds_=0.;
     wake_.Clear();
     dustTravel_=0.f;
     rotorDirection_={};
@@ -332,121 +336,76 @@ void ShuttlePilot::ReadBeam(const FrameInput& input,const VrInputActions& action
     if(!beamAssist_&&now-beamNeutral_>=250'000'000&&Length(velocity_)<=.25f)beamAssist_=true;
 }
 void ShuttlePilot::ReadOptions(const FrameInput& input,const VrInputActions& actions) {
-    if(!input.focused||!avionics_){
-        mixStickLatched_=true;
-        factoryConfirmUntil_=0.;CancelBeam();
-        return;
-    }
+    if(!input.focused||!avionics_){mixStickLatched_=true;CancelBeam();return;}
     if(input.Pressed(actions.shuttleOptionsPage)){
-        if(optionPage_==OptionPage::Haptics)optionPage_=materialProfiles_?OptionPage::Materials:OptionPage::Factory;
-        else if(optionPage_==OptionPage::Materials)optionPage_=OptionPage::Factory;
-        else if(optionPage_==OptionPage::Factory)optionPage_=OptionPage::Lightbeam;
+        if(optionPage_==OptionPage::Travel)optionPage_=OptionPage::Lightbeam;
         else if(optionPage_==OptionPage::Lightbeam)optionPage_=OptionPage::Optics;
-        else if(optionPage_==OptionPage::Optics)optionPage_=OptionPage::Mix;
-        else optionPage_=OptionPage(uint32_t(optionPage_)+1u);
-        CancelBeam();
-        beamValid_=false;
+        else optionPage_=OptionPage::Travel;
+        CancelBeam();beamValid_=false;
         if(optionPage_==OptionPage::Lightbeam)InitBeam();
-        optionField_=0;
-        mixStickLatched_=true;
-        factoryConfirmUntil_=0.;
-        menuChanged_=true;
+        optionField_=0;mixStickLatched_=true;menuChanged_=true;
         return;
     }
     if(optionPage_==OptionPage::Lightbeam){ReadBeam(input,actions);return;}
-    const bool click=input.Pressed(actions.shuttleMixReset,1u);
-    if(optionPage_==OptionPage::Factory){
-        factoryBlink_=std::fmod(input.time,1.)<.5;
-        if(input.time>=factoryConfirmUntil_)factoryConfirmUntil_=0.;
-        if(click){
-            if(factoryConfirmUntil_){
-                OverwriteFactory();
-                factoryConfirmUntil_=0.;
-                factoryDoneUntil_=input.time+2.;
-            }else{
-                factoryConfirmUntil_=input.time+4.;
-                factoryDoneUntil_=0.;
-            }
-            menuChanged_=true;
-        }
-        if(input.time>=factoryDoneUntil_)factoryDoneUntil_=0.;
-        return;
-    }
-
     const auto stick=input.Vector(actions.shuttleOptions);
     const float extent=std::max(std::abs(stick.x),std::abs(stick.y));
     if(extent<StickRelease)mixStickLatched_=false;
     const bool step=!mixStickLatched_&&extent>=StickEngage;
     if(step)mixStickLatched_=true;
-    const bool vertical=step&&std::abs(stick.y)>std::abs(stick.x);
-    const int direction=stick.x>0.f?1:-1;
-    if(optionPage_==OptionPage::Optics){
-        if(vertical){optionField_=(optionField_+(stick.y>0.f?2:1))%3;menuChanged_=true;return;}
-        if(click||step){
-            auto& v=optionField_==2?roadWidth_:optionField_==1?beamWidth_:beamFocus_;
-            float next=click?(optionField_==2?40.f:optionField_==1?5.f:15.f):v*(direction>0?1.1f:1.f/1.1f);
-            if(optionField_==2)next=std::clamp(next,1.f,150.f);
-            if(std::isfinite(next)&&next>0.f&&(optionField_?next<180.f:std::isfinite(next*2.f))){
-                v=next;settingsDirty_=menuChanged_=true;
-            }
-        }
-        return;
+    const bool travel=optionPage_==OptionPage::Travel;
+    const int fields=travel?3:2;
+    if(step&&std::abs(stick.y)>std::abs(stick.x)){
+        optionField_=(optionField_+(stick.y>0.f?fields-1:1))%fields;
+        menuChanged_=true;return;
     }
-    if(optionPage_==OptionPage::Mix){
-        if(vertical){
-            const int count=int(Mixer::Count);
-            mixer_=Mixer((int(mixer_)+(stick.y>0.f?count-1:1))%count);
-            menuChanged_=true;
-            return;
-        }
-        const auto index=uint32_t(mixer_);
-        int& value=mix_[index];
-        if(click||step){
-            const int minimum=mixer_==Mixer::JetMax||mixer_==Mixer::FanMax?mix_[index-1u]:0;
-            const int maximum=mixer_==Mixer::JetMin||mixer_==Mixer::FanMin?mix_[index+1u]:100;
-            const int factory=factoryReady_?factorySettings_[8u+index]:DefaultMix[index];
-            const int next=std::clamp(click?factory:value+5*direction,minimum,maximum);
-            if(next!=value){value=next;settingsDirty_=menuChanged_=true;}
-        }
-        return;
+    const bool reset=input.Pressed(actions.shuttleMixReset,1u);
+    if(!step&&!reset)return;
+    const float direction=stick.x>0.f?1.f:-1.f;
+    if(travel){
+        auto& value=optionField_==0?roadWidth_:optionField_==1?roadIntensity_:roadElevation_;
+        const float next=optionField_==0?std::clamp(value*(direction>0.f?1.1f:1.f/1.1f),1.f,150.f):
+            optionField_==1?std::clamp(value+5.f*direction,0.f,100.f):std::clamp(value+direction,-45.f,45.f);
+        value=reset?(optionField_==0?40.f:optionField_==1?50.f:0.f):next;
+    }else{
+        auto& value=optionField_?beamWidth_:beamFocus_;
+        const float next=reset?(optionField_?5.f:15.f):value*(direction>0.f?1.1f:1.f/1.1f);
+        if(std::isfinite(next)&&next>0.f&&(optionField_?next<180.f:std::isfinite(next*2.f)))value=next;
     }
+    settingsDirty_=menuChanged_=true;
+}
 
-    if(optionPage_==OptionPage::Materials&&materialProfiles_){
-        constexpr int fields=int(MaterialProfiles::FieldCount)+1;
-        if(vertical){
-            optionField_=(optionField_+(stick.y>0.f?fields-1:1))%fields;
-            menuChanged_=true;
-        }else if(optionField_==0){
-            if(step){
-                constexpr int slots=int(MaterialProfiles::SlotCount);
-                materialSlot_=uint32_t((int(materialSlot_)+slots+direction)%slots);
-                menuChanged_=true;
-            }else if(click){
-                optionField_=1;
-                menuChanged_=true;
-            }
-        }else if(step||click){
-            menuChanged_=materialProfiles_->Edit(materialSlot_,uint32_t(optionField_-1),direction,click)||menuChanged_;
-        }
-        return;
-    }
-    const bool haptic=optionPage_==OptionPage::Haptics;
-    if(vertical){
-        const int count=1+(haptic?FeedbackProfiles::HapticFields:FeedbackProfiles::AudioFields);
-        optionField_=(optionField_+(stick.y>0.f?count-1:1))%count;
-        menuChanged_=true;
-    }else if(optionField_==0){
-        if(step){
-            optionCue_=uint32_t((int(optionCue_)+int(FeedbackCueCount)+direction)%int(FeedbackCueCount));
-            menuChanged_=true;
-        }else if(click){
-            optionField_=1;
-            menuChanged_=true;
-        }
-    }else if(click||step){
-        profiles_.Edit(haptic,optionCue_,optionField_-1,direction,click);
-        menuChanged_=true;
-    }
+int ShuttlePilot::ToolValue(unsigned i) const{
+    if(i<8u)return mix_[i];
+    if(i==8u||i==11u)return int(optionCue_);
+    if(i==9u||i==10u)return profiles_.Value(false,optionCue_,int(i-9u));
+    if(i>=12u&&i<=18u)return profiles_.Value(true,optionCue_,int(i-12u));
+    if(i==19u)return int(materialSlot_);
+    if(i>=20u&&i<=29u&&materialProfiles_)return materialProfiles_->Value(materialSlot_,i-20u);
+    return 0;
+}
+int ShuttlePilot::ToolFactory(unsigned i) const{
+    if(i<8u)return factoryReady_?factorySettings_[8u+i]:DefaultMix[i];
+    if(i==9u||i==10u)return profiles_.FactoryValue(false,optionCue_,int(i-9u));
+    if(i>=12u&&i<=18u)return profiles_.FactoryValue(true,optionCue_,int(i-12u));
+    if(i>=20u&&i<=29u&&materialProfiles_)return materialProfiles_->FactoryValue(materialSlot_,i-20u);
+    return 0;
+}
+const char* ShuttlePilot::ToolName(unsigned i) const{
+    if(i>=8u&&i<=18u)return FeedbackProfiles::Key(FeedbackCue(optionCue_));
+    if(i>=19u&&i<=29u)return MaterialProfiles::Key(materialSlot_);
+    return "";
+}
+void ShuttlePilot::ToolEdit(unsigned i,int steps,bool reset){
+    if(i<8u){
+        const int lo=i==1u||i==3u?mix_[i-1u]:0;
+        const int hi=i==0u||i==2u?mix_[i+1u]:100;
+        const int next=std::clamp(reset?ToolFactory(i):mix_[i]+5*steps,lo,hi);
+        if(next!=mix_[i]){mix_[i]=next;settingsDirty_=true;}
+    }else if(i==8u||i==11u)optionCue_=uint32_t(reset?0:std::clamp(int(optionCue_)+steps,0,int(FeedbackCueCount)-1));
+    else if(i==9u||i==10u)profiles_.Edit(false,optionCue_,int(i-9u),steps,reset);
+    else if(i>=12u&&i<=18u)profiles_.Edit(true,optionCue_,int(i-12u),steps,reset);
+    else if(i==19u)materialSlot_=uint32_t(reset?0:std::clamp(int(materialSlot_)+steps,0,int(MaterialProfiles::SlotCount)-1));
+    else if(i>=20u&&i<=29u&&materialProfiles_)materialProfiles_->Edit(materialSlot_,i-20u,steps,reset);
 }
 
 void ShuttlePilot::ReadUnified(const FrameInput& input,const Pose* raw,const VrInputActions& actions,bool nearSeat) {
@@ -623,6 +582,22 @@ VrTravel ShuttlePilot::Advance(double seconds,SolarPassage& passage,const Pose& 
         const auto toFrame=modelRotation*passage.RigRotation();
         const auto forward=TransformDirection({1.f,0.f,0.f},toFrame);
         const auto up=TransformDirection({0.f,1.f,0.f},toFrame);
+        // Cruise is speed-owned, never hand-pose-owned. Entry dwell prevents
+        // rapid reengagement near 8 m/s; release follows the specified thresholds.
+        const bool seek=LightbeamActive();
+        const float speedBefore=Length(velocity_);
+        cruiseLevel_=!seek&&speedBefore>6.f;
+        const auto localUp=TransformDirection({0,1,0},XMMatrixTranspose(toFrame));
+        const double pitch=std::asin(std::clamp(double(forward.y),-1.,1.));
+        const double roll=-std::atan2(double(localUp.z),double(localUp.y));
+        if(seek||speedBefore<8.f)cruiseBoost_=false;
+        if(!cruiseBoost_){
+            const bool stable=cruiseLevel_&&speedBefore>=8.f&&std::abs(pitch)<8.*Degrees&&
+                std::abs(roll)<8.*Degrees&&std::abs(angularVelocity_.x)<.12&&std::abs(angularVelocity_.y)<.12;
+            cruiseStableSeconds_=stable?cruiseStableSeconds_+dt:0.;
+            if(cruiseStableSeconds_>=.25)cruiseBoost_=true;
+        }
+        demand.rearThrustMultiplier=cruiseBoost_?4.:1.;
         demand.longitudinalSpeedMps=Dot(velocity_,forward);
         if(beamAssist_){
             const auto root=model*passage.TrackingToFrame(previousHead);
@@ -647,13 +622,31 @@ VrTravel ShuttlePilot::Advance(double seconds,SolarPassage& passage,const Pose& 
             const float amount=float(verticalBrake*std::min(2.8f,1.05f*speed)*dt);
             velocity_.y=std::copysign(std::max(0.f,speed-amount),velocity_.y);
         }
-        if(density>0.f)velocity_=Scale(velocity_,float(1./(1.+.09*Length(velocity_)*dt)));
+        if(density>0.f){
+            const double drag=cruiseLevel_?.008:.09;
+            velocity_=Scale(velocity_,float(1./(1.+drag*Length(velocity_)*dt)));
+        }
+        // A change from fast TRAVEL to SEEK decelerates continuously rather
+        // than snapping the VR camera. Once at 4 m/s no axis can exceed it.
+        if(seek){
+            const float limit=std::max(4.f,speedBefore-float(6.*dt));
+            const float speed=Length(velocity_);
+            if(speed>limit)velocity_=Scale(velocity_,limit/speed);
+        }
         translation=Add(translation,Scale(velocity_,float(dt)));
 
         const Vec3 momentum{Inertia.x*angularVelocity_.x,Inertia.y*angularVelocity_.y,Inertia.z*angularVelocity_.z};
         // Trim the fore/aft centre-of-mass offset without removing the commanded lift bias.
         const Vec3 trim{0.,Centre.x*wrench.forceN.z,0.};
-        const auto torque=wrench.torqueNm-trim-Cross(angularVelocity_,momentum);
+        auto torque=wrench.torqueNm-trim-Cross(angularVelocity_,momentum);
+        if(cruiseLevel_){
+            // Keep at least 75% of manual roll/pitch torque. Assistance
+            // contributes bounded leveling acceleration, never changes yaw.
+            const double gain=std::clamp((double(speedBefore)-6.)/2.,0.,1.);
+            torque.x*=1.-.25*gain;torque.y*=1.-.25*gain;
+            torque.x+=Inertia.x*gain*std::clamp(.8*roll-.6*angularVelocity_.x,-.65,.65);
+            torque.y+=Inertia.y*gain*std::clamp(.8*pitch-.6*angularVelocity_.y,-.65,.65);
+        }
         angularVelocity_=angularVelocity_*std::exp(-(1.4+8.*(demand.independent?0.:demand.liftBalance))*dt)+
             Vec3{torque.x/Inertia.x,torque.y/Inertia.y,torque.z/Inertia.z}*dt;
         const double rate=std::sqrt(angularVelocity_.x*angularVelocity_.x+
@@ -712,6 +705,8 @@ void ShuttlePilot::Publish(FXMMATRIX trackingToWorld,const FrameInput& input) {
     localVelocity_=TransformDirection(velocity_,XMMatrixTranspose(RotationOnly(orientation)));
     const auto forward=TransformDirection({1.f,0.f,0.f},orientation);
     pitchDegrees_=XMConvertToDegrees(std::asin(std::clamp(forward.y,-1.f,1.f)));
+    const auto up=TransformDirection({0,1,0},XMMatrixTranspose(RotationOnly(orientation)));
+    rollDegrees_=XMConvertToDegrees(-std::atan2(up.z,up.y));
     activeBody_=input.insideSphere;
     wake_.Step(input,root,localVelocity_,loads_,Mix(Mixer::DustDensity),canopy_);
     map_.Refresh(input.solarTime,{input.head.p.x,input.head.p.z},activeBody_,[&](size_t owner){
@@ -822,23 +817,8 @@ uint32_t ShuttlePilot::DisplayData(uint32_t page) const noexcept {
             payload|=direction<<(2u*i);
         }
     }else if(page==2u){
-        const auto channel=uint32_t(mixer_);
-        // Group, field and value are decoded by FeedbackPanel in shuttle_crt.hlsli.
+        // Right CRT has only the two driving modes / three pages.
         payload=uint32_t(optionPage_)<<18u;
-        if(optionPage_==OptionPage::Lightbeam||optionPage_==OptionPage::Optics)payload|=0u;
-        else if(optionPage_==OptionPage::Mix)payload|=channel|(uint32_t(mix_[channel])<<3u);
-        else if(optionPage_==OptionPage::Factory)
-            payload|=uint32_t(factoryBlink_)|(uint32_t(factoryConfirmUntil_>0.)<<1u)|(uint32_t(factoryDoneUntil_>0.)<<2u);
-        else if(optionPage_==OptionPage::Materials&&materialProfiles_){
-            int value=optionField_?materialProfiles_->Value(materialSlot_,uint32_t(optionField_-1)):0;
-            if(optionField_==int(MaterialParameter::Roughness)+1||optionField_==int(MaterialParameter::Metallic)+1)value+=100;
-            payload|=materialSlot_|(uint32_t(optionField_)<<5u)|(uint32_t(value)<<9u);
-        }else {
-            const bool haptic=optionPage_==OptionPage::Haptics;
-            const int value=optionField_?profiles_.Value(haptic,optionCue_,optionField_-1):0;
-            const bool milliseconds=haptic&&(optionField_==3||optionField_==4||optionField_>=6);
-            payload|=optionCue_|(uint32_t(optionField_)<<5u)|(uint32_t(milliseconds?(value+5)/10:value)<<8u);
-        }
     }else if(page==0u){
         payload=activeBody_==Invalid?15u:activeBody_;
     }else if(page==5u){

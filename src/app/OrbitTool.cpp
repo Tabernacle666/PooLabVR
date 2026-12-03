@@ -5,6 +5,7 @@
 #include "VrInputMapping.h"
 #include "WeatherField.h"
 #include "VehicleInteraction.h"
+#include "ShuttlePilot.h"
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -126,10 +127,43 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"firefly_memory_ms",0.f,5000.f,100.f,nullptr,&AtmosphereSettings::fireflyMemoryMs,true},
     {"firefly_guide",0.f,1.f,.05f,nullptr,&AtmosphereSettings::fireflyGuide,true},
     {"firefly_body_gain",0.f,.15f,.01f,nullptr,&AtmosphereSettings::fireflyBodyGain,true},
+    {"ShuttleJetMin",0.f,100.f,5.f},
+    {"ShuttleJetMax",0.f,100.f,5.f},
+    {"ShuttleFanMin",0.f,100.f,5.f},
+    {"ShuttleFanMax",0.f,100.f,5.f},
+    {"ShuttleImpact",0.f,100.f,5.f},
+    {"ShuttleIgnition",0.f,100.f,5.f},
+    {"ShuttleDust",0.f,100.f,5.f},
+    {"ShuttleExterior",0.f,100.f,5.f},
+    {"ShuttleAudioCue",0.f,11.f,1.f},
+    {"ShuttleAudioGain",0.f,200.f,5.f},
+    {"ShuttleAudioPitch",25.f,200.f,5.f},
+    {"ShuttleHapticCue",0.f,11.f,1.f},
+    {"ShuttleHapticMode",0.f,3.f,1.f},
+    {"ShuttleHapticForce",0.f,100.f,5.f},
+    {"ShuttleHapticDuration",10.f,2000.f,10.f},
+    {"ShuttleHapticDelay",0.f,2000.f,10.f},
+    {"ShuttleHapticEcho",0.f,100.f,5.f},
+    {"ShuttleHapticEchoDuration",10.f,2000.f,10.f},
+    {"ShuttleHapticInterval",10.f,2000.f,10.f},
+    {"ShuttleMaterialSlot",0.f,16.f,1.f},
+    {"ShuttleMaterialRed",0.f,300.f,5.f},
+    {"ShuttleMaterialGreen",0.f,300.f,5.f},
+    {"ShuttleMaterialBlue",0.f,300.f,5.f},
+    {"ShuttleMaterialGamma",25.f,300.f,5.f},
+    {"ShuttleMaterialUv",10.f,400.f,5.f},
+    {"ShuttleMaterialRough",-100.f,100.f,5.f},
+    {"ShuttleMaterialNormal",0.f,300.f,5.f},
+    {"ShuttleMaterialMetal",-100.f,100.f,5.f},
+    {"ShuttleMaterialEmission",0.f,400.f,5.f},
+    {"ShuttleMaterialOpacity",0.f,200.f,5.f},
+    {"ShuttleFactory",0.f,1.f,1.f},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
 
+bool IsShuttleTool(OrbitFeature f){return f>=OrbitFeature::ShuttleJetMin&&f<=OrbitFeature::ShuttleFactory;}
+unsigned ShuttleIndex(OrbitFeature f){return uint32_t(f)-uint32_t(OrbitFeature::ShuttleJetMin);}
 bool IsPortalFilm(OrbitFeature f){return f>=OrbitFeature::PortalOpacity&&f<=OrbitFeature::PortalTintB;}
 bool RawPortalValue(OrbitFeature f){return f==OrbitFeature::PortalRefraction||f==OrbitFeature::PortalPattern||f==OrbitFeature::PortalRippleDuration;}
 bool IsMicroChoice(OrbitFeature feature){return feature>=OrbitFeature::MicroFireflyMode&&feature<=OrbitFeature::MicroOtherMode;}
@@ -529,6 +563,7 @@ bool OrbitTool::ReadInput(const FrameInput& input){
 }
 
 std::optional<float> OrbitTool::UserValue(OrbitFeature feature)const{
+    if(IsShuttleTool(feature))return std::nullopt;
     auto value=profile_.Get(feature);
     if(feature==OrbitFeature::DlssScale&&value&&*value<1.f&&dlssMinimum_>0.f)
         value=std::clamp(*value,dlssMinimum_,dlssMaximum_);
@@ -546,7 +581,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     uint32_t count=0,selected=0;
     for(uint32_t i=1;i<uint32_t(OrbitFeature::Count);++i){
         const auto feature=OrbitFeature(i);
-        const bool enabled=feature==OrbitFeature::ExitVehicle?true:(feature==OrbitFeature::OrganicCrystals||feature==OrbitFeature::OrganicFog||IsPortalFilm(feature))?atmosphere.organicPortalEnabled:(feature==OrbitFeature::ShaderReordering||IsMicroChoice(feature))?true:Definition(feature).vehicle?bigRed_!=nullptr:feature>=OrbitFeature::WeatherRadius?atmosphere.betaDayNight:
+        const bool enabled=IsShuttleTool(feature)?shuttle_!=nullptr:feature==OrbitFeature::ExitVehicle?true:(feature==OrbitFeature::OrganicCrystals||feature==OrbitFeature::OrganicFog||IsPortalFilm(feature))?atmosphere.organicPortalEnabled:(feature==OrbitFeature::ShaderReordering||IsMicroChoice(feature))?true:Definition(feature).vehicle?bigRed_!=nullptr:feature>=OrbitFeature::WeatherRadius?atmosphere.betaDayNight:
             Definition(feature).exterior?atmosphere.forestAtmosphere:
             feature==OrbitFeature::FogDensity?atmosphere.radius>0.f:
             feature==OrbitFeature::DlssScale?logo_:IsGraphicsChoice(feature)||
@@ -577,6 +612,15 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     if(display_.selected==OrbitFeature::None)return;
     const auto feature=display_.selected;
     const auto& setting=Definition(feature);
+    if(IsShuttleTool(feature)&&shuttle_){
+        const unsigned i=ShuttleIndex(feature);
+        const auto normal=[&](float x){return std::clamp((x-setting.minimum)/(setting.maximum-setting.minimum),0.f,1.f);};
+        const float value=i==30u?(GetTickCount64()<shuttleFactoryUntil_?1.f:0.f):float(shuttle_->ToolValue(i));
+        display_.value=value;display_.liveMark=normal(value);
+        display_.factoryMark=normal(float(shuttle_->ToolFactory(i)));
+        display_.rangeKnown=true;
+        return;
+    }
     const bool scaling=feature==OrbitFeature::DlssScale;
     const float minimum=scaling?dlssMinimum_:setting.minimum;
     const float maximum=feature==OrbitFeature::BroadleafCurveX?atmosphere.treeReach-1.f:setting.maximum;
@@ -861,7 +905,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
             line(0,"VALEUR LIVE");line(1,fmt(display_.value,2));
             if(display_.graphicsText[0].x){line(2,"ETAT");display_.shellRight[3]=display_.graphicsText[0];}
         }
-    }else if(root==5&&bigRed_){
+    }else if(root==5&&category=="BIG RED"&&bigRed_){
         const auto& b=*bigRed_;
         const bool volume=feature>=OrbitFeature::BigRedVolumeX1&&feature<=OrbitFeature::BigRedVolumeY3;
         // Separate flag from historical performance flags. Volume graph is
@@ -882,6 +926,13 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         line(1,"GEAR "+std::string(gears[std::clamp(bigRedTelemetry_.gear,0,6)]));
         line(2,"GAIN "+fmt(display_.shellVehicleState.z,0)+"%");
         line(3,bigRedTelemetry_.running?"MOTEUR ON":"MOTEUR OFF");
+    }else if(root==5&&shuttle_){
+        if(connected&&IsShuttleTool(feature)){
+            const unsigned i=ShuttleIndex(feature);
+            line(0,shuttle_->ToolName(i));line(1,"LIVE");
+            line(2,i==30u?"SET / CONFIRM":"FACTORY");
+            line(3,i==30u?(GetTickCount64()<shuttleFactoryUntil_?"ARMED 4 SEC":"NOT ARMED"):fmt(float(shuttle_->ToolFactory(i)),0));
+        }else line(0,"SHIP PROFILES");
     }else if(root==7){
         line(0,"HOLD B SORTIE");
         line(1,std::to_string(VehicleInteraction::ExitMilliseconds())+" MS");
@@ -930,7 +981,12 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         return;
     }
     const auto& setting=Definition(feature);
-    if(IsGraphicsChoice(feature)||feature==OrbitFeature::DlssScale){
+    if(IsShuttleTool(feature)&&shuttle_){
+        const unsigned i=ShuttleIndex(feature);
+        if(i==8u||i==11u||i==19u)display_.shellInfo[3]=PackOrbitText(shuttle_->ToolName(i));
+        else if(i==30u)display_.shellInfo[3]=PackOrbitText(GetTickCount64()<shuttleFactoryUntil_?"CONFIRM SET":"SET TO ARM");
+        else display_.shellInfo[3]=PackOrbitText(fmt(display_.value,0)+(*entry->unit?std::string(" ")+entry->unit:""));
+    }else if(IsGraphicsChoice(feature)||feature==OrbitFeature::DlssScale){
         display_.shellInfo[3]=display_.graphicsText[0];
     }else{
         const bool percent=(setting.exterior&&!RawPortalValue(feature)&&feature!=OrbitFeature::FireflyMemory&&feature!=OrbitFeature::BroadleafCurveX&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::MicroFireflyRange&&feature!=OrbitFeature::MicroTailRange&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||
@@ -952,6 +1008,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
     // Navigation has already updated the shell in ReadInput. Apply the original
     // setter/snap/profile path, never the preview catalogue's illustrative ranges.
     Refresh(dlss,options,rendered,atmosphere);
+    if(display_.selected!=OrbitFeature::ShuttleFactory)shuttleFactoryUntil_=0;
     // Special editor pages are handled solely by BuildingContext.
     if(display_.buildingPage||display_.plasterPage)steps_=0;
     if(steps_&&!display_.buildingPage&&!display_.plasterPage&&
@@ -972,7 +1029,10 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
             const int count=std::abs(steps_)-(snapDirection_==direction?1:0);
             snapDirection_=0;
             if(!count)break;
-            if(feature==OrbitFeature::ExitVehicle){
+            if(IsShuttleTool(feature)&&shuttle_){
+                const unsigned i=ShuttleIndex(feature);
+                if(i<30u)shuttle_->ToolEdit(i,direction*count,false);
+            }else if(feature==OrbitFeature::ExitVehicle){
                 const int live=VehicleInteraction::ExitMilliseconds();
                 const auto& setting=Definition(feature);
                 const float target=std::clamp(float(live)+float(direction*count)*setting.step,setting.minimum,setting.maximum);
@@ -1082,6 +1142,15 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
         case OrbitControl::Set:{
             if(feature==OrbitFeature::None)break;
             display_.lastTouched=feature;
+            if(IsShuttleTool(feature)&&shuttle_){
+                const unsigned i=ShuttleIndex(feature);
+                if(i==30u){
+                    if(steps_<0)shuttleFactoryUntil_=0;
+                    else if(GetTickCount64()<shuttleFactoryUntil_){shuttle_->ToolOverwriteFactory();shuttleFactoryUntil_=0;}
+                    else shuttleFactoryUntil_=GetTickCount64()+4000u;
+                }else if(steps_<0)shuttle_->ToolEdit(i,0,true);
+                break;
+            }
             if(feature==OrbitFeature::ExitVehicle){
                 if(steps_<0)VehicleInteraction::SetExitMilliseconds(VehicleInteraction::ExitDefaultMs);
                 const float live=float(VehicleInteraction::ExitMilliseconds());

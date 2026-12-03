@@ -16,6 +16,8 @@ public:
     void OverwriteFactory();
     bool Edit(uint32_t slot,uint32_t field,int direction,bool restore);
     int Value(uint32_t slot,uint32_t field) const {return values_[slot][field];}
+    int FactoryValue(uint32_t slot,uint32_t field) const {return factory_[slot][field];}
+    static const char* Key(uint32_t slot);
     std::span<const MaterialTuning> Values() const {return values_;}
     uint64_t Revision() const {return revision_;}
 
