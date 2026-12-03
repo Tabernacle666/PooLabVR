@@ -35,7 +35,7 @@ class HapticRuntime {
     void Result(uint32_t h,XrResult result,float gain,float seconds){if(lastResult_[h]==result)return;lastResult_[h]=result;char line[160];std::snprintf(line,sizeof(line),"haptic_submit hand=%u xr_result=%d amp=%.3f duration_ms=%.1f\r\n",h,int(result),gain,1000.f*seconds);DiagnosticLine(line);}
     static ControlContext HapticContext(ControlContext c){return c==ControlContext::PedestrianTool?ControlContext::Pedestrian:c;}
     void Start(int preset,unsigned action,int priority,float magnitude,float gain,uint32_t hand,bool preview){
-        if(!enabled_||!library_.Preset(preset)||gain<=0||magnitude<=0||library_.MasterGain()==0||now_<probeUntil_[hand])return;
+        if(!enabled_||!library_.Preset(preset)||gain<=0||magnitude<=0||now_<probeUntil_[hand])return;
         auto& v=voices_[hand];
         if(v.preset&&priority<v.priority)return;
         if(v.preset&&priority==v.priority&&priority<=2&&magnitude*gain<=v.magnitude*v.gain)return;
@@ -80,8 +80,8 @@ public:
         if(!enabled_)return;
         for(uint32_t h=0;h<HandCount;++h)if(selection==3||selection==int(h)+1){
             voices_[h]={};xr.StopHaptic(output_,h);xr.LogHapticRoute(output_,h);
-            const float amplitude=std::clamp(library_.MasterGain()*.01f,0.f,1.f);
-            const auto result=amplitude>0.f?xr.Haptic({h,amplitude,.25f,frame_,output_}):XR_SUCCESS;
+            constexpr float amplitude=1.f;
+            const auto result=xr.Haptic({h,amplitude,.25f,frame_,output_});
             probeUntil_[h]=now_+.30;char line[160];std::snprintf(line,sizeof(line),"haptic_probe hand=%u xr_result=%d amplitude=%.3f duration_ms=250\r\n",h,int(result),amplitude);DiagnosticLine(line);
         }
     }
@@ -89,7 +89,6 @@ public:
         if(!enabled_)return;
         for(uint32_t h=0;h<HandCount;++h){
             auto& v=voices_[h];
-            if(library_.MasterGain()==0){if(v.preset||probeUntil_[h]>now_)xr.StopHaptic(output_,h);v={};probeUntil_[h]=0;continue;}
             if(!v.preset)continue;
             const auto* p=library_.Preset(v.preset);
             if(!v.preview){const auto& b=library_.Binding(v.action);if(b.preset!=v.preset||!b.gain){xr.StopHaptic(output_,h);v={};continue;}v.gain=.01f*b.gain;}
@@ -97,7 +96,7 @@ public:
             const double total=p->Duration()*.001;
             const double elapsed=std::max(0.,now_-v.start);
             if(elapsed>=total){v={};continue;} // let the finite last hardware pulse finish
-            const float gain=v.gain*v.magnitude*.01f*library_.MasterGain();
+            const float gain=v.gain*v.magnitude;
             HapticEvent e{h,gain,0.f,frame_,output_};
             if(!rateKnown_[h]){rates_[h]=xr.HapticSampleRate(output_,h);rateKnown_[h]=true;}
             // Source rate is at least 1 kHz; OpenXR can resample to the device.

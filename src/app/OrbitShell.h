@@ -286,7 +286,7 @@ public:
     unsigned Count()const{
         if(level_==1)return unsigned(std::size(roots));
         if(level_==2)return unsigned(CurrentRoot().groups.size());
-        if(IsHapticOutput())return 5u;
+        if(IsHapticOutput())return 4u;
         if(HapticLeaf())return hapticCounts_[group_];
         const auto* group=CurrentGroup();
         return group?unsigned(group->entries.size()):0u;
