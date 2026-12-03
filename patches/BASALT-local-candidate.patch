@@ -1,0 +1,463 @@
+diff --git a/src/core/Graphics.h b/src/core/Graphics.h
+index a1d8327..7f2f6b2 100644
+--- a/src/core/Graphics.h
++++ b/src/core/Graphics.h
+@@ -46,6 +46,13 @@
+     uint32_t material,instanceId,padding0,padding1;
+ };
+ static_assert(sizeof(NativeLampCutTriangle)==136);
++struct LocalLampCutResult {
++    uint32_t flags{},removed{},required{};
++    std::array<uint32_t,32> changed{};
++    XMFLOAT3 dustPosition{};
++    uint32_t dustMaterial{Invalid};
++    std::vector<NativeLampCutTriangle> triangles;
++};
+ struct NativeLampCutSnapshot {
+     uint32_t generation{};
+     uint64_t strokeRevision{};
+@@ -319,6 +326,11 @@
+     std::optional<NativeLampCutSnapshot> TakeNativeLampCutSnapshot();
+     bool NativeLampSnapshotCurrent(uint64_t strokeRevision)const;
+     bool CommitNativeLampHandoff(uint64_t strokeRevision);
++    // Isolated body-local GPU transaction; only one in flight.
++    bool SubmitLocalLampCut(std::span<const NativeLampCutTriangle>,const LaserSweep&,
++                            uint32_t matrixMaterial,uint32_t capacity,uint32_t sectionCapacity);
++    std::optional<LocalLampCutResult> PollLocalLampCut();
++    void QueueLocalLampDust(XMFLOAT3 position,uint32_t material);
+ 
+     void RegisterDomain(std::unique_ptr<GpuDomain>);
+     void RegisterSharedDomain(std::shared_ptr<GpuDomain>);
+diff --git a/src/core/GraphicsInternal.h b/src/core/GraphicsInternal.h
+index 70a56b0..772065c 100644
+--- a/src/core/GraphicsInternal.h
++++ b/src/core/GraphicsInternal.h
+@@ -912,6 +912,25 @@
+     ComPtr<ID3D12Resource> cutLampSnapshotTriangles,cutLampSnapshotHeader,cutLampSnapshotReadback;
+     DescriptorHandle cutLampSnapshotTrianglesUAV,cutLampSnapshotHeaderUAV;
+     std::optional<NativeLampCutSnapshot> cutLampSnapshotReady;
++    struct LocalLampJob {
++        Commands commands;
++        ComPtr<ID3D12Resource> upload,parameters,input,output,header,sections,args,readback;
++        std::array<DescriptorHandle,5> descriptors{};
++        UINT64 fence{};
++        uint32_t capacity{},sectionCapacity{};
++        bool used{};
++    } localLampJob;
++    std::array<ComPtr<ID3D12PipelineState>,5> localLampPipelines;
++    bool localLampBodies{};
++    struct LampDust {XMFLOAT3 position;uint32_t material;};
++    std::optional<LampDust> localLampDust;
++    double localLampDustUntil{};
++    ComPtr<ID3D12PipelineState> localLampDustPSO;
++    void EnsureLocalLampPipelines();
++    void ClearLocalLampJob();
++    bool SubmitLocalLampCut(std::span<const NativeLampCutTriangle>,const LaserSweep&,
++                            uint32_t,uint32_t,uint32_t);
++    std::optional<LocalLampCutResult> PollLocalLampCut();
+     void PollLampSnapshot();
+     D3D12_GPU_VIRTUAL_ADDRESS PrepareLampSnapshot(Frame&);
+     D3D12_GPU_VIRTUAL_ADDRESS PrepareLampRetirement(Frame&);
+diff --git a/src/core/GraphicsCut.cpp b/src/core/GraphicsCut.cpp
+index 635324f..f4618f1 100644
+--- a/src/core/GraphicsCut.cpp
++++ b/src/core/GraphicsCut.cpp
+@@ -47,7 +47,9 @@
+ void Graphics::Impl::InitializeCutSource(const SceneData& scene){
+     cutInitialCount=cutCapacity=cutStaticCount=cutStaticFirst=0;
+     cutLampBlockFirst=Invalid;cutLampBlockCount=cutLampSourceTriangles=0;
++    localLampBodies=scene.localLampBodies;
+     cutDustOnly=scene.nativeLampCutFirst!=Invalid;
++    if(localLampBodies){EnsureLocalLampPipelines();return;}
+     if(scene.objects.empty())return;
+     std::vector<CutTriangle> source;
+     source.reserve(scene.meshes.indices.size()/3);
+@@ -934,7 +936,155 @@
+     std::memcpy(f.uploadGeneration->mapped+offset,parameters,sizeof(parameters));
+     return f.uploadGeneration->resource->GetGPUVirtualAddress()+offset;
+ }
++// These buffers are private to BASALT, never registered as scene geometry.
++// Recycle after the compute fence completes; no Direct queue wait.
++void Graphics::Impl::ClearLocalLampJob(){
++    for(auto& h:localLampJob.descriptors)if(h.Valid())ReleaseDescriptor(h);
++    localLampJob={};
++}
++void Graphics::Impl::EnsureLocalLampPipelines(){
++    if(localLampPipelines[0])return;
++    constexpr const wchar_t* names[]={L"LocalCutBegin",L"LocalCutClip",L"LocalCutSections",
++                                     L"LocalCutArgs",L"LocalCutCaps"};
++    std::array<ComPtr<ID3D12PipelineState>,5> prepared;
++    for(size_t i=0;i<prepared.size();++i){
++        auto bytes=Shader(names[i]);ComputePipeline stream{};
++        stream.root.data=root.Get();stream.cs.data={bytes.data(),bytes.size()};
++        D3D12_PIPELINE_STATE_STREAM_DESC desc{sizeof(stream),&stream};
++        prepared[i]=Pipeline(names[i],desc,Hash(bytes)^uint64_t(stream.flags.data));
++    }
++    localLampPipelines=std::move(prepared);
++}
++bool Graphics::Impl::SubmitLocalLampCut(std::span<const NativeLampCutTriangle> source,
++                                        const LaserSweep& sweep,uint32_t matrixMaterial,
++                                        uint32_t capacity,uint32_t sectionCapacity){
++    if(!sceneLoaded||!localLampBodies||localLampJob.fence||source.empty()||
++       sweep.count<4u||sweep.count>LaserSweep::MaxPlanes||source.size()>64ull*65535u||
++       capacity<source.size()||capacity>UINT32_MAX/sizeof(CutTriangle)||
++       !sectionCapacity||sectionCapacity>32767u)return false;
++    for(const auto& t:source)if(t.instanceId>=1024u)return false;
++    EnsureLocalLampPipelines();
++    constexpr UINT64 headerBytes=68u*sizeof(uint32_t);
++    const UINT64 inputBytes=source.size_bytes();
++    if(localLampJob.capacity<capacity||localLampJob.sectionCapacity<sectionCapacity){
++        const uint32_t grown=std::max(capacity,localLampJob.capacity);
++        const uint32_t sectionGrown=std::max(sectionCapacity,localLampJob.sectionCapacity);
++        ClearLocalLampJob();
++        auto& j=localLampJob;
++        const UINT64 bytes=UINT64(grown)*sizeof(CutTriangle);
++        const uint32_t sections=LaserSweep::MaxPlanes*sectionGrown;
++        auto alloc=[&](UINT64 size,D3D12_RESOURCE_STATES state,bool uav){
++            return Temporary(Buffer(size,uav?D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS:
++                                D3D12_RESOURCE_FLAG_NONE),state,false);
++        };
++        j.input=alloc(bytes,D3D12_RESOURCE_STATE_COPY_DEST,false);
++        j.output=alloc(bytes,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,true);
++        j.header=alloc(headerBytes,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,true);
++        j.sections=alloc(UINT64(sections)*24u,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,true);
++        j.args=alloc(sizeof(D3D12_DISPATCH_ARGUMENTS),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,true);
++        if(!j.input||!j.output||!j.header||!j.sections||!j.args){ClearLocalLampJob();return false;}
++        j.upload=Host(bytes,D3D12_HEAP_TYPE_UPLOAD);
++        j.readback=Host(headerBytes+bytes,D3D12_HEAP_TYPE_READBACK);
++        j.descriptors[0]=Srv(j.input.Get(),grown,sizeof(CutTriangle));
++        j.descriptors[1]=UavBuffer(j.output.Get(),grown,sizeof(CutTriangle));
++        j.descriptors[2]=UavBuffer(j.header.Get(),68u,0u);
++        j.descriptors[3]=UavBuffer(j.sections.Get(),sections,24u);
++        j.descriptors[4]=UavBuffer(j.args.Get(),3u,0u);
++        j.parameters=Host(1536u,D3D12_HEAP_TYPE_UPLOAD);
++        CommandsInit(j.commands,D3D12_COMMAND_LIST_TYPE_COMPUTE);
++        j.capacity=grown;j.sectionCapacity=sectionGrown;
++    }
++    auto& job=localLampJob;
++    struct Parameters {
++        XMUINT4 resources0,resources1,resources2;
++        XMFLOAT4 center,lower,upper;
++        std::array<XMFLOAT4,LaserSweep::MaxPlanes> planes,axes,limits;
++    } p{};
++    static_assert(sizeof(Parameters)==90u*sizeof(XMFLOAT4));
++    p.resources0={Physical(job.descriptors[0]),Physical(job.descriptors[1]),
++                  Physical(job.descriptors[2]),Physical(job.descriptors[3])};
++    p.resources1={Physical(job.descriptors[4]),uint32_t(source.size()),job.capacity,sweep.count};
++    p.resources2={matrixMaterial,job.sectionCapacity,0u,0u};
++    const auto xyz=[](XMFLOAT3 v){return XMFLOAT4{v.x,v.y,v.z,0.f};};
++    p.center=xyz(sweep.center);p.lower=xyz(sweep.lower);p.upper=xyz(sweep.upper);
++    p.planes=sweep.planes;p.axes=sweep.axes;p.limits=sweep.limits;
++    const auto write=[&](ID3D12Resource* r,const void* data,UINT64 bytes){
++        void* mapped=nullptr;D3D12_RANGE empty{0,0};
++        Hr(r->Map(0,&empty,&mapped),"local BASALT upload");std::memcpy(mapped,data,size_t(bytes));
++        D3D12_RANGE written{0,SIZE_T(bytes)};r->Unmap(0,&written);
++    };
++    write(job.upload.Get(),source.data(),inputBytes);write(job.parameters.Get(),&p,sizeof(p));
++    job.commands.Reset();auto* list=job.commands.list.Get();
++    const auto transition=[&](ID3D12Resource* r,D3D12_RESOURCE_STATES a,D3D12_RESOURCE_STATES b){
++        D3D12_RESOURCE_BARRIER barrier{};barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
++        barrier.Transition={r,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,a,b};list->ResourceBarrier(1,&barrier);
++    };
++    const auto uav=[&](ID3D12Resource* r){
++        D3D12_RESOURCE_BARRIER barrier{};barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;
++        barrier.UAV.pResource=r;list->ResourceBarrier(1,&barrier);
++    };
++    if(job.used){
++        transition(job.input.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
++        transition(job.output.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++        transition(job.header.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++        transition(job.args.Get(),D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++        uav(job.sections.Get());
++    }
++    list->CopyBufferRegion(job.input.Get(),0,job.upload.Get(),0,inputBytes);
++    transition(job.input.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
++    ID3D12DescriptorHeap* heaps[]{descriptors.Get(),samplers.Get()};list->SetDescriptorHeaps(2,heaps);
++    list->SetComputeRootSignature(root.Get());list->SetComputeRootConstantBufferView(0,job.parameters->GetGPUVirtualAddress());
++    const uint32_t groups=(uint32_t(source.size())+63u)/64u;
++    list->SetPipelineState(localLampPipelines[0].Get());list->Dispatch(1,1,1);uav(job.header.Get());
++    list->SetPipelineState(localLampPipelines[1].Get());list->Dispatch(groups,1,1);
++    uav(job.header.Get());uav(job.output.Get());
++    list->SetPipelineState(localLampPipelines[2].Get());list->Dispatch(groups,sweep.count,1);
++    uav(job.header.Get());uav(job.sections.Get());
++    list->SetPipelineState(localLampPipelines[3].Get());list->Dispatch(1,1,1);
++    transition(job.args.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
++    list->SetPipelineState(localLampPipelines[4].Get());
++    list->ExecuteIndirect(dispatchIndirect.Get(),1,job.args.Get(),0,nullptr,0);
++    transition(job.header.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
++    transition(job.output.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
++    list->CopyBufferRegion(job.readback.Get(),0,job.header.Get(),0,headerBytes);
++    list->CopyBufferRegion(job.readback.Get(),headerBytes,job.output.Get(),0,UINT64(job.capacity)*sizeof(CutTriangle));
++    job.commands.Submit(compute);job.fence=compute.Signal();job.used=true;
++    residency.Submitted(SubmittedFences());
++    return true;
++}
++std::optional<LocalLampCutResult> Graphics::Impl::PollLocalLampCut(){
++    auto& job=localLampJob;
++    if(!job.fence||compute.fence->GetCompletedValue()<job.fence)return {};
++    constexpr UINT64 headerBytes=68u*sizeof(uint32_t);
++    void* mapped=nullptr;const D3D12_RANGE read{0,SIZE_T(headerBytes+UINT64(job.capacity)*sizeof(CutTriangle))};
++    Hr(job.readback->Map(0,&read,&mapped),"local BASALT result");
++    const auto* h=static_cast<const uint32_t*>(mapped);
++    LocalLampCutResult result;result.required=h[0];result.flags=h[1];result.removed=h[2];
++    if(result.required>job.capacity)result.flags|=1u;
++    if(!result.flags&&result.removed){
++        std::copy_n(h+32,32,result.changed.begin());
++        if(h[3]){
++            result.dustMaterial=h[3]-1u;
++            result.dustPosition={std::bit_cast<float>(h[64]),std::bit_cast<float>(h[65]),std::bit_cast<float>(h[66])};
++        }
++        result.triangles.resize(result.required);
++        if(result.required)std::memcpy(result.triangles.data(),static_cast<const std::byte*>(mapped)+headerBytes,
++                                    size_t(result.required)*sizeof(CutTriangle));
++    }
++    D3D12_RANGE written{};job.readback->Unmap(0,&written);job.fence=0;
++    return result;
++}
++bool Graphics::SubmitLocalLampCut(std::span<const NativeLampCutTriangle> source,const LaserSweep& sweep,
++                                 uint32_t material,uint32_t capacity,uint32_t sections){
++    return impl_->SubmitLocalLampCut(source,sweep,material,capacity,sections);
++}
++std::optional<LocalLampCutResult> Graphics::PollLocalLampCut(){return impl_->PollLocalLampCut();}
++void Graphics::QueueLocalLampDust(XMFLOAT3 position,uint32_t material){
++    if(impl_->localLampBodies&&material!=Invalid)impl_->localLampDust=Impl::LampDust{position,material};
++}
++
+ void Graphics::Impl::ResetCutResources(){
++    ClearLocalLampJob();localLampBodies=false;localLampDust.reset();localLampDustUntil=0.;
+     cutBrushCapacity=cutBrushBound=cutBrushSampleBound=0;
+     cutBrushSampleFence=0;
+     cutBrushSample.Reset();
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 0e3849c..72306fe 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -292,6 +292,12 @@
+ shader(cut_lamp_snapshot.hlsl BeginLampSnapshot cs_6_6)
+ shader(cut_lamp_snapshot.hlsl GatherLampSnapshot cs_6_6)
+ shader(cut_lamp_snapshot.hlsl RetireLampSource cs_6_6)
++shader(lamp_local_cut.hlsl LocalCutBegin cs_6_6)
++shader(lamp_local_cut.hlsl LocalCutClip cs_6_6)
++shader(lamp_local_cut.hlsl LocalCutSections cs_6_6)
++shader(lamp_local_cut.hlsl LocalCutArgs cs_6_6)
++shader(lamp_local_cut.hlsl LocalCutCaps cs_6_6)
++shader(debris.hlsl EmitLocalLampDust cs_6_6)
+ shader(cut_mesh.hlsl CommitCut cs_6_6)
+ shader(cut_mesh.hlsl FinishCutImpact cs_6_6)
+ shader(cut_mesh.hlsl BeginCache cs_6_6)
+diff --git a/shaders/lamp_local_cut.hlsl b/shaders/lamp_local_cut.hlsl
+new file mode 100644
+index 0000000..6ce7f73
+--- /dev/null
++++ b/shaders/lamp_local_cut.hlsl
+@@ -0,0 +1,210 @@
++// BASALT object-local transaction. No scene, TLAS, lighting, or cut-cache resources.
++// Input and output are body-local metres; instanceId is the authored solid identity.
++#include "cut_surface.hlsli"
++cbuffer LocalCutParameters : register(b0) {
++    uint inputSrv,outputUav,headerUav,sectionUav;
++    uint argsUav,sourceCount,capacity,planeCount;
++    uint matrixMaterial,sectionCapacity,reserved0,reserved1;
++    float4 center,lower,upper;
++    float4 planes[28],axes[28],limits[28];
++};
++static const uint MaxPoly=32u;
++static const uint MaxCrossings=128u;
++static const float Epsilon=0.000002f;
++struct Section {float4 ends;uint solid,entry;};
++
++// Header: output count, errors, removed faces, dust material+1,
++// 28 section counts, 1024 changed-solid bits, and contact XYZ.
++[numthreads(64,1,1)]
++void LocalCutBegin(uint lane:SV_GroupIndex){
++    RWByteAddressBuffer h=ResourceDescriptorHeap[headerUav];
++    for(uint i=lane;i<68u;i+=64u)h.Store(i*4u,0u);
++}
++CutVertex BlendLocal(CutVertex a,CutVertex b,float t){
++    CutVertex v;
++    v.position=lerp(a.position,b.position,t);
++    const float3 n=lerp(a.normal,b.normal,t);
++    v.normal=n*rsqrt(max(dot(n,n),1.e-20f));
++    v.uv=lerp(a.uv,b.uv,t);v.uv1=lerp(a.uv1,b.uv1,t);return v;
++}
++uint ClipLocalPolygon(CutVertex src[MaxPoly],uint count,float4 p,bool inside,
++                      out CutVertex dst[MaxPoly]){
++    uint n=0u;
++    for(uint i=0;i<count;++i){
++        CutVertex a=src[i],b=src[(i+1u)%count];
++        float da=dot(p.xyz,a.position-center.xyz)-p.w;
++        float db=dot(p.xyz,b.position-center.xyz)-p.w;
++        bool ka=inside?da<=0.f:da>0.f,kb=inside?db<=0.f:db>0.f;
++        if(ka&&n<MaxPoly)dst[n++]=a;
++        if(ka!=kb&&n<MaxPoly)dst[n++]=BlendLocal(a,b,saturate(da/(da-db)));
++    }
++    return n;
++}
++bool AreaLocal(float3 a,float3 b,float3 c){
++    float3 n=cross(b-a,c-a);return dot(n,n)>1.e-20f;
++}
++void EmitLocal(CutTriangle t){
++    if(!AreaLocal(t.a.position,t.b.position,t.c.position))return;
++    RWByteAddressBuffer h=ResourceDescriptorHeap[headerUav];
++    uint ticket;h.InterlockedAdd(0u,1u,ticket);
++    if(ticket>=capacity){uint ignored;h.InterlockedOr(4u,1u,ignored);return;}
++    RWStructuredBuffer<CutTriangle> dst=ResourceDescriptorHeap[outputUav];dst[ticket]=t;
++}
++void EmitLocalPoly(CutVertex p[MaxPoly],uint n,CutTriangle prototype){
++    for(uint j=1u;j+1u<n;++j){
++        CutTriangle t=prototype;t.a=p[0];t.b=p[j];t.c=p[j+1u];EmitLocal(t);
++    }
++}
++[numthreads(64,1,1)]
++void LocalCutClip(uint3 id:SV_DispatchThreadID){
++    if(id.x>=sourceCount)return;
++    StructuredBuffer<CutTriangle> source=ResourceDescriptorHeap[inputSrv];
++    CutTriangle t=source[id.x];
++    float3 lo=min(t.a.position,min(t.b.position,t.c.position));
++    float3 hi=max(t.a.position,max(t.b.position,t.c.position));
++    if(any(lo>upper.xyz)||any(hi<lower.xyz)){EmitLocal(t);return;}
++    CutVertex poly[MaxPoly],next[MaxPoly],outside[MaxPoly];
++    poly[0]=t.a;poly[1]=t.b;poly[2]=t.c;uint n=3u;
++    // Prove positive removed area before fragmenting an uncut face.
++    for(uint p=0;p<planeCount&&n>=3u;++p){
++        float4 plane=planes[p];plane.w-=Epsilon;
++        n=ClipLocalPolygon(poly,n,plane,true,next);
++        for(uint j=0;j<n;++j)poly[j]=next[j];
++    }
++    bool removed=false;
++    for(uint j=1u;j+1u<n&&!removed;++j)removed=AreaLocal(poly[0].position,poly[j].position,poly[j+1u].position);
++    if(!removed){EmitLocal(t);return;}
++    RWByteAddressBuffer h=ResourceDescriptorHeap[headerUav];
++    uint ignored;h.InterlockedAdd(8u,1u,ignored);
++    h.InterlockedOr((32u+t.instanceId/32u)*4u,1u<<(t.instanceId&31u),ignored);
++    uint claimed;h.InterlockedCompareExchange(12u,0u,t.material+1u,claimed);
++    if(claimed==0u){
++        float3 contact=(poly[0].position+poly[1].position+poly[2].position)/3.f;
++        h.Store3(256u,asuint(contact));
++    }
++    poly[0]=t.a;poly[1]=t.b;poly[2]=t.c;n=3u;
++    for(uint p=0;p<planeCount&&n>=3u;++p){
++        uint outCount=ClipLocalPolygon(poly,n,planes[p],false,outside);
++        EmitLocalPoly(outside,outCount,t);
++        n=ClipLocalPolygon(poly,n,planes[p],true,next);
++        for(uint j=0;j<n;++j)poly[j]=next[j];
++    }
++}
++// Gather from CURRENT body geometry, including older caps. Each closed solid
++// keeps its own winding and section identity; detached bodies never share a cap.
++[numthreads(64,1,1)]
++void LocalCutSections(uint3 id:SV_DispatchThreadID,uint3 group:SV_GroupID){
++    uint side=group.y;
++    if(id.x>=sourceCount||side>=planeCount)return;
++    RWByteAddressBuffer h=ResourceDescriptorHeap[headerUav];
++    if(h.Load(8u)==0u||h.Load(4u)!=0u)return;
++    StructuredBuffer<CutTriangle> src=ResourceDescriptorHeap[inputSrv];
++    CutTriangle t=src[id.x];
++    if(t.pad1==0u||(h.Load((32u+t.instanceId/32u)*4u)&(1u<<(t.instanceId&31u)))==0u)return;
++    float4 plane=planes[side],axis=axes[side];
++    float3 vAxis=cross(plane.xyz,axis.xyz);
++    float3 p[3]={t.a.position-center.xyz,t.b.position-center.xyz,t.c.position-center.xyz};
++    float3 d=float3(dot(p[0],plane.xyz),dot(p[1],plane.xyz),dot(p[2],plane.xyz))-plane.w;
++    float2 edges[2];uint n=0u;
++    for(uint j=0;j<3u;++j){
++        uint k=(j+1u)%3u;
++        if((d[j]<=0.f)==(d[k]<=0.f))continue;
++        float3 q=lerp(p[j],p[k],d[j]/(d[j]-d[k]));
++        if(n<2u)edges[n++]=float2(dot(q,axis.xyz),dot(q,vAxis));
++    }
++    if(n!=2u)return;
++    float2 a=edges[0],b=edges[1];
++    if(a.x>b.x){float2 tmp=a;a=b;b=tmp;}
++    float left=max(a.x,axis.w),right=min(b.x,limits[side].x);
++    if(right-left<=Epsilon||b.x-a.x<=Epsilon)return;
++    float slope=(b.y-a.y)/(b.x-a.x);
++    uint ticket;h.InterlockedAdd(16u+4u*side,1u,ticket);
++    if(ticket>=sectionCapacity){uint ignored;h.InterlockedOr(4u,2u,ignored);return;}
++    Section e;e.ends=float4(left,a.y+(left-a.x)*slope,right,a.y+(right-a.x)*slope);
++    e.solid=t.instanceId;
++    e.entry=uint(dot(cross(p[1]-p[0],p[2]-p[0]),vAxis)<0.f);
++    RWStructuredBuffer<Section> sections=ResourceDescriptorHeap[sectionUav];
++    sections[side*sectionCapacity+ticket]=e;
++}
++[numthreads(1,1,1)]
++void LocalCutArgs(uint3 id:SV_DispatchThreadID){
++    RWByteAddressBuffer h=ResourceDescriptorHeap[headerUav];
++    RWByteAddressBuffer args=ResourceDescriptorHeap[argsUav];
++    uint maximum=0u;
++    if(h.Load(4u)==0u&&h.Load(8u)!=0u)
++        for(uint p=0;p<planeCount;++p)maximum=max(maximum,h.Load(16u+4u*p));
++    args.Store3(0u,uint3(maximum*2u,planeCount,1u));
++}
++float HeightLocal(Section e,float u){return lerp(e.ends.y,e.ends.w,saturate((u-e.ends.x)/(e.ends.z-e.ends.x)));}
++uint OrderedLocal(float v){uint b=asuint(v);return (b&0x80000000u)!=0u?~b:b^0x80000000u;}
++float UnorderedLocal(uint b){return asfloat((b&0x80000000u)!=0u?b^0x80000000u:~b);}
++groupshared uint nextRight,duplicate,crossings;
++groupshared uint crossIndex[MaxCrossings];
++groupshared float crossHeight[MaxCrossings];
++CutVertex CapVertex(float3 p,float3 n,float3 u,float3 v){
++    CutVertex q;q.position=p;q.normal=n;q.uv=float2(dot(p,u),dot(p,v));q.uv1=q.uv;return q;
++}
++void WriteLocalCap(uint side,float l,float r,Section a,Section b){
++    float4 plane=planes[side];float3 u=axes[side].xyz,v=cross(plane.xyz,u);
++    float3 base=center.xyz+plane.w*plane.xyz;
++    CutVertex poly[MaxPoly],next[MaxPoly];
++    poly[0]=CapVertex(base+l*u+HeightLocal(a,l)*v,-plane.xyz,u,v);
++    poly[1]=CapVertex(base+l*u+HeightLocal(b,l)*v,-plane.xyz,u,v);
++    poly[2]=CapVertex(base+r*u+HeightLocal(b,r)*v,-plane.xyz,u,v);
++    poly[3]=CapVertex(base+r*u+HeightLocal(a,r)*v,-plane.xyz,u,v);
++    uint n=4u;
++    for(uint p=0;p<planeCount&&n>=3u;++p){
++        if(p==side)continue;
++        n=ClipLocalPolygon(poly,n,planes[p],true,next);
++        for(uint j=0;j<n;++j)poly[j]=next[j];
++    }
++    CutTriangle t=(CutTriangle)0;t.material=matrixMaterial;t.instanceId=a.solid;t.pad1=1u;
++    EmitLocalPoly(poly,n,t);
++}
++[numthreads(64,1,1)]
++void LocalCutCaps(uint lane:SV_GroupIndex,uint3 group:SV_GroupID){
++    uint side=group.y,index=group.x;
++    RWByteAddressBuffer h=ResourceDescriptorHeap[headerUav];
++    uint count=h.Load(16u+side*4u);
++    if(count>sectionCapacity||index>=count*2u)return;
++    RWStructuredBuffer<Section> sections=ResourceDescriptorHeap[sectionUav];
++    uint base=side*sectionCapacity;
++    float4 initial=sections[base+index/2u].ends;
++    float left=(index&1u)!=0u?initial.z:initial.x;
++    if(lane==0u){nextRight=OrderedLocal(limits[side].x);duplicate=0u;crossings=0u;}
++    GroupMemoryBarrierWithGroupSync();
++    for(uint i=lane;i<count;i+=64u){
++        float4 e=sections[base+i].ends;
++        if(e.x>left+Epsilon)InterlockedMin(nextRight,OrderedLocal(e.x));
++        else if(abs(e.x-left)<=Epsilon&&i*2u<index)InterlockedOr(duplicate,1u);
++        if(e.z>left+Epsilon)InterlockedMin(nextRight,OrderedLocal(e.z));
++        else if(abs(e.z-left)<=Epsilon&&i*2u+1u<index)InterlockedOr(duplicate,1u);
++    }
++    GroupMemoryBarrierWithGroupSync();
++    float right=UnorderedLocal(nextRight);
++    if(duplicate!=0u||right-left<=Epsilon)return;
++    float mid=(left+right)*.5f;
++    for(uint i=lane;i<count;i+=64u){
++        Section e=sections[base+i];
++        if(mid<=e.ends.x||mid>=e.ends.z)continue;
++        uint slot;InterlockedAdd(crossings,1u,slot);
++        if(slot<MaxCrossings){crossIndex[slot]=i;crossHeight[slot]=HeightLocal(e,mid);}
++    }
++    GroupMemoryBarrierWithGroupSync();
++    if(crossings>MaxCrossings){if(lane==0u){uint ignored;h.InterlockedOr(4u,4u,ignored);}return;}
++    for(uint i=lane;i<crossings;i+=64u){
++        Section a=sections[base+crossIndex[i]];
++        if(a.entry==0u)continue;
++        float closest=3.4e38f;uint next=0xffffffffu;
++        for(uint j=0;j<crossings;++j){
++            float z=crossHeight[j];
++            if(z<=crossHeight[i]+Epsilon||z>=closest)continue;
++            Section b=sections[base+crossIndex[j]];
++            if(a.solid!=b.solid)continue;
++            closest=z;next=j;
++        }
++        if(next==0xffffffffu)continue;
++        Section b=sections[base+crossIndex[next]];
++        if(b.entry==0u)WriteLocalCap(side,left,right,a,b);
++    }
++}
