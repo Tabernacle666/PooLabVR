@@ -163,6 +163,7 @@ struct AtmosphereSettings {
     float fruitMax{2.2f};
     float treeDensity{1.f};
     float firShare{},spruceShare{},fruitDensity{1.f};
+    float mg2PixelError{1.1f}; // live reference threshold, internal render pixels
     float randomGreen{.45f}; // tree crown pigment variation only
     float broadleafFullness{},broadleafBladeSize{1.f};
     float broadleafRegression{}; // 0=linear, 1=normalized negative log

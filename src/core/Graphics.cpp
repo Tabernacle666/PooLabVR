@@ -200,6 +200,7 @@ void Graphics::SetAtmosphere(const AtmosphereSettings& settings){
         film.glitterWidth,film.waveStrength,film.waveSpeed,film.waveDuration};
     for(float value:filmValues)if(!std::isfinite(value)||value<0.f)Fail("Invalid membrane setting");
     if(film.waveDuration<=0.f)Fail("Invalid membrane wave duration");
+    if(!valid(settings.mg2PixelError,1.1f,2.f))Fail("Invalid MG2 pixel error");
     const auto& current=impl_->atmosphere;
     if(settings.membrane!=current.membrane||settings.radius!=current.radius||
        settings.center.x!=current.center.x||settings.center.y!=current.center.y||

@@ -1460,8 +1460,9 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
             for(uint32_t col=0;col<4;++col)
                 cameraChanged|=selection.vp[eye].m[row][col]!=xr.vp[eye].m[row][col];
     }
+    const float errorPixels=atmosphere.mg2PixelError>=1.55f?2.f:1.1f;
     const bool demandChanged=!selection.requestedAt||forestRefreshSelection||sceneChanged||
-        cameraChanged||selection.backend!=forestBuildBackend;
+        cameraChanged||selection.backend!=forestBuildBackend||selection.errorPixels!=errorPixels;
     // Cached DXGI budget/usage: do not scan managed allocations to decide
     // whether a new selection is worth launching. The build still performs
     // its own authoritative budget check (including its reserve).
@@ -1603,6 +1604,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
         float(1000.*QpcSeconds(requestStart-forestSelection.requestedAt)):0.f;
     forestSelection.eyeCount=xr.viewCount;
     forestSelection.nearPlane=nearPlane;
+    forestSelection.errorPixels=errorPixels;
     forestSelection.focal=focal;
     for(uint32_t eye=0;eye<xr.viewCount;++eye){
         forestSelection.eyeMotion[eye]=eyeMotion[eye];
@@ -1637,7 +1639,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
                 std::span<const Mg2InstanceRoute>(work->resident->instanceRoutes):std::span<const Mg2InstanceRoute>{};
             work->gpuSelectMs=0.f;work->gpuDispatches=0;work->gpuReadbackBytes=0;
             work->gpuCompactBytes=work->gpuUniqueCuts=work->gpuVisitedNodes=work->gpuPrunedNodes=0;
-            work->cut=work->pages->Select(work->registry,work->registryScratchWords,1.1f,
+            work->cut=work->pages->Select(work->registry,work->registryScratchWords,work->errorPixels,
                 [this,work](std::span<uint32_t> output,float error){
                     const auto begin=QpcCounter();
                     DispatchForestSelection(*work,output,error);

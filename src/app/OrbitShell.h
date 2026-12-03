@@ -27,6 +27,8 @@ inline constexpr Entry perfGpu[]={
     {"GPU MS",F::None,0,0,0,0,Graph,"MAX FILE GPU","SOMME PAR FILE","MS"},
     {"DIRECT COMPUTE",F::None,0,0,0,0,Graph,"FILES GPU","D / C DISTINCTS","MS"},
     {"VRAM",F::None,0,0,0,0,Overview,"MEMOIRE GPU","USAGE / BUDGET",""}};
+inline constexpr Entry perfMg2[]={
+    {"PIXEL ERROR",F::Mg2PixelError,1.1f,2.f,.9f,1.1f,Graph,"SEUIL MG2 LIVE","1.1 / 2.0 PX","PX"}};
 inline constexpr Entry perfScene[]={
     {"OBJETS",F::None,0,0,0,0,Geometry,"REGISTRE CPU","ROUTES ACTIVES",""},
     {"TRIANGLES",F::None,0,0,0,0,Geometry,"TRIANGLES MG2","CUT SOUMIS",""},
@@ -189,7 +191,7 @@ inline constexpr Entry bike[]={
     {"VOL P3 GAIN",F::BikeVolumeY3,0.f,500.f,5.f,150.f,Wave,"VOL P3 GAIN","COURBE AUDIO","%"},
     {"CENTRE GRAVITE",F::BikeWheelieCg,.45f,1.15f,.01f,.90f,Geometry,"HAUTEUR MASSE","CABRAGE PHYSIQUE","M"}};
 struct Group {const char* label;std::span<const Entry> entries;Visual visual;};
-inline constexpr Group perfGroups[]={{"GLOBAL",perfGlobal,Dial},{"GPU",perfGpu,Graph},{"SCENE",perfScene,Geometry}};
+inline constexpr Group perfGroups[]={{"GLOBAL",perfGlobal,Dial},{"GPU",perfGpu,Graph},{"SCENE",perfScene,Geometry},{"MG2",perfMg2,Graph}};
 inline constexpr Group graphicsGroups[]={{"RESOLUTION",resolution,Optical},{"IMAGE",image,Optical},{"LIGHTING",lighting,Spatial}};
 inline constexpr Group weatherGroups[]={{"ATMOSPHERE",atmosphere,Optical},{"WIND",wind,Weather},{"PRECIPITATION",precipitation,Weather},{"SKY",sky,Spatial},{"MEMBRANE",membrane,Wave},{"AUDIO",audio,Wave}};
 inline constexpr Entry portal[]={

@@ -220,6 +220,7 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"forest_fern_reach",0.f,1000.f,10.f,nullptr,&AtmosphereSettings::fernReach,true},
     {"forest_fern_density",0.f,4.f,.25f,nullptr,&AtmosphereSettings::fernDensity,true},
     {"forest_random_green",0.f,1.f,.05f,nullptr,&AtmosphereSettings::randomGreen,true},
+    {"mg2_pixel_error",1.1f,2.f,.9f,nullptr,&AtmosphereSettings::mg2PixelError,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -434,6 +435,7 @@ void OrbitProfile::RestoreAtmosphere(AtmosphereSettings& atmosphere)const{
     if(atmosphere.organicPortalEnabled)for(uint32_t i=uint32_t(OrbitFeature::PortalOpacity);i<=uint32_t(OrbitFeature::PortalTintB);++i)
         if(const auto value=Effective(OrbitFeature(i)))atmosphere.*Definition(OrbitFeature(i)).exterior=*value;
     if(atmosphere.weatherRain>0.f&&atmosphere.weatherSnow>0.f)atmosphere.weatherSnow=0.f;
+    atmosphere.mg2PixelError=atmosphere.mg2PixelError>=1.55f?2.f:1.1f;
     atmosphere.spruceShare=std::min(atmosphere.spruceShare,1.f-atmosphere.firShare);
     atmosphere.broadleafCurveX=std::clamp(atmosphere.broadleafCurveX,1.f,atmosphere.treeReach-1.f);
     if(atmosphere.radius<=0.f)return;
@@ -750,7 +752,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     }
     const auto user=UserValue(feature);
     auto normalize=[&](float v){return maximum>minimum?std::clamp((v-minimum)/(maximum-minimum),0.f,1.f):0.f;};
-    const bool percent=(setting.exterior&&!IsWoodFeature(feature)&&!IsCanopyFeature(feature)&&feature!=OrbitFeature::FernReach&&!RawPortalValue(feature)&&feature!=OrbitFeature::FireflyMemory&&feature!=OrbitFeature::BroadleafCurveX&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::MicroFireflyRange&&feature!=OrbitFeature::MicroTailRange&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
+    const bool percent=(setting.exterior&&!IsWoodFeature(feature)&&!IsCanopyFeature(feature)&&feature!=OrbitFeature::Mg2PixelError&&feature!=OrbitFeature::FernReach&&!RawPortalValue(feature)&&feature!=OrbitFeature::FireflyMemory&&feature!=OrbitFeature::BroadleafCurveX&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::MicroFireflyRange&&feature!=OrbitFeature::MicroTailRange&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
         feature==OrbitFeature::WaveStrength;
     const float magnitude=setting.exterior?std::abs(live):live;
     display_.value=percent?100.f*magnitude:magnitude;
@@ -1030,7 +1032,10 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     auto line=[&](unsigned row,std::string text){display_.shellRight[row]=PackOrbitText(text);};
     const std::string_view category=group?group->label:"";
     if(root==0){
-        if(category=="GPU"){
+        if(category=="MG2"){
+            line(0,"RENDER CPU MS");line(1,display_.shellTelemetry.y>=0.f?fmt(display_.shellTelemetry.y,2):"-");
+            line(2,"GPU MAX MS");line(3,gpuLatest_.x>=0.f?fmt(gpuLatest_.x,2):"-");
+        }else if(category=="GPU"){
             if(gpuGraph){
                 line(0,"DIRECT MS");line(1,gpuLatest_.y>=0.f?fmt(gpuLatest_.y,2):"-");
                 line(2,"COMPUTE MS");line(3,gpuLatest_.z>=0.f?fmt(gpuLatest_.z,2):"-");
@@ -1218,6 +1223,8 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     if(feature==OrbitFeature::ForestAltitudeRatio){
         constexpr const char* names[]={"P1 R","P2 ALT","P2 R","P3 ALT","P3 R","P4 R"};
         display_.shellInfo[3]=PackOrbitText(std::string(names[std::min(shell_.View(),5u)])+" "+fmt(display_.value,0)+" M");
+    }else if(feature==OrbitFeature::Mg2PixelError){
+        display_.shellInfo[3]=PackOrbitText(fmt(display_.value,1)+" PX");
     }else if(feature==OrbitFeature::WoodMode||feature==OrbitFeature::CanopyMode){
         display_.shellInfo[3]=display_.graphicsText[0];
     }else if(IsShuttleTool(feature)&&shuttle_){
@@ -1228,7 +1235,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     }else if(IsGraphicsChoice(feature)||feature==OrbitFeature::DlssScale){
         display_.shellInfo[3]=display_.graphicsText[0];
     }else{
-        const bool percent=(setting.exterior&&!IsWoodFeature(feature)&&!IsCanopyFeature(feature)&&feature!=OrbitFeature::FernReach&&!RawPortalValue(feature)&&feature!=OrbitFeature::FireflyMemory&&feature!=OrbitFeature::BroadleafCurveX&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::MicroFireflyRange&&feature!=OrbitFeature::MicroTailRange&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||
+        const bool percent=(setting.exterior&&!IsWoodFeature(feature)&&!IsCanopyFeature(feature)&&feature!=OrbitFeature::Mg2PixelError&&feature!=OrbitFeature::FernReach&&!RawPortalValue(feature)&&feature!=OrbitFeature::FireflyMemory&&feature!=OrbitFeature::BroadleafCurveX&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::MicroFireflyRange&&feature!=OrbitFeature::MicroTailRange&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||
             feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||feature==OrbitFeature::WaveStrength;
         const int precision=percent?0:setting.step<.01f?3:setting.step<.1f?2:setting.step<1.f?1:0;
         display_.shellInfo[3]=PackOrbitText(fmt(display_.value,precision)+(percent?"%":(*entry->unit?std::string(" ")+entry->unit:"")));
