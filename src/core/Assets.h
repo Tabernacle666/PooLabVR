@@ -139,6 +139,7 @@ struct SceneData {
     std::array<uint32_t,2> laserWallMaterials{Invalid,Invalid};
     // BETA native lamp source; added after the campus bake, not serialized.
     uint32_t nativeLampCutFirst{Invalid},nativeLampCutCount{},nativeLampLight{Invalid};
+    bool residentLampCuts{}; // BETA lamp and mugs publish through runtime mesh pages.
     // Contiguous static object ranges, one per body, followed by the end.
     std::vector<uint32_t> sphereObjectOffsets;
     bool solarSystem{};

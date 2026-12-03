@@ -48,7 +48,7 @@ void Graphics::Impl::InitializeCutSource(const SceneData& scene){
     cutInitialCount=cutCapacity=cutStaticCount=cutStaticFirst=0;
     cutLampBlockFirst=Invalid;cutLampBlockCount=cutLampSourceTriangles=0;
     cutDustOnly=scene.nativeLampCutFirst!=Invalid;
-    if(scene.objects.empty())return;
+    if(scene.residentLampCuts||scene.objects.empty())return;
     std::vector<CutTriangle> source;
     source.reserve(scene.meshes.indices.size()/3);
     std::vector<CutSpatialBlock> blocks;

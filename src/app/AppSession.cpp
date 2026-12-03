@@ -20,9 +20,8 @@
 #include "TerrBench.h"
 #include "BetaVehicleManager.h"
 #include "OfficePcRuntime.h"
-#include "BetaStreetLamp.h"
+#include "BetaResidentLamp.h"
 #include "BetaMugGun.h"
-#include "BetaGpuLampBodies.h"
 #include "WorldRegistry.h"
 #include "DesktopInput.h"
 #include "DesktopOutput.h"
@@ -1344,7 +1343,7 @@ AtmosphereSettings CityAtmosphere(){
 }
 
 // BETA uses a local, metric BASALT reach; legacy sessions retain their reach.
-constexpr float BetaBasaltReachMeters=1.f;
+constexpr float BetaBasaltReachMeters=5.f;
 
 void TrackRightTool(XRFrame& frame,const VrInputActions& actions,bool liveInput,bool betaMode){
     if(frame.rightTool==RightHandTool::Empty)return;
@@ -2248,11 +2247,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         contributions=vehicles->Bind(contributions);
     }
     std::optional<BetaMugGun> mugGun;
-    std::optional<BetaGpuLampBodies> gpuLamp;
+    std::optional<BetaResidentLamp> streetLamp;
     if(betaMode){
+        streetLamp.emplace(scene,world,*building);
+        contributions=streetLamp->Bind(contributions);
         mugGun.emplace(scene,world);
-        gpuLamp.emplace(scene,world,*building);
-        contributions=gpuLamp->Bind(contributions);
     }
     const bool fixedDiagnosticFraming=automated&&logo;
     if(building&&!navigation.valid&&!scene.solarSystem)mappings.SetInitialPose(building->Pilot().Spawn());
@@ -2824,19 +2823,21 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         bool laserContact=false;
         laser.Prepare(frame,betaMode);
-        if(gpuLamp)gpuLamp->Tick(graphics,frame.input.time,frame.laserHeld);
+        if(streetLamp)streetLamp->Tick(graphics,frame.input.time);
         if(building&&campusActive&&liveInput&&frame.basaltRay&&frame.laserHeld&&
            (frame.input.insideSphere==0u||frame.input.insideSphere==Invalid)){
-            // BETA: leave the original one-metre ray and previous aim
-            // available to the historical GPU cut dispatch. The native
-            // campus wall path can act independently along the same ray.
-            if(betaMode){
+            if(streetLamp&&streetLamp->Laser(*frame.basaltRay,frame.input.solarTime)){
+                building->EndLaser();
+                laserContact=true;frame.laserCut=false;
+                laser.EndGpuSweep();
+            }else if(betaMode){
                 laserContact=building->LaserAll(*frame.basaltRay,frame.input.solarTime);
             }else if(building->Laser(*frame.basaltRay,frame.input.solarTime)){
                 laserContact=true;frame.laserCut=false;
                 laser.EndGpuSweep();
             }
         }else{
+            if(streetLamp)streetLamp->EndLaser();
             if(building)building->EndLaser();
         }
         if(laserContact!=hapticLaser)hap(laserContact?HA::LaserEnter:HA::LaserExit,1u);
@@ -3555,7 +3556,6 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 DiagnosticLine("freeplay_architecture mode=live fallback=no_mg2_catalog\r\n");
             if(betaMode||LaunchSessionMode()==SessionMode::Terr||LaunchSessionMode()==SessionMode::Coolprit||LaunchSessionMode()==SessionMode::Chokepoint){
                 terrFlora.emplace();terrFlora->Prepare(*campusScene,betaMode);
-                if(betaMode)BetaStreetLamp::InstallGpuSource(*campusScene,*building);
                 MarkDiagnosticStartupProgress();
             }
             DiagnosticLine("mg2_phase=static_meshlets_ready\r\n");
