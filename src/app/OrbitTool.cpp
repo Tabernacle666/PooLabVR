@@ -158,10 +158,30 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"ShuttleMaterialEmission",0.f,400.f,5.f},
     {"ShuttleMaterialOpacity",0.f,200.f,5.f},
     {"ShuttleFactory",0.f,1.f,1.f},
+    {"bike_idleRpm",750.f,1600.f,10.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::idleRpm},
+    {"bike_inertia",0.03f,0.15f,0.001f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::inertia},
+    {"bike_lowTorque",50.f,150.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::lowTorque},
+    {"bike_clutchNm",15.f,100.f,1.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::clutchNm},
+    {"bike_shiftDip",0.f,150.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::shiftDip},
+    {"bike_misfireLow",0.f,300.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::misfireLow},
+    {"bike_misfireHigh",0.f,300.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::misfireHigh},
+    {"bike_headlampPower",0.f,720.f,10.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::headlampPower},
+    {"bike_tailGain",0.f,200.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tailGain},
+    {"bike_brakeGain",0.f,200.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::brakeGain},
+    {"bike_volumeX1",500.f,2500.f,50.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::volumeX1},
+    {"bike_volumeY1",0.f,500.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::volumeY1},
+    {"bike_volumeX2",2600.f,5500.f,50.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::volumeX2},
+    {"bike_volumeY2",0.f,500.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::volumeY2},
+    {"bike_volumeX3",5600.f,8000.f,50.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::volumeX3},
+    {"bike_volumeY3",0.f,500.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::volumeY3},
+    {"bike_lens_gain",0.f,1200.f,25.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::headlampLensGain},
+    {"bike_wheelie_cg_height",.45f,1.15f,.01f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::wheelieCgHeight},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
 
+bool IsBikeTool(OrbitFeature f){return f>=OrbitFeature::BikeIdle&&f<=OrbitFeature::BikeWheelieCg;}
+const VehicleLab::BigRedTuning& VehicleFactory(OrbitFeature f){return IsBikeTool(f)?VehicleLab::FactoryBike:VehicleLab::FactoryBigRed;}
 bool IsShuttleTool(OrbitFeature f){return f>=OrbitFeature::ShuttleJetMin&&f<=OrbitFeature::ShuttleFactory;}
 unsigned ShuttleIndex(OrbitFeature f){return uint32_t(f)-uint32_t(OrbitFeature::ShuttleJetMin);}
 bool IsPortalFilm(OrbitFeature f){return f>=OrbitFeature::PortalOpacity&&f<=OrbitFeature::PortalTintB;}
@@ -391,9 +411,10 @@ void OrbitProfile::RestoreRendering(Graphics& graphics)const{
 void OrbitTool::Restore(Graphics& graphics,AtmosphereSettings& atmosphere){
     profile_.RestoreAtmosphere(atmosphere);
     VehicleInteraction::SetExitMilliseconds(int(std::lround(profile_.Effective(OrbitFeature::ExitVehicle).value_or(float(VehicleInteraction::ExitDefaultMs)))));
-    if(bigRed_)for(uint32_t i=1u;i<uint32_t(OrbitFeature::Count);++i)
+    for(uint32_t i=1u;i<uint32_t(OrbitFeature::Count);++i)
         if(const auto member=Definition(OrbitFeature(i)).vehicle)
-            if(const auto value=profile_.Effective(OrbitFeature(i)))bigRed_->*member=*value;
+            if(auto* tuning=VehicleSettings(OrbitFeature(i)))
+                if(const auto value=profile_.Effective(OrbitFeature(i)))tuning->*member=*value;
     display_.color=profile_.ShellColor();
     graphics.SetAtmosphere(atmosphere);
     factoryAntialiasing_=uint32_t(graphics.GetRenderingOptions().antialiasing);
@@ -581,7 +602,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     uint32_t count=0,selected=0;
     for(uint32_t i=1;i<uint32_t(OrbitFeature::Count);++i){
         const auto feature=OrbitFeature(i);
-        const bool enabled=IsShuttleTool(feature)?shuttle_!=nullptr:feature==OrbitFeature::ExitVehicle?true:(feature==OrbitFeature::OrganicCrystals||feature==OrbitFeature::OrganicFog||IsPortalFilm(feature))?atmosphere.organicPortalEnabled:(feature==OrbitFeature::ShaderReordering||IsMicroChoice(feature))?true:Definition(feature).vehicle?bigRed_!=nullptr:feature>=OrbitFeature::WeatherRadius?atmosphere.betaDayNight:
+        const bool enabled=IsShuttleTool(feature)?shuttle_!=nullptr:feature==OrbitFeature::ExitVehicle?true:(feature==OrbitFeature::OrganicCrystals||feature==OrbitFeature::OrganicFog||IsPortalFilm(feature))?atmosphere.organicPortalEnabled:(feature==OrbitFeature::ShaderReordering||IsMicroChoice(feature))?true:Definition(feature).vehicle?VehicleSettings(feature)!=nullptr:feature>=OrbitFeature::WeatherRadius?atmosphere.betaDayNight:
             Definition(feature).exterior?atmosphere.forestAtmosphere:
             feature==OrbitFeature::FogDensity?atmosphere.radius>0.f:
             feature==OrbitFeature::DlssScale?logo_:IsGraphicsChoice(feature)||
@@ -625,9 +646,9 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     const float minimum=scaling?dlssMinimum_:setting.minimum;
     const float maximum=feature==OrbitFeature::BroadleafCurveX?atmosphere.treeReach-1.f:setting.maximum;
     const bool discrete=IsGraphicsChoice(feature);
-    const float factory=feature==OrbitFeature::ExitVehicle?float(VehicleInteraction::ExitDefaultMs):setting.vehicle?VehicleLab::FactoryBigRed.*setting.vehicle:setting.exterior?FactoryAtmosphere.*setting.exterior:setting.member?FactoryFilm.*setting.member:scaling?1.f:
+    const float factory=feature==OrbitFeature::ExitVehicle?float(VehicleInteraction::ExitDefaultMs):setting.vehicle?VehicleFactory(feature).*setting.vehicle:setting.exterior?FactoryAtmosphere.*setting.exterior:setting.member?FactoryFilm.*setting.member:scaling?1.f:
         discrete?(IsMicroChoice(feature)?MicroFactory(feature):feature==OrbitFeature::Antialiasing?float(factoryAntialiasing_):feature==OrbitFeature::SolarVisibility?1.f:0.f):factoryFog_;
-    const float live=feature==OrbitFeature::ExitVehicle?float(VehicleInteraction::ExitMilliseconds()):setting.vehicle?bigRed_->*setting.vehicle:setting.exterior?atmosphere.*setting.exterior:setting.member?atmosphere.film.*setting.member:
+    const float live=feature==OrbitFeature::ExitVehicle?float(VehicleInteraction::ExitMilliseconds()):setting.vehicle?VehicleSettings(feature)->*setting.vehicle:setting.exterior?atmosphere.*setting.exterior:setting.member?atmosphere.film.*setting.member:
         scaling?pendingDlss_.value_or(dlss.value):discrete?GraphicsChoice(feature,options):atmosphere.density;
     if(setting.exterior&&(!setting.appearance||feature==OrbitFeature::WeatherRain||feature==OrbitFeature::WeatherSnow))display_.graphicsText[0]=PackOrbitText(live>0.f?"ON":"OFF");
     if(feature==OrbitFeature::MoonTint)display_.graphicsText[0]=PackOrbitText(live<.025f?"CENDRE":live>.975f?"BLEU PALE":"CENDRE BLEU");
@@ -824,6 +845,7 @@ void OrbitTool::RecordFrame(Graphics& graphics,const XRFrame& frame,float render
     historyCount_=std::min(historyCount_+1u,unsigned(history_.size()));
     peakInterval_=peakRender_=-1.f;historyMark_=false;binStart_=now;
     if(bigRed_){bigRedHistory_[bigRedNext_]=bigRedTelemetry_.running?bigRedTelemetry_.rpm:0.f;bigRedNext_=(bigRedNext_+1u)%40u;bigRedCount_=std::min(40u,bigRedCount_+1u);}
+    if(bike_){bikeHistory_[bikeNext_]=bikeTelemetry_.running?bikeTelemetry_.rpm:0.f;bikeNext_=(bikeNext_+1u)%40u;bikeCount_=std::min(40u,bikeCount_+1u);}
     const unsigned pad=unsigned(history_.size())-historyCount_;
     for(unsigned i=0;i<pad;++i){display_.shellHistory[i]={-1.f,-1.f,0.f,-1.f};display_.shellGpuHistory[i]={-1.f,-1.f,-1.f,-1.f};}
     for(unsigned i=0;i<historyCount_;++i){
@@ -926,6 +948,27 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         line(1,"GEAR "+std::string(gears[std::clamp(bigRedTelemetry_.gear,0,6)]));
         line(2,"GAIN "+fmt(display_.shellVehicleState.z,0)+"%");
         line(3,bigRedTelemetry_.running?"MOTEUR ON":"MOTEUR OFF");
+    }else if(root==5&&category=="MOTO"&&bike_){
+        const auto& b=*bike_;
+        const bool volume=feature>=OrbitFeature::BikeVolumeX1&&feature<=OrbitFeature::BikeVolumeY3;
+        // Separate flag from historical performance flags. Volume graph is
+        // displayed for all six coordinates; AUX B selects measured RPM otherwise.
+        display_.shellContext.z|=128u;
+        if(volume)display_.shellContext.w|=2u;
+        display_.shellVehiclePoints={XMFLOAT4{b.volumeX1,b.volumeY1,0,0},
+            XMFLOAT4{b.volumeX2,b.volumeY2,0,0},XMFLOAT4{b.volumeX3,b.volumeY3,0,0}};
+        display_.shellVehicleState={bikeTelemetry_.rpm,float(bikeTelemetry_.gear),
+            100.f*b.Volume(bikeTelemetry_.rpm),bikeTelemetry_.running?1.f:0.f};
+        for(unsigned i=0;i<40;++i){
+            const unsigned pad=40u-bikeCount_;
+            const float rpm=i<pad?-1.f:bikeHistory_[(bikeNext_+i)%40u];
+            display_.shellVehicleGraph[i]={rpm,100.f*b.Volume(8000.f*float(i)/39.f),0,0};
+        }
+        constexpr const char* gears[]={"1","N","2","3","4","5"};
+        line(0,"RPM "+fmt(bikeTelemetry_.rpm,0));
+        line(1,"GEAR "+std::string(gears[std::clamp(bikeTelemetry_.gear,0,5)]));
+        line(2,"GAIN "+fmt(display_.shellVehicleState.z,0)+"%");
+        line(3,bikeTelemetry_.running?"MOTEUR ON":"MOTEUR OFF");
     }else if(root==5&&shuttle_){
         if(connected&&IsShuttleTool(feature)){
             const unsigned i=ShuttleIndex(feature);
@@ -1043,12 +1086,12 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                 VehicleInteraction::SetExitMilliseconds(int(std::lround(next)));
                 if(live!=VehicleInteraction::ExitMilliseconds())profile_.Remember(feature,float(VehicleInteraction::ExitMilliseconds()),true);
             }else if(const auto member=Definition(feature).vehicle){
-                if(!bigRed_)break;
+                if(!VehicleSettings(feature))break;
                 const auto& setting=Definition(feature);
-                auto& live=bigRed_->*member;
+                auto& live=VehicleSettings(feature)->*member;
                 const float target=std::clamp(live+float(direction*count)*setting.step,setting.minimum,setting.maximum);
                 float next=target;
-                const float factory=VehicleLab::FactoryBigRed.*member;
+                const float factory=VehicleFactory(feature).*member;
                 if(Crossed(live,target,factory))next=factory;
                 if(const auto user=UserValue(feature);user&&Crossed(live,target,*user)&&
                     std::abs(*user-live)<=std::abs(next-live))next=*user;
@@ -1159,9 +1202,9 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                 break;
             }
             if(const auto member=Definition(feature).vehicle){
-                if(!bigRed_)break;
-                auto& live=bigRed_->*member;
-                if(steps_<0)live=VehicleLab::FactoryBigRed.*member;
+                if(!VehicleSettings(feature))break;
+                auto& live=VehicleSettings(feature)->*member;
+                if(steps_<0)live=VehicleFactory(feature).*member;
                 profile_.Remember(feature,live);
                 saved=profile_.Set(feature,steps_>0?std::optional{live}:std::nullopt);
                 break;

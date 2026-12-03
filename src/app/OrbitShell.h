@@ -160,6 +160,28 @@ inline constexpr Entry bigRed[]={
     {"VOL P2 GAIN",F::BigRedVolumeY2,0.f,500.f,5.f,200.f,Wave,"VOL P2 GAIN","COURBE AUDIO","%"},
     {"VOL P3 RPM",F::BigRedVolumeX3,5600.f,7800.f,50.f,7800.f,Wave,"VOL P3 RPM","COURBE AUDIO","RPM"},
     {"VOL P3 GAIN",F::BigRedVolumeY3,0.f,500.f,5.f,150.f,Wave,"VOL P3 GAIN","COURBE AUDIO","%"}};
+inline constexpr Entry bike[]={
+    {"IDLE RPM",F::BikeIdle,750.f,1600.f,10.f,1200.f,Dial,"IDLE RPM","REGLAGE LIVE","RPM"},
+    {"INERTIA",F::BikeInertia,0.03f,0.15f,0.001f,0.082f,Geometry,"INERTIA","REGLAGE LIVE","KG M2"},
+    {"LOW TORQUE",F::BikeTorque,50.f,150.f,5.f,100.f,Geometry,"LOW TORQUE","REGLAGE LIVE","%"},
+    {"CLUTCH",F::BikeClutch,15.f,100.f,1.f,46.f,Geometry,"CLUTCH","REGLAGE LIVE","NM"},
+    {"SHIFT DIP",F::BikeShiftDip,0.f,150.f,5.f,70.f,Dial,"SHIFT DIP","REGLAGE LIVE","RPM"},
+    {"MISFIRE LOW",F::BikeMisfireLow,0.f,300.f,5.f,100.f,Wave,"MISFIRE LOW","REGLAGE LIVE","%"},
+    {"MISFIRE HIGH",F::BikeMisfireHigh,0.f,300.f,5.f,100.f,Wave,"MISFIRE HIGH","REGLAGE LIVE","%"},
+    {"HEADLIGHT",F::BikeHeadlamp,0.f,720.f,10.f,360.f,Optical,"HEADLIGHT","REGLAGE LIVE","X"},
+    {"CABOCHON AV",F::BikeLensGain,0,1200,25,400,Optical,"LUMINANCE VERRE","BEAM INCHANGE","%"},
+    {"TAIL LIGHT",F::BikeTail,0.f,200.f,5.f,100.f,Optical,"TAIL LIGHT","REGLAGE LIVE","%"},
+    {"BRAKE LIGHT",F::BikeBrake,0.f,200.f,5.f,100.f,Optical,"BRAKE LIGHT","REGLAGE LIVE","%"},
+    {"TAIL PBR",F::MicroVehicleGain,0,2000,25,100,Optical,"LUMIERE SURFACES","GAIN FEU ARRIERE","%"},
+    {"TAIL RANGE",F::MicroTailRange,.25f,3.f,.05f,2.5f,Spatial,"PORTEE FEU AR","METRES","M"},
+    {"TAIL NEAR",F::MicroTailNearBoost,100,600,25,100,Optical,"BOOST PROXIMITE","5 A 60 CM","%"},
+    {"VOL P1 RPM",F::BikeVolumeX1,500.f,2500.f,50.f,1200.f,Wave,"VOL P1 RPM","COURBE AUDIO","RPM"},
+    {"VOL P1 GAIN",F::BikeVolumeY1,0.f,500.f,5.f,300.f,Wave,"VOL P1 GAIN","COURBE AUDIO","%"},
+    {"VOL P2 RPM",F::BikeVolumeX2,2600.f,5500.f,50.f,3500.f,Wave,"VOL P2 RPM","COURBE AUDIO","RPM"},
+    {"VOL P2 GAIN",F::BikeVolumeY2,0.f,500.f,5.f,200.f,Wave,"VOL P2 GAIN","COURBE AUDIO","%"},
+    {"VOL P3 RPM",F::BikeVolumeX3,5600.f,8000.f,50.f,7800.f,Wave,"VOL P3 RPM","COURBE AUDIO","RPM"},
+    {"VOL P3 GAIN",F::BikeVolumeY3,0.f,500.f,5.f,150.f,Wave,"VOL P3 GAIN","COURBE AUDIO","%"},
+    {"CENTRE GRAVITE",F::BikeWheelieCg,.45f,1.15f,.01f,.90f,Geometry,"HAUTEUR MASSE","CABRAGE PHYSIQUE","M"}};
 struct Group {const char* label;std::span<const Entry> entries;Visual visual;};
 inline constexpr Group perfGroups[]={{"GLOBAL",perfGlobal,Dial},{"GPU",perfGpu,Graph},{"SCENE",perfScene,Geometry}};
 inline constexpr Group graphicsGroups[]={{"RESOLUTION",resolution,Optical},{"IMAGE",image,Optical},{"LIGHTING",lighting,Spatial}};
@@ -216,7 +238,7 @@ inline constexpr Entry shuttleMaterials[]={
     {"OPACITY",F::ShuttleMaterialOpacity,0,200,5,100,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"}};
 inline constexpr Entry shuttleFactory[]={
     {"SAVE FACTORY",F::ShuttleFactory,0,1,1,0,Overview,"SET TWICE 4 SEC","TOUS PROFILS",""}};
-inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry},{"SHIP MIX",shuttleMix,Overview},{"SHIP AUDIO",shuttleAudio,Overview},{"SHIP HAPTICS",shuttleHaptic,Overview},{"MATERIALS",shuttleMaterials,Overview},{"SHIP FACTORY",shuttleFactory,Overview}};
+inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry},{"MOTO",bike,Geometry},{"SHIP MIX",shuttleMix,Overview},{"SHIP AUDIO",shuttleAudio,Overview},{"SHIP HAPTICS",shuttleHaptic,Overview},{"MATERIALS",shuttleMaterials,Overview},{"SHIP FACTORY",shuttleFactory,Overview}};
 struct Root {const char* label;std::span<const Group> groups;Visual visual;};
 inline constexpr Root roots[]={{"PERFORMANCE",perfGroups,Dial},{"GRAPHICS",graphicsGroups,Optical},{"WEATHER",weatherGroups,Weather},{"EDITOR",editorGroups,Geometry},{"FAUNE",faunaGroups,Spatial},{"VEHICLES",vehicleGroups,Geometry},{"FLORE",floraGroups,Spatial},{"GAMEPLAY",gameplayGroups,Overview}};
 class Shell {

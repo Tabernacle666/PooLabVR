@@ -21,6 +21,7 @@ struct BigRedTuning {
     float volumeY2{200.f};
     float volumeX3{7800.f};
     float volumeY3{150.f};
+    float wheelieCgHeight{.90f}; // bike only: loaded centre of mass above the rear contact
     // Three ordered control points, monotone cubic Hermite interpolation.
     // Endpoint tangents extend outside the control interval, bounded only
     // by the non-negative mixer gain range (0..500%).
@@ -51,5 +52,6 @@ struct BigRedTuning {
     }
 };
 inline constexpr BigRedTuning FactoryBigRed{};
+inline constexpr BigRedTuning FactoryBike=[](){BigRedTuning t{};t.idleRpm=1200.f;t.inertia=.082f;t.clutchNm=46.f;t.volumeX1=1200.f;return t;}();
 struct BigRedTelemetry {float rpm{};int gear{};bool running{};};
 }

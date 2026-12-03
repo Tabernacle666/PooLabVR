@@ -108,6 +108,8 @@ try {
             $env:OASIS_FABLES_ASSET = $book.Model
             $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
             $env:OASIS_BIGRED_GLB = $bigred.Model
+            $bike = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bike
+            $env:OASIS_BIKE_GLB = $bike.Model
             $drums = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle rockstar
             $env:OASIS_ROCKSTAR_GLB = $drums.Model
             $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp

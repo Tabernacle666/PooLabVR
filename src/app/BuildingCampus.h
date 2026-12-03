@@ -25,7 +25,7 @@ class BuildingCampus {
     BuildingGround ground_;
     PermanentTerrain terrain_;
     std::optional<XMFLOAT3> fixedTerrainCenter_;
-    std::array<XMFLOAT4,5> masterClearances_{};
+    std::array<XMFLOAT4,6> masterClearances_{};
     BuildingSession* laserOwner_{};
     uint64_t laserSource_{};
     XMFLOAT3 laserPosition_{};
@@ -109,7 +109,9 @@ public:
             masterClearances_[i]={p.x,p.y,p.z,clearances[i]};
         }
         const auto lamp=MasterLampSite();
-        masterClearances_.back()={lamp.x,lamp.y,lamp.z,1.5f};
+        masterClearances_[4]={lamp.x,lamp.y,lamp.z,1.5f};
+        const auto bike=Add(MasterFacadePoint(20.f,true),MasterSpawn().PlaceDirection({6.f,0.f,0.f}));
+        masterClearances_[5]={bike.x,bike.y,bike.z,1.5f};
     }
     void SetPermanentTerrain(SceneData& scene,std::span<const BuildingFootprint> sites){
         terrain_.PrepareSource(scene,sites,fixedTerrainCenter_);

@@ -2213,10 +2213,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }
     std::optional<BetaVehicleManager> vehicles;
     if(betaMode){
-        vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),betaNight);
+        vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight);
         InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
         mappings.SetVehicles(&*vehicles);
         orbit.BindBigRed(vehicles->BigRedSettings());
+        orbit.BindBike(vehicles->BikeSettings());
         contributions=vehicles->Bind(contributions);
     }
     if(streetLamp)contributions=streetLamp->Bind(contributions);
@@ -2887,7 +2888,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     DiagnosticLine(line);
                 }
             }
-            if(vehicles)orbit.SetBigRedTelemetry(vehicles->BigRedState());
+            if(vehicles){orbit.SetBigRedTelemetry(vehicles->BigRedState());orbit.SetBikeTelemetry(vehicles->BikeState());}
             if(!sessionTour&&!sunTest&&!prismTest&&!sphereDiagnostic&&!exitInitiated&&!orbit.Apply(graphics,atmosphere))DiagnosticLine("orbit_profil=echec_ecriture\r\n");
             if(dlssTrace.enabled||sessionTraceEnabled){
                 timing.ms[DlssDiagnosticCapture::Update]=dlssTrace.Elapsed(started);

@@ -1,0 +1,384 @@
+#pragma once
+#include "VehicleEngineDsp.h"
+#include "Assets.h"
+#include "VehicleInteraction.h"
+#include <optional>
+#include <cctype>
+#include "VehicleStreetContact.h"
+#include "VehicleBikeDynamics.h"
+#include "VehicleRiderCamera.h"
+#include "VehiclePilotLamp.h"
+#include "XL500R82Rig.h"
+#include <unordered_map>
+
+namespace OASIS::VehicleLab {
+
+namespace XL = Oasis::XL500R82;
+
+class BikeSession final : private XL::RigSink {
+    const std::vector<SceneNode>& restNodes_;
+    std::vector<SceneNode> poses_;
+    std::unordered_map<std::string_view,uint32_t> index_;
+    uint32_t root_{};
+    XL::Controls controls_;
+    XL::Rig rig_;
+    XL::GripRest grips_;
+    VehicleInteraction rider_;
+    RiderCamera camera_;
+    StickShift shift_;
+    ThrottleArm throttle_;
+    uint32_t headlampNode_{Invalid};
+    VehiclePilotLamp neutralLamp_, blueLamp_;
+    BikeDynamics bike_;
+    BikeCommand demand_;
+    XMFLOAT4 ground_;
+    const void* groundContext_{};
+    std::optional<float>(*groundHeight_)(const void*,XMFLOAT3){};
+    VehicleStreetContact Contact() const {
+        return VehicleStreetContact::Sample(ground_.z,bike_.x,bike_.z,bike_.yaw,
+            {.7025f,-.7025f,0.f,0.f},groundContext_,groundHeight_);
+    }
+    XMMATRIX Root()const{
+        const auto support=Contact();
+        // Raise the front about the rear tire contact, not the chassis centre.
+        return XMMatrixTranslation(0.f,0.f,.7025f)*XMMatrixRotationX(-float(bike_.pitch))*
+            XMMatrixTranslation(0.f,0.f,-.7025f)*support.Rotation(float(bike_.yaw))*
+            XMMatrixTranslation(float(bike_.x),support.height,float(bike_.z));
+    }
+    bool demo_, running_{}, headlampOn_{}, clutchReady_{true}, stalled_{};
+    static constexpr unsigned LampSteps=32;
+    struct LampPart {RenderObject object;std::array<uint32_t,LampSteps+1> material{};unsigned channel{};};
+    std::vector<LampPart> lampParts_;
+    uint32_t tailNode_{Invalid};
+    int64_t previousTime_{};
+    unsigned ticks_{};
+    double remainder_{};
+
+    uint32_t Find(std::string_view name) const {
+        const auto found = index_.find(name);
+        if (found == index_.end()) Fail("XL500R rig node missing");
+        return found->second;
+    }
+
+    static XMFLOAT3 Vector(XL::Vec v) { return {float(v.x),float(v.y),float(v.z)}; }
+    static XMFLOAT4 Quaternion(XL::Quat q) { return {float(q.x),float(q.y),float(q.z),float(q.w)}; }
+    static XL::Pose GltfPose(const Pose& p) {
+        return {{p.p.x,p.p.y,-p.p.z},{-p.q.x,-p.q.y,p.q.z,p.q.w}};
+    }
+
+    void LocalRotation(std::string_view name, XL::Quat delta) override {
+        const auto i = Find(name);
+        const auto& q = restNodes_[i].pose.q;
+        poses_[i].pose.q = Quaternion(XL::Quat{q.x,q.y,q.z,q.w} * delta);
+    }
+    void LocalOffset(std::string_view name, XL::Vec delta) override {
+        const auto i = Find(name);
+        const auto& p = restNodes_[i].pose.p;
+        const auto& q = restNodes_[i].pose.q;
+        poses_[i].pose.p = Add(p,Vector(XL::Quat{q.x,q.y,q.z,q.w}.apply(delta)));
+    }
+    void LocalScale(std::string_view name, XL::Vec scale) override {
+        const auto i = Find(name);
+        const auto& s=restNodes_[i].scale;
+        const bool optical=name=="HEADLAMP_GLOW"||name=="HEADLAMP_HIGH_FILAMENT_GLOW"||
+            name=="TAIL_AND_STOP_GLOW"||name=="TAIL_AND_STOP_HIGH_FILAMENT_GLOW";
+        if(optical){const bool hidden=std::abs(s.x)<=.0011f&&std::abs(s.y)<=.0011f&&std::abs(s.z)<=.0011f;
+            poses_[i].scale=hidden?XMFLOAT3{1,1,1}:s;return;}
+        poses_[i].scale={float(s.x*scale.x),float(s.y*scale.y),float(s.z*scale.z)};
+    }
+    void RootPose(std::string_view name, XL::Pose p) override {
+        const auto i = Find(name);
+        if (restNodes_[i].parent != root_) Fail("XL500R rig root-space node");
+        poses_[i].pose = {Vector(p.position),Quaternion(p.orientation)};
+    }
+
+    float GeneratorLevel()const{
+        const double rpm=bike_.engineRunning?bike_.Rpm():bike_.Tuning().idleRpm;
+        const double v=std::clamp(rpm/4000.,0.,1.);
+        const double dip=bike_.engineRunning?std::clamp((bike_.Tuning().idleRpm-rpm)/140.,0.,1.):0.;
+        return float(v*std::sqrt(v)*(1.-dip*(.55+.45*std::sin(rpm*Elapsed()*.031))*.85));
+    }
+    float FrontLevel()const{return (demo_||headlampOn_)?GeneratorLevel()*bike_.Tuning().headlampPower/360.f:0.f;}
+    float TailLevel()const{return (demo_||headlampOn_)?.25f*GeneratorLevel()*bike_.Tuning().tailGain*.01f:0.f;}
+    float BrakeLevel()const{return Ignition()&&(demand_.frontBrake>.03||demand_.rearBrake>.03)?bike_.Tuning().brakeGain*.01f:0.f;}
+    void PrepareOptics(SceneData& scene){
+        const auto tail=index_.find("TAIL_AND_STOP_GLOW");
+        if(tail!=index_.end())tailNode_=tail->second;
+        // Use known rig names, not unrelated instrument lenses. No geometry
+        // copies: existing parts select prebuilt emission variants.
+        for(auto it=scene.objects.begin();it!=scene.objects.end();){
+            const auto node=scene.meshes.motions.at(it->mesh).node;
+            if(node==Invalid){++it;continue;}
+            bool front=false,rear=false,brake=false;
+            for(auto n=node;n!=Invalid&&n!=root_;n=restNodes_[n].parent){
+                const auto& name=scene.nodeNames[n];
+                front|=name=="HEADLAMP_CLEAR_LENS"||name=="HEADLAMP_GLOW"||name=="HEADLAMP_HIGH_FILAMENT_GLOW";
+                brake|=name=="TAIL_AND_STOP_HIGH_FILAMENT_GLOW";
+                rear|=brake||name=="TAIL_AND_STOP_GLOW"||name=="TAIL_AND_STOP_RED_LENS"||name=="TAIL_AND_STOP_LENS";
+            }
+            if(!front&&!rear){++it;continue;}
+            LampPart part{};part.object=*it;
+            part.channel=front?0u:brake?2u:1u;
+            const auto source=scene.materials.at(it->material);
+            for(unsigned j=0;j<=LampSteps;++j){
+                auto m=source;const float x=float(j)/LampSteps,level=2.f*x*x;
+                if(front)m.emissionMetallic={10.2f*level,6.84f*level,3.48f*level,source.emissionMetallic.w};
+                else m.emissionMetallic={4.f*level,.14f*level,.048f*level,source.emissionMetallic.w};
+                m.emissive=Invalid;
+                part.material[j]=uint32_t(scene.materials.size());
+                scene.materials.push_back(m);scene.materialNames.emplace_back("XL500R optical variant");
+            }
+            lampParts_.push_back(part);it=scene.objects.erase(it);
+        }
+    }
+    void Apply(const XL::Inputs& hands, double distanceRadians, double dt, Gear previousGear) {
+        const auto pose=GltfPose(FromMatrix(Root()));
+        auto& base=poses_[root_].pose;
+        base={Vector(pose.position),Quaternion(pose.orientation)};
+        XL::RideCommand command;
+        command.steeringRad = -demand_.steering;
+        command.throttle = demand_.throttle;
+        command.clutch = demand_.clutch;
+        command.frontBrake = demand_.frontBrake;
+        command.rearBrake = demand_.rearBrake;
+        command.shiftStep = (int(bike_.gear)>int(previousGear))-(int(bike_.gear)<int(previousGear));
+        XL::Feedback state;
+        state.rearWheelRadiansAdvanced = distanceRadians;
+        state.speedKmh = bike_.speed * 3.6;
+        state.rpm = bike_.Rpm();
+        const bool ignition = Ignition();
+        state.neutral = ignition && bike_.gear == Gear::Neutral;
+        state.lighting = ignition;
+        state.separateHeadlamp = true;
+        state.headlampOn = demo_ || headlampOn_;
+        state.highBeam = ignition && state.headlampOn;
+        state.braking = demand_.frontBrake > .03 || demand_.rearBrake > .03;
+        rig_.Apply(hands,command,state,dt,*this);
+        if (command.shiftStep) {
+            char line[128];
+            std::snprintf(line,sizeof(line),"bike_shift t=%.3f gear=%d rpm=%.0f kmh=%.2f\r\n",
+                          Elapsed(),int(bike_.gear),state.rpm,state.speedKmh);
+            DiagnosticLine(line);
+        }
+    }
+
+    bool Frame(FrameInput& frame, const Pose* raw, XMFLOAT4X4& trackingToWorld, const XMFLOAT4X4* walking = nullptr) {
+        const auto& actions = StandardVrActions();
+        const bool active = running_ && raw && frame.focused;
+        const double dt = active && previousTime_ ?
+            std::clamp(double(frame.targetDisplayTime-previousTime_)*1.e-9,0.,.1) : 0.;
+        previousTime_ = active ? frame.targetDisplayTime : 0;
+        const bool recenter = !demo_ && frame.Pressed(actions.recenter);
+        camera_.UpdateAnchor(raw,recenter);
+
+        const auto& left = frame.PoseState(actions.handPose,0);
+        const auto& right = frame.PoseState(actions.handPose,1);
+        const bool leftGrip = left.tracked && frame.Down(actions.grab,0);
+        const bool rightGrip = right.tracked && frame.Down(actions.grab,1);
+        const bool wasMounted = rider_.Occupied();
+        const bool wasRunning = rider_.Running();
+        if (!demo_) {
+            const auto event=rider_.Update(active,walking!=nullptr,
+                          left.tracked?frame.Analog(actions.grab,0):0.,
+                          right.tracked?frame.Analog(actions.grab,1):0.,
+                          frame.Down(actions.shuttle,1),frame.targetDisplayTime);
+            if(event==VehicleInteraction::Event::Start)stalled_=false;
+            // Re-squeeze both grips with the clutch open to restart a stalled
+            // manual engine; no special B feature, no automatic slip rescue.
+            if(stalled_&&rider_.Seated()&&frame.Analog(actions.primary,0)>=.65f&&
+                ((leftGrip&&frame.Pressed(actions.grab,1))||(rightGrip&&frame.Pressed(actions.grab,0))))stalled_=false;
+            if (wasMounted != rider_.Occupied()) {
+                if (!rider_.Occupied()) {
+                    camera_.Park(float(bike_.x),float(bike_.z),float(bike_.yaw));
+                    bike_.Park();remainder_=0.;stalled_=false;
+                }
+                if (raw) camera_.Anchor(*raw);
+            }
+            bike_.SetEngine(rider_.Running()&&!stalled_);
+        }
+
+        const auto trackingToBike = camera_.Local(1.51f,-.24f);
+        const auto vehicleToWorld=Root();
+        const auto handSpace = rider_.Occupied() ? trackingToBike :
+            (walking ? XMLoadFloat4x4(walking) : camera_.Beside(Contact().height)) *
+            XMMatrixInverse(nullptr,vehicleToWorld);
+        XL::Inputs hands;
+        hands.mounted = rider_.Occupied();
+        hands.focused = active && !demo_;
+        hands.calibrate = recenter || (rider_.Occupied() && !wasMounted);
+        hands.gripSteering = true;
+        for (uint32_t i=0;i<2;++i) {
+            const auto& pose = frame.PoseState(actions.handPose,i);
+            hands.hands[i].trackingValid = hands.focused && pose.tracked;
+            hands.hands[i].gripHeld = i==0 ? leftGrip : rightGrip;
+            if (hands.hands[i].trackingValid)
+                hands.hands[i].grip = GltfPose(FromMatrix(Matrix(pose.pose)*handSpace));
+        }
+        if (!demo_) {
+            const bool seated = active && rider_.Seated();
+            const bool handsOn = seated && (leftGrip || rightGrip);
+            if (seated && frame.Pressed(actions.gravity,0)) headlampOn_ = !headlampOn_;
+            const auto gesture = controls_.Update(hands,grips_);
+            const int step = shift_.Update(frame.Vector(actions.turn).x,handsOn);
+            demand_.gear = BikeShift(demand_.gear,step);
+            demand_.steering = -gesture.steeringRad;
+            demand_.throttle = throttle_.Update(gesture.throttle,handsOn && bike_.engineRunning);
+            demand_.frontBrake = seated ? frame.Analog(actions.secondary,1) : 0.;
+            demand_.rearBrake = seated && frame.Down(actions.vehicleRearBrake,1) ? 1. : 0.;
+            const double clutch = seated ? frame.Analog(actions.primary,0) : 0.;
+            if (!wasRunning && bike_.engineRunning)
+                clutchReady_ = bike_.gear == Gear::Neutral || clutch >= .65;
+            if (demand_.gear == Gear::Neutral || clutch >= .65) clutchReady_ = true;
+            demand_.clutch = bike_.engineRunning && !clutchReady_ ? 1. : clutch;
+        }
+
+        remainder_ += (rider_.Running()||demo_)?dt:0.;
+        double radians = 0.;
+        const auto previousGear = bike_.gear;
+        while (remainder_ >= BikeDynamics::Tick && !Complete()) {
+            remainder_ -= BikeDynamics::Tick;
+            if (demo_) demand_ = BikeDemo(Elapsed());
+            radians += bike_.Step(demand_,ground_.x-ground_.w+1.5,ground_.x+ground_.w-1.5,
+                                  ground_.y-ground_.w+1.5,ground_.y+ground_.w-1.5);
+            if(rider_.Running()&&!bike_.engineRunning)stalled_=true;
+            ++ticks_;
+        }
+        if (demo_ && dt == 0.) demand_ = BikeDemo(Elapsed());
+        Apply(hands,radians,dt,previousGear);
+        const bool mounted = demo_ || rider_.Occupied();
+        const auto posture = camera_.Body(!demo_ && mounted && active ? frame.Vector(actions.move) : XMFLOAT2{},
+                                          .90f,dt,recenter || !mounted);
+        const auto transform=mounted?trackingToBike*posture*Root():camera_.Beside(Contact().height);
+        XMStoreFloat4x4(&trackingToWorld,transform);
+        if (raw) frame.head = FromMatrix(Matrix(*raw)*transform);
+        frame.trackingRevision = camera_.Revision();
+        frame.farClipMeters = float(std::min(double(FarZ),std::hypot(
+            std::abs(bike_.x-ground_.x)+ground_.w,std::abs(bike_.z-ground_.y)+ground_.w)+10.));
+        return false;
+    }
+
+public:
+    BikeSession(SceneData& scene,XMFLOAT4 ground,bool demo,const void* context=nullptr,
+                std::optional<float>(*height)(const void*,XMFLOAT3)=nullptr)
+        :restNodes_(scene.nodes),poses_(scene.nodes),ground_(ground),groundContext_(context),groundHeight_(height),demo_(demo){
+        if (scene.nodeNames.size()!=poses_.size()) Fail("XL500R rig names");
+        for(uint32_t i=0;i<scene.nodeNames.size();++i)
+            index_.emplace(scene.nodeNames[i],i);
+        root_=Find("MOTO_ROOT");
+        const auto steering = Find("STEERING");
+        if (restNodes_[root_].parent!=Invalid || restNodes_[steering].parent!=root_)
+            Fail("XL500R steering hierarchy");
+        for (unsigned i=0;i<2;++i) {
+            const auto node = Find(i==0 ? "GRIP_L_ANCHOR" : "GRIP_R_ANCHOR");
+            if (restNodes_[node].parent!=steering) Fail("XL500R grip hierarchy");
+            const auto p = FromMatrix(Matrix(restNodes_[node].pose)*Matrix(restNodes_[steering].pose));
+            grips_.grips[i] = {{p.p.x,p.p.y,p.p.z},{p.q.x,p.q.y,p.q.z,p.q.w}};
+        }
+        bike_.x=ground.x;
+        bike_.z=ground.y;
+        bike_.SetEngine(demo_);
+        camera_.Park(ground.x,ground.y,0.f);
+        neutralLamp_.Prepare(scene,Find("NEUTRAL_PILOT_LAMP_COLORED_LENS"),{.10f,1.9f,.32f});
+        blueLamp_.Prepare(scene,Find("HIGH_BEAM_PILOT_LAMP_COLORED_LENS"),{.025f,.25f,2.1f});
+        headlampNode_=Find("HEADLAMP_CLEAR_LENS");
+        SceneLight beam;
+        beam.animationNode=headlampNode_;
+        beam.radius=27.f;
+        beam.outerCos=.87f;
+        beam.innerCos=.96f;
+        beam.color={1.f,.60f,.25f};
+        beam.power=360.f;
+        bool foundBeam=false;
+        for(auto& light:scene.lights)if(light.animationNode==headlampNode_){
+            light.radius=beam.radius;light.outerCos=beam.outerCos;light.innerCos=beam.innerCos;
+            light.color=beam.color;light.power=beam.power;foundBeam=true;
+        }
+        if(!foundBeam)scene.lights.push_back(beam);
+        PrepareOptics(scene);
+        Apply({},0.,0.,Gear::Neutral);
+        scene.liveNodePoses=&poses_;
+    }
+
+    void LeaveSeat() {
+        rider_={};
+        bike_.SetEngine(false);
+        bike_.Park();stalled_=false;
+        demand_={};
+        demand_.gear=bike_.gear;
+        Apply({},0.,0.,bike_.gear);
+    }
+    float SeatTravel() const {return demo_?1.f:rider_.Travel();}
+    bool Mounted() const {return rider_.Occupied();}
+    bool Seated()const{return rider_.Seated();}
+    bool Running()const{return bike_.engineRunning;}
+    static constexpr bool SupportsHandLamp=false;
+    bool HandLampActive()const{return false;}
+    void ToggleHandLamp(){}
+    void UpdateHandLamp(const PoseActionState&,FXMMATRIX){}
+    XMFLOAT3 SeatPosition()const{return TransformPoint({0.f,1.51f,-.24f},Root());}
+    void IdleInteraction(const FrameInput& frame){const auto& a=StandardVrActions();rider_.Update(frame.focused,false,frame.Analog(a.grab,0),frame.Analog(a.grab,1),false,frame.targetDisplayTime);previousTime_=0;}
+    void BindTuning(const BigRedTuning& t){bike_.settings=&t;}
+    BigRedTelemetry Telemetry()const{return {float(bike_.Rpm()),int(bike_.gear),bike_.engineRunning};}
+    void Relocate(float x,float z) {
+        bike_.x=x; bike_.z=z;
+        camera_.Park(x,z,0.f);
+        Apply({},0.,0.,bike_.gear);
+    }
+    void Tick(FrameInput& frame,const Pose* raw,XMFLOAT4X4& transform,const XMFLOAT4X4* walking) {
+        Frame(frame,raw,transform,walking);
+    }
+    bool Ignition() const {return demo_ || rider_.Seated();}
+    void AppendPilotLamps(RenderScene& scene) const {
+        neutralLamp_.Append(scene,Ignition() && bike_.gear==Gear::Neutral);
+        blueLamp_.Append(scene,Ignition() && (demo_||headlampOn_));
+        for(const auto& part:lampParts_){
+            auto object=part.object;
+            const float level=part.channel==0?FrontLevel()*bike_.Tuning().headlampLensGain/1200.f:
+                part.channel==2?BrakeLevel():std::max(TailLevel(),BrakeLevel());
+            const auto step=unsigned(std::clamp(std::lround(std::sqrt(std::clamp(level,0.f,2.f)*.5f)*LampSteps),0L,long(LampSteps)));
+            object.material=part.material[step];scene.objects.push_back(object);
+        }
+        scene.count=uint32_t(scene.objects.size());
+    }
+    void AppendMicroLights(RenderScene& scene,const std::vector<XMFLOAT4X4>& world)const{
+        const float level=std::max(TailLevel(),BrakeLevel());
+        if(level<=0.f||tailNode_==Invalid||tailNode_>=world.size())return;
+        const auto mirror=XMMatrixScaling(1.f,1.f,-1.f);
+        const auto tail=mirror*XMLoadFloat4x4(&world[tailNode_])*mirror;
+        const auto rear=Unit(TransformDirection({0,0,-1},Root()));
+        MicroLight light{};light.position=Add(TransformPoint({0,0,0},tail),Scale(rear,.06f));
+        light.range=1.5f;light.emitterRadius=.025f;light.color={1.f,.035f,.012f};
+        light.power=.45f*level;light.direction=rear;light.outerCos=-.05f;light.innerCos=.72f;
+        light.family=MicroFamily::Vehicle;scene.microLights.push_back(light);
+    }
+
+    TrackingMapping Mapping() {
+        return {this,
+            [](void* self, FrameInput& input, const Pose* raw, bool, XMFLOAT4X4& transform) {
+                return static_cast<BikeSession*>(self)->Frame(input,raw,transform);
+            },
+            [](void* self, TrackingEvent event) {
+                auto& bike=*static_cast<BikeSession*>(self);
+                bike.previousTime_=0;
+                bike.camera_.ResetTracking(event);
+            }};
+    }
+
+    void AdjustLight(SceneLight& light) const {
+        if (light.animationNode!=headlampNode_) return;
+        if(!demo_&&!headlampOn_){light.power=0.f;light.flags=0;return;}
+        light.power*=FrontLevel();
+        const auto direction=Add(light.direction,{0.f,-.07f,0.f});
+        XMStoreFloat3(&light.direction,XMVector3Normalize(XMLoadFloat3(&direction)));
+    }
+    void EnableNightTestLighting(){headlampOn_=true;Apply({},0.,0.,bike_.gear);}
+    void Start() {running_=true;}
+    bool Complete() const {return demo_ && ticks_>=unsigned(BikeDemoSeconds/BikeDynamics::Tick);}
+    double Elapsed() const {return ticks_*BikeDynamics::Tick;}
+    static constexpr EngineModel SoundModel = EngineModel::XL500R;
+    EngineTelemetry EngineSound() const {
+        return {float(bike_.Rpm()),float(demand_.throttle),float(bike_.combustionLoad),bike_.Tuning().Volume(float(bike_.Rpm()))};
+    }
+    const BikeDynamics& State() const {return bike_;}
+};
+} // namespace OASIS::VehicleLab

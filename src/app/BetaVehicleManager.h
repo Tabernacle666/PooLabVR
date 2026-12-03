@@ -1,6 +1,7 @@
 #pragma once
 #include "TerrBench.h"
 #include "VehicleBigRedSession.h"
+#include "VehicleBikeSession.h"
 #include "VehicleEngineAudio.h"
 #include <limits>
 #include <memory>
@@ -46,6 +47,7 @@ class BetaVehicleManager {
         virtual bool Mounted()const=0;
         virtual bool Seated()const=0;
         virtual bool HandLampActive()const=0;
+        virtual bool SupportsHandLamp()const=0;
         virtual void Tick(FrameInput&,const Pose*,XMFLOAT4X4&,const XMFLOAT4X4*)=0;
         virtual void Idle(const FrameInput&)=0;
         virtual void ToggleLamp()=0;
@@ -104,6 +106,7 @@ class BetaVehicleManager {
         bool Mounted()const override{return session_.Mounted();}
         bool Seated()const override{return session_.Seated();}
         bool HandLampActive()const override{return session_.HandLampActive();}
+        bool SupportsHandLamp()const override{if constexpr(requires{Session::SupportsHandLamp;})return Session::SupportsHandLamp;else return true;}
         void Tick(FrameInput& f,const Pose* raw,XMFLOAT4X4& transform,const XMFLOAT4X4* walking)override{
             session_.Tick(f,raw,transform,walking);
         }
@@ -167,7 +170,7 @@ class BetaVehicleManager {
             else if(audio_)audio_->Update({});
         }
     };
-    VehicleLab::BigRedTuning bigRedTuning_;
+    VehicleLab::BigRedTuning bigRedTuning_,bikeTuning_{VehicleLab::FactoryBike};
     XMFLOAT3 bigRedSpawn_;
     std::vector<std::unique_ptr<Slot>> slots_;
     std::vector<SceneNode> poses_;
@@ -184,16 +187,38 @@ class BetaVehicleManager {
         DiagnosticLine(line);
         return *selected;
     }
+    static XMFLOAT3 BikeSpawn(const BuildingCampus& building,const TerrBenchFlora& flora,XMFLOAT3 ship){
+        // Reserve a small pad alongside the actual rear parking position.
+        // Search only the neighbouring parking strip, never a second forest.
+        const auto& master=building.MasterSpawn();
+        for(float distance:{6.f,7.f,8.f,10.f,12.f})for(float sign:{1.f,-1.f}){
+            auto p=Add(ship,master.PlaceDirection({sign*distance,0.f,0.f}));
+            const auto y=building.GroundHeight(p);if(!y)continue;p.y=*y;
+            if(!flora.VehicleSpawnClear(building,p,1.3f,2.1f))continue;
+            bool supported=true;
+            for(float x:{-1.f,1.f})for(float z:{-1.f,1.f}){
+                const auto q=Add(p,master.PlaceDirection({x,0.f,z}));
+                const auto ground=building.GroundHeight(q);
+                if(!ground||std::abs(*ground-p.y)>.25f)supported=false;
+            }
+            if(!supported)continue;
+            return p;
+        }
+        Fail("BETA XL500R: no clear site beside shuttle");
+    }
 public:
-    BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player,bool night=false)
+    BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player,XMFLOAT3 ship,bool night=false)
         :bigRedSpawn_(Spawn(building,flora,player)){
         slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
+        slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,BikeSpawn(building,flora,ship),L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
         poses_=scene.nodes;weights_=scene.weights;
         for(const auto& slot:slots_)slot->Publish(poses_);
         scene.liveNodePoses=&poses_;scene.liveMorphWeights=&weights_;
     }
     XMFLOAT3 BigRedSpawnSite()const{return bigRedSpawn_;}
     VehicleLab::BigRedTuning& BigRedSettings(){return bigRedTuning_;}
+    VehicleLab::BigRedTuning& BikeSettings(){return bikeTuning_;}
+    VehicleLab::BigRedTelemetry BikeState()const{return slots_.size()<2?VehicleLab::BigRedTelemetry{}:slots_[1]->BigRedState();}
     VehicleLab::BigRedTelemetry BigRedState()const{return slots_.empty()?VehicleLab::BigRedTelemetry{}:slots_.front()->BigRedState();}
     bool Mounted()const{return rider_!=nullptr;}
     bool HandLampActive()const{for(const auto& slot:slots_)if(slot->HandLampActive())return true;return false;}
@@ -213,7 +238,7 @@ public:
                 if(d<distance){distance=d;closest=slot.get();}
             }
         }
-        if(!rider_&&closest&&bPressed){
+        if(!rider_&&closest&&bPressed&&closest->SupportsHandLamp()){
             closest->ToggleLamp();
             releaseBeforeBoard_=true;
         }

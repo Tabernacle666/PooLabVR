@@ -42,12 +42,13 @@ class OrbitTool {
     OrbitProfile& profile_;
     OrbitDisplay display_;
     OrbitPreview::Shell shell_;
-    VehicleLab::BigRedTuning* bigRed_{};
+    VehicleLab::BigRedTuning* bigRed_{},*bike_{};
+    VehicleLab::BigRedTuning* VehicleSettings(OrbitFeature f)const{return f>=OrbitFeature::BikeIdle&&f<=OrbitFeature::BikeWheelieCg?bike_:bigRed_;}
     ShuttlePilot* shuttle_{};
     uint64_t shuttleFactoryUntil_{};
-    VehicleLab::BigRedTelemetry bigRedTelemetry_{};
-    std::array<float,40> bigRedHistory_{};
-    unsigned bigRedNext_{},bigRedCount_{};
+    VehicleLab::BigRedTelemetry bigRedTelemetry_{},bikeTelemetry_{};
+    std::array<float,40> bigRedHistory_{},bikeHistory_{};
+    unsigned bigRedNext_{},bigRedCount_{},bikeNext_{},bikeCount_{};
     void RefreshShell(const AtmosphereSettings&);
     std::array<XMFLOAT4,80> history_{},gpuHistory_{};
     XMFLOAT4 gpuLatest_{-1.f,-1.f,-1.f,0.f},gpuPeak_{-1.f,-1.f,-1.f,0.f};
@@ -91,8 +92,10 @@ public:
     OrbitTool(OrbitProfile& profile,bool logo,float factoryFog)
         :profile_(profile),factoryFog_(factoryFog),logo_(logo){}
     void BindBigRed(VehicleLab::BigRedTuning& settings){bigRed_=&settings;}
+    void BindBike(VehicleLab::BigRedTuning& settings){bike_=&settings;}
     void BindShuttle(ShuttlePilot& pilot){shuttle_=&pilot;}
     void SetBigRedTelemetry(VehicleLab::BigRedTelemetry state){bigRedTelemetry_=state;}
+    void SetBikeTelemetry(VehicleLab::BigRedTelemetry state){bikeTelemetry_=state;}
     void SetFloraStatus(unsigned state,bool applied){floraStatus_=state;if(applied)historyMark_=true;}
     void Restore(Graphics&,AtmosphereSettings&);
     bool ReadInput(const FrameInput&);
