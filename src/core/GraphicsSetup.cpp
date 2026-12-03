@@ -531,6 +531,10 @@ void DiagnosticLine(const char*) noexcept;
         vrsImage={};
         vrsImageReady=false;
         for(auto& texture:textures){release(texture.descriptor);releaseCached(texture.resource);}
+        if(officeVgaResidency!=Invalid){
+            residency.SetCompleted(CompletedFences());residency.Remove(officeVgaResidency);
+        }
+        officeVga={};officeVgaResidency=Invalid;officeVgaPending.clear();officeVgaLast.clear();
         forestFogTexture=Invalid;forestFogBounds={};forestFogHeight={};
         textures.clear();surfaceData.clear();baseSurfaceData.clear();materialSlots.clear();materialSurfacesBySlot.clear();staticOpaqueOrder.clear();shadowSurfaceRevision.clear();dirtySurfaces.clear();release(aaSourceArraySrv);aaSource={};aaSourceLease.reset();visibleMaterialBits.clear();materialResidencyOffsets.clear();materialResidencyPages.clear();residencyPageSeen.clear();requiredResidencyPages.clear();residencyPageGeneration=1;
         for(auto* handle:{&skinSRV,&morphSRV,&indicesSRV,&verticesSRV,&meshletsSRV,&remapSRV,&trianglesSRV,&rangesSRV,&materialsSRV,&deformationsSRV,&triangleSolidsSRV,&triangleSolidsUAV})release(*handle);
@@ -876,7 +880,9 @@ void DiagnosticLine(const char*) noexcept;
         }
         if(assets.samplers.size()>1021)Fail("material sampler capacity");
         for(uint32_t i=0;i<assets.samplers.size();i++){const auto& source=assets.samplers[i];D3D12_SAMPLER_DESC sampler{};auto address=[](uint32_t mode){return mode==33071?D3D12_TEXTURE_ADDRESS_MODE_CLAMP:mode==33648?D3D12_TEXTURE_ADDRESS_MODE_MIRROR:D3D12_TEXTURE_ADDRESS_MODE_WRAP;};sampler.AddressU=address(source.wrapS);sampler.AddressV=address(source.wrapT);sampler.AddressW=D3D12_TEXTURE_ADDRESS_MODE_WRAP;bool minLinear=source.minFilter==9729||source.minFilter==9985||source.minFilter==9987,magLinear=source.magFilter!=9728,mipLinear=source.minFilter==9986||source.minFilter==9987;sampler.Filter=D3D12_ENCODE_BASIC_FILTER(minLinear?D3D12_FILTER_TYPE_LINEAR:D3D12_FILTER_TYPE_POINT,magLinear?D3D12_FILTER_TYPE_LINEAR:D3D12_FILTER_TYPE_POINT,mipLinear?D3D12_FILTER_TYPE_LINEAR:D3D12_FILTER_TYPE_POINT,D3D12_FILTER_REDUCTION_TYPE_STANDARD);sampler.ComparisonFunc=D3D12_COMPARISON_FUNC_ALWAYS;sampler.MaxAnisotropy=1;sampler.MaxLOD=source.minFilter==9728||source.minFilter==9729?0:D3D12_FLOAT32_MAX;if(source.minFilter==SamplerData::Anisotropic4||source.minFilter==SamplerData::Anisotropic8){sampler.Filter=D3D12_FILTER_ANISOTROPIC;sampler.MaxAnisotropy=source.minFilter==SamplerData::Anisotropic8?8u:4u;}auto handle=samplers->GetCPUDescriptorHandleForHeapStart();handle.ptr+=SIZE_T(i+3)*device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);device->CreateSampler(&sampler,handle);}
-        std::vector<uint32_t> textureDescriptors;textureDescriptors.reserve(assets.textures.size());for(const auto& texture:assets.textures)textureDescriptors.push_back(UploadTexture(texture));
+        std::vector<uint32_t> textureDescriptors;textureDescriptors.reserve(assets.textures.size());
+        for(uint32_t index=0;index<assets.textures.size();++index)
+            textureDescriptors.push_back(index==assets.officePcTexture?UploadOfficeVga(assets.textures[index]):UploadTexture(assets.textures[index]));
         if(assets.forestFogTexture!=Invalid){
             if(assets.forestFogTexture>=textures.size())Fail("Forest fog atlas index");
             forestFogTexture=assets.forestFogTexture;forestFogBounds=assets.forestFogBounds;forestFogHeight=assets.forestFogHeight;

@@ -1037,7 +1037,45 @@ float Halton(uint32_t index,uint32_t base){
                 dispatchScene64(l,range.count);
             }
         };
-        auto useBuffer=[&](uint32_t node,ID3D12Resource* resource,GraphMode mode,D3D12_BARRIER_SYNC firstSync,D3D12_BARRIER_ACCESS firstAccess,D3D12_BARRIER_SYNC finalSync,D3D12_BARRIER_ACCESS finalAccess){frameGraph.Buffer(node,resource,mode,firstSync,firstAccess,finalSync,finalAccess);};
+        // One mutable VGA texture; only changed scanlines enter the existing
+        // frame transfer arena. No fence wait on the CPU, no graphics capture.
+        uint32_t officeUploadNode=UINT32_MAX;
+        const bool officeRead=officeVga.resource&&outputFrame.input.controlContext==ControlContext::OfficePc;
+        if(officeVga.resource&&!officeVgaPending.empty()){
+            constexpr UINT W=1440,H=1080,Row=W*4;
+            UINT first=0,last=H;
+            while(first<last&&std::memcmp(officeVgaPending.data()+size_t(first)*Row,officeVgaLast.data()+size_t(first)*Row,Row)==0)++first;
+            while(last>first&&std::memcmp(officeVgaPending.data()+size_t(last-1)*Row,officeVgaLast.data()+size_t(last-1)*Row,Row)==0)--last;
+            if(first<last){
+                const UINT pitch=UINT(Align(Row,D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
+                const auto slice=StageFrameTransfer(f,UINT64(pitch)*(last-first)+D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
+                const auto offset=Align(slice.offset,D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
+                for(UINT y=first;y<last;++y)std::memcpy(slice.data+(offset-slice.offset)+UINT64(y-first)*pitch,
+                    officeVgaPending.data()+size_t(y)*Row,Row);
+                officeUploadNode=frameGraph.AddPass("PC02.VGA",GraphQueue::Direct,8,
+                    [&,slice,offset,pitch,first,last](const CompiledNode&,ID3D12GraphicsCommandList7* l){
+                        D3D12_TEXTURE_COPY_LOCATION src{},dst{};
+                        src.pResource=slice.resource;src.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+                        src.PlacedFootprint.Offset=offset;src.PlacedFootprint.Footprint={DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,1440,last-first,1,pitch};
+                        dst.pResource=officeVga.resource.Get();dst.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                        l->CopyTextureRegion(&dst,0,first,0,&src,nullptr);
+                    });
+                frameGraph.Texture(officeUploadNode,&officeVga,officeVga.resource.Get(),officeVga.layout,GraphMode::Write,
+                    D3D12_BARRIER_LAYOUT_COPY_DEST,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_DEST);
+                frameGraph.TransitionTexture(officeUploadNode,officeVga,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,
+                    D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
+                if(compute.serial)frameGraph.ExternalWait(officeUploadNode,compute.fence.Get(),compute.serial);
+            }
+        }
+        std::set<uint32_t> officeReaders;
+        auto useBuffer=[&](uint32_t node,ID3D12Resource* resource,GraphMode mode,D3D12_BARRIER_SYNC firstSync,D3D12_BARRIER_ACCESS firstAccess,D3D12_BARRIER_SYNC finalSync,D3D12_BARRIER_ACCESS finalAccess){
+            frameGraph.Buffer(node,resource,mode,firstSync,firstAccess,finalSync,finalAccess);
+            if((officeRead||officeUploadNode!=UINT32_MAX)&&resource==materials.Get()&&mode==GraphMode::Read&&officeReaders.insert(node).second){
+                frameGraph.Texture(node,&officeVga,officeVga.resource.Get(),officeVga.layout,GraphMode::Read,
+                    D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,firstSync,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
+                if(officeUploadNode!=UINT32_MAX)frameGraph.Dependency(officeUploadNode,node);
+            }
+        };
         auto useCutMesh=[&](uint32_t node,bool indirectDraw=true){
             if(!drawCut)return;
             useBuffer(node,cutState.Get(),GraphMode::Read,D3D12_BARRIER_SYNC_ALL_SHADING,
@@ -3367,6 +3405,7 @@ float Halton(uint32_t index,uint32_t base){
         startupFences("before_submit");
         const auto graphTraceStart=traceClock();
         frameGraph.Execute(*jobs,batchCommands,canSubmit,progress,recordTiming?&timer:nullptr);
+        if(!officeVgaPending.empty()){officeVgaLast=std::move(officeVgaPending);officeVgaPending.clear();}
         forestStatus.traceGraphMs=traceMs(graphTraceStart);
         startupFences("after_submit");
         if(depthSampleNode!=UINT32_MAX){

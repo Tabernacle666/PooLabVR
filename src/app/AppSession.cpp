@@ -19,6 +19,7 @@
 #include "ArchitecturalAggregate.h"
 #include "TerrBench.h"
 #include "BetaVehicleManager.h"
+#include "OfficePcRuntime.h"
 #include "BetaStreetLamp.h"
 #include "BetaMugGun.h"
 #include "BetaGpuLampBodies.h"
@@ -2313,6 +2314,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=chargement\r\n");FlushDiagnostic();
     graphics.Configure(xr,scene,jobs,contributions);
+    std::optional<OfficePcRuntime> officeRuntime;
+    if(betaMode&&scene.officePcTexture!=Invalid)
+        officeRuntime.emplace(std::filesystem::path(AssetPath(L"office1994/runtime")),profileFolder/"office-pc");
     DiagnosticLine(graphics.StartupCacheReport());
     StartupCheckpoint("graphics_configured");
     if(diagnostic.mg2){
@@ -2593,6 +2597,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                           !fixedDiagnosticFraming);
         if(rtxTimeline)RtxCpuSpan("XR.BeginFrame",frame.input.frameId,rtxBegin);
         if(!began)continue;
+        if(officeRuntime)officeRuntime->Tick(frame.input,graphics);
         if(startupXrTrace){
             char line[256];
             std::snprintf(line,sizeof(line),"xr_startup_begin_return xr=%llu wants_render=%u focused=%u\r\n",

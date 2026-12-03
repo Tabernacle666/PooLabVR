@@ -298,6 +298,10 @@ bool Graphics::SetSurfaceSettings(const SurfaceSettings& s){
     impl_->ApplySurfaceEdits(std::span<const uint32_t>(&s.material,1));
     return true;
 }
+void Graphics::QueueOfficePcFrame(std::vector<std::byte> pixels){
+    if(impl_->officeVga.resource&&pixels.size()==size_t(1440)*1080*4)
+        impl_->officeVgaPending=std::move(pixels);
+}
 void Graphics::SetMaterialTuning(std::span<const MaterialTuning> tuning){
     auto& saved=impl_->materialTuning;
     if(std::equal(saved.begin(),saved.end(),tuning.begin(),tuning.end()))return;

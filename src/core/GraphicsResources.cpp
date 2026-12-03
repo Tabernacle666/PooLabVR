@@ -221,6 +221,37 @@ void DiagnosticLine(const char*) noexcept;
         auto descriptor=TextureSrv(resource.Get(),format);textures.push_back({resource,descriptor,resident});return Physical(descriptor);
     }
 
+    uint32_t Graphics::Impl::UploadOfficeVga(const TextureData& t){
+        if(t.width!=1440u||t.height!=1080u||t.mips!=1u||t.bytes.size()!=size_t(1440)*1080*4)
+            Fail("PC02 texture shape");
+        const auto desc=Texture(t.width,t.height,t.format,1,1,1);
+        officeVga.resource=Temporary(desc,D3D12_RESOURCE_STATE_COMMON);
+        const auto allocation=device->GetResourceAllocationInfo(0,1,&desc);
+        officeVgaResidency=residency.Add(officeVga.resource.Get(),allocation.SizeInBytes,GpuResidencyClass::Required);
+        residency.Begin();vramCache.RequireActive();residency.Require(officeVgaResidency);
+        if(!residency.Prepare(direct.fence->GetCompletedValue(),managedMemory.Budget().headroom))Fail("PC02 VGA residency");
+        residency.Wait(direct.queue.Get());
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};UINT64 size{};
+        device->GetCopyableFootprints(&desc,0,1,0,&footprint,nullptr,nullptr,&size);
+        auto upload=Host(size,D3D12_HEAP_TYPE_UPLOAD);std::byte* ptr{};
+        D3D12_RANGE empty{0,0};Hr(upload->Map(0,&empty,reinterpret_cast<void**>(&ptr)),"PC02 initial VGA map");
+        for(UINT y=0;y<t.height;++y)std::memcpy(ptr+footprint.Offset+UINT64(y)*footprint.Footprint.RowPitch,
+            t.bytes.data()+size_t(y)*t.width*4,size_t(t.width)*4);
+        upload->Unmap(0,nullptr);
+        StartupTransition(startup.list.Get(),officeVga,D3D12_BARRIER_LAYOUT_COPY_DEST,D3D12_BARRIER_ACCESS_COPY_DEST,D3D12_BARRIER_SYNC_COPY);
+        D3D12_TEXTURE_COPY_LOCATION src{},dst{};
+        src.pResource=upload.Get();src.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;src.PlacedFootprint=footprint;
+        dst.pResource=officeVga.resource.Get();dst.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        startup.list->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
+        StartupTransition(startup.list.Get(),officeVga,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,D3D12_BARRIER_SYNC_ALL_SHADING);
+        uploads.push_back(upload);startup.Submit(direct);WaitStartup(direct);
+        residency.Submitted(direct.serial);uploads.clear();startup.Reset();
+        const auto descriptor=TextureSrv(officeVga.resource.Get(),t.format);
+        textures.push_back({officeVga.resource,descriptor,officeVgaResidency});
+        officeVgaLast=t.bytes;
+        return Physical(descriptor);
+    }
+
     std::shared_ptr<Graphics::Impl::UploadGeneration> Graphics::Impl::NewUploadGeneration(UINT64 chunk,uint32_t slots){
         auto generation=std::make_shared<UploadGeneration>();generation->chunk=chunk;generation->generation=uploadGenerationSerial.fetch_add(1,std::memory_order_acq_rel)+1;generation->resource=Host(slots*chunk,D3D12_HEAP_TYPE_UPLOAD);D3D12_RANGE empty{0,0};Hr(generation->resource->Map(0,&empty,reinterpret_cast<void**>(&generation->mapped)),"upload generation map");return generation;
     }

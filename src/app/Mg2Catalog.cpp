@@ -738,6 +738,7 @@ void Mg2Catalog::InstallOfficePc(SceneData& scene,Mg2Worktop& worktop,const std:
     }
     const uint32_t texture=uint32_t(scene.textures.size());
     scene.textures.push_back(std::move(vga));
+    scene.officePcTexture=texture;
     auto replace=[&](SceneData& source,size_t entry,bool crt){
         auto it=std::find_if(props.begin(),props.end(),[&](const auto& prop){return prop.sourceEntry==entry;});
         if(it==props.end()||source.objects.empty())Fail("PC01: missing office prop");

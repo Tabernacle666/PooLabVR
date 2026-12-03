@@ -470,6 +470,11 @@ set(OASIS_RUNTIME_STAGE_COMMANDS
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/buildings" "$<TARGET_FILE_DIR:OASIS>/buildings"
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/office1994" "$<TARGET_FILE_DIR:OASIS>/office1994"
     COMMAND ${CMAKE_COMMAND}
+        "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tools/pc02"
+        "-DTARGET_ROOT=$<TARGET_FILE_DIR:OASIS>/office1994/runtime"
+        "-DCACHE_ROOT=${CMAKE_CURRENT_BINARY_DIR}/office-pc-deps"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/stage_office_pc.cmake"
+    COMMAND ${CMAKE_COMMAND}
         "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/assets/packs/oasis_mg2_v1"
         "-DTARGET_ROOT=$<TARGET_FILE_DIR:OASIS>/packs/oasis_mg2_v1"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/stage_oasis_mg2.cmake"

@@ -404,7 +404,7 @@ bool StandardVrInput::OfficePcFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4
     locomotionTime_=input.targetDisplayTime;locomotionFocused_=input.focused;
     input.controlContext=ControlContext::OfficePc;input.trackingRevision=trackingRevision_;
     input.officePc.building=pc.building;input.officePc.host=pc.host;
-    input.officePc.travel=pc_.travel;input.officePc.awake=pc_.awake;
+    input.officePc.travel=pc_.travel;input.officePc.awake=pc_.awake;input.officePc.returning=pc_.returning;
     input.officePc.leftButton=pc_.mouseHeld&&input.Down(a.vehicleRearBrake,1);
     input.officePc.rightButton=pc_.mouseHeld&&input.Down(a.shuttle,1);
     // Consume the right controller's A/B aliases before tools see them.

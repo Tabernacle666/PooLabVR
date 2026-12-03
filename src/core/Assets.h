@@ -145,6 +145,7 @@ struct SceneData {
     std::vector<BuildingOcclusionBox> buildingOcclusionBoxes;
     CanopyLibrary canopy;
     // ATM1.2: immutable post-campus-bake ecological field, world XZ mapping.
+    uint32_t officePcTexture{Invalid}; // runtime-only, mutable VGA scanout
     uint32_t forestFogTexture{Invalid};
     XMFLOAT4 forestFogBounds{}; // min X,Z; inverse extent X,Z
     XMFLOAT2 forestFogHeight{}; // minimum world Y, world Y span
