@@ -3,6 +3,7 @@
 #include <cstdio>
 
 namespace OASIS {
+    void DiagnosticLine(const char*) noexcept;
     bool RtxTimelineEnabled() noexcept;
     void RtxTimelineRecord(const char*) noexcept;
     void Graphics::SetCutDiagnostic(bool enabled){impl_->cutDiagnosticEnabled=enabled;}
@@ -211,6 +212,17 @@ namespace OASIS {
                         sample.batchNames[computeQueue][peakBatch[computeQueue]]:std::array<char,64>{};
                     dlssDiagnostic.dlssGpuMs=dlssGpuMs;
                     dlssDiagnostic.dlssCpuMs=sample.dlssCpuMs;
+                }
+                if(sample.basaltTiming){
+                    char line[512];std::snprintf(line,sizeof(line),
+                        "basalt_gpu_timing frame=%llu phase=%u cpu_ms=%.3f direct_ms=%.3f compute_ms=%.3f image_ms=%.3f cut_ms=%.3f snapshot_ms=%.3f dust_update_ms=%.3f dust_draw_ms=%.3f solar_ms=%.3f opaque_ms=%.3f tail_ms=%.3f depth_cut_ms=%.3f\r\n",
+                        static_cast<unsigned long long>(sample.renderFrame),sample.basaltPhase,sample.cpuMs,
+                        queueMs[QI(GraphQueue::Direct)],queueMs[QI(GraphQueue::Compute)],timings.gpuImageSpanMs,
+                        timings.PassMs(DirectGpuPass::CutLocal),timings.PassMs(DirectGpuPass::CutSnapshot),
+                        timings.PassMs(DirectGpuPass::DebrisUpdate),timings.PassMs(DirectGpuPass::DebrisDraw),
+                        timings.PassMs(DirectGpuPass::SolarVisibility),timings.PassMs(DirectGpuPass::Opaque),
+                        timings.PassMs(DirectGpuPass::OpaqueTail),timings.PassMs(DirectGpuPass::DepthCut));
+                    DiagnosticLine(line);
                 }
                 if(sample.directPassMask&&sphereGpuTimingCount<sphereGpuTimings.size()){
                     timings.frame=sample.diagnosticFrame;

@@ -115,6 +115,9 @@ try {
             $env:OASIS_ROCKSTAR_GLB = $drums.Model
             $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp
             $env:OASIS_LAMP_GLB = $lamp.Model
+            # Local BASALT journal only; no automatic Git upload or full profiling.
+            $env:OASIS_BASALT_LOG = Join-Path $repo '.oasis-local\basalt-latest.log'
+            Set-Content -LiteralPath $env:OASIS_BASALT_LOG -Encoding UTF8 -Value "basalt_session revision=$($env:OASIS_SOURCE_REVISION) checkout=$checkoutRevision"
             Remove-Item Env:OASIS_ARCHITECTURAL_BENCH, Env:OASIS_EXPORT_ARCHITECTURE -ErrorAction SilentlyContinue
         }
         $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive') -Wait -PassThru

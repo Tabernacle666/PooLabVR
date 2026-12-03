@@ -131,7 +131,19 @@ namespace {
     }
 }
 void DiagnosticLine(const char* text) noexcept {
-    if(diagnosticLogPath.empty())return;
+    if(diagnosticLogPath.empty()){
+        // BETA freeplay normally has no journal. Preserve only BASALT evidence
+        // in a local, opt-in launcher path; do not enable full session tracing.
+        if(std::strncmp(text,"basalt_",7u)!=0)return;
+        wchar_t path[32768]{};
+        const DWORD count=GetEnvironmentVariableW(L"OASIS_BASALT_LOG",path,DWORD(std::size(path)));
+        if(!count||count>=std::size(path))return;
+        HANDLE file=CreateFileW(path,FILE_APPEND_DATA,FILE_SHARE_READ|FILE_SHARE_WRITE,
+                                nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(file==INVALID_HANDLE_VALUE)return;
+        DWORD written=0;WriteFile(file,text,DWORD(std::strlen(text)),&written,nullptr);CloseHandle(file);
+        return;
+    }
     if(rtxTimeline&&TimelineMarker(text))RtxTimelineRecord(text);
     if(bufferLoopLog){
         const size_t n=std::strlen(text);
@@ -607,7 +619,7 @@ struct SessionTrace {
         const char* phaseNames[]={"approche","interieur","sortie","total"};
         constexpr const char* names[]={"Present","Membrane.Field","Opaque.Tail","Transparent","ResolveColor",
             "ReflectionPost","ReflectionComposite","TLAS.Build","TLAS.Update","Opaque","Opaque.Resident",
-            "CpuScene.Depth","Depth.Remaining","Depth.Cut","Depth.Occluders","Solar.Visibility","Raster.Cull","Raster.DirectTotal","DXR.DynamicBLAS","Direct.Total","Compute.Total"};
+            "CpuScene.Depth","Depth.Remaining","Depth.Cut","Depth.Occluders","Solar.Visibility","Raster.Cull","Raster.DirectTotal","DXR.DynamicBLAS","Cut.LocalBlocks","Cut.LampSnapshot","Debris.Update","Debris.Draw","Direct.Total","Compute.Total"};
         static_assert(std::size(names)==LoopPassCount);
         for(const auto& r:loopRecords){
             if(!r.id)continue;

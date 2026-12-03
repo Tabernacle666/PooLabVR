@@ -35,7 +35,11 @@ float Halton(uint32_t index,uint32_t base){
             DiagnosticLine(line);
         };
         startupFences("begin");
-        const bool measureRender=developerMode||dlssDiagnosticEnabled||sphereBaselineTiming||depthDiagnosticEnabled;
+        // Lightweight BETA trace: no full profiling session and no synchronous GPU wait.
+        const bool basaltTiming=cutDustOnly&&(frameNumber%36u==0u||
+            (outputFrame.laserCut&&frameNumber%6u==0u)||(cutLampStrokeOpen&&!outputFrame.laserHeld)||
+            cutLampSnapshotPending||cutLampRetirementPending);
+        const bool measureRender=developerMode||dlssDiagnosticEnabled||sphereBaselineTiming||depthDiagnosticEnabled||basaltTiming;
         // CPU clocks remain active; no query heaps, EndQuery, ResolveQueryData
         // or timing-tail command lists when the timestamp experiment is off.
         const bool measureGpu=measureRender&&gpuTimestampTiming;
@@ -571,7 +575,7 @@ float Halton(uint32_t index,uint32_t base){
         const bool solarSamplesActive=coreSceneWork&&solarSystem&&solarSamples.resource&&solarTileWork&&solarTileResetPSO&&solarTileCompactPSO&&solarTileFinalizePSO&&solarReceivers.resource&&solarDepthPSO&&solarDepthSeedPSO&&
             passPlan.rayQueries&&f.rayInstanceCount&&f.hasGlobalSun&&
             (uint32_t(f.globalSun.parameters.z)&1u)!=0u&&f.globalSun.colorPower.w>0.f&&
-            !cutWorkSubmitted&&!cutActive&&
+            (!cutWorkSubmitted||cutDustOnly)&&!cutActive&&
             !hybridDepth&&MsaaSamples==1u&&prismProfile<5u&&
             (solarVisibilityMode==SceneSolarVisibility::Adaptive||solarVisibilityMode==SceneSolarVisibility::Low);
         const bool serActive=solarSamplesActive&&serRequested&&serHardware&&solarRayGenState&&solarRayGenTable;
@@ -1503,6 +1507,9 @@ float Halton(uint32_t index,uint32_t base){
                 timeDirectPass(l,DirectGpuPass::DepthRemaining,true);
                 if(drawCutBlocks){
                     timeDirectPass(l,DirectGpuPass::DepthCut);
+                    // CutDepth has no receiver MRT; regular samples remain valid only
+                    // where their depth/owner checks and local cut-ray bounds allow reuse.
+                    if(solarSamplesActive)l->OMSetRenderTargets(0,nullptr,FALSE,&depthHandle);
                     l->SetPipelineState(cutDepthPSO.Get());
                     l->SetGraphicsRoot32BitConstant(1,2,4);
                     l->ExecuteIndirect(cutBlockIndirect.Get(),cutRange.count,
@@ -2743,6 +2750,7 @@ float Halton(uint32_t index,uint32_t base){
         if(drawCut&&(cutDispatch.projectileCut||cutDispatch.laserCut)){
             auto stage=frameGraph.AddPass("Cut.LocalBlocks",GraphQueue::Direct,97,
                 [&](const CompiledNode&,ID3D12GraphicsCommandList7* l){
+                    timeDirectPass(l,DirectGpuPass::CutLocal);
                     auto cacheBarrier=[&](ID3D12Resource* r){
                         BBarrier(l,r,D3D12_BARRIER_SYNC_COMPUTE_SHADING,
                             D3D12_BARRIER_SYNC_COMPUTE_SHADING,
@@ -2948,6 +2956,7 @@ float Halton(uint32_t index,uint32_t base){
                             D3D12_BARRIER_SYNC_EXECUTE_INDIRECT,
                             D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
                             D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT);
+                    timeDirectPass(l,DirectGpuPass::CutLocal,true);
                 });
             cutStageNode=stage;
             frameGraph.Dependency(coreColorNode,stage);
@@ -3046,6 +3055,7 @@ float Halton(uint32_t index,uint32_t base){
         if(lampSnapshotParameters){
             const auto gather=frameGraph.AddPass("Cut.LampSnapshot",GraphQueue::Direct,98,
                 [&](const CompiledNode&,ID3D12GraphicsCommandList7* l){
+                    timeDirectPass(l,DirectGpuPass::CutSnapshot);
                     BindCutPipeline(l,CutKernel::BeginLampSnapshot,lampSnapshotParameters);
                     l->Dispatch(1,1,1);
                     BBarrier(l,cutLampSnapshotHeader.Get(),D3D12_BARRIER_SYNC_COMPUTE_SHADING,
@@ -3055,6 +3065,7 @@ float Halton(uint32_t index,uint32_t base){
                     const uint32_t groups=cutLampBlockCount+
                         cutRange.first+cutRange.count-cutRange.firstWall;
                     l->Dispatch(std::min(groups,65535u),(groups+65534u)/65535u,1);
+                    timeDirectPass(l,DirectGpuPass::CutSnapshot,true);
                 });
             if(cutStageNode!=UINT32_MAX)frameGraph.Dependency(cutStageNode,gather);
             else if(coreColorNode!=UINT32_MAX)frameGraph.Dependency(coreColorNode,gather);
@@ -3126,12 +3137,14 @@ float Halton(uint32_t index,uint32_t base){
         if(drawDebris){
             const auto node=frameGraph.AddPass("Debris.Update",GraphQueue::Direct,98,
                 [&](const CompiledNode&,ID3D12GraphicsCommandList7* l){
+                    timeDirectPass(l,DirectGpuPass::DebrisUpdate);
                     Bind(l,f,false);
                     const uint32_t bindings[]{Physical(debris.eventUAV),Physical(debris.floorUAV),
                                               Physical(debris.argsUAV)};
                     l->SetComputeRoot32BitConstants(1,3,bindings,0);
                     l->SetPipelineState(debrisBuildPSO.Get());
                     l->Dispatch(1,1,1);
+                    timeDirectPass(l,DirectGpuPass::DebrisUpdate,true);
                 });
             for(auto* buffer:{debris.events.Get(),debris.floor.Get()})
                 useBuffer(node,buffer,GraphMode::ReadWrite,
@@ -3171,8 +3184,10 @@ float Halton(uint32_t index,uint32_t base){
                                                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
             if(drawDebris){
+                timeDirectPass(l,DirectGpuPass::DebrisDraw);
                 l->SetPipelineState(debrisDrawPSO.Get());
                 l->ExecuteIndirect(debrisDrawSignature.Get(),1,debris.drawArgs.Get(),0,nullptr,0);
+                timeDirectPass(l,DirectGpuPass::DebrisDraw,true);
             }
             if(viewModels)DrawVrViewModels(l,viewModels);
             timeDirectPass(l,DirectGpuPass::Present,true);
@@ -3378,6 +3393,17 @@ float Halton(uint32_t index,uint32_t base){
                         if(mergeReflections)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::ReflectionComposite);
                     }
                 }
+                if(basaltTiming){
+                    timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::Present);
+                    if(cutStageNode!=UINT32_MAX)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::CutLocal);
+                    if(lampSnapshotReadNode!=UINT32_MAX)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::CutSnapshot);
+                    if(drawDebris)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::DebrisUpdate)|DirectGpuPassBit(DirectGpuPass::DebrisDraw);
+                    if(solarSamplesActive)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::SolarVisibility);
+                    if(coreSceneWork){
+                        timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::Opaque)|DirectGpuPassBit(DirectGpuPass::OpaqueTail);
+                        if(f.cpuCount&&drawCutBlocks)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::DepthCut);
+                    }
+                }
                 if(depthDiagnosticEnabled&&coreSceneWork&&f.cpuCount){
                     timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::CpuDepth)|
                         DirectGpuPassBit(DirectGpuPass::DepthRemaining);
@@ -3440,6 +3466,7 @@ float Halton(uint32_t index,uint32_t base){
             cutLampSnapshotSubmittedRevision=cutLampStrokeRevision;
             cutLampSnapshotFence=frameGraph.Signal(lampSnapshotReadNode);
             cutLampSnapshotPending=false;
+            char line[192];std::snprintf(line,sizeof(line),"basalt_gpu_snapshot_schedule revision=%llu fence=%llu\r\n",static_cast<unsigned long long>(cutLampSnapshotSubmittedRevision),static_cast<unsigned long long>(cutLampSnapshotFence));DiagnosticLine(line);
         }
         if(samplePendingImpacts&&cutStageNode!=UINT32_MAX){
             f.cutImpactReadbackFence=frameGraph.Signal(cutStageNode);
@@ -3538,6 +3565,8 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
             sample.diagnosticFrame=(dlssDiagnosticEnabled||sphereBaselineTiming||depthDiagnosticEnabled)?xr.input.frameId:0;
             sample.dlssBatch=dlssBatch;
             sample.directPassMask=timer.directPassMask;sample.computePassMask=timer.computePassMask;
+            sample.basaltTiming=basaltTiming;
+            sample.basaltPhase=(xr.laserHeld?1u:0u)|(cutWorkSubmitted?2u:0u)|(cutLampRetired?4u:0u)|(solarSamplesActive?8u:0u);
             sample.dlssScale=useDlss?float(renderWidth)/float(width):0.f;
             sample.dlssCpuMs=dlssCpuMs;
             if(dlssDiagnosticEnabled||RtxTimelineEnabled()){

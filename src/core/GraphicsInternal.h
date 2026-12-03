@@ -358,7 +358,8 @@ struct Graphics::Impl : GpuDomainServices {
         bool calibrationValid{};
     };
     struct TimerSample {
-        bool pending{};
+        bool pending{},basaltTiming{};
+        uint32_t basaltPhase{};
         uint32_t slot{};
         std::array<uint32_t,GraphQueueCount> counts{};
         std::array<UINT64,GraphQueueCount> fences{};
