@@ -47,9 +47,7 @@ struct BikeDynamics {
         const double inertia=std::max(.03,double(t.inertia)),idle=t.idleRpm/RpmPerRadSecond;
         constexpr double limit=8000./RpmPerRadSecond,g=9.81,cgX=.58;
         const double h=std::clamp(double(t.wheelieCgHeight),.45,1.15);
-        const double low=t.lowTorque*.01;
-        const std::array curve{TorquePoint{1000.,7.5*low},TorquePoint{1900.,11.5*low},
-            TorquePoint{3000.,27.*low},TorquePoint{4800.,39.},TorquePoint{6400.,35.},TorquePoint{7950.,25.}};
+
         if(gear!=input.gear)shiftUnload=.06;
         gear=input.gear;
         const double ratio=BikeReduction(gear),opening=std::clamp(input.clutch,0.,1.);
@@ -57,7 +55,7 @@ struct BikeDynamics {
         if(engineRunning){
             const double drag=shiftUnload>0.?inertia*(t.shiftDip/RpmPerRadSecond)/.06:0.;
             shiftUnload=std::max(0.,shiftUnload-Tick);
-            const auto free=FreeCrank(engine,idle,input.throttle,TorqueAt(curve,Rpm()),
+            const auto free=FreeCrank(engine,idle,input.throttle,t.BikeTorqueAt(float(Rpm())),
                 inertia,1.25,.005,.27,1.6,limit,Tick,Fires(Rpm()),drag);
             engine=free.speed;combustionLoad=free.combustion/39.;
         }

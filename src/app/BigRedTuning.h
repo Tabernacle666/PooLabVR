@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace OASIS::VehicleLab {
@@ -22,6 +23,24 @@ struct BigRedTuning {
     float volumeX3{7800.f};
     float volumeY3{150.f};
     float wheelieCgHeight{.90f}; // bike only: loaded centre of mass above the rear contact
+    // Fixed RPM knots, independently tunable full-throttle crank torque (Nm).
+    inline static constexpr std::array<float,6> BikeTorqueRpm{1000,1900,3000,4800,6400,7950};
+    float torque1000{15.f},torque1900{22.f},torque3000{32.f},torque4800{39.f},torque6400{35.f},torque7950{25.f};
+    std::array<float,6> BikeTorquePoints()const noexcept{
+        const float low=lowTorque*.01f;
+        return {torque1000*low,torque1900*low,torque3000*low,torque4800,torque6400,torque7950};
+    }
+    float BikeTorqueAt(float rpm)const noexcept{
+        const auto points=BikeTorquePoints();
+        if(rpm<=BikeTorqueRpm.front())return points.front();
+        for(unsigned i=1;i<points.size();++i)if(rpm<=BikeTorqueRpm[i])
+            return std::lerp(points[i-1],points[i],(rpm-BikeTorqueRpm[i-1])/(BikeTorqueRpm[i]-BikeTorqueRpm[i-1]));
+        return points.back();
+    }
+    void CopyBikeTorqueFrom(const BigRedTuning& s)noexcept{
+        torque1000=s.torque1000;torque1900=s.torque1900;torque3000=s.torque3000;
+        torque4800=s.torque4800;torque6400=s.torque6400;torque7950=s.torque7950;
+    }
     // Three ordered control points, monotone cubic Hermite interpolation.
     // Endpoint tangents extend outside the control interval, bounded only
     // by the non-negative mixer gain range (0..500%).

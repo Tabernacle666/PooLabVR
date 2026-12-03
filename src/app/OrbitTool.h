@@ -52,7 +52,13 @@ class OrbitTool {
     void RefreshHaptics();
     void EditHaptics();
     VehicleLab::BigRedTuning* bigRed_{},*bike_{};
-    VehicleLab::BigRedTuning* VehicleSettings(OrbitFeature f)const{return f>=OrbitFeature::BikeIdle&&f<=OrbitFeature::BikeWheelieCg?bike_:bigRed_;}
+    VehicleLab::BigRedTuning bikeTorqueDraft_{VehicleLab::FactoryBike};
+    uint64_t bikeTorqueDue_{};
+    static bool BikeTorqueField(OrbitFeature f){return f>=OrbitFeature::BikeTorque1000&&f<=OrbitFeature::BikeTorque7950;}
+    VehicleLab::BigRedTuning* VehicleSettings(OrbitFeature f)const{
+        if(BikeTorqueField(f))return bike_?const_cast<VehicleLab::BigRedTuning*>(&bikeTorqueDraft_):nullptr;
+        return f>=OrbitFeature::BikeIdle&&f<=OrbitFeature::BikeWheelieCg?bike_:bigRed_;
+    }
     ShuttlePilot* shuttle_{};
     uint64_t shuttleFactoryUntil_{};
     VehicleLab::BigRedTelemetry bigRedTelemetry_{},bikeTelemetry_{};
@@ -107,7 +113,7 @@ public:
     int ConsumeHapticProbe(){const int n=hapticProbe_;hapticProbe_=0;return n;}
     int ConsumeHapticPreview(int& hand){hand=hapticPreviewHand_;const int p=hapticPreview_;hapticPreview_=0;return p;}
     void BindBigRed(VehicleLab::BigRedTuning& settings){bigRed_=&settings;}
-    void BindBike(VehicleLab::BigRedTuning& settings){bike_=&settings;}
+    void BindBike(VehicleLab::BigRedTuning& settings){bike_=&settings;bikeTorqueDraft_=settings;bikeTorqueDue_=0;}
     void BindShuttle(ShuttlePilot& pilot){shuttle_=&pilot;}
     void SetBigRedTelemetry(VehicleLab::BigRedTelemetry state){bigRedTelemetry_=state;}
     void SetBikeTelemetry(VehicleLab::BigRedTelemetry state){bikeTelemetry_=state;}

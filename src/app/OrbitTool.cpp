@@ -189,11 +189,17 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"ForestAltitudeX2",1.f,119.f,1.f},
     {"ForestAltitudeR2",10.f,10000.f,1.f},
     {"ForestAltitudeR3",10.f,10000.f,1.f},
+    {"bike_torque1000",0.f,100.f,1.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::torque1000},
+    {"bike_torque1900",0.f,100.f,1.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::torque1900},
+    {"bike_torque3000",0.f,100.f,1.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::torque3000},
+    {"bike_torque4800",0.f,100.f,1.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::torque4800},
+    {"bike_torque6400",0.f,100.f,1.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::torque6400},
+    {"bike_torque7950",0.f,100.f,1.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::torque7950},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
 
-bool IsBikeTool(OrbitFeature f){return f>=OrbitFeature::BikeIdle&&f<=OrbitFeature::BikeWheelieCg;}
+bool IsBikeTool(OrbitFeature f){return (f>=OrbitFeature::BikeIdle&&f<=OrbitFeature::BikeWheelieCg)||(f>=OrbitFeature::BikeTorque1000&&f<=OrbitFeature::BikeTorque7950);}
 const VehicleLab::BigRedTuning& VehicleFactory(OrbitFeature f){return IsBikeTool(f)?VehicleLab::FactoryBike:VehicleLab::FactoryBigRed;}
 bool IsShuttleTool(OrbitFeature f){return (f>=OrbitFeature::ShuttleJetMin&&f<=OrbitFeature::ShuttleFactory)||(f>=OrbitFeature::ShipAngleL&&f<=OrbitFeature::ShipFlames);}
 unsigned ShuttleIndex(OrbitFeature f){return f>=OrbitFeature::ShipAngleL?31u+uint32_t(f)-uint32_t(OrbitFeature::ShipAngleL):uint32_t(f)-uint32_t(OrbitFeature::ShuttleJetMin);}
@@ -434,6 +440,7 @@ void OrbitTool::Restore(Graphics& graphics,AtmosphereSettings& atmosphere){
         if(const auto member=Definition(OrbitFeature(i)).vehicle)
             if(auto* tuning=VehicleSettings(OrbitFeature(i)))
                 if(const auto value=profile_.Effective(OrbitFeature(i)))tuning->*member=*value;
+    if(bike_)bike_->CopyBikeTorqueFrom(bikeTorqueDraft_);
     display_.color=profile_.ShellColor();
     graphics.SetAtmosphere(atmosphere);
     factoryAntialiasing_=uint32_t(graphics.GetRenderingOptions().antialiasing);
@@ -1062,6 +1069,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     }else if(root==5&&category=="MOTO"&&bike_){
         const auto& b=*bike_;
         const bool volume=feature>=OrbitFeature::BikeVolumeX1&&feature<=OrbitFeature::BikeVolumeY3;
+        const bool torque=BikeTorqueField(feature);
         // Separate flag from historical performance flags. Volume graph is
         // displayed for all six coordinates; AUX B selects measured RPM otherwise.
         display_.shellContext.z|=128u;
@@ -1080,6 +1088,23 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         line(1,"GEAR "+std::string(gears[std::clamp(bikeTelemetry_.gear,0,5)]));
         line(2,"GAIN "+fmt(display_.shellVehicleState.z,0)+"%");
         line(3,bikeTelemetry_.running?"MOTEUR ON":"MOTEUR OFF");
+        if(torque){
+            display_.shellContext.w|=8u;
+            auto draft=bikeTorqueDraft_;draft.lowTorque=b.lowTorque;
+            const auto points=draft.BikeTorquePoints();
+            for(unsigned i=0;i<40;++i){
+                const float rpm=8000.f*i/39.f;
+                display_.shellVehicleGraph[i]={rpm,draft.BikeTorqueAt(rpm),0.f,0.f};
+            }
+            for(unsigned i=0;i<points.size();++i){
+                display_.shellVehicleGraph[i].z=draft.BikeTorqueRpm[i];
+                display_.shellVehicleGraph[i].w=points[i];
+            }
+            display_.shellVehicleState={bikeTelemetry_.rpm,float(uint32_t(feature)-uint32_t(OrbitFeature::BikeTorque1000)),
+                b.BikeTorqueAt(bikeTelemetry_.rpm),bikeTelemetry_.running?1.f:0.f};
+            line(2,"LIVE "+fmt(display_.shellVehicleState.z,1)+" NM");
+            line(3,bikeTorqueDue_?"ATTENTE 2 SEC":"COURBE ACTIVE");
+        }
     }else if(root==5&&shuttle_){
         if(connected&&IsShuttleTool(feature)){
             const unsigned i=ShuttleIndex(feature);
@@ -1227,7 +1252,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                 if(const auto user=UserValue(feature);user&&Crossed(live,target,*user)&&
                     std::abs(*user-live)<=std::abs(next-live))next=*user;
                 if(next!=target)snapDirection_=direction;
-                if(next!=live){live=next;profile_.Remember(feature,live,true);}
+                if(next!=live){live=next;profile_.Remember(feature,live,true);if(BikeTorqueField(feature))bikeTorqueDue_=GetTickCount64()+2000u;}
             }else if(const auto member=Definition(feature).exterior){
                 const auto& setting=Definition(feature);
                 auto& live=atmosphere.*member;
@@ -1344,7 +1369,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
             if(const auto member=Definition(feature).vehicle){
                 if(!VehicleSettings(feature))break;
                 auto& live=VehicleSettings(feature)->*member;
-                if(steps_<0)live=VehicleFactory(feature).*member;
+                if(steps_<0){live=VehicleFactory(feature).*member;if(BikeTorqueField(feature))bikeTorqueDue_=GetTickCount64()+2000u;}
                 profile_.Remember(feature,live);
                 saved=profile_.Set(feature,steps_>0?std::optional{live}:std::nullopt);
                 break;
@@ -1395,6 +1420,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
         if(snapDirection_)HapticEvent(HapticAction::ToolSnap);
         steps_=0;
     }
+    if(bike_&&bikeTorqueDue_&&GetTickCount64()>=bikeTorqueDue_){bike_->CopyBikeTorqueFrom(bikeTorqueDraft_);bikeTorqueDue_=0;}
     const auto updated=graphics.GetDlssScaleControl();
     if(rendered.canAdjustDlss&&!pendingDlss_&&updated.available)
         profile_.Remember(OrbitFeature::DlssScale,updated.value);

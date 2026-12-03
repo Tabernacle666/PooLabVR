@@ -86,6 +86,7 @@ class BetaVehicleManager {
             session_.Relocate(site.x,site.z);session_.Start();
             if constexpr(requires{session_.EnableNightTestLighting();})if(night)session_.EnableNightTestLighting();
             world_.resize(source_.nodes.size());
+            if constexpr(requires{session_.UseWorldLights(source_);})session_.UseWorldLights(source_);
             const auto first=scene.objects.size(),firstLight=scene.lights.size();
             offsets_=AppendLiveRig(scene,source_);
             scene.objects.resize(first);
@@ -155,6 +156,7 @@ class BetaVehicleManager {
                 // SolarWorldVisual is reserved for visual-only cosmos contributors.
                 object.flags=(object.flags&~uint32_t(SolarWorldVisual))|DynamicObject;
             }
+            if constexpr(requires{session_.AppendWorldLights(render,world_);})session_.AppendWorldLights(render,world_);
             if constexpr(requires{session_.AppendMicroLights(render,world_);})session_.AppendMicroLights(render,world_);
             render.count=uint32_t(render.objects.size());
         }

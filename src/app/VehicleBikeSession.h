@@ -46,6 +46,7 @@ class BikeSession final : private XL::RigSink {
             XMMatrixTranslation(float(bike_.x),support.height,float(bike_.z));
     }
     bool demo_, running_{}, headlampOn_{}, clutchReady_{true}, stalled_{};
+    std::array<float,2> stalledGrips_{};
     static constexpr unsigned LampSteps=32;
     struct LampPart {RenderObject object;std::array<uint32_t,LampSteps+1> material{};unsigned channel{};};
     std::vector<LampPart> lampParts_;
@@ -180,17 +181,20 @@ class BikeSession final : private XL::RigSink {
         const bool leftGrip = left.tracked && frame.Down(actions.grab,0);
         const bool rightGrip = right.tracked && frame.Down(actions.grab,1);
         const bool wasMounted = rider_.Occupied();
-        const bool wasRunning = rider_.Running();
+        const bool wasRunning = bike_.engineRunning;
+        const std::array<float,2> gripTravel{left.tracked?frame.Analog(actions.grab,0):0.f,
+                                           right.tracked?frame.Analog(actions.grab,1):0.f};
         if (!demo_) {
             const auto event=rider_.Update(active,walking!=nullptr,
                           left.tracked?frame.Analog(actions.grab,0):0.,
                           right.tracked?frame.Analog(actions.grab,1):0.,
                           frame.Down(actions.shuttle,1),frame.targetDisplayTime);
             if(event==VehicleInteraction::Event::Start)stalled_=false;
-            // Re-squeeze both grips with the clutch open to restart a stalled
-            // manual engine; no special B feature, no automatic slip rescue.
-            if(stalled_&&rider_.Seated()&&frame.Analog(actions.primary,0)>=.65f&&
-                ((leftGrip&&frame.Pressed(actions.grab,1))||(rightGrip&&frame.Pressed(actions.grab,0))))stalled_=false;
+            // Either grip can restart after a stall, even while the other is
+            // held. Require deliberate analog travel from the stall position.
+            if(active&&stalled_&&rider_.Seated()&&
+                ((left.tracked&&std::abs(gripTravel[0]-stalledGrips_[0])>=.12f)||
+                 (right.tracked&&std::abs(gripTravel[1]-stalledGrips_[1])>=.12f)))stalled_=false;
             if (wasMounted != rider_.Occupied()) {
                 if (!rider_.Occupied()) {
                     camera_.Park(float(bike_.x),float(bike_.z),float(bike_.yaw));
@@ -244,7 +248,9 @@ class BikeSession final : private XL::RigSink {
             if (demo_) demand_ = BikeDemo(Elapsed());
             radians += bike_.Step(demand_,ground_.x-ground_.w+1.5,ground_.x+ground_.w-1.5,
                                   ground_.y-ground_.w+1.5,ground_.y+ground_.w-1.5);
-            if(rider_.Running()&&!bike_.engineRunning)stalled_=true;
+            if(rider_.Running()&&!bike_.engineRunning&&!stalled_){
+                stalled_=true;stalledGrips_=gripTravel;
+            }
             ++ticks_;
         }
         if (demo_ && dt == 0.) demand_ = BikeDemo(Elapsed());
@@ -344,6 +350,44 @@ public:
             object.material=part.material[step];scene.objects.push_back(object);
         }
         scene.count=uint32_t(scene.objects.size());
+    }
+    // BETA publishes the same world-space light representation as the shuttle.
+    // Do not retain a second animated source from the asset for this headlamp.
+    void UseWorldLights(SceneData& scene)const{
+        std::erase_if(scene.lights,[&](const SceneLight& l){return l.animationNode==headlampNode_;});
+    }
+    void AppendWorldLights(RenderScene& scene,const std::vector<XMFLOAT4X4>& world)const{
+        const auto mirror=XMMatrixScaling(1.f,1.f,-1.f);
+        const auto body=Root();
+        const float front=FrontLevel();
+        if(front>0.f&&headlampNode_<world.size()){
+            const auto lens=mirror*XMLoadFloat4x4(&world[headlampNode_])*mirror;
+            const auto rest=XMMatrixRotationQuaternion(XMLoadFloat4(&restNodes_[steeringNode_].pose.q));
+            const auto live=XMMatrixRotationQuaternion(XMLoadFloat4(&poses_[steeringNode_].pose.q));
+            const auto steer=mirror*XMMatrixTranspose(rest)*live*mirror;
+            const auto forward=Unit(TransformDirection({0.f,0.f,1.f},steer*body));
+            SceneLight lamp{};
+            lamp.id=0x640010f0u;
+            lamp.position=Add(TransformPoint({0,0,0},lens),Scale(forward,.16f));
+            lamp.direction=Unit(TransformDirection({0.f,-.15f,1.f},steer*body));
+            lamp.radius=27.f;lamp.outerCos=.87f;lamp.innerCos=.96f;
+            lamp.color={1.f,.60f,.25f};lamp.power=2160.f*front;
+            // Like the road lamps, publish a direct local light without a
+            // shadow-atlas slot or an asset-pivot-dependent animation lookup.
+            lamp.flags=4u;scene.lights.push_back(lamp);
+        }
+        const float rearLevel=std::max(TailLevel(),BrakeLevel());
+        if(rearLevel>0.f&&tailNode_<world.size()){
+            const auto lens=mirror*XMLoadFloat4x4(&world[tailNode_])*mirror;
+            const auto rear=Unit(TransformDirection({0.f,0.f,-1.f},body));
+            SceneLight lamp{};lamp.id=0x640010f1u;
+            lamp.position=Add(TransformPoint({0,0,0},lens),Scale(rear,.10f));
+            lamp.direction=Unit(TransformDirection({0.f,-.28f,-1.f},body));
+            lamp.radius=3.f;lamp.outerCos=-.05f;lamp.innerCos=.72f;
+            lamp.color={1.f,.035f,.012f};lamp.power=36.f*rearLevel;
+            lamp.flags=4u;scene.lights.push_back(lamp);
+        }
+        scene.lightCount=uint32_t(scene.lights.size());
     }
     void AppendMicroLights(RenderScene& scene,const std::vector<XMFLOAT4X4>& world)const{
         const float level=std::max(TailLevel(),BrakeLevel());
