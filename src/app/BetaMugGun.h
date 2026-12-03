@@ -12,7 +12,9 @@ namespace OASIS {
 // camera/meshlet bounds. Used only by BETA, after all static assets are loaded.
 inline void ReserveRuntimeMeshPages(SceneData& scene){
     if(!scene.runtimeMeshPages.empty())return;
-    constexpr uint32_t pageCount=16,capacity=4096;
+    // Shared by mugs and successive lamp fragments. Old pages are recycled
+    // after route retirement and GPU fences; live geometry is never evicted.
+    constexpr uint32_t pageCount=64,capacity=4096;
     auto& m=scene.meshes;
     for(uint32_t i=0;i<pageCount;++i){
         MeshRange r{};r.firstVertex=uint32_t(m.vertices.size());

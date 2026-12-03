@@ -2641,7 +2641,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 shot.fired=false;
             }
         }
-        if(streetLamp)streetLamp->Tick(frame.input.time);
+        if(streetLamp)streetLamp->Tick(graphics,frame.input.time);
         laser.Prepare(frame,betaMode);
         if(building&&campusActive&&liveInput&&frame.basaltRay&&frame.laserHeld&&
            (frame.input.insideSphere==0u||frame.input.insideSphere==Invalid)){
@@ -2655,7 +2655,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 frame.laserCut=false;
                 laser.EndGpuSweep();
             }
-        }else if(building)building->EndLaser();
+        }else{
+            if(building)building->EndLaser();
+            if(streetLamp)streetLamp->EndLaser();
+        }
         if(!automated&&!exitInitiated&&!sessionTour&&!prismTest&&!chokepointTest){
             const bool pageUp=(GetAsyncKeyState(VK_PRIOR)&0x8000)!=0;
             const bool pageDown=(GetAsyncKeyState(VK_NEXT)&0x8000)!=0;

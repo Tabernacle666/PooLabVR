@@ -293,6 +293,8 @@ public:
     // WorldRegistry routes only after RuntimeMeshReady. No scene replacement.
     std::optional<uint32_t> CreateRuntimeMesh(std::span<const Vertex> triangles);
     bool RuntimeMeshReady(uint32_t mesh);
+    // The caller must first retire every live route using this page.
+    void ReleaseRuntimeMesh(uint32_t mesh);
 
     void RegisterDomain(std::unique_ptr<GpuDomain>);
     void RegisterSharedDomain(std::shared_ptr<GpuDomain>);

@@ -1187,7 +1187,9 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     const FoliageOmm* FindFoliageOmm(uint32_t mesh) const;
     void PrepareFoliageOmm(const SceneData&);
     struct RuntimeMeshUpload {
-        uint64_t fence{};
+        uint64_t fence{},retireFrame{};
+        bool retiring{},retireFencesCaptured{};
+        GpuFenceValues retireFences{};
         Commands commands;
         ComPtr<ID3D12Resource> staging,scratch;
     };
@@ -1197,6 +1199,8 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     void AllocateRuntimeBlas();
     std::optional<uint32_t> CreateRuntimeMesh(std::span<const Vertex>);
     bool RuntimeMeshReady(uint32_t);
+    void ReleaseRuntimeMesh(uint32_t);
+    void CollectRuntimeMeshes();
     void BuildBLAS();
     D3D12_RAYTRACING_GEOMETRY_DESC DynamicGeometry(Frame& f,uint32_t mesh) ;
     void DynamicResources(Frame& f) ;

@@ -996,10 +996,28 @@ void DiagnosticLine(const char*) noexcept;
         else if(visual==ShuttleSpeedDust)out.visualData=o.speedDust;
         out.mesh=o.mesh;out.material=o.material;out.id=o.id;out.flags=o.flags;if(surfaceData[o.material].extra.y==2)out.flags|=DynamicObject|AlphaBlendObject;return out;
     }
-// Runtime pages are append-only for the current BETA session. No live mesh
-// is overwritten. CPU ownership is published after the direct queue fence.
+// Immutable while live. A retired page becomes writable only after the
+// replacement routes have passed through every frame slot and their queues
+// have completed. This preserves the original native BLAS address table.
+void Graphics::Impl::CollectRuntimeMeshes(){
+    const auto completed=CompletedFences();
+    for(auto& upload:runtimeMeshUploads){
+        if(!upload.retiring||frameNumber<upload.retireFrame+GpuSceneCache::FrameSlots+1u)continue;
+        if(!upload.retireFencesCaptured){
+            upload.retireFences=SubmittedFences();upload.retireFencesCaptured=true;
+        }
+        if(GpuFencesComplete(upload.retireFences,completed))upload=RuntimeMeshUpload{};
+    }
+}
+void Graphics::Impl::ReleaseRuntimeMesh(uint32_t mesh){
+    const auto* page=RuntimePage(mesh);if(!page)return;
+    auto& upload=runtimeMeshUploads[mesh-runtimeMeshPages.front().mesh];
+    if(!upload.fence||upload.retiring)return;
+    upload.retiring=true;upload.retireFrame=frameNumber;
+}
 std::optional<uint32_t> Graphics::Impl::CreateRuntimeMesh(std::span<const Vertex> input){
     if(!sceneLoaded||input.empty()||input.size()%3u)return {};
+    CollectRuntimeMeshes();
     for(const auto& v:input)if(!std::isfinite(v.position.x)||!std::isfinite(v.position.y)||!std::isfinite(v.position.z))return {};
     size_t slot=0;
     for(;slot<runtimeMeshPages.size();++slot)
@@ -1086,11 +1104,12 @@ std::optional<uint32_t> Graphics::Impl::CreateRuntimeMesh(std::span<const Vertex
 bool Graphics::Impl::RuntimeMeshReady(uint32_t mesh){
     const auto* page=RuntimePage(mesh);if(!page)return false;
     auto& upload=runtimeMeshUploads[mesh-runtimeMeshPages.front().mesh];
-    if(!upload.fence||direct.fence->GetCompletedValue()<upload.fence)return false;
+    if(!upload.fence||upload.retiring||direct.fence->GetCompletedValue()<upload.fence)return false;
     upload.staging.Reset();upload.scratch.Reset();upload.commands={};
     return true;
 }
 std::optional<uint32_t> Graphics::CreateRuntimeMesh(std::span<const Vertex> v){return impl_->CreateRuntimeMesh(v);}
 bool Graphics::RuntimeMeshReady(uint32_t mesh){return impl_->RuntimeMeshReady(mesh);}
+void Graphics::ReleaseRuntimeMesh(uint32_t mesh){impl_->ReleaseRuntimeMesh(mesh);}
 
 }
