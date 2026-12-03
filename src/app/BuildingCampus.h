@@ -308,8 +308,8 @@ public:
     const BuildingSession& Letter(size_t index)const{return *letters_.at(index);}
     const auto& Letters()const{return letters_;}
     BuildingSession& Select(XMFLOAT3 position){return Nearest(position);}
-    std::optional<OfficePcStation> NearbyPc(XMFLOAT3 hand,XMFLOAT3 head)const{
-        return Nearest(head).NearbyPc(hand,head);
+    std::optional<OfficePcStation> NearbyPc(XMFLOAT3 head)const{
+        return Nearest(head).NearbyPc(head);
     }
     void SetPcScreen(const OfficePcStation& pc,bool awake){
         if(!world_)return;

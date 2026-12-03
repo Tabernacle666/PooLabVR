@@ -169,7 +169,7 @@ public:
     void PrepareRooms(WorldRegistry&,XMFLOAT3 from,XMFLOAT3 to,
                       std::optional<XMFLOAT3> forward={},float farMeters=0.f);
     std::optional<Pose> WorktopSpawn()const;
-    std::optional<OfficePcStation> NearbyPc(XMFLOAT3 hand,XMFLOAT3 head)const;
+    std::optional<OfficePcStation> NearbyPc(XMFLOAT3 head)const;
     bool SetPcScreen(WorldRegistry&,uint64_t host,bool awake);
     size_t ResidentWorktops()const{return worktops_.size();}
     size_t ResidentRoomDecor()const{return roomDecor_.size();}

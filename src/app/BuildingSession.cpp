@@ -1539,41 +1539,64 @@ void BuildingSession::StreamWorktops(WorldRegistry& world,XMFLOAT3 head){
             }
             const auto& roomRecipes=heroRecipes_.at(size_t(entry.item.level+1)).rooms;
             const auto recipe=roomRecipes.find(entry.item.mount.room);
-            if(screen&&mouse&&recipe!=roomRecipes.end()){
+            // The CRT is the workstation. Optional dressing (mouse or
+            // chair) must never determine whether it can be interacted with.
+            if(screen){
                 const auto& bounds=entry.item.mount.support;
-                const auto desk=Scene({(bounds.left+bounds.right)*.5f,entry.item.mount.height,(bounds.front+bounds.back)*.5f});
-                const HeroPlacement* chair=nullptr;float best=2.f;
-                for(const auto& h:recipe->second.placements)if(h.kind==Mg2Worktop::OfficeChair){
-                    const auto at=Scene(h.position);
-                    const float d=std::hypot(at.x-desk.x,at.z-desk.z);
-                    if(d<best){best=d;chair=&h;}
+                const float midX=(bounds.left+bounds.right)*.5f,midZ=(bounds.front+bounds.back)*.5f;
+                const float side=worktop_->screenSideZ>=0.f?1.f:-1.f;
+                const auto point=[](const WorldObject& o,XMFLOAT3 local){
+                    return TransformPoint({local.x*o.scale.x,local.y*o.scale.y,local.z*o.scale.z},Matrix(o.current));
+                };
+                OfficePcStation pc{};pc.building=definition_.id;pc.host=entry.item.mount.host;
+                pc.screen=point(*screen,worktop_->pcScreenCenter);
+                const auto screenLocal=Local(pc.screen);
+                const float floor=definition_.Elevation(entry.item.level);
+                // Center the seated view on the CRT, on the operator side
+                // of the desk. Use the chair's depth if it is suitable, not
+                // its randomized lateral position or orientation.
+                float seatZ=midZ-side*worktop_->seatDistance;
+                float best=1.5f;
+                if(recipe!=roomRecipes.end())for(const auto& h:recipe->second.placements){
+                    if(h.kind!=Mg2Worktop::OfficeChair||(midZ-h.position.z)*side<.20f||
+                       (screenLocal.z-h.position.z)*side<.45f)continue;
+                    const float d=std::hypot((h.position.x-midX)*definition_.xScale,h.position.z-midZ);
+                    if(d<best){best=d;seatZ=h.position.z;}
                 }
-                if(chair){
-                    const auto point=[](const WorldObject& o,XMFLOAT3 local){
-                        return TransformPoint({local.x*o.scale.x,local.y*o.scale.y,local.z*o.scale.z},Matrix(o.current));
-                    };
-                    OfficePcStation pc{};pc.building=definition_.id;pc.host=entry.item.mount.host;
-                    pc.screen=point(*screen,worktop_->pcScreenCenter);
-                    pc.mouse=point(*mouse,worktop_->pcMouseGrip);
-                    const auto floor=Scene({chair->position.x,definition_.Elevation(entry.item.level),chair->position.z});
-                    pc.chair=Add(floor,{0,.78f*units,0});pc.eye=Add(floor,{0,1.18f*units,0});
-                    pc.forward=Unit({pc.screen.x-pc.eye.x,0,pc.screen.z-pc.eye.z});
-                    entry.item.pc=pc;entry.item.screenHandle=handles[entry.first+screenIndex];
-                    entry.item.screenObject=*screen;
-                }
+                // Never put the eye inside the glass, even if the layout
+                // solver moved the monitor toward the front of the desk.
+                const float eyeDistance=std::clamp((screenLocal.z-seatZ)*side,.55f,.95f);
+                seatZ=screenLocal.z-side*eyeDistance;
+                const float seatX=screenLocal.x;
+                pc.chair=Scene({seatX,floor+.78f,seatZ});
+                pc.eye=Scene({seatX,floor+1.18f,seatZ});
+                pc.forward=PlaceDirection({0,0,side});
+                pc.mouse=mouse?point(*mouse,worktop_->pcMouseGrip):
+                    Scene({midX+.20f/definition_.xScale,entry.item.mount.height+.027f,midZ-side*.15f});
+                entry.item.pc=pc;entry.item.screenHandle=handles[entry.first+screenIndex];
+                entry.item.screenObject=*screen;
             }
         }
         const auto key=entry.item.mount.host;
         worktops_.emplace(key,std::move(entry.item));
     }
 }
-std::optional<OfficePcStation> BuildingSession::NearbyPc(XMFLOAT3 hand,XMFLOAT3 head)const{
-    std::optional<OfficePcStation> found;float best=.38f*OasisSceneUnitsPerMeter;
+std::optional<OfficePcStation> BuildingSession::NearbyPc(XMFLOAT3 head)const{
+    constexpr float units=OasisSceneUnitsPerMeter;
+    const auto local=Local(head);
+    std::optional<OfficePcStation> found;float best=2.0f*units;
     for(const auto& [id,desk]:worktops_)if(desk.pc){
+        // Select from the current room and floor, including level zero.
+        // No controller pose, collision with furniture, or gaze gate.
+        const float floor=definition_.Elevation(desk.level);
+        if(local.y<floor-.05f||local.y>=definition_.Elevation(desk.level+1))continue;
+        const auto& rooms=sectors_.at(size_t(desk.level+1))->rooms;
+        const auto room=std::find_if(rooms.begin(),rooms.end(),[&](const auto& r){return r.id==desk.mount.room;});
+        if(room!=rooms.end()&&!In(local.x,local.z,room->bounds))continue;
         const auto& pc=*desk.pc;
-        if(Length(Sub(head,pc.eye))>1.65f*OasisSceneUnitsPerMeter)continue;
-        const float d=std::min(Length(Sub(hand,pc.chair)),Length(Sub(hand,Add(pc.chair,{0,.18f*OasisSceneUnitsPerMeter,0}))));
-        if(d<best){best=d;found=pc;}
+        const float d=std::min(std::hypot(head.x-pc.screen.x,head.z-pc.screen.z),
+                               std::hypot(head.x-pc.eye.x,head.z-pc.eye.z));
+        if(d<best||(found&&d==best&&pc.host<found->host)){best=d;found=pc;}
     }
     return found;
 }

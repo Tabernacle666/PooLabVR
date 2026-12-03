@@ -342,13 +342,15 @@ bool StandardVrInput::OfficePcFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4
     const bool left=input.Down(a.grab,0),right=input.Down(a.grab,1);
     if(!left&&!right)pc_.waitRelease=false;
     if(!pc_.station){
-        if(!allow||!raw||!input.focused||!left||pc_.waitRelease)return false;
-        const auto& hand=input.PoseState(a.handPose,0);
-        if(!hand.tracked)return false;
+        if(!allow||!raw||!input.focused||(!left&&!right)||pc_.waitRelease)return false;
         const auto walking=solarPassage_.TrackingToFrame(lastSolarRaw_)*XMMatrixTranslation(0,betaPostureOffset_,0);
         const auto head=TransformPoint(raw->p,walking);
-        pc_.station=building_->NearbyPc(TransformPoint(hand.pose.p,walking),head);
-        if(!pc_.station)return false;
+        pc_.station=building_->NearbyPc(head);
+        if(!pc_.station){
+            if(input.Pressed(a.grab,0)||input.Pressed(a.grab,1))
+                DiagnosticLine("PC01 proximity: no resident CRT in current room within 2m\r\n");
+            return false;
+        }
         const auto& pc=*pc_.station;
         pc_.standingRig=FromMatrix(walking);
         const auto gaze=TransformDirection({0,0,1},Matrix(*raw));
@@ -365,25 +367,23 @@ bool StandardVrInput::OfficePcFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4
     if(raw&&input.focused){
         const float dt=float(std::clamp(double(input.targetDisplayTime-pc_.lastTime)*1.e-9,0.,.075));
         pc_.lastTime=input.targetDisplayTime;
-        const float t=pc_.travel*pc_.travel*(3.f-2.f*pc_.travel);
-        const auto current=Matrix(Blend(pc_.standingRig,pc_.seatedRig,t));
         const auto& hand=input.PoseState(a.handPose,1);
-        if(!right)pc_.mouseHeld=false;
-        if(right&&hand.tracked&&!pc_.returning){
-            const auto position=TransformPoint(hand.pose.p,current);
-            if(!pc_.mouseHeld&&Length(Sub(position,pc.mouse))<.22f){
-                pc_.mouseHeld=true;pc_.lastMouse.reset();
-                if(!pc_.awake){pc_.awake=true;building_->SetPcScreen(pc,true);DiagnosticLine("PC01 VGA awake\r\n");}
-            }
-            if(pc_.mouseHeld){
+        // Grip is a logical attachment. The static mouse model cannot
+        // require the user to physically reach its world position.
+        pc_.mouseHeld=right&&!pc_.returning;
+        if(pc_.mouseHeld){
+            if(!pc_.awake){pc_.awake=true;building_->SetPcScreen(pc,true);DiagnosticLine("PC01 VGA awake\r\n");}
+            if(hand.tracked&&pc_.travel>=.999f){
+                // Relative motion in tracking space excludes the artificial
+                // seat travel entirely. Any comfortable hand position works.
                 if(pc_.lastMouse){
-                    const auto delta=Sub(position,*pc_.lastMouse);
+                    const auto delta=TransformDirection(Sub(hand.pose.p,*pc_.lastMouse),Matrix(pc_.seatedRig));
                     const XMFLOAT3 lateral{pc.forward.z,0,-pc.forward.x};
                     input.officePc.dx=Dot(delta,lateral)*1600.f;
                     input.officePc.dy=-Dot(delta,pc.forward)*1600.f;
                 }
-                pc_.lastMouse=position;
-            }
+                pc_.lastMouse=hand.pose.p;
+            }else pc_.lastMouse.reset();
         }else pc_.lastMouse.reset();
         if(!left&&!pc_.mouseHeld&&!pc_.returning){
             pc_.returning=true;
@@ -475,7 +475,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     if(betaPostureEnabled_&&solarSystem_&&building_&&
        (pc_.station||((!vehicles_||!vehicles_->Mounted())&&(!shuttle_||!shuttle_->Active())&&!climbing_.Active()))){
         const bool allow=anchored_&&!respawnGripLock_&&!vehicleInteractionBlocked_&&!anchorPending_&&!initialPosePending_&&
-            !shuttleSeatTransition_&&!shuttleReturn_&&(!orbit_||orbit_->Display().locked==OrbitControl::None);
+            !shuttleSeatTransition_&&!shuttleReturn_;
         if(OfficePcFrame(input,raw,trackingToWorld,allow))return false;
     }
     if(betaPostureEnabled_&&vehicles_&&solarSystem_&&(!shuttle_||!shuttle_->Active())){
