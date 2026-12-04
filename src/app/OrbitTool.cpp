@@ -906,6 +906,8 @@ void OrbitTool::RecordFrame(Graphics& graphics,const XRFrame& frame,float render
         mg2Registry_=m.registryInstances;mg2Variants_=m.variants;mg2RaySlots_=r.dxrRaySlots;
         mg2PtlasCapacity_=r.ptlasCapacity;mg2PtlasWrites_=r.ptlasWrites;mg2PtlasActive_=r.ptlasActive;
         mg2RetireBacklog_=m.retireBacklog;mg2Publications_=m.publications;mg2Pending_=r.dxrForestBuildPending;mg2AgeMs_=m.generationAgeMs;
+        mg2Failed_=std::string_view(m.lastFailure)!="aucune";
+        mg2TerritoryBlocks_=m.territoryBlocks;mg2TerritoryErrorPixels_=m.territoryErrorPixels;
         reviewCurrent_={m.publishedBlas,m.publishedClusterRefs,r.dxrRaySlots,frame.forestTriangles};
         for(size_t i=0;i<reviewCurrent_.size();++i)reviewPeak_[i]=std::max(reviewPeak_[i],reviewCurrent_[i]);
         const auto stamp=QpcCounter();
@@ -1050,6 +1052,27 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     };
     auto line=[&](unsigned row,std::string text){display_.shellRight[row]=PackOrbitText(text);};
     const std::string_view category=group?group->label:"";
+    if(mg2Review_&&category=="MG2"&&shell_.View()==6u){
+        display_.shellContext.z|=0xc0000000u;
+        display_.buildingPage=display_.plasterPage=false;
+        display_.shellInfo[0]=PackOrbitText("NIVEAUX MG2");
+        display_.shellInfo[1]=PackOrbitText("DEMANDE");
+        display_.shellInfo[2]=PackOrbitText("PUBLIE");
+        if(mg2Pending_)display_.shellInfo[3]=PackOrbitText("MG2 EN COURS");
+        else if(mg2Failed_)display_.shellInfo[3]=PackOrbitText("ECHEC MG2");
+        else display_.shellInfo[3]=PackOrbitText(mg2TerritoryErrorPixels_>0.f?"MG2 ACTIF":"SOURCE NATIVE");
+        constexpr std::array<const char*,8> labels{"0 COURONNE 1","1 OMM ACTUEL","2 8 CARTES","3 32 + TRONC",
+                                                  "4 128 + BOIS","5 BOIS REDUIT","6 FORET BETA","7 BOIS FIN"};
+        for(unsigned i=0;i<labels.size();++i){
+            display_.shellRows[i]=PackOrbitText(labels[i]);
+            const auto count=PackOrbitText(std::to_string(mg2TerritoryBlocks_[i]));
+            if(i<4u)display_.graphicsText[i]=count;
+            else display_.shellRight[i-4u]=count;
+        }
+        display_.shellVehiclePoints[0].z=atmosphere.mg2PixelError;
+        display_.shellVehiclePoints[1].x=mg2TerritoryErrorPixels_;
+        return;
+    }
     if(mg2Review_&&category=="MG2"&&shell_.View()==0u){
         // Existing fixed-size text payload; dedicated shader layout, no
         // texture upload or new draw call. Other AUX screens unchanged.
@@ -1070,6 +1093,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
             display_.shellRight[i]=PackOrbitText((reviewRate_[i]>0?std::string("+"):std::string())+std::to_string(reviewRate_[i]));
         }
         display_.shellVehiclePoints[0]={display_.shellTelemetry.y,gpuLatest_.x,atmosphere.mg2PixelError,display_.shellTelemetry.x};
+        display_.shellVehiclePoints[1].x=mg2TerritoryErrorPixels_;
         return;
     }
     if(root==0){

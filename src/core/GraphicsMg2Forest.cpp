@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include <cstdio>
+#include <iterator>
 #include <nvapi.h>
 
 namespace OASIS {
@@ -632,6 +633,13 @@ D3D12_PIPELINE_STATE_FLAGS Graphics::Impl::ForestPipelineFlags()const{
 }
 
 void Graphics::Impl::ConfigureForest(const SceneData& assets){
+    forestTerritory=assets.mg2Territory;
+    if(forestTerritory){
+        if(!contributions.territoryWorld||forestTerritory->nodes.empty()||
+           forestTerritory->nodes.size()!=forestTerritory->families.size())Fail("MG2 TERRITORY catalogue");
+        forestStatus.territoryBlocks[Mg2TerritoryInitialLevel]=uint32_t(std::ranges::count(
+            forestTerritory->nodes,Invalid,&Mg2TerritoryNode::parent));
+    }
     forestParts=assets.mg2ForestParts;
     if(forestParts.empty())return;
     std::ranges::sort(forestParts,{},&Mg2ForestPart::mesh);
@@ -750,6 +758,7 @@ void Graphics::Impl::ResetForest(){
     forestSelection.resident.reset();
     forestSelection.meshBounds.clear();
     forestSelection.cut={};
+    forestSelection.territory.reset();
     forestSelection.tileInputs.clear();
     forestSelection.staticInputs.clear();
     forestSelection.registry.clear();forestSelection.registrySlots.clear();forestSelection.registryDirty.clear();
@@ -763,6 +772,9 @@ void Graphics::Impl::ResetForest(){
     forestSelectPages.Reset();forestSelectClusters.Reset();forestSelectStructural.Reset();
     forestSelectInput.Reset();forestSelectOutput.Reset();forestSelectReadback.Reset();
     forestSelectNodes.Reset();forestSelectScratch.Reset();forestSelectHash.Reset();
+    forestTerritoryRoot.Reset();forestTerritoryPSO.Reset();
+    forestTerritoryNodes.Reset();forestTerritoryOutput.Reset();forestTerritoryReadback.Reset();
+    forestTerritory.reset();
     forestSelection.acceleration=nullptr;
     forestAcceleration.Clear();
     forestAcceleration.evictions=0;
@@ -1155,6 +1167,21 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
             forestStatus.blasMs=forestBuild.result.blasMs;
             if(nativeCampus&&tiles&&forestShadowUsesMg2)
                 InvalidateForestShadows(f,tiles,forestResident.get(),forestPending.get());
+            if(auto* territory=pending.territory.get()){
+                // Tile consumers run after this publication in the review mode.
+                // Publish native instance records with the matching MG2 routes.
+                contributions.territoryWorld->ApplyBatch(territory->changes,territory->removed,
+                    territory->added,territory->addedIdentities,{},true);
+                forestStatus.territoryBlocks=territory->blocks;
+                forestStatus.territoryErrorPixels=territory->errorPixels;
+                char line[260];
+                std::snprintf(line,sizeof(line),
+                    "mg2_territory publication=%u threshold_px=%.1f blocks=%u,%u,%u,%u,%u,%u,%u,%u\r\n",
+                    forestStatus.publications,double(territory->errorPixels),territory->blocks[0],
+                    territory->blocks[1],territory->blocks[2],territory->blocks[3],territory->blocks[4],
+                    territory->blocks[5],territory->blocks[6],territory->blocks[7]);
+                DiagnosticLine(line);
+            }
             forestResident=std::move(forestPending);
             publishedThisFrame=true;
             forestStatus.generationAgeMs=float(1000.*QpcSeconds(QpcCounter()-forestSelection.requestedAt));
@@ -1218,6 +1245,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
             forestSelection.generations.clear();
             forestSelection.resident.reset();
             forestSelection.cut={};
+            forestSelection.territory.reset();
             forestStatus.lastFailure="selection_ou_packing_mg2";
             forestStatus.buildCode=0;
             forestRequestFailed=true;
@@ -1239,9 +1267,10 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
         forestStatus.candidateWorkerMs=forestSelection.candidateMs;
         forestStatus.registryUploadBytes=forestSelection.registryUploadBytes;
         forestStatus.registryGpuBytes=forestSelection.registryGpuBytes;
-        forestStatus.registryInstances=forestSelection.registry.size();
+        forestStatus.registryInstances=forestSelection.selectedRegistryCount;
         auto prepared=std::move(forestSelection.prepared);
         auto cut=std::move(forestSelection.cut);
+        auto territory=std::move(forestSelection.territory);
         forestSelection.generations.clear();
         forestSelection.resident.reset();
         forestStatus.selectionCandidates=cut.candidates;
@@ -1256,6 +1285,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
             if(forestResident&&!cut.selection.empty()&&cut.selection==forestResident->selection){
                 ++forestStatus.unchangedSelections;
                 forestStatus.floraRevision=forestSelection.floraRevision;
+                if(territory)forestStatus.territoryErrorPixels=territory->errorPixels;
                 forestRequestFailed=false;
                 forestRetryUsed=false;
                 forestStatus.lastFailure="aucune";
@@ -1290,6 +1320,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
         }
         forestBuild.candidate=std::make_shared<ForestGeneration>();
         forestBuild.candidate->floraRevision=forestSelection.floraRevision;
+        forestBuild.candidate->territory=std::move(territory);
         try{
             forestBuild.completion=std::async(std::launch::async,
                 [this,work=&forestBuild,previous=forestResident,cut=std::move(cut),prepared=std::move(prepared)]() mutable{
@@ -1542,6 +1573,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
         std::vector<Mg2InstanceRoute> inputs;
         for(const auto& object:tile->objects){
             if(!object.enabled||!object.identity)continue;
+            if(forestTerritory&&(object.flags&OASIS_INSTANCE_TERRITORY_COLOR)!=0u)continue;
             consider(inputs,object.mesh,object.flags,
                 {uint32_t(object.identity),uint32_t(object.identity>>32u),object.mesh|Mg2ResidentKeyBit,0u},
                 {object.position.x,object.position.y,object.position.z},
@@ -1597,7 +1629,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
     forestStatus.inputStaticsScanned=staticScanned;
     forestStatus.inputFullRebuild=rebuild;
     // Snapshot and GPU-published objects still use native geometry.
-    if(selection.registry.empty()){
+    if(selection.registry.empty()&&!forestTerritory){
         forestStatus.floraRevision=selection.floraRevision;
         forestStatus.traceForestRequestMs=float(1000.*QpcSeconds(QpcCounter()-requestStart));
         return;
@@ -1642,10 +1674,28 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
                 std::span<const Mg2InstanceRoute>(work->resident->instanceRoutes):std::span<const Mg2InstanceRoute>{};
             work->gpuSelectMs=0.f;work->gpuDispatches=0;work->gpuReadbackBytes=0;
             work->gpuCompactBytes=work->gpuUniqueCuts=work->gpuVisitedNodes=work->gpuPrunedNodes=0;
-            work->cut=work->pages->Select(work->registry,work->registryScratchWords,work->errorPixels,
-                [this,work](std::span<uint32_t> output,float error){
+            std::span<const Mg2GpuRegistryEntry> registry=work->registry;
+            uint64_t scratchWords=work->registryScratchWords;
+            std::vector<Mg2GpuRegistryEntry> territoryRegistry;
+            if(forestTerritory){
+                const auto gpuStart=QpcCounter();
+                UploadForestSelectionCamera(*work);
+                const auto choices=DispatchForestTerritory(*work);
+                work->gpuSelectMs=float(1000.*QpcSeconds(QpcCounter()-gpuStart));
+                ++work->gpuDispatches;
+                work->gpuReadbackBytes+=choices.size()*sizeof(Mg2TerritoryChoice);
+                work->gpuCompactBytes+=choices.size()*sizeof(Mg2TerritoryChoice);
+                const auto expandStart=QpcCounter();
+                territoryRegistry=work->registry;
+                CollectForestTerritory(*work,choices,territoryRegistry,scratchWords);
+                registry=territoryRegistry;
+                work->candidateMs=float(1000.*QpcSeconds(QpcCounter()-expandStart));
+            }
+            work->selectedRegistryCount=registry.size();
+            work->cut=work->pages->Select(registry,scratchWords,work->errorPixels,
+                [this,work,registry,scratchWords](std::span<uint32_t> output,float error){
                     const auto begin=QpcCounter();
-                    DispatchForestSelection(*work,output,error);
+                    DispatchForestSelection(*work,registry,scratchWords,output,error);
                     work->gpuSelectMs+=float(1000.*QpcSeconds(QpcCounter()-begin));
                     ++work->gpuDispatches;work->gpuReadbackBytes+=output.size_bytes();
                     work->gpuCompactBytes+=uint64_t(output[0])*sizeof(uint32_t);
@@ -1673,11 +1723,170 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
     forestStatus.traceForestRequestMs=float(1000.*QpcSeconds(QpcCounter()-requestStart));
 }
 
+void Graphics::Impl::UploadForestSelectionCamera(const ForestSelectionWork& work){
+    struct CameraEye { XMFLOAT4 planes[6],positionFocal,motionNear; };
+    std::array<CameraEye,MaxViews> camera{};
+    static_assert(sizeof(CameraEye)==128);
+    for(uint32_t eye=0;eye<work.eyeCount;++eye){
+        const auto m=XMMatrixTranspose(XMLoadFloat4x4(&work.vp[eye]));
+        const XMVECTOR planes[]{m.r[0]+m.r[3],m.r[3]-m.r[0],m.r[1]+m.r[3],m.r[3]-m.r[1],m.r[3]-m.r[2],m.r[2]};
+        for(uint32_t j=0;j<6;++j)XMStoreFloat4(&camera[eye].planes[j],planes[j]);
+        const auto& e=work.eyes[eye];const auto& motion=work.eyeMotion[eye];
+        camera[eye].positionFocal={e.x,e.y,e.z,work.focal[eye]};
+        camera[eye].motionNear={motion.x,motion.y,motion.z,work.nearPlane};
+    }
+    if(!forestSelectCamera)forestSelectCamera=Host(sizeof(camera),D3D12_HEAP_TYPE_UPLOAD);
+    void* data{};
+    const D3D12_RANGE noRead{};
+    Hr(forestSelectCamera->Map(0,&noRead,&data),"MG2 selection camera map");
+    std::memcpy(data,camera.data(),sizeof(camera));
+    const D3D12_RANGE written{0,sizeof(camera)};
+    forestSelectCamera->Unmap(0,&written);
+}
+
+std::vector<Mg2TerritoryChoice> Graphics::Impl::DispatchForestTerritory(const ForestSelectionWork& work){
+    const auto& nodes=forestTerritory->nodes;
+    const UINT64 bytes=nodes.size()*sizeof(Mg2TerritoryChoice);
+    if(!forestTerritoryPSO){
+        D3D12_ROOT_PARAMETER params[4]{};
+        params[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
+        params[0].Descriptor.ShaderRegister=8u;
+        params[1].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
+        params[1].Descriptor.ShaderRegister=9u;
+        params[2].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;
+        params[2].Descriptor.ShaderRegister=2u;
+        params[3].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        params[3].Constants={0,0,8};
+        D3D12_ROOT_SIGNATURE_DESC desc{};desc.NumParameters=UINT(std::size(params));desc.pParameters=params;
+        ComPtr<ID3DBlob> blob;
+        Hr(D3D12SerializeRootSignature(&desc,D3D_ROOT_SIGNATURE_VERSION_1,&blob,nullptr),"MG2 territory root serialization");
+        Hr(device->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&forestTerritoryRoot)),
+           "MG2 territory root");
+        const auto shader=Shader(L"Mg2SelectTerritory");
+        D3D12_COMPUTE_PIPELINE_STATE_DESC pso{};pso.pRootSignature=forestTerritoryRoot.Get();
+        pso.CS={shader.data(),shader.size()};
+        Hr(device->CreateComputePipelineState(&pso,IID_PPV_ARGS(&forestTerritoryPSO)),"MG2 territory selection PSO");
+    }
+    const auto transition=[](ID3D12GraphicsCommandList* list,ID3D12Resource* resource,
+                             D3D12_RESOURCE_STATES from,D3D12_RESOURCE_STATES to){
+        D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition={resource,D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,from,to};
+        list->ResourceBarrier(1,&b);
+    };
+    const auto heap=Heap(D3D12_HEAP_TYPE_DEFAULT);
+    Commands commands;CommandsInit(commands,D3D12_COMMAND_LIST_TYPE_DIRECT);commands.Reset();
+    auto* list=commands.list.Get();
+    ComPtr<ID3D12Resource> upload,newNodes;
+    if(!forestTerritoryNodes){
+        const UINT64 nodeBytes=nodes.size()*sizeof(Mg2TerritoryNode);
+        const auto nodeDesc=Buffer(nodeBytes);
+        Hr(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&nodeDesc,D3D12_RESOURCE_STATE_COPY_DEST,
+            nullptr,IID_PPV_ARGS(&newNodes)),"MG2 territory catalogue allocation");
+        upload=Host(nodeBytes,D3D12_HEAP_TYPE_UPLOAD);
+        void* data{};
+        const D3D12_RANGE noRead{},written{0,SIZE_T(nodeBytes)};
+        Hr(upload->Map(0,&noRead,&data),"MG2 territory catalogue map");
+        std::memcpy(data,nodes.data(),SIZE_T(nodeBytes));
+        upload->Unmap(0,&written);
+        list->CopyBufferRegion(newNodes.Get(),0,upload.Get(),0,nodeBytes);
+        transition(list,newNodes.Get(),D3D12_RESOURCE_STATE_COPY_DEST,
+                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    }
+    if(!forestTerritoryOutput){
+        const auto desc=Buffer(bytes,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+        Hr(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,D3D12_RESOURCE_STATE_COMMON,
+            nullptr,IID_PPV_ARGS(&forestTerritoryOutput)),"MG2 territory selection allocation");
+    }
+    if(!forestTerritoryReadback)forestTerritoryReadback=Host(bytes,D3D12_HEAP_TYPE_READBACK);
+    list->SetComputeRootSignature(forestTerritoryRoot.Get());
+    list->SetPipelineState(forestTerritoryPSO.Get());
+    list->SetComputeRootShaderResourceView(0,forestSelectCamera->GetGPUVirtualAddress());
+    list->SetComputeRootShaderResourceView(1,(newNodes?newNodes:forestTerritoryNodes)->GetGPUVirtualAddress());
+    list->SetComputeRootUnorderedAccessView(2,forestTerritoryOutput->GetGPUVirtualAddress());
+    const uint32_t groups=uint32_t((nodes.size()+63u)/64u);
+    const uint32_t width=std::min(groups,65535u);
+    const uint32_t constants[]{std::bit_cast<uint32_t>(work.errorPixels),uint32_t(nodes.size()),width,0,0,0,0,work.eyeCount};
+    list->SetComputeRoot32BitConstants(3,UINT(std::size(constants)),constants,0);
+    list->Dispatch(width,(groups+width-1u)/width,1u);
+    transition(list,forestTerritoryOutput.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
+    list->CopyBufferRegion(forestTerritoryReadback.Get(),0,forestTerritoryOutput.Get(),0,bytes);
+    commands.Submit(forestBuildQueue);WaitStartup(forestBuildQueue);
+    if(newNodes)forestTerritoryNodes=std::move(newNodes);
+    std::vector<Mg2TerritoryChoice> choices(nodes.size());
+    void* data{};
+    const D3D12_RANGE read{0,SIZE_T(bytes)},none{};
+    Hr(forestTerritoryReadback->Map(0,&read,&data),"MG2 territory selection readback");
+    std::memcpy(choices.data(),data,SIZE_T(bytes));
+    forestTerritoryReadback->Unmap(0,&none);
+    return choices;
+}
+
+void Graphics::Impl::CollectForestTerritory(ForestSelectionWork& work,
+        std::span<const Mg2TerritoryChoice> choices,std::vector<Mg2GpuRegistryEntry>& registry,uint64_t& scratchWords){
+    const auto& territory=*forestTerritory;
+    auto publication=std::make_unique<Mg2TerritoryPublication>();
+    publication->levels.reserve(choices.size());
+    publication->errorPixels=work.errorPixels;
+    const auto* previous=work.resident?work.resident->territory.get():nullptr;
+    std::vector<uint64_t> oldIds,newIds;
+    for(size_t i=0;i<choices.size();++i){
+        const auto& node=territory.nodes[i];
+        const auto choice=choices[i];
+        const bool root=node.parent==Invalid,selected=choice.level!=Invalid;
+        if(root){
+            if(selected&&choice.level>=Mg2TerritoryBlockLevels)Fail("MG2 TERRITORY parent cut");
+        }else if(node.parent>=i||territory.nodes[node.parent].parent!=Invalid||
+                 selected!=(choices[node.parent].level==Invalid)||
+                 (selected&&(choice.level<Mg2TerritoryBlockLevels||choice.level>=Mg2TerritoryLevels))){
+            Fail("MG2 TERRITORY incomplete child cut");
+        }
+        if(selected&&(!std::isfinite(choice.remainingPixels)||choice.remainingPixels<0.f||
+                      choice.remainingPixels>work.errorPixels))Fail("MG2 TERRITORY pixel budget");
+        publication->levels.push_back(choice.level);
+        if(selected)++publication->blocks[choice.level];
+        const uint32_t before=previous?previous->levels[i]:(root?Mg2TerritoryInitialLevel:Invalid);
+        const bool changed=before!=choice.level;
+        oldIds.clear();newIds.clear();
+        if(changed){
+            territory.Routes(i,before,[&](uint64_t id,const WorldObject&){oldIds.push_back(id);});
+            std::ranges::sort(oldIds);
+        }
+        territory.Routes(i,choice.level,[&](uint64_t id,const WorldObject& object){
+            Mg2GpuRegistryEntry entry{};
+            if(!work.pages->RegistryMesh(object.mesh,entry))Fail("MG2 TERRITORY missing mesh in child cut");
+            const auto& b=work.meshBounds.at(object.mesh);
+            const auto p=object.current.p;
+            entry.key={uint32_t(id),uint32_t(id>>32u),object.mesh|Mg2ResidentKeyBit,0u};
+            entry.rootRadius={p.x,p.y,p.z,
+                (Length({b.x,b.y,b.z})+b.w)*std::max({object.scale.x,object.scale.y,object.scale.z})};
+            entry.rotation=object.current.q;
+            entry.scale={object.scale.x,object.scale.y,object.scale.z,0.f};
+            entry.territoryPixels=choice.remainingPixels;
+            entry.hasTerritoryBudget=1u;
+            registry.push_back(entry);
+            scratchWords+=3u+entry.count/32u+uint32_t(entry.count%32u!=0u);
+            if(!changed)return;
+            newIds.push_back(id);
+            if(std::ranges::binary_search(oldIds,id))publication->changes.push_back({id,object});
+            else{
+                publication->addedIdentities.push_back(id);
+                publication->added.push_back(object);
+            }
+        });
+        if(changed){
+            std::ranges::sort(newIds);
+            std::ranges::set_difference(oldIds,newIds,std::back_inserter(publication->removed));
+        }
+    }
+    work.territory=std::move(publication);
+}
+
 // Selection uses the same serialized producer queue as CLAS/BLAS builds.
 // All waits are on the selection worker; the VR thread keeps the published cut.
-void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,std::span<uint32_t> output,float error){
+void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,
+        std::span<const Mg2GpuRegistryEntry> requests,uint64_t scratchWords,
+        std::span<uint32_t> output,float error){
     const auto& pages=*work.pages;
-    const auto& requests=work.registry;
     const auto makeBuffer=[&](UINT64 bytes,D3D12_RESOURCE_FLAGS flags,D3D12_RESOURCE_STATES state){
         const auto heap=Heap(D3D12_HEAP_TYPE_DEFAULT);const auto desc=Buffer(bytes,flags);
         ComPtr<ID3D12Resource> result;
@@ -1762,19 +1971,7 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,std::span
         work.registryUploadValid=false;
     }
     work.registryGpuBytes=forestSelectRegistry->GetDesc().Width;
-    struct CameraEye { XMFLOAT4 planes[6],positionFocal,motionNear; };
-    std::array<CameraEye,MaxViews> camera{};
-    static_assert(sizeof(CameraEye)==128);
-    for(uint32_t eye=0;eye<work.eyeCount;++eye){
-        const auto m=XMMatrixTranspose(XMLoadFloat4x4(&work.vp[eye]));
-        const XMVECTOR planes[]{m.r[0]+m.r[3],m.r[3]-m.r[0],m.r[1]+m.r[3],m.r[3]-m.r[1],m.r[3]-m.r[2],m.r[2]};
-        for(uint32_t j=0;j<6;++j)XMStoreFloat4(&camera[eye].planes[j],planes[j]);
-        const auto& e=work.eyes[eye];const auto& motion=work.eyeMotion[eye];
-        camera[eye].positionFocal={e.x,e.y,e.z,work.focal[eye]};
-        camera[eye].motionNear={motion.x,motion.y,motion.z,work.nearPlane};
-    }
-    if(!forestSelectCamera)forestSelectCamera=Host(sizeof(camera),D3D12_HEAP_TYPE_UPLOAD);
-    writeHost(forestSelectCamera.Get(),camera.data(),sizeof(camera));
+    if(!forestTerritory)UploadForestSelectionCamera(work);
     // Reuse the published GPU route table; upload only its variant lookup.
     const uint32_t priorVariants=work.resident&&work.resident->routeGpuAddress?work.resident->variants:0u;
     if(priorVariants&&(!forestSelectPriorFirst||forestSelectPriorSerial!=work.resident->serial)){
@@ -1798,7 +1995,7 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,std::span
             D3D12_RESOURCE_STATE_COMMON);
         forestSelectOutput=std::move(gpu);forestSelectReadback=std::move(readback);
     }
-    const UINT64 scratchBytes=(work.registryScratchWords+1u)*sizeof(uint32_t);
+    const UINT64 scratchBytes=(scratchWords+1u)*sizeof(uint32_t);
     UINT64 hashCapacity=1u;
     while(hashCapacity<2u*UINT64(requests.size()))hashCapacity*=2u;
     if(hashCapacity>UINT32_MAX)throw std::length_error("MG2 selection hash ABI");
@@ -1811,7 +2008,7 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,std::span
     auto* list=commands.list.Get();
     struct Run {size_t first,count;};
     std::vector<Run> runs;
-    if(!work.registryUploadValid)runs.push_back({0,requests.size()});
+    if(forestTerritory||!work.registryUploadValid)runs.push_back({0,requests.size()});
     else for(const size_t slot:work.registryDirty){
         if(slot>=requests.size())continue;
         if(!runs.empty()&&runs.back().first+runs.back().count==slot)++runs.back().count;
@@ -1856,7 +2053,7 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,std::span
         const UINT64 y=(groups+x-1u)/x;
         if(y>65535u)throw std::length_error("MG2 selection dispatch ABI");
         const uint32_t settings[]{std::bit_cast<uint32_t>(error),uint32_t(requests.size()),x,
-            uint32_t(hashCapacity-1u),uint32_t(4u+2u*requests.size()),uint32_t(work.registryScratchWords),priorVariants,work.eyeCount};
+            uint32_t(hashCapacity-1u),uint32_t(4u+2u*requests.size()),uint32_t(scratchWords),priorVariants,work.eyeCount};
         list->SetPipelineState(pso);list->SetComputeRoot32BitConstants(13,8,settings,0);
         list->Dispatch(x,uint32_t(y),1);
     };

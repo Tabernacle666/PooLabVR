@@ -2,6 +2,7 @@
 #include "Graphics.h"
 #include "Assets.h"
 #include "Mg2Pages.h"
+#include "Mg2Territory.h"
 #include "SolarSystem.h"
 #include "Animation.h"
 #include "GpuMemory.h"
@@ -590,6 +591,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         // Route-only generations borrow the original geometry descriptors.
         std::shared_ptr<ForestGeneration> geometryOwner;
         uint32_t routeBytes{},variants{};
+        std::unique_ptr<Mg2TerritoryPublication> territory;
         std::array<uint32_t,9> architecturalLevels{};
         Commands commands;
         ComPtr<ID3D12Resource> buildReadback;
@@ -631,6 +633,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         std::map<Mg2InstanceRoute,size_t> registrySlots;
         std::set<size_t> registryDirty;
         uint64_t registryScratchWords{},registryUploadBytes{},registryGpuBytes{};
+        size_t selectedRegistryCount{};
         bool registryUploadValid{};
         const GpuSceneCache* tileSource{}; // identity only; worker never dereferences
         uint64_t staticGeneration{},floraRevision{};
@@ -644,6 +647,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         float nearPlane{},candidateMs{},errorPixels{1.1f}; // immutable during worker request
         int64_t requestedAt{};
         Mg2LodCut cut;
+        std::unique_ptr<Mg2TerritoryPublication> territory;
         bool requested{};
     } forestSelection;
     struct ForestBuildWork {
@@ -667,7 +671,16 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     ComPtr<ID3D12Resource> forestSelectInput,forestSelectOutput,forestSelectReadback,forestSelectScratch,forestSelectHash;
     ComPtr<ID3D12Resource> forestSelectRegistry,forestSelectCamera,forestSelectPriorFirst;
     uint64_t forestSelectPriorSerial{};
-    void DispatchForestSelection(ForestSelectionWork&,std::span<uint32_t>,float);
+    std::shared_ptr<const Mg2Territory> forestTerritory;
+    ComPtr<ID3D12RootSignature> forestTerritoryRoot;
+    ComPtr<ID3D12PipelineState> forestTerritoryPSO;
+    ComPtr<ID3D12Resource> forestTerritoryNodes,forestTerritoryOutput,forestTerritoryReadback;
+    void UploadForestSelectionCamera(const ForestSelectionWork&);
+    std::vector<Mg2TerritoryChoice> DispatchForestTerritory(const ForestSelectionWork&);
+    void CollectForestTerritory(ForestSelectionWork&,std::span<const Mg2TerritoryChoice>,
+                                std::vector<Mg2GpuRegistryEntry>&,uint64_t&);
+    void DispatchForestSelection(ForestSelectionWork&,std::span<const Mg2GpuRegistryEntry>,
+                                 uint64_t,std::span<uint32_t>,float);
     std::vector<Mg2ForestPart> forestParts;
     std::vector<std::shared_ptr<ForestGeneration>> forestGenerations;
     std::shared_ptr<ForestGeneration> forestPending,forestResident;

@@ -1,6 +1,7 @@
 #pragma once
 #include "Core.h"
 #include <filesystem>
+#include <memory>
 #include <dxgiformat.h>
 #include <vector>
 #include <string>
@@ -114,6 +115,7 @@ struct TerrainTileSpan {
 static_assert(sizeof(TerrainTileSpan)==64);
 // Fixed-capacity native geometry pages, reserved before Configure; no live routes yet.
 struct RuntimeMeshPage {uint32_t mesh{},firstRemap{},firstTriangle{},triangleCapacity{};};
+struct Mg2Territory;
 struct SceneData {
     MeshData meshes;std::vector<TextureData> textures;std::vector<AssetMaterial> materials;std::vector<RenderObject> objects;std::vector<SceneLight> lights;
     // One source-volume identifier per triangle in meshes.indices. A value of
@@ -133,6 +135,7 @@ struct SceneData {
     // reuse the exact uploaded image when their decoded bytes match.
     std::unordered_map<uint64_t,std::vector<uint32_t>> textureCache;
     std::vector<Mg2ForestPart> mg2ForestParts;
+    std::shared_ptr<const Mg2Territory> mg2Territory;
     std::vector<TerrainTileSpan> terrainSpans;
     // Set only after the authored terrain has been transferred to WorldRegistry.
     bool territorialTerrain{};

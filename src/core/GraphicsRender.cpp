@@ -224,8 +224,18 @@ float Halton(uint32_t index,uint32_t base){
         }
         const GpuSceneCache* tileCatalog=contributions.residentTiles?
             contributions.residentTiles(contributions.context):nullptr;
-        const auto* tiles=tileCatalog?&tileCatalog->ResidentTiles():nullptr;
         const bool campusVisible=!sphereProxy&&renderSphere==0u;
+        const auto prepareForest=[&]{
+            const auto start=traceClock();
+            PrepareForestPages(f,xr,tileCatalog,coreSceneWork&&campusVisible);
+            forestStatus.traceForestMs=traceMs(start);
+        };
+        if(forestTerritory){
+            // Review publications can replace native instances as well as MG2 pages.
+            prepareForest();
+            tileCatalog=contributions.residentTiles(contributions.context);
+        }
+        const auto* tiles=tileCatalog?&tileCatalog->ResidentTiles():nullptr;
         const auto residentTraceStart=traceClock();
         auto residentBatches=PrepareResidentBatches(f,tileCatalog,xr,coreSceneWork,campusVisible);
         forestStatus.traceResidentMs=traceMs(residentTraceStart);
@@ -277,9 +287,7 @@ float Halton(uint32_t index,uint32_t base){
                 residentWorkDescriptor=Physical(f.residentWorkSRV);
             }
         }
-        const auto forestTraceStart=traceClock();
-        PrepareForestPages(f,xr,tileCatalog,coreSceneWork&&campusVisible);
-        forestStatus.traceForestMs=traceMs(forestTraceStart);
+        if(!forestTerritory)prepareForest();
         if(startupTrace){
             uint64_t candidates=0;for(const auto& bucket:residentBuckets)candidates+=bucket.count;
             char line[512];

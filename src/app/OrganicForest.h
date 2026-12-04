@@ -39,8 +39,11 @@ struct TerritoryCrown {
     float yaw{};
     XMFLOAT2 pigment{};
 };
+struct Mg2TerritoryTreeLevels;
 WorldObject BuildTerritoryCrownBlock(SceneData&,uint32_t material,
-                                    std::span<const TerritoryCrown> crowns);
+                                    std::span<const TerritoryCrown> crowns,unsigned cardsPerCrown=2u);
+Mg2TerritoryTreeLevels BuildTerritoryTreeLevels(SceneData&,const std::array<WorldObject,2>&,
+                                               const TerritoryCrown&,const FarCanopySources&);
 struct FernCoverSources {
     // One collective source per 40m page; a 10m cell source only where
     // whole-page admission intersects a protected building/site.

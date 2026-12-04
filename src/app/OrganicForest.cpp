@@ -3,6 +3,8 @@
 #include "OrganicForest.h"
 #include "BotanicalVariation.h"
 #include "ForestFloor.h"
+#include "Mg2Canopy.h"
+#include "Mg2Territory.h"
 #include "BotanicalBake.h"
 #include "AppSession.h"
 #include <cstdio>
@@ -142,12 +144,12 @@ struct TreeGeometry {Triangles bark,foliage;};
 // angular interval are the first controlled source-quality experiment, not
 // a runtime LOD limit. Uniform sides per part keep adjacent rings compatible.
 unsigned SourceWoodSides(const CanopyPart& part){return 2u*part.sides;}
-CanopyLibrary DetailedWoodSource(const CanopyLibrary& library){
+CanopyLibrary DetailedWoodSource(const CanopyLibrary& library,unsigned refinement=2u){
     CanopyLibrary result;
     result.parts=library.parts;
     for(auto& part:result.parts){
         if(!part.sides)continue;
-        part.sides=SourceWoodSides(part);
+        part.sides*=refinement;
         part.ring.clear();
         part.ring.reserve(part.sides+1u);
         for(unsigned i=0;i<=part.sides;++i){
@@ -444,8 +446,9 @@ CanopyAssembly MakeVariant(CanopyLibrary& library,uint32_t species,uint32_t vari
 // Collapse the fine wooden structure into its coarser supporting assembly.
 // Error is a conservative local-space displacement bound, including omitted
 // twig length and polygonal cross-section deviation. Retain roots and trunk.
+enum class BarkReduction { Rings, Twigs, Trunk };
 CanopyLodNode CookStructuralBark(const CanopyLibrary& library,const CanopyAssembly& assembly,
-                                bool collapseTwigs){
+                                BarkReduction reduction){
     CanopyLodNode node{};
     node.mesh=assembly.meshes[0];
     Triangles geometry;
@@ -469,7 +472,12 @@ CanopyLodNode CookStructuralBark(const CanopyLibrary& library,const CanopyAssemb
         const auto& part=library.parts.at(placement.part);
         if(part.kind==CanopyPartKind::Needles||part.kind==CanopyPartKind::Leaves)continue;
         const float radius=std::max(placement.radius0,placement.radius1);
-        if(collapseTwigs&&part.kind==CanopyPartKind::Twig&&placement.parent!=Invalid){
+        if(reduction==BarkReduction::Trunk&&part.kind!=CanopyPartKind::Trunk&&part.kind!=CanopyPartKind::Root){
+            // The review uses projected feature width for fully removed wood.
+            node.error=std::max(node.error,2.f*radius);
+            continue;
+        }
+        if(reduction==BarkReduction::Twigs&&part.kind==CanopyPartKind::Twig&&placement.parent!=Invalid){
             // A multi-segment twig may have an omitted parent. Walk up to
             // the retained support before measuring the full displacement.
             auto ancestor=placement.parent;
@@ -805,8 +813,8 @@ BotanicalBake::Geometry CookGeometry(const CanopyLibrary& library,CanopyAssembly
     assembly.meshes={0u,1u};
     result.parts[0]=CookMesh(std::move(geometry.bark));
     result.parts[1]=CookMesh(std::move(geometry.foliage));
-    auto reduced=CookStructuralBark(library,assembly,false);
-    auto coarse=CookStructuralBark(library,assembly,true);
+    auto reduced=CookStructuralBark(library,assembly,BarkReduction::Rings);
+    auto coarse=CookStructuralBark(library,assembly,BarkReduction::Twigs);
     if(reduced.indices.size()<barkCount){
         if(coarse.indices.size()<reduced.indices.size())result.lods.push_back(std::move(coarse));
         result.lods.push_back(std::move(reduced));
@@ -953,34 +961,137 @@ FarCanopySources BuildFarCanopySources(SceneData& scene){
     DiagnosticLine(line);
     return result;
 }
-WorldObject BuildTerritoryCrownBlock(SceneData& scene,uint32_t material,
-                                    std::span<const TerritoryCrown> crowns){
-    if(crowns.empty())Fail("MG2 TERRITORY empty crown block");
+namespace {
+Triangles TerritoryCrownGeometry(std::span<const TerritoryCrown> crowns,unsigned cardsPerCrown){
+    if(crowns.empty()||!cardsPerCrown||cardsPerCrown>2u)Fail("MG2 TERRITORY crown recipe");
     Triangles g;
-    g.vertices.reserve(crowns.size()*8u);g.indices.reserve(crowns.size()*12u);
+    g.vertices.reserve(crowns.size()*4u*cardsPerCrown);
+    g.indices.reserve(crowns.size()*6u*cardsPerCrown);
     for(const auto& c:crowns){
         // Two stationary, intersecting foliage supports. Derive their size
         // from the canonical crown bounds, not a distance/altitude curve.
         // One nearly horizontal surface preserves aerial cover; one inclined
         // surface preserves oblique silhouettes. These are coarse source
         // cards; A08/A10 may subsequently aggregate across specimens.
-        for(unsigned j=0;j<2u;++j){
+        for(unsigned j=0;j<cardsPerCrown;++j){
             const float a=c.yaw+float(j)*Pi*.5f;
             const auto side=Radial(a+Pi*.5f);
             const auto horizontal=Radial(a);
             const float r=std::max(.01f,std::hypot(c.half.x*horizontal.x,c.half.z*horizontal.z));
             const float w=std::max(.01f,std::hypot(c.half.x*side.x,c.half.z*side.z));
-            const float rise=j?c.half.y:.22f*c.half.y;
+            // The extra-coarse level projects the crown onto its top plane.
+            const auto center=cardsPerCrown==1u?Add(c.center,{0,c.half.y,0}):c.center;
+            const float rise=cardsPerCrown==1u?0.f:(j?c.half.y:.22f*c.half.y);
             const auto half=Add(Scale(horizontal,r),{0.f,rise,0.f});
             const auto base=g.vertices.size();
-            g.Sprig(Sub(c.center,half),Add(c.center,half),side,w);
+            g.Sprig(Sub(center,half),Add(center,half),side,w);
             for(size_t k=base;k<g.vertices.size();++k)g.vertices[k].uv1=c.pigment;
         }
     }
-    auto part=AppendGeometry(scene,CookMesh(std::move(g)),material);
+    return g;
+}
+
+std::vector<Mg2Canopy::Card> TerritoryCards(std::span<const Vertex> vertices){
+    if(vertices.empty()||vertices.size()%4u)Fail("MG2 TERRITORY foliage supports");
+    std::vector<Mg2Canopy::Card> cards;
+    cards.reserve(vertices.size()/4u);
+    for(size_t i=0;i<vertices.size();i+=4u)
+        cards.push_back(Mg2Canopy::Describe({vertices[i],vertices[i+1],vertices[i+2],vertices[i+3]}));
+    return cards;
+}
+
+// Symmetric, area-weighted geometric sample error in model metres. Missing
+// wood is treated separately by its widest omitted feature. Alpha coverage
+// and mutual occlusion are evaluated in the review scene.
+float TerritoryFoliageError(std::span<const Mg2Canopy::Card> reference,
+                            std::span<const Mg2Canopy::Card> proxy){
+    const auto rms=[](auto from,auto to){
+        double area=0.,squared=0.;
+        for(const auto& card:from){
+            const XMFLOAT3 points[]{card.center,card.vertices[0].position,card.vertices[1].position,
+                                   card.vertices[2].position,card.vertices[3].position};
+            area+=card.area;
+            for(const auto point:points){
+                double nearest=std::numeric_limits<double>::infinity();
+                for(const auto& candidate:to)
+                    nearest=std::min(nearest,Mg2Canopy::PointCardDistanceSquared(point,candidate));
+                squared+=double(card.area)*nearest;
+            }
+        }
+        if(!(area>0.))Fail("MG2 TERRITORY degenerate foliage");
+        return float(std::sqrt(squared/(5.*area)));
+    };
+    return std::max(rms(reference,proxy),rms(proxy,reference));
+}
+}
+
+WorldObject BuildTerritoryCrownBlock(SceneData& scene,uint32_t material,
+                                    std::span<const TerritoryCrown> crowns,unsigned cardsPerCrown){
+    auto part=AppendGeometry(scene,CookMesh(TerritoryCrownGeometry(crowns,cardsPerCrown)),material);
     part.flags|=OASIS_INSTANCE_TERRITORY_CROWN;
     part.tileLayer=ExpansionCanopyTileLayer;
     return part;
+}
+
+Mg2TerritoryTreeLevels BuildTerritoryTreeLevels(SceneData& scene,
+        const std::array<WorldObject,2>& original,const TerritoryCrown& crown,const FarCanopySources& farSources){
+    Mg2TerritoryTreeLevels levels{};
+    for(auto& parts:levels.parts)for(auto& part:parts)part.mesh=Invalid;
+    const auto& assembly=scene.canopy.assemblies.at(2u);
+    const auto cardsFor=[&](uint32_t mesh){
+        const auto& r=scene.meshes.ranges.at(mesh);
+        return TerritoryCards(std::span<const Vertex>(scene.meshes.vertices).subspan(r.firstVertex,r.vertexCount));
+    };
+    const auto reference=cardsFor(original[1].mesh);
+    const double area=Mg2Canopy::Area(reference);
+    float omittedWood=0.f,canonicalWood=0.f;
+    for(const auto& p:assembly.placements){
+        const auto& part=scene.canopy.parts.at(p.part);
+        if(!part.sides)continue;
+        const float radius=std::max(p.radius0,p.radius1);
+        omittedWood=std::max(omittedWood,2.f*radius);
+        canonicalWood=std::max(canonicalWood,RingSagitta(radius,SourceWoodSides(part)));
+    }
+    for(unsigned level=0;level<Mg2TerritoryBlockLevels;++level){
+        const auto proxy=TerritoryCrownGeometry(std::span<const TerritoryCrown>(&crown,1),level+1u);
+        levels.error[level]=std::max(omittedWood,TerritoryFoliageError(reference,TerritoryCards(proxy.vertices)));
+    }
+    auto trunkSource=CookStructuralBark(scene.canopy,assembly,BarkReduction::Trunk);
+    auto reducedSource=CookStructuralBark(scene.canopy,assembly,BarkReduction::Rings);
+    auto trunk=AppendGeometry(scene,CookMesh({std::move(trunkSource.vertices),std::move(trunkSource.indices)}),
+                              original[0].material);
+    auto reduced=AppendGeometry(scene,CookMesh({std::move(reducedSource.vertices),std::move(reducedSource.indices)}),
+                                original[0].material);
+    auto fineGeometry=CookAssembly(DetailedWoodSource(scene.canopy,4u),assembly);
+    auto fine=AppendGeometry(scene,CookMesh(std::move(fineGeometry.bark)),original[0].material);
+    for(auto* part:{&trunk,&reduced,&fine}){
+        part->flags|=OASIS_INSTANCE_METRIC_BARK;
+        part->tileLayer=ExpansionCanopyTileLayer;
+    }
+    constexpr std::array<unsigned,3> countIndices{3u,5u,7u};
+    for(unsigned i=0;i<countIndices.size();++i){
+        const unsigned level=Mg2TerritoryBlockLevels+i,count=countIndices[i];
+        const double width=std::sqrt(area/double(CanopyFoliagePolicy::Counts[count]));
+        const auto& sizes=CanopyFoliagePolicy::Sizes;
+        const auto closest=std::min_element(sizes.begin(),sizes.end(),[=](float a,float b){
+            return std::abs(std::log(a/width))<std::abs(std::log(b/width));
+        });
+        const auto proxy=farSources.parts[2u][count][size_t(closest-sizes.begin())];
+        levels.parts[level][1]=proxy;
+        const float leafError=TerritoryFoliageError(reference,cardsFor(proxy.mesh));
+        if(i==1u)levels.parts[level][0]=trunk;
+        if(i==2u)levels.parts[level][0]=reduced;
+        const float woodError=i==0u?omittedWood:(i==1u?trunkSource.error:reducedSource.error)+canonicalWood;
+        levels.error[level]=std::max(leafError,woodError);
+    }
+    levels.parts[5u]={reduced,original[1]};
+    levels.parts[6u]=original;
+    levels.parts[7u]={fine,original[1]};
+    levels.error[5u]=reducedSource.error+canonicalWood;
+    levels.error[6u]=canonicalWood;
+    for(uint32_t level=Mg2TerritoryLevels-1u;level>0u;--level)
+        levels.error[level-1u]=std::max(levels.error[level-1u],levels.error[level]);
+    return levels;
 }
 FernCoverSources BuildFernCoverSources(SceneData& scene){
     FernCoverSources result{};

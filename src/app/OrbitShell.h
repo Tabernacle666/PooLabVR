@@ -288,12 +288,14 @@ inline constexpr Root roots[]={{"PERFORMANCE",perfGroups,Dial},{"GRAPHICS",graph
 class Shell {
     unsigned level_{1},root_{},group_{},cursor_{},view_{};
     std::array<unsigned,2> hapticCounts_{};
+    bool territoryReview_{};
 public:
     unsigned Level()const{return level_;}
     bool HapticLeaf()const{return level_==3&&root_==8u;}
     bool IsHapticActions()const{return HapticLeaf()&&group_==1u;}
     bool IsHapticOutput()const{return HapticLeaf()&&group_==2u;}
     void SetHapticCounts(unsigned p,unsigned a){hapticCounts_={p,a};if(HapticLeaf())cursor_=std::min(cursor_,Count()?Count()-1:0u);}
+    void SetTerritoryReview(){territoryReview_=true;}
     void SelectHapticRow(unsigned row){if(HapticLeaf())cursor_=std::min(row,Count()?Count()-1:0u);}
     unsigned RootIndex()const{return level_==1?cursor_:root_;}
     const Root& CurrentRoot()const{return roots[RootIndex()];}
@@ -322,7 +324,10 @@ public:
         return CurrentRoot().visual;
     }
     unsigned ViewCount()const{
-        if(const auto* e=CurrentEntry();e&&(e->feature==F::ForestAltitudeRatio||e->feature==F::Mg2PixelError))return 6u;
+        if(const auto* e=CurrentEntry()){
+            if(e->feature==F::Mg2PixelError)return territoryReview_?7u:6u;
+            if(e->feature==F::ForestAltitudeRatio)return 6u;
+        }
         return HapticLeaf()?(IsHapticActions()||IsHapticOutput()?1u:17u):RootIndex()==6u?4u:RootIndex()==5u?2u:Kind()==Dial||Kind()==Graph?2u:RootIndex()==1u?3u:2u; // Views are context-owned; no hardcoded global AUX cycle.
     }
     const char* Label(unsigned i)const{

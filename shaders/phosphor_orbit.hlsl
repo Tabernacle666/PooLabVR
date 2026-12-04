@@ -1,3 +1,5 @@
+#include "../src/core/GpuInstanceVisual.h"
+
 cbuffer OrbitFrame : register(b0) {
     row_major float4x4 viewProjection[4];
     float4 localEye[4];
@@ -647,9 +649,36 @@ float3 Hologram(float2 uv){
         // Dedicated review display; do not blend the legacy printed FPS
         // plate, menu, editor panel or telemetry labels under these values.
         float3 c=float3(.007f,.025f,.016f);
+        if((shellContext.z&0x40000000u)!=0u){
+            c+=phosphor*Word(p,float2(12,10),shellInfo[0],1.8f);
+            c+=amber*(Word(p,float2(12,41),shellInfo[1],1.25f)+
+                      Number(p,float2(115,41),shellVehiclePoints[0].z,1.5f,1u,false));
+            c+=phosphor*Word(p,float2(218,41),shellInfo[2],1.25f);
+            if(shellVehiclePoints[1].x>0.f)
+                c+=phosphor*Number(p,float2(300,41),shellVehiclePoints[1].x,1.5f,1u,false);
+            else
+                c+=phosphor*Word(p,float2(300,41),uint4(0x4954414eu,0x46u,0,0),1.25f);
+            c+=phosphor*Word(p,float2(406,41),uint4(0x434f4c42u,0x43412053u,0x53464954u,0),1.25f);
+            const float3 colors[8]={OASIS_TERRITORY_PALETTE};
+            [unroll]for(uint i=0;i<8u;++i){
+                const float2 origin=float2(12.f+294.f*(i/4u),82.f+44.f*(i%4u));
+                const float2 offset=abs(p-origin-float2(9,8));
+                c+=colors[i]*float(all(offset<float2(9,8)));
+                c+=phosphor*Word(p,origin+float2(27,0),shellRows[i],1.25f);
+                const uint4 count=i<4u?graphicsText[i&3u]:shellRight[i&3u];
+                c+=colors[i]*Word(p,origin+float2(183,0),count,1.5f);
+            }
+            c+=phosphor*Word(p,float2(12,285),shellInfo[3],1.2f);
+            return saturate(c);
+        }
         c+=phosphor*Word(p,float2(12,10),uint4(0x2032474du,0x52524554u,0x524f5449u,0x59u),1.65f);
-        c+=amber*Number(p,float2(436,10),shellVehiclePoints[0].z,1.65f,1u,false);
-        c+=amber*Word(p,float2(480,10),uint4(0x5850u,0x0u,0x0u,0x0u),1.65f);
+        c+=amber*(Word(p,float2(302,10),uint4(0x4d4544u,0,0,0),1.25f)+
+                  Number(p,float2(346,10),shellVehiclePoints[0].z,1.5f,1u,false));
+        c+=phosphor*Word(p,float2(435,10),uint4(0x425550u,0,0,0),1.25f);
+        if(shellVehiclePoints[1].x>0.f)
+            c+=phosphor*Number(p,float2(479,10),shellVehiclePoints[1].x,1.5f,1u,false);
+        else
+            c+=phosphor*Word(p,float2(479,10),uint4(0x4954414eu,0x46u,0,0),1.25f);
         [unroll]for(uint i=0;i<4u;++i)
             c+=phosphor*Word(p,float2(12+146*i,38),graphicsText[i],1.2f);
         c+=phosphor*Word(p,float2(12,66),uint4(0x20555043u,0x534du,0x0u,0x0u),1.3f);
@@ -668,7 +697,7 @@ float3 Hologram(float2 uv){
                          Word(p,float2(318,y),shellInfo[row],1.45f)+
                          Word(p,float2(455,y),shellRight[row],1.45f));
         }
-        c+=phosphor*.75f*Word(p,float2(12,285),uint4(0x20585541u,0x20462d42u,0x41544544u,0x534c49u),1.2f);
+        c+=phosphor*.75f*Word(p,float2(12,285),uint4(0x20585541u,0x494e2047u,0x55414556u,0x58u),1.2f);
         return saturate(c);
     }
     const float green=metrics.y;

@@ -54,7 +54,8 @@ struct Mg2GpuNode {
 struct Mg2GpuInstance {
     uint32_t first,count,structuralFirst,structuralCount;
     uint32_t outputOffset,eyeCount,visible,previousCluster;
-    uint32_t nodeRoot,nodeEnd,pad0{},pad1{};
+    uint32_t nodeRoot,nodeEnd;
+    float demandScale{},errorPixels{};
     struct Eye { XMFLOAT4 positionFocal,motionNear; };
     std::array<Eye,RuntimeConfig::MaxViews> eyes{};
 };
@@ -64,7 +65,9 @@ static_assert(sizeof(Mg2GpuPage)==48&&sizeof(Mg2GpuCluster)==16&&sizeof(Mg2GpuNo
 struct Mg2GpuRegistryEntry {
     Mg2InstanceRoute key{};
     uint32_t first{},count{},structuralFirst{},structuralCount{};
-    uint32_t nodeRoot{},nodeEnd{},pad0{},pad1{};
+    uint32_t nodeRoot{},nodeEnd{};
+    float territoryPixels{}; // Budget left by the family cut.
+    uint32_t hasTerritoryBudget{};
     XMFLOAT4 rootRadius{},rotation{},scale{};
 };
 static_assert(sizeof(Mg2GpuRegistryEntry)==96);

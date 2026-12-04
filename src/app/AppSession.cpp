@@ -2349,6 +2349,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(mg2Review){
             building->InstallMg2Survey(scene,world,betaSpawn->p);
             terrFlora->InstallMg2Territory(scene,world,*building,[]{MarkDiagnosticStartupProgress();});
+            contributions.territoryWorld=&world;
         }
         else terrFlora->UpdateFreeplay(world,*building,betaSpawn->p);
     }

@@ -14,7 +14,8 @@ struct Eye { float4 positionFocal,motionNear; };
 struct Instance {
     uint first,count,structuralFirst,structuralCount;
     uint outputOffset,eyeCount,visible,previousCluster;
-    uint nodeRoot,nodeEnd,pad0,pad1; // pad0 stores the GPU-only demand scale (float bits).
+    uint nodeRoot,nodeEnd;
+    float demandScale,errorPixels;
     Eye eyes[4];
 };
 StructuredBuffer<Page> Pages : register(t0);
@@ -25,7 +26,9 @@ StructuredBuffer<LodNode> Nodes : register(t4);
 struct RegistryEntry {
     uint4 key;
     uint first,count,structuralFirst,structuralCount;
-    uint nodeRoot,nodeEnd,pad0,pad1;
+    uint nodeRoot,nodeEnd;
+    float territoryPixels;
+    uint hasTerritoryBudget;
     float4 rootRadius,rotation,scale;
 };
 struct CameraEye { float4 planes[6]; float4 positionFocal,motionNear; };
@@ -33,6 +36,13 @@ StructuredBuffer<RegistryEntry> Registry : register(t5);
 StructuredBuffer<uint4> PriorRoutes : register(t6);
 StructuredBuffer<uint> PriorFirst : register(t7);
 StructuredBuffer<CameraEye> Cameras : register(t8);
+struct TerritoryNode {
+    float4 lo,hi;
+    float4 error[2];
+    uint parent;
+    uint3 reserved;
+};
+StructuredBuffer<TerritoryNode> Territory : register(t9);
 RWStructuredBuffer<Instance> Prepared : register(u3);
 RWStructuredBuffer<uint> Scratch : register(u0);
 RWStructuredBuffer<uint> HashTable : register(u1);
@@ -51,7 +61,50 @@ uint GroupIndex(uint3 group){return group.x+group.y*DispatchWidth;}
 static const float IndirectErrorScale=2.0;
 static const float AnticipationGuard=0.25; // normalized side-plane separation
 static const float IndirectTransition=0.5;
-float DemandError(Instance inst){return ErrorPixels*asfloat(inst.pad0);}
+float DemandError(Instance inst){return inst.errorPixels*inst.demandScale;}
+float TerritoryPixelScale(TerritoryNode node){
+    float result=0.0;
+    for(uint eye=0;eye<EyeCount;++eye){
+        CameraEye v=Cameras[eye];
+        const float3 begin=v.positionFocal.xyz,end=begin+v.motionNear.xyz;
+        const float3 separation=max(max(node.lo.xyz-max(begin,end),min(begin,end)-node.hi.xyz),0.0);
+        // The swept AABB contains the eye path. Its distance lower-bounds
+        // the depth over the same prediction interval as the per-mesh cut.
+        const float depth=max(length(separation),v.motionNear.w);
+        result=max(result,v.positionFocal.w/depth);
+    }
+    return result;
+}
+float TerritoryError(TerritoryNode node,uint level){
+    return node.error[level/4u][level%4u];
+}
+[numthreads(64,1,1)]
+void Mg2SelectTerritory(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
+    const uint index=GroupIndex(group)*64u+lane;
+    if(index>=InstanceCount)return;
+    const TerritoryNode node=Territory[index];
+    const bool root=node.parent==Invalid;
+    uint selected=Invalid;
+    float remaining=0.0;
+    bool visit=true;
+    if(!root){
+        const TerritoryNode parent=Territory[node.parent];
+        visit=TerritoryError(parent,1u)*TerritoryPixelScale(parent)>ErrorPixels;
+    }
+    if(visit){
+        const float scale=TerritoryPixelScale(node);
+        const uint first=root?0u:2u,end=root?2u:8u;
+        for(uint level=first;level<end;++level){
+            const float error=TerritoryError(node,level)*scale;
+            if(error<=ErrorPixels){
+                selected=level;remaining=ErrorPixels-error;
+                break;
+            }
+        }
+    }
+    Output[index*2u]=selected;
+    Output[index*2u+1u]=asuint(remaining);
+}
 // A21: every LOD consumer uses the same swept-eye distance over the
 // existing publication prediction interval. A stationary eye reduces to
 // the original point metric. The closest point may be inside the segment,
@@ -174,7 +227,8 @@ void Mg2PrepareMain(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
         inst.eyes[eye].positionFocal=float4(RotateToLocal(c.positionFocal.xyz-r.rootRadius.xyz,r.rotation)/scale,c.positionFocal.w*hi/lo);
         inst.eyes[eye].motionNear=float4(RotateToLocal(c.motionNear.xyz,r.rotation)/scale,c.motionNear.w/lo);
     }
-    inst.pad0=asuint(demandScale);
+    inst.demandScale=r.hasTerritoryBudget!=0u?1.0:demandScale;
+    inst.errorPixels=r.hasTerritoryBudget!=0u?r.territoryPixels:ErrorPixels;
     // Keep the existing structural foliage policy; off-screen rays use
     // the ordinary DAG rather than newly opting into optical aggregation.
     inst.previousCluster=inst.visible!=0&&inst.structuralCount!=0?PreviousCluster(r.key):Invalid;
@@ -252,7 +306,7 @@ void Mg2SelectMain(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
                 Page p=Pages[pIndex];
                 if(p.triangles>=triangles||p.clusterCount>selected)continue;
                 bool retained=p.firstId==inst.previousCluster;
-                float budget=ErrorPixels*(p.opaque!=0?1.0:0.5)*(retained?1.0:0.8);
+                float budget=inst.errorPixels*(p.opaque!=0?1.0:0.5)*(retained?1.0:0.8);
                 if(StructuralError(p,inst)<=budget){
                     best=pIndex+1u;triangles=p.triangles;selected=p.clusterCount;
                 }

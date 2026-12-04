@@ -46,3 +46,24 @@ Sur le toit: vert continu sur 360°, immeubles lisibles, 1.1/2.0 modifie le cut 
 - Remove shuttle instantiation, contact climbing, feedback/audio, imported office worktop payload and mounted desk/table proxies from this review. Normal BETA retains its behavior. Existing architecture/terrain/forest remain.
 - AUX A dedicated view: world XYZ and datum altitude in metres, CPU render/GPU queue-max/frame ms, actual published MG2 BLAS entries, selected generation cluster references, TLAS or PTLAS slots, selected MG2 triangles. Current, session maximum and signed net change per elapsed second. Cluster references are not unique CLAS allocations; ray slots are not a count of TLAS objects. AUX B-F remain available.
 - **Unfinished**: collective parent to original tree mesh/wood hierarchy. Current source remains TERRITORY-02 OMM. No forced 500m boundary, no dual overlapping forest, no invented error. Existing immutable mesh-local DAG requires extension to shared transformed child meshes and mixed material routing; do not expand all original tree vertices per specimen. Windows/VR verification pending.
+
+## TERRITORY-03B — familles et revue de huit niveaux
+
+Les deux parents collectifs couvrent chacun un bloc de 250 m. Le raffinement ouvre les sous-blocs de 50 m et enregistre auprès de MG2 les instances du niveau retenu. Le bois et le feuillage réutilisent leurs meshes et matériaux partagés. Les tailles des blocs définissent la granularité du remplacement. Le seuil de sélection s’exprime en pixels internes.
+
+| Niveau | Couleur | Source |
+| --- | --- | --- |
+| 0 | Bleu | Une carte horizontale au sommet de chaque couronne |
+| 1 | Cyan | OMM TERRITORY-02, deux cartes par couronne |
+| 2 | Vert | Huit cartes par arbre |
+| 3 | Vert lime | 32 cartes, tronc et racines |
+| 4 | Jaune | 128 cartes et bois à sections réduites |
+| 5 | Orange | Feuillage original et bois à sections réduites |
+| 6 | Magenta | Bois et feuillage de la forêt originale |
+| 7 | Violet | Même feuillage et deux fois plus d’échantillons angulaires sur le bois |
+
+La mesure des couronnes utilise une distance géométrique RMS symétrique, échantillonnée sur les cartes et pondérée par leur aire. Le bois omis contribue par sa largeur et le bois simplifié par l’écart de ses sections. Ces valeurs donnent une estimation géométrique. La couverture alpha et les occultations se jugent dans la scène. MG2 projette l’erreur sur les vues stéréo et réserve au raffinement des meshes le budget de pixels restant.
+
+Dans `run.bat beta sun mg2`, AUX A conserve les mesures et affiche le seuil demandé et le seuil publié. AUX G donne le nombre exact de blocs publiés pour chaque couleur, y compris les blocs conservés pour les rayons. Au démarrage, la source native est le niveau 1. Dès qu’une génération MG2 est prête, les remplacements résidentiels et les routes MG2 sont appliqués dans la même publication pour le rendu, les ombres et les rayons.
+
+Les huit erreurs sont distinctes sur le modèle de feuillu de la revue. Le shader de sélection a été exécuté sur Vulkan logiciel aux deux seuils avec vérification de la stéréo et de l’exclusivité parent-enfants. Le test du registre a validé l’aller-retour entre un parent et des enfants à niveaux mixtes. La compilation complète avec MSVC, la réception visuelle sur Quest et la mesure de frametime restent à faire.

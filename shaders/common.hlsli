@@ -666,6 +666,12 @@ uint ForestGreenHash(uint x){
 }
 float ForestGreenUnit(uint x){return float(ForestGreenHash(x)&0xffffffu)/16777216.f;}
 float3 ForestGreenFactor(GpuInstance inst,float3 p,float2 pigment=float2(0.f,0.f)){
+    // A negative value encodes an albedo overlay for the TERRITORY review.
+    // It uses the same vertex payload as the ordinary multiplicative tint.
+    if((inst.flags&OASIS_INSTANCE_TERRITORY_COLOR)!=0u){
+        const float3 colors[8]={OASIS_TERRITORY_PALETTE};
+        return -colors[(inst.flags>>OASIS_TERRITORY_COLOR_SHIFT)&7u];
+    }
     const uint excluded=OASIS_INSTANCE_METRIC_BARK|OASIS_INSTANCE_FOREST_INSECTS|OASIS_INSTANCE_LOD_VEGETATION;
     [branch]if(forestGreen.x<=0.f||(inst.flags&OASIS_INSTANCE_FOREST)==0u||(inst.flags&excluded)!=0u)
         return float3(1.f,1.f,1.f);
@@ -693,6 +699,9 @@ float3 AuthorColor(Surface material,float3 base){
     base*=material.tintGamma.rgb;
     if(material.tintGamma.w!=1.f)base=pow(max(base,0.f),rcp(material.tintGamma.w));
     return base;
+}
+float3 ApplyForestTint(float3 base,float3 tint){
+    return tint.x<0.f?lerp(base,-tint,.90f):base*tint;
 }
 float AuthorRoughness(Surface material,float roughness,float2 uv,bool explicitLod,float lod=0.f){
     if(material.roughnessOverride!=0xffffffffu){

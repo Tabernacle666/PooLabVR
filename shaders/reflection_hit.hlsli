@@ -96,7 +96,7 @@ float3 ReflectedSurfaceRadiance(uint material,Vertex a,Vertex b,Vertex c,float2 
     float roughness=s.colorRoughness.w,metal=s.emissionMetallic.w;
     float surfaceAo=1.;
     if(s.albedo!=0xffffffff)base*=SampleReflectedMaterial(s.albedo,s,0u,uv0,uv1,a,b,c,footprint).rgb;
-    base=AuthorColor(s,base)*forestTint;
+    base=ApplyForestTint(AuthorColor(s,base),forestTint);
     if(s.metalRough!=0xffffffff) {
         float4 properties=SampleReflectedMaterial(s.metalRough,s,2u,uv0,uv1,a,b,c,footprint);
         roughness*=properties.g;metal*=properties.b;

@@ -16,6 +16,11 @@
 // LOD-00 diagnostic flag is added only to floor/understory instances at install.
 #define OASIS_INSTANCE_LOD_VEGETATION (1u << 24u)
 #define OASIS_INSTANCE_TERRITORY_CROWN (1u << 25u)
+#define OASIS_INSTANCE_TERRITORY_COLOR (1u << 26u)
+#define OASIS_TERRITORY_COLOR_SHIFT 27u
+#define OASIS_TERRITORY_PALETTE \
+    float3(.37f,.55f,.97f),float3(.16f,.93f,.89f),float3(.15f,.83f,.33f),float3(.66f,.97f,.16f), \
+    float3(1.f,.81f,.12f),float3(1.f,.41f,.10f),float3(.96f,.19f,.65f),float3(.77f,.44f,1.f)
 #define OASIS_LOD_DIAGNOSTIC_MASK 16u
 #define OASIS_PRISM_CATEGORY(flags) (((flags)&OASIS_INSTANCE_FOREST)!=0u?((((flags)&(OASIS_INSTANCE_LOD_VEGETATION|OASIS_INSTANCE_FOREST_INSECTS))!=0u)?8u:1u):(((flags)&OASIS_INSTANCE_BUILDING)!=0u?2u:4u))
 #define OASIS_PRISM_VISIBLE(mask,category) ((mask)==0u||(((mask)&OASIS_LOD_DIAGNOSTIC_MASK)!=0u?((mask)&(category))!=0u:((mask)&((category)==8u?1u:(category)))!=0u))

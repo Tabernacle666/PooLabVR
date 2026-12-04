@@ -1052,7 +1052,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
 #elif (OASIS_MATERIAL_MASK & 1)
     {float4 color=SampleMaterial(s.albedo,s,0,surfaceUV,i.uv1);base*=color.rgb;alpha*=color.a;}
 #endif
-    base=AuthorColor(s,base)*i.forestTint;
+    base=ApplyForestTint(AuthorColor(s,base),i.forestTint);
     if(s.extra.y==1u){
         // POM modifies material appearance, not the depth silhouette.
         // Ordinary foliage and other cutouts reuse the existing albedo sample.
