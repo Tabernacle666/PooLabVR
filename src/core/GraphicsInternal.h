@@ -187,7 +187,7 @@ struct LightBvhNode {
 };
 static_assert(sizeof(LightBvhNode)==32);
 struct RenderPassPlan {
-    bool occlusion{},depthHierarchy{},clusteredLights{},reflections{},shadowAtlas{},rayQueries{},rayWork{};
+    bool occlusion{},depthHierarchy{},clusteredLights{},reflections{},shadowAtlas{},rayQueries{},rayWork{},rayMapWork{};
 };
 inline bool SurfaceMayReflect(const Surface& s,uint32_t quality){
     if(s.opticalPolicy.x<.5f||s.extra.w==1u)return false;
@@ -563,15 +563,46 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         void Reset(){resource.Reset();blocks.clear();}
     } forestSourcePool;
     struct ForestTerritoryInstances {
-        struct Location {uint64_t identity;const GpuResidentTile* tile;uint32_t index;};
+        struct Catalogue {
+            struct Identity {uint64_t id;uint32_t family,count;};
+            std::vector<Identity> identities;
+            std::map<GpuTileKey,uint32_t> families;
+            uint32_t category{};
+            explicit Catalogue(const Mg2Territory&);
+        };
+        static constexpr uint32_t TilesPerPage=64u;
+        using TilePage=std::array<std::shared_ptr<const GpuResidentTile>,TilesPerPage>;
+        std::shared_ptr<const Catalogue> catalogue;
         std::vector<uint32_t> levels;
-        std::map<GpuTileKey,std::shared_ptr<const GpuResidentTile>> tiles;
+        std::vector<std::shared_ptr<const TilePage>> pages;
         std::map<uint32_t,uint32_t> materials;
-        std::vector<Location> locations;
-        uint32_t count{};
+        uint32_t count{},tileCount{};
+        bool native{};
         static std::shared_ptr<const ForestTerritoryInstances> Build(const Mg2Territory&,
-            const Mg2TerritoryCut&,const std::shared_ptr<const ForestTerritoryInstances>& previous);
+            const Mg2TerritoryCut&,const std::shared_ptr<const ForestTerritoryInstances>& previous,
+            bool native=false);
+        const GpuResidentTile* Tile(uint32_t family)const;
+        const GpuResidentTile* Tile(GpuTileKey key)const;
         const GpuResidentTile* Find(uint64_t identity,uint32_t& index)const;
+        template<class Visit> void ForTiles(Visit&& visit)const{
+            for(const auto& page:pages)if(page)
+                for(const auto& tile:*page)if(tile)visit(*tile);
+        }
+    };
+    using RaySlotOwner=std::array<uint64_t,4>;
+    struct RayMapSegment {
+        uint32_t compactFirst{},count{},renderFirst{};
+        RaySlotOwner owner{};
+        uint32_t sourceFirst{};
+        uint64_t topology{};
+        bool operator==(const RayMapSegment&)const=default;
+    };
+    struct TerritoryRayLayout {
+        struct Range {GpuTileKey key;uint32_t slot,count;const GpuResidentTile* tile;};
+        std::shared_ptr<const ForestTerritoryInstances> instances;
+        std::vector<Range> byKey;
+        // Render ordinals here are relative to the territory's frame base.
+        std::vector<RayMapSegment> bySlot;
     };
     struct ForestGeneration {
         std::map<std::pair<uint32_t,uint32_t>,ForestClasEntry> clasCache;
@@ -606,6 +637,8 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         std::shared_ptr<const ForestTerritoryInstances> territory;
         std::array<uint32_t,Mg2TerritoryLevels> territoryBlocks{};
         float territoryErrorPixels{};
+        uint32_t lodSelectionMask{};
+        bool territoryExcluded{};
         std::array<uint32_t,9> architecturalLevels{};
         Commands commands;
         ComPtr<ID3D12Resource> buildReadback;
@@ -662,6 +695,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         int64_t requestedAt{};
         Mg2LodCut cut;
         std::optional<Mg2TerritoryGpuCatalog> territoryCatalog;
+        Mg2SelectionScratch decodeScratch;
         bool requested{};
     } forestSelection;
     struct ForestBuildWork {
@@ -689,7 +723,10 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     std::array<ComPtr<ID3D12Resource>,4> forestSelectTerritory;
     uint64_t forestSelectPriorSerial{};
     std::shared_ptr<const Mg2Territory> forestTerritory;
-    std::shared_ptr<const ForestTerritoryInstances> forestNativeTerritory;
+    std::shared_ptr<const ForestTerritoryInstances> forestNativeTerritory,forestShadowTerritory;
+    std::shared_ptr<ForestGeneration> forestShadowGeneration;
+    uint32_t ForestLodMask()const;
+    bool ForestTerritoryExcluded(uint32_t mask)const;
     void UploadForestSelectionCamera(const ForestSelectionWork&);
     void DispatchForestSelection(ForestSelectionWork&,Mg2SelectionCapacity,std::span<uint32_t>,float);
     std::vector<Mg2ForestPart> forestParts;
@@ -732,7 +769,8 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     bool UploadForestPages(const Mg2LodCut&,ForestPreparedGeneration&,ForestGeneration&,ForestBuildWork&);
     bool ValidateForestGeneration(ForestGeneration&,ForestBuildWork&);
     static void MatchForestShadowVariants(ForestGeneration&,const ForestGeneration*);
-    void InvalidateForestShadows(Frame&,const GpuSceneCache*,const ForestGeneration*,const ForestGeneration*);
+    void InvalidateForestShadows(Frame&,const GpuSceneCache*,const ForestGeneration*,const ForestGeneration*,
+        const ForestTerritoryInstances* oldTerritory=nullptr,const ForestTerritoryInstances* newTerritory=nullptr);
     struct RoomProbeSlot {uint64_t key{};bool ready{};};
     struct RoomProbeUpdate {
         uint32_t ready{},dispatchCount{};
@@ -1019,8 +1057,8 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     struct Frame {
         std::shared_ptr<ForestGeneration> forestRaster,forestTlas,forestPreviousTlas;
         std::shared_ptr<const ForestTerritoryInstances> territoryRaster,territoryTlas;
-        struct TerritoryRayRange {GpuTileKey key;uint32_t slot,count;const GpuResidentTile* tile;};
-        std::vector<TerritoryRayRange> territoryRayRanges,committedTerritoryRayRanges;
+        std::shared_ptr<const TerritoryRayLayout> territoryRayLayout,committedTerritoryRayLayout;
+        uint32_t territoryRayBase{},rayMapSlots{};
         bool forestRayReset{};
         uint32_t lodRayMask{15u};
         ComPtr<ID3D12Resource> forestDrawReadback,forestRayProofReadback;
@@ -1093,12 +1131,10 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         Commands dlssEvaluation;
         std::array<std::vector<std::unique_ptr<Commands>>,GraphQueueCount> batchCommands;std::array<UINT64,GraphQueueCount> queueFences{};UINT64 fenceValue{},base{},bump{};std::shared_ptr<UploadGeneration> uploadGeneration;Constants* constants{};std::vector<GpuInstance> cpuObjects;GpuInstance* objects{};UINT64 constantsOffset{},objectsOffset{};
         uint32_t cpuCount{},dynamicCount{},snapshotCount{},residentCount{},rayInstanceCount{},rayMapCapacity{};
-        struct RayMapSegment {
-            uint32_t compactFirst{},count{},renderFirst{};
-            bool operator==(const RayMapSegment&)const=default;
-        };
         std::vector<RayMapSegment> rayMapSegments,committedRayMapSegments,dirtyRayMapSegments;
-        bool rayMapBuild{};
+        std::vector<RayMapSegment> ordinaryRayRanges,nextOrdinaryRayRanges,orderedOrdinaryRayRanges;
+        std::vector<GpuRayDirtyRange> rayBindingDirty;
+        bool rayMapBuild{},rayMapCommitPending{};
         DescriptorHandle rayUAV,rayMapSRV,rayMapUAV,blasAddressesSRV,opaqueOrderSRV,residentWorkSRV;
         ComPtr<ID3D12Resource> blasAddresses,rayDescriptors,rayInstanceMap;
         ComPtr<ID3D12Resource> ptlasWriteArgs;
@@ -1148,8 +1184,10 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     struct RayPublicationRange {uint32_t compactFirst{},count{},renderFirst{};};
     std::vector<RayPublicationRange> rayPublicationRanges;
     struct RaySlotLease {uint32_t first{},capacity{};};
-    using RaySlotOwner=std::array<uint64_t,4>;
     std::map<RaySlotOwner,RaySlotLease> raySlotLeases;
+    std::shared_ptr<const TerritoryRayLayout> residentTerritoryRayLayout;
+    std::shared_ptr<const TerritoryRayLayout> PrepareTerritoryRayLayout(
+        const std::shared_ptr<const ForestTerritoryInstances>&);
     uint32_t raySlotCount{};
     uint32_t ReserveRaySlots(const RaySlotOwner&,uint32_t count);
     std::vector<std::shared_ptr<GpuDomain>> externalDomains;std::vector<GpuDomain*> domainRegistry;bool domainServicesReady{};

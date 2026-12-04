@@ -56,12 +56,13 @@ cbuffer Settings : register(b0) {
     float ErrorPixels; uint OrdinaryCount,DispatchWidth,RouteCapacity,OutputWords;
     uint ScratchWords,PriorVariants,EyeCount;
     uint FamilyCount,RootCount,LevelMask,TerminalLevel;
+    uint TerritoryExcluded;
 };
 static const uint Invalid=0xffffffffu;
 static const uint TerritorySourceBit=0x80000000u;
-static const uint HeaderWords=9u,RouteWords=4u,MaxDispatchWidth=65535u;
+static const uint HeaderWords=10u,RouteWords=4u,MaxDispatchWidth=65535u;
 static const uint OutputUsed=0u,OutputRoutes=4u,OutputFailure=5u,OutputHashMask=6u;
-static const uint VisitedHigh=7u,PrunedHigh=8u;
+static const uint VisitedHigh=7u,PrunedHigh=8u,Excluded=9u;
 groupshared uint TriangleSums[64],ClusterSums[64];
 groupshared uint Cursor,ActivePage,ParentLevel;
 uint WordCount(uint count){return count/32u+uint(count%32u!=0);}
@@ -132,7 +133,7 @@ void StoreRoute(uint index,uint source,uint tree,float pixels){
 [numthreads(64,1,1)]
 void Mg2SelectTerritory(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     const uint root=group.x+group.y*DispatchWidth;
-    if(root>=RootCount)return;
+    if(TerritoryExcluded!=0u||root>=RootCount)return;
     const uint index=TerritoryRoots[root];
     const TerritoryNode node=Territory[index];
     if(lane==0u){
@@ -215,6 +216,7 @@ void Mg2SelectClear(){
     Output[VisitedHigh]=0;Output[PrunedHigh]=0;
     Output[OutputRoutes]=OrdinaryCount;
     Output[OutputFailure]=0;
+    Output[Excluded]=TerritoryExcluded;
     Scratch[ScratchWords]=0;
 }
 void WriteDispatch(uint offset,uint groups){

@@ -607,7 +607,9 @@ void DiagnosticLine(const char*) noexcept;
             f.instanceRanges.Reset();f.instanceRangeCapacity=2;f.worldInstanceCapacity=f.publishedInstanceCapacity=0;
             f.tileTransfers.clear();f.heldTileSources.clear();
             f.snapshotCount=f.residentCount=0;
-            f.rayMapSegments.clear();f.committedRayMapSegments.clear();
+            f.rayMapSegments.clear();f.committedRayMapSegments.clear();f.dirtyRayMapSegments.clear();
+            f.ordinaryRayRanges.clear();f.nextOrdinaryRayRanges.clear();f.orderedOrdinaryRayRanges.clear();f.rayBindingDirty.clear();
+            f.rayMapSlots=f.territoryRayBase=0;f.rayMapCommitPending=false;
             f.rayMapBuild=false;f.rayMapCapacity=0;f.rayInstanceCount=0;
             f.dynamicBLAS.clear();f.dynamicBlasBuilt.clear();f.dynamicGeometryRevision.clear();f.dynamicBlasRevision.clear();f.pendingDynamicRevision.clear();f.deformationWork.Reset();f.blasWork.Reset();f.dynamicScratchBytes=0;f.lastTlasCount=0;f.tlasBuilt=false;f.transparent.clear();f.transparentCount=0;f.cpuCount=0;f.dynamicCount=0;f.additionalCount=0;f.cpuObjects.clear();f.objects=nullptr;
         }

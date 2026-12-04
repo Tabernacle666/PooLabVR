@@ -14,7 +14,7 @@ struct GpuRayDirtyRange { uint32_t first{}, count{}; };
 
 struct GpuRayPublicationState {
     uint64_t rayRevision{},sourceOwner{},sceneIdentity{};
-    uint32_t base{},capacity{},sourceBase{};
+    uint32_t base{},capacity{},sourceFirst{};
 };
 
 
@@ -35,7 +35,7 @@ public:
 
     std::span<const GpuRayDirtyRange> PendingCpu(uint32_t frameSlot) const;
     std::span<const uint32_t> PendingPublications(uint32_t frameSlot) const;
-    bool NeedsTlas(uint32_t frameSlot) const;
+    bool GeometryDirty(uint32_t frameSlot) const;
     void Commit(uint32_t frameSlot);
 
     uint32_t CpuCount() const noexcept { return uint32_t(keys_.size()); }
@@ -47,19 +47,12 @@ private:
         uint32_t bits[16]{};
         bool operator==(const Key&) const = default;
     };
-    struct TileSpan {
-        GpuTileKey key{};
-        uint32_t first{},count{};
-        uint64_t topologyGeneration{};
-        bool operator==(const TileSpan&) const = default;
-    };
     struct FrameState {
         std::vector<GpuRayDirtyRange> cpuDirty;
-        std::vector<TileSpan> tiles,stagedTiles;
         std::vector<GpuRayPublicationState> publications;
         std::vector<GpuRayPublicationState> stagedPublications;
         std::vector<uint32_t> publicationDirty;
-        bool cpuTopologyDirty{}, publicationTopologyDirty{}, geometryDirty{};
+        bool geometryDirty{};
     };
 
     uint32_t staticCount_{};

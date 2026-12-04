@@ -233,6 +233,7 @@ struct Mg2ClusterStatus {
     uint32_t publishedBlas{},publishedClusterRefs{}; // current MG2 geometry generation, not cumulative builds
     std::array<uint32_t,8> territoryBlocks{};
     float territoryErrorPixels{};
+    bool territoryExcluded{};
     // Last completed selection snapshot, not the currently published generation.
     uint32_t selectionEligible{},selectionRouted{};
     uint32_t clasBuilt{},clasReused{},clasDuplicate{},generationReusePublications{};

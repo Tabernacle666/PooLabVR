@@ -96,13 +96,11 @@ float Halton(uint32_t index,uint32_t base){
             PrepareForestPages(f,xr,tileCatalog,visible);
             forestStatus.traceForestMs=traceMs(start);
         };
-        std::shared_ptr<ForestGeneration> previousForest;
         f.territoryRaster.reset();
         if(forestTerritory){
             tileCatalog=fetchTileCatalog();
-            previousForest=forestResident;
             prepareForest(campusVisible);
-            if(campusVisible)
+            if(campusVisible&&!ForestTerritoryExcluded(ForestLodMask()))
                 f.territoryRaster=f.forestRaster?f.forestRaster->territory:forestNativeTerritory;
             if(f.territoryRaster){
                 // GPU stream bindings derive their ordinals from this count.
@@ -243,8 +241,12 @@ float Halton(uint32_t index,uint32_t base){
             visualFrame.lightCount=uint32_t(visualFrame.lights.size());
             PrepareLights(f,visualFrame,globalSun);
         }
-        if(forestTerritory&&coreSceneWork&&campusVisible)
-            InvalidateForestShadows(f,tileCatalog,previousForest.get(),f.forestRaster.get());
+        if(forestTerritory&&coreSceneWork){
+            InvalidateForestShadows(f,tileCatalog,forestShadowGeneration.get(),f.forestRaster.get(),
+                forestShadowTerritory.get(),f.territoryRaster.get());
+            forestShadowGeneration=f.forestRaster;
+            forestShadowTerritory=f.territoryRaster;
+        }
         f.instanceCount=meshDomain->TotalInstances();
         if(coreSceneWork) {
             EnsureInstances(f,sceneCache.StaticCount()+f.snapshotCount,f.cpuCount,f.instanceCount);
@@ -310,7 +312,7 @@ float Halton(uint32_t index,uint32_t base){
             std::snprintf(line,sizeof(line),
                 "gpu_startup_resident xr=%llu render=%llu tiles=%zu visible_tiles=%zu cpu_instances=%u buckets=%zu candidates=%llu mg2_raster=%u inside=%u pos=%.3f,%.3f,%.3f\r\n",
                 static_cast<unsigned long long>(outputFrame.input.frameId),static_cast<unsigned long long>(frameNumber),
-                (tileCatalog?tileCatalog->ResidentTiles().size():0u)+(f.territoryRaster?f.territoryRaster->tiles.size():0u),
+                (tileCatalog?tileCatalog->ResidentTiles().size():0u)+(f.territoryRaster?f.territoryRaster->tileCount:0u),
                 tileBatchDispatch.size(),f.cpuCount,residentBuckets.size(),
                 static_cast<unsigned long long>(candidates),unsigned(bool(f.forestRaster)),unsigned(xr.input.insideSphere),
                 xr.input.head.p.x,xr.input.head.p.y,xr.input.head.p.z);
@@ -354,7 +356,9 @@ float Halton(uint32_t index,uint32_t base){
         // Mask changes are diagnostic-only. Rebuild each frame slot's ray descriptors
         // before it can consume a different category set; keep memory leases intact.
         const uint32_t lodRayMask=(prismSceneMask&16u)?(prismSceneMask&15u):15u;
-        if(allowDxr&&coreSceneWork&&f.lodRayMask!=lodRayMask){f.tlasBuilt=false;f.forestRayReset=true;}
+        if(!forestTerritory&&allowDxr&&coreSceneWork&&f.lodRayMask!=lodRayMask){
+            f.tlasBuilt=false;f.forestRayReset=true;
+        }
         const auto rayTraceStart=traceClock();
         auto rayFrame=coreSceneWork&&allowDxr?PrepareRayScene(f,tileCatalog,frameSlot,campusVisible):RayFrameData{};
         forestStatus.traceRayMs=traceMs(rayTraceStart);
@@ -580,6 +584,7 @@ float Halton(uint32_t index,uint32_t base){
             // did not change while no ray tracing passes were active.
             passPlan.rayWork=(rayDirty||!f.tlasBuilt)&&
                 passPlan.rayQueries&&f.rayInstanceCount>0;
+            passPlan.rayMapWork=f.rayMapBuild&&passPlan.rayQueries&&f.rayInstanceCount>0;
         }
         const bool useLightBvh=coreSceneWork&&f.lightCount&&
             (passPlan.clusteredLights||temporalReflections||!externalDomains.empty());
@@ -1603,9 +1608,11 @@ float Halton(uint32_t index,uint32_t base){
                     useBuffer(publishedNode,resource,GraphMode::Write,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_SYNC_EXECUTE_INDIRECT,D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT);
             }
 
-            if(passPlan.rayWork){
-            auto computeNode=frameGraph.AddPass("DeformCull",GraphQueue::Compute,30,[&](const CompiledNode&,ID3D12GraphicsCommandList7* l){Bind(l,f,false);l->SetComputeRoot32BitConstants(1,4,params,0);if(passPlan.rayWork){
-                if(f.rayMapBuild){
+            if(passPlan.rayWork||passPlan.rayMapWork){
+            auto computeNode=frameGraph.AddPass("DeformCull",GraphQueue::Compute,30,[&](const CompiledNode&,ID3D12GraphicsCommandList7* l){
+                Bind(l,f,false);
+                l->SetComputeRoot32BitConstants(1,4,params,0);
+                if(passPlan.rayMapWork){
                     l->SetPipelineState(rayMapFillPSO.Get());
                     for(const auto& segment:f.dirtyRayMapSegments){
                         uint32_t mapArgs[4]{
@@ -1616,12 +1623,13 @@ float Halton(uint32_t index,uint32_t base){
                         l->Dispatch(std::min(groups,65535u),
                                     (groups+65534u)/65535u,1);
                     }
-                    BBarrier(l,f.rayInstanceMap.Get(),
+                    if(passPlan.rayWork)BBarrier(l,f.rayInstanceMap.Get(),
                         D3D12_BARRIER_SYNC_COMPUTE_SHADING,
                         D3D12_BARRIER_SYNC_COMPUTE_SHADING,
                         D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
                         D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
                 }
+                if(!passPlan.rayWork)return;
                 l->SetPipelineState(rayBuildPSO.Get());
                 const auto buildRanges=[&](const auto& ranges){
                     for(const auto& range:ranges){
@@ -1650,18 +1658,19 @@ float Halton(uint32_t index,uint32_t base){
                         packRanges(rayFrame.blasDirty,true);
                     }
                 }
-                l->SetComputeRoot32BitConstants(1,4,params,0);}});
-            if(passPlan.rayWork)useBuffer(computeNode,f.rayInstanceMap.Get(),
-                f.rayMapBuild?GraphMode::ReadWrite:GraphMode::Read,
+                l->SetComputeRoot32BitConstants(1,4,params,0);
+            });
+            useBuffer(computeNode,f.rayInstanceMap.Get(),
+                passPlan.rayMapWork?(passPlan.rayWork?GraphMode::ReadWrite:GraphMode::Write):GraphMode::Read,
                 D3D12_BARRIER_SYNC_COMPUTE_SHADING,
-                f.rayMapBuild?(D3D12_BARRIER_ACCESS_UNORDERED_ACCESS|
-                               D3D12_BARRIER_ACCESS_SHADER_RESOURCE):
-                              D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
+                passPlan.rayMapWork?(passPlan.rayWork?
+                    D3D12_BARRIER_ACCESS_UNORDERED_ACCESS|D3D12_BARRIER_ACCESS_SHADER_RESOURCE:
+                    D3D12_BARRIER_ACCESS_UNORDERED_ACCESS):D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
                 D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
             if(passPlan.rayWork)useBuffer(computeNode,materials.Get(),GraphMode::Read,
                 D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
                 D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
-            useTileSources(computeNode,D3D12_BARRIER_SYNC_COMPUTE_SHADING);
+            if(passPlan.rayWork)useTileSources(computeNode,D3D12_BARRIER_SYNC_COMPUTE_SHADING);
             if(passPlan.rayWork&&f.cpuCount)
                 useBuffer(computeNode,f.worldInstances.Get(),GraphMode::Read,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
             if(passPlan.rayWork&&f.instanceCount>f.cpuCount)
@@ -3556,7 +3565,7 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
 
         if(copyStatic)sceneCache.Commit(frameSlot);
 
-        if(allowDxr&&coreSceneWork&&(!rayDirty||passPlan.rayWork))rayScene.Commit(frameSlot);
+        if(passPlan.rayQueries&&(!rayDirty||passPlan.rayWork))rayScene.Commit(frameSlot);
         if(coreSceneWork)for(const auto& transfer:f.tileTransfers){
             if(transfer.territory){
                 const auto match=residentTerritoryGpu.find(transfer.key);
@@ -3574,19 +3583,22 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
         if(passPlan.rayWork){
             f.lastTlasCount=f.rayInstanceCount;
             f.tlasBuilt=true;
+            f.forestRayReset=false;
+            f.forestRayProofPending=sampleForestRay;
+        }
+        if(passPlan.rayQueries&&f.tlasBuilt&&(!rayDirty||passPlan.rayWork)){
+            if(f.rayMapCommitPending&&(!f.rayMapBuild||passPlan.rayMapWork)){
+                f.committedRayMapSegments=f.rayMapSegments;
+                f.dirtyRayMapSegments.clear();
+                f.rayBindingDirty.clear();
+                f.rayMapCommitPending=false;
+                f.rayMapBuild=false;
+            }
             if(f.forestTlas!=f.forestRaster)f.forestPreviousTlas=std::move(f.forestTlas);
             f.forestTlas=f.forestRaster;
-            f.forestRayReset=false;
-            f.lodRayMask=lodRayMask;
-            f.forestRayProofPending=sampleForestRay;
-            if(f.rayMapBuild)f.committedRayMapSegments=f.rayMapSegments;
-            f.committedTerritoryRayRanges.swap(f.territoryRayRanges);
+            f.committedTerritoryRayLayout=f.territoryRayLayout;
             f.territoryTlas=f.territoryRaster;
-        }else if(passPlan.rayQueries&&f.tlasBuilt&&!rayDirty&&f.forestTlas!=f.forestRaster){
-            // All live descriptors still address the same immutable BLAS.
-            // Bind current hit-data tables and retire the previous owner safely.
-            f.forestPreviousTlas=std::move(f.forestTlas);
-            f.forestTlas=f.forestRaster;
+            f.lodRayMask=lodRayMask;
         }
         if(recordTiming){
             auto& sample=timerSamples[timer.slot];

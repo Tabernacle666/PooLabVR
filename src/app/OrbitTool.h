@@ -78,6 +78,7 @@ class OrbitTool {
     float mg2AgeMs_{};
     std::array<uint32_t,8> mg2TerritoryBlocks_{};
     float mg2TerritoryErrorPixels_{};
+    bool mg2TerritoryExcluded_{};
     // Current, session peak and signed delta/second for four live gauges.
     std::array<uint64_t,4> reviewCurrent_{},reviewPeak_{},reviewPrevious_{};
     std::array<int64_t,4> reviewRate_{};

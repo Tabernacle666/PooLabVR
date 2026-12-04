@@ -564,6 +564,7 @@ void DiagnosticLine(const char*) noexcept;
         device->CreateShaderResourceView(nullptr,&view,Cpu(Physical(f.tlasSRV)));
         f.lastTlasCount=0;f.tlasBuilt=false;
         f.committedRayMapSegments.clear();
+        f.rayMapSlots=0;
         f.rayInstanceCapacity=capacity;
         rayScene.InvalidateFrame(slot);
         char line[384];
@@ -591,6 +592,7 @@ void DiagnosticLine(const char*) noexcept;
         f.rayMapUAV=UavBuffer(f.rayInstanceMap.Get(),capacity,sizeof(uint32_t),
                               f.rayMapUAV);
         f.committedRayMapSegments.clear();
+        f.rayMapSlots=0;
         f.rayMapCapacity=capacity;
         rayScene.InvalidateFrame(uint32_t(&f-frames.data()));
     }

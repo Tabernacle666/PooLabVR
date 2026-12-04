@@ -76,8 +76,8 @@ namespace OASIS {
         Frame& f,const GpuSceneCache* tileCatalog,const XRFrame& xr,bool coreSceneWork,bool campusVisible) {
         ResidentBatchData result;
         const auto* tiles=tileCatalog?&tileCatalog->ResidentTiles():nullptr;
-        const auto* territory=f.territoryRaster?&f.territoryRaster->tiles:nullptr;
-        const uint64_t rangeCount=(tiles?tiles->size():0u)+(territory?territory->size():0u);
+        const auto* territory=f.territoryRaster.get();
+        const uint64_t rangeCount=(tiles?tiles->size():0u)+(territory?territory->tileCount:0u);
         if(rangeCount>=0x80000000u-2u)Fail("Too many GPU resident tile ranges");
         const auto tileCount=uint32_t(rangeCount);
         EnsureInstanceRoutes(f,tileCount+2);
@@ -87,16 +87,16 @@ namespace OASIS {
         std::vector<uint8_t> pageSeen(residentInstancePages.size(),0u);
 
 
-        const auto retireAbsent=[&](auto& storage,const auto* current){
+        const auto retireAbsent=[&](auto& storage,const auto& contains){
             for(auto it=storage.begin();it!=storage.end();){
-                if(!current||!current->contains(it->first)){
+                if(!contains(it->first)){
                     RetireResidentSpan(it->second);
                     it=storage.erase(it);
                 }else ++it;
             }
         };
-        retireAbsent(residentTileGpu,tiles);
-        retireAbsent(residentTerritoryGpu,territory);
+        retireAbsent(residentTileGpu,[&](auto key){return tiles&&tiles->contains(key);});
+        retireAbsent(residentTerritoryGpu,[&](auto key){return territory&&territory->Tile(key);});
         const uint32_t worldCount=sceneCache.StaticCount()+f.snapshotCount;
         auto includeCameraRange=[&](uint32_t first,uint32_t count){
             if(!count)return;
@@ -395,7 +395,7 @@ namespace OASIS {
             f.tileTransfers.push_back(std::move(transfer));
         };
         if(tiles)for(const auto& [key,tile]:*tiles)prepareTile(tile,false);
-        if(territory)for(const auto& [key,tile]:*territory)prepareTile(*tile,true);
+        if(territory)territory->ForTiles([&](const auto& tile){prepareTile(tile,true);});
         flush();
         // Scan workspace is needed only for the remaining ordered buckets.
         for(auto& bucket:buckets)if(bucket.ordered){

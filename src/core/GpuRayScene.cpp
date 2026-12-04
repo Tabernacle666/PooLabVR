@@ -43,14 +43,13 @@ void GpuRayScene::Reset(){staticCount_=0;staticGeneration_=0;keys_.clear();ident
 void GpuRayScene::ReplaceStatic(std::span<const GpuInstance> instances){
     staticCount_=uint32_t(instances.size());keys_.resize(instances.size());identities_.assign(instances.size(),0);for(uint32_t i=0;i<instances.size();++i)keys_[i]=MakeKey(instances[i]);
     uint64_t hash=1469598103934665603ull;for(uint32_t i=0;i<staticCount_;++i)for(uint32_t word:keys_[i].bits){for(uint32_t b=0;b<4;++b){hash^=uint8_t(word>>(b*8));hash*=1099511628211ull;}}staticGeneration_=hash?hash:1ull;
-    for(auto& frame:frames_){frame.cpuDirty.clear();if(!instances.empty())frame.cpuDirty.push_back({0,uint32_t(instances.size())});frame.cpuTopologyDirty=true;frame.publications.clear();frame.stagedPublications.clear();frame.publicationDirty.clear();frame.publicationTopologyDirty=true;}
+    for(auto& frame:frames_){frame.cpuDirty.clear();if(!instances.empty())frame.cpuDirty.push_back({0,uint32_t(instances.size())});frame.publications.clear();frame.stagedPublications.clear();frame.publicationDirty.clear();}
 }
 void GpuRayScene::UpdateDynamic(uint32_t staticCount,std::span<const GpuInstance> instances,
                                 std::span<const uint64_t> identities){
     if(staticCount!=staticCount_)return;
     if(!identities.empty()&&instances.size()!=identities.size())Fail("Ray object identity count mismatch");
     uint32_t oldCount=uint32_t(keys_.size()),newCount=staticCount_+uint32_t(instances.size());
-    if(oldCount!=newCount)for(auto& frame:frames_)frame.cpuTopologyDirty=true;
     if(newCount<oldCount){keys_.resize(newCount);identities_.resize(newCount);ClipRanges(newCount);}
     else if(newCount>oldCount){keys_.resize(newCount);identities_.resize(newCount);}
     uint32_t runFirst=0,runCount=0;auto flush=[&]{if(runCount){MarkRange(runFirst,runCount);runCount=0;}};
@@ -61,38 +60,26 @@ void GpuRayScene::StageTiles(uint32_t slot,uint32_t snapshotCount,
     const GpuSceneCache* catalog,bool campusVisible){
     if(slot>=FrameSlots)return;
     auto& frame=frames_[slot];
-    frame.stagedTiles.clear();
     uint64_t first=uint64_t(staticCount_)+snapshotCount;
     if(first>UINT32_MAX)Fail("Ray CPU-first range exceeds 32-bit address space");
     if(catalog)for(const auto& [key,tile]:catalog->ResidentTiles()){
-        if(tile.objects.size()>UINT32_MAX-first)
-            Fail("Ray tile route exceeds 32-bit address space");
-        if(campusVisible||key.layer<64)frame.stagedTiles.push_back({key,uint32_t(first),
-            uint32_t(tile.objects.size()),tile.topologyGeneration});
-        first+=tile.objects.size();
-    }
-
-
-    frame.cpuTopologyDirty|=frame.tiles!=frame.stagedTiles;
-    // Route changes are staged separately in the ray-slot map. Dirty instance
-    // descriptors need only the modified slots from each resident tile.
-    if(!catalog)return;
-    for(const auto& span:frame.stagedTiles){
-        const auto& tile=catalog->ResidentTiles().at(span.key);
-        for(uint32_t index:tile.rayModifiedIndices[slot]){
-            if(index>=span.count)Fail("Ray tile dirty index beyond tile range");
-            MergeRange(frame.cpuDirty,{span.first+index,1});
+        const auto count=tile.objects.size();
+        if(count>UINT32_MAX-first)Fail("Ray tile route exceeds 32-bit address space");
+        if(campusVisible||key.layer<64)for(uint32_t index:tile.rayModifiedIndices[slot]){
+            if(index>=count)Fail("Ray tile dirty index beyond tile range");
+            MergeRange(frame.cpuDirty,{uint32_t(first)+index,1});
         }
+        first+=count;
     }
 }
+
 void GpuRayScene::InvalidateFrame(uint32_t slot){
     if(slot>=FrameSlots)return;
-    auto& frame=frames_[slot];frame.cpuDirty.clear();if(!keys_.empty())frame.cpuDirty.push_back({0,uint32_t(keys_.size())});frame.cpuTopologyDirty=true;frame.publications.clear();frame.stagedPublications.clear();frame.publicationDirty.clear();frame.publicationTopologyDirty=true;
+    auto& frame=frames_[slot];frame.cpuDirty.clear();if(!keys_.empty())frame.cpuDirty.push_back({0,uint32_t(keys_.size())});frame.publications.clear();frame.stagedPublications.clear();frame.publicationDirty.clear();
 }
 void GpuRayScene::StagePublications(uint32_t slot,std::span<const GpuRayPublicationState> publications){
     if(slot>=FrameSlots)return;
     auto& frame=frames_[slot];frame.stagedPublications.assign(publications.begin(),publications.end());frame.publicationDirty.clear();
-    if(frame.publications.size()!=publications.size())frame.publicationTopologyDirty=true;
 
 
     for(uint32_t i=0;i<publications.size();++i){
@@ -104,18 +91,17 @@ void GpuRayScene::StagePublications(uint32_t slot,std::span<const GpuRayPublicat
             const auto& prior=frame.publications[i];
             topologyChanged=next.base!=prior.base||
                 next.capacity!=prior.capacity||
-                next.sourceBase!=prior.sourceBase||
+                next.sourceFirst!=prior.sourceFirst||
                 next.sourceOwner!=prior.sourceOwner||
                 next.sceneIdentity!=prior.sceneIdentity;
             revisionChanged=next.rayRevision!=prior.rayRevision;
         }
         if(topologyChanged||revisionChanged)frame.publicationDirty.push_back(i);
-        if(topologyChanged)frame.publicationTopologyDirty=true;
     }
 }
 void GpuRayScene::MarkGeometryDirty(uint32_t slot){if(slot<FrameSlots)frames_[slot].geometryDirty=true;}
 std::span<const GpuRayDirtyRange> GpuRayScene::PendingCpu(uint32_t slot)const{return slot<FrameSlots?std::span<const GpuRayDirtyRange>(frames_[slot].cpuDirty):std::span<const GpuRayDirtyRange>{};}
 std::span<const uint32_t> GpuRayScene::PendingPublications(uint32_t slot)const{return slot<FrameSlots?std::span<const uint32_t>(frames_[slot].publicationDirty):std::span<const uint32_t>{};}
-bool GpuRayScene::NeedsTlas(uint32_t slot)const{if(slot>=FrameSlots)return true;const auto& f=frames_[slot];return f.cpuTopologyDirty||f.publicationTopologyDirty||f.geometryDirty||!f.cpuDirty.empty()||!f.publicationDirty.empty();}
-void GpuRayScene::Commit(uint32_t slot){if(slot>=FrameSlots)return;auto& f=frames_[slot];f.cpuDirty.clear();f.cpuTopologyDirty=false;f.tiles=f.stagedTiles;f.publications=f.stagedPublications;f.publicationDirty.clear();f.publicationTopologyDirty=false;f.geometryDirty=false;}
+bool GpuRayScene::GeometryDirty(uint32_t slot)const{return slot<FrameSlots&&frames_[slot].geometryDirty;}
+void GpuRayScene::Commit(uint32_t slot){if(slot>=FrameSlots)return;auto& f=frames_[slot];f.cpuDirty.clear();f.publications=f.stagedPublications;f.publicationDirty.clear();f.geometryDirty=false;}
 }

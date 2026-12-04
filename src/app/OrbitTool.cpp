@@ -908,6 +908,7 @@ void OrbitTool::RecordFrame(Graphics& graphics,const XRFrame& frame,float render
         mg2RetireBacklog_=m.retireBacklog;mg2Publications_=m.publications;mg2Pending_=r.dxrForestBuildPending;mg2AgeMs_=m.generationAgeMs;
         mg2Failed_=std::string_view(m.lastFailure)!="aucune";
         mg2TerritoryBlocks_=m.territoryBlocks;mg2TerritoryErrorPixels_=m.territoryErrorPixels;
+        mg2TerritoryExcluded_=m.territoryExcluded;
         reviewCurrent_={m.publishedBlas,m.publishedClusterRefs,r.dxrRaySlots,frame.forestTriangles};
         for(size_t i=0;i<reviewCurrent_.size();++i)reviewPeak_[i]=std::max(reviewPeak_[i],reviewCurrent_[i]);
         const auto stamp=QpcCounter();
@@ -1060,6 +1061,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         display_.shellInfo[2]=PackOrbitText("PUBLIE");
         if(mg2Pending_)display_.shellInfo[3]=PackOrbitText("MG2 EN COURS");
         else if(mg2Failed_)display_.shellInfo[3]=PackOrbitText("ECHEC MG2");
+        else if(mg2TerritoryExcluded_)display_.shellInfo[3]=PackOrbitText("TERRITOIRE EXCLU");
         else display_.shellInfo[3]=PackOrbitText(mg2TerritoryErrorPixels_>0.f?"MG2 ACTIF":"SOURCE NATIVE");
         constexpr std::array<const char*,8> labels{"0 COURONNE 1","1 OMM ACTUEL","2 8 CARTES","3 32 + TRONC",
                                                   "4 128 + BOIS","5 BOIS REDUIT","6 FORET BETA","7 BOIS FIN"};
