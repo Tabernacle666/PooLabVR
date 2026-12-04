@@ -38,6 +38,7 @@ struct TerritoryCrown {
     XMFLOAT3 center{},half{};
     float yaw{};
     XMFLOAT2 pigment{};
+    float scale{1.f}; // uniform specimen scale, including the card extent floor
 };
 struct Mg2TerritoryTreeLevels;
 WorldObject BuildTerritoryCrownBlock(SceneData&,uint32_t material,

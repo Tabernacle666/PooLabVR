@@ -977,8 +977,11 @@ Triangles TerritoryCrownGeometry(std::span<const TerritoryCrown> crowns,unsigned
             const float a=c.yaw+float(j)*Pi*.5f;
             const auto side=Radial(a+Pi*.5f);
             const auto horizontal=Radial(a);
-            const float r=std::max(.01f,std::hypot(c.half.x*horizontal.x,c.half.z*horizontal.z));
-            const float w=std::max(.01f,std::hypot(c.half.x*side.x,c.half.z*side.z));
+            // Half extents belong to the specimen's LOCAL axes. Rotate the
+            // authored model, not the extents against world-space directions.
+            // The clamp scales with the specimen as well.
+            const float r=std::max(.01f*c.scale,j?c.half.z:c.half.x);
+            const float w=std::max(.01f*c.scale,j?c.half.x:c.half.z);
             // The extra-coarse level projects the crown onto its top plane.
             const auto center=cardsPerCrown==1u?Add(c.center,{0,c.half.y,0}):c.center;
             const float rise=cardsPerCrown==1u?0.f:(j?c.half.y:.22f*c.half.y);
@@ -1000,28 +1003,149 @@ std::vector<Mg2Canopy::Card> TerritoryCards(std::span<const Vertex> vertices){
     return cards;
 }
 
-// Symmetric, area-weighted geometric sample error in model metres. Missing
-// wood is treated separately by its widest omitted feature. Alpha coverage
-// and mutual occlusion are evaluated in the review scene.
-float TerritoryFoliageError(std::span<const Mg2Canopy::Card> reference,
-                            std::span<const Mg2Canopy::Card> proxy){
-    const auto rms=[](auto from,auto to){
-        double area=0.,squared=0.;
-        for(const auto& card:from){
-            const XMFLOAT3 points[]{card.center,card.vertices[0].position,card.vertices[1].position,
-                                   card.vertices[2].position,card.vertices[3].position};
-            area+=card.area;
-            for(const auto point:points){
-                double nearest=std::numeric_limits<double>::infinity();
-                for(const auto& candidate:to)
-                    nearest=std::min(nearest,Mg2Canopy::PointCardDistanceSquared(point,candidate));
-                squared+=double(card.area)*nearest;
-            }
-        }
-        if(!(area>0.))Fail("MG2 TERRITORY degenerate foliage");
-        return float(std::sqrt(squared/(5.*area)));
+// All errors below are source-preparation bounds in model metres. A10
+// continues to own alpha, normal and optical errors in the local DAG.
+double TerritoryScale(std::span<const Vertex> vertices){
+    double scale=0.;
+    for(const auto& v:vertices){
+        const auto p=v.position;
+        scale=std::max(scale,std::hypot(double(p.x),double(p.y),double(p.z)));
+    }
+    return scale;
+}
+double TerritoryFoliageError(std::span<const Mg2Canopy::Card> reference,
+        const Mg2Canopy::CardSurfaceIndex& referenceIndex,
+        std::span<const Mg2Canopy::Card> proxy,const Mg2Canopy::CardSurfaceIndex& proxyIndex){
+    return std::max(Mg2Canopy::SurfaceError(reference,proxyIndex),
+                    Mg2Canopy::SurfaceError(proxy,referenceIndex));
+}
+
+struct TerritoryTube {size_t first{};unsigned sides{};};
+enum class TerritoryWood {Original,Fine,Reduced,Trunk};
+std::vector<TerritoryTube> TerritoryWoodLayout(const CanopyLibrary& library,
+        const CanopyAssembly& assembly,TerritoryWood kind,size_t vertices,size_t indices){
+    std::vector<TerritoryTube> result(assembly.placements.size());
+    size_t first=0,triIndices=0;
+    for(size_t i=0;i<result.size();++i){
+        const auto& part=library.parts.at(assembly.placements[i].part);
+        if(!part.sides)continue;
+        if(kind==TerritoryWood::Trunk&&part.kind!=CanopyPartKind::Trunk&&part.kind!=CanopyPartKind::Root)continue;
+        const unsigned sides=kind==TerritoryWood::Fine?4u*part.sides:
+            kind==TerritoryWood::Original?SourceWoodSides(part):
+            std::min(part.sides,part.kind==CanopyPartKind::Trunk?8u:6u);
+        result[i]={first,sides};
+        first+=2u*(size_t(sides)+1u);
+        triIndices+=6u*size_t(sides);
+    }
+    if(first!=vertices||triIndices!=indices)Fail("MG2 territory wood source layout");
+    return result;
+}
+
+// The two ring grids have the SAME placement and parallel-transported
+// frames, but possibly different angular divisions. Overlay their actual
+// triangle parameterizations; on each overlay polygon the displacement
+// is affine, so its norm is bounded at its vertices. Unlike a bare
+// sagitta sum this also covers twist and a different triangle diagonal.
+XMFLOAT3 TerritoryTubePoint(std::span<const Vertex> vertices,TerritoryTube tube,
+        unsigned sector,double angle,double axial){
+    const double u=std::clamp(angle*tube.sides-sector,0.,1.),v=axial;
+    const size_t a=tube.first+sector,b=a+tube.sides+1u;
+    const auto p=vertices[a].position,q=vertices[a+1u].position;
+    const auto r=vertices[b+1u].position,s=vertices[b].position;
+    const auto mix=[](XMFLOAT3 x,XMFLOAT3 y,XMFLOAT3 z,double a,double b,double c){
+        return XMFLOAT3{float(a*x.x+b*y.x+c*z.x),float(a*x.y+b*y.y+c*z.y),
+                        float(a*x.z+b*y.z+c*z.z)};
     };
-    return std::max(rms(reference,proxy),rms(proxy,reference));
+    return u>=v?mix(p,q,r,1.-u,u-v,v):mix(p,r,s,1.-v,u,v-u);
+}
+double TerritoryTubeError(std::span<const Vertex> a,TerritoryTube A,
+        std::span<const Vertex> b,TerritoryTube B){
+    double bound=0.;
+    unsigned i=0,j=0;
+    while(i<A.sides&&j<B.sides){
+        const double lo=std::max(double(i)/A.sides,double(j)/B.sides);
+        const double hi=std::min(double(i+1u)/A.sides,double(j+1u)/B.sides);
+        const auto eval=[&](double u,double v){
+            const auto p=TerritoryTubePoint(a,A,i,u,std::clamp(v,0.,1.));
+            const auto q=TerritoryTubePoint(b,B,j,u,std::clamp(v,0.,1.));
+            bound=std::max(bound,std::hypot(double(p.x)-q.x,double(p.y)-q.y,double(p.z)-q.z));
+        };
+        for(double u:{lo,hi}){
+            eval(u,0.);eval(u,1.);
+            eval(u,u*A.sides-i);eval(u,u*B.sides-j);
+        }
+        if(A.sides!=B.sides){
+            const double u=(double(i)-j)/(double(A.sides)-B.sides);
+            if(u>lo&&u<hi)eval(u,u*A.sides-i);
+        }
+        const uint64_t nextA=uint64_t(i+1u)*B.sides,nextB=uint64_t(j+1u)*A.sides;
+        if(nextA<=nextB)++i;
+        if(nextB<=nextA)++j;
+    }
+    return bound;
+}
+double TerritoryPointSegment(XMFLOAT3 p,XMFLOAT3 a,XMFLOAT3 b){
+    const double x=double(b.x)-a.x,y=double(b.y)-a.y,z=double(b.z)-a.z;
+    const double px=double(p.x)-a.x,py=double(p.y)-a.y,pz=double(p.z)-a.z;
+    const double l=x*x+y*y+z*z;
+    const double t=l>0.?std::clamp((px*x+py*y+pz*z)/l,0.,1.):0.;
+    return std::hypot(px-t*x,py-t*y,pz-t*z);
+}
+double TerritoryTubeToCards(std::span<const Vertex> vertices,TerritoryTube tube,
+        const Mg2Canopy::CardSurfaceIndex& target){
+    double bound=0.;
+    for(unsigned i=0;i<tube.sides;++i){
+        const size_t a=tube.first+i,b=a+tube.sides+1u;
+        const std::array<XMFLOAT3,3> first{vertices[a].position,vertices[a+1u].position,vertices[b+1u].position};
+        const std::array<XMFLOAT3,3> second{vertices[a].position,vertices[b+1u].position,vertices[b].position};
+        bound=std::max({bound,target.PatchBound(first),target.PatchBound(second)});
+    }
+    return bound;
+}
+double TerritoryWoodToCards(std::span<const Vertex> vertices,std::span<const TerritoryTube> layout,
+        const Mg2Canopy::CardSurfaceIndex& target){
+    double bound=0.;
+    for(const auto tube:layout)if(tube.sides)
+        bound=std::max(bound,TerritoryTubeToCards(vertices,tube,target));
+    return bound;
+}
+double TerritoryWoodError(const CanopyAssembly& assembly,std::span<const Vertex> reference,
+        std::span<const TerritoryTube> referenceLayout,std::span<const Vertex> proxy,
+        std::span<const TerritoryTube> proxyLayout,const Mg2Canopy::CardSurfaceIndex* foliage=nullptr){
+    const auto fallback=std::find_if(proxyLayout.begin(),proxyLayout.end(),[](auto tube){return tube.sides!=0u;});
+    if(fallback==proxyLayout.end())Fail("MG2 territory retained wood empty");
+    double bound=0.;
+    for(size_t i=0;i<referenceLayout.size();++i){
+        const auto tube=referenceLayout[i],other=proxyLayout[i];
+        if(!tube.sides){
+            if(other.sides)Fail("MG2 territory unmatched wood placement");
+            continue;
+        }
+        if(other.sides){
+            // The correspondence is bidirectional on the shared parameter domain.
+            bound=std::max(bound,TerritoryTubeError(reference,tube,proxy,other));
+            continue;
+        }
+        // An omitted branch is bounded to a REAL longitudinal edge of a
+        // retained ancestor (or retained fallback). Its endpoint rings lie
+        // within their radii of the placement endpoints. Convexity bounds
+        // the triangles joining them. A real foliage support may be closer.
+        const auto& part=assembly.placements[i];
+        auto ancestor=part.parent;
+        while(ancestor!=Invalid&&!proxyLayout[ancestor].sides)
+            ancestor=assembly.placements[ancestor].parent;
+        const auto retained=ancestor==Invalid?*fallback:proxyLayout[ancestor];
+        double best=std::numeric_limits<double>::infinity();
+        for(unsigned k=0;k<retained.sides;++k){
+            const auto a=proxy[retained.first+k].position;
+            const auto b=proxy[retained.first+retained.sides+1u+k].position;
+            best=std::min(best,std::max(TerritoryPointSegment(part.root,a,b)+part.radius0,
+                TerritoryPointSegment(part.tip,a,b)+part.radius1));
+        }
+        if(foliage)best=std::min(best,TerritoryTubeToCards(reference,tube,*foliage));
+        bound=std::max(bound,best);
+    }
+    return bound;
 }
 }
 
@@ -1038,24 +1162,16 @@ Mg2TerritoryTreeLevels BuildTerritoryTreeLevels(SceneData& scene,
     Mg2TerritoryTreeLevels levels{};
     for(auto& parts:levels.parts)for(auto& part:parts)part.mesh=Invalid;
     const auto& assembly=scene.canopy.assemblies.at(2u);
-    const auto cardsFor=[&](uint32_t mesh){
+    const auto verticesFor=[&](uint32_t mesh){
         const auto& r=scene.meshes.ranges.at(mesh);
-        return TerritoryCards(std::span<const Vertex>(scene.meshes.vertices).subspan(r.firstVertex,r.vertexCount));
+        return std::span<const Vertex>(scene.meshes.vertices).subspan(r.firstVertex,r.vertexCount);
     };
+    const auto cardsFor=[&](uint32_t mesh){return TerritoryCards(verticesFor(mesh));};
     const auto reference=cardsFor(original[1].mesh);
+    const Mg2Canopy::CardSurfaceIndex referenceIndex(reference);
     const double area=Mg2Canopy::Area(reference);
-    float omittedWood=0.f,canonicalWood=0.f;
-    for(const auto& p:assembly.placements){
-        const auto& part=scene.canopy.parts.at(p.part);
-        if(!part.sides)continue;
-        const float radius=std::max(p.radius0,p.radius1);
-        omittedWood=std::max(omittedWood,2.f*radius);
-        canonicalWood=std::max(canonicalWood,RingSagitta(radius,SourceWoodSides(part)));
-    }
-    for(unsigned level=0;level<Mg2TerritoryBlockLevels;++level){
-        const auto proxy=TerritoryCrownGeometry(std::span<const TerritoryCrown>(&crown,1),level+1u);
-        levels.error[level]=std::max(omittedWood,TerritoryFoliageError(reference,TerritoryCards(proxy.vertices)));
-    }
+    if(!(area>0.)||!std::isfinite(area))Fail("MG2 TERRITORY degenerate foliage");
+
     auto trunkSource=CookStructuralBark(scene.canopy,assembly,BarkReduction::Trunk);
     auto reducedSource=CookStructuralBark(scene.canopy,assembly,BarkReduction::Rings);
     auto trunk=AppendGeometry(scene,CookMesh({std::move(trunkSource.vertices),std::move(trunkSource.indices)}),
@@ -1068,6 +1184,31 @@ Mg2TerritoryTreeLevels BuildTerritoryTreeLevels(SceneData& scene,
         part->flags|=OASIS_INSTANCE_METRIC_BARK;
         part->tileLayer=ExpansionCanopyTileLayer;
     }
+    // Acquire spans only AFTER appending meshes, which can relocate storage.
+    const auto fineWood=verticesFor(fine.mesh);
+    const auto layoutFor=[&](uint32_t mesh,TerritoryWood kind){
+        const auto& range=scene.meshes.ranges.at(mesh);
+        return TerritoryWoodLayout(scene.canopy,assembly,kind,range.vertexCount,range.indexCount);
+    };
+    const auto fineLayout=layoutFor(fine.mesh,TerritoryWood::Fine);
+    const auto trunkLayout=layoutFor(trunk.mesh,TerritoryWood::Trunk);
+    const auto reducedLayout=layoutFor(reduced.mesh,TerritoryWood::Reduced);
+    const auto originalLayout=layoutFor(original[0].mesh,TerritoryWood::Original);
+    const auto trunkWood=verticesFor(trunk.mesh),reducedWood=verticesFor(reduced.mesh);
+    const auto originalWood=verticesFor(original[0].mesh);
+    const double referenceScale=std::max(TerritoryScale(fineWood),TerritoryScale(verticesFor(original[1].mesh)));
+    const auto guarded=[&](double error,double scale){
+        return Mg2Canopy::GuardedSurfaceError(error,std::max(referenceScale,scale));
+    };
+    for(unsigned level=0;level<Mg2TerritoryBlockLevels;++level){
+        const auto geometry=TerritoryCrownGeometry(std::span<const TerritoryCrown>(&crown,1),level+1u);
+        const auto proxy=TerritoryCards(geometry.vertices);
+        const Mg2Canopy::CardSurfaceIndex index(proxy);
+        const double leaf=TerritoryFoliageError(reference,referenceIndex,proxy,index);
+        const double wood=TerritoryWoodToCards(fineWood,fineLayout,index);
+        levels.error[level]=guarded(std::max(leaf,wood),TerritoryScale(geometry.vertices));
+    }
+    const double reducedError=TerritoryWoodError(assembly,fineWood,fineLayout,reducedWood,reducedLayout);
     constexpr std::array<unsigned,3> countIndices{3u,5u,7u};
     for(unsigned i=0;i<countIndices.size();++i){
         const unsigned level=Mg2TerritoryBlockLevels+i,count=countIndices[i];
@@ -1078,17 +1219,23 @@ Mg2TerritoryTreeLevels BuildTerritoryTreeLevels(SceneData& scene,
         });
         const auto proxy=farSources.parts[2u][count][size_t(closest-sizes.begin())];
         levels.parts[level][1]=proxy;
-        const float leafError=TerritoryFoliageError(reference,cardsFor(proxy.mesh));
+        const auto cards=cardsFor(proxy.mesh);
+        const Mg2Canopy::CardSurfaceIndex index(cards);
+        const double leaf=TerritoryFoliageError(reference,referenceIndex,cards,index);
         if(i==1u)levels.parts[level][0]=trunk;
         if(i==2u)levels.parts[level][0]=reduced;
-        const float woodError=i==0u?omittedWood:(i==1u?trunkSource.error:reducedSource.error)+canonicalWood;
-        levels.error[level]=std::max(leafError,woodError);
+        const double wood=i==0u?TerritoryWoodToCards(fineWood,fineLayout,index):
+            i==1u?TerritoryWoodError(assembly,fineWood,fineLayout,trunkWood,trunkLayout,&index):reducedError;
+        const double woodScale=i==1u?TerritoryScale(trunkWood):i==2u?TerritoryScale(reducedWood):0.;
+        levels.error[level]=guarded(std::max(leaf,wood),std::max(woodScale,TerritoryScale(verticesFor(proxy.mesh))));
     }
     levels.parts[5u]={reduced,original[1]};
     levels.parts[6u]=original;
     levels.parts[7u]={fine,original[1]};
-    levels.error[5u]=reducedSource.error+canonicalWood;
-    levels.error[6u]=canonicalWood;
+    levels.error[5u]=guarded(reducedError,TerritoryScale(reducedWood));
+    levels.error[6u]=guarded(TerritoryWoodError(assembly,fineWood,fineLayout,originalWood,originalLayout),
+        TerritoryScale(originalWood));
+    levels.error[7u]=0.f; // N7 is the common family reference, not a DAG bypass.
     for(uint32_t level=Mg2TerritoryLevels-1u;level>0u;--level)
         levels.error[level-1u]=std::max(levels.error[level-1u],levels.error[level]);
     return levels;

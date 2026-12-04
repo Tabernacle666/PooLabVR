@@ -59,7 +59,7 @@ inline Card Describe(const std::array<Vertex,4>& vertices){
 inline double Area(const std::vector<Card>& cards){
     double sum=0.;for(const auto& c:cards)sum+=c.area;return sum;
 }
-inline size_t Split(const std::vector<Card>& cards,std::span<uint32_t> ids){
+inline size_t Split(std::span<const Card> cards,std::span<uint32_t> ids){
     auto lo=cards[ids.front()].center,hi=lo;
     for(auto i:ids){
         const auto p=cards[i].center;
@@ -138,6 +138,124 @@ inline double SurfaceError(const std::vector<Card>& cards,
     }
     return std::sqrt(std::max(forward,reverse));
 }
+// Territorial preparation only. Index actual target cards once; a patch
+// uses a SINGLE convex support, never independent nearest points per corner.
+// The box lower bound permits pruning without losing a conservative result.
+class CardSurfaceIndex {
+    struct Node {
+        XMFLOAT3 lo{},hi{};
+        uint32_t first{},count{},left{Invalid},right{Invalid};
+    };
+    std::span<const Card> cards_;
+    std::vector<uint32_t> ids_;
+    std::vector<Node> nodes_;
+    std::vector<double> defects_;
+    uint32_t Build(uint32_t first,uint32_t count){
+        Node n{};
+        n.first=first;n.count=count;
+        const float inf=std::numeric_limits<float>::infinity();
+        n.lo={inf,inf,inf};n.hi={-inf,-inf,-inf};
+        for(uint32_t i=first;i<first+count;++i)for(const auto& v:cards_[ids_[i]].vertices){
+            const auto p=v.position;
+            n.lo={std::min(n.lo.x,p.x),std::min(n.lo.y,p.y),std::min(n.lo.z,p.z)};
+            n.hi={std::max(n.hi.x,p.x),std::max(n.hi.y,p.y),std::max(n.hi.z,p.z)};
+        }
+        const auto index=uint32_t(nodes_.size());
+        nodes_.push_back(n);
+        if(count>8u){
+            const auto half=uint32_t(Split(cards_,std::span<uint32_t>(ids_).subspan(first,count)));
+            const auto left=Build(first,half),right=Build(first+half,count-half);
+            nodes_[index].left=left;nodes_[index].right=right;
+        }
+        return index;
+    }
+    static double Lower(const Node& n,std::span<const XMFLOAT3> corners){
+        double bound=0.;
+        for(const auto p:corners){
+            const double x=std::max({double(n.lo.x)-p.x,double(p.x)-n.hi.x,0.});
+            const double y=std::max({double(n.lo.y)-p.y,double(p.y)-n.hi.y,0.});
+            const double z=std::max({double(n.lo.z)-p.z,double(p.z)-n.hi.z,0.});
+            bound=std::max(bound,x*x+y*y+z*z);
+        }
+        return bound;
+    }
+    void Search(uint32_t index,std::span<const XMFLOAT3> corners,double& best)const{
+        const auto& n=nodes_[index];
+        if(Lower(n,corners)>=best)return;
+        if(n.left!=Invalid){
+            auto a=n.left,b=n.right;
+            if(Lower(nodes_[b],corners)<Lower(nodes_[a],corners))std::swap(a,b);
+            Search(a,corners,best);Search(b,corners,best);
+            return;
+        }
+        for(uint32_t i=n.first;i<n.first+n.count;++i){
+            const auto id=ids_[i];
+            double bound=0.;
+            for(const auto p:corners){
+                bound=std::max(bound,PointCardDistanceSquared(p,cards_[id]));
+                if(bound>=best)break;
+            }
+            // Float-authored quads can differ slightly from an exact rectangle.
+            // The affine correspondence of its two triangles to the ideal
+            // parallelogram differs by at most the fourth-corner defect.
+            const double d=std::sqrt(bound)+defects_[id];
+            best=std::min(best,d*d);
+        }
+    }
+public:
+    explicit CardSurfaceIndex(std::span<const Card> cards):cards_(cards){
+        if(cards.empty()||cards.size()>UINT32_MAX/2u)Fail("MG2 territory card index");
+        ids_.resize(cards.size());std::iota(ids_.begin(),ids_.end(),0u);
+        defects_.reserve(cards.size());
+        for(const auto& card:cards){
+            for(const auto& v:card.vertices)if(!Finite(v.position))Fail("MG2 territory nonfinite card");
+            const auto a=card.vertices[0].position,b=card.vertices[1].position;
+            const auto c=card.vertices[2].position,d=card.vertices[3].position;
+            defects_.push_back(std::hypot(double(c.x)+a.x-b.x-d.x,
+                double(c.y)+a.y-b.y-d.y,double(c.z)+a.z-b.z-d.z));
+        }
+        Build(0u,uint32_t(cards.size()));
+    }
+    double PatchBound(std::span<const XMFLOAT3> corners)const{
+        if(corners.empty())Fail("MG2 territory empty patch");
+        double best=std::numeric_limits<double>::infinity();
+        Search(0u,corners,best);
+        if(!std::isfinite(best))Fail("MG2 territory patch has no support");
+        return std::sqrt(best);
+    }
+};
+
+inline XMFLOAT3 CardPoint(const Card& card,float u,float v){
+    const auto a=card.vertices[0].position,b=card.vertices[1].position;
+    const auto c=card.vertices[2].position,d=card.vertices[3].position;
+    // Follow the authored 0-2 diagonal, including any float-space defect.
+    return u>=v?Add(Add(Scale(a,1.f-u),Scale(b,u-v)),Scale(c,v)):
+        Add(Add(Scale(a,1.f-v),Scale(c,u)),Scale(d,v-u));
+}
+inline double SurfaceError(std::span<const Card> source,const CardSurfaceIndex& target){
+    if(source.empty())Fail("MG2 territory empty source surface");
+    double bound=0.;
+    constexpr unsigned Grid=4u;
+    for(const auto& card:source)for(unsigned y=0;y<Grid;++y)for(unsigned x=0;x<Grid;++x){
+        const float u=float(x)/Grid,v=float(y)/Grid;
+        const float U=float(x+1u)/Grid,V=float(y+1u)/Grid;
+        // Each cell lies in one source triangle or splits along its diagonal.
+        // The same target support bounds both convex pieces.
+        const std::array<XMFLOAT3,4> corners{CardPoint(card,u,v),CardPoint(card,U,v),
+            CardPoint(card,U,V),CardPoint(card,u,V)};
+        bound=std::max(bound,target.PatchBound(corners));
+    }
+    return bound;
+}
+inline float GuardedSurfaceError(double measured,double scale){
+    if(!std::isfinite(measured)||!std::isfinite(scale)||measured<0.||scale<0.)
+        Fail("MG2 territory nonfinite surface error");
+    const double guard=64.*std::numeric_limits<float>::epsilon()*scale;
+    const float result=std::nextafter(float(measured+guard),std::numeric_limits<float>::infinity());
+    if(!std::isfinite(result))Fail("MG2 territory surface error overflow");
+    return result;
+}
+
 // Fit a directional patch to its source support. Area and its centroid are
 // conserved. If a dense patch cannot fit, preserve separate spatial layers.
 // The original atlas means alpha-weighted area scales with geometric area;
