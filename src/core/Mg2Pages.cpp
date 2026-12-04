@@ -505,87 +505,244 @@ bool Mg2Pages::RegistryMesh(uint32_t mesh,Mg2GpuRegistryEntry& entry)const{
     entry.nodeRoot=source.nodeRoot;entry.nodeEnd=source.nodeEnd;
     return true;
 }
-Mg2LodCut Mg2Pages::Select(std::span<const Mg2GpuRegistryEntry> requests,uint64_t scratchWords,float errorPixels,
-    const Mg2GpuDispatch& dispatch,std::span<const uint32_t> previous,std::span<const Mg2InstanceRoute> previousRoutes)const{
-    Mg2LodCut result;
-    if(scratchWords+requests.size()+4u>UINT32_MAX||requests.size()>(UINT32_MAX-4u)/2u)
+Mg2TerritoryGpuCatalog Mg2Pages::TerritoryCatalog(const Mg2Territory& territory,
+        std::span<const XMFLOAT4> meshBounds)const{
+    constexpr uint32_t allLevels=(1u<<Mg2TerritoryLevels)-1u;
+    if(territory.nodes.size()!=territory.families.size()||territory.roots.empty()||
+       territory.nodes.size()>=Mg2TerritorySourceBit||territory.trees.size()>=UINT32_MAX/2u||
+       territory.roots.size()>=(Mg2TerritorySourceBit-Mg2TerritoryTreeSources)/Mg2TerritoryBlockLevels||
+       (territory.admissibleLevels&~allLevels)||!territory.Admits(territory.terminalLevel)||
+       territory.terminalLevel<Mg2TerritoryBlockLevels||
+       (territory.admissibleLevels>>(territory.terminalLevel+1u))||
+       !territory.Admits(Mg2TerritoryInitialLevel))Fail("MG2 territory catalogue shape");
+    Mg2TerritoryGpuCatalog result;
+    result.territory=&territory;
+    result.sources.resize(Mg2TerritoryTreeSources+territory.roots.size()*Mg2TerritoryBlockLevels);
+    result.trees.reserve(territory.trees.size());
+    struct Demand {uint64_t routes{},words{};};
+    const auto source=[&](Mg2TerritoryRouteRef route){
+        const auto& object=territory.Source(route);
+        if(object.mesh>=meshBounds.size()||object.mesh>Mg2MeshKeyMask||
+           !object.enabled||object.woodLodHidden||(object.flags&(DeformedObject|AlphaBlendObject)))
+            Fail("MG2 invalid territory source");
+        auto& entry=result.sources[route.source];
+        if(!RegistryMesh(object.mesh,entry))Fail("MG2 territory source missing from DAG");
+        const auto& bounds=meshBounds[object.mesh];
+        const auto& scale=object.scale;
+        const bool collective=route.tree==Invalid;
+        const auto extent=collective?std::max({std::abs(scale.x),std::abs(scale.y),std::abs(scale.z)}):1.f;
+        if(collective&&std::min({std::abs(scale.x),std::abs(scale.y),std::abs(scale.z)})<1.e-6f)
+            Fail("MG2 collective source scale");
+        const auto identity=collective?territory.Identity(route):0u;
+        entry.key={uint32_t(identity),uint32_t(identity>>32u),object.mesh|Mg2TerritoryKeyBit,
+                   collective?0u:territory.Part(route)};
+        const auto& p=object.current.p;
+        entry.rootRadius={p.x,p.y,p.z,(Length({bounds.x,bounds.y,bounds.z})+bounds.w)*extent};
+        entry.rotation=object.current.q;
+        entry.scale={scale.x,scale.y,scale.z,0.f};
+        return Mg2SelectionScratchWords(entry);
+    };
+    const auto include=[](Demand& maximum,const Demand& candidate){
+        maximum.routes=std::max(maximum.routes,candidate.routes);
+        maximum.words=std::max(maximum.words,candidate.words);
+    };
+    Demand perTree;
+    for(uint32_t level=Mg2TerritoryBlockLevels;level<Mg2TerritoryLevels;++level){
+        if(!territory.Admits(level))continue;
+        Demand demand;
+        for(uint32_t part=0;part<Mg2TerritoryPartsPerTree;++part){
+            if(territory.treeLevels.parts[level][part].mesh==Invalid)continue;
+            if(territory.trees.empty())Fail("MG2 territory missing trees");
+            demand.words+=source({level*Mg2TerritoryPartsPerTree+part,0u});
+            ++demand.routes;
+        }
+        if(!demand.routes)Fail("MG2 empty admissible territory level");
+        include(perTree,demand);
+    }
+    uint32_t nextNode=0,nextTree=0;
+    for(uint32_t rootIndex=0;rootIndex<territory.roots.size();++rootIndex){
+        const uint32_t index=territory.roots[rootIndex];
+        const auto& node=territory.nodes.at(index);
+        if(index!=nextNode||node.parent!=Invalid||node.first!=index+1u||
+           !node.count||node.count>territory.nodes.size()-node.first||
+           node.source!=Mg2TerritoryTreeSources+rootIndex*Mg2TerritoryBlockLevels)
+            Fail("MG2 territory parent span");
+        Demand collective,children;
+        for(uint32_t level=0;level<Mg2TerritoryBlockLevels;++level)
+            if(territory.Admits(level))include(collective,{1u,source({node.source+level,Invalid})});
+        for(uint32_t child=node.first;child<node.first+node.count;++child){
+            const auto& span=territory.nodes[child];
+            if(span.parent!=index||span.first!=nextTree||!span.count||
+               span.count>territory.trees.size()-nextTree||span.error[territory.terminalLevel]!=0.f)
+                Fail("MG2 territory child span");
+            children.routes+=uint64_t(span.count)*perTree.routes;
+            children.words+=uint64_t(span.count)*perTree.words;
+            for(uint32_t i=nextTree;i<nextTree+span.count;++i){
+                const auto& tree=territory.trees[i];
+                if(tree.family!=child||!tree.identity||!std::isfinite(tree.scale)||tree.scale<1.e-6f)
+                    Fail("MG2 invalid territory tree");
+                const auto& p=tree.pose.p;
+                result.trees.push_back({{p.x,p.y,p.z,tree.scale},tree.pose.q,
+                    uint32_t(tree.identity),uint32_t(tree.identity>>32u)});
+            }
+            nextTree+=span.count;
+        }
+        nextNode=node.first+node.count;
+        include(collective,children);
+        result.maxRoutes+=collective.routes;
+        result.maxScratchWords+=collective.words;
+    }
+    if(nextNode!=territory.nodes.size()||nextTree!=territory.trees.size())Fail("MG2 incomplete territory catalogue");
+    return result;
+}
+
+Mg2SelectionCapacity Mg2Pages::SelectionCapacity(uint64_t ordinaryRoutes,uint64_t ordinaryScratch,
+        const Mg2TerritoryGpuCatalog* catalog){
+    const uint64_t routes=ordinaryRoutes+(catalog?catalog->maxRoutes:0u);
+    const uint64_t scratch=ordinaryScratch+(catalog?catalog->maxScratchWords:0u);
+    const uint64_t families=catalog?catalog->territory->nodes.size():0u;
+    // The compact header has one family entry and four words per active
+    // route. Payload fits the scratch budget, including representative headers.
+    const uint64_t output=Mg2SelectionCapacity::HeaderWords+families+Mg2SelectionCapacity::RouteWords*routes+scratch;
+    if(ordinaryRoutes>=Mg2TerritorySourceBit||output>UINT32_MAX||scratch>=UINT32_MAX)
         throw std::length_error("MG2 GPU selection address range");
-    result.candidates=result.eligible=uint32_t(requests.size());
+    return {uint32_t(routes),uint32_t(scratch),uint32_t(output)};
+}
+
+Mg2LodCut Mg2Pages::Select(std::span<const Mg2GpuRegistryEntry> requests,const Mg2TerritoryGpuCatalog* catalog,
+    Mg2SelectionCapacity capacity,float errorPixels,const Mg2GpuDispatch& dispatch,
+    std::span<const uint32_t> previous,std::span<const Mg2InstanceRoute> previousRoutes,
+    std::span<const uint32_t> previousLevels)const{
+    Mg2LodCut result;
+    if(!capacity.routes)return result;
+    constexpr auto header=Mg2SelectionCapacity::HeaderWords;
+    constexpr auto routeWords=Mg2SelectionCapacity::RouteWords;
+    const auto* territory=catalog?catalog->territory:nullptr;
+    const auto storage=std::make_unique_for_overwrite<uint32_t[]>(capacity.outputWords);
+    const std::span<uint32_t> words(storage.get(),capacity.outputWords);
+    dispatch(words,errorPixels);
+    const size_t used=words[0];
+    const uint32_t count=words[Mg2SelectionCapacity::RouteCountWord];
+    const size_t routesFirst=header+(territory?territory->nodes.size():0u);
+    const size_t headerWords=routesFirst+uint64_t(routeWords)*count;
+    if(words[Mg2SelectionCapacity::FailureWord]||count>capacity.routes||count<requests.size()||
+       used<headerWords||used>words.size()||words[1]>count)Fail("MG2 GPU compact header");
+    result.candidates=result.eligible=count;
+    result.territory.levels.assign(words.begin()+header,words.begin()+routesFirst);
+    result.territory.routes.reserve(count-requests.size());
+
+    std::vector<uint32_t> coverage(result.territory.levels.size());
+    for(uint32_t i=0;i<coverage.size();++i){
+        const auto& node=territory->nodes[i];
+        const uint32_t level=result.territory.levels[i];
+        const bool root=node.parent==Invalid;
+        if(!root&&((level==Invalid)!=(result.territory.levels[node.parent]!=Invalid)))
+            Fail("MG2 territory incomplete child cut");
+        if(level==Invalid)continue;
+        if(!territory->Admits(level)||(level<Mg2TerritoryBlockLevels)!=root)
+            Fail("MG2 territory level outside catalogue");
+        ++result.territory.blocks[level];
+        if(root)coverage[i]=1u;
+        else{
+            const auto part=level*Mg2TerritoryPartsPerTree;
+            for(uint32_t j=0;j<Mg2TerritoryPartsPerTree;++j)
+                if(catalog->sources[part+j].count)coverage[i]+=node.count;
+        }
+    }
+
+    struct Resolved {const Mg2GpuRegistryEntry* entry;Mg2InstanceRoute key;};
+    std::vector<Resolved> resolved;
+    resolved.reserve(count);
+    for(uint32_t i=0;i<count;++i){
+        const size_t offset=routesFirst+routeWords*size_t(i);
+        const uint32_t source=words[offset],tree=words[offset+1u];
+        if(i<requests.size()){
+            if(source!=i||tree!=Invalid)Fail("MG2 GPU ordinary route reference");
+            resolved.push_back({&requests[i],requests[i].key});
+            continue;
+        }
+        const Mg2TerritoryRouteRef route{source&~Mg2TerritorySourceBit,tree};
+        if(!catalog||(source&Mg2TerritorySourceBit)==0u||route.source>=catalog->sources.size()||
+           (tree==Invalid)!=(route.source>=Mg2TerritoryTreeSources)||
+           (tree!=Invalid&&tree>=territory->trees.size()))Fail("MG2 GPU territory route reference");
+        const auto family=territory->Family(route);
+        const auto& entry=catalog->sources[route.source];
+        if(!entry.count||!coverage.at(family)||territory->Level(route)!=result.territory.levels[family])
+            Fail("MG2 GPU territory route coverage");
+        --coverage[family];
+        const auto identity=territory->Identity(route);
+        result.territory.routes.push_back(route);
+        resolved.push_back({&entry,{uint32_t(identity),uint32_t(identity>>32u),entry.key[2],0u}});
+    }
+    if(std::ranges::any_of(coverage,[](uint32_t missing){return missing!=0u;}))
+        Fail("MG2 incomplete territory routes");
+
     struct Selected {const Page* page;const Cluster* cluster;};
     struct Variant {std::vector<Selected> clusters;uint32_t part{UINT32_MAX};};
     std::map<std::vector<uint32_t>,Variant> variants;
-    std::vector<std::pair<Mg2InstanceRoute,Variant*>> assignments;
-    assignments.reserve(requests.size());
-    // Decode compact cuts against persistent camera-independent metadata.
-    if(!requests.empty()){
-        const size_t headerWords=4u+2u*requests.size();
-        std::vector<uint32_t> words(4u+requests.size()+scratchWords);
-        dispatch(words,errorPixels);
-        const size_t used=words[0];
-        if(used<headerWords||used>words.size()||words[1]>requests.size())
-            Fail("MG2 GPU compact header");
-        std::vector<Variant*> representatives(requests.size(),nullptr);
-        uint32_t unique=0;
-        for(size_t i=0;i<requests.size();++i){
-            const size_t rep=words[4u+2u*i];
-            if(rep>=requests.size()||words[4u+2u*rep]!=rep||
-               requests[rep].first!=requests[i].first||requests[rep].count!=requests[i].count)
-                Fail("MG2 GPU representative route");
-            if(!representatives[rep]){
-                const auto& request=requests[rep];
-                const size_t offset=words[5u+2u*rep];
-                if(offset<headerWords||offset>=used||used-offset<2u)Fail("MG2 GPU compact offset");
-                const uint32_t structural=words[offset],encoding=words[offset+1u];
-                std::vector<uint32_t> ids;
-                std::vector<Selected> selected;
-                const auto append=[&](const Page& page,const Cluster& cluster){
-                    ids.push_back(cluster.id);selected.push_back({&page,&cluster});
-                };
-                const auto appendLocal=[&](uint32_t local){
-                    if(local>=request.count)Fail("MG2 GPU selection cluster range");
-                    const auto& c=gpuClusters_.at(size_t(request.first)+local);
-                    const auto& page=pages_[c.page];append(page,page.clusters[c.local]);
-                };
-                if(structural){
-                    const size_t index=size_t(structural-1u);
-                    if(encoding||index>=pages_.size()||!pages_[index].structural||
-                       pages_[index].mesh!=pages_[gpuClusters_[request.first].page].mesh)
-                        Fail("MG2 GPU structural selection");
-                    for(const auto& cluster:pages_[index].clusters)append(pages_[index],cluster);
-                }else{
-                    const size_t count=encoding&0x7fffffffu;
-                    if(count>used-offset-2u)Fail("MG2 GPU compact payload");
-                    if(encoding&0x80000000u){
-                        const size_t expected=request.count/32u+uint32_t(request.count%32u!=0u);
-                        if(count!=expected)Fail("MG2 GPU membership range");
-                        for(size_t word=0;word<count;++word){
-                            uint32_t bits=words[offset+2u+word];
-                            while(bits){
-                                appendLocal(uint32_t(word)*32u+uint32_t(std::countr_zero(bits)));
-                                bits&=bits-1u;
-                            }
-                        }
-                    }else{
-                        uint32_t last=0;
-                        for(size_t j=0;j<count;++j){
-                            const uint32_t local=words[offset+2u+j];
-                            if(j&&local<=last)Fail("MG2 GPU compact order");
-                            appendLocal(local);last=local;
+    std::vector<Variant*> assignments(count);
+    std::vector<Variant*> representatives(count,nullptr);
+    uint32_t unique=0;
+    for(size_t i=0;i<count;++i){
+        const size_t rep=words[routesFirst+routeWords*i+2u];
+        if(rep>=count||words[routesFirst+routeWords*rep+2u]!=rep||
+           resolved[rep].entry->first!=resolved[i].entry->first||
+           resolved[rep].entry->count!=resolved[i].entry->count)
+            Fail("MG2 GPU representative route");
+        if(!representatives[rep]){
+            const auto& request=*resolved[rep].entry;
+            const size_t offset=words[routesFirst+routeWords*rep+3u];
+            if(offset<headerWords||offset>=used||used-offset<2u)Fail("MG2 GPU compact offset");
+            const uint32_t structural=words[offset],encoding=words[offset+1u];
+            std::vector<uint32_t> ids;
+            std::vector<Selected> selected;
+            const auto append=[&](const Page& page,const Cluster& cluster){
+                ids.push_back(cluster.id);selected.push_back({&page,&cluster});
+            };
+            const auto appendLocal=[&](uint32_t local){
+                if(local>=request.count)Fail("MG2 GPU selection cluster range");
+                const auto& c=gpuClusters_.at(size_t(request.first)+local);
+                const auto& page=pages_[c.page];append(page,page.clusters[c.local]);
+            };
+            if(structural){
+                const size_t index=size_t(structural-1u);
+                if(encoding||index>=pages_.size()||!pages_[index].structural||
+                   pages_[index].mesh!=pages_[gpuClusters_[request.first].page].mesh)
+                    Fail("MG2 GPU structural selection");
+                for(const auto& cluster:pages_[index].clusters)append(pages_[index],cluster);
+            }else{
+                const size_t count=encoding&0x7fffffffu;
+                if(count>used-offset-2u)Fail("MG2 GPU compact payload");
+                if(encoding&0x80000000u){
+                    const size_t expected=request.count/32u+uint32_t(request.count%32u!=0u);
+                    if(count!=expected)Fail("MG2 GPU membership range");
+                    for(size_t word=0;word<count;++word){
+                        uint32_t bits=words[offset+2u+word];
+                        while(bits){
+                            appendLocal(uint32_t(word)*32u+uint32_t(std::countr_zero(bits)));
+                            bits&=bits-1u;
                         }
                     }
+                }else{
+                    uint32_t last=0;
+                    for(size_t j=0;j<count;++j){
+                        const uint32_t local=words[offset+2u+j];
+                        if(j&&local<=last)Fail("MG2 GPU compact order");
+                        appendLocal(local);last=local;
+                    }
                 }
-                if(ids.empty())Fail("MG2 GPU empty hierarchy cut");
-                auto [it,inserted]=variants.try_emplace(std::move(ids));
-                // GPU dedup is exact over the full snapshot. This ordered
-                // container exists only to retain stable downstream ordinals.
-                if(!inserted)Fail("MG2 GPU duplicate representative");
-                it->second.clusters=std::move(selected);
-                representatives[rep]=&it->second;++unique;
             }
-            assignments.emplace_back(requests[i].key,representatives[rep]);
+            if(ids.empty())Fail("MG2 GPU empty hierarchy cut");
+            auto [it,inserted]=variants.try_emplace(std::move(ids));
+            // GPU dedup is exact over the full snapshot. This ordered
+            // container exists only to retain stable downstream ordinals.
+            if(!inserted)Fail("MG2 GPU duplicate representative");
+            it->second.clusters=std::move(selected);
+            representatives[rep]=&it->second;++unique;
         }
-        if(unique!=words[1])Fail("MG2 GPU unique count");
+        assignments[i]=representatives[rep];
     }
+    if(unique!=words[1])Fail("MG2 GPU unique count");
     // Stable ordinals independent of instance traversal order.
     std::unordered_set<uint32_t> acceptedMeshes;
     for(auto& [ids,variant]:variants){
@@ -595,15 +752,21 @@ Mg2LodCut Mg2Pages::Select(std::span<const Mg2GpuRegistryEntry> requests,uint64_
         result.selection.insert(result.selection.end(),ids.begin(),ids.end());
     }
     result.pages=acceptedMeshes.size();
-    result.routes.reserve(assignments.size());
-    for(auto& [key,variant]:assignments){
-        key[3]=variant->part;result.routes.push_back(key);
+    result.routes.reserve(count);
+    for(uint32_t i=0;i<count;++i){
+        auto key=resolved[i].key;
+        key[3]=assignments[i]->part;
+        result.routes.push_back(key);
     }
     if(result.routes.size()!=result.eligible)Fail("MG2: incomplete coverage");
     result.selectedRoutes=uint32_t(result.routes.size());
     std::sort(result.routes.begin(),result.routes.end());
+    if(std::ranges::adjacent_find(result.routes,[](const auto& a,const auto& b){
+        return a[0]==b[0]&&a[1]==b[1]&&a[2]==b[2];
+    })!=result.routes.end())Fail("MG2 duplicate active route identity");
     const bool sameGeometry=std::ranges::equal(result.selection,previous);
-    if(sameGeometry&&std::ranges::equal(result.routes,previousRoutes)){
+    if(sameGeometry&&std::ranges::equal(result.routes,previousRoutes)&&
+       std::ranges::equal(result.territory.levels,previousLevels)){
         result.routes.clear();
         return result;
     }

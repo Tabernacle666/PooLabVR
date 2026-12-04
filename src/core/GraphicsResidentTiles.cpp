@@ -30,7 +30,8 @@ namespace OASIS {
     }
     void Graphics::Impl::AllocateResidentSpan(ResidentTileGpu& gpu,uint32_t count,int32_t layer){
         // Building floors retain distinct territorial keys but share pages.
-        layer=layer==64||layer==68||layer==69?64:layer==65||layer==70?65:layer==TerrainTileLayer||layer==67?TerrainTileLayer:0;
+        if(layer!=Mg2TerritoryBlockLayer&&layer!=Mg2TerritoryTreeLayer)
+            layer=layer==64||layer==68||layer==69?64:layer==65||layer==70?65:layer==TerrainTileLayer||layer==67?TerrainTileLayer:0;
         const uint32_t wanted=GrowCapacity(gpu.objectCapacity,std::max(1u,count));
         RetireResidentSpan(gpu);
         // Pages are grouped by producer layer, not by tile or material.
@@ -75,8 +76,10 @@ namespace OASIS {
         Frame& f,const GpuSceneCache* tileCatalog,const XRFrame& xr,bool coreSceneWork,bool campusVisible) {
         ResidentBatchData result;
         const auto* tiles=tileCatalog?&tileCatalog->ResidentTiles():nullptr;
-        const uint32_t tileCount=tiles?uint32_t(tiles->size()):0;
-        if(tileCount>=0x80000000u-2u)Fail("Too many GPU resident tile ranges");
+        const auto* territory=f.territoryRaster?&f.territoryRaster->tiles:nullptr;
+        const uint64_t rangeCount=(tiles?tiles->size():0u)+(territory?territory->size():0u);
+        if(rangeCount>=0x80000000u-2u)Fail("Too many GPU resident tile ranges");
+        const auto tileCount=uint32_t(rangeCount);
         EnsureInstanceRoutes(f,tileCount+2);
         if(!f.instanceRangeData)Fail("Frame instance source table unavailable");
         f.tileTransfers.clear();f.heldTileSources.clear();
@@ -84,12 +87,16 @@ namespace OASIS {
         std::vector<uint8_t> pageSeen(residentInstancePages.size(),0u);
 
 
-        for(auto it=residentTileGpu.begin();it!=residentTileGpu.end();){
-            if(!tiles||!tiles->contains(it->first)){
-                RetireResidentSpan(it->second);
-                it=residentTileGpu.erase(it);
-            }else ++it;
-        }
+        const auto retireAbsent=[&](auto& storage,const auto* current){
+            for(auto it=storage.begin();it!=storage.end();){
+                if(!current||!current->contains(it->first)){
+                    RetireResidentSpan(it->second);
+                    it=storage.erase(it);
+                }else ++it;
+            }
+        };
+        retireAbsent(residentTileGpu,tiles);
+        retireAbsent(residentTerritoryGpu,territory);
         const uint32_t worldCount=sceneCache.StaticCount()+f.snapshotCount;
         auto includeCameraRange=[&](uint32_t first,uint32_t count){
             if(!count)return;
@@ -238,7 +245,8 @@ namespace OASIS {
             }
             activeMasks.clear();
         };
-        if(tiles)for(const auto& [key,tile]:*tiles){
+        const auto prepareTile=[&](const GpuResidentTile& tile,bool derived){
+            const auto key=tile.key;
             if(tile.objects.size()>UINT32_MAX-first)
                 Fail("Resident tile range exceeds 32-bit instance address space");
             const uint32_t count=uint32_t(tile.objects.size());
@@ -247,14 +255,15 @@ namespace OASIS {
                 // another body is native. Dirty pages remain pending.
                 f.instanceRangeData[route++]={first,count,Invalid,1};
                 first+=count;
-                continue;
+                return;
             }
-            auto& gpu=residentTileGpu[key];
+            auto& gpu=(derived?residentTerritoryGpu:residentTileGpu)[key];
             const bool topologyChanged=gpu.topologyGeneration!=tile.topologyGeneration;
             const bool rebuild=gpu.page==Invalid||count>gpu.objectCapacity||
-                gpu.topologyGeneration==0;
+                gpu.topologyGeneration==0||(derived&&topologyChanged);
             if(rebuild){
                 AllocateResidentSpan(gpu,count,key.layer);
+                gpu.uploadPending=derived;
             }
             gpu.objectCount=count;
             gpu.topologyGeneration=tile.topologyGeneration;
@@ -315,7 +324,7 @@ namespace OASIS {
             if(cameraVisible){
                 includeCameraRange(first,count);
                 if(gpu.runs.size()>UINT32_MAX)Fail("Resident run count overflow");
-                tileBatchDispatch.push_back({key,first,count,uint32_t(gpu.runs.size())});
+                tileBatchDispatch.push_back({&tile,first,count,uint32_t(gpu.runs.size())});
                 if(!orderedInstances)Fail("Visible resident opaque order missing");
                 for(const auto& run:gpu.runs){
                     // Do not alter the instance routes, tile visibility ranges,
@@ -345,16 +354,17 @@ namespace OASIS {
 
 
             std::vector<uint32_t> indices;
-            if(rebuild){
+            if(rebuild||gpu.uploadPending){
                 indices.resize(count);
-                for(uint32_t i=0;i<count;++i)indices[i]=i;
-            }else indices=tile.modifiedIndices;
-            if(indices.empty())continue;
+                std::iota(indices.begin(),indices.end(),0u);
+            }else if(!derived)indices=tile.modifiedIndices;
+            if(indices.empty())return;
             std::sort(indices.begin(),indices.end());
             indices.erase(std::unique(indices.begin(),indices.end()),indices.end());
             Frame::TileTransfer transfer{};
             transfer.key=key;
             transfer.topologyGeneration=tile.topologyGeneration;
+            transfer.territory=derived;
             transfer.buffer=page.buffer;
             transfer.firstElement=gpu.firstElement;
             uint32_t runStart=indices.front(),runCount=0;
@@ -380,10 +390,12 @@ namespace OASIS {
                 record.padding0=uint32_t(o.identity);
                 record.padding1=uint32_t(o.identity>>32u);
                 record.enabled=o.enabled;
-                record.padding2=0;
+                record.routeKeyBits=derived?Mg2TerritoryKeyBit:0u;
             }
             f.tileTransfers.push_back(std::move(transfer));
-        }
+        };
+        if(tiles)for(const auto& [key,tile]:*tiles)prepareTile(tile,false);
+        if(territory)for(const auto& [key,tile]:*territory)prepareTile(*tile,true);
         flush();
         // Scan workspace is needed only for the remaining ordered buckets.
         for(auto& bucket:buckets)if(bucket.ordered){

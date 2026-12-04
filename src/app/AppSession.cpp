@@ -2344,12 +2344,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         DiagnosticLine("fables=1668 spreads=4\r\n");
     }
     if(betaSpawn){
-        // Publish the initial territory before Configure/first stereo image.
+        // Prepare the territory catalogue before Configure and the first stereo image.
         world.SetViewer(betaSpawn->p.x,betaSpawn->p.z);
         if(mg2Review){
             building->InstallMg2Survey(scene,world,betaSpawn->p);
-            terrFlora->InstallMg2Territory(scene,world,*building,[]{MarkDiagnosticStartupProgress();});
-            contributions.territoryWorld=&world;
+            terrFlora->InstallMg2Territory(scene,*building,[]{MarkDiagnosticStartupProgress();});
         }
         else terrFlora->UpdateFreeplay(world,*building,betaSpawn->p);
     }

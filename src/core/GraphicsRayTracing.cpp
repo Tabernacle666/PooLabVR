@@ -5,6 +5,7 @@
 
 namespace OASIS {
     namespace {
+        constexpr uint64_t TerritoryRayOwner=4u;
         using PtlasWrite=NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_OP_ARG_WRITE_INSTANCE;
         static_assert(sizeof(PtlasWrite)==104);
         static_assert(offsetof(PtlasWrite,accelerationStructure)==96);
@@ -78,12 +79,12 @@ namespace OASIS {
         // territorial layers can share a wider 16x16-cell cohort.
         // Neither size limits residence, visibility, or instances per cohort.
         constexpr uint32_t partitionSize=256u;
-        const bool spatial=partitionedTlas&&owner[0]==1u;
+        const bool spatial=partitionedTlas&&(owner[0]==1u||owner[0]==TerritoryRayOwner);
         const uint32_t granularity=partitionedTlas&&!spatial?partitionSize:1u;
         const auto round=[&](uint32_t n){return std::min(limit,(n+granularity-1u)&~(granularity-1u));};
         const auto cohort=[](const RaySlotOwner& key){
-            const int64_t width=key[3]==uint64_t(ExpansionCanopyTileLayer)?
-                2*ExpansionCanopyPageCells:16;
+            const int64_t width=key[0]==TerritoryRayOwner?Mg2TerritoryBlockCells:
+                key[3]==uint64_t(ExpansionCanopyTileLayer)?2*ExpansionCanopyPageCells:16;
             const auto origin=[&](uint64_t value){
                 const auto cell=static_cast<int64_t>(value);
                 const auto remainder=cell%width;
@@ -96,7 +97,7 @@ namespace OASIS {
         std::vector<RaySlotLease> live;
         for(const auto& [key,span]:raySlotLeases){
             if(key==owner||!span.capacity)continue;
-            if(spatial&&(key[0]!=1u||cohort(key)!=target)){
+            if(spatial&&(key[0]!=owner[0]||cohort(key)!=target)){
                 // Reserve the entire hardware partition against a foreign
                 // cohort, even if its actual lease only occupies a few slots.
                 const auto first=span.first&~(partitionSize-1u);
@@ -150,6 +151,9 @@ namespace OASIS {
         Frame& f,const GpuSceneCache* tileCatalog,uint32_t frameSlot,bool campusVisible) {
         RayFrameData result;
         const auto* tiles=tileCatalog?&tileCatalog->ResidentTiles():nullptr;
+        const auto territoryOwner=[](GpuTileKey key){
+            return RaySlotOwner{TerritoryRayOwner,uint64_t(key.x),uint64_t(key.z),uint64_t(uint32_t(key.layer))};
+        };
         auto& rayTileAcks=result.acks;
         // Collect acknowledgements in the existing ordered route traversal.
         // Each frame slot retains its independent revision acknowledgement.
@@ -183,6 +187,8 @@ namespace OASIS {
         }else if(worldCount)owners.insert({0,0,0,0});
         if(tiles)for(const auto& [key,tile]:*tiles)
             owners.insert({1,uint64_t(key.x),uint64_t(key.z),uint64_t(uint32_t(key.layer))});
+        if(f.territoryRaster)for(const auto& [key,tile]:f.territoryRaster->tiles)
+            owners.insert(territoryOwner(key));
         for(const auto& bound:meshDomain->Bindings())
             if(PhysicalRayMetadata(bound.publication))owners.insert(ownerOf(bound));
         std::erase_if(raySlotLeases,[&](const auto& it){return !owners.contains(it.first);});
@@ -264,17 +270,66 @@ namespace OASIS {
             }
             tileFirst+=count;
         }
-        // A generation is prepared off the render thread with exact BLAS
-        // address differences. Resolve only changed identities to their
-        // current partition lease after all leases have been assigned.
+        // Derived ordinals follow the canonical ranges. Slot leases use a
+        // distinct owner, and stay stable across cuts that keep a tile.
+        auto& nextTerritory=f.territoryRayRanges;
+        const auto& oldTerritory=f.committedTerritoryRayRanges;
+        nextTerritory.clear();
+        if(f.territoryRaster)for(const auto& [key,tile]:f.territoryRaster->tiles){
+            const uint32_t count=uint32_t(tile->objects.size());
+            const uint32_t first=ReserveRaySlots(territoryOwner(key),count);
+            addSegment(first,count,tileFirst);
+            nextTerritory.push_back({key,first,count,tile.get()});
+            tileFirst+=count;
+        }
+        if(tileFirst!=f.cpuCount)Fail("DXR resident source ranges");
+        const auto dirtyTerritory=[&](const Frame::TerritoryRayRange& range){
+            result.cpuDirty.push_back({range.slot,range.count});
+            result.forestAddressesChanged=true;
+            forestStatus.traceForestRayDirty+=range.count;
+        };
+        // Compare against this frame slot's actual committed addresses.
+        // In particular, the old span may have no counterpart in the new cut
+        // or may have been reused at the same render ordinal by another tile.
+        size_t priorIndex=0,nextIndex=0;
+        while(priorIndex<oldTerritory.size()||nextIndex<nextTerritory.size()){
+            if(nextIndex==nextTerritory.size()||
+               (priorIndex<oldTerritory.size()&&oldTerritory[priorIndex].key<nextTerritory[nextIndex].key)){
+                dirtyTerritory(oldTerritory[priorIndex++]);
+            }else if(priorIndex==oldTerritory.size()||nextTerritory[nextIndex].key<oldTerritory[priorIndex].key){
+                dirtyTerritory(nextTerritory[nextIndex++]);
+            }else{
+                const auto& prior=oldTerritory[priorIndex++];
+                const auto& next=nextTerritory[nextIndex++];
+                if(prior.slot!=next.slot||prior.tile!=next.tile){
+                    dirtyTerritory(next);
+                    if(prior.slot!=next.slot||prior.count>next.count)dirtyTerritory(prior);
+                }
+            }
+        }
+        const auto territorySlot=[](const ForestTerritoryInstances* instances,
+                std::span<const Frame::TerritoryRayRange> ranges,const Mg2InstanceRoute& route){
+            if(!instances)return Invalid;
+            const uint64_t identity=uint64_t(route[0])|(uint64_t(route[1])<<32u);
+            uint32_t index=0;
+            const auto* tile=instances->Find(identity,index);
+            if(!tile)return Invalid;
+            const auto& object=tile->objects[index];
+            if(!object.enabled||object.mesh!=(route[2]&Mg2MeshKeyMask)||
+               (object.flags&(NoRayTracing|DeformedObject|AlphaBlendObject)))return Invalid;
+            const auto range=std::lower_bound(ranges.begin(),ranges.end(),tile->key,
+                [](const auto& candidate,const auto& key){return candidate.key<key;});
+            return range!=ranges.end()&&range->key==tile->key&&index<range->count?range->slot+index:Invalid;
+        };
         const auto residentSlot=[&](const Mg2InstanceRoute& route){
+            if(route[2]&Mg2TerritoryKeyBit)return territorySlot(f.territoryRaster.get(),nextTerritory,route);
             if(!tileCatalog||!(route[2]&Mg2ResidentKeyBit))return Invalid;
             const uint64_t identity=uint64_t(route[0])|(uint64_t(route[1])<<32u);
             uint32_t index=0;
             const auto* tile=tileCatalog->FindResidentOwner(identity,index);
             if(!tile||(!campusVisible&&tile->key.layer>=64))return Invalid;
             const auto& object=tile->objects[index];
-            if(!object.enabled||object.mesh!=(route[2]&~Mg2ResidentKeyBit)||
+            if(!object.enabled||object.mesh!=(route[2]&Mg2MeshKeyMask)||
                (object.flags&(NoRayTracing|DeformedObject|AlphaBlendObject)))return Invalid;
             const auto& key=tile->key;
             const auto lease=raySlotLeases.find({1,uint64_t(key.x),uint64_t(key.z),uint64_t(uint32_t(key.layer))});
@@ -298,13 +353,17 @@ namespace OASIS {
                 ++forestStatus.traceForestRayCompared;
                 const auto& route=change.key;
                 uint32_t slot=Invalid;
-                if(route[2]&Mg2ResidentKeyBit)slot=residentSlot(route);
+                if(route[2]&(Mg2ResidentKeyBit|Mg2TerritoryKeyBit))slot=residentSlot(route);
                 else if(route[0]<worldCount){
                     const auto i=route[0];
                     const auto& object=i<statics.size()?statics[i]:f.objects[i-statics.size()];
                     if(object.id==route[1]&&object.mesh==route[2]&&
                        !(object.flags&(NoRayTracing|DeformedObject|AlphaBlendObject)))
                         slot=i<staticCount?firstStatic+i:firstMoving+i-staticCount;
+                }
+                if(route[2]&Mg2TerritoryKeyBit){
+                    const auto oldSlot=territorySlot(f.territoryTlas.get(),oldTerritory,route);
+                    if(oldSlot!=Invalid&&oldSlot!=slot)addForestDirty(oldSlot);
                 }
                 if(slot!=Invalid)addForestDirty(slot,partitionedTlas&&f.tlasBuilt&&change.addressOnly);
             }

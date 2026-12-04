@@ -81,7 +81,38 @@ float Halton(uint32_t index,uint32_t base){
         }
         if(outputFrame.viewCount!=viewCount||!outputFrame.viewCount||outputFrame.viewCount>MaxViews)Fail("XR view topology changed after Graphics configuration");
         if(outputFrame.color>=xrRTV.size()||outputFrame.depth>=xrDSV.size())Fail("Output image index out of range");
-        publicationCatalog.Clear();publications.clear();descriptorAllocator.BeginRecording();managedMemory.BeginFrame();CollectManaged();residency.Begin();vramCache.RequireActive();for(auto* domain:domainRegistry)domain->BeginFrame(outputFrame.input.frameId);
+        publicationCatalog.Clear();publications.clear();descriptorAllocator.BeginRecording();managedMemory.BeginFrame();CollectManaged();residency.Begin();vramCache.RequireActive();
+        auto& f=*active;
+        auto& xr=outputFrame;
+        renderSphere=0u;
+        const bool sphereProxy=false;
+        const bool campusVisible=!sphereProxy&&renderSphere==0u;
+        const GpuSceneCache* tileCatalog=nullptr;
+        const auto fetchTileCatalog=[&]{
+            return contributions.residentTiles?contributions.residentTiles(contributions.context):nullptr;
+        };
+        const auto prepareForest=[&](bool visible){
+            const auto start=traceClock();
+            PrepareForestPages(f,xr,tileCatalog,visible);
+            forestStatus.traceForestMs=traceMs(start);
+        };
+        std::shared_ptr<ForestGeneration> previousForest;
+        f.territoryRaster.reset();
+        if(forestTerritory){
+            tileCatalog=fetchTileCatalog();
+            previousForest=forestResident;
+            prepareForest(campusVisible);
+            if(campusVisible)
+                f.territoryRaster=f.forestRaster?f.forestRaster->territory:forestNativeTerritory;
+            if(f.territoryRaster){
+                // GPU stream bindings derive their ordinals from this count.
+                const auto count=f.territoryRaster->count;
+                if(uint64_t(f.cpuCount)+count>=Invalid)Fail("Territory render instance address space");
+                f.cpuCount+=count;
+                f.residentCount+=count;
+            }
+        }
+        for(auto* domain:domainRegistry)domain->BeginFrame(outputFrame.input.frameId);
         auto endDomains=[&]{for(auto* domain:domainRegistry)domain->EndFrame();managedMemory.EndFrame(SubmittedFences());descriptorAllocator.EndRecording(SubmittedFences());};
         for(auto* domain:domainRegistry){auto publication=domain->Publish();if(!publication)continue;if(publication.groups.empty()||publication.domain!=domain->Identity()||!domain->ValidatePublication(publication))Fail("GPU domain rejected its own publication");DescribePublication(publication);publications.push_back({nullptr,domain,std::move(publication)});domain->BindPublication(publications.back().publication);}
         auto releasePublications=[&](bool immediateSignal){
@@ -116,23 +147,19 @@ float Halton(uint32_t index,uint32_t base){
             if(publication.groups.empty())Fail("GPU publication missing resource groups");if(publication.domain!=stream->Domain())Fail("GPU publication changed stream domain");if(!publication.producerFence||!publication.producerValue||!publication.consumerFence||!publication.consumerValue)Fail("GPU stream publication missing producer/consumer fence");if(!domain->ValidatePublication(publication))Fail("GPU publication rejected by domain contract");
             DescribePublication(publication);publications.push_back({stream,domain,std::move(publication),deferred});domain->BindPublication(publications.back().publication);
         }
-        auto& f=*active;
         const bool paired=sphereCount>1u&&!sphereObjectOffsets.empty();
         const bool dense=paired&&DenseSphereField();
 
         // V1: all geometry, camera poses and interactions are already native.
         // Only the analytic sun moves. No per-body catalogue or frame rebase.
         solarBodies.reset();
-        renderSphere=0u;
         nativeSphere=0u;
         outputFrame.sphereNative=0u;
         outputFrame.sphereRepresentation=SphereRepresentation::Geometry;
         outputFrame.sphereLevels.fill(SphereRepresentation::Hidden);
         outputFrame.sphereLevels[0]=SphereRepresentation::Geometry;
         PublishFrameObjects(f);
-        auto& xr=outputFrame;
         const double lightTime=xr.input.skyTime>=0.?xr.input.skyTime:xr.input.solarTime;
-        const bool sphereProxy=false;
         auto atmosphere=SphereAtmosphere(0u);
         if(solarSystem){atmosphere.radius=0.f;atmosphere.density=0.f;atmosphere.membrane=false;}
         // The orbital sun cannot be assumed above the flat territorial datum.
@@ -216,26 +243,15 @@ float Halton(uint32_t index,uint32_t base){
             visualFrame.lightCount=uint32_t(visualFrame.lights.size());
             PrepareLights(f,visualFrame,globalSun);
         }
+        if(forestTerritory&&coreSceneWork&&campusVisible)
+            InvalidateForestShadows(f,tileCatalog,previousForest.get(),f.forestRaster.get());
         f.instanceCount=meshDomain->TotalInstances();
         if(coreSceneWork) {
             EnsureInstances(f,sceneCache.StaticCount()+f.snapshotCount,f.cpuCount,f.instanceCount);
             EnsureLightBuffers(f);
 
         }
-        const GpuSceneCache* tileCatalog=contributions.residentTiles?
-            contributions.residentTiles(contributions.context):nullptr;
-        const bool campusVisible=!sphereProxy&&renderSphere==0u;
-        const auto prepareForest=[&]{
-            const auto start=traceClock();
-            PrepareForestPages(f,xr,tileCatalog,coreSceneWork&&campusVisible);
-            forestStatus.traceForestMs=traceMs(start);
-        };
-        if(forestTerritory){
-            // Review publications can replace native instances as well as MG2 pages.
-            prepareForest();
-            tileCatalog=contributions.residentTiles(contributions.context);
-        }
-        const auto* tiles=tileCatalog?&tileCatalog->ResidentTiles():nullptr;
+        if(!forestTerritory)tileCatalog=fetchTileCatalog();
         const auto residentTraceStart=traceClock();
         auto residentBatches=PrepareResidentBatches(f,tileCatalog,xr,coreSceneWork,campusVisible);
         forestStatus.traceResidentMs=traceMs(residentTraceStart);
@@ -287,14 +303,15 @@ float Halton(uint32_t index,uint32_t base){
                 residentWorkDescriptor=Physical(f.residentWorkSRV);
             }
         }
-        if(!forestTerritory)prepareForest();
+        if(!forestTerritory)prepareForest(coreSceneWork&&campusVisible);
         if(startupTrace){
             uint64_t candidates=0;for(const auto& bucket:residentBuckets)candidates+=bucket.count;
             char line[512];
             std::snprintf(line,sizeof(line),
                 "gpu_startup_resident xr=%llu render=%llu tiles=%zu visible_tiles=%zu cpu_instances=%u buckets=%zu candidates=%llu mg2_raster=%u inside=%u pos=%.3f,%.3f,%.3f\r\n",
                 static_cast<unsigned long long>(outputFrame.input.frameId),static_cast<unsigned long long>(frameNumber),
-                tiles?tiles->size():size_t(0),tileBatchDispatch.size(),f.cpuCount,residentBuckets.size(),
+                (tileCatalog?tileCatalog->ResidentTiles().size():0u)+(f.territoryRaster?f.territoryRaster->tiles.size():0u),
+                tileBatchDispatch.size(),f.cpuCount,residentBuckets.size(),
                 static_cast<unsigned long long>(candidates),unsigned(bool(f.forestRaster)),unsigned(xr.input.insideSphere),
                 xr.input.head.p.x,xr.input.head.p.y,xr.input.head.p.z);
             DiagnosticLine(line);
@@ -471,40 +488,30 @@ float Halton(uint32_t index,uint32_t base){
                 if(!sphereProxy&&!(object.flags&128u)&&!hasReflections&&object.material<surfaceData.size())
                     hasReflections=SurfaceMayReflect(surfaceData[object.material],reflectionProfile);
             }
-            if(!sphereProxy&&tiles){
-                uint32_t first=staticCount+f.snapshotCount;
-                auto visibleTile=tileBatchDispatch.begin();
-                for(const auto& [key,tile]:*tiles){
-                    if(visibleTile==tileBatchDispatch.end()||!(visibleTile->key==key)){
-                        first+=uint32_t(tile.objects.size());
-                        continue;
-                    }
-                    ++visibleTile;
-                    for(const auto& object:tile.objects){
-                        if(object.enabled&&(object.flags&AlphaBlendObject)&&prismCameraVisible(object.flags)&&
-                           ((object.flags&OASIS_INSTANCE_FOREST_INSECTS)==0u||drawForestInsects)){
-                            bool visible=true;
-                            if(object.flags&BuildingObject){
-                                visible=false;
-                                if(renderSphere==0u){
-                                    // Campus glass/GLTF props need their actual mesh bounds too.
-                                    const auto sphere=InstanceCameraSphere(ConvertResidentBase(object),object.mesh);
-                                    const XMFLOAT3 center{sphere.x,sphere.y,sphere.z};
-                                    const float radius=sphere.w+0.00291262136f;
-                                    for(uint32_t eye=0;eye<xr.viewCount&&!visible;++eye)
-                                        visible=SphereIntersectsView(XMLoadFloat4x4(&xr.vp[eye]),center,radius,true);
-                                }
+            if(!sphereProxy)for(const auto& batch:tileBatchDispatch){
+                uint32_t first=batch.first;
+                for(const auto& object:batch.tile->objects){
+                    if(object.enabled&&(object.flags&AlphaBlendObject)&&prismCameraVisible(object.flags)&&
+                       ((object.flags&OASIS_INSTANCE_FOREST_INSECTS)==0u||drawForestInsects)){
+                        bool visible=true;
+                        if(object.flags&BuildingObject){
+                            visible=false;
+                            if(renderSphere==0u){
+                                const auto sphere=InstanceCameraSphere(ConvertResidentBase(object),object.mesh);
+                                const XMFLOAT3 center{sphere.x,sphere.y,sphere.z};
+                                const float radius=sphere.w+0.00291262136f;
+                                for(uint32_t eye=0;eye<xr.viewCount&&!visible;++eye)
+                                    visible=SphereIntersectsView(XMLoadFloat4x4(&xr.vp[eye]),center,radius,true);
                             }
-                            if(visible)alpha(first,object.mesh,object.position);
                         }
-                        ++first;
+                        if(visible)alpha(first,object.mesh,object.position);
                     }
+                    ++first;
                 }
             }
-            if(!sphereProxy&&!hasReflections&&tiles)
+            if(!sphereProxy&&!hasReflections)
                 for(const auto& batch:tileBatchDispatch){
-                    const auto& tile=tiles->at(batch.key);
-                    for(const auto& [material,count]:tile.materialCounts){
+                    for(const auto& [material,count]:batch.tile->materialCounts){
                         if(!count)continue;
                         if(material>=surfaceData.size())
                             Fail("Resident tile reflection material out of range");
@@ -3550,10 +3557,15 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
         if(copyStatic)sceneCache.Commit(frameSlot);
 
         if(allowDxr&&coreSceneWork&&(!rayDirty||passPlan.rayWork))rayScene.Commit(frameSlot);
+        if(coreSceneWork)for(const auto& transfer:f.tileTransfers){
+            if(transfer.territory){
+                const auto match=residentTerritoryGpu.find(transfer.key);
+                if(match!=residentTerritoryGpu.end()&&match->second.topologyGeneration==transfer.topologyGeneration)
+                    match->second.uploadPending=false;
+            }else if(tileCatalog)
+                tileCatalog->CommitTileChanges(transfer.key,transfer.topologyGeneration,transfer.updates);
+        }
         if(coreSceneWork&&tileCatalog){
-            for(const auto& transfer:f.tileTransfers)
-                tileCatalog->CommitTileChanges(transfer.key,
-                    transfer.topologyGeneration,transfer.updates);
             if(passPlan.rayWork)
                 for(const auto& ack:rayTileAcks)
                     tileCatalog->CommitRayTileChanges(frameSlot,ack.key,
@@ -3568,6 +3580,8 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
             f.lodRayMask=lodRayMask;
             f.forestRayProofPending=sampleForestRay;
             if(f.rayMapBuild)f.committedRayMapSegments=f.rayMapSegments;
+            f.committedTerritoryRayRanges.swap(f.territoryRayRanges);
+            f.territoryTlas=f.territoryRaster;
         }else if(passPlan.rayQueries&&f.tlasBuilt&&!rayDirty&&f.forestTlas!=f.forestRaster){
             // All live descriptors still address the same immutable BLAS.
             // Bind current hit-data tables and retire the previous owner safely.

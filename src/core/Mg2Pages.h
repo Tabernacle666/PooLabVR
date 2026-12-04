@@ -1,5 +1,6 @@
 #pragma once
 #include "Assets.h"
+#include "Mg2Territory.h"
 #include "RuntimeConfig.h"
 #include <array>
 #include <functional>
@@ -16,6 +17,8 @@ struct Mg2LodEye {
 // xyz identify a persistent instance; w is the selected variant ordinal.
 using Mg2InstanceRoute=std::array<uint32_t,4>;
 inline constexpr uint32_t Mg2ResidentKeyBit=0x80000000u;
+inline constexpr uint32_t Mg2TerritoryKeyBit=0x40000000u;
+inline constexpr uint32_t Mg2MeshKeyMask=~(Mg2ResidentKeyBit|Mg2TerritoryKeyBit);
 struct Mg2LodInstance {
     Mg2InstanceRoute key{};
     uint32_t mesh{},eyeCount{};
@@ -36,6 +39,7 @@ struct Mg2LodCut {
     size_t pages{};
     std::vector<uint32_t> selection;
     std::vector<Mg2InstanceRoute> routes;
+    Mg2TerritoryCut territory;
     uint32_t variants{},candidates{},eligible{},selectedRoutes{};
 };
 
@@ -66,11 +70,24 @@ struct Mg2GpuRegistryEntry {
     Mg2InstanceRoute key{};
     uint32_t first{},count{},structuralFirst{},structuralCount{};
     uint32_t nodeRoot{},nodeEnd{};
-    float territoryPixels{}; // Budget left by the family cut.
-    uint32_t hasTerritoryBudget{};
+    uint32_t padding[2]{};
     XMFLOAT4 rootRadius{},rotation{},scale{};
 };
 static_assert(sizeof(Mg2GpuRegistryEntry)==96);
+inline constexpr uint64_t Mg2SelectionScratchWords(const Mg2GpuRegistryEntry& entry){
+    return 3u+(uint64_t(entry.count)+31u)/32u;
+}
+struct Mg2TerritoryGpuCatalog {
+    const Mg2Territory* territory{};
+    std::vector<Mg2GpuRegistryEntry> sources;
+    std::vector<Mg2GpuTerritoryTree> trees;
+    uint64_t maxRoutes{},maxScratchWords{};
+};
+struct Mg2SelectionCapacity {
+    static constexpr uint32_t HeaderWords=9u, RouteWords=4u;
+    static constexpr uint32_t RouteCountWord=4u,FailureWord=5u,VisitedHighWord=7u,PrunedHighWord=8u;
+    uint32_t routes{},scratchWords{},outputWords{};
+};
 using Mg2GpuDispatch=std::function<void(std::span<uint32_t>,float)>;
 
 class Mg2Pages {
@@ -127,9 +144,13 @@ public:
     const auto& GpuClusters()const{return gpuClusters_;}
     const auto& GpuStructural()const{return gpuStructural_;}
     bool RegistryMesh(uint32_t mesh,Mg2GpuRegistryEntry&)const;
-    Mg2LodCut Select(std::span<const Mg2GpuRegistryEntry>,uint64_t scratchWords,float errorPixels,
+    Mg2TerritoryGpuCatalog TerritoryCatalog(const Mg2Territory&,std::span<const XMFLOAT4> meshBounds)const;
+    static Mg2SelectionCapacity SelectionCapacity(uint64_t ordinaryRoutes,uint64_t ordinaryScratch,
+        const Mg2TerritoryGpuCatalog*);
+    Mg2LodCut Select(std::span<const Mg2GpuRegistryEntry>,const Mg2TerritoryGpuCatalog*,
+        Mg2SelectionCapacity,float errorPixels,
         const Mg2GpuDispatch&,std::span<const uint32_t> previous,
-        std::span<const Mg2InstanceRoute> previousRoutes)const;
+        std::span<const Mg2InstanceRoute> previousRoutes,std::span<const uint32_t> previousLevels)const;
 private:
     void Bake(const SceneData&,std::span<const Mg2ForestPart>);
 };

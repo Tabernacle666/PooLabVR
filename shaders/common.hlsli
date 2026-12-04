@@ -318,13 +318,13 @@ uint3 MeshletTriangle(uint mesh,uint offset,uint primitiveIndex){
         NonUniformResourceIndex(DomainResource(ResourceDomainMeshes,MeshTriangles))];
     return triangles[offset+primitiveIndex];
 }
-uint ForestPageMesh(uint mesh,uint2 identity,bool resident){
+uint ForestPageMesh(uint mesh,uint2 identity,uint routeKeyBits){
     if(IsForestPage(mesh))return mesh;
     const uint descriptor=DomainResource(ResourceDomainMeshes,Mg2Routes);
     if(descriptor==0xffffffffu)return mesh;
     StructuredBuffer<uint4> routes=ResourceDescriptorHeap[descriptor];
     const uint2 header=routes[0].xy;
-    const uint taggedMesh=mesh|(resident?Mg2MeshBit:0u);
+    const uint taggedMesh=mesh|routeKeyBits;
     uint h=identity.x*0x9e3779b1u^identity.y*0x85ebca6bu^taggedMesh*0xc2b2ae35u;
     h^=h>>16u;h*=0x7feb352du;h^=h>>15u;
     uint index=h&header.x;
@@ -336,9 +336,9 @@ uint ForestPageMesh(uint mesh,uint2 identity,bool resident){
     }
     return mesh;
 }
-uint RigidPageMesh(uint mesh,uint flags,uint2 identity,bool resident){
+uint RigidPageMesh(uint mesh,uint flags,uint2 identity,uint routeKeyBits){
     // Raster and DXR resolve the same immutable instance variant.
-    return (flags&(2u|16u))!=0u?mesh:ForestPageMesh(mesh,identity,resident);
+    return (flags&(2u|16u))!=0u?mesh:ForestPageMesh(mesh,identity,routeKeyBits);
 }
 #define InstanceUAV DomainResource(ResourceDomainFrame,FrameInstanceUAV)
 #define CpuDepthArguments DomainResource(ResourceDomainFrame,FrameCpuDepthArguments)
@@ -564,7 +564,7 @@ struct InstanceSourceRange {uint first;uint count;uint descriptor;uint reserved;
 struct ResidentTileInstance {
     GpuInstance instance;
     float4 sector;
-    uint padding0,padding1,enabled,padding2;
+    uint padding0,padding1,enabled,routeKeyBits;
 };
 InstanceSourceRange ResolveInstanceRoute(uint globalIndex){
     StructuredBuffer<InstanceSourceRange> routes=ResourceDescriptorHeap[InstanceRanges];
@@ -599,7 +599,7 @@ GpuInstance LoadInstanceStable(uint globalIndex){
         StructuredBuffer<GpuInstance> instances=
             ResourceDescriptorHeap[NonUniformResourceIndex(route.descriptor)];
         GpuInstance instance=instances[local];
-        instance.mesh=RigidPageMesh(instance.mesh,instance.flags,uint2(globalIndex,instance.id),false);
+        instance.mesh=RigidPageMesh(instance.mesh,instance.flags,uint2(globalIndex,instance.id),0u);
         return NativeSolarInstance(instance);
     }
     StructuredBuffer<ResidentTileInstance> instances=
@@ -607,7 +607,8 @@ GpuInstance LoadInstanceStable(uint globalIndex){
     ResidentTileInstance tile=instances[(route.reserved&0x7fffffffu)+local];
     GpuInstance instance=tile.instance;
     if(tile.enabled==0)instance.flags|=4u|32u|128u;
-    else instance.mesh=RigidPageMesh(instance.mesh,instance.flags,uint2(tile.padding0,tile.padding1),true);
+    else instance.mesh=RigidPageMesh(instance.mesh,instance.flags,uint2(tile.padding0,tile.padding1),
+        tile.routeKeyBits==0u?Mg2MeshBit:tile.routeKeyBits);
     return instance;
 }
 
@@ -624,7 +625,7 @@ GpuInstance LoadInstanceImpl(uint globalIndex,bool selected,uint selectedMesh){
             ResourceDescriptorHeap[NonUniformResourceIndex(route.descriptor)];
         GpuInstance instance=instances[local];
         [branch]if(selected)instance.mesh=selectedMesh;
-        else instance.mesh=RigidPageMesh(instance.mesh,instance.flags,uint2(globalIndex,instance.id),false);
+        else instance.mesh=RigidPageMesh(instance.mesh,instance.flags,uint2(globalIndex,instance.id),0u);
         return NativeSolarInstance(instance);
     }
     StructuredBuffer<ResidentTileInstance> instances=
@@ -640,7 +641,8 @@ GpuInstance LoadInstanceImpl(uint globalIndex,bool selected,uint selectedMesh){
     // published a compatible cluster cut. Never switch to a handmade
     // distance mesh or mask an asset because of an arbitrary radius.
     [branch]if(selected)instance.mesh=selectedMesh;
-    else instance.mesh=RigidPageMesh(instance.mesh,instance.flags,uint2(tile.padding0,tile.padding1),true);
+    else instance.mesh=RigidPageMesh(instance.mesh,instance.flags,uint2(tile.padding0,tile.padding1),
+        tile.routeKeyBits==0u?Mg2MeshBit:tile.routeKeyBits);
     return instance;
 }
 

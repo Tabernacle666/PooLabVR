@@ -391,10 +391,10 @@ std::vector<GpuStream*> streams;RenderScene visualFrame{};RenderContributions co
         uint64_t opaqueOrderRevision{};
         std::vector<ResidentMaterialRun> runs;
         XMFLOAT3 cameraBoundsMin{},cameraBoundsMax{};
-        bool cameraBoundsValid{},cameraBoundsUnbounded{};
+        bool cameraBoundsValid{},cameraBoundsUnbounded{},uploadPending{};
     };
     struct TileBatchDispatch {
-        GpuTileKey key{};
+        const GpuResidentTile* tile{};
         uint32_t first{},count{},runCount{};
     };
     struct OpaqueMaterialRun {uint32_t first{},count{},mask{};};
@@ -442,6 +442,7 @@ std::vector<GpuStream*> streams;RenderScene visualFrame{};RenderContributions co
     void RetireResidentSpan(ResidentTileGpu&);
     void AllocateResidentSpan(ResidentTileGpu&,uint32_t,int32_t);
     std::map<GpuTileKey,ResidentTileGpu> residentTileGpu;
+    std::map<GpuTileKey,ResidentTileGpu> residentTerritoryGpu;
     std::vector<uint64_t> staticMaterialBits;std::vector<uint32_t> staticTransparent,staticDeformedMeshes,staticDeformedRtMeshes;std::array<bool,4> staticReflectionCandidates{};std::vector<SceneLight> baseLights;uint32_t baseLightCount{};
     ComPtr<IDXGIFactory6> factory;ComPtr<IDXGIAdapter3> adapter;ComPtr<ID3D12Device10> device;QueueState direct,compute,copy;PassGraph passGraph;FrameGraphPlan frameGraph;ComPtr<ID3D12RootSignature> root;ComPtr<ID3D12PipelineLibrary1> library;ComPtr<ID3D12CommandSignature> indirect,dispatchIndirect,cutBlockIndirect;
     ComPtr<ID3D12DescriptorHeap> descriptors,samplers,rtvs,dsvs;UINT descriptorStride{},rtvStride{},dsvStride{},rtvCount{},dsvCount{};DescriptorAllocator descriptorAllocator{DescriptorCapacity,&Fail};
@@ -561,6 +562,17 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         std::map<uint32_t,std::shared_ptr<ForestSourceBlock>> blocks;
         void Reset(){resource.Reset();blocks.clear();}
     } forestSourcePool;
+    struct ForestTerritoryInstances {
+        struct Location {uint64_t identity;const GpuResidentTile* tile;uint32_t index;};
+        std::vector<uint32_t> levels;
+        std::map<GpuTileKey,std::shared_ptr<const GpuResidentTile>> tiles;
+        std::map<uint32_t,uint32_t> materials;
+        std::vector<Location> locations;
+        uint32_t count{};
+        static std::shared_ptr<const ForestTerritoryInstances> Build(const Mg2Territory&,
+            const Mg2TerritoryCut&,const std::shared_ptr<const ForestTerritoryInstances>& previous);
+        const GpuResidentTile* Find(uint64_t identity,uint32_t& index)const;
+    };
     struct ForestGeneration {
         std::map<std::pair<uint32_t,uint32_t>,ForestClasEntry> clasCache;
         std::vector<std::shared_ptr<ForestBlasEntry>> blasEntries;
@@ -591,7 +603,9 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         // Route-only generations borrow the original geometry descriptors.
         std::shared_ptr<ForestGeneration> geometryOwner;
         uint32_t routeBytes{},variants{};
-        std::unique_ptr<Mg2TerritoryPublication> territory;
+        std::shared_ptr<const ForestTerritoryInstances> territory;
+        std::array<uint32_t,Mg2TerritoryLevels> territoryBlocks{};
+        float territoryErrorPixels{};
         std::array<uint32_t,9> architecturalLevels{};
         Commands commands;
         ComPtr<ID3D12Resource> buildReadback;
@@ -647,7 +661,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         float nearPlane{},candidateMs{},errorPixels{1.1f}; // immutable during worker request
         int64_t requestedAt{};
         Mg2LodCut cut;
-        std::unique_ptr<Mg2TerritoryPublication> territory;
+        std::optional<Mg2TerritoryGpuCatalog> territoryCatalog;
         bool requested{};
     } forestSelection;
     struct ForestBuildWork {
@@ -667,20 +681,17 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     // Serial selection worker owns these resources; reset only after joining it.
     ComPtr<ID3D12RootSignature> forestSelectRoot;
     ComPtr<ID3D12PipelineState> forestSelectPSO,forestSelectClearPSO,forestSelectCompactPSO,forestPreparePSO;
+    ComPtr<ID3D12PipelineState> forestTerritoryPSO,forestSelectDispatchPSO;
     ComPtr<ID3D12Resource> forestSelectPages,forestSelectClusters,forestSelectStructural,forestSelectNodes;
     ComPtr<ID3D12Resource> forestSelectInput,forestSelectOutput,forestSelectReadback,forestSelectScratch,forestSelectHash;
     ComPtr<ID3D12Resource> forestSelectRegistry,forestSelectCamera,forestSelectPriorFirst;
+    ComPtr<ID3D12Resource> forestSelectActive,forestSelectDispatch;
+    std::array<ComPtr<ID3D12Resource>,4> forestSelectTerritory;
     uint64_t forestSelectPriorSerial{};
     std::shared_ptr<const Mg2Territory> forestTerritory;
-    ComPtr<ID3D12RootSignature> forestTerritoryRoot;
-    ComPtr<ID3D12PipelineState> forestTerritoryPSO;
-    ComPtr<ID3D12Resource> forestTerritoryNodes,forestTerritoryOutput,forestTerritoryReadback;
+    std::shared_ptr<const ForestTerritoryInstances> forestNativeTerritory;
     void UploadForestSelectionCamera(const ForestSelectionWork&);
-    std::vector<Mg2TerritoryChoice> DispatchForestTerritory(const ForestSelectionWork&);
-    void CollectForestTerritory(ForestSelectionWork&,std::span<const Mg2TerritoryChoice>,
-                                std::vector<Mg2GpuRegistryEntry>&,uint64_t&);
-    void DispatchForestSelection(ForestSelectionWork&,std::span<const Mg2GpuRegistryEntry>,
-                                 uint64_t,std::span<uint32_t>,float);
+    void DispatchForestSelection(ForestSelectionWork&,Mg2SelectionCapacity,std::span<uint32_t>,float);
     std::vector<Mg2ForestPart> forestParts;
     std::vector<std::shared_ptr<ForestGeneration>> forestGenerations;
     std::shared_ptr<ForestGeneration> forestPending,forestResident;
@@ -715,7 +726,8 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     void ConfigureForest(const SceneData&);
     void ResetForest();
     void PrepareForestPages(Frame&,const XRFrame&,const GpuSceneCache*,bool);
-    static std::shared_ptr<ForestPreparedGeneration> PackForestCut(ForestSelectionWork&);
+    static std::shared_ptr<ForestPreparedGeneration> PackForestCut(ForestSelectionWork&,
+        const std::shared_ptr<const ForestTerritoryInstances>&);
     void CollectForestRetirements();
     bool UploadForestPages(const Mg2LodCut&,ForestPreparedGeneration&,ForestGeneration&,ForestBuildWork&);
     bool ValidateForestGeneration(ForestGeneration&,ForestBuildWork&);
@@ -1006,6 +1018,9 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     static constexpr uint32_t CutDiagnosticStride=80u;
     struct Frame {
         std::shared_ptr<ForestGeneration> forestRaster,forestTlas,forestPreviousTlas;
+        std::shared_ptr<const ForestTerritoryInstances> territoryRaster,territoryTlas;
+        struct TerritoryRayRange {GpuTileKey key;uint32_t slot,count;const GpuResidentTile* tile;};
+        std::vector<TerritoryRayRange> territoryRayRanges,committedTerritoryRayRanges;
         bool forestRayReset{};
         uint32_t lodRayMask{15u};
         ComPtr<ID3D12Resource> forestDrawReadback,forestRayProofReadback;
@@ -1031,6 +1046,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         struct TileTransfer {
             GpuTileKey key{};
             uint64_t topologyGeneration{};
+            bool territory{};
             ComPtr<ID3D12Resource> buffer;
             uint32_t firstElement{};
             UploadSlice staging;

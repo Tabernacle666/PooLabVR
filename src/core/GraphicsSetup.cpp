@@ -548,7 +548,7 @@ void DiagnosticLine(const char*) noexcept;
             release(page.srv);
             passGraph.Forget(page.buffer.Get());
         }
-        residentTileGpu.clear();residentInstancePages.clear();retiredResidentSpans.clear();
+        residentTileGpu.clear();residentTerritoryGpu.clear();residentInstancePages.clear();retiredResidentSpans.clear();
         releaseCached(residentStaticInstances);sceneCache.Reset();rayScene.Reset();raySlotLeases.clear();raySlotCount=0;staticMaterialBits.clear();staticTransparent.clear();staticDeformedMeshes.clear();staticDeformedRtMeshes.clear();staticReflectionCandidates={};baseLights.clear();baseLightCount=0;
         for(uint32_t i=0;i<blas.size();++i){
             if(RuntimePage(i)||FindFoliageOmm(i))resetResource(blas[i]);else releaseCached(blas[i]);

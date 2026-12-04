@@ -10,6 +10,7 @@
 #include <iterator>
 #include <span>
 #include <map>
+#include <set>
 #include "CanopyWoodPolicy.h"
 #include "TerrFernCover.h"
 namespace OASIS {
@@ -354,10 +355,11 @@ public:
     // Cook the collective parents and the child-instance catalogue before DX12.
     // The 250 m parents retain TERRITORY-02's source layout. Their 50 m
     // children allow refinement to be local inside that layout.
-    template<class Progress> void InstallMg2Territory(SceneData& scene,WorldRegistry& world,
+    template<class Progress> void InstallMg2Territory(SceneData& scene,
                                     const BuildingCampus& building,Progress&& progress){
         if(fruit_||!prepared_||!farCanopy_)Fail("MG2 TERRITORY source unavailable");
-        constexpr int ParcelCells=250,BlockCells=25,ChildCells=5,ChildSide=BlockCells/ChildCells;
+        constexpr int ParcelCells=250,BlockCells=Mg2TerritoryBlockCells,ChildCells=Mg2TerritoryChildCells;
+        constexpr int ChildSide=BlockCells/ChildCells;
         static_assert(TerritorialCatalog::CellsPerSide==4*ParcelCells&&ParcelCells%BlockCells==0);
         const auto& cat=building.Territory();
         const auto domain=cat.Domain();
@@ -372,7 +374,16 @@ public:
         if(!range.vertexCount)Fail("MG2 TERRITORY canonical crown empty");
         const TerritoryCrown model{Scale(Add(lo,hi),.5f),Scale(Sub(hi,lo),.5f),0.f,{}};
         auto territory=std::make_shared<Mg2Territory>();
+        territory->terminalLevel=6u;
+        territory->admissibleLevels=(1u<<Mg2TerritoryInitialLevel)|(1u<<territory->terminalLevel);
         territory->treeLevels=BuildTerritoryTreeLevels(scene,original,model,*farCanopy_);
+        territory->treeLevels.error[territory->terminalLevel]=0.f;
+        std::set<uint32_t> activeMeshes,inactiveMeshes;
+        const auto registerSource=[&](uint32_t level,uint32_t mesh){
+            if(mesh!=Invalid)(territory->Admits(level)?activeMeshes:inactiveMeshes).insert(mesh);
+        };
+        for(uint32_t level=Mg2TerritoryBlockLevels;level<Mg2TerritoryLevels;++level)
+            for(const auto& part:territory->treeLevels.parts[level])registerSource(level,part.mesh);
         float radius=std::hypot(model.center.x,model.center.z)+std::hypot(model.half.x,model.half.z);
         float low=model.center.y-model.half.y,high=model.center.y+model.half.y;
         for(const auto& level:territory->treeLevels.parts)for(const auto& part:level){
@@ -405,8 +416,6 @@ public:
                 node.error[level]=territory->treeLevels.error[level]*rmsScale;
         };
         const auto material=farCanopy_->parts[2][0][0].material;
-        std::vector<WorldObject> objects;
-        std::vector<uint64_t> identities;
         std::vector<TerritoryCrown> crowns;crowns.reserve(BlockCells*BlockCells);
         std::array<std::vector<Mg2TerritoryTree>,ChildSide*ChildSide> childTrees;
         for(int pz=0;pz<4;++pz)for(int px=0;px<4;++px){
@@ -435,32 +444,46 @@ public:
                     auto rootNode=newNode(Invalid);
                     Mg2TerritoryFamily family{};
                     family.blockIdentity=TerritorialCatalog::Identity(TerritorialProducer::Tree,{x0,z0},2u);
+                    family.key={x0,z0,Mg2TerritoryBlockLayer};
+                    rootNode.first=root+1u;
+                    rootNode.source=Mg2TerritoryTreeSources+uint32_t(territory->roots.size())*Mg2TerritoryBlockLevels;
                     for(uint32_t level=0;level<Mg2TerritoryBlockLevels;++level){
                         auto part=BuildTerritoryCrownBlock(scene,material,crowns,level+1u);
                         part.current=part.previous=Pose{origin};
                         family.blocks[level]=part;
+                        registerSource(level,part.mesh);
+                        const auto& bounds=scene.meshes.ranges.at(part.mesh);
+                        for(uint32_t i=0;i<bounds.vertexCount;++i){
+                            const auto p=Add(origin,scene.meshes.vertices[bounds.firstVertex+i].position);
+                            rootNode.lo={std::min(rootNode.lo.x,p.x),std::min(rootNode.lo.y,p.y),std::min(rootNode.lo.z,p.z),0.f};
+                            rootNode.hi={std::max(rootNode.hi.x,p.x),std::max(rootNode.hi.y,p.y),std::max(rootNode.hi.z,p.z),0.f};
+                        }
                     }
+                    territory->roots.push_back(root);
                     territory->nodes.push_back(rootNode);
                     territory->families.push_back(family);
-                    territory->Routes(root,Mg2TerritoryInitialLevel,[&](uint64_t id,const WorldObject& o){
-                        identities.push_back(id);objects.push_back(o);
-                    });
                     double rootSquares=0.;
-                    for(const auto& trees:childTrees){
+                    for(size_t childIndex=0;childIndex<childTrees.size();++childIndex){
+                        auto& trees=childTrees[childIndex];
                         if(trees.empty())continue;
                         auto node=newNode(root);
+                        node.first=uint32_t(territory->trees.size());
+                        node.count=uint32_t(trees.size());
+                        const auto nodeIndex=uint32_t(territory->nodes.size());
                         double squares=0.;
-                        for(const auto& tree:trees){
+                        for(auto& tree:trees){
                             include(rootNode,tree);include(node,tree);
                             squares+=double(tree.scale)*tree.scale;
+                            tree.family=nodeIndex;
                         }
                         Mg2TerritoryFamily child{};
-                        child.firstTree=uint32_t(territory->trees.size());
-                        child.treeCount=uint32_t(trees.size());
+                        child.key={x0+int(childIndex%ChildSide)*ChildCells,
+                            z0+int(childIndex/ChildSide)*ChildCells,Mg2TerritoryTreeLayer};
                         territory->trees.insert(territory->trees.end(),trees.begin(),trees.end());
                         setError(node,squares,trees.size());
                         territory->nodes.push_back(node);
                         territory->families.push_back(child);
+                        ++rootNode.count;
                         rootSquares+=squares;
                     }
                     setError(rootNode,rootSquares,crowns.size());
@@ -471,11 +494,15 @@ public:
         }
         scene.meshes.skin.resize(scene.meshes.vertices.size());
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3u,Invalid);
-        if(objects.empty()||territory->trees.empty())Fail("MG2 TERRITORY no continental sources");
-        world.CreateBatch(objects,identities);
+        if(territory->roots.empty()||territory->trees.empty())Fail("MG2 TERRITORY no continental sources");
+        // The other native meshes stay in the catalogue. Only admissible
+        // territorial meshes need to participate in the MG2 and OMM bake.
+        std::erase_if(scene.mg2ForestParts,[&](const auto& part){
+            return inactiveMeshes.contains(part.mesh)&&!activeMeshes.contains(part.mesh);
+        });
         char line[384];std::snprintf(line,sizeof(line),
             "mg2_territory families=%zu child_blocks=%zu trees=%zu model_error_m=%.6g,%.6g,%.6g,%.6g,%.6g,%.6g,%.6g,%.6g\r\n",
-            objects.size(),territory->nodes.size()-objects.size(),territory->trees.size(),
+            territory->roots.size(),territory->nodes.size()-territory->roots.size(),territory->trees.size(),
             double(territory->treeLevels.error[0]),double(territory->treeLevels.error[1]),
             double(territory->treeLevels.error[2]),double(territory->treeLevels.error[3]),
             double(territory->treeLevels.error[4]),double(territory->treeLevels.error[5]),
@@ -977,9 +1004,9 @@ public:
         broadleaf_.Update(world,building,viewer,reach,broadleaf);
         fruit_.Update(world,building,viewer,reach,fruit);
     }
-    template<class Progress> void InstallMg2Territory(SceneData& scene,WorldRegistry& world,
+    template<class Progress> void InstallMg2Territory(SceneData& scene,
                                     const BuildingCampus& building,Progress&& progress){
-        broadleaf_.InstallMg2Territory(scene,world,building,progress);
+        broadleaf_.InstallMg2Territory(scene,building,progress);
     }
     void UpdateFreeplay(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer,
                         uint64_t gpuRevision=0u,bool expectMg2=false){
