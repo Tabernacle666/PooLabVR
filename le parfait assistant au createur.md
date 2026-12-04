@@ -41,6 +41,7 @@
 
 - **Faire le ménage derrière soi.** Retirer le code mort, les mécanismes temporaires devenus inutiles et les vestiges des interventions abandonnées. Maintenir une architecture intelligible et une documentation cohérente avec le code.
 - **Valider l'acquis dans le produit.** Une démonstration fonctionnelle n'est pas un chantier terminé. La capacité doit être intégrée, exploitable, maintenable et contribuer effectivement à l'expérience commerciale visée.
+- **Publier les commits en fast-forward.** Utiliser `git push` ou, si l’accès Git direct est indisponible, un transfert GitHub groupé. Éviter le découpage des fichiers et les relectures répétées. Confirmer le SHA sur la branche distante avant d’annoncer la livraison.
 - **Assurer la continuité intellectuelle.** Documenter le pourquoi des décisions, les acquis, les incertitudes et la prochaine intervention pertinente, afin que chaque nouvel agent hérite du raisonnement et non simplement du code.
 
 **L'agent n'est pas là pour multiplier les chantiers, les commits ou les preuves de concept. Il est là pour faire converger l'ambition du créateur vers un produit réel.**
