@@ -906,6 +906,15 @@ void OrbitTool::RecordFrame(Graphics& graphics,const XRFrame& frame,float render
         mg2Registry_=m.registryInstances;mg2Variants_=m.variants;mg2RaySlots_=r.dxrRaySlots;
         mg2PtlasCapacity_=r.ptlasCapacity;mg2PtlasWrites_=r.ptlasWrites;mg2PtlasActive_=r.ptlasActive;
         mg2RetireBacklog_=m.retireBacklog;mg2Publications_=m.publications;mg2Pending_=r.dxrForestBuildPending;mg2AgeMs_=m.generationAgeMs;
+        reviewCurrent_={m.publishedBlas,m.publishedClusterRefs,r.dxrRaySlots,frame.forestTriangles};
+        for(size_t i=0;i<reviewCurrent_.size();++i)reviewPeak_[i]=std::max(reviewPeak_[i],reviewCurrent_[i]);
+        const auto stamp=QpcCounter();
+        if(!reviewSampleAt_){reviewSampleAt_=stamp;reviewPrevious_=reviewCurrent_;}
+        else if(const double seconds=QpcSeconds(stamp-reviewSampleAt_);seconds>=1.){
+            for(size_t i=0;i<reviewCurrent_.size();++i)
+                reviewRate_[i]=int64_t(std::llround((double(reviewCurrent_[i])-double(reviewPrevious_[i]))/seconds));
+            reviewPrevious_=reviewCurrent_;reviewSampleAt_=stamp;
+        }
     }
     display_.shellSky=frame.orbitSky;
     const auto gpu=graphics.GetOrbitGpuMetrics();
@@ -1041,6 +1050,28 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     };
     auto line=[&](unsigned row,std::string text){display_.shellRight[row]=PackOrbitText(text);};
     const std::string_view category=group?group->label:"";
+    if(mg2Review_&&category=="MG2"&&shell_.View()==0u){
+        // Existing fixed-size text payload; dedicated shader layout, no
+        // texture upload or new draw call. Other AUX screens unchanged.
+        display_.shellContext.z|=0x80000000u;
+        display_.buildingPage=display_.plasterPage=false;
+        const auto coord=[&](const char* name,float value){
+            return PackOrbitText(std::string(name)+(playerValid_?fmt(value,0):"-")+" M");
+        };
+        display_.graphicsText[0]=coord("X ",playerPosition_.x);
+        display_.graphicsText[1]=coord("Y ",playerPosition_.y);
+        display_.graphicsText[2]=coord("Z ",playerPosition_.z);
+        display_.graphicsText[3]=coord("ALT ",playerPosition_.y-atmosphere.center.y);
+        const std::array<const char*,4> labels{"BLAS MG2","CLUSTER REF",mg2PtlasActive_?"PTLAS SLOTS":"TLAS SLOTS","TRI MG2"};
+        for(unsigned i=0;i<4;++i){
+            display_.shellRows[i]=PackOrbitText(labels[i]);
+            display_.shellRows[i+4]=PackOrbitText(std::to_string(reviewCurrent_[i]));
+            display_.shellInfo[i]=PackOrbitText(std::to_string(reviewPeak_[i]));
+            display_.shellRight[i]=PackOrbitText((reviewRate_[i]>0?std::string("+"):std::string())+std::to_string(reviewRate_[i]));
+        }
+        display_.shellVehiclePoints[0]={display_.shellTelemetry.y,gpuLatest_.x,atmosphere.mg2PixelError,display_.shellTelemetry.x};
+        return;
+    }
     if(root==0){
         if(category=="MG2"&&mg2Review_){
             const auto ms=[&](float v){return v>=0.f?fmt(v,1):std::string("-");};

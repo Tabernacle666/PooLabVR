@@ -241,10 +241,10 @@ WorldObject BuildingSession::CanonicalVisual(const Part& part,int level)const{
     o.mesh=mesh_;o.material=materials_[size_t(part.material)];o.boundRadius=.87f;
     if(part.interiorCeramicFloor&&part.material==Material::Ceramic&&interiorCeramicFloorMaterial_!=Invalid)
         o.material=interiorCeramicFloorMaterial_;
+    if(heroDeskProxyIds_.contains(part.id))o.enabled=false;
     if(worktop_){
         // Render-only suppression: retain the original structural host ID
         // for collisions, destruction and mounted workstation props.
-        if(heroDeskProxyIds_.contains(part.id))o.enabled=false;
         if(part.officeDoor&&!worktop_->heroes[Mg2Worktop::Door].parts.empty())
             o.enabled=false;
         if(part.fireExtinguisher&&!worktop_->heroes[Mg2Worktop::Extinguisher].parts.empty())
@@ -293,7 +293,7 @@ WorldObject BuildingSession::Visual(const Part& part,int level)const{
     o.current=PlacePose(o.current);o.previous=PlacePose(o.previous);
     return o;
 }
-void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t carpetNormal,const Mg2Worktop* worktop,const Mg2ArchitecturalPalette* pbr){
+void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t carpetNormal,const Mg2Worktop* worktop,const Mg2ArchitecturalPalette* pbr,bool mg2Review){
     resident_.clear();
     canonicalDecorPoses_.clear();
     dormantParts_.clear();
@@ -318,6 +318,12 @@ void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t car
                 for(uint64_t i=0;i<3u;++i)heroDeskProxyIds_.insert(mount.host+i);
                 if(mount.detailPlaceholder)heroDeskProxyIds_.insert(mount.detailPlaceholder);
             }
+    }
+    if(mg2Review)for(const auto& sector:sectors_)for(const auto& mount:sector->mounts){
+        if(mount.surface==MountSurface::OfficeDesktop){
+            for(uint64_t i=0;i<3u;++i)heroDeskProxyIds_.insert(mount.host+i);
+        }else if(mount.surface==MountSurface::MeetingTable)heroDeskProxyIds_.insert(mount.host);
+        if(mount.detailPlaceholder)heroDeskProxyIds_.insert(mount.detailPlaceholder);
     }
     roomDecor_.clear();
     roomDecorViewer_.reset();

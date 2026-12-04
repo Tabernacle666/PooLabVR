@@ -230,6 +230,7 @@ struct Mg2ClusterStatus {
     uint32_t ommMaterials{},ommNativeTriangles{},ommClasClusters{},ommClasTriangles{};
     uint64_t ommArrayBytes{};
     uint32_t variants{},routedInstances{},selectionCandidates{},routeOnlyPublications{},rasterMeshlets{};
+    uint32_t publishedBlas{},publishedClusterRefs{}; // current MG2 geometry generation, not cumulative builds
     // Last completed selection snapshot, not the currently published generation.
     uint32_t selectionEligible{},selectionRouted{};
     uint32_t clasBuilt{},clasReused{},clasDuplicate{},generationReusePublications{};

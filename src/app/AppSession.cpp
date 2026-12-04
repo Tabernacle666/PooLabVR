@@ -2149,7 +2149,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool targetMode=LaunchSessionMode()==SessionMode::Target;
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
     const bool mg2Review=BetaMg2Review();
-    if((targetMode||betaMode)&&(!scene.solarSystem||!building||!shuttleAssets||automated))Fail("Target/BETA requires OASIS campus and shuttle");
+    if((targetMode||betaMode)&&(!scene.solarSystem||!building||(!mg2Review&&!shuttleAssets)||automated))Fail("Target/BETA requires OASIS campus and shuttle");
     if(betaMode&&!terrFlora)Fail("BETA requires territorial flora");
     wchar_t betaNightValue[4]{};
     const bool betaNight=betaMode&&GetEnvironmentVariableW(L"OASIS_BETA_NIGHT",betaNightValue,4u)==1u&&betaNightValue[0]==L'1';
@@ -2210,7 +2210,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(building)orbit.SetBuilding(&building->Pilot());
     mappings.SetBuilding(buildingLoop?nullptr:building);
     mappings.SetBetaPosture(betaMode);
-    if(betaMode)mappings.BindClimbing(scene,world);
+    if(betaMode&&!mg2Review)mappings.BindClimbing(scene,world);
     std::optional<BuildingTour> buildingTour;
     if(buildingLoop)buildingTour.emplace(std::filesystem::path(diagnostic.path).parent_path());
     mappings.SetNavigationOptions((!automated||passageCalibration)&&!buildingLoop&&!sunTest&&!prismTest,!automated&&!buildingLoop&&!sunTest&&!prismTest);
@@ -2221,7 +2221,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(!automated&&!mg2Review)orbit.LoadHaptics(profile.StorageFile().empty()?profileFolder:profile.StorageFile().parent_path());
     if(!passageCalibration&&!mappings.LoadConfiguration(config,automated?std::filesystem::path{}:profileFolder/"controls.ini"))
         DiagnosticLine("controls_ini=locomotion_usine\r\n");
-    if(!automated)shuttle.LoadSettings(profileFolder/"shuttle.ini");
+    if(!automated&&!mg2Review)shuttle.LoadSettings(profileFolder/"shuttle.ini");
     if(shuttleAssets){
         shuttle.SetUnifiedInteraction(betaMode);
         orbit.BindShuttle(shuttle);
@@ -2346,7 +2346,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(betaSpawn){
         // Publish the initial territory before Configure/first stereo image.
         world.SetViewer(betaSpawn->p.x,betaSpawn->p.z);
-        if(mg2Review)terrFlora->InstallMg2Territory(scene,world,*building,[]{MarkDiagnosticStartupProgress();});
+        if(mg2Review){
+            building->InstallMg2Survey(scene,world,betaSpawn->p);
+            terrFlora->InstallMg2Territory(scene,world,*building,[]{MarkDiagnosticStartupProgress();});
+        }
         else terrFlora->UpdateFreeplay(world,*building,betaSpawn->p);
     }
     MarkDiagnosticStartupProgress();
@@ -2399,9 +2402,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         DiagnosticLine("dlss_loop=natif_avant\r\n");
     }
     HapticRuntime hapticRuntime(orbit.Haptics(),StandardVrActions().feedback);
-    if(!automated){hapticRuntime.Migrate(shuttle.Profiles());orbit.RefreshHapticCounts();}
+    if(!automated&&!mg2Review){hapticRuntime.Migrate(shuttle.Profiles());orbit.RefreshHapticCounts();}
     std::optional<Feedback> feedback;
-    if(!automated)feedback.emplace(profileFolder/"audio",shuttle.Profiles(),
+    if(!automated&&!mg2Review)feedback.emplace(profileFolder/"audio",shuttle.Profiles(),
                                   StandardVrActions().feedback,shuttleAssets!=nullptr,
                                   std::filesystem::path(config).parent_path()/"audio",&hapticRuntime);
     std::optional<WeatherAudio> weatherAudio;
@@ -2717,7 +2720,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             auto& selected=building->Select(local.head.p);
             orbit.SetBuilding(&selected);
             if(buildingTour&&!exitInitiated)buildingTour->Before(graphics,building->Pilot(),local.head.p);
-            if(local.insideSphere==0u)orbit.BuildingContext(local);
+            if(!mg2Review&&local.insideSphere==0u)orbit.BuildingContext(local);
             else orbit.ClearBuildingContext();
             if(started)mg2CampusMs=dlssTrace.Elapsed(started);
         }
@@ -3417,7 +3420,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     if(useCampus){
         // BETA damage testing is disposable; leave non-BETA saves and all user tuning untouched.
         const auto save=(buildingLoop||betaMode)?std::filesystem::path{}:local.parent_path()/"buildings"/"oasis-metric";
-        try{building.emplace(AssetPath(L"buildings/oasis"),save,betaMode);}
+        try{building.emplace(AssetPath(L"buildings/oasis"),save,betaMode,mg2Review);}
         catch(const std::bad_alloc&){throw;}
         catch(const std::exception& e){
             const auto line=std::string("asset_unavailable source=building_recipe reason=")+e.what()+"\r\n";DiagnosticLine(line.c_str());
@@ -3456,7 +3459,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         pair->sphereObjectOffsets.clear();
         pair->lights.clear();
         PrepareSpectacleGeometry(*pair);
-        if(pair->solarSystem&&(!useCampus||betaMode||LaunchSessionMode()==SessionMode::Target)&&(!sphereDiagnostic||shuttleCalibration))try{shuttleAssets.emplace(*pair);}
+        if(!mg2Review&&pair->solarSystem&&(!useCampus||betaMode||LaunchSessionMode()==SessionMode::Target)&&(!sphereDiagnostic||shuttleCalibration))try{shuttleAssets.emplace(*pair);}
         catch(const AssetImportError& error){pair->assetDegraded=true;const auto line=std::string("asset_unavailable source=navette_organes.glb reason=")+error.what()+"\r\n";DiagnosticLine(line.c_str());}
         if(!local.empty())materialProfiles.Install(*pair);
     }
@@ -3501,7 +3504,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 }
                 const auto bakeStart=GetTickCount64();
                 CampusBake::Data baked;
-                const bool restored=CampusBake::Read(campusKey,baked);
+                const bool restored=!mg2Review&&CampusBake::Read(campusKey,baked);
                 if(restored){
                     campusScene.emplace(std::move(baked.scene));
                     pbr.emplace(baked.palette);
@@ -3518,7 +3521,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                         campusScene->assetDegraded=true;
                         const auto line=std::string("asset_unavailable source=mg2_architectural_recipe reason=")+error.what()+"\r\n";DiagnosticLine(line.c_str());
                     }
-                    try{
+                    if(!mg2Review)try{
                         DiagnosticLine("mg2_phase=worktop_begin\r\n");
                         worktop.emplace(mg2Catalog->AppendWorktop(*campusScene));
                         MarkDiagnosticStartupProgress();
@@ -3550,7 +3553,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 try{mg2Catalog->InstallOfficePc(*campusScene,*worktop,std::filesystem::path(AssetPath(L"office1994")));}
                 catch(const std::exception& e){const auto line=std::string("PC01 asset error: ")+e.what()+"\r\n";DiagnosticLine(line.c_str());}
             }
-            building->Install(*campusScene,world,worktop?&*worktop:nullptr,pbr?&*pbr:nullptr);
+            building->Install(*campusScene,world,mg2Review?nullptr:(worktop?&*worktop:nullptr),pbr?&*pbr:nullptr,mg2Review);
             if(mg2Catalog&&LaunchSessionMode()==SessionMode::Chokepoint)
                 for(const auto& letter:building->Letters())letter->WriteLeanInventory(*mg2Catalog);
             MarkDiagnosticStartupProgress();

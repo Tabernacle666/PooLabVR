@@ -1125,6 +1125,9 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
             forestStatus.floraRevision=pending.floraRevision;
             ++forestStatus.publications;
             forestStatus.variants=pending.variants;
+            const auto& owner=pending.geometryOwner?*pending.geometryOwner:pending;
+            forestStatus.publishedBlas=owner.backend==Mg2RayBackend::Standard?uint32_t(owner.blasAddresses.size()):uint32_t(owner.blasEntries.size());
+            forestStatus.publishedClusterRefs=owner.clusters;
             forestStatus.rasterMeshlets=pending.rasterMeshlets;
             forestStatus.routedInstances=uint32_t(pending.instanceRoutes.size());
             if(pending.geometryOwner){

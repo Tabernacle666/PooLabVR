@@ -44,17 +44,17 @@ class BuildingCampus {
         return *best;
     }
 public:
-    BuildingCampus(const std::filesystem::path& directory,const std::filesystem::path& save,bool disperse=false){
+    BuildingCampus(const std::filesystem::path& directory,const std::filesystem::path& save,bool disperse=false,bool mg2Review=false){
         constexpr std::array files{"pilot","a","s-west","i","s-east"};
         for(size_t i=0;i<files.size();++i){
             const auto path=save.empty()?save:save/(i==0?"building.json":std::string(files[i])+".json");
             letters_[i]=std::make_unique<BuildingSession>(directory/(std::string(files[i])+".json"),path);
             revisions_[i]=letters_[i]->PublicationRevision();
         }
-        if(disperse)Disperse();
+        if(disperse)Disperse(mg2Review);
     }
     // The fixed seed controls layout only. Architectural seeds/IDs stay canonical.
-    void Disperse(){
+    void Disperse(bool mg2Review=false){
         float lx=1.e20f,lz=1.e20f,rx=-1.e20f,rz=-1.e20f;
         for(const auto& letter:letters_){
             const auto& d=letter->Definition();
@@ -65,6 +65,22 @@ public:
             }
         }
         fixedTerrainCenter_=XMFLOAT3{(lx+rx)*.5f,0,(lz+rz)*.5f};
+        if(mg2Review){
+            // Reference point is the actual O rooftop spawn, 150m inside the
+            // west edge. Every following distance is horizontal from it.
+            const XMFLOAT3 anchor{fixedTerrainCenter_->x-4850.f,0.f,fixedTerrainCenter_->z};
+            constexpr std::array<float,5> distances{0.f,500.f,1000.f,3000.f,7000.f};
+            constexpr std::array<float,5> angles{0.f,-.18f,.19f,-.10f,.10f};
+            for(size_t i=0;i<letters_.size();++i){
+                auto& letter=*letters_[i];const auto& d=letter.Definition();
+                const float x=anchor.x+distances[i]*std::cos(angles[i]);
+                const float z=anchor.z+distances[i]*std::sin(angles[i]);
+                const float ox=i?d.width*d.xScale*.5f*OasisSceneUnitsPerMeter:8.f*OasisSceneUnitsPerMeter;
+                const float oz=i?d.depth*.5f*OasisSceneUnitsPerMeter:2.25f*OasisSceneUnitsPerMeter;
+                letter.SetPlacement({x-ox,d.origin.y,z-oz},0.f);
+            }
+            return;
+        }
         constexpr uint64_t seed=0x4f41534953504154ull;
         uint64_t state=seed;
         const auto random=[&](){
@@ -148,7 +164,7 @@ public:
         ground_.Set(ground);
         for(const auto& letter:letters_)letter->SetGround(ground_);
     }
-    void Install(SceneData& scene,WorldRegistry& world,const Mg2Worktop* worktop=nullptr,const Mg2ArchitecturalPalette* pbr=nullptr){
+    void Install(SceneData& scene,WorldRegistry& world,const Mg2Worktop* worktop=nullptr,const Mg2ArchitecturalPalette* pbr=nullptr,bool mg2Review=false){
         world_=&world;benchCampusEnabled_=true;
         terrain_.Install(scene,world);
         ground_.SetExtension(&terrain_,[](const void* context,XMFLOAT3 p){
@@ -214,10 +230,48 @@ public:
             }else{
                 appendBox(0.f,d.width,-1,d.floors);
             }
-            letter->Install(scene,world,carpetNormal,worktop,pbr);
+            letter->Install(scene,world,carpetNormal,worktop,pbr,mg2Review);
             if(letter->Dispersed())letter->InstallAviationMast(scene,world);
         }
         UpdateLights();
+    }
+    void InstallMg2Survey(SceneData& scene,WorldRegistry& world,XMFLOAT3 anchor)const{
+        // One shared cube, two shared materials, two objects per marker.
+        // Emissive/unlit red geometry: no scene lights, DXR, shadow or collision.
+        const uint32_t mesh=AppendBuildingBox(scene);
+        AssetMaterial shaft{},lamp{};
+        shaft.colorRoughness={.12f,.12f,.14f,1.f};
+        lamp.colorRoughness={1.f,.015f,.008f,1.f};lamp.unlit=1u;
+        lamp.emissionMetallic={2.f,.01f,.005f,0.f};
+        const auto metal=uint32_t(scene.materials.size()),red=metal+1u;
+        scene.materials.push_back(shaft);scene.materialNames.emplace_back("MG2 survey mast");
+        scene.materials.push_back(lamp);scene.materialNames.emplace_back("MG2 survey red marker");
+        std::vector<WorldObject> parts;parts.reserve(80);
+        const auto domain=Territory().Domain();
+        const auto box=[&](XMFLOAT3 p,XMFLOAT3 scale,uint32_t material){
+            WorldObject o{};o.current.p=p;o.previous=o.current;o.scale=scale;
+            o.mesh=mesh;o.material=material;o.boundRadius=.87f;
+            o.flags=NoCollision|NoShadow|NoRayTracing;parts.push_back(o);
+        };
+        const auto mast=[&](float x,float z,float height,float lens,float width){
+            if(x<domain.left||x>=domain.right||z<domain.front||z>=domain.back)return;
+            const auto y=GroundHeight({x,anchor.y,z});if(!y)return;
+            box({x,*y+.5f*height,z},{width,height,width},metal);
+            box({x,*y+height+.5f*lens,z},{lens,lens,lens},red);
+        };
+        // 16 parcel centres, not MG2 LOD boundaries. Oversize red optical
+        // marker intentionally readable at 10km without a point light.
+        for(unsigned z=0;z<4;++z)for(unsigned x=0;x<4;++x)
+            mast(float(domain.left+(x+.5)*2500.),float(domain.front+(z+.5)*2500.),120.f,24.f,2.f);
+        // Static horizontal distance rings about the initial survey position.
+        // Omit positions outside the continent rather than extending terrain.
+        for(float radius:{100.f,250.f,500.f})for(unsigned i=0;i<8;++i){
+            const float a=XM_2PI*float(i)/8.f;
+            mast(anchor.x+radius*std::cos(a),anchor.z+radius*std::sin(a),105.f,1.5f+radius*.008f,.45f);
+        }
+        world.CreateBatch(parts);
+        scene.meshes.skin.resize(scene.meshes.vertices.size());
+        if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3u,Invalid);
     }
     void Tick(WorldRegistry& world,const Pose& head,float dt,float farMeters){
         if(!benchCampusEnabled_)return;

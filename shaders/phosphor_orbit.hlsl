@@ -643,6 +643,34 @@ float3 Hologram(float2 uv){
     const float2 p=saturate(uv)*ScreenSize;
     const float3 phosphor=float3(.43f,1.f,.45f);
     const float3 amber=float3(1.f,.43f,.08f);
+    if((shellContext.z&0x80000000u)!=0u){
+        // Dedicated review display; do not blend the legacy printed FPS
+        // plate, menu, editor panel or telemetry labels under these values.
+        float3 c=float3(.007f,.025f,.016f);
+        c+=phosphor*Word(p,float2(12,10),uint4(0x2032474du,0x52524554u,0x524f5449u,0x59u),1.65f);
+        c+=amber*Number(p,float2(436,10),shellVehiclePoints[0].z,1.65f,1u,false);
+        c+=amber*Word(p,float2(480,10),uint4(0x5850u,0x0u,0x0u,0x0u),1.65f);
+        [unroll]for(uint i=0;i<4u;++i)
+            c+=phosphor*Word(p,float2(12+146*i,38),graphicsText[i],1.2f);
+        c+=phosphor*Word(p,float2(12,66),uint4(0x20555043u,0x534du,0x0u,0x0u),1.3f);
+        c+=phosphor*Number(p,float2(82,66),shellVehiclePoints[0].x,1.5f,2u,false);
+        c+=phosphor*Word(p,float2(202,66),uint4(0x20555047u,0x534du,0x0u,0x0u),1.3f);
+        c+=phosphor*Number(p,float2(278,66),shellVehiclePoints[0].y,1.5f,2u,false);
+        c+=phosphor*Word(p,float2(396,66),uint4(0x4d415246u,0x534d2045u,0x0u,0x0u),1.3f);
+        c+=phosphor*Number(p,float2(488,66),shellVehiclePoints[0].w,1.5f,2u,false);
+        c+=amber*(Word(p,float2(170,100),uint4(0x52525543u,0x544e45u,0x0u,0x0u),1.25f)+
+                  Word(p,float2(318,100),uint4(0x58414du,0x0u,0x0u,0x0u),1.25f)+
+                  Word(p,float2(455,100),uint4(0x544c4544u,0x532f41u,0x0u,0x0u),1.25f));
+        [unroll]for(uint row=0;row<4u;++row){
+            float y=124.f+38.f*row;
+            c+=phosphor*(Word(p,float2(12,y),shellRows[row],1.45f)+
+                         Word(p,float2(170,y),shellRows[row+4u],1.45f)+
+                         Word(p,float2(318,y),shellInfo[row],1.45f)+
+                         Word(p,float2(455,y),shellRight[row],1.45f));
+        }
+        c+=phosphor*.75f*Word(p,float2(12,285),uint4(0x20585541u,0x20462d42u,0x41544544u,0x534c49u),1.2f);
+        return saturate(c);
+    }
     const float green=metrics.y;
     const float margin=metrics.z;
     Texture2D<float2> plate=ResourceDescriptorHeap[plateDescriptor];
