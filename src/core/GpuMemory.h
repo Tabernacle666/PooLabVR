@@ -21,6 +21,7 @@ public:
     void Initialize(ID3D12Device3*,IDXGIAdapter3*);
     uint32_t Add(ID3D12Pageable*,uint64_t,GpuResidencyClass,bool resident=true);
     uint32_t Add(ID3D12Pageable* object,uint64_t bytes,bool pinned,bool resident=true){return Add(object,bytes,pinned?GpuResidencyClass::Pinned:GpuResidencyClass::Required,resident);}
+    // Advisory eviction only; a false result never forbids an allocation.
     bool Reserve(uint64_t bytes,uint64_t completed,uint64_t headroom=0);
     void SetCompleted(const GpuFenceValues& completed){completed_=completed;}
     void Remove(uint32_t id);
@@ -83,6 +84,7 @@ public:
     void Shutdown(const GpuFenceValues& completed);
 };
 
+// headroom remains zero for existing reporting/call sites: no private VRAM reserve.
 struct GpuMemoryBudget {uint64_t budget{},usage{},managedResidentBytes{},headroom{};};
 class GpuManagedMemory {
     using ComPtr=Microsoft::WRL::ComPtr<ID3D12Resource>;
@@ -95,7 +97,6 @@ class GpuManagedMemory {
     void* forgetContext_{};void(*forget_)(void*,ID3D12Resource*){};
     std::vector<Entry> entries_;std::vector<GpuResourceLease> framePins_;
     GpuFenceValues submitted_{},completed_{};uint64_t generation_{};
-    GpuBudgetPolicy policy_;
     bool frameOpen_{};
     GpuResourceLease Create(const D3D12_RESOURCE_DESC&,D3D12_HEAP_TYPE,uint32_t stride,bool srv,bool uav,const wchar_t*);
 public:

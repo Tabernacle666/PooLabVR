@@ -535,8 +535,7 @@ void DiagnosticLine(const char*) noexcept;
         // uses allocation sizes, including placement alignment.
         for(size_t first=0;first<jobs.size();){
             residency.RefreshBudget();
-            const auto reserve=std::max<UINT64>(managedMemory.Budget().headroom,residency.Budget()/20u);
-            const UINT64 target=residency.Budget()>reserve?residency.Budget()-reserve:0u;
+            const UINT64 target=residency.Budget(); // advisory batch sizing only
             const UINT64 available=target>residency.Used()?target-residency.Used():0u;
             size_t count=0;
             UINT64 results=0,maxScratch=0;

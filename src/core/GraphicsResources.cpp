@@ -83,7 +83,7 @@ void DiagnosticLine(const char*) noexcept;
     ComPtr<ID3D12Resource> Graphics::Impl::Placed(const D3D12_RESOURCE_DESC& desc,D3D12_RESOURCE_STATES initial,const D3D12_CLEAR_VALUE* clear,bool dedicated) {
         auto info=device->GetResourceAllocationInfo(0,1,&desc);if(info.SizeInBytes==UINT64_MAX)Fail("GPU allocation description");Page* page=nullptr;
         if(!dedicated)for(uint32_t i=0;i<pageCount;i++)if(!pages[i].dedicated&&Align(pages[i].used,info.Alignment)+info.SizeInBytes<=pages[i].size){page=&pages[i];break;}
-        if(!page){DXGI_QUERY_VIDEO_MEMORY_INFO budget{};Hr(adapter->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&budget),"VRAM budget");UINT64 heapAlignment=dedicated?info.Alignment:4*MiB;UINT64 size=Align(dedicated?info.SizeInBytes:std::max(32*MiB,info.SizeInBytes),heapAlignment);auto completed=CompletedFences();auto headroom=managedMemory.Budget().headroom;pages.emplace_back();page=&pages[pageCount++];page->size=size;page->dedicated=dedicated;D3D12_HEAP_DESC h{};h.SizeInBytes=size;h.Alignment=heapAlignment;h.Properties=Heap(D3D12_HEAP_TYPE_DEFAULT);if(dedicated)h.Flags=D3D12_HEAP_FLAG_CREATE_NOT_RESIDENT;else if(!residency.Reserve(size,completed[2],headroom)){vramCache.MakeRoom(size,completed,headroom);if(!residency.Reserve(size,completed[2],headroom))Fail("Resident GPU geometry exceeds available VRAM budget");}Hr(device->CreateHeap(&h,IID_PPV_ARGS(&page->heap)),"placed resource heap");page->residency=residency.Add(page->heap.Get(),size,dedicated?GpuResidencyClass::Required:GpuResidencyClass::Pinned,!dedicated);committed+=size;}
+        if(!page){DXGI_QUERY_VIDEO_MEMORY_INFO budget{};Hr(adapter->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&budget),"VRAM budget");UINT64 heapAlignment=dedicated?info.Alignment:4*MiB;UINT64 size=Align(dedicated?info.SizeInBytes:std::max(32*MiB,info.SizeInBytes),heapAlignment);auto completed=CompletedFences();auto headroom=managedMemory.Budget().headroom;pages.emplace_back();page=&pages[pageCount++];page->size=size;page->dedicated=dedicated;D3D12_HEAP_DESC h{};h.SizeInBytes=size;h.Alignment=heapAlignment;h.Properties=Heap(D3D12_HEAP_TYPE_DEFAULT);if(dedicated)h.Flags=D3D12_HEAP_FLAG_CREATE_NOT_RESIDENT;else if(!residency.Reserve(size,completed[2],headroom))vramCache.MakeRoom(size,completed,headroom);Hr(device->CreateHeap(&h,IID_PPV_ARGS(&page->heap)),"placed resource heap");page->residency=residency.Add(page->heap.Get(),size,dedicated?GpuResidencyClass::Required:GpuResidencyClass::Pinned,!dedicated);committed+=size;}
         auto offset=Align(page->used,info.Alignment);ComPtr<ID3D12Resource> r;Hr(device->CreatePlacedResource(page->heap.Get(),offset,&desc,initial,clear,IID_PPV_ARGS(&r)),"placed GPU resource");page->used=offset+info.SizeInBytes;return r;
     }
 
@@ -92,31 +92,31 @@ void DiagnosticLine(const char*) noexcept;
         const auto info=device->GetResourceAllocationInfo(0,1,&desc);
         if(info.SizeInBytes==UINT64_MAX||!info.SizeInBytes)Fail("temporary GPU allocation description");
         const auto completed=CompletedFences();
-        const auto headroom=managedMemory.Budget().headroom;
-        if(!residency.Reserve(info.SizeInBytes,completed[2],headroom)){
-            vramCache.MakeRoom(info.SizeInBytes,completed,headroom);
-            if(!residency.Reserve(info.SizeInBytes,completed[2],headroom)){
-                if(!required)return {};
-                // Report the failed allocation, not just physical VRAM size.
-                residency.RefreshBudget();
-                char line[320];
-                std::snprintf(line,sizeof(line),
-                    "temporary_gpu_budget requested=%llu usage=%llu budget=%llu reserve=%llu width=%llu state=%u\r\n",
-                    static_cast<unsigned long long>(info.SizeInBytes),
-                    static_cast<unsigned long long>(residency.Used()),
-                    static_cast<unsigned long long>(residency.Budget()),
-                    static_cast<unsigned long long>(std::max<UINT64>(headroom,residency.Budget()/20u)),
-                    static_cast<unsigned long long>(desc.Width),unsigned(state));
-                DiagnosticLine(line);
-                Fail("Temporary GPU resource exceeds available VRAM budget");
-            }
-        }
+        if(!residency.Reserve(info.SizeInBytes,completed[2]))
+            vramCache.MakeRoom(info.SizeInBytes,completed);
         const auto heap=Heap(D3D12_HEAP_TYPE_DEFAULT);
         ComPtr<ID3D12Resource> resource;
-        const auto hr=device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,state,
-                                                       nullptr,IID_PPV_ARGS(&resource));
-        if(hr==E_OUTOFMEMORY&&!required)return {};
-        Hr(hr,"temporary GPU resource");
+        auto hr=device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,state,
+                                                nullptr,IID_PPV_ARGS(&resource));
+        if(hr==E_OUTOFMEMORY){
+            // Try reclaiming cold cache entries only after a real allocation failure.
+            vramCache.MakeRoom(UINT64_MAX/2u,completed);
+            hr=device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,state,
+                                              nullptr,IID_PPV_ARGS(&resource));
+        }
+        if(FAILED(hr)){
+            residency.RefreshBudget();
+            char line[320];
+            std::snprintf(line,sizeof(line),
+                "temporary_gpu_allocation requested=%llu usage=%llu budget=%llu width=%llu state=%u hr=0x%08lX\r\n",
+                static_cast<unsigned long long>(info.SizeInBytes),
+                static_cast<unsigned long long>(residency.Used()),
+                static_cast<unsigned long long>(residency.Budget()),
+                static_cast<unsigned long long>(desc.Width),unsigned(state),static_cast<unsigned long>(hr));
+            DiagnosticLine(line);
+            if(hr==E_OUTOFMEMORY&&!required)return {};
+            Hr(hr,"temporary GPU resource");
+        }
         return resource;
     }
 

@@ -704,7 +704,6 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         Mg2ClusterStatus result;
         std::vector<uint8_t> opaqueMaterials;
         Mg2RayBackend backend{};
-        UINT64 headroom{};
         float buildMs{},allocationMs{},uploadMs{},submitMs{};
         float waitMs{},validateMs{},cleanupMs{};
         uint32_t builtClas{};

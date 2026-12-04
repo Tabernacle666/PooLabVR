@@ -1548,7 +1548,6 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
         // device/adapter/query heap and producer queue outlive this task.
         forestBuild.result={};
         forestBuild.backend=forestBuildBackend;
-        forestBuild.headroom=managedMemory.Budget().headroom;
         forestBuild.buildMs=forestBuild.allocationMs=forestBuild.uploadMs=forestBuild.submitMs=0.f;
         forestBuild.waitMs=forestBuild.validateMs=forestBuild.cleanupMs=0.f;
         forestBuild.builtClas=0;
@@ -1681,7 +1680,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
                         // Retry after genuine memory pressure with only live
                         // generation ownership. No quality or triangle limit.
                         const std::string_view failure=work->result.lastFailure;
-                        if(failure=="budget_vram_disponible"||failure.starts_with("allocation_")){
+                        if(failure.starts_with("allocation_")){
                             const auto required=work->result.buildRequiredBytes;
                             const auto available=work->result.buildAvailableBytes;
                             forestAcceleration.TrimCold(required>available?required-available:required);
@@ -1743,14 +1742,11 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
     const float errorPixels=atmosphere.mg2PixelError>=1.55f?2.f:1.1f;
     const bool demandChanged=!selection.requestedAt||forestRefreshSelection||sceneChanged||
         cameraChanged||selection.backend!=forestBuildBackend||selection.errorPixels!=errorPixels;
-    // Cached DXGI budget/usage: do not scan managed allocations to decide
-    // whether a new selection is worth launching. The build still performs
-    // its own authoritative budget check (including its reserve).
+    // DXGI availability is a retry/eviction hint, not an admission test.
     const UINT64 budget=residency.Budget(),usage=residency.Used();
     const UINT64 available=budget>usage?budget-usage:0;
     const bool resourceProgress=forestStatus.retiredGenerations!=forestRetryRetired||
-        (available>forestRetryAvailable&&
-         (!forestStatus.buildRequiredBytes||available>=forestStatus.buildRequiredBytes));
+        available>forestRetryAvailable;
     // One immediate recovery attempt permits the existing cold-cache trim to
     // take effect. Further identical failures wait for demand/resource progress.
     if(!demandChanged){
@@ -2225,29 +2221,18 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,Mg2Select
 }
 
 bool Graphics::Impl::UploadForestPages(const Mg2LodCut& cut,ForestPreparedGeneration& prepared,ForestGeneration& output,ForestBuildWork& work){
-    // Only actual local memory availability constrains new GPU allocations.
-    // The headroom is a reserve, not a fixed construction allowance.
+    // Report DXGI pressure without refusing an otherwise valid cut.
+    // Actual D3D12/NVAPI allocation results govern construction.
     work.result.buildRequiredBytes=work.result.buildAvailableBytes=0;
     DXGI_QUERY_VIDEO_MEMORY_INFO memory{};
-    if(!adapter||FAILED(adapter->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&memory))){
-        work.result.lastFailure="budget_vram_indisponible";
-        work.result.buildCode=0;
-        return false;
-    }
-    const UINT64 reserve=std::max<UINT64>(work.headroom,memory.Budget/20u);
-    UINT64 available=GpuSubtract(GpuSubtract(memory.Budget,reserve),memory.CurrentUsage);
-    work.result.buildAvailableBytes=available;
+    if(adapter&&SUCCEEDED(adapter->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&memory)))
+        work.result.buildAvailableBytes=GpuSubtract(memory.Budget,memory.CurrentUsage);
     const auto allocation=[](UINT64 bytes){
         return bytes?Align(bytes,UINT64(D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT)):UINT64(0);
     };
     UINT64 immutableAllocation=0;
-    const auto fits=[&](UINT64 bytes){
-        bytes+=immutableAllocation;
-        work.result.buildRequiredBytes=bytes;
-        if(bytes<=available)return true;
-        work.result.lastFailure="budget_vram_disponible";
-        work.result.buildCode=0;
-        return false;
+    const auto reportRequired=[&](UINT64 bytes){
+        work.result.buildRequiredBytes=bytes+immutableAllocation;
     };
     if(prepared.failure){
         work.result.lastFailure=prepared.failure;
@@ -2295,7 +2280,7 @@ bool Graphics::Impl::UploadForestPages(const Mg2LodCut& cut,ForestPreparedGenera
         };
         if(!compatible)return failRoute("routes_geometrie_incompatible");
         const UINT64 bytes=output.routeBytes;
-        if(!fits(allocation(bytes)))return false;
+        reportRequired(allocation(bytes));
         const auto geometry=make(bytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_COPY_DEST);
         const auto source=upload(routes.data(),size_t(bytes));
         if(!geometry||!source)return failRoute("allocation_routes");
@@ -2396,13 +2381,11 @@ bool Graphics::Impl::UploadForestPages(const Mg2LodCut& cut,ForestPreparedGenera
         for(const auto& old:released){mapBlock(*old,true);output.sourceEvictedBytes+=UINT64(old->count)*TileBytes;}
         WaitStartup(forestBuildQueue);
         released.clear();
-        if(SUCCEEDED(adapter->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&memory))){
-            available=GpuSubtract(GpuSubtract(memory.Budget,reserve),memory.CurrentUsage);
-            work.result.buildAvailableBytes=available;
-        }
+        if(adapter&&SUCCEEDED(adapter->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&memory)))
+            work.result.buildAvailableBytes=GpuSubtract(memory.Budget,memory.CurrentUsage);
     }
     immutableAllocation=UINT64(missingTiles.size())*TileBytes;
-    if(!fits(allocation(pack.bytes.size())))return false;
+    reportRequired(allocation(pack.bytes.size()));
     if(!missingTiles.empty()){
         const auto staging=make(immutableAllocation,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
         void* mapped{};const D3D12_RANGE none{};
@@ -2469,7 +2452,7 @@ bool Graphics::Impl::UploadForestPages(const Mg2LodCut& cut,ForestPreparedGenera
         output.geometryUploadBytes=immutableAllocation;
     }
     for(const auto& [first,b]:pool.blocks)output.sourceResidentBytes+=UINT64(b->count)*TileBytes;
-    if(!fits(allocation(pack.bytes.size())))return false;
+    reportRequired(allocation(pack.bytes.size()));
     const auto geometry=make(pack.bytes.size(),D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_COPY_DEST);
     const auto source=upload(pack.bytes.data(),pack.bytes.size());
     if(!geometry||!source){
@@ -2506,7 +2489,7 @@ bool Graphics::Impl::UploadForestPages(const Mg2LodCut& cut,ForestPreparedGenera
         output.newBlasParts=std::move(prepared.newBlasParts);
         output.addressCount=uint32_t(output.newBlasParts.size());
         const UINT64 tableBytes=UINT64(parts.size())*sizeof(UINT64);
-        if(!fits(allocation(pack.bytes.size())+allocation(tableBytes)))return false;
+        reportRequired(allocation(pack.bytes.size())+allocation(tableBytes));
         addresses=make(tableBytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_COPY_DEST);
         if(!addresses)return fail("allocation_adresses_blas");
         // Reused variants copy the original GPU-generated address directly.
@@ -2587,7 +2570,7 @@ bool Graphics::Impl::UploadForestPages(const Mg2LodCut& cut,ForestPreparedGenera
                 allocation(sizes[1].result)+allocation(scratchBytes)+allocation(fullBytes)+
                 allocation(newBytes)+allocation(addressBytes)+allocation(tableBytes)+
                 allocation(UINT64(ommIndices.size())*sizeof(uint32_t));
-            if(!fits(required))return false;
+            reportRequired(required);
             const auto alloc=[&](UINT64 bytes,D3D12_RESOURCE_STATES state){
                 return make(bytes,D3D12_HEAP_TYPE_DEFAULT,state,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
             };
@@ -2718,7 +2701,7 @@ bool Graphics::Impl::UploadForestPages(const Mg2LodCut& cut,ForestPreparedGenera
             resultBytes+=Align(info.ResultDataMaxSizeInBytes,UINT64(D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT));
             scratchBytes=std::max(scratchBytes,info.ScratchDataSizeInBytes);
         }
-        if(!fits(allocation(pack.bytes.size())+allocation(resultBytes)+allocation(scratchBytes)))return false;
+        reportRequired(allocation(pack.bytes.size())+allocation(resultBytes)+allocation(scratchBytes));
         const auto result=make(resultBytes,D3D12_HEAP_TYPE_DEFAULT,AsState,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
         const auto scratch=make(scratchBytes,D3D12_HEAP_TYPE_DEFAULT,UavState,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
         if(!result||!scratch)return fail("allocation_blas_standard");

@@ -1,22 +1,5 @@
 #include "GpuMemory.h"
 namespace OASIS {
-namespace {
-uint64_t MinimumResourceBytes(const D3D12_RESOURCE_DESC& d){
-    if(d.Dimension==D3D12_RESOURCE_DIMENSION_BUFFER)return d.Width;
-    uint64_t pixelBytes=0;
-    switch(d.Format){
-        case DXGI_FORMAT_R32_FLOAT:case DXGI_FORMAT_R32_UINT:case DXGI_FORMAT_R32_SINT:case DXGI_FORMAT_R32_TYPELESS:
-        case DXGI_FORMAT_R8G8B8A8_UNORM:case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:case DXGI_FORMAT_R16G16_FLOAT:pixelBytes=4;break;
-        case DXGI_FORMAT_R16_FLOAT:pixelBytes=2;break;
-        case DXGI_FORMAT_R16G16B16A16_FLOAT:case DXGI_FORMAT_R32G32_FLOAT:pixelBytes=8;break;
-        case DXGI_FORMAT_R32G32B32A32_FLOAT:pixelBytes=16;break;
-        default:return 0;
-    }
-    uint64_t bytes=d.Width;
-    for(uint64_t factor:{uint64_t(d.Height),uint64_t(d.DepthOrArraySize),pixelBytes}){if(factor&&bytes>UINT64_MAX/factor)return UINT64_MAX;bytes*=factor;}
-    return bytes;
-}
-}
 void Residency::Initialize(ID3D12Device3* device,IDXGIAdapter3* adapter){device_=device;adapter_=adapter;Hr(device->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence_)),"residency fence");}
 uint32_t Residency::Add(ID3D12Pageable* object,uint64_t bytes,GpuResidencyClass memoryClass,bool resident){
     if(!object)Fail("Null residency object");uint32_t id=0;for(;id<count_;++id)if(!entries_[id].object)break;if(id==count_){entries_.emplace_back();++count_;restoreObjects_.reserve(count_);}auto& e=entries_[id];e={};e.object=object;e.bytes=bytes;e.resident=resident;e.memoryClass=memoryClass;e.required=memoryClass==GpuResidencyClass::Pinned;e.lastUse=++useSerial_;return id;
@@ -28,8 +11,9 @@ bool Residency::Resident(uint32_t id)const{return id<count_&&entries_[id].object
 uint32_t Residency::OldestEvictable(bool cacheOnly)const{
     uint32_t candidate=Invalid;for(uint32_t i=0;i<count_;++i){const auto& e=entries_[i];if(!e.object||e.required||!e.resident||e.memoryClass==GpuResidencyClass::Pinned||!GpuFencesComplete(e.fences,completed_)||fence_->GetCompletedValue()<e.residencyFence)continue;if(cacheOnly&&e.memoryClass!=GpuResidencyClass::Cacheable)continue;if(candidate==Invalid||GpuEvictionPriority(e.memoryClass)<GpuEvictionPriority(entries_[candidate].memoryClass)||(e.memoryClass==entries_[candidate].memoryClass&&e.lastUse<entries_[candidate].lastUse))candidate=i;}return candidate;
 }
-bool Residency::Reserve(uint64_t bytes,uint64_t completed,uint64_t headroom){
-    completed_[2]=completed;RefreshBudget();uint64_t target=GpuSubtract(budget_.Budget,std::max(headroom,budget_.Budget/20)),usage=budget_.CurrentUsage;
+bool Residency::Reserve(uint64_t bytes,uint64_t completed,uint64_t /*headroom*/){
+    // DXGI budget is an eviction hint, never an allocation admission limit.
+    completed_[2]=completed;RefreshBudget();uint64_t target=budget_.Budget,usage=budget_.CurrentUsage;
     while(bytes>target||usage>target-bytes){uint32_t candidate=OldestEvictable(true);if(candidate==Invalid)candidate=OldestEvictable(false);if(candidate==Invalid)return false;auto& e=entries_[candidate];auto* object=e.object;if(FAILED(device_->Evict(1,&object)))return false;e.resident=false;usage=GpuSubtract(usage,e.bytes);}return true;
 }
 void Residency::Begin(){for(auto& e:entries_){e.required=e.object&&e.memoryClass==GpuResidencyClass::Pinned;e.shaderOnly=false;}}
@@ -39,10 +23,10 @@ void Residency::RequireShader(uint32_t id){
     auto& e=entries_[id];if(!e.required)e.shaderOnly=true;
     e.required=true;e.lastUse=++useSerial_;
 }
-bool Residency::Prepare(uint64_t completed,uint64_t headroom){
-    completed_[2]=completed;RefreshBudget();uint64_t incoming=0;bool hasIncoming=false;for(const auto& e:entries_)if(e.object&&e.required&&!e.resident){incoming+=e.bytes;hasIncoming=true;}uint64_t target=GpuSubtract(budget_.Budget,std::max(headroom,budget_.Budget/20)),usage=budget_.CurrentUsage;
-    while(incoming>target||usage>target-incoming){uint32_t oldest=OldestEvictable(true);if(oldest==Invalid)oldest=OldestEvictable(false);if(oldest==Invalid)break;auto& e=entries_[oldest];auto* object=e.object;if(FAILED(device_->Evict(1,&object)))return false;e.resident=false;usage=GpuSubtract(usage,e.bytes);}
-    if(incoming>target||usage>target-incoming)return false;
+bool Residency::Prepare(uint64_t completed,uint64_t /*headroom*/){
+    completed_[2]=completed;RefreshBudget();uint64_t incoming=0;bool hasIncoming=false;for(const auto& e:entries_)if(e.object&&e.required&&!e.resident){incoming+=e.bytes;hasIncoming=true;}uint64_t target=budget_.Budget,usage=budget_.CurrentUsage;
+    while(incoming>target||usage>target-incoming){uint32_t oldest=OldestEvictable(true);if(oldest==Invalid)oldest=OldestEvictable(false);if(oldest==Invalid)break;auto& e=entries_[oldest];auto* object=e.object;if(FAILED(device_->Evict(1,&object)))break;e.resident=false;usage=GpuSubtract(usage,e.bytes);}
+    // Required resources must be restored even when the advisory budget is exceeded.
     if(hasIncoming){
         // EnqueueMakeResident signals in call order. Restore general resources
         // before shader-only assets so a copy need not wait for a later texture batch.
@@ -52,7 +36,7 @@ bool Residency::Prepare(uint64_t completed,uint64_t headroom){
                 restoreObjects_.push_back(e.object);
             if(restoreObjects_.empty())continue;
             const uint64_t signal=serial_+1;
-            HRESULT h=device_->EnqueueMakeResident(D3D12_RESIDENCY_FLAG_DENY_OVERBUDGET,
+            HRESULT h=device_->EnqueueMakeResident(D3D12_RESIDENCY_FLAG_NONE,
                 uint32_t(restoreObjects_.size()),restoreObjects_.data(),fence_.Get(),signal);
             if(FAILED(h))return false;
             serial_=signal;
@@ -103,14 +87,14 @@ GpuCacheAcquire GpuVramCache::AcquireExisting(const GpuCacheKey& key,bool autoRe
 bool GpuVramCache::Destroy(uint32_t index,const GpuFenceValues& completed){
     if(index>=entries_.size())return false;auto& e=entries_[index];if(!e.resource||e.users||!GpuFencesComplete(e.fences,completed)||!residency_->CanRemove(e.residency))return false;residency_->Remove(e.residency);e={};return true;
 }
-bool GpuVramCache::MakeRoom(uint64_t bytes,const GpuFenceValues& completed,uint64_t headroom){
-    if(!residency_)return false;residency_->SetCompleted(completed);residency_->RefreshBudget();uint64_t target=GpuSubtract(residency_->Budget(),std::max(headroom,residency_->Budget()/20)),usage=residency_->Used();
+bool GpuVramCache::MakeRoom(uint64_t bytes,const GpuFenceValues& completed,uint64_t /*headroom*/){
+    if(!residency_)return false;residency_->SetCompleted(completed);residency_->RefreshBudget();uint64_t target=residency_->Budget(),usage=residency_->Used();
     while(bytes>target||usage>GpuSubtract(target,bytes)){uint32_t oldest=Invalid;for(uint32_t i=0;i<entries_.size();++i){const auto& e=entries_[i];if(!e.resource||e.users||!residency_->Resident(e.residency)||!GpuFencesComplete(e.fences,completed)||!residency_->CanRemove(e.residency))continue;if(oldest==Invalid||e.lastUse<entries_[oldest].lastUse)oldest=i;}if(oldest==Invalid)return false;uint64_t freed=entries_[oldest].bytes;if(!Destroy(oldest,completed))return false;usage=GpuSubtract(usage,freed);}residency_->RefreshBudget();return true;
 }
 GpuCacheAcquire GpuVramCache::Acquire(const GpuCacheKey& key,const D3D12_RESOURCE_DESC& desc,D3D12_RESOURCE_STATES state,bool autoRequire,const GpuFenceValues& completed,uint64_t headroom,const wchar_t* name){
     if(!device_||!residency_||!key.Valid())return {};
     for(auto& e:entries_)if(e.resource&&e.valid&&GpuCacheMatch(e.key,key)&&Compatible(e.desc,desc)){++e.users;e.autoRequire|=autoRequire;e.lastUse=++useSerial_;if(autoRequire)residency_->Require(e.residency);return {e.resource,e.residency,true};}
-    auto allocation=device_->GetResourceAllocationInfo(0,1,&desc);if(allocation.SizeInBytes==UINT64_MAX||!allocation.SizeInBytes)return {};if(!residency_->Reserve(allocation.SizeInBytes,completed[2],headroom)){MakeRoom(allocation.SizeInBytes,completed,headroom);if(!residency_->Reserve(allocation.SizeInBytes,completed[2],headroom))return {};}
+    auto allocation=device_->GetResourceAllocationInfo(0,1,&desc);if(allocation.SizeInBytes==UINT64_MAX||!allocation.SizeInBytes)return {};if(!residency_->Reserve(allocation.SizeInBytes,completed[2],headroom))MakeRoom(allocation.SizeInBytes,completed,headroom);
     D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_DEFAULT;heap.CreationNodeMask=heap.VisibleNodeMask=1;ComPtr resource;HRESULT hr=device_->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,state,nullptr,IID_PPV_ARGS(&resource));
     if(hr==E_OUTOFMEMORY){MakeRoom(UINT64_MAX/2,completed,headroom);hr=device_->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,state,nullptr,IID_PPV_ARGS(&resource));}
     if(FAILED(hr)){if(hr!=E_OUTOFMEMORY)Hr(hr,"cacheable GPU resource");return {};}
@@ -126,14 +110,14 @@ void GpuVramCache::Shutdown(const GpuFenceValues& completed){if(!residency_){ent
 void GpuManagedMemory::Initialize(ID3D12Device3* device,Residency& residency,GpuDomainServices& services,void* context,void(*forget)(void*,ID3D12Resource*)){device_=device;residency_=&residency;services_=&services;forgetContext_=context;forget_=forget;entries_.reserve(64);framePins_.reserve(64);}
 void GpuManagedMemory::Collect(const GpuFenceValues& submitted,const GpuFenceValues& completed){
     submitted_=submitted;completed_=completed;residency_->SetCompleted(completed);for(auto& e:entries_){if(!e.resource)continue;if(!e.retired&&e.lease.expired()){e.retired=true;e.retirement=submitted;e.pendingSubmission=frameOpen_;for(auto& view:e.views)services_->ReleaseDescriptor(view);}if(e.retired&&!e.pendingSubmission&&GpuFencesComplete(e.retirement,completed)&&(e.residency==Invalid||residency_->CanRemove(e.residency))){if(forget_)forget_(forgetContext_,e.resource.Get());for(auto& view:e.views)services_->ReleaseDescriptor(view);if(e.residency!=Invalid)residency_->Remove(e.residency);e={};}}
-    residency_->RefreshBudget();auto stats=Budget();policy_.Sample(stats.budget,stats.usage,stats.managedResidentBytes);
+    residency_->RefreshBudget();
 }
 void GpuManagedMemory::EndFrame(const GpuFenceValues& submitted){for(auto& e:entries_)if(e.retired&&e.pendingSubmission){GpuFenceMerge(e.retirement,submitted);e.pendingSubmission=false;}frameOpen_=false;framePins_.clear();submitted_=submitted;}
 void GpuManagedMemory::Pin(ID3D12Resource* resource){for(auto& e:entries_)if(e.resource.Get()==resource){if(e.retired)Fail("Pass references retired managed resource");auto lease=e.lease.lock();if(!lease)Fail("Pass references expired managed resource lease");framePins_.push_back(std::move(lease));if(e.residency!=Invalid)residency_->Require(e.residency);return;}}
-GpuMemoryBudget GpuManagedMemory::Budget()const{GpuMemoryBudget s;if(!residency_)return s;s.budget=residency_->Budget();s.usage=residency_->Used();s.headroom=policy_.Headroom();for(const auto& e:entries_)if(e.resource&&e.local&&residency_->Resident(e.residency))s.managedResidentBytes+=e.bytes;return s;}
+GpuMemoryBudget GpuManagedMemory::Budget()const{GpuMemoryBudget s;if(!residency_)return s;s.budget=residency_->Budget();s.usage=residency_->Used();for(const auto& e:entries_)if(e.resource&&e.local&&residency_->Resident(e.residency))s.managedResidentBytes+=e.bytes;return s;}
 GpuResourceLease GpuManagedMemory::Create(const D3D12_RESOURCE_DESC& desc,D3D12_HEAP_TYPE heapType,uint32_t stride,bool srv,bool uav,const wchar_t* name){
-    if(!device_)Fail("Managed memory used before initialization");Collect(submitted_,completed_);bool local=heapType==D3D12_HEAP_TYPE_DEFAULT;auto minimum=MinimumResourceBytes(desc);if(local&&minimum>policy_.DomainBudget()){return {};}auto allocation=device_->GetResourceAllocationInfo(0,1,&desc);if(allocation.SizeInBytes==UINT64_MAX||!allocation.SizeInBytes)return {};
-    if(local){auto stats=Budget();policy_.Sample(stats.budget,stats.usage,stats.managedResidentBytes);if(!residency_->Reserve(allocation.SizeInBytes,completed_[2],policy_.Headroom())){return {};}residency_->RefreshBudget();stats=Budget();policy_.Sample(stats.budget,stats.usage,stats.managedResidentBytes);if(!policy_.CanAdmit(allocation.SizeInBytes)||allocation.SizeInBytes>GpuSubtract(policy_.DomainBudget(),stats.managedResidentBytes)){return {};}}
+    if(!device_)Fail("Managed memory used before initialization");Collect(submitted_,completed_);bool local=heapType==D3D12_HEAP_TYPE_DEFAULT;auto allocation=device_->GetResourceAllocationInfo(0,1,&desc);if(allocation.SizeInBytes==UINT64_MAX||!allocation.SizeInBytes)return {};
+    if(local)residency_->Reserve(allocation.SizeInBytes,completed_[2]);
     D3D12_HEAP_PROPERTIES heap{};heap.Type=heapType;heap.CreationNodeMask=heap.VisibleNodeMask=1;ComPtr resource;auto state=heapType==D3D12_HEAP_TYPE_UPLOAD?D3D12_RESOURCE_STATE_GENERIC_READ:D3D12_RESOURCE_STATE_COMMON;HRESULT result=device_->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,state,nullptr,IID_PPV_ARGS(&resource));if(FAILED(result)){if(result!=E_OUTOFMEMORY)Hr(result,"managed GPU resource");return {};}if(name)resource->SetName(name);
     auto lease=std::make_shared<GpuManagedResource>();lease->resource=resource.Get();lease->desc=desc;lease->generation=++generation_;lease->allocationBytes=allocation.SizeInBytes;Entry e;e.resource=resource;e.lease=lease;e.bytes=allocation.SizeInBytes;e.local=local;if(local)e.residency=residency_->Add(resource.Get(),e.bytes,GpuResidencyClass::Required,true);bool buffer=desc.Dimension==D3D12_RESOURCE_DIMENSION_BUFFER;if(srv){lease->srv=buffer?services_->CreateBufferSrv(resource.Get(),uint32_t(desc.Width/stride),stride):services_->CreateTextureSrv(resource.Get(),desc.Format);e.views.push_back(lease->srv);}if(uav)for(uint32_t mip=0;mip<(buffer?1u:uint32_t(desc.MipLevels));++mip){auto view=buffer?services_->CreateBufferUav(resource.Get(),uint32_t(desc.Width/stride),stride):services_->CreateTextureUav(resource.Get(),desc.Format,mip);lease->uavs.push_back(view);e.views.push_back(view);}auto empty=std::find_if(entries_.begin(),entries_.end(),[](const Entry& entry){return !entry.resource;});if(empty==entries_.end())entries_.push_back(std::move(e));else *empty=std::move(e);return lease;
 }
@@ -142,6 +126,6 @@ GpuResourceLease GpuManagedMemory::Texture(const GpuTextureDesc& d,bool volume){
 void GpuManagedMemory::Shutdown(){framePins_.clear();for(auto& e:entries_)if(e.resource){if(forget_)forget_(forgetContext_,e.resource.Get());for(auto& view:e.views)services_->ReleaseDescriptor(view);if(e.residency!=Invalid)residency_->Remove(e.residency);e={};}entries_.clear();services_=nullptr;}
 
 void TransientArena::Add(const D3D12_RESOURCE_DESC& desc,D3D12_RESOURCE_STATES state,uint32_t first,uint32_t last,ComPtr<ID3D12Resource>& out){if(count_==requests_.size()||first>last)Fail("transient lifetime");requests_[count_++]={desc,state,first,last,0,0,0,&out};}
-void TransientArena::Build(ID3D12Device* device,Residency& residency,uint64_t completed){uint64_t bytes=0;auto align=[](uint64_t value,uint64_t alignment){return (value+alignment-1)&~(alignment-1);};for(uint32_t i=0;i<count_;i++){auto& a=requests_[i];auto info=device->GetResourceAllocationInfo(0,1,&a.desc);if(info.SizeInBytes==UINT64_MAX)Fail("transient resource description");a.size=info.SizeInBytes;a.alignment=info.Alignment;uint64_t offset=0;for(;;){offset=align(offset,a.alignment);bool conflict=false;for(uint32_t j=0;j<i;j++){auto& b=requests_[j];bool overlap=a.first<=b.last&&b.first<=a.last;if(overlap&&offset<b.offset+b.size&&b.offset<offset+a.size){offset=b.offset+b.size;conflict=true;break;}}if(!conflict)break;}a.offset=offset;bytes=std::max(bytes,offset+a.size);}D3D12_HEAP_DESC heap{};heap.SizeInBytes=align(bytes,D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT);heap.Properties.Type=D3D12_HEAP_TYPE_DEFAULT;heap.Properties.CreationNodeMask=heap.Properties.VisibleNodeMask=1;heap.Flags=D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;if(!residency.Reserve(heap.SizeInBytes,completed))Fail("Transient frame resources exceed available VRAM budget");Hr(device->CreateHeap(&heap,IID_PPV_ARGS(&heap_)),"transient heap");residency.Add(heap_.Get(),heap.SizeInBytes,GpuResidencyClass::Pinned,true);for(uint32_t i=0;i<count_;i++){auto& a=requests_[i];Hr(device->CreatePlacedResource(heap_.Get(),a.offset,&a.desc,a.state,nullptr,IID_PPV_ARGS(a.destination->ReleaseAndGetAddressOf())),"transient placed resource");}}
+void TransientArena::Build(ID3D12Device* device,Residency& residency,uint64_t completed){uint64_t bytes=0;auto align=[](uint64_t value,uint64_t alignment){return (value+alignment-1)&~(alignment-1);};for(uint32_t i=0;i<count_;i++){auto& a=requests_[i];auto info=device->GetResourceAllocationInfo(0,1,&a.desc);if(info.SizeInBytes==UINT64_MAX)Fail("transient resource description");a.size=info.SizeInBytes;a.alignment=info.Alignment;uint64_t offset=0;for(;;){offset=align(offset,a.alignment);bool conflict=false;for(uint32_t j=0;j<i;j++){auto& b=requests_[j];bool overlap=a.first<=b.last&&b.first<=a.last;if(overlap&&offset<b.offset+b.size&&b.offset<offset+a.size){offset=b.offset+b.size;conflict=true;break;}}if(!conflict)break;}a.offset=offset;bytes=std::max(bytes,offset+a.size);}D3D12_HEAP_DESC heap{};heap.SizeInBytes=align(bytes,D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT);heap.Properties.Type=D3D12_HEAP_TYPE_DEFAULT;heap.Properties.CreationNodeMask=heap.Properties.VisibleNodeMask=1;heap.Flags=D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;residency.Reserve(heap.SizeInBytes,completed);Hr(device->CreateHeap(&heap,IID_PPV_ARGS(&heap_)),"transient heap");residency.Add(heap_.Get(),heap.SizeInBytes,GpuResidencyClass::Pinned,true);for(uint32_t i=0;i<count_;i++){auto& a=requests_[i];Hr(device->CreatePlacedResource(heap_.Get(),a.offset,&a.desc,a.state,nullptr,IID_PPV_ARGS(a.destination->ReleaseAndGetAddressOf())),"transient placed resource");}}
 void AliasMemory(ID3D12GraphicsCommandList7* list){D3D12_GLOBAL_BARRIER barrier{};barrier.SyncBefore=D3D12_BARRIER_SYNC_ALL;barrier.SyncAfter=D3D12_BARRIER_SYNC_ALL;barrier.AccessBefore=D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;barrier.AccessAfter=D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;D3D12_BARRIER_GROUP group{};group.Type=D3D12_BARRIER_TYPE_GLOBAL;group.NumBarriers=1;group.pGlobalBarriers=&barrier;list->Barrier(1,&group);}
 }

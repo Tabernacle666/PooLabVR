@@ -34,21 +34,4 @@ struct GpuCacheKey {
 };
 inline constexpr bool GpuCacheMatch(const GpuCacheKey& a,const GpuCacheKey& b){return a.Valid()&&a==b;}
 
-struct GpuBudgetPolicy {
-    uint64_t budget{},usage{},managedResident{},previousExternal{},growth{};
-    void Sample(uint64_t osBudget,uint64_t osUsage,uint64_t domainResident){
-        if(!budget)previousExternal=GpuSubtract(osUsage,domainResident);
-        budget=osBudget;usage=osUsage;managedResident=domainResident;
-        uint64_t external=GpuSubtract(usage,managedResident);
-        growth=std::max(GpuSubtract(external,previousExternal),growth-growth/8);previousExternal=external;
-    }
-    uint64_t Headroom()const{
-
-
-        uint64_t burst=std::min(growth,budget/4)*2;
-        return std::min(budget,std::max(budget/10,budget/32+burst));
-    }
-    uint64_t DomainBudget()const{return GpuSubtract(GpuSubtract(budget,Headroom()),GpuSubtract(usage,managedResident));}
-    bool CanAdmit(uint64_t bytes)const{return bytes<=GpuSubtract(GpuSubtract(budget,Headroom()),usage);}
-};
 }
