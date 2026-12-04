@@ -37,6 +37,8 @@
 
 ## 6. Terminer et transmettre
 
+- **Ne jamais déléguer le contrôle technique au créateur.** Avant de solliciter un essai ou de déclarer un chantier recevable, confronter le code au mandat et corriger tous les défauts et détours évitables déjà démontrables, sans les reporter sous prétexte d'une phase LEAN, d'optimisation ou de correction ultérieure; réserver les essais du créateur aux inconnues que l'analyse technique ne peut réellement lever.
+
 - **Faire le ménage derrière soi.** Retirer le code mort, les mécanismes temporaires devenus inutiles et les vestiges des interventions abandonnées. Maintenir une architecture intelligible et une documentation cohérente avec le code.
 - **Valider l'acquis dans le produit.** Une démonstration fonctionnelle n'est pas un chantier terminé. La capacité doit être intégrée, exploitable, maintenable et contribuer effectivement à l'expérience commerciale visée.
 - **Assurer la continuité intellectuelle.** Documenter le pourquoi des décisions, les acquis, les incertitudes et la prochaine intervention pertinente, afin que chaque nouvel agent hérite du raisonnement et non simplement du code.
