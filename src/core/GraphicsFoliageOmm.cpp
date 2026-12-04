@@ -96,23 +96,56 @@ void Graphics::Impl::PrepareFoliageOmm(const SceneData& assets){
         Fail("OMM source geometry exceeds available VRAM");
     residency.Wait(direct.queue.Get());
     startup.Reset();
-    std::vector<ComPtr<ID3D12Resource>> staging;
+    // A single scratch allocation serves serial AS builds. Submission is
+    // needed only for scratch growth, upload retirement or budget pressure.
+    // These fences belong to startup, never to the VR frame loop.
+    std::vector<ComPtr<ID3D12Resource>> staging,partUploads;
+    ComPtr<ID3D12Resource> scratchBuffer;
+    bool recorded=false,scratchUsed=false;
+    UINT64 stagedBytes=0,partBytes=0;
+    const auto flush=[&]{
+        if(!recorded)return;
+        startup.Submit(direct);WaitStartup(direct);residency.Submitted(direct.serial);
+        staging.clear();stagedBytes=0;
+        recorded=scratchUsed=false;
+        startup.Reset();
+    };
     auto host=[&](const void* data,UINT64 bytes){
         if(!bytes)Fail("empty OMM input");
         auto resource=Host(bytes,D3D12_HEAP_TYPE_UPLOAD);
         void* mapped{};const D3D12_RANGE empty{};
         Hr(resource->Map(0,&empty,&mapped),"OMM upload");
         std::memcpy(mapped,data,size_t(bytes));resource->Unmap(0,nullptr);
-        staging.push_back(resource);
+        // An allocation can force a submission in the middle of a part.
+        // Keep this part's uploads until its LAST build is recorded.
+        partUploads.push_back(resource);partBytes+=bytes;
         return resource;
     };
     auto allocate=[&](UINT64 bytes,D3D12_RESOURCE_STATES state){
         if(!bytes)Fail("empty OMM allocation");
-        return Temporary(Buffer(bytes,UavFlag),state);
+        const auto desc=Buffer(bytes,UavFlag);
+        auto resource=Temporary(desc,state,false);
+        if(!resource){
+            flush();
+            scratchBuffer.Reset();scratchUsed=false;
+            resource=Temporary(desc,state);
+        }
+        return resource;
     };
     auto scratch=[&](UINT64 bytes){
-        auto resource=allocate(std::max<UINT64>(bytes,256u),OmmScratchState);
-        staging.push_back(resource);return resource;
+        bytes=std::max<UINT64>(bytes,256u);
+        if(!scratchBuffer||scratchBuffer->GetDesc().Width<bytes){
+            // Release the old scratch BEFORE allocating its replacement.
+            flush();
+            scratchBuffer.Reset();scratchUsed=false;
+            scratchBuffer=allocate(bytes,OmmScratchState);
+        }
+        if(scratchUsed)
+            BBarrier(startup.list.Get(),scratchBuffer.Get(),
+                D3D12_BARRIER_SYNC_ALL,D3D12_BARRIER_SYNC_ALL,
+                D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+        scratchUsed=true;
+        return scratchBuffer.Get();
     };
     for(const auto& part:parts){
         if(part.mesh>=meshes.ranges.size()||part.material>=assets.materials.size()||
@@ -239,6 +272,7 @@ void Graphics::Impl::PrepareFoliageOmm(const SceneData& assets){
             build.DestAccelerationStructureData=map.nativeArray->GetGPUVirtualAddress();
             build.ScratchAccelerationStructureData=scratch(info.ScratchDataSizeInBytes)->GetGPUVirtualAddress();
             startup.list->BuildRaytracingAccelerationStructure(&build,0,nullptr);
+            recorded=true;
             AsBarrier(startup.list.Get(),map.nativeArray.Get());
             forestStatus.ommArrayBytes+=info.ResultDataMaxSizeInBytes;
             // Native DXR and NVAPI have distinct construction contracts. Cook the
@@ -258,6 +292,7 @@ void Graphics::Impl::PrepareFoliageOmm(const SceneData& assets){
                 NVAPI_BUILD_RAYTRACING_OPACITY_MICROMAP_ARRAY_PARAMS params{
                     NVAPI_BUILD_RAYTRACING_OPACITY_MICROMAP_ARRAY_PARAMS_VER,&nv,0,nullptr};
                 CheckNv(NvAPI_D3D12_BuildRaytracingOpacityMicromapArray(startup.list.Get(),&params));
+                recorded=true;
                 AsBarrier(startup.list.Get(),map.nvapiArray.Get());
                 forestStatus.ommArrayBytes+=sizes.resultDataMaxSizeInBytes;
             }
@@ -293,13 +328,21 @@ void Graphics::Impl::PrepareFoliageOmm(const SceneData& assets){
         build.DestAccelerationStructureData=blas[part.mesh]->GetGPUVirtualAddress();
         build.ScratchAccelerationStructureData=scratch(info.ScratchDataSizeInBytes)->GetGPUVirtualAddress();
         startup.list->BuildRaytracingAccelerationStructure(&build,0,nullptr);
+        recorded=true;
         AsBarrier(startup.list.Get(),blas[part.mesh].Get());
         forestStatus.ommNativeTriangles+=uint32_t(indicesForOmm.size());
         foliageOmms.push_back(std::move(map));
+        for(auto& upload:partUploads)staging.push_back(std::move(upload));
+        partUploads.clear();stagedBytes+=partBytes;partBytes=0;
+        // Bound outstanding upload storage too. This is a startup transfer
+        // batch size, not a source, geometry or rendering limit.
+        if(stagedBytes>=64ull*1024u*1024u)flush();
     }
     forestStatus.ommMaterials=uint32_t(foliageOmms.size());
     StartupCheckpoint("omm_gpu_submit");
-    startup.Submit(direct);WaitStartup(direct);residency.Submitted(direct.serial);
+    flush();
+    startup.Close(); // flush leaves the reusable startup list open
+    scratchBuffer.Reset();
     StartupCheckpoint("omm_gpu_ready");
 }
 } // namespace OASIS

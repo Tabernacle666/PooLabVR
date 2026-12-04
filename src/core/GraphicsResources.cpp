@@ -97,6 +97,17 @@ void DiagnosticLine(const char*) noexcept;
             vramCache.MakeRoom(info.SizeInBytes,completed,headroom);
             if(!residency.Reserve(info.SizeInBytes,completed[2],headroom)){
                 if(!required)return {};
+                // Report the failed allocation, not just physical VRAM size.
+                residency.RefreshBudget();
+                char line[320];
+                std::snprintf(line,sizeof(line),
+                    "temporary_gpu_budget requested=%llu usage=%llu budget=%llu reserve=%llu width=%llu state=%u\r\n",
+                    static_cast<unsigned long long>(info.SizeInBytes),
+                    static_cast<unsigned long long>(residency.Used()),
+                    static_cast<unsigned long long>(residency.Budget()),
+                    static_cast<unsigned long long>(std::max<UINT64>(headroom,residency.Budget()/20u)),
+                    static_cast<unsigned long long>(desc.Width),unsigned(state));
+                DiagnosticLine(line);
                 Fail("Temporary GPU resource exceeds available VRAM budget");
             }
         }

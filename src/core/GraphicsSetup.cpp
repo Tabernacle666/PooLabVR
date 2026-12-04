@@ -471,15 +471,195 @@ void DiagnosticLine(const char*) noexcept;
     }
 
     void Graphics::Impl::BuildBLAS(){
-        uint32_t meshCount=uint32_t(meshes.ranges.size());blas.resize(meshCount);if(!meshCount)return;std::vector<GpuCacheKey> keys(meshCount);std::vector<uint32_t> missing;missing.reserve(meshCount);
-        for(uint32_t i=0;i<meshCount;i++){if(RuntimePage(i)||blas[i])continue;keys[i]=StaticBlasKey(i);auto hit=vramCache.AcquireExisting(keys[i],true);if(hit)blas[i]=hit.resource;else missing.push_back(i);}
-        if(missing.empty())return;
-        vramCache.RequireActive();if(!residency.Prepare(direct.fence->GetCompletedValue(),managedMemory.Budget().headroom))Fail("Static BLAS build exceeds available VRAM budget");residency.Wait(direct.queue.Get());
-        startup.Reset();uint32_t missCount=uint32_t(missing.size());std::vector<ComPtr<ID3D12Resource>> scratch(missCount),uncompacted(missCount);auto sizes=Temporary(Buffer(UINT64(missCount)*8,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),D3D12_RESOURCE_STATE_UNORDERED_ACCESS);auto readback=Host(UINT64(missCount)*8,D3D12_HEAP_TYPE_READBACK);
-        for(uint32_t ordinal=0;ordinal<missCount;ordinal++){uint32_t i=missing[ordinal];auto& range=meshes.ranges[i];D3D12_RAYTRACING_GEOMETRY_DESC geometry{};geometry.Type=D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;geometry.Flags=D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;geometry.Triangles.VertexBuffer.StartAddress=vertices->GetGPUVirtualAddress();geometry.Triangles.VertexBuffer.StrideInBytes=sizeof(Vertex);geometry.Triangles.VertexCount=uint32_t(meshes.vertices.size());geometry.Triangles.VertexFormat=DXGI_FORMAT_R32G32B32_FLOAT;geometry.Triangles.IndexBuffer=indices->GetGPUVirtualAddress()+UINT64(range.firstIndex)*4;geometry.Triangles.IndexCount=range.indexCount;geometry.Triangles.IndexFormat=DXGI_FORMAT_R32_UINT;D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS input{};input.Type=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;input.Flags=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_COMPACTION|D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;input.NumDescs=1;input.DescsLayout=D3D12_ELEMENTS_LAYOUT_ARRAY;input.pGeometryDescs=&geometry;D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};device->GetRaytracingAccelerationStructurePrebuildInfo(&input,&info);uncompacted[ordinal]=Temporary(Buffer(info.ResultDataMaxSizeInBytes,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);scratch[ordinal]=Temporary(Buffer(info.ScratchDataSizeInBytes,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),D3D12_RESOURCE_STATE_UNORDERED_ACCESS);D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build{};build.Inputs=input;build.DestAccelerationStructureData=uncompacted[ordinal]->GetGPUVirtualAddress();build.ScratchAccelerationStructureData=scratch[ordinal]->GetGPUVirtualAddress();D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC compact{};compact.DestBuffer=sizes->GetGPUVirtualAddress()+UINT64(ordinal)*8;compact.InfoType=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE;if(ordinal)BBarrier(startup.list.Get(),sizes.Get(),D3D12_BARRIER_SYNC_ALL,D3D12_BARRIER_SYNC_ALL,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);startup.list->BuildRaytracingAccelerationStructure(&build,1,&compact);}
-        BBarrier(startup.list.Get(),sizes.Get(),D3D12_BARRIER_SYNC_ALL,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_ACCESS_COPY_SOURCE);startup.list->CopyBufferRegion(readback.Get(),0,sizes.Get(),0,UINT64(missCount)*8);startup.Submit(direct);WaitStartup(direct);
-        UINT64* compactedSizes=nullptr;D3D12_RANGE range{0,SIZE_T(missCount)*8};Hr(readback->Map(0,&range,reinterpret_cast<void**>(&compactedSizes)),"BLAS compact sizes");startup.Reset();for(uint32_t ordinal=0;ordinal<missCount;ordinal++){uint32_t i=missing[ordinal];if(!compactedSizes[ordinal])Fail("BLAS compact size");auto cached=vramCache.Acquire(keys[i],Buffer(compactedSizes[ordinal],D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE,true,CompletedFences(),managedMemory.Budget().headroom,L"Cached static BLAS");if(!cached||cached.reused)Fail("Static BLAS cache race");blas[i]=cached.resource;startup.list->CopyRaytracingAccelerationStructure(blas[i]->GetGPUVirtualAddress(),uncompacted[ordinal]->GetGPUVirtualAddress(),D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT);BBarrier(startup.list.Get(),blas[i].Get(),D3D12_BARRIER_SYNC_COPY_RAYTRACING_ACCELERATION_STRUCTURE,D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE|D3D12_BARRIER_SYNC_RAYTRACING,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ);}
-        D3D12_RANGE written{0,0};readback->Unmap(0,&written);startup.Submit(direct);WaitStartup(direct);for(uint32_t i:missing)vramCache.Commit(blas[i].Get());residency.Submitted(direct.serial);
+        const uint32_t meshCount=uint32_t(meshes.ranges.size());
+        blas.resize(meshCount);
+        if(!meshCount)return;
+        constexpr auto uav=D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        constexpr auto asState=D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
+        constexpr auto scratchState=D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        struct Job {
+            uint32_t mesh{};
+            GpuCacheKey key{};
+            UINT64 result{},scratch{},resultAllocation{},scratchAllocation{};
+        };
+        const auto allocation=[&](UINT64 bytes){
+            const auto desc=Buffer(bytes,uav);
+            const auto info=device->GetResourceAllocationInfo(0,1,&desc);
+            if(!info.SizeInBytes||info.SizeInBytes==UINT64_MAX)Fail("Static BLAS allocation size");
+            return info.SizeInBytes;
+        };
+        const auto describe=[&](uint32_t i,D3D12_RAYTRACING_GEOMETRY_DESC& geometry){
+            const auto& range=meshes.ranges[i];
+            geometry={};
+            geometry.Type=D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
+            geometry.Flags=D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+            geometry.Triangles.VertexBuffer.StartAddress=vertices->GetGPUVirtualAddress();
+            geometry.Triangles.VertexBuffer.StrideInBytes=sizeof(Vertex);
+            geometry.Triangles.VertexCount=uint32_t(meshes.vertices.size());
+            geometry.Triangles.VertexFormat=DXGI_FORMAT_R32G32B32_FLOAT;
+            geometry.Triangles.IndexBuffer=indices->GetGPUVirtualAddress()+UINT64(range.firstIndex)*4u;
+            geometry.Triangles.IndexCount=range.indexCount;
+            geometry.Triangles.IndexFormat=DXGI_FORMAT_R32_UINT;
+            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS input{};
+            input.Type=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+            input.Flags=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_COMPACTION|
+                D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+            input.NumDescs=1;input.DescsLayout=D3D12_ELEMENTS_LAYOUT_ARRAY;
+            input.pGeometryDescs=&geometry;
+            return input;
+        };
+        std::vector<Job> jobs; jobs.reserve(meshCount);
+        for(uint32_t i=0;i<meshCount;++i){
+            if(RuntimePage(i)||blas[i])continue;
+            const auto key=StaticBlasKey(i);
+            const auto hit=vramCache.AcquireExisting(key,true);
+            if(hit){blas[i]=hit.resource;continue;}
+            D3D12_RAYTRACING_GEOMETRY_DESC geometry{};
+            const auto input=describe(i,geometry);
+            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
+            device->GetRaytracingAccelerationStructurePrebuildInfo(&input,&info);
+            if(!info.ResultDataMaxSizeInBytes)Fail("Static BLAS prebuild size");
+            const auto scratchBytes=std::max<UINT64>(info.ScratchDataSizeInBytes,256u);
+            jobs.push_back({i,key,info.ResultDataMaxSizeInBytes,scratchBytes,
+                allocation(info.ResultDataMaxSizeInBytes),allocation(scratchBytes)});
+        }
+        if(jobs.empty())return;
+        vramCache.RequireActive();
+        if(!residency.Prepare(direct.fence->GetCompletedValue(),managedMemory.Budget().headroom))
+            Fail("Static BLAS build exceeds available VRAM budget");
+        residency.Wait(direct.queue.Get());
+
+        // Partition only the construction work, not the scene. Budget for
+        // the larger of the two peaks: build (results + one max scratch +
+        // size buffer), or compact (old and new results). All arithmetic
+        // uses allocation sizes, including placement alignment.
+        for(size_t first=0;first<jobs.size();){
+            residency.RefreshBudget();
+            const auto reserve=std::max<UINT64>(managedMemory.Budget().headroom,residency.Budget()/20u);
+            const UINT64 target=residency.Budget()>reserve?residency.Budget()-reserve:0u;
+            const UINT64 available=target>residency.Used()?target-residency.Used():0u;
+            size_t count=0;
+            UINT64 results=0,maxScratch=0;
+            for(size_t i=first;i<jobs.size();++i){
+                const auto& job=jobs[i];
+                if(job.resultAllocation>UINT64_MAX-results)break;
+                const UINT64 next=results+job.resultAllocation;
+                const UINT64 nextScratch=std::max(maxScratch,job.scratchAllocation);
+                const UINT64 sizeBytes=allocation(UINT64(count+1u)*sizeof(UINT64));
+                // Subtractions avoid overflowing the peak expression.
+                const bool fits=next<=available/2u&&next<=available&&
+                    nextScratch<=available-next&&sizeBytes<=available-next-nextScratch;
+                if(!fits&&count)break;
+                ++count;results=next;maxScratch=nextScratch;
+                // A single build can still fit after cache eviction or
+                // compact to substantially less than its prebuild maximum.
+                if(!fits)break;
+            }
+            if(!count)Fail("Static BLAS batch capacity");
+            ComPtr<ID3D12Resource> scratch,sizes;
+            std::vector<ComPtr<ID3D12Resource>> uncompacted;
+            for(;;){
+                UINT64 scratchBytes=0;
+                for(size_t n=0;n<count;++n)scratchBytes=std::max(scratchBytes,jobs[first+n].scratch);
+                const bool required=count==1u;
+                scratch=Temporary(Buffer(scratchBytes,uav),scratchState,required);
+                if(scratch)sizes=Temporary(Buffer(UINT64(count)*sizeof(UINT64),uav),scratchState,required);
+                uncompacted.clear();
+                if(scratch&&sizes){
+                    uncompacted.reserve(count);
+                    for(size_t n=0;n<count;++n){
+                        auto resource=Temporary(Buffer(jobs[first+n].result,uav),asState,required);
+                        if(!resource)break;
+                        uncompacted.push_back(std::move(resource));
+                    }
+                }
+                if(uncompacted.size()==count)break;
+                // The budget can change since preflight. Nothing has been
+                // submitted; release this attempt and shrink only the batch.
+                uncompacted.clear();scratch.Reset();sizes.Reset();
+                if(count==1u)Fail("Static BLAS single build allocation");
+                count=std::max<size_t>(1u,count/2u);
+            }
+            const UINT64 sizeBytes=UINT64(count)*sizeof(UINT64);
+            auto readback=Host(sizeBytes,D3D12_HEAP_TYPE_READBACK);
+            startup.Reset();
+            for(size_t n=0;n<count;++n){
+                D3D12_RAYTRACING_GEOMETRY_DESC geometry{};
+                D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build{};
+                build.Inputs=describe(jobs[first+n].mesh,geometry);
+                build.DestAccelerationStructureData=uncompacted[n]->GetGPUVirtualAddress();
+                build.ScratchAccelerationStructureData=scratch->GetGPUVirtualAddress();
+                D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC compact{};
+                compact.DestBuffer=sizes->GetGPUVirtualAddress()+UINT64(n)*sizeof(UINT64);
+                compact.InfoType=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE;
+                if(n){
+                    BBarrier(startup.list.Get(),scratch.Get(),D3D12_BARRIER_SYNC_ALL,D3D12_BARRIER_SYNC_ALL,
+                        D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+                    BBarrier(startup.list.Get(),sizes.Get(),D3D12_BARRIER_SYNC_ALL,D3D12_BARRIER_SYNC_ALL,
+                        D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+                }
+                startup.list->BuildRaytracingAccelerationStructure(&build,1,&compact);
+                BBarrier(startup.list.Get(),uncompacted[n].Get(),
+                    D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE,
+                    D3D12_BARRIER_SYNC_COPY_RAYTRACING_ACCELERATION_STRUCTURE,
+                    D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE,
+                    D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ);
+            }
+            BBarrier(startup.list.Get(),sizes.Get(),D3D12_BARRIER_SYNC_ALL,D3D12_BARRIER_SYNC_COPY,
+                D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_ACCESS_COPY_SOURCE);
+            startup.list->CopyBufferRegion(readback.Get(),0,sizes.Get(),0,sizeBytes);
+            startup.Submit(direct);WaitStartup(direct);residency.Submitted(direct.serial);
+            // The build fence owns these allocations, not the compaction fence.
+            scratch.Reset();sizes.Reset();
+            UINT64* mapped=nullptr;
+            const D3D12_RANGE range{0,SIZE_T(sizeBytes)},written{0,0};
+            Hr(readback->Map(0,&range,reinterpret_cast<void**>(&mapped)),"BLAS compact sizes");
+            std::vector<UINT64> compactedSizes(mapped,mapped+count);
+            readback->Unmap(0,&written);readback.Reset();
+
+            startup.Reset();
+            size_t committed=0,recorded=0;
+            const auto flushCompact=[&]{
+                if(committed==recorded)return;
+                startup.Submit(direct);WaitStartup(direct);
+                for(size_t n=committed;n<recorded;++n){
+                    vramCache.Commit(blas[jobs[first+n].mesh].Get());
+                    uncompacted[n].Reset();
+                }
+                residency.Submitted(direct.serial);
+                committed=recorded;
+                startup.Reset();
+            };
+            for(size_t n=0;n<count;++n){
+                const auto& job=jobs[first+n];
+                if(!compactedSizes[n]||compactedSizes[n]>job.result)Fail("Static BLAS compact size");
+                const auto desc=Buffer(compactedSizes[n],uav);
+                const auto acquire=[&]{
+                    return vramCache.Acquire(job.key,desc,asState,true,CompletedFences(),
+                        managedMemory.Budget().headroom,L"Cached static BLAS");
+                };
+                auto cached=acquire();
+                if(!cached){
+                    // A changed budget may require reclaiming already copied
+                    // sources before admitting the next compact result.
+                    flushCompact();
+                    cached=acquire();
+                }
+                if(!cached||cached.reused)Fail("Static BLAS compact allocation");
+                blas[job.mesh]=cached.resource;
+                startup.list->CopyRaytracingAccelerationStructure(blas[job.mesh]->GetGPUVirtualAddress(),
+                    uncompacted[n]->GetGPUVirtualAddress(),D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT);
+                BBarrier(startup.list.Get(),blas[job.mesh].Get(),
+                    D3D12_BARRIER_SYNC_COPY_RAYTRACING_ACCELERATION_STRUCTURE,
+                    D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE|D3D12_BARRIER_SYNC_RAYTRACING,
+                    D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE,
+                    D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ);
+                ++recorded;
+            }
+            flushCompact();
+            startup.Close(); // leave the list closed for the next startup user
+            first+=count;
+        }
     }
 
     void Graphics::Impl::ResetSceneResources(){
