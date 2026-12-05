@@ -1476,6 +1476,101 @@ RenderContributions WorldContributions(WorldRegistry& world,bool logo,bool paire
     return result;
 }
 
+// Free-play MG2 review: reuse already collected counters and asynchronous
+// timestamp results. No forced camera, no new readback, no GPU/CPU wait.
+// GPU records carry the original XR frame ID, never the frame polling them.
+struct Mg2ReviewTrace {
+    std::string batch;
+    ULONGLONG start{},lastFlush{};
+    uint64_t submitted{},attempts{};
+    void Flush(){
+        if(batch.empty())return;
+        DiagnosticLine(batch.c_str());batch.clear();
+    }
+    void CollectGpu(Graphics& graphics){
+        std::array<SphereGpuTimings,12> samples{};
+        const auto count=graphics.ReadSphereGpuTimings(samples);
+        for(size_t i=0;i<count;++i){
+            const auto& s=samples[i];
+            char line[2048];
+            std::snprintf(line,sizeof(line),
+                "mg2_review_gpu frame=%llu direct_ms=%.3f compute_ms=%.3f direct_span_ms=%.3f compute_span_ms=%.3f gpu_span_ms=%.3f image_span_ms=%.3f overlap_ms=%.3f "
+                "tlas_build_ms=%.3f tlas_update_ms=%.3f dynamic_blas_ms=%.3f depth_ms=%.3f depth_seed_ms=%.3f depth_remaining_ms=%.3f raster_cull_ms=%.3f raster_total_ms=%.3f "
+                "solar_ms=%.3f shadow_maps_ms=%.3f visibility_compute_ms=%.3f opaque_ms=%.3f resident_opaque_ms=%.3f opaque_tail_ms=%.3f transparent_ms=%.3f reflection_post_ms=%.3f reflection_composite_ms=%.3f membrane_ms=%.3f resolve_ms=%.3f present_ms=%.3f\r\n",
+                static_cast<unsigned long long>(s.frame),s.directMs,s.computeMs,s.directSpanMs,s.computeSpanMs,
+                s.gpuFrameSpanMs,s.gpuImageSpanMs,s.directComputeOverlapMs,
+                s.PassMs(DirectGpuPass::TlasBuild),s.PassMs(DirectGpuPass::TlasUpdate),s.PassMs(DirectGpuPass::DynamicBlas),
+                s.PassMs(DirectGpuPass::CpuDepth),s.PassMs(DirectGpuPass::DepthOccluders),s.PassMs(DirectGpuPass::DepthRemaining),
+                s.PassMs(DirectGpuPass::RasterCull),s.PassMs(DirectGpuPass::RasterTotal),s.PassMs(DirectGpuPass::SolarVisibility),
+                s.PassMs(DirectGpuPass::ReviewShadows),s.PassMs(DirectGpuPass::ReviewVisibility),
+                s.PassMs(DirectGpuPass::Opaque),s.PassMs(DirectGpuPass::OpaqueResident),s.PassMs(DirectGpuPass::OpaqueTail),
+                s.PassMs(DirectGpuPass::Transparent),s.PassMs(DirectGpuPass::ReflectionPost),s.PassMs(DirectGpuPass::ReflectionComposite),
+                s.PassMs(DirectGpuPass::Membrane),s.PassMs(DirectGpuPass::ResolveColor),s.PassMs(DirectGpuPass::Present));
+            batch+=line;
+        }
+    }
+    void Record(Graphics& graphics,const XRFrame& frame,const DlssDiagnosticCapture::Sample& cpu,
+                float requestedPixels,unsigned bootstrap){
+        const auto now=GetTickCount64();
+        if(!start){start=now;lastFlush=now;batch.reserve(128u*1024u);}
+        ++attempts;
+        submitted+=frame.submitted;
+        const auto c=graphics.GetMg2ClusterStatus();
+        const auto s=graphics.GetRenderingState();
+        const auto m=graphics.GetMetrics();
+        const auto& p=frame.input.head.p;
+        const bool fresh=frame.submitted&&c.traceRenderFrame==frame.input.frameId;
+        char line[4096];
+        std::snprintf(line,sizeof(line),
+            "mg2_review_frame frame=%llu elapsed_ms=%llu submitted=%u wanted=%u prepared=%u failure=%u fresh=%u bootstrap_completed=%u head_scene=%.5f,%.5f,%.5f "
+            "fps_hud=%.3f wait_ms=%.3f begin_ms=%.3f prepare_ms=%.3f acquire_ms=%.3f render_ms=%.3f end_ms=%.3f options_ms=%.3f "
+            "requested_px_next=%.2f published_px=%.2f excluded=%u publications=%u backend=%s levels=%u,%u,%u,%u,%u,%u,%u,%u "
+            "scene_instances=%u territory_instances=%u territory_tiles=%u camera_tiles=%u camera_instances=%u resident_buckets=%u "
+            "pages=%u clusters_unique_geometry=%u triangles_unique_geometry=%u geometry_bytes=%u published_blas=%u cluster_refs=%u variants=%u routed_instances=%u "
+            "forest_draw_sample_frame=%llu forest_draw_clusters=%u selection_candidates=%u selection_eligible=%u selection_routed=%u registry_instances=%llu "
+            "ray_slots_span=%u ptlas_capacity=%u ptlas_writes=%u ptlas_address_updates=%u dirty_partitions=%u lease_relocations=%u ray_work=%u ray_queries=%u "
+            "mg2_pending=%u request_failed=%u last_failure=%s build_code=%d render_size=%ux%u output_size=%ux%u solar=%u reflections=%u dlss=%u aa=%u solar_history_reject=%u display_gap=%u "
+            "resident_cpu_ms=%.3f forest_cpu_ms=%.3f ray_cpu_ms=%.3f graph_cpu_ms=%.3f publish_cpu_ms=%.3f request_cpu_ms=%.3f retire_cpu_ms=%.3f "
+            "ray_compared=%u ray_dirty=%u shadow_dirty=%u shadow_slots=%u "
+            "select_worker_ms=%.3f select_gpu_roundtrip_ms=%.3f pack_ms=%.3f build_ms=%.3f clas_ms=%.3f blas_ms=%.3f age_ms=%.3f "
+            "requests=%llu unchanged=%u discarded=%u retries=%llu route_only=%u clas_built=%u clas_reused=%u cache_bytes=%llu source_resident_bytes=%llu "
+            "vram_used=%llu dxgi_budget=%llu build_required=%llu build_available_hint=%llu\r\n",
+            static_cast<unsigned long long>(frame.input.frameId),static_cast<unsigned long long>(now-start),
+            unsigned(frame.submitted),unsigned(cpu.wanted),unsigned(cpu.prepared),unsigned(frame.presentationFailure),unsigned(fresh),bootstrap,
+            p.x,p.y,p.z,m.fps,cpu.ms[DlssDiagnosticCapture::Wait],cpu.ms[DlssDiagnosticCapture::Begin],
+            cpu.ms[DlssDiagnosticCapture::Prepare],cpu.ms[DlssDiagnosticCapture::Acquire],cpu.ms[DlssDiagnosticCapture::Render],
+            cpu.ms[DlssDiagnosticCapture::End],cpu.ms[DlssDiagnosticCapture::Update],
+            requestedPixels,c.territoryErrorPixels,unsigned(c.territoryExcluded),c.publications,Mg2BackendName(c.lastPublished),
+            c.territoryBlocks[0],c.territoryBlocks[1],c.territoryBlocks[2],c.territoryBlocks[3],
+            c.territoryBlocks[4],c.territoryBlocks[5],c.territoryBlocks[6],c.territoryBlocks[7],
+            c.traceSceneInstances,c.traceTerritoryInstances,c.traceTerritoryTiles,frame.cameraTiles,frame.cameraInstances,c.traceResidentBuckets,
+            frame.forestPages,frame.forestClusters,frame.forestTriangles,frame.forestGeometryBytes,c.publishedBlas,c.publishedClusterRefs,c.variants,c.routedInstances,
+            static_cast<unsigned long long>(frame.forestDrawSampleFrame),frame.forestDrawClusters,c.selectionCandidates,c.selectionEligible,c.selectionRouted,
+            static_cast<unsigned long long>(c.registryInstances),s.dxrRaySlots,s.ptlasCapacity,s.ptlasWrites,s.ptlasAddressUpdates,
+            c.tracePtlasDirtyPartitions,c.tracePtlasLeaseRelocations,unsigned(s.dxrTlasWork),unsigned(s.dxrQueries),
+            unsigned(s.dxrForestBuildPending),unsigned(frame.forestRequestFailed),c.lastFailure,c.buildCode,s.width,s.height,s.outputWidth,s.outputHeight,
+            unsigned(s.applied.solarVisibility),unsigned(s.applied.reflections),unsigned(s.dlss),unsigned(s.applied.antialiasing),s.solarHistoryRejectMask,unsigned(s.solarDisplayGap),
+            c.traceResidentMs,c.traceForestMs,c.traceRayMs,c.traceGraphMs,c.traceForestPublishMs,c.traceForestRequestMs,c.traceForestRetireMs,
+            c.traceForestRayCompared,c.traceForestRayDirty,c.traceForestShadowDirty,c.traceShadowSlots,
+            c.selectWorkerMs,c.gpuSelectWorkerMs,c.packWorkerMs,c.buildWorkerMs,c.clasMs,c.blasMs,c.generationAgeMs,
+            static_cast<unsigned long long>(c.scheduleRequests),c.unchangedSelections,c.discardedSelections,
+            static_cast<unsigned long long>(c.scheduleRetries),c.routeOnlyPublications,c.clasBuilt,c.clasReused,
+            static_cast<unsigned long long>(c.accelerationCacheBytes),static_cast<unsigned long long>(c.immutableGeometryBytes),
+            static_cast<unsigned long long>(m.vramUsed),static_cast<unsigned long long>(m.vramBudget),
+            static_cast<unsigned long long>(c.buildRequiredBytes),static_cast<unsigned long long>(c.buildAvailableBytes));
+        batch+=line;
+        CollectGpu(graphics);
+        if(now-lastFlush>=1000u||batch.size()>=128u*1024u){Flush();lastFlush=now;}
+    }
+    void Finish(Graphics& graphics){
+        CollectGpu(graphics);Flush();
+        char line[256];
+        std::snprintf(line,sizeof(line),"mg2_review_end attempts=%llu submitted=%llu\r\n",
+            static_cast<unsigned long long>(attempts),static_cast<unsigned long long>(submitted));
+        DiagnosticLine(line);
+    }
+};
+
 class LiveCapture {
     std::filesystem::path directory_;
     std::future<bool> saving_;
@@ -1510,6 +1605,10 @@ public:
             unsigned(utc.wMinute),unsigned(utc.wSecond),unsigned(utc.wMilliseconds),
             GetCurrentProcessId(),++sequence_);
         graphics.RequestCapture((directory_/name).wstring());
+        if(!diagnosticLogPath.empty()){
+            char line[256];std::snprintf(line,sizeof(line),"capture_live=request file=%ls\r\n",name);
+            DiagnosticLine(line);
+        }
         --queued_;
         armed_=true;
     }
@@ -1517,6 +1616,14 @@ public:
         if(!armed_||!graphics.CaptureDone())return;
         saving_=graphics.FinishCaptureAsync();
         if(saving_.valid())armed_=false;
+    }
+    void Finish(Graphics& graphics){
+        // Shutdown only, after the ordinary WaitIdle. Preserve an in-flight save.
+        Submitted(graphics);
+        if(saving_.valid()){
+            try{DiagnosticLine(saving_.get()?"capture_live=saved\r\n":"capture_live=echec_ecriture\r\n");}
+            catch(...){DiagnosticLine("capture_live=echec_ecriture\r\n");}
+        }else if(armed_||queued_)DiagnosticLine("capture_live=interrompue_avant_ecriture\r\n");
     }
     std::optional<bool> Poll(){
         if(!saving_.valid()||saving_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)
@@ -2371,7 +2478,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }
     graphics.SetDeveloperMode(!targetMode);
     orbit.Restore(graphics,atmosphere);
-    if(mg2Review){graphics.SetDlssScale(0.f);graphics.SetGpuTimestampTiming(true);}
+    if(mg2Review){
+        graphics.SetDlssScale(0.f);graphics.SetGpuTimestampTiming(true);
+        graphics.EnableSphereBaselineTiming(true);
+        DiagnosticLine("mg2_review_version=1 levels=N0,N1,N2,N3,N4,N5,N6,N7 gpu_records_match_xr_frame=1 gpu_unavailable_ms=-1 counters_fresh_only_when_fresh_1=1 pass_intervals_can_overlap=1\r\n");
+    }
     // Temporary product-only workaround for the historical first-image
     // GPU page fault: no overlap of engine queue work across bootstrap frames.
     // Count actual rendered stereo frames, not XR attempts or elapsed time.
@@ -2381,15 +2492,17 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(sunTest)sunBenchmark.Start(graphics);
     if(routeTest)prismBenchmark.Start(graphics);
     DlssLoop dlssLoop;
-    const bool sessionTraceEnabled=!automated&&!diagnosticLogPath.empty();
+    const bool reviewTraceEnabled=mg2Review&&!diagnosticLogPath.empty();
+    const bool sessionTraceEnabled=!automated&&!diagnosticLogPath.empty()&&!mg2Review;
     SessionTrace sessionTrace;
     Mg2Trace mg2Trace;
+    Mg2ReviewTrace reviewTrace;
     CutSessionTrace cutTrace;
     graphics.SetCutDiagnostic(sessionTraceEnabled&&!routeTest&&!benchTest);
     wchar_t microDiag[8]{};
     const bool microDiagnostic=GetEnvironmentVariableW(L"OASIS_MICRO_DIAG",microDiag,DWORD(std::size(microDiag)))==1u&&microDiag[0]==L'1';
     graphics.SetOpticalDiagnostic(prismTest||microDiagnostic);
-    DlssDiagnosticCapture dlssTrace{!sphereDiagnostic&&!diagnosticLogPath.empty()&&!routeTest&&!benchTest};
+    DlssDiagnosticCapture dlssTrace{!mg2Review&&!sphereDiagnostic&&!diagnosticLogPath.empty()&&!routeTest&&!benchTest};
     graphics.SetDlssDiagnostic(dlssTrace.enabled);
     if(automatedDlss){
         DiagnosticLine("dlss_loop=preparation_sdk\r\n");
@@ -2570,7 +2683,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     OrganicMembraneHands organicMembraneHands;
     uint64_t materialRevision=materialProfiles.Revision();
     double previousBuildingTime=0.;
-    auto stamp=[&]{return sphereDiagnostic||sessionTraceEnabled?QpcCounter():dlssTrace.Stamp();};
+    auto stamp=[&]{return sphereDiagnostic||sessionTraceEnabled||reviewTraceEnabled?QpcCounter():dlssTrace.Stamp();};
     unsigned startupXrAttempts=0;
     bool rtxTourStarted=false;
     float lastOpticalFar=0.f;
@@ -2637,7 +2750,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const bool startupXrTrace=sessionTraceEnabled&&startupXrAttempts++<128u;
         if(startupXrTrace)DiagnosticLine("xr_startup_begin_enter\r\n");
         const auto rtxBegin=rtxTimeline?QpcCounter():0;
-        const bool began=xr.BeginFrame(frame,(dlssTrace.enabled||sessionTraceEnabled||sphereDiagnostic)?&timing.ms[DlssDiagnosticCapture::Wait]:nullptr,
+        const bool began=xr.BeginFrame(frame,(dlssTrace.enabled||sessionTraceEnabled||reviewTraceEnabled||sphereDiagnostic)?&timing.ms[DlssDiagnosticCapture::Wait]:nullptr,
                           !fixedDiagnosticFraming);
         if(rtxTimeline)RtxCpuSpan("XR.BeginFrame",frame.input.frameId,rtxBegin);
         if(!began)continue;
@@ -2883,8 +2996,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             }else if(frame.input.focused)scaleStep=int(pageUp&&!pageUpHeld)-int(pageDown&&!pageDownHeld);
             pageUpHeld=pageUp;
             pageDownHeld=pageDown;
-            if(liveInput&&(frame.input.Pressed(actions.capture)||frame.input.Pressed(actions.next)))
+            if(liveInput&&(frame.input.Pressed(actions.capture)||frame.input.Pressed(actions.next))){
                 liveCapture.Queue();
+                if(mg2Review)DiagnosticLine("capture_live=queued\r\n");
+            }
             handleMenu(frame.input);
         }
         if(feedback&&!automated)feedback->Tick(xr,frame.input);
@@ -2902,9 +3017,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             }
         }
         if(!sessionTour&&!prismTest)if(const auto saved=liveCapture.Poll()){
-            if(*saved&&feedback&&!exitInitiated)
-                feedback->Emit(xr,frame.input.head,{FeedbackCue::CaptureSaved,0u,frame.input.time,frame.input.frameId});
-            else if(!*saved)DiagnosticLine("capture_live=echec_ecriture\r\n");
+            if(*saved){
+                if(mg2Review)DiagnosticLine("capture_live=saved\r\n");
+                if(feedback&&!exitInitiated)
+                    feedback->Emit(xr,frame.input.head,{FeedbackCue::CaptureSaved,0u,frame.input.time,frame.input.frameId});
+            }else DiagnosticLine("capture_live=echec_ecriture\r\n");
         }
         hapticToolEvents();hapticRuntime.Tick(xr);
         const double tourTime=mappings.SessionTourElapsed();
@@ -3054,11 +3171,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             timing.ms[DlssDiagnosticCapture::Acquire]=dlssTrace.Elapsed(started);
             if(rtxTimeline)RtxCpuSpan("XR.LocateAcquire",frame.input.frameId,started);
             if(acquired){
-                if(!sunTest&&!routeTest&&!benchTest&&!sessionTour&&!buildingTour&&(!automated||captureLoopFrame||
+                if(!mg2Review&&!sunTest&&!routeTest&&!benchTest&&!sessionTour&&!buildingTour&&(!automated||captureLoopFrame||
                     (calibration&&calibration->CaptureReady()))&&!exitInitiated)
                     diagnostic.BeforeRender(graphics,automated,diagnostic.mg2&&building&&
                         frame.input.insideSphere==0u&&building->ResidentWorktops()>0u);
-                if(feedback&&!sessionTour&&!prismTest&&!automated&&!exitInitiated)liveCapture.Prepare(graphics);
+                if((feedback||mg2Review)&&!sessionTour&&!prismTest&&!automated&&!exitInitiated)liveCapture.Prepare(graphics);
                 started=stamp();
                 if(sessionTraceEnabled)MarkSession(SessionStage::Render);
                 if(sessionTraceEnabled&&!sessionTour&&!routeTest&&!benchTest)cutTrace.Collect(graphics);
@@ -3072,7 +3189,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     ++betaBootstrapCompleted;
                 }
                 if(sessionTraceEnabled&&!sessionTour&&!routeTest&&!benchTest)sessionTrace.LogDepthMode(graphics);
-                if(feedback&&!sessionTour&&!prismTest&&!automated)liveCapture.Submitted(graphics);
+                if((feedback||mg2Review)&&!sessionTour&&!prismTest&&!automated)liveCapture.Submitted(graphics);
                 timing.ms[DlssDiagnosticCapture::Render]=dlssTrace.Elapsed(started);
                 if(rtxTimeline)RtxCpuSpan("Graphics.Render",frame.input.frameId,started);
             }
@@ -3121,6 +3238,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             }
             if(vehicles){orbit.SetBigRedTelemetry(vehicles->BigRedState());orbit.SetBikeTelemetry(vehicles->BikeState());}
             if(!sessionTour&&!sunTest&&!prismTest&&!sphereDiagnostic&&!exitInitiated&&!orbit.Apply(graphics,atmosphere))DiagnosticLine("orbit_profil=echec_ecriture\r\n");
+            if(reviewTraceEnabled){
+                timing.ms[DlssDiagnosticCapture::Update]=dlssTrace.Elapsed(started);
+                reviewTrace.Record(graphics,frame,timing,atmosphere.mg2PixelError,betaBootstrapCompleted);
+            }
             if(dlssTrace.enabled||sessionTraceEnabled){
                 timing.ms[DlssDiagnosticCapture::Update]=dlssTrace.Elapsed(started);
                 const auto state=(lodTest||benchTest)?DlssDiagnosticState{}:graphics.GetDlssDiagnostic();
@@ -3241,6 +3362,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 diagnosticCaptured.store(diagnostic.captured,std::memory_order_release);
                 finishCapture=true;
             }
+        }else if(mg2Review){
+            if(frame.submitted)frameSeen.store(true,std::memory_order_release);
         }else if(!sessionTour&&diagnostic.AfterRender(graphics,frame.submitted,false,frameSeen,
             frame.captureOnly||passageCalibration||shuttleCalibration?&frame:nullptr))
             finishCapture=true;
@@ -3254,6 +3377,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(dlssTrace.enabled)dlssTrace.Finish(graphics.GetDlssDiagnostic(),automatedDlss);
     if(sessionTraceEnabled)MarkSession(SessionStage::Shutdown);
     graphics.WaitIdle();
+    if(reviewTraceEnabled){liveCapture.Finish(graphics);reviewTrace.Finish(graphics);}
     if(chokepointTest)collectChokepointGpu();
     if(calibration){calibration->Collect(graphics);diagnostic.sphereBaselineCompleted=calibration->Write();}
     if(sessionTraceEnabled&&!lodTest&&!benchTest){cutTrace.Collect(graphics,true);if(!sunTest&&!prismTest){sessionTrace.CollectOptical(graphics,true);sessionTrace.CollectDepth(graphics,true);}}
@@ -3673,6 +3797,10 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     if(LaunchSessionMode()==SessionMode::Sun){
         DiagnosticLine(diagnostic.sunCompleted?"resultat=termine\r\n":"resultat=sun_incomplet\r\n");
         return diagnostic.sunCompleted?0:1;
+    }
+    if(mg2Review){
+        DiagnosticLine("resultat=mg2_review_termine\r\n");
+        return 0;
     }
     if(!capturePath.empty()){
         if(sphereDiagnostic&&!diagnostic.sphereBaselineCompleted){

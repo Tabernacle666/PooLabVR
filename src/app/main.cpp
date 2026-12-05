@@ -33,11 +33,14 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
     }
     LocalFree(args);
     const bool betaMode=OASIS::LaunchSessionMode()==OASIS::SessionMode::Beta;
+    wchar_t reviewValue[4]{};
+    const bool mg2Review=betaMode&&GetEnvironmentVariableW(L"OASIS_BETA_MG2_REVIEW",reviewValue,4u)==1u&&reviewValue[0]==L'1';
     if(betaMode||OASIS::LaunchSessionMode()==OASIS::SessionMode::Target){
         if(desktop||automatedDlss||solarCalibration||passageCalibration||shuttleCalibration||buildingLoop||mg2||!worldPath.empty())
             OASIS::Fail("Target/BETA requires free VR on OASIS");
         interactive=true;
-        diagnosticDirectory.clear();
+        if(!mg2Review)diagnosticDirectory.clear();
+        else if(diagnosticDirectory.empty())diagnosticDirectory=L"diagnostics\\mg2-review";
     }
     const auto sphereScenarios=unsigned(solarCalibration)+unsigned(passageCalibration)+unsigned(shuttleCalibration);
     const bool sphereDiagnostic=sphereScenarios!=0u;
@@ -63,7 +66,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
         return 1;
     }
     if(!diagnosticDirectory.empty())
-        OASIS::DiagnosticLine(mg2?"diagnostic=mg2\r\n":buildingLoop?"diagnostic=megastructure\r\n":shuttleCalibration?"diagnostic=navette\r\n":
+        OASIS::DiagnosticLine(mg2Review?"diagnostic=mg2_review\r\n":mg2?"diagnostic=mg2\r\n":buildingLoop?"diagnostic=megastructure\r\n":shuttleCalibration?"diagnostic=navette\r\n":
             passageCalibration?"diagnostic=franchissement\r\n":solarCalibration?"diagnostic=systeme_solaire\r\n":
             automatedDlss?"diagnostic=minimal\r\n":"diagnostic=complet\r\n");
     if(sessionLaunch){
@@ -121,7 +124,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
             OASIS::DiagnosticLine(line);
         }
     };
-    const ULONGLONG diagnosticDeadline=capturePath.empty()?0:GetTickCount64()+((sphereDiagnostic||buildingLoop)?180000:60000);
+    const ULONGLONG diagnosticDeadline=(mg2Review||capturePath.empty())?0:GetTickCount64()+((sphereDiagnostic||buildingLoop)?180000:60000);
     while(!finished.load(std::memory_order_acquire)) {
         MSG message;
         while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){

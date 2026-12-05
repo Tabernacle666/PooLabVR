@@ -124,7 +124,13 @@ try {
         }
         if ($Mg2Review) {
             Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIGRED_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue
-            Write-Host 'MG2 TERRITORY 01: isolated rooftop reference; collective continental source pending.'
+            $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+            $folder = Join-Path $repo "diagnostics\mg2-review\$stamp-$PID"
+            New-Item -ItemType Directory -Force -Path (Join-Path $folder 'live') | Out-Null
+            Write-Host "MG2 review : $folder"
+            $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive','--diagnostic',('"' + $folder + '"')) -Wait -PassThru
+            Write-Host "Fin MG2 ($($process.ExitCode)). Journal et captures : $folder"
+            exit $process.ExitCode
         }
         $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive') -Wait -PassThru
         exit $process.ExitCode

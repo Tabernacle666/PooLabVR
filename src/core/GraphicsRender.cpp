@@ -49,6 +49,8 @@ float Halton(uint32_t index,uint32_t base){
         forestStatus.traceForestPublishMs=forestStatus.traceForestRetireMs=forestStatus.traceForestRequestMs=0.f;
         forestStatus.traceForestRayDirty=forestStatus.traceForestRayCompared=forestStatus.traceForestShadowDirty=0;
         forestStatus.tracePtlasDirtyPartitions=forestStatus.tracePtlasLeaseRelocations=0;
+        forestStatus.traceSceneInstances=forestStatus.traceTerritoryInstances=forestStatus.traceTerritoryTiles=0;
+        forestStatus.traceResidentBuckets=forestStatus.traceShadowSlots=0;
         forestStatus.traceHudTick=false;
         const auto traceClock=[&]{return measureRender?QpcCounter():int64_t(0);};
         const auto traceMs=[](int64_t start){return start?float(1000.*QpcSeconds(QpcCounter()-start)):0.f;};
@@ -1737,6 +1739,7 @@ float Halton(uint32_t index,uint32_t base){
                 Bind(l,f,true);
                 l->SetGraphicsRoot32BitConstants(1,4,params,0);
                 if(shadowWork){
+                    timeDirectPass(l,DirectGpuPass::ReviewShadows);
                     auto dsv=Dsv(shadowDSV);l->OMSetRenderTargets(0,nullptr,FALSE,&dsv);
                     if(f.cpuCount)Bind(l,f,false);
                     bool firstShadow=true;
@@ -1791,6 +1794,7 @@ float Halton(uint32_t index,uint32_t base){
                         if(predicated)l->SetPredication(nullptr,0,D3D12_PREDICATION_OP_EQUAL_ZERO);
                     }
                     EmitBarriers(l,compiled.barriersDuring[0]);
+                    timeDirectPass(l,DirectGpuPass::ReviewShadows,true);
                 }
                 Viewport(l,renderWidth,renderHeight);
                 auto depthHandle=Dsv(depthDSV);
@@ -1947,6 +1951,7 @@ float Halton(uint32_t index,uint32_t base){
             uint32_t visibilityNode=UINT32_MAX;
             if((passPlan.depthHierarchy&&!hybridDepth)||passPlan.clusteredLights){
                 visibilityNode=frameGraph.AddPass("Visibility",GraphQueue::Compute,50,[&](const CompiledNode& compiled,ID3D12GraphicsCommandList7* l){
+                    timeGpuPass(l,GraphQueue::Compute,DirectGpuPass::ReviewVisibility);
                     Bind(l,f,false);l->SetComputeRoot32BitConstants(1,4,params,0);
                     if(passPlan.depthHierarchy&&!hybridDepth){
                         l->SetPipelineState(depthResolvePSO.Get());l->Dispatch((renderWidth+7)/8,(renderHeight+7)/8,viewCount);
@@ -1978,8 +1983,7 @@ float Halton(uint32_t index,uint32_t base){
                                 ArgumentsReady(l,f.publishedVisibility.cullArguments.Get(),f.publishedVisibility.cullCount.Get());
                         }else EmitBarriers(l,compiled.barriersDuring[0]);
                     }
-
-
+                    timeGpuPass(l,GraphQueue::Compute,DirectGpuPass::ReviewVisibility,true);
                 });
                 if(passPlan.depthHierarchy&&!hybridDepth){useTexture(visibilityNode,depth,GraphMode::Read,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);useTexture(visibilityNode,hierarchy,GraphMode::Write,D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);}
                 if(passPlan.occlusion&&!hybridDepth){useTileSources(visibilityNode,D3D12_BARRIER_SYNC_COMPUTE_SHADING);
@@ -3421,6 +3425,11 @@ float Halton(uint32_t index,uint32_t base){
                         timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::OpaqueTail)|
                             DirectGpuPassBit(DirectGpuPass::Opaque);
                         if(!tileBatchDispatch.empty())timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::OpaqueResident);
+                        if(reviewSun){
+                            if(shadowWork)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::ReviewShadows);
+                            if((passPlan.depthHierarchy&&!hybridDepth)||passPlan.clusteredLights)
+                                timer.computePassMask|=DirectGpuPassBit(DirectGpuPass::ReviewVisibility);
+                        }
                         if(f.transparentCount)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::Transparent);
                         if(MsaaSamples>1)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::ResolveColor);
                         if(temporalReflections)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::ReflectionPost);
@@ -3438,7 +3447,7 @@ float Halton(uint32_t index,uint32_t base){
                         if(f.cpuCount&&drawCutBlocks)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::DepthCut);
                     }
                 }
-                if(depthDiagnosticEnabled&&coreSceneWork&&f.cpuCount){
+                if((depthDiagnosticEnabled||(reviewSun&&scenePassTiming))&&coreSceneWork&&f.cpuCount){
                     timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::CpuDepth)|
                         DirectGpuPassBit(DirectGpuPass::DepthRemaining);
                     if(splitDepth)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::DepthOccluders);
@@ -3700,6 +3709,11 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
         outputFrame.visibleSpheres={};
         outputFrame.sceneRaster=coreSceneWork;
         outputFrame.sphereInView=visibleSphere;
+        forestStatus.traceSceneInstances=f.instanceCount;
+        forestStatus.traceTerritoryInstances=f.territoryRaster?f.territoryRaster->count:0u;
+        forestStatus.traceTerritoryTiles=f.territoryRaster?f.territoryRaster->tileCount:0u;
+        forestStatus.traceResidentBuckets=uint32_t(residentBuckets.size());
+        forestStatus.traceShadowSlots=uint32_t(std::popcount(uint32_t(shadowWork)));
         outputFrame.cameraTiles=uint32_t(tileBatchDispatch.size());
         outputFrame.cameraInstances=0;
         for(const auto& range:residentBatches.cameraRanges)outputFrame.cameraInstances+=range.count;
