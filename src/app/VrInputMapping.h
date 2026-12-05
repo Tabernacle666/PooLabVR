@@ -5,14 +5,14 @@ namespace OASIS {
 struct VrInputActions {
     ActionSetId navigationSet{},interactionSet{},trackingSet{};
     ActionId move{},turn{},recenter{},heightUp{},heightDown{},gravity{},noclip{};
-    ActionId quit{},handPose{};
+    ActionId quit{},handPose{},run{},capture{};
 };
 const VrInputActions& StandardVrActions() noexcept;
 void DeclareStandardVrInputActions(InputSystem&);
 struct LocomotionSettings {
     enum class Reference {Head,LeftHand,RightHand,World};
     Reference reference{Reference::Head};
-    float speed{1.35f},yawSpeed{1.35f},heightSpeed{.55f},heightMin{-1.25f},heightMax{1.25f};
+    float speed{1.35f},runSpeed{4.5f},yawSpeed{1.35f},heightSpeed{.55f},heightMin{-1.25f},heightMax{1.25f};
 };
 class StandardVrInput {
     LocomotionSettings locomotion_;

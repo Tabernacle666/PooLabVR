@@ -125,8 +125,10 @@ void XR::SuggestProfile(const char* profile,uint32_t){
         add("thumbstick",hand,"/input/thumbstick");
         add("thumbstick_click",hand,"/input/thumbstick/click");
         add("grip_pose",hand,"/input/grip/pose");
+        add("squeeze",hand,"/input/squeeze/value");
     }
     add("primary_click",0,"/input/x/click");
+    add("secondary_click",0,"/input/y/click");
     add("menu_click",0,"/input/menu/click");
     XrInteractionProfileSuggestedBinding suggested{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
     suggested.interactionProfile=Path(profile);suggested.countSuggestedBindings=uint32_t(bindings.size());suggested.suggestedBindings=bindings.data();
@@ -160,7 +162,7 @@ void XR::Swapchains(){
         images.resize(count,{XR_TYPE_SWAPCHAIN_IMAGE_VULKAN2_KHR});
         Xr(xrEnumerateSwapchainImages(sc,count,&count,reinterpret_cast<XrSwapchainImageBaseHeader*>(images.data())),"swapchain images");
     };
-    create(color_,colors_,format_,XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT);
+    create(color_,colors_,format_,XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_SRC_BIT);
     create(depth_,depths_,depthFormat_,XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
 }
 void XR::PollEvents(){XrEventDataBuffer e{XR_TYPE_EVENT_DATA_BUFFER};while(xrPollEvent(instance_,&e)==XR_SUCCESS){if(e.type==XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED){state_=reinterpret_cast<XrEventDataSessionStateChanged*>(&e)->state;if(state_==XR_SESSION_STATE_READY){XrSessionBeginInfo b{XR_TYPE_SESSION_BEGIN_INFO};b.primaryViewConfigurationType=viewConfigurationType_;Xr(xrBeginSession(session_,&b),"begin session");running_=true;UpdateInteractionProfiles();if(refresh_)refresh_(session_,RequestedHeadsetHz);

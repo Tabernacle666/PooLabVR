@@ -387,9 +387,11 @@ void VulkanRenderer::Render(XRFrame& f){
         vkCmdEndRenderPass(command_);
     }
     if(timestamps_)vkCmdWriteTimestamp(command_,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps_,2);
+    if(captureRequested_)RecordScreenshot(f);
     forest_->ReadStatus(command_);
     measurement_.recordMs=float((QpcNowSeconds()-start)*1000.);
     SubmitAndWait();
+    if(captureRequested_){captureRequested_=false;captureReady_=true;}
     measurement_.residentGroups=forest_->ResidentGroups();measurement_.loadedGroups=forest_->GroupsLoaded();measurement_.unloadedGroups=forest_->GroupsUnloaded();
     measurement_.residentPayloadBytes=forest_->ResidentPayloadBytes();measurement_.uploadedGroupBytes=forest_->UploadedGroupBytes();
     measurement_.residentClas=forest_->ResidentClas();measurement_.builtClas=forest_->BuiltClas();measurement_.clasAllocationBytes=forest_->ClasAllocationBytes();measurement_.deviceAllocationBytes=forest_->ResidentBytes();
@@ -401,6 +403,8 @@ void VulkanRenderer::Render(XRFrame& f){
 VulkanRenderer::~VulkanRenderer(){
     if(!device_)return;vkDeviceWaitIdle(device_);
     forest_.reset();
+    if(captureBuffer_)vkDestroyBuffer(device_,captureBuffer_,nullptr);
+    if(captureMemory_)vkFreeMemory(device_,captureMemory_,nullptr);
     if(timestamps_)vkDestroyQueryPool(device_,timestamps_,nullptr);
     if(textMap_)vkUnmapMemory(device_,textMemory_);
     if(textBuffer_)vkDestroyBuffer(device_,textBuffer_,nullptr);

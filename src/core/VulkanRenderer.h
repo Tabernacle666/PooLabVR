@@ -39,6 +39,9 @@ class VulkanRenderer {
     Vertex* textMap_{};
     uint32_t textVertices_{};
     RenderMeasurement measurement_{};
+    bool captureRequested_{},captureReady_{};
+    VkBuffer captureBuffer_{};VkDeviceMemory captureMemory_{};
+    void RecordScreenshot(const XRFrame&);
     void CreateTelemetry();
     void UpdateTool();
     void DrawToolText(FXMMATRIX model,CXMMATRIX vp);
@@ -62,5 +65,7 @@ public:
     void Render(XRFrame&);
     void ObserveFrame(const XRFrame&);
     void FinishTelemetry();
+    void RequestScreenshot(){captureRequested_=true;}
+    void SaveScreenshot();
 };
 }

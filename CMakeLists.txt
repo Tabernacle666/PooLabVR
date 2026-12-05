@@ -43,11 +43,11 @@ add_custom_target(OASISForestData DEPENDS "${FOREST_CACHE}")
 add_executable(OASIS WIN32
     src/app/main.cpp src/app/AppSession.cpp src/app/VrInputMapping.cpp
     src/core/InputMapping.cpp src/core/InputSystem.cpp
-    src/core/XR.cpp src/core/VulkanRenderer.cpp src/core/ForestTelemetry.cpp src/forest/ForestRenderer.cpp src/forest/ForestClas.cpp src/forest/ForestBlas.cpp src/forest/ForestTlas.cpp)
+    src/core/XR.cpp src/core/VulkanRenderer.cpp src/core/VulkanScreenshot.cpp src/core/ForestTelemetry.cpp src/forest/ForestRenderer.cpp src/forest/ForestClas.cpp src/forest/ForestBlas.cpp src/forest/ForestTlas.cpp)
 target_include_directories(OASIS PRIVATE src/app src/core src/forest "${cgltf_SOURCE_DIR}")
 target_compile_definitions(OASIS PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _WIN32_WINNT=0x0A00 KHRONOS_STATIC)
 target_compile_options(OASIS PRIVATE /W4 /utf-8 /permissive- /EHsc)
-target_link_libraries(OASIS PRIVATE openxr_loader Vulkan::Vulkan user32)
+target_link_libraries(OASIS PRIVATE openxr_loader Vulkan::Vulkan user32 windowscodecs ole32)
 set_target_properties(OASIS PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 set(SPV_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")

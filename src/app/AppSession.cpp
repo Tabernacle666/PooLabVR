@@ -22,8 +22,10 @@ int Run(){
         if(!xr.BeginFrame(frame))continue;
         for(uint32_t hand=0;hand<HandCount;++hand)
             frame.glovePoses[hand]=VrGlovePose(frame.input.PoseState(StandardVrActions().handPose,hand),hand);
+        if(frame.input.Pressed(StandardVrActions().capture,0))renderer.RequestScreenshot();
         if(frame.render){xr.LocateLate(frame);if(frame.tracked&&xr.AcquireSwapchains(frame))renderer.Render(frame);}
         xr.EndFrame(frame);
+        renderer.SaveScreenshot();
         renderer.ObserveFrame(frame);
     }
     renderer.FinishTelemetry();

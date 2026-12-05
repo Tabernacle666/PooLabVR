@@ -7,6 +7,8 @@ const VrInputActions& StandardVrActions() noexcept{return standardVrActions;}
 void DeclareStandardVrInputActions(InputSystem& input){VrInputActions a;a.navigationSet=input.RegisterActionSet("navigation","Navigation");a.interactionSet=input.RegisterActionSet("interaction","Interaction");a.trackingSet=input.RegisterActionSet("tracking","Tracking");a.move=input.RegisterAction(a.navigationSet,"navigation.move","Move",InputActionType::Vector2);a.turn=input.RegisterAction(a.navigationSet,"navigation.turn","Turn",InputActionType::Vector2);a.recenter=input.RegisterAction(a.navigationSet,"navigation.recenter","Recenter",InputActionType::Boolean);a.heightUp=input.RegisterAction(a.navigationSet,"navigation.height_up","Height up",InputActionType::Boolean);a.heightDown=input.RegisterAction(a.navigationSet,"navigation.height_down","Height down",InputActionType::Boolean);a.quit=input.RegisterAction(a.interactionSet,"interaction.quit","Quit",InputActionType::Boolean);a.handPose=input.RegisterAction(a.trackingSet,"tracking.hand_pose","Hand pose",InputActionType::Pose);
     a.gravity=input.RegisterAction(a.navigationSet,"navigation.gravity","Posture",InputActionType::Boolean);
     a.noclip=input.RegisterAction(a.navigationSet,"navigation.noclip","Free flight",InputActionType::Boolean);
+    a.run=input.RegisterAction(a.navigationSet,"navigation.run","Run",InputActionType::Boolean);
+    a.capture=input.RegisterAction(a.interactionSet,"interaction.capture","Screenshot",InputActionType::Boolean);
     standardVrActions=a;}
 
 bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT4X4& tracking){
@@ -45,7 +47,9 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     auto right=TransformDirection({1,0,0},reference);
     if(!freeFlight_){forward.y=0.f;if(Length(forward)<.001f)forward={0,0,1};forward=Unit(forward);right={forward.z,0,-forward.x};}
     const auto move=input.Vector(a.move);
-    auto shift=Scale(Add(Scale(right,move.x),Scale(forward,move.y)),locomotion_.speed*dt);
+    const bool running=input.Down(a.run,0)||input.Down(a.run,1);
+    const float speed=running?locomotion_.runSpeed:locomotion_.speed;
+    auto shift=Scale(Add(Scale(right,move.x),Scale(forward,move.y)),speed*dt);
     const int height=int(input.Down(a.heightUp,0))-int(input.Down(a.heightDown,0));
     if(freeFlight_)shift.y+=(height+turn.y)*locomotion_.heightSpeed*dt;
     else{
@@ -91,6 +95,7 @@ bool StandardVrInput::LoadConfiguration(const std::wstring& path,const std::file
             const float number=std::strtof(text.c_str(),&tail);
             if(text.empty()||*tail||!std::isfinite(number)){valid=false;return;}
             if(key=="speed"&&number>=0&&number<=10)settings.speed=number;
+            else if(key=="run_speed"&&number>=0&&number<=100)settings.runSpeed=number;
             else if(key=="yaw_speed"&&number>=0&&number<=10)settings.yawSpeed=number;
             else if(key=="height_speed"&&number>=0&&number<=5)settings.heightSpeed=number;
             else if(key=="height_min")settings.heightMin=number;
