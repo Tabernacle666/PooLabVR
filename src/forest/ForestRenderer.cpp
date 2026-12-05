@@ -142,7 +142,7 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
     std::vector<Instance> instanceData(header_.instanceCount);
     const auto instanceOffset=textureOffset-sizes[6];
     std::memcpy(instanceData.data(),bytes.data()+instanceOffset,size_t(sizes[6]));
-    InitTlas(geometryData,instanceData);
+    InitTlas(geometryData,std::span(bytes.data()+srcOffset,size_t(sizes[4])),instanceData);
     std::memcpy(bytes.data()+instanceOffset,instanceData.data(),size_t(sizes[6]));
     auto staging=Create(bytes.size(),VK_BUFFER_USAGE_TRANSFER_SRC_BIT,host);
     void* mapped{};Vk(vkMapMemory(device_,staging.memory,0,VK_WHOLE_SIZE,0,&mapped),"Forest staging map");
@@ -188,15 +188,16 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
     Vk(vkQueueSubmit(xr_.Queue(),1,&submit,fence),"Forest upload submit");
     Vk(vkWaitForFences(device_,1,&fence,VK_TRUE,UINT64_MAX),"Forest upload complete");CheckClasAllocator();Destroy(staging);Destroy(partitionUpload_);
 }
-void Renderer::PublishResidency(VkCommandBuffer cmd){
+bool Renderer::PublishResidency(VkCommandBuffer cmd){
     builtClas_=builtBlas_=builtMerged_=0;
     if(!residency_.Dirty()){
         if(!freeClasGroups_.empty())PrepareClasWork(cmd);
-        if(hitCutChanged_){PublishBlas(cmd);hitCutChanged_=false;}
-        return;
+        if(!hitCutChanged_)return false;
+        hitCutChanged_=false;
+        return PublishBlas(cmd);
     }
     EnsureClasBacking(); // previous render fence has completed; bind only new pages
-    RetireBlas(cmd); // retire references before releasing any CLAS
+    const bool retired=RetireBlas(cmd); // retire references before releasing any CLAS
     // Transfers and table publication occur in the same submission. Neither
     // eye nor the traversal can observe a partially uploaded group.
     for(const auto& t:residency_.Pending()){
@@ -210,12 +211,13 @@ void Renderer::PublishResidency(VkCommandBuffer cmd){
     // The same resident vertex/index ranges feed the NVIDIA CLAS builds.
     // Complete them before publishing the new resident group table.
     PublishClas(cmd);
-    PublishBlas(cmd);
+    const bool changed=PublishBlas(cmd);
     std::memcpy(tableMap_,residency_.Table().data(),size_t(tableUpload_.size));
     const VkBufferCopy table{0,0,tableUpload_.size};vkCmdCopyBuffer(cmd,tableUpload_.buffer,buffers_[10].buffer,1,&table);
     Barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
         VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT);
     residency_.Published();hitCutChanged_=false;
+    return retired||changed;
 }
 void Renderer::CreateDescriptors(){
     std::array<VkDescriptorSetLayoutBinding,27> bindings{};
@@ -290,7 +292,7 @@ void Renderer::CreatePipelines(VkRenderPass pass){
     Vk(vkCreateGraphicsPipelines(device_,VK_NULL_HANDLE,1,&c,nullptr,&draw_),"Forest primary ray query pipeline");
     vkDestroyShaderModule(device_,vertex,nullptr);vkDestroyShaderModule(device_,fragment,nullptr);
 }
-void Renderer::Update(const XRFrame& frame){
+void Renderer::Update(const XRFrame& frame,bool blasChanged){
     Frame f{};
     for(uint32_t i=0;i<2;++i){f.vp[i]=frame.vp[i];f.eyes[i]=frame.eyePixels[i];}
     f.counts[0]=header_.instanceCount;f.counts[1]=header_.geometryCount;f.counts[2]=uint32_t(blasVariants_.size());
@@ -298,13 +300,14 @@ void Renderer::Update(const XRFrame& frame){
     f.counts[3]=ptlasBuilt_?0u:1u;
     f.ptlas[0]=uint32_t(tlasAddress_);f.ptlas[1]=uint32_t(tlasAddress_>>32);
     f.ptlas[2]=partitionCount_;f.ptlas[3]=++partitionFrame_;
-    // Full invalidation is required before any cached/merged BLAS changes
-    // or CLAS retirement. No skipped partition keeps an obsolete address.
-    f.params[3]=(!ptlasBuilt_||residency_.Dirty()||hitCutChanged_)?1.f:0.f;
+    // Invalidate only when the set of assignable BLAS or an address changed.
+    // Raw feedback can change without changing the rendered cuts.
+    f.params[3]=(!ptlasBuilt_||blasChanged)?1.f:0.f;
     std::memcpy(frameMap_,&f,sizeof(f));
 }
-void Renderer::Select(VkCommandBuffer cmd){
-    PublishResidency(cmd);
+void Renderer::Select(VkCommandBuffer cmd,const XRFrame& frame){
+    const bool blasChanged=PublishResidency(cmd);
+    Update(frame,blasChanged);
     vkCmdFillBuffer(cmd,buffers_[8].buffer,0,sizeof(Status),0);
     vkCmdFillBuffer(cmd,buffers_[14].buffer,0,VK_WHOLE_SIZE,0);
     vkCmdFillBuffer(cmd,mergeDemand_.buffer,0,VK_WHOLE_SIZE,0);
@@ -362,6 +365,10 @@ void Renderer::ReadStatus(VkCommandBuffer cmd){
     Barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_HOST_READ_BIT);
 }
 void Renderer::CheckStatus(){
+    // This recording's fence has completed. Only compact BLAS updates need
+    // argument storage after the initial full instance write.
+    if(buffers_[7].size==VkDeviceSize(header_.instanceCount)*sizeof(VkPartitionedAccelerationStructureWriteInstanceDataNV))
+        ReleaseTlasInitArgs();
     Status s{};std::memcpy(&s,statusMap_,sizeof(s));
     selectedClusters_=s.count;activePartitions_=s.activePartitions;activeInstances_=s.activeInstances;
     std::memcpy(&ptlasUpdates_,static_cast<const char*>(statusMap_)+sizeof(Status)+buffers_[14].size,sizeof(uint32_t));

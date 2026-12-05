@@ -18,11 +18,17 @@ void writeInitial(uint id,Instance i,uvec2 blas){
     uint b=id*26u;
     uvec4 r0=floatBitsToUint(vec4(c,0,s,i.transform.x)),r1=floatBitsToUint(vec4(0,scale,0,0)),r2=floatBitsToUint(vec4(-s,0,c,i.transform.y));
     for(uint j=0;j<4;++j){args[b+j]=r0[j];args[b+4u+j]=r1[j];args[b+8u+j]=r2[j];}
-    // Explicit world-space bounds cover every LOD of this species, as
-    // required for updating a previously populated PTLAS instance.
-    vec4 sphere=worldSphere(i,uintBitsToFloat(blasCache[i.data.x*2u]));
-    vec3 extent=vec3(sphere.w+0.02);
-    uvec3 lo=floatBitsToUint(sphere.xyz-extent),hi=floatBitsToUint(sphere.xyz+extent);
+    // Transform the baked box covering every cut of this species using the
+    // same coefficients stored in the PTLAS instance transform.
+    uint bounds=uint(frame.params.y)*2u+frame.counts.z+i.data.x*2u;
+    vec3 localLo=uintBitsToFloat(blasCache[bounds]).xyz;
+    vec3 localHi=uintBitsToFloat(blasCache[bounds+1u]).xyz;
+    vec3 center=(localLo+localHi)*0.5,halfSize=(localHi-localLo)*0.5;
+    vec3 worldCenter=vec3(dot(vec2(c,s),center.xz)+i.transform.x,
+                          center.y*scale,dot(vec2(-s,c),center.xz)+i.transform.y);
+    vec3 extent=vec3(dot(abs(vec2(c,s)),halfSize.xz),scale*halfSize.y,
+                     dot(abs(vec2(s,c)),halfSize.xz))+0.02;
+    uvec3 lo=floatBitsToUint(worldCenter-extent),hi=floatBitsToUint(worldCenter+extent);
     for(uint j=0;j<3;++j){args[b+12u+j]=lo[j];args[b+15u+j]=hi[j];}
     args[b+18u]=id;args[b+19u]=0xffu;args[b+20u]=0u;args[b+21u]=17u; // explicit AABB | cull disable
     args[b+22u]=id;args[b+23u]=i.data.z;

@@ -33,7 +33,7 @@ class Renderer {
     static constexpr uint32_t ClasBatch=32;
     VkDeviceAddress clasArenaAddress_{},clasTemporaryAddress_{};
     uint32_t clasUnit_{},clasArenaUnits_{},clasUsedUnits_{},clasEffectiveUnits_{},clasHighWater_{};
-    VkDeviceSize clasSparseAlignment_{},clasSparseLimit_{},clasSparseChunk_{},clasSparsePrefix_{};
+    VkDeviceSize clasSparseAlignment_{},clasSparseLimit_{},clasSparsePrefix_{};
     uint32_t clasSparseMemoryType_{};
     VkFence clasSparseFence_{};
     std::vector<VkDeviceMemory> clasSparseMemory_;
@@ -99,8 +99,8 @@ class Renderer {
     uint32_t residentBlas_{},builtBlas_{};
     VkDeviceSize blasAllocation_{};
     void InitBlas(std::span<const Geometry>,std::span<const Group>,std::span<const Cluster>);
-    void RetireBlas(VkCommandBuffer);
-    void PublishBlas(VkCommandBuffer);
+    bool RetireBlas(VkCommandBuffer);
+    bool PublishBlas(VkCommandBuffer);
     void MarkBlasRequests(std::span<uint32_t>,std::span<const uint32_t>);
     void DestroyBlas();
     Buffer tlasStorage_,tlasScratch_,previousBlas_,ptlasOps_;
@@ -113,11 +113,13 @@ class Renderer {
         XMFLOAT4 lo,hi;
         uint32_t range[4]{},demand[4]{},state[4]{};
     };
+    struct Bounds {XMFLOAT4 lo,hi;};
+    static_assert(sizeof(Bounds)==32);
     static_assert(sizeof(Partition)==80);
     Buffer partitionData_,partitionUpload_,activeBlocks_,partitionDispatch_;
     VkPipeline partitionSetup_{},partitionAggregate_{};
     uint32_t partitionFrame_{},activePartitions_{},activeInstances_{};
-    void InitPartitions(std::span<Instance>);
+    void InitPartitions(std::span<Instance>,std::span<const Bounds>);
     bool ptlasBuilt_{};
     uint32_t ptlasUpdates_{},partitionCount_{};
     std::vector<Buffer> retiredBlas_;
@@ -125,7 +127,8 @@ class Renderer {
     VkPipeline assign_{},ptlasFinalize_{};
     uint32_t tlasBuilds_{};
     std::vector<uint32_t> requests_;
-    void InitTlas(std::span<const Geometry>,std::span<Instance>);
+    void InitTlas(std::span<const Geometry>,std::span<const char> vertices,std::span<Instance>);
+    void ReleaseTlasInitArgs();
     void BuildTlas(VkCommandBuffer);
     void DestroyTlas();
     VkDeviceSize sourceVertexOffset_{},sourceIndexOffset_{};
@@ -143,13 +146,13 @@ class Renderer {
     void CreateDescriptors();
     void CreatePipelines(VkRenderPass);
     void Upload(VkCommandPool,VkCommandBuffer,VkFence);
-    void PublishResidency(VkCommandBuffer);
+    bool PublishResidency(VkCommandBuffer);
+    void Update(const XRFrame&,bool blasChanged);
 public:
     Renderer(XR&,VkRenderPass,VkCommandPool,VkCommandBuffer,VkFence);
     ~Renderer();
     Renderer(const Renderer&)=delete;Renderer& operator=(const Renderer&)=delete;
-    void Update(const XRFrame&);
-    void Select(VkCommandBuffer);
+    void Select(VkCommandBuffer,const XRFrame&);
     void Draw(VkCommandBuffer,uint32_t eye);
     void ReadStatus(VkCommandBuffer);
     void CheckStatus();

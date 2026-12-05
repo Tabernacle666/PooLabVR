@@ -349,13 +349,12 @@ void VulkanRenderer::FinishTelemetry(){telemetry_.Save();}
 void VulkanRenderer::Render(XRFrame& f){
     if(!f.ready||!f.tracked)return;
     const double start=QpcNowSeconds();
-    forest_->Update(f);
     BeginCommands();
     if(timestamps_){
         vkCmdResetQueryPool(command_,timestamps_,0,3);
         vkCmdWriteTimestamp(command_,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,timestamps_,0);
     }
-    forest_->Select(command_);
+    forest_->Select(command_,f);
     if(timestamps_)vkCmdWriteTimestamp(command_,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps_,1);
     const VkDeviceSize offset=0;
     vkCmdBindVertexBuffers(command_,0,1,&geometry_,&offset);vkCmdBindIndexBuffer(command_,geometry_,indexOffset_,VK_INDEX_TYPE_UINT32);
@@ -394,11 +393,12 @@ void VulkanRenderer::Render(XRFrame& f){
     if(captureRequested_){captureRequested_=false;captureReady_=true;}
     measurement_.residentGroups=forest_->ResidentGroups();measurement_.loadedGroups=forest_->GroupsLoaded();measurement_.unloadedGroups=forest_->GroupsUnloaded();
     measurement_.residentPayloadBytes=forest_->ResidentPayloadBytes();measurement_.uploadedGroupBytes=forest_->UploadedGroupBytes();
-    measurement_.residentClas=forest_->ResidentClas();measurement_.builtClas=forest_->BuiltClas();measurement_.clasAllocationBytes=forest_->ClasAllocationBytes();measurement_.deviceAllocationBytes=forest_->ResidentBytes();
+    measurement_.residentClas=forest_->ResidentClas();measurement_.builtClas=forest_->BuiltClas();measurement_.clasAllocationBytes=forest_->ClasAllocationBytes();
     measurement_.residentBlas=forest_->ResidentBlas();measurement_.builtBlas=forest_->BuiltBlas();measurement_.blasAllocationBytes=forest_->BlasAllocationBytes();
     measurement_.residentMerged=forest_->ResidentMerged();measurement_.builtMerged=forest_->BuiltMerged();
-    measurement_.tlasInstances=forest_->TlasInstances();measurement_.tlasBuilds=1;measurement_.tlasAllocationBytes=forest_->TlasAllocationBytes();
+    measurement_.tlasInstances=forest_->TlasInstances();measurement_.tlasBuilds=1;
     forest_->CheckStatus();
+    measurement_.deviceAllocationBytes=forest_->ResidentBytes();measurement_.tlasAllocationBytes=forest_->TlasAllocationBytes();
     measurement_.clasUsedBytes=forest_->ClasUsedBytes();measurement_.clasVirtualBytes=forest_->ClasVirtualBytes();
     measurement_.ptlasUpdates=forest_->PtlasUpdates();measurement_.partitions=forest_->Partitions();
     measurement_.activePartitions=forest_->ActivePartitions();measurement_.activeInstances=forest_->ActiveInstances();

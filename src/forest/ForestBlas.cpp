@@ -128,9 +128,8 @@ void Renderer::InitBlas(std::span<const Geometry> geos,std::span<const Group> gr
         infos[i].clusterReferencesStride=sizeof(VkDeviceAddress);infos[i].clusterReferences=blasRefs_.address;
     }
     // Mapped throughout the session; updated only after the prior frame fence.
-    // Two uvec4 per species (sphere and variant range), then one uvec4 per
-    // variant: error bits, resident flag, DAG level, species.
-    buffers_[12]=Create((VkDeviceSize(blasSpecies_.size())*2+count)*16,storage,host);
+    // Sphere and range per species, then variant metadata, then PTLAS bounds.
+    buffers_[12]=Create((VkDeviceSize(blasSpecies_.size())*2+count)*16+VkDeviceSize(blasSpecies_.size())*sizeof(Bounds),storage,host);
     buffers_[13]=Create(VkDeviceSize(header_.instanceCount)*sizeof(uint32_t),storage|address,local);
     buffers_[14]=Create(VkDeviceSize(header_.speciesCount)*sizeof(uint32_t),storage|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,local);
     mergeDemand_=Create(VkDeviceSize(header_.groupCount)*sizeof(uint32_t),storage|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,local);
@@ -145,7 +144,8 @@ void Renderer::InitBlas(std::span<const Geometry> geos,std::span<const Group> gr
         p[0]=std::bit_cast<uint32_t>(v.error);p[1]=0;p[2]=v.level;p[3]=uint32_t(v.clusters.size());
     }
 }
-void Renderer::RetireBlas(VkCommandBuffer cmd){
+bool Renderer::RetireBlas(VkCommandBuffer cmd){
+    bool changed=false;
     const auto& table=residency_.Table();
     for(uint32_t i=0;i<blasVariants_.size();++i){
         auto& v=blasVariants_[i];if(!v.storage.buffer)continue;
@@ -153,10 +153,13 @@ void Renderer::RetireBlas(VkCommandBuffer cmd){
         // Called after the preceding render fence, before releasing the
         // corresponding CLAS. Future TLAS work must obey the same fence.
         blasAllocation_-=v.storage.allocated;--residentBlas_;if(v.merged)--residentMerged_;retiredBlas_.push_back(v.storage);v.storage={};
-        blasMetaMap_[blasSpecies_.size()*8+i*4+1]=0;
+        auto& ready=blasMetaMap_[blasSpecies_.size()*8+i*4+1];
+        changed|=ready!=0;
+        ready=0;
         vkCmdFillBuffer(cmd,blasAddresses_.buffer,VkDeviceSize(i)*sizeof(VkDeviceAddress),sizeof(VkDeviceAddress),0);
         vkCmdFillBuffer(cmd,blasSizes_.buffer,VkDeviceSize(i)*sizeof(uint32_t),sizeof(uint32_t),0);
     }
+    return changed;
 }
 void Renderer::RefreshMergedCuts(VkCommandBuffer cmd){
     // NVIDIA continuous merged cut, clamped by cone demand as well as
@@ -196,8 +199,9 @@ void Renderer::RefreshMergedCuts(VkCommandBuffer cmd){
         blasInfoMap_[sp.mergedIndex].clusterReferencesCount=uint32_t(v.clusters.size());
     }
 }
-void Renderer::PublishBlas(VkCommandBuffer cmd){
+bool Renderer::PublishBlas(VkCommandBuffer cmd){
     RefreshMergedCuts(cmd);
+    bool changed=false;
     const auto& table=residency_.Table();
     // CLAS addresses were produced by the NV build command, never estimated
     // on the CPU. Copy the requested address list entirely on-device.
@@ -208,7 +212,12 @@ void Renderer::PublishBlas(VkCommandBuffer cmd){
         // is disabled by cone demand. Never expose an incomplete cache cut.
         const bool allowed=std::all_of(v.groups.begin(),v.groups.end(),[&](uint32_t g){return table[g].Loaded()&&hitCut_[g]!=0u;});
         auto& ready=blasMetaMap_[blasSpecies_.size()*8+i*4+1];
-        if(v.storage.buffer){ready=allowed?1u:0u;continue;}
+        if(v.storage.buffer){
+            const uint32_t next=allowed?1u:0u;
+            changed|=ready!=next;
+            ready=next;
+            continue;
+        }
         ready=0u;if(!allowed)continue;
         const auto& sp=blasSpecies_[v.species];
         // Highest-detail instances use the merged resident cut; no duplicate
@@ -239,9 +248,11 @@ void Renderer::PublishBlas(VkCommandBuffer cmd){
         Sync(cmd,Build,Build|VK_PIPELINE_STAGE_TRANSFER_BIT,Read|Write|VK_ACCESS_SHADER_READ_BIT,
             Read|Write|VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_TRANSFER_READ_BIT);
         blasMetaMap_[blasSpecies_.size()*8+i*4+1]=1;
+        changed=true;
     }
     Sync(cmd,Build|VK_PIPELINE_STAGE_TRANSFER_BIT,Build|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,Write|VK_ACCESS_TRANSFER_WRITE_BIT,Read|VK_ACCESS_SHADER_READ_BIT);
     for(const auto& sp:blasSpecies_)if(!blasVariants_[sp.first].storage.buffer||!blasMetaMap_[blasSpecies_.size()*8+sp.first*4+1])Fail("Persistent BLAS missing");
+    return changed;
 }
 void Renderer::MarkBlasRequests(std::span<uint32_t> requests,std::span<const uint32_t> demand){
     for(uint32_t species=0;species<blasSpecies_.size();++species){
