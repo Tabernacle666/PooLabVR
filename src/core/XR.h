@@ -65,6 +65,7 @@ public:
     void InitializeSession();
     void PollEvents();void RequestExit();
     bool BeginFrame(XRFrame&,double* waitMilliseconds=nullptr,bool pollControllers=true);
+    void Pulse(uint32_t hand,float amplitude,XrDuration duration);
     void LocateLate(XRFrame&);bool AcquireSwapchains(XRFrame&);void EndFrame(const XRFrame&);
     bool Running()const{return running_;}bool ExitRequested()const{return exit_;}
     VkDevice Device()const{return device_;}VkPhysicalDevice PhysicalDevice()const{return physical_;}

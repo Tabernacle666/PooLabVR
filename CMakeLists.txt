@@ -44,14 +44,23 @@ add_custom_target(OASISForestData DEPENDS "${FOREST_CACHE}")
 
 add_executable(OASIS WIN32
     src/app/main.cpp src/app/AppSession.cpp src/app/VrInputMapping.cpp
+    src/app/vehicle/VulkanBike.cpp src/app/vehicle/VehicleEngineAudio.cpp src/app/vehicle/VehicleEngineDsp.cpp
     src/core/InputMapping.cpp src/core/InputSystem.cpp
     src/core/building/BuildingPlan.cpp src/core/building/BuildingGeometry.cpp
     src/core/XR.cpp src/core/VulkanRenderer.cpp src/core/VulkanScreenshot.cpp src/core/ForestTelemetry.cpp src/forest/ForestCanopy.cpp src/forest/ForestRenderer.cpp src/forest/ForestClas.cpp src/forest/ForestClasAllocator.cpp src/forest/ForestClasSparse.cpp src/forest/ForestBlas.cpp src/forest/ForestTlas.cpp src/forest/ForestHitStreaming.cpp)
 target_include_directories(OASIS PRIVATE src/app src/core src/forest "${cgltf_SOURCE_DIR}")
 target_compile_definitions(OASIS PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _WIN32_WINNT=0x0A00 KHRONOS_STATIC)
 target_compile_options(OASIS PRIVATE /W4 /utf-8 /permissive- /EHsc)
-target_link_libraries(OASIS PRIVATE openxr_loader Vulkan::Vulkan nlohmann_json::nlohmann_json user32 windowscodecs ole32)
+target_link_libraries(OASIS PRIVATE openxr_loader Vulkan::Vulkan nlohmann_json::nlohmann_json user32 windowscodecs ole32 xaudio2)
 set_target_properties(OASIS PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+set(CAMPUS_MODELS "${CMAKE_CURRENT_BINARY_DIR}/campus-models")
+file(MAKE_DIRECTORY "${CAMPUS_MODELS}")
+foreach(package PATCH-003-lampadaire PATCH-002-borne-fontaine PATCH-013-xl500r-1982)
+    set(archive "${CMAKE_CURRENT_SOURCE_DIR}/assets/campus/${package}.zip")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${archive}")
+    file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${CAMPUS_MODELS}" PATTERNS "*.glb")
+endforeach()
 
 set(SPV_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 set(SPV_FILES)
@@ -59,7 +68,7 @@ foreach(shader basic.vert basic.frag firefly.frag forest_select.comp forest_part
     add_custom_command(OUTPUT "${SPV_DIR}/${shader}.spv"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${SPV_DIR}"
         COMMAND "${Vulkan_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -O "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" -o "${SPV_DIR}/${shader}.spv"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forest_io.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forest_partitions.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forest_hits.glsl"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forest_io.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forest_partitions.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forest_hits.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/world_light.glsl"
         VERBATIM)
     list(APPEND SPV_FILES "${SPV_DIR}/${shader}.spv")
 endforeach()
@@ -81,6 +90,8 @@ add_custom_target(OASISPackage ALL
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/office1994/chair_ergonomic01.glb"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/office1994/armchair_lounge02.glb"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/office1994/coffee_table_round01.glb" "$<TARGET_FILE_DIR:OASIS>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CAMPUS_MODELS}/lampadaire_ambre01.glb" "${CAMPUS_MODELS}/borne_fontaine_rouge01.glb" "${CAMPUS_MODELS}/xl500r-1982.glb" "$<TARGET_FILE_DIR:OASIS>"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FOREST_CACHE}" "$<TARGET_FILE_DIR:OASIS>/forest.clod"
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:OASIS>/forest"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${FOREST_ASSETS} "$<TARGET_FILE_DIR:OASIS>/forest"

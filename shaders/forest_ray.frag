@@ -5,10 +5,10 @@
 #extension GL_NV_cluster_acceleration_structure : require
 #include "forest_io.glsl"
 #include "forest_hits.glsl"
+#include "world_light.glsl"
 layout(push_constant) uniform Eye {uint eye;} view;
 layout(location=0) in vec3 nearVector;
 layout(location=0) out vec4 outColor;
-layout(constant_id=0) const uint night=0;
 struct Surface {vec4 texel;vec3 normal;uint material;};
 Surface surface(uint clusterId,uint triangleId,uint instanceId,vec2 bary,float t,vec3 rayDir){
     Cluster cluster=clusters[clusterId];
@@ -88,9 +88,11 @@ void main(){
         instanceId,rayQueryGetIntersectionBarycentricsEXT(rq,true),t,direction);
     vec3 normal=hit.normal;
     if(geos[hit.material].b.w!=0u&&dot(normal,direction)>0.0)normal=-normal;
-    float diffuse=max(dot(normal,normalize(vec3(.4,.8,-.5))),0.0);
-    vec3 illumination=night!=0u?vec3(.08,.12,.21)*(.7+.3*diffuse):vec3(.4+.6*diffuse);
-    outColor=vec4(hit.texel.rgb*illumination,1);
+    vec2 light=frame.ground.yz;
+    vec3 point=origin+direction*t;
+    float diffuse=max(dot(normal,sunDirection),0.0);
+    vec3 illumination=worldAmbient(light)+.60*diffuse*light.x+poleLight(point,normal,frame.lamp)+headlight(point,normal,frame.bikeLamp,frame.bikeAxis);
+    outColor=vec4(sceneFog(hit.texel.rgb*illumination,light,t),1);
     vec4 clip=frame.vp[view.eye]*vec4(origin+direction*t,1);
     gl_FragDepth=clamp(clip.z/clip.w,0.0,1.0);
 }

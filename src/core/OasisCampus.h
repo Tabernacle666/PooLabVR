@@ -41,6 +41,21 @@ static_assert([]{
     }
     return true;
 }());
+// Independent approach-side pads around O. The conservative radius includes
+// the lamp arm or fixture body as well as walking clearance.
+struct PropPad { float x,z,radius; };
+inline constexpr std::array<PropPad,3> PropPads{{{-9.f,-19.f,2.f},{9.f,-20.f,1.5f},{4.f,-32.f,2.5f}}};
+static_assert([]{
+    for(const auto& pad:PropPads)
+        if(-pad.z<pad.radius+Sites.front().HalfZ())return false;
+    for(size_t i=0;i<PropPads.size();++i)for(size_t j=0;j<i;++j){
+        const float dx=PropPads[i].x-PropPads[j].x,dz=PropPads[i].z-PropPads[j].z;
+        const float reach=PropPads[i].radius+PropPads[j].radius;
+        if(dx*dx+dz*dz<=reach*reach)return false;
+    }
+    return true;
+}());
+
 inline constexpr XMFLOAT3 SpawnHead{0.f,1.72f,-Sites.front().depth*.5f-25.f};
 
 struct Band {float left,right;};
@@ -67,6 +82,10 @@ inline bool AllowsTree(float x,float z,float canopyReach){
         const float dx=std::max(0.f,std::abs(x-site.x)-site.HalfX());
         const float dz=std::max(0.f,std::abs(z-site.z)-site.HalfZ());
         if(dx*dx+dz*dz<canopyReach*canopyReach)return false;
+    }
+    for(const auto& pad:PropPads){
+        const float dx=x-pad.x,dz=z-pad.z,reach=canopyReach+pad.radius;
+        if(dx*dx+dz*dz<reach*reach)return false;
     }
     const float dx=x-SpawnHead.x,dz=z-SpawnHead.z;
     return dx*dx+dz*dz>36.f;

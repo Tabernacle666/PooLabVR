@@ -351,6 +351,7 @@ public:
     void ClearPreview(){previews_={};gripTravel_={};previousHands_={};nextSearch_={};}
     void ReleaseForRespawn(){grips_={};ClearPreview();active_=falling_=rebase_=false;lastTime_=0.;lastTree_=0;pitch_=roll_=fallSpeed_=0.f;cameraProtected_=false;safeCamera_.reset();cameraWood_.clear();}
     void SetCurvature(bool curved){curved_=curved;}
+    unsigned GripMask()const{return unsigned(grips_[0].has_value())|(unsigned(grips_[1].has_value())<<1);}
     bool Active()const{return active_;}
     void TrackingChanged(bool unknown){
         for(auto& g:grips_)if(g)g->sampled=false;

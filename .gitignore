@@ -10,3 +10,5 @@ CMakeUserPresets.json
 /logs/
 
 /screenshots/
+
+/vulkan.local.ini

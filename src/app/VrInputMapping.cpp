@@ -1,5 +1,6 @@
 #include "VrInputMapping.h"
 #include "LocalProfile.h"
+#include "vehicle/VulkanBike.h"
 #include <cstdlib>
 namespace OASIS {
 namespace { VrInputActions standardVrActions; constexpr float Postures[]{0.f,-.72f,-1.20f}; }
@@ -12,10 +13,15 @@ void DeclareStandardVrInputActions(InputSystem& input){VrInputActions a;a.naviga
     a.grab=input.RegisterAction(a.interactionSet,"interaction.grab","Grab tree",InputActionType::Float);
     a.toolPage=input.RegisterAction(a.interactionSet,"interaction.tool_page","Tool page",InputActionType::Boolean);
     a.toolChange=input.RegisterAction(a.interactionSet,"interaction.tool_change","Toggle presence",InputActionType::Boolean);
+    a.vehicleClutch=input.RegisterAction(a.interactionSet,"interaction.vehicle_clutch","Clutch",InputActionType::Float);
+    a.vehicleBrake=input.RegisterAction(a.interactionSet,"interaction.vehicle_brake","Front brake",InputActionType::Float);
+    a.vehicleRearBrake=input.RegisterAction(a.interactionSet,"interaction.vehicle_rear","Rear brake",InputActionType::Boolean);
+    a.vehicleExit=input.RegisterAction(a.interactionSet,"interaction.vehicle_exit","Leave vehicle",InputActionType::Boolean);
     standardVrActions=a;}
 
 bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT4X4& tracking){
     const auto& a=StandardVrActions();
+    hapticGrips_=0;
     input.farClipMeters=FarZ;
     input.trackingRevision=revision_;
     climbing_.BeginCameraFrame();
@@ -28,12 +34,14 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     if(menu&&menuTime_&&input.targetDisplayTime-menuTime_<450000000ll)return true;
     auto turn=input.Vector(a.turn);
     const auto previous=presence_.Presence();
-    presence_.Update(input.Pressed(a.toolPage,1u),turn.y,input.Pressed(a.toolChange,1u));
+    const bool riding=bike_&&bike_->Occupied();
+    presence_.Update(input.Pressed(riding?a.noclip:a.toolPage,1u),turn.y,turn.x,input.Pressed(a.toolChange,1u));
     if(presence_.Open())turn.x=0.f;
     const bool curved=presence_.Presence().Has(SceneSet::Curvature);
     const bool curveChanged=curved!=previous.Has(SceneSet::Curvature);
     if(menu)menuTime_=input.targetDisplayTime;
     if(menu){
+        if(riding)bike_->LeaveSeat();
         lastHead_=Campus::SpawnHead;
         lastHead_.y+=Campus::GroundY(lastHead_.x,lastHead_.z,curved);
         anchorPending_=true;posture_=0;freeFlight_=false;heightOffset_=0.f;
@@ -62,6 +70,16 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     previousTime_=input.targetDisplayTime;focused_=true;
     const auto transform=XMLoadFloat4x4(&tracking);
     const auto head=TransformPoint(raw->p,transform);
+    input.head=FromMatrix(Matrix(*raw)*transform);
+    if(bike_&&!menu&&!climbing_.Active()&&bike_->Frame(input,*raw,tracking,
+        presence_.Presence().Has(SceneSet::Bike),curved,presence_.Open(),dt)){
+        input.head=FromMatrix(Matrix(*raw)*XMLoadFloat4x4(&tracking));
+        lastHead_=input.head.p;
+        if(riding!=bike_->Occupied())++revision_;
+        input.trackingRevision=revision_;
+        hapticGrips_=bike_->Haptic();
+        return false;
+    }
     if(input.Pressed(a.noclip,1u)){
         freeFlight_=!freeFlight_;posture_=0;
         climbing_.ReleaseForRespawn();
@@ -75,8 +93,10 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         climbing_.ReleaseForRespawn();
     }
     const bool wasClimbing=climbing_.Active();
+    const auto oldGrips=climbing_.GripMask();
     const auto climb=forestOn?climbing_.Step(input,*raw,a.grab,a.handPose,transform,!freeFlight_&&!menu&&!recenter&&!curveChanged,turn,locomotion_.yawSpeed,tracking):
         TreeClimbing::Result::None;
+    hapticGrips_=climbing_.GripMask()&~oldGrips;
     if(climb!=TreeClimbing::Result::None){
         if(!wasClimbing||climb==TreeClimbing::Result::Landed)++revision_;
         if(climb==TreeClimbing::Result::Landed){posture_=2u;heightOffset_=0.f;}
@@ -122,6 +142,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
 }
 void StandardVrInput::Event(TrackingEvent event){
     focused_=false;previousTime_=0;
+    if(bike_)bike_->TrackingChanged(event);
     climbing_.TrackingChanged(event==TrackingEvent::ReferenceSpaceChanged);
     if(event==TrackingEvent::ReferenceSpaceRebased)++revision_;
     else if(event==TrackingEvent::ReferenceSpaceChanged)anchorPending_=true;

@@ -5,10 +5,11 @@
 #include "ScenePresence.h"
 #include <filesystem>
 namespace OASIS {
+class VulkanBike;
 struct VrInputActions {
     ActionSetId navigationSet{},interactionSet{},trackingSet{};
     ActionId move{},turn{},recenter{},heightUp{},heightDown{},gravity{},noclip{};
-    ActionId quit{},handPose{},run{},capture{},grab{},toolPage{},toolChange{};
+    ActionId quit{},handPose{},run{},capture{},grab{},toolPage{},toolChange{},vehicleClutch{},vehicleBrake{},vehicleRearBrake{},vehicleExit{};
 };
 const VrInputActions& StandardVrActions() noexcept;
 void DeclareStandardVrInputActions(InputSystem&);
@@ -27,6 +28,8 @@ class StandardVrInput {
     XMFLOAT3 lastHead_{Campus::SpawnHead};
     int64_t previousTime_{},menuTime_{};
     uint64_t revision_{};
+    unsigned hapticGrips_{};
+    VulkanBike* bike_{};
 public:
     explicit StandardVrInput(const Forest::CanopyLibrary& canopy):climbing_(canopy){}
     bool LoadConfiguration(const std::wstring&,const std::filesystem::path& user={});
@@ -34,6 +37,9 @@ public:
     bool Frame(FrameInput&,const Pose*,bool,XMFLOAT4X4&);
     void Event(TrackingEvent);
     void ApplyGloves(std::array<std::optional<Pose>,InputSourceCount>& gloves)const{climbing_.ApplyGloves(gloves);}
+    void SetWorldSettings(const WorldSettings& settings){presence_.SetSettings(settings);climbing_.SetCurvature(settings.presence.Has(SceneSet::Curvature));}
+    void SetBike(VulkanBike& bike){bike_=&bike;}
+    unsigned HapticGrips()const{return hapticGrips_;}
     const PresenceMenu& Tool()const{return presence_;}
 };
 }

@@ -2,14 +2,15 @@
 #include "XR.h"
 #include "ForestData.h"
 #include "ForestResidency.h"
+#include "WorldClock.h"
 namespace OASIS::Forest {
 class Renderer {
     struct Buffer {VkBuffer buffer{};VkDeviceMemory memory{};VkDeviceSize size{},allocated{};VkDeviceAddress address{};};
     struct Frame {
-        XMFLOAT4X4 vp[2];XMFLOAT4 eyes[2];uint32_t counts[4];float params[4];uint32_t ptlas[4];float ground[4];
+        XMFLOAT4X4 vp[2];XMFLOAT4 eyes[2];uint32_t counts[4];float params[4];uint32_t ptlas[4];float ground[4];XMFLOAT4 lamp,bikeLamp,bikeAxis;
     };
     struct Status {uint32_t count,overflow,activePartitions,activeInstances;};
-    static_assert(sizeof(Frame)==224&&sizeof(Status)==16);
+    static_assert(sizeof(Frame)==272&&sizeof(Status)==16);
     XR& xr_;VkDevice device_{};
     Header header_{};
     uint32_t selectedClusters_{};
@@ -146,16 +147,18 @@ class Renderer {
     VkShaderModule Shader(const wchar_t*);
     VkPipeline Compute(const wchar_t*);
     void CreateDescriptors();
-    void CreatePipelines(VkRenderPass,bool night);
+    void CreatePipelines(VkRenderPass);
     void Upload(VkCommandPool,VkCommandBuffer,VkFence);
     bool PublishResidency(VkCommandBuffer);
-    void Update(const XRFrame&,bool reclassify,bool curved);
+    void Update(const XRFrame&,bool reclassify,bool curved,CycleLight light,XMFLOAT4 lamp,XMFLOAT4 bikeLamp,XMFLOAT4 bikeAxis);
 public:
+    VkDescriptorSetLayout SetLayout()const{return setLayout_;}
+    VkDescriptorSet Set()const{return set_;}
     VkDescriptorImageInfo SurfaceAtlas() const {return {sampler_,textureView_,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};}
-    Renderer(XR&,VkRenderPass,VkCommandPool,VkCommandBuffer,VkFence,bool night);
+    Renderer(XR&,VkRenderPass,VkCommandPool,VkCommandBuffer,VkFence);
     ~Renderer();
     Renderer(const Renderer&)=delete;Renderer& operator=(const Renderer&)=delete;
-    void Select(VkCommandBuffer,const XRFrame&,bool refreshView,bool curved);
+    void Select(VkCommandBuffer,const XRFrame&,bool refreshView,bool curved,CycleLight light,XMFLOAT4 lamp,XMFLOAT4 bikeLamp,XMFLOAT4 bikeAxis);
     void Draw(VkCommandBuffer,uint32_t eye);
     void ReadStatus(VkCommandBuffer);
     void CheckStatus();

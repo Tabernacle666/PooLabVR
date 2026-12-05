@@ -11,9 +11,10 @@ namespace OASIS {
 std::filesystem::path RuntimeFile(const wchar_t* relative);
 
 namespace Forest {class Renderer;}
+class VulkanBike;
 class VulkanRenderer {
     std::unique_ptr<Forest::Renderer> forest_;
-    struct Vertex {XMFLOAT3 position,normal;XMFLOAT4 color;XMFLOAT3 emission;};
+    struct Vertex {XMFLOAT3 position,normal;XMFLOAT4 color;XMFLOAT3 emission;XMFLOAT2 optics{1.f,0.f};};
     struct Range {uint32_t first{},count{};};
     struct Model {Range solid,glass;};
     struct Push {XMFLOAT4X4 mvp,model;};
@@ -25,6 +26,15 @@ class VulkanRenderer {
     VkDescriptorSetLayout surfaceLayout_{};
     VkDescriptorPool surfacePool_{};
     VkDescriptorSet surfaceSet_{};
+    struct SceneLight { XMFLOAT4 light,viewer,lamp,bikeLamp,bikeAxis; };
+    static_assert(sizeof(SceneLight)==80);
+    VkBuffer lightBuffer_{};
+    VkDeviceMemory lightMemory_{};
+    SceneLight* lightMap_{};
+    std::array<Model,2> exterior_;
+    VulkanBike& bike_;
+    std::vector<Model> bikeModel_;
+    XMFLOAT3 lampSocket_{.886f,3.565f,0.f};
     VkPipeline solid_{},glass_{};
     VkCommandPool commands_{};
     VkCommandBuffer command_{};
@@ -45,7 +55,7 @@ class VulkanRenderer {
     ForestTelemetry telemetry_;
     PresenceMenu displayedMenu_;
     bool forestWasDrawn_{true};
-    const bool night_;
+    CycleLight cycleLight_{};
     ForestFireflies fireflies_;
     VkPipeline fireflyPipeline_{};
     VkBuffer fireflyBuffer_{};
@@ -85,11 +95,11 @@ class VulkanRenderer {
     VkPipeline Pipeline(VkShaderModule,VkShaderModule,BlendMode);
     void Draw(const Range&,FXMMATRIX model,CXMMATRIX vp);
 public:
-    VulkanRenderer(XR&,const Forest::CanopyLibrary&,bool night);
+    VulkanRenderer(XR&,const Forest::CanopyLibrary&,VulkanBike&);
     ~VulkanRenderer();
     VulkanRenderer(const VulkanRenderer&)=delete;
     VulkanRenderer& operator=(const VulkanRenderer&)=delete;
-    void Render(XRFrame&,const ScenePresence&);
+    void Render(XRFrame&,const ScenePresence&,CycleLight);
     void ObserveFrame(const XRFrame&,const PresenceMenu&);
     void FinishTelemetry();
     void RequestScreenshot(){captureRequested_=true;}
