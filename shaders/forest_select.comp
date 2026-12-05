@@ -6,8 +6,39 @@ layout(set=0,binding=8,std430) buffer Status {uint count;uint overflow;} status;
 layout(set=0,binding=13,std430) readonly buffer BlasCache {uvec4 blasCache[];};
 layout(set=0,binding=14,std430) writeonly buffer BlasAssignments {uint instanceBlas[];};
 layout(set=0,binding=15,std430) buffer BlasDemand {uint speciesDemand[];};
+struct Group {vec4 sphere;float error;uint firstCluster;uint clusterCount;uint depth;};
+struct Node {vec4 sphere;float error;uint group;uint firstChild;uint escape;};
+layout(set=0,binding=1,std430) readonly buffer Groups {Group groups[];};
+layout(set=0,binding=3,std430) readonly buffer Nodes {Node nodes[];};
+layout(set=0,binding=19,std430) coherent buffer MergeDemand {uint groupDemand[];};
 shared uint localDemand[4];
 shared uint localRefs;
+// NVIDIA merging still traverses the DAG to drive actual group requests,
+// but never emits per-instance cluster lists. Test both eyes, no frustum
+// rejection: off-screen trees may be hit by secondary rays in later stages.
+bool refine(Instance instance,vec4 sphere,float error){
+    if(error>=3.0e38)return true;
+    vec4 w=worldSphere(instance,sphere);
+    float e=error*instance.transform.z;
+    float a=e*frame.eyes[0].w/max(length(w.xyz-frame.eyes[0].xyz)-w.w,0.04);
+    float b=e*frame.eyes[1].w/max(length(w.xyz-frame.eyes[1].xyz)-w.w,0.04);
+    return max(a,b)>frame.params.x;
+}
+void requestMerged(Instance instance){
+    for(uint g=0;g<frame.counts.y;++g){
+        Geometry geo=geos[g];if(geo.a.x!=instance.data.x)continue;
+        uint node=geo.b.x,end=node+geo.b.z;
+        while(node<end){
+            Node n=nodes[node];
+            if(!refine(instance,n.sphere,n.error)){node=n.escape;continue;}
+            if(n.group==INVALID){node=n.firstChild;continue;}
+            // The group itself is requested even when absent. Its parent
+            // closure is handled by the existing residency allocator.
+            atomicOr(groupDemand[n.group],1u);
+            node=n.escape;
+        }
+    }
+}
 // NVIDIA cached discrete BLAS classification: conservative projected
 // error from either eye, including off-screen ray-visible instances.
 void classifyBlas(uint id,Instance instance){
@@ -25,8 +56,13 @@ void classifyBlas(uint id,Instance instance){
         if(variant.y!=0u)chosen=i;
         if(uintBitsToFloat(variant.x)*scale<=frame.params.x){desired=i;break;}
     }
+    if(desired==range.x+range.y-1u&&range.z!=INVALID){
+        // Merged resident cut is the finest available, shared among all
+        // high-detail instances. Demand remains truly spatial within the DAG.
+        if(blasCache[offset+range.z].y!=0u)chosen=range.z;
+        requestMerged(instance);
+    }else atomicMax(localDemand[species],desired+1u);
     instanceBlas[id]=chosen;
-    atomicMax(localDemand[species],desired+1u);
     atomicAdd(localRefs,blasCache[offset+chosen].w);
 }
 void main(){

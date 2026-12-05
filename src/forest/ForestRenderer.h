@@ -43,16 +43,21 @@ class Renderer {
         Buffer storage;
         VkDeviceSize storageBytes{};
         float error{};
-        uint32_t species{},level{};
+        uint32_t species{},level{};bool merged{};
     };
     struct BlasSpecies {
         XMFLOAT4 sphere{};
-        uint32_t first{},count{};
+        uint32_t first{},count{},mergedIndex{Invalid};
+        std::vector<uint32_t> groups;
     };
     std::vector<BlasVariant> blasVariants_;
     std::vector<BlasSpecies> blasSpecies_;
     Buffer blasInfos_,blasRefs_,blasAddresses_,blasSizes_,blasScratch_;
     uint32_t* blasMetaMap_{};
+    VkClusterAccelerationStructureBuildClustersBottomLevelInfoNV* blasInfoMap_{};
+    Buffer mergeDemand_;
+    uint32_t residentMerged_{},builtMerged_{};
+    void RefreshMergedCuts(VkCommandBuffer);
     uint32_t residentBlas_{},builtBlas_{};
     VkDeviceSize blasAllocation_{};
     void InitBlas(std::span<const Geometry>,std::span<const Group>,std::span<const Cluster>);
@@ -114,6 +119,8 @@ public:
     VkDeviceAddress ClasAddressTable()const{return clasAddresses_.address;}
     uint32_t ResidentBlas()const{return residentBlas_;}
     uint32_t BuiltBlas()const{return builtBlas_;}
+    uint32_t ResidentMerged()const{return residentMerged_;}
+    uint32_t BuiltMerged()const{return builtMerged_;}
     VkDeviceSize BlasAllocationBytes()const{return blasAllocation_;}
     VkDeviceAddress BlasAddressTable()const{return blasAddresses_.address;}
     VkBuffer BlasAssignments()const{return buffers_[13].buffer;}

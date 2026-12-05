@@ -43,7 +43,7 @@ void Renderer::InitBlas(std::span<const Geometry> geos,std::span<const Group> gr
         for(const auto& geo:geos)if(geo.species==species){
             found=true;
             for(int d=0;d<3;++d){lo[d]=std::min(lo[d],geo.center[d]-geo.radius);hi[d]=std::max(hi[d],geo.center[d]+geo.radius);}
-            for(uint32_t g=geo.firstGroup;g<geo.firstGroup+geo.groupCount;++g)depth=std::max(depth,groups[g].depth);
+            for(uint32_t g=geo.firstGroup;g<geo.firstGroup+geo.groupCount;++g){depth=std::max(depth,groups[g].depth);sp.groups.push_back(g);}
         }
         if(!found)Fail("BLAS species geometry missing");
         float radius2=0;
@@ -89,6 +89,22 @@ void Renderer::InitBlas(std::span<const Geometry> geos,std::span<const Group> gr
         // All coarsest-cut groups have to be persistent at startup.
         for(auto g:blasVariants_[sp.first].groups)if(!residency_.Table()[g].Loaded())Fail("BLAS terminal cut not resident");
     }
+    // NVIDIA BLAS Merging: one additional native BLAS per species. The
+    // maximum sizing query covers every possible resident cut, not a chosen
+    // number of distance levels. The actual references are filled at publish.
+    for(uint32_t species=0;species<blasSpecies_.size();++species){
+        auto& sp=blasSpecies_[species];if(sp.count<=1)continue;
+        BlasVariant v;v.species=species;v.merged=true;
+        uint32_t maximum=0;for(auto g:sp.groups)maximum+=groups[g].clusterCount;
+        v.input={VK_STRUCTURE_TYPE_CLUSTER_ACCELERATION_STRUCTURE_CLUSTERS_BOTTOM_LEVEL_INPUT_NV};
+        v.input.maxClusterCountPerAccelerationStructure=maximum;
+        v.input.maxTotalClusterCount=maximum;
+        auto input=Input(v.input);VkAccelerationStructureBuildSizesInfoKHR sizes{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+        clasGetSizes_(device_,&input,&sizes);
+        if(!sizes.accelerationStructureSize)Fail("Merged BLAS size query");
+        v.storageBytes=sizes.accelerationStructureSize;maxRefs=std::max(maxRefs,size_t(maximum));maxScratch=std::max(maxScratch,sizes.buildScratchSize);
+        sp.mergedIndex=uint32_t(blasVariants_.size());blasVariants_.push_back(std::move(v));
+    }
     VkPhysicalDeviceProperties props{};vkGetPhysicalDeviceProperties(xr_.PhysicalDevice(),&props);
     if(uint64_t(groups.size())+blasVariants_.size()+128>props.limits.maxMemoryAllocationCount)Fail("Forest BLAS allocation count");
     constexpr auto host=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
@@ -105,22 +121,24 @@ void Renderer::InitBlas(std::span<const Geometry> geos,std::span<const Group> gr
     blasSizes_=Create(count*sizeof(uint32_t),tableUsage,local);
     blasScratch_=Create(std::max<VkDeviceSize>(1,maxScratch)+clasProps_.clusterScratchByteAlignment-1,address|storage,local);
     void* mapped{};Vk(vkMapMemory(device_,blasInfos_.memory,0,VK_WHOLE_SIZE,0,&mapped),"BLAS input map");
-    auto* infos=static_cast<VkClusterAccelerationStructureBuildClustersBottomLevelInfoNV*>(mapped);
+    blasInfoMap_=static_cast<VkClusterAccelerationStructureBuildClustersBottomLevelInfoNV*>(mapped);
+    auto* infos=blasInfoMap_;
     for(uint32_t i=0;i<blasVariants_.size();++i){
         infos[i]={};infos[i].clusterReferencesCount=uint32_t(blasVariants_[i].clusters.size());
         infos[i].clusterReferencesStride=sizeof(VkDeviceAddress);infos[i].clusterReferences=blasRefs_.address;
     }
-    vkUnmapMemory(device_,blasInfos_.memory);
+    // Mapped throughout the session; updated only after the prior frame fence.
     // Two uvec4 per species (sphere and variant range), then one uvec4 per
     // variant: error bits, resident flag, DAG level, species.
     buffers_[12]=Create((VkDeviceSize(blasSpecies_.size())*2+count)*16,storage,host);
     buffers_[13]=Create(VkDeviceSize(header_.instanceCount)*sizeof(uint32_t),storage|address,local);
     buffers_[14]=Create(VkDeviceSize(header_.speciesCount)*sizeof(uint32_t),storage|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,local);
+    mergeDemand_=Create(VkDeviceSize(header_.groupCount)*sizeof(uint32_t),storage|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,local);
     Vk(vkMapMemory(device_,buffers_[12].memory,0,VK_WHOLE_SIZE,0,&mapped),"BLAS metadata map");
     blasMetaMap_=static_cast<uint32_t*>(mapped);
     for(uint32_t i=0;i<blasSpecies_.size();++i){
         const auto& sp=blasSpecies_[i];auto* p=blasMetaMap_+i*8;
-        std::memcpy(p,&sp.sphere,16);p[4]=sp.first;p[5]=sp.count;p[6]=p[7]=0;
+        std::memcpy(p,&sp.sphere,16);p[4]=sp.first;p[5]=sp.count;p[6]=sp.mergedIndex;p[7]=0;
     }
     for(uint32_t i=0;i<blasVariants_.size();++i){
         const auto& v=blasVariants_[i];auto* p=blasMetaMap_+blasSpecies_.size()*8+i*4;
@@ -134,23 +152,65 @@ void Renderer::RetireBlas(VkCommandBuffer cmd){
         if(std::all_of(v.groups.begin(),v.groups.end(),[&](uint32_t g){return table[g].Loaded();}))continue;
         // Called after the preceding render fence, before releasing the
         // corresponding CLAS. Future TLAS work must obey the same fence.
-        blasAllocation_-=v.storage.allocated;--residentBlas_;retiredBlas_.push_back(v.storage);v.storage={};
+        blasAllocation_-=v.storage.allocated;--residentBlas_;if(v.merged)--residentMerged_;retiredBlas_.push_back(v.storage);v.storage={};
         blasMetaMap_[blasSpecies_.size()*8+i*4+1]=0;
         vkCmdFillBuffer(cmd,blasAddresses_.buffer,VkDeviceSize(i)*sizeof(VkDeviceAddress),sizeof(VkDeviceAddress),0);
         vkCmdFillBuffer(cmd,blasSizes_.buffer,VkDeviceSize(i)*sizeof(uint32_t),sizeof(uint32_t),0);
     }
 }
+void Renderer::RefreshMergedCuts(VkCommandBuffer cmd){
+    // Same cut as NVIDIA traversal_blas_merging.comp.glsl: among ALL
+    // resident groups append original clusters or clusters whose finer
+    // generating group is absent. The residency table guarantees the
+    // complete coarser closure. No camera-specific holes or duplicate layers.
+    const auto& table=residency_.Table();
+    for(const auto& sp:blasSpecies_){
+        if(sp.mergedIndex==Invalid)continue;
+        auto& v=blasVariants_[sp.mergedIndex];
+        std::vector<uint32_t> cut,used;float error=0.f;
+        for(auto g:sp.groups){
+            if(!table[g].Loaded())continue;
+            const auto& group=clasGroups_[g].group;bool included=false;
+            for(uint32_t j=0;j<group.clusterCount;++j){
+                uint32_t id=group.firstCluster+j;const auto& c=clasClusters_[id];
+                if(c.refinedGroup!=Invalid){
+                    if(table[c.refinedGroup].Loaded())continue;
+                    error=std::max(error,clasGroups_[c.refinedGroup].group.error);
+                }
+                cut.push_back(id);included=true;
+            }
+            if(included)used.push_back(g);
+        }
+        if(cut.empty())Fail("Merged BLAS empty resident DAG cut");
+        if(v.storage.buffer&&v.clusters==cut)continue;
+        // A changed cut gets a fresh address: incremental PTLAS assignments
+        // detect it even if the former BLAS was used by the entire partition.
+        if(v.storage.buffer){
+            blasAllocation_-=v.storage.allocated;--residentBlas_;--residentMerged_;
+            retiredBlas_.push_back(v.storage);v.storage={};
+        }
+        v.clusters=std::move(cut);v.groups=std::move(used);v.error=error;
+        auto* meta=blasMetaMap_+blasSpecies_.size()*8+sp.mergedIndex*4;
+        meta[0]=std::bit_cast<uint32_t>(error);meta[1]=0;meta[3]=uint32_t(v.clusters.size());
+        blasInfoMap_[sp.mergedIndex].clusterReferencesCount=uint32_t(v.clusters.size());
+    }
+}
 void Renderer::PublishBlas(VkCommandBuffer cmd){
+    RefreshMergedCuts(cmd);
     const auto& table=residency_.Table();
     // CLAS addresses were produced by the NV build command, never estimated
     // on the CPU. Copy the requested address list entirely on-device.
     Sync(cmd,Build|VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,Write|VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT|VK_ACCESS_TRANSFER_WRITE_BIT);
     for(uint32_t i=0;i<blasVariants_.size();++i){
         auto& v=blasVariants_[i];if(v.storage.buffer)continue;
+        const auto& sp=blasSpecies_[v.species];
+        // Highest-detail instances use the merged resident cut; no duplicate
+        // finest discrete cache build. Keep its metadata as a classifier.
+        if(!v.merged&&sp.mergedIndex!=Invalid&&i==sp.first+sp.count-1)continue;
         if(!std::all_of(v.groups.begin(),v.groups.end(),[&](uint32_t g){return table[g].Loaded();}))continue;
         v.storage=Create(v.storageBytes+clasProps_.clusterBottomLevelByteAlignment-1,
             VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        blasAllocation_+=v.storage.allocated;++residentBlas_;++builtBlas_;
+        blasAllocation_+=v.storage.allocated;++residentBlas_;++builtBlas_;if(v.merged){++residentMerged_;++builtMerged_;}
         std::vector<VkBufferCopy> copies;copies.reserve(v.clusters.size());
         for(uint32_t j=0;j<v.clusters.size();++j){
             const VkDeviceSize source=VkDeviceSize(v.clusters[j])*sizeof(VkDeviceAddress);
@@ -192,6 +252,8 @@ void Renderer::MarkBlasRequests(std::span<uint32_t> requests,std::span<const uin
 void Renderer::DestroyBlas(){
     for(auto& v:blasVariants_)Destroy(v.storage);
     if(blasMetaMap_)vkUnmapMemory(device_,buffers_[12].memory);
+    if(blasInfoMap_)vkUnmapMemory(device_,blasInfos_.memory);
+    Destroy(mergeDemand_);
     Destroy(blasInfos_);Destroy(blasRefs_);Destroy(blasAddresses_);Destroy(blasSizes_);Destroy(blasScratch_);
 }
 }

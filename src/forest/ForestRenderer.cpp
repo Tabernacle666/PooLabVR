@@ -104,7 +104,7 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
     buffers_[9]=Create(sizeof(Frame),VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,host);
     buffers_[10]=Create(tableSize,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT,local);
     buffers_[11]=Create(groupMapSize,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,host);
-    readback_=Create(sizeof(Status)+VkDeviceSize(header_.speciesCount+1)*sizeof(uint32_t),VK_BUFFER_USAGE_TRANSFER_DST_BIT,host);
+    readback_=Create(sizeof(Status)+VkDeviceSize(header_.speciesCount+1+header_.groupCount)*sizeof(uint32_t),VK_BUFFER_USAGE_TRANSFER_DST_BIT,host);
     tableUpload_=Create(tableSize,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,host);
     Vk(vkMapMemory(device_,tableUpload_.memory,0,VK_WHOLE_SIZE,0,&tableMap_),"Forest residency table map");
     // Host-visible source transfer buffer stores the original vertex/index
@@ -183,7 +183,7 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
     Vk(vkWaitForFences(device_,1,&fence,VK_TRUE,UINT64_MAX),"Forest upload complete");Destroy(staging);
 }
 void Renderer::PublishResidency(VkCommandBuffer cmd){
-    builtClas_=builtBlas_=0;
+    builtClas_=builtBlas_=builtMerged_=0;
     if(!residency_.Dirty())return;
     RetireBlas(cmd); // retire references before releasing any CLAS
     // Transfers and table publication occur in the same submission. Neither
@@ -207,7 +207,7 @@ void Renderer::PublishResidency(VkCommandBuffer cmd){
     residency_.Published();
 }
 void Renderer::CreateDescriptors(){
-    std::array<VkDescriptorSetLayoutBinding,19> bindings{};
+    std::array<VkDescriptorSetLayoutBinding,20> bindings{};
     for(uint32_t i=0;i<bindings.size();++i){
         auto& b=bindings[i];b.binding=i;b.descriptorCount=1;
         b.descriptorType=i==9?VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:(i==10?VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
@@ -217,17 +217,17 @@ void Renderer::CreateDescriptors(){
     }
     VkDescriptorSetLayoutCreateInfo lc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};lc.bindingCount=uint32_t(bindings.size());lc.pBindings=bindings.data();
     Vk(vkCreateDescriptorSetLayout(device_,&lc,nullptr,&setLayout_),"Forest descriptor layout");
-    const VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,17},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1}};
+    const VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,18},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1}};
     VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};pc.maxSets=1;pc.poolSizeCount=3;pc.pPoolSizes=sizes;
     Vk(vkCreateDescriptorPool(device_,&pc,nullptr,&pool_),"Forest descriptor pool");
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};ai.descriptorPool=pool_;ai.descriptorSetCount=1;ai.pSetLayouts=&setLayout_;
     Vk(vkAllocateDescriptorSets(device_,&ai,&set_),"Forest descriptor set");
-    std::array<VkDescriptorBufferInfo,19> info{};
-    std::array<VkWriteDescriptorSet,19> writes{};
-    for(uint32_t i=0;i<19;++i){
+    std::array<VkDescriptorBufferInfo,20> info{};
+    std::array<VkWriteDescriptorSet,20> writes{};
+    for(uint32_t i=0;i<20;++i){
         if(i==10)continue;
         const auto slot=i>10?i-1:i;
-        const auto& buffer=i==18?ptlasOps_:(i==17?previousBlas_:(i==16?blasAddresses_:buffers_[slot]));
+        const auto& buffer=i==19?mergeDemand_:(i==18?ptlasOps_:(i==17?previousBlas_:(i==16?blasAddresses_:buffers_[slot])));
         info[i]={buffer.buffer,0,buffer.size};
         writes[i]={VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};writes[i].dstSet=set_;writes[i].dstBinding=i;writes[i].descriptorCount=1;
         writes[i].descriptorType=bindings[i].descriptorType;writes[i].pBufferInfo=&info[i];
@@ -290,6 +290,7 @@ void Renderer::Select(VkCommandBuffer cmd){
     PublishResidency(cmd);
     vkCmdFillBuffer(cmd,buffers_[8].buffer,0,sizeof(Status),0);
     vkCmdFillBuffer(cmd,buffers_[14].buffer,0,VK_WHOLE_SIZE,0);
+    vkCmdFillBuffer(cmd,mergeDemand_.buffer,0,VK_WHOLE_SIZE,0);
     Barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout_,0,1,&set_,0,nullptr);
     vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,select_);
@@ -323,6 +324,7 @@ void Renderer::ReadStatus(VkCommandBuffer cmd){
     VkBufferCopy copy{0,0,sizeof(Status)};vkCmdCopyBuffer(cmd,buffers_[8].buffer,readback_.buffer,1,&copy);
     const VkBufferCopy blasDemand{0,sizeof(Status),buffers_[14].size};vkCmdCopyBuffer(cmd,buffers_[14].buffer,readback_.buffer,1,&blasDemand);
     const VkBufferCopy updated{28,sizeof(Status)+buffers_[14].size,sizeof(uint32_t)};vkCmdCopyBuffer(cmd,ptlasOps_.buffer,readback_.buffer,1,&updated);
+    const VkBufferCopy merged{0,sizeof(Status)+buffers_[14].size+sizeof(uint32_t),mergeDemand_.size};vkCmdCopyBuffer(cmd,mergeDemand_.buffer,readback_.buffer,1,&merged);
     Barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_HOST_READ_BIT);
 }
 void Renderer::CheckStatus(){
@@ -334,7 +336,8 @@ void Renderer::CheckStatus(){
     // Existing render fence has completed. Requests are acted upon only for
     // the next frame, after the previous resident cut is no longer in use.
     const auto* demand=reinterpret_cast<const uint32_t*>(static_cast<const char*>(statusMap_)+sizeof(Status));
-    std::fill(requests_.begin(),requests_.end(),0u);
+    const auto* merged=demand+header_.speciesCount+1;
+    std::copy_n(merged,header_.groupCount,requests_.begin());
     // The classified ray instances request complete cached cuts, including
     // off-frustum trees. Translate that GPU demand into whole-group requests.
     MarkBlasRequests(requests_,std::span<const uint32_t>(demand,header_.speciesCount));
@@ -342,7 +345,7 @@ void Renderer::CheckStatus(){
 }
 VkDeviceSize Renderer::ResidentBytes()const{
     VkDeviceSize bytes=imageAllocation_+clasAllocation_+clasAddresses_.allocated+clasSizes_.allocated+clasScratch_.allocated+
-        blasAllocation_+blasRefs_.allocated+blasAddresses_.allocated+blasSizes_.allocated+blasScratch_.allocated+tlasStorage_.allocated+tlasScratch_.allocated+previousBlas_.allocated+ptlasOps_.allocated;
+        blasAllocation_+blasRefs_.allocated+blasAddresses_.allocated+blasSizes_.allocated+blasScratch_.allocated+tlasStorage_.allocated+tlasScratch_.allocated+previousBlas_.allocated+ptlasOps_.allocated+mergeDemand_.allocated;
     for(uint32_t i=0;i<buffers_.size();++i)if(i!=9)bytes+=buffers_[i].allocated;
     for(const auto& b:retiredBlas_)bytes+=b.allocated;for(const auto& b:retiredClas_)bytes+=b.allocated;return bytes;
 }

@@ -396,6 +396,7 @@ void VulkanRenderer::Render(XRFrame& f){
     measurement_.residentPayloadBytes=forest_->ResidentPayloadBytes();measurement_.uploadedGroupBytes=forest_->UploadedGroupBytes();
     measurement_.residentClas=forest_->ResidentClas();measurement_.builtClas=forest_->BuiltClas();measurement_.clasAllocationBytes=forest_->ClasAllocationBytes();measurement_.deviceAllocationBytes=forest_->ResidentBytes();
     measurement_.residentBlas=forest_->ResidentBlas();measurement_.builtBlas=forest_->BuiltBlas();measurement_.blasAllocationBytes=forest_->BlasAllocationBytes();
+    measurement_.residentMerged=forest_->ResidentMerged();measurement_.builtMerged=forest_->BuiltMerged();
     measurement_.tlasInstances=forest_->TlasInstances();measurement_.tlasBuilds=1;measurement_.tlasAllocationBytes=forest_->TlasAllocationBytes();
     forest_->CheckStatus();
     measurement_.ptlasUpdates=forest_->PtlasUpdates();measurement_.partitions=forest_->Partitions();
