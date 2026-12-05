@@ -62,6 +62,10 @@ foreach(package PATCH-003-lampadaire PATCH-002-borne-fontaine PATCH-013-xl500r-1
     file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${CAMPUS_MODELS}" PATTERNS "*.glb")
 endforeach()
 
+set(Z31_ARCHIVE "${CMAKE_CURRENT_SOURCE_DIR}/assets/campus/vaisseau2_z31_OASIS_assetpack.zip")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${Z31_ARCHIVE}")
+file(ARCHIVE_EXTRACT INPUT "${Z31_ARCHIVE}" DESTINATION "${CAMPUS_MODELS}" PATTERNS "assets/vaisseau2_z31.glb")
+
 set(SPV_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 set(SPV_FILES)
 foreach(shader basic.vert basic.frag firefly.frag forest_select.comp forest_partition_setup.comp forest_partition_aggregate.comp forest_clas_allocate.comp forest_assign_blas.comp forest_ptlas_finalize.comp forest_ray.vert forest_ray.frag forest_hit_propagate.comp forest_hit_resolve.comp)
@@ -92,6 +96,9 @@ add_custom_target(OASISPackage ALL
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/office1994/coffee_table_round01.glb" "$<TARGET_FILE_DIR:OASIS>"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CAMPUS_MODELS}/lampadaire_ambre01.glb" "${CAMPUS_MODELS}/borne_fontaine_rouge01.glb" "${CAMPUS_MODELS}/xl500r-1982.glb" "${CAMPUS_MODELS}/atc250es-1985.glb" "$<TARGET_FILE_DIR:OASIS>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CAMPUS_MODELS}/assets/vaisseau2_z31.glb"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/navette_organes.glb" "$<TARGET_FILE_DIR:OASIS>"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FOREST_CACHE}" "$<TARGET_FILE_DIR:OASIS>/forest.clod"
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:OASIS>/forest"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${FOREST_ASSETS} "$<TARGET_FILE_DIR:OASIS>/forest"
