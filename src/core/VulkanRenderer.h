@@ -2,6 +2,7 @@
 #include "XR.h"
 #include <filesystem>
 #include <memory>
+#include "ForestTelemetry.h"
 
 namespace OASIS {
 std::filesystem::path RuntimeFile(const wchar_t* relative);
@@ -29,6 +30,19 @@ class VulkanRenderer {
     std::vector<VkFramebuffer> framebuffers_;
     Range ground_;
     Model tool_,left_,right_;
+    ForestTelemetry telemetry_;
+    VkQueryPool timestamps_{};
+    uint32_t timestampBits_{};
+    float timestampPeriod_{};
+    VkBuffer textBuffer_{};
+    VkDeviceMemory textMemory_{};
+    Vertex* textMap_{};
+    uint32_t textVertices_{};
+    RenderMeasurement measurement_{};
+    void CreateTelemetry();
+    void UpdateTool();
+    void DrawToolText(FXMMATRIX model,CXMMATRIX vp);
+    void ReadTiming();
 
     uint32_t MemoryType(uint32_t,VkMemoryPropertyFlags) const;
     void Buffer(VkDeviceSize,VkBufferUsageFlags,VkMemoryPropertyFlags,VkBuffer&,VkDeviceMemory&);
@@ -46,5 +60,7 @@ public:
     VulkanRenderer(const VulkanRenderer&)=delete;
     VulkanRenderer& operator=(const VulkanRenderer&)=delete;
     void Render(XRFrame&);
+    void ObserveFrame(const XRFrame&);
+    void FinishTelemetry();
 };
 }

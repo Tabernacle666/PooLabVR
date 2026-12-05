@@ -34,6 +34,7 @@ VulkanRenderer::VulkanRenderer(XR& xr):xr_(xr),device_(xr.Device()){
     Vk(vkCreateFence(device_,&fc,nullptr,&fence_),"Vulkan fence");
     CreateGeometry();CreateTargets();CreatePipelines();
     forest_=std::make_unique<Forest::Renderer>(xr_,pass_,commands_,command_,fence_);
+    CreateTelemetry();
 }
 uint32_t VulkanRenderer::MemoryType(uint32_t bits,VkMemoryPropertyFlags flags)const{
     VkPhysicalDeviceMemoryProperties props{};vkGetPhysicalDeviceMemoryProperties(xr_.PhysicalDevice(),&props);
@@ -236,11 +237,126 @@ void VulkanRenderer::Draw(const Range& range,FXMMATRIX model,CXMMATRIX vp){
     vkCmdPushConstants(command_,layout_,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(p),&p);
     vkCmdDrawIndexed(command_,range.count,1,range.first,0,0);
 }
+namespace {
+constexpr uint32_t TextRows=8,TextCols=25,TextCapacity=TextRows*TextCols*35*6;
+uint64_t Glyph(char ch){
+    // 5x7 bitmap; rows packed low to high, leftmost pixel at bit zero.
+    switch(ch){
+    case '0': return 0x3a33ae62eull;
+    case '1': return 0x3884210c4ull;
+    case '2': return 0x7c444422eull;
+    case '3': return 0x3e107420full;
+    case '4': return 0x211f4a988ull;
+    case '5': return 0x3e107843full;
+    case '6': return 0x3a317842eull;
+    case '7': return 0x8422221full;
+    case '8': return 0x3a317462eull;
+    case '9': return 0x3a10f462eull;
+    case 'A': return 0x4631fc62eull;
+    case 'B': return 0x3e317c62full;
+    case 'C': return 0x78210843eull;
+    case 'D': return 0x3e318c62full;
+    case 'E': return 0x7c217843full;
+    case 'F': return 0x4217843full;
+    case 'G': return 0x7a31e843eull;
+    case 'H': return 0x4631fc631ull;
+    case 'I': return 0x7c842109full;
+    case 'J': return 0x19294211cull;
+    case 'K': return 0x452519531ull;
+    case 'L': return 0x7c2108421ull;
+    case 'M': return 0x4631ad771ull;
+    case 'N': return 0x4631cd671ull;
+    case 'O': return 0x3a318c62eull;
+    case 'P': return 0x4217c62full;
+    case 'Q': return 0x59358c62eull;
+    case 'R': return 0x45257c62full;
+    case 'S': return 0x3e107043eull;
+    case 'T': return 0x10842109full;
+    case 'U': return 0x3a318c631ull;
+    case 'V': return 0x11518c631ull;
+    case 'W': return 0x4775ac631ull;
+    case 'X': return 0x462a22a31ull;
+    case 'Y': return 0x108422a31ull;
+    case 'Z': return 0x7c222221full;
+    case '.': return 0x318000000ull;
+    case '-': return 0xf8000ull;
+    case '/': return 0x42222210ull;
+    case ':': return 0x8401080ull;
+    default:return 0;
+    }
+}
+}
+void VulkanRenderer::CreateTelemetry(){
+    uint32_t count=0;vkGetPhysicalDeviceQueueFamilyProperties(xr_.PhysicalDevice(),&count,nullptr);
+    std::vector<VkQueueFamilyProperties> queues(count);vkGetPhysicalDeviceQueueFamilyProperties(xr_.PhysicalDevice(),&count,queues.data());
+    timestampBits_=queues.at(xr_.QueueFamily()).timestampValidBits;
+    VkPhysicalDeviceProperties p{};vkGetPhysicalDeviceProperties(xr_.PhysicalDevice(),&p);
+    timestampPeriod_=p.limits.timestampPeriod;
+    if(timestampBits_&&timestampPeriod_>0.f){
+        VkQueryPoolCreateInfo q{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};q.queryType=VK_QUERY_TYPE_TIMESTAMP;q.queryCount=3;
+        Vk(vkCreateQueryPool(device_,&q,nullptr,&timestamps_),"Forest timestamp pool");
+    }
+    Buffer(VkDeviceSize(TextCapacity)*sizeof(Vertex),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,textBuffer_,textMemory_);
+    void* mapped{};Vk(vkMapMemory(device_,textMemory_,0,VK_WHOLE_SIZE,0,&mapped),"Tool text map");
+    textMap_=static_cast<Vertex*>(mapped);
+    const auto& info=forest_->Info();
+    telemetry_.Configure(info.instanceCount,info.clusterCount,info.groupCount,forest_->ResidentBytes());
+    UpdateTool();
+}
+void VulkanRenderer::UpdateTool(){
+    auto lines=telemetry_.Lines();
+    textVertices_=0;
+    constexpr float pitch=.035f,side=.029f,depth=-.565f;
+    auto put=[&](float x,float y){
+        const XMFLOAT4 black{0,0,0,1};const XMFLOAT3 green{.16f,.9f,.35f};
+        const auto vertex=[&](float a,float b){return Vertex{{a,b,depth},{0,0,-1},black,green};};
+        const Vertex a=vertex(x,y),b=vertex(x+side,y),c=vertex(x+side,y-side),d=vertex(x,y-side);
+        if(textVertices_+6>TextCapacity)return;
+        for(const auto& v:{a,b,c,a,c,d})textMap_[textVertices_++]=v;
+    };
+    for(uint32_t row=0;row<TextRows;++row){
+        for(uint32_t col=0;col<TextCols&&lines[row][col];++col){
+            const uint64_t glyph=Glyph(lines[row][col]);
+            for(uint32_t y=0;y<7;++y)for(uint32_t x=0;x<5;++x)if((glyph>>(y*5+x))&1ull)
+                put(-2.57f+(col*6+x)*pitch,1.31f-(row*9+y)*pitch);
+        }
+    }
+}
+void VulkanRenderer::DrawToolText(FXMMATRIX model,CXMMATRIX vp){
+    if(!textVertices_)return;
+    const VkDeviceSize offset=0;
+    vkCmdBindVertexBuffers(command_,0,1,&textBuffer_,&offset);
+    Push p{};XMStoreFloat4x4(&p.mvp,model*vp);XMStoreFloat4x4(&p.model,model);
+    vkCmdPushConstants(command_,layout_,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(p),&p);
+    vkCmdDraw(command_,textVertices_,1,0,0);
+    vkCmdBindVertexBuffers(command_,0,1,&geometry_,&offset);
+}
+void VulkanRenderer::ReadTiming(){
+    measurement_.gpuMs=measurement_.selectMs=-1.f;
+    if(!timestamps_)return;
+    uint64_t q[3]{};
+    // The existing frame fence has completed: no WAIT_BIT or extra GPU wait.
+    if(vkGetQueryPoolResults(device_,timestamps_,0,3,sizeof(q),q,sizeof(uint64_t),VK_QUERY_RESULT_64_BIT)!=VK_SUCCESS)return;
+    const uint64_t mask=timestampBits_>=64?UINT64_MAX:((uint64_t(1)<<timestampBits_)-1);
+    auto ms=[&](uint64_t a,uint64_t b){return float(double((b-a)&mask)*double(timestampPeriod_)*1e-6);};
+    measurement_.selectMs=ms(q[0],q[1]);measurement_.gpuMs=ms(q[0],q[2]);
+}
+void VulkanRenderer::ObserveFrame(const XRFrame& f){
+    if(telemetry_.Observe(f,measurement_))UpdateTool();
+}
+void VulkanRenderer::FinishTelemetry(){telemetry_.Save();}
 void VulkanRenderer::Render(XRFrame& f){
     if(!f.ready||!f.tracked)return;
+    const double start=QpcNowSeconds();
     forest_->Update(f);
     BeginCommands();
+    if(timestamps_){
+        vkCmdResetQueryPool(command_,timestamps_,0,3);
+        vkCmdWriteTimestamp(command_,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,timestamps_,0);
+    }
     forest_->Select(command_);
+    if(timestamps_)vkCmdWriteTimestamp(command_,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps_,1);
     const VkDeviceSize offset=0;
     vkCmdBindVertexBuffers(command_,0,1,&geometry_,&offset);vkCmdBindIndexBuffer(command_,geometry_,indexOffset_,VK_INDEX_TYPE_UINT32);
     for(uint32_t eye=0;eye<f.viewCount;++eye){
@@ -259,6 +375,7 @@ void VulkanRenderer::Render(XRFrame& f){
         if(f.glovePoses[0]){
             Draw(left_.solid,handScale*Matrix(*f.glovePoses[0]),vp);
             Draw(tool_.solid,PhosphorOrbitModel(*f.glovePoses[0]),vp);
+            DrawToolText(PhosphorOrbitModel(*f.glovePoses[0]),vp);
         }
         if(f.glovePoses[1])Draw(right_.solid,handScale*Matrix(*f.glovePoses[1]),vp);
         vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_GRAPHICS,glass_);
@@ -269,12 +386,19 @@ void VulkanRenderer::Render(XRFrame& f){
         if(f.glovePoses[1])Draw(right_.glass,handScale*Matrix(*f.glovePoses[1]),vp);
         vkCmdEndRenderPass(command_);
     }
+    if(timestamps_)vkCmdWriteTimestamp(command_,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps_,2);
     forest_->ReadStatus(command_);
-    SubmitAndWait();forest_->CheckStatus();f.submitted=true;
+    measurement_.recordMs=float((QpcNowSeconds()-start)*1000.);
+    SubmitAndWait();forest_->CheckStatus();
+    measurement_.selected=forest_->SelectedClusters();ReadTiming();f.submitted=true;
 }
 VulkanRenderer::~VulkanRenderer(){
     if(!device_)return;vkDeviceWaitIdle(device_);
     forest_.reset();
+    if(timestamps_)vkDestroyQueryPool(device_,timestamps_,nullptr);
+    if(textMap_)vkUnmapMemory(device_,textMemory_);
+    if(textBuffer_)vkDestroyBuffer(device_,textBuffer_,nullptr);
+    if(textMemory_)vkFreeMemory(device_,textMemory_,nullptr);
     for(auto f:framebuffers_)vkDestroyFramebuffer(device_,f,nullptr);
     for(auto v:colorViews_)vkDestroyImageView(device_,v,nullptr);
     for(auto v:depthViews_)vkDestroyImageView(device_,v,nullptr);

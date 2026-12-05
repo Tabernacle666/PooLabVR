@@ -47,6 +47,7 @@ Renderer::Buffer Renderer::Create(VkDeviceSize size,VkBufferUsageFlags usage,VkM
     VkBufferCreateInfo c{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};c.size=size;c.usage=usage;c.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
     Vk(vkCreateBuffer(device_,&c,nullptr,&b.buffer),"Forest buffer");
     VkMemoryRequirements r{};vkGetBufferMemoryRequirements(device_,b.buffer,&r);
+    b.allocated=r.size;
     VkMemoryAllocateInfo a{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};a.allocationSize=r.size;a.memoryTypeIndex=MemoryType(r.memoryTypeBits,flags);
     Vk(vkAllocateMemory(device_,&a,nullptr,&b.memory),"Forest buffer memory");
     Vk(vkBindBufferMemory(device_,b.buffer,b.memory,0),"Forest buffer bind");return b;
@@ -95,6 +96,7 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
     image.usage=VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;image.sharingMode=VK_SHARING_MODE_EXCLUSIVE;image.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
     Vk(vkCreateImage(device_,&image,nullptr,&texture_),"Forest texture array");
     VkMemoryRequirements req{};vkGetImageMemoryRequirements(device_,texture_,&req);
+    imageAllocation_=req.size;
     VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};allocation.allocationSize=req.size;allocation.memoryTypeIndex=MemoryType(req.memoryTypeBits,local);
     Vk(vkAllocateMemory(device_,&allocation,nullptr,&textureMemory_),"Forest texture memory");
     Vk(vkBindImageMemory(device_,texture_,textureMemory_,0),"Forest texture bind");
@@ -234,7 +236,11 @@ void Renderer::ReadStatus(VkCommandBuffer cmd){
 }
 void Renderer::CheckStatus(){
     Status s{};std::memcpy(&s,statusMap_,sizeof(s));
+    selectedClusters_=s.count;
     if(s.overflow||s.count>capacity_)Fail("Forest cluster work list overflow: no incomplete DAG cut was accepted");
+}
+VkDeviceSize Renderer::ResidentBytes()const{
+    VkDeviceSize bytes=imageAllocation_;for(uint32_t i=0;i<9;++i)bytes+=buffers_[i].allocated;return bytes;
 }
 Renderer::~Renderer(){
     if(draw_)vkDestroyPipeline(device_,draw_,nullptr);if(select_)vkDestroyPipeline(device_,select_,nullptr);if(finalize_)vkDestroyPipeline(device_,finalize_,nullptr);

@@ -3,7 +3,7 @@
 #include "ForestData.h"
 namespace OASIS::Forest {
 class Renderer {
-    struct Buffer {VkBuffer buffer{};VkDeviceMemory memory{};VkDeviceSize size{};};
+    struct Buffer {VkBuffer buffer{};VkDeviceMemory memory{};VkDeviceSize size{},allocated{};};
     struct Frame {
         XMFLOAT4X4 vp[2];XMFLOAT4 eyes[2];uint32_t counts[4];float params[4];
     };
@@ -11,7 +11,8 @@ class Renderer {
     static_assert(sizeof(Frame)==192&&sizeof(Status)==24);
     XR& xr_;VkDevice device_{};
     Header header_{};
-    uint32_t capacity_{},dispatchWidth_{};
+    uint32_t capacity_{},dispatchWidth_{},selectedClusters_{};
+    VkDeviceSize imageAllocation_{};
     std::array<Buffer,10> buffers_{};
     Buffer readback_;
     void* frameMap_{};void* statusMap_{};
@@ -37,5 +38,8 @@ public:
     void Draw(VkCommandBuffer,uint32_t eye);
     void ReadStatus(VkCommandBuffer);
     void CheckStatus();
+    const Header& Info()const{return header_;}
+    uint32_t SelectedClusters()const{return selectedClusters_;}
+    VkDeviceSize ResidentBytes()const;
 };
 }

@@ -24,7 +24,9 @@ int Run(){
             frame.glovePoses[hand]=VrGlovePose(frame.input.PoseState(StandardVrActions().handPose,hand),hand);
         if(frame.render){xr.LocateLate(frame);if(frame.tracked&&xr.AcquireSwapchains(frame))renderer.Render(frame);}
         xr.EndFrame(frame);
+        renderer.ObserveFrame(frame);
     }
+    renderer.FinishTelemetry();
     return 0;
 }
 }
