@@ -3,14 +3,15 @@
 #include "ForestData.h"
 #include "ForestResidency.h"
 #include "WorldClock.h"
+#include "ShuttleLights.h"
 namespace OASIS::Forest {
 class Renderer {
     struct Buffer {VkBuffer buffer{};VkDeviceMemory memory{};VkDeviceSize size{},allocated{};VkDeviceAddress address{};};
     struct Frame {
-        XMFLOAT4X4 vp[2];XMFLOAT4 eyes[2];uint32_t counts[4];float params[4];uint32_t ptlas[4];float ground[4];XMFLOAT4 lamp,bikeLamp,bikeAxis,fogLayer,fogTint,atcLamp,atcAxis;
+        XMFLOAT4X4 vp[2];XMFLOAT4 eyes[2];uint32_t counts[4];float params[4];uint32_t ptlas[4];float ground[4];XMFLOAT4 lamp,bikeLamp,bikeAxis,fogLayer,fogTint,atcLamp,atcAxis;ShuttleLights shuttle;
     };
     struct Status {uint32_t count,overflow,activePartitions,activeInstances;};
-    static_assert(sizeof(Frame)==336&&sizeof(Status)==16);
+    static_assert(sizeof(Frame)==416&&sizeof(Status)==16);
     XR& xr_;VkDevice device_{};
     Header header_{};
     uint32_t selectedClusters_{};
@@ -150,7 +151,7 @@ class Renderer {
     void CreatePipelines(VkRenderPass);
     void Upload(VkCommandPool,VkCommandBuffer,VkFence);
     bool PublishResidency(VkCommandBuffer);
-    void Update(const XRFrame&,bool reclassify,bool curved,CycleLight light,XMFLOAT4 lamp,XMFLOAT4 bikeLamp,XMFLOAT4 bikeAxis,XMFLOAT4 fogLayer,XMFLOAT4 fogTint,XMFLOAT4 atcLamp,XMFLOAT4 atcAxis);
+    void Update(const XRFrame&,bool reclassify,bool curved,CycleLight light,XMFLOAT4 lamp,XMFLOAT4 bikeLamp,XMFLOAT4 bikeAxis,XMFLOAT4 fogLayer,XMFLOAT4 fogTint,XMFLOAT4 atcLamp,XMFLOAT4 atcAxis,const ShuttleLights& shuttle);
 public:
     VkDescriptorSetLayout SetLayout()const{return setLayout_;}
     VkDescriptorSet Set()const{return set_;}
@@ -158,7 +159,7 @@ public:
     Renderer(XR&,VkRenderPass,VkCommandPool,VkCommandBuffer,VkFence);
     ~Renderer();
     Renderer(const Renderer&)=delete;Renderer& operator=(const Renderer&)=delete;
-    void Select(VkCommandBuffer,const XRFrame&,bool refreshView,bool curved,CycleLight light,XMFLOAT4 lamp,XMFLOAT4 bikeLamp,XMFLOAT4 bikeAxis,XMFLOAT4 fogLayer,XMFLOAT4 fogTint,XMFLOAT4 atcLamp,XMFLOAT4 atcAxis);
+    void Select(VkCommandBuffer,const XRFrame&,bool refreshView,bool curved,CycleLight light,XMFLOAT4 lamp,XMFLOAT4 bikeLamp,XMFLOAT4 bikeAxis,XMFLOAT4 fogLayer,XMFLOAT4 fogTint,XMFLOAT4 atcLamp,XMFLOAT4 atcAxis,const ShuttleLights& shuttle);
     void Draw(VkCommandBuffer,uint32_t eye);
     void ReadStatus(VkCommandBuffer);
     void CheckStatus();

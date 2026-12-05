@@ -6,12 +6,14 @@
 #include "ForestFireflies.h"
 #include "ScenePresence.h"
 #include "OasisCampus.h"
+#include "ShuttleLights.h"
 
 namespace OASIS {
 std::filesystem::path RuntimeFile(const wchar_t* relative);
 
 namespace Forest {class Renderer;}
 class VulkanBike;
+class VulkanShuttle;
 class VulkanRenderer {
     std::unique_ptr<Forest::Renderer> forest_;
     struct Vertex {XMFLOAT3 position,normal;XMFLOAT4 color;XMFLOAT3 emission;XMFLOAT2 optics{1.f,0.f};};
@@ -26,14 +28,18 @@ class VulkanRenderer {
     VkDescriptorSetLayout surfaceLayout_{};
     VkDescriptorPool surfacePool_{};
     VkDescriptorSet surfaceSet_{};
-    struct SceneLight { XMFLOAT4 light,viewer,lamp,bikeLamp,bikeAxis,fogLayer,fogTint,atcLamp,atcAxis; };
-    static_assert(sizeof(SceneLight)==144);
+    struct SceneLight { XMFLOAT4 light,viewer,lamp,bikeLamp,bikeAxis,fogLayer,fogTint,atcLamp,atcAxis; ShuttleLights shuttle; };
+    static_assert(sizeof(SceneLight)==224);
     VkBuffer lightBuffer_{};
     VkDeviceMemory lightMemory_{};
     SceneLight* lightMap_{};
     std::array<Model,2> exterior_;
     std::array<VulkanBike*,2> vehicles_;
     std::array<std::vector<Model>,2> vehicleModels_;
+    VulkanShuttle& shuttle_;
+    Model shuttleHull_;
+    std::array<std::vector<std::array<XMFLOAT3,3>>,2> shuttleCanopies_;
+    std::array<Model,29> shuttleModules_;
     XMFLOAT3 lampSocket_{.886f,3.565f,0.f};
     VkPipeline solid_{},glass_{};
     VkCommandPool commands_{};
@@ -96,7 +102,7 @@ class VulkanRenderer {
     VkPipeline Pipeline(VkShaderModule,VkShaderModule,BlendMode);
     void Draw(const Range&,FXMMATRIX model,CXMMATRIX vp);
 public:
-    VulkanRenderer(XR&,const Forest::CanopyLibrary&,VulkanBike&,VulkanBike&);
+    VulkanRenderer(XR&,const Forest::CanopyLibrary&,VulkanBike&,VulkanBike&,VulkanShuttle&);
     ~VulkanRenderer();
     VulkanRenderer(const VulkanRenderer&)=delete;
     VulkanRenderer& operator=(const VulkanRenderer&)=delete;

@@ -14,7 +14,7 @@ layout(location=3) in vec3 glow;
 layout(location=4) in vec2 material;
 layout(location=0) out vec4 outColor;
 layout(set=0,binding=0) uniform sampler2DArray surfaceAtlas;
-layout(set=0,binding=1,std140) uniform World {vec4 light;vec4 viewer;vec4 lamp;vec4 bikeLamp;vec4 bikeAxis;vec4 fogLayer;vec4 fogTint;vec4 atcLamp;vec4 atcAxis;} scene;
+layout(set=0,binding=1,std140) uniform World {vec4 light;vec4 viewer;vec4 lamp;vec4 bikeLamp;vec4 bikeAxis;vec4 fogLayer;vec4 fogTint;vec4 atcLamp;vec4 atcAxis;vec4 shuttleLamps[2];vec4 shuttleAxes[2];vec4 shuttleOptics;} scene;
 
 bool foliageBlocks(uint clusterId,uint triangleId,vec2 bary){
     Cluster cluster=clusters[clusterId];
@@ -75,7 +75,9 @@ void main(){
         if(pole.r>0.0)specular+=tintSpec*pole*pow(max(dot(normal,normalize(normalize(scene.lamp.xyz-world)+view)),0.0),exponent);
         if(beam.r>0.0)specular+=tintSpec*beam*pow(max(dot(normal,normalize(normalize(scene.bikeLamp.xyz-world)+view)),0.0),exponent);
     }
-    color=color*(ambient+sun+pole+beam+atcBeam)+specular;
+    vec3 shipBeam=shuttleLighting(world,normal,scene.shuttleLamps[0],scene.shuttleAxes[0],scene.shuttleOptics)
+        +shuttleLighting(world,normal,scene.shuttleLamps[1],scene.shuttleAxes[1],scene.shuttleOptics);
+    color=color*(ambient+sun+pole+beam+atcBeam+shipBeam)+specular;
     float fixture=tint.a>1.0?scene.light.w:1.0;
     outColor=vec4(sceneFog(color+glow*fixture,light,scene.viewer.xyz,world,distanceM,scene.fogLayer,scene.fogTint.rgb),ground?1.0:min(tint.a,1.0));
 }

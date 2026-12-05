@@ -297,7 +297,7 @@ void Renderer::CreatePipelines(VkRenderPass pass){
     Vk(vkCreateGraphicsPipelines(device_,VK_NULL_HANDLE,1,&c,nullptr,&draw_),"Forest primary ray query pipeline");
     vkDestroyShaderModule(device_,vertex,nullptr);vkDestroyShaderModule(device_,fragment,nullptr);
 }
-void Renderer::Update(const XRFrame& frame,bool reclassify,bool curved,CycleLight light,XMFLOAT4 lamp,XMFLOAT4 bikeLamp,XMFLOAT4 bikeAxis,XMFLOAT4 fogLayer,XMFLOAT4 fogTint,XMFLOAT4 atcLamp,XMFLOAT4 atcAxis){
+void Renderer::Update(const XRFrame& frame,bool reclassify,bool curved,CycleLight light,XMFLOAT4 lamp,XMFLOAT4 bikeLamp,XMFLOAT4 bikeAxis,XMFLOAT4 fogLayer,XMFLOAT4 fogTint,XMFLOAT4 atcLamp,XMFLOAT4 atcAxis,const ShuttleLights& shuttle){
     Frame f{};
     for(uint32_t i=0;i<2;++i){f.vp[i]=frame.vp[i];f.eyes[i]=frame.eyePixels[i];}
     f.counts[0]=header_.instanceCount;f.counts[1]=header_.geometryCount;f.counts[2]=uint32_t(blasVariants_.size());
@@ -306,15 +306,15 @@ void Renderer::Update(const XRFrame& frame,bool reclassify,bool curved,CycleLigh
     const auto address=tlasAddress_[curved];
     f.ptlas[0]=uint32_t(address);f.ptlas[1]=uint32_t(address>>32);
     f.ground[0]=curved?Campus::EarthCurvature:0.f;
-    f.ground[1]=light.daylight;f.ground[2]=light.moonlight;f.lamp=lamp;f.bikeLamp=bikeLamp;f.bikeAxis=bikeAxis;f.fogLayer=fogLayer;f.fogTint=fogTint;f.atcLamp=atcLamp;f.atcAxis=atcAxis;
+    f.ground[1]=light.daylight;f.ground[2]=light.moonlight;f.lamp=lamp;f.bikeLamp=bikeLamp;f.bikeAxis=bikeAxis;f.fogLayer=fogLayer;f.fogTint=fogTint;f.atcLamp=atcLamp;f.atcAxis=atcAxis;f.shuttle=shuttle;
     f.ptlas[2]=partitionCount_;f.ptlas[3]=++partitionFrame_;
     // A resumed view must be reclassified even when its BLAS are still valid.
     f.params[3]=(!ptlasBuilt_||reclassify)?1.f:0.f;
     std::memcpy(frameMap_,&f,sizeof(f));
 }
-void Renderer::Select(VkCommandBuffer cmd,const XRFrame& frame,bool refreshView,bool curved,CycleLight light,XMFLOAT4 lamp,XMFLOAT4 bikeLamp,XMFLOAT4 bikeAxis,XMFLOAT4 fogLayer,XMFLOAT4 fogTint,XMFLOAT4 atcLamp,XMFLOAT4 atcAxis){
+void Renderer::Select(VkCommandBuffer cmd,const XRFrame& frame,bool refreshView,bool curved,CycleLight light,XMFLOAT4 lamp,XMFLOAT4 bikeLamp,XMFLOAT4 bikeAxis,XMFLOAT4 fogLayer,XMFLOAT4 fogTint,XMFLOAT4 atcLamp,XMFLOAT4 atcAxis,const ShuttleLights& shuttle){
     const bool blasChanged=PublishResidency(cmd);
-    Update(frame,blasChanged||refreshView,curved,light,lamp,bikeLamp,bikeAxis,fogLayer,fogTint,atcLamp,atcAxis);
+    Update(frame,blasChanged||refreshView,curved,light,lamp,bikeLamp,bikeAxis,fogLayer,fogTint,atcLamp,atcAxis,shuttle);
     vkCmdFillBuffer(cmd,buffers_[8].buffer,0,sizeof(Status),0);
     vkCmdFillBuffer(cmd,buffers_[14].buffer,0,VK_WHOLE_SIZE,0);
     vkCmdFillBuffer(cmd,mergeDemand_.buffer,0,VK_WHOLE_SIZE,0);

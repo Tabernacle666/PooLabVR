@@ -70,7 +70,7 @@ struct InputActionState {
 };
 struct FrameInput {
     uint64_t frameId{},trackingRevision{};int64_t targetDisplayTime{},targetDisplayQpc{};
-    double time{};Pose head;uint32_t actionCount{};std::array<InputActionState,MaxActions> actions{};bool focused{};
+    double time{},solarTime{};uint32_t insideSphere{};Pose head;uint32_t actionCount{};std::array<InputActionState,MaxActions> actions{};bool focused{};
     float sceneUnitsPerMeter{1.f},farClipMeters{FarZ};
     const InputActionState& State(ActionId action)const{if(!action||action.value>=actionCount)Fail("Logical input action outside frame registry");return actions[action.value];}
     InputActionState& State(ActionId action){if(!action||action.value>=actionCount)Fail("Logical input action outside frame registry");return actions[action.value];}

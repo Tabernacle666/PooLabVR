@@ -3,6 +3,7 @@
 #include "VrInputMapping.h"
 #include "WorldProfile.h"
 #include "vehicle/VulkanBike.h"
+#include "shuttle/VulkanShuttle.h"
 
 namespace OASIS {
 int Run(bool night){
@@ -20,7 +21,9 @@ int Run(bool night){
     mapping.SetWorldSettings(settings);
     XR xr;xr.InitializeInstance({"OASIS","OASIS",1},input,mapping.Mapping());xr.InitializeSession();
     VulkanBike bike,bigRed(true);
-    VulkanRenderer renderer(xr,canopy,bike,bigRed);
+    VulkanShuttle shuttle(settingsPath.parent_path()/L"shuttle.vulkan.ini");
+    VulkanRenderer renderer(xr,canopy,bike,bigRed,shuttle);
+    mapping.SetShuttle(shuttle);
     mapping.SetVehicles(bike,bigRed);
     double previousFrame=QpcNowSeconds(),saveAfter=0.;
     auto save=[&]{
@@ -53,6 +56,7 @@ int Run(bool night){
         if(frame.input.Pressed(StandardVrActions().capture,0))renderer.RequestScreenshot();
         if(frame.render){xr.LocateLate(frame);if(frame.tracked&&xr.AcquireSwapchains(frame))renderer.Render(frame,settings,clock.Light(settings.cycle));}
         xr.EndFrame(frame);
+        shuttle.UpdateAudio(frame.input,&xr,settings.haptics);
         renderer.SaveScreenshot();
         renderer.ObserveFrame(frame,mapping.Tool());
     }

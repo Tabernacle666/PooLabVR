@@ -27,6 +27,27 @@ vec3 headlight(vec3 p,vec3 normal,vec4 origin,vec4 axis){
     float fade=1.0-smoothstep(axis.w*axis.w*.64,axis.w*axis.w,squared);
     return vec3(1.0,.60,.25)*origin.w*cone*fade*max(dot(normal,incoming),0.0)/(4.0+12.0*squared);
 }
+vec3 shuttleLighting(vec3 p,vec3 normal,vec4 lamp,vec4 beam,vec4 optics){
+    if(lamp.w<=0.0)return vec3(0.0);
+    vec3 offset=p-lamp.xyz;
+    float squared=dot(offset,offset);
+    if(squared>=beam.w*beam.w)return vec3(0.0);
+    vec3 direction=offset*inversesqrt(max(squared,.001));
+    float forward=dot(direction,beam.xyz);
+    if(forward<=0.0)return vec3(0.0);
+    float profile;
+    if(optics.z>.5)profile=smoothstep(optics.x,max(optics.x+.0001,optics.y),forward);
+    else{
+        vec3 right=cross(vec3(0,1,0),beam.xyz);
+        float r2=dot(right,right);
+        right=r2>.00001?right*inversesqrt(r2):vec3(1,0,0);
+        vec3 up=cross(beam.xyz,right);
+        vec2 angles=vec2(dot(direction,right),dot(direction,up)*1.7778)/max(forward*optics.w,.001);
+        profile=1.0-smoothstep(.55,1.0,length(angles));
+    }
+    return vec3(.82,.92,1.0)*lamp.w*profile*max(dot(normal,-direction),0.0)
+        *(1.0-smoothstep(.65*beam.w*beam.w,beam.w*beam.w,squared))/(4.0+12.0*squared);
+}
 // Integrate the intersected height interval in closed form. With curvature,
 // use the ground datum at each end of the segment.
 vec3 sceneFog(vec3 color,vec2 light,vec3 start,vec3 end,float distanceM,vec4 layer,vec3 tint){

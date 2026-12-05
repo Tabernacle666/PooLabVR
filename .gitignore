@@ -12,3 +12,7 @@ CMakeUserPresets.json
 /screenshots/
 
 /vulkan.local.ini
+
+/shuttle.vulkan.ini
+/audio.ini
+/haptics.ini

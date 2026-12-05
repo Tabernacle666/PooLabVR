@@ -1,6 +1,7 @@
 #include "VrInputMapping.h"
 #include "LocalProfile.h"
 #include "vehicle/VulkanBike.h"
+#include "shuttle/VulkanShuttle.h"
 #include <cstdlib>
 namespace OASIS {
 namespace { VrInputActions standardVrActions; constexpr float Postures[]{0.f,-.72f,-1.20f}; }
@@ -17,6 +18,14 @@ void DeclareStandardVrInputActions(InputSystem& input){VrInputActions a;a.naviga
     a.vehicleBrake=input.RegisterAction(a.interactionSet,"interaction.vehicle_brake","Front brake",InputActionType::Float);
     a.vehicleRearBrake=input.RegisterAction(a.interactionSet,"interaction.vehicle_rear","Rear brake",InputActionType::Boolean);
     a.vehicleExit=input.RegisterAction(a.interactionSet,"interaction.vehicle_exit","Leave vehicle",InputActionType::Boolean);
+    a.shuttle=a.vehicleExit;
+    const auto flight=input.RegisterActionSet("shuttle","Shuttle");
+    a.shuttleOptions=input.RegisterAction(flight,"shuttle.options","Shuttle options",InputActionType::Vector2);
+    a.shuttleOptionsPage=input.RegisterAction(flight,"shuttle.options_page","Shuttle option page",InputActionType::Boolean);
+    a.shuttleSystems=input.RegisterAction(flight,"shuttle.systems","Shuttle systems",InputActionType::Vector2);
+    a.shuttleCalibrate=input.RegisterAction(flight,"shuttle.calibrate","Shuttle calibrate",InputActionType::Boolean);
+    a.shuttleBrake=input.RegisterAction(flight,"shuttle.brake","Shuttle brake",InputActionType::Float);
+    a.shuttleMixReset=input.RegisterAction(a.interactionSet,"interaction.shuttle_mix_reset","Reset shuttle option",InputActionType::Boolean);
     standardVrActions=a;}
 
 bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT4X4& tracking){
@@ -26,6 +35,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     input.trackingRevision=revision_;
     climbing_.BeginCameraFrame();
     if(!raw||!input.focused){
+        if(shuttle_)shuttle_->LostTracking();
         climbing_.TrackingChanged(false);
         if(climbing_.Active())climbing_.ProtectLastCamera();
         focused_=false;previousTime_=0;return false;
@@ -40,13 +50,16 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     };
     auto* const rider=occupied();
     const bool riding=rider!=nullptr;
-    presence_.Update(input.Pressed(riding?a.noclip:a.toolPage,1u),turn.y,turn.x,input.Pressed(a.toolChange,1u));
+    const bool flying=shuttle_&&shuttle_->Occupied();
+    const bool toolPressed=flying?input.Pressed(a.gravity,0u):input.Pressed(riding?a.noclip:a.toolPage,1u);
+    presence_.Update(toolPressed,turn.y,turn.x,input.Pressed(a.toolChange,1u));
     if(presence_.Open())turn.x=0.f;
     const bool curved=presence_.Presence().Has(SceneSet::Curvature);
     const bool curveChanged=curved!=previous.Has(SceneSet::Curvature);
     if(menu)menuTime_=input.targetDisplayTime;
     if(menu){
         if(rider)rider->LeaveSeat();
+        if(shuttle_)shuttle_->Release();
         lastHead_=Campus::SpawnHead;
         lastHead_.y+=Campus::GroundY(lastHead_.x,lastHead_.z,curved);
         anchorPending_=true;posture_=0;freeFlight_=false;heightOffset_=0.f;
@@ -77,6 +90,14 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     const auto head=TransformPoint(raw->p,transform);
     input.head=FromMatrix(Matrix(*raw)*transform);
     if(!menu&&!climbing_.Active()){
+        if(shuttle_&&shuttle_->Frame(input,*raw,tracking,presence_.Presence().Has(SceneSet::Shuttle),
+            curved,!riding&&!presence_.Open(),presence_.Open())){
+            input.head=FromMatrix(Matrix(*raw)*XMLoadFloat4x4(&tracking));
+            lastHead_=input.head.p;
+            if(flying!=shuttle_->Occupied()||input.Pressed(a.shuttleCalibrate))++revision_;
+            input.trackingRevision=revision_;
+            return false;
+        }
         constexpr SceneSet sets[]{SceneSet::Bike,SceneSet::BigRed};
         VulkanBike* controlling=nullptr;
         for(size_t i=0;i<vehicles_.size();++i){
@@ -159,6 +180,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
 void StandardVrInput::Event(TrackingEvent event){
     focused_=false;previousTime_=0;
     for(auto* vehicle:vehicles_)if(vehicle)vehicle->TrackingChanged(event);
+    if(shuttle_)shuttle_->LostTracking();
     climbing_.TrackingChanged(event==TrackingEvent::ReferenceSpaceChanged);
     if(event==TrackingEvent::ReferenceSpaceRebased)++revision_;
     else if(event==TrackingEvent::ReferenceSpaceChanged)anchorPending_=true;

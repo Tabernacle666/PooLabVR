@@ -12,7 +12,7 @@ layout(set=FOREST_SET,binding=2,std430) readonly buffer Clusters {Cluster cluste
 layout(set=FOREST_SET,binding=4,std430) readonly buffer Vertices {Vertex vertices[];};
 layout(set=FOREST_SET,binding=5,std430) readonly buffer Indices {uint indices[];};
 layout(set=FOREST_SET,binding=6,std430) readonly buffer Instances {Instance instances[];};
-layout(set=FOREST_SET,binding=9,std140) uniform Frame {mat4 vp[2];vec4 eyes[2];uvec4 counts;vec4 params;uvec4 ptlas;vec4 ground;vec4 lamp;vec4 bikeLamp;vec4 bikeAxis;vec4 fogLayer;vec4 fogTint;vec4 atcLamp;vec4 atcAxis;} frame;
+layout(set=FOREST_SET,binding=9,std140) uniform Frame {mat4 vp[2];vec4 eyes[2];uvec4 counts;vec4 params;uvec4 ptlas;vec4 ground;vec4 lamp;vec4 bikeLamp;vec4 bikeAxis;vec4 fogLayer;vec4 fogTint;vec4 atcLamp;vec4 atcAxis;vec4 shuttleLamps[2];vec4 shuttleAxes[2];vec4 shuttleOptics;} frame;
 layout(set=FOREST_SET,binding=10) uniform sampler2DArray forestTexture;
 layout(set=FOREST_SET,binding=11,std430) readonly buffer Residency {uvec4 residentGroups[];};
 layout(set=FOREST_SET,binding=12,std430) readonly buffer GroupGeometry {uint groupGeometry[];};

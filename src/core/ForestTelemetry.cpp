@@ -109,7 +109,7 @@ void ForestTelemetry::Save(){
         std::ofstream file(folder/name,std::ios::binary|std::ios::trunc);
         if(!file)throw std::runtime_error("telemetry log open");
         file.imbue(std::locale::classic());file<<std::fixed<<std::setprecision(3);
-        file<<"elapsed_s,window_s,xr_frames,requested_frames,submitted_frames,missed_requested_frames,submitted_fps,xr_hz,cpu_record_mean_ms,cpu_record_peak_ms,gpu_timed_frames,gpu_mean_ms,gpu_peak_ms,selection_mean_ms,selection_peak_ms,cluster_refs_last,cluster_refs_peak,x_m,y_m,z_m,population,asset_clusters,asset_groups,forest_device_allocation_bytes,resident_groups,loaded_groups,unloaded_groups,resident_payload_bytes,uploaded_group_bytes,resident_clas,built_clas,clas_allocation_bytes,clas_used_bytes,clas_virtual_bytes,resident_blas,built_blas,blas_allocation_bytes,tlas_instances,tlas_builds,tlas_allocation_bytes,ptlas_partitions,ptlas_updated_instances,resident_merged_blas,built_merged_blas,active_partitions_last,active_instances_last,hit_groups_last,hit_eligible_groups_last,forest_enabled,oasis_enabled,oasis_triangles_per_eye,curvature_enabled,ground_triangles_per_eye,gpu_last_ms,selection_last_ms,curve_switch_gpu_ms,gpu_view_x_m,gpu_view_y_m,gpu_view_z_m,gpu_view_forward_x,gpu_view_forward_y,gpu_view_forward_z,fog_enabled,forest_shadows_enabled,bike_enabled,bigred_enabled\n";
+        file<<"elapsed_s,window_s,xr_frames,requested_frames,submitted_frames,missed_requested_frames,submitted_fps,xr_hz,cpu_record_mean_ms,cpu_record_peak_ms,gpu_timed_frames,gpu_mean_ms,gpu_peak_ms,selection_mean_ms,selection_peak_ms,cluster_refs_last,cluster_refs_peak,x_m,y_m,z_m,population,asset_clusters,asset_groups,forest_device_allocation_bytes,resident_groups,loaded_groups,unloaded_groups,resident_payload_bytes,uploaded_group_bytes,resident_clas,built_clas,clas_allocation_bytes,clas_used_bytes,clas_virtual_bytes,resident_blas,built_blas,blas_allocation_bytes,tlas_instances,tlas_builds,tlas_allocation_bytes,ptlas_partitions,ptlas_updated_instances,resident_merged_blas,built_merged_blas,active_partitions_last,active_instances_last,hit_groups_last,hit_eligible_groups_last,forest_enabled,oasis_enabled,oasis_triangles_per_eye,curvature_enabled,ground_triangles_per_eye,gpu_last_ms,selection_last_ms,curve_switch_gpu_ms,gpu_view_x_m,gpu_view_y_m,gpu_view_z_m,gpu_view_forward_x,gpu_view_forward_y,gpu_view_forward_z,fog_enabled,forest_shadows_enabled,bike_enabled,bigred_enabled,shuttle_enabled\n";
         for(const auto& s:records_){
             file<<s.elapsed<<','<<s.duration<<','<<s.frames<<','<<s.requested<<','<<s.submitted<<','<<(s.requested-s.submitted)<<','<<s.submitted/s.duration<<','<<s.xrHz<<','
                 <<(s.submitted?s.cpuSum/s.submitted:-1.)<<','<<(s.submitted?s.cpuPeak:-1.f)<<','<<s.timed<<','
@@ -119,7 +119,7 @@ void ForestTelemetry::Save(){
                 <<s.timedPosition.x<<','<<s.timedPosition.y<<','<<s.timedPosition.z<<','
                 <<s.timedForward.x<<','<<s.timedForward.y<<','<<s.timedForward.z<<','
                 <<s.presence.Has(SceneSet::Fog)<<','<<s.presence.Has(SceneSet::Shadows)<<','
-                <<s.presence.Has(SceneSet::Bike)<<','<<s.presence.Has(SceneSet::BigRed)<<'\n';
+                <<s.presence.Has(SceneSet::Bike)<<','<<s.presence.Has(SceneSet::BigRed)<<','<<s.presence.Has(SceneSet::Shuttle)<<'\n';
         }
         file.close();if(!file)throw std::runtime_error("telemetry log write");
     }catch(const std::exception&){OutputDebugStringA("OASIS: forest telemetry could not be saved\n");}

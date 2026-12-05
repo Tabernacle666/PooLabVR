@@ -3,6 +3,9 @@
 #include "OasisCampus.h"
 #include "building/BuildingMaterials.h"
 #include "vehicle/VulkanBike.h"
+#include "shuttle/VulkanShuttle.h"
+#include "shuttle/ShuttleLayout.h"
+#include <charconv>
 #define CGLTF_IMPLEMENTATION
 #include "cgltf.h"
 #include <fstream>
@@ -29,8 +32,8 @@ std::vector<char> Bytes(const std::filesystem::path& path){
     return bytes;
 }
 }
-VulkanRenderer::VulkanRenderer(XR& xr,const Forest::CanopyLibrary& canopy,VulkanBike& bike,VulkanBike& bigRed)
-    :xr_(xr),device_(xr.Device()),vehicles_{&bike,&bigRed},fireflies_(canopy){
+VulkanRenderer::VulkanRenderer(XR& xr,const Forest::CanopyLibrary& canopy,VulkanBike& bike,VulkanBike& bigRed,VulkanShuttle& shuttle)
+    :xr_(xr),device_(xr.Device()),vehicles_{&bike,&bigRed},shuttle_(shuttle),fireflies_(canopy){
     VkCommandPoolCreateInfo cp{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};cp.queueFamilyIndex=xr_.QueueFamily();
     Vk(vkCreateCommandPool(device_,&cp,nullptr,&commands_),"Vulkan command pool");
     VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};ca.commandPool=commands_;ca.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;ca.commandBufferCount=1;
@@ -99,7 +102,7 @@ void VulkanRenderer::CreateGeometry(){
         }
     }
     ground_[1]={curvedStart,uint32_t(indices.size())-curvedStart};
-    auto load=[&](const wchar_t* file,Model& model,bool streetLamp=false,int vehicleIndex=-1){
+    auto load=[&](const wchar_t* file,Model& model,bool streetLamp=false,int vehicleIndex=-1,bool shuttleCatalog=false,bool shuttleHull=false){
         const bool motorcycle=vehicleIndex>=0;
         const auto bytes=Bytes(RuntimeFile(file));
         cgltf_options options{};cgltf_data* raw{};
@@ -153,12 +156,20 @@ void VulkanRenderer::CreateGeometry(){
                     vertices.push_back({TransformPoint({xyz[0],xyz[1],xyz[2]},world),Unit(TransformDirection({n[0],n[1],n[2]},normals)),color,emission,optics});
                 }
                 auto& out=blend?transparent:opaque;
+                const auto first=out.size();
                 const auto count=p.indices?p.indices->count:pos->count;
                 if(count%3!=0)Fail("GLB triangle indices");
                 for(cgltf_size j=0;j<count;++j){
                     const auto index=p.indices?cgltf_accessor_read_index(p.indices,j):j;
                     if(index>=pos->count)Fail("GLB index out of range");
                     out.push_back(base+uint32_t(index));
+                }
+                const bool originalGlass=shuttleCatalog&&name=="Organe_2";
+                const bool z31Glass=shuttleHull&&(name=="Z31_Glass"||name.starts_with("Z31_TTopGlass"));
+                if(originalGlass||z31Glass){
+                    auto& canopy=shuttleCanopies_[z31Glass?1:0];
+                    for(size_t k=first;k+2<out.size();k+=3)
+                        canopy.push_back({vertices[out[k]].position,vertices[out[k+1]].position,vertices[out[k+2]].position});
                 }
             }
         };
@@ -183,13 +194,22 @@ void VulkanRenderer::CreateGeometry(){
             }
             appendNode(node);
             if(motorcycle)store(vehicleModels_[vehicleIndex].back());
+            if(shuttleCatalog&&node->mesh){
+                const std::string_view label=node->name?node->name:"";
+                constexpr std::string_view prefix="Organe_";
+                size_t module{};
+                if(!label.starts_with(prefix))Fail("Shuttle module name");
+                const auto number=std::from_chars(label.data()+prefix.size(),label.data()+label.size(),module);
+                if(number.ec!=std::errc{}||number.ptr!=label.data()+label.size()||module>=shuttleModules_.size())Fail("Shuttle module index");
+                store(shuttleModules_[module]);
+            }
             for(cgltf_size i=0;i<node->children_count;++i)visit(node->children[i],index);
         };
         const auto* scene=data->scene?data->scene:(data->scenes_count?data->scenes:nullptr);
         if(scene)for(cgltf_size i=0;i<scene->nodes_count;++i)visit(scene->nodes[i],-1);
         else for(cgltf_size i=0;i<data->nodes_count;++i)if(!data->nodes[i].parent)visit(&data->nodes[i],-1);
         if(motorcycle)vehicles_[vehicleIndex]->FinishLoad();
-        else{
+        else if(!shuttleCatalog){
             if(opaque.empty()&&transparent.empty())Fail("GLB has no renderable geometry");
             store(model);
         }
@@ -204,6 +224,18 @@ void VulkanRenderer::CreateGeometry(){
     Model animated;
     load(L"xl500r-1982.glb",animated,false,0);
     load(L"atc250es-1985.glb",animated,false,1);
+    load(L"vaisseau2_z31.glb",shuttleHull_,false,-1,false,true);
+    load(L"navette_organes.glb",animated,false,-1,true);
+    const auto& canopy=shuttleCanopies_[shuttle_.Pilot().Craft()==2u?1:0];
+    if(!canopy.empty()){
+        float front=-FLT_MAX,y=-FLT_MAX,lateral=0.f;
+        for(const auto& triangle:canopy)for(const auto& p:triangle)y=std::max(y,p.y);
+        for(const auto& triangle:canopy)for(const auto& p:triangle)if(p.y>=y-.18f){
+            front=std::max(front,p.x);lateral=std::max(lateral,std::abs(p.z));
+        }
+        shuttle_.SetRoofLamp({front+.035f,y+.055f,std::clamp(lateral*.8f,.30f,.85f)});
+        shuttle_.Pilot().SetCanopy(canopy);
+    }
     AppendCampus(vertices,indices);
     AppendCampusRooms(vertices,indices);
     const VkDeviceSize vertexBytes=vertices.size()*sizeof(Vertex),indexBytes=indices.size()*sizeof(uint32_t);
@@ -622,8 +654,15 @@ void VulkanRenderer::UpdateTool(const PresenceMenu& menu){
             }
         }
     }else{
-        const auto altitude=lines[7];
-        std::snprintf(lines[7].data(),lines[7].size(),"%s / A PRESENCE",altitude.data());
+        if(shuttle_.Pilot().Active()){
+            const auto& pilot=shuttle_.Pilot();
+            const char* mode=pilot.Sneaking()?"SNEAK":pilot.LightbeamActive()?"SEEK":"TRAVEL";
+            std::snprintf(lines[6].data(),lines[6].size(),"%s %.1F M/S",mode,double(pilot.Speed()));
+            std::snprintf(lines[7].data(),lines[7].size(),"A MODE / X PRESENCE");
+        }else{
+            const auto altitude=lines[7];
+            std::snprintf(lines[7].data(),lines[7].size(),"%s / A PRESENCE",altitude.data());
+        }
     }
     textVertices_=0;
     constexpr float pitch=.035f,side=.029f,depth=-.565f;
@@ -723,6 +762,8 @@ void VulkanRenderer::Render(XRFrame& f,const WorldSettings& settings,CycleLight 
                     curved?Campus::EarthCurvature:0.f};
     auto linear=[](int v){const float s=float(v)/255.f;return s<=.04045f?s/12.92f:std::pow((s+.055f)/1.055f,2.4f);};
     world.fogTint={linear(fog.color[0]),linear(fog.color[1]),linear(fog.color[2]),0.f};
+    auto ship=shuttle_.Root(f.input.time);
+    if(presence.Has(SceneSet::Shuttle))shuttle_.Lights(ship,world.shuttle);
     if(presence.Has(SceneSet::BigRed))vehicles_[1]->Light(world.atcLamp,world.atcAxis,f.input.time);
     if(presence.Has(SceneSet::Bike))vehicles_[0]->Light(world.bikeLamp,world.bikeAxis,f.input.time);
     uint32_t oasisTriangles=0;
@@ -760,7 +801,7 @@ void VulkanRenderer::Render(XRFrame& f,const WorldSettings& settings,CycleLight 
         vkCmdResetQueryPool(command_,timestamps_,0,3);
         vkCmdWriteTimestamp(command_,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,timestamps_,0);
     }
-    if(forest)forest_->Select(command_,f,!forestWasDrawn_||curveChanged,curved,light,lamp,world.bikeLamp,world.bikeAxis,world.fogLayer,world.fogTint,world.atcLamp,world.atcAxis);
+    if(forest)forest_->Select(command_,f,!forestWasDrawn_||curveChanged,curved,light,lamp,world.bikeLamp,world.bikeAxis,world.fogLayer,world.fogTint,world.atcLamp,world.atcAxis,world.shuttle);
     if(timestamps_)vkCmdWriteTimestamp(command_,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps_,1);
     const VkDeviceSize offset=0;
     vkCmdBindVertexBuffers(command_,0,1,&geometry_,&offset);vkCmdBindIndexBuffer(command_,geometry_,indexOffset_,VK_INDEX_TYPE_UINT32);
@@ -801,6 +842,43 @@ void VulkanRenderer::Render(XRFrame& f,const WorldSettings& settings,CycleLight 
             }
         }
     };
+    std::array<XMFLOAT4X4,ShuttleLayout::Parts.size()> organs;
+    const bool shipVisible=presence.Has(SceneSet::Shuttle);
+    if(shipVisible){
+        const auto& pilot=shuttle_.Pilot();
+        using ShuttleLayout::Motion;
+        for(size_t i=0;i<organs.size();++i){
+            const auto& part=ShuttleLayout::Parts[i];
+            const auto parent=part.parent==ShuttleLayout::None?ship:XMLoadFloat4x4(&organs[part.parent]);
+            const auto local=XMMatrixScaling(part.scale.x,part.scale.y,part.scale.z)*Matrix(part.local)*parent;
+            auto delta=XMMatrixIdentity();
+            if(pilot.Active()){
+                const auto slot=part.slot;
+                switch(part.motion){
+                case Motion::Nozzle:delta=XMMatrixRotationY(-float(pilot.Loads()[slot].gimbalRad));break;
+                case Motion::Rotor:delta=XMMatrixRotationY(-float(pilot.Loads()[slot].rotorPhaseRad));break;
+                case Motion::Blade:delta=XMMatrixRotationX(-float(pilot.Loads()[slot].pitchRad)*float(Vaisseaux::Lunaire::Mounts[slot].direction));break;
+                case Motion::Grip:delta=XMMatrixRotationY(pilot.HandleAngles(slot).z);break;
+                case Motion::Brake:delta=XMMatrixRotationX((slot==0u?1.f:-1.f)*pilot.Brake(slot)*.85f);break;
+                default:break;
+                }
+                if(i==121||i==131)delta=XMMatrixRotationZ(-pilot.HandleAngles(i==121?0u:1u).x);
+                if(i==123||i==133)delta=XMMatrixRotationX(pilot.HandleAngles(i==123?0u:1u).y);
+            }
+            XMStoreFloat4x4(&organs[i],delta*local);
+        }
+    }
+    auto drawShuttle=[&](FXMMATRIX vp,bool glass){
+        if(!shipVisible)return;
+        auto draw=[&](const Model& mesh,FXMMATRIX model){Draw(glass?mesh.glass:mesh.solid,model,vp);};
+        if(shuttle_.Pilot().Craft()==2u)draw(shuttleHull_,ship);
+        else for(const auto module:ShuttleLayout::HullModules)draw(shuttleModules_[module],ship);
+        for(size_t i=0;i<organs.size();++i){
+            const auto module=ShuttleLayout::Parts[i].module;
+            if(module==ShuttleLayout::None||module<3)continue;
+            draw(shuttleModules_[module],XMLoadFloat4x4(&organs[i]));
+        }
+    };
     for(uint32_t eye=0;eye<f.viewCount;++eye){
         VkClearValue clears[2]{};
         clears[0].color={{.001f+.199f*light.daylight+.008f*light.moonlight,
@@ -817,6 +895,7 @@ void VulkanRenderer::Render(XRFrame& f,const WorldSettings& settings,CycleLight 
         bindScene();
         drawExterior(vp,false);
         drawVehicles(vp,false);
+        drawShuttle(vp,false);
         if(oasis)for(size_t i=0;i<buildings.size();++i){
             const auto& building=buildings[i];
             Draw(building.solid,XMMatrixTranslation(0.f,building.y,0.f),vp);
@@ -847,6 +926,7 @@ void VulkanRenderer::Render(XRFrame& f,const WorldSettings& settings,CycleLight 
         }
         drawExterior(vp,true);
         drawVehicles(vp,true);
+        drawShuttle(vp,true);
         if(flies)DrawFireflies(vp);
         vkCmdEndRenderPass(command_);
     }

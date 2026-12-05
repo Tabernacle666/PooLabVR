@@ -6,9 +6,11 @@
 #include <filesystem>
 namespace OASIS {
 class VulkanBike;
+class VulkanShuttle;
 struct VrInputActions {
     ActionSetId navigationSet{},interactionSet{},trackingSet{};
     ActionId move{},turn{},recenter{},heightUp{},heightDown{},gravity{},noclip{};
+    ActionId shuttle{},shuttleBrake{},shuttleCalibrate{},shuttleMixReset{},shuttleOptions{},shuttleOptionsPage{},shuttleSystems{};
     ActionId quit{},handPose{},run{},capture{},grab{},toolPage{},toolChange{},vehicleClutch{},vehicleBrake{},vehicleRearBrake{},vehicleExit{};
 };
 const VrInputActions& StandardVrActions() noexcept;
@@ -30,6 +32,7 @@ class StandardVrInput {
     uint64_t revision_{};
     unsigned hapticGrips_{};
     std::array<VulkanBike*,2> vehicles_{};
+    VulkanShuttle* shuttle_{};
 public:
     explicit StandardVrInput(const Forest::CanopyLibrary& canopy):climbing_(canopy){}
     bool LoadConfiguration(const std::wstring&,const std::filesystem::path& user={});
@@ -38,6 +41,7 @@ public:
     void Event(TrackingEvent);
     void ApplyGloves(std::array<std::optional<Pose>,InputSourceCount>& gloves)const{climbing_.ApplyGloves(gloves);}
     void SetWorldSettings(const WorldSettings& settings){presence_.SetSettings(settings);climbing_.SetCurvature(settings.presence.Has(SceneSet::Curvature));}
+    void SetShuttle(VulkanShuttle& shuttle){shuttle_=&shuttle;}
     void SetVehicles(VulkanBike& bike,VulkanBike& bigRed){vehicles_={&bike,&bigRed};}
     unsigned HapticGrips()const{return hapticGrips_;}
     const PresenceMenu& Tool()const{return presence_;}

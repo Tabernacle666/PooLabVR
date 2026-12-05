@@ -45,10 +45,13 @@ add_custom_target(OASISForestData DEPENDS "${FOREST_CACHE}")
 add_executable(OASIS WIN32
     src/app/main.cpp src/app/AppSession.cpp src/app/VrInputMapping.cpp
     src/app/vehicle/VulkanBike.cpp src/app/vehicle/VehicleEngineAudio.cpp src/app/vehicle/VehicleEngineDsp.cpp
+    src/app/shuttle/VulkanShuttle.cpp src/app/shuttle/ShuttlePilot.cpp src/app/shuttle/ShuttleWake.cpp
+    src/app/shuttle/ShuttleAudio.cpp src/app/shuttle/AudioClip.cpp src/app/shuttle/FeedbackProfiles.cpp
+    src/core/shuttle/PropulsionVaisseau.cpp
     src/core/InputMapping.cpp src/core/InputSystem.cpp
     src/core/building/BuildingPlan.cpp src/core/building/BuildingGeometry.cpp
     src/core/XR.cpp src/core/VulkanRenderer.cpp src/core/VulkanScreenshot.cpp src/core/ForestTelemetry.cpp src/forest/ForestCanopy.cpp src/forest/ForestRenderer.cpp src/forest/ForestClas.cpp src/forest/ForestClasAllocator.cpp src/forest/ForestClasSparse.cpp src/forest/ForestBlas.cpp src/forest/ForestTlas.cpp src/forest/ForestHitStreaming.cpp)
-target_include_directories(OASIS PRIVATE src/app src/core src/forest "${cgltf_SOURCE_DIR}")
+target_include_directories(OASIS PRIVATE src/app src/app/vehicle src/core src/forest "${cgltf_SOURCE_DIR}")
 target_compile_definitions(OASIS PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _WIN32_WINNT=0x0A00 KHRONOS_STATIC)
 target_compile_options(OASIS PRIVATE /W4 /utf-8 /permissive- /EHsc)
 target_link_libraries(OASIS PRIVATE openxr_loader Vulkan::Vulkan nlohmann_json::nlohmann_json user32 windowscodecs ole32 xaudio2)

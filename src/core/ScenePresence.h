@@ -4,12 +4,12 @@
 #include <cstddef>
 
 namespace OASIS {
-enum class SceneSet : size_t {Forest,Oasis,Curvature,Shadows,StreetLamp,Hydrant,Bike,BigRed,Fog,Count};
+enum class SceneSet : size_t {Forest,Oasis,Curvature,Shadows,StreetLamp,Hydrant,Bike,BigRed,Shuttle,Fog,Count};
 inline constexpr std::array<const char*,size_t(SceneSet::Count)> SceneSetLabels{
-    "FORET","OASIS","COURBURE","OMBRES","LAMPADAIRE","BORNE","MOTO","BIG RED","BRUME"
+    "FORET","OASIS","COURBURE","OMBRES","LAMPADAIRE","BORNE","MOTO","BIG RED","VAISSEAU","BRUME"
 };
 inline constexpr std::array<const char*,SceneSetLabels.size()> SceneSetKeys{
-    "forest","oasis","curvature","shadows","street_lamp","hydrant","bike","bigred","fog"
+    "forest","oasis","curvature","shadows","street_lamp","hydrant","bike","bigred","shuttle","fog"
 };
 
 struct ScenePresence {
