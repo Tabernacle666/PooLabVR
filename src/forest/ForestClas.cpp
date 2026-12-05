@@ -90,7 +90,7 @@ void Renderer::PublishClas(VkCommandBuffer cmd){
         auto& group=clasGroups_[g];
         if(table[g].Loaded()||!group.storage.buffer)continue;
         clasAllocation_-=group.storage.allocated;residentClas_-=group.group.clusterCount;
-        Destroy(group.storage);
+        retiredClas_.push_back(group.storage);group.storage={};
         const auto first=group.group.firstCluster,count=group.group.clusterCount;
         vkCmdFillBuffer(cmd,clasAddresses_.buffer,VkDeviceSize(first)*sizeof(VkDeviceAddress),VkDeviceSize(count)*sizeof(VkDeviceAddress),0);
         vkCmdFillBuffer(cmd,clasSizes_.buffer,VkDeviceSize(first)*sizeof(uint32_t),VkDeviceSize(count)*sizeof(uint32_t),0);

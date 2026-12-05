@@ -75,7 +75,8 @@ void XR::InitializeSession(){
         VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
         VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
         VK_NV_CLUSTER_ACCELERATION_STRUCTURE_EXTENSION_NAME,
-        VK_KHR_RAY_QUERY_EXTENSION_NAME
+        VK_KHR_RAY_QUERY_EXTENSION_NAME,
+        VK_NV_PARTITIONED_ACCELERATION_STRUCTURE_EXTENSION_NAME
     };
     for(const auto* name:required)
         if(std::none_of(extensions.begin(),extensions.end(),[&](const auto& p){return std::strcmp(p.extensionName,name)==0;}))Fail(name);
@@ -83,19 +84,22 @@ void XR::InitializeSession(){
     VkPhysicalDeviceAccelerationStructureFeaturesKHR as{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
     VkPhysicalDeviceClusterAccelerationStructureFeaturesNV clas{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CLUSTER_ACCELERATION_STRUCTURE_FEATURES_NV};
     VkPhysicalDeviceRayQueryFeaturesKHR ray{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
-    bda.pNext=&as;as.pNext=&clas;clas.pNext=&ray;
+    VkPhysicalDevicePartitionedAccelerationStructureFeaturesNV ptlas{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PARTITIONED_ACCELERATION_STRUCTURE_FEATURES_NV};
+    bda.pNext=&as;as.pNext=&clas;clas.pNext=&ray;ray.pNext=&ptlas;
     VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};features.pNext=&bda;
     vkGetPhysicalDeviceFeatures2(physical_,&features);
-    if(!bda.bufferDeviceAddress||!as.accelerationStructure||!clas.clusterAccelerationStructure||!ray.rayQuery)
+    if(!bda.bufferDeviceAddress||!as.accelerationStructure||!clas.clusterAccelerationStructure||!ray.rayQuery||!ptlas.partitionedAccelerationStructure||!features.features.shaderInt64)
         Fail("Required Vulkan cluster acceleration structure/ray query features unavailable");
     bda={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES};
     as={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
     clas={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CLUSTER_ACCELERATION_STRUCTURE_FEATURES_NV};
     ray={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
-    bda.pNext=&as;as.pNext=&clas;clas.pNext=&ray;
-    bda.bufferDeviceAddress=VK_TRUE;as.accelerationStructure=VK_TRUE;clas.clusterAccelerationStructure=VK_TRUE;ray.rayQuery=VK_TRUE;
+    ptlas={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PARTITIONED_ACCELERATION_STRUCTURE_FEATURES_NV};
+    bda.pNext=&as;as.pNext=&clas;clas.pNext=&ray;ray.pNext=&ptlas;
+    bda.bufferDeviceAddress=VK_TRUE;as.accelerationStructure=VK_TRUE;clas.clusterAccelerationStructure=VK_TRUE;ray.rayQuery=VK_TRUE;ptlas.partitionedAccelerationStructure=VK_TRUE;
+    VkPhysicalDeviceFeatures enabled{};enabled.shaderInt64=VK_TRUE;
     VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};di.queueCreateInfoCount=1;di.pQueueCreateInfos=&qi;
-    di.pNext=&bda;di.enabledExtensionCount=uint32_t(sizeof(required)/sizeof(required[0]));di.ppEnabledExtensionNames=required;
+    di.pNext=&bda;di.pEnabledFeatures=&enabled;di.enabledExtensionCount=uint32_t(sizeof(required)/sizeof(required[0]));di.ppEnabledExtensionNames=required;
     XrVulkanDeviceCreateInfoKHR xd{XR_TYPE_VULKAN_DEVICE_CREATE_INFO_KHR};xd.systemId=system_;xd.pfnGetInstanceProcAddr=vkGetInstanceProcAddr;
     xd.vulkanPhysicalDevice=physical_;xd.vulkanCreateInfo=&di;
     Xr(Proc<PFN_xrCreateVulkanDeviceKHR>(instance_,"xrCreateVulkanDeviceKHR")(instance_,&xd,&device_,&vr),"xrCreateVulkanDeviceKHR");Vk(vr,"vkCreateDevice");

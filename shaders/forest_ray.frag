@@ -1,9 +1,9 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_ray_query : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
 #extension GL_NV_cluster_acceleration_structure : require
 #include "forest_io.glsl"
-layout(set=0,binding=17) uniform accelerationStructureEXT forestTlas;
 layout(push_constant) uniform Eye {uint eye;} view;
 layout(location=0) in vec3 nearVector;
 layout(location=0) out vec4 outColor;
@@ -53,7 +53,7 @@ void main(){
     float viewZ=(frame.vp[view.eye]*vec4(direction,0)).w;
     float farDistance=frame.params.z/max(viewZ,1e-6);
     rayQueryEXT rq;
-    rayQueryInitializeEXT(rq,forestTlas,gl_RayFlagsNoneEXT,0xff,origin,nearDistance,direction,farDistance);
+    rayQueryInitializeEXT(rq,accelerationStructureEXT(uint64_t(frame.ptlas.x)|(uint64_t(frame.ptlas.y)<<32)),gl_RayFlagsNoneEXT,0xff,origin,nearDistance,direction,farDistance);
     while(rayQueryProceedEXT(rq)){
         if(rayQueryGetIntersectionTypeEXT(rq,false)==gl_RayQueryCandidateIntersectionTriangleEXT){
             uint clusterId=uint(rayQueryGetIntersectionClusterIdNV(rq,false));

@@ -1,0 +1,16 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "forest_io.glsl"
+layout(local_size_x=1) in;
+layout(set=0,binding=7,std430) writeonly buffer PtlasArgs {uint args[];};
+layout(set=0,binding=17,std430) readonly buffer Previous {uvec2 previousBlas[];};
+layout(set=0,binding=18,std430) buffer Operation {uint opType;uint argCount;uvec2 address;uvec2 stride;uint opCount;uint actualUpdates;} op;
+void main(){
+    op.actualUpdates=op.argCount;
+    // NVIDIA build_setup.comp.glsl: zero operations empties the PTLAS.
+    // For a stable scene, write one unchanged BLAS reference instead.
+    if(frame.counts.w==0u&&op.argCount==0u){
+        args[0]=0u;args[1]=0u;args[2]=previousBlas[0].x;args[3]=previousBlas[0].y;
+        op.argCount=1u;
+    }
+}

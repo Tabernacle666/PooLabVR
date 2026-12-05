@@ -2,22 +2,50 @@
 #extension GL_GOOGLE_include_directive : require
 #include "forest_io.glsl"
 layout(local_size_x=128) in;
-struct TlasInstance {vec4 row0;vec4 row1;vec4 row2;uvec4 packed;};
-layout(set=0,binding=7,std430) writeonly buffer TlasInstances {TlasInstance outputInstances[];};
+// 104-byte VkPartitionedAccelerationStructureWriteInstanceDataNV and
+// 16-byte VkPartitionedAccelerationStructureUpdateInstanceDataNV.
+// Use raw words to preserve the packed vec3 fields of the Vulkan ABI.
+layout(set=0,binding=7,std430) writeonly buffer PtlasArgs {uint args[];};
+layout(set=0,binding=13,std430) readonly buffer BlasCache {uvec4 blasCache[];};
 layout(set=0,binding=14,std430) readonly buffer BlasAssignments {uint instanceBlas[];};
 layout(set=0,binding=16,std430) readonly buffer BlasAddresses {uvec2 blasAddresses[];};
+layout(set=0,binding=17,std430) buffer Previous {uvec2 previousBlas[];};
+layout(set=0,binding=18,std430) buffer Operation {uint opType;uint argCount;uvec2 address;uvec2 stride;uint opCount;uint pad;} op;
+shared uint localCount,base;
+void writeInitial(uint id,Instance i,uvec2 blas){
+    float scale=i.transform.z,c=cos(i.transform.w)*scale,s=sin(i.transform.w)*scale;
+    uint b=id*26u;
+    uvec4 r0=floatBitsToUint(vec4(c,0,s,i.transform.x)),r1=floatBitsToUint(vec4(0,scale,0,0)),r2=floatBitsToUint(vec4(-s,0,c,i.transform.y));
+    for(uint j=0;j<4;++j){args[b+j]=r0[j];args[b+4u+j]=r1[j];args[b+8u+j]=r2[j];}
+    // Explicit world-space bounds cover every LOD of this species, as
+    // required for updating a previously populated PTLAS instance.
+    vec4 sphere=worldSphere(i,uintBitsToFloat(blasCache[i.data.x*2u]));
+    vec3 extent=vec3(sphere.w+0.02);
+    uvec3 lo=floatBitsToUint(sphere.xyz-extent),hi=floatBitsToUint(sphere.xyz+extent);
+    for(uint j=0;j<3;++j){args[b+12u+j]=lo[j];args[b+15u+j]=hi[j];}
+    args[b+18u]=id;args[b+19u]=0xffu;args[b+20u]=0u;args[b+21u]=17u; // explicit AABB | cull disable
+    args[b+22u]=id;args[b+23u]=i.data.z;
+    args[b+24u]=blas.x;args[b+25u]=blas.y;
+}
 void main(){
-    uint id=gl_GlobalInvocationID.x;
-    if(id>=frame.counts.x)return;
-    Instance instance=instances[id];
-    float scale=instance.transform.z;
-    float c=cos(instance.transform.w)*scale,s=sin(instance.transform.w)*scale;
-    TlasInstance outInstance;
-    outInstance.row0=vec4(c,0,s,instance.transform.x);
-    outInstance.row1=vec4(0,scale,0,0);
-    outInstance.row2=vec4(-s,0,c,instance.transform.y);
-    // customIndex:24 | mask:8, sbtOffset:24 | flags:8.
-    // VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR = 1.
-    outInstance.packed=uvec4(id|0xff000000u,0x01000000u,blasAddresses[instanceBlas[id]]);
-    outputInstances[id]=outInstance;
+    uint id=gl_GlobalInvocationID.x,lane=gl_LocalInvocationIndex;
+    bool valid=id<frame.counts.x;
+    uvec2 blas=uvec2(0);
+    if(valid)blas=blasAddresses[instanceBlas[id]];
+    if(frame.counts.w!=0u){
+        if(valid){writeInitial(id,instances[id],blas);previousBlas[id]=blas;}
+        return;
+    }
+    if(lane==0u)localCount=0u;
+    barrier();
+    bool changed=false;
+    if(valid)changed=any(notEqual(blas,previousBlas[id]));
+    uint slot=0u;if(changed)slot=atomicAdd(localCount,1u);
+    barrier();
+    if(lane==0u)base=localCount!=0u?atomicAdd(op.argCount,localCount):0u;
+    barrier();
+    if(changed){
+        uint b=(base+slot)*4u;args[b]=id;args[b+1u]=0u;args[b+2u]=blas.x;args[b+3u]=blas.y;
+        previousBlas[id]=blas;
+    }
 }

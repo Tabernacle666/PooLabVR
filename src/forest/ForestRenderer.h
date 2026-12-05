@@ -6,10 +6,10 @@ namespace OASIS::Forest {
 class Renderer {
     struct Buffer {VkBuffer buffer{};VkDeviceMemory memory{};VkDeviceSize size{},allocated{};VkDeviceAddress address{};};
     struct Frame {
-        XMFLOAT4X4 vp[2];XMFLOAT4 eyes[2];uint32_t counts[4];float params[4];
+        XMFLOAT4X4 vp[2];XMFLOAT4 eyes[2];uint32_t counts[4];float params[4];uint32_t ptlas[4];
     };
     struct Status {uint32_t count,overflow;};
-    static_assert(sizeof(Frame)==192&&sizeof(Status)==8);
+    static_assert(sizeof(Frame)==208&&sizeof(Status)==8);
     XR& xr_;VkDevice device_{};
     Header header_{};
     uint32_t selectedClusters_{};
@@ -60,17 +60,18 @@ class Renderer {
     void PublishBlas(VkCommandBuffer);
     void MarkBlasRequests(std::span<uint32_t>,std::span<const uint32_t>);
     void DestroyBlas();
-    VkAccelerationStructureKHR tlas_{};
-    Buffer tlasStorage_,tlasScratch_;
-    VkDeviceAddress tlasScratchAddress_{};
-    PFN_vkCreateAccelerationStructureKHR createAs_{};
-    PFN_vkDestroyAccelerationStructureKHR destroyAs_{};
-    PFN_vkGetAccelerationStructureBuildSizesKHR getAsSizes_{};
-    PFN_vkCmdBuildAccelerationStructuresKHR buildAs_{};
-    VkPipeline assign_{};
+    Buffer tlasStorage_,tlasScratch_,previousBlas_,ptlasOps_;
+    VkDeviceAddress tlasAddress_{},tlasScratchAddress_{};
+    VkPartitionedAccelerationStructureInstancesInputNV ptlasInput_{VK_STRUCTURE_TYPE_PARTITIONED_ACCELERATION_STRUCTURE_INSTANCES_INPUT_NV};
+    PFN_vkCmdBuildPartitionedAccelerationStructuresNV buildPtlas_{};
+    bool ptlasBuilt_{};
+    uint32_t ptlasUpdates_{},partitionCount_{};
+    std::vector<Buffer> retiredBlas_,retiredClas_;
+    void ReleaseRetired();
+    VkPipeline assign_{},ptlasFinalize_{};
     uint32_t tlasBuilds_{};
     std::vector<uint32_t> requests_;
-    void InitTlas(std::span<const Geometry>);
+    void InitTlas(std::span<const Geometry>,std::span<Instance>);
     void BuildTlas(VkCommandBuffer);
     void DestroyTlas();
     VkDeviceSize sourceVertexOffset_{},sourceIndexOffset_{};
@@ -118,6 +119,8 @@ public:
     VkBuffer BlasAssignments()const{return buffers_[13].buffer;}
     uint32_t TlasInstances()const{return header_.instanceCount;}
     uint32_t TlasBuilds()const{return tlasBuilds_;}
-    VkDeviceSize TlasAllocationBytes()const{return tlasStorage_.allocated+tlasScratch_.allocated+buffers_[7].allocated;}
+    uint32_t PtlasUpdates()const{return ptlasUpdates_;}
+    uint32_t Partitions()const{return partitionCount_;}
+    VkDeviceSize TlasAllocationBytes()const{return tlasStorage_.allocated+tlasScratch_.allocated+buffers_[7].allocated+previousBlas_.allocated+ptlasOps_.allocated;}
 };
 }

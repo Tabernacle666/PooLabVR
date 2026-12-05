@@ -398,6 +398,7 @@ void VulkanRenderer::Render(XRFrame& f){
     measurement_.residentBlas=forest_->ResidentBlas();measurement_.builtBlas=forest_->BuiltBlas();measurement_.blasAllocationBytes=forest_->BlasAllocationBytes();
     measurement_.tlasInstances=forest_->TlasInstances();measurement_.tlasBuilds=1;measurement_.tlasAllocationBytes=forest_->TlasAllocationBytes();
     forest_->CheckStatus();
+    measurement_.ptlasUpdates=forest_->PtlasUpdates();measurement_.partitions=forest_->Partitions();
     measurement_.selected=forest_->SelectedClusters();ReadTiming();f.submitted=true;
 }
 VulkanRenderer::~VulkanRenderer(){

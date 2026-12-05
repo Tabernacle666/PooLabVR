@@ -134,7 +134,7 @@ void Renderer::RetireBlas(VkCommandBuffer cmd){
         if(std::all_of(v.groups.begin(),v.groups.end(),[&](uint32_t g){return table[g].Loaded();}))continue;
         // Called after the preceding render fence, before releasing the
         // corresponding CLAS. Future TLAS work must obey the same fence.
-        blasAllocation_-=v.storage.allocated;--residentBlas_;Destroy(v.storage);
+        blasAllocation_-=v.storage.allocated;--residentBlas_;retiredBlas_.push_back(v.storage);v.storage={};
         blasMetaMap_[blasSpecies_.size()*8+i*4+1]=0;
         vkCmdFillBuffer(cmd,blasAddresses_.buffer,VkDeviceSize(i)*sizeof(VkDeviceAddress),sizeof(VkDeviceAddress),0);
         vkCmdFillBuffer(cmd,blasSizes_.buffer,VkDeviceSize(i)*sizeof(uint32_t),sizeof(uint32_t),0);

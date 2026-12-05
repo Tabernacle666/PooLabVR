@@ -90,7 +90,7 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
     const VkDeviceSize groupMapSize=VkDeviceSize(header_.groupCount)*sizeof(uint32_t);
     for(uint32_t i=0;i<7;++i)if(i!=4&&i!=5&&sizes[i]>props.limits.maxStorageBufferRange)Fail("Forest storage range");
     if(std::max({vertexPool,indexPool,tableSize,groupMapSize})>props.limits.maxStorageBufferRange)Fail("Forest resident storage range");
-    if(VkDeviceSize(header_.instanceCount)*sizeof(VkAccelerationStructureInstanceKHR)>props.limits.maxStorageBufferRange)Fail("Forest TLAS instance storage range");
+    if(VkDeviceSize(header_.instanceCount)*sizeof(VkPartitionedAccelerationStructureWriteInstanceDataNV)>props.limits.maxStorageBufferRange)Fail("Forest TLAS instance storage range");
     const auto local=VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     const auto host=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     for(uint32_t i=0;i<7;++i){
@@ -99,12 +99,12 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
         if(i==4||i==5)usage|=VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
         buffers_[i]=Create(n,usage,local);
     }
-    buffers_[7]=Create(VkDeviceSize(header_.instanceCount)*sizeof(VkAccelerationStructureInstanceKHR),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,local);
+    buffers_[7]=Create(VkDeviceSize(header_.instanceCount)*sizeof(VkPartitionedAccelerationStructureWriteInstanceDataNV),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,local);
     buffers_[8]=Create(sizeof(Status),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,local);
     buffers_[9]=Create(sizeof(Frame),VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,host);
     buffers_[10]=Create(tableSize,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT,local);
     buffers_[11]=Create(groupMapSize,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,host);
-    readback_=Create(sizeof(Status)+VkDeviceSize(header_.speciesCount)*sizeof(uint32_t),VK_BUFFER_USAGE_TRANSFER_DST_BIT,host);
+    readback_=Create(sizeof(Status)+VkDeviceSize(header_.speciesCount+1)*sizeof(uint32_t),VK_BUFFER_USAGE_TRANSFER_DST_BIT,host);
     tableUpload_=Create(tableSize,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,host);
     Vk(vkMapMemory(device_,tableUpload_.memory,0,VK_WHOLE_SIZE,0,&tableMap_),"Forest residency table map");
     // Host-visible source transfer buffer stores the original vertex/index
@@ -138,7 +138,11 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
 
     InitClas(geometryData,groupData,clusterData);
     InitBlas(geometryData,groupData,clusterData);
-    InitTlas(geometryData);
+    std::vector<Instance> instanceData(header_.instanceCount);
+    const auto instanceOffset=textureOffset-sizes[6];
+    std::memcpy(instanceData.data(),bytes.data()+instanceOffset,size_t(sizes[6]));
+    InitTlas(geometryData,instanceData);
+    std::memcpy(bytes.data()+instanceOffset,instanceData.data(),size_t(sizes[6]));
     auto staging=Create(bytes.size(),VK_BUFFER_USAGE_TRANSFER_SRC_BIT,host);
     void* mapped{};Vk(vkMapMemory(device_,staging.memory,0,VK_WHOLE_SIZE,0,&mapped),"Forest staging map");
     std::memcpy(mapped,bytes.data(),bytes.size());vkUnmapMemory(device_,staging.memory);
@@ -203,28 +207,27 @@ void Renderer::PublishResidency(VkCommandBuffer cmd){
     residency_.Published();
 }
 void Renderer::CreateDescriptors(){
-    std::array<VkDescriptorSetLayoutBinding,18> bindings{};
+    std::array<VkDescriptorSetLayoutBinding,19> bindings{};
     for(uint32_t i=0;i<bindings.size();++i){
         auto& b=bindings[i];b.binding=i;b.descriptorCount=1;
-        b.descriptorType=i==9?VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:(i==10?VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:(i==17?VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR:VK_DESCRIPTOR_TYPE_STORAGE_BUFFER));
+        b.descriptorType=i==9?VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:(i==10?VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         b.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT;
-        if(i==0||i==2||i==4||i==5||i==6||i==10||i==11||i==12||i==17)b.stageFlags|=VK_SHADER_STAGE_FRAGMENT_BIT;
+        if(i==0||i==2||i==4||i==5||i==6||i==10||i==11||i==12)b.stageFlags|=VK_SHADER_STAGE_FRAGMENT_BIT;
         if(i==9)b.stageFlags|=VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT;
-        if(i==17)b.stageFlags=VK_SHADER_STAGE_FRAGMENT_BIT;
     }
     VkDescriptorSetLayoutCreateInfo lc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};lc.bindingCount=uint32_t(bindings.size());lc.pBindings=bindings.data();
     Vk(vkCreateDescriptorSetLayout(device_,&lc,nullptr,&setLayout_),"Forest descriptor layout");
-    const VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,15},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1},{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,1}};
-    VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};pc.maxSets=1;pc.poolSizeCount=4;pc.pPoolSizes=sizes;
+    const VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,17},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1}};
+    VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};pc.maxSets=1;pc.poolSizeCount=3;pc.pPoolSizes=sizes;
     Vk(vkCreateDescriptorPool(device_,&pc,nullptr,&pool_),"Forest descriptor pool");
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};ai.descriptorPool=pool_;ai.descriptorSetCount=1;ai.pSetLayouts=&setLayout_;
     Vk(vkAllocateDescriptorSets(device_,&ai,&set_),"Forest descriptor set");
-    std::array<VkDescriptorBufferInfo,18> info{};
-    std::array<VkWriteDescriptorSet,18> writes{};
-    for(uint32_t i=0;i<17;++i){
+    std::array<VkDescriptorBufferInfo,19> info{};
+    std::array<VkWriteDescriptorSet,19> writes{};
+    for(uint32_t i=0;i<19;++i){
         if(i==10)continue;
         const auto slot=i>10?i-1:i;
-        const auto& buffer=i==16?blasAddresses_:buffers_[slot];
+        const auto& buffer=i==18?ptlasOps_:(i==17?previousBlas_:(i==16?blasAddresses_:buffers_[slot]));
         info[i]={buffer.buffer,0,buffer.size};
         writes[i]={VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};writes[i].dstSet=set_;writes[i].dstBinding=i;writes[i].descriptorCount=1;
         writes[i].descriptorType=bindings[i].descriptorType;writes[i].pBufferInfo=&info[i];
@@ -232,9 +235,6 @@ void Renderer::CreateDescriptors(){
     VkDescriptorImageInfo image{sampler_,textureView_,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
     writes[10]={VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};writes[10].dstSet=set_;writes[10].dstBinding=10;writes[10].descriptorCount=1;
     writes[10].descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;writes[10].pImageInfo=&image;
-    VkWriteDescriptorSetAccelerationStructureKHR acceleration{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
-    acceleration.accelerationStructureCount=1;acceleration.pAccelerationStructures=&tlas_;
-    writes[17]={VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};writes[17].pNext=&acceleration;writes[17].dstSet=set_;writes[17].dstBinding=17;writes[17].descriptorCount=1;writes[17].descriptorType=VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
     vkUpdateDescriptorSets(device_,uint32_t(writes.size()),writes.data(),0,nullptr);
     const VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(uint32_t)};
     VkPipelineLayoutCreateInfo layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};layout.setLayoutCount=1;layout.pSetLayouts=&setLayout_;
@@ -256,7 +256,7 @@ VkPipeline Renderer::Compute(const wchar_t* path){
     vkDestroyShaderModule(device_,module,nullptr);return pipeline;
 }
 void Renderer::CreatePipelines(VkRenderPass pass){
-    select_=Compute(L"shaders/forest_select.comp.spv");assign_=Compute(L"shaders/forest_assign_blas.comp.spv");
+    select_=Compute(L"shaders/forest_select.comp.spv");assign_=Compute(L"shaders/forest_assign_blas.comp.spv");ptlasFinalize_=Compute(L"shaders/forest_ptlas_finalize.comp.spv");
     auto vertex=Shader(L"shaders/forest_ray.vert.spv"),fragment=Shader(L"shaders/forest_ray.frag.spv");
     VkPipelineShaderStageCreateInfo stages[2]{};
     stages[0].sType=stages[1].sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -282,6 +282,8 @@ void Renderer::Update(const XRFrame& frame){
     for(uint32_t i=0;i<2;++i){f.vp[i]=frame.vp[i];f.eyes[i]=frame.eyePixels[i];}
     f.counts[0]=header_.instanceCount;f.counts[1]=header_.geometryCount;f.counts[2]=uint32_t(blasVariants_.size());
     f.params[0]=2.f; f.params[1]=float(header_.speciesCount);f.params[2]=frame.input.farClipMeters; // projected error in pixels; a quality setting, not a distance ring.
+    f.counts[3]=ptlasBuilt_?0u:1u;
+    f.ptlas[0]=uint32_t(tlasAddress_);f.ptlas[1]=uint32_t(tlasAddress_>>32);
     std::memcpy(frameMap_,&f,sizeof(f));
 }
 void Renderer::Select(VkCommandBuffer cmd){
@@ -293,8 +295,21 @@ void Renderer::Select(VkCommandBuffer cmd){
     vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,select_);
     vkCmdDispatch(cmd,(header_.instanceCount+127)/128,1,1);
     Barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+    // Prepare one indirect operation. The initial write uses all instances;
+    // subsequent UPDATE_INSTANCE arguments are compacted on the device.
+    struct Operations {VkBuildPartitionedAccelerationStructureIndirectCommandNV op;uint32_t count,pad;};
+    static_assert(sizeof(Operations)==32&&offsetof(Operations,count)==24);
+    Operations ops{};
+    ops.op.opType=ptlasBuilt_?VK_PARTITIONED_ACCELERATION_STRUCTURE_OP_TYPE_UPDATE_INSTANCE_NV:VK_PARTITIONED_ACCELERATION_STRUCTURE_OP_TYPE_WRITE_INSTANCE_NV;
+    ops.op.argCount=ptlasBuilt_?0u:header_.instanceCount;
+    ops.op.argData={buffers_[7].address,ptlasBuilt_?sizeof(VkPartitionedAccelerationStructureUpdateInstanceDataNV):sizeof(VkPartitionedAccelerationStructureWriteInstanceDataNV)};
+    ops.count=1;
+    vkCmdUpdateBuffer(cmd,ptlasOps_.buffer,0,sizeof(ops),&ops);
+    Barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
     vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,assign_);
     vkCmdDispatch(cmd,(header_.instanceCount+127)/128,1,1);
+    Barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+    vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,ptlasFinalize_);vkCmdDispatch(cmd,1,1,1);
     BuildTlas(cmd);
 }
 void Renderer::Draw(VkCommandBuffer cmd,uint32_t eye){
@@ -304,14 +319,17 @@ void Renderer::Draw(VkCommandBuffer cmd,uint32_t eye){
     vkCmdDraw(cmd,3,1,0,0);
 }
 void Renderer::ReadStatus(VkCommandBuffer cmd){
-    Barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT);
+    Barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT);
     VkBufferCopy copy{0,0,sizeof(Status)};vkCmdCopyBuffer(cmd,buffers_[8].buffer,readback_.buffer,1,&copy);
     const VkBufferCopy blasDemand{0,sizeof(Status),buffers_[14].size};vkCmdCopyBuffer(cmd,buffers_[14].buffer,readback_.buffer,1,&blasDemand);
+    const VkBufferCopy updated{28,sizeof(Status)+buffers_[14].size,sizeof(uint32_t)};vkCmdCopyBuffer(cmd,ptlasOps_.buffer,readback_.buffer,1,&updated);
     Barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_HOST_READ_BIT);
 }
 void Renderer::CheckStatus(){
     Status s{};std::memcpy(&s,statusMap_,sizeof(s));
     selectedClusters_=s.count;
+    std::memcpy(&ptlasUpdates_,static_cast<const char*>(statusMap_)+sizeof(Status)+buffers_[14].size,sizeof(uint32_t));
+    ReleaseRetired();
     if(s.overflow)Fail("Forest TLAS cluster reference counter overflow");
     // Existing render fence has completed. Requests are acted upon only for
     // the next frame, after the previous resident cut is no longer in use.
@@ -324,11 +342,12 @@ void Renderer::CheckStatus(){
 }
 VkDeviceSize Renderer::ResidentBytes()const{
     VkDeviceSize bytes=imageAllocation_+clasAllocation_+clasAddresses_.allocated+clasSizes_.allocated+clasScratch_.allocated+
-        blasAllocation_+blasRefs_.allocated+blasAddresses_.allocated+blasSizes_.allocated+blasScratch_.allocated+tlasStorage_.allocated+tlasScratch_.allocated;
-    for(uint32_t i=0;i<buffers_.size();++i)if(i!=9)bytes+=buffers_[i].allocated;return bytes;
+        blasAllocation_+blasRefs_.allocated+blasAddresses_.allocated+blasSizes_.allocated+blasScratch_.allocated+tlasStorage_.allocated+tlasScratch_.allocated+previousBlas_.allocated+ptlasOps_.allocated;
+    for(uint32_t i=0;i<buffers_.size();++i)if(i!=9)bytes+=buffers_[i].allocated;
+    for(const auto& b:retiredBlas_)bytes+=b.allocated;for(const auto& b:retiredClas_)bytes+=b.allocated;return bytes;
 }
 Renderer::~Renderer(){
-    if(draw_)vkDestroyPipeline(device_,draw_,nullptr);if(select_)vkDestroyPipeline(device_,select_,nullptr);if(assign_)vkDestroyPipeline(device_,assign_,nullptr);
+    if(draw_)vkDestroyPipeline(device_,draw_,nullptr);if(select_)vkDestroyPipeline(device_,select_,nullptr);if(assign_)vkDestroyPipeline(device_,assign_,nullptr);if(ptlasFinalize_)vkDestroyPipeline(device_,ptlasFinalize_,nullptr);
     if(layout_)vkDestroyPipelineLayout(device_,layout_,nullptr);if(pool_)vkDestroyDescriptorPool(device_,pool_,nullptr);if(setLayout_)vkDestroyDescriptorSetLayout(device_,setLayout_,nullptr);
     if(sampler_)vkDestroySampler(device_,sampler_,nullptr);if(textureView_)vkDestroyImageView(device_,textureView_,nullptr);
     if(texture_)vkDestroyImage(device_,texture_,nullptr);if(textureMemory_)vkFreeMemory(device_,textureMemory_,nullptr);

@@ -1,6 +1,7 @@
 #include "ForestRenderer.h"
 #include <cstring>
-#include <limits>
+#include <cmath>
+#include <cstddef>
 
 namespace OASIS::Forest {
 namespace {
@@ -11,48 +12,58 @@ void Barrier(VkCommandBuffer cmd,VkPipelineStageFlags src,VkPipelineStageFlags d
     VkMemoryBarrier m{VK_STRUCTURE_TYPE_MEMORY_BARRIER};m.srcAccessMask=from;m.dstAccessMask=to;
     vkCmdPipelineBarrier(cmd,src,dst,0,1,&m,0,nullptr,0,nullptr);
 }
-VkAccelerationStructureGeometryKHR GeometryInstances(VkDeviceAddress address){
-    VkAccelerationStructureGeometryKHR geom{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
-    geom.geometryType=VK_GEOMETRY_TYPE_INSTANCES_KHR;
-    geom.geometry.instances={VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR};
-    geom.geometry.instances.arrayOfPointers=VK_FALSE;geom.geometry.instances.data.deviceAddress=address;
-    return geom;
+VkDeviceAddress Align(VkDeviceAddress a){return (a+255u)&~VkDeviceAddress(255u);}
 }
-VkAccelerationStructureBuildGeometryInfoKHR BuildInfo(const VkAccelerationStructureGeometryKHR& geom){
-    VkAccelerationStructureBuildGeometryInfoKHR info{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
-    info.type=VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
-    info.flags=VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR;
-    info.mode=VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
-    info.geometryCount=1;info.pGeometries=&geom;return info;
-}
-}
-void Renderer::InitTlas(std::span<const Geometry> geometries){
-    // NVIDIA vk_lod_clusters: classify shared BLAS, assign their device
-    // addresses into VkAccelerationStructureInstanceKHR, then build the TLAS.
-    // This stage uses the conventional KHR TLAS; partitioned TLAS comes next.
-    static_assert(sizeof(VkAccelerationStructureInstanceKHR)==64);
-    createAs_=Proc<PFN_vkCreateAccelerationStructureKHR>(device_,"vkCreateAccelerationStructureKHR");
-    destroyAs_=Proc<PFN_vkDestroyAccelerationStructureKHR>(device_,"vkDestroyAccelerationStructureKHR");
-    getAsSizes_=Proc<PFN_vkGetAccelerationStructureBuildSizesKHR>(device_,"vkGetAccelerationStructureBuildSizesKHR");
-    buildAs_=Proc<PFN_vkCmdBuildAccelerationStructuresKHR>(device_,"vkCmdBuildAccelerationStructuresKHR");
-    VkPhysicalDeviceAccelerationStructurePropertiesKHR p{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
+void Renderer::InitTlas(std::span<const Geometry> geometries,std::span<Instance> instances){
+    // NVIDIA vk_lod_clusters docs/partitions_and_ptlas.md and
+    // src/partitioned_acceleration_structures.cpp, 5da505b45074243de8656f8f05ae63b64cec2211.
+    // Derived spatial grid; membership is fixed for this static forest.
+    static_assert(sizeof(VkPartitionedAccelerationStructureWriteInstanceDataNV)==104);
+    static_assert(offsetof(VkPartitionedAccelerationStructureWriteInstanceDataNV,explicitAABB)==48);
+    static_assert(offsetof(VkPartitionedAccelerationStructureWriteInstanceDataNV,instanceID)==72);
+    static_assert(offsetof(VkPartitionedAccelerationStructureWriteInstanceDataNV,partitionIndex)==92);
+    static_assert(offsetof(VkPartitionedAccelerationStructureWriteInstanceDataNV,accelerationStructure)==96);
+    static_assert(sizeof(VkPartitionedAccelerationStructureUpdateInstanceDataNV)==16);
+    static_assert(offsetof(VkPartitionedAccelerationStructureUpdateInstanceDataNV,accelerationStructure)==8);
+    static_assert(sizeof(VkBuildPartitionedAccelerationStructureIndirectCommandNV)==24);
+    auto getSizes=Proc<PFN_vkGetPartitionedAccelerationStructuresBuildSizesNV>(device_,"vkGetPartitionedAccelerationStructuresBuildSizesNV");
+    buildPtlas_=Proc<PFN_vkCmdBuildPartitionedAccelerationStructuresNV>(device_,"vkCmdBuildPartitionedAccelerationStructuresNV");
+    VkPhysicalDevicePartitionedAccelerationStructurePropertiesNV p{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PARTITIONED_ACCELERATION_STRUCTURE_PROPERTIES_NV};
     VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};props.pNext=&p;
     vkGetPhysicalDeviceProperties2(xr_.PhysicalDevice(),&props);
-    if(header_.instanceCount>p.maxInstanceCount||header_.instanceCount>0x1000000u)Fail("Forest TLAS instance limit");
-    if(!p.minAccelerationStructureScratchOffsetAlignment||buffers_[7].address%16)Fail("Forest TLAS address alignment");
-    auto geom=GeometryInstances(buffers_[7].address);auto info=BuildInfo(geom);
+    if(!p.maxPartitionCount||header_.instanceCount>0x1000000u)Fail("Forest PTLAS instance/partition limit");
+    constexpr uint32_t target=1024;
+    const uint32_t limit=uint32_t(std::sqrt(double(p.maxPartitionCount)));
+    const uint32_t side=std::max(1u,std::min(limit,uint32_t(std::ceil(std::sqrt(double(instances.size())/target)))));
+    std::vector<uint32_t> counts(size_t(side)*side,0u);
+    for(auto& i:instances){
+        auto cell=[&](float v){return uint32_t(std::clamp(int((v+5000.f)*(float(side)/10000.f)),0,int(side)-1));};
+        i.pad[0]=cell(i.z)*side+cell(i.x);++counts[i.pad[0]];
+    }
+    std::vector<uint32_t> remap(counts.size(),Invalid);
+    uint32_t largest=0;
+    for(uint32_t i=0;i<counts.size();++i)if(counts[i]){
+        remap[i]=partitionCount_++;largest=std::max(largest,counts[i]);
+    }
+    for(auto& i:instances)i.pad[0]=remap[i.pad[0]];
+    ptlasInput_.flags=VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+    ptlasInput_.instanceCount=header_.instanceCount;
+    ptlasInput_.partitionCount=partitionCount_;
+    ptlasInput_.maxInstancePerPartitionCount=largest;
+    ptlasInput_.maxInstanceInGlobalPartitionCount=0;
     VkAccelerationStructureBuildSizesInfoKHR sizes{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
-    getAsSizes_(device_,VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,&info,&header_.instanceCount,&sizes);
-    if(!sizes.accelerationStructureSize)Fail("Forest TLAS size unavailable");
+    getSizes(device_,&ptlasInput_,&sizes);
+    if(!sizes.accelerationStructureSize)Fail("Forest PTLAS size unavailable");
     constexpr auto local=VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     constexpr auto address=VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-    tlasStorage_=Create(sizes.accelerationStructureSize,address|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,local);
-    VkAccelerationStructureCreateInfoKHR ci{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};
-    ci.buffer=tlasStorage_.buffer;ci.size=sizes.accelerationStructureSize;ci.type=VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
-    Vk(createAs_(device_,&ci,nullptr,&tlas_),"Forest TLAS create");
-    const auto alignment=VkDeviceSize(p.minAccelerationStructureScratchOffsetAlignment);
-    tlasScratch_=Create(std::max<VkDeviceSize>(1,sizes.buildScratchSize)+alignment-1,address|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,local);
-    tlasScratchAddress_=(tlasScratch_.address+alignment-1)/alignment*alignment;
+    constexpr auto storage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    constexpr auto transfer=VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    tlasStorage_=Create(sizes.accelerationStructureSize+255,address|storage|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,local);
+    tlasScratch_=Create(std::max<VkDeviceSize>({1,sizes.buildScratchSize,sizes.updateScratchSize})+255,address|storage,local);
+    tlasAddress_=Align(tlasStorage_.address);tlasScratchAddress_=Align(tlasScratch_.address);
+    previousBlas_=Create(VkDeviceSize(header_.instanceCount)*sizeof(VkDeviceAddress),storage,local);
+    ptlasOps_=Create(32,address|storage|transfer|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,local);
+    if(buffers_[7].address%8||ptlasOps_.address%8)Fail("Forest PTLAS argument alignment");
     // Cluster IDs identify the global Cluster record. The owning group maps
     // to its original material; preserve masked foliage in candidate tests.
     std::vector<uint32_t> groupGeometry(header_.groupCount,Invalid);
@@ -67,23 +78,29 @@ void Renderer::InitTlas(std::span<const Geometry> geometries){
     requests_.resize(header_.groupCount);
 }
 void Renderer::BuildTlas(VkCommandBuffer cmd){
-    // The assignment pass produces the entire instance table on the GPU.
-    // BLAS and CLAS writes and the instance table must all precede the build.
-    Barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+    // All instance changes are GPU-generated. The old PTLAS is the source
+    // after the initial build; no full rewrite of stable instances.
+    Barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT|VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
         VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
-        VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
-        VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR|VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR|VK_ACCESS_SHADER_READ_BIT);
-    auto geom=GeometryInstances(buffers_[7].address);auto info=BuildInfo(geom);
-    info.dstAccelerationStructure=tlas_;info.scratchData.deviceAddress=tlasScratchAddress_;
-    VkAccelerationStructureBuildRangeInfoKHR range{};range.primitiveCount=header_.instanceCount;
-    const VkAccelerationStructureBuildRangeInfoKHR* ranges[]={&range};
-    buildAs_(cmd,1,&info,ranges);
+        VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+        VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR|VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR|VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
+    VkBuildPartitionedAccelerationStructureInfoNV info{VK_STRUCTURE_TYPE_BUILD_PARTITIONED_ACCELERATION_STRUCTURE_INFO_NV};
+    info.input=ptlasInput_;info.srcAccelerationStructureData=ptlasBuilt_?tlasAddress_:0;
+    info.dstAccelerationStructureData=tlasAddress_;info.scratchData=tlasScratchAddress_;
+    info.srcInfos=ptlasOps_.address;info.srcInfosCount=ptlasOps_.address+24;
+    buildPtlas_(cmd,&info);
     Barrier(cmd,VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
         VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR|VK_ACCESS_SHADER_READ_BIT);
-    ++tlasBuilds_;
+    ptlasBuilt_=true;++tlasBuilds_;
+}
+void Renderer::ReleaseRetired(){
+    // Previous PTLAS contents can still reference old BLAS/CLAS during the
+    // incremental update. Keep their allocations until the update + trace fence.
+    for(auto& b:retiredBlas_)Destroy(b);retiredBlas_.clear();
+    for(auto& b:retiredClas_)Destroy(b);retiredClas_.clear();
 }
 void Renderer::DestroyTlas(){
-    if(tlas_)destroyAs_(device_,tlas_,nullptr);tlas_=VK_NULL_HANDLE;
-    Destroy(tlasStorage_);Destroy(tlasScratch_);
+    Destroy(tlasStorage_);Destroy(tlasScratch_);Destroy(previousBlas_);Destroy(ptlasOps_);
+    ReleaseRetired();
 }
 }
