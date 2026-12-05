@@ -26,7 +26,7 @@ bool ForestTelemetry::Observe(const XRFrame& f,const RenderMeasurement& m,const 
     if(!start_){start_=windowStart_=last_=now;current_.presence=presence;return false;}
     const bool changed=current_.presence!=presence;
     if(changed){
-        // Keep measurements from the four presence configurations apart.
+        // Keep measurements from different presence configurations apart.
         CloseWindow(last_);
         current_.presence=presence;
         display_={};
@@ -39,7 +39,7 @@ bool ForestTelemetry::Observe(const XRFrame& f,const RenderMeasurement& m,const 
     }
     if(f.submitted){
         ++current_.submitted;current_.cpuSum+=m.recordMs;current_.cpuPeak=std::max(current_.cpuPeak,m.recordMs);
-        current_.oasisTriangles=m.oasisTriangles;
+        current_.oasisTriangles=m.oasisTriangles;current_.groundTriangles=m.groundTriangles;
         current_.clusters=m.selected;current_.clusterPeak=std::max(current_.clusterPeak,m.selected);
         current_.residentGroups=m.residentGroups;current_.loadedGroups+=m.loadedGroups;current_.unloadedGroups+=m.unloadedGroups;
         current_.residentPayloadBytes=m.residentPayloadBytes;current_.uploadedGroupBytes+=m.uploadedGroupBytes;
@@ -50,6 +50,13 @@ bool ForestTelemetry::Observe(const XRFrame& f,const RenderMeasurement& m,const 
         if(m.gpuMs>=0&&m.selectMs>=0){
             ++current_.timed;current_.gpuSum+=m.gpuMs;current_.selectSum+=m.selectMs;
             current_.gpuPeak=std::max(current_.gpuPeak,m.gpuMs);current_.selectPeak=std::max(current_.selectPeak,m.selectMs);
+            if(m.curveChanged)current_.switchGpu=m.gpuMs;
+            else{
+                current_.lastGpu=m.gpuMs;
+                current_.lastSelect=m.selectMs;
+                current_.timedPosition=current_.position;
+                current_.timedForward=f.viewForward;
+            }
         }
     }
     if(now-windowStart_>=1.){CloseWindow(now);return true;}return changed;
@@ -77,6 +84,16 @@ ForestTelemetry::Text ForestTelemetry::Lines()const{
     line(6,"RES %u/%u",s.residentGroups,groups_);
     return out;
 }
+ForestTelemetry::Text ForestTelemetry::CurvatureLines()const{
+    Text out{};
+    const auto& s=display_;
+    if(s.lastGpu>=0.f){
+        std::snprintf(out[3].data(),out[3].size(),"GPU %.2F MS (IMAGE)",double(s.lastGpu));
+        std::snprintf(out[4].data(),out[4].size(),"SEL %.2F MS",double(s.lastSelect));
+        std::snprintf(out[5].data(),out[5].size(),"SOL %u TRI/OEIL",s.groundTriangles);
+    }else std::snprintf(out[3].data(),out[3].size(),"GPU - MS (IMAGE)");
+    return out;
+}
 void ForestTelemetry::Save(){
     if(saved_)return;saved_=true;
     if(current_.frames&&last_>windowStart_)CloseWindow(last_);
@@ -92,13 +109,15 @@ void ForestTelemetry::Save(){
         std::ofstream file(folder/name,std::ios::binary|std::ios::trunc);
         if(!file)throw std::runtime_error("telemetry log open");
         file.imbue(std::locale::classic());file<<std::fixed<<std::setprecision(3);
-        file<<"elapsed_s,window_s,xr_frames,requested_frames,submitted_frames,missed_requested_frames,submitted_fps,xr_hz,cpu_record_mean_ms,cpu_record_peak_ms,gpu_timed_frames,gpu_mean_ms,gpu_peak_ms,selection_mean_ms,selection_peak_ms,cluster_refs_last,cluster_refs_peak,x_m,y_m,z_m,population,asset_clusters,asset_groups,forest_device_allocation_bytes,resident_groups,loaded_groups,unloaded_groups,resident_payload_bytes,uploaded_group_bytes,resident_clas,built_clas,clas_allocation_bytes,clas_used_bytes,clas_virtual_bytes,resident_blas,built_blas,blas_allocation_bytes,tlas_instances,tlas_builds,tlas_allocation_bytes,ptlas_partitions,ptlas_updated_instances,resident_merged_blas,built_merged_blas,active_partitions_last,active_instances_last,hit_groups_last,hit_eligible_groups_last,forest_enabled,oasis_enabled,oasis_triangles_per_eye,curvature_enabled\n";
+        file<<"elapsed_s,window_s,xr_frames,requested_frames,submitted_frames,missed_requested_frames,submitted_fps,xr_hz,cpu_record_mean_ms,cpu_record_peak_ms,gpu_timed_frames,gpu_mean_ms,gpu_peak_ms,selection_mean_ms,selection_peak_ms,cluster_refs_last,cluster_refs_peak,x_m,y_m,z_m,population,asset_clusters,asset_groups,forest_device_allocation_bytes,resident_groups,loaded_groups,unloaded_groups,resident_payload_bytes,uploaded_group_bytes,resident_clas,built_clas,clas_allocation_bytes,clas_used_bytes,clas_virtual_bytes,resident_blas,built_blas,blas_allocation_bytes,tlas_instances,tlas_builds,tlas_allocation_bytes,ptlas_partitions,ptlas_updated_instances,resident_merged_blas,built_merged_blas,active_partitions_last,active_instances_last,hit_groups_last,hit_eligible_groups_last,forest_enabled,oasis_enabled,oasis_triangles_per_eye,curvature_enabled,ground_triangles_per_eye,gpu_last_ms,selection_last_ms,curve_switch_gpu_ms,gpu_view_x_m,gpu_view_y_m,gpu_view_z_m,gpu_view_forward_x,gpu_view_forward_y,gpu_view_forward_z\n";
         for(const auto& s:records_){
             file<<s.elapsed<<','<<s.duration<<','<<s.frames<<','<<s.requested<<','<<s.submitted<<','<<(s.requested-s.submitted)<<','<<s.submitted/s.duration<<','<<s.xrHz<<','
                 <<(s.submitted?s.cpuSum/s.submitted:-1.)<<','<<(s.submitted?s.cpuPeak:-1.f)<<','<<s.timed<<','
                 <<(s.timed?s.gpuSum/s.timed:-1.)<<','<<(s.timed?s.gpuPeak:-1.f)<<','<<(s.timed?s.selectSum/s.timed:-1.)<<','<<(s.timed?s.selectPeak:-1.f)<<','
                 <<s.clusters<<','<<s.clusterPeak<<','<<s.position.x<<','<<s.position.y<<','<<s.position.z<<','<<population_<<','<<assetClusters_<<','<<groups_<<','<<s.deviceAllocationBytes<<','<<s.residentGroups<<','<<s.loadedGroups<<','<<s.unloadedGroups<<','<<s.residentPayloadBytes<<','<<s.uploadedGroupBytes<<','<<s.residentClas<<','<<s.builtClas<<','<<s.clasAllocationBytes<<','<<s.clasUsedBytes<<','<<s.clasVirtualBytes<<','<<s.residentBlas<<','<<s.builtBlas<<','<<s.blasAllocationBytes<<','<<s.tlasInstances<<','<<s.tlasBuilds<<','<<s.tlasAllocationBytes<<','<<s.partitions<<','<<s.ptlasUpdates<<','<<s.residentMerged<<','<<s.builtMerged<<','<<s.activePartitions<<','<<s.activeInstances<<','<<s.hitGroups<<','<<s.hitEligibleGroups<<','
-                <<s.presence.Has(SceneSet::Forest)<<','<<s.presence.Has(SceneSet::Oasis)<<','<<s.oasisTriangles<<','<<s.presence.Has(SceneSet::Curvature)<<'\n';
+                <<s.presence.Has(SceneSet::Forest)<<','<<s.presence.Has(SceneSet::Oasis)<<','<<s.oasisTriangles<<','<<s.presence.Has(SceneSet::Curvature)<<','<<s.groundTriangles<<','<<s.lastGpu<<','<<s.lastSelect<<','<<s.switchGpu<<','
+                <<s.timedPosition.x<<','<<s.timedPosition.y<<','<<s.timedPosition.z<<','
+                <<s.timedForward.x<<','<<s.timedForward.y<<','<<s.timedForward.z<<'\n';
         }
         file.close();if(!file)throw std::runtime_error("telemetry log write");
     }catch(const std::exception&){OutputDebugStringA("OASIS: forest telemetry could not be saved\n");}

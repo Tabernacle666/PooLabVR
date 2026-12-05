@@ -529,9 +529,14 @@ void VulkanRenderer::UpdateTool(const PresenceMenu& menu){
             auto& row=lines[i-first+1];
             std::snprintf(row.data(),row.size(),"%c %-8s %s",menu.Selected()==i?'>':' ',SceneSetLabels[i],menu.Presence().enabled[i]?"ON":"OFF");
         }
-        lines[3]=performance[1];
-        lines[4]=performance[2];
-        lines[5]=performance[7];
+        if(menu.Selected()==size_t(SceneSet::Curvature)){
+            const auto sample=telemetry_.CurvatureLines();
+            for(size_t row=3;row<=5;++row)lines[row]=sample[row];
+        }else{
+            lines[3]=performance[1];
+            lines[4]=performance[2];
+            lines[5]=performance[7];
+        }
         label(6,"STICK HAUT/BAS");
         label(7,"RT CHANGER  A RETOUR");
     }else{
@@ -615,6 +620,7 @@ void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence){
     const double start=QpcNowSeconds();
     const bool forest=presence.Has(SceneSet::Forest),oasis=presence.Has(SceneSet::Oasis);
     const bool curved=presence.Has(SceneSet::Curvature);
+    const bool curveChanged=curved!=curvedWasDrawn_;
     struct CampusDraw { Range solid,glass; float y{}; };
     std::array<CampusDraw,Campus::Sites.size()> buildings{};
     const auto head=f.input.head.p;
@@ -651,7 +657,7 @@ void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence){
         vkCmdResetQueryPool(command_,timestamps_,0,3);
         vkCmdWriteTimestamp(command_,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,timestamps_,0);
     }
-    if(forest)forest_->Select(command_,f,!forestWasDrawn_||curved!=curvedWasDrawn_,curved);
+    if(forest)forest_->Select(command_,f,!forestWasDrawn_||curveChanged,curved);
     if(timestamps_)vkCmdWriteTimestamp(command_,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps_,1);
     const VkDeviceSize offset=0;
     vkCmdBindVertexBuffers(command_,0,1,&geometry_,&offset);vkCmdBindIndexBuffer(command_,geometry_,indexOffset_,VK_INDEX_TYPE_UINT32);
@@ -706,6 +712,8 @@ void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence){
     if(captureRequested_){captureRequested_=false;captureReady_=true;}
     CollectForestMeasurement(forest);
     measurement_.oasisTriangles=oasisTriangles;
+    measurement_.groundTriangles=ground_[curved].count/3;
+    measurement_.curveChanged=curveChanged;
     ReadTiming();
     if(!forest&&measurement_.selectMs>=0.f)measurement_.selectMs=0.f;
     forestWasDrawn_=forest;curvedWasDrawn_=curved;f.submitted=true;

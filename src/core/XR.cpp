@@ -321,6 +321,7 @@ void XR::LocateLate(XRFrame& f){
         XMStoreFloat4x4(&f.vp[i],XMMatrixInverse(nullptr,eye)*projection);
         const auto pose=FromMatrix(eye);const float pixels=std::max(float(width_)*XMVectorGetX(projection.r[0]),float(height_)*XMVectorGetY(projection.r[1]))*.5f;
         f.eyePixels[i]={pose.p.x,pose.p.y,pose.p.z,pixels};
+        if(i==0)XMStoreFloat3(&f.viewForward,eye.r[2]);
     }
 }
 void XR::EndFrame(const XRFrame& f){

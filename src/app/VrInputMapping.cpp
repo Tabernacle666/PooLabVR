@@ -26,17 +26,26 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     }
     const bool menu=input.Pressed(a.quit);
     if(menu&&menuTime_&&input.targetDisplayTime-menuTime_<450000000ll)return true;
-    const auto turn=input.Vector(a.turn);
+    auto turn=input.Vector(a.turn);
     const auto previous=presence_.Presence();
     presence_.Update(input.Pressed(a.toolPage,1u),turn.y,input.Pressed(a.toolChange,1u));
+    if(presence_.Open())turn.x=0.f;
     const bool curved=presence_.Presence().Has(SceneSet::Curvature);
     const bool curveChanged=curved!=previous.Has(SceneSet::Curvature);
     if(menu)menuTime_=input.targetDisplayTime;
-    if(menu||curveChanged){
+    if(menu){
         lastHead_=Campus::SpawnHead;
         lastHead_.y+=Campus::GroundY(lastHead_.x,lastHead_.z,curved);
         anchorPending_=true;posture_=0;freeFlight_=false;heightOffset_=0.f;
         climbing_.ReleaseForRespawn();
+    }
+    if(curveChanged){
+        // The supporting tree can move vertically when the datum changes.
+        // Hold the camera in place instead of pulling it along with a grip.
+        if(climbing_.Active()){
+            freeFlight_=true;
+            climbing_.ReleaseForRespawn();
+        }else climbing_.ClearPreview();
         climbing_.SetCurvature(curved);
     }
     const bool recenter=input.Pressed(a.recenter);
