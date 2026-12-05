@@ -102,7 +102,7 @@ void StoreTexture(Data& data,const Source& s){
         }
         data.textures.insert(data.textures.end(),stored.begin(),stored.end());
         if(dim==1)break;
-        const auto next=dim/2;std::vector<uint8_t> small(next*next*4);
+        const auto next=dim/2;std::vector<uint8_t> mipPixels(next*next*4);
         for(uint32_t y=0;y<next;++y)for(uint32_t x=0;x<next;++x){
             float sum[4]{},weight=0.f;
             for(uint32_t dy=0;dy<2;++dy)for(uint32_t dx=0;dx<2;++dx){
@@ -112,10 +112,10 @@ void StoreTexture(Data& data,const Source& s){
                 sum[3]+=level[i+3];
             }
             const auto i=(y*next+x)*4;
-            for(int k=0;k<3;++k)small[i+k]=uint8_t(std::clamp(std::pow(sum[k]/std::max(weight,1e-6f),1.f/2.2f)*255.f,0.f,255.f));
-            small[i+3]=uint8_t(sum[3]*.25f+.5f);
+            for(int k=0;k<3;++k)mipPixels[i+k]=uint8_t(std::clamp(std::pow(sum[k]/std::max(weight,1e-6f),1.f/2.2f)*255.f,0.f,255.f));
+            mipPixels[i+3]=uint8_t(sum[3]*.25f+.5f);
         }
-        level=std::move(small);
+        level=std::move(mipPixels);
     }
 }
 void Transform(float* out,const float* p,const float* m){
