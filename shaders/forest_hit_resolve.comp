@@ -3,23 +3,31 @@
 #include "forest_io.glsl"
 #include "forest_hits.glsl"
 layout(local_size_x=128) in;
-layout(set=0,binding=24,std430) buffer History {uvec2 history[];};
+layout(set=0,binding=24,std430) buffer History {uvec4 history[];};
 layout(set=0,binding=25,std430) readonly buffer Links {uint links[];};
 layout(set=0,binding=26,std430) writeonly buffer Demand {uint eligible[];};
-bool recent(uvec2 hit){return hit.x!=0u&&frame.ptlas.w-hit.x<=32u;}
+bool recent(uvec4 hit){return hit.x!=0u&&frame.ptlas.w-hit.x<=32u;}
 void main(){
     uint g=gl_GlobalInvocationID.x,n=uint(hitGroups.length());if(g>=n)return;
-    uvec2 newest=history[n+g];
-    bool loaded=residentGroups[g].x!=INVALID;
+    uvec4 newest=history[n+g];
     uint start=links[g*2u],count=links[g*2u+1u];
-    bool keep=count==0u||recent(newest);
-    // A missing group's parent must have been reached by a ray. Descend
-    // only one resident transition per streaming round trip. All parent
-    // dependencies are still enforced by Residency::Advance.
-    if(!loaded)for(uint j=0u;j<count;++j){
+    bool loaded=residentGroups[g].x!=INVALID;
+    float width=recent(newest)?uintBitsToFloat(newest.z):3.402823e38;
+    // A group below the rendered cut cannot receive direct hits yet.
+    // Propagate demand from its resident overlapping coarser groups.
+    // A resident group without its own recent hit gets the same grace
+    // during the transition from a newly loaded cut.
+    if(!loaded||!recent(newest))for(uint j=0u;j<count;++j){
         uint parent=links[start+j];
-        if(residentGroups[parent].x!=INVALID&&recent(history[n+parent]))keep=true;
+        uvec4 h=history[n+parent];
+        if(residentGroups[parent].x!=INVALID&&recent(h))
+            width=min(width,uintBitsToFloat(h.z));
     }
+    // NVIDIA streamingDemandsFiner: open a group only when the accepted
+    // object-space cone is narrower than its simplification error.
+    // The independent camera error test is still required by the caller.
+    // Root groups are never clamped (there must always be a complete cut).
+    bool keep=count==0u||width<hitGroups[g].error;
     history[g]=newest;
     eligible[g]=(keep?1u:0u)|(hitSamples[g]!=INVALID?2u:0u);
 }

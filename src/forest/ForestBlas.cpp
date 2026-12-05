@@ -159,22 +159,23 @@ void Renderer::RetireBlas(VkCommandBuffer cmd){
     }
 }
 void Renderer::RefreshMergedCuts(VkCommandBuffer cmd){
-    // Same cut as NVIDIA traversal_blas_merging.comp.glsl: among ALL
-    // resident groups append original clusters or clusters whose finer
-    // generating group is absent. The residency table guarantees the
-    // complete coarser closure. No camera-specific holes or duplicate layers.
+    // NVIDIA continuous merged cut, clamped by cone demand as well as
+    // residency. Use the SAME open test on group and generating group.
+    // CompleteDemand guarantees closure across the full DAG, including
+    // groups with multiple parents. The persistent root cut is mandatory.
     const auto& table=residency_.Table();
+    auto open=[&](uint32_t g){return table[g].Loaded()&&hitCut_[g]!=0u;};
     for(const auto& sp:blasSpecies_){
         if(sp.mergedIndex==Invalid)continue;
         auto& v=blasVariants_[sp.mergedIndex];
         std::vector<uint32_t> cut,used;float error=0.f;
         for(auto g:sp.groups){
-            if(!table[g].Loaded())continue;
+            if(!open(g))continue;
             const auto& group=clasGroups_[g].group;bool included=false;
             for(uint32_t j=0;j<group.clusterCount;++j){
                 uint32_t id=group.firstCluster+j;const auto& c=clasClusters_[id];
                 if(c.refinedGroup!=Invalid){
-                    if(table[c.refinedGroup].Loaded())continue;
+                    if(open(c.refinedGroup))continue;
                     error=std::max(error,clasGroups_[c.refinedGroup].group.error);
                 }
                 cut.push_back(id);included=true;
@@ -202,12 +203,17 @@ void Renderer::PublishBlas(VkCommandBuffer cmd){
     // on the CPU. Copy the requested address list entirely on-device.
     Sync(cmd,Build|VK_PIPELINE_STAGE_TRANSFER_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,Write|VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT|VK_ACCESS_TRANSFER_WRITE_BIT);
     for(uint32_t i=0;i<blasVariants_.size();++i){
-        auto& v=blasVariants_[i];if(v.storage.buffer)continue;
+        auto& v=blasVariants_[i];
+        // Cached discrete cuts can be kept in memory while their selection
+        // is disabled by cone demand. Never expose an incomplete cache cut.
+        const bool allowed=std::all_of(v.groups.begin(),v.groups.end(),[&](uint32_t g){return table[g].Loaded()&&hitCut_[g]!=0u;});
+        auto& ready=blasMetaMap_[blasSpecies_.size()*8+i*4+1];
+        if(v.storage.buffer){ready=allowed?1u:0u;continue;}
+        ready=0u;if(!allowed)continue;
         const auto& sp=blasSpecies_[v.species];
         // Highest-detail instances use the merged resident cut; no duplicate
         // finest discrete cache build. Keep its metadata as a classifier.
         if(!v.merged&&sp.mergedIndex!=Invalid&&i==sp.first+sp.count-1)continue;
-        if(!std::all_of(v.groups.begin(),v.groups.end(),[&](uint32_t g){return table[g].Loaded();}))continue;
         v.storage=Create(v.storageBytes+clasProps_.clusterBottomLevelByteAlignment-1,
             VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         blasAllocation_+=v.storage.allocated;++residentBlas_;++builtBlas_;if(v.merged){++residentMerged_;++builtMerged_;}
@@ -235,7 +241,7 @@ void Renderer::PublishBlas(VkCommandBuffer cmd){
         blasMetaMap_[blasSpecies_.size()*8+i*4+1]=1;
     }
     Sync(cmd,Build|VK_PIPELINE_STAGE_TRANSFER_BIT,Build|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,Write|VK_ACCESS_TRANSFER_WRITE_BIT,Read|VK_ACCESS_SHADER_READ_BIT);
-    for(const auto& sp:blasSpecies_)if(!blasVariants_[sp.first].storage.buffer)Fail("Persistent BLAS missing");
+    for(const auto& sp:blasSpecies_)if(!blasVariants_[sp.first].storage.buffer||!blasMetaMap_[blasSpecies_.size()*8+sp.first*4+1])Fail("Persistent BLAS missing");
 }
 void Renderer::MarkBlasRequests(std::span<uint32_t> requests,std::span<const uint32_t> demand){
     for(uint32_t species=0;species<blasSpecies_.size();++species){

@@ -3,28 +3,44 @@
 #include "forest_io.glsl"
 #include "forest_hits.glsl"
 layout(local_size_x=128) in;
-layout(set=0,binding=24,std430) buffer History {uvec2 history[];};
-uvec2 newer(uvec2 a,uvec2 b){
-    if(b.x>a.x)return b;
-    if(a.x==b.x&&a.x!=0u)a.y=min(a.y,b.y);
-    return a;
-}
-uvec2 directOrPrevious(uint g){
-    if(residentGroups[g].x==INVALID)return uvec2(0);
+// NVIDIA hitbased_streaming.md: newest hit stamp, finest cone for that
+// stamp, temporally smoothed cone. Full 32-bit stamps and positive float
+// widths avoid the reference's packed cyclic encoding.
+// Front half is read-only during propagation, back half is the new state.
+layout(set=0,binding=24,std430) buffer History {uvec4 history[];};
+bool recent(uvec4 h){return h.x!=0u&&frame.ptlas.w-h.x<=32u;}
+uvec4 directOrPrevious(uint g){
+    if(residentGroups[g].x==INVALID)return uvec4(0);
+    uvec4 old=history[g];
     uint sampleWidth=hitSamples[g];
-    if(sampleWidth!=INVALID)return uvec2(frame.ptlas.w,sampleWidth);
-    return history[g];
+    if(!recent(old))old=uvec4(0);
+    // Relax by approximately one octave per 16 frames; a narrow new ray
+    // tightens the width immediately. No artificial geometry distance ring.
+    if(old.x!=0u)old.z=floatBitsToUint(uintBitsToFloat(old.z)*exp2(1.0/16.0));
+    if(sampleWidth!=INVALID){
+        uint smoothWidth=old.x!=0u?min(old.z,sampleWidth):sampleWidth;
+        return uvec4(frame.ptlas.w,sampleWidth,smoothWidth,0u);
+    }
+    return old;
+}
+uvec4 inheritHit(uvec4 a,uvec4 b){
+    if(!recent(b))return a;
+    if(!recent(a))return b;
+    uint smoothWidth=min(a.z,b.z);
+    if(b.x>a.x){a.x=b.x;a.y=b.y;}
+    else if(b.x==a.x)a.y=min(a.y,b.y);
+    a.z=smoothWidth;return a;
 }
 void main(){
     uint g=gl_GlobalInvocationID.x,n=uint(hitGroups.length());if(g>=n)return;
-    if(residentGroups[g].x==INVALID){history[n+g]=uvec2(0);return;}
-    uvec2 newest=directOrPrevious(g);
+    if(residentGroups[g].x==INVALID){history[n+g]=uvec4(0);return;}
+    uvec4 newest=directOrPrevious(g);
     HitGroup group=hitGroups[g];
-    // One transition toward coarser groups per frame, matching the
-    // resident-level propagation mode in the NVIDIA reference.
+    // Inherit finer resident hits toward their coarser DAG parents, one
+    // transition per frame, as in the resident-level NVIDIA mode.
     for(uint j=0u;j<group.clusterCount;++j){
         uint finer=clusters[group.firstCluster+j].refinedGroup;
-        if(finer!=INVALID)newest=newer(newest,directOrPrevious(finer));
+        if(finer!=INVALID)newest=inheritHit(newest,directOrPrevious(finer));
     }
     history[n+g]=newest;
 }

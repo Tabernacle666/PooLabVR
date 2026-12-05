@@ -192,6 +192,7 @@ void Renderer::PublishResidency(VkCommandBuffer cmd){
     builtClas_=builtBlas_=builtMerged_=0;
     if(!residency_.Dirty()){
         if(!freeClasGroups_.empty())PrepareClasWork(cmd);
+        if(hitCutChanged_){PublishBlas(cmd);hitCutChanged_=false;}
         return;
     }
     EnsureClasBacking(); // previous render fence has completed; bind only new pages
@@ -214,7 +215,7 @@ void Renderer::PublishResidency(VkCommandBuffer cmd){
     const VkBufferCopy table{0,0,tableUpload_.size};vkCmdCopyBuffer(cmd,tableUpload_.buffer,buffers_[10].buffer,1,&table);
     Barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
         VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT);
-    residency_.Published();
+    residency_.Published();hitCutChanged_=false;
 }
 void Renderer::CreateDescriptors(){
     std::array<VkDescriptorSetLayoutBinding,27> bindings{};
@@ -299,7 +300,7 @@ void Renderer::Update(const XRFrame& frame){
     f.ptlas[2]=partitionCount_;f.ptlas[3]=++partitionFrame_;
     // Full invalidation is required before any cached/merged BLAS changes
     // or CLAS retirement. No skipped partition keeps an obsolete address.
-    f.params[3]=(!ptlasBuilt_||residency_.Dirty())?1.f:0.f;
+    f.params[3]=(!ptlasBuilt_||residency_.Dirty()||hitCutChanged_)?1.f:0.f;
     std::memcpy(frameMap_,&f,sizeof(f));
 }
 void Renderer::Select(VkCommandBuffer cmd){
@@ -379,12 +380,13 @@ void Renderer::CheckStatus(){
     hitGroups_=hitEligibleGroups_=0;
     for(uint32_t g=0;g<header_.groupCount;++g){
         hitGroups_+=(hits[g]&2u)!=0u;hitEligibleGroups_+=(hits[g]&1u)!=0u;
-        // The NVIDIA recency-only mode gates stream-in by a recent hit
-        // on a coarser overlapping group; resident groups retain recent
-        // hits inherited from finer groups. Camera demand remains the
-        // upper bound. Residency::Advance preserves the complete DAG cut.
+        // Camera demand AND recent, cone-qualified hit demand. The GPU
+        // computes the eligibility using the same object-space error units
+        // as the baked hierarchy; preserve complete coarser closure.
         requests_[g]&=hits[g]&1u;
     }
+    residency_.CompleteDemand(requests_);
+    if(hitCut_!=requests_){hitCut_=requests_;hitCutChanged_=true;}
     residency_.Advance(requests_);
 }
 VkDeviceSize Renderer::ResidentBytes()const{

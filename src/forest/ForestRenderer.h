@@ -88,6 +88,9 @@ class Renderer {
     Buffer hitSamples_,hitHistory_,hitLinks_,hitDemand_;
     VkPipeline hitPropagate_{},hitResolve_{};
     uint32_t hitGroups_{},hitEligibleGroups_{};
+    // Cone-qualified camera demand, closed over all coarser DAG parents.
+    std::vector<uint32_t> hitCut_;
+    bool hitCutChanged_{};
     void InitHitStreaming(std::span<const Group>,std::span<const Cluster>);
     void ResolveHits(VkCommandBuffer);
     void DestroyHitStreaming();

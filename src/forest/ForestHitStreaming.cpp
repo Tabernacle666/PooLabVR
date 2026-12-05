@@ -29,9 +29,10 @@ void Renderer::InitHitStreaming(std::span<const Group> groups,std::span<const Cl
     constexpr auto host=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     constexpr auto storage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     hitSamples_=Create(VkDeviceSize(groups.size())*4,storage|VK_BUFFER_USAGE_TRANSFER_DST_BIT,local);
-    hitHistory_=Create(VkDeviceSize(groups.size())*16,storage|VK_BUFFER_USAGE_TRANSFER_DST_BIT,local);
+    hitHistory_=Create(VkDeviceSize(groups.size())*32,storage|VK_BUFFER_USAGE_TRANSFER_DST_BIT,local);
     hitDemand_=Create(VkDeviceSize(groups.size())*4,storage|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,local);
     hitLinks_=Create(VkDeviceSize(links.size())*4,storage,host);
+    hitCut_.assign(groups.size(),0u);residency_.CompleteDemand(hitCut_);
     void* mapped{};Vk(vkMapMemory(device_,hitLinks_.memory,0,VK_WHOLE_SIZE,0,&mapped),"Forest hit links map");
     std::memcpy(mapped,links.data(),size_t(hitLinks_.size));vkUnmapMemory(device_,hitLinks_.memory);
 }

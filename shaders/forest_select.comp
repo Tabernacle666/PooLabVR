@@ -61,7 +61,14 @@ void classifyBlas(uint id,Instance instance){
         // high-detail instances. Demand remains truly spatial within the DAG.
         if(blasCache[offset+range.z].y!=0u)chosen=range.z;
         requestMerged(instance);
-    }else atomicMax(localDemand[species],desired+1u);
+    }else{
+        atomicMax(localDemand[species],desired+1u);
+        // The cache may be disabled by cone demand while a partial merged
+        // cut is available. Prefer that complete cut when it improves the
+        // current fallback; preserve the independent camera request.
+        if(chosen!=desired&&range.z!=INVALID&&blasCache[offset+range.z].y!=0u
+           &&uintBitsToFloat(blasCache[offset+range.z].x)<uintBitsToFloat(blasCache[offset+chosen].x))chosen=range.z;
+    }
     instanceBlas[id]=chosen;
     if(merged||chosen!=desired)atomicAdd(localUnstable,1u);
     atomicAdd(localRefs,blasCache[offset+chosen].w);

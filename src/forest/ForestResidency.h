@@ -125,6 +125,15 @@ public:
         std::stable_sort(order_.begin(),order_.end(),[&](uint32_t a,uint32_t b){return sources_[a].depth>sources_[b].depth;});
         for(auto g:order_)if(sources_[g].persistent)Check(Load(g),"Forest terminal residency budget");
     }
+    // The same parent closure controls both residency and the rendered
+    // cut. In particular, a demanded finer group may never bypass one of
+    // its multiple coarser parents, even if their hit signal is stale.
+    void CompleteDemand(std::span<uint32_t> demand)const{
+        Check(demand.size()==sources_.size(),"Forest cone demand length");
+        for(auto it=order_.rbegin();it!=order_.rend();++it)
+            if(demand[*it])for(auto p:sources_[*it].parents)demand[p]=1;
+        for(uint32_t g=0;g<sources_.size();++g)if(sources_[g].persistent)demand[g]=1;
+    }
     void Advance(std::span<const uint32_t> requests){
         Check(requests.size()==sources_.size(),"Forest residency request length");
         Check(pending_.empty(),"Forest residency update before prior publication");
