@@ -1,0 +1,25 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "forest_io.glsl"
+#include "forest_hits.glsl"
+layout(local_size_x=128) in;
+layout(set=0,binding=24,std430) buffer History {uvec2 history[];};
+layout(set=0,binding=25,std430) readonly buffer Links {uint links[];};
+layout(set=0,binding=26,std430) writeonly buffer Demand {uint eligible[];};
+bool recent(uvec2 hit){return hit.x!=0u&&frame.ptlas.w-hit.x<=32u;}
+void main(){
+    uint g=gl_GlobalInvocationID.x,n=uint(hitGroups.length());if(g>=n)return;
+    uvec2 newest=history[n+g];
+    bool loaded=residentGroups[g].x!=INVALID;
+    uint start=links[g*2u],count=links[g*2u+1u];
+    bool keep=count==0u||recent(newest);
+    // A missing group's parent must have been reached by a ray. Descend
+    // only one resident transition per streaming round trip. All parent
+    // dependencies are still enforced by Residency::Advance.
+    if(!loaded)for(uint j=0u;j<count;++j){
+        uint parent=links[start+j];
+        if(residentGroups[parent].x!=INVALID&&recent(history[n+parent]))keep=true;
+    }
+    history[g]=newest;
+    eligible[g]=(keep?1u:0u)|(hitSamples[g]!=INVALID?2u:0u);
+}

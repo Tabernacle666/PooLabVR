@@ -4,6 +4,7 @@
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
 #extension GL_NV_cluster_acceleration_structure : require
 #include "forest_io.glsl"
+#include "forest_hits.glsl"
 layout(push_constant) uniform Eye {uint eye;} view;
 layout(location=0) in vec3 nearVector;
 layout(location=0) out vec4 outColor;
@@ -66,8 +67,17 @@ void main(){
     }
     if(rayQueryGetIntersectionTypeEXT(rq,true)!=gl_RayQueryCommittedIntersectionTriangleEXT)discard;
     float t=rayQueryGetIntersectionTEXT(rq,true);
-    Surface hit=surface(uint(rayQueryGetIntersectionClusterIdNV(rq,true)),uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq,true)),
-        uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq,true)),rayQueryGetIntersectionBarycentricsEXT(rq,true),t,direction);
+    uint clusterId=uint(rayQueryGetIntersectionClusterIdNV(rq,true));
+    uint instanceId=uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq,true));
+    // NVIDIA: record only a committed hit, never a rejected alpha candidate.
+    // Primary cone width at the group sphere equals the camera metric.
+    uint groupId=clusters[clusterId].group;
+    Instance inst=instances[instanceId];
+    vec4 sphere=worldSphere(inst,hitGroups[groupId].sphere);
+    float width=frame.params.x*max(length(sphere.xyz-origin)-sphere.w,0.04)/max(frame.eyes[view.eye].w*inst.transform.z,1e-6);
+    atomicMin(hitSamples[groupId],floatBitsToUint(max(width,0.0)));
+    Surface hit=surface(clusterId,uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq,true)),
+        instanceId,rayQueryGetIntersectionBarycentricsEXT(rq,true),t,direction);
     vec3 normal=hit.normal;
     if(geos[hit.material].b.w!=0u&&dot(normal,direction)>0.0)normal=-normal;
     float diffuse=max(dot(normal,normalize(vec3(.4,.8,-.5))),0.0);

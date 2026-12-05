@@ -104,7 +104,7 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
     buffers_[9]=Create(sizeof(Frame),VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,host);
     buffers_[10]=Create(tableSize,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT,local);
     buffers_[11]=Create(groupMapSize,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,host);
-    readback_=Create(sizeof(Status)+VkDeviceSize(header_.speciesCount+1+header_.groupCount)*sizeof(uint32_t),VK_BUFFER_USAGE_TRANSFER_DST_BIT,host);
+    readback_=Create(sizeof(Status)+VkDeviceSize(header_.speciesCount+1+2ull*header_.groupCount)*sizeof(uint32_t),VK_BUFFER_USAGE_TRANSFER_DST_BIT,host);
     tableUpload_=Create(tableSize,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,host);
     Vk(vkMapMemory(device_,tableUpload_.memory,0,VK_WHOLE_SIZE,0,&tableMap_),"Forest residency table map");
     // Host-visible source transfer buffer stores the original vertex/index
@@ -138,6 +138,7 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
 
     InitClas(geometryData,groupData,clusterData);
     InitBlas(geometryData,groupData,clusterData);
+    InitHitStreaming(groupData,clusterData);
     std::vector<Instance> instanceData(header_.instanceCount);
     const auto instanceOffset=textureOffset-sizes[6];
     std::memcpy(instanceData.data(),bytes.data()+instanceOffset,size_t(sizes[6]));
@@ -157,6 +158,7 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
         offset+=sizes[i];
     }
     const VkBufferCopy partitionCopy{0,0,partitionData_.size};vkCmdCopyBuffer(cmd,partitionUpload_.buffer,partitionData_.buffer,1,&partitionCopy);
+    vkCmdFillBuffer(cmd,hitHistory_.buffer,0,VK_WHOLE_SIZE,0);
     vkCmdFillBuffer(cmd,clasRanges_.buffer,0,VK_WHOLE_SIZE,0);
     vkCmdFillBuffer(cmd,clasAddresses_.buffer,0,VK_WHOLE_SIZE,0);
     vkCmdFillBuffer(cmd,clasSizes_.buffer,0,VK_WHOLE_SIZE,0);
@@ -213,27 +215,27 @@ void Renderer::PublishResidency(VkCommandBuffer cmd){
     residency_.Published();
 }
 void Renderer::CreateDescriptors(){
-    std::array<VkDescriptorSetLayoutBinding,23> bindings{};
+    std::array<VkDescriptorSetLayoutBinding,27> bindings{};
     for(uint32_t i=0;i<bindings.size();++i){
         auto& b=bindings[i];b.binding=i;b.descriptorCount=1;
         b.descriptorType=i==9?VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:(i==10?VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         b.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT;
-        if(i==0||i==2||i==4||i==5||i==6||i==10||i==11||i==12)b.stageFlags|=VK_SHADER_STAGE_FRAGMENT_BIT;
+        if(i==0||i==1||i==2||i==4||i==5||i==6||i==10||i==11||i==12||i==23)b.stageFlags|=VK_SHADER_STAGE_FRAGMENT_BIT;
         if(i==9)b.stageFlags|=VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT;
     }
     VkDescriptorSetLayoutCreateInfo lc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};lc.bindingCount=uint32_t(bindings.size());lc.pBindings=bindings.data();
     Vk(vkCreateDescriptorSetLayout(device_,&lc,nullptr,&setLayout_),"Forest descriptor layout");
-    const VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,21},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1}};
+    const VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,25},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1}};
     VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};pc.maxSets=1;pc.poolSizeCount=3;pc.pPoolSizes=sizes;
     Vk(vkCreateDescriptorPool(device_,&pc,nullptr,&pool_),"Forest descriptor pool");
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};ai.descriptorPool=pool_;ai.descriptorSetCount=1;ai.pSetLayouts=&setLayout_;
     Vk(vkAllocateDescriptorSets(device_,&ai,&set_),"Forest descriptor set");
-    std::array<VkDescriptorBufferInfo,23> info{};
-    std::array<VkWriteDescriptorSet,23> writes{};
-    for(uint32_t i=0;i<23;++i){
+    std::array<VkDescriptorBufferInfo,27> info{};
+    std::array<VkWriteDescriptorSet,27> writes{};
+    for(uint32_t i=0;i<27;++i){
         if(i==10)continue;
         const auto slot=i>10?i-1:i;
-        const auto& buffer=i==22?partitionDispatch_:(i==21?activeBlocks_:(i==20?partitionData_:(i==19?mergeDemand_:(i==18?ptlasOps_:(i==17?previousBlas_:(i==16?blasAddresses_:buffers_[slot]))))));
+        const auto& buffer=i==26?hitDemand_:i==25?hitLinks_:i==24?hitHistory_:i==23?hitSamples_:i==22?partitionDispatch_:i==21?activeBlocks_:i==20?partitionData_:i==19?mergeDemand_:i==18?ptlasOps_:i==17?previousBlas_:i==16?blasAddresses_:buffers_[slot];
         info[i]={buffer.buffer,0,buffer.size};
         writes[i]={VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};writes[i].dstSet=set_;writes[i].dstBinding=i;writes[i].descriptorCount=1;
         writes[i].descriptorType=bindings[i].descriptorType;writes[i].pBufferInfo=&info[i];
@@ -262,6 +264,7 @@ VkPipeline Renderer::Compute(const wchar_t* path){
     vkDestroyShaderModule(device_,module,nullptr);return pipeline;
 }
 void Renderer::CreatePipelines(VkRenderPass pass){
+    hitPropagate_=Compute(L"shaders/forest_hit_propagate.comp.spv");hitResolve_=Compute(L"shaders/forest_hit_resolve.comp.spv");
     partitionSetup_=Compute(L"shaders/forest_partition_setup.comp.spv");partitionAggregate_=Compute(L"shaders/forest_partition_aggregate.comp.spv");
     select_=Compute(L"shaders/forest_select.comp.spv");assign_=Compute(L"shaders/forest_assign_blas.comp.spv");ptlasFinalize_=Compute(L"shaders/forest_ptlas_finalize.comp.spv");
     auto vertex=Shader(L"shaders/forest_ray.vert.spv"),fragment=Shader(L"shaders/forest_ray.frag.spv");
@@ -302,6 +305,8 @@ void Renderer::Select(VkCommandBuffer cmd){
     vkCmdFillBuffer(cmd,buffers_[8].buffer,0,sizeof(Status),0);
     vkCmdFillBuffer(cmd,buffers_[14].buffer,0,VK_WHOLE_SIZE,0);
     vkCmdFillBuffer(cmd,mergeDemand_.buffer,0,VK_WHOLE_SIZE,0);
+    vkCmdFillBuffer(cmd,hitSamples_.buffer,0,VK_WHOLE_SIZE,0xffffffffu);
+    Barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
     const VkDispatchIndirectCommand dispatch{0,1,1};vkCmdUpdateBuffer(cmd,partitionDispatch_.buffer,0,sizeof(dispatch),&dispatch);
     // Persisted partition state and previous BLAS references were written by
     // earlier submissions. Explicitly make them visible to this frame.
@@ -343,12 +348,14 @@ void Renderer::Draw(VkCommandBuffer cmd,uint32_t eye){
     vkCmdDraw(cmd,3,1,0,0);
 }
 void Renderer::ReadStatus(VkCommandBuffer cmd){
+    ResolveHits(cmd);
     ReadClasAllocator(cmd);
     Barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT);
     VkBufferCopy copy{0,0,sizeof(Status)};vkCmdCopyBuffer(cmd,buffers_[8].buffer,readback_.buffer,1,&copy);
     const VkBufferCopy blasDemand{0,sizeof(Status),buffers_[14].size};vkCmdCopyBuffer(cmd,buffers_[14].buffer,readback_.buffer,1,&blasDemand);
     const VkBufferCopy updated{28,sizeof(Status)+buffers_[14].size,sizeof(uint32_t)};vkCmdCopyBuffer(cmd,ptlasOps_.buffer,readback_.buffer,1,&updated);
     const VkBufferCopy merged{0,sizeof(Status)+buffers_[14].size+sizeof(uint32_t),mergeDemand_.size};vkCmdCopyBuffer(cmd,mergeDemand_.buffer,readback_.buffer,1,&merged);
+    const VkBufferCopy hits{0,merged.dstOffset+merged.size,hitDemand_.size};vkCmdCopyBuffer(cmd,hitDemand_.buffer,readback_.buffer,1,&hits);
     Barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_HOST_READ_BIT);
 }
 void Renderer::CheckStatus(){
@@ -366,16 +373,27 @@ void Renderer::CheckStatus(){
     // The classified ray instances request complete cached cuts, including
     // off-frustum trees. Translate that GPU demand into whole-group requests.
     MarkBlasRequests(requests_,std::span<const uint32_t>(demand,header_.speciesCount));
+    const auto* hits=merged+header_.groupCount;
+    hitGroups_=hitEligibleGroups_=0;
+    for(uint32_t g=0;g<header_.groupCount;++g){
+        hitGroups_+=(hits[g]&2u)!=0u;hitEligibleGroups_+=(hits[g]&1u)!=0u;
+        // The NVIDIA recency-only mode gates stream-in by a recent hit
+        // on a coarser overlapping group; resident groups retain recent
+        // hits inherited from finer groups. Camera demand remains the
+        // upper bound. Residency::Advance preserves the complete DAG cut.
+        requests_[g]&=hits[g]&1u;
+    }
     residency_.Advance(requests_);
 }
 VkDeviceSize Renderer::ResidentBytes()const{
     VkDeviceSize bytes=imageAllocation_+clasAllocation_+clasAddresses_.allocated+clasSizes_.allocated+clasScratch_.allocated+
         blasAllocation_+blasRefs_.allocated+blasAddresses_.allocated+blasSizes_.allocated+blasScratch_.allocated+tlasStorage_.allocated+tlasScratch_.allocated+previousBlas_.allocated+ptlasOps_.allocated+mergeDemand_.allocated;
     for(uint32_t i=0;i<buffers_.size();++i)if(i!=9)bytes+=buffers_[i].allocated;
-    bytes+=clasTemporary_.allocated+clasTemporaryAddresses_.allocated+clasRanges_.allocated+partitionData_.allocated+activeBlocks_.allocated+partitionDispatch_.allocated;
+    bytes+=clasTemporary_.allocated+clasTemporaryAddresses_.allocated+clasRanges_.allocated+partitionData_.allocated+activeBlocks_.allocated+partitionDispatch_.allocated+hitSamples_.allocated+hitHistory_.allocated+hitLinks_.allocated+hitDemand_.allocated;
     for(const auto& b:retiredBlas_)bytes+=b.allocated;return bytes;
 }
 Renderer::~Renderer(){
+    DestroyHitStreaming();
     if(partitionSetup_)vkDestroyPipeline(device_,partitionSetup_,nullptr);if(partitionAggregate_)vkDestroyPipeline(device_,partitionAggregate_,nullptr);
     if(draw_)vkDestroyPipeline(device_,draw_,nullptr);if(select_)vkDestroyPipeline(device_,select_,nullptr);if(assign_)vkDestroyPipeline(device_,assign_,nullptr);if(ptlasFinalize_)vkDestroyPipeline(device_,ptlasFinalize_,nullptr);
     if(layout_)vkDestroyPipelineLayout(device_,layout_,nullptr);if(pool_)vkDestroyDescriptorPool(device_,pool_,nullptr);if(setLayout_)vkDestroyDescriptorSetLayout(device_,setLayout_,nullptr);

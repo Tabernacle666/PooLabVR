@@ -71,6 +71,14 @@ class Renderer {
     uint32_t* blasMetaMap_{};
     VkClusterAccelerationStructureBuildClustersBottomLevelInfoNV* blasInfoMap_{};
     Buffer mergeDemand_;
+    // Hit-driven streaming: per-frame cone samples, double-buffered
+    // propagated history, persistent reverse DAG links and eligibility.
+    Buffer hitSamples_,hitHistory_,hitLinks_,hitDemand_;
+    VkPipeline hitPropagate_{},hitResolve_{};
+    uint32_t hitGroups_{},hitEligibleGroups_{};
+    void InitHitStreaming(std::span<const Group>,std::span<const Cluster>);
+    void ResolveHits(VkCommandBuffer);
+    void DestroyHitStreaming();
     uint32_t residentMerged_{},builtMerged_{};
     void RefreshMergedCuts(VkCommandBuffer);
     uint32_t residentBlas_{},builtBlas_{};
@@ -146,6 +154,8 @@ public:
     VkDeviceAddress ClasAddressTable()const{return clasAddresses_.address;}
     uint32_t ResidentBlas()const{return residentBlas_;}
     uint32_t BuiltBlas()const{return builtBlas_;}
+    uint32_t HitGroups()const{return hitGroups_;}
+    uint32_t HitEligibleGroups()const{return hitEligibleGroups_;}
     uint32_t ResidentMerged()const{return residentMerged_;}
     uint32_t BuiltMerged()const{return builtMerged_;}
     VkDeviceSize BlasAllocationBytes()const{return blasAllocation_;}

@@ -1,0 +1,30 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "forest_io.glsl"
+#include "forest_hits.glsl"
+layout(local_size_x=128) in;
+layout(set=0,binding=24,std430) buffer History {uvec2 history[];};
+uvec2 newer(uvec2 a,uvec2 b){
+    if(b.x>a.x)return b;
+    if(a.x==b.x&&a.x!=0u)a.y=min(a.y,b.y);
+    return a;
+}
+uvec2 directOrPrevious(uint g){
+    if(residentGroups[g].x==INVALID)return uvec2(0);
+    uint sampleWidth=hitSamples[g];
+    if(sampleWidth!=INVALID)return uvec2(frame.ptlas.w,sampleWidth);
+    return history[g];
+}
+void main(){
+    uint g=gl_GlobalInvocationID.x,n=uint(hitGroups.length());if(g>=n)return;
+    if(residentGroups[g].x==INVALID){history[n+g]=uvec2(0);return;}
+    uvec2 newest=directOrPrevious(g);
+    HitGroup group=hitGroups[g];
+    // One transition toward coarser groups per frame, matching the
+    // resident-level propagation mode in the NVIDIA reference.
+    for(uint j=0u;j<group.clusterCount;++j){
+        uint finer=clusters[group.firstCluster+j].refinedGroup;
+        if(finer!=INVALID)newest=newer(newest,directOrPrevious(finer));
+    }
+    history[n+g]=newest;
+}
