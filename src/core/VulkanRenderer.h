@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <memory>
 #include "ForestTelemetry.h"
+#include "ForestFireflies.h"
 
 namespace OASIS {
 std::filesystem::path RuntimeFile(const wchar_t* relative);
@@ -31,6 +32,13 @@ class VulkanRenderer {
     Range ground_;
     Model tool_,left_,right_;
     ForestTelemetry telemetry_;
+    const bool night_;
+    ForestFireflies fireflies_;
+    VkPipeline fireflyPipeline_{};
+    VkBuffer fireflyBuffer_{};
+    VkDeviceMemory fireflyMemory_{};
+    Vertex* fireflyMap_{};
+    uint32_t fireflyVertices_{};
     VkQueryPool timestamps_{};
     uint32_t timestampBits_{};
     float timestampPeriod_{};
@@ -45,6 +53,8 @@ class VulkanRenderer {
     void CreateTelemetry();
     void UpdateTool();
     void DrawToolText(FXMMATRIX model,CXMMATRIX vp);
+    void UpdateFireflies(const XRFrame&);
+    void DrawFireflies(FXMMATRIX vp);
     void ReadTiming();
 
     uint32_t MemoryType(uint32_t,VkMemoryPropertyFlags) const;
@@ -55,10 +65,11 @@ class VulkanRenderer {
     void CreateTargets();
     void CreatePipelines();
     VkShaderModule Shader(const wchar_t*);
-    VkPipeline Pipeline(VkShaderModule,VkShaderModule,bool transparent);
+    enum class BlendMode {Opaque,Alpha,Additive};
+    VkPipeline Pipeline(VkShaderModule,VkShaderModule,BlendMode);
     void Draw(const Range&,FXMMATRIX model,CXMMATRIX vp);
 public:
-    explicit VulkanRenderer(XR&);
+    VulkanRenderer(XR&,const Forest::CanopyLibrary&,bool night);
     ~VulkanRenderer();
     VulkanRenderer(const VulkanRenderer&)=delete;
     VulkanRenderer& operator=(const VulkanRenderer&)=delete;

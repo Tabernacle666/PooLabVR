@@ -1,6 +1,6 @@
 // Actual continuous cluster LOD construction from the NVIDIA vk_lod_clusters sample.
 // NVIDIA sample fork: 5da505b45074243de8656f8f05ae63b64cec2211, MIT header retained.
-#include "ForestData.h"
+#include "ForestCanopy.h"
 #define CGLTF_IMPLEMENTATION
 #include <cgltf.h>
 #include <meshoptimizer.h>
@@ -118,80 +118,22 @@ void StoreTexture(Data& data,const Source& s){
         level=std::move(mipPixels);
     }
 }
-void Transform(float* out,const float* p,const float* m){
-    out[0]=m[0]*p[0]+m[4]*p[1]+m[8]*p[2]+m[12];
-    out[1]=m[1]*p[0]+m[5]*p[1]+m[9]*p[2]+m[13];
-    out[2]=-(m[2]*p[0]+m[6]*p[1]+m[10]*p[2]+m[14]);
-}
-void Normal(float* out,const float* n,const float* m){
-    // Cofactor matrix is inverse transpose, up to the determinant.
-    const float a[3]={m[0],m[1],m[2]},b[3]={m[4],m[5],m[6]},c[3]={m[8],m[9],m[10]};
-    auto cross=[](const float* x,const float* y){return std::array<float,3>{x[1]*y[2]-x[2]*y[1],x[2]*y[0]-x[0]*y[2],x[0]*y[1]-x[1]*y[0]};};
-    const auto bc=cross(b,c),ca=cross(c,a),ab=cross(a,b);
-    const float sign=(a[0]*bc[0]+a[1]*bc[1]+a[2]*bc[2])<0?-1.f:1.f;
-    for(int i=0;i<3;++i)out[i]=sign*(bc[i]*n[0]+ca[i]*n[1]+ab[i]*n[2]);
-    out[2]=-out[2];const float l=std::sqrt(out[0]*out[0]+out[1]*out[1]+out[2]*out[2]);
-    if(l>1e-8f)for(int i=0;i<3;++i)out[i]/=l;else{out[0]=out[2]=0;out[1]=1;}
-}
-std::vector<Source> Load(const std::filesystem::path& file){
-    auto bytes=Read(file);cgltf_options opts{};cgltf_data* raw=nullptr;
-    Check(cgltf_parse(&opts,bytes.data(),bytes.size(),&raw)==cgltf_result_success,"tree GLB parse");
-    std::unique_ptr<cgltf_data,decltype(&cgltf_free)> gltf(raw,cgltf_free);
-    Check(cgltf_load_buffers(&opts,gltf.get(),nullptr)==cgltf_result_success,"tree GLB buffers");
-    std::vector<Source> meshes;
-    auto visit=[&](const cgltf_node& node){
-        if(!node.mesh||!node.name)return;
-        const std::string_view name(node.name);
-        // Only the visible reference geometry, never collision/socket nodes.
-        if(name.starts_with("col_")||name.starts_with("socket_"))return;
-        float matrix[16];cgltf_node_transform_world(&node,matrix);
-        for(size_t k=0;k<node.mesh->primitives_count;++k){
-            const auto& p=node.mesh->primitives[k];
-            Check(p.type==cgltf_primitive_type_triangles,"tree primitive topology");
-            const cgltf_accessor *pos=nullptr,*normal=nullptr,*uv=nullptr;
-            for(size_t a=0;a<p.attributes_count;++a){
-                const auto& at=p.attributes[a];
-                if(at.type==cgltf_attribute_type_position)pos=at.data;
-                if(at.type==cgltf_attribute_type_normal)normal=at.data;
-                if(at.type==cgltf_attribute_type_texcoord&&at.index==0)uv=at.data;
-            }
-            Check(pos&&pos->count,"tree positions");
-            const auto* mat=p.material;uint32_t material=mat?U(mat-gltf->materials):Invalid;
-            const bool foliage=name.find("foliage")!=std::string_view::npos||
-                (mat&&mat->name&&std::string_view(mat->name).find("foliage")!=std::string_view::npos);
-            auto found=std::find_if(meshes.begin(),meshes.end(),[&](const Source& s){return s.material==material&&s.foliage==uint32_t(foliage);});
-            if(found==meshes.end()){
-                Source s;s.material=material;s.foliage=foliage;
-                if(mat){s.alphaCutoff=mat->alpha_cutoff;s.alphaMask=mat->alpha_mode==cgltf_alpha_mode_mask;
-                    if(mat->has_pbr_metallic_roughness)std::memcpy(s.color,mat->pbr_metallic_roughness.base_color_factor,sizeof(s.color));}
-                s.pixels=Texture(mat);meshes.push_back(std::move(s));found=meshes.end()-1;
-            }
-            auto& s=*found;const auto first=U(s.vertices.size());
-            for(size_t i=0;i<pos->count;++i){
-                Vertex v;float xyz[3]{},n[3]{0,1,0};
-                Check(cgltf_accessor_read_float(pos,i,xyz,3),"tree position");
-                if(normal)Check(cgltf_accessor_read_float(normal,i,n,3),"tree normal");
-                if(uv)Check(cgltf_accessor_read_float(uv,i,v.uv,2),"tree UV");
-                Transform(v.position,xyz,matrix);Normal(v.normal,n,matrix);
-                s.vertices.push_back(v);
-            }
-            const size_t count=p.indices?p.indices->count:pos->count;
-            Check(count%3==0,"tree triangle count");
-            for(size_t i=0;i<count;i+=3){
-                uint32_t tri[3];
-                for(size_t j=0;j<3;++j){const auto index=p.indices?cgltf_accessor_read_index(p.indices,i+j):i+j;
-                    Check(index<pos->count,"tree index");tri[j]=first+U(index);}
-                s.indices.insert(s.indices.end(),{tri[0],tri[2],tri[1]});
-            }
-        }
-    };
-    std::function<void(const cgltf_node*)> recurse=[&](const cgltf_node* node){
-        visit(*node);for(size_t i=0;i<node->children_count;++i)recurse(node->children[i]);
-    };
-    const auto* scene=gltf->scene?gltf->scene:(gltf->scenes_count?gltf->scenes:nullptr);
-    if(scene)for(size_t i=0;i<scene->nodes_count;++i)recurse(scene->nodes[i]);
-    else for(size_t i=0;i<gltf->nodes_count;++i)if(!gltf->nodes[i].parent)recurse(&gltf->nodes[i]);
-    Check(!meshes.empty(),"tree visible geometry missing");return meshes;
+Source LoadBark(const std::filesystem::path& file){
+    const auto bytes=Read(file);
+    cgltf_options opts{};
+    cgltf_data* raw{};
+    Check(cgltf_parse(&opts,bytes.data(),bytes.size(),&raw)==cgltf_result_success,"tree bark GLB parse");
+    const std::unique_ptr<cgltf_data,decltype(&cgltf_free)> gltf(raw,cgltf_free);
+    Check(cgltf_load_buffers(&opts,gltf.get(),nullptr)==cgltf_result_success,"tree bark GLB buffers");
+    for(size_t i=0;i<gltf->materials_count;++i){
+        const auto& material=gltf->materials[i];
+        if(material.alpha_mode!=cgltf_alpha_mode_opaque||!material.has_pbr_metallic_roughness)continue;
+        Source bark;
+        bark.pixels=Texture(&material);
+        std::memcpy(bark.color,material.pbr_metallic_roughness.base_color_factor,sizeof(bark.color));
+        return bark;
+    }
+    throw std::runtime_error("tree bark material missing");
 }
 template<class T> void Bounds(T& out,const clodBounds& b){
     std::memcpy(out.center,b.center,sizeof(out.center));out.radius=b.radius;
@@ -276,37 +218,35 @@ void Build(Data& data,Source source,uint32_t species){
     float extent2=0;for(int d=0;d<3;++d){geo.center[d]=(lo[d]+hi[d])*.5f;const float e=(hi[d]-lo[d])*.5f;extent2+=e*e;}
     geo.radius=std::sqrt(extent2);StoreTexture(data,source);data.geometry.push_back(geo);
 }
-uint32_t Hash(uint32_t v){v^=v>>16;v*=0x7feb352du;v^=v>>15;v*=0x846ca68bu;return v^(v>>16);}
-float Rand(uint32_t v){return float(Hash(v)>>8)*(1.f/16777216.f);}
 void Populate(Data& data){
-    // World-space ecological distribution, stable across all viewing conditions.
-    // Population is a result, not a fixed quantity. Large-scale variation gives
-    // clearings and denser stands; individual transforms are never camera-dependent.
-    constexpr float pitch=7.5f;constexpr uint32_t side=1333;
-    for(uint32_t z=0;z<side;++z)for(uint32_t x=0;x<side;++x){
-        const uint32_t id=z*side+x;
-        const float wx=-5000.f+(x+.12f+.76f*Rand(id^0x18d4u))*pitch;
-        const float wz=-5000.f+(z+.12f+.76f*Rand(id^0xacc1u))*pitch;
-        const float biome=.5f+.24f*std::sin(wx*.0061f+std::sin(wz*.0027f))+.23f*std::sin(wz*.0031f-wx*.0013f);
-        const float density=.20f+.75f*biome;
-        if(Rand(id^0xc36bu)>density||wx*wx+wz*wz<36.f)continue;
-        const float r=Rand(id^0x1567u);
-        const uint32_t species=biome>.55f?(r<.40f?0u:r<.75f?1u:2u):(r<.45f?2u:r<.80f?3u:1u);
-        data.instances.push_back({wx,wz,.70f+.75f*Rand(id^0x8799u),6.2831853f*Rand(id^0x4a11u),species,id});
-    }
+    data.instances.reserve(size_t(CellsPerSide)*CellsPerSide);
+    for(int z=0;z<CellsPerSide;++z)for(int x=0;x<CellsPerSide;++x)
+        if(const auto tree=TreeAt({x,z}))data.instances.push_back(*tree);
 }
+
 }
 int main(int argc,char** argv){
     try{
-        Check(argc==6,"usage: ForestBake output.clod birch.glb maple.glb fir.glb spruce.glb");
+        Check(argc==5,"usage: ForestBake output.clod fir.glb spruce.glb maple.glb");
         Hr(CoInitializeEx(nullptr,COINIT_MULTITHREADED),"COM initialize");
         Hr(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)),"WIC factory");
         Data data;
-        for(uint32_t i=0;i<4;++i)for(auto& mesh:Load(argv[i+2]))Build(data,std::move(mesh),i);
+        const auto canopy=BuildCanopy();
+        for(uint32_t i=0;i<SpeciesCount;++i){
+            auto geometry=CookAssembly(canopy,canopy.assemblies[i]);
+            auto bark=LoadBark(argv[2+std::min(i,2u)]);
+            bark.vertices=std::move(geometry.bark.vertices);bark.indices=std::move(geometry.bark.indices);
+            Build(data,std::move(bark),i);
+            Source foliage;
+            foliage.vertices=std::move(geometry.foliage.vertices);foliage.indices=std::move(geometry.foliage.indices);
+            foliage.foliage=foliage.alphaMask=1;foliage.material=1;
+            foliage.pixels=FoliageAtlas(i);
+            Build(data,std::move(foliage),i);
+        }
         Populate(data);
         Header header;header.geometryCount=U(data.geometry.size());header.groupCount=U(data.groups.size());
         header.clusterCount=U(data.clusters.size());header.nodeCount=U(data.nodes.size());
-        header.vertexCount=U(data.vertices.size());header.indexCount=U(data.indices.size());header.instanceCount=U(data.instances.size());header.speciesCount=4;header.textureSize=TextureSize;header.mipCount=MipCount;
+        header.vertexCount=U(data.vertices.size());header.indexCount=U(data.indices.size());header.instanceCount=U(data.instances.size());header.speciesCount=SpeciesCount;header.textureSize=TextureSize;header.mipCount=MipCount;
         Check(header.groupCount&&header.clusterCount&&header.instanceCount,"forest payload empty");
         const std::filesystem::path target(argv[1]);auto temp=target;temp+=".tmp";
         std::ofstream f(temp,std::ios::binary|std::ios::trunc);Check(bool(f),"forest cache open");

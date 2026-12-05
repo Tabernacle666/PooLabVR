@@ -302,8 +302,19 @@ void XR::LocateLate(XRFrame& f){
     f.tracked=n==viewCount_&&(state.viewStateFlags&XR_VIEW_STATE_POSITION_VALID_BIT)&&(state.viewStateFlags&XR_VIEW_STATE_ORIENTATION_VALID_BIT);
     if(!f.tracked)return;
     const auto tracking=XMLoadFloat4x4(&rawToStable_)*XMLoadFloat4x4(&trackingToWorld_);
+    XMFLOAT3 correction{};
+    if(mapping_.constrainCamera){
+        const auto left=TransformPoint(Convert(views_[0].pose).p,tracking);
+        const auto right=TransformPoint(Convert(views_[1].pose).p,tracking);
+        const auto center=Scale(Add(left,right),.5f);
+        auto safe=center;
+        if(!mapping_.constrainCamera(mapping_.context,safe,.16f+.5f*Length(Sub(left,right)))){
+            f.tracked=false;return;
+        }
+        correction=Sub(safe,center);
+    }
     for(uint32_t i=0;i<viewCount_;++i){
-        const auto eye=Matrix(Convert(views_[i].pose))*tracking;
+        const auto eye=Matrix(Convert(views_[i].pose))*tracking*XMMatrixTranslation(correction.x,correction.y,correction.z);
         const auto projection=Projection(views_[i].fov,NearZ,f.input.farClipMeters);
         XMStoreFloat4x4(&f.vp[i],XMMatrixInverse(nullptr,eye)*projection);
         const auto pose=FromMatrix(eye);const float pixels=std::max(float(width_)*XMVectorGetX(projection.r[0]),float(height_)*XMVectorGetY(projection.r[1]))*.5f;

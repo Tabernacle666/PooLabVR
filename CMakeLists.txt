@@ -24,15 +24,14 @@ set(MESHOPT_BUILD_DEMO OFF CACHE BOOL "" FORCE)
 set(MESHOPT_BUILD_GLTFPACK OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(openxr cgltf meshoptimizer)
 
-add_executable(OASISForestBake src/forest/ForestBake.cpp)
-target_include_directories(OASISForestBake PRIVATE "${cgltf_SOURCE_DIR}")
+add_executable(OASISForestBake src/forest/ForestBake.cpp src/forest/ForestCanopy.cpp)
+target_include_directories(OASISForestBake PRIVATE src/core "${cgltf_SOURCE_DIR}")
 target_link_libraries(OASISForestBake PRIVATE meshoptimizer windowscodecs ole32)
 target_compile_definitions(OASISForestBake PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
 set(FOREST_ASSETS
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/forest/tree_birch01.glb"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/forest/tree_maple01.glb"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/forest/tree_fir01.glb"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/forest/tree_spruce01.glb")
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/forest/tree_spruce01.glb"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/forest/tree_maple01.glb")
 set(FOREST_CACHE "${CMAKE_CURRENT_BINARY_DIR}/forest.clod")
 add_custom_command(OUTPUT "${FOREST_CACHE}"
     COMMAND $<TARGET_FILE:OASISForestBake> "${FOREST_CACHE}" ${FOREST_ASSETS}
@@ -43,7 +42,7 @@ add_custom_target(OASISForestData DEPENDS "${FOREST_CACHE}")
 add_executable(OASIS WIN32
     src/app/main.cpp src/app/AppSession.cpp src/app/VrInputMapping.cpp
     src/core/InputMapping.cpp src/core/InputSystem.cpp
-    src/core/XR.cpp src/core/VulkanRenderer.cpp src/core/VulkanScreenshot.cpp src/core/ForestTelemetry.cpp src/forest/ForestRenderer.cpp src/forest/ForestClas.cpp src/forest/ForestClasAllocator.cpp src/forest/ForestClasSparse.cpp src/forest/ForestBlas.cpp src/forest/ForestTlas.cpp src/forest/ForestHitStreaming.cpp)
+    src/core/XR.cpp src/core/VulkanRenderer.cpp src/core/VulkanScreenshot.cpp src/core/ForestTelemetry.cpp src/forest/ForestCanopy.cpp src/forest/ForestRenderer.cpp src/forest/ForestClas.cpp src/forest/ForestClasAllocator.cpp src/forest/ForestClasSparse.cpp src/forest/ForestBlas.cpp src/forest/ForestTlas.cpp src/forest/ForestHitStreaming.cpp)
 target_include_directories(OASIS PRIVATE src/app src/core src/forest "${cgltf_SOURCE_DIR}")
 target_compile_definitions(OASIS PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _WIN32_WINNT=0x0A00 KHRONOS_STATIC)
 target_compile_options(OASIS PRIVATE /W4 /utf-8 /permissive- /EHsc)
@@ -52,7 +51,7 @@ set_target_properties(OASIS PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_
 
 set(SPV_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 set(SPV_FILES)
-foreach(shader basic.vert basic.frag forest_select.comp forest_partition_setup.comp forest_partition_aggregate.comp forest_clas_allocate.comp forest_assign_blas.comp forest_ptlas_finalize.comp forest_ray.vert forest_ray.frag forest_hit_propagate.comp forest_hit_resolve.comp)
+foreach(shader basic.vert basic.frag firefly.frag forest_select.comp forest_partition_setup.comp forest_partition_aggregate.comp forest_clas_allocate.comp forest_assign_blas.comp forest_ptlas_finalize.comp forest_ray.vert forest_ray.frag forest_hit_propagate.comp forest_hit_resolve.comp)
     add_custom_command(OUTPUT "${SPV_DIR}/${shader}.spv"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${SPV_DIR}"
         COMMAND "${Vulkan_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -O "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" -o "${SPV_DIR}/${shader}.spv"

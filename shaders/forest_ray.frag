@@ -8,6 +8,7 @@
 layout(push_constant) uniform Eye {uint eye;} view;
 layout(location=0) in vec3 nearVector;
 layout(location=0) out vec4 outColor;
+layout(constant_id=0) const uint night=0;
 struct Surface {vec4 texel;vec3 normal;uint material;};
 Surface surface(uint clusterId,uint triangleId,uint instanceId,vec2 bary,float t,vec3 rayDir){
     Cluster cluster=clusters[clusterId];
@@ -22,6 +23,9 @@ Surface surface(uint clusterId,uint triangleId,uint instanceId,vec2 bary,float t
     vec3 weights=vec3(1.0-bary.x-bary.y,bary);
     vec2 uv=a.b.zw*weights.x+b.b.zw*weights.y+c.b.zw*weights.z;
     Instance instance=instances[instanceId];
+    // Bark is authored in metres. Sprig UVs address the full alpha atlas.
+    float uvScale=geo.alphaMask==0u?instance.transform.z:1.0;
+    uv*=uvScale;
     float co=cos(instance.transform.w),si=sin(instance.transform.w);
     vec3 n=vec3(a.a.w,a.b.xy)*weights.x+vec3(b.a.w,b.b.xy)*weights.y+vec3(c.a.w,c.b.xy)*weights.z;
     n=normalize(rotateY(n,co,si));
@@ -40,7 +44,11 @@ Surface surface(uint clusterId,uint triangleId,uint instanceId,vec2 bary,float t
     float footprint=t/max(frame.eyes[view.eye].w*instance.transform.z,1e-5);
     vec3 faceNormal=rotateY(crossN*inversesqrt(max(area2,1e-18)),co,si);
     footprint/=max(abs(dot(faceNormal,rayDir)),0.15);
-    float lod=clamp(log2(max(footprint*gradient*float(textureSize(forestTexture,0).x),1.0)),0.0,float(textureQueryLevels(forestTexture)-1));
+    float lod=clamp(log2(max(footprint*gradient*uvScale*float(textureSize(forestTexture,0).x),1.0)),0.0,float(textureQueryLevels(forestTexture)-1));
+    if(geo.alphaMask!=0u){
+        float border=0.5*exp2(ceil(lod))/float(textureSize(forestTexture,0).x);
+        uv=clamp(uv,vec2(border),vec2(1.0-border));
+    }
     Surface hit;
     hit.texel=textureLod(forestTexture,vec3(uv,float(geoId)),lod)*geo.color;
     hit.normal=n;hit.material=geoId;return hit;
@@ -81,7 +89,8 @@ void main(){
     vec3 normal=hit.normal;
     if(geos[hit.material].b.w!=0u&&dot(normal,direction)>0.0)normal=-normal;
     float diffuse=max(dot(normal,normalize(vec3(.4,.8,-.5))),0.0);
-    outColor=vec4(hit.texel.rgb*(.4+.6*diffuse),1);
+    vec3 illumination=night!=0u?vec3(.08,.12,.21)*(.7+.3*diffuse):vec3(.4+.6*diffuse);
+    outColor=vec4(hit.texel.rgb*illumination,1);
     vec4 clip=frame.vp[view.eye]*vec4(origin+direction*t,1);
     gl_FragDepth=clamp(clip.z/clip.w,0.0,1.0);
 }

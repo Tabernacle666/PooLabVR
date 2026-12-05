@@ -1,12 +1,41 @@
 #include "VulkanRenderer.h"
 #include <wincodec.h>
 #include <wrl/client.h>
-#include <cstring>
 #include <cstdio>
 #include <stdexcept>
 #include <iterator>
 
 namespace OASIS {
+namespace {
+void EncodePng(const std::filesystem::path& path,UINT width,UINT height,std::vector<BYTE>& pixels){
+    using Microsoft::WRL::ComPtr;
+    auto check=[](HRESULT result){
+        if(FAILED(result)){
+            char message[80];
+            std::snprintf(message,sizeof(message),"Screenshot PNG encoding failed (0x%08lx)",static_cast<unsigned long>(result));
+            throw std::runtime_error(message);
+        }
+    };
+    ComPtr<IWICImagingFactory> factory;
+    check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)));
+    ComPtr<IWICStream> stream;
+    check(factory->CreateStream(&stream));
+    check(stream->InitializeFromFilename(path.c_str(),GENERIC_WRITE));
+    ComPtr<IWICBitmapEncoder> encoder;
+    check(factory->CreateEncoder(GUID_ContainerFormatPng,nullptr,&encoder));
+    check(encoder->Initialize(stream.Get(),WICBitmapEncoderNoCache));
+    ComPtr<IWICBitmapFrameEncode> frame;
+    check(encoder->CreateNewFrame(&frame,nullptr));
+    check(frame->Initialize(nullptr));
+    check(frame->SetSize(width,height));
+    WICPixelFormatGUID format=GUID_WICPixelFormat24bppBGR;
+    check(frame->SetPixelFormat(&format));
+    if(!IsEqualGUID(format,GUID_WICPixelFormat24bppBGR))throw std::runtime_error("Screenshot PNG format");
+    check(frame->WritePixels(height,width*3,UINT(pixels.size()),pixels.data()));
+    check(frame->Commit());
+    check(encoder->Commit());
+}
+}
 void VulkanRenderer::RecordScreenshot(const XRFrame& f){
     const VkDeviceSize bytes=VkDeviceSize(xr_.Width())*xr_.Height()*4;
     if(!captureBuffer_)Buffer(bytes,VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -32,32 +61,44 @@ void VulkanRenderer::SaveScreenshot(){
     if(!captureReady_)return;captureReady_=false;
     // Called after xrEndFrame. Only the requested capture incurs encoding.
     const UINT w=xr_.Width(),h=xr_.Height();
-    const uint64_t bytes=uint64_t(w)*h*4;if(bytes>UINT32_MAX)return;
+    const uint64_t count=uint64_t(w)*h;
+    if(count>UINT32_MAX/4)return;
     const HRESULT init=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
     if(FAILED(init)&&init!=RPC_E_CHANGED_MODE)return;
+    std::filesystem::path temporary;
     try{
-        using Microsoft::WRL::ComPtr;
-        auto hr=[](HRESULT r){if(FAILED(r))throw std::runtime_error("Screenshot PNG encoding");};
-        std::vector<BYTE> pixels(size_t(bytes),0);
-        void* mapped{};Vk(vkMapMemory(device_,captureMemory_,0,VK_WHOLE_SIZE,0,&mapped),"Screenshot map");
-        std::memcpy(pixels.data(),mapped,pixels.size());vkUnmapMemory(device_,captureMemory_);
-        for(size_t i=0;i<pixels.size();i+=4){
-            if(xr_.Format()==VK_FORMAT_B8G8R8A8_SRGB)std::swap(pixels[i],pixels[i+2]);
-            pixels[i+3]=255;
+        // Both swapchain formats are sRGB. WIC PNG accepts 24-bit BGR;
+        // the opaque screenshot needs no alpha channel.
+        std::vector<BYTE> pixels(size_t(count)*3);
+        void* mapped{};
+        if(vkMapMemory(device_,captureMemory_,0,VK_WHOLE_SIZE,0,&mapped)!=VK_SUCCESS)
+            throw std::runtime_error("Screenshot readback map");
+        const auto* source=static_cast<const BYTE*>(mapped);
+        const bool bgra=xr_.Format()==VK_FORMAT_B8G8R8A8_SRGB;
+        for(size_t i=0;i<count;++i){
+            pixels[i*3]=source[i*4+(bgra?0:2)];
+            pixels[i*3+1]=source[i*4+1];
+            pixels[i*3+2]=source[i*4+(bgra?2:0)];
         }
+        vkUnmapMemory(device_,captureMemory_);
         wchar_t dir[32768]{};const auto n=GetEnvironmentVariableW(L"OASIS_SCREENSHOT_DIR",dir,DWORD(std::size(dir)));
         auto folder=n&&n<std::size(dir)?std::filesystem::path(dir):RuntimeFile(L"screenshots");
         std::filesystem::create_directories(folder);
         SYSTEMTIME t{};GetLocalTime(&t);wchar_t name[100]{};
         swprintf_s(name,L"oasis_%04u%02u%02u_%02u%02u%02u_%03u.png",unsigned(t.wYear),unsigned(t.wMonth),unsigned(t.wDay),unsigned(t.wHour),unsigned(t.wMinute),unsigned(t.wSecond),unsigned(t.wMilliseconds));
-        ComPtr<IWICImagingFactory> factory;hr(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)));
-        ComPtr<IWICStream> stream;hr(factory->CreateStream(&stream));hr(stream->InitializeFromFilename((folder/name).c_str(),GENERIC_WRITE));
-        ComPtr<IWICBitmapEncoder> encoder;hr(factory->CreateEncoder(GUID_ContainerFormatPng,nullptr,&encoder));hr(encoder->Initialize(stream.Get(),WICBitmapEncoderNoCache));
-        ComPtr<IWICBitmapFrameEncode> frame;hr(encoder->CreateNewFrame(&frame,nullptr));hr(frame->Initialize(nullptr));hr(frame->SetSize(w,h));
-        WICPixelFormatGUID format=GUID_WICPixelFormat32bppRGBA;hr(frame->SetPixelFormat(&format));
-        if(!IsEqualGUID(format,GUID_WICPixelFormat32bppRGBA))throw std::runtime_error("Screenshot PNG format");
-        hr(frame->WritePixels(h,w*4,UINT(bytes),pixels.data()));hr(frame->Commit());hr(encoder->Commit());
-    }catch(const std::exception&){OutputDebugStringA("OASIS screenshot failed\n");}
+        const auto target=folder/name;
+        temporary=target;
+        temporary+=L"."+std::to_wstring(GetCurrentProcessId())+L".tmp";
+        EncodePng(temporary,w,h,pixels);
+        if(std::filesystem::file_size(temporary)<=8||!MoveFileExW(temporary.c_str(),target.c_str(),MOVEFILE_WRITE_THROUGH))
+            throw std::runtime_error("Screenshot PNG publication");
+    }catch(const std::exception& error){
+        if(!temporary.empty()){
+            std::error_code ignored;
+            std::filesystem::remove(temporary,ignored);
+        }
+        OutputDebugStringA(error.what());
+    }
     if(SUCCEEDED(init))CoUninitialize();
 }
 }

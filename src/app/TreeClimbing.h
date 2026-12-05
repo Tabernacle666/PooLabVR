@@ -1,0 +1,587 @@
+#pragma once
+#include "ForestCanopy.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <optional>
+
+namespace OASIS {
+// Main (ea688df) kinematic climbing, bound to the Vulkan forest catalogue.
+// The actual wood recipe defines anchors, glove contacts and camera clearance.
+class TreeClimbing {
+    static constexpr float Gain=2.5f, Arm=.75f, AssistedArm=1.15f, Shoulder=.25f, Reach=.25f;
+    static constexpr float GripBegin=.05f,GripLock=.72f,GripRelease=.12f;
+    static constexpr float ProneEye=.45f, MaxPitch=3.f*XM_PI/180.f, MaxRoll=2.f*XM_PI/180.f;
+    struct Grip {
+        uint64_t id{};
+        uint32_t placement{};
+        XMFLOAT3 local{},localNormal{},point{},normal{};
+        XMFLOAT3 axis{},rawStart{},rawDrive{};
+        float pullFloor{},lateralFloor{},reach{Arm};
+        bool horizontal{},sampled{};
+    };
+    struct Tree {
+        const Forest::CanopyAssembly* model{};
+        Pose pose{};
+        float scale{},bound{};
+    };
+    const Forest::CanopyLibrary& canopy_;
+    std::array<std::optional<Grip>,2> grips_{};
+    std::array<std::optional<Grip>,2> previews_{};
+    std::array<float,2> gripTravel_{};
+    std::array<double,2> nextSearch_{};
+    std::array<std::optional<XMFLOAT3>,2> previousHands_{};
+    uint64_t lastTree_{};
+    // Transient CPU camera contacts, not resident colliders. A capsule
+    // encloses the canonical wood segment including both transported rings.
+    struct CameraWood {XMFLOAT3 a{},b{};float radius{};};
+    std::vector<CameraWood> cameraWood_;
+    std::optional<XMFLOAT3> safeCamera_;
+    bool cameraProtected_{};
+    static constexpr float CameraRadius=.16f,CameraSkin=.003f;
+    XMFLOAT4X4 neutral_{};
+    XMFLOAT3 body_{},lastHead_{};
+    Pose lastRaw_{};
+    float goalY_{},pitch_{},roll_{},fallSpeed_{};
+    XMFLOAT3 goalXZ_{},traverseDirection_{};
+    bool active_{},falling_{},rebase_{};
+    double lastTime_{};
+    static XMFLOAT3 Cross3(XMFLOAT3 a,XMFLOAT3 b){
+        XMFLOAT3 r;XMStoreFloat3(&r,XMVector3Cross(XMLoadFloat3(&a),XMLoadFloat3(&b)));return r;
+    }
+    std::optional<Tree> Lookup(uint64_t id)const{
+        const auto instance=Forest::TreeById(id);
+        if(!instance)return {};
+        const auto& model=canopy_.assemblies[instance->species];
+        return Tree{&model,Forest::TreePose(*instance),instance->scale,model.bound*instance->scale};
+    }
+    static void Place(Grip& g,const Tree& t){
+        g.point=Transform(Scale(g.local,t.scale),t.pose);
+        g.normal=Unit(TransformDirection(g.localNormal,Matrix(t.pose)));
+        const auto& p=t.model->placements[g.placement];
+        g.axis=Unit(TransformDirection(Sub(p.tip,p.root),Matrix(t.pose)));
+        g.horizontal=std::abs(g.axis.y)<.50f;
+    }
+    bool Refresh(Grip& g)const{
+        const auto t=Lookup(g.id);
+        if(!t)return false;
+        Place(g,*t);return true;
+    }
+    // Intersect the radial ray with the same two-triangle ring strips
+    // used by OrganicForest::Triangles::Tube (including transported frames).
+    static bool Surface(const Forest::CanopyPartPlacement& p,const Forest::ClimbWoodSection& s,
+                        XMFLOAT3 origin,XMFLOAT3 dir,XMFLOAT3& point,XMFLOAT3& normal){
+        const auto ring=[&](unsigned i,bool end){
+            const float angle=XM_2PI*float(i)/float(s.sides);
+            const auto axis=end?s.axis1:s.axis0,side=end?s.side1:s.side0;
+            const auto n=Add(Scale(side,std::cos(angle)),Scale(Cross3(axis,side),std::sin(angle)));
+            return Add(end?p.tip:p.root,Scale(Unit(n),end?p.radius1:p.radius0));
+        };
+        float best=1.e8f;
+        auto tri=[&](XMFLOAT3 a,XMFLOAT3 b,XMFLOAT3 c){
+            const auto e1=Sub(b,a),e2=Sub(c,a),q=Cross3(dir,e2);
+            const float det=Dot(e1,q);if(std::abs(det)<1.e-9f)return;
+            const auto v=Sub(origin,a);const float u=Dot(v,q)/det;
+            if(u<-.0001f||u>1.0001f)return;
+            const auto k=Cross3(v,e1);const float w=Dot(dir,k)/det;
+            if(w<-.0001f||u+w>1.0001f)return;
+            const float t=Dot(e2,k)/det;
+            if(t<0.f||t>=best)return;
+            best=t;point=Add(origin,Scale(dir,t));normal=Unit(Cross3(e1,e2));
+            if(Dot(normal,dir)<0.f)normal=Scale(normal,-1.f);
+        };
+        if(!s.sides)return false;
+        for(unsigned i=0;i<s.sides;++i){
+            const auto aa=ring(i,false),ab=ring(i+1u,false),ba=ring(i,true),bb=ring(i+1u,true);
+            tri(aa,ab,bb);tri(aa,bb,ba);
+        }
+        return best<1.e8f;
+    }
+    std::optional<Grip> Acquire(XMFLOAT3 target,XMFLOAT3 shoulder,
+                                uint64_t preferred,const Grip* support,bool assist)const{
+        const auto cell=Forest::Locate(target.x,target.z);
+        float best=1.e8f;
+        std::optional<Grip> found;
+        auto inspect=[&](uint64_t id){
+            const auto t=Lookup(id);if(!t||Length(Sub(target,t->pose.p))>t->bound+Reach+AssistedArm)return;
+            const auto inverse=XMMatrixInverse(nullptr,Matrix(t->pose));
+            const auto local=Scale(TransformPoint(target,inverse),1.f/t->scale);
+            const auto localShoulder=Scale(TransformPoint(shoulder,inverse),1.f/t->scale);
+            for(const auto& section:t->model->wood){
+                const auto& p=t->model->placements[section.placement];
+                const auto axis=Sub(p.tip,p.root);const float len2=Dot(axis,axis);
+                if(len2<1.e-8f)continue;
+                const float u=std::clamp(Dot(Sub(local,p.root),axis)/len2,.002f,.998f);
+                const auto center=Add(p.root,Scale(axis,u));
+                const auto radial=Sub(local,center);const auto tangent=Unit(axis);
+                const auto radialPlane=Sub(radial,Scale(tangent,Dot(radial,tangent)));
+                const float radius=std::lerp(p.radius0,p.radius1,u);
+                if(radius*t->scale<.015f)continue;
+                const float shell=std::max(0.f,Length(radialPlane)-radius)*t->scale;
+                const float axial=std::abs(Dot(radial,tangent))*t->scale;
+                const float tolerance=assist?.70f:Reach;
+                if(std::hypot(shell,axial)>tolerance+.03f)continue;
+                auto direction=radialPlane;
+                // If the hand penetrates wood, prefer the player's side,
+                // not an arbitrary point on the far side of the trunk.
+                if(Length(radialPlane)<radius*.90f){
+                    const auto fromBody=Sub(localShoulder,center);
+                    const auto outward=Sub(fromBody,Scale(tangent,Dot(fromBody,tangent)));
+                    if(Length(outward)>1.e-5f)direction=outward;
+                }
+                if(Length(direction)<1.e-5f)direction=section.side0;
+                Grip g{};g.id=id;g.placement=section.placement;
+                if(!Surface(p,section,center,Unit(direction),g.local,g.localNormal))continue;
+                Place(g,*t);
+                const float reach=Length(Sub(g.point,shoulder));
+                if(reach>AssistedArm)continue;
+                const bool inside=Length(radialPlane)<radius&&axial<.02f;
+                const float dist=inside?0.f:Length(Sub(g.point,target));
+                if(!assist&&dist>Reach)continue;
+                if(assist&&support&&Length(Sub(g.point,support->point))<.12f)continue;
+                const float score=dist+.025f*reach+(id==preferred?0.f:.035f);
+                if(score>=best)continue;
+                g.reach=std::max(Arm,reach+.02f);
+                best=score;found=g;
+            }
+        };
+        if(preferred)inspect(preferred);
+        if(found||assist||!cell)return found;
+        // A fixed neighbourhood, and only while attempting a new grip.
+        Forest::VisitTrees(*cell,2,[&](const Forest::Instance& tree){if(tree.id!=preferred)inspect(tree.id);});
+        return found;
+    }
+    XMFLOAT3 ShoulderPoint()const{return Add(body_,{0.f,-Shoulder,0.f});}
+    XMFLOAT3 VirtualHand(const Pose& raw,const Pose& hand,bool amplify)const{
+        auto p=TransformPoint(hand.p,XMLoadFloat4x4(&neutral_));
+        if(!amplify)return p;
+        const auto h=TransformPoint(raw.p,XMLoadFloat4x4(&neutral_));
+        // Amplify the available upward reach relative to the shoulder, not
+        // the absolute room-space controller height. Bound the virtual arm.
+        const auto shoulder=Add(h,{0.f,-Shoulder,0.f});
+        auto delta=Sub(p,shoulder);
+        delta.y*=Gain;
+        const float length=Length(delta);
+        if(length>AssistedArm)delta=Scale(delta,AssistedArm/length);
+        return Add(shoulder,delta);
+    }
+    void MoveBody(XMFLOAT3 next){
+        const auto d=Sub(next,body_);body_=next;
+        XMStoreFloat4x4(&neutral_,XMLoadFloat4x4(&neutral_)*XMMatrixTranslation(d.x,d.y,d.z));
+    }
+    void Bounds(XMFLOAT3 body,float& lo,float& hi)const{
+        lo=ProneEye;hi=1.e8f;
+        for(const auto& g:grips_)if(g){
+            const float dx=g->point.x-body.x,dz=g->point.z-body.z;
+            const float remaining=g->reach*g->reach-dx*dx-dz*dz;
+            if(remaining<0.f){lo=1.f;hi=0.f;return;}
+            const float vertical=std::sqrt(remaining);
+            lo=std::max(lo,g->point.y+Shoulder-vertical);
+            hi=std::min(hi,g->point.y+Shoulder+vertical);
+        }
+    }
+    static XMFLOAT3 ClosestAxis(XMFLOAT3 p,const CameraWood& w){
+        const auto axis=Sub(w.b,w.a);const float l2=Dot(axis,axis);
+        return Add(w.a,Scale(axis,l2>1.e-10f?std::clamp(Dot(Sub(p,w.a),axis)/l2,0.f,1.f):0.f));
+    }
+    bool CameraClear(XMFLOAT3 p,float radius)const{
+        for(const auto& w:cameraWood_){
+            const auto d=Sub(p,ClosestAxis(p,w));const float r=w.radius+radius;
+            if(Dot(d,d)<r*r)return false;
+        }
+        return true;
+    }
+    XMFLOAT3 PushCameraOut(XMFLOAT3 p,XMFLOAT3 preferred,float radius)const{
+        for(unsigned pass=0;pass<16;++pass){
+            float deepest=0.f;XMFLOAT3 correction{};
+            for(const auto& w:cameraWood_){
+                const auto center=ClosestAxis(p,w);
+                auto d=Sub(p,center);const float len=Length(d),r=w.radius+radius+CameraSkin;
+                if(r-len<=deepest)continue;
+                if(len<1.e-5f){
+                    d=Sub(preferred,ClosestAxis(preferred,w));
+                    if(Length(d)<1.e-5f){
+                        const auto axis=Unit(Sub(w.b,w.a));
+                        d=Cross3(axis,std::abs(axis.y)>.9f?XMFLOAT3{1,0,0}:XMFLOAT3{0,1,0});
+                        if(Length(d)<1.e-5f)d={1,0,0};
+                    }
+                }
+                deepest=r-len;correction=Scale(Unit(d),deepest);
+            }
+            if(deepest<=0.f)break;
+            p=Add(p,correction);
+        }
+        return p;
+    }
+    // Exact sweep against the conservative capsule: cylinder plus endpoint
+    // spheres. t is the fraction of the requested camera displacement.
+    static float HitCameraWood(XMFLOAT3 start,XMFLOAT3 delta,const CameraWood& w,float radius){
+        const float r=w.radius+radius;
+        float hit=2.f;
+        const float aa=Dot(delta,delta);
+        if(aa<1.e-12f)return hit;
+        auto sphere=[&](XMFLOAT3 center){
+            const auto v=Sub(start,center);
+            const float b=Dot(v,delta),c=Dot(v,v)-r*r;
+            const float disc=b*b-aa*c;
+            if(disc<0.f||b>=0.f)return;
+            const float t=(-b-std::sqrt(disc))/aa;
+            if(t>=0.f&&t<=1.f)hit=std::min(hit,t);
+        };
+        sphere(w.a);sphere(w.b);
+        const auto ab=Sub(w.b,w.a);const float len=Length(ab);
+        if(len>1.e-5f){
+            const auto axis=Scale(ab,1.f/len),v=Sub(start,w.a);
+            const float z=Dot(v,axis),dz=Dot(delta,axis);
+            const auto m=Sub(v,Scale(axis,z)),d=Sub(delta,Scale(axis,dz));
+            const float a=Dot(d,d),b=Dot(m,d),c=Dot(m,m)-r*r;
+            const float disc=b*b-a*c;
+            if(a>1.e-12f&&b<0.f&&disc>=0.f){
+                const float t=(-b-std::sqrt(disc))/a,y=z+t*dz;
+                if(t>=0.f&&t<=1.f&&y>=0.f&&y<=len)hit=std::min(hit,t);
+            }
+        }
+        return hit;
+    }
+    XMFLOAT3 ConstrainCamera(XMFLOAT3 desired,XMFLOAT3 previous,float radius)const{
+        auto start=PushCameraOut(previous,previous,radius);
+        if(!CameraClear(start,radius)){
+            // A rare overlapping fork may need a fresh escape direction.
+            // Search outside the union, never choose a point inside wood.
+            float best=1.e8f;std::optional<XMFLOAT3> escape;
+            for(unsigned ring=1;ring<=8&&!escape;++ring){
+                for(unsigned k=0;k<18;++k){
+                    const float angle=XM_2PI*float(k%8u)/8.f;
+                    const XMFLOAT3 dir=k<16u?Unit(XMFLOAT3{std::cos(angle),k<8u?0.f:.65f,std::sin(angle)}):
+                        XMFLOAT3{0.f,k==16u?1.f:-1.f,0.f};
+                    const auto q=PushCameraOut(Add(previous,Scale(dir,.25f*float(ring))),previous,radius);
+                    if(!CameraClear(q,radius))continue;
+                    const float d=Length(Sub(q,previous));
+                    if(d<best){best=d;escape=q;}
+                }
+            }
+            if(escape)start=*escape;
+        }
+        auto pos=start;
+        auto target=desired;
+        for(unsigned slide=0;slide<4;++slide){
+            const auto delta=Sub(target,pos);const float len=Length(delta);
+            if(len<1.e-5f)break;
+            float hit=2.f;const CameraWood* contact=nullptr;
+            for(const auto& w:cameraWood_){
+                const float t=HitCameraWood(pos,delta,w,radius);
+                if(t<hit){hit=t;contact=&w;}
+            }
+            if(!contact){if(CameraClear(target,radius))pos=target;break;}
+            const auto impact=Add(pos,Scale(delta,hit));
+            const auto normal=Unit(Sub(impact,ClosestAxis(impact,*contact)));
+            pos=Add(pos,Scale(delta,std::max(0.f,hit-CameraSkin/len)));
+            auto rest=Sub(target,impact);
+            const float inward=Dot(rest,normal);
+            if(inward<0.f)rest=Sub(rest,Scale(normal,inward));
+            target=Add(pos,rest);
+        }
+        return CameraClear(pos,radius)?pos:start;
+    }
+    void GatherCameraWood(XMFLOAT3 from,XMFLOAT3 to){
+        cameraWood_.clear();
+        const auto mid=Scale(Add(from,to),.5f);
+        // Include a margin for the late-located HMD. The active tree is
+        // always queried even when its leaning crown crosses a tile border.
+        const float reach=.5f*Length(Sub(to,from))+1.5f;
+        std::array<uint64_t,104> visited{};size_t count=0;
+        auto inspect=[&](uint64_t id){
+            if(!id||std::find(visited.begin(),visited.begin()+count,id)!=visited.begin()+count)return;
+            if(count==visited.size())return;
+            visited[count++]=id;
+            const auto t=Lookup(id);if(!t||Length(Sub(mid,t->pose.p))>t->bound+reach)return;
+            const auto local=Scale(TransformPoint(mid,XMMatrixInverse(nullptr,Matrix(t->pose))),1.f/t->scale);
+            for(const auto& section:t->model->wood){
+                const auto& p=t->model->placements[section.placement];
+                const float r=std::max(p.radius0,p.radius1);
+                const CameraWood model{p.root,p.tip,r};
+                if(Length(Sub(local,ClosestAxis(local,model)))>r+reach/t->scale)continue;
+                cameraWood_.push_back({Transform(Scale(p.root,t->scale),t->pose),
+                    Transform(Scale(p.tip,t->scale),t->pose),r*t->scale});
+            }
+        };
+        inspect(lastTree_);for(const auto& g:grips_)if(g)inspect(g->id);
+        const auto visit=[&](XMFLOAT3 p){
+            if(const auto cell=Forest::Locate(p.x,p.z))
+                Forest::VisitTrees(*cell,2,[&](const Forest::Instance& tree){inspect(tree.id);});
+        };
+        visit(from);visit(to);
+    }
+    void Publish(const Pose& raw,XMFLOAT4X4& out){
+        const auto base=XMLoadFloat4x4(&neutral_);
+        // Additive rig attitude about the tracked head, never replace its pose.
+        const auto p=raw.p;
+        XMStoreFloat4x4(&out,XMMatrixTranslation(-p.x,-p.y,-p.z)*
+            XMMatrixRotationX(pitch_)*XMMatrixRotationZ(roll_)*
+            XMMatrixTranslation(p.x,p.y,p.z)*base);
+        lastHead_=TransformPoint(raw.p,base);lastRaw_=raw;
+    }
+public:
+    enum class Result {None,Climbing,Falling,Landed};
+    explicit TreeClimbing(const Forest::CanopyLibrary& canopy):canopy_(canopy){}
+    // Early constraint for scene preparation, then the same solid set for
+    // the final stereo locate. Only the camera transform is corrected:
+    // grips, pull samples and virtual body remain in their original frame.
+    void BeginCameraFrame(){cameraProtected_=false;if(!active_)safeCamera_.reset();}
+    void ProtectCamera(const Pose& raw,XMFLOAT4X4& rig){
+        const auto desired=TransformPoint(raw.p,XMLoadFloat4x4(&rig));
+        const auto previous=safeCamera_.value_or(desired);
+        GatherCameraWood(previous,desired);
+        const auto safe=ConstrainCamera(desired,previous,CameraRadius);
+        const auto d=Sub(safe,desired);
+        XMStoreFloat4x4(&rig,XMLoadFloat4x4(&rig)*XMMatrixTranslation(d.x,d.y,d.z));
+        safeCamera_=safe;cameraProtected_=true;
+    }
+    void ProtectLastCamera(){cameraProtected_=safeCamera_.has_value();}
+    bool LateCamera(XMFLOAT3& desired,float radius){
+        if(!cameraProtected_||!safeCamera_)return true;
+        // The late pose must not leave the neighbourhood selected earlier.
+        const auto delta=Sub(desired,*safeCamera_);
+        if(Length(delta)>1.f)desired=Add(*safeCamera_,Scale(Unit(delta),1.f));
+        radius=std::max(CameraRadius,radius);
+        desired=ConstrainCamera(desired,*safeCamera_,radius);
+        return CameraClear(desired,radius);
+    }
+    bool Previewing()const{return previews_[0].has_value()||previews_[1].has_value();}
+    void ClearPreview(){previews_={};gripTravel_={};previousHands_={};nextSearch_={};}
+    void ReleaseForRespawn(){grips_={};ClearPreview();active_=falling_=rebase_=false;lastTime_=0.;lastTree_=0;pitch_=roll_=fallSpeed_=0.f;cameraProtected_=false;safeCamera_.reset();cameraWood_.clear();}
+    bool Active()const{return active_;}
+    void TrackingChanged(bool unknown){
+        for(auto& g:grips_)if(g)g->sampled=false;
+        ClearPreview();lastTime_=0.;rebase_|=unknown&&active_;
+    }
+    Result Step(const FrameInput& in,const Pose& raw,ActionId grab,ActionId hands,
+                FXMMATRIX walking,bool allow,XMFLOAT2 turn,float yawSpeed,XMFLOAT4X4& out){
+        const bool starting=!active_;
+        if(starting){
+            if(!allow||!in.focused){ClearPreview();return Result::None;}
+            XMStoreFloat4x4(&neutral_,walking);
+            body_=TransformPoint(raw.p,walking);
+            goalY_=body_.y;goalXZ_=body_;
+            lastTree_=0;traverseDirection_={};
+        }
+        if(rebase_){
+            const auto yaw=[](const Pose& pose){
+                const auto f=TransformDirection({0.f,0.f,1.f},Matrix(pose));return std::atan2(f.x,f.z);
+            };
+            const auto basis=FromMatrix(XMLoadFloat4x4(&neutral_));
+            const auto rotation=XMMatrixRotationQuaternion(XMLoadFloat4(&basis.q));
+            XMStoreFloat4x4(&neutral_,XMMatrixTranslation(-raw.p.x,-raw.p.y,-raw.p.z)*
+                XMMatrixRotationY(yaw(lastRaw_)-yaw(raw))*rotation*
+                XMMatrixTranslation(lastHead_.x,lastHead_.y,lastHead_.z));
+            rebase_=false;
+        }
+        const double elapsed=lastTime_?in.time-lastTime_:0.;
+        const float dt=in.focused&&elapsed>0.&&elapsed<=.25?float(std::min(elapsed,.05)):0.f;
+        lastTime_=in.time;
+        const float alpha=1.f-std::exp(-dt/.10f);
+        if(!in.focused){
+            for(auto& g:grips_)if(g)g->sampled=false;
+            ClearPreview();
+            if(!active_)return Result::None;
+            Publish(raw,out);return falling_?Result::Falling:Result::Climbing;
+        }
+        // Yaw is an independent world-space rotation about the actual HMD;
+        // neither the body nor either bark anchor moves with the right stick.
+        if(active_&&std::abs(turn.x)>0.f&&dt>0.f){
+            const auto base=XMLoadFloat4x4(&neutral_);
+            const auto head=TransformPoint(raw.p,base);
+            XMStoreFloat4x4(&neutral_,base*XMMatrixTranslation(-head.x,-head.y,-head.z)*
+                XMMatrixRotationY(turn.x*yawSpeed*dt)*XMMatrixTranslation(head.x,head.y,head.z));
+        }
+        bool released=false,newGrip=false;
+        for(unsigned h=0;h<2;++h)if(grips_[h]){
+            if((in.State(grab).active[h]&&in.Analog(grab,h)<=GripRelease)||!Refresh(*grips_[h])){
+                lastTree_=grips_[h]->id;grips_[h].reset();released=true;
+            }
+        }
+        for(unsigned h=0;h<2;++h){
+            const auto& hand=in.PoseState(hands,h);
+            const float value=std::clamp(in.Analog(grab,h),0.f,1.f);
+            const auto physical=hand.tracked?std::optional<XMFLOAT3>(VirtualHand(raw,hand.pose,false)):std::nullopt;
+            const auto prev=previousHands_[h];previousHands_[h]=physical;
+            if(grips_[h]){previews_[h].reset();gripTravel_[h]=1.f;continue;}
+            if(!hand.tracked||value<=GripBegin){
+                previews_[h].reset();gripTravel_[h]=0.f;nextSearch_[h]=0.;continue;
+            }
+            auto& candidate=previews_[h];
+            const auto* support=grips_[1u-h]?&*grips_[1u-h]:nullptr;
+            const uint64_t preferred=support?support->id:lastTree_;
+            const auto shoulder=ShoulderPoint();
+            if(candidate&&(!Refresh(*candidate)||Length(Sub(candidate->point,shoulder))>AssistedArm+.10f)){
+                candidate.reset();nextSearch_[h]=0.;
+            }
+            if(!candidate&&in.time>=nextSearch_[h]){
+                // Do not scan the forest every render frame for a grip held
+                // in open air. The first intentional squeeze is immediate.
+                nextSearch_[h]=in.time+(falling_?.025:.05);
+                const bool resting=support&&hand.pose.p.y-raw.p.y<-.45f;
+                if(!resting)candidate=Acquire(*physical,shoulder,preferred,support,false);
+                // A swept sample accepts a controller that crossed the bark
+                // between frames, without needing a perfect outside pose.
+                if(!candidate&&!resting&&prev&&Length(Sub(*physical,*prev))<.85f){
+                    for(float t:{.25f,.50f,.75f}){
+                        candidate=Acquire(Add(*prev,Scale(Sub(*physical,*prev),t)),shoulder,preferred,support,false);
+                        if(candidate)break;
+                    }
+                }
+                if(!candidate&&active_){
+                    const auto virtualHand=VirtualHand(raw,hand.pose,true);
+                    if(!resting)candidate=Acquire(virtualHand,shoulder,preferred,support,false);
+                    if(!candidate&&support){
+                        // A free hand may rest on a thigh. A deliberate grip
+                        // selects a nearby next hold on the supporting tree.
+                        auto target=Add(support->point,{0.f,.36f,0.f});
+                        if(support->horizontal){
+                            auto along=support->axis;along.y=0.f;along=Unit(along);
+                            const auto right=TransformDirection({h?1.f:-1.f,0.f,0.f},XMLoadFloat4x4(&neutral_));
+                            const auto preferredDirection=Length(traverseDirection_)>.1f?traverseDirection_:right;
+                            if(Dot(along,preferredDirection)<0.f)along=Scale(along,-1.f);
+                            auto requested=Sub(virtualHand,support->point);requested.y=0.f;
+                            // An explicit reach may reverse direction; resting
+                            // hands keep the established traverse direction.
+                            if(!resting&&Length(requested)>.25f&&Dot(Unit(requested),along)<-.55f)
+                                along=Scale(along,-1.f);
+                            target=Add(support->point,Scale(along,.38f));
+                        }
+                        candidate=Acquire(target,shoulder,preferred,support,true);
+                        if(!candidate&&resting)candidate=Acquire(*physical,shoulder,preferred,support,false);
+                    }
+                    // Falling: do not invent a distant hold. A press can catch
+                    // wood within assisted reach, even if the hand is on a lap.
+                    if(!candidate&&falling_&&preferred)
+                        candidate=Acquire(shoulder,shoulder,preferred,nullptr,true);
+                }
+            }
+            if(!candidate){gripTravel_[h]=0.f;continue;}
+            const float latch=falling_?.48f:GripLock;
+            gripTravel_[h]=std::clamp((value-GripBegin)/(latch-GripBegin),0.f,1.f);
+            if(value<latch)continue;
+            auto g=*candidate;
+            g.reach=std::max(Arm,Length(Sub(g.point,shoulder))+.025f);
+            auto horizontal=Sub(g.point,shoulder);horizontal.y=0.f;
+            const auto direction=Unit(horizontal);
+            g.rawDrive=TransformDirection(direction,XMMatrixInverse(nullptr,XMLoadFloat4x4(&neutral_)));
+            g.rawStart=Sub(hand.pose.p,raw.p);g.pullFloor=g.lateralFloor=0.f;g.sampled=true;
+            grips_[h]=g;
+            float lo{},hi{};Bounds(body_,lo,hi);
+            if(lo>hi){grips_[h].reset();continue;}
+            candidate.reset();gripTravel_[h]=1.f;
+            if(support&&g.horizontal){
+                auto d=Sub(g.point,support->point);d.y=0.f;
+                if(Length(d)>.12f)traverseDirection_=Unit(d);
+            }
+            lastTree_=g.id;newGrip=true;active_=true;
+            if(falling_){falling_=false;fallSpeed_=0.f;goalY_=body_.y;goalXZ_=body_;}
+        }
+        if(!active_)return Result::None;
+        if(!grips_[0]&&!grips_[1]&&!falling_){
+            falling_=true;fallSpeed_=0.f;goalY_=body_.y;goalXZ_=body_;
+        }
+        if(!falling_){
+            float lo{},hi{};Bounds(body_,lo,hi);
+            if(lo>hi){
+                // Losing a wood route/constraint is not a controller-position
+                // penalty. Keep any individually valid supporting hand.
+                for(unsigned h=0;h<2;++h)if(grips_[h]){
+                    const auto other=1u-h;
+                    if(!grips_[other])continue;
+                    const auto save=grips_[other];grips_[other].reset();Bounds(body_,lo,hi);
+                    if(lo<=hi){released=true;break;}
+                    grips_[other]=save;
+                }
+                Bounds(body_,lo,hi);
+                if(lo>hi){grips_={};falling_=true;fallSpeed_=0.f;}
+            }
+            if(!falling_){
+                if(released){
+                    // No artificial .75 m drop at hand transfer. The
+                    // remaining anchor holds the current body position.
+                    goalY_=body_.y;goalXZ_=body_;
+                }
+                float pull=0.f,lateral=0.f;unsigned arm=0;
+                for(unsigned h=0;h<2;++h)if(auto& g=grips_[h]){
+                    const auto& hand=in.PoseState(hands,h);
+                    if(!hand.tracked||dt==0.f){g->sampled=false;continue;}
+                    const auto current=Sub(hand.pose.p,raw.p);
+                    if(!g->sampled){g->rawStart=current;g->pullFloor=g->lateralFloor=0.f;g->sampled=true;continue;}
+                    const auto delta=Sub(g->rawStart,current);
+                    const float down=std::max(0.f,delta.y-.006f);
+                    const float side=std::max(0.f,Dot(delta,g->rawDrive)-.006f);
+                    const float dy=std::max(0.f,down-g->pullFloor),dx=std::max(0.f,side-g->lateralFloor);
+                    g->pullFloor=std::max(g->pullFloor,down);g->lateralFloor=std::max(g->lateralFloor,side);
+                    if(dy+dx>pull+lateral){pull=dy;lateral=dx;arm=h;}
+                }
+                if(!newGrip&&grips_[arm]&&(pull+lateral)>0.f){
+                    const auto& g=*grips_[arm];
+                    auto toward=Sub(g.point,body_);toward.y=0.f;
+                    const float d=Length(toward);
+                    // On horizontal wood, the same small pulling gesture
+                    // advances the body beneath the next hand (monkey bars).
+                    const float stride=Gain*(g.horizontal?pull+lateral:lateral+.20f*pull);
+                    if(d>.01f){
+                        const float keep=g.horizontal?.04f:.30f;
+                        const auto direction=Unit(toward);
+                        const float remaining=std::max(0.f,d-keep);
+                        const float pending=std::clamp(Dot(Sub(goalXZ_,body_),direction),0.f,remaining);
+                        goalXZ_=Add(body_,Scale(direction,std::min(remaining,pending+stride)));
+                    }
+                    if(!g.horizontal)goalY_+=Gain*pull;
+                    else if(g.point.y-Shoulder>body_.y+Arm)goalY_+=Gain*pull*.25f;
+                }
+                if(!newGrip){
+                    auto next=body_;
+                    next.x=std::lerp(body_.x,goalXZ_.x,alpha);
+                    next.z=std::lerp(body_.z,goalXZ_.z,alpha);
+                    float nextLo{},nextHi{};Bounds(next,nextLo,nextHi);
+                    if(nextLo<=nextHi&&body_.y>=nextLo-Arm&&body_.y<=nextHi+Arm){
+                        lo=nextLo;hi=nextHi;
+                    }else next=body_;
+                    goalY_=std::clamp(goalY_,lo,hi);
+                    next.y=std::clamp(std::lerp(body_.y,goalY_,alpha),lo,hi);
+                    MoveBody(next);
+                }
+                const float effort=dt>0.f?std::clamp((pull+lateral)/dt,0.f,1.f):0.f;
+                pitch_=std::lerp(pitch_,MaxPitch*effort*(arm?1.f:-1.f),alpha);
+                roll_=std::lerp(roll_,MaxRoll*effort*(arm?1.f:-1.f),alpha);
+            }
+        }
+        if(falling_){
+            pitch_=std::lerp(pitch_,0.f,alpha);roll_=std::lerp(roll_,0.f,alpha);
+            fallSpeed_+=9.81f*dt;
+            auto next=body_;next.y-=fallSpeed_*dt;
+            if(next.y<=ProneEye){
+                next.y=ProneEye;MoveBody(next);
+                pitch_=roll_=0.f;active_=falling_=false;grips_={};ClearPreview();lastTime_=0.;
+                Publish(raw,out);return Result::Landed;
+            }
+            MoveBody(next);
+        }
+        Publish(raw,out);
+        return falling_?Result::Falling:Result::Climbing;
+    }
+    void ApplyGloves(std::array<std::optional<Pose>,InputSourceCount>& gloves)const{
+        for(unsigned h=0;h<2;++h){
+            const auto* g=grips_[h]?&*grips_[h]:previews_[h]?&*previews_[h]:nullptr;
+            if(!g)continue;
+            const auto y=g->normal;
+            auto z=Sub(XMFLOAT3{0.f,1.f,0.f},Scale(y,y.y));
+            if(Length(z)<.01f)z=Sub(g->axis,Scale(y,Dot(g->axis,y)));
+            if(Length(z)<.01f)z=Sub(XMFLOAT3{0.f,0.f,1.f},Scale(y,y.z));
+            z=Unit(z);const auto x=Unit(Cross3(y,z));
+            // Palm lies against the exact canonical ring surface; the glove
+            // origin is inside the hand, so its center has a small offset.
+            const auto point=Add(g->point,Scale(y,.025f));
+            const auto anchor=FromMatrix(XMMatrixSet(x.x,x.y,x.z,0.f,y.x,y.y,y.z,0.f,
+                z.x,z.y,z.z,0.f,point.x,point.y,point.z,1.f));
+            if(grips_[h])gloves[h]=anchor;
+            else if(gloves[h])gloves[h]=Blend(*gloves[h],anchor,gripTravel_[h]);
+        }
+    }
+};
+}

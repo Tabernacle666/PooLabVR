@@ -21,8 +21,8 @@ void Barrier(VkCommandBuffer cmd,VkPipelineStageFlags src,VkPipelineStageFlags d
     vkCmdPipelineBarrier(cmd,src,dst,0,1,&b,0,nullptr,0,nullptr);
 }
 }
-Renderer::Renderer(XR& xr,VkRenderPass pass,VkCommandPool pool,VkCommandBuffer cmd,VkFence fence):xr_(xr),device_(xr.Device()){
-    Upload(pool,cmd,fence);CreateDescriptors();CreatePipelines(pass);
+Renderer::Renderer(XR& xr,VkRenderPass pass,VkCommandPool pool,VkCommandBuffer cmd,VkFence fence,bool night):xr_(xr),device_(xr.Device()){
+    Upload(pool,cmd,fence);CreateDescriptors();CreatePipelines(pass,night);
 }
 uint32_t Renderer::MemoryType(uint32_t bits,VkMemoryPropertyFlags flags)const{
     VkPhysicalDeviceMemoryProperties props{};vkGetPhysicalDeviceMemoryProperties(xr_.PhysicalDevice(),&props);
@@ -268,7 +268,7 @@ VkPipeline Renderer::Compute(const wchar_t* path){
     VkPipeline pipeline{};Vk(vkCreateComputePipelines(device_,VK_NULL_HANDLE,1,&c,nullptr,&pipeline),"Forest compute pipeline");
     vkDestroyShaderModule(device_,module,nullptr);return pipeline;
 }
-void Renderer::CreatePipelines(VkRenderPass pass){
+void Renderer::CreatePipelines(VkRenderPass pass,bool night){
     hitPropagate_=Compute(L"shaders/forest_hit_propagate.comp.spv");hitResolve_=Compute(L"shaders/forest_hit_resolve.comp.spv");
     partitionSetup_=Compute(L"shaders/forest_partition_setup.comp.spv");partitionAggregate_=Compute(L"shaders/forest_partition_aggregate.comp.spv");
     select_=Compute(L"shaders/forest_select.comp.spv");assign_=Compute(L"shaders/forest_assign_blas.comp.spv");ptlasFinalize_=Compute(L"shaders/forest_ptlas_finalize.comp.spv");
@@ -277,6 +277,10 @@ void Renderer::CreatePipelines(VkRenderPass pass){
     stages[0].sType=stages[1].sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     stages[0].stage=VK_SHADER_STAGE_VERTEX_BIT;stages[0].module=vertex;stages[0].pName="main";
     stages[1].stage=VK_SHADER_STAGE_FRAGMENT_BIT;stages[1].module=fragment;stages[1].pName="main";
+    const uint32_t nightValue=night;
+    const VkSpecializationMapEntry entry{0,0,sizeof(nightValue)};
+    const VkSpecializationInfo specialization{1,&entry,sizeof(nightValue),&nightValue};
+    stages[1].pSpecializationInfo=&specialization;
     const VkViewport viewport{0,0,float(xr_.Width()),float(xr_.Height()),0,1};
     const VkRect2D scissor{{0,0},{xr_.Width(),xr_.Height()}};
     VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};vp.viewportCount=1;vp.pViewports=&viewport;vp.scissorCount=1;vp.pScissors=&scissor;

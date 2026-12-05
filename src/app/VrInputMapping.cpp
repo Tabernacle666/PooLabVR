@@ -9,18 +9,24 @@ void DeclareStandardVrInputActions(InputSystem& input){VrInputActions a;a.naviga
     a.noclip=input.RegisterAction(a.navigationSet,"navigation.noclip","Free flight",InputActionType::Boolean);
     a.run=input.RegisterAction(a.navigationSet,"navigation.run","Run",InputActionType::Boolean);
     a.capture=input.RegisterAction(a.interactionSet,"interaction.capture","Screenshot",InputActionType::Boolean);
+    a.grab=input.RegisterAction(a.interactionSet,"interaction.grab","Grab tree",InputActionType::Float);
     standardVrActions=a;}
 
 bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT4X4& tracking){
     const auto& a=StandardVrActions();
     input.farClipMeters=FarZ;
     input.trackingRevision=revision_;
-    if(!raw||!input.focused){focused_=false;previousTime_=0;return false;}
+    climbing_.BeginCameraFrame();
+    if(!raw||!input.focused){
+        climbing_.TrackingChanged(false);
+        if(climbing_.Active())climbing_.ProtectLastCamera();
+        focused_=false;previousTime_=0;return false;
+    }
     const bool menu=input.Pressed(a.quit);
     if(menu&&menuTime_&&input.targetDisplayTime-menuTime_<450000000ll)return true;
-    if(menu){menuTime_=input.targetDisplayTime;lastHead_={0.f,1.72f,0.f};anchorPending_=true;posture_=0;freeFlight_=false;heightOffset_=0.f;}
+    if(menu){menuTime_=input.targetDisplayTime;lastHead_={0.f,1.72f,0.f};anchorPending_=true;posture_=0;freeFlight_=false;heightOffset_=0.f;climbing_.ReleaseForRespawn();}
     const bool recenter=input.Pressed(a.recenter);
-    if(recenter)anchorPending_=true;
+    if(recenter&&!climbing_.Active())anchorPending_=true;
     const auto rawForward=TransformDirection({0,0,1},Matrix(*raw));
     if(anchorPending_||!anchored_){
         const float yaw=std::atan2(rawForward.x,rawForward.z);
@@ -33,9 +39,22 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     previousTime_=input.targetDisplayTime;focused_=true;
     const auto transform=XMLoadFloat4x4(&tracking);
     const auto head=TransformPoint(raw->p,transform);
-    if(input.Pressed(a.noclip,1u)){freeFlight_=!freeFlight_;posture_=0;}
+    if(input.Pressed(a.noclip,1u)){
+        freeFlight_=!freeFlight_;posture_=0;
+        climbing_.ReleaseForRespawn();
+    }
     if(!freeFlight_&&input.Pressed(a.gravity,0u))posture_=(posture_+1u)%3u;
     const auto turn=input.Vector(a.turn);
+    const bool wasClimbing=climbing_.Active();
+    const auto climb=climbing_.Step(input,*raw,a.grab,a.handPose,transform,!freeFlight_&&!menu&&!recenter,turn,locomotion_.yawSpeed,tracking);
+    if(climb!=TreeClimbing::Result::None){
+        if(!wasClimbing||climb==TreeClimbing::Result::Landed)++revision_;
+        if(climb==TreeClimbing::Result::Landed){posture_=2u;heightOffset_=0.f;}
+        climbing_.ProtectCamera(*raw,tracking);
+        input.head=FromMatrix(Matrix(*raw)*XMLoadFloat4x4(&tracking));
+        lastHead_=input.head.p;input.trackingRevision=revision_;
+        return false;
+    }
     auto reference=Matrix(*raw)*transform;
     if(locomotion_.reference==LocomotionSettings::Reference::World)reference=XMMatrixIdentity();
     else if(locomotion_.reference!=LocomotionSettings::Reference::Head){
@@ -70,12 +89,14 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
 }
 void StandardVrInput::Event(TrackingEvent event){
     focused_=false;previousTime_=0;
+    climbing_.TrackingChanged(event==TrackingEvent::ReferenceSpaceChanged);
     if(event==TrackingEvent::ReferenceSpaceRebased)++revision_;
     else if(event==TrackingEvent::ReferenceSpaceChanged)anchorPending_=true;
 }
 TrackingMapping StandardVrInput::Mapping(){return {this,
     [](void* p,FrameInput& f,const Pose* raw,bool stage,XMFLOAT4X4& m){return static_cast<StandardVrInput*>(p)->Frame(f,raw,stage,m);},
-    [](void* p,TrackingEvent e){static_cast<StandardVrInput*>(p)->Event(e);},nullptr};}
+    [](void* p,TrackingEvent e){static_cast<StandardVrInput*>(p)->Event(e);},
+    [](void* p,XMFLOAT3& center,float radius){return static_cast<StandardVrInput*>(p)->climbing_.LateCamera(center,radius);}};}
 bool StandardVrInput::LoadConfiguration(const std::wstring& path,const std::filesystem::path& user){
     auto read=[](const std::filesystem::path& file,LocomotionSettings& settings){
         bool valid=true;

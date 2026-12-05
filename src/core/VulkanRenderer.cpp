@@ -25,7 +25,8 @@ std::vector<char> Bytes(const std::filesystem::path& path){
     return bytes;
 }
 }
-VulkanRenderer::VulkanRenderer(XR& xr):xr_(xr),device_(xr.Device()){
+VulkanRenderer::VulkanRenderer(XR& xr,const Forest::CanopyLibrary& canopy,bool night)
+    :xr_(xr),device_(xr.Device()),night_(night),fireflies_(canopy){
     VkCommandPoolCreateInfo cp{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};cp.queueFamilyIndex=xr_.QueueFamily();
     Vk(vkCreateCommandPool(device_,&cp,nullptr,&commands_),"Vulkan command pool");
     VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};ca.commandPool=commands_;ca.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;ca.commandBufferCount=1;
@@ -33,7 +34,14 @@ VulkanRenderer::VulkanRenderer(XR& xr):xr_(xr),device_(xr.Device()){
     VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};fc.flags=VK_FENCE_CREATE_SIGNALED_BIT;
     Vk(vkCreateFence(device_,&fc,nullptr,&fence_),"Vulkan fence");
     CreateGeometry();CreateTargets();CreatePipelines();
-    forest_=std::make_unique<Forest::Renderer>(xr_,pass_,commands_,command_,fence_);
+    forest_=std::make_unique<Forest::Renderer>(xr_,pass_,commands_,command_,fence_,night_);
+    if(night_){
+        Buffer(Fireflies::Count*6*sizeof(Vertex),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,fireflyBuffer_,fireflyMemory_);
+        void* mapped{};
+        Vk(vkMapMemory(device_,fireflyMemory_,0,VK_WHOLE_SIZE,0,&mapped),"Firefly vertex map");
+        fireflyMap_=static_cast<Vertex*>(mapped);
+    }
     CreateTelemetry();
 }
 uint32_t VulkanRenderer::MemoryType(uint32_t bits,VkMemoryPropertyFlags flags)const{
@@ -193,11 +201,16 @@ VkShaderModule VulkanRenderer::Shader(const wchar_t* name){
     VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};ci.codeSize=bytes.size();ci.pCode=words.data();
     VkShaderModule s{};Vk(vkCreateShaderModule(device_,&ci,nullptr,&s),"Vulkan shader");return s;
 }
-VkPipeline VulkanRenderer::Pipeline(VkShaderModule vs,VkShaderModule fs,bool transparent){
+VkPipeline VulkanRenderer::Pipeline(VkShaderModule vs,VkShaderModule fs,BlendMode mode){
+    const bool transparent=mode!=BlendMode::Opaque;
     VkPipelineShaderStageCreateInfo stages[2]{};
     stages[0].sType=stages[1].sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     stages[0].stage=VK_SHADER_STAGE_VERTEX_BIT;stages[0].module=vs;stages[0].pName="main";
     stages[1].stage=VK_SHADER_STAGE_FRAGMENT_BIT;stages[1].module=fs;stages[1].pName="main";
+    const uint32_t nightValue=night_;
+    const VkSpecializationMapEntry entry{0,0,sizeof(nightValue)};
+    const VkSpecializationInfo specialization{1,&entry,sizeof(nightValue),&nightValue};
+    if(mode!=BlendMode::Additive)stages[1].pSpecializationInfo=&specialization;
     const VkVertexInputBindingDescription binding{0,sizeof(Vertex),VK_VERTEX_INPUT_RATE_VERTEX};
     const VkVertexInputAttributeDescription attrs[]={
         {0,0,VK_FORMAT_R32G32B32_SFLOAT,uint32_t(offsetof(Vertex,position))},
@@ -214,7 +227,9 @@ VkPipeline VulkanRenderer::Pipeline(VkShaderModule vs,VkShaderModule fs,bool tra
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};ms.rasterizationSamples=VK_SAMPLE_COUNT_1_BIT;
     VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};ds.depthTestEnable=VK_TRUE;ds.depthWriteEnable=transparent?VK_FALSE:VK_TRUE;ds.depthCompareOp=VK_COMPARE_OP_GREATER_OR_EQUAL;
     VkPipelineColorBlendAttachmentState ba{};ba.colorWriteMask=VK_COLOR_COMPONENT_R_BIT|VK_COLOR_COMPONENT_G_BIT|VK_COLOR_COMPONENT_B_BIT|VK_COLOR_COMPONENT_A_BIT;
-    ba.blendEnable=transparent?VK_TRUE:VK_FALSE;ba.srcColorBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;ba.dstColorBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;ba.colorBlendOp=VK_BLEND_OP_ADD;
+    ba.blendEnable=transparent?VK_TRUE:VK_FALSE;ba.srcColorBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;
+    ba.dstColorBlendFactor=mode==BlendMode::Additive?VK_BLEND_FACTOR_ONE:VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    ba.colorBlendOp=VK_BLEND_OP_ADD;
     ba.srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE;ba.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;ba.alphaBlendOp=VK_BLEND_OP_ADD;
     VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};cb.attachmentCount=1;cb.pAttachments=&ba;
     VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};ci.stageCount=2;ci.pStages=stages;
@@ -226,7 +241,12 @@ void VulkanRenderer::CreatePipelines(){
     VkPipelineLayoutCreateInfo lc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};lc.pushConstantRangeCount=1;lc.pPushConstantRanges=&push;
     Vk(vkCreatePipelineLayout(device_,&lc,nullptr,&layout_),"Vulkan pipeline layout");
     const auto vs=Shader(L"shaders/basic.vert.spv"),fs=Shader(L"shaders/basic.frag.spv");
-    solid_=Pipeline(vs,fs,false);glass_=Pipeline(vs,fs,true);
+    solid_=Pipeline(vs,fs,BlendMode::Opaque);glass_=Pipeline(vs,fs,BlendMode::Alpha);
+    if(night_){
+        const auto glow=Shader(L"shaders/firefly.frag.spv");
+        fireflyPipeline_=Pipeline(vs,glow,BlendMode::Additive);
+        vkDestroyShaderModule(device_,glow,nullptr);
+    }
     vkDestroyShaderModule(device_,vs,nullptr);vkDestroyShaderModule(device_,fs,nullptr);
 }
 void VulkanRenderer::Draw(const Range& range,FXMMATRIX model,CXMMATRIX vp){
@@ -332,6 +352,34 @@ void VulkanRenderer::DrawToolText(FXMMATRIX model,CXMMATRIX vp){
     vkCmdDraw(command_,textVertices_,1,0,0);
     vkCmdBindVertexBuffers(command_,0,1,&geometry_,&offset);
 }
+void VulkanRenderer::UpdateFireflies(const XRFrame& frame){
+    fireflyVertices_=0;
+    auto viewer=frame.input.head;
+    const auto& l=frame.eyePixels[0];const auto& r=frame.eyePixels[1];
+    viewer.p={(l.x+r.x)*.5f,(l.y+r.y)*.5f,(l.z+r.z)*.5f};
+    const auto basis=Matrix(viewer);
+    const auto right=Scale(TransformDirection({1,0,0},basis),Fireflies::GlowReach);
+    const auto up=Scale(TransformDirection({0,1,0},basis),Fireflies::GlowReach);
+    constexpr XMFLOAT2 quad[]={{-1,-1},{1,-1},{1,1},{-1,-1},{1,1},{-1,1}};
+    for(const auto& fly:fireflies_.Update(viewer,frame.input.time)){
+        if(std::abs(fly.w)<=.0001f)continue;
+        const XMFLOAT4 color=fly.w<0.f?XMFLOAT4{.66f,.025f,1.f,-fly.w}:XMFLOAT4{.035f,.36f,1.f,fly.w};
+        for(const auto uv:quad){
+            const auto position=Add(XMFLOAT3{fly.x,fly.y,fly.z},Add(Scale(right,uv.x),Scale(up,uv.y)));
+            fireflyMap_[fireflyVertices_++]={position,{0,1,0},color,{uv.x,uv.y,0}};
+        }
+    }
+}
+void VulkanRenderer::DrawFireflies(FXMMATRIX vp){
+    if(!fireflyVertices_)return;
+    const VkDeviceSize offset=0;
+    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_GRAPHICS,fireflyPipeline_);
+    vkCmdBindVertexBuffers(command_,0,1,&fireflyBuffer_,&offset);
+    Push push{};XMStoreFloat4x4(&push.mvp,vp);XMStoreFloat4x4(&push.model,XMMatrixIdentity());
+    vkCmdPushConstants(command_,layout_,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(push),&push);
+    vkCmdDraw(command_,fireflyVertices_,1,0,0);
+    vkCmdBindVertexBuffers(command_,0,1,&geometry_,&offset);
+}
 void VulkanRenderer::ReadTiming(){
     measurement_.gpuMs=measurement_.selectMs=-1.f;
     if(!timestamps_)return;
@@ -349,6 +397,7 @@ void VulkanRenderer::FinishTelemetry(){telemetry_.Save();}
 void VulkanRenderer::Render(XRFrame& f){
     if(!f.ready||!f.tracked)return;
     const double start=QpcNowSeconds();
+    if(night_)UpdateFireflies(f);
     BeginCommands();
     if(timestamps_){
         vkCmdResetQueryPool(command_,timestamps_,0,3);
@@ -360,6 +409,7 @@ void VulkanRenderer::Render(XRFrame& f){
     vkCmdBindVertexBuffers(command_,0,1,&geometry_,&offset);vkCmdBindIndexBuffer(command_,geometry_,indexOffset_,VK_INDEX_TYPE_UINT32);
     for(uint32_t eye=0;eye<f.viewCount;++eye){
         VkClearValue clears[2]{};clears[0].color.float32[0]=.20f;clears[0].color.float32[1]=.34f;clears[0].color.float32[2]=.49f;clears[0].color.float32[3]=1.f;
+        if(night_)clears[0].color={{.009f,.016f,.035f,1.f}};
         clears[1].depthStencil={0.f,0};
         VkRenderPassBeginInfo begin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};begin.renderPass=pass_;
         begin.framebuffer=framebuffers_.at((size_t(f.color)*xr_.Depths().size()+f.depth)*xr_.ViewCount()+eye);
@@ -382,6 +432,7 @@ void VulkanRenderer::Render(XRFrame& f){
             Draw(left_.glass,handScale*Matrix(*f.glovePoses[0]),vp);
             Draw(tool_.glass,PhosphorOrbitModel(*f.glovePoses[0]),vp);
         }
+        if(night_)DrawFireflies(vp);
         if(f.glovePoses[1])Draw(right_.glass,handScale*Matrix(*f.glovePoses[1]),vp);
         vkCmdEndRenderPass(command_);
     }
@@ -412,6 +463,10 @@ VulkanRenderer::~VulkanRenderer(){
     if(captureMemory_)vkFreeMemory(device_,captureMemory_,nullptr);
     if(timestamps_)vkDestroyQueryPool(device_,timestamps_,nullptr);
     if(textMap_)vkUnmapMemory(device_,textMemory_);
+    if(fireflyMap_)vkUnmapMemory(device_,fireflyMemory_);
+    if(fireflyBuffer_)vkDestroyBuffer(device_,fireflyBuffer_,nullptr);
+    if(fireflyMemory_)vkFreeMemory(device_,fireflyMemory_,nullptr);
+    if(fireflyPipeline_)vkDestroyPipeline(device_,fireflyPipeline_,nullptr);
     if(textBuffer_)vkDestroyBuffer(device_,textBuffer_,nullptr);
     if(textMemory_)vkFreeMemory(device_,textMemory_,nullptr);
     for(auto f:framebuffers_)vkDestroyFramebuffer(device_,f,nullptr);

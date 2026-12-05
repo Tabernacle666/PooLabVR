@@ -1,11 +1,12 @@
 #pragma once
 #include "InputSystem.h"
+#include "TreeClimbing.h"
 #include <filesystem>
 namespace OASIS {
 struct VrInputActions {
     ActionSetId navigationSet{},interactionSet{},trackingSet{};
     ActionId move{},turn{},recenter{},heightUp{},heightDown{},gravity{},noclip{};
-    ActionId quit{},handPose{},run{},capture{};
+    ActionId quit{},handPose{},run{},capture{},grab{};
 };
 const VrInputActions& StandardVrActions() noexcept;
 void DeclareStandardVrInputActions(InputSystem&);
@@ -16,6 +17,7 @@ struct LocomotionSettings {
 };
 class StandardVrInput {
     LocomotionSettings locomotion_;
+    TreeClimbing climbing_;
     bool anchored_{},anchorPending_{true},focused_{},freeFlight_{};
     unsigned posture_{};
     float heightOffset_{};
@@ -23,9 +25,11 @@ class StandardVrInput {
     int64_t previousTime_{},menuTime_{};
     uint64_t revision_{};
 public:
+    explicit StandardVrInput(const Forest::CanopyLibrary& canopy):climbing_(canopy){}
     bool LoadConfiguration(const std::wstring&,const std::filesystem::path& user={});
     TrackingMapping Mapping();
     bool Frame(FrameInput&,const Pose*,bool,XMFLOAT4X4&);
     void Event(TrackingEvent);
+    void ApplyGloves(std::array<std::optional<Pose>,InputSourceCount>& gloves)const{climbing_.ApplyGloves(gloves);}
 };
 }

@@ -144,12 +144,12 @@ class Renderer {
     VkShaderModule Shader(const wchar_t*);
     VkPipeline Compute(const wchar_t*);
     void CreateDescriptors();
-    void CreatePipelines(VkRenderPass);
+    void CreatePipelines(VkRenderPass,bool night);
     void Upload(VkCommandPool,VkCommandBuffer,VkFence);
     bool PublishResidency(VkCommandBuffer);
     void Update(const XRFrame&,bool blasChanged);
 public:
-    Renderer(XR&,VkRenderPass,VkCommandPool,VkCommandBuffer,VkFence);
+    Renderer(XR&,VkRenderPass,VkCommandPool,VkCommandBuffer,VkFence,bool night);
     ~Renderer();
     Renderer(const Renderer&)=delete;Renderer& operator=(const Renderer&)=delete;
     void Select(VkCommandBuffer,const XRFrame&);
