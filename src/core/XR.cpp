@@ -52,6 +52,7 @@ void XR::InitializeSession(){
     // The runtime determines the supported API range and the physical device.
     const XrVersion preferred=XR_MAKE_VERSION(1,3,0);
     const XrVersion version=std::clamp(preferred,req.minApiVersionSupported,req.maxApiVersionSupported);
+    if(version<XR_MAKE_VERSION(1,2,0))Fail("Forest mesh shaders require OpenXR Vulkan 1.2 or newer");
     VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO};ai.pApplicationName="OASIS";ai.applicationVersion=1;
     ai.pEngineName="OASIS";ai.engineVersion=1;
     ai.apiVersion=VK_MAKE_API_VERSION(0,XR_VERSION_MAJOR(version),XR_VERSION_MINOR(version),XR_VERSION_PATCH(version));
@@ -64,10 +65,20 @@ void XR::InitializeSession(){
     Xr(Proc<PFN_xrGetVulkanGraphicsDevice2KHR>(instance_,"xrGetVulkanGraphicsDevice2KHR")(instance_,&gi,&physical_),"xrGetVulkanGraphicsDevice2KHR");
     uint32_t n=0;vkGetPhysicalDeviceQueueFamilyProperties(physical_,&n,nullptr);
     std::vector<VkQueueFamilyProperties> queues(n);vkGetPhysicalDeviceQueueFamilyProperties(physical_,&n,queues.data());
-    auto q=std::find_if(queues.begin(),queues.end(),[](auto& p){return p.queueCount&&(p.queueFlags&VK_QUEUE_GRAPHICS_BIT);});
+    auto q=std::find_if(queues.begin(),queues.end(),[](auto& p){return p.queueCount&&((p.queueFlags&(VK_QUEUE_GRAPHICS_BIT|VK_QUEUE_COMPUTE_BIT))==(VK_QUEUE_GRAPHICS_BIT|VK_QUEUE_COMPUTE_BIT));});
     if(q==queues.end())Fail("Vulkan graphics queue unavailable");queueFamily_=uint32_t(q-queues.begin());
     float priority=1.f;VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};qi.queueFamilyIndex=queueFamily_;qi.queueCount=1;qi.pQueuePriorities=&priority;
+    uint32_t extensionCount=0;Vk(vkEnumerateDeviceExtensionProperties(physical_,nullptr,&extensionCount,nullptr),"Vulkan device extensions");
+    std::vector<VkExtensionProperties> extensions(extensionCount);
+    Vk(vkEnumerateDeviceExtensionProperties(physical_,nullptr,&extensionCount,extensions.data()),"Vulkan device extensions");
+    if(std::none_of(extensions.begin(),extensions.end(),[](const auto& p){return std::strcmp(p.extensionName,VK_EXT_MESH_SHADER_EXTENSION_NAME)==0;}))Fail("VK_EXT_mesh_shader unavailable");
+    VkPhysicalDeviceMeshShaderFeaturesEXT mesh{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT};
+    VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};features.pNext=&mesh;
+    vkGetPhysicalDeviceFeatures2(physical_,&features);if(!mesh.meshShader)Fail("Vulkan meshShader feature unavailable");
+    mesh={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT};mesh.meshShader=VK_TRUE;
+    const char* required[]={VK_EXT_MESH_SHADER_EXTENSION_NAME};
     VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};di.queueCreateInfoCount=1;di.pQueueCreateInfos=&qi;
+    di.pNext=&mesh;di.enabledExtensionCount=1;di.ppEnabledExtensionNames=required;
     XrVulkanDeviceCreateInfoKHR xd{XR_TYPE_VULKAN_DEVICE_CREATE_INFO_KHR};xd.systemId=system_;xd.pfnGetInstanceProcAddr=vkGetInstanceProcAddr;
     xd.vulkanPhysicalDevice=physical_;xd.vulkanCreateInfo=&di;
     Xr(Proc<PFN_xrCreateVulkanDeviceKHR>(instance_,"xrCreateVulkanDeviceKHR")(instance_,&xd,&device_,&vr),"xrCreateVulkanDeviceKHR");Vk(vr,"vkCreateDevice");
@@ -261,7 +272,10 @@ void XR::LocateLate(XRFrame& f){
     const auto tracking=XMLoadFloat4x4(&rawToStable_)*XMLoadFloat4x4(&trackingToWorld_);
     for(uint32_t i=0;i<viewCount_;++i){
         const auto eye=Matrix(Convert(views_[i].pose))*tracking;
-        XMStoreFloat4x4(&f.vp[i],XMMatrixInverse(nullptr,eye)*Projection(views_[i].fov,NearZ,f.input.farClipMeters));
+        const auto projection=Projection(views_[i].fov,NearZ,f.input.farClipMeters);
+        XMStoreFloat4x4(&f.vp[i],XMMatrixInverse(nullptr,eye)*projection);
+        const auto pose=FromMatrix(eye);const float pixels=std::max(float(width_)*XMVectorGetX(projection.r[0]),float(height_)*XMVectorGetY(projection.r[1]))*.5f;
+        f.eyePixels[i]={pose.p.x,pose.p.y,pose.p.z,pixels};
     }
 }
 void XR::EndFrame(const XRFrame& f){

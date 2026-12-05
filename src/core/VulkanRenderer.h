@@ -1,11 +1,14 @@
 #pragma once
 #include "XR.h"
 #include <filesystem>
+#include <memory>
 
 namespace OASIS {
 std::filesystem::path RuntimeFile(const wchar_t* relative);
 
+namespace Forest {class Renderer;}
 class VulkanRenderer {
+    std::unique_ptr<Forest::Renderer> forest_;
     struct Vertex {XMFLOAT3 position,normal;XMFLOAT4 color;XMFLOAT3 emission;};
     struct Range {uint32_t first{},count{};};
     struct Model {Range solid,glass;};

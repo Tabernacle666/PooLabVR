@@ -24,6 +24,7 @@ struct XRFrame {
     uint32_t color{},depth{},viewCount{};
     XrTime displayTime{};XrDuration displayPeriod{13888889};
     std::array<XMFLOAT4X4,MaxViews> vp{};
+    std::array<XMFLOAT4,MaxViews> eyePixels{};
     FrameInput input;
 };
 struct XRIdentity {const char* application{"OASIS"};const char* engine{"OASIS"};uint32_t version{1};};

@@ -26,7 +26,7 @@ FetchContent_MakeAvailable(openxr cgltf meshoptimizer)
 
 add_executable(OASISForestBake src/forest/ForestBake.cpp)
 target_include_directories(OASISForestBake PRIVATE "${cgltf_SOURCE_DIR}")
-target_link_libraries(OASISForestBake PRIVATE meshoptimizer)
+target_link_libraries(OASISForestBake PRIVATE meshoptimizer windowscodecs ole32)
 target_compile_definitions(OASISForestBake PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
 set(FOREST_ASSETS
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/forest/tree_birch01.glb"
@@ -43,8 +43,8 @@ add_custom_target(OASISForestData DEPENDS "${FOREST_CACHE}")
 add_executable(OASIS WIN32
     src/app/main.cpp src/app/AppSession.cpp src/app/VrInputMapping.cpp
     src/core/InputMapping.cpp src/core/InputSystem.cpp
-    src/core/XR.cpp src/core/VulkanRenderer.cpp)
-target_include_directories(OASIS PRIVATE src/app src/core "${cgltf_SOURCE_DIR}")
+    src/core/XR.cpp src/core/VulkanRenderer.cpp src/forest/ForestRenderer.cpp)
+target_include_directories(OASIS PRIVATE src/app src/core src/forest "${cgltf_SOURCE_DIR}")
 target_compile_definitions(OASIS PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _WIN32_WINNT=0x0A00 KHRONOS_STATIC)
 target_compile_options(OASIS PRIVATE /W4 /utf-8 /permissive- /EHsc)
 target_link_libraries(OASIS PRIVATE openxr_loader Vulkan::Vulkan user32)
@@ -52,11 +52,11 @@ set_target_properties(OASIS PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_
 
 set(SPV_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 set(SPV_FILES)
-foreach(shader basic.vert basic.frag)
+foreach(shader basic.vert basic.frag forest_select.comp forest_finalize.comp forest.mesh forest.frag)
     add_custom_command(OUTPUT "${SPV_DIR}/${shader}.spv"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${SPV_DIR}"
-        COMMAND "${Vulkan_GLSLC_EXECUTABLE}" --target-env=vulkan1.0 -O "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" -o "${SPV_DIR}/${shader}.spv"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}"
+        COMMAND "${Vulkan_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -O "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" -o "${SPV_DIR}/${shader}.spv"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forest_io.glsl"
         VERBATIM)
     list(APPEND SPV_FILES "${SPV_DIR}/${shader}.spv")
 endforeach()

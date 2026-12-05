@@ -1,0 +1,57 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define FOREST_WRITABLE
+#include "forest_io.glsl"
+layout(local_size_x=128) in;
+
+vec4 row(mat4 m,int i){return vec4(m[0][i],m[1][i],m[2][i],m[3][i]);}
+bool plane(vec4 p,vec4 s){return dot(p.xyz,s.xyz)+p.w>=-length(p.xyz)*s.w;}
+bool visibleEye(mat4 m,vec4 s){
+    vec4 x=row(m,0),y=row(m,1),z=row(m,2),w=row(m,3);
+    return plane(w+x,s)&&plane(w-x,s)&&plane(w+y,s)&&plane(w-y,s)&&plane(z,s)&&plane(w-z,s);
+}
+bool visible(vec4 s){return visibleEye(frame.vp[0],s)||visibleEye(frame.vp[1],s);}
+// Same conservative projected-error criterion documented by the clusterlod
+// builder. The more demanding eye selects the common stereo cut.
+bool refine(Instance instance,vec4 sphere,float error){
+    if(error>=3.0e38)return true;
+    vec4 w=worldSphere(instance,sphere);
+    float e=error*instance.transform.z;
+    float a=e*frame.eyes[0].w/max(length(w.xyz-frame.eyes[0].xyz)-w.w,0.04);
+    float b=e*frame.eyes[1].w/max(length(w.xyz-frame.eyes[1].xyz)-w.w,0.04);
+    return max(a,b)>frame.params.x;
+}
+void emitCluster(uint inst,uint geo,uint cluster){
+    uint outIndex=atomicAdd(status.count,1);
+    if(outIndex<frame.counts.z)selected[outIndex]=uvec4(inst,geo,cluster,0);
+    else atomicOr(status.overflow,1);
+}
+void main(){
+    uint id=gl_GlobalInvocationID.x;
+    if(id>=frame.counts.x)return;
+    Instance instance=instances[id];
+    for(uint g=0;g<frame.counts.y;++g){
+        Geometry geo=geos[g];
+        if(geo.a.x!=instance.data.x||!visible(worldSphere(instance,geo.sphere)))continue;
+        uint node=geo.b.x,end=node+geo.b.z;
+        while(node<end){
+            Node n=nodes[node];
+            if(!visible(worldSphere(instance,n.sphere))||!refine(instance,n.sphere,n.error)){
+                node=n.escape;continue;
+            }
+            if(n.group==INVALID){node=n.firstChild;continue;}
+            Group group=groups[n.group];
+            for(uint c=group.firstCluster;c<group.firstCluster+group.clusterCount;++c){
+                Cluster cluster=clusters[c];
+                // A cluster is on the DAG cut exactly when its own group
+                // exceeds tolerance and its refined group does not.
+                if(cluster.refinedGroup!=INVALID){
+                    Group finer=groups[cluster.refinedGroup];
+                    if(refine(instance,finer.sphere,finer.error))continue;
+                }
+                if(visible(worldSphere(instance,cluster.sphere)))emitCluster(id,g,c);
+            }
+            node=n.escape;
+        }
+    }
+}

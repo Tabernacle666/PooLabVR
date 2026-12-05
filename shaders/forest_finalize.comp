@@ -1,0 +1,12 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define FOREST_WRITABLE
+#include "forest_io.glsl"
+layout(local_size_x=1) in;
+void main(){
+    uint n=min(status.count,frame.counts.z);
+    uint x=min(n,frame.counts.w);
+    status.dispatchX=x;
+    status.dispatchY=x==0?1:(n+x-1)/x;
+    status.dispatchZ=1;
+}

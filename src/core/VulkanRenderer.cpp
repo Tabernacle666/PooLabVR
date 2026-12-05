@@ -1,4 +1,5 @@
 #include "VulkanRenderer.h"
+#include "ForestRenderer.h"
 #define CGLTF_IMPLEMENTATION
 #include "cgltf.h"
 #include <fstream>
@@ -32,6 +33,7 @@ VulkanRenderer::VulkanRenderer(XR& xr):xr_(xr),device_(xr.Device()){
     VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};fc.flags=VK_FENCE_CREATE_SIGNALED_BIT;
     Vk(vkCreateFence(device_,&fc,nullptr,&fence_),"Vulkan fence");
     CreateGeometry();CreateTargets();CreatePipelines();
+    forest_=std::make_unique<Forest::Renderer>(xr_,pass_,commands_,command_,fence_);
 }
 uint32_t VulkanRenderer::MemoryType(uint32_t bits,VkMemoryPropertyFlags flags)const{
     VkPhysicalDeviceMemoryProperties props{};vkGetPhysicalDeviceMemoryProperties(xr_.PhysicalDevice(),&props);
@@ -236,7 +238,9 @@ void VulkanRenderer::Draw(const Range& range,FXMMATRIX model,CXMMATRIX vp){
 }
 void VulkanRenderer::Render(XRFrame& f){
     if(!f.ready||!f.tracked)return;
+    forest_->Update(f);
     BeginCommands();
+    forest_->Select(command_);
     const VkDeviceSize offset=0;
     vkCmdBindVertexBuffers(command_,0,1,&geometry_,&offset);vkCmdBindIndexBuffer(command_,geometry_,indexOffset_,VK_INDEX_TYPE_UINT32);
     for(uint32_t eye=0;eye<f.viewCount;++eye){
@@ -250,6 +254,8 @@ void VulkanRenderer::Render(XRFrame& f){
         const auto handScale=XMMatrixIdentity();
         vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_GRAPHICS,solid_);
         Draw(ground_,XMMatrixIdentity(),vp);
+        forest_->Draw(command_,eye);
+        vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_GRAPHICS,solid_);
         if(f.glovePoses[0]){
             Draw(left_.solid,handScale*Matrix(*f.glovePoses[0]),vp);
             Draw(tool_.solid,PhosphorOrbitModel(*f.glovePoses[0]),vp);
@@ -263,10 +269,12 @@ void VulkanRenderer::Render(XRFrame& f){
         if(f.glovePoses[1])Draw(right_.glass,handScale*Matrix(*f.glovePoses[1]),vp);
         vkCmdEndRenderPass(command_);
     }
-    SubmitAndWait();f.submitted=true;
+    forest_->ReadStatus(command_);
+    SubmitAndWait();forest_->CheckStatus();f.submitted=true;
 }
 VulkanRenderer::~VulkanRenderer(){
     if(!device_)return;vkDeviceWaitIdle(device_);
+    forest_.reset();
     for(auto f:framebuffers_)vkDestroyFramebuffer(device_,f,nullptr);
     for(auto v:colorViews_)vkDestroyImageView(device_,v,nullptr);
     for(auto v:depthViews_)vkDestroyImageView(device_,v,nullptr);

@@ -21,6 +21,9 @@
 #include <stdexcept>
 #include <string_view>
 #include <utility>
+#include <windows.h>
+#include <wincodec.h>
+#include <wrl/client.h>
 #include <vector>
 
 using namespace OASIS::Forest;
@@ -33,6 +36,7 @@ struct Data {
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
     std::vector<Instance> instances;
+    std::vector<uint8_t> textures;
 };
 uint32_t U(size_t n){if(n>=Invalid)throw std::runtime_error("forest index overflow");return uint32_t(n);}
 void Check(bool b,const char* why){if(!b)throw std::runtime_error(why);}
@@ -50,7 +54,70 @@ struct Source {
     std::vector<uint32_t> indices;
     float color[4]{1,1,1,1};float alphaCutoff=.5f;
     uint32_t material{},foliage{},alphaMask{};
+    std::vector<uint8_t> pixels;
 };
+constexpr uint32_t TextureSize=256,MipCount=9;
+using Microsoft::WRL::ComPtr;
+ComPtr<IWICImagingFactory> factory;
+void Hr(HRESULT r,const char* text){Check(SUCCEEDED(r),text);}
+std::vector<uint8_t> Texture(const cgltf_material* mat){
+    std::vector<uint8_t> pixels(TextureSize*TextureSize*4,255);
+    if(!mat||!mat->has_pbr_metallic_roughness)return pixels;
+    const auto* texture=mat->pbr_metallic_roughness.base_color_texture.texture;
+    if(!texture||!texture->image||!texture->image->buffer_view)return pixels;
+    const auto* view=texture->image->buffer_view;
+    Check(view->buffer&&view->buffer->data&&view->size<=UINT32_MAX,"tree embedded PNG");
+    auto* bytes=static_cast<BYTE*>(view->buffer->data)+view->offset;
+    ComPtr<IWICStream> stream;Hr(factory->CreateStream(&stream),"WIC stream");
+    Hr(stream->InitializeFromMemory(bytes,DWORD(view->size)),"WIC PNG memory");
+    ComPtr<IWICBitmapDecoder> decoder;Hr(factory->CreateDecoderFromStream(stream.Get(),nullptr,WICDecodeMetadataCacheOnLoad,&decoder),"WIC PNG decode");
+    ComPtr<IWICBitmapFrameDecode> frame;Hr(decoder->GetFrame(0,&frame),"WIC PNG frame");
+    ComPtr<IWICBitmapScaler> scaler;Hr(factory->CreateBitmapScaler(&scaler),"WIC scaler");
+    Hr(scaler->Initialize(frame.Get(),TextureSize,TextureSize,WICBitmapInterpolationModeFant),"WIC texture size");
+    ComPtr<IWICFormatConverter> converter;Hr(factory->CreateFormatConverter(&converter),"WIC converter");
+    Hr(converter->Initialize(scaler.Get(),GUID_WICPixelFormat32bppRGBA,WICBitmapDitherTypeNone,nullptr,0,WICBitmapPaletteTypeCustom),"WIC RGBA");
+    Hr(converter->CopyPixels(nullptr,TextureSize*4,UINT(pixels.size()),pixels.data()),"WIC RGBA read");
+    return pixels;
+}
+void StoreTexture(Data& data,const Source& s){
+    auto level=s.pixels;Check(level.size()==TextureSize*TextureSize*4,"tree texture missing");
+    float coverage=0;
+    if(s.alphaMask){
+        for(size_t i=3;i<level.size();i+=4)coverage+=level[i]>=s.alphaCutoff*255.f?1.f:0.f;
+        coverage/=float(TextureSize*TextureSize);
+    }
+    for(uint32_t dim=TextureSize;;dim/=2){
+        // Store the actual PNG-derived RGBA for each mip. Alpha-mask mip
+        // coverage compensation avoids systematic disappearance of small leaves.
+        auto stored=level;
+        if(s.alphaMask&&dim<TextureSize){
+            float lo=0.f,hi=8.f;
+            for(int iteration=0;iteration<14;++iteration){
+                const float mid=(lo+hi)*.5f;uint32_t covered=0;
+                for(size_t i=3;i<level.size();i+=4)covered+=std::min(255.f,level[i]*mid)>=s.alphaCutoff*255.f;
+                if(float(covered)/float(dim*dim)<coverage)lo=mid;else hi=mid;
+            }
+            const float k=(lo+hi)*.5f;
+            for(size_t i=3;i<stored.size();i+=4)stored[i]=uint8_t(std::clamp(level[i]*k,0.f,255.f));
+        }
+        data.textures.insert(data.textures.end(),stored.begin(),stored.end());
+        if(dim==1)break;
+        const auto next=dim/2;std::vector<uint8_t> small(next*next*4);
+        for(uint32_t y=0;y<next;++y)for(uint32_t x=0;x<next;++x){
+            float sum[4]{},weight=0.f;
+            for(uint32_t dy=0;dy<2;++dy)for(uint32_t dx=0;dx<2;++dx){
+                const auto i=((y*2+dy)*dim+x*2+dx)*4;
+                const float a=s.alphaMask?level[i+3]/255.f:1.f;weight+=a;
+                for(int k=0;k<3;++k)sum[k]+=std::pow(level[i+k]/255.f,2.2f)*a;
+                sum[3]+=level[i+3];
+            }
+            const auto i=(y*next+x)*4;
+            for(int k=0;k<3;++k)small[i+k]=uint8_t(std::clamp(std::pow(sum[k]/std::max(weight,1e-6f),1.f/2.2f)*255.f,0.f,255.f));
+            small[i+3]=uint8_t(sum[3]*.25f+.5f);
+        }
+        level=std::move(small);
+    }
+}
 void Transform(float* out,const float* p,const float* m){
     out[0]=m[0]*p[0]+m[4]*p[1]+m[8]*p[2]+m[12];
     out[1]=m[1]*p[0]+m[5]*p[1]+m[9]*p[2]+m[13];
@@ -97,7 +164,7 @@ std::vector<Source> Load(const std::filesystem::path& file){
                 Source s;s.material=material;s.foliage=foliage;
                 if(mat){s.alphaCutoff=mat->alpha_cutoff;s.alphaMask=mat->alpha_mode==cgltf_alpha_mode_mask;
                     if(mat->has_pbr_metallic_roughness)std::memcpy(s.color,mat->pbr_metallic_roughness.base_color_factor,sizeof(s.color));}
-                meshes.push_back(std::move(s));found=meshes.end()-1;
+                s.pixels=Texture(mat);meshes.push_back(std::move(s));found=meshes.end()-1;
             }
             auto& s=*found;const auto first=U(s.vertices.size());
             for(size_t i=0;i<pos->count;++i){
@@ -190,20 +257,24 @@ void Build(Data& data,Source source,uint32_t species){
     // Roots are per DAG depth, as in meshoptimizer's hierarchy builder.
     std::vector<clodNode> nodes(clodBuildHierarchyBound(originalGroups.size(),8,levels));
     const auto nodeCount=clodBuildHierarchy(nodes.data(),originalGroups.data(),originalGroups.size(),8,levels);
-    geo.rootCount=U(levels);geo.nodeCount=U(nodeCount);
-    for(size_t i=0;i<nodeCount;++i){
-        const auto& n=nodes[i];Node out;Bounds(out,n.bounds);out.error=n.bounds.error;
+    geo.rootCount=U(levels);
+    std::function<void(uint32_t)> emit=[&](uint32_t index){
+        Check(index<nodeCount,"hierarchy index");
+        const auto& n=nodes[index];Node out;Bounds(out,n.bounds);out.error=n.bounds.error;
         if(n.group>=0)out.group=geo.firstGroup+uint32_t(n.group);
-        else{out.firstChild=geo.firstNode+n.child_offset;out.childCount=n.child_count;}
-        data.nodes.push_back(out);
-    }
+        const auto id=U(data.nodes.size());data.nodes.push_back(out);
+        if(n.group<0){data.nodes[id].firstChild=id+1;for(uint32_t i=0;i<n.child_count;++i)emit(n.child_offset+i);}
+        data.nodes[id].escape=U(data.nodes.size());
+    };
+    for(uint32_t root=0;root<levels;++root)emit(root);
+    geo.nodeCount=U(data.nodes.size())-geo.firstNode;
     // Overall conservative bounds across all original positions and dilated groups.
     float lo[3]{1e30f,1e30f,1e30f},hi[3]{-1e30f,-1e30f,-1e30f};
     for(uint32_t i=geo.firstGroup;i<geo.firstGroup+geo.groupCount;++i){
         const auto& g=data.groups[i];for(int d=0;d<3;++d){lo[d]=std::min(lo[d],g.center[d]-g.radius);hi[d]=std::max(hi[d],g.center[d]+g.radius);}
     }
     float extent2=0;for(int d=0;d<3;++d){geo.center[d]=(lo[d]+hi[d])*.5f;const float e=(hi[d]-lo[d])*.5f;extent2+=e*e;}
-    geo.radius=std::sqrt(extent2);data.geometry.push_back(geo);
+    geo.radius=std::sqrt(extent2);StoreTexture(data,source);data.geometry.push_back(geo);
 }
 uint32_t Hash(uint32_t v){v^=v>>16;v*=0x7feb352du;v^=v>>15;v*=0x846ca68bu;return v^(v>>16);}
 float Rand(uint32_t v){return float(Hash(v)>>8)*(1.f/16777216.f);}
@@ -228,20 +299,22 @@ void Populate(Data& data){
 int main(int argc,char** argv){
     try{
         Check(argc==6,"usage: ForestBake output.clod birch.glb maple.glb fir.glb spruce.glb");
+        Hr(CoInitializeEx(nullptr,COINIT_MULTITHREADED),"COM initialize");
+        Hr(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)),"WIC factory");
         Data data;
         for(uint32_t i=0;i<4;++i)for(auto& mesh:Load(argv[i+2]))Build(data,std::move(mesh),i);
         Populate(data);
         Header header;header.geometryCount=U(data.geometry.size());header.groupCount=U(data.groups.size());
         header.clusterCount=U(data.clusters.size());header.nodeCount=U(data.nodes.size());
-        header.vertexCount=U(data.vertices.size());header.indexCount=U(data.indices.size());header.instanceCount=U(data.instances.size());header.speciesCount=4;
+        header.vertexCount=U(data.vertices.size());header.indexCount=U(data.indices.size());header.instanceCount=U(data.instances.size());header.speciesCount=4;header.textureSize=TextureSize;header.mipCount=MipCount;
         Check(header.groupCount&&header.clusterCount&&header.instanceCount,"forest payload empty");
         const std::filesystem::path target(argv[1]);auto temp=target;temp+=".tmp";
         std::ofstream f(temp,std::ios::binary|std::ios::trunc);Check(bool(f),"forest cache open");
         f.write(reinterpret_cast<const char*>(&header),sizeof(header));
-        Write(f,data.geometry);Write(f,data.groups);Write(f,data.clusters);Write(f,data.nodes);Write(f,data.vertices);Write(f,data.indices);Write(f,data.instances);
+        Write(f,data.geometry);Write(f,data.groups);Write(f,data.clusters);Write(f,data.nodes);Write(f,data.vertices);Write(f,data.indices);Write(f,data.instances);Write(f,data.textures);
         f.close();Check(bool(f),"forest cache write");
         std::error_code ec;std::filesystem::remove(target,ec);std::filesystem::rename(temp,target);
         std::printf("Forest: %u instances, %u geometries, %u real cluster groups, %u clusters.\n",header.instanceCount,header.geometryCount,header.groupCount,header.clusterCount);
-        return 0;
+        factory.Reset();CoUninitialize();return 0;
     }catch(const std::exception& e){std::fprintf(stderr,"ForestBake: %s\n",e.what());return 1;}
 }
