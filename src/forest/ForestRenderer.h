@@ -4,7 +4,7 @@
 #include "ForestResidency.h"
 namespace OASIS::Forest {
 class Renderer {
-    struct Buffer {VkBuffer buffer{};VkDeviceMemory memory{};VkDeviceSize size{},allocated{};};
+    struct Buffer {VkBuffer buffer{};VkDeviceMemory memory{};VkDeviceSize size{},allocated{};VkDeviceAddress address{};};
     struct Frame {
         XMFLOAT4X4 vp[2];XMFLOAT4 eyes[2];uint32_t counts[4];float params[4];
     };
@@ -17,6 +17,25 @@ class Renderer {
     std::array<Buffer,12> buffers_{};
     Buffer readback_,source_,tableUpload_;
     Residency residency_;
+    struct ClasGroup {
+        Group group{};
+        uint32_t alphaMask{};
+        VkClusterAccelerationStructureTriangleClusterInputNV triangles{};
+        VkDeviceSize storageBytes{};
+        Buffer storage;
+    };
+    std::vector<ClasGroup> clasGroups_;
+    std::vector<Cluster> clasClusters_;
+    Buffer clasInfos_,clasAddresses_,clasSizes_,clasScratch_;
+    VkClusterAccelerationStructureBuildTriangleClusterInfoNV* clasInfoMap_{};
+    VkPhysicalDeviceClusterAccelerationStructurePropertiesNV clasProps_{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CLUSTER_ACCELERATION_STRUCTURE_PROPERTIES_NV};
+    PFN_vkGetClusterAccelerationStructureBuildSizesNV clasGetSizes_{};
+    PFN_vkCmdBuildClusterAccelerationStructureIndirectNV clasBuild_{};
+    uint32_t residentClas_{},builtClas_{};
+    VkDeviceSize clasAllocation_{};
+    void InitClas(std::span<const Geometry>,std::span<const Group>,std::span<const Cluster>);
+    void PublishClas(VkCommandBuffer);
+    void DestroyClas();
     VkDeviceSize sourceVertexOffset_{},sourceIndexOffset_{};
     void* tableMap_{};
     void* frameMap_{};void* statusMap_{};
@@ -52,5 +71,9 @@ public:
     uint32_t GroupsUnloaded()const{return residency_.Unloaded();}
     uint64_t ResidentPayloadBytes()const{return residency_.PayloadBytes();}
     uint64_t UploadedGroupBytes()const{return residency_.UploadedBytes();}
+    uint32_t ResidentClas()const{return residentClas_;}
+    uint32_t BuiltClas()const{return builtClas_;}
+    VkDeviceSize ClasAllocationBytes()const{return clasAllocation_;}
+    VkDeviceAddress ClasAddressTable()const{return clasAddresses_.address;}
 };
 }
