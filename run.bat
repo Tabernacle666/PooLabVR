@@ -1,7 +1,5 @@
 @echo off
 setlocal
-set "OASIS_LAUNCH_FIRST=%~1"
-set "OASIS_LAUNCH_SECOND=%~2"
-set "OASIS_LAUNCH_THIRD=%~3"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\LaunchSession.ps1"
+cd /d "%~dp0build-vulkan\bin\Release" || exit /b 1
+OASIS.exe
 exit /b %errorlevel%

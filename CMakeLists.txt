@@ -357,62 +357,15 @@ configure_file(src/core/BuildConfig.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/
 function(oasis_bake_key output)
     set(input "")
     foreach(source IN LISTS ARGN)
-        set(path "${CMAKE_CURRENT_SOURCE_DIR}/${source}")
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
-        file(SHA256 "${path}" digest)
-        # ARB-0.3/0.4: these exact revisions preserve the previous serialized
-        # scene bytes/recipe semantics. Keep existing bake identities for this
-        # mechanical migration; any future source edit uses its real digest.
-        if(source STREQUAL "src/app/CampusBake.h" AND digest STREQUAL "946a7e5ede95d88fc66ddbf8fa48c02e758477e6f93ad17e9584fdcb56a273b0")
-            set(digest "726099a168ba56cbc803b32f0042ac97487e5bea3e6ddc2535e2e8aec3ce0a62")
-        endif()
-        if(source STREQUAL "src/app/CampusBake.h" AND digest STREQUAL "6263c5ff927427f46490f9dd0c12fd32ab94c2deea52608c1836211fb0d42d80")
-            set(digest "81a2c14dfb2cc95b20619b0effd9dc252b5ab281e317195cf678be50403e9c37")
-        endif()
-        if(source STREQUAL "src/core/SceneBakeChunks.h" AND digest STREQUAL "81163a067252d58002a8cbc56172ac82581934a2b13910fa53c3f05120314a64")
-            set(digest "aad259af3c90bd7f339d5496a8a927fe7c38bc20700e4b91c280119810209f3f")
-        endif()
-        if(source STREQUAL "src/core/SceneBakeChunks.h" AND digest STREQUAL "2631fa47149197155279298f03b3782347d191b4306ae85031f12cb7aba1ff8d")
-            set(digest "abaf3351d65cfb52a6e11f323017dccc2faad4cd1e419024990b5a1959dbdc94")
-        endif()
-        if(source STREQUAL "src/core/Assets.cpp" AND digest STREQUAL "4e4c797e25f96c704a60a95e67c37646f4f19474546d0af658d1d8b52f2e8bad")
-            set(digest "006d16fce1fa9bf203e4fc676e73668798448e6e0696e21684ab7809719a147a")
-        endif()
-        if(source STREQUAL "src/core/Assets.cpp" AND digest STREQUAL "dcaa1bea8316bba7c671d6d25fe8966777002910d94688bf6cc05e861ac17bed")
-            set(digest "459a9a60a2b40e1a0efd8d61d6daea85117eab9994eab2e3a434489fa4a1cc35")
-        endif()
-        if(source STREQUAL "src/core/Assets.h" AND digest STREQUAL "1301f03ca6c216652a8dbb8af235d9e9ffe67d3fa5367bcef6adcbcc53a17aeb")
-            set(digest "783a62943c0a8eb91f75327e244293f8367a4f4bc27b3c82f3c9c67143016b69")
-        endif()
-        if(source STREQUAL "src/core/Assets.h" AND digest STREQUAL "6f648e39f843f3bf2ed2dd800f577e883c36919745f448601e9ca246b468bb88")
-            set(digest "911dcf1f7a0bf6066b4ae9ad949cb2658ad38ff6f8516efa7d92b54b1daff726")
-        endif()
-        if(source STREQUAL "src/app/Mg2Catalog.cpp" AND digest STREQUAL "602557b2f6967790f6504ef6af67dc8b16e0245e2421b286ec247e364a6a9e96")
-            set(digest "78806d35d85530d8a3c6cd1af916897aeccd5448918cd893d8987bb5fcf00989")
-        endif()
-        if(source STREQUAL "src/app/Mg2Catalog.cpp" AND digest STREQUAL "ce170b7c6893da8f6a6c3271ab91f54d7bd5c87bbb5592d8976b06753498300d")
-            set(digest "a9d06a2038e74738cb17b78a7294a2b3708a2c7f306b30a5a2f1f721e2eab657")
-        endif()
+        file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/${source}" digest)
         string(APPEND input "${digest}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${source}")
     endforeach()
     string(SHA256 key "${input}-${CMAKE_CXX_COMPILER_VERSION}")
     set(${output} "${key}" PARENT_SCOPE)
 endfunction()
 oasis_bake_key(asset_bake_key src/core/Assets.cpp src/core/Assets.h src/core/PhysicalMaterials.cpp src/core/PhysicalMaterials.h src/core/Core.h src/core/DiskBake.h src/core/SceneBake.h src/core/SceneBakeChunks.h)
-oasis_bake_key(sector_bake_key src/core/building/BuildingPlan.cpp src/core/building/BuildingGeometry.cpp src/core/building/BuildingPlan.h src/core/building/SectorBake.h src/core/DiskBake.h src/core/OasisMetric.h src/app/BuildingSession.cpp)
 set_source_files_properties(src/core/Assets.cpp PROPERTIES COMPILE_DEFINITIONS "OASIS_ASSET_BAKE_KEY=\"${asset_bake_key}\"")
-set_source_files_properties(src/app/BuildingSession.cpp PROPERTIES COMPILE_DEFINITIONS "OASIS_SECTOR_BAKE_KEY=\"${sector_bake_key}\"")
-# Merged MG2 campus bake depends on the actual assembly producers and layouts,
-# not on unrelated launcher/diagnostic changes or the Git revision.
-oasis_bake_key(campus_bake_key
-    src/app/CampusBake.h src/app/Mg2Catalog.cpp src/app/Mg2Catalog.h
-    src/app/MaterialProfiles.cpp src/app/MaterialProfiles.h
-    src/app/ShuttleVisuals.cpp src/app/ShuttleVisuals.h
-    src/core/Assets.cpp src/core/Assets.h src/core/PhysicalMaterials.cpp src/core/PhysicalMaterials.h src/core/Core.h
-    src/core/DiskBake.h src/core/SceneBake.h src/core/SceneBakeChunks.h src/core/WorldRegistry.h
-    src/core/SpectacleGeometry.cpp src/core/SphereGeometry.h src/core/SolarSystem.h src/core/OasisMetric.h
-    src/core/building/BuildingPlan.cpp src/core/building/BuildingPlan.h)
-set_source_files_properties(src/app/AppSession.cpp PROPERTIES COMPILE_DEFINITIONS "OASIS_CAMPUS_BAKE_KEY=\"${campus_bake_key}\"")
 add_library(Core STATIC
     src/core/Agility.cpp src/core/InputMapping.cpp src/core/InputSystem.cpp src/core/XR.cpp src/core/Graphics.cpp src/core/GraphicsFrameGraph.cpp src/core/GraphicsResources.cpp src/core/GraphicsSetup.cpp src/core/GraphicsDomains.cpp src/core/GraphicsRender.cpp src/core/GraphicsPresent.cpp src/core/GraphicsDiagnostics.cpp src/core/GraphicsSolarFrame.cpp src/core/GraphicsResidentTiles.cpp src/core/GraphicsRayTracing.cpp src/core/GraphicsPrepare.cpp src/core/GraphicsLighting.cpp src/core/GraphicsCut.cpp src/core/GraphicsDlss.cpp src/core/GraphicsPhosphorOrbit.cpp
     src/core/Assets.cpp src/core/PhysicalMaterials.cpp src/core/SpectacleGeometry.cpp src/core/LaserSweep.cpp src/core/Jobs.cpp
@@ -439,27 +392,21 @@ FetchContent_Declare(oasis_json GIT_REPOSITORY https://github.com/nlohmann/json.
     GIT_TAG 55f93686c01528224f448c19128836e7df245f72 GIT_PROGRESS TRUE)
 FetchContent_MakeAvailable(oasis_json)
 target_link_libraries(Core PRIVATE nlohmann_json::nlohmann_json)
-add_executable(OASIS WIN32
-    src/core/building/BuildingPlan.cpp src/core/building/BuildingGeometry.cpp src/app/BuildingSession.cpp src/app/ArchitecturalAggregate.cpp
-    src/app/main.cpp src/app/AppSession.cpp src/app/Mg2Catalog.cpp src/app/Mg2Runtime.cpp src/app/OrganicForest.cpp src/app/VrInputMapping.cpp src/app/OrbitTool.cpp src/app/Feedback.cpp src/app/FeedbackProfiles.cpp src/app/MaterialProfiles.cpp src/app/AudioClip.cpp  
-    src/app/VehicleEngineDsp.cpp src/app/VehicleEngineAudio.cpp
-    src/app/ShuttlePilot.cpp src/app/ShuttleVisuals.cpp src/app/ShuttleWake.cpp src/app/ShuttleAudio.cpp src/core/shuttle/PropulsionVaisseau.cpp
-    src/app/DesktopInput.h src/app/DesktopOutput.h)
+add_executable(OASIS WIN32 src/app/main.cpp src/app/AppSession.cpp src/app/VrInputMapping.cpp src/app/OrbitTool.cpp)
 target_include_directories(OASIS PRIVATE "${DXC_INCLUDE}" src/app)
-target_link_libraries(OASIS PRIVATE Core xinput9_1_0 xaudio2 nlohmann_json::nlohmann_json meshoptimizer)
+target_link_libraries(OASIS PRIVATE Core)
 add_dependencies(OASIS OASISShaders)
 target_link_options(OASIS PRIVATE /LTCG /INCREMENTAL:NO /OPT:REF /OPT:ICF)
 set_target_properties(OASIS PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin" VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:OASIS>")
 set(OASIS_RUNTIME_STAGE_COMMANDS
-    # Purge the previously staged spherical-relief configuration.
-    COMMAND ${CMAKE_COMMAND} -E rm -f "$<TARGET_FILE_DIR:OASIS>/spheres.ini"
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:OASIS>/D3D12" "$<TARGET_FILE_DIR:OASIS>/shaders"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${D3D12CORE_DLL}" "$<TARGET_FILE_DIR:OASIS>/D3D12/D3D12Core.dll"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/src/app/input.ini" "$<TARGET_FILE_DIR:OASIS>/input.ini"
-    COMMAND ${CMAKE_COMMAND}
-        "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/assets"
-        "-DTARGET_ROOT=$<TARGET_FILE_DIR:OASIS>"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/stage_optional_models.cmake"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/phosphor_orbit.glb"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/glove_left.glb"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/glove_right.glb"
+        "$<TARGET_FILE_DIR:OASIS>"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${DXCOMPILER_DLL}" "$<TARGET_FILE_DIR:OASIS>/dxcompiler.dll"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${DXIL_DLL}" "$<TARGET_FILE_DIR:OASIS>/dxil.dll"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:ktx>" "$<TARGET_FILE_DIR:OASIS>/ktx.dll"
@@ -469,32 +416,6 @@ set(OASIS_RUNTIME_STAGE_COMMANDS
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/materials/library.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/materials/bindings.json"
         "$<TARGET_FILE_DIR:OASIS>/materials"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/buildings" "$<TARGET_FILE_DIR:OASIS>/buildings"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/office1994" "$<TARGET_FILE_DIR:OASIS>/office1994"
-    COMMAND ${CMAKE_COMMAND}
-        "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/tools/pc02"
-        "-DTARGET_ROOT=$<TARGET_FILE_DIR:OASIS>/office1994/runtime"
-        "-DCACHE_ROOT=${CMAKE_CURRENT_BINARY_DIR}/office-pc-deps"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/stage_office_pc.cmake"
-    COMMAND ${CMAKE_COMMAND}
-        "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/assets/packs/oasis_mg2_v1"
-        "-DTARGET_ROOT=$<TARGET_FILE_DIR:OASIS>/packs/oasis_mg2_v1"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/stage_oasis_mg2.cmake"
-    # Stage only dressing data read by the runtime; never copy authoring notes.
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:OASIS>/packs/oasis_dressing_v1"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/assets/packs/oasis_dressing_v1/pack.json"
-        "${CMAKE_CURRENT_SOURCE_DIR}/assets/packs/oasis_dressing_v1/poster_variants.json"
-        "${CMAKE_CURRENT_SOURCE_DIR}/assets/packs/oasis_dressing_v1/room_dressing.json"
-        "$<TARGET_FILE_DIR:OASIS>/packs/oasis_dressing_v1"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/assets/packs/oasis_dressing_v1/geometry"
-        "$<TARGET_FILE_DIR:OASIS>/packs/oasis_dressing_v1/geometry"
-    COMMAND ${CMAKE_COMMAND} -E rm -f "$<TARGET_FILE_DIR:OASIS>/packs/oasis_dressing_v1/README.md"
-    COMMAND ${CMAKE_COMMAND} -E rm -f
-        "$<TARGET_FILE_DIR:OASIS>/packs/oasis_dressing_v1/wear_rules.json"
-        "$<TARGET_FILE_DIR:OASIS>/packs/oasis_dressing_v1/white_shades_80.json"
-        "$<TARGET_FILE_DIR:OASIS>/packs/oasis_dressing_v1/geometry/wear_examples01.glb"
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${SHADER_DIR}" "$<TARGET_FILE_DIR:OASIS>/shaders"
 )
 add_custom_command(TARGET OASIS POST_BUILD

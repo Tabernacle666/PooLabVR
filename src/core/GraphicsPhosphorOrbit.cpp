@@ -114,8 +114,6 @@ void Graphics::Impl::ConfigurePhosphorOrbit(){
     };
     append(L"glove_left.glb",phosphorOrbit.leftGlove);
     append(L"glove_right.glb",phosphorOrbit.rightGlove);
-    append(L"basalt_equipped.glb",phosphorOrbit.basalt);
-    append(L"scoria_equipped.glb",phosphorOrbit.scoria);
 
     if(vertices.empty()||indices.empty())return;
     phosphorOrbit.vertices=UploadVector(vertices);
@@ -293,8 +291,7 @@ void Graphics::Impl::DrawVrViewModels(ID3D12GraphicsCommandList7* list,const VrV
         list->DrawInstanced(model.indexCount,1,0,0);
     };
     draw(models.left,phosphorOrbit.leftGlove);
-    const auto& right=models.rightTool==RightHandTool::Basalt?phosphorOrbit.basalt:
-        models.rightTool==RightHandTool::Scoria?phosphorOrbit.scoria:phosphorOrbit.rightGlove;
+    const auto& right=phosphorOrbit.rightGlove;
     draw(models.right,right);
     if(!models.orbit)return;
     draw(models.orbit,{0,phosphorOrbit.opaqueIndexCount});

@@ -1,36 +1,13 @@
-# Local builds and IDE files
 /build/
-/build_stale_*/
+/build-vulkan/
 /.vs/
 /.vscode/
-/.idea/
 *.user
 *.suo
 *.pdb
 CMakeUserPresets.json
-
-# Runtime profiles, diagnostics and generated files
-/.oasis-local/
-/mods/textures/
 /logs/
 *.log
-/diagnostics/*
-!/diagnostics/sessions/
-/diagnostics/sessions/*/*
-!/diagnostics/sessions/*/*.log
-!/diagnostics/sessions/*/session.json
-
-# Python and local generators
-/.venv/
-__pycache__/
-*.pyc
-/assets/packs/oasis_mg2_v1/.pbr_cache/
-
-# Accidental editor/merge artefacts
-*.bak
-*.orig
-*.rej
+/capture-*.png
+/.oasis-local/
 *.tmp
-*~
-.DS_Store
-Thumbs.db

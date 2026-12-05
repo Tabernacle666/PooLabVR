@@ -1,7 +1,9 @@
 @echo off
 setlocal
-set "OASIS_LAUNCH_FIRST=%~1"
-set "OASIS_LAUNCH_SECOND=%~2"
-set "OASIS_LAUNCH_THIRD=%~3"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\LaunchSession.ps1" -Build
+cd /d "%~dp0"
+for /f %%b in ('git branch --show-current') do set "BRANCH=%%b"
+if not "%BRANCH%"=="vulkan" (echo Checkout vulkan first. & exit /b 1)
+git pull --ff-only origin vulkan || exit /b 1
+call build.bat || exit /b 1
+call run.bat
 exit /b %errorlevel%
