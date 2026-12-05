@@ -62,8 +62,8 @@ template<class Fn> void VisitTrees(Cell cell,int reach,Fn&& visit){
         for(int x=cell.x-reach;x<=cell.x+reach;++x)
             if(const auto tree=TreeAt({x,z}))visit(*tree);
 }
-inline Pose TreePose(const Instance& i){
+inline Pose TreePose(const Instance& i,bool curved=false){
     const float half=i.yaw*.5f;
-    return {{i.x,0.f,i.z},{0.f,std::sin(half),0.f,std::cos(half)}};
+    return {{i.x,Campus::GroundY(i.x,i.z,curved),i.z},{0.f,std::sin(half),0.f,std::cos(half)}};
 }
 }

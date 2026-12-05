@@ -61,9 +61,12 @@ void Renderer::InitTlas(std::span<const Geometry> geometries,std::span<const cha
     constexpr auto address=VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     constexpr auto storage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     constexpr auto transfer=VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-    tlasStorage_=Create(sizes.accelerationStructureSize+255,address|storage|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,local);
+    for(size_t i=0;i<tlasStorage_.size();++i){
+        tlasStorage_[i]=Create(sizes.accelerationStructureSize+255,address|storage|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,local);
+        tlasAddress_[i]=Align(tlasStorage_[i].address);
+    }
     tlasScratch_=Create(std::max<VkDeviceSize>({1,sizes.buildScratchSize,sizes.updateScratchSize})+255,address|storage,local);
-    tlasAddress_=Align(tlasStorage_.address);tlasScratchAddress_=Align(tlasScratch_.address);
+    tlasScratchAddress_=Align(tlasScratch_.address);
     previousBlas_=Create(VkDeviceSize(header_.instanceCount)*sizeof(VkDeviceAddress),storage,local);
     ptlasOps_=Create(32,address|storage|transfer|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,local);
     if(buffers_[7].address%8||ptlasOps_.address%8)Fail("Forest PTLAS argument alignment");
@@ -117,7 +120,7 @@ void Renderer::InitPartitions(std::span<Instance> instances,std::span<const Boun
         const float x=i.x+c*cx+s*cz,z=i.z-s*cx+c*cz;
         const float ex=std::abs(c)*dx+std::abs(s)*dz+.02f;
         const float ez=std::abs(s)*dx+std::abs(c)*dz+.02f;
-        p.lo.x=std::min(p.lo.x,x-ex);p.lo.y=std::min(p.lo.y,b.lo.y*i.scale-.02f);p.lo.z=std::min(p.lo.z,z-ez);
+        p.lo.x=std::min(p.lo.x,x-ex);p.lo.y=std::min(p.lo.y,b.lo.y*i.scale+Campus::GroundY(i.x,i.z,true)-.02f);p.lo.z=std::min(p.lo.z,z-ez);
         p.hi.x=std::max(p.hi.x,x+ex);p.hi.y=std::max(p.hi.y,b.hi.y*i.scale+.02f);p.hi.z=std::max(p.hi.z,z+ez);
     }
     uint64_t blocks=0;for(const auto& p:partitions)blocks+=(p.range[1]+1023u)/1024u;
@@ -146,21 +149,21 @@ void Renderer::ReleaseTlasInitArgs(){
     write.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;write.pBufferInfo=&buffer;
     vkUpdateDescriptorSets(device_,1,&write,0,nullptr);
 }
-void Renderer::BuildTlas(VkCommandBuffer cmd){
+void Renderer::BuildTlas(VkCommandBuffer cmd,bool curved){
     // All instance changes are GPU-generated. The old PTLAS is the source
     // after the initial build; no full rewrite of stable instances.
     Barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT|VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
         VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
-        VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+        VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR|VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
         VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR|VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR|VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
     VkBuildPartitionedAccelerationStructureInfoNV info{VK_STRUCTURE_TYPE_BUILD_PARTITIONED_ACCELERATION_STRUCTURE_INFO_NV};
-    info.input=ptlasInput_;info.srcAccelerationStructureData=ptlasBuilt_?tlasAddress_:0;
-    info.dstAccelerationStructureData=tlasAddress_;info.scratchData=tlasScratchAddress_;
+    info.input=ptlasInput_;info.srcAccelerationStructureData=ptlasBuilt_?tlasAddress_[curved]:0;
+    info.dstAccelerationStructureData=tlasAddress_[curved];info.scratchData=tlasScratchAddress_;
     info.srcInfos=ptlasOps_.address;info.srcInfosCount=ptlasOps_.address+24;
     buildPtlas_(cmd,&info);
     Barrier(cmd,VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
         VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR|VK_ACCESS_SHADER_READ_BIT);
-    ptlasBuilt_=true;++tlasBuilds_;
+    ++tlasBuilds_;
 }
 void Renderer::ReleaseRetired(){
     // Previous PTLAS contents can still reference old BLAS/CLAS during the
@@ -170,7 +173,8 @@ void Renderer::ReleaseRetired(){
     freeClasGroups_.insert(freeClasGroups_.end(),retiredClasGroups_.begin(),retiredClasGroups_.end());retiredClasGroups_.clear();
 }
 void Renderer::DestroyTlas(){
-    Destroy(tlasStorage_);Destroy(tlasScratch_);Destroy(previousBlas_);Destroy(ptlasOps_);
+    for(auto& storage:tlasStorage_)Destroy(storage);
+   Destroy(tlasScratch_);Destroy(previousBlas_);Destroy(ptlasOps_);
     Destroy(partitionData_);Destroy(partitionUpload_);Destroy(activeBlocks_);Destroy(partitionDispatch_);
     ReleaseRetired();
 }

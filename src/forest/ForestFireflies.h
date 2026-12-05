@@ -14,21 +14,24 @@ class ForestFireflies {
         uint32_t generation{};
     };
     std::array<FlyTrack,Fireflies::Count> flyTracks_{};
+    bool curved_{};
     double flyTime_{-1.},flyContactTime_{-1.};
     std::optional<Forest::Cell> flyCell_;
     XMFLOAT3 flyPreviousHead_{},flyViewerVelocity_{};
     std::vector<XMFLOAT3> flyContacts_;
 public:
     explicit ForestFireflies(const Forest::CanopyLibrary& canopy):canopy_(canopy){}
-    std::array<XMFLOAT4,Fireflies::Count> Update(const Pose& viewer,double now){
+    std::array<XMFLOAT4,Fireflies::Count> Update(const Pose& viewer,double now,bool curved){
         std::array<XMFLOAT4,Fireflies::Count> result{};
         const auto head=viewer.p;
         const auto cell=Forest::Locate(head.x,head.z);
-        if(head.y<0.f||head.y>4.f||!cell||!std::isfinite(now)){
+        const float height=head.y-Campus::GroundY(head.x,head.z,curved);
+        if(height<0.f||height>4.f||!cell||!std::isfinite(now)){
             flyTracks_={};flyCell_.reset();flyTime_=flyContactTime_=-1.;flyViewerVelocity_={};return result;
         }
-        const bool discontinuity=flyTime_<0.||now<flyTime_||now-flyTime_>.5||
+        const bool discontinuity=curved_!=curved||flyTime_<0.||now<flyTime_||now-flyTime_>.5||
             Length(Sub(head,flyPreviousHead_))>12.f;
+        curved_=curved;
         const float dt=discontinuity?0.f:float(std::clamp(now-flyTime_,0.,.10));
         if(discontinuity){flyTracks_={};flyContactTime_=-1.;flyViewerVelocity_={};}
         else if(dt>.0001f){
@@ -41,7 +44,7 @@ public:
         if(flyContactTime_<0.||now-flyContactTime_>=.25){
             flyContacts_.clear();
             Forest::VisitTrees(*cell,1,[&](const Forest::Instance& tree){
-                const auto pose=Forest::TreePose(tree);
+                const auto pose=Forest::TreePose(tree,curved);
                 const auto& model=canopy_.assemblies[tree.species];
                 for(const auto point:model.fireflyContacts)
                     flyContacts_.push_back(Transform(Scale(point,tree.scale),pose));
@@ -61,7 +64,7 @@ public:
         const auto up=Unit(TransformDirection({0,1,0},basis));
         const auto visibility=[&](XMFLOAT3 p){
             const auto delta=Sub(p,head);const float r=Length(delta),z=Dot(delta,forward);
-            if(p.y<.12f||r<=1.2f||r>=8.5f||z<=0.f)return 0.f;
+            if(p.y<Campus::GroundY(p.x,p.z,curved)+.12f||r<=1.2f||r>=8.5f||z<=0.f)return 0.f;
             const float view=(1.f-Fireflies::Smooth(.60f,.85f,std::abs(Dot(delta,right))/std::max(.01f,z)))*
                 (1.f-Fireflies::Smooth(.48f,.72f,std::abs(Dot(delta,up))/std::max(.01f,z)));
             return Fireflies::Smooth(1.2f,2.f,r)*(1.f-Fireflies::Smooth(7.f,8.5f,r))*view;

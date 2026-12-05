@@ -3,13 +3,14 @@
 #include <cstddef>
 
 namespace OASIS {
-enum class SceneSet : size_t {Forest,Oasis,Count};
-inline constexpr std::array<const char*,size_t(SceneSet::Count)> SceneSetLabels{"FORET","OASIS"};
+enum class SceneSet : size_t {Forest,Oasis,Curvature,Count};
+inline constexpr std::array<const char*,size_t(SceneSet::Count)> SceneSetLabels{"FORET","OASIS","COURBURE"};
 
 struct ScenePresence {
     std::array<bool,SceneSetLabels.size()> enabled=[]{
         std::array<bool,SceneSetLabels.size()> values{};
         values.fill(true);
+        values[size_t(SceneSet::Curvature)]=false;
         return values;
     }();
     bool Has(SceneSet set)const{return enabled[size_t(set)];}

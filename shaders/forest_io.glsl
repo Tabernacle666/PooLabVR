@@ -9,12 +9,13 @@ layout(set=0,binding=2,std430) readonly buffer Clusters {Cluster clusters[];};
 layout(set=0,binding=4,std430) readonly buffer Vertices {Vertex vertices[];};
 layout(set=0,binding=5,std430) readonly buffer Indices {uint indices[];};
 layout(set=0,binding=6,std430) readonly buffer Instances {Instance instances[];};
-layout(set=0,binding=9,std140) uniform Frame {mat4 vp[2];vec4 eyes[2];uvec4 counts;vec4 params;uvec4 ptlas;} frame;
+layout(set=0,binding=9,std140) uniform Frame {mat4 vp[2];vec4 eyes[2];uvec4 counts;vec4 params;uvec4 ptlas;vec4 ground;} frame;
 layout(set=0,binding=10) uniform sampler2DArray forestTexture;
 layout(set=0,binding=11,std430) readonly buffer Residency {uvec4 residentGroups[];};
 layout(set=0,binding=12,std430) readonly buffer GroupGeometry {uint groupGeometry[];};
 vec3 rotateY(vec3 p,float c,float s){return vec3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z);}
+float groundY(Instance i,float coefficient){return coefficient*dot(i.transform.xy,i.transform.xy);}
 vec3 worldPosition(Instance i,vec3 p){
-    return rotateY(p*i.transform.z,cos(i.transform.w),sin(i.transform.w))+vec3(i.transform.x,0.0,i.transform.y);
+    return rotateY(p*i.transform.z,cos(i.transform.w),sin(i.transform.w))+vec3(i.transform.x,groundY(i,frame.ground.x),i.transform.y);
 }
 vec4 worldSphere(Instance i,vec4 s){return vec4(worldPosition(i,s.xyz),s.w*i.transform.z);}

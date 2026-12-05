@@ -30,7 +30,8 @@ class VulkanRenderer {
     VkDeviceSize indexOffset_{};
     std::vector<VkImageView> colorViews_,depthViews_;
     std::vector<VkFramebuffer> framebuffers_;
-    Range ground_,campus_;
+    std::array<Range,2> ground_,campus_;
+    bool curvedWasDrawn_{};
     Model tool_,left_,right_;
     ForestTelemetry telemetry_;
     PresenceMenu displayedMenu_;
@@ -56,7 +57,7 @@ class VulkanRenderer {
     void CreateTelemetry();
     void UpdateTool(const PresenceMenu&);
     void DrawToolText(FXMMATRIX model,CXMMATRIX vp);
-    void UpdateFireflies(const XRFrame&);
+    void UpdateFireflies(const XRFrame&,bool curved);
     void DrawFireflies(FXMMATRIX vp);
     void ReadTiming();
     void CollectForestMeasurement(bool enabled);
@@ -66,7 +67,7 @@ class VulkanRenderer {
     void BeginCommands();
     void SubmitAndWait();
     void CreateGeometry();
-    void AppendCampus(std::vector<Vertex>&,std::vector<uint32_t>&);
+    void AppendCampus(std::vector<Vertex>&,std::vector<uint32_t>&,bool curved);
     void CreateTargets();
     void CreatePipelines();
     VkShaderModule Shader(const wchar_t*);

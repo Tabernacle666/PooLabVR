@@ -82,7 +82,19 @@ void VulkanRenderer::CreateGeometry(){
         {{ half,0, half},{0,1,0},{.19f,.22f,.19f,-1.f},{}},
         {{ half,0,-half},{0,1,0},{.19f,.22f,.19f,-1.f},{}}
     };
-    std::vector<uint32_t> indices={0,1,2,0,2,3};ground_={0,6};
+    std::vector<uint32_t> indices={0,1,2,0,2,3};ground_[0]={0,6};
+    // A 100 m grid keeps the chord error below 0.4 mm.
+    constexpr uint32_t cells=100;
+    const auto curvedStart=uint32_t(indices.size()),curvedBase=uint32_t(vertices.size());
+    for(uint32_t z=0;z<=cells;++z)for(uint32_t x=0;x<=cells;++x){
+        const float px=-half+2.f*half*x/cells,pz=-half+2.f*half*z/cells;
+        vertices.push_back({{px,Campus::GroundY(px,pz,true),pz},{0,1,0},{.19f,.22f,.19f,-1.f},{}});
+        if(x<cells&&z<cells){
+            const uint32_t a=curvedBase+z*(cells+1)+x,b=a+cells+1;
+            indices.insert(indices.end(),{a,b,b+1,a,b+1,a+1});
+        }
+    }
+    ground_[1]={curvedStart,uint32_t(indices.size())-curvedStart};
     auto load=[&](const wchar_t* file,Model& model){
         const auto bytes=Bytes(RuntimeFile(file));
         cgltf_options options{};cgltf_data* raw{};
@@ -145,7 +157,8 @@ void VulkanRenderer::CreateGeometry(){
         model.glass={uint32_t(indices.size()),uint32_t(transparent.size())};indices.insert(indices.end(),transparent.begin(),transparent.end());
     };
     load(L"phosphor_orbit.glb",tool_);load(L"glove_left.glb",left_);load(L"glove_right.glb",right_);
-    AppendCampus(vertices,indices);
+    AppendCampus(vertices,indices,false);
+    AppendCampus(vertices,indices,true);
     const VkDeviceSize vertexBytes=vertices.size()*sizeof(Vertex),indexBytes=indices.size()*sizeof(uint32_t);
     indexOffset_=(vertexBytes+3u)&~VkDeviceSize(3u);const auto total=indexOffset_+indexBytes;
     VkBuffer staging{};VkDeviceMemory stagingMemory{};
@@ -162,7 +175,7 @@ void VulkanRenderer::CreateGeometry(){
     vkCmdPipelineBarrier(command_,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,0,0,nullptr,1,&barrier,0,nullptr);
     SubmitAndWait();vkDestroyBuffer(device_,staging,nullptr);vkFreeMemory(device_,stagingMemory,nullptr);
 }
-void VulkanRenderer::AppendCampus(std::vector<Vertex>& vertices,std::vector<uint32_t>& indices){
+void VulkanRenderer::AppendCampus(std::vector<Vertex>& vertices,std::vector<uint32_t>& indices,bool curved){
     const auto first=uint32_t(indices.size());
     // The exterior uses the same glyph bands, floor spacing and facade bay
     // widths as main. Only visible faces are baked into this static draw.
@@ -174,7 +187,7 @@ void VulkanRenderer::AppendCampus(std::vector<Vertex>& vertices,std::vector<uint
         auto quad=[&](XMFLOAT3 a,XMFLOAT3 b,XMFLOAT3 c,XMFLOAT3 d,XMFLOAT3 normal,XMFLOAT4 color,XMFLOAT3 emission={}){
             const auto base=uint32_t(vertices.size());
             const auto worldNormal=site.Direction(normal);
-            for(const auto p:{a,b,c,d})vertices.push_back({site.Point(p.x,p.y,p.z),worldNormal,color,emission});
+            for(const auto p:{a,b,c,d})vertices.push_back({site.Point(p.x,p.y+Campus::GroundY(site.x,site.z,curved),p.z),worldNormal,color,emission});
             indices.insert(indices.end(),{base,base+1,base+2,base,base+2,base+3});
         };
         auto horizontal=[&](float left,float right,float y,float front,float back,float normal){
@@ -230,7 +243,7 @@ void VulkanRenderer::AppendCampus(std::vector<Vertex>& vertices,std::vector<uint
             horizontal(11.3467f,22.4033f,y-.23f,4.02f,6.02f,-1.f);
         }
     }
-    campus_={first,uint32_t(indices.size())-first};
+    campus_[curved]={first,uint32_t(indices.size())-first};
 }
 void VulkanRenderer::CreateTargets(){
     VkAttachmentDescription attachments[2]{};
@@ -447,7 +460,7 @@ void VulkanRenderer::DrawToolText(FXMMATRIX model,CXMMATRIX vp){
     vkCmdDraw(command_,textVertices_,1,0,0);
     vkCmdBindVertexBuffers(command_,0,1,&geometry_,&offset);
 }
-void VulkanRenderer::UpdateFireflies(const XRFrame& frame){
+void VulkanRenderer::UpdateFireflies(const XRFrame& frame,bool curved){
     fireflyVertices_=0;
     auto viewer=frame.input.head;
     const auto& l=frame.eyePixels[0];const auto& r=frame.eyePixels[1];
@@ -456,7 +469,7 @@ void VulkanRenderer::UpdateFireflies(const XRFrame& frame){
     const auto right=Scale(TransformDirection({1,0,0},basis),Fireflies::GlowReach);
     const auto up=Scale(TransformDirection({0,1,0},basis),Fireflies::GlowReach);
     constexpr XMFLOAT2 quad[]={{-1,-1},{1,-1},{1,1},{-1,-1},{1,1},{-1,1}};
-    for(const auto& fly:fireflies_.Update(viewer,frame.input.time)){
+    for(const auto& fly:fireflies_.Update(viewer,frame.input.time,curved)){
         if(std::abs(fly.w)<=.0001f)continue;
         const XMFLOAT4 color=fly.w<0.f?XMFLOAT4{.66f,.025f,1.f,-fly.w}:XMFLOAT4{.035f,.36f,1.f,fly.w};
         for(const auto uv:quad){
@@ -497,13 +510,14 @@ void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence){
     if(!f.ready||!f.tracked)return;
     const double start=QpcNowSeconds();
     const bool forest=presence.Has(SceneSet::Forest),oasis=presence.Has(SceneSet::Oasis);
-    if(forest&&night_)UpdateFireflies(f);
+    const bool curved=presence.Has(SceneSet::Curvature);
+    if(forest&&night_)UpdateFireflies(f,curved);
     BeginCommands();
     if(timestamps_){
         vkCmdResetQueryPool(command_,timestamps_,0,3);
         vkCmdWriteTimestamp(command_,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,timestamps_,0);
     }
-    if(forest)forest_->Select(command_,f,!forestWasDrawn_);
+    if(forest)forest_->Select(command_,f,!forestWasDrawn_||curved!=curvedWasDrawn_,curved);
     if(timestamps_)vkCmdWriteTimestamp(command_,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps_,1);
     const VkDeviceSize offset=0;
     vkCmdBindVertexBuffers(command_,0,1,&geometry_,&offset);vkCmdBindIndexBuffer(command_,geometry_,indexOffset_,VK_INDEX_TYPE_UINT32);
@@ -518,8 +532,8 @@ void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence){
         const auto vp=XMLoadFloat4x4(&f.vp[eye]);
         const auto handScale=XMMatrixIdentity();
         vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_GRAPHICS,solid_);
-        Draw(ground_,XMMatrixIdentity(),vp);
-        if(oasis)Draw(campus_,XMMatrixIdentity(),vp);
+        Draw(ground_[curved],XMMatrixIdentity(),vp);
+        if(oasis)Draw(campus_[curved],XMMatrixIdentity(),vp);
         if(forest){
             forest_->Draw(command_,eye);
             vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_GRAPHICS,solid_);
@@ -546,10 +560,10 @@ void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence){
     SubmitAndWait();
     if(captureRequested_){captureRequested_=false;captureReady_=true;}
     CollectForestMeasurement(forest);
-    measurement_.oasisTriangles=oasis?campus_.count/3:0;
+    measurement_.oasisTriangles=oasis?campus_[curved].count/3:0;
     ReadTiming();
     if(!forest&&measurement_.selectMs>=0.f)measurement_.selectMs=0.f;
-    forestWasDrawn_=forest;f.submitted=true;
+    forestWasDrawn_=forest;curvedWasDrawn_=curved;f.submitted=true;
 }
 void VulkanRenderer::CollectForestMeasurement(bool enabled){
     measurement_.residentGroups=forest_->ResidentGroups();
@@ -562,7 +576,7 @@ void VulkanRenderer::CollectForestMeasurement(bool enabled){
     measurement_.residentBlas=forest_->ResidentBlas();measurement_.builtBlas=enabled?forest_->BuiltBlas():0;
     measurement_.blasAllocationBytes=forest_->BlasAllocationBytes();
     measurement_.residentMerged=forest_->ResidentMerged();measurement_.builtMerged=enabled?forest_->BuiltMerged():0;
-    measurement_.tlasInstances=enabled?forest_->TlasInstances():0;measurement_.tlasBuilds=enabled?1u:0u;
+    measurement_.tlasInstances=enabled?forest_->TlasInstances():0;measurement_.tlasBuilds=enabled?2u:0u;
     if(enabled)forest_->CheckStatus();
     measurement_.deviceAllocationBytes=forest_->ResidentBytes();measurement_.tlasAllocationBytes=forest_->TlasAllocationBytes();
     measurement_.clasUsedBytes=forest_->ClasUsedBytes();measurement_.clasVirtualBytes=forest_->ClasVirtualBytes();

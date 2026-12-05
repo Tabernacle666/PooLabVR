@@ -26,7 +26,19 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     }
     const bool menu=input.Pressed(a.quit);
     if(menu&&menuTime_&&input.targetDisplayTime-menuTime_<450000000ll)return true;
-    if(menu){menuTime_=input.targetDisplayTime;lastHead_=Campus::SpawnHead;anchorPending_=true;posture_=0;freeFlight_=false;heightOffset_=0.f;climbing_.ReleaseForRespawn();}
+    const auto turn=input.Vector(a.turn);
+    const auto previous=presence_.Presence();
+    presence_.Update(input.Pressed(a.toolPage,1u),turn.y,input.Pressed(a.toolChange,1u));
+    const bool curved=presence_.Presence().Has(SceneSet::Curvature);
+    const bool curveChanged=curved!=previous.Has(SceneSet::Curvature);
+    if(menu)menuTime_=input.targetDisplayTime;
+    if(menu||curveChanged){
+        lastHead_=Campus::SpawnHead;
+        lastHead_.y+=Campus::GroundY(lastHead_.x,lastHead_.z,curved);
+        anchorPending_=true;posture_=0;freeFlight_=false;heightOffset_=0.f;
+        climbing_.ReleaseForRespawn();
+        climbing_.SetCurvature(curved);
+    }
     const bool recenter=input.Pressed(a.recenter);
     if(recenter&&!climbing_.Active())anchorPending_=true;
     const auto rawForward=TransformDirection({0,0,1},Matrix(*raw));
@@ -46,9 +58,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         climbing_.ReleaseForRespawn();
     }
     if(!freeFlight_&&input.Pressed(a.gravity,0u))posture_=(posture_+1u)%3u;
-    const auto turn=input.Vector(a.turn);
-    const bool forestWasOn=presence_.Presence().Has(SceneSet::Forest);
-    presence_.Update(input.Pressed(a.toolPage,1u),turn.y,input.Pressed(a.toolChange,1u));
+    const bool forestWasOn=previous.Has(SceneSet::Forest);
     const bool forestOn=presence_.Presence().Has(SceneSet::Forest);
     if(forestWasOn&&!forestOn){
         // Preserve the comparison point if the user switches while suspended.
@@ -56,7 +66,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         climbing_.ReleaseForRespawn();
     }
     const bool wasClimbing=climbing_.Active();
-    const auto climb=forestOn?climbing_.Step(input,*raw,a.grab,a.handPose,transform,!freeFlight_&&!menu&&!recenter,turn,locomotion_.yawSpeed,tracking):
+    const auto climb=forestOn?climbing_.Step(input,*raw,a.grab,a.handPose,transform,!freeFlight_&&!menu&&!recenter&&!curveChanged,turn,locomotion_.yawSpeed,tracking):
         TreeClimbing::Result::None;
     if(climb!=TreeClimbing::Result::None){
         if(!wasClimbing||climb==TreeClimbing::Result::Landed)++revision_;
@@ -80,18 +90,20 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     const bool running=input.Down(a.run,0)||input.Down(a.run,1);
     const float speed=running?locomotion_.runSpeed:locomotion_.speed;
     auto shift=Scale(Add(Scale(right,move.x),Scale(forward,move.y)),speed*dt);
+    constexpr float edge=Campus::TerritoryHalf-.1f;
+    shift.x=std::clamp(head.x+shift.x,-edge,edge)-head.x;
+    shift.z=std::clamp(head.z+shift.z,-edge,edge)-head.z;
     const int height=int(input.Down(a.heightUp,0))-int(input.Down(a.heightDown,0));
     if(freeFlight_)shift.y+=(height+(presence_.Open()?0.f:turn.y))*locomotion_.heightSpeed*dt;
     else{
         heightOffset_=std::clamp(heightOffset_+height*locomotion_.heightSpeed*dt,locomotion_.heightMin,locomotion_.heightMax);
         const float target=std::max(.15f,1.72f+Postures[posture_]+heightOffset_);
         // Keep room-scale head motion; only adjust the rig when posture/height changes.
-        if(height||input.Pressed(a.gravity,0u)||input.Pressed(a.noclip,1u))shift.y=target-head.y;
-        if(head.y+shift.y<.12f)shift.y=.12f-head.y;
+        const float ground=Campus::GroundY(head.x+shift.x,head.z+shift.z,curved);
+        shift.y=ground-Campus::GroundY(head.x,head.z,curved);
+        if(height||input.Pressed(a.gravity,0u)||input.Pressed(a.noclip,1u))shift.y=ground+target-head.y;
+        shift.y=std::max(shift.y,ground+.12f-head.y);
     }
-    constexpr float edge=Campus::TerritoryHalf-.1f;
-    shift.x=std::clamp(head.x+shift.x,-edge,edge)-head.x;
-    shift.z=std::clamp(head.z+shift.z,-edge,edge)-head.z;
     XMStoreFloat4x4(&tracking,transform*XMMatrixTranslation(-head.x,-head.y,-head.z)*
         XMMatrixRotationY(turn.x*locomotion_.yawSpeed*dt)*XMMatrixTranslation(head.x+shift.x,head.y+shift.y,head.z+shift.z));
     input.head=FromMatrix(Matrix(*raw)*XMLoadFloat4x4(&tracking));

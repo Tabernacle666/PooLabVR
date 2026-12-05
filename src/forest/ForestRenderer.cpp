@@ -1,5 +1,6 @@
 #include "ForestRenderer.h"
 #include "VulkanRenderer.h"
+#include "OasisCampus.h"
 #include <fstream>
 #include <limits>
 #include <cstring>
@@ -249,9 +250,12 @@ void Renderer::CreateDescriptors(){
     writes[10]={VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};writes[10].dstSet=set_;writes[10].dstBinding=10;writes[10].descriptorCount=1;
     writes[10].descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;writes[10].pImageInfo=&image;
     vkUpdateDescriptorSets(device_,uint32_t(writes.size()),writes.data(),0,nullptr);
-    const VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(uint32_t)};
+    const VkPushConstantRange pushes[]={
+        {VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(uint32_t)},
+        {VK_SHADER_STAGE_COMPUTE_BIT,4,sizeof(float)}
+    };
     VkPipelineLayoutCreateInfo layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};layout.setLayoutCount=1;layout.pSetLayouts=&setLayout_;
-    layout.pushConstantRangeCount=1;layout.pPushConstantRanges=&push;
+    layout.pushConstantRangeCount=uint32_t(std::size(pushes));layout.pPushConstantRanges=pushes;
     Vk(vkCreatePipelineLayout(device_,&layout,nullptr,&layout_),"Forest pipeline layout");
 }
 VkShaderModule Renderer::Shader(const wchar_t* path){
@@ -296,21 +300,23 @@ void Renderer::CreatePipelines(VkRenderPass pass,bool night){
     Vk(vkCreateGraphicsPipelines(device_,VK_NULL_HANDLE,1,&c,nullptr,&draw_),"Forest primary ray query pipeline");
     vkDestroyShaderModule(device_,vertex,nullptr);vkDestroyShaderModule(device_,fragment,nullptr);
 }
-void Renderer::Update(const XRFrame& frame,bool reclassify){
+void Renderer::Update(const XRFrame& frame,bool reclassify,bool curved){
     Frame f{};
     for(uint32_t i=0;i<2;++i){f.vp[i]=frame.vp[i];f.eyes[i]=frame.eyePixels[i];}
     f.counts[0]=header_.instanceCount;f.counts[1]=header_.geometryCount;f.counts[2]=uint32_t(blasVariants_.size());
     f.params[0]=2.f; f.params[1]=float(header_.speciesCount);f.params[2]=frame.input.farClipMeters; // projected error in pixels; a quality setting, not a distance ring.
     f.counts[3]=ptlasBuilt_?0u:1u;
-    f.ptlas[0]=uint32_t(tlasAddress_);f.ptlas[1]=uint32_t(tlasAddress_>>32);
+    const auto address=tlasAddress_[curved];
+    f.ptlas[0]=uint32_t(address);f.ptlas[1]=uint32_t(address>>32);
+    f.ground[0]=curved?Campus::EarthCurvature:0.f;
     f.ptlas[2]=partitionCount_;f.ptlas[3]=++partitionFrame_;
     // A resumed view must be reclassified even when its BLAS are still valid.
     f.params[3]=(!ptlasBuilt_||reclassify)?1.f:0.f;
     std::memcpy(frameMap_,&f,sizeof(f));
 }
-void Renderer::Select(VkCommandBuffer cmd,const XRFrame& frame,bool refreshView){
+void Renderer::Select(VkCommandBuffer cmd,const XRFrame& frame,bool refreshView,bool curved){
     const bool blasChanged=PublishResidency(cmd);
-    Update(frame,blasChanged||refreshView);
+    Update(frame,blasChanged||refreshView,curved);
     vkCmdFillBuffer(cmd,buffers_[8].buffer,0,sizeof(Status),0);
     vkCmdFillBuffer(cmd,buffers_[14].buffer,0,VK_WHOLE_SIZE,0);
     vkCmdFillBuffer(cmd,mergeDemand_.buffer,0,VK_WHOLE_SIZE,0);
@@ -345,10 +351,23 @@ void Renderer::Select(VkCommandBuffer cmd,const XRFrame& frame,bool refreshView)
     vkCmdUpdateBuffer(cmd,ptlasOps_.buffer,0,sizeof(ops),&ops);
     Barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
     vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,assign_);
+    constexpr float flat=0.f;
+    vkCmdPushConstants(cmd,layout_,VK_SHADER_STAGE_COMPUTE_BIT,4,sizeof(flat),&flat);
     vkCmdDispatchIndirect(cmd,partitionDispatch_.buffer,0);
     Barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
     vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,ptlasFinalize_);vkCmdDispatch(cmd,1,1,1);
-    BuildTlas(cmd);
+    BuildTlas(cmd,false);
+    if(!ptlasBuilt_){
+        // Reuse the initial instance buffer once the flat build has read it.
+        Barrier(cmd,VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR|VK_ACCESS_INDIRECT_COMMAND_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_SHADER_WRITE_BIT);
+        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,assign_);
+        vkCmdPushConstants(cmd,layout_,VK_SHADER_STAGE_COMPUTE_BIT,4,sizeof(float),&Campus::EarthCurvature);
+        vkCmdDispatchIndirect(cmd,partitionDispatch_.buffer,0);
+    }
+    // Both PTLAS share the same selected BLAS and the compact update arguments.
+    BuildTlas(cmd,true);
+    ptlasBuilt_=true;
 }
 void Renderer::Draw(VkCommandBuffer cmd,uint32_t eye){
     vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,draw_);
@@ -401,7 +420,7 @@ void Renderer::CheckStatus(){
 }
 VkDeviceSize Renderer::ResidentBytes()const{
     VkDeviceSize bytes=imageAllocation_+clasAllocation_+clasAddresses_.allocated+clasSizes_.allocated+clasScratch_.allocated+
-        blasAllocation_+blasRefs_.allocated+blasAddresses_.allocated+blasSizes_.allocated+blasScratch_.allocated+tlasStorage_.allocated+tlasScratch_.allocated+previousBlas_.allocated+ptlasOps_.allocated+mergeDemand_.allocated;
+        blasAllocation_+blasRefs_.allocated+blasAddresses_.allocated+blasSizes_.allocated+blasScratch_.allocated+tlasStorage_[0].allocated+tlasStorage_[1].allocated+tlasScratch_.allocated+previousBlas_.allocated+ptlasOps_.allocated+mergeDemand_.allocated;
     for(uint32_t i=0;i<buffers_.size();++i)if(i!=9)bytes+=buffers_[i].allocated;
     bytes+=clasTemporary_.allocated+clasTemporaryAddresses_.allocated+clasRanges_.allocated+clasGaps_.allocated+partitionData_.allocated+activeBlocks_.allocated+partitionDispatch_.allocated+hitSamples_.allocated+hitHistory_.allocated+hitLinks_.allocated+hitDemand_.allocated;
     for(const auto& b:retiredBlas_)bytes+=b.allocated;return bytes;

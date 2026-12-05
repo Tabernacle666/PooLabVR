@@ -3,6 +3,10 @@
 
 namespace OASIS::Campus {
 inline constexpr float TerritoryHalf=5000.f;
+inline constexpr float EarthCurvature=-.5f/6371000.f;
+inline constexpr float GroundY(float x,float z,bool curved){
+    return curved?EarthCurvature*(x*x+z*z):0.f;
+}
 inline constexpr float OuterCenter=4550.f;
 inline constexpr int Floors=30;
 inline constexpr float Height=100.f, ProfileWidth=33.75f;

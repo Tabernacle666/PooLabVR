@@ -6,10 +6,10 @@ namespace OASIS::Forest {
 class Renderer {
     struct Buffer {VkBuffer buffer{};VkDeviceMemory memory{};VkDeviceSize size{},allocated{};VkDeviceAddress address{};};
     struct Frame {
-        XMFLOAT4X4 vp[2];XMFLOAT4 eyes[2];uint32_t counts[4];float params[4];uint32_t ptlas[4];
+        XMFLOAT4X4 vp[2];XMFLOAT4 eyes[2];uint32_t counts[4];float params[4];uint32_t ptlas[4];float ground[4];
     };
     struct Status {uint32_t count,overflow,activePartitions,activeInstances;};
-    static_assert(sizeof(Frame)==208&&sizeof(Status)==16);
+    static_assert(sizeof(Frame)==224&&sizeof(Status)==16);
     XR& xr_;VkDevice device_{};
     Header header_{};
     uint32_t selectedClusters_{};
@@ -103,8 +103,10 @@ class Renderer {
     bool PublishBlas(VkCommandBuffer);
     void MarkBlasRequests(std::span<uint32_t>,std::span<const uint32_t>);
     void DestroyBlas();
-    Buffer tlasStorage_,tlasScratch_,previousBlas_,ptlasOps_;
-    VkDeviceAddress tlasAddress_{},tlasScratchAddress_{};
+    std::array<Buffer,2> tlasStorage_;
+    Buffer tlasScratch_,previousBlas_,ptlasOps_;
+    std::array<VkDeviceAddress,2> tlasAddress_{};
+    VkDeviceAddress tlasScratchAddress_{};
     VkPartitionedAccelerationStructureInstancesInputNV ptlasInput_{VK_STRUCTURE_TYPE_PARTITIONED_ACCELERATION_STRUCTURE_INSTANCES_INPUT_NV};
     PFN_vkCmdBuildPartitionedAccelerationStructuresNV buildPtlas_{};
     // Contiguous partition-sorted instance ranges; active 1024-instance
@@ -129,7 +131,7 @@ class Renderer {
     std::vector<uint32_t> requests_;
     void InitTlas(std::span<const Geometry>,std::span<const char> vertices,std::span<Instance>);
     void ReleaseTlasInitArgs();
-    void BuildTlas(VkCommandBuffer);
+    void BuildTlas(VkCommandBuffer,bool curved);
     void DestroyTlas();
     VkDeviceSize sourceVertexOffset_{},sourceIndexOffset_{};
     void* tableMap_{};
@@ -147,12 +149,12 @@ class Renderer {
     void CreatePipelines(VkRenderPass,bool night);
     void Upload(VkCommandPool,VkCommandBuffer,VkFence);
     bool PublishResidency(VkCommandBuffer);
-    void Update(const XRFrame&,bool reclassify);
+    void Update(const XRFrame&,bool reclassify,bool curved);
 public:
     Renderer(XR&,VkRenderPass,VkCommandPool,VkCommandBuffer,VkFence,bool night);
     ~Renderer();
     Renderer(const Renderer&)=delete;Renderer& operator=(const Renderer&)=delete;
-    void Select(VkCommandBuffer,const XRFrame&,bool refreshView);
+    void Select(VkCommandBuffer,const XRFrame&,bool refreshView,bool curved);
     void Draw(VkCommandBuffer,uint32_t eye);
     void ReadStatus(VkCommandBuffer);
     void CheckStatus();
@@ -186,6 +188,6 @@ public:
     uint32_t Partitions()const{return partitionCount_;}
     uint32_t ActivePartitions()const{return activePartitions_;}
     uint32_t ActiveInstances()const{return activeInstances_;}
-    VkDeviceSize TlasAllocationBytes()const{return tlasStorage_.allocated+tlasScratch_.allocated+buffers_[7].allocated+previousBlas_.allocated+ptlasOps_.allocated;}
+    VkDeviceSize TlasAllocationBytes()const{return tlasStorage_[0].allocated+tlasStorage_[1].allocated+tlasScratch_.allocated+buffers_[7].allocated+previousBlas_.allocated+ptlasOps_.allocated;}
 };
 }
