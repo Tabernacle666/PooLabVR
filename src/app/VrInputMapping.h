@@ -5,7 +5,7 @@ namespace OASIS {
 struct VrInputActions {
     ActionSetId navigationSet{},interactionSet{},trackingSet{};
     ActionId move{},turn{},recenter{},heightUp{},heightDown{},gravity{},noclip{};
-    ActionId grab{},primary{},secondary{},touch{},physical{},proximity{},capture{},quit{},feedback{},handPose{},aimPose{};
+    ActionId quit{},handPose{};
 };
 const VrInputActions& StandardVrActions() noexcept;
 void DeclareStandardVrInputActions(InputSystem&);
@@ -14,10 +14,8 @@ struct LocomotionSettings {
     Reference reference{Reference::Head};
     float speed{1.35f},yawSpeed{1.35f},heightSpeed{.55f},heightMin{-1.25f},heightMax{1.25f};
 };
-class OrbitTool;
 class StandardVrInput {
     LocomotionSettings locomotion_;
-    OrbitTool* orbit_{};
     bool anchored_{},anchorPending_{true},focused_{},freeFlight_{};
     unsigned posture_{};
     float heightOffset_{};
@@ -26,7 +24,6 @@ class StandardVrInput {
     uint64_t revision_{};
 public:
     bool LoadConfiguration(const std::wstring&,const std::filesystem::path& user={});
-    void SetOrbitTool(OrbitTool* orbit) noexcept {orbit_=orbit;}
     TrackingMapping Mapping();
     bool Frame(FrameInput&,const Pose*,bool,XMFLOAT4X4&);
     void Event(TrackingEvent);

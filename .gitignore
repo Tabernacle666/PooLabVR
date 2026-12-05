@@ -1,13 +1,9 @@
 /build/
 /build-vulkan/
+/build-vk-native/
 /.vs/
 /.vscode/
 *.user
 *.suo
 *.pdb
 CMakeUserPresets.json
-/logs/
-*.log
-/capture-*.png
-/.oasis-local/
-*.tmp

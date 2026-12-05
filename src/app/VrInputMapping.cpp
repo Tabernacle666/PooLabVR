@@ -1,22 +1,19 @@
 #include "VrInputMapping.h"
-#include "OrbitTool.h"
 #include "LocalProfile.h"
 #include <cstdlib>
 namespace OASIS {
 namespace { VrInputActions standardVrActions; constexpr float Postures[]{0.f,-.72f,-1.20f}; }
 const VrInputActions& StandardVrActions() noexcept{return standardVrActions;}
-void DeclareStandardVrInputActions(InputSystem& input){VrInputActions a;a.navigationSet=input.RegisterActionSet("navigation","Navigation");a.interactionSet=input.RegisterActionSet("interaction","Interaction");a.trackingSet=input.RegisterActionSet("tracking","Tracking");a.move=input.RegisterAction(a.navigationSet,"navigation.move","Move",InputActionType::Vector2);a.turn=input.RegisterAction(a.navigationSet,"navigation.turn","Turn",InputActionType::Vector2);a.recenter=input.RegisterAction(a.navigationSet,"navigation.recenter","Recenter",InputActionType::Boolean);a.heightUp=input.RegisterAction(a.navigationSet,"navigation.height_up","Height up",InputActionType::Boolean);a.heightDown=input.RegisterAction(a.navigationSet,"navigation.height_down","Height down",InputActionType::Boolean);a.grab=input.RegisterAction(a.interactionSet,"interaction.grab","Grab",InputActionType::Float);a.primary=input.RegisterAction(a.interactionSet,"interaction.primary","Primary",InputActionType::Float);a.secondary=input.RegisterAction(a.interactionSet,"interaction.secondary","Secondary",InputActionType::Float);a.touch=input.RegisterAction(a.interactionSet,"interaction.touch","Touch",InputActionType::Boolean);a.physical=input.RegisterAction(a.interactionSet,"interaction.physical","Physical hand",InputActionType::Boolean);a.proximity=input.RegisterAction(a.interactionSet,"interaction.proximity","Proximity",InputActionType::Boolean);a.capture=input.RegisterAction(a.interactionSet,"interaction.capture","Capture",InputActionType::Boolean);a.quit=input.RegisterAction(a.interactionSet,"interaction.quit","Quit",InputActionType::Boolean);a.feedback=input.RegisterAction(a.interactionSet,"interaction.feedback","Feedback",InputActionType::Haptic);a.handPose=input.RegisterAction(a.trackingSet,"tracking.hand_pose","Hand pose",InputActionType::Pose);a.aimPose=input.RegisterAction(a.trackingSet,"tracking.aim_pose","Aim pose",InputActionType::Pose);
+void DeclareStandardVrInputActions(InputSystem& input){VrInputActions a;a.navigationSet=input.RegisterActionSet("navigation","Navigation");a.interactionSet=input.RegisterActionSet("interaction","Interaction");a.trackingSet=input.RegisterActionSet("tracking","Tracking");a.move=input.RegisterAction(a.navigationSet,"navigation.move","Move",InputActionType::Vector2);a.turn=input.RegisterAction(a.navigationSet,"navigation.turn","Turn",InputActionType::Vector2);a.recenter=input.RegisterAction(a.navigationSet,"navigation.recenter","Recenter",InputActionType::Boolean);a.heightUp=input.RegisterAction(a.navigationSet,"navigation.height_up","Height up",InputActionType::Boolean);a.heightDown=input.RegisterAction(a.navigationSet,"navigation.height_down","Height down",InputActionType::Boolean);a.quit=input.RegisterAction(a.interactionSet,"interaction.quit","Quit",InputActionType::Boolean);a.handPose=input.RegisterAction(a.trackingSet,"tracking.hand_pose","Hand pose",InputActionType::Pose);
     a.gravity=input.RegisterAction(a.navigationSet,"navigation.gravity","Posture",InputActionType::Boolean);
     a.noclip=input.RegisterAction(a.navigationSet,"navigation.noclip","Free flight",InputActionType::Boolean);
     standardVrActions=a;}
 
 bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT4X4& tracking){
     const auto& a=StandardVrActions();
-    input.farClipMeters=15000.f;
+    input.farClipMeters=FarZ;
     input.trackingRevision=revision_;
     if(!raw||!input.focused){focused_=false;previousTime_=0;return false;}
-    const bool owns=orbit_&&orbit_->ReadInput(input);
-    input.controlContext=owns?ControlContext::PedestrianTool:ControlContext::Pedestrian;
     const bool menu=input.Pressed(a.quit);
     if(menu&&menuTime_&&input.targetDisplayTime-menuTime_<450000000ll)return true;
     if(menu){menuTime_=input.targetDisplayTime;lastHead_={0.f,1.72f,0.f};anchorPending_=true;posture_=0;freeFlight_=false;heightOffset_=0.f;}
@@ -34,9 +31,9 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     previousTime_=input.targetDisplayTime;focused_=true;
     const auto transform=XMLoadFloat4x4(&tracking);
     const auto head=TransformPoint(raw->p,transform);
-    if(!owns&&input.Pressed(a.noclip,1u)){freeFlight_=!freeFlight_;posture_=0;}
-    if(!owns&&!freeFlight_&&input.Pressed(a.gravity,0u))posture_=(posture_+1u)%3u;
-    const auto turn=owns?XMFLOAT2{}:input.Vector(a.turn);
+    if(input.Pressed(a.noclip,1u)){freeFlight_=!freeFlight_;posture_=0;}
+    if(!freeFlight_&&input.Pressed(a.gravity,0u))posture_=(posture_+1u)%3u;
+    const auto turn=input.Vector(a.turn);
     auto reference=Matrix(*raw)*transform;
     if(locomotion_.reference==LocomotionSettings::Reference::World)reference=XMMatrixIdentity();
     else if(locomotion_.reference!=LocomotionSettings::Reference::Head){

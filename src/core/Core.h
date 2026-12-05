@@ -17,8 +17,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include "RuntimeConfig.h"
-#include "GpuInstanceVisual.h"
 #include <cstddef>
 #include <cstring>
 #include <cstdio>
@@ -30,18 +28,9 @@
 
 namespace OASIS {
 using namespace DirectX;
-inline constexpr uint32_t MaxLights=RuntimeConfig::MaxLights;
-constexpr float PhysicsDt=1.0f/240.0f,NearZ=0.04f,FarZ=100.0f;
+constexpr float NearZ=.04f,FarZ=15000.f;
 constexpr uint32_t Invalid=0xffffffffu;
-using FailureSink=void(*)(const char*) noexcept;
-inline FailureSink failureSink{};
-using StartupCheckpointSink=void(*)(const char*) noexcept;
-inline StartupCheckpointSink startupCheckpointSink{};
-inline void StartupCheckpoint(const char* text) noexcept {
-    if(startupCheckpointSink)startupCheckpointSink(text);
-}
-[[noreturn]] inline void Fail(const char* text){if(failureSink){failureSink(text);ExitProcess(1);}MessageBoxA(nullptr,text,"OASIS",MB_OK|MB_ICONERROR);ExitProcess(1);}
-inline void Hr(HRESULT h,const char* text){if(FAILED(h)){char message[768];snprintf(message,sizeof(message),"%s (HRESULT 0x%08lX)",text,static_cast<unsigned long>(h));Fail(message);}}
+[[noreturn]] inline void Fail(const char* text){MessageBoxA(nullptr,text,"OASIS",MB_OK|MB_ICONERROR);ExitProcess(1);}
 inline int64_t QpcCounter(){LARGE_INTEGER t;QueryPerformanceCounter(&t);return t.QuadPart;}
 inline int64_t QpcFrequency(){static const int64_t frequency=[] {LARGE_INTEGER q;QueryPerformanceFrequency(&q);return q.QuadPart;}();return frequency;}
 inline double QpcSeconds(int64_t counter){return double(counter)/double(QpcFrequency());}
@@ -79,46 +68,10 @@ struct PoseActionState {Pose pose;XMFLOAT3 velocity{},angularVelocity{};bool tra
 struct InputActionState {
     std::array<XMFLOAT2,InputSourceCount> vector{};std::array<float,InputSourceCount> scalar{};std::array<bool,InputSourceCount> active{},down{},pressed{};std::array<PoseActionState,InputSourceCount> pose{};
 };
-struct MembraneCrossing {XMFLOAT3 position{};bool entering{};uint32_t sphere{};double solarTime{-1.};};
-enum class ControlContext : uint8_t {Pedestrian,PedestrianTool,Shuttle,Diagnostic,GroundVehicle,OfficePc};
-// PC02 consumes this directly: relative mouse motion, held buttons, stable
-// workstation identity and requested wake state. No emulator in PC01.
-struct OfficePcInput {
-    uint64_t building{},host{};
-    float travel{},dx{},dy{};
-    bool awake{},leftButton{},rightButton{},returning{};
-};
 struct FrameInput {
-    ControlContext controlContext{ControlContext::Pedestrian};
-    OfficePcInput officePc{};
-    uint64_t frameId{},trackingRevision{};int64_t targetDisplayTime{},targetDisplayQpc{};double time{};Pose head;uint32_t actionCount{};std::array<InputActionState,MaxActions> actions{};bool focused{};
+    uint64_t frameId{},trackingRevision{};int64_t targetDisplayTime{},targetDisplayQpc{};
+    double time{};Pose head;uint32_t actionCount{};std::array<InputActionState,MaxActions> actions{};bool focused{};
     float sceneUnitsPerMeter{1.f},farClipMeters{FarZ};
-    double solarTime{-1.};
-    double skyTime{-1.}; // independent BETA light clock; negative uses solarTime
-    uint32_t organicTubeMode{}; // 0 off, 1 aperture, 2 interior
-    XMFLOAT3 organicPortalCenter{};
-    XMFLOAT4X4 organicPortalToTube{};
-    float organicTubeTime{},organicPortalYaw{};
-    std::array<MembraneCrossing,4> crossings{};
-    uint32_t crossingCount{},insideSphere{Invalid};
-    bool cameraWoodGuard{}; // BETA climbing only: late stereo camera constraint
-    bool forestExterior{};
-    float forestGroundY{};
-    double weatherTime{}; // common BETA weather clock, independent of frame cadence
-    float shuttleRainPhase{}; // four impacts, outward wipe, return and bubble decay
-    uint32_t shuttleCondensationCount{};
-    std::array<XMFLOAT4,24> shuttleCondensation{},shuttleCondensationTail{};
-    float weatherPhysicalIntensity{}; // old 0..1 scale, extended to 2; shared CPU/GPU
-    float weatherRainEffective{-1.f},weatherStorm{}; // local authored atmospheric layer
-    XMFLOAT3 weatherDrift{}; // integrated horizontal particle advection
-    std::array<XMFLOAT4,24> fireflyFlights{}; // two independent 12-fly cohorts
-    bool fireflyFlightsPrepared{};
-    std::array<XMFLOAT4,4> shuttleWash{}; // fan world position, normalized RPM
-    XMFLOAT4 shuttleWashAxis{}; // craft up, active flag
-    std::array<XMFLOAT4,5> aviationBeacons{}; // world optical center, instantaneous candela
-    XMFLOAT4 forestFogExtension{}; // center XZ, ground Y, circle radius (+) or square half-side (-), 0 inactive
-    float SceneNearZ() const noexcept {return NearZ*sceneUnitsPerMeter;}
-    float SceneFarZ() const noexcept {return farClipMeters*sceneUnitsPerMeter;}
     const InputActionState& State(ActionId action)const{if(!action||action.value>=actionCount)Fail("Logical input action outside frame registry");return actions[action.value];}
     InputActionState& State(ActionId action){if(!action||action.value>=actionCount)Fail("Logical input action outside frame registry");return actions[action.value];}
     XMFLOAT2 Vector(ActionId action)const{const auto& s=State(action);return s.active[0]?s.vector[0]:(s.active[1]?s.vector[1]:XMFLOAT2{});}
@@ -127,17 +80,6 @@ struct FrameInput {
     bool Pressed(ActionId action,uint32_t hand)const{return State(action).pressed[hand&1];}
     bool Pressed(ActionId action)const{const auto& s=State(action);return s.pressed[0]||s.pressed[1];}
     const PoseActionState& PoseState(ActionId action,uint32_t hand)const{return State(action).pose[hand&1];}
-};
-enum class Mesh:uint32_t {Box,Sphere,Cylinder,Count};
-enum ObjectFlags:uint32_t { DynamicObject=1, DeformedObject=2, NoShadow=4, NoCollision=8, AlphaBlendObject=16, NoRayTracing=32, CompanionObject=1u<<13u, ShuttleCrt=OASIS_INSTANCE_COCKPIT_DISPLAY, ShuttleSpeedDust=OASIS_INSTANCE_SPEED_DUST, SolarWorldVisual=1u<<16u, BuildingObject=OASIS_INSTANCE_BUILDING, StructuralBoxObject=OASIS_INSTANCE_UNIT_BOX };
-struct SceneLight { XMFLOAT3 position{}; float radius{7}; XMFLOAT3 color{1,1,1}; float power{1}; XMFLOAT3 direction{0,0,1}; float outerCos{-1}; float innerCos{1}; uint32_t id{}, revision{}, flags{1}, animationNode{Invalid}; };
-inline constexpr uint32_t BuildingLightFlag=OASIS_LIGHT_BUILDING;
-struct RenderObject {Pose previous,current;XMFLOAT3 scale{1,1,1};uint32_t mesh{},material{},id{},flags{},cockpitDisplay{},speedDust{};};
-enum class MicroFamily : uint32_t { Firefly, Vehicle, Other, Count };
-// Compact emitters in native metres; power is calibrated renderer intensity (not lumens).
-struct MicroLight {XMFLOAT3 position{};float range{.75f};XMFLOAT3 color{1,1,1};float power{};XMFLOAT3 direction{0,0,1};float outerCos{-1.f};float innerCos{1.f},emitterRadius{.003f};MicroFamily family{MicroFamily::Other};};
-inline constexpr uint32_t MicroLightCapacity=32u;
-struct RenderScene {uint64_t inputFrameId{},simulationTick{};double time{};uint32_t count{},lightCount{};std::vector<SceneLight> lights;std::vector<RenderObject> objects;std::vector<MicroLight> microLights; XMFLOAT4 lightbeamOptics{},lightbeamAim{}; float shuttleAirImpurity{}; XMFLOAT4 shuttleBeamTuning{}; std::array<uint32_t,128> lightbeamHeat{};};
-struct HapticEvent {uint32_t hand{};float amplitude{},duration{};uint64_t inputFrameId{};ActionId action{};};
 
+};
 }
