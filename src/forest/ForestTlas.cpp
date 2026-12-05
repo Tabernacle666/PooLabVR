@@ -46,6 +46,7 @@ void Renderer::InitTlas(std::span<const Geometry> geometries,std::span<Instance>
         remap[i]=partitionCount_++;largest=std::max(largest,counts[i]);
     }
     for(auto& i:instances)i.pad[0]=remap[i.pad[0]];
+    InitPartitions(instances);
     ptlasInput_.flags=VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
     ptlasInput_.instanceCount=header_.instanceCount;
     ptlasInput_.partitionCount=partitionCount_;
@@ -77,6 +78,35 @@ void Renderer::InitTlas(std::span<const Geometry> geometries,std::span<Instance>
     std::memcpy(mapped,groupGeometry.data(),size_t(buffers_[11].size));vkUnmapMemory(device_,buffers_[11].memory);
     requests_.resize(header_.groupCount);
 }
+void Renderer::InitPartitions(std::span<Instance> instances){
+    // vk_lod_clusters: partition membership is fixed and instances sorted
+    // by partition. Sort the actual array; its index is also the RT custom ID.
+    std::stable_sort(instances.begin(),instances.end(),[](const Instance& a,const Instance& b){return a.pad[0]<b.pad[0];});
+    std::vector<Partition> partitions(partitionCount_);
+    for(auto& p:partitions){p.lo={1e30f,1e30f,1e30f,0};p.hi={-1e30f,-1e30f,-1e30f,0};}
+    for(uint32_t id=0;id<instances.size();++id){
+        const auto& i=instances[id];auto& p=partitions.at(i.pad[0]);
+        if(!p.range[1])p.range[0]=id;
+        ++p.range[1];
+        const auto& s=blasSpecies_.at(i.species).sphere;
+        const float r=(s.w+std::sqrt(s.x*s.x+s.y*s.y+s.z*s.z))*i.scale+.02f;
+        p.lo.x=std::min(p.lo.x,i.x-r);p.lo.y=std::min(p.lo.y,-r);p.lo.z=std::min(p.lo.z,i.z-r);
+        p.hi.x=std::max(p.hi.x,i.x+r);p.hi.y=std::max(p.hi.y,r);p.hi.z=std::max(p.hi.z,i.z+r);
+    }
+    uint64_t blocks=0;for(const auto& p:partitions)blocks+=(p.range[1]+1023u)/1024u;
+    VkPhysicalDeviceProperties props{};vkGetPhysicalDeviceProperties(xr_.PhysicalDevice(),&props);
+    if(!blocks||blocks*8>props.limits.maxComputeWorkGroupCount[0])Fail("Forest partition indirect dispatch limit");
+    constexpr auto local=VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    constexpr auto host=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    constexpr auto storage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    const auto bytes=VkDeviceSize(partitions.size())*sizeof(Partition);
+    partitionData_=Create(bytes,storage|VK_BUFFER_USAGE_TRANSFER_DST_BIT,local);
+    partitionUpload_=Create(bytes,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,host);
+    activeBlocks_=Create(blocks*16,storage,local);
+    partitionDispatch_=Create(sizeof(VkDispatchIndirectCommand),storage|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,local);
+    void* mapped{};Vk(vkMapMemory(device_,partitionUpload_.memory,0,VK_WHOLE_SIZE,0,&mapped),"Forest partitions upload");
+    std::memcpy(mapped,partitions.data(),size_t(bytes));vkUnmapMemory(device_,partitionUpload_.memory);
+}
 void Renderer::BuildTlas(VkCommandBuffer cmd){
     // All instance changes are GPU-generated. The old PTLAS is the source
     // after the initial build; no full rewrite of stable instances.
@@ -102,6 +132,7 @@ void Renderer::ReleaseRetired(){
 }
 void Renderer::DestroyTlas(){
     Destroy(tlasStorage_);Destroy(tlasScratch_);Destroy(previousBlas_);Destroy(ptlasOps_);
+    Destroy(partitionData_);Destroy(partitionUpload_);Destroy(activeBlocks_);Destroy(partitionDispatch_);
     ReleaseRetired();
 }
 }

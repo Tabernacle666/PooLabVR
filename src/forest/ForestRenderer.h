@@ -8,8 +8,8 @@ class Renderer {
     struct Frame {
         XMFLOAT4X4 vp[2];XMFLOAT4 eyes[2];uint32_t counts[4];float params[4];uint32_t ptlas[4];
     };
-    struct Status {uint32_t count,overflow;};
-    static_assert(sizeof(Frame)==208&&sizeof(Status)==8);
+    struct Status {uint32_t count,overflow,activePartitions,activeInstances;};
+    static_assert(sizeof(Frame)==208&&sizeof(Status)==16);
     XR& xr_;VkDevice device_{};
     Header header_{};
     uint32_t selectedClusters_{};
@@ -84,6 +84,17 @@ class Renderer {
     VkDeviceAddress tlasAddress_{},tlasScratchAddress_{};
     VkPartitionedAccelerationStructureInstancesInputNV ptlasInput_{VK_STRUCTURE_TYPE_PARTITIONED_ACCELERATION_STRUCTURE_INSTANCES_INPUT_NV};
     PFN_vkCmdBuildPartitionedAccelerationStructuresNV buildPtlas_{};
+    // Contiguous partition-sorted instance ranges; active 1024-instance
+    // blocks are compacted on-device for indirect classification/assignment.
+    struct Partition {
+        XMFLOAT4 lo,hi;
+        uint32_t range[4]{},demand[4]{},state[4]{};
+    };
+    static_assert(sizeof(Partition)==80);
+    Buffer partitionData_,partitionUpload_,activeBlocks_,partitionDispatch_;
+    VkPipeline partitionSetup_{},partitionAggregate_{};
+    uint32_t partitionFrame_{},activePartitions_{},activeInstances_{};
+    void InitPartitions(std::span<Instance>);
     bool ptlasBuilt_{};
     uint32_t ptlasUpdates_{},partitionCount_{};
     std::vector<Buffer> retiredBlas_;
@@ -144,6 +155,8 @@ public:
     uint32_t TlasBuilds()const{return tlasBuilds_;}
     uint32_t PtlasUpdates()const{return ptlasUpdates_;}
     uint32_t Partitions()const{return partitionCount_;}
+    uint32_t ActivePartitions()const{return activePartitions_;}
+    uint32_t ActiveInstances()const{return activeInstances_;}
     VkDeviceSize TlasAllocationBytes()const{return tlasStorage_.allocated+tlasScratch_.allocated+buffers_[7].allocated+previousBlas_.allocated+ptlasOps_.allocated;}
 };
 }

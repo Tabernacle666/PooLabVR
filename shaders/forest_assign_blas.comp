@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #include "forest_io.glsl"
 layout(local_size_x=128) in;
+#include "forest_partitions.glsl"
 // 104-byte VkPartitionedAccelerationStructureWriteInstanceDataNV and
 // 16-byte VkPartitionedAccelerationStructureUpdateInstanceDataNV.
 // Use raw words to preserve the packed vec3 fields of the Vulkan ABI.
@@ -28,8 +29,8 @@ void writeInitial(uint id,Instance i,uvec2 blas){
     args[b+24u]=blas.x;args[b+25u]=blas.y;
 }
 void main(){
-    uint id=gl_GlobalInvocationID.x,lane=gl_LocalInvocationIndex;
-    bool valid=id<frame.counts.x;
+    uint lane=gl_LocalInvocationIndex,partition;bool valid;
+    uint id=activeId(partition,valid);
     uvec2 blas=uvec2(0);
     if(valid)blas=blasAddresses[instanceBlas[id]];
     if(frame.counts.w!=0u){

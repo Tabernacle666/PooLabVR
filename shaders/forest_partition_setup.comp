@@ -1,0 +1,42 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "forest_io.glsl"
+#include "forest_partitions.glsl"
+layout(local_size_x=128) in;
+uint cullBits(vec4 p){
+    uint b=0u;
+    if(p.x < -p.w)b|=1u;if(p.x > p.w)b|=2u;
+    if(p.y < -p.w)b|=4u;if(p.y > p.w)b|=8u;
+    if(p.z > p.w)b|=16u;if(p.z < 0.0)b|=32u;
+    return b;
+}
+void main(){
+    uint id=gl_GlobalInvocationID.x;if(id>=frame.ptlas.z)return;
+    Partition p=partitions[id];
+    uint visible=0u;bool crossing=false;
+    for(uint eye=0u;eye<2u;++eye){
+        uint andBits=63u,orBits=0u;
+        for(uint n=0u;n<8u;++n){
+            vec3 corner=vec3((n&1u)!=0u?p.hi.x:p.lo.x,(n&2u)!=0u?p.hi.y:p.lo.y,(n&4u)!=0u?p.hi.z:p.lo.z);
+            uint bits=cullBits(frame.vp[eye]*vec4(corner,1));
+            andBits&=bits;orBits|=bits;
+        }
+        if(andBits==0u){visible|=1u<<eye;crossing=crossing||((orBits&31u)!=0u);}
+    }
+    bool entered=(visible&~p.range.w)!=0u;
+    bool aged=frame.ptlas.w-p.range.z>=64u;
+    partitions[id].range.w=visible;
+    // Merged and incomplete cuts stay active. All other requests persist
+    // in partition state until the next revalidation. Frustum entry and
+    // crossing use BOTH eyes; do not weaken the error threshold.
+    if(frame.params.w==0.0&&p.state.x==0u&&!aged&&!crossing&&!entered)return;
+    partitions[id].range.z=frame.ptlas.w;
+    partitions[id].demand=uvec4(0);partitions[id].state=uvec4(0);
+    uint blocks=(p.range.y+1023u)/1024u;
+    uint first=atomicAdd(dispatchArgs.groupsX,blocks*8u)/8u;
+    for(uint i=0u;i<blocks;++i){
+        uint start=i*1024u;
+        activeBlocks[first+i]=uvec4(p.range.x+start,min(1024u,p.range.y-start),id,0u);
+    }
+    atomicAdd(status.activePartitions,1u);atomicAdd(status.activeInstances,p.range.y);
+}

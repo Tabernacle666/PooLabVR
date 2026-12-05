@@ -1,0 +1,13 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "forest_io.glsl"
+#include "forest_partitions.glsl"
+layout(local_size_x=128) in;
+layout(set=0,binding=15,std430) buffer BlasDemand {uint speciesDemand[];};
+void main(){
+    uint id=gl_GlobalInvocationID.x;if(id>=frame.ptlas.z)return;
+    Partition p=partitions[id];
+    for(uint i=0u;i<4u;++i)if(p.demand[i]!=0u)atomicMax(speciesDemand[i],p.demand[i]);
+    uint previous=atomicAdd(status.count,p.state.y);
+    if(previous>0xffffffffu-p.state.y||p.state.z!=0u)atomicOr(status.overflow,1u);
+}

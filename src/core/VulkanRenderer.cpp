@@ -401,6 +401,7 @@ void VulkanRenderer::Render(XRFrame& f){
     forest_->CheckStatus();
     measurement_.clasUsedBytes=forest_->ClasUsedBytes();
     measurement_.ptlasUpdates=forest_->PtlasUpdates();measurement_.partitions=forest_->Partitions();
+    measurement_.activePartitions=forest_->ActivePartitions();measurement_.activeInstances=forest_->ActiveInstances();
     measurement_.selected=forest_->SelectedClusters();ReadTiming();f.submitted=true;
 }
 VulkanRenderer::~VulkanRenderer(){

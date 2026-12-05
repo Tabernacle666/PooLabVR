@@ -52,11 +52,11 @@ set_target_properties(OASIS PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_
 
 set(SPV_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 set(SPV_FILES)
-foreach(shader basic.vert basic.frag forest_select.comp forest_clas_allocate.comp forest_assign_blas.comp forest_ptlas_finalize.comp forest_ray.vert forest_ray.frag)
+foreach(shader basic.vert basic.frag forest_select.comp forest_partition_setup.comp forest_partition_aggregate.comp forest_clas_allocate.comp forest_assign_blas.comp forest_ptlas_finalize.comp forest_ray.vert forest_ray.frag)
     add_custom_command(OUTPUT "${SPV_DIR}/${shader}.spv"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${SPV_DIR}"
         COMMAND "${Vulkan_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -O "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" -o "${SPV_DIR}/${shader}.spv"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forest_io.glsl"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forest_io.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forest_partitions.glsl"
         VERBATIM)
     list(APPEND SPV_FILES "${SPV_DIR}/${shader}.spv")
 endforeach()

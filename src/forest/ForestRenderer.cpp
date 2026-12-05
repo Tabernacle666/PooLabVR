@@ -156,6 +156,7 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
         if(i!=4&&i!=5){const VkBufferCopy copy{offset,0,sizes[i]};vkCmdCopyBuffer(cmd,staging.buffer,buffers_[i].buffer,1,&copy);}
         offset+=sizes[i];
     }
+    const VkBufferCopy partitionCopy{0,0,partitionData_.size};vkCmdCopyBuffer(cmd,partitionUpload_.buffer,partitionData_.buffer,1,&partitionCopy);
     vkCmdFillBuffer(cmd,clasRanges_.buffer,0,VK_WHOLE_SIZE,0);
     vkCmdFillBuffer(cmd,clasAddresses_.buffer,0,VK_WHOLE_SIZE,0);
     vkCmdFillBuffer(cmd,clasSizes_.buffer,0,VK_WHOLE_SIZE,0);
@@ -182,7 +183,7 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
     Vk(vkEndCommandBuffer(cmd),"Forest upload end");
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;
     Vk(vkQueueSubmit(xr_.Queue(),1,&submit,fence),"Forest upload submit");
-    Vk(vkWaitForFences(device_,1,&fence,VK_TRUE,UINT64_MAX),"Forest upload complete");Destroy(staging);
+    Vk(vkWaitForFences(device_,1,&fence,VK_TRUE,UINT64_MAX),"Forest upload complete");Destroy(staging);Destroy(partitionUpload_);
 }
 void Renderer::PublishResidency(VkCommandBuffer cmd){
     builtClas_=builtBlas_=builtMerged_=0;
@@ -212,7 +213,7 @@ void Renderer::PublishResidency(VkCommandBuffer cmd){
     residency_.Published();
 }
 void Renderer::CreateDescriptors(){
-    std::array<VkDescriptorSetLayoutBinding,20> bindings{};
+    std::array<VkDescriptorSetLayoutBinding,23> bindings{};
     for(uint32_t i=0;i<bindings.size();++i){
         auto& b=bindings[i];b.binding=i;b.descriptorCount=1;
         b.descriptorType=i==9?VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:(i==10?VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
@@ -222,17 +223,17 @@ void Renderer::CreateDescriptors(){
     }
     VkDescriptorSetLayoutCreateInfo lc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};lc.bindingCount=uint32_t(bindings.size());lc.pBindings=bindings.data();
     Vk(vkCreateDescriptorSetLayout(device_,&lc,nullptr,&setLayout_),"Forest descriptor layout");
-    const VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,18},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1}};
+    const VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,21},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1}};
     VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};pc.maxSets=1;pc.poolSizeCount=3;pc.pPoolSizes=sizes;
     Vk(vkCreateDescriptorPool(device_,&pc,nullptr,&pool_),"Forest descriptor pool");
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};ai.descriptorPool=pool_;ai.descriptorSetCount=1;ai.pSetLayouts=&setLayout_;
     Vk(vkAllocateDescriptorSets(device_,&ai,&set_),"Forest descriptor set");
-    std::array<VkDescriptorBufferInfo,20> info{};
-    std::array<VkWriteDescriptorSet,20> writes{};
-    for(uint32_t i=0;i<20;++i){
+    std::array<VkDescriptorBufferInfo,23> info{};
+    std::array<VkWriteDescriptorSet,23> writes{};
+    for(uint32_t i=0;i<23;++i){
         if(i==10)continue;
         const auto slot=i>10?i-1:i;
-        const auto& buffer=i==19?mergeDemand_:(i==18?ptlasOps_:(i==17?previousBlas_:(i==16?blasAddresses_:buffers_[slot])));
+        const auto& buffer=i==22?partitionDispatch_:(i==21?activeBlocks_:(i==20?partitionData_:(i==19?mergeDemand_:(i==18?ptlasOps_:(i==17?previousBlas_:(i==16?blasAddresses_:buffers_[slot]))))));
         info[i]={buffer.buffer,0,buffer.size};
         writes[i]={VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};writes[i].dstSet=set_;writes[i].dstBinding=i;writes[i].descriptorCount=1;
         writes[i].descriptorType=bindings[i].descriptorType;writes[i].pBufferInfo=&info[i];
@@ -261,6 +262,7 @@ VkPipeline Renderer::Compute(const wchar_t* path){
     vkDestroyShaderModule(device_,module,nullptr);return pipeline;
 }
 void Renderer::CreatePipelines(VkRenderPass pass){
+    partitionSetup_=Compute(L"shaders/forest_partition_setup.comp.spv");partitionAggregate_=Compute(L"shaders/forest_partition_aggregate.comp.spv");
     select_=Compute(L"shaders/forest_select.comp.spv");assign_=Compute(L"shaders/forest_assign_blas.comp.spv");ptlasFinalize_=Compute(L"shaders/forest_ptlas_finalize.comp.spv");
     auto vertex=Shader(L"shaders/forest_ray.vert.spv"),fragment=Shader(L"shaders/forest_ray.frag.spv");
     VkPipelineShaderStageCreateInfo stages[2]{};
@@ -289,6 +291,10 @@ void Renderer::Update(const XRFrame& frame){
     f.params[0]=2.f; f.params[1]=float(header_.speciesCount);f.params[2]=frame.input.farClipMeters; // projected error in pixels; a quality setting, not a distance ring.
     f.counts[3]=ptlasBuilt_?0u:1u;
     f.ptlas[0]=uint32_t(tlasAddress_);f.ptlas[1]=uint32_t(tlasAddress_>>32);
+    f.ptlas[2]=partitionCount_;f.ptlas[3]=++partitionFrame_;
+    // Full invalidation is required before any cached/merged BLAS changes
+    // or CLAS retirement. No skipped partition keeps an obsolete address.
+    f.params[3]=(!ptlasBuilt_||residency_.Dirty())?1.f:0.f;
     std::memcpy(frameMap_,&f,sizeof(f));
 }
 void Renderer::Select(VkCommandBuffer cmd){
@@ -296,11 +302,23 @@ void Renderer::Select(VkCommandBuffer cmd){
     vkCmdFillBuffer(cmd,buffers_[8].buffer,0,sizeof(Status),0);
     vkCmdFillBuffer(cmd,buffers_[14].buffer,0,VK_WHOLE_SIZE,0);
     vkCmdFillBuffer(cmd,mergeDemand_.buffer,0,VK_WHOLE_SIZE,0);
-    Barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+    const VkDispatchIndirectCommand dispatch{0,1,1};vkCmdUpdateBuffer(cmd,partitionDispatch_.buffer,0,sizeof(dispatch),&dispatch);
+    // Persisted partition state and previous BLAS references were written by
+    // earlier submissions. Explicitly make them visible to this frame.
+    Barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout_,0,1,&set_,0,nullptr);
+    vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,partitionSetup_);
+    vkCmdDispatch(cmd,(partitionCount_+127)/128,1,1);
+    Barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
+        VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
     vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,select_);
-    vkCmdDispatch(cmd,(header_.instanceCount+127)/128,1,1);
+    vkCmdDispatchIndirect(cmd,partitionDispatch_.buffer,0);
     Barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+    // Requests and reference totals from skipped cached partitions remain
+    // present in the aggregate; only merged/pending work must run every frame.
+    vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,partitionAggregate_);
+    vkCmdDispatch(cmd,(partitionCount_+127)/128,1,1);
     // Prepare one indirect operation. The initial write uses all instances;
     // subsequent UPDATE_INSTANCE arguments are compacted on the device.
     struct Operations {VkBuildPartitionedAccelerationStructureIndirectCommandNV op;uint32_t count,pad;};
@@ -313,7 +331,7 @@ void Renderer::Select(VkCommandBuffer cmd){
     vkCmdUpdateBuffer(cmd,ptlasOps_.buffer,0,sizeof(ops),&ops);
     Barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
     vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,assign_);
-    vkCmdDispatch(cmd,(header_.instanceCount+127)/128,1,1);
+    vkCmdDispatchIndirect(cmd,partitionDispatch_.buffer,0);
     Barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
     vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,ptlasFinalize_);vkCmdDispatch(cmd,1,1,1);
     BuildTlas(cmd);
@@ -335,7 +353,7 @@ void Renderer::ReadStatus(VkCommandBuffer cmd){
 }
 void Renderer::CheckStatus(){
     Status s{};std::memcpy(&s,statusMap_,sizeof(s));
-    selectedClusters_=s.count;
+    selectedClusters_=s.count;activePartitions_=s.activePartitions;activeInstances_=s.activeInstances;
     std::memcpy(&ptlasUpdates_,static_cast<const char*>(statusMap_)+sizeof(Status)+buffers_[14].size,sizeof(uint32_t));
     CheckClasAllocator();
     ReleaseRetired();
@@ -354,10 +372,11 @@ VkDeviceSize Renderer::ResidentBytes()const{
     VkDeviceSize bytes=imageAllocation_+clasAllocation_+clasAddresses_.allocated+clasSizes_.allocated+clasScratch_.allocated+
         blasAllocation_+blasRefs_.allocated+blasAddresses_.allocated+blasSizes_.allocated+blasScratch_.allocated+tlasStorage_.allocated+tlasScratch_.allocated+previousBlas_.allocated+ptlasOps_.allocated+mergeDemand_.allocated;
     for(uint32_t i=0;i<buffers_.size();++i)if(i!=9)bytes+=buffers_[i].allocated;
-    bytes+=clasTemporary_.allocated+clasTemporaryAddresses_.allocated+clasRanges_.allocated;
+    bytes+=clasTemporary_.allocated+clasTemporaryAddresses_.allocated+clasRanges_.allocated+partitionData_.allocated+activeBlocks_.allocated+partitionDispatch_.allocated;
     for(const auto& b:retiredBlas_)bytes+=b.allocated;return bytes;
 }
 Renderer::~Renderer(){
+    if(partitionSetup_)vkDestroyPipeline(device_,partitionSetup_,nullptr);if(partitionAggregate_)vkDestroyPipeline(device_,partitionAggregate_,nullptr);
     if(draw_)vkDestroyPipeline(device_,draw_,nullptr);if(select_)vkDestroyPipeline(device_,select_,nullptr);if(assign_)vkDestroyPipeline(device_,assign_,nullptr);if(ptlasFinalize_)vkDestroyPipeline(device_,ptlasFinalize_,nullptr);
     if(layout_)vkDestroyPipelineLayout(device_,layout_,nullptr);if(pool_)vkDestroyDescriptorPool(device_,pool_,nullptr);if(setLayout_)vkDestroyDescriptorSetLayout(device_,setLayout_,nullptr);
     if(sampler_)vkDestroySampler(device_,sampler_,nullptr);if(textureView_)vkDestroyImageView(device_,textureView_,nullptr);

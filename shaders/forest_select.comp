@@ -2,17 +2,16 @@
 #extension GL_GOOGLE_include_directive : require
 #include "forest_io.glsl"
 layout(local_size_x=128) in;
-layout(set=0,binding=8,std430) buffer Status {uint count;uint overflow;} status;
+#include "forest_partitions.glsl"
 layout(set=0,binding=13,std430) readonly buffer BlasCache {uvec4 blasCache[];};
 layout(set=0,binding=14,std430) writeonly buffer BlasAssignments {uint instanceBlas[];};
-layout(set=0,binding=15,std430) buffer BlasDemand {uint speciesDemand[];};
 struct Group {vec4 sphere;float error;uint firstCluster;uint clusterCount;uint depth;};
 struct Node {vec4 sphere;float error;uint group;uint firstChild;uint escape;};
 layout(set=0,binding=1,std430) readonly buffer Groups {Group groups[];};
 layout(set=0,binding=3,std430) readonly buffer Nodes {Node nodes[];};
 layout(set=0,binding=19,std430) coherent buffer MergeDemand {uint groupDemand[];};
 shared uint localDemand[4];
-shared uint localRefs;
+shared uint localRefs,localUnstable;
 // NVIDIA merging still traverses the DAG to drive actual group requests,
 // but never emits per-instance cluster lists. Test both eyes, no frustum
 // rejection: off-screen trees may be hit by secondary rays in later stages.
@@ -56,26 +55,30 @@ void classifyBlas(uint id,Instance instance){
         if(variant.y!=0u)chosen=i;
         if(uintBitsToFloat(variant.x)*scale<=frame.params.x){desired=i;break;}
     }
-    if(desired==range.x+range.y-1u&&range.z!=INVALID){
+    bool merged=desired==range.x+range.y-1u&&range.z!=INVALID;
+    if(merged){
         // Merged resident cut is the finest available, shared among all
         // high-detail instances. Demand remains truly spatial within the DAG.
         if(blasCache[offset+range.z].y!=0u)chosen=range.z;
         requestMerged(instance);
     }else atomicMax(localDemand[species],desired+1u);
     instanceBlas[id]=chosen;
+    if(merged||chosen!=desired)atomicAdd(localUnstable,1u);
     atomicAdd(localRefs,blasCache[offset+chosen].w);
 }
 void main(){
     uint lane=gl_LocalInvocationIndex;
     if(lane<4u)localDemand[lane]=0u;
-    if(lane==0u)localRefs=0u;
+    if(lane==0u){localRefs=0u;localUnstable=0u;}
     barrier();
-    uint id=gl_GlobalInvocationID.x;
-    if(id<frame.counts.x)classifyBlas(id,instances[id]);
+    uint partition;bool valid;
+    uint id=activeId(partition,valid);
+    if(valid)classifyBlas(id,instances[id]);
     barrier();
-    if(lane<4u&&localDemand[lane]!=0u)atomicMax(speciesDemand[lane],localDemand[lane]);
+    if(lane<4u&&localDemand[lane]!=0u)atomicMax(partitions[partition].demand[lane],localDemand[lane]);
     if(lane==0u){
-        uint previous=atomicAdd(status.count,localRefs);
-        if(previous>0xffffffffu-localRefs)atomicOr(status.overflow,1u);
+        atomicAdd(partitions[partition].state.x,localUnstable);
+        uint previous=atomicAdd(partitions[partition].state.y,localRefs);
+        if(previous>0xffffffffu-localRefs)atomicOr(partitions[partition].state.z,1u);
     }
 }
