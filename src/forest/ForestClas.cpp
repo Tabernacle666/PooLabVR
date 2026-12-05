@@ -168,7 +168,7 @@ void Renderer::PublishClas(VkCommandBuffer cmd){
             Sync(cmd,BuildStage|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,BuildStage,
                 BuildWrite|VK_ACCESS_SHADER_WRITE_BIT,BuildRead|BuildWrite|VK_ACCESS_INDIRECT_COMMAND_READ_BIT|VK_ACCESS_SHADER_READ_BIT);
             for(uint32_t k=0;k<batchCount;++k){
-            const auto& group=clasGroups_[pending[batch+k].group];
+            auto& group=clasGroups_[pending[batch+k].group];
             const auto first=group.group.firstCluster,count=group.group.clusterCount;
             VkClusterAccelerationStructureMoveObjectsInputNV move{VK_STRUCTURE_TYPE_CLUSTER_ACCELERATION_STRUCTURE_MOVE_OBJECTS_INPUT_NV};
             move.type=VK_CLUSTER_ACCELERATION_STRUCTURE_TYPE_TRIANGLE_CLUSTER_NV;
