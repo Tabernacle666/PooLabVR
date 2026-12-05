@@ -27,7 +27,10 @@ class Renderer {
     std::vector<ClasGroup> clasGroups_;
     std::vector<Cluster> clasClusters_;
     Buffer clasInfos_,clasAddresses_,clasSizes_,clasScratch_;
-    Buffer clasArena_,clasTemporary_,clasTemporaryAddresses_,clasRanges_,clasStats_;
+    Buffer clasArena_,clasTemporary_,clasTemporaryAddresses_,clasRanges_,clasStats_,clasGaps_,clasWork_;
+    uint32_t* clasWorkMap_{};
+    VkDeviceSize clasTemporaryStride_{};
+    static constexpr uint32_t ClasBatch=32;
     VkDeviceAddress clasArenaAddress_{},clasTemporaryAddress_{};
     uint32_t clasUnit_{},clasArenaUnits_{},clasUsedUnits_{},clasEffectiveUnits_{},clasHighWater_{};
     VkDeviceSize clasSparseAlignment_{},clasSparseLimit_{},clasSparseChunk_{},clasSparsePrefix_{};
@@ -45,7 +48,9 @@ class Renderer {
     const uint32_t* clasStatsMap_{};
     std::vector<uint32_t> retiredClasGroups_,freeClasGroups_;
     void InitClasAllocator(VkDeviceSize,VkDeviceSize);
-    void AllocateClasGroup(VkCommandBuffer,uint32_t,bool);
+    uint32_t PrepareClasWork(VkCommandBuffer);
+    void BuildClasGaps(VkCommandBuffer);
+    void DispatchClasAllocator(VkCommandBuffer,uint32_t mode,uint32_t offset,uint32_t count);
     void ReadClasAllocator(VkCommandBuffer);
     void CheckClasAllocator();
     void DestroyClasAllocator();

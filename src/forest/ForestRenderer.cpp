@@ -191,8 +191,8 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
 void Renderer::PublishResidency(VkCommandBuffer cmd){
     builtClas_=builtBlas_=builtMerged_=0;
     if(!residency_.Dirty()){
-        for(auto g:freeClasGroups_)AllocateClasGroup(cmd,g,true);
-        freeClasGroups_.clear();return;
+        if(!freeClasGroups_.empty())PrepareClasWork(cmd);
+        return;
     }
     EnsureClasBacking(); // previous render fence has completed; bind only new pages
     RetireBlas(cmd); // retire references before releasing any CLAS
@@ -391,7 +391,7 @@ VkDeviceSize Renderer::ResidentBytes()const{
     VkDeviceSize bytes=imageAllocation_+clasAllocation_+clasAddresses_.allocated+clasSizes_.allocated+clasScratch_.allocated+
         blasAllocation_+blasRefs_.allocated+blasAddresses_.allocated+blasSizes_.allocated+blasScratch_.allocated+tlasStorage_.allocated+tlasScratch_.allocated+previousBlas_.allocated+ptlasOps_.allocated+mergeDemand_.allocated;
     for(uint32_t i=0;i<buffers_.size();++i)if(i!=9)bytes+=buffers_[i].allocated;
-    bytes+=clasTemporary_.allocated+clasTemporaryAddresses_.allocated+clasRanges_.allocated+partitionData_.allocated+activeBlocks_.allocated+partitionDispatch_.allocated+hitSamples_.allocated+hitHistory_.allocated+hitLinks_.allocated+hitDemand_.allocated;
+    bytes+=clasTemporary_.allocated+clasTemporaryAddresses_.allocated+clasRanges_.allocated+clasGaps_.allocated+partitionData_.allocated+activeBlocks_.allocated+partitionDispatch_.allocated+hitSamples_.allocated+hitHistory_.allocated+hitLinks_.allocated+hitDemand_.allocated;
     for(const auto& b:retiredBlas_)bytes+=b.allocated;return bytes;
 }
 Renderer::~Renderer(){

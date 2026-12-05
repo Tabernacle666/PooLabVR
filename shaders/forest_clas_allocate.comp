@@ -1,54 +1,74 @@
 #version 460
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
-// NVIDIA persistent CLAS allocation contract (docs/clas_allocation.md):
-// actual sizes, one allocation per group, one move, stable addresses.
-// The small asset library uses a serial free-gap search over live ranges
-// rather than the reference's subgroup bitmap/histogram allocator.
-layout(local_size_x=1) in;
+// NVIDIA vk_lod_clusters docs/clas_allocation.md: release, discover free
+// gaps, select by actual size, reserve and move. In this small-library
+// adaptation the disjoint live group ranges replace the sector bitset;
+// best-fit selection uses atomic gap cursors instead of size histograms.
+// A whole batch of groups allocates concurrently, never moving live CLAS.
+layout(local_size_x=128) in;
 layout(set=0,binding=0,std430) readonly buffer Sizes {uint sizes[];};
 layout(set=0,binding=1,std430) writeonly buffer Addresses {uint64_t addresses[];};
 layout(set=0,binding=2,std430) buffer Ranges {uint used;uint failure;uint highWater;uint reserved;uvec2 ranges[];} arena;
+layout(set=0,binding=3,std430) buffer Gaps {uvec2 gaps[];};
+layout(set=0,binding=4,std430) readonly buffer Work {uvec4 work[];};
 layout(push_constant) uniform Parameters {
-    uint group;uint first;uint count;uint unitBytes;uint capacity;uint groups;uint release;uint pad;
-    uvec2 base;
+    uint offset;uint count;uint unitBytes;uint capacity;uint groups;uint mode;uvec2 base;
 } pc;
 uint units(uint bytes){return bytes/pc.unitBytes+uint(bytes%pc.unitBytes!=0u);}
-void main(){
-    uvec2 prior=arena.ranges[pc.group];
-    if(pc.release!=0u){
-        if(prior.y==0u){arena.failure=1u;return;}
-        arena.used-=prior.y;arena.ranges[pc.group]=uvec2(0);
-        if(prior.x+prior.y==arena.highWater){
-            uint end=0u;for(uint i=0u;i<pc.groups;++i)end=max(end,arena.ranges[i].x+arena.ranges[i].y);
-            arena.highWater=end;
+void releaseGroup(uint id){
+    uvec2 prior=arena.ranges[id];
+    if(prior.y==0u){atomicOr(arena.failure,1u);return;}
+    arena.ranges[id]=uvec2(0);atomicAdd(arena.used,0u-prior.y);
+}
+void findGap(uint id){
+    // Each occupied interval's end and the arena origin are unique
+    // candidates. Empty entries yield no gap. No two real gaps overlap.
+    uint start=0u;
+    if(id!=0u){
+        uvec2 r=arena.ranges[id-1u];
+        if(r.y==0u){gaps[id]=uvec2(pc.capacity);return;}
+        start=r.x+r.y;atomicMax(arena.highWater,start);
+    }
+    uint end=pc.capacity;
+    for(uint i=0u;i<pc.groups;++i){
+        uvec2 r=arena.ranges[i];
+        if(r.y!=0u&&r.x>=start)end=min(end,r.x);
+    }
+    gaps[id]=uvec2(start,end);
+}
+void allocateGroup(uvec4 item){
+    uint id=item.x,first=item.y,count=item.z;
+    if(arena.ranges[id].y!=0u){atomicOr(arena.failure,2u);return;}
+    uint needed=0u;
+    for(uint j=0u;j<count;++j)needed+=units(sizes[first+j]);
+    if(needed==0u||needed>pc.capacity){atomicOr(arena.failure,4u);return;}
+    // Best-fit across disjoint gaps; use the remaining size as the bin
+    // key. Other threads may shrink a gap while we scan. A failed CAS
+    // always means another group made progress, so at most batch count
+    // retries are needed. No locks or cross-workgroup spin waits.
+    for(uint attempt=0u;attempt<=pc.count;++attempt){
+        uint best=0xffffffffu,bestStart=0u,bestSize=0xffffffffu;
+        for(uint i=0u;i<=pc.groups;++i){
+            uint begin=atomicAdd(gaps[i].x,0u),end=gaps[i].y;
+            uint available=end>=begin?end-begin:0u;
+            if(available>=needed&&(best==0xffffffffu||available<bestSize)){best=i;bestStart=begin;bestSize=available;}
+        }
+        if(best==0xffffffffu)break;
+        if(atomicCompSwap(gaps[best].x,bestStart,bestStart+needed)!=bestStart)continue;
+        arena.ranges[id]=uvec2(bestStart,needed);
+        atomicAdd(arena.used,needed);atomicMax(arena.highWater,bestStart+needed);
+        uint64_t address=uint64_t(pc.base.x)|(uint64_t(pc.base.y)<<32);
+        for(uint j=0u;j<count;++j){
+            addresses[first+j]=address+uint64_t(bestStart)*uint64_t(pc.unitBytes);
+            bestStart+=units(sizes[first+j]);
         }
         return;
     }
-    if(prior.y!=0u){arena.failure=2u;return;}
-    uint needed=0u;
-    for(uint j=0u;j<pc.count;++j)needed+=units(sizes[pc.first+j]);
-    if(needed==0u||needed>pc.capacity){arena.failure=3u;return;}
-    uint candidate=0u;
-    // Move the candidate past every overlapping occupied range. At most
-    // groups+1 iterations; host sizing guarantees a valid gap exists.
-    for(uint step=0u;step<=pc.groups;++step){
-        if(candidate>pc.capacity-needed)break;
-        uint next=candidate;
-        for(uint i=0u;i<pc.groups;++i){
-            uvec2 r=arena.ranges[i];
-            if(r.y!=0u&&candidate<r.x+r.y&&r.x<candidate+needed)next=max(next,r.x+r.y);
-        }
-        if(next==candidate){
-            arena.ranges[pc.group]=uvec2(candidate,needed);arena.used+=needed;
-            arena.highWater=max(arena.highWater,candidate+needed);
-            uint64_t base=uint64_t(pc.base.x)|(uint64_t(pc.base.y)<<32);
-            for(uint j=0u;j<pc.count;++j){
-                addresses[pc.first+j]=base+uint64_t(candidate)*uint64_t(pc.unitBytes);
-                candidate+=units(sizes[pc.first+j]);
-            }
-            return;
-        }
-        candidate=next;
-    }
-    arena.failure=4u;
+    atomicOr(arena.failure,8u);
+}
+void main(){
+    uint id=gl_GlobalInvocationID.x;if(id>=pc.count)return;
+    if(pc.mode==0u)releaseGroup(work[pc.offset+id].x);
+    else if(pc.mode==1u)findGap(id);
+    else allocateGroup(work[pc.offset+id]);
 }
