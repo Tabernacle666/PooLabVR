@@ -14,7 +14,7 @@ layout(location=3) in vec3 glow;
 layout(location=4) in vec2 material;
 layout(location=0) out vec4 outColor;
 layout(set=0,binding=0) uniform sampler2DArray surfaceAtlas;
-layout(set=0,binding=1,std140) uniform World {vec4 light;vec4 viewer;vec4 lamp;vec4 bikeLamp;vec4 bikeAxis;} scene;
+layout(set=0,binding=1,std140) uniform World {vec4 light;vec4 viewer;vec4 lamp;vec4 bikeLamp;vec4 bikeAxis;vec4 fogLayer;vec4 fogTint;vec4 atcLamp;vec4 atcAxis;} scene;
 
 bool foliageBlocks(uint clusterId,uint triangleId,vec2 bary){
     Cluster cluster=clusters[clusterId];
@@ -32,7 +32,7 @@ bool foliageBlocks(uint clusterId,uint triangleId,vec2 bary){
 }
 
 float directVisibility(vec3 normal,float viewerDistance){
-    if(scene.light.z==0.0||scene.light.x==0.0||viewerDistance>=55.0||
+    if(scene.light.z==0.0||scene.light.x==0.0||viewerDistance>=32.0||
        dot(normal,sunDirection)<=0.0)return 1.0;
     rayQueryEXT ray;
     uint64_t address=uint64_t(frame.ptlas.x)|(uint64_t(frame.ptlas.y)<<32);
@@ -46,7 +46,7 @@ float directVisibility(vec3 normal,float viewerDistance){
             rayQueryConfirmIntersectionEXT(ray);
     }
     return rayQueryGetIntersectionTypeEXT(ray,true)==gl_RayQueryCommittedIntersectionTriangleEXT
-        ?smoothstep(38.0,55.0,viewerDistance):1.0;
+        ?smoothstep(22.0,32.0,viewerDistance):1.0;
 }
 
 void main(){
@@ -65,6 +65,7 @@ void main(){
     vec3 ambient=worldAmbient(light);
     vec3 pole=poleLight(world,normal,scene.lamp);
     vec3 beam=headlight(world,normal,scene.bikeLamp,scene.bikeAxis);
+    vec3 atcBeam=headlight(world,normal,scene.atcLamp,scene.atcAxis);
     vec3 specular=vec3(0.0);
     if(material.x<.98&&distanceM<90.0){
         vec3 view=(scene.viewer.xyz-world)/max(distanceM,.001);
@@ -74,7 +75,7 @@ void main(){
         if(pole.r>0.0)specular+=tintSpec*pole*pow(max(dot(normal,normalize(normalize(scene.lamp.xyz-world)+view)),0.0),exponent);
         if(beam.r>0.0)specular+=tintSpec*beam*pow(max(dot(normal,normalize(normalize(scene.bikeLamp.xyz-world)+view)),0.0),exponent);
     }
-    color=color*(ambient+sun+pole+beam)+specular;
+    color=color*(ambient+sun+pole+beam+atcBeam)+specular;
     float fixture=tint.a>1.0?scene.light.w:1.0;
-    outColor=vec4(sceneFog(color+glow*fixture,light,distanceM),ground?1.0:min(tint.a,1.0));
+    outColor=vec4(sceneFog(color+glow*fixture,light,scene.viewer.xyz,world,distanceM,scene.fogLayer,scene.fogTint.rgb),ground?1.0:min(tint.a,1.0));
 }

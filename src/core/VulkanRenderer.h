@@ -26,14 +26,14 @@ class VulkanRenderer {
     VkDescriptorSetLayout surfaceLayout_{};
     VkDescriptorPool surfacePool_{};
     VkDescriptorSet surfaceSet_{};
-    struct SceneLight { XMFLOAT4 light,viewer,lamp,bikeLamp,bikeAxis; };
-    static_assert(sizeof(SceneLight)==80);
+    struct SceneLight { XMFLOAT4 light,viewer,lamp,bikeLamp,bikeAxis,fogLayer,fogTint,atcLamp,atcAxis; };
+    static_assert(sizeof(SceneLight)==144);
     VkBuffer lightBuffer_{};
     VkDeviceMemory lightMemory_{};
     SceneLight* lightMap_{};
     std::array<Model,2> exterior_;
-    VulkanBike& bike_;
-    std::vector<Model> bikeModel_;
+    std::array<VulkanBike*,2> vehicles_;
+    std::array<std::vector<Model>,2> vehicleModels_;
     XMFLOAT3 lampSocket_{.886f,3.565f,0.f};
     VkPipeline solid_{},glass_{};
     VkCommandPool commands_{};
@@ -56,6 +56,7 @@ class VulkanRenderer {
     PresenceMenu displayedMenu_;
     bool forestWasDrawn_{true};
     CycleLight cycleLight_{};
+    XMFLOAT3 toolViewer_{};
     ForestFireflies fireflies_;
     VkPipeline fireflyPipeline_{};
     VkBuffer fireflyBuffer_{};
@@ -95,11 +96,11 @@ class VulkanRenderer {
     VkPipeline Pipeline(VkShaderModule,VkShaderModule,BlendMode);
     void Draw(const Range&,FXMMATRIX model,CXMMATRIX vp);
 public:
-    VulkanRenderer(XR&,const Forest::CanopyLibrary&,VulkanBike&);
+    VulkanRenderer(XR&,const Forest::CanopyLibrary&,VulkanBike&,VulkanBike&);
     ~VulkanRenderer();
     VulkanRenderer(const VulkanRenderer&)=delete;
     VulkanRenderer& operator=(const VulkanRenderer&)=delete;
-    void Render(XRFrame&,const ScenePresence&,CycleLight);
+    void Render(XRFrame&,const WorldSettings&,CycleLight);
     void ObserveFrame(const XRFrame&,const PresenceMenu&);
     void FinishTelemetry();
     void RequestScreenshot(){captureRequested_=true;}

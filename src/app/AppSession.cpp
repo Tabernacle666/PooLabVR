@@ -19,9 +19,9 @@ int Run(bool night){
         clock.SetPhase((settings.cycle.share[0]+settings.cycle.share[1]*.5)/100.);
     mapping.SetWorldSettings(settings);
     XR xr;xr.InitializeInstance({"OASIS","OASIS",1},input,mapping.Mapping());xr.InitializeSession();
-    VulkanBike bike;
-    VulkanRenderer renderer(xr,canopy,bike);
-    mapping.SetBike(bike);
+    VulkanBike bike,bigRed(true);
+    VulkanRenderer renderer(xr,canopy,bike,bigRed);
+    mapping.SetVehicles(bike,bigRed);
     double previousFrame=QpcNowSeconds(),saveAfter=0.;
     auto save=[&]{
         if(!SaveWorldProfile(settingsPath,settings,clock))
@@ -51,7 +51,7 @@ int Run(bool night){
         if(changed&&settings.haptics)xr.Pulse(1,.24f,18000000);
         mapping.ApplyGloves(frame.glovePoses);
         if(frame.input.Pressed(StandardVrActions().capture,0))renderer.RequestScreenshot();
-        if(frame.render){xr.LocateLate(frame);if(frame.tracked&&xr.AcquireSwapchains(frame))renderer.Render(frame,settings.presence,clock.Light(settings.cycle));}
+        if(frame.render){xr.LocateLate(frame);if(frame.tracked&&xr.AcquireSwapchains(frame))renderer.Render(frame,settings,clock.Light(settings.cycle));}
         xr.EndFrame(frame);
         renderer.SaveScreenshot();
         renderer.ObserveFrame(frame,mapping.Tool());

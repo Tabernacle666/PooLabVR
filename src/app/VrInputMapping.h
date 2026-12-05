@@ -29,7 +29,7 @@ class StandardVrInput {
     int64_t previousTime_{},menuTime_{};
     uint64_t revision_{};
     unsigned hapticGrips_{};
-    VulkanBike* bike_{};
+    std::array<VulkanBike*,2> vehicles_{};
 public:
     explicit StandardVrInput(const Forest::CanopyLibrary& canopy):climbing_(canopy){}
     bool LoadConfiguration(const std::wstring&,const std::filesystem::path& user={});
@@ -38,7 +38,7 @@ public:
     void Event(TrackingEvent);
     void ApplyGloves(std::array<std::optional<Pose>,InputSourceCount>& gloves)const{climbing_.ApplyGloves(gloves);}
     void SetWorldSettings(const WorldSettings& settings){presence_.SetSettings(settings);climbing_.SetCurvature(settings.presence.Has(SceneSet::Curvature));}
-    void SetBike(VulkanBike& bike){bike_=&bike;}
+    void SetVehicles(VulkanBike& bike,VulkanBike& bigRed){vehicles_={&bike,&bigRed};}
     unsigned HapticGrips()const{return hapticGrips_;}
     const PresenceMenu& Tool()const{return presence_;}
 };

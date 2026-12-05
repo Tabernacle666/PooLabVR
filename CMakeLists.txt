@@ -56,7 +56,7 @@ set_target_properties(OASIS PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_
 
 set(CAMPUS_MODELS "${CMAKE_CURRENT_BINARY_DIR}/campus-models")
 file(MAKE_DIRECTORY "${CAMPUS_MODELS}")
-foreach(package PATCH-003-lampadaire PATCH-002-borne-fontaine PATCH-013-xl500r-1982)
+foreach(package PATCH-003-lampadaire PATCH-002-borne-fontaine PATCH-013-xl500r-1982 PATCH-014-atc250es-1985)
     set(archive "${CMAKE_CURRENT_SOURCE_DIR}/assets/campus/${package}.zip")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${archive}")
     file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${CAMPUS_MODELS}" PATTERNS "*.glb")
@@ -91,7 +91,7 @@ add_custom_target(OASISPackage ALL
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/office1994/armchair_lounge02.glb"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/office1994/coffee_table_round01.glb" "$<TARGET_FILE_DIR:OASIS>"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CAMPUS_MODELS}/lampadaire_ambre01.glb" "${CAMPUS_MODELS}/borne_fontaine_rouge01.glb" "${CAMPUS_MODELS}/xl500r-1982.glb" "$<TARGET_FILE_DIR:OASIS>"
+        "${CAMPUS_MODELS}/lampadaire_ambre01.glb" "${CAMPUS_MODELS}/borne_fontaine_rouge01.glb" "${CAMPUS_MODELS}/xl500r-1982.glb" "${CAMPUS_MODELS}/atc250es-1985.glb" "$<TARGET_FILE_DIR:OASIS>"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FOREST_CACHE}" "$<TARGET_FILE_DIR:OASIS>/forest.clod"
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:OASIS>/forest"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${FOREST_ASSETS} "$<TARGET_FILE_DIR:OASIS>/forest"

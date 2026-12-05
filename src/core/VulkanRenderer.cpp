@@ -29,8 +29,8 @@ std::vector<char> Bytes(const std::filesystem::path& path){
     return bytes;
 }
 }
-VulkanRenderer::VulkanRenderer(XR& xr,const Forest::CanopyLibrary& canopy,VulkanBike& bike)
-    :xr_(xr),device_(xr.Device()),bike_(bike),fireflies_(canopy){
+VulkanRenderer::VulkanRenderer(XR& xr,const Forest::CanopyLibrary& canopy,VulkanBike& bike,VulkanBike& bigRed)
+    :xr_(xr),device_(xr.Device()),vehicles_{&bike,&bigRed},fireflies_(canopy){
     VkCommandPoolCreateInfo cp{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};cp.queueFamilyIndex=xr_.QueueFamily();
     Vk(vkCreateCommandPool(device_,&cp,nullptr,&commands_),"Vulkan command pool");
     VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};ca.commandPool=commands_;ca.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;ca.commandBufferCount=1;
@@ -99,7 +99,8 @@ void VulkanRenderer::CreateGeometry(){
         }
     }
     ground_[1]={curvedStart,uint32_t(indices.size())-curvedStart};
-    auto load=[&](const wchar_t* file,Model& model,bool streetLamp=false,bool motorcycle=false){
+    auto load=[&](const wchar_t* file,Model& model,bool streetLamp=false,int vehicleIndex=-1){
+        const bool motorcycle=vehicleIndex>=0;
         const auto bytes=Bytes(RuntimeFile(file));
         cgltf_options options{};cgltf_data* raw{};
         if(cgltf_parse(&options,bytes.data(),bytes.size(),&raw)!=cgltf_result_success)Fail("GLB parse");
@@ -140,8 +141,9 @@ void VulkanRenderer::CreateGeometry(){
                 if(streetLamp&&name=="ampoule_ambre_mobile"){
                     color.w=2.f;emission={1.6f,.68f,.13f};
                 }
-                if(motorcycle&&name=="HIGH_BEAM_PILOT_LAMP_GLOW")emission={.025f,.25f,2.1f};
-                if(motorcycle&&name=="NEUTRAL_PILOT_LAMP_GLOW")emission={.10f,1.9f,.32f};
+                if(motorcycle&&(name=="HIGH_BEAM_PILOT_LAMP_GLOW"))emission={.025f,.25f,2.1f};
+                if(motorcycle&&(name=="NEUTRAL_PILOT_LAMP_GLOW"||name=="ATC_NEUTRAL_FILAMENT_LOW"))emission={.10f,1.9f,.32f};
+                if(motorcycle&&name=="ATC_REVERSE_FILAMENT_LOW")emission={2.1f,.05f,.012f};
                 const uint32_t base=uint32_t(vertices.size());
                 if(pos->count>UINT32_MAX-base)Fail("GLB vertex count");
                 for(cgltf_size v=0;v<pos->count;++v){
@@ -176,17 +178,17 @@ void VulkanRenderer::CreateGeometry(){
                 if(!XMMatrixDecompose(&scale,&rotation,&translation,matrix))Fail("Bike rig transform");
                 Pose rest;XMFLOAT3 dimensions;
                 XMStoreFloat3(&rest.p,translation);XMStoreFloat4(&rest.q,rotation);XMStoreFloat3(&dimensions,scale);
-                index=int(bike_.AddNode(node->name?node->name:"",parent,rest,dimensions));
-                bikeModel_.emplace_back();
+                index=int(vehicles_[vehicleIndex]->AddNode(node->name?node->name:"",parent,rest,dimensions));
+                vehicleModels_[vehicleIndex].emplace_back();
             }
             appendNode(node);
-            if(motorcycle)store(bikeModel_.back());
+            if(motorcycle)store(vehicleModels_[vehicleIndex].back());
             for(cgltf_size i=0;i<node->children_count;++i)visit(node->children[i],index);
         };
         const auto* scene=data->scene?data->scene:(data->scenes_count?data->scenes:nullptr);
         if(scene)for(cgltf_size i=0;i<scene->nodes_count;++i)visit(scene->nodes[i],-1);
         else for(cgltf_size i=0;i<data->nodes_count;++i)if(!data->nodes[i].parent)visit(&data->nodes[i],-1);
-        if(motorcycle)bike_.FinishLoad();
+        if(motorcycle)vehicles_[vehicleIndex]->FinishLoad();
         else{
             if(opaque.empty()&&transparent.empty())Fail("GLB has no renderable geometry");
             store(model);
@@ -200,7 +202,8 @@ void VulkanRenderer::CreateGeometry(){
     load(L"lampadaire_ambre01.glb",exterior_[0],true);
     load(L"borne_fontaine_rouge01.glb",exterior_[1]);
     Model animated;
-    load(L"xl500r-1982.glb",animated,false,true);
+    load(L"xl500r-1982.glb",animated,false,0);
+    load(L"atc250es-1985.glb",animated,false,1);
     AppendCampus(vertices,indices);
     AppendCampusRooms(vertices,indices);
     const VkDeviceSize vertexBytes=vertices.size()*sizeof(Vertex),indexBytes=indices.size()*sizeof(uint32_t);
@@ -577,6 +580,15 @@ void VulkanRenderer::UpdateTool(const PresenceMenu& menu){
             }
             label(6,"STICK HAUT/BAS");
             label(7,"RT CHANGER  A RETOUR");
+        }else if(menu.Selected()>=PresenceMenu::FogLow){
+            const auto& fog=menu.Settings().fog;
+            label(0,"BRUME / STICK AJUSTE");
+            const char* const titles[]{"MIN M","MAX M","DENSITE","ROUGE","VERT","BLEU"};
+            const int values[]{fog.low,fog.high,fog.density,fog.color[0],fog.color[1],fog.color[2]};
+            for(size_t i=0;i<std::size(titles);++i)
+                std::snprintf(lines[i+1].data(),lines[i+1].size(),"%c %-10s %d",
+                    menu.Selected()==PresenceMenu::FogLow+i?'>':' ',titles[i],values[i]);
+            label(7,"A RETOUR");
         }else{
             const auto& settings=menu.Settings();
             const char* const modes[]{"JOUR","NUIT","NUIT NOIRE"};
@@ -595,13 +607,19 @@ void VulkanRenderer::UpdateTool(const PresenceMenu& menu){
             row(6,PresenceMenu::Haptics,"HAPTIQUE",settings.haptics?"ON":"OFF");
             label(7,"STICK AJUSTE  RT ON/OFF");
         }
-        if(menu.Selected()==size_t(SceneSet::Curvature)){
+        if(menu.Selected()==size_t(SceneSet::Curvature)||menu.Selected()==size_t(SceneSet::Fog)||menu.Selected()==size_t(SceneSet::Shadows)){
             const auto sample=telemetry_.CurvatureLines();
             for(size_t row=3;row<=5;++row)lines[row]=sample[row];
         }else if(menu.Selected()<PresenceMenu::Day){
             lines[3]=performance[1];
             lines[4]=performance[2];
             lines[5]=performance[7];
+            const size_t selected=menu.Selected();
+            if((selected==size_t(SceneSet::Bike)||selected==size_t(SceneSet::BigRed))&&menu.Presence().enabled[selected]){
+                const auto center=vehicles_[selected==size_t(SceneSet::BigRed)?1:0]->WorldCenter();
+                std::snprintf(lines[5].data(),lines[5].size(),"%.0F M / X%.0F Z%.0F",
+                    double(Length(Sub(center,toolViewer_))),double(center.x),double(center.z));
+            }
         }
     }else{
         const auto altitude=lines[7];
@@ -679,7 +697,8 @@ void VulkanRenderer::ObserveFrame(const XRFrame& f,const PresenceMenu& menu){
     }
 }
 void VulkanRenderer::FinishTelemetry(){telemetry_.Save();}
-void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence,CycleLight light){
+void VulkanRenderer::Render(XRFrame& f,const WorldSettings& settings,CycleLight light){
+    const auto& presence=settings.presence;
     if(!f.ready||!f.tracked)return;
     const double start=QpcNowSeconds();
     const bool forest=presence.Has(SceneSet::Forest),oasis=presence.Has(SceneSet::Oasis);
@@ -688,7 +707,7 @@ void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence,CycleLight 
     struct CampusDraw { Range solid,glass; float y{}; };
     std::array<CampusDraw,Campus::Sites.size()> buildings{};
     const auto head=f.input.head.p;
-    cycleLight_=light;
+    cycleLight_=light;toolViewer_=head;
     constexpr SceneSet exteriorSets[]{SceneSet::StreetLamp,SceneSet::Hydrant};
     auto exteriorPose=[&](size_t i){
         const auto pad=Campus::PropPads[i];
@@ -699,7 +718,13 @@ void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence,CycleLight 
     const XMFLOAT4 lamp{pole.x,pole.y,pole.z,lampLevel*20.f};
     SceneLight world{{light.daylight,light.moonlight,
         forest&&presence.Has(SceneSet::Shadows)?1.f:0.f,lampLevel},{head.x,head.y,head.z,0.f},lamp};
-    if(presence.Has(SceneSet::Bike))bike_.Light(world.bikeLamp,world.bikeAxis,f.input.time);
+    const auto& fog=settings.fog;
+    world.fogLayer={float(fog.low),float(fog.high),presence.Has(SceneSet::Fog)?float(fog.density)*.0001f:0.f,
+                    curved?Campus::EarthCurvature:0.f};
+    auto linear=[](int v){const float s=float(v)/255.f;return s<=.04045f?s/12.92f:std::pow((s+.055f)/1.055f,2.4f);};
+    world.fogTint={linear(fog.color[0]),linear(fog.color[1]),linear(fog.color[2]),0.f};
+    if(presence.Has(SceneSet::BigRed))vehicles_[1]->Light(world.atcLamp,world.atcAxis,f.input.time);
+    if(presence.Has(SceneSet::Bike))vehicles_[0]->Light(world.bikeLamp,world.bikeAxis,f.input.time);
     uint32_t oasisTriangles=0;
     auto drawProps=[&](size_t site,FXMMATRIX vp,bool transparent,bool count){
         const float y=buildings[site].y;
@@ -735,7 +760,7 @@ void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence,CycleLight 
         vkCmdResetQueryPool(command_,timestamps_,0,3);
         vkCmdWriteTimestamp(command_,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,timestamps_,0);
     }
-    if(forest)forest_->Select(command_,f,!forestWasDrawn_||curveChanged,curved,light,lamp,world.bikeLamp,world.bikeAxis);
+    if(forest)forest_->Select(command_,f,!forestWasDrawn_||curveChanged,curved,light,lamp,world.bikeLamp,world.bikeAxis,world.fogLayer,world.fogTint,world.atcLamp,world.atcAxis);
     if(timestamps_)vkCmdWriteTimestamp(command_,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps_,1);
     const VkDeviceSize offset=0;
     vkCmdBindVertexBuffers(command_,0,1,&geometry_,&offset);vkCmdBindIndexBuffer(command_,geometry_,indexOffset_,VK_INDEX_TYPE_UINT32);
@@ -752,12 +777,28 @@ void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence,CycleLight 
             Draw(range,XMMatrixTranslation(pos.x,pos.y,pos.z),vp);
         }
     };
-    auto drawBike=[&](FXMMATRIX vp,bool glass){
-        if(!presence.Has(SceneSet::Bike))return;
+    auto drawVehicles=[&](FXMMATRIX vp,bool glass){
+        constexpr SceneSet sets[]{SceneSet::Bike,SceneSet::BigRed};
         const auto mirror=XMMatrixScaling(1,1,-1);
-        for(size_t i=0;i<bikeModel_.size();++i){
-            const auto range=glass?bikeModel_[i].glass:bikeModel_[i].solid;
-            if(range.count)Draw(range,XMLoadFloat4x4(&bike_.PoseAt(i))*mirror,vp);
+        for(size_t v=0;v<vehicles_.size();++v){
+            if(!presence.Has(sets[v]))continue;
+            // A conservative box covers the body and articulated parts.
+            // Skip all node draws when it falls outside an eye's frustum.
+            const auto center=vehicles_[v]->WorldCenter();
+            unsigned common=0x3fu;
+            for(float x:{-2.5f,2.5f})for(float y:{-2.5f,2.5f})for(float z:{-2.5f,2.5f}){
+                XMFLOAT4 clip;
+                XMStoreFloat4(&clip,XMVector4Transform(XMVectorSet(center.x+x,center.y+y,center.z+z,1.f),vp));
+                common&=unsigned(clip.x< -clip.w)|(unsigned(clip.x>clip.w)<<1)|
+                        (unsigned(clip.y< -clip.w)<<2)|(unsigned(clip.y>clip.w)<<3)|
+                        (unsigned(clip.z<0.f)<<4)|(unsigned(clip.z>clip.w)<<5);
+            }
+            if(common)continue;
+            const auto& models=vehicleModels_[v];
+            for(size_t i=0;i<models.size();++i){
+                const auto range=glass?models[i].glass:models[i].solid;
+                if(range.count)Draw(range,XMLoadFloat4x4(&vehicles_[v]->PoseAt(i))*mirror,vp);
+            }
         }
     };
     for(uint32_t eye=0;eye<f.viewCount;++eye){
@@ -774,9 +815,8 @@ void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence,CycleLight 
         const auto handScale=XMMatrixIdentity();
         vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_GRAPHICS,solid_);
         bindScene();
-        Draw(ground_[curved],XMMatrixIdentity(),vp);
         drawExterior(vp,false);
-        drawBike(vp,false);
+        drawVehicles(vp,false);
         if(oasis)for(size_t i=0;i<buildings.size();++i){
             const auto& building=buildings[i];
             Draw(building.solid,XMMatrixTranslation(0.f,building.y,0.f),vp);
@@ -787,6 +827,7 @@ void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence,CycleLight 
             vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_GRAPHICS,solid_);
             bindScene();
         }
+        Draw(ground_[curved],XMMatrixIdentity(),vp);
         if(f.glovePoses[0]){
             Draw(left_.solid,handScale*Matrix(*f.glovePoses[0]),vp);
             Draw(tool_.solid,PhosphorOrbitModel(*f.glovePoses[0]),vp);
@@ -805,7 +846,7 @@ void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence,CycleLight 
             if(building.glass.count)drawProps(i,vp,true,eye==0);
         }
         drawExterior(vp,true);
-        drawBike(vp,true);
+        drawVehicles(vp,true);
         if(flies)DrawFireflies(vp);
         vkCmdEndRenderPass(command_);
     }

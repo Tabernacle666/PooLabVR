@@ -91,8 +91,9 @@ void main(){
     vec2 light=frame.ground.yz;
     vec3 point=origin+direction*t;
     float diffuse=max(dot(normal,sunDirection),0.0);
-    vec3 illumination=worldAmbient(light)+.60*diffuse*light.x+poleLight(point,normal,frame.lamp)+headlight(point,normal,frame.bikeLamp,frame.bikeAxis);
-    outColor=vec4(sceneFog(hit.texel.rgb*illumination,light,t),1);
+    vec3 illumination=worldAmbient(light)+.60*diffuse*light.x+poleLight(point,normal,frame.lamp)+headlight(point,normal,frame.bikeLamp,frame.bikeAxis)
+        +headlight(point,normal,frame.atcLamp,frame.atcAxis);
+    outColor=vec4(sceneFog(hit.texel.rgb*illumination,light,origin,point,t,frame.fogLayer,frame.fogTint.rgb),1);
     vec4 clip=frame.vp[view.eye]*vec4(origin+direction*t,1);
     gl_FragDepth=clamp(clip.z/clip.w,0.0,1.0);
 }

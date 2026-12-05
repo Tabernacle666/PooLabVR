@@ -44,7 +44,8 @@ static_assert([]{
 // Independent approach-side pads around O. The conservative radius includes
 // the lamp arm or fixture body as well as walking clearance.
 struct PropPad { float x,z,radius; };
-inline constexpr std::array<PropPad,3> PropPads{{{-9.f,-19.f,2.f},{9.f,-20.f,1.5f},{4.f,-32.f,2.5f}}};
+enum Pad : size_t {LampPad,HydrantPad,BikePad,BigRedPad};
+inline constexpr std::array<PropPad,4> PropPads{{{-9.f,-19.f,2.f},{9.f,-20.f,1.5f},{2.8f,-20.f,2.5f},{-2.8f,-21.f,2.5f}}};
 static_assert([]{
     for(const auto& pad:PropPads)
         if(-pad.z<pad.radius+Sites.front().HalfZ())return false;
