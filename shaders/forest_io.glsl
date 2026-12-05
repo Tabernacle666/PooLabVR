@@ -22,6 +22,11 @@ layout(set=0,binding=8,std430) readonly buffer Status {uint count;uint overflow;
 #endif
 layout(set=0,binding=9,std140) uniform Frame {mat4 vp[2];vec4 eyes[2];uvec4 counts;vec4 params;} frame;
 layout(set=0,binding=10) uniform sampler2DArray forestTexture;
+layout(set=0,binding=11,std430) readonly buffer Residency {uvec4 residentGroups[];};
+#ifdef FOREST_WRITABLE
+layout(set=0,binding=12,std430) coherent buffer Requests {uint groupRequests[];};
+#endif
+bool resident(uint group){return residentGroups[group].x!=INVALID;}
 vec3 rotateY(vec3 p,float c,float s){return vec3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z);}
 vec3 worldPosition(Instance i,vec3 p){
     return rotateY(p*i.transform.z,cos(i.transform.w),sin(i.transform.w))+vec3(i.transform.x,0.0,i.transform.y);

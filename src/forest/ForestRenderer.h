@@ -1,6 +1,7 @@
 #pragma once
 #include "XR.h"
 #include "ForestData.h"
+#include "ForestResidency.h"
 namespace OASIS::Forest {
 class Renderer {
     struct Buffer {VkBuffer buffer{};VkDeviceMemory memory{};VkDeviceSize size{},allocated{};};
@@ -13,8 +14,11 @@ class Renderer {
     Header header_{};
     uint32_t capacity_{},dispatchWidth_{},selectedClusters_{};
     VkDeviceSize imageAllocation_{};
-    std::array<Buffer,10> buffers_{};
-    Buffer readback_;
+    std::array<Buffer,12> buffers_{};
+    Buffer readback_,source_,tableUpload_;
+    Residency residency_;
+    VkDeviceSize sourceVertexOffset_{},sourceIndexOffset_{};
+    void* tableMap_{};
     void* frameMap_{};void* statusMap_{};
     VkImage texture_{};VkDeviceMemory textureMemory_{};VkImageView textureView_{};VkSampler sampler_{};
     VkDescriptorSetLayout setLayout_{};VkDescriptorPool pool_{};VkDescriptorSet set_{};
@@ -29,6 +33,7 @@ class Renderer {
     void CreateDescriptors();
     void CreatePipelines(VkRenderPass);
     void Upload(VkCommandPool,VkCommandBuffer,VkFence);
+    void PublishResidency(VkCommandBuffer);
 public:
     Renderer(XR&,VkRenderPass,VkCommandPool,VkCommandBuffer,VkFence);
     ~Renderer();
@@ -41,5 +46,11 @@ public:
     const Header& Info()const{return header_;}
     uint32_t SelectedClusters()const{return selectedClusters_;}
     VkDeviceSize ResidentBytes()const;
+    uint32_t ResidentGroups()const{return residency_.Resident();}
+    uint32_t PersistentGroups()const{return residency_.Persistent();}
+    uint32_t GroupsLoaded()const{return residency_.Loaded();}
+    uint32_t GroupsUnloaded()const{return residency_.Unloaded();}
+    uint64_t ResidentPayloadBytes()const{return residency_.PayloadBytes();}
+    uint64_t UploadedGroupBytes()const{return residency_.UploadedBytes();}
 };
 }

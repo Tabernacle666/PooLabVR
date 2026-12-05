@@ -389,7 +389,10 @@ void VulkanRenderer::Render(XRFrame& f){
     if(timestamps_)vkCmdWriteTimestamp(command_,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps_,2);
     forest_->ReadStatus(command_);
     measurement_.recordMs=float((QpcNowSeconds()-start)*1000.);
-    SubmitAndWait();forest_->CheckStatus();
+    SubmitAndWait();
+    measurement_.residentGroups=forest_->ResidentGroups();measurement_.loadedGroups=forest_->GroupsLoaded();measurement_.unloadedGroups=forest_->GroupsUnloaded();
+    measurement_.residentPayloadBytes=forest_->ResidentPayloadBytes();measurement_.uploadedGroupBytes=forest_->UploadedGroupBytes();
+    forest_->CheckStatus();
     measurement_.selected=forest_->SelectedClusters();ReadTiming();f.submitted=true;
 }
 VulkanRenderer::~VulkanRenderer(){

@@ -26,6 +26,10 @@ void emitCluster(uint inst,uint geo,uint cluster){
     if(outIndex<frame.counts.z)selected[outIndex]=uvec4(inst,geo,cluster,0);
     else atomicOr(status.overflow,1);
 }
+void demand(uint group){
+    // Deduplicate requests per group across every tree and both eyes.
+    atomicOr(groupRequests[group],1u);
+}
 void main(){
     uint id=gl_GlobalInvocationID.x;
     if(id>=frame.counts.x)return;
@@ -40,6 +44,8 @@ void main(){
                 node=n.escape;continue;
             }
             if(n.group==INVALID){node=n.firstChild;continue;}
+            demand(n.group);
+            if(!resident(n.group)){node=n.escape;continue;}
             Group group=groups[n.group];
             for(uint c=group.firstCluster;c<group.firstCluster+group.clusterCount;++c){
                 Cluster cluster=clusters[c];
@@ -47,7 +53,12 @@ void main(){
                 // exceeds tolerance and its refined group does not.
                 if(cluster.refinedGroup!=INVALID){
                     Group finer=groups[cluster.refinedGroup];
-                    if(refine(instance,finer.sphere,finer.error))continue;
+                    if(refine(instance,finer.sphere,finer.error)){
+                        demand(cluster.refinedGroup);
+                        if(resident(cluster.refinedGroup))continue;
+                        // The generating group is missing: render the resident
+                        // coarser cluster, as in NVIDIA traversal_run_groups.
+                    }
                 }
                 if(visible(worldSphere(instance,cluster.sphere)))emitCluster(id,g,c);
             }

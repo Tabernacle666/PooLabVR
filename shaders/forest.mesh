@@ -16,12 +16,13 @@ void main(){
     uvec4 entry=selected[id];
     Instance instance=instances[entry.x];
     Cluster cluster=clusters[entry.z];
+    uvec4 storage=residentGroups[cluster.group];
     uint triangles=cluster.indexCount/3;
     SetMeshOutputsEXT(cluster.vertexCount,triangles);
     float c=cos(instance.transform.w),s=sin(instance.transform.w);
     vec3 translate=vec3(instance.transform.x,0,instance.transform.y);
     for(uint v=gl_LocalInvocationIndex;v<cluster.vertexCount;v+=32){
-        Vertex vertex=vertices[cluster.firstVertex+v];
+        Vertex vertex=vertices[storage.x+(cluster.firstVertex-storage.z)+v];
         vec3 p=rotateY(vertex.a.xyz*instance.transform.z,c,s)+translate;
         vec4 clip=frame.vp[view.eye]*vec4(p,1);
         clip.y=-clip.y;
@@ -31,7 +32,7 @@ void main(){
         material[v]=entry.y;
     }
     for(uint t=gl_LocalInvocationIndex;t<triangles;t+=32){
-        uint i=cluster.firstIndex+t*3;
+        uint i=storage.y+(cluster.firstIndex-storage.w)+t*3;
         gl_PrimitiveTriangleIndicesEXT[t]=uvec3(indices[i],indices[i+1],indices[i+2]);
     }
 }

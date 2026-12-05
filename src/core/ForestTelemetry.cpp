@@ -32,6 +32,8 @@ bool ForestTelemetry::Observe(const XRFrame& f,const RenderMeasurement& m){
     if(f.submitted){
         ++current_.submitted;current_.cpuSum+=m.recordMs;current_.cpuPeak=std::max(current_.cpuPeak,m.recordMs);
         current_.clusters=m.selected;current_.clusterPeak=std::max(current_.clusterPeak,m.selected);
+        current_.residentGroups=m.residentGroups;current_.loadedGroups+=m.loadedGroups;current_.unloadedGroups+=m.unloadedGroups;
+        current_.residentPayloadBytes=m.residentPayloadBytes;current_.uploadedGroupBytes+=m.uploadedGroupBytes;
         if(m.gpuMs>=0&&m.selectMs>=0){
             ++current_.timed;current_.gpuSum+=m.gpuMs;current_.selectSum+=m.selectMs;
             current_.gpuPeak=std::max(current_.gpuPeak,m.gpuMs);current_.selectPeak=std::max(current_.selectPeak,m.selectMs);
@@ -56,7 +58,7 @@ ForestTelemetry::Text ForestTelemetry::Lines()const{
     }else{
         line(1,"FPS - / XR -");line(2,"GPU - MS");line(3,"SEL - MS");line(4,"CPU REC - MS");line(5,"CL -");line(7,"ALT - M");
     }
-    line(6,"MEM %.1F MIB",double(residentBytes_)/1048576.);
+    line(6,"RES %u/%u",s.residentGroups,groups_);
     return out;
 }
 void ForestTelemetry::Save(){
@@ -74,12 +76,12 @@ void ForestTelemetry::Save(){
         std::ofstream file(folder/name,std::ios::binary|std::ios::trunc);
         if(!file)throw std::runtime_error("telemetry log open");
         file.imbue(std::locale::classic());file<<std::fixed<<std::setprecision(3);
-        file<<"elapsed_s,window_s,xr_frames,requested_frames,submitted_frames,missed_requested_frames,submitted_fps,xr_hz,cpu_record_mean_ms,cpu_record_peak_ms,gpu_timed_frames,gpu_mean_ms,gpu_peak_ms,selection_mean_ms,selection_peak_ms,clusters_last,clusters_peak,x_m,y_m,z_m,population,asset_clusters,asset_groups,forest_device_allocation_bytes\n";
+        file<<"elapsed_s,window_s,xr_frames,requested_frames,submitted_frames,missed_requested_frames,submitted_fps,xr_hz,cpu_record_mean_ms,cpu_record_peak_ms,gpu_timed_frames,gpu_mean_ms,gpu_peak_ms,selection_mean_ms,selection_peak_ms,clusters_last,clusters_peak,x_m,y_m,z_m,population,asset_clusters,asset_groups,forest_device_allocation_bytes,resident_groups,loaded_groups,unloaded_groups,resident_payload_bytes,uploaded_group_bytes\n";
         for(const auto& s:records_){
             file<<s.elapsed<<','<<s.duration<<','<<s.frames<<','<<s.requested<<','<<s.submitted<<','<<(s.requested-s.submitted)<<','<<s.submitted/s.duration<<','<<s.xrHz<<','
                 <<(s.submitted?s.cpuSum/s.submitted:-1.)<<','<<(s.submitted?s.cpuPeak:-1.f)<<','<<s.timed<<','
                 <<(s.timed?s.gpuSum/s.timed:-1.)<<','<<(s.timed?s.gpuPeak:-1.f)<<','<<(s.timed?s.selectSum/s.timed:-1.)<<','<<(s.timed?s.selectPeak:-1.f)<<','
-                <<s.clusters<<','<<s.clusterPeak<<','<<s.position.x<<','<<s.position.y<<','<<s.position.z<<','<<population_<<','<<assetClusters_<<','<<groups_<<','<<residentBytes_<<'\n';
+                <<s.clusters<<','<<s.clusterPeak<<','<<s.position.x<<','<<s.position.y<<','<<s.position.z<<','<<population_<<','<<assetClusters_<<','<<groups_<<','<<residentBytes_<<','<<s.residentGroups<<','<<s.loadedGroups<<','<<s.unloadedGroups<<','<<s.residentPayloadBytes<<','<<s.uploadedGroupBytes<<'\n';
         }
         file.close();if(!file)throw std::runtime_error("telemetry log write");
     }catch(const std::exception&){OutputDebugStringA("OASIS: forest telemetry could not be saved\n");}
