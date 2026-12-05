@@ -6,6 +6,7 @@
 #define XR_USE_GRAPHICS_API_VULKAN
 #include <vulkan/vulkan.h>
 #include <openxr/openxr.h>
+#include <unknwn.h> // Win32 COM types required by OpenXR platform declarations.
 #include <openxr/openxr_platform.h>
 #include <optional>
 #include <string>
