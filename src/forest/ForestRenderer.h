@@ -8,11 +8,11 @@ class Renderer {
     struct Frame {
         XMFLOAT4X4 vp[2];XMFLOAT4 eyes[2];uint32_t counts[4];float params[4];
     };
-    struct Status {uint32_t count,overflow,x,y,z,reserved;};
-    static_assert(sizeof(Frame)==192&&sizeof(Status)==24);
+    struct Status {uint32_t count,overflow;};
+    static_assert(sizeof(Frame)==192&&sizeof(Status)==8);
     XR& xr_;VkDevice device_{};
     Header header_{};
-    uint32_t capacity_{},dispatchWidth_{},selectedClusters_{};
+    uint32_t selectedClusters_{};
     VkDeviceSize imageAllocation_{};
     std::array<Buffer,15> buffers_{};
     Buffer readback_,source_,tableUpload_;
@@ -60,14 +60,26 @@ class Renderer {
     void PublishBlas(VkCommandBuffer);
     void MarkBlasRequests(std::span<uint32_t>,std::span<const uint32_t>);
     void DestroyBlas();
+    VkAccelerationStructureKHR tlas_{};
+    Buffer tlasStorage_,tlasScratch_;
+    VkDeviceAddress tlasScratchAddress_{};
+    PFN_vkCreateAccelerationStructureKHR createAs_{};
+    PFN_vkDestroyAccelerationStructureKHR destroyAs_{};
+    PFN_vkGetAccelerationStructureBuildSizesKHR getAsSizes_{};
+    PFN_vkCmdBuildAccelerationStructuresKHR buildAs_{};
+    VkPipeline assign_{};
+    uint32_t tlasBuilds_{};
+    std::vector<uint32_t> requests_;
+    void InitTlas(std::span<const Geometry>);
+    void BuildTlas(VkCommandBuffer);
+    void DestroyTlas();
     VkDeviceSize sourceVertexOffset_{},sourceIndexOffset_{};
     void* tableMap_{};
     void* frameMap_{};void* statusMap_{};
     VkImage texture_{};VkDeviceMemory textureMemory_{};VkImageView textureView_{};VkSampler sampler_{};
     VkDescriptorSetLayout setLayout_{};VkDescriptorPool pool_{};VkDescriptorSet set_{};
     VkPipelineLayout layout_{};
-    VkPipeline select_{},finalize_{},draw_{};
-    PFN_vkCmdDrawMeshTasksIndirectEXT drawMesh_{};
+    VkPipeline select_{},draw_{};
     uint32_t MemoryType(uint32_t,VkMemoryPropertyFlags)const;
     Buffer Create(VkDeviceSize,VkBufferUsageFlags,VkMemoryPropertyFlags);
     void Destroy(Buffer&);
@@ -104,5 +116,8 @@ public:
     VkDeviceSize BlasAllocationBytes()const{return blasAllocation_;}
     VkDeviceAddress BlasAddressTable()const{return blasAddresses_.address;}
     VkBuffer BlasAssignments()const{return buffers_[13].buffer;}
+    uint32_t TlasInstances()const{return header_.instanceCount;}
+    uint32_t TlasBuilds()const{return tlasBuilds_;}
+    VkDeviceSize TlasAllocationBytes()const{return tlasStorage_.allocated+tlasScratch_.allocated+buffers_[7].allocated;}
 };
 }

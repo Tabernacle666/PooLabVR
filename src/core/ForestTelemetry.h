@@ -7,14 +7,16 @@ namespace OASIS {
 struct RenderMeasurement {
     float recordMs{},gpuMs{-1.f},selectMs{-1.f};uint32_t selected{},residentGroups{},loadedGroups{},unloadedGroups{};
     uint64_t residentPayloadBytes{},uploadedGroupBytes{};
-    uint32_t residentClas{},builtClas{},residentBlas{},builtBlas{};uint64_t clasAllocationBytes{},blasAllocationBytes{},deviceAllocationBytes{};
+    uint32_t residentClas{},builtClas{},residentBlas{},builtBlas{};uint64_t clasAllocationBytes{},blasAllocationBytes{},deviceAllocationBytes{},tlasAllocationBytes{};
+        uint32_t tlasInstances{},tlasBuilds{};
 };
 class ForestTelemetry {
     struct Window {
         double elapsed{},duration{},cpuSum{},gpuSum{},selectSum{};
         uint32_t frames{},requested{},submitted{},timed{},clusters{},clusterPeak{},residentGroups{},loadedGroups{},unloadedGroups{};
         uint64_t residentPayloadBytes{},uploadedGroupBytes{};
-        uint32_t residentClas{},builtClas{},residentBlas{},builtBlas{};uint64_t clasAllocationBytes{},blasAllocationBytes{},deviceAllocationBytes{};
+        uint32_t residentClas{},builtClas{},residentBlas{},builtBlas{};uint64_t clasAllocationBytes{},blasAllocationBytes{},deviceAllocationBytes{},tlasAllocationBytes{};
+        uint32_t tlasInstances{},tlasBuilds{};
         float cpuPeak{},gpuPeak{},selectPeak{},xrHz{};
         XMFLOAT3 position{};
     };

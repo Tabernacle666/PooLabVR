@@ -1,0 +1,77 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_ray_query : require
+#extension GL_NV_cluster_acceleration_structure : require
+#include "forest_io.glsl"
+layout(set=0,binding=17) uniform accelerationStructureEXT forestTlas;
+layout(push_constant) uniform Eye {uint eye;} view;
+layout(location=0) in vec3 nearVector;
+layout(location=0) out vec4 outColor;
+struct Surface {vec4 texel;vec3 normal;uint material;};
+Surface surface(uint clusterId,uint triangleId,uint instanceId,vec2 bary,float t,vec3 rayDir){
+    Cluster cluster=clusters[clusterId];
+    uvec4 storage=residentGroups[cluster.group];
+    uint geoId=groupGeometry[cluster.group];
+    Geometry geo=geos[geoId];
+    uint first=storage.y+(cluster.firstIndex-storage.w)+triangleId*3u;
+    uint base=storage.x+(cluster.firstVertex-storage.z);
+    Vertex a=vertices[base+indices[first]];
+    Vertex b=vertices[base+indices[first+1u]];
+    Vertex c=vertices[base+indices[first+2u]];
+    vec3 weights=vec3(1.0-bary.x-bary.y,bary);
+    vec2 uv=a.b.zw*weights.x+b.b.zw*weights.y+c.b.zw*weights.z;
+    Instance instance=instances[instanceId];
+    float co=cos(instance.transform.w),si=sin(instance.transform.w);
+    vec3 n=vec3(a.a.w,a.b.xy)*weights.x+vec3(b.a.w,b.b.xy)*weights.y+vec3(c.a.w,c.b.xy)*weights.z;
+    n=normalize(rotateY(n,co,si));
+    // Explicit ray-cone texture footprint, in object units. Candidate alpha
+    // tests use the same mip as the committed hit, without implicit derivatives.
+    vec3 e1=b.a.xyz-a.a.xyz,e2=c.a.xyz-a.a.xyz;
+    vec2 u1=b.b.zw-a.b.zw,u2=c.b.zw-a.b.zw;
+    vec3 crossN=cross(e1,e2);
+    float area2=dot(crossN,crossN);
+    float gradient=0.0;
+    if(area2>1e-18){
+        vec3 gu=(cross(e2,crossN)*u1.x+cross(crossN,e1)*u2.x)/area2;
+        vec3 gv=(cross(e2,crossN)*u1.y+cross(crossN,e1)*u2.y)/area2;
+        gradient=max(length(gu),length(gv));
+    }
+    float footprint=t/max(frame.eyes[view.eye].w*instance.transform.z,1e-5);
+    vec3 faceNormal=rotateY(crossN*inversesqrt(max(area2,1e-18)),co,si);
+    footprint/=max(abs(dot(faceNormal,rayDir)),0.15);
+    float lod=clamp(log2(max(footprint*gradient*float(textureSize(forestTexture,0).x),1.0)),0.0,float(textureQueryLevels(forestTexture)-1));
+    Surface hit;
+    hit.texel=textureLod(forestTexture,vec3(uv,float(geoId)),lod)*geo.color;
+    hit.normal=n;hit.material=geoId;return hit;
+}
+void main(){
+    vec3 origin=frame.eyes[view.eye].xyz;
+    float nearDistance=length(nearVector);
+    vec3 direction=nearVector/max(nearDistance,1e-6);
+    // The reverse-Z projection determines the exact near-plane intersection.
+    // The view-space Z of a unit ray equals the homogeneous clip W.
+    float viewZ=(frame.vp[view.eye]*vec4(direction,0)).w;
+    float farDistance=frame.params.z/max(viewZ,1e-6);
+    rayQueryEXT rq;
+    rayQueryInitializeEXT(rq,forestTlas,gl_RayFlagsNoneEXT,0xff,origin,nearDistance,direction,farDistance);
+    while(rayQueryProceedEXT(rq)){
+        if(rayQueryGetIntersectionTypeEXT(rq,false)==gl_RayQueryCandidateIntersectionTriangleEXT){
+            uint clusterId=uint(rayQueryGetIntersectionClusterIdNV(rq,false));
+            uint tri=uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq,false));
+            uint instanceId=uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq,false));
+            Surface hit=surface(clusterId,tri,instanceId,rayQueryGetIntersectionBarycentricsEXT(rq,false),rayQueryGetIntersectionTEXT(rq,false),direction);
+            Geometry geo=geos[hit.material];
+            if(geo.alphaMask==0u||hit.texel.a>=geo.alphaCutoff)rayQueryConfirmIntersectionEXT(rq);
+        }
+    }
+    if(rayQueryGetIntersectionTypeEXT(rq,true)!=gl_RayQueryCommittedIntersectionTriangleEXT)discard;
+    float t=rayQueryGetIntersectionTEXT(rq,true);
+    Surface hit=surface(uint(rayQueryGetIntersectionClusterIdNV(rq,true)),uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq,true)),
+        uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq,true)),rayQueryGetIntersectionBarycentricsEXT(rq,true),t,direction);
+    vec3 normal=hit.normal;
+    if(geos[hit.material].b.w!=0u&&dot(normal,direction)>0.0)normal=-normal;
+    float diffuse=max(dot(normal,normalize(vec3(.4,.8,-.5))),0.0);
+    outColor=vec4(hit.texel.rgb*(.4+.6*diffuse),1);
+    vec4 clip=frame.vp[view.eye]*vec4(origin+direction*t,1);
+    gl_FragDepth=clamp(clip.z/clip.w,0.0,1.0);
+}

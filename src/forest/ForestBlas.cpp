@@ -124,7 +124,7 @@ void Renderer::InitBlas(std::span<const Geometry> geos,std::span<const Group> gr
     }
     for(uint32_t i=0;i<blasVariants_.size();++i){
         const auto& v=blasVariants_[i];auto* p=blasMetaMap_+blasSpecies_.size()*8+i*4;
-        p[0]=std::bit_cast<uint32_t>(v.error);p[1]=0;p[2]=v.level;p[3]=v.species;
+        p[0]=std::bit_cast<uint32_t>(v.error);p[1]=0;p[2]=v.level;p[3]=uint32_t(v.clusters.size());
     }
 }
 void Renderer::RetireBlas(VkCommandBuffer cmd){

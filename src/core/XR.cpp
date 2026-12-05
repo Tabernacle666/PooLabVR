@@ -52,7 +52,7 @@ void XR::InitializeSession(){
     // The runtime determines the supported API range and the physical device.
     const XrVersion preferred=XR_MAKE_VERSION(1,3,0);
     const XrVersion version=std::clamp(preferred,req.minApiVersionSupported,req.maxApiVersionSupported);
-    if(version<XR_MAKE_VERSION(1,2,0))Fail("Forest mesh shaders require OpenXR Vulkan 1.2 or newer");
+    if(version<XR_MAKE_VERSION(1,2,0))Fail("Forest ray queries require OpenXR Vulkan 1.2 or newer");
     VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO};ai.pApplicationName="OASIS";ai.applicationVersion=1;
     ai.pEngineName="OASIS";ai.engineVersion=1;
     ai.apiVersion=VK_MAKE_API_VERSION(0,XR_VERSION_MAJOR(version),XR_VERSION_MINOR(version),XR_VERSION_PATCH(version));
@@ -72,30 +72,30 @@ void XR::InitializeSession(){
     std::vector<VkExtensionProperties> extensions(extensionCount);
     Vk(vkEnumerateDeviceExtensionProperties(physical_,nullptr,&extensionCount,extensions.data()),"Vulkan device extensions");
     const char* required[]={
-        VK_EXT_MESH_SHADER_EXTENSION_NAME,
         VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
         VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
-        VK_NV_CLUSTER_ACCELERATION_STRUCTURE_EXTENSION_NAME
+        VK_NV_CLUSTER_ACCELERATION_STRUCTURE_EXTENSION_NAME,
+        VK_KHR_RAY_QUERY_EXTENSION_NAME
     };
     for(const auto* name:required)
         if(std::none_of(extensions.begin(),extensions.end(),[&](const auto& p){return std::strcmp(p.extensionName,name)==0;}))Fail(name);
-    VkPhysicalDeviceMeshShaderFeaturesEXT mesh{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT};
     VkPhysicalDeviceBufferDeviceAddressFeatures bda{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES};
     VkPhysicalDeviceAccelerationStructureFeaturesKHR as{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
     VkPhysicalDeviceClusterAccelerationStructureFeaturesNV clas{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CLUSTER_ACCELERATION_STRUCTURE_FEATURES_NV};
-    mesh.pNext=&bda;bda.pNext=&as;as.pNext=&clas;
-    VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};features.pNext=&mesh;
+    VkPhysicalDeviceRayQueryFeaturesKHR ray{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+    bda.pNext=&as;as.pNext=&clas;clas.pNext=&ray;
+    VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};features.pNext=&bda;
     vkGetPhysicalDeviceFeatures2(physical_,&features);
-    if(!mesh.meshShader||!bda.bufferDeviceAddress||!as.accelerationStructure||!clas.clusterAccelerationStructure)
-        Fail("Required Vulkan mesh/cluster acceleration structure features unavailable");
-    mesh={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT};
+    if(!bda.bufferDeviceAddress||!as.accelerationStructure||!clas.clusterAccelerationStructure||!ray.rayQuery)
+        Fail("Required Vulkan cluster acceleration structure/ray query features unavailable");
     bda={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES};
     as={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
     clas={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CLUSTER_ACCELERATION_STRUCTURE_FEATURES_NV};
-    mesh.pNext=&bda;bda.pNext=&as;as.pNext=&clas;
-    mesh.meshShader=VK_TRUE;bda.bufferDeviceAddress=VK_TRUE;as.accelerationStructure=VK_TRUE;clas.clusterAccelerationStructure=VK_TRUE;
+    ray={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+    bda.pNext=&as;as.pNext=&clas;clas.pNext=&ray;
+    bda.bufferDeviceAddress=VK_TRUE;as.accelerationStructure=VK_TRUE;clas.clusterAccelerationStructure=VK_TRUE;ray.rayQuery=VK_TRUE;
     VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};di.queueCreateInfoCount=1;di.pQueueCreateInfos=&qi;
-    di.pNext=&mesh;di.enabledExtensionCount=uint32_t(sizeof(required)/sizeof(required[0]));di.ppEnabledExtensionNames=required;
+    di.pNext=&bda;di.enabledExtensionCount=uint32_t(sizeof(required)/sizeof(required[0]));di.ppEnabledExtensionNames=required;
     XrVulkanDeviceCreateInfoKHR xd{XR_TYPE_VULKAN_DEVICE_CREATE_INFO_KHR};xd.systemId=system_;xd.pfnGetInstanceProcAddr=vkGetInstanceProcAddr;
     xd.vulkanPhysicalDevice=physical_;xd.vulkanCreateInfo=&di;
     Xr(Proc<PFN_xrCreateVulkanDeviceKHR>(instance_,"xrCreateVulkanDeviceKHR")(instance_,&xd,&device_,&vr),"xrCreateVulkanDeviceKHR");Vk(vr,"vkCreateDevice");

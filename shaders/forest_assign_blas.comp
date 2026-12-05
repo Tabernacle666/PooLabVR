@@ -1,0 +1,23 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "forest_io.glsl"
+layout(local_size_x=128) in;
+struct TlasInstance {vec4 row0;vec4 row1;vec4 row2;uvec4 packed;};
+layout(set=0,binding=7,std430) writeonly buffer TlasInstances {TlasInstance outputInstances[];};
+layout(set=0,binding=14,std430) readonly buffer BlasAssignments {uint instanceBlas[];};
+layout(set=0,binding=16,std430) readonly buffer BlasAddresses {uvec2 blasAddresses[];};
+void main(){
+    uint id=gl_GlobalInvocationID.x;
+    if(id>=frame.counts.x)return;
+    Instance instance=instances[id];
+    float scale=instance.transform.z;
+    float c=cos(instance.transform.w)*scale,s=sin(instance.transform.w)*scale;
+    TlasInstance outInstance;
+    outInstance.row0=vec4(c,0,s,instance.transform.x);
+    outInstance.row1=vec4(0,scale,0,0);
+    outInstance.row2=vec4(-s,0,c,instance.transform.y);
+    // customIndex:24 | mask:8, sbtOffset:24 | flags:8.
+    // VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR = 1.
+    outInstance.packed=uvec4(id|0xff000000u,0x01000000u,blasAddresses[instanceBlas[id]]);
+    outputInstances[id]=outInstance;
+}
