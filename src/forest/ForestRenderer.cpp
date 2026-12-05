@@ -296,7 +296,7 @@ void Renderer::CreatePipelines(VkRenderPass pass,bool night){
     Vk(vkCreateGraphicsPipelines(device_,VK_NULL_HANDLE,1,&c,nullptr,&draw_),"Forest primary ray query pipeline");
     vkDestroyShaderModule(device_,vertex,nullptr);vkDestroyShaderModule(device_,fragment,nullptr);
 }
-void Renderer::Update(const XRFrame& frame,bool blasChanged){
+void Renderer::Update(const XRFrame& frame,bool reclassify){
     Frame f{};
     for(uint32_t i=0;i<2;++i){f.vp[i]=frame.vp[i];f.eyes[i]=frame.eyePixels[i];}
     f.counts[0]=header_.instanceCount;f.counts[1]=header_.geometryCount;f.counts[2]=uint32_t(blasVariants_.size());
@@ -304,14 +304,13 @@ void Renderer::Update(const XRFrame& frame,bool blasChanged){
     f.counts[3]=ptlasBuilt_?0u:1u;
     f.ptlas[0]=uint32_t(tlasAddress_);f.ptlas[1]=uint32_t(tlasAddress_>>32);
     f.ptlas[2]=partitionCount_;f.ptlas[3]=++partitionFrame_;
-    // Invalidate only when the set of assignable BLAS or an address changed.
-    // Raw feedback can change without changing the rendered cuts.
-    f.params[3]=(!ptlasBuilt_||blasChanged)?1.f:0.f;
+    // A resumed view must be reclassified even when its BLAS are still valid.
+    f.params[3]=(!ptlasBuilt_||reclassify)?1.f:0.f;
     std::memcpy(frameMap_,&f,sizeof(f));
 }
-void Renderer::Select(VkCommandBuffer cmd,const XRFrame& frame){
+void Renderer::Select(VkCommandBuffer cmd,const XRFrame& frame,bool refreshView){
     const bool blasChanged=PublishResidency(cmd);
-    Update(frame,blasChanged);
+    Update(frame,blasChanged||refreshView);
     vkCmdFillBuffer(cmd,buffers_[8].buffer,0,sizeof(Status),0);
     vkCmdFillBuffer(cmd,buffers_[14].buffer,0,VK_WHOLE_SIZE,0);
     vkCmdFillBuffer(cmd,mergeDemand_.buffer,0,VK_WHOLE_SIZE,0);

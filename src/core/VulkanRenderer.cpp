@@ -1,5 +1,6 @@
 #include "VulkanRenderer.h"
 #include "ForestRenderer.h"
+#include "OasisCampus.h"
 #define CGLTF_IMPLEMENTATION
 #include "cgltf.h"
 #include <fstream>
@@ -74,7 +75,7 @@ void VulkanRenderer::SubmitAndWait(){
     Vk(vkWaitForFences(device_,1,&fence_,VK_TRUE,UINT64_MAX),"Finish Vulkan frame");
 }
 void VulkanRenderer::CreateGeometry(){
-    constexpr float half=5000.f;
+    constexpr float half=Campus::TerritoryHalf;
     std::vector<Vertex> vertices={
         {{-half,0,-half},{0,1,0},{.19f,.22f,.19f,-1.f},{}},
         {{-half,0, half},{0,1,0},{.19f,.22f,.19f,-1.f},{}},
@@ -144,6 +145,7 @@ void VulkanRenderer::CreateGeometry(){
         model.glass={uint32_t(indices.size()),uint32_t(transparent.size())};indices.insert(indices.end(),transparent.begin(),transparent.end());
     };
     load(L"phosphor_orbit.glb",tool_);load(L"glove_left.glb",left_);load(L"glove_right.glb",right_);
+    AppendCampus(vertices,indices);
     const VkDeviceSize vertexBytes=vertices.size()*sizeof(Vertex),indexBytes=indices.size()*sizeof(uint32_t);
     indexOffset_=(vertexBytes+3u)&~VkDeviceSize(3u);const auto total=indexOffset_+indexBytes;
     VkBuffer staging{};VkDeviceMemory stagingMemory{};
@@ -159,6 +161,76 @@ void VulkanRenderer::CreateGeometry(){
     barrier.buffer=geometry_;barrier.offset=0;barrier.size=VK_WHOLE_SIZE;
     vkCmdPipelineBarrier(command_,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,0,0,nullptr,1,&barrier,0,nullptr);
     SubmitAndWait();vkDestroyBuffer(device_,staging,nullptr);vkFreeMemory(device_,stagingMemory,nullptr);
+}
+void VulkanRenderer::AppendCampus(std::vector<Vertex>& vertices,std::vector<uint32_t>& indices){
+    const auto first=uint32_t(indices.size());
+    // The exterior uses the same glyph bands, floor spacing and facade bay
+    // widths as main. Only visible faces are baked into this static draw.
+    const XMFLOAT4 metal=night_?XMFLOAT4{.021f,.030f,.044f,1.f}:XMFLOAT4{.13f,.16f,.19f,1.f};
+    const XMFLOAT4 concrete=night_?XMFLOAT4{.033f,.042f,.056f,1.f}:XMFLOAT4{.34f,.34f,.32f,1.f};
+    const XMFLOAT4 glass=night_?XMFLOAT4{.010f,.015f,.026f,1.f}:XMFLOAT4{.12f,.19f,.21f,1.f};
+    for(size_t index=0;index<Campus::Sites.size();++index){
+        const auto& site=Campus::Sites[index];
+        auto quad=[&](XMFLOAT3 a,XMFLOAT3 b,XMFLOAT3 c,XMFLOAT3 d,XMFLOAT3 normal,XMFLOAT4 color,XMFLOAT3 emission={}){
+            const auto base=uint32_t(vertices.size());
+            const auto worldNormal=site.Direction(normal);
+            for(const auto p:{a,b,c,d})vertices.push_back({site.Point(p.x,p.y,p.z),worldNormal,color,emission});
+            indices.insert(indices.end(),{base,base+1,base+2,base,base+2,base+3});
+        };
+        auto horizontal=[&](float left,float right,float y,float front,float back,float normal){
+            if(left>=right)return;
+            quad({left,y,front},{right,y,front},{right,y,back},{left,y,back},{0,normal,0},concrete);
+        };
+        auto exposed=[&](Campus::Band band,const std::array<Campus::Band,2>& covered,float y,float normal){
+            float x=band.left;
+            for(const auto cover:covered){
+                if(cover.left>=cover.right)continue;
+                horizontal(x,std::min(band.right,cover.left),y,0.f,site.depth,normal);
+                x=std::max(x,cover.right);
+            }
+            horizontal(x,band.right,y,0.f,site.depth,normal);
+        };
+        const float bay=site.glyph=='I'?3.25f:site.glyph=='A'?2.70f:2.25f;
+        for(int floor=0;floor<Campus::Floors;++floor){
+            const float low=Campus::Elevation(floor),high=Campus::Elevation(floor+1);
+            const auto above=Campus::GlyphBands(site.glyph,floor+1),below=Campus::GlyphBands(site.glyph,floor-1);
+            for(const auto band:Campus::GlyphBands(site.glyph,floor)){
+                const auto [left,right]=band;
+                if(left>=right)continue;
+                exposed(band,above,high,1.f);
+                if(floor)exposed(band,below,low,-1.f);
+                quad({left,low,0},{left,low,site.depth},{left,high,site.depth},{left,high,0},{-1,0,0},metal);
+                quad({right,low,0},{right,low,site.depth},{right,high,site.depth},{right,high,0},{1,0,0},metal);
+                for(unsigned face=0;face<2;++face){
+                    const float z=face?site.depth:0.f;
+                    const XMFLOAT3 normal{0,0,face?1.f:-1.f};
+                    auto panel=[&](float l,float r,float y0,float y1,XMFLOAT4 color,XMFLOAT3 emissive={}){
+                        if(l>=r)return;
+                        quad({l,y0,z},{r,y0,z},{r,y1,z},{l,y1,z},normal,color,emissive);
+                    };
+                    const bool storefront=floor==0&&face==0;
+                    const float sill=low+(storefront?.22f:.82f),lintel=low+(storefront?2.72f:2.38f);
+                    panel(left,right,low,sill,metal);
+                    panel(left,right,lintel,high-.23f,metal);
+                    panel(left,right,high-.23f,high,concrete);
+                    const float stride=storefront?3.65f:bay;
+                    for(unsigned col=0;left+col*stride<right-.01f;++col){
+                        const float start=left+col*stride,end=std::min(right,start+stride);
+                        const float mullion=std::min(end,start+.10f);
+                        panel(start,mullion,sill,lintel,metal);
+                        const bool lit=night_&&((index*11+unsigned(floor)*17+col*7+face*3)%13)<3;
+                        panel(mullion,end,sill,lintel,glass,lit?XMFLOAT3{.39f,.30f,.18f}:XMFLOAT3{});
+                    }
+                }
+            }
+        }
+        if(site.glyph=='O'){
+            const float y=Campus::Elevation(15);
+            horizontal(11.3467f,22.4033f,y,4.02f,6.02f,1.f);
+            horizontal(11.3467f,22.4033f,y-.23f,4.02f,6.02f,-1.f);
+        }
+    }
+    campus_={first,uint32_t(indices.size())-first};
 }
 void VulkanRenderer::CreateTargets(){
     VkAttachmentDescription attachments[2]{};
@@ -302,6 +374,7 @@ uint64_t Glyph(char ch){
     case '-': return 0xf8000ull;
     case '/': return 0x42222210ull;
     case ':': return 0x8401080ull;
+    case '>': return 0x88882082ull;
     default:return 0;
     }
 }
@@ -322,10 +395,32 @@ void VulkanRenderer::CreateTelemetry(){
     textMap_=static_cast<Vertex*>(mapped);
     const auto& info=forest_->Info();
     telemetry_.Configure(info.instanceCount,info.clusterCount,info.groupCount,forest_->ResidentBytes());
-    UpdateTool();
+    UpdateTool(displayedMenu_);
 }
-void VulkanRenderer::UpdateTool(){
+void VulkanRenderer::UpdateTool(const PresenceMenu& menu){
     auto lines=telemetry_.Lines();
+    if(menu.Open()){
+        const auto performance=lines;
+        auto label=[&](size_t row,const char* value){
+            std::snprintf(lines[row].data(),lines[row].size(),"%s",value);
+        };
+        lines={};
+        label(0,"PRESENCE");
+        constexpr size_t visibleSets=2;
+        const size_t first=menu.Selected()<visibleSets?0:menu.Selected()-visibleSets+1;
+        for(size_t i=first;i<std::min(first+visibleSets,SceneSetLabels.size());++i){
+            auto& row=lines[i-first+1];
+            std::snprintf(row.data(),row.size(),"%c %-8s %s",menu.Selected()==i?'>':' ',SceneSetLabels[i],menu.Presence().enabled[i]?"ON":"OFF");
+        }
+        lines[3]=performance[1];
+        lines[4]=performance[2];
+        lines[5]=performance[7];
+        label(6,"STICK HAUT/BAS");
+        label(7,"RT CHANGER  A RETOUR");
+    }else{
+        const auto altitude=lines[7];
+        std::snprintf(lines[7].data(),lines[7].size(),"%s / A PRESENCE",altitude.data());
+    }
     textVertices_=0;
     constexpr float pitch=.035f,side=.029f,depth=-.565f;
     auto put=[&](float x,float y){
@@ -390,20 +485,25 @@ void VulkanRenderer::ReadTiming(){
     auto ms=[&](uint64_t a,uint64_t b){return float(double((b-a)&mask)*double(timestampPeriod_)*1e-6);};
     measurement_.selectMs=ms(q[0],q[1]);measurement_.gpuMs=ms(q[0],q[2]);
 }
-void VulkanRenderer::ObserveFrame(const XRFrame& f){
-    if(telemetry_.Observe(f,measurement_))UpdateTool();
+void VulkanRenderer::ObserveFrame(const XRFrame& f,const PresenceMenu& menu){
+    const bool telemetryUpdated=telemetry_.Observe(f,measurement_,menu.Presence());
+    if(telemetryUpdated||displayedMenu_!=menu){
+        displayedMenu_=menu;
+        UpdateTool(menu);
+    }
 }
 void VulkanRenderer::FinishTelemetry(){telemetry_.Save();}
-void VulkanRenderer::Render(XRFrame& f){
+void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence){
     if(!f.ready||!f.tracked)return;
     const double start=QpcNowSeconds();
-    if(night_)UpdateFireflies(f);
+    const bool forest=presence.Has(SceneSet::Forest),oasis=presence.Has(SceneSet::Oasis);
+    if(forest&&night_)UpdateFireflies(f);
     BeginCommands();
     if(timestamps_){
         vkCmdResetQueryPool(command_,timestamps_,0,3);
         vkCmdWriteTimestamp(command_,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,timestamps_,0);
     }
-    forest_->Select(command_,f);
+    if(forest)forest_->Select(command_,f,!forestWasDrawn_);
     if(timestamps_)vkCmdWriteTimestamp(command_,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps_,1);
     const VkDeviceSize offset=0;
     vkCmdBindVertexBuffers(command_,0,1,&geometry_,&offset);vkCmdBindIndexBuffer(command_,geometry_,indexOffset_,VK_INDEX_TYPE_UINT32);
@@ -419,8 +519,11 @@ void VulkanRenderer::Render(XRFrame& f){
         const auto handScale=XMMatrixIdentity();
         vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_GRAPHICS,solid_);
         Draw(ground_,XMMatrixIdentity(),vp);
-        forest_->Draw(command_,eye);
-        vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_GRAPHICS,solid_);
+        if(oasis)Draw(campus_,XMMatrixIdentity(),vp);
+        if(forest){
+            forest_->Draw(command_,eye);
+            vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_GRAPHICS,solid_);
+        }
         if(f.glovePoses[0]){
             Draw(left_.solid,handScale*Matrix(*f.glovePoses[0]),vp);
             Draw(tool_.solid,PhosphorOrbitModel(*f.glovePoses[0]),vp);
@@ -432,29 +535,43 @@ void VulkanRenderer::Render(XRFrame& f){
             Draw(left_.glass,handScale*Matrix(*f.glovePoses[0]),vp);
             Draw(tool_.glass,PhosphorOrbitModel(*f.glovePoses[0]),vp);
         }
-        if(night_)DrawFireflies(vp);
         if(f.glovePoses[1])Draw(right_.glass,handScale*Matrix(*f.glovePoses[1]),vp);
+        if(forest&&night_)DrawFireflies(vp);
         vkCmdEndRenderPass(command_);
     }
+    if(forest)forest_->ReadStatus(command_);
     if(timestamps_)vkCmdWriteTimestamp(command_,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps_,2);
     if(captureRequested_)RecordScreenshot(f);
-    forest_->ReadStatus(command_);
     measurement_.recordMs=float((QpcNowSeconds()-start)*1000.);
     SubmitAndWait();
     if(captureRequested_){captureRequested_=false;captureReady_=true;}
-    measurement_.residentGroups=forest_->ResidentGroups();measurement_.loadedGroups=forest_->GroupsLoaded();measurement_.unloadedGroups=forest_->GroupsUnloaded();
-    measurement_.residentPayloadBytes=forest_->ResidentPayloadBytes();measurement_.uploadedGroupBytes=forest_->UploadedGroupBytes();
-    measurement_.residentClas=forest_->ResidentClas();measurement_.builtClas=forest_->BuiltClas();measurement_.clasAllocationBytes=forest_->ClasAllocationBytes();
-    measurement_.residentBlas=forest_->ResidentBlas();measurement_.builtBlas=forest_->BuiltBlas();measurement_.blasAllocationBytes=forest_->BlasAllocationBytes();
-    measurement_.residentMerged=forest_->ResidentMerged();measurement_.builtMerged=forest_->BuiltMerged();
-    measurement_.tlasInstances=forest_->TlasInstances();measurement_.tlasBuilds=1;
-    forest_->CheckStatus();
+    CollectForestMeasurement(forest);
+    measurement_.oasisTriangles=oasis?campus_.count/3:0;
+    ReadTiming();
+    if(!forest&&measurement_.selectMs>=0.f)measurement_.selectMs=0.f;
+    forestWasDrawn_=forest;f.submitted=true;
+}
+void VulkanRenderer::CollectForestMeasurement(bool enabled){
+    measurement_.residentGroups=forest_->ResidentGroups();
+    measurement_.loadedGroups=enabled?forest_->GroupsLoaded():0;
+    measurement_.unloadedGroups=enabled?forest_->GroupsUnloaded():0;
+    measurement_.residentPayloadBytes=forest_->ResidentPayloadBytes();
+    measurement_.uploadedGroupBytes=enabled?forest_->UploadedGroupBytes():0;
+    measurement_.residentClas=forest_->ResidentClas();measurement_.builtClas=enabled?forest_->BuiltClas():0;
+    measurement_.clasAllocationBytes=forest_->ClasAllocationBytes();
+    measurement_.residentBlas=forest_->ResidentBlas();measurement_.builtBlas=enabled?forest_->BuiltBlas():0;
+    measurement_.blasAllocationBytes=forest_->BlasAllocationBytes();
+    measurement_.residentMerged=forest_->ResidentMerged();measurement_.builtMerged=enabled?forest_->BuiltMerged():0;
+    measurement_.tlasInstances=enabled?forest_->TlasInstances():0;measurement_.tlasBuilds=enabled?1u:0u;
+    if(enabled)forest_->CheckStatus();
     measurement_.deviceAllocationBytes=forest_->ResidentBytes();measurement_.tlasAllocationBytes=forest_->TlasAllocationBytes();
     measurement_.clasUsedBytes=forest_->ClasUsedBytes();measurement_.clasVirtualBytes=forest_->ClasVirtualBytes();
-    measurement_.ptlasUpdates=forest_->PtlasUpdates();measurement_.partitions=forest_->Partitions();
-    measurement_.activePartitions=forest_->ActivePartitions();measurement_.activeInstances=forest_->ActiveInstances();
-    measurement_.hitGroups=forest_->HitGroups();measurement_.hitEligibleGroups=forest_->HitEligibleGroups();
-    measurement_.selected=forest_->SelectedClusters();ReadTiming();f.submitted=true;
+    measurement_.ptlasUpdates=enabled?forest_->PtlasUpdates():0;measurement_.partitions=forest_->Partitions();
+    measurement_.activePartitions=enabled?forest_->ActivePartitions():0;
+    measurement_.activeInstances=enabled?forest_->ActiveInstances():0;
+    measurement_.hitGroups=enabled?forest_->HitGroups():0;
+    measurement_.hitEligibleGroups=enabled?forest_->HitEligibleGroups():0;
+    measurement_.selected=enabled?forest_->SelectedClusters():0;
 }
 VulkanRenderer::~VulkanRenderer(){
     if(!device_)return;vkDeviceWaitIdle(device_);

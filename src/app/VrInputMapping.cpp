@@ -10,6 +10,8 @@ void DeclareStandardVrInputActions(InputSystem& input){VrInputActions a;a.naviga
     a.run=input.RegisterAction(a.navigationSet,"navigation.run","Run",InputActionType::Boolean);
     a.capture=input.RegisterAction(a.interactionSet,"interaction.capture","Screenshot",InputActionType::Boolean);
     a.grab=input.RegisterAction(a.interactionSet,"interaction.grab","Grab tree",InputActionType::Float);
+    a.toolPage=input.RegisterAction(a.interactionSet,"interaction.tool_page","Tool page",InputActionType::Boolean);
+    a.toolChange=input.RegisterAction(a.interactionSet,"interaction.tool_change","Toggle presence",InputActionType::Boolean);
     standardVrActions=a;}
 
 bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT4X4& tracking){
@@ -24,7 +26,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     }
     const bool menu=input.Pressed(a.quit);
     if(menu&&menuTime_&&input.targetDisplayTime-menuTime_<450000000ll)return true;
-    if(menu){menuTime_=input.targetDisplayTime;lastHead_={0.f,1.72f,0.f};anchorPending_=true;posture_=0;freeFlight_=false;heightOffset_=0.f;climbing_.ReleaseForRespawn();}
+    if(menu){menuTime_=input.targetDisplayTime;lastHead_=Campus::SpawnHead;anchorPending_=true;posture_=0;freeFlight_=false;heightOffset_=0.f;climbing_.ReleaseForRespawn();}
     const bool recenter=input.Pressed(a.recenter);
     if(recenter&&!climbing_.Active())anchorPending_=true;
     const auto rawForward=TransformDirection({0,0,1},Matrix(*raw));
@@ -45,8 +47,17 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     }
     if(!freeFlight_&&input.Pressed(a.gravity,0u))posture_=(posture_+1u)%3u;
     const auto turn=input.Vector(a.turn);
+    const bool forestWasOn=presence_.Presence().Has(SceneSet::Forest);
+    presence_.Update(input.Pressed(a.toolPage,1u),turn.y,input.Pressed(a.toolChange,1u));
+    const bool forestOn=presence_.Presence().Has(SceneSet::Forest);
+    if(forestWasOn&&!forestOn){
+        // Preserve the comparison point if the user switches while suspended.
+        if(climbing_.Active())freeFlight_=true;
+        climbing_.ReleaseForRespawn();
+    }
     const bool wasClimbing=climbing_.Active();
-    const auto climb=climbing_.Step(input,*raw,a.grab,a.handPose,transform,!freeFlight_&&!menu&&!recenter,turn,locomotion_.yawSpeed,tracking);
+    const auto climb=forestOn?climbing_.Step(input,*raw,a.grab,a.handPose,transform,!freeFlight_&&!menu&&!recenter,turn,locomotion_.yawSpeed,tracking):
+        TreeClimbing::Result::None;
     if(climb!=TreeClimbing::Result::None){
         if(!wasClimbing||climb==TreeClimbing::Result::Landed)++revision_;
         if(climb==TreeClimbing::Result::Landed){posture_=2u;heightOffset_=0.f;}
@@ -70,7 +81,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     const float speed=running?locomotion_.runSpeed:locomotion_.speed;
     auto shift=Scale(Add(Scale(right,move.x),Scale(forward,move.y)),speed*dt);
     const int height=int(input.Down(a.heightUp,0))-int(input.Down(a.heightDown,0));
-    if(freeFlight_)shift.y+=(height+turn.y)*locomotion_.heightSpeed*dt;
+    if(freeFlight_)shift.y+=(height+(presence_.Open()?0.f:turn.y))*locomotion_.heightSpeed*dt;
     else{
         heightOffset_=std::clamp(heightOffset_+height*locomotion_.heightSpeed*dt,locomotion_.heightMin,locomotion_.heightMax);
         const float target=std::max(.15f,1.72f+Postures[posture_]+heightOffset_);
@@ -78,8 +89,9 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         if(height||input.Pressed(a.gravity,0u)||input.Pressed(a.noclip,1u))shift.y=target-head.y;
         if(head.y+shift.y<.12f)shift.y=.12f-head.y;
     }
-    shift.x=std::clamp(head.x+shift.x,-4999.9f,4999.9f)-head.x;
-    shift.z=std::clamp(head.z+shift.z,-4999.9f,4999.9f)-head.z;
+    constexpr float edge=Campus::TerritoryHalf-.1f;
+    shift.x=std::clamp(head.x+shift.x,-edge,edge)-head.x;
+    shift.z=std::clamp(head.z+shift.z,-edge,edge)-head.z;
     XMStoreFloat4x4(&tracking,transform*XMMatrixTranslation(-head.x,-head.y,-head.z)*
         XMMatrixRotationY(turn.x*locomotion_.yawSpeed*dt)*XMMatrixTranslation(head.x+shift.x,head.y+shift.y,head.z+shift.z));
     input.head=FromMatrix(Matrix(*raw)*XMLoadFloat4x4(&tracking));

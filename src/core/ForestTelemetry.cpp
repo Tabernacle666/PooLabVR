@@ -18,11 +18,19 @@ void ForestTelemetry::CloseWindow(double now){
     if(current_.frames&&current_.duration>0){
         records_.push_back(current_);display_=current_;
     }
-    current_={};windowStart_=now;
+    const auto presence=current_.presence;
+    current_={};current_.presence=presence;windowStart_=now;
 }
-bool ForestTelemetry::Observe(const XRFrame& f,const RenderMeasurement& m){
+bool ForestTelemetry::Observe(const XRFrame& f,const RenderMeasurement& m,const ScenePresence& presence){
     const double now=QpcNowSeconds();
-    if(!start_){start_=windowStart_=last_=now;return false;}
+    if(!start_){start_=windowStart_=last_=now;current_.presence=presence;return false;}
+    const bool changed=current_.presence!=presence;
+    if(changed){
+        // Keep measurements from the four presence configurations apart.
+        CloseWindow(last_);
+        current_.presence=presence;
+        display_={};
+    }
     last_=now;
     ++current_.frames;current_.requested+=f.render?1u:0u;
     if(f.displayPeriod>0)current_.xrHz=float(1e9/double(f.displayPeriod));
@@ -31,6 +39,7 @@ bool ForestTelemetry::Observe(const XRFrame& f,const RenderMeasurement& m){
     }
     if(f.submitted){
         ++current_.submitted;current_.cpuSum+=m.recordMs;current_.cpuPeak=std::max(current_.cpuPeak,m.recordMs);
+        current_.oasisTriangles=m.oasisTriangles;
         current_.clusters=m.selected;current_.clusterPeak=std::max(current_.clusterPeak,m.selected);
         current_.residentGroups=m.residentGroups;current_.loadedGroups+=m.loadedGroups;current_.unloadedGroups+=m.unloadedGroups;
         current_.residentPayloadBytes=m.residentPayloadBytes;current_.uploadedGroupBytes+=m.uploadedGroupBytes;
@@ -43,11 +52,14 @@ bool ForestTelemetry::Observe(const XRFrame& f,const RenderMeasurement& m){
             current_.gpuPeak=std::max(current_.gpuPeak,m.gpuMs);current_.selectPeak=std::max(current_.selectPeak,m.selectMs);
         }
     }
-    if(now-windowStart_>=1.){CloseWindow(now);return true;}return false;
+    if(now-windowStart_>=1.){CloseWindow(now);return true;}return changed;
 }
 ForestTelemetry::Text ForestTelemetry::Lines()const{
     Text out{};
-    auto line=[&](size_t row,const char* fmt,auto... args){std::snprintf(out[row].data(),out[row].size(),fmt,args...);};
+    auto line=[&](size_t row,const char* fmt,auto... args){
+        if constexpr(sizeof...(args)==0)std::snprintf(out[row].data(),out[row].size(),"%s",fmt);
+        else std::snprintf(out[row].data(),out[row].size(),fmt,args...);
+    };
     const auto& s=display_;
     line(0,"BLAS %u MERGE %u",s.residentBlas,s.residentMerged);
     if(s.duration>0){
@@ -80,12 +92,13 @@ void ForestTelemetry::Save(){
         std::ofstream file(folder/name,std::ios::binary|std::ios::trunc);
         if(!file)throw std::runtime_error("telemetry log open");
         file.imbue(std::locale::classic());file<<std::fixed<<std::setprecision(3);
-        file<<"elapsed_s,window_s,xr_frames,requested_frames,submitted_frames,missed_requested_frames,submitted_fps,xr_hz,cpu_record_mean_ms,cpu_record_peak_ms,gpu_timed_frames,gpu_mean_ms,gpu_peak_ms,selection_mean_ms,selection_peak_ms,cluster_refs_last,cluster_refs_peak,x_m,y_m,z_m,population,asset_clusters,asset_groups,forest_device_allocation_bytes,resident_groups,loaded_groups,unloaded_groups,resident_payload_bytes,uploaded_group_bytes,resident_clas,built_clas,clas_allocation_bytes,clas_used_bytes,clas_virtual_bytes,resident_blas,built_blas,blas_allocation_bytes,tlas_instances,tlas_builds,tlas_allocation_bytes,ptlas_partitions,ptlas_updated_instances,resident_merged_blas,built_merged_blas,active_partitions_last,active_instances_last,hit_groups_last,hit_eligible_groups_last\n";
+        file<<"elapsed_s,window_s,xr_frames,requested_frames,submitted_frames,missed_requested_frames,submitted_fps,xr_hz,cpu_record_mean_ms,cpu_record_peak_ms,gpu_timed_frames,gpu_mean_ms,gpu_peak_ms,selection_mean_ms,selection_peak_ms,cluster_refs_last,cluster_refs_peak,x_m,y_m,z_m,population,asset_clusters,asset_groups,forest_device_allocation_bytes,resident_groups,loaded_groups,unloaded_groups,resident_payload_bytes,uploaded_group_bytes,resident_clas,built_clas,clas_allocation_bytes,clas_used_bytes,clas_virtual_bytes,resident_blas,built_blas,blas_allocation_bytes,tlas_instances,tlas_builds,tlas_allocation_bytes,ptlas_partitions,ptlas_updated_instances,resident_merged_blas,built_merged_blas,active_partitions_last,active_instances_last,hit_groups_last,hit_eligible_groups_last,forest_enabled,oasis_enabled,oasis_triangles_per_eye\n";
         for(const auto& s:records_){
             file<<s.elapsed<<','<<s.duration<<','<<s.frames<<','<<s.requested<<','<<s.submitted<<','<<(s.requested-s.submitted)<<','<<s.submitted/s.duration<<','<<s.xrHz<<','
                 <<(s.submitted?s.cpuSum/s.submitted:-1.)<<','<<(s.submitted?s.cpuPeak:-1.f)<<','<<s.timed<<','
                 <<(s.timed?s.gpuSum/s.timed:-1.)<<','<<(s.timed?s.gpuPeak:-1.f)<<','<<(s.timed?s.selectSum/s.timed:-1.)<<','<<(s.timed?s.selectPeak:-1.f)<<','
-                <<s.clusters<<','<<s.clusterPeak<<','<<s.position.x<<','<<s.position.y<<','<<s.position.z<<','<<population_<<','<<assetClusters_<<','<<groups_<<','<<s.deviceAllocationBytes<<','<<s.residentGroups<<','<<s.loadedGroups<<','<<s.unloadedGroups<<','<<s.residentPayloadBytes<<','<<s.uploadedGroupBytes<<','<<s.residentClas<<','<<s.builtClas<<','<<s.clasAllocationBytes<<','<<s.clasUsedBytes<<','<<s.clasVirtualBytes<<','<<s.residentBlas<<','<<s.builtBlas<<','<<s.blasAllocationBytes<<','<<s.tlasInstances<<','<<s.tlasBuilds<<','<<s.tlasAllocationBytes<<','<<s.partitions<<','<<s.ptlasUpdates<<','<<s.residentMerged<<','<<s.builtMerged<<','<<s.activePartitions<<','<<s.activeInstances<<','<<s.hitGroups<<','<<s.hitEligibleGroups<<'\n';
+                <<s.clusters<<','<<s.clusterPeak<<','<<s.position.x<<','<<s.position.y<<','<<s.position.z<<','<<population_<<','<<assetClusters_<<','<<groups_<<','<<s.deviceAllocationBytes<<','<<s.residentGroups<<','<<s.loadedGroups<<','<<s.unloadedGroups<<','<<s.residentPayloadBytes<<','<<s.uploadedGroupBytes<<','<<s.residentClas<<','<<s.builtClas<<','<<s.clasAllocationBytes<<','<<s.clasUsedBytes<<','<<s.clasVirtualBytes<<','<<s.residentBlas<<','<<s.builtBlas<<','<<s.blasAllocationBytes<<','<<s.tlasInstances<<','<<s.tlasBuilds<<','<<s.tlasAllocationBytes<<','<<s.partitions<<','<<s.ptlasUpdates<<','<<s.residentMerged<<','<<s.builtMerged<<','<<s.activePartitions<<','<<s.activeInstances<<','<<s.hitGroups<<','<<s.hitEligibleGroups<<','
+                <<s.presence.Has(SceneSet::Forest)<<','<<s.presence.Has(SceneSet::Oasis)<<','<<s.oasisTriangles<<'\n';
         }
         file.close();if(!file)throw std::runtime_error("telemetry log write");
     }catch(const std::exception&){OutputDebugStringA("OASIS: forest telemetry could not be saved\n");}

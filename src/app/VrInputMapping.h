@@ -1,12 +1,14 @@
 #pragma once
 #include "InputSystem.h"
 #include "TreeClimbing.h"
+#include "OasisCampus.h"
+#include "ScenePresence.h"
 #include <filesystem>
 namespace OASIS {
 struct VrInputActions {
     ActionSetId navigationSet{},interactionSet{},trackingSet{};
     ActionId move{},turn{},recenter{},heightUp{},heightDown{},gravity{},noclip{};
-    ActionId quit{},handPose{},run{},capture{},grab{};
+    ActionId quit{},handPose{},run{},capture{},grab{},toolPage{},toolChange{};
 };
 const VrInputActions& StandardVrActions() noexcept;
 void DeclareStandardVrInputActions(InputSystem&);
@@ -18,10 +20,11 @@ struct LocomotionSettings {
 class StandardVrInput {
     LocomotionSettings locomotion_;
     TreeClimbing climbing_;
+    PresenceMenu presence_;
     bool anchored_{},anchorPending_{true},focused_{},freeFlight_{};
     unsigned posture_{};
     float heightOffset_{};
-    XMFLOAT3 lastHead_{0.f,1.72f,0.f};
+    XMFLOAT3 lastHead_{Campus::SpawnHead};
     int64_t previousTime_{},menuTime_{};
     uint64_t revision_{};
 public:
@@ -31,5 +34,6 @@ public:
     bool Frame(FrameInput&,const Pose*,bool,XMFLOAT4X4&);
     void Event(TrackingEvent);
     void ApplyGloves(std::array<std::optional<Pose>,InputSourceCount>& gloves)const{climbing_.ApplyGloves(gloves);}
+    const PresenceMenu& Tool()const{return presence_;}
 };
 }

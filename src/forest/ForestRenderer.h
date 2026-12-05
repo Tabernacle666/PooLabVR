@@ -147,12 +147,12 @@ class Renderer {
     void CreatePipelines(VkRenderPass,bool night);
     void Upload(VkCommandPool,VkCommandBuffer,VkFence);
     bool PublishResidency(VkCommandBuffer);
-    void Update(const XRFrame&,bool blasChanged);
+    void Update(const XRFrame&,bool reclassify);
 public:
     Renderer(XR&,VkRenderPass,VkCommandPool,VkCommandBuffer,VkFence,bool night);
     ~Renderer();
     Renderer(const Renderer&)=delete;Renderer& operator=(const Renderer&)=delete;
-    void Select(VkCommandBuffer,const XRFrame&);
+    void Select(VkCommandBuffer,const XRFrame&,bool refreshView);
     void Draw(VkCommandBuffer,uint32_t eye);
     void ReadStatus(VkCommandBuffer);
     void CheckStatus();

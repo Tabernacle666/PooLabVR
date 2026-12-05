@@ -441,9 +441,9 @@ std::optional<Instance> TreeAt(Cell cell){
     if(cell.x<0||cell.z<0||cell.x>=CellsPerSide||cell.z>=CellsPerSide)return {};
     const float x=Interior(cell.x,Seed(cell,0x54455252u^0x11u));
     const float z=Interior(cell.z,Seed(cell,0x54455252u^0x22u));
-    if(x*x+z*z<36.f)return {};
     const uint32_t seed=Seed(cell,0x03u);
     const float scale=BotanicalVariation::Tree(BotanicalVariation::Random(seed));
+    if(!Campus::AllowsTree(x,z,8.f*scale))return {};
     auto species=BotanicalVariation::TreeSpecies(BotanicalVariation::Random(seed^0x53504543u));
     if(species==2u&&BotanicalVariation::TreeForm(seed,4u,scale)==2u)species=3u;
     return Instance{x,z,scale,Tau*BotanicalVariation::Random(seed^0x816u),species,uint32_t(cell.z*CellsPerSide+cell.x+1)};

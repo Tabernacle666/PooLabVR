@@ -4,6 +4,7 @@
 #include <memory>
 #include "ForestTelemetry.h"
 #include "ForestFireflies.h"
+#include "ScenePresence.h"
 
 namespace OASIS {
 std::filesystem::path RuntimeFile(const wchar_t* relative);
@@ -29,9 +30,11 @@ class VulkanRenderer {
     VkDeviceSize indexOffset_{};
     std::vector<VkImageView> colorViews_,depthViews_;
     std::vector<VkFramebuffer> framebuffers_;
-    Range ground_;
+    Range ground_,campus_;
     Model tool_,left_,right_;
     ForestTelemetry telemetry_;
+    PresenceMenu displayedMenu_;
+    bool forestWasDrawn_{true};
     const bool night_;
     ForestFireflies fireflies_;
     VkPipeline fireflyPipeline_{};
@@ -51,17 +54,19 @@ class VulkanRenderer {
     VkBuffer captureBuffer_{};VkDeviceMemory captureMemory_{};
     void RecordScreenshot(const XRFrame&);
     void CreateTelemetry();
-    void UpdateTool();
+    void UpdateTool(const PresenceMenu&);
     void DrawToolText(FXMMATRIX model,CXMMATRIX vp);
     void UpdateFireflies(const XRFrame&);
     void DrawFireflies(FXMMATRIX vp);
     void ReadTiming();
+    void CollectForestMeasurement(bool enabled);
 
     uint32_t MemoryType(uint32_t,VkMemoryPropertyFlags) const;
     void Buffer(VkDeviceSize,VkBufferUsageFlags,VkMemoryPropertyFlags,VkBuffer&,VkDeviceMemory&);
     void BeginCommands();
     void SubmitAndWait();
     void CreateGeometry();
+    void AppendCampus(std::vector<Vertex>&,std::vector<uint32_t>&);
     void CreateTargets();
     void CreatePipelines();
     VkShaderModule Shader(const wchar_t*);
@@ -73,8 +78,8 @@ public:
     ~VulkanRenderer();
     VulkanRenderer(const VulkanRenderer&)=delete;
     VulkanRenderer& operator=(const VulkanRenderer&)=delete;
-    void Render(XRFrame&);
-    void ObserveFrame(const XRFrame&);
+    void Render(XRFrame&,const ScenePresence&);
+    void ObserveFrame(const XRFrame&,const PresenceMenu&);
     void FinishTelemetry();
     void RequestScreenshot(){captureRequested_=true;}
     void SaveScreenshot();

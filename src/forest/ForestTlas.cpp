@@ -1,4 +1,5 @@
 #include "ForestRenderer.h"
+#include "OasisCampus.h"
 #include <cstring>
 #include <cmath>
 #include <cstddef>
@@ -37,8 +38,9 @@ void Renderer::InitTlas(std::span<const Geometry> geometries,std::span<const cha
     const uint32_t limit=uint32_t(std::sqrt(double(p.maxPartitionCount)));
     const uint32_t side=std::max(1u,std::min(limit,uint32_t(std::ceil(std::sqrt(double(instances.size())/target)))));
     std::vector<uint32_t> counts(size_t(side)*side,0u);
+    const float cellsPerMeter=float(side)/(2.f*Campus::TerritoryHalf);
+    auto cell=[&](float v){return uint32_t(std::clamp(int((v+Campus::TerritoryHalf)*cellsPerMeter),0,int(side)-1));};
     for(auto& i:instances){
-        auto cell=[&](float v){return uint32_t(std::clamp(int((v+5000.f)*(float(side)/10000.f)),0,int(side)-1));};
         i.pad[0]=cell(i.z)*side+cell(i.x);++counts[i.pad[0]];
     }
     std::vector<uint32_t> remap(counts.size(),Invalid);

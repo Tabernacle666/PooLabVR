@@ -25,10 +25,10 @@ int Run(bool night){
             frame.glovePoses[hand]=VrGlovePose(frame.input.PoseState(StandardVrActions().handPose,hand),hand);
         mapping.ApplyGloves(frame.glovePoses);
         if(frame.input.Pressed(StandardVrActions().capture,0))renderer.RequestScreenshot();
-        if(frame.render){xr.LocateLate(frame);if(frame.tracked&&xr.AcquireSwapchains(frame))renderer.Render(frame);}
+        if(frame.render){xr.LocateLate(frame);if(frame.tracked&&xr.AcquireSwapchains(frame))renderer.Render(frame,mapping.Tool().Presence());}
         xr.EndFrame(frame);
         renderer.SaveScreenshot();
-        renderer.ObserveFrame(frame);
+        renderer.ObserveFrame(frame,mapping.Tool());
     }
     renderer.FinishTelemetry();
     return 0;

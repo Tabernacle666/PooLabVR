@@ -1,12 +1,14 @@
 #pragma once
 #include "Core.h"
 #include "ForestData.h"
+#include "OasisCampus.h"
 #include <optional>
 
 namespace OASIS::Forest {
 inline constexpr uint32_t SpeciesCount=4;
 inline constexpr int CellsPerSide=1000, CellMeters=10;
-inline constexpr float TerritoryHalf=CellsPerSide*CellMeters*.5f;
+inline constexpr float TerritoryHalf=Campus::TerritoryHalf;
+static_assert(CellsPerSide*CellMeters==2*TerritoryHalf);
 
 enum class CanopyPartKind : uint8_t {Trunk,Root,Branch,Twig,Needles,Leaves};
 struct CanopyPart {

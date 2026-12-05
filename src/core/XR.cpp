@@ -141,6 +141,8 @@ void XR::SuggestProfile(const char* profile,uint32_t){
         add("squeeze",hand,"/input/squeeze/value");
     }
     add("primary_click",0,"/input/x/click");
+    add("primary_click",1,"/input/a/click");
+    add("trigger_value",1,"/input/trigger/value");
     add("secondary_click",0,"/input/y/click");
     add("menu_click",0,"/input/menu/click");
     XrInteractionProfileSuggestedBinding suggested{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
