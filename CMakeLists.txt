@@ -19,7 +19,26 @@ set(DYNAMIC_LOADER OFF CACHE BOOL "" FORCE)
 set(FETCHCONTENT_UPDATES_DISCONNECTED ON CACHE BOOL "" FORCE)
 FetchContent_Declare(openxr URL https://github.com/KhronosGroup/OpenXR-SDK/archive/refs/tags/release-1.1.63.zip DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_Declare(cgltf URL https://github.com/jkuhlmann/cgltf/archive/refs/tags/v1.15.zip DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
-FetchContent_MakeAvailable(openxr cgltf)
+FetchContent_Declare(meshoptimizer URL https://github.com/zeux/meshoptimizer/archive/a225a5772c29aef9fc8c182791dcaba048817cf9.zip DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+set(MESHOPT_BUILD_DEMO OFF CACHE BOOL "" FORCE)
+set(MESHOPT_BUILD_GLTFPACK OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(openxr cgltf meshoptimizer)
+
+add_executable(OASISForestBake src/forest/ForestBake.cpp)
+target_include_directories(OASISForestBake PRIVATE "${cgltf_SOURCE_DIR}")
+target_link_libraries(OASISForestBake PRIVATE meshoptimizer)
+target_compile_definitions(OASISForestBake PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+set(FOREST_ASSETS
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/forest/tree_birch01.glb"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/forest/tree_maple01.glb"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/forest/tree_fir01.glb"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/forest/tree_spruce01.glb")
+set(FOREST_CACHE "${CMAKE_CURRENT_BINARY_DIR}/forest.clod")
+add_custom_command(OUTPUT "${FOREST_CACHE}"
+    COMMAND $<TARGET_FILE:OASISForestBake> "${FOREST_CACHE}" ${FOREST_ASSETS}
+    DEPENDS OASISForestBake ${FOREST_ASSETS}
+    VERBATIM)
+add_custom_target(OASISForestData DEPENDS "${FOREST_CACHE}")
 
 add_executable(OASIS WIN32
     src/app/main.cpp src/app/AppSession.cpp src/app/VrInputMapping.cpp
@@ -52,5 +71,8 @@ add_custom_target(OASISPackage ALL
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/glove_right.glb"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/app/input.ini"
         "$<TARGET_FILE_DIR:OASIS>"
-    DEPENDS OASIS OASISShaders
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FOREST_CACHE}" "$<TARGET_FILE_DIR:OASIS>/forest.clod"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:OASIS>/forest"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${FOREST_ASSETS} "$<TARGET_FILE_DIR:OASIS>/forest"
+    DEPENDS OASIS OASISShaders OASISForestData
     VERBATIM)

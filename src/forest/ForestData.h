@@ -1,0 +1,38 @@
+#pragma once
+#include <cstdint>
+#include <type_traits>
+
+namespace OASIS::Forest {
+// Little-endian binary payload, shared with the future Vulkan storage buffers.
+// No pointers or host-dependent size_t. Each group has an independently
+// addressable, contiguous cluster range, suitable for residency by group.
+inline constexpr uint32_t Magic=0x444c4346u,Version=1,Invalid=0xffffffffu;
+struct Header {
+    uint32_t magic=Magic,version=Version,geometryCount{},groupCount{},clusterCount{},nodeCount{},vertexCount{},indexCount{},instanceCount{},speciesCount{};
+};
+struct Geometry {
+    uint32_t species{},material{},firstGroup{},groupCount{};
+    uint32_t firstNode{},rootCount{},nodeCount{},foliage{};
+    float center[3]{},radius{};
+    float baseColor[4]{1,1,1,1};
+    float alphaCutoff{};uint32_t alphaMask{},pad[2]{};
+};
+struct Group {
+    float center[3]{},radius{};
+    float error{};uint32_t firstCluster{},clusterCount{},depth{};
+};
+struct Cluster {
+    float center[3]{},radius{};
+    uint32_t refinedGroup=Invalid,firstVertex{},vertexCount{},firstIndex{};
+    uint32_t indexCount{},group{},pad[2]{};
+};
+struct Node {
+    float center[3]{},radius{};
+    float error{};uint32_t group=Invalid,firstChild{},childCount{};
+};
+struct Vertex {float position[3]{},normal[3]{},uv[2]{};};
+struct Instance {float x{},z{},scale{},yaw{};uint32_t species{},id{},pad[2]{};};
+static_assert(sizeof(Header)==40 && sizeof(Geometry)==80 && sizeof(Group)==32 && sizeof(Cluster)==48);
+static_assert(sizeof(Node)==32 && sizeof(Vertex)==32 && sizeof(Instance)==32);
+static_assert(std::is_trivially_copyable_v<Header>);
+}
