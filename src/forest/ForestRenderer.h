@@ -22,11 +22,26 @@ class Renderer {
         uint32_t alphaMask{};
         VkClusterAccelerationStructureTriangleClusterInputNV triangles{};
         VkDeviceSize storageBytes{};
-        Buffer storage;
+        bool resident{};
     };
     std::vector<ClasGroup> clasGroups_;
     std::vector<Cluster> clasClusters_;
     Buffer clasInfos_,clasAddresses_,clasSizes_,clasScratch_;
+    Buffer clasArena_,clasTemporary_,clasTemporaryAddresses_,clasRanges_,clasStats_;
+    VkDeviceAddress clasArenaAddress_{},clasTemporaryAddress_{};
+    uint32_t clasUnit_{},clasArenaUnits_{},clasUsedUnits_{};
+    VkDescriptorSetLayout clasAllocatorSetLayout_{};
+    VkDescriptorPool clasAllocatorPool_{};
+    VkDescriptorSet clasAllocatorSet_{};
+    VkPipelineLayout clasAllocatorLayout_{};
+    VkPipeline clasAllocator_{};
+    const uint32_t* clasStatsMap_{};
+    std::vector<uint32_t> retiredClasGroups_,freeClasGroups_;
+    void InitClasAllocator(VkDeviceSize,VkDeviceSize);
+    void AllocateClasGroup(VkCommandBuffer,uint32_t,bool);
+    void ReadClasAllocator(VkCommandBuffer);
+    void CheckClasAllocator();
+    void DestroyClasAllocator();
     VkClusterAccelerationStructureBuildTriangleClusterInfoNV* clasInfoMap_{};
     VkPhysicalDeviceClusterAccelerationStructurePropertiesNV clasProps_{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CLUSTER_ACCELERATION_STRUCTURE_PROPERTIES_NV};
     PFN_vkGetClusterAccelerationStructureBuildSizesNV clasGetSizes_{};
@@ -71,7 +86,7 @@ class Renderer {
     PFN_vkCmdBuildPartitionedAccelerationStructuresNV buildPtlas_{};
     bool ptlasBuilt_{};
     uint32_t ptlasUpdates_{},partitionCount_{};
-    std::vector<Buffer> retiredBlas_,retiredClas_;
+    std::vector<Buffer> retiredBlas_;
     void ReleaseRetired();
     VkPipeline assign_{},ptlasFinalize_{};
     uint32_t tlasBuilds_{};
@@ -116,6 +131,7 @@ public:
     uint32_t ResidentClas()const{return residentClas_;}
     uint32_t BuiltClas()const{return builtClas_;}
     VkDeviceSize ClasAllocationBytes()const{return clasAllocation_;}
+    VkDeviceSize ClasUsedBytes()const{return VkDeviceSize(clasUsedUnits_)*clasUnit_;}
     VkDeviceAddress ClasAddressTable()const{return clasAddresses_.address;}
     uint32_t ResidentBlas()const{return residentBlas_;}
     uint32_t BuiltBlas()const{return builtBlas_;}

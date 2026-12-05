@@ -6,10 +6,9 @@
 namespace OASIS::Forest {
 namespace {
 // NVIDIA vk_lod_clusters scene_streaming.cpp, 5da505b45074243de8656f8f05ae63b64cec2211:
-// implicit CLAS build from resident group payload and persistent cluster addresses.
-// In OASIS each group's destination block is a VkDeviceMemory allocation;
-// no resident address moves. The NVIDIA GPU suballocator can later replace
-// this storage policy without changing the per-cluster address table or DAG.
+// Build into temporary storage, allocate using the reported sizes on the
+// GPU, and MOVE_OBJECTS once to a persistent address. No resident moves.
+// See docs/clas_allocation.md in the pinned NVIDIA sample.
 constexpr auto BuildStage=VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
 constexpr auto BuildRead=VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
 constexpr auto BuildWrite=VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
@@ -38,12 +37,12 @@ void Renderer::InitClas(std::span<const Geometry> geometries,std::span<const Gro
     VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};props.pNext=&clasProps_;
     vkGetPhysicalDeviceProperties2(xr_.PhysicalDevice(),&props);
     if(!clasProps_.clusterByteAlignment||!clasProps_.clusterScratchByteAlignment)Fail("NVIDIA CLAS alignment unavailable");
-    // One Vulkan allocation per loaded group, not per tree/instance.
-    // Reject if this concrete asset library could exceed the driver limit.
-    if(uint64_t(groups.size())+128>props.properties.limits.maxMemoryAllocationCount)Fail("Forest CLAS group allocation count exceeds device limit");
     clasGroups_.resize(groups.size());clasClusters_.assign(clusters.begin(),clusters.end());
     std::vector<uint8_t> seen(groups.size());
-    VkDeviceSize maxScratch=0;
+    VkDeviceSize maxScratch=0,maxTemporary=0,maxGroupUnits=0,totalUnits=0;
+    if(clasProps_.clusterByteAlignment>UINT32_MAX)Fail("CLAS alignment range");
+    clasUnit_=uint32_t(std::max<VkDeviceSize>(128,clasProps_.clusterByteAlignment));
+    if(clasUnit_%clasProps_.clusterByteAlignment)Fail("CLAS allocation granularity");
     for(const auto& geo:geometries){
         if(uint64_t(geo.firstGroup)+geo.groupCount>groups.size())Fail("CLAS geometry group range");
         for(uint32_t g=geo.firstGroup;g<geo.firstGroup+geo.groupCount;++g){
@@ -65,6 +64,20 @@ void Renderer::InitClas(std::span<const Geometry> geometries,std::span<const Gro
             if(!sizes.accelerationStructureSize)Fail("CLAS group size unavailable");
             out.storageBytes=sizes.accelerationStructureSize;
             maxScratch=std::max(maxScratch,sizes.buildScratchSize);
+            maxTemporary=std::max(maxTemporary,sizes.accelerationStructureSize);
+            // Round each cluster independently. The query bounds the entire
+            // group; at most one extra unit per cluster covers padding.
+            const auto units=(sizes.accelerationStructureSize+clasUnit_-1)/clasUnit_+out.group.clusterCount;
+            maxGroupUnits=std::max(maxGroupUnits,units);totalUnits+=units;
+            if(sizes.accelerationStructureSize>UINT32_MAX)Fail("CLAS move byte range");
+            VkClusterAccelerationStructureMoveObjectsInputNV move{VK_STRUCTURE_TYPE_CLUSTER_ACCELERATION_STRUCTURE_MOVE_OBJECTS_INPUT_NV};
+            move.type=VK_CLUSTER_ACCELERATION_STRUCTURE_TYPE_TRIANGLE_CLUSTER_NV;
+            move.noMoveOverlap=VK_TRUE;move.maxMovedBytes=uint32_t(sizes.accelerationStructureSize);
+            auto mi=input;mi.flags=0;mi.opType=VK_CLUSTER_ACCELERATION_STRUCTURE_OP_TYPE_MOVE_OBJECTS_NV;
+            mi.opMode=VK_CLUSTER_ACCELERATION_STRUCTURE_OP_MODE_EXPLICIT_DESTINATIONS_NV;mi.opInput.pMoveObjects=&move;
+            VkAccelerationStructureBuildSizesInfoKHR ms{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+            clasGetSizes_(device_,&mi,&ms);
+            maxScratch=std::max({maxScratch,ms.buildScratchSize,ms.updateScratchSize});
         }
     }
     if(std::find(seen.begin(),seen.end(),uint8_t(0))!=seen.end())Fail("CLAS group without geometry");
@@ -77,20 +90,32 @@ void Renderer::InitClas(std::span<const Geometry> geometries,std::span<const Gro
         address|indirect|storage|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,host);
     void* mapped{};Vk(vkMapMemory(device_,clasInfos_.memory,0,VK_WHOLE_SIZE,0,&mapped),"CLAS build input map");
     clasInfoMap_=static_cast<VkClusterAccelerationStructureBuildTriangleClusterInfoNV*>(mapped);
-    const auto tableUsage=address|indirect|storage|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR;
+    const auto tableUsage=address|indirect|storage|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
     clasAddresses_=Create(VkDeviceSize(clusters.size())*sizeof(VkDeviceAddress),tableUsage,local);
     clasSizes_=Create(VkDeviceSize(clusters.size())*sizeof(uint32_t),tableUsage,local);
     clasScratch_=Create(std::max<VkDeviceSize>(1,maxScratch)+clasProps_.clusterScratchByteAlignment-1,address|storage,local);
+    clasTemporaryAddresses_=Create(clasAddresses_.size,tableUsage,local);
+    // Fixed backing in this stage, not sparse yet. A free gap is guaranteed
+    // even under worst-case fragmentation: at most N occupied group ranges
+    // and N+1 gaps. Include all groups (including fence-retired groups).
+    // If all gaps were smaller than the largest possible request, their
+    // total would be smaller than this reserved fragmentation allowance.
+    const VkDeviceSize units=totalUnits+(VkDeviceSize(groups.size())+1)*maxGroupUnits;
+    if(!units||units>UINT32_MAX)Fail("CLAS arena unit range");
+    clasArenaUnits_=uint32_t(units);
+    InitClasAllocator(units*clasUnit_,maxTemporary);
 }
 void Renderer::PublishClas(VkCommandBuffer cmd){
     // Residency::Advance runs after the previous frame fence. No BLAS or
     // traversal is allowed to outlive that fence in this renderer.
     const auto& table=residency_.Table();
+    for(auto g:freeClasGroups_)AllocateClasGroup(cmd,g,true);
+    freeClasGroups_.clear();
     for(uint32_t g=0;g<clasGroups_.size();++g){
         auto& group=clasGroups_[g];
-        if(table[g].Loaded()||!group.storage.buffer)continue;
-        clasAllocation_-=group.storage.allocated;residentClas_-=group.group.clusterCount;
-        retiredClas_.push_back(group.storage);group.storage={};
+        if(table[g].Loaded()||!group.resident)continue;
+        residentClas_-=group.group.clusterCount;
+        retiredClasGroups_.push_back(g);group.resident=false;
         const auto first=group.group.firstCluster,count=group.group.clusterCount;
         vkCmdFillBuffer(cmd,clasAddresses_.buffer,VkDeviceSize(first)*sizeof(VkDeviceAddress),VkDeviceSize(count)*sizeof(VkDeviceAddress),0);
         vkCmdFillBuffer(cmd,clasSizes_.buffer,VkDeviceSize(first)*sizeof(uint32_t),VkDeviceSize(count)*sizeof(uint32_t),0);
@@ -100,12 +125,9 @@ void Renderer::PublishClas(VkCommandBuffer cmd){
         Sync(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,BuildStage,VK_ACCESS_TRANSFER_WRITE_BIT,BuildRead|BuildWrite|VK_ACCESS_SHADER_READ_BIT);
         const auto scratch=AlignAddress(clasScratch_.address,clasProps_.clusterScratchByteAlignment);
         for(const auto& transfer:pending){
-            auto& group=clasGroups_[transfer.group];if(group.storage.buffer)Fail("Duplicate resident CLAS build");
+            auto& group=clasGroups_[transfer.group];if(group.resident)Fail("Duplicate resident CLAS build");
             const auto first=group.group.firstCluster,count=group.group.clusterCount;
-            group.storage=Create(group.storageBytes+clasProps_.clusterByteAlignment-1,
-                VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,
-                VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-            clasAllocation_+=group.storage.allocated;residentClas_+=count;builtClas_+=count;
+            group.resident=true;residentClas_+=count;builtClas_+=count;
             for(uint32_t j=0;j<count;++j){
                 const auto id=first+j;const auto& c=clasClusters_[id];
                 auto& b=clasInfoMap_[id];b={};
@@ -123,22 +145,43 @@ void Renderer::PublishClas(VkCommandBuffer cmd){
             }
             VkClusterAccelerationStructureCommandsInfoNV cmdInfo{VK_STRUCTURE_TYPE_CLUSTER_ACCELERATION_STRUCTURE_COMMANDS_INFO_NV};
             cmdInfo.input=Input(group.triangles,count);cmdInfo.scratchData=scratch;
-            cmdInfo.dstImplicitData=AlignAddress(group.storage.address,clasProps_.clusterByteAlignment);
+            cmdInfo.dstImplicitData=clasTemporaryAddress_;
             constexpr auto stride=sizeof(VkClusterAccelerationStructureBuildTriangleClusterInfoNV);
             cmdInfo.srcInfosArray={clasInfos_.address+VkDeviceSize(first)*stride,stride,VkDeviceSize(count)*stride};
-            cmdInfo.dstAddressesArray={clasAddresses_.address+VkDeviceSize(first)*sizeof(VkDeviceAddress),sizeof(VkDeviceAddress),VkDeviceSize(count)*sizeof(VkDeviceAddress)};
+            cmdInfo.dstAddressesArray={clasTemporaryAddresses_.address+VkDeviceSize(first)*sizeof(VkDeviceAddress),sizeof(VkDeviceAddress),VkDeviceSize(count)*sizeof(VkDeviceAddress)};
             cmdInfo.dstSizesArray={clasSizes_.address+VkDeviceSize(first)*sizeof(uint32_t),sizeof(uint32_t),VkDeviceSize(count)*sizeof(uint32_t)};
             // srcInfosCount=0: use exactly maxAccelerationStructureCount.
             clasBuild_(cmd,&cmdInfo);
-            // All groups share scratch memory; no overlap between builds.
-            Sync(cmd,BuildStage,BuildStage,BuildWrite,BuildRead|BuildWrite|VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
+            // Read actual driver-reported CLAS sizes, choose a free persistent
+            // range on GPU, then move the newly built structures exactly once.
+            Sync(cmd,BuildStage,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,BuildWrite,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+            AllocateClasGroup(cmd,transfer.group,false);
+            Sync(cmd,BuildStage|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,BuildStage,
+                BuildWrite|VK_ACCESS_SHADER_WRITE_BIT,BuildRead|BuildWrite|VK_ACCESS_INDIRECT_COMMAND_READ_BIT|VK_ACCESS_SHADER_READ_BIT);
+            VkClusterAccelerationStructureMoveObjectsInputNV move{VK_STRUCTURE_TYPE_CLUSTER_ACCELERATION_STRUCTURE_MOVE_OBJECTS_INPUT_NV};
+            move.type=VK_CLUSTER_ACCELERATION_STRUCTURE_TYPE_TRIANGLE_CLUSTER_NV;
+            move.noMoveOverlap=VK_TRUE;move.maxMovedBytes=uint32_t(group.storageBytes);
+            VkClusterAccelerationStructureCommandsInfoNV mi{VK_STRUCTURE_TYPE_CLUSTER_ACCELERATION_STRUCTURE_COMMANDS_INFO_NV};
+            mi.input=Input(group.triangles,count);mi.input.flags=0;
+            mi.input.opType=VK_CLUSTER_ACCELERATION_STRUCTURE_OP_TYPE_MOVE_OBJECTS_NV;
+            mi.input.opMode=VK_CLUSTER_ACCELERATION_STRUCTURE_OP_MODE_EXPLICIT_DESTINATIONS_NV;mi.input.opInput.pMoveObjects=&move;
+            mi.scratchData=scratch;
+            mi.srcInfosArray={clasTemporaryAddresses_.address+VkDeviceSize(first)*8,8,VkDeviceSize(count)*8};
+            mi.dstAddressesArray={clasAddresses_.address+VkDeviceSize(first)*8,8,VkDeviceSize(count)*8};
+            clasBuild_(cmd,&mi);
+            // Both the temporary output and scratch can be reused only after
+            // the move has finished reading them.
+            Sync(cmd,BuildStage,BuildStage,BuildRead|BuildWrite,BuildRead|BuildWrite|VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
         }
     }
-    Sync(cmd,BuildStage|VK_PIPELINE_STAGE_TRANSFER_BIT,BuildStage|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-        BuildWrite|VK_ACCESS_TRANSFER_WRITE_BIT,BuildRead|VK_ACCESS_INDIRECT_COMMAND_READ_BIT|VK_ACCESS_SHADER_READ_BIT);
+    Sync(cmd,BuildStage|VK_PIPELINE_STAGE_TRANSFER_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        BuildStage|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT,
+        BuildWrite|VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_SHADER_WRITE_BIT,
+        BuildRead|VK_ACCESS_INDIRECT_COMMAND_READ_BIT|VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_TRANSFER_READ_BIT);
 }
 void Renderer::DestroyClas(){
-    for(auto& g:clasGroups_)Destroy(g.storage);
+    DestroyClasAllocator();
+    Destroy(clasTemporaryAddresses_);
     if(clasInfoMap_)vkUnmapMemory(device_,clasInfos_.memory);
     Destroy(clasInfos_);Destroy(clasAddresses_);Destroy(clasSizes_);Destroy(clasScratch_);
 }

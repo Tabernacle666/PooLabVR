@@ -1,0 +1,48 @@
+#version 460
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+// NVIDIA persistent CLAS allocation contract (docs/clas_allocation.md):
+// actual sizes, one allocation per group, one move, stable addresses.
+// The small asset library uses a serial free-gap search over live ranges
+// rather than the reference's subgroup bitmap/histogram allocator.
+layout(local_size_x=1) in;
+layout(set=0,binding=0,std430) readonly buffer Sizes {uint sizes[];};
+layout(set=0,binding=1,std430) writeonly buffer Addresses {uint64_t addresses[];};
+layout(set=0,binding=2,std430) buffer Ranges {uint used;uint failure;uvec2 ranges[];} arena;
+layout(push_constant) uniform Parameters {
+    uint group;uint first;uint count;uint unitBytes;uint capacity;uint groups;uint release;uint pad;
+    uvec2 base;
+} pc;
+uint units(uint bytes){return bytes/pc.unitBytes+uint(bytes%pc.unitBytes!=0u);}
+void main(){
+    uvec2 prior=arena.ranges[pc.group];
+    if(pc.release!=0u){
+        if(prior.y==0u){arena.failure=1u;return;}
+        arena.used-=prior.y;arena.ranges[pc.group]=uvec2(0);return;
+    }
+    if(prior.y!=0u){arena.failure=2u;return;}
+    uint needed=0u;
+    for(uint j=0u;j<pc.count;++j)needed+=units(sizes[pc.first+j]);
+    if(needed==0u||needed>pc.capacity){arena.failure=3u;return;}
+    uint candidate=0u;
+    // Move the candidate past every overlapping occupied range. At most
+    // groups+1 iterations; host sizing guarantees a valid gap exists.
+    for(uint step=0u;step<=pc.groups;++step){
+        if(candidate>pc.capacity-needed)break;
+        uint next=candidate;
+        for(uint i=0u;i<pc.groups;++i){
+            uvec2 r=arena.ranges[i];
+            if(r.y!=0u&&candidate<r.x+r.y&&r.x<candidate+needed)next=max(next,r.x+r.y);
+        }
+        if(next==candidate){
+            arena.ranges[pc.group]=uvec2(candidate,needed);arena.used+=needed;
+            uint64_t base=uint64_t(pc.base.x)|(uint64_t(pc.base.y)<<32);
+            for(uint j=0u;j<pc.count;++j){
+                addresses[pc.first+j]=base+uint64_t(candidate)*uint64_t(pc.unitBytes);
+                candidate+=units(sizes[pc.first+j]);
+            }
+            return;
+        }
+        candidate=next;
+    }
+    arena.failure=4u;
+}

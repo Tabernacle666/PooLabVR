@@ -106,7 +106,7 @@ void Renderer::InitBlas(std::span<const Geometry> geos,std::span<const Group> gr
         sp.mergedIndex=uint32_t(blasVariants_.size());blasVariants_.push_back(std::move(v));
     }
     VkPhysicalDeviceProperties props{};vkGetPhysicalDeviceProperties(xr_.PhysicalDevice(),&props);
-    if(uint64_t(groups.size())+blasVariants_.size()+128>props.limits.maxMemoryAllocationCount)Fail("Forest BLAS allocation count");
+    if(uint64_t(blasVariants_.size())*2+128>props.limits.maxMemoryAllocationCount)Fail("Forest BLAS allocation count");
     constexpr auto host=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     constexpr auto local=VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     constexpr auto address=VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
@@ -200,7 +200,7 @@ void Renderer::PublishBlas(VkCommandBuffer cmd){
     const auto& table=residency_.Table();
     // CLAS addresses were produced by the NV build command, never estimated
     // on the CPU. Copy the requested address list entirely on-device.
-    Sync(cmd,Build|VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,Write|VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT|VK_ACCESS_TRANSFER_WRITE_BIT);
+    Sync(cmd,Build|VK_PIPELINE_STAGE_TRANSFER_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,Write|VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT|VK_ACCESS_TRANSFER_WRITE_BIT);
     for(uint32_t i=0;i<blasVariants_.size();++i){
         auto& v=blasVariants_[i];if(v.storage.buffer)continue;
         const auto& sp=blasSpecies_[v.species];

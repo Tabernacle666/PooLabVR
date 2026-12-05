@@ -97,7 +97,8 @@ void Renderer::ReleaseRetired(){
     // Previous PTLAS contents can still reference old BLAS/CLAS during the
     // incremental update. Keep their allocations until the update + trace fence.
     for(auto& b:retiredBlas_)Destroy(b);retiredBlas_.clear();
-    for(auto& b:retiredClas_)Destroy(b);retiredClas_.clear();
+    // GPU ranges cannot be returned before the old PTLAS is no longer used.
+    freeClasGroups_.insert(freeClasGroups_.end(),retiredClasGroups_.begin(),retiredClasGroups_.end());retiredClasGroups_.clear();
 }
 void Renderer::DestroyTlas(){
     Destroy(tlasStorage_);Destroy(tlasScratch_);Destroy(previousBlas_);Destroy(ptlasOps_);

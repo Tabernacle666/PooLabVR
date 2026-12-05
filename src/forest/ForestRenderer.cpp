@@ -156,10 +156,12 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
         if(i!=4&&i!=5){const VkBufferCopy copy{offset,0,sizes[i]};vkCmdCopyBuffer(cmd,staging.buffer,buffers_[i].buffer,1,&copy);}
         offset+=sizes[i];
     }
+    vkCmdFillBuffer(cmd,clasRanges_.buffer,0,VK_WHOLE_SIZE,0);
     vkCmdFillBuffer(cmd,clasAddresses_.buffer,0,VK_WHOLE_SIZE,0);
     vkCmdFillBuffer(cmd,clasSizes_.buffer,0,VK_WHOLE_SIZE,0);
     Barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
         VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
+    Barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
     PublishResidency(cmd); // persistent terminal groups only at startup
     VkImageMemoryBarrier transition{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     transition.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;transition.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
@@ -184,7 +186,10 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
 }
 void Renderer::PublishResidency(VkCommandBuffer cmd){
     builtClas_=builtBlas_=builtMerged_=0;
-    if(!residency_.Dirty())return;
+    if(!residency_.Dirty()){
+        for(auto g:freeClasGroups_)AllocateClasGroup(cmd,g,true);
+        freeClasGroups_.clear();return;
+    }
     RetireBlas(cmd); // retire references before releasing any CLAS
     // Transfers and table publication occur in the same submission. Neither
     // eye nor the traversal can observe a partially uploaded group.
@@ -320,6 +325,7 @@ void Renderer::Draw(VkCommandBuffer cmd,uint32_t eye){
     vkCmdDraw(cmd,3,1,0,0);
 }
 void Renderer::ReadStatus(VkCommandBuffer cmd){
+    ReadClasAllocator(cmd);
     Barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT);
     VkBufferCopy copy{0,0,sizeof(Status)};vkCmdCopyBuffer(cmd,buffers_[8].buffer,readback_.buffer,1,&copy);
     const VkBufferCopy blasDemand{0,sizeof(Status),buffers_[14].size};vkCmdCopyBuffer(cmd,buffers_[14].buffer,readback_.buffer,1,&blasDemand);
@@ -331,6 +337,7 @@ void Renderer::CheckStatus(){
     Status s{};std::memcpy(&s,statusMap_,sizeof(s));
     selectedClusters_=s.count;
     std::memcpy(&ptlasUpdates_,static_cast<const char*>(statusMap_)+sizeof(Status)+buffers_[14].size,sizeof(uint32_t));
+    CheckClasAllocator();
     ReleaseRetired();
     if(s.overflow)Fail("Forest TLAS cluster reference counter overflow");
     // Existing render fence has completed. Requests are acted upon only for
@@ -347,7 +354,8 @@ VkDeviceSize Renderer::ResidentBytes()const{
     VkDeviceSize bytes=imageAllocation_+clasAllocation_+clasAddresses_.allocated+clasSizes_.allocated+clasScratch_.allocated+
         blasAllocation_+blasRefs_.allocated+blasAddresses_.allocated+blasSizes_.allocated+blasScratch_.allocated+tlasStorage_.allocated+tlasScratch_.allocated+previousBlas_.allocated+ptlasOps_.allocated+mergeDemand_.allocated;
     for(uint32_t i=0;i<buffers_.size();++i)if(i!=9)bytes+=buffers_[i].allocated;
-    for(const auto& b:retiredBlas_)bytes+=b.allocated;for(const auto& b:retiredClas_)bytes+=b.allocated;return bytes;
+    bytes+=clasTemporary_.allocated+clasTemporaryAddresses_.allocated+clasRanges_.allocated;
+    for(const auto& b:retiredBlas_)bytes+=b.allocated;return bytes;
 }
 Renderer::~Renderer(){
     if(draw_)vkDestroyPipeline(device_,draw_,nullptr);if(select_)vkDestroyPipeline(device_,select_,nullptr);if(assign_)vkDestroyPipeline(device_,assign_,nullptr);if(ptlasFinalize_)vkDestroyPipeline(device_,ptlasFinalize_,nullptr);
