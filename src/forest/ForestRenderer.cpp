@@ -74,9 +74,10 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
     };
     VkDeviceSize textureOffset=sizeof(Header);for(auto n:sizes)textureOffset+=n;
     VkDeviceSize layerSize=0;for(uint32_t dim=header_.textureSize;dim;dim/=2)layerSize+=VkDeviceSize(dim)*dim*4;
-    if(textureOffset+layerSize*header_.geometryCount!=bytes.size())Fail("Forest cache length mismatch");
+    const uint32_t textureLayers=header_.geometryCount+1; // The last layer is the ground.
+    if(textureOffset+layerSize*textureLayers!=bytes.size())Fail("Forest cache length mismatch");
     VkPhysicalDeviceProperties props{};vkGetPhysicalDeviceProperties(xr_.PhysicalDevice(),&props);
-    if(header_.geometryCount>props.limits.maxImageArrayLayers||(header_.instanceCount+127u)/128u>props.limits.maxComputeWorkGroupCount[0])Fail("Forest device dimensions");
+    if(textureLayers>props.limits.maxImageArrayLayers||(header_.instanceCount+127u)/128u>props.limits.maxComputeWorkGroupCount[0])Fail("Forest device dimensions");
     // Parse the small DAG metadata before allocating the resident storage.
     std::vector<Geometry> geometryData(header_.geometryCount);
     std::memcpy(geometryData.data(),bytes.data()+sizeof(Header),size_t(sizes[0]));
@@ -120,7 +121,7 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
 
     VkImageCreateInfo image{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     image.imageType=VK_IMAGE_TYPE_2D;image.format=VK_FORMAT_R8G8B8A8_SRGB;
-    image.extent={header_.textureSize,header_.textureSize,1};image.mipLevels=header_.mipCount;image.arrayLayers=header_.geometryCount;
+    image.extent={header_.textureSize,header_.textureSize,1};image.mipLevels=header_.mipCount;image.arrayLayers=textureLayers;
     image.samples=VK_SAMPLE_COUNT_1_BIT;image.tiling=VK_IMAGE_TILING_OPTIMAL;
     image.usage=VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;image.sharingMode=VK_SHARING_MODE_EXCLUSIVE;image.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED;
     Vk(vkCreateImage(device_,&image,nullptr,&texture_),"Forest texture array");
@@ -130,7 +131,7 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
     Vk(vkAllocateMemory(device_,&allocation,nullptr,&textureMemory_),"Forest texture memory");
     Vk(vkBindImageMemory(device_,texture_,textureMemory_,0),"Forest texture bind");
     VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};view.image=texture_;view.viewType=VK_IMAGE_VIEW_TYPE_2D_ARRAY;view.format=image.format;
-    view.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,header_.mipCount,0,header_.geometryCount};
+    view.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,header_.mipCount,0,textureLayers};
     Vk(vkCreateImageView(device_,&view,nullptr,&textureView_),"Forest texture view");
     VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};sampler.magFilter=sampler.minFilter=VK_FILTER_LINEAR;
     sampler.mipmapMode=VK_SAMPLER_MIPMAP_MODE_LINEAR;sampler.addressModeU=sampler.addressModeV=sampler.addressModeW=VK_SAMPLER_ADDRESS_MODE_REPEAT;
@@ -173,7 +174,7 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
     transition.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
     vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&transition);
     std::vector<VkBufferImageCopy> copies;
-    for(uint32_t layer=0;layer<header_.geometryCount;++layer)for(uint32_t mip=0,dim=header_.textureSize;mip<header_.mipCount;++mip,dim/=2){
+    for(uint32_t layer=0;layer<textureLayers;++layer)for(uint32_t mip=0,dim=header_.textureSize;mip<header_.mipCount;++mip,dim/=2){
         VkBufferImageCopy c{};c.bufferOffset=offset;c.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,mip,layer,1};c.imageExtent={dim,dim,1};
         copies.push_back(c);offset+=VkDeviceSize(dim)*dim*4;
     }

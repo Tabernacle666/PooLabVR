@@ -1,6 +1,7 @@
 #include "VulkanRenderer.h"
 #include "ForestRenderer.h"
 #include "OasisCampus.h"
+#include "building/BuildingMaterials.h"
 #define CGLTF_IMPLEMENTATION
 #include "cgltf.h"
 #include <fstream>
@@ -34,8 +35,9 @@ VulkanRenderer::VulkanRenderer(XR& xr,const Forest::CanopyLibrary& canopy,bool n
     Vk(vkAllocateCommandBuffers(device_,&ca,&command_),"Vulkan command buffer");
     VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};fc.flags=VK_FENCE_CREATE_SIGNALED_BIT;
     Vk(vkCreateFence(device_,&fc,nullptr,&fence_),"Vulkan fence");
-    CreateGeometry();CreateTargets();CreatePipelines();
+    CreateGeometry();CreateTargets();
     forest_=std::make_unique<Forest::Renderer>(xr_,pass_,commands_,command_,fence_,night_);
+    CreatePipelines();
     if(night_){
         Buffer(Fireflies::Count*6*sizeof(Vertex),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,fireflyBuffer_,fireflyMemory_);
@@ -157,8 +159,12 @@ void VulkanRenderer::CreateGeometry(){
         model.glass={uint32_t(indices.size()),uint32_t(transparent.size())};indices.insert(indices.end(),transparent.begin(),transparent.end());
     };
     load(L"phosphor_orbit.glb",tool_);load(L"glove_left.glb",left_);load(L"glove_right.glb",right_);
-    AppendCampus(vertices,indices,false);
-    AppendCampus(vertices,indices,true);
+    load(L"CRT14_Vista_Ivoire.glb",furniture_[size_t(Furniture::Monitor)]);
+    load(L"chair_ergonomic01.glb",furniture_[size_t(Furniture::DeskChair)]);
+    load(L"armchair_lounge02.glb",furniture_[size_t(Furniture::Armchair)]);
+    load(L"coffee_table_round01.glb",furniture_[size_t(Furniture::CoffeeTable)]);
+    AppendCampus(vertices,indices);
+    AppendCampusRooms(vertices,indices);
     const VkDeviceSize vertexBytes=vertices.size()*sizeof(Vertex),indexBytes=indices.size()*sizeof(uint32_t);
     indexOffset_=(vertexBytes+3u)&~VkDeviceSize(3u);const auto total=indexOffset_+indexBytes;
     VkBuffer staging{};VkDeviceMemory stagingMemory{};
@@ -175,8 +181,7 @@ void VulkanRenderer::CreateGeometry(){
     vkCmdPipelineBarrier(command_,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,0,0,nullptr,1,&barrier,0,nullptr);
     SubmitAndWait();vkDestroyBuffer(device_,staging,nullptr);vkFreeMemory(device_,stagingMemory,nullptr);
 }
-void VulkanRenderer::AppendCampus(std::vector<Vertex>& vertices,std::vector<uint32_t>& indices,bool curved){
-    const auto first=uint32_t(indices.size());
+void VulkanRenderer::AppendCampus(std::vector<Vertex>& vertices,std::vector<uint32_t>& indices){
     // The exterior uses the same glyph bands, floor spacing and facade bay
     // widths as main. Only visible faces are baked into this static draw.
     const XMFLOAT4 metal=night_?XMFLOAT4{.021f,.030f,.044f,1.f}:XMFLOAT4{.13f,.16f,.19f,1.f};
@@ -184,10 +189,11 @@ void VulkanRenderer::AppendCampus(std::vector<Vertex>& vertices,std::vector<uint
     const XMFLOAT4 glass=night_?XMFLOAT4{.010f,.015f,.026f,1.f}:XMFLOAT4{.12f,.19f,.21f,1.f};
     for(size_t index=0;index<Campus::Sites.size();++index){
         const auto& site=Campus::Sites[index];
+        const auto first=uint32_t(indices.size());
         auto quad=[&](XMFLOAT3 a,XMFLOAT3 b,XMFLOAT3 c,XMFLOAT3 d,XMFLOAT3 normal,XMFLOAT4 color,XMFLOAT3 emission={}){
             const auto base=uint32_t(vertices.size());
             const auto worldNormal=site.Direction(normal);
-            for(const auto p:{a,b,c,d})vertices.push_back({site.Point(p.x,p.y+Campus::GroundY(site.x,site.z,curved),p.z),worldNormal,color,emission});
+            for(const auto p:{a,b,c,d})vertices.push_back({site.Point(p.x,p.y,p.z),worldNormal,color,emission});
             indices.insert(indices.end(),{base,base+1,base+2,base,base+2,base+3});
         };
         auto horizontal=[&](float left,float right,float y,float front,float back,float normal){
@@ -242,8 +248,86 @@ void VulkanRenderer::AppendCampus(std::vector<Vertex>& vertices,std::vector<uint
             horizontal(11.3467f,22.4033f,y,4.02f,6.02f,1.f);
             horizontal(11.3467f,22.4033f,y-.23f,4.02f,6.02f,-1.f);
         }
+        campus_[index].distant={first,uint32_t(indices.size())-first};
     }
-    campus_[curved]={first,uint32_t(indices.size())-first};
+}
+void VulkanRenderer::AppendCampusRooms(std::vector<Vertex>& vertices,std::vector<uint32_t>& indices){
+    constexpr const wchar_t* profiles[]{
+        L"buildings/oasis/pilot.json",L"buildings/oasis/a.json",L"buildings/oasis/s-west.json",
+        L"buildings/oasis/i.json",L"buildings/oasis/s-east.json"
+    };
+    for(size_t i=0;i<campus_.size();++i){
+        const auto& site=Campus::Sites[i];
+        auto& destination=campus_[i];
+        const auto definition=Buildings::ReadDefinition(RuntimeFile(profiles[i]));
+        const auto plan=Buildings::Generate(definition);
+        const float yaw=std::atan2(site.s,site.c);
+        auto prop=[&](Furniture type,float x,float y,float z,float turn=0.f){
+            destination.props.push_back({site.Point(x,y,z),yaw+turn,type});
+        };
+        std::vector<uint32_t> glass;
+        destination.rooms.solid.first=uint32_t(indices.size());
+        for(int floor=0;floor<definition.floors;++floor){
+            const auto sector=Buildings::BuildSector(definition,plan,floor);
+            const float y=definition.Elevation(floor);
+            std::vector<uint64_t> displays;
+            for(const auto& mount:sector.mounts){
+                if(mount.surface!=Buildings::MountSurface::OfficeDesktop)continue;
+                const auto& desk=mount.support;
+                const float x=(desk.left+desk.right)*.5f;
+                prop(Furniture::Monitor,x,mount.height,desk.front+.17f,DirectX::XM_PI);
+                prop(Furniture::DeskChair,x,y,desk.back+.32f);
+                displays.push_back(mount.detailPlaceholder);
+            }
+            for(const auto& room:sector.rooms){
+                if(room.use!=Buildings::Use::Lobby&&room.use!=Buildings::Use::Lounge)continue;
+                const auto& r=room.bounds;
+                if((r.right-r.left)*site.widthScale<3.5f||r.back-r.front<2.f)continue;
+                const float x=(r.left+r.right)*.5f,z=(r.front+r.back)*.5f;
+                prop(Furniture::CoffeeTable,x,y,z);
+                prop(Furniture::Armchair,x-1.1f/site.widthScale,y,z,-DirectX::XM_PIDIV2);
+                prop(Furniture::Armchair,x+1.1f/site.widthScale,y,z,DirectX::XM_PIDIV2);
+            }
+            for(const auto& part:sector.parts){
+                if(std::find(displays.begin(),displays.end(),part.id)!=displays.end())continue;
+                const auto& material=Buildings::Describe(part.material);
+                const bool transparent=part.material==Buildings::Material::Glass;
+                const float illumination=night_?(part.facade?.24f:.48f):1.f;
+                const XMFLOAT4 color{material.color[0]*illumination,material.color[1]*illumination,
+                    material.color[2]*illumination,transparent?.22f:1.f};
+                const XMFLOAT3 emission{material.emission[0],material.emission[1],material.emission[2]};
+                auto& target=transparent?glass:indices;
+                auto quad=[&](XMFLOAT3 a,XMFLOAT3 b,XMFLOAT3 c,XMFLOAT3 d,XMFLOAT3 n){
+                    const auto base=uint32_t(vertices.size());
+                    const auto normal=site.Direction(n);
+                    for(const auto p:{a,b,c,d})
+                        vertices.push_back({site.Point(p.x,p.y,p.z),normal,color,emission});
+                    target.insert(target.end(),{base,base+1,base+2,base,base+2,base+3});
+                };
+                const auto& a=part.bounds.lo;
+                const auto& b=part.bounds.hi;
+                if(transparent){
+                    if((b.x-a.x)*site.widthScale<b.z-a.z){
+                        const float x=(a.x+b.x)*.5f;
+                        quad({x,a.y,a.z},{x,a.y,b.z},{x,b.y,b.z},{x,b.y,a.z},{1,0,0});
+                    }else{
+                        const float z=(a.z+b.z)*.5f;
+                        quad({a.x,a.y,z},{b.x,a.y,z},{b.x,b.y,z},{a.x,b.y,z},{0,0,-1});
+                    }
+                }else{
+                    quad({a.x,a.y,a.z},{a.x,a.y,b.z},{a.x,b.y,b.z},{a.x,b.y,a.z},{-1,0,0});
+                    quad({b.x,a.y,a.z},{b.x,a.y,b.z},{b.x,b.y,b.z},{b.x,b.y,a.z},{1,0,0});
+                    quad({a.x,a.y,a.z},{b.x,a.y,a.z},{b.x,b.y,a.z},{a.x,b.y,a.z},{0,0,-1});
+                    quad({a.x,a.y,b.z},{b.x,a.y,b.z},{b.x,b.y,b.z},{a.x,b.y,b.z},{0,0,1});
+                    quad({a.x,a.y,a.z},{b.x,a.y,a.z},{b.x,a.y,b.z},{a.x,a.y,b.z},{0,-1,0});
+                    quad({a.x,b.y,a.z},{b.x,b.y,a.z},{b.x,b.y,b.z},{a.x,b.y,b.z},{0,1,0});
+                }
+            }
+        }
+        destination.rooms.solid.count=uint32_t(indices.size())-destination.rooms.solid.first;
+        destination.rooms.glass={uint32_t(indices.size()),uint32_t(glass.size())};
+        indices.insert(indices.end(),glass.begin(),glass.end());
+    }
 }
 void VulkanRenderer::CreateTargets(){
     VkAttachmentDescription attachments[2]{};
@@ -322,8 +406,28 @@ VkPipeline VulkanRenderer::Pipeline(VkShaderModule vs,VkShaderModule fs,BlendMod
     VkPipeline p{};Vk(vkCreateGraphicsPipelines(device_,VK_NULL_HANDLE,1,&ci,nullptr,&p),"Vulkan graphics pipeline");return p;
 }
 void VulkanRenderer::CreatePipelines(){
+    const VkDescriptorSetLayoutBinding binding{0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,
+        VK_SHADER_STAGE_FRAGMENT_BIT,nullptr};
+    VkDescriptorSetLayoutCreateInfo setLayout{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    setLayout.bindingCount=1;setLayout.pBindings=&binding;
+    Vk(vkCreateDescriptorSetLayout(device_,&setLayout,nullptr,&surfaceLayout_),"Surface descriptor layout");
+    const VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1};
+    VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pool.maxSets=1;pool.poolSizeCount=1;pool.pPoolSizes=&poolSize;
+    Vk(vkCreateDescriptorPool(device_,&pool,nullptr,&surfacePool_),"Surface descriptor pool");
+    VkDescriptorSetAllocateInfo allocation{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    allocation.descriptorPool=surfacePool_;allocation.descriptorSetCount=1;allocation.pSetLayouts=&surfaceLayout_;
+    Vk(vkAllocateDescriptorSets(device_,&allocation,&surfaceSet_),"Surface descriptor set");
+    const auto atlas=forest_->SurfaceAtlas();
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet=surfaceSet_;write.descriptorCount=1;
+    write.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;write.pImageInfo=&atlas;
+    vkUpdateDescriptorSets(device_,1,&write,0,nullptr);
+
+
     const VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(Push)};
     VkPipelineLayoutCreateInfo lc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};lc.pushConstantRangeCount=1;lc.pPushConstantRanges=&push;
+    lc.setLayoutCount=1;lc.pSetLayouts=&surfaceLayout_;
     Vk(vkCreatePipelineLayout(device_,&lc,nullptr,&layout_),"Vulkan pipeline layout");
     const auto vs=Shader(L"shaders/basic.vert.spv"),fs=Shader(L"shaders/basic.frag.spv");
     solid_=Pipeline(vs,fs,BlendMode::Opaque);glass_=Pipeline(vs,fs,BlendMode::Alpha);
@@ -511,6 +615,36 @@ void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence){
     const double start=QpcNowSeconds();
     const bool forest=presence.Has(SceneSet::Forest),oasis=presence.Has(SceneSet::Oasis);
     const bool curved=presence.Has(SceneSet::Curvature);
+    struct CampusDraw { Range solid,glass; float y{}; };
+    std::array<CampusDraw,Campus::Sites.size()> buildings{};
+    const auto head=f.input.head.p;
+    uint32_t oasisTriangles=0;
+    auto drawProps=[&](size_t site,FXMMATRIX vp,bool transparent,bool count){
+        const float y=buildings[site].y;
+        for(const auto& item:campus_[site].props){
+            const XMFLOAT3 pos{item.position.x,y+item.position.y,item.position.z};
+            const auto d=Sub(pos,head);
+            const float distance=item.type==Furniture::Monitor?12.f:18.f;
+            if(Dot(d,d)>=distance*distance)continue;
+            const auto& model=furniture_[size_t(item.type)];
+            const auto range=transparent?model.glass:model.solid;
+            if(count)oasisTriangles+=range.count/3;
+            Draw(range,
+                 XMMatrixRotationY(item.yaw)*XMMatrixTranslation(pos.x,pos.y,pos.z),vp);
+        }
+    };
+    if(oasis)for(size_t i=0;i<buildings.size();++i){
+        const auto& site=Campus::Sites[i];
+        const auto& source=campus_[i];
+        auto& draw=buildings[i];
+        draw.y=Campus::GroundY(site.x,site.z,curved);
+        const auto delta=Sub(head,{site.x,draw.y,site.z});
+        const float above=delta.y-std::clamp(delta.y,0.f,Campus::Height);
+        const bool nearby=delta.x*delta.x+delta.z*delta.z+above*above<125.f*125.f;
+        draw.solid=nearby?source.rooms.solid:source.distant;
+        if(nearby)draw.glass=source.rooms.glass;
+        oasisTriangles+=(draw.solid.count+draw.glass.count)/3;
+    }
     if(forest&&night_)UpdateFireflies(f,curved);
     BeginCommands();
     if(timestamps_){
@@ -532,11 +666,17 @@ void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence){
         const auto vp=XMLoadFloat4x4(&f.vp[eye]);
         const auto handScale=XMMatrixIdentity();
         vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_GRAPHICS,solid_);
+        vkCmdBindDescriptorSets(command_,VK_PIPELINE_BIND_POINT_GRAPHICS,layout_,0,1,&surfaceSet_,0,nullptr);
         Draw(ground_[curved],XMMatrixIdentity(),vp);
-        if(oasis)Draw(campus_[curved],XMMatrixIdentity(),vp);
+        if(oasis)for(size_t i=0;i<buildings.size();++i){
+            const auto& building=buildings[i];
+            Draw(building.solid,XMMatrixTranslation(0.f,building.y,0.f),vp);
+            if(building.glass.count)drawProps(i,vp,false,eye==0);
+        }
         if(forest){
             forest_->Draw(command_,eye);
             vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_GRAPHICS,solid_);
+            vkCmdBindDescriptorSets(command_,VK_PIPELINE_BIND_POINT_GRAPHICS,layout_,0,1,&surfaceSet_,0,nullptr);
         }
         if(f.glovePoses[0]){
             Draw(left_.solid,handScale*Matrix(*f.glovePoses[0]),vp);
@@ -550,6 +690,11 @@ void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence){
             Draw(tool_.glass,PhosphorOrbitModel(*f.glovePoses[0]),vp);
         }
         if(f.glovePoses[1])Draw(right_.glass,handScale*Matrix(*f.glovePoses[1]),vp);
+        if(oasis)for(size_t i=0;i<buildings.size();++i){
+            const auto& building=buildings[i];
+            Draw(building.glass,XMMatrixTranslation(0.f,building.y,0.f),vp);
+            if(building.glass.count)drawProps(i,vp,true,eye==0);
+        }
         if(forest&&night_)DrawFireflies(vp);
         vkCmdEndRenderPass(command_);
     }
@@ -560,7 +705,7 @@ void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence){
     SubmitAndWait();
     if(captureRequested_){captureRequested_=false;captureReady_=true;}
     CollectForestMeasurement(forest);
-    measurement_.oasisTriangles=oasis?campus_[curved].count/3:0;
+    measurement_.oasisTriangles=oasisTriangles;
     ReadTiming();
     if(!forest&&measurement_.selectMs>=0.f)measurement_.selectMs=0.f;
     forestWasDrawn_=forest;curvedWasDrawn_=curved;f.submitted=true;
@@ -589,6 +734,7 @@ void VulkanRenderer::CollectForestMeasurement(bool enabled){
 }
 VulkanRenderer::~VulkanRenderer(){
     if(!device_)return;vkDeviceWaitIdle(device_);
+    if(surfacePool_)vkDestroyDescriptorPool(device_,surfacePool_,nullptr);
     forest_.reset();
     if(captureBuffer_)vkDestroyBuffer(device_,captureBuffer_,nullptr);
     if(captureMemory_)vkFreeMemory(device_,captureMemory_,nullptr);
@@ -605,6 +751,7 @@ VulkanRenderer::~VulkanRenderer(){
     for(auto v:depthViews_)vkDestroyImageView(device_,v,nullptr);
     if(solid_)vkDestroyPipeline(device_,solid_,nullptr);if(glass_)vkDestroyPipeline(device_,glass_,nullptr);
     if(layout_)vkDestroyPipelineLayout(device_,layout_,nullptr);if(pass_)vkDestroyRenderPass(device_,pass_,nullptr);
+    if(surfaceLayout_)vkDestroyDescriptorSetLayout(device_,surfaceLayout_,nullptr);
     if(geometry_)vkDestroyBuffer(device_,geometry_,nullptr);if(memory_)vkFreeMemory(device_,memory_,nullptr);
     if(fence_)vkDestroyFence(device_,fence_,nullptr);if(commands_)vkDestroyCommandPool(device_,commands_,nullptr);
 }

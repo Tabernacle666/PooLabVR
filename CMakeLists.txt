@@ -22,7 +22,10 @@ FetchContent_Declare(cgltf URL https://github.com/jkuhlmann/cgltf/archive/refs/t
 FetchContent_Declare(meshoptimizer URL https://github.com/zeux/meshoptimizer/archive/a225a5772c29aef9fc8c182791dcaba048817cf9.zip DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 set(MESHOPT_BUILD_DEMO OFF CACHE BOOL "" FORCE)
 set(MESHOPT_BUILD_GLTFPACK OFF CACHE BOOL "" FORCE)
-FetchContent_MakeAvailable(openxr cgltf meshoptimizer)
+set(JSON_BuildTests OFF CACHE INTERNAL "")
+FetchContent_Declare(oasis_json URL https://github.com/nlohmann/json/archive/55f93686c01528224f448c19128836e7df245f72.zip
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(openxr cgltf meshoptimizer oasis_json)
 
 add_executable(OASISForestBake src/forest/ForestBake.cpp src/forest/ForestCanopy.cpp)
 target_include_directories(OASISForestBake PRIVATE src/core "${cgltf_SOURCE_DIR}")
@@ -42,11 +45,12 @@ add_custom_target(OASISForestData DEPENDS "${FOREST_CACHE}")
 add_executable(OASIS WIN32
     src/app/main.cpp src/app/AppSession.cpp src/app/VrInputMapping.cpp
     src/core/InputMapping.cpp src/core/InputSystem.cpp
+    src/core/building/BuildingPlan.cpp src/core/building/BuildingGeometry.cpp
     src/core/XR.cpp src/core/VulkanRenderer.cpp src/core/VulkanScreenshot.cpp src/core/ForestTelemetry.cpp src/forest/ForestCanopy.cpp src/forest/ForestRenderer.cpp src/forest/ForestClas.cpp src/forest/ForestClasAllocator.cpp src/forest/ForestClasSparse.cpp src/forest/ForestBlas.cpp src/forest/ForestTlas.cpp src/forest/ForestHitStreaming.cpp)
 target_include_directories(OASIS PRIVATE src/app src/core src/forest "${cgltf_SOURCE_DIR}")
 target_compile_definitions(OASIS PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _WIN32_WINNT=0x0A00 KHRONOS_STATIC)
 target_compile_options(OASIS PRIVATE /W4 /utf-8 /permissive- /EHsc)
-target_link_libraries(OASIS PRIVATE openxr_loader Vulkan::Vulkan user32 windowscodecs ole32)
+target_link_libraries(OASIS PRIVATE openxr_loader Vulkan::Vulkan nlohmann_json::nlohmann_json user32 windowscodecs ole32)
 set_target_properties(OASIS PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 set(SPV_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
@@ -70,6 +74,13 @@ add_custom_target(OASISPackage ALL
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/glove_right.glb"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/app/input.ini"
         "$<TARGET_FILE_DIR:OASIS>"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/buildings/oasis" "$<TARGET_FILE_DIR:OASIS>/buildings/oasis"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/office1994/CRT14_Vista_Ivoire.glb"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/office1994/chair_ergonomic01.glb"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/office1994/armchair_lounge02.glb"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/office1994/coffee_table_round01.glb" "$<TARGET_FILE_DIR:OASIS>"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FOREST_CACHE}" "$<TARGET_FILE_DIR:OASIS>/forest.clod"
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:OASIS>/forest"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${FOREST_ASSETS} "$<TARGET_FILE_DIR:OASIS>/forest"

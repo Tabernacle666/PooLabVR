@@ -5,6 +5,7 @@
 #include "ForestTelemetry.h"
 #include "ForestFireflies.h"
 #include "ScenePresence.h"
+#include "OasisCampus.h"
 
 namespace OASIS {
 std::filesystem::path RuntimeFile(const wchar_t* relative);
@@ -21,6 +22,9 @@ class VulkanRenderer {
     VkDevice device_{};
     VkRenderPass pass_{};
     VkPipelineLayout layout_{};
+    VkDescriptorSetLayout surfaceLayout_{};
+    VkDescriptorPool surfacePool_{};
+    VkDescriptorSet surfaceSet_{};
     VkPipeline solid_{},glass_{};
     VkCommandPool commands_{};
     VkCommandBuffer command_{};
@@ -30,7 +34,12 @@ class VulkanRenderer {
     VkDeviceSize indexOffset_{};
     std::vector<VkImageView> colorViews_,depthViews_;
     std::vector<VkFramebuffer> framebuffers_;
-    std::array<Range,2> ground_,campus_;
+    std::array<Range,2> ground_;
+    enum class Furniture { Monitor, DeskChair, Armchair, CoffeeTable, Count };
+    struct Prop { XMFLOAT3 position; float yaw; Furniture type; };
+    struct CampusSite { Range distant; Model rooms; std::vector<Prop> props; };
+    std::array<CampusSite,Campus::Sites.size()> campus_;
+    std::array<Model,size_t(Furniture::Count)> furniture_;
     bool curvedWasDrawn_{};
     Model tool_,left_,right_;
     ForestTelemetry telemetry_;
@@ -67,7 +76,8 @@ class VulkanRenderer {
     void BeginCommands();
     void SubmitAndWait();
     void CreateGeometry();
-    void AppendCampus(std::vector<Vertex>&,std::vector<uint32_t>&,bool curved);
+    void AppendCampus(std::vector<Vertex>&,std::vector<uint32_t>&);
+    void AppendCampusRooms(std::vector<Vertex>&,std::vector<uint32_t>&);
     void CreateTargets();
     void CreatePipelines();
     VkShaderModule Shader(const wchar_t*);

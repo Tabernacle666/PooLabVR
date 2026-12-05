@@ -46,6 +46,7 @@ struct TreeGeometry {Triangles bark,foliage;};
 CanopyLibrary BuildCanopy();
 TreeGeometry CookAssembly(const CanopyLibrary&,const CanopyAssembly&);
 std::vector<uint8_t> FoliageAtlas(uint32_t species);
+std::vector<uint8_t> GroundAtlas(uint32_t size);
 
 // Static catalogue shared by the baker, climbing and the resident-flora
 // queries. The render partition order is independent of logical tree IDs.

@@ -448,11 +448,78 @@ std::optional<Instance> TreeAt(Cell cell){
     if(species==2u&&BotanicalVariation::TreeForm(seed,4u,scale)==2u)species=3u;
     return Instance{x,z,scale,Tau*BotanicalVariation::Random(seed^0x816u),species,uint32_t(cell.z*CellsPerSide+cell.x+1)};
 }
+namespace {
+// The mineral, moss and leaf-litter pigments from main, sampled at atlas scale.
+float FloorNoise(float u,float v,unsigned frequency,uint32_t seed){
+    const float x=u*frequency,y=v*frequency;
+    const int ix=int(std::floor(x)),iy=int(std::floor(y));
+    float a=x-ix,b=y-iy;a=a*a*(3.f-2.f*a);b=b*b*(3.f-2.f*b);
+    const auto sample=[&](int p,int q){return BotanicalVariation::Random(seed^(uint32_t(p)&(frequency-1u))*0x9e3779b9u^(uint32_t(q)&(frequency-1u))*0x85ebca6bu);};
+    return std::lerp(std::lerp(sample(ix,iy),sample(ix+1,iy),a),std::lerp(sample(ix,iy+1),sample(ix+1,iy+1),a),b);
+}
+struct GroundLeaf {float x,y,c,s,length,pigment;bool present;};
+using GroundLeaves=std::array<GroundLeaf,32u*32u>;
+GroundLeaves MakeGroundLeaves(){
+    GroundLeaves leaves{};
+    for(unsigned y=0;y<32u;++y)for(unsigned x=0;x<32u;++x){
+        const auto seed=x*0x9e3779b9u^y*0x85ebca6bu;
+        const float a=Tau*BotanicalVariation::Random(seed^0x18u);
+        leaves[y*32u+x]={BotanicalVariation::Random(seed^0x24u),BotanicalVariation::Random(seed^0x32u),std::cos(a),std::sin(a),
+            .30f+.16f*BotanicalVariation::Random(seed^0x11u),BotanicalVariation::Random(seed^0x64u),BotanicalVariation::Random(seed^0x51u)>=.23f};
+    }
+    return leaves;
+}
+XMFLOAT3 GroundPigment(float u,float v,const GroundLeaves& leaves){
+    const float broad=FloorNoise(u,v,4u,12u),fine=FloorNoise(u,v,128u,31u);
+    const float soil=FloorNoise(u,v,32u,19u);
+    const float grit=FloorNoise(u,v,64u,71u);
+    const float dust=FloorNoise(u,v,128u,89u);
+    XMFLOAT3 color=Lerp({.055f,.031f,.016f},{.18f,.115f,.057f},.20f+.57f*soil+.23f*fine);
+    color=Scale(color,.89f+.15f*grit+.07f*dust);
+    const float moss=std::clamp((broad+FloorNoise(u,v,16u,51u)*.48f-.47f)*2.8f,0.f,1.f);
+    color=Lerp(color,Scale(Lerp({.055f,.105f,.026f},{.18f,.27f,.071f},fine),.9f+.2f*grit),moss*.90f);
+    // Scattered fine mineral grains and embedded woody fibres, baked only.
+    const float pebble=std::clamp((grit-.75f)*4.f,0.f,1.f)*(1.f-moss);
+    color=Lerp(color,{.21f,.19f,.15f},pebble*.30f);
+    const float root=std::clamp((.075f-std::abs(FloorNoise(u,v,64u,123u)-.5f))*13.f,0.f,1.f);
+    const float wood=root*root*std::clamp((broad-.50f)*3.f,0.f,1.f)*(1.f-moss);
+    color=Lerp(color,{.14f,.075f,.034f},wood*.40f);
+    // The leaf layout is identical to the legacy atlas. Cache its seeded
+    // descriptors, then add veins and ragged edges at the new texel scale.
+    const float x=u*32.f,y=v*32.f;
+    const int ix=int(std::floor(x)),iy=int(std::floor(y));
+    for(int j=-1;j<=1;++j)for(int i=-1;i<=1;++i){
+        const int gx=ix+i,gy=iy+j;
+        const auto& leaf=leaves[(uint32_t(gy)&31u)*32u+(uint32_t(gx)&31u)];
+        if(!leaf.present)continue;
+        const float dx=x-float(gx)-leaf.x,dy=y-float(gy)-leaf.y;
+        if(std::abs(dx)>.50f||std::abs(dy)>.50f)continue;
+        const float longitudinal=dx*leaf.c+dy*leaf.s;
+        const float across=-dx*leaf.s+dy*leaf.c;
+        const float t=std::abs(longitudinal)/leaf.length;
+        if(t>=1.f)continue;
+        const float width=.14f*std::sin(Pi*(t*.90f+.08f))*(.97f+.06f*grit);
+        const float cover=std::clamp((width-std::abs(across))*8.f,0.f,1.f);
+        if(cover<=0.f)continue;
+        const float vein=std::exp(-std::abs(across)*65.f);
+        const float phase=longitudinal/leaf.length*8.f-std::abs(across)*20.f;
+        const float lateral=std::max(0.f,1.f-std::abs(phase-std::round(phase))*8.f)*(1.f-vein);
+        const auto pigment=Lerp(Lerp({.11f,.055f,.018f},{.29f,.16f,.055f},leaf.pigment),
+                   {.31f,.20f,.079f},vein*.45f+lateral*.12f);
+        color=Lerp(color,Scale(pigment,.93f+.14f*dust),cover);
+    }
+    return color;
+}
+}
 std::vector<uint8_t> FoliageAtlas(uint32_t species){
     constexpr unsigned N=256;
-    constexpr std::array<XMFLOAT3,3> crowns{{{.085f,.205f,.075f},{.075f,.170f,.093f},{.18f,.31f,.095f}}};
+    // Art calibration in linear RGB. Fir stays olive, spruce cooler, and
+    // maple has a brighter yellow-green response, with a separate mature form.
+    constexpr std::array<XMFLOAT3,4> crowns{{
+        {.058f,.158f,.045f},{.048f,.127f,.072f},{.108f,.231f,.055f},{.090f,.193f,.041f}
+    }};
     const bool conifer=species<2u,spruce=species==1u;
-    const auto crown=crowns[std::min(species,2u)];
+    const auto crown=crowns[std::min(species,3u)];
     std::vector<uint8_t> pixels(size_t(N)*N*4);
     auto leaf=[&](float u,float v,float x,float y,float tx,float ty,float width){
         const float dx=tx-x,dy=ty-y,l2=dx*dx+dy*dy;
@@ -494,12 +561,30 @@ std::vector<uint8_t> FoliageAtlas(uint32_t species){
         alpha=std::max(alpha,stem);
         auto srgb=[](float c){return c<=.0031308f?12.92f*c:1.055f*std::pow(c,1.f/2.4f)-.055f;};
         const float light=shade<=.04045f?shade/12.92f:std::pow((shade+.055f)/1.055f,2.4f);
-        const auto color=Lerp(Scale(crown,light),XMFLOAT3{.19f,.135f,.085f},barkWeight);
+        const float pigment=FloorNoise(u,v,8u,0x43524f57u);
+        const auto blade=Lerp(crown,{crown.x*1.2f,crown.y*1.1f,crown.z*.93f},pigment);
+        const auto color=Lerp(Scale(blade,light),XMFLOAT3{.19f,.135f,.085f},barkWeight);
         const size_t at=(size_t(y)*N+x)*4;
         pixels[at]=uint8_t(std::clamp(srgb(color.x),0.f,1.f)*255.f+.5f);
         pixels[at+1]=uint8_t(std::clamp(srgb(color.y),0.f,1.f)*255.f+.5f);
         pixels[at+2]=uint8_t(std::clamp(srgb(color.z),0.f,1.f)*255.f+.5f);
         pixels[at+3]=uint8_t(alpha*255.f+.5f);
+    }
+    return pixels;
+}
+std::vector<uint8_t> GroundAtlas(uint32_t size){
+    const auto leaves=MakeGroundLeaves();
+    std::vector<uint8_t> pixels(size_t(size)*size*4,255);
+    auto srgb=[](float c){
+        c=std::clamp(c,0.f,1.f);
+        return uint8_t((c<=.0031308f?12.92f*c:1.055f*std::pow(c,1.f/2.4f)-.055f)*255.f+.5f);
+    };
+    for(uint32_t y=0;y<size;++y)for(uint32_t x=0;x<size;++x){
+        const auto color=GroundPigment((x+.5f)/size,(y+.5f)/size,leaves);
+        const size_t index=(size_t(y)*size+x)*4;
+        pixels[index]=srgb(color.x);
+        pixels[index+1]=srgb(color.y);
+        pixels[index+2]=srgb(color.z);
     }
     return pixels;
 }

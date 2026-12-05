@@ -80,7 +80,7 @@ std::vector<uint8_t> Texture(const cgltf_material* mat){
     return pixels;
 }
 void StoreTexture(Data& data,const Source& s){
-    auto level=s.pixels;Check(level.size()==TextureSize*TextureSize*4,"tree texture missing");
+    auto level=s.pixels;Check(level.size()==TextureSize*TextureSize*4,"surface texture missing");
     float coverage=0;
     if(s.alphaMask){
         for(size_t i=3;i<level.size();i+=4)coverage+=level[i]>=s.alphaCutoff*255.f?1.f:0.f;
@@ -243,6 +243,9 @@ int main(int argc,char** argv){
             foliage.pixels=FoliageAtlas(i);
             Build(data,std::move(foliage),i);
         }
+        Source ground;
+        ground.pixels=GroundAtlas(TextureSize);
+        StoreTexture(data,ground);
         Populate(data);
         Header header;header.geometryCount=U(data.geometry.size());header.groupCount=U(data.groups.size());
         header.clusterCount=U(data.clusters.size());header.nodeCount=U(data.nodes.size());
