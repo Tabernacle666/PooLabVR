@@ -29,8 +29,8 @@ void writeInitial(uint id,Instance i,uvec2 blas){
     args[b+24u]=blas.x;args[b+25u]=blas.y;
 }
 void main(){
-    uint lane=gl_LocalInvocationIndex,partition;bool valid;
-    uint id=activeId(partition,valid);
+    uint lane=gl_LocalInvocationIndex,partitionId;bool valid;
+    uint id=activeId(partitionId,valid);
     uvec2 blas=uvec2(0);
     if(valid)blas=blasAddresses[instanceBlas[id]];
     if(frame.counts.w!=0u){

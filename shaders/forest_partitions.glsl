@@ -7,8 +7,8 @@ layout(set=0,binding=20,std430) buffer Partitions {Partition partitions[];};
 layout(set=0,binding=21,std430) buffer Blocks {uvec4 activeBlocks[];};
 layout(set=0,binding=22,std430) buffer Dispatch {uint groupsX;uint groupsY;uint groupsZ;} dispatchArgs;
 layout(set=0,binding=8,std430) buffer Status {uint count;uint overflow;uint activePartitions;uint activeInstances;} status;
-uint activeId(out uint partition,out bool valid){
+uint activeId(out uint partitionId,out bool valid){
     uvec4 b=activeBlocks[gl_WorkGroupID.x/8u];
     uint offset=(gl_WorkGroupID.x%8u)*128u+gl_LocalInvocationIndex;
-    partition=b.z;valid=offset<b.y;return b.x+offset;
+    partitionId=b.z;valid=offset<b.y;return b.x+offset;
 }

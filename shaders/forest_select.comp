@@ -71,14 +71,14 @@ void main(){
     if(lane<4u)localDemand[lane]=0u;
     if(lane==0u){localRefs=0u;localUnstable=0u;}
     barrier();
-    uint partition;bool valid;
-    uint id=activeId(partition,valid);
+    uint partitionId;bool valid;
+    uint id=activeId(partitionId,valid);
     if(valid)classifyBlas(id,instances[id]);
     barrier();
-    if(lane<4u&&localDemand[lane]!=0u)atomicMax(partitions[partition].demand[lane],localDemand[lane]);
+    if(lane<4u&&localDemand[lane]!=0u)atomicMax(partitions[partitionId].demand[lane],localDemand[lane]);
     if(lane==0u){
-        atomicAdd(partitions[partition].state.x,localUnstable);
-        uint previous=atomicAdd(partitions[partition].state.y,localRefs);
-        if(previous>0xffffffffu-localRefs)atomicOr(partitions[partition].state.z,1u);
+        atomicAdd(partitions[partitionId].state.x,localUnstable);
+        uint previous=atomicAdd(partitions[partitionId].state.y,localRefs);
+        if(previous>0xffffffffu-localRefs)atomicOr(partitions[partitionId].state.z,1u);
     }
 }
