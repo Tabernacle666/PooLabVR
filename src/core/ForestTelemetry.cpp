@@ -35,6 +35,7 @@ bool ForestTelemetry::Observe(const XRFrame& f,const RenderMeasurement& m){
         current_.residentGroups=m.residentGroups;current_.loadedGroups+=m.loadedGroups;current_.unloadedGroups+=m.unloadedGroups;
         current_.residentPayloadBytes=m.residentPayloadBytes;current_.uploadedGroupBytes+=m.uploadedGroupBytes;
         current_.residentClas=m.residentClas;current_.builtClas+=m.builtClas;current_.clasAllocationBytes=m.clasAllocationBytes;current_.deviceAllocationBytes=m.deviceAllocationBytes;
+        current_.residentBlas=m.residentBlas;current_.builtBlas+=m.builtBlas;current_.blasAllocationBytes=m.blasAllocationBytes;
         if(m.gpuMs>=0&&m.selectMs>=0){
             ++current_.timed;current_.gpuSum+=m.gpuMs;current_.selectSum+=m.selectMs;
             current_.gpuPeak=std::max(current_.gpuPeak,m.gpuMs);current_.selectPeak=std::max(current_.selectPeak,m.selectMs);
@@ -46,7 +47,7 @@ ForestTelemetry::Text ForestTelemetry::Lines()const{
     Text out{};
     auto line=[&](size_t row,const char* fmt,auto... args){std::snprintf(out[row].data(),out[row].size(),fmt,args...);};
     const auto& s=display_;
-    line(0,"CLAS %u",s.residentClas);
+    line(0,"CLAS %u BLAS %u",s.residentClas,s.residentBlas);
     if(s.duration>0){
         line(1,"FPS %.1F / XR %.0F",s.submitted/s.duration,double(s.xrHz));
         if(s.timed){
@@ -77,12 +78,12 @@ void ForestTelemetry::Save(){
         std::ofstream file(folder/name,std::ios::binary|std::ios::trunc);
         if(!file)throw std::runtime_error("telemetry log open");
         file.imbue(std::locale::classic());file<<std::fixed<<std::setprecision(3);
-        file<<"elapsed_s,window_s,xr_frames,requested_frames,submitted_frames,missed_requested_frames,submitted_fps,xr_hz,cpu_record_mean_ms,cpu_record_peak_ms,gpu_timed_frames,gpu_mean_ms,gpu_peak_ms,selection_mean_ms,selection_peak_ms,clusters_last,clusters_peak,x_m,y_m,z_m,population,asset_clusters,asset_groups,forest_device_allocation_bytes,resident_groups,loaded_groups,unloaded_groups,resident_payload_bytes,uploaded_group_bytes,resident_clas,built_clas,clas_allocation_bytes\n";
+        file<<"elapsed_s,window_s,xr_frames,requested_frames,submitted_frames,missed_requested_frames,submitted_fps,xr_hz,cpu_record_mean_ms,cpu_record_peak_ms,gpu_timed_frames,gpu_mean_ms,gpu_peak_ms,selection_mean_ms,selection_peak_ms,clusters_last,clusters_peak,x_m,y_m,z_m,population,asset_clusters,asset_groups,forest_device_allocation_bytes,resident_groups,loaded_groups,unloaded_groups,resident_payload_bytes,uploaded_group_bytes,resident_clas,built_clas,clas_allocation_bytes,resident_blas,built_blas,blas_allocation_bytes\n";
         for(const auto& s:records_){
             file<<s.elapsed<<','<<s.duration<<','<<s.frames<<','<<s.requested<<','<<s.submitted<<','<<(s.requested-s.submitted)<<','<<s.submitted/s.duration<<','<<s.xrHz<<','
                 <<(s.submitted?s.cpuSum/s.submitted:-1.)<<','<<(s.submitted?s.cpuPeak:-1.f)<<','<<s.timed<<','
                 <<(s.timed?s.gpuSum/s.timed:-1.)<<','<<(s.timed?s.gpuPeak:-1.f)<<','<<(s.timed?s.selectSum/s.timed:-1.)<<','<<(s.timed?s.selectPeak:-1.f)<<','
-                <<s.clusters<<','<<s.clusterPeak<<','<<s.position.x<<','<<s.position.y<<','<<s.position.z<<','<<population_<<','<<assetClusters_<<','<<groups_<<','<<s.deviceAllocationBytes<<','<<s.residentGroups<<','<<s.loadedGroups<<','<<s.unloadedGroups<<','<<s.residentPayloadBytes<<','<<s.uploadedGroupBytes<<','<<s.residentClas<<','<<s.builtClas<<','<<s.clasAllocationBytes<<'\n';
+                <<s.clusters<<','<<s.clusterPeak<<','<<s.position.x<<','<<s.position.y<<','<<s.position.z<<','<<population_<<','<<assetClusters_<<','<<groups_<<','<<s.deviceAllocationBytes<<','<<s.residentGroups<<','<<s.loadedGroups<<','<<s.unloadedGroups<<','<<s.residentPayloadBytes<<','<<s.uploadedGroupBytes<<','<<s.residentClas<<','<<s.builtClas<<','<<s.clasAllocationBytes<<','<<s.residentBlas<<','<<s.builtBlas<<','<<s.blasAllocationBytes<<'\n';
         }
         file.close();if(!file)throw std::runtime_error("telemetry log write");
     }catch(const std::exception&){OutputDebugStringA("OASIS: forest telemetry could not be saved\n");}

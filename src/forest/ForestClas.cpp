@@ -74,10 +74,10 @@ void Renderer::InitClas(std::span<const Geometry> geometries,std::span<const Gro
     constexpr auto indirect=VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
     constexpr auto storage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     clasInfos_=Create(VkDeviceSize(clusters.size())*sizeof(VkClusterAccelerationStructureBuildTriangleClusterInfoNV),
-        address|indirect|storage,host);
+        address|indirect|storage|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,host);
     void* mapped{};Vk(vkMapMemory(device_,clasInfos_.memory,0,VK_WHOLE_SIZE,0,&mapped),"CLAS build input map");
     clasInfoMap_=static_cast<VkClusterAccelerationStructureBuildTriangleClusterInfoNV*>(mapped);
-    const auto tableUsage=address|indirect|storage|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR;
+    const auto tableUsage=address|indirect|storage|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR;
     clasAddresses_=Create(VkDeviceSize(clusters.size())*sizeof(VkDeviceAddress),tableUsage,local);
     clasSizes_=Create(VkDeviceSize(clusters.size())*sizeof(uint32_t),tableUsage,local);
     clasScratch_=Create(std::max<VkDeviceSize>(1,maxScratch)+clasProps_.clusterScratchByteAlignment-1,address|storage,local);

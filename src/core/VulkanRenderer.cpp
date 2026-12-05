@@ -393,6 +393,7 @@ void VulkanRenderer::Render(XRFrame& f){
     measurement_.residentGroups=forest_->ResidentGroups();measurement_.loadedGroups=forest_->GroupsLoaded();measurement_.unloadedGroups=forest_->GroupsUnloaded();
     measurement_.residentPayloadBytes=forest_->ResidentPayloadBytes();measurement_.uploadedGroupBytes=forest_->UploadedGroupBytes();
     measurement_.residentClas=forest_->ResidentClas();measurement_.builtClas=forest_->BuiltClas();measurement_.clasAllocationBytes=forest_->ClasAllocationBytes();measurement_.deviceAllocationBytes=forest_->ResidentBytes();
+    measurement_.residentBlas=forest_->ResidentBlas();measurement_.builtBlas=forest_->BuiltBlas();measurement_.blasAllocationBytes=forest_->BlasAllocationBytes();
     forest_->CheckStatus();
     measurement_.selected=forest_->SelectedClusters();ReadTiming();f.submitted=true;
 }

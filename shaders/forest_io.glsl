@@ -25,6 +25,9 @@ layout(set=0,binding=10) uniform sampler2DArray forestTexture;
 layout(set=0,binding=11,std430) readonly buffer Residency {uvec4 residentGroups[];};
 #ifdef FOREST_WRITABLE
 layout(set=0,binding=12,std430) coherent buffer Requests {uint groupRequests[];};
+layout(set=0,binding=13,std430) readonly buffer BlasCache {uvec4 blasCache[];};
+layout(set=0,binding=14,std430) writeonly buffer BlasAssignments {uint instanceBlas[];};
+layout(set=0,binding=15,std430) buffer BlasDemand {uint speciesDemand[];};
 #endif
 bool resident(uint group){return residentGroups[group].x!=INVALID;}
 vec3 rotateY(vec3 p,float c,float s){return vec3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z);}

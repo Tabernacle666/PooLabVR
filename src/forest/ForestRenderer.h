@@ -14,7 +14,7 @@ class Renderer {
     Header header_{};
     uint32_t capacity_{},dispatchWidth_{},selectedClusters_{};
     VkDeviceSize imageAllocation_{};
-    std::array<Buffer,12> buffers_{};
+    std::array<Buffer,15> buffers_{};
     Buffer readback_,source_,tableUpload_;
     Residency residency_;
     struct ClasGroup {
@@ -36,6 +36,30 @@ class Renderer {
     void InitClas(std::span<const Geometry>,std::span<const Group>,std::span<const Cluster>);
     void PublishClas(VkCommandBuffer);
     void DestroyClas();
+    // NVIDIA discrete cached BLAS, shared by all compatible tree instances.
+    struct BlasVariant {
+        std::vector<uint32_t> clusters,groups;
+        VkClusterAccelerationStructureClustersBottomLevelInputNV input{};
+        Buffer storage;
+        VkDeviceSize storageBytes{};
+        float error{};
+        uint32_t species{},level{};
+    };
+    struct BlasSpecies {
+        XMFLOAT4 sphere{};
+        uint32_t first{},count{};
+    };
+    std::vector<BlasVariant> blasVariants_;
+    std::vector<BlasSpecies> blasSpecies_;
+    Buffer blasInfos_,blasRefs_,blasAddresses_,blasSizes_,blasScratch_;
+    uint32_t* blasMetaMap_{};
+    uint32_t residentBlas_{},builtBlas_{};
+    VkDeviceSize blasAllocation_{};
+    void InitBlas(std::span<const Geometry>,std::span<const Group>,std::span<const Cluster>);
+    void RetireBlas(VkCommandBuffer);
+    void PublishBlas(VkCommandBuffer);
+    void MarkBlasRequests(std::span<uint32_t>,std::span<const uint32_t>);
+    void DestroyBlas();
     VkDeviceSize sourceVertexOffset_{},sourceIndexOffset_{};
     void* tableMap_{};
     void* frameMap_{};void* statusMap_{};
@@ -75,5 +99,10 @@ public:
     uint32_t BuiltClas()const{return builtClas_;}
     VkDeviceSize ClasAllocationBytes()const{return clasAllocation_;}
     VkDeviceAddress ClasAddressTable()const{return clasAddresses_.address;}
+    uint32_t ResidentBlas()const{return residentBlas_;}
+    uint32_t BuiltBlas()const{return builtBlas_;}
+    VkDeviceSize BlasAllocationBytes()const{return blasAllocation_;}
+    VkDeviceAddress BlasAddressTable()const{return blasAddresses_.address;}
+    VkBuffer BlasAssignments()const{return buffers_[13].buffer;}
 };
 }

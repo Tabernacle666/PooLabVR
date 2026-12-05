@@ -3,6 +3,7 @@
 #define FOREST_WRITABLE
 #include "forest_io.glsl"
 layout(local_size_x=128) in;
+shared uint localDemand[4];
 
 vec4 row(mat4 m,int i){return vec4(m[0][i],m[1][i],m[2][i],m[3][i]);}
 bool plane(vec4 p,vec4 s){return dot(p.xyz,s.xyz)+p.w>=-length(p.xyz)*s.w;}
@@ -30,8 +31,38 @@ void demand(uint group){
     // Deduplicate requests per group across every tree and both eyes.
     atomicOr(groupRequests[group],1u);
 }
+// NVIDIA BLAS caching: use the coarsest complete cut whose conservative
+// error bound is acceptable from either eye. No primary-frustum culling
+// here: trees outside the view can still contribute to ray visibility.
+void classifyBlas(uint id,Instance instance){
+    uint species=instance.data.x;
+    vec4 sphere=uintBitsToFloat(blasCache[species*2]);
+    uvec4 range=blasCache[species*2+1];
+    vec4 w=worldSphere(instance,sphere);
+    float p0=frame.eyes[0].w/max(length(w.xyz-frame.eyes[0].xyz)-w.w,0.04);
+    float p1=frame.eyes[1].w/max(length(w.xyz-frame.eyes[1].xyz)-w.w,0.04);
+    float scale=max(p0,p1)*instance.transform.z;
+    uint chosen=range.x;
+    uint desired=range.x+range.y-1;
+    uint offset=uint(frame.params.y)*2;
+    for(uint i=range.x;i<range.x+range.y;++i){
+        uvec4 variant=blasCache[offset+i];
+        if(variant.y!=0u)chosen=i;
+        if(uintBitsToFloat(variant.x)*scale<=frame.params.x){
+            desired=i;break;
+        }
+    }
+    instanceBlas[id]=chosen;
+    atomicMax(localDemand[species],desired+1u);
+}
 void main(){
+    uint lane=gl_LocalInvocationIndex;
+    if(lane<4u)localDemand[lane]=0u;
+    barrier();
     uint id=gl_GlobalInvocationID.x;
+    if(id<frame.counts.x)classifyBlas(id,instances[id]);
+    barrier();
+    if(lane<4u&&localDemand[lane]!=0u)atomicMax(speciesDemand[lane],localDemand[lane]);
     if(id>=frame.counts.x)return;
     Instance instance=instances[id];
     for(uint g=0;g<frame.counts.y;++g){
