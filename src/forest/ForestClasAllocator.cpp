@@ -19,15 +19,13 @@ void Renderer::InitClasAllocator(VkDeviceSize bytes,VkDeviceSize temporary){
     constexpr auto host=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     constexpr auto as=VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR;
     constexpr auto storage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-    clasArena_=Create(bytes+clasUnit_-1,as,local);
-    clasArenaAddress_=Align(clasArena_.address,clasUnit_);
-    clasAllocation_=clasArena_.allocated;
+    InitSparseClas(bytes);
     clasTemporary_=Create(temporary+clasProps_.clusterByteAlignment-1,as,local);
     clasTemporaryAddress_=Align(clasTemporary_.address,clasProps_.clusterByteAlignment);
-    clasRanges_=Create(8+VkDeviceSize(header_.groupCount)*8,storage|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,local);
-    clasStats_=Create(8,VK_BUFFER_USAGE_TRANSFER_DST_BIT,host);
+    clasRanges_=Create(16+VkDeviceSize(header_.groupCount)*8,storage|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,local);
+    clasStats_=Create(16,VK_BUFFER_USAGE_TRANSFER_DST_BIT,host);
     void* mapped{};Vk(vkMapMemory(device_,clasStats_.memory,0,VK_WHOLE_SIZE,0,&mapped),"CLAS allocator readback");clasStatsMap_=static_cast<const uint32_t*>(mapped);
-    std::memset(mapped,0,8);
+    std::memset(mapped,0,16);
     std::array<VkDescriptorSetLayoutBinding,3> bindings{};
     for(uint32_t i=0;i<bindings.size();++i)bindings[i]={i,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr};
     VkDescriptorSetLayoutCreateInfo lc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};lc.bindingCount=uint32_t(bindings.size());lc.pBindings=bindings.data();
@@ -57,7 +55,7 @@ void Renderer::InitClasAllocator(VkDeviceSize bytes,VkDeviceSize temporary){
 }
 void Renderer::AllocateClasGroup(VkCommandBuffer cmd,uint32_t g,bool release){
     const auto& group=clasGroups_[g].group;
-    AllocPush p{g,group.firstCluster,group.clusterCount,clasUnit_,clasArenaUnits_,header_.groupCount,release?1u:0u,0u,
+    AllocPush p{g,group.firstCluster,group.clusterCount,clasUnit_,clasEffectiveUnits_,header_.groupCount,release?1u:0u,0u,
         uint32_t(clasArenaAddress_),uint32_t(clasArenaAddress_>>32)};
     vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,clasAllocator_);
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,clasAllocatorLayout_,0,1,&clasAllocatorSet_,0,nullptr);
@@ -68,12 +66,12 @@ void Renderer::AllocateClasGroup(VkCommandBuffer cmd,uint32_t g,bool release){
 void Renderer::ReadClasAllocator(VkCommandBuffer cmd){
     Barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,
         VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT);
-    VkBufferCopy copy{0,0,8};vkCmdCopyBuffer(cmd,clasRanges_.buffer,clasStats_.buffer,1,&copy);
+    VkBufferCopy copy{0,0,16};vkCmdCopyBuffer(cmd,clasRanges_.buffer,clasStats_.buffer,1,&copy);
     Barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_HOST_READ_BIT);
 }
 void Renderer::CheckClasAllocator(){
-    clasUsedUnits_=clasStatsMap_[0];
-    if(clasStatsMap_[1]||clasUsedUnits_>clasArenaUnits_)Fail("CLAS GPU allocator invariant");
+    clasUsedUnits_=clasStatsMap_[0];clasHighWater_=clasStatsMap_[2];
+    if(clasStatsMap_[1]||clasUsedUnits_>clasHighWater_||clasHighWater_>clasEffectiveUnits_)Fail("CLAS GPU allocator invariant");
 }
 void Renderer::DestroyClasAllocator(){
     if(clasAllocator_)vkDestroyPipeline(device_,clasAllocator_,nullptr);
@@ -81,6 +79,6 @@ void Renderer::DestroyClasAllocator(){
     if(clasAllocatorPool_)vkDestroyDescriptorPool(device_,clasAllocatorPool_,nullptr);
     if(clasAllocatorSetLayout_)vkDestroyDescriptorSetLayout(device_,clasAllocatorSetLayout_,nullptr);
     if(clasStatsMap_)vkUnmapMemory(device_,clasStats_.memory);
-    Destroy(clasStats_);Destroy(clasRanges_);Destroy(clasTemporary_);Destroy(clasArena_);
+    Destroy(clasStats_);Destroy(clasRanges_);Destroy(clasTemporary_);DestroySparseClas();
 }
 }

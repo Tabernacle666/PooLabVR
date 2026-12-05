@@ -43,7 +43,7 @@ add_custom_target(OASISForestData DEPENDS "${FOREST_CACHE}")
 add_executable(OASIS WIN32
     src/app/main.cpp src/app/AppSession.cpp src/app/VrInputMapping.cpp
     src/core/InputMapping.cpp src/core/InputSystem.cpp
-    src/core/XR.cpp src/core/VulkanRenderer.cpp src/core/VulkanScreenshot.cpp src/core/ForestTelemetry.cpp src/forest/ForestRenderer.cpp src/forest/ForestClas.cpp src/forest/ForestClasAllocator.cpp src/forest/ForestBlas.cpp src/forest/ForestTlas.cpp src/forest/ForestHitStreaming.cpp)
+    src/core/XR.cpp src/core/VulkanRenderer.cpp src/core/VulkanScreenshot.cpp src/core/ForestTelemetry.cpp src/forest/ForestRenderer.cpp src/forest/ForestClas.cpp src/forest/ForestClasAllocator.cpp src/forest/ForestClasSparse.cpp src/forest/ForestBlas.cpp src/forest/ForestTlas.cpp src/forest/ForestHitStreaming.cpp)
 target_include_directories(OASIS PRIVATE src/app src/core src/forest "${cgltf_SOURCE_DIR}")
 target_compile_definitions(OASIS PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _WIN32_WINNT=0x0A00 KHRONOS_STATIC)
 target_compile_options(OASIS PRIVATE /W4 /utf-8 /permissive- /EHsc)

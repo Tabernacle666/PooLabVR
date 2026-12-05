@@ -29,7 +29,14 @@ class Renderer {
     Buffer clasInfos_,clasAddresses_,clasSizes_,clasScratch_;
     Buffer clasArena_,clasTemporary_,clasTemporaryAddresses_,clasRanges_,clasStats_;
     VkDeviceAddress clasArenaAddress_{},clasTemporaryAddress_{};
-    uint32_t clasUnit_{},clasArenaUnits_{},clasUsedUnits_{};
+    uint32_t clasUnit_{},clasArenaUnits_{},clasUsedUnits_{},clasEffectiveUnits_{},clasHighWater_{};
+    VkDeviceSize clasSparseAlignment_{},clasSparseLimit_{},clasSparseChunk_{},clasSparsePrefix_{};
+    uint32_t clasSparseMemoryType_{};
+    VkFence clasSparseFence_{};
+    std::vector<VkDeviceMemory> clasSparseMemory_;
+    void InitSparseClas(VkDeviceSize);
+    void EnsureClasBacking();
+    void DestroySparseClas();
     VkDescriptorSetLayout clasAllocatorSetLayout_{};
     VkDescriptorPool clasAllocatorPool_{};
     VkDescriptorSet clasAllocatorSet_{};
@@ -151,6 +158,7 @@ public:
     uint32_t BuiltClas()const{return builtClas_;}
     VkDeviceSize ClasAllocationBytes()const{return clasAllocation_;}
     VkDeviceSize ClasUsedBytes()const{return VkDeviceSize(clasUsedUnits_)*clasUnit_;}
+    VkDeviceSize ClasVirtualBytes()const{return VkDeviceSize(clasArenaUnits_)*clasUnit_;}
     VkDeviceAddress ClasAddressTable()const{return clasAddresses_.address;}
     uint32_t ResidentBlas()const{return residentBlas_;}
     uint32_t BuiltBlas()const{return builtBlas_;}

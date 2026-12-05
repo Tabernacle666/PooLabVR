@@ -67,7 +67,15 @@ void XR::InitializeSession(){
     std::vector<VkQueueFamilyProperties> queues(n);vkGetPhysicalDeviceQueueFamilyProperties(physical_,&n,queues.data());
     auto q=std::find_if(queues.begin(),queues.end(),[](auto& p){return p.queueCount&&((p.queueFlags&(VK_QUEUE_GRAPHICS_BIT|VK_QUEUE_COMPUTE_BIT))==(VK_QUEUE_GRAPHICS_BIT|VK_QUEUE_COMPUTE_BIT));});
     if(q==queues.end())Fail("Vulkan graphics queue unavailable");queueFamily_=uint32_t(q-queues.begin());
-    float priority=1.f;VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};qi.queueFamilyIndex=queueFamily_;qi.queueCount=1;qi.pQueuePriorities=&priority;
+    // Sparse binding may use the graphics queue or a dedicated family.
+    auto sq=q;
+    if(!(q->queueFlags&VK_QUEUE_SPARSE_BINDING_BIT))sq=std::find_if(queues.begin(),queues.end(),[](const auto& p){return p.queueCount&&(p.queueFlags&VK_QUEUE_SPARSE_BINDING_BIT);});
+    if(sq==queues.end())Fail("Vulkan sparse binding queue unavailable");
+    sparseQueueFamily_=uint32_t(sq-queues.begin());
+    float priority=1.f;
+    VkDeviceQueueCreateInfo qi[2]{};
+    qi[0]={VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};qi[0].queueFamilyIndex=queueFamily_;qi[0].queueCount=1;qi[0].pQueuePriorities=&priority;
+    qi[1]=qi[0];qi[1].queueFamilyIndex=sparseQueueFamily_;
     uint32_t extensionCount=0;Vk(vkEnumerateDeviceExtensionProperties(physical_,nullptr,&extensionCount,nullptr),"Vulkan device extensions");
     std::vector<VkExtensionProperties> extensions(extensionCount);
     Vk(vkEnumerateDeviceExtensionProperties(physical_,nullptr,&extensionCount,extensions.data()),"Vulkan device extensions");
@@ -88,7 +96,7 @@ void XR::InitializeSession(){
     bda.pNext=&as;as.pNext=&clas;clas.pNext=&ray;ray.pNext=&ptlas;
     VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};features.pNext=&bda;
     vkGetPhysicalDeviceFeatures2(physical_,&features);
-    if(!bda.bufferDeviceAddress||!as.accelerationStructure||!clas.clusterAccelerationStructure||!ray.rayQuery||!ptlas.partitionedAccelerationStructure||!features.features.shaderInt64||!features.features.fragmentStoresAndAtomics)
+    if(!bda.bufferDeviceAddress||!as.accelerationStructure||!clas.clusterAccelerationStructure||!ray.rayQuery||!ptlas.partitionedAccelerationStructure||!features.features.shaderInt64||!features.features.fragmentStoresAndAtomics||!features.features.sparseBinding||!features.features.sparseResidencyBuffer)
         Fail("Required Vulkan cluster acceleration structure/ray query features unavailable");
     bda={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES};
     as={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
@@ -97,13 +105,14 @@ void XR::InitializeSession(){
     ptlas={VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PARTITIONED_ACCELERATION_STRUCTURE_FEATURES_NV};
     bda.pNext=&as;as.pNext=&clas;clas.pNext=&ray;ray.pNext=&ptlas;
     bda.bufferDeviceAddress=VK_TRUE;as.accelerationStructure=VK_TRUE;clas.clusterAccelerationStructure=VK_TRUE;ray.rayQuery=VK_TRUE;ptlas.partitionedAccelerationStructure=VK_TRUE;
-    VkPhysicalDeviceFeatures enabled{};enabled.shaderInt64=VK_TRUE;enabled.fragmentStoresAndAtomics=VK_TRUE;
-    VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};di.queueCreateInfoCount=1;di.pQueueCreateInfos=&qi;
+    VkPhysicalDeviceFeatures enabled{};enabled.shaderInt64=VK_TRUE;enabled.fragmentStoresAndAtomics=VK_TRUE;enabled.sparseBinding=VK_TRUE;enabled.sparseResidencyBuffer=VK_TRUE;
+    VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};di.queueCreateInfoCount=sparseQueueFamily_==queueFamily_?1u:2u;di.pQueueCreateInfos=qi;
     di.pNext=&bda;di.pEnabledFeatures=&enabled;di.enabledExtensionCount=uint32_t(sizeof(required)/sizeof(required[0]));di.ppEnabledExtensionNames=required;
     XrVulkanDeviceCreateInfoKHR xd{XR_TYPE_VULKAN_DEVICE_CREATE_INFO_KHR};xd.systemId=system_;xd.pfnGetInstanceProcAddr=vkGetInstanceProcAddr;
     xd.vulkanPhysicalDevice=physical_;xd.vulkanCreateInfo=&di;
     Xr(Proc<PFN_xrCreateVulkanDeviceKHR>(instance_,"xrCreateVulkanDeviceKHR")(instance_,&xd,&device_,&vr),"xrCreateVulkanDeviceKHR");Vk(vr,"vkCreateDevice");
     vkGetDeviceQueue(device_,queueFamily_,0,&queue_);
+    vkGetDeviceQueue(device_,sparseQueueFamily_,0,&sparseQueue_);
     XrGraphicsBindingVulkan2KHR binding{XR_TYPE_GRAPHICS_BINDING_VULKAN2_KHR};
     binding.instance=vkInstance_;binding.physicalDevice=physical_;binding.device=device_;binding.queueFamilyIndex=queueFamily_;binding.queueIndex=0;
     XrSessionCreateInfo c{XR_TYPE_SESSION_CREATE_INFO};c.next=&binding;c.systemId=system_;

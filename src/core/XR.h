@@ -39,7 +39,7 @@ class XR {
     std::vector<SuggestedProfile> suggestedProfiles_;
     XrSwapchain color_{},depth_{};
     std::vector<XrSwapchainImageVulkan2KHR> colors_,depths_;
-    VkInstance vkInstance_{};VkPhysicalDevice physical_{};VkDevice device_{};VkQueue queue_{};uint32_t queueFamily_{};
+    VkInstance vkInstance_{};VkPhysicalDevice physical_{};VkDevice device_{};VkQueue queue_{},sparseQueue_{};uint32_t queueFamily_{},sparseQueueFamily_{};
     VkFormat format_{VK_FORMAT_UNDEFINED},depthFormat_{VK_FORMAT_UNDEFINED};
     XrViewConfigurationType viewConfigurationType_{XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO};
     XrSessionState state_{XR_SESSION_STATE_UNKNOWN};
@@ -68,6 +68,7 @@ public:
     bool Running()const{return running_;}bool ExitRequested()const{return exit_;}
     VkDevice Device()const{return device_;}VkPhysicalDevice PhysicalDevice()const{return physical_;}
     VkQueue Queue()const{return queue_;}uint32_t QueueFamily()const{return queueFamily_;}
+    VkQueue SparseQueue()const{return sparseQueue_;}
     const auto& Colors()const{return colors_;}const auto& Depths()const{return depths_;}
     VkFormat Format()const{return format_;}VkFormat DepthFormat()const{return depthFormat_;}
     uint32_t Width()const{return width_;}uint32_t Height()const{return height_;}uint32_t ViewCount()const{return viewCount_;}

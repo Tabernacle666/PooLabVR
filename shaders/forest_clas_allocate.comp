@@ -7,7 +7,7 @@
 layout(local_size_x=1) in;
 layout(set=0,binding=0,std430) readonly buffer Sizes {uint sizes[];};
 layout(set=0,binding=1,std430) writeonly buffer Addresses {uint64_t addresses[];};
-layout(set=0,binding=2,std430) buffer Ranges {uint used;uint failure;uvec2 ranges[];} arena;
+layout(set=0,binding=2,std430) buffer Ranges {uint used;uint failure;uint highWater;uint reserved;uvec2 ranges[];} arena;
 layout(push_constant) uniform Parameters {
     uint group;uint first;uint count;uint unitBytes;uint capacity;uint groups;uint release;uint pad;
     uvec2 base;
@@ -17,7 +17,12 @@ void main(){
     uvec2 prior=arena.ranges[pc.group];
     if(pc.release!=0u){
         if(prior.y==0u){arena.failure=1u;return;}
-        arena.used-=prior.y;arena.ranges[pc.group]=uvec2(0);return;
+        arena.used-=prior.y;arena.ranges[pc.group]=uvec2(0);
+        if(prior.x+prior.y==arena.highWater){
+            uint end=0u;for(uint i=0u;i<pc.groups;++i)end=max(end,arena.ranges[i].x+arena.ranges[i].y);
+            arena.highWater=end;
+        }
+        return;
     }
     if(prior.y!=0u){arena.failure=2u;return;}
     uint needed=0u;
@@ -35,6 +40,7 @@ void main(){
         }
         if(next==candidate){
             arena.ranges[pc.group]=uvec2(candidate,needed);arena.used+=needed;
+            arena.highWater=max(arena.highWater,candidate+needed);
             uint64_t base=uint64_t(pc.base.x)|(uint64_t(pc.base.y)<<32);
             for(uint j=0u;j<pc.count;++j){
                 addresses[pc.first+j]=base+uint64_t(candidate)*uint64_t(pc.unitBytes);

@@ -182,10 +182,11 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
     vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,0,0,nullptr,0,nullptr,1,&transition);
     Barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
         VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT);
+    ReadClasAllocator(cmd);
     Vk(vkEndCommandBuffer(cmd),"Forest upload end");
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;
     Vk(vkQueueSubmit(xr_.Queue(),1,&submit,fence),"Forest upload submit");
-    Vk(vkWaitForFences(device_,1,&fence,VK_TRUE,UINT64_MAX),"Forest upload complete");Destroy(staging);Destroy(partitionUpload_);
+    Vk(vkWaitForFences(device_,1,&fence,VK_TRUE,UINT64_MAX),"Forest upload complete");CheckClasAllocator();Destroy(staging);Destroy(partitionUpload_);
 }
 void Renderer::PublishResidency(VkCommandBuffer cmd){
     builtClas_=builtBlas_=builtMerged_=0;
@@ -193,6 +194,7 @@ void Renderer::PublishResidency(VkCommandBuffer cmd){
         for(auto g:freeClasGroups_)AllocateClasGroup(cmd,g,true);
         freeClasGroups_.clear();return;
     }
+    EnsureClasBacking(); // previous render fence has completed; bind only new pages
     RetireBlas(cmd); // retire references before releasing any CLAS
     // Transfers and table publication occur in the same submission. Neither
     // eye nor the traversal can observe a partially uploaded group.

@@ -95,8 +95,9 @@ void Renderer::InitClas(std::span<const Geometry> geometries,std::span<const Gro
     clasSizes_=Create(VkDeviceSize(clusters.size())*sizeof(uint32_t),tableUsage,local);
     clasScratch_=Create(std::max<VkDeviceSize>(1,maxScratch)+clasProps_.clusterScratchByteAlignment-1,address|storage,local);
     clasTemporaryAddresses_=Create(clasAddresses_.size,tableUsage,local);
-    // Fixed backing in this stage, not sparse yet. A free gap is guaranteed
-    // even under worst-case fragmentation: at most N occupied group ranges
+    // Virtual address capacity only; physical backing grows on demand.
+    // A free gap at full capacity is guaranteed even under worst-case
+    // fragmentation: at most N occupied group ranges
     // and N+1 gaps. Include all groups (including fence-retired groups).
     // If all gaps were smaller than the largest possible request, their
     // total would be smaller than this reserved fragmentation allowance.
