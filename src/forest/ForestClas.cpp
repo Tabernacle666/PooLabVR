@@ -21,7 +21,7 @@ void Sync(VkCommandBuffer cmd,VkPipelineStageFlags src,VkPipelineStageFlags dst,
     VkMemoryBarrier m{VK_STRUCTURE_TYPE_MEMORY_BARRIER};m.srcAccessMask=from;m.dstAccessMask=to;
     vkCmdPipelineBarrier(cmd,src,dst,0,1,&m,0,nullptr,0,nullptr);
 }
-VkClusterAccelerationStructureInputInfoNV Input(const VkClusterAccelerationStructureTriangleClusterInputNV& triangles,uint32_t count){
+VkClusterAccelerationStructureInputInfoNV Input(VkClusterAccelerationStructureTriangleClusterInputNV& triangles,uint32_t count){
     VkClusterAccelerationStructureInputInfoNV info{VK_STRUCTURE_TYPE_CLUSTER_ACCELERATION_STRUCTURE_INPUT_INFO_NV};
     info.maxAccelerationStructureCount=count;
     info.flags=VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
