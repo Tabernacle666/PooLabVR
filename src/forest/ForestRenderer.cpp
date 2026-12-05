@@ -1,6 +1,5 @@
 #include "ForestRenderer.h"
 #include "VulkanRenderer.h"
-#include "OasisCampus.h"
 #include <fstream>
 #include <limits>
 #include <cstring>
@@ -22,8 +21,8 @@ void Barrier(VkCommandBuffer cmd,VkPipelineStageFlags src,VkPipelineStageFlags d
     vkCmdPipelineBarrier(cmd,src,dst,0,1,&b,0,nullptr,0,nullptr);
 }
 }
-Renderer::Renderer(XR& xr,VkRenderPass pass,VkCommandPool pool,VkCommandBuffer cmd,VkFence fence):xr_(xr),device_(xr.Device()){
-    Upload(pool,cmd,fence);CreateDescriptors();CreatePipelines(pass);
+Renderer::Renderer(XR& xr,VkRenderPass pass,VkCommandPool pool,VkCommandBuffer cmd,VkFence fence,bool night):xr_(xr),device_(xr.Device()){
+    Upload(pool,cmd,fence);CreateDescriptors();CreatePipelines(pass,night);
 }
 uint32_t Renderer::MemoryType(uint32_t bits,VkMemoryPropertyFlags flags)const{
     VkPhysicalDeviceMemoryProperties props{};vkGetPhysicalDeviceMemoryProperties(xr_.PhysicalDevice(),&props);
@@ -74,8 +73,8 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
     };
     VkDeviceSize textureOffset=sizeof(Header);for(auto n:sizes)textureOffset+=n;
     VkDeviceSize layerSize=0;for(uint32_t dim=header_.textureSize;dim;dim/=2)layerSize+=VkDeviceSize(dim)*dim*4;
-    const uint32_t textureLayers=header_.geometryCount+1; // The last layer is the ground.
-    if(textureOffset+layerSize*textureLayers!=bytes.size())Fail("Forest cache length mismatch");
+    const uint32_t textureLayers=header_.textureLayers;
+    if(textureLayers<=header_.geometryCount||textureOffset+layerSize*textureLayers!=bytes.size())Fail("Forest cache length mismatch");
     VkPhysicalDeviceProperties props{};vkGetPhysicalDeviceProperties(xr_.PhysicalDevice(),&props);
     if(textureLayers>props.limits.maxImageArrayLayers||(header_.instanceCount+127u)/128u>props.limits.maxComputeWorkGroupCount[0])Fail("Forest device dimensions");
     // Parse the small DAG metadata before allocating the resident storage.
@@ -251,12 +250,9 @@ void Renderer::CreateDescriptors(){
     writes[10]={VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};writes[10].dstSet=set_;writes[10].dstBinding=10;writes[10].descriptorCount=1;
     writes[10].descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;writes[10].pImageInfo=&image;
     vkUpdateDescriptorSets(device_,uint32_t(writes.size()),writes.data(),0,nullptr);
-    const VkPushConstantRange pushes[]={
-        {VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(uint32_t)},
-        {VK_SHADER_STAGE_COMPUTE_BIT,4,sizeof(float)}
-    };
+    const VkPushConstantRange push{VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(uint32_t)};
     VkPipelineLayoutCreateInfo layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};layout.setLayoutCount=1;layout.pSetLayouts=&setLayout_;
-    layout.pushConstantRangeCount=uint32_t(std::size(pushes));layout.pPushConstantRanges=pushes;
+    layout.pushConstantRangeCount=1;layout.pPushConstantRanges=&push;
     Vk(vkCreatePipelineLayout(device_,&layout,nullptr,&layout_),"Forest pipeline layout");
 }
 VkShaderModule Renderer::Shader(const wchar_t* path){
@@ -273,7 +269,7 @@ VkPipeline Renderer::Compute(const wchar_t* path){
     VkPipeline pipeline{};Vk(vkCreateComputePipelines(device_,VK_NULL_HANDLE,1,&c,nullptr,&pipeline),"Forest compute pipeline");
     vkDestroyShaderModule(device_,module,nullptr);return pipeline;
 }
-void Renderer::CreatePipelines(VkRenderPass pass){
+void Renderer::CreatePipelines(VkRenderPass pass,bool night){
     hitPropagate_=Compute(L"shaders/forest_hit_propagate.comp.spv");hitResolve_=Compute(L"shaders/forest_hit_resolve.comp.spv");
     partitionSetup_=Compute(L"shaders/forest_partition_setup.comp.spv");partitionAggregate_=Compute(L"shaders/forest_partition_aggregate.comp.spv");
     select_=Compute(L"shaders/forest_select.comp.spv");assign_=Compute(L"shaders/forest_assign_blas.comp.spv");ptlasFinalize_=Compute(L"shaders/forest_ptlas_finalize.comp.spv");
@@ -282,6 +278,10 @@ void Renderer::CreatePipelines(VkRenderPass pass){
     stages[0].sType=stages[1].sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     stages[0].stage=VK_SHADER_STAGE_VERTEX_BIT;stages[0].module=vertex;stages[0].pName="main";
     stages[1].stage=VK_SHADER_STAGE_FRAGMENT_BIT;stages[1].module=fragment;stages[1].pName="main";
+    const uint32_t nightValue=night;
+    const VkSpecializationMapEntry entry{0,0,sizeof(nightValue)};
+    const VkSpecializationInfo specialization{1,&entry,sizeof(nightValue),&nightValue};
+    stages[1].pSpecializationInfo=&specialization;
     const VkViewport viewport{0,0,float(xr_.Width()),float(xr_.Height()),0,1};
     const VkRect2D scissor{{0,0},{xr_.Width(),xr_.Height()}};
     VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};vp.viewportCount=1;vp.pViewports=&viewport;vp.scissorCount=1;vp.pScissors=&scissor;
@@ -297,24 +297,22 @@ void Renderer::CreatePipelines(VkRenderPass pass){
     Vk(vkCreateGraphicsPipelines(device_,VK_NULL_HANDLE,1,&c,nullptr,&draw_),"Forest primary ray query pipeline");
     vkDestroyShaderModule(device_,vertex,nullptr);vkDestroyShaderModule(device_,fragment,nullptr);
 }
-void Renderer::Update(const XRFrame& frame,bool reclassify,bool curved,CycleLight light,XMFLOAT4 lamp,XMFLOAT4 bikeLamp,XMFLOAT4 bikeAxis,XMFLOAT4 fogLayer,XMFLOAT4 fogTint,XMFLOAT4 atcLamp,XMFLOAT4 atcAxis,const ShuttleLights& shuttle){
+void Renderer::Update(const XRFrame& frame,bool blasChanged){
     Frame f{};
     for(uint32_t i=0;i<2;++i){f.vp[i]=frame.vp[i];f.eyes[i]=frame.eyePixels[i];}
     f.counts[0]=header_.instanceCount;f.counts[1]=header_.geometryCount;f.counts[2]=uint32_t(blasVariants_.size());
     f.params[0]=2.f; f.params[1]=float(header_.speciesCount);f.params[2]=frame.input.farClipMeters; // projected error in pixels; a quality setting, not a distance ring.
     f.counts[3]=ptlasBuilt_?0u:1u;
-    const auto address=tlasAddress_[curved];
-    f.ptlas[0]=uint32_t(address);f.ptlas[1]=uint32_t(address>>32);
-    f.ground[0]=curved?Campus::EarthCurvature:0.f;
-    f.ground[1]=light.daylight;f.ground[2]=light.moonlight;f.lamp=lamp;f.bikeLamp=bikeLamp;f.bikeAxis=bikeAxis;f.fogLayer=fogLayer;f.fogTint=fogTint;f.atcLamp=atcLamp;f.atcAxis=atcAxis;f.shuttle=shuttle;
+    f.ptlas[0]=uint32_t(tlasAddress_);f.ptlas[1]=uint32_t(tlasAddress_>>32);
     f.ptlas[2]=partitionCount_;f.ptlas[3]=++partitionFrame_;
-    // A resumed view must be reclassified even when its BLAS are still valid.
-    f.params[3]=(!ptlasBuilt_||reclassify)?1.f:0.f;
+    // Invalidate only when the set of assignable BLAS or an address changed.
+    // Raw feedback can change without changing the rendered cuts.
+    f.params[3]=(!ptlasBuilt_||blasChanged)?1.f:0.f;
     std::memcpy(frameMap_,&f,sizeof(f));
 }
-void Renderer::Select(VkCommandBuffer cmd,const XRFrame& frame,bool refreshView,bool curved,CycleLight light,XMFLOAT4 lamp,XMFLOAT4 bikeLamp,XMFLOAT4 bikeAxis,XMFLOAT4 fogLayer,XMFLOAT4 fogTint,XMFLOAT4 atcLamp,XMFLOAT4 atcAxis,const ShuttleLights& shuttle){
+void Renderer::Select(VkCommandBuffer cmd,const XRFrame& frame,bool forceClassification){
     const bool blasChanged=PublishResidency(cmd);
-    Update(frame,blasChanged||refreshView,curved,light,lamp,bikeLamp,bikeAxis,fogLayer,fogTint,atcLamp,atcAxis,shuttle);
+    Update(frame,blasChanged||forceClassification);
     vkCmdFillBuffer(cmd,buffers_[8].buffer,0,sizeof(Status),0);
     vkCmdFillBuffer(cmd,buffers_[14].buffer,0,VK_WHOLE_SIZE,0);
     vkCmdFillBuffer(cmd,mergeDemand_.buffer,0,VK_WHOLE_SIZE,0);
@@ -349,23 +347,10 @@ void Renderer::Select(VkCommandBuffer cmd,const XRFrame& frame,bool refreshView,
     vkCmdUpdateBuffer(cmd,ptlasOps_.buffer,0,sizeof(ops),&ops);
     Barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
     vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,assign_);
-    constexpr float flat=0.f;
-    vkCmdPushConstants(cmd,layout_,VK_SHADER_STAGE_COMPUTE_BIT,4,sizeof(flat),&flat);
     vkCmdDispatchIndirect(cmd,partitionDispatch_.buffer,0);
     Barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
     vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,ptlasFinalize_);vkCmdDispatch(cmd,1,1,1);
-    BuildTlas(cmd,false);
-    if(!ptlasBuilt_){
-        // Reuse the initial instance buffer once the flat build has read it.
-        Barrier(cmd,VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-            VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR|VK_ACCESS_INDIRECT_COMMAND_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_SHADER_WRITE_BIT);
-        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,assign_);
-        vkCmdPushConstants(cmd,layout_,VK_SHADER_STAGE_COMPUTE_BIT,4,sizeof(float),&Campus::EarthCurvature);
-        vkCmdDispatchIndirect(cmd,partitionDispatch_.buffer,0);
-    }
-    // Both PTLAS share the same selected BLAS and the compact update arguments.
-    BuildTlas(cmd,true);
-    ptlasBuilt_=true;
+    BuildTlas(cmd);
 }
 void Renderer::Draw(VkCommandBuffer cmd,uint32_t eye){
     vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,draw_);
@@ -418,7 +403,7 @@ void Renderer::CheckStatus(){
 }
 VkDeviceSize Renderer::ResidentBytes()const{
     VkDeviceSize bytes=imageAllocation_+clasAllocation_+clasAddresses_.allocated+clasSizes_.allocated+clasScratch_.allocated+
-        blasAllocation_+blasRefs_.allocated+blasAddresses_.allocated+blasSizes_.allocated+blasScratch_.allocated+tlasStorage_[0].allocated+tlasStorage_[1].allocated+tlasScratch_.allocated+previousBlas_.allocated+ptlasOps_.allocated+mergeDemand_.allocated;
+        blasAllocation_+blasRefs_.allocated+blasAddresses_.allocated+blasSizes_.allocated+blasScratch_.allocated+tlasStorage_.allocated+tlasScratch_.allocated+previousBlas_.allocated+ptlasOps_.allocated+mergeDemand_.allocated;
     for(uint32_t i=0;i<buffers_.size();++i)if(i!=9)bytes+=buffers_[i].allocated;
     bytes+=clasTemporary_.allocated+clasTemporaryAddresses_.allocated+clasRanges_.allocated+clasGaps_.allocated+partitionData_.allocated+activeBlocks_.allocated+partitionDispatch_.allocated+hitSamples_.allocated+hitHistory_.allocated+hitLinks_.allocated+hitDemand_.allocated;
     for(const auto& b:retiredBlas_)bytes+=b.allocated;return bytes;

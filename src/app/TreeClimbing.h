@@ -44,7 +44,7 @@ class TreeClimbing {
     Pose lastRaw_{};
     float goalY_{},pitch_{},roll_{},fallSpeed_{};
     XMFLOAT3 goalXZ_{},traverseDirection_{};
-    bool active_{},falling_{},rebase_{},curved_{};
+    bool active_{},falling_{},rebase_{};
     double lastTime_{};
     static XMFLOAT3 Cross3(XMFLOAT3 a,XMFLOAT3 b){
         XMFLOAT3 r;XMStoreFloat3(&r,XMVector3Cross(XMLoadFloat3(&a),XMLoadFloat3(&b)));return r;
@@ -53,7 +53,7 @@ class TreeClimbing {
         const auto instance=Forest::TreeById(id);
         if(!instance)return {};
         const auto& model=canopy_.assemblies[instance->species];
-        return Tree{&model,Forest::TreePose(*instance,curved_),instance->scale,model.bound*instance->scale};
+        return Tree{&model,Forest::TreePose(*instance),instance->scale,model.bound*instance->scale};
     }
     static void Place(Grip& g,const Tree& t){
         g.point=Transform(Scale(g.local,t.scale),t.pose);
@@ -170,7 +170,7 @@ class TreeClimbing {
         XMStoreFloat4x4(&neutral_,XMLoadFloat4x4(&neutral_)*XMMatrixTranslation(d.x,d.y,d.z));
     }
     void Bounds(XMFLOAT3 body,float& lo,float& hi)const{
-        lo=Campus::GroundY(body.x,body.z,curved_)+ProneEye;hi=1.e8f;
+        lo=ProneEye;hi=1.e8f;
         for(const auto& g:grips_)if(g){
             const float dx=g->point.x-body.x,dz=g->point.z-body.z;
             const float remaining=g->reach*g->reach-dx*dx-dz*dz;
@@ -350,8 +350,6 @@ public:
     bool Previewing()const{return previews_[0].has_value()||previews_[1].has_value();}
     void ClearPreview(){previews_={};gripTravel_={};previousHands_={};nextSearch_={};}
     void ReleaseForRespawn(){grips_={};ClearPreview();active_=falling_=rebase_=false;lastTime_=0.;lastTree_=0;pitch_=roll_=fallSpeed_=0.f;cameraProtected_=false;safeCamera_.reset();cameraWood_.clear();}
-    void SetCurvature(bool curved){curved_=curved;}
-    unsigned GripMask()const{return unsigned(grips_[0].has_value())|(unsigned(grips_[1].has_value())<<1);}
     bool Active()const{return active_;}
     void TrackingChanged(bool unknown){
         for(auto& g:grips_)if(g)g->sampled=false;
@@ -557,9 +555,8 @@ public:
             pitch_=std::lerp(pitch_,0.f,alpha);roll_=std::lerp(roll_,0.f,alpha);
             fallSpeed_+=9.81f*dt;
             auto next=body_;next.y-=fallSpeed_*dt;
-            const float floor=Campus::GroundY(next.x,next.z,curved_)+ProneEye;
-            if(next.y<=floor){
-                next.y=floor;MoveBody(next);
+            if(next.y<=ProneEye){
+                next.y=ProneEye;MoveBody(next);
                 pitch_=roll_=0.f;active_=falling_=false;grips_={};ClearPreview();lastTime_=0.;
                 Publish(raw,out);return Result::Landed;
             }

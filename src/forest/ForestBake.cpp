@@ -2,7 +2,7 @@
 // NVIDIA sample fork: 5da505b45074243de8656f8f05ae63b64cec2211, MIT header retained.
 #include "ForestCanopy.h"
 #define CGLTF_IMPLEMENTATION
-#include <cgltf.h>
+#include "PropSurface.h"
 #include <meshoptimizer.h>
 #include <cassert>
 #define CLUSTERLOD_IMPLEMENTATION
@@ -80,7 +80,7 @@ std::vector<uint8_t> Texture(const cgltf_material* mat){
     return pixels;
 }
 void StoreTexture(Data& data,const Source& s){
-    auto level=s.pixels;Check(level.size()==TextureSize*TextureSize*4,"surface texture missing");
+    auto level=s.pixels;Check(level.size()==TextureSize*TextureSize*4,"tree texture missing");
     float coverage=0;
     if(s.alphaMask){
         for(size_t i=3;i<level.size();i+=4)coverage+=level[i]>=s.alphaCutoff*255.f?1.f:0.f;
@@ -218,6 +218,24 @@ void Build(Data& data,Source source,uint32_t species){
     float extent2=0;for(int d=0;d<3;++d){geo.center[d]=(lo[d]+hi[d])*.5f;const float e=(hi[d]-lo[d])*.5f;extent2+=e*e;}
     geo.radius=std::sqrt(extent2);StoreTexture(data,source);data.geometry.push_back(geo);
 }
+uint32_t BakeTargetTextures(Data& data,const std::filesystem::path& path){
+    const auto bytes=Read(path);
+    cgltf_options options{};
+    cgltf_data* raw{};
+    Check(cgltf_parse(&options,bytes.data(),bytes.size(),&raw)==cgltf_result_success,"target GLB parse");
+    std::unique_ptr<cgltf_data,decltype(&cgltf_free)> model(raw,cgltf_free);
+    Check(cgltf_load_buffers(&options,model.get(),nullptr)==cgltf_result_success,"target GLB buffers");
+    uint32_t count=0;
+    for(size_t m=0;m<model->materials_count;++m){
+        const auto& material=model->materials[m];
+        if(!OASIS::HasEmbeddedBaseColor(material))continue;
+        Source source;
+        source.pixels=Texture(&material);
+        StoreTexture(data,source);
+        ++count;
+    }
+    return count;
+}
 void Populate(Data& data){
     data.instances.reserve(size_t(CellsPerSide)*CellsPerSide);
     for(int z=0;z<CellsPerSide;++z)for(int x=0;x<CellsPerSide;++x)
@@ -227,7 +245,7 @@ void Populate(Data& data){
 }
 int main(int argc,char** argv){
     try{
-        Check(argc==5,"usage: ForestBake output.clod fir.glb spruce.glb maple.glb");
+        Check(argc==7,"usage: ForestBake output.clod fir.glb spruce.glb maple.glb lamp.glb hydrant.glb");
         Hr(CoInitializeEx(nullptr,COINIT_MULTITHREADED),"COM initialize");
         Hr(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)),"WIC factory");
         Data data;
@@ -246,10 +264,12 @@ int main(int argc,char** argv){
         Source ground;
         ground.pixels=GroundAtlas(TextureSize);
         StoreTexture(data,ground);
+        uint32_t textureLayers=U(data.geometry.size())+1;
+        for(int i=5;i<argc;++i)textureLayers+=BakeTargetTextures(data,argv[i]);
         Populate(data);
         Header header;header.geometryCount=U(data.geometry.size());header.groupCount=U(data.groups.size());
         header.clusterCount=U(data.clusters.size());header.nodeCount=U(data.nodes.size());
-        header.vertexCount=U(data.vertices.size());header.indexCount=U(data.indices.size());header.instanceCount=U(data.instances.size());header.speciesCount=SpeciesCount;header.textureSize=TextureSize;header.mipCount=MipCount;
+        header.vertexCount=U(data.vertices.size());header.indexCount=U(data.indices.size());header.instanceCount=U(data.instances.size());header.speciesCount=SpeciesCount;header.textureSize=TextureSize;header.mipCount=MipCount;header.textureLayers=textureLayers;
         Check(header.groupCount&&header.clusterCount&&header.instanceCount,"forest payload empty");
         const std::filesystem::path target(argv[1]);auto temp=target;temp+=".tmp";
         std::ofstream f(temp,std::ios::binary|std::ios::trunc);Check(bool(f),"forest cache open");

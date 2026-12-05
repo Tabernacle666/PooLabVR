@@ -12,13 +12,11 @@ layout(set=0,binding=14,std430) readonly buffer BlasAssignments {uint instanceBl
 layout(set=0,binding=16,std430) readonly buffer BlasAddresses {uvec2 blasAddresses[];};
 layout(set=0,binding=17,std430) buffer Previous {uvec2 previousBlas[];};
 layout(set=0,binding=18,std430) buffer Operation {uint opType;uint argCount;uvec2 address;uvec2 stride;uint opCount;uint pad;} op;
-layout(push_constant) uniform InitialGround { layout(offset=4) float coefficient; } initialGround;
 shared uint localCount,base;
 void writeInitial(uint id,Instance i,uvec2 blas){
     float scale=i.transform.z,c=cos(i.transform.w)*scale,s=sin(i.transform.w)*scale;
     uint b=id*26u;
-    float y=groundY(i,initialGround.coefficient);
-    uvec4 r0=floatBitsToUint(vec4(c,0,s,i.transform.x)),r1=floatBitsToUint(vec4(0,scale,0,y)),r2=floatBitsToUint(vec4(-s,0,c,i.transform.y));
+    uvec4 r0=floatBitsToUint(vec4(c,0,s,i.transform.x)),r1=floatBitsToUint(vec4(0,scale,0,0)),r2=floatBitsToUint(vec4(-s,0,c,i.transform.y));
     for(uint j=0;j<4;++j){args[b+j]=r0[j];args[b+4u+j]=r1[j];args[b+8u+j]=r2[j];}
     // Transform the baked box covering every cut of this species using the
     // same coefficients stored in the PTLAS instance transform.
@@ -27,7 +25,7 @@ void writeInitial(uint id,Instance i,uvec2 blas){
     vec3 localHi=uintBitsToFloat(blasCache[bounds+1u]).xyz;
     vec3 center=(localLo+localHi)*0.5,halfSize=(localHi-localLo)*0.5;
     vec3 worldCenter=vec3(dot(vec2(c,s),center.xz)+i.transform.x,
-                          center.y*scale+y,dot(vec2(-s,c),center.xz)+i.transform.y);
+                          center.y*scale,dot(vec2(-s,c),center.xz)+i.transform.y);
     vec3 extent=vec3(dot(abs(vec2(c,s)),halfSize.xz),scale*halfSize.y,
                      dot(abs(vec2(s,c)),halfSize.xz))+0.02;
     uvec3 lo=floatBitsToUint(worldCenter-extent),hi=floatBitsToUint(worldCenter+extent);

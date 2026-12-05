@@ -139,13 +139,11 @@ void XR::SuggestProfile(const char* profile,uint32_t){
         add("thumbstick_click",hand,"/input/thumbstick/click");
         add("grip_pose",hand,"/input/grip/pose");
         add("squeeze",hand,"/input/squeeze/value");
-        add("haptic",hand,"/output/haptic");
     }
     add("primary_click",0,"/input/x/click");
     add("primary_click",1,"/input/a/click");
-    add("trigger_value",0,"/input/trigger/value");
-    add("secondary_click",1,"/input/b/click");
     add("trigger_value",1,"/input/trigger/value");
+    add("aim_pose",1,"/input/aim/pose");
     add("secondary_click",0,"/input/y/click");
     add("menu_click",0,"/input/menu/click");
     XrInteractionProfileSuggestedBinding suggested{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
@@ -153,18 +151,6 @@ void XR::SuggestProfile(const char* profile,uint32_t){
     const auto result=xrSuggestInteractionProfileBindings(instance_,&suggested);
     if(result==XR_ERROR_PATH_UNSUPPORTED)return;
     Xr(result,"xrSuggestInteractionProfileBindings");suggestedProfiles_.push_back({profile,std::move(available)});
-}
-void XR::Pulse(uint32_t hand,float amplitude,XrDuration duration){
-    const auto id=inputSystem_->FindPhysicalControl("haptic");
-    if(!id||hand>=hands_.size())return;
-    XrHapticActionInfo action{XR_TYPE_HAPTIC_ACTION_INFO};
-    action.action=physicalActions_[id.value];action.subactionPath=hands_[hand];
-    XrHapticVibration vibration{XR_TYPE_HAPTIC_VIBRATION};
-    vibration.duration=duration;vibration.frequency=XR_FREQUENCY_UNSPECIFIED;
-    vibration.amplitude=std::clamp(amplitude,0.f,1.f);
-    const auto result=xrApplyHapticFeedback(session_,&action,reinterpret_cast<const XrHapticBaseHeader*>(&vibration));
-    if(result!=XR_SUCCESS&&result!=XR_SESSION_NOT_FOCUSED&&result!=XR_ERROR_PATH_UNSUPPORTED)
-        OutputDebugStringA("OASIS: OpenXR haptic output rejected\n");
 }
 void XR::Actions(){if(!inputSystem_)Fail("InputSystem is required before OpenXR actions");if(!inputSystem_->PhysicalControlsFrozen())Fail("Physical input registry must be frozen before OpenXR action creation");const uint32_t expectedPhysicalControls=inputSystem_->PhysicalCount();if(expectedPhysicalControls>physicalActions_.size())Fail("Physical input registry exceeds OpenXR action capacity");XrActionSetCreateInfo c{XR_TYPE_ACTION_SET_CREATE_INFO};strcpy_s(c.actionSetName,"physical");strcpy_s(c.localizedActionSetName,"Physical");Xr(xrCreateActionSet(instance_,&c,&physicalActionsSet_),"physical action set");auto xrType=[](InputActionType type){switch(type){case InputActionType::Boolean:return XR_ACTION_TYPE_BOOLEAN_INPUT;case InputActionType::Float:return XR_ACTION_TYPE_FLOAT_INPUT;case InputActionType::Vector2:return XR_ACTION_TYPE_VECTOR2F_INPUT;case InputActionType::Pose:return XR_ACTION_TYPE_POSE_INPUT;case InputActionType::Haptic:return XR_ACTION_TYPE_VIBRATION_OUTPUT;}Fail("Invalid physical input type");};uint32_t createdPhysicalControls=0;for(const auto& info:inputSystem_->PhysicalControls()){if(info.id.value!=createdPhysicalControls)Fail("Physical input registry must be contiguous before OpenXR action creation");physicalActions_[info.id.value]=Action(info.name.c_str(),xrType(info.type));++createdPhysicalControls;}suggestedProfiles_.clear();if(touchPlusExtension_)SuggestProfile("/interaction_profiles/meta/touch_controller_plus",1);SuggestProfile("/interaction_profiles/oculus/touch_controller",2);if(createdPhysicalControls!=expectedPhysicalControls||inputSystem_->PhysicalCount()!=expectedPhysicalControls)Fail("Physical input registry changed while building OpenXR action catalog");XrSessionActionSetsAttachInfo attached{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};attached.countActionSets=1;attached.actionSets=&physicalActionsSet_;Xr(xrAttachSessionActionSets(session_,&attached),"attach physical action set");for(const auto& info:inputSystem_->PhysicalControls())if(info.type==InputActionType::Pose)for(uint32_t hand=0;hand<HandCount;hand++){XrActionSpaceCreateInfo pose{XR_TYPE_ACTION_SPACE_CREATE_INFO};pose.subactionPath=hands_[hand];pose.poseInActionSpace.orientation.w=1;pose.action=physicalActions_[info.id.value];Xr(xrCreateActionSpace(session_,&pose,&poseSpaces_[info.id.value][hand]),"physical pose action space");}}
 void XR::UpdateInteractionProfiles(){if(!inputSystem_||!session_)return;for(uint32_t hand=0;hand<HandCount;hand++){XrInteractionProfileState state{XR_TYPE_INTERACTION_PROFILE_STATE};XrResult result=xrGetCurrentInteractionProfile(session_,hands_[hand],&state);if(XR_FAILED(result)){if(result==XR_ERROR_SESSION_NOT_RUNNING)continue;Xr(result,"xrGetCurrentInteractionProfile");}std::string profile=PathString(state.interactionProfile);std::vector<PhysicalControlId> available;for(const auto& p:suggestedProfiles_)if(p.path==profile){available=p.available[hand];break;}
@@ -336,7 +322,6 @@ void XR::LocateLate(XRFrame& f){
         XMStoreFloat4x4(&f.vp[i],XMMatrixInverse(nullptr,eye)*projection);
         const auto pose=FromMatrix(eye);const float pixels=std::max(float(width_)*XMVectorGetX(projection.r[0]),float(height_)*XMVectorGetY(projection.r[1]))*.5f;
         f.eyePixels[i]={pose.p.x,pose.p.y,pose.p.z,pixels};
-        if(i==0)XMStoreFloat3(&f.viewForward,eye.r[2]);
     }
 }
 void XR::EndFrame(const XRFrame& f){

@@ -441,9 +441,9 @@ std::optional<Instance> TreeAt(Cell cell){
     if(cell.x<0||cell.z<0||cell.x>=CellsPerSide||cell.z>=CellsPerSide)return {};
     const float x=Interior(cell.x,Seed(cell,0x54455252u^0x11u));
     const float z=Interior(cell.z,Seed(cell,0x54455252u^0x22u));
+    if(x*x+z*z<36.f)return {};
     const uint32_t seed=Seed(cell,0x03u);
     const float scale=BotanicalVariation::Tree(BotanicalVariation::Random(seed));
-    if(!Campus::AllowsTree(x,z,8.f*scale))return {};
     auto species=BotanicalVariation::TreeSpecies(BotanicalVariation::Random(seed^0x53504543u));
     if(species==2u&&BotanicalVariation::TreeForm(seed,4u,scale)==2u)species=3u;
     return Instance{x,z,scale,Tau*BotanicalVariation::Random(seed^0x816u),species,uint32_t(cell.z*CellsPerSide+cell.x+1)};
@@ -513,13 +513,9 @@ XMFLOAT3 GroundPigment(float u,float v,const GroundLeaves& leaves){
 }
 std::vector<uint8_t> FoliageAtlas(uint32_t species){
     constexpr unsigned N=256;
-    // Art calibration in linear RGB. Fir stays olive, spruce cooler, and
-    // maple has a brighter yellow-green response, with a separate mature form.
-    constexpr std::array<XMFLOAT3,4> crowns{{
-        {.058f,.158f,.045f},{.048f,.127f,.072f},{.108f,.231f,.055f},{.090f,.193f,.041f}
-    }};
+    constexpr std::array<XMFLOAT3,3> crowns{{{.085f,.205f,.075f},{.075f,.170f,.093f},{.18f,.31f,.095f}}};
     const bool conifer=species<2u,spruce=species==1u;
-    const auto crown=crowns[std::min(species,3u)];
+    const auto crown=crowns[std::min(species,2u)];
     std::vector<uint8_t> pixels(size_t(N)*N*4);
     auto leaf=[&](float u,float v,float x,float y,float tx,float ty,float width){
         const float dx=tx-x,dy=ty-y,l2=dx*dx+dy*dy;
@@ -561,9 +557,7 @@ std::vector<uint8_t> FoliageAtlas(uint32_t species){
         alpha=std::max(alpha,stem);
         auto srgb=[](float c){return c<=.0031308f?12.92f*c:1.055f*std::pow(c,1.f/2.4f)-.055f;};
         const float light=shade<=.04045f?shade/12.92f:std::pow((shade+.055f)/1.055f,2.4f);
-        const float pigment=FloorNoise(u,v,8u,0x43524f57u);
-        const auto blade=Lerp(crown,{crown.x*1.2f,crown.y*1.1f,crown.z*.93f},pigment);
-        const auto color=Lerp(Scale(blade,light),XMFLOAT3{.19f,.135f,.085f},barkWeight);
+        const auto color=Lerp(Scale(crown,light),XMFLOAT3{.19f,.135f,.085f},barkWeight);
         const size_t at=(size_t(y)*N+x)*4;
         pixels[at]=uint8_t(std::clamp(srgb(color.x),0.f,1.f)*255.f+.5f);
         pixels[at+1]=uint8_t(std::clamp(srgb(color.y),0.f,1.f)*255.f+.5f);

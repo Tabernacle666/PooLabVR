@@ -2,16 +2,14 @@
 #include "XR.h"
 #include "ForestData.h"
 #include "ForestResidency.h"
-#include "WorldClock.h"
-#include "ShuttleLights.h"
 namespace OASIS::Forest {
 class Renderer {
     struct Buffer {VkBuffer buffer{};VkDeviceMemory memory{};VkDeviceSize size{},allocated{};VkDeviceAddress address{};};
     struct Frame {
-        XMFLOAT4X4 vp[2];XMFLOAT4 eyes[2];uint32_t counts[4];float params[4];uint32_t ptlas[4];float ground[4];XMFLOAT4 lamp,bikeLamp,bikeAxis,fogLayer,fogTint,atcLamp,atcAxis;ShuttleLights shuttle;
+        XMFLOAT4X4 vp[2];XMFLOAT4 eyes[2];uint32_t counts[4];float params[4];uint32_t ptlas[4];
     };
     struct Status {uint32_t count,overflow,activePartitions,activeInstances;};
-    static_assert(sizeof(Frame)==416&&sizeof(Status)==16);
+    static_assert(sizeof(Frame)==208&&sizeof(Status)==16);
     XR& xr_;VkDevice device_{};
     Header header_{};
     uint32_t selectedClusters_{};
@@ -105,10 +103,8 @@ class Renderer {
     bool PublishBlas(VkCommandBuffer);
     void MarkBlasRequests(std::span<uint32_t>,std::span<const uint32_t>);
     void DestroyBlas();
-    std::array<Buffer,2> tlasStorage_;
-    Buffer tlasScratch_,previousBlas_,ptlasOps_;
-    std::array<VkDeviceAddress,2> tlasAddress_{};
-    VkDeviceAddress tlasScratchAddress_{};
+    Buffer tlasStorage_,tlasScratch_,previousBlas_,ptlasOps_;
+    VkDeviceAddress tlasAddress_{},tlasScratchAddress_{};
     VkPartitionedAccelerationStructureInstancesInputNV ptlasInput_{VK_STRUCTURE_TYPE_PARTITIONED_ACCELERATION_STRUCTURE_INSTANCES_INPUT_NV};
     PFN_vkCmdBuildPartitionedAccelerationStructuresNV buildPtlas_{};
     // Contiguous partition-sorted instance ranges; active 1024-instance
@@ -133,7 +129,7 @@ class Renderer {
     std::vector<uint32_t> requests_;
     void InitTlas(std::span<const Geometry>,std::span<const char> vertices,std::span<Instance>);
     void ReleaseTlasInitArgs();
-    void BuildTlas(VkCommandBuffer,bool curved);
+    void BuildTlas(VkCommandBuffer);
     void DestroyTlas();
     VkDeviceSize sourceVertexOffset_{},sourceIndexOffset_{};
     void* tableMap_{};
@@ -148,18 +144,16 @@ class Renderer {
     VkShaderModule Shader(const wchar_t*);
     VkPipeline Compute(const wchar_t*);
     void CreateDescriptors();
-    void CreatePipelines(VkRenderPass);
+    void CreatePipelines(VkRenderPass,bool night);
     void Upload(VkCommandPool,VkCommandBuffer,VkFence);
     bool PublishResidency(VkCommandBuffer);
-    void Update(const XRFrame&,bool reclassify,bool curved,CycleLight light,XMFLOAT4 lamp,XMFLOAT4 bikeLamp,XMFLOAT4 bikeAxis,XMFLOAT4 fogLayer,XMFLOAT4 fogTint,XMFLOAT4 atcLamp,XMFLOAT4 atcAxis,const ShuttleLights& shuttle);
+    void Update(const XRFrame&,bool blasChanged);
 public:
-    VkDescriptorSetLayout SetLayout()const{return setLayout_;}
-    VkDescriptorSet Set()const{return set_;}
-    VkDescriptorImageInfo SurfaceAtlas() const {return {sampler_,textureView_,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};}
-    Renderer(XR&,VkRenderPass,VkCommandPool,VkCommandBuffer,VkFence);
+    VkDescriptorImageInfo SurfaceAtlas()const{return {sampler_,textureView_,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};}
+    Renderer(XR&,VkRenderPass,VkCommandPool,VkCommandBuffer,VkFence,bool night);
     ~Renderer();
     Renderer(const Renderer&)=delete;Renderer& operator=(const Renderer&)=delete;
-    void Select(VkCommandBuffer,const XRFrame&,bool refreshView,bool curved,CycleLight light,XMFLOAT4 lamp,XMFLOAT4 bikeLamp,XMFLOAT4 bikeAxis,XMFLOAT4 fogLayer,XMFLOAT4 fogTint,XMFLOAT4 atcLamp,XMFLOAT4 atcAxis,const ShuttleLights& shuttle);
+    void Select(VkCommandBuffer,const XRFrame&,bool forceClassification);
     void Draw(VkCommandBuffer,uint32_t eye);
     void ReadStatus(VkCommandBuffer);
     void CheckStatus();
@@ -193,6 +187,6 @@ public:
     uint32_t Partitions()const{return partitionCount_;}
     uint32_t ActivePartitions()const{return activePartitions_;}
     uint32_t ActiveInstances()const{return activeInstances_;}
-    VkDeviceSize TlasAllocationBytes()const{return tlasStorage_[0].allocated+tlasStorage_[1].allocated+tlasScratch_.allocated+buffers_[7].allocated+previousBlas_.allocated+ptlasOps_.allocated;}
+    VkDeviceSize TlasAllocationBytes()const{return tlasStorage_.allocated+tlasScratch_.allocated+buffers_[7].allocated+previousBlas_.allocated+ptlasOps_.allocated;}
 };
 }

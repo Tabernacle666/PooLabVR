@@ -1,14 +1,12 @@
 #pragma once
 #include "Core.h"
 #include "ForestData.h"
-#include "OasisCampus.h"
 #include <optional>
 
 namespace OASIS::Forest {
 inline constexpr uint32_t SpeciesCount=4;
 inline constexpr int CellsPerSide=1000, CellMeters=10;
-inline constexpr float TerritoryHalf=Campus::TerritoryHalf;
-static_assert(CellsPerSide*CellMeters==2*TerritoryHalf);
+inline constexpr float TerritoryHalf=CellsPerSide*CellMeters*.5f;
 
 enum class CanopyPartKind : uint8_t {Trunk,Root,Branch,Twig,Needles,Leaves};
 struct CanopyPart {
@@ -63,8 +61,8 @@ template<class Fn> void VisitTrees(Cell cell,int reach,Fn&& visit){
         for(int x=cell.x-reach;x<=cell.x+reach;++x)
             if(const auto tree=TreeAt({x,z}))visit(*tree);
 }
-inline Pose TreePose(const Instance& i,bool curved=false){
+inline Pose TreePose(const Instance& i){
     const float half=i.yaw*.5f;
-    return {{i.x,Campus::GroundY(i.x,i.z,curved),i.z},{0.f,std::sin(half),0.f,std::cos(half)}};
+    return {{i.x,0.f,i.z},{0.f,std::sin(half),0.f,std::cos(half)}};
 }
 }
