@@ -925,10 +925,10 @@ public:
         const auto up=Unit(TransformDirection({0,1,0},basis));
         const auto visibility=[&](XMFLOAT3 p){
             const auto delta=Sub(p,head);const float r=Length(delta),z=Dot(delta,forward);
-            if(p.y<input.forestGroundY+.12f||r<=1.2f||r>=8.5f||z<=0.f)return 0.f;
+            if(p.y<input.forestGroundY+.12f||r>=8.5f||z<=0.f)return 0.f;
             const float view=(1.f-Fireflies::Smooth(.60f,.85f,std::abs(Dot(delta,right))/std::max(.01f,z)))*
                 (1.f-Fireflies::Smooth(.48f,.72f,std::abs(Dot(delta,up))/std::max(.01f,z)));
-            return Fireflies::Smooth(1.2f,2.f,r)*(1.f-Fireflies::Smooth(7.f,8.5f,r))*view;
+            return (1.f-Fireflies::Smooth(7.f,8.5f,r))*view;
         };
         // Predict where the incoming cohort will be useful; the positions
         // themselves remain world-space and are never translated with the head.
@@ -946,23 +946,31 @@ public:
             }
             const unsigned identity=i+track.generation*Fireflies::Count;
             const float pulse=Fireflies::Flash(identity,now,atmosphere_->fireflyDuty);
+            const float angle=float(identity)*2.399963f;
+            const XMFLOAT3 driftAxis{std::cos(angle),0.f,std::sin(angle)};
             if(now>=track.retargetAt&&(!track.initialized||!track.contact||
-                visibility(track.target)<.12f||Length(Sub(track.target,track.position))<.16f)){
+                Length(Sub(track.target,track.position))<.16f)){
                 track.retargetAt=now+.20+.10*Fireflies::Unit(identity^0xa2u);
                 float best=1.e20f;XMFLOAT3 target{},surface{};
                 const auto prediction=Add(head,Scale(lead,group?.55f:.12f));
                 for(const auto anchor:flyContacts_){
-                    const auto toward=Sub(head,anchor);const float distance=Length(toward);
-                    if(distance<2.f||distance>7.1f)continue;
-                    const auto p=Add(anchor,Scale(toward,(.20f+.42f*Fireflies::Unit(identity^17u))/distance));
-                    const float visible=visibility(p);
-                    if(visible<=.05f)continue;
                     const auto delta=Sub(anchor,head);
-                    const float preferred=(group?4.6f:2.7f)+1.7f*Fireflies::Unit(identity*73u+17u);
-                    const float lateral=Dot(delta,right)/distance;
-                    const float band=.55f*std::sin(float(identity)*2.399963f);
-                    float score=std::abs(distance-preferred)+(1.f-visible)*2.f+
-                        atmosphere_->fireflyGuide*(1.6f*std::abs(lateral-band)+.25f*Length(Sub(p,prediction)));
+                    const float distance=Length(delta);
+                    if(!track.initialized&&distance>7.1f)continue;
+                    const auto p=Add(anchor,Scale(driftAxis,.20f+.42f*Fireflies::Unit(identity^17u)));
+                    float score;
+                    if(track.initialized){
+                        // Existing tracks steer in world space, independently of the player.
+                        score=Length(Sub(track.position,p));
+                    }else{
+                        const float visible=visibility(p);
+                        if(visible<=.05f)continue;
+                        const float preferred=(group?4.6f:2.7f)+1.7f*Fireflies::Unit(identity*73u+17u);
+                        const float lateral=Dot(delta,right)/std::max(.01f,distance);
+                        const float band=.55f*std::sin(angle);
+                        score=std::abs(distance-preferred)+(1.f-visible)*2.f+
+                            atmosphere_->fireflyGuide*(1.6f*std::abs(lateral-band)+.25f*Length(Sub(p,prediction)));
+                    }
                     // Keep different individuals distributed without forbidding
                     // natural overlap between the two cohorts.
                     for(unsigned j=group*Fireflies::GroupSize;j<(group+1u)*Fireflies::GroupSize;++j){
@@ -970,7 +978,6 @@ public:
                         const auto gap=Sub(anchor,flyTracks_[j].surface);
                         if(Dot(gap,gap)<.24f*.24f)score+=2.f;
                     }
-                    if(track.initialized)score+=.12f*Length(Sub(track.position,p));
                     if(score<best){best=score;target=p;surface=anchor;}
                 }
                 if(best<1.e19f){
@@ -990,7 +997,7 @@ public:
             }
             if(!track.initialized)continue;
             if(track.contact){
-                const auto drift=Scale(right,.10f*float(std::sin(now*2.7+identity*1.31)));
+                const auto drift=Scale(driftAxis,.10f*float(std::sin(now*2.7+identity*1.31)));
                 const auto goal=Add(Add(track.target,drift),Scale(track.grazing,.5f+.5f*float(std::sin(now*3.1+identity*1.7))));
                 const auto delta=Sub(goal,track.position);const float r=Length(delta);
                 const auto desired=r>.0001f?Scale(delta,std::min(Fireflies::MaxFlightSpeed,5.f*r)/r):XMFLOAT3{};

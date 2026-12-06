@@ -784,8 +784,9 @@ float Halton(uint32_t index,uint32_t base){
         c.lightbeamOptics=visualFrame.lightbeamOptics;c.lightbeamAim=visualFrame.lightbeamAim;
         c.shuttleLampRange.z=visualFrame.shuttleAirImpurity;
         c.shuttleBeamTuning=visualFrame.shuttleBeamTuning;
-        // Continuous solar/lunar envelope: horizon 50%, moon 75%, daylight 0%.
-        c.shuttleLampRange.w=betaSky?(1.f-smooth(-.035f,.035f,elevation))*(1.f-.25f*moon):0.f;
+        // Road scatter follows the sky envelope. SEEK has powered projectors.
+        c.shuttleLampRange.w=betaSky?(c.shuttleBeamTuning.w>0.f?1.f:
+            (1.f-smooth(-.035f,.035f,elevation))*(1.f-.25f*moon)):0.f;
         std::memcpy(c.lightbeamHeat,visualFrame.lightbeamHeat.data(),sizeof(c.lightbeamHeat));
         if(betaSky){
             c.shuttleRainCycle={xr.input.shuttleRainPhase,float(xr.input.shuttleCondensationCount),0.f,0.f};

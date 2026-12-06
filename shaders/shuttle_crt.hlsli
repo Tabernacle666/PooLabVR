@@ -213,7 +213,8 @@ float3 LightbeamPanel(float2 p,uint page){
         float2 target=center+clamp(lightbeamAim.xy,-1.f,1.f)*float2(128,-48);
         c+=ink*(1.f-smoothstep(.5f,1.3f,abs(length(p-target)-6.f)));
     }
-    c+=ink*Word(p,float2(8,3),uint4(0x4847494cu,0x41454254u,0x5249204du,0x0u),1.6f);
+    c+=ink*Word(p,float2(8,3),shuttleBeamTuning.w>0.f?
+        uint4(0x4b454553u,0u,0u,0u):uint4(0x41454e53u,0x4bu,0u,0u),1.6f);
     uint4 status=lightbeamOptics.w>1.5f?uint4(0x45434552u,0x5245544eu,0x0u,0x0u):lightbeamOptics.w>.5f?uint4(0x54494157u,0x30353220u,0x534du,0x0u):uint4(0x554e414du,0x4c41u,0x0u,0x0u);
     c+=ink*Word(p,float2(8,115),status,1.35f);
     c+=ink*Word(p,float2(106,115),uint4(0x00000046u,0u,0u,0u),1.f);

@@ -357,7 +357,8 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
     // In road mode the same constant carries the hull's world-space lateral
     // axis and the full horizontal opening; SEEK keeps its original reticle.
     scene.shuttleAirImpurity=pilot.AirImpurity();
-    scene.shuttleBeamTuning={pilot.BeamSoftness(),pilot.BeamScatterGain(),float(pilot.BeamSamples()),0.f};
+    const bool seek=pilot.LightbeamActive();
+    scene.shuttleBeamTuning={pilot.BeamSoftness(),pilot.BeamScatterGain(),float(pilot.BeamSamples()),seek?1.f:0.f};
     const auto roadRight=Unit(TransformDirection({0.f,0.f,1.f},root));
     if(!pilot.LightbeamActive())scene.lightbeamAim={roadRight.x,roadRight.y,roadRight.z,pilot.RoadWidth()};
     const auto seekTarget=pilot.BeamWorldLocked()?pilot.BeamTarget():TransformPoint({pilot.BeamFocus(),0,0},root);
@@ -502,7 +503,7 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
         if(part.module!=ShuttleLayout::None)for(auto object:modules_[part.module])
             append(object,model,part.motion==ShuttleLayout::Motion::Crt,part.slot);
     }
-    if(pilot.LightingEnabled()&&pilot.NightHeadlights()>0.f){
+    if(pilot.LightingEnabled()&&(seek||pilot.NightHeadlights()>0.f)){
         const float roadElevation=pilot.RoadElevation()+(pilot.HighBeam()?pilot.HighBeamElevation():0.f);
         const float roadIntensity=pilot.HighBeam()?pilot.HighBeamIntensity():pilot.RoadIntensity();
         const float roadRange=pilot.HighBeam()?pilot.HighBeamRange():120.f;
@@ -514,7 +515,7 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
             SceneLight light{};light.id=0x75003100u+side;light.position=TransformPoint(Add(local,{.018f,0,0}),root);
             light.direction=pilot.LightbeamActive()?Unit(Sub(seekTarget,light.position)):Unit(TransformDirection({std::cos(XMConvertToRadians(roadElevation)),std::sin(XMConvertToRadians(roadElevation)),0.f},root));
             light.radius=pilot.LightbeamActive()?std::max(36.f,pilot.BeamFocus()*2.f):roadRange;
-            light.color={.82f,.92f,1.f};light.power=(pilot.LightbeamActive()?10500.f:21000.f*roadIntensity*.01f)*pilot.NightHeadlights();
+            light.color={.82f,.92f,1.f};light.power=seek?10500.f:21000.f*roadIntensity*.01f*pilot.NightHeadlights();
             if(pilot.LightbeamActive()){
                 const float aperture=XMConvertToRadians(pilot.BeamWidth()*.5f);
                 light.outerCos=std::min(std::cos(aperture),std::nextafter(1.f,0.f));

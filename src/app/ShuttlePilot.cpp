@@ -488,6 +488,13 @@ void ShuttlePilot::ReadUnified(const FrameInput& input,const Pose* raw,const VrI
         Leave();return;
     }else if(event==VehicleInteraction::Event::Feature){
         lightMode_=LightMode((unsigned(lightMode_)+1u)%4u);
+        if(LightbeamActive()&&(lightMode_==LightMode::Sneaking||lightMode_==LightMode::Off)){
+            optionPage_=OptionPage::Travel;
+            optionField_=0;
+            stickLatched_=mixStickLatched_=true;
+            CancelBeam();
+            beamValid_=false;
+        }
         menuChanged_=true;
     }
     if(!active||!occupied_||!interaction_.Seated())return;

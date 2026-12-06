@@ -38,7 +38,7 @@ public:
     float BeamScatterGain() const noexcept {return .01f*beamScatterGain_;}
     int BeamSamples() const noexcept {return beamSamples_;}
     uint32_t Craft() const noexcept {return uint32_t(craft_);}
-    bool Sneaking() const noexcept {return unifiedMode_&&lightMode_==LightMode::Sneaking;}
+    bool Sneaking() const noexcept {return unifiedMode_&&lightMode_==LightMode::Sneaking&&!LightbeamActive();}
     bool HighBeam() const noexcept {return unifiedMode_&&lightMode_==LightMode::High;}
     bool DashLightingEnabled() const noexcept {return AvionicsOn()&&!Sneaking();}
     bool LightbeamActive() const noexcept {return Active()&&AvionicsOn()&&optionPage_==OptionPage::Lightbeam;}
@@ -89,7 +89,7 @@ public:
     void EnableNightTestLighting() noexcept {lightMode_=LightMode::Low;if(nightHeadlights_==0)nightHeadlights_=100;if(nightTrim_==0)nightTrim_=35;}
     // Vehicle electrical state is independent of the sky clock.
     bool LightingEnabled() const noexcept {
-        return unifiedMode_?(lightMode_==LightMode::Low||lightMode_==LightMode::High):AvionicsOn();
+        return LightbeamActive()||(unifiedMode_?(lightMode_==LightMode::Low||lightMode_==LightMode::High):AvionicsOn());
     }
     VrTravel Advance(double seconds,SolarPassage& passage,const Pose& previousHead);
     void Crossed(std::span<const MembraneCrossing>);
