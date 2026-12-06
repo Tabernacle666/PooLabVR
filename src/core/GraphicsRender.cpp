@@ -440,7 +440,7 @@ float Halton(uint32_t index,uint32_t base){
         const bool forestExterior=solarSystem&&atmosphere.forestAtmosphere&&xr.input.forestExterior;
         std::array<XMFLOAT4,Fireflies::Count> glowingFireflies{};uint32_t glowingCount=0;
         const float heightAboveGround=xr.input.head.p.y-xr.input.forestGroundY;
-        const bool fireflyNight=betaSky&&forestExterior&&!solarLightActive&&atmosphere.fireflyPower>0.f&&heightAboveGround>=0.f&&heightAboveGround<=4.f;
+        const bool fireflyNight=betaSky&&forestExterior&&!solarLightActive&&atmosphere.fireflyPower>0.f&&heightAboveGround>=0.f&&heightAboveGround<=Fireflies::MaxViewerHeight;
         if(fireflyNight&&xr.input.fireflyFlightsPrepared){
             for(unsigned i=0;i<Fireflies::Count;++i){
                 XMFLOAT4 flight=xr.input.fireflyFlights[i];

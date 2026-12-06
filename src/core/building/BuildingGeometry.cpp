@@ -3,6 +3,7 @@
 #include <bit>
 #include <cmath>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -544,6 +545,7 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
             stairBox(-.24f,top-.15f,3.79f,1.12f,top,5.14f,Material::Concrete);
         }
     }
+    std::optional<Rect> groundOfficeExit;
     for(Room room:floor.rooms){
         // Preserve the street-facing scope. Extend only to independently
         // authored rear work rooms, never to hidden technical programmes.
@@ -573,7 +575,13 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
         });
         if(!glazed)continue;
         const bool back=rear;
-        const float door=b.left+std::max(.93f,.65f/d.xScale);
+        const bool groundOffice=l==0&&d.letter=='O'&&rear&&!groundOfficeExit&&
+            (room.use==Use::Office||room.use==Use::Research);
+        const float door=groundOffice?b.right-1.0f/d.xScale:b.left+std::max(.93f,.65f/d.xScale);
+        if(groundOffice){
+            const float center=b.left+1.0f/d.xScale;
+            groundOfficeExit=Rect{center-.61f/d.xScale,d.depth-.26f,center+.61f/d.xScale,d.depth+.01f};
+        }
         const float wallZ=back?b.front:b.back-.11f;
         const auto roomBase=id+uint64_t(room.id&0xffffu)*1024;
         Emit a{sector,roomBase},fittings{sector,roomBase+512};
@@ -614,7 +622,7 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
                 trim.BoxAt(b.right-.009f,y+.09f,low,b.right,y+.112f,high,Material::Wood);
         }
         a.room=room.id;
-        if(room.use!=Use::Lobby){
+        if(room.use!=Use::Lobby&&!groundOffice){
             const float side=door-.51f/d.xScale;
             const bool opened=(((room.variant^room.id^d.seed)>>3u)&1u)!=0;
             if(opened)a.BoxAt(side,y,back?wallZ-.94f:wallZ,side+.05f,y+2.07f,
@@ -674,6 +682,35 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
             for(size_t i=oldFurniture;i<sector.parts.size();++i)
                 sector.parts[i].technicalPlaceholder=true;
         }
+    }
+    if(groundOfficeExit){
+        // Cut the aperture out of the canonical facade parts. Rendering,
+        // collision and damage all see the same clear passage from outdoors.
+        const auto exit=*groundOfficeExit;
+        const float lintel=y+2.12f;
+        uint64_t next=id+0xd800u;
+        const size_t count=sector.parts.size();
+        for(size_t i=0;i<count;++i){
+            const auto original=sector.parts[i];
+            const auto& box=original.bounds;
+            if(!original.facade||box.lo.z<exit.front||box.hi.z>exit.back||
+               box.hi.y<=y||box.lo.y>=lintel||box.hi.x<=exit.left||box.lo.x>=exit.right)continue;
+            bool first=true;
+            const auto emit=[&](float left,float right,float bottom){
+                if(right<=left||box.hi.y<=bottom)return;
+                auto part=original;
+                part.bounds.lo={left,bottom,box.lo.z};
+                part.bounds.hi.x=right;
+                if(first){sector.parts[i]=part;first=false;}
+                else{part.id=next++;sector.parts.push_back(part);}
+            };
+            const float left=std::max(box.lo.x,exit.left),right=std::min(box.hi.x,exit.right);
+            emit(box.lo.x,left,box.lo.y);
+            emit(right,box.hi.x,box.lo.y);
+            emit(left,right,lintel);
+            if(first)sector.parts[i].id=0;
+        }
+        std::erase_if(sector.parts,[](const Part& part){return !part.id;});
     }
     if(d.letter=='A'||d.letter=='S'){
         const auto bands=GlyphBands(d,sector.level);

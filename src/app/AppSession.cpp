@@ -2754,7 +2754,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                           !fixedDiagnosticFraming);
         if(rtxTimeline)RtxCpuSpan("XR.BeginFrame",frame.input.frameId,rtxBegin);
         if(!began)continue;
-        if(officeRuntime&&!exitInitiated)officeRuntime->Tick(frame.input,graphics);
+        if(officeRuntime&&building&&!exitInitiated)officeRuntime->Tick(frame.input,graphics,*building);
         if(startupXrTrace){
             char line[256];
             std::snprintf(line,sizeof(line),"xr_startup_begin_return xr=%llu wants_render=%u focused=%u\r\n",
@@ -2844,7 +2844,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             frame.glovePoses[1]=VrGlovePose(frame.input.PoseState(actions.handPose,1),1);
             frame.rightTool=fixedDiagnosticFraming?RightHandTool::Basalt:orbit.EquippedTool();
             if(climbing){mappings.ApplyClimbingGloves(frame.glovePoses);frame.rightTool=RightHandTool::Empty;}
-            if(officePc)frame.rightTool=RightHandTool::Empty;
+            if(officePc){
+                frame.rightTool=RightHandTool::Empty;
+                if(frame.input.officePc.awake&&frame.input.officePc.travel>=.999f&&frame.glovePoses[1])
+                    frame.glovePoses[1]->p=frame.input.officePc.mouseGrip;
+            }
         }
         const bool liveInput=!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!chokepointTest&&!exitInitiated&&frame.input.focused;
         if(book){

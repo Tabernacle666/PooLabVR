@@ -86,6 +86,7 @@ enum class ControlContext : uint8_t {Pedestrian,PedestrianTool,Shuttle,Diagnosti
 struct OfficePcInput {
     uint64_t building{},host{};
     float travel{},dx{},dy{};
+    XMFLOAT3 mouseOffset{},mouseGrip{};
     bool awake{},leftButton{},rightButton{},returning{};
 };
 struct FrameInput {

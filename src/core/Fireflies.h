@@ -7,7 +7,7 @@
 // Pure CPU microfauna: no scene objects, no light registry and no GPU simulation.
 namespace OASIS::Fireflies {
 inline constexpr uint32_t GroupSize=12,GroupCount=2,Count=GroupSize*GroupCount;
-inline constexpr float MaxFlightSpeed=7.f;
+inline constexpr float MaxFlightSpeed=7.f, MaxViewerHeight=28.f;
 inline constexpr float Reach=3.f,GlowReach=.28f;
 struct Fly {float x{},y{},z{},flash{};}; // signed flash: positive blue, negative violet
 inline uint32_t Hash(uint32_t x) noexcept {

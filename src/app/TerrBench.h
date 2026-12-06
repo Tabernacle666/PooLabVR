@@ -258,14 +258,15 @@ class TerrBenchPlantProducer {
     }
     // Sparse, deterministic points on authored surfaces, never collision meshes.
     std::array<std::vector<XMFLOAT3>,Understory::ModelCount> fruitContact_{};
-    static std::vector<XMFLOAT3> ContactSamples(const SceneData& scene,const WorldObject& source){
+    static std::vector<XMFLOAT3> ContactSamples(const SceneData& scene,const WorldObject& source,bool canopy=false){
         const auto& range=scene.meshes.ranges.at(source.mesh);
-        std::array<uint32_t,128> selected{},rank{};
+        const unsigned heightBands=canopy?32u:16u;
+        std::array<uint32_t,256> selected{},rank{};
         selected.fill(Invalid);rank.fill(Invalid);
         for(uint32_t i=range.firstVertex;i<range.firstVertex+range.vertexCount;++i){
             const auto p=scene.meshes.vertices[i].position;
-            if(p.y<.03f||p.y>=8.f)continue;
-            const unsigned h=std::min(15u,unsigned(p.y*2.f));
+            if(p.y<.03f||p.y>=.5f*heightBands)continue;
+            const unsigned h=unsigned(p.y*2.f);
             const unsigned a=std::min(7u,unsigned((std::atan2(p.z,p.x)+XM_PI)*(8.f/XM_2PI)));
             const unsigned bin=h*8u+a;
             const uint32_t key=Fireflies::Hash(i-range.firstVertex);
@@ -331,9 +332,9 @@ public:
             maxWoodRadius_=std::max(maxWoodRadius_,model.parts[0].boundRadius);
             for(auto& part:model.parts)part.tileLayer=ExpansionCanopyTileLayer;
             if(contactSamples){
-                model.barkContact=ContactSamples(scene,model.parts[0]);
+                model.barkContact=ContactSamples(scene,model.parts[0],true);
                 // Keep bounded samples from the actual leaf mesh too; no new geometry.
-                const auto leaves=ContactSamples(scene,model.parts[1]);
+                const auto leaves=ContactSamples(scene,model.parts[1],true);
                 model.barkContact.insert(model.barkContact.end(),leaves.begin(),leaves.end());
                 for(const auto& part:model.parts){
                     const auto& range=scene.meshes.ranges.at(part.mesh);
@@ -885,7 +886,7 @@ public:
         const double now=input.weatherTime;
         const auto sun=OasisSunPosition(std::max(0.,input.skyTime>=0.?input.skyTime:input.solarTime));
         const auto cell=building.Territory().Locate(head.x,head.z);
-        if(!atmosphere_||!input.forestExterior||height<0.f||height>4.f||sun.y>atmosphere_->center.y||
+        if(!atmosphere_||!input.forestExterior||height<0.f||height>Fireflies::MaxViewerHeight||sun.y>atmosphere_->center.y||
            !cell||!std::isfinite(now)){
             flyTracks_={};flyCell_.reset();flyTime_=flyContactTime_=-1.;flyViewerVelocity_={};return;
         }
@@ -903,7 +904,10 @@ public:
         if(changed){flyCell_=cell;flyContactTime_=-1.;}
         if(flyContactTime_<0.||now-flyContactTime_>=.25){
             flyContacts_.clear();
-            const auto collect=[&](XMFLOAT3 p){flyContacts_.push_back(p);};
+            const auto collect=[&](XMFLOAT3 p){
+                const auto delta=Sub(p,head);
+                if(Dot(delta,delta)<=100.f)flyContacts_.push_back(p);
+            };
             for(int z=-1;z<=1;++z)for(int x=-1;x<=1;++x){
                 const TerritorialCatalog::Cell candidate{cell->x+x,cell->z+z};
                 if(!TerritorialCatalog::Valid(candidate))continue;

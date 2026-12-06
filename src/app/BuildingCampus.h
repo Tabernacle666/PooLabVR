@@ -365,10 +365,16 @@ public:
     std::optional<OfficePcStation> NearbyPc(XMFLOAT3 head)const{
         return Nearest(head).NearbyPc(head);
     }
-    void SetPcScreen(const OfficePcStation& pc,bool awake){
+    void SetPcScreen(uint64_t building,uint64_t host,bool awake){
         if(!world_)return;
-        for(const auto& letter:letters_)if(letter->Definition().id==pc.building){
-            letter->SetPcScreen(*world_,pc.host,awake);break;
+        for(const auto& letter:letters_)if(letter->Definition().id==building){
+            letter->SetPcScreen(*world_,host,awake);break;
+        }
+    }
+    void MovePcMouse(uint64_t building,uint64_t host,XMFLOAT3 offset){
+        if(!world_)return;
+        for(const auto& letter:letters_)if(letter->Definition().id==building){
+            letter->MovePcMouse(*world_,host,offset);break;
         }
     }
     void RequestLift(XMFLOAT3 p,int direction){if(benchCampusEnabled_)Nearest(p).RequestLift(p,direction);}
@@ -386,6 +392,17 @@ public:
         const auto corrected=Move(before,proposed,elapsed,gravity,reset,clearance);
         vrBodyReference_=corrected;
         return Add(head,Sub(corrected,proposed));
+    }
+    std::optional<XMFLOAT3> ReenterVrBody(XMFLOAT3 head){
+        auto& next=Nearest(head);
+        if(world_)next.PrepareRooms(*world_,head,head);
+        const auto floor=next.FindVrFloor(head);
+        if(!floor)return {};
+        if(world_)next.PrepareRooms(*world_,head,*floor);
+        if(!next.ClearVrHeight(*floor,1.65f))return {};
+        walking_=&next;
+        vrBodyReference_=next.Move(*floor,*floor,0.,true,true);
+        return vrBodyReference_;
     }
     bool CanVrHeight(XMFLOAT3 nominal,float clearance)const{
         const auto reference=vrBodyReference_.value_or(nominal);

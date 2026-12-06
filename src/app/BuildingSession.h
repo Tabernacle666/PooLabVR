@@ -95,9 +95,11 @@ class BuildingSession {
         std::vector<uint64_t> handles;
         size_t keyboards{};
         std::optional<OfficePcStation> pc;
-        uint64_t screenHandle{};
-        WorldObject screenObject{};
+        uint64_t screenHandle{},mouseHandle{};
+        WorldObject screenObject{},mouseObject{};
+        XMFLOAT3 mouseOffset{};
     };
+    uint64_t awakePcHost_{};
     const Mg2Worktop* worktop_{};
     struct RoomDecorResident {std::vector<uint64_t> handles;};
     std::unordered_map<uint64_t,RoomDecorResident> roomDecor_;
@@ -154,7 +156,7 @@ class BuildingSession {
     void QueueBreach(Buildings::Damage);
     std::optional<Buildings::Mount> WorktopSupport(const Buildings::Mount&,int level)const;
     bool Clear(Point,float)const;
-    float Support(Point,float,float)const;
+    float Support(Point,float,float,bool floorsOnly=false)const;
     bool RoomResident(const Buildings::Part& part)const{return !part.room||residentRooms_.contains(part.room);}
 public:
     BuildingSession(const std::filesystem::path& profile,std::filesystem::path save);
@@ -171,6 +173,7 @@ public:
     std::optional<Pose> WorktopSpawn()const;
     std::optional<OfficePcStation> NearbyPc(XMFLOAT3 head)const;
     bool SetPcScreen(WorldRegistry&,uint64_t host,bool awake);
+    void MovePcMouse(WorldRegistry&,uint64_t host,XMFLOAT3 offset);
     size_t ResidentWorktops()const{return worktops_.size();}
     size_t ResidentRoomDecor()const{return roomDecor_.size();}
     size_t ResidentKeyboards()const;
@@ -192,6 +195,7 @@ public:
     // previous/proposed refer to the nominal body reference, never the physical HMD.
     XMFLOAT3 Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapsed,bool gravity,bool reset,float clearance=1.65f);
     bool ClearVrHeight(XMFLOAT3 nominal,float clearance)const;
+    std::optional<XMFLOAT3> FindVrFloor(XMFLOAT3 head)const;
     Target Locate(XMFLOAT3);
     void SetPlacement(XMFLOAT3 origin,float yaw){placementOrigin_=origin;placementYaw_=yaw;dispersed_=true;}
     bool Dispersed()const noexcept{return dispersed_;}

@@ -29,10 +29,53 @@ if(probe){
 }
 if(master.length%512||master.length>128*1024*1024)throw Error('Invalid guest image size');
 if(kind==='xwoaf'&&master.length!==2205696)throw Error('Invalid Xwoaf ISO size');
+// The bundled guest is offline. Its stock rc script retries DHCP
+// indefinitely on an empty network, before it starts the console.
+function xwoafBoot(iso){
+    const sector=2048,root=16*sector+156;
+    const directory=iso.readUInt32LE(root+2)*sector;
+    const end=directory+iso.readUInt32LE(root+10);
+    let entry=directory;
+    for(;entry<end&&iso[entry];entry+=iso[entry]){
+        const filename=iso.toString('ascii',entry+33,entry+33+iso[entry+32]);
+        if(filename==='IMAGE.GZ;1')break;
+    }
+    if(entry>=end||!iso[entry])throw Error('Missing Xwoaf ramdisk');
+    const start=iso.readUInt32LE(entry+2)*sector;
+    const bytes=iso.readUInt32LE(entry+10);
+    const rootfs=gunzipSync(iso.subarray(start,start+bytes),{maxOutputLength:16*1024*1024});
+    const replace=(oldText,newText)=>{
+        const offset=rootfs.indexOf(oldText);
+        if(offset<0||rootfs.indexOf(oldText,offset+oldText.length)>=0||newText.length>oldText.length)
+            throw Error('Unexpected Xwoaf startup scripts');
+        rootfs.write(newText.padEnd(oldText.length),offset,'ascii');
+    };
+    // Replace the stock DHCP sequence with an offline, noninteractive
+    // X11 session on tty1. Keep the guest's own X server and window manager.
+    const networkStart=rootfs.indexOf('# Set up to start the network interface card:');
+    const networkEnd=rootfs.indexOf('!!!"',networkStart);
+    if(networkStart<0||networkEnd<0||networkEnd-networkStart>512)throw Error('Unexpected Xwoaf rc script');
+    replace(rootfs.toString('ascii',networkStart,networkEnd+4),
+        "cat >/bin/oasis-x <<'EOF'\n#!/bin/sh\n"+
+        "export HOME=/root PATH=/bin:/sbin:/usr/bin:/usr/sbin:/usr/X11R6/bin\n"+
+        "cd /root\nexec xinit /root/.xinitrc -- -screen 800x600x16 -mouse /dev/psaux,5 -s 0\n"+
+        "EOF\nchmod +x /bin/oasis-x\n");
+    replace('tty1::respawn:/sbin/getty -n -l /bin/autologinroot 38400 tty1',
+        'tty1::respawn:/bin/oasis-x\n#');
+    const ramdisk=gzipSync(rootfs,{level:9});
+    const disc=Buffer.alloc(iso.length+Math.ceil(ramdisk.length/sector)*sector);
+    iso.copy(disc);ramdisk.copy(disc,iso.length);
+    const both=(at,value)=>{disc.writeUInt32LE(value,at);disc.writeUInt32BE(value,at+4);};
+    both(entry+2,iso.length/sector);
+    both(entry+10,ramdisk.length);
+    both(16*sector+80,disc.length/sector);
+    return disc;
+}
+const boot=kind==='xwoaf'?xwoafBoot(master):master;
 const memory=kind==='xwoaf'?16*1024*1024:8*1024*1024;
 const video=kind==='xwoaf'?2*1024*1024:512*1024;
 const fingerprint=createHash('sha256').update(master).update(bios).update(vgabios).update(wasmBytes)
-    .update(kind+':'+memory+':'+video).digest('hex').slice(0,24);
+    .update(kind+':'+memory+':'+video+(boot?':offline-x11-v3':'')).digest('hex').slice(0,24);
 console.error('PC03 guest',kind,'image bytes',master.length,'RAM',memory,'VRAM',video);
 const saves=path.join(process.argv[2],fingerprint);
 fs.mkdirSync(saves,{recursive:true});
@@ -117,7 +160,6 @@ function attachVga(emu){
     };
 }
 let vm=null,scanout=null,key='',last=null,buttons=0,ran=false;
-let autoLogin=false,autoX=false;
 const saveFile=k=>path.join(saves,k+'.state.gz');
 async function closeGuest(){
     if(!vm)return;
@@ -134,7 +176,7 @@ async function closeGuest(){
 }
 async function openGuest(k){
     if(!/^\d+\.\d+$/.test(k))throw Error('Invalid workstation identity');
-    const disk={buffer:ab(master),async:false};
+    const disk={buffer:ab(boot),async:false};
     const candidate=new V86({
         wasm_fn:async env=>(await WebAssembly.instantiate(wasm,env)).exports,
         bios:{buffer:ab(bios)},vga_bios:{buffer:ab(vgabios)},
@@ -153,7 +195,7 @@ async function openGuest(k){
         const state=gunzipSync(fs.readFileSync(fs.existsSync(file)?file:initial),{maxOutputLength:160*1024*1024});
         await candidate.restore_state(ab(state));
     }
-    vm=candidate;key=k;last=null;buttons=0;autoLogin=autoX=!!restored;
+    vm=candidate;key=k;last=null;buttons=0;
     console.error('PC03 selected',key,kind,restored?'restored':'cold boot');
     // The cold guest can start booting during the seat transition.
     if(!restored){await vm.run();ran=true;}
@@ -168,10 +210,7 @@ async function step(command){
     const next=command.key||'';
     if(next!==key){await closeGuest();if(next)await openGuest(next);}
     if(!vm||!command.awake){
-        // Selected but not yet awake: allow the initial guest boot to use
-        // the seat travel interval. Once the mouse has been used, focus loss
-        // pauses the VM; leaving the seat changes key and saves immediately.
-        if(vm&&last&&vm.is_running()){vm.bus.send('mouse-click',[false,false,false]);buttons=0;await vm.stop();}
+        if(vm&&vm.is_running()){vm.bus.send('mouse-click',[false,false,false]);buttons=0;await vm.stop();}
         last=null;await send(null);return;
     }
     if(!vm.is_running()){await vm.run();ran=true;await sleep(8);}
@@ -184,17 +223,6 @@ async function step(command){
         }
     }
     const frame=scanout();
-    // Some Xwoaf boots enter the shell instead of starting X automatically.
-    // Only respond to a real VGA prompt, once, on the known test distribution.
-    if(kind==='xwoaf'&&!frame.graphical){
-        const lines=vm.screen_adapter.get_text_screen().map(s=>s.replace(/\0/g,'').trim()).filter(Boolean);
-        const tail=lines.at(-1)||'';
-        if(!autoLogin&&/login:\s*$/i.test(tail)){autoLogin=true;await vm.keyboard_send_text('root\n',20);}
-        else if(!autoX&&/(^|\s)[^\n]*#\s*$/.test(tail)){
-            autoX=true;
-            await vm.keyboard_send_text('if [ -x /usr/bin/startx ]; then startx; else xinit; fi\n',15);
-        }
-    }
     if(frame.w&&frame.h&&(!last||last.w!==frame.w||last.h!==frame.h||!last.pixels.equals(frame.pixels))){
         last={w:frame.w,h:frame.h,pixels:Buffer.from(frame.pixels)};await send(last);
     }else await send(null);

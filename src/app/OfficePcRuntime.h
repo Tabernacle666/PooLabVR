@@ -1,5 +1,6 @@
 #pragma once
 #include "Graphics.h"
+#include "BuildingCampus.h"
 #include <array>
 #include <algorithm>
 #include <chrono>
@@ -42,6 +43,9 @@ class OfficePcRuntime {
     Raster raster_;
     std::string displayed_;
     unsigned lastButtons_{};
+    uint64_t building_{},host_{};
+    bool seated_{},screenAwake_{};
+    std::chrono::steady_clock::time_point lastActivity_{};
     std::jthread thread_;
     static constexpr unsigned W=1440,H=1080;
     static constexpr size_t Bytes=size_t(W)*H*4;
@@ -187,14 +191,30 @@ public:
     ~OfficePcRuntime(){RequestStop();}
     OfficePcRuntime(const OfficePcRuntime&)=delete;
     OfficePcRuntime& operator=(const OfficePcRuntime&)=delete;
-    void Tick(const FrameInput& input,Graphics& graphics){
-        const bool selected=input.controlContext==ControlContext::OfficePc&&!input.officePc.returning;
-        const bool awake=selected&&input.focused&&input.officePc.awake;
-        std::string key;
-        if(selected)key=std::to_string(input.officePc.building)+"."+std::to_string(input.officePc.host);
-        const unsigned buttons=awake?(unsigned(input.officePc.leftButton)|unsigned(input.officePc.rightButton)<<1):0u;
-        const float dx=awake&&std::isfinite(input.officePc.dx)?std::clamp(input.officePc.dx,-2048.f,2048.f):0.f;
-        const float dy=awake&&std::isfinite(input.officePc.dy)?std::clamp(input.officePc.dy,-2048.f,2048.f):0.f;
+    void Tick(const FrameInput& input,Graphics& graphics,BuildingCampus& campus){
+        const auto now=std::chrono::steady_clock::now();
+        const auto& pc=input.officePc;
+        const bool selected=input.controlContext==ControlContext::OfficePc&&!pc.returning&&pc.host;
+        const bool usingMouse=selected&&input.focused&&pc.awake;
+        const unsigned buttons=usingMouse?(unsigned(pc.leftButton)|unsigned(pc.rightButton)<<1):0u;
+        const float dx=usingMouse&&std::isfinite(pc.dx)?std::clamp(pc.dx,-2048.f,2048.f):0.f;
+        const float dy=usingMouse&&std::isfinite(pc.dy)?std::clamp(pc.dy,-2048.f,2048.f):0.f;
+        // One VGA texture and one live VM. Keep the last desk running after
+        // standing up, until the idle deadline or a different desk takes over.
+        if(selected&&(building_!=pc.building||host_!=pc.host)){
+            if(screenAwake_)campus.SetPcScreen(building_,host_,false);
+            building_=pc.building;host_=pc.host;screenAwake_=false;seated_=false;
+        }
+        if(selected!=seated_||dx!=0.f||dy!=0.f||buttons!=lastButtons_)
+            lastActivity_=now;
+        seated_=selected;
+        const bool awake=host_&&now-lastActivity_<std::chrono::minutes(5);
+        if(awake!=screenAwake_){
+            campus.SetPcScreen(building_,host_,awake);
+            screenAwake_=awake;
+        }
+        if(selected||pc.returning)campus.MovePcMouse(building_,host_,selected?pc.mouseOffset:XMFLOAT3{});
+        const auto key=host_?std::to_string(building_)+"."+std::to_string(host_):std::string{};
         std::vector<std::byte> pixels;
         {
             // Only small input queue writes and raster ownership moves.

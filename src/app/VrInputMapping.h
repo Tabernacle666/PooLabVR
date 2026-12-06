@@ -38,9 +38,10 @@ class StandardVrInput {
         std::optional<OfficePcStation> station;
         Pose standingRig{},seatedRig{};
         float travel{};
-        bool awake{},mouseHeld{},returning{},waitRelease{};
+        bool mouseHeld{},returning{},waitRelease{};
         int64_t lastTime{};
         std::optional<XMFLOAT3> lastMouse;
+        XMFLOAT2 mouseSlide{};
     } pc_;
     bool OfficePcFrame(FrameInput&,const Pose*,XMFLOAT4X4&,bool allow);
     bool shuttleSeatTransition_{},shuttleReturn_{},shuttleCancel_{};

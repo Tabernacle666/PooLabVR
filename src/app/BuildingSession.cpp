@@ -1537,11 +1537,11 @@ void BuildingSession::StreamWorktops(WorldRegistry& world,XMFLOAT3 head){
         const auto first=handles.begin()+entry.first;
         entry.item.handles.assign(first,first+entry.count);
         if(worktop_->pcIdleMaterial!=Invalid&&entry.item.mount.surface==MountSurface::OfficeDesktop){
-            const WorldObject* screen=nullptr;const WorldObject* mouse=nullptr;size_t screenIndex=0;
+            const WorldObject* screen=nullptr;const WorldObject* mouse=nullptr;size_t screenIndex=0,mouseIndex=0;
             for(size_t i=0;i<entry.count;++i){
                 const auto& part=added[entry.first+i];
                 if(part.material==worktop_->pcIdleMaterial){screen=&part;screenIndex=i;}
-                if(part.mesh==worktop_->pcMouseMesh)mouse=&part;
+                if(part.mesh==worktop_->pcMouseMesh){mouse=&part;mouseIndex=i;}
             }
             const auto& roomRecipes=heroRecipes_.at(size_t(entry.item.level+1)).rooms;
             const auto recipe=roomRecipes.find(entry.item.mount.room);
@@ -1581,6 +1581,11 @@ void BuildingSession::StreamWorktops(WorldRegistry& world,XMFLOAT3 head){
                     Scene({midX+.20f/definition_.xScale,entry.item.mount.height+.027f,midZ-side*.15f});
                 entry.item.pc=pc;entry.item.screenHandle=handles[entry.first+screenIndex];
                 entry.item.screenObject=*screen;
+                if(mouse){entry.item.mouseHandle=handles[entry.first+mouseIndex];entry.item.mouseObject=*mouse;}
+                if(pc.host==awakePcHost_){
+                    auto active=*screen;active.material=worktop_->pcAwakeMaterial;
+                    world.Update(entry.item.screenHandle,active);
+                }
             }
         }
         const auto key=entry.item.mount.host;
@@ -1607,11 +1612,22 @@ std::optional<OfficePcStation> BuildingSession::NearbyPc(XMFLOAT3 head)const{
     return found;
 }
 bool BuildingSession::SetPcScreen(WorldRegistry& world,uint64_t host,bool awake){
+    if(awake)awakePcHost_=host;
+    else if(awakePcHost_==host)awakePcHost_=0;
     const auto it=worktops_.find(host);
     if(it==worktops_.end()||!it->second.pc||!worktop_)return false;
     auto screen=it->second.screenObject;
     screen.material=awake?worktop_->pcAwakeMaterial:worktop_->pcIdleMaterial;
     return world.Update(it->second.screenHandle,screen);
+}
+void BuildingSession::MovePcMouse(WorldRegistry& world,uint64_t host,XMFLOAT3 offset){
+    const auto it=worktops_.find(host);
+    if(it==worktops_.end()||!it->second.mouseHandle)return;
+    auto& desk=it->second;
+    if(Length(Sub(offset,desk.mouseOffset))<.0005f)return;
+    auto mouse=desk.mouseObject;
+    mouse.current.p=Add(mouse.current.p,offset);
+    if(world.Update(desk.mouseHandle,mouse))desk.mouseOffset=offset;
 }
 size_t BuildingSession::ResidentKeyboards()const{
     size_t count=0;
@@ -1941,7 +1957,7 @@ bool BuildingSession::Clear(Point feet,float height)const{
     for(const auto& part:movingParts_)if(Blocks(feet,height,part,definition_.xScale))return false;
     return true;
 }
-float BuildingSession::Support(Point p,float bottom,float top)const{
+float BuildingSession::Support(Point p,float bottom,float top,bool floorsOnly)const{
     float best=-std::numeric_limits<float>::infinity();
     // The floor of a crater can be well below the original grade.
     if(ground_&&bottom<=.40f)if(const auto ground=ground_->Height(Scene(p))){
@@ -1949,8 +1965,11 @@ float BuildingSession::Support(Point p,float bottom,float top)const{
         if(localY>=bottom&&localY<=top)best=localY;
     }
     auto check=[&](const Part& part){
-        const float y=part.bounds.hi.y;
-        if(part.solid&&y>=bottom&&y<=top&&y>best&&RoomResident(part)&&HorizontalOverlap(p,part.bounds,definition_.xScale))best=y;
+        const auto& box=part.bounds;
+        const float y=box.hi.y;
+        if(floorsOnly&&((part.material!=Material::Concrete&&part.material!=Material::Metal)||
+           (box.hi.x-box.lo.x)*definition_.xScale<.55f||box.hi.z-box.lo.z<.24f))return;
+        if(part.solid&&y>=bottom&&y<=top&&y>best&&RoomResident(part)&&HorizontalOverlap(p,box,definition_.xScale))best=y;
     };
     const auto x=Radius/definition_.xScale;
     const Box query{{p.x-x,bottom,p.z-Radius},{p.x+x,top,p.z+Radius}};
@@ -1968,6 +1987,32 @@ void BuildingSession::ContinueWalk(const BuildingSession* previous){
 bool BuildingSession::ClearVrHeight(XMFLOAT3 nominal,float clearance)const{
     auto feet=Local(nominal);feet.y-=EyeHeight;
     return Clear(feet,std::clamp(clearance,.40f,EyeHeight+.13f));
+}
+std::optional<XMFLOAT3> BuildingSession::FindVrFloor(XMFLOAT3 head)const{
+    const auto local=Local(head);
+    // Search at the current XZ first, then around it if the rig is in a wall.
+    // Reject floors whose standing capsule overlaps geometry, including doors.
+    const auto onFloor=[&](Point point)->std::optional<XMFLOAT3>{
+        // A solid top at eye height bounds how far a return can move upward.
+        float top=point.y-EyeHeight+.24f;
+        const float bottom=std::min(-19.f,point.y-3.f);
+        while(top>=bottom){
+            const float floor=Support(point,bottom,top,true);
+            if(!std::isfinite(floor))break;
+            point.y=floor;
+            if(Clear(point,EyeHeight+.13f))return Scene({point.x,floor+EyeHeight,point.z});
+            top=floor-.001f;
+        }
+        return {};
+    };
+    if(auto floor=onFloor(local))return floor;
+    for(float radius:{.40f,.85f,1.35f})
+        for(unsigned i=0;i<8;++i){
+            const float angle=float(i)*2.f*Pi/8.f;
+            if(auto floor=onFloor({local.x+radius*std::cos(angle)/definition_.xScale,
+                                   local.y,local.z+radius*std::sin(angle)}))return floor;
+        }
+    return {};
 }
 XMFLOAT3 BuildingSession::Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapsed,bool gravity,bool reset,float clearance){
     const float bodyClearance=std::clamp(clearance,.40f,EyeHeight+.13f);
