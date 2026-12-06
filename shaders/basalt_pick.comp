@@ -6,6 +6,8 @@
 #include "forest_io.glsl"
 #define BASALT_SET 1
 #include "basalt_engrave.glsl"
+#include "forest_section.glsl"
+#include "basalt_section_height.glsl"
 
 layout(local_size_x=128) in;
 struct Prop { vec4 pose, low, high; uvec4 range; };
@@ -70,6 +72,15 @@ bool forestHit(vec3 origin,vec3 dir,float range,uint required,bool onlyWood,out 
     while(rayQueryProceedEXT(rq)){
         if(rayQueryGetIntersectionTypeEXT(rq,false)!=gl_RayQueryCandidateIntersectionTriangleEXT)continue;
         uint id=uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq,false));
+        if(section.source.z!=0u&&(id==section.source.x||id==frame.counts.x)){
+            uint slot=(engraving.treeSlot.x-1u)%CutCapacity;
+            vec3 local=(rayQueryGetIntersectionObjectRayOriginEXT(rq,false)+
+                        rayQueryGetIntersectionObjectRayDirectionEXT(rq,false)*rayQueryGetIntersectionTEXT(rq,false))*
+                        engraving.treeInfo.z;
+            float side=id==frame.counts.x?1.0:-1.0;
+            if(side*(local.y-heightAt(slot,local.xz,engraving.treeCut.x))<0.0007)continue;
+            id=section.source.x;
+        }
         if(required!=INVALID&&id!=required)continue;
         bool solid,visible;
         faceNormal(uint(rayQueryGetIntersectionClusterIdNV(rq,false)),uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq,false)),
@@ -78,6 +89,7 @@ bool forestHit(vec3 origin,vec3 dir,float range,uint required,bool onlyWood,out 
     }
     if(rayQueryGetIntersectionTypeEXT(rq,true)!=gl_RayQueryCommittedIntersectionTriangleEXT)return false;
     index=uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq,true));
+    if(index==frame.counts.x)index=section.source.x;
     bool visible;
     vec3 n=faceNormal(uint(rayQueryGetIntersectionClusterIdNV(rq,true)),uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq,true)),
                       index,rayQueryGetIntersectionBarycentricsEXT(rq,true),wood,visible);
@@ -114,6 +126,17 @@ SurfaceHit recordMark(SurfaceHit before,SurfaceHit now,bool connect,vec4 pose,ui
     return now;
 }
 
+uint selectedTree=INVALID;
+bool cutQueueFull(){
+    return engraving.cutQueue.x-engraving.cutQueue.y>=CutCapacity;
+}
+void publishCut(uint slot,uint kind,uint body,uint mask,uint vertices,uint indices,vec4 pose){
+    engraving.cuts[slot].pose=pose;
+    engraving.cuts[slot].operation=uvec4(kind,engraving.cutQueue.x,shot.flags.w,0u);
+    engraving.cuts[slot].mesh=uvec4(body,mask,vertices,indices);
+    memoryBarrierBuffer();
+    ++engraving.cutQueue.x;
+}
 #include "basalt_slice.glsl"
 #include "basalt_contour.glsl"
 
@@ -147,7 +170,7 @@ void main(){
             barrier();
         }
         if(lane==0u&&nearHit[0].w<nearSide.w){
-            nearSide=nearHit[0];farSide=farHit[0];pose=prop.pose;body=target+1u;mask=bit;
+            nearSide=nearHit[0];farSide=farHit[0];pose=prop.pose;body=engraving.yardSlots[target]==0u?target+1u:0u;mask=bit;
         }
         barrier();
     }
@@ -160,7 +183,9 @@ void main(){
             nearSide=hit;farSide=vec4(0);mask=1u;
             Instance tree=instances[index];
             pose=vec4(tree.transform.x,0,tree.transform.y,tree.transform.w);
+            selectedTree=index;
             body=wood?tree.data.y+2u:0u;
+            if(engraving.treeSlot.x!=0u&&engraving.treeSlot.y==index)body=0u;
             if(wood&&reach>hit.w+0.003){
                 uint exitIndex;
                 vec4 exitHit;

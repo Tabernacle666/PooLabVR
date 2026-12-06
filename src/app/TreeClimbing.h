@@ -49,7 +49,9 @@ class TreeClimbing {
     static XMFLOAT3 Cross3(XMFLOAT3 a,XMFLOAT3 b){
         XMFLOAT3 r;XMStoreFloat3(&r,XMVector3Cross(XMLoadFloat3(&a),XMLoadFloat3(&b)));return r;
     }
+    uint64_t sectionedTree_{};
     std::optional<Tree> Lookup(uint64_t id)const{
+        if(id==sectionedTree_)return {};
         const auto instance=Forest::TreeById(id);
         if(!instance)return {};
         const auto& model=canopy_.assemblies[instance->species];
@@ -322,6 +324,7 @@ class TreeClimbing {
         lastHead_=TransformPoint(raw.p,base);lastRaw_=raw;
     }
 public:
+    void SetSectionedTree(uint64_t id){sectionedTree_=id;}
     enum class Result {None,Climbing,Falling,Landed};
     explicit TreeClimbing(const Forest::CanopyLibrary& canopy):canopy_(canopy){}
     // Early constraint for scene preparation, then the same solid set for

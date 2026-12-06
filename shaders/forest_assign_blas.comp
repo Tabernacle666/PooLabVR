@@ -1,6 +1,7 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 #include "forest_io.glsl"
+#include "forest_section.glsl"
 layout(local_size_x=128) in;
 #include "forest_partitions.glsl"
 // 104-byte VkPartitionedAccelerationStructureWriteInstanceDataNV and
@@ -46,7 +47,10 @@ void main(){
     if(lane==0u)localCount=0u;
     barrier();
     bool changed=false;
-    if(valid)changed=any(notEqual(blas,previousBlas[id]));
+    if(valid){
+        if(section.source.z!=0u&&id==section.source.x)previousBlas[id]=blas;
+        else changed=any(notEqual(blas,previousBlas[id]));
+    }
     uint slot=0u;if(changed)slot=atomicAdd(localCount,1u);
     barrier();
     if(lane==0u)base=localCount!=0u?atomicAdd(op.argCount,localCount):0u;

@@ -8,6 +8,12 @@
 
 Gâchette droite avec le menu fermé. Le rayon part de la bouche de BASALT et s’arrête au premier obstacle à **2 m**. Le GPU grave l’entrée et projette une deuxième marque le long du même rayon, sur la surface opposée du même objet si elle est dans la portée. Le lampadaire, la borne et le bois du catalogue utilisent ce jalon. Les marques refroidissent en session. La fumée reste au point d’entrée. La géométrie de coupe et la sauvegarde viennent aux étapes suivantes.
 
+## Première tranche manipulable
+
+La première tranche proche de l’horizontale est raccordée sur le lampadaire, la borne et un tronc bas de la forêt. B droit alterne BASALT et main vide. La paume droite pousse la partie libérée, et un appui stable peut la garder debout. GPU et rendu partagent la surface de tranche existante. L’intérieur utilise un cap simple. Dans la forêt, le même BLAS MG2 est instancié pour la souche et la partie mobile, et les intersections sont filtrées par côté uniquement sur cet arbre. Le yard réutilise le raster de ses accessoires. Le proxy solide et son mouvement sont indépendants de la géométrie de rendu.
+
+Le jalon réserve un arbre sectionné et une section par accessoire. Les contours libres continuent de produire leur volume candidat. La recoupe, les attaches de branches à la limite du trait et la résidence de centaines de fragments restent à intégrer.
+
 ## 1. Entrée et choix de la cible
 
 - **`src/app/VrInputMapping.h`, `VrInputMapping.cpp`, `src/app/input.ini`, `src/app/AppSession.cpp`, `src/core/XR.h`** — Réutiliser `toolChange` et son bouton droit avec ses seuils existants. Menu présence ouvert, la gâchette commande le menu. Menu fermé, elle commande BASALT si sa pose est valide et que le joueur ne grimpe pas. Consommer la gâchette jusqu’au relâchement après ouverture du menu, perte du suivi ou désactivation. Transmettre l’état et la pose via `XRFrame`. Prendre l’origine et l’axe +Z de `BasaltYard::EquippedPose`. Le rendu des deux yeux partage le résultat du même rayon.

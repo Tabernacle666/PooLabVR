@@ -32,7 +32,7 @@ void Renderer::InitTlas(std::span<const Geometry> geometries,std::span<const cha
     VkPhysicalDevicePartitionedAccelerationStructurePropertiesNV p{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PARTITIONED_ACCELERATION_STRUCTURE_PROPERTIES_NV};
     VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};props.pNext=&p;
     vkGetPhysicalDeviceProperties2(xr_.PhysicalDevice(),&props);
-    if(!p.maxPartitionCount||header_.instanceCount>0x1000000u)Fail("Forest PTLAS instance/partition limit");
+    if(!p.maxPartitionCount||header_.instanceCount>=0x1000000u)Fail("Forest PTLAS instance/partition limit");
     constexpr uint32_t target=1024;
     const uint32_t limit=uint32_t(std::sqrt(double(p.maxPartitionCount)));
     const uint32_t side=std::max(1u,std::min(limit,uint32_t(std::ceil(std::sqrt(double(instances.size())/target)))));
@@ -48,10 +48,10 @@ void Renderer::InitTlas(std::span<const Geometry> geometries,std::span<const cha
     }
     for(auto& i:instances)i.pad[0]=remap[i.pad[0]];
     ptlasInput_.flags=VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
-    ptlasInput_.instanceCount=header_.instanceCount;
+    ptlasInput_.instanceCount=header_.instanceCount+1;
     ptlasInput_.partitionCount=partitionCount_;
     ptlasInput_.maxInstancePerPartitionCount=largest;
-    ptlasInput_.maxInstanceInGlobalPartitionCount=0;
+    ptlasInput_.maxInstanceInGlobalPartitionCount=1;
     VkAccelerationStructureBuildSizesInfoKHR sizes{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
     getSizes(device_,&ptlasInput_,&sizes);
     if(!sizes.accelerationStructureSize)Fail("Forest PTLAS size unavailable");
@@ -63,7 +63,9 @@ void Renderer::InitTlas(std::span<const Geometry> geometries,std::span<const cha
     tlasScratch_=Create(std::max<VkDeviceSize>({1,sizes.buildScratchSize,sizes.updateScratchSize})+255,address|storage,local);
     tlasAddress_=Align(tlasStorage_.address);tlasScratchAddress_=Align(tlasScratch_.address);
     previousBlas_=Create(VkDeviceSize(header_.instanceCount)*sizeof(VkDeviceAddress),storage,local);
-    ptlasOps_=Create(32,address|storage|transfer|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,local);
+    treeSection_=Create(80,storage|transfer,local);
+    treeWrites_=Create(2*sizeof(VkPartitionedAccelerationStructureWriteInstanceDataNV),address|storage|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,local);
+    ptlasOps_=Create(56,address|storage|transfer|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT|VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,local);
     if(buffers_[7].address%8||ptlasOps_.address%8)Fail("Forest PTLAS argument alignment");
     // Every BLAS cut of a species fits the box of its baked vertices. Do not
     // turn the LOD sphere into a cube: it inflates empty space around trees.
@@ -154,7 +156,7 @@ void Renderer::BuildTlas(VkCommandBuffer cmd){
     VkBuildPartitionedAccelerationStructureInfoNV info{VK_STRUCTURE_TYPE_BUILD_PARTITIONED_ACCELERATION_STRUCTURE_INFO_NV};
     info.input=ptlasInput_;info.srcAccelerationStructureData=ptlasBuilt_?tlasAddress_:0;
     info.dstAccelerationStructureData=tlasAddress_;info.scratchData=tlasScratchAddress_;
-    info.srcInfos=ptlasOps_.address;info.srcInfosCount=ptlasOps_.address+24;
+    info.srcInfos=ptlasOps_.address;info.srcInfosCount=ptlasOps_.address+48;
     buildPtlas_(cmd,&info);
     Barrier(cmd,VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
         VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR|VK_ACCESS_SHADER_READ_BIT);
@@ -168,6 +170,7 @@ void Renderer::ReleaseRetired(){
     freeClasGroups_.insert(freeClasGroups_.end(),retiredClasGroups_.begin(),retiredClasGroups_.end());retiredClasGroups_.clear();
 }
 void Renderer::DestroyTlas(){
+    Destroy(treeSection_);Destroy(treeWrites_);
     Destroy(tlasStorage_);Destroy(tlasScratch_);Destroy(previousBlas_);Destroy(ptlasOps_);
     Destroy(partitionData_);Destroy(partitionUpload_);Destroy(activeBlocks_);Destroy(partitionDispatch_);
     ReleaseRetired();

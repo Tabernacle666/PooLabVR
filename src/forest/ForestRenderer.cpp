@@ -21,7 +21,7 @@ void Barrier(VkCommandBuffer cmd,VkPipelineStageFlags src,VkPipelineStageFlags d
     vkCmdPipelineBarrier(cmd,src,dst,0,1,&b,0,nullptr,0,nullptr);
 }
 }
-Renderer::Renderer(XR& xr,VkRenderPass pass,VkCommandPool pool,VkCommandBuffer cmd,VkFence fence,bool night):xr_(xr),device_(xr.Device()){
+Renderer::Renderer(XR& xr,VkRenderPass pass,VkCommandPool pool,VkCommandBuffer cmd,VkFence fence,bool night,VkDescriptorBufferInfo engraving):xr_(xr),device_(xr.Device()),engravingBuffer_(engraving){
     Upload(pool,cmd,fence);CreateDescriptors();CreatePipelines(pass,night);
 }
 uint32_t Renderer::MemoryType(uint32_t bits,VkMemoryPropertyFlags flags)const{
@@ -159,6 +159,7 @@ void Renderer::Upload(VkCommandPool pool,VkCommandBuffer cmd,VkFence fence){
         offset+=sizes[i];
     }
     const VkBufferCopy partitionCopy{0,0,partitionData_.size};vkCmdCopyBuffer(cmd,partitionUpload_.buffer,partitionData_.buffer,1,&partitionCopy);
+    vkCmdFillBuffer(cmd,treeSection_.buffer,0,VK_WHOLE_SIZE,0);
     vkCmdFillBuffer(cmd,hitHistory_.buffer,0,VK_WHOLE_SIZE,0);
     vkCmdFillBuffer(cmd,clasRanges_.buffer,0,VK_WHOLE_SIZE,0);
     vkCmdFillBuffer(cmd,clasAddresses_.buffer,0,VK_WHOLE_SIZE,0);
@@ -221,28 +222,30 @@ bool Renderer::PublishResidency(VkCommandBuffer cmd){
     return retired||changed;
 }
 void Renderer::CreateDescriptors(){
-    std::array<VkDescriptorSetLayoutBinding,27> bindings{};
+    std::array<VkDescriptorSetLayoutBinding,30> bindings{};
     for(uint32_t i=0;i<bindings.size();++i){
         auto& b=bindings[i];b.binding=i;b.descriptorCount=1;
         b.descriptorType=i==9?VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:(i==10?VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         b.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT;
         if(i==0||i==1||i==2||i==4||i==5||i==6||i==10||i==11||i==12||i==23)b.stageFlags|=VK_SHADER_STAGE_FRAGMENT_BIT;
+        if(i==27)b.stageFlags|=VK_SHADER_STAGE_FRAGMENT_BIT;
+        if(i==29)b.stageFlags=VK_SHADER_STAGE_FRAGMENT_BIT;
         if(i==9)b.stageFlags|=VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT;
     }
     VkDescriptorSetLayoutCreateInfo lc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};lc.bindingCount=uint32_t(bindings.size());lc.pBindings=bindings.data();
     Vk(vkCreateDescriptorSetLayout(device_,&lc,nullptr,&setLayout_),"Forest descriptor layout");
-    const VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,25},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1}};
+    const VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,28},{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1}};
     VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};pc.maxSets=1;pc.poolSizeCount=3;pc.pPoolSizes=sizes;
     Vk(vkCreateDescriptorPool(device_,&pc,nullptr,&pool_),"Forest descriptor pool");
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};ai.descriptorPool=pool_;ai.descriptorSetCount=1;ai.pSetLayouts=&setLayout_;
     Vk(vkAllocateDescriptorSets(device_,&ai,&set_),"Forest descriptor set");
-    std::array<VkDescriptorBufferInfo,27> info{};
-    std::array<VkWriteDescriptorSet,27> writes{};
-    for(uint32_t i=0;i<27;++i){
+    std::array<VkDescriptorBufferInfo,30> info{};
+    std::array<VkWriteDescriptorSet,30> writes{};
+    for(uint32_t i=0;i<bindings.size();++i){
         if(i==10)continue;
         const auto slot=i>10?i-1:i;
-        const auto& buffer=i==26?hitDemand_:i==25?hitLinks_:i==24?hitHistory_:i==23?hitSamples_:i==22?partitionDispatch_:i==21?activeBlocks_:i==20?partitionData_:i==19?mergeDemand_:i==18?ptlasOps_:i==17?previousBlas_:i==16?blasAddresses_:buffers_[slot];
-        info[i]={buffer.buffer,0,buffer.size};
+        const auto& buffer=i==29?treeSection_:i==28?treeWrites_:i==27?treeSection_:i==26?hitDemand_:i==25?hitLinks_:i==24?hitHistory_:i==23?hitSamples_:i==22?partitionDispatch_:i==21?activeBlocks_:i==20?partitionData_:i==19?mergeDemand_:i==18?ptlasOps_:i==17?previousBlas_:i==16?blasAddresses_:buffers_[slot];
+        info[i]=i==29?engravingBuffer_:VkDescriptorBufferInfo{buffer.buffer,0,buffer.size};
         writes[i]={VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};writes[i].dstSet=set_;writes[i].dstBinding=i;writes[i].descriptorCount=1;
         writes[i].descriptorType=bindings[i].descriptorType;writes[i].pBufferInfo=&info[i];
     }
@@ -310,9 +313,28 @@ void Renderer::Update(const XRFrame& frame,bool blasChanged){
     f.params[3]=(!ptlasBuilt_||blasChanged)?1.f:0.f;
     std::memcpy(frameMap_,&f,sizeof(f));
 }
+void Renderer::SetTreeSection(uint32_t source,float scale,const Pose& pose){
+    if(source>=header_.instanceCount||scale<=0.f)return;
+    section_.source=source;
+    section_.active=1;
+    ++section_.serial;
+    XMFLOAT4X4 transform{};
+    XMStoreFloat4x4(&transform,XMMatrixScaling(scale,scale,scale)*Matrix(pose));
+    section_.rows[0]={transform._11,transform._21,transform._31,transform._41};
+    section_.rows[1]={transform._12,transform._22,transform._32,transform._42};
+    section_.rows[2]={transform._13,transform._23,transform._33,transform._43};
+    sectionDirty_=true;
+}
+
 void Renderer::Select(VkCommandBuffer cmd,const XRFrame& frame,bool forceClassification){
     const bool blasChanged=PublishResidency(cmd);
     Update(frame,blasChanged||forceClassification);
+    if(sectionDirty_){
+        vkCmdUpdateBuffer(cmd,treeSection_.buffer,0,sizeof(section_),&section_);
+        Barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT);
+        sectionDirty_=false;
+    }
     vkCmdFillBuffer(cmd,buffers_[8].buffer,0,sizeof(Status),0);
     vkCmdFillBuffer(cmd,buffers_[14].buffer,0,VK_WHOLE_SIZE,0);
     vkCmdFillBuffer(cmd,mergeDemand_.buffer,0,VK_WHOLE_SIZE,0);
@@ -337,12 +359,14 @@ void Renderer::Select(VkCommandBuffer cmd,const XRFrame& frame,bool forceClassif
     vkCmdDispatch(cmd,(partitionCount_+127)/128,1,1);
     // Prepare one indirect operation. The initial write uses all instances;
     // subsequent UPDATE_INSTANCE arguments are compacted on the device.
-    struct Operations {VkBuildPartitionedAccelerationStructureIndirectCommandNV op;uint32_t count,pad;};
-    static_assert(sizeof(Operations)==32&&offsetof(Operations,count)==24);
+    struct Operations {VkBuildPartitionedAccelerationStructureIndirectCommandNV op,section;uint32_t count,pad;};
+    static_assert(sizeof(Operations)==56&&offsetof(Operations,count)==48);
     Operations ops{};
     ops.op.opType=ptlasBuilt_?VK_PARTITIONED_ACCELERATION_STRUCTURE_OP_TYPE_UPDATE_INSTANCE_NV:VK_PARTITIONED_ACCELERATION_STRUCTURE_OP_TYPE_WRITE_INSTANCE_NV;
     ops.op.argCount=ptlasBuilt_?0u:header_.instanceCount;
     ops.op.argData={buffers_[7].address,ptlasBuilt_?sizeof(VkPartitionedAccelerationStructureUpdateInstanceDataNV):sizeof(VkPartitionedAccelerationStructureWriteInstanceDataNV)};
+    ops.section.opType=VK_PARTITIONED_ACCELERATION_STRUCTURE_OP_TYPE_WRITE_INSTANCE_NV;
+    ops.section.argData={treeWrites_.address,sizeof(VkPartitionedAccelerationStructureWriteInstanceDataNV)};
     ops.count=1;
     vkCmdUpdateBuffer(cmd,ptlasOps_.buffer,0,sizeof(ops),&ops);
     Barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
@@ -364,7 +388,7 @@ void Renderer::ReadStatus(VkCommandBuffer cmd){
     Barrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT);
     VkBufferCopy copy{0,0,sizeof(Status)};vkCmdCopyBuffer(cmd,buffers_[8].buffer,readback_.buffer,1,&copy);
     const VkBufferCopy blasDemand{0,sizeof(Status),buffers_[14].size};vkCmdCopyBuffer(cmd,buffers_[14].buffer,readback_.buffer,1,&blasDemand);
-    const VkBufferCopy updated{28,sizeof(Status)+buffers_[14].size,sizeof(uint32_t)};vkCmdCopyBuffer(cmd,ptlasOps_.buffer,readback_.buffer,1,&updated);
+    const VkBufferCopy updated{52,sizeof(Status)+buffers_[14].size,sizeof(uint32_t)};vkCmdCopyBuffer(cmd,ptlasOps_.buffer,readback_.buffer,1,&updated);
     const VkBufferCopy merged{0,sizeof(Status)+buffers_[14].size+sizeof(uint32_t),mergeDemand_.size};vkCmdCopyBuffer(cmd,mergeDemand_.buffer,readback_.buffer,1,&merged);
     const VkBufferCopy hits{0,merged.dstOffset+merged.size,hitDemand_.size};vkCmdCopyBuffer(cmd,hitDemand_.buffer,readback_.buffer,1,&hits);
     Barrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_HOST_READ_BIT);

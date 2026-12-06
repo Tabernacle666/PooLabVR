@@ -7,7 +7,7 @@ namespace OASIS {
 struct VrInputActions {
     ActionSetId navigationSet{},interactionSet{},trackingSet{};
     ActionId move{},turn{},recenter{},heightUp{},heightDown{},gravity{},noclip{};
-    ActionId quit{},handPose{},run{},capture{},grab{},toolPage{},toolChange{},aimPose{};
+    ActionId quit{},handPose{},run{},capture{},grab{},toolPage{},toolChange{},aimPose{},basaltEquip{};
 };
 const VrInputActions& StandardVrActions() noexcept;
 void DeclareStandardVrInputActions(InputSystem&);
@@ -30,6 +30,7 @@ public:
     explicit StandardVrInput(const Forest::CanopyLibrary& canopy):climbing_(canopy){}
     bool LoadConfiguration(const std::wstring&,const std::filesystem::path& user={});
     TrackingMapping Mapping();
+    void SetSectionedTree(uint64_t id){climbing_.SetSectionedTree(id);}
     bool Climbing()const{return climbing_.Active();}
     const PresenceMenu& Tool()const{return tool_;}
     bool Frame(FrameInput&,const Pose*,bool,XMFLOAT4X4&);

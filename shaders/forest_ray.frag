@@ -5,6 +5,11 @@
 #extension GL_NV_cluster_acceleration_structure : require
 #include "forest_io.glsl"
 #include "forest_hits.glsl"
+#include "forest_section.glsl"
+#define BASALT_BINDING 29
+#define ENGRAVING_ACCESS readonly
+#include "basalt_engrave.glsl"
+#include "basalt_section_height.glsl"
 layout(push_constant) uniform Eye {uint eye;} view;
 layout(location=0) in vec3 nearVector;
 layout(location=0) out vec4 outColor;
@@ -68,6 +73,15 @@ void main(){
             uint clusterId=uint(rayQueryGetIntersectionClusterIdNV(rq,false));
             uint tri=uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq,false));
             uint instanceId=uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq,false));
+            if(section.source.z!=0u&&(instanceId==section.source.x||instanceId==frame.counts.x)){
+                uint slot=(engraving.treeSlot.x-1u)%CutCapacity;
+                vec3 local=(rayQueryGetIntersectionObjectRayOriginEXT(rq,false)+
+                            rayQueryGetIntersectionObjectRayDirectionEXT(rq,false)*rayQueryGetIntersectionTEXT(rq,false))*
+                            engraving.treeInfo.z;
+                float side=instanceId==frame.counts.x?1.0:-1.0;
+                if(side*(local.y-heightAt(slot,local.xz,engraving.treeCut.x))<0.0007)continue;
+                instanceId=section.source.x;
+            }
             Surface hit=surface(clusterId,tri,instanceId,rayQueryGetIntersectionBarycentricsEXT(rq,false),rayQueryGetIntersectionTEXT(rq,false),direction);
             Geometry geo=geos[hit.material];
             if(geo.alphaMask==0u||hit.texel.a>=geo.alphaCutoff)rayQueryConfirmIntersectionEXT(rq);
@@ -77,16 +91,20 @@ void main(){
     float t=rayQueryGetIntersectionTEXT(rq,true);
     uint clusterId=uint(rayQueryGetIntersectionClusterIdNV(rq,true));
     uint instanceId=uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq,true));
+    bool moved=instanceId==frame.counts.x;
+    if(moved)instanceId=section.source.x;
     // NVIDIA: record only a committed hit, never a rejected alpha candidate.
     // Primary cone width at the group sphere equals the camera metric.
     uint groupId=clusters[clusterId].group;
     Instance inst=instances[instanceId];
     vec4 sphere=worldSphere(inst,hitGroups[groupId].sphere);
     float width=frame.params.x*max(length(sphere.xyz-origin)-sphere.w,0.04)/max(frame.eyes[view.eye].w*inst.transform.z,1e-6);
-    atomicMin(hitSamples[groupId],floatBitsToUint(max(width,0.0)));
+    if(!moved)atomicMin(hitSamples[groupId],floatBitsToUint(max(width,0.0)));
     Surface hit=surface(clusterId,uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq,true)),
         instanceId,rayQueryGetIntersectionBarycentricsEXT(rq,true),t,direction);
     vec3 normal=hit.normal;
+    if(moved)normal=normalize(mat3(rayQueryGetIntersectionObjectToWorldEXT(rq,true))*
+                              turnY(normal,-engraving.treeInfo.w));
     if(geos[hit.material].b.w!=0u&&dot(normal,direction)>0.0)normal=-normal;
     float diffuse=max(dot(normal,normalize(vec3(.4,.8,-.5))),0.0);
     vec3 illumination=night!=0u?vec3(.08,.12,.21)*(.7+.3*diffuse):vec3(.4+.6*diffuse);

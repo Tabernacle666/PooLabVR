@@ -103,7 +103,14 @@ class Renderer {
     bool PublishBlas(VkCommandBuffer);
     void MarkBlasRequests(std::span<uint32_t>,std::span<const uint32_t>);
     void DestroyBlas();
-    Buffer tlasStorage_,tlasScratch_,previousBlas_,ptlasOps_;
+    Buffer tlasStorage_,tlasScratch_,previousBlas_,ptlasOps_,treeSection_,treeWrites_;
+    VkDescriptorBufferInfo engravingBuffer_{};
+    struct SectionUpload {
+        uint32_t source{}, serial{}, active{}, pad{};
+        XMFLOAT4 rows[3]{};
+    };
+    SectionUpload section_{};
+    bool sectionDirty_{};
     VkDeviceAddress tlasAddress_{},tlasScratchAddress_{};
     VkPartitionedAccelerationStructureInstancesInputNV ptlasInput_{VK_STRUCTURE_TYPE_PARTITIONED_ACCELERATION_STRUCTURE_INSTANCES_INPUT_NV};
     PFN_vkCmdBuildPartitionedAccelerationStructuresNV buildPtlas_{};
@@ -152,9 +159,10 @@ public:
     VkDescriptorSetLayout RaySceneLayout()const{return setLayout_;}
     VkDescriptorSet RaySceneSet()const{return set_;}
     VkDescriptorImageInfo SurfaceAtlas()const{return {sampler_,textureView_,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};}
-    Renderer(XR&,VkRenderPass,VkCommandPool,VkCommandBuffer,VkFence,bool night);
+    Renderer(XR&,VkRenderPass,VkCommandPool,VkCommandBuffer,VkFence,bool night,VkDescriptorBufferInfo engraving);
     ~Renderer();
     Renderer(const Renderer&)=delete;Renderer& operator=(const Renderer&)=delete;
+    void SetTreeSection(uint32_t source,float scale,const Pose&);
     void Select(VkCommandBuffer,const XRFrame&,bool forceClassification);
     void Draw(VkCommandBuffer,uint32_t eye);
     void ReadStatus(VkCommandBuffer);
