@@ -8,7 +8,7 @@ layout(set=0,binding=17,std430) readonly buffer Previous {uvec2 previousBlas[];}
 layout(set=0,binding=18,std430) buffer Operation {uint opType;uint argCount;uvec2 address;uvec2 stride;uint sectionType;uint sectionCount;uvec2 sectionAddress;uvec2 sectionStride;uint opCount;uint actualUpdates;} op;
 layout(set=0,binding=28,std430) writeonly buffer SectionWrites {uint writes[];};
 
-void writePart(uint entry,uint id,uint partition,uvec2 blas,vec4 a,vec4 b,vec4 c){
+void writePart(uint entry,uint id,uint partitionIndex,uvec2 blas,vec4 a,vec4 b,vec4 c){
     uint base=entry*26u;
     for(uint j=0u;j<4u;++j){
         writes[base+j]=floatBitsToUint(a[j]);
@@ -21,7 +21,7 @@ void writePart(uint entry,uint id,uint partition,uvec2 blas,vec4 a,vec4 b,vec4 c
     writes[base+20u]=0u;
     writes[base+21u]=9u; // double-sided, force non-opaque for the section clip
     writes[base+22u]=id;
-    writes[base+23u]=partition;
+    writes[base+23u]=partitionIndex;
     writes[base+24u]=blas.x;writes[base+25u]=blas.y;
 }
 
