@@ -1,4 +1,5 @@
 #include "Mg2Pages.h"
+#include "Mg2Canopy.h"
 #include <meshoptimizer.h>
 #include <unordered_map>
 #include <unordered_set>
@@ -50,33 +51,47 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
     static_assert(offsetof(Vertex,normal)==12&&offsetof(Vertex,uv)==24&&offsetof(Vertex,uv1)==32);
     const auto& mesh=asset.meshes;
     uint32_t nextCluster=0;
-    // The canonical wood and foliage now share the Vulkan cluster-DAG recipe.
-    // Do not introduce independent authored structural cuts for these meshes.
-    std::unordered_set<uint32_t> canonicalMeshes;
-    for(const auto& assembly:asset.canopy.assemblies)
-        for(const auto id:assembly.meshes)if(id!=Invalid)canonicalMeshes.insert(id);
+    std::unordered_set<uint32_t> botanicalMeshes;
+    // A10: base-level alpha-tested area of the canonical botanical atlas.
+    // Cache by material; no texture read or additional work per XR frame.
+    std::unordered_map<uint32_t,float> botanicalAlphaCoverage;
+    const auto alphaCoverage=[&](uint32_t material){
+        if(auto it=botanicalAlphaCoverage.find(material);it!=botanicalAlphaCoverage.end())
+            return it->second;
+        const auto& s=asset.materials.at(material);
+        float coverage=1.f; // conservative support if atlas format is not recognized
+        if(s.albedo<asset.textures.size()){
+            const auto& t=asset.textures[s.albedo];
+            const uint64_t texels=uint64_t(t.width)*t.height;
+            if((t.format==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||t.format==DXGI_FORMAT_R8G8B8A8_UNORM)&&
+               texels&&!t.offsets.empty()&&t.offsets[0]<=t.bytes.size()&&
+               texels<=(t.bytes.size()-t.offsets[0])/4u){
+                uint64_t passed=0;
+                const size_t offset=size_t(t.offsets[0]);
+                for(size_t i=0;i<size_t(texels);++i){
+                    const float alpha=float(std::to_integer<unsigned char>(t.bytes[offset+4u*i+3u]))/255.f;
+                    passed+=uint64_t(alpha*s.alpha>=s.cutoff);
+                }
+                coverage=float(double(passed)/double(texels));
+            }
+        }
+        botanicalAlphaCoverage.emplace(material,coverage);
+        return coverage;
+    };
     for(const auto& object:parts){
         const auto& range=mesh.ranges.at(object.mesh);
         const auto& surface=asset.materials.at(object.material);
         if(!range.indexCount||surface.alphaMode==2u)continue;
         const bool masked=surface.alphaMode!=0u;
-        const bool canonical=canonicalMeshes.contains(object.mesh);
         auto config=baseConfig;
+        // Sloppy fallback drops attribute-aware scoring. Keep it for opaque
+        // geometry with the upstream error penalty, not for cutout coverage.
         config.simplify_fallback_sloppy=!masked;
+        // Preserve folds on two-sided sheets; opaque closed solids retain the
+        // RT defaults. Keep the existing stricter UV weight for alpha tests.
         config.simplify_preserve_folds=surface.doubleSided!=0u;
-        if(canonical){
-            // OASIS Vulkan ForestBake.cpp: RT clusters, sorted 16-cluster
-            // groups, preserved folds and UV seams. Keep the Legacy 128
-            // vertex ABI and immutable authored positions (no dilation).
-            config=clodDefaultConfigRT(MaxTriangles);
-            config.max_vertices=MaxVertices;
-            config.partition_size=16;
-            config.partition_sort=true;
-            config.simplify_preserve_folds=true;
-            config.simplify_dilate_borders=false;
-        }
         constexpr float NormalWeight=.5f;
-        const float uvWeight=canonical?1.f:(masked?.7f:.5f);
+        const float uvWeight=masked?.7f:.5f;
         const float weights[]{NormalWeight,NormalWeight,NormalWeight,
             uvWeight,uvWeight,uvWeight,uvWeight};
         auto& report=stats[masked?1u:0u];
@@ -96,19 +111,75 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
                 Fail("MG2: source mesh crosses vertex range");
             localIndices[i]=global-range.firstVertex;
         }
-        // Vulkan passes a tightly packed attribute domain to meshoptimizer.
-        // Legacy has a second UV channel: carry it through without loss.
-        std::vector<std::array<float,7>> attributes;
-        if(canonical){
-            attributes.resize(range.vertexCount);
-            for(uint32_t i=0;i<range.vertexCount;++i){
-                const auto& v=mesh.vertices[range.firstVertex+i];
-                attributes[i]={v.normal.x,v.normal.y,v.normal.z,v.uv.x,v.uv.y,v.uv1.x,v.uv1.y};
+        // A08 replaces the generic decimator only for canonical tree foliage.
+        // Same cluster/page ABI, same selection, same A06/A07 residency path.
+        const bool canopy02=object.material<asset.materialNames.size()&&
+            (asset.materialNames[object.material]=="OrganicForest CANOPY-02 single leaf"||
+             asset.materialNames[object.material]=="Forest floor CANOPY fern OMM");
+        const bool botanical=masked&&(canopy02||std::any_of(asset.canopy.assemblies.begin(),
+            asset.canopy.assemblies.end(),[&](const auto& a){
+                return a.meshes[1]==object.mesh&&a.materials[1]==object.material;
+            }));
+        if(botanical){
+            Mg2Canopy::Hierarchy tree;
+            const float atlasCoverage=alphaCoverage(object.material);
+            if(Mg2Canopy::Build(mesh,range,tree,atlasCoverage)){
+                const size_t base=pages_.size();
+                if(base+tree.groups.size()>size_t(std::numeric_limits<int>::max()))
+                    Fail("MG2 A08 page address");
+                for(auto& group:tree.groups){
+                    Page page{group.center,group.radius,group.error,object.material,object.mesh,false,{}};
+                    page.clusters.reserve(group.clusters.size());
+                    for(auto& source:group.clusters){
+                        const int refined=source.child<0?-1:int(base+size_t(source.child));
+                        Cluster packed{nextCluster++,uint32_t(source.cards.size()*4u),refined,{},{}};
+                        packed.vertices.reserve(packed.vertexCount);
+                        packed.indices.reserve(source.cards.size()*6u);
+                        for(const auto& card:source.cards){
+                            const auto at=static_cast<unsigned char>(packed.vertices.size());
+                            packed.vertices.insert(packed.vertices.end(),card.vertices.begin(),card.vertices.end());
+                            packed.indices.insert(packed.indices.end(),{at,
+                                static_cast<unsigned char>(at+1u),static_cast<unsigned char>(at+2u),at,
+                                static_cast<unsigned char>(at+2u),static_cast<unsigned char>(at+3u)});
+                        }
+                        if(!packed.vertexCount||packed.vertexCount>MaxVertices||
+                            packed.indices.size()/3u>MaxTriangles)Fail("MG2 A08 cluster capacity");
+                        sourceBytes_+=uint64_t(packed.vertices.capacity())*sizeof(Vertex)+packed.indices.capacity();
+                        page.clusters.push_back(std::move(packed));
+                    }
+                    pages_.push_back(std::move(page));
+                }
+                botanicalMeshes.insert(object.mesh);
+                // A05 counts only the generic decimator. Report A08 separately.
+                --report.meshes;report.sourceTriangles-=range.indexCount/3u;
+                report.foldMeshes-=uint64_t(config.simplify_preserve_folds);
+                char line[512];
+                std::snprintf(line,sizeof(line),
+                    "mg2_a08_canopy validated=1 mesh=%u source_cards=%zu finest_cards=%zu root_cards=%zu "
+                    "proxy_cards=%zu groups=%zu depth=%u root_area_ratio=%.6f max_merge_area_error=%.8f\r\n",
+                    object.mesh,tree.sourceCards,tree.finestCards,tree.rootCards,tree.proxyCards,
+                    tree.groups.size(),tree.maxDepth,tree.rootArea/tree.sourceArea,tree.maxRelativeAreaError);
+                DiagnosticLine(line);
+                std::snprintf(line,sizeof(line),
+                    "mg2_a08_bounds mesh=%u support_error_max=%.9g geometric_error_max=%.9g "
+                    "fixed_center_radius_max=%.9g tight_radius_max=%.9g\r\n",
+                    object.mesh,double(tree.maxMergeSupportError),double(tree.maxMergeGeometricError),
+                    double(tree.maxOriginalSphereRadius),double(tree.maxTightSphereRadius));
+                DiagnosticLine(line);
+                std::snprintf(line,sizeof(line),
+                    "mg2_a10_optical mesh=%u atlas_coverage=%.6f merges=%zu optical_dominant=%zu "
+                    "coverage_error_max=%.9g normal_error_max=%.9g uv_frame_error_max=%.9g "
+                    "optical_error_max=%.9g geometric_error_max=%.9g\r\n",
+                    object.mesh,double(atlasCoverage),tree.opticalMerges,tree.opticalDominantMerges,
+                    double(tree.maxProjectedCoverageError),double(tree.maxShadingNormalError),
+                    double(tree.maxUvFrameError),double(tree.maxOpticalError),double(tree.maxMergeGeometricError));
+                DiagnosticLine(line);
+                continue;
             }
+            char line[160];
+            std::snprintf(line,sizeof(line),"mg2_a08_canopy validated=0 mesh=%u fallback=source_contract\r\n",object.mesh);
+            DiagnosticLine(line);
         }
-        struct Terminal {int page,refined;std::vector<uint32_t> indices;};
-        std::vector<Terminal> terminals;
-        const size_t firstPage=pages_.size();
         clodMesh input{};
         input.indices=localIndices.data();
         input.index_count=range.indexCount;
@@ -122,22 +193,7 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
         // Both UV channels can feed material/optical shaders. Preserve their
         // discontinuities; material boundaries are already isolated by parts.
         input.attribute_protect_mask=0x78u;
-        if(canonical){
-            input.vertex_attributes=attributes.front().data();
-            input.vertex_attributes_stride=sizeof(attributes.front());
-        }
-        clodBuild(config,input,[&](const clodGroup& group,const clodCluster* clusters,size_t count)->int{
-            if(!count)Fail("MG2: empty CLOD group");
-            const bool terminal=group.simplified.error==std::numeric_limits<float>::max();
-            // Same duplicate terminal-root guard as the Vulkan bake.
-            if(canonical&&terminal&&count==1){
-                const auto& c=clusters[0];
-                for(const auto& t:terminals)
-                    if(t.refined==c.refined&&t.indices.size()==c.index_count&&
-                       std::equal(t.indices.begin(),t.indices.end(),c.indices))return t.page;
-            }
-            if(pages_.size()>=size_t(std::numeric_limits<int>::max()))Fail("MG2: CLOD page index overflow");
-            const int pageId=int(pages_.size());
+        clodBuild(config,input,[&](const clodGroup& group,const clodCluster* clusters,size_t count){
             ++report.groups;
             report.clusters+=count;
             report.maxDepth=std::max(report.maxDepth,unsigned(group.depth));
@@ -161,25 +217,15 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
                     packed.vertices[v]=mesh.vertices[range.firstVertex+remap[v]];
                 sourceBytes_+=uint64_t(packed.vertices.capacity())*sizeof(Vertex)+packed.indices.capacity();
                 page.clusters.push_back(std::move(packed));
-                if(canonical&&terminal)
-                    terminals.push_back({pageId,source.refined,
-                        std::vector<uint32_t>(source.indices,source.indices+source.index_count)});
             }
             pages_.push_back(std::move(page));
-            return pageId;
+            return int(pages_.size()-1);
         });
-        if(canonical){
-            char line[200];
-            std::snprintf(line,sizeof(line),
-                "forest_vulkan_clod mesh=%u groups=%zu group_target=16 uv_channels=2 source_positions=original\r\n",
-                object.mesh,pages_.size()-firstPage);
-            DiagnosticLine(line);
-        }
     }
     // Structural cuts share the original mesh/material routing and the
     // same 128/128 cluster ABI. Keep them separate from refinement edges.
     for(const auto& node:asset.canopy.lods){
-        if(canonicalMeshes.contains(node.mesh))continue; // no competing authored cuts
+        if(botanicalMeshes.contains(node.mesh))continue; // no competing whole-tree foliage cuts
         const auto source=std::find_if(parts.begin(),parts.end(),[&](const auto& part){return part.mesh==node.mesh;});
         if(source==parts.end()||node.indices.empty()||node.vertices.empty())continue;
         const auto& bounds=mesh.ranges.at(node.mesh).bounds;
@@ -295,7 +341,7 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
         char line[640];
         std::snprintf(line,sizeof(line),
             "mg2_a05_bake profile=%s cluster_triangles=%u cluster_vertices=%u group_target=%u "
-            "generic_normal_weight=0.5 generic_uv_weight=%s uv_protect=0x78 generic_sloppy=%u generic_error_clamped=1 "
+            "normal_weight=0.5 uv_weight=%s uv_protect=0x78 sloppy=%u error_clamped=1 "
             "fold_meshes=%llu meshes=%llu source_triangles=%llu finest_triangles=%llu "
             "groups=%llu clusters=%llu hierarchy_triangles=%llu root_groups=%llu "
             "root_triangles=%llu max_depth=%u\r\n",
