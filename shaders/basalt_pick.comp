@@ -114,6 +114,18 @@ SurfaceHit recordMark(SurfaceHit before,SurfaceHit now,bool connect,vec4 pose,ui
     return now;
 }
 
+bool cutQueueFull(){
+    return engraving.cutQueue.x-engraving.cutQueue.y>=CutCapacity;
+}
+
+void publishCut(uint slot,uint kind,uint body,uint mask,uint vertices,uint indices,vec4 pose){
+    engraving.cuts[slot].pose=pose;
+    engraving.cuts[slot].operation=uvec4(kind,engraving.cutQueue.x,shot.flags.w,0u);
+    engraving.cuts[slot].mesh=uvec4(body,mask,vertices,indices);
+    memoryBarrierBuffer();
+    ++engraving.cutQueue.x;
+}
+
 #include "basalt_slice.glsl"
 #include "basalt_contour.glsl"
 

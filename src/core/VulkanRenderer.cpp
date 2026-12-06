@@ -468,6 +468,7 @@ void VulkanRenderer::ObserveFrame(const XRFrame& f,const PresenceMenu& menu){
 void VulkanRenderer::FinishTelemetry(){telemetry_.Save();}
 void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence){
     if(!f.ready||!f.tracked)return;
+    if(basaltBodies_.Count())basaltBodies_.Step(f.input.time,f.input.trackingRevision,f.basaltPalm);
     const double start=QpcNowSeconds();
     const bool forest=presence.Has(SceneSet::Forest);
     if(forest&&night_)UpdateFireflies(f);

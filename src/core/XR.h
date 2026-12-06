@@ -21,6 +21,7 @@ inline void Vk(VkResult r,const char* what){
 struct XRFrame {
     std::array<std::optional<Pose>,HandCount> glovePoses{};
     std::optional<Pose> basaltPose;
+    std::optional<XMFLOAT3> basaltPalm;
     bool basaltFiring{};
     bool begun{},render{},ready{},tracked{},submitted{},headValid{};
     uint32_t color{},depth{},viewCount{};

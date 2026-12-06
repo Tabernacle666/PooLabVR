@@ -6,6 +6,7 @@
 #include "ForestTelemetry.h"
 #include "ForestFireflies.h"
 #include "BasaltYard.h"
+#include "BasaltBodies.h"
 #include "ScenePresence.h"
 
 namespace OASIS {
@@ -76,6 +77,7 @@ class VulkanRenderer {
     VkDescriptorSet engravingSet_{};
     VkPipelineLayout engravingPickLayout_{},engravingDrawLayout_{};
     VkPipeline engravingPick_{},engravingDraw_{};
+    BasaltBodies basaltBodies_;
     bool engravingUsed_{},engravingFiring_{};
     double engravingEpoch_{},engravingLastShot_{};
     void CreateEngravingTargets(std::span<const EngravingProp>,std::span<const EngravingTriangle>);

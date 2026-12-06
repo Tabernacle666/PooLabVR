@@ -4,9 +4,11 @@
 
 namespace OASIS {
 namespace {
-constexpr uint32_t MarkCapacity=4096,SmokeCapacity=24,ContourCapacity=256;
+constexpr uint32_t MarkCapacity=4096,SmokeCapacity=24,ContourCapacity=256,CutCapacity=512;
 // std430 layout in basalt_engrave.glsl, starting with VkDrawIndirectCommand.
-constexpr VkDeviceSize EngravingBytes=144+80*MarkCapacity+32*SmokeCapacity+128+ContourCapacity*(64+2*16+12*4);
+constexpr VkDeviceSize EngravingHeaderBytes=144+80*MarkCapacity+32*SmokeCapacity+48+64*ContourCapacity+16;
+constexpr VkDeviceSize CutCandidateBytes=48+16*(2*ContourCapacity+2)+4*12*ContourCapacity;
+constexpr VkDeviceSize EngravingBytes=EngravingHeaderBytes+CutCapacity*CutCandidateBytes;
 
 struct Shot {
     XMFLOAT4 origin,direction;
@@ -44,7 +46,7 @@ void VulkanRenderer::CreateEngravingTargets(std::span<const EngravingProp> props
     BeginCommands();
     const VkBufferCopy copy{0,0,bytes};
     vkCmdCopyBuffer(command_,staging,engravingTargets_,1,&copy);
-    vkCmdFillBuffer(command_,engravingState_,0,EngravingBytes,0);
+    vkCmdFillBuffer(command_,engravingState_,0,EngravingHeaderBytes,0);
     VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     ready.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
     ready.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT;
