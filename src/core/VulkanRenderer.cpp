@@ -246,7 +246,7 @@ VkShaderModule VulkanRenderer::Shader(const wchar_t* name){
     VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};ci.codeSize=bytes.size();ci.pCode=words.data();
     VkShaderModule s{};Vk(vkCreateShaderModule(device_,&ci,nullptr,&s),"Vulkan shader");return s;
 }
-VkPipeline VulkanRenderer::Pipeline(VkShaderModule vs,VkShaderModule fs,BlendMode mode,VkPipelineLayout customLayout,bool useVertexInput){
+VkPipeline VulkanRenderer::Pipeline(VkShaderModule vs,VkShaderModule fs,BlendMode mode,VkPipelineLayout proceduralLayout){
     const bool transparent=mode!=BlendMode::Opaque;
     VkPipelineShaderStageCreateInfo stages[2]{};
     stages[0].sType=stages[1].sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -255,7 +255,7 @@ VkPipeline VulkanRenderer::Pipeline(VkShaderModule vs,VkShaderModule fs,BlendMod
     const uint32_t nightValue=night_;
     const VkSpecializationMapEntry entry{0,0,sizeof(nightValue)};
     const VkSpecializationInfo specialization{1,&entry,sizeof(nightValue),&nightValue};
-    if(mode!=BlendMode::Additive&&useVertexInput)stages[1].pSpecializationInfo=&specialization;
+    if(mode!=BlendMode::Additive&&!proceduralLayout)stages[1].pSpecializationInfo=&specialization;
     const VkVertexInputBindingDescription binding{0,sizeof(Vertex),VK_VERTEX_INPUT_RATE_VERTEX};
     const VkVertexInputAttributeDescription attrs[]={
         {0,0,VK_FORMAT_R32G32B32_SFLOAT,uint32_t(offsetof(Vertex,position))},
@@ -265,7 +265,7 @@ VkPipeline VulkanRenderer::Pipeline(VkShaderModule vs,VkShaderModule fs,BlendMod
         {4,0,VK_FORMAT_R32G32_SFLOAT,uint32_t(offsetof(Vertex,uv))},
         {5,0,VK_FORMAT_R32_SINT,uint32_t(offsetof(Vertex,layer))}
     };
-    VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};if(useVertexInput){vi.vertexBindingDescriptionCount=1;vi.pVertexBindingDescriptions=&binding;vi.vertexAttributeDescriptionCount=uint32_t(std::size(attrs));vi.pVertexAttributeDescriptions=attrs;}
+    VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};if(!proceduralLayout){vi.vertexBindingDescriptionCount=1;vi.pVertexBindingDescriptions=&binding;vi.vertexAttributeDescriptionCount=uint32_t(std::size(attrs));vi.pVertexAttributeDescriptions=attrs;}
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     const VkViewport viewport{0,0,float(xr_.Width()),float(xr_.Height()),0,1};
     const VkRect2D scissor{{0,0},{xr_.Width(),xr_.Height()}};
@@ -280,7 +280,7 @@ VkPipeline VulkanRenderer::Pipeline(VkShaderModule vs,VkShaderModule fs,BlendMod
     ba.srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE;ba.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;ba.alphaBlendOp=VK_BLEND_OP_ADD;
     VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};cb.attachmentCount=1;cb.pAttachments=&ba;
     VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};ci.stageCount=2;ci.pStages=stages;
-    ci.pVertexInputState=&vi;ci.pInputAssemblyState=&ia;ci.pViewportState=&vp;ci.pRasterizationState=&rs;ci.pMultisampleState=&ms;ci.pDepthStencilState=&ds;ci.pColorBlendState=&cb;ci.layout=customLayout?customLayout:layout_;ci.renderPass=pass_;ci.subpass=0;
+    ci.pVertexInputState=&vi;ci.pInputAssemblyState=&ia;ci.pViewportState=&vp;ci.pRasterizationState=&rs;ci.pMultisampleState=&ms;ci.pDepthStencilState=&ds;ci.pColorBlendState=&cb;ci.layout=proceduralLayout?proceduralLayout:layout_;ci.renderPass=pass_;ci.subpass=0;
     VkPipeline p{};Vk(vkCreateGraphicsPipelines(device_,VK_NULL_HANDLE,1,&ci,nullptr,&p),"Vulkan graphics pipeline");return p;
 }
 void VulkanRenderer::CreatePipelines(){
@@ -468,7 +468,6 @@ void VulkanRenderer::ObserveFrame(const XRFrame& f,const PresenceMenu& menu){
 void VulkanRenderer::FinishTelemetry(){telemetry_.Save();}
 void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence){
     if(!f.ready||!f.tracked)return;
-    UpdateYardBodies(f);
     const double start=QpcNowSeconds();
     const bool forest=presence.Has(SceneSet::Forest);
     if(forest&&night_)UpdateFireflies(f);
@@ -500,12 +499,6 @@ void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence){
             constexpr SceneSet sets[]{SceneSet::Lamp,SceneSet::Hydrant};
             for(size_t i=0;i<targets_.size();++i){
                 if(!presence.Has(sets[i]))continue;
-                if(yardCuts_[i].capCount){
-                    DrawYardCut(i,glass,vp);
-                    vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_GRAPHICS,glass?glass_:solid_);
-                    bindSurface();
-                    continue;
-                }
                 const auto p=BasaltYard::Targets[i].position;
                 const auto& model=targets_[i];
                 Draw(glass?model.glass:model.solid,XMMatrixTranslation(p.x,p.y,p.z),vp);
@@ -543,7 +536,6 @@ void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence){
     if(captureRequested_)RecordScreenshot(f);
     const float recordMs=float((QpcNowSeconds()-start)*1000.);
     SubmitAndWait();
-    if(engravingFiring_)ReadYardCuts();
     if(captureRequested_){captureRequested_=false;captureReady_=true;}
     measurement_={};
     measurement_.recordMs=recordMs;

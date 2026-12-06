@@ -145,7 +145,6 @@ void XR::SuggestProfile(const char* profile,uint32_t){
     add("trigger_value",1,"/input/trigger/value");
     add("aim_pose",1,"/input/aim/pose");
     add("secondary_click",0,"/input/y/click");
-    add("secondary_click",1,"/input/b/click");
     add("menu_click",0,"/input/menu/click");
     XrInteractionProfileSuggestedBinding suggested{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
     suggested.interactionProfile=Path(profile);suggested.countSuggestedBindings=uint32_t(bindings.size());suggested.suggestedBindings=bindings.data();

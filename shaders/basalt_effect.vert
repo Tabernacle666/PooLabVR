@@ -25,9 +25,7 @@ void main(){
     vec3 position;
     if(mode==0u){
         Mark mark=engraving.marks[gl_InstanceIndex];
-        if((mark.owner.y&view.flags.y)==0u||
-           (mark.owner.y==2u&&engraving.yardSlots.x!=0u)||
-           (mark.owner.y==4u&&engraving.yardSlots.y!=0u)){hidden();return;}
+        if((mark.owner.y&view.flags.y)==0u){hidden();return;}
         vec3 a=mark.pose.xyz+turnY(mark.a.xyz,mark.pose.w);
         vec3 b=mark.pose.xyz+turnY(mark.b.xyz,mark.pose.w);
         vec3 n=turnY(mark.normal.xyz,mark.pose.w);

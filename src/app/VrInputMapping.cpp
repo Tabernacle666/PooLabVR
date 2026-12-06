@@ -13,7 +13,6 @@ void DeclareStandardVrInputActions(InputSystem& input){VrInputActions a;a.naviga
     a.toolPage=input.RegisterAction(a.interactionSet,"interaction.tool_page","Presence",InputActionType::Boolean);
     a.toolChange=input.RegisterAction(a.interactionSet,"interaction.tool_change","Toggle presence",InputActionType::Boolean);
     a.aimPose=input.RegisterAction(a.trackingSet,"tracking.aim_pose","Aim",InputActionType::Pose);
-    a.basaltEquip=input.RegisterAction(a.interactionSet,"interaction.basalt_equip","Equip BASALT",InputActionType::Boolean);
     standardVrActions=a;}
 
 bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT4X4& tracking){

@@ -7,7 +7,7 @@ namespace OASIS {
 struct VrInputActions {
     ActionSetId navigationSet{},interactionSet{},trackingSet{};
     ActionId move{},turn{},recenter{},heightUp{},heightDown{},gravity{},noclip{};
-    ActionId quit{},handPose{},run{},capture{},grab{},toolPage{},toolChange{},aimPose{},basaltEquip{};
+    ActionId quit{},handPose{},run{},capture{},grab{},toolPage{},toolChange{},aimPose{};
 };
 const VrInputActions& StandardVrActions() noexcept;
 void DeclareStandardVrInputActions(InputSystem&);

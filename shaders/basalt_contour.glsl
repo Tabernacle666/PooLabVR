@@ -81,28 +81,29 @@ bool capRim(uint count,bool rear,uint offset){
 
 bool buildRimMesh(uint count,vec4 pose,uint body,uint mask){
     // Cap B winds opposite cap A. The lateral triangles share rim indices.
-    uint slot=engraving.cutQueue.x%CutCapacity;
     if(!capRim(count,false,0u)||!capRim(count,true,3u*(count-2u)))return false;
     uint write=6u*(count-2u);
-    for(uint i=0u;i<write;++i)engraving.cuts[slot].indices[i]=rimCaps[i];
+    for(uint i=0u;i<write;++i)engraving.cutIndices[i]=rimCaps[i];
     for(uint i=0u;i<count;++i){
         uint j=(i+1u)%count;
-        engraving.cuts[slot].vertices[i]=vec4(engraving.rim[i].front.xyz,1);
-        engraving.cuts[slot].vertices[count+i]=vec4(engraving.rim[i].back.xyz,1);
-        engraving.cuts[slot].indices[write++]=i;
-        engraving.cuts[slot].indices[write++]=j;
-        engraving.cuts[slot].indices[write++]=count+j;
-        engraving.cuts[slot].indices[write++]=i;
-        engraving.cuts[slot].indices[write++]=count+j;
-        engraving.cuts[slot].indices[write++]=count+i;
+        engraving.cutVertices[i]=vec4(engraving.rim[i].front.xyz,1);
+        engraving.cutVertices[count+i]=vec4(engraving.rim[i].back.xyz,1);
+        engraving.cutIndices[write++]=i;
+        engraving.cutIndices[write++]=j;
+        engraving.cutIndices[write++]=count+j;
+        engraving.cutIndices[write++]=i;
+        engraving.cutIndices[write++]=count+j;
+        engraving.cutIndices[write++]=count+i;
     }
-    publishCut(slot,CutVolume,body,mask,2u*count,write,pose);
+    engraving.cutPose=pose;
+    engraving.cutOperation.x=CutVolume;
+    engraving.cutMesh=uvec4(body,mask,2u*count,write);
     return true;
 }
 
 void completeRim(vec4 pose,uint body,uint mask){
     uint count=engraving.contour.x;
-    if(count<6u||engraving.contourLengths.x<MinPerimeter||engraving.contourMeta.y<3u||cutQueueFull())return;
+    if(count<6u||engraving.contourLengths.x<MinPerimeter||engraving.contourMeta.y<3u)return;
     vec3 a0=engraving.rim[0].front.xyz;
     vec3 a1=engraving.rim[count-1u].front.xyz;
     // The measured counterpart can be shorter. Estimate its completeness

@@ -27,37 +27,38 @@ bool estimateEdge(RimPoint edge,RimPoint inner,out vec3 tip,out float gap){
 }
 
 void buildSlice(uint count,vec3 start,vec3 finish,vec4 pose,uint body,uint mask){
-    uint slot=engraving.cutQueue.x%CutCapacity;
-    engraving.cuts[slot].vertices[0]=vec4(start,1);
+    engraving.cutVertices[0]=vec4(start,1);
     for(uint i=0u;i<count;++i){
         RimPoint samplePoint=engraving.rim[sliceSamples[i]];
-        engraving.cuts[slot].vertices[1u+i*2u]=vec4(samplePoint.front.xyz,1);
-        engraving.cuts[slot].vertices[2u+i*2u]=vec4(samplePoint.back.xyz,1);
+        engraving.cutVertices[1u+i*2u]=vec4(samplePoint.front.xyz,1);
+        engraving.cutVertices[2u+i*2u]=vec4(samplePoint.back.xyz,1);
     }
     uint tail=1u+count*2u;
-    engraving.cuts[slot].vertices[tail]=vec4(finish,1);
+    engraving.cutVertices[tail]=vec4(finish,1);
     uint outIndex=0u;
-    engraving.cuts[slot].indices[outIndex++]=0u;
-    engraving.cuts[slot].indices[outIndex++]=1u;
-    engraving.cuts[slot].indices[outIndex++]=2u;
+    engraving.cutIndices[outIndex++]=0u;
+    engraving.cutIndices[outIndex++]=1u;
+    engraving.cutIndices[outIndex++]=2u;
     for(uint i=1u;i<count;++i){
         uint a=1u+(i-1u)*2u,b=a+1u,c=a+2u,d=a+3u;
-        engraving.cuts[slot].indices[outIndex++]=a;
-        engraving.cuts[slot].indices[outIndex++]=c;
-        engraving.cuts[slot].indices[outIndex++]=b;
-        engraving.cuts[slot].indices[outIndex++]=b;
-        engraving.cuts[slot].indices[outIndex++]=c;
-        engraving.cuts[slot].indices[outIndex++]=d;
+        engraving.cutIndices[outIndex++]=a;
+        engraving.cutIndices[outIndex++]=c;
+        engraving.cutIndices[outIndex++]=b;
+        engraving.cutIndices[outIndex++]=b;
+        engraving.cutIndices[outIndex++]=c;
+        engraving.cutIndices[outIndex++]=d;
     }
-    engraving.cuts[slot].indices[outIndex++]=tail-2u;
-    engraving.cuts[slot].indices[outIndex++]=tail;
-    engraving.cuts[slot].indices[outIndex++]=tail-1u;
-    publishCut(slot,CutSlice,body,mask,tail+1u,outIndex,pose);
+    engraving.cutIndices[outIndex++]=tail-2u;
+    engraving.cutIndices[outIndex++]=tail;
+    engraving.cutIndices[outIndex++]=tail-1u;
+    engraving.cutPose=pose;
+    engraving.cutOperation.x=CutSlice;
+    engraving.cutMesh=uvec4(body,mask,tail+1u,outIndex);
 }
 
 bool completeSlice(vec4 pose,uint body,uint mask){
     uint first=engraving.contourMeta.z,last=engraving.contourMeta.w;
-    if(last<=first||engraving.contourMeta.y<5u||cutQueueFull())return false;
+    if(last<=first||engraving.contourMeta.y<5u)return false;
     RimPoint a=engraving.rim[first],b=engraving.rim[last];
     if(engraving.rim[first].front.w>0.025||
        engraving.contourLengths.x-engraving.rim[last].front.w>0.025)return false;
@@ -103,17 +104,6 @@ bool completeSlice(vec4 pose,uint body,uint mask){
     if(width/(width+startGap+finishGap)<SliceCoverage||
        dot(rayMiddle(a)-start,across)<0.0||dot(finish-rayMiddle(b),across)<0.0)return false;
 
-    // First live publication covers load-bearing yard sections. Keep the
-    // original ray-swept sheet for both the exposed cap and the surface clip.
-    if(body<=2u){
-        vec3 sheetNormal=normalize(cross(sweep,aim));
-        if(abs(sheetNormal.y)<0.60)return false;
-        float height=0.5*(start.y+finish.y);
-        Prop prop=props[body-1u];
-        if(height<=prop.low.y+0.035||height>=prop.high.y-0.035)return false;
-        engraving.yardCut[body-1u]=vec4(height,0.5*(start.x+finish.x),0.5*(start.z+finish.z),float(count*6u));
-        engraving.yardSlots[body-1u]=engraving.cutQueue.x+1u;
-    }
     buildSlice(count,start,finish,pose,body,mask);
     // Match the gap on the front and back of each rim to the same edge tip.
     vec3 normalA=a.frontNormal.xyz+a.backNormal.xyz;

@@ -2,14 +2,6 @@ const uint MarkCapacity = 4096u;
 const uint SmokeCapacity = 24u;
 const uint ContourCapacity = 256u;
 const uint CutVolume = 1u, CutSlice = 2u;
-const uint CutCapacity = 512u;
-struct CutCandidate {
-    uvec4 mesh;      // logical target, presence, vertex count, index count
-    vec4 pose;
-    uvec4 operation; // kind, sequence, tracking revision, reserved
-    vec4 vertices[2u*ContourCapacity+2u];
-    uint indices[12u*ContourCapacity];
-};
 struct RimPoint { vec4 front,back,frontNormal,backNormal; };
 struct SurfaceHit { vec4 point; vec4 normal; };
 struct Mark {
@@ -35,12 +27,12 @@ layout(set=BASALT_SET,binding=0,std430) ENGRAVING_ACCESS buffer Engraving {
     uvec4 contour;       // count, body, tracking revision, closed this stroke
     uvec4 contourMeta;   // reversed, paired count, first pair, last pair
     vec4 contourLengths; // front length, measured back length, interpolated gaps
+    uvec4 cutMesh;       // body, presence, vertex count, index count (published last)
+    vec4 cutPose;
     RimPoint rim[ContourCapacity];
-    vec4 yardCut[2]; // section height, body-local center X/Z, reserved
-    uvec4 yardSlots; // candidate sequence + 1, indexed by yard target
-    vec4 yardMotion[4]; // upper poses, position with validity and rotation quaternion
-    uvec4 cutQueue; // published sequence, retired sequence, reserved, reserved
-    CutCandidate cuts[CutCapacity];
+    vec4 cutVertices[2u*ContourCapacity+2u];
+    uint cutIndices[12u*ContourCapacity];
+    uvec4 cutOperation; // kind distinguishes the open section from a closed volume
 } engraving;
 
 vec3 turnY(vec3 p,float yaw){
