@@ -2,6 +2,7 @@
 #include "XR.h"
 #include <filesystem>
 #include <memory>
+#include <span>
 #include "ForestTelemetry.h"
 #include "ForestFireflies.h"
 #include "BasaltYard.h"
@@ -16,6 +17,9 @@ class VulkanRenderer {
     struct Vertex {XMFLOAT3 position,normal;XMFLOAT4 color;XMFLOAT3 emission; XMFLOAT2 uv{}; int32_t layer{-1};};
     struct Range {uint32_t first{},count{};};
     struct Model {Range solid,glass;};
+    struct EngravingProp { XMFLOAT4 pose, low, high; std::array<uint32_t,4> range{}; };
+    using EngravingTriangle=std::array<XMFLOAT4,3>;
+    static_assert(sizeof(EngravingProp)==64&&sizeof(EngravingTriangle)==48);
     struct Push {XMFLOAT4X4 mvp,model;};
     static_assert(sizeof(Push)==128);
     XR& xr_;
@@ -65,6 +69,20 @@ class VulkanRenderer {
     void UpdateFireflies(const XRFrame&);
     void DrawFireflies(FXMMATRIX vp);
     void ReadTiming();
+    VkBuffer engravingState_{},engravingTargets_{};
+    VkDeviceMemory engravingStateMemory_{},engravingTargetMemory_{};
+    VkDescriptorSetLayout engravingSetLayout_{};
+    VkDescriptorPool engravingPool_{};
+    VkDescriptorSet engravingSet_{};
+    VkPipelineLayout engravingPickLayout_{},engravingDrawLayout_{};
+    VkPipeline engravingPick_{},engravingDraw_{};
+    bool engravingUsed_{},engravingFiring_{};
+    double engravingEpoch_{},engravingLastShot_{};
+    void CreateEngravingTargets(std::span<const EngravingProp>,std::span<const EngravingTriangle>);
+    void CreateEngravingPipelines();
+    void UpdateEngraving(const XRFrame&,const ScenePresence&);
+    void DrawEngraving(const XRFrame&,uint32_t eye,const ScenePresence&);
+    void DestroyEngraving();
 
     uint32_t MemoryType(uint32_t,VkMemoryPropertyFlags) const;
     void Buffer(VkDeviceSize,VkBufferUsageFlags,VkMemoryPropertyFlags,VkBuffer&,VkDeviceMemory&);
@@ -75,7 +93,7 @@ class VulkanRenderer {
     void CreatePipelines();
     VkShaderModule Shader(const wchar_t*);
     enum class BlendMode {Opaque,Alpha,Additive};
-    VkPipeline Pipeline(VkShaderModule,VkShaderModule,BlendMode);
+    VkPipeline Pipeline(VkShaderModule,VkShaderModule,BlendMode,VkPipelineLayout proceduralLayout={});
     void Draw(const Range&,FXMMATRIX model,CXMMATRIX vp);
 public:
     VulkanRenderer(XR&,const Forest::CanopyLibrary&,bool night);

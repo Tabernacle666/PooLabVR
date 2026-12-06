@@ -3,6 +3,8 @@
 #include <optional>
 
 namespace OASIS::BasaltYard {
+inline constexpr float BeamReach=2.f;
+
 struct Target {
     const wchar_t* file;
     XMFLOAT3 position;

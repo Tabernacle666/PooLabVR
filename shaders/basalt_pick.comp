@@ -1,0 +1,195 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_NV_cluster_acceleration_structure : require
+#include "forest_io.glsl"
+#define BASALT_SET 1
+#include "basalt_engrave.glsl"
+
+layout(local_size_x=128) in;
+struct Prop { vec4 pose, low, high; uvec4 range; };
+struct Triangle { vec4 a,b,c; };
+layout(set=1,binding=1,std430) readonly buffer Targets { Prop props[2]; Triangle triangles[]; };
+layout(push_constant) uniform Shot {
+    vec4 origin, direction; // origin.w is time, direction.w is the range
+    uvec4 flags;            // trigger, presence, frame, tracking revision
+} shot;
+shared vec4 nearHit[128], farHit[128];
+const float MinHit=0.0005;
+
+bool boundsHit(Prop prop){
+    vec3 safe=shot.direction.xyz;
+    for(int i=0;i<3;++i)if(abs(safe[i])<1e-7)safe[i]=safe[i]<0.0?-1e-7:1e-7;
+    vec3 a=(prop.pose.xyz+prop.low.xyz-shot.origin.xyz)/safe;
+    vec3 b=(prop.pose.xyz+prop.high.xyz-shot.origin.xyz)/safe;
+    vec3 lo=min(a,b),hi=max(a,b);
+    return max(max(lo.x,lo.y),max(lo.z,MinHit))<=min(min(hi.x,hi.y),min(hi.z,shot.direction.w));
+}
+
+vec4 intersectTriangle(Triangle tri,vec3 origin,vec3 dir,float range){
+    vec3 ab=tri.b.xyz-tri.a.xyz,ac=tri.c.xyz-tri.a.xyz;
+    vec3 p=cross(dir,ac);
+    float det=dot(ab,p);
+    if(abs(det)<1e-9)return vec4(0);
+    vec3 rel=origin-tri.a.xyz;
+    float u=dot(rel,p)/det;
+    if(u<0.0||u>1.0)return vec4(0);
+    vec3 q=cross(rel,ab);
+    float v=dot(dir,q)/det;
+    if(v<0.0||u+v>1.0)return vec4(0);
+    float t=dot(ac,q)/det;
+    if(t<MinHit||t>range)return vec4(0);
+    return vec4(normalize(cross(ab,ac)),t);
+}
+
+vec3 faceNormal(uint clusterId,uint primitive, uint instanceId,vec2 bary,out bool solid,out bool visible){
+    Cluster cluster=clusters[clusterId];
+    uvec4 storage=residentGroups[cluster.group];
+    uint geom=groupGeometry[cluster.group];
+    Geometry geo=geos[geom];
+    uint first=storage.y+cluster.firstIndex-storage.w+primitive*3u;
+    uint base=storage.x+cluster.firstVertex-storage.z;
+    Vertex a=vertices[base+indices[first]];
+    Vertex b=vertices[base+indices[first+1u]];
+    Vertex c=vertices[base+indices[first+2u]];
+    solid=geo.alphaMask==0u;
+    visible=solid;
+    if(!solid){
+        vec2 uv=a.b.zw*(1.0-bary.x-bary.y)+b.b.zw*bary.x+c.b.zw*bary.y;
+        float border=0.5/float(textureSize(forestTexture,0).x);
+        visible=textureLod(forestTexture,vec3(clamp(uv,vec2(border),vec2(1.0-border)),float(geom)),0.0).a*geo.color.a>=geo.alphaCutoff;
+    }
+    return turnY(normalize(cross(b.a.xyz-a.a.xyz,c.a.xyz-a.a.xyz)),instances[instanceId].transform.w);
+}
+
+bool forestHit(vec3 origin,vec3 dir,float range,uint required,bool onlyWood,out uint index,out vec4 hit,out bool wood){
+    rayQueryEXT rq;
+    rayQueryInitializeEXT(rq,accelerationStructureEXT(uint64_t(frame.ptlas.x)|(uint64_t(frame.ptlas.y)<<32)),
+                          gl_RayFlagsNoOpaqueEXT,0xff,origin,MinHit,dir,range);
+    while(rayQueryProceedEXT(rq)){
+        if(rayQueryGetIntersectionTypeEXT(rq,false)!=gl_RayQueryCandidateIntersectionTriangleEXT)continue;
+        uint id=uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq,false));
+        if(required!=INVALID&&id!=required)continue;
+        bool solid,visible;
+        faceNormal(uint(rayQueryGetIntersectionClusterIdNV(rq,false)),uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq,false)),
+                   id,rayQueryGetIntersectionBarycentricsEXT(rq,false),solid,visible);
+        if(visible&&(!onlyWood||solid))rayQueryConfirmIntersectionEXT(rq);
+    }
+    if(rayQueryGetIntersectionTypeEXT(rq,true)!=gl_RayQueryCommittedIntersectionTriangleEXT)return false;
+    index=uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq,true));
+    bool visible;
+    vec3 n=faceNormal(uint(rayQueryGetIntersectionClusterIdNV(rq,true)),uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq,true)),
+                      index,rayQueryGetIntersectionBarycentricsEXT(rq,true),wood,visible);
+    hit=vec4(n,rayQueryGetIntersectionTEXT(rq,true));
+    return true;
+}
+
+SurfaceHit localHit(vec4 hit,vec4 pose,vec3 outside){
+    vec3 normal=dot(hit.xyz,outside)<0.0?-hit.xyz:hit.xyz;
+    vec3 p=shot.origin.xyz+shot.direction.xyz*hit.w;
+    return SurfaceHit(vec4(turnY(p-pose.xyz,-pose.w),1),vec4(turnY(normal,-pose.w),0));
+}
+
+SurfaceHit recordMark(SurfaceHit before,SurfaceHit now,bool connect,vec4 pose,uint id,uint mask,uint side){
+    vec3 delta=now.point.xyz-before.point.xyz;
+    float distance2=dot(delta,delta);
+    connect=connect&&distance2<0.065*0.065&&dot(before.normal.xyz,now.normal.xyz)>0.55;
+    if(connect&&distance2<0.0007*0.0007){
+        uint slot=uint(before.point.w);
+        engraving.marks[slot].a.w=shot.origin.w;
+        return before;
+    }
+    uint slot=engraving.cursors.x++%MarkCapacity;
+    engraving.marks[slot]=Mark(vec4(connect?before.point.xyz:now.point.xyz,shot.origin.w),
+        vec4(now.point.xyz,0),vec4(normalize((connect?before.normal.xyz:now.normal.xyz)+now.normal.xyz),0),
+        pose,uvec4(id,mask,shot.flags.z,side));
+    engraving.drawMarks=uvec4(6u,min(engraving.drawMarks.y+1u,MarkCapacity),0u,0u);
+    now.point.w=float(slot);
+    return now;
+}
+
+void main(){
+    uint lane=gl_LocalInvocationIndex;
+    if(shot.flags.x==0u){
+        if(lane==0u){engraving.previous.w=0u;engraving.beamStart.w=0.0;}
+        return;
+    }
+    float reach=shot.direction.w;
+    vec4 nearSide=vec4(0,0,0,reach+1.0), farSide=vec4(0),pose=vec4(0);
+    uint body=0u,mask=0u;
+    for(uint target=0u;target<2u;++target){
+        Prop prop=props[target];
+        uint bit=2u<<target;
+        if((shot.flags.y&bit)==0u||!boundsHit(prop))continue;
+        vec4 front=vec4(0,0,0,reach+1.0),back=vec4(0);
+        for(uint i=lane;i<prop.range.y;i+=128u){
+            vec4 candidate=intersectTriangle(triangles[prop.range.x+i],shot.origin.xyz-prop.pose.xyz,shot.direction.xyz,reach);
+            if(candidate.w>0.0&&candidate.w<front.w)front=candidate;
+            if(candidate.w>back.w)back=candidate;
+        }
+        nearHit[lane]=front;
+        farHit[lane]=back;
+        barrier();
+        for(uint stride=64u;stride>0u;stride>>=1u){
+            if(lane<stride){
+                if(nearHit[lane+stride].w<nearHit[lane].w)nearHit[lane]=nearHit[lane+stride];
+                if(farHit[lane+stride].w>farHit[lane].w)farHit[lane]=farHit[lane+stride];
+            }
+            barrier();
+        }
+        if(lane==0u&&nearHit[0].w<nearSide.w){
+            nearSide=nearHit[0];farSide=farHit[0];pose=prop.pose;body=target+1u;mask=bit;
+        }
+        barrier();
+    }
+    if(lane!=0u)return;
+    if((shot.flags.y&1u)!=0u){
+        uint index;
+        vec4 hit;
+        bool wood;
+        if(forestHit(shot.origin.xyz,shot.direction.xyz,reach,INVALID,false,index,hit,wood)&&hit.w<nearSide.w){
+            nearSide=hit;farSide=vec4(0);mask=1u;
+            Instance tree=instances[index];
+            pose=vec4(tree.transform.x,0,tree.transform.y,tree.transform.w);
+            body=wood?tree.data.y+2u:0u;
+            if(wood&&reach>hit.w+0.003){
+                uint exitIndex;
+                vec4 exitHit;
+                bool exitWood;
+                vec3 end=shot.origin.xyz+shot.direction.xyz*reach;
+                if(forestHit(end,-shot.direction.xyz,reach-hit.w-0.002,index,true,exitIndex,exitHit,exitWood))
+                    farSide=vec4(exitHit.xyz,reach-exitHit.w);
+            }
+        }
+    }
+    if(shot.direction.y<-1e-6){
+        float t=-shot.origin.y/shot.direction.y;
+        vec3 floorHit=shot.origin.xyz+shot.direction.xyz*t;
+        if(t>MinHit&&t<nearSide.w&&all(lessThanEqual(abs(floorHit.xz),vec2(5000)))){
+            nearSide.w=t;body=0u;
+        }
+    }
+    engraving.beamStart=vec4(shot.origin.xyz,1);
+    engraving.beamEnd=vec4(shot.origin.xyz+shot.direction.xyz*min(reach,nearSide.w),1);
+    if(body==0u){engraving.previous.w=0u;return;}
+
+    bool continuing=engraving.previous.x==body&&engraving.previous.y+1u==shot.flags.z
+                    &&engraving.previous.z==shot.flags.w&&(engraving.previous.w&1u)!=0u;
+    SurfaceHit front=localHit(nearSide,pose,-shot.direction.xyz);
+    engraving.front=recordMark(engraving.front,front,continuing,pose,body,mask,0u);
+    uint sides=1u;
+    if(farSide.w>nearSide.w+0.002){
+        SurfaceHit back=localHit(farSide,pose,shot.direction.xyz);
+        bool continuedBack=continuing&&(engraving.previous.w&2u)!=0u;
+        engraving.back=recordMark(engraving.back,back,continuedBack,pose,body,mask,1u);
+        sides|=2u;
+    }
+    engraving.previous=uvec4(body,shot.flags.z,shot.flags.w,sides);
+    uint cursor=engraving.cursors.y;
+    if(cursor==0u||shot.origin.w-engraving.smoke[(cursor-1u)%SmokeCapacity].point.w>=0.026){
+        vec3 plume=shot.origin.xyz+shot.direction.xyz*nearSide.w+turnY(front.normal.xyz,pose.w)*0.002;
+        engraving.smoke[cursor%SmokeCapacity]=Puff(vec4(plume,shot.origin.w),uvec4(mask,0,0,0));
+        engraving.cursors.y=cursor+1u;
+    }
+}

@@ -149,6 +149,8 @@ class Renderer {
     bool PublishResidency(VkCommandBuffer);
     void Update(const XRFrame&,bool blasChanged);
 public:
+    VkDescriptorSetLayout RaySceneLayout()const{return setLayout_;}
+    VkDescriptorSet RaySceneSet()const{return set_;}
     VkDescriptorImageInfo SurfaceAtlas()const{return {sampler_,textureView_,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};}
     Renderer(XR&,VkRenderPass,VkCommandPool,VkCommandBuffer,VkFence,bool night);
     ~Renderer();

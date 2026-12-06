@@ -156,7 +156,7 @@ void Renderer::BuildTlas(VkCommandBuffer cmd){
     info.dstAccelerationStructureData=tlasAddress_;info.scratchData=tlasScratchAddress_;
     info.srcInfos=ptlasOps_.address;info.srcInfosCount=ptlasOps_.address+24;
     buildPtlas_(cmd,&info);
-    Barrier(cmd,VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+    Barrier(cmd,VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
         VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR|VK_ACCESS_SHADER_READ_BIT);
     ptlasBuilt_=true;++tlasBuilds_;
 }

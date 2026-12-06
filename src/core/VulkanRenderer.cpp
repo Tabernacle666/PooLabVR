@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstring>
 #include <iterator>
+#include <limits>
 
 namespace OASIS {
 std::filesystem::path RuntimeFile(const wchar_t* relative){
@@ -38,6 +39,7 @@ VulkanRenderer::VulkanRenderer(XR& xr,const Forest::CanopyLibrary& canopy,bool n
     if(forest_->Info().geometryCount!=Forest::SpeciesCount*2||forest_->Info().textureLayers!=textureLayers_)
         Fail("BASALT texture atlas mismatch");
     CreatePipelines();
+    CreateEngravingPipelines();
     if(night_){
         Buffer(Fireflies::Count*6*sizeof(Vertex),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,fireflyBuffer_,fireflyMemory_);
@@ -161,6 +163,32 @@ void VulkanRenderer::CreateGeometry(){
     load(L"phosphor_orbit.glb",tool_);load(L"glove_left.glb",left_);load(L"glove_right.glb",right_);
     load(L"basalt_equipped.glb",basalt_);
     for(size_t i=0;i<targets_.size();++i)load(BasaltYard::Targets[i].file,targets_[i],true);
+    std::array<EngravingProp,BasaltYard::Targets.size()> props{};
+    std::vector<EngravingTriangle> triangles;
+    for(size_t i=0;i<props.size();++i){
+        auto& prop=props[i];
+        const auto p=BasaltYard::Targets[i].position;
+        prop.pose={p.x,p.y,p.z,0};
+        constexpr float max=std::numeric_limits<float>::max();
+        prop.low={max,max,max,0};
+        prop.high={-max,-max,-max,0};
+        prop.range[0]=uint32_t(triangles.size());
+        for(auto range:{targets_[i].solid,targets_[i].glass}){
+            for(uint32_t j=0;j<range.count;j+=3){
+                EngravingTriangle triangle{};
+                for(uint32_t k=0;k<3;++k){
+                    const auto v=vertices[indices[range.first+j+k]].position;
+                    triangle[k]={v.x,v.y,v.z,0};
+                    prop.low.x=std::min(prop.low.x,v.x);prop.high.x=std::max(prop.high.x,v.x);
+                    prop.low.y=std::min(prop.low.y,v.y);prop.high.y=std::max(prop.high.y,v.y);
+                    prop.low.z=std::min(prop.low.z,v.z);prop.high.z=std::max(prop.high.z,v.z);
+                }
+                triangles.push_back(triangle);
+            }
+        }
+        prop.range[1]=uint32_t(triangles.size())-prop.range[0];
+    }
+    CreateEngravingTargets(props,triangles);
     const VkDeviceSize vertexBytes=vertices.size()*sizeof(Vertex),indexBytes=indices.size()*sizeof(uint32_t);
     indexOffset_=(vertexBytes+3u)&~VkDeviceSize(3u);const auto total=indexOffset_+indexBytes;
     VkBuffer staging{};VkDeviceMemory stagingMemory{};
@@ -218,7 +246,7 @@ VkShaderModule VulkanRenderer::Shader(const wchar_t* name){
     VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};ci.codeSize=bytes.size();ci.pCode=words.data();
     VkShaderModule s{};Vk(vkCreateShaderModule(device_,&ci,nullptr,&s),"Vulkan shader");return s;
 }
-VkPipeline VulkanRenderer::Pipeline(VkShaderModule vs,VkShaderModule fs,BlendMode mode){
+VkPipeline VulkanRenderer::Pipeline(VkShaderModule vs,VkShaderModule fs,BlendMode mode,VkPipelineLayout proceduralLayout){
     const bool transparent=mode!=BlendMode::Opaque;
     VkPipelineShaderStageCreateInfo stages[2]{};
     stages[0].sType=stages[1].sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -227,7 +255,7 @@ VkPipeline VulkanRenderer::Pipeline(VkShaderModule vs,VkShaderModule fs,BlendMod
     const uint32_t nightValue=night_;
     const VkSpecializationMapEntry entry{0,0,sizeof(nightValue)};
     const VkSpecializationInfo specialization{1,&entry,sizeof(nightValue),&nightValue};
-    if(mode!=BlendMode::Additive)stages[1].pSpecializationInfo=&specialization;
+    if(mode!=BlendMode::Additive&&!proceduralLayout)stages[1].pSpecializationInfo=&specialization;
     const VkVertexInputBindingDescription binding{0,sizeof(Vertex),VK_VERTEX_INPUT_RATE_VERTEX};
     const VkVertexInputAttributeDescription attrs[]={
         {0,0,VK_FORMAT_R32G32B32_SFLOAT,uint32_t(offsetof(Vertex,position))},
@@ -237,7 +265,7 @@ VkPipeline VulkanRenderer::Pipeline(VkShaderModule vs,VkShaderModule fs,BlendMod
         {4,0,VK_FORMAT_R32G32_SFLOAT,uint32_t(offsetof(Vertex,uv))},
         {5,0,VK_FORMAT_R32_SINT,uint32_t(offsetof(Vertex,layer))}
     };
-    VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};vi.vertexBindingDescriptionCount=1;vi.pVertexBindingDescriptions=&binding;vi.vertexAttributeDescriptionCount=uint32_t(std::size(attrs));vi.pVertexAttributeDescriptions=attrs;
+    VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};if(!proceduralLayout){vi.vertexBindingDescriptionCount=1;vi.pVertexBindingDescriptions=&binding;vi.vertexAttributeDescriptionCount=uint32_t(std::size(attrs));vi.pVertexAttributeDescriptions=attrs;}
     VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     const VkViewport viewport{0,0,float(xr_.Width()),float(xr_.Height()),0,1};
     const VkRect2D scissor{{0,0},{xr_.Width(),xr_.Height()}};
@@ -252,7 +280,7 @@ VkPipeline VulkanRenderer::Pipeline(VkShaderModule vs,VkShaderModule fs,BlendMod
     ba.srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE;ba.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;ba.alphaBlendOp=VK_BLEND_OP_ADD;
     VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};cb.attachmentCount=1;cb.pAttachments=&ba;
     VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};ci.stageCount=2;ci.pStages=stages;
-    ci.pVertexInputState=&vi;ci.pInputAssemblyState=&ia;ci.pViewportState=&vp;ci.pRasterizationState=&rs;ci.pMultisampleState=&ms;ci.pDepthStencilState=&ds;ci.pColorBlendState=&cb;ci.layout=layout_;ci.renderPass=pass_;ci.subpass=0;
+    ci.pVertexInputState=&vi;ci.pInputAssemblyState=&ia;ci.pViewportState=&vp;ci.pRasterizationState=&rs;ci.pMultisampleState=&ms;ci.pDepthStencilState=&ds;ci.pColorBlendState=&cb;ci.layout=proceduralLayout?proceduralLayout:layout_;ci.renderPass=pass_;ci.subpass=0;
     VkPipeline p{};Vk(vkCreateGraphicsPipelines(device_,VK_NULL_HANDLE,1,&ci,nullptr,&p),"Vulkan graphics pipeline");return p;
 }
 void VulkanRenderer::CreatePipelines(){
@@ -449,6 +477,7 @@ void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence){
         vkCmdWriteTimestamp(command_,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,timestamps_,0);
     }
     if(forest)forest_->Select(command_,f,!forestWasDrawn_);
+    UpdateEngraving(f,presence);
     if(timestamps_)vkCmdWriteTimestamp(command_,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps_,1);
     const VkDeviceSize offset=0;
     vkCmdBindVertexBuffers(command_,0,1,&geometry_,&offset);vkCmdBindIndexBuffer(command_,geometry_,indexOffset_,VK_INDEX_TYPE_UINT32);
@@ -499,6 +528,7 @@ void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence){
         else if(f.glovePoses[1])Draw(right_.glass,handScale*Matrix(*f.glovePoses[1]),vp);
         drawTargets(true);
         if(forest&&night_)DrawFireflies(vp);
+        DrawEngraving(f,eye,presence);
         vkCmdEndRenderPass(command_);
     }
     if(forest)forest_->ReadStatus(command_);
@@ -532,6 +562,7 @@ void VulkanRenderer::Render(XRFrame& f,const ScenePresence& presence){
 VulkanRenderer::~VulkanRenderer(){
     if(!device_)return;vkDeviceWaitIdle(device_);
     if(surfacePool_)vkDestroyDescriptorPool(device_,surfacePool_,nullptr);
+    DestroyEngraving();
     forest_.reset();
     if(captureBuffer_)vkDestroyBuffer(device_,captureBuffer_,nullptr);
     if(captureMemory_)vkFreeMemory(device_,captureMemory_,nullptr);
