@@ -21,7 +21,7 @@ class TreeClimbing {
         XMFLOAT3 local{},localNormal{},point{},normal{};
         XMFLOAT3 axis{},axisPoint{},rawStart{},lastGesture{};
         float pullFloor{},driveYaw{},reach{Arm};
-        bool horizontal{},trunk{},sampled{};
+        bool horizontal{},trunk{},branch{},sampled{};
     };
     struct Tree {
         const CanopyAssembly* model{};
@@ -55,6 +55,7 @@ class TreeClimbing {
     XMFLOAT3 goalXZ_{},traverseDirection_{};
     bool active_{},falling_{},rebase_{};
     double lastTime_{};
+    float hangPullGrace_{};
     static XMFLOAT3 Cross3(XMFLOAT3 a,XMFLOAT3 b){
         XMFLOAT3 r;XMStoreFloat3(&r,XMVector3Cross(XMLoadFloat3(&a),XMLoadFloat3(&b)));return r;
     }
@@ -79,7 +80,9 @@ class TreeClimbing {
         g.axis=Unit(Sub(tip,root));
         g.axisPoint=ClosestAxis(g.point,{root,tip,0.f});
         g.horizontal=std::abs(g.axis.y)<.50f;
-        g.trunk=scene_->canopy.parts[p.part].kind==CanopyPartKind::Trunk&&!g.horizontal;
+        const auto kind=scene_->canopy.parts[p.part].kind;
+        g.trunk=kind==CanopyPartKind::Trunk&&!g.horizontal;
+        g.branch=kind==CanopyPartKind::Branch||kind==CanopyPartKind::Twig;
     }
     bool Refresh(Grip& g)const{
         const auto t=Lookup(g.id);
@@ -452,7 +455,7 @@ public:
             const auto ground=building.GroundHeight(body_);
             if(!ground){ClearPreview();return Result::None;}
             ground_=*ground;goalY_=body_.y;goalXZ_=body_;
-            lastTree_=0;traverseDirection_={};leadGrip_=-1;faceTrunk_=false;lookPitch_=0.f;
+            lastTree_=0;traverseDirection_={};leadGrip_=-1;hangPullGrace_=0.f;faceTrunk_=false;lookPitch_=0.f;
         }
         if(rebase_){
             const auto yaw=[](const Pose& pose){
@@ -603,9 +606,8 @@ public:
                     const auto gesture=XMFLOAT3{deadband(delta.x),deadband(delta.y),deadband(delta.z)};
                     const auto increment=Sub(gesture,g->lastGesture);
                     g->lastGesture=gesture;
-                    // Upward climbing keeps the original ratchet. An overhead
-                    // hold allows reversing the same gesture into a longer hang.
-                    const float dy=g->horizontal?increment.y:std::max(0.f,gesture.y-g->pullFloor);
+                    // Branch holds can extend again without releasing the grip.
+                    const float dy=g->branch||g->horizontal?increment.y:std::max(0.f,gesture.y-g->pullFloor);
                     g->pullFloor=std::max(g->pullFloor,gesture.y);
                     const auto step=TransformDirection({increment.x,0.f,increment.z},XMMatrixRotationY(g->driveYaw));
                     const float effort=std::abs(dy)+Length(step);
@@ -615,7 +617,7 @@ public:
                     const auto& g=*grips_[arm];
                     auto toward=Sub(g.point,body_);toward.y=0.f;
                     const float distance=Length(toward);
-                    if(distance>.01f&&pull>0.f){
+                    if(!g.branch&&distance>.01f&&pull>0.f){
                         const float keep=g.horizontal?.04f:.30f;
                         const float assist=std::min(std::max(0.f,distance-keep),Gain*pull*(g.horizontal?1.f:.20f));
                         strafe=Add(strafe,Scale(toward,assist/(Gain*distance)));
@@ -644,6 +646,14 @@ public:
                         goalXZ_=Add(body_,Scale(delta,lower));
                     }
                 }
+                // Keep a short pause between pull strokes. Once the arm
+                // relaxes, settle into its reach limit while the hand stays put.
+                const bool branchHang=std::all_of(grips_.begin(),grips_.end(),
+                    [](const auto& grip){return !grip||grip->branch;});
+                if(!branchHang)hangPullGrace_=0.f;
+                else if(newGrip||released||pull>.04f*dt)hangPullGrace_=.20f;
+                else hangPullGrace_=std::max(0.f,hangPullGrace_-dt);
+                const bool settling=branchHang&&hangPullGrace_==0.f;
                 if(!newGrip){
                     auto next=body_;
                     next.x=std::lerp(body_.x,goalXZ_.x,alpha);
@@ -652,8 +662,9 @@ public:
                     if(nextLo<=nextHi&&body_.y>=nextLo-Arm&&body_.y<=nextHi+Arm){
                         lo=nextLo;hi=nextHi;
                     }else next=body_;
-                    goalY_=std::clamp(goalY_,lo,hi);
-                    next.y=std::clamp(std::lerp(body_.y,goalY_,alpha),lo,hi);
+                    goalY_=settling?lo:std::clamp(goalY_,lo,hi);
+                    const float verticalAlpha=settling?1.f-std::exp(-dt/.24f):alpha;
+                    next.y=std::clamp(std::lerp(body_.y,goalY_,verticalAlpha),lo,hi);
                     MoveBody(next);
                 }
                 const float effort=dt>0.f?std::clamp(effortDistance/dt,0.f,1.f):0.f;
