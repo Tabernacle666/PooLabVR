@@ -14,13 +14,14 @@ class TreeClimbing {
     static constexpr float Gain=2.5f, Arm=.75f, AssistedArm=1.15f, Shoulder=.25f, Reach=.25f;
     static constexpr float GripBegin=.05f,GripLock=.72f,GripRelease=.12f;
     static constexpr float ProneEye=.45f, MaxPitch=3.f*XM_PI/180.f, MaxRoll=2.f*XM_PI/180.f;
+    static constexpr float NeckYaw=60.f*XM_PI/180.f, NeckPitch=42.f*XM_PI/180.f;
     struct Grip {
         uint64_t id{};
         uint32_t assembly{},renderId{},placement{};
         XMFLOAT3 local{},localNormal{},point{},normal{};
-        XMFLOAT3 axis{},rawStart{},rawDrive{};
-        float pullFloor{},lateralFloor{},reach{Arm};
-        bool horizontal{},sampled{};
+        XMFLOAT3 axis{},axisPoint{},rawStart{},lastGesture{};
+        float pullFloor{},driveYaw{},reach{Arm};
+        bool horizontal{},trunk{},sampled{};
     };
     struct Tree {
         const CanopyAssembly* model{};
@@ -48,6 +49,9 @@ class TreeClimbing {
     XMFLOAT3 body_{},lastHead_{};
     Pose lastRaw_{};
     float goalY_{},pitch_{},roll_{},fallSpeed_{},ground_{};
+    float torsoHeading_{},physicalHeading_{},neckYaw_{},lookPitch_{};
+    int leadGrip_{-1};
+    bool faceTrunk_{};
     XMFLOAT3 goalXZ_{},traverseDirection_{};
     bool active_{},falling_{},rebase_{};
     double lastTime_{};
@@ -66,12 +70,16 @@ class TreeClimbing {
         return Tree{&scene_->canopy.assemblies[plant->assembly],plant->assembly,r.renderId,
             {{r.position.x,r.position.y,r.position.z},{r.rotation.x,r.rotation.y,r.rotation.z,r.rotation.w}},r.scale.x,r.cellRadius};
     }
-    static void Place(Grip& g,const Tree& t){
+    void Place(Grip& g,const Tree& t)const{
         g.point=Transform(Scale(g.local,t.scale),t.pose);
         g.normal=Unit(TransformDirection(g.localNormal,Matrix(t.pose)));
         const auto& p=t.model->placements[g.placement];
-        g.axis=Unit(TransformDirection(Sub(p.tip,p.root),Matrix(t.pose)));
+        const auto root=Transform(Scale(p.root,t.scale),t.pose);
+        const auto tip=Transform(Scale(p.tip,t.scale),t.pose);
+        g.axis=Unit(Sub(tip,root));
+        g.axisPoint=ClosestAxis(g.point,{root,tip,0.f});
         g.horizontal=std::abs(g.axis.y)<.50f;
+        g.trunk=scene_->canopy.parts[p.part].kind==CanopyPartKind::Trunk&&!g.horizontal;
     }
     bool Refresh(Grip& g)const{
         const auto t=Lookup(g.id);
@@ -184,9 +192,10 @@ class TreeClimbing {
     }
     XMFLOAT3 ShoulderPoint()const{return Add(body_,{0.f,-Shoulder,0.f});}
     XMFLOAT3 VirtualHand(const Pose& raw,const Pose& hand,bool amplify)const{
-        auto p=TransformPoint(hand.p,XMLoadFloat4x4(&neutral_));
+        const auto rig=ViewRig(raw);
+        const auto p=TransformPoint(hand.p,rig);
         if(!amplify)return p;
-        const auto h=TransformPoint(raw.p,XMLoadFloat4x4(&neutral_));
+        const auto h=TransformPoint(raw.p,rig);
         // Amplify the available upward reach relative to the shoulder, not
         // the absolute room-space controller height. Bound the virtual arm.
         const auto shoulder=Add(h,{0.f,-Shoulder,0.f});
@@ -348,14 +357,51 @@ class TreeClimbing {
         };
         visit(from);visit(to);
     }
-    void Publish(const Pose& raw,XMFLOAT4X4& out){
+    static float Heading(XMFLOAT3 forward){return std::atan2(forward.x,forward.z);}
+    static float AngleDelta(float angle){return std::remainder(angle,XM_2PI);}
+    void FollowGrip(int hand,const Pose& raw){
+        leadGrip_=hand;
+        faceTrunk_=hand>=0&&grips_[size_t(hand)]->trunk;
+        if(!faceTrunk_)return;
+        physicalHeading_=Heading(TransformDirection({0.f,0.f,1.f},Matrix(raw)));
+        torsoHeading_=Heading(TransformDirection({0.f,0.f,1.f},Matrix(raw)*XMLoadFloat4x4(&neutral_)));
+        neckYaw_=0.f;
+    }
+    void UpdateLook(const Pose& raw,XMFLOAT2 turn,float speed,float dt,float alpha){
         const auto base=XMLoadFloat4x4(&neutral_);
-        // Additive rig attitude about the tracked head, never replace its pose.
+        const auto head=TransformPoint(raw.p,base);
+        float yaw=turn.x*speed*dt;
+        lookPitch_=std::clamp(lookPitch_-turn.y*speed*dt,-.42f*XM_PI,.42f*XM_PI);
+        if(faceTrunk_&&leadGrip_>=0&&grips_[size_t(leadGrip_)]){
+            const auto physical=TransformDirection({0.f,0.f,1.f},Matrix(raw));
+            const float headYaw=AngleDelta(Heading(physical)-physicalHeading_);
+            const float headPitch=std::asin(std::clamp(physical.y,-1.f,1.f));
+            neckYaw_+=yaw;
+            if(std::abs(AngleDelta(headYaw+neckYaw_))>NeckYaw||
+               std::abs(headPitch-lookPitch_)>NeckPitch)faceTrunk_=false;
+            else{
+                const auto inward=Sub(grips_[size_t(leadGrip_)]->axisPoint,body_);
+                if(std::hypot(inward.x,inward.z)>.05f){
+                    const float follow=AngleDelta(Heading(inward)-torsoHeading_)*alpha;
+                    torsoHeading_+=follow;yaw+=follow;
+                }
+            }
+        }
+        if(yaw!=0.f)XMStoreFloat4x4(&neutral_,base*XMMatrixTranslation(-head.x,-head.y,-head.z)*
+            XMMatrixRotationY(yaw)*XMMatrixTranslation(head.x,head.y,head.z));
+    }
+    XMMATRIX ViewRig(const Pose& raw)const{
+        // Keep the reaching hand aligned with its rendered glove during freelook.
+        // Held hands and their motion samples stay in the climbing frame.
         const auto p=raw.p;
-        XMStoreFloat4x4(&out,XMMatrixTranslation(-p.x,-p.y,-p.z)*
-            XMMatrixRotationX(pitch_)*XMMatrixRotationZ(roll_)*
-            XMMatrixTranslation(p.x,p.y,p.z)*base);
-        lastHead_=TransformPoint(raw.p,base);lastRaw_=raw;
+        return XMMatrixTranslation(-p.x,-p.y,-p.z)*
+            XMMatrixRotationX(pitch_+lookPitch_)*XMMatrixRotationZ(roll_)*
+            XMMatrixTranslation(p.x,p.y,p.z)*XMLoadFloat4x4(&neutral_);
+    }
+    void Publish(const Pose& raw,XMFLOAT4X4& out){
+        const auto rig=ViewRig(raw);
+        XMStoreFloat4x4(&out,rig);
+        lastHead_=TransformPoint(raw.p,rig);lastRaw_=raw;
     }
 public:
     enum class Result {None,Climbing,Falling,Landed};
@@ -388,7 +434,7 @@ public:
     }
     bool Previewing()const{return previews_[0].has_value()||previews_[1].has_value();}
     void ClearPreview(){previews_={};gripTravel_={};previousHands_={};nextSearch_={};}
-    void ReleaseForRespawn(){grips_={};ClearPreview();active_=falling_=rebase_=false;lastTime_=0.;lastTree_=0;pitch_=roll_=fallSpeed_=0.f;cameraProtected_=false;safeCamera_.reset();cameraWood_.clear();}
+    void ReleaseForRespawn(){grips_={};ClearPreview();active_=falling_=rebase_=false;lastTime_=0.;lastTree_=0;pitch_=roll_=fallSpeed_=lookPitch_=0.f;leadGrip_=-1;faceTrunk_=false;cameraProtected_=false;safeCamera_.reset();cameraWood_.clear();}
     bool Active()const{return active_;}
     XMFLOAT3 NominalLandedBody()const{return Add(body_,{0.f,1.20f,0.f});}
     void TrackingChanged(bool unknown){
@@ -406,7 +452,7 @@ public:
             const auto ground=building.GroundHeight(body_);
             if(!ground){ClearPreview();return Result::None;}
             ground_=*ground;goalY_=body_.y;goalXZ_=body_;
-            lastTree_=0;traverseDirection_={};
+            lastTree_=0;traverseDirection_={};leadGrip_=-1;faceTrunk_=false;lookPitch_=0.f;
         }
         if(rebase_){
             const auto yaw=[](const Pose& pose){
@@ -417,6 +463,7 @@ public:
             XMStoreFloat4x4(&neutral_,XMMatrixTranslation(-raw.p.x,-raw.p.y,-raw.p.z)*
                 XMMatrixRotationY(yaw(lastRaw_)-yaw(raw))*rotation*
                 XMMatrixTranslation(lastHead_.x,lastHead_.y,lastHead_.z));
+            FollowGrip(leadGrip_,raw);
             rebase_=false;
         }
         const double elapsed=lastTime_?in.time-lastTime_:0.;
@@ -428,14 +475,6 @@ public:
             ClearPreview();
             if(!active_)return Result::None;
             Publish(raw,out);return falling_?Result::Falling:Result::Climbing;
-        }
-        // Yaw is an independent world-space rotation about the actual HMD;
-        // neither the body nor either bark anchor moves with the right stick.
-        if(active_&&std::abs(turn.x)>0.f&&dt>0.f){
-            const auto base=XMLoadFloat4x4(&neutral_);
-            const auto head=TransformPoint(raw.p,base);
-            XMStoreFloat4x4(&neutral_,base*XMMatrixTranslation(-head.x,-head.y,-head.z)*
-                XMMatrixRotationY(turn.x*yawSpeed*dt)*XMMatrixTranslation(head.x,head.y,head.z));
         }
         bool released=false,newGrip=false;
         for(unsigned h=0;h<2;++h)if(grips_[h]){
@@ -507,10 +546,8 @@ public:
             if(value<latch)continue;
             auto g=*candidate;
             g.reach=std::max(Arm,Length(Sub(g.point,shoulder))+.025f);
-            auto horizontal=Sub(g.point,shoulder);horizontal.y=0.f;
-            const auto direction=Unit(horizontal);
-            g.rawDrive=TransformDirection(direction,XMMatrixInverse(nullptr,XMLoadFloat4x4(&neutral_)));
-            g.rawStart=Sub(hand.pose.p,raw.p);g.pullFloor=g.lateralFloor=0.f;g.sampled=true;
+            g.driveYaw=Heading(TransformDirection({0.f,0.f,1.f},XMLoadFloat4x4(&neutral_)));
+            g.rawStart=Sub(hand.pose.p,raw.p);g.sampled=true;
             grips_[h]=g;
             float lo{},hi{};Bounds(body_,lo,hi);
             if(lo>hi){grips_[h].reset();continue;}
@@ -520,9 +557,12 @@ public:
                 if(Length(d)>.12f)traverseDirection_=Unit(d);
             }
             lastTree_=g.id;newGrip=true;active_=true;
+            FollowGrip(int(h),raw);
             if(falling_){falling_=false;fallSpeed_=0.f;goalY_=body_.y;goalXZ_=body_;}
         }
         if(!active_)return Result::None;
+        if(leadGrip_>=0&&!grips_[size_t(leadGrip_)])
+            FollowGrip(grips_[0]?0:grips_[1]?1:-1,raw);
         if(!grips_[0]&&!grips_[1]&&!falling_){
             falling_=true;fallSpeed_=0.f;goalY_=body_.y;goalXZ_=body_;
         }
@@ -547,35 +587,62 @@ public:
                     // remaining anchor holds the current body position.
                     goalY_=body_.y;goalXZ_=body_;
                 }
-                float pull=0.f,lateral=0.f;unsigned arm=0;
+                float pull=0.f,effortDistance=0.f;unsigned arm=0;
+                XMFLOAT3 strafe{};
                 for(unsigned h=0;h<2;++h)if(auto& g=grips_[h]){
                     const auto& hand=in.PoseState(hands,h);
                     if(!hand.tracked||dt==0.f){g->sampled=false;continue;}
                     const auto current=Sub(hand.pose.p,raw.p);
-                    if(!g->sampled){g->rawStart=current;g->pullFloor=g->lateralFloor=0.f;g->sampled=true;continue;}
+                    if(!g->sampled){
+                        g->rawStart=current;g->lastGesture={};g->pullFloor=0.f;g->sampled=true;
+                        g->driveYaw=Heading(TransformDirection({0.f,0.f,1.f},XMLoadFloat4x4(&neutral_)));
+                        continue;
+                    }
+                    const auto deadband=[](float x){return std::copysign(std::max(0.f,std::abs(x)-.006f),x);};
                     const auto delta=Sub(g->rawStart,current);
-                    const float down=std::max(0.f,delta.y-.006f);
-                    const float side=std::max(0.f,Dot(delta,g->rawDrive)-.006f);
-                    const float dy=std::max(0.f,down-g->pullFloor),dx=std::max(0.f,side-g->lateralFloor);
-                    g->pullFloor=std::max(g->pullFloor,down);g->lateralFloor=std::max(g->lateralFloor,side);
-                    if(dy+dx>pull+lateral){pull=dy;lateral=dx;arm=h;}
+                    const auto gesture=XMFLOAT3{deadband(delta.x),deadband(delta.y),deadband(delta.z)};
+                    const auto increment=Sub(gesture,g->lastGesture);
+                    g->lastGesture=gesture;
+                    // Upward climbing keeps the original ratchet. An overhead
+                    // hold allows reversing the same gesture into a longer hang.
+                    const float dy=g->horizontal?increment.y:std::max(0.f,gesture.y-g->pullFloor);
+                    g->pullFloor=std::max(g->pullFloor,gesture.y);
+                    const auto step=TransformDirection({increment.x,0.f,increment.z},XMMatrixRotationY(g->driveYaw));
+                    const float effort=std::abs(dy)+Length(step);
+                    if(effort>effortDistance){pull=dy;strafe=step;effortDistance=effort;arm=h;}
                 }
-                if(!newGrip&&grips_[arm]&&(pull+lateral)>0.f){
+                if(!newGrip&&effortDistance>0.f){
                     const auto& g=*grips_[arm];
                     auto toward=Sub(g.point,body_);toward.y=0.f;
-                    const float d=Length(toward);
-                    // On horizontal wood, the same small pulling gesture
-                    // advances the body beneath the next hand (monkey bars).
-                    const float stride=Gain*(g.horizontal?pull+lateral:lateral+.20f*pull);
-                    if(d>.01f){
+                    const float distance=Length(toward);
+                    if(distance>.01f&&pull>0.f){
                         const float keep=g.horizontal?.04f:.30f;
-                        const auto direction=Unit(toward);
-                        const float remaining=std::max(0.f,d-keep);
-                        const float pending=std::clamp(Dot(Sub(goalXZ_,body_),direction),0.f,remaining);
-                        goalXZ_=Add(body_,Scale(direction,std::min(remaining,pending+stride)));
+                        const float assist=std::min(std::max(0.f,distance-keep),Gain*pull*(g.horizontal?1.f:.20f));
+                        strafe=Add(strafe,Scale(toward,assist/(Gain*distance)));
                     }
-                    if(!g.horizontal)goalY_+=Gain*pull;
-                    else if(g.point.y-Shoulder>body_.y+Arm)goalY_+=Gain*pull*.25f;
+                    goalXZ_=Add(goalXZ_,Scale(strafe,Gain));
+                    goalY_+=Gain*pull;
+                    for(const auto& hold:grips_)if(hold&&hold->trunk){
+                        auto normal=hold->normal;normal.y=0.f;normal=Unit(normal);
+                        const auto skin=std::min(.21f,Dot(Sub(body_,hold->point),normal));
+                        const auto inset=skin-Dot(Sub(goalXZ_,hold->point),normal);
+                        if(inset>0.f)goalXZ_=Add(goalXZ_,Scale(normal,inset));
+                    }
+                    // Stay inside the common reach of both anchors. Clamp the
+                    // target itself so extension never piles up against a stop.
+                    float targetLo{},targetHi{};
+                    Bounds(goalXZ_,targetLo,targetHi);
+                    if(targetLo>targetHi){
+                        const auto delta=Sub(goalXZ_,body_);
+                        float lower=0.f,upper=1.f;
+                        for(unsigned i=0;i<8;++i){
+                            const float mid=(lower+upper)*.5f;
+                            Bounds(Add(body_,Scale(delta,mid)),targetLo,targetHi);
+                            if(targetLo<=targetHi)lower=mid;
+                            else upper=mid;
+                        }
+                        goalXZ_=Add(body_,Scale(delta,lower));
+                    }
                 }
                 if(!newGrip){
                     auto next=body_;
@@ -589,23 +656,28 @@ public:
                     next.y=std::clamp(std::lerp(body_.y,goalY_,alpha),lo,hi);
                     MoveBody(next);
                 }
-                const float effort=dt>0.f?std::clamp((pull+lateral)/dt,0.f,1.f):0.f;
+                const float effort=dt>0.f?std::clamp(effortDistance/dt,0.f,1.f):0.f;
                 pitch_=std::lerp(pitch_,MaxPitch*effort*(arm?1.f:-1.f),alpha);
                 roll_=std::lerp(roll_,MaxRoll*effort*(arm?1.f:-1.f),alpha);
             }
         }
+        if(leadGrip_>=0&&!grips_[size_t(leadGrip_)])
+            FollowGrip(grips_[0]?0:grips_[1]?1:-1,raw);
         if(falling_){
+            faceTrunk_=false;
+            lookPitch_=std::lerp(lookPitch_,0.f,alpha);
             pitch_=std::lerp(pitch_,0.f,alpha);roll_=std::lerp(roll_,0.f,alpha);
             if(const auto ground=building.GroundHeight(body_))ground_=*ground;
             fallSpeed_+=9.81f*dt;
             auto next=body_;next.y-=fallSpeed_*dt;
             if(next.y<=ground_+ProneEye){
                 next.y=ground_+ProneEye;MoveBody(next);
-                pitch_=roll_=0.f;active_=falling_=false;grips_={};ClearPreview();lastTime_=0.;
+                pitch_=roll_=lookPitch_=0.f;active_=falling_=false;grips_={};ClearPreview();lastTime_=0.;
                 Publish(raw,out);return Result::Landed;
             }
             MoveBody(next);
         }
+        UpdateLook(raw,turn,yawSpeed,dt,alpha);
         Publish(raw,out);
         return falling_?Result::Falling:Result::Climbing;
     }
