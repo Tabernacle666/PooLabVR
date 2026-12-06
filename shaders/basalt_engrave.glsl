@@ -1,6 +1,7 @@
 const uint MarkCapacity = 4096u;
 const uint SmokeCapacity = 24u;
 const uint ContourCapacity = 256u;
+const uint CutVolume = 1u, CutSlice = 2u;
 struct RimPoint { vec4 front,back,frontNormal,backNormal; };
 struct SurfaceHit { vec4 point; vec4 normal; };
 struct Mark {
@@ -29,8 +30,9 @@ layout(set=BASALT_SET,binding=0,std430) ENGRAVING_ACCESS buffer Engraving {
     uvec4 cutMesh;       // body, presence, vertex count, index count (published last)
     vec4 cutPose;
     RimPoint rim[ContourCapacity];
-    vec4 cutVertices[2u*ContourCapacity];
+    vec4 cutVertices[2u*ContourCapacity+2u];
     uint cutIndices[12u*ContourCapacity];
+    uvec4 cutOperation; // kind distinguishes the open section from a closed volume
 } engraving;
 
 vec3 turnY(vec3 p,float yaw){

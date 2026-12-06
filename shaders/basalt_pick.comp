@@ -114,6 +114,7 @@ SurfaceHit recordMark(SurfaceHit before,SurfaceHit now,bool connect,vec4 pose,ui
     return now;
 }
 
+#include "basalt_slice.glsl"
 #include "basalt_contour.glsl"
 
 void main(){

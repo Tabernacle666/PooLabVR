@@ -96,6 +96,7 @@ bool buildRimMesh(uint count,vec4 pose,uint body,uint mask){
         engraving.cutIndices[write++]=count+i;
     }
     engraving.cutPose=pose;
+    engraving.cutOperation.x=CutVolume;
     engraving.cutMesh=uvec4(body,mask,2u*count,write);
     return true;
 }
@@ -219,4 +220,5 @@ void trackRim(SurfaceHit front,SurfaceHit back,bool rearHit,bool continuing,vec4
     engraving.contour.x=count+1u;
     engraving.contourLengths.x+=stepLength;
     completeRim(pose,body,mask);
+    if(engraving.contour.w==0u)completeSlice(pose,body,mask);
 }
