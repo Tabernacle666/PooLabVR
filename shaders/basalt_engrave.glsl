@@ -1,5 +1,7 @@
 const uint MarkCapacity = 4096u;
 const uint SmokeCapacity = 24u;
+const uint ContourCapacity = 256u;
+struct RimPoint { vec4 front,back,frontNormal,backNormal; };
 struct SurfaceHit { vec4 point; vec4 normal; };
 struct Mark {
     vec4 a, b;         // body-local metres, activation time in a.w
@@ -21,6 +23,14 @@ layout(set=BASALT_SET,binding=0,std430) ENGRAVING_ACCESS buffer Engraving {
     uvec4 cursors;    // mark and smoke ring heads
     Mark marks[MarkCapacity];
     Puff smoke[SmokeCapacity]; // world position, timestamp and presence mask
+    uvec4 contour;       // count, body, tracking revision, closed this stroke
+    uvec4 contourMeta;   // reversed, paired count, first pair, last pair
+    vec4 contourLengths; // front length, measured back length, interpolated gaps
+    uvec4 cutMesh;       // body, presence, vertex count, index count (published last)
+    vec4 cutPose;
+    RimPoint rim[ContourCapacity];
+    vec4 cutVertices[2u*ContourCapacity];
+    uint cutIndices[12u*ContourCapacity];
 } engraving;
 
 vec3 turnY(vec3 p,float yaw){

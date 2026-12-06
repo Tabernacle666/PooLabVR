@@ -91,6 +91,14 @@ SurfaceHit localHit(vec4 hit,vec4 pose,vec3 outside){
     return SurfaceHit(vec4(turnY(p-pose.xyz,-pose.w),1),vec4(turnY(normal,-pose.w),0));
 }
 
+uint writeMark(vec3 a,vec3 b,vec3 normal,vec4 pose,uint id,uint mask,uint side){
+    uint slot=engraving.cursors.x++%MarkCapacity;
+    engraving.marks[slot]=Mark(vec4(a,shot.origin.w),vec4(b,0),vec4(normalize(normal),0),
+        pose,uvec4(id,mask,shot.flags.z,side));
+    engraving.drawMarks=uvec4(6u,min(engraving.drawMarks.y+1u,MarkCapacity),0u,0u);
+    return slot;
+}
+
 SurfaceHit recordMark(SurfaceHit before,SurfaceHit now,bool connect,vec4 pose,uint id,uint mask,uint side){
     vec3 delta=now.point.xyz-before.point.xyz;
     float distance2=dot(delta,delta);
@@ -100,14 +108,13 @@ SurfaceHit recordMark(SurfaceHit before,SurfaceHit now,bool connect,vec4 pose,ui
         engraving.marks[slot].a.w=shot.origin.w;
         return before;
     }
-    uint slot=engraving.cursors.x++%MarkCapacity;
-    engraving.marks[slot]=Mark(vec4(connect?before.point.xyz:now.point.xyz,shot.origin.w),
-        vec4(now.point.xyz,0),vec4(normalize((connect?before.normal.xyz:now.normal.xyz)+now.normal.xyz),0),
-        pose,uvec4(id,mask,shot.flags.z,side));
-    engraving.drawMarks=uvec4(6u,min(engraving.drawMarks.y+1u,MarkCapacity),0u,0u);
+    uint slot=writeMark(connect?before.point.xyz:now.point.xyz,now.point.xyz,
+                       (connect?before.normal.xyz:now.normal.xyz)+now.normal.xyz,pose,id,mask,side);
     now.point.w=float(slot);
     return now;
 }
+
+#include "basalt_contour.glsl"
 
 void main(){
     uint lane=gl_LocalInvocationIndex;
@@ -179,12 +186,14 @@ void main(){
     SurfaceHit front=localHit(nearSide,pose,-shot.direction.xyz);
     engraving.front=recordMark(engraving.front,front,continuing,pose,body,mask,0u);
     uint sides=1u;
+    SurfaceHit back=SurfaceHit(vec4(0),vec4(0));
     if(farSide.w>nearSide.w+0.002){
-        SurfaceHit back=localHit(farSide,pose,shot.direction.xyz);
+        back=localHit(farSide,pose,shot.direction.xyz);
         bool continuedBack=continuing&&(engraving.previous.w&2u)!=0u;
         engraving.back=recordMark(engraving.back,back,continuedBack,pose,body,mask,1u);
         sides|=2u;
     }
+    trackRim(front,back,(sides&2u)!=0u,continuing,pose,body,mask);
     engraving.previous=uvec4(body,shot.flags.z,shot.flags.w,sides);
     uint cursor=engraving.cursors.y;
     if(cursor==0u||shot.origin.w-engraving.smoke[(cursor-1u)%SmokeCapacity].point.w>=0.026){

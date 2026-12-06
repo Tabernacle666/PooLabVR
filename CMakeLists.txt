@@ -63,7 +63,7 @@ foreach(shader basalt_pick.comp basalt_effect.vert basalt_effect.frag basic.vert
     add_custom_command(OUTPUT "${SPV_DIR}/${shader}.spv"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${SPV_DIR}"
         COMMAND "${Vulkan_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -O "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" -o "${SPV_DIR}/${shader}.spv"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forest_io.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forest_partitions.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forest_hits.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/basalt_engrave.glsl"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forest_io.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forest_partitions.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forest_hits.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/basalt_engrave.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/basalt_contour.glsl"
         VERBATIM)
     list(APPEND SPV_FILES "${SPV_DIR}/${shader}.spv")
 endforeach()

@@ -4,9 +4,9 @@
 
 namespace OASIS {
 namespace {
-constexpr uint32_t MarkCapacity=4096,SmokeCapacity=24;
+constexpr uint32_t MarkCapacity=4096,SmokeCapacity=24,ContourCapacity=256;
 // std430 layout in basalt_engrave.glsl, starting with VkDrawIndirectCommand.
-constexpr VkDeviceSize EngravingBytes=144+80*MarkCapacity+32*SmokeCapacity;
+constexpr VkDeviceSize EngravingBytes=144+80*MarkCapacity+32*SmokeCapacity+80+ContourCapacity*(64+2*16+12*4);
 
 struct Shot {
     XMFLOAT4 origin,direction;
