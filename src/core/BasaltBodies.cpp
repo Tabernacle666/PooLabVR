@@ -43,7 +43,7 @@ bool BasaltBodies::Insert(const Fragment& fragment){
     bodies_.push_back(body);
     ids_.emplace(fragment.id,index);
     Index(index,true);
-    Activate(index);
+    if(!fragment.anchored)Activate(index);
     return true;
 }
 
@@ -85,6 +85,7 @@ void BasaltBodies::MarkChanged(uint32_t index){
 
 void BasaltBodies::Activate(uint32_t index){
     auto& body=bodies_[index];
+    if(body.fragment.anchored)return;
     body.quietTime=0;
     if(body.awakeIndex!=Invalid)return;
     body.awakeIndex=uint32_t(awake_.size());
@@ -146,7 +147,7 @@ void BasaltBodies::Push(XMFLOAT3 from,XMFLOAT3 to,float dt){
             hit=*candidate;
         }
     }
-    if(nearest==Invalid)return;
+    if(nearest==Invalid||bodies_[nearest].fragment.anchored)return;
     auto& body=bodies_[nearest];
     const auto arm=Sub(hit.position,Center(body.fragment));
     const auto pointVelocity=Add(body.linear,CrossProduct(body.angular,arm));
@@ -161,7 +162,7 @@ void BasaltBodies::Push(XMFLOAT3 from,XMFLOAT3 to,float dt){
 void BasaltBodies::Integrate(float dt){
     constexpr XMFLOAT3 up{0,1,0};
 
-    for(size_t i=0;i<awake_.size();){
+    for(size_t i=0;i<awake_.size();++i){
         const auto index=awake_[i];
         auto& body=bodies_[index];
         auto& f=body.fragment;
@@ -184,6 +185,7 @@ void BasaltBodies::Integrate(float dt){
             bottom=std::min(bottom,corners[j].y);
         }
         const bool grounded=bottom<=.0025f;
+        body.supported=grounded;
         uint32_t supportCount=0;
         if(grounded){
             XMFLOAT3 support{};
@@ -212,25 +214,7 @@ void BasaltBodies::Integrate(float dt){
         }
         Index(index,false);
         MarkChanged(index);
-        // Preserve the low-speed support state across small edge/face
-        // transitions while a box settles, without sleeping a falling body.
-        const bool supported=supportCount>=3||body.quietTime>0.f;
-        const float linearSleep=supported?.065f:.03f;
-        const float angularSleep=supported?.30f:.03f;
-        const bool quiet=grounded&&Dot(body.linear,body.linear)<linearSleep*linearSleep&&
-                         Dot(body.angular,body.angular)<angularSleep*angularSleep;
-        body.quietTime=quiet?body.quietTime+dt:0.f;
-        if(body.quietTime<.25f){
-            ++i;
-            continue;
-        }
-        f.pose.p.y-=std::max(bottom,0.f);
-        body.linear=body.angular={};
-        const auto last=awake_.back();
-        awake_[i]=last;
-        bodies_[last].awakeIndex=uint32_t(i);
-        awake_.pop_back();
-        body.awakeIndex=Invalid;
+
     }
 }
 
@@ -302,6 +286,8 @@ void BasaltBodies::SolveContacts(){
             const auto velA=Add(a.linear,CrossProduct(a.angular,armA));
             const auto velB=Add(b.linear,CrossProduct(b.angular,armB));
             const float closing=Dot(Sub(velA,velB),normal);
+            if(normal.y<-.65f)a.supported=true;
+            if(normal.y>.65f)b.supported=true;
             const bool sleeping=b.awakeIndex==Invalid;
             if(sleeping&&closing>.08f)Activate(other);
             const bool movesB=b.awakeIndex!=Invalid;
@@ -326,6 +312,24 @@ void BasaltBodies::SolveContacts(){
     }
 }
 
+void BasaltBodies::Settle(float dt){
+    for(size_t i=0;i<awake_.size();){
+        const auto index=awake_[i];
+        auto& body=bodies_[index];
+        const bool quiet=body.supported&&Dot(body.linear,body.linear)<.065f*.065f&&
+                         Dot(body.angular,body.angular)<.30f*.30f;
+        body.quietTime=quiet?body.quietTime+dt:0.f;
+        if(body.quietTime<.25f){++i;continue;}
+        body.linear=body.angular={};
+        const auto last=awake_.back();
+        awake_[i]=last;
+        bodies_[last].awakeIndex=uint32_t(i);
+        awake_.pop_back();
+        body.awakeIndex=Invalid;
+        MarkChanged(index);
+    }
+}
+
 void BasaltBodies::Step(double time,uint64_t trackingRevision,std::optional<XMFLOAT3> palm){
     movements_.clear();
     const double elapsed=time-previousTime_;
@@ -337,6 +341,7 @@ void BasaltBodies::Step(double time,uint64_t trackingRevision,std::optional<XMFL
         while(accumulator_>=StepSeconds){
             Integrate(StepSeconds);
             SolveContacts();
+            Settle(StepSeconds);
             accumulator_-=StepSeconds;
         }
     }else accumulator_=0;

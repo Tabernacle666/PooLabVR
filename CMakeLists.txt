@@ -59,11 +59,11 @@ set_target_properties(OASIS PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_
 
 set(SPV_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 set(SPV_FILES)
-foreach(shader basalt_pick.comp basalt_effect.vert basalt_effect.frag basic.vert basic.frag firefly.frag forest_select.comp forest_partition_setup.comp forest_partition_aggregate.comp forest_clas_allocate.comp forest_assign_blas.comp forest_ptlas_finalize.comp forest_ray.vert forest_ray.frag forest_hit_propagate.comp forest_hit_resolve.comp)
+foreach(shader basalt_section.frag basalt_cap.vert basalt_cap.frag basalt_pick.comp basalt_effect.vert basalt_effect.frag basic.vert basic.frag firefly.frag forest_select.comp forest_partition_setup.comp forest_partition_aggregate.comp forest_clas_allocate.comp forest_assign_blas.comp forest_ptlas_finalize.comp forest_ray.vert forest_ray.frag forest_hit_propagate.comp forest_hit_resolve.comp)
     add_custom_command(OUTPUT "${SPV_DIR}/${shader}.spv"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${SPV_DIR}"
         COMMAND "${Vulkan_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -O "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" -o "${SPV_DIR}/${shader}.spv"
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forest_io.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forest_partitions.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forest_hits.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/basalt_engrave.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/basalt_contour.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/basalt_slice.glsl"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${shader}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forest_io.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forest_partitions.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/forest_hits.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/basalt_engrave.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/basalt_contour.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/basalt_slice.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/basic_surface.glsl" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/basalt_section_height.glsl"
         VERBATIM)
     list(APPEND SPV_FILES "${SPV_DIR}/${shader}.spv")
 endforeach()

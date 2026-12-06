@@ -103,6 +103,17 @@ bool completeSlice(vec4 pose,uint body,uint mask){
     if(width/(width+startGap+finishGap)<SliceCoverage||
        dot(rayMiddle(a)-start,across)<0.0||dot(finish-rayMiddle(b),across)<0.0)return false;
 
+    // First live publication covers load-bearing yard sections. Keep the
+    // original ray-swept sheet for both the exposed cap and the surface clip.
+    if(body<=2u){
+        vec3 sheetNormal=normalize(cross(sweep,aim));
+        if(abs(sheetNormal.y)<0.60)return false;
+        float height=0.5*(start.y+finish.y);
+        Prop prop=props[body-1u];
+        if(height<=prop.low.y+0.035||height>=prop.high.y-0.035)return false;
+        engraving.yardCut[body-1u]=vec4(height,0.5*(start.x+finish.x),0.5*(start.z+finish.z),float(count*6u));
+        engraving.yardSlots[body-1u]=engraving.cutQueue.x+1u;
+    }
     buildSlice(count,start,finish,pose,body,mask);
     // Match the gap on the front and back of each rim to the same edge tip.
     vec3 normalA=a.frontNormal.xyz+a.backNormal.xyz;

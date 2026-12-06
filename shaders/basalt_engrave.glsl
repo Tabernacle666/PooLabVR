@@ -36,6 +36,9 @@ layout(set=BASALT_SET,binding=0,std430) ENGRAVING_ACCESS buffer Engraving {
     uvec4 contourMeta;   // reversed, paired count, first pair, last pair
     vec4 contourLengths; // front length, measured back length, interpolated gaps
     RimPoint rim[ContourCapacity];
+    vec4 yardCut[2]; // section height, body-local center X/Z, reserved
+    uvec4 yardSlots; // candidate sequence + 1, indexed by yard target
+    vec4 yardMotion[4]; // upper poses, position with validity and rotation quaternion
     uvec4 cutQueue; // published sequence, retired sequence, reserved, reserved
     CutCandidate cuts[CutCapacity];
 } engraving;

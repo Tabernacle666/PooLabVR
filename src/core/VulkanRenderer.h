@@ -77,13 +77,27 @@ class VulkanRenderer {
     VkDescriptorSet engravingSet_{};
     VkPipelineLayout engravingPickLayout_{},engravingDrawLayout_{};
     VkPipeline engravingPick_{},engravingDraw_{};
+    struct YardCut {
+        Pose upper;
+        uint32_t capCount{};
+    };
+    std::array<EngravingProp,BasaltYard::Targets.size()> engravingProps_{};
+    std::array<YardCut,BasaltYard::Targets.size()> yardCuts_{};
     BasaltBodies basaltBodies_;
+    VkBuffer yardReadback_{};
+    VkDeviceMemory yardReadbackMemory_{};
+    const void* yardReadbackMap_{};
+    VkPipelineLayout yardCutLayout_{};
+    VkPipeline yardCutSolid_{},yardCutGlass_{},yardCutCap_{};
     bool engravingUsed_{},engravingFiring_{};
     double engravingEpoch_{},engravingLastShot_{};
     void CreateEngravingTargets(std::span<const EngravingProp>,std::span<const EngravingTriangle>);
     void CreateEngravingPipelines();
     void UpdateEngraving(const XRFrame&,const ScenePresence&);
     void DrawEngraving(const XRFrame&,uint32_t eye,const ScenePresence&);
+    void UpdateYardBodies(const XRFrame&);
+    void ReadYardCuts();
+    void DrawYardCut(size_t index,bool glass,FXMMATRIX vp);
     void DestroyEngraving();
 
     uint32_t MemoryType(uint32_t,VkMemoryPropertyFlags) const;
@@ -95,7 +109,7 @@ class VulkanRenderer {
     void CreatePipelines();
     VkShaderModule Shader(const wchar_t*);
     enum class BlendMode {Opaque,Alpha,Additive};
-    VkPipeline Pipeline(VkShaderModule,VkShaderModule,BlendMode,VkPipelineLayout proceduralLayout={});
+    VkPipeline Pipeline(VkShaderModule,VkShaderModule,BlendMode,VkPipelineLayout customLayout={},bool useVertexInput=true);
     void Draw(const Range&,FXMMATRIX model,CXMMATRIX vp);
 public:
     VulkanRenderer(XR&,const Forest::CanopyLibrary&,bool night);

@@ -6,7 +6,13 @@ namespace OASIS {
 namespace {
 constexpr uint32_t MarkCapacity=4096,SmokeCapacity=24,ContourCapacity=256,CutCapacity=512;
 // std430 layout in basalt_engrave.glsl, starting with VkDrawIndirectCommand.
-constexpr VkDeviceSize EngravingHeaderBytes=144+80*MarkCapacity+32*SmokeCapacity+48+64*ContourCapacity+16;
+constexpr VkDeviceSize YardMetadataOffset=144+80*MarkCapacity+32*SmokeCapacity+48+64*ContourCapacity;
+struct YardMetadata {
+    std::array<XMFLOAT4,2> section;
+    std::array<uint32_t,4> slots;
+};
+static_assert(sizeof(YardMetadata)==48);
+constexpr VkDeviceSize EngravingHeaderBytes=YardMetadataOffset+sizeof(YardMetadata)+4*sizeof(XMFLOAT4)+16;
 constexpr VkDeviceSize CutCandidateBytes=48+16*(2*ContourCapacity+2)+4*12*ContourCapacity;
 constexpr VkDeviceSize EngravingBytes=EngravingHeaderBytes+CutCapacity*CutCandidateBytes;
 
@@ -31,6 +37,12 @@ uint32_t PresenceMask(const ScenePresence& presence){
 void VulkanRenderer::CreateEngravingTargets(std::span<const EngravingProp> props,
                                             std::span<const EngravingTriangle> triangles){
     const auto bytes=props.size_bytes()+triangles.size_bytes();
+    std::copy(props.begin(),props.end(),engravingProps_.begin());
+    Buffer(sizeof(YardMetadata),VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,yardReadback_,yardReadbackMemory_);
+    void* yardMap{};
+    Vk(vkMapMemory(device_,yardReadbackMemory_,0,sizeof(YardMetadata),0,&yardMap),"BASALT yard summary map");
+    yardReadbackMap_=yardMap;
     VkBuffer staging{};
     VkDeviceMemory stagingMemory{};
     Buffer(bytes,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,staging,stagingMemory);
@@ -41,7 +53,7 @@ void VulkanRenderer::CreateEngravingTargets(std::span<const EngravingProp> props
     vkUnmapMemory(device_,stagingMemory);
 
     Buffer(bytes,VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,engravingTargets_,engravingTargetMemory_);
-    Buffer(EngravingBytes,VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+    Buffer(EngravingBytes,VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,engravingState_,engravingStateMemory_);
     BeginCommands();
     const VkBufferCopy copy{0,0,bytes};
@@ -59,7 +71,7 @@ void VulkanRenderer::CreateEngravingTargets(std::span<const EngravingProp> props
 
 void VulkanRenderer::CreateEngravingPipelines(){
     const VkDescriptorSetLayoutBinding bindings[]={
-        {0,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT|VK_SHADER_STAGE_VERTEX_BIT,nullptr},
+        {0,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT|VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,nullptr},
         {1,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr}
     };
     VkDescriptorSetLayoutCreateInfo setLayout{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -114,9 +126,22 @@ void VulkanRenderer::CreateEngravingPipelines(){
     layout.pPushConstantRanges=&eye;
     Vk(vkCreatePipelineLayout(device_,&layout,nullptr,&engravingDrawLayout_),"BASALT effect layout");
     const auto vs=Shader(L"shaders/basalt_effect.vert.spv"),fs=Shader(L"shaders/basalt_effect.frag.spv");
-    engravingDraw_=Pipeline(vs,fs,BlendMode::Alpha,engravingDrawLayout_);
+    engravingDraw_=Pipeline(vs,fs,BlendMode::Alpha,engravingDrawLayout_,false);
     vkDestroyShaderModule(device_,vs,nullptr);
     vkDestroyShaderModule(device_,fs,nullptr);
+
+    const VkDescriptorSetLayout yardLayouts[]={surfaceLayout_,engravingSetLayout_};
+    const VkPushConstantRange yardPush{VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(Push)};
+    layout.setLayoutCount=2;
+    layout.pSetLayouts=yardLayouts;
+    layout.pPushConstantRanges=&yardPush;
+    Vk(vkCreatePipelineLayout(device_,&layout,nullptr,&yardCutLayout_),"BASALT yard cut layout");
+    const auto yardVs=Shader(L"shaders/basic.vert.spv"),yardFs=Shader(L"shaders/basalt_section.frag.spv");
+    const auto capVs=Shader(L"shaders/basalt_cap.vert.spv"),capFs=Shader(L"shaders/basalt_cap.frag.spv");
+    yardCutSolid_=Pipeline(yardVs,yardFs,BlendMode::Opaque,yardCutLayout_);
+    yardCutGlass_=Pipeline(yardVs,yardFs,BlendMode::Alpha,yardCutLayout_);
+    yardCutCap_=Pipeline(capVs,capFs,BlendMode::Opaque,yardCutLayout_,false);
+    for(const auto module:{yardVs,yardFs,capVs,capFs})vkDestroyShaderModule(device_,module,nullptr);
 }
 
 void VulkanRenderer::UpdateEngraving(const XRFrame& frame,const ScenePresence& presence){
@@ -136,6 +161,21 @@ void VulkanRenderer::UpdateEngraving(const XRFrame& frame,const ScenePresence& p
     }
     shot.flags={firing?1u:0u,PresenceMask(presence),uint32_t(frame.input.frameId),uint32_t(frame.input.trackingRevision)};
     engravingFiring_=firing;
+    if(firing&&(yardCuts_[0].capCount||yardCuts_[1].capCount)){
+        std::array<XMFLOAT4,4> poses{};
+        for(size_t i=0;i<yardCuts_.size();++i){
+            if(!yardCuts_[i].capCount)continue;
+            const auto& upper=yardCuts_[i].upper;
+            poses[2*i]={upper.p.x,upper.p.y,upper.p.z,1};
+            poses[2*i+1]=upper.q;
+        }
+        vkCmdUpdateBuffer(command_,engravingState_,YardMetadataOffset+sizeof(YardMetadata),sizeof(poses),poses.data());
+        VkMemoryBarrier motion{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        motion.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+        motion.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(command_,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             0,1,&motion,0,nullptr,0,nullptr);
+    }
     const VkDescriptorSet sets[]={forest_->RaySceneSet(),engravingSet_};
     vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_COMPUTE,engravingPick_);
     vkCmdBindDescriptorSets(command_,VK_PIPELINE_BIND_POINT_COMPUTE,engravingPickLayout_,0,2,sets,0,nullptr);
@@ -144,10 +184,15 @@ void VulkanRenderer::UpdateEngraving(const XRFrame& frame,const ScenePresence& p
 
     VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     ready.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;
-    ready.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+    ready.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_INDIRECT_COMMAND_READ_BIT|VK_ACCESS_TRANSFER_READ_BIT;
     vkCmdPipelineBarrier(command_,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
+                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|
+                         VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT|VK_PIPELINE_STAGE_TRANSFER_BIT,
                          0,1,&ready,0,nullptr,0,nullptr);
+    if(firing){
+        const VkBufferCopy summary{YardMetadataOffset,0,sizeof(YardMetadata)};
+        vkCmdCopyBuffer(command_,engravingState_,yardReadback_,1,&summary);
+    }
 }
 
 void VulkanRenderer::DrawEngraving(const XRFrame& frame,uint32_t eye,const ScenePresence& presence){
@@ -171,7 +216,74 @@ void VulkanRenderer::DrawEngraving(const XRFrame& frame,uint32_t eye,const Scene
     }
 }
 
+void VulkanRenderer::ReadYardCuts(){
+    YardMetadata metadata{};
+    std::memcpy(&metadata,yardReadbackMap_,sizeof(metadata));
+    for(size_t i=0;i<yardCuts_.size();++i){
+        auto& cut=yardCuts_[i];
+        if(cut.capCount||!metadata.slots[i])continue;
+        const auto& plane=metadata.section[i];
+        const auto& prop=engravingProps_[i];
+        if(!std::isfinite(plane.x)||plane.x<=prop.low.y||plane.x>=prop.high.y||
+           plane.w<6||plane.w>float(6*ContourCapacity))continue;
+
+        const Pose initial{BasaltYard::Targets[i].position};
+        const float upperHalf=(prop.high.y-plane.x)*.5f;
+        const float lowerHalf=(plane.x-prop.low.y)*.5f;
+        const float width=i==0?.055f:.10f;
+        const uint64_t upperId=2u*i+1u;
+        BasaltBodies::Fragment lower{upperId+1u,initial,{plane.y,plane.x-lowerHalf,plane.z},
+                                     {width,lowerHalf,width},8.f,true};
+        BasaltBodies::Fragment upper{upperId,initial,{plane.y,plane.x+upperHalf,plane.z},
+                                     {width,upperHalf,width},std::max(2.f,upperHalf*18.f)};
+        if(!basaltBodies_.Insert(lower)||!basaltBodies_.Insert(upper))continue;
+        cut={initial,uint32_t(plane.w)};
+    }
+}
+
+void VulkanRenderer::UpdateYardBodies(const XRFrame& frame){
+    if(!basaltBodies_.Count())return;
+    basaltBodies_.Step(frame.input.time,frame.input.trackingRevision,frame.basaltPalm);
+    for(const auto& movement:basaltBodies_.Movements())
+        if((movement.id&1u)&&movement.id<=yardCuts_.size()*2u)
+            yardCuts_[(movement.id-1u)/2u].upper=movement.pose;
+}
+
+void VulkanRenderer::DrawYardCut(size_t index,bool glass,FXMMATRIX vp){
+    const auto& cut=yardCuts_[index];
+    const auto& model=targets_[index];
+    const auto range=glass?model.glass:model.solid;
+    const VkDescriptorSet sets[]={surfaceSet_,engravingSet_};
+    vkCmdBindDescriptorSets(command_,VK_PIPELINE_BIND_POINT_GRAPHICS,yardCutLayout_,0,2,sets,0,nullptr);
+    const Pose fixed{BasaltYard::Targets[index].position};
+    for(int side:{-1,1}){
+        const auto pose=side<0?fixed:cut.upper;
+        const auto transform=Matrix(pose);
+        Push push{};
+        XMStoreFloat4x4(&push.mvp,transform*vp);
+        XMStoreFloat4x4(&push.model,transform);
+        // Use an unused component of the affine transform for the draw
+        // selector. XYZ positions and normals retain their model transform.
+        push.model._14=float(side*int(index+1));
+        vkCmdPushConstants(command_,yardCutLayout_,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(push),&push);
+        if(range.count){
+            vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_GRAPHICS,glass?yardCutGlass_:yardCutSolid_);
+            vkCmdDrawIndexed(command_,range.count,1,range.first,0,0);
+        }
+        if(!glass){
+            vkCmdBindPipeline(command_,VK_PIPELINE_BIND_POINT_GRAPHICS,yardCutCap_);
+            vkCmdDraw(command_,cut.capCount,1,0,0);
+        }
+    }
+}
+
 void VulkanRenderer::DestroyEngraving(){
+    for(const auto pipeline:{yardCutSolid_,yardCutGlass_,yardCutCap_})
+        if(pipeline)vkDestroyPipeline(device_,pipeline,nullptr);
+    if(yardCutLayout_)vkDestroyPipelineLayout(device_,yardCutLayout_,nullptr);
+    if(yardReadbackMap_)vkUnmapMemory(device_,yardReadbackMemory_);
+    if(yardReadback_)vkDestroyBuffer(device_,yardReadback_,nullptr);
+    if(yardReadbackMemory_)vkFreeMemory(device_,yardReadbackMemory_,nullptr);
     if(engravingDraw_)vkDestroyPipeline(device_,engravingDraw_,nullptr);
     if(engravingPick_)vkDestroyPipeline(device_,engravingPick_,nullptr);
     if(engravingDrawLayout_)vkDestroyPipelineLayout(device_,engravingDrawLayout_,nullptr);

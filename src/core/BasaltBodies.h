@@ -14,6 +14,7 @@ public:
         Pose pose;
         XMFLOAT3 center{}, halfExtent{};
         float mass{};
+        bool anchored{};
     };
     struct Movement {
         uint64_t id{};
@@ -43,7 +44,7 @@ private:
         float radius{}, quietTime{};
         uint32_t awakeIndex{Invalid};
         Cell low{}, high{};
-        bool dirty{};
+        bool dirty{}, supported{};
     };
     struct Contact {
         XMFLOAT3 position, normal;
@@ -65,6 +66,7 @@ private:
     void MarkChanged(uint32_t);
     void Integrate(float);
     void SolveContacts();
+    void Settle(float);
     void Push(XMFLOAT3 from,XMFLOAT3 to,float dt);
     static std::optional<Contact> Sweep(const Fragment&,XMFLOAT3 from,XMFLOAT3 to,float radius);
     static float Response(const Body&,XMFLOAT3 arm,XMFLOAT3 normal);

@@ -12,6 +12,8 @@ layout(location=2) out vec4 tint;
 layout(location=3) out vec3 glow;
 layout(location=4) out vec2 uv;
 layout(location=5) flat out int layer;
+layout(location=6) out vec3 localPosition;
+layout(location=7) flat out int section;
 void main(){
     gl_Position=draw.mvp*vec4(position,1.0);
     gl_Position.y=-gl_Position.y;
@@ -20,4 +22,6 @@ void main(){
     tint=color;
     glow=emission;
     uv=vertexUv;layer=vertexLayer;
+    localPosition=position;
+    section=int(draw.model[0].w);
 }
