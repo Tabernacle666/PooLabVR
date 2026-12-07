@@ -2,7 +2,7 @@ name: OASIS compile
 run-name: ${{ github.event_name == 'workflow_dispatch' && format('compile {0} {1} {2} {3}', inputs.base_sha, inputs.operation, inputs.path, inputs.blob_sha) || format('compile {0}', github.sha) }}
 on:
   push:
-    branches: [main]
+    branches: [main, 'oasis-candidate/**']
     paths: [.github/workflows/oasis-compile.yml, 'src/**', 'shaders/**', CMakeLists.txt, run.bat]
   workflow_dispatch:
     inputs:
