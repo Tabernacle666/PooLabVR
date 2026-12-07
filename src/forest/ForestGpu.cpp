@@ -236,9 +236,14 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
 }
 
 void GpuForest::CollectFrame(FrameWork& f){
-    // Legacy has already checked every queue fence belonging to this slot.
+    // Keep resource retirement tied to the original slot's full fences.
     f.publication={};
-    f.publishDue=false;
+    // Fallback for non-synchronous routes; the VR path already consumed it.
+    CollectFeedback(f);
+    // Demand belongs to the forest, not to the slot that returned it.
+    f.publishDue=residency_.Dirty()||cutChanged_;
+}
+void GpuForest::CollectFeedback(FrameWork& f){
     if(!f.readbackPending)return;
     f.readbackPending=false;
     if(f.serial<=lastFeedbackSerial_||f.serial<lastPublicationSerial_)return;
@@ -266,7 +271,6 @@ void GpuForest::CollectFrame(FrameWork& f){
         DiagnosticLine(line);lastReportSerial_=f.serial;
     }
     cutChanged_|=feedback.cutChanged;
-    f.publishDue=residency_.Dirty()||cutChanged_;
     f.feedback->Unmap(0,nullptr);
     lastFeedbackSerial_=f.serial;
 }

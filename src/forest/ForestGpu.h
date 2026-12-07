@@ -68,7 +68,10 @@ public:
     // dependencies); NEVER release resources based merely on a CPU frame ID.
     Publication Publish(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,uint32_t highWater);
     void SelectAndBuild(ID3D12GraphicsCommandList4*,const ForestFrame&,Publication&);
-    // Called only when the owning Legacy frame slot's queue fences completed.
+    // Feedback is copied on Direct before Present. Read after that fence,
+    // independently of slot reclamation and without retiring resources.
+    void CollectFeedback(FrameWork&);
+    // Called only when all owning slot queue fences completed.
     void CollectFrame(FrameWork&);
     // Allocate and fill immutable per-frame inputs before parallel graph recording.
     void PrepareFrame(FrameWork&,const ForestRayFrame&);
