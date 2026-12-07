@@ -715,6 +715,10 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     UINT64 forestTimestampHz{};
     D3D12_PIPELINE_STATE_FLAGS ForestPipelineFlags()const;
     std::unique_ptr<Forest::GpuForest> continentalForest;
+    ComPtr<ID3D12RootSignature> continentalRayRoot;
+    std::array<ComPtr<ID3D12PipelineState>,4> continentalRayPSO;
+    DescriptorHandle continentalNvUAV;
+    void ContinentalPipelines(const D3D12_VIEW_INSTANCING_DESC&);
     void ConfigureContinentalForest(const SceneData&);
     void ConfigureForest(const SceneData&);
     void ResetForest();
@@ -1009,6 +1013,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     bool cutDiagnosticEnabled{},opticalDiagnosticEnabled{};
     static constexpr uint32_t CutDiagnosticStride=80u;
     struct Frame {
+        Forest::FrameWork continentalWork;
         std::shared_ptr<ForestGeneration> forestRaster,forestTlas,forestPreviousTlas;
         uint32_t rayMapSlots{};
         bool forestRayReset{};

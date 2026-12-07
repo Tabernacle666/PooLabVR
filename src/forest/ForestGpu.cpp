@@ -5,7 +5,7 @@
 #include <stdexcept>
 namespace OASIS::Forest {
 namespace {
-constexpr auto Read=D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+constexpr auto Read=D3D12_RESOURCE_STATES(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 constexpr auto Uav=D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 constexpr auto As=D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
 constexpr auto Dst=D3D12_RESOURCE_STATE_COPY_DEST;
@@ -144,6 +144,7 @@ Publication GpuForest::Publish(ID3D12CommandQueue* queue,ID3D12GraphicsCommandLi
     for(uint32_t g=0;g<table.size();++g)if(loaded_[g]&&!table[g].Loaded()){removed.push_back(g);loaded_[g]=0;}
     const auto backed=arena_.EnsureBacking(device_,queue,highWater,residency_.Pending(),acceleration_);
     const AllocatorPipeline allocator{allocator_.root.Get(),allocator_.pso[0].Get()};
+    if(cutChanged_){out.forceClassification=true;cutChanged_=false;}
     if(!removed.empty()){
         out.uploads.push_back(RecordClasRelease(device_,l,catalog_,removed,Clas(),allocator,backed));
         out.forceClassification=true;
@@ -223,4 +224,88 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
     State(l,dispatch_.Get(),IndirectRead,Uav);State(l,blocks_.Get(),Read,Uav);
     State(l,assignments_.Get(),Read,Uav);State(l,blasAddresses_.Get(),Read,Uav);
 }
+
+void GpuForest::CollectFrame(FrameWork& f){
+    // Legacy has already checked every queue fence belonging to this slot.
+    f.publication={};
+    f.publishDue=false;
+    if(!f.readbackPending)return;
+    f.readbackPending=false;
+    if(f.serial<=lastFeedbackSerial_||f.serial<lastPublicationSerial_)return;
+    const uint32_t ng=uint32_t(catalog_.groups.size());
+    const uint64_t bytes=uint64_t(12+2*ng)*4;
+    void* mapped{};D3D12_RANGE range{0,SIZE_T(bytes)};
+    Hr(f.feedback->Map(0,&range,&mapped),"forest feedback map");
+    const auto* data=static_cast<const uint32_t*>(mapped);
+    // Layout: allocator counters, selection status, species demand, groups, hits.
+    const uint32_t failure=data[1]|data[5];
+    highWater_=data[2];
+    if(failure){f.feedback->Unmap(0,nullptr);Fail("Continental forest GPU allocator or selection overflow");}
+    const auto feedback=ApplyFeedback(cuts_,residency_,{data+8,ModelSlots},{data+12,ng},{data+12+ng,ng},hitCut_);
+    cutChanged_|=feedback.cutChanged;
+    f.publishDue=residency_.Dirty()||cutChanged_;
+    f.feedback->Unmap(0,nullptr);
+    lastFeedbackSerial_=f.serial;
+}
+void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4* l,FrameWork& work,
+    const ForestRayFrame& ray){
+    const uint64_t pixels=uint64_t(ray.dimensions[0])*ray.dimensions[1]*ray.dimensions[2];
+    Check(pixels&&pixels<=UINT32_MAX,"forest pixel cache range");
+    if(!work.colorDepth||work.colorDepth->GetDesc().Width<pixels*16)
+        work.colorDepth=Buffer(device_,pixels*16,Uav,D3D12_HEAP_TYPE_DEFAULT,true);
+    if(!work.feedback)work.feedback=Buffer(device_,uint64_t(12+2*catalog_.groups.size())*4,Dst,D3D12_HEAP_TYPE_READBACK);
+    if(work.publishDue){
+        work.publication=Publish(queue,l,highWater_);
+        lastPublicationSerial_=ray.dimensions[3];
+        work.publishDue=false;
+    }
+    ForestFrame frame{};
+    std::memcpy(frame.vp,ray.vp,sizeof(frame.vp));std::memcpy(frame.eyes,ray.eyes,sizeof(frame.eyes));
+    frame.params[0]=ray.params[0];frame.params[3]=lastError_!=frame.params[0]?1.f:0.f;
+    lastError_=frame.params[0];frame.ptlas[3]=ray.dimensions[3];
+    SelectAndBuild(l,frame,work.publication);
+    frame.counts[0]=uint32_t(population_.instances.size());frame.counts[1]=uint32_t(catalog_.geometry.size());
+    frame.counts[2]=uint32_t(catalog_.groups.size());frame.counts[3]=uint32_t(cuts_.models.size());
+    frame.ptlas[0]=uint32_t(cuts_.variants.size());frame.ptlas[2]=uint32_t(population_.partitions.size());
+    auto cb=Upload(device_,&frame,sizeof(frame));const auto address=Address(cb.Get());
+    work.publication.uploads.push_back(std::move(cb));
+    Bind(l,hit_,{groups_.Get(),clusters_.Get(),resident_.Get(),links_.Get()},{samples_.Get(),history_.Get(),eligible_.Get()},address);
+    l->SetPipelineState(hit_.pso[0].Get());l->Dispatch((frame.counts[2]+127)/128,1,1);Order(l);
+    auto rayData=ray;rayData.params[1]=population_.groundY;
+    auto rayUpload=Upload(device_,&rayData,sizeof(rayData));work.rayConstants=Address(rayUpload.Get());
+    work.publication.uploads.push_back(std::move(rayUpload));work.serial=ray.dimensions[3];
+    // The same immutable CB survives through the feedback pass.
+    work.hitConstants=address;
+}
+void GpuForest::BindRay(ID3D12GraphicsCommandList4* l,FrameWork& work,ID3D12RootSignature* root,
+    ID3D12Resource* materials,D3D12_GPU_DESCRIPTOR_HANDLE extension){
+    l->SetGraphicsRootSignature(root);
+    ID3D12Resource* resources[]{ptlasStorage_.Get(),geometry_.Get(),groups_.Get(),clusters_.Get(),resident_.Get(),
+        vertices_.Get(),indices_.Get(),instances_.Get(),groupGeometry_.Get(),materials};
+    for(uint32_t i=0;i<10;++i)l->SetGraphicsRootShaderResourceView(i,Address(resources[i]));
+    l->SetGraphicsRootUnorderedAccessView(10,Address(samples_.Get()));
+    l->SetGraphicsRootUnorderedAccessView(11,Address(work.colorDepth.Get()));
+    l->SetGraphicsRootConstantBufferView(12,work.rayConstants);
+    l->SetGraphicsRootDescriptorTable(13,extension);
+    l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+}
+void GpuForest::FinishFrame(ID3D12GraphicsCommandList4* l,FrameWork& work){
+    Order(l);
+    Bind(l,hit_,{groups_.Get(),clusters_.Get(),resident_.Get(),links_.Get()},
+        {samples_.Get(),history_.Get(),eligible_.Get()},work.hitConstants);
+    const uint32_t ng=uint32_t(catalog_.groups.size());
+    l->SetPipelineState(hit_.pso[1].Get());l->Dispatch((ng+127)/128,1,1);Order(l);
+    l->SetPipelineState(hit_.pso[2].Get());l->Dispatch((ng+127)/128,1,1);Order(l);
+    struct Readback {ID3D12Resource* resource;uint64_t bytes;};
+    const Readback items[]={{ranges_.Get(),16},{status_.Get(),16},{speciesDemand_.Get(),ModelSlots*4},
+        {groupDemand_.Get(),uint64_t(ng)*4},{eligible_.Get(),uint64_t(ng)*4}};
+    uint64_t offset=0;
+    for(const auto& item:items){
+        State(l,item.resource,Uav,Src);
+        l->CopyBufferRegion(work.feedback.Get(),offset,item.resource,0,item.bytes);
+        State(l,item.resource,Src,Uav);offset+=item.bytes;
+    }
+    work.readbackPending=true;
+}
+
 }

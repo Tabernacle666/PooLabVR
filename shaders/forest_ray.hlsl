@@ -149,6 +149,6 @@ ColorOut ForestRayColor(VOut i,uint eye:SV_ViewID){
 }
 struct ReflectOut {float4 color:SV_Target0;float4 reflection:SV_Target1;float depth:SV_Depth;};
 ReflectOut ForestRayColorReflect(VOut i,uint eye:SV_ViewID){
-    ColorOut hit=ForestRayColor(i,eye);
-    ReflectOut o;o.color=hit.color;o.reflection=0;o.depth=hit.depth;return o;
+    float4 hit=hitColorDepth[PixelIndex(i.position.xy,eye)];if(hit.w<=0)discard;
+    ReflectOut o;o.color=float4(hit.xyz,1);o.reflection=0;o.depth=hit.w;return o;
 }

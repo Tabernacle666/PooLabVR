@@ -27,6 +27,13 @@ struct ForestRayFrame {
     float params[4]{},sunPosition[4]{},illumination[4]{};
 };
 static_assert(sizeof(ForestRayFrame)==352);
+struct FrameWork {
+    Publication publication;
+    ComPtr<ID3D12Resource> feedback,colorDepth;
+    uint64_t serial{};
+    bool readbackPending{},publishDue{};
+    UINT64 rayConstants{},hitConstants{};
+};
 class GpuForest {
     ID3D12Device5* device_{};
     Catalog catalog_;
@@ -47,6 +54,10 @@ class GpuForest {
         ptlasStorage_,ptlasScratch_,ptlasArgs_,operations_,samples_,history_,eligible_,links_;
     ComPtr<ID3D12CommandSignature> dispatchSignature_;
     bool built_{};
+    uint64_t lastPublicationSerial_{},lastFeedbackSerial_{};
+    uint32_t highWater_{};
+    float lastError_{};
+    bool cutChanged_{};
     ClasBuffers Clas()const;
 public:
     // Startup only. Caller submits the list and keeps Publication alive.
@@ -56,6 +67,13 @@ public:
     // dependencies); NEVER release resources based merely on a CPU frame ID.
     Publication Publish(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,uint32_t highWater);
     void SelectAndBuild(ID3D12GraphicsCommandList4*,const ForestFrame&,Publication&);
+    // Called only when the owning Legacy frame slot's queue fences completed.
+    void CollectFrame(FrameWork&);
+    void BeginFrame(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,FrameWork&,
+        const ForestRayFrame&);
+    void BindRay(ID3D12GraphicsCommandList4*,FrameWork&,ID3D12RootSignature*,
+        ID3D12Resource* materials,D3D12_GPU_DESCRIPTOR_HANDLE extension);
+    void FinishFrame(ID3D12GraphicsCommandList4*,FrameWork&);
     const Catalog& Source()const{return catalog_;}
     const PartitionedPopulation& PopulationData()const{return population_;}
     const Cuts& SharedCuts()const{return cuts_;}
