@@ -37,7 +37,7 @@ struct Source {
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
     float color[4]{1,1,1,1};float alphaCutoff=.5f;
-    uint32_t material{},foliage{},alphaMask{};
+    uint32_t material{},foliage{},alphaMask{},fixedUv{};
 };
 template<class T> void Bounds(T& out,const clodBounds& b){
     std::memcpy(out.center,b.center,sizeof(out.center));out.radius=b.radius;
@@ -45,6 +45,7 @@ template<class T> void Bounds(T& out,const clodBounds& b){
 void Build(Catalog& data,Source source,uint32_t species){
     Geometry geo;geo.species=species;geo.material=source.material;geo.foliage=source.foliage;
     std::memcpy(geo.baseColor,source.color,sizeof(geo.baseColor));geo.alphaMask=source.alphaMask;geo.alphaCutoff=source.alphaCutoff;
+    geo.pad[0]=source.fixedUv;
     geo.firstGroup=U(data.groups.size());geo.firstNode=U(data.nodes.size());
     std::vector<clodGroup> originalGroups;
     // Keep terminal multi-cluster groups. The sample fork can append a duplicate
@@ -123,14 +124,14 @@ void Build(Catalog& data,Source source,uint32_t species){
     geo.radius=std::sqrt(extent2);data.geometry.push_back(geo);
 }
 
-Source Extract(const SceneData& scene,uint32_t meshId,uint32_t materialId,bool foliage){
+Source Extract(const SceneData& scene,uint32_t meshId,uint32_t materialId,bool foliage,bool fixedUv=false){
     const auto& range=scene.meshes.ranges.at(meshId);
     const auto& material=scene.materials.at(materialId);
     Check(range.vertexCount&&range.indexCount&&range.indexCount%3u==0u,"forest source empty or incomplete");
     Check(uint64_t(range.firstVertex)+range.vertexCount<=scene.meshes.vertices.size()&&
           uint64_t(range.firstIndex)+range.indexCount<=scene.meshes.indices.size(),"forest source range");
     Source source;
-    source.material=materialId;source.foliage=uint32_t(foliage);
+    source.material=materialId;source.foliage=uint32_t(foliage);source.fixedUv=uint32_t(fixedUv);
     source.alphaMask=uint32_t(material.alphaMode==1u);source.alphaCutoff=material.cutoff;
     source.color[0]=material.colorRoughness.x;source.color[1]=material.colorRoughness.y;
     source.color[2]=material.colorRoughness.z;source.color[3]=material.alpha;
@@ -163,6 +164,17 @@ Catalog BuildCatalog(const SceneData& scene){
             Build(data,Extract(scene,assembly.meshes[part],assembly.materials[part],part==1u),model);
         }
     }
+    const uint32_t treeModels=data.modelCount;
+    for(uint32_t i=0;i<scene.forestUnderstory.size();++i){
+        const auto& source=scene.forestUnderstory[i];
+        Check(source.meshes[0]!=Invalid,"understory source empty");
+        for(unsigned part=0;part<source.meshes.size();++part){
+            if(source.meshes[part]==Invalid)continue;
+            data.sourceMeshes.push_back(source.meshes[part]);
+            Build(data,Extract(scene,source.meshes[part],source.materials[part],false,true),treeModels+i);
+        }
+    }
+    data.modelCount=U(size_t(treeModels)+scene.forestUnderstory.size());
     Check(!data.groups.empty()&&!data.clusters.empty()&&data.geometry.size()==data.sourceMeshes.size(),"forest catalogue incomplete");
     return data;
 }

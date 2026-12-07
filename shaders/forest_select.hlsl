@@ -6,13 +6,15 @@ static const uint Invalid=0xffffffffu;
 struct Geometry {uint4 a,b;float4 sphere,color;float alphaCutoff;uint alphaMask;uint2 pad;};
 struct Node {float4 sphere;float error;uint group,firstChild,escape;};
 struct Instance {float4 transform;uint4 data;};
-struct Partition {float4 lo,hi;uint4 range,demand,state;};
+static const uint ModelSlots=12;
+struct Partition {float4 lo,hi;uint4 range;uint demand[ModelSlots];uint4 state;};
 cbuffer ForestFrame : register(b0){
     row_major float4x4 vp[2];
     float4 eyes[2]; // world xyz, projection scale in pixels
     uint4 counts; // instances, geometries, groups, models
     float4 params; // pixel threshold, ground Y, unused, force classification
     uint4 ptlas; // unused, unused, partitions, serial
+    float4 flora; // fern reach, fruit reach, fern density fraction, fruit density
 };
 StructuredBuffer<Geometry> geos : register(t0);
 StructuredBuffer<Node> nodes : register(t1);
@@ -48,6 +50,14 @@ uint CullBits(float4 p){
     if(p.z > p.w)b|=16;if(p.z < 0)b|=32;
     return b;
 }
+uint Cover(Partition p,float radius){
+    if(radius<=0)return 0;
+    float2 center=(eyes[0].xz+eyes[1].xz)*.5;
+    float2 nearDistance=max(max(p.lo.xz-center,center-p.hi.xz),0);
+    float2 farDistance=max(abs(p.lo.xz-center),abs(p.hi.xz-center));
+    if(max(nearDistance.x,nearDistance.y)>radius)return 0;
+    return max(farDistance.x,farDistance.y)<=radius?2u:1u;
+}
 [numthreads(128,1,1)]
 void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
     uint id=tid.x;if(id>=ptlas.z)return;
@@ -61,12 +71,18 @@ void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
         }
         if(andBits==0){visible|=1u<<eye;crossing=crossing||((orBits&31u)!=0);}
     }
-    bool entered=(visible&~p.range.w)!=0;
+    if(counts.w>4u){
+        uint fern=Cover(p,flora.z>0?flora.x:0),fruit=Cover(p,flora.w>0?flora.y:0);
+        visible|=(fern<<2)|(fruit<<4);
+        crossing=crossing||fern==1u||fruit==1u;
+    }
+    bool entered=(visible&~p.range.w)!=0||((visible^p.range.w)&~3u)!=0;
     bool aged=ptlas.w-p.range.z>=64;
     partitions[id].range.w=visible;
     if(params.w==0&&p.state.x==0&&!aged&&!crossing&&!entered)return;
     partitions[id].range.z=ptlas.w;
-    partitions[id].demand=0;partitions[id].state=0;
+    [unroll] for(uint m=0;m<ModelSlots;++m)partitions[id].demand[m]=0;
+    partitions[id].state=0;
     uint blocks=(p.range.y+1023u)/1024u,first;
     InterlockedAdd(dispatchArgs[0],blocks*8u,first);first/=8u;
     for(uint i=0;i<blocks;++i){
@@ -85,7 +101,7 @@ void ForestDispatchShape(){
     dispatchArgs[1]=max(1u,(total+width-1u)/width);
     dispatchArgs[2]=1u;
 }
-groupshared uint localDemand[4];
+groupshared uint localDemand[ModelSlots];
 groupshared uint localRefs,localUnstable;
 bool Refine(Instance i,float4 sphere,float error){
     if(error>=3.0e38)return true;
@@ -110,6 +126,16 @@ void ClassifyBlas(uint id,Instance i){
     uint model=i.data.x;
     float4 sphere=asfloat(blasCache[model*2]);
     uint4 range=blasCache[model*2+1];
+    if(model>=4u){
+        bool fern=model<7u;
+        float reach=fern?flora.x:flora.y,density=fern?flora.z:flora.w;
+        float2 delta=abs(i.transform.xy-(eyes[0].xz+eyes[1].xz)*.5);
+        float random=float(i.data.w&0x00ffffffu)/16777215.0;
+        if(reach<=0||density<=0||max(delta.x,delta.y)>reach||(density<1&&random>=density)){
+            // Persistent coarse BLAS; zero instance mask, not a fake empty cut.
+            instanceBlas[id]=range.x|0x80000000u;return;
+        }
+    }
     float4 w=worldSphere(i,sphere);
     float p0=eyes[0].w/max(length(w.xyz-eyes[0].xyz)-w.w,.04);
     float p1=eyes[1].w/max(length(w.xyz-eyes[1].xyz)-w.w,.04);
@@ -137,7 +163,7 @@ void ClassifyBlas(uint id,Instance i){
 void ForestSelect(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     const uint flatGroup=group.x+65528u*group.y;
     if(flatGroup>=dispatchShape[3])return;
-    if(lane<4)localDemand[lane]=0;
+    if(lane<ModelSlots)localDemand[lane]=0;
     if(lane==0){localRefs=0;localUnstable=0;}
     GroupMemoryBarrierWithGroupSync();
     uint4 b=activeBlocks[flatGroup/8u];

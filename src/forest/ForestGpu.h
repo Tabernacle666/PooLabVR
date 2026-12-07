@@ -19,14 +19,15 @@ struct ForestFrame {
     uint32_t counts[4]{};
     float params[4]{};
     uint32_t ptlas[4]{};
+    float flora[4]{}; // fern reach, fruit reach, fern density fraction, fruit density
 };
-static_assert(sizeof(ForestFrame)==208);
+static_assert(sizeof(ForestFrame)==224);
 struct ForestRayFrame {
     float vp[2][16]{},inverseVP[2][16]{},eyes[2][4]{};
     uint32_t dimensions[4]{};
-    float params[4]{},sunPosition[4]{},illumination[4]{};
+    float params[4]{},sunPosition[4]{},illumination[4]{},flora[4]{};
 };
-static_assert(sizeof(ForestRayFrame)==352);
+static_assert(sizeof(ForestRayFrame)==368);
 struct FrameWork {
     Publication publication;
     ComPtr<ID3D12Resource> feedback;
@@ -58,6 +59,7 @@ class GpuForest {
     uint64_t lastPublicationSerial_{},lastFeedbackSerial_{},lastReportSerial_{};
     uint32_t highWater_{};
     float lastError_{};
+    std::array<float,4> lastFlora_{};
     bool cutChanged_{};
     ClasBuffers Clas()const;
 public:

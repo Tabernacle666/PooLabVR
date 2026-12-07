@@ -2441,6 +2441,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         DiagnosticLine("fables=1668 spreads=4\r\n");
     }
     if(betaMode&&building){
+        if(!mg2Review)terrFlora->PrepareContinentalUnderstory(scene,atmosphere);
         scene.forestPopulation=std::make_shared<Forest::Population>(Forest::BuildPopulation(scene,*building,atmosphere));
         terrFlora->BindContinental(*scene.forestPopulation);
     }

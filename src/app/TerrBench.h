@@ -46,10 +46,12 @@ class TerrBenchPlantProducer {
     struct TreeModel {std::array<WorldObject,2> parts{};float radius{};std::array<float,64> lowRadius{};std::vector<XMFLOAT3> barkContact;};
     std::vector<TreeModel> trees_;
     const Forest::Population* continental_{};
+    uint32_t continentalFruitBase_{Invalid};
     std::array<uint32_t,4> continentalModels_{Invalid,Invalid,Invalid,Invalid};
     const Forest::Instance* ContinentalTree(TerritorialCatalog::Cell c)const{
         if(!continental_||!TerritorialCatalog::Valid(c))return nullptr;
-        const uint32_t id=1u+uint32_t(c.z*TerritorialCatalog::CellsPerSide+c.x);
+        const uint32_t id=1u+uint32_t(c.z*TerritorialCatalog::CellsPerSide+c.x)+
+            (fruit_?2u*uint32_t(TerritorialCatalog::CellCount):0u);
         const auto& instances=continental_->instances;
         const auto at=std::lower_bound(instances.begin(),instances.end(),id,
             [](const Forest::Instance& i,uint32_t key){return i.id<key;});
@@ -191,6 +193,14 @@ public:
         }
         prepared_=true;
     }
+    void PrepareContinentalFruit(const SceneData& scene,const std::array<WorldObject,6>& sources){
+        continentalFruitBase_=uint32_t(scene.canopy.assemblies.size())+3u;
+        for(unsigned i=0;i<3u;++i){
+            fruitSources_[i]=sources[i+3u];
+            fruitContact_[i]=ContactSamples(scene,fruitSources_[i]);
+        }
+        prepared_=true;
+    }
     void BindContinental(const Forest::Population& population){
         continental_=&population;
     }
@@ -208,6 +218,15 @@ public:
             const TerritorialCatalog::Cell c{cell->x+x,cell->z+z};
             if(!TerritorialCatalog::Valid(c))continue;
             if(fruit_){
+                if(continental_){
+                    const auto* plant=ContinentalTree(c);
+                    if(!plant||!Includes(TerritorialCatalog::Seed(c,0x04u)))continue;
+                    const auto type=plant->species-continentalFruitBase_;
+                    if(type>=3u)Fail("Continental fruit contact model");
+                    const float full=fruitSources_[type].boundRadius*plant->scale;
+                    if(std::hypot(plant->x-site.x,plant->z-site.z)<clearance+full)return false;
+                    continue;
+                }
                 const auto pos=cat.Position(c,0x46525549u);
                 const auto seed=TerritorialCatalog::Seed(c,0x04u);
                 if(!Includes(seed))continue;
@@ -231,6 +250,17 @@ public:
     template<class Visit> void VisitFireflyContacts(const WorldRegistry& world,const BuildingCampus& building,
                                                     TerritorialCatalog::Cell c,Visit&& visit)const{
         if(!prepared_||!TerritorialCatalog::Valid(c))return;
+        if(fruit_&&continental_){
+            if(const auto* plant=ContinentalTree(c)){
+                if(!Includes(TerritorialCatalog::Seed(c,0x04u)))return;
+                const auto type=plant->species-continentalFruitBase_;
+                if(type>=3u)Fail("Continental fruit contact model");
+                const float halfYaw=.5f*plant->yaw;
+                const Pose pose{{plant->x,continental_->groundY,plant->z},{0.f,std::sin(halfYaw),0.f,std::cos(halfYaw)}};
+                for(const auto point:fruitContact_[type])visit(Transform(Scale(point,plant->scale),pose));
+            }
+            return;
+        }
         if(!fruit_&&continental_){
             if(const auto* tree=ContinentalTree(c)){
                 const float halfYaw=.5f*tree->yaw;
@@ -451,9 +481,9 @@ public:
         continentalReception_=continentalReception;
         broadleaf_.Prepare(scene,beta,continentalReception);
         if(mg2Review)return;
-        fruit_.Prepare(scene,beta);
+        if(!continentalReception_)fruit_.Prepare(scene,beta);
         if(beta){
-            ferns_.Prepare(scene);
+            if(!continentalReception_)ferns_.Prepare(scene);
             swarmSource_=ForestFloor::BuildInsectSource(scene);
             // Weather remains isolated until its own reconnection.
             if(!continentalReception_){
@@ -462,7 +492,17 @@ public:
             }
         }
     }
-    void BindContinental(const Forest::Population& population){broadleaf_.BindContinental(population);}
+    void PrepareContinentalUnderstory(SceneData& scene,const AtmosphereSettings& atmosphere){
+        // Bake at least the nominal stand: live thinning can decrease density;
+        // larger stands use the saved density at the next launch.
+        const unsigned count=4u*unsigned(std::clamp(std::lround(atmosphere.fernDensity*4.f),4l,16l));
+        auto sources=BuildContinentalUnderstorySources(scene,count);
+        fruit_.PrepareContinentalFruit(scene,sources);
+    }
+    void BindContinental(const Forest::Population& population){
+        broadleaf_.BindContinental(population);
+        if(continentalReception_)fruit_.BindContinental(population);
+    }
     // One player-local particle source through the existing dynamic snapshot.
     // No territorial colonies, resident-tile updates, BLAS or shadow work.
     RenderContributions BindFreeplay(RenderContributions base,const AtmosphereSettings& atmosphere){
@@ -718,11 +758,12 @@ public:
         }else altitudeShrinkAt_=0;
         // C2 continental PTLAS exclusively owns tree rendering. Native CPU
         // admission is deliberately disconnected in beta freeplay.
-        fruit_.Update(world,building,viewer,applied_.fruitReach,true);
-        // Restore the authored fern patches only; no historical tree producer.
-        ferns_.Update(world,building,viewer,atmosphere_->fernReach,atmosphere_->fernDensity);
+        if(!continentalReception_){
+            fruit_.Update(world,building,viewer,applied_.fruitReach,true);
+            ferns_.Update(world,building,viewer,atmosphere_->fernReach,atmosphere_->fernDensity);
+        }
         recipePublishing_|=transaction;
-        if(recipePublishing_&&!fruit_.RefreshPending()){
+        if(recipePublishing_&&(continentalReception_||!fruit_.RefreshPending())){
             recipePublishing_=false;
             world.SetFloraRevision(++floraRevision_);
             char line[192];
@@ -730,7 +771,7 @@ public:
                 static_cast<unsigned long long>(floraRevision_),double(applied_.treeReach));
             DiagnosticLine(line);
         }
-        floraStatus_=requested_!=applied_?(acknowledged?1u:2u):((recipePublishing_||fruit_.SpatialPending())?2u:3u);
+        floraStatus_=requested_!=applied_?(acknowledged?1u:2u):((recipePublishing_||(!continentalReception_&&fruit_.SpatialPending()))?2u:3u);
     }
 };
 }

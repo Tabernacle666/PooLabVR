@@ -108,9 +108,14 @@ static_assert(sizeof(TerrainTileSpan)==64);
 // Fixed-capacity native geometry pages, reserved before Configure; no live routes yet.
 struct RuntimeMeshPage {uint32_t mesh{},firstRemap{},firstTriangle{},triangleCapacity{};};
 namespace Forest {struct Population;}
+struct ForestUnderstorySource {
+    std::array<uint32_t,2> meshes{Invalid,Invalid},materials{Invalid,Invalid};
+    float radius{};
+};
 struct SceneData {
     // Runtime-only immutable forest input; deliberately excluded from scene bake.
     std::shared_ptr<const Forest::Population> forestPopulation;
+    std::vector<ForestUnderstorySource> forestUnderstory; // runtime-only CLOD sources
     MeshData meshes;std::vector<TextureData> textures;std::vector<AssetMaterial> materials;std::vector<RenderObject> objects;std::vector<SceneLight> lights;
     // One source-volume identifier per triangle in meshes.indices. A value of
     // Invalid denotes a surface that does not bound a closed volume.

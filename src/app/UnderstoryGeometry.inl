@@ -436,3 +436,178 @@ std::array<WorldObject,Understory::ModelCount> BuildUnderstorySources(SceneData&
     DiagnosticLine(line);
     return result;
 }
+
+ 
+// Continental beta: complete 3D rosettes and fruit-bearing shrubs.
+// Same mesh cook and geometric primitives as the authored understory.
+namespace {
+unsigned ContinentalGreen(uint32_t seed,unsigned a,unsigned b){
+    const float r=Variation(seed,a,b,713);
+    return r<.20f?0u:r<.60f?1u:r<.90f?2u:3u;
+}
+TextureData ContinentalPalette(unsigned kind){
+    constexpr uint32_t greens[6][4]{
+        {0x324d24,0x4d6930,0x68823d,0x92a65b},
+        {0x233b22,0x38572c,0x53743a,0x78934d},
+        {0x263a26,0x3b5231,0x536b3d,0x71854c},
+        {0x30452a,0x4a6335,0x688446,0x8c9e5c},
+        {0x30483b,0x486447,0x658059,0x819b69},
+        {0x35452a,0x526936,0x708443,0x94a75d}};
+    std::array<uint32_t,16> c{greens[kind][0],greens[kind][1],greens[kind][2],greens[kind][3],
+        greens[kind][1],greens[kind][2],greens[kind][0],0x71533a,
+        0xc6a54c,0xc7c3a9,0x92434b,kind==5u?0x9f252bu:0xa02c3eu,
+        0x424c79,0x6a7694,0xbb5356,0x865c38};
+    TextureData t{};t.width=t.height=64;t.mips=1;t.offsets.push_back(0);
+    t.format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;t.bytes.resize(64u*64u*4u);
+    for(unsigned y=0;y<64u;++y)for(unsigned x=0;x<64u;++x){
+        const uint32_t rgb=c[(y/16u)*4u+x/16u];const size_t at=(size_t(y)*64u+x)*4u;
+        t.bytes[at]=std::byte((rgb>>16)&255u);t.bytes[at+1]=std::byte((rgb>>8)&255u);
+        t.bytes[at+2]=std::byte(rgb&255u);t.bytes[at+3]=std::byte{255};
+    }
+    return t;
+}
+void ContinentalFern(Triangles& g,unsigned form,XMFLOAT3 root,uint32_t seed){
+    constexpr float low[]{.70f,.60f,.30f},high[]{1.20f,1.00f,.60f};
+    constexpr float wideLo[]{.60f,.90f,.50f},wideHi[]{1.10f,1.50f,.90f};
+    constexpr unsigned nMin[]{10,12,8},nSpan[]{5,7,5},pairs[]{16,14,12};
+    const float h=std::lerp(low[form],high[form],Variation(seed,1));
+    const float spread=.5f*std::lerp(wideLo[form],wideHi[form],Variation(seed,2));
+    const unsigned count=nMin[form]+unsigned(Variation(seed,3)*float(nSpan[form]-1u));
+    const float spin=Tau*Variation(seed,4);
+    for(unsigned b=0;b<count;++b){
+        const float a=spin+Tau*float(b)/float(count)+.20f*(Variation(seed,b,5)-.5f);
+        const XMFLOAT3 radial{std::cos(a),0,std::sin(a)},side{-radial.z,0,radial.x};
+        const float fh=h*(.70f+.30f*Variation(seed,b,6)),reach=spread*(.55f+.45f*Variation(seed,b,7));
+        const auto curve=[&](float t){
+            const float y=form==0u?fh*(1.32f*t-.36f*t*t):
+                fh*std::sin(Pi*(form==1u?.81f:.73f)*t);
+            return Add(root,Add(Scale(radial,reach*std::pow(t,form==0u?1.55f:1.05f)),{0,y,0}));
+        };
+        auto prev=root;
+        for(unsigned k=0;k<pairs[form];++k){
+            const float t=.10f+.83f*float(k+1u)/float(pairs[form]+1u);
+            const auto p=curve(t);const unsigned shade=ContinentalGreen(seed,b,k);
+            UStem(g,prev,p,.0035f*(1.f-t)+.0008f,.0025f*(1.f-t)+.0007f,shade);prev=p;
+            const float taper=std::pow(std::sin(Pi*t),.78f);
+            const float length=(form==0u?.15f:form==1u?.19f:.12f)*taper*(.85f+.30f*Variation(seed,b,k,8));
+            for(float sign:{-1.f,1.f}){
+                const auto q=Add(p,Add(Scale(side,sign*length),Add(Scale(radial,length*.24f),{0,-length*.16f,0})));
+                if(form==1u){
+                    UStem(g,p,q,.0014f,.0005f,shade);
+                    for(unsigned j=0;j<2u;++j){
+                        const auto at=Lerp(p,q,.24f+.30f*j);const float l=length*(.32f-.08f*j);
+                        for(float d:{-1.f,1.f}){
+                            const auto tip=Add(at,Add(Scale(radial,d*l),Scale(Unit(Sub(q,p)),l*.32f)));
+                            UBlade(g,at,tip,side,l*.24f,l*.10f,ULeafShape::Lance,shade);
+                        }
+                    }
+                    UBlade(g,Lerp(p,q,.66f),q,radial,length*.11f,length*.025f,ULeafShape::Lance,shade);
+                }else UBlade(g,p,q,radial,length*(form==0u?.19f:.24f),length*.06f,ULeafShape::Lance,shade);
+            }
+        }
+        const auto tip=curve(1.f);UStem(g,prev,tip,.0015f,.0005f,1u);
+        UBlade(g,prev,tip,side,.010f,.003f,ULeafShape::Lance,2u);
+    }
+}
+void ContinentalRoundBerry(Triangles& g,XMFLOAT3 p,float r,unsigned shade){
+    constexpr unsigned segments=8,rings=4;
+    const auto point=[&](unsigned ring,unsigned j){
+        const float a=Tau*float(j%segments)/float(segments),b=Pi*float(ring)/float(rings);
+        return Add(p,{r*std::sin(b)*std::cos(a),r*std::cos(b),r*std::sin(b)*std::sin(a)});
+    };
+    for(unsigned k=0;k<rings;++k)for(unsigned j=0;j<segments;++j){
+        const auto a=point(k,j),b=point(k,j+1u),c=point(k+1u,j),d=point(k+1u,j+1u);
+        UFace(g,a,c,b,shade);UFace(g,b,c,d,shade);
+    }
+}
+void ContinentalShrub(Triangles& g,Triangles& berries,unsigned form,uint32_t seed){
+    const auto& s=Understory::SpeciesList[form==0u?3u:form==1u?1u:4u];
+    constexpr float heights[]{1.20f,.45f,1.10f},widths[]{1.05f,.80f,1.15f};
+    constexpr unsigned branches[]{11,19,11},twigs[]{3,4,4},pairs[]{4,5,5};
+    const float h=heights[form],spread=widths[form]*.5f;
+    for(unsigned b=0;b<branches[form];++b){
+        const float a=2.399963f*b+.35f*Variation(seed,b,1);
+        const XMFLOAT3 radial{std::cos(a),0,std::sin(a)},side{-radial.z,0,radial.x};
+        const XMFLOAT3 root{.035f*radial.x,0,.035f*radial.z};
+        const float bh=h*(.70f+.30f*Variation(seed,b,2));
+        const auto bend=Add(root,Add(Scale(radial,spread*.30f),{0,bh*.48f,0}));
+        const auto end=Add(root,Add(Scale(radial,spread*(.55f+.35f*Variation(seed,b,3))),{0,bh,0}));
+        UStem(g,root,bend,h*.012f,h*.006f);UStem(g,bend,end,h*.006f,h*.0018f);
+        for(unsigned j=0;j<twigs[form];++j){
+            const float t=.20f+.73f*float(j+1u)/float(twigs[form]+1u);
+            const auto start=t<.5f?Lerp(root,bend,t*2.f):Lerp(bend,end,(t-.5f)*2.f);
+            const float sign=j%2u?1.f:-1.f;
+            const auto out=Add(start,Add(Scale(side,sign*spread*.34f),Add(Scale(radial,spread*.24f),{0,h*.09f,0})));
+            UStem(g,start,out,h*.003f,h*.001f);
+            for(unsigned k=0;k<pairs[form];++k){
+                const auto at=Lerp(start,out,.15f+.82f*float(k+1u)/float(pairs[form]+1u));
+                const float leaf=s.leafLength*(.82f+.35f*Variation(seed,b,j,k));
+                for(float d:{-1.f,1.f}){
+                    const auto tip=Add(at,Add(Scale(radial,d*leaf*.74f),Add(Scale(side,sign*leaf*.38f),{0,leaf*.22f,0})));
+                    ULeaf(g,s,at,tip,side,s.leafWidth*(.88f+.18f*Variation(seed,j,k)),ContinentalGreen(seed,b*8u+j,k));
+                }
+            }
+            if((b+j)%3u==0u){
+                const unsigned cluster=form==2u?7u:3u;
+                for(unsigned k=0;k<cluster;++k){
+                    const float ang=2.399963f*k;
+                    const auto p=Add(out,{.012f*std::cos(ang),-.018f-(form==2u?.012f*k:.006f*k),.012f*std::sin(ang)});
+                    UStem(g,out,p,.0012f,.0006f);
+                    if(form==0u){
+                        for(unsigned d=0;d<10u;++d){
+                            const float y=1.f-2.f*(float(d)+.5f)/10.f,az=2.399963f*d,rr=std::sqrt(std::max(0.f,1.f-y*y));
+                            UBerry(berries,Add(p,{.009f*rr*std::cos(az),.012f*y,.009f*rr*std::sin(az)}),.0045f,d%4u?11u:14u);
+                        }
+                    }else{
+                        const float r=form==1u?.0065f:.0055f;
+                        ContinentalRoundBerry(berries,p,r,form==1u?12u:11u);
+                        if(form==1u)UBerry(berries,Add(p,{0,r*.88f,0}),r*.24f,13u);
+                    }
+                }
+            }
+        }
+    }
+}
+}
+std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,unsigned fernCount){
+    if(fernCount<16u||fernCount>64u)Fail("Continental fern stand count");
+    std::array<WorldObject,6> result{};
+    scene.forestUnderstory.clear();scene.forestUnderstory.reserve(result.size());
+    for(unsigned kind=0;kind<result.size();++kind){
+        const auto map=uint32_t(scene.textures.size());scene.textures.push_back(ContinentalPalette(kind));
+        SamplerData sample{};sample.wrapS=sample.wrapT=33071u;
+        const auto sampler=uint32_t(scene.samplers.size());scene.samplers.push_back(sample);
+        const auto material=AppendMaterial(scene,"Continental understory","plant.leaf_living",{1,1,1},.84f);
+        scene.materials[material].doubleSided=1u;scene.materials[material].albedo=map;scene.materials[material].samplers[0]=sampler;
+        Triangles plant,berries;
+        if(kind<3u){
+            const unsigned side=unsigned(std::ceil(std::sqrt(float(fernCount))));
+            const float step=10.f/float(side);
+            for(unsigned i=0;i<fernCount;++i){
+                const uint32_t seed=0x4645524eu^(kind+1u)*0x9e3779b9u^(i+1u)*0x85ebca6bu;
+                const XMFLOAT3 root{(float(i%side)+.5f+.36f*(Variation(seed,10)-.5f))*step-5.f,0,
+                    (float(i/side)+.5f+.36f*(Variation(seed,11)-.5f))*step-5.f};
+                ContinentalFern(plant,kind,root,seed);
+            }
+        }else ContinentalShrub(plant,berries,kind-3u,0x46525549u^(kind+1u)*0x9e3779b9u);
+        const auto append=[&](Triangles&& g,uint32_t m){
+            auto part=AppendGeometry(scene,CookMesh(std::move(g)),m);
+            // Source only: no second route via the historical world publisher.
+            if(scene.mg2ForestParts.empty()||scene.mg2ForestParts.back().mesh!=part.mesh)Fail("Continental understory source registry");
+            scene.mg2ForestParts.pop_back();return part;
+        };
+        ForestUnderstorySource source{};
+        auto part=append(std::move(plant),material);result[kind]=part;
+        source.meshes[0]=part.mesh;source.materials[0]=part.material;source.radius=part.boundRadius;
+        if(kind>=3u){
+            const auto m=AppendMaterial(scene,"Continental berries","plant.leaf_living",{1,1,1},.52f);
+            scene.materials[m].doubleSided=1u;scene.materials[m].albedo=map;scene.materials[m].samplers[0]=sampler;
+            const auto fruit=append(std::move(berries),m);
+            source.meshes[1]=fruit.mesh;source.materials[1]=fruit.material;source.radius=std::max(source.radius,fruit.boundRadius);
+        }
+        scene.forestUnderstory.push_back(source);MarkDiagnosticStartupProgress();
+    }
+    scene.meshes.skin.resize(scene.meshes.vertices.size());
+    if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3u,Invalid);
+    return result;
+}

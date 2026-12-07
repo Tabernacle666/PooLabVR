@@ -1060,6 +1060,8 @@ float Halton(uint32_t index,uint32_t base){
             continentalRay.dimensions[2]=xr.viewCount;continentalRay.dimensions[3]=uint32_t(frameNumber+1);
             continentalRay.params[0]=2.f;continentalRay.params[2]=xr.input.SceneFarZ();
             continentalRay.params[3]=xr.input.SceneNearZ();
+            continentalRay.flora[0]=atmosphere.fernReach;continentalRay.flora[1]=atmosphere.fruitReach;
+            continentalRay.flora[2]=atmosphere.fernDensity;continentalRay.flora[3]=atmosphere.fruitDensity;
             continentalRay.sunPosition[0]=c.solarSun.x;continentalRay.sunPosition[1]=c.solarSun.y;
             continentalRay.sunPosition[2]=c.solarSun.z;continentalRay.sunPosition[3]=daylight>.5f?1.f:0.f;
             continentalRay.illumination[0]=f.globalSun.colorPower.x;continentalRay.illumination[1]=f.globalSun.colorPower.y;

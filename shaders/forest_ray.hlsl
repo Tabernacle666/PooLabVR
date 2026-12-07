@@ -72,7 +72,7 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
     float3 weights=float3(1-bary.x-bary.y,bary);
     float2 uv=a.uv*weights.x+b.uv*weights.y+c.uv*weights.z;
     Instance i=instances[instanceId];
-    float uvScale=geo.alphaMask==0?i.transform.z:1;
+    float uvScale=geo.alphaMask==0&&geo.pad.x==0?i.transform.z:1;
     uv*=uvScale;
     float3 normal=normalize(RotateY(a.normal*weights.x+b.normal*weights.y+c.normal*weights.z,i.transform.w));
     float3 e1=b.position-a.position,e2=c.position-a.position;

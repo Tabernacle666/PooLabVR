@@ -177,7 +177,7 @@ HitFeedback ApplyFeedback(const Cuts& cuts,Residency& residency,std::span<const 
     return feedback;
 }
 PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,uint32_t maxPartitions){
-    PartitionedPopulation out;out.instances=source.instances;out.groundY=source.groundY;
+    PartitionedPopulation out;out.instances=source.instances;out.groundY=source.groundY;out.fernBakedDensity=source.fernBakedDensity;
     Check(maxPartitions&& !out.instances.empty()&&out.instances.size()<0x1000000u,"forest PTLAS instance/partition capacity");
     constexpr uint32_t target=1024;
     const uint32_t limit=uint32_t(std::sqrt(double(maxPartitions)));

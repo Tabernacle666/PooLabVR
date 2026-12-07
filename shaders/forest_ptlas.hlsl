@@ -18,18 +18,20 @@ StructuredBuffer<uint> dispatchShape:register(t5);
 RWStructuredBuffer<uint2> previousBlas:register(u0);
 RWStructuredBuffer<uint> args:register(u1);
 RWStructuredBuffer<uint> op:register(u2); // 24-byte operation, count, actual updates
-groupshared uint localCount,baseSlot;
+groupshared uint localWrite,localUpdate,baseWrite,baseUpdate;
 [numthreads(1,1,1)]
 void ForestPtlasReset(){
     bool initial=params.z!=0;
-    op[0]=initial?0u:1u;op[1]=initial?counts.x:0u;
-    op[2]=argsAddress.x;op[3]=argsAddress.y;
-    op[4]=initial?104u:16u;op[5]=0u;
-    op[6]=1u;op[7]=0u;
+    // Compact writes and cheap address-only updates in separate regions.
+    uint updateOffset=counts.x*104u,updateLo=argsAddress.x+updateOffset;
+    op[0]=0u;op[1]=initial?counts.x:0u;
+    op[2]=argsAddress.x;op[3]=argsAddress.y;op[4]=104u;op[5]=0u;
+    op[6]=1u;op[7]=0u;op[8]=updateLo;op[9]=argsAddress.y+(updateLo<argsAddress.x?1u:0u);
+    op[10]=16u;op[11]=0u;op[12]=1u;op[13]=0u;
 }
-void WriteInitial(uint id,Instance i,uint2 blas){
+void WriteInstance(uint slot,uint id,Instance i,uint2 blas,bool enabled){
     float scale=i.transform.z,c=cos(i.transform.w)*scale,s=sin(i.transform.w)*scale;
-    uint b=id*26u;
+    uint b=slot*26u;
     uint4 r0=asuint(float4(c,0,s,i.transform.x));
     uint4 r1=asuint(float4(0,scale,0,params.y));
     uint4 r2=asuint(float4(-s,0,c,i.transform.y));
@@ -44,8 +46,12 @@ void WriteInitial(uint id,Instance i,uint2 blas){
     uint3 lo=asuint(wc-extent),hi=asuint(wc+extent);
     for(uint j=0;j<3;++j){args[b+12+j]=lo[j];args[b+15+j]=hi[j];}
     // InstanceID is the sorted GPU-array index, NOT the stable botanical ID.
-    args[b+18]=id;args[b+19]=0xffu;args[b+20]=0u;args[b+21]=17u;
+    args[b+18]=id;args[b+19]=enabled?0xffu:0u;args[b+20]=0u;args[b+21]=17u;
     args[b+22]=id;args[b+23]=i.data.z;args[b+24]=blas.x;args[b+25]=blas.y;
+}
+void WriteUpdate(uint slot,uint id,uint2 blas){
+    uint b=counts.x*26u+slot*4u;
+    args[b]=id;args[b+1]=0u;args[b+2]=blas.x;args[b+3]=blas.y;
 }
 [numthreads(128,1,1)]
 void ForestAssignBlas(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
@@ -54,36 +60,50 @@ void ForestAssignBlas(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     uint4 block=activeBlocks[flatGroup/8u];
     uint offset=(flatGroup%8u)*128u+lane,id=block.x+offset;
     bool valid=offset<block.y;
-    uint2 blas=0;
-    if(valid)blas=blasAddresses[instanceBlas[id]];
+    uint2 blas=0,tagged=0;bool enabled=false;
+    if(valid){
+        uint selected=instanceBlas[id];enabled=(selected&0x80000000u)==0;
+        blas=blasAddresses[selected&0x7fffffffu];
+        // AS addresses are aligned; low bit records the previous instance mask.
+        tagged=uint2(blas.x|(enabled?1u:0u),blas.y);
+    }
     if(params.z!=0){
-        if(valid){WriteInitial(id,instances[id],blas);previousBlas[id]=blas;}
+        if(valid){WriteInstance(id,id,instances[id],blas,enabled);previousBlas[id]=tagged;}
         return;
     }
-    if(lane==0)localCount=0;
+    if(lane==0){localWrite=0;localUpdate=0;}
     GroupMemoryBarrierWithGroupSync();
-    bool changed=false;
-    if(valid)changed=any(blas!=previousBlas[id]);
-    uint slot=0;if(changed)InterlockedAdd(localCount,1u,slot);
+    bool changed=false,rewrite=false;
+    if(valid){
+        uint2 previous=previousBlas[id];changed=any(tagged!=previous);
+        rewrite=changed&&(!enabled||((previous.x^tagged.x)&1u)!=0);
+    }
+    uint slot=0;
+    if(rewrite)InterlockedAdd(localWrite,1u,slot);
+    else if(changed)InterlockedAdd(localUpdate,1u,slot);
     GroupMemoryBarrierWithGroupSync();
     if(lane==0){
-        baseSlot=0;
-        if(localCount!=0)InterlockedAdd(op[1],localCount,baseSlot);
+        baseWrite=0;baseUpdate=0;
+        if(localWrite!=0)InterlockedAdd(op[1],localWrite,baseWrite);
+        if(localUpdate!=0)InterlockedAdd(op[7],localUpdate,baseUpdate);
     }
     GroupMemoryBarrierWithGroupSync();
     if(changed){
-        uint b=(baseSlot+slot)*4u;
-        args[b]=id;args[b+1]=0;args[b+2]=blas.x;args[b+3]=blas.y;
-        previousBlas[id]=blas;
+        if(rewrite)WriteInstance(baseWrite+slot,id,instances[id],blas,enabled);
+        else WriteUpdate(baseUpdate+slot,id,blas);
+        previousBlas[id]=tagged;
     }
 }
 [numthreads(1,1,1)]
 void ForestPtlasFinalize(){
-    op[7]=op[1];
-    // Same donor behavior for an empty update: one unchanged reference,
-    // never a CPU readback of the operation count or a full rewrite.
-    if(params.z==0&&op[1]==0){
-        uint2 blas=previousBlas[0];
-        args[0]=0;args[1]=0;args[2]=blas.x;args[3]=blas.y;op[1]=1u;
+    uint writes=op[1],updates=op[7];op[13]=writes+updates;
+    if(params.z!=0||writes!=0){op[12]=updates!=0?2u:1u;return;}
+    if(updates==0){
+        // Donor's one unchanged reference, no CPU operation-count readback.
+        uint2 tagged=previousBlas[0],blas=uint2(tagged.x&~1u,tagged.y);
+        if((tagged.x&1u)==0){WriteInstance(0,0,instances[0],blas,false);op[1]=1u;return;}
+        WriteUpdate(0,0,blas);op[7]=1u;
     }
+    [unroll] for(uint j=0;j<6u;++j)op[j]=op[6u+j];
+    op[12]=1u;
 }

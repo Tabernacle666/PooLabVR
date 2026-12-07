@@ -2,7 +2,7 @@
 #include "ForestCatalog.h"
 #include "ForestResidency.h"
 namespace OASIS::Forest {
-inline constexpr uint32_t ModelSlots=4; // donor's four-lane demand ABI; normal Legacy has three models
+inline constexpr uint32_t ModelSlots=12; // ten canonical models, padded GPU demand ABI
 struct Bounds {float lo[4]{},hi[4]{};};
 struct Model {
     std::array<float,4> sphere{};
@@ -35,15 +35,16 @@ HitFeedback ApplyFeedback(const Cuts&,Residency&,std::span<const uint32_t> speci
 struct Population {
     float groundY{};
     uint32_t treesPerCell=1;
+    float fernBakedDensity=1.f;
     std::vector<Instance> instances;
 };
-struct Partition {float lo[4],hi[4];uint32_t range[4]{},demand[4]{},state[4]{};};
-static_assert(sizeof(Partition)==80);
+struct Partition {float lo[4],hi[4];uint32_t range[4]{},demand[ModelSlots]{},state[4]{};};
+static_assert(sizeof(Partition)==112);
 struct PartitionedPopulation {
     std::vector<Instance> instances;
     std::vector<Partition> partitions;
     uint32_t largest{},blocks{};
-    float groundY{};
+    float groundY{},fernBakedDensity=1.f;
 };
 PartitionedPopulation BuildPartitions(const Population&,const Cuts&,uint32_t maxPartitions);
 }

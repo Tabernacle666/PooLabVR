@@ -117,7 +117,7 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
     assignments_=scratch(uint64_t(ni)*4);groupDemand_=zero(uint64_t(ng)*4);speciesDemand_=zero(ModelSlots*4);
     previous_=scratch(uint64_t(ni)*8);
     ptlasStorage_=scratch(ptlas_.requirements.resultDataMaxSizeInBytes,As);ptlasScratch_=scratch(ptlas_.requirements.scratchDataSizeInBytes);
-    ptlasArgs_=scratch(ptlas_.initialArgsBytes);operations_=zero(32);
+    ptlasArgs_=scratch(ptlas_.initialArgsBytes+ptlas_.updateArgsBytes);operations_=zero(64);
     samples_=scratch(uint64_t(ng)*4);history_=zero(uint64_t(ng)*32);eligible_=zero(uint64_t(ng)*4);
     allocator_=Pipeline(device_,shader,2,3,true,false,{L"ForestClasAllocate"});
     select_=Pipeline(device_,shader,5,7,false,false,{L"ForestClear",L"ForestPartitionSetup",L"ForestDispatchShape",L"ForestSelect",L"ForestPartitionAggregate"});
@@ -214,7 +214,7 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
         Bind(l,select_,{geometry_.Get(),nodes_.Get(),instances_.Get(),metadata_.Get(),indirect?dispatch_.Get():links_.Get()},
             {partitions_.Get(),blocks_.Get(),indirect?status_.Get():dispatch_.Get(),status_.Get(),assignments_.Get(),groupDemand_.Get(),speciesDemand_.Get()},address);
     };
-    bindSelect(false);l->SetPipelineState(select_.pso[0].Get());l->Dispatch((std::max(frame.counts[2],4u)+127)/128,1,1);Order(l);
+    bindSelect(false);l->SetPipelineState(select_.pso[0].Get());l->Dispatch((std::max({frame.counts[2],frame.counts[3],4u})+127)/128,1,1);Order(l);
     l->SetPipelineState(select_.pso[1].Get());l->Dispatch((frame.ptlas[2]+127)/128,1,1);Order(l);
     l->SetPipelineState(select_.pso[2].Get());l->Dispatch(1,1,1);Order(l);
     State(l,dispatch_.Get(),Uav,IndirectRead);
@@ -248,7 +248,7 @@ void GpuForest::CollectFeedback(FrameWork& f){
     f.readbackPending=false;
     if(f.serial<=lastFeedbackSerial_||f.serial<lastPublicationSerial_)return;
     const uint32_t ng=uint32_t(catalog_.groups.size());
-    const uint64_t bytes=uint64_t(12+2*ng)*4;
+    const uint64_t bytes=uint64_t(8+ModelSlots+2*ng)*4;
     void* mapped{};D3D12_RANGE range{0,SIZE_T(bytes)};
     Hr(f.feedback->Map(0,&range,&mapped),"forest feedback map");
     const auto* data=static_cast<const uint32_t*>(mapped);
@@ -256,7 +256,7 @@ void GpuForest::CollectFeedback(FrameWork& f){
     const uint32_t failure=data[1]|data[5];
     highWater_=data[2];
     if(failure){f.feedback->Unmap(0,nullptr);Fail("Continental forest GPU allocator or selection overflow");}
-    const auto feedback=ApplyFeedback(cuts_,residency_,{data+8,ModelSlots},{data+12,ng},{data+12+ng,ng},hitCut_);
+    const auto feedback=ApplyFeedback(cuts_,residency_,{data+8,ModelSlots},{data+8+ModelSlots,ng},{data+8+ModelSlots+ng,ng},hitCut_);
     if(f.serial>=lastReportSerial_+72u||!lastReportSerial_){
         uint32_t residentCount=0,readyBlas=0;
         for(auto loaded:loaded_)residentCount+=loaded!=0;
@@ -275,7 +275,7 @@ void GpuForest::CollectFeedback(FrameWork& f){
     lastFeedbackSerial_=f.serial;
 }
 void GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray){
-    if(!work.feedback)work.feedback=Buffer(device_,uint64_t(12+2*catalog_.groups.size())*4,Dst,D3D12_HEAP_TYPE_READBACK);
+    if(!work.feedback)work.feedback=Buffer(device_,uint64_t(8+ModelSlots+2*catalog_.groups.size())*4,Dst,D3D12_HEAP_TYPE_READBACK);
     ForestFrame frame{};
     std::memcpy(frame.vp,ray.vp,sizeof(frame.vp));std::memcpy(frame.eyes,ray.eyes,sizeof(frame.eyes));
     frame.counts[0]=uint32_t(population_.instances.size());frame.counts[1]=uint32_t(catalog_.geometry.size());
@@ -305,6 +305,10 @@ void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4*
     ForestFrame frame{};
     std::memcpy(frame.vp,ray.vp,sizeof(frame.vp));std::memcpy(frame.eyes,ray.eyes,sizeof(frame.eyes));
     frame.params[0]=ray.params[0];frame.params[3]=lastError_!=frame.params[0]?1.f:0.f;
+    std::memcpy(frame.flora,ray.flora,sizeof(frame.flora));
+    frame.flora[2]=std::clamp(frame.flora[2]/std::max(1.f,population_.fernBakedDensity),0.f,1.f);
+    if(!std::equal(lastFlora_.begin(),lastFlora_.end(),frame.flora))frame.params[3]=1.f;
+    std::copy_n(frame.flora,4,lastFlora_.begin());
     lastError_=frame.params[0];frame.ptlas[3]=ray.dimensions[3];
     SelectAndBuild(l,frame,work.publication);
     Bind(l,hit_,{groups_.Get(),clusters_.Get(),resident_.Get(),links_.Get()},{samples_.Get(),history_.Get(),eligible_.Get()},work.hitConstants);
