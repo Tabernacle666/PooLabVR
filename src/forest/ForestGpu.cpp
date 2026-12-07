@@ -1,6 +1,8 @@
 #include "ForestGpu.h"
 #include <algorithm>
 #include <cstring>
+#include <cstdio>
+namespace OASIS {void DiagnosticLine(const char*) noexcept;}
 #include <limits>
 #include <stdexcept>
 namespace OASIS::Forest {
@@ -245,6 +247,19 @@ void GpuForest::CollectFrame(FrameWork& f){
     highWater_=data[2];
     if(failure){f.feedback->Unmap(0,nullptr);Fail("Continental forest GPU allocator or selection overflow");}
     const auto feedback=ApplyFeedback(cuts_,residency_,{data+8,ModelSlots},{data+12,ng},{data+12+ng,ng},hitCut_);
+    if(f.serial>=lastReportSerial_+72u||!lastReportSerial_){
+        uint32_t residentCount=0,readyBlas=0;
+        for(auto loaded:loaded_)residentCount+=loaded!=0;
+        for(const auto& b:sharedBlas_)readyBlas+=bool(b);
+        char line[420];
+        std::snprintf(line,sizeof(line),
+            "continental_gpu frame=%llu instances=%zu partitions=%zu selected_refs=%u classified_partitions=%u classified_instances=%u resident_groups=%u/%u hit_groups=%u eligible_groups=%u allocated_blas=%u clas_used_bytes=%llu clas_backed_bytes=%llu\\r\\n",
+            static_cast<unsigned long long>(f.serial),population_.instances.size(),population_.partitions.size(),
+            data[4],data[6],data[7],residentCount,ng,feedback.hitGroups,feedback.eligibleGroups,readyBlas,
+            static_cast<unsigned long long>(uint64_t(data[0])*ClasUnit),
+            static_cast<unsigned long long>(arena_.BackedBytes()));
+        DiagnosticLine(line);lastReportSerial_=f.serial;
+    }
     cutChanged_|=feedback.cutChanged;
     f.publishDue=residency_.Dirty()||cutChanged_;
     f.feedback->Unmap(0,nullptr);

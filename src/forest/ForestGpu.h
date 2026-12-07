@@ -54,7 +54,7 @@ class GpuForest {
         ptlasStorage_,ptlasScratch_,ptlasArgs_,operations_,samples_,history_,eligible_,links_;
     ComPtr<ID3D12CommandSignature> dispatchSignature_;
     bool built_{};
-    uint64_t lastPublicationSerial_{},lastFeedbackSerial_{};
+    uint64_t lastPublicationSerial_{},lastFeedbackSerial_{},lastReportSerial_{};
     uint32_t highWater_{};
     float lastError_{};
     bool cutChanged_{};

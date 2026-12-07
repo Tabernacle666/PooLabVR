@@ -2335,6 +2335,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(betaMode){
         // Fixed donor-like scene. No user profile may add old undergrowth or
         // weather systems to this isolated C2 measurement.
+        atmosphere.betaDayNight=true;
         atmosphere.treeDensity=1.f;atmosphere.treeMin=.35f;atmosphere.treeMax=4.f;
         atmosphere.firShare=.005f;atmosphere.spruceShare=.005f;
         atmosphere.fruitDensity=atmosphere.fernDensity=0.f;
@@ -2450,6 +2451,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     graphics.SetDeveloperMode(!targetMode);
     orbit.Restore(graphics,atmosphere);
     if(forestReception){
+        atmosphere.betaDayNight=true;
         atmosphere.treeDensity=1.f;atmosphere.fruitDensity=atmosphere.fernDensity=0.f;
         atmosphere.weatherRain=atmosphere.weatherSnow=atmosphere.weatherIntensity=0.f;
         atmosphere.forestInsects=0.f;atmosphere.organicPortalEnabled=false;
