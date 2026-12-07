@@ -2336,7 +2336,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         // Fixed donor-like scene. No user profile may add old undergrowth or
         // weather systems to this isolated C2 measurement.
         atmosphere.betaDayNight=true;
-        atmosphere.treeDensity=1.f;atmosphere.treeMin=.35f;atmosphere.treeMax=4.f;
+        // Diagnostic: isolate instance-scale variation from shared MG2 cuts.
+        atmosphere.treeDensity=1.f;atmosphere.treeMin=1.f;atmosphere.treeMax=1.f;
         atmosphere.firShare=.005f;atmosphere.spruceShare=.005f;
         // Restore only the independent historical flora/fauna settings.
         // Keep the measured C2 tree catalogue and the other C2 exclusions.
