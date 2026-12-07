@@ -504,25 +504,36 @@ TextureData FoliageAtlas(bool conifer,bool spruce,XMFLOAT3 crown,float bladeScal
     };
     const double target=coverage(pixels,1.f);
     for(unsigned size=N;;size/=2){
+        // Match Vulkan ForestBake::StoreTexture: compensate the stored mip
+        // independently, never feed the compensated alpha into the next mip.
+        auto stored=pixels;
+        if(size<N){
+            float lo=0.f,hi=8.f;
+            for(int i=0;i<14;++i){const float m=(lo+hi)*.5f;
+                if(coverage(pixels,m)<target)lo=m;else hi=m;}
+            const float k=(lo+hi)*.5f;
+            for(size_t i=3;i<stored.size();i+=4)
+                stored[i]=uint8_t(std::clamp(pixels[i]*k,0.f,255.f));
+        }
         t.offsets.push_back(t.bytes.size());++t.mips;
-        const auto* bytes=reinterpret_cast<const std::byte*>(pixels.data());
-        t.bytes.insert(t.bytes.end(),bytes,bytes+pixels.size());
+        const auto* bytes=reinterpret_cast<const std::byte*>(stored.data());
+        t.bytes.insert(t.bytes.end(),bytes,bytes+stored.size());
         if(size==1)break;
         const unsigned nextSize=size/2;
         std::vector<uint8_t> next(size_t(nextSize)*nextSize*4);
-        for(unsigned y=0;y<nextSize;++y)for(unsigned x=0;x<nextSize;++x)
-            for(unsigned c=0;c<4;++c){
-                unsigned sum=0;
-                for(unsigned j=0;j<2;++j)for(unsigned i=0;i<2;++i)
-                    sum+=pixels[(size_t(y*2+j)*size+x*2+i)*4+c];
-                next[(size_t(y)*nextSize+x)*4+c]=uint8_t((sum+2)/4);
+        for(unsigned y=0;y<nextSize;++y)for(unsigned x=0;x<nextSize;++x){
+            float sum[4]{},weight=0.f;
+            for(unsigned j=0;j<2;++j)for(unsigned i=0;i<2;++i){
+                const size_t at=(size_t(y*2+j)*size+x*2+i)*4;
+                const float a=pixels[at+3]/255.f;weight+=a;
+                for(unsigned c=0;c<3;++c)sum[c]+=std::pow(pixels[at+c]/255.f,2.2f)*a;
+                sum[3]+=pixels[at+3];
             }
-        // Preserve the apparent cutout density under raster mip filtering.
-        float lo=.25f,hi=8.f;
-        for(int i=0;i<16;++i){const float m=(lo+hi)*.5f;
-            if(coverage(next,m)<target)lo=m;else hi=m;}
-        for(size_t i=3;i<next.size();i+=4)
-            next[i]=uint8_t(std::min(255.f,next[i]*(lo+hi)*.5f+.5f));
+            const size_t at=(size_t(y)*nextSize+x)*4;
+            for(unsigned c=0;c<3;++c)next[at+c]=uint8_t(std::clamp(
+                std::pow(sum[c]/std::max(weight,1e-6f),1.f/2.2f)*255.f,0.f,255.f));
+            next[at+3]=uint8_t(sum[3]*.25f+.5f);
+        }
         pixels=std::move(next);
     }
     return t;

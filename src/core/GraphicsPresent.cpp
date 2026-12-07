@@ -97,7 +97,16 @@ namespace OASIS {
             l->RSSetViewports(viewCount,viewports.data());
             l->RSSetScissorRects(viewCount,scissors.data());
         }else{
-            Viewport(l,width,height);
+            // Present PSOs map view i to viewport i and array slice i.
+            // Full FOV still requires both viewport indices to be valid.
+            std::array<D3D12_VIEWPORT,MaxViews> viewports{};
+            std::array<D3D12_RECT,MaxViews> scissors{};
+            for(uint32_t i=0;i<viewCount;++i){
+                viewports[i]={0.f,0.f,float(width),float(height),0.f,1.f};
+                scissors[i]={0,0,LONG(width),LONG(height)};
+            }
+            l->RSSetViewports(viewCount,viewports.data());
+            l->RSSetScissorRects(viewCount,scissors.data());
         }
         l->OMSetRenderTargets(1,&target,FALSE,&ds);
         Bind(l,f,true);
