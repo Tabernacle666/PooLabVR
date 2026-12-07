@@ -18,6 +18,7 @@
 #include "BuildingCampus.h"
 #include "ArchitecturalAggregate.h"
 #include "TerrBench.h"
+#include "ForestPopulation.h"
 #include "BetaVehicleManager.h"
 #include "OfficePcRuntime.h"
 #include "BetaResidentLamp.h"
@@ -2450,6 +2451,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=chargement\r\n");FlushDiagnostic();
+    if(betaMode&&building)scene.forestPopulation=std::make_shared<Forest::Population>(Forest::BuildPopulation(scene,*building,atmosphere));
     graphics.Configure(xr,scene,jobs,contributions);
     std::optional<OfficePcRuntime> officeRuntime;
     if(betaMode&&!mg2Review&&scene.officePcTexture!=Invalid)

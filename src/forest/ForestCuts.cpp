@@ -1,0 +1,142 @@
+// Discrete DAG cuts and spatial partitions: adapted from the pinned Vulkan
+// ForestBlas.cpp and ForestTlas.cpp. No per-frame CPU instance classification.
+#include "ForestCuts.h"
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+namespace OASIS::Forest {
+namespace {
+void Check(bool condition,const char* why){if(!condition)throw std::runtime_error(why);}
+}
+Cuts BuildCuts(const Catalog& catalog,const Residency& residency){
+    Check(catalog.modelCount>0&&catalog.modelCount<=ModelSlots,"forest model demand ABI");
+    Cuts result;
+    result.models.resize(catalog.modelCount);
+    result.groupGeometry.assign(catalog.groups.size(),Invalid);
+    for(uint32_t species=0;species<catalog.modelCount;++species){
+        auto& sp=result.models[species];sp.first=uint32_t(result.variants.size());
+        uint32_t depth=0;bool found=false;
+        float lo[3]{1e30f,1e30f,1e30f},hi[3]{-1e30f,-1e30f,-1e30f};
+        for(const auto& geo:catalog.geometry)if(geo.species==species){
+            found=true;
+            for(int d=0;d<3;++d){lo[d]=std::min(lo[d],geo.center[d]-geo.radius);hi[d]=std::max(hi[d],geo.center[d]+geo.radius);}
+            for(uint32_t g=geo.firstGroup;g<geo.firstGroup+geo.groupCount;++g){depth=std::max(depth,catalog.groups[g].depth);sp.groups.push_back(g);}
+        }
+        if(!found)Check(false,"BLAS species geometry missing");
+        float radius2=0;
+        for(int d=0;d<3;++d){const float e=(hi[d]-lo[d])*.5f;radius2+=e*e;}
+        sp.sphere={(hi[0]+lo[0])*.5f,(hi[1]+lo[1])*.5f,(hi[2]+lo[2])*.5f,std::sqrt(radius2)};
+        // A level cut is the actual DAG cut, not simply all clusters in
+        // one depth. Retain terminal branches that stopped simplifying.
+        // Coarse to fine; remove identical cuts.
+        for(int level=int(depth)+1;level>=0;--level){
+            Variant v;v.species=species;v.level=uint32_t(level);
+            for(const auto& geo:catalog.geometry)if(geo.species==species){
+                for(uint32_t g=geo.firstGroup;g<geo.firstGroup+geo.groupCount;++g){
+                    const auto& group=catalog.groups[g];
+                    if(group.depth<uint32_t(level)&&group.error!=std::numeric_limits<float>::max())continue;
+                    bool used=false;
+                    for(uint32_t j=0;j<group.clusterCount;++j){
+                        const auto id=group.firstCluster+j;const auto& cluster=catalog.clusters[id];
+                        if(cluster.refinedGroup!=Invalid){
+                            const auto& generating=catalog.groups[cluster.refinedGroup];
+                            if(generating.depth>=uint32_t(level)||generating.error==std::numeric_limits<float>::max())continue;
+                            v.error=std::max(v.error,generating.error);
+                        }
+                        v.clusters.push_back(id);used=true;
+                    }
+                    if(used)v.groups.push_back(g);
+                }
+            }
+            if(v.clusters.empty())Check(false,"Empty discrete cluster DAG cut");
+            if(result.variants.size()>sp.first&&result.variants.back().clusters==v.clusters)continue;
+
+            result.variants.push_back(std::move(v));
+        }
+        sp.count=uint32_t(result.variants.size())-sp.first;
+        Check(sp.count&&result.variants.back().error==0.f,"forest reference cut missing");
+        for(auto g:result.variants[sp.first].groups)Check(residency.Table()[g].Loaded(),"forest terminal cut not resident");
+        constexpr float inf=std::numeric_limits<float>::infinity();
+        for(int d=0;d<3;++d){sp.bounds.lo[d]=inf;sp.bounds.hi[d]=-inf;}
+        for(uint32_t gi=0;gi<catalog.geometry.size();++gi){
+            const auto& geo=catalog.geometry[gi];if(geo.species!=species)continue;
+            for(uint32_t g=geo.firstGroup;g<geo.firstGroup+geo.groupCount;++g){
+                Check(result.groupGeometry.at(g)==Invalid,"forest group geometry duplicated");
+                result.groupGeometry[g]=gi;
+                const auto& group=catalog.groups[g];
+                for(uint32_t k=0;k<group.clusterCount;++k){
+                    const auto& cluster=catalog.clusters.at(group.firstCluster+k);
+                    for(uint32_t j=0;j<cluster.vertexCount;++j){
+                        const auto& p=catalog.vertices.at(cluster.firstVertex+j).position;
+                        for(int d=0;d<3;++d){
+                            sp.bounds.lo[d]=std::min(sp.bounds.lo[d],p[d]);
+                            sp.bounds.hi[d]=std::max(sp.bounds.hi[d],p[d]);
+                        }
+                    }
+                }
+            }
+        }
+        for(int d=0;d<3;++d)Check(sp.bounds.lo[d]<=sp.bounds.hi[d],"forest model bounds");
+    }
+    for(uint32_t species=0;species<result.models.size();++species){
+        auto& sp=result.models[species];if(sp.count<=1)continue;
+        Variant v;v.species=species;v.merged=true;
+        sp.mergedIndex=uint32_t(result.variants.size());result.variants.push_back(std::move(v));
+    }
+    Check(std::find(result.groupGeometry.begin(),result.groupGeometry.end(),Invalid)==result.groupGeometry.end(),"forest hit material mapping");
+    return result;
+}
+std::vector<std::array<uint32_t,4>> Cuts::Metadata()const{
+    std::vector<std::array<uint32_t,4>> words(models.size()*2+variants.size());
+    for(size_t i=0;i<models.size();++i){
+        const auto& m=models[i];
+        for(int d=0;d<4;++d)words[2*i][d]=std::bit_cast<uint32_t>(m.sphere[d]);
+        words[2*i+1]={m.first,m.count,m.mergedIndex,0};
+    }
+    for(size_t i=0;i<variants.size();++i){
+        const auto& v=variants[i];
+        words[models.size()*2+i]={std::bit_cast<uint32_t>(v.error),0,v.level,uint32_t(v.clusters.size())};
+    }
+    return words;
+}
+PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,uint32_t maxPartitions){
+    PartitionedPopulation out;out.instances=source.instances;out.groundY=source.groundY;
+    Check(maxPartitions&& !out.instances.empty()&&out.instances.size()<0x1000000u,"forest PTLAS instance/partition capacity");
+    constexpr uint32_t target=1024;
+    const uint32_t limit=uint32_t(std::sqrt(double(maxPartitions)));
+    const uint32_t side=std::max(1u,std::min(limit,uint32_t(std::ceil(std::sqrt(double(out.instances.size())/target)))));
+    // Same cell-derived spatial grid as Vulkan, independent of world origin.
+    constexpr uint32_t cells=1000000u;
+    std::vector<uint32_t> counts(size_t(side)*side),remap(counts.size(),Invalid);
+    for(auto& i:out.instances){
+        Check(i.id>0u&&i.id<=5u*cells&&i.species<cuts.models.size(),"forest instance identity/model");
+        const uint32_t cell=(i.id-1u)%cells;
+        const uint32_t x=(cell%1000u)*side/1000u,z=(cell/1000u)*side/1000u;
+        i.pad[0]=z*side+x;++counts[i.pad[0]];
+    }
+    for(uint32_t i=0;i<counts.size();++i)if(counts[i]){
+        remap[i]=uint32_t(out.partitions.size());out.largest=std::max(out.largest,counts[i]);
+        Partition p{};for(int d=0;d<3;++d){p.lo[d]=1e30f;p.hi[d]=-1e30f;}out.partitions.push_back(p);
+    }
+    for(auto& i:out.instances)i.pad[0]=remap[i.pad[0]];
+    std::stable_sort(out.instances.begin(),out.instances.end(),[](const Instance& a,const Instance& b){return a.pad[0]<b.pad[0];});
+    for(uint32_t id=0;id<out.instances.size();++id){
+        const auto& i=out.instances[id];auto& p=out.partitions.at(i.pad[0]);
+        if(!p.range[1])p.range[0]=id;++p.range[1];
+        const auto& b=cuts.models[i.species].bounds;
+        const float c=std::cos(i.yaw)*i.scale,s=std::sin(i.yaw)*i.scale;
+        const float cx=(b.lo[0]+b.hi[0])*.5f,cz=(b.lo[2]+b.hi[2])*.5f;
+        const float dx=(b.hi[0]-b.lo[0])*.5f,dz=(b.hi[2]-b.lo[2])*.5f;
+        const float x=i.x+c*cx+s*cz,z=i.z-s*cx+c*cz;
+        const float ex=std::abs(c)*dx+std::abs(s)*dz+.02f,ez=std::abs(s)*dx+std::abs(c)*dz+.02f;
+        const float low[3]{x-ex,source.groundY+b.lo[1]*i.scale-.02f,z-ez};
+        const float high[3]{x+ex,source.groundY+b.hi[1]*i.scale+.02f,z+ez};
+        for(int d=0;d<3;++d){p.lo[d]=std::min(p.lo[d],low[d]);p.hi[d]=std::max(p.hi[d],high[d]);}
+    }
+    for(const auto& p:out.partitions)out.blocks+=(p.range[1]+1023u)/1024u;
+    Check(out.blocks&&uint64_t(out.blocks)*8u<=uint64_t(65535)*65535,"forest indirect dispatch capacity");
+    return out;
+}
+}
