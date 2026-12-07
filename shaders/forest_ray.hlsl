@@ -93,6 +93,8 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
         float2 mapped=MappedUV(m.mapping[0],uv);
         float lod=clamp(log2(max(footprint*gradient*uvScale*max(w,h)*max(abs(m.mapping[0].offsetScale.z),abs(m.mapping[0].offsetScale.w)),1.0)),0.0,float(levels-1));
         if(geo.alphaMask!=0){
+            // Diagnostic only: isolate alpha mip filtering from MG2 geometry cuts.
+            lod=0.0;
             float2 border=.5*exp2(ceil(lod))/float2(w,h);
             mapped=clamp(mapped,border,1-border);
         }
