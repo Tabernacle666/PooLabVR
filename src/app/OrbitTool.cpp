@@ -95,7 +95,7 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"forest_tree_max",1.f,6.f,0.1f,nullptr,&AtmosphereSettings::treeMax,true},
     {"forest_fruit_min",0.1f,1.f,0.05f,nullptr,&AtmosphereSettings::fruitMin,true},
     {"forest_fruit_max",1.f,4.f,0.1f,nullptr,&AtmosphereSettings::fruitMax,true},
-    {"forest_tree_density",0.f,2.f,.05f,nullptr,&AtmosphereSettings::treeDensity,true},
+    {"forest_trees_per_cell_v2",1.f,5.f,1.f,nullptr,&AtmosphereSettings::treeDensity,true},
     {"forest_fir_share",0.f,1.f,.05f,nullptr,&AtmosphereSettings::firShare,true},
     {"forest_spruce_share",0.f,1.f,.05f,nullptr,&AtmosphereSettings::spruceShare,true},
     {"forest_fruit_density",0.f,1.f,.05f,nullptr,&AtmosphereSettings::fruitDensity,true},
@@ -435,6 +435,7 @@ void OrbitProfile::RestoreAtmosphere(AtmosphereSettings& atmosphere)const{
     }
     if(atmosphere.organicPortalEnabled)for(uint32_t i=uint32_t(OrbitFeature::PortalOpacity);i<=uint32_t(OrbitFeature::PortalTintB);++i)
         if(const auto value=Effective(OrbitFeature(i)))atmosphere.*Definition(OrbitFeature(i)).exterior=*value;
+    atmosphere.treeDensity=std::clamp(std::round(atmosphere.treeDensity),1.f,5.f);
     if(atmosphere.weatherRain>0.f&&atmosphere.weatherSnow>0.f)atmosphere.weatherSnow=0.f;
     atmosphere.mg2PixelError=atmosphere.mg2PixelError>=1.55f?2.f:1.1f;
     atmosphere.spruceShare=std::min(atmosphere.spruceShare,1.f-atmosphere.firShare);
@@ -754,7 +755,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     }
     const auto user=UserValue(feature);
     auto normalize=[&](float v){return maximum>minimum?std::clamp((v-minimum)/(maximum-minimum),0.f,1.f):0.f;};
-    const bool percent=(setting.exterior&&!IsWoodFeature(feature)&&!IsCanopyFeature(feature)&&feature!=OrbitFeature::Mg2PixelError&&feature!=OrbitFeature::FernReach&&!RawPortalValue(feature)&&feature!=OrbitFeature::FireflyMemory&&feature!=OrbitFeature::BroadleafCurveX&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::MicroFireflyRange&&feature!=OrbitFeature::MicroTailRange&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
+    const bool percent=(setting.exterior&&feature!=OrbitFeature::TreeDensity&&!IsWoodFeature(feature)&&!IsCanopyFeature(feature)&&feature!=OrbitFeature::Mg2PixelError&&feature!=OrbitFeature::FernReach&&!RawPortalValue(feature)&&feature!=OrbitFeature::FireflyMemory&&feature!=OrbitFeature::BroadleafCurveX&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::MicroFireflyRange&&feature!=OrbitFeature::MicroTailRange&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||scaling||feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||
         feature==OrbitFeature::WaveStrength;
     const float magnitude=setting.exterior?std::abs(live):live;
     display_.value=percent?100.f*magnitude:magnitude;
@@ -1313,7 +1314,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     }else if(IsGraphicsChoice(feature)||feature==OrbitFeature::DlssScale){
         display_.shellInfo[3]=display_.graphicsText[0];
     }else{
-        const bool percent=(setting.exterior&&!IsWoodFeature(feature)&&!IsCanopyFeature(feature)&&feature!=OrbitFeature::Mg2PixelError&&feature!=OrbitFeature::FernReach&&!RawPortalValue(feature)&&feature!=OrbitFeature::FireflyMemory&&feature!=OrbitFeature::BroadleafCurveX&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::MicroFireflyRange&&feature!=OrbitFeature::MicroTailRange&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||
+        const bool percent=(setting.exterior&&feature!=OrbitFeature::TreeDensity&&!IsWoodFeature(feature)&&!IsCanopyFeature(feature)&&feature!=OrbitFeature::Mg2PixelError&&feature!=OrbitFeature::FernReach&&!RawPortalValue(feature)&&feature!=OrbitFeature::FireflyMemory&&feature!=OrbitFeature::BroadleafCurveX&&feature!=OrbitFeature::WeatherRadius&&feature!=OrbitFeature::ForestFogAltitude&&feature!=OrbitFeature::AudioTail&&feature!=OrbitFeature::SkyHour&&feature!=OrbitFeature::FlyHeight&&feature!=OrbitFeature::MicroFireflyRange&&feature!=OrbitFeature::MicroTailRange&&feature!=OrbitFeature::FireflySurfaceRadius&&feature!=OrbitFeature::FireflyFogRadius&&feature!=OrbitFeature::FireflySurfaceGain&&feature!=OrbitFeature::FireflyFogGain&&!(feature>=OrbitFeature::TreeReach&&feature<=OrbitFeature::FruitMax))||
             feature==OrbitFeature::Opacity||feature==OrbitFeature::Glitter||feature==OrbitFeature::WaveStrength;
         const int precision=percent?0:setting.step<.01f?3:setting.step<.1f?2:setting.step<1.f?1:0;
         display_.shellInfo[3]=PackOrbitText(fmt(display_.value,precision)+(percent?"%":(*entry->unit?std::string(" ")+entry->unit:"")));
@@ -1402,6 +1403,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                     if(feature==OrbitFeature::FirShare)target=std::min(target,1.f-atmosphere.spruceShare);
                     if(feature==OrbitFeature::SpruceShare)target=std::min(target,1.f-atmosphere.firShare);
                     target=std::clamp(target,setting.minimum,maximum);
+                    if(feature==OrbitFeature::TreeDensity)target=std::round(target);
                     if(target!=next)snapDirection_=direction;
                     if(target!=live){
                         live=target;profile_.Remember(feature,live,true);

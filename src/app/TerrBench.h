@@ -46,10 +46,7 @@ class TerrBenchPlantProducer {
     bool prepared_{};
     struct TreeModel {std::array<WorldObject,2> parts{};float radius{};std::array<float,64> lowRadius{};std::vector<XMFLOAT3> barkContact;};
     std::vector<TreeModel> trees_;
-    float firShare_{},spruceShare_{},fullness_{},bladeSize_{1.f},regression_{},curveX_{42.f},curveY_{1.f};
-    XMFLOAT3 recipeViewer_{};
-    float recipeReach_{112.f};
-    bool recipeViewValid_{};
+    float firShare_{},spruceShare_{};
     float minimum_{},maximum_{},density_{1.f};
     bool distributionDirty_{};
     float ScaleFor(uint32_t seed)const{
@@ -64,26 +61,6 @@ class TerrBenchPlantProducer {
         const float r=BotanicalVariation::Random(seed^0x53504543u);
         return firShare_>=1.f||r<firShare_?0u:firShare_+spruceShare_>=1.f||r<firShare_+spruceShare_?1u:2u;
     }
-    unsigned ModelFor(uint32_t seed,XMFLOAT3 pos)const{
-        const unsigned species=SpeciesFor(seed);
-        if(species!=2u||trees_.size()==3u||(fullness_==0.f&&bladeSize_==1.f))return species;
-        const float distance=std::hypot(pos.x-recipeViewer_.x,pos.z-recipeViewer_.z);
-        const float pivot=std::clamp(curveX_,1.f,recipeReach_-1.f);
-        const float x=std::clamp((distance-pivot)/(recipeReach_-pivot),0.f,1.f);
-        const float weight=distance<=pivot?std::lerp(1.f,curveY_,std::clamp(distance/pivot,0.f,1.f)):
-            curveY_*std::lerp(1.f-x,1.f-std::log1p(9.f*x)/std::log(10.f),regression_);
-        // Form choice is a stable property of the tree, never a camera LOD.
-        const float fullness=fullness_;
-        const float bladeSize=std::lerp(1.f,bladeSize_,std::clamp(weight,0.f,1.f));
-        const unsigned full=fullness>=1.f||(fullness>0.f&&BotanicalVariation::Random(seed^0x46554c4cu)<fullness)?1u:0u;
-        unsigned blade=0u;
-        while(blade+1u<BroadleafBladeSizes.size()&&bladeSize>=BroadleafBladeSizes[blade+1u])++blade;
-        if(blade+1u<BroadleafBladeSizes.size()){
-            const float mix=(bladeSize-BroadleafBladeSizes[blade])/(BroadleafBladeSizes[blade+1u]-BroadleafBladeSizes[blade]);
-            if(mix>0.f&&BotanicalVariation::Random(seed^0x424c4144u)<mix)++blade;
-        }
-        return BroadleafPaletteIndex(full,blade);
-    }
     std::optional<Specimen> TreeAt(const BuildingCampus& building,TerritorialCatalog::Cell c,unsigned ordinal)const{
         if(ordinal>1u)return {};
         const auto& cat=building.Territory();
@@ -92,7 +69,7 @@ class TerrBenchPlantProducer {
             if(density_<=1.f||(density_<2.f&&BotanicalVariation::Random(seed^0x44454e53u)>=density_-1.f))return {};
         }else if(!Includes(seed))return {};
         const auto pos=cat.Position(c,ordinal?0x54455253u:0x54455252u);
-        const unsigned species=ModelFor(seed,pos);
+        const unsigned species=SpeciesFor(seed);
         const float scale=ScaleFor(seed);
         if(!building.AllowsTree(pos,trees_[species].radius*scale))return {};
         if(ordinal){
@@ -131,17 +108,9 @@ class TerrBenchPlantProducer {
     }
 public:
     explicit TerrBenchPlantProducer(bool fruit):fruit_(fruit),minimum_(fruit?.4f:.35f),maximum_(fruit?2.2f:4.f){}
-    void SetDistribution(float lo,float hi,float density=1.f,float fir=0.f,float spruce=0.f,float fullness=0.f,float bladeSize=1.f,float regression=0.f,float curveX=42.f,float curveY=1.f){
-        if(lo==minimum_&&hi==maximum_&&density==density_&&fir==firShare_&&spruce==spruceShare_&&fullness==fullness_&&bladeSize==bladeSize_&&regression==regression_&&curveX==curveX_&&curveY==curveY_)return;
-        if(maximum_!=hi)woodPlanValid_=false;
-        minimum_=lo;maximum_=hi;density_=density;firShare_=fir;spruceShare_=spruce;fullness_=fullness;bladeSize_=bladeSize;regression_=regression;curveX_=curveX;curveY_=curveY;distributionDirty_=true;
-    }
-    bool SetRecipeView(XMFLOAT3 viewer,float reach,bool force){
-        const bool active=bladeSize_!=1.f;
-        if(recipeViewValid_&&reach==recipeReach_&&!force&&(!active||std::hypot(viewer.x-recipeViewer_.x,viewer.z-recipeViewer_.z)<2.f))return false;
-        recipeViewValid_=true;recipeViewer_=viewer;recipeReach_=reach;
-        if(active)distributionDirty_=true;
-        return active;
+    void SetDistribution(float lo,float hi,float density=1.f,float fir=0.f,float spruce=0.f){
+        if(lo==minimum_&&hi==maximum_&&density==density_&&fir==firShare_&&spruce==spruceShare_)return;
+        minimum_=lo;maximum_=hi;density_=density;firShare_=fir;spruceShare_=spruce;distributionDirty_=true;
     }
     void Prepare(SceneData& scene,bool contactSamples=false){
         if(fruit_){
@@ -212,7 +181,6 @@ public:
         float maxRadius=fruit_?0.f:trees_[2].radius*maximum_;
         if(!fruit_&&firShare_>0.f)maxRadius=std::max(maxRadius,trees_[0].radius*maximum_);
         if(!fruit_&&spruceShare_>0.f)maxRadius=std::max(maxRadius,trees_[1].radius*maximum_);
-        if(!fruit_&&(fullness_!=0.f||bladeSize_!=1.f))for(size_t i=3;i<trees_.size();++i)maxRadius=std::max(maxRadius,trees_[i].radius*maximum_);
         if(fruit_)for(const auto& model:fruitSources_)maxRadius=std::max(maxRadius,model.boundRadius*maximum_);
         const int reach=int(std::ceil((maxRadius+clearance)/float(TerritorialTileMeters)))+1;
         for(int z=-reach;z<=reach;++z)for(int x=-reach;x<=reach;++x){
@@ -410,19 +378,20 @@ class TerrBenchFlora {
     RenderContributions base_{};
     const AtmosphereSettings* atmosphere_{};
     struct FloraRecipe {
-        float treeReach{112.f},fruitReach{112.f},treeMin{.35f},treeMax{4.f},fruitMin{.4f},fruitMax{2.2f},treeDensity{1.f},fir{},spruce{},fruitDensity{1.f},fullness{},blade{1.f},regression{},curveX{42.f},curveY{1.f};
+        float treeReach{112.f},fruitReach{112.f},treeMin{.35f},treeMax{4.f},fruitMin{.4f},fruitMax{2.2f},treeDensity{1.f},fir{},spruce{},fruitDensity{1.f};
         bool operator==(const FloraRecipe&)const=default;
-        static FloraRecipe Read(const AtmosphereSettings& a){return {a.treeReach,a.fruitReach,a.treeMin,a.treeMax,a.fruitMin,a.fruitMax,a.treeDensity,a.firShare,a.spruceShare,a.fruitDensity,a.broadleafFullness,a.broadleafBladeSize,a.broadleafRegression,a.broadleafCurveX,a.broadleafCurveY};}
+        static FloraRecipe Read(const AtmosphereSettings& a){return {a.treeReach,a.fruitReach,a.treeMin,a.treeMax,a.fruitMin,a.fruitMax,std::clamp(std::round(a.treeDensity),1.f,5.f),a.firShare,a.spruceShare,a.fruitDensity};}
     };
     FloraRecipe applied_{},requested_{};
-    uint64_t changedAt_{},lastSpatial_{},floraRevision_{};
+    uint64_t changedAt_{},floraRevision_{};
     float altitudeReach_{};
     uint64_t altitudeShrinkAt_{};
     bool recipePublishing_{};
-    bool recipeInitialized_{},markPending_{},appliedMark_{};
+    bool markPending_{},appliedMark_{};
     unsigned floraStatus_{};
     void ApplyRecipe(const FloraRecipe& a){
-        broadleaf_.SetDistribution(a.treeMin,a.treeMax,a.treeDensity,a.fir,a.spruce,a.fullness,a.blade,a.regression,a.curveX,a.curveY);
+        // C1 native path only; C2 consumes the 1..5 population contract, not this CPU publisher.
+        broadleaf_.SetDistribution(a.treeMin,a.treeMax,1.f,a.fir,a.spruce);
         fruit_.SetDistribution(a.fruitMin,a.fruitMax,a.fruitDensity);
     }
     struct FlyTrack {
@@ -689,11 +658,6 @@ public:
                         uint64_t gpuRevision=0u,bool expectMg2=false){
         if(!atmosphere_){Update(world,building,viewer,FreeplayReach,true,true);return;}
         const auto now=GetTickCount64();
-        if(!recipeInitialized_){
-            recipeInitialized_=true;
-            broadleaf_.SetRecipeView(viewer,applied_.treeReach,true);
-            lastSpatial_=now;
-        }
         const auto desired=FloraRecipe::Read(*atmosphere_);
         if(desired!=requested_){requested_=desired;changedAt_=now;}
         const bool acknowledged=!recipePublishing_&&(!expectMg2||gpuRevision>=floraRevision_);
@@ -701,11 +665,7 @@ public:
         bool transaction=false;
         if(acknowledged&&requested_!=applied_&&now-changedAt_>=1000u){
             applied_=requested_;ApplyRecipe(applied_);
-            broadleaf_.SetRecipeView(viewer,applied_.treeReach,true);
-            lastSpatial_=now;transaction=true;markPending_=true;
-        }else if(acknowledged&&requested_==applied_&&now-lastSpatial_>=1000u&&viewer.y-atmosphere_->center.y<=30.f&&!broadleaf_.SpatialPending()){
-            lastSpatial_=now;
-            transaction=broadleaf_.SetRecipeView(viewer,applied_.treeReach,false);
+            transaction=true;markPending_=true;
         }
         static_assert(ForestAltitudeCurve::MaxRadius==TerritorialCatalog::Side);
         const float altitude=std::max(0.f,viewer.y-atmosphere_->center.y);
@@ -725,8 +685,8 @@ public:
             recipePublishing_=false;
             world.SetFloraRevision(++floraRevision_);
             char line[192];
-            std::snprintf(line,sizeof(line),"flora_recipe revision=%llu reach=%.1f fullness=%.3f blade=%.3f regression=%.3f\r\n",
-                static_cast<unsigned long long>(floraRevision_),double(applied_.treeReach),double(applied_.fullness),double(applied_.blade),double(applied_.regression));
+            std::snprintf(line,sizeof(line),"flora_recipe revision=%llu reach=%.1f\r\n",
+                static_cast<unsigned long long>(floraRevision_),double(applied_.treeReach));
             DiagnosticLine(line);
         }
         floraStatus_=requested_!=applied_?(acknowledged?1u:2u):((recipePublishing_||broadleaf_.SpatialPending()||(expectMg2&&(transaction||!acknowledged)))?2u:3u);
