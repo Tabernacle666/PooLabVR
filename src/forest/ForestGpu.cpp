@@ -149,10 +149,9 @@ Publication GpuForest::Publish(ID3D12CommandQueue* queue,ID3D12GraphicsCommandLi
     // EnsureBacking reserves the worst-case sum of all pending groups.
     const auto backed=arena_.EnsureBacking(device_,queue,highWater,residency_.Pending(),acceleration_);
     const AllocatorPipeline allocator{allocator_.root.Get(),allocator_.pso[0].Get()};
-    if(cutChanged_){out.forceClassification=true;cutChanged_=false;}
+    cutChanged_=false; // Raw hit eligibility alone is not a PTLAS invalidation.
     if(!removed.empty()){
         out.uploads.push_back(RecordClasRelease(device_,l,catalog_,removed,Clas(),allocator,backed));
-        out.forceClassification=true;
     }
     const auto& pending=residency_.Pending();
     if(!pending.empty()){
@@ -170,7 +169,6 @@ Publication GpuForest::Publish(ID3D12CommandQueue* queue,ID3D12GraphicsCommandLi
             auto uploads=RecordClasBatch(device_,l,catalog_,cuts_,acceleration_,batch,Clas(),allocator,backed);
             out.uploads.insert(out.uploads.end(),std::make_move_iterator(uploads.begin()),std::make_move_iterator(uploads.end()));
         }
-        out.forceClassification=true;
     }
     auto meta=cuts_.Metadata();
     for(uint32_t i=0;i<sharedBlas_.size();++i){
@@ -188,11 +186,18 @@ Publication GpuForest::Publish(ID3D12CommandQueue* queue,ID3D12GraphicsCommandLi
         meta[cuts_.models.size()*2+i][1]=1;
     }
     for(const auto& m:cuts_.models)Check(sharedBlas_[m.first]&&meta[cuts_.models.size()*2+m.first][1],"forest persistent BLAS unavailable");
-    // A changed cone eligibility can disable a cached cut without changing
-    // its allocation. Republish metadata and force the partition classifier.
-    if(residency_.Dirty()||!changed.empty())out.forceClassification=true;
-    State(l,resident_.Get(),Read,Dst);Copy(device_,l,out,resident_.Get(),0,table.data(),table.size()*sizeof(ResidentGroup));State(l,resident_.Get(),Dst,Read);
-    State(l,metadata_.Get(),Read,Dst);Copy(device_,l,out,metadata_.Get(),0,meta.data(),meta.size()*sizeof(meta.front()));State(l,metadata_.Get(),Dst,Read);
+    // As in Vulkan, reclassify cached partitions only when their usable
+    // BLAS catalogue changes. Address replacement above also invalidates
+    // assignments, even when the new metadata is byte-for-byte identical.
+    // A change in raw hit demand or unused CLAS residency is not sufficient.
+    if(residency_.Dirty()){
+        State(l,resident_.Get(),Read,Dst);Copy(device_,l,out,resident_.Get(),0,table.data(),table.size()*sizeof(ResidentGroup));State(l,resident_.Get(),Dst,Read);
+    }
+    if(meta!=publishedBlasMetadata_){
+        out.forceClassification=true;
+        State(l,metadata_.Get(),Read,Dst);Copy(device_,l,out,metadata_.Get(),0,meta.data(),meta.size()*sizeof(meta.front()));State(l,metadata_.Get(),Dst,Read);
+        publishedBlasMetadata_=std::move(meta);
+    }
     residency_.Published();return out;
 }
 void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& supplied,Publication& p){

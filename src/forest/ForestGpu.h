@@ -44,6 +44,7 @@ class GpuForest {
     PtlasPlan ptlas_;
     SparseClasArena arena_;
     std::vector<uint32_t> hitCut_;
+    std::vector<std::array<uint32_t,4>> publishedBlasMetadata_;
     std::vector<uint8_t> loaded_;
     std::vector<ComPtr<ID3D12Resource>> sharedBlas_;
     ComputePasses allocator_,select_,assign_,hit_;
