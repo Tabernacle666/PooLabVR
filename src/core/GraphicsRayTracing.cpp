@@ -22,12 +22,6 @@ namespace OASIS {
         }
     }
 
-            uint32_t Best(uint32_t count)const{
-                const auto it=bySize.lower_bound({count,0u});
-                return it==bySize.end()?Invalid:it->second;
-            }
-        };
-    }
 
     D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO Graphics::Impl::PtlasPrebuild(uint32_t capacity){
         auto input=PtlasInputs(capacity);
