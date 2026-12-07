@@ -194,7 +194,7 @@ float Halton(uint32_t index,uint32_t base){
                 return false;
             });
         }
-        const bool coreSceneWork=snapshotVisible||
+        const bool coreSceneWork=bool(continentalForest)||snapshotVisible||
             (!sphereProxy&&(f.cpuCount!=0||!meshDomain->Bindings().empty()));
         const bool proxyOnly=sphereProxy&&!coreSceneWork;
         const auto timingPath=coreSceneWork?TimingPath::Native:TimingPath::Sky;
@@ -578,7 +578,7 @@ float Halton(uint32_t index,uint32_t base){
         const bool splitDepth=coreSceneWork&&f.cpuCount&&passPlan.occlusion&&!depthBaselineRequested;
         // D6 is deliberately opt-in: unknown GPU consumers, live cuts and MSAA
         // retain the complete depth-before-color contract.
-        const bool hybridDepth=splitDepth&&depthHybridRequested&&prismProfile!=6u&&MsaaSamples==1u&&
+        const bool hybridDepth=!continentalForest&&splitDepth&&depthHybridRequested&&prismProfile!=6u&&MsaaSamples==1u&&
             !cutWorkSubmitted&&!writableSceneMeshes&&externalDomains.empty()&&
             f.instanceCount==f.cpuCount&&meshDomain->Bindings().empty();
         const uint32_t solarOutput=uint32_t(frameNumber&1u),solarPrevious=solarOutput^1u;
@@ -1041,6 +1041,29 @@ float Halton(uint32_t index,uint32_t base){
             c.cutRaster={Physical(cutCacheStateSRV),
                 Physical(cutCacheBlockSRVs[0]),Physical(cutCacheBlockSRVs[1]),
                 Physical(cutCachePoolSRV)};
+        }
+        const bool drawContinental=coreSceneWork&&bool(continentalForest);
+        Forest::ForestRayFrame continentalRay{};
+        if(drawContinental){
+            continentalForest->CollectFrame(f.continentalWork);
+            for(uint32_t eye=0;eye<2;++eye){
+                const uint32_t source=std::min(eye,xr.viewCount-1);
+                std::memcpy(continentalRay.vp[eye],&c.vp[source],64);
+                std::memcpy(continentalRay.inverseVP[eye],&c.inverseVP[source],64);
+                const auto& fov=xr.fov[source];
+                const float scale=std::max(float(renderWidth)/std::max(.01f,std::tan(fov.angleRight)-std::tan(fov.angleLeft)),
+                    float(renderHeight)/std::max(.01f,std::tan(fov.angleUp)-std::tan(fov.angleDown)));
+                continentalRay.eyes[eye][0]=c.eye[source].x;continentalRay.eyes[eye][1]=c.eye[source].y;
+                continentalRay.eyes[eye][2]=c.eye[source].z;continentalRay.eyes[eye][3]=scale;
+            }
+            continentalRay.dimensions[0]=renderWidth;continentalRay.dimensions[1]=renderHeight;
+            continentalRay.dimensions[2]=xr.viewCount;continentalRay.dimensions[3]=uint32_t(frameNumber+1);
+            continentalRay.params[0]=2.f;continentalRay.params[2]=xr.input.SceneFarZ();
+            continentalRay.sunPosition[0]=c.solarSun.x;continentalRay.sunPosition[1]=c.solarSun.y;
+            continentalRay.sunPosition[2]=c.solarSun.z;continentalRay.sunPosition[3]=daylight>.5f?1.f:0.f;
+            continentalRay.illumination[0]=f.globalSun.colorPower.x;continentalRay.illumination[1]=f.globalSun.colorPower.y;
+            continentalRay.illumination[2]=f.globalSun.colorPower.z;continentalRay.illumination[3]=skyAmbient;
+            continentalForest->PrepareFrame(f.continentalWork,continentalRay);
         }
         frameGraph.BeginFrame();f.queueFences={};uint32_t params[4]{};
         auto dispatchScene64=[](ID3D12GraphicsCommandList7* list,uint32_t count){
@@ -1789,6 +1812,15 @@ float Halton(uint32_t index,uint32_t base){
                 l->SetGraphicsRoot32BitConstants(1,4,params,0);
                 l->SetGraphicsRoot32BitConstant(1,0,4);
                 if(f.instanceCount>f.cpuCount)l->ExecuteIndirect(indirect.Get(),f.instanceCount-f.cpuCount,f.publishedVisibility.depthArguments.Get(),0,f.publishedVisibility.depthCount.Get(),0);
+                if(drawContinental){
+                    continentalForest->BeginFrame(direct.queue.Get(),l,f.continentalWork,continentalRay);
+                    if(shadingRateImage)l->RSSetShadingRateImage(nullptr);
+                    l->RSSetShadingRate(D3D12_SHADING_RATE_1X1,nullptr);
+                    continentalForest->BindRay(l,f.continentalWork,continentalRayRoot.Get(),materials.Get(),Gpu(Physical(continentalNvUAV)));
+                    l->SetPipelineState(continentalRayPSO[solarSamplesActive?1:0].Get());
+                    l->DrawInstanced(3,1,0,0);
+                    D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;l->ResourceBarrier(1,&b);
+                }
             });
             useCutMesh(depthNode);
             if(f.instanceCount>f.cpuCount)useBuffer(depthNode,f.hotMeshes.Get(),GraphMode::Read,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
@@ -2298,6 +2330,15 @@ float Halton(uint32_t index,uint32_t base){
                         l->SetGraphicsRoot32BitConstant(1,0,4);
                     }
                     if(shadingRateImage)l->RSSetShadingRateImage(nullptr);
+                    if(drawContinental){
+                        l->RSSetShadingRate(D3D12_SHADING_RATE_1X1,nullptr);
+                        continentalForest->BindRay(l,f.continentalWork,continentalRayRoot.Get(),materials.Get(),Gpu(Physical(continentalNvUAV)));
+                        l->SetPipelineState(continentalRayPSO[passPlan.reflections?3:2].Get());
+                        l->DrawInstanced(3,1,0,0);
+                        continentalForest->FinishFrame(l,f.continentalWork);
+                        Bind(l,f,true);l->SetGraphicsRoot32BitConstants(1,4,params,0);
+                        l->SetGraphicsRoot32BitConstant(1,0,4);
+                    }
                     if(prismProfile!=6u&&f.transparentCount){
                         timeDirectPass(l,DirectGpuPass::Transparent);
                         l->SetPipelineState((passPlan.reflections?
@@ -2312,6 +2353,7 @@ float Halton(uint32_t index,uint32_t base){
                     timeDirectPass(l,DirectGpuPass::OpaqueTail,true);
                 });
             frameGraph.Dependency(opaqueTileNode,opaqueTailNode);
+            if(drawContinental)frameGraph.Dependency(depthNode,opaqueTailNode);
             if(sampleForest){
                 const auto countNode=frameGraph.AddPass("Forest.DrawCount",GraphQueue::Direct,63,
                     [&,cpuOpaqueCount](const CompiledNode&,ID3D12GraphicsCommandList7* l){

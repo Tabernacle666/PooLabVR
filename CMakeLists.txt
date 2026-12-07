@@ -197,7 +197,7 @@ function(shader source entry profile)
     endif()
     add_custom_command(OUTPUT "${output}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${SHADER_DIR}"
-        COMMAND "${DXC_EXE}" -E ${entry} -T ${profile} -HV 2021 -D OASIS_MSAA_SAMPLES=${OASIS_MSAA_SAMPLES} ${material_define} -O3 -Zpr -Qstrip_debug -Qstrip_reflect -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders" -Fo "${output}" "${shader_source}"
+        COMMAND "${DXC_EXE}" -E ${entry} -T ${profile} -HV 2021 -D OASIS_MSAA_SAMPLES=${OASIS_MSAA_SAMPLES} ${material_define} -O3 -Zpr -Qstrip_debug -Qstrip_reflect -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders" -I "${nvapi_SOURCE_DIR}" -Fo "${output}" "${shader_source}"
         DEPENDS "${shader_source}" ${shader_deps} VERBATIM)
     set(SHADER_OUTPUTS ${SHADER_OUTPUTS} "${output}" PARENT_SCOPE)
 endfunction()
@@ -208,6 +208,23 @@ shader(mg2_select.hlsl Mg2SelectDispatch cs_6_6)
 shader(mg2_select.hlsl Mg2SelectMain cs_6_6)
 shader(mg2_select.hlsl Mg2SelectClear cs_6_6)
 shader(mg2_select.hlsl Mg2SelectCompact cs_6_6)
+shader(forest_select.hlsl ForestClear cs_6_6)
+shader(forest_select.hlsl ForestPartitionSetup cs_6_6)
+shader(forest_select.hlsl ForestDispatchShape cs_6_6)
+shader(forest_select.hlsl ForestSelect cs_6_6)
+shader(forest_select.hlsl ForestPartitionAggregate cs_6_6)
+shader(forest_clas_allocate.hlsl ForestClasAllocate cs_6_6)
+shader(forest_ptlas.hlsl ForestPtlasReset cs_6_6)
+shader(forest_ptlas.hlsl ForestAssignBlas cs_6_6)
+shader(forest_ptlas.hlsl ForestPtlasFinalize cs_6_6)
+shader(forest_hits.hlsl ForestHitClear cs_6_6)
+shader(forest_hits.hlsl ForestHitPropagate cs_6_6)
+shader(forest_hits.hlsl ForestHitResolve cs_6_6)
+shader(forest_ray.hlsl ForestRayVS vs_6_6)
+shader(forest_ray.hlsl ForestRayDepth ps_6_6)
+shader(forest_ray.hlsl ForestRaySolarDepth ps_6_6)
+shader(forest_ray.hlsl ForestRayColor ps_6_6)
+shader(forest_ray.hlsl ForestRayColorReflect ps_6_6)
 # The shipping NVAPI path can use SM 6.9 ray flags without changing the
 # material, reflection or exact reference shaders. Keep the native CLAS
 # preview on its existing pipeline opt-in until its compiler path is validated.
@@ -417,7 +434,7 @@ add_library(Core STATIC
     src/core/Assets.cpp src/core/PhysicalMaterials.cpp src/core/SpectacleGeometry.cpp src/core/LaserSweep.cpp src/core/Jobs.cpp
     src/core/GpuMemory.cpp src/core/GpuSceneCache.cpp src/core/GpuRayScene.cpp src/core/WorldRegistry.cpp
     src/core/Animation.cpp )
-target_sources(Core PRIVATE src/core/GraphicsMg2Forest.cpp src/core/Mg2Pages.cpp src/core/GraphicsFoliageOmm.cpp)
+target_sources(Core PRIVATE src/core/GraphicsMg2Forest.cpp src/core/Mg2Pages.cpp src/core/GraphicsFoliageOmm.cpp src/forest/ForestCatalog.cpp src/forest/ForestCuts.cpp src/forest/ForestAcceleration.cpp src/forest/ForestPtlas.cpp src/forest/ForestGpu.cpp)
 target_compile_definitions(Core PRIVATE OASIS_AGILITY_SDK=${_agility_sdk}
     OASIS_MG2_PREVIEW=$<BOOL:${OASIS_MG2_PREVIEW}>)
 target_include_directories(Core PRIVATE "${meshoptimizer_SOURCE_DIR}/demo" "${nvapi_SOURCE_DIR}")
@@ -440,7 +457,7 @@ FetchContent_MakeAvailable(oasis_json)
 target_link_libraries(Core PRIVATE nlohmann_json::nlohmann_json)
 add_executable(OASIS WIN32
     src/core/building/BuildingPlan.cpp src/core/building/BuildingGeometry.cpp src/app/BuildingSession.cpp src/app/ArchitecturalAggregate.cpp
-    src/app/main.cpp src/app/AppSession.cpp src/app/Mg2Catalog.cpp src/app/Mg2Runtime.cpp src/app/OrganicForest.cpp src/app/VrInputMapping.cpp src/app/OrbitTool.cpp src/app/Feedback.cpp src/app/FeedbackProfiles.cpp src/app/MaterialProfiles.cpp src/app/AudioClip.cpp  
+    src/app/main.cpp src/app/AppSession.cpp src/app/Mg2Catalog.cpp src/app/Mg2Runtime.cpp src/app/OrganicForest.cpp src/app/ForestPopulation.cpp src/app/VrInputMapping.cpp src/app/OrbitTool.cpp src/app/Feedback.cpp src/app/FeedbackProfiles.cpp src/app/MaterialProfiles.cpp src/app/AudioClip.cpp  
     src/app/VehicleEngineDsp.cpp src/app/VehicleEngineAudio.cpp
     src/app/ShuttlePilot.cpp src/app/ShuttleVisuals.cpp src/app/ShuttleWake.cpp src/app/ShuttleAudio.cpp src/core/shuttle/PropulsionVaisseau.cpp
     src/app/DesktopInput.h src/app/DesktopOutput.h)

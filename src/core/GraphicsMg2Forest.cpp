@@ -741,7 +741,77 @@ void Graphics::Impl::ConfigureForest(const SceneData& assets){
     forestStatus.capability="disponible";
 }
 
+void Graphics::Impl::ConfigureContinentalForest(const SceneData& assets){
+    if(!assets.forestPopulation)return;
+    static const NvapiSession nvapi;
+    if(nvapi.status!=NVAPI_OK)Fail("Continental forest requires NVAPI");
+    NVAPI_D3D12_RAYTRACING_CLUSTER_OPERATIONS_CAPS cluster{};
+    NVAPI_D3D12_RAYTRACING_PARTITIONED_TLAS_CAPS ptlas{};
+    if(NvAPI_D3D12_GetRaytracingCaps(device.Get(),NVAPI_D3D12_RAYTRACING_CAPS_TYPE_CLUSTER_OPERATIONS,&cluster,sizeof(cluster))!=NVAPI_OK||
+       !(cluster&NVAPI_D3D12_RAYTRACING_CLUSTER_OPERATIONS_CAP_STANDARD)||
+       NvAPI_D3D12_GetRaytracingCaps(device.Get(),NVAPI_D3D12_RAYTRACING_CAPS_TYPE_PARTITIONED_TLAS,&ptlas,sizeof(ptlas))!=NVAPI_OK||
+       !(ptlas&NVAPI_D3D12_RAYTRACING_PARTITIONED_TLAS_CAP_STANDARD))Fail("Continental forest requires hardware CLAS and PTLAS");
+    if(NvapiClusterPipelines(device.Get(),true)!=NVAPI_OK)Fail("Continental forest cluster pipeline support");
+    continentalForest=std::make_unique<Forest::GpuForest>();
+    startup.Reset();
+    auto publication=continentalForest->Initialize(device.Get(),direct.queue.Get(),startup.list.Get(),assets,
+        *assets.forestPopulation,[this](const wchar_t* name){return Shader(name);});
+    startup.Submit(direct);WaitStartup(direct); // startup only, no render-frame wait
+    Hr(device->GetDeviceRemovedReason(),"continental forest initial residency");
+    const auto& pop=continentalForest->PopulationData();const auto& cat=continentalForest->Source();
+    char line[320];std::snprintf(line,sizeof(line),"continental_forest cells=1000000 density=1 instances=%zu partitions=%zu models=%u groups=%zu clusters=%zu\r\n",pop.instances.size(),pop.partitions.size(),cat.modelCount,cat.groups.size(),cat.clusters.size());DiagnosticLine(line);
+}
+
+void Graphics::Impl::ContinentalPipelines(const D3D12_VIEW_INSTANCING_DESC& views){
+    if(!continentalForest)return;
+    if(!continentalRayRoot){
+        std::array<D3D12_ROOT_PARAMETER1,14> params{};
+        for(uint32_t i=0;i<10;++i){params[i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;params[i].Descriptor.ShaderRegister=i;}
+        for(uint32_t i=0;i<2;++i){params[10+i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;params[10+i].Descriptor.ShaderRegister=i;}
+        params[12].ParameterType=D3D12_ROOT_PARAMETER_TYPE_CBV;params[12].Descriptor.ShaderRegister=0;
+        D3D12_DESCRIPTOR_RANGE1 range{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,1,7,15,D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE,0};
+        params[13].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;params[13].DescriptorTable={1,&range};
+        D3D12_VERSIONED_ROOT_SIGNATURE_DESC desc{};desc.Version=D3D_ROOT_SIGNATURE_VERSION_1_1;
+        desc.Desc_1_1.NumParameters=UINT(params.size());desc.Desc_1_1.pParameters=params.data();
+        desc.Desc_1_1.Flags=D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED|D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED;
+        for(auto& param:params)if(param.ParameterType==D3D12_ROOT_PARAMETER_TYPE_SRV||param.ParameterType==D3D12_ROOT_PARAMETER_TYPE_UAV)
+            param.Descriptor.Flags=D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE;
+        ComPtr<ID3DBlob> blob,error;Hr(D3D12SerializeVersionedRootSignature(&desc,&blob,&error),"forest ray root signature");
+        Hr(device->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&continentalRayRoot)),"forest ray root");
+        continentalNvUAV=descriptorAllocator.Allocate();
+        D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};uav.ViewDimension=D3D12_UAV_DIMENSION_BUFFER;uav.Buffer.NumElements=1;uav.Buffer.StructureByteStride=256;
+        device->CreateUnorderedAccessView(nullptr,nullptr,&uav,Cpu(Physical(continentalNvUAV)));
+    }
+    const auto vs=Shader(L"ForestRayVS");
+    const wchar_t* names[]{L"ForestRayDepth",L"ForestRaySolarDepth",L"ForestRayColor",L"ForestRayColorReflect"};
+    PresentPipeline p{};p.root.data=continentalRayRoot.Get();p.vs.data={vs.data(),vs.size()};
+    p.mask.data=UINT_MAX;p.raster.data.FillMode=D3D12_FILL_MODE_SOLID;p.raster.data.CullMode=D3D12_CULL_MODE_NONE;
+    p.raster.data.DepthClipEnable=TRUE;p.raster.data.MultisampleEnable=MsaaSamples>1;
+    p.depth.data.DepthEnable=TRUE;p.topology.data=D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;p.depthFormat.data=DXGI_FORMAT_D32_FLOAT;
+    p.samples.data={MsaaSamples,0};p.views.data=views;
+    for(auto& b:p.blend.data.RenderTarget){b.SrcBlend=D3D12_BLEND_ONE;b.DestBlend=D3D12_BLEND_ZERO;b.BlendOp=D3D12_BLEND_OP_ADD;
+        b.SrcBlendAlpha=D3D12_BLEND_ONE;b.DestBlendAlpha=D3D12_BLEND_ZERO;b.BlendOpAlpha=D3D12_BLEND_OP_ADD;
+        b.LogicOp=D3D12_LOGIC_OP_NOOP;b.RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_ALL;}
+    if(NvAPI_D3D12_SetNvShaderExtnSlotSpaceLocalThread(device.Get(),7,15)!=NVAPI_OK)Fail("forest cluster shader extension slot");
+    for(uint32_t i=0;i<4;++i){
+        if(i==1&&MsaaSamples>1){continentalRayPSO[i].Reset();continue;}
+        auto ps=Shader(names[i]);p.ps.data={ps.data(),ps.size()};
+        p.depth.data.DepthWriteMask=i<2?D3D12_DEPTH_WRITE_MASK_ALL:D3D12_DEPTH_WRITE_MASK_ZERO;
+        p.depth.data.DepthFunc=i<2?D3D12_COMPARISON_FUNC_GREATER_EQUAL:D3D12_COMPARISON_FUNC_EQUAL;
+        p.formats.data={};p.formats.data.NumRenderTargets=i==0?0:i==3?2:1;
+        p.formats.data.RTFormats[0]=i==1?DXGI_FORMAT_R32G32_UINT:DXGI_FORMAT_R16G16B16A16_FLOAT;
+        if(i==3)p.formats.data.RTFormats[1]=DXGI_FORMAT_R16G16B16A16_FLOAT;
+        D3D12_PIPELINE_STATE_STREAM_DESC desc{sizeof(p),&p};
+        Hr(device->CreatePipelineState(&desc,IID_PPV_ARGS(&continentalRayPSO[i])),"forest ray pipeline");
+    }
+    if(NvAPI_D3D12_SetNvShaderExtnSlotSpaceLocalThread(device.Get(),UINT_MAX,0)!=NVAPI_OK)Fail("forest shader extension reset");
+}
 void Graphics::Impl::ResetForest(){
+    // The scene teardown callers have drained all render queues.
+    for(auto& f:frames)f.continentalWork={};
+    for(auto& p:continentalRayPSO)p.Reset();continentalRayRoot.Reset();
+    if(continentalNvUAV.Valid())ReleaseDescriptor(continentalNvUAV);
+    const bool hadContinental=bool(continentalForest);continentalForest.reset();
     partitionedTlas=false;
     // A pending bake still reads the scene's immutable asset geometry. Never
     // release a scene while the worker might dereference it.
@@ -815,7 +885,7 @@ void Graphics::Impl::ResetForest(){
     forestSelection.eyeMotion={};
     forestShadowUsesMg2=false;
     forestRadius=0.f;
-    if(forestStatus.configured==Mg2RayBackend::Nvapi)NvapiClusterPipelines(device.Get(),false);
+    if(hadContinental||forestStatus.configured==Mg2RayBackend::Nvapi)NvapiClusterPipelines(device.Get(),false);
     forestStatus={};
     forestBuildQueries.Reset();
     forestTimestampHz=0;

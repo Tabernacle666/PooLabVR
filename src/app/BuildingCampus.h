@@ -14,6 +14,7 @@ class BuildingCampus {
     std::array<std::unique_ptr<BuildingSession>,5> letters_;
     WorldRegistry* world_{};
     bool benchCampusEnabled_{true};
+    bool forestReception_{};
     BuildingSession* walking_{};
     // V03: nominal eye-height point of the simulated collision body, not the HMD.
     std::optional<XMFLOAT3> vrBodyReference_;
@@ -66,19 +67,22 @@ public:
         }
         fixedTerrainCenter_=XMFLOAT3{(lx+rx)*.5f,0,(lz+rz)*.5f};
         if(mg2Review){
-            // Reference point is the actual O rooftop spawn, 150m inside the
-            // west edge. Every following distance is horizontal from it.
-            const XMFLOAT3 anchor{fixedTerrainCenter_->x-4850.f,0.f,fixedTerrainCenter_->z};
-            constexpr std::array<float,5> distances{0.f,500.f,1000.f,3000.f,7000.f};
-            constexpr std::array<float,5> angles{0.f,-.18f,.19f,-.10f,.10f};
+            // C2 reception layout: creator requested O near the west edge,
+            // four letters 450 m inside the four corners. No survey towers.
+            constexpr float edge=4550.f;
+            constexpr std::array<XMFLOAT2,5> centers{{{-edge,0},{-edge,edge},{edge,edge},{edge,-edge},{-edge,-edge}}};
+            constexpr std::array<float,5> yaws{{-XM_PIDIV2,-XM_PIDIV4,XM_PIDIV4,3.f*XM_PIDIV4,-3.f*XM_PIDIV4}};
             for(size_t i=0;i<letters_.size();++i){
                 auto& letter=*letters_[i];const auto& d=letter.Definition();
-                const float x=anchor.x+distances[i]*std::cos(angles[i]);
-                const float z=anchor.z+distances[i]*std::sin(angles[i]);
-                const float ox=i?d.width*d.xScale*.5f*OasisSceneUnitsPerMeter:8.f*OasisSceneUnitsPerMeter;
-                const float oz=i?d.depth*.5f*OasisSceneUnitsPerMeter:2.25f*OasisSceneUnitsPerMeter;
-                letter.SetPlacement({x-ox,d.origin.y,z-oz},0.f);
+                const float hx=d.width*d.xScale*.5f*OasisSceneUnitsPerMeter,hz=d.depth*.5f*OasisSceneUnitsPerMeter;
+                const float c=std::cos(yaws[i]),s=std::sin(yaws[i]);
+                const float x=fixedTerrainCenter_->x+centers[i].x,z=fixedTerrainCenter_->z+centers[i].y;
+                letter.SetPlacement({x-c*hx-s*hz,d.origin.y,z+s*hx-c*hz},yaws[i]);
+                char line[160];std::snprintf(line,sizeof(line),"forest_reception glyph=%c relative_center=%.1f,%.1f\r\n",d.letter,centers[i].x,centers[i].y);DiagnosticLine(line);
             }
+            // Vulkan reserved a 6 m circle around its standing spawn.
+            const auto p=MasterFacadePoint(25.f,false);
+            masterClearances_[0]={p.x,p.y,p.z,6.f};
             return;
         }
         constexpr uint64_t seed=0x4f41534953504154ull;
@@ -163,6 +167,108 @@ public:
     void SetGround(std::span<const TerrainTriangle> ground){
         ground_.Set(ground);
         for(const auto& letter:letters_)letter->SetGround(ground_);
+    }
+    // Exterior surface recipe copied from Vulkan 6df25a1e6c: AppendCampus.
+    // No rooms, furniture, aviation masts, CPU room streaming or architecture
+    // CLOD worker in the forest reception. Native static opaque meshlets only.
+    void InstallForestReception(SceneData& scene,WorldRegistry& world){
+        forestReception_=true;world_=&world;benchCampusEnabled_=true;
+        terrain_.Install(scene,world);
+        ground_.SetExtension(&terrain_,[](const void* context,XMFLOAT3 p){
+            return static_cast<const PermanentTerrain*>(context)->Height(p);
+        });
+        ground_.ResetCraters();lights_.clear();scene.buildingOcclusionBoxes.clear();
+        const XMFLOAT4 metal{.13f,.16f,.19f,1.f},concrete{.34f,.34f,.32f,1.f},glass{.12f,.19f,.21f,1.f};
+        const std::array<XMFLOAT4,3> colors{metal,concrete,glass};
+        const auto materialBase=uint32_t(scene.materials.size());
+        for(auto color:colors){
+            AssetMaterial m{};m.colorRoughness={color.x,color.y,color.z,.85f};m.doubleSided=1;
+            scene.materials.push_back(m);scene.materialNames.emplace_back("Vulkan campus exterior");
+        }
+        uint64_t triangleCount=0;
+        for(size_t index=0;index<letters_.size();++index){
+            const auto& letter=*letters_[index];const auto& d=letter.Definition();
+            const auto origin=letter.PlacementOrigin();
+            struct Quad {std::array<XMFLOAT3,4> points;XMFLOAT3 normal;};
+            std::array<std::vector<Quad>,3> quads;
+            auto quad=[&](XMFLOAT3 a,XMFLOAT3 b,XMFLOAT3 c,XMFLOAT3 e,XMFLOAT3 normal,XMFLOAT4 color,XMFLOAT3 emission={}){
+                const uint32_t material=color.x==metal.x?0u:color.x==concrete.x?1u:2u;
+                Quad q{};const std::array<XMFLOAT3,4> points{a,b,c,e};
+                for(size_t i=0;i<4;++i)q.points[i]=Sub(letter.Scene({points[i].x,points[i].y,points[i].z}),origin);
+                q.normal=letter.PlaceDirection(normal);quads[material].push_back(q);
+            };
+        auto horizontal=[&](float left,float right,float y,float front,float back,float normal){
+            if(left>=right)return;
+            quad({left,y,front},{right,y,front},{right,y,back},{left,y,back},{0,normal,0},concrete);
+        };
+        auto exposed=[&](auto band,const auto& covered,float y,float normal){
+            float x=band.left;
+            for(const auto cover:covered){
+                if(cover.left>=cover.right)continue;
+                horizontal(x,std::min(band.right,cover.left),y,0.f,d.depth,normal);
+                x=std::max(x,cover.right);
+            }
+            horizontal(x,band.right,y,0.f,d.depth,normal);
+        };
+        const float bay=d.letter=='I'?3.25f:d.letter=='A'?2.70f:2.25f;
+        for(int floor=0;floor<d.floors;++floor){
+            const float low=d.Elevation(floor),high=d.Elevation(floor+1);
+            const auto above=Buildings::GlyphBands(d,floor+1),below=Buildings::GlyphBands(d,floor-1);
+            for(const auto band:Buildings::GlyphBands(d,floor)){
+                const float left=band.left,right=band.right;
+                if(left>=right)continue;
+                exposed(band,above,high,1.f);
+                if(floor)exposed(band,below,low,-1.f);
+                quad({left,low,0},{left,low,d.depth},{left,high,d.depth},{left,high,0},{-1,0,0},metal);
+                quad({right,low,0},{right,low,d.depth},{right,high,d.depth},{right,high,0},{1,0,0},metal);
+                for(unsigned face=0;face<2;++face){
+                    const float z=face?d.depth:0.f;
+                    const XMFLOAT3 normal{0,0,face?1.f:-1.f};
+                    auto panel=[&](float l,float r,float y0,float y1,XMFLOAT4 color,XMFLOAT3 emissive={}){
+                        if(l>=r)return;
+                        quad({l,y0,z},{r,y0,z},{r,y1,z},{l,y1,z},normal,color,emissive);
+                    };
+                    const bool storefront=floor==0&&face==0;
+                    const float sill=low+(storefront?.22f:.82f),lintel=low+(storefront?2.72f:2.38f);
+                    panel(left,right,low,sill,metal);
+                    panel(left,right,lintel,high-.23f,metal);
+                    panel(left,right,high-.23f,high,concrete);
+                    const float stride=storefront?3.65f:bay;
+                    for(unsigned col=0;left+col*stride<right-.01f;++col){
+                        const float start=left+col*stride,end=std::min(right,start+stride);
+                        const float mullion=std::min(end,start+.10f);
+                        panel(start,mullion,sill,lintel,metal);
+                        const bool lit=false;
+                        panel(mullion,end,sill,lintel,glass,lit?XMFLOAT3{.39f,.30f,.18f}:XMFLOAT3{});
+                    }
+                }
+            }
+        }
+        if(d.letter=='O'){
+            const float y=d.Elevation(15);
+            horizontal(11.3467f,22.4033f,y,4.02f,6.02f,1.f);
+            horizontal(11.3467f,22.4033f,y-.23f,4.02f,6.02f,-1.f);
+        }
+
+            for(uint32_t material=0;material<3;++material){
+                if(quads[material].empty())continue;
+                auto& mesh=scene.meshes;MeshRange range{};
+                range.firstVertex=uint32_t(mesh.vertices.size());range.firstIndex=uint32_t(mesh.indices.size());range.firstMeshlet=uint32_t(mesh.meshlets.size());
+                for(const auto& q:quads[material]){
+                    const auto base=uint32_t(mesh.vertices.size());
+                    for(const auto& p:q.points)mesh.vertices.push_back({p,q.normal,{}});
+                    mesh.indices.insert(mesh.indices.end(),{base,base+1,base+2,base,base+2,base+3});
+                }
+                FinishRange(mesh,range);
+                RenderObject o{};o.current.p=origin;o.previous=o.current;o.mesh=uint32_t(mesh.ranges.size());
+                o.material=materialBase+material;o.id=0x61000000u+uint32_t(index)*3u+material;o.flags=BuildingObject|NoCollision;
+                scene.objects.push_back(o);mesh.ranges.push_back(range);mesh.deformations.emplace_back();mesh.motions.emplace_back();
+                triangleCount+=range.indexCount/3;
+            }
+        }
+        scene.meshes.skin.resize(scene.meshes.vertices.size());
+        if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3,Invalid);
+        char line[160];std::snprintf(line,sizeof(line),"forest_reception campus=5 exterior_triangles=%llu rooms=0 vehicles=0\r\n",static_cast<unsigned long long>(triangleCount));DiagnosticLine(line);
     }
     void Install(SceneData& scene,WorldRegistry& world,const Mg2Worktop* worktop=nullptr,const Mg2ArchitecturalPalette* pbr=nullptr,bool mg2Review=false){
         world_=&world;benchCampusEnabled_=true;
@@ -274,7 +380,7 @@ public:
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3u,Invalid);
     }
     void Tick(WorldRegistry& world,const Pose& head,float dt,float farMeters){
-        if(!benchCampusEnabled_)return;
+        if(!benchCampusEnabled_||forestReception_)return;
         bool changed=false;
         const auto forward=Unit(TransformDirection({0.f,0.f,1.f},Matrix(head)));
         for(size_t i=0;i<letters_.size();++i){
@@ -299,7 +405,7 @@ public:
     void AtmosphereContext(FrameInput& input,bool squareFog=false){
         input.forestExterior=false;
         input.forestFogExtension={};
-        if(squareFog&&benchCampusEnabled_){
+        if(squareFog&&benchCampusEnabled_&&!forestReception_){
             // O, A, S-west, I, S-east: distinct fixed signatures. Use a
             // double clock independent of sky speed, frame rate and residency.
             constexpr std::array<float,5> flashesPerMinute{20.f,25.f,30.f,35.f,40.f};

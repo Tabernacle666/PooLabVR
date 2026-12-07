@@ -675,7 +675,8 @@ public:
             if(!altitudeShrinkAt_)altitudeShrinkAt_=now;
             if(now-altitudeShrinkAt_>=2000u){altitudeReach_=target;altitudeShrinkAt_=0;}
         }else altitudeShrinkAt_=0;
-        broadleaf_.Update(world,building,viewer,std::max(10.f,altitudeReach_),true,true);
+        // C2 continental PTLAS exclusively owns tree rendering. Native CPU
+        // admission is deliberately disconnected in beta freeplay.
         fruit_.Update(world,building,viewer,applied_.fruitReach,true);
         // C3 owns the new fern population; no historical collective producer.
         recipePublishing_|=transaction;
