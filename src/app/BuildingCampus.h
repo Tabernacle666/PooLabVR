@@ -71,14 +71,14 @@ public:
             // four letters 450 m inside the four corners. No survey towers.
             constexpr float edge=4550.f;
             constexpr std::array<XMFLOAT2,5> centers{{{-edge,0},{-edge,edge},{edge,edge},{edge,-edge},{-edge,-edge}}};
-            constexpr std::array<float,5> yaws{{-XM_PIDIV2,-XM_PIDIV4,-3.f*XM_PIDIV4,3.f*XM_PIDIV4,XM_PIDIV4}};
+            constexpr std::array<float,5> yaws{{-XM_PIDIV2,-XM_PIDIV4,XM_PIDIV4,3.f*XM_PIDIV4,-3.f*XM_PIDIV4}};
             for(size_t i=0;i<letters_.size();++i){
                 auto& letter=*letters_[i];const auto& d=letter.Definition();
                 const float hx=d.width*d.xScale*.5f*OasisSceneUnitsPerMeter,hz=d.depth*.5f*OasisSceneUnitsPerMeter;
                 const float c=std::cos(yaws[i]),s=std::sin(yaws[i]);
                 const float x=fixedTerrainCenter_->x+centers[i].x,z=fixedTerrainCenter_->z+centers[i].y;
                 letter.SetPlacement({x-c*hx-s*hz,d.origin.y,z+s*hx-c*hz},yaws[i]);
-                char line[160];std::snprintf(line,sizeof(line),"forest_reception glyph=%c relative_center=%.1f,%.1f\\r\\n",d.letter,centers[i].x,centers[i].y);DiagnosticLine(line);
+                char line[160];std::snprintf(line,sizeof(line),"forest_reception glyph=%c relative_center=%.1f,%.1f\r\n",d.letter,centers[i].x,centers[i].y);DiagnosticLine(line);
             }
             // Vulkan reserved a 6 m circle around its standing spawn.
             const auto p=MasterFacadePoint(25.f,false);
@@ -215,7 +215,7 @@ public:
             const float low=d.Elevation(floor),high=d.Elevation(floor+1);
             const auto above=Buildings::GlyphBands(d,floor+1),below=Buildings::GlyphBands(d,floor-1);
             for(const auto band:Buildings::GlyphBands(d,floor)){
-                const auto [left,right]=band;
+                const float left=band.left,right=band.right;
                 if(left>=right)continue;
                 exposed(band,above,high,1.f);
                 if(floor)exposed(band,below,low,-1.f);
@@ -268,7 +268,7 @@ public:
         }
         scene.meshes.skin.resize(scene.meshes.vertices.size());
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3,Invalid);
-        char line[160];std::snprintf(line,sizeof(line),"forest_reception campus=5 exterior_triangles=%llu rooms=0 vehicles=0\\r\\n",static_cast<unsigned long long>(triangleCount));DiagnosticLine(line);
+        char line[160];std::snprintf(line,sizeof(line),"forest_reception campus=5 exterior_triangles=%llu rooms=0 vehicles=0\r\n",static_cast<unsigned long long>(triangleCount));DiagnosticLine(line);
     }
     void Install(SceneData& scene,WorldRegistry& world,const Mg2Worktop* worktop=nullptr,const Mg2ArchitecturalPalette* pbr=nullptr,bool mg2Review=false){
         world_=&world;benchCampusEnabled_=true;

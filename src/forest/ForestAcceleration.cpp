@@ -45,8 +45,8 @@ AccelerationPlan PlanAcceleration(ID3D12Device5* device,const Catalog& catalog,c
         for(uint32_t j=0;j<group.clusterCount;++j){
             const auto& c=catalog.clusters.at(group.firstCluster+j);
             Check(c.vertexCount&&c.vertexCount<=256&&c.indexCount&&c.indexCount%3==0&&c.indexCount/3<=256,"forest CLAS dimensions");
-            t.maxVertexCountPerArg=std::max(t.maxVertexCountPerArg,c.vertexCount);
-            t.maxTriangleCountPerArg=std::max(t.maxTriangleCountPerArg,c.indexCount/3);
+            t.maxVertexCountPerArg=std::max(uint32_t(t.maxVertexCountPerArg),c.vertexCount);
+            t.maxTriangleCountPerArg=std::max(uint32_t(t.maxTriangleCountPerArg),c.indexCount/3);
             Check(uint64_t(t.maxTotalVertexCount)+c.vertexCount<=UINT32_MAX&&uint64_t(t.maxTotalTriangleCount)+c.indexCount/3<=UINT32_MAX,"forest CLAS batch range");
             t.maxTotalVertexCount+=c.vertexCount;t.maxTotalTriangleCount+=c.indexCount/3;
         }

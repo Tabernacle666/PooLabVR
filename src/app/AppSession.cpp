@@ -2307,7 +2307,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const auto city=CityAtmosphere();
     atmosphere.organicPortalEnabled=betaNight;
     OrbitProfile reviewProfile(std::wstring{});
-    OrbitTool orbit(mg2Review?reviewProfile:profile,logo,atmosphere.density);
+    OrbitTool orbit((mg2Review||forestReception)?reviewProfile:profile,logo,atmosphere.density);
     if(mg2Review)orbit.SetMg2Review();
     if(building)orbit.SetBuilding(&building->Pilot());
     mappings.SetBuilding(buildingLoop?nullptr:building);
@@ -2449,6 +2449,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }
     graphics.SetDeveloperMode(!targetMode);
     orbit.Restore(graphics,atmosphere);
+    if(forestReception){
+        atmosphere.treeDensity=1.f;atmosphere.fruitDensity=atmosphere.fernDensity=0.f;
+        atmosphere.weatherRain=atmosphere.weatherSnow=atmosphere.weatherIntensity=0.f;
+        atmosphere.forestInsects=0.f;atmosphere.organicPortalEnabled=false;
+        graphics.SetAtmosphere(atmosphere);graphics.SetDlssScale(0.f);
+    }
     if(mg2Review){
         graphics.SetDlssScale(0.f);graphics.SetGpuTimestampTiming(true);
         graphics.EnableSphereBaselineTiming(true);
