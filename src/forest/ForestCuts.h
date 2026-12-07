@@ -5,7 +5,7 @@ namespace OASIS::Forest {
 inline constexpr uint32_t ModelSlots=4; // donor's four-lane demand ABI; normal Legacy has three models
 struct Bounds {float lo[4]{},hi[4]{};};
 struct Model {
-    float sphere[4]{};
+    std::array<float,4> sphere{};
     uint32_t first{},count{},mergedIndex=Invalid;
     std::vector<uint32_t> groups;
     Bounds bounds;
