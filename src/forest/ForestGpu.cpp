@@ -253,7 +253,7 @@ void GpuForest::CollectFrame(FrameWork& f){
         for(const auto& b:sharedBlas_)readyBlas+=bool(b);
         char line[420];
         std::snprintf(line,sizeof(line),
-            "continental_gpu frame=%llu instances=%zu partitions=%zu selected_refs=%u classified_partitions=%u classified_instances=%u resident_groups=%u/%u hit_groups=%u eligible_groups=%u allocated_blas=%u clas_used_bytes=%llu clas_backed_bytes=%llu\\r\\n",
+            "continental_gpu frame=%llu instances=%zu partitions=%zu selected_refs=%u classified_partitions=%u classified_instances=%u resident_groups=%u/%u hit_groups=%u eligible_groups=%u allocated_blas=%u clas_used_bytes=%llu clas_backed_bytes=%llu\r\n",
             static_cast<unsigned long long>(f.serial),population_.instances.size(),population_.partitions.size(),
             data[4],data[6],data[7],residentCount,ng,feedback.hitGroups,feedback.eligibleGroups,readyBlas,
             static_cast<unsigned long long>(uint64_t(data[0])*ClasUnit),
