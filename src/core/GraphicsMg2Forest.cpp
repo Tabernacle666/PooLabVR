@@ -799,10 +799,11 @@ void Graphics::Impl::ContinentalPipelines(const D3D12_VIEW_INSTANCING_DESC& view
         p.depth.data.DepthWriteMask=i<2?D3D12_DEPTH_WRITE_MASK_ALL:D3D12_DEPTH_WRITE_MASK_ZERO;
         p.depth.data.DepthFunc=i<2?D3D12_COMPARISON_FUNC_GREATER_EQUAL:D3D12_COMPARISON_FUNC_EQUAL;
         p.formats.data={};p.formats.data.NumRenderTargets=i==0?0:i==3?2:1;
-        p.formats.data.RTFormats[0]=i==1?DXGI_FORMAT_R32G32_UINT:DXGI_FORMAT_R16G16B16A16_FLOAT;
+        if(i!=0)p.formats.data.RTFormats[0]=i==1?DXGI_FORMAT_R32G32_UINT:DXGI_FORMAT_R16G16B16A16_FLOAT;
         if(i==3)p.formats.data.RTFormats[1]=DXGI_FORMAT_R16G16B16A16_FLOAT;
         D3D12_PIPELINE_STATE_STREAM_DESC desc{sizeof(p),&p};
-        Hr(device->CreatePipelineState(&desc,IID_PPV_ARGS(&continentalRayPSO[i])),"forest ray pipeline");
+        const char* labels[]{"forest ray depth pipeline","forest ray solar depth pipeline","forest ray color pipeline","forest ray reflection color pipeline"};
+        Hr(device->CreatePipelineState(&desc,IID_PPV_ARGS(&continentalRayPSO[i])),labels[i]);
     }
     if(NvAPI_D3D12_SetNvShaderExtnSlotSpaceLocalThread(device.Get(),UINT_MAX,0)!=NVAPI_OK)Fail("forest shader extension reset");
 }
