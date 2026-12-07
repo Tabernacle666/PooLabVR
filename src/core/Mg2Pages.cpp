@@ -349,7 +349,7 @@ Mg2LodCut Mg2Pages::Select(std::span<const Mg2GpuRegistryEntry> requests,
     }
     const std::span<uint32_t> words(scratch.words.get(),capacity.outputWords);
     dispatch(words,errorPixels);
-    if(words[Mg2SelectionCapacity::TerritoryExcludedWord]!=0u)Fail("MG2 ordinary selection header");
+    if(words[Mg2SelectionCapacity::ReservedWord]!=0u)Fail("MG2 ordinary selection header");
     const size_t used=words[0];
     const uint32_t count=words[Mg2SelectionCapacity::RouteCountWord];
     const size_t routesFirst=header;

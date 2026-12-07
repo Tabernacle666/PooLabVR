@@ -87,19 +87,10 @@ struct CanopyAssembly {
 struct CanopySpecies {
     std::vector<uint32_t> assemblies;
 };
-// Whole-representation structural cut, in the canonical mesh's coordinate
-// space. It is cooked once; no additional resident instance is installed.
-struct CanopyLodNode {
-    uint32_t mesh{Invalid},components{};
-    float error{};
-    std::vector<Vertex> vertices;
-    std::vector<uint32_t> indices;
-};
 struct CanopyLibrary {
     std::vector<CanopyPart> parts;
     std::array<CanopySpecies,3> species;
     std::vector<CanopyAssembly> assemblies;
-    std::vector<CanopyLodNode> lods;
 };
 // Camera-only opaque building envelope. Not a scene object or ray primitive.
 struct BuildingOcclusionBox {XMFLOAT4 lo,hi;};
@@ -116,7 +107,6 @@ struct TerrainTileSpan {
 static_assert(sizeof(TerrainTileSpan)==64);
 // Fixed-capacity native geometry pages, reserved before Configure; no live routes yet.
 struct RuntimeMeshPage {uint32_t mesh{},firstRemap{},firstTriangle{},triangleCapacity{};};
-struct Mg2Territory;
 struct SceneData {
     MeshData meshes;std::vector<TextureData> textures;std::vector<AssetMaterial> materials;std::vector<RenderObject> objects;std::vector<SceneLight> lights;
     // One source-volume identifier per triangle in meshes.indices. A value of
@@ -136,7 +126,6 @@ struct SceneData {
     // reuse the exact uploaded image when their decoded bytes match.
     std::unordered_map<uint64_t,std::vector<uint32_t>> textureCache;
     std::vector<Mg2ForestPart> mg2ForestParts;
-    std::shared_ptr<const Mg2Territory> mg2Territory;
     std::vector<TerrainTileSpan> terrainSpans;
     // Set only after the authored terrain has been transferred to WorldRegistry.
     bool territorialTerrain{};

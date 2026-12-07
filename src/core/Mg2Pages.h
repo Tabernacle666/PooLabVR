@@ -77,7 +77,7 @@ inline constexpr uint64_t Mg2SelectionScratchWords(const Mg2GpuRegistryEntry& en
     return 3u+(uint64_t(entry.count)+31u)/32u;
 }
 struct Mg2SelectionCapacity {
-    static constexpr uint32_t HeaderWords=10u, RouteWords=4u, TerritoryExcludedWord=9u;
+    static constexpr uint32_t HeaderWords=10u, RouteWords=4u, ReservedWord=9u;
     static constexpr uint32_t RouteCountWord=4u,FailureWord=5u,VisitedHighWord=7u,PrunedHighWord=8u;
     uint32_t routes{},scratchWords{},outputWords{};
 };

@@ -419,7 +419,7 @@ public:
         if(mg2Review)return;
         fruit_.Prepare(scene,beta);
         if(beta){
-            ferns_.Prepare(scene);
+            // Fern aggregate route retired; recipe kept for C3.
             swarmSource_=ForestFloor::BuildInsectSource(scene);
             for(unsigned i=0;i<weatherSources_.size();++i)weatherSources_[i]=BuildWeatherSource(scene,i);
             weatherReady_=true;
@@ -658,7 +658,7 @@ public:
         const auto now=GetTickCount64();
         const auto desired=FloraRecipe::Read(*atmosphere_);
         if(desired!=requested_){requested_=desired;changedAt_=now;}
-        const bool acknowledged=!recipePublishing_&&(!expectMg2||gpuRevision>=floraRevision_);
+        const bool acknowledged=!recipePublishing_;
         if(acknowledged&&markPending_){markPending_=false;appliedMark_=true;}
         bool transaction=false;
         if(acknowledged&&requested_!=applied_&&now-changedAt_>=1000u){
@@ -677,7 +677,7 @@ public:
         }else altitudeShrinkAt_=0;
         broadleaf_.Update(world,building,viewer,std::max(10.f,altitudeReach_),true,true);
         fruit_.Update(world,building,viewer,applied_.fruitReach,true);
-        ferns_.Update(world,building,viewer,atmosphere_->fernReach,atmosphere_->fernDensity);
+        // C3 owns the new fern population; no historical collective producer.
         recipePublishing_|=transaction;
         if(recipePublishing_&&!broadleaf_.RefreshPending()){
             recipePublishing_=false;
@@ -687,7 +687,7 @@ public:
                 static_cast<unsigned long long>(floraRevision_),double(applied_.treeReach));
             DiagnosticLine(line);
         }
-        floraStatus_=requested_!=applied_?(acknowledged?1u:2u):((recipePublishing_||broadleaf_.SpatialPending()||(expectMg2&&(transaction||!acknowledged)))?2u:3u);
+        floraStatus_=requested_!=applied_?(acknowledged?1u:2u):((recipePublishing_||broadleaf_.SpatialPending())?2u:3u);
     }
 };
 }
