@@ -501,10 +501,12 @@ public:
     }
     std::optional<XMFLOAT3> ReenterVrBody(XMFLOAT3 head){
         auto& next=Nearest(head);
-        if(world_)next.PrepareRooms(*world_,head,head);
+        // C2 installs only exterior meshes; legacy room mesh/material IDs
+        // have never been initialized in this reception scene.
+        if(world_&&!forestReception_)next.PrepareRooms(*world_,head,head);
         const auto floor=next.FindVrFloor(head);
         if(!floor)return {};
-        if(world_)next.PrepareRooms(*world_,head,*floor);
+        if(world_&&!forestReception_)next.PrepareRooms(*world_,head,*floor);
         if(!next.ClearVrHeight(*floor,1.65f))return {};
         walking_=&next;
         vrBodyReference_=next.Move(*floor,*floor,0.,true,true);
@@ -521,7 +523,7 @@ public:
             return proposed;
         }
         auto& next=Nearest(proposed);
-        if(world_)next.PrepareRooms(*world_,reset?proposed:previous,proposed);
+        if(world_&&!forestReception_)next.PrepareRooms(*world_,reset?proposed:previous,proposed);
         if(walking_!=&next){
             next.ContinueWalk(walking_);
             walking_=&next;
