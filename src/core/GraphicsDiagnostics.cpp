@@ -103,8 +103,9 @@ namespace OASIS {
             std::array<uint32_t,GraphQueueCount> peakBatch{};
             float dlssGpuMs=-1.f;
             SphereGpuTimings timings;
-            const bool crossQueueTiming=sample.directPassMask!=0;
-            bool calibrated=crossQueueTiming;
+            // Reuse resolved batch timestamps for the live Tool too, even
+            // when the optional per-pass diagnostic queries are disabled.
+            bool calibrated=true;
             std::array<std::array<std::pair<double,double>,GpuBatchTimer::MaxBatches>,GraphQueueCount> intervals{};
             double firstGlobal=std::numeric_limits<double>::infinity(),lastGlobal=-firstGlobal,lastDirect=-firstGlobal;
             for(uint32_t q=0;q<GraphQueueCount;++q){
@@ -114,8 +115,8 @@ namespace OASIS {
                 const uint32_t passMask=q==QI(GraphQueue::Direct)?sample.directPassMask:
                     q==QI(GraphQueue::Compute)?sample.computePassMask:0u;
                 const uint32_t extra=GpuBatchTimer::DirectPassQueries(passMask);
-                if(crossQueueTiming&&!t.calibrationValid)calibrated=false;
-                const double qpcMs=crossQueueTiming&&t.calibrationValid?1000.0*QpcSeconds(int64_t(t.calibrationQpc)):0.0;
+                if(!t.calibrationValid)calibrated=false;
+                const double qpcMs=t.calibrationValid?1000.0*QpcSeconds(int64_t(t.calibrationQpc)):0.0;
                 const auto calibratedMs=[&](UINT64 tick){
                     return qpcMs+1000.0*(double(tick)-double(t.calibrationGpu))/double(t.frequency);
                 };
@@ -130,7 +131,7 @@ namespace OASIS {
                     elapsed+=duration;
                     firstTick=std::min(firstTick,ticks[n*2u]);
                     lastTick=std::max(lastTick,ticks[n*2u+1]);
-                    if(crossQueueTiming&&t.calibrationValid){
+                    if(t.calibrationValid){
                         const auto beginMs=calibratedMs(ticks[n*2u]),endMs=calibratedMs(ticks[n*2u+1]);
                         intervals[q][n]={beginMs,endMs};
                         firstGlobal=std::min(firstGlobal,beginMs);
@@ -171,7 +172,7 @@ namespace OASIS {
             if(valid){
                 // Use existing resolved timestamp pairs and queue calibration.
                 // No added query, GPU wait, Map or submission.
-                if(RtxTimelineEnabled()&&crossQueueTiming){
+                if(RtxTimelineEnabled()&&sample.directPassMask!=0){
                     constexpr const char* queueNames[]={"copy","compute","direct"};
                     for(uint32_t q=0;q<GraphQueueCount;++q){
                         if(!timerQueues[q].calibrationValid||!timerQueues[q].frequency)continue;
@@ -233,7 +234,8 @@ namespace OASIS {
                 if(sample.renderFrame>orbitGpuMetrics.frame){
                     const auto dq=QI(GraphQueue::Direct),cq=QI(GraphQueue::Compute);
                     orbitGpuMetrics={sample.renderFrame,float(gpuMs),
-                        sample.counts[dq]?queueMs[dq]:-1.f,sample.counts[cq]?queueMs[cq]:-1.f};
+                        sample.counts[dq]?queueMs[dq]:-1.f,sample.counts[cq]?queueMs[cq]:-1.f,
+                        timings.gpuFrameSpanMs};
                 }
                 const float ms=std::max(sample.cpuMs,float(gpuMs));
                 auto& cost=frameCosts[size_t(sample.path)];

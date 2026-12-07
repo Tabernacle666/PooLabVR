@@ -25,6 +25,7 @@ cbuffer OrbitFrame : register(b0) {
     float4 shellVehiclePoints[3],shellVehicleGraph[40],shellVehicleState;
     row_major float4x4 organicModel;
     float4 organicParams,organicOptics;
+    float4 gpuTiming;
 };
 cbuffer OrbitDraw : register(b1) {
     uint vertexDescriptor;
@@ -628,10 +629,10 @@ float3 ShellBand(float2 p,float3 green,float3 amber){
 }
 float3 ShellRight(float2 p,float3 green){
     if(shellContext.x==0u&&shellRight[0].x==0u){
-        const float period=shellTelemetry.x;
+        const float gpuMs=gpuTiming.x>0.f?gpuTiming.x:-1000.f;
         return green*(Number(p,float2(493,44),metrics.x,2.23f,1u,false)+
-            .65f*Word(p,float2(493,85),uint4(0x454d4152u,0x534d2053u,0u,0u),1.67f)+
-            Number(p,float2(493,104),period,2.0f,2u,false)+
+            .65f*Word(p,float2(493,85),uint4(0x20555047u,0x534du,0u,0u),1.67f)+
+            Number(p,float2(493,104),gpuMs,2.0f,2u,false)+
             .65f*Word(p,float2(493,145),uint4(0x20555043u,0x534du,0u,0u),1.67f)+
             Number(p,float2(493,164),shellTelemetry.y,2.0f,2u,false));
     }

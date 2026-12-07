@@ -914,7 +914,7 @@ void OrbitTool::RecordFrame(Graphics& graphics,const XRFrame& frame,float render
     }
     display_.shellSky=frame.orbitSky;
     const auto gpu=graphics.GetOrbitGpuMetrics();
-    gpuLatest_=organicInside_?XMFLOAT4{-1.f,-1.f,-1.f,0.f}:XMFLOAT4{gpu.queueMaxMs,gpu.directMs,gpu.computeMs,0.f};
+    gpuLatest_=organicInside_?XMFLOAT4{-1.f,-1.f,-1.f,0.f}:XMFLOAT4{gpu.frameSpanMs,gpu.directMs,gpu.computeMs,0.f};
     gpuPeak_.x=std::max(gpuPeak_.x,gpuLatest_.x);gpuPeak_.y=std::max(gpuPeak_.y,gpuLatest_.y);gpuPeak_.z=std::max(gpuPeak_.z,gpuLatest_.z);
     const auto now=QpcCounter();
     const float interval=lastSubmit_?float(1000.*QpcSeconds(now-lastSubmit_)):-1.f;
@@ -1082,7 +1082,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
             }
         }else if(category=="MG2"){
             line(0,"RENDER CPU MS");line(1,display_.shellTelemetry.y>=0.f?fmt(display_.shellTelemetry.y,2):"-");
-            line(2,"GPU MAX MS");line(3,gpuLatest_.x>=0.f?fmt(gpuLatest_.x,2):"-");
+            line(2,"GPU MS");line(3,gpuLatest_.x>=0.f?fmt(gpuLatest_.x,2):"-");
         }else if(category=="GPU"){
             if(gpuGraph){
                 line(0,"DIRECT MS");line(1,gpuLatest_.y>=0.f?fmt(gpuLatest_.y,2):"-");

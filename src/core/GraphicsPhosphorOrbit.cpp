@@ -48,6 +48,7 @@ struct alignas(256) OrbitConstants {
     XMFLOAT4 shellVehicleState;
     XMFLOAT4X4 organicModel;
     XMFLOAT4 organicParams,organicOptics;
+    XMFLOAT4 gpuTiming; // x: calibrated GPU frame span in ms, negative if unavailable.
 };
 static_assert(MaxViews==4&&sizeof(OrbitConstants)==4608);
 
@@ -242,11 +243,19 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
 
     const auto& hud=frame.constants->hud;
     const auto renderPercent=hud.x>=0.f?100.f*hud.x/xr.headsetTargetHz:-1000.f;
-    const auto margin=hud.z;
+    const auto& sample=orbitGpuMetrics;
+    const float gpuMs=gpuTimestampTiming&&sample.frame&&frameNumber>=sample.frame&&
+        frameNumber-sample.frame<=120u&&std::isfinite(sample.frameSpanMs)&&sample.frameSpanMs>0.f?
+        sample.frameSpanMs:-1.f;
+    const float budget=xr.headsetTargetHz>0.f?1000.f/xr.headsetTargetHz:0.f;
+    // Preserve the dial's existing throughput headroom convention, but
+    // derive it only from GPU timestamps and the headset's target budget.
+    const float margin=gpuMs>0.f&&budget>0.f?100.f*std::max(0.f,budget/gpuMs-1.f):-1000.f;
     const auto renderDirection=NeedleDirection(renderPercent);
     const auto marginDirection=NeedleDirection(margin);
     const auto& display=xr.orbit;
-    constants.metrics={hud.x,renderPercent,margin,xr.headsetTargetHz>0.f?1000.f/xr.headsetTargetHz:0.f};
+    constants.metrics={hud.x,renderPercent,margin,budget};
+    constants.gpuTiming={gpuMs,0.f,0.f,0.f};
     constants.needleDirections={renderDirection.x,renderDirection.y,marginDirection.x,marginDirection.y};
     constants.controls={uint32_t(display.hover),uint32_t(display.locked),display.color,display.pointer?1u:0u};
     constants.features={display.rows,uint32_t(display.selected),uint32_t(display.lastTouched),

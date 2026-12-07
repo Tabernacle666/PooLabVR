@@ -54,6 +54,9 @@ struct NativeLampCutSnapshot {
 struct OrbitGpuMetrics {
     uint64_t frame{};
     float queueMaxMs{-1.f},directMs{-1.f},computeMs{-1.f};
+    // First GPU batch start to last GPU batch end, across calibrated queues.
+    // Independent of submitted-frame cadence; includes intra-frame queue gaps.
+    float frameSpanMs{-1.f};
 };
 struct GraphicsMetrics {
     float fps{-1};
