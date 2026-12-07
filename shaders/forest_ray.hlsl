@@ -22,7 +22,7 @@ cbuffer ForestRayFrame:register(b0){
     row_major float4x4 vp[2],inverseVP[2];
     float4 eyes[2]; // xyz world position, w projection scale (pixels)
     uint4 dimensions; // width,height,views,serial
-    float4 params; // error px,ground y,unused,unused
+    float4 params; // error px, ground y, far Z, near Z (scene units)
     float4 sunPosition; // xyz world position, w light enabled
     float4 illumination; // rgb direct light,w ambient
 };
@@ -38,10 +38,24 @@ StructuredBuffer<uint> groupGeometry:register(t8);
 StructuredBuffer<Surface> materials:register(t9);
 RWStructuredBuffer<uint> hitSamples:register(u0);
 RWStructuredBuffer<float4> hitColorDepth:register(u1);
-struct VOut {float4 position:SV_Position;};
-VOut ForestRayVS(uint id:SV_VertexID){
+struct VOut {
+    float4 position:SV_Position;
+    noperspective float3 ray:TEXCOORD0;
+    nointerpolation uint eye:TEXCOORD1;
+};
+VOut ForestRayVS(uint id:SV_VertexID,uint eye:SV_ViewID){
     VOut o;float2 uv=float2((id<<1)&2,id&2);
-    o.position=float4(uv*float2(2,-2)+float2(-1,1),0,1);return o;
+    float2 ndc=uv*float2(2,-2)+float2(-1,1);
+    o.position=float4(ndc,0,1);o.eye=eye;
+    // Solve clip X=ndc.x, clip Y=ndc.y, clip W=1 for a world direction.
+    // The translation-free VP columns preserve off-axis stereo and jitter.
+    // Never subtract a near-plane world point from an eye thousands of metres away.
+    float3 x=float3(vp[eye][0][0],vp[eye][1][0],vp[eye][2][0]);
+    float3 y=float3(vp[eye][0][1],vp[eye][1][1],vp[eye][2][1]);
+    float3 w=float3(vp[eye][0][3],vp[eye][1][3],vp[eye][2][3]);
+    float3 a=cross(y,w),b=cross(w,x),c=cross(x,y);
+    o.ray=(ndc.x*a+ndc.y*b+c)/dot(x,a);
+    return o;
 }
 uint PixelIndex(float2 p,uint eye){return (eye*dimensions.y+uint(p.y))*dimensions.x+uint(p.x);}
 float3 RotateY(float3 p,float a){float c=cos(a),s=sin(a);return float3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z);}
@@ -91,19 +105,17 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
     HitSurface result;result.texel=texel;result.normal=normal;result.geo=geoId;return result;
 }
 struct Primary {float depth;uint2 receiver;};
-Primary TracePrimary(float2 pixel,uint eye){
+Primary TracePrimary(VOut i){
     Primary result;result.depth=0;result.receiver=0;
-    const uint slot=PixelIndex(pixel,eye);
+    const uint eye=i.eye;
+    const uint slot=PixelIndex(i.position.xy,eye);
     hitColorDepth[slot]=0;
-    float2 ndc=float2(pixel.x/dimensions.x*2-1,1-pixel.y/dimensions.y*2);
-    float4 nearH=mul(float4(ndc,1,1),inverseVP[eye]);
     float3 origin=eyes[eye].xyz;
-    float3 nearVector=nearH.xyz/nearH.w-origin;
-    float nearDistance=length(nearVector);
-    float3 direction=nearVector/max(nearDistance,1e-6);
-    float viewZ=mul(float4(direction,0),vp[eye]).w;
-    float farDistance=params.z/max(viewZ,1e-6);
-    RayDesc ray;ray.Origin=origin;ray.Direction=direction;ray.TMin=nearDistance;ray.TMax=farDistance;
+    float rayLength=length(i.ray);
+    float viewZ=rcp(rayLength);
+    float3 direction=i.ray*viewZ;
+    RayDesc ray;ray.Origin=origin;ray.Direction=direction;
+    ray.TMin=params.w*rayLength;ray.TMax=params.z*rayLength;
     RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(forest,RAY_FLAG_NONE,0xff,ray);
     while(q.Proceed()){
@@ -120,7 +132,6 @@ Primary TracePrimary(float2 pixel,uint eye){
     float cone=params.x*max(length(center-origin)-group.sphere.w*inst.transform.z,.04)/max(eyes[eye].w*inst.transform.z,1e-6);
     InterlockedMin(hitSamples[g],asuint(max(cone,0)));
     HitSurface h=ReadSurface(id,q.CommittedPrimitiveIndex(),instanceId,q.CommittedTriangleBarycentrics(),t,direction,eye);
-    float3 world=origin+direction*t;
     if(geos[h.geo].b.w!=0&&dot(h.normal,direction)>0)h.normal=-h.normal;
     // Identical lighting complexity to the measured Vulkan primary pass.
     // Legacy solar shadow receivers/casters are a separate C3 integration.
@@ -128,29 +139,31 @@ Primary TracePrimary(float2 pixel,uint eye){
     float3 light= sunPosition.w!=0?float3(.4,.4,.4)+.6*diffuse:
         float3(.08,.12,.21)*(.7+.3*diffuse);
     float3 color=h.texel.rgb*light;
-    float4 clipPosition=mul(float4(world,1),vp[eye]);
-    result.depth=saturate(clipPosition.z/clipPosition.w);
+    // Same finite reverse-Z projection as XR.cpp, evaluated in view space.
+    // RayT is a distance; viewZ converts it to the camera's forward depth.
+    float z=t*viewZ;
+    result.depth=saturate(params.w*(params.z-z)/(z*(params.z-params.w)));
     // C2 has the donor's direct illumination, not Legacy solar visibility.
     // Mark excluded; do not misreport this receiver as an ordinary mesh.
     result.receiver=uint2(1,0);
     hitColorDepth[slot]=float4(color,result.depth);
     return result;
 }
-float ForestRayDepth(VOut i,uint eye:SV_ViewID):SV_Depth{
-    Primary hit=TracePrimary(i.position.xy,eye);if(hit.depth<=0)discard;return hit.depth;
+float ForestRayDepth(VOut i):SV_Depth{
+    Primary hit=TracePrimary(i);if(hit.depth<=0)discard;return hit.depth;
 }
 struct SolarDepthOut {uint2 receiver:SV_Target0;float depth:SV_Depth;};
-SolarDepthOut ForestRaySolarDepth(VOut i,uint eye:SV_ViewID){
-    Primary hit=TracePrimary(i.position.xy,eye);if(hit.depth<=0)discard;
+SolarDepthOut ForestRaySolarDepth(VOut i){
+    Primary hit=TracePrimary(i);if(hit.depth<=0)discard;
     SolarDepthOut o;o.receiver=hit.receiver;o.depth=hit.depth;return o;
 }
 struct ColorOut {float4 color:SV_Target0;float depth:SV_Depth;};
-ColorOut ForestRayColor(VOut i,uint eye:SV_ViewID){
-    float4 hit=hitColorDepth[PixelIndex(i.position.xy,eye)];if(hit.w<=0)discard;
+ColorOut ForestRayColor(VOut i){
+    float4 hit=hitColorDepth[PixelIndex(i.position.xy,i.eye)];if(hit.w<=0)discard;
     ColorOut o;o.color=float4(hit.xyz,1);o.depth=hit.w;return o;
 }
 struct ReflectOut {float4 color:SV_Target0;float4 reflection:SV_Target1;float depth:SV_Depth;};
-ReflectOut ForestRayColorReflect(VOut i,uint eye:SV_ViewID){
-    float4 hit=hitColorDepth[PixelIndex(i.position.xy,eye)];if(hit.w<=0)discard;
+ReflectOut ForestRayColorReflect(VOut i){
+    float4 hit=hitColorDepth[PixelIndex(i.position.xy,i.eye)];if(hit.w<=0)discard;
     ReflectOut o;o.color=float4(hit.xyz,1);o.reflection=0;o.depth=hit.w;return o;
 }
