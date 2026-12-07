@@ -18,6 +18,7 @@ StructuredBuffer<Geometry> geos : register(t0);
 StructuredBuffer<Node> nodes : register(t1);
 StructuredBuffer<Instance> instances : register(t2);
 StructuredBuffer<uint4> blasCache : register(t3);
+StructuredBuffer<uint> dispatchShape : register(t4);
 RWStructuredBuffer<Partition> partitions : register(u0);
 RWStructuredBuffer<uint4> activeBlocks : register(u1);
 RWStructuredBuffer<uint> dispatchArgs : register(u2);
@@ -38,7 +39,7 @@ void ForestClear(uint3 id:SV_DispatchThreadID){
     if(i<counts.z)groupDemand[i]=0;
     if(i<counts.w)speciesDemand[i]=0;
     if(i<4)status[i]=0;
-    if(i<3)dispatchArgs[i]=i==0?0:1;
+    if(i<4)dispatchArgs[i]=(i==1||i==2)?1:0;
 }
 uint CullBits(float4 p){
     uint b=0;
@@ -72,6 +73,17 @@ void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
         uint start=i*1024u;activeBlocks[first+i]=uint4(p.range.x+start,min(1024u,p.range.y-start),id,0);
     }
     InterlockedAdd(status[2],1);InterlockedAdd(status[3],p.range.y);
+}
+// Indirect dispatch can cross DX12's per-dimension group limit at high density.
+// Keep the full 1D group count separately; flatten the 2D dispatch in consumers.
+[numthreads(1,1,1)]
+void ForestDispatchShape(){
+    uint total=dispatchArgs[0];
+    const uint width=65528u; // multiple of eight groups per partition block
+    dispatchArgs[3]=total;
+    dispatchArgs[0]=min(total,width);
+    dispatchArgs[1]=max(1u,(total+width-1u)/width);
+    dispatchArgs[2]=1u;
 }
 groupshared uint localDemand[4];
 groupshared uint localRefs,localUnstable;
@@ -123,11 +135,13 @@ void ClassifyBlas(uint id,Instance i){
 }
 [numthreads(128,1,1)]
 void ForestSelect(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
+    const uint flatGroup=group.x+65528u*group.y;
+    if(flatGroup>=dispatchShape[3])return;
     if(lane<4)localDemand[lane]=0;
     if(lane==0){localRefs=0;localUnstable=0;}
     GroupMemoryBarrierWithGroupSync();
-    uint4 b=activeBlocks[group.x/8u];
-    uint offset=(group.x%8u)*128u+lane;
+    uint4 b=activeBlocks[flatGroup/8u];
+    uint offset=(flatGroup%8u)*128u+lane;
     if(offset<b.y){uint id=b.x+offset;ClassifyBlas(id,instances[id]);}
     GroupMemoryBarrierWithGroupSync();
     uint partitionId=b.z;

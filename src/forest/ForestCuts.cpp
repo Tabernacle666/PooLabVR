@@ -89,11 +89,13 @@ Cuts BuildCuts(const Catalog& catalog,const Residency& residency){
     return result;
 }
 std::vector<std::array<uint32_t,4>> Cuts::Metadata()const{
-    std::vector<std::array<uint32_t,4>> words(models.size()*2+variants.size());
+    std::vector<std::array<uint32_t,4>> words(models.size()*4+variants.size());
     for(size_t i=0;i<models.size();++i){
         const auto& m=models[i];
         for(int d=0;d<4;++d)words[2*i][d]=std::bit_cast<uint32_t>(m.sphere[d]);
         words[2*i+1]={m.first,m.count,m.mergedIndex,0};
+        const size_t bounds=models.size()*2+variants.size()+i*2;
+        for(int d=0;d<4;++d){words[bounds][d]=std::bit_cast<uint32_t>(m.bounds.lo[d]);words[bounds+1][d]=std::bit_cast<uint32_t>(m.bounds.hi[d]);}
     }
     for(size_t i=0;i<variants.size();++i){
         const auto& v=variants[i];
