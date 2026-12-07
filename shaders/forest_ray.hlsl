@@ -97,12 +97,12 @@ Primary TracePrimary(float2 pixel,uint eye){
     hitColorDepth[slot]=0;
     float2 ndc=float2(pixel.x/dimensions.x*2-1,1-pixel.y/dimensions.y*2);
     float4 nearH=mul(float4(ndc,1,1),inverseVP[eye]);
-    float4 farH=mul(float4(ndc,0,1),inverseVP[eye]);
     float3 origin=eyes[eye].xyz;
     float3 nearVector=nearH.xyz/nearH.w-origin;
     float nearDistance=length(nearVector);
     float3 direction=nearVector/max(nearDistance,1e-6);
-    float farDistance=length(farH.xyz/max(abs(farH.w),1e-10)-origin);
+    float viewZ=mul(float4(direction,0),vp[eye]).w;
+    float farDistance=params.z/max(viewZ,1e-6);
     RayDesc ray;ray.Origin=origin;ray.Direction=direction;ray.TMin=nearDistance;ray.TMax=farDistance;
     RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(forest,RAY_FLAG_NONE,0xff,ray);
@@ -122,14 +122,16 @@ Primary TracePrimary(float2 pixel,uint eye){
     HitSurface h=ReadSurface(id,q.CommittedPrimitiveIndex(),instanceId,q.CommittedTriangleBarycentrics(),t,direction,eye);
     float3 world=origin+direction*t;
     if(geos[h.geo].b.w!=0&&dot(h.normal,direction)>0)h.normal=-h.normal;
-    float3 light=normalize(sunPosition.xyz-world);
-    float diffuse=saturate(dot(h.normal,light))*sunPosition.w;
-    float3 color=h.texel.rgb*(illumination.w+illumination.rgb*diffuse);
+    // Identical lighting complexity to the measured Vulkan primary pass.
+    // Legacy solar shadow receivers/casters are a separate C3 integration.
+    float diffuse=max(dot(h.normal,normalize(float3(.4,.8,-.5))),0.0);
+    float3 light= sunPosition.w!=0?float3(.4,.4,.4)+.6*diffuse:
+        float3(.08,.12,.21)*(.7+.3*diffuse);
+    float3 color=h.texel.rgb*light;
     float4 clipPosition=mul(float4(world,1),vp[eye]);
     result.depth=saturate(clipPosition.z/clipPosition.w);
-    // Marker 1 is the existing Legacy excluded-receiver contract.
-    // A genuine forest receiver/ray visibility route will replace this
-    // marker when the solar integration is completed.
+    // C2 has the donor's direct illumination, not Legacy solar visibility.
+    // Mark excluded; do not misreport this receiver as an ordinary mesh.
     result.receiver=uint2(1,0);
     hitColorDepth[slot]=float4(color,result.depth);
     return result;

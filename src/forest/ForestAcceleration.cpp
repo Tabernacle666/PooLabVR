@@ -166,6 +166,8 @@ std::vector<ComPtr<ID3D12Resource>> RecordClasBatch(ID3D12Device* device,ID3D12G
     Allocate(list,b,p,uploads.back().Get(),uint32_t(catalog.groups.size()),uint32_t(batch.size()),2,backedUnits);
     State(list,b.sizes,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     State(list,b.temporaryAddresses,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    // Explicit destinations are input addresses, unlike implicit builds.
+    State(list,b.addresses,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     for(const auto& t:batch){
         const auto& group=catalog.groups.at(t.group);const auto& op=plan.groups.at(t.group);
         const auto first=group.firstCluster;
@@ -174,6 +176,7 @@ std::vector<ComPtr<ID3D12Resource>> RecordClasBatch(ID3D12Device* device,ID3D12G
             {Address(b.temporaryAddresses)+uint64_t(first)*8,8});Order(list);
     }
     State(list,b.temporaryAddresses,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    State(list,b.addresses,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     return uploads;
 }
 ComPtr<ID3D12Resource> RecordClasRelease(ID3D12Device* device,ID3D12GraphicsCommandList4* list,

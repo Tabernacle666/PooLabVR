@@ -142,6 +142,9 @@ Publication GpuForest::Publish(ID3D12CommandQueue* queue,ID3D12GraphicsCommandLi
     }
     std::vector<uint32_t> removed;
     for(uint32_t g=0;g<table.size();++g)if(loaded_[g]&&!table[g].Loaded()){removed.push_back(g);loaded_[g]=0;}
+    // The previous completed feedback may lag the current publication.
+    // CollectFrame rejects pre-publication samples. Within one publication
+    // EnsureBacking reserves the worst-case sum of all pending groups.
     const auto backed=arena_.EnsureBacking(device_,queue,highWater,residency_.Pending(),acceleration_);
     const AllocatorPipeline allocator{allocator_.root.Get(),allocator_.pso[0].Get()};
     if(cutChanged_){out.forceClassification=true;cutChanged_=false;}

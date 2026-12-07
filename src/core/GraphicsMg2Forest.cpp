@@ -765,15 +765,18 @@ void Graphics::Impl::ConfigureContinentalForest(const SceneData& assets){
 void Graphics::Impl::ContinentalPipelines(const D3D12_VIEW_INSTANCING_DESC& views){
     if(!continentalForest)return;
     if(!continentalRayRoot){
-        std::array<D3D12_ROOT_PARAMETER,14> params{};
+        std::array<D3D12_ROOT_PARAMETER1,14> params{};
         for(uint32_t i=0;i<10;++i){params[i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;params[i].Descriptor.ShaderRegister=i;}
         for(uint32_t i=0;i<2;++i){params[10+i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;params[10+i].Descriptor.ShaderRegister=i;}
         params[12].ParameterType=D3D12_ROOT_PARAMETER_TYPE_CBV;params[12].Descriptor.ShaderRegister=0;
-        D3D12_DESCRIPTOR_RANGE range{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,1,7,15,0};
+        D3D12_DESCRIPTOR_RANGE1 range{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,1,7,15,D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE,0};
         params[13].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;params[13].DescriptorTable={1,&range};
-        D3D12_ROOT_SIGNATURE_DESC desc{};desc.NumParameters=UINT(params.size());desc.pParameters=params.data();
-        desc.Flags=D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED|D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED;
-        ComPtr<ID3DBlob> blob,error;Hr(D3D12SerializeRootSignature(&desc,D3D_ROOT_SIGNATURE_VERSION_1,&blob,&error),"forest ray root signature");
+        D3D12_VERSIONED_ROOT_SIGNATURE_DESC desc{};desc.Version=D3D_ROOT_SIGNATURE_VERSION_1_1;
+        desc.Desc_1_1.NumParameters=UINT(params.size());desc.Desc_1_1.pParameters=params.data();
+        desc.Desc_1_1.Flags=D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED|D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED;
+        for(auto& param:params)if(param.ParameterType==D3D12_ROOT_PARAMETER_TYPE_SRV||param.ParameterType==D3D12_ROOT_PARAMETER_TYPE_UAV)
+            param.Descriptor.Flags=D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE;
+        ComPtr<ID3DBlob> blob,error;Hr(D3D12SerializeVersionedRootSignature(&desc,&blob,&error),"forest ray root signature");
         Hr(device->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&continentalRayRoot)),"forest ray root");
         continentalNvUAV=descriptorAllocator.Allocate();
         D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};uav.ViewDimension=D3D12_UAV_DIMENSION_BUFFER;uav.Buffer.NumElements=1;uav.Buffer.StructureByteStride=256;
