@@ -247,15 +247,35 @@ void GpuForest::CollectFrame(FrameWork& f){
     f.feedback->Unmap(0,nullptr);
     lastFeedbackSerial_=f.serial;
 }
-void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4* l,FrameWork& work,
-    const ForestRayFrame& ray){
+void GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray){
     const uint64_t pixels=uint64_t(ray.dimensions[0])*ray.dimensions[1]*ray.dimensions[2];
     Check(pixels&&pixels<=UINT32_MAX,"forest pixel cache range");
     if(!work.colorDepth||work.colorDepth->GetDesc().Width<pixels*16)
         work.colorDepth=Buffer(device_,pixels*16,Uav,D3D12_HEAP_TYPE_DEFAULT,true);
     if(!work.feedback)work.feedback=Buffer(device_,uint64_t(12+2*catalog_.groups.size())*4,Dst,D3D12_HEAP_TYPE_READBACK);
+    ForestFrame frame{};
+    std::memcpy(frame.vp,ray.vp,sizeof(frame.vp));std::memcpy(frame.eyes,ray.eyes,sizeof(frame.eyes));
+    frame.counts[0]=uint32_t(population_.instances.size());frame.counts[1]=uint32_t(catalog_.geometry.size());
+    frame.counts[2]=uint32_t(catalog_.groups.size());frame.counts[3]=uint32_t(cuts_.models.size());
+    frame.params[0]=ray.params[0];frame.params[1]=population_.groundY;
+    frame.ptlas[0]=uint32_t(cuts_.variants.size());frame.ptlas[2]=uint32_t(population_.partitions.size());
+    frame.ptlas[3]=ray.dimensions[3];
+    auto cb=Upload(device_,&frame,sizeof(frame));work.hitConstants=Address(cb.Get());
+    work.publication.uploads.push_back(std::move(cb));
+    auto rayData=ray;rayData.params[1]=population_.groundY;
+    auto rayUpload=Upload(device_,&rayData,sizeof(rayData));work.rayConstants=Address(rayUpload.Get());
+    work.publication.uploads.push_back(std::move(rayUpload));work.serial=ray.dimensions[3];
+}
+void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4* l,FrameWork& work,
+    const ForestRayFrame& ray){
+    // Depth and opaque command lists may be recorded in parallel. Their
+    // immutable constants and cache already exist. Only depth owns uploads,
+    // residency publication and PTLAS recording; opaque owns feedback flag.
     if(work.publishDue){
-        work.publication=Publish(queue,l,highWater_);
+        auto pub=Publish(queue,l,highWater_);
+        work.publication.uploads.insert(work.publication.uploads.end(),std::make_move_iterator(pub.uploads.begin()),std::make_move_iterator(pub.uploads.end()));
+        work.publication.retiredBlas=std::move(pub.retiredBlas);
+        work.publication.forceClassification=pub.forceClassification;
         lastPublicationSerial_=ray.dimensions[3];
         work.publishDue=false;
     }
@@ -264,18 +284,8 @@ void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4*
     frame.params[0]=ray.params[0];frame.params[3]=lastError_!=frame.params[0]?1.f:0.f;
     lastError_=frame.params[0];frame.ptlas[3]=ray.dimensions[3];
     SelectAndBuild(l,frame,work.publication);
-    frame.counts[0]=uint32_t(population_.instances.size());frame.counts[1]=uint32_t(catalog_.geometry.size());
-    frame.counts[2]=uint32_t(catalog_.groups.size());frame.counts[3]=uint32_t(cuts_.models.size());
-    frame.ptlas[0]=uint32_t(cuts_.variants.size());frame.ptlas[2]=uint32_t(population_.partitions.size());
-    auto cb=Upload(device_,&frame,sizeof(frame));const auto address=Address(cb.Get());
-    work.publication.uploads.push_back(std::move(cb));
-    Bind(l,hit_,{groups_.Get(),clusters_.Get(),resident_.Get(),links_.Get()},{samples_.Get(),history_.Get(),eligible_.Get()},address);
-    l->SetPipelineState(hit_.pso[0].Get());l->Dispatch((frame.counts[2]+127)/128,1,1);Order(l);
-    auto rayData=ray;rayData.params[1]=population_.groundY;
-    auto rayUpload=Upload(device_,&rayData,sizeof(rayData));work.rayConstants=Address(rayUpload.Get());
-    work.publication.uploads.push_back(std::move(rayUpload));work.serial=ray.dimensions[3];
-    // The same immutable CB survives through the feedback pass.
-    work.hitConstants=address;
+    Bind(l,hit_,{groups_.Get(),clusters_.Get(),resident_.Get(),links_.Get()},{samples_.Get(),history_.Get(),eligible_.Get()},work.hitConstants);
+    l->SetPipelineState(hit_.pso[0].Get());l->Dispatch((uint32_t(catalog_.groups.size())+127)/128,1,1);Order(l);
 }
 void GpuForest::BindRay(ID3D12GraphicsCommandList4* l,FrameWork& work,ID3D12RootSignature* root,
     ID3D12Resource* materials,D3D12_GPU_DESCRIPTOR_HANDLE extension){

@@ -120,8 +120,8 @@ namespace OASIS {
                 contributions.residentTiles(contributions.context):nullptr;
             if(tileCatalog)for(const auto& [material,count]:tileCatalog->ResidentMaterials(campusVisible))
                 if(count)markMaterial(material);
-            if(f.territoryRaster)for(const auto& [material,count]:f.territoryRaster->materials)
-                if(count)markMaterial(material);
+            if(continentalForest)for(const auto& geometry:continentalForest->Source().geometry)
+                markMaterial(geometry.material);
             for(uint32_t material:contributions.streamMaterials)markMaterial(material);
         }
         if(++residencyPageGeneration==0){std::fill(residencyPageSeen.begin(),residencyPageSeen.end(),0);residencyPageGeneration=1;}requiredResidencyPages.clear();

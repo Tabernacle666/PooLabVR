@@ -1063,6 +1063,7 @@ float Halton(uint32_t index,uint32_t base){
             continentalRay.sunPosition[2]=c.solarSun.z;continentalRay.sunPosition[3]=f.hasGlobalSun&&f.globalSun.colorPower.w>0.f?1.f:0.f;
             continentalRay.illumination[0]=f.globalSun.colorPower.x;continentalRay.illumination[1]=f.globalSun.colorPower.y;
             continentalRay.illumination[2]=f.globalSun.colorPower.z;continentalRay.illumination[3]=skyAmbient;
+            continentalForest->PrepareFrame(f.continentalWork,continentalRay);
         }
         frameGraph.BeginFrame();f.queueFences={};uint32_t params[4]{};
         auto dispatchScene64=[](ID3D12GraphicsCommandList7* list,uint32_t count){
@@ -1813,6 +1814,8 @@ float Halton(uint32_t index,uint32_t base){
                 if(f.instanceCount>f.cpuCount)l->ExecuteIndirect(indirect.Get(),f.instanceCount-f.cpuCount,f.publishedVisibility.depthArguments.Get(),0,f.publishedVisibility.depthCount.Get(),0);
                 if(drawContinental){
                     continentalForest->BeginFrame(direct.queue.Get(),l,f.continentalWork,continentalRay);
+                    if(shadingRateImage)l->RSSetShadingRateImage(nullptr);
+                    l->RSSetShadingRate(D3D12_SHADING_RATE_1X1,nullptr);
                     continentalForest->BindRay(l,f.continentalWork,continentalRayRoot.Get(),materials.Get(),Gpu(Physical(continentalNvUAV)));
                     l->SetPipelineState(continentalRayPSO[solarSamplesActive?1:0].Get());
                     l->DrawInstanced(3,1,0,0);

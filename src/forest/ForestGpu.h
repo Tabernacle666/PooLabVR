@@ -69,6 +69,8 @@ public:
     void SelectAndBuild(ID3D12GraphicsCommandList4*,const ForestFrame&,Publication&);
     // Called only when the owning Legacy frame slot's queue fences completed.
     void CollectFrame(FrameWork&);
+    // Allocate and fill immutable per-frame inputs before parallel graph recording.
+    void PrepareFrame(FrameWork&,const ForestRayFrame&);
     void BeginFrame(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,FrameWork&,
         const ForestRayFrame&);
     void BindRay(ID3D12GraphicsCommandList4*,FrameWork&,ID3D12RootSignature*,

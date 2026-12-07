@@ -2,6 +2,7 @@
 #include "ForestCuts.h"
 #include <d3d12.h>
 #include <wrl/client.h>
+#include <dxgi.h>
 #include <nvapi.h>
 
 namespace OASIS::Forest {
