@@ -61,5 +61,6 @@ void ForestClasAllocate(uint3 tid:SV_DispatchThreadID){
     uint id=tid.x;if(id>=count)return;
     if(mode==0)ReleaseGroup(work[offset+id].x);
     else if(mode==1)FindGap(id);
-    else AllocateGroup(work[offset+id]);
+    else if(mode==2)AllocateGroup(work[offset+id]);
+    else if(mode==3&&id==0)arena[2]=0;
 }
