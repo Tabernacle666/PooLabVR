@@ -217,6 +217,9 @@ shader(forest_clas_allocate.hlsl ForestClasAllocate cs_6_6)
 shader(forest_ptlas.hlsl ForestPtlasReset cs_6_6)
 shader(forest_ptlas.hlsl ForestAssignBlas cs_6_6)
 shader(forest_ptlas.hlsl ForestPtlasFinalize cs_6_6)
+shader(forest_hits.hlsl ForestHitClear cs_6_6)
+shader(forest_hits.hlsl ForestHitPropagate cs_6_6)
+shader(forest_hits.hlsl ForestHitResolve cs_6_6)
 # The shipping NVAPI path can use SM 6.9 ray flags without changing the
 # material, reflection or exact reference shaders. Keep the native CLAS
 # preview on its existing pipeline opt-in until its compiler path is validated.

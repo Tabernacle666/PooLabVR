@@ -142,6 +142,40 @@ void MarkBlasRequests(const Cuts& cuts,std::span<uint32_t> requests,std::span<co
         for(uint32_t i=sp.first;i<=desired;++i)for(auto g:cuts.variants[i].groups)requests[g]=1;
     }
 }
+std::vector<uint32_t> BuildHitLinks(const Catalog& catalog){
+    std::vector<std::vector<uint32_t>> parents(catalog.groups.size());
+    for(uint32_t g=0;g<catalog.groups.size();++g){
+        const auto& group=catalog.groups[g];
+        for(uint32_t j=0;j<group.clusterCount;++j){
+            const auto finer=catalog.clusters.at(group.firstCluster+j).refinedGroup;
+            if(finer!=Invalid)parents.at(finer).push_back(g);
+        }
+    }
+    std::vector<uint32_t> links(catalog.groups.size()*2);
+    for(uint32_t g=0;g<parents.size();++g){
+        auto& p=parents[g];std::sort(p.begin(),p.end());p.erase(std::unique(p.begin(),p.end()),p.end());
+        Check(links.size()+p.size()<Invalid,"forest hit link range");
+        links[g*2]=uint32_t(links.size());links[g*2+1]=uint32_t(p.size());
+        links.insert(links.end(),p.begin(),p.end());
+    }
+    return links;
+}
+HitFeedback ApplyFeedback(const Cuts& cuts,Residency& residency,std::span<const uint32_t> speciesDemand,
+    std::span<const uint32_t> groupDemand,std::span<const uint32_t> hits,std::vector<uint32_t>& hitCut){
+    Check(groupDemand.size()==residency.Table().size()&&hits.size()==groupDemand.size(),"forest GPU feedback range");
+    std::vector<uint32_t> requests(groupDemand.begin(),groupDemand.end());
+    MarkBlasRequests(cuts,requests,speciesDemand);
+    HitFeedback feedback;
+    for(size_t g=0;g<requests.size();++g){
+        feedback.hitGroups+=(hits[g]&2u)!=0;feedback.eligibleGroups+=(hits[g]&1u)!=0;
+        requests[g]&=hits[g]&1u;
+    }
+    residency.CompleteDemand(requests);
+    feedback.cutChanged=hitCut!=requests;
+    hitCut=requests;
+    residency.Advance(requests);
+    return feedback;
+}
 PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,uint32_t maxPartitions){
     PartitionedPopulation out;out.instances=source.instances;out.groundY=source.groundY;
     Check(maxPartitions&& !out.instances.empty()&&out.instances.size()<0x1000000u,"forest PTLAS instance/partition capacity");
