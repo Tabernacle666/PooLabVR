@@ -1,0 +1,59 @@
+#pragma once
+#include "ForestPtlas.h"
+#include <functional>
+#include <array>
+namespace OASIS::Forest {
+using ShaderLoader=std::function<std::vector<std::byte>(const wchar_t*)>;
+// Submission-owned allocations. Reclaim only after the fence of the
+// submission containing the new PTLAS and its consumers has completed.
+struct Publication {
+    std::vector<ComPtr<ID3D12Resource>> uploads,retiredBlas;
+    bool forceClassification{};
+};
+struct ComputePasses {
+    ComPtr<ID3D12RootSignature> root;
+    std::vector<ComPtr<ID3D12PipelineState>> pso;
+};
+struct ForestFrame {
+    float vp[2][16]{},eyes[2][4]{};
+    uint32_t counts[4]{};
+    float params[4]{};
+    uint32_t ptlas[4]{};
+};
+static_assert(sizeof(ForestFrame)==208);
+class GpuForest {
+    ID3D12Device5* device_{};
+    Catalog catalog_;
+    Residency residency_;
+    Cuts cuts_;
+    PartitionedPopulation population_;
+    AccelerationPlan acceleration_;
+    PtlasPlan ptlas_;
+    SparseClasArena arena_;
+    std::vector<uint32_t> hitCut_;
+    std::vector<uint8_t> loaded_;
+    std::vector<ComPtr<ID3D12Resource>> sharedBlas_;
+    ComputePasses allocator_,select_,assign_,hit_;
+    ComPtr<ID3D12Resource> scratch_,temporary_,sizes_,temporaryAddresses_,clasAddresses_,ranges_,gaps_,refs_,
+        blasScratch_,blasAddresses_,blasSizes_;
+    ComPtr<ID3D12Resource> geometry_,groups_,clusters_,nodes_,vertices_,indices_,instances_,resident_,groupGeometry_,
+        partitions_,metadata_,blocks_,dispatch_,status_,assignments_,groupDemand_,speciesDemand_,previous_,
+        ptlasStorage_,ptlasScratch_,ptlasArgs_,operations_,samples_,history_,eligible_,links_;
+    ComPtr<ID3D12CommandSignature> dispatchSignature_;
+    bool built_{};
+    ClasBuffers Clas()const;
+public:
+    // Startup only. Caller submits the list and keeps Publication alive.
+    Publication Initialize(ID3D12Device5*,ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,
+        const SceneData&,const Population&,const ShaderLoader&);
+    // All previous users must precede this list on its queue (or via GPU
+    // dependencies); NEVER release resources based merely on a CPU frame ID.
+    Publication Publish(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,uint32_t highWater);
+    void SelectAndBuild(ID3D12GraphicsCommandList4*,const ForestFrame&,Publication&);
+    const Catalog& Source()const{return catalog_;}
+    const PartitionedPopulation& PopulationData()const{return population_;}
+    const Cuts& SharedCuts()const{return cuts_;}
+    ID3D12Resource* Tlas()const{return ptlasStorage_.Get();}
+    bool Built()const{return built_;}
+};
+}

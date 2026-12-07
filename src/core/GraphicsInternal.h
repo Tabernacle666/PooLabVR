@@ -2,6 +2,7 @@
 #include "Graphics.h"
 #include "Assets.h"
 #include "Mg2Pages.h"
+#include "../forest/ForestGpu.h"
 #include "SolarSystem.h"
 #include "Animation.h"
 #include "GpuMemory.h"
@@ -713,6 +714,8 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     ComPtr<ID3D12QueryHeap> forestBuildQueries;
     UINT64 forestTimestampHz{};
     D3D12_PIPELINE_STATE_FLAGS ForestPipelineFlags()const;
+    std::unique_ptr<Forest::GpuForest> continentalForest;
+    void ConfigureContinentalForest(const SceneData&);
     void ConfigureForest(const SceneData&);
     void ResetForest();
     void PrepareForestPages(Frame&,const XRFrame&,const GpuSceneCache*,bool);

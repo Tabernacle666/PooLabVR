@@ -429,7 +429,7 @@ add_library(Core STATIC
     src/core/Assets.cpp src/core/PhysicalMaterials.cpp src/core/SpectacleGeometry.cpp src/core/LaserSweep.cpp src/core/Jobs.cpp
     src/core/GpuMemory.cpp src/core/GpuSceneCache.cpp src/core/GpuRayScene.cpp src/core/WorldRegistry.cpp
     src/core/Animation.cpp )
-target_sources(Core PRIVATE src/core/GraphicsMg2Forest.cpp src/core/Mg2Pages.cpp src/core/GraphicsFoliageOmm.cpp src/forest/ForestCatalog.cpp src/forest/ForestCuts.cpp src/forest/ForestAcceleration.cpp src/forest/ForestPtlas.cpp)
+target_sources(Core PRIVATE src/core/GraphicsMg2Forest.cpp src/core/Mg2Pages.cpp src/core/GraphicsFoliageOmm.cpp src/forest/ForestCatalog.cpp src/forest/ForestCuts.cpp src/forest/ForestAcceleration.cpp src/forest/ForestPtlas.cpp src/forest/ForestGpu.cpp)
 target_compile_definitions(Core PRIVATE OASIS_AGILITY_SDK=${_agility_sdk}
     OASIS_MG2_PREVIEW=$<BOOL:${OASIS_MG2_PREVIEW}>)
 target_include_directories(Core PRIVATE "${meshoptimizer_SOURCE_DIR}/demo" "${nvapi_SOURCE_DIR}")

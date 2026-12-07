@@ -741,7 +741,28 @@ void Graphics::Impl::ConfigureForest(const SceneData& assets){
     forestStatus.capability="disponible";
 }
 
+void Graphics::Impl::ConfigureContinentalForest(const SceneData& assets){
+    if(!assets.forestPopulation)return;
+    static const NvapiSession nvapi;
+    if(nvapi.status!=NVAPI_OK)Fail("Continental forest requires NVAPI");
+    NVAPI_D3D12_RAYTRACING_CLUSTER_OPERATIONS_CAPS cluster{};
+    NVAPI_D3D12_RAYTRACING_PARTITIONED_TLAS_CAPS ptlas{};
+    if(NvAPI_D3D12_GetRaytracingCaps(device.Get(),NVAPI_D3D12_RAYTRACING_CAPS_TYPE_CLUSTER_OPERATIONS,&cluster,sizeof(cluster))!=NVAPI_OK||
+       !(cluster&NVAPI_D3D12_RAYTRACING_CLUSTER_OPERATIONS_CAP_STANDARD)||
+       NvAPI_D3D12_GetRaytracingCaps(device.Get(),NVAPI_D3D12_RAYTRACING_CAPS_TYPE_PARTITIONED_TLAS,&ptlas,sizeof(ptlas))!=NVAPI_OK||
+       !(ptlas&NVAPI_D3D12_RAYTRACING_PARTITIONED_TLAS_CAP_STANDARD))Fail("Continental forest requires hardware CLAS and PTLAS");
+    if(NvapiClusterPipelines(device.Get(),true)!=NVAPI_OK)Fail("Continental forest cluster pipeline support");
+    continentalForest=std::make_unique<Forest::GpuForest>();
+    startup.Reset();
+    auto publication=continentalForest->Initialize(device.Get(),direct.queue.Get(),startup.list.Get(),assets,
+        *assets.forestPopulation,[this](const wchar_t* name){return Shader(name);});
+    startup.Submit(direct);WaitStartup(direct); // startup only, no render-frame wait
+    Hr(device->GetDeviceRemovedReason(),"continental forest initial residency");
+}
+
 void Graphics::Impl::ResetForest(){
+    // The scene teardown callers have drained all render queues.
+    continentalForest.reset();
     partitionedTlas=false;
     // A pending bake still reads the scene's immutable asset geometry. Never
     // release a scene while the worker might dereference it.
