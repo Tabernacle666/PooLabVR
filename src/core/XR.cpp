@@ -9,24 +9,6 @@ namespace {
 void Xr(XrResult r,const char* s){if(XR_FAILED(r)){char message[768];snprintf(message,sizeof(message),"%s (XrResult %d)",s,int(r));Fail(message);}}
 Pose Convert(const XrPosef& p){return {{p.position.x,p.position.y,-p.position.z},{-p.orientation.x,-p.orientation.y,p.orientation.z,p.orientation.w}};}
 XMMATRIX Projection(const XrFovf& f,float nearZ,float farZ){float l=std::tan(f.angleLeft),r=std::tan(f.angleRight),b=std::tan(f.angleDown),t=std::tan(f.angleUp);return XMMatrixSet(2/(r-l),0,0,0,0,2/(t-b),0,0,-(r+l)/(r-l),-(t+b)/(t-b),nearZ/(nearZ-farZ),1,0,0,nearZ*farZ/(farZ-nearZ),0);}
-// User-measured visible limits (-35/+35 horizontal, -45/+30 vertical)
- // with three degrees of guard on each edge. The capture reference is the
- // previous per-eye OpenXR projection, used only to retain approximate
- // pixel density when allocating the smaller swapchain.
-constexpr float CropHorizontal=38.f*XM_PI/180.f;
-constexpr float CropDown=48.f*XM_PI/180.f;
-constexpr float CropUp=33.f*XM_PI/180.f;
-XrFovf CroppedFov(XrFovf f) noexcept {
-    f.angleLeft=std::max(f.angleLeft,-CropHorizontal);
-    f.angleRight=std::min(f.angleRight,CropHorizontal);
-    f.angleDown=std::max(f.angleDown,-CropDown);
-    f.angleUp=std::min(f.angleUp,CropUp);
-    return f;
-}
-uint32_t CroppedExtent(uint32_t full,float fraction) noexcept {
-    const auto extent=uint32_t(std::ceil(float(full)*fraction/16.f))*16u;
-    return std::min(full,std::max(16u,extent));
-}
 bool Valid(XrSpaceLocationFlags flags){return (flags&(XR_SPACE_LOCATION_POSITION_VALID_BIT|XR_SPACE_LOCATION_ORIENTATION_VALID_BIT))==(XR_SPACE_LOCATION_POSITION_VALID_BIT|XR_SPACE_LOCATION_ORIENTATION_VALID_BIT);}
 }
 XrPath XR::Path(const char* p){XrPath r;Xr(xrStringToPath(instance_,p,&r),p);return r;}
@@ -67,12 +49,9 @@ void XR::Actions(){if(!inputSystem_)Fail("InputSystem is required before OpenXR 
 void XR::UpdateInteractionProfiles(){if(!inputSystem_||!session_)return;for(uint32_t hand=0;hand<HandCount;hand++){XrInteractionProfileState state{XR_TYPE_INTERACTION_PROFILE_STATE};XrResult result=xrGetCurrentInteractionProfile(session_,hands_[hand],&state);if(XR_FAILED(result)){if(result==XR_ERROR_SESSION_NOT_RUNNING)continue;Xr(result,"xrGetCurrentInteractionProfile");}std::string profile=PathString(state.interactionProfile);std::vector<PhysicalControlId> available;for(const auto& p:suggestedProfiles_)if(p.path==profile){available=p.available[hand];break;}
     inputSystem_->SetInteractionProfile(hand,profile,available);}}
 void XR::Swapchains(){uint32_t n=0;Xr(xrEnumerateViewConfigurationViews(instance_,system_,viewConfigurationType_,0,&n,nullptr),"view topology");if(!n||n>MaxViews)Fail("OpenXR view topology exceeds MaxViews");viewCount_=n;std::vector<XrViewConfigurationView> v(viewCount_);for(auto& view:v)view={XR_TYPE_VIEW_CONFIGURATION_VIEW};Xr(xrEnumerateViewConfigurationViews(instance_,system_,viewConfigurationType_,viewCount_,&n,v.data()),"view topology");if(n!=viewCount_)Fail("OpenXR view topology changed during initialization");uint32_t recommendedWidth=0,recommendedHeight=0,maxCommonWidth=UINT32_MAX,maxCommonHeight=UINT32_MAX;for(const auto& view:v){recommendedWidth=std::max(recommendedWidth,view.recommendedImageRectWidth);recommendedHeight=std::max(recommendedHeight,view.recommendedImageRectHeight);maxCommonWidth=std::min(maxCommonWidth,view.maxImageRectWidth);maxCommonHeight=std::min(maxCommonHeight,view.maxImageRectHeight);}width_=std::min(recommendedWidth,maxCommonWidth);height_=std::min(recommendedHeight,maxCommonHeight);if(!width_||!height_)Fail("OpenXR view topology has no common render extent");
-    // Allocate the cropped image directly, before any renderer resources.
+    // Match Vulkan: render the full runtime-recommended extent with the
+    // full per-eye FOV. No intermediate cropped rectangle or rescaling.
     submitWidth_=width_;submitHeight_=height_;
-    width_=CroppedExtent(width_,2.f*std::tan(CropHorizontal)/
-        (std::tan(.91241771f)+std::tan(.79412581f)));
-    height_=CroppedExtent(height_,(std::tan(CropDown)+std::tan(CropUp))/
-        (std::tan(.87909295f)+std::tan(.84459636f)));
     Xr(xrEnumerateSwapchainFormats(session_,0,&n,nullptr),"formats");std::vector<int64_t> f(n);Xr(xrEnumerateSwapchainFormats(session_,n,&n,f.data()),"formats");auto has=[&](DXGI_FORMAT a){return std::find(f.begin(),f.end(),int64_t(a))!=f.end();};format_=has(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)?DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;if(!has(format_)||!has(DXGI_FORMAT_D32_FLOAT))Fail("sRGB + D32_FLOAT swapchains required");auto create=[&](XrSwapchain& sc,std::vector<XrSwapchainImageD3D12KHR>& out,DXGI_FORMAT format,XrSwapchainUsageFlags usage){XrSwapchainCreateInfo c{XR_TYPE_SWAPCHAIN_CREATE_INFO};c.usageFlags=usage;c.format=format;c.sampleCount=1;c.width=submitWidth_;c.height=submitHeight_;c.faceCount=1;c.arraySize=viewCount_;c.mipCount=1;Xr(xrCreateSwapchain(session_,&c,&sc),"swapchain array");uint32_t count=0;Xr(xrEnumerateSwapchainImages(sc,0,&count,nullptr),"swapchain images");out.resize(count,{XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR});Xr(xrEnumerateSwapchainImages(sc,count,&count,reinterpret_cast<XrSwapchainImageBaseHeader*>(out.data())),"swapchain images");};create(color_,colors_,format_,XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_SRC_BIT);create(depth_,depths_,DXGI_FORMAT_D32_FLOAT,XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);}
 void XR::PollEvents(){XrEventDataBuffer e{XR_TYPE_EVENT_DATA_BUFFER};while(xrPollEvent(instance_,&e)==XR_SUCCESS){if(e.type==XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED){state_=reinterpret_cast<XrEventDataSessionStateChanged*>(&e)->state;if(state_==XR_SESSION_STATE_READY){lastPresented_.valid=false;missedStreak_=0;XrSessionBeginInfo b{XR_TYPE_SESSION_BEGIN_INFO};b.primaryViewConfigurationType=viewConfigurationType_;Xr(xrBeginSession(session_,&b),"begin session");running_=true;UpdateInteractionProfiles();if(refresh_)refresh_(session_,RequestedHeadsetHz);
         headsetTargetHz_=RequestedHeadsetHz;
@@ -218,7 +197,7 @@ void XR::LocateLate(XRFrame& f,const XRCaptureView* capture){XrViewLocateInfo l{
         float radius=0.f;
         for(uint32_t i=0;i<viewCount_;++i){
             const auto eye=FromMatrix(Matrix(Convert(views_[i].pose))*tracking).p;
-            const auto fov=CroppedFov(views_[i].fov);
+            const auto fov=views_[i].fov;
             const float x=std::max(std::abs(std::tan(fov.angleLeft)),std::abs(std::tan(fov.angleRight)));
             const float y=std::max(std::abs(std::tan(fov.angleDown)),std::abs(std::tan(fov.angleUp)));
             radius=std::max(radius,Length(Sub(eye,center))+f.input.SceneNearZ()*std::sqrt(1.f+x*x+y*y));
@@ -231,19 +210,10 @@ void XR::LocateLate(XRFrame& f,const XRCaptureView* capture){XrViewLocateInfo l{
     for(uint32_t i=0;i<viewCount_;i++){
         const auto m=capture&&i==0?Matrix(capture->eye):Matrix(Convert(views_[i].pose))*tracking;
         const auto fullFov=capture&&i==0?capture->fov:views_[i].fov;
-        f.fov[i]=CroppedFov(fullFov);
-        // Map the cropped frustum to the original compositor's tangent plane.
-        const float left=std::tan(fullFov.angleLeft),right=std::tan(fullFov.angleRight);
-        const float down=std::tan(fullFov.angleDown),up=std::tan(fullFov.angleUp);
-        auto xPixel=[&](float angle){
-            return std::clamp(int32_t(std::lround((std::tan(angle)-left)/(right-left)*submitWidth_)),0,int32_t(submitWidth_));
-        };
-        auto yPixel=[&](float angle){
-            return std::clamp(int32_t(std::lround((up-std::tan(angle))/(up-down)*submitHeight_)),0,int32_t(submitHeight_));
-        };
-        const int32_t x0=xPixel(f.fov[i].angleLeft),x1=xPixel(f.fov[i].angleRight);
-        const int32_t y0=yPixel(f.fov[i].angleUp),y1=yPixel(f.fov[i].angleDown);
-        f.presentRects[i]={{x0,y0},{x1-x0,y1-y0}};
+        f.fov[i]=fullFov;
+        // Empty placement selects the existing full-surface Present viewport
+        // and spectator path. Colour and depth use the same full projection.
+        f.presentRects[i]={};
         const auto pose=FromMatrix(m);
         // Tracking translations include the portal scale. The view basis is
         // rigid and the clip distances use the same scene units as the geometry.
