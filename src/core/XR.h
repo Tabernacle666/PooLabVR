@@ -72,6 +72,7 @@ struct XRFrame {
     std::array<XMFLOAT4,HandCount> organicStrokeStart{},organicStrokeEnd{};
     bool begun{},render{},ready{},tracked{},submitted{},captureOnly{},headValid{};
     XRFrameFailure presentationFailure{XRFrameFailure::None};
+    uint64_t presentationFence{}; // Direct queue completion of this stereo pair (D3D12).
     uint32_t color{},depth{},viewCount{};
     XrTime displayTime{};
     XrDuration displayPeriod{13888889};

@@ -3179,9 +3179,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 const auto orbitRenderStart=orbitTelemetry?QpcCounter():0;
                 graphics.Render(frame);
                 if(orbitRenderStart)orbitRenderCpuMs=float(1000.*QpcSeconds(QpcCounter()-orbitRenderStart));
-                if(betaMode&&frame.submitted&&betaBootstrapCompleted<BetaBootstrapFrames){
-                    // Complete Direct/Compute/Copy before releasing the XR
-                    // swapchains and before the next frame can recycle resources.
+                if(forestReception&&frame.submitted&&frame.presentationFence){
+                    // Match the Vulkan donor's completed-frame cadence. Wait
+                    // on the actual stereo output, not a global queue drain.
+                    // Keep CPU recording telemetry separate from GPU completion.
+                    graphics.WaitVrPresent(frame);
+                }else if(betaMode&&frame.submitted&&betaBootstrapCompleted<BetaBootstrapFrames){
                     graphics.WaitBootstrapFrame();
                     ++betaBootstrapCompleted;
                 }

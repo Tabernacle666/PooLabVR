@@ -327,6 +327,29 @@ Graphics::Graphics():impl_(std::make_unique<Impl>()){}Graphics::~Graphics(){if(i
     impl_->cpuPrepareMs=float(QpcSeconds(QpcCounter()-start)*1000.0);
     return ready;
 }void Graphics::Render(XRFrame& f,const GpuProducerCoordinator& coordinator){try{impl_->Render(f,coordinator);}catch(...){DumpRemovedDevice(impl_->device.Get());throw;}}void Graphics::WaitIdle(){impl_->WaitStartup(impl_->direct);impl_->WaitStartup(impl_->compute);impl_->WaitStartup(impl_->copy);}
+void Graphics::WaitVrPresent(const XRFrame& frame){
+    if(!frame.submitted)return;
+    const auto target=frame.presentationFence;
+    if(!target)Fail("VR present fence missing");
+    auto& q=impl_->direct;
+    auto done=q.fence->GetCompletedValue();
+    if(done==UINT64_MAX){DumpRemovedDevice(impl_->device.Get());Fail("VR present fence invalid");}
+    if(done>=target)return;
+    // No extra queue signal, no polling or fixed sleep. The graph's Present
+    // fence already covers the colour/depth writers and their dependencies.
+    HANDLE event=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+    if(!event)Fail("VR present completion event");
+    const HRESULT hr=q.fence->SetEventOnCompletion(target,event);
+    if(FAILED(hr)){CloseHandle(event);Hr(hr,"VR present completion registration");}
+    const DWORD wait=WaitForSingleObject(event,30000u);
+    CloseHandle(event);
+    done=q.fence->GetCompletedValue();
+    if(done==UINT64_MAX||wait!=WAIT_OBJECT_0||done<target){
+        DumpRemovedDevice(impl_->device.Get());
+        Hr(impl_->device->GetDeviceRemovedReason(),"VR present device removed");
+        Fail("VR present completion failed or timed out");
+    }
+}
 void Graphics::WaitBootstrapFrame(){
     // All submissions have already been issued. Signal every engine queue
     // before waiting, so inter-queue dependencies can continue to progress.

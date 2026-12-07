@@ -3723,6 +3723,7 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
         lastCutShadowSlots=cutShadowSlots;
         residency.Submitted(SubmittedFences());releasePublications(false);managedMemory.EndFrame(SubmittedFences());
         if(coreSceneWork)for(uint32_t slot=0;slot<ShadowSlots;slot++)if(f.shadowDirty&(1u<<slot))shadowCache[slot]={f.shadowIDs[slot],f.shadowKeys[slot],true};frameNumber++;historyReady=temporalReflections&&(!useDlss||dlssPresented);endDomains();active=nullptr;outputFrame.submitted=true;
+        outputFrame.presentationFence=f.fenceValue;
         outputFrame.sphereRepresentation=xr.sphereRepresentation;
         outputFrame.visibleSpheres={};
         outputFrame.sceneRaster=coreSceneWork;

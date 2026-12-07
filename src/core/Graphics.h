@@ -331,6 +331,7 @@ public:
     void Render(XRFrame&,const GpuProducerCoordinator& coordinator={});
     void WaitIdle();
     void WaitBootstrapFrame(); // BETA startup-only full queue completion, checked and bounded.
+    void WaitVrPresent(const XRFrame&); // Wait only for the submitted stereo output, not every queue.
     // Optional desktop witness; no additional scene camera.
     bool SetSpectator(HWND window,unsigned mode);
     void PresentSpectator(bool submitted);
