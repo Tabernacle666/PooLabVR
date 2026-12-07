@@ -1,5 +1,6 @@
 #include "ForestPopulation.h"
 #include "BotanicalVariation.h"
+#include "OrganicForest.h"
 #include <algorithm>
 #include <cmath>
 
@@ -14,12 +15,14 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
     constexpr uint32_t cells=uint32_t(TerritorialCatalog::CellCount);
     static_assert(TerritorialCatalog::CellsPerSide==1000);
     result.instances.reserve(size_t(cells)*result.treesPerCell);
-    std::array<uint32_t,3> models{};
-    std::array<float,3> radius{};
-    for(uint32_t species=0;species<3u;++species){
-        const auto& assemblies=scene.canopy.species[species].assemblies;
-        if(assemblies.empty())Fail("Forest population missing canonical species");
-        models[species]=assemblies.front();
+    std::array<uint32_t,4> models{};
+    std::array<float,4> radius{};
+    for(uint32_t species=0;species<4u;++species){
+        const auto& assemblies=scene.canopy.species[std::min(species,2u)].assemblies;
+        if(assemblies.empty()||(species==3u&&assemblies.size()!=2u))Fail("Forest population missing canonical species");
+        models[species]=species==3u?assemblies.back():assemblies.front();
+        if(species==3u&&scene.canopy.assemblies.at(models[species]).variation!=BushyBroadleafVariant)
+            Fail("Forest population missing donor bushy model");
         const auto& assembly=scene.canopy.assemblies.at(models[species]);
         for(auto mesh:assembly.meshes){
             const auto b=scene.meshes.ranges.at(mesh).bounds;
@@ -33,8 +36,11 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
             const uint32_t seed=TerritorialCatalog::Seed(cell,0x03u);
             const auto pos=territory.Position(cell,0x54455252u);
             const float roll=BotanicalVariation::Random(seed^0x53504543u);
-            const uint32_t species=roll<atmosphere.firShare?0u:roll<atmosphere.firShare+atmosphere.spruceShare?1u:2u;
+            uint32_t species=roll<atmosphere.firShare?0u:roll<atmosphere.firShare+atmosphere.spruceShare?1u:2u;
             const float scale=BotanicalVariation::Plant(BotanicalVariation::Random(seed),atmosphere.treeMin,atmosphere.treeMax);
+            // Identical donor rule: the fourth model is a botanical variant,
+            // not an LOD or a new tree placement.
+            if(species==2u&&BotanicalVariation::TreeForm(seed,4u,scale)==2u)species=3u;
             if(!building.AllowsTree(pos,radius[species]*scale))continue;
             const uint32_t id=1u+uint32_t(z*TerritorialCatalog::CellsPerSide+x);
             result.instances.push_back({pos.x,pos.z,scale,XM_2PI*BotanicalVariation::Random(seed^0x816u),models[species],id});

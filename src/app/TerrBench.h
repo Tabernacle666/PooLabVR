@@ -46,7 +46,7 @@ class TerrBenchPlantProducer {
     struct TreeModel {std::array<WorldObject,2> parts{};float radius{};std::array<float,64> lowRadius{};std::vector<XMFLOAT3> barkContact;};
     std::vector<TreeModel> trees_;
     const Forest::Population* continental_{};
-    std::array<uint32_t,3> continentalModels_{};
+    std::array<uint32_t,4> continentalModels_{Invalid,Invalid,Invalid,Invalid};
     const Forest::Instance* ContinentalTree(TerritorialCatalog::Cell c)const{
         if(!continental_||!TerritorialCatalog::Valid(c))return nullptr;
         const uint32_t id=1u+uint32_t(c.z*TerritorialCatalog::CellsPerSide+c.x);
@@ -126,7 +126,7 @@ public:
         if(lo==minimum_&&hi==maximum_&&density==density_&&fir==firShare_&&spruce==spruceShare_)return;
         minimum_=lo;maximum_=hi;density_=density;firShare_=fir;spruceShare_=spruce;distributionDirty_=true;
     }
-    void Prepare(SceneData& scene,bool contactSamples=false){
+    void Prepare(SceneData& scene,bool contactSamples=false,bool includeBushy=false){
         if(fruit_){
             std::array<bool,Understory::ModelCount> used{};
             for(const unsigned species:FruitSpecies)
@@ -155,11 +155,13 @@ public:
             prepared_=true;
             return;
         }
-        const auto sources=BuildOrganicTreeSources(scene,1u,contactSamples);
-        const auto envelopes=BuildOrganicTreeEnvelopes(1u,contactSamples);
+        const auto sources=BuildOrganicTreeSources(scene,1u,contactSamples,includeBushy);
+        const auto envelopes=BuildOrganicTreeEnvelopes(1u,contactSamples,includeBushy);
         trees_.resize(sources.size());
+        continentalModels_.fill(Invalid);
         for(unsigned species=0;species<3u;++species)
             continentalModels_[species]=scene.canopy.species[species].assemblies.front();
+        if(includeBushy)continentalModels_[3]=scene.canopy.species[2].assemblies.back();
         for(unsigned species=0;species<trees_.size();++species){
             if(sources.size()<=species||envelopes.size()<=species||
                sources[species].parts.size()!=2u||scene.canopy.assemblies.size()<=species)
@@ -447,7 +449,7 @@ public:
     }
     void Prepare(SceneData& scene,bool beta=false,bool mg2Review=false,bool continentalReception=false){
         continentalReception_=continentalReception;
-        broadleaf_.Prepare(scene,beta);
+        broadleaf_.Prepare(scene,beta,continentalReception);
         if(mg2Review)return;
         fruit_.Prepare(scene,beta);
         if(beta){

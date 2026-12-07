@@ -8,7 +8,8 @@ namespace OASIS {
 // Opaque woody geometry plus fixed 3D cutout sprigs with shared OMM atlases.
 // Recipe-derived placement envelope, in model metres, independent of GPU LOD.
 struct OrganicTreeEnvelope { float radius{},low{},high{}; };
-std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerSpecies,bool betaPalette=false);
+inline constexpr uint32_t BushyBroadleafVariant=0x42555348u; // Separate donor recipe/cache identity.
+std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerSpecies,bool betaPalette=false,bool includeBushy=false);
 // CPU interaction uses the exact authored ring frames, not the render LOD.
 struct ClimbWoodSection {
     uint32_t placement{},sides{};
@@ -25,5 +26,5 @@ struct OrganicTreeSource {
     std::vector<WorldObject> parts;
     uint64_t triangles{};
 };
-std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned variantsPerSpecies=1u,bool betaPalette=false);
+std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned variantsPerSpecies=1u,bool betaPalette=false,bool includeBushy=false);
 }
