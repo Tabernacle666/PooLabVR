@@ -99,19 +99,6 @@ float Halton(uint32_t index,uint32_t base){
             forestStatus.traceForestMs=traceMs(start);
         };
         f.territoryRaster.reset();
-        if(forestTerritory){
-            tileCatalog=fetchTileCatalog();
-            prepareForest(campusVisible);
-            if(campusVisible&&!ForestTerritoryExcluded(ForestLodMask()))
-                f.territoryRaster=f.forestRaster?f.forestRaster->territory:forestNativeTerritory;
-            if(f.territoryRaster){
-                // GPU stream bindings derive their ordinals from this count.
-                const auto count=f.territoryRaster->count;
-                if(uint64_t(f.cpuCount)+count>=Invalid)Fail("Territory render instance address space");
-                f.cpuCount+=count;
-                f.residentCount+=count;
-            }
-        }
         for(auto* domain:domainRegistry)domain->BeginFrame(outputFrame.input.frameId);
         auto endDomains=[&]{for(auto* domain:domainRegistry)domain->EndFrame();managedMemory.EndFrame(SubmittedFences());descriptorAllocator.EndRecording(SubmittedFences());};
         for(auto* domain:domainRegistry){auto publication=domain->Publish();if(!publication)continue;if(publication.groups.empty()||publication.domain!=domain->Identity()||!domain->ValidatePublication(publication))Fail("GPU domain rejected its own publication");DescribePublication(publication);publications.push_back({nullptr,domain,std::move(publication)});domain->BindPublication(publications.back().publication);}
@@ -243,19 +230,13 @@ float Halton(uint32_t index,uint32_t base){
             visualFrame.lightCount=uint32_t(visualFrame.lights.size());
             PrepareLights(f,visualFrame,globalSun);
         }
-        if(forestTerritory&&coreSceneWork){
-            InvalidateForestShadows(f,tileCatalog,forestShadowGeneration.get(),f.forestRaster.get(),
-                forestShadowTerritory.get(),f.territoryRaster.get());
-            forestShadowGeneration=f.forestRaster;
-            forestShadowTerritory=f.territoryRaster;
-        }
         f.instanceCount=meshDomain->TotalInstances();
         if(coreSceneWork) {
             EnsureInstances(f,sceneCache.StaticCount()+f.snapshotCount,f.cpuCount,f.instanceCount);
             EnsureLightBuffers(f);
 
         }
-        if(!forestTerritory)tileCatalog=fetchTileCatalog();
+        tileCatalog=fetchTileCatalog();
         const auto residentTraceStart=traceClock();
         auto residentBatches=PrepareResidentBatches(f,tileCatalog,xr,coreSceneWork,campusVisible);
         forestStatus.traceResidentMs=traceMs(residentTraceStart);
@@ -307,14 +288,14 @@ float Halton(uint32_t index,uint32_t base){
                 residentWorkDescriptor=Physical(f.residentWorkSRV);
             }
         }
-        if(!forestTerritory)prepareForest(coreSceneWork&&campusVisible);
+        prepareForest(coreSceneWork&&campusVisible);
         if(startupTrace){
             uint64_t candidates=0;for(const auto& bucket:residentBuckets)candidates+=bucket.count;
             char line[512];
             std::snprintf(line,sizeof(line),
                 "gpu_startup_resident xr=%llu render=%llu tiles=%zu visible_tiles=%zu cpu_instances=%u buckets=%zu candidates=%llu mg2_raster=%u inside=%u pos=%.3f,%.3f,%.3f\r\n",
                 static_cast<unsigned long long>(outputFrame.input.frameId),static_cast<unsigned long long>(frameNumber),
-                (tileCatalog?tileCatalog->ResidentTiles().size():0u)+(f.territoryRaster?f.territoryRaster->tileCount:0u),
+                (tileCatalog?tileCatalog->ResidentTiles().size():0u),
                 tileBatchDispatch.size(),f.cpuCount,residentBuckets.size(),
                 static_cast<unsigned long long>(candidates),unsigned(bool(f.forestRaster)),unsigned(xr.input.insideSphere),
                 xr.input.head.p.x,xr.input.head.p.y,xr.input.head.p.z);
@@ -358,7 +339,7 @@ float Halton(uint32_t index,uint32_t base){
         // Mask changes are diagnostic-only. Rebuild each frame slot's ray descriptors
         // before it can consume a different category set; keep memory leases intact.
         const uint32_t lodRayMask=(prismSceneMask&16u)?(prismSceneMask&15u):15u;
-        if(!forestTerritory&&allowDxr&&coreSceneWork&&f.lodRayMask!=lodRayMask){
+        if(allowDxr&&coreSceneWork&&f.lodRayMask!=lodRayMask){
             f.tlasBuilt=false;f.forestRayReset=true;
         }
         const auto rayTraceStart=traceClock();
@@ -3711,8 +3692,7 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
         outputFrame.sceneRaster=coreSceneWork;
         outputFrame.sphereInView=visibleSphere;
         forestStatus.traceSceneInstances=f.instanceCount;
-        forestStatus.traceTerritoryInstances=f.territoryRaster?f.territoryRaster->count:0u;
-        forestStatus.traceTerritoryTiles=f.territoryRaster?f.territoryRaster->tileCount:0u;
+        forestStatus.traceTerritoryInstances=forestStatus.traceTerritoryTiles=0u;
         forestStatus.traceResidentBuckets=uint32_t(residentBuckets.size());
         forestStatus.traceShadowSlots=uint32_t(std::popcount(uint32_t(shadowWork)));
         outputFrame.cameraTiles=uint32_t(tileBatchDispatch.size());

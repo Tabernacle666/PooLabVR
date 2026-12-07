@@ -526,8 +526,7 @@ struct Graphics::Impl::ForestPreparedGeneration {
 };
 
 std::shared_ptr<Graphics::Impl::ForestPreparedGeneration>
-Graphics::Impl::PackForestCut(ForestSelectionWork& work,
-        const std::shared_ptr<const ForestTerritoryInstances>& territoryBase){
+Graphics::Impl::PackForestCut(ForestSelectionWork& work){
     const auto& cut=work.cut;
     auto prepared=std::make_shared<ForestPreparedGeneration>();
     if(cut.routes.empty())return prepared;
@@ -536,8 +535,6 @@ Graphics::Impl::PackForestCut(ForestSelectionWork& work,
     prepared->routes=PackForestRoutes(cut);
     const auto& routes=prepared->routes;
     if(routes.empty()){prepared->failure="routes_instances_invalides";return prepared;}
-    if(work.territoryCatalog&&!cut.territoryExcluded)
-        prepared->territory=ForestTerritoryInstances::Build(*work.territoryCatalog->territory,cut.territory,territoryBase);
     // All references in this request were acquired on the render thread.
     // Published geometry and its CLAS cache are immutable.
     if(work.resident&&cut.selection==work.resident->selection&&cut.variants==work.resident->variants)
@@ -910,7 +907,6 @@ void Graphics::Impl::ResetForest(){
     forestSelection.resident.reset();
     forestSelection.meshBounds.clear();
     forestSelection.cut={};
-    forestSelection.territoryCatalog.reset();
     forestSelection.decodeScratch={};
     forestSelection.tileInputs.clear();
     forestSelection.staticInputs.clear();
@@ -925,8 +921,8 @@ void Graphics::Impl::ResetForest(){
     forestSelectPages.Reset();forestSelectClusters.Reset();forestSelectStructural.Reset();
     forestSelectInput.Reset();forestSelectOutput.Reset();forestSelectReadback.Reset();
     forestSelectNodes.Reset();forestSelectScratch.Reset();forestSelectHash.Reset();
-    forestTerritoryPSO.Reset();forestSelectDispatchPSO.Reset();
-    forestSelectActive.Reset();forestSelectDispatch.Reset();forestSelectTerritory={};
+    forestSelectDispatchPSO.Reset();
+    forestSelectDispatch.Reset();
     forestNativeTerritory.reset();
     forestShadowTerritory.reset();
     forestShadowGeneration.reset();
@@ -1861,7 +1857,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
     forestStatus.inputStaticsScanned=staticScanned;
     forestStatus.inputFullRebuild=rebuild;
     // Snapshot and GPU-published objects still use native geometry.
-    if(selection.registry.empty()&&!forestTerritory){
+    if(selection.registry.empty()){
         forestStatus.floraRevision=selection.floraRevision;
         forestStatus.traceForestRequestMs=float(1000.*QpcSeconds(QpcCounter()-requestStart));
         return;
@@ -1906,16 +1902,8 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
                 std::span<const Mg2InstanceRoute>(work->resident->instanceRoutes):std::span<const Mg2InstanceRoute>{};
             work->gpuSelectMs=0.f;work->gpuDispatches=0;work->gpuReadbackBytes=0;
             work->gpuCompactBytes=work->gpuUniqueCuts=work->gpuVisitedNodes=work->gpuPrunedNodes=0;
-            const bool excluded=ForestTerritoryExcluded(work->lodSelectionMask);
-            if(forestTerritory&&!excluded&&!work->territoryCatalog)
-                work->territoryCatalog=work->pages->TerritoryCatalog(*forestTerritory,work->meshBounds);
-            const auto* catalog=!excluded&&work->territoryCatalog?&*work->territoryCatalog:nullptr;
-            const auto capacity=Mg2Pages::SelectionCapacity(work->registry.size(),work->registryScratchWords,catalog);
-            const auto publishedTerritory=work->resident?work->resident->territory:nullptr;
-            const auto& territoryBase=publishedTerritory?publishedTerritory:forestNativeTerritory;
-            const auto previousLevels=publishedTerritory?
-                std::span<const uint32_t>(publishedTerritory->levels):std::span<const uint32_t>{};
-            work->cut=work->pages->Select(work->registry,catalog,capacity,work->errorPixels,excluded,work->decodeScratch,
+             const auto capacity=Mg2Pages::SelectionCapacity(work->registry.size(),work->registryScratchWords);
+             work->cut=work->pages->Select(work->registry,capacity,work->errorPixels,work->decodeScratch,
                 [this,work,capacity](std::span<uint32_t> output,float error){
                     const auto begin=QpcCounter();
                     DispatchForestSelection(*work,capacity,output,error);
@@ -1925,11 +1913,11 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
                     work->gpuUniqueCuts=output[1];
                     work->gpuVisitedNodes=output[2]|(uint64_t(output[Mg2SelectionCapacity::VisitedHighWord])<<32u);
                     work->gpuPrunedNodes=output[3]|(uint64_t(output[Mg2SelectionCapacity::PrunedHighWord])<<32u);
-                },previous,previousRoutes,previousLevels,work->resident&&work->resident->territoryExcluded);
+                 },previous,previousRoutes);
             work->selectedRegistryCount=work->cut.selectedRoutes;
             work->selectMs=float(1000.*QpcSeconds(QpcCounter()-start));
             start=QpcCounter();
-            work->prepared=PackForestCut(*work,territoryBase);
+             work->prepared=PackForestCut(*work);
             work->packMs=float(1000.*QpcSeconds(QpcCounter()-start));
         });
         forestSelection.requested=true;
@@ -1970,22 +1958,18 @@ void Graphics::Impl::UploadForestSelectionCamera(const ForestSelectionWork& work
     forestSelectCamera->Unmap(0,&written);
 }
 
-// Family decisions, route emission and DAG selection share a single submission.
+// Ordinary architectural route preparation and DAG selection.
 void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,Mg2SelectionCapacity capacity,
         std::span<uint32_t> output,float error){
-    constexpr uint32_t SrvCount=13u,UavCount=6u,Constants=SrvCount+UavCount,SettingsWords=13u;
+    constexpr uint32_t SrvCount=9u,UavCount=6u,Constants=SrvCount+UavCount,SettingsWords=8u;
     constexpr UINT64 DispatchLimit=D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION;
     constexpr UINT64 ElementLimit=1ull<<D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP;
     const auto& pages=*work.pages;
     const auto& registry=work.registry;
-    const bool excluded=ForestTerritoryExcluded(work.lodSelectionMask);
-    const auto* catalog=!excluded&&work.territoryCatalog?&*work.territoryCatalog:nullptr;
-    const auto* territory=catalog?catalog->territory:nullptr;
     const UINT64 hashCapacity=std::bit_ceil(2u*UINT64(capacity.routes));
     const UINT64 scratchElements=UINT64(capacity.scratchWords)+1u;
     if(capacity.routes>DispatchLimit*DispatchLimit||capacity.outputWords>ElementLimit||
-       hashCapacity>ElementLimit||scratchElements>ElementLimit||
-       (territory&&territory->roots.size()>DispatchLimit*DispatchLimit))
+       hashCapacity>ElementLimit||scratchElements>ElementLimit)
         throw std::length_error("MG2 DX12 selection capacity");
     const auto makeBuffer=[&](UINT64 bytes,D3D12_RESOURCE_FLAGS flags,D3D12_RESOURCE_STATES state){
         const auto heap=Heap(D3D12_HEAP_TYPE_DEFAULT);const auto desc=Buffer(bytes,flags);
@@ -2032,7 +2016,6 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,Mg2Select
         forestSelectCompactPSO=pipeline(L"Mg2SelectCompact");
         forestPreparePSO=pipeline(L"Mg2PrepareMain");
         forestSelectDispatchPSO=pipeline(L"Mg2SelectDispatch");
-        if(forestTerritory)forestTerritoryPSO=pipeline(L"Mg2SelectTerritory");
         forestSelectRoot=std::move(signature);
         forestSelectPSO=std::move(select);
     }
@@ -2059,21 +2042,12 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,Mg2Select
     auto clusterBuffer=initialize?upload(pages.GpuClusters()):forestSelectClusters;
     auto structuralBuffer=initialize?upload(pages.GpuStructural()):forestSelectStructural;
     auto nodeBuffer=initialize?upload(pages.GpuNodes()):forestSelectNodes;
-    auto territoryBuffers=forestSelectTerritory;
-    UINT64 newTerritoryBytes=0;
-    if(territory&&!territoryBuffers[0]){
-        territoryBuffers={upload(territory->nodes),upload(catalog->sources),
-            upload(catalog->trees),upload(territory->roots)};
-        for(const auto& buffer:territoryBuffers)newTerritoryBytes+=buffer->GetDesc().Width;
-    }
 
     const auto ensure=[&](ComPtr<ID3D12Resource>& buffer,UINT64 bytes){
         if(!buffer||buffer->GetDesc().Width<bytes)
             buffer=makeBuffer(bytes,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COMMON);
     };
-    constexpr UINT64 ActiveRouteBytes=3u*sizeof(uint32_t);
     ensure(forestSelectInput,UINT64(std::max(1u,capacity.routes))*sizeof(Mg2GpuInstance));
-    ensure(forestSelectActive,(catalog?catalog->maxRoutes:1u)*ActiveRouteBytes);
     ensure(forestSelectDispatch,2u*sizeof(D3D12_DISPATCH_ARGUMENTS));
     ensure(forestSelectScratch,scratchElements*sizeof(uint32_t));
     ensure(forestSelectHash,hashCapacity*sizeof(uint32_t));
@@ -2092,7 +2066,6 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,Mg2Select
         work.registryUploadValid=false;
     }
     work.registryGpuBytes=forestSelectRegistry->GetDesc().Width;
-    if(territory)for(const auto& buffer:territoryBuffers)work.registryGpuBytes+=buffer->GetDesc().Width;
     UploadForestSelectionCamera(work);
 
     const uint32_t priorVariants=work.resident&&work.resident->routeGpuAddress?work.resident->variants:0u;
@@ -2121,7 +2094,7 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,Mg2Select
     }
     UINT64 registryUploadBytes=0;
     for(const auto& run:runs)registryUploadBytes+=run.count*sizeof(Mg2GpuRegistryEntry);
-    work.registryUploadBytes=registryUploadBytes+newTerritoryBytes;
+    work.registryUploadBytes=registryUploadBytes;
     if(registryUploadBytes){
         auto staging=Host(registryUploadBytes,D3D12_HEAP_TYPE_UPLOAD);
         void* mapped{};const D3D12_RANGE noRead{};
@@ -2147,20 +2120,15 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,Mg2Select
     const D3D12_GPU_VIRTUAL_ADDRESS srvs[]{address(pageBuffer),address(clusterBuffer),address(forestSelectInput),
         address(structuralBuffer),address(nodeBuffer),registryAddress,
         priorVariants?work.resident->routeGpuAddress:registryAddress,
-        priorVariants?address(forestSelectPriorFirst):registryAddress,address(forestSelectCamera),
-        address(territoryBuffers[0]),address(territoryBuffers[1]),address(territoryBuffers[2]),address(territoryBuffers[3])};
+        priorVariants?address(forestSelectPriorFirst):registryAddress,address(forestSelectCamera)};
     const D3D12_GPU_VIRTUAL_ADDRESS uavs[]{address(forestSelectScratch),address(forestSelectHash),
-        address(forestSelectOutput),address(forestSelectInput),address(forestSelectActive),address(forestSelectDispatch)};
+        address(forestSelectOutput),address(forestSelectInput),address(forestSelectScratch),address(forestSelectDispatch)};
     static_assert(std::size(srvs)==SrvCount&&std::size(uavs)==UavCount);
     for(uint32_t i=0;i<SrvCount;++i)if(i!=2u)list->SetComputeRootShaderResourceView(i,srvs[i]);
     for(uint32_t i=0;i<UavCount;++i)list->SetComputeRootUnorderedAccessView(SrvCount+i,uavs[i]);
 
-    const UINT64 roots=territory?territory->roots.size():0u;
-    const uint32_t width=uint32_t(std::min(roots,DispatchLimit));
-    const uint32_t settings[]{std::bit_cast<uint32_t>(error),uint32_t(registry.size()),width,
-        capacity.routes,capacity.outputWords,capacity.scratchWords,priorVariants,work.eyeCount,
-        territory?uint32_t(territory->nodes.size()):0u,uint32_t(roots),
-        territory?territory->admissibleLevels:0u,territory?territory->terminalLevel:0u,uint32_t(excluded)};
+    const uint32_t settings[]{std::bit_cast<uint32_t>(error),uint32_t(registry.size()),0u,
+        capacity.routes,capacity.outputWords,capacity.scratchWords,priorVariants,work.eyeCount};
     static_assert(std::size(settings)==SettingsWords);
     list->SetComputeRoot32BitConstants(Constants,SettingsWords,settings,0);
     const auto uav=[](ID3D12GraphicsCommandList* commandList){
@@ -2178,10 +2146,6 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,Mg2Select
         ++work.gpuDispatches;
     };
     dispatch(forestSelectClearPSO.Get(),1u,1u);uav(list);
-    if(roots){
-        dispatch(forestTerritoryPSO.Get(),width,uint32_t((roots+width-1u)/width));
-        uav(list);
-    }
     dispatch(forestSelectDispatchPSO.Get(),1u,1u);uav(list);
     Transition(list,forestSelectDispatch.Get(),UavState,D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
     Transition(list,forestSelectInput.Get(),D3D12_RESOURCE_STATE_COMMON,UavState);
@@ -2198,7 +2162,6 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,Mg2Select
     work.registryUploadValid=true;work.registryDirty.clear();
     forestSelectPages=std::move(pageBuffer);forestSelectClusters=std::move(clusterBuffer);
     forestSelectStructural=std::move(structuralBuffer);forestSelectNodes=std::move(nodeBuffer);
-    forestSelectTerritory=std::move(territoryBuffers);
     void* mapped{};const D3D12_RANGE read{0,SIZE_T(outputBytes)},empty{};
     Hr(forestSelectReadback->Map(0,&read,&mapped),"MG2 selection readback");
     const auto* words=static_cast<const uint32_t*>(mapped);

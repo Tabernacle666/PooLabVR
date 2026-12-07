@@ -35,36 +35,21 @@ StructuredBuffer<RegistryEntry> Registry : register(t5);
 StructuredBuffer<uint4> PriorRoutes : register(t6);
 StructuredBuffer<uint> PriorFirst : register(t7);
 StructuredBuffer<CameraEye> Cameras : register(t8);
-struct TerritoryNode {
-    float4 lo,hi;
-    float4 error[2];
-    uint parent,first,count,source;
-};
-struct TerritoryTree {float4 positionScale,rotation;uint2 identity;};
-StructuredBuffer<TerritoryNode> Territory : register(t9);
-StructuredBuffer<RegistryEntry> TerritorySources : register(t10);
-StructuredBuffer<TerritoryTree> TerritoryTrees : register(t11);
-StructuredBuffer<uint> TerritoryRoots : register(t12);
-struct ActiveRoute {uint source,tree;float pixels;};
 RWStructuredBuffer<uint> Scratch : register(u0);
 RWStructuredBuffer<uint> HashTable : register(u1);
 RWStructuredBuffer<uint> Output : register(u2);
 RWStructuredBuffer<Instance> Prepared : register(u3);
-RWStructuredBuffer<ActiveRoute> ActiveRoutes : register(u4);
 RWStructuredBuffer<uint> DispatchArgs : register(u5);
 cbuffer Settings : register(b0) {
     float ErrorPixels; uint OrdinaryCount,DispatchWidth,RouteCapacity,OutputWords;
     uint ScratchWords,PriorVariants,EyeCount;
-    uint FamilyCount,RootCount,LevelMask,TerminalLevel;
-    uint TerritoryExcluded;
 };
 static const uint Invalid=0xffffffffu;
-static const uint TerritorySourceBit=0x80000000u;
 static const uint HeaderWords=10u,RouteWords=4u,MaxDispatchWidth=65535u;
 static const uint OutputUsed=0u,OutputRoutes=4u,OutputFailure=5u,OutputHashMask=6u;
 static const uint VisitedHigh=7u,PrunedHigh=8u,Excluded=9u;
 groupshared uint TriangleSums[64],ClusterSums[64];
-groupshared uint Cursor,ActivePage,ParentLevel;
+groupshared uint Cursor,ActivePage;
 uint WordCount(uint count){return count/32u+uint(count%32u!=0);}
 uint GroupCount64(uint count){return (count+63u)/64u;}
 uint GroupIndex(uint3 group,uint count){return group.x+group.y*min(count,MaxDispatchWidth);}
@@ -93,79 +78,7 @@ float CameraDemand(CameraEye eye,float3 center,float3 extent,float radius,out bo
     const float t=saturate((outside/max(range,1.e-20)-AnticipationGuard)/IndirectTransition);
     return visible?1.0:lerp(1.0,IndirectErrorScale,t);
 }
-uint ChooseTerritory(TerritoryNode node,uint first,uint stop,out float remaining){
-    float pixelScale=0.0,demandScale=IndirectErrorScale;
-    const float3 center=(node.lo.xyz+node.hi.xyz)*0.5;
-    const float3 extent=(node.hi.xyz-node.lo.xyz)*0.5;
-    for(uint eye=0;eye<EyeCount;++eye){
-        const CameraEye v=Cameras[eye];
-        const float3 begin=v.positionFocal.xyz,end=begin+v.motionNear.xyz;
-        const float3 separation=max(max(node.lo.xyz-max(begin,end),min(begin,end)-node.hi.xyz),0.0);
-        // The swept AABB contains the eye path during the publication interval.
-        const float depth=max(length(separation),v.motionNear.w);
-        pixelScale=max(pixelScale,v.positionFocal.w/depth);
-        bool visible;
-        demandScale=min(demandScale,CameraDemand(v,center,extent,0.0,visible));
-    }
-    const float budget=ErrorPixels*demandScale;
-    remaining=0.0;
-    for(uint level=first;level<stop;++level){
-        if((LevelMask&(1u<<level))==0u)continue;
-        const float projected=level==TerminalLevel?0.0:node.error[level/4u][level%4u]*pixelScale;
-        if(projected<=budget){
-            remaining=budget-projected;
-            return level;
-        }
-    }
-    return Invalid;
-}
 void InvalidSelection(){InterlockedOr(Output[OutputFailure],1u);}
-uint ReserveRoutes(uint count){
-    uint first;
-    InterlockedAdd(Output[OutputRoutes],count,first);
-    if(first>RouteCapacity||count>RouteCapacity-first){InvalidSelection();return Invalid;}
-    return first;
-}
-void StoreRoute(uint index,uint source,uint tree,float pixels){
-    const ActiveRoute route={source,tree,pixels};
-    ActiveRoutes[index-OrdinaryCount]=route;
-}
-[numthreads(64,1,1)]
-void Mg2SelectTerritory(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
-    const uint root=group.x+group.y*DispatchWidth;
-    if(TerritoryExcluded!=0u||root>=RootCount)return;
-    const uint index=TerritoryRoots[root];
-    const TerritoryNode node=Territory[index];
-    if(lane==0u){
-        float pixels;
-        ParentLevel=ChooseTerritory(node,0u,2u,pixels);
-        Output[HeaderWords+index]=ParentLevel;
-        if(ParentLevel!=Invalid){
-            const uint first=ReserveRoutes(1u);
-            if(first!=Invalid)StoreRoute(first,node.source+ParentLevel,Invalid,pixels);
-        }
-    }
-    GroupMemoryBarrierWithGroupSync();
-    for(uint local=lane;local<node.count;local+=64u){
-        const uint childIndex=node.first+local;
-        float pixels=0.0;
-        const TerritoryNode child=Territory[childIndex];
-        const uint level=ParentLevel==Invalid?ChooseTerritory(child,2u,8u,pixels):Invalid;
-        Output[HeaderWords+childIndex]=level;
-        if(ParentLevel!=Invalid)continue;
-        if(level==Invalid){InvalidSelection();continue;}
-        const uint source=level*2u;
-        const bool bark=TerritorySources[source].count!=0u;
-        const bool leaves=TerritorySources[source+1u].count!=0u;
-        const uint first=ReserveRoutes(child.count*(uint(bark)+uint(leaves)));
-        if(first==Invalid)continue;
-        uint cursor=first;
-        for(uint tree=child.first;tree<child.first+child.count;++tree){
-            if(bark)StoreRoute(cursor++,source,tree,pixels);
-            if(leaves)StoreRoute(cursor++,source+1u,tree,pixels);
-        }
-    }
-}
 // A21: every LOD consumer uses the same swept-eye distance over the
 // existing publication prediction interval. A stationary eye reduces to
 // the original point metric. The closest point may be inside the segment,
@@ -216,7 +129,7 @@ void Mg2SelectClear(){
     Output[VisitedHigh]=0;Output[PrunedHigh]=0;
     Output[OutputRoutes]=OrdinaryCount;
     Output[OutputFailure]=0;
-    Output[Excluded]=TerritoryExcluded;
+    Output[Excluded]=0u;
     Scratch[ScratchWords]=0;
 }
 void WriteDispatch(uint offset,uint groups){
@@ -228,7 +141,7 @@ void WriteDispatch(uint offset,uint groups){
 [numthreads(1,1,1)]
 void Mg2SelectDispatch(){
     const uint count=Output[OutputFailure]==0u?Output[OutputRoutes]:0u;
-    Output[OutputUsed]=HeaderWords+FamilyCount+RouteWords*count;
+    Output[OutputUsed]=HeaderWords+RouteWords*count;
     Output[OutputHashMask]=count==0u?0u:(1u<<(firstbithigh(count*2u-1u)+1u))-1u;
     WriteDispatch(0u,GroupCount64(count));
     WriteDispatch(3u,count);
@@ -261,22 +174,7 @@ void Mg2PrepareMain(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     if(index>=count)return;
     const uint hashMask=Output[OutputHashMask];
     for(uint slot=index;slot<=hashMask;slot+=count)HashTable[slot]=0;
-    const bool territorial=index>=OrdinaryCount;
-    RegistryEntry r;
-    float pixels=ErrorPixels;
-    if(territorial){
-        const ActiveRoute route=ActiveRoutes[index-OrdinaryCount];
-        r=TerritorySources[route.source];
-        pixels=route.pixels;
-        if(route.tree!=Invalid){
-            const TerritoryTree tree=TerritoryTrees[route.tree];
-            r.key.xy=tree.identity+uint2(r.key.w,0u);
-            r.key.y+=uint(r.key.x<tree.identity.x);
-            r.rootRadius=float4(tree.positionScale.xyz,r.rootRadius.w*tree.positionScale.w);
-            r.rotation=tree.rotation;
-            r.scale.xyz=tree.positionScale.www;
-        }
-    }else r=Registry[index];
+    const RegistryEntry r=Registry[index];
     Instance inst=(Instance)0;
     inst.first=r.first;inst.count=r.count;
     inst.structuralFirst=r.structuralFirst;inst.structuralCount=r.structuralCount;
@@ -304,10 +202,8 @@ void Mg2PrepareMain(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
         inst.eyes[eye].positionFocal=float4(RotateToLocal(c.positionFocal.xyz-r.rootRadius.xyz,r.rotation)/scale,c.positionFocal.w*hi/lo);
         inst.eyes[eye].motionNear=float4(RotateToLocal(c.motionNear.xyz,r.rotation)/scale,c.motionNear.w/lo);
     }
-    inst.demandScale=territorial?1.0:demandScale;
-    inst.errorPixels=pixels;
-    // Keep the existing structural foliage policy; off-screen rays use
-    // the ordinary DAG rather than newly opting into optical aggregation.
+    inst.demandScale=demandScale;
+    inst.errorPixels=ErrorPixels;
     inst.previousCluster=inst.visible!=0&&inst.structuralCount!=0?PreviousCluster(r.key):Invalid;
     Prepared[index]=inst;
 }
@@ -428,15 +324,9 @@ void Mg2SelectCompact(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
         AddStat(3u,PrunedHigh,pruned);
     }
     if(!valid)return;
-    const uint routeOffset=HeaderWords+FamilyCount+RouteWords*index;
-    if(index<OrdinaryCount){
-        Output[routeOffset]=index;
-        Output[routeOffset+1u]=Invalid;
-    }else{
-        const ActiveRoute route=ActiveRoutes[index-OrdinaryCount];
-        Output[routeOffset]=route.source|TerritorySourceBit;
-        Output[routeOffset+1u]=route.tree;
-    }
+    const uint routeOffset=HeaderWords+RouteWords*index;
+    Output[routeOffset]=index;
+    Output[routeOffset+1u]=Invalid;
     Instance inst=Instances[index];
     uint structural=Scratch[inst.outputOffset],words=WordCount(inst.count);
     uint h=Mix(Mix(Mix(0x811c9dc5u,inst.first),inst.count),structural);

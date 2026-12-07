@@ -153,14 +153,10 @@ public:
     const auto& GpuClusters()const{return gpuClusters_;}
     const auto& GpuStructural()const{return gpuStructural_;}
     bool RegistryMesh(uint32_t mesh,Mg2GpuRegistryEntry&)const;
-    Mg2TerritoryGpuCatalog TerritoryCatalog(const Mg2Territory&,std::span<const XMFLOAT4> meshBounds)const;
-    static Mg2SelectionCapacity SelectionCapacity(uint64_t ordinaryRoutes,uint64_t ordinaryScratch,
-        const Mg2TerritoryGpuCatalog*);
-    Mg2LodCut Select(std::span<const Mg2GpuRegistryEntry>,const Mg2TerritoryGpuCatalog*,
-        Mg2SelectionCapacity,float errorPixels,bool territoryExcluded,Mg2SelectionScratch&,
-        const Mg2GpuDispatch&,std::span<const uint32_t> previous,
-        std::span<const Mg2InstanceRoute> previousRoutes,std::span<const uint32_t> previousLevels,
-        bool previousExcluded)const;
+    static Mg2SelectionCapacity SelectionCapacity(uint64_t routes,uint64_t scratch);
+    Mg2LodCut Select(std::span<const Mg2GpuRegistryEntry>,Mg2SelectionCapacity,float errorPixels,
+        Mg2SelectionScratch&,const Mg2GpuDispatch&,std::span<const uint32_t> previous,
+        std::span<const Mg2InstanceRoute> previousRoutes)const;
 private:
     void Bake(const SceneData&,std::span<const Mg2ForestPart>);
 };

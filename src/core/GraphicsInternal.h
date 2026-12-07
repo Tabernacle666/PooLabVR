@@ -694,7 +694,6 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         float nearPlane{},candidateMs{},errorPixels{1.1f}; // immutable during worker request
         int64_t requestedAt{};
         Mg2LodCut cut;
-        std::optional<Mg2TerritoryGpuCatalog> territoryCatalog;
         Mg2SelectionScratch decodeScratch;
         bool requested{};
     } forestSelection;
@@ -714,12 +713,11 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     // Serial selection worker owns these resources; reset only after joining it.
     ComPtr<ID3D12RootSignature> forestSelectRoot;
     ComPtr<ID3D12PipelineState> forestSelectPSO,forestSelectClearPSO,forestSelectCompactPSO,forestPreparePSO;
-    ComPtr<ID3D12PipelineState> forestTerritoryPSO,forestSelectDispatchPSO;
+    ComPtr<ID3D12PipelineState> forestSelectDispatchPSO;
     ComPtr<ID3D12Resource> forestSelectPages,forestSelectClusters,forestSelectStructural,forestSelectNodes;
     ComPtr<ID3D12Resource> forestSelectInput,forestSelectOutput,forestSelectReadback,forestSelectScratch,forestSelectHash;
     ComPtr<ID3D12Resource> forestSelectRegistry,forestSelectCamera,forestSelectPriorFirst;
     ComPtr<ID3D12Resource> forestSelectActive,forestSelectDispatch;
-    std::array<ComPtr<ID3D12Resource>,4> forestSelectTerritory;
     uint64_t forestSelectPriorSerial{};
     std::shared_ptr<const Mg2Territory> forestTerritory;
     std::shared_ptr<const ForestTerritoryInstances> forestNativeTerritory,forestShadowTerritory;
@@ -762,8 +760,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     void ConfigureForest(const SceneData&);
     void ResetForest();
     void PrepareForestPages(Frame&,const XRFrame&,const GpuSceneCache*,bool);
-    static std::shared_ptr<ForestPreparedGeneration> PackForestCut(ForestSelectionWork&,
-        const std::shared_ptr<const ForestTerritoryInstances>&);
+    static std::shared_ptr<ForestPreparedGeneration> PackForestCut(ForestSelectionWork&);
     void CollectForestRetirements();
     bool UploadForestPages(const Mg2LodCut&,ForestPreparedGeneration&,ForestGeneration&,ForestBuildWork&);
     bool ValidateForestGeneration(ForestGeneration&,ForestBuildWork&);
