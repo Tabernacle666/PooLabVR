@@ -58,7 +58,8 @@ enum class AnimationPath:uint32_t {Translation,Rotation,Scale,Weights};
 enum class Interpolation:uint32_t {Linear,Step,Cubic};
 struct AnimationTrack {uint32_t node{},components{};AnimationPath path{};Interpolation interpolation{};std::vector<float> times,values;};
 struct AnimationClip {float duration{};std::vector<AnimationTrack> tracks;};
-struct Mg2ForestPart {uint32_t mesh{},material{};};
+// Provenance is set by the producer, never inferred from a material name.
+struct Mg2ForestPart {uint32_t mesh{},material{};bool botanical{};};
 // Botanical source recipes: shared primitive topology, tree-local placement,
 // and cooked mesh/material routes. These are source data, never WorldObjects.
 enum class CanopyPartKind : uint8_t { Trunk, Root, Branch, Twig, Needles, Leaves };

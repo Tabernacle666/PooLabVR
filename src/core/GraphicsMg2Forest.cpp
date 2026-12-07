@@ -789,20 +789,10 @@ bool Graphics::Impl::ForestTerritoryExcluded(uint32_t mask)const{
 }
 
 void Graphics::Impl::ConfigureForest(const SceneData& assets){
-    forestTerritory=assets.mg2Territory;
-    if(forestTerritory){
-        if(forestTerritory->roots.empty()||
-           forestTerritory->nodes.size()!=forestTerritory->families.size())Fail("MG2 TERRITORY catalogue");
-        Mg2TerritoryCut native;
-        native.levels.assign(forestTerritory->nodes.size(),Invalid);
-        native.routes.reserve(forestTerritory->roots.size());
-        for(const auto root:forestTerritory->roots){
-            native.levels.at(root)=Mg2TerritoryInitialLevel;
-            native.routes.push_back({forestTerritory->nodes[root].source+Mg2TerritoryInitialLevel,Invalid});
-        }
-        forestNativeTerritory=ForestTerritoryInstances::Build(*forestTerritory,native,{},true);
-    }
-    forestParts=assets.mg2ForestParts;
+    // Shared catalogue remains available for historical source accounting.
+    // The old page/worker path must not consume botanical sources.
+    forestParts.clear();
+    for(const auto& part:assets.mg2ForestParts)if(!part.botanical)forestParts.push_back(part);
     if(forestParts.empty())return;
     std::ranges::sort(forestParts,{},&Mg2ForestPart::mesh);
     forestParts.erase(std::unique(forestParts.begin(),forestParts.end(),

@@ -1,5 +1,4 @@
 #include "Mg2Pages.h"
-#include "Mg2Canopy.h"
 #include <meshoptimizer.h>
 #include <unordered_map>
 #include <unordered_set>
@@ -51,34 +50,8 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
     static_assert(offsetof(Vertex,normal)==12&&offsetof(Vertex,uv)==24&&offsetof(Vertex,uv1)==32);
     const auto& mesh=asset.meshes;
     uint32_t nextCluster=0;
-    std::unordered_set<uint32_t> botanicalMeshes;
-    // A10: base-level alpha-tested area of the canonical botanical atlas.
-    // Cache by material; no texture read or additional work per XR frame.
-    std::unordered_map<uint32_t,float> botanicalAlphaCoverage;
-    const auto alphaCoverage=[&](uint32_t material){
-        if(auto it=botanicalAlphaCoverage.find(material);it!=botanicalAlphaCoverage.end())
-            return it->second;
-        const auto& s=asset.materials.at(material);
-        float coverage=1.f; // conservative support if atlas format is not recognized
-        if(s.albedo<asset.textures.size()){
-            const auto& t=asset.textures[s.albedo];
-            const uint64_t texels=uint64_t(t.width)*t.height;
-            if((t.format==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||t.format==DXGI_FORMAT_R8G8B8A8_UNORM)&&
-               texels&&!t.offsets.empty()&&t.offsets[0]<=t.bytes.size()&&
-               texels<=(t.bytes.size()-t.offsets[0])/4u){
-                uint64_t passed=0;
-                const size_t offset=size_t(t.offsets[0]);
-                for(size_t i=0;i<size_t(texels);++i){
-                    const float alpha=float(std::to_integer<unsigned char>(t.bytes[offset+4u*i+3u]))/255.f;
-                    passed+=uint64_t(alpha*s.alpha>=s.cutoff);
-                }
-                coverage=float(double(passed)/double(texels));
-            }
-        }
-        botanicalAlphaCoverage.emplace(material,coverage);
-        return coverage;
-    };
     for(const auto& object:parts){
+        if(object.botanical)continue; // Old page generator is architectural/non-botanical only.
         const auto& range=mesh.ranges.at(object.mesh);
         const auto& surface=asset.materials.at(object.material);
         if(!range.indexCount||surface.alphaMode==2u)continue;
@@ -110,75 +83,6 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
             if(global<range.firstVertex||global-range.firstVertex>=range.vertexCount)
                 Fail("MG2: source mesh crosses vertex range");
             localIndices[i]=global-range.firstVertex;
-        }
-        // A08 replaces the generic decimator only for canonical tree foliage.
-        // Same cluster/page ABI, same selection, same A06/A07 residency path.
-        const bool canopy02=object.material<asset.materialNames.size()&&
-            (asset.materialNames[object.material]=="OrganicForest CANOPY-02 single leaf"||
-             asset.materialNames[object.material]=="Forest floor CANOPY fern OMM");
-        const bool botanical=masked&&(canopy02||std::any_of(asset.canopy.assemblies.begin(),
-            asset.canopy.assemblies.end(),[&](const auto& a){
-                return a.meshes[1]==object.mesh&&a.materials[1]==object.material;
-            }));
-        if(botanical){
-            Mg2Canopy::Hierarchy tree;
-            const float atlasCoverage=alphaCoverage(object.material);
-            if(Mg2Canopy::Build(mesh,range,tree,atlasCoverage)){
-                const size_t base=pages_.size();
-                if(base+tree.groups.size()>size_t(std::numeric_limits<int>::max()))
-                    Fail("MG2 A08 page address");
-                for(auto& group:tree.groups){
-                    Page page{group.center,group.radius,group.error,object.material,object.mesh,false,{}};
-                    page.clusters.reserve(group.clusters.size());
-                    for(auto& source:group.clusters){
-                        const int refined=source.child<0?-1:int(base+size_t(source.child));
-                        Cluster packed{nextCluster++,uint32_t(source.cards.size()*4u),refined,{},{}};
-                        packed.vertices.reserve(packed.vertexCount);
-                        packed.indices.reserve(source.cards.size()*6u);
-                        for(const auto& card:source.cards){
-                            const auto at=static_cast<unsigned char>(packed.vertices.size());
-                            packed.vertices.insert(packed.vertices.end(),card.vertices.begin(),card.vertices.end());
-                            packed.indices.insert(packed.indices.end(),{at,
-                                static_cast<unsigned char>(at+1u),static_cast<unsigned char>(at+2u),at,
-                                static_cast<unsigned char>(at+2u),static_cast<unsigned char>(at+3u)});
-                        }
-                        if(!packed.vertexCount||packed.vertexCount>MaxVertices||
-                            packed.indices.size()/3u>MaxTriangles)Fail("MG2 A08 cluster capacity");
-                        sourceBytes_+=uint64_t(packed.vertices.capacity())*sizeof(Vertex)+packed.indices.capacity();
-                        page.clusters.push_back(std::move(packed));
-                    }
-                    pages_.push_back(std::move(page));
-                }
-                botanicalMeshes.insert(object.mesh);
-                // A05 counts only the generic decimator. Report A08 separately.
-                --report.meshes;report.sourceTriangles-=range.indexCount/3u;
-                report.foldMeshes-=uint64_t(config.simplify_preserve_folds);
-                char line[512];
-                std::snprintf(line,sizeof(line),
-                    "mg2_a08_canopy validated=1 mesh=%u source_cards=%zu finest_cards=%zu root_cards=%zu "
-                    "proxy_cards=%zu groups=%zu depth=%u root_area_ratio=%.6f max_merge_area_error=%.8f\r\n",
-                    object.mesh,tree.sourceCards,tree.finestCards,tree.rootCards,tree.proxyCards,
-                    tree.groups.size(),tree.maxDepth,tree.rootArea/tree.sourceArea,tree.maxRelativeAreaError);
-                DiagnosticLine(line);
-                std::snprintf(line,sizeof(line),
-                    "mg2_a08_bounds mesh=%u support_error_max=%.9g geometric_error_max=%.9g "
-                    "fixed_center_radius_max=%.9g tight_radius_max=%.9g\r\n",
-                    object.mesh,double(tree.maxMergeSupportError),double(tree.maxMergeGeometricError),
-                    double(tree.maxOriginalSphereRadius),double(tree.maxTightSphereRadius));
-                DiagnosticLine(line);
-                std::snprintf(line,sizeof(line),
-                    "mg2_a10_optical mesh=%u atlas_coverage=%.6f merges=%zu optical_dominant=%zu "
-                    "coverage_error_max=%.9g normal_error_max=%.9g uv_frame_error_max=%.9g "
-                    "optical_error_max=%.9g geometric_error_max=%.9g\r\n",
-                    object.mesh,double(atlasCoverage),tree.opticalMerges,tree.opticalDominantMerges,
-                    double(tree.maxProjectedCoverageError),double(tree.maxShadingNormalError),
-                    double(tree.maxUvFrameError),double(tree.maxOpticalError),double(tree.maxMergeGeometricError));
-                DiagnosticLine(line);
-                continue;
-            }
-            char line[160];
-            std::snprintf(line,sizeof(line),"mg2_a08_canopy validated=0 mesh=%u fallback=source_contract\r\n",object.mesh);
-            DiagnosticLine(line);
         }
         clodMesh input{};
         input.indices=localIndices.data();
@@ -222,42 +126,6 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
             return int(pages_.size()-1);
         });
     }
-    // Structural cuts share the original mesh/material routing and the
-    // same 128/128 cluster ABI. Keep them separate from refinement edges.
-    for(const auto& node:asset.canopy.lods){
-        if(botanicalMeshes.contains(node.mesh))continue; // no competing whole-tree foliage cuts
-        const auto source=std::find_if(parts.begin(),parts.end(),[&](const auto& part){return part.mesh==node.mesh;});
-        if(source==parts.end()||node.indices.empty()||node.vertices.empty())continue;
-        const auto& bounds=mesh.ranges.at(node.mesh).bounds;
-        const auto& surface=asset.materials.at(source->material);
-        if(surface.alphaMode==2u)continue;
-        Page page{{bounds.x,bounds.y,bounds.z},bounds.w+node.error,node.error,
-            source->material,node.mesh,surface.alphaMode==0u,{},true,node.indices.size()/3u};
-        const auto capacity=meshopt_buildMeshletsBound(node.indices.size(),MaxVertices,MaxTriangles);
-        std::vector<meshopt_Meshlet> meshlets(capacity);
-        std::vector<uint32_t> vertices(capacity*MaxVertices);
-        std::vector<unsigned char> triangles(capacity*MaxTriangles*3u);
-        const size_t count=meshopt_buildMeshlets(meshlets.data(),vertices.data(),triangles.data(),
-            node.indices.data(),node.indices.size(),&node.vertices.front().position.x,node.vertices.size(),
-            sizeof(Vertex),MaxVertices,MaxTriangles,0.f);
-        if(!count||count>capacity)Fail("MG2: invalid structural cut");
-        page.clusters.reserve(count);
-        for(size_t i=0;i<count;++i){
-            const auto& m=meshlets[i];
-            if(!m.vertex_count||m.vertex_count>MaxVertices||!m.triangle_count||m.triangle_count>MaxTriangles)
-                Fail("MG2: invalid structural cluster");
-            Cluster cluster{nextCluster++,uint32_t(m.vertex_count),-1,{},{}};
-            cluster.vertices.reserve(m.vertex_count);
-            for(size_t v=0;v<m.vertex_count;++v)
-                cluster.vertices.push_back(node.vertices.at(vertices[m.vertex_offset+v]));
-            const auto begin=triangles.begin()+m.triangle_offset;
-            cluster.indices.assign(begin,begin+m.triangle_count*3u);
-            sourceBytes_+=uint64_t(cluster.vertices.capacity())*sizeof(Vertex)+cluster.indices.capacity();
-            page.clusters.push_back(std::move(cluster));
-        }
-        structuralPages_[node.mesh].push_back(pages_.size());
-        pages_.push_back(std::move(page));
-    }
     // Immutable indexes are prepared once, not rebuilt on each worker request.
     hasParent_.assign(pages_.size(),0u);
     for(size_t p=0;p<pages_.size();++p)for(size_t c=0;c<pages_[p].clusters.size();++c){
@@ -291,49 +159,6 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
         for(const auto& cluster:page.clusters)
             report.rootTriangles+=cluster.indices.size()/3u;
     }
-    // A09: asset-local inventory, independent of territorial instance count.
-    // Measure the actual DAG, including A08 foliage, not just generic bake
-    // totals. Structural alternatives are counted separately from DAG cuts.
-    std::vector<unsigned> hierarchyDepth(pages_.size());
-    for(const auto& assembly:asset.canopy.assemblies){
-        for(unsigned part=0;part<2u;++part){
-            const uint32_t id=assembly.meshes[part];
-            const auto found=pagesByMesh_.find(id);
-            if(found==pagesByMesh_.end())continue;
-            uint64_t finest=0,root=0,total=0,clusters=0,roots=0,bytes=0,alternatives=0;
-            unsigned maxDepth=0;
-            for(const auto index:found->second){
-                const auto& page=pages_[index];
-                unsigned depth=0;
-                if(!hasParent_[index])++roots;
-                for(const auto& cluster:page.clusters){
-                    const uint64_t triangles=cluster.indices.size()/3u;
-                    ++clusters;total+=triangles;
-                    bytes+=uint64_t(cluster.vertices.size())*sizeof(Vertex)+
-                        uint64_t(cluster.indices.size())*sizeof(uint32_t);
-                    if(cluster.refined<0)finest+=triangles;
-                    else depth=std::max(depth,1u+hierarchyDepth[size_t(cluster.refined)]);
-                    if(!hasParent_[index])root+=triangles;
-                }
-                hierarchyDepth[index]=depth;
-                maxDepth=std::max(maxDepth,depth);
-            }
-            if(const auto cuts=structuralPages_.find(id);cuts!=structuralPages_.end())
-                alternatives=cuts->second.size();
-            const uint64_t source=mesh.ranges.at(id).indexCount/3u;
-            char line[640];
-            std::snprintf(line,sizeof(line),
-                "mg2_a09_hierarchy mesh=%u part=%s source_triangles=%llu finest_triangles=%llu "
-                "root_triangles=%llu hierarchy_triangles=%llu groups=%zu root_groups=%llu "
-                "clusters=%llu refinement_depth=%u authored_cuts=%llu dag_payload_bytes=%llu validated=%u\r\n",
-                id,part?"foliage":"bark",static_cast<unsigned long long>(source),
-                static_cast<unsigned long long>(finest),static_cast<unsigned long long>(root),
-                static_cast<unsigned long long>(total),found->second.size(),
-                static_cast<unsigned long long>(roots),static_cast<unsigned long long>(clusters),maxDepth,
-                static_cast<unsigned long long>(alternatives),static_cast<unsigned long long>(bytes),
-                unsigned(source==finest&&roots>0&&root>0&&root<=finest));
-            DiagnosticLine(line);
-        }
     }
     BuildGpuCatalog();
     for(size_t i=0;i<stats.size();++i){

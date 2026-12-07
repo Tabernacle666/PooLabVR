@@ -3,8 +3,6 @@
 #include "OrganicForest.h"
 #include "BotanicalVariation.h"
 #include "ForestFloor.h"
-#include "Mg2Canopy.h"
-#include "Mg2Territory.h"
 #include "BotanicalBake.h"
 #include "AppSession.h"
 #include <cstdio>
@@ -443,143 +441,6 @@ CanopyAssembly MakeVariant(CanopyLibrary& library,uint32_t species,uint32_t vari
         (.90f+.20f*Variation(seed,16));
     return assembly;
 }
-// Collapse the fine wooden structure into its coarser supporting assembly.
-// Error is a conservative local-space displacement bound, including omitted
-// twig length and polygonal cross-section deviation. Retain roots and trunk.
-enum class BarkReduction { Rings, Twigs, Trunk };
-CanopyLodNode CookStructuralBark(const CanopyLibrary& library,const CanopyAssembly& assembly,
-                                BarkReduction reduction){
-    CanopyLodNode node{};
-    node.mesh=assembly.meshes[0];
-    Triangles geometry;
-    std::array<CanopyPart,2> rings{};
-    for(size_t k=0;k<rings.size();++k){
-        auto& ring=rings[k];ring.sides=k?8u:6u;
-        for(unsigned j=0;j<=ring.sides;++j){
-            const float angle=Tau*float(j)/float(ring.sides);
-            ring.ring.push_back({std::cos(angle),std::sin(angle)});
-        }
-    }
-    const auto distanceToSegment=[](XMFLOAT3 p,XMFLOAT3 a,XMFLOAT3 b){
-        const auto axis=Sub(b,a);
-        const float l2=Dot(axis,axis);
-        const float t=l2>0.f?std::clamp(Dot(Sub(p,a),axis)/l2,0.f,1.f):0.f;
-        return Length(Sub(p,Add(a,Scale(axis,t))));
-    };
-    const auto frames=WoodFrames(library,assembly);
-    for(size_t i=0;i<assembly.placements.size();++i){
-        const auto& placement=assembly.placements[i];
-        const auto& part=library.parts.at(placement.part);
-        if(part.kind==CanopyPartKind::Needles||part.kind==CanopyPartKind::Leaves)continue;
-        const float radius=std::max(placement.radius0,placement.radius1);
-        if(reduction==BarkReduction::Trunk&&part.kind!=CanopyPartKind::Trunk&&part.kind!=CanopyPartKind::Root){
-            // The review uses projected feature width for fully removed wood.
-            node.error=std::max(node.error,2.f*radius);
-            continue;
-        }
-        if(reduction==BarkReduction::Twigs&&part.kind==CanopyPartKind::Twig&&placement.parent!=Invalid){
-            // A multi-segment twig may have an omitted parent. Walk up to
-            // the retained support before measuring the full displacement.
-            auto ancestor=placement.parent;
-            while(ancestor!=Invalid&&library.parts.at(assembly.placements.at(ancestor).part).kind==CanopyPartKind::Twig)
-                ancestor=assembly.placements.at(ancestor).parent;
-            if(ancestor==Invalid){
-                node.error=std::max(node.error,RingSagitta(radius,SourceWoodSides(part))+
-                    RingSagitta(radius,part.sides));
-                geometry.Tube(placement.root,placement.tip,placement.radius0,placement.radius1,part,frames[i]);
-                ++node.components;continue;
-            }
-            const auto& parent=assembly.placements.at(ancestor);
-            // Include both surface radii in the conservative bound.
-            node.error=std::max(node.error,std::max(distanceToSegment(placement.root,parent.root,parent.tip),
-                distanceToSegment(placement.tip,parent.root,parent.tip))+radius+
-                std::max(parent.radius0,parent.radius1));
-            continue;
-        }
-        const auto& reduced=rings[part.kind==CanopyPartKind::Trunk?1u:0u];
-        const auto& ring=part.sides>reduced.sides?reduced:part;
-        // Bound the difference between the actual A09 source polygon
-        // and the unchanged authored coarse ring via the analytic circle.
-        // This also applies when the old source already used the coarse ring.
-        node.error=std::max(node.error,RingSagitta(radius,SourceWoodSides(part))+
-            RingSagitta(radius,ring.sides));
-        geometry.Tube(placement.root,placement.tip,placement.radius0,placement.radius1,ring,frames[i]);
-        ++node.components;
-    }
-    node.vertices=std::move(geometry.vertices);node.indices=std::move(geometry.indices);
-    return node;
-}
-// Fixed-orientation optical aggregation. Combine only similarly oriented
-// sibling sprigs; their total alpha-weighted surface area is preserved by
-// using the same atlas and matching geometric area. The conservative bound
-// covers the entire old and new support, so subpixel selection is required.
-CanopyLodNode CookStructuralFoliage(const CanopyLibrary& library,const CanopyAssembly& assembly){
-    CanopyLodNode node{};
-    node.mesh=assembly.meshes[1];
-    Triangles geometry;
-    struct SprigFrame {XMFLOAT3 center,axis,side,normal;float length,width;};
-    const auto frame=[](const CanopyPartPlacement& p){
-        const auto delta=Sub(p.tip,p.root);
-        const auto axis=Unit(delta);
-        const auto side=Unit(Sub(p.transverse,Scale(axis,Dot(axis,p.transverse))));
-        return SprigFrame{Lerp(p.root,p.tip,.5f),axis,side,Unit(Cross(side,axis)),
-            Length(delta),p.radius0};
-    };
-    const auto radius=[](const SprigFrame& s){
-        return std::hypot(s.length*.5f,s.width);
-    };
-    const auto emit=[&](const CanopyPartPlacement& p){
-        geometry.Sprig(p.root,p.tip,p.transverse,p.radius0);
-        ++node.components;
-    };
-    // Index by botanical parent once at cook time. No per-frame search.
-    std::vector<std::vector<uint32_t>> siblings(assembly.placements.size());
-    for(uint32_t i=0;i<assembly.placements.size();++i){
-        const auto& p=assembly.placements[i];
-        const auto kind=library.parts.at(p.part).kind;
-        if(kind!=CanopyPartKind::Needles&&kind!=CanopyPartKind::Leaves)continue;
-        if(p.parent==Invalid){emit(p);continue;}
-        siblings.at(p.parent).push_back(i);
-    }
-    for(const auto& group:siblings){
-        std::vector<uint8_t> used(group.size());
-        for(size_t i=0;i<group.size();++i){
-            if(used[i])continue;
-            const auto& a=assembly.placements[group[i]];
-            const auto fa=frame(a);
-            size_t match=group.size();
-            float bestDistance=std::numeric_limits<float>::max();
-            for(size_t j=i+1;j<group.size();++j){
-                if(used[j])continue;
-                const auto fb=frame(assembly.placements[group[j]]);
-                if(Dot(fa.axis,fb.axis)<.94f||std::abs(Dot(fa.normal,fb.normal))<.97f)continue;
-                const float distance=Length(Sub(fa.center,fb.center));
-                if(distance<.35f*std::min(fa.length,fb.length)||
-                   distance>radius(fa)+radius(fb)||distance>=bestDistance)continue;
-                match=j;bestDistance=distance;
-            }
-            if(match==group.size()){emit(a);continue;}
-            const auto fb=frame(assembly.placements[group[match]]);
-            const auto center=Lerp(fa.center,fb.center,.5f);
-            const auto axis=Unit(Add(fa.axis,fb.axis));
-            const auto alignedSide=Dot(fa.side,fb.side)<0.f?Scale(fb.side,-1.f):fb.side;
-            const auto side0=Add(fa.side,alignedSide);
-            const auto side=Unit(Sub(side0,Scale(axis,Dot(axis,side0))));
-            const float area=fa.length*fa.width+fb.length*fb.width;
-            const float length=std::max(fa.length,fb.length)*std::sqrt(2.f);
-            const float width=area/length;
-            const float support=std::max(Length(Sub(center,fa.center))+radius(fa),
-                Length(Sub(center,fb.center))+radius(fb));
-            // Bound old-to-new and new-to-old silhouette/coverage movement
-            // even when their alpha masks are not a pointwise match.
-            node.error=std::max(node.error,2.f*std::max(support,std::hypot(length*.5f,width)));
-            geometry.Sprig(Sub(center,Scale(axis,length*.5f)),Add(center,Scale(axis,length*.5f)),side,width);
-            ++node.components;used[match]=1u;
-        }
-    }
-    node.vertices=std::move(geometry.vertices);node.indices=std::move(geometry.indices);
-    return node;
-}
 // Author the actual alpha/color texture consumed by raster and the OMM baker.
 // Source and hierarchy UV triangles are cooked together in GraphicsFoliageOmm.
 TextureData FoliageAtlas(bool conifer,bool spruce,XMFLOAT3 crown,float bladeScale=1.f,bool single=false,bool fern=false){
@@ -807,20 +668,11 @@ MeshData CookMesh(Triangles&& soup){
 BotanicalBake::Geometry CookGeometry(const CanopyLibrary& library,CanopyAssembly& assembly){
     const auto detailed=DetailedWoodSource(library);
     auto geometry=CookAssembly(detailed,assembly);
-    const auto barkCount=geometry.bark.indices.size(),foliageCount=geometry.foliage.indices.size();
     BotanicalBake::Geometry result;
-    // LOD routes are local to this asset, not the current scene.
+    // Canonical bark and foliage are cooked in their local mesh domains.
     assembly.meshes={0u,1u};
     result.parts[0]=CookMesh(std::move(geometry.bark));
     result.parts[1]=CookMesh(std::move(geometry.foliage));
-    auto reduced=CookStructuralBark(library,assembly,BarkReduction::Rings);
-    auto coarse=CookStructuralBark(library,assembly,BarkReduction::Twigs);
-    if(reduced.indices.size()<barkCount){
-        if(coarse.indices.size()<reduced.indices.size())result.lods.push_back(std::move(coarse));
-        result.lods.push_back(std::move(reduced));
-    }
-    auto optical=CookStructuralFoliage(library,assembly);
-    if(!optical.indices.empty()&&optical.indices.size()<foliageCount)result.lods.push_back(std::move(optical));
     return result;
 }
 WorldObject AppendGeometry(SceneData& scene,const MeshData& cooked,uint32_t material){
@@ -845,7 +697,8 @@ WorldObject AppendGeometry(SceneData& scene,const MeshData& cooked,uint32_t mate
     mesh.ranges.push_back(range);
     mesh.deformations.emplace_back();
     mesh.motions.emplace_back();
-    scene.mg2ForestParts.push_back({sourceIndex,material});
+    // Botanical provenance: retained as source metadata, never an architectural page route.
+    scene.mg2ForestParts.push_back({sourceIndex,material,true});
     WorldObject part{};
     part.mesh=sourceIndex;
     part.material=material;
@@ -1122,10 +975,6 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
         DiagnosticLine(sourceLine);
         assembly.meshes={source.parts[0].mesh,source.parts[1].mesh};
         assembly.materials={bark,foliage};
-        for(auto& lod:geometry.lods){
-            lod.mesh=assembly.meshes.at(lod.mesh);
-            library.lods.push_back(std::move(lod));
-        }
         MarkDiagnosticStartupProgress();
     }
     char line[512];
