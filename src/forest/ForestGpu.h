@@ -21,6 +21,12 @@ struct ForestFrame {
     uint32_t ptlas[4]{};
 };
 static_assert(sizeof(ForestFrame)==208);
+struct ForestRayFrame {
+    float vp[2][16]{},inverseVP[2][16]{},eyes[2][4]{};
+    uint32_t dimensions[4]{};
+    float params[4]{},sunPosition[4]{},illumination[4]{};
+};
+static_assert(sizeof(ForestRayFrame)==352);
 class GpuForest {
     ID3D12Device5* device_{};
     Catalog catalog_;

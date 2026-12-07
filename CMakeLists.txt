@@ -197,7 +197,7 @@ function(shader source entry profile)
     endif()
     add_custom_command(OUTPUT "${output}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${SHADER_DIR}"
-        COMMAND "${DXC_EXE}" -E ${entry} -T ${profile} -HV 2021 -D OASIS_MSAA_SAMPLES=${OASIS_MSAA_SAMPLES} ${material_define} -O3 -Zpr -Qstrip_debug -Qstrip_reflect -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders" -Fo "${output}" "${shader_source}"
+        COMMAND "${DXC_EXE}" -E ${entry} -T ${profile} -HV 2021 -D OASIS_MSAA_SAMPLES=${OASIS_MSAA_SAMPLES} ${material_define} -O3 -Zpr -Qstrip_debug -Qstrip_reflect -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders" -I "${nvapi_SOURCE_DIR}" -Fo "${output}" "${shader_source}"
         DEPENDS "${shader_source}" ${shader_deps} VERBATIM)
     set(SHADER_OUTPUTS ${SHADER_OUTPUTS} "${output}" PARENT_SCOPE)
 endfunction()
@@ -220,6 +220,11 @@ shader(forest_ptlas.hlsl ForestPtlasFinalize cs_6_6)
 shader(forest_hits.hlsl ForestHitClear cs_6_6)
 shader(forest_hits.hlsl ForestHitPropagate cs_6_6)
 shader(forest_hits.hlsl ForestHitResolve cs_6_6)
+shader(forest_ray.hlsl ForestRayVS vs_6_6)
+shader(forest_ray.hlsl ForestRayDepth ps_6_6)
+shader(forest_ray.hlsl ForestRaySolarDepth ps_6_6)
+shader(forest_ray.hlsl ForestRayColor ps_6_6)
+shader(forest_ray.hlsl ForestRayColorReflect ps_6_6)
 # The shipping NVAPI path can use SM 6.9 ray flags without changing the
 # material, reflection or exact reference shaders. Keep the native CLAS
 # preview on its existing pipeline opt-in until its compiler path is validated.
