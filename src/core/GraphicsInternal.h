@@ -679,7 +679,6 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     ComPtr<ID3D12Resource> forestSelectRegistry,forestSelectCamera,forestSelectPriorFirst;
     ComPtr<ID3D12Resource> forestSelectDispatch;
     uint64_t forestSelectPriorSerial{};
-    std::shared_ptr<ForestGeneration> forestShadowGeneration;
     uint32_t ForestLodMask()const;
     void UploadForestSelectionCamera(const ForestSelectionWork&);
     void DispatchForestSelection(ForestSelectionWork&,Mg2SelectionCapacity,std::span<uint32_t>,float);

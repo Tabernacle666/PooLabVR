@@ -67,7 +67,7 @@ void Graphics::Impl::PrepareFoliageOmm(const SceneData& assets){
         return material<assets.materialNames.size()&&assets.materialNames[material]==FoliageName;
     };
     std::vector<Mg2ForestPart> parts;
-    for(const auto& part:assets.mg2ForestParts)if(isFoliage(part.material)){
+    for(const auto& part:assets.mg2ForestParts)if(!part.botanical&&isFoliage(part.material)){
         if(std::none_of(parts.begin(),parts.end(),[&](const auto& p){return p.mesh==part.mesh;}))
             parts.push_back(part);
     }

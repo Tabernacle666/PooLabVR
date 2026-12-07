@@ -1524,8 +1524,8 @@ struct Mg2ReviewTrace {
         std::snprintf(line,sizeof(line),
             "mg2_review_frame frame=%llu elapsed_ms=%llu submitted=%u wanted=%u prepared=%u failure=%u fresh=%u bootstrap_completed=%u head_scene=%.5f,%.5f,%.5f "
             "fps_hud=%.3f wait_ms=%.3f begin_ms=%.3f prepare_ms=%.3f acquire_ms=%.3f render_ms=%.3f end_ms=%.3f options_ms=%.3f "
-            "requested_px_next=%.2f published_px=%.2f excluded=%u publications=%u backend=%s levels=%u,%u,%u,%u,%u,%u,%u,%u "
-            "scene_instances=%u territory_instances=%u territory_tiles=%u camera_tiles=%u camera_instances=%u resident_buckets=%u "
+             "requested_px_next=%.2f publications=%u backend=%s "
+             "scene_instances=%u camera_tiles=%u camera_instances=%u resident_buckets=%u "
             "pages=%u clusters_unique_geometry=%u triangles_unique_geometry=%u geometry_bytes=%u published_blas=%u cluster_refs=%u variants=%u routed_instances=%u "
             "forest_draw_sample_frame=%llu forest_draw_clusters=%u selection_candidates=%u selection_eligible=%u selection_routed=%u registry_instances=%llu "
             "ray_slots_span=%u ptlas_capacity=%u ptlas_writes=%u ptlas_address_updates=%u dirty_partitions=%u lease_relocations=%u ray_work=%u ray_queries=%u "
@@ -1540,10 +1540,8 @@ struct Mg2ReviewTrace {
             p.x,p.y,p.z,m.fps,cpu.ms[DlssDiagnosticCapture::Wait],cpu.ms[DlssDiagnosticCapture::Begin],
             cpu.ms[DlssDiagnosticCapture::Prepare],cpu.ms[DlssDiagnosticCapture::Acquire],cpu.ms[DlssDiagnosticCapture::Render],
             cpu.ms[DlssDiagnosticCapture::End],cpu.ms[DlssDiagnosticCapture::Update],
-            requestedPixels,c.territoryErrorPixels,unsigned(c.territoryExcluded),c.publications,Mg2BackendName(c.lastPublished),
-            c.territoryBlocks[0],c.territoryBlocks[1],c.territoryBlocks[2],c.territoryBlocks[3],
-            c.territoryBlocks[4],c.territoryBlocks[5],c.territoryBlocks[6],c.territoryBlocks[7],
-            c.traceSceneInstances,c.traceTerritoryInstances,c.traceTerritoryTiles,frame.cameraTiles,frame.cameraInstances,c.traceResidentBuckets,
+             requestedPixels,c.publications,Mg2BackendName(c.lastPublished),
+             c.traceSceneInstances,frame.cameraTiles,frame.cameraInstances,c.traceResidentBuckets,
             frame.forestPages,frame.forestClusters,frame.forestTriangles,frame.forestGeometryBytes,c.publishedBlas,c.publishedClusterRefs,c.variants,c.routedInstances,
             static_cast<unsigned long long>(frame.forestDrawSampleFrame),frame.forestDrawClusters,c.selectionCandidates,c.selectionEligible,c.selectionRouted,
             static_cast<unsigned long long>(c.registryInstances),s.dxrRaySlots,s.ptlasCapacity,s.ptlasWrites,s.ptlasAddressUpdates,

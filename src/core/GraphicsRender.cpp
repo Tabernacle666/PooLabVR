@@ -49,7 +49,7 @@ float Halton(uint32_t index,uint32_t base){
         forestStatus.traceForestPublishMs=forestStatus.traceForestRetireMs=forestStatus.traceForestRequestMs=0.f;
         forestStatus.traceForestRayDirty=forestStatus.traceForestRayCompared=forestStatus.traceForestShadowDirty=0;
         forestStatus.tracePtlasDirtyPartitions=forestStatus.tracePtlasLeaseRelocations=0;
-        forestStatus.traceSceneInstances=forestStatus.traceTerritoryInstances=forestStatus.traceTerritoryTiles=0;
+        forestStatus.traceSceneInstances=0;
         forestStatus.traceResidentBuckets=forestStatus.traceShadowSlots=0;
         forestStatus.traceHudTick=false;
         const auto traceClock=[&]{return measureRender?QpcCounter():int64_t(0);};
@@ -3685,7 +3685,6 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
         outputFrame.sceneRaster=coreSceneWork;
         outputFrame.sphereInView=visibleSphere;
         forestStatus.traceSceneInstances=f.instanceCount;
-        forestStatus.traceTerritoryInstances=forestStatus.traceTerritoryTiles=0u;
         forestStatus.traceResidentBuckets=uint32_t(residentBuckets.size());
         forestStatus.traceShadowSlots=uint32_t(std::popcount(uint32_t(shadowWork)));
         outputFrame.cameraTiles=uint32_t(tileBatchDispatch.size());

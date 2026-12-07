@@ -777,7 +777,6 @@ void Graphics::Impl::ResetForest(){
     forestSelectNodes.Reset();forestSelectScratch.Reset();forestSelectHash.Reset();
     forestSelectDispatchPSO.Reset();
     forestSelectDispatch.Reset();
-    forestShadowGeneration.reset();
     forestSelection.acceleration=nullptr;
     forestAcceleration.Clear();
     forestAcceleration.evictions=0;

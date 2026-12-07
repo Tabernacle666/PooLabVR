@@ -1,7 +1,6 @@
 #pragma once
 #include "BuildingCampus.h"
 #include "OrganicForest.h"
-#include "Mg2Territory.h"
 #include "BotanicalVariation.h"
 #include "Understory.h"
 #include "ForestFloor.h"
@@ -11,7 +10,6 @@
 #include <span>
 #include <map>
 #include <set>
-#include "CanopyWoodPolicy.h"
 #include "TerrFernCover.h"
 namespace OASIS {
 struct TerrBenchPhase {double start;bool campus,flora,fruit;const char* name;};

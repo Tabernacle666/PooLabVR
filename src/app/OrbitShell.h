@@ -310,7 +310,7 @@ public:
     }
     unsigned ViewCount()const{
         if(const auto* e=CurrentEntry()){
-            if(e->feature==F::Mg2PixelError)return territoryReview_?7u:6u;
+            if(e->feature==F::Mg2PixelError)return 6u;
             if(e->feature==F::ForestAltitudeRatio)return 6u;
         }
         return HapticLeaf()?(IsHapticActions()||IsHapticOutput()?1u:17u):RootIndex()==6u?4u:RootIndex()==5u?2u:Kind()==Dial||Kind()==Graph?2u:RootIndex()==1u?3u:2u; // Views are context-owned; no hardcoded global AUX cycle.

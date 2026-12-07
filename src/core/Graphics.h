@@ -151,11 +151,7 @@ struct AtmosphereSettings {
     // BETA territorial flora; no GPU allocation or render pass.
     float treeReach{112.f};
     ForestAltitudeCurve forestAltitude{};
-    // OFF is the factory reference. D/H are independent of A and B.
-    float woodMode{},woodDistance{112.f},woodHysteresis{10.f};
-    float woodAt30{112.f},woodAt60{250.f},woodAt120{500.f};
     float fernReach{350.f},fernDensity{1.f};
-    float canopyMode{1.f},canopySize112{1.5f},canopySize10k{5.f},canopyCount112{32.f},canopyCount10k{1.f};
     float fruitReach{112.f};
     float treeMin{0.35f};
     float treeMax{4.f};
@@ -165,9 +161,6 @@ struct AtmosphereSettings {
     float firShare{},spruceShare{},fruitDensity{1.f};
     float mg2PixelError{1.1f}; // live reference threshold, internal render pixels
     float randomGreen{.45f}; // tree crown pigment variation only
-    float broadleafFullness{},broadleafBladeSize{1.f};
-    float broadleafRegression{}; // 0=linear, 1=normalized negative log
-    float broadleafCurveX{42.f},broadleafCurveY{1.f}; // metres, remaining blade recipe
     float weatherRadius{42.f},weatherIntensity{.18f};
     float weatherRain{},weatherSnow{}; // 0 = off; 0..1 = precipitation density
     float forestFogAltitude{},moonTint{.5f}; // BETA: metres, ash to pale blue
@@ -231,9 +224,6 @@ struct Mg2ClusterStatus {
     uint64_t ommArrayBytes{};
     uint32_t variants{},routedInstances{},selectionCandidates{},routeOnlyPublications{},rasterMeshlets{};
     uint32_t publishedBlas{},publishedClusterRefs{}; // current MG2 geometry generation, not cumulative builds
-    std::array<uint32_t,8> territoryBlocks{};
-    float territoryErrorPixels{};
-    bool territoryExcluded{};
     // Last completed selection snapshot, not the currently published generation.
     uint32_t selectionEligible{},selectionRouted{};
     uint32_t clasBuilt{},clasReused{},clasDuplicate{},generationReusePublications{};
@@ -262,7 +252,7 @@ struct Mg2ClusterStatus {
     float traceForestPublishMs{},traceForestRetireMs{},traceForestRequestMs{};
     uint32_t traceForestRayDirty{},traceForestRayCompared{},traceForestShadowDirty{};
     uint32_t tracePtlasDirtyPartitions{},tracePtlasLeaseRelocations{};
-    uint32_t traceSceneInstances{},traceTerritoryInstances{},traceTerritoryTiles{},traceResidentBuckets{},traceShadowSlots{};
+     uint32_t traceSceneInstances{},traceResidentBuckets{},traceShadowSlots{};
     bool traceHudTick{};
 };
 class Graphics {
