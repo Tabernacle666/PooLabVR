@@ -63,7 +63,6 @@ inline constexpr Entry forest[]={
     {"DISTANCE",F::TreeReach,20.f,300.f,5.f,112.f,Spatial,"DISTANCE","REGLAGE LIVE","M"},
     {"TAILLE MIN",F::TreeMin,0.1f,1.f,0.05f,0.35f,Spatial,"TAILLE MIN","REGLAGE LIVE","X"},
     {"TAILLE MAX",F::TreeMax,1.f,6.f,0.1f,4.f,Spatial,"TAILLE MAX","REGLAGE LIVE","X"},
-    {"ARBRES / TUILE",F::TreeDensity,1.f,5.f,1.f,1.f,Spatial,"CELLULE 10 X 10 M","POPULATION C2",""},
     {"SAPIN",F::FirShare,0,100,5,0,Spatial,"PART SAPIN","SOLDE FEUILLUS","%"},
     {"EPINETTE",F::SpruceShare,0,100,5,0,Spatial,"PART EPINETTE","SOLDE FEUILLUS","%"},
     {"GRIS BRUME",F::ForestFogTone,0,100,5,50,Optical,"TEINTE BRUME","CLAIR / SOMBRE","%"},

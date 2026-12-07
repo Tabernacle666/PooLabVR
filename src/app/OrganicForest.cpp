@@ -421,6 +421,7 @@ CanopyAssembly MakeBroadleaf(CanopyLibrary& library,unsigned seed,const GrowthFo
 }
 CanopyAssembly MakeVariant(CanopyLibrary& library,uint32_t species,uint32_t variation){
     constexpr std::array<uint32_t,3> baseSeeds{0x46495231u,0x53505243u,0x4d41504cu};
+    const auto seed=baseSeeds.at(species)^(variation*0x9e3779b9u);
     const auto& form=GrowthForms[variation%GrowthForms.size()];
     auto assembly=species<2u?MakeConifer(library,seed,species==1u,form):MakeBroadleaf(library,seed,form);
     assembly.species=species;assembly.variation=variation;assembly.seed=seed;

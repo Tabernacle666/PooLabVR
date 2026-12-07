@@ -758,6 +758,8 @@ void Graphics::Impl::ConfigureContinentalForest(const SceneData& assets){
         *assets.forestPopulation,[this](const wchar_t* name){return Shader(name);});
     startup.Submit(direct);WaitStartup(direct); // startup only, no render-frame wait
     Hr(device->GetDeviceRemovedReason(),"continental forest initial residency");
+    const auto& pop=continentalForest->PopulationData();const auto& cat=continentalForest->Source();
+    char line[320];std::snprintf(line,sizeof(line),"continental_forest cells=1000000 density=1 instances=%zu partitions=%zu models=%u groups=%zu clusters=%zu\r\n",pop.instances.size(),pop.partitions.size(),cat.modelCount,cat.groups.size(),cat.clusters.size());DiagnosticLine(line);
 }
 
 void Graphics::Impl::ContinentalPipelines(const D3D12_VIEW_INSTANCING_DESC& views){
