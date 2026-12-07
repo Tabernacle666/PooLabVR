@@ -159,7 +159,6 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
         for(const auto& cluster:page.clusters)
             report.rootTriangles+=cluster.indices.size()/3u;
     }
-    }
     BuildGpuCatalog();
     for(size_t i=0;i<stats.size();++i){
         const auto& report=stats[i];
