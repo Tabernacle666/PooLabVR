@@ -101,6 +101,45 @@ std::vector<std::array<uint32_t,4>> Cuts::Metadata()const{
     }
     return words;
 }
+std::vector<uint32_t> RefreshMergedCuts(const Catalog& catalog,Cuts& cuts,const Residency& residency,std::span<const uint32_t> hitCut){
+    Check(hitCut.size()==catalog.groups.size(),"forest hit cut size");
+    std::vector<uint32_t> changed;
+    const auto& table=residency.Table();
+    auto open=[&](uint32_t g){return table[g].Loaded()&&hitCut[g]!=0u;};
+    for(const auto& sp:cuts.models){
+        if(sp.mergedIndex==Invalid)continue;
+        auto& v=cuts.variants[sp.mergedIndex];
+        std::vector<uint32_t> cut,used;float error=0.f;
+        for(auto g:sp.groups){
+            if(!open(g))continue;
+            const auto& group=catalog.groups[g];bool included=false;
+            for(uint32_t j=0;j<group.clusterCount;++j){
+                uint32_t id=group.firstCluster+j;const auto& c=catalog.clusters[id];
+                if(c.refinedGroup!=Invalid){
+                    if(open(c.refinedGroup))continue;
+                    error=std::max(error,catalog.groups[c.refinedGroup].error);
+                }
+                cut.push_back(id);included=true;
+            }
+            if(included)used.push_back(g);
+        }
+        Check(!cut.empty(),"Merged BLAS empty resident DAG cut");
+        if(v.clusters==cut)continue;
+        v.clusters=std::move(cut);v.groups=std::move(used);v.error=error;
+        changed.push_back(sp.mergedIndex);
+    }
+    return changed;
+}
+
+void MarkBlasRequests(const Cuts& cuts,std::span<uint32_t> requests,std::span<const uint32_t> demand){
+    Check(demand.size()>=cuts.models.size(),"forest BLAS demand size");
+    for(uint32_t model=0;model<cuts.models.size();++model){
+        const auto& sp=cuts.models[model];if(!demand[model])continue;
+        const uint32_t desired=demand[model]-1;
+        Check(desired>=sp.first&&desired<sp.first+sp.count,"forest BLAS GPU demand");
+        for(uint32_t i=sp.first;i<=desired;++i)for(auto g:cuts.variants[i].groups)requests[g]=1;
+    }
+}
 PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,uint32_t maxPartitions){
     PartitionedPopulation out;out.instances=source.instances;out.groundY=source.groundY;
     Check(maxPartitions&& !out.instances.empty()&&out.instances.size()<0x1000000u,"forest PTLAS instance/partition capacity");

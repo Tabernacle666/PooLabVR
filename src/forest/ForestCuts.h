@@ -24,6 +24,8 @@ struct Cuts {
     std::vector<std::array<uint32_t,4>> Metadata()const;
 };
 Cuts BuildCuts(const Catalog&,const Residency&);
+std::vector<uint32_t> RefreshMergedCuts(const Catalog&,Cuts&,const Residency&,std::span<const uint32_t> hitCut);
+void MarkBlasRequests(const Cuts&,std::span<uint32_t> requests,std::span<const uint32_t> demand);
 struct Population {
     float groundY{};
     uint32_t treesPerCell=1;

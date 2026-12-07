@@ -212,6 +212,7 @@ shader(forest_select.hlsl ForestClear cs_6_6)
 shader(forest_select.hlsl ForestPartitionSetup cs_6_6)
 shader(forest_select.hlsl ForestSelect cs_6_6)
 shader(forest_select.hlsl ForestPartitionAggregate cs_6_6)
+shader(forest_clas_allocate.hlsl ForestClasAllocate cs_6_6)
 # The shipping NVAPI path can use SM 6.9 ray flags without changing the
 # material, reflection or exact reference shaders. Keep the native CLAS
 # preview on its existing pipeline opt-in until its compiler path is validated.
@@ -421,7 +422,7 @@ add_library(Core STATIC
     src/core/Assets.cpp src/core/PhysicalMaterials.cpp src/core/SpectacleGeometry.cpp src/core/LaserSweep.cpp src/core/Jobs.cpp
     src/core/GpuMemory.cpp src/core/GpuSceneCache.cpp src/core/GpuRayScene.cpp src/core/WorldRegistry.cpp
     src/core/Animation.cpp )
-target_sources(Core PRIVATE src/core/GraphicsMg2Forest.cpp src/core/Mg2Pages.cpp src/core/GraphicsFoliageOmm.cpp src/forest/ForestCatalog.cpp src/forest/ForestCuts.cpp)
+target_sources(Core PRIVATE src/core/GraphicsMg2Forest.cpp src/core/Mg2Pages.cpp src/core/GraphicsFoliageOmm.cpp src/forest/ForestCatalog.cpp src/forest/ForestCuts.cpp src/forest/ForestAcceleration.cpp)
 target_compile_definitions(Core PRIVATE OASIS_AGILITY_SDK=${_agility_sdk}
     OASIS_MG2_PREVIEW=$<BOOL:${OASIS_MG2_PREVIEW}>)
 target_include_directories(Core PRIVATE "${meshoptimizer_SOURCE_DIR}/demo" "${nvapi_SOURCE_DIR}")
