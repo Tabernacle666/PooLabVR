@@ -2218,11 +2218,6 @@ void InstallBetaRockstar(SceneData& scene,WorldRegistry& world,const BuildingCam
     DiagnosticLine(line);
 }
 
-// Review mode is separate from automated diagnostics and normal BETA.
-bool BetaMg2Review(){
-    wchar_t value[4]{};
-    return LaunchSessionMode()==SessionMode::Beta&&GetEnvironmentVariableW(L"OASIS_BETA_MG2_REVIEW",value,4u)==1u&&value[0]==L'1';
-}
 
 // Same physical endpoint as CHOKEPOINT, without its scripted pose or timing.
 Pose BetaSpawn(const BuildingCampus& building){
@@ -2255,7 +2250,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool automated=automatedDlss||sphereDiagnostic;
     const bool targetMode=LaunchSessionMode()==SessionMode::Target;
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
-    const bool mg2Review=BetaMg2Review();
+    const bool mg2Review=false; // Removed forest review producer; normal session only.
     if((targetMode||betaMode)&&(!scene.solarSystem||!building||(!mg2Review&&!shuttleAssets)||automated))Fail("Target/BETA requires OASIS campus and shuttle");
     if(betaMode&&!terrFlora)Fail("BETA requires territorial flora");
     wchar_t betaNightValue[4]{};
@@ -2453,11 +2448,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(betaSpawn){
         // Prepare the territory catalogue before Configure and the first stereo image.
         world.SetViewer(betaSpawn->p.x,betaSpawn->p.z);
-        if(mg2Review){
-            building->InstallMg2Survey(scene,world,betaSpawn->p);
-            terrFlora->InstallMg2Territory(scene,*building,[]{MarkDiagnosticStartupProgress();});
-        }
-        else terrFlora->UpdateFreeplay(world,*building,betaSpawn->p);
+        terrFlora->UpdateFreeplay(world,*building,betaSpawn->p);
     }
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=chargement\r\n");FlushDiagnostic();
@@ -3505,7 +3496,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         bool solarCalibration,bool shuttleCalibration,uint32_t passageOwner,
         bool buildingPilot,bool buildingLoop,bool mg2){
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
-    const bool mg2Review=BetaMg2Review();
+    const bool mg2Review=false;
     mg2StartupProgress=(mg2||LaunchSessionMode()!=SessionMode::Default)?&startupProgress:nullptr;
     const auto launchStarted=GetTickCount64();
     ComScope com;JobSystem jobs;jobs.Start();

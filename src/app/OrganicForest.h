@@ -25,26 +25,6 @@ struct ClimbWoodSection {
     XMFLOAT3 axis0{},axis1{},side0{},side1{};
 };
 std::vector<ClimbWoodSection> BuildClimbWoodSections(const CanopyLibrary&,const CanopyAssembly&);
-// Shared sparse geometry, independent size/count axes. Four canonical
-// crown forms, including the bushy broadleaf. No new logical plant.
-struct FarCanopySources {
-    static constexpr unsigned Forms=4u;
-    std::array<std::array<std::array<WorldObject,CanopyFoliagePolicy::Sizes.size()>,CanopyFoliagePolicy::Counts.size()>,Forms> parts{};
-};
-FarCanopySources BuildFarCanopySources(SceneData&);
-// TERRITORY-02: source supports from the actual canonical foliage mesh.
-// Local block-space geometry, no camera-facing billboard or per-tree route.
-struct TerritoryCrown {
-    XMFLOAT3 center{},half{};
-    float yaw{};
-    XMFLOAT2 pigment{};
-    float scale{1.f}; // uniform specimen scale, including the card extent floor
-};
-struct Mg2TerritoryTreeLevels;
-WorldObject BuildTerritoryCrownBlock(SceneData&,uint32_t material,
-                                    std::span<const TerritoryCrown> crowns,unsigned cardsPerCrown=2u);
-Mg2TerritoryTreeLevels BuildTerritoryTreeLevels(SceneData&,const std::array<WorldObject,2>&,
-                                               const TerritoryCrown&,const FarCanopySources&);
 struct FernCoverSources {
     // One collective source per 40m page; a 10m cell source only where
     // whole-page admission intersects a protected building/site.
