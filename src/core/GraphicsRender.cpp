@@ -1817,6 +1817,13 @@ float Halton(uint32_t index,uint32_t base){
                     continentalForest->BeginFrame(direct.queue.Get(),l,f.continentalWork,continentalRay);
                     if(shadingRateImage)l->RSSetShadingRateImage(nullptr);
                     l->RSSetShadingRate(D3D12_SHADING_RATE_1X1,nullptr);
+                    // Same depth visibility as before, but write the final
+                    // forest HDR colour in this very draw, as Vulkan does.
+                    // Solar consumers retain the original receiver marker.
+                    const D3D12_CPU_DESCRIPTOR_HANDLE targets[]{Rtv(hdrRTV),Rtv(solarReceiversRTV)};
+                    const float clear[]{.008f,.013f,.021f,1.f},black[]{0,0,0,0};
+                    l->ClearRenderTargetView(targets[0],blendSky?black:clear,0,nullptr);
+                    l->OMSetRenderTargets(solarSamplesActive?2u:1u,targets,FALSE,&depthHandle);
                     continentalForest->BindRay(l,f.continentalWork,continentalRayRoot.Get(),materials.Get(),Gpu(Physical(continentalNvUAV)));
                     l->SetPipelineState(continentalRayPSO[solarSamplesActive?1:0].Get());
                     l->DrawInstanced(3,1,0,0);
@@ -1834,6 +1841,9 @@ float Halton(uint32_t index,uint32_t base){
             if(shadowWork&&f.cpuCount)useBuffer(depthNode,f.worldInstances.Get(),GraphMode::Read,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
             if(f.instanceCount>f.cpuCount)useBuffer(depthNode,f.publishedInstances.Get(),GraphMode::Read,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);useBuffer(depthNode,f.dynamicVertices.Get(),GraphMode::Read,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);if(f.instanceCount>f.cpuCount)for(auto* resource:{f.publishedVisibility.depthArguments.Get(),f.publishedVisibility.depthCount.Get()})useBuffer(depthNode,resource,GraphMode::Read,D3D12_BARRIER_SYNC_EXECUTE_INDIRECT,D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT,D3D12_BARRIER_SYNC_EXECUTE_INDIRECT,D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT);if(shadowWork&&f.cpuCount)for(auto* resource:{f.cpuVisibility.shadowArguments.Get(),f.cpuVisibility.shadowCount.Get()})useBuffer(depthNode,resource,GraphMode::ReadWrite,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_SYNC_EXECUTE_INDIRECT,D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT);useTexture(depthNode,depth,f.cpuCount?GraphMode::ReadWrite:GraphMode::Write,D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE,D3D12_BARRIER_SYNC_DEPTH_STENCIL,D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE);if(shadowWork)useTexture(depthNode,shadow,GraphMode::Write,D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE,D3D12_BARRIER_SYNC_DEPTH_STENCIL,D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE);
 
+            if(drawContinental)
+                useTexture(depthNode,hdr,GraphMode::Write,D3D12_BARRIER_LAYOUT_RENDER_TARGET,
+                    D3D12_BARRIER_SYNC_RENDER_TARGET,D3D12_BARRIER_ACCESS_RENDER_TARGET);
             if(solarSamplesActive)
                 useTexture(depthNode,solarReceivers,f.cpuCount?GraphMode::ReadWrite:GraphMode::Write,
                     D3D12_BARRIER_LAYOUT_RENDER_TARGET,D3D12_BARRIER_SYNC_RENDER_TARGET,D3D12_BARRIER_ACCESS_RENDER_TARGET);
@@ -2201,7 +2211,8 @@ float Halton(uint32_t index,uint32_t base){
                     auto depthHandle=Dsv(depthDSV);
                     D3D12_CPU_DESCRIPTOR_HANDLE targets[]={Rtv(hdrRTV),Rtv(reflectionsRTV)};
                     const float clear[]={.008f,.013f,.021f,1.f},black[]={0,0,0,0};
-                    l->ClearRenderTargetView(targets[0],blendSky?black:clear,0,nullptr);
+                    // Continental colour already occupies HDR at its depth.
+                    if(!drawContinental)l->ClearRenderTargetView(targets[0],blendSky?black:clear,0,nullptr);
                     if(passPlan.reflections)l->ClearRenderTargetView(targets[1],black,0,nullptr);
                     l->OMSetRenderTargets(passPlan.reflections?2:1,targets,FALSE,&depthHandle);
                     bindVrs(l);
@@ -2333,9 +2344,8 @@ float Halton(uint32_t index,uint32_t base){
                     if(shadingRateImage)l->RSSetShadingRateImage(nullptr);
                     if(drawContinental){
                         l->RSSetShadingRate(D3D12_SHADING_RATE_1X1,nullptr);
-                        continentalForest->BindRay(l,f.continentalWork,continentalRayRoot.Get(),materials.Get(),Gpu(Physical(continentalNvUAV)));
-                        l->SetPipelineState(continentalRayPSO[passPlan.reflections?3:2].Get());
-                        l->DrawInstanced(3,1,0,0);
+                        // Resolve/read back the original hit feedback only.
+                        // No second fullscreen draw and no depth equality replay.
                         continentalForest->FinishFrame(l,f.continentalWork);
                         Bind(l,f,true);l->SetGraphicsRoot32BitConstants(1,4,params,0);
                         l->SetGraphicsRoot32BitConstant(1,0,4);
@@ -2512,7 +2522,7 @@ float Halton(uint32_t index,uint32_t base){
                     D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
                     D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
             if(passPlan.rayQueries&&f.rayInstanceCount)waitRayBuild(opaqueNode);
-            if(passPlan.rayQueries&&f.rayInstanceCount)useBuffer(opaqueNode,f.tlas.Get(),GraphMode::Read,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ);if(passPlan.shadowAtlas)useTexture(opaqueNode,shadow,GraphMode::Read,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);useTexture(opaqueNode,depth,hybridDepth?GraphMode::ReadWrite:GraphMode::Read,D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE,D3D12_BARRIER_SYNC_DEPTH_STENCIL,hybridDepth?(D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ|D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE):D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ);useTexture(opaqueNode,hdr,GraphMode::Write,D3D12_BARRIER_LAYOUT_RENDER_TARGET,D3D12_BARRIER_SYNC_RENDER_TARGET,D3D12_BARRIER_ACCESS_RENDER_TARGET);if(passPlan.reflections)useTexture(opaqueNode,reflections,GraphMode::Write,D3D12_BARRIER_LAYOUT_RENDER_TARGET,D3D12_BARRIER_SYNC_RENDER_TARGET,D3D12_BARRIER_ACCESS_RENDER_TARGET);
+            if(passPlan.rayQueries&&f.rayInstanceCount)useBuffer(opaqueNode,f.tlas.Get(),GraphMode::Read,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ);if(passPlan.shadowAtlas)useTexture(opaqueNode,shadow,GraphMode::Read,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);useTexture(opaqueNode,depth,hybridDepth?GraphMode::ReadWrite:GraphMode::Read,D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE,D3D12_BARRIER_SYNC_DEPTH_STENCIL,hybridDepth?(D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ|D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE):D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ);useTexture(opaqueNode,hdr,drawContinental?GraphMode::ReadWrite:GraphMode::Write,D3D12_BARRIER_LAYOUT_RENDER_TARGET,D3D12_BARRIER_SYNC_RENDER_TARGET,D3D12_BARRIER_ACCESS_RENDER_TARGET);if(passPlan.reflections)useTexture(opaqueNode,reflections,GraphMode::Write,D3D12_BARRIER_LAYOUT_RENDER_TARGET,D3D12_BARRIER_SYNC_RENDER_TARGET,D3D12_BARRIER_ACCESS_RENDER_TARGET);
 
 
             if(f.rayInstanceCount)useBuffer(opaqueTileNode,f.rayInstanceMap.Get(),GraphMode::Read,

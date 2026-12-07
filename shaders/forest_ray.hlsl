@@ -1,6 +1,6 @@
 // Vulkan forest_ray.frag, pinned donor 7e27b9e3.
-// Trace once per eye/pixel. The later opaque pass reuses the same hit;
-// no second traversal, no native tree raster proxy.
+// Trace once per eye/pixel and write HDR colour and reverse-Z depth together.
+// The solar receiver variant adds the existing exclusion marker.
 #define NV_SHADER_EXTN_SLOT u7
 #define NV_SHADER_EXTN_REGISTER_SPACE space15
 #include "nvHLSLExtns.h"
@@ -37,7 +37,6 @@ StructuredBuffer<Instance> instances:register(t7);
 StructuredBuffer<uint> groupGeometry:register(t8);
 StructuredBuffer<Surface> materials:register(t9);
 RWStructuredBuffer<uint> hitSamples:register(u0);
-RWStructuredBuffer<float4> hitColorDepth:register(u1);
 struct VOut {
     float4 position:SV_Position;
     noperspective float3 ray:TEXCOORD0;
@@ -57,7 +56,6 @@ VOut ForestRayVS(uint id:SV_VertexID,uint eye:SV_ViewID){
     o.ray=(ndc.x*a+ndc.y*b+c)/dot(x,a);
     return o;
 }
-uint PixelIndex(float2 p,uint eye){return (eye*dimensions.y+uint(p.y))*dimensions.x+uint(p.x);}
 float3 RotateY(float3 p,float a){float c=cos(a),s=sin(a);return float3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z);}
 float3 WorldPoint(Instance i,float3 p){return RotateY(p*i.transform.z,i.transform.w)+float3(i.transform.x,params.y,i.transform.y);}
 float2 MappedUV(TextureMapping m,float2 uv){
@@ -104,12 +102,10 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
     if(m.tintGamma.w!=1)texel.rgb=pow(max(texel.rgb,0),rcp(m.tintGamma.w));
     HitSurface result;result.texel=texel;result.normal=normal;result.geo=geoId;return result;
 }
-struct Primary {float depth;uint2 receiver;};
+struct Primary {float depth;float3 color;uint2 receiver;};
 Primary TracePrimary(VOut i){
-    Primary result;result.depth=0;result.receiver=0;
+    Primary result;result.depth=0;result.color=0;result.receiver=0;
     const uint eye=i.eye;
-    const uint slot=PixelIndex(i.position.xy,eye);
-    hitColorDepth[slot]=0;
     float3 origin=eyes[eye].xyz;
     float rayLength=length(i.ray);
     float viewZ=rcp(rayLength);
@@ -146,24 +142,16 @@ Primary TracePrimary(VOut i){
     // C2 has the donor's direct illumination, not Legacy solar visibility.
     // Mark excluded; do not misreport this receiver as an ordinary mesh.
     result.receiver=uint2(1,0);
-    hitColorDepth[slot]=float4(color,result.depth);
+    result.color=color;
     return result;
 }
-float ForestRayDepth(VOut i):SV_Depth{
-    Primary hit=TracePrimary(i);if(hit.depth<=0)discard;return hit.depth;
-}
-struct SolarDepthOut {uint2 receiver:SV_Target0;float depth:SV_Depth;};
-SolarDepthOut ForestRaySolarDepth(VOut i){
-    Primary hit=TracePrimary(i);if(hit.depth<=0)discard;
-    SolarDepthOut o;o.receiver=hit.receiver;o.depth=hit.depth;return o;
-}
 struct ColorOut {float4 color:SV_Target0;float depth:SV_Depth;};
-ColorOut ForestRayColor(VOut i){
-    float4 hit=hitColorDepth[PixelIndex(i.position.xy,i.eye)];if(hit.w<=0)discard;
-    ColorOut o;o.color=float4(hit.xyz,1);o.depth=hit.w;return o;
+ColorOut ForestRayColorDepth(VOut i){
+    Primary hit=TracePrimary(i);if(hit.depth<=0)discard;
+    ColorOut o;o.color=float4(hit.color,1);o.depth=hit.depth;return o;
 }
-struct ReflectOut {float4 color:SV_Target0;float4 reflection:SV_Target1;float depth:SV_Depth;};
-ReflectOut ForestRayColorReflect(VOut i){
-    float4 hit=hitColorDepth[PixelIndex(i.position.xy,i.eye)];if(hit.w<=0)discard;
-    ReflectOut o;o.color=float4(hit.xyz,1);o.reflection=0;o.depth=hit.w;return o;
+struct SolarColorOut {float4 color:SV_Target0;uint2 receiver:SV_Target1;float depth:SV_Depth;};
+SolarColorOut ForestRaySolarColorDepth(VOut i){
+    Primary hit=TracePrimary(i);if(hit.depth<=0)discard;
+    SolarColorOut o;o.color=float4(hit.color,1);o.receiver=hit.receiver;o.depth=hit.depth;return o;
 }

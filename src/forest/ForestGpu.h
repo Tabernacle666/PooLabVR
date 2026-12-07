@@ -29,7 +29,7 @@ struct ForestRayFrame {
 static_assert(sizeof(ForestRayFrame)==352);
 struct FrameWork {
     Publication publication;
-    ComPtr<ID3D12Resource> feedback,colorDepth;
+    ComPtr<ID3D12Resource> feedback;
     uint64_t serial{};
     bool readbackPending{},publishDue{};
     UINT64 rayConstants{},hitConstants{};

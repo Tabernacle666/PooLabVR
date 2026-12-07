@@ -275,10 +275,6 @@ void GpuForest::CollectFeedback(FrameWork& f){
     lastFeedbackSerial_=f.serial;
 }
 void GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray){
-    const uint64_t pixels=uint64_t(ray.dimensions[0])*ray.dimensions[1]*ray.dimensions[2];
-    Check(pixels&&pixels<=UINT32_MAX,"forest pixel cache range");
-    if(!work.colorDepth||work.colorDepth->GetDesc().Width<pixels*16)
-        work.colorDepth=Buffer(device_,pixels*16,Uav,D3D12_HEAP_TYPE_DEFAULT,true);
     if(!work.feedback)work.feedback=Buffer(device_,uint64_t(12+2*catalog_.groups.size())*4,Dst,D3D12_HEAP_TYPE_READBACK);
     ForestFrame frame{};
     std::memcpy(frame.vp,ray.vp,sizeof(frame.vp));std::memcpy(frame.eyes,ray.eyes,sizeof(frame.eyes));
@@ -295,9 +291,9 @@ void GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray){
 }
 void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4* l,FrameWork& work,
     const ForestRayFrame& ray){
-    // Depth and opaque command lists may be recorded in parallel. Their
-    // immutable constants and cache already exist. Only depth owns uploads,
-    // residency publication and PTLAS recording; opaque owns feedback flag.
+    // Depth and opaque command lists may be recorded in parallel. Immutable
+    // constants exist before recording. Depth owns residency and the single
+    // ray draw; Opaque.Tail owns feedback resolve/readback.
     if(work.publishDue){
         auto pub=Publish(queue,l,highWater_);
         work.publication.uploads.insert(work.publication.uploads.end(),std::make_move_iterator(pub.uploads.begin()),std::make_move_iterator(pub.uploads.end()));
@@ -321,9 +317,8 @@ void GpuForest::BindRay(ID3D12GraphicsCommandList4* l,FrameWork& work,ID3D12Root
         vertices_.Get(),indices_.Get(),instances_.Get(),groupGeometry_.Get(),materials};
     for(uint32_t i=0;i<10;++i)l->SetGraphicsRootShaderResourceView(i,Address(resources[i]));
     l->SetGraphicsRootUnorderedAccessView(10,Address(samples_.Get()));
-    l->SetGraphicsRootUnorderedAccessView(11,Address(work.colorDepth.Get()));
-    l->SetGraphicsRootConstantBufferView(12,work.rayConstants);
-    l->SetGraphicsRootDescriptorTable(13,extension);
+    l->SetGraphicsRootConstantBufferView(11,work.rayConstants);
+    l->SetGraphicsRootDescriptorTable(12,extension);
     l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 }
 void GpuForest::FinishFrame(ID3D12GraphicsCommandList4* l,FrameWork& work){

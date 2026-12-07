@@ -716,7 +716,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     D3D12_PIPELINE_STATE_FLAGS ForestPipelineFlags()const;
     std::unique_ptr<Forest::GpuForest> continentalForest;
     ComPtr<ID3D12RootSignature> continentalRayRoot;
-    std::array<ComPtr<ID3D12PipelineState>,4> continentalRayPSO;
+    std::array<ComPtr<ID3D12PipelineState>,2> continentalRayPSO;
     DescriptorHandle continentalNvUAV;
     void ContinentalPipelines(const D3D12_VIEW_INSTANCING_DESC&);
     void ConfigureContinentalForest(const SceneData&);
