@@ -3,8 +3,6 @@
 #include "OrganicForest.h"
 #include "BotanicalVariation.h"
 #include "ForestFloor.h"
-#include "Mg2Canopy.h"
-#include "Mg2Territory.h"
 #include "BotanicalBake.h"
 #include "AppSession.h"
 #include <cstdio>
@@ -343,7 +341,7 @@ CanopyAssembly MakeConifer(CanopyLibrary& library,unsigned seed,bool spruce,cons
     }
     return std::move(tree.assembly);
 }
-CanopyAssembly MakeBroadleaf(CanopyLibrary& library,unsigned seed,const GrowthForm& form,bool bushy=false){
+CanopyAssembly MakeBroadleaf(CanopyLibrary& library,unsigned seed,const GrowthForm& form){
     AssemblyBuilder tree{library,{}};
     const float height=10.7f*form.height*Range(seed,85,0,0,.82f,1.20f);
     const float radius=.46f*form.radius*Range(seed,85,1,0,.70f,1.35f);
@@ -380,7 +378,7 @@ CanopyAssembly MakeBroadleaf(CanopyLibrary& library,unsigned seed,const GrowthFo
             const auto fork=Grow(tree,CanopyPartKind::Branch,at.position,
                 Add(at.position,Add(Scale(at.direction,len*.35f),Scale(delta,.27f))),
                 Add(at.position,delta),std::min(at.radius*.65f,.075f),.005f,8u,3u,at.parent,1.1f);
-            const unsigned shoots=3u+unsigned(Variation(seed,id,j,91)*2.f)+(bushy?1u:0u);
+            const unsigned shoots=3u+unsigned(Variation(seed,id,j,91)*2.f);
             for(unsigned k=0;k<shoots;++k){
                 const int key=int(j*8u+k);
                 const float u=.29f+.68f*(float(k)+Range(seed,id,key,92,.15f,.9f))/float(shoots);
@@ -391,7 +389,7 @@ CanopyAssembly MakeBroadleaf(CanopyLibrary& library,unsigned seed,const GrowthFo
                 const auto twig=Grow(tree,CanopyPartKind::Twig,origin.position,
                     Add(origin.position,Scale(d,.40f)),Add(origin.position,d),
                     std::min(origin.radius*.67f,.017f),.0025f,6u,2u,origin.parent,1.15f);
-                const unsigned sprigs=bushy?6u:4u;
+                const unsigned sprigs=4u;
                 for(unsigned m=0;m<sprigs;++m){
                     const auto stalk=twig.At(.22f+.70f*(float(m)+Variation(seed,id,key,100+m))/float(sprigs));
                     const float az=a+((m&1u)?1.f:-1.f)*Range(seed,id,key,110+m,.55f,1.45f);
@@ -423,162 +421,12 @@ CanopyAssembly MakeBroadleaf(CanopyLibrary& library,unsigned seed,const GrowthFo
 }
 CanopyAssembly MakeVariant(CanopyLibrary& library,uint32_t species,uint32_t variation){
     constexpr std::array<uint32_t,3> baseSeeds{0x46495231u,0x53505243u,0x4d41504cu};
-    if(species==2u&&variation>=BroadleafPaletteBase&&variation<BroadleafPaletteBase+8u){
-        const unsigned code=variation-BroadleafPaletteBase;
-        const bool bushy=code>=4u;
-        auto form=GrowthForms[0];
-        if(bushy){form.firstBroadleaf*=.5f;form.branchCount*=1.5f;}
-        auto assembly=MakeBroadleaf(library,baseSeeds[2],form,bushy);
-        // Blade atlas variants share the exact same physical sprig envelope.
-        // Never enlarge a card or change branch topology as the viewer moves.
-        assembly.species=species;assembly.variation=variation;assembly.seed=baseSeeds[2];
-        assembly.rigidity=.90f+.20f*Variation(baseSeeds[2],16);
-        return assembly;
-    }
-    const auto seed=baseSeeds.at(species)^(variation*0x9e3779b9u);
     const auto& form=GrowthForms[variation%GrowthForms.size()];
     auto assembly=species<2u?MakeConifer(library,seed,species==1u,form):MakeBroadleaf(library,seed,form);
     assembly.species=species;assembly.variation=variation;assembly.seed=seed;
     assembly.rigidity=(variation%GrowthForms.size()==1u?.60f:variation%GrowthForms.size()==2u?1.25f:1.f)*
         (.90f+.20f*Variation(seed,16));
     return assembly;
-}
-// Collapse the fine wooden structure into its coarser supporting assembly.
-// Error is a conservative local-space displacement bound, including omitted
-// twig length and polygonal cross-section deviation. Retain roots and trunk.
-enum class BarkReduction { Rings, Twigs, Trunk };
-CanopyLodNode CookStructuralBark(const CanopyLibrary& library,const CanopyAssembly& assembly,
-                                BarkReduction reduction){
-    CanopyLodNode node{};
-    node.mesh=assembly.meshes[0];
-    Triangles geometry;
-    std::array<CanopyPart,2> rings{};
-    for(size_t k=0;k<rings.size();++k){
-        auto& ring=rings[k];ring.sides=k?8u:6u;
-        for(unsigned j=0;j<=ring.sides;++j){
-            const float angle=Tau*float(j)/float(ring.sides);
-            ring.ring.push_back({std::cos(angle),std::sin(angle)});
-        }
-    }
-    const auto distanceToSegment=[](XMFLOAT3 p,XMFLOAT3 a,XMFLOAT3 b){
-        const auto axis=Sub(b,a);
-        const float l2=Dot(axis,axis);
-        const float t=l2>0.f?std::clamp(Dot(Sub(p,a),axis)/l2,0.f,1.f):0.f;
-        return Length(Sub(p,Add(a,Scale(axis,t))));
-    };
-    const auto frames=WoodFrames(library,assembly);
-    for(size_t i=0;i<assembly.placements.size();++i){
-        const auto& placement=assembly.placements[i];
-        const auto& part=library.parts.at(placement.part);
-        if(part.kind==CanopyPartKind::Needles||part.kind==CanopyPartKind::Leaves)continue;
-        const float radius=std::max(placement.radius0,placement.radius1);
-        if(reduction==BarkReduction::Trunk&&part.kind!=CanopyPartKind::Trunk&&part.kind!=CanopyPartKind::Root){
-            // The review uses projected feature width for fully removed wood.
-            node.error=std::max(node.error,2.f*radius);
-            continue;
-        }
-        if(reduction==BarkReduction::Twigs&&part.kind==CanopyPartKind::Twig&&placement.parent!=Invalid){
-            // A multi-segment twig may have an omitted parent. Walk up to
-            // the retained support before measuring the full displacement.
-            auto ancestor=placement.parent;
-            while(ancestor!=Invalid&&library.parts.at(assembly.placements.at(ancestor).part).kind==CanopyPartKind::Twig)
-                ancestor=assembly.placements.at(ancestor).parent;
-            if(ancestor==Invalid){
-                node.error=std::max(node.error,RingSagitta(radius,SourceWoodSides(part))+
-                    RingSagitta(radius,part.sides));
-                geometry.Tube(placement.root,placement.tip,placement.radius0,placement.radius1,part,frames[i]);
-                ++node.components;continue;
-            }
-            const auto& parent=assembly.placements.at(ancestor);
-            // Include both surface radii in the conservative bound.
-            node.error=std::max(node.error,std::max(distanceToSegment(placement.root,parent.root,parent.tip),
-                distanceToSegment(placement.tip,parent.root,parent.tip))+radius+
-                std::max(parent.radius0,parent.radius1));
-            continue;
-        }
-        const auto& reduced=rings[part.kind==CanopyPartKind::Trunk?1u:0u];
-        const auto& ring=part.sides>reduced.sides?reduced:part;
-        // Bound the difference between the actual A09 source polygon
-        // and the unchanged authored coarse ring via the analytic circle.
-        // This also applies when the old source already used the coarse ring.
-        node.error=std::max(node.error,RingSagitta(radius,SourceWoodSides(part))+
-            RingSagitta(radius,ring.sides));
-        geometry.Tube(placement.root,placement.tip,placement.radius0,placement.radius1,ring,frames[i]);
-        ++node.components;
-    }
-    node.vertices=std::move(geometry.vertices);node.indices=std::move(geometry.indices);
-    return node;
-}
-// Fixed-orientation optical aggregation. Combine only similarly oriented
-// sibling sprigs; their total alpha-weighted surface area is preserved by
-// using the same atlas and matching geometric area. The conservative bound
-// covers the entire old and new support, so subpixel selection is required.
-CanopyLodNode CookStructuralFoliage(const CanopyLibrary& library,const CanopyAssembly& assembly){
-    CanopyLodNode node{};
-    node.mesh=assembly.meshes[1];
-    Triangles geometry;
-    struct SprigFrame {XMFLOAT3 center,axis,side,normal;float length,width;};
-    const auto frame=[](const CanopyPartPlacement& p){
-        const auto delta=Sub(p.tip,p.root);
-        const auto axis=Unit(delta);
-        const auto side=Unit(Sub(p.transverse,Scale(axis,Dot(axis,p.transverse))));
-        return SprigFrame{Lerp(p.root,p.tip,.5f),axis,side,Unit(Cross(side,axis)),
-            Length(delta),p.radius0};
-    };
-    const auto radius=[](const SprigFrame& s){
-        return std::hypot(s.length*.5f,s.width);
-    };
-    const auto emit=[&](const CanopyPartPlacement& p){
-        geometry.Sprig(p.root,p.tip,p.transverse,p.radius0);
-        ++node.components;
-    };
-    // Index by botanical parent once at cook time. No per-frame search.
-    std::vector<std::vector<uint32_t>> siblings(assembly.placements.size());
-    for(uint32_t i=0;i<assembly.placements.size();++i){
-        const auto& p=assembly.placements[i];
-        const auto kind=library.parts.at(p.part).kind;
-        if(kind!=CanopyPartKind::Needles&&kind!=CanopyPartKind::Leaves)continue;
-        if(p.parent==Invalid){emit(p);continue;}
-        siblings.at(p.parent).push_back(i);
-    }
-    for(const auto& group:siblings){
-        std::vector<uint8_t> used(group.size());
-        for(size_t i=0;i<group.size();++i){
-            if(used[i])continue;
-            const auto& a=assembly.placements[group[i]];
-            const auto fa=frame(a);
-            size_t match=group.size();
-            float bestDistance=std::numeric_limits<float>::max();
-            for(size_t j=i+1;j<group.size();++j){
-                if(used[j])continue;
-                const auto fb=frame(assembly.placements[group[j]]);
-                if(Dot(fa.axis,fb.axis)<.94f||std::abs(Dot(fa.normal,fb.normal))<.97f)continue;
-                const float distance=Length(Sub(fa.center,fb.center));
-                if(distance<.35f*std::min(fa.length,fb.length)||
-                   distance>radius(fa)+radius(fb)||distance>=bestDistance)continue;
-                match=j;bestDistance=distance;
-            }
-            if(match==group.size()){emit(a);continue;}
-            const auto fb=frame(assembly.placements[group[match]]);
-            const auto center=Lerp(fa.center,fb.center,.5f);
-            const auto axis=Unit(Add(fa.axis,fb.axis));
-            const auto alignedSide=Dot(fa.side,fb.side)<0.f?Scale(fb.side,-1.f):fb.side;
-            const auto side0=Add(fa.side,alignedSide);
-            const auto side=Unit(Sub(side0,Scale(axis,Dot(axis,side0))));
-            const float area=fa.length*fa.width+fb.length*fb.width;
-            const float length=std::max(fa.length,fb.length)*std::sqrt(2.f);
-            const float width=area/length;
-            const float support=std::max(Length(Sub(center,fa.center))+radius(fa),
-                Length(Sub(center,fb.center))+radius(fb));
-            // Bound old-to-new and new-to-old silhouette/coverage movement
-            // even when their alpha masks are not a pointwise match.
-            node.error=std::max(node.error,2.f*std::max(support,std::hypot(length*.5f,width)));
-            geometry.Sprig(Sub(center,Scale(axis,length*.5f)),Add(center,Scale(axis,length*.5f)),side,width);
-            ++node.components;used[match]=1u;
-        }
-    }
-    node.vertices=std::move(geometry.vertices);node.indices=std::move(geometry.indices);
-    return node;
 }
 // Author the actual alpha/color texture consumed by raster and the OMM baker.
 // Source and hierarchy UV triangles are cooked together in GraphicsFoliageOmm.
@@ -807,20 +655,11 @@ MeshData CookMesh(Triangles&& soup){
 BotanicalBake::Geometry CookGeometry(const CanopyLibrary& library,CanopyAssembly& assembly){
     const auto detailed=DetailedWoodSource(library);
     auto geometry=CookAssembly(detailed,assembly);
-    const auto barkCount=geometry.bark.indices.size(),foliageCount=geometry.foliage.indices.size();
     BotanicalBake::Geometry result;
-    // LOD routes are local to this asset, not the current scene.
+    // Canonical bark and foliage are cooked in their local mesh domains.
     assembly.meshes={0u,1u};
     result.parts[0]=CookMesh(std::move(geometry.bark));
     result.parts[1]=CookMesh(std::move(geometry.foliage));
-    auto reduced=CookStructuralBark(library,assembly,BarkReduction::Rings);
-    auto coarse=CookStructuralBark(library,assembly,BarkReduction::Twigs);
-    if(reduced.indices.size()<barkCount){
-        if(coarse.indices.size()<reduced.indices.size())result.lods.push_back(std::move(coarse));
-        result.lods.push_back(std::move(reduced));
-    }
-    auto optical=CookStructuralFoliage(library,assembly);
-    if(!optical.indices.empty()&&optical.indices.size()<foliageCount)result.lods.push_back(std::move(optical));
     return result;
 }
 WorldObject AppendGeometry(SceneData& scene,const MeshData& cooked,uint32_t material){
@@ -845,7 +684,8 @@ WorldObject AppendGeometry(SceneData& scene,const MeshData& cooked,uint32_t mate
     mesh.ranges.push_back(range);
     mesh.deformations.emplace_back();
     mesh.motions.emplace_back();
-    scene.mg2ForestParts.push_back({sourceIndex,material});
+    // Botanical provenance: retained as source metadata, never an architectural page route.
+    scene.mg2ForestParts.push_back({sourceIndex,material,true});
     WorldObject part{};
     part.mesh=sourceIndex;
     part.material=material;
@@ -892,353 +732,6 @@ std::vector<ClimbWoodSection> BuildClimbWoodSections(const CanopyLibrary& librar
         result.push_back({i,SourceWoodSides(part),f.axis0,f.axis1,f.side0,f.side1});
     }
     return result;
-}
-FarCanopySources BuildFarCanopySources(SceneData& scene){
-    FarCanopySources result{};
-    const std::array<unsigned,4> forms{0u,1u,2u,BroadleafPaletteIndex(1u,2u)};
-    const std::array<XMFLOAT3,3> colors{{{.085f,.205f,.075f},{.075f,.170f,.093f},{.18f,.31f,.095f}}};
-    std::array<uint32_t,3> materials{};
-    for(unsigned s=0;s<3u;++s){
-        auto m=scene.materials.at(scene.canopy.assemblies.at(s).materials[1]);
-        m.albedo=uint32_t(scene.textures.size());
-        scene.textures.push_back(FoliageAtlas(false,false,colors[s],1.f,true));
-        materials[s]=uint32_t(scene.materials.size());scene.materials.push_back(m);
-        scene.materialNames.emplace_back("OrganicForest CANOPY-02 single leaf");
-    }
-    uint64_t triangles=0;
-    for(unsigned f=0;f<forms.size();++f){
-        const auto& assembly=scene.canopy.assemblies.at(forms[f]);
-        std::vector<XMFLOAT3> candidates;
-        XMFLOAT3 mean{};
-        for(const auto& p:assembly.placements){
-            if(scene.canopy.parts.at(p.part).sides)continue;
-            const auto center=Scale(Add(p.root,p.tip),.5f);
-            candidates.push_back(center);mean=Add(mean,center);
-        }
-        if(candidates.empty())Fail("CANOPY-02 empty canonical crown");
-        mean=Scale(mean,1.f/float(candidates.size()));
-        // Nested, spatially distributed sample: first central leaf, then
-        // maximize coverage of the real crown with each additional leaf.
-        std::vector<XMFLOAT3> centers;centers.reserve(128u);
-        std::vector<float> best(candidates.size(),std::numeric_limits<float>::max());
-        for(unsigned k=0;k<128u;++k){
-            size_t pick=0;
-            if(!k){
-                for(size_t i=1;i<candidates.size();++i)
-                    if(Length(Sub(candidates[i],mean))<Length(Sub(candidates[pick],mean)))pick=i;
-            }else for(size_t i=1;i<candidates.size();++i)if(best[i]>best[pick])pick=i;
-            const auto center=candidates[pick];centers.push_back(center);
-            for(size_t i=0;i<candidates.size();++i)best[i]=std::min(best[i],Length(Sub(candidates[i],center)));
-        }
-        for(unsigned c=0;c<CanopyFoliagePolicy::Counts.size();++c)
-            for(unsigned z=0;z<CanopyFoliagePolicy::Sizes.size();++z){
-                Triangles g;
-                const float width=CanopyFoliagePolicy::Sizes[z];
-                const unsigned n=CanopyFoliagePolicy::Counts[c];
-                for(unsigned k=0;k<n;++k){
-                    const float angle=Tau*Variation(assembly.seed,int(k),302);
-                    // A fixed tilted leaf, facing neither eye nor camera.
-                    // Vary azimuth and pitch; aerial and horizon views both
-                    // have projected green coverage even in the one-card LOD.
-                    const float rise=.35f+.50f*Variation(assembly.seed,int(k),303);
-                    const auto axis=Unit(Add(Radial(angle),{0.f,rise,0.f}));
-                    const auto side=Radial(angle+Pi*.5f);
-                    const auto half=Scale(axis,width*.5f);
-                    g.Sprig(Sub(centers[k],half),Add(centers[k],half),side,width*.5f);
-                }
-                auto part=AppendGeometry(scene,CookMesh(std::move(g)),materials[assembly.species]);
-                part.tileLayer=ExpansionCanopyTileLayer;
-                result.parts[f][c][z]=part;
-                triangles+=2u*n;
-            }
-    }
-    scene.meshes.skin.resize(scene.meshes.vertices.size());
-    if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3u,Invalid);
-    char line[200];
-    std::snprintf(line,sizeof(line),"canopy02_sources shared=%zu triangles=%llu single_leaf_omm=1\r\n",
-        size_t(FarCanopySources::Forms)*CanopyFoliagePolicy::Counts.size()*CanopyFoliagePolicy::Sizes.size(),
-        static_cast<unsigned long long>(triangles));
-    DiagnosticLine(line);
-    return result;
-}
-namespace {
-Triangles TerritoryCrownGeometry(std::span<const TerritoryCrown> crowns,unsigned cardsPerCrown){
-    if(crowns.empty()||!cardsPerCrown||cardsPerCrown>2u)Fail("MG2 TERRITORY crown recipe");
-    Triangles g;
-    g.vertices.reserve(crowns.size()*4u*cardsPerCrown);
-    g.indices.reserve(crowns.size()*6u*cardsPerCrown);
-    for(const auto& c:crowns){
-        // Two stationary, intersecting foliage supports. Derive their size
-        // from the canonical crown bounds, not a distance/altitude curve.
-        // One nearly horizontal surface preserves aerial cover; one inclined
-        // surface preserves oblique silhouettes. These are coarse source
-        // cards; A08/A10 may subsequently aggregate across specimens.
-        for(unsigned j=0;j<cardsPerCrown;++j){
-            const float a=c.yaw+float(j)*Pi*.5f;
-            const auto side=Radial(a+Pi*.5f);
-            const auto horizontal=Radial(a);
-            // Half extents belong to the specimen's LOCAL axes. Rotate the
-            // authored model, not the extents against world-space directions.
-            // The clamp scales with the specimen as well.
-            const float r=std::max(.01f*c.scale,j?c.half.z:c.half.x);
-            const float w=std::max(.01f*c.scale,j?c.half.x:c.half.z);
-            // The extra-coarse level projects the crown onto its top plane.
-            const auto center=cardsPerCrown==1u?Add(c.center,{0,c.half.y,0}):c.center;
-            const float rise=cardsPerCrown==1u?0.f:(j?c.half.y:.22f*c.half.y);
-            const auto half=Add(Scale(horizontal,r),{0.f,rise,0.f});
-            const auto base=g.vertices.size();
-            g.Sprig(Sub(center,half),Add(center,half),side,w);
-            for(size_t k=base;k<g.vertices.size();++k)g.vertices[k].uv1=c.pigment;
-        }
-    }
-    return g;
-}
-
-std::vector<Mg2Canopy::Card> TerritoryCards(std::span<const Vertex> vertices){
-    if(vertices.empty()||vertices.size()%4u)Fail("MG2 TERRITORY foliage supports");
-    std::vector<Mg2Canopy::Card> cards;
-    cards.reserve(vertices.size()/4u);
-    for(size_t i=0;i<vertices.size();i+=4u)
-        cards.push_back(Mg2Canopy::Describe({vertices[i],vertices[i+1],vertices[i+2],vertices[i+3]}));
-    return cards;
-}
-
-// All errors below are source-preparation bounds in model metres. A10
-// continues to own alpha, normal and optical errors in the local DAG.
-double TerritoryScale(std::span<const Vertex> vertices){
-    double scale=0.;
-    for(const auto& v:vertices){
-        const auto p=v.position;
-        scale=std::max(scale,std::hypot(double(p.x),double(p.y),double(p.z)));
-    }
-    return scale;
-}
-double TerritoryFoliageError(std::span<const Mg2Canopy::Card> reference,
-        const Mg2Canopy::CardSurfaceIndex& referenceIndex,
-        std::span<const Mg2Canopy::Card> proxy,const Mg2Canopy::CardSurfaceIndex& proxyIndex){
-    return std::max(Mg2Canopy::SurfaceError(reference,proxyIndex),
-                    Mg2Canopy::SurfaceError(proxy,referenceIndex));
-}
-
-struct TerritoryTube {size_t first{};unsigned sides{};};
-enum class TerritoryWood {Original,Fine,Reduced,Trunk};
-std::vector<TerritoryTube> TerritoryWoodLayout(const CanopyLibrary& library,
-        const CanopyAssembly& assembly,TerritoryWood kind,size_t vertices,size_t indices){
-    std::vector<TerritoryTube> result(assembly.placements.size());
-    size_t first=0,triIndices=0;
-    for(size_t i=0;i<result.size();++i){
-        const auto& part=library.parts.at(assembly.placements[i].part);
-        if(!part.sides)continue;
-        if(kind==TerritoryWood::Trunk&&part.kind!=CanopyPartKind::Trunk&&part.kind!=CanopyPartKind::Root)continue;
-        const unsigned sides=kind==TerritoryWood::Fine?4u*part.sides:
-            kind==TerritoryWood::Original?SourceWoodSides(part):
-            std::min(part.sides,part.kind==CanopyPartKind::Trunk?8u:6u);
-        result[i]={first,sides};
-        first+=2u*(size_t(sides)+1u);
-        triIndices+=6u*size_t(sides);
-    }
-    if(first!=vertices||triIndices!=indices)Fail("MG2 territory wood source layout");
-    return result;
-}
-
-// The two ring grids have the SAME placement and parallel-transported
-// frames, but possibly different angular divisions. Overlay their actual
-// triangle parameterizations; on each overlay polygon the displacement
-// is affine, so its norm is bounded at its vertices. Unlike a bare
-// sagitta sum this also covers twist and a different triangle diagonal.
-XMFLOAT3 TerritoryTubePoint(std::span<const Vertex> vertices,TerritoryTube tube,
-        unsigned sector,double angle,double axial){
-    const double u=std::clamp(angle*tube.sides-sector,0.,1.),v=axial;
-    const size_t a=tube.first+sector,b=a+tube.sides+1u;
-    const auto p=vertices[a].position,q=vertices[a+1u].position;
-    const auto r=vertices[b+1u].position,s=vertices[b].position;
-    const auto mix=[](XMFLOAT3 x,XMFLOAT3 y,XMFLOAT3 z,double a,double b,double c){
-        return XMFLOAT3{float(a*x.x+b*y.x+c*z.x),float(a*x.y+b*y.y+c*z.y),
-                        float(a*x.z+b*y.z+c*z.z)};
-    };
-    return u>=v?mix(p,q,r,1.-u,u-v,v):mix(p,r,s,1.-v,u,v-u);
-}
-double TerritoryTubeError(std::span<const Vertex> a,TerritoryTube A,
-        std::span<const Vertex> b,TerritoryTube B){
-    double bound=0.;
-    unsigned i=0,j=0;
-    while(i<A.sides&&j<B.sides){
-        const double lo=std::max(double(i)/A.sides,double(j)/B.sides);
-        const double hi=std::min(double(i+1u)/A.sides,double(j+1u)/B.sides);
-        const auto eval=[&](double u,double v){
-            const auto p=TerritoryTubePoint(a,A,i,u,std::clamp(v,0.,1.));
-            const auto q=TerritoryTubePoint(b,B,j,u,std::clamp(v,0.,1.));
-            bound=std::max(bound,std::hypot(double(p.x)-q.x,double(p.y)-q.y,double(p.z)-q.z));
-        };
-        for(double u:{lo,hi}){
-            eval(u,0.);eval(u,1.);
-            eval(u,u*A.sides-i);eval(u,u*B.sides-j);
-        }
-        if(A.sides!=B.sides){
-            const double u=(double(i)-j)/(double(A.sides)-B.sides);
-            if(u>lo&&u<hi)eval(u,u*A.sides-i);
-        }
-        const uint64_t nextA=uint64_t(i+1u)*B.sides,nextB=uint64_t(j+1u)*A.sides;
-        if(nextA<=nextB)++i;
-        if(nextB<=nextA)++j;
-    }
-    return bound;
-}
-double TerritoryPointSegment(XMFLOAT3 p,XMFLOAT3 a,XMFLOAT3 b){
-    const double x=double(b.x)-a.x,y=double(b.y)-a.y,z=double(b.z)-a.z;
-    const double px=double(p.x)-a.x,py=double(p.y)-a.y,pz=double(p.z)-a.z;
-    const double l=x*x+y*y+z*z;
-    const double t=l>0.?std::clamp((px*x+py*y+pz*z)/l,0.,1.):0.;
-    return std::hypot(px-t*x,py-t*y,pz-t*z);
-}
-double TerritoryTubeToCards(std::span<const Vertex> vertices,TerritoryTube tube,
-        const Mg2Canopy::CardSurfaceIndex& target){
-    double bound=0.;
-    for(unsigned i=0;i<tube.sides;++i){
-        const size_t a=tube.first+i,b=a+tube.sides+1u;
-        const std::array<XMFLOAT3,3> first{vertices[a].position,vertices[a+1u].position,vertices[b+1u].position};
-        const std::array<XMFLOAT3,3> second{vertices[a].position,vertices[b+1u].position,vertices[b].position};
-        bound=std::max({bound,target.PatchBound(first),target.PatchBound(second)});
-    }
-    return bound;
-}
-double TerritoryWoodToCards(std::span<const Vertex> vertices,std::span<const TerritoryTube> layout,
-        const Mg2Canopy::CardSurfaceIndex& target){
-    double bound=0.;
-    for(const auto tube:layout)if(tube.sides)
-        bound=std::max(bound,TerritoryTubeToCards(vertices,tube,target));
-    return bound;
-}
-double TerritoryWoodError(const CanopyAssembly& assembly,std::span<const Vertex> reference,
-        std::span<const TerritoryTube> referenceLayout,std::span<const Vertex> proxy,
-        std::span<const TerritoryTube> proxyLayout,const Mg2Canopy::CardSurfaceIndex* foliage=nullptr){
-    const auto fallback=std::find_if(proxyLayout.begin(),proxyLayout.end(),[](auto tube){return tube.sides!=0u;});
-    if(fallback==proxyLayout.end())Fail("MG2 territory retained wood empty");
-    double bound=0.;
-    for(size_t i=0;i<referenceLayout.size();++i){
-        const auto tube=referenceLayout[i],other=proxyLayout[i];
-        if(!tube.sides){
-            if(other.sides)Fail("MG2 territory unmatched wood placement");
-            continue;
-        }
-        if(other.sides){
-            // The correspondence is bidirectional on the shared parameter domain.
-            bound=std::max(bound,TerritoryTubeError(reference,tube,proxy,other));
-            continue;
-        }
-        // An omitted branch is bounded to a REAL longitudinal edge of a
-        // retained ancestor (or retained fallback). Its endpoint rings lie
-        // within their radii of the placement endpoints. Convexity bounds
-        // the triangles joining them. A real foliage support may be closer.
-        const auto& part=assembly.placements[i];
-        auto ancestor=part.parent;
-        while(ancestor!=Invalid&&!proxyLayout[ancestor].sides)
-            ancestor=assembly.placements[ancestor].parent;
-        const auto retained=ancestor==Invalid?*fallback:proxyLayout[ancestor];
-        double best=std::numeric_limits<double>::infinity();
-        for(unsigned k=0;k<retained.sides;++k){
-            const auto a=proxy[retained.first+k].position;
-            const auto b=proxy[retained.first+retained.sides+1u+k].position;
-            best=std::min(best,std::max(TerritoryPointSegment(part.root,a,b)+part.radius0,
-                TerritoryPointSegment(part.tip,a,b)+part.radius1));
-        }
-        if(foliage)best=std::min(best,TerritoryTubeToCards(reference,tube,*foliage));
-        bound=std::max(bound,best);
-    }
-    return bound;
-}
-}
-
-WorldObject BuildTerritoryCrownBlock(SceneData& scene,uint32_t material,
-                                    std::span<const TerritoryCrown> crowns,unsigned cardsPerCrown){
-    auto part=AppendGeometry(scene,CookMesh(TerritoryCrownGeometry(crowns,cardsPerCrown)),material);
-    part.flags|=OASIS_INSTANCE_TERRITORY_CROWN;
-    part.tileLayer=ExpansionCanopyTileLayer;
-    return part;
-}
-
-Mg2TerritoryTreeLevels BuildTerritoryTreeLevels(SceneData& scene,
-        const std::array<WorldObject,2>& original,const TerritoryCrown& crown,const FarCanopySources& farSources){
-    Mg2TerritoryTreeLevels levels{};
-    for(auto& parts:levels.parts)for(auto& part:parts)part.mesh=Invalid;
-    const auto& assembly=scene.canopy.assemblies.at(2u);
-    const auto verticesFor=[&](uint32_t mesh){
-        const auto& r=scene.meshes.ranges.at(mesh);
-        return std::span<const Vertex>(scene.meshes.vertices).subspan(r.firstVertex,r.vertexCount);
-    };
-    const auto cardsFor=[&](uint32_t mesh){return TerritoryCards(verticesFor(mesh));};
-    const auto reference=cardsFor(original[1].mesh);
-    const Mg2Canopy::CardSurfaceIndex referenceIndex(reference);
-    const double area=Mg2Canopy::Area(reference);
-    if(!(area>0.)||!std::isfinite(area))Fail("MG2 TERRITORY degenerate foliage");
-
-    auto trunkSource=CookStructuralBark(scene.canopy,assembly,BarkReduction::Trunk);
-    auto reducedSource=CookStructuralBark(scene.canopy,assembly,BarkReduction::Rings);
-    auto trunk=AppendGeometry(scene,CookMesh({std::move(trunkSource.vertices),std::move(trunkSource.indices)}),
-                              original[0].material);
-    auto reduced=AppendGeometry(scene,CookMesh({std::move(reducedSource.vertices),std::move(reducedSource.indices)}),
-                                original[0].material);
-    auto fineGeometry=CookAssembly(DetailedWoodSource(scene.canopy,4u),assembly);
-    auto fine=AppendGeometry(scene,CookMesh(std::move(fineGeometry.bark)),original[0].material);
-    for(auto* part:{&trunk,&reduced,&fine}){
-        part->flags|=OASIS_INSTANCE_METRIC_BARK;
-        part->tileLayer=ExpansionCanopyTileLayer;
-    }
-    // Acquire spans only AFTER appending meshes, which can relocate storage.
-    const auto fineWood=verticesFor(fine.mesh);
-    const auto layoutFor=[&](uint32_t mesh,TerritoryWood kind){
-        const auto& range=scene.meshes.ranges.at(mesh);
-        return TerritoryWoodLayout(scene.canopy,assembly,kind,range.vertexCount,range.indexCount);
-    };
-    const auto fineLayout=layoutFor(fine.mesh,TerritoryWood::Fine);
-    const auto trunkLayout=layoutFor(trunk.mesh,TerritoryWood::Trunk);
-    const auto reducedLayout=layoutFor(reduced.mesh,TerritoryWood::Reduced);
-    const auto originalLayout=layoutFor(original[0].mesh,TerritoryWood::Original);
-    const auto trunkWood=verticesFor(trunk.mesh),reducedWood=verticesFor(reduced.mesh);
-    const auto originalWood=verticesFor(original[0].mesh);
-    const double referenceScale=std::max(TerritoryScale(fineWood),TerritoryScale(verticesFor(original[1].mesh)));
-    const auto guarded=[&](double error,double scale){
-        return Mg2Canopy::GuardedSurfaceError(error,std::max(referenceScale,scale));
-    };
-    for(unsigned level=0;level<Mg2TerritoryBlockLevels;++level){
-        const auto geometry=TerritoryCrownGeometry(std::span<const TerritoryCrown>(&crown,1),level+1u);
-        const auto proxy=TerritoryCards(geometry.vertices);
-        const Mg2Canopy::CardSurfaceIndex index(proxy);
-        const double leaf=TerritoryFoliageError(reference,referenceIndex,proxy,index);
-        const double wood=TerritoryWoodToCards(fineWood,fineLayout,index);
-        levels.error[level]=guarded(std::max(leaf,wood),TerritoryScale(geometry.vertices));
-    }
-    const double reducedError=TerritoryWoodError(assembly,fineWood,fineLayout,reducedWood,reducedLayout);
-    constexpr std::array<unsigned,3> countIndices{3u,5u,7u};
-    for(unsigned i=0;i<countIndices.size();++i){
-        const unsigned level=Mg2TerritoryBlockLevels+i,count=countIndices[i];
-        const double width=std::sqrt(area/double(CanopyFoliagePolicy::Counts[count]));
-        const auto& sizes=CanopyFoliagePolicy::Sizes;
-        const auto closest=std::min_element(sizes.begin(),sizes.end(),[=](float a,float b){
-            return std::abs(std::log(a/width))<std::abs(std::log(b/width));
-        });
-        const auto proxy=farSources.parts[2u][count][size_t(closest-sizes.begin())];
-        levels.parts[level][1]=proxy;
-        const auto cards=cardsFor(proxy.mesh);
-        const Mg2Canopy::CardSurfaceIndex index(cards);
-        const double leaf=TerritoryFoliageError(reference,referenceIndex,cards,index);
-        if(i==1u)levels.parts[level][0]=trunk;
-        if(i==2u)levels.parts[level][0]=reduced;
-        const double wood=i==0u?TerritoryWoodToCards(fineWood,fineLayout,index):
-            i==1u?TerritoryWoodError(assembly,fineWood,fineLayout,trunkWood,trunkLayout,&index):reducedError;
-        const double woodScale=i==1u?TerritoryScale(trunkWood):i==2u?TerritoryScale(reducedWood):0.;
-        levels.error[level]=guarded(std::max(leaf,wood),std::max(woodScale,TerritoryScale(verticesFor(proxy.mesh))));
-    }
-    levels.parts[5u]={reduced,original[1]};
-    levels.parts[6u]=original;
-    levels.parts[7u]={fine,original[1]};
-    levels.error[5u]=guarded(reducedError,TerritoryScale(reducedWood));
-    levels.error[6u]=guarded(TerritoryWoodError(assembly,fineWood,fineLayout,originalWood,originalLayout),
-        TerritoryScale(originalWood));
-    levels.error[7u]=0.f; // N7 is the common family reference, not a DAG bypass.
-    for(uint32_t level=Mg2TerritoryLevels-1u;level>0u;--level)
-        levels.error[level-1u]=std::max(levels.error[level-1u],levels.error[level]);
-    return levels;
 }
 FernCoverSources BuildFernCoverSources(SceneData& scene){
     FernCoverSources result{};
@@ -1287,9 +780,8 @@ FernCoverSources BuildFernCoverSources(SceneData& scene){
     DiagnosticLine("canopy03 fern_sources=32 page_max_triangles=2048 cell_max_triangles=128 alpha_omm=1\r\n");
     return result;
 }
-std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerSpecies,bool betaPalette){
-    if(betaPalette&&variantsPerSpecies!=1u)Fail("BETA broadleaf palette requires canonical sources");
-    std::vector<OrganicTreeEnvelope> result(size_t(variantsPerSpecies)*3u+(betaPalette?BroadleafPaletteExtra:0u));
+std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerSpecies,bool /*legacyPalette*/){
+    std::vector<OrganicTreeEnvelope> result(size_t(variantsPerSpecies)*3u);
     BotanicalBake::Stats stats;
     auto prepare=[&](unsigned s,unsigned v,size_t index){
         const auto recipe=LoadRecipe(s,v,stats);
@@ -1307,14 +799,11 @@ std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerS
         out.radius+=.25f;out.low-=.10f;out.high+=.15f;
     };
     for(unsigned v=0;v<variantsPerSpecies;++v)for(unsigned s=0;s<3u;++s)prepare(s,v,size_t(v)*3u+s);
-    if(betaPalette)for(unsigned code=0;code<8u;++code)if(code!=2u)
-        prepare(2u,BroadleafPaletteBase+code,BroadleafPaletteIndex(code/4u,code%4u));
     return result;
 }
-std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned variantsPerSpecies,bool betaPalette){
+std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned variantsPerSpecies,bool /*legacyPalette*/){
     if(!variantsPerSpecies||variantsPerSpecies>UINT32_MAX/3u)Fail("Invalid botanical variant count");
-    if(betaPalette&&variantsPerSpecies!=1u)Fail("BETA broadleaf palette requires canonical sources");
-    const auto count=size_t(variantsPerSpecies)*3u+(betaPalette?BroadleafPaletteExtra:0u);
+    const auto count=size_t(variantsPerSpecies)*3u;
     std::vector<OrganicTreeSource> result(count);
     auto& library=scene.canopy;
     library=CanopyLibrary{};
@@ -1326,12 +815,6 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
             library.species[species].assemblies.push_back(uint32_t(library.assemblies.size()));
             library.assemblies.push_back(ImportRecipe(library,LoadRecipe(species,variation,recipes)));
         }
-    if(betaPalette)for(unsigned code=0;code<8u;++code)if(code!=2u){
-        if(library.assemblies.size()!=BroadleafPaletteIndex(code/4u,code%4u))Fail("BETA broadleaf palette order");
-        library.species[2].assemblies.push_back(uint32_t(library.assemblies.size()));
-        library.assemblies.push_back(ImportRecipe(library,LoadRecipe(2u,BroadleafPaletteBase+code,recipes)));
-    }
-    std::array<uint32_t,4> bladeMaterials{};bladeMaterials.fill(Invalid);
     const std::array<XMFLOAT3,3> crowns{{
         {.085f,.205f,.075f},{.075f,.170f,.093f},{.18f,.31f,.095f}
     }};
@@ -1428,25 +911,6 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
             const auto& canonical=library.assemblies[species];
             bark=canonical.materials[0];foliage=canonical.materials[1];
         }
-        if(betaPalette&&species==2u&&assembly.variation>=BroadleafPaletteBase){
-            const unsigned blade=(assembly.variation-BroadleafPaletteBase)%4u;
-            if(blade!=2u){
-                if(bladeMaterials[blade]==Invalid){
-                    auto material=scene.materials[foliage];
-                    const auto key=BotanicalBake::Key(L"botanical-atlases",std::string(blade==3u?"beta-broadleaf-blade-v2/":"beta-broadleaf-blade-v1/")+std::to_string(blade));
-                    TextureData atlas;
-                    if(!BotanicalBake::Load(key,atlas,atlases,[](const auto& t){return BotanicalBake::Valid(t);})){
-                        atlas=FoliageAtlas(false,false,crowns[2],BroadleafBladeSizes[blade]);
-                        BotanicalBake::Save(key,atlas,atlases);
-                    }
-                    material.albedo=uint32_t(scene.textures.size());
-                    scene.textures.push_back(std::move(atlas));
-                    bladeMaterials[blade]=uint32_t(scene.materials.size());
-                    scene.materials.push_back(material);scene.materialNames.emplace_back("OrganicForest BETA leaf size");
-                }
-                foliage=bladeMaterials[blade];
-            }
-        }
         auto& source=result[i];
         source.parts.push_back(AppendGeometry(scene,geometry.parts[0],bark));
         source.parts.back().flags|=OASIS_INSTANCE_METRIC_BARK;
@@ -1469,10 +933,6 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
         DiagnosticLine(sourceLine);
         assembly.meshes={source.parts[0].mesh,source.parts[1].mesh};
         assembly.materials={bark,foliage};
-        for(auto& lod:geometry.lods){
-            lod.mesh=assembly.meshes.at(lod.mesh);
-            library.lods.push_back(std::move(lod));
-        }
         MarkDiagnosticStartupProgress();
     }
     char line[512];

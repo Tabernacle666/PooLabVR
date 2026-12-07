@@ -10,7 +10,7 @@ namespace OASIS::BotanicalBake {
 inline constexpr std::array<unsigned,3> RecipeRevision{4,4,4};
 inline constexpr std::array<unsigned,3> AtlasRevision{2,2,2};
 inline constexpr unsigned MeshRevision=2; // unchanged floor/understory products
-inline constexpr unsigned TreeMeshRevision=4; // MG2-A09 finer analytic wood source; recipe/atlas unchanged
+inline constexpr unsigned TreeMeshRevision=5; // canonical meshes only; old structural cuts removed
 inline constexpr unsigned BarkRevision=2;
 inline constexpr unsigned BarkResolution=2048;
 struct Recipe {
@@ -19,7 +19,6 @@ struct Recipe {
 };
 struct Geometry {
     std::array<MeshData,2> parts;
-    std::vector<CanopyLodNode> lods;
 };
 struct Stats {
     uint64_t hits{},misses{},writes{},readBytes{},writtenBytes{};
@@ -30,8 +29,7 @@ inline std::filesystem::path Key(const wchar_t* group,std::string identity){
 }
 inline std::string RecipeIdentity(unsigned species,unsigned variant){
     return "botanical-recipe-v1/"+std::to_string(species)+"/"+std::to_string(variant)+"/"+
-        std::to_string(RecipeRevision.at(species))+"/"+std::to_string(sizeof(CanopyPartPlacement))+
-        ((species==2u&&(variant==1003u||variant==1007u))?"/fixed-card-v2":"");
+        std::to_string(RecipeRevision.at(species))+"/"+std::to_string(sizeof(CanopyPartPlacement));
 }
 inline std::filesystem::path RecipeKey(unsigned species,unsigned variant){
     return Key(L"botanical-recipes",RecipeIdentity(species,variant));
@@ -58,9 +56,6 @@ template<class IO,class Assembly> bool AssemblyFields(IO& io,Assembly& a){
 template<class IO,class Mesh> bool MeshFields(IO& io,Mesh& m){
     return io.Vec(m.vertices)&&io.Vec(m.indices)&&io.Vec(m.remap)&&io.Vec(m.triangles)&&
         io.Vec(m.meshlets)&&io.Vec(m.ranges);
-}
-template<class IO,class Lod> bool LodFields(IO& io,Lod& n){
-    return io.Pod(n.mesh)&&io.Pod(n.components)&&io.Pod(n.error)&&io.Vec(n.vertices)&&io.Vec(n.indices);
 }
 template<class IO,class Texture> bool AtlasFields(IO& io,Texture& t){
     return io.Pod(t.width)&&io.Pod(t.height)&&io.Pod(t.mips)&&io.Pod(t.normal)&&
@@ -93,15 +88,10 @@ inline bool Write(DiskBake::Writer& io,const Recipe& r){
 }
 inline bool Read(DiskBake::Reader& io,Geometry& g){
     for(auto& m:g.parts)if(!MeshFields(io,m))return false;
-    uint64_t n{};
-    if(!io.Pod(n)||n>io.remaining/(sizeof(uint32_t)*2+sizeof(float)+sizeof(uint64_t)*2)||n>g.lods.max_size())return false;
-    g.lods.resize(size_t(n));for(auto& l:g.lods)if(!LodFields(io,l))return false;
     return true;
 }
 inline bool Write(DiskBake::Writer& io,const Geometry& g){
     for(const auto& m:g.parts)if(!MeshFields(io,m))return false;
-    if(!io.Pod(uint64_t(g.lods.size())))return false;
-    for(const auto& l:g.lods)if(!LodFields(io,l))return false;
     return true;
 }
 inline bool Read(DiskBake::Reader& io,TextureData& t){return AtlasFields(io,t);}
@@ -115,7 +105,6 @@ inline bool Valid(const Geometry& g){
         // Payload checksum protects the cooked data; producer guarantees the
         // internal meshlet topology. Check the local route envelope here.
     }
-    for(const auto& l:g.lods)if(l.mesh>=g.parts.size()||l.vertices.empty()||l.indices.empty()||l.indices.size()%3)return false;
     return true;
 }
 inline bool Valid(const TextureData& t,DXGI_FORMAT format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB){

@@ -1524,8 +1524,8 @@ struct Mg2ReviewTrace {
         std::snprintf(line,sizeof(line),
             "mg2_review_frame frame=%llu elapsed_ms=%llu submitted=%u wanted=%u prepared=%u failure=%u fresh=%u bootstrap_completed=%u head_scene=%.5f,%.5f,%.5f "
             "fps_hud=%.3f wait_ms=%.3f begin_ms=%.3f prepare_ms=%.3f acquire_ms=%.3f render_ms=%.3f end_ms=%.3f options_ms=%.3f "
-            "requested_px_next=%.2f published_px=%.2f excluded=%u publications=%u backend=%s levels=%u,%u,%u,%u,%u,%u,%u,%u "
-            "scene_instances=%u territory_instances=%u territory_tiles=%u camera_tiles=%u camera_instances=%u resident_buckets=%u "
+             "requested_px_next=%.2f publications=%u backend=%s "
+             "scene_instances=%u camera_tiles=%u camera_instances=%u resident_buckets=%u "
             "pages=%u clusters_unique_geometry=%u triangles_unique_geometry=%u geometry_bytes=%u published_blas=%u cluster_refs=%u variants=%u routed_instances=%u "
             "forest_draw_sample_frame=%llu forest_draw_clusters=%u selection_candidates=%u selection_eligible=%u selection_routed=%u registry_instances=%llu "
             "ray_slots_span=%u ptlas_capacity=%u ptlas_writes=%u ptlas_address_updates=%u dirty_partitions=%u lease_relocations=%u ray_work=%u ray_queries=%u "
@@ -1540,10 +1540,8 @@ struct Mg2ReviewTrace {
             p.x,p.y,p.z,m.fps,cpu.ms[DlssDiagnosticCapture::Wait],cpu.ms[DlssDiagnosticCapture::Begin],
             cpu.ms[DlssDiagnosticCapture::Prepare],cpu.ms[DlssDiagnosticCapture::Acquire],cpu.ms[DlssDiagnosticCapture::Render],
             cpu.ms[DlssDiagnosticCapture::End],cpu.ms[DlssDiagnosticCapture::Update],
-            requestedPixels,c.territoryErrorPixels,unsigned(c.territoryExcluded),c.publications,Mg2BackendName(c.lastPublished),
-            c.territoryBlocks[0],c.territoryBlocks[1],c.territoryBlocks[2],c.territoryBlocks[3],
-            c.territoryBlocks[4],c.territoryBlocks[5],c.territoryBlocks[6],c.territoryBlocks[7],
-            c.traceSceneInstances,c.traceTerritoryInstances,c.traceTerritoryTiles,frame.cameraTiles,frame.cameraInstances,c.traceResidentBuckets,
+             requestedPixels,c.publications,Mg2BackendName(c.lastPublished),
+             c.traceSceneInstances,frame.cameraTiles,frame.cameraInstances,c.traceResidentBuckets,
             frame.forestPages,frame.forestClusters,frame.forestTriangles,frame.forestGeometryBytes,c.publishedBlas,c.publishedClusterRefs,c.variants,c.routedInstances,
             static_cast<unsigned long long>(frame.forestDrawSampleFrame),frame.forestDrawClusters,c.selectionCandidates,c.selectionEligible,c.selectionRouted,
             static_cast<unsigned long long>(c.registryInstances),s.dxrRaySlots,s.ptlasCapacity,s.ptlasWrites,s.ptlasAddressUpdates,
@@ -2218,11 +2216,6 @@ void InstallBetaRockstar(SceneData& scene,WorldRegistry& world,const BuildingCam
     DiagnosticLine(line);
 }
 
-// Review mode is separate from automated diagnostics and normal BETA.
-bool BetaMg2Review(){
-    wchar_t value[4]{};
-    return LaunchSessionMode()==SessionMode::Beta&&GetEnvironmentVariableW(L"OASIS_BETA_MG2_REVIEW",value,4u)==1u&&value[0]==L'1';
-}
 
 // Same physical endpoint as CHOKEPOINT, without its scripted pose or timing.
 Pose BetaSpawn(const BuildingCampus& building){
@@ -2255,7 +2248,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool automated=automatedDlss||sphereDiagnostic;
     const bool targetMode=LaunchSessionMode()==SessionMode::Target;
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
-    const bool mg2Review=BetaMg2Review();
+    const bool mg2Review=false; // Removed forest review producer; normal session only.
     if((targetMode||betaMode)&&(!scene.solarSystem||!building||(!mg2Review&&!shuttleAssets)||automated))Fail("Target/BETA requires OASIS campus and shuttle");
     if(betaMode&&!terrFlora)Fail("BETA requires territorial flora");
     wchar_t betaNightValue[4]{};
@@ -2453,11 +2446,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(betaSpawn){
         // Prepare the territory catalogue before Configure and the first stereo image.
         world.SetViewer(betaSpawn->p.x,betaSpawn->p.z);
-        if(mg2Review){
-            building->InstallMg2Survey(scene,world,betaSpawn->p);
-            terrFlora->InstallMg2Territory(scene,*building,[]{MarkDiagnosticStartupProgress();});
-        }
-        else terrFlora->UpdateFreeplay(world,*building,betaSpawn->p);
+        terrFlora->UpdateFreeplay(world,*building,betaSpawn->p);
     }
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=chargement\r\n");FlushDiagnostic();
@@ -3505,7 +3494,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         bool solarCalibration,bool shuttleCalibration,uint32_t passageOwner,
         bool buildingPilot,bool buildingLoop,bool mg2){
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
-    const bool mg2Review=BetaMg2Review();
+    const bool mg2Review=false;
     mg2StartupProgress=(mg2||LaunchSessionMode()!=SessionMode::Default)?&startupProgress:nullptr;
     const auto launchStarted=GetTickCount64();
     ComScope com;JobSystem jobs;jobs.Start();

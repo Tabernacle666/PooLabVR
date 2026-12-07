@@ -1,5 +1,4 @@
 #include "Mg2Pages.h"
-#include "Mg2Canopy.h"
 #include <meshoptimizer.h>
 #include <unordered_map>
 #include <unordered_set>
@@ -51,34 +50,8 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
     static_assert(offsetof(Vertex,normal)==12&&offsetof(Vertex,uv)==24&&offsetof(Vertex,uv1)==32);
     const auto& mesh=asset.meshes;
     uint32_t nextCluster=0;
-    std::unordered_set<uint32_t> botanicalMeshes;
-    // A10: base-level alpha-tested area of the canonical botanical atlas.
-    // Cache by material; no texture read or additional work per XR frame.
-    std::unordered_map<uint32_t,float> botanicalAlphaCoverage;
-    const auto alphaCoverage=[&](uint32_t material){
-        if(auto it=botanicalAlphaCoverage.find(material);it!=botanicalAlphaCoverage.end())
-            return it->second;
-        const auto& s=asset.materials.at(material);
-        float coverage=1.f; // conservative support if atlas format is not recognized
-        if(s.albedo<asset.textures.size()){
-            const auto& t=asset.textures[s.albedo];
-            const uint64_t texels=uint64_t(t.width)*t.height;
-            if((t.format==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||t.format==DXGI_FORMAT_R8G8B8A8_UNORM)&&
-               texels&&!t.offsets.empty()&&t.offsets[0]<=t.bytes.size()&&
-               texels<=(t.bytes.size()-t.offsets[0])/4u){
-                uint64_t passed=0;
-                const size_t offset=size_t(t.offsets[0]);
-                for(size_t i=0;i<size_t(texels);++i){
-                    const float alpha=float(std::to_integer<unsigned char>(t.bytes[offset+4u*i+3u]))/255.f;
-                    passed+=uint64_t(alpha*s.alpha>=s.cutoff);
-                }
-                coverage=float(double(passed)/double(texels));
-            }
-        }
-        botanicalAlphaCoverage.emplace(material,coverage);
-        return coverage;
-    };
     for(const auto& object:parts){
+        if(object.botanical)continue; // Old page generator is architectural/non-botanical only.
         const auto& range=mesh.ranges.at(object.mesh);
         const auto& surface=asset.materials.at(object.material);
         if(!range.indexCount||surface.alphaMode==2u)continue;
@@ -110,75 +83,6 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
             if(global<range.firstVertex||global-range.firstVertex>=range.vertexCount)
                 Fail("MG2: source mesh crosses vertex range");
             localIndices[i]=global-range.firstVertex;
-        }
-        // A08 replaces the generic decimator only for canonical tree foliage.
-        // Same cluster/page ABI, same selection, same A06/A07 residency path.
-        const bool canopy02=object.material<asset.materialNames.size()&&
-            (asset.materialNames[object.material]=="OrganicForest CANOPY-02 single leaf"||
-             asset.materialNames[object.material]=="Forest floor CANOPY fern OMM");
-        const bool botanical=masked&&(canopy02||std::any_of(asset.canopy.assemblies.begin(),
-            asset.canopy.assemblies.end(),[&](const auto& a){
-                return a.meshes[1]==object.mesh&&a.materials[1]==object.material;
-            }));
-        if(botanical){
-            Mg2Canopy::Hierarchy tree;
-            const float atlasCoverage=alphaCoverage(object.material);
-            if(Mg2Canopy::Build(mesh,range,tree,atlasCoverage)){
-                const size_t base=pages_.size();
-                if(base+tree.groups.size()>size_t(std::numeric_limits<int>::max()))
-                    Fail("MG2 A08 page address");
-                for(auto& group:tree.groups){
-                    Page page{group.center,group.radius,group.error,object.material,object.mesh,false,{}};
-                    page.clusters.reserve(group.clusters.size());
-                    for(auto& source:group.clusters){
-                        const int refined=source.child<0?-1:int(base+size_t(source.child));
-                        Cluster packed{nextCluster++,uint32_t(source.cards.size()*4u),refined,{},{}};
-                        packed.vertices.reserve(packed.vertexCount);
-                        packed.indices.reserve(source.cards.size()*6u);
-                        for(const auto& card:source.cards){
-                            const auto at=static_cast<unsigned char>(packed.vertices.size());
-                            packed.vertices.insert(packed.vertices.end(),card.vertices.begin(),card.vertices.end());
-                            packed.indices.insert(packed.indices.end(),{at,
-                                static_cast<unsigned char>(at+1u),static_cast<unsigned char>(at+2u),at,
-                                static_cast<unsigned char>(at+2u),static_cast<unsigned char>(at+3u)});
-                        }
-                        if(!packed.vertexCount||packed.vertexCount>MaxVertices||
-                            packed.indices.size()/3u>MaxTriangles)Fail("MG2 A08 cluster capacity");
-                        sourceBytes_+=uint64_t(packed.vertices.capacity())*sizeof(Vertex)+packed.indices.capacity();
-                        page.clusters.push_back(std::move(packed));
-                    }
-                    pages_.push_back(std::move(page));
-                }
-                botanicalMeshes.insert(object.mesh);
-                // A05 counts only the generic decimator. Report A08 separately.
-                --report.meshes;report.sourceTriangles-=range.indexCount/3u;
-                report.foldMeshes-=uint64_t(config.simplify_preserve_folds);
-                char line[512];
-                std::snprintf(line,sizeof(line),
-                    "mg2_a08_canopy validated=1 mesh=%u source_cards=%zu finest_cards=%zu root_cards=%zu "
-                    "proxy_cards=%zu groups=%zu depth=%u root_area_ratio=%.6f max_merge_area_error=%.8f\r\n",
-                    object.mesh,tree.sourceCards,tree.finestCards,tree.rootCards,tree.proxyCards,
-                    tree.groups.size(),tree.maxDepth,tree.rootArea/tree.sourceArea,tree.maxRelativeAreaError);
-                DiagnosticLine(line);
-                std::snprintf(line,sizeof(line),
-                    "mg2_a08_bounds mesh=%u support_error_max=%.9g geometric_error_max=%.9g "
-                    "fixed_center_radius_max=%.9g tight_radius_max=%.9g\r\n",
-                    object.mesh,double(tree.maxMergeSupportError),double(tree.maxMergeGeometricError),
-                    double(tree.maxOriginalSphereRadius),double(tree.maxTightSphereRadius));
-                DiagnosticLine(line);
-                std::snprintf(line,sizeof(line),
-                    "mg2_a10_optical mesh=%u atlas_coverage=%.6f merges=%zu optical_dominant=%zu "
-                    "coverage_error_max=%.9g normal_error_max=%.9g uv_frame_error_max=%.9g "
-                    "optical_error_max=%.9g geometric_error_max=%.9g\r\n",
-                    object.mesh,double(atlasCoverage),tree.opticalMerges,tree.opticalDominantMerges,
-                    double(tree.maxProjectedCoverageError),double(tree.maxShadingNormalError),
-                    double(tree.maxUvFrameError),double(tree.maxOpticalError),double(tree.maxMergeGeometricError));
-                DiagnosticLine(line);
-                continue;
-            }
-            char line[160];
-            std::snprintf(line,sizeof(line),"mg2_a08_canopy validated=0 mesh=%u fallback=source_contract\r\n",object.mesh);
-            DiagnosticLine(line);
         }
         clodMesh input{};
         input.indices=localIndices.data();
@@ -222,42 +126,6 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
             return int(pages_.size()-1);
         });
     }
-    // Structural cuts share the original mesh/material routing and the
-    // same 128/128 cluster ABI. Keep them separate from refinement edges.
-    for(const auto& node:asset.canopy.lods){
-        if(botanicalMeshes.contains(node.mesh))continue; // no competing whole-tree foliage cuts
-        const auto source=std::find_if(parts.begin(),parts.end(),[&](const auto& part){return part.mesh==node.mesh;});
-        if(source==parts.end()||node.indices.empty()||node.vertices.empty())continue;
-        const auto& bounds=mesh.ranges.at(node.mesh).bounds;
-        const auto& surface=asset.materials.at(source->material);
-        if(surface.alphaMode==2u)continue;
-        Page page{{bounds.x,bounds.y,bounds.z},bounds.w+node.error,node.error,
-            source->material,node.mesh,surface.alphaMode==0u,{},true,node.indices.size()/3u};
-        const auto capacity=meshopt_buildMeshletsBound(node.indices.size(),MaxVertices,MaxTriangles);
-        std::vector<meshopt_Meshlet> meshlets(capacity);
-        std::vector<uint32_t> vertices(capacity*MaxVertices);
-        std::vector<unsigned char> triangles(capacity*MaxTriangles*3u);
-        const size_t count=meshopt_buildMeshlets(meshlets.data(),vertices.data(),triangles.data(),
-            node.indices.data(),node.indices.size(),&node.vertices.front().position.x,node.vertices.size(),
-            sizeof(Vertex),MaxVertices,MaxTriangles,0.f);
-        if(!count||count>capacity)Fail("MG2: invalid structural cut");
-        page.clusters.reserve(count);
-        for(size_t i=0;i<count;++i){
-            const auto& m=meshlets[i];
-            if(!m.vertex_count||m.vertex_count>MaxVertices||!m.triangle_count||m.triangle_count>MaxTriangles)
-                Fail("MG2: invalid structural cluster");
-            Cluster cluster{nextCluster++,uint32_t(m.vertex_count),-1,{},{}};
-            cluster.vertices.reserve(m.vertex_count);
-            for(size_t v=0;v<m.vertex_count;++v)
-                cluster.vertices.push_back(node.vertices.at(vertices[m.vertex_offset+v]));
-            const auto begin=triangles.begin()+m.triangle_offset;
-            cluster.indices.assign(begin,begin+m.triangle_count*3u);
-            sourceBytes_+=uint64_t(cluster.vertices.capacity())*sizeof(Vertex)+cluster.indices.capacity();
-            page.clusters.push_back(std::move(cluster));
-        }
-        structuralPages_[node.mesh].push_back(pages_.size());
-        pages_.push_back(std::move(page));
-    }
     // Immutable indexes are prepared once, not rebuilt on each worker request.
     hasParent_.assign(pages_.size(),0u);
     for(size_t p=0;p<pages_.size();++p)for(size_t c=0;c<pages_[p].clusters.size();++c){
@@ -290,50 +158,6 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
         ++report.rootGroups;
         for(const auto& cluster:page.clusters)
             report.rootTriangles+=cluster.indices.size()/3u;
-    }
-    // A09: asset-local inventory, independent of territorial instance count.
-    // Measure the actual DAG, including A08 foliage, not just generic bake
-    // totals. Structural alternatives are counted separately from DAG cuts.
-    std::vector<unsigned> hierarchyDepth(pages_.size());
-    for(const auto& assembly:asset.canopy.assemblies){
-        for(unsigned part=0;part<2u;++part){
-            const uint32_t id=assembly.meshes[part];
-            const auto found=pagesByMesh_.find(id);
-            if(found==pagesByMesh_.end())continue;
-            uint64_t finest=0,root=0,total=0,clusters=0,roots=0,bytes=0,alternatives=0;
-            unsigned maxDepth=0;
-            for(const auto index:found->second){
-                const auto& page=pages_[index];
-                unsigned depth=0;
-                if(!hasParent_[index])++roots;
-                for(const auto& cluster:page.clusters){
-                    const uint64_t triangles=cluster.indices.size()/3u;
-                    ++clusters;total+=triangles;
-                    bytes+=uint64_t(cluster.vertices.size())*sizeof(Vertex)+
-                        uint64_t(cluster.indices.size())*sizeof(uint32_t);
-                    if(cluster.refined<0)finest+=triangles;
-                    else depth=std::max(depth,1u+hierarchyDepth[size_t(cluster.refined)]);
-                    if(!hasParent_[index])root+=triangles;
-                }
-                hierarchyDepth[index]=depth;
-                maxDepth=std::max(maxDepth,depth);
-            }
-            if(const auto cuts=structuralPages_.find(id);cuts!=structuralPages_.end())
-                alternatives=cuts->second.size();
-            const uint64_t source=mesh.ranges.at(id).indexCount/3u;
-            char line[640];
-            std::snprintf(line,sizeof(line),
-                "mg2_a09_hierarchy mesh=%u part=%s source_triangles=%llu finest_triangles=%llu "
-                "root_triangles=%llu hierarchy_triangles=%llu groups=%zu root_groups=%llu "
-                "clusters=%llu refinement_depth=%u authored_cuts=%llu dag_payload_bytes=%llu validated=%u\r\n",
-                id,part?"foliage":"bark",static_cast<unsigned long long>(source),
-                static_cast<unsigned long long>(finest),static_cast<unsigned long long>(root),
-                static_cast<unsigned long long>(total),found->second.size(),
-                static_cast<unsigned long long>(roots),static_cast<unsigned long long>(clusters),maxDepth,
-                static_cast<unsigned long long>(alternatives),static_cast<unsigned long long>(bytes),
-                unsigned(source==finest&&roots>0&&root>0&&root<=finest));
-            DiagnosticLine(line);
-        }
     }
     BuildGpuCatalog();
     for(size_t i=0;i<stats.size();++i){
@@ -505,158 +329,34 @@ bool Mg2Pages::RegistryMesh(uint32_t mesh,Mg2GpuRegistryEntry& entry)const{
     entry.nodeRoot=source.nodeRoot;entry.nodeEnd=source.nodeEnd;
     return true;
 }
-Mg2TerritoryGpuCatalog Mg2Pages::TerritoryCatalog(const Mg2Territory& territory,
-        std::span<const XMFLOAT4> meshBounds)const{
-    constexpr uint32_t allLevels=(1u<<Mg2TerritoryLevels)-1u;
-    if(territory.nodes.size()!=territory.families.size()||territory.roots.empty()||
-       territory.nodes.size()>=Mg2TerritorySourceBit||territory.trees.size()>=UINT32_MAX/2u||
-       territory.roots.size()>=(Mg2TerritorySourceBit-Mg2TerritoryTreeSources)/Mg2TerritoryBlockLevels||
-       (territory.admissibleLevels&~allLevels)||!territory.Admits(territory.terminalLevel)||
-       territory.terminalLevel<Mg2TerritoryBlockLevels||
-       (territory.admissibleLevels>>(territory.terminalLevel+1u))||
-       !territory.Admits(Mg2TerritoryInitialLevel))Fail("MG2 territory catalogue shape");
-    Mg2TerritoryGpuCatalog result;
-    result.territory=&territory;
-    result.sources.resize(Mg2TerritoryTreeSources+territory.roots.size()*Mg2TerritoryBlockLevels);
-    result.trees.reserve(territory.trees.size());
-    struct Demand {uint64_t routes{},words{};};
-    const auto source=[&](Mg2TerritoryRouteRef route){
-        const auto& object=territory.Source(route);
-        if(object.mesh>=meshBounds.size()||object.mesh>Mg2MeshKeyMask||
-           !object.enabled||object.woodLodHidden||(object.flags&(DeformedObject|AlphaBlendObject)))
-            Fail("MG2 invalid territory source");
-        auto& entry=result.sources[route.source];
-        if(!RegistryMesh(object.mesh,entry))Fail("MG2 territory source missing from DAG");
-        const auto& bounds=meshBounds[object.mesh];
-        const auto& scale=object.scale;
-        const bool collective=route.tree==Invalid;
-        const auto extent=collective?std::max({std::abs(scale.x),std::abs(scale.y),std::abs(scale.z)}):1.f;
-        if(collective&&std::min({std::abs(scale.x),std::abs(scale.y),std::abs(scale.z)})<1.e-6f)
-            Fail("MG2 collective source scale");
-        const auto identity=collective?territory.Identity(route):0u;
-        entry.key={uint32_t(identity),uint32_t(identity>>32u),object.mesh|Mg2TerritoryKeyBit,
-                   collective?0u:territory.Part(route)};
-        const auto& p=object.current.p;
-        entry.rootRadius={p.x,p.y,p.z,(Length({bounds.x,bounds.y,bounds.z})+bounds.w)*extent};
-        entry.rotation=object.current.q;
-        entry.scale={scale.x,scale.y,scale.z,0.f};
-        return Mg2SelectionScratchWords(entry);
-    };
-    const auto include=[](Demand& maximum,const Demand& candidate){
-        maximum.routes=std::max(maximum.routes,candidate.routes);
-        maximum.words=std::max(maximum.words,candidate.words);
-    };
-    Demand perTree;
-    for(uint32_t level=Mg2TerritoryBlockLevels;level<Mg2TerritoryLevels;++level){
-        if(!territory.Admits(level))continue;
-        Demand demand;
-        for(uint32_t part=0;part<Mg2TerritoryPartsPerTree;++part){
-            if(territory.treeLevels.parts[level][part].mesh==Invalid)continue;
-            if(territory.trees.empty())Fail("MG2 territory missing trees");
-            demand.words+=source({level*Mg2TerritoryPartsPerTree+part,0u});
-            ++demand.routes;
-        }
-        if(!demand.routes)Fail("MG2 empty admissible territory level");
-        include(perTree,demand);
-    }
-    uint32_t nextNode=0,nextTree=0;
-    for(uint32_t rootIndex=0;rootIndex<territory.roots.size();++rootIndex){
-        const uint32_t index=territory.roots[rootIndex];
-        const auto& node=territory.nodes.at(index);
-        if(index!=nextNode||node.parent!=Invalid||node.first!=index+1u||
-           !node.count||node.count>territory.nodes.size()-node.first||
-           node.source!=Mg2TerritoryTreeSources+rootIndex*Mg2TerritoryBlockLevels)
-            Fail("MG2 territory parent span");
-        Demand collective,children;
-        for(uint32_t level=0;level<Mg2TerritoryBlockLevels;++level)
-            if(territory.Admits(level))include(collective,{1u,source({node.source+level,Invalid})});
-        for(uint32_t child=node.first;child<node.first+node.count;++child){
-            const auto& span=territory.nodes[child];
-            if(span.parent!=index||span.first!=nextTree||!span.count||
-               span.count>territory.trees.size()-nextTree||span.error[territory.terminalLevel]!=0.f)
-                Fail("MG2 territory child span");
-            children.routes+=uint64_t(span.count)*perTree.routes;
-            children.words+=uint64_t(span.count)*perTree.words;
-            for(uint32_t i=nextTree;i<nextTree+span.count;++i){
-                const auto& tree=territory.trees[i];
-                if(tree.family!=child||!tree.identity||!std::isfinite(tree.scale)||tree.scale<1.e-6f)
-                    Fail("MG2 invalid territory tree");
-                const auto& p=tree.pose.p;
-                result.trees.push_back({{p.x,p.y,p.z,tree.scale},tree.pose.q,
-                    uint32_t(tree.identity),uint32_t(tree.identity>>32u)});
-            }
-            nextTree+=span.count;
-        }
-        nextNode=node.first+node.count;
-        include(collective,children);
-        result.maxRoutes+=collective.routes;
-        result.maxScratchWords+=collective.words;
-    }
-    if(nextNode!=territory.nodes.size()||nextTree!=territory.trees.size())Fail("MG2 incomplete territory catalogue");
-    return result;
-}
-
-Mg2SelectionCapacity Mg2Pages::SelectionCapacity(uint64_t ordinaryRoutes,uint64_t ordinaryScratch,
-        const Mg2TerritoryGpuCatalog* catalog){
-    const uint64_t routes=ordinaryRoutes+(catalog?catalog->maxRoutes:0u);
-    const uint64_t scratch=ordinaryScratch+(catalog?catalog->maxScratchWords:0u);
-    const uint64_t families=catalog?catalog->territory->nodes.size():0u;
-    // The compact header has one family entry and four words per active
-    // route. Payload fits the scratch budget, including representative headers.
-    const uint64_t output=Mg2SelectionCapacity::HeaderWords+families+Mg2SelectionCapacity::RouteWords*routes+scratch;
-    if(ordinaryRoutes>=Mg2TerritorySourceBit||output>UINT32_MAX||scratch>=UINT32_MAX)
+Mg2SelectionCapacity Mg2Pages::SelectionCapacity(uint64_t routes,uint64_t scratch){
+    const uint64_t output=Mg2SelectionCapacity::HeaderWords+Mg2SelectionCapacity::RouteWords*routes+scratch;
+    if(routes>=0x80000000ull||output>UINT32_MAX||scratch>=UINT32_MAX)
         throw std::length_error("MG2 GPU selection address range");
     return {uint32_t(routes),uint32_t(scratch),uint32_t(output)};
 }
 
-Mg2LodCut Mg2Pages::Select(std::span<const Mg2GpuRegistryEntry> requests,const Mg2TerritoryGpuCatalog* catalog,
-    Mg2SelectionCapacity capacity,float errorPixels,bool territoryExcluded,Mg2SelectionScratch& scratch,
-    const Mg2GpuDispatch& dispatch,
-    std::span<const uint32_t> previous,std::span<const Mg2InstanceRoute> previousRoutes,
-    std::span<const uint32_t> previousLevels,bool previousExcluded)const{
+Mg2LodCut Mg2Pages::Select(std::span<const Mg2GpuRegistryEntry> requests,
+    Mg2SelectionCapacity capacity,float errorPixels,Mg2SelectionScratch& scratch,
+    const Mg2GpuDispatch& dispatch,std::span<const uint32_t> previous,
+    std::span<const Mg2InstanceRoute> previousRoutes)const{
     Mg2LodCut result;
-    result.territoryExcluded=territoryExcluded;
-    if(territoryExcluded&&catalog)Fail("MG2 excluded territory catalogue");
     constexpr auto header=Mg2SelectionCapacity::HeaderWords;
     constexpr auto routeWords=Mg2SelectionCapacity::RouteWords;
-    const auto* territory=catalog?catalog->territory:nullptr;
     if(capacity.outputWords>scratch.wordCapacity){
         scratch.words=std::make_unique_for_overwrite<uint32_t[]>(capacity.outputWords);
         scratch.wordCapacity=capacity.outputWords;
     }
     const std::span<uint32_t> words(scratch.words.get(),capacity.outputWords);
     dispatch(words,errorPixels);
-    if(words[Mg2SelectionCapacity::TerritoryExcludedWord]!=uint32_t(territoryExcluded))
-        Fail("MG2 territory exclusion result");
+    if(words[Mg2SelectionCapacity::ReservedWord]!=0u)Fail("MG2 ordinary selection header");
     const size_t used=words[0];
     const uint32_t count=words[Mg2SelectionCapacity::RouteCountWord];
-    const size_t routesFirst=header+(territory?territory->nodes.size():0u);
+    const size_t routesFirst=header;
     const size_t headerWords=routesFirst+uint64_t(routeWords)*count;
-    if(words[Mg2SelectionCapacity::FailureWord]||count>capacity.routes||count<requests.size()||
-       used<headerWords||used>words.size()||words[1]>count||(!catalog&&count!=requests.size()))Fail("MG2 GPU compact header");
+    if(words[Mg2SelectionCapacity::FailureWord]||count>capacity.routes||count!=requests.size()||
+       used<headerWords||used>words.size()||words[1]>count)Fail("MG2 GPU compact header");
     result.candidates=result.eligible=count;
-    result.territory.levels.assign(words.begin()+header,words.begin()+routesFirst);
-    result.territory.routes.reserve(count-requests.size());
-
-    auto& coverage=scratch.coverage;
-    coverage.assign(result.territory.levels.size(),0u);
-    for(uint32_t i=0;i<coverage.size();++i){
-        const auto& node=territory->nodes[i];
-        const uint32_t level=result.territory.levels[i];
-        const bool root=node.parent==Invalid;
-        if(!root&&((level==Invalid)!=(result.territory.levels[node.parent]!=Invalid)))
-            Fail("MG2 territory incomplete child cut");
-        if(level==Invalid)continue;
-        if(!territory->Admits(level)||(level<Mg2TerritoryBlockLevels)!=root)
-            Fail("MG2 territory level outside catalogue");
-        ++result.territory.blocks[level];
-        if(root)coverage[i]=1u;
-        else{
-            const auto part=level*Mg2TerritoryPartsPerTree;
-            for(uint32_t j=0;j<Mg2TerritoryPartsPerTree;++j)
-                if(catalog->sources[part+j].count)coverage[i]+=node.count;
-        }
-    }
 
     auto& resolved=scratch.resolved;
     resolved.clear();
@@ -664,26 +364,9 @@ Mg2LodCut Mg2Pages::Select(std::span<const Mg2GpuRegistryEntry> requests,const M
     for(uint32_t i=0;i<count;++i){
         const size_t offset=routesFirst+routeWords*size_t(i);
         const uint32_t source=words[offset],tree=words[offset+1u];
-        if(i<requests.size()){
-            if(source!=i||tree!=Invalid)Fail("MG2 GPU ordinary route reference");
-            resolved.push_back({&requests[i],requests[i].key});
-            continue;
-        }
-        const Mg2TerritoryRouteRef route{source&~Mg2TerritorySourceBit,tree};
-        if(!catalog||(source&Mg2TerritorySourceBit)==0u||route.source>=catalog->sources.size()||
-           (tree==Invalid)!=(route.source>=Mg2TerritoryTreeSources)||
-           (tree!=Invalid&&tree>=territory->trees.size()))Fail("MG2 GPU territory route reference");
-        const auto family=territory->Family(route);
-        const auto& entry=catalog->sources[route.source];
-        if(!entry.count||!coverage.at(family)||territory->Level(route)!=result.territory.levels[family])
-            Fail("MG2 GPU territory route coverage");
-        --coverage[family];
-        const auto identity=territory->Identity(route);
-        result.territory.routes.push_back(route);
-        resolved.push_back({&entry,{uint32_t(identity),uint32_t(identity>>32u),entry.key[2],0u}});
+        if(source!=i||tree!=Invalid)Fail("MG2 GPU ordinary route reference");
+        resolved.push_back({&requests[i],requests[i].key});
     }
-    if(std::ranges::any_of(coverage,[](uint32_t missing){return missing!=0u;}))
-        Fail("MG2 incomplete territory routes");
 
     struct Selected {const Page* page;const Cluster* cluster;};
     struct Variant {std::vector<Selected> clusters;uint32_t part{},representative{};};
@@ -775,9 +458,7 @@ Mg2LodCut Mg2Pages::Select(std::span<const Mg2GpuRegistryEntry> requests,const M
         return a[0]==b[0]&&a[1]==b[1]&&a[2]==b[2];
     })!=result.routes.end())Fail("MG2 duplicate active route identity");
     const bool sameGeometry=std::ranges::equal(result.selection,previous);
-    if(sameGeometry&&territoryExcluded==previousExcluded&&
-       std::ranges::equal(result.routes,previousRoutes)&&
-       std::ranges::equal(result.territory.levels,previousLevels)){
+    if(sameGeometry&&std::ranges::equal(result.routes,previousRoutes)){
         result.unchanged=true;
         result.routes.clear();
         return result;

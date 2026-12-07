@@ -84,8 +84,6 @@ public:
                            std::span<const uint64_t> stableIdentities={});
     const CanopyPlant* FindCanopyPlant(uint64_t identity) const noexcept;
     const GpuResidentTileObject* CanopyWoodRecord(uint64_t identity)const noexcept;
-    bool SetCanopyWoodHidden(uint64_t identity,bool hidden);
-    bool SetCanopyFoliageSource(uint64_t identity,const WorldObject& source);
     bool UpdateCanopyPlant(uint64_t identity,uint32_t assembly,
                            const std::array<WorldObject,2>&,bool morphology,bool transform,bool state);
     bool EraseCanopyPlant(uint64_t identity);

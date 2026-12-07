@@ -1,7 +1,6 @@
 #pragma once
 #include "BuildingCampus.h"
 #include "OrganicForest.h"
-#include "Mg2Territory.h"
 #include "BotanicalVariation.h"
 #include "Understory.h"
 #include "ForestFloor.h"
@@ -11,7 +10,6 @@
 #include <span>
 #include <map>
 #include <set>
-#include "CanopyWoodPolicy.h"
 #include "TerrFernCover.h"
 namespace OASIS {
 struct TerrBenchPhase {double start;bool campus,flora,fruit;const char* name;};
@@ -46,32 +44,7 @@ class TerrBenchPlantProducer {
     bool prepared_{};
     struct TreeModel {std::array<WorldObject,2> parts{};float radius{};std::array<float,64> lowRadius{};std::vector<XMFLOAT3> barkContact;};
     std::vector<TreeModel> trees_;
-    std::optional<FarCanopySources> farCanopy_;
-    CanopyFoliagePolicy foliagePolicy_{},foliagePlanned_{};
-    XMFLOAT3 foliageViewer_{};
-    bool foliagePlanValid_{},foliageUsed_{};
-    size_t foliageCursor_{},foliageRemaining_{};
-    uint64_t foliageChanges_{},foliageLogAt_{};
-    const WorldObject& FoliageFor(unsigned assembly,uint32_t seed,XMFLOAT3 pos,float scale,XMFLOAT3 viewer)const{
-        const auto& original=trees_[assembly].parts[1];
-        if(!farCanopy_||!foliagePolicy_.on)return original;
-        const float horizontal=std::hypot(pos.x-viewer.x,pos.z-viewer.z);
-        // The reference is horizontal at ground level; altitude above the
-        // conservative crown support contributes to the optical distance.
-        const float above=std::max(0.f,viewer.y-pos.y-original.boundRadius*scale);
-        const float d=std::hypot(horizontal,above);
-        if(!foliagePolicy_.Sparse(d,BotanicalVariation::Random(seed^0x43414e32u)))return original;
-        const unsigned form=assembly<3u?assembly:assembly>=BroadleafPaletteIndex(1u,0u)?3u:2u;
-        const unsigned size=CanopyFoliagePolicy::Bin(CanopyFoliagePolicy::Sizes,
-            foliagePolicy_.Size(d)/std::max(.01f,scale),BotanicalVariation::Random(seed^0x53495a45u));
-        const unsigned count=CanopyFoliagePolicy::Bin(CanopyFoliagePolicy::Counts,
-            foliagePolicy_.Count(d),BotanicalVariation::Random(seed^0x434f554eu));
-        return farCanopy_->parts[form][count][size];
-    }
-    float firShare_{},spruceShare_{},fullness_{},bladeSize_{1.f},regression_{},curveX_{42.f},curveY_{1.f};
-    XMFLOAT3 recipeViewer_{};
-    float recipeReach_{112.f};
-    bool recipeViewValid_{};
+    float firShare_{},spruceShare_{};
     float minimum_{},maximum_{},density_{1.f};
     bool distributionDirty_{};
     float ScaleFor(uint32_t seed)const{
@@ -86,26 +59,6 @@ class TerrBenchPlantProducer {
         const float r=BotanicalVariation::Random(seed^0x53504543u);
         return firShare_>=1.f||r<firShare_?0u:firShare_+spruceShare_>=1.f||r<firShare_+spruceShare_?1u:2u;
     }
-    unsigned ModelFor(uint32_t seed,XMFLOAT3 pos)const{
-        const unsigned species=SpeciesFor(seed);
-        if(species!=2u||trees_.size()==3u||(fullness_==0.f&&bladeSize_==1.f))return species;
-        const float distance=std::hypot(pos.x-recipeViewer_.x,pos.z-recipeViewer_.z);
-        const float pivot=std::clamp(curveX_,1.f,recipeReach_-1.f);
-        const float x=std::clamp((distance-pivot)/(recipeReach_-pivot),0.f,1.f);
-        const float weight=distance<=pivot?std::lerp(1.f,curveY_,std::clamp(distance/pivot,0.f,1.f)):
-            curveY_*std::lerp(1.f-x,1.f-std::log1p(9.f*x)/std::log(10.f),regression_);
-        // Form choice is a stable property of the tree, never a camera LOD.
-        const float fullness=fullness_;
-        const float bladeSize=std::lerp(1.f,bladeSize_,std::clamp(weight,0.f,1.f));
-        const unsigned full=fullness>=1.f||(fullness>0.f&&BotanicalVariation::Random(seed^0x46554c4cu)<fullness)?1u:0u;
-        unsigned blade=0u;
-        while(blade+1u<BroadleafBladeSizes.size()&&bladeSize>=BroadleafBladeSizes[blade+1u])++blade;
-        if(blade+1u<BroadleafBladeSizes.size()){
-            const float mix=(bladeSize-BroadleafBladeSizes[blade])/(BroadleafBladeSizes[blade+1u]-BroadleafBladeSizes[blade]);
-            if(mix>0.f&&BotanicalVariation::Random(seed^0x424c4144u)<mix)++blade;
-        }
-        return BroadleafPaletteIndex(full,blade);
-    }
     std::optional<Specimen> TreeAt(const BuildingCampus& building,TerritorialCatalog::Cell c,unsigned ordinal)const{
         if(ordinal>1u)return {};
         const auto& cat=building.Territory();
@@ -114,7 +67,7 @@ class TerrBenchPlantProducer {
             if(density_<=1.f||(density_<2.f&&BotanicalVariation::Random(seed^0x44454e53u)>=density_-1.f))return {};
         }else if(!Includes(seed))return {};
         const auto pos=cat.Position(c,ordinal?0x54455253u:0x54455252u);
-        const unsigned species=ModelFor(seed,pos);
+        const unsigned species=SpeciesFor(seed);
         const float scale=ScaleFor(seed);
         if(!building.AllowsTree(pos,trees_[species].radius*scale))return {};
         if(ordinal){
@@ -131,131 +84,6 @@ class TerrBenchPlantProducer {
     bool haveBounds_{};
     std::vector<Page> pendingAdmit_,pendingEvict_,pendingRefresh_;
     uint64_t live_{};
-    using WoodMode=CanopyWoodPolicy::Mode;
-    CanopyWoodPolicy woodPolicy_{},woodPlannedPolicy_{};
-    XMFLOAT3 woodPlannedViewer_{};
-    bool woodPlanValid_{};
-    float maxWoodRadius_{};
-    // Near is implicit. Track only pages with a boundary/far classification.
-    std::map<Page,WoodMode> woodPageModes_;
-    struct WoodWork {Page page;WoodMode mode;float distance;};
-    std::vector<WoodWork> woodWork_;
-    uint64_t woodHiddenTransitions_{},woodRestoredTransitions_{},woodLogAt_{};
-    float WoodRadiusLimit()const noexcept{
-        return maxWoodRadius_*maximum_+float(TerritorialTileMeters*.7071067811865476);
-    }
-    std::pair<WoodMode,float> WoodPage(const TerritorialCatalog& cat,Page page,XMFLOAT3 viewer)const{
-        const auto b=cat.Bounds(page);
-        const float y=cat.Position({page.x*TerritorialCatalog::PageCells,page.z*TerritorialCatalog::PageCells},0u).y;
-        const double dx=std::max({b.left-viewer.x,0.,viewer.x-b.right});
-        const double dz=std::max({b.front-viewer.z,0.,viewer.z-b.back});
-        const double dy=double(y)-viewer.y;
-        const float lower=CanopyWoodPolicy::SupportDistance(float(dx),float(dy),float(dz),WoodRadiusLimit());
-        const float upper=float(std::hypot(std::max(std::abs(b.left-viewer.x),std::abs(b.right-viewer.x)),dy,
-                                          std::max(std::abs(b.front-viewer.z),std::abs(b.back-viewer.z))));
-        return {woodPolicy_.Classify(lower,upper),lower};
-    }
-    void RememberWoodPage(Page p,WoodMode mode){
-        if(mode==WoodMode::Near)woodPageModes_.erase(p);
-        else woodPageModes_.insert_or_assign(p,mode);
-    }
-    bool ProcessWood(WorldRegistry& world,const TerritorialCatalog& cat,XMFLOAT3 viewer){
-        if(!woodPolicy_.on&&woodPageModes_.empty()&&woodWork_.empty()){
-            woodPlanValid_=false;return false;
-        }
-        if(!woodPlanValid_||woodPolicy_!=woodPlannedPolicy_||Length(Sub(viewer,woodPlannedViewer_))>=1.f){
-            woodPlanValid_=true;woodPlannedViewer_=viewer;woodPlannedPolicy_=woodPolicy_;
-            woodWork_.clear();
-            for(const auto page:pages_){
-                const auto found=woodPageModes_.find(page);
-                const auto old=found==woodPageModes_.end()?WoodMode::Near:found->second;
-                const auto [mode,distance]=WoodPage(cat,page,viewer);
-                if(mode!=old||mode==WoodMode::Boundary)woodWork_.push_back({page,mode,distance});
-            }
-            // Pop from the back: potential restorations, nearest first.
-            std::sort(woodWork_.begin(),woodWork_.end(),[](const WoodWork& a,const WoodWork& b){
-                const bool af=a.mode==WoodMode::Far,bf=b.mode==WoodMode::Far;
-                if(af!=bf)return af;
-                return a.distance>b.distance;
-            });
-        }
-        unsigned processed=0;
-        constexpr unsigned Budget=4;
-        while(!woodWork_.empty()){
-            const auto work=woodWork_.back();
-            // Nearby contact protection cannot be deferred behind a far admission.
-            if(processed>=Budget&&work.distance>CanopyWoodPolicy::NearSafety)break;
-            woodWork_.pop_back();
-            if(!std::binary_search(pages_.begin(),pages_.end(),work.page))continue;
-            const auto [mode,unused]=WoodPage(cat,work.page,viewer);
-            TerritorialCatalog::Visit(work.page,[&](TerritorialCatalog::Cell c){
-                for(unsigned ordinal=0;ordinal<2u;++ordinal){
-                    const auto id=TerritorialCatalog::Identity(TerritorialProducer::Tree,c,2u*ordinal);
-                    const auto* r=world.CanopyWoodRecord(id);
-                    if(!r)continue;
-                    const float d=CanopyWoodPolicy::SupportDistance(r->position.x-viewer.x,r->position.y-viewer.y,
-                                                                 r->position.z-viewer.z,r->cellRadius);
-                    const bool hidden=woodPolicy_.Hidden(d,r->woodLodHidden);
-                    const bool wasHidden=r->woodLodHidden;
-                    if(world.SetCanopyWoodHidden(id,hidden)){
-                        if(wasHidden)++woodRestoredTransitions_;else ++woodHiddenTransitions_;
-                    }
-                }
-            });
-            RememberWoodPage(work.page,mode);++processed;
-        }
-        const auto now=GetTickCount64();
-        if(processed&&now-woodLogAt_>=1000u){
-            woodLogAt_=now;char line[256];
-            std::snprintf(line,sizeof(line),"canopy01 wood_on=%u d_m=%.1f h_m=%.1f boundary_far_pages=%zu pending=%zu hidden_transitions=%llu restored_transitions=%llu\r\n",
-                unsigned(woodPolicy_.on),double(woodPolicy_.distance),double(woodPolicy_.hysteresis),woodPageModes_.size(),woodWork_.size(),
-                static_cast<unsigned long long>(woodHiddenTransitions_),static_cast<unsigned long long>(woodRestoredTransitions_));
-            DiagnosticLine(line);
-        }
-        return !woodWork_.empty()&&woodWork_.back().mode!=WoodMode::Far;
-    }
-    void ProcessFoliage(WorldRegistry& world,const TerritorialCatalog& cat,XMFLOAT3 viewer,bool woodPriority){
-        if(!farCanopy_||(!foliagePolicy_.on&&!foliageUsed_))return;
-        const bool changed=!foliagePlanValid_||foliagePolicy_!=foliagePlanned_;
-        const bool moved=!foliagePlanValid_||Length(Sub(viewer,foliageViewer_))>=4.f;
-        auto process=[&](Page page){
-            if(!std::binary_search(pages_.begin(),pages_.end(),page))return;
-            TerritorialCatalog::Visit(page,[&](TerritorialCatalog::Cell c){
-                for(unsigned ordinal=0;ordinal<2u;++ordinal){
-                    const auto id=TerritorialCatalog::Identity(TerritorialProducer::Tree,c,2u*ordinal);
-                    const auto* plant=world.FindCanopyPlant(id);
-                    const auto* wood=world.CanopyWoodRecord(id);
-                    if(!plant||!wood||plant->woodLodProtected||plant->assembly>=trees_.size())continue;
-                    const auto seed=TerritorialCatalog::Seed(c,ordinal?0x23u:0x03u);
-                    const auto& part=FoliageFor(plant->assembly,seed,{wood->position.x,wood->position.y,wood->position.z},wood->scale.x,viewer);
-                    foliageChanges_+=world.SetCanopyFoliageSource(id,part);
-                }
-            });
-        };
-        if(changed||moved){
-            foliagePlanValid_=true;foliagePlanned_=foliagePolicy_;foliageViewer_=viewer;
-            // Don't restart the cursor during continuous movement: each
-            // resident page gets a turn. Immediate near restoration is local.
-            foliageRemaining_=pages_.size();
-            for(const auto page:cat.Intersecting({viewer.x-48.f,viewer.z-48.f,viewer.x+48.f,viewer.z+48.f}))process(page);
-        }
-        if(!woodPriority&&!pages_.empty()){
-            constexpr unsigned Budget=8u;
-            for(unsigned k=0;k<Budget&&foliageRemaining_;++k){
-                foliageCursor_%=pages_.size();process(pages_[foliageCursor_++]);--foliageRemaining_;
-            }
-        }
-        if(foliagePolicy_.on)foliageUsed_=true;
-        else if(!foliageRemaining_)foliageUsed_=false;
-        const auto now=GetTickCount64();
-        if((changed||foliageRemaining_)&&now-foliageLogAt_>=1000u){
-            foliageLogAt_=now;char line[300];
-            std::snprintf(line,sizeof(line),"canopy02 on=%u size112=%.2f size10km=%.2f count112=%.1f count10km=%.1f pages_pending=%zu swaps=%llu\r\n",
-                unsigned(foliagePolicy_.on),double(foliagePolicy_.size112),double(foliagePolicy_.size10k),
-                double(foliagePolicy_.count112),double(foliagePolicy_.count10k),foliageRemaining_,static_cast<unsigned long long>(foliageChanges_));
-            DiagnosticLine(line);
-        }
-    }
     // Sparse, deterministic points on authored surfaces, never collision meshes.
     std::array<std::vector<XMFLOAT3>,Understory::ModelCount> fruitContact_{};
     static std::vector<XMFLOAT3> ContactSamples(const SceneData& scene,const WorldObject& source,bool canopy=false){
@@ -278,17 +106,9 @@ class TerrBenchPlantProducer {
     }
 public:
     explicit TerrBenchPlantProducer(bool fruit):fruit_(fruit),minimum_(fruit?.4f:.35f),maximum_(fruit?2.2f:4.f){}
-    void SetDistribution(float lo,float hi,float density=1.f,float fir=0.f,float spruce=0.f,float fullness=0.f,float bladeSize=1.f,float regression=0.f,float curveX=42.f,float curveY=1.f){
-        if(lo==minimum_&&hi==maximum_&&density==density_&&fir==firShare_&&spruce==spruceShare_&&fullness==fullness_&&bladeSize==bladeSize_&&regression==regression_&&curveX==curveX_&&curveY==curveY_)return;
-        if(maximum_!=hi)woodPlanValid_=false;
-        minimum_=lo;maximum_=hi;density_=density;firShare_=fir;spruceShare_=spruce;fullness_=fullness;bladeSize_=bladeSize;regression_=regression;curveX_=curveX;curveY_=curveY;distributionDirty_=true;
-    }
-    bool SetRecipeView(XMFLOAT3 viewer,float reach,bool force){
-        const bool active=bladeSize_!=1.f;
-        if(recipeViewValid_&&reach==recipeReach_&&!force&&(!active||std::hypot(viewer.x-recipeViewer_.x,viewer.z-recipeViewer_.z)<2.f))return false;
-        recipeViewValid_=true;recipeViewer_=viewer;recipeReach_=reach;
-        if(active)distributionDirty_=true;
-        return active;
+    void SetDistribution(float lo,float hi,float density=1.f,float fir=0.f,float spruce=0.f){
+        if(lo==minimum_&&hi==maximum_&&density==density_&&fir==firShare_&&spruce==spruceShare_)return;
+        minimum_=lo;maximum_=hi;density_=density;firShare_=fir;spruceShare_=spruce;distributionDirty_=true;
     }
     void Prepare(SceneData& scene,bool contactSamples=false){
         if(fruit_){
@@ -329,7 +149,6 @@ public:
             auto& model=trees_[species];
             std::copy_n(sources[species].parts.begin(),2,model.parts.begin());
             model.radius=envelopes[species].radius;
-            maxWoodRadius_=std::max(maxWoodRadius_,model.parts[0].boundRadius);
             for(auto& part:model.parts)part.tileLayer=ExpansionCanopyTileLayer;
             if(contactSamples){
                 model.barkContact=ContactSamples(scene,model.parts[0],true);
@@ -350,177 +169,7 @@ public:
                 for(size_t i=1;i<model.lowRadius.size();++i)model.lowRadius[i]=std::max(model.lowRadius[i],model.lowRadius[i-1]);
             }
         }
-        if(contactSamples)farCanopy_=BuildFarCanopySources(scene);
         prepared_=true;
-    }
-    // Cook the collective parents and the child-instance catalogue before DX12.
-    // The 250 m parents retain TERRITORY-02's source layout. Their 50 m
-    // children allow refinement to be local inside that layout.
-    template<class Progress> void InstallMg2Territory(SceneData& scene,
-                                    const BuildingCampus& building,Progress&& progress){
-        if(fruit_||!prepared_||!farCanopy_)Fail("MG2 TERRITORY source unavailable");
-        constexpr int ParcelCells=250,BlockCells=Mg2TerritoryBlockCells,ChildCells=Mg2TerritoryChildCells;
-        constexpr int ChildSide=BlockCells/ChildCells;
-        static_assert(TerritorialCatalog::CellsPerSide==4*ParcelCells&&ParcelCells%BlockCells==0);
-        const auto& cat=building.Territory();
-        const auto domain=cat.Domain();
-        const auto& original=trees_.at(2u).parts;
-        const auto range=scene.meshes.ranges.at(original[1].mesh);
-        XMFLOAT3 lo{1.e20f,1.e20f,1.e20f},hi{-1.e20f,-1.e20f,-1.e20f};
-        for(uint32_t i=0;i<range.vertexCount;++i){
-            const auto p=scene.meshes.vertices.at(range.firstVertex+i).position;
-            lo={std::min(lo.x,p.x),std::min(lo.y,p.y),std::min(lo.z,p.z)};
-            hi={std::max(hi.x,p.x),std::max(hi.y,p.y),std::max(hi.z,p.z)};
-        }
-        if(!range.vertexCount)Fail("MG2 TERRITORY canonical crown empty");
-        const TerritoryCrown model{Scale(Add(lo,hi),.5f),Scale(Sub(hi,lo),.5f),0.f,{}};
-        auto territory=std::make_shared<Mg2Territory>();
-        territory->terminalLevel=7u;
-        territory->admissibleLevels=(1u<<Mg2TerritoryLevels)-1u;
-        territory->treeLevels=BuildTerritoryTreeLevels(scene,original,model,*farCanopy_);
-        if(territory->treeLevels.error[territory->terminalLevel]!=0.f)
-            Fail("MG2 TERRITORY terminal reference error");
-        // Every authored level is admissible now; retain all existing DAG sources.
-        // No per-level world population or filtering of other producers.
-        float radius=std::hypot(model.center.x,model.center.z)+std::hypot(model.half.x,model.half.z);
-        float low=model.center.y-model.half.y,high=model.center.y+model.half.y;
-        for(const auto& level:territory->treeLevels.parts)for(const auto& part:level){
-            if(part.mesh==Invalid)continue;
-            const auto& r=scene.meshes.ranges.at(part.mesh);
-            for(uint32_t i=0;i<r.vertexCount;++i){
-                const auto p=scene.meshes.vertices[r.firstVertex+i].position;
-                radius=std::max(radius,std::hypot(p.x,p.z));
-                low=std::min(low,p.y);high=std::max(high,p.y);
-            }
-        }
-        const auto newNode=[](uint32_t parent){
-            Mg2TerritoryNode node{};
-            node.parent=parent;
-            node.lo={1.e20f,1.e20f,1.e20f,0.f};
-            node.hi={-1.e20f,-1.e20f,-1.e20f,0.f};
-            return node;
-        };
-        const auto include=[&](Mg2TerritoryNode& node,const Mg2TerritoryTree& tree){
-            const auto p=tree.pose.p;
-            const float r=radius*tree.scale;
-            node.lo={std::min(node.lo.x,p.x-r),std::min(node.lo.y,p.y+low*tree.scale),
-                     std::min(node.lo.z,p.z-r),0.f};
-            node.hi={std::max(node.hi.x,p.x+r),std::max(node.hi.y,p.y+high*tree.scale),
-                     std::max(node.hi.z,p.z+r),0.f};
-        };
-        const auto setError=[&](Mg2TerritoryNode& node,float maxScale,bool collective){
-            if(!(maxScale>0.f)||!std::isfinite(maxScale))Fail("MG2 TERRITORY invalid specimen scale");
-            // Collective cards are authored as uniformly scaled/rotated local
-            // cards. Allow for float-space translation/rotation and rebasing
-            // into the block mesh; the exact N7 reference remains zero.
-            const double magnitude=std::max({std::abs(double(node.lo.x)),std::abs(double(node.lo.y)),
-                std::abs(double(node.lo.z)),std::abs(double(node.hi.x)),std::abs(double(node.hi.y)),
-                std::abs(double(node.hi.z)),double(maxScale)*radius});
-            const double guard=64.*std::numeric_limits<float>::epsilon()*magnitude;
-            for(uint32_t level=0;level<Mg2TerritoryLevels;++level){
-                if(level==territory->terminalLevel){node.error[level]=0.f;continue;}
-                const double e=double(territory->treeLevels.error[level])*maxScale+
-                    (collective&&level<Mg2TerritoryBlockLevels?guard:0.);
-                node.error[level]=std::nextafter(float(e),std::numeric_limits<float>::infinity());
-                if(!std::isfinite(node.error[level]))Fail("MG2 TERRITORY family error overflow");
-            }
-            for(uint32_t level=Mg2TerritoryLevels-1u;level>0u;--level)
-                node.error[level-1u]=std::max(node.error[level-1u],node.error[level]);
-            // Outward rounding prevents an underestimated projected AABB.
-            const float inf=std::numeric_limits<float>::infinity();
-            node.lo.x=std::nextafter(node.lo.x,-inf);node.lo.y=std::nextafter(node.lo.y,-inf);
-            node.lo.z=std::nextafter(node.lo.z,-inf);
-            node.hi.x=std::nextafter(node.hi.x,inf);node.hi.y=std::nextafter(node.hi.y,inf);
-            node.hi.z=std::nextafter(node.hi.z,inf);
-        };
-        const auto material=farCanopy_->parts[2][0][0].material;
-        std::vector<TerritoryCrown> crowns;crowns.reserve(BlockCells*BlockCells);
-        std::array<std::vector<Mg2TerritoryTree>,ChildSide*ChildSide> childTrees;
-        for(int pz=0;pz<4;++pz)for(int px=0;px<4;++px){
-            for(int bz=0;bz<ParcelCells;bz+=BlockCells)for(int bx=0;bx<ParcelCells;bx+=BlockCells){
-                const int x0=px*ParcelCells+bx,z0=pz*ParcelCells+bz;
-                const auto ground=cat.Position({x0,z0},0u).y;
-                const XMFLOAT3 origin{float(domain.left+(x0+BlockCells*.5)*TerritorialTileMeters),ground,
-                                      float(domain.front+(z0+BlockCells*.5)*TerritorialTileMeters)};
-                crowns.clear();
-                for(auto& child:childTrees)child.clear();
-                for(int z=z0;z<z0+BlockCells;++z)for(int x=x0;x<x0+BlockCells;++x){
-                    const auto tree=TreeAt(building,{x,z},0u);
-                    if(!tree)continue;
-                    if(tree->species!=2u)Fail("MG2 TERRITORY review requires canonical broadleaf");
-                    const float yaw=XM_2PI*BotanicalVariation::Random(tree->seed^0x816u);
-                    const auto offset=TransformDirection(Scale(model.center,tree->scale),XMMatrixRotationY(yaw));
-                    const XMFLOAT2 pigment{2.f*BotanicalVariation::Random(tree->seed^0x94d049bbu)-1.f,
-                                           2.f*BotanicalVariation::Random(tree->seed^0x85ebca6bu)-1.f};
-                    crowns.push_back({Add(Sub(tree->pos,origin),offset),Scale(model.half,tree->scale),-yaw,pigment,tree->scale});
-                    const auto identity=TerritorialCatalog::Identity(TerritorialProducer::Tree,{x,z},0u);
-                    childTrees[(z-z0)/ChildCells*ChildSide+(x-x0)/ChildCells].push_back({
-                        Pose{tree->pos,{0.f,std::sin(.5f*yaw),0.f,std::cos(.5f*yaw)}},tree->scale,identity});
-                }
-                if(!crowns.empty()){
-                    const auto root=uint32_t(territory->nodes.size());
-                    auto rootNode=newNode(Invalid);
-                    Mg2TerritoryFamily family{};
-                    family.blockIdentity=TerritorialCatalog::Identity(TerritorialProducer::Tree,{x0,z0},2u);
-                    family.key={x0,z0,Mg2TerritoryBlockLayer};
-                    rootNode.first=root+1u;
-                    rootNode.source=Mg2TerritoryTreeSources+uint32_t(territory->roots.size())*Mg2TerritoryBlockLevels;
-                    for(uint32_t level=0;level<Mg2TerritoryBlockLevels;++level){
-                        auto part=BuildTerritoryCrownBlock(scene,material,crowns,level+1u);
-                        part.current=part.previous=Pose{origin};
-                        family.blocks[level]=part;
-                        const auto& bounds=scene.meshes.ranges.at(part.mesh);
-                        for(uint32_t i=0;i<bounds.vertexCount;++i){
-                            const auto p=Add(origin,scene.meshes.vertices[bounds.firstVertex+i].position);
-                            rootNode.lo={std::min(rootNode.lo.x,p.x),std::min(rootNode.lo.y,p.y),std::min(rootNode.lo.z,p.z),0.f};
-                            rootNode.hi={std::max(rootNode.hi.x,p.x),std::max(rootNode.hi.y,p.y),std::max(rootNode.hi.z,p.z),0.f};
-                        }
-                    }
-                    territory->roots.push_back(root);
-                    territory->nodes.push_back(rootNode);
-                    territory->families.push_back(family);
-                    float rootMaxScale=0.f;
-                    for(size_t childIndex=0;childIndex<childTrees.size();++childIndex){
-                        auto& trees=childTrees[childIndex];
-                        if(trees.empty())continue;
-                        auto node=newNode(root);
-                        node.first=uint32_t(territory->trees.size());
-                        node.count=uint32_t(trees.size());
-                        const auto nodeIndex=uint32_t(territory->nodes.size());
-                        float maxScale=0.f;
-                        for(auto& tree:trees){
-                            include(rootNode,tree);include(node,tree);
-                            maxScale=std::max(maxScale,tree.scale);
-                            tree.family=nodeIndex;
-                        }
-                        Mg2TerritoryFamily child{};
-                        child.key={x0+int(childIndex%ChildSide)*ChildCells,
-                            z0+int(childIndex/ChildSide)*ChildCells,Mg2TerritoryTreeLayer};
-                        territory->trees.insert(territory->trees.end(),trees.begin(),trees.end());
-                        setError(node,maxScale,false);
-                        territory->nodes.push_back(node);
-                        territory->families.push_back(child);
-                        ++rootNode.count;
-                        rootMaxScale=std::max(rootMaxScale,maxScale);
-                    }
-                    setError(rootNode,rootMaxScale,true);
-                    territory->nodes[root]=rootNode;
-                }
-                progress();
-            }
-        }
-        scene.meshes.skin.resize(scene.meshes.vertices.size());
-        if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3u,Invalid);
-        if(territory->roots.empty()||territory->trees.empty())Fail("MG2 TERRITORY no continental sources");
-        char line[384];std::snprintf(line,sizeof(line),
-            "mg2_territory families=%zu child_blocks=%zu trees=%zu model_error_m=%.6g,%.6g,%.6g,%.6g,%.6g,%.6g,%.6g,%.6g\r\n",
-            territory->roots.size(),territory->nodes.size()-territory->roots.size(),territory->trees.size(),
-            double(territory->treeLevels.error[0]),double(territory->treeLevels.error[1]),
-            double(territory->treeLevels.error[2]),double(territory->treeLevels.error[3]),
-            double(territory->treeLevels.error[4]),double(territory->treeLevels.error[5]),
-            double(territory->treeLevels.error[6]),double(territory->treeLevels.error[7]));
-        DiagnosticLine(line);
-        scene.mg2Territory=std::move(territory);
     }
     uint64_t Routes()const noexcept{return live_;}
     bool SpawnClear(const BuildingCampus& building,XMFLOAT3 site,float clearance,float height)const{
@@ -530,7 +179,6 @@ public:
         float maxRadius=fruit_?0.f:trees_[2].radius*maximum_;
         if(!fruit_&&firShare_>0.f)maxRadius=std::max(maxRadius,trees_[0].radius*maximum_);
         if(!fruit_&&spruceShare_>0.f)maxRadius=std::max(maxRadius,trees_[1].radius*maximum_);
-        if(!fruit_&&(fullness_!=0.f||bladeSize_!=1.f))for(size_t i=3;i<trees_.size();++i)maxRadius=std::max(maxRadius,trees_[i].radius*maximum_);
         if(fruit_)for(const auto& model:fruitSources_)maxRadius=std::max(maxRadius,model.boundRadius*maximum_);
         const int reach=int(std::ceil((maxRadius+clearance)/float(TerritorialTileMeters)))+1;
         for(int z=-reach;z<=reach;++z)for(int x=-reach;x<=reach;++x){
@@ -601,21 +249,12 @@ public:
         pos.y+=std::clamp(trees_[tree->species].radius*tree->scale*.65f,1.2f,7.f);
         return pos;
     }
-    void SetWoodPolicy(CanopyWoodPolicy policy){if(!fruit_)woodPolicy_=policy;}
-    void SetFoliagePolicy(CanopyFoliagePolicy policy){if(!fruit_)foliagePolicy_=policy;}
     bool RefreshPending()const noexcept{return distributionDirty_||!pendingRefresh_.empty();}
     bool SpatialPending()const noexcept{return !pendingAdmit_.empty()||!pendingEvict_.empty();}
     void Update(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer,float reach,bool enabled,bool incremental=false){
         // Initial normal ground view retains the legacy synchronous preload.
         incremental=incremental&&(haveBounds_||reach>300.f);
         const auto& cat=building.Territory();
-        // Reconcile existing wood before allocating any distant page. Leave
-        // distributionDirty_ untouched when a restoration batch has priority.
-        if(enabled&&!fruit_){
-            const bool woodPriority=ProcessWood(world,cat,viewer);
-            ProcessFoliage(world,cat,viewer,woodPriority);
-            if(woodPriority)return;
-        }
         bool refresh=enabled&&distributionDirty_;
         distributionDirty_=false;
         std::vector<Page> wanted;
@@ -700,16 +339,7 @@ public:
                 const Pose pose{tree->pos,{0.f,std::sin(halfYaw),0.f,std::cos(halfYaw)}};
                 if(ordinal)recipe.secondAssembly=tree->species;else recipe.assembly=tree->species;
                 for(auto part:trees_[tree->species].parts){
-                    if(recipe.count&1u)part=FoliageFor(tree->species,tree->seed,tree->pos,tree->scale,viewer);
                     part.current=part.previous=pose;part.scale={tree->scale,tree->scale,tree->scale};
-                    if((recipe.count&1u)==0u&&woodPolicy_.on){
-                        const auto id=TerritorialCatalog::Identity(TerritorialProducer::Tree,c,2u*ordinal);
-                        const auto* previous=world.CanopyWoodRecord(id);
-                        const auto* plant=world.FindCanopyPlant(id);
-                        const float radius=part.boundRadius*tree->scale+float(TerritorialTileMeters*.7071067811865476);
-                        const float d=CanopyWoodPolicy::SupportDistance(tree->pos.x-viewer.x,tree->pos.y-viewer.y,tree->pos.z-viewer.z,radius);
-                        part.woodLodHidden=(!plant||!plant->woodLodProtected)&&woodPolicy_.Hidden(d,previous&&previous->woodLodHidden);
-                    }
                     recipe.routes[recipe.count++]=part;
                 }
             }
@@ -729,11 +359,6 @@ public:
                 }
             }
         }else pages_=std::move(wanted);
-        if(!fruit_){
-            for(const auto page:evict)woodPageModes_.erase(page);
-            if(woodPolicy_.on)for(const auto page:admit)RememberWoodPage(page,WoodPage(cat,page,viewer).first);
-            if(!enabled){woodPageModes_.clear();woodWork_.clear();woodPlanValid_=false;foliagePlanValid_=false;foliageUsed_=false;foliageRemaining_=foliageCursor_=0;}
-        }
         if(!enabled&&live_)Fail("TERR plant not fully retired");
         char line[384];
         std::snprintf(line,sizeof(line),"%s enabled=%u demand_m=%.1f pages=%zu admitted=%zu retired=%zu routes=%llu publish_ms=%llu\r\n",
@@ -751,19 +376,20 @@ class TerrBenchFlora {
     RenderContributions base_{};
     const AtmosphereSettings* atmosphere_{};
     struct FloraRecipe {
-        float treeReach{112.f},fruitReach{112.f},treeMin{.35f},treeMax{4.f},fruitMin{.4f},fruitMax{2.2f},treeDensity{1.f},fir{},spruce{},fruitDensity{1.f},fullness{},blade{1.f},regression{},curveX{42.f},curveY{1.f};
+        float treeReach{112.f},fruitReach{112.f},treeMin{.35f},treeMax{4.f},fruitMin{.4f},fruitMax{2.2f},treeDensity{1.f},fir{},spruce{},fruitDensity{1.f};
         bool operator==(const FloraRecipe&)const=default;
-        static FloraRecipe Read(const AtmosphereSettings& a){return {a.treeReach,a.fruitReach,a.treeMin,a.treeMax,a.fruitMin,a.fruitMax,a.treeDensity,a.firShare,a.spruceShare,a.fruitDensity,a.broadleafFullness,a.broadleafBladeSize,a.broadleafRegression,a.broadleafCurveX,a.broadleafCurveY};}
+        static FloraRecipe Read(const AtmosphereSettings& a){return {a.treeReach,a.fruitReach,a.treeMin,a.treeMax,a.fruitMin,a.fruitMax,std::clamp(std::round(a.treeDensity),1.f,5.f),a.firShare,a.spruceShare,a.fruitDensity};}
     };
     FloraRecipe applied_{},requested_{};
-    uint64_t changedAt_{},lastSpatial_{},floraRevision_{};
+    uint64_t changedAt_{},floraRevision_{};
     float altitudeReach_{};
     uint64_t altitudeShrinkAt_{};
     bool recipePublishing_{};
-    bool recipeInitialized_{},markPending_{},appliedMark_{};
+    bool markPending_{},appliedMark_{};
     unsigned floraStatus_{};
     void ApplyRecipe(const FloraRecipe& a){
-        broadleaf_.SetDistribution(a.treeMin,a.treeMax,a.treeDensity,a.fir,a.spruce,a.fullness,a.blade,a.regression,a.curveX,a.curveY);
+        // C1 native path only; C2 consumes the 1..5 population contract, not this CPU publisher.
+        broadleaf_.SetDistribution(a.treeMin,a.treeMax,1.f,a.fir,a.spruce);
         fruit_.SetDistribution(a.fruitMin,a.fruitMax,a.fruitDensity);
     }
     struct FlyTrack {
@@ -793,7 +419,7 @@ public:
         if(mg2Review)return;
         fruit_.Prepare(scene,beta);
         if(beta){
-            ferns_.Prepare(scene);
+            // Fern aggregate route retired; recipe kept for C3.
             swarmSource_=ForestFloor::BuildInsectSource(scene);
             for(unsigned i=0;i<weatherSources_.size();++i)weatherSources_[i]=BuildWeatherSource(scene,i);
             weatherReady_=true;
@@ -1026,31 +652,18 @@ public:
         broadleaf_.Update(world,building,viewer,reach,broadleaf);
         fruit_.Update(world,building,viewer,reach,fruit);
     }
-    template<class Progress> void InstallMg2Territory(SceneData& scene,
-                                    const BuildingCampus& building,Progress&& progress){
-        broadleaf_.InstallMg2Territory(scene,building,progress);
-    }
     void UpdateFreeplay(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer,
                         uint64_t gpuRevision=0u,bool expectMg2=false){
         if(!atmosphere_){Update(world,building,viewer,FreeplayReach,true,true);return;}
         const auto now=GetTickCount64();
-        if(!recipeInitialized_){
-            recipeInitialized_=true;
-            broadleaf_.SetRecipeView(viewer,applied_.treeReach,true);
-            lastSpatial_=now;
-        }
         const auto desired=FloraRecipe::Read(*atmosphere_);
         if(desired!=requested_){requested_=desired;changedAt_=now;}
-        const bool acknowledged=!recipePublishing_&&(!expectMg2||gpuRevision>=floraRevision_);
+        const bool acknowledged=!recipePublishing_;
         if(acknowledged&&markPending_){markPending_=false;appliedMark_=true;}
         bool transaction=false;
         if(acknowledged&&requested_!=applied_&&now-changedAt_>=1000u){
             applied_=requested_;ApplyRecipe(applied_);
-            broadleaf_.SetRecipeView(viewer,applied_.treeReach,true);
-            lastSpatial_=now;transaction=true;markPending_=true;
-        }else if(acknowledged&&requested_==applied_&&now-lastSpatial_>=1000u&&viewer.y-atmosphere_->center.y<=30.f&&!broadleaf_.SpatialPending()){
-            lastSpatial_=now;
-            transaction=broadleaf_.SetRecipeView(viewer,applied_.treeReach,false);
+            transaction=true;markPending_=true;
         }
         static_assert(ForestAltitudeCurve::MaxRadius==TerritorialCatalog::Side);
         const float altitude=std::max(0.f,viewer.y-atmosphere_->center.y);
@@ -1062,24 +675,19 @@ public:
             if(!altitudeShrinkAt_)altitudeShrinkAt_=now;
             if(now-altitudeShrinkAt_>=2000u){altitudeReach_=target;altitudeShrinkAt_=0;}
         }else altitudeShrinkAt_=0;
-        const float woodDistance=CanopyWoodPolicy::AltitudeDistance(altitude,atmosphere_->woodDistance,
-            atmosphere_->woodAt30,atmosphere_->woodAt60,atmosphere_->woodAt120);
-        broadleaf_.SetWoodPolicy(CanopyWoodPolicy::Make(atmosphere_->woodMode,woodDistance,atmosphere_->woodHysteresis));
-        broadleaf_.SetFoliagePolicy(CanopyFoliagePolicy::Make(atmosphere_->canopyMode,atmosphere_->canopySize112,atmosphere_->canopySize10k,
-            atmosphere_->canopyCount112,atmosphere_->canopyCount10k));
         broadleaf_.Update(world,building,viewer,std::max(10.f,altitudeReach_),true,true);
         fruit_.Update(world,building,viewer,applied_.fruitReach,true);
-        ferns_.Update(world,building,viewer,atmosphere_->fernReach,atmosphere_->fernDensity);
+        // C3 owns the new fern population; no historical collective producer.
         recipePublishing_|=transaction;
         if(recipePublishing_&&!broadleaf_.RefreshPending()){
             recipePublishing_=false;
             world.SetFloraRevision(++floraRevision_);
             char line[192];
-            std::snprintf(line,sizeof(line),"flora_recipe revision=%llu reach=%.1f fullness=%.3f blade=%.3f regression=%.3f\r\n",
-                static_cast<unsigned long long>(floraRevision_),double(applied_.treeReach),double(applied_.fullness),double(applied_.blade),double(applied_.regression));
+            std::snprintf(line,sizeof(line),"flora_recipe revision=%llu reach=%.1f\r\n",
+                static_cast<unsigned long long>(floraRevision_),double(applied_.treeReach));
             DiagnosticLine(line);
         }
-        floraStatus_=requested_!=applied_?(acknowledged?1u:2u):((recipePublishing_||broadleaf_.SpatialPending()||(expectMg2&&(transaction||!acknowledged)))?2u:3u);
+        floraStatus_=requested_!=applied_?(acknowledged?1u:2u):((recipePublishing_||broadleaf_.SpatialPending())?2u:3u);
     }
 };
 }

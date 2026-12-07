@@ -63,14 +63,9 @@ inline constexpr Entry forest[]={
     {"DISTANCE",F::TreeReach,20.f,300.f,5.f,112.f,Spatial,"DISTANCE","REGLAGE LIVE","M"},
     {"TAILLE MIN",F::TreeMin,0.1f,1.f,0.05f,0.35f,Spatial,"TAILLE MIN","REGLAGE LIVE","X"},
     {"TAILLE MAX",F::TreeMax,1.f,6.f,0.1f,4.f,Spatial,"TAILLE MAX","REGLAGE LIVE","X"},
-    {"DENSITE",F::TreeDensity,0.f,200.f,5.f,100.f,Spatial,"DENSITE","REGLAGE LIVE","%"},
+    {"ARBRES / TUILE",F::TreeDensity,1.f,5.f,1.f,1.f,Spatial,"CELLULE 10 X 10 M","POPULATION C2",""},
     {"SAPIN",F::FirShare,0,100,5,0,Spatial,"PART SAPIN","SOLDE FEUILLUS","%"},
     {"EPINETTE",F::SpruceShare,0,100,5,0,Spatial,"PART EPINETTE","SOLDE FEUILLUS","%"},
-    {"FEUILLU TOUFFU",F::BroadleafFullness,0,100,5,0,Spatial,"BRANCHES BASSES","BRANCHES + FEUILLES","%"},
-    {"TAILLE FEUILLES",F::BroadleafBladeSize,15,150,5,100,Spatial,"FEUILLE / FEUILLU","TAILLE LAME","%"},
-    {"PENTE FEUILLES",F::BroadleafRegression,0,100,5,0,Spatial,"0 LINEAIRE","100 LOG RAPIDE","%"},
-    {"COURBE X",F::BroadleafCurveX,1,299,1,42,Spatial,"POINT DISTANCE","DISTANCE EN M","M"},
-    {"COURBE Y",F::BroadleafCurveY,0,100,5,100,Spatial,"POINT DETAIL","IMPACT FEUILLES","%"},
     {"GRIS BRUME",F::ForestFogTone,0,100,5,50,Optical,"TEINTE BRUME","CLAIR / SOMBRE","%"},
     {"CONTRASTE BRUME",F::ForestFogContrast,0,100,5,75,Optical,"CONTRASTE","DOUX / MARQUE","%"},
     {"ROSEE",F::ForestDew,0,100,5,35,Optical,"HUMIDITE","FEUILLES","%"},
@@ -208,17 +203,7 @@ inline constexpr Entry portal[]={
 inline constexpr Entry timing[]={{"EXITVEHICULE",F::ExitVehicle,float(VehicleInteraction::ExitMinMs),float(VehicleInteraction::ExitMaxMs),10.f,float(VehicleInteraction::ExitDefaultMs),Overview,"HOLD B / SORTIE","DELAI COMMUN","MS"}};
 inline constexpr Entry altitudeLod[]={
     {"FORETALTITUDERATIO",F::ForestAltitudeRatio,10.f,10000.f,1.f,112.f,Graph,"AUX A-F / POINT","ADJUST X OU Y","M"},
-    {"WOOD MODE",F::WoodMode,0.f,1.f,1.f,0.f,Spatial,"OFF / REFERENCE","ON / BOIS DISTANT",""},
-    {"WOOD DISTANCE",F::WoodDistance,40.f,20000.f,1.f,112.f,Spatial,"RETRAIT DU BOIS","DISTANCE 3D","M"},
-    {"WOOD HYSTERESIS",F::WoodHysteresis,0.f,500.f,1.f,10.f,Spatial,"RETOUR D MOINS H","CONTACT PROTEGE","M"},
-    {"CANOPY MODE",F::CanopyMode,0.f,1.f,1.f,1.f,Graph,"OFF / REFERENCE","ON / FEUILLES",""},
-    {"SIZE 112M",F::CanopySize112,.5f,5.f,.1f,1.5f,Graph,"TAILLE PHYSIQUE","POINT 112 M","M"},
-    {"SIZE 10KM",F::CanopySize10k,.5f,10.f,.1f,5.f,Graph,"TAILLE LOG","POINT 10 KM","M"},
-    {"COUNT 112M",F::CanopyCount112,1.f,128.f,1.f,32.f,Graph,"FEUILLES / ARBRE","POINT 112 M",""},
-    {"COUNT 10KM",F::CanopyCount10k,1.f,128.f,1.f,1.f,Graph,"FEUILLES / ARBRE","POINT 10 KM",""},
-    {"WOOD 30M",F::WoodAt30,40.f,20000.f,5.f,112.f,Spatial,"PORTEE A LA CIME","ALTITUDE 30 M","M"},
-    {"WOOD 60M",F::WoodAt60,40.f,20000.f,5.f,250.f,Spatial,"PORTEE EN VOL","ALTITUDE 60 M","M"},
-    {"WOOD 120M",F::WoodAt120,40.f,20000.f,5.f,500.f,Spatial,"PORTEE HAUTE","ALTITUDE 120 M +","M"}};
+    };
 inline constexpr Group gameplayGroups[]={{"TIMING",timing,Overview},{"LOD",altitudeLod,Graph}};
 inline constexpr Entry ferns[]={
     {"DISTANCE",F::FernReach,0.f,1000.f,10.f,350.f,Spatial,"COUVERTURE AU SOL","0 = OFF / RAYON","M"},
@@ -325,7 +310,7 @@ public:
     }
     unsigned ViewCount()const{
         if(const auto* e=CurrentEntry()){
-            if(e->feature==F::Mg2PixelError)return territoryReview_?7u:6u;
+            if(e->feature==F::Mg2PixelError)return 6u;
             if(e->feature==F::ForestAltitudeRatio)return 6u;
         }
         return HapticLeaf()?(IsHapticActions()||IsHapticOutput()?1u:17u):RootIndex()==6u?4u:RootIndex()==5u?2u:Kind()==Dial||Kind()==Graph?2u:RootIndex()==1u?3u:2u; // Views are context-owned; no hardcoded global AUX cycle.

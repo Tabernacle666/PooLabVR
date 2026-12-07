@@ -727,7 +727,7 @@ void DiagnosticLine(const char*) noexcept;
             release(page.srv);
             passGraph.Forget(page.buffer.Get());
         }
-        residentTileGpu.clear();residentTerritoryGpu.clear();residentInstancePages.clear();retiredResidentSpans.clear();
+        residentTileGpu.clear();residentInstancePages.clear();retiredResidentSpans.clear();
         releaseCached(residentStaticInstances);sceneCache.Reset();rayScene.Reset();raySlotLeases.clear();raySlotCount=0;staticMaterialBits.clear();staticTransparent.clear();staticDeformedMeshes.clear();staticDeformedRtMeshes.clear();staticReflectionCandidates={};baseLights.clear();baseLightCount=0;
         for(uint32_t i=0;i<blas.size();++i){
             if(RuntimePage(i)||FindFoliageOmm(i))resetResource(blas[i]);else releaseCached(blas[i]);
@@ -788,7 +788,7 @@ void DiagnosticLine(const char*) noexcept;
             f.snapshotCount=f.residentCount=0;
             f.rayMapSegments.clear();f.committedRayMapSegments.clear();f.dirtyRayMapSegments.clear();
             f.ordinaryRayRanges.clear();f.nextOrdinaryRayRanges.clear();f.orderedOrdinaryRayRanges.clear();f.rayBindingDirty.clear();
-            f.rayMapSlots=f.territoryRayBase=0;f.rayMapCommitPending=false;
+            f.rayMapSlots=0;f.rayMapCommitPending=false;
             f.rayMapBuild=false;f.rayMapCapacity=0;f.rayInstanceCount=0;
             f.dynamicBLAS.clear();f.dynamicBlasBuilt.clear();f.dynamicGeometryRevision.clear();f.dynamicBlasRevision.clear();f.pendingDynamicRevision.clear();f.deformationWork.Reset();f.blasWork.Reset();f.dynamicScratchBytes=0;f.lastTlasCount=0;f.tlasBuilt=false;f.transparent.clear();f.transparentCount=0;f.cpuCount=0;f.dynamicCount=0;f.additionalCount=0;f.cpuObjects.clear();f.objects=nullptr;
         }

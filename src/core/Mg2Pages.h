@@ -1,6 +1,5 @@
 #pragma once
 #include "Assets.h"
-#include "Mg2Territory.h"
 #include "RuntimeConfig.h"
 #include <array>
 #include <functional>
@@ -39,8 +38,7 @@ struct Mg2LodCut {
     size_t pages{};
     std::vector<uint32_t> selection;
     std::vector<Mg2InstanceRoute> routes;
-    Mg2TerritoryCut territory;
-    bool unchanged{},territoryExcluded{};
+    bool unchanged{};
     uint32_t variants{},candidates{},eligible{},selectedRoutes{};
 };
 
@@ -78,14 +76,8 @@ static_assert(sizeof(Mg2GpuRegistryEntry)==96);
 inline constexpr uint64_t Mg2SelectionScratchWords(const Mg2GpuRegistryEntry& entry){
     return 3u+(uint64_t(entry.count)+31u)/32u;
 }
-struct Mg2TerritoryGpuCatalog {
-    const Mg2Territory* territory{};
-    std::vector<Mg2GpuRegistryEntry> sources;
-    std::vector<Mg2GpuTerritoryTree> trees;
-    uint64_t maxRoutes{},maxScratchWords{};
-};
 struct Mg2SelectionCapacity {
-    static constexpr uint32_t HeaderWords=10u, RouteWords=4u, TerritoryExcludedWord=9u;
+    static constexpr uint32_t HeaderWords=10u, RouteWords=4u, ReservedWord=9u;
     static constexpr uint32_t RouteCountWord=4u,FailureWord=5u,VisitedHighWord=7u,PrunedHighWord=8u;
     uint32_t routes{},scratchWords{},outputWords{};
 };
@@ -153,14 +145,10 @@ public:
     const auto& GpuClusters()const{return gpuClusters_;}
     const auto& GpuStructural()const{return gpuStructural_;}
     bool RegistryMesh(uint32_t mesh,Mg2GpuRegistryEntry&)const;
-    Mg2TerritoryGpuCatalog TerritoryCatalog(const Mg2Territory&,std::span<const XMFLOAT4> meshBounds)const;
-    static Mg2SelectionCapacity SelectionCapacity(uint64_t ordinaryRoutes,uint64_t ordinaryScratch,
-        const Mg2TerritoryGpuCatalog*);
-    Mg2LodCut Select(std::span<const Mg2GpuRegistryEntry>,const Mg2TerritoryGpuCatalog*,
-        Mg2SelectionCapacity,float errorPixels,bool territoryExcluded,Mg2SelectionScratch&,
-        const Mg2GpuDispatch&,std::span<const uint32_t> previous,
-        std::span<const Mg2InstanceRoute> previousRoutes,std::span<const uint32_t> previousLevels,
-        bool previousExcluded)const;
+    static Mg2SelectionCapacity SelectionCapacity(uint64_t routes,uint64_t scratch);
+    Mg2LodCut Select(std::span<const Mg2GpuRegistryEntry>,Mg2SelectionCapacity,float errorPixels,
+        Mg2SelectionScratch&,const Mg2GpuDispatch&,std::span<const uint32_t> previous,
+        std::span<const Mg2InstanceRoute> previousRoutes)const;
 private:
     void Bake(const SceneData&,std::span<const Mg2ForestPart>);
 };
