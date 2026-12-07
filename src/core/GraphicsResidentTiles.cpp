@@ -30,8 +30,7 @@ namespace OASIS {
     }
     void Graphics::Impl::AllocateResidentSpan(ResidentTileGpu& gpu,uint32_t count,int32_t layer){
         // Building floors retain distinct territorial keys but share pages.
-        if(layer!=Mg2TerritoryBlockLayer&&layer!=Mg2TerritoryTreeLayer)
-            layer=layer==64||layer==68||layer==69?64:layer==65||layer==70?65:layer==TerrainTileLayer||layer==67?TerrainTileLayer:0;
+        layer=layer==64||layer==68||layer==69?64:layer==65||layer==70?65:layer==TerrainTileLayer||layer==67?TerrainTileLayer:0;
         const uint32_t wanted=GrowCapacity(gpu.objectCapacity,std::max(1u,count));
         RetireResidentSpan(gpu);
         // Pages are grouped by producer layer, not by tile or material.
@@ -76,8 +75,7 @@ namespace OASIS {
         Frame& f,const GpuSceneCache* tileCatalog,const XRFrame& xr,bool coreSceneWork,bool campusVisible) {
         ResidentBatchData result;
         const auto* tiles=tileCatalog?&tileCatalog->ResidentTiles():nullptr;
-        const auto* territory=f.territoryRaster.get();
-        const uint64_t rangeCount=(tiles?tiles->size():0u)+(territory?territory->tileCount:0u);
+        const uint64_t rangeCount=tiles?tiles->size():0u;
         if(rangeCount>=0x80000000u-2u)Fail("Too many GPU resident tile ranges");
         const auto tileCount=uint32_t(rangeCount);
         EnsureInstanceRoutes(f,tileCount+2);
@@ -96,7 +94,6 @@ namespace OASIS {
             }
         };
         retireAbsent(residentTileGpu,[&](auto key){return tiles&&tiles->contains(key);});
-        retireAbsent(residentTerritoryGpu,[&](auto key){return territory&&territory->Tile(key);});
         const uint32_t worldCount=sceneCache.StaticCount()+f.snapshotCount;
         auto includeCameraRange=[&](uint32_t first,uint32_t count){
             if(!count)return;
@@ -245,7 +242,7 @@ namespace OASIS {
             }
             activeMasks.clear();
         };
-        const auto prepareTile=[&](const GpuResidentTile& tile,bool derived){
+        const auto prepareTile=[&](const GpuResidentTile& tile){
             const auto key=tile.key;
             if(tile.objects.size()>UINT32_MAX-first)
                 Fail("Resident tile range exceeds 32-bit instance address space");
@@ -257,13 +254,13 @@ namespace OASIS {
                 first+=count;
                 return;
             }
-            auto& gpu=(derived?residentTerritoryGpu:residentTileGpu)[key];
+            auto& gpu=residentTileGpu[key];
             const bool topologyChanged=gpu.topologyGeneration!=tile.topologyGeneration;
             const bool rebuild=gpu.page==Invalid||count>gpu.objectCapacity||
-                gpu.topologyGeneration==0||(derived&&topologyChanged);
+                gpu.topologyGeneration==0;
             if(rebuild){
                 AllocateResidentSpan(gpu,count,key.layer);
-                gpu.uploadPending=derived;
+                gpu.uploadPending=false;
             }
             gpu.objectCount=count;
             gpu.topologyGeneration=tile.topologyGeneration;
@@ -357,14 +354,13 @@ namespace OASIS {
             if(rebuild||gpu.uploadPending){
                 indices.resize(count);
                 std::iota(indices.begin(),indices.end(),0u);
-            }else if(!derived)indices=tile.modifiedIndices;
+            }else indices=tile.modifiedIndices;
             if(indices.empty())return;
             std::sort(indices.begin(),indices.end());
             indices.erase(std::unique(indices.begin(),indices.end()),indices.end());
             Frame::TileTransfer transfer{};
             transfer.key=key;
             transfer.topologyGeneration=tile.topologyGeneration;
-            transfer.territory=derived;
             transfer.buffer=page.buffer;
             transfer.firstElement=gpu.firstElement;
             uint32_t runStart=indices.front(),runCount=0;
@@ -390,12 +386,11 @@ namespace OASIS {
                 record.padding0=uint32_t(o.identity);
                 record.padding1=uint32_t(o.identity>>32u);
                 record.enabled=o.enabled;
-                record.routeKeyBits=derived?Mg2TerritoryKeyBit:0u;
+                record.routeKeyBits=0u;
             }
             f.tileTransfers.push_back(std::move(transfer));
         };
-        if(tiles)for(const auto& [key,tile]:*tiles)prepareTile(tile,false);
-        if(territory)territory->ForTiles([&](const auto& tile){prepareTile(tile,true);});
+        if(tiles)for(const auto& [key,tile]:*tiles)prepareTile(tile);
         flush();
         // Scan workspace is needed only for the remaining ordered buckets.
         for(auto& bucket:buckets)if(bucket.ordered){

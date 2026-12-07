@@ -98,7 +98,6 @@ float Halton(uint32_t index,uint32_t base){
             PrepareForestPages(f,xr,tileCatalog,visible);
             forestStatus.traceForestMs=traceMs(start);
         };
-        f.territoryRaster.reset();
         for(auto* domain:domainRegistry)domain->BeginFrame(outputFrame.input.frameId);
         auto endDomains=[&]{for(auto* domain:domainRegistry)domain->EndFrame();managedMemory.EndFrame(SubmittedFences());descriptorAllocator.EndRecording(SubmittedFences());};
         for(auto* domain:domainRegistry){auto publication=domain->Publish();if(!publication)continue;if(publication.groups.empty()||publication.domain!=domain->Identity()||!domain->ValidatePublication(publication))Fail("GPU domain rejected its own publication");DescribePublication(publication);publications.push_back({nullptr,domain,std::move(publication)});domain->BindPublication(publications.back().publication);}
@@ -3558,11 +3557,7 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
 
         if(passPlan.rayQueries&&(!rayDirty||passPlan.rayWork))rayScene.Commit(frameSlot);
         if(coreSceneWork)for(const auto& transfer:f.tileTransfers){
-            if(transfer.territory){
-                const auto match=residentTerritoryGpu.find(transfer.key);
-                if(match!=residentTerritoryGpu.end()&&match->second.topologyGeneration==transfer.topologyGeneration)
-                    match->second.uploadPending=false;
-            }else if(tileCatalog)
+            if(tileCatalog)
                 tileCatalog->CommitTileChanges(transfer.key,transfer.topologyGeneration,transfer.updates);
         }
         if(coreSceneWork&&tileCatalog){
@@ -3587,8 +3582,6 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
             }
             if(f.forestTlas!=f.forestRaster)f.forestPreviousTlas=std::move(f.forestTlas);
             f.forestTlas=f.forestRaster;
-            f.committedTerritoryRayLayout=f.territoryRayLayout;
-            f.territoryTlas=f.territoryRaster;
             f.lodRayMask=lodRayMask;
         }
         if(recordTiming){
