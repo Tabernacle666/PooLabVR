@@ -11,6 +11,7 @@
 #include <map>
 #include <set>
 #include "TerrFernCover.h"
+#include "../forest/ForestCuts.h"
 namespace OASIS {
 struct TerrBenchPhase {double start;bool campus,flora,fruit;const char* name;};
 inline constexpr std::array<TerrBenchPhase,10> TerrBenchPhases{{
@@ -44,6 +45,21 @@ class TerrBenchPlantProducer {
     bool prepared_{};
     struct TreeModel {std::array<WorldObject,2> parts{};float radius{};std::array<float,64> lowRadius{};std::vector<XMFLOAT3> barkContact;};
     std::vector<TreeModel> trees_;
+    const Forest::Population* continental_{};
+    std::array<uint32_t,3> continentalModels_{};
+    const Forest::Instance* ContinentalTree(TerritorialCatalog::Cell c)const{
+        if(!continental_||!TerritorialCatalog::Valid(c))return nullptr;
+        const uint32_t id=1u+uint32_t(c.z*TerritorialCatalog::CellsPerSide+c.x);
+        const auto& instances=continental_->instances;
+        const auto at=std::lower_bound(instances.begin(),instances.end(),id,
+            [](const Forest::Instance& i,uint32_t key){return i.id<key;});
+        return at!=instances.end()&&at->id==id?&*at:nullptr;
+    }
+    unsigned ContinentalSpecies(const Forest::Instance& tree)const{
+        const auto at=std::find(continentalModels_.begin(),continentalModels_.end(),tree.species);
+        if(at==continentalModels_.end())Fail("Continental contact model mismatch");
+        return unsigned(at-continentalModels_.begin());
+    }
     float firShare_{},spruceShare_{};
     float minimum_{},maximum_{},density_{1.f};
     bool distributionDirty_{};
@@ -142,6 +158,8 @@ public:
         const auto sources=BuildOrganicTreeSources(scene,1u,contactSamples);
         const auto envelopes=BuildOrganicTreeEnvelopes(1u,contactSamples);
         trees_.resize(sources.size());
+        for(unsigned species=0;species<3u;++species)
+            continentalModels_[species]=scene.canopy.species[species].assemblies.front();
         for(unsigned species=0;species<trees_.size();++species){
             if(sources.size()<=species||envelopes.size()<=species||
                sources[species].parts.size()!=2u||scene.canopy.assemblies.size()<=species)
@@ -170,6 +188,9 @@ public:
             }
         }
         prepared_=true;
+    }
+    void BindContinental(const Forest::Population& population){
+        continental_=&population;
     }
     uint64_t Routes()const noexcept{return live_;}
     bool SpawnClear(const BuildingCampus& building,XMFLOAT3 site,float clearance,float height)const{
@@ -207,8 +228,18 @@ public:
     // The same seed, scale, pose and stable ID as the published instance.
     template<class Visit> void VisitFireflyContacts(const WorldRegistry& world,const BuildingCampus& building,
                                                     TerritorialCatalog::Cell c,Visit&& visit)const{
-        if(!prepared_||!TerritorialCatalog::Valid(c)||
-           !std::binary_search(pages_.begin(),pages_.end(),TerritorialCatalog::Owner(c)))return;
+        if(!prepared_||!TerritorialCatalog::Valid(c))return;
+        if(!fruit_&&continental_){
+            if(const auto* tree=ContinentalTree(c)){
+                const float halfYaw=.5f*tree->yaw;
+                const Pose pose{{tree->x,continental_->groundY,tree->z},
+                    {0.f,std::sin(halfYaw),0.f,std::cos(halfYaw)}};
+                for(const auto point:trees_[ContinentalSpecies(*tree)].barkContact)
+                    visit(Transform(Scale(point,tree->scale),pose));
+            }
+            return;
+        }
+        if(!std::binary_search(pages_.begin(),pages_.end(),TerritorialCatalog::Owner(c)))return;
         const auto& cat=building.Territory();
         auto emit=[&](XMFLOAT3 pos,uint32_t seed,float scale,const std::vector<XMFLOAT3>& points){
             const float halfYaw=XM_PI*BotanicalVariation::Random(seed^0x816u);
@@ -372,7 +403,7 @@ class TerrBenchFlora {
     TerrFernCover ferns_;
     std::optional<WorldObject> swarmSource_;
     std::array<WorldObject,3> weatherSources_{};
-    bool weatherReady_{};
+    bool weatherReady_{},continentalReception_{};
     RenderContributions base_{};
     const AtmosphereSettings* atmosphere_{};
     struct FloraRecipe {
@@ -389,7 +420,7 @@ class TerrBenchFlora {
     unsigned floraStatus_{};
     void ApplyRecipe(const FloraRecipe& a){
         // C1 native path only; C2 consumes the 1..5 population contract, not this CPU publisher.
-        broadleaf_.SetDistribution(a.treeMin,a.treeMax,1.f,a.fir,a.spruce);
+        if(!continentalReception_)broadleaf_.SetDistribution(a.treeMin,a.treeMax,1.f,a.fir,a.spruce);
         fruit_.SetDistribution(a.fruitMin,a.fruitMax,a.fruitDensity);
     }
     struct FlyTrack {
@@ -414,17 +445,22 @@ public:
     bool VehicleSpawnClear(const BuildingCampus& building,XMFLOAT3 p,float radius,float height)const{
         return broadleaf_.SpawnClear(building,p,radius,height)&&fruit_.SpawnClear(building,p,radius,height);
     }
-    void Prepare(SceneData& scene,bool beta=false,bool mg2Review=false){
+    void Prepare(SceneData& scene,bool beta=false,bool mg2Review=false,bool continentalReception=false){
+        continentalReception_=continentalReception;
         broadleaf_.Prepare(scene,beta);
         if(mg2Review)return;
         fruit_.Prepare(scene,beta);
         if(beta){
-            // Fern aggregate route retired; recipe kept for C3.
+            ferns_.Prepare(scene);
             swarmSource_=ForestFloor::BuildInsectSource(scene);
-            for(unsigned i=0;i<weatherSources_.size();++i)weatherSources_[i]=BuildWeatherSource(scene,i);
-            weatherReady_=true;
+            // Weather remains isolated until its own reconnection.
+            if(!continentalReception_){
+                for(unsigned i=0;i<weatherSources_.size();++i)weatherSources_[i]=BuildWeatherSource(scene,i);
+                weatherReady_=true;
+            }
         }
     }
+    void BindContinental(const Forest::Population& population){broadleaf_.BindContinental(population);}
     // One player-local particle source through the existing dynamic snapshot.
     // No territorial colonies, resident-tile updates, BLAS or shadow work.
     RenderContributions BindFreeplay(RenderContributions base,const AtmosphereSettings& atmosphere){
@@ -654,7 +690,10 @@ public:
     }
     void UpdateFreeplay(WorldRegistry& world,const BuildingCampus& building,XMFLOAT3 viewer,
                         uint64_t gpuRevision=0u,bool expectMg2=false){
-        if(!atmosphere_){Update(world,building,viewer,FreeplayReach,true,true);return;}
+        if(!atmosphere_){
+            if(continentalReception_)Fail("C3 flora contributions not bound");
+            Update(world,building,viewer,FreeplayReach,true,true);return;
+        }
         const auto now=GetTickCount64();
         const auto desired=FloraRecipe::Read(*atmosphere_);
         if(desired!=requested_){requested_=desired;changedAt_=now;}
@@ -678,9 +717,10 @@ public:
         // C2 continental PTLAS exclusively owns tree rendering. Native CPU
         // admission is deliberately disconnected in beta freeplay.
         fruit_.Update(world,building,viewer,applied_.fruitReach,true);
-        // C3 owns the new fern population; no historical collective producer.
+        // Restore the authored fern patches only; no historical tree producer.
+        ferns_.Update(world,building,viewer,atmosphere_->fernReach,atmosphere_->fernDensity);
         recipePublishing_|=transaction;
-        if(recipePublishing_&&!broadleaf_.RefreshPending()){
+        if(recipePublishing_&&!fruit_.RefreshPending()){
             recipePublishing_=false;
             world.SetFloraRevision(++floraRevision_);
             char line[192];
@@ -688,7 +728,7 @@ public:
                 static_cast<unsigned long long>(floraRevision_),double(applied_.treeReach));
             DiagnosticLine(line);
         }
-        floraStatus_=requested_!=applied_?(acknowledged?1u:2u):((recipePublishing_||broadleaf_.SpatialPending())?2u:3u);
+        floraStatus_=requested_!=applied_?(acknowledged?1u:2u):((recipePublishing_||fruit_.SpatialPending())?2u:3u);
     }
 };
 }

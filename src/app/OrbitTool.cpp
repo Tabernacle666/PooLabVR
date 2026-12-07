@@ -459,8 +459,8 @@ void OrbitProfile::RestoreRendering(Graphics& graphics)const{
     }
 }
 
-void OrbitTool::Restore(Graphics& graphics,AtmosphereSettings& atmosphere){
-    profile_.RestoreAtmosphere(atmosphere);
+void OrbitTool::Restore(Graphics& graphics,AtmosphereSettings& atmosphere,bool restoreSettings){
+    if(restoreSettings)profile_.RestoreAtmosphere(atmosphere);
     VehicleInteraction::SetExitMilliseconds(int(std::lround(profile_.Effective(OrbitFeature::ExitVehicle).value_or(float(VehicleInteraction::ExitDefaultMs)))));
     for(uint32_t i=1u;i<uint32_t(OrbitFeature::Count);++i)
         if(const auto member=Definition(OrbitFeature(i)).vehicle)
@@ -470,8 +470,8 @@ void OrbitTool::Restore(Graphics& graphics,AtmosphereSettings& atmosphere){
     display_.color=profile_.ShellColor();
     graphics.SetAtmosphere(atmosphere);
     factoryAntialiasing_=uint32_t(graphics.GetRenderingOptions().antialiasing);
-    profile_.RestoreRendering(graphics);
-    if(logo_)pendingDlss_=profile_.Effective(OrbitFeature::DlssScale);
+    if(restoreSettings)profile_.RestoreRendering(graphics);
+    if(logo_&&restoreSettings)pendingDlss_=profile_.Effective(OrbitFeature::DlssScale);
     Refresh(graphics.GetDlssScaleControl(),graphics.GetRenderingOptions(),graphics.GetRenderingState(),atmosphere);
     RefreshShell(atmosphere);
 }

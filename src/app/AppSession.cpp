@@ -2307,7 +2307,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const auto city=CityAtmosphere();
     atmosphere.organicPortalEnabled=betaNight;
     OrbitProfile reviewProfile(std::wstring{});
-    OrbitTool orbit((mg2Review||forestReception)?reviewProfile:profile,logo,atmosphere.density);
+    OrbitTool orbit(mg2Review?reviewProfile:profile,logo,atmosphere.density);
     if(mg2Review)orbit.SetMg2Review();
     if(building)orbit.SetBuilding(&building->Pilot());
     mappings.SetBuilding(buildingLoop?nullptr:building);
@@ -2338,11 +2338,26 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         atmosphere.betaDayNight=true;
         atmosphere.treeDensity=1.f;atmosphere.treeMin=.35f;atmosphere.treeMax=4.f;
         atmosphere.firShare=.005f;atmosphere.spruceShare=.005f;
-        atmosphere.fruitDensity=atmosphere.fernDensity=0.f;
+        // Restore only the independent historical flora/fauna settings.
+        // Keep the measured C2 tree catalogue and the other C2 exclusions.
+        auto saved=atmosphere;
+        profile.RestoreAtmosphere(saved);
+        for(auto field:{&AtmosphereSettings::fruitDensity,&AtmosphereSettings::fruitReach,
+            &AtmosphereSettings::fruitMin,&AtmosphereSettings::fruitMax,
+            &AtmosphereSettings::fernDensity,&AtmosphereSettings::fernReach,
+            &AtmosphereSettings::forestInsects,&AtmosphereSettings::flySize,&AtmosphereSettings::flyHeight,
+            &AtmosphereSettings::forestFog,&AtmosphereSettings::forestFogTone,
+            &AtmosphereSettings::forestFogContrast,&AtmosphereSettings::forestFogAltitude,
+            &AtmosphereSettings::fireflyDuty,&AtmosphereSettings::fireflyPower,
+            &AtmosphereSettings::fireflyGuide,&AtmosphereSettings::fireflyBodyGain,
+            &AtmosphereSettings::fireflySurfaceRadius,&AtmosphereSettings::fireflyFogRadius,
+            &AtmosphereSettings::fireflySurfaceGain,&AtmosphereSettings::fireflyFogGain,
+            &AtmosphereSettings::microFireflyGain,&AtmosphereSettings::microFireflyRange})
+            atmosphere.*field=saved.*field;
         atmosphere.weatherRain=atmosphere.weatherSnow=atmosphere.weatherIntensity=0.f;
-        atmosphere.forestInsects=0.f;
         atmosphere.organicPortalEnabled=false;
         terrFlora->ConfigureFreeplay(atmosphere);
+        contributions=terrFlora->BindFreeplay(contributions,atmosphere);
     }
     std::optional<BetaVehicleManager> vehicles;
     if(betaMode&&!mg2Review&&!forestReception){
@@ -2425,14 +2440,17 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         contributions=book->Bind(contributions);
         DiagnosticLine("fables=1668 spreads=4\r\n");
     }
+    if(betaMode&&building){
+        scene.forestPopulation=std::make_shared<Forest::Population>(Forest::BuildPopulation(scene,*building,atmosphere));
+        terrFlora->BindContinental(*scene.forestPopulation);
+    }
     if(betaSpawn){
         // Prepare the territory catalogue before Configure and the first stereo image.
         world.SetViewer(betaSpawn->p.x,betaSpawn->p.z);
-        if(!forestReception)terrFlora->UpdateFreeplay(world,*building,betaSpawn->p);
+        terrFlora->UpdateFreeplay(world,*building,betaSpawn->p);
     }
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=chargement\r\n");FlushDiagnostic();
-    if(betaMode&&building)scene.forestPopulation=std::make_shared<Forest::Population>(Forest::BuildPopulation(scene,*building,atmosphere));
     graphics.Configure(xr,scene,jobs,contributions);
     std::optional<OfficePcRuntime> officeRuntime;
     if(betaMode&&!mg2Review&&scene.officePcTexture!=Invalid)
@@ -2449,13 +2467,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         DiagnosticLine(line);
     }
     graphics.SetDeveloperMode(!targetMode);
-    orbit.Restore(graphics,atmosphere);
+    orbit.Restore(graphics,atmosphere,!forestReception);
     if(forestReception){
-        atmosphere.betaDayNight=true;
-        atmosphere.treeDensity=1.f;atmosphere.fruitDensity=atmosphere.fernDensity=0.f;
-        atmosphere.weatherRain=atmosphere.weatherSnow=atmosphere.weatherIntensity=0.f;
-        atmosphere.forestInsects=0.f;atmosphere.organicPortalEnabled=false;
-        graphics.SetAtmosphere(atmosphere);graphics.SetDlssScale(0.f);
+        graphics.SetDlssScale(0.f);
     }
     if(mg2Review){
         graphics.SetDlssScale(0.f);graphics.SetGpuTimestampTiming(true);
@@ -3028,7 +3042,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(!campusActive&&world.Count()!=1u+terrFlora->Routes())Fail("TERR benchmark ground/flora route isolation");
         }
         // Collective source routes do not follow the player; MG2 owns the cut.
-        if(betaMode&&!mg2Review&&!forestReception&&!exitInitiated){
+        if(betaMode&&!mg2Review&&!exitInitiated){
             const auto mg2=graphics.GetMg2ClusterStatus();
             const auto renderState=graphics.GetRenderingState();
             terrFlora->UpdateFreeplay(world,*building,frame.input.head.p,mg2.floraRevision,
@@ -3095,7 +3109,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             frame.input.weatherDrift={float(weatherDriftX),0.f,float(weatherDriftZ)};
             // Four real canopy hits initiate the existing wiper animation.
             frame.input.shuttleRainPhase=shuttle.Active()?shuttle.RainPhase():0.f;
-            if(!mg2Review&&!forestReception&&!exitInitiated)terrFlora->UpdateFireflyFlights(frame.input,world,*building);
+            if(!mg2Review&&!exitInitiated)terrFlora->UpdateFireflyFlights(frame.input,world,*building);
             if(weatherAudio)weatherAudio->Update(frame.input,atmosphere,*terrFlora,*building,!exitInitiated);
             // Ownership starts with the first grip, not with a valid running
             // flight pose. Publish rotor wash only from a seated running craft.
@@ -3697,7 +3711,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             }else if(architectureFreeplay)
                 DiagnosticLine("freeplay_architecture mode=live fallback=no_mg2_catalog\r\n");
             if(betaMode||LaunchSessionMode()==SessionMode::Terr||LaunchSessionMode()==SessionMode::Coolprit||LaunchSessionMode()==SessionMode::Chokepoint){
-                terrFlora.emplace();terrFlora->Prepare(*campusScene,betaMode,mg2Review||forestReception);
+                terrFlora.emplace();terrFlora->Prepare(*campusScene,betaMode,mg2Review,forestReception);
                 // Review excludes BASALT; use the existing native cut-source bypass.
                 // This flag is a legacy routing switch, not a lamp installation.
                 if(mg2Review||forestReception)campusScene->residentLampCuts=true;

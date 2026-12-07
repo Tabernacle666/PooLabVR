@@ -127,7 +127,7 @@ public:
     void SetBigRedTelemetry(VehicleLab::BigRedTelemetry state){bigRedTelemetry_=state;}
     void SetBikeTelemetry(VehicleLab::BigRedTelemetry state){bikeTelemetry_=state;}
     void SetFloraStatus(unsigned state,bool applied){floraStatus_=state;if(applied)historyMark_=true;}
-    void Restore(Graphics&,AtmosphereSettings&);
+    void Restore(Graphics&,AtmosphereSettings&,bool restoreSettings=true);
     bool ReadInput(const FrameInput&);
     void SetBuilding(BuildingSession*);
     void ClearBuildingContext();
