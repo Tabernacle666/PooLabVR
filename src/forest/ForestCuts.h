@@ -29,7 +29,10 @@ void MarkBlasRequests(const Cuts&,std::span<uint32_t> requests,std::span<const u
 std::vector<uint32_t> BuildHitLinks(const Catalog&);
 // Consume one completed GPU feedback generation, not per-instance decisions.
 // Caller ensures that residency publication and retirement fences are complete.
-struct HitFeedback {uint32_t hitGroups{},eligibleGroups{};bool cutChanged{};};
+struct HitFeedback {
+    uint32_t hitGroups{},eligibleGroups{},cameraFloorGroups{},missingCameraGroups{};
+    bool cutChanged{};
+};
 HitFeedback ApplyFeedback(const Cuts&,Residency&,std::span<const uint32_t> speciesDemand,
     std::span<const uint32_t> groupDemand,std::span<const uint32_t> hits,std::vector<uint32_t>& hitCut);
 struct Population {

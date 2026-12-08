@@ -168,12 +168,20 @@ HitFeedback ApplyFeedback(const Cuts& cuts,Residency& residency,std::span<const 
     HitFeedback feedback;
     for(size_t g=0;g<requests.size();++g){
         feedback.hitGroups+=(hits[g]&2u)!=0;feedback.eligibleGroups+=(hits[g]&1u)!=0;
-        requests[g]&=hits[g]&1u;
+        // NVIDIA hit-streaming Camera floor, K=1: the full camera-metric
+        // request is the minimum accepted cut, even without a recent hit.
+        // The existing hit signal can only gate that same demand; it does
+        // not encode an independent finer-than-camera request. At K=1
+        // the union with the floor is therefore exactly requests[g].
+        if(requests[g]&&!(hits[g]&1u))++feedback.cameraFloorGroups;
     }
     residency.CompleteDemand(requests);
     feedback.cutChanged=hitCut!=requests;
     hitCut=requests;
     residency.Advance(requests);
+    const auto& resident=residency.Table();
+    for(size_t g=0;g<requests.size();++g)
+        if(requests[g]&&!resident[g].Loaded())++feedback.missingCameraGroups;
     return feedback;
 }
 PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,uint32_t maxPartitions){

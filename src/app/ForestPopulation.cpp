@@ -113,7 +113,7 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
         constexpr unsigned side=TerritorialCatalog::CellsPerSide;
         constexpr unsigned grassModel=ContinentalTreeModels+6u;
         // Keep the original three normal stands and their IDs/positions.
-        // The formerly omitted cell retains its own stable ID and the same height.
+        // The formerly omitted cell retains its stable ID and the same habitat height rule.
         // Append the new range after all existing grass IDs to preserve ordering.
         std::vector<Instance> lowGrass;
         lowGrass.reserve(ContinentalCells/4u);
@@ -130,9 +130,13 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                 const TerritorialCatalog::Cell cell{block.x+int(q%2u),block.z+int(q/2u)};
                 const auto seed=TerritorialCatalog::Seed(cell,0x47524153u);
                 const auto pos=territory.Position(cell,0x47524150u);
-                // Creator mandate: uniform 1.68 m stand height across the territory.
-                // No canopy-dependent height fade or short-stand exception.
-                constexpr float height=1.68f;
+                // Keep the open glades tall and the understory below most shrub
+                // crowns. The transition changes only height, never stand density.
+                // This is a world-space habitat field, not a camera distance fade.
+                constexpr float clearingHeight=1.68f,understoryHeight=.65f;
+                const float forestWeight=std::clamp((densityAt(pos)-.15f)/.25f,0.f,1.f);
+                const float height=std::lerp(clearingHeight,understoryHeight,
+                    forestWeight*forestWeight*(3.f-2.f*forestWeight));
                 if(!building.AllowsTree(pos,scene.forestUnderstory[6].radius))continue;
                 auto& target=low?lowGrass:result.instances;
                 target.push_back({pos.x,pos.z,1.f,XM_2PI*random(seed,0x816u),

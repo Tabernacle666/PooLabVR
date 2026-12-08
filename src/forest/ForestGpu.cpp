@@ -262,11 +262,12 @@ void GpuForest::CollectFeedback(FrameWork& f){
         uint32_t residentCount=0,readyBlas=0;
         for(auto loaded:loaded_)residentCount+=loaded!=0;
         for(const auto& b:sharedBlas_)readyBlas+=bool(b);
-        char line[420];
+        char line[512];
         std::snprintf(line,sizeof(line),
-            "continental_gpu frame=%llu instances=%zu partitions=%zu selected_refs=%u classified_partitions=%u classified_instances=%u resident_groups=%u/%u hit_groups=%u eligible_groups=%u allocated_blas=%u clas_used_bytes=%llu clas_backed_bytes=%llu\r\n",
+            "continental_gpu frame=%llu instances=%zu partitions=%zu selected_refs=%u classified_partitions=%u classified_instances=%u resident_groups=%u/%u hit_groups=%u eligible_groups=%u camera_floor_groups=%u camera_missing_groups=%u allocated_blas=%u clas_used_bytes=%llu clas_backed_bytes=%llu\r\n",
             static_cast<unsigned long long>(f.serial),population_.instances.size(),population_.partitions.size(),
-            data[4],data[6],data[7],residentCount,ng,feedback.hitGroups,feedback.eligibleGroups,readyBlas,
+            data[4],data[6],data[7],residentCount,ng,feedback.hitGroups,feedback.eligibleGroups,
+            feedback.cameraFloorGroups,feedback.missingCameraGroups,readyBlas,
             static_cast<unsigned long long>(uint64_t(data[0])*ClasUnit),
             static_cast<unsigned long long>(arena_.BackedBytes()));
         DiagnosticLine(line);lastReportSerial_=f.serial;
