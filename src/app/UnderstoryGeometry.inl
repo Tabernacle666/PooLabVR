@@ -668,7 +668,7 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
             for(unsigned k=0;k<blades;++k){
                 const float a=Tau*Variation(seed,k,3);
                 const auto radial=Radial(a),side=Radial(a+Pi*.5f);
-                const float h=.60f+.40f*Variation(seed,k,4),lean=.11f+.29f*Variation(seed,k,5);
+                const float h=.80f+.25f*Variation(seed,k,4),lean=.11f+.29f*Variation(seed,k,5);
                 const float width=.85f*.85f*(.010f+.012f*Variation(seed,k,6));
                 const auto base=Add(root,Scale(radial,.04f*Variation(seed,k,7)));
                 const auto mid=Add(base,Add(Scale(radial,lean*.30f),{0,h*.58f,0}));
