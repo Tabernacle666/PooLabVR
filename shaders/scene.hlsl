@@ -986,6 +986,14 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         ColorOut core;core.direct=float4(MatrixCoreColor(i.uv,parallax,timing.z,detail),1.f);
         core.reflection=0.f;return core;
     }
+    // Hydro map is immutable and shared by both eyes; no camera-relative biome.
+    const bool hydro=s.extra.w==17u;
+    float2 hydroSample=0.f;
+    if(hydro){
+        hydroSample=SampleMaterial(s.emissive,s,3,i.uv,i.uv1).rg;
+        // Continue through the original scanned-soil path on dry pixels.
+        s.extra.w=14u;s.emissive=0xffffffffu;s.opticalPolicy.x=0.f;
+    }
     const float pixelWidth=max(worldDerivatives.x,worldDerivatives.y);
     const float solarFootprint=max(worldDerivatives.x,worldDerivatives.y);
     const float diffuseTransmission=s.extra.z!=0u?saturate(s.opticalLayers.w):0.f;
@@ -1172,7 +1180,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
 #if OASIS_MATERIAL_MASK < 0
     if(s.emissive!=0xffffffff)emission*=SampleMaterial(s.emissive,s,3,i.uv,i.uv1).rgb;
 #elif (OASIS_MATERIAL_MASK & 8)
-    emission*=SampleMaterial(s.emissive,s,3,i.uv,i.uv1).rgb;
+    if(!hydro)emission*=SampleMaterial(s.emissive,s,3,i.uv,i.uv1).rgb;
 #endif
     roughness=max(s.opticalPolicy.z,AuthorRoughness(s,roughness,surfaceUV,false));
     // Morning moisture changes the existing material response.
@@ -1188,6 +1196,34 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     // roughness map contains local dark texels.
     if(s.extra.w==9u)roughness=max(roughness,.82f);
     if(s.extra.w==14u)roughness=max(roughness,.80f);
+    [branch]if(hydro&&hydroSample.x>.001f){
+        const float wet=saturate(hydroSample.x);
+        const float depth=12.f*hydroSample.y/max(wet,.001f);
+        // Water surface normals in world metres, with phase/footprint shared
+        // between both eyes. Keep long-wave structure and filter tiny ripples.
+        const float2 p=i.uv*2.1f;
+        const float t=timing.z;
+        const float f0=exp(-pixelWidth*pixelWidth*.05f);
+        const float f1=exp(-pixelWidth*pixelWidth*2.f);
+        const float f2=exp(-pixelWidth*pixelWidth*45.f);
+        float2 slope=.025f*f0*float2(.89f,.45f)*cos(dot(p,float2(.58f,.29f))-t*.72f);
+        slope+=.035f*f1*float2(-.32f,.95f)*cos(dot(p,float2(-1.8f,5.4f))-t*1.9f);
+        slope+=.026f*f2*float2(.71f,-.71f)*cos(dot(p,float2(20.f,-20.f))-t*4.2f);
+        slope+=.018f*f2*float2(.94f,.34f)*cos(dot(p,float2(36.f,13.f))+t*5.1f);
+        const float3 up=normalize(i.normal);
+        const float3 waterNormal=normalize(up+float3(slope.x,0.f,slope.y));
+        const float3 transmit=exp(-float3(1.55f,.78f,.52f)*depth/max(.35f,abs(dot(up,v))));
+        const float3 deep=float3(.009f,.025f,.038f);
+        const float3 waterBase=deep+base*transmit*.35f;
+        base=lerp(base,waterBase,wet);
+        n=normalize(lerp(n,waterNormal,wet));
+        roughness=lerp(roughness,lerp(.105f,.22f,saturate(pixelWidth*.4f)),wet);
+        metal=lerp(metal,0.f,wet);
+        s.opticalPolicy.y=lerp(s.opticalPolicy.y,.02037f,wet);
+        // Only actual wet pixels enter the existing reflection path.
+        s.opticalPolicy.x=wet>.55f?1.f:0.f;
+        s.extra.w=wet>.55f?17u:14u;
+    }
     metal=min(s.opticalPolicy.w,saturate(metal+s.metallicBias));
     if(atmosphereSphere.w>0&&atmosphereLight.w>0&&any(emission>0)){
         float3 delta=atmosphereLight.xyz-i.world;
@@ -1290,6 +1326,9 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         const float strong=smoothstep(.05f,.16f,peak);
         float detail=max(sharp,max(resolvedDetail,strong));
         detail*=smoothstep(.004f,.012f,detail*peak);
+        // Water uses the existing reflection resolver, with broad sky at
+        // long footprints instead of a full-resolution continent ray pass.
+        if(s.extra.w==17u)detail*=1.f-smoothstep(.65f,4.f,pixelWidth);
         const bool traceEligible=topology.z!=0&&s.opticalPolicy.x>.5f&&
             roughness<reflectionSettings.x&&reflectionSettings.y>0.f&&RayInstanceCount!=0;
         if(s.opticalPolicy.x>.5f)OpticalCount(opticalSample,4u);
@@ -1303,7 +1342,10 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         const float3 environment=indoors?roomRadiance.rgb:
             lerp(float3(.018f,.021f,.025f),float3(.035f,.049f,.075f),
                  smoothstep(-.55f,.55f,mirrorDirection.y))*SkyAmbient();
-        color+=environment*weight*(1.f-detail);
+        const float3 opticalEnvironment=s.extra.w==17u?
+            lerp(float3(.020f,.034f,.046f),float3(.16f,.23f,.34f),
+                 smoothstep(-.1f,.8f,mirrorDirection.y))*SkyAmbient():environment;
+        color+=opticalEnvironment*weight*(1.f-detail);
         [branch]if(detail>0.f){
             reflective=true;
             RayDesc ray;
@@ -1312,7 +1354,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
             const float4 incident=SharedReflectionIncident(ray,CutRayActive(),i.receiver,i.material,i.view,
                 i.position.xy,n,roughness,pixelWidth,coneAngle,coneSpread,footprintPixels,
                 s.extra.y==0u,opticalSample);
-            reflection=incident.w>0.f?incident.rgb:environment;
+            reflection=incident.w>0.f?incident.rgb:opticalEnvironment;
             reflection*=weight*detail;
         }
     }

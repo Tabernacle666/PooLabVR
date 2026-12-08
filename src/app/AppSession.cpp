@@ -19,6 +19,7 @@
 #include "ArchitecturalAggregate.h"
 #include "TerrBench.h"
 #include "ForestPopulation.h"
+#include "Hydrography.h"
 #include "BetaVehicleManager.h"
 #include "OfficePcRuntime.h"
 #include "BetaResidentLamp.h"
@@ -2340,7 +2341,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         terrFlora->ConfigureFreeplay(atmosphere);
         contributions=terrFlora->BindFreeplay(contributions,atmosphere);
         if(!mg2Review)terrFlora->PrepareContinentalUnderstory(scene,atmosphere);
-        scene.forestPopulation=std::make_shared<Forest::Population>(Forest::BuildPopulation(scene,*building,atmosphere));
+        auto population=Forest::BuildPopulation(scene,*building,atmosphere);
+        if(!mg2Review)InstallVisualHydrography(scene,*building,population);
+        scene.forestPopulation=std::make_shared<Forest::Population>(std::move(population));
         terrFlora->BindContinental(*scene.forestPopulation);
         if(!mg2Review)mappings.BindClimbing(scene,world);
         shuttle.SetFlightWeather(atmosphere.center.y,Weather::EffectiveIntensity(atmosphere.weatherIntensity,0.),atmosphere.weatherRain,0.);
