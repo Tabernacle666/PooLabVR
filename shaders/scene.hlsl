@@ -67,11 +67,23 @@ float3 ForestInsectVertex(Vertex vertex,GpuInstance instance,uint view){
     return flightCenter+radius*(right*vertex.uv.x+up*vertex.uv.y);
 }
 
+// Object-space motion is shared by both eyes and all camera passes.
+// Each grain has a fixed random phase and amplitude, not a changing
+// per-frame random number. The shadow proxy and instance stay untouched.
+float3 GhostDustWorld(Vertex v,GpuInstance inst){
+    const float seed=frac(v.uv1.x+float(inst.id&65535u)*.61803399f);
+    const float phase=seed*6.2831853f;
+    const float t=timing.z*(.65f+.85f*seed);
+    const float drift=v.uv1.y;
+    const float3 offset=drift*float3(sin(t+phase),sin(t*.71f+phase*2.f),cos(t*.89f+phase));
+    return World(v.position+offset,inst);
+}
 float3 CameraMeshWorld(Vertex v,GpuInstance inst,uint view,float3 restWorld){
     float3 world=WeatherLeafWorld(restWorld,inst);
 #if !OASIS_SHUTTLE_CRT
     if((inst.flags&ShuttleSpeedDustFlag)!=0u)world=ShuttleDustVertex(v,inst,view);
     if((inst.flags&OASIS_INSTANCE_FOREST_INSECTS)!=0u)world=ForestInsectVertex(v,inst,view);
+    if((inst.flags&OASIS_INSTANCE_GHOST_VISIBLE)!=0u)world=GhostDustWorld(v,inst);
 #endif
     return world;
 }

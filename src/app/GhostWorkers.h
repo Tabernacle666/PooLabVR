@@ -37,17 +37,39 @@ struct GhostAssets {
                 for(auto v:{a,b,c}){m.indices.push_back(uint32_t(m.vertices.size()));m.vertices.push_back({v,n,{0,0}});}
             }
         };
+        // Visible matter is a cloud of small tetrahedral grains. All four
+        // faces share a seed, so the shader moves each grain rigidly.
+        // The original octahedra above remain exclusively for the proxy.
+        const auto grain=[&](XMFLOAT3 c,XMFLOAT3 r,float seed,float drift){
+            const std::array<XMFLOAT3,4> p{{
+                {c.x+r.x,c.y+r.y,c.z+r.z},{c.x-r.x,c.y-r.y,c.z+r.z},
+                {c.x-r.x,c.y+r.y,c.z-r.z},{c.x+r.x,c.y-r.y,c.z-r.z}}};
+            constexpr unsigned faces[4][3]={{0,1,2},{0,3,1},{0,2,3},{1,3,2}};
+            for(const auto& f:faces){
+                const auto a=p[f[0]],b=p[f[1]],d=p[f[2]];
+                XMFLOAT3 n;XMStoreFloat3(&n,XMVector3Normalize(XMVector3Cross(XMVectorSubtract(XMLoadFloat3(&b),XMLoadFloat3(&a)),XMVectorSubtract(XMLoadFloat3(&d),XMLoadFloat3(&a)))));
+                for(auto v:{a,b,d}){m.indices.push_back(uint32_t(m.vertices.size()));m.vertices.push_back({v,n,{0,0},{seed,drift}});}
+            }
+        };
         unsigned body=0;
         const auto volume=[&](XMFLOAT3 c,XMFLOAT3 r){
             const unsigned id=body++;
             if(shadow){lobe(c,r);return;}
             const float d=float(phase)/float(Phases);
-            if(!phase)lobe(c,{r.x*.85f,r.y*.9f,r.z*.85f});
-            for(unsigned i=0;i<11;++i){
+            // A filled ellipsoidal distribution, without a solid core.
+            // Forty four-face grains replace eleven eight-face coarse lobes
+            // and their large central lobe. No particles or per-frame uploads.
+            for(unsigned i=0;i<40;++i){
                 const uint64_t k=uint64_t(id)*1009u+i*29u+17u;
-                const float x=2.f*Rand(k)-1.f,y=2.f*Rand(k+1)-1.f,z=2.f*Rand(k+2)-1.f,spread=1.f+3.f*d;
-                const float s=(.23f+.27f*Rand(k+3))*(1.f-d);
-                lobe({c.x+x*r.x*spread,c.y+y*r.y*spread+.35f*d*Rand(k+4),c.z+z*r.z*spread},{r.x*s,r.y*s,r.z*s});
+                const float y=2.f*Rand(k)-1.f,angle=XM_2PI*Rand(k+1);
+                const float radial=std::sqrt(std::max(0.f,1.f-y*y));
+                const float x=radial*std::cos(angle),z=radial*std::sin(angle);
+                const float spread=std::cbrt(Rand(k+2))*(1.f+3.f*d);
+                // Keep the finest grains in the limbs as well as the torso.
+                const float size=(.13f+.12f*Rand(k+3))*(1.f-d);
+                const float drift=.008f+.012f*Rand(k+5);
+                grain({c.x+x*r.x*spread,c.y+y*r.y*spread+.35f*d*Rand(k+4),c.z+z*r.z*spread},
+                    {r.x*size,r.y*size,r.z*size},Rand(k+6),drift);
             }
         };
         const bool seated=pose==1u;
@@ -61,7 +83,9 @@ struct GhostAssets {
             if(seated){volume({side*.105f,.45f,.15f},{.105f,.10f,.23f});volume({side*.105f,.23f,.32f},{.08f,.23f,.09f});}
             else{volume({side*.10f,.72f,side*stride*.5f},{.105f,.25f,.105f});volume({side*.10f,.25f,side*stride},{.083f,.25f,.085f});}
         }
-        FinishRange(m,range);const auto index=uint32_t(m.ranges.size());
+        FinishRange(m,range);
+        if(!shadow)range.bounds.w+=.04f; // conservative shader-drift envelope
+        const auto index=uint32_t(m.ranges.size());
         m.ranges.push_back(range);m.deformations.emplace_back();m.motions.emplace_back();m.skin.resize(m.vertices.size());return index;
     }
     void Install(SceneData& scene){
