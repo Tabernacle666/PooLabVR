@@ -3,6 +3,7 @@
 #include "SphereGeometry.h"
 #include "InputSystem.h"
 #include "PhosphorOrbit.h"
+#include "Immersion.h"
 #include "LaserSweep.h"
 #define XR_USE_PLATFORM_WIN32
 #define XR_USE_GRAPHICS_API_D3D12
@@ -38,6 +39,9 @@ struct XRFrame {
     RightHandTool rightTool{RightHandTool::Empty};
     std::optional<Pose> toolExit;
     bool headLockedDiagnostic{};
+    ImmersionConfig immersion{};
+    ImmersionObservation immersionObservation{};
+    uint64_t immersionRevision{};
     SphereRepresentation sphereRepresentation{SphereRepresentation::Geometry};
     uint32_t sphereNative{0u};
     std::array<SphereRepresentation,SpectacleSphereCount> sphereLevels{};
@@ -96,8 +100,8 @@ class XR {
     // A20: retain only compositor metadata, never copy or relabel old pixels.
     struct PresentedLayer {
         std::array<XrView,MaxViews> views{};
-        uint64_t frame{},trackingRevision{};
-        float farClipMeters{},sceneUnitsPerMeter{};
+        uint64_t frame{},trackingRevision{},immersionRevision{};
+        float farClipMeters{},sceneUnitsPerMeter{},immersionTrackingScale{1.f};
         uint32_t color{},depth{};
         bool valid{};
     } lastPresented_;
@@ -114,6 +118,14 @@ class XR {
     PFN_xrGetDeviceSampleRateFB hapticRate_{};
 #endif
     XMFLOAT4X4 trackingToWorld_{},rawToStable_{};
+    ImmersionConfig requestedImmersion_{},appliedImmersion_{};
+    XMFLOAT3 immersionOffset_{},lastStableHead_{};
+    bool haveStableHead_{};
+    uint64_t immersionRevision_{};
+    XMFLOAT3 MapImmersionPosition(XMFLOAT3 p)const noexcept{
+        if(appliedImmersion_.TrackingScale()==1.f&&Length(immersionOffset_)==0.f)return p;
+        return Add(Scale(p,appliedImmersion_.TrackingScale()),immersionOffset_);
+    }
     std::vector<XrEventDataReferenceSpaceChangePending> pendingSpaceChanges_;
     void ApplyReferenceSpaceChanges(XrTime);
     PFN_xrRequestDisplayRefreshRateFB refresh_{};
@@ -123,6 +135,7 @@ class XR {
     XrAction Action(const char* name,XrActionType type);
 public:
     ~XR();void InitializeInstance(XRIdentity,InputSystem&,TrackingMapping={});void InitializeSession(ID3D12Device*,ID3D12CommandQueue*);void PollEvents();void RequestExit();
+    void SetImmersion(ImmersionConfig config)noexcept{requestedImmersion_=config;}
     bool BeginFrame(XRFrame&,double* waitMilliseconds=nullptr,bool pollControllers=true);
     void LocateLate(XRFrame&,const XRCaptureView* capture=nullptr);
     bool AcquireSwapchains(XRFrame&);void EndFrame(const XRFrame&);XrResult Haptic(const HapticEvent&,float frequency=XR_FREQUENCY_UNSPECIFIED);

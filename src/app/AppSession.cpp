@@ -2457,6 +2457,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         DiagnosticLine(line);
     }
     graphics.SetDeveloperMode(!targetMode);
+    orbit.EnableImmersion(betaMode&&!automated&&!mg2Review&&xr.ViewCount()==2u);
     orbit.Restore(graphics,atmosphere);
     if(mg2Review){
         graphics.SetDlssScale(0.f);graphics.SetGpuTimestampTiming(true);
@@ -2730,6 +2731,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const bool startupXrTrace=sessionTraceEnabled&&startupXrAttempts++<128u;
         if(startupXrTrace)DiagnosticLine("xr_startup_begin_enter\r\n");
         const auto rtxBegin=rtxTimeline?QpcCounter():0;
+        xr.SetImmersion(orbit.Immersion());
         const bool began=xr.BeginFrame(frame,(dlssTrace.enabled||sessionTraceEnabled||reviewTraceEnabled||sphereDiagnostic)?&timing.ms[DlssDiagnosticCapture::Wait]:nullptr,
                           !fixedDiagnosticFraming);
         if(rtxTimeline)RtxCpuSpan("XR.BeginFrame",frame.input.frameId,rtxBegin);
@@ -2777,6 +2779,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 }
             }else if(frame.render)frame.presentationFailure=XRFrameFailure::Prepare;
             xr.EndFrame(frame);
+            if(frame.submitted&&frame.tracked&&!frame.captureOnly)orbit.ObserveImmersion(frame.immersionObservation);
             graphics.PresentSpectator(frame.submitted);
             if(orbitTelemetry)orbit.RecordFrame(graphics,frame,orbitRenderCpuMs,0);
             if(frame.submitted)frameSeen.store(true,std::memory_order_release);
@@ -3179,6 +3182,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         started=stamp();
         if(sessionTraceEnabled)MarkSession(SessionStage::Submit);
         xr.EndFrame(frame);
+        if(frame.submitted&&frame.tracked&&!frame.captureOnly)orbit.ObserveImmersion(frame.immersionObservation);
         graphics.PresentSpectator(frame.submitted);
         if(rtxTimeline)RtxCpuSpan("XR.EndFrame",frame.input.frameId,started);
         if(startupXrTrace){

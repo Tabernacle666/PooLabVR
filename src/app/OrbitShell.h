@@ -267,8 +267,17 @@ inline constexpr Entry shipCruiseGlass[]={
     {"CONDENSATION",F::ShipCondensationRate,1,12,1,3,Optical,"GOUTTES TOUTE VERRIERE","AU DESSUS DE 110 M","/S"}};
 inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry},{"MOTO",bike,Geometry},{"SHIP MIX",shuttleMix,Overview},{"SHIP AUDIO",shuttleAudio,Overview},{"MATERIALS",shuttleMaterials,Overview},{"SHIP FACTORY",shuttleFactory,Overview},{"SHIP DEV",shipDev,Overview},{"SHIP BEAMS",shipBeams,Optical},{"SHIP CRUISE/GLASS",shipCruiseGlass,Overview}};
 inline constexpr Group hapticGroups[]={{"PRESETS",std::span<const Entry>{},Wave},{"ACTIONS",std::span<const Entry>{},Overview},{"OUTPUT",std::span<const Entry>{},Overview}};
+inline constexpr Entry immersionSteamVR[]={
+    {"WORLD SCALE",F::ImmersionSteamVR,50.f,200.f,1.f,100.f,Optical,"TRACKING / STYLE","50-200% / SET","%"}};
+inline constexpr Entry immersionUnreal[]={
+    {"WORLD TO METERS",F::ImmersionUnreal,50.f,150.f,1.f,100.f,Optical,"TRACKING COMPLET","50-150 / SET",""}};
+inline constexpr Entry immersionDCS[]={
+    {"FORCE IPD",F::ImmersionDCS,45.f,80.f,.5f,0.f,Optical,"ICD / DCS STYLE","45-80 MM / SET","MM"}};
+inline constexpr Entry immersionOpenXR[]={
+    {"WORLD SCALE",F::ImmersionOpenXR,50.f,150.f,.5f,100.f,Optical,"TOOLKIT / STEREO","50-150% / SET","%"}};
+inline constexpr Group immersionGroups[]={{"STEAMVR",immersionSteamVR,Optical},{"UNREAL",immersionUnreal,Optical},{"DCS",immersionDCS,Optical},{"OPENXR",immersionOpenXR,Optical}};
 struct Root {const char* label;std::span<const Group> groups;Visual visual;};
-inline constexpr Root roots[]={{"PERFORMANCE",perfGroups,Dial},{"GRAPHICS",graphicsGroups,Optical},{"WEATHER",weatherGroups,Weather},{"EDITOR",editorGroups,Geometry},{"FAUNE",faunaGroups,Spatial},{"VEHICLES",vehicleGroups,Geometry},{"FLORE",floraGroups,Spatial},{"GAMEPLAY",gameplayGroups,Overview},{"HAPTICS",hapticGroups,Wave}};
+inline constexpr Root roots[]={{"PERFORMANCE",perfGroups,Dial},{"GRAPHICS",graphicsGroups,Optical},{"WEATHER",weatherGroups,Weather},{"EDITOR",editorGroups,Geometry},{"FAUNE",faunaGroups,Spatial},{"VEHICLES",vehicleGroups,Geometry},{"FLORE",floraGroups,Spatial},{"GAMEPLAY",gameplayGroups,Overview},{"HAPTICS",hapticGroups,Wave},{"IMMERSION",immersionGroups,Optical}};
 class Shell {
     unsigned level_{1},root_{},group_{},cursor_{},view_{};
     std::array<unsigned,2> hapticCounts_{};
@@ -308,6 +317,7 @@ public:
         return CurrentRoot().visual;
     }
     unsigned ViewCount()const{
+        if(RootIndex()==9u)return 1u;
         if(const auto* e=CurrentEntry()){
             if(e->feature==F::Mg2PixelError)return 6u;
             if(e->feature==F::ForestAltitudeRatio)return 6u;

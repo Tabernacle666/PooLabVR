@@ -106,15 +106,32 @@ void XR::LocateInput(XRFrame& f,bool pollControllers){
         f.input.focused=physical.focused;
     }
     XrSpaceLocation head{XR_TYPE_SPACE_LOCATION};Xr(xrLocateSpace(viewSpace_,space_,f.displayTime,&head),"head pose");bool headValid=Valid(head.locationFlags);f.headValid=headValid;Pose raw;if(headValid)raw=FromMatrix(Matrix(Convert(head.pose))*rawToStable);
+    // Lock the settings to this XR frame before gameplay consumes tracked poses.
+    // Rebase around the previous physical head to avoid injecting a movement
+    // delta into locomotion, vehicle seats or climbing when the slider changes.
+    const auto desired=viewCount_==2u?requestedImmersion_:ImmersionConfig{};
+    if(headValid){
+        if(desired!=appliedImmersion_){
+            const float oldScale=appliedImmersion_.TrackingScale(),newScale=desired.TrackingScale();
+            const auto pivot=haveStableHead_?lastStableHead_:raw.p;
+            immersionOffset_=Add(immersionOffset_,Scale(pivot,oldScale-newScale));
+            appliedImmersion_=desired;++immersionRevision_;
+            lastPresented_.valid=false;
+        }
+        lastStableHead_=raw.p;haveStableHead_=true;
+        raw.p=MapImmersionPosition(raw.p);
+    }
+    f.immersion=appliedImmersion_;f.immersionRevision=immersionRevision_;
     if(pollControllers){
         for(const auto& info:inputSystem_->PhysicalControls())if(info.type==InputActionType::Pose)for(uint32_t hand=0;hand<HandCount;hand++){
             XrActionStateGetInfo g{XR_TYPE_ACTION_STATE_GET_INFO};g.action=physicalActions_[info.id.value];g.subactionPath=hands_[hand];XrActionStatePose active{XR_TYPE_ACTION_STATE_POSE};Xr(xrGetActionStatePose(session_,&g,&active),"physical pose action");
             XrSpaceVelocity velocity{XR_TYPE_SPACE_VELOCITY};XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};location.next=&velocity;Xr(xrLocateSpace(poseSpaces_[info.id.value][hand],space_,f.displayTime,&location),"physical action pose");
             auto& out=physical.State(info.id);auto& pose=out.pose[hand];pose.tracked=physical.focused&&active.isActive&&Valid(location.locationFlags);out.active[hand]=pose.tracked;inputSystem_->ObservePhysicalActivity(info.id,hand,active.isActive);if(!pose.tracked)continue;
             pose.pose=FromMatrix(Matrix(Convert(location.pose))*rawToStable);
+            pose.pose.p=MapImmersionPosition(pose.pose.p);
             pose.velocity=(velocity.velocityFlags&XR_SPACE_VELOCITY_LINEAR_VALID_BIT)?XMFLOAT3{velocity.linearVelocity.x,velocity.linearVelocity.y,-velocity.linearVelocity.z}:XMFLOAT3{};
             pose.angularVelocity=(velocity.velocityFlags&XR_SPACE_VELOCITY_ANGULAR_VALID_BIT)?XMFLOAT3{-velocity.angularVelocity.x,-velocity.angularVelocity.y,velocity.angularVelocity.z}:XMFLOAT3{};
-            pose.velocity=TransformDirection(pose.velocity,rawToStable);
+            pose.velocity=Scale(TransformDirection(pose.velocity,rawToStable),f.immersion.TrackingScale());
             pose.angularVelocity=TransformDirection(pose.angularVelocity,rawToStable);
         }
         inputSystem_->ResolvePoses(physical,f.input);
@@ -182,6 +199,29 @@ void XR::LocateLate(XRFrame& f,const XRCaptureView* capture){XrViewLocateInfo l{
         const float scale=f.input.sceneUnitsPerMeter;
         tracking=XMMatrixScaling(scale,scale,scale)*tracking;
     }
+    // Keep native views_ untouched: EndFrame and frame reuse must submit the
+    // runtime's original poses. Only renderViews participates in the override.
+    auto renderViews=views_;
+    const bool perceptual=!capture&&!f.headLockedDiagnostic&&viewCount_==2u;
+    if(perceptual){
+        const auto& left=views_[0].pose.position;const auto& right=views_[1].pose.position;
+        const XMFLOAT3 l{left.x,left.y,left.z},r{right.x,right.y,right.z};
+        const auto delta=Sub(r,l);
+        const float nativeMm=1000.f*Length(delta);
+        const float eyeScale=f.immersion.EyeScale(nativeMm);
+        if(nativeMm>0.f&&eyeScale!=1.f){
+            const auto centre=Scale(Add(l,r),.5f),half=Scale(delta,.5f*eyeScale);
+            const auto a=Sub(centre,half),b=Add(centre,half);
+            renderViews[0].pose.position={a.x,a.y,a.z};
+            renderViews[1].pose.position={b.x,b.y,b.z};
+        }
+        const float scale=f.immersion.TrackingScale();
+        if(scale!=1.f||Length(immersionOffset_)>0.f)
+            tracking=XMLoadFloat4x4(&rawToStable_)*XMMatrixScaling(scale,scale,scale)*
+                XMMatrixTranslation(immersionOffset_.x,immersionOffset_.y,immersionOffset_.z)*
+                XMLoadFloat4x4(&trackingToWorld_);
+        f.immersionObservation={f.immersion,nativeMm,0.f,nativeMm,nativeMm>0.f};
+    }
     if(capture){
         // Anchor the capture to eye zero while preserving the runtime's interocular transforms.
         tracking=XMMatrixInverse(nullptr,Matrix(Convert(views_[0].pose)))*Matrix(capture->eye);
@@ -192,11 +232,11 @@ void XR::LocateLate(XRFrame& f,const XRCaptureView* capture){XrViewLocateInfo l{
         // sphere. Translate the rig once, never correct each eye separately.
         XMFLOAT3 center{};
         for(uint32_t i=0;i<viewCount_;++i)
-            center=Add(center,FromMatrix(Matrix(Convert(views_[i].pose))*tracking).p);
+            center=Add(center,FromMatrix(Matrix(Convert(renderViews[i].pose))*tracking).p);
         center=Scale(center,1.f/float(viewCount_));
         float radius=0.f;
         for(uint32_t i=0;i<viewCount_;++i){
-            const auto eye=FromMatrix(Matrix(Convert(views_[i].pose))*tracking).p;
+            const auto eye=FromMatrix(Matrix(Convert(renderViews[i].pose))*tracking).p;
             const auto fov=views_[i].fov;
             const float x=std::max(std::abs(std::tan(fov.angleLeft)),std::abs(std::tan(fov.angleRight)));
             const float y=std::max(std::abs(std::tan(fov.angleDown)),std::abs(std::tan(fov.angleUp)));
@@ -208,7 +248,7 @@ void XR::LocateLate(XRFrame& f,const XRCaptureView* capture){XrViewLocateInfo l{
         tracking=tracking*XMMatrixTranslation(d.x,d.y,d.z);
     }
     for(uint32_t i=0;i<viewCount_;i++){
-        const auto m=capture&&i==0?Matrix(capture->eye):Matrix(Convert(views_[i].pose))*tracking;
+        const auto m=capture&&i==0?Matrix(capture->eye):Matrix(Convert(renderViews[i].pose))*tracking;
         const auto fullFov=capture&&i==0?capture->fov:views_[i].fov;
         f.fov[i]=fullFov;
         // Empty placement selects the existing full-surface Present viewport
@@ -217,13 +257,15 @@ void XR::LocateLate(XRFrame& f,const XRCaptureView* capture){XrViewLocateInfo l{
         const auto pose=FromMatrix(m);
         // Tracking translations include the portal scale. The view basis is
         // rigid and the clip distances use the same scene units as the geometry.
-        const auto camera=!capture&&f.input.sceneUnitsPerMeter!=1.f?Matrix(pose):m;
+        const auto camera=!capture&&(f.input.sceneUnitsPerMeter!=1.f||(perceptual&&f.immersion.TrackingScale()!=1.f))?Matrix(pose):m;
         const auto vp=XMMatrixInverse(nullptr,camera)*
             Projection(f.fov[i],f.input.SceneNearZ(),f.input.SceneFarZ());
         XMStoreFloat4x4(&f.vp[i],vp);
         XMStoreFloat4x4(&f.inverseVP[i],XMMatrixInverse(nullptr,vp));
         f.eyes[i]=pose.p;
     }
+    if(f.immersionObservation.valid)
+        f.immersionObservation.renderedMm=1000.f*Length(Sub(f.eyes[1],f.eyes[0]));
 }
 void XR::EndFrame(const XRFrame& f){
     if(!f.begun)return;
@@ -234,7 +276,8 @@ void XR::EndFrame(const XRFrame& f){
     // poses/FOV/depth range. Never reuse across a tracking/scale discontinuity.
     bool reuse=!fresh&&live&&lastPresented_.valid&&
         lastPresented_.trackingRevision==f.input.trackingRevision&&
-        lastPresented_.sceneUnitsPerMeter==f.input.sceneUnitsPerMeter;
+        lastPresented_.sceneUnitsPerMeter==f.input.sceneUnitsPerMeter&&
+        lastPresented_.immersionRevision==f.immersionRevision;
     if(swapchainsHeld_){
         // Do not ask the compositor to sample an image currently owned by the
         // app. On admission failure retain only a distinct, unwritten pair;
@@ -254,6 +297,8 @@ void XR::EndFrame(const XRFrame& f){
         lastPresented_.trackingRevision=f.input.trackingRevision;
         lastPresented_.farClipMeters=f.input.farClipMeters;
         lastPresented_.sceneUnitsPerMeter=f.input.sceneUnitsPerMeter;
+        lastPresented_.immersionRevision=f.immersionRevision;
+        lastPresented_.immersionTrackingScale=f.headLockedDiagnostic?1.f:f.immersion.TrackingScale();
         lastPresented_.color=f.color;lastPresented_.depth=f.depth;
         // Scripted VIEW-space and screenshot frames never seed live recovery.
         lastPresented_.valid=!f.headLockedDiagnostic&&f.headValid;
@@ -265,10 +310,11 @@ void XR::EndFrame(const XRFrame& f){
     if(fresh||reuse){
         const auto& source=fresh?views_:lastPresented_.views;
         const float farClip=fresh?f.input.farClipMeters:lastPresented_.farClipMeters;
+        const float depthScale=fresh?(f.headLockedDiagnostic?1.f:f.immersion.TrackingScale()):lastPresented_.immersionTrackingScale;
         for(uint32_t i=0;i<viewCount_;++i){
             d[i]={XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR};
             d[i].subImage={depth_,{{0,0},{int32_t(submitWidth_),int32_t(submitHeight_)}},i};
-            d[i].minDepth=0;d[i].maxDepth=1;d[i].nearZ=farClip;d[i].farZ=NearZ;
+            d[i].minDepth=0;d[i].maxDepth=1;d[i].nearZ=farClip/depthScale;d[i].farZ=NearZ/depthScale;
             p[i]={XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};p[i].next=&d[i];
             p[i].pose=source[i].pose;p[i].fov=source[i].fov;
             p[i].subImage={color_,{{0,0},{int32_t(submitWidth_),int32_t(submitHeight_)}},i};

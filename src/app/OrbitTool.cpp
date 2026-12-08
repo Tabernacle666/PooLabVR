@@ -219,6 +219,11 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"forest_fern_density",0.f,4.f,.25f,nullptr,&AtmosphereSettings::fernDensity,true},
     {"forest_random_green",0.f,1.f,.05f,nullptr,&AtmosphereSettings::randomGreen,true},
     {"mg2_pixel_error",1.1f,2.f,.9f,nullptr,&AtmosphereSettings::mg2PixelError,true},
+    {"immersion_steamvr",50.f,200.f,1.f},
+    {"immersion_unreal",50.f,150.f,1.f},
+    {"immersion_dcs",45.f,80.f,.5f},
+    {"immersion_openxr",50.f,150.f,.5f},
+    {"immersion_active",0.f,4.f,1.f},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -297,6 +302,15 @@ XMUINT4 PackOrbitText(std::string_view text){
     return {bits[0],bits[1],bits[2],bits[3]};
 }
 
+bool IsImmersionFeature(OrbitFeature feature){
+    return feature>=OrbitFeature::ImmersionSteamVR&&feature<=OrbitFeature::ImmersionOpenXR;
+}
+unsigned ImmersionIndex(OrbitFeature feature){return uint32_t(feature)-uint32_t(OrbitFeature::ImmersionSteamVR);}
+ImmersionMethod ImmersionMode(OrbitFeature feature){return ImmersionMethod(1u+ImmersionIndex(feature));}
+const char* ImmersionName(ImmersionMethod method){
+    constexpr const char* names[]={"NATIVE","STEAMVR","UNREAL","DCS","OPENXR"};
+    return names[std::min(unsigned(method),4u)];
+}
 bool KnownFeature(OrbitFeature feature){
     return feature!=OrbitFeature::None&&feature<OrbitFeature::Count;
 }
@@ -360,7 +374,7 @@ OrbitProfile::OrbitProfile(const std::wstring& runtimeConfig){
             const auto& setting=Settings[i];
             if(key==setting.key&&(setting.exterior&&!setting.appearance?std::abs(value)>=setting.minimum&&std::abs(value)<=setting.maximum:value>=setting.minimum&&value<=setting.maximum)&&
                (i!=uint32_t(OrbitFeature::DlssScale)-1u||value>0.f)&&
-               (!IsGraphicsChoice(OrbitFeature(i+1u))||std::trunc(value)==value))
+               (!(IsGraphicsChoice(OrbitFeature(i+1u))||OrbitFeature(i+1u)==OrbitFeature::ImmersionActive)||std::trunc(value)==value))
                 {if(liveKey)savedLive_[i]=live_[i]=value;else values_[i]=value;}
         }
     }
@@ -459,7 +473,33 @@ void OrbitProfile::RestoreRendering(Graphics& graphics)const{
     }
 }
 
+std::optional<float> OrbitTool::ImmersionFactory(OrbitFeature feature)const{
+    if(feature==OrbitFeature::ImmersionDCS){
+        if(immersionObserved_.valid)return immersionObserved_.nativeMm;
+        return std::nullopt;
+    }
+    return 100.f;
+}
+std::optional<float> OrbitTool::ImmersionValue(OrbitFeature feature)const{
+    const auto value=immersionLive_[ImmersionIndex(feature)];
+    return value?value:ImmersionFactory(feature);
+}
+ImmersionConfig OrbitTool::Immersion()const noexcept{
+    const auto mode=unsigned(immersionActive_);
+    if(!immersionAvailable_||!mode||mode>4u)return {};
+    const auto& live=immersionLive_[mode-1u];
+    return live?ImmersionConfig{immersionActive_,*live}:ImmersionConfig{};
+}
+void OrbitTool::RestoreImmersion(){
+    immersionActive_=ImmersionMethod::Native;
+    for(unsigned i=0;i<immersionLive_.size();++i)
+        immersionLive_[i]=profile_.Get(OrbitFeature(uint32_t(OrbitFeature::ImmersionSteamVR)+i));
+    const auto mode=profile_.Get(OrbitFeature::ImmersionActive).value_or(0.f);
+    if(mode>=1.f&&mode<=4.f&&std::trunc(mode)==mode&&immersionLive_[unsigned(mode)-1u])
+        immersionActive_=ImmersionMethod(unsigned(mode));
+}
 void OrbitTool::Restore(Graphics& graphics,AtmosphereSettings& atmosphere,bool restoreSettings){
+    if(restoreSettings&&immersionAvailable_)RestoreImmersion();
     if(restoreSettings)profile_.RestoreAtmosphere(atmosphere);
     VehicleInteraction::SetExitMilliseconds(int(std::lround(profile_.Effective(OrbitFeature::ExitVehicle).value_or(float(VehicleInteraction::ExitDefaultMs)))));
     for(uint32_t i=1u;i<uint32_t(OrbitFeature::Count);++i)
@@ -667,7 +707,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     uint32_t count=0,selected=0;
     for(uint32_t i=1;i<uint32_t(OrbitFeature::Count);++i){
         const auto feature=OrbitFeature(i);
-        const bool enabled=feature==OrbitFeature::ForestAltitudeRatio?atmosphere.betaDayNight:IsShuttleTool(feature)?shuttle_!=nullptr:feature==OrbitFeature::ExitVehicle?true:(feature==OrbitFeature::OrganicCrystals||feature==OrbitFeature::OrganicFog||IsPortalFilm(feature))?atmosphere.organicPortalEnabled:(feature==OrbitFeature::ShaderReordering||IsMicroChoice(feature))?true:Definition(feature).vehicle?VehicleSettings(feature)!=nullptr:feature>=OrbitFeature::WeatherRadius?atmosphere.betaDayNight:
+        const bool enabled=feature==OrbitFeature::ImmersionActive?false:IsImmersionFeature(feature)?immersionAvailable_:feature==OrbitFeature::ForestAltitudeRatio?atmosphere.betaDayNight:IsShuttleTool(feature)?shuttle_!=nullptr:feature==OrbitFeature::ExitVehicle?true:(feature==OrbitFeature::OrganicCrystals||feature==OrbitFeature::OrganicFog||IsPortalFilm(feature))?atmosphere.organicPortalEnabled:(feature==OrbitFeature::ShaderReordering||IsMicroChoice(feature))?true:Definition(feature).vehicle?VehicleSettings(feature)!=nullptr:feature>=OrbitFeature::WeatherRadius?atmosphere.betaDayNight:
             Definition(feature).exterior?atmosphere.forestAtmosphere:
             feature==OrbitFeature::FogDensity?atmosphere.radius>0.f:
             feature==OrbitFeature::DlssScale?logo_:IsGraphicsChoice(feature)||
@@ -698,6 +738,18 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     if(display_.selected==OrbitFeature::None)return;
     const auto feature=display_.selected;
     const auto& setting=Definition(feature);
+    if(IsImmersionFeature(feature)){
+        const auto live=ImmersionValue(feature),factory=ImmersionFactory(feature);
+        if(!live||!factory)return;
+        const auto normalize=[&](float x){return std::clamp((x-setting.minimum)/(setting.maximum-setting.minimum),0.f,1.f);};
+        display_.rangeKnown=true;display_.value=*live;
+        display_.liveMark=normalize(*live);display_.factoryMark=normalize(*factory);
+        if(const auto user=UserValue(feature)){
+            display_.userMark=normalize(*user);
+            if(immersionActive_==ImmersionMode(feature)&&std::abs(*live-*user)<=SameStep)display_.setTravel=.17f;
+        }
+        return;
+    }
     if(feature==OrbitFeature::ForestAltitudeRatio){
         const auto i=std::min(shell_.View(),5u);const auto& curve=atmosphere.forestAltitude;
         const auto normalize=[&](float v){return ForestAltitudeCurve::IsAltitude(i)?v/120.f:ForestAltitudeCurve::Encode(v);};
@@ -1034,7 +1086,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         display_.shellRows[i]=PackOrbitText(shell_.Label(first+i));
     display_.shellInfo[0]=PackOrbitText(entry?entry->label:group?group->label:shell_.CurrentRoot().label);
     display_.shellInfo[1]=PackOrbitText(entry?entry->detail:
-        root==0?"MESURES RENDU":root==1?"IMAGE ET GPU":root==2?"MONDE EXTERIEUR":root==4?"MICROFAUNE":root==5?"MECANIQUE":root==6?"FLORE / FPS LIVE":root==7?"COMMANDES JOUEUR":"OBJETS DU MONDE");
+        root==0?"MESURES RENDU":root==1?"IMAGE ET GPU":root==2?"MONDE EXTERIEUR":root==4?"MICROFAUNE":root==5?"MECANIQUE":root==6?"FLORE / FPS LIVE":root==7?"COMMANDES JOUEUR":root==9?"ECHELLE PERCUE":"OBJETS DU MONDE");
     display_.shellInfo[2]=PackOrbitText(entry?entry->hint:
         shell_.Count()==0?"VIDE / GAUCHE":shell_.Level()==1?"DROITE POUR ENTRER":"GAUCHE / DROITE");
     display_.shellInfo[3]=PackOrbitText(entry?"NON CONNECTE":"");
@@ -1045,6 +1097,22 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     };
     auto line=[&](unsigned row,std::string text){display_.shellRight[row]=PackOrbitText(text);};
     const std::string_view category=group?group->label:"";
+    if(root==9u){
+        line(0,std::string("ACT ")+ImmersionName(immersionObserved_.valid?immersionObserved_.applied.method:ImmersionMethod::Native));
+        if(connected&&IsImmersionFeature(feature)){
+            const auto factory=ImmersionFactory(feature),user=UserValue(feature);
+            const int digits=Definition(feature).step<1.f?1:0;
+            line(1,"F "+(factory?fmt(*factory,digits):"-")+" U "+(user?fmt(*user,digits):"-"));
+            line(2,immersionObserved_.valid?"IPD "+fmt(immersionObserved_.nativeMm,1)+" MM":"IPD EN ATTENTE");
+            line(3,immersionObserved_.valid?"RND "+fmt(immersionObserved_.renderedMm,1)+" MM":"RND EN ATTENTE");
+            const auto live=ImmersionValue(feature);
+            display_.shellInfo[3]=PackOrbitText(live?fmt(*live,digits)+(*entry->unit?std::string(" ")+entry->unit:""):"NATIVE EN ATTENTE");
+            return;
+        }
+        line(1,immersionAvailable_?"SET + SAVE":"STEREO REQUIS");
+        line(2,"SET - FACTORY");
+        return;
+    }
     if(mg2Review_&&category=="MG2"&&shell_.View()==0u){
         // Existing fixed-size text payload; dedicated shader layout, no
         // texture upload or new draw call. Other AUX screens unchanged.
@@ -1302,6 +1370,19 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
             const int count=std::abs(steps_)-(snapDirection_==direction?1:0);
             snapDirection_=0;
             if(!count)break;
+            if(IsImmersionFeature(feature)){
+                const auto live=ImmersionValue(feature);
+                if(!live||!ImmersionFactory(feature))break;
+                const auto& setting=Definition(feature);
+                const float target=std::clamp(*live+float(direction*count)*setting.step,setting.minimum,setting.maximum);
+                float next=target;
+                if(const auto factory=ImmersionFactory(feature);factory&&Crossed(*live,target,*factory))next=*factory;
+                if(const auto user=UserValue(feature);user&&Crossed(*live,target,*user)&&std::abs(*user-*live)<=std::abs(next-*live))next=*user;
+                if(next!=target)snapDirection_=direction;
+                immersionLive_[ImmersionIndex(feature)]=next;
+                immersionActive_=ImmersionMode(feature);
+                break;
+            }
             if(feature==OrbitFeature::ForestAltitudeRatio){
                 const unsigned i=std::min(shell_.View(),5u);
                 auto& curve=atmosphere.forestAltitude;
@@ -1421,6 +1502,24 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
         case OrbitControl::Set:{
             if(feature==OrbitFeature::None)break;
             display_.lastTouched=feature;
+            if(IsImmersionFeature(feature)){
+                if(steps_<0){
+                    immersionLive_[ImmersionIndex(feature)].reset();
+                    immersionActive_=ImmersionMethod::Native;
+                    saved=profile_.Set(feature,std::nullopt);
+                    saved=profile_.Set(OrbitFeature::ImmersionActive,0.f)&&saved;
+                }else if(const auto live=ImmersionValue(feature);live&&ImmersionFactory(feature)){
+                    const auto& setting=Definition(feature);
+                    const float value=std::clamp(*live,setting.minimum,setting.maximum);
+                    immersionLive_[ImmersionIndex(feature)]=value;
+                    immersionActive_=ImmersionMode(feature);
+                    saved=profile_.Set(feature,value);
+                    saved=profile_.Set(OrbitFeature::ImmersionActive,float(unsigned(immersionActive_)))&&saved;
+                }
+                // Save only on explicit S, not while moving the slider.
+                saved=profile_.Flush()&&saved;
+                break;
+            }
             if(feature==OrbitFeature::ForestAltitudeRatio){
                 const unsigned i=std::min(shell_.View(),5u);auto& curve=atmosphere.forestAltitude;
                 const auto key=OrbitFeature(uint32_t(feature)+i);

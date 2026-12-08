@@ -1166,7 +1166,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     void RegisterDomain(std::shared_ptr<GpuDomain> domain);
     bool UnregisterDomain(GpuWorldDomain id);
     void DetachStream(GpuStream& stream);
-    double sceneTimeOrigin{};bool sceneTimeOriginValid{};XrTime lastDisplayTime{};uint64_t lastTrackingRevision{},rootHash{},abiHash{};
+    double sceneTimeOrigin{};bool sceneTimeOriginValid{};XrTime lastDisplayTime{};uint64_t lastTrackingRevision{},lastImmersionRevision{},rootHash{},abiHash{};
     struct CacheHeader {uint64_t magic{0x32314f535052564cull};uint32_t schema{2},vendor{},device{},subsystem{},revision{};uint32_t driverHigh{},driverLow{},reserved{};uint64_t root{},abi{};};CacheHeader cacheIdentity{};bool persistentCache{};
     D3D12_CPU_DESCRIPTOR_HANDLE Cpu(UINT index);
     D3D12_GPU_DESCRIPTOR_HANDLE Gpu(UINT index);

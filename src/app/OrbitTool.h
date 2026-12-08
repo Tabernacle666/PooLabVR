@@ -1,5 +1,6 @@
 #pragma once
 #include "PhosphorOrbit.h"
+#include "Immersion.h"
 #include "OrbitShell.h"
 #include "HapticLibrary.h"
 #include "BigRedTuning.h"
@@ -43,6 +44,13 @@ class ShuttlePilot;
 class OrbitTool {
     OrbitProfile& profile_;
     OrbitDisplay display_;
+    bool immersionAvailable_{};
+    ImmersionMethod immersionActive_{ImmersionMethod::Native};
+    std::array<std::optional<float>,4> immersionLive_{};
+    ImmersionObservation immersionObserved_{};
+    std::optional<float> ImmersionFactory(OrbitFeature)const;
+    std::optional<float> ImmersionValue(OrbitFeature)const;
+    void RestoreImmersion();
     OrbitPreview::Shell shell_;
     HapticLibrary haptics_;
     std::bitset<HapticActions.size()> hapticEvents_{};
@@ -128,6 +136,9 @@ public:
     void SetBikeTelemetry(VehicleLab::BigRedTelemetry state){bikeTelemetry_=state;}
     void SetFloraStatus(unsigned state,bool applied){floraStatus_=state;if(applied)historyMark_=true;}
     void Restore(Graphics&,AtmosphereSettings&,bool restoreSettings=true);
+    void EnableImmersion(bool enabled){immersionAvailable_=enabled;}
+    ImmersionConfig Immersion()const noexcept;
+    void ObserveImmersion(const ImmersionObservation& value){if(value.valid)immersionObserved_=value;}
     bool ReadInput(const FrameInput&);
     void SetBuilding(BuildingSession*);
     void ClearBuildingContext();

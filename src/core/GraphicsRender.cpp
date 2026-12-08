@@ -366,10 +366,10 @@ float Halton(uint32_t index,uint32_t base){
         }
         // Native geometry is always OASIS; nativeSphere is fixed to zero.
         // Track actual OpenXR pose discontinuities without a removed LOD handoff.
-        const bool trackingChanged=xr.input.trackingRevision!=lastTrackingRevision;
+        const bool trackingChanged=xr.input.trackingRevision!=lastTrackingRevision||xr.immersionRevision!=lastImmersionRevision;
         const bool displayGap=lastDisplayTime&&xr.displayTime-lastDisplayTime>xr.displayPeriod*2;
         if(trackingChanged||displayGap)historyReady=false;
-        lastTrackingRevision=xr.input.trackingRevision;
+        lastTrackingRevision=xr.input.trackingRevision;lastImmersionRevision=xr.immersionRevision;
         lastDisplayTime=xr.displayTime;
 
         const bool dlssUsable=dlss.available&&MsaaSamples==1u&&xr.viewCount==2u&&
