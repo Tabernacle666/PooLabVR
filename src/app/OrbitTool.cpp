@@ -225,6 +225,7 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"immersion_openxr",50.f,150.f,.5f},
     {"immersion_active",0.f,4.f,1.f},
     {"grass_foot_scale",.5f,4.f,.25f,nullptr,&AtmosphereSettings::grassFootScale,true},
+    {"human_ghosts",0.f,1.f,1.f},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -708,7 +709,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     uint32_t count=0,selected=0;
     for(uint32_t i=1;i<uint32_t(OrbitFeature::Count);++i){
         const auto feature=OrbitFeature(i);
-        const bool enabled=feature==OrbitFeature::ImmersionActive?false:IsImmersionFeature(feature)?immersionAvailable_:feature==OrbitFeature::ForestAltitudeRatio?atmosphere.betaDayNight:IsShuttleTool(feature)?shuttle_!=nullptr:feature==OrbitFeature::ExitVehicle?true:(feature==OrbitFeature::OrganicCrystals||feature==OrbitFeature::OrganicFog||IsPortalFilm(feature))?atmosphere.organicPortalEnabled:(feature==OrbitFeature::ShaderReordering||IsMicroChoice(feature))?true:Definition(feature).vehicle?VehicleSettings(feature)!=nullptr:feature>=OrbitFeature::WeatherRadius?atmosphere.betaDayNight:
+        const bool enabled=feature==OrbitFeature::HumanGhosts?atmosphere.betaDayNight:feature==OrbitFeature::ImmersionActive?false:IsImmersionFeature(feature)?immersionAvailable_:feature==OrbitFeature::ForestAltitudeRatio?atmosphere.betaDayNight:IsShuttleTool(feature)?shuttle_!=nullptr:feature==OrbitFeature::ExitVehicle?true:(feature==OrbitFeature::OrganicCrystals||feature==OrbitFeature::OrganicFog||IsPortalFilm(feature))?atmosphere.organicPortalEnabled:(feature==OrbitFeature::ShaderReordering||IsMicroChoice(feature))?true:Definition(feature).vehicle?VehicleSettings(feature)!=nullptr:feature>=OrbitFeature::WeatherRadius?atmosphere.betaDayNight:
             Definition(feature).exterior?atmosphere.forestAtmosphere:
             feature==OrbitFeature::FogDensity?atmosphere.radius>0.f:
             feature==OrbitFeature::DlssScale?logo_:IsGraphicsChoice(feature)||
@@ -739,6 +740,12 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     if(display_.selected==OrbitFeature::None)return;
     const auto feature=display_.selected;
     const auto& setting=Definition(feature);
+    if(feature==OrbitFeature::HumanGhosts){
+        const bool on=profile_.Effective(feature).value_or(0.f)>.5f;
+        display_.value=display_.liveMark=on?1.f:0.f;display_.rangeKnown=true;
+        display_.graphicsText[0]=PackOrbitText(on?"ENABLE":"DISABLE");
+        return;
+    }
     if(IsImmersionFeature(feature)){
         const auto live=ImmersionValue(feature),factory=ImmersionFactory(feature);
         if(!live||!factory)return;
@@ -1317,7 +1324,9 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         return;
     }
     const auto& setting=Definition(feature);
-    if(feature==OrbitFeature::ForestAltitudeRatio){
+    if(feature==OrbitFeature::HumanGhosts){
+        display_.shellInfo[3]=display_.graphicsText[0];
+    }else if(feature==OrbitFeature::ForestAltitudeRatio){
         constexpr const char* names[]={"P1 R","P2 ALT","P2 R","P3 ALT","P3 R","P4 R"};
         display_.shellInfo[3]=PackOrbitText(std::string(names[std::min(shell_.View(),5u)])+" "+fmt(display_.value,0)+" M");
     }else if(feature==OrbitFeature::Mg2PixelError){
@@ -1371,6 +1380,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
             const int count=std::abs(steps_)-(snapDirection_==direction?1:0);
             snapDirection_=0;
             if(!count)break;
+            if(feature==OrbitFeature::HumanGhosts){profile_.Remember(feature,direction>0?1.f:0.f,true);break;}
             if(IsImmersionFeature(feature)){
                 const auto live=ImmersionValue(feature);
                 if(!live||!ImmersionFactory(feature))break;
@@ -1503,6 +1513,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
         case OrbitControl::Set:{
             if(feature==OrbitFeature::None)break;
             display_.lastTouched=feature;
+            if(feature==OrbitFeature::HumanGhosts){const float v=steps_<0?0.f:profile_.Effective(feature).value_or(0.f);profile_.Remember(feature,v,true);saved=profile_.Set(feature,v);break;}
             if(IsImmersionFeature(feature)){
                 if(steps_<0){
                     immersionLive_[ImmersionIndex(feature)].reset();

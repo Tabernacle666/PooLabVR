@@ -15,6 +15,8 @@ class BuildingCampus {
     WorldRegistry* world_{};
     bool benchCampusEnabled_{true};
     bool forestReception_{};
+    GhostAssets ghostAssets_;
+    GhostClock ghostClock_;
     BuildingSession* walking_{};
     // V03: nominal eye-height point of the simulated collision body, not the HMD.
     std::optional<XMFLOAT3> vrBodyReference_;
@@ -151,6 +153,7 @@ public:
         return true;
     }
     void SetBenchmarkCampus(WorldRegistry& world,bool enabled){
+        if(!enabled){for(auto& letter:letters_)letter->TickGhosts(world,ghostAssets_,{},0.,0.,false,false);ghostClock_.Stop();}
         world.SetBenchmarkCampus(enabled);benchCampusEnabled_=enabled;
         if(!enabled)EndLaser();
     }
@@ -342,6 +345,16 @@ public:
             if(letter->Dispersed())letter->InstallAviationMast(scene,world);
         }
         UpdateLights();
+    }
+    void InstallGhostAssets(SceneData& scene){ghostAssets_.Install(scene);}
+    bool TickGhosts(WorldRegistry& world,XMFLOAT3 head,bool enabled,bool night,const std::filesystem::path& clockPath){
+        enabled=enabled&&benchCampusEnabled_&&!forestReception_&&ghostAssets_.Valid();
+        const bool changed=enabled!=ghostClock_.Active();
+        if(!enabled){if(changed){for(auto& letter:letters_)letter->TickGhosts(world,ghostAssets_,head,0.,0.,false,false);ghostClock_.Stop();UpdateLights();}return changed;}
+        const auto [now,age]=ghostClock_.Sample(clockPath);
+        for(auto& letter:letters_)letter->TickGhosts(world,ghostAssets_,head,now,age,night,true);
+        if(changed)UpdateLights();
+        return changed;
     }
     void InstallMg2Survey(SceneData& scene,WorldRegistry& world,XMFLOAT3 anchor)const{
         // One shared cube, two shared materials, two objects per marker.

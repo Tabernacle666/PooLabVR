@@ -2,6 +2,7 @@
 #include "building/BuildingPlan.h"
 #include "Assets.h"
 #include "WorldRegistry.h"
+#include "GhostWorkers.h"
 #include <future>
 #include <memory>
 #include <deque>
@@ -120,6 +121,8 @@ class BuildingSession {
         std::vector<HeroPlacement> hall;
     };
     std::vector<SectorHeroRecipe> heroRecipes_;
+    GhostWorkers ghosts_;
+    uint64_t ghostGeometryRevision_{UINT64_MAX};
     SectorHeroRecipe BuildHeroRecipe(const Buildings::Sector&)const;
     std::optional<Point> roomDecorViewer_;
     uint64_t roomDecorRevision_{};
@@ -162,6 +165,7 @@ public:
     BuildingSession(const std::filesystem::path& profile,std::filesystem::path save);
     void Install(SceneData&,WorldRegistry&,uint32_t carpetNormal,const Mg2Worktop* worktop=nullptr,const Mg2ArchitecturalPalette* pbr=nullptr,bool mg2Review=false);
     void StreamWorktops(WorldRegistry&,XMFLOAT3 head);
+    void TickGhosts(WorldRegistry&,const GhostAssets&,XMFLOAT3 head,double now,double age,bool night,bool enabled);
     XMFLOAT3 AviationBeaconPosition()const;
     void InstallAviationMast(SceneData&,WorldRegistry&)const;
     // Resolved static routes grouped by their existing room-residency owner.

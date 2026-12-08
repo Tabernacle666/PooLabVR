@@ -7,6 +7,11 @@
 #define OASIS_RESOURCE_ABI_VERSION    7u
 
 #define OASIS_INSTANCE_BUILDING (1u << 18u)
+#define OASIS_INSTANCE_GHOST_PROXY (1u << 17u)
+#define OASIS_INSTANCE_GHOST_VISIBLE (1u << 19u)
+#define OASIS_RAY_GHOST_PROXY 32u
+#define OASIS_RAY_GHOST_VISIBLE 64u
+#define OASIS_LIGHT_GHOST_OCCLUSION 16u
 #define OASIS_INSTANCE_FOREST (1u << 20u)
 // A positive geometric contract, independent of campus/forest ownership.
 #define OASIS_INSTANCE_UNIT_BOX (1u << 21u)

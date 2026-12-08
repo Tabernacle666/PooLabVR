@@ -1025,6 +1025,70 @@ BuildingSession::SectorHeroRecipe BuildingSession::BuildHeroRecipe(const Buildin
     return result;
 }
 
+void BuildingSession::TickGhosts(WorldRegistry& world,const GhostAssets& assets,XMFLOAT3 head,double now,double age,bool night,bool enabled){
+    if(!enabled||!assets.Valid()){ghosts_.Disable(world);return;}
+    if(ghostGeometryRevision_!=geometryRevision_){
+        std::vector<GhostDesk> desks;std::vector<GhostMeeting> meetings;
+        std::vector<GhostToilet> toilets;std::vector<XMFLOAT3> basement;
+        for(const auto& sector:sectors_){
+            const int level=sector->level;if(level<0)continue;
+            const float floor=definition_.Elevation(level);
+            for(const auto& mount:sector->mounts){
+                const auto& b=mount.support;
+                const auto room=std::find_if(sector->rooms.begin(),sector->rooms.end(),[&](const auto& r){return r.id==mount.room;});
+                if(room==sector->rooms.end())continue;
+                const float x=(b.left+b.right)*.5f,z=(b.front+b.back)*.5f;
+                if(mount.surface==Buildings::MountSurface::OfficeDesktop){
+                    const float side=worktop_&&worktop_->screenSideZ<0.f?-1.f:1.f;
+                    float chairX=x,chairZ=z-side*.78f;
+                    if(size_t(level+1)<heroRecipes_.size()){
+                        const auto& recipes=heroRecipes_[size_t(level+1)].rooms;
+                        if(const auto it=recipes.find(mount.room);it!=recipes.end()){
+                            float best=std::numeric_limits<float>::max();
+                            for(const auto& h:it->second.placements)if(h.kind==Mg2Worktop::OfficeChair){
+                                const float distance=std::hypot((h.position.x-x)*definition_.xScale,h.position.z-z);
+                                if(distance<best){best=distance;chairX=h.position.x;chairZ=h.position.z;}
+                            }
+                        }
+                    }
+                    const auto look=PlaceDirection({0,0,side});
+                    const auto& r=room->bounds;
+                    const float windowZ=r.front<=.65f?r.front+.60f:r.back-.60f;
+                    const auto windowLook=PlaceDirection({0,0,r.front<=.65f?-1.f:1.f});
+                    desks.push_back({mount.host,level,Scene({chairX,floor,chairZ}),Scene({(r.left+r.right)*.5f,floor,windowZ}),std::atan2(look.x,look.z),std::atan2(windowLook.x,windowLook.z)});
+                }else if(mount.surface==Buildings::MountSurface::MeetingTable){
+                    GhostMeeting m{};m.id=mount.host;
+                    // Canonical Furnish meeting stools, mirrored around table.
+                    for(float side:{-1.f,1.f})for(int i=-1;i<=1;++i){
+                        const auto dir=PlaceDirection({0,0,-side});
+                        m.seats.push_back({Scene({x+.66f*float(i),floor,z+side*.81f}),std::atan2(dir.x,dir.z)});
+                    }
+                    meetings.push_back(std::move(m));
+                }
+            }
+            // The old sanitary fixtures are not generated in Legacy. Reserve
+            // their semantic footprints only, without restoring architecture.
+            for(unsigned wing=0;wing<2;++wing)if(Buildings::BathroomFitsGlyph(definition_,level,wing)){
+                const auto b=Buildings::BathroomBounds(definition_,wing);
+                if(b.right>b.left&&b.back>b.front)
+                    toilets.push_back({level,wing,Scene({(b.left+b.right)*.5f,floor,(b.front+b.back)*.5f})});
+            }
+        }
+        if(const auto* lower=plan_.At(-1))for(const auto& r:lower->rooms){
+            const auto& b=r.bounds;
+            for(float z=b.front+.45f;z<b.back-.35f;z+=.85f)
+                for(float x=b.left+.45f/definition_.xScale;x<b.right-.35f/definition_.xScale;x+=.85f/definition_.xScale)
+                    basement.push_back(Scene({x,definition_.Elevation(-1),z}));
+        }
+        if(basement.empty())basement.push_back(Scene({definition_.width*.5f,definition_.Elevation(-1),definition_.depth*.5f}));
+        ghosts_.SetAnchors(world,definition_.id,std::move(desks),std::move(meetings),std::move(toilets),std::move(basement));
+        ghostGeometryRevision_=geometryRevision_;
+    }
+    const auto p=Local(head);
+    const bool near=p.x>=-3.f/definition_.xScale&&p.x<=definition_.width+3.f/definition_.xScale&&p.z>=-3.f&&p.z<=definition_.depth+3.f&&p.y>=definition_.Elevation(-1)-3.f&&p.y<=definition_.height+3.f;
+    ghosts_.Tick(world,assets,head,near,now,age,night);
+}
+
 void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
     if(!worktop_)return;
     const auto view=Local(head);
@@ -1659,6 +1723,7 @@ void BuildingSession::AppendLights(std::vector<SceneLight>& lights,uint32_t beac
             light.radius*=1.45f;
         }
         light.flags=BuildingLightFlag;
+        if(ghosts_.AffectsLight(light.position,light.direction,PlacementYaw(),light.outerCos))light.flags|=OASIS_LIGHT_GHOST_OCCLUSION;
         // Room-light GPU contract: innerCos is yaw for BuildingLightFlag only.
         light.innerCos=PlacementYaw();
         light.id=0x71000000u+((uint32_t(definition_.id)&0xfffu)<<12u)+

@@ -582,7 +582,21 @@ float Visibility(float3 p,float3 n,Light light,uint index,uint opticalSample=Opt
                   float2 screen=float2(0,0),uint view=0xffffffffu,bool opaqueReceiver=false,float receiverDepth=0.f) {
     // Derivatives are evaluated by the caller; helpers have no color output.
     if(IsHelperLane())return 1.f;
-    if(!((uint)light.parameters.z&1))return 1;
+    if(!((uint)light.parameters.z&1)){
+        // Room lamps deliberately have no static shadow atlas. Only a room
+        // touched by a human proxy receives this cheap, opaque-only query.
+        if(((uint)light.parameters.z&OASIS_LIGHT_GHOST_OCCLUSION)==0u||RayInstanceCount==0u)return 1.f;
+        RayDesc ghostRay;ghostRay.Origin=p+n*.012f;
+        const float3 delta=light.positionRadius.xyz-ghostRay.Origin;
+        const float reach=length(delta);
+        if(reach<=.03f)return 1.f;
+        ghostRay.Direction=delta/reach;ghostRay.TMin=.012f;ghostRay.TMax=reach-.012f;
+        RaytracingAccelerationStructure ghostScene=ResourceDescriptorHeap[TLAS];
+        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH|RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> ghostQuery;
+        ghostQuery.TraceRayInline(ghostScene,RAY_FLAG_NONE,OASIS_RAY_GHOST_PROXY,ghostRay);
+        while(ghostQuery.Proceed()){}
+        return ghostQuery.CommittedStatus()==COMMITTED_TRIANGLE_HIT?.22f:1.f;
+    }
     bool directional=((uint)light.parameters.z&2)!=0;float3 direction=directional?-light.directionOuter.xyz:light.positionRadius.xyz-p;float distance=directional?timing.y:length(direction);
     int slot=(int)light.parameters.y;
     const bool sun=HasGlobalSun&&index==LightCount&&slot<0;
@@ -632,7 +646,7 @@ float Visibility(float3 p,float3 n,Light light,uint index,uint opticalSample=Opt
     }
     if(sun)OpticalCount(opticalSample,2u);
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    q.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(rayMask,useCut),ray);
+    q.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(rayMask,useCut)|OASIS_RAY_GHOST_PROXY,ray);
     float transmission=1.f;
     while(q.Proceed()){
         if(q.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;
@@ -676,7 +690,7 @@ float MicroVisibility(float3 p,float3 geometricNormal,Light source,float3 l,floa
     RaytracingAccelerationStructure scene=ResourceDescriptorHeap[TLAS];
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH|RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
     OpticalCount(sampleIndex,39u);
-    q.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(3u,useCut),ray);
+    q.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(3u,useCut)|OASIS_RAY_GHOST_PROXY,ray);
     float transmission=1.f;
     while(q.Proceed()){
         if(q.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;

@@ -153,7 +153,7 @@ namespace OASIS {
             // Same early rejection as camera visibility in compute.hlsl,
             // including the alpha-blend flag added by ConvertObject and
             // the inactive flag added by LoadInstanceImpl.
-            if(!object.enabled||(object.flags&(16u|64u|128u))||surface.extra.y==2u)
+            if(!object.enabled||(object.flags&(16u|64u|128u|OASIS_INSTANCE_GHOST_PROXY))||surface.extra.y==2u)
                 return NotOpaque;
             if(object.flags&(ShuttleCrt|ShuttleSpeedDust|SolarWorldVisual))
                 return StrictOrder;

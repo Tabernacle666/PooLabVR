@@ -653,7 +653,9 @@ GpuInstance LoadInstance(uint globalIndex){
 // Camera indirect commands must consume that same selected range.
 GpuInstance LoadCameraInstance(uint globalIndex){
     StructuredBuffer<uint> selectedMeshes=ResourceDescriptorHeap[HotMeshes];
-    return LoadInstanceImpl(globalIndex,true,selectedMeshes[globalIndex]);
+    GpuInstance instance=LoadInstanceImpl(globalIndex,true,selectedMeshes[globalIndex]);
+    if((instance.flags&OASIS_INSTANCE_GHOST_PROXY)!=0u)instance.flags|=64u;
+    return instance;
 }
 
 struct SkinVertex {uint4 joints;uint4 joints1;float4 weights;float4 weights1;};

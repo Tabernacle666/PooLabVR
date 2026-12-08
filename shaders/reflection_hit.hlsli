@@ -178,7 +178,7 @@ float4 TraceReflectionIncident(RayDesc ray,bool useCut,float pixelWidth,float co
     OpticalCount(opticalSample,5u);
     RaytracingAccelerationStructure scene=ResourceDescriptorHeap[TLAS];
     RayQuery<RAY_FLAG_NONE> query;
-    query.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(7u,useCut),ray);
+    query.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(7u,useCut)|OASIS_RAY_GHOST_VISIBLE,ray);
     while(query.Proceed()){
         if(query.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;
         const uint rayIndex=query.CandidateInstanceID();

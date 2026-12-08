@@ -117,7 +117,7 @@ void Graphics::SetBuildingRevision(uint64_t revision,std::span<const SceneLight>
         if(impl_->buildingLights.size()!=lights.size()||
            !std::equal(impl_->buildingLights.begin(),impl_->buildingLights.end(),
               lights.begin(),[](const SceneLight& a,const SceneLight& b){
-                  return a.power==b.power;
+                  return a.power==b.power&&a.flags==b.flags;
               }))
             impl_->buildingLights.assign(lights.begin(),lights.end());
         return;

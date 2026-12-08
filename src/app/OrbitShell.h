@@ -209,7 +209,8 @@ inline constexpr Entry grass[]={
     {"TAILLE PIED",F::GrassFootScale,50.f,400.f,25.f,100.f,Spatial,"COUVERTURE VERTE","REGLAGE LIVE","%"}};
 inline constexpr Group floraGroups[]={{"FORET",forest,Spatial},{"VEGETATION",vegetation,Spatial},{"SOL",std::span<const Entry>{},Optical},{"PORTAIL",portal,Optical},{"FOUGERE",ferns,Spatial},{"HERBE",grass,Spatial}};
 inline constexpr Group editorGroups[]={{"INSPECT",inspect,Geometry},{"TRANSFORM",transform,Geometry},{"MATERIAL",material,Optical},{"BUILDING",building,Geometry},{"PLASTER",plaster,Geometry}};
-inline constexpr Group faunaGroups[]={{"MOUCHE",flies,Spatial},{"LUCIOLE",firefly,Optical}};
+inline constexpr Entry humanGhosts[]={{"PRESENCE",F::HumanGhosts,0.f,1.f,1.f,0.f,Spatial,"TRAVAILLEURS FANTOMES","ENABLE / DISABLE",""}};
+inline constexpr Group faunaGroups[]={{"MOUCHE",flies,Spatial},{"LUCIOLE",firefly,Optical},{"HUMAIN",humanGhosts,Spatial}};
 inline constexpr Entry shuttleMix[]={
     {"JET MIN",F::ShuttleJetMin,0,100,5,10,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"},
     {"JET MAX",F::ShuttleJetMax,0,100,5,72,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"},
