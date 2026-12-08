@@ -4,11 +4,21 @@
 #include "GpuSceneCache.h"
 #include "../app/AppSession.h"
 #include <cstddef>
+#include <climits>
 #include <iterator>
 #define CGLTF_IMPLEMENTATION
 #include <cgltf.h>
 #include <ktx.h>
 #include <wincodec.h>
+// Use the already pinned OMM stb dependency for photographic PNG/JPEG only.
+// Internal linkage prevents conflicts with other libraries using stb.
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_PNG
+#define STBI_NO_STDIO
+#define STBI_NO_SIMD
+#include <stb_image.h>
 #include <wrl/client.h>
 #include <filesystem>
 #include <fstream>
@@ -276,6 +286,28 @@ TextureData TryLoadOverrideTexture(const std::filesystem::path& path,TextureUse 
     return DecodeWicTexture(bytes,use,4096u);
 }
 TextureData LoadTexture(const std::wstring& path,TextureUse use){return DecodeTexture(ReadBytes(path),use);}
+TextureData LoadPhotographicTexture(const std::wstring& path,TextureUse use){
+    const auto bytes=ReadBytes(path);
+    const auto fail=[&](const char* reason){
+        const auto message=std::string("Forest photograph decode: ")+Utf8(path)+" ("+reason+")";
+        AssetFail(message.c_str());
+    };
+    if(bytes.empty()||bytes.size()>size_t(INT_MAX))fail("invalid file size");
+    int w=0,h=0,channels=0;
+    const auto* data=reinterpret_cast<const stbi_uc*>(bytes.data());
+    if(!stbi_info_from_memory(data,int(bytes.size()),&w,&h,&channels))
+        fail(stbi_failure_reason()?stbi_failure_reason():"invalid PNG/JPEG");
+    if(w<=0||h<=0||w>4096||h>4096)fail("invalid photo dimensions");
+    auto* decoded=stbi_load_from_memory(data,int(bytes.size()),&w,&h,&channels,4);
+    if(!decoded)fail(stbi_failure_reason()?stbi_failure_reason():"invalid pixel data");
+    struct PhotoGuard {stbi_uc* p;~PhotoGuard(){stbi_image_free(p);}} guard{decoded};
+    TextureData result{};
+    result.width=uint32_t(w);result.height=uint32_t(h);
+    result.normal=use==TextureUse::Normal;
+    result.format=use==TextureUse::Color?DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:DXGI_FORMAT_R8G8B8A8_UNORM;
+    Mipmaps(result,std::vector<uint8_t>(decoded,decoded+size_t(w)*size_t(h)*4u),use);
+    return result;
+}
 TextureData LoadKTX2(const std::wstring& path,bool normal){return LoadTexture(path,normal?TextureUse::Normal:TextureUse::Color);}
 static std::vector<std::byte> ImageBytes(const cgltf_image& image,const std::filesystem::path& folder) {
     if(image.buffer_view) { auto& v=*image.buffer_view;auto* p=static_cast<const std::byte*>(v.buffer->data)+v.offset;return {p,p+v.size}; }

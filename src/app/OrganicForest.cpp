@@ -458,7 +458,7 @@ XMFLOAT3 BushyPigment(unsigned blade,float along){
     return Lerp(color,colors[3],transition(u,.90f));
 }
 TextureData ForestPhoto(const wchar_t* name,TextureUse use){
-    auto image=LoadTexture(AssetPath(L"forest-materials/")+name,use);
+    auto image=LoadPhotographicTexture(AssetPath(L"forest-materials/")+name,use);
     if(!image.width||!image.height||!image.mips)Fail("Forest photographic texture unavailable");
     return image;
 }

@@ -435,7 +435,7 @@ add_library(Core STATIC
 target_sources(Core PRIVATE src/core/GraphicsMg2Forest.cpp src/core/Mg2Pages.cpp src/core/GraphicsFoliageOmm.cpp src/forest/ForestCatalog.cpp src/forest/ForestCuts.cpp src/forest/ForestAcceleration.cpp src/forest/ForestPtlas.cpp src/forest/ForestGpu.cpp)
 target_compile_definitions(Core PRIVATE OASIS_AGILITY_SDK=${_agility_sdk}
     OASIS_MG2_PREVIEW=$<BOOL:${OASIS_MG2_PREVIEW}>)
-target_include_directories(Core PRIVATE "${meshoptimizer_SOURCE_DIR}/demo" "${nvapi_SOURCE_DIR}")
+target_include_directories(Core PRIVATE "${meshoptimizer_SOURCE_DIR}/demo" "${nvapi_SOURCE_DIR}" "${omm_baker_SOURCE_DIR}/external/stb")
 target_link_libraries(Core PRIVATE omm-lib meshoptimizer "${nvapi_SOURCE_DIR}/amd64/nvapi64.lib")
 target_include_directories(Core BEFORE PUBLIC "${AGILITY_INCLUDE}")
 target_include_directories(Core PUBLIC src/core "${CMAKE_CURRENT_BINARY_DIR}/generated" PRIVATE "${cgltf_SOURCE_DIR}" "${ngx_SOURCE_DIR}/include")
@@ -484,7 +484,7 @@ set(OASIS_RUNTIME_STAGE_COMMANDS
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/materials/bindings.json"
         "$<TARGET_FILE_DIR:OASIS>/materials"
     COMMAND ${CMAKE_COMMAND}
-        "-DCACHE_ROOT=${CMAKE_CURRENT_BINARY_DIR}/forest-photos-v1"
+        "-DCACHE_ROOT=${CMAKE_CURRENT_BINARY_DIR}/forest-photos-v2"
         "-DTARGET_ROOT=$<TARGET_FILE_DIR:OASIS>/forest-materials"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/stage_forest_materials.cmake"
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/buildings" "$<TARGET_FILE_DIR:OASIS>/buildings"

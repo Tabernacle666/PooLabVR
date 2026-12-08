@@ -159,6 +159,7 @@ TextureData LoadKTX2(const std::wstring&,bool);
 TextureData DecodeTexture(std::span<const std::byte>,TextureUse);
 TextureData TryLoadOverrideTexture(const std::filesystem::path&,TextureUse);
 TextureData LoadTexture(const std::wstring&,TextureUse);
+TextureData LoadPhotographicTexture(const std::wstring&,TextureUse);
 SceneData LoadSceneGLTF(const std::wstring&,bool keepMeshNodeNames=false,bool liveRig=false);
 SceneData BuildEmergencySite();
 struct LiveRigOffsets {uint32_t mesh{},material{},node{},weight{};};
