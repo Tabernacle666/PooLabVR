@@ -610,7 +610,7 @@ void ContinentalShrub(Triangles& g,Triangles& berries,unsigned form,uint32_t see
 std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,unsigned fernCount){
     if(fernCount<16u||fernCount>64u)Fail("Continental fern stand count");
     std::array<WorldObject,6> result{};
-    scene.forestUnderstory.clear();scene.forestUnderstory.reserve(result.size());
+    scene.forestUnderstory.clear();scene.forestUnderstory.reserve(result.size()+1u);
     for(unsigned kind=0;kind<result.size();++kind){
         const auto map=uint32_t(scene.textures.size());scene.textures.push_back(ContinentalPalette(kind));
         SamplerData sample{};sample.wrapS=sample.wrapT=33071u;
@@ -626,7 +626,15 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
                 const float angle=Tau*Variation(seed,10),r=2.7f*std::sqrt(Variation(seed,11));
                 const XMFLOAT3 root{(Variation(cluster,1)-.5f)*5.f+r*std::cos(angle),0,
                     (Variation(cluster,2)-.5f)*5.f+r*std::sin(angle)};
+                const auto first=plant.vertices.size();
                 ContinentalFern(plant,kind,root,seed);
+                // Keep the colony roots and scale the individual plant, not its spacing.
+                for(size_t v=first;v<plant.vertices.size();++v){
+                    auto& a=plant.vertices[v];
+                    a.position={root.x+2.f*(a.position.x-root.x),1.2f*a.position.y,
+                                root.z+2.f*(a.position.z-root.z)};
+                    a.normal=Unit({a.normal.x*.5f,a.normal.y/1.2f,a.normal.z*.5f});
+                }
             }
         }else ContinentalShrub(plant,berries,kind-3u,0x46525549u^(kind+1u)*0x9e3779b9u);
         const auto append=[&](Triangles&& g,uint32_t m){
@@ -645,6 +653,45 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
             source.meshes[1]=fruit.mesh;source.materials[1]=fruit.material;source.radius=std::max(source.radius,fruit.boundRadius);
         }
         scene.forestUnderstory.push_back(source);MarkDiagnosticStartupProgress();
+    }
+    // Seventh continental source: a shared, irregular stand of grass.
+    // Local Y is normalized to one metre; the instance carries its habitat
+    // height independently of horizontal coverage. Genuine curved blades,
+    // no camera-facing cards or texture-only grass.
+    {
+        Triangles grass;
+        constexpr unsigned tufts=300u,blades=5u;
+        for(unsigned i=0;i<tufts;++i){
+            const uint32_t seed=0x47524153u^(i+1u)*0x9e3779b9u;
+            const float angle=Tau*Variation(seed,1),radius=8.4f*std::sqrt(Variation(seed,2));
+            const XMFLOAT3 root{radius*std::cos(angle),0,radius*std::sin(angle)};
+            for(unsigned k=0;k<blades;++k){
+                const float a=Tau*Variation(seed,k,3);
+                const auto radial=Radial(a),side=Radial(a+Pi*.5f);
+                const float h=.60f+.40f*Variation(seed,k,4),lean=.11f+.29f*Variation(seed,k,5);
+                const float width=.010f+.012f*Variation(seed,k,6);
+                const auto base=Add(root,Scale(radial,.04f*Variation(seed,k,7)));
+                const auto mid=Add(base,Add(Scale(radial,lean*.30f),{0,h*.58f,0}));
+                const auto tip=Add(base,Add(Scale(radial,lean),{0,h,0}));
+                const auto normal=Unit(Cross(side,Sub(tip,base)));
+                const uint32_t j=uint32_t(grass.vertices.size());
+                grass.vertices.push_back({Add(base,Scale(side,-width)),normal,{0,0},{}});
+                grass.vertices.push_back({Add(base,Scale(side,width)),normal,{1,0},{}});
+                grass.vertices.push_back({Add(mid,Scale(side,width*.60f)),normal,{1,.58f},{}});
+                grass.vertices.push_back({Add(mid,Scale(side,-width*.60f)),normal,{0,.58f},{}});
+                grass.vertices.push_back({tip,normal,{.5f,1},{}});
+                grass.indices.insert(grass.indices.end(),{j,j+1,j+2,j,j+2,j+3,j+3,j+2,j+4});
+            }
+        }
+        const auto material=AppendMaterial(scene,"Continental grass","plant.grass",{.18f,.29f,.074f},.89f);
+        scene.materials[material].doubleSided=1u;
+        auto part=AppendGeometry(scene,CookMesh(std::move(grass)),material);
+        if(scene.mg2ForestParts.empty()||scene.mg2ForestParts.back().mesh!=part.mesh)Fail("Continental grass source registry");
+        scene.mg2ForestParts.pop_back();
+        ForestUnderstorySource source{};
+        source.meshes[0]=part.mesh;source.materials[0]=part.material;source.radius=part.boundRadius;
+        scene.forestUnderstory.push_back(source);
+        MarkDiagnosticStartupProgress();
     }
     scene.meshes.skin.resize(scene.meshes.vertices.size());
     if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3u,Invalid);

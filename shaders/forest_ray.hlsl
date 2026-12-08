@@ -57,7 +57,9 @@ VOut ForestRayVS(uint id:SV_VertexID,uint eye:SV_ViewID){
     return o;
 }
 float3 RotateY(float3 p,float a){float c=cos(a),s=sin(a);return float3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z);}
-float3 WorldPoint(Instance i,float3 p){return RotateY(p*i.transform.z,i.transform.w)+float3(i.transform.x,params.y,i.transform.y);}
+float3 InstanceScale(Instance i){return float3(i.transform.z,i.data.x==14u?asfloat(i.data.w):i.transform.z,i.transform.z);}
+float MaxInstanceScale(Instance i){float3 s=InstanceScale(i);return max(s.x,s.y);}
+float3 WorldPoint(Instance i,float3 p){return RotateY(p*InstanceScale(i),i.transform.w)+float3(i.transform.x,params.y,i.transform.y);}
 float2 MappedUV(TextureMapping m,float2 uv){
     uv*=m.offsetScale.zw;
     return float2(m.rotationSet.x*uv.x-m.rotationSet.y*uv.y,m.rotationSet.y*uv.x+m.rotationSet.x*uv.y)+m.offsetScale.xy;
@@ -74,7 +76,7 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
     Instance i=instances[instanceId];
     float uvScale=geo.alphaMask==0&&geo.pad.x==0?i.transform.z:1;
     uv*=uvScale;
-    float3 normal=normalize(RotateY(a.normal*weights.x+b.normal*weights.y+c.normal*weights.z,i.transform.w));
+    float3 normal=normalize(RotateY((a.normal*weights.x+b.normal*weights.y+c.normal*weights.z)/InstanceScale(i),i.transform.w));
     float3 e1=b.position-a.position,e2=c.position-a.position;
     float2 u1=b.uv-a.uv,u2=c.uv-a.uv;
     float3 crossN=cross(e1,e2);float area2=dot(crossN,crossN),gradient=0;
@@ -138,6 +140,14 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
         const float lod=clamp(log2(max(footprint*gradient*uvScale*max(w,h)*max(abs(m.overrideUv),1e-4),1.0)),0.0,float(levels-1));
         roughness=clamp(image.SampleLevel(sampling,uv*m.overrideUv,lod).r+m.roughnessBias,.04,1);
     }else roughness=clamp(roughness+m.roughnessBias,.04,1);
+    // Photographic bark: dark recessed grain retains moisture, exposed
+    // bright ridges are drier. Keep the scanned roughness as the base.
+    if(shade&&!living&&m.extra.w==15u){
+        float luminance=dot(texel.rgb,float3(.2126,.7152,.0722));
+        float valley=1.0-smoothstep(.045,.18,luminance);
+        roughness=lerp(max(roughness,.82),min(roughness,.38),valley);
+        texel.rgb*=lerp(1.06,.78,valley);
+    }
     texel.rgb*=m.tintGamma.rgb;
     if(m.tintGamma.w!=1)texel.rgb=pow(max(texel.rgb,0),rcp(m.tintGamma.w));
     HitSurface result;result.texel=texel;result.normal=normal;result.geo=geoId;
@@ -167,7 +177,7 @@ Primary TracePrimary(VOut i){
     float t=q.CommittedRayT();uint id=NvRtGetCommittedClusterID(q),instanceId=q.CommittedInstanceID();
     uint g=clusters[id].group;Instance inst=instances[instanceId];Group group=groups[g];
     float3 center=WorldPoint(inst,group.sphere.xyz);
-    float cone=params.x*max(length(center-origin)-group.sphere.w*inst.transform.z,.04)/max(eyes[eye].w*inst.transform.z,1e-6);
+    float cone=params.x*max(length(center-origin)-group.sphere.w*MaxInstanceScale(inst),.04)/max(eyes[eye].w*MaxInstanceScale(inst),1e-6);
     InterlockedMin(hitSamples[g],asuint(max(cone,0)));
     HitSurface h=ReadSurface(id,q.CommittedPrimitiveIndex(),instanceId,q.CommittedTriangleBarycentrics(),t,direction,eye,true);
     // One primary hit, real surface normal/roughness and the current celestial

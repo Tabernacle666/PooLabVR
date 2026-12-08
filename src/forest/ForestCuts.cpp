@@ -222,8 +222,10 @@ PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,
         const float dx=(b.hi[0]-b.lo[0])*.5f,dz=(b.hi[2]-b.lo[2])*.5f;
         const float x=i.x+c*cx+s*cz,z=i.z-s*cx+c*cz;
         const float ex=std::abs(c)*dx+std::abs(s)*dz+.02f,ez=std::abs(s)*dx+std::abs(c)*dz+.02f;
-        const float low[3]{x-ex,source.groundY+b.lo[1]*i.scale-.02f,z-ez};
-        const float high[3]{x+ex,source.groundY+b.hi[1]*i.scale+.02f,z+ez};
+        const float sy=i.species==14u?std::bit_cast<float>(i.pad[1]):i.scale;
+        Check(std::isfinite(sy)&&sy>0.f,"forest vertical scale");
+        const float low[3]{x-ex,source.groundY+b.lo[1]*sy-.02f,z-ez};
+        const float high[3]{x+ex,source.groundY+b.hi[1]*sy+.02f,z+ez};
         for(int d=0;d<3;++d){p.lo[d]=std::min(p.lo[d],low[d]);p.hi[d]=std::max(p.hi[d],high[d]);}
     }
     for(const auto& p:out.partitions)out.blocks+=(p.range[1]+1023u)/1024u;

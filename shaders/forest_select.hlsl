@@ -30,12 +30,16 @@ RWStructuredBuffer<uint> instanceBlas : register(u4);
 RWStructuredBuffer<uint> groupDemand : register(u5);
 RWStructuredBuffer<uint> speciesDemand : register(u6);
 
+float3 instanceScale(Instance i){
+    return float3(i.transform.z,i.data.x==14u?asfloat(i.data.w):i.transform.z,i.transform.z);
+}
+float maxScale(Instance i){float3 s=instanceScale(i);return max(s.x,s.y);}
 float3 worldPosition(Instance i,float3 p){
-    p*=i.transform.z;
+    p*=instanceScale(i);
     float c=cos(i.transform.w),s=sin(i.transform.w);
     return float3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z)+float3(i.transform.x,params.y,i.transform.y);
 }
-float4 worldSphere(Instance i,float4 sphere){return float4(worldPosition(i,sphere.xyz),sphere.w*i.transform.z);}
+float4 worldSphere(Instance i,float4 sphere){return float4(worldPosition(i,sphere.xyz),sphere.w*maxScale(i));}
 [numthreads(128,1,1)]
 void ForestClear(uint3 id:SV_DispatchThreadID){
     uint i=id.x;
@@ -74,8 +78,9 @@ void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
     }
     if(counts.w>TreeModels){
         uint fern=Cover(p,flora.z>0?flora.x:0),fruit=Cover(p,flora.w>0?flora.y:0);
-        visible|=(fern<<2)|(fruit<<4);
-        crossing=crossing||fern==1u||fruit==1u;
+        uint grass=counts.w>14u?Cover(p,65.0):0u;
+        visible|=(fern<<2)|(fruit<<4)|(grass<<6);
+        crossing=crossing||fern==1u||fruit==1u||grass==1u;
     }
     bool entered=(visible&~p.range.w)!=0||((visible^p.range.w)&~3u)!=0;
     bool aged=ptlas.w-p.range.z>=64;
@@ -106,7 +111,7 @@ groupshared uint localDemand[ModelSlots];
 groupshared uint localRefs,localUnstable;
 bool Refine(Instance i,float4 sphere,float error){
     if(error>=3.0e38)return true;
-    float4 w=worldSphere(i,sphere);float e=error*i.transform.z;
+    float4 w=worldSphere(i,sphere);float e=error*maxScale(i);
     float a=e*eyes[0].w/max(length(w.xyz-eyes[0].xyz)-w.w,.04);
     float b=e*eyes[1].w/max(length(w.xyz-eyes[1].xyz)-w.w,.04);
     return max(a,b)>params.x;
@@ -129,7 +134,8 @@ void ClassifyBlas(uint id,Instance i){
     uint4 range=blasCache[model*2+1];
     if(model>=TreeModels){
         bool fern=model<TreeModels+3u;
-        float reach=fern?flora.x:flora.y,density=fern?flora.z:flora.w;
+        const bool grass=model==14u;
+        float reach=grass?65.0:(fern?flora.x:flora.y),density=grass?1.0:(fern?flora.z:flora.w);
         float2 delta=abs(i.transform.xy-(eyes[0].xz+eyes[1].xz)*.5);
         float random=float(i.data.w&0x00ffffffu)/16777215.0;
         if(reach<=0||density<=0||max(delta.x,delta.y)>reach||(density<1&&random>=density)){
@@ -140,7 +146,7 @@ void ClassifyBlas(uint id,Instance i){
     float4 w=worldSphere(i,sphere);
     float p0=eyes[0].w/max(length(w.xyz-eyes[0].xyz)-w.w,.04);
     float p1=eyes[1].w/max(length(w.xyz-eyes[1].xyz)-w.w,.04);
-    float scale=max(p0,p1)*i.transform.z;
+    float scale=max(p0,p1)*maxScale(i);
     uint chosen=range.x,desired=range.x+range.y-1,offset=counts.w*2;
     for(uint v=range.x;v<range.x+range.y;++v){
         uint4 variant=blasCache[offset+v];

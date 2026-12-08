@@ -11,7 +11,9 @@ inline constexpr uint32_t ContinentalCells=uint32_t(TerritorialCatalog::CellCoun
 inline constexpr uint32_t TreeIdLimit=TreeSlotsPerCell*ContinentalCells;
 inline constexpr uint32_t FernIdLimit=TreeIdLimit+FernSlotsPerCell*ContinentalCells;
 inline constexpr uint32_t FruitIdLimit=FernIdLimit+FruitSlotsPerCell*ContinentalCells;
-static_assert(FruitIdLimit<0x1000000u);
+// Three grass stands per four cells, in a deterministic shuffled order.
+inline constexpr uint32_t GrassIdLimit=FruitIdLimit+3u*(ContinentalCells/4u);
+static_assert(TerritorialCatalog::CellsPerSide%2u==0u&&GrassIdLimit<0x1000000u);
 inline uint32_t ContinentalCellIndex(TerritorialCatalog::Cell c)noexcept{
     return uint32_t(c.z*TerritorialCatalog::CellsPerSide+c.x);
 }

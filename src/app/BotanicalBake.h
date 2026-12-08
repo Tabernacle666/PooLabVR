@@ -10,7 +10,7 @@ namespace OASIS::BotanicalBake {
 inline constexpr std::array<unsigned,3> RecipeRevision{5,5,5};
 inline constexpr std::array<unsigned,3> AtlasRevision{3,3,3};
 inline constexpr unsigned MeshRevision=2; // unchanged floor/understory products
-inline constexpr unsigned TreeMeshRevision=5; // canonical meshes only; old structural cuts removed
+inline constexpr unsigned TreeMeshRevision=6; // canonical meshes only; old structural cuts removed
 inline constexpr unsigned BarkRevision=2;
 inline constexpr unsigned BarkResolution=2048;
 struct Recipe {

@@ -31,17 +31,18 @@ void ForestPtlasReset(){
 }
 void WriteInstance(uint slot,uint id,Instance i,uint2 blas,bool enabled){
     float scale=i.transform.z,c=cos(i.transform.w)*scale,s=sin(i.transform.w)*scale;
+    const float sy=i.data.x==14u?asfloat(i.data.w):scale;
     uint b=slot*26u;
     uint4 r0=asuint(float4(c,0,s,i.transform.x));
-    uint4 r1=asuint(float4(0,scale,0,params.y));
+    uint4 r1=asuint(float4(0,sy,0,params.y));
     uint4 r2=asuint(float4(-s,0,c,i.transform.y));
     for(uint j=0;j<4;++j){args[b+j]=r0[j];args[b+4+j]=r1[j];args[b+8+j]=r2[j];}
     uint bounds=counts.w*2u+ptlas.x+i.data.x*2u;
     float3 localLo=asfloat(blasCache[bounds]).xyz,localHi=asfloat(blasCache[bounds+1]).xyz;
     float3 center=(localLo+localHi)*.5,halfSize=(localHi-localLo)*.5;
     float3 wc=float3(dot(float2(c,s),center.xz)+i.transform.x,
-        center.y*scale+params.y,dot(float2(-s,c),center.xz)+i.transform.y);
-    float3 extent=float3(dot(abs(float2(c,s)),halfSize.xz),scale*halfSize.y,
+        center.y*sy+params.y,dot(float2(-s,c),center.xz)+i.transform.y);
+    float3 extent=float3(dot(abs(float2(c,s)),halfSize.xz),sy*halfSize.y,
         dot(abs(float2(s,c)),halfSize.xz))+.02;
     uint3 lo=asuint(wc-extent),hi=asuint(wc+extent);
     for(uint j=0;j<3;++j){args[b+12+j]=lo[j];args[b+15+j]=hi[j];}

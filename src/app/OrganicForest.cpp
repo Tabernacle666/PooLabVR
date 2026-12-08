@@ -123,6 +123,54 @@ struct Triangles {
             indices.insert(indices.end(),{aa,ab,bb,aa,bb,ba});
         }
     }
+    // The seven atlas leaflets are individually attached to the rachis.
+    // Keep their original UVs and pigmentation, but give each its own
+    // spatial blade plane, droop, roll and raised midrib.
+    void LeafSprig(XMFLOAT3 root,XMFLOAT3 tip,XMFLOAT3 transverse,float width){
+        const auto axis=Unit(Sub(tip,root));
+        const auto side=Unit(Sub(transverse,Scale(axis,Dot(axis,transverse))));
+        const auto n=Unit(Cross(side,axis));
+        const auto point=[&](float u,float v){return Add(Lerp(root,tip,v),Scale(side,(u-.5f)*2.f*width));};
+        const uint32_t stem=uint32_t(vertices.size());
+        for(const auto uv:{XMFLOAT2{.474f,0.f},XMFLOAT2{.526f,0.f},
+                            XMFLOAT2{.506f,.72f},XMFLOAT2{.494f,.72f}})
+            vertices.push_back({point(uv.x,uv.y),n,uv,{}});
+        indices.insert(indices.end(),{stem,stem+1,stem+2,stem,stem+2,stem+3});
+        for(unsigned k=0;k<7u;++k){
+            const float f=(k+.55f)/7.f,sign=k&1u?1.f:-1.f;
+            const float v0=.04f+.69f*f,u1=.5f+sign*.40f,v1=std::min(.98f,.70f*f+.26f);
+            const float du=u1-.5f,dv=v1-v0,uvLen=std::hypot(du,dv);
+            const auto base=point(.5f,v0);
+            auto direction=Sub(point(u1,v1),base);
+            const float len=Length(direction);
+            const uint32_t seed=uint32_t(std::abs(root.x)*8192.f)^
+                uint32_t(std::abs(root.y)*16384.f)^uint32_t(std::abs(root.z)*32768.f)^
+                (k+1u)*0x9e3779b9u;
+            direction=Unit(Add(direction,{0,len*(-.48f+.60f*Random(seed)),0}));
+            const auto flat=Transport(side,direction);
+            const auto lift=Cross(direction,flat);
+            const float roll=(Random(seed^0x7823u)-.5f)*1.65f;
+            const auto bladeSide=Unit(Add(Scale(flat,std::cos(roll)),Scale(lift,std::sin(roll))));
+            auto bladeNormal=Unit(Cross(bladeSide,direction));
+            if(bladeNormal.y<0.f)bladeNormal=Scale(bladeNormal,-1.f);
+            const float halfWidth=.105f*2.f*width;
+            const auto middle=Add(base,Scale(direction,len*.50f));
+            const auto end=Add(Add(base,Scale(direction,len)),{0,-len*.13f,0});
+            const XMFLOAT2 midUV{.5f+du*.50f,v0+dv*.50f};
+            // The diamond follows the atlas silhouette; no neighbouring
+            // leaflet rectangle is emitted or sampled beyond this outline.
+            const XMFLOAT2 acrossUV{-.105f*dv/uvLen,.105f*du/uvLen};
+            const uint32_t first=uint32_t(vertices.size());
+            vertices.push_back({base,bladeNormal,{.5f,v0},{}});
+            vertices.push_back({Add(middle,Scale(bladeSide,halfWidth)),bladeNormal,
+                {midUV.x+acrossUV.x,midUV.y+acrossUV.y},{}});
+            vertices.push_back({end,bladeNormal,{u1,v1},{}});
+            vertices.push_back({Add(middle,Scale(bladeSide,-halfWidth)),bladeNormal,
+                {midUV.x-acrossUV.x,midUV.y-acrossUV.y},{}});
+            vertices.push_back({Add(middle,Scale(bladeNormal,halfWidth*.24f)),bladeNormal,midUV,{}});
+            for(unsigned j=0;j<4u;++j)indices.insert(indices.end(),{first+4u,first+j,first+(j+1u)%4u});
+        }
+    }
     // A physical, fixed-orientation sprig. No camera-facing geometry.
     void Sprig(XMFLOAT3 root,XMFLOAT3 tip,XMFLOAT3 transverse,float width){
         const auto axis=Unit(Sub(tip,root));
@@ -198,7 +246,9 @@ TreeGeometry CookAssembly(const CanopyLibrary& library,const CanopyAssembly& ass
     for(size_t i=0;i<assembly.placements.size();++i){
         const auto& placement=assembly.placements[i];
         const auto& part=library.parts.at(placement.part);
-        if(part.kind==CanopyPartKind::Needles||part.kind==CanopyPartKind::Leaves)
+        if(part.kind==CanopyPartKind::Leaves)
+            geometry.foliage.LeafSprig(placement.root,placement.tip,placement.transverse,placement.radius0);
+        else if(part.kind==CanopyPartKind::Needles)
             geometry.foliage.Sprig(placement.root,placement.tip,placement.transverse,placement.radius0);
         else
             geometry.bark.Tube(placement.root,placement.tip,placement.radius0,placement.radius1,part,frames[i],metricBark);
@@ -971,7 +1021,7 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
         float legacySagitta=0.f,sourceSagitta=0.f;
         for(const auto& placement:assembly.placements){
             const auto& part=library.parts.at(placement.part);
-            if(!part.sides){expectedFoliage+=2u;continue;}
+            if(!part.sides){expectedFoliage+=part.kind==CanopyPartKind::Leaves?30u:2u;continue;}
             legacyBark+=2ull*part.sides;
             expectedBark+=2ull*SourceWoodSides(part);
             const float radius=std::max(placement.radius0,placement.radius1);
@@ -1018,7 +1068,10 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
             bark=AppendMaterial(scene,"OrganicForest bark","plant.bark",{1.f,1.f,1.f},.94f);
             // Independent texture products; existing geometry/recipe revisions
             // remain valid. All variants share the species' two bark maps.
-            if(includeBushy)BindForestPhoto(scene.materials[bark],species<2u?coniferPhoto:maturePhoto,barkSampler);
+            if(includeBushy){
+                BindForestPhoto(scene.materials[bark],species<2u?coniferPhoto:maturePhoto,barkSampler);
+                scene.materials[bark].normalScale=1.65f;
+            }
             else for(unsigned channel=0;channel<2u;++channel){
                 const bool normal=channel==1u;
                 const auto key=BotanicalBake::BarkKey(species,normal);
@@ -1056,7 +1109,10 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
                 auto material=scene.materials.at(bark);
                 bark=uint32_t(scene.materials.size());scene.materials.push_back(material);
                 scene.materialNames.emplace_back("OrganicForest juvenile bark");
-                if(includeBushy)BindForestPhoto(scene.materials[bark],juvenilePhoto,barkSampler);
+                if(includeBushy){
+                    BindForestPhoto(scene.materials[bark],juvenilePhoto,barkSampler);
+                    scene.materials[bark].normalScale=1.65f;
+                }
                 else for(unsigned channel=0;channel<2u;++channel){
                     const bool normal=channel==1u;
                     const auto key=BotanicalBake::Key(L"botanical-atlases","juvenile-bark-v1/"+std::to_string(species)+(normal?"/normal":"/albedo"));
