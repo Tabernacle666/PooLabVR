@@ -660,7 +660,7 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
     // no camera-facing cards or texture-only grass.
     {
         Triangles grass;
-        constexpr unsigned tufts=2400u,blades=5u;
+        constexpr unsigned tufts=4800u,blades=5u;
         for(unsigned i=0;i<tufts;++i){
             const uint32_t seed=0x47524153u^(i+1u)*0x9e3779b9u;
             const float angle=Tau*Variation(seed,1),radius=8.4f*std::sqrt(Variation(seed,2));
@@ -669,22 +669,49 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
                 const float a=Tau*Variation(seed,k,3);
                 const auto radial=Radial(a),side=Radial(a+Pi*.5f);
                 const float h=.60f+.40f*Variation(seed,k,4),lean=.11f+.29f*Variation(seed,k,5);
-                const float width=.010f+.012f*Variation(seed,k,6);
+                const float width=.85f*(.010f+.012f*Variation(seed,k,6));
                 const auto base=Add(root,Scale(radial,.04f*Variation(seed,k,7)));
                 const auto mid=Add(base,Add(Scale(radial,lean*.30f),{0,h*.58f,0}));
                 const auto tip=Add(base,Add(Scale(radial,lean),{0,h,0}));
                 const auto normal=Unit(Cross(side,Sub(tip,base)));
                 const uint32_t j=uint32_t(grass.vertices.size());
-                grass.vertices.push_back({Add(base,Scale(side,-width)),normal,{0,0},{}});
-                grass.vertices.push_back({Add(base,Scale(side,width)),normal,{1,0},{}});
-                grass.vertices.push_back({Add(mid,Scale(side,width*.60f)),normal,{1,.58f},{}});
-                grass.vertices.push_back({Add(mid,Scale(side,-width*.60f)),normal,{0,.58f},{}});
-                grass.vertices.push_back({tip,normal,{.5f,1},{}});
+                // A stable continuous pigment coordinate per blade.
+                const XMFLOAT2 pigment{(.5f+255.f*Variation(seed,k,8))/256.f,.5f};
+                grass.vertices.push_back({Add(base,Scale(side,-width)),normal,pigment,{}});
+                grass.vertices.push_back({Add(base,Scale(side,width)),normal,pigment,{}});
+                grass.vertices.push_back({Add(mid,Scale(side,width*.60f)),normal,pigment,{}});
+                grass.vertices.push_back({Add(mid,Scale(side,-width*.60f)),normal,pigment,{}});
+                grass.vertices.push_back({tip,normal,pigment,{}});
                 grass.indices.insert(grass.indices.end(),{j,j+1,j+2,j,j+2,j+3,j+3,j+2,j+4});
             }
         }
-        const auto material=AppendMaterial(scene,"Continental grass","plant.grass",{.18f,.29f,.074f},.89f);
+        // Two continuous sRGB intervals of botanical greens, joined at
+        // the shared middle endpoint. No discrete leaf-color categories.
+        constexpr std::array<XMFLOAT3,3> greens{{
+            {52.f,86.f,32.f},{87.f,121.f,43.f},{113.f,143.f,60.f}
+        }};
+        TextureData palette{};
+        palette.width=256u;palette.height=1u;palette.mips=1u;
+        palette.format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+        palette.offsets.push_back(0);palette.bytes.resize(256u*4u);
+        for(unsigned x=0;x<256u;++x){
+            const float t=2.f*float(x)/255.f;
+            const unsigned interval=t<1.f?0u:1u;
+            const auto rgb=Lerp(greens[interval],greens[interval+1u],t-float(interval));
+            const auto at=size_t(x)*4u;
+            palette.bytes[at]=std::byte(uint8_t(rgb.x+.5f));
+            palette.bytes[at+1u]=std::byte(uint8_t(rgb.y+.5f));
+            palette.bytes[at+2u]=std::byte(uint8_t(rgb.z+.5f));
+            palette.bytes[at+3u]=std::byte{255};
+        }
+        const auto map=uint32_t(scene.textures.size());
+        scene.textures.push_back(std::move(palette));
+        SamplerData sample{};sample.wrapS=sample.wrapT=33071u;
+        const auto sampler=uint32_t(scene.samplers.size());scene.samplers.push_back(sample);
+        const auto material=AppendMaterial(scene,"Continental grass","plant.grass",{1,1,1},.89f);
         scene.materials[material].doubleSided=1u;
+        scene.materials[material].albedo=map;
+        scene.materials[material].samplers[0]=sampler;
         auto part=AppendGeometry(scene,CookMesh(std::move(grass)),material);
         if(scene.mg2ForestParts.empty()||scene.mg2ForestParts.back().mesh!=part.mesh)Fail("Continental grass source registry");
         scene.mg2ForestParts.pop_back();
