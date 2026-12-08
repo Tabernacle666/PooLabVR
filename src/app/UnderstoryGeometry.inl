@@ -673,28 +673,53 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
                 const auto base=Add(root,Scale(radial,.04f*Variation(seed,k,7)));
                 const auto mid=Add(base,Add(Scale(radial,lean*.30f),{0,h*.58f,0}));
                 const auto tip=Add(base,Add(Scale(radial,lean),{0,h,0}));
-                const auto normal=Unit(Cross(side,Sub(tip,base)));
+                // A slight seeded twist of the source blade, baked once.
+                // Keep the pointed tip and the original triangle budget.
+                const auto axis=Unit(Sub(tip,base));
+                const auto twistedSide=[&](float angle){
+                    const float c=std::cos(angle),s=std::sin(angle);
+                    return Add(Add(Scale(side,c),Scale(Cross(axis,side),s)),
+                               Scale(axis,Dot(axis,side)*(1.f-c)));
+                };
+                const float twist=(2.f*Variation(seed,k,12)-1.f)*.65f;
+                const auto sideBase=twistedSide((2.f*Variation(seed,k,13)-1.f)*.16f);
+                const auto sideMid=twistedSide(twist);
+                const auto v0=Add(base,Scale(sideBase,-width));
+                const auto v1=Add(base,Scale(sideBase,width));
+                const auto v2=Add(mid,Scale(sideMid,width*.60f));
+                const auto v3=Add(mid,Scale(sideMid,-width*.60f));
+                const auto n0=Cross(Sub(v1,v0),Sub(v2,v0));
+                const auto n1=Cross(Sub(v2,v0),Sub(v3,v0));
+                const auto n2=Cross(Sub(v2,v3),Sub(tip,v3));
                 const uint32_t j=uint32_t(grass.vertices.size());
-                // A stable continuous pigment coordinate per blade.
+                // Preserve the stable continuous pigment coordinate per blade.
                 const XMFLOAT2 pigment{(.5f+255.f*Variation(seed,k,8))/256.f,.5f};
-                grass.vertices.push_back({Add(base,Scale(side,-width)),normal,pigment,{}});
-                grass.vertices.push_back({Add(base,Scale(side,width)),normal,pigment,{}});
-                grass.vertices.push_back({Add(mid,Scale(side,width*.60f)),normal,pigment,{}});
-                grass.vertices.push_back({Add(mid,Scale(side,-width*.60f)),normal,pigment,{}});
-                grass.vertices.push_back({tip,normal,pigment,{}});
+                grass.vertices.push_back({v0,Unit(Add(n0,n1)),pigment,{}});
+                grass.vertices.push_back({v1,Unit(n0),pigment,{}});
+                grass.vertices.push_back({v2,Unit(Add(Add(n0,n1),n2)),pigment,{}});
+                grass.vertices.push_back({v3,Unit(Add(n1,n2)),pigment,{}});
+                grass.vertices.push_back({tip,Unit(n2),pigment,{}});
                 grass.indices.insert(grass.indices.end(),{j,j+1,j+2,j,j+2,j+3,j+3,j+2,j+4});
-                // One horizontal companion to the upright blade: genuine
-                // source geometry, visible from above without facing the eye.
-                // Its vertical offset follows the same habitat height scale.
-                const auto foot=Add(base,{0,.02f,0});
+                // Tilt the green companion upward at its attachment to the blade.
+                // Seeded yaw and lift vary the silhouette without extra geometry.
                 const float footHalfWidth=.07f+.03f*Variation(seed,k,9);
                 const float footLength=.18f+.08f*Variation(seed,k,10);
                 const XMFLOAT2 footPigment{(.5f+255.f*Variation(seed,k,11))/256.f,.5f};
-                const XMFLOAT3 up{0,1,0};
+                const float footYaw=(2.f*Variation(seed,k,14)-1.f)*.55f;
+                const auto footDir=Radial(a+footYaw);
+                const auto footSide=Radial(a+footYaw+Pi*.5f);
+                const float attachLift=.026f+.030f*Variation(seed,k,15);
+                const float tipLift=.010f+.010f*Variation(seed,k,16);
+                const auto footRoot=Add(base,{0,attachLift,0});
+                const auto footA=Add(footRoot,Scale(footSide,-footHalfWidth));
+                const auto footB=Add(footRoot,Scale(footSide,footHalfWidth));
+                const auto footC=Add(Add(base,Scale(footDir,footLength)),{0,tipLift,0});
+                auto footNormal=Unit(Cross(Sub(footB,footA),Sub(footC,footA)));
+                if(footNormal.y<0.f)footNormal=Scale(footNormal,-1.f);
                 const uint32_t footIndex=uint32_t(grass.vertices.size());
-                grass.vertices.push_back({Add(foot,Scale(side,-footHalfWidth)),up,footPigment,{}});
-                grass.vertices.push_back({Add(foot,Scale(side,footHalfWidth)),up,footPigment,{}});
-                grass.vertices.push_back({Add(foot,Scale(radial,footLength)),up,footPigment,{}});
+                grass.vertices.push_back({footA,footNormal,footPigment,{}});
+                grass.vertices.push_back({footB,footNormal,footPigment,{}});
+                grass.vertices.push_back({footC,footNormal,footPigment,{}});
                 grass.indices.insert(grass.indices.end(),{footIndex,footIndex+1u,footIndex+2u});
             }
         }
