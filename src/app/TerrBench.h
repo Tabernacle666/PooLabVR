@@ -209,9 +209,8 @@ public:
         const auto& cat=building.Territory();
         const auto cell=cat.Locate(site.x,site.z);
         if(!prepared_||!cell)return false;
-        float maxRadius=fruit_?0.f:trees_[2].radius*maximum_;
-        if(!fruit_&&firShare_>0.f)maxRadius=std::max(maxRadius,trees_[0].radius*maximum_);
-        if(!fruit_&&spruceShare_>0.f)maxRadius=std::max(maxRadius,trees_[1].radius*maximum_);
+        float maxRadius=0.f;
+        if(!fruit_)for(const auto& tree:trees_)maxRadius=std::max(maxRadius,tree.radius*maximum_);
         if(fruit_)for(const auto& model:fruitSources_)maxRadius=std::max(maxRadius,model.boundRadius*maximum_);
         const int reach=int(std::ceil((maxRadius+clearance)/float(TerritorialTileMeters)))+1;
         for(int z=-reach;z<=reach;++z)for(int x=-reach;x<=reach;++x){
@@ -234,6 +233,14 @@ public:
                 const auto variant=TerritorialCatalog::Seed(c,0x46564152u)%Understory::Variants;
                 const float full=fruitSources_[species*Understory::Variants+variant].boundRadius*ScaleFor(seed);
                 if(building.AllowsTree(pos,full)&&std::hypot(pos.x-site.x,pos.z-site.z)<clearance+full)return false;
+            }else if(continental_){
+                const auto* tree=ContinentalTree(c);
+                if(!tree)continue;
+                const auto& model=trees_[ContinentalSpecies(*tree)];
+                const int bin=int(std::ceil(4.f*height/tree->scale));
+                const float lower=bin>=int(model.lowRadius.size())?model.radius*tree->scale:
+                    (model.lowRadius[std::max(0,bin)]+.15f)*tree->scale;
+                if(std::hypot(tree->x-site.x,tree->z-site.z)<clearance+lower)return false;
             }else for(unsigned ordinal=0;ordinal<(density_>1.f?2u:1u);++ordinal){
                 const auto tree=TreeAt(building,c,ordinal);
                 if(!tree)continue;
@@ -291,8 +298,21 @@ public:
     }
     // Reuse precisely the resident plant recipe, not a synthetic audio forest.
     std::optional<XMFLOAT3> WeatherEmitter(const BuildingCampus& building,TerritorialCatalog::Cell c,unsigned ordinal=0u)const{
-        if(!prepared_||!TerritorialCatalog::Valid(c)||
-           !std::binary_search(pages_.begin(),pages_.end(),TerritorialCatalog::Owner(c)))return {};
+        if(!prepared_||!TerritorialCatalog::Valid(c))return {};
+        if(continental_){
+            if(ordinal!=0u)return {};
+            const auto* plant=ContinentalTree(c);
+            if(!plant)return {};
+            XMFLOAT3 pos{plant->x,continental_->groundY,plant->z};
+            if(fruit_){
+                if(!Includes(TerritorialCatalog::Seed(c,0x04u)))return {};
+                const auto type=plant->species-continentalFruitBase_;
+                if(type>=3u)return {};
+                pos.y+=std::clamp(fruitSources_[type].boundRadius*plant->scale*.45f,.25f,2.4f);
+            }else pos.y+=std::clamp(trees_[ContinentalSpecies(*plant)].radius*plant->scale*.65f,1.2f,7.f);
+            return pos;
+        }
+        if(!std::binary_search(pages_.begin(),pages_.end(),TerritorialCatalog::Owner(c)))return {};
         const auto& cat=building.Territory();
         if(fruit_){
             auto pos=cat.Position(c,0x46525549u);
@@ -485,11 +505,9 @@ public:
         if(beta){
             if(!continentalReception_)ferns_.Prepare(scene);
             swarmSource_=ForestFloor::BuildInsectSource(scene);
-            // Weather remains isolated until its own reconnection.
-            if(!continentalReception_){
-                for(unsigned i=0;i<weatherSources_.size();++i)weatherSources_[i]=BuildWeatherSource(scene,i);
-                weatherReady_=true;
-            }
+            // Weather is a player-local contribution, not a forest publisher.
+            for(unsigned i=0;i<weatherSources_.size();++i)weatherSources_[i]=BuildWeatherSource(scene,i);
+            weatherReady_=true;
         }
     }
     void PrepareContinentalUnderstory(SceneData& scene,const AtmosphereSettings& atmosphere){

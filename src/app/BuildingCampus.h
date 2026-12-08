@@ -26,7 +26,7 @@ class BuildingCampus {
     BuildingGround ground_;
     PermanentTerrain terrain_;
     std::optional<XMFLOAT3> fixedTerrainCenter_;
-    std::array<XMFLOAT4,6> masterClearances_{};
+    std::array<XMFLOAT4,7> masterClearances_{};
     BuildingSession* laserOwner_{};
     uint64_t laserSource_{};
     XMFLOAT3 laserPosition_{};
@@ -67,10 +67,9 @@ public:
         }
         fixedTerrainCenter_=XMFLOAT3{(lx+rx)*.5f,0,(lz+rz)*.5f};
         if(mg2Review){
-            // C2 reception layout: creator requested O near the west edge,
-            // four letters 450 m inside the four corners. No survey towers.
+            // Freeplay: O at the centre, four other letters 450 m inside the corners.
             constexpr float edge=4550.f;
-            constexpr std::array<XMFLOAT2,5> centers{{{-edge,0},{-edge,edge},{edge,edge},{edge,-edge},{-edge,-edge}}};
+            constexpr std::array<XMFLOAT2,5> centers{{{0,0},{-edge,edge},{edge,edge},{edge,-edge},{-edge,-edge}}};
             constexpr std::array<float,5> yaws{{-XM_PIDIV2,-XM_PIDIV4,XM_PIDIV4,3.f*XM_PIDIV4,-3.f*XM_PIDIV4}};
             for(size_t i=0;i<letters_.size();++i){
                 auto& letter=*letters_[i];const auto& d=letter.Definition();
@@ -78,11 +77,11 @@ public:
                 const float c=std::cos(yaws[i]),s=std::sin(yaws[i]);
                 const float x=fixedTerrainCenter_->x+centers[i].x,z=fixedTerrainCenter_->z+centers[i].y;
                 letter.SetPlacement({x-c*hx-s*hz,d.origin.y,z+s*hx-c*hz},yaws[i]);
-                char line[160];std::snprintf(line,sizeof(line),"forest_reception glyph=%c relative_center=%.1f,%.1f\r\n",d.letter,centers[i].x,centers[i].y);DiagnosticLine(line);
+                char line[160];std::snprintf(line,sizeof(line),"freeplay_layout glyph=%c relative_center=%.1f,%.1f\r\n",d.letter,centers[i].x,centers[i].y);DiagnosticLine(line);
             }
-            // Vulkan reserved a 6 m circle around its standing spawn.
+            ReserveMasterFreeplaySites();
             const auto p=MasterFacadePoint(25.f,false);
-            masterClearances_[0]={p.x,p.y,p.z,6.f};
+            masterClearances_[6]={p.x,p.y,p.z,6.f};
             return;
         }
         constexpr uint64_t seed=0x4f41534953504154ull;
@@ -122,8 +121,10 @@ public:
             if(!found)Fail("OASIS dispersed layout exhausted");
         }
         char line[128];std::snprintf(line,sizeof(line),"oasis_layout minimum_gap_lower_bound_m=%.3f\r\n",minGap);DiagnosticLine(line);
-        // Reserve the four existing interaction footprints and the single test lamp, in both day/night.
-        // No vegetation radius/density setting or territorial grid changes.
+        ReserveMasterFreeplaySites();
+    }
+    void ReserveMasterFreeplaySites(){
+        // Preserve the historical interaction pads on the new layout.
         const std::array<float,4> distances{MasterPlayerDistance,20.f,30.f,20.f};
         const std::array<float,4> clearances{.75f,2.f,2.5f,3.5f};
         for(size_t i=0;i<distances.size();++i){
@@ -143,6 +144,7 @@ public:
     bool AllowsTree(XMFLOAT3 root,float radius)const noexcept{
         if(!terrain_.AllowsTree(root,radius))return false;
         if(fixedTerrainCenter_)for(const auto& site:masterClearances_){
+            if(site.w<=0.f)continue;
             const float dx=root.x-site.x,dz=root.z-site.z,r=radius+site.w;
             if(dx*dx+dz*dz<r*r)return false;
         }
@@ -271,7 +273,7 @@ public:
         char line[160];std::snprintf(line,sizeof(line),"forest_reception campus=5 exterior_triangles=%llu rooms=0 vehicles=0\r\n",static_cast<unsigned long long>(triangleCount));DiagnosticLine(line);
     }
     void Install(SceneData& scene,WorldRegistry& world,const Mg2Worktop* worktop=nullptr,const Mg2ArchitecturalPalette* pbr=nullptr,bool mg2Review=false){
-        world_=&world;benchCampusEnabled_=true;
+        forestReception_=false;world_=&world;benchCampusEnabled_=true;
         terrain_.Install(scene,world);
         ground_.SetExtension(&terrain_,[](const void* context,XMFLOAT3 p){
             return static_cast<const PermanentTerrain*>(context)->Height(p);

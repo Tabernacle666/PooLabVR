@@ -2,6 +2,7 @@
 #include "BuildingCampus.h"
 #include "SolarPassage.h"
 #include "OrganicForest.h"
+#include "../forest/ForestCuts.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -37,6 +38,7 @@ class TreeClimbing {
     std::array<double,2> nextSearch_{};
     std::array<std::optional<XMFLOAT3>,2> previousHands_{};
     std::vector<std::vector<ClimbWoodSection>> wood_;
+    std::vector<float> bounds_;
     uint64_t lastTree_{};
     // Transient CPU camera contacts, not resident colliders. A capsule
     // encloses the canonical wood segment including both transported rings.
@@ -59,7 +61,25 @@ class TreeClimbing {
     static XMFLOAT3 Cross3(XMFLOAT3 a,XMFLOAT3 b){
         XMFLOAT3 r;XMStoreFloat3(&r,XMVector3Cross(XMLoadFloat3(&a),XMLoadFloat3(&b)));return r;
     }
+    uint64_t TreeId(TerritorialCatalog::Cell c,unsigned ordinal)const{
+        if(scene_&&scene_->forestPopulation)
+            return ordinal?0u:1u+uint64_t(c.z)*TerritorialCatalog::CellsPerSide+uint64_t(c.x);
+        return TerritorialCatalog::Identity(TerritorialProducer::Tree,c,2u*ordinal);
+    }
     std::optional<Tree> Lookup(uint64_t id)const{
+        if(!scene_||!id)return {};
+        if(const auto& population=scene_->forestPopulation){
+            if(id>uint64_t(TerritorialCatalog::CellCount))return {};
+            const auto& instances=population->instances;
+            const auto it=std::lower_bound(instances.begin(),instances.end(),id,
+                [](const Forest::Instance& plant,uint64_t key){return plant.id<key;});
+            if(it==instances.end()||it->id!=id||it->species>=scene_->canopy.assemblies.size()||it->scale<=0.f)return {};
+            const auto a=it->species;
+            const float yaw=.5f*it->yaw;
+            return Tree{&scene_->canopy.assemblies[a],a,it->id,
+                {{it->x,population->groundY,it->z},{0.f,std::sin(yaw),0.f,std::cos(yaw)}},
+                it->scale,bounds_[a]*it->scale};
+        }
         const auto* plant=world_->FindCanopyPlant(id);
         if(!plant||plant->assembly>=scene_->canopy.assemblies.size())return {};
         uint32_t index{};
@@ -187,7 +207,7 @@ class TreeClimbing {
             const TerritorialCatalog::Cell c{cell->x+dx,cell->z+dz};
             if(!TerritorialCatalog::Valid(c))continue;
             for(unsigned ordinal=0;ordinal<2;++ordinal){
-                const auto id=TerritorialCatalog::Identity(TerritorialProducer::Tree,c,2u*ordinal);
+                const auto id=TreeId(c,ordinal);
                 if(id!=preferred)inspect(id);
             }
         }
@@ -355,7 +375,7 @@ class TreeClimbing {
             for(int dz=-2;dz<=2;++dz)for(int dx=-2;dx<=2;++dx){
                 const TerritorialCatalog::Cell c{cell->x+dx,cell->z+dz};
                 if(!TerritorialCatalog::Valid(c))continue;
-                for(unsigned o=0;o<2;++o)inspect(TerritorialCatalog::Identity(TerritorialProducer::Tree,c,2u*o));
+                for(unsigned o=0;o<2;++o)inspect(TreeId(c,o));
             }
         };
         visit(from);visit(to);
@@ -410,7 +430,16 @@ public:
     enum class Result {None,Climbing,Falling,Landed};
     void Bind(const SceneData& scene,const WorldRegistry& world){
         scene_=&scene;world_=&world;wood_.clear();wood_.reserve(scene.canopy.assemblies.size());
-        for(const auto& a:scene.canopy.assemblies)wood_.push_back(BuildClimbWoodSections(scene.canopy,a));
+        bounds_.clear();bounds_.reserve(scene.canopy.assemblies.size());
+        for(const auto& a:scene.canopy.assemblies){
+            wood_.push_back(BuildClimbWoodSections(scene.canopy,a));
+            float radius=0.f;
+            for(const auto mesh:a.meshes){
+                const auto b=scene.meshes.ranges.at(mesh).bounds;
+                radius=std::max(radius,Length({b.x,b.y,b.z})+b.w);
+            }
+            bounds_.push_back(radius);
+        }
     }
     // Early constraint for scene preparation, then the same solid set for
     // the final stereo locate. Only the camera transform is corrected:

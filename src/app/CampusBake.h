@@ -35,7 +35,7 @@ inline fs::path Key(const fs::path& pack,const fs::path& profile,bool desktop,bo
         std::string version=OASIS_CAMPUS_BAKE_KEY;
         version+=desktop?":flat_terr01_square_v1":":vr_terr01_square_v1";
         version+=targetMode?":target_ship":":no_ship";
-        if(dispersed)version+=":oasis_spatial_01_v1_seed_4f41534953504154";
+        if(dispersed)version+=":oasis_freeplay_center_four_corners_v2";
         version+=profile.empty()?":factory":":profile";
         version+=replacesLowVegetation?":forest_replaces_low_vegetation":":original_low_vegetation";
         for(const auto& file:files){

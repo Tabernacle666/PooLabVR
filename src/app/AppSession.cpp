@@ -2250,8 +2250,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool targetMode=LaunchSessionMode()==SessionMode::Target;
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
     const bool mg2Review=false; // Historical survey is not the C2 reception.
-    const bool forestReception=betaMode;
-    if((targetMode||betaMode)&&(!scene.solarSystem||!building||(!forestReception&&!shuttleAssets)||automated))Fail("Target requires shuttle; C2 BETA requires campus");
+    if((targetMode||betaMode)&&(!scene.solarSystem||!building||!shuttleAssets||automated))Fail("Target/BETA requires campus and shuttle");
     if(betaMode&&!terrFlora)Fail("BETA requires territorial flora");
     wchar_t betaNightValue[4]{};
     const bool betaNight=betaMode&&GetEnvironmentVariableW(L"OASIS_BETA_NIGHT",betaNightValue,4u)==1u&&betaNightValue[0]==L'1';
@@ -2312,7 +2311,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(building)orbit.SetBuilding(&building->Pilot());
     mappings.SetBuilding(buildingLoop?nullptr:building);
     mappings.SetBetaPosture(betaMode);
-    if(betaMode&&!mg2Review&&!forestReception)mappings.BindClimbing(scene,world);
     std::optional<BuildingTour> buildingTour;
     if(buildingLoop)buildingTour.emplace(std::filesystem::path(diagnostic.path).parent_path());
     mappings.SetNavigationOptions((!automated||passageCalibration)&&!buildingLoop&&!sunTest&&!prismTest,!automated&&!buildingLoop&&!sunTest&&!prismTest);
@@ -2333,34 +2331,30 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         contributions=shuttleContribution->Bind();
     }
     if(betaMode){
-        // Fixed donor-like scene. No user profile may add old undergrowth or
-        // weather systems to this isolated C2 measurement.
+        // Keep the continental catalogue and donor defaults; freeplay restores
+        // the normal user profile before baking the actual population.
         atmosphere.betaDayNight=true;
         atmosphere.treeDensity=1.f;atmosphere.treeMin=.35f;atmosphere.treeMax=4.f;
         atmosphere.firShare=.005f;atmosphere.spruceShare=.005f;
-        // Restore only the independent historical flora/fauna settings.
-        // Keep the measured C2 tree catalogue and the other C2 exclusions.
-        auto saved=atmosphere;
-        profile.RestoreAtmosphere(saved);
-        for(auto field:{&AtmosphereSettings::fruitDensity,&AtmosphereSettings::fruitReach,
-            &AtmosphereSettings::fruitMin,&AtmosphereSettings::fruitMax,
-            &AtmosphereSettings::fernDensity,&AtmosphereSettings::fernReach,
-            &AtmosphereSettings::forestInsects,&AtmosphereSettings::flySize,&AtmosphereSettings::flyHeight,
-            &AtmosphereSettings::forestFog,&AtmosphereSettings::forestFogTone,
-            &AtmosphereSettings::forestFogContrast,&AtmosphereSettings::forestFogAltitude,
-            &AtmosphereSettings::fireflyDuty,&AtmosphereSettings::fireflyPower,
-            &AtmosphereSettings::fireflyGuide,&AtmosphereSettings::fireflyBodyGain,
-            &AtmosphereSettings::fireflySurfaceRadius,&AtmosphereSettings::fireflyFogRadius,
-            &AtmosphereSettings::fireflySurfaceGain,&AtmosphereSettings::fireflyFogGain,
-            &AtmosphereSettings::microFireflyGain,&AtmosphereSettings::microFireflyRange})
-            atmosphere.*field=saved.*field;
-        atmosphere.weatherRain=atmosphere.weatherSnow=atmosphere.weatherIntensity=0.f;
-        atmosphere.organicPortalEnabled=false;
+        if(!mg2Review)profile.RestoreAtmosphere(atmosphere);
         terrFlora->ConfigureFreeplay(atmosphere);
         contributions=terrFlora->BindFreeplay(contributions,atmosphere);
+        if(!mg2Review)terrFlora->PrepareContinentalUnderstory(scene,atmosphere);
+        scene.forestPopulation=std::make_shared<Forest::Population>(Forest::BuildPopulation(scene,*building,atmosphere));
+        terrFlora->BindContinental(*scene.forestPopulation);
+        if(!mg2Review)mappings.BindClimbing(scene,world);
+        shuttle.SetFlightWeather(atmosphere.center.y,Weather::EffectiveIntensity(atmosphere.weatherIntensity,0.),atmosphere.weatherRain,0.);
+        if(betaNight)shuttle.EnableNightTestLighting();
+        if(mg2Review)shuttle.SetParkingPosition(TargetCalibration::Parking(building->MasterSpawn()));
+        else{
+            const auto masterSpawn=BetaSpawn(*building);
+            const auto parking=BetaFacadeSite(*building,*terrFlora,masterSpawn,20.f,true,3.5f,3.f);
+            if(!parking)Fail("BETA shuttle: no master rear facade spawn at 20 m");
+            shuttle.SetParkingPosition(Add(*parking,{0.f,.925f,0.f}));
+        }
     }
     std::optional<BetaVehicleManager> vehicles;
-    if(betaMode&&!mg2Review&&!forestReception){
+    if(betaMode&&!mg2Review){
         vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight);
         InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
         mappings.SetVehicles(&*vehicles);
@@ -2370,7 +2364,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }
     std::optional<BetaMugGun> mugGun;
     std::optional<BetaResidentLamp> streetLamp;
-    if(betaMode&&!mg2Review&&!forestReception){
+    if(betaMode&&!mg2Review){
         streetLamp.emplace(scene,world,*building);
         contributions=streetLamp->Bind(contributions);
         mugGun.emplace(scene,world);
@@ -2425,7 +2419,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         DiagnosticLine("terr_phase=0 name=ground elapsed_walk_s=-10 campus=0 flora=0 fruit=0 routes=1\r\n");
     }else if(building)graphics.SetBuildingRevision(building->Revision(),building->Lights());
     const auto betaSpawn=betaMode?std::optional<Pose>(mg2Review?TargetCalibration::Spawn(building->MasterSpawn()):BetaSpawn(*building)):std::nullopt;
-    if(betaNight&&!forestReception){
+    if(betaNight){
         const auto site=BetaFacadeSite(*building,*terrFlora,*betaSpawn,30.f,false,2.5f,3.3f);
         if(!site)Fail("ORGANIC-TUBE-01 no clear master front facade site at 30 m");
         const auto portal=Add(*site,{0.f,1.65f,0.f});
@@ -2435,15 +2429,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             static_cast<unsigned long long>(master.Definition().id),portal.x,portal.y,portal.z);DiagnosticLine(line);
     }
     std::optional<BookSession> book;
-    if(betaSpawn&&!mg2Review&&!forestReception&&BookSession::Enabled()){
+    if(betaSpawn&&!mg2Review&&BookSession::Enabled()){
         book.emplace(scene,*betaSpawn,building->GroundHeight(betaSpawn->p).value());
         contributions=book->Bind(contributions);
         DiagnosticLine("fables=1668 spreads=4\r\n");
-    }
-    if(betaMode&&building){
-        if(!mg2Review)terrFlora->PrepareContinentalUnderstory(scene,atmosphere);
-        scene.forestPopulation=std::make_shared<Forest::Population>(Forest::BuildPopulation(scene,*building,atmosphere));
-        terrFlora->BindContinental(*scene.forestPopulation);
     }
     if(betaSpawn){
         // Prepare the territory catalogue before Configure and the first stereo image.
@@ -2468,10 +2457,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         DiagnosticLine(line);
     }
     graphics.SetDeveloperMode(!targetMode);
-    orbit.Restore(graphics,atmosphere,!forestReception);
-    if(forestReception){
-        graphics.SetDlssScale(0.f);
-    }
+    orbit.Restore(graphics,atmosphere);
     if(mg2Review){
         graphics.SetDlssScale(0.f);graphics.SetGpuTimestampTiming(true);
         graphics.EnableSphereBaselineTiming(true);
@@ -2515,7 +2501,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                                   StandardVrActions().feedback,shuttleAssets!=nullptr,
                                   std::filesystem::path(config).parent_path()/"audio",&hapticRuntime);
     std::optional<WeatherAudio> weatherAudio;
-    if(betaMode&&!mg2Review&&!forestReception)weatherAudio.emplace();
+    if(betaMode&&!mg2Review)weatherAudio.emplace();
     std::optional<double> weatherEpoch;
     double weatherIntensityClock=0.;
     double skyClock=0.,previousSkySource=-1.;
@@ -2948,8 +2934,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         wasAboard=aboard;
         const auto reversals=shuttle.ConsumeRotorReversals();
         if(officePc||groundVehicle||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
-        TrackRightTool(frame,actions,!mg2Review&&!forestReception&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
-        if(mg2Review||forestReception){frame.rightTool=RightHandTool::Empty;frame.laserHeld=false;frame.laserCut=false;frame.shotHands[0].fired=frame.shotHands[1].fired=false;}
+        TrackRightTool(frame,actions,!mg2Review&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
+        if(mg2Review){frame.rightTool=RightHandTool::Empty;frame.laserHeld=false;frame.laserCut=false;frame.shotHands[0].fired=frame.shotHands[1].fired=false;}
         if(liveInput&&frame.rightTool!=hapticTool){if(frame.rightTool==RightHandTool::Basalt)hap(HA::Basalt,1u);else if(frame.rightTool==RightHandTool::Scoria)hap(HA::Scoria,1u);}
         hapticTool=frame.rightTool;
         if(!mugGun&&liveInput&&frame.shotHands[1u].fired)hap(HA::Projectile,1u);
@@ -3180,12 +3166,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 const auto orbitRenderStart=orbitTelemetry?QpcCounter():0;
                 graphics.Render(frame);
                 if(orbitRenderStart)orbitRenderCpuMs=float(1000.*QpcSeconds(QpcCounter()-orbitRenderStart));
-                if(forestReception&&frame.submitted&&frame.presentationFence){
-                    // Match the Vulkan donor's completed-frame cadence. Wait
-                    // on the actual stereo output, not a global queue drain.
-                    // Keep CPU recording telemetry separate from GPU completion.
-                    graphics.WaitVrPresent(frame);
-                }else if(betaMode&&frame.submitted&&betaBootstrapCompleted<BetaBootstrapFrames){
+                if(betaMode&&frame.submitted&&betaBootstrapCompleted<BetaBootstrapFrames){
                     graphics.WaitBootstrapFrame();
                     ++betaBootstrapCompleted;
                 }
@@ -3503,7 +3484,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         bool buildingPilot,bool buildingLoop,bool mg2){
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
     const bool mg2Review=false;
-    const bool forestReception=betaMode;
+    const bool continentalForest=betaMode;
     mg2StartupProgress=(mg2||LaunchSessionMode()!=SessionMode::Default)?&startupProgress:nullptr;
     const auto launchStarted=GetTickCount64();
     ComScope com;JobSystem jobs;jobs.Start();
@@ -3531,7 +3512,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     const auto pack=std::filesystem::path(AssetPath(L"packs/oasis_mg2_v1"));
     std::filesystem::path campusKey;
     const auto campusStart=GetTickCount64();
-    if(!forestReception&&(mg2||(useCampus&&!sphereDiagnostic&&!buildingLoop&&std::filesystem::exists(pack/"pack.json")))){
+    if(mg2||(useCampus&&!sphereDiagnostic&&!buildingLoop&&std::filesystem::exists(pack/"pack.json"))){
         try{
             // The campus cache retains architecture independently of the territory.
             mg2Catalog.emplace(pack,useCampus&&!buildingLoop);
@@ -3546,13 +3527,13 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     if(useCampus){
         // BETA damage testing is disposable; leave non-BETA saves and all user tuning untouched.
         const auto save=(buildingLoop||betaMode)?std::filesystem::path{}:local.parent_path()/"buildings"/"oasis-metric";
-        try{building.emplace(AssetPath(L"buildings/oasis"),save,betaMode,mg2Review||forestReception);}
+        try{building.emplace(AssetPath(L"buildings/oasis"),save,betaMode,mg2Review||continentalForest);}
         catch(const std::bad_alloc&){throw;}
         catch(const std::exception& e){
             const auto line=std::string("asset_unavailable source=building_recipe reason=")+e.what()+"\r\n";DiagnosticLine(line.c_str());
         }
     }
-    if(betaMode&&!building)Fail("C2 BETA requires OASIS campus");
+    if(betaMode&&!building)Fail("BETA requires OASIS campus");
     const bool replacesLowVegetation=true;
     if(building){
         std::vector<BuildingFootprint> sites;
@@ -3585,7 +3566,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         pair->sphereObjectOffsets.clear();
         pair->lights.clear();
         PrepareSpectacleGeometry(*pair);
-        if(!mg2Review&&!forestReception&&pair->solarSystem&&(!useCampus||betaMode||LaunchSessionMode()==SessionMode::Target)&&(!sphereDiagnostic||shuttleCalibration))try{shuttleAssets.emplace(*pair);}
+        if(!mg2Review&&pair->solarSystem&&(!useCampus||betaMode||LaunchSessionMode()==SessionMode::Target)&&(!sphereDiagnostic||shuttleCalibration))try{shuttleAssets.emplace(*pair);}
         catch(const AssetImportError& error){pair->assetDegraded=true;const auto line=std::string("asset_unavailable source=navette_organes.glb reason=")+error.what()+"\r\n";DiagnosticLine(line.c_str());}
         if(!local.empty())materialProfiles.Install(*pair);
     }
@@ -3679,8 +3660,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 try{mg2Catalog->InstallOfficePc(*campusScene,*worktop,std::filesystem::path(AssetPath(L"office1994")));}
                 catch(const std::exception& e){const auto line=std::string("PC01 asset error: ")+e.what()+"\r\n";DiagnosticLine(line.c_str());}
             }
-            if(forestReception)building->InstallForestReception(*campusScene,world);
-            else building->Install(*campusScene,world,mg2Review?nullptr:(worktop?&*worktop:nullptr),pbr?&*pbr:nullptr,mg2Review);
+            building->Install(*campusScene,world,mg2Review?nullptr:(worktop?&*worktop:nullptr),pbr?&*pbr:nullptr,mg2Review);
             if(mg2Catalog&&LaunchSessionMode()==SessionMode::Chokepoint)
                 for(const auto& letter:building->Letters())letter->WriteLeanInventory(*mg2Catalog);
             MarkDiagnosticStartupProgress();
@@ -3715,10 +3695,10 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             }else if(architectureFreeplay)
                 DiagnosticLine("freeplay_architecture mode=live fallback=no_mg2_catalog\r\n");
             if(betaMode||LaunchSessionMode()==SessionMode::Terr||LaunchSessionMode()==SessionMode::Coolprit||LaunchSessionMode()==SessionMode::Chokepoint){
-                terrFlora.emplace();terrFlora->Prepare(*campusScene,betaMode,mg2Review,forestReception);
+                terrFlora.emplace();terrFlora->Prepare(*campusScene,betaMode,mg2Review,continentalForest);
                 // Review excludes BASALT; use the existing native cut-source bypass.
                 // This flag is a legacy routing switch, not a lamp installation.
-                if(mg2Review||forestReception)campusScene->residentLampCuts=true;
+                if(mg2Review)campusScene->residentLampCuts=true;
                 MarkDiagnosticStartupProgress();
             }
             DiagnosticLine("mg2_phase=static_meshlets_ready\r\n");
