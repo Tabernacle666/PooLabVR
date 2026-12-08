@@ -683,6 +683,19 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
                 grass.vertices.push_back({Add(mid,Scale(side,-width*.60f)),normal,pigment,{}});
                 grass.vertices.push_back({tip,normal,pigment,{}});
                 grass.indices.insert(grass.indices.end(),{j,j+1,j+2,j,j+2,j+3,j+3,j+2,j+4});
+                // One horizontal companion to the upright blade: genuine
+                // source geometry, visible from above without facing the eye.
+                // Its vertical offset follows the same habitat height scale.
+                const auto foot=Add(base,{0,.02f,0});
+                const float footHalfWidth=.07f+.03f*Variation(seed,k,9);
+                const float footLength=.18f+.08f*Variation(seed,k,10);
+                const XMFLOAT2 footPigment{(.5f+255.f*Variation(seed,k,11))/256.f,.5f};
+                const XMFLOAT3 up{0,1,0};
+                const uint32_t footIndex=uint32_t(grass.vertices.size());
+                grass.vertices.push_back({Add(foot,Scale(side,-footHalfWidth)),up,footPigment,{}});
+                grass.vertices.push_back({Add(foot,Scale(side,footHalfWidth)),up,footPigment,{}});
+                grass.vertices.push_back({Add(foot,Scale(radial,footLength)),up,footPigment,{}});
+                grass.indices.insert(grass.indices.end(),{footIndex,footIndex+1u,footIndex+2u});
             }
         }
         // Two continuous sRGB intervals of botanical greens, joined at
