@@ -1162,7 +1162,10 @@ void DiagnosticLine(const char*) noexcept;
         scene.previous.q={o.previousRotation.x,o.previousRotation.y,o.previousRotation.z,o.previousRotation.w};
         scene.scale={o.scale.x,o.scale.y,o.scale.z};
         scene.mesh=o.mesh;scene.material=o.material;scene.flags=o.flags;scene.id=o.renderId;
-        return ConvertObject(scene,0.f);
+        auto result=ConvertObject(scene,0.f);
+        if((o.flags&OASIS_INSTANCE_GHOST_VISIBLE)&&o.scale.w>=1.f)
+            result.visualData=0x80000000u|uint32_t(std::clamp(o.scale.w-1.f,0.f,1.f)*65535.f+.5f);
+        return result;
     }
 
     GpuInstance Graphics::Impl::ConvertObject(const RenderObject& o,float alpha)const{

@@ -70,13 +70,62 @@ float3 ForestInsectVertex(Vertex vertex,GpuInstance instance,uint view){
 // Object-space motion is shared by both eyes and all camera passes.
 // Each grain has a fixed random phase and amplitude, not a changing
 // per-frame random number. The shadow proxy and instance stay untouched.
-float3 GhostDustWorld(Vertex v,GpuInstance inst){
-    const float seed=frac(v.uv1.x+float(inst.id&65535u)*.61803399f);
+// Each tetrahedron shares its parent center and packed genealogy.
+float3 GhostFragmentDirection(float seed,uint slot){
+    const float k=seed*73.71f+float(slot)*2.39996323f;
+    const float y=2.f*frac(seed*11.37f+float(slot)*.61803399f)-1.f;
+    const float radial=sqrt(max(0.f,1.f-y*y));
+    return float3(radial*cos(k),y,radial*sin(k));
+}
+float3 GhostDustOffset(float grainSeed,float drift,GpuInstance inst){
+    const float seed=frac(grainSeed+float(inst.id&65535u)*.61803399f);
     const float phase=seed*6.2831853f;
     const float t=timing.z*(.65f+.85f*seed);
-    const float drift=v.uv1.y;
-    const float3 offset=drift*float3(sin(t+phase),sin(t*.71f+phase*2.f),cos(t*.89f+phase));
-    return World(v.position+offset,inst);
+    return drift*float3(sin(t+phase),sin(t*.71f+phase*2.f),cos(t*.89f+phase));
+}
+float3 GhostFragmentWorld(Vertex v,GpuInstance inst){
+    const uint packed=(uint)v.uv1.y;
+    const uint slot=packed>>17u;
+    const float seed=float(packed&4095u)/4095.f;
+    const float drift=.008f+.012f*float((packed>>12u)&31u)/31.f;
+    const float t=3.f*float(inst.visualData&65535u)/65535.f;
+    const float3 center=float3(v.uv,v.uv1.x);
+    const float3 corner=v.position-center;
+    const float individual=frac(seed+float(inst.id&65535u)*.38196601f);
+    const float split1=.16f+.48f*individual;
+    const uint child=slot==0u?0u:slot<=4u?slot-1u:(slot-5u)/4u;
+    const uint micro=slot>=5u?(slot-5u)%4u:0u;
+    const float split2=split1+.64f+.40f*frac(individual+float(child)*.38196601f);
+    const float first=smoothstep(split1,split1+.18f,t);
+    const float second=smoothstep(split2,split2+.22f,t);
+    const float parentTravel=1.f-exp(-1.8f*max(0.f,t-split1));
+    const float childTravel=1.f-exp(-2.1f*max(0.f,t-split1));
+    const float microTravel=1.f-exp(-2.6f*max(0.f,t-split2));
+    const float3 parentDirection=GhostFragmentDirection(individual,0u);
+    float3 offset=GhostDustOffset(seed,drift,inst)*(1.f-.8f*first);
+    offset+=parentDirection*(.18f*parentTravel);
+    float size=1.f-first;
+    if(slot>0u){
+        const float3 direction=GhostFragmentDirection(individual,child+1u);
+        offset+=direction*(.43f*childTravel);
+        size=.63f*first*(1.f-second);
+        if(slot>=5u){
+            const float3 fine=GhostFragmentDirection(individual+float(child)*.173f,micro+9u);
+            offset+=fine*(.28f*microTravel);
+            const float end=2.55f+.44f*frac(individual+float(slot)*.75487766f);
+            size=.40f*second*(1.f-smoothstep(split2+.22f,end,t));
+        }
+    }
+    // A small continuous swirl follows the expanding cloud. All vertices
+    // of a grain share its translation and scale, in both stereo eyes.
+    const float envelope=smoothstep(0.f,.4f,t)*(1.f-smoothstep(2.1f,3.f,t));
+    offset+=envelope*.05f*float3(sin(t*2.7f+seed*19.f),sin(t*1.9f+seed*31.f),cos(t*2.2f+seed*23.f));
+    offset.y+=.12f*smoothstep(.3f,3.f,t);
+    return World(center+offset+corner*size,inst);
+}
+float3 GhostDustWorld(Vertex v,GpuInstance inst){
+    if((inst.visualData&0x80000000u)!=0u)return GhostFragmentWorld(v,inst);
+    return World(v.position+GhostDustOffset(v.uv1.x,v.uv1.y,inst),inst);
 }
 float3 CameraMeshWorld(Vertex v,GpuInstance inst,uint view,float3 restWorld){
     float3 world=WeatherLeafWorld(restWorld,inst);
@@ -341,7 +390,7 @@ bool DepthMeshletVisible(GpuInstance inst,uint index){
     const bool paged=IsForestPage(inst.mesh);
     // The initial seed and published meshes must not read an incomplete Hi-Z.
     // Dynamic/deformed/dust bounds are not the immutable meshlet bounds.
-    if(passIndex!=9u||(inst.flags&(2u|ShuttleSpeedDustFlag))!=0u)
+    if(passIndex!=9u||(inst.flags&(2u|ShuttleSpeedDustFlag|OASIS_INSTANCE_GHOST_VISIBLE))!=0u)
         return PagedMeshletInAnyView(inst,index);
     const uint descriptor=DomainResource(ResourceDomainMeshes,
         paged?Mg2Bounds:MeshNativeBounds);

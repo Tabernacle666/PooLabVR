@@ -28,6 +28,7 @@ struct WorldObject {
     bool enabled{true};
     int32_t tileLayer{};
     bool woodLodHidden{}; // render-only, never a canonical disable
+    float ghostEffect{}; // 0 intact; 1 + normalized local fragment progression
 };
 
 // Logical plant identity is the first of its two existing resident routes.

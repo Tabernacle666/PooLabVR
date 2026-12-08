@@ -54,7 +54,7 @@ GpuResidentTileObject WorldRegistry::Record(const WorldObject& o,uint64_t id,uin
     value.mesh=o.mesh;value.material=o.material;value.flags=o.flags;
     value.position=Position(o.current.p);value.previousPosition=Position(o.previous.p);
     value.rotation=Rotation(o.current.q);value.previousRotation=Rotation(o.previous.q);
-    value.scale={o.scale.x,o.scale.y,o.scale.z,0.f};
+    value.scale={o.scale.x,o.scale.y,o.scale.z,(o.flags&OASIS_INSTANCE_GHOST_VISIBLE)?o.ghostEffect:0.f};
     value.cell=0;
     value.cellX=float((double(cx)+.5)*CellSize);
     value.cellZ=float((double(cz)+.5)*CellSize);

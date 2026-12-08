@@ -17,15 +17,15 @@ namespace OASIS {
 // Small native rigid prototypes, shared by all agents. The engine owns
 // rasterization, reflection, DXR and all acceleration structures.
 struct GhostAssets {
-    static constexpr unsigned Poses=4,Phases=5;
-    std::array<std::array<uint32_t,Phases>,Poses> visible{};
+    static constexpr unsigned Poses=4;
+    std::array<uint32_t,Poses> visible{},burst{};
     std::array<uint32_t,Poses> proxy{};
     uint32_t material{Invalid};
     bool Valid()const noexcept{return material!=Invalid;}
     static uint64_t Mix(uint64_t x){x+=0x9e3779b97f4a7c15ull;x=(x^(x>>30))*0xbf58476d1ce4e5b9ull;x=(x^(x>>27))*0x94d049bb133111ebull;return x^(x>>31);}
     static float Rand(uint64_t k){return float(Mix(k)>>40)/16777216.f;}
     static float Normal(uint64_t k){return std::sqrt(-2.f*std::log(std::max(1.e-6f,Rand(k))))*std::cos(XM_2PI*Rand(k+1));}
-    static uint32_t BuildMesh(SceneData& scene,unsigned pose,unsigned phase,bool shadow){
+    static uint32_t BuildMesh(SceneData& scene,unsigned pose,bool fragment,bool shadow){
         auto& m=scene.meshes;MeshRange range{};
         range.firstVertex=uint32_t(m.vertices.size());range.firstIndex=uint32_t(m.indices.size());range.firstMeshlet=uint32_t(m.meshlets.size());
         const auto lobe=[&](XMFLOAT3 center,XMFLOAT3 r){
@@ -40,7 +40,7 @@ struct GhostAssets {
         // Visible matter is a cloud of small tetrahedral grains. All four
         // faces share a seed, so the shader moves each grain rigidly.
         // The original octahedra above remain exclusively for the proxy.
-        const auto grain=[&](XMFLOAT3 c,XMFLOAT3 r,float seed,float drift){
+        const auto grain=[&](XMFLOAT3 c,XMFLOAT3 r,float seed,float drift,unsigned generationSlot){
             const std::array<XMFLOAT3,4> p{{
                 {c.x+r.x,c.y+r.y,c.z+r.z},{c.x-r.x,c.y-r.y,c.z+r.z},
                 {c.x-r.x,c.y+r.y,c.z-r.z},{c.x+r.x,c.y-r.y,c.z-r.z}}};
@@ -48,28 +48,38 @@ struct GhostAssets {
             for(const auto& f:faces){
                 const auto a=p[f[0]],b=p[f[1]],d=p[f[2]];
                 XMFLOAT3 n;XMStoreFloat3(&n,XMVector3Normalize(XMVector3Cross(XMVectorSubtract(XMLoadFloat3(&b),XMLoadFloat3(&a)),XMVectorSubtract(XMLoadFloat3(&d),XMLoadFloat3(&a)))));
-                for(auto v:{a,b,d}){m.indices.push_back(uint32_t(m.vertices.size()));m.vertices.push_back({v,n,{0,0},{seed,drift}});}
+                for(auto v:{a,b,d}){
+                    m.indices.push_back(uint32_t(m.vertices.size()));
+                    if(fragment){
+                        // 12-bit parent seed, 5-bit drift, 5-bit hierarchy slot.
+                        // Exactly representable as a float; center is shared by every face.
+                        const unsigned packed=unsigned(seed*4095.f)|(unsigned(std::clamp((drift-.008f)/.012f,0.f,1.f)*31.f)<<12u)|(generationSlot<<17u);
+                        m.vertices.push_back({v,n,{c.x,c.y},{c.z,float(packed)}});
+                    }else m.vertices.push_back({v,n,{0,0},{seed,drift}});
+                }
             }
         };
         unsigned body=0;
         const auto volume=[&](XMFLOAT3 c,XMFLOAT3 r){
             const unsigned id=body++;
             if(shadow){lobe(c,r);return;}
-            const float d=float(phase)/float(Phases);
-            // A filled ellipsoidal distribution, without a solid core.
-            // Forty four-face grains replace eleven eight-face coarse lobes
-            // and their large central lobe. No particles or per-frame uploads.
+            // Rest distribution is identical for intact and burst prototypes.
+            // Only the latter carries the local two-generation fragment tree.
             for(unsigned i=0;i<40;++i){
                 const uint64_t k=uint64_t(id)*1009u+i*29u+17u;
                 const float y=2.f*Rand(k)-1.f,angle=XM_2PI*Rand(k+1);
                 const float radial=std::sqrt(std::max(0.f,1.f-y*y));
                 const float x=radial*std::cos(angle),z=radial*std::sin(angle);
-                const float spread=std::cbrt(Rand(k+2))*(1.f+3.f*d);
+                const float spread=std::cbrt(Rand(k+2));
                 // Keep the finest grains in the limbs as well as the torso.
-                const float size=(.13f+.12f*Rand(k+3))*(1.f-d);
+                const float size=.13f+.12f*Rand(k+3);
                 const float drift=.008f+.012f*Rand(k+5);
-                grain({c.x+x*r.x*spread,c.y+y*r.y*spread+.35f*d*Rand(k+4),c.z+z*r.z*spread},
-                    {r.x*size,r.y*size,r.z*size},Rand(k+6),drift);
+                const XMFLOAT3 center{c.x+x*r.x*spread,c.y+y*r.y*spread,c.z+z*r.z*spread};
+                const XMFLOAT3 radius{r.x*size,r.y*size,r.z*size};
+                // Parent + four children + sixteen grandchildren. The GPU
+                // collapses unborn/expired generations to degenerate triangles.
+                const unsigned count=fragment?21u:1u;
+                for(unsigned slot=0;slot<count;++slot)grain(center,radius,Rand(k+6),drift,slot);
             }
         };
         const bool seated=pose==1u;
@@ -84,7 +94,7 @@ struct GhostAssets {
             else{volume({side*.10f,.72f,side*stride*.5f},{.105f,.25f,.105f});volume({side*.10f,.25f,side*stride},{.083f,.25f,.085f});}
         }
         FinishRange(m,range);
-        if(!shadow)range.bounds.w+=.04f; // conservative shader-drift envelope
+        if(!shadow)range.bounds.w+=fragment?1.25f:.04f; // conservative animated envelope
         const auto index=uint32_t(m.ranges.size());
         m.ranges.push_back(range);m.deformations.emplace_back();m.motions.emplace_back();m.skin.resize(m.vertices.size());return index;
     }
@@ -92,7 +102,7 @@ struct GhostAssets {
         if(Valid())return;
         AssetMaterial black{};black.colorRoughness={.006f,.006f,.009f,1.f};black.doubleSided=1;black.opticalPolicy={0.f,.04f,.9f,0.f};
         material=uint32_t(scene.materials.size());scene.materials.push_back(black);scene.materialNames.resize(material);scene.materialNames.emplace_back("Ghost worker / black");
-        for(unsigned p=0;p<Poses;++p){proxy[p]=BuildMesh(scene,p,0,true);for(unsigned f=0;f<Phases;++f)visible[p][f]=BuildMesh(scene,p,f,false);}
+        for(unsigned p=0;p<Poses;++p){proxy[p]=BuildMesh(scene,p,false,true);visible[p]=BuildMesh(scene,p,false,false);burst[p]=BuildMesh(scene,p,true,false);}
     }
 };
 struct GhostClock {
@@ -131,7 +141,9 @@ class GhostWorkers {
         std::array<uint64_t,2> handles{};
         std::array<WorldRegistry::RouteIdentity,2> dormant{};
         double migrateStart{},migrateEnd{},skipUntil{},fade{},fadeTime{},nextWake{};
-        bool playerNearby{},migrating{};
+        bool playerNearby{},migrating{},bursting{},reforming{};
+        XMFLOAT3 burstOrigin{};float burstYaw{};unsigned burstPose{};
+        double burstStart{},reformStart{},burstInitial{};
     };
     struct Reservation {double begin{},end{};};
     std::vector<Worker> workers_;
@@ -218,12 +230,19 @@ class GhostWorkers {
         }
         return now+WorkDay-t;
     }
-    static WorldObject Object(const Worker& w,const GhostAssets& a,bool proxy,unsigned phase){
-        WorldObject o{};o.current.p=w.position;XMStoreFloat4(&o.current.q,XMQuaternionRotationRollPitchYaw(0.f,w.yaw,0.f));o.previous=o.current;
+    static WorldObject Object(const Worker& w,const GhostAssets& a,bool proxy){
+        const bool effect=w.bursting||w.reforming;
+        const unsigned pose=w.bursting?w.burstPose:w.pose;
+        WorldObject o{};o.current.p=w.bursting?w.burstOrigin:w.position;
+        XMStoreFloat4(&o.current.q,XMQuaternionRotationRollPitchYaw(0.f,w.bursting?w.burstYaw:w.yaw,0.f));o.previous=o.current;
         const float shrink=proxy?std::max(.01f,1.f-float(w.fade)):1.f;
-        o.scale={w.width*shrink,w.height*shrink,w.depth*shrink};o.mesh=proxy?a.proxy[w.pose]:a.visible[w.pose][phase];o.material=a.material;
+        o.scale={w.width*shrink,w.height*shrink,w.depth*shrink};
+        o.mesh=proxy?a.proxy[pose]:(effect?a.burst[pose]:a.visible[pose]);o.material=a.material;
         o.flags=DynamicObject|NoCollision|BuildingObject|(proxy?OASIS_INSTANCE_GHOST_PROXY:(NoShadow|OASIS_INSTANCE_GHOST_VISIBLE));
-        o.boundRadius=3.f;o.enabled=w.fade<1.;o.tileLayer=900000+int(w.desk.level+2);return o;
+        // The expanded raster cloud has no corresponding moving BLAS.
+        // Only the existing simple proxy contributes to illumination.
+        if(!proxy&&effect){o.flags|=NoRayTracing;o.ghostEffect=1.f+float(w.fade);}
+        o.boundRadius=effect?4.f:3.f;o.enabled=w.fade<1.;o.tileLayer=900000+int(w.desk.level+2);return o;
     }
 public:
     bool AffectsLight(XMFLOAT3 light,XMFLOAT3 extent,float yaw,float upper)const{
@@ -231,7 +250,7 @@ public:
         const float c=std::cos(yaw),s=std::sin(yaw);
         for(const auto& w:workers_){
             if(w.fade>=1.)continue;
-            const auto d=Sub(w.position,light);
+            const auto d=Sub(w.bursting?w.burstOrigin:w.position,light);
             if(d.y>upper+.3f||d.y+1.8f*w.height<-extent.y-.3f)continue;
             if(std::abs(c*d.x-s*d.z)<=extent.x+.55f&&std::abs(s*d.x+c*d.z)<=extent.z+.55f)return true;
         }
@@ -275,7 +294,7 @@ public:
             for(size_t i=0;i<workers_.size();++i){
                 auto& w=workers_[i];
                 if(fresh){
-                    w.fade=0.;w.fadeTime=now;w.playerNearby=false;w.migrating=false;
+                    w.fade=0.;w.fadeTime=now;w.playerNearby=false;w.migrating=false;w.bursting=false;w.reforming=false;
                     if(night){w.position=w.basement;w.yaw=w.desk.yaw;w.pose=0u;}else Evaluate(w,t,now);
                 }else if(changed){
                     w.migrationFrom=w.position;w.migrateStart=now+45.*GhostAssets::Rand(w.key+77);
@@ -304,13 +323,27 @@ public:
             }
             if(!w.migrating){if(night){w.position=w.basement;w.pose=0u;}else next=Evaluate(w,t,now);}
             const bool playerNearby=Distance(head,Add(w.position,{0,.8f,0}))<(w.playerNearby?2.25f:2.f);
-            const double dt=std::max(0.,now-w.fadeTime);
-            if(playerNearby==w.playerNearby)w.fade=std::clamp(w.fade+(playerNearby?1.:-1.)*dt/1.5,0.,1.);
+            // Once armed, the three-second puff is independent of proximity.
+            // Logical schedule keeps running; the visible cloud is anchored
+            // to the exact pose/position that triggered the event.
+            const bool wasBursting=w.bursting;
+            if(w.bursting){
+                w.fade=std::clamp(w.burstInitial+(1.-w.burstInitial)*(now-w.burstStart)/3.,0.,1.);
+                if(w.fade>=1.)w.bursting=false;
+            }else if(w.reforming){
+                w.fade=std::clamp(1.-(now-w.reformStart)/1.5,0.,1.);
+                if(w.fade<=0.)w.reforming=false;
+            }
+            if(!wasBursting&&!w.bursting&&playerNearby&&w.fade<1.){
+                w.burstInitial=w.fade;w.burstStart=now;w.bursting=true;w.reforming=false;
+                w.burstOrigin=w.position;w.burstYaw=w.yaw;w.burstPose=w.pose;
+            }else if(!wasBursting&&!w.bursting&&!w.reforming&&!playerNearby&&w.fade>=1.){
+                w.reforming=true;w.reformStart=now;
+            }
             w.playerNearby=playerNearby;w.fadeTime=now;
-            if((playerNearby&&w.fade<1.)||(!playerNearby&&w.fade>0.))next=now;
-            const unsigned phase=std::min(GhostAssets::Phases-1u,unsigned(w.fade*GhostAssets::Phases));
+            if(w.bursting||w.reforming||(wasBursting&&!w.bursting&&!playerNearby))next=now;
             for(unsigned r=0;r<2;++r){
-                const auto object=Object(w,assets,r==1u,phase);
+                const auto object=Object(w,assets,r==1u);
                 if(!w.handles[r]){added.push_back(object);revive.push_back(w.dormant[r]);addMap.emplace_back(i,r);}
                 else if(!world.Matches(w.handles[r],object))changes.push_back({w.handles[r],object});
             }
