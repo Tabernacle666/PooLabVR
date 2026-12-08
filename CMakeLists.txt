@@ -483,6 +483,10 @@ set(OASIS_RUNTIME_STAGE_COMMANDS
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/materials/library.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/materials/bindings.json"
         "$<TARGET_FILE_DIR:OASIS>/materials"
+    COMMAND ${CMAKE_COMMAND}
+        "-DCACHE_ROOT=${CMAKE_CURRENT_BINARY_DIR}/forest-photos-v1"
+        "-DTARGET_ROOT=$<TARGET_FILE_DIR:OASIS>/forest-materials"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/stage_forest_materials.cmake"
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/buildings" "$<TARGET_FILE_DIR:OASIS>/buildings"
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/office1994" "$<TARGET_FILE_DIR:OASIS>/office1994"
     COMMAND ${CMAKE_COMMAND}

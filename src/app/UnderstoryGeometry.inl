@@ -14,7 +14,7 @@ void UFace(Triangles& g,XMFLOAT3 a,XMFLOAT3 b,XMFLOAT3 c,unsigned color){
     for(size_t i=first;i<g.vertices.size();++i)g.vertices[i].uv=UColor(color);
 }
 void UBlade(Triangles& g,XMFLOAT3 base,XMFLOAT3 tip,XMFLOAT3 side,float width,
-            float fold,ULeafShape shape,unsigned color){
+            float fold,ULeafShape shape,unsigned color,bool photo=false){
     const auto delta=Sub(tip,base);
     if(Length(delta)<1.e-5f||width<1.e-5f)return;
     const auto axis=Unit(delta);
@@ -50,11 +50,19 @@ void UBlade(Triangles& g,XMFLOAT3 base,XMFLOAT3 tip,XMFLOAT3 side,float width,
     // face normals interpolate across the physical folded silhouette.
     const auto first=uint32_t(g.vertices.size());
     const auto uv=UColor(color);
-    g.vertices.push_back({mid,up,uv,{}});
+    const auto mapped=[&](XMFLOAT3 p){
+        if(!photo)return uv;
+        const auto offset=Sub(p,base);
+        const float u=std::clamp(.5f+.5f*Dot(offset,side)/width,0.f,1.f);
+        const float v=std::clamp(Dot(offset,axis)/Length(delta),0.f,1.f);
+        return XMFLOAT2{(float(color%4u)+.08f+.84f*u)/4.f,
+                        (float(color/4u)+.08f+.84f*v)/4.f};
+    };
+    g.vertices.push_back({mid,up,mapped(mid),{}});
     for(size_t i=0;i<n;++i){
         const auto edge=outline[i];
         const auto normal=Unit(Add(up,Scale(Unit(Sub(mid,edge)),.18f)));
-        g.vertices.push_back({edge,normal,uv,{}});
+        g.vertices.push_back({edge,normal,mapped(edge),{}});
     }
     const bool flip=Dot(Cross(Sub(outline[0],mid),Sub(outline[1],mid)),up)<0.f;
     for(uint32_t i=0;i<uint32_t(n);++i){
@@ -80,9 +88,9 @@ void UStem(Triangles& g,XMFLOAT3 a,XMFLOAT3 b,float r0,float r1,unsigned color=7
     }
 }
 void ULeaf(Triangles& g,const Understory::Species& s,XMFLOAT3 base,XMFLOAT3 tip,
-           XMFLOAT3 side,float width,unsigned shade){
+           XMFLOAT3 side,float width,unsigned shade,bool photo=false){
     if(s.leaf!=ULeafShape::Compound){
-        UBlade(g,base,tip,side,width,width*.20f,s.leaf,shade);return;
+        UBlade(g,base,tip,side,width,width*.20f,s.leaf,shade,photo);return;
     }
     const auto axis=Unit(Sub(tip,base));side=Transport(side,axis);
     const float len=Length(Sub(tip,base));
@@ -91,10 +99,10 @@ void ULeaf(Triangles& g,const Understory::Species& s,XMFLOAT3 base,XMFLOAT3 tip,
         const auto p=Lerp(base,tip,.25f+.27f*k);
         for(float sign:{-1.f,1.f}){
             const auto q=Add(Add(p,Scale(side,sign*len*(.40f-.09f*k))),Scale(axis,len*.23f));
-            UBlade(g,p,q,axis,width*.75f,width*.12f,ULeafShape::Oval,shade);
+            UBlade(g,p,q,axis,width*.75f,width*.12f,ULeafShape::Oval,shade,photo);
         }
     }
-    UBlade(g,Lerp(base,tip,.68f),tip,side,width*.70f,width*.12f,ULeafShape::Oval,shade);
+    UBlade(g,Lerp(base,tip,.68f),tip,side,width*.70f,width*.12f,ULeafShape::Oval,shade,photo);
 }
 unsigned UAccentColor(UAccent a){
     switch(a){
@@ -457,12 +465,42 @@ TextureData ContinentalPalette(unsigned kind){
         greens[kind][1],greens[kind][2],greens[kind][0],0x71533a,
         0xc6a54c,0xc7c3a9,0x92434b,kind==5u?0x9f252bu:0xa02c3eu,
         0x424c79,0x6a7694,0xbb5356,0x865c38};
-    TextureData t{};t.width=t.height=64;t.mips=1;t.offsets.push_back(0);
-    t.format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;t.bytes.resize(64u*64u*4u);
-    for(unsigned y=0;y<64u;++y)for(unsigned x=0;x<64u;++x){
-        const uint32_t rgb=c[(y/16u)*4u+x/16u];const size_t at=(size_t(y)*64u+x)*4u;
-        t.bytes[at]=std::byte((rgb>>16)&255u);t.bytes[at+1]=std::byte((rgb>>8)&255u);
-        t.bytes[at+2]=std::byte(rgb&255u);t.bytes[at+3]=std::byte{255};
+    constexpr unsigned N=512u,cell=N/4u;
+    const auto& scan=ForestLeafScan();
+    TextureData t{};t.width=t.height=N;t.format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    const auto byte=[](float value){
+        value=std::clamp(value,0.f,1.f);
+        const float s=value<=.0031308f?12.92f*value:1.055f*std::pow(value,1.f/2.4f)-.055f;
+        return uint8_t(std::clamp(s,0.f,1.f)*255.f+.5f);
+    };
+    std::vector<uint8_t> pixels(size_t(N)*N*4u);
+    for(unsigned y=0;y<N;++y)for(unsigned x=0;x<N;++x){
+        const unsigned swatch=(y/cell)*4u+x/cell;
+        const uint32_t rgb=c[swatch];const size_t at=(size_t(y)*N+x)*4u;
+        const auto detail=swatch<7u?scan.Detail(float(x%cell)/float(cell-1u),float(y%cell)/float(cell-1u)):XMFLOAT3{1,1,1};
+        pixels[at]=byte(LeafScan::Linear(float((rgb>>16)&255u)/255.f)*detail.x);
+        pixels[at+1]=byte(LeafScan::Linear(float((rgb>>8)&255u)/255.f)*detail.y);
+        pixels[at+2]=byte(LeafScan::Linear(float(rgb&255u)/255.f)*detail.z);
+        pixels[at+3]=255u;
+    }
+    for(unsigned size=N;;size/=2u){
+        t.offsets.push_back(t.bytes.size());++t.mips;
+        const auto* bytes=reinterpret_cast<const std::byte*>(pixels.data());
+        t.bytes.insert(t.bytes.end(),bytes,bytes+pixels.size());
+        if(size==1u)break;
+        const unsigned next=size/2u;
+        std::vector<uint8_t> mip(size_t(next)*next*4u);
+        for(unsigned y=0;y<next;++y)for(unsigned x=0;x<next;++x){
+            const size_t at=(size_t(y)*next+x)*4u;
+            for(unsigned channel=0;channel<3u;++channel){
+                float sum=0.f;
+                for(unsigned j=0;j<2u;++j)for(unsigned i=0;i<2u;++i)
+                    sum+=LeafScan::Linear(float(pixels[(size_t(y*2u+j)*size+x*2u+i)*4u+channel])/255.f);
+                mip[at+channel]=byte(sum*.25f);
+            }
+            mip[at+3]=255u;
+        }
+        pixels=std::move(mip);
     }
     return t;
 }
@@ -498,15 +536,15 @@ void ContinentalFern(Triangles& g,unsigned form,XMFLOAT3 root,uint32_t seed){
                         const auto at=Lerp(p,q,.24f+.30f*j);const float l=length*(.32f-.08f*j);
                         for(float d:{-1.f,1.f}){
                             const auto tip=Add(at,Add(Scale(radial,d*l),Scale(Unit(Sub(q,p)),l*.32f)));
-                            UBlade(g,at,tip,side,l*.24f,l*.10f,ULeafShape::Lance,shade);
+                            UBlade(g,at,tip,side,l*.24f,l*.10f,ULeafShape::Lance,shade,true);
                         }
                     }
-                    UBlade(g,Lerp(p,q,.66f),q,radial,length*.11f,length*.025f,ULeafShape::Lance,shade);
-                }else UBlade(g,p,q,radial,length*(form==0u?.19f:.24f),length*.06f,ULeafShape::Lance,shade);
+                    UBlade(g,Lerp(p,q,.66f),q,radial,length*.11f,length*.025f,ULeafShape::Lance,shade,true);
+                }else UBlade(g,p,q,radial,length*(form==0u?.19f:.24f),length*.06f,ULeafShape::Lance,shade,true);
             }
         }
         const auto tip=curve(1.f);UStem(g,prev,tip,.0015f,.0005f,1u);
-        UBlade(g,prev,tip,side,.010f,.003f,ULeafShape::Lance,2u);
+        UBlade(g,prev,tip,side,.010f,.003f,ULeafShape::Lance,2u,true);
     }
 }
 void ContinentalRoundBerry(Triangles& g,XMFLOAT3 p,float r,unsigned shade){
@@ -544,7 +582,7 @@ void ContinentalShrub(Triangles& g,Triangles& berries,unsigned form,uint32_t see
                 const float leaf=s.leafLength*(.82f+.35f*Variation(seed,b,j,k));
                 for(float d:{-1.f,1.f}){
                     const auto tip=Add(at,Add(Scale(radial,d*leaf*.74f),Add(Scale(side,sign*leaf*.38f),{0,leaf*.22f,0})));
-                    ULeaf(g,s,at,tip,side,s.leafWidth*(.88f+.18f*Variation(seed,j,k)),ContinentalGreen(seed,b*8u+j,k));
+                    ULeaf(g,s,at,tip,side,s.leafWidth*(.88f+.18f*Variation(seed,j,k)),ContinentalGreen(seed,b*8u+j,k),true);
                 }
             }
             if((b+j)%3u==0u){

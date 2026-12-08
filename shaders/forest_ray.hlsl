@@ -62,8 +62,8 @@ float2 MappedUV(TextureMapping m,float2 uv){
     uv*=m.offsetScale.zw;
     return float2(m.rotationSet.x*uv.x-m.rotationSet.y*uv.y,m.rotationSet.y*uv.x+m.rotationSet.x*uv.y)+m.offsetScale.xy;
 }
-struct HitSurface {float4 texel;float3 normal;uint geo;};
-HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float t,float3 direction,uint eye){
+struct HitSurface {float4 texel;float3 normal;uint geo;float roughness;float transmission;float f0;};
+HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float t,float3 direction,uint eye,bool shade){
     Cluster cluster=clusters[clusterId];uint4 storage=resident[cluster.group];
     uint geoId=groupGeometry[cluster.group];Geometry geo=geos[geoId];Surface m=materials[geo.a.y];
     uint first=storage.y+cluster.firstIndex-storage.w+tri*3u;
@@ -85,6 +85,10 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
     }
     float footprint=t/max(eyes[eye].w*i.transform.z,1e-5);
     footprint/=max(abs(dot(RotateY(crossN*rsqrt(max(area2,1e-18)),i.transform.w),direction)),.15);
+    const bool foliage=geo.b.w!=0;
+    const bool living=foliage||geo.pad.x!=0;
+    if(living&&dot(normal,direction)>0)normal=-normal;
+    float roughness=clamp(m.colorRoughness.w,.04,1);
     float4 texel=float4(m.colorRoughness.rgb,m.opacity.x);
     if(m.albedo!=Invalid){
         Texture2D<float4> image=ResourceDescriptorHeap[NonUniformResourceIndex(m.albedo)];
@@ -93,16 +97,52 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
         float2 mapped=MappedUV(m.mapping[0],uv);
         float lod=clamp(log2(max(footprint*gradient*uvScale*max(w,h)*max(abs(m.mapping[0].offsetScale.z),abs(m.mapping[0].offsetScale.w)),1.0)),0.0,float(levels-1));
         if(geo.alphaMask!=0){
-            // Diagnostic only: isolate alpha mip filtering from MG2 geometry cuts.
-            lod=0.0;
-            float2 border=.5*exp2(ceil(lod))/float2(w,h);
+            // Preserve the accepted cutout/visibility contract while filtering
+            // photographic RGB independently at its actual pixel footprint.
+            const float2 border=.5/float2(w,h);
             mapped=clamp(mapped,border,1-border);
-        }
-        texel*=image.SampleLevel(sampling,mapped,lod);
+            const float4 coverage=image.SampleLevel(sampling,mapped,0);
+            if(shade){
+                texel.rgb*=image.SampleLevel(sampling,mapped,lod).rgb;
+                texel.a*=coverage.a;
+            }else texel*=coverage;
+        }else texel*=image.SampleLevel(sampling,mapped,lod);
     }
+    if(shade&&m.normal!=Invalid){
+        Texture2D<float4> image=ResourceDescriptorHeap[NonUniformResourceIndex(m.normal)];
+        SamplerState sampling=SamplerDescriptorHeap[NonUniformResourceIndex(uint(m.mapping[1].rotationSet.w))];
+        uint w,h,levels;image.GetDimensions(0,w,h,levels);
+        const float2 p0=MappedUV(m.mapping[1],a.uv*uvScale);
+        const float2 du=MappedUV(m.mapping[1],b.uv*uvScale)-p0;
+        const float2 dv=MappedUV(m.mapping[1],c.uv*uvScale)-p0;
+        const float det=du.x*dv.y-du.y*dv.x;
+        const float lod=clamp(log2(max(footprint*gradient*uvScale*max(w,h)*
+            max(abs(m.mapping[1].offsetScale.z),abs(m.mapping[1].offsetScale.w)),1.0)),0.0,float(levels-1));
+        if(abs(det)>1e-10){
+            const float signDet=det<0?-1:1;
+            const float3 t=RotateY((e1*dv.y-e2*du.y)*signDet,i.transform.w);
+            const float3 bdir=RotateY((e2*du.x-e1*dv.x)*signDet,i.transform.w);
+            const float3 tangent=t-normal*dot(t,normal);
+            if(dot(tangent,tangent)>1e-12&&dot(bdir,bdir)>1e-12){
+                const float3 T=normalize(tangent);
+                const float3 B=normalize(cross(normal,T))*((dot(cross(normal,T),bdir)<0)?-1:1);
+                const float2 xy=(image.SampleLevel(sampling,MappedUV(m.mapping[1],uv),lod).xy*2-1)*m.parameters.x;
+                normal=normalize(T*xy.x+B*xy.y+normal*sqrt(max(0.0,1-dot(xy,xy))));
+            }
+        }
+    }
+    if(shade&&m.roughnessOverride!=Invalid){
+        Texture2D<float4> image=ResourceDescriptorHeap[NonUniformResourceIndex(m.roughnessOverride)];
+        SamplerState sampling=SamplerDescriptorHeap[NonUniformResourceIndex(uint(m.mapping[0].rotationSet.w))];
+        uint w,h,levels;image.GetDimensions(0,w,h,levels);
+        const float lod=clamp(log2(max(footprint*gradient*uvScale*max(w,h)*max(abs(m.overrideUv),1e-4),1.0)),0.0,float(levels-1));
+        roughness=clamp(image.SampleLevel(sampling,uv*m.overrideUv,lod).r+m.roughnessBias,.04,1);
+    }else roughness=clamp(roughness+m.roughnessBias,.04,1);
     texel.rgb*=m.tintGamma.rgb;
     if(m.tintGamma.w!=1)texel.rgb=pow(max(texel.rgb,0),rcp(m.tintGamma.w));
-    HitSurface result;result.texel=texel;result.normal=normal;result.geo=geoId;return result;
+    HitSurface result;result.texel=texel;result.normal=normal;result.geo=geoId;
+    result.roughness=roughness;result.transmission=living?clamp(max(m.opticalLayers.w,foliage?.15:.09),0,.35):0;
+    result.f0=clamp(m.opticalPolicy.y,.02,.08);return result;
 }
 struct Primary {float depth;float3 color;uint2 receiver;};
 Primary TracePrimary(VOut i){
@@ -120,7 +160,7 @@ Primary TracePrimary(VOut i){
         if(q.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;
         uint id=NvRtGetCandidateClusterID(q);
         HitSurface h=ReadSurface(id,q.CandidatePrimitiveIndex(),q.CandidateInstanceID(),
-            q.CandidateTriangleBarycentrics(),q.CandidateTriangleRayT(),direction,eye);
+            q.CandidateTriangleBarycentrics(),q.CandidateTriangleRayT(),direction,eye,false);
         if(geos[h.geo].alphaMask==0||h.texel.a>=geos[h.geo].alphaCutoff)q.CommitNonOpaqueTriangleHit();
     }
     if(q.CommittedStatus()!=COMMITTED_TRIANGLE_HIT)return result;
@@ -129,14 +169,33 @@ Primary TracePrimary(VOut i){
     float3 center=WorldPoint(inst,group.sphere.xyz);
     float cone=params.x*max(length(center-origin)-group.sphere.w*inst.transform.z,.04)/max(eyes[eye].w*inst.transform.z,1e-6);
     InterlockedMin(hitSamples[g],asuint(max(cone,0)));
-    HitSurface h=ReadSurface(id,q.CommittedPrimitiveIndex(),instanceId,q.CommittedTriangleBarycentrics(),t,direction,eye);
-    if(geos[h.geo].b.w!=0&&dot(h.normal,direction)>0)h.normal=-h.normal;
-    // Identical lighting complexity to the measured Vulkan primary pass.
-    // Legacy solar shadow receivers/casters are a separate C3 integration.
-    float diffuse=max(dot(h.normal,normalize(float3(.4,.8,-.5))),0.0);
-    float3 light= sunPosition.w!=0?float3(.4,.4,.4)+.6*diffuse:
-        float3(.08,.12,.21)*(.7+.3*diffuse);
-    float3 color=h.texel.rgb*light;
+    HitSurface h=ReadSurface(id,q.CommittedPrimitiveIndex(),instanceId,q.CommittedTriangleBarycentrics(),t,direction,eye,true);
+    // One primary hit, real surface normal/roughness and the current celestial
+    // direction. No synthetic fixed lamp, no additional visibility rays.
+    const float3 L=normalize(sunPosition.xyz-(origin+direction*t));
+    const float3 V=-direction;
+    const float3 N=h.normal;
+    const float nl=dot(N,L),nv=saturate(dot(N,V));
+    const float daylight=saturate(sunPosition.w);
+    const float lunar=saturate((illumination.w-daylight)/.045);
+    const float3 ambient=lerp(float3(.056,.078,.135),float3(.38,.40,.41),daylight);
+    const float3 direct=daylight*float3(.65,.63,.58)+lunar*float3(.024,.038,.065);
+    const float diffuse=max(nl,0.0)+h.transmission*max(-nl,0.0);
+    const float3 H=L+V;
+    const float h2=dot(H,H);
+    float specular=0;
+    if(nl>0&&nv>0&&h2>1e-8){
+        const float3 halfVector=H*rsqrt(h2);
+        const float nh=saturate(dot(N,halfVector)),vh=saturate(dot(V,halfVector));
+        const float a=max(.05,h.roughness*h.roughness),a2=a*a;
+        const float denom=nh*nh*(a2-1)+1;
+        const float D=a2/max(3.14159265*denom*denom,1e-6);
+        const float k=(h.roughness+1)*(h.roughness+1)*.125;
+        const float G=(nl/(nl*(1-k)+k))*(nv/(nv*(1-k)+k));
+        const float F=h.f0+(1-h.f0)*pow(1-vh,5);
+        specular=min(1.0,D*G*F/max(4*nv,1e-4));
+    }
+    float3 color=h.texel.rgb*(ambient+direct*diffuse)+direct*specular;
     // Same finite reverse-Z projection as XR.cpp, evaluated in view space.
     // RayT is a distance; viewZ converts it to the camera's forward depth.
     float z=t*viewZ;

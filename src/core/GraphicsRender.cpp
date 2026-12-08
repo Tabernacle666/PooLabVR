@@ -1062,8 +1062,9 @@ float Halton(uint32_t index,uint32_t base){
             continentalRay.params[3]=xr.input.SceneNearZ();
             continentalRay.flora[0]=atmosphere.fernReach;continentalRay.flora[1]=atmosphere.fruitReach;
             continentalRay.flora[2]=atmosphere.fernDensity;continentalRay.flora[3]=atmosphere.fruitDensity;
-            continentalRay.sunPosition[0]=c.solarSun.x;continentalRay.sunPosition[1]=c.solarSun.y;
-            continentalRay.sunPosition[2]=c.solarSun.z;continentalRay.sunPosition[3]=daylight>.5f?1.f:0.f;
+            const auto forestLight=daylight>0.f?sceneSun:lunarPosition;
+            continentalRay.sunPosition[0]=forestLight.x;continentalRay.sunPosition[1]=forestLight.y;
+            continentalRay.sunPosition[2]=forestLight.z;continentalRay.sunPosition[3]=daylight;
             continentalRay.illumination[0]=f.globalSun.colorPower.x;continentalRay.illumination[1]=f.globalSun.colorPower.y;
             continentalRay.illumination[2]=f.globalSun.colorPower.z;continentalRay.illumination[3]=skyAmbient;
             continentalForest->PrepareFrame(f.continentalWork,continentalRay);

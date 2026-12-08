@@ -13,6 +13,7 @@
 #include <vector>
 #include <utility>
 #include <limits>
+#include <cstddef>
 
 namespace OASIS {
 namespace {
@@ -456,8 +457,84 @@ XMFLOAT3 BushyPigment(unsigned blade,float along){
     color=Lerp(color,colors[2],transition(u,.70f));
     return Lerp(color,colors[3],transition(u,.90f));
 }
-TextureData FoliageAtlas(bool conifer,bool spruce,XMFLOAT3 crown,float bladeScale=1.f,bool single=false,bool fern=false,bool bushy=false){
-    constexpr unsigned N=256;
+TextureData ForestPhoto(const wchar_t* name,TextureUse use){
+    auto image=LoadTexture(AssetPath(L"forest-materials/")+name,use);
+    if(!image.width||!image.height||!image.mips)Fail("Forest photographic texture unavailable");
+    return image;
+}
+using PhotoMaps=std::array<uint32_t,3>;
+PhotoMaps AppendForestPhoto(SceneData& scene,const wchar_t* stem){
+    PhotoMaps ids{};
+    const std::wstring base(stem);
+    for(unsigned i=0;i<3u;++i){
+        const wchar_t* suffix=i==0u?L"-color.img":i==1u?L"-normal.img":L"-rough.img";
+        const auto file=base+suffix;
+        ids[i]=uint32_t(scene.textures.size());
+        scene.textures.push_back(ForestPhoto(file.c_str(),i==0u?TextureUse::Color:i==1u?TextureUse::Normal:TextureUse::Linear));
+    }
+    return ids;
+}
+void BindForestPhoto(AssetMaterial& m,const PhotoMaps& maps,uint32_t sampler){
+    m.albedo=maps[0];m.normal=maps[1];m.roughnessOverride=maps[2];
+    m.colorRoughness.x=m.colorRoughness.y=m.colorRoughness.z=1.f;
+    m.normalScale=1.f;m.samplers[0]=m.samplers[1]=sampler;
+    m.mapping[0]=m.mapping[1]=TextureMapping{};
+}
+// Transfer measured leaf pigment into the accepted silhouette, not a larger
+// leaf or an arbitrary cluster. Select an interior region with the alpha mask.
+struct LeafScan {
+    TextureData color;
+    uint32_t x{},y{},size{};
+    XMFLOAT3 mean{};
+    static float Linear(float v){return v<=.04045f?v/12.92f:std::pow((v+.055f)/1.055f,2.4f);}
+    XMFLOAT3 Pixel(uint32_t px,uint32_t py)const{
+        const size_t at=color.offsets[0]+(size_t(py)*color.width+px)*4u;
+        const auto component=[&](unsigned k){return Linear(float(std::to_integer<unsigned char>(color.bytes[at+k]))/255.f);};
+        return {component(0),component(1),component(2)};
+    }
+    LeafScan(){
+        color=ForestPhoto(L"leaf-color.img",TextureUse::Color);
+        const auto mask=ForestPhoto(L"leaf-mask.img",TextureUse::Linear);
+        if(mask.width!=color.width||mask.height!=color.height||
+           mask.format!=DXGI_FORMAT_R8G8B8A8_UNORM||
+           color.format!=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
+            Fail("Forest leaf scan color/mask mismatch");
+        std::vector<uint32_t> row(size_t(mask.width)+1u);
+        uint32_t best=0,bx=0,by=0;
+        for(uint32_t py=0;py<mask.height;++py){
+            uint32_t diagonal=0;
+            for(uint32_t px=0;px<mask.width;++px){
+                const uint32_t above=row[px+1u];
+                const size_t at=mask.offsets[0]+(size_t(py)*mask.width+px)*4u;
+                const bool interior=std::to_integer<unsigned char>(mask.bytes[at])>=240u;
+                row[px+1u]=interior?1u+std::min({above,row[px],diagonal}):0u;
+                if(row[px+1u]>best){best=row[px+1u];bx=px+1u-best;by=py+1u-best;}
+                diagonal=above;
+            }
+        }
+        if(best<16u)Fail("Forest leaf scan has no opaque leaf interior");
+        const uint32_t inset=best/12u;
+        x=bx+inset;y=by+inset;size=best-2u*inset;
+        for(uint32_t py=0;py<size;++py)for(uint32_t px=0;px<size;++px)
+            mean=Add(mean,Pixel(x+px,y+py));
+        mean=Scale(mean,1.f/float(uint64_t(size)*size));
+    }
+    XMFLOAT3 Detail(float u,float v)const{
+        const float fx=std::clamp(u,0.f,1.f)*float(size-1u),fy=std::clamp(v,0.f,1.f)*float(size-1u);
+        const uint32_t ix=uint32_t(fx),iy=uint32_t(fy);
+        const uint32_t nx=std::min(ix+1u,size-1u),ny=std::min(iy+1u,size-1u);
+        const auto a=Lerp(Pixel(x+ix,y+iy),Pixel(x+nx,y+iy),fx-float(ix));
+        const auto b=Lerp(Pixel(x+ix,y+ny),Pixel(x+nx,y+ny),fx-float(ix));
+        const auto p=Lerp(a,b,fy-float(iy));
+        return {std::clamp(p.x/std::max(mean.x,.001f),.35f,1.8f),
+                std::clamp(p.y/std::max(mean.y,.001f),.35f,1.8f),
+                std::clamp(p.z/std::max(mean.z,.001f),.35f,1.8f)};
+    }
+};
+const LeafScan& ForestLeafScan(){static const LeafScan scan;return scan;}
+TextureData FoliageAtlas(bool conifer,bool spruce,XMFLOAT3 crown,float bladeScale=1.f,bool single=false,bool fern=false,bool bushy=false,bool photo=false){
+    const unsigned N=photo?1024u:256u;
+    const LeafScan* scan=photo?&ForestLeafScan():nullptr;
     TextureData t{};t.width=N;t.height=N;t.format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     std::vector<uint8_t> pixels(size_t(N)*N*4);
     auto leaf=[&](float u,float v,float x,float y,float tx,float ty,float width){
@@ -471,8 +548,8 @@ TextureData FoliageAtlas(bool conifer,bool spruce,XMFLOAT3 crown,float bladeScal
     for(unsigned y=0;y<N;++y)for(unsigned x=0;x<N;++x){
         const float u=(x+.5f)/N,v=(y+.5f)/N;
         float alpha=0.f,vein=0.f;
-        float pigmentCoverage=0.f;
-        XMFLOAT3 pigment=crown;
+        float pigmentCoverage=0.f,photoCoverage=0.f;
+        XMFLOAT3 pigment=crown,detail{1,1,1};
         const unsigned count=(single||fern)?0u:conifer?(spruce?13u:12u):7u;
         if(single)alpha=leaf(u,v,.5f,.02f,.5f,.98f,.46f);
         if(fern){
@@ -506,7 +583,13 @@ TextureData FoliageAtlas(bool conifer,bool spruce,XMFLOAT3 crown,float bladeScal
                     pigment=BushyPigment(k,along);
                     pigmentCoverage=coverage;
                 }
-                const float across=std::abs((u-origin)*dy-(v-base)*dx)/std::sqrt(l2);
+                const float signedAcross=((u-origin)*dy-(v-base)*dx)/std::sqrt(l2);
+                const float across=std::abs(signedAcross);
+                if(scan&&coverage>photoCoverage){
+                    const float width=std::max(.008f,.105f*std::pow(std::max(0.f,std::sin(Pi*std::clamp(along,0.f,1.f))),.75f)*bladeScale);
+                    detail=scan->Detail(.5f+.5f*signedAcross/width,along);
+                    photoCoverage=coverage;
+                }
                 const float midrib=std::max(0.f,1.f-across/(conifer?.009f:.013f));
                 const float ribs=conifer?0.f:.15f*std::max(0.f,1.f-std::abs(std::sin(36.f*along-48.f*across))*5.f);
                 vein=std::max(vein,coverage*(.14f*midrib+ribs));
@@ -522,7 +605,8 @@ TextureData FoliageAtlas(bool conifer,bool spruce,XMFLOAT3 crown,float bladeScal
         alpha=std::max(alpha,stem);
         auto srgb=[](float c){return c<=.0031308f?12.92f*c:1.055f*std::pow(c,1.f/2.4f)-.055f;};
         const float light=shade<=.04045f?shade/12.92f:std::pow((shade+.055f)/1.055f,2.4f);
-        const auto color=Lerp(Scale(pigment,light),XMFLOAT3{.19f,.135f,.085f},barkWeight);
+        const auto living=scan?XMFLOAT3{pigment.x*detail.x,pigment.y*detail.y,pigment.z*detail.z}:Scale(pigment,light);
+        const auto color=Lerp(living,XMFLOAT3{.19f,.135f,.085f},barkWeight);
         const size_t at=(size_t(y)*N+x)*4;
         pixels[at]=uint8_t(std::clamp(srgb(color.x),0.f,1.f)*255.f+.5f);
         pixels[at+1]=uint8_t(std::clamp(srgb(color.y),0.f,1.f)*255.f+.5f);
@@ -872,6 +956,12 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
     const auto sampler=uint32_t(scene.samplers.size());scene.samplers.push_back(sampling);
     SamplerData barkSampling{};barkSampling.minFilter=SamplerData::Anisotropic4;
     const auto barkSampler=uint32_t(scene.samplers.size());scene.samplers.push_back(barkSampling);
+    PhotoMaps maturePhoto{},coniferPhoto{},juvenilePhoto{};
+    if(includeBushy){
+        maturePhoto=AppendForestPhoto(scene,L"mature");
+        coniferPhoto=AppendForestPhoto(scene,L"conifer");
+        juvenilePhoto=AppendForestPhoto(scene,L"juvenile");
+    }
     for(size_t i=0;i<library.assemblies.size();++i){
         auto& assembly=library.assemblies[i];
         const auto species=assembly.species;
@@ -928,7 +1018,8 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
             bark=AppendMaterial(scene,"OrganicForest bark","plant.bark",{1.f,1.f,1.f},.94f);
             // Independent texture products; existing geometry/recipe revisions
             // remain valid. All variants share the species' two bark maps.
-            for(unsigned channel=0;channel<2u;++channel){
+            if(includeBushy)BindForestPhoto(scene.materials[bark],species<2u?coniferPhoto:maturePhoto,barkSampler);
+            else for(unsigned channel=0;channel<2u;++channel){
                 const bool normal=channel==1u;
                 const auto key=BotanicalBake::BarkKey(species,normal);
                 const auto format=normal?DXGI_FORMAT_R8G8B8A8_UNORM:DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
@@ -948,10 +1039,11 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
             surface.alphaMode=1u;surface.doubleSided=1u;surface.alpha=1.f;surface.cutoff=.5f;
             surface.albedo=uint32_t(scene.textures.size());surface.samplers[0]=sampler;
             surface.colorRoughness.x=surface.colorRoughness.y=surface.colorRoughness.z=1.f;
-            const auto atlasKey=BotanicalBake::AtlasKey(species);
+            const bool photo=includeBushy&&species==2u;
+            const auto atlasKey=photo?BotanicalBake::Key(L"botanical-atlases","leaf-scan-v1-canonical"):BotanicalBake::AtlasKey(species);
             TextureData atlas;
             if(!BotanicalBake::Load(atlasKey,atlas,atlases,[](const auto& t){return BotanicalBake::Valid(t);})){
-                atlas=FoliageAtlas(species<2u,species==1u,crowns[species]);
+                atlas=FoliageAtlas(species<2u,species==1u,crowns[species],1.f,false,false,false,photo);
                 BotanicalBake::Save(atlasKey,atlas,atlases);
             }
             scene.textures.push_back(std::move(atlas));
@@ -964,7 +1056,8 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
                 auto material=scene.materials.at(bark);
                 bark=uint32_t(scene.materials.size());scene.materials.push_back(material);
                 scene.materialNames.emplace_back("OrganicForest juvenile bark");
-                for(unsigned channel=0;channel<2u;++channel){
+                if(includeBushy)BindForestPhoto(scene.materials[bark],juvenilePhoto,barkSampler);
+                else for(unsigned channel=0;channel<2u;++channel){
                     const bool normal=channel==1u;
                     const auto key=BotanicalBake::Key(L"botanical-atlases","juvenile-bark-v1/"+std::to_string(species)+(normal?"/normal":"/albedo"));
                     const auto format=normal?DXGI_FORMAT_R8G8B8A8_UNORM:DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
@@ -988,10 +1081,10 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
                 surface.albedo=uint32_t(scene.textures.size());
                 scene.materials.push_back(surface);
                 scene.materialNames.emplace_back("OrganicForest bushy foliage");
-                const auto atlasKey=BotanicalBake::Key(L"botanical-atlases","botanical-bushy-palette-v1");
+                const auto atlasKey=BotanicalBake::Key(L"botanical-atlases",includeBushy?"leaf-scan-v1-bushy":"botanical-bushy-palette-v1");
                 TextureData atlas;
                 if(!BotanicalBake::Load(atlasKey,atlas,atlases,[](const auto& a){return BotanicalBake::Valid(a);})){
-                    atlas=FoliageAtlas(false,false,crowns[2],1.f,false,false,true);
+                    atlas=FoliageAtlas(false,false,crowns[2],1.f,false,false,true,includeBushy);
                     BotanicalBake::Save(atlasKey,atlas,atlases);
                 }
                 scene.textures.push_back(std::move(atlas));
@@ -1397,6 +1490,11 @@ void InstallGroundPigment(SceneData& scene,BotanicalBake::Stats& stats,bool fern
     const auto sampler=uint32_t(scene.samplers.size());
     SamplerData soilSampling{};soilSampling.minFilter=SamplerData::Anisotropic8;
     scene.samplers.push_back(soilSampling);
+    if(fernFloor){
+        const auto scanned=AppendForestPhoto(scene,L"ground");
+        for(auto index:soilMaterials)BindForestPhoto(scene.materials[index],scanned,sampler);
+        return; // permanent continent already supplies metric world UVs
+    }
     std::array<uint32_t,2> maps{};
     std::array<TextureData,2> atlases{};
     std::array<std::filesystem::path,2> keys{};
