@@ -463,6 +463,10 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     TextureResource officeVga;
     uint32_t officeVgaResidency{Invalid};
     std::vector<std::byte> officeVgaPending,officeVgaLast;
+    std::array<uint32_t,3> forestSpomNormal{Invalid,Invalid,Invalid},forestSpomHeight{Invalid,Invalid,Invalid};
+    std::array<uint32_t,4> forestSpomHero{};
+    std::array<float,4> forestSpomBlend{};
+    uint64_t forestSpomTick{};
     uint32_t forestFogTexture{Invalid};
     XMFLOAT4 forestFogBounds{};XMFLOAT2 forestFogHeight{};
     std::vector<SurfaceSettings> surfaceEdits;
@@ -716,7 +720,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     D3D12_PIPELINE_STATE_FLAGS ForestPipelineFlags()const;
     std::unique_ptr<Forest::GpuForest> continentalForest;
     ComPtr<ID3D12RootSignature> continentalRayRoot;
-    std::array<ComPtr<ID3D12PipelineState>,2> continentalRayPSO;
+    std::array<ComPtr<ID3D12PipelineState>,2> continentalRayPSO,continentalRaySpomPSO;
     DescriptorHandle continentalNvUAV;
     void ContinentalPipelines(const D3D12_VIEW_INSTANCING_DESC&);
     void ConfigureContinentalForest(const SceneData&);

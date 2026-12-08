@@ -164,6 +164,9 @@ function(shader source entry profile)
     if(source STREQUAL "scene.hlsl" OR source STREQUAL "compute.hlsl" OR source STREQUAL "camera_occlusion.hlsl")
         list(APPEND shader_deps shaders/camera_visibility.hlsli)
     endif()
+    if(source STREQUAL "forest_ray_spom.hlsl")
+        list(APPEND shader_deps shaders/forest_ray.hlsl)
+    endif()
     if(source STREQUAL "organic_tube.hlsl")
         list(APPEND shader_deps shaders/organic_tube_v18_2.hlsli)
     endif()
@@ -223,6 +226,8 @@ shader(forest_hits.hlsl ForestHitResolve cs_6_6)
 shader(forest_ray.hlsl ForestRayVS vs_6_6)
 shader(forest_ray.hlsl ForestRayColorDepth ps_6_6)
 shader(forest_ray.hlsl ForestRaySolarColorDepth ps_6_6)
+shader(forest_ray_spom.hlsl ForestRaySpomColorDepth ps_6_6)
+shader(forest_ray_spom.hlsl ForestRaySpomSolarColorDepth ps_6_6)
 # The shipping NVAPI path can use SM 6.9 ray flags without changing the
 # material, reflection or exact reference shaders. Keep the native CLAS
 # preview on its existing pipeline opt-in until its compiler path is validated.

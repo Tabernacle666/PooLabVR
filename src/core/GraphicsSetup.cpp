@@ -716,6 +716,8 @@ void DiagnosticLine(const char*) noexcept;
         }
         officeVga={};officeVgaResidency=Invalid;officeVgaPending.clear();officeVgaLast.clear();
         forestFogTexture=Invalid;forestFogBounds={};forestFogHeight={};
+        forestSpomNormal.fill(Invalid);forestSpomHeight.fill(Invalid);
+        forestSpomHero={};forestSpomBlend={};forestSpomTick=0;
         textures.clear();surfaceData.clear();baseSurfaceData.clear();materialSlots.clear();materialSurfacesBySlot.clear();staticOpaqueOrder.clear();shadowSurfaceRevision.clear();dirtySurfaces.clear();release(aaSourceArraySrv);aaSource={};aaSourceLease.reset();visibleMaterialBits.clear();materialResidencyOffsets.clear();materialResidencyPages.clear();residencyPageSeen.clear();requiredResidencyPages.clear();residencyPageGeneration=1;
         for(auto* handle:{&skinSRV,&morphSRV,&indicesSRV,&verticesSRV,&meshletsSRV,&remapSRV,&trianglesSRV,&rangesSRV,&materialsSRV,&deformationsSRV,&triangleSolidsSRV,&triangleSolidsUAV})release(*handle);
         release(nativeMeshletBoundsSRV);resetResource(nativeMeshletBounds);
@@ -1065,6 +1067,12 @@ void DiagnosticLine(const char*) noexcept;
         std::vector<uint32_t> textureDescriptors;textureDescriptors.reserve(assets.textures.size());
         for(uint32_t index=0;index<assets.textures.size();++index)
             textureDescriptors.push_back(index==assets.officePcTexture?UploadOfficeVga(assets.textures[index]):UploadTexture(assets.textures[index]));
+        forestSpomNormal=assets.forestSpomNormal;forestSpomHeight=assets.forestSpomHeight;
+        for(unsigned i=0;i<3u;++i){
+            if(forestSpomNormal[i]==Invalid&&forestSpomHeight[i]==Invalid)continue;
+            if(forestSpomNormal[i]>=textures.size()||forestSpomHeight[i]>=textures.size())
+                Fail("Forest SPOM texture indices");
+        }
         if(assets.forestFogTexture!=Invalid){
             if(assets.forestFogTexture>=textures.size())Fail("Forest fog atlas index");
             forestFogTexture=assets.forestFogTexture;forestFogBounds=assets.forestFogBounds;forestFogHeight=assets.forestFogHeight;

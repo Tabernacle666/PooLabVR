@@ -784,6 +784,7 @@ void Graphics::Impl::ContinentalPipelines(const D3D12_VIEW_INSTANCING_DESC& view
     }
     const auto vs=Shader(L"ForestRayVS");
     const wchar_t* names[]{L"ForestRayColorDepth",L"ForestRaySolarColorDepth"};
+    const wchar_t* spomNames[]{L"ForestRaySpomColorDepth",L"ForestRaySpomSolarColorDepth"};
     PresentPipeline p{};p.root.data=continentalRayRoot.Get();p.vs.data={vs.data(),vs.size()};
     p.mask.data=UINT_MAX;p.raster.data.FillMode=D3D12_FILL_MODE_SOLID;p.raster.data.CullMode=D3D12_CULL_MODE_NONE;
     p.raster.data.DepthClipEnable=TRUE;p.raster.data.MultisampleEnable=MsaaSamples>1;
@@ -794,7 +795,7 @@ void Graphics::Impl::ContinentalPipelines(const D3D12_VIEW_INSTANCING_DESC& view
         b.LogicOp=D3D12_LOGIC_OP_NOOP;b.RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_ALL;}
     if(NvAPI_D3D12_SetNvShaderExtnSlotSpaceLocalThread(device.Get(),7,15)!=NVAPI_OK)Fail("forest cluster shader extension slot");
     for(uint32_t i=0;i<2;++i){
-        if(i==1&&MsaaSamples>1){continentalRayPSO[i].Reset();continue;}
+        if(i==1&&MsaaSamples>1){continentalRayPSO[i].Reset();continentalRaySpomPSO[i].Reset();continue;}
         auto ps=Shader(names[i]);p.ps.data={ps.data(),ps.size()};
         p.depth.data.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ALL;
         p.depth.data.DepthFunc=D3D12_COMPARISON_FUNC_GREATER_EQUAL;
@@ -804,13 +805,15 @@ void Graphics::Impl::ContinentalPipelines(const D3D12_VIEW_INSTANCING_DESC& view
         D3D12_PIPELINE_STATE_STREAM_DESC desc{sizeof(p),&p};
         const char* labels[]{"forest ray color depth pipeline","forest ray solar color depth pipeline"};
         Hr(device->CreatePipelineState(&desc,IID_PPV_ARGS(&continentalRayPSO[i])),labels[i]);
+        auto spom=Shader(spomNames[i]);p.ps.data={spom.data(),spom.size()};
+        Hr(device->CreatePipelineState(&desc,IID_PPV_ARGS(&continentalRaySpomPSO[i])),"forest SPOM ray pipeline");
     }
     if(NvAPI_D3D12_SetNvShaderExtnSlotSpaceLocalThread(device.Get(),UINT_MAX,0)!=NVAPI_OK)Fail("forest shader extension reset");
 }
 void Graphics::Impl::ResetForest(){
     // The scene teardown callers have drained all render queues.
     for(auto& f:frames)f.continentalWork={};
-    for(auto& p:continentalRayPSO)p.Reset();continentalRayRoot.Reset();
+    for(auto& p:continentalRayPSO)p.Reset();for(auto& p:continentalRaySpomPSO)p.Reset();continentalRayRoot.Reset();
     if(continentalNvUAV.Valid())ReleaseDescriptor(continentalNvUAV);
     const bool hadContinental=bool(continentalForest);continentalForest.reset();
     partitionedTlas=false;

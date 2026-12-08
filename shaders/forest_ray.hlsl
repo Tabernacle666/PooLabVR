@@ -25,6 +25,11 @@ cbuffer ForestRayFrame:register(b0){
     float4 params; // error px, ground y, far Z, near Z (scene units)
     float4 sunPosition; // xyz world position, w light enabled
     float4 illumination; // rgb direct light,w ambient
+#ifdef OASIS_FOREST_SPOM
+    float4 flora,reservedRayPadding;
+    uint4 spomNormal,spomHeight,spomHero;
+    float4 spomBlend;
+#endif
 };
 RaytracingAccelerationStructure forest:register(t0);
 StructuredBuffer<Geometry> geos:register(t1);
@@ -64,6 +69,62 @@ float2 MappedUV(TextureMapping m,float2 uv){
     uv*=m.offsetScale.zw;
     return float2(m.rotationSet.x*uv.x-m.rotationSet.y*uv.y,m.rotationSet.y*uv.x+m.rotationSet.x*uv.y)+m.offsetScale.xy;
 }
+#ifdef OASIS_FOREST_SPOM
+// A height field is traversed only on the committed opaque bark hit.
+// Metric UV gradients are derived analytically from the hit triangle;
+// ray shaders do not rely on screen-space derivatives.
+float2 BarkSpomUV(Surface m,Instance inst,float2 uv,float3 e1,float3 e2,
+    float2 u1,float2 u2,float3 crossN,float area2,float uvScale,
+    float3 direction,float t,uint eye,float footprint,float gradient){
+    if(area2<=1e-18||inst.transform.z<=1e-6)return uv;
+    uint map=Invalid;float amplitude=0;
+    [unroll]for(uint j=0;j<3u;++j){
+        if(m.normal==spomNormal[j]&&spomNormal[j]!=Invalid&&spomHeight[j]!=Invalid){
+            map=spomHeight[j];amplitude=j==0u?.045:j==1u?.035:.022;
+        }
+    }
+    if(map==Invalid)return uv;
+    const float3 hit=eyes[eye].xyz+direction*t;
+    const float3 stereoCenter=(eyes[0].xyz+eyes[1].xyz)*.5;
+    float weight=1.0-smoothstep(2.0,6.0,length(hit-stereoCenter));
+    [unroll]for(uint j=0;j<4u;++j)
+        if(spomHero[j]!=0u&&spomHero[j]==inst.data.y)
+            weight=max(weight,smoothstep(0.0,1.0,spomBlend[j]));
+    const float3 localDir=RotateY(direction,-inst.transform.w);
+    const float3 gn=crossN*rsqrt(area2);
+    const float facing=abs(dot(gn,localDir));
+    // A height-field cannot change the silhouette. Fade its displacement
+    // smoothly at grazing incidence instead of letting UVs explode.
+    weight*=smoothstep(.06,.22,facing);
+    if(weight<=0.0)return uv;
+    const float3 gu=(cross(e2,crossN)*u1.x+cross(crossN,e1)*u2.x)/area2;
+    const float3 gv=(cross(e2,crossN)*u1.y+cross(crossN,e1)*u2.y)/area2;
+    const float2 shift=float2(dot(gu,localDir),dot(gv,localDir))*
+        (uvScale/inst.transform.z)*(amplitude*weight/max(facing,.12));
+    Texture2D<float> height=ResourceDescriptorHeap[NonUniformResourceIndex(map)];
+    SamplerState sampler=SamplerDescriptorHeap[NonUniformResourceIndex(uint(m.mapping[0].rotationSet.w))];
+    uint w,h,levels;height.GetDimensions(0,w,h,levels);
+    const float lod=clamp(log2(max(footprint*gradient*uvScale*max(w,h)*
+        max(abs(m.mapping[0].offsetScale.z),abs(m.mapping[0].offsetScale.w)),1.0)),0.0,float(levels-1));
+    // White denotes high points. March from the reference surface inward;
+    // interpolate the crossing instead of snapping to a discrete layer.
+    const uint steps=32u;
+    float previous=0.0;
+    float previousF=height.SampleLevel(sampler,MappedUV(m.mapping[0],uv),lod)-1.0;
+    if(previousF>=0.0)return uv;
+    [loop]for(uint j=1u;j<=steps;++j){
+        const float depth=float(j)/float(steps);
+        const float2 at=uv+shift*depth;
+        const float value=depth+height.SampleLevel(sampler,MappedUV(m.mapping[0],at),lod)-1.0;
+        if(value>=0.0){
+            const float a=saturate(-previousF/max(value-previousF,1e-6));
+            return uv+shift*lerp(previous,depth,a);
+        }
+        previous=depth;previousF=value;
+    }
+    return uv+shift;
+}
+#endif
 struct HitSurface {float4 texel;float3 normal;uint geo;float roughness;float transmission;float f0;};
 HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float t,float3 direction,uint eye,bool shade){
     Cluster cluster=clusters[clusterId];uint4 storage=resident[cluster.group];
@@ -90,6 +151,10 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
     const bool foliage=geo.b.w!=0;
     const bool living=foliage||geo.pad.x!=0;
     if(living&&dot(normal,direction)>0)normal=-normal;
+#ifdef OASIS_FOREST_SPOM
+    if(shade&&!living&&geo.alphaMask==0&&m.extra.w==15u)
+        uv=BarkSpomUV(m,i,uv,e1,e2,u1,u2,crossN,area2,uvScale,direction,t,eye,footprint,gradient);
+#endif
     float roughness=clamp(m.colorRoughness.w,.04,1);
     float4 texel=float4(m.colorRoughness.rgb,m.opacity.x);
     if(m.albedo!=Invalid){

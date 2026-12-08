@@ -171,13 +171,40 @@ DlssDiagnosticState Graphics::GetDlssDiagnostic()const{
     return result;
 }
 void Graphics::SetDeveloperMode(bool enabled){impl_->developerMode=enabled;}
+void Graphics::SetForestSpomTargets(const std::array<uint32_t,2>& ids){
+    auto& s=*impl_;
+    if(s.atmosphere.barkSpom<=.5f){
+        if(s.forestSpomTick){s.forestSpomHero={};s.forestSpomBlend={};s.forestSpomTick=0;}
+        return;
+    }
+    const uint64_t now=GetTickCount64();
+    const float dt=s.forestSpomTick?std::min(.10f,float(now-s.forestSpomTick)*.001f):0.f;
+    s.forestSpomTick=now;
+    // Retain the old target while its visual weight fades. Two hands may
+    // hold different trees; neither is displaced by the other hand.
+    const auto wanted=[&](uint32_t id){return id&&(ids[0]==id||ids[1]==id);};
+    for(unsigned i=0;i<4u;++i){
+        if(!s.forestSpomHero[i])continue;
+        auto& w=s.forestSpomBlend[i];
+        w=std::clamp(w+(wanted(s.forestSpomHero[i])?dt/.30f:-dt/.45f),0.f,1.f);
+        if(w<=0.f&&!wanted(s.forestSpomHero[i]))s.forestSpomHero[i]=0;
+    }
+    for(const auto id:ids){
+        if(!id||std::find(s.forestSpomHero.begin(),s.forestSpomHero.end(),id)!=s.forestSpomHero.end())continue;
+        unsigned slot=4u;
+        for(unsigned i=0;i<4u;++i)if(!s.forestSpomHero[i]){slot=i;break;}
+        if(slot==4u)for(unsigned i=0;i<4u;++i)
+            if(!wanted(s.forestSpomHero[i])&&(slot==4u||s.forestSpomBlend[i]<s.forestSpomBlend[slot]))slot=i;
+        if(slot<4u){s.forestSpomHero[slot]=id;s.forestSpomBlend[slot]=0.f;}
+    }
+}
 void Graphics::SetAtmosphere(const AtmosphereSettings& settings){
     const float values[]{settings.center.x,settings.center.y,settings.center.z,settings.radius,settings.color.x,settings.color.y,settings.color.z,settings.density,settings.emissionReferencePower};
     for(float value:values)if(!std::isfinite(value))Fail("Invalid atmosphere setting");
     if(settings.radius<0||settings.density<0||settings.emissionReferencePower<0)Fail("Invalid atmosphere setting");
     for(float value:{settings.forestFog,settings.forestDew,settings.forestInsects})
         if(!std::isfinite(value)||std::abs(value)>1.f)Fail("Invalid forest atmosphere setting");
-    for(float value:{settings.forestFogTone,settings.forestFogContrast,settings.forestBarkSpecular})
+    for(float value:{settings.forestFogTone,settings.forestFogContrast,settings.forestBarkSpecular,settings.barkSpom})
         if(!std::isfinite(value)||value<0.f||value>1.f)Fail("Invalid forest appearance");
     if(!std::isfinite(settings.weatherCycle)||settings.weatherCycle<.25f||settings.weatherCycle>4.f||
        !std::isfinite(settings.windVolume)||settings.windVolume<0.f||settings.windVolume>1.f||

@@ -148,6 +148,8 @@ struct SceneData {
     CanopyLibrary canopy;
     // ATM1.2: immutable post-campus-bake ecological field, world XZ mapping.
     uint32_t officePcTexture{Invalid}; // runtime-only, mutable VGA scanout
+    // Runtime-only photographic bark displacement pairs (normal texture, height texture).
+    std::array<uint32_t,3> forestSpomNormal{Invalid,Invalid,Invalid},forestSpomHeight{Invalid,Invalid,Invalid};
     uint32_t forestFogTexture{Invalid};
     XMFLOAT4 forestFogBounds{}; // min X,Z; inverse extent X,Z
     XMFLOAT2 forestFogHeight{}; // minimum world Y, world Y span

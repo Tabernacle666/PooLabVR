@@ -127,6 +127,9 @@ namespace OASIS {
         if(++residencyPageGeneration==0){std::fill(residencyPageSeen.begin(),residencyPageSeen.end(),0);residencyPageGeneration=1;}requiredResidencyPages.clear();
         for(uint32_t word=0;word<visibleMaterialBits.size();word++){uint64_t bits=visibleMaterialBits[word];while(bits){uint32_t bit=uint32_t(std::countr_zero(bits));uint32_t material=word*64+bit;bits&=bits-1;if(material>=surfaceData.size())continue;for(uint32_t i=materialResidencyOffsets[material];i<materialResidencyOffsets[material+1];i++){uint32_t page=materialResidencyPages[i];if(page>=residencyPageSeen.size())Fail("material residency page index");if(residencyPageSeen[page]!=residencyPageGeneration){residencyPageSeen[page]=residencyPageGeneration;requiredResidencyPages.push_back(page);}}}}
         for(uint32_t page:requiredResidencyPages)residency.RequireShader(page);
+        if(coreSceneWork&&continentalForest&&atmosphere.barkSpom>.5f)
+            for(const auto index:forestSpomHeight)
+                if(index!=Invalid)residency.RequireShader(textures[index].residency);
         if(officeVgaResidency!=Invalid&&!officeVgaPending.empty())residency.Require(officeVgaResidency);
         if(forestFogTexture!=Invalid&&solarSystem&&atmosphere.forestAtmosphere&&
            (xr.input.forestExterior||xr.input.forestFogExtension.w>0.f)&&atmosphere.forestFog>0.f)

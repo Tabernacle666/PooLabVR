@@ -226,6 +226,7 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"immersion_active",0.f,4.f,1.f},
     {"grass_foot_scale",.5f,4.f,.25f}, // retired profile slot; keep later feature IDs stable
     {"human_ghosts",0.f,1.f,1.f},
+    {"forest_bark_spom",0.f,1.f,1.f,nullptr,&AtmosphereSettings::barkSpom,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -741,8 +742,8 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     if(display_.selected==OrbitFeature::None)return;
     const auto feature=display_.selected;
     const auto& setting=Definition(feature);
-    if(feature==OrbitFeature::HumanGhosts){
-        const bool on=profile_.Effective(feature).value_or(0.f)>.5f;
+    if(feature==OrbitFeature::HumanGhosts||feature==OrbitFeature::BarkSpom){
+        const bool on=feature==OrbitFeature::BarkSpom?atmosphere.barkSpom>.5f:profile_.Effective(feature).value_or(0.f)>.5f;
         display_.value=display_.liveMark=on?1.f:0.f;display_.rangeKnown=true;
         display_.graphicsText[0]=PackOrbitText(on?"ENABLE":"DISABLE");
         return;
@@ -1325,7 +1326,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         return;
     }
     const auto& setting=Definition(feature);
-    if(feature==OrbitFeature::HumanGhosts){
+    if(feature==OrbitFeature::HumanGhosts||feature==OrbitFeature::BarkSpom){
         display_.shellInfo[3]=display_.graphicsText[0];
     }else if(feature==OrbitFeature::ForestAltitudeRatio){
         constexpr const char* names[]={"P1 R","P2 ALT","P2 R","P3 ALT","P3 R","P4 R"};

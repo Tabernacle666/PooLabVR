@@ -68,7 +68,8 @@ inline constexpr Entry forest[]={
     {"GRIS BRUME",F::ForestFogTone,0,100,5,50,Optical,"TEINTE BRUME","CLAIR / SOMBRE","%"},
     {"CONTRASTE BRUME",F::ForestFogContrast,0,100,5,75,Optical,"CONTRASTE","DOUX / MARQUE","%"},
     {"ROSEE",F::ForestDew,0,100,5,35,Optical,"HUMIDITE","FEUILLES","%"},
-    {"BARK SPECULAR",F::ForestBarkSpecular,0,100,5,20,Optical,"REFLET ECORCE","SEC / HUMIDE","%"}};
+    {"BARK SPECULAR",F::ForestBarkSpecular,0,100,5,20,Optical,"REFLET ECORCE","SEC / HUMIDE","%"},
+    {"SPOM",F::BarkSpom,0.f,1.f,1.f,1.f,Optical,"RELIEF ECORCE","ENABLE / DISABLE",""}};
 inline constexpr Entry vegetation[]={
     {"DENSITE",F::FruitDensity,0,100,5,100,Spatial,"OCCUPATION TUILE","REGLAGE LIVE","%"},
     {"TAILLE MIN",F::FruitMin,0.1f,1.f,0.05f,0.4f,Spatial,"TAILLE MIN","REGLAGE LIVE","X"},

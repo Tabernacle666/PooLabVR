@@ -106,6 +106,7 @@ public:
     void SetBetaPosture(bool enabled)noexcept{betaPostureEnabled_=enabled;}
     void BindClimbing(const SceneData& scene,const WorldRegistry& world){climbing_.Bind(scene,world);}
     bool ClimbingOwnsFrame()const noexcept{return climbingOwnsFrame_;}
+    std::array<uint32_t,2> ForestSpomTargets()const{return climbing_.ForestSpomTargets();}
     bool ClimbingLanded()const noexcept{return climbingLanded_;}
     bool GravityEnabled()const noexcept{return buildingGravity_;}
     unsigned Posture()const noexcept{return betaPosture_;}

@@ -1067,6 +1067,14 @@ float Halton(uint32_t index,uint32_t base){
             continentalRay.sunPosition[2]=forestLight.z;continentalRay.sunPosition[3]=daylight;
             continentalRay.illumination[0]=f.globalSun.colorPower.x;continentalRay.illumination[1]=f.globalSun.colorPower.y;
             continentalRay.illumination[2]=f.globalSun.colorPower.z;continentalRay.illumination[3]=skyAmbient;
+            if(atmosphere.barkSpom>.5f){
+                for(unsigned i=0;i<3u;++i){
+                    continentalRay.spomNormal[i]=forestSpomNormal[i]==Invalid?Invalid:Physical(textures[forestSpomNormal[i]].descriptor);
+                    continentalRay.spomHeight[i]=forestSpomHeight[i]==Invalid?Invalid:Physical(textures[forestSpomHeight[i]].descriptor);
+                }
+                std::copy(forestSpomHero.begin(),forestSpomHero.end(),continentalRay.spomHero);
+                std::copy(forestSpomBlend.begin(),forestSpomBlend.end(),continentalRay.spomBlend);
+            }
             continentalForest->PrepareFrame(f.continentalWork,continentalRay);
         }
         frameGraph.BeginFrame();f.queueFences={};uint32_t params[4]{};
@@ -1828,7 +1836,8 @@ float Halton(uint32_t index,uint32_t base){
                     l->ClearRenderTargetView(targets[0],blendSky?black:clear,0,nullptr);
                     l->OMSetRenderTargets(solarSamplesActive?2u:1u,targets,FALSE,&depthHandle);
                     continentalForest->BindRay(l,f.continentalWork,continentalRayRoot.Get(),materials.Get(),Gpu(Physical(continentalNvUAV)));
-                    l->SetPipelineState(continentalRayPSO[solarSamplesActive?1:0].Get());
+                    const auto& forestPipelines=atmosphere.barkSpom>.5f?continentalRaySpomPSO:continentalRayPSO;
+                    l->SetPipelineState(forestPipelines[solarSamplesActive?1:0].Get());
                     l->DrawInstanced(3,1,0,0);
                     D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;l->ResourceBarrier(1,&b);
                 }

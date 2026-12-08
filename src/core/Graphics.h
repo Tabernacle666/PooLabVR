@@ -149,6 +149,7 @@ struct AtmosphereSettings {
     // Negative values retain intensity while the effect is off.
     float forestFog{.20f},forestDew{.35f},forestInsects{.40f};
     float forestFogTone{.50f},forestFogContrast{.75f}; // unsigned appearance controls
+    float barkSpom{1.f}; // live binary switch: original forest PSO when disabled
     float forestBarkSpecular{.20f}; // unsigned multiplier of the complete bark specular lobe
     bool forestAtmosphere{};
     // BETA territorial flora; no GPU allocation or render pass.
@@ -298,6 +299,7 @@ public:
     DlssDiagnosticState GetDlssDiagnostic()const;
     void SetDeveloperMode(bool enabled);
     void SetAtmosphere(const AtmosphereSettings& settings);
+    void SetForestSpomTargets(const std::array<uint32_t,2>& ids);
     Graphics();~Graphics();
     void Initialize(const XrGraphicsRequirementsD3D12KHR&);
     void InitializeDesktop();

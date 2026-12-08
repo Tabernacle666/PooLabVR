@@ -1078,6 +1078,18 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
         maturePhoto=AppendForestPhoto(scene,L"mature");
         coniferPhoto=AppendForestPhoto(scene,L"conifer");
         juvenilePhoto=AppendForestPhoto(scene,L"juvenile");
+        // Preserve the original diffuse, normal and roughness textures. The
+        // displacement product is linear R16 and is bound only by SPOM.
+        const PhotoMaps photos[]{maturePhoto,coniferPhoto,juvenilePhoto};
+        const wchar_t* heightNames[]{L"mature-height.img",L"conifer-height.img",L"juvenile-height.img"};
+        for(unsigned i=0;i<3u;++i){
+            auto height=LoadTexture(AssetPath(L"forest-materials/")+heightNames[i],TextureUse::Height);
+            if(!height.width||!height.height||!height.mips||height.format!=DXGI_FORMAT_R16_UNORM)
+                Fail("Forest SPOM displacement texture contract");
+            scene.forestSpomNormal[i]=photos[i][1];
+            scene.forestSpomHeight[i]=uint32_t(scene.textures.size());
+            scene.textures.push_back(std::move(height));
+        }
     }
     for(size_t i=0;i<library.assemblies.size();++i){
         auto& assembly=library.assemblies[i];

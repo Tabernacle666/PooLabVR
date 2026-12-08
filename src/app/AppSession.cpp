@@ -3172,6 +3172,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 if(sessionTraceEnabled)MarkSession(SessionStage::Render);
                 if(sessionTraceEnabled&&!sessionTour&&!routeTest&&!benchTest)cutTrace.Collect(graphics);
                 const auto orbitRenderStart=orbitTelemetry?QpcCounter():0;
+                graphics.SetForestSpomTargets(mappings.ForestSpomTargets());
                 graphics.Render(frame);
                 if(orbitRenderStart)orbitRenderCpuMs=float(1000.*QpcSeconds(QpcCounter()-orbitRenderStart));
                 if(betaMode&&frame.submitted&&betaBootstrapCompleted<BetaBootstrapFrames){

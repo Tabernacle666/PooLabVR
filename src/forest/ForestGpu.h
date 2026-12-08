@@ -27,8 +27,10 @@ struct ForestRayFrame {
     uint32_t dimensions[4]{};
     float params[4]{},sunPosition[4]{},illumination[4]{},flora[4]{};
     float reservedRayPadding[4]{}; // preserve the existing ray constant layout
+    uint32_t spomNormal[4]{},spomHeight[4]{},spomHero[4]{};
+    float spomBlend[4]{};
 };
-static_assert(sizeof(ForestRayFrame)==384);
+static_assert(sizeof(ForestRayFrame)==448);
 struct FrameWork {
     Publication publication;
     ComPtr<ID3D12Resource> feedback;

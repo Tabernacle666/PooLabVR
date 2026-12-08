@@ -468,6 +468,13 @@ public:
     void ClearPreview(){previews_={};gripTravel_={};previousHands_={};nextSearch_={};}
     void ReleaseForRespawn(){grips_={};ClearPreview();active_=falling_=rebase_=false;lastTime_=0.;lastTree_=0;pitch_=roll_=fallSpeed_=lookPitch_=0.f;leadGrip_=-1;faceTrunk_=false;cameraProtected_=false;safeCamera_.reset();cameraWood_.clear();}
     bool Active()const{return active_;}
+    std::array<uint32_t,2> ForestSpomTargets()const{
+        std::array<uint32_t,2> ids{};
+        if(!active_||!scene_||!scene_->forestPopulation)return ids;
+        for(unsigned h=0;h<2u;++h)if(grips_[h])ids[h]=grips_[h]->renderId;
+        if(!ids[0]&&!ids[1]&&falling_)ids[0]=uint32_t(lastTree_);
+        return ids;
+    }
     XMFLOAT3 NominalLandedBody()const{return Add(body_,{0.f,1.20f,0.f});}
     void TrackingChanged(bool unknown){
         for(auto& g:grips_)if(g)g->sampled=false;
