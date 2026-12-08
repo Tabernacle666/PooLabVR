@@ -145,16 +145,15 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                 }
                 const float d=std::clamp(.75f*densityAt(pos)+.25f*std::min(1.f,cover*.65f),0.f,1.f);
                 const auto smooth=[](float x){x=std::clamp(x,0.f,1.f);return x*x*(3.f-2.f*x);};
-                // Open glade: 1.68 m. Typical forest: 25 cm. Dense jungle: zero.
-                // Habitat fades the blade height only, never the stand density.
+                // Open glade: 1.68 m. Typical forest: 25 cm. Dense jungle: 1 cm.
+                // Habitat changes blade height only; keep every eligible stand.
                 constexpr float gladeHeight=1.68f;
                 const float height=d<.40f?std::lerp(gladeHeight,.25f,smooth(d/.40f)):
                     d<.66f?.25f:std::lerp(.25f,0.f,smooth((d-.66f)/.24f));
-                if(height<=0.f)continue; // zero-height transform is singular
                 if(!building.AllowsTree(pos,scene.forestUnderstory[6].radius))continue;
-                const float varied=low?std::lerp(.15f,.25f,random(seed,0x4c4f5748u))*
+                const float varied=std::max(.01f,low?std::lerp(.15f,.25f,random(seed,0x4c4f5748u))*
                     (d>.66f?height/.25f:1.f):
-                    std::min(gladeHeight,height*(.94f+.12f*random(seed,0x48454947u)));
+                    std::min(gladeHeight,height*(.94f+.12f*random(seed,0x48454947u))));
                 auto& target=low?lowGrass:result.instances;
                 target.push_back({pos.x,pos.z,1.f,XM_2PI*random(seed,0x816u),
                     grassModel,id,{0u,std::bit_cast<uint32_t>(varied)}});

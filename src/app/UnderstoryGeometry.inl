@@ -611,7 +611,6 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
     if(fernCount<16u||fernCount>64u)Fail("Continental fern stand count");
     std::array<WorldObject,6> result{};
     scene.forestUnderstory.clear();scene.forestUnderstory.reserve(result.size()+1u);
-    scene.forestGrassVariants.clear();scene.forestGrassVariants.reserve(14u);
     for(unsigned kind=0;kind<result.size();++kind){
         const auto map=uint32_t(scene.textures.size());scene.textures.push_back(ContinentalPalette(kind));
         SamplerData sample{};sample.wrapS=sample.wrapT=33071u;
@@ -661,7 +660,7 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
     // no camera-facing cards or texture-only grass.
     {
         Triangles grass;
-        constexpr unsigned tufts=4800u,blades=5u;
+        constexpr unsigned tufts=9600u,blades=5u;
         for(unsigned i=0;i<tufts;++i){
             const uint32_t seed=0x47524153u^(i+1u)*0x9e3779b9u;
             const float angle=Tau*Variation(seed,1),radius=8.4f*std::sqrt(Variation(seed,2));
@@ -670,7 +669,7 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
                 const float a=Tau*Variation(seed,k,3);
                 const auto radial=Radial(a),side=Radial(a+Pi*.5f);
                 const float h=.60f+.40f*Variation(seed,k,4),lean=.11f+.29f*Variation(seed,k,5);
-                const float width=.85f*(.010f+.012f*Variation(seed,k,6));
+                const float width=.85f*.85f*(.010f+.012f*Variation(seed,k,6));
                 const auto base=Add(root,Scale(radial,.04f*Variation(seed,k,7)));
                 const auto mid=Add(base,Add(Scale(radial,lean*.30f),{0,h*.58f,0}));
                 const auto tip=Add(base,Add(Scale(radial,lean),{0,h,0}));
@@ -701,27 +700,6 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
                 grass.vertices.push_back({v3,Unit(Add(n1,n2)),pigment,{}});
                 grass.vertices.push_back({tip,Unit(n2),pigment,{}});
                 grass.indices.insert(grass.indices.end(),{j,j+1,j+2,j,j+2,j+3,j+3,j+2,j+4});
-                // Tilt the green companion upward at its attachment to the blade.
-                // Seeded yaw and lift vary the silhouette without extra geometry.
-                const float footHalfWidth=.07f+.03f*Variation(seed,k,9);
-                const float footLength=.18f+.08f*Variation(seed,k,10);
-                const XMFLOAT2 footPigment{(.5f+255.f*Variation(seed,k,11))/256.f,.5f};
-                const float footYaw=(2.f*Variation(seed,k,14)-1.f)*.55f;
-                const auto footDir=Radial(a+footYaw);
-                const auto footSide=Radial(a+footYaw+Pi*.5f);
-                const float attachLift=.026f+.030f*Variation(seed,k,15);
-                const float tipLift=.010f+.010f*Variation(seed,k,16);
-                const auto footRoot=Add(base,{0,attachLift,0});
-                const auto footA=Add(footRoot,Scale(footSide,-footHalfWidth));
-                const auto footB=Add(footRoot,Scale(footSide,footHalfWidth));
-                const auto footC=Add(Add(base,Scale(footDir,footLength)),{0,tipLift,0});
-                auto footNormal=Unit(Cross(Sub(footB,footA),Sub(footC,footA)));
-                if(footNormal.y<0.f)footNormal=Scale(footNormal,-1.f);
-                const uint32_t footIndex=uint32_t(grass.vertices.size());
-                grass.vertices.push_back({footA,footNormal,footPigment,{}});
-                grass.vertices.push_back({footB,footNormal,footPigment,{}});
-                grass.vertices.push_back({footC,footNormal,footPigment,{}});
-                grass.indices.insert(grass.indices.end(),{footIndex,footIndex+1u,footIndex+2u});
             }
         }
         // Two continuous sRGB intervals of botanical greens, joined at
@@ -751,9 +729,7 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
         scene.materials[material].doubleSided=1u;
         scene.materials[material].albedo=map;
         scene.materials[material].samplers[0]=sampler;
-        // Build actual source geometry for each slider detent. Each has its own
-        // meshoptimizer hierarchy and real projected error, not a ray/color trick.
-        // Only the selected model is instanced. Preserve the 100% mesh exactly.
+        // One shared blade-only source with its own real CLOD hierarchy.
         const auto appendGrass=[&](Triangles&& mesh){
             auto part=AppendGeometry(scene,CookMesh(std::move(mesh)),material);
             if(scene.mg2ForestParts.empty()||scene.mg2ForestParts.back().mesh!=part.mesh)Fail("Continental grass source registry");
@@ -762,24 +738,6 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
             source.meshes[0]=part.mesh;source.materials[0]=part.material;source.radius=part.boundRadius;
             MarkDiagnosticStartupProgress();return source;
         };
-        for(unsigned step=0;step<15u;++step){
-            if(step==2u)continue; // model 14 is the original 100% source
-            const float scale=.5f+.25f*float(step);
-            auto variant=grass;
-            // Each blade contributes five vertices followed by three foot vertices.
-            for(size_t j=5u;j+2u<variant.vertices.size();j+=8u){
-                auto& a=variant.vertices[j];auto& b=variant.vertices[j+1u];auto& c=variant.vertices[j+2u];
-                const auto root=Scale(Add(a.position,b.position),.5f);
-                for(auto* v:{&a,&b,&c}){
-                    v->position.x=root.x+(v->position.x-root.x)*scale;
-                    v->position.z=root.z+(v->position.z-root.z)*scale;
-                }
-                auto n=Unit(Cross(Sub(b.position,a.position),Sub(c.position,a.position)));
-                if(n.y<0.f)n=Scale(n,-1.f);
-                a.normal=b.normal=c.normal=n;
-            }
-            scene.forestGrassVariants.push_back(appendGrass(std::move(variant)));
-        }
         scene.forestUnderstory.push_back(appendGrass(std::move(grass)));
     }
     scene.meshes.skin.resize(scene.meshes.vertices.size());

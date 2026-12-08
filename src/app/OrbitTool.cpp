@@ -224,7 +224,7 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"immersion_dcs",45.f,80.f,.5f},
     {"immersion_openxr",50.f,150.f,.5f},
     {"immersion_active",0.f,4.f,1.f},
-    {"grass_foot_scale",.5f,4.f,.25f,nullptr,&AtmosphereSettings::grassFootScale,true},
+    {"grass_foot_scale",.5f,4.f,.25f}, // retired profile slot; keep later feature IDs stable
     {"human_ghosts",0.f,1.f,1.f},
 }};
 constexpr MembraneSettings FactoryFilm{};
@@ -709,6 +709,7 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     uint32_t count=0,selected=0;
     for(uint32_t i=1;i<uint32_t(OrbitFeature::Count);++i){
         const auto feature=OrbitFeature(i);
+        if(feature==OrbitFeature::RetiredGrassFootScale)continue;
         const bool enabled=feature==OrbitFeature::HumanGhosts?atmosphere.betaDayNight:feature==OrbitFeature::ImmersionActive?false:IsImmersionFeature(feature)?immersionAvailable_:feature==OrbitFeature::ForestAltitudeRatio?atmosphere.betaDayNight:IsShuttleTool(feature)?shuttle_!=nullptr:feature==OrbitFeature::ExitVehicle?true:(feature==OrbitFeature::OrganicCrystals||feature==OrbitFeature::OrganicFog||IsPortalFilm(feature))?atmosphere.organicPortalEnabled:(feature==OrbitFeature::ShaderReordering||IsMicroChoice(feature))?true:Definition(feature).vehicle?VehicleSettings(feature)!=nullptr:feature>=OrbitFeature::WeatherRadius?atmosphere.betaDayNight:
             Definition(feature).exterior?atmosphere.forestAtmosphere:
             feature==OrbitFeature::FogDensity?atmosphere.radius>0.f:

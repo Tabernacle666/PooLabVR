@@ -15,7 +15,7 @@ cbuffer ForestFrame : register(b0){
     float4 eyes[2]; // world xyz, projection scale in pixels
     uint4 counts; // instances, geometries, groups, models
     float4 params; // pixel threshold, ground Y, unused, force classification
-    uint4 ptlas; // variant count, selected grass model, partitions, serial
+    uint4 ptlas; // variant count, reserved, partitions, serial
     float4 flora; // reserved x/y (legacy ABI), fern density fraction, fruit density
 };
 StructuredBuffer<Geometry> geos : register(t0);
@@ -117,7 +117,6 @@ void RequestMerged(Instance i,uint model){
 }
 void ClassifyBlas(uint id,Instance i){
     uint model=i.data.x;
-    if(model==GrassModel)model=ptlas.y;
     float4 sphere=asfloat(blasCache[model*2]);
     uint4 range=blasCache[model*2+1];
     // All botanical instances are independent of viewer distance.
