@@ -107,7 +107,7 @@ class GhostWorkers {
         std::array<uint64_t,2> handles{};
         std::array<WorldRegistry::RouteIdentity,2> dormant{};
         double migrateStart{},migrateEnd{},skipUntil{},fade{},fadeTime{},nextWake{};
-        bool near{},migrating{};
+        bool playerNearby{},migrating{};
     };
     struct Reservation {double begin{},end{};};
     std::vector<Worker> workers_;
@@ -251,7 +251,7 @@ public:
             for(size_t i=0;i<workers_.size();++i){
                 auto& w=workers_[i];
                 if(fresh){
-                    w.fade=0.;w.fadeTime=now;w.near=false;w.migrating=false;
+                    w.fade=0.;w.fadeTime=now;w.playerNearby=false;w.migrating=false;
                     if(night){w.position=w.basement;w.yaw=w.desk.yaw;w.pose=0u;}else Evaluate(w,t,now);
                 }else if(changed){
                     w.migrationFrom=w.position;w.migrateStart=now+45.*GhostAssets::Rand(w.key+77);
@@ -262,7 +262,7 @@ public:
         }else{
             while(!wake_.empty()&&wake_.top().first<=now){const auto q=wake_.top();wake_.pop();if(workers_[q.second].nextWake==q.first)due.push_back(q.second);}
             if((nearBuilding||lastNear_)&&(nearBuilding!=lastNear_||Distance(head,lastHead_)>.06f)){
-                for(size_t i=0;i<workers_.size();++i){const auto& w=workers_[i];const bool n=Distance(head,Add(w.position,{0,.8f,0}))<(w.near?2.25f:2.f);if(n!=w.near)due.push_back(i);}
+                for(size_t i=0;i<workers_.size();++i){const auto& w=workers_[i];const bool n=Distance(head,Add(w.position,{0,.8f,0}))<(w.playerNearby?2.25f:2.f);if(n!=w.playerNearby)due.push_back(i);}
                 lastHead_=head;
             }
         }
@@ -279,11 +279,11 @@ public:
                 else{w.migrating=false;w.position=destination;w.yaw=w.desk.yaw;w.pose=night?0u:1u;if(!night)for(const auto& e:w.events)if(t>=e.start&&t<e.end)w.skipUntil=e.end;}
             }
             if(!w.migrating){if(night){w.position=w.basement;w.pose=0u;}else next=Evaluate(w,t,now);}
-            const bool near=Distance(head,Add(w.position,{0,.8f,0}))<(w.near?2.25f:2.f);
+            const bool playerNearby=Distance(head,Add(w.position,{0,.8f,0}))<(w.playerNearby?2.25f:2.f);
             const double dt=std::max(0.,now-w.fadeTime);
-            if(near==w.near)w.fade=std::clamp(w.fade+(near?1.:-1.)*dt/1.5,0.,1.);
-            w.near=near;w.fadeTime=now;
-            if((near&&w.fade<1.)||(!near&&w.fade>0.))next=now;
+            if(playerNearby==w.playerNearby)w.fade=std::clamp(w.fade+(playerNearby?1.:-1.)*dt/1.5,0.,1.);
+            w.playerNearby=playerNearby;w.fadeTime=now;
+            if((playerNearby&&w.fade<1.)||(!playerNearby&&w.fade>0.))next=now;
             const unsigned phase=std::min(GhostAssets::Phases-1u,unsigned(w.fade*GhostAssets::Phases));
             for(unsigned r=0;r<2;++r){
                 const auto object=Object(w,assets,r==1u,phase);

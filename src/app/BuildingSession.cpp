@@ -1085,8 +1085,8 @@ void BuildingSession::TickGhosts(WorldRegistry& world,const GhostAssets& assets,
         ghostGeometryRevision_=geometryRevision_;
     }
     const auto p=Local(head);
-    const bool near=p.x>=-3.f/definition_.xScale&&p.x<=definition_.width+3.f/definition_.xScale&&p.z>=-3.f&&p.z<=definition_.depth+3.f&&p.y>=definition_.Elevation(-1)-3.f&&p.y<=definition_.height+3.f;
-    ghosts_.Tick(world,assets,head,near,now,age,night);
+    const bool playerNearBuilding=p.x>=-3.f/definition_.xScale&&p.x<=definition_.width+3.f/definition_.xScale&&p.z>=-3.f&&p.z<=definition_.depth+3.f&&p.y>=definition_.Elevation(-1)-3.f&&p.y<=definition_.height+3.f;
+    ghosts_.Tick(world,assets,head,playerNearBuilding,now,age,night);
 }
 
 void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
