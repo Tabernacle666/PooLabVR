@@ -128,9 +128,9 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                 // The continuous kernel reaches zero before the search edge.
                 float cover=0.f;
                 for(int dz=-2;dz<=2;++dz)for(int dx=-2;dx<=2;++dx){
-                    const TerritorialCatalog::Cell near{cell.x+dx,cell.z+dz};
-                    if(!TerritorialCatalog::Valid(near))continue;
-                    const auto index=ContinentalCellIndex(near);
+                    const TerritorialCatalog::Cell neighbourCell{cell.x+dx,cell.z+dz};
+                    if(!TerritorialCatalog::Valid(neighbourCell))continue;
+                    const auto index=ContinentalCellIndex(neighbourCell);
                     for(uint32_t k=cellStart[index];k<cellStart[index+1u];++k){
                         const auto& tree=result.instances[k];
                         const float reach=std::min(9.f,2.f+radius[tree.species]*tree.scale);
