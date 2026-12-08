@@ -159,8 +159,8 @@ public:
         }
         auto sortUnique=[](auto& a){std::sort(a.begin(),a.end());a.erase(std::unique(a.begin(),a.end()),a.end());};
         sortUnique(xs);sortUnique(zs);
-        // Ground037 captures a real 2.1 m square; keep all three maps on the same metric UVs.
-        constexpr float soilUv=1.f/2.1f;
+        // Grass005 has no published physical extent. Use a 1.4 m lawn repeat; all maps share the same UVs.
+        constexpr float soilUv=1.f/1.4f;
         auto& m=scene.meshes;MeshRange range{};
         range.firstVertex=uint32_t(m.vertices.size());range.firstIndex=uint32_t(m.indices.size());
         range.firstMeshlet=uint32_t(m.meshlets.size());

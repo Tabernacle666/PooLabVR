@@ -3662,8 +3662,8 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             }else campusScene.emplace(source);
             MarkDiagnosticStartupProgress();
             DiagnosticLine("mg2_phase=building_install_begin\r\n");
-            // BETA only: restore MAT1.1a after the campus cache, before the
-            // permanent ground is installed. Its world-metric UVs repeat at 4 m.
+            // BETA only: install the external lawn material after the campus cache,
+            // before the permanent ground is installed.
             if(betaMode)InstallForestGroundMaterial(*campusScene);
             if(betaMode&&!mg2Review&&worktop&&mg2Catalog){
                 try{mg2Catalog->InstallOfficePc(*campusScene,*worktop,std::filesystem::path(AssetPath(L"office1994")));}

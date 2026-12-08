@@ -557,25 +557,25 @@ PhotoMaps AppendForestPhoto(SceneData& scene,const wchar_t* stem){
     }
     return ids;
 }
-// Ground037 only: pre-cooked DX10 DDS, native 8K and complete mip chain.
+// Grass005 only: pre-cooked DX10 DDS, native 8K and complete mip chain.
  // Validate the exact BC payload before publishing through the existing texture path.
-TextureData LoadGround037(const wchar_t* name,unsigned role){
+TextureData LoadGrass005(const wchar_t* name,unsigned role){
     const auto path=AssetPath(L"forest-materials/")+name;
     std::ifstream in(std::filesystem::path(path),std::ios::binary|std::ios::ate);
     constexpr uint32_t Resolution=8192u,Levels=14u;
     constexpr size_t Header=148u,Payload=89478512u;
     const auto format=role==0u?DXGI_FORMAT_BC7_UNORM_SRGB:role==1u?DXGI_FORMAT_BC5_UNORM:DXGI_FORMAT_BC7_UNORM;
-    if(!in||in.tellg()!=std::streamoff(Header+Payload))Fail("Ground037 DDS size");
+    if(!in||in.tellg()!=std::streamoff(Header+Payload))Fail("Grass005 DDS size");
     in.seekg(0);
     std::array<uint8_t,Header> header{};
-    if(!in.read(reinterpret_cast<char*>(header.data()),std::streamsize(header.size())))Fail("Ground037 DDS header");
+    if(!in.read(reinterpret_cast<char*>(header.data()),std::streamsize(header.size())))Fail("Grass005 DDS header");
     const auto word=[&](size_t at){
         return uint32_t(header[at])|(uint32_t(header[at+1])<<8u)|
             (uint32_t(header[at+2])<<16u)|(uint32_t(header[at+3])<<24u);
     };
     if(word(0)!=0x20534444u||word(4)!=124u||word(12)!=Resolution||word(16)!=Resolution||
         word(28)!=Levels||word(76)!=32u||word(84)!=0x30315844u||word(128)!=uint32_t(format)||
-        word(132)!=3u||word(136)!=0u||word(140)!=1u)Fail("Ground037 DDS contract");
+        word(132)!=3u||word(136)!=0u||word(140)!=1u)Fail("Grass005 DDS contract");
     TextureData result{};
     result.width=result.height=Resolution;result.mips=Levels;result.format=format;result.normal=role==1u;
     size_t offset=0;
@@ -585,9 +585,9 @@ TextureData LoadGround037(const wchar_t* name,unsigned role){
         offset+=blocks*blocks*16u;
         if(n==1u)break;
     }
-    if(offset!=Payload||result.offsets.size()!=Levels)Fail("Ground037 DDS mip layout");
+    if(offset!=Payload||result.offsets.size()!=Levels)Fail("Grass005 DDS mip layout");
     result.bytes.resize(offset);
-    if(!in.read(reinterpret_cast<char*>(result.bytes.data()),std::streamsize(offset)))Fail("Ground037 DDS payload");
+    if(!in.read(reinterpret_cast<char*>(result.bytes.data()),std::streamsize(offset)))Fail("Grass005 DDS payload");
     return result;
 }
 void BindForestPhoto(AssetMaterial& m,const PhotoMaps& maps,uint32_t sampler){
@@ -1609,18 +1609,22 @@ void InstallGroundPigment(SceneData& scene,BotanicalBake::Stats& stats,bool fern
     std::vector<uint32_t> soilMaterials;
     for(uint32_t i=0;i<scene.materialNames.size()&&i<scene.materials.size();++i)
         if(scene.materialNames[i]=="Island soil"&&scene.materials[i].albedo==Invalid)soilMaterials.push_back(i);
-    if(soilMaterials.empty())return; // respect explicitly authored/profile texture
+    if(soilMaterials.empty()){
+        if(fernFloor)DiagnosticLine("beta_ground=Grass005 skipped: no untextured Island soil; inspect authored/profile override\r\n");
+        return; // respect explicitly authored/profile texture
+    }
     const auto sampler=uint32_t(scene.samplers.size());
     SamplerData soilSampling{};soilSampling.minFilter=SamplerData::Anisotropic8;
     scene.samplers.push_back(soilSampling);
     if(fernFloor){
         PhotoMaps scanned{};
-        constexpr const wchar_t* names[]{L"ground037-color.dds",L"ground037-normal.dds",L"ground037-rough.dds"};
+        constexpr const wchar_t* names[]{L"grass005-color.dds",L"grass005-normal.dds",L"grass005-rough.dds"};
         for(unsigned i=0;i<scanned.size();++i){
             scanned[i]=uint32_t(scene.textures.size());
-            scene.textures.push_back(LoadGround037(names[i],i));
+            scene.textures.push_back(LoadGrass005(names[i],i));
         }
         for(auto index:soilMaterials)BindForestPhoto(scene.materials[index],scanned,sampler);
+        DiagnosticLine("beta_ground=Grass005 bound: 8192x8192 BC7/BC5/BC7 mips=14\r\n");
         return; // permanent continent already supplies metric world UVs
     }
     std::array<uint32_t,2> maps{};
@@ -1666,7 +1670,7 @@ void InstallGroundPigment(SceneData& scene,BotanicalBake::Stats& stats,bool fern
     }
 }
 }
-// BETA uses the native Ground037 scan; other floor recipes keep their existing atlases.
+// BETA uses the native Grass005 lawn texture; other floor recipes keep their existing atlases.
 void InstallForestGroundMaterial(SceneData& scene){
     BotanicalBake::Stats atlases;
     InstallGroundPigment(scene,atlases,true);
