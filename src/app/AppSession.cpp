@@ -2341,9 +2341,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         terrFlora->ConfigureFreeplay(atmosphere);
         contributions=terrFlora->BindFreeplay(contributions,atmosphere);
         if(!mg2Review)terrFlora->PrepareContinentalUnderstory(scene,atmosphere);
-        auto population=Forest::BuildPopulation(scene,*building,atmosphere);
-        if(!mg2Review)InstallVisualHydrography(scene,*building,population);
-        scene.forestPopulation=std::make_shared<Forest::Population>(std::move(population));
+        std::optional<VisualHydrography> hydro;
+        if(!mg2Review)hydro.emplace(InstallVisualHydrography(scene,*building));
+        scene.forestPopulation=std::make_shared<Forest::Population>(
+            Forest::BuildPopulation(scene,*building,atmosphere,hydro?&*hydro:nullptr));
         terrFlora->BindContinental(*scene.forestPopulation);
         if(!mg2Review)mappings.BindClimbing(scene,world);
         shuttle.SetFlightWeather(atmosphere.center.y,Weather::EffectiveIntensity(atmosphere.weatherIntensity,0.),atmosphere.weatherRain,0.);

@@ -1,8 +1,9 @@
-# HYDRO-01 — visual acceptance
-- Beta sun/night only, no change to MG2 review, distribution, tree IDs, seeds, physical ground, collisions, vehicles, or weather system.
-- Existing low-density habitat (ForestDensity < .15) classifies connected openings by inscribed width: under 70 m stays dry; 70–200 m marsh; 200 m+ lake with marsh fringe. No added clearings, no quota.
-- Stable 2048-square RGBA8 map with full mip chain (about 21.33 MiB). Computed only at startup. Water uses the permanent soil surface, not an additional mesh or reflection scene. Actual depth is optical only in this delivery.
-- Keep the existing trees, fruit and ferns, including isolated flooded trees; retain all marsh grass. Remove only grass stands in the deep lake interior without reassigning IDs.
-- Blue-black absorption, filtered multi-scale normals, dielectric Fresnel, existing lighting and shared ray reflections with distant broad environment. Reflected water hits are non-recursive.
-- Existing dry soil material is retained. Visual acceptance: fly over the same landscape in beta sun and beta night; small glades remain, broad yellow openings become dark water, wetland grass remains. Near-water visual evaluation in VR.
-- No swimming, buoyancy, physical excavation, splash simulation, new sliders or gameplay work in this commit. Windows/DX12/VR compilation and visual performance have not been verified in this environment.
+# HYDRO-02 — habitat before botanical placement
+
+Supersedes the post-population removal policy of HYDRO-01.
+- Existing ForestDensity noise and .15 opening threshold retained. No new water candidate outside the existing opening mask. Building/access protection uses a nonzero sampling clearance.
+- Classify connected openings before generating any plants: dry clearing only if inscribed width <30 m AND area <=1500 m²; remaining openings with width <200 m are marsh; wider ones are lake. These thresholds reduce the dry-clearing proportion without new noise or a quota.
+- Forest: existing candidate recipes, adult trees unchanged. Young tree uniform instance scale x1.5; fern scale x2; fruit shrub scale x3. Existing seeds, random choices, density controls and stable IDs retained.
+- Clearing: no tree or fern candidates admitted; fruit shrubs and grass remain. Marsh: grass only. Lake: no tree, fern, fruit or grass admission at any depth, including shallow water. No post-population erasure, no islands around trees.
+- Existing optical water shader, GPU geometry/LOD selection, physical support and gameplay unchanged. The wet shoreline is filtered by the existing mip chain; habitat selection is world-space and independent of viewer.
+- Beta freeplay only; MG2 review unchanged. No Windows/VR build or visual performance verification in this environment.

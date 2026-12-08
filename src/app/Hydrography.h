@@ -1,7 +1,6 @@
 #pragma once
-#include "ForestPopulation.h"
+#include "BuildingCampus.h"
 #include "BotanicalVariation.h"
-#include "OrganicForest.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -10,25 +9,40 @@
 #include <vector>
 
 namespace OASIS {
-// Visual hydrography only. The existing density field, tree catalogue,
-// permanent collision plane and every gameplay system remain authoritative.
-inline void InstallVisualHydrography(SceneData& scene,const BuildingCampus& building,Forest::Population& population){
+// Classify habitat before the first botanical candidate is admitted.
+// The same immutable region map drives the visual water texture and placement.
+struct VisualHydrography {
+    static constexpr int N=2048;
+    static constexpr float Step=float(TerritorialCatalog::Side)/float(N);
+    enum Habitat:uint8_t {Forest=0u,Clearing=2u,Marsh=3u,Lake=4u};
+    TerritorialCatalog::Rect domain{};
+    std::vector<uint8_t> region;
+    Habitat At(XMFLOAT3 p)const noexcept{
+        const int x=int(std::floor((double(p.x)-domain.left)/Step));
+        const int z=int(std::floor((double(p.z)-domain.front)/Step));
+        if(x<0||x>=N||z<0||z>=N)return Forest;
+        return static_cast<Habitat>(region[size_t(z)*N+x]);
+    }
+};
+inline VisualHydrography InstallVisualHydrography(SceneData& scene,const BuildingCampus& building){
     const auto domain=building.Territory().Domain();
-    constexpr int N=2048;
-    constexpr float Step=float(TerritorialCatalog::Side)/float(N);
+    constexpr int N=VisualHydrography::N;
+    constexpr float Step=VisualHydrography::Step;
+    const float groundY=building.Territory().Position({0,0},0u).y;
     constexpr size_t Count=size_t(N)*N;
     constexpr uint16_t Infinity=30000;
     // The existing grass habitat begins its transition at density .15.
     // Use that same boundary; never expand it or introduce a second noise field.
-    std::vector<uint8_t> region(Count);
+    VisualHydrography hydro{domain,std::vector<uint8_t>(Count)};
+    auto& region=hydro.region;
     std::vector<uint16_t> distance(Count);
     for(int z=0;z<N;++z)for(int x=0;x<N;++x){
         const size_t k=size_t(z)*N+x;
         const float d=BotanicalVariation::ForestDensity((float(x)+.5f)*Step,(float(z)+.5f)*Step);
-        const XMFLOAT3 p{float(domain.left)+(float(x)+.5f)*Step,population.groundY,
+        const XMFLOAT3 p{float(domain.left)+(float(x)+.5f)*Step,groundY,
                          float(domain.front)+(float(z)+.5f)*Step};
         // Keep the existing building/spawn exclusion zones dry.
-        const bool open=d<.15f&&building.AllowsTree(p,0.f);
+        const bool open=d<.15f&&building.AllowsTree(p,Step*.75f);
         region[k]=open?1u:0u;
         distance[k]=open?Infinity:0u;
     }
@@ -48,7 +62,8 @@ inline void InstallVisualHydrography(SceneData& scene,const BuildingCampus& buil
         relax(x,z,1,0,3);relax(x,z,0,1,3);relax(x,z,1,1,4);relax(x,z,-1,1,4);
     }
     // Classify connected existing openings by their largest inscribed width.
-    // 2=small dry clearing, 3=marsh, 4=lake with a marsh fringe.
+    // 2=small dry clearing, 3=grass-only marsh, 4=unvegetated lake.
+    // A narrow but very long opening must not become an immense dry glade.
     std::vector<uint32_t> queue;
     size_t dryOpen=0,marsh=0,lake=0,marshCells=0,lakeCells=0;
     for(uint32_t seed=0;seed<Count;++seed){
@@ -66,7 +81,8 @@ inline void InstallVisualHydrography(SceneData& scene,const BuildingCampus& buil
             visit(x-1,z);visit(x+1,z);visit(x,z-1);visit(x,z+1);
         }
         const float width=2.f*Step*float(radius)/3.f;
-        const uint8_t type=width<70.f?2u:width<200.f?3u:4u;
+        const double area=double(queue.size())*Step*Step;
+        const uint8_t type=width<30.f&&area<=1500.?2u:width<200.f?3u:4u;
         if(type==2u)++dryOpen;else if(type==3u){++marsh;marshCells+=queue.size();}
         else{++lake;lakeCells+=queue.size();}
         for(auto k:queue)region[k]=type;
@@ -101,16 +117,6 @@ inline void InstallVisualHydrography(SceneData& scene,const BuildingCampus& buil
         }
     }
     mask.mips=uint32_t(mask.offsets.size());
-    // Keep all existing tree/fruit/fern IDs and placements. Remove only the
-    // grass stands in the lake interior; marsh vegetation is untouched.
-    const auto before=population.instances.size();
-    std::erase_if(population.instances,[&](const Forest::Instance& plant){
-        if(plant.id<=Forest::FruitIdLimit||plant.species!=ContinentalTreeModels+6u)return false;
-        const int x=int(std::floor((double(plant.x)-domain.left)/Step)),z=int(std::floor((double(plant.z)-domain.front)/Step));
-        if(x<0||x>=N||z<0||z>=N)return false;
-        const size_t k=size_t(z)*N+x;
-        return region[k]==4u&&depthAt(k)>.20f;
-    });
     const uint32_t image=uint32_t(scene.textures.size()),sampler=uint32_t(scene.samplers.size());
     bool bound=false;
     for(size_t k=0;k<scene.materialNames.size()&&k<scene.materials.size();++k){
@@ -129,8 +135,9 @@ inline void InstallVisualHydrography(SceneData& scene,const BuildingCampus& buil
     SamplerData sampling{};sampling.wrapS=sampling.wrapT=33071u;
     scene.samplers.push_back(sampling);scene.textures.push_back(std::move(mask));
     char line[320];std::snprintf(line,sizeof(line),
-        "hydro01 visual_only=1 dry_openings=%zu marshes=%zu lakes=%zu marsh_km2=%.3f lake_km2=%.3f grass_removed=%zu trees_unchanged=1\r\n",
-        dryOpen,marsh,lake,double(marshCells)*Step*Step/1.e6,double(lakeCells)*Step*Step/1.e6,before-population.instances.size());
+        "hydro02 visual_only=1 preclassified=1 dry_openings=%zu marshes=%zu lakes=%zu marsh_km2=%.3f lake_km2=%.3f\r\n",
+        dryOpen,marsh,lake,double(marshCells)*Step*Step/1.e6,double(lakeCells)*Step*Step/1.e6);
     DiagnosticLine(line);
+    return hydro;
 }
 }

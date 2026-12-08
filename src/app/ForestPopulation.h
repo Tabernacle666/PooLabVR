@@ -3,6 +3,7 @@
 #include "Graphics.h"
 #include "BuildingCampus.h"
 
+namespace OASIS { struct VisualHydrography; }
 namespace OASIS::Forest {
 // Stable IDs are grouped by actual spatial cell, independently of GPU sorting.
 // Two adult candidates and eight regeneration candidates; density is continuous.
@@ -46,5 +47,5 @@ inline bool ContinentalFruitVisible(const Instance& plant,float density)noexcept
 }
 // Immutable CPU catalogue, like the donor's offline Populate. No per-frame
 // per-tree selection or WorldRegistry publication. The GPU will own the cut.
-Population BuildPopulation(const SceneData&,const BuildingCampus&,const AtmosphereSettings&);
+Population BuildPopulation(const SceneData&,const BuildingCampus&,const AtmosphereSettings&,const VisualHydrography* hydro=nullptr);
 }

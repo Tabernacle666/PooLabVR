@@ -1,12 +1,13 @@
 #include "ForestPopulation.h"
 #include "BotanicalVariation.h"
 #include "OrganicForest.h"
+#include "Hydrography.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
 
 namespace OASIS::Forest {
-Population BuildPopulation(const SceneData& scene,const BuildingCampus& building,const AtmosphereSettings& atmosphere){
+Population BuildPopulation(const SceneData& scene,const BuildingCampus& building,const AtmosphereSettings& atmosphere,const VisualHydrography* hydro){
     const auto& territory=building.Territory();
     Population result;
     result.groundY=territory.Position({0,0},0u).y;
@@ -32,6 +33,7 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
         return BotanicalVariation::ForestDensity(float(p.x-domain.left),float(p.z-domain.front));
     };
     const auto random=[](uint32_t seed,uint32_t salt){return BotanicalVariation::Random(seed^salt);};
+    const auto habitat=[&](XMFLOAT3 pos){return hydro?hydro->At(pos):VisualHydrography::Forest;};
     // Check nearby accepted trunks across cell boundaries. Crowns may overlap;
     // this is natural competition, not a uniform minimum-distance plantation.
     std::vector<uint32_t> cellStart(size_t(cells)+1u);
@@ -43,6 +45,8 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
         for(unsigned ordinal=0;ordinal<TreeSlotsPerCell;++ordinal){
             const uint32_t seed=TerritorialCatalog::Seed(cell,0x54524545u^(ordinal+1u)*0x9e3779b9u);
             const auto pos=territory.Position(cell,0x504c414eu^(ordinal+1u)*0x85ebca6bu);
+            // A glade, marsh or lake is not an accepted tree habitat.
+            if(habitat(pos)!=VisualHydrography::Forest)continue;
             const float d=densityAt(pos);
             const bool young=ordinal>=2u;
             const float grove=BotanicalVariation::Field(float(pos.x-domain.left),float(pos.z-domain.front),37.f,0x47524f56u);
@@ -60,7 +64,8 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
             if(!conifer)model=young?4u:growth<.80f?2u:growth<1.25f?3u:5u;
             const bool youngTree=isYoung(model);
             const float sizeRoll=random(seed,0x53495a45u);
-            const float scale=conifer?std::lerp(2.1f,2.7f,sizeRoll):std::lerp(.85f,1.15f,sizeRoll);
+            const float scale=(conifer?std::lerp(2.1f,2.7f,sizeRoll):std::lerp(.85f,1.15f,sizeRoll))*
+                (hydro&&youngTree?1.5f:1.f);
             if(!building.AllowsTree(pos,radius[model]*scale))continue;
             bool separated=true;
             for(int dz=-1;dz<=0&&separated;++dz)for(int dx=-1;dx<=1&&separated;++dx){
@@ -90,6 +95,8 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                 for(unsigned ordinal=0;ordinal<slots;++ordinal){
                     const uint32_t seed=TerritorialCatalog::Seed(cell,(family?0x46525549u:0x4645524eu)^(ordinal+1u)*0x9e3779b9u);
                     const auto pos=territory.Position(cell,(family?0x42555348u:0x46524f54u)^(ordinal+1u)*0x85ebca6bu);
+                    const auto biome=habitat(pos);
+                    if(biome>=VisualHydrography::Marsh||(!family&&biome==VisualHydrography::Clearing))continue;
                     const float d=densityAt(pos);
                     const float patch=BotanicalVariation::Field(float(pos.x-domain.left),float(pos.z-domain.front),19.f,family?0x46525549u:0x4645524eu);
                     const float chance=std::clamp(d*(.65f+.70f*patch)*(family?1.f:.92f),0.f,1.f);
@@ -101,6 +108,7 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                         scale=std::clamp(BotanicalVariation::Plant(random(seed,0x5343414cu),
                             atmosphere.fruitMin,atmosphere.fruitMax),lo[form],hi[form]);
                     }
+                    if(hydro)scale*=family?3.f:2.f;
                     if(!building.AllowsTree(pos,scene.forestUnderstory[model].radius*scale))continue;
                     const uint32_t id=family?ContinentalFruitId(cell,ordinal):
                         1u+TreeIdLimit+FernSlotsPerCell*ContinentalCellIndex(cell)+ordinal;
@@ -130,6 +138,7 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                 const TerritorialCatalog::Cell cell{block.x+int(q%2u),block.z+int(q/2u)};
                 const auto seed=TerritorialCatalog::Seed(cell,0x47524153u);
                 const auto pos=territory.Position(cell,0x47524150u);
+                if(habitat(pos)==VisualHydrography::Lake)continue;
                 // Keep the open glades tall and the understory below most shrub
                 // crowns. The transition changes only height, never stand density.
                 // This is a world-space habitat field, not a camera distance fade.
