@@ -16,7 +16,7 @@ cbuffer ForestFrame : register(b0){
     uint4 counts; // instances, geometries, groups, models
     float4 params; // pixel threshold, ground Y, unused, force classification
     uint4 ptlas; // variant count, selected grass model, partitions, serial
-    float4 flora; // fern reach, fruit reach, fern density fraction, fruit density
+    float4 flora; // reserved x/y (legacy ABI), fern density fraction, fruit density
 };
 StructuredBuffer<Geometry> geos : register(t0);
 StructuredBuffer<Node> nodes : register(t1);
@@ -56,14 +56,6 @@ uint CullBits(float4 p){
     if(p.z > p.w)b|=16;if(p.z < 0)b|=32;
     return b;
 }
-uint Cover(Partition p,float radius){
-    if(radius<=0)return 0;
-    float2 center=(eyes[0].xz+eyes[1].xz)*.5;
-    float2 nearDistance=max(max(p.lo.xz-center,center-p.hi.xz),0);
-    float2 farDistance=max(abs(p.lo.xz-center),abs(p.hi.xz-center));
-    if(max(nearDistance.x,nearDistance.y)>radius)return 0;
-    return max(farDistance.x,farDistance.y)<=radius?2u:1u;
-}
 [numthreads(128,1,1)]
 void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
     uint id=tid.x;if(id>=ptlas.z)return;
@@ -77,12 +69,7 @@ void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
         }
         if(andBits==0){visible|=1u<<eye;crossing=crossing||((orBits&31u)!=0);}
     }
-    if(counts.w>TreeModels){
-        uint fern=Cover(p,flora.z>0?flora.x:0),fruit=Cover(p,flora.w>0?flora.y:0);
-        visible|=(fern<<2)|(fruit<<4);
-        crossing=crossing||fern==1u||fruit==1u;
-    }
-    bool entered=(visible&~p.range.w)!=0||((visible^p.range.w)&~3u)!=0;
+    bool entered=(visible&~p.range.w)!=0;
     bool aged=ptlas.w-p.range.z>=64;
     partitions[id].range.w=visible;
     if(params.w==0&&p.state.x==0&&!aged&&!crossing&&!entered)return;
@@ -133,15 +120,14 @@ void ClassifyBlas(uint id,Instance i){
     if(model==GrassModel)model=ptlas.y;
     float4 sphere=asfloat(blasCache[model*2]);
     uint4 range=blasCache[model*2+1];
-    // Grass is persistent territorial geometry like trees. Its habitat
-    // determines presence; projected error alone determines its CLOD cut.
-    // Existing explicit fern/fruit visibility controls remain unchanged.
+    // All botanical instances are independent of viewer distance.
+    // Fern/fruit density remains an explicit population control; projected
+    // error alone determines the CLOD cut of the admitted vegetation.
     if(model>=TreeModels&&model<GrassModel){
         bool fern=model<TreeModels+3u;
-        float reach=fern?flora.x:flora.y,density=fern?flora.z:flora.w;
-        float2 delta=abs(i.transform.xy-(eyes[0].xz+eyes[1].xz)*.5);
+        float density=fern?flora.z:flora.w;
         float random=float(i.data.w&0x00ffffffu)/16777215.0;
-        if(reach<=0||density<=0||max(delta.x,delta.y)>reach||(density<1&&random>=density)){
+        if(density<=0||(density<1&&random>=density)){
             // Persistent coarse BLAS; zero instance mask, not a fake empty cut.
             instanceBlas[id]=range.x|0x80000000u;return;
         }

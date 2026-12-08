@@ -71,7 +71,6 @@ inline constexpr Entry forest[]={
     {"BARK SPECULAR",F::ForestBarkSpecular,0,100,5,20,Optical,"REFLET ECORCE","SEC / HUMIDE","%"}};
 inline constexpr Entry vegetation[]={
     {"DENSITE",F::FruitDensity,0,100,5,100,Spatial,"OCCUPATION TUILE","REGLAGE LIVE","%"},
-    {"DISTANCE",F::FruitReach,20.f,300.f,5.f,112.f,Spatial,"DISTANCE","REGLAGE LIVE","M"},
     {"TAILLE MIN",F::FruitMin,0.1f,1.f,0.05f,0.4f,Spatial,"TAILLE MIN","REGLAGE LIVE","X"},
     {"TAILLE MAX",F::FruitMax,1.f,4.f,0.1f,2.2f,Spatial,"TAILLE MAX","REGLAGE LIVE","X"}
 };
@@ -205,7 +204,6 @@ inline constexpr Entry altitudeLod[]={
     };
 inline constexpr Group gameplayGroups[]={{"TIMING",timing,Overview},{"LOD",altitudeLod,Graph}};
 inline constexpr Entry ferns[]={
-    {"DISTANCE",F::FernReach,0.f,1000.f,10.f,350.f,Spatial,"COUVERTURE AU SOL","0 = OFF / RAYON","M"},
     {"DENSITE",F::FernDensity,0.f,400.f,25.f,100.f,Spatial,"ROSETTES / PATCH","0 A 400%","%"}};
 inline constexpr Entry grass[]={
     {"TAILLE PIED",F::GrassFootScale,50.f,400.f,25.f,100.f,Spatial,"COUVERTURE VERTE","REGLAGE LIVE","%"}};

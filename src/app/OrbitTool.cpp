@@ -1272,7 +1272,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         line(2,"USINE 1400 MS");line(3,"TOUS VEHICULES");
     }else if(root==6&&category=="FOUGERE"){
         line(0,"FOUGERE MG2 / OMM");
-        line(1,"R "+fmt(atmosphere.fernReach,0)+" M");
+        line(1,"DISTANCE LIBRE");
         line(2,fmt(atmosphere.fernDensity*100.f,0)+"% ROSETTES");
         line(3,"PATCH 40 X 40 M");
     }else if(root==6&&category=="PORTAIL"){
