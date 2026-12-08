@@ -14,6 +14,7 @@
 #include <utility>
 #include <limits>
 #include <cstddef>
+#include <fstream>
 
 namespace OASIS {
 namespace {
@@ -556,58 +557,37 @@ PhotoMaps AppendForestPhoto(SceneData& scene,const wchar_t* stem){
     }
     return ids;
 }
-// Decorrelate the photographed rows once, in the existing botanical bake.
- // Both orientations are sampled at corresponding coordinates in all three
- // maps. Rotate the tangent-space normal with its source, not just its RGB.
-TextureData BakeForestGroundPhoto(const wchar_t* file,unsigned role,BotanicalBake::Stats& stats){
-    const auto format=role==0u?DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:DXGI_FORMAT_R8G8B8A8_UNORM;
-    const auto key=DiskBake::Key(L"botanical-floor-atlases",("ground-photo-decorrelated-v1/"+std::to_string(role)).c_str(),
-        {std::filesystem::path(AssetPath(L"forest-materials/")+file)});
-    TextureData result;
-    if(BotanicalBake::Load(key,result,stats,[&](const auto& m){
-        return BotanicalBake::Valid(m,format)&&m.normal==(role==1u);
-    }))return result;
-    result=ForestPhoto(file,role==0u?TextureUse::Color:role==1u?TextureUse::Normal:TextureUse::Linear);
-    if(!BotanicalBake::Valid(result,format))Fail("Forest ground photo layout");
-    std::array<float,256> linear{};
-    for(unsigned i=0;i<linear.size();++i){
-        const float v=float(i)/255.f;
-        linear[i]=v<=.04045f?v/12.92f:std::pow((v+.055f)/1.055f,2.4f);
+// Ground037 only: pre-cooked DX10 DDS, native 8K and complete mip chain.
+ // Validate the exact BC payload before publishing through the existing texture path.
+TextureData LoadGround037(const wchar_t* name,unsigned role){
+    const auto path=AssetPath(L"forest-materials/")+name;
+    std::ifstream in(std::filesystem::path(path),std::ios::binary|std::ios::ate);
+    constexpr uint32_t Resolution=8192u,Levels=14u;
+    constexpr size_t Header=148u,Payload=89478512u;
+    const auto format=role==0u?DXGI_FORMAT_BC7_UNORM_SRGB:role==1u?DXGI_FORMAT_BC5_UNORM:DXGI_FORMAT_BC7_UNORM;
+    if(!in||in.tellg()!=std::streamoff(Header+Payload))Fail("Ground037 DDS size");
+    in.seekg(0);
+    std::array<uint8_t,Header> header{};
+    if(!in.read(reinterpret_cast<char*>(header.data()),std::streamsize(header.size())))Fail("Ground037 DDS header");
+    const auto word=[&](size_t at){
+        return uint32_t(header[at])|(uint32_t(header[at+1])<<8u)|
+            (uint32_t(header[at+2])<<16u)|(uint32_t(header[at+3])<<24u);
+    };
+    if(word(0)!=0x20534444u||word(4)!=124u||word(12)!=Resolution||word(16)!=Resolution||
+        word(28)!=Levels||word(76)!=32u||word(84)!=0x30315844u||word(128)!=uint32_t(format)||
+        word(132)!=3u||word(136)!=0u||word(140)!=1u)Fail("Ground037 DDS contract");
+    TextureData result{};
+    result.width=result.height=Resolution;result.mips=Levels;result.format=format;result.normal=role==1u;
+    size_t offset=0;
+    for(unsigned n=Resolution;;n=std::max(1u,n/2u)){
+        result.offsets.push_back(offset);
+        const size_t blocks=(size_t(n)+3u)/4u;
+        offset+=blocks*blocks*16u;
+        if(n==1u)break;
     }
-    const auto byte=[](float v){return uint8_t(std::clamp(v,0.f,1.f)*255.f+.5f);};
-    const auto srgb=[](float v){return v<=.0031308f?v*12.92f:1.055f*std::pow(v,1.f/2.4f)-.055f;};
-    unsigned w=result.width,h=result.height;
-    for(auto offset:result.offsets){
-        auto* dst=reinterpret_cast<uint8_t*>(result.bytes.data()+offset);
-        const std::vector<uint8_t> src(dst,dst+size_t(w)*h*4u);
-        for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
-            const float u=(float(x)+.5f)/w,v=(float(y)+.5f)/h;
-            const float field=.5f+.23f*std::sin(Tau*(u+2.f*v)+1.3f*std::sin(Tau*v))+
-                .17f*std::cos(Tau*(2.f*u-v))+.08f*std::sin(Tau*(3.f*u+v));
-            const float blend=std::clamp(field,0.f,1.f);
-            const unsigned rx=unsigned((uint64_t(y)*w/h+w/3u)%w);
-            const unsigned ry=unsigned((uint64_t(w-1u-x)*h/w+h/5u)%h);
-            const auto* a=src.data()+(size_t(y)*w+x)*4u;
-            const auto* b=src.data()+(size_t(ry)*w+rx)*4u;
-            auto* out=dst+(size_t(y)*w+x)*4u;
-            if(role==1u){
-                const XMFLOAT3 n0{float(a[0])*2.f/255.f-1.f,float(a[1])*2.f/255.f-1.f,float(a[2])*2.f/255.f-1.f};
-                const XMFLOAT3 n1{1.f-float(b[1])*2.f/255.f,float(b[0])*2.f/255.f-1.f,float(b[2])*2.f/255.f-1.f};
-                const auto n=Unit(Lerp(n0,n1,blend));
-                out[0]=byte(n.x*.5f+.5f);out[1]=byte(n.y*.5f+.5f);out[2]=byte(n.z*.5f+.5f);
-            }else if(role==0u){
-                const float green=.25f+.48f*blend;
-                const auto col=Lerp({linear[a[0]],linear[a[1]],linear[a[2]]},
-                                    {linear[b[0]],linear[b[1]],linear[b[2]]},blend);
-                const auto tint=Lerp(col,{col.x*.76f+.008f,col.y*1.28f+.025f,col.z*.70f+.004f},green);
-                out[0]=byte(srgb(tint.x));out[1]=byte(srgb(tint.y));out[2]=byte(srgb(tint.z));
-            }else for(unsigned c=0;c<3u;++c)
-                out[c]=byte(std::lerp(float(a[c])/255.f,float(b[c])/255.f,blend));
-            out[3]=255u;
-        }
-        w=std::max(1u,w/2u);h=std::max(1u,h/2u);
-    }
-    BotanicalBake::Save(key,result,stats);
+    if(offset!=Payload||result.offsets.size()!=Levels)Fail("Ground037 DDS mip layout");
+    result.bytes.resize(offset);
+    if(!in.read(reinterpret_cast<char*>(result.bytes.data()),std::streamsize(offset)))Fail("Ground037 DDS payload");
     return result;
 }
 void BindForestPhoto(AssetMaterial& m,const PhotoMaps& maps,uint32_t sampler){
@@ -1635,10 +1615,10 @@ void InstallGroundPigment(SceneData& scene,BotanicalBake::Stats& stats,bool fern
     scene.samplers.push_back(soilSampling);
     if(fernFloor){
         PhotoMaps scanned{};
-        constexpr const wchar_t* names[]{L"ground-color.img",L"ground-normal.img",L"ground-rough.img"};
+        constexpr const wchar_t* names[]{L"ground037-color.dds",L"ground037-normal.dds",L"ground037-rough.dds"};
         for(unsigned i=0;i<scanned.size();++i){
             scanned[i]=uint32_t(scene.textures.size());
-            scene.textures.push_back(BakeForestGroundPhoto(names[i],i,stats));
+            scene.textures.push_back(LoadGround037(names[i],i));
         }
         for(auto index:soilMaterials)BindForestPhoto(scene.materials[index],scanned,sampler);
         return; // permanent continent already supplies metric world UVs
@@ -1686,7 +1666,7 @@ void InstallGroundPigment(SceneData& scene,BotanicalBake::Stats& stats,bool fern
     }
 }
 }
-// BETA uses the enriched MAT1.1a atlas; legacy floor recipes keep v3.
+// BETA uses the native Ground037 scan; other floor recipes keep their existing atlases.
 void InstallForestGroundMaterial(SceneData& scene){
     BotanicalBake::Stats atlases;
     InstallGroundPigment(scene,atlases,true);

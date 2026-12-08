@@ -159,6 +159,8 @@ public:
         }
         auto sortUnique=[](auto& a){std::sort(a.begin(),a.end());a.erase(std::unique(a.begin(),a.end()),a.end());};
         sortUnique(xs);sortUnique(zs);
+        // Ground037 captures a real 2.1 m square; keep all three maps on the same metric UVs.
+        constexpr float soilUv=1.f/2.1f;
         auto& m=scene.meshes;MeshRange range{};
         range.firstVertex=uint32_t(m.vertices.size());range.firstIndex=uint32_t(m.indices.size());
         range.firstMeshlet=uint32_t(m.meshlets.size());
@@ -169,7 +171,7 @@ public:
             for(const auto& site:sites_)pieces=SubtractSite(std::move(pieces),site);
             for(const auto& polygon:pieces){
                 const auto first=uint32_t(m.vertices.size());
-                for(const auto p:polygon)m.vertices.push_back(Vertex{{p.x-cx_,0.f,p.z-cz_},{0.f,1.f,0.f},{p.x*.25f,p.z*.25f}});
+                for(const auto p:polygon)m.vertices.push_back(Vertex{{p.x-cx_,0.f,p.z-cz_},{0.f,1.f,0.f},{p.x*soilUv,p.z*soilUv}});
                 for(uint32_t k=1;k+1<polygon.size();++k){
                     const auto a=polygon[0],b=polygon[k],c=polygon[k+1];
                     const double area=(double(b.z)-a.z)*(double(c.x)-a.x)-(double(b.x)-a.x)*(double(c.z)-a.z);
@@ -180,7 +182,7 @@ public:
             const float a=xs[x-1],b=xs[x],c=zs[z-1],d=zs[z];
             if(InSite((a+b)*.5f,(c+d)*.5f))continue;
             const uint32_t i=uint32_t(m.vertices.size());
-            auto vertex=[&](float px,float pz){return Vertex{{px-cx_,0.f,pz-cz_},{0.f,1.f,0.f},{px*.25f,pz*.25f}};};
+            auto vertex=[&](float px,float pz){return Vertex{{px-cx_,0.f,pz-cz_},{0.f,1.f,0.f},{px*soilUv,pz*soilUv}};};
             m.vertices.insert(m.vertices.end(),{vertex(a,c),vertex(a,d),vertex(b,d),vertex(b,c)});
             m.indices.insert(m.indices.end(),{i,i+1,i+2,i,i+2,i+3});
         }
