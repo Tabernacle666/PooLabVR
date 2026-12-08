@@ -53,12 +53,14 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
             const float roll=random(seed,0x53504543u);
             unsigned species=roll<atmosphere.firShare?0u:roll<atmosphere.firShare+atmosphere.spruceShare?1u:2u;
             const float growth=BotanicalVariation::Plant(random(seed,0x414745u),atmosphere.treeMin,atmosphere.treeMax);
+            // Rare conifers are emergent adults, not saplings hidden among
+            // the deciduous canopy. Preserve the species roll and candidate IDs.
+            const bool conifer=species<2u;
             unsigned model=species;
-            if(young)model=species==2u?4u:6u+species;
-            else if(species==2u)model=growth<.80f?2u:growth<1.25f?3u:5u;
-            // Bounded variation within one biological stage. Major growth
-            // changes the recipe, never multiplies individual leaf dimensions.
-            const float scale=std::lerp(.85f,1.15f,random(seed,0x53495a45u));
+            if(!conifer)model=young?4u:growth<.80f?2u:growth<1.25f?3u:5u;
+            const bool youngTree=isYoung(model);
+            const float sizeRoll=random(seed,0x53495a45u);
+            const float scale=conifer?std::lerp(2.1f,2.7f,sizeRoll):std::lerp(.85f,1.15f,sizeRoll);
             if(!building.AllowsTree(pos,radius[model]*scale))continue;
             bool separated=true;
             for(int dz=-1;dz<=0&&separated;++dz)for(int dx=-1;dx<=1&&separated;++dx){
@@ -69,7 +71,7 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                 for(size_t k=begin;k<end;++k){
                     const auto& other=result.instances[k];
                     const bool otherYoung=isYoung(other.species);
-                    const float gap=young&&otherYoung?.48f:young||otherYoung?.85f:2.2f;
+                    const float gap=youngTree&&otherYoung?.48f:youngTree||otherYoung?.85f:2.2f;
                     if(std::hypot(pos.x-other.x,pos.z-other.z)<gap){separated=false;break;}
                 }
             }
@@ -145,15 +147,15 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                 }
                 const float d=std::clamp(.75f*densityAt(pos)+.25f*std::min(1.f,cover*.65f),0.f,1.f);
                 const auto smooth=[](float x){x=std::clamp(x,0.f,1.f);return x*x*(3.f-2.f*x);};
-                // Open glade: 1.68 m. Typical forest: 25 cm. Dense jungle: 1 cm.
-                // Habitat changes blade height only; keep every eligible stand.
-                constexpr float gladeHeight=1.68f;
-                const float height=d<.40f?std::lerp(gladeHeight,.25f,smooth(d/.40f)):
-                    d<.66f?.25f:std::lerp(.25f,0.f,smooth((d-.66f)/.24f));
+                // Continuous habitat height, with a visible minimum everywhere.
+                // Keep the same stand IDs, positions, density and horizontal extent.
+                constexpr float gladeHeight=1.68f,forestHeight=.35f,minHeight=.25f;
+                const float height=d<.55f?std::lerp(gladeHeight,forestHeight,smooth(d/.55f)):
+                    std::lerp(forestHeight,minHeight,smooth((d-.55f)/.45f));
                 if(!building.AllowsTree(pos,scene.forestUnderstory[6].radius))continue;
-                const float varied=std::max(.01f,low?std::lerp(.15f,.25f,random(seed,0x4c4f5748u))*
-                    (d>.66f?height/.25f:1.f):
-                    std::min(gladeHeight,height*(.94f+.12f*random(seed,0x48454947u))));
+                const float factor=low?std::lerp(.85f,1.f,random(seed,0x4c4f5748u)):
+                    (.94f+.12f*random(seed,0x48454947u));
+                const float varied=std::clamp(height*factor,minHeight,gladeHeight);
                 auto& target=low?lowGrass:result.instances;
                 target.push_back({pos.x,pos.z,1.f,XM_2PI*random(seed,0x816u),
                     grassModel,id,{0u,std::bit_cast<uint32_t>(varied)}});
