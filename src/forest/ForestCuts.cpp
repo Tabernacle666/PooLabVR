@@ -182,13 +182,29 @@ PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,
     constexpr uint32_t target=1024;
     const uint32_t limit=uint32_t(std::sqrt(double(maxPartitions)));
     const uint32_t side=std::max(1u,std::min(limit,uint32_t(std::ceil(std::sqrt(double(out.instances.size())/target)))));
-    // Same cell-derived spatial grid as Vulkan, independent of world origin.
-    constexpr uint32_t cells=1000000u;
+    // Partition by real positions. Botanical identity is independent of
+    // GPU array indices and may encode several specimens per spatial cell.
+    // The PTLAS InstanceID is the sorted GPU index, not i.id.
+    float minX=std::numeric_limits<float>::infinity(),minZ=minX;
+    float maxX=-minX,maxZ=-minX;
+    uint32_t previousId=0;
+    for(const auto& i:out.instances){
+        Check(i.id>previousId&&i.species<cuts.models.size(),"forest instance identity/model");
+        Check(std::isfinite(i.x)&&std::isfinite(i.z)&&std::isfinite(i.scale)&&
+              i.scale>0.f&&std::isfinite(i.yaw),"forest instance transform");
+        previousId=i.id;
+        minX=std::min(minX,i.x);maxX=std::max(maxX,i.x);
+        minZ=std::min(minZ,i.z);maxZ=std::max(maxZ,i.z);
+    }
+    const double spanX=std::max(1.0,double(maxX)-double(minX));
+    const double spanZ=std::max(1.0,double(maxZ)-double(minZ));
+    const auto axis=[&](float value,float origin,double span){
+        const double normalized=std::clamp((double(value)-double(origin))/span,0.0,1.0);
+        return std::min(side-1u,uint32_t(normalized*double(side)));
+    };
     std::vector<uint32_t> counts(size_t(side)*side),remap(counts.size(),Invalid);
     for(auto& i:out.instances){
-        Check(i.id>0u&&i.id<=5u*cells&&i.species<cuts.models.size(),"forest instance identity/model");
-        const uint32_t cell=(i.id-1u)%cells;
-        const uint32_t x=(cell%1000u)*side/1000u,z=(cell/1000u)*side/1000u;
+        const uint32_t x=axis(i.x,minX,spanX),z=axis(i.z,minZ,spanZ);
         i.pad[0]=z*side+x;++counts[i.pad[0]];
     }
     for(uint32_t i=0;i<counts.size();++i)if(counts[i]){
