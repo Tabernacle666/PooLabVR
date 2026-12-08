@@ -11,7 +11,7 @@
 #include <map>
 #include <set>
 #include "TerrFernCover.h"
-#include "../forest/ForestCuts.h"
+#include "ForestPopulation.h"
 namespace OASIS {
 struct TerrBenchPhase {double start;bool campus,flora,fruit;const char* name;};
 inline constexpr std::array<TerrBenchPhase,10> TerrBenchPhases{{
@@ -47,20 +47,13 @@ class TerrBenchPlantProducer {
     std::vector<TreeModel> trees_;
     const Forest::Population* continental_{};
     uint32_t continentalFruitBase_{Invalid};
-    std::array<uint32_t,4> continentalModels_{Invalid,Invalid,Invalid,Invalid};
-    const Forest::Instance* ContinentalTree(TerritorialCatalog::Cell c)const{
-        if(!continental_||!TerritorialCatalog::Valid(c))return nullptr;
-        const uint32_t id=1u+uint32_t(c.z*TerritorialCatalog::CellsPerSide+c.x)+
-            (fruit_?2u*uint32_t(TerritorialCatalog::CellCount):0u);
-        const auto& instances=continental_->instances;
-        const auto at=std::lower_bound(instances.begin(),instances.end(),id,
-            [](const Forest::Instance& i,uint32_t key){return i.id<key;});
-        return at!=instances.end()&&at->id==id?&*at:nullptr;
+    std::span<const Forest::Instance> ContinentalPlants(TerritorialCatalog::Cell c)const{
+        if(!continental_)return {};
+        return Forest::ContinentalCellInstances(*continental_,c,fruit_);
     }
     unsigned ContinentalSpecies(const Forest::Instance& tree)const{
-        const auto at=std::find(continentalModels_.begin(),continentalModels_.end(),tree.species);
-        if(at==continentalModels_.end())Fail("Continental contact model mismatch");
-        return unsigned(at-continentalModels_.begin());
+        if(tree.species>=trees_.size())Fail("Continental contact model mismatch");
+        return tree.species;
     }
     float firShare_{},spruceShare_{};
     float minimum_{},maximum_{},density_{1.f};
@@ -160,10 +153,6 @@ public:
         const auto sources=BuildOrganicTreeSources(scene,1u,contactSamples,includeBushy);
         const auto envelopes=BuildOrganicTreeEnvelopes(1u,contactSamples,includeBushy);
         trees_.resize(sources.size());
-        continentalModels_.fill(Invalid);
-        for(unsigned species=0;species<3u;++species)
-            continentalModels_[species]=scene.canopy.species[species].assemblies.front();
-        if(includeBushy)continentalModels_[3]=scene.canopy.species[2].assemblies.back();
         for(unsigned species=0;species<trees_.size();++species){
             if(sources.size()<=species||envelopes.size()<=species||
                sources[species].parts.size()!=2u||scene.canopy.assemblies.size()<=species)
@@ -210,20 +199,21 @@ public:
         const auto cell=cat.Locate(site.x,site.z);
         if(!prepared_||!cell)return false;
         float maxRadius=0.f;
-        if(!fruit_)for(const auto& tree:trees_)maxRadius=std::max(maxRadius,tree.radius*maximum_);
-        if(fruit_)for(const auto& model:fruitSources_)maxRadius=std::max(maxRadius,model.boundRadius*maximum_);
+        if(!fruit_)for(const auto& tree:trees_)maxRadius=std::max(maxRadius,tree.radius*(continental_?1.15f:maximum_));
+        if(fruit_)for(const auto& model:fruitSources_)maxRadius=std::max(maxRadius,model.boundRadius*(continental_?1.3334f:maximum_));
         const int reach=int(std::ceil((maxRadius+clearance)/float(TerritorialTileMeters)))+1;
         for(int z=-reach;z<=reach;++z)for(int x=-reach;x<=reach;++x){
             const TerritorialCatalog::Cell c{cell->x+x,cell->z+z};
             if(!TerritorialCatalog::Valid(c))continue;
             if(fruit_){
                 if(continental_){
-                    const auto* plant=ContinentalTree(c);
-                    if(!plant||!Includes(TerritorialCatalog::Seed(c,0x04u)))continue;
-                    const auto type=plant->species-continentalFruitBase_;
-                    if(type>=3u)Fail("Continental fruit contact model");
-                    const float full=fruitSources_[type].boundRadius*plant->scale;
-                    if(std::hypot(plant->x-site.x,plant->z-site.z)<clearance+full)return false;
+                    for(const auto& plant:ContinentalPlants(c)){
+                        if(!Forest::ContinentalFruitVisible(plant,density_))continue;
+                        const auto type=plant.species-continentalFruitBase_;
+                        if(type>=3u)Fail("Continental fruit contact model");
+                        const float full=fruitSources_[type].boundRadius*plant.scale;
+                        if(std::hypot(plant.x-site.x,plant.z-site.z)<clearance+full)return false;
+                    }
                     continue;
                 }
                 const auto pos=cat.Position(c,0x46525549u);
@@ -234,13 +224,13 @@ public:
                 const float full=fruitSources_[species*Understory::Variants+variant].boundRadius*ScaleFor(seed);
                 if(building.AllowsTree(pos,full)&&std::hypot(pos.x-site.x,pos.z-site.z)<clearance+full)return false;
             }else if(continental_){
-                const auto* tree=ContinentalTree(c);
-                if(!tree)continue;
-                const auto& model=trees_[ContinentalSpecies(*tree)];
-                const int bin=int(std::ceil(4.f*height/tree->scale));
-                const float lower=bin>=int(model.lowRadius.size())?model.radius*tree->scale:
-                    (model.lowRadius[std::max(0,bin)]+.15f)*tree->scale;
-                if(std::hypot(tree->x-site.x,tree->z-site.z)<clearance+lower)return false;
+                for(const auto& tree:ContinentalPlants(c)){
+                    const auto& model=trees_[ContinentalSpecies(tree)];
+                    const int bin=int(std::ceil(4.f*height/tree.scale));
+                    const float lower=bin>=int(model.lowRadius.size())?model.radius*tree.scale:
+                        (model.lowRadius[std::max(0,bin)]+.15f)*tree.scale;
+                    if(std::hypot(tree.x-site.x,tree.z-site.z)<clearance+lower)return false;
+                }
             }else for(unsigned ordinal=0;ordinal<(density_>1.f?2u:1u);++ordinal){
                 const auto tree=TreeAt(building,c,ordinal);
                 if(!tree)continue;
@@ -258,23 +248,23 @@ public:
                                                     TerritorialCatalog::Cell c,Visit&& visit)const{
         if(!prepared_||!TerritorialCatalog::Valid(c))return;
         if(fruit_&&continental_){
-            if(const auto* plant=ContinentalTree(c)){
-                if(!Includes(TerritorialCatalog::Seed(c,0x04u)))return;
-                const auto type=plant->species-continentalFruitBase_;
+            for(const auto& plant:ContinentalPlants(c)){
+                if(!Forest::ContinentalFruitVisible(plant,density_))continue;
+                const auto type=plant.species-continentalFruitBase_;
                 if(type>=3u)Fail("Continental fruit contact model");
-                const float halfYaw=.5f*plant->yaw;
-                const Pose pose{{plant->x,continental_->groundY,plant->z},{0.f,std::sin(halfYaw),0.f,std::cos(halfYaw)}};
-                for(const auto point:fruitContact_[type])visit(Transform(Scale(point,plant->scale),pose));
+                const float halfYaw=.5f*plant.yaw;
+                const Pose pose{{plant.x,continental_->groundY,plant.z},{0.f,std::sin(halfYaw),0.f,std::cos(halfYaw)}};
+                for(const auto point:fruitContact_[type])visit(Transform(Scale(point,plant.scale),pose));
             }
             return;
         }
         if(!fruit_&&continental_){
-            if(const auto* tree=ContinentalTree(c)){
-                const float halfYaw=.5f*tree->yaw;
-                const Pose pose{{tree->x,continental_->groundY,tree->z},
+            for(const auto& tree:ContinentalPlants(c)){
+                const float halfYaw=.5f*tree.yaw;
+                const Pose pose{{tree.x,continental_->groundY,tree.z},
                     {0.f,std::sin(halfYaw),0.f,std::cos(halfYaw)}};
-                for(const auto point:trees_[ContinentalSpecies(*tree)].barkContact)
-                    visit(Transform(Scale(point,tree->scale),pose));
+                for(const auto point:trees_[ContinentalSpecies(tree)].barkContact)
+                    visit(Transform(Scale(point,tree.scale),pose));
             }
             return;
         }
@@ -300,12 +290,12 @@ public:
     std::optional<XMFLOAT3> WeatherEmitter(const BuildingCampus& building,TerritorialCatalog::Cell c,unsigned ordinal=0u)const{
         if(!prepared_||!TerritorialCatalog::Valid(c))return {};
         if(continental_){
-            if(ordinal!=0u)return {};
-            const auto* plant=ContinentalTree(c);
-            if(!plant)return {};
+            const auto plants=ContinentalPlants(c);
+            if(ordinal>=plants.size())return {};
+            const auto* plant=&plants[ordinal];
             XMFLOAT3 pos{plant->x,continental_->groundY,plant->z};
             if(fruit_){
-                if(!Includes(TerritorialCatalog::Seed(c,0x04u)))return {};
+                if(!Forest::ContinentalFruitVisible(*plant,density_))return {};
                 const auto type=plant->species-continentalFruitBase_;
                 if(type>=3u)return {};
                 pos.y+=std::clamp(fruitSources_[type].boundRadius*plant->scale*.45f,.25f,2.4f);
@@ -592,9 +582,14 @@ public:
                 const float s=std::abs(dist-preferred);
                 if(s<score[sector]){score[sector]=s;result[sector]=source;}
             };
-            consider(broadleaf_.WeatherEmitter(building,candidate));
-            if(applied_.treeDensity>1.f)consider(broadleaf_.WeatherEmitter(building,candidate,1u));
-            consider(fruit_.WeatherEmitter(building,candidate));
+            if(continentalReception_){
+                for(unsigned i=0;i<Forest::TreeSlotsPerCell;++i)consider(broadleaf_.WeatherEmitter(building,candidate,i));
+                for(unsigned i=0;i<Forest::FruitSlotsPerCell;++i)consider(fruit_.WeatherEmitter(building,candidate,i));
+            }else{
+                consider(broadleaf_.WeatherEmitter(building,candidate));
+                if(applied_.treeDensity>1.f)consider(broadleaf_.WeatherEmitter(building,candidate,1u));
+                consider(fruit_.WeatherEmitter(building,candidate));
+            }
         }
         return result;
     }

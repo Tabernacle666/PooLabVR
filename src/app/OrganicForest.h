@@ -8,7 +8,16 @@ namespace OASIS {
 // Opaque woody geometry plus fixed 3D cutout sprigs with shared OMM atlases.
 // Recipe-derived placement envelope, in model metres, independent of GPU LOD.
 struct OrganicTreeEnvelope { float radius{},low{},high{}; };
-inline constexpr uint32_t BushyBroadleafVariant=0x42555348u; // Separate donor recipe/cache identity.
+inline constexpr uint32_t BushyBroadleafVariant=0x42555348u;
+inline constexpr uint32_t YoungTreeVariant=0x594f554eu;
+inline constexpr uint32_t VeteranBroadleafVariant=0x56455445u;
+// Slots: adult conifers, established broadleaf, mature bushy, young broadleaf,
+// veteran broadleaf, young conifers.
+inline constexpr unsigned ContinentalTreeModels=8u;
+inline constexpr std::array<std::array<uint32_t,2>,5> ContinentalExtraRecipes{{
+    {2u,BushyBroadleafVariant},{2u,YoungTreeVariant},{2u,VeteranBroadleafVariant},
+    {0u,YoungTreeVariant},{1u,YoungTreeVariant}
+}};
 std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerSpecies,bool betaPalette=false,bool includeBushy=false);
 // CPU interaction uses the exact authored ring frames, not the render LOD.
 struct ClimbWoodSection {

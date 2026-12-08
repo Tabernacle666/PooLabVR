@@ -581,12 +581,13 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
         scene.materials[material].doubleSided=1u;scene.materials[material].albedo=map;scene.materials[material].samplers[0]=sampler;
         Triangles plant,berries;
         if(kind<3u){
-            const unsigned side=unsigned(std::ceil(std::sqrt(float(fernCount))));
-            const float step=10.f/float(side);
+            // Irregular stands, no internal lattice.
             for(unsigned i=0;i<fernCount;++i){
                 const uint32_t seed=0x4645524eu^(kind+1u)*0x9e3779b9u^(i+1u)*0x85ebca6bu;
-                const XMFLOAT3 root{(float(i%side)+.5f+.36f*(Variation(seed,10)-.5f))*step-5.f,0,
-                    (float(i/side)+.5f+.36f*(Variation(seed,11)-.5f))*step-5.f};
+                const uint32_t cluster=0x46524e53u^(kind+1u)*0x9e3779b9u^(i%5u+1u)*0x85ebca6bu;
+                const float angle=Tau*Variation(seed,10),r=2.7f*std::sqrt(Variation(seed,11));
+                const XMFLOAT3 root{(Variation(cluster,1)-.5f)*5.f+r*std::cos(angle),0,
+                    (Variation(cluster,2)-.5f)*5.f+r*std::sin(angle)};
                 ContinentalFern(plant,kind,root,seed);
             }
         }else ContinentalShrub(plant,berries,kind-3u,0x46525549u^(kind+1u)*0x9e3779b9u);

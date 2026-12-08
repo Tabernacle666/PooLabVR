@@ -6,7 +6,8 @@ static const uint Invalid=0xffffffffu;
 struct Geometry {uint4 a,b;float4 sphere,color;float alphaCutoff;uint alphaMask;uint2 pad;};
 struct Node {float4 sphere;float error;uint group,firstChild,escape;};
 struct Instance {float4 transform;uint4 data;};
-static const uint ModelSlots=12;
+static const uint ModelSlots=16;
+static const uint TreeModels=8;
 struct Partition {float4 lo,hi;uint4 range;uint demand[ModelSlots];uint4 state;};
 cbuffer ForestFrame : register(b0){
     row_major float4x4 vp[2];
@@ -71,7 +72,7 @@ void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
         }
         if(andBits==0){visible|=1u<<eye;crossing=crossing||((orBits&31u)!=0);}
     }
-    if(counts.w>4u){
+    if(counts.w>TreeModels){
         uint fern=Cover(p,flora.z>0?flora.x:0),fruit=Cover(p,flora.w>0?flora.y:0);
         visible|=(fern<<2)|(fruit<<4);
         crossing=crossing||fern==1u||fruit==1u;
@@ -126,8 +127,8 @@ void ClassifyBlas(uint id,Instance i){
     uint model=i.data.x;
     float4 sphere=asfloat(blasCache[model*2]);
     uint4 range=blasCache[model*2+1];
-    if(model>=4u){
-        bool fern=model<7u;
+    if(model>=TreeModels){
+        bool fern=model<TreeModels+3u;
         float reach=fern?flora.x:flora.y,density=fern?flora.z:flora.w;
         float2 delta=abs(i.transform.xy-(eyes[0].xz+eyes[1].xz)*.5);
         float random=float(i.data.w&0x00ffffffu)/16777215.0;

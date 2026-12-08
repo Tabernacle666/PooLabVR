@@ -2,7 +2,7 @@
 #include "BuildingCampus.h"
 #include "SolarPassage.h"
 #include "OrganicForest.h"
-#include "../forest/ForestCuts.h"
+#include "ForestPopulation.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -63,13 +63,13 @@ class TreeClimbing {
     }
     uint64_t TreeId(TerritorialCatalog::Cell c,unsigned ordinal)const{
         if(scene_&&scene_->forestPopulation)
-            return ordinal?0u:1u+uint64_t(c.z)*TerritorialCatalog::CellsPerSide+uint64_t(c.x);
+            return Forest::ContinentalTreeId(c,ordinal);
         return TerritorialCatalog::Identity(TerritorialProducer::Tree,c,2u*ordinal);
     }
     std::optional<Tree> Lookup(uint64_t id)const{
         if(!scene_||!id)return {};
         if(const auto& population=scene_->forestPopulation){
-            if(id>uint64_t(TerritorialCatalog::CellCount))return {};
+            if(id>Forest::TreeIdLimit)return {};
             const auto& instances=population->instances;
             const auto it=std::lower_bound(instances.begin(),instances.end(),id,
                 [](const Forest::Instance& plant,uint64_t key){return plant.id<key;});
@@ -206,7 +206,7 @@ class TreeClimbing {
         for(int dz=-2;dz<=2;++dz)for(int dx=-2;dx<=2;++dx){
             const TerritorialCatalog::Cell c{cell->x+dx,cell->z+dz};
             if(!TerritorialCatalog::Valid(c))continue;
-            for(unsigned ordinal=0;ordinal<2;++ordinal){
+            for(unsigned ordinal=0;ordinal<(scene_->forestPopulation?Forest::TreeSlotsPerCell:2u);++ordinal){
                 const auto id=TreeId(c,ordinal);
                 if(id!=preferred)inspect(id);
             }
@@ -352,7 +352,7 @@ class TreeClimbing {
         // Include a margin for the late-located HMD. The active tree is
         // always queried even when its leaning crown crosses a tile border.
         const float reach=.5f*Length(Sub(to,from))+1.5f;
-        std::array<uint64_t,104> visited{};size_t count=0;
+        std::array<uint64_t,2u*25u*Forest::TreeSlotsPerCell+4u> visited{};size_t count=0;
         auto inspect=[&](uint64_t id){
             if(!id||std::find(visited.begin(),visited.begin()+count,id)!=visited.begin()+count)return;
             if(count==visited.size())return;
@@ -375,7 +375,7 @@ class TreeClimbing {
             for(int dz=-2;dz<=2;++dz)for(int dx=-2;dx<=2;++dx){
                 const TerritorialCatalog::Cell c{cell->x+dx,cell->z+dz};
                 if(!TerritorialCatalog::Valid(c))continue;
-                for(unsigned o=0;o<2;++o)inspect(TreeId(c,o));
+                for(unsigned o=0;o<(scene_->forestPopulation?Forest::TreeSlotsPerCell:2u);++o)inspect(TreeId(c,o));
             }
         };
         visit(from);visit(to);

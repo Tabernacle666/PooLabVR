@@ -2,7 +2,7 @@
 #include "ForestCatalog.h"
 #include "ForestResidency.h"
 namespace OASIS::Forest {
-inline constexpr uint32_t ModelSlots=12; // ten canonical models, padded GPU demand ABI
+inline constexpr uint32_t ModelSlots=16; // eight tree recipes + six understory models
 struct Bounds {float lo[4]{},hi[4]{};};
 struct Model {
     std::array<float,4> sphere{};
@@ -39,7 +39,7 @@ struct Population {
     std::vector<Instance> instances;
 };
 struct Partition {float lo[4],hi[4];uint32_t range[4]{},demand[ModelSlots]{},state[4]{};};
-static_assert(sizeof(Partition)==112);
+static_assert(sizeof(Partition)==128);
 struct PartitionedPopulation {
     std::vector<Instance> instances;
     std::vector<Partition> partitions;

@@ -7,7 +7,7 @@ namespace OASIS::BotanicalBake {
 // addresses are stored. The recipe is authoritative; meshlets and LODs are
 // derived, independently versioned products. Bump only the affected revision
 // when changing a producer (including FinishRange for the mesh revision).
-inline constexpr std::array<unsigned,3> RecipeRevision{4,4,4};
+inline constexpr std::array<unsigned,3> RecipeRevision{5,5,5};
 inline constexpr std::array<unsigned,3> AtlasRevision{3,3,3};
 inline constexpr unsigned MeshRevision=2; // unchanged floor/understory products
 inline constexpr unsigned TreeMeshRevision=5; // canonical meshes only; old structural cuts removed
