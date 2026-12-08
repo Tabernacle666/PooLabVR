@@ -917,13 +917,6 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     const float3 solarNormal=diffuseTransmission>0.f&&HasGlobalSun&&dot(n,SolarDirection(i.world))<0.f?-n:n;
     const float pixelAngle=max(length(ddx(v)),length(ddy(v)));
     float2 surfaceUV=i.uv;
-    // The permanent forest soil uses metric world UVs. Warp the repeating
-    // photographic sample continuously, not the physical ground mesh.
-    if(s.extra.w==14u){
-        const float2 q=i.world.xz;
-        surfaceUV+=.43*float2(sin(dot(q,float2(.47,.31)))+ .53*sin(dot(q,float2(-1.17,.76))),
-                              sin(dot(q,float2(-.29,.53)))+.47*sin(dot(q,float2(.83,1.09))));
-    }
     float occlusion=1.f;
     // PRISM E: retain alpha coverage and normal lighting, skip material detail.
     [branch]if(prism==4u){
@@ -1059,13 +1052,6 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
 #elif (OASIS_MATERIAL_MASK & 1)
     {float4 color=SampleMaterial(s.albedo,s,0,surfaceUV,i.uv1);base*=color.rgb;alpha*=color.a;}
 #endif
-    if(s.extra.w==14u){
-        // Dry humus and irregular moss patches break the continuous brown.
-        const float2 q=i.world.xz;
-        float patch=.5+.5*sin(dot(q,float2(.24,.17))+1.7*sin(dot(q,float2(-.13,.29))));
-        patch=smoothstep(.25,.8,patch);
-        base=lerp(base,base*float3(.76,1.28,.70)+float3(.008,.025,.004),.25+.48*patch);
-    }
     base=ApplyForestTint(AuthorColor(s,base),i.forestTint);
     if(s.extra.y==1u){
         // POM modifies material appearance, not the depth silhouette.

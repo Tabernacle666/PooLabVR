@@ -660,7 +660,7 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
     // no camera-facing cards or texture-only grass.
     {
         Triangles grass;
-        constexpr unsigned tufts=300u,blades=5u;
+        constexpr unsigned tufts=2400u,blades=5u;
         for(unsigned i=0;i<tufts;++i){
             const uint32_t seed=0x47524153u^(i+1u)*0x9e3779b9u;
             const float angle=Tau*Variation(seed,1),radius=8.4f*std::sqrt(Variation(seed,2));

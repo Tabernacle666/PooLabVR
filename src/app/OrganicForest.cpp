@@ -19,6 +19,12 @@ namespace OASIS {
 namespace {
 constexpr float Pi=3.14159265358979323846f;
 constexpr float Tau=2.f*Pi;
+// The old photographic broadleaf atlas remains the authoritative contour.
+constexpr unsigned BroadleafCount=7u,LeafSections=12u;
+constexpr unsigned LeafSprigTriangles=2u+BroadleafCount*(4u*LeafSections-4u);
+float BroadleafHalfWidth(float t){
+    return .105f*std::pow(std::max(0.f,std::sin(Pi*t)),.75f);
+}
 XMFLOAT3 Cross(XMFLOAT3 a,XMFLOAT3 b){
     return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};
 }
@@ -123,12 +129,13 @@ struct Triangles {
             indices.insert(indices.end(),{aa,ab,bb,aa,bb,ba});
         }
     }
-    // The seven atlas leaflets are individually attached to the rachis.
-    // Keep their original UVs and pigmentation, but give each its own
-    // spatial blade plane, droop, roll and raised midrib.
+    // Lift each of the original seven atlas contours into its own curved
+    // surface. The UV contour and photographic atlas stay authoritative;
+    // no replacement diamond, material, or change to woody attachments.
     void LeafSprig(XMFLOAT3 root,XMFLOAT3 tip,XMFLOAT3 transverse,float width){
         const auto axis=Unit(Sub(tip,root));
-        const auto side=Unit(Sub(transverse,Scale(axis,Dot(axis,transverse))));
+        const float length=Length(Sub(tip,root));
+        const auto side=Transport(transverse,axis);
         const auto n=Unit(Cross(side,axis));
         const auto point=[&](float u,float v){return Add(Lerp(root,tip,v),Scale(side,(u-.5f)*2.f*width));};
         const uint32_t stem=uint32_t(vertices.size());
@@ -136,39 +143,64 @@ struct Triangles {
                             XMFLOAT2{.506f,.72f},XMFLOAT2{.494f,.72f}})
             vertices.push_back({point(uv.x,uv.y),n,uv,{}});
         indices.insert(indices.end(),{stem,stem+1,stem+2,stem,stem+2,stem+3});
-        for(unsigned k=0;k<7u;++k){
-            const float f=(k+.55f)/7.f,sign=k&1u?1.f:-1.f;
+        for(unsigned k=0;k<BroadleafCount;++k){
+            const float f=(k+.55f)/float(BroadleafCount),sign=k&1u?1.f:-1.f;
             const float v0=.04f+.69f*f,u1=.5f+sign*.40f,v1=std::min(.98f,.70f*f+.26f);
             const float du=u1-.5f,dv=v1-v0,uvLen=std::hypot(du,dv);
-            const auto base=point(.5f,v0);
-            auto direction=Sub(point(u1,v1),base);
-            const float len=Length(direction);
+            const XMFLOAT2 acrossUV{-dv/uvLen,du/uvLen};
+            const auto base=point(.5f,v0),original=Sub(point(u1,v1),base);
+            const float len=Length(original);
+            const auto originalAxis=Unit(original);
+            // Convert the atlas perpendicular into the original metric
+            // sprig coordinates before applying any three-dimensional pose.
+            const auto across=Add(Scale(side,acrossUV.x*2.f*width),Scale(axis,acrossUV.y*length));
+            const float alongOffset=Dot(across,originalAxis);
+            const float crossScale=Length(Sub(across,Scale(originalAxis,alongOffset)));
             const uint32_t seed=uint32_t(std::abs(root.x)*8192.f)^
                 uint32_t(std::abs(root.y)*16384.f)^uint32_t(std::abs(root.z)*32768.f)^
                 (k+1u)*0x9e3779b9u;
-            direction=Unit(Add(direction,{0,len*(-.48f+.60f*Random(seed)),0}));
-            const auto flat=Transport(side,direction);
+            const auto direction=Unit(Add(original,{0,len*(-.24f+.48f*Random(seed)),0}));
+            const auto flat=Transport(across,direction);
             const auto lift=Cross(direction,flat);
-            const float roll=(Random(seed^0x7823u)-.5f)*1.65f;
+            const float roll=(Random(seed^0x7823u)-.5f)*1.25f;
             const auto bladeSide=Unit(Add(Scale(flat,std::cos(roll)),Scale(lift,std::sin(roll))));
-            auto bladeNormal=Unit(Cross(bladeSide,direction));
-            if(bladeNormal.y<0.f)bladeNormal=Scale(bladeNormal,-1.f);
-            const float halfWidth=.105f*2.f*width;
-            const auto middle=Add(base,Scale(direction,len*.50f));
-            const auto end=Add(Add(base,Scale(direction,len)),{0,-len*.13f,0});
-            const XMFLOAT2 midUV{.5f+du*.50f,v0+dv*.50f};
-            // The diamond follows the atlas silhouette; no neighbouring
-            // leaflet rectangle is emitted or sampled beyond this outline.
-            const XMFLOAT2 acrossUV{-.105f*dv/uvLen,.105f*du/uvLen};
+            const auto bladeNormal=Unit(Cross(bladeSide,direction));
+            const float droop=.10f+.20f*Random(seed^0x5381u);
+            const auto centerAt=[&](float t){return Add(Add(base,Scale(direction,len*t)),{0,-len*droop*t*t,0});};
+            const auto normalAt=[&](float t){
+                const auto tangent=Unit(Add(direction,{0,-2.f*droop*t,0}));
+                return Unit(Cross(Transport(bladeSide,tangent),tangent));
+            };
             const uint32_t first=uint32_t(vertices.size());
             vertices.push_back({base,bladeNormal,{.5f,v0},{}});
-            vertices.push_back({Add(middle,Scale(bladeSide,halfWidth)),bladeNormal,
-                {midUV.x+acrossUV.x,midUV.y+acrossUV.y},{}});
-            vertices.push_back({end,bladeNormal,{u1,v1},{}});
-            vertices.push_back({Add(middle,Scale(bladeSide,-halfWidth)),bladeNormal,
-                {midUV.x-acrossUV.x,midUV.y-acrossUV.y},{}});
-            vertices.push_back({Add(middle,Scale(bladeNormal,halfWidth*.24f)),bladeNormal,midUV,{}});
-            for(unsigned j=0;j<4u;++j)indices.insert(indices.end(),{first+4u,first+j,first+(j+1u)%4u});
+            for(unsigned row=1;row<LeafSections;++row){
+                const float t=float(row)/float(LeafSections);
+                const float w=BroadleafHalfWidth(t)+.002f; // atlas edge coverage, not a new silhouette
+                const auto center=centerAt(t),normal=normalAt(t);
+                const auto tangent=Unit(Add(direction,{0,-2.f*droop*t,0}));
+                const auto lateral=Transport(bladeSide,tangent);
+                const float twist=(Random(seed^0x5817u)-.5f)*.45f*t;
+                const auto acrossPose=Unit(Add(Scale(lateral,std::cos(twist)),Scale(normal,std::sin(twist))));
+                const auto rowNormal=Unit(Cross(acrossPose,tangent));
+                for(int col=-1;col<=1;++col){
+                    const float delta=float(col)*w;
+                    const auto offset=Add(Scale(acrossPose,crossScale*delta),Scale(tangent,alongOffset*delta));
+                    const float rib=col==0?crossScale*w*.16f:0.f;
+                    const auto pos=Add(Add(center,offset),Scale(rowNormal,rib));
+                    const auto vn=Unit(Add(rowNormal,Scale(acrossPose,float(col)*.16f)));
+                    const XMFLOAT2 uv{.5f+du*t+acrossUV.x*delta,v0+dv*t+acrossUV.y*delta};
+                    vertices.push_back({pos,vn,uv,{}});
+                }
+            }
+            const uint32_t last=uint32_t(vertices.size());
+            vertices.push_back({centerAt(1.f),normalAt(1.f),{u1,v1},{}});
+            indices.insert(indices.end(),{first,first+2u,first+1u,first,first+3u,first+2u});
+            for(unsigned row=1;row+1u<LeafSections;++row){
+                const uint32_t a=first+1u+(row-1u)*3u,b=a+3u;
+                for(unsigned col=0;col<2u;++col)
+                    indices.insert(indices.end(),{a+col,a+col+1u,b+col+1u,a+col,b+col+1u,b+col});
+            }
+            indices.insert(indices.end(),{last-3u,last-2u,last,last-2u,last-1u,last});
         }
     }
     // A physical, fixed-orientation sprig. No camera-facing geometry.
@@ -524,6 +556,60 @@ PhotoMaps AppendForestPhoto(SceneData& scene,const wchar_t* stem){
     }
     return ids;
 }
+// Decorrelate the photographed rows once, in the existing botanical bake.
+ // Both orientations are sampled at corresponding coordinates in all three
+ // maps. Rotate the tangent-space normal with its source, not just its RGB.
+TextureData BakeForestGroundPhoto(const wchar_t* file,unsigned role,BotanicalBake::Stats& stats){
+    const auto format=role==0u?DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:DXGI_FORMAT_R8G8B8A8_UNORM;
+    const auto key=DiskBake::Key(L"botanical-floor-atlases",("ground-photo-decorrelated-v1/"+std::to_string(role)).c_str(),
+        {std::filesystem::path(AssetPath(L"forest-materials/")+file)});
+    TextureData result;
+    if(BotanicalBake::Load(key,result,stats,[&](const auto& m){
+        return BotanicalBake::Valid(m,format)&&m.normal==(role==1u);
+    }))return result;
+    result=ForestPhoto(file,role==0u?TextureUse::Color:role==1u?TextureUse::Normal:TextureUse::Linear);
+    if(!BotanicalBake::Valid(result,format))Fail("Forest ground photo layout");
+    std::array<float,256> linear{};
+    for(unsigned i=0;i<linear.size();++i){
+        const float v=float(i)/255.f;
+        linear[i]=v<=.04045f?v/12.92f:std::pow((v+.055f)/1.055f,2.4f);
+    }
+    const auto byte=[](float v){return uint8_t(std::clamp(v,0.f,1.f)*255.f+.5f);};
+    const auto srgb=[](float v){return v<=.0031308f?v*12.92f:1.055f*std::pow(v,1.f/2.4f)-.055f;};
+    unsigned w=result.width,h=result.height;
+    for(auto offset:result.offsets){
+        auto* dst=reinterpret_cast<uint8_t*>(result.bytes.data()+offset);
+        const std::vector<uint8_t> src(dst,dst+size_t(w)*h*4u);
+        for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x){
+            const float u=(float(x)+.5f)/w,v=(float(y)+.5f)/h;
+            const float field=.5f+.23f*std::sin(Tau*(u+2.f*v)+1.3f*std::sin(Tau*v))+
+                .17f*std::cos(Tau*(2.f*u-v))+.08f*std::sin(Tau*(3.f*u+v));
+            const float blend=std::clamp(field,0.f,1.f);
+            const unsigned rx=unsigned((uint64_t(y)*w/h+w/3u)%w);
+            const unsigned ry=unsigned((uint64_t(w-1u-x)*h/w+h/5u)%h);
+            const auto* a=src.data()+(size_t(y)*w+x)*4u;
+            const auto* b=src.data()+(size_t(ry)*w+rx)*4u;
+            auto* out=dst+(size_t(y)*w+x)*4u;
+            if(role==1u){
+                const XMFLOAT3 n0{float(a[0])*2.f/255.f-1.f,float(a[1])*2.f/255.f-1.f,float(a[2])*2.f/255.f-1.f};
+                const XMFLOAT3 n1{1.f-float(b[1])*2.f/255.f,float(b[0])*2.f/255.f-1.f,float(b[2])*2.f/255.f-1.f};
+                const auto n=Unit(Lerp(n0,n1,blend));
+                out[0]=byte(n.x*.5f+.5f);out[1]=byte(n.y*.5f+.5f);out[2]=byte(n.z*.5f+.5f);
+            }else if(role==0u){
+                const float green=.25f+.48f*blend;
+                const auto col=Lerp({linear[a[0]],linear[a[1]],linear[a[2]]},
+                                    {linear[b[0]],linear[b[1]],linear[b[2]]},blend);
+                const auto tint=Lerp(col,{col.x*.76f+.008f,col.y*1.28f+.025f,col.z*.70f+.004f},green);
+                out[0]=byte(srgb(tint.x));out[1]=byte(srgb(tint.y));out[2]=byte(srgb(tint.z));
+            }else for(unsigned c=0;c<3u;++c)
+                out[c]=byte(std::lerp(float(a[c])/255.f,float(b[c])/255.f,blend));
+            out[3]=255u;
+        }
+        w=std::max(1u,w/2u);h=std::max(1u,h/2u);
+    }
+    BotanicalBake::Save(key,result,stats);
+    return result;
+}
 void BindForestPhoto(AssetMaterial& m,const PhotoMaps& maps,uint32_t sampler){
     m.albedo=maps[0];m.normal=maps[1];m.roughnessOverride=maps[2];
     m.colorRoughness.x=m.colorRoughness.y=m.colorRoughness.z=1.f;
@@ -592,7 +678,8 @@ TextureData FoliageAtlas(bool conifer,bool spruce,XMFLOAT3 crown,float bladeScal
         const float f=((u-x)*dx+(v-y)*dy)/l2;
         if(f<0.f||f>1.f)return 0.f;
         const float d=std::abs((u-x)*dy-(v-y)*dx)/std::sqrt(l2);
-        const float w=width*std::pow(std::max(0.f,std::sin(Pi*f)),conifer?.32f:.75f);
+        const float w=!conifer&&width==.105f?BroadleafHalfWidth(f):
+            width*std::pow(std::max(0.f,std::sin(Pi*f)),conifer?.32f:.75f);
         return std::clamp((w-d)*float(N)+.5f,0.f,1.f);
     };
     for(unsigned y=0;y<N;++y)for(unsigned x=0;x<N;++x){
@@ -1021,7 +1108,7 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
         float legacySagitta=0.f,sourceSagitta=0.f;
         for(const auto& placement:assembly.placements){
             const auto& part=library.parts.at(placement.part);
-            if(!part.sides){expectedFoliage+=part.kind==CanopyPartKind::Leaves?30u:2u;continue;}
+            if(!part.sides){expectedFoliage+=part.kind==CanopyPartKind::Leaves?LeafSprigTriangles:2u;continue;}
             legacyBark+=2ull*part.sides;
             expectedBark+=2ull*SourceWoodSides(part);
             const float radius=std::max(placement.radius0,placement.radius1);
@@ -1547,7 +1634,12 @@ void InstallGroundPigment(SceneData& scene,BotanicalBake::Stats& stats,bool fern
     SamplerData soilSampling{};soilSampling.minFilter=SamplerData::Anisotropic8;
     scene.samplers.push_back(soilSampling);
     if(fernFloor){
-        const auto scanned=AppendForestPhoto(scene,L"ground");
+        PhotoMaps scanned{};
+        constexpr const wchar_t* names[]{L"ground-color.img",L"ground-normal.img",L"ground-rough.img"};
+        for(unsigned i=0;i<scanned.size();++i){
+            scanned[i]=uint32_t(scene.textures.size());
+            scene.textures.push_back(BakeForestGroundPhoto(names[i],i,stats));
+        }
         for(auto index:soilMaterials)BindForestPhoto(scene.materials[index],scanned,sampler);
         return; // permanent continent already supplies metric world UVs
     }
