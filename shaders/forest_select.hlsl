@@ -8,6 +8,7 @@ struct Node {float4 sphere;float error;uint group,firstChild,escape;};
 struct Instance {float4 transform;uint4 data;};
 static const uint ModelSlots=16;
 static const uint TreeModels=8;
+static const uint GrassModel=14;
 struct Partition {float4 lo,hi;uint4 range;uint demand[ModelSlots];uint4 state;};
 cbuffer ForestFrame : register(b0){
     row_major float4x4 vp[2];
@@ -31,7 +32,7 @@ RWStructuredBuffer<uint> groupDemand : register(u5);
 RWStructuredBuffer<uint> speciesDemand : register(u6);
 
 float3 instanceScale(Instance i){
-    return float3(i.transform.z,i.data.x==14u?asfloat(i.data.w):i.transform.z,i.transform.z);
+    return float3(i.transform.z,i.data.x==GrassModel?asfloat(i.data.w):i.transform.z,i.transform.z);
 }
 float maxScale(Instance i){float3 s=instanceScale(i);return max(s.x,s.y);}
 float3 worldPosition(Instance i,float3 p){
@@ -78,9 +79,8 @@ void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
     }
     if(counts.w>TreeModels){
         uint fern=Cover(p,flora.z>0?flora.x:0),fruit=Cover(p,flora.w>0?flora.y:0);
-        uint grass=counts.w>14u?Cover(p,65.0):0u;
-        visible|=(fern<<2)|(fruit<<4)|(grass<<6);
-        crossing=crossing||fern==1u||fruit==1u||grass==1u;
+        visible|=(fern<<2)|(fruit<<4);
+        crossing=crossing||fern==1u||fruit==1u;
     }
     bool entered=(visible&~p.range.w)!=0||((visible^p.range.w)&~3u)!=0;
     bool aged=ptlas.w-p.range.z>=64;
@@ -132,10 +132,12 @@ void ClassifyBlas(uint id,Instance i){
     uint model=i.data.x;
     float4 sphere=asfloat(blasCache[model*2]);
     uint4 range=blasCache[model*2+1];
-    if(model>=TreeModels){
+    // Grass is persistent territorial geometry like trees. Its habitat
+    // determines presence; projected error alone determines its CLOD cut.
+    // Existing explicit fern/fruit visibility controls remain unchanged.
+    if(model>=TreeModels&&model<GrassModel){
         bool fern=model<TreeModels+3u;
-        const bool grass=model==14u;
-        float reach=grass?65.0:(fern?flora.x:flora.y),density=grass?1.0:(fern?flora.z:flora.w);
+        float reach=fern?flora.x:flora.y,density=fern?flora.z:flora.w;
         float2 delta=abs(i.transform.xy-(eyes[0].xz+eyes[1].xz)*.5);
         float random=float(i.data.w&0x00ffffffu)/16777215.0;
         if(reach<=0||density<=0||max(delta.x,delta.y)>reach||(density<1&&random>=density)){
