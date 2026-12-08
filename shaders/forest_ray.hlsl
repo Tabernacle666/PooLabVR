@@ -150,9 +150,13 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
     }
     texel.rgb*=m.tintGamma.rgb;
     if(m.tintGamma.w!=1)texel.rgb=pow(max(texel.rgb,0),rcp(m.tintGamma.w));
+    // The formerly empty cells carry a separate stable botanical ID range.
+    // Darker, waxy short grass: appearance only, no additional ray or terrain pass.
+    const bool lowGrass=i.data.x==14u&&i.data.y>16750000u; // GrassHighIdLimit
+    if(lowGrass&&shade){texel.rgb*=float3(.64,.78,.59);roughness=min(roughness,.34);}
     HitSurface result;result.texel=texel;result.normal=normal;result.geo=geoId;
     result.roughness=roughness;result.transmission=living?clamp(max(m.opticalLayers.w,foliage?.15:.09),0,.35):0;
-    result.f0=clamp(m.opticalPolicy.y,.02,.08);return result;
+    result.f0=lowGrass?.065:clamp(m.opticalPolicy.y,.02,.08);return result;
 }
 struct Primary {float depth;float3 color;uint2 receiver;};
 Primary TracePrimary(VOut i){

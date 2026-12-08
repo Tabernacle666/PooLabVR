@@ -11,9 +11,11 @@ inline constexpr uint32_t ContinentalCells=uint32_t(TerritorialCatalog::CellCoun
 inline constexpr uint32_t TreeIdLimit=TreeSlotsPerCell*ContinentalCells;
 inline constexpr uint32_t FernIdLimit=TreeIdLimit+FernSlotsPerCell*ContinentalCells;
 inline constexpr uint32_t FruitIdLimit=FernIdLimit+FruitSlotsPerCell*ContinentalCells;
-// Three grass stands per four cells, in a deterministic shuffled order.
-inline constexpr uint32_t GrassIdLimit=FruitIdLimit+3u*(ContinentalCells/4u);
-static_assert(TerritorialCatalog::CellsPerSide%2u==0u&&GrassIdLimit<0x1000000u);
+// Preserve the original three tall-grass IDs per block; append one low stand ID.
+// Botanical IDs are uint32_t. The PTLAS uses the actual sorted GPU array index.
+inline constexpr uint32_t GrassHighIdLimit=FruitIdLimit+3u*(ContinentalCells/4u);
+inline constexpr uint32_t GrassIdLimit=GrassHighIdLimit+ContinentalCells/4u;
+static_assert(TerritorialCatalog::CellsPerSide%2u==0u&&GrassHighIdLimit==16750000u);
 inline uint32_t ContinentalCellIndex(TerritorialCatalog::Cell c)noexcept{
     return uint32_t(c.z*TerritorialCatalog::CellsPerSide+c.x);
 }

@@ -110,17 +110,21 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
     if(scene.forestUnderstory.size()==7u){
         constexpr unsigned side=TerritorialCatalog::CellsPerSide;
         constexpr unsigned grassModel=ContinentalTreeModels+6u;
-        // Stable identities fit the existing 24-bit botanical namespace.
-        // Omit a different cell in each 2x2 group, and jitter the other
-        // three independently. No new global regular street pattern.
+        // Keep the original three normal stands and their IDs/positions.
+        // The formerly omitted cell gets a short stand with its own stable ID.
+        // Append the new range after all existing grass IDs to preserve ordering.
+        std::vector<Instance> lowGrass;
+        lowGrass.reserve(ContinentalCells/4u);
         for(unsigned gz=0;gz<side/2u;++gz)for(unsigned gx=0;gx<side/2u;++gx){
             const TerritorialCatalog::Cell block{int(2u*gx),int(2u*gz)};
             const uint32_t blockSeed=TerritorialCatalog::Seed(block,0x47524153u);
             const unsigned omitted=blockSeed%4u;
             unsigned slot=0;
             for(unsigned q=0;q<4u;++q){
-                if(q==omitted)continue;
-                const uint32_t id=1u+FruitIdLimit+3u*(gz*(side/2u)+gx)+slot++;
+                const bool low=q==omitted;
+                const uint32_t blockIndex=gz*(side/2u)+gx;
+                const uint32_t id=low?1u+GrassHighIdLimit+blockIndex:
+                    1u+FruitIdLimit+3u*blockIndex+slot++;
                 const TerritorialCatalog::Cell cell{block.x+int(q%2u),block.z+int(q/2u)};
                 const auto seed=TerritorialCatalog::Seed(cell,0x47524153u);
                 const auto pos=territory.Position(cell,0x47524150u);
@@ -148,11 +152,15 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                     d<.66f?.25f:std::lerp(.25f,0.f,smooth((d-.66f)/.24f));
                 if(height<=0.f)continue; // zero-height transform is singular
                 if(!building.AllowsTree(pos,scene.forestUnderstory[6].radius))continue;
-                const float varied=std::min(gladeHeight,height*(.94f+.12f*random(seed,0x48454947u)));
-                result.instances.push_back({pos.x,pos.z,1.f,XM_2PI*random(seed,0x816u),
+                const float varied=low?std::lerp(.15f,.25f,random(seed,0x4c4f5748u))*
+                    (d>.66f?height/.25f:1.f):
+                    std::min(gladeHeight,height*(.94f+.12f*random(seed,0x48454947u)));
+                auto& target=low?lowGrass:result.instances;
+                target.push_back({pos.x,pos.z,1.f,XM_2PI*random(seed,0x816u),
                     grassModel,id,{0u,std::bit_cast<uint32_t>(varied)}});
             }
         }
+        result.instances.insert(result.instances.end(),lowGrass.begin(),lowGrass.end());
     }
     if(!std::is_sorted(result.instances.begin(),result.instances.end(),[](const Instance& a,const Instance& b){return a.id<b.id;}))
         Fail("Continental biology identity order");

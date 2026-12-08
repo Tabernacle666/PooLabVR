@@ -116,6 +116,7 @@ struct SceneData {
     // Runtime-only immutable forest input; deliberately excluded from scene bake.
     std::shared_ptr<const Forest::Population> forestPopulation;
     std::vector<ForestUnderstorySource> forestUnderstory; // runtime-only CLOD sources
+    std::vector<ForestUnderstorySource> forestGrassVariants; // shared alternate foot sizes; no instances
     MeshData meshes;std::vector<TextureData> textures;std::vector<AssetMaterial> materials;std::vector<RenderObject> objects;std::vector<SceneLight> lights;
     // One source-volume identifier per triangle in meshes.indices. A value of
     // Invalid denotes a surface that does not bound a closed volume.

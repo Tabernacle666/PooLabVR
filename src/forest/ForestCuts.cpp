@@ -85,6 +85,16 @@ Cuts BuildCuts(const Catalog& catalog,const Residency& residency){
         Variant v;v.species=species;v.merged=true;
         sp.mergedIndex=uint32_t(result.variants.size());result.variants.push_back(std::move(v));
     }
+    // The persistent grass instances keep model 14 as their logical type.
+    // A conservative shared envelope remains valid across address-only PTLAS
+    // updates when switching foot recipes; per-model error spheres stay exact.
+    if(result.models.size()==29u){
+        auto& bounds=result.models[14].bounds;
+        for(unsigned m=15u;m<29u;++m)for(int d=0;d<3;++d){
+            bounds.lo[d]=std::min(bounds.lo[d],result.models[m].bounds.lo[d]);
+            bounds.hi[d]=std::max(bounds.hi[d],result.models[m].bounds.hi[d]);
+        }
+    }
     Check(std::find(result.groupGeometry.begin(),result.groupGeometry.end(),Invalid)==result.groupGeometry.end(),"forest hit material mapping");
     return result;
 }

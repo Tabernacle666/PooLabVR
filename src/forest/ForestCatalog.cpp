@@ -175,6 +175,13 @@ Catalog BuildCatalog(const SceneData& scene){
         }
     }
     data.modelCount=U(size_t(treeModels)+scene.forestUnderstory.size());
+    if(!scene.forestGrassVariants.empty()){
+        Check(data.modelCount==15u&&scene.forestGrassVariants.size()==14u,"grass foot model order");
+        for(const auto& source:scene.forestGrassVariants){
+            data.sourceMeshes.push_back(source.meshes[0]);
+            Build(data,Extract(scene,source.meshes[0],source.materials[0],false,true),data.modelCount++);
+        }
+    }
     Check(!data.groups.empty()&&!data.clusters.empty()&&data.geometry.size()==data.sourceMeshes.size(),"forest catalogue incomplete");
     return data;
 }

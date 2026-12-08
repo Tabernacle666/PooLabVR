@@ -224,6 +224,7 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"immersion_dcs",45.f,80.f,.5f},
     {"immersion_openxr",50.f,150.f,.5f},
     {"immersion_active",0.f,4.f,1.f},
+    {"grass_foot_scale",.5f,4.f,.25f,nullptr,&AtmosphereSettings::grassFootScale,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};

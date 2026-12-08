@@ -26,8 +26,9 @@ struct ForestRayFrame {
     float vp[2][16]{},inverseVP[2][16]{},eyes[2][4]{};
     uint32_t dimensions[4]{};
     float params[4]{},sunPosition[4]{},illumination[4]{},flora[4]{};
+    float grassFootScale{1.f},grassPadding[3]{}; // CPU selection input after ray shader constants
 };
-static_assert(sizeof(ForestRayFrame)==368);
+static_assert(sizeof(ForestRayFrame)==384);
 struct FrameWork {
     Publication publication;
     ComPtr<ID3D12Resource> feedback;
@@ -59,6 +60,7 @@ class GpuForest {
     uint64_t lastPublicationSerial_{},lastFeedbackSerial_{},lastReportSerial_{};
     uint32_t highWater_{};
     float lastError_{};
+    uint32_t lastGrassModel_{14u};
     std::array<float,4> lastFlora_{};
     bool cutChanged_{};
     ClasBuffers Clas()const;

@@ -6,7 +6,7 @@ static const uint Invalid=0xffffffffu;
 struct Geometry {uint4 a,b;float4 sphere,color;float alphaCutoff;uint alphaMask;uint2 pad;};
 struct Node {float4 sphere;float error;uint group,firstChild,escape;};
 struct Instance {float4 transform;uint4 data;};
-static const uint ModelSlots=16;
+static const uint ModelSlots=32;
 static const uint TreeModels=8;
 static const uint GrassModel=14;
 struct Partition {float4 lo,hi;uint4 range;uint demand[ModelSlots];uint4 state;};
@@ -15,7 +15,7 @@ cbuffer ForestFrame : register(b0){
     float4 eyes[2]; // world xyz, projection scale in pixels
     uint4 counts; // instances, geometries, groups, models
     float4 params; // pixel threshold, ground Y, unused, force classification
-    uint4 ptlas; // unused, unused, partitions, serial
+    uint4 ptlas; // variant count, selected grass model, partitions, serial
     float4 flora; // fern reach, fruit reach, fern density fraction, fruit density
 };
 StructuredBuffer<Geometry> geos : register(t0);
@@ -116,9 +116,9 @@ bool Refine(Instance i,float4 sphere,float error){
     float b=e*eyes[1].w/max(length(w.xyz-eyes[1].xyz)-w.w,.04);
     return max(a,b)>params.x;
 }
-void RequestMerged(Instance i){
+void RequestMerged(Instance i,uint model){
     for(uint g=0;g<counts.y;++g){
-        Geometry geo=geos[g];if(geo.a.x!=i.data.x)continue;
+        Geometry geo=geos[g];if(geo.a.x!=model)continue;
         uint node=geo.b.x,end=node+geo.b.z;
         while(node<end){
             Node n=nodes[node];
@@ -130,6 +130,7 @@ void RequestMerged(Instance i){
 }
 void ClassifyBlas(uint id,Instance i){
     uint model=i.data.x;
+    if(model==GrassModel)model=ptlas.y;
     float4 sphere=asfloat(blasCache[model*2]);
     uint4 range=blasCache[model*2+1];
     // Grass is persistent territorial geometry like trees. Its habitat
@@ -158,7 +159,7 @@ void ClassifyBlas(uint id,Instance i){
     bool merged=desired==range.x+range.y-1&&range.z!=Invalid;
     if(merged){
         if(blasCache[offset+range.z].y!=0)chosen=range.z;
-        RequestMerged(i);
+        RequestMerged(i,model);
     }else{
         InterlockedMax(localDemand[model],desired+1);
         if(chosen!=desired&&range.z!=Invalid&&blasCache[offset+range.z].y!=0&&

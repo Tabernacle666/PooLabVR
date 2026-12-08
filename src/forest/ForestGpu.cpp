@@ -1,6 +1,7 @@
 #include "ForestGpu.h"
 #include <algorithm>
 #include <cstring>
+#include <cmath>
 #include <cstdio>
 namespace OASIS {void DiagnosticLine(const char*) noexcept;}
 #include <limits>
@@ -305,6 +306,11 @@ void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4*
     ForestFrame frame{};
     std::memcpy(frame.vp,ray.vp,sizeof(frame.vp));std::memcpy(frame.eyes,ray.eyes,sizeof(frame.eyes));
     frame.params[0]=ray.params[0];frame.params[3]=lastError_!=frame.params[0]?1.f:0.f;
+    const uint32_t step=uint32_t(std::clamp(std::lround((ray.grassFootScale-.5f)*4.f),0l,14l));
+    const uint32_t grassModel=cuts_.models.size()==29u?(step==2u?14u:step<2u?15u+step:14u+step):14u;
+    frame.ptlas[1]=grassModel;
+    if(lastGrassModel_!=grassModel)frame.params[3]=1.f;
+    lastGrassModel_=grassModel;
     std::memcpy(frame.flora,ray.flora,sizeof(frame.flora));
     frame.flora[2]=std::clamp(frame.flora[2]/std::max(1.f,population_.fernBakedDensity),0.f,1.f);
     if(!std::equal(lastFlora_.begin(),lastFlora_.end(),frame.flora))frame.params[3]=1.f;

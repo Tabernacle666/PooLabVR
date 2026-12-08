@@ -611,6 +611,7 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
     if(fernCount<16u||fernCount>64u)Fail("Continental fern stand count");
     std::array<WorldObject,6> result{};
     scene.forestUnderstory.clear();scene.forestUnderstory.reserve(result.size()+1u);
+    scene.forestGrassVariants.clear();scene.forestGrassVariants.reserve(14u);
     for(unsigned kind=0;kind<result.size();++kind){
         const auto map=uint32_t(scene.textures.size());scene.textures.push_back(ContinentalPalette(kind));
         SamplerData sample{};sample.wrapS=sample.wrapT=33071u;
@@ -750,13 +751,36 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
         scene.materials[material].doubleSided=1u;
         scene.materials[material].albedo=map;
         scene.materials[material].samplers[0]=sampler;
-        auto part=AppendGeometry(scene,CookMesh(std::move(grass)),material);
-        if(scene.mg2ForestParts.empty()||scene.mg2ForestParts.back().mesh!=part.mesh)Fail("Continental grass source registry");
-        scene.mg2ForestParts.pop_back();
-        ForestUnderstorySource source{};
-        source.meshes[0]=part.mesh;source.materials[0]=part.material;source.radius=part.boundRadius;
-        scene.forestUnderstory.push_back(source);
-        MarkDiagnosticStartupProgress();
+        // Build actual source geometry for each slider detent. Each has its own
+        // meshoptimizer hierarchy and real projected error, not a ray/color trick.
+        // Only the selected model is instanced. Preserve the 100% mesh exactly.
+        const auto appendGrass=[&](Triangles&& mesh){
+            auto part=AppendGeometry(scene,CookMesh(std::move(mesh)),material);
+            if(scene.mg2ForestParts.empty()||scene.mg2ForestParts.back().mesh!=part.mesh)Fail("Continental grass source registry");
+            scene.mg2ForestParts.pop_back();
+            ForestUnderstorySource source{};
+            source.meshes[0]=part.mesh;source.materials[0]=part.material;source.radius=part.boundRadius;
+            MarkDiagnosticStartupProgress();return source;
+        };
+        for(unsigned step=0;step<15u;++step){
+            if(step==2u)continue; // model 14 is the original 100% source
+            const float scale=.5f+.25f*float(step);
+            auto variant=grass;
+            // Each blade contributes five vertices followed by three foot vertices.
+            for(size_t j=5u;j+2u<variant.vertices.size();j+=8u){
+                auto& a=variant.vertices[j];auto& b=variant.vertices[j+1u];auto& c=variant.vertices[j+2u];
+                const auto root=Scale(Add(a.position,b.position),.5f);
+                for(auto* v:{&a,&b,&c}){
+                    v->position.x=root.x+(v->position.x-root.x)*scale;
+                    v->position.z=root.z+(v->position.z-root.z)*scale;
+                }
+                auto n=Unit(Cross(Sub(b.position,a.position),Sub(c.position,a.position)));
+                if(n.y<0.f)n=Scale(n,-1.f);
+                a.normal=b.normal=c.normal=n;
+            }
+            scene.forestGrassVariants.push_back(appendGrass(std::move(variant)));
+        }
+        scene.forestUnderstory.push_back(appendGrass(std::move(grass)));
     }
     scene.meshes.skin.resize(scene.meshes.vertices.size());
     if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3u,Invalid);
