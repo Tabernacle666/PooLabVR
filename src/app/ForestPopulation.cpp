@@ -113,7 +113,7 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
         constexpr unsigned side=TerritorialCatalog::CellsPerSide;
         constexpr unsigned grassModel=ContinentalTreeModels+6u;
         // Keep the original three normal stands and their IDs/positions.
-        // The formerly omitted cell gets a short stand with its own stable ID.
+        // The formerly omitted cell retains its own stable ID and the same height.
         // Append the new range after all existing grass IDs to preserve ordering.
         std::vector<Instance> lowGrass;
         lowGrass.reserve(ContinentalCells/4u);
@@ -130,35 +130,13 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                 const TerritorialCatalog::Cell cell{block.x+int(q%2u),block.z+int(q/2u)};
                 const auto seed=TerritorialCatalog::Seed(cell,0x47524153u);
                 const auto pos=territory.Position(cell,0x47524150u);
-                // Smooth density plus the actual accepted local canopy.
-                // The continuous kernel reaches zero before the search edge.
-                float cover=0.f;
-                for(int dz=-2;dz<=2;++dz)for(int dx=-2;dx<=2;++dx){
-                    const TerritorialCatalog::Cell neighbourCell{cell.x+dx,cell.z+dz};
-                    if(!TerritorialCatalog::Valid(neighbourCell))continue;
-                    const auto index=ContinentalCellIndex(neighbourCell);
-                    for(uint32_t k=cellStart[index];k<cellStart[index+1u];++k){
-                        const auto& tree=result.instances[k];
-                        const float reach=std::min(9.f,2.f+radius[tree.species]*tree.scale);
-                        const float r=std::hypot(pos.x-tree.x,pos.z-tree.z)/reach;
-                        const float w=std::max(0.f,1.f-r*r);
-                        cover+=w*w*(isYoung(tree.species)?.30f:1.f);
-                    }
-                }
-                const float d=std::clamp(.75f*densityAt(pos)+.25f*std::min(1.f,cover*.65f),0.f,1.f);
-                const auto smooth=[](float x){x=std::clamp(x,0.f,1.f);return x*x*(3.f-2.f*x);};
-                // Continuous habitat height, with a visible minimum everywhere.
-                // Keep the same stand IDs, positions, density and horizontal extent.
-                constexpr float gladeHeight=1.68f,forestHeight=.35f,minHeight=.25f;
-                const float height=d<.55f?std::lerp(gladeHeight,forestHeight,smooth(d/.55f)):
-                    std::lerp(forestHeight,minHeight,smooth((d-.55f)/.45f));
+                // Creator mandate: uniform 1.68 m stand height across the territory.
+                // No canopy-dependent height fade or short-stand exception.
+                constexpr float height=1.68f;
                 if(!building.AllowsTree(pos,scene.forestUnderstory[6].radius))continue;
-                const float factor=low?std::lerp(.85f,1.f,random(seed,0x4c4f5748u)):
-                    (.94f+.12f*random(seed,0x48454947u));
-                const float varied=std::clamp(height*factor,minHeight,gladeHeight);
                 auto& target=low?lowGrass:result.instances;
                 target.push_back({pos.x,pos.z,1.f,XM_2PI*random(seed,0x816u),
-                    grassModel,id,{0u,std::bit_cast<uint32_t>(varied)}});
+                    grassModel,id,{0u,std::bit_cast<uint32_t>(height)}});
             }
         }
         result.instances.insert(result.instances.end(),lowGrass.begin(),lowGrass.end());
