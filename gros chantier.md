@@ -223,3 +223,64 @@ Réception : depuis une clairière herbeuse entrer dans un marais, constater pro
 - Ajouter seulement les diagnostics nécessaires à la décision : occupation des pages, transaction de sauvegarde, seuils d'immersion, altitude/densité/poussée et état atmosphérique. Éviter un chantier de télémétrie autonome.
 - À arbitrer après premiers essais : taille et dessin définitifs des continents et océans; représentation régionale grossière compatible avec la vraie hiérarchie; plage de plafond et hauteur du profil nuageux; facteur aérodynamique réellement appliqué; densité/horaire des travailleurs, durée du splatter; gain de rame et résistance de chaque milieu. Les valeurs proposées dans ce document sont des réglages de départ, pas des invariants ni des limitations de contenu.
 - La présente lecture est partielle. Elle valide des raccords de territoire, PTLAS, brouillard local et bâtiment; les contrats exacts de météo globale, propulsion, sauvegarde BASALT, rendu eau et locomotion restent à identifier dans le code réel avant implémentation. Aucune compilation, test VR ni mesure de performance n'a été exécutée pour ce document.
+
+
+## 6 — Machette : coupe interactive de toute la végétation
+
+### 6.1 Contrat créateur
+
+Toute végétation existante dans OASIS doit être réellement sensible à la machette : herbe, fougères, fruitiers, arbustes, jeunes arbres, arbres adultes et leurs parties végétales accessibles. Aucune famille décorative ne doit être exclue par principe. La coupe doit avoir une conséquence visuelle et durable sur la végétation réellement touchée, non un simple effet de particules ni une disparition suivie d'une régénération au prochain chargement.
+
+Sur un tronc, la machette se plante légèrement dans le bois. Le joueur doit se reprendre deux fois pour la dégager :
+- Impact initial : pénétration légère et ancrage local de la lame dans le bois.
+- Première reprise du geste : la lame se relaxe de 15 degrés autour de son point d'ancrage, mais demeure plantée.
+- Deuxième reprise distincte : la lame se dégage et retrouve sa manipulation libre.
+
+Il s'agit de deux reprises intentionnelles après l'impact, pas de deux frames, d'un relâchement automatique temporisé ou de deux oscillations parasites du contrôleur. Le sens du mouvement de dégagement doit être cohérent avec la prise et l'orientation de la lame. Ne pas imposer un déplacement de la tête ni une amplitude physique excessive. L'enchaînement doit rester lisible en VR. La coupe du bois et l'avancement éventuel d'une entaille sont distincts du dégagement de la lame : dégager une machette ne doit pas abattre automatiquement un arbre intact. Le nombre de coups et la recette d'entaille par type de végétation restent à définir en fonction de l'expérience; aucune immunité arbitraire des troncs.
+
+### 6.2 Contrat commun des végétaux couchés ou coupés
+
+Tout végétal détaché qui retombe au sol respecte le même contrat de placement durable que l'herbe écrasée par un véhicule :
+- Végétation couchée, irrégulière et non aplatie en une feuille coplanaire. Variation naturelle de l'orientation, du vrillage et de l'inclinaison locale; relèvement maximal de 20 degrés par rapport au plan tangent du sol local dans sa pose finale.
+- Appui réel sur le terrain, adapté à la pente et au relief; aucune suspension visible au-dessus du sol. La géométrie intrinsèque et le volume d'un tronc, d'une branche ou d'un bouquet ne sont pas à écraser pour atteindre cette inclinaison.
+- Chevauchement entre végétaux coupés ou écrasés explicitement autorisé : pas de résolution d'empilement, de contacts mutuels ni de séparation artificielle des débris. Aucun solveur lourd de collision entre ces végétaux.
+- Les parties restées enracinées conservent leur état coupé; les parties détachées restent visibles, couchées et persistantes, y compris après éviction de page et rechargement du niveau.
+
+### 6.3 Économie structurelle et raccords à vérifier
+
+Auditer le chemin réel de la machette, les identités et producteurs de chaque famille végétale, les contacts et la coupe, le placement des herbes écrasées par les véhicules, la résidence MG2 et les mécanismes de sauvegarde. Partager le contrat de végétation altérée entre coupe et écrasement, sans présumer que la persistance ou les fonctions nécessaires existent déjà. État compact par identité végétale stable et modification locale de géométrie/pose; enregistrer les deltas nécessaires, non une copie de chaque plante intacte. Conserver les ressources partagées et actualiser uniquement les instances/pages touchées. Une éventuelle animation de chute est transitoire et locale; une fois déposée, la végétation ne nécessite ni simulation physique permanente ni parcours récurrent de tous les débris. Réutiliser les chemins GPU de sélection/rendu MG2 existants; pas de fallback CPU de sélection géométrique, ni de disparition des débris pour masquer un coût.
+
+Réception : couper effectivement chaque famille végétale, constater la réaction du tronc puis les deux reprises distinctes (15 degrés puis dégagement), vérifier les végétaux tombés sur terrain plat et en pente (pas de flottement, pas de relèvement supérieur à 20 degrés, pas de tapis plat, chevauchements acceptés), retrouver les modifications après sortie/retour de page et rechargement. Vérifier l'absence de travail physique récurrent après stabilisation, sans annoncer de coût nul avant mesure. Ne pas changer la distribution végétale intacte.
+
+## 7 — OASIS complete rehaul : audit exhaustif et mise à niveau des assets
+
+### 7.1 Mandat et références artistiques
+
+Inventorier et évaluer individuellement tous les assets effectivement utilisés dans OASIS Legacy, y compris les assets procéduraux, variantes, sous-assemblages visibles et objets répétés. Ne pas limiter l'audit aux fichiers de modèles importés : les recettes, matériaux, textures, shaders et générateurs qui déterminent l'apparence font partie de l'asset.
+
+Références qualitatives déclarées par le créateur, dans leur état actuel :
+- Véhicules, arbre feuillu, livre : niveau AA. Ils constituent des références à préserver, et non des objets à reconstruire systématiquement.
+- Bleuet (asset végétal) et bureau (mobilier) : niveau prototype. Ils nécessitent une mise à niveau intrinsèque, pas un simple changement de palette ou de distance d'affichage.
+
+Ces classifications sont des appréciations du créateur, pas les résultats d'un audit technique déjà exécuté. Prendre AA comme référence qualitative de cohérence pour l'ensemble d'OASIS, sans prétendre qu'une norme industrielle universelle définit AA.
+
+### 7.2 Grille d'audit par asset
+
+Pour chaque asset, relever son identité, ses fichiers/producteurs réels, sa fonction, ses variantes, sa fréquence de répétition et les données suivantes :
+- Géométrie : nombre de polygones/triangles sources, et part réellement utile au volume, à la silhouette, aux détails de proximité et aux angles de vue VR; distinguer géométrie source, géométrie effectivement sélectionnée par MG2 et relief de shader. Identifier les faces inutiles, les surfaces coplanaires qui auraient dû former un volume, les zones anguleuses et les détails qui manquent de géométrie. Aucun quota uniforme de triangles.
+- Unicité inter-assets et inter-instances : variations de forme, proportions, orientation, matériaux, teintes, âge ou usure selon la nature de l'objet; déterminer si la répétition révèle un clone. Une pièce industrielle identique par conception n'a pas à être déformée artificiellement.
+- Variations internes : si l'asset contient des composantes répétées (feuilles, rameaux, fruits, pièces de mobilier, etc.), évaluer leur diversité, leur organisation tridimensionnelle et les répétitions mécaniques visibles. Une variation de rotation seule n'est pas nécessairement une variation intrinsèque suffisante.
+- Surfaces : texture source ou génération procédurale, résolution et échelle physique des détails, cohérence de la couleur, roughness, normales, hauteur et autres canaux effectivement présents; répétition, raccords, variations de matériau, usure, relief perceptible et comportement de près en VR. Distinguer présence d'une donnée de sa qualité et de son exploitation effective.
+- SPOM : présence/absence, données de hauteur pertinentes, intégration effective au shader et bénéfice visuel réel à incidence normale et rasante. Justifier son usage ou son absence par la nature de la surface. SPOM ne remplace pas une géométrie nécessaire à une silhouette ou à un volume; ne pas l'imposer partout comme condition de qualité.
+- Qualité de représentation MG2/CLOD, tenue stéréo, silhouette, lumière et ombres, comportement à courte et longue distance; distinguer un défaut de l'asset source d'un défaut de rendu/simplification.
+- Verdict argumenté (prototype, intermédiaire, AA ou supérieur), défauts identifiés, modifications précises requises et interactions à préserver. Marquer les données non vérifiées comme telles; pas de nombres de polygones ni de capacités inventés.
+
+Évaluer visuellement l'asset isolé, puis dans son contexte réel de répétition et à l'échelle perçue en VR. Un compteur de triangles, une texture 4K ou une case SPOM cochée ne constituent pas une preuve de qualité.
+
+### 7.3 Livraison ordonnée : un commit « OASIS complete rehaul »
+
+L'audit exhaustif constitue le préalable de conception à un unique commit de mise à niveau artistique globale nommé « OASIS complete rehaul », à soumettre à l'autorisation du créateur conformément à la section 0. Le périmètre couvre tous les assets inventoriés; intervenir sur ceux dont les défauts sont établis, préserver ceux déjà satisfaisants. L'ordre de travail est déterminé par le déficit de qualité intrinsèque et la visibilité/répétition réelle, en commençant par les références prototype (bleuet, bureau) et les autres écarts majeurs constatés. Aucun nombre de polygones, effet de shader ou nombre de variantes imposé uniformément; corriger le défaut à son niveau réel (géométrie, génération, texture, shader ou représentation), sans masquer un manque de volume par des artifices de couleur ou de LOD.
+
+Conserver les interactions, dimensions fonctionnelles, recettes de distribution, identités persistantes et contrats matériels existants. Réutiliser les ressources et la hiérarchie MG2; pas de réduction préventive de qualité ou de population pour financer la refonte. L'augmentation de détail utile est légitime; mesurer ses conséquences et corriger d'abord le travail redondant ou les problèmes d'architecture effectivement constatés.
+
+Livrables de réception : inventaire complet et grille renseignée avec sources vérifiables, liste des assets modifiés et conservés avec justification, appréciation comparative avant/après dans OASIS à échelle VR et scènes équivalentes, vérification des interactions et temps GPU réel sur la cible. Ne pas déclarer l'audit ou la qualité AA générale acquis avant cette vérification. Pas de multiplication de commits partiels par asset : une seule livraison cohérente de refonte, distincte du chantier machette.
