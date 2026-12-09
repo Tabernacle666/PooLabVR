@@ -20,12 +20,6 @@ Dans le profil existant `.oasis-local/orbit.ini` (modifier jeu fermé). Lorsqu'u
 
 Les formes d'onde haptiques restent dans le profil `haptic_library.ini`. Les autres fichiers de profils ne sont ni supprimés ni réinitialisés. Le menu classique est réservé au jeu libre BETA extérieur ; le portail organique intérieur et les parcours de diagnostic gardent leur interface historique.
 
-## Confort VR
-
-PARAMETRES > CONFORT VR > IMMERSIVE > ECHELLE VR : conserve exactement la calibration Unreal (stéréo et tracking). Usine : 100 %. Valeur utilisateur initiale : 136 %, activée et enregistrée une seule fois dans le profil local. Les réglages explicites ultérieurs sont conservés, y compris le retour usine. Les autres méthodes restent disponibles.
-
-Le Tool seul est compensé par l'inverse du facteur Unreal (100/136 = 73,5294 % à 136 %), avec son ancrage au poignet inchangé. Son modèle et sa visée utilisent le même facteur verrouillé pour chaque frame XR. Aucun changement de taille des mains, des armes ou de la forêt.
-
 ## Ciel
 
 CIEL / METEO > SKY > MODE CIEL : CYCLE, JOUR, NUIT, NUIT NOIRE, FIGE.

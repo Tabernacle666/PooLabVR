@@ -366,7 +366,6 @@ OrbitProfile::OrbitProfile(const std::wstring& runtimeConfig){
         entry>>std::ws;
         if(!entry.eof())continue;
         if(key=="shell_color"&&value>=0.f&&value<=4.f&&std::trunc(value)==value){shellColor_=uint32_t(value);continue;}
-        if(key=="comfort_vr_initialized"&&value==1.f){comfortVrInitialized_=true;continue;}
         const bool liveKey=key.starts_with("live.");if(liveKey)key.erase(0,5);
         if(key=="solar_visibility"){
             if(value==0.f||value==1.f||value==2.f){
@@ -386,15 +385,6 @@ OrbitProfile::OrbitProfile(const std::wstring& runtimeConfig){
                 {if(liveKey)savedLive_[i]=live_[i]=value;else values_[i]=value;}
         }
     }
-}
-
-void OrbitProfile::InitializeComfortVr(){
-    // One-time user preference migration. Keep factory values and the other
-    // saved calibration methods intact; later explicit SET / factory reset wins.
-    if(comfortVrInitialized_)return;
-    Set(OrbitFeature::ImmersionUnreal,136.f);
-    Set(OrbitFeature::ImmersionActive,float(unsigned(ImmersionMethod::Unreal)));
-    comfortVrInitialized_=true;dirty_=true;dirtyAt_=GetTickCount64();
 }
 
 std::optional<float> OrbitProfile::Get(OrbitFeature feature)const{
@@ -431,7 +421,6 @@ bool OrbitProfile::Flush(){
         out.imbue(std::locale::classic());
         out<<std::setprecision(std::numeric_limits<float>::max_digits10);
         out<<"shell_color="<<shellColor_<<'\n';
-        if(comfortVrInitialized_)out<<"comfort_vr_initialized=1\n";
         for(size_t i=0;i<values_.size();++i)
             if(values_[i])out<<Settings[i].key<<'='<<*values_[i]<<'\n';
         for(size_t i=0;i<savedLive_.size();++i)
@@ -509,7 +498,6 @@ ImmersionConfig OrbitTool::Immersion()const noexcept{
     return live?ImmersionConfig{immersionActive_,*live}:ImmersionConfig{};
 }
 void OrbitTool::RestoreImmersion(){
-    profile_.InitializeComfortVr();
     immersionActive_=ImmersionMethod::Native;
     for(unsigned i=0;i<immersionLive_.size();++i)
         immersionLive_[i]=profile_.Get(OrbitFeature(uint32_t(OrbitFeature::ImmersionSteamVR)+i));
@@ -700,7 +688,7 @@ bool OrbitTool::ReadInput(const FrameInput& input){
     const bool neutral=turn.active[Right]&&std::hypot(stick.x,stick.y)<=Neutral;
     const bool canPoint=input.focused&&right.tracked&&(organicInside_||rightTool_==RightHandTool::Empty)&&left;
     const auto grab=actions.grab;
-    if(canPoint)UpdatePointer(right,PhosphorOrbitModel(*left,1.f,input.orbitToolScale));
+    if(canPoint)UpdatePointer(right,PhosphorOrbitModel(*left));
     else{
         display_.hover=OrbitControl::None;
         display_.pointer.reset();

@@ -122,7 +122,6 @@ void XR::LocateInput(XRFrame& f,bool pollControllers){
         raw.p=MapImmersionPosition(raw.p);
     }
     f.immersion=appliedImmersion_;f.immersionRevision=immersionRevision_;
-    f.input.orbitToolScale=f.immersion.OrbitToolScale();
     if(pollControllers){
         for(const auto& info:inputSystem_->PhysicalControls())if(info.type==InputActionType::Pose)for(uint32_t hand=0;hand<HandCount;hand++){
             XrActionStateGetInfo g{XR_TYPE_ACTION_STATE_GET_INFO};g.action=physicalActions_[info.id.value];g.subactionPath=hands_[hand];XrActionStatePose active{XR_TYPE_ACTION_STATE_POSE};Xr(xrGetActionStatePose(session_,&g,&active),"physical pose action");

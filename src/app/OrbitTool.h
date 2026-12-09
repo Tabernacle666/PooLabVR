@@ -21,7 +21,7 @@ struct XRFrame;
 class OrbitProfile {
     std::filesystem::path path_,storagePath_;
     std::array<std::optional<float>,OrbitFeatureCount> values_{},live_{},savedLive_{};
-    bool dirty_{},comfortVrInitialized_{};
+    bool dirty_{};
     uint64_t dirtyAt_{};
     uint32_t shellColor_{};
 public:
@@ -30,7 +30,6 @@ public:
     explicit OrbitProfile(const std::wstring& runtimeConfig);
     bool Flush();
     bool FlushIfDue();
-    void InitializeComfortVr();
     uint32_t ShellColor()const noexcept{return shellColor_;}
     void SetShellColor(uint32_t color)noexcept{if(color!=shellColor_){shellColor_=color;dirty_=true;}}
     std::optional<float> Get(OrbitFeature)const;

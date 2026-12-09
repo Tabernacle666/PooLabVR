@@ -2758,7 +2758,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             frame.input.frameId=current.frameId;frame.input.trackingRevision=current.trackingRevision;
             frame.input.targetDisplayTime=current.targetDisplayTime;frame.input.targetDisplayQpc=current.targetDisplayQpc;
             frame.input.time=current.time;frame.input.worldTime=frozen;
-            frame.input.orbitToolScale=current.orbitToolScale;
             frame.input.focused=current.focused;frame.input.actionCount=current.actionCount;
             frame.input.actions=current.actions;frame.input.pauseFrame=true;
             frame.input.controlContext=ControlContext::PedestrianTool;

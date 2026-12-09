@@ -94,7 +94,6 @@ struct FrameInput {
     OfficePcInput officePc{};
     uint64_t frameId{},trackingRevision{};int64_t targetDisplayTime{},targetDisplayQpc{};double time{};Pose head;uint32_t actionCount{};std::array<InputActionState,MaxActions> actions{};bool focused{};
     float sceneUnitsPerMeter{1.f},farClipMeters{FarZ};
-    float orbitToolScale{1.f}; // frame-latched compensation shared by ORBIT rendering and aim
     double solarTime{-1.};
     double skyTime{-1.}; // independent BETA light clock; negative uses solarTime
     bool skyMoonless{};
