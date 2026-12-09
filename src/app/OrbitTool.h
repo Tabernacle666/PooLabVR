@@ -102,7 +102,7 @@ class OrbitTool {
     enum class Direction : uint8_t { None, Up, Down, Left, Right };
     bool awaitNeutral_{},gestureArmed_{};
     Direction heldDirection_{Direction::None};
-    double repeatAt_{},colorReturn_{};
+    double repeatAt_{},heldSince_{},colorReturn_{};
     void ResetDirection(bool armed=false)noexcept;
     void Navigate(Direction);
     int steps_{},snapDirection_{};

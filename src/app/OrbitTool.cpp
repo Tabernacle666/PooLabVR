@@ -20,7 +20,9 @@ constexpr uint32_t Right=1;
 constexpr float FogMax=.40f,FogStep=.01f;
 constexpr float Neutral=.16f,SameStep=.0001f;
 constexpr float DirectionEnter=.52f,DirectionHold=.28f,DirectionDominance=1.10f;
-constexpr double RepeatDelay=.42,RepeatInterval=.12;
+constexpr double RepeatDelay=.30;
+// Navigation remains deliberate; numeric detents accelerate independently.
+constexpr double RepeatSlow=1./6.,RepeatFast=1./15.,RepeatMax=1./20.;
 constexpr double ColorReturnTime=.13;
 struct Setting {
     std::string_view key;
@@ -557,7 +559,7 @@ void OrbitTool::UpdatePointer(const PoseActionState& aim,FXMMATRIX model){
 void OrbitTool::ResetDirection(bool armed)noexcept{
     gestureArmed_=armed;
     heldDirection_=Direction::None;
-    repeatAt_=0.;
+    repeatAt_=heldSince_=0.;
 }
 
 void OrbitTool::Drop(){
@@ -615,22 +617,45 @@ void OrbitTool::ReadGesture(XMFLOAT2 stick,double time){
         return Direction::None;
     };
     bool fire=false;
+    int increment=1;
     if(heldDirection_==Direction::None){
         const auto next=direction(DirectionEnter);
         if(next==Direction::None)return;
-        heldDirection_=next;repeatAt_=time+RepeatDelay;fire=true;
+        heldDirection_=next;heldSince_=time;repeatAt_=time+RepeatDelay;fire=true;
     }else{
         // Changing axes requires a genuine return to neutral. Diagonal drift
         // cannot enter/leave a menu or reverse an active adjustment.
-        if(direction(DirectionHold)!=heldDirection_){repeatAt_=time+RepeatDelay;return;}
+        if(direction(DirectionHold)!=heldDirection_){heldSince_=time;repeatAt_=time+RepeatDelay;return;}
         const bool repeat=adjust||(select&&(heldDirection_==Direction::Up||heldDirection_==Direction::Down));
         if(!repeat||time<repeatAt_)return;
-        repeatAt_=time+RepeatInterval;fire=true;
+        const double held=std::max(0.,time-heldSince_);
+        double interval=held<1.?RepeatSlow:RepeatFast;
+        if(select)interval=held<1.?RepeatSlow:1./12.;
+        if(adjust&&!display_.buildingPage&&!display_.plasterPage&&!shell_.HapticLeaf()){
+            // Use the selected catalogue entry (not the previous frame's selection).
+            if(const auto* entry=shell_.CurrentEntry();entry&&entry->feature!=OrbitFeature::None){
+                const auto f=entry->feature;
+                const auto& setting=Definition(f);
+                const float span=setting.step>0.f?(setting.maximum-setting.minimum)/setting.step:0.f;
+                // Switches and commands are single-shot, even under a held stick.
+                if((setting.step>0.f&&span<=1.f)||f==OrbitFeature::ShuttleFactory||
+                    f==OrbitFeature::ShuttleAudioCue||f==OrbitFeature::ShuttleHapticCue||
+                    f==OrbitFeature::ShuttleMaterialSlot||IsGraphicsChoice(f))return;
+                // Large scalar ranges can consume many detents in one setter call.
+                // DLSS and shuttle setters may do per-step work; keep them at one.
+                if(!IsShuttleTool(f)&&f!=OrbitFeature::DlssScale&&span>=100.f){
+                    if(held>=3.){increment=25;interval=RepeatMax;}
+                    else if(held>=2.)increment=10;
+                    increment=std::min(increment,std::max(1,int(span/40.f)));
+                }
+            }
+        }
+        repeatAt_=time+interval;fire=true;
     }
     if(!fire)return;
     if(select){Navigate(heldDirection_);return;}
     if(adjust){
-        steps_=heldDirection_==Direction::Right?1:-1;
+        steps_=heldDirection_==Direction::Right?increment:-increment;
         HapticEvent(HapticAction::ToolAdjust);
         return;
     }
