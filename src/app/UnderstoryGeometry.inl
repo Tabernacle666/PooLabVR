@@ -654,17 +654,19 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
         }
         scene.forestUnderstory.push_back(source);MarkDiagnosticStartupProgress();
     }
-    // Seventh continental source: a shared, irregular stand of grass.
-    // Local Y is normalized to one metre; the instance carries its habitat
-    // height independently of horizontal coverage. Genuine curved blades,
-    // no camera-facing cards or texture-only grass.
+    // Seventh continental source: one shared, jointive 10 m grass cell.
+    // Random roots fill the entire square, not a circular clump. The
+    // population centres and quarter-turns this source on its own cell.
+    // Local Y remains normalized to one metre; curved blades naturally
+    // lean across the cell edge without overlapping entire stands.
     {
         Triangles grass;
         constexpr unsigned tufts=9600u,blades=5u;
         for(unsigned i=0;i<tufts;++i){
             const uint32_t seed=0x47524153u^(i+1u)*0x9e3779b9u;
-            const float angle=Tau*Variation(seed,1),radius=8.4f*std::sqrt(Variation(seed,2));
-            const XMFLOAT3 root{radius*std::cos(angle),0,radius*std::sin(angle)};
+            // Independent uniform root coordinates over the full cell.
+            // Retain the count, blade seeds and actual geometry per root.
+            const XMFLOAT3 root{10.f*(Variation(seed,1)-.5f),0.f,10.f*(Variation(seed,2)-.5f)};
             for(unsigned k=0;k<blades;++k){
                 const float a=Tau*Variation(seed,k,3);
                 const auto radial=Radial(a),side=Radial(a+Pi*.5f);

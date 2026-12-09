@@ -120,9 +120,10 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
     if(scene.forestUnderstory.size()==7u){
         constexpr unsigned side=TerritorialCatalog::CellsPerSide;
         constexpr unsigned grassModel=ContinentalTreeModels+6u;
-        // Keep the original three normal stands and their IDs/positions.
-        // The formerly omitted cell retains its stable ID and the same habitat height rule.
-        // Append the new range after all existing grass IDs to preserve ordering.
+        // Keep the existing four stable stand IDs per 2x2 block and the
+        // habitat height rule. Grass alone uses centred, jointive cells:
+        // random roots live inside the source mesh, not random stand offsets.
+        // Quarter turns vary the shared pattern without breaking coverage.
         std::vector<Instance> lowGrass;
         lowGrass.reserve(ContinentalCells/4u);
         for(unsigned gz=0;gz<side/2u;++gz)for(unsigned gx=0;gx<side/2u;++gx){
@@ -137,7 +138,9 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                     1u+FruitIdLimit+3u*blockIndex+slot++;
                 const TerritorialCatalog::Cell cell{block.x+int(q%2u),block.z+int(q/2u)};
                 const auto seed=TerritorialCatalog::Seed(cell,0x47524153u);
-                const auto pos=territory.Position(cell,0x47524150u);
+                const auto bounds=territory.Bounds(cell);
+                const XMFLOAT3 pos{float((bounds.left+bounds.right)*.5),result.groundY,
+                                   float((bounds.front+bounds.back)*.5)};
                 if(habitat(pos)==VisualHydrography::Lake)continue;
                 // Keep the open glades tall and the understory below most shrub
                 // crowns. The transition changes only height, never stand density.
@@ -148,7 +151,8 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                     forestWeight*forestWeight*(3.f-2.f*forestWeight));
                 if(!building.AllowsTree(pos,scene.forestUnderstory[6].radius))continue;
                 auto& target=low?lowGrass:result.instances;
-                target.push_back({pos.x,pos.z,1.f,XM_2PI*random(seed,0x816u),
+                const float yaw=float(seed&3u)*XM_PIDIV2;
+                target.push_back({pos.x,pos.z,1.f,yaw,
                     grassModel,id,{0u,std::bit_cast<uint32_t>(height)}});
             }
         }
