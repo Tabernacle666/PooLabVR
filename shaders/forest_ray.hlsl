@@ -71,11 +71,17 @@ float2 MappedUV(TextureMapping m,float2 uv){
 }
 #ifdef OASIS_FOREST_SPOM
 // A height field is traversed only on the committed opaque bark hit.
-// Metric UV gradients are derived analytically from the hit triangle;
-// ray shaders do not rely on screen-space derivatives.
+// Preserve the metric UV differential, including the mirrored bark charts
+// and axial shear, but transport it from the facet to the interpolated
+// wood normal. On a cylindrical ring this removes the facet-wise rotation
+// of the parallax frame without changing the actual intersection geometry.
+float3 BarkTransport(float3 v,float3 k,float inverseOnePlusCos){
+    const float3 first=cross(k,v);
+    return v+first+cross(k,first)*inverseOnePlusCos;
+}
 float2 BarkSpomUV(Surface m,Instance inst,float2 uv,float3 e1,float3 e2,
     float2 u1,float2 u2,float3 crossN,float area2,float uvScale,
-    float3 direction,float t,uint eye,float footprint,float gradient){
+    float3 localSmoothNormal,float3 direction,float t,uint eye,float footprint,float gradient){
     if(area2<=1e-18||inst.transform.z<=1e-6)return uv;
     uint map=Invalid;float amplitude=0;
     [unroll]for(uint j=0;j<3u;++j){
@@ -91,20 +97,31 @@ float2 BarkSpomUV(Surface m,Instance inst,float2 uv,float3 e1,float3 e2,
         if(spomHero[j]!=0u&&spomHero[j]==inst.data.y)
             weight=max(weight,smoothstep(0.0,1.0,spomBlend[j]));
     const float3 localDir=RotateY(direction,-inst.transform.w);
-    const float3 gn=crossN*rsqrt(area2);
-    const float facing=abs(dot(gn,localDir));
+    // Both eyes reconstruct the same local surface frame from the same
+    // vertex normals. Only their incident rays differ.
+    float3 gn=crossN*rsqrt(area2);
+    const float n2=dot(localSmoothNormal,localSmoothNormal);
+    if(n2<=1e-12)return uv;
+    const float3 sn=localSmoothNormal*rsqrt(n2);
+    if(dot(gn,sn)<0.0)gn=-gn;
+    const float3 k=cross(gn,sn);
+    const float inv=rcp(1.0+saturate(dot(gn,sn)));
+    const float facing=abs(dot(sn,localDir));
     // A height-field cannot change the silhouette. Fade its displacement
     // smoothly at grazing incidence instead of letting UVs explode.
     weight*=smoothstep(.06,.22,facing);
     if(weight<=0.0)return uv;
-    const float3 gu=(cross(e2,crossN)*u1.x+cross(crossN,e1)*u2.x)/area2;
-    const float3 gv=(cross(e2,crossN)*u1.y+cross(crossN,e1)*u2.y)/area2;
+    const float3 gu=BarkTransport((cross(e2,crossN)*u1.x+cross(crossN,e1)*u2.x)/area2,k,inv);
+    const float3 gv=BarkTransport((cross(e2,crossN)*u1.y+cross(crossN,e1)*u2.y)/area2,k,inv);
     const float2 shift=float2(dot(gu,localDir),dot(gv,localDir))*
         (uvScale/inst.transform.z)*(amplitude*weight/max(facing,.12));
     Texture2D<float> height=ResourceDescriptorHeap[NonUniformResourceIndex(map)];
     SamplerState sampler=SamplerDescriptorHeap[NonUniformResourceIndex(uint(m.mapping[0].rotationSet.w))];
     uint w,h,levels;height.GetDimensions(0,w,h,levels);
-    const float lod=clamp(log2(max(footprint*gradient*uvScale*max(w,h)*
+    // Undo the flat-facet incidence factor used by the ordinary path and
+    // evaluate the height mip in the transported frame as well.
+    const float smoothFootprint=footprint*max(abs(dot(gn,localDir)),.15)/max(facing,.15);
+    const float lod=clamp(log2(max(smoothFootprint*gradient*uvScale*max(w,h)*
         max(abs(m.mapping[0].offsetScale.z),abs(m.mapping[0].offsetScale.w)),1.0)),0.0,float(levels-1));
     // White denotes high points. March from the reference surface inward;
     // interpolate the crossing instead of snapping to a discrete layer.
@@ -153,7 +170,9 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
     if(living&&dot(normal,direction)>0)normal=-normal;
 #ifdef OASIS_FOREST_SPOM
     if(shade&&!living&&geo.alphaMask==0&&m.extra.w==15u)
-        uv=BarkSpomUV(m,i,uv,e1,e2,u1,u2,crossN,area2,uvScale,direction,t,eye,footprint,gradient);
+        uv=BarkSpomUV(m,i,uv,e1,e2,u1,u2,crossN,area2,uvScale,
+            a.normal*weights.x+b.normal*weights.y+c.normal*weights.z,
+            direction,t,eye,footprint,gradient);
 #endif
     float roughness=clamp(m.colorRoughness.w,.04,1);
     float4 texel=float4(m.colorRoughness.rgb,m.opacity.x);
