@@ -282,7 +282,7 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
     constants.shellGpuHistory=display.shellGpuHistory;constants.shellSky=display.shellSky;
     constants.shellVehiclePoints=display.shellVehiclePoints;constants.shellVehicleGraph=display.shellVehicleGraph;
     constants.shellVehicleState=display.shellVehicleState;
-    if(left)result.orbit=write(PhosphorOrbitModel(*left,units),constants);
+    if(left)result.orbit=write(PhosphorOrbitModel(*left,units,xr.input.orbitToolScale),constants);
     if(spectator.mode==2u)result.spectatorOrbit=result.orbit?result.orbit:write(XMMatrixIdentity(),constants);
     return result;
 }

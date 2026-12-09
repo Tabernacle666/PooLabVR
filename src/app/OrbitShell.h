@@ -270,15 +270,15 @@ inline constexpr Group hapticGroups[]={{"PRESETS",std::span<const Entry>{},Wave}
 inline constexpr Entry immersionSteamVR[]={
     {"WORLD SCALE",F::ImmersionSteamVR,50.f,200.f,1.f,100.f,Optical,"TRACKING / STYLE","50-200% / SET","%"}};
 inline constexpr Entry immersionUnreal[]={
-    {"WORLD TO METERS",F::ImmersionUnreal,50.f,150.f,1.f,100.f,Optical,"TRACKING COMPLET","50-150 / SET",""}};
+    {"ECHELLE VR",F::ImmersionUnreal,50.f,150.f,1.f,100.f,Optical,"STEREO + TRACKING","50-150% / SET","%"}};
 inline constexpr Entry immersionDCS[]={
     {"FORCE IPD",F::ImmersionDCS,45.f,80.f,.5f,0.f,Optical,"ICD / DCS STYLE","45-80 MM / SET","MM"}};
 inline constexpr Entry immersionOpenXR[]={
     {"WORLD SCALE",F::ImmersionOpenXR,50.f,150.f,.5f,100.f,Optical,"TOOLKIT / STEREO","50-150% / SET","%"}};
-inline constexpr Group immersionGroups[]={{"STEAMVR",immersionSteamVR,Optical},{"UNREAL",immersionUnreal,Optical},{"DCS",immersionDCS,Optical},{"OPENXR",immersionOpenXR,Optical}};
+inline constexpr Group immersionGroups[]={{"STEAMVR",immersionSteamVR,Optical},{"IMMERSIVE",immersionUnreal,Optical},{"DCS",immersionDCS,Optical},{"OPENXR",immersionOpenXR,Optical}};
 struct Root {const char* label;std::span<const Group> groups;Visual visual;};
 // Stable root IDs: renderer and editor dispatch use these, never a visible row index.
-inline constexpr Root roots[]={{"PERFORMANCE",perfGroups,Dial},{"RENDU",graphicsGroups,Optical},{"CIEL / METEO",weatherGroups,Weather},{"EDITEUR",editorGroups,Geometry},{"FAUNE",faunaGroups,Spatial},{"VEHICULES",vehicleGroups,Geometry},{"FLORE",floraGroups,Spatial},{"COMMANDES",gameplayGroups,Overview},{"HAPTIQUES",hapticGroups,Wave},{"IMMERSION",immersionGroups,Optical},{"PARAMETRES",std::span<const Group>{},Overview}};
+inline constexpr Root roots[]={{"PERFORMANCE",perfGroups,Dial},{"RENDU",graphicsGroups,Optical},{"CIEL / METEO",weatherGroups,Weather},{"EDITEUR",editorGroups,Geometry},{"FAUNE",faunaGroups,Spatial},{"VEHICULES",vehicleGroups,Geometry},{"FLORE",floraGroups,Spatial},{"COMMANDES",gameplayGroups,Overview},{"HAPTIQUES",hapticGroups,Wave},{"CONFORT VR",immersionGroups,Optical},{"PARAMETRES",std::span<const Group>{},Overview}};
 inline constexpr unsigned SettingsRoot=10u;
 // Destination is defined once; the settings IDs and all profile keys are unchanged.
 inline constexpr bool IniOnly(F f){
