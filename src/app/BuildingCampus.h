@@ -347,11 +347,11 @@ public:
         UpdateLights();
     }
     void InstallGhostAssets(SceneData& scene){ghostAssets_.Install(scene);}
-    bool TickGhosts(WorldRegistry& world,XMFLOAT3 head,bool enabled,bool night,const std::filesystem::path& clockPath){
+    bool TickGhosts(WorldRegistry& world,XMFLOAT3 head,bool enabled,bool night,const std::filesystem::path& clockPath,double pausedSeconds=0.){
         enabled=enabled&&benchCampusEnabled_&&!forestReception_&&ghostAssets_.Valid();
         const bool changed=enabled!=ghostClock_.Active();
         if(!enabled){if(changed){for(auto& letter:letters_)letter->TickGhosts(world,ghostAssets_,head,0.,0.,false,false);ghostClock_.Stop();UpdateLights();}return changed;}
-        const auto [now,age]=ghostClock_.Sample(clockPath);
+        const auto [now,age]=ghostClock_.Sample(clockPath,pausedSeconds);
         for(auto& letter:letters_)letter->TickGhosts(world,ghostAssets_,head,now,age,night,true);
         if(changed)UpdateLights();
         return changed;

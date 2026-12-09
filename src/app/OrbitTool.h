@@ -105,6 +105,9 @@ class OrbitTool {
     double repeatAt_{},heldSince_{},colorReturn_{};
     void ResetDirection(bool armed=false)noexcept;
     void Navigate(Direction);
+    bool pauseEnabled_{},pauseArmed_{};
+    OrbitControl pauseControl_{OrbitControl::None};
+    void RefreshPause(const DlssScaleControl&,const RenderingOptions&,const AtmosphereSettings&);
     int steps_{},snapDirection_{};
     BuildingSession* building_{};
     Buildings::Target shown_{};
@@ -140,6 +143,9 @@ public:
     ImmersionConfig Immersion()const noexcept;
     void ObserveImmersion(const ImmersionObservation& value){if(value.valid)immersionObserved_=value;}
     bool ReadInput(const FrameInput&);
+    void EnablePauseMenu(bool value){pauseEnabled_=value;shell_.SetPauseAvailable(value&&!organicInside_);}
+    bool PauseOpen()const noexcept{return shell_.Advanced();}
+    void ReadPauseInput(const FrameInput&);
     void SetBuilding(BuildingSession*);
     void ClearBuildingContext();
     void SetOrganicContext(bool inside);

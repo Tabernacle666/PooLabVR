@@ -593,7 +593,14 @@ void OrbitTool::Navigate(Direction direction){
             unsigned next=0;for(auto i:groups)if(i>shell_.Cursor()){next=i;break;}shell_.SelectHapticRow(next);return;
         }
         if(shell_.Level()==3&&shell_.RootIndex()==3u)OpenEditorPage();
-        else shell_.Enter();
+        else{
+            const bool wasPause=PauseOpen();
+            shell_.Enter();
+            if(!wasPause&&PauseOpen()){
+                Drop();pauseArmed_=false;pauseControl_=OrbitControl::None;
+                display_.hover=OrbitControl::None;display_.pointer.reset();
+            }
+        }
         if(shell_.HapticLeaf())hapticSegment_=hapticNamePos_=0;
     }else if(direction==Direction::Up||direction==Direction::Down)
         {shell_.Move(direction==Direction::Up?-1:1);if(shell_.HapticLeaf())hapticSegment_=hapticNamePos_=0;}
@@ -715,6 +722,48 @@ bool OrbitTool::ReadInput(const FrameInput& input){
     const bool consume=awaitNeutral_;
     if(input.focused&&neutral)awaitNeutral_=false;
     return consume;
+}
+
+void OrbitTool::ReadPauseInput(const FrameInput& input){
+    steps_=0;display_.hover=OrbitControl::None;display_.pointer.reset();
+    if(!PauseOpen()||!input.focused){ResetDirection();pauseArmed_=false;return;}
+    const auto& a=StandardVrActions();
+    const auto& turn=input.State(a.turn);const auto stick=turn.vector[Right];
+    const bool neutral=turn.active[Right]&&std::hypot(stick.x,stick.y)<=Neutral;
+    if(!pauseArmed_){
+        display_.locked=OrbitControl::None;
+        if(neutral){pauseArmed_=true;ResetDirection(true);}
+        return;
+    }
+    if(input.Pressed(a.shuttle,Right)||input.Pressed(a.quit,0u)){
+        Navigate(Direction::Left);Drop();pauseArmed_=false;pauseControl_=OrbitControl::None;
+        return;
+    }
+    if(input.Pressed(a.vehicleRearBrake,Right)){
+        if(shell_.Level()<3){Navigate(Direction::Right);display_.locked=OrbitControl::None;}
+        else{display_.locked=OrbitControl::Set;steps_=1;HapticEvent(HapticAction::ToolSet);}
+        ResetDirection();pauseArmed_=false;pauseControl_=OrbitControl::None;return;
+    }
+    if(input.Pressed(a.capture,0u)){
+        if(shell_.Level()==3){display_.locked=OrbitControl::Set;steps_=-1;}
+        ResetDirection();pauseArmed_=false;pauseControl_=OrbitControl::None;return;
+    }
+    if(input.Pressed(a.gravity,0u)){
+        if(shell_.IsHapticActions())haptics_.Mute(shell_.Cursor());
+        else shell_.NextView();
+        HapticEvent(HapticAction::ToolAux);ResetDirection();pauseArmed_=false;
+        pauseControl_=OrbitControl::None;display_.locked=OrbitControl::None;return;
+    }
+    if(!turn.active[Right]){ResetDirection();pauseArmed_=false;return;}
+    if(neutral){ResetDirection(true);pauseControl_=OrbitControl::None;display_.locked=OrbitControl::None;return;}
+    if(pauseControl_==OrbitControl::None){
+        const float x=std::abs(stick.x),y=std::abs(stick.y);
+        if(std::max(x,y)<DirectionEnter||std::max(x,y)<DirectionDominance*std::min(x,y))return;
+        pauseControl_=shell_.Level()==3&&x>y?OrbitControl::Adjust:OrbitControl::Select;
+    }
+    display_.locked=pauseControl_;
+    ReadGesture(stick,input.time);
+    if(!PauseOpen()){Drop();pauseArmed_=false;pauseControl_=OrbitControl::None;}
 }
 
 std::optional<float> OrbitTool::UserValue(OrbitFeature feature)const{
@@ -864,6 +913,7 @@ void OrbitTool::SetBuilding(BuildingSession* building){
 void OrbitTool::SetOrganicContext(bool inside){
     if(organicInside_==inside)return;
     organicInside_=inside;Suspend();steps_=0;
+    shell_.SetPauseAvailable(pauseEnabled_&&!inside);
     display_.buildingPage=display_.plasterPage=false;
     ClearBuildingContext();
     if(inside)display_.buildingText={PackOrbitText("DANS LE PORTAIL")};
@@ -1380,6 +1430,57 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     }
 }
 
+void OrbitTool::RefreshPause(const DlssScaleControl& dlss,const RenderingOptions& options,
+                             const AtmosphereSettings& atmosphere){
+    display_.pauseOpen=PauseOpen();if(!display_.pauseOpen)return;
+    display_.pauseValues={};
+    const auto* group=shell_.CurrentGroup();
+    display_.pauseTitle=PackOrbitText(shell_.Level()==1?"PARAMETRES":group?group->label:shell_.CurrentRoot().label);
+    if(shell_.Level()!=3)return;
+    const unsigned first=std::min(shell_.Cursor(),shell_.Count()>OrbitVisibleRows?shell_.Count()-OrbitVisibleRows:0u);
+    for(unsigned i=0;i<OrbitVisibleRows&&first+i<shell_.Count();++i){
+        const unsigned row=first+i;
+        if(row==shell_.Cursor()){display_.pauseValues[i]=display_.shellInfo[3];continue;}
+        if(shell_.IsHapticActions()){
+            display_.pauseValues[i]=PackOrbitText(std::to_string(haptics_.Binding(row).gain)+"%");continue;
+        }
+        if(shell_.HapticLeaf()){
+            if(!shell_.IsHapticOutput()){
+                if(const auto* p=haptics_.Preset(haptics_.PresetAt(row)))
+                    display_.pauseValues[i]=PackOrbitText(std::to_string(p->Duration())+" MS");
+            }
+            continue;
+        }
+        const auto* e=shell_.EntryAt(row);if(!e||!KnownFeature(e->feature))continue;
+        const auto f=e->feature;if(!display_.features.test(uint32_t(f))){display_.pauseValues[i]=PackOrbitText("INDISPONIBLE");continue;}
+        if(IsGraphicsChoice(f)){display_.pauseValues[i]=PackOrbitText(GraphicsChoiceLabel(f,GraphicsChoice(f,options)));continue;}
+        if(f==OrbitFeature::ForestAltitudeRatio){display_.pauseValues[i]=PackOrbitText("COURBE");continue;}
+        const auto& def=Definition(f);
+        std::optional<float> value;
+        if(IsImmersionFeature(f))value=ImmersionValue(f);
+        else if(IsShuttleTool(f)&&shuttle_){
+            const auto j=ShuttleIndex(f);
+            if(j==8u||j==11u||j==19u){display_.pauseValues[i]=PackOrbitText(shuttle_->ToolName(j));continue;}
+            if(j==30u){display_.pauseValues[i]=PackOrbitText("CONFIRMER");continue;}
+            value=float(shuttle_->ToolValue(j));
+        }else if(f==OrbitFeature::ExitVehicle)value=float(VehicleInteraction::ExitMilliseconds());
+        else if(def.vehicle&&VehicleSettings(f))value=VehicleSettings(f)->*def.vehicle;
+        else if(def.exterior)value=atmosphere.*def.exterior;
+        else if(def.member)value=atmosphere.film.*def.member;
+        else if(f==OrbitFeature::DlssScale)value=dlss.value;
+        else if(f==OrbitFeature::FogDensity)value=atmosphere.density;
+        if(!value)continue;
+        const bool percent=std::string_view(e->unit)=="%";
+        const bool scaled=percent&&(def.exterior||def.member||f==OrbitFeature::DlssScale);
+        const float step=def.step*(scaled?100.f:1.f);
+        const float v=*value*(scaled?100.f:1.f);
+        std::ostringstream out;out.imbue(std::locale::classic());
+        out<<std::fixed<<std::setprecision(step<.01f?3:step<.1f?2:step<1.f?1:0)<<v;
+        if(*e->unit)out<<' '<<e->unit;
+        display_.pauseValues[i]=PackOrbitText(out.str());
+    }
+}
+
 bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
     const auto rendered=graphics.GetRenderingState();
     if(pendingDlss_&&rendered.canAdjustDlss){
@@ -1658,6 +1759,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
     for(uint32_t i=uint32_t(OrbitFeature::MicroFireflyMode);i<=uint32_t(OrbitFeature::MicroOtherMode);++i)profile_.Remember(OrbitFeature(i),GraphicsChoice(OrbitFeature(i),requested));
     Refresh(updated,requested,rendered,atmosphere);
     RefreshShell(atmosphere);
+    RefreshPause(updated,requested,atmosphere);
     const bool hapticSaved=haptics_.FlushDue();
     return profile_.FlushIfDue()&&saved&&hapticSaved;
 }

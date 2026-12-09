@@ -2,6 +2,7 @@
 #include "membrane_shared.hlsli"
 #include "debris_layout.hlsli"
 #include "projectile_overlay.hlsli"
+#include "phosphor_glyphs.hlsli"
 struct Out {float4 position:SV_Position;float2 uv:TEXCOORD0;nointerpolation uint view:TEXCOORD1;};
 Out Fullscreen(uint id:SV_VertexID,uint view:SV_ViewID){Out o;o.uv=float2((id<<1)&2,id&2);o.position=float4(o.uv*float2(2,-2)+float2(-1,1),0,1);o.view=view;return o;}
 float3 ACES(float3 x){return saturate((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14));}
@@ -28,6 +29,50 @@ struct SpherePath {
 
 float3 ViewRay(float2 uv,uint view){
     return normalize(Unproject(uv,.0001f,view)-eye[view].xyz);
+}
+
+// VR-only pause panel: the same physical plane is sampled from both eyes.
+float3 PauseComposite(float3 world,float2 uv,uint view,inout float depth){
+    const float3 origin=eye[view].xyz,ray=ViewRay(uv,view);
+    const float denom=dot(ray,pauseNormal.xyz);
+    const float3 behind=world*.58f;
+    if(denom<.01f)return behind;
+    const float distance=dot(pauseOrigin.xyz-origin,pauseNormal.xyz)/denom;
+    if(distance<=0.f)return behind;
+    const float3 hit=origin+ray*distance;
+    const float3 delta=hit-pauseOrigin.xyz;
+    const float2 q=float2(dot(delta,pauseRight.xyz)/pauseRight.w,
+        -dot(delta,pauseUp.xyz)/pauseUp.w);
+    if(any(abs(q)>1.f))return behind;
+    const float2 p=(q*.5f+.5f)*float2(720.f,480.f);
+    const float4 clip=mul(float4(hit,1.f),vp[view]);
+    depth=saturate(clip.z/max(.0001f,clip.w));
+    float3 panel=float3(.024f,.036f,.045f);
+    if(p.y<60.f)panel=float3(.058f,.090f,.103f);
+    if(p.y>=70.f&&p.y<406.f){
+        const uint row=min(7u,uint((p.y-70.f)/42.f));
+        const float y=70.f+42.f*row;
+        if(p.x>18.f&&p.x<702.f&&p.y<y+37.f){
+            const bool selected=row==pauseMeta.y;
+            panel=selected?float3(.13f,.27f,.29f):float3(.042f,.060f,.071f);
+            if(selected&&p.x<23.f)panel=float3(.40f,.77f,.73f);
+            panel+=float3(.82f,.91f,.92f)*Word(p,float2(32.f,y+9.f),pauseRows[row],2.65f);
+            panel+=float3(.58f,.86f,.79f)*Word(p,float2(404.f,y+9.f),pauseValues[row],2.5f);
+        }
+    }
+    panel+=float3(.83f,.94f,.94f)*Word(p,float2(25.f,10.f),uint4(0x4953414fu,0x202d2053u,0x53554150u,0x45u),3.0f);
+    panel+=float3(.60f,.83f,.80f)*Word(p,float2(390.f,12.f),pauseTitle,2.6f);
+    panel+=float3(.64f,.73f,.74f)*Word(p,float2(25.f,39.f),pauseDetail,2.0f);
+    if(p.y>410.f){
+        panel+=float3(.73f,.83f,.85f)*Word(p,float2(25.f,424.f),
+            pauseMeta.z<3u?uint4(0x4e452041u,0x52455254u,0x0u,0x0u):uint4(0x41532041u,0x47455655u,0x45445241u,0x52u),2.1f);
+        panel+=float3(.73f,.83f,.85f)*Word(p,float2(390.f,424.f),uint4(0x45522042u,0x52554f54u,0x0u,0x0u),2.1f);
+        if(pauseMeta.z==3u){
+            panel+=float3(.63f,.73f,.75f)*Word(p,float2(25.f,450.f),uint4(0x55412058u,0x58u,0x0u,0x0u),2.1f);
+            panel+=float3(.63f,.73f,.75f)*Word(p,float2(390.f,450.f),uint4(0x53552059u,0x454e49u,0x0u,0x0u),2.1f);
+        }
+    }
+    return saturate(panel);
 }
 
 bool TraceSphereRay(float2 uv,float depth,uint view,float4 sphere,float3 ray,out SpherePath path){
@@ -884,6 +929,7 @@ Present Tonemap(Out i){
     Present o;
     float3 displayColor=ACES(color);
     [branch]if(targetOrigin.w>0.f)displayColor=TargetOverlay(displayColor,i.uv,uv,z,i.view);
+    [branch]if(pauseMeta.x!=0u)displayColor=PauseComposite(displayColor,uv,i.view,depth);
     o.color=float4(displayColor,1.f);
     o.depth=depth;
     return o;

@@ -2308,6 +2308,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     atmosphere.organicPortalEnabled=betaNight;
     OrbitProfile reviewProfile(std::wstring{});
     OrbitTool orbit(mg2Review?reviewProfile:profile,logo,atmosphere.density);
+    orbit.EnablePauseMenu(betaMode&&!mg2Review&&!automated);
     if(mg2Review)orbit.SetMg2Review();
     if(building)orbit.SetBuilding(&building->Pilot());
     mappings.SetBuilding(buildingLoop?nullptr:building);
@@ -2671,7 +2672,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     MembranePassages passages;
     OrganicMembraneHands organicMembraneHands;
     uint64_t materialRevision=materialProfiles.Revision();
-    double previousBuildingTime=0.;
+    double previousBuildingTime=0.,worldPauseOffset=0.;
+    std::optional<FrameInput> lastWorldInput;
     auto stamp=[&]{return sphereDiagnostic||sessionTraceEnabled||reviewTraceEnabled?QpcCounter():dlssTrace.Stamp();};
     unsigned startupXrAttempts=0;
     bool rtxTourStarted=false;
@@ -2744,6 +2746,45 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                           !fixedDiagnosticFraming);
         if(rtxTimeline)RtxCpuSpan("XR.BeginFrame",frame.input.frameId,rtxBegin);
         if(!began)continue;
+        if(betaMode&&frame.input.pauseFrame){
+            // The menu owns input and this branch owns world suspension.
+            // Never run gameplay ticks, cut publication, ghost updates or weather
+            // integration. Render the frozen world with the current late XR eyes.
+            const auto current=frame.input;
+            const double frozen=lastWorldInput?lastWorldInput->worldTime:current.time;
+            worldPauseOffset=std::max(0.,current.time-frozen);
+            if(lastWorldInput)frame.input=*lastWorldInput;
+            frame.input.head=current.head;
+            frame.input.frameId=current.frameId;frame.input.trackingRevision=current.trackingRevision;
+            frame.input.targetDisplayTime=current.targetDisplayTime;frame.input.targetDisplayQpc=current.targetDisplayQpc;
+            frame.input.time=current.time;frame.input.worldTime=frozen;
+            frame.input.focused=current.focused;frame.input.actionCount=current.actionCount;
+            frame.input.actions=current.actions;frame.input.pauseFrame=true;
+            frame.input.controlContext=ControlContext::PedestrianTool;
+            frame.input.cameraWoodGuard=false;frame.input.crossingCount=0;
+            hapticStateValid=false;
+            hapticRuntime.Begin(xr,frame.input,!exitInitiated);
+            if(!exitInitiated&&!orbit.Apply(graphics,atmosphere))DiagnosticLine("orbit_profil=echec_ecriture\\r\\n");
+            hapticToolEvents();hapticRuntime.Tick(xr);
+            frame.orbit=orbit.Display();
+            if(vehicles)vehicles->UpdateAudio(false);
+            if(weatherAudio)weatherAudio->Update(frame.input,atmosphere,*terrFlora,*building,false);
+            if(frame.render&&graphics.Prepare(frame.input)){
+                xr.LocateLate(frame);
+                if(!frame.tracked)frame.presentationFailure=XRFrameFailure::Tracking;
+                if(frame.tracked&&xr.AcquireSwapchains(frame)){
+                    const auto renderStart=QpcCounter();graphics.Render(frame);
+                    orbitRenderCpuMs=float(1000.*QpcSeconds(QpcCounter()-renderStart));
+                }
+            }else if(frame.render)frame.presentationFailure=XRFrameFailure::Prepare;
+            xr.EndFrame(frame);
+            if(frame.submitted&&frame.tracked&&!frame.captureOnly)orbit.ObserveImmersion(frame.immersionObservation);
+            graphics.PresentSpectator(frame.submitted);
+            if(orbitTelemetry)orbit.RecordFrame(graphics,frame,orbitRenderCpuMs,world.Count());
+            if(frame.submitted)frameSeen.store(true,std::memory_order_release);
+            continue;
+        }
+        if(betaMode)frame.input.worldTime=frame.input.time-worldPauseOffset;
         if(officeRuntime&&building&&!exitInitiated)officeRuntime->Tick(frame.input,graphics,*building);
         if(startupXrTrace){
             char line[256];
@@ -2811,8 +2852,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         double mg2CampusMs=0.;
         if(building&&campusActive){
             const auto started=diagnostic.mg2?QpcCounter():0;
-            const double dt=previousBuildingTime?frame.input.time-previousBuildingTime:0.;
-            previousBuildingTime=frame.input.time;
+            const double worldTime=frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time;
+            const double dt=previousBuildingTime?worldTime-previousBuildingTime:0.;
+            previousBuildingTime=worldTime;
             auto local=frame.input;
             // The campus, headset and aim already use the same fixed world frame.
             building->Projectiles(graphics.DrainBuildingImpacts());
@@ -2951,7 +2993,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         hapticTool=frame.rightTool;
         if(!mugGun&&liveInput&&frame.shotHands[1u].fired)hap(HA::Projectile,1u);
         if(mugGun){
-            mugGun->Tick(graphics,*building,frame.input.time);
+            mugGun->Tick(graphics,*building,frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time);
             auto& shot=frame.shotHands[1u];
             if(shot.fired){
                 if(frame.input.insideSphere==0u||frame.input.insideSphere==Invalid){
@@ -2962,7 +3004,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         bool laserContact=false;
         laser.Prepare(frame,betaMode);
-        if(streetLamp)streetLamp->Tick(graphics,frame.input.time);
+        if(streetLamp)streetLamp->Tick(graphics,frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time);
         if(building&&campusActive&&liveInput&&frame.basaltRay&&frame.laserHeld&&
            (frame.input.insideSphere==0u||frame.input.insideSphere==Invalid)){
             if(streetLamp&&frame.toolExit&&streetLamp->Laser(*frame.basaltRay,*frame.toolExit,frame.input.solarTime)){
@@ -3075,7 +3117,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 atmosphere.skyHour=float(std::fmod(12.+24.*skyClock/period,24.));
                 previousSkyHour=atmosphere.skyHour;
             }
-            const double now=frame.input.targetDisplayQpc?QpcSeconds(frame.input.targetDisplayQpc):frame.input.time;
+            const double now=frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time;
             if(!weatherEpoch&&now>0.)weatherEpoch=now;
             frame.input.weatherTime=weatherEpoch?std::max(0.,now-*weatherEpoch):0.;
             const double weatherDt=std::max(0.,frame.input.weatherTime-previousRainClock);
@@ -3142,8 +3184,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(building&&betaMode){
             const bool humans=!automated&&!mg2Review&&!frame.headLockedDiagnostic&&campusActive&&profile.Effective(OrbitFeature::HumanGhosts).value_or(0.f)>.5f;
             const bool night=atmosphere.skyHour<6.f||atmosphere.skyHour>=18.f;
-            if(building->TickGhosts(world,frame.input.head.p,humans,night,profileFolder/"ghost-clock.txt"))graphics.SetBuildingRevision(building->Revision(),building->Lights());
+            if(building->TickGhosts(world,frame.input.head.p,humans,night,profileFolder/"ghost-clock.txt",worldPauseOffset))graphics.SetBuildingRevision(building->Revision(),building->Lights());
         }
+        if(betaMode)lastWorldInput=frame.input;
         timing.prepared=frame.render&&graphics.Prepare(frame.input);
         if(frame.render&&!timing.prepared)frame.presentationFailure=XRFrameFailure::Prepare;
         timing.ms[DlssDiagnosticCapture::Prepare]=dlssTrace.Elapsed(started);

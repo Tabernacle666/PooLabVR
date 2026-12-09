@@ -614,6 +614,23 @@ float Halton(uint32_t index,uint32_t base){
         uint32_t depthSampleNode=UINT32_MAX;
         auto& c=*f.constants;c={};
         PrepareOrganicConstants(c,xr.input);
+        if(xr.input.pauseFrame&&xr.orbit.pauseOpen&&xr.viewCount){
+            XMFLOAT3 center{};for(unsigned i=0;i<xr.viewCount;++i)center=Add(center,xr.eyes[i]);
+            center=Scale(center,1.f/float(xr.viewCount));
+            const auto pose=Matrix(xr.input.head);
+            const auto right=Unit(TransformDirection({1.f,0.f,0.f},pose));
+            const auto up=Unit(TransformDirection({0.f,1.f,0.f},pose));
+            const auto forward=Unit(TransformDirection({0.f,0.f,1.f},pose));
+            const auto origin=Add(center,Scale(forward,1.4f));
+            c.pauseOrigin={origin.x,origin.y,origin.z,1.f};
+            c.pauseRight={right.x,right.y,right.z,.72f};
+            c.pauseUp={up.x,up.y,up.z,.48f};
+            c.pauseNormal={forward.x,forward.y,forward.z,0.f};
+            c.pauseMeta={1u,xr.orbit.shellMeta.y,xr.orbit.shellMeta.x,xr.orbit.shellMeta.z};
+            c.pauseTitle=xr.orbit.pauseTitle;c.pauseDetail=xr.orbit.shellInfo[1];
+            std::copy(xr.orbit.shellRows.begin(),xr.orbit.shellRows.end(),c.pauseRows);
+            std::copy(xr.orbit.pauseValues.begin(),xr.orbit.pauseValues.end(),c.pauseValues);
+        }
         if(xr.input.organicTubeMode==1u){
             std::copy(xr.organicHandPulses.begin(),xr.organicHandPulses.end(),c.organicHandPulses);
             std::copy(xr.organicStrokeStart.begin(),xr.organicStrokeStart.end(),c.organicStrokeStart);

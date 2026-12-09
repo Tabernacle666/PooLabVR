@@ -243,6 +243,9 @@ cbuffer Frame:register(b0){
     float4 aviationBeacons[5];
     float4 lightbeamOptics,lightbeamAim,shuttleLampRange,shuttleBeamTuning;
     uint4 lightbeamHeat[32];
+    uint4 pauseMeta,pauseTitle,pauseDetail;
+    uint4 pauseRows[8],pauseValues[8];
+    float4 pauseOrigin,pauseRight,pauseUp,pauseNormal;
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];
     float4 dlssJitter;

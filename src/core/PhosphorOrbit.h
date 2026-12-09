@@ -46,6 +46,9 @@ struct OrbitDisplay {
     std::array<XMFLOAT4,8> jointWire{};
     bool buildingPage{},plasterPage{},jointPreview{};
     XMUINT4 shellMeta{},shellContext{};
+    bool pauseOpen{};
+    XMUINT4 pauseTitle{};
+    std::array<XMUINT4,8> pauseValues{};
     std::array<XMUINT4,8> shellRows{};
     std::array<XMUINT4,4> shellInfo{},shellRight{};
     // Chronological 250 ms bins: submit interval peak, Render CPU peak,

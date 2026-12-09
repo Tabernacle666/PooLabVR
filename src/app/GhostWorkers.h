@@ -110,8 +110,8 @@ struct GhostClock {
     bool active_{};
     bool Active()const noexcept{return active_;}
     void Stop()noexcept{active_=false;}
-    std::pair<double,double> Sample(const std::filesystem::path& path){
-        const double wall=std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    std::pair<double,double> Sample(const std::filesystem::path& path,double pausedSeconds=0.){
+        const double wall=std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count()-pausedSeconds;
         if(!active_){
             std::ifstream in(path);double epoch{},last{};
             if(in>>epoch>>last&&std::isfinite(epoch)&&std::isfinite(last)&&epoch>0.&&last>=epoch){epoch_=epoch;last_=std::max(last_,last);}

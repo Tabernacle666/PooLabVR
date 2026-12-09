@@ -97,6 +97,8 @@ struct FrameInput {
     double solarTime{-1.};
     double skyTime{-1.}; // independent BETA light clock; negative uses solarTime
     bool skyMoonless{};
+    bool pauseFrame{}; // menu owns this input frame, even on the closing gesture
+    double worldTime{-1.}; // virtual simulation clock; XR timestamps remain real
     uint32_t organicTubeMode{}; // 0 off, 1 aperture, 2 interior
     XMFLOAT3 organicPortalCenter{};
     XMFLOAT4X4 organicPortalToTube{};

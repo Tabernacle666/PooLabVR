@@ -422,9 +422,53 @@ bool StandardVrInput::OfficePcFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4
     return true;
 }
 
+void StandardVrInput::PauseFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& trackingToWorld){
+    // Keep the physical rig fixed. The runtime still late-locates both eyes.
+    const auto now=input.targetDisplayTime;
+    const auto previous=pauseLastDisplay_?pauseLastDisplay_:locomotionTime_;
+    if(solarOrigin_&&previous&&now>previous)solarOrigin_+=now-previous;
+    pauseLastDisplay_=now;pauseResumeGuard_=true;
+    input.pauseFrame=true;input.controlContext=ControlContext::PedestrianTool;
+    input.solarTime=std::max(0.,lastSolarTime_);input.insideSphere=0u;
+    input.sceneUnitsPerMeter=1.f;input.farClipMeters=OasisWorldFarMeters;
+    input.trackingRevision=trackingRevision_;
+    const auto tracking=XMLoadFloat4x4(&trackingToWorld);
+    if(raw){
+        input.head=FromMatrix(Matrix(*raw)*tracking);
+        if(solarSystem_){
+            // Store the physical movement while the body simulation is suspended.
+            solarPassage_.SetLocalHead(Sub(input.head.p,{0.f,betaPostureOffset_,0.f}));
+            lastSolarRaw_=*raw;
+        }
+    }else if(anchored_)input.head=FromMatrix(Matrix(lastSolarRaw_)*tracking);
+    locomotionTime_=buildingTime_=now;locomotionFocused_=false;trackingContinuous_=false;
+}
+
 bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT4X4& trackingToWorld){
     climbingOwnsFrame_=false;climbingLanded_=false;
     climbing_.BeginCameraFrame();
+    if(orbit_&&orbit_->PauseOpen()){
+        orbit_->ReadPauseInput(input);
+        PauseFrame(input,raw,trackingToWorld);
+        return false;
+    }
+    if(pauseLastDisplay_)pauseLastDisplay_=0;
+    if(pauseResumeGuard_){
+        // A/B/X/Y, grip and stick aliases must never trigger gameplay on closing.
+        const auto& a=StandardVrActions();
+        const auto stick=input.State(a.turn).vector[1];
+        const bool neutral=std::hypot(stick.x,stick.y)<=.28f;
+        const bool released=!input.Down(a.shuttle,1)&&!input.Down(a.vehicleRearBrake,1)&&
+            !input.Down(a.gravity,0)&&!input.Down(a.capture,0)&&!input.Down(a.quit,0)&&
+            input.Analog(a.grab,0)<.25f&&input.Analog(a.grab,1)<.25f;
+        if(neutral&&released)pauseResumeGuard_=false;
+        else{
+            for(const auto id:{a.turn,a.shuttle,a.vehicleRearBrake,a.equipRightTool,a.noclip,
+                               a.gravity,a.capture,a.next,a.quit,a.grab,a.primary,a.secondary}){
+                auto& state=input.State(id);state.vector={};state.scalar={};state.down={};state.pressed={};
+            }
+        }
+    }
     // Menu is handled after XR input mapping; apply the request at the
     // beginning of the next valid frame before any seat/climbing owns the rig.
     if(respawnPending_&&raw&&input.focused){
@@ -602,6 +646,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     if(betaPostureEnabled_&&input.Pressed(controls.noclip,1u))
         input.State(controls.equipRightTool).pressed[1]=false;
     const bool toolOwnsStick=orbit_&&!aboard&&!climbingOwnsFrame_&&orbit_->ReadInput(input);
+    if(orbit_&&orbit_->PauseOpen()){PauseFrame(input,raw,trackingToWorld);return false;}
     if(toolOwnsStick)input.State(controls.noclip).pressed[1]=false;
     if(aboard)shuttle_->ReadOptions(input,controls);
     input.controlContext=aboard?ControlContext::Shuttle:

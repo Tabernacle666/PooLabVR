@@ -46,7 +46,9 @@ class StandardVrInput {
     bool OfficePcFrame(FrameInput&,const Pose*,XMFLOAT4X4&,bool allow);
     bool shuttleSeatTransition_{},shuttleReturn_{},shuttleCancel_{};
     XMFLOAT4X4 shuttleBoardFrom_{};
-    int64_t locomotionTime_{};uint64_t trackingRevision_{};
+    int64_t locomotionTime_{},pauseLastDisplay_{};uint64_t trackingRevision_{};
+    bool pauseResumeGuard_{};
+    void PauseFrame(FrameInput&,const Pose*,XMFLOAT4X4&);
     float heightOffset_{};
     int stance_{3};
     int64_t nextStanceStep_{};
