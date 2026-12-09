@@ -229,6 +229,7 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"grass_foot_scale",.5f,4.f,.25f}, // retired profile slot; keep later feature IDs stable
     {"human_ghosts",0.f,1.f,1.f},
     {"forest_bark_spom",0.f,1.f,1.f,nullptr,&AtmosphereSettings::barkSpom,true},
+    {"sky_mode",0.f,4.f,1.f,nullptr,&AtmosphereSettings::skyMode,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -638,7 +639,7 @@ void OrbitTool::ReadGesture(XMFLOAT2 stick,double time){
                 const auto& setting=Definition(f);
                 const float span=setting.step>0.f?(setting.maximum-setting.minimum)/setting.step:0.f;
                 // Switches and commands are single-shot, even under a held stick.
-                if((setting.step>0.f&&span<=1.f)||f==OrbitFeature::ShuttleFactory||
+                if((setting.step>0.f&&span<=1.f)||f==OrbitFeature::SkyMode||f==OrbitFeature::ShuttleFactory||
                     f==OrbitFeature::ShuttleAudioCue||f==OrbitFeature::ShuttleHapticCue||
                     f==OrbitFeature::ShuttleMaterialSlot||IsGraphicsChoice(f))return;
                 // Large scalar ranges can consume many detents in one setter call.
@@ -767,6 +768,12 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     if(display_.selected==OrbitFeature::None)return;
     const auto feature=display_.selected;
     const auto& setting=Definition(feature);
+    if(feature==OrbitFeature::SkyMode){
+        constexpr const char* names[]={"CYCLE","JOUR","NUIT","NUIT NOIRE","FIGE"};
+        const int i=std::clamp(int(std::lround(atmosphere.skyMode)),0,4);
+        display_.value=float(i);display_.liveMark=float(i)*.25f;display_.rangeKnown=true;
+        display_.graphicsText[0]=PackOrbitText(names[i]);return;
+    }
     if(feature==OrbitFeature::HumanGhosts||feature==OrbitFeature::BarkSpom){
         const bool on=feature==OrbitFeature::BarkSpom?atmosphere.barkSpom>.5f:profile_.Effective(feature).value_or(0.f)>.5f;
         display_.value=display_.liveMark=on?1.f:0.f;display_.rangeKnown=true;
@@ -1351,7 +1358,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         return;
     }
     const auto& setting=Definition(feature);
-    if(feature==OrbitFeature::HumanGhosts||feature==OrbitFeature::BarkSpom){
+    if(feature==OrbitFeature::HumanGhosts||feature==OrbitFeature::BarkSpom||feature==OrbitFeature::SkyMode){
         display_.shellInfo[3]=display_.graphicsText[0];
     }else if(feature==OrbitFeature::ForestAltitudeRatio){
         constexpr const char* names[]={"P1 R","P2 ALT","P2 R","P3 ALT","P3 R","P4 R"};
@@ -1408,6 +1415,10 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
             snapDirection_=0;
             if(!count)break;
             if(feature==OrbitFeature::HumanGhosts){profile_.Remember(feature,direction>0?1.f:0.f,true);break;}
+            if(feature==OrbitFeature::SkyMode){
+                atmosphere.skyMode=float((std::clamp(int(std::lround(atmosphere.skyMode)),0,4)+direction+5)%5);
+                profile_.Remember(feature,atmosphere.skyMode,true);graphics.SetAtmosphere(atmosphere);break;
+            }
             if(IsImmersionFeature(feature)){
                 const auto live=ImmersionValue(feature);
                 if(!live||!ImmersionFactory(feature))break;

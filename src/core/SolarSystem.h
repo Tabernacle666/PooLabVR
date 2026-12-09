@@ -91,6 +91,18 @@ inline XMFLOAT3 OasisSunPosition(double seconds) noexcept {
     const auto inverseRotation=XMMatrixRotationZ(-(orbit.inclination+.13f))*XMMatrixRotationY(-spin);
     return Add(SpectacleCenter,TransformDirection(Scale(oldCenter,-1.f),inverseRotation));
 }
+// BETA territorial daylight uses a terrestrial apparent sun; orbital transport is unchanged.
+inline constexpr double BetaSkyPeriod=86400.;
+inline constexpr float BetaSunDistance=100000.f;
+inline XMFLOAT3 BetaSunPosition(XMFLOAT3 center,double seconds) noexcept {
+    const double angle=SolarTurn*std::fmod(seconds,BetaSkyPeriod)/BetaSkyPeriod;
+    // Noon at 12h, an equinoctial 12h day and 60 degree noon elevation.
+    const float c=float(std::cos(angle)),s=float(std::sin(angle));
+    return Add(center,Scale({-s,.8660254f*c,.5f*c},BetaSunDistance));
+}
+inline XMFLOAT3 SkySunPosition(XMFLOAT3 center,double skyTime,double solarTime) noexcept {
+    return skyTime>=0.?BetaSunPosition(center,skyTime):OasisSunPosition(std::max(0.,solarTime));
+}
 inline Pose SolarBody(uint32_t owner,double seconds) noexcept {
     if(owner==0u)return Pose{SpectacleCenter};
     Pose body{SolarCenter(owner,seconds)};

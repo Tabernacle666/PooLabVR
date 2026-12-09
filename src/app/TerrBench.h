@@ -537,7 +537,7 @@ public:
             }
             if(!c.swarmSource_||!c.atmosphere_||c.atmosphere_->forestInsects<=0.f||!input.forestExterior)return;
             // BETA flies are diurnal. Same astronomical horizon as the renderer.
-            const auto sun=OasisSunPosition(std::max(0.,input.skyTime>=0.?input.skyTime:input.solarTime));
+            const auto sun=SkySunPosition(c.atmosphere_->center,input.skyTime,input.solarTime);
             if(c.atmosphere_->betaDayNight&&sun.y<=c.atmosphere_->center.y)return;
             const float aboveGround=input.head.p.y-input.forestGroundY;
             if(aboveGround<0.f||aboveGround>4.f)return;
@@ -601,7 +601,7 @@ public:
         const auto head=input.head.p;
         const float height=head.y-input.forestGroundY;
         const double now=input.weatherTime;
-        const auto sun=OasisSunPosition(std::max(0.,input.skyTime>=0.?input.skyTime:input.solarTime));
+        const auto sun=SkySunPosition(atmosphere_?atmosphere_->center:SpectacleCenter,input.skyTime,input.solarTime);
         const auto cell=building.Territory().Locate(head.x,head.z);
         if(!atmosphere_||!input.forestExterior||height<0.f||height>Fireflies::MaxViewerHeight||sun.y>atmosphere_->center.y||
            !cell||!std::isfinite(now)){

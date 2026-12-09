@@ -96,6 +96,7 @@ struct FrameInput {
     float sceneUnitsPerMeter{1.f},farClipMeters{FarZ};
     double solarTime{-1.};
     double skyTime{-1.}; // independent BETA light clock; negative uses solarTime
+    bool skyMoonless{};
     uint32_t organicTubeMode{}; // 0 off, 1 aperture, 2 interior
     XMFLOAT3 organicPortalCenter{};
     XMFLOAT4X4 organicPortalToTube{};

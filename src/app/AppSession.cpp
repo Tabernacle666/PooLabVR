@@ -2510,7 +2510,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::optional<double> weatherEpoch;
     double weatherIntensityClock=0.;
     double skyClock=0.,previousSkySource=-1.;
+    if(betaNight)atmosphere.skyMode=3.f;
+    else if(betaSun)atmosphere.skyMode=1.f;
     float previousSkyHour=atmosphere.skyHour;
+    float previousSkyMode=atmosphere.skyMode;
+    double cycleSkyClock=0.;
     bool skyClockInitialized=false;
     double previousRainClock=0.;
     double weatherDriftX=0.,weatherDriftZ=0.;
@@ -3047,39 +3051,27 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(betaMode){
             // Only the analytic light uses this clock; leave vehicle and world time alone.
             if(frame.input.solarTime>=0.){
-                const double source=frame.input.solarTime,period=SolarOrbits[0].period;
+                const double source=frame.input.solarTime,period=BetaSkyPeriod;
                 const auto phaseSeconds=[&](float hour){return std::fmod((double(hour)+12.)*period/24.,period);};
+                const int mode=std::clamp(int(std::lround(atmosphere.skyMode)),0,4);
                 if(!skyClockInitialized){
-                    skyClock=source;
-                    if(betaNight){
-                        // Choose the actual black horizon interval, not an arbitrary clock hour.
-                        float best=std::numeric_limits<float>::max();
-                        for(unsigned i=0;i<4096u;++i){
-                            const double t=period*double(i)/4096.;
-                            const auto delta=Sub(OasisSunPosition(t),atmosphere.center);
-                            const float elev=delta.y/std::max(1.f,Length(delta));
-                            const float error=std::abs(elev+.0175f);
-                            if(error<best){best=error;skyClock=t;}
-                        }
-                        DiagnosticLine("beta_night sky=black_interval_frozen\r\n");
-                    }else if(betaSun){
-                        // Freeze at the maximum actual solar elevation, using
-                        // the same analytic orbit/horizon as BETA night.
-                        float best=-std::numeric_limits<float>::max();
-                        for(unsigned i=0;i<4096u;++i){
-                            const double t=period*double(i)/4096.;
-                            const auto delta=Sub(OasisSunPosition(t),atmosphere.center);
-                            const float elev=delta.y/std::max(1.f,Length(delta));
-                            if(elev>best){best=elev;skyClock=t;}
-                        }
-                        DiagnosticLine("beta_sun sky=maximum_elevation_frozen\\r\\n");
-                    }else if(profile.Effective(OrbitFeature::SkyHour))skyClock=phaseSeconds(atmosphere.skyHour);
-                    skyClockInitialized=true;
-                }else if(!betaNight&&!betaSun&&std::abs(atmosphere.skyHour-previousSkyHour)>.0001f){
-                    skyClock=std::floor(skyClock/period)*period+phaseSeconds(atmosphere.skyHour);
-                }else if(!betaNight&&!betaSun&&source>=previousSkySource)skyClock+=(source-previousSkySource)*double(atmosphere.skyCycle);
+                    cycleSkyClock=phaseSeconds(atmosphere.skyHour);
+                    skyClock=cycleSkyClock;skyClockInitialized=true;
+                }else if(std::abs(atmosphere.skyHour-previousSkyHour)>.0001f){
+                    cycleSkyClock=phaseSeconds(atmosphere.skyHour);
+                    skyClock=cycleSkyClock;
+                    if(mode>=1&&mode<=3)atmosphere.skyMode=4.f;
+                }else if(mode==0&&previousSkyMode==0.f&&source>=previousSkySource){
+                    cycleSkyClock=std::fmod(cycleSkyClock+(source-previousSkySource)*double(atmosphere.skyCycle),period);
+                }
+                const int effectiveMode=std::clamp(int(std::lround(atmosphere.skyMode)),0,4);
+                if(effectiveMode==0)skyClock=cycleSkyClock;
+                else if(effectiveMode==1)skyClock=0.;
+                else if(effectiveMode==2||effectiveMode==3)skyClock=period*.5;
+                previousSkyMode=atmosphere.skyMode;
                 previousSkySource=source;
                 frame.input.skyTime=skyClock;
+                frame.input.skyMoonless=effectiveMode==3;
                 atmosphere.skyHour=float(std::fmod(12.+24.*skyClock/period,24.));
                 previousSkyHour=atmosphere.skyHour;
             }
@@ -3149,7 +3141,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         frame.captureOnly=captureView!=nullptr;
         if(building&&betaMode){
             const bool humans=!automated&&!mg2Review&&!frame.headLockedDiagnostic&&campusActive&&profile.Effective(OrbitFeature::HumanGhosts).value_or(0.f)>.5f;
-            const bool night=betaNight||(!betaSun&&(atmosphere.skyHour<6.f||atmosphere.skyHour>=18.f));
+            const bool night=atmosphere.skyHour<6.f||atmosphere.skyHour>=18.f;
             if(building->TickGhosts(world,frame.input.head.p,humans,night,profileFolder/"ghost-clock.txt"))graphics.SetBuildingRevision(building->Revision(),building->Lights());
         }
         timing.prepared=frame.render&&graphics.Prepare(frame.input);

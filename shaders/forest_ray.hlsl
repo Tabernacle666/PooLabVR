@@ -24,7 +24,7 @@ cbuffer ForestRayFrame:register(b0){
     uint4 dimensions; // width,height,views,serial
     float4 params; // error px, ground y, far Z, near Z (scene units)
     float4 sunPosition; // xyz world position, w light enabled
-    float4 illumination; // rgb direct light,w ambient
+    float4 illumination; // x lunar visibility, w ambient
 #ifdef OASIS_FOREST_SPOM
     float4 flora,reservedRayPadding;
     uint4 spomNormal,spomHeight,spomHero;
@@ -275,9 +275,9 @@ Primary TracePrimary(VOut i){
     const float3 N=h.normal;
     const float nl=dot(N,L),nv=saturate(dot(N,V));
     const float daylight=saturate(sunPosition.w);
-    const float lunar=saturate((illumination.w-daylight)/.045);
-    const float3 ambient=lerp(float3(.056,.078,.135),float3(.38,.40,.41),daylight);
-    const float3 direct=daylight*float3(.65,.63,.58)+lunar*float3(.024,.038,.065);
+    const float lunar=saturate(illumination.x);
+    const float3 ambient=daylight*float3(.38,.40,.41)+max(0.f,illumination.w-daylight)*float3(.17,.24,.40);
+    const float3 direct=daylight*float3(.65,.63,.58)+lunar*float3(.0015,.0024,.004);
     const float diffuse=max(nl,0.0)+h.transmission*max(-nl,0.0);
     const float3 H=L+V;
     const float h2=dot(H,H);

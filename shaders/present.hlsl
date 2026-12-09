@@ -351,12 +351,27 @@ float3 CosmicBackground(float3 ray){
     uint seed=cell.x*1597334677u^cell.y*3812015801u;
     seed=(seed^(seed>>16u))*2246822519u;
     seed=(seed^(seed>>13u))*3266489917u;
-    const float3 background=float3(.008f,.013f,.021f)*SkyAmbient();
+    float3 background=float3(.008f,.013f,.021f)*SkyAmbient();
+    float starVisibility=1.f;
+    if(nativeSky.z>0.f){
+        const float3 sd=normalize(solarSun.xyz-eye[0].xyz);
+        const float h=max(0.f,ray.y);
+        const float horizon=exp(-h*5.f);
+        const float light=smoothstep(-.309f,.06f,sd.y);
+        const float day=smoothstep(-.10f,.18f,sd.y);
+        const float dusk=light*(1.f-day);
+        const float3 blue=lerp(float3(.48f,.67f,.83f),float3(.10f,.34f,.70f),1.f-horizon);
+        const float forward=pow(saturate(dot(ray,sd)),8.f);
+        const float3 warm=lerp(float3(.055f,.09f,.19f),float3(.65f,.23f,.055f),horizon*(.35f+.65f*forward));
+        background=day*(blue+float3(.12f,.10f,.07f)*horizon*forward)+dusk*warm+
+            nativeSky.x*float3(.001f,.002f,.005f);
+        starVisibility=1.f-smoothstep(-.309f,-.07f,sd.y);
+    }
     if((seed&63u)>1u)return background;
     const float2 center=.25f+.5f*float2((seed>>8u)&255u,(seed>>16u)&255u)/255.f;
     const float star=1.f-smoothstep(.035f,.115f,length(frac(grid)-center));
     const float strength=.06f+float(seed>>24u)*(.24f/255.f);
-    return background+float3(.77f,.87f,1.f)*(star*strength);
+    return background+float3(.77f,.87f,1.f)*(star*strength*starVisibility);
 }
 void CompositeSun(Out i,float3 ray,inout float3 color,inout float distance,inout float depth){
     [branch]if(solarSun.w<=0.f)return;
@@ -373,7 +388,9 @@ void CompositeSun(Out i,float3 ray,inout float3 color,inout float distance,inout
     const float hit=near>0.f?near:far;
     if(hit<=0.f||hit>=distance)return;
     const float limb=saturate(halfChord/solarSun.w);
-    color=lerp(float3(3.8f,1.56f,.40f),float3(7.2f,4.5f,2.2f),limb)*SkyAmbient();
+    const float high=smoothstep(0.f,.25f,normalize(delta).y);
+    const float3 warmSun=lerp(float3(3.8f,1.56f,.40f),float3(7.2f,4.5f,2.2f),limb);
+    color=lerp(warmSun,float3(7.2f,6.9f,6.3f),nativeSky.z>0.f?high:0.f)*SkyAmbient();
     distance=hit;
     const float4 clip=mul(float4(origin+hit*ray,1.f),vp[i.view]);
     depth=saturate(clip.z/max(.0001f,clip.w));
@@ -382,9 +399,9 @@ void CompositeSun(Out i,float3 ray,inout float3 color,inout float distance,inout
 // depth against terrain/buildings. It does not allocate a second solar pass.
 void CompositeMoon(Out i,float3 ray,inout float3 color,inout float distance,inout float depth){
     [branch]if(nativeSky.z<=0.f||nativeSky.x<=0.f)return;
-    const float radius=40.f;
     const float3 origin=eye[i.view].xyz;
-    const float3 center=2.f*atmosphereSphere.xyz-solarSun.xyz;
+    const float3 center=atmosphereLight.xyz;
+    const float radius=length(center-origin)*.00465f;
     const float3 delta=center-origin;
     const float along=dot(delta,ray);
     const float radial2=dot(delta-along*ray,delta-along*ray)/(radius*radius);

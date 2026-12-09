@@ -153,29 +153,30 @@ float Halton(uint32_t index,uint32_t base){
         // and centre irradiance as the analytic source.
         const bool reviewSun=solarSystem&&atmosphere.mg2ReviewSun;
         const float reviewDistance=40000.f;
-        const float sunScale=reviewSun?reviewDistance/OasisOrbitRadius:1.f;
-        const float sunPower=SunPower*sunScale*sunScale;
-        const float sunRadius=SunRadius*sunScale;
-        const float sunRange=reviewSun?reviewDistance+15000.f:SunLightRange;
-        const auto sun=reviewSun?Add(atmosphere.center,{0.f,reviewDistance,0.f}):
-            solarSystem?OasisSunPosition(std::max(0.,lightTime)):XMFLOAT3{};
-        const auto sceneSun=sun;
         const bool betaSky=solarSystem&&atmosphere.betaDayNight;
+        const float sunScale=reviewSun?reviewDistance/OasisOrbitRadius:betaSky?BetaSunDistance/OasisOrbitRadius:1.f;
+        const float sunPower=SunPower*sunScale*sunScale;
+        const float sunRadius=betaSky&&!reviewSun?BetaSunDistance*.00465f:SunRadius*sunScale;
+        const float sunRange=reviewSun?reviewDistance+15000.f:betaSky?BetaSunDistance*1.8f:SunLightRange;
+        const auto sun=reviewSun?Add(atmosphere.center,{0.f,reviewDistance,0.f}):
+            solarSystem?SkySunPosition(atmosphere.center,betaSky?xr.input.skyTime:-1.,xr.input.solarTime):XMFLOAT3{};
+        const auto sceneSun=sun;
         const auto sunOffset=Sub(sun,atmosphere.center);
         const float elevation=betaSky?sunOffset.y/std::max(1.f,Length(sunOffset)):1.f;
         const auto smooth=[](float a,float b,float value){const float t=std::clamp((value-a)/(b-a),0.f,1.f);return t*t*(3.f-2.f*t);};
         // Disable the actual global light below the terrain horizon. Allow
         // an unlit interval before/after the faint, opposite night moon.
         const float daylight=betaSky?smooth(0.f,.045f,elevation):1.f;
-        const float moon=betaSky?smooth(.035f,.080f,-elevation):0.f;
-        const float skyAmbient=daylight+.045f*moon;
-        if(betaSky)xr.orbitSky={float(std::fmod(12.+24.*std::max(0.,lightTime)/SolarOrbits[0].period,24.)),
+        const float moon=betaSky&&!xr.input.skyMoonless?smooth(.1045f,.309f,-elevation):0.f;
+        const float twilight=betaSky?.035f*smooth(-.309f,0.f,elevation)*(1.f-daylight):0.f;
+        const float skyAmbient=daylight+twilight+.003f*moon;
+        if(betaSky)xr.orbitSky={float(std::fmod(12.+24.*std::max(0.,lightTime)/BetaSkyPeriod,24.)),
             XMConvertToDegrees(std::asin(std::clamp(elevation,-1.f,1.f))),daylight,moon};
         const float lunarTint=std::clamp(atmosphere.moonTint,0.f,1.f);
         // Same direction as the visible disc in CompositeMoon, one global light at a time.
-        const auto lunarPosition=Sub(Scale(SpectacleCenter,2.f),sceneSun);
+        const auto lunarPosition=Sub(Scale(betaSky?atmosphere.center:SpectacleCenter,2.f),sceneSun);
         const XMFLOAT3 lunarColor{.82f-.19f*lunarTint,.84f+.025f*lunarTint,.87f+.13f*lunarTint};
-        const float lunarPower=SunPower*.025f*moon;
+        const float lunarPower=sunPower*.00001f*moon;
         const bool solarLightActive=!betaSky||elevation>0.f;
         auto& membrane=RenderMembrane();
         auto& debris=RenderDebris();
@@ -212,7 +213,7 @@ float Halton(uint32_t index,uint32_t base){
                     globalSun=light;
                 }else if(betaSky&&moon>0.f){
                     SceneLight light{};
-                    light.position=lunarPosition;light.radius=SunLightRange;light.color=lunarColor;light.power=lunarPower;
+                    light.position=lunarPosition;light.radius=sunRange;light.color=lunarColor;light.power=lunarPower;
                     light.id=0x70000002u;light.flags=1u|4u;
                     globalSun=light;
                 }else if(!solarSystem){
@@ -855,7 +856,7 @@ float Halton(uint32_t index,uint32_t base){
             c.atmosphereLight={sceneSun.x,sceneSun.y,sceneSun.z,solarLightActive?sunRange:0.f};
             c.atmosphereEmission={SunColor.x,SunColor.y,SunColor.z,sunPower*daylight};
             if(betaSky&&moon>0.f){
-                c.atmosphereLight={lunarPosition.x,lunarPosition.y,lunarPosition.z,SunLightRange};
+                c.atmosphereLight={lunarPosition.x,lunarPosition.y,lunarPosition.z,sunRange};
                 c.atmosphereEmission={lunarColor.x,lunarColor.y,lunarColor.z,lunarPower};
             }
         }else if(const auto* light=lightFor(atmosphere)){
@@ -1065,7 +1066,7 @@ float Halton(uint32_t index,uint32_t base){
             const auto forestLight=daylight>0.f?sceneSun:lunarPosition;
             continentalRay.sunPosition[0]=forestLight.x;continentalRay.sunPosition[1]=forestLight.y;
             continentalRay.sunPosition[2]=forestLight.z;continentalRay.sunPosition[3]=daylight;
-            continentalRay.illumination[0]=f.globalSun.colorPower.x;continentalRay.illumination[1]=f.globalSun.colorPower.y;
+            continentalRay.illumination[0]=moon; // lunar visibility independent of twilightcontinentalRay.illumination[1]=f.globalSun.colorPower.y;
             continentalRay.illumination[2]=f.globalSun.colorPower.z;continentalRay.illumination[3]=skyAmbient;
             if(atmosphere.barkSpom>.5f){
                 for(unsigned i=0;i<3u;++i){

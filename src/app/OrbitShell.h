@@ -74,6 +74,7 @@ inline constexpr Entry vegetation[]={
     {"TAILLE MAX",F::FruitMax,1.f,4.f,0.1f,2.2f,Spatial,"TAILLE MAX","REGLAGE LIVE","X"}
 };
 inline constexpr Entry sky[]={
+    {"MODE CIEL",F::SkyMode,0.f,4.f,1.f,0.f,Overview,"JOUR / NUIT / NOIRE","ADJUST POUR CHANGER",""},
     {"LUNE TEINTE",F::MoonTint,0,100,5,50,Optical,"CENDRE / BLEU","TEINTE LUNAIRE","%"},
     {"CYCLE JOUR NUIT",F::SkyCycle,25,400,5,100,Spatial,"VITESSE DU CIEL","100% HISTORIQUE","%"},
     {"HEURE",F::SkyHour,0,24,.25f,12,Spatial,"PHASE SOLAIRE","0 / 24 MINUIT","H"}};

@@ -171,6 +171,7 @@ struct AtmosphereSettings {
     // Unit multipliers preserve the existing weather/audio defaults.
     float weatherCycle{1.f},windVolume{1.f},rainVolume{1.f},audioTail{17.f};
     float skyCycle{1.f},skyHour{12.f};
+    float skyMode{}; // 0 cycle, 1 day, 2 lunar night, 3 moonless, 4 freeze
     float flySize{1.f};
     float flyHeight{1.15f};
     float fireflyDuty{0.15f};

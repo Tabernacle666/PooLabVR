@@ -211,7 +211,8 @@ void Graphics::SetAtmosphere(const AtmosphereSettings& settings){
        !std::isfinite(settings.rainVolume)||settings.rainVolume<0.f||settings.rainVolume>1.f||
        !std::isfinite(settings.audioTail)||settings.audioTail<0.f||settings.audioTail>30.f)Fail("Invalid weather audio/cycle setting");
     if(!std::isfinite(settings.skyCycle)||settings.skyCycle<.25f||settings.skyCycle>4.f||
-       !std::isfinite(settings.skyHour)||settings.skyHour<0.f||settings.skyHour>24.f)Fail("Invalid sky setting");
+       !std::isfinite(settings.skyHour)||settings.skyHour<0.f||settings.skyHour>24.f||
+       !std::isfinite(settings.skyMode)||settings.skyMode<0.f||settings.skyMode>4.f)Fail("Invalid sky setting");
     if(!std::isfinite(settings.organicCrystals)||settings.organicCrystals<0.f||settings.organicCrystals>1.f||
        !std::isfinite(settings.organicFog)||settings.organicFog<0.f||settings.organicFog>4.f)Fail("Invalid organic optics");
     const auto valid=[](float v,float lo,float hi){return std::isfinite(v)&&v>=lo&&v<=hi;};
