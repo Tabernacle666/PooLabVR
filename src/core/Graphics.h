@@ -149,6 +149,7 @@ struct AtmosphereSettings {
     // Negative values retain intensity while the effect is off.
     float forestFog{.20f},forestDew{.35f},forestInsects{.40f};
     float forestFogTone{.50f},forestFogContrast{.75f}; // unsigned appearance controls
+    float mossReliefMm{3.5f}; // additional apparent height on source-classified moss, 0 restores prior SPOM
     float barkSpom{1.f}; // live binary switch: original forest PSO when disabled
     float forestBarkSpecular{.20f}; // unsigned multiplier of the complete bark specular lobe
     bool forestAtmosphere{};

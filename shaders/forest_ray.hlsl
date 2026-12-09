@@ -29,6 +29,7 @@ cbuffer ForestRayFrame:register(b0){
     float4 flora,reservedRayPadding;
     uint4 spomNormal,spomHeight,spomHero;
     float4 spomBlend;
+    float4 spomMaterial; // x: source-derived moss displacement amplitude, metres
 #endif
 };
 RaytracingAccelerationStructure forest:register(t0);
@@ -79,14 +80,31 @@ float3 BarkTransport(float3 v,float3 k,float inverseOnePlusCos){
     const float3 first=cross(k,v);
     return v+first+cross(k,first)*inverseOnePlusCos;
 }
+// No dedicated moss mask exists in the scan. A conservative, continuous
+// classifier uses its original linear RGB: green/yellow-green chroma and
+// low blue, excluding neutral lichen and most reddish/brown wood.
+// This is a derived coverage estimate, not a measured moss segmentation.
+float BarkMossCoverage(float3 rgb){
+    const float scale=max(max(rgb.r,rgb.g),max(rgb.b,.015));
+    const float green=(rgb.g-.78*rgb.r)/scale;
+    const float yellowGreen=(rgb.g-rgb.b)/scale;
+    return smoothstep(.015,.22,green)*smoothstep(.24,.60,yellowGreen);
+}
+float BarkMossDepthValue(Texture2D<float> height,Texture2D<float4> pigment,SamplerState sampler,
+    TextureMapping mapping,float2 uv,float heightLod,float colorLod,float depth,float extra){
+    const float2 mapped=MappedUV(mapping,uv);
+    const float cover=BarkMossCoverage(pigment.SampleLevel(sampler,mapped,colorLod).rgb);
+    return depth+height.SampleLevel(sampler,mapped,heightLod)-1.0+extra*cover;
+}
 float2 BarkSpomUV(Surface m,Instance inst,float2 uv,float3 e1,float3 e2,
     float2 u1,float2 u2,float3 crossN,float area2,float uvScale,
-    float3 localSmoothNormal,float3 direction,float t,uint eye,float footprint,float gradient){
+    float3 localSmoothNormal,float3 direction,float t,uint eye,float footprint,float gradient,out float mossOptical){
+    mossOptical=0.0;
     if(area2<=1e-18||inst.transform.z<=1e-6)return uv;
-    uint map=Invalid;float amplitude=0;
+    uint map=Invalid;float amplitude=0;bool mature=false;
     [unroll]for(uint j=0;j<3u;++j){
         if(m.normal==spomNormal[j]&&spomNormal[j]!=Invalid&&spomHeight[j]!=Invalid){
-            map=spomHeight[j];amplitude=j==0u?.045:j==1u?.035:.022;
+            map=spomHeight[j];amplitude=j==0u?.045:j==1u?.035:.022;mature=j==0u;
         }
     }
     if(map==Invalid)return uv;
@@ -126,6 +144,35 @@ float2 BarkSpomUV(Surface m,Instance inst,float2 uv,float3 e1,float3 e2,
     // White denotes high points. March from the reference surface inward;
     // interpolate the crossing instead of snapping to a discrete layer.
     const uint steps=32u;
+    if(mature&&spomMaterial.x>0.0&&m.albedo!=Invalid){
+        // Signed depth: start just outside the original reference plane.
+        // Moss can rise by the requested millimetres; bare bark keeps its
+        // original height field and the same 32 inward layer positions.
+        // The extra height follows the existing proximity/angle fade.
+        const float extra=spomMaterial.x/amplitude;
+        Texture2D<float4> pigment=ResourceDescriptorHeap[NonUniformResourceIndex(m.albedo)];
+        uint cw,ch,cl;pigment.GetDimensions(0,cw,ch,cl);
+        const float colorLod=clamp(log2(max(smoothFootprint*gradient*uvScale*max(cw,ch)*
+            max(abs(m.mapping[0].offsetScale.z),abs(m.mapping[0].offsetScale.w)),1.0)),0.0,float(cl-1));
+        mossOptical=weight*saturate(spomMaterial.x/.0035);
+        float previous=-extra;
+        float previousF=BarkMossDepthValue(height,pigment,sampler,m.mapping[0],
+            uv+shift*previous,lod,colorLod,previous,extra);
+        if(previousF>=0.0)return uv+shift*previous;
+        const uint outerSteps=max(1u,(uint)ceil(extra*float(steps)));
+        [loop]for(uint j=1u;j<=outerSteps+steps;++j){
+            const float depth=j<=outerSteps?lerp(-extra,0.0,float(j)/float(outerSteps)):
+                float(j-outerSteps)/float(steps);
+            const float value=BarkMossDepthValue(height,pigment,sampler,m.mapping[0],
+                uv+shift*depth,lod,colorLod,depth,extra);
+            if(value>=0.0){
+                const float a=saturate(-previousF/max(value-previousF,1e-6));
+                return uv+shift*lerp(previous,depth,a);
+            }
+            previous=depth;previousF=value;
+        }
+        return uv+shift;
+    }
     float previous=0.0;
     float previousF=height.SampleLevel(sampler,MappedUV(m.mapping[0],uv),lod)-1.0;
     if(previousF>=0.0)return uv;
@@ -169,10 +216,11 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
     const bool living=foliage||geo.pad.x!=0;
     if(living&&dot(normal,direction)>0)normal=-normal;
 #ifdef OASIS_FOREST_SPOM
+    float mossOptical=0.0;
     if(shade&&!living&&geo.alphaMask==0&&m.extra.w==15u)
         uv=BarkSpomUV(m,i,uv,e1,e2,u1,u2,crossN,area2,uvScale,
             a.normal*weights.x+b.normal*weights.y+c.normal*weights.z,
-            direction,t,eye,footprint,gradient);
+            direction,t,eye,footprint,gradient,mossOptical);
 #endif
     float roughness=clamp(m.colorRoughness.w,.04,1);
     float4 texel=float4(m.colorRoughness.rgb,m.opacity.x);
@@ -229,8 +277,19 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
     if(shade&&!living&&m.extra.w==15u){
         float luminance=dot(texel.rgb,float3(.2126,.7152,.0722));
         float valley=1.0-smoothstep(.045,.18,luminance);
+#ifdef OASIS_FOREST_SPOM
+        const float scannedRoughness=roughness;
+        const float moss=mossOptical>0.0?mossOptical*BarkMossCoverage(texel.rgb):0.0;
+#endif
         roughness=lerp(max(roughness,.82),min(roughness,.38),valley);
+#ifdef OASIS_FOREST_SPOM
+        // Preserve the scan's own optical response on the classified moss,
+        // rather than applying the generic wet wood luminance heuristic.
+        roughness=lerp(roughness,scannedRoughness,moss);
+        texel.rgb*=lerp(lerp(1.06,.78,valley),1.0,moss);
+#else
         texel.rgb*=lerp(1.06,.78,valley);
+#endif
     }
     texel.rgb*=m.tintGamma.rgb;
     if(m.tintGamma.w!=1)texel.rgb=pow(max(texel.rgb,0),rcp(m.tintGamma.w));

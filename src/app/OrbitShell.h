@@ -67,7 +67,8 @@ inline constexpr Entry forest[]={
     {"EPINETTE",F::SpruceShare,0,100,5,0,Spatial,"PART EPINETTE","SOLDE FEUILLUS","%"},
     {"ROSEE",F::ForestDew,0,100,5,35,Optical,"HUMIDITE","FEUILLES","%"},
     {"BARK SPECULAR",F::ForestBarkSpecular,0,100,5,20,Optical,"REFLET ECORCE","SEC / HUMIDE","%"},
-    {"SPOM",F::BarkSpom,0.f,1.f,1.f,1.f,Optical,"RELIEF ECORCE","ENABLE / DISABLE",""}};
+    {"SPOM",F::BarkSpom,0.f,1.f,1.f,1.f,Optical,"RELIEF ECORCE","ENABLE / DISABLE",""},
+    {"MOUSSE",F::MossRelief,0.f,8.f,.5f,3.5f,Optical,"EPAISSEUR MOUSSE","0 = ORIGINAL / SPOM","MM"}};
 inline constexpr Entry vegetation[]={
     {"DENSITE",F::FruitDensity,0,100,5,100,Spatial,"OCCUPATION TUILE","REGLAGE LIVE","%"},
     {"TAILLE MIN",F::FruitMin,0.1f,1.f,0.05f,0.4f,Spatial,"TAILLE MIN","REGLAGE LIVE","X"},

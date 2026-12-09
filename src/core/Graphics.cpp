@@ -204,6 +204,7 @@ void Graphics::SetAtmosphere(const AtmosphereSettings& settings){
     if(settings.radius<0||settings.density<0||settings.emissionReferencePower<0)Fail("Invalid atmosphere setting");
     for(float value:{settings.forestFog,settings.forestDew,settings.forestInsects})
         if(!std::isfinite(value)||std::abs(value)>1.f)Fail("Invalid forest atmosphere setting");
+    if(!std::isfinite(settings.mossReliefMm)||settings.mossReliefMm<0.f||settings.mossReliefMm>8.f)Fail("Invalid moss relief");
     for(float value:{settings.forestFogTone,settings.forestFogContrast,settings.forestBarkSpecular,settings.barkSpom})
         if(!std::isfinite(value)||value<0.f||value>1.f)Fail("Invalid forest appearance");
     if(!std::isfinite(settings.weatherCycle)||settings.weatherCycle<.25f||settings.weatherCycle>4.f||

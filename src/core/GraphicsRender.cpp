@@ -1092,6 +1092,7 @@ float Halton(uint32_t index,uint32_t base){
                 }
                 std::copy(forestSpomHero.begin(),forestSpomHero.end(),continentalRay.spomHero);
                 std::copy(forestSpomBlend.begin(),forestSpomBlend.end(),continentalRay.spomBlend);
+                continentalRay.spomMaterial[0]=atmosphere.mossReliefMm*.001f;
             }
             continentalForest->PrepareFrame(f.continentalWork,continentalRay);
         }

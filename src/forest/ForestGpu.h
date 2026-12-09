@@ -29,8 +29,9 @@ struct ForestRayFrame {
     float reservedRayPadding[4]{}; // preserve the existing ray constant layout
     uint32_t spomNormal[4]{},spomHeight[4]{},spomHero[4]{};
     float spomBlend[4]{};
+    float spomMaterial[4]{}; // x: moss relief in metres
 };
-static_assert(sizeof(ForestRayFrame)==448);
+static_assert(sizeof(ForestRayFrame)==464);
 struct FrameWork {
     Publication publication;
     ComPtr<ID3D12Resource> feedback;
