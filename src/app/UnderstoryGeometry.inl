@@ -14,7 +14,7 @@ void UFace(Triangles& g,XMFLOAT3 a,XMFLOAT3 b,XMFLOAT3 c,unsigned color){
     for(size_t i=first;i<g.vertices.size();++i)g.vertices[i].uv=UColor(color);
 }
 void UBlade(Triangles& g,XMFLOAT3 base,XMFLOAT3 tip,XMFLOAT3 side,float width,
-            float fold,ULeafShape shape,unsigned color,bool photo=false){
+            float fold,ULeafShape shape,unsigned color,bool photo=false,bool volumetric=true){
     const auto delta=Sub(tip,base);
     if(Length(delta)<1.e-5f||width<1.e-5f)return;
     const auto axis=Unit(delta);
@@ -58,6 +58,50 @@ void UBlade(Triangles& g,XMFLOAT3 base,XMFLOAT3 tip,XMFLOAT3 side,float width,
         return XMFLOAT2{(float(color%4u)+.08f+.84f*u)/4.f,
                         (float(color/4u)+.08f+.84f*v)/4.f};
     };
+    if(volumetric){
+        // Each leaf gets its own roll, twist and droop, as in the broadleaf
+        // sprig. Preserve its botanical outline and original atlas coordinates.
+        const uint32_t seed=uint32_t(std::abs(base.x)*8192.f)^
+            uint32_t(std::abs(base.y)*16384.f)^uint32_t(std::abs(base.z)*32768.f)^
+            (first+1u)*0x9e3779b9u;
+        const float len=Length(delta),roll=(Variation(seed,81)-.5f)*1.25f;
+        const float twist=(Variation(seed,82)-.5f)*.85f;
+        const float droop=len*(.04f+.14f*Variation(seed,83));
+        const float pitch=len*(Variation(seed,84)-.5f)*.25f;
+        const float thickness=std::clamp(width*.12f,.0003f,.0025f);
+        const auto frameUp=[&](float t){
+            const float a=roll+twist*t;
+            return Add(Scale(up,std::cos(a)),Scale(side,-std::sin(a)));
+        };
+        const auto pose=[&](XMFLOAT3 p,float depth){
+            const auto offset=Sub(p,base);
+            const float t=std::clamp(Dot(offset,axis)/len,0.f,1.f);
+            const float a=roll+twist*t;
+            const auto lateral=Add(Scale(side,std::cos(a)),Scale(up,std::sin(a)));
+            const auto normal=frameUp(t);
+            return Add(Add(Lerp(base,tip,t),{0,pitch*t-droop*t*t,0}),
+                       Add(Scale(lateral,Dot(offset,side)),Scale(normal,Dot(offset,up)+depth)));
+        };
+        // Shared perimeter, distinct upper/lower midribs: a closed tapered
+        // shell with real depth. No disconnected back face or alpha card.
+        g.vertices.push_back({pose(mid,thickness*.5f),{},mapped(mid),{}});
+        for(size_t i=0;i<n;++i)
+            g.vertices.push_back({pose(outline[i],0.f),{},mapped(outline[i]),{}});
+        const uint32_t lower=uint32_t(g.vertices.size());
+        g.vertices.push_back({pose(mid,-thickness*.5f),{},mapped(mid),{}});
+        const bool flip=Dot(Cross(Sub(g.vertices[first+1u].position,g.vertices[first].position),
+                                  Sub(g.vertices[first+2u].position,g.vertices[first].position)),frameUp(.48f))<0.f;
+        for(uint32_t i=0;i<uint32_t(n);++i){
+            const uint32_t a=first+1u+i,b=first+1u+(i+1u)%uint32_t(n);
+            if(flip){BotanicalVolumeFace(g,first,b,a);BotanicalVolumeFace(g,lower,a,b);}
+            else{BotanicalVolumeFace(g,first,a,b);BotanicalVolumeFace(g,lower,b,a);}
+        }
+        for(uint32_t i=first;i<=lower;++i){
+            const auto normal=g.vertices[i].normal;
+            g.vertices[i].normal=Length(normal)>1.e-12f?Unit(normal):frameUp(.48f);
+        }
+        return;
+    }
     g.vertices.push_back({mid,up,mapped(mid),{}});
     for(size_t i=0;i<n;++i){
         const auto edge=outline[i];
@@ -90,7 +134,9 @@ void UStem(Triangles& g,XMFLOAT3 a,XMFLOAT3 b,float r0,float r1,unsigned color=7
 void ULeaf(Triangles& g,const Understory::Species& s,XMFLOAT3 base,XMFLOAT3 tip,
            XMFLOAT3 side,float width,unsigned shade,bool photo=false){
     if(s.leaf!=ULeafShape::Compound){
-        UBlade(g,base,tip,side,width,width*.20f,s.leaf,shade,photo);return;
+        // The creator excluded blueberry (both Vaccinium shrub species).
+        const bool blueberry=s.family==UFamily::Shrub&&s.accent==UAccent::BlueFruit;
+        UBlade(g,base,tip,side,width,width*.20f,s.leaf,shade,photo,!blueberry);return;
     }
     const auto axis=Unit(Sub(tip,base));side=Transport(side,axis);
     const float len=Length(Sub(tip,base));
@@ -283,8 +329,12 @@ void UGrass(Triangles& g,const Understory::Species& s,XMFLOAT3 root,float h,uint
         const float spread=h*s.spread*(.27f+.27f*Variation(seed,b,3));
         const auto p=Add(root,Add(Scale(radial,spread*.25f),{0,bh*.64f,0}));
         const auto q=Add(root,Add(Scale(radial,spread),{0,bh*.72f,0}));
-        UBlade(g,root,p,side,s.leafWidth,.002f,ULeafShape::Lance,s.green);
-        UBlade(g,p,q,side,s.leafWidth*.85f,.003f,ULeafShape::Lance,s.green);
+        const float width=s.leafWidth*BotanicalGrassWidth(seed,b);
+        const float twist=(Variation(seed,b,89)-.5f)*.9f;
+        const auto axis=Unit(Sub(q,root));
+        const auto twisted=Add(Scale(side,std::cos(twist)),Scale(Cross(axis,side),std::sin(twist)));
+        BotanicalGrassVolume(g,root,p,q,side,twisted,width,width*.85f,
+                              std::min(.0025f,width*.40f),UColor(s.green));
         if(b%3u==0u){
             const auto end=Add(p,{.04f,h*.22f,0});
             UStem(g,p,end,.003f,.001f);UBlossom(g,s,end,h,seed^b);
@@ -409,7 +459,9 @@ std::array<WorldObject,Understory::ModelCount> BuildUnderstorySources(SceneData&
             materials[kind]=material;
         }
         const auto key=BotanicalBake::Key(L"botanical-understory-geometry",
-            std::string(singlePlant?"understory-single-v1/":"understory-v3/")+definition.name+"/"+std::to_string(model%Understory::Variants)+"/"+std::to_string(BotanicalBake::MeshRevision)+"/"+
+            std::string(definition.family==UFamily::Shrub&&definition.accent==UAccent::BlueFruit?
+                (singlePlant?"understory-single-v1/":"understory-v3/"):
+                (singlePlant?"understory-single-volume-v2/":"understory-volume-v4/"))+definition.name+"/"+std::to_string(model%Understory::Variants)+"/"+std::to_string(BotanicalBake::MeshRevision)+"/"+
             std::to_string(sizeof(Vertex))+"/"+std::to_string(sizeof(MeshRange))+"/"+std::to_string(sizeof(Meshlet)));
         MeshData mesh;bool hit=false;
         if(!key.empty()){
@@ -671,12 +723,12 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
                 const float a=Tau*Variation(seed,k,3);
                 const auto radial=Radial(a),side=Radial(a+Pi*.5f);
                 const float h=.80f+.25f*Variation(seed,k,4),lean=.11f+.29f*Variation(seed,k,5);
-                const float width=.85f*.85f*(.010f+.012f*Variation(seed,k,6));
+                const float width=.85f*.85f*(.010f+.012f*Variation(seed,k,6))*BotanicalGrassWidth(seed,k);
                 const auto base=Add(root,Scale(radial,.04f*Variation(seed,k,7)));
                 const auto mid=Add(base,Add(Scale(radial,lean*.30f),{0,h*.58f,0}));
                 const auto tip=Add(base,Add(Scale(radial,lean),{0,h,0}));
-                // A slight seeded twist of the source blade, baked once.
-                // Keep the pointed tip and the original triangle budget.
+                // Seeded twist and a closed triangular section, baked once.
+                // Keep the root, height, lean, count and pointed tip.
                 const auto axis=Unit(Sub(tip,base));
                 const auto twistedSide=[&](float angle){
                     const float c=std::cos(angle),s=std::sin(angle);
@@ -686,22 +738,11 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
                 const float twist=(2.f*Variation(seed,k,12)-1.f)*.65f;
                 const auto sideBase=twistedSide((2.f*Variation(seed,k,13)-1.f)*.16f);
                 const auto sideMid=twistedSide(twist);
-                const auto v0=Add(base,Scale(sideBase,-width));
-                const auto v1=Add(base,Scale(sideBase,width));
-                const auto v2=Add(mid,Scale(sideMid,width*.60f));
-                const auto v3=Add(mid,Scale(sideMid,-width*.60f));
-                const auto n0=Cross(Sub(v1,v0),Sub(v2,v0));
-                const auto n1=Cross(Sub(v2,v0),Sub(v3,v0));
-                const auto n2=Cross(Sub(v2,v3),Sub(tip,v3));
-                const uint32_t j=uint32_t(grass.vertices.size());
                 // Preserve the stable continuous pigment coordinate per blade.
                 const XMFLOAT2 pigment{(.5f+255.f*Variation(seed,k,8))/256.f,.5f};
-                grass.vertices.push_back({v0,Unit(Add(n0,n1)),pigment,{}});
-                grass.vertices.push_back({v1,Unit(n0),pigment,{}});
-                grass.vertices.push_back({v2,Unit(Add(Add(n0,n1),n2)),pigment,{}});
-                grass.vertices.push_back({v3,Unit(Add(n1,n2)),pigment,{}});
-                grass.vertices.push_back({tip,Unit(n2),pigment,{}});
-                grass.indices.insert(grass.indices.end(),{j,j+1,j+2,j,j+2,j+3,j+3,j+2,j+4});
+                const float thickness=std::clamp(width*.42f,.0007f,.0025f);
+                BotanicalGrassVolume(grass,base,mid,tip,sideBase,sideMid,
+                                      width,width*.60f,thickness,pigment);
             }
         }
         // Two continuous sRGB intervals of botanical greens, joined at

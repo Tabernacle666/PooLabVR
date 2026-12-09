@@ -1283,12 +1283,66 @@ void FloorTriangle(Triangles& g,XMFLOAT3 a,XMFLOAT3 b,XMFLOAT3 c){
     g.vertices.push_back({c,n,{.5f,1},{}});
     g.indices.insert(g.indices.end(),{i,i+1u,i+2u});
 }
+// Deterministic truncated normal, centred on 40% of the previous grass width.
+float BotanicalGrassWidth(uint32_t seed,unsigned blade){
+    for(unsigned attempt=0;attempt<8u;++attempt){
+        const float u=std::max(1.e-6f,Variation(seed,blade,210u+2u*attempt));
+        const float v=Variation(seed,blade,211u+2u*attempt);
+        const float w=.40f+.07f*std::sqrt(-2.f*std::log(u))*std::cos(Tau*v);
+        if(w>=.20f&&w<=.60f)return w;
+    }
+    return .40f;
+}
+// Accumulate area-weighted smooth normals on an indexed, genuinely closed mesh.
+void BotanicalVolumeFace(Triangles& g,uint32_t a,uint32_t b,uint32_t c){
+    const auto n=Cross(Sub(g.vertices[b].position,g.vertices[a].position),
+                       Sub(g.vertices[c].position,g.vertices[a].position));
+    g.indices.insert(g.indices.end(),{a,b,c});
+    for(const auto i:{a,b,c})g.vertices[i].normal=Add(g.vertices[i].normal,n);
+}
+// Two triangular sections and a pointed tip: ten triangles, no billboard.
+// The ridge has metric thickness rather than a second crossed flat card.
+void BotanicalGrassVolume(Triangles& g,XMFLOAT3 base,XMFLOAT3 mid,XMFLOAT3 tip,
+                          XMFLOAT3 sideBase,XMFLOAT3 sideMid,float widthBase,float widthMid,
+                          float thickness,XMFLOAT2 uv){
+    const auto tangent0=Unit(Sub(mid,base)),tangent1=Unit(Sub(tip,base));
+    sideBase=Transport(sideBase,tangent0);sideMid=Transport(sideMid,tangent1);
+    const auto up0=Unit(Cross(sideBase,tangent0)),up1=Unit(Cross(sideMid,tangent1));
+    const uint32_t first=uint32_t(g.vertices.size());
+    const auto section=[&](XMFLOAT3 center,XMFLOAT3 side,XMFLOAT3 up,float width,float depth){
+        g.vertices.push_back({Add(center,Scale(side,-width)),{},uv,{}});
+        g.vertices.push_back({Add(center,Scale(side,width)),{},uv,{}});
+        g.vertices.push_back({Add(center,Scale(up,depth)),{},uv,{}});
+    };
+    section(base,sideBase,up0,widthBase,thickness);
+    section(mid,sideMid,up1,widthMid,thickness*.68f);
+    g.vertices.push_back({tip,{},uv,{}});
+    const bool reverse=Dot(Cross(Sub(g.vertices[first+1u].position,g.vertices[first].position),
+                                 Sub(g.vertices[first+2u].position,g.vertices[first].position)),tangent0)<0.f;
+    const auto face=[&](uint32_t a,uint32_t b,uint32_t c){
+        if(reverse)BotanicalVolumeFace(g,first+a,first+c,first+b);
+        else BotanicalVolumeFace(g,first+a,first+b,first+c);
+    };
+    face(0u,2u,1u);
+    for(unsigned k=0;k<3u;++k){
+        const unsigned j=(k+1u)%3u;
+        face(k,j,j+3u);face(k,j+3u,k+3u);face(k+3u,j+3u,6u);
+    }
+    for(unsigned k=0;k<7u;++k)g.vertices[first+k].normal=Unit(g.vertices[first+k].normal);
+}
 void FloorLeaf(Triangles& g,XMFLOAT3 root,XMFLOAT3 tip,XMFLOAT3 side,float width,float fold){
-    const auto center=Lerp(root,tip,.46f);
-    const auto left=Add(center,Scale(side,-width)),right=Add(center,Scale(side,width));
-    const auto ridge=Add(center,{0,fold,0});
-    FloorTriangle(g,root,left,ridge);FloorTriangle(g,root,ridge,right);
-    FloorTriangle(g,ridge,left,tip);FloorTriangle(g,ridge,tip,right);
+    const auto delta=Sub(tip,root);const float len=Length(delta);
+    if(len<1.e-5f)return;
+    const auto axis=Unit(delta);side=Transport(side,axis);
+    const uint32_t seed=uint32_t(g.vertices.size())*0x9e3779b9u;
+    const auto up=Unit(Cross(side,axis));
+    const float roll=(Variation(seed,91)-.5f)*1.1f;
+    const auto tilted=Add(Scale(side,std::cos(roll)),Scale(up,std::sin(roll)));
+    const auto end=Add(tip,{0,-len*(.04f+.12f*Variation(seed,92)),0});
+    const auto mid=Lerp(root,end,.46f);
+    BotanicalGrassVolume(g,root,mid,end,side,tilted,
+                          std::max(.0002f,width*.08f),width,
+                          std::max(.0004f,fold*.55f),{.5f,.5f});
 }
 void FloorGrass(Triangles& g,XMFLOAT3 root,uint32_t seed,bool moss){
     const unsigned blades=moss?13u:11u;
@@ -1299,12 +1353,12 @@ void FloorGrass(Triangles& g,XMFLOAT3 root,uint32_t seed,bool moss){
         const float lean=moss?.11f+.10f*Variation(seed,i,2):.12f+.23f*Variation(seed,i,2);
         const auto tip=Add(Add(root,Scale(radial,lean)),{0,h*.73f,0});
         const auto bend=Add(Add(root,Scale(radial,lean*.30f)),{0,h*.80f,0});
-        const float w=moss?.023f:.014f+.014f*Variation(seed,i,3);
-        const auto l=Add(bend,Scale(side,-w)),rr=Add(bend,Scale(side,w));
-        FloorTriangle(g,Add(root,Scale(side,-w*.45f)),l,bend);
-        FloorTriangle(g,Add(root,Scale(side,-w*.45f)),bend,Add(root,Scale(side,w*.45f)));
-        FloorTriangle(g,Add(root,Scale(side,w*.45f)),bend,rr);
-        FloorTriangle(g,l,tip,bend);FloorTriangle(g,bend,tip,rr);
+        const float w=moss?.023f:(.014f+.014f*Variation(seed,i,3))*BotanicalGrassWidth(seed,i);
+        const float roll=(Variation(seed,i,18)-.5f)*.85f;
+        const auto axis=Unit(Sub(tip,root));
+        const auto twisted=Add(Scale(side,std::cos(roll)),Scale(Cross(axis,side),std::sin(roll)));
+        BotanicalGrassVolume(g,root,bend,tip,side,twisted,w*.45f,w,
+                              moss?.001f:std::min(.0025f,w*.40f),{.5f,.5f});
     }
 }
 void FloorFern(Triangles& g,XMFLOAT3 root,uint32_t seed){
@@ -1322,7 +1376,8 @@ void FloorFern(Triangles& g,XMFLOAT3 root,uint32_t seed){
                 FloorLeaf(g,origin,end,radial,reach*.32f,.007f);
             }
             const auto next=stem(t+.105f);
-            FloorTriangle(g,Add(origin,Scale(side,-.004f)),Add(origin,Scale(side,.004f)),next);
+            BotanicalGrassVolume(g,origin,Lerp(origin,next,.5f),next,side,side,
+                                  .004f,.003f,.002f,{.5f,.5f});
         }
         FloorLeaf(g,stem(.84f),stem(1.f),side,.018f,.004f);
     }
@@ -1333,7 +1388,8 @@ void FloorShrub(Triangles& g,XMFLOAT3 root,uint32_t seed){
         const float a=Tau*(float(i)/5.f+Variation(seed,i,4)*.19f);
         const XMFLOAT3 radial{std::cos(a),0,std::sin(a)},side{-radial.z,0,radial.x};
         const auto tip=Add(Add(root,Scale(radial,h*.55f)),{0,h,0});
-        FloorTriangle(g,Add(root,Scale(side,-.008f)),Add(root,Scale(side,.008f)),tip);
+        BotanicalGrassVolume(g,root,Lerp(root,tip,.5f),tip,side,side,
+                              .008f,.004f,.004f,{.5f,.5f});
         for(unsigned k=0;k<4u;++k){
             const auto base=Lerp(root,tip,.29f+.18f*k);
             const float sign=k%2u?1.f:-1.f;
@@ -1699,7 +1755,7 @@ std::array<WorldObject,9> BuildForestFloorSources(SceneData& scene){
     const std::array<const char*,5> names{{"Forest floor grasses","Forest floor ferns","Forest floor shrubs","Forest floor moss","Forest floor deadwood"}};
     const std::array<const char*,5> ids{{"plant.grass","plant.leaf_living","plant.leaf_living","plant.moss","plant.deadwood"}};
     for(unsigned model=0;model<models.size();++model){
-        const auto key=BotanicalBake::Key(L"botanical-floor-geometry",std::string(model==8u?"floor-v1/":"floor-v3/")+std::to_string(model)+"/"+
+        const auto key=BotanicalBake::Key(L"botanical-floor-geometry",std::string(model==8u?"floor-v1/":"floor-volume-v4/")+std::to_string(model)+"/"+
             std::to_string(BotanicalBake::MeshRevision)+"/"+std::to_string(sizeof(Vertex))+"/"+std::to_string(sizeof(MeshRange))+"/"+std::to_string(sizeof(Meshlet)));
         MeshData mesh;
         bool hit=false;
