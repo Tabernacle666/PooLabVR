@@ -15,10 +15,8 @@ CMakeUserPresets.json
 /logs/
 *.log
 /diagnostics/*
-!/diagnostics/sessions/
-/diagnostics/sessions/*/*
-!/diagnostics/sessions/*/*.log
-!/diagnostics/sessions/*/session.json
+!/diagnostics/CHOKEPOINT.md
+!/diagnostics/CHOKEPOINT_VARIANTS.md
 
 # Python and local generators
 /.venv/
