@@ -184,19 +184,22 @@ void AddInteractiveGrass(Catalog& data,const SceneData& scene){
     const uint32_t sourceEnd=U(data.clusters.size());
     data.grassInteractiveFirst=sourceEnd;
     const uint32_t firstV=U(data.vertices.size()),firstI=U(data.indices.size());
+    data.grassTuftPoseDisplacement.resize(Grass::TuftCount);
     std::array<std::vector<Vertex>,Grass::States> poses;
     poses[0]=mesh.vertices;
     for(unsigned state=1;state<Grass::States;++state){
         auto& pose=poses[state];pose=mesh.vertices;
-        const float dx=state==1?1.f:state==2?-1.f:0.f,dz=state==3?1.f:state==4?-1.f:0.f;
+        const auto axis=Grass::Axes[state];const float dx=axis.x,dz=axis.z;
         for(uint32_t start=0;start<mesh.vertices.size();start+=7){
             const auto& a=mesh.vertices[start].position;const auto& d=mesh.vertices[start+1].position;
             const float rx=(a[0]+d[0])*.5f,ry=(a[1]+d[1])*.5f,rz=(a[2]+d[2])*.5f;
-            float angle=1.2217304764f;
+            // Use the authored blade's own geometry to find the maximum
+            // lean above the ground, not a fixed 70-degree pitch.
+            float angle=3.1415926536f;
             for(unsigned j=3;j<7;++j){
                 const auto& p=mesh.vertices[start+j].position;
                 const float along=(p[0]-rx)*dx+(p[2]-rz)*dz;
-                if(along>0.f)angle=std::min(angle,std::max(0.f,std::atan2(p[1]-ry,along)-.035f));
+                angle=std::min(angle,std::max(0.f,std::atan2(p[1]-ry,along)-.035f));
             }
             const float sn=std::sin(angle),cs=std::cos(angle);
             const auto rotate=[&](float* p,float x,float y,float z){
@@ -208,12 +211,36 @@ void AddInteractiveGrass(Catalog& data,const SceneData& scene){
                 rotate(v.position,v.position[0]-rx,v.position[1]-ry,v.position[2]-rz);
                 v.position[0]+=rx;v.position[1]+=ry;v.position[2]+=rz;
                 rotate(v.normal,v.normal[0],v.normal[1],v.normal[2]);
+                const auto& original=mesh.vertices[start+j].position;
+                const float ex=v.position[0]-original[0],ey=v.position[1]-original[1],ez=v.position[2]-original[2];
+                auto& envelope=data.grassTuftPoseDisplacement[(start+j)/V][state];
+                envelope=std::max(envelope,std::sqrt(ex*ex+ey*ey+ez*ez));
             }
         }
     }
+    // Preserve affected owners through the original refinement ancestry.
+    data.grassTuftGroups.resize(Grass::TuftCount);
+    std::vector<std::vector<uint16_t>> ownersByGroup(data.grassSourceGroupCount);
+    for(uint32_t g=data.grassSourceFirstGroup;g<data.grassSourceFirstGroup+data.grassSourceGroupCount;++g){
+        const auto& group=data.groups[g];auto& owners=ownersByGroup[g-data.grassSourceFirstGroup];
+        for(uint32_t j=0;j<group.clusterCount;++j){
+            const auto& c=data.clusters[group.firstCluster+j];
+            for(uint32_t v=0;v<c.vertexCount;++v)
+                owners.push_back(uint16_t(data.grassProvenance.at(c.firstVertex+v-data.grassSourceFirstVertex)/V));
+            if(c.refinedGroup!=Invalid){
+                Check(c.refinedGroup>=data.grassSourceFirstGroup&&c.refinedGroup<g,"grass ancestry order");
+                const auto& child=ownersByGroup[c.refinedGroup-data.grassSourceFirstGroup];
+                owners.insert(owners.end(),child.begin(),child.end());
+            }
+        }
+        std::sort(owners.begin(),owners.end());owners.erase(std::unique(owners.begin(),owners.end()),owners.end());
+        for(auto owner:owners)data.grassTuftGroups.at(owner).push_back(g-data.grassSourceFirstGroup);
+    }
     constexpr unsigned GroupSize=128;
     std::map<std::vector<uint32_t>,uint32_t> cache;
+    uint32_t origin=Invalid;
     const auto emit=[&](const std::vector<uint32_t>& triangles,const Grass::CutFragment& fragment,unsigned code){
+        Check(origin!=Invalid,"grass fragment origin");
         std::array<unsigned,3> states{};
         for(unsigned j=0;j<fragment.count;++j){states[j]=code%Grass::States;code/=Grass::States;}
         std::vector<uint32_t> key;key.reserve(triangles.size());
@@ -224,11 +251,13 @@ void AddInteractiveGrass(Catalog& data,const SceneData& scene){
             key.push_back(v*Grass::States+states[j]);
         }
         if(const auto it=cache.find(key);it!=cache.end())return it->second;
-        if(data.groups.size()==geo.firstGroup||data.groups.back().clusterCount==GroupSize){
-            Group g{};g.firstCluster=U(data.clusters.size());g.error=std::numeric_limits<float>::max();
-            data.groups.push_back(g);
+        if(data.grassAuxiliaryOrigins.empty()||data.grassAuxiliaryOrigins.back()!=origin||data.groups.back().clusterCount==GroupSize){
+            Group g{};g.firstCluster=U(data.clusters.size());
+            g.depth=data.groups[origin].depth;g.error=data.groups[origin].error;
+            data.groups.push_back(g);data.grassAuxiliaryOrigins.push_back(origin);
         }
         Cluster c{};c.group=U(data.groups.size()-1);c.firstVertex=U(data.vertices.size());c.firstIndex=U(data.indices.size());
+        c.pad[0]=origin+1; // original group for the ordinary ray-hit feedback
         std::vector<uint32_t> local;
         for(auto k:key){
             auto it=std::find(local.begin(),local.end(),k);
@@ -251,6 +280,9 @@ void AddInteractiveGrass(Catalog& data,const SceneData& scene){
     data.grassRecipes.reserve(sourceEnd-data.grassSourceFirst);
     for(uint32_t id=data.grassSourceFirst;id<sourceEnd;++id){
         const auto c=data.clusters[id];
+        // Share exact recipes within a DAG group, keeping an unambiguous
+        // source group for residency dependency and hit feedback.
+        if(origin!=c.group){cache.clear();origin=c.group;}
         Grass::CutCluster recipe;recipe.upright=id;
         using Owners=std::array<uint16_t,3>;
         std::map<Owners,std::vector<std::array<uint32_t,3>>> fragments;

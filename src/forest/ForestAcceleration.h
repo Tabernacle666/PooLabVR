@@ -62,20 +62,26 @@ ComPtr<ID3D12Resource> RecordClasRelease(ID3D12Device*,ID3D12GraphicsCommandList
 ComPtr<ID3D12Resource> RecordSharedBlas(ID3D12Device5*,ID3D12GraphicsCommandList4*,
     const Variant&,ID3D12Resource* clasAddresses,ID3D12Resource* refs,
     ID3D12Resource* storage,ID3D12Resource* scratch,ID3D12Resource* addresses,
-    ID3D12Resource* sizes,uint32_t variantIndex,uint32_t sizeIndex=Invalid,uint32_t addressStride=8);
+    ID3D12Resource* sizes,uint32_t variantIndex);
 // Reserved, non-relocating arena. Map backing on the SAME producer queue
 // before recording any writes into it. Caller owns queue fences and leases.
-class SparseClasArena {
+class SparseGpuArena {
     ComPtr<ID3D12Resource> resource_;
     std::vector<ComPtr<ID3D12Heap>> heaps_;
-    uint64_t units_{},backedBytes_{};
+    uint64_t backedBytes_{};
     uint32_t tiles_{};
+public:
+    void Init(ID3D12Device*,uint64_t bytes,D3D12_RESOURCE_STATES,D3D12_RESOURCE_FLAGS);
+    void EnsureBytes(ID3D12Device*,ID3D12CommandQueue*,uint64_t bytes);
+    ID3D12Resource* Resource()const{return resource_.Get();}
+    D3D12_GPU_VIRTUAL_ADDRESS Address()const{return resource_->GetGPUVirtualAddress();}
+    uint64_t BackedBytes()const{return backedBytes_;}
+};
+class SparseClasArena : public SparseGpuArena {
+    uint64_t units_{};
 public:
     void Init(ID3D12Device*,uint64_t units);
     uint32_t EnsureBacking(ID3D12Device*,ID3D12CommandQueue*,uint32_t highWater,
         std::span<const Residency::Transfer>,const AccelerationPlan&);
-    ID3D12Resource* Resource()const{return resource_.Get();}
-    D3D12_GPU_VIRTUAL_ADDRESS Address()const{return resource_->GetGPUVirtualAddress();}
-    uint64_t BackedBytes()const{return backedBytes_;}
 };
 }

@@ -19,6 +19,11 @@ struct Catalog {
     uint32_t grassSourceFirst=Invalid,grassSourceFirstGroup=Invalid,grassSourceGroupCount{},grassSourceFirstVertex=Invalid;
     std::vector<uint32_t> grassProvenance; // source vertex IDs, bake-only
     std::vector<Grass::CutCluster> grassRecipes;
+    // One source DAG owner for each auxiliary group; not a new render route.
+    // Auxiliary groups occupy the final contiguous catalogue range.
+    std::vector<uint32_t> grassAuxiliaryOrigins;
+    std::vector<std::array<float,Grass::States>> grassTuftPoseDisplacement;
+    std::vector<std::vector<uint32_t>> grassTuftGroups;
 };
 Catalog BuildCatalog(const SceneData&);
 }

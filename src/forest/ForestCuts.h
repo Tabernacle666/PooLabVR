@@ -33,7 +33,8 @@ std::vector<uint32_t> BuildHitLinks(const Catalog&);
 // Caller ensures that residency publication and retirement fences are complete.
 struct HitFeedback {uint32_t hitGroups{},eligibleGroups{};bool cutChanged{};};
 HitFeedback ApplyFeedback(const Cuts&,Residency&,std::span<const uint32_t> speciesDemand,
-    std::span<const uint32_t> groupDemand,std::span<const uint32_t> hits,std::vector<uint32_t>& hitCut);
+    std::span<const uint32_t> groupDemand,std::span<const uint32_t> hits,std::vector<uint32_t>& hitCut,
+    std::span<const uint32_t> liveInteractiveGroups={});
 struct Population {
     float groundY{};
     uint32_t treesPerCell=1;

@@ -33,8 +33,9 @@ class VehicleGrassContact {
                 };
                 auto& bits=states_[id];
                 const auto from=local(a.center),to=local(b.center);
+                const Forest::Grass::Point heading{c*b.heading.x-s*b.heading.z,s*b.heading.x+c*b.heading.z};
                 roots_.Sweep(from,to,r/stand->scale,bits,[&](unsigned tuft){
-                    if(!hit(id,uint16_t(tuft),Forest::Grass::Direction(from,to)))bits.reset(tuft);
+                    if(!hit(id,uint16_t(tuft),Forest::Grass::Direction(from,to,heading)))bits.reset(tuft);
                 });
                 if(bits.none())states_.erase(id);
             }
@@ -52,8 +53,9 @@ public:
             const auto& b=wheels[i];
             if(!b.touching||!std::isfinite(b.center.x)||!std::isfinite(b.center.z)||
                !std::isfinite(b.halfWidth)||b.halfWidth<=0.f){previous_[i].reset();continue;}
-            const auto a=previous_[i].value_or(b);
-            if(!previous_[i]||a.center.x!=b.center.x||a.center.z!=b.center.z)Sweep(territory,a,b,hit);
+            const bool continuous=previous_[i]&&previous_[i]->relocation==b.relocation;
+            const auto a=continuous?*previous_[i]:b;
+            if(!continuous||a.center.x!=b.center.x||a.center.z!=b.center.z)Sweep(territory,a,b,hit);
             previous_[i]=b;
         }
     }

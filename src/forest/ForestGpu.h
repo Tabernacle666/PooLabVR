@@ -3,12 +3,13 @@
 #include <functional>
 #include <array>
 #include <memory>
+#include <map>
 namespace OASIS::Forest {
 using ShaderLoader=std::function<std::vector<std::byte>(const wchar_t*)>;
 // Submission-owned allocations. Reclaim only after the fence of the
 // submission containing the new PTLAS and its consumers has completed.
 struct Publication {
-    std::vector<ComPtr<ID3D12Resource>> uploads,retiredBlas;
+    std::vector<ComPtr<ID3D12Resource>> uploads,retiredBlas,retiredGrass;
     bool forceClassification{};
 };
 struct ComputePasses {
@@ -49,15 +50,35 @@ class GpuForest {
     PartitionedPopulation population_;
     std::shared_ptr<const Population> source_;
     std::vector<uint32_t> dirtyPoses_,dirtyGrass_;
-    struct GrassStand {uint32_t id{},slot{},desired{},current=Invalid;ComPtr<ID3D12Resource> blas;};
+    struct GrassBlas {
+        std::vector<uint32_t> refs;
+        ComPtr<ID3D12Resource> storage;
+    };
+    struct GrassStand {
+        uint32_t id{},slot{},desired{},current=Invalid,version{},publishedVersion{};
+        bool waiting{};
+        uint32_t affectedVersion=Invalid;
+        std::vector<uint32_t> activeGroups,wantedGroups,affected;
+        std::shared_ptr<GrassBlas> blas;
+    };
     std::vector<GrassStand> grassStands_;
     std::unordered_map<uint32_t,uint32_t> grassRows_;
-    ComPtr<ID3D12Resource> grassOverrides_,grassSizes_,grassRefs_,grassScratch_,grassDemand_;
+    std::map<std::vector<uint32_t>,std::weak_ptr<GrassBlas>> grassCache_;
+    std::multimap<uint64_t,ComPtr<ID3D12Resource>> grassFree_;
+    std::vector<uint32_t> grassGroupUse_;
+    ComPtr<ID3D12Resource> grassOverrides_,grassSizes_,grassRefs_,grassScratch_,grassDemand_,grassDestinations_;
+    SparseGpuArena grassAffectedArena_;
+    uint32_t GrassAffectedStride()const{return 1u+(catalog_.grassSourceGroupCount+31u)/32u;}
+    void MarkGrassAffected(GrassStand&,uint16_t,uint8_t);
+    ComputePasses grassGather_;
+    void SetGrassGroups(std::vector<uint32_t>&,std::vector<uint32_t>);
+    void RecordGrassBatch(ID3D12GraphicsCommandList4*,Publication&,std::span<const std::shared_ptr<GrassBlas>>);
     uint32_t RegisterGrassStand(uint32_t id);
-    void PublishGrass(ID3D12GraphicsCommandList4*,Publication&);
+    void PublishGrass(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,Publication&);
     AccelerationPlan acceleration_;
     PtlasPlan ptlas_;
     SparseClasArena arena_;
+    SparseGpuArena vertexArena_,indexArena_;
     std::vector<uint32_t> hitCut_;
     std::vector<std::array<uint32_t,4>> publishedBlasMetadata_;
     std::vector<uint8_t> loaded_;

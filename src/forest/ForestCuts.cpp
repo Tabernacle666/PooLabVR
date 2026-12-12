@@ -143,7 +143,7 @@ void MarkBlasRequests(const Cuts& cuts,std::span<uint32_t> requests,std::span<co
         const auto& sp=cuts.models[model];if(!demand[model])continue;
         const uint32_t desired=demand[model]-1;
         Check(desired>=sp.first&&desired<sp.first+sp.count,"forest BLAS GPU demand");
-        for(uint32_t i=sp.first;i<=desired;++i)for(auto g:cuts.variants[i].groups)requests[g]=1;
+        for(uint32_t i=sp.first;i<=desired;++i)for(auto g:cuts.variants[i].groups)requests[g]|=1u;
     }
 }
 std::vector<uint32_t> BuildHitLinks(const Catalog& catalog){
@@ -165,7 +165,8 @@ std::vector<uint32_t> BuildHitLinks(const Catalog& catalog){
     return links;
 }
 HitFeedback ApplyFeedback(const Cuts& cuts,Residency& residency,std::span<const uint32_t> speciesDemand,
-    std::span<const uint32_t> groupDemand,std::span<const uint32_t> hits,std::vector<uint32_t>& hitCut){
+    std::span<const uint32_t> groupDemand,std::span<const uint32_t> hits,std::vector<uint32_t>& hitCut,
+    std::span<const uint32_t> liveInteractiveGroups){
     Check(groupDemand.size()==residency.Table().size()&&hits.size()==groupDemand.size(),"forest GPU feedback range");
     std::vector<uint32_t> requests(groupDemand.begin(),groupDemand.end());
     MarkBlasRequests(cuts,requests,speciesDemand);
@@ -177,6 +178,16 @@ HitFeedback ApplyFeedback(const Cuts& cuts,Residency& residency,std::span<const 
     residency.CompleteDemand(requests);
     feedback.cutChanged=hitCut!=requests;
     hitCut=requests;
+    // Keep precisely the live/pending interactive references alive. Also
+    // prefetch state alternatives for the source groups MG2 has requested,
+    // so a first tire hit need not start admission from an empty palette.
+    Check(liveInteractiveGroups.empty()||liveInteractiveGroups.size()==requests.size(),"interactive residency demand size");
+    for(uint32_t g=0;g<requests.size();++g){
+        const auto source=residency.AuxiliaryOrigin(g);
+        if(source!=Invalid&&hitCut[source])requests[g]=1;
+        if(!liveInteractiveGroups.empty()&&liveInteractiveGroups[g])requests[g]=1;
+    }
+    residency.CompleteDemand(requests);
     residency.Advance(requests);
     return feedback;
 }

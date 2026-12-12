@@ -9,6 +9,8 @@
 #include <unordered_map>
 #include <span>
 #include <stdexcept>
+#include <limits>
+#include <bit>
 
 namespace OASIS::Forest::Grass {
 inline constexpr unsigned TuftCount=9600u,BladesPerTuft=5u;
@@ -23,12 +25,24 @@ inline float Variation(uint32_t seed,int a){return Random(seed^uint32_t(a+1)*0x9
 inline Point Root(unsigned i){const auto seed=Seed(i);return {CellSize*(Variation(seed,1)-.5f),CellSize*(Variation(seed,2)-.5f)};}
 using Crushed=std::bitset<TuftCount>;
 using Directions=std::unordered_map<uint16_t,uint8_t>;
-inline constexpr unsigned Aggregate=4,AggregateCount=TuftCount/Aggregate,States=5;
+inline constexpr unsigned Aggregate=4,AggregateCount=TuftCount/Aggregate,States=9;
 static_assert(TuftCount%Aggregate==0);
-// All states use the same rooted mesh. 0 is upright; 1..4 are +X,-X,+Z,-Z.
-inline uint8_t Direction(Point a,Point b){
-    const float x=b.x-a.x,z=b.z-a.z;
-    return std::abs(x)>std::abs(z)?uint8_t(x>=0?1:2):uint8_t(z>=0?3:4);
+// Stable eight-direction states; nearest direction to the real wheel path.
+// A stationary landing uses the actual wheel heading instead of a fake sweep.
+inline constexpr std::array<Point,States> Axes{{
+    {0,0},{1,0},{-1,0},{0,1},{0,-1},
+    {.7071067812f,.7071067812f},{-.7071067812f,.7071067812f},
+    {.7071067812f,-.7071067812f},{-.7071067812f,-.7071067812f}
+}};
+inline uint8_t Direction(Point a,Point b,Point heading={0,1}){
+    float x=b.x-a.x,z=b.z-a.z;
+    if(x==0&&z==0){x=heading.x;z=heading.z;}
+    uint8_t best=1;float score=-std::numeric_limits<float>::infinity();
+    for(uint8_t s=1;s<States;++s){
+        const auto p=Axes[s];const float dot=x*p.x+z*p.z;
+        if(dot>score){score=dot;best=s;}
+    }
+    return best;
 }
 inline std::array<uint16_t,TuftCount> SpatialOrder(){
     std::array<uint16_t,TuftCount> order{};std::iota(order.begin(),order.end(),uint16_t(0));
@@ -59,6 +73,17 @@ inline std::vector<uint32_t> References(const std::array<uint16_t,TuftCount>& or
         }
     }
     return refs;
+}
+// Per edited stand: word zero is the maximum displacement of the actual
+// touched poses; following words identify their source DAG ancestor groups.
+inline void MarkAffected(std::span<uint32_t> words,std::span<const uint32_t> groups,float displacement){
+    if(words.empty()||!std::isfinite(displacement)||displacement<0)throw std::runtime_error("grass pose envelope");
+    words[0]=std::bit_cast<uint32_t>(std::max(std::bit_cast<float>(words[0]),displacement));
+    for(auto g:groups){
+        const size_t index=1u+size_t(g/32u);
+        if(index>=words.size())throw std::runtime_error("grass affected group range");
+        words[index]|=1u<<(g%32u);
+    }
 }
 // Preserve CLOD triangles and botanical owner identities across every cut.
 // A triangle can have up to three owners after simplification.

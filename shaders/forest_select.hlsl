@@ -24,6 +24,7 @@ StructuredBuffer<Instance> instances : register(t2);
 StructuredBuffer<uint4> blasCache : register(t3);
 StructuredBuffer<uint> dispatchShape : register(t4);
 StructuredBuffer<uint4> grassOverrides : register(t5);
+StructuredBuffer<uint> grassAffected : register(t6);
 RWStructuredBuffer<Partition> partitions : register(u0);
 RWStructuredBuffer<uint4> activeBlocks : register(u1);
 RWStructuredBuffer<uint> dispatchArgs : register(u2);
@@ -100,15 +101,30 @@ bool Refine(Instance i,float4 sphere,float error){
     float b=e*eyes[1].w/max(length(w.xyz-eyes[1].xyz)-w.w,.04);
     return max(a,b)>params.x;
 }
-void RequestMerged(Instance i,uint model){
+bool GrassGroupAffected(uint g,uint affectedBase){
+    if(affectedBase==Invalid||g<ptlas.y)return false;
+    uint k=g-ptlas.y;
+    if(k>=asuint(flora.y))return false;
+    return (grassAffected[affectedBase+1u+k/32u]&(1u<<(k%32u)))!=0u;
+}
+void RequestMerged(Instance i,uint model,float poseEnvelope,uint affectedBase){
     for(uint g=0;g<counts.y;++g){
         Geometry geo=geos[g];if(geo.a.x!=model)continue;
         uint node=geo.b.x,end=node+geo.b.z;
         while(node<end){
             Node n=nodes[node];
-            if(!Refine(i,n.sphere,n.error)){node=n.escape;continue;}
+            // Triangle inequality: if each original/deformed surface point
+            // moves at most D, the source approximation error increases by
+            // no more than 2D. Only affected DAG branches need this bound.
+            bool affected=n.group==Invalid?affectedBase!=Invalid:GrassGroupAffected(n.group,affectedBase);
+            float extra=affected?2.0*poseEnvelope:0.0;
+            if(affected)n.sphere.w+=poseEnvelope;
+            if(!Refine(i,n.sphere,n.error+extra)){node=n.escape;continue;}
             if(n.group==Invalid){node=n.firstChild;continue;}
-            InterlockedOr(groupDemand[n.group],1u);node=n.escape;
+            // Positive float bit patterns are ordered. Low bit remains the
+            // normal demand flag consumed by the existing feedback path.
+            InterlockedMax(groupDemand[n.group],asuint(extra)|1u);
+            node=n.escape;
         }
     }
 }
@@ -128,18 +144,28 @@ void ClassifyBlas(uint id,Instance i){
             instanceBlas[id]=range.x|0x80000000u;return;
         }
     }
+    uint4 state=0;if(model==GrassModel)state=grassOverrides[id];
+    const bool edited=state.z!=0u;
+    uint affectedBase=Invalid;float poseEnvelope=0.0;
+    if(edited){affectedBase=(state.z-1u)*asuint(flora.x);poseEnvelope=asfloat(grassAffected[affectedBase]);sphere.w+=poseEnvelope;}
     float4 w=worldSphere(i,sphere);
     float p0=eyes[0].w/max(length(w.xyz-eyes[0].xyz)-w.w,.04);
     float p1=eyes[1].w/max(length(w.xyz-eyes[1].xyz)-w.w,.04);
     float scale=max(p0,p1)*maxScale(i);
     uint chosen=range.x,desired=range.x+range.y-1,offset=counts.w*2;
     if(model==GrassModel){
-        const uint4 state=grassOverrides[id];
-        if(state.z!=0){
-            // Same projected-error threshold. The completed GPU feedback
-            // requests a new cut only when the desired level changes.
-            for(uint v=range.x;v<range.x+range.y;++v)
-                if(asfloat(blasCache[offset+v].x)*scale<=params.x){desired=v;break;}
+        if(edited){
+            // Conservative pose-aware error for the discrete cut; merged
+            // refinement below localizes the correction to affected groups.
+            for(uint v=range.x;v<range.x+range.y;++v){
+                float e=asfloat(blasCache[offset+v].x);
+                if(e>0.0)e+=2.0*poseEnvelope;
+                if(e*scale<=params.x){desired=v;break;}
+            }
+            if(desired==range.x+range.y-1&&range.z!=Invalid){
+                desired=range.z;
+                RequestMerged(i,model,poseEnvelope,affectedBase);
+            }else InterlockedMax(localDemand[model],desired+1);
             grassDemand[state.z-1]=desired;
             instanceBlas[id]=range.x;
             InterlockedAdd(localRefs,state.w);
@@ -158,7 +184,7 @@ void ClassifyBlas(uint id,Instance i){
     bool merged=desired==range.x+range.y-1&&range.z!=Invalid;
     if(merged){
         if(blasCache[offset+range.z].y!=0)chosen=range.z;
-        RequestMerged(i,model);
+        RequestMerged(i,model,0.0,Invalid);
     }else{
         InterlockedMax(localDemand[model],desired+1);
         if(chosen!=desired&&range.z!=Invalid&&blasCache[offset+range.z].y!=0&&

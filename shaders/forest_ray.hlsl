@@ -320,7 +320,8 @@ Primary TracePrimary(VOut i){
     }
     if(q.CommittedStatus()!=COMMITTED_TRIANGLE_HIT)return result;
     float t=q.CommittedRayT();uint id=NvRtGetCommittedClusterID(q),instanceId=q.CommittedInstanceID();
-    uint g=clusters[id].group;Instance inst=instances[instanceId];Group group=groups[g];
+    Cluster cluster=clusters[id];uint g=cluster.pad.x!=0?cluster.pad.x-1:cluster.group;
+    Instance inst=instances[instanceId];Group group=groups[cluster.group];
     float3 center=WorldPoint(inst,group.sphere.xyz);
     float cone=params.x*max(length(center-origin)-group.sphere.w*MaxInstanceScale(inst),.04)/max(eyes[eye].w*MaxInstanceScale(inst),1e-6);
     InterlockedMin(hitSamples[g],asuint(max(cone,0)));
