@@ -2305,7 +2305,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
     }
     const auto city=CityAtmosphere();
-    atmosphere.organicPortalEnabled=betaNight;
+    // The integrated portal belongs to the world, not to the sky preset.
+    atmosphere.organicPortalEnabled=betaMode&&!mg2Review;
     OrbitProfile reviewProfile(std::wstring{});
     OrbitTool orbit(mg2Review?reviewProfile:profile,logo,atmosphere.density);
     orbit.EnablePauseMenu(betaMode&&!mg2Review&&!automated);
@@ -2424,7 +2425,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         DiagnosticLine("terr_phase=0 name=ground elapsed_walk_s=-10 campus=0 flora=0 fruit=0 routes=1\r\n");
     }else if(building)graphics.SetBuildingRevision(building->Revision(),building->Lights());
     const auto betaSpawn=betaMode?std::optional<Pose>(mg2Review?TargetCalibration::Spawn(building->MasterSpawn()):BetaSpawn(*building)):std::nullopt;
-    if(betaNight){
+    if(atmosphere.organicPortalEnabled){
         const auto site=BetaFacadeSite(*building,*terrFlora,*betaSpawn,30.f,false,2.5f,3.3f);
         if(!site)Fail("ORGANIC-TUBE-01 no clear master front facade site at 30 m");
         const auto portal=Add(*site,{0.f,1.65f,0.f});
@@ -3042,7 +3043,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(feedback&&!automated)feedback->Tick(xr,frame.input);
         if(feedback&&!automated){
             feedback->UpdateShuttle(xr,shuttle,frame.input,aboard&&liveInput,booting,ignition,reversals);
-            if(betaNight)organicMembraneHands.Update(frame,atmosphere.organicRippleDuration,*feedback,xr,
+            if(atmosphere.organicPortalEnabled)organicMembraneHands.Update(frame,atmosphere.organicRippleDuration,*feedback,xr,
                 liveInput&&!aboard&&!groundVehicle&&!climbing&&frame.headValid);
             if(!scene.solarSystem){
                 const auto owner=NearestSpectacle(frame.input.head.p,sphereCount,frame.input.solarTime);

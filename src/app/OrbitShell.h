@@ -208,7 +208,7 @@ inline constexpr Entry ferns[]={
     {"DENSITE",F::FernDensity,0.f,400.f,25.f,100.f,Spatial,"ROSETTES / PATCH","0 A 400%","%"}};
 inline constexpr Group floraGroups[]={{"FORET",forest,Spatial},{"VEGETATION",vegetation,Spatial},{"PORTAIL",portal,Optical},{"FOUGERE",ferns,Spatial}};
 inline constexpr Group editorGroups[]={{"INSPECT",inspect,Geometry},{"TRANSFORM",transform,Geometry},{"MATERIAL",material,Optical},{"BUILDING",building,Geometry},{"PLASTER",plaster,Geometry}};
-inline constexpr Entry humanGhosts[]={{"PRESENCE",F::HumanGhosts,0.f,1.f,1.f,0.f,Spatial,"TRAVAILLEURS FANTOMES","ENABLE / DISABLE",""}};
+inline constexpr Entry humanGhosts[]={{"PRESENCE",F::HumanGhosts,0.f,1.f,1.f,1.f,Spatial,"TRAVAILLEURS FANTOMES","ENABLE / DISABLE",""}};
 inline constexpr Group faunaGroups[]={{"MOUCHE",flies,Spatial},{"LUCIOLE",firefly,Optical},{"HUMAIN",humanGhosts,Spatial}};
 inline constexpr Entry shuttleMix[]={
     {"JET MIN",F::ShuttleJetMin,0,100,5,10,Overview,"PROFIL EXISTANT","REGLAGE LIVE","%"},

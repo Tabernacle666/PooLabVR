@@ -2,10 +2,10 @@
 param([switch]$Build,[switch]$SelfTest)
 $ErrorActionPreference='Stop'
 function Resolve-OasisArgs([string]$First,[string]$Second,[string]$Third,[bool]$IsBuild) {
-    $mode='cosmos';$verboseRtx=$false;$night=$false;$sun=$false;$mg2Review=$false
+    $mode='beta';$verboseRtx=$false;$night=$false;$sun=$false;$mg2Review=$false
     if ($First -ieq 'verbose') {
         if ($Second) {throw 'verbose alone selects cosmos; use mode verbose for other modes'}
-        $verboseRtx=$true
+        $mode='cosmos';$verboseRtx=$true
     } elseif ($First) {$mode=$First.ToLowerInvariant()}
     if ($mode -notin @('cosmos','foret','bureau','hall','loop','walk','sun','prism','lod','bench','benchroof','terr','coolprit','chokepoint','target','beta')) {throw "Unknown mode: $mode"}
     if ($Second -ieq 'verbose') {$verboseRtx=$true}
@@ -34,7 +34,8 @@ function Test-OasisLauncher {
         @{a='chokepoint';b='';build=$true;mode='chokepoint';v=$false},
         @{a='beta';b='';build=$true;mode='beta';v=$false},
         @{a='beta';b='';build=$false;mode='beta';v=$false},
-        @{a='';b='';build=$false;mode='cosmos';v=$false}
+        @{a='';b='';build=$false;mode='beta';v=$false},
+        @{a='';b='';build=$true;mode='beta';v=$false}
     )
     foreach ($t in $tests) {
         $r=Resolve-OasisArgs $t.a $t.b '' $t.build

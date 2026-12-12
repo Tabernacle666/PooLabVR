@@ -394,7 +394,9 @@ std::optional<float> OrbitProfile::Get(OrbitFeature feature)const{
 std::optional<float> OrbitProfile::Effective(OrbitFeature feature)const{
     if(!KnownFeature(feature))return std::nullopt;
     const auto live=live_[uint32_t(feature)-1u];
-    return live?live:Get(feature);
+    const auto value=live?live:Get(feature);
+    if(!value&&feature==OrbitFeature::HumanGhosts)return OrbitPreview::humanGhosts[0].factory;
+    return value;
 }
 
 void OrbitProfile::Remember(OrbitFeature feature,float value,bool persist){
@@ -1653,7 +1655,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
         case OrbitControl::Set:{
             if(feature==OrbitFeature::None)break;
             display_.lastTouched=feature;
-            if(feature==OrbitFeature::HumanGhosts){const float v=steps_<0?0.f:profile_.Effective(feature).value_or(0.f);profile_.Remember(feature,v,true);saved=profile_.Set(feature,v);break;}
+            if(feature==OrbitFeature::HumanGhosts){const float factory=OrbitPreview::humanGhosts[0].factory;const float v=steps_<0?factory:profile_.Effective(feature).value_or(factory);profile_.Remember(feature,v,true);saved=profile_.Set(feature,v);break;}
             if(IsImmersionFeature(feature)){
                 if(steps_<0){
                     immersionLive_[ImmersionIndex(feature)].reset();

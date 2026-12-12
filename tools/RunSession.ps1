@@ -1,6 +1,6 @@
-param([switch]$Build, [string]$Mode = 'cosmos', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night,[switch]$Sun,[switch]$Mg2Review)
+param([switch]$Build, [string]$Mode = 'beta', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night,[switch]$Sun,[switch]$Mg2Review)
 $ErrorActionPreference = 'Stop'
-if ([string]::IsNullOrWhiteSpace($Mode)) { $Mode = 'cosmos' }
+if ([string]::IsNullOrWhiteSpace($Mode)) { $Mode = 'beta' }
 $Mode = $Mode.ToLowerInvariant()
 if ($Mg2Review -and ($Mode -ne 'beta' -or !$Sun -or $Night)) {throw 'MG2 review requires beta sun mg2'}
 if ($Mode -notin @('cosmos','foret','bureau','hall','loop','walk','sun','prism','lod','bench','benchroof','terr','coolprit','chokepoint','target','beta')) {
@@ -88,7 +88,7 @@ try {
         }
     }
     if (!$buildCompatible) {
-        if ($Mode -eq 'beta') {throw 'BETA exige un executable compatible. Utiliser pull_compile_run.bat beta.'}
+        if ($Mode -eq 'beta') {throw 'OASIS exige un executable compatible. Utiliser pull_compile_run.bat.'}
         if ($Mode -in @('loop','walk','prism','lod','bench','benchroof','terr','coolprit','chokepoint')) { throw "Diagnostic $Mode refuse : executable non identifie ou entrees de compilation differentes. Utiliser pull_compile_run.bat $Mode." }
         Write-Host 'Attention : executable non identifie ou entrees de compilation differentes. Compilation volontairement ignoree.'
     }
@@ -113,6 +113,7 @@ try {
     if ($Mode -in @('target','beta')) {
         # Free play: no diagnostic directory, automatic capture or session commit.
         if ($Mode -eq 'beta' -and !$Mg2Review) {
+            # Only integrated runtime assets are staged; laboratory vehicles stay out.
             $book = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle book
             $env:OASIS_FABLES_ASSET = $book.Model
             $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
