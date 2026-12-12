@@ -125,9 +125,18 @@ foreach ($file in $files) {
     }
 }
 Write-Host "[OASIS LAB] $Vehicle pret dans $destination"
+# Resolve optional values before the object literal (Windows PowerShell 5.1).
+$rigPath = $null
+$exteriorCornerPath = $null
+$interiorCornerPath = $null
+if ($package.Rig) { $rigPath = Join-Path $destination $package.Rig }
+if ($Vehicle -eq 'sidewalk') {
+    $exteriorCornerPath = Join-Path $destination $package.Extra[0]
+    $interiorCornerPath = Join-Path $destination $package.Extra[1]
+}
 [pscustomobject]@{
-    Model = Join-Path $destination $files[0]
-    Rig = if ($package.Rig) { Join-Path $destination $package.Rig }
-    ExteriorCorner = if ($Vehicle -eq 'sidewalk') { Join-Path $destination $package.Extra[0] }
-    InteriorCorner = if ($Vehicle -eq 'sidewalk') { Join-Path $destination $package.Extra[1] }
+    Model = (Join-Path $destination $files[0])
+    Rig = $rigPath
+    ExteriorCorner = $exteriorCornerPath
+    InteriorCorner = $interiorCornerPath
 }
