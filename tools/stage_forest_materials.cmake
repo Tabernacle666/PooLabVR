@@ -216,7 +216,4 @@ stage_map(asphalt_01 diff urban-asphalt-color.img)
 stage_map(asphalt_01 normal urban-asphalt-normal.img)
 stage_map(asphalt_01 rough urban-asphalt-rough.img)
 
-# Urbanisme #244: real grass surface for the reserved parvis verge.
-stage_map(leafy_grass diff urban-lawn-color.img)
-stage_map(leafy_grass normal urban-lawn-normal.img)
-stage_map(leafy_grass rough urban-lawn-rough.img)
+# Parvis uses existing continental vegetation and soil; no separate lawn maps.

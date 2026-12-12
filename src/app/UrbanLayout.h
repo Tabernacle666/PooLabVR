@@ -15,7 +15,7 @@ public:
     using Profile=VehicleLab::StreetProfile;
     static constexpr float Spacing=1000.f,HalfRoad=Profile::CurbLine;
     static constexpr float EdgeY=Profile::NormalHeights[4],CrownY=Profile::NormalHeights[5];
-    static constexpr float Grass=5.5f,Walk=1.65f,Corner=2.15f,Module=1.2f;
+    static constexpr float Tile=float(TerritorialTileMeters),Grass=Tile,Walk=1.65f,Corner=2.15f,Module=1.2f;
     static constexpr unsigned GridCount=10,AccessSamples=16;
     struct Parvis {
         XMFLOAT3 center{};
@@ -87,10 +87,10 @@ private:
     }
     std::array<float,GridCount> Axis(bool x)const{
         const float edge=float(x?domain.left:domain.front);
-        for(unsigned trial=0;trial<36;++trial){
-            // Prefer half-kilometre centres, with deterministic alternative
-            // phases if a dispersed building or its parvis occupies the line.
-            const float offset=50.f+25.f*float((18u+trial)%36u);
+        for(unsigned trial=0;trial<90;++trial){
+            // Road centre on the centre of a territorial tile (8 m road in 10 m).
+            // Search alternative tile phases without moving any building.
+            const float offset=5.f*Tile+Tile*.5f+Tile*float((45u+trial)%90u);
             std::array<float,GridCount> lines{};
             bool clear=true;
             for(unsigned i=0;i<GridCount;++i){
@@ -157,11 +157,22 @@ public:
         for(const auto& letter:campus.Letters()){
             const auto& d=letter->Definition();
             Parvis site{};
-            site.center=letter->Scene({d.width*.5f,0.f,d.depth*.5f});
-            site.center.y=ground;
-            site.yaw=letter->PlacementYaw();
-            site.hx=Length(Sub(letter->Scene({d.width,0.f,0.f}),letter->Scene({0.f,0.f,0.f})))*.5f;
-            site.hz=Length(Sub(letter->Scene({0.f,0.f,d.depth}),letter->Scene({0.f,0.f,0.f})))*.5f;
+            // Enclose the unchanged, possibly rotated building in whole world tiles.
+            // One additional tile of native vegetation precedes the sidewalk.
+            float lx=std::numeric_limits<float>::max(),lz=lx;
+            float rx=-lx,rz=-lx;
+            for(float x:{0.f,d.width})for(float z:{0.f,d.depth}){
+                const auto p=letter->Scene({x,0.f,z});
+                lx=std::min(lx,p.x);rx=std::max(rx,p.x);
+                lz=std::min(lz,p.z);rz=std::max(rz,p.z);
+            }
+            const auto down=[](double p,double edge){return edge+Tile*std::floor((p-edge)/Tile);};
+            const auto up=[](double p,double edge){return edge+Tile*std::ceil((p-edge)/Tile);};
+            const double left=down(lx,domain.left),right=up(rx,domain.left);
+            const double front=down(lz,domain.front),back=up(rz,domain.front);
+            site.center={float((left+right)*.5),ground,float((front+back)*.5)};
+            site.yaw=0.f;
+            site.hx=float((right-left)*.5);site.hz=float((back-front)*.5);
             parvis.push_back(site);
         }
         xs=Axis(true);zs=Axis(false);
@@ -190,8 +201,33 @@ public:
             const float z=zs.front()+Spacing*std::round((p.z-zs.front())/Spacing)+5.f;
             if(std::hypot(p.x-x,p.z-z)<=1.5f+radius)return true;
         }
-        for(const auto& site:parvis)if(site.OuterDistance(p)<=radius)return true;
+        for(const auto& site:parvis)
+            if(site.OuterDistance(p)<=radius&&site.CurbDistance(p)>=-Walk-radius)return true;
         for(const auto& a:accesses)if(a.Contains(p,radius))return true;
+        return false;
+    }
+    // Grass sources occupy axis-aligned 10 m cells (quarter-turn variants).
+    // Test their square footprint, not a circumscribed sphere that discards
+    // the entire adjacent row. The inner verge is aligned to tile boundaries.
+    bool BlocksGrassCell(XMFLOAT3 p)const{
+        constexpr float half=Tile*.5f,eps=.001f;
+        if(!Inside(p))return false;
+        const float dx=AxisDistance(p.x,xs),dz=AxisDistance(p.z,zs);
+        if(std::min(dx,dz)<HalfRoad+half-eps)return true;
+        if(dx<=6.5f+half&&dz<=6.5f+half){
+            const float x=xs.front()+Spacing*std::round((p.x-xs.front())/Spacing)+5.f;
+            const float z=zs.front()+Spacing*std::round((p.z-zs.front())/Spacing)+5.f;
+            if(std::hypot(std::max(0.f,std::abs(p.x-x)-half),
+                          std::max(0.f,std::abs(p.z-z)-half))<1.5f)return true;
+        }
+        for(const auto& site:parvis){
+            const auto q=site.Local(p);
+            const float x=std::abs(q.x),z=std::abs(q.z);
+            if(x+half<=site.CurbX()-Walk+eps&&z+half<=site.CurbZ()-Walk+eps)continue;
+            if(Parvis::Distance(std::max(0.f,x-half),std::max(0.f,z-half),
+                    site.OuterX(),site.OuterZ(),Corner+2*HalfRoad)<-eps)return true;
+        }
+        for(const auto& a:accesses)if(a.Contains(p,half))return true;
         return false;
     }
     std::optional<float> GroundHeight(XMFLOAT3 p)const{

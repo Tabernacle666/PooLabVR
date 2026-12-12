@@ -20,6 +20,7 @@ struct VisualHydrography {
     std::vector<uint8_t> region;
     const UrbanLayout* urban{};
     bool BlocksVegetation(XMFLOAT3 p,float radius)const{return urban&&urban->Reserved(p,radius);}
+    bool BlocksGrassCell(XMFLOAT3 p)const{return urban&&urban->BlocksGrassCell(p);}
     Habitat At(XMFLOAT3 p)const noexcept{
         if(urban&&urban->Reserved(p))return Urban;
         const int x=int(std::floor((double(p.x)-domain.left)/Step));
@@ -102,7 +103,7 @@ inline VisualHydrography InstallVisualHydrography(SceneData& scene,const Buildin
     mask.offsets.push_back(0);mask.bytes.resize(Count*4u);
     for(size_t k=0;k<Count;++k){
         const float shore=Step*float(distance[k])/3.f;
-        // Override only the road/parvis footprint in the visual mask, after
+        // Override only the constructed footprint in the visual mask, after
         // classifying the original unmodified lakes and marshes. Half a texel
         // diagonal covers bilinear filtering at the paved edge.
         const XMFLOAT3 p{float(domain.left)+(float(k%N)+.5f)*Step,groundY,

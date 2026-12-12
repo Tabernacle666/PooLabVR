@@ -67,7 +67,7 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
             const float scale=(conifer?std::lerp(2.1f,2.7f,sizeRoll):std::lerp(.85f,1.15f,sizeRoll))*
                 (hydro&&youngTree?1.5f:1.f);
             if(!building.AllowsTree(pos,radius[model]*scale)||
-               (hydro&&hydro->BlocksVegetation(pos,radius[model]*scale)))continue;
+               (hydro&&hydro->BlocksVegetation(pos,0.f)))continue;
             bool separated=true;
             for(int dz=-1;dz<=0&&separated;++dz)for(int dx=-1;dx<=1&&separated;++dx){
                 const TerritorialCatalog::Cell c{x+dx,z+dz};
@@ -111,7 +111,7 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                     }
                     if(hydro)scale*=family?3.f:2.f;
                     if(!building.AllowsTree(pos,scene.forestUnderstory[model].radius*scale)||
-                       (hydro&&hydro->BlocksVegetation(pos,scene.forestUnderstory[model].radius*scale)))continue;
+                       (hydro&&hydro->BlocksVegetation(pos,0.f)))continue;
                     const uint32_t id=family?ContinentalFruitId(cell,ordinal):
                         1u+TreeIdLimit+FernSlotsPerCell*ContinentalCellIndex(cell)+ordinal;
                     const uint32_t densityKey=uint32_t(random(seed,0x44454e53u)*16777215.f);
@@ -153,7 +153,7 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                 const float height=std::lerp(clearingHeight,understoryHeight,
                     forestWeight*forestWeight*(3.f-2.f*forestWeight));
                 if(!building.AllowsTree(pos,scene.forestUnderstory[6].radius)||
-                   (hydro&&hydro->BlocksVegetation(pos,scene.forestUnderstory[6].radius)))continue;
+                   (hydro&&hydro->BlocksGrassCell(pos)))continue;
                 auto& target=low?lowGrass:result.instances;
                 const float yaw=float(seed&3u)*XM_PIDIV2;
                 target.push_back({pos.x,pos.z,1.f,yaw,

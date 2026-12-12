@@ -155,7 +155,6 @@ class UrbanGeometry {
 public:
     static void Install(SceneData& scene,WorldRegistry& world,const Plan& plan){
         const auto asphalt=Photo(scene,L"urban-asphalt","Urbanisme Asphalt 01 photographic");
-        const auto lawn=Photo(scene,L"urban-lawn","Urbanisme leafy grass photographic");
         const auto straight=Load(scene,L"OASIS_SIDEWALK_MODEL");
         const auto corner=Load(scene,L"OASIS_SIDEWALK_CORNER");
         const auto shelter=Load(scene,L"OASIS_SHELTER_MODEL");
@@ -187,14 +186,11 @@ public:
             const auto road=Ring(scene,asphalt,site.CurbX(),site.CurbZ(),Plan::Corner,
                 site.OuterX(),site.OuterZ(),Plan::Corner+2*Plan::HalfRoad,Plan::EdgeY,.5f);
             Add(scene,out,road,asphalt,site.center,site.yaw);
-            const auto grass=Ring(scene,lawn,site.hx,site.hz,0.f,site.CurbX()-Plan::Walk,
-                site.CurbZ()-Plan::Walk,Plan::Corner-Plan::Walk,.003f,2.f);
-            Add(scene,out,grass,lawn,site.center,site.yaw);
             Sidewalk(scene,out,site,straight,corner);
             // Preserve the 1.65 m through sidewalk. The shelter is on the
             // adjacent grassy verge, front toward the road.
             const float sx=std::min(site.hx*.5f,10.f),sz=-site.CurbZ()+Plan::Walk+.9f;
-            auto root=site.World(sx,sz,.003f);
+            auto root=site.World(sx,sz,0.f);
             const float yaw=site.yaw+XM_PI;
             root=Sub(root,TransformDirection({shelter.center.x,0.f,shelter.center.z},XMMatrixRotationY(yaw)));
             Place(scene,out,shelter,root,yaw);
