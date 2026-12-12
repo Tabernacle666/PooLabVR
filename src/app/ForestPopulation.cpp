@@ -152,8 +152,11 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                 const float forestWeight=std::clamp((densityAt(pos)-.15f)/.25f,0.f,1.f);
                 const float height=std::lerp(clearingHeight,understoryHeight,
                     forestWeight*forestWeight*(3.f-2.f*forestWeight));
-                if(!building.AllowsTree(pos,scene.forestUnderstory[6].radius)||
-                   (hydro&&hydro->BlocksGrassCell(pos)))continue;
+                const bool urbanGrass=hydro&&hydro->urban;
+                const bool allowed=urbanGrass?
+                    building.AllowsGrassCell(pos,float(TerritorialTileMeters)*.5f):
+                    building.AllowsTree(pos,scene.forestUnderstory[6].radius);
+                if(!allowed||(urbanGrass&&hydro->BlocksGrassCell(pos)))continue;
                 auto& target=low?lowGrass:result.instances;
                 const float yaw=float(seed&3u)*XM_PIDIV2;
                 target.push_back({pos.x,pos.z,1.f,yaw,

@@ -157,6 +157,16 @@ public:
         }
         return true;
     }
+    bool AllowsGrassCell(XMFLOAT3 root,float half)const noexcept{
+        if(!terrain_.AllowsGrassCell(root,half))return false;
+        if(fixedTerrainCenter_)for(const auto& site:masterClearances_){
+            if(site.w<=0.f)continue;
+            const float dx=std::max(0.f,std::abs(root.x-site.x)-half);
+            const float dz=std::max(0.f,std::abs(root.z-site.z)-half);
+            if(dx*dx+dz*dz<site.w*site.w)return false;
+        }
+        return true;
+    }
     void SetBenchmarkCampus(WorldRegistry& world,bool enabled){
         if(!enabled){for(auto& letter:letters_)letter->TickGhosts(world,ghostAssets_,{},0.,0.,false,false);ghostClock_.Stop();}
         world.SetBenchmarkCampus(enabled);benchCampusEnabled_=enabled;
