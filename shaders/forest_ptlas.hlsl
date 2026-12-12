@@ -15,7 +15,7 @@ StructuredBuffer<uint2> blasAddresses:register(t2);
 StructuredBuffer<uint4> blasCache:register(t3);
 StructuredBuffer<uint4> activeBlocks:register(t4);
 StructuredBuffer<uint> dispatchShape:register(t5);
-StructuredBuffer<uint2> grassOverrides:register(t6);
+StructuredBuffer<uint4> grassOverrides:register(t6);
 RWStructuredBuffer<uint2> previousBlas:register(u0);
 RWStructuredBuffer<uint> args:register(u1);
 RWStructuredBuffer<uint> op:register(u2); // 24-byte operation, count, actual updates
@@ -67,7 +67,7 @@ void ForestAssignBlas(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     if(valid){
         uint selected=instanceBlas[id];enabled=(selected&0x80000000u)==0;
         blas=blasAddresses[selected&0x7fffffffu];
-        if(instances[id].data.x==14u){uint2 replacement=grassOverrides[id];if(any(replacement!=0u))blas=replacement;}
+        if(instances[id].data.x==14u){uint4 replacement=grassOverrides[id];if(replacement.z!=0u)blas=replacement.xy;}
         // AS addresses are aligned; low bit records the previous instance mask.
         tagged=uint2(blas.x|(enabled?1u:0u),blas.y);
     }

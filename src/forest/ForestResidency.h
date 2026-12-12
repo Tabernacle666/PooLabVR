@@ -46,7 +46,7 @@ class Residency {
 public:
     struct Source {
         uint32_t firstVertex{},vertexCount{},firstIndex{},indexCount{},depth{};
-        bool persistent{};
+        bool persistent{},pinned{};
         std::vector<uint32_t> parents,children;
     };
     struct Transfer {uint32_t group;ResidentGroup mapping;uint32_t vertices,indices;};
@@ -79,12 +79,13 @@ private:
 public:
     // Metadata is persistent; positions/attributes/indices are group payload.
     // Capacity is a storage budget, never a tree count or a distance cutoff.
-    void Init(std::span<const Group> groups,std::span<const Cluster> clusters,uint32_t vertexCount,uint32_t indexCount,uint32_t extraV=0,uint32_t extraI=0){
+    void Init(std::span<const Group> groups,std::span<const Cluster> clusters,uint32_t vertexCount,uint32_t indexCount,uint32_t extraV=0,uint32_t extraI=0,
+        uint32_t pinFirst=Invalid,uint32_t pinCount=0){
         const uint32_t count=uint32_t(groups.size());
         Check(count&&groups.size()<Invalid,"Forest residency group count");
         sources_.resize(count);table_.resize(count);age_.resize(count);wanted_.resize(count);
         order_.reserve(count);pending_.reserve(count);
-        uint64_t sumV=0,sumI=0,rootV=0,rootI=0;
+        uint64_t sumV=0,sumI=0,rootV=0,rootI=0,pinnedV=0,pinnedI=0;
         uint32_t largestV=0,largestI=0;
         for(uint32_t g=0;g<count;++g){
             const auto& group=groups[g];auto& src=sources_[g];src.depth=group.depth;
@@ -115,15 +116,17 @@ public:
             // Terminal groups include every stuck branch, not just a synthetic
             // single-cluster far proxy. A complete fallback is mandatory.
             Check(src.persistent==(groups[g].error==std::numeric_limits<float>::max()),"Forest terminal DAG cut incomplete");
+            src.pinned=pinFirst!=Invalid&&g>=pinFirst&&g-pinFirst<pinCount;
             if(src.persistent){rootV+=src.vertexCount;rootI+=src.indexCount;++persistent_;}
+            else if(src.pinned){rootV+=src.vertexCount;rootI+=src.indexCount;pinnedV+=src.vertexCount;pinnedI+=src.indexCount;}
         }
         Check(persistent_!=0,"Forest residency has no terminal groups");
         constexpr uint64_t VertexPoolBytes=64ull*1024*1024,IndexPoolBytes=32ull*1024*1024;
-        vertexCapacity_=uint32_t(std::min(sumV,std::max(rootV+largestV,VertexPoolBytes/sizeof(Vertex)+extraV)));
-        indexCapacity_=uint32_t(std::min(sumI,std::max(rootI+largestI,IndexPoolBytes/sizeof(uint32_t)+extraI)));
+        vertexCapacity_=uint32_t(std::min(sumV,std::max(rootV+largestV,VertexPoolBytes/sizeof(Vertex)+extraV+pinnedV)));
+        indexCapacity_=uint32_t(std::min(sumI,std::max(rootI+largestI,IndexPoolBytes/sizeof(uint32_t)+extraI+pinnedI)));
         vertices_.Init(vertexCapacity_);indices_.Init(indexCapacity_);
         std::stable_sort(order_.begin(),order_.end(),[&](uint32_t a,uint32_t b){return sources_[a].depth>sources_[b].depth;});
-        for(auto g:order_)if(sources_[g].persistent)Check(Load(g),"Forest terminal residency budget");
+        for(auto g:order_)if(sources_[g].persistent||sources_[g].pinned)Check(Load(g),"Forest terminal residency budget");
     }
     // The same parent closure controls both residency and the rendered
     // cut. In particular, a demanded finer group may never bypass one of
@@ -151,7 +154,7 @@ public:
         // coarse closure for every still-resident finer group.
         for(auto it=order_.rbegin();it!=order_.rend();++it){
             const auto g=*it;const auto& s=sources_[g];
-            if(!table_[g].Loaded()||s.persistent||age_[g]<=AgeThreshold||wanted_[g])continue;
+            if(!table_[g].Loaded()||s.persistent||s.pinned||age_[g]<=AgeThreshold||wanted_[g])continue;
             if(std::any_of(s.children.begin(),s.children.end(),[&](uint32_t c){return table_[c].Loaded();}))continue;
             Unload(g);
         }

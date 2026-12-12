@@ -1,5 +1,6 @@
 #pragma once
 #include "ForestData.h"
+#include "GrassTufts.h"
 #include "Assets.h"
 
 namespace OASIS::Forest {
@@ -15,6 +16,9 @@ struct Catalog {
     // One source mesh per Geometry, in the same order.
     std::vector<uint32_t> sourceMeshes;
     uint32_t modelCount{},grassInteractiveFirst=Invalid,grassInteractiveVertices{},grassInteractiveIndices{};
+    uint32_t grassSourceFirst=Invalid,grassSourceFirstGroup=Invalid,grassSourceGroupCount{},grassSourceFirstVertex=Invalid;
+    std::vector<uint32_t> grassProvenance; // source vertex IDs, bake-only
+    std::vector<Grass::CutCluster> grassRecipes;
 };
 Catalog BuildCatalog(const SceneData&);
 }

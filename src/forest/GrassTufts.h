@@ -7,6 +7,8 @@
 #include <vector>
 #include <numeric>
 #include <unordered_map>
+#include <span>
+#include <stdexcept>
 
 namespace OASIS::Forest::Grass {
 inline constexpr unsigned TuftCount=9600u,BladesPerTuft=5u;
@@ -57,6 +59,36 @@ inline std::vector<uint32_t> References(const std::array<uint16_t,TuftCount>& or
         }
     }
     return refs;
+}
+// Preserve CLOD triangles and botanical owner identities across every cut.
+// A triangle can have up to three owners after simplification.
+struct CutFragment {
+    std::array<uint16_t,3> owners{};
+    uint8_t count{};
+    std::vector<uint32_t> variants;
+    unsigned Code(const Directions& state)const{
+        unsigned code=0,multiplier=1;
+        for(unsigned j=0;j<count;++j){
+            const auto it=state.find(owners[j]);
+            if(it!=state.end())code+=multiplier*it->second;
+            multiplier*=States;
+        }
+        return code;
+    }
+};
+struct CutCluster {uint32_t upright{};std::vector<CutFragment> fragments;};
+inline std::vector<uint32_t> CutReferences(std::span<const uint32_t> cut,
+    std::span<const CutCluster> recipes,uint32_t first,const Directions& state){
+    std::vector<uint32_t> result;result.reserve(cut.size());
+    for(auto id:cut){
+        if(id<first||id-first>=recipes.size())throw std::runtime_error("grass CLOD cluster provenance");
+        const auto& recipe=recipes[id-first];
+        bool changed=false;
+        for(const auto& fragment:recipe.fragments)if(fragment.Code(state)!=0){changed=true;break;}
+        if(!changed){result.push_back(recipe.upright);continue;}
+        for(const auto& fragment:recipe.fragments)result.push_back(fragment.variants.at(fragment.Code(state)));
+    }
+    return result;
 }
 // Broad phase only. Buckets do NOT determine deformation granularity.
 class Roots {

@@ -266,7 +266,8 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
         GrassBlasProbe(device,queue).Run(scene);
     catalog_=BuildCatalog(scene);
     residency_.Init(catalog_.groups,catalog_.clusters,uint32_t(catalog_.vertices.size()),uint32_t(catalog_.indices.size()),
-        catalog_.grassInteractiveVertices,catalog_.grassInteractiveIndices);
+        catalog_.grassInteractiveVertices,catalog_.grassInteractiveIndices,
+        catalog_.grassSourceFirstGroup,catalog_.grassSourceGroupCount);
     cuts_=BuildCuts(catalog_,residency_);
     source_=std::move(population);
     Check(bool(source_),"forest source population");
@@ -275,8 +276,9 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
     for(const auto& [id,pose]:source_->orientations)SetOrientation(id,pose.yaw,pose.pitch,pose.roll);
     dirtyPoses_.clear(); // the initial uploads below already contain the poses
     if(catalog_.grassInteractiveFirst!=Invalid){
-        grassOrder_=Grass::SpatialOrder();
-        for(const auto& [id,state]:source_->crushedGrass)if(!state.empty())dirtyGrass_.push_back(id);
+        for(const auto& [id,state]:source_->crushedGrass)if(!state.empty()){
+            const auto row=RegisterGrassStand(id);if(row!=Invalid)dirtyGrass_.push_back(row);
+        }
     }
     acceleration_=PlanAcceleration(device_,catalog_,cuts_);
     ptlas_=PlanPtlas(device_,population_);
@@ -311,7 +313,8 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
     auto maxBlas=QueryCluster(device_,BlasInput(maxRefs));
     refs_=Buffer(device_,uint64_t(maxRefs)*8,Dst);
     blasScratch_=scratch(maxBlas.scratchDataSizeInBytes);blasAddresses_=zero(uint64_t(nv)*8);blasSizes_=zero(uint64_t(nv)*4);
-    grassOverrides_=zero(uint64_t(ni)*8);grassSizes_=zero(4);
+    grassOverrides_=zero(uint64_t(ni)*16);grassSizes_=zero(4);
+    grassDemand_=scratch(uint64_t(ni)*4);
     blocks_=scratch(uint64_t(population_.blocks)*16);dispatch_=zero(16);status_=zero(16);
     assignments_=scratch(uint64_t(ni)*4);groupDemand_=zero(uint64_t(ng)*4);speciesDemand_=zero(ModelSlots*4);
     previous_=scratch(uint64_t(ni)*8);
@@ -319,7 +322,7 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
     ptlasArgs_=scratch(ptlas_.initialArgsBytes+ptlas_.updateArgsBytes);operations_=zero(64);
     samples_=scratch(uint64_t(ng)*4);history_=zero(uint64_t(ng)*32);eligible_=zero(uint64_t(ng)*4);
     allocator_=Pipeline(device_,shader,2,3,true,false,{L"ForestClasAllocate"});
-    select_=Pipeline(device_,shader,5,7,false,false,{L"ForestClear",L"ForestPartitionSetup",L"ForestDispatchShape",L"ForestSelect",L"ForestPartitionAggregate"});
+    select_=Pipeline(device_,shader,6,8,false,false,{L"ForestClear",L"ForestPartitionSetup",L"ForestDispatchShape",L"ForestSelect",L"ForestPartitionAggregate"});
     assign_=Pipeline(device_,shader,7,3,false,true,{L"ForestPtlasReset",L"ForestAssignBlas",L"ForestPtlasFinalize"});
     hit_=Pipeline(device_,shader,4,3,false,false,{L"ForestHitClear",L"ForestHitPropagate",L"ForestHitResolve"});
     D3D12_INDIRECT_ARGUMENT_DESC arg{};arg.Type=D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
@@ -434,29 +437,35 @@ bool GpuForest::SetOrientation(uint32_t id,float yaw,float pitch,float roll){
     }
     dirtyPoses_.push_back(index);return true;
 }
-bool GpuForest::CrushTuft(uint32_t id,uint16_t tuft,uint8_t direction){
-    if(!source_||catalog_.grassInteractiveFirst==Invalid||tuft>=Grass::TuftCount||direction==0||direction>=Grass::States)return false;
+uint32_t GpuForest::RegisterGrassStand(uint32_t id){
+    if(const auto it=grassRows_.find(id);it!=grassRows_.end())return it->second;
     const auto& v=source_->instances;
     const auto it=std::lower_bound(v.begin(),v.end(),id,[](const Instance& i,uint32_t key){return i.id<key;});
-    if(it==v.end()||it->id!=id||it->species!=14u)return false;
-    // First contact owns the state permanently for this session. No GPU wait.
-    if(source_->crushedGrass[id].try_emplace(tuft,direction).second)dirtyGrass_.push_back(id);
+    if(it==v.end()||it->id!=id||it->species!=14u)return Invalid;
+    const auto slot=population_.SortedIndex(*it);if(slot==Invalid)return Invalid;
+    const auto& model=cuts_.models[14];
+    const uint32_t row=uint32_t(grassStands_.size());
+    grassStands_.push_back({id,slot,model.first+model.count-1,Invalid,{}});
+    grassRows_.emplace(id,row);return row;
+}
+bool GpuForest::CrushTuft(uint32_t id,uint16_t tuft,uint8_t direction){
+    if(!source_||catalog_.grassInteractiveFirst==Invalid||tuft>=Grass::TuftCount||direction==0||direction>=Grass::States)return false;
+    const uint32_t row=RegisterGrassStand(id);if(row==Invalid)return false;
+    if(source_->crushedGrass[id].try_emplace(tuft,direction).second)dirtyGrass_.push_back(row);
     return true;
 }
 void GpuForest::PublishGrass(ID3D12GraphicsCommandList4* l,Publication& p){
     if(dirtyGrass_.empty())return;
     std::sort(dirtyGrass_.begin(),dirtyGrass_.end());
     dirtyGrass_.erase(std::unique(dirtyGrass_.begin(),dirtyGrass_.end()),dirtyGrass_.end());
-    const auto& v=source_->instances;
+    struct Meta {uint32_t slot,row,refs;};
+    std::vector<Meta> metadata;metadata.reserve(dirtyGrass_.size());
     std::vector<uint32_t> partitions;
-    for(uint32_t id:dirtyGrass_){
-        const auto it=std::lower_bound(v.begin(),v.end(),id,[](const Instance& i,uint32_t key){return i.id<key;});
-        if(it==v.end()||it->id!=id||it->species!=14u)continue;
-        const auto slot=population_.SortedIndex(*it);if(slot==Invalid)continue;
-        Variant recipe;recipe.clusters=Grass::References(grassOrder_,source_->crushedGrass.at(id));
-        for(auto& c:recipe.clusters)c+=catalog_.grassInteractiveFirst;
+    for(uint32_t row:dirtyGrass_){
+        auto& stand=grassStands_.at(row);
+        Variant recipe;recipe.clusters=Grass::CutReferences(cuts_.variants.at(stand.desired).clusters,
+            catalog_.grassRecipes,catalog_.grassSourceFirst,source_->crushedGrass.at(stand.id));
         const auto req=QueryCluster(device_,BlasInput(uint32_t(recipe.clusters.size())));
-        // Grow to the actual driver requirements, never an arbitrary cap.
         const auto ensure=[&](ComPtr<ID3D12Resource>& b,uint64_t bytes,D3D12_RESOURCE_STATES state,bool writable){
             if(b&&b->GetDesc().Width>=bytes)return;
             if(b)p.uploads.push_back(std::move(b));
@@ -466,12 +475,18 @@ void GpuForest::PublishGrass(ID3D12GraphicsCommandList4* l,Publication& p){
         ensure(grassScratch_,req.scratchDataSizeInBytes,Uav,true);
         auto result=Buffer(device_,req.resultDataMaxSizeInBytes,As,D3D12_HEAP_TYPE_DEFAULT,true);
         p.uploads.push_back(RecordSharedBlas(device_,l,recipe,clasAddresses_.Get(),grassRefs_.Get(),result.Get(),
-            grassScratch_.Get(),grassOverrides_.Get(),grassSizes_.Get(),slot,0));
-        auto& old=grassBlas_[slot];if(old)p.retiredBlas.push_back(std::move(old));old=std::move(result);
-        partitions.push_back(InstancePartition(population_.instances[slot]));
+            grassScratch_.Get(),grassOverrides_.Get(),grassSizes_.Get(),stand.slot,0,16));
+        if(stand.blas)p.retiredBlas.push_back(std::move(stand.blas));
+        stand.blas=std::move(result);stand.current=stand.desired;
+        metadata.push_back({stand.slot,row+1,uint32_t(recipe.clusters.size())});
+        partitions.push_back(InstancePartition(population_.instances[stand.slot]));
     }
-    // All upright/couched bounds already belong to the model at startup.
-    // Only the changed partitions need address reclassification.
+    // uint4: BLAS address, feedback row+1, actual reference count.
+    auto up=Upload(device_,metadata.data(),metadata.size()*sizeof(Meta));
+    State(l,grassOverrides_.Get(),Uav,Dst);
+    for(size_t j=0;j<metadata.size();++j)
+        l->CopyBufferRegion(grassOverrides_.Get(),uint64_t(metadata[j].slot)*16+8,up.Get(),j*sizeof(Meta)+offsetof(Meta,row),8);
+    State(l,grassOverrides_.Get(),Dst,Uav);p.uploads.push_back(std::move(up));
     std::sort(partitions.begin(),partitions.end());
     partitions.erase(std::unique(partitions.begin(),partitions.end()),partitions.end());
     if(!partitions.empty()){
@@ -533,9 +548,10 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
     auto cb=Upload(device_,&frame,sizeof(frame));auto address=Address(cb.Get());p.uploads.push_back(std::move(cb));
     // t4 aliases dispatch only while it is in INDIRECT_ARGUMENT|SRV.
     // Unused slots receive a valid nonalias resource for other entrypoints.
+    State(l,grassOverrides_.Get(),Uav,Read);
     auto bindSelect=[&](bool indirect){
-        Bind(l,select_,{geometry_.Get(),nodes_.Get(),instances_.Get(),metadata_.Get(),indirect?dispatch_.Get():links_.Get()},
-            {partitions_.Get(),blocks_.Get(),indirect?status_.Get():dispatch_.Get(),status_.Get(),assignments_.Get(),groupDemand_.Get(),speciesDemand_.Get()},address);
+        Bind(l,select_,{geometry_.Get(),nodes_.Get(),instances_.Get(),metadata_.Get(),indirect?dispatch_.Get():links_.Get(),grassOverrides_.Get()},
+            {partitions_.Get(),blocks_.Get(),indirect?status_.Get():dispatch_.Get(),status_.Get(),assignments_.Get(),groupDemand_.Get(),speciesDemand_.Get(),grassDemand_.Get()},address);
     };
     bindSelect(false);l->SetPipelineState(select_.pso[0].Get());l->Dispatch((std::max({frame.counts[2],frame.counts[3],4u})+127)/128,1,1);Order(l);
     l->SetPipelineState(select_.pso[1].Get());l->Dispatch((frame.ptlas[2]+127)/128,1,1);Order(l);
@@ -544,7 +560,6 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
     bindSelect(true);l->SetPipelineState(select_.pso[3].Get());l->ExecuteIndirect(dispatchSignature_.Get(),1,dispatch_.Get(),0,nullptr,0);Order(l);
     l->SetPipelineState(select_.pso[4].Get());l->Dispatch((frame.ptlas[2]+127)/128,1,1);Order(l);
     State(l,blocks_.Get(),Uav,Read);State(l,assignments_.Get(),Uav,Read);State(l,blasAddresses_.Get(),Uav,Read);
-    State(l,grassOverrides_.Get(),Uav,Read);
     Bind(l,assign_,{instances_.Get(),assignments_.Get(),blasAddresses_.Get(),metadata_.Get(),blocks_.Get(),dispatch_.Get(),grassOverrides_.Get()},
         {previous_.Get(),ptlasArgs_.Get(),operations_.Get()},address);
     const UINT64 args=Address(ptlasArgs_.Get());const uint32_t words[]{uint32_t(args),uint32_t(args>>32)};
@@ -581,6 +596,19 @@ void GpuForest::CollectFeedback(FrameWork& f){
     highWater_=data[2];
     if(failure){f.feedback->Unmap(0,nullptr);Fail("Continental forest GPU allocator or selection overflow");}
     const auto feedback=ApplyFeedback(cuts_,residency_,{data+8,ModelSlots},{data+8+ModelSlots,ng},{data+8+ModelSlots+ng,ng},hitCut_);
+    if(f.grassFeedbackCount){
+        const auto& model=cuts_.models[14];
+        void* raw{};D3D12_RANGE read{0,SIZE_T(f.grassFeedbackCount)*4};
+        Hr(f.grassFeedback->Map(0,&read,&raw),"grass CLOD demand feedback");
+        const auto* demand=static_cast<const uint32_t*>(raw);
+        for(uint32_t row=0;row<f.grassFeedbackCount;++row){
+            const auto level=demand[row];
+            if(level<model.first||level>=model.first+model.count)continue;
+            auto& stand=grassStands_[row];
+            if(stand.desired!=level){stand.desired=level;dirtyGrass_.push_back(row);}
+        }
+        D3D12_RANGE none{};f.grassFeedback->Unmap(0,&none);
+    }
     if(f.serial>=lastReportSerial_+72u||!lastReportSerial_){
         uint32_t residentCount=0,readyBlas=0;
         for(auto loaded:loaded_)residentCount+=loaded!=0;
@@ -603,6 +631,10 @@ void GpuForest::CollectFeedback(FrameWork& f){
 }
 void GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray){
     if(!work.feedback)work.feedback=Buffer(device_,uint64_t(8+ModelSlots+2*catalog_.groups.size())*4,Dst,D3D12_HEAP_TYPE_READBACK);
+    work.grassFeedbackCount=uint32_t(grassStands_.size());
+    const uint64_t grassBytes=uint64_t(work.grassFeedbackCount)*4;
+    if(grassBytes&&(!work.grassFeedback||work.grassFeedback->GetDesc().Width<grassBytes))
+        work.grassFeedback=Buffer(device_,grassBytes,Dst,D3D12_HEAP_TYPE_READBACK);
     ForestFrame frame{};
     std::memcpy(frame.vp,ray.vp,sizeof(frame.vp));std::memcpy(frame.eyes,ray.eyes,sizeof(frame.eyes));
     frame.counts[0]=uint32_t(population_.instances.size());frame.counts[1]=uint32_t(catalog_.geometry.size());
@@ -670,6 +702,11 @@ void GpuForest::FinishFrame(ID3D12GraphicsCommandList4* l,FrameWork& work){
         State(l,item.resource,Uav,Src);
         l->CopyBufferRegion(work.feedback.Get(),offset,item.resource,0,item.bytes);
         State(l,item.resource,Src,Uav);offset+=item.bytes;
+    }
+    if(work.grassFeedbackCount){
+        State(l,grassDemand_.Get(),Uav,Src);
+        l->CopyBufferRegion(work.grassFeedback.Get(),0,grassDemand_.Get(),0,uint64_t(work.grassFeedbackCount)*4);
+        State(l,grassDemand_.Get(),Src,Uav);
     }
     work.readbackPending=true;
 }

@@ -194,7 +194,7 @@ ComPtr<ID3D12Resource> RecordClasRelease(ID3D12Device* device,ID3D12GraphicsComm
 }
 ComPtr<ID3D12Resource> RecordSharedBlas(ID3D12Device5* device,ID3D12GraphicsCommandList4* list,
     const Variant& variant,ID3D12Resource* clasAddresses,ID3D12Resource* refs,
-    ID3D12Resource* storage,ID3D12Resource* scratch,ID3D12Resource* addresses,ID3D12Resource* sizes,uint32_t variantIndex,uint32_t sizeIndex){
+    ID3D12Resource* storage,ID3D12Resource* scratch,ID3D12Resource* addresses,ID3D12Resource* sizes,uint32_t variantIndex,uint32_t sizeIndex,uint32_t addressStride){
     Check(!variant.clusters.empty()&&variant.clusters.size()<=UINT32_MAX,"forest BLAS cut range");
     auto input=BlasInput(uint32_t(variant.clusters.size()));
     auto req=QueryCluster(device,input);
@@ -210,7 +210,7 @@ ComPtr<ID3D12Resource> RecordSharedBlas(ID3D12Device5* device,ID3D12GraphicsComm
     State(list,refs,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     const BlasArgs arg{uint32_t(variant.clusters.size()),0,Address(refs)};
     auto upload=Upload(device,std::span<const BlasArgs>(&arg,1));
-    RecordCluster(list,input,Address(storage),Address(scratch),{Address(addresses)+uint64_t(variantIndex)*8,8},
+    RecordCluster(list,input,Address(storage),Address(scratch),{Address(addresses)+uint64_t(variantIndex)*addressStride,addressStride},
         {Address(sizes)+uint64_t(sizeIndex==Invalid?variantIndex:sizeIndex)*4,4},{Address(upload.Get()),sizeof(BlasArgs)});
     Order(list);
     State(list,refs,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);

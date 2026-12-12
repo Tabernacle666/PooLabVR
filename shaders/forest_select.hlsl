@@ -23,6 +23,7 @@ StructuredBuffer<Node> nodes : register(t1);
 StructuredBuffer<Instance> instances : register(t2);
 StructuredBuffer<uint4> blasCache : register(t3);
 StructuredBuffer<uint> dispatchShape : register(t4);
+StructuredBuffer<uint4> grassOverrides : register(t5);
 RWStructuredBuffer<Partition> partitions : register(u0);
 RWStructuredBuffer<uint4> activeBlocks : register(u1);
 RWStructuredBuffer<uint> dispatchArgs : register(u2);
@@ -30,6 +31,7 @@ RWStructuredBuffer<uint> status : register(u3); // refs, overflow, partitions, i
 RWStructuredBuffer<uint> instanceBlas : register(u4);
 RWStructuredBuffer<uint> groupDemand : register(u5);
 RWStructuredBuffer<uint> speciesDemand : register(u6);
+RWStructuredBuffer<uint> grassDemand : register(u7);
 
 float maxScale(Instance i){float3 s=ForestScale(i);return max(s.x,s.y);}
 float3 worldPosition(Instance i,float3 p){
@@ -131,6 +133,23 @@ void ClassifyBlas(uint id,Instance i){
     float p1=eyes[1].w/max(length(w.xyz-eyes[1].xyz)-w.w,.04);
     float scale=max(p0,p1)*maxScale(i);
     uint chosen=range.x,desired=range.x+range.y-1,offset=counts.w*2;
+    if(model==GrassModel){
+        const uint4 state=grassOverrides[id];
+        if(state.z!=0){
+            // Same projected-error threshold. The completed GPU feedback
+            // requests a new cut only when the desired level changes.
+            for(uint v=range.x;v<range.x+range.y;++v)
+                if(asfloat(blasCache[offset+v].x)*scale<=params.x){desired=v;break;}
+            grassDemand[state.z-1]=desired;
+            instanceBlas[id]=range.x;
+            InterlockedAdd(localRefs,state.w);
+            // A distant coarsest cut follows the normal aged/entered/
+            // crossing partition policy; do not keep the entire trail hot.
+            if(desired!=range.x&&partitions[ForestPartitionId(i)].range.w!=0u)
+                InterlockedAdd(localUnstable,1);
+            return;
+        }
+    }
     for(uint v=range.x;v<range.x+range.y;++v){
         uint4 variant=blasCache[offset+v];
         if(variant.y!=0)chosen=v;

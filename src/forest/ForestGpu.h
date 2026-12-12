@@ -35,7 +35,8 @@ struct ForestRayFrame {
 static_assert(sizeof(ForestRayFrame)==464);
 struct FrameWork {
     Publication publication;
-    ComPtr<ID3D12Resource> feedback;
+    ComPtr<ID3D12Resource> feedback,grassFeedback;
+    uint32_t grassFeedbackCount{};
     uint64_t serial{};
     bool readbackPending{},publishDue{};
     UINT64 rayConstants{},hitConstants{};
@@ -48,9 +49,11 @@ class GpuForest {
     PartitionedPopulation population_;
     std::shared_ptr<const Population> source_;
     std::vector<uint32_t> dirtyPoses_,dirtyGrass_;
-    std::array<uint16_t,Grass::TuftCount> grassOrder_{};
-    std::unordered_map<uint32_t,ComPtr<ID3D12Resource>> grassBlas_;
-    ComPtr<ID3D12Resource> grassOverrides_,grassSizes_,grassRefs_,grassScratch_;
+    struct GrassStand {uint32_t id{},slot{},desired{},current=Invalid;ComPtr<ID3D12Resource> blas;};
+    std::vector<GrassStand> grassStands_;
+    std::unordered_map<uint32_t,uint32_t> grassRows_;
+    ComPtr<ID3D12Resource> grassOverrides_,grassSizes_,grassRefs_,grassScratch_,grassDemand_;
+    uint32_t RegisterGrassStand(uint32_t id);
     void PublishGrass(ID3D12GraphicsCommandList4*,Publication&);
     AccelerationPlan acceleration_;
     PtlasPlan ptlas_;

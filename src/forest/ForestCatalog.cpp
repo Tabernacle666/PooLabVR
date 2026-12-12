@@ -30,6 +30,7 @@
 #include <stdexcept>
 #include <utility>
 #include <span>
+#include <map>
 
 namespace OASIS::Forest {
 namespace {
@@ -44,11 +45,16 @@ struct Source {
 template<class T> void Bounds(T& out,const clodBounds& b){
     std::memcpy(out.center,b.center,sizeof(out.center));out.radius=b.radius;
 }
-void Build(Catalog& data,Source source,uint32_t species){
+void Build(Catalog& data,Source source,uint32_t species,bool interactive=false){
     Geometry geo;geo.species=species;geo.material=source.material;geo.foliage=source.foliage;
     std::memcpy(geo.baseColor,source.color,sizeof(geo.baseColor));geo.alphaMask=source.alphaMask;geo.alphaCutoff=source.alphaCutoff;
     geo.pad[0]=source.fixedUv;
     geo.firstGroup=U(data.groups.size());geo.firstNode=U(data.nodes.size());
+    if(interactive){
+        Check(data.grassSourceFirst==Invalid,"duplicate interactive grass source");
+        data.grassSourceFirst=U(data.clusters.size());data.grassSourceFirstGroup=geo.firstGroup;
+        data.grassSourceFirstVertex=U(data.vertices.size());
+    }
     std::vector<clodGroup> originalGroups;
     // Keep terminal multi-cluster groups. The sample fork can append a duplicate
     // synthetic one-cluster root for its far-only shortcut; it must not be drawn
@@ -93,7 +99,10 @@ void Build(Catalog& data,Source source,uint32_t species){
             std::vector<unsigned char> triangles(src.index_count);
             const auto unique=clodLocalIndices(localVertices.data(),triangles.data(),src.indices,src.index_count);
             Check(unique==src.vertex_count&&unique<=256,"cluster vertex limit");c.vertexCount=U(unique);
-            for(size_t v=0;v<unique;++v)data.vertices.push_back(source.vertices.at(localVertices[v]));
+            for(size_t v=0;v<unique;++v){
+                data.vertices.push_back(source.vertices.at(localVertices[v]));
+                if(interactive)data.grassProvenance.push_back(localVertices[v]);
+            }
             for(auto v:triangles){Check(v<unique,"cluster local index");data.indices.push_back(v);}
             data.clusters.push_back(c);
             if(group.simplified.error==std::numeric_limits<float>::max())
@@ -103,6 +112,7 @@ void Build(Catalog& data,Source source,uint32_t species){
     });
     Check(!originalGroups.empty()&&levels,"cluster DAG empty");
     geo.groupCount=U(originalGroups.size());
+    if(interactive)data.grassSourceGroupCount=geo.groupCount;
     // Roots are per DAG depth, as in meshoptimizer's hierarchy builder.
     std::vector<clodNode> nodes(clodBuildHierarchyBound(originalGroups.size(),8,levels));
     const auto nodeCount=clodBuildHierarchy(nodes.data(),originalGroups.data(),originalGroups.size(),8,levels);
@@ -154,90 +164,136 @@ Source Extract(const SceneData& scene,uint32_t meshId,uint32_t materialId,bool f
     }
     return source;
 }
-// Add an independent, resident CLAS palette for the real authored grass.
-// It is not part of any ordinary shared CLOD cut. The same material/shading
-// tables are used for these cluster IDs as for the original geometry.
+// Prebuild state alternatives from the original meshoptimizer DAG.
+// Untouched clusters reference the original CLAS. Touched clusters are
+// replaced by disjoint triangle fragments; exact recipes share CLAS.
 void AddInteractiveGrass(Catalog& data,const SceneData& scene){
     if(scene.forestUnderstory.size()!=7)return;
     constexpr uint32_t V=35,I=150;
     const auto& source=scene.forestUnderstory[6];
     const auto mesh=Extract(scene,source.meshes[0],source.materials[0],false,true);
     Check(mesh.vertices.size()==Grass::TuftCount*V&&mesh.indices.size()==Grass::TuftCount*I,"interactive grass source layout");
+    Check(data.grassSourceFirst!=Invalid&&data.grassSourceGroupCount,"interactive grass provenance missing");
     const uint32_t species=data.modelCount-1;
     Check(species==14,"interactive grass species");
     const auto base=std::find_if(data.geometry.begin(),data.geometry.end(),[&](const Geometry& g){return g.species==species;});
     Check(base!=data.geometry.end(),"interactive grass material");
-    Geometry geo=*base;geo.pad[1]=1; // excluded from shared cuts, included in material and bounds
+    Geometry geo=*base;geo.pad[1]=1;
     geo.firstGroup=U(data.groups.size());geo.groupCount=0;
     geo.firstNode=U(data.nodes.size());geo.nodeCount=geo.rootCount=0;
-    data.grassInteractiveFirst=U(data.clusters.size());
+    const uint32_t sourceEnd=U(data.clusters.size());
+    data.grassInteractiveFirst=sourceEnd;
     const uint32_t firstV=U(data.vertices.size()),firstI=U(data.indices.size());
-    const auto order=Grass::SpatialOrder();
-    // A group is only a residency/build batch. Independent CLAS are never
-    // fused by the group. All five states remain address-stable.
+    std::array<std::vector<Vertex>,Grass::States> poses;
+    poses[0]=mesh.vertices;
+    for(unsigned state=1;state<Grass::States;++state){
+        auto& pose=poses[state];pose=mesh.vertices;
+        const float dx=state==1?1.f:state==2?-1.f:0.f,dz=state==3?1.f:state==4?-1.f:0.f;
+        for(uint32_t start=0;start<mesh.vertices.size();start+=7){
+            const auto& a=mesh.vertices[start].position;const auto& d=mesh.vertices[start+1].position;
+            const float rx=(a[0]+d[0])*.5f,ry=(a[1]+d[1])*.5f,rz=(a[2]+d[2])*.5f;
+            float angle=1.2217304764f;
+            for(unsigned j=3;j<7;++j){
+                const auto& p=mesh.vertices[start+j].position;
+                const float along=(p[0]-rx)*dx+(p[2]-rz)*dz;
+                if(along>0.f)angle=std::min(angle,std::max(0.f,std::atan2(p[1]-ry,along)-.035f));
+            }
+            const float sn=std::sin(angle),cs=std::cos(angle);
+            const auto rotate=[&](float* p,float x,float y,float z){
+                const float along=x*dx+z*dz,delta=along*(cs-1.f)+y*sn;
+                p[0]=x+dx*delta;p[1]=y*cs-along*sn;p[2]=z+dz*delta;
+            };
+            for(unsigned j=0;j<7;++j){
+                auto& v=pose[start+j];
+                rotate(v.position,v.position[0]-rx,v.position[1]-ry,v.position[2]-rz);
+                v.position[0]+=rx;v.position[1]+=ry;v.position[2]+=rz;
+                rotate(v.normal,v.normal[0],v.normal[1],v.normal[2]);
+            }
+        }
+    }
     constexpr unsigned GroupSize=128;
-    auto cluster=[&](std::span<const uint16_t> tufts,unsigned state){
+    std::map<std::vector<uint32_t>,uint32_t> cache;
+    const auto emit=[&](const std::vector<uint32_t>& triangles,const Grass::CutFragment& fragment,unsigned code){
+        std::array<unsigned,3> states{};
+        for(unsigned j=0;j<fragment.count;++j){states[j]=code%Grass::States;code/=Grass::States;}
+        std::vector<uint32_t> key;key.reserve(triangles.size());
+        for(auto v:triangles){
+            const uint16_t owner=uint16_t(v/V);
+            unsigned j=0;while(j<fragment.count&&fragment.owners[j]!=owner)++j;
+            Check(j<fragment.count,"interactive grass fragment owner");
+            key.push_back(v*Grass::States+states[j]);
+        }
+        if(const auto it=cache.find(key);it!=cache.end())return it->second;
         if(data.groups.size()==geo.firstGroup||data.groups.back().clusterCount==GroupSize){
             Group g{};g.firstCluster=U(data.clusters.size());g.error=std::numeric_limits<float>::max();
             data.groups.push_back(g);
         }
         Cluster c{};c.group=U(data.groups.size()-1);c.firstVertex=U(data.vertices.size());c.firstIndex=U(data.indices.size());
-        for(auto tuft:tufts){
-            const uint32_t start=uint32_t(tuft)*V,offset=c.vertexCount;
-            for(unsigned b=0;b<5;++b){
-                // Rotate about each blade's own root, not the cell or tuft centroid.
-                const auto& a=mesh.vertices[start+b*7].position;
-                const auto& d=mesh.vertices[start+b*7+1].position;
-                const float rootX=(a[0]+d[0])*.5f,rootY=(a[1]+d[1])*.5f,rootZ=(a[2]+d[2])*.5f;
-                const float dx=state==1?1.f:state==2?-1.f:0.f;
-                const float dz=state==3?1.f:state==4?-1.f:0.f;
-                float angle=state?1.2217304764f:0.f; // 70 degrees, constrained by actual blade shape
-                if(state)for(unsigned j=3;j<7;++j){
-                    const auto& p=mesh.vertices[start+b*7+j].position;
-                    const float along=(p[0]-rootX)*dx+(p[2]-rootZ)*dz;
-                    if(along>0.f)angle=std::min(angle,std::max(0.f,std::atan2(p[1]-rootY,along)-.035f));
-                }
-                const float sn=std::sin(angle),cs=std::cos(angle);
-                for(unsigned j=0;j<7;++j){
-                    Vertex v=mesh.vertices[start+b*7+j];
-                    if(state){
-                        auto rotate=[&](float* p,float x,float y,float z){
-                            const float along=x*dx+z*dz;
-                            const float delta=along*(cs-1.f)+y*sn;
-                            p[0]=x+dx*delta;p[1]=y*cs-along*sn;p[2]=z+dz*delta;
-                        };
-                        rotate(v.position,v.position[0]-rootX,v.position[1]-rootY,v.position[2]-rootZ);
-                        v.position[0]+=rootX;v.position[1]+=rootY;v.position[2]+=rootZ;
-                        rotate(v.normal,v.normal[0],v.normal[1],v.normal[2]);
-                    }
-                    data.vertices.push_back(v);
-                }
-            }
-            for(unsigned j=0;j<I;++j){
-                const uint32_t index=mesh.indices[uint32_t(tuft)*I+j];
-                Check(index>=start&&index-start<V,"interactive grass triangle crosses tuft");
-                data.indices.push_back(offset+index-start);
-            }
-            c.vertexCount+=V;c.indexCount+=I;
+        std::vector<uint32_t> local;
+        for(auto k:key){
+            auto it=std::find(local.begin(),local.end(),k);
+            if(it==local.end()){local.push_back(k);data.vertices.push_back(poses[k%Grass::States][k/Grass::States]);data.indices.push_back(U(local.size()-1));}
+            else data.indices.push_back(U(size_t(it-local.begin())));
         }
-        // Conservative cluster sphere, also used by the common hit shader.
+        c.vertexCount=U(local.size());c.indexCount=U(key.size());
+        Check(c.vertexCount&&c.vertexCount<=256&&c.indexCount/3<=256,"interactive grass CLAS dimensions");
         float lo[3]{1e30f,1e30f,1e30f},hi[3]{-1e30f,-1e30f,-1e30f};
         for(uint32_t j=0;j<c.vertexCount;++j)for(unsigned d=0;d<3;++d){
             const float x=data.vertices[c.firstVertex+j].position[d];lo[d]=std::min(lo[d],x);hi[d]=std::max(hi[d],x);
         }
         float radius2=0;for(unsigned d=0;d<3;++d){c.center[d]=(lo[d]+hi[d])*.5f;const float e=(hi[d]-lo[d])*.5f;radius2+=e*e;}
         c.radius=std::sqrt(radius2);
-        data.clusters.push_back(c);auto& g=data.groups.back();++g.clusterCount;
-        // The group is a build batch; conservative sphere over the entire stand.
-        g.center[0]=0;g.center[1]=0;g.center[2]=0;g.radius=10.f;
+        const uint32_t id=U(data.clusters.size());data.clusters.push_back(c);
+        auto& g=data.groups.back();++g.clusterCount;
+        g.radius=std::max(g.radius,std::sqrt(c.center[0]*c.center[0]+c.center[1]*c.center[1]+c.center[2]*c.center[2])+c.radius);
+        cache.emplace(std::move(key),id);return id;
     };
-    for(unsigned i=0;i<Grass::AggregateCount;++i)cluster(std::span<const uint16_t>(order).subspan(i*Grass::Aggregate,Grass::Aggregate),0);
-    for(uint16_t i=0;i<Grass::TuftCount;++i)for(unsigned s=0;s<Grass::States;++s)cluster(std::span<const uint16_t>(&i,1),s);
+    data.grassRecipes.reserve(sourceEnd-data.grassSourceFirst);
+    for(uint32_t id=data.grassSourceFirst;id<sourceEnd;++id){
+        const auto c=data.clusters[id];
+        Grass::CutCluster recipe;recipe.upright=id;
+        using Owners=std::array<uint16_t,3>;
+        std::map<Owners,std::vector<std::array<uint32_t,3>>> fragments;
+        for(uint32_t j=0;j<c.indexCount;j+=3){
+            std::array<uint32_t,3> tri{};Owners owners{};
+            for(unsigned k=0;k<3;++k){
+                const auto local=data.indices[c.firstIndex+j+k];
+                Check(local<c.vertexCount,"interactive grass local index");
+                const auto vertex=c.firstVertex+local;
+                Check(vertex>=data.grassSourceFirstVertex,"interactive grass vertex range");
+                tri[k]=data.grassProvenance.at(vertex-data.grassSourceFirstVertex);
+                owners[k]=uint16_t(tri[k]/V);
+            }
+            std::sort(owners.begin(),owners.end());
+            const auto last=std::unique(owners.begin(),owners.end());
+            std::fill(last,owners.end(),UINT16_MAX);
+            std::rotate(tri.begin(),std::min_element(tri.begin(),tri.end()),tri.end());
+            fragments[owners].push_back(tri);
+        }
+        for(auto& [owners,triangles]:fragments){
+            Grass::CutFragment fragment;fragment.owners=owners;
+            while(fragment.count<3&&owners[fragment.count]!=UINT16_MAX)++fragment.count;
+            unsigned combinations=1;for(unsigned j=0;j<fragment.count;++j)combinations*=Grass::States;
+            std::sort(triangles.begin(),triangles.end());
+            std::vector<uint32_t> flat;flat.reserve(triangles.size()*3);
+            for(const auto& t:triangles)flat.insert(flat.end(),t.begin(),t.end());
+            fragment.variants.reserve(combinations);
+            for(unsigned code=0;code<combinations;++code){
+                if(code==0&&fragments.size()==1)fragment.variants.push_back(id);
+                else fragment.variants.push_back(emit(flat,fragment,code));
+            }
+            recipe.fragments.push_back(std::move(fragment));
+        }
+        data.grassRecipes.push_back(std::move(recipe));
+    }
+    Check(!data.grassRecipes.empty()&&data.groups.size()>geo.firstGroup,"grass CLOD palette empty");
     geo.groupCount=U(data.groups.size())-geo.firstGroup;
-    geo.center[0]=geo.center[1]=geo.center[2]=0;geo.radius=10.f;
+    geo.center[0]=geo.center[1]=geo.center[2]=0;geo.radius=0;
+    for(uint32_t g=geo.firstGroup;g<data.groups.size();++g)geo.radius=std::max(geo.radius,data.groups[g].radius);
     data.geometry.push_back(geo);data.sourceMeshes.push_back(source.meshes[0]);
     data.grassInteractiveVertices=U(data.vertices.size())-firstV;
     data.grassInteractiveIndices=U(data.indices.size())-firstI;
+    std::vector<uint32_t>().swap(data.grassProvenance);
 }
 }
 Catalog BuildCatalog(const SceneData& scene){
@@ -258,7 +314,7 @@ Catalog BuildCatalog(const SceneData& scene){
         for(unsigned part=0;part<source.meshes.size();++part){
             if(source.meshes[part]==Invalid)continue;
             data.sourceMeshes.push_back(source.meshes[part]);
-            Build(data,Extract(scene,source.meshes[part],source.materials[part],false,true),treeModels+i);
+            Build(data,Extract(scene,source.meshes[part],source.materials[part],false,true),treeModels+i,i==6u&&part==0u);
         }
     }
     data.modelCount=U(size_t(treeModels)+scene.forestUnderstory.size());
