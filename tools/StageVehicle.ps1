@@ -17,16 +17,16 @@ $package = switch ($Vehicle) {
 }
 $relative = 'patches/' + $package.Archive
 $archive = Join-Path $repo $relative
-# Partial clone: restore only tracked, sparse-excluded runtime inputs. Never
-# overwrite an ordinary local edit or fetch the rest of the fabrication archive.
+# Keep sparse inputs out of the worktree. Use a verified binary export in
+# the local build cache; ordinary complete checkouts still use their local edits.
+$cache = Join-Path $repo 'build\vehicle-lab'
 $tracked = @(& git -C $repo ls-files -t -- $relative)
 if ($LASTEXITCODE -ne 0) { throw "Cannot inventory runtime package: $relative" }
-$missing = @($tracked | Where-Object { $_.StartsWith('S ') -and !(Test-Path -LiteralPath (Join-Path $repo $_.Substring(2)) -PathType Leaf) } | ForEach-Object { $_.Substring(2) })
-if ($missing.Count) {
-    & git -C $repo restore --ignore-skip-worktree-bits --worktree -- @missing
-    if ($LASTEXITCODE -ne 0) { throw "Cannot materialize runtime package: $relative" }
+if (($tracked | Where-Object { $_.StartsWith('S ') }) -or !(Test-Path -LiteralPath $archive)) {
+    $archive = & py -3 (Join-Path $PSScriptRoot 'MaterializeRuntimePackage.py') $repo $relative $cache
+    if ($LASTEXITCODE -ne 0 -or !$archive) { throw "Cannot materialize runtime package: $relative" }
+    $archive = $archive.Trim()
 }
-$cache = Join-Path $repo 'build\vehicle-lab'
 $hashSource = if ($Vehicle -in @('truck','book')) { Join-Path $archive 'archive.json' } else { $archive }
 $hash = (Get-FileHash -LiteralPath $hashSource -Algorithm SHA256).Hash.ToLowerInvariant()
 $destination = Join-Path $cache ("$Vehicle-" + $hash)

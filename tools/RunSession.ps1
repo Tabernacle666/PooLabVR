@@ -74,6 +74,7 @@ try {
                 ':(exclude)PLAN_RTX.md',
                 ':(exclude)run.bat', ':(exclude)pull_compile_run.bat', ':(exclude)nsight.bat',
                 ':(exclude)tools/LaunchSession.ps1', ':(exclude)tools/RunSession.ps1',
+                ':(exclude)tools/StageVehicle.ps1', ':(exclude)tools/MaterializeRuntimePackage.py',
                 ':(exclude)tools/RtxSession.ps1', ':(exclude)tools/NsightSession.ps1',
                 ':(exclude)tools/NsightPassive.ps1', ':(exclude)tools/NsightOneClick.ps1',
                 ':(exclude)tools/NsightGpuMetrics.py', ':(exclude)tools/RtxTimeline.py',
