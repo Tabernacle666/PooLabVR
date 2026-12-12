@@ -713,12 +713,12 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
     // lean across the cell edge without overlapping entire stands.
     {
         Triangles grass;
-        constexpr unsigned tufts=9600u,blades=5u;
+        constexpr unsigned tufts=Forest::Grass::TuftCount,blades=Forest::Grass::BladesPerTuft;
         for(unsigned i=0;i<tufts;++i){
-            const uint32_t seed=0x47524153u^(i+1u)*0x9e3779b9u;
-            // Independent uniform root coordinates over the full cell.
-            // Retain the count, blade seeds and actual geometry per root.
-            const XMFLOAT3 root{10.f*(Variation(seed,1)-.5f),0.f,10.f*(Variation(seed,2)-.5f)};
+            const uint32_t seed=Forest::Grass::Seed(i);
+            // Same deterministic roots as the per-tuft contact catalogue.
+            const auto p=Forest::Grass::Root(i);
+            const XMFLOAT3 root{p.x,0.f,p.z};
             for(unsigned k=0;k<blades;++k){
                 const float a=Tau*Variation(seed,k,3);
                 const auto radial=Radial(a),side=Radial(a+Pi*.5f);

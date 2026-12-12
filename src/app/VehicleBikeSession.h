@@ -5,6 +5,7 @@
 #include <optional>
 #include <cctype>
 #include "VehicleStreetContact.h"
+#include "VehicleGrassWheel.h"
 #include "VehicleBikeDynamics.h"
 #include "VehicleRiderCamera.h"
 #include "VehiclePilotLamp.h"
@@ -322,6 +323,13 @@ public:
     void ToggleHandLamp(){}
     void UpdateHandLamp(const PoseActionState&,FXMMATRIX){}
     XMFLOAT3 SeatPosition()const{return TransformPoint({0.f,1.51f,-.24f},Root());}
+    std::array<GrassWheel,3> GrassWheels()const{
+        const auto root=Root();
+        // Same support coordinates as Contact(); front wheel stops contacting
+        // during a wheelie. Widths are approximate physical tyre half-widths.
+        return {{ {TransformPoint({0.f,0.f,.7025f},root),.055f,bike_.pitch<.035},
+                   {TransformPoint({0.f,0.f,-.7025f},root),.065f,true},{} }};
+    }
     void IdleInteraction(const FrameInput& frame){const auto& a=StandardVrActions();rider_.Update(frame.focused,false,frame.Analog(a.grab,0),frame.Analog(a.grab,1),false,frame.targetDisplayTime);previousTime_=0;}
     void BindTuning(const BigRedTuning& t){bike_.settings=&t;}
     BigRedTelemetry Telemetry()const{return {float(bike_.Rpm()),int(bike_.gear),bike_.engineRunning,float(bike_.speed),float(bike_.pitch),float(demand_.clutch),float(std::max(demand_.frontBrake,demand_.rearBrake)),headlampOn_,rider_.Seated(),bike_.missed>0.};}

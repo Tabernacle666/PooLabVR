@@ -5,6 +5,7 @@
 #include "Assets.h"
 #include "VehicleInteraction.h"
 #include "VehicleStreetContact.h"
+#include "VehicleGrassWheel.h"
 #include "VehicleRiderCamera.h"
 #include "VehiclePilotLamp.h"
 #include "VehicleLampOptics.h"
@@ -332,6 +333,13 @@ public:
     bool Running() const {return rider_.Running();}
     bool HandLampActive() const {return handLamp_;}
     XMFLOAT3 SeatPosition() const {return TransformPoint({0.f,1.32f,-.26f},Contact().Rotation(float(vehicle_.yaw))*XMMatrixTranslation(float(vehicle_.x),Contact().height,float(vehicle_.z)));}
+    std::array<GrassWheel,3> GrassWheels()const{
+        const auto support=Contact();
+        const auto root=support.Rotation(float(vehicle_.yaw))*XMMatrixTranslation(float(vehicle_.x),support.height,float(vehicle_.z));
+        return {{ {TransformPoint({0.f,0.f,.6085f},root),.10f,true},
+                   {TransformPoint({-.42f,0.f,-.6285f},root),.15f,true},
+                   {TransformPoint({.42f,0.f,-.6285f},root),.15f,true} }};
+    }
     void IdleInteraction(const FrameInput& frame){
         const auto& a=StandardVrActions();
         rider_.Update(frame.focused,false,frame.Analog(a.grab,0),frame.Analog(a.grab,1),false,frame.targetDisplayTime);

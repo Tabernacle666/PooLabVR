@@ -2,6 +2,7 @@
 #include "OasisMetric.h"
 #include "OrganicForest.h"
 #include "BotanicalVariation.h"
+#include "../forest/GrassTufts.h"
 #include "ForestFloor.h"
 #include "BotanicalBake.h"
 #include "AppSession.h"

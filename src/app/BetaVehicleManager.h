@@ -44,6 +44,7 @@ class BetaVehicleManager {
     struct Slot {
         virtual ~Slot()=default;
         virtual XMFLOAT3 SeatPosition()const=0;
+        virtual std::array<VehicleLab::GrassWheel,3> GrassWheels()const=0;
         virtual bool Mounted()const=0;
         virtual void LeaveSeat()=0;
         virtual bool Seated()const=0;
@@ -105,6 +106,7 @@ class BetaVehicleManager {
             source_.meshes={};source_.textures={};source_.materials={};source_.samplers={};
         }
         XMFLOAT3 SeatPosition()const override{return session_.SeatPosition();}
+        std::array<VehicleLab::GrassWheel,3> GrassWheels()const override{return session_.GrassWheels();}
         bool Mounted()const override{return session_.Mounted();}
         void LeaveSeat()override{session_.LeaveSeat();}
         bool Seated()const override{return session_.Seated();}
@@ -220,10 +222,10 @@ public:
         scene.liveNodePoses=&poses_;scene.liveMorphWeights=&weights_;
     }
     XMFLOAT3 BigRedSpawnSite()const{return bigRedSpawn_;}
-    // Read only: these are already native OASIS world coordinates. The grass
-    // consumer projects the seat positions onto X/Z as approximate footprints.
-    std::array<XMFLOAT3,2> GrassFootprintCenters()const{
-        return {slots_[0]->SeatPosition(),slots_[1]->SeatPosition()};
+    // Actual separate wheel footprints: front and two rear ATC; front and rear moto.
+    std::array<VehicleLab::GrassWheel,5> GrassWheelContacts()const{
+        const auto atc=slots_[0]->GrassWheels(),bike=slots_[1]->GrassWheels();
+        return {atc[0],atc[1],atc[2],bike[0],bike[1]};
     }
     VehicleLab::BigRedTuning& BigRedSettings(){return bigRedTuning_;}
     VehicleLab::BigRedTuning& BikeSettings(){return bikeTuning_;}

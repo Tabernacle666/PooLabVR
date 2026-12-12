@@ -71,7 +71,6 @@ class GpuForest {
     bool cutChanged_{};
     ClasBuffers Clas()const;
     void PublishPoses(ID3D12GraphicsCommandList4*,Publication&);
-    uint32_t SortedIndexForId(uint32_t id) const;
 public:
     // Startup only. Caller submits the list and keeps Publication alive.
     Publication Initialize(ID3D12Device5*,ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,
@@ -79,8 +78,6 @@ public:
     // World-space Euler rotation about the existing root: Ry(yaw), then
     // Rx(pitch), then Rz(roll). All angles in radians, botanical ID not slot.
     bool SetOrientation(uint32_t id,float yaw,float pitch,float roll);
-    // Monotonic compression, model 14 only. Horizontal scale/pose unchanged.
-    bool CrushGrass(uint32_t id,float heightScale);
     // All previous users must precede this list on its queue (or via GPU
     // dependencies); NEVER release resources based merely on a CPU frame ID.
     Publication Publish(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,uint32_t highWater);

@@ -24,7 +24,6 @@
 #include "OfficePcRuntime.h"
 #include "BetaResidentLamp.h"
 #include "BetaMugGun.h"
-#include "VehicleGrassContact.h"
 #include "WorldRegistry.h"
 #include "DesktopInput.h"
 #include "DesktopOutput.h"
@@ -2369,7 +2368,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         orbit.BindBike(vehicles->BikeSettings());
         contributions=vehicles->Bind(contributions);
     }
-    VehicleGrassContact vehicleGrass(scene.forestPopulation);
     std::optional<BetaMugGun> mugGun;
     std::optional<BetaResidentLamp> streetLamp;
     if(betaMode&&!mg2Review){
@@ -2841,10 +2839,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const bool groundVehicle=vehicles&&frame.input.controlContext==ControlContext::GroundVehicle;
         const bool officePc=frame.input.controlContext==ControlContext::OfficePc;
         const bool climbing=mappings.ClimbingOwnsFrame();
-        if(vehicles){
-            vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated);
-            if(!exitInitiated)vehicleGrass.Tick(graphics,*building,vehicles->GrassFootprintCenters());
-        }
+        if(vehicles)vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated);
         if(fixedDiagnosticFraming&&!(shuttleCalibration&&aboard))
             ApplyOasisDiagnosticControllers(frame.input,actions,sphereDiagnostic);
         if(sunTest||prismTest||chokepointTest)ApplyOasisDiagnosticControllers(frame.input,actions,true);

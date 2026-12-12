@@ -42,8 +42,6 @@ struct Population {
     // reads/writes these on its session thread; GPU publication uses a
     // separate sorted mirror and immutable submission uploads.
     mutable std::unordered_map<uint32_t,Orientation> orientations;
-    // Absolute local Y scales of compressed grass stands, keyed by stable ID.
-    mutable std::unordered_map<uint32_t,float> crushedGrass;
     Orientation OrientationOf(const Instance& i) const {
         const auto at=orientations.find(i.id);
         return at==orientations.end()?Orientation{i.yaw,0.f,0.f}:at->second;

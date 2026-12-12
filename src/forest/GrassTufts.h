@@ -1,0 +1,47 @@
+#pragma once
+#include <algorithm>
+#include <array>
+#include <bitset>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+namespace OASIS::Forest::Grass {
+inline constexpr unsigned TuftCount=9600u,BladesPerTuft=5u;
+inline constexpr float CellSize=10.f;
+struct Point {float x{},z{};};
+inline uint32_t Seed(unsigned i){return 0x47524153u^(i+1u)*0x9e3779b9u;}
+inline float Random(uint32_t n){
+    n^=n>>16;n*=0x7feb352du;n^=n>>15;n*=0x846ca68bu;n^=n>>16;
+    return float(n&0x00ffffffu)/16777215.f;
+}
+inline float Variation(uint32_t seed,int a){return Random(seed^uint32_t(a+1)*0x9e3779b9u^19u*0x85ebca6bu^31u*0xc2b2ae35u);}
+inline Point Root(unsigned i){const auto seed=Seed(i);return {CellSize*(Variation(seed,1)-.5f),CellSize*(Variation(seed,2)-.5f)};}
+using Crushed=std::bitset<TuftCount>;
+// Broad phase only. Buckets do NOT determine deformation granularity.
+class Roots {
+    static constexpr int Side=20;
+    std::array<Point,TuftCount> roots_{};
+    std::array<std::vector<uint16_t>,Side*Side> bins_{};
+    static int Axis(float p){return std::clamp(int(std::floor((p+CellSize*.5f)*(Side/CellSize))),0,Side-1);}
+public:
+    Roots(){for(unsigned i=0;i<TuftCount;++i){const auto p=Root(i);roots_[i]=p;bins_[Axis(p.z)*Side+Axis(p.x)].push_back(uint16_t(i));}}
+    // Local cell coordinates: wheel sweep is a capsule, not a rectangle.
+    // A bit is set before notification, so overlapping wheels never emit it twice.
+    template<class Hit> void Sweep(Point a,Point b,float radius,Crushed& state,Hit&& hit)const{
+        if(!(radius>=0.f)||!std::isfinite(radius)||!std::isfinite(a.x)||!std::isfinite(a.z)||!std::isfinite(b.x)||!std::isfinite(b.z))return;
+        const float x0=std::min(a.x,b.x)-radius,x1=std::max(a.x,b.x)+radius;
+        const float z0=std::min(a.z,b.z)-radius,z1=std::max(a.z,b.z)+radius;
+        if(x1<-5.f||x0>5.f||z1<-5.f||z0>5.f)return;
+        const float dx=b.x-a.x,dz=b.z-a.z,d2=dx*dx+dz*dz,r2=radius*radius;
+        for(int z=Axis(z0);z<=Axis(z1);++z)for(int x=Axis(x0);x<=Axis(x1);++x)
+            for(uint16_t i:bins_[z*Side+x]){
+                if(state.test(i))continue;
+                const auto p=roots_[i];
+                const float t=d2>0.f?std::clamp(((p.x-a.x)*dx+(p.z-a.z)*dz)/d2,0.f,1.f):0.f;
+                const float ex=p.x-(a.x+t*dx),ez=p.z-(a.z+t*dz);
+                if(ex*ex+ez*ez<=r2){state.set(i);hit(i);}
+            }
+    }
+};
+}
