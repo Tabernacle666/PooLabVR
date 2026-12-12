@@ -1,6 +1,7 @@
 #pragma once
 #include "ForestCatalog.h"
 #include "ForestResidency.h"
+#include "GrassTufts.h"
 #include <unordered_map>
 namespace OASIS::Forest {
 inline constexpr uint32_t ModelSlots=32; // trees, understory and shared grass foot recipes
@@ -42,6 +43,7 @@ struct Population {
     // reads/writes these on its session thread; GPU publication uses a
     // separate sorted mirror and immutable submission uploads.
     mutable std::unordered_map<uint32_t,Orientation> orientations;
+    mutable std::unordered_map<uint32_t,Grass::Directions> crushedGrass;
     Orientation OrientationOf(const Instance& i) const {
         const auto at=orientations.find(i.id);
         return at==orientations.end()?Orientation{i.yaw,0.f,0.f}:at->second;

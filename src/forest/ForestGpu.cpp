@@ -265,7 +265,8 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
     if(GetEnvironmentVariableW(L"OASIS_GRASS_BLAS_PROBE",probeFlag,2)==1&&probeFlag[0]==L'1')
         GrassBlasProbe(device,queue).Run(scene);
     catalog_=BuildCatalog(scene);
-    residency_.Init(catalog_.groups,catalog_.clusters,uint32_t(catalog_.vertices.size()),uint32_t(catalog_.indices.size()));
+    residency_.Init(catalog_.groups,catalog_.clusters,uint32_t(catalog_.vertices.size()),uint32_t(catalog_.indices.size()),
+        catalog_.grassInteractiveVertices,catalog_.grassInteractiveIndices);
     cuts_=BuildCuts(catalog_,residency_);
     source_=std::move(population);
     Check(bool(source_),"forest source population");
@@ -273,6 +274,10 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
     // A renderer reconfiguration must not undo a session's mutations.
     for(const auto& [id,pose]:source_->orientations)SetOrientation(id,pose.yaw,pose.pitch,pose.roll);
     dirtyPoses_.clear(); // the initial uploads below already contain the poses
+    if(catalog_.grassInteractiveFirst!=Invalid){
+        grassOrder_=Grass::SpatialOrder();
+        for(const auto& [id,state]:source_->crushedGrass)if(!state.empty())dirtyGrass_.push_back(id);
+    }
     acceleration_=PlanAcceleration(device_,catalog_,cuts_);
     ptlas_=PlanPtlas(device_,population_);
     arena_.Init(device_,acceleration_.arenaUnits);
@@ -306,6 +311,7 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
     auto maxBlas=QueryCluster(device_,BlasInput(maxRefs));
     refs_=Buffer(device_,uint64_t(maxRefs)*8,Dst);
     blasScratch_=scratch(maxBlas.scratchDataSizeInBytes);blasAddresses_=zero(uint64_t(nv)*8);blasSizes_=zero(uint64_t(nv)*4);
+    grassOverrides_=zero(uint64_t(ni)*8);grassSizes_=zero(4);
     blocks_=scratch(uint64_t(population_.blocks)*16);dispatch_=zero(16);status_=zero(16);
     assignments_=scratch(uint64_t(ni)*4);groupDemand_=zero(uint64_t(ng)*4);speciesDemand_=zero(ModelSlots*4);
     previous_=scratch(uint64_t(ni)*8);
@@ -314,7 +320,7 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
     samples_=scratch(uint64_t(ng)*4);history_=zero(uint64_t(ng)*32);eligible_=zero(uint64_t(ng)*4);
     allocator_=Pipeline(device_,shader,2,3,true,false,{L"ForestClasAllocate"});
     select_=Pipeline(device_,shader,5,7,false,false,{L"ForestClear",L"ForestPartitionSetup",L"ForestDispatchShape",L"ForestSelect",L"ForestPartitionAggregate"});
-    assign_=Pipeline(device_,shader,6,3,false,true,{L"ForestPtlasReset",L"ForestAssignBlas",L"ForestPtlasFinalize"});
+    assign_=Pipeline(device_,shader,7,3,false,true,{L"ForestPtlasReset",L"ForestAssignBlas",L"ForestPtlasFinalize"});
     hit_=Pipeline(device_,shader,4,3,false,false,{L"ForestHitClear",L"ForestHitPropagate",L"ForestHitResolve"});
     D3D12_INDIRECT_ARGUMENT_DESC arg{};arg.Type=D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
     D3D12_COMMAND_SIGNATURE_DESC signature{12,1,&arg,0};
@@ -428,6 +434,54 @@ bool GpuForest::SetOrientation(uint32_t id,float yaw,float pitch,float roll){
     }
     dirtyPoses_.push_back(index);return true;
 }
+bool GpuForest::CrushTuft(uint32_t id,uint16_t tuft,uint8_t direction){
+    if(!source_||catalog_.grassInteractiveFirst==Invalid||tuft>=Grass::TuftCount||direction==0||direction>=Grass::States)return false;
+    const auto& v=source_->instances;
+    const auto it=std::lower_bound(v.begin(),v.end(),id,[](const Instance& i,uint32_t key){return i.id<key;});
+    if(it==v.end()||it->id!=id||it->species!=14u)return false;
+    // First contact owns the state permanently for this session. No GPU wait.
+    if(source_->crushedGrass[id].try_emplace(tuft,direction).second)dirtyGrass_.push_back(id);
+    return true;
+}
+void GpuForest::PublishGrass(ID3D12GraphicsCommandList4* l,Publication& p){
+    if(dirtyGrass_.empty())return;
+    std::sort(dirtyGrass_.begin(),dirtyGrass_.end());
+    dirtyGrass_.erase(std::unique(dirtyGrass_.begin(),dirtyGrass_.end()),dirtyGrass_.end());
+    const auto& v=source_->instances;
+    std::vector<uint32_t> partitions;
+    for(uint32_t id:dirtyGrass_){
+        const auto it=std::lower_bound(v.begin(),v.end(),id,[](const Instance& i,uint32_t key){return i.id<key;});
+        if(it==v.end()||it->id!=id||it->species!=14u)continue;
+        const auto slot=population_.SortedIndex(*it);if(slot==Invalid)continue;
+        Variant recipe;recipe.clusters=Grass::References(grassOrder_,source_->crushedGrass.at(id));
+        for(auto& c:recipe.clusters)c+=catalog_.grassInteractiveFirst;
+        const auto req=QueryCluster(device_,BlasInput(uint32_t(recipe.clusters.size())));
+        // Grow to the actual driver requirements, never an arbitrary cap.
+        const auto ensure=[&](ComPtr<ID3D12Resource>& b,uint64_t bytes,D3D12_RESOURCE_STATES state,bool writable){
+            if(b&&b->GetDesc().Width>=bytes)return;
+            if(b)p.uploads.push_back(std::move(b));
+            b=Buffer(device_,bytes,state,D3D12_HEAP_TYPE_DEFAULT,writable);
+        };
+        ensure(grassRefs_,recipe.clusters.size()*8ull,Dst,false);
+        ensure(grassScratch_,req.scratchDataSizeInBytes,Uav,true);
+        auto result=Buffer(device_,req.resultDataMaxSizeInBytes,As,D3D12_HEAP_TYPE_DEFAULT,true);
+        p.uploads.push_back(RecordSharedBlas(device_,l,recipe,clasAddresses_.Get(),grassRefs_.Get(),result.Get(),
+            grassScratch_.Get(),grassOverrides_.Get(),grassSizes_.Get(),slot,0));
+        auto& old=grassBlas_[slot];if(old)p.retiredBlas.push_back(std::move(old));old=std::move(result);
+        partitions.push_back(InstancePartition(population_.instances[slot]));
+    }
+    // All upright/couched bounds already belong to the model at startup.
+    // Only the changed partitions need address reclassification.
+    std::sort(partitions.begin(),partitions.end());
+    partitions.erase(std::unique(partitions.begin(),partitions.end()),partitions.end());
+    if(!partitions.empty()){
+        const uint32_t one=1;auto upload=Upload(device_,&one,sizeof(one));
+        State(l,partitions_.Get(),Uav,Dst);
+        for(auto part:partitions)l->CopyBufferRegion(partitions_.Get(),uint64_t(part)*sizeof(Partition)+offsetof(Partition,state),upload.Get(),0,4);
+        State(l,partitions_.Get(),Dst,Uav);p.uploads.push_back(std::move(upload));
+    }
+    dirtyGrass_.clear();
+}
 void GpuForest::PublishPoses(ID3D12GraphicsCommandList4* l,Publication& p){
     if(dirtyPoses_.empty())return;
     const auto started=std::chrono::steady_clock::now();
@@ -490,10 +544,11 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
     bindSelect(true);l->SetPipelineState(select_.pso[3].Get());l->ExecuteIndirect(dispatchSignature_.Get(),1,dispatch_.Get(),0,nullptr,0);Order(l);
     l->SetPipelineState(select_.pso[4].Get());l->Dispatch((frame.ptlas[2]+127)/128,1,1);Order(l);
     State(l,blocks_.Get(),Uav,Read);State(l,assignments_.Get(),Uav,Read);State(l,blasAddresses_.Get(),Uav,Read);
-    Bind(l,assign_,{instances_.Get(),assignments_.Get(),blasAddresses_.Get(),metadata_.Get(),blocks_.Get(),dispatch_.Get()},
+    State(l,grassOverrides_.Get(),Uav,Read);
+    Bind(l,assign_,{instances_.Get(),assignments_.Get(),blasAddresses_.Get(),metadata_.Get(),blocks_.Get(),dispatch_.Get(),grassOverrides_.Get()},
         {previous_.Get(),ptlasArgs_.Get(),operations_.Get()},address);
     const UINT64 args=Address(ptlasArgs_.Get());const uint32_t words[]{uint32_t(args),uint32_t(args>>32)};
-    l->SetComputeRoot32BitConstants(10,2,words,0);
+    l->SetComputeRoot32BitConstants(11,2,words,0);
     l->SetPipelineState(assign_.pso[0].Get());l->Dispatch(1,1,1);Order(l);
     l->SetPipelineState(assign_.pso[1].Get());l->ExecuteIndirect(dispatchSignature_.Get(),1,dispatch_.Get(),0,nullptr,0);Order(l);
     l->SetPipelineState(assign_.pso[2].Get());l->Dispatch(1,1,1);Order(l);
@@ -501,7 +556,7 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
     RecordPtlas(l,ptlas_,!built_,ptlasStorage_.Get(),ptlasScratch_.Get(),operations_.Get());built_=true;
     State(l,ptlasArgs_.Get(),Read,Uav);State(l,operations_.Get(),Read,Uav);
     State(l,dispatch_.Get(),IndirectRead,Uav);State(l,blocks_.Get(),Read,Uav);
-    State(l,assignments_.Get(),Read,Uav);State(l,blasAddresses_.Get(),Read,Uav);
+    State(l,assignments_.Get(),Read,Uav);State(l,blasAddresses_.Get(),Read,Uav);State(l,grassOverrides_.Get(),Read,Uav);
 }
 
 void GpuForest::CollectFrame(FrameWork& f){
@@ -584,6 +639,7 @@ void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4*
     lastError_=frame.params[0];frame.ptlas[3]=ray.dimensions[3];
     // Same Direct list and submission-owned upload lifetime as the PTLAS.
     PublishPoses(l,work.publication);
+    PublishGrass(l,work.publication);
     SelectAndBuild(l,frame,work.publication);
     Bind(l,hit_,{groups_.Get(),clusters_.Get(),resident_.Get(),links_.Get()},{samples_.Get(),history_.Get(),eligible_.Get()},work.hitConstants);
     l->SetPipelineState(hit_.pso[0].Get());l->Dispatch((uint32_t(catalog_.groups.size())+127)/128,1,1);Order(l);

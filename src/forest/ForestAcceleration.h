@@ -62,7 +62,7 @@ ComPtr<ID3D12Resource> RecordClasRelease(ID3D12Device*,ID3D12GraphicsCommandList
 ComPtr<ID3D12Resource> RecordSharedBlas(ID3D12Device5*,ID3D12GraphicsCommandList4*,
     const Variant&,ID3D12Resource* clasAddresses,ID3D12Resource* refs,
     ID3D12Resource* storage,ID3D12Resource* scratch,ID3D12Resource* addresses,
-    ID3D12Resource* sizes,uint32_t variantIndex);
+    ID3D12Resource* sizes,uint32_t variantIndex,uint32_t sizeIndex=Invalid);
 // Reserved, non-relocating arena. Map backing on the SAME producer queue
 // before recording any writes into it. Caller owns queue fences and leases.
 class SparseClasArena {

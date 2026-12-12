@@ -304,6 +304,7 @@ public:
     void SetForestSpomTargets(const std::array<uint32_t,2>& ids);
     // Session-thread API: stable continental identity, root rotation in radians.
     bool SetContinentalOrientation(uint32_t id,float yaw,float pitch,float roll);
+    bool CrushContinentalTuft(uint32_t id,uint16_t tuft,uint8_t direction);
     Graphics();~Graphics();
     void Initialize(const XrGraphicsRequirementsD3D12KHR&);
     void InitializeDesktop();

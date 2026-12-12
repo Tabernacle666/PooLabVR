@@ -79,7 +79,7 @@ private:
 public:
     // Metadata is persistent; positions/attributes/indices are group payload.
     // Capacity is a storage budget, never a tree count or a distance cutoff.
-    void Init(std::span<const Group> groups,std::span<const Cluster> clusters,uint32_t vertexCount,uint32_t indexCount){
+    void Init(std::span<const Group> groups,std::span<const Cluster> clusters,uint32_t vertexCount,uint32_t indexCount,uint32_t extraV=0,uint32_t extraI=0){
         const uint32_t count=uint32_t(groups.size());
         Check(count&&groups.size()<Invalid,"Forest residency group count");
         sources_.resize(count);table_.resize(count);age_.resize(count);wanted_.resize(count);
@@ -119,8 +119,8 @@ public:
         }
         Check(persistent_!=0,"Forest residency has no terminal groups");
         constexpr uint64_t VertexPoolBytes=64ull*1024*1024,IndexPoolBytes=32ull*1024*1024;
-        vertexCapacity_=uint32_t(std::min(sumV,std::max(rootV+largestV,VertexPoolBytes/sizeof(Vertex))));
-        indexCapacity_=uint32_t(std::min(sumI,std::max(rootI+largestI,IndexPoolBytes/sizeof(uint32_t))));
+        vertexCapacity_=uint32_t(std::min(sumV,std::max(rootV+largestV,VertexPoolBytes/sizeof(Vertex)+extraV)));
+        indexCapacity_=uint32_t(std::min(sumI,std::max(rootI+largestI,IndexPoolBytes/sizeof(uint32_t)+extraI)));
         vertices_.Init(vertexCapacity_);indices_.Init(indexCapacity_);
         std::stable_sort(order_.begin(),order_.end(),[&](uint32_t a,uint32_t b){return sources_[a].depth>sources_[b].depth;});
         for(auto g:order_)if(sources_[g].persistent)Check(Load(g),"Forest terminal residency budget");

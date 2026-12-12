@@ -47,7 +47,11 @@ class GpuForest {
     Cuts cuts_;
     PartitionedPopulation population_;
     std::shared_ptr<const Population> source_;
-    std::vector<uint32_t> dirtyPoses_;
+    std::vector<uint32_t> dirtyPoses_,dirtyGrass_;
+    std::array<uint16_t,Grass::TuftCount> grassOrder_{};
+    std::unordered_map<uint32_t,ComPtr<ID3D12Resource>> grassBlas_;
+    ComPtr<ID3D12Resource> grassOverrides_,grassSizes_,grassRefs_,grassScratch_;
+    void PublishGrass(ID3D12GraphicsCommandList4*,Publication&);
     AccelerationPlan acceleration_;
     PtlasPlan ptlas_;
     SparseClasArena arena_;
@@ -78,6 +82,7 @@ public:
     // World-space Euler rotation about the existing root: Ry(yaw), then
     // Rx(pitch), then Rz(roll). All angles in radians, botanical ID not slot.
     bool SetOrientation(uint32_t id,float yaw,float pitch,float roll);
+    bool CrushTuft(uint32_t id,uint16_t tuft,uint8_t direction);
     // All previous users must precede this list on its queue (or via GPU
     // dependencies); NEVER release resources based merely on a CPU frame ID.
     Publication Publish(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,uint32_t highWater);

@@ -23,10 +23,10 @@ Cuts BuildCuts(const Catalog& catalog,const Residency& residency){
         auto& sp=result.models[species];sp.first=uint32_t(result.variants.size());
         uint32_t depth=0;bool found=false;
         float lo[3]{1e30f,1e30f,1e30f},hi[3]{-1e30f,-1e30f,-1e30f};
-        for(const auto& geo:catalog.geometry)if(geo.species==species){
+        for(const auto& geo:catalog.geometry)if(geo.species==species&&geo.pad[1]==0){
             found=true;
             for(int d=0;d<3;++d){lo[d]=std::min(lo[d],geo.center[d]-geo.radius);hi[d]=std::max(hi[d],geo.center[d]+geo.radius);}
-            for(uint32_t g=geo.firstGroup;g<geo.firstGroup+geo.groupCount;++g){depth=std::max(depth,catalog.groups[g].depth);sp.groups.push_back(g);}
+            if(geo.pad[1]==0)for(uint32_t g=geo.firstGroup;g<geo.firstGroup+geo.groupCount;++g){depth=std::max(depth,catalog.groups[g].depth);sp.groups.push_back(g);}
         }
         if(!found)Check(false,"BLAS species geometry missing");
         float radius2=0;
@@ -37,7 +37,7 @@ Cuts BuildCuts(const Catalog& catalog,const Residency& residency){
         // Coarse to fine; remove identical cuts.
         for(int level=int(depth)+1;level>=0;--level){
             Variant v;v.species=species;v.level=uint32_t(level);
-            for(const auto& geo:catalog.geometry)if(geo.species==species){
+            for(const auto& geo:catalog.geometry)if(geo.species==species&&geo.pad[1]==0){
                 for(uint32_t g=geo.firstGroup;g<geo.firstGroup+geo.groupCount;++g){
                     const auto& group=catalog.groups[g];
                     if(group.depth<uint32_t(level)&&group.error!=std::numeric_limits<float>::max())continue;

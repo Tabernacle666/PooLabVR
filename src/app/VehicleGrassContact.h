@@ -8,8 +8,7 @@
 #include <unordered_map>
 
 namespace OASIS {
-// Geometry contact producer only; intentionally NOT ticked in AppSession until
-// MG2 can publish the individual tuft shape. No invisible gameplay mutation.
+// Independent wheel contact producer. State is published to the canonical MG2 population.
 class VehicleGrassContact {
     std::shared_ptr<const Forest::Population> population_;
     Forest::Grass::Roots roots_;
@@ -33,8 +32,9 @@ class VehicleGrassContact {
                     return Forest::Grass::Point{(c*dx-s*dz)/stand->scale,(s*dx+c*dz)/stand->scale};
                 };
                 auto& bits=states_[id];
-                roots_.Sweep(local(a.center),local(b.center),r/stand->scale,bits,[&](unsigned tuft){
-                    hit(id,tuft); // stable composite identity: stand ID + tuft ordinal
+                const auto from=local(a.center),to=local(b.center);
+                roots_.Sweep(from,to,r/stand->scale,bits,[&](unsigned tuft){
+                    if(!hit(id,uint16_t(tuft),Forest::Grass::Direction(from,to)))bits.reset(tuft);
                 });
                 if(bits.none())states_.erase(id);
             }
