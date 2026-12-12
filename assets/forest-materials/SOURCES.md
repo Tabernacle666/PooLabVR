@@ -17,4 +17,5 @@ Tall clearing grass, species-specific foliage silhouettes, ground-biome blends a
 
 ## Urbanisme #244 — asphalt source
 
-- https://polyhaven.com/a/asphalt_01 — CC0 photographic asphalt; 2K color, OpenGL normal and roughness maps. Staging only; runtime integration pending. Historical PATCH-020 textures are retained for provenance, not the intended urban material.
+- https://polyhaven.com/a/asphalt_01 — CC0 photographic asphalt; 2K color, OpenGL normal and roughness maps. Loaded by UrbanGeometry with independent color, normal and roughness maps. Historical PATCH-020 textures are retained for provenance, not rendered by UrbanGeometry.
+- https://polyhaven.com/a/leafy_grass — CC0 photographed green grass with scattered leaves, 2 m reference extent, 2K color, OpenGL normal and roughness maps. Used for the parvis verge surface; not a new volumetric botanical asset.

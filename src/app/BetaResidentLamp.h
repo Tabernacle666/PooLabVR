@@ -60,7 +60,8 @@ class BetaResidentLamp {
         Bounds bounds;
         std::vector<Part> parts;
         std::vector<uint64_t> routes;
-        bool anchored{};
+        bool anchored{},cut{};
+        uint32_t lightId{};
         uint64_t Id()const{return routes.front();}
         void AddPart(Part p){
             bounds.Include(p.bounds.lo);
@@ -90,9 +91,10 @@ class BetaResidentLamp {
     std::future<std::optional<Split>> worker_;
     std::optional<Split> pending_;
     std::optional<Fall> fall_;
-    uint32_t matrix_{},matte_{},light_{},unlitBulb_{Invalid};
+    uint32_t matrix_{},matte_{},unlitBulb_{Invalid};
+    std::vector<uint32_t> disconnectedLights_;
     std::vector<uint32_t> litBulbs_;
-    bool cut_{},fired_{};
+    bool fired_{};
 
     static XMFLOAT3 Cross(XMFLOAT3 a,XMFLOAT3 b){
         return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};
@@ -182,6 +184,7 @@ class BetaResidentLamp {
         split.normal=plane.normal;
         split.lower.pose=split.upper.pose=source.pose;
         split.lower.anchored=source.anchored;
+        split.lower.cut=split.upper.cut=true;
         const auto tangent=Unit(Cross(plane.normal,std::abs(plane.normal.z)<.9f?
             XMFLOAT3{0.f,0.f,1.f}:XMFLOAT3{-1.f,0.f,0.f}));
         const auto bitangent=Cross(tangent,plane.normal);
@@ -381,11 +384,11 @@ class BetaResidentLamp {
                 graphics.ReleaseRuntimeMesh(part.mesh);
         }
         if(drops)fall_=Fall{split.lower.Id(),split.upper.Id(),parent->pose,split.pivot,time};
+        if(parent->lightId)disconnectedLights_.push_back(parent->lightId);
         bodies_.erase(parent);
         bodies_.push_back(std::move(split.lower));
         bodies_.push_back(std::move(split.upper));
         pending_.reset();
-        cut_=true;
 
         char line[128];
         std::snprintf(line,sizeof(line),"basalt_resident_split bodies=%zu routes=%zu fall=%u\r\n",
@@ -431,7 +434,8 @@ class BetaResidentLamp {
     }
 
 public:
-    BetaResidentLamp(SceneData& scene,WorldRegistry& world,BuildingCampus& campus):world_(world),campus_(campus){
+    BetaResidentLamp(SceneData& scene,WorldRegistry& world,BuildingCampus& campus,
+                     std::span<const XMFLOAT3> intersections={}):world_(world),campus_(campus){
         const DWORD count=GetEnvironmentVariableW(L"OASIS_LAMP_GLB",nullptr,0);
         if(!count)Fail("BETA street lamp asset absent from launcher");
         std::wstring path(count,L'\0');
@@ -491,20 +495,27 @@ public:
                                    offsets.firstMaterial+object.material,object.flags));
         }
         if(intact.parts.empty())Fail("BETA street lamp has no triangles");
-        std::vector<WorldObject> objects;
-        AppendVisuals(intact,objects);
-        intact.routes=world_.CreateBatch(objects);
-        SceneLight light{};
-        light.position=Transform({.886f,3.565f,0.f},intact.pose);
-        light.direction={0.f,-1.f,0.f};
-        light.color={1.f,.58f,.23f};
-        light.power=620.f;
-        light.radius=30.f;
-        light.outerCos=.14f;
-        light.innerCos=.42f;
-        light_=0x80010000u+uint32_t(scene.lights.size());
-        scene.lights.push_back(light);
-        bodies_.push_back(std::move(intact));
+        // One shared rigid source and cut triangle catalogue; every site
+        // has its own resident identities and independently disconnectable light.
+        const auto publish=[&](Body body){
+            std::vector<WorldObject> objects;AppendVisuals(body,objects);
+            body.routes=world_.CreateBatch(objects);
+            SceneLight light{};
+            light.position=Transform({.886f,3.565f,0.f},body.pose);
+            light.direction={0.f,-1.f,0.f};light.color={1.f,.58f,.23f};
+            light.power=620.f;light.radius=30.f;light.outerCos=.14f;light.innerCos=.42f;
+            body.lightId=0x80010000u+uint32_t(scene.lights.size());scene.lights.push_back(light);
+            bodies_.push_back(std::move(body));
+        };
+        publish(intact); // historical master interactive lamp
+        for(auto at:intersections){
+            const auto support=campus.GroundHeight(at);
+            if(!support)Fail("Urbanisme intersection lamp without terrain");
+            at.y=*support;
+            Body copy=intact;
+            copy.pose=FromMatrix(XMMatrixRotationY(3.f*XM_PI/4.f)*XMMatrixTranslation(at.x,at.y,at.z));
+            publish(std::move(copy));
+        }
         scene.residentLampCuts=true;
     }
 
@@ -518,7 +529,7 @@ public:
         base.lightContext=[](void* p,SceneLight& light,double time){
             auto& self=*static_cast<BetaResidentLamp*>(p);
             if(self.base_.lightContext)self.base_.lightContext(self.base_.context,light,time);
-            if(self.cut_&&light.id==self.light_)light.power=0.f;
+            if(std::find(self.disconnectedLights_.begin(),self.disconnectedLights_.end(),light.id)!=self.disconnectedLights_.end())light.power=0.f;
         };
         if(base.residentTiles)base.residentTiles=[](void* p)->const GpuSceneCache*{
             auto& self=*static_cast<BetaResidentLamp*>(p);
@@ -548,7 +559,7 @@ public:
         Plane plane{TransformPoint(point,partLocal),
             Unit(TransformDirection({0.f,1.f,0.f},Matrix(tool)*inv*partLocal))};
         if(plane.normal.y<0.f)plane.normal=Scale(plane.normal,-1.f);
-        if(!cut_&&(plane.point.y<ShaftBottom||plane.point.y>ShaftTop))return true;
+        if(!target->cut&&(plane.point.y<ShaftBottom||plane.point.y>ShaftTop))return true;
         if(plane.Extent(target->bounds)-std::abs(plane.Distance(target->bounds.Center()))<=MinSection)return true;
         fired_=true;
         worker_=std::async(std::launch::async,

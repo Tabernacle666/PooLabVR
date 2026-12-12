@@ -215,3 +215,8 @@ stage_map(island_tree_02 leafmask leaf-mask.img)
 stage_map(asphalt_01 diff urban-asphalt-color.img)
 stage_map(asphalt_01 normal urban-asphalt-normal.img)
 stage_map(asphalt_01 rough urban-asphalt-rough.img)
+
+# Urbanisme #244: real grass surface for the reserved parvis verge.
+stage_map(leafy_grass diff urban-lawn-color.img)
+stage_map(leafy_grass normal urban-lawn-normal.img)
+stage_map(leafy_grass rough urban-lawn-rough.img)

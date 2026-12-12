@@ -143,6 +143,11 @@ public:
         SetGround(std::span<const TerrainTriangle>{});
     }
     const TerritorialCatalog& Territory()const noexcept{return terrain_.Catalogue();}
+    std::optional<float> TerrainSupport(XMFLOAT3 p)const noexcept{return terrain_.Height(p);}
+    void SetUrbanGround(const void* context,std::optional<float>(*height)(const void*,XMFLOAT3)){
+        if(height)ground_.SetExtension(context,height);
+        else ground_.SetExtension(&terrain_,[](const void* p,XMFLOAT3 at){return static_cast<const PermanentTerrain*>(p)->Height(at);});
+    }
     bool AllowsTree(XMFLOAT3 root,float radius)const noexcept{
         if(!terrain_.AllowsTree(root,radius))return false;
         if(fixedTerrainCenter_)for(const auto& site:masterClearances_){

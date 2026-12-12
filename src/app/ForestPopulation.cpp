@@ -66,7 +66,8 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
             const float sizeRoll=random(seed,0x53495a45u);
             const float scale=(conifer?std::lerp(2.1f,2.7f,sizeRoll):std::lerp(.85f,1.15f,sizeRoll))*
                 (hydro&&youngTree?1.5f:1.f);
-            if(!building.AllowsTree(pos,radius[model]*scale))continue;
+            if(!building.AllowsTree(pos,radius[model]*scale)||
+               (hydro&&hydro->BlocksVegetation(pos,radius[model]*scale)))continue;
             bool separated=true;
             for(int dz=-1;dz<=0&&separated;++dz)for(int dx=-1;dx<=1&&separated;++dx){
                 const TerritorialCatalog::Cell c{x+dx,z+dz};
@@ -109,7 +110,8 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                             atmosphere.fruitMin,atmosphere.fruitMax),lo[form],hi[form]);
                     }
                     if(hydro)scale*=family?3.f:2.f;
-                    if(!building.AllowsTree(pos,scene.forestUnderstory[model].radius*scale))continue;
+                    if(!building.AllowsTree(pos,scene.forestUnderstory[model].radius*scale)||
+                       (hydro&&hydro->BlocksVegetation(pos,scene.forestUnderstory[model].radius*scale)))continue;
                     const uint32_t id=family?ContinentalFruitId(cell,ordinal):
                         1u+TreeIdLimit+FernSlotsPerCell*ContinentalCellIndex(cell)+ordinal;
                     const uint32_t densityKey=uint32_t(random(seed,0x44454e53u)*16777215.f);
@@ -141,7 +143,8 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                 const auto bounds=territory.Bounds(cell);
                 const XMFLOAT3 pos{float((bounds.left+bounds.right)*.5),result.groundY,
                                    float((bounds.front+bounds.back)*.5)};
-                if(habitat(pos)==VisualHydrography::Lake)continue;
+                const auto biome=habitat(pos);
+                if(biome==VisualHydrography::Lake||biome==VisualHydrography::Urban)continue;
                 // Keep the open glades tall and the understory below most shrub
                 // crowns. The transition changes only height, never stand density.
                 // This is a world-space habitat field, not a camera distance fade.
@@ -149,7 +152,8 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                 const float forestWeight=std::clamp((densityAt(pos)-.15f)/.25f,0.f,1.f);
                 const float height=std::lerp(clearingHeight,understoryHeight,
                     forestWeight*forestWeight*(3.f-2.f*forestWeight));
-                if(!building.AllowsTree(pos,scene.forestUnderstory[6].radius))continue;
+                if(!building.AllowsTree(pos,scene.forestUnderstory[6].radius)||
+                   (hydro&&hydro->BlocksVegetation(pos,scene.forestUnderstory[6].radius)))continue;
                 auto& target=low?lowGrass:result.instances;
                 const float yaw=float(seed&3u)*XM_PIDIV2;
                 target.push_back({pos.x,pos.z,1.f,yaw,

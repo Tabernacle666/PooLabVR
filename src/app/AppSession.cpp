@@ -20,6 +20,7 @@
 #include "TerrBench.h"
 #include "ForestPopulation.h"
 #include "Hydrography.h"
+#include "UrbanGeometry.h"
 #include "BetaVehicleManager.h"
 #include "OfficePcRuntime.h"
 #include "BetaResidentLamp.h"
@@ -2333,6 +2334,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         shuttleContribution.emplace(ShuttleAssets::Contribution{contributions,*shuttleAssets,shuttle,betaMode?&atmosphere:nullptr,&orbit});
         contributions=shuttleContribution->Bind();
     }
+    std::optional<UrbanLayout> urban;
     if(betaMode){
         // Keep the continental catalogue and donor defaults; freeplay restores
         // the normal user profile before baking the actual population.
@@ -2344,7 +2346,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         contributions=terrFlora->BindFreeplay(contributions,atmosphere);
         if(!mg2Review)terrFlora->PrepareContinentalUnderstory(scene,atmosphere);
         std::optional<VisualHydrography> hydro;
-        if(!mg2Review)hydro.emplace(InstallVisualHydrography(scene,*building));
+        if(!mg2Review){
+            urban.emplace(*building);
+            urban->BindGround();
+            UrbanGeometry::Install(scene,world,*urban);
+            hydro.emplace(InstallVisualHydrography(scene,*building,&*urban));
+        }
         scene.forestPopulation=std::make_shared<Forest::Population>(
             Forest::BuildPopulation(scene,*building,atmosphere,hydro?&*hydro:nullptr));
         terrFlora->BindContinental(*scene.forestPopulation);
@@ -2371,7 +2378,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::optional<BetaMugGun> mugGun;
     std::optional<BetaResidentLamp> streetLamp;
     if(betaMode&&!mg2Review){
-        streetLamp.emplace(scene,world,*building);
+        streetLamp.emplace(scene,world,*building,urban->lamps);
         contributions=streetLamp->Bind(contributions);
         mugGun.emplace(scene,world);
     }
