@@ -3,7 +3,7 @@
 ## Invariant
 Expérience audiovisuelle immersive et interactive du joueur. Le territoire existe indépendamment du regard. Streamer le changement de définition, non l'apparition/disparition du décor. Pas de sprite d'horizon ni de forêt parallèle. MG2, les parcelles et les seuils sont des moyens, pas des invariants. Pas de DLSS dans la revue.
 
-Base: audit [backlog 48h](OASIS-backlog-cleanup-48h.md), commit da7f0df. Observation créateur: 25 km² remplis en vol, au-delà la résidence historique ne rattrape pas la demande. Captures au toit, à la cime (~30 m) et en vol montrent des bâtiments à plusieurs kilomètres et une bande de canopée mince mais indispensable.
+Base: audit [backlog 48h historique](https://github.com/Tabernacle666/PooLabVR/blob/6a21f803195d85c8a01c0ac93594b03da7d6f1db/docs/OASIS-backlog-cleanup-48h.md) (mandats migrés vers GitHub Issues ; continent [#207](https://github.com/Tabernacle666/PooLabVR/issues/207)), commit da7f0df. Observation créateur: 25 km² remplis en vol, au-delà la résidence historique ne rattrape pas la demande. Captures au toit, à la cime (~30 m) et en vol montrent des bâtiments à plusieurs kilomètres et une bande de canopée mince mais indispensable.
 
 ## Références techniques
 - NVIDIA RTX Mega Geometry : https://developer.nvidia.com/rtx/mega-geometry
