@@ -18,7 +18,7 @@ $cacheStarted = $null
 $managedCache = $false
 try {
     $branch = (& git branch --show-current).Trim()
-    if ($LASTEXITCODE -ne 0 -or $branch -notmatch '^(main|integration|team/[a-z0-9-]+)
+    if ($LASTEXITCODE -ne 0 -or $branch -notmatch '^(main|integration|team/[a-z0-9-]+)$') { throw 'Branche OASIS active requise.' }
     if ($Build) {
         $env:GIT_TERMINAL_PROMPT = '0'
         $env:GCM_INTERACTIVE = 'Never'
@@ -194,7 +194,7 @@ try {
     $metadata | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $folder 'session.json') -Encoding UTF8
     if ($VerboseRtx) { Write-Host "Fin OASIS ($code), capture $($profile.status). Journaux : $folder" } else { Write-Host "Fin OASIS ($code). Journaux et captures : $folder" }
     # Consolidate actual runtime material omissions in the post-compile ticket.
-    # The session commit continues to contain logs and metadata only.
+    # Diagnostics and provenance metadata remain local.
     try {
         $ticket = Join-Path $repo 'logs\OASIS-materials-post-compile.md'
         $runtimeLog = Join-Path $folder 'OASIS.log'

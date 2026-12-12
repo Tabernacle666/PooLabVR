@@ -54,7 +54,7 @@ function Test-OasisLauncher {
         if (!$mg2Test.Mg2Review -or !$mg2Test.Sun -or $mg2Test.Night) {throw 'BETA sun mg2 argument self-test failed'}
     }
     # Real Windows PowerShell parser, never execute these scripts in self-test.
-    foreach ($name in @('LaunchSession.ps1','RunSession.ps1','RtxSession.ps1','NsightSession.ps1','NsightPassive.ps1','NsightOneClick.ps1','AftermathSetup.ps1')) {
+    foreach ($name in @('LaunchSession.ps1','RunSession.ps1','CacheSession.ps1','StageVehicle.ps1','RtxSession.ps1','NsightSession.ps1','NsightPassive.ps1','NsightOneClick.ps1','AftermathSetup.ps1')) {
         $tokens=$null;$errors=$null
         $null=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot $name),[ref]$tokens,[ref]$errors)
         if ($errors.Count) {throw "$name syntax: $($errors -join '; ')"}
