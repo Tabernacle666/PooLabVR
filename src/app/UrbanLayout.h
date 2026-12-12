@@ -1,6 +1,5 @@
 #pragma once
 #include "BuildingCampus.h"
-#include "../../patches/PATCH-020-rue-1994/StreetProfile.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -12,9 +11,10 @@ namespace OASIS {
 // the same geometry. Grid phase is chosen once, not moved with the viewer.
 class UrbanLayout {
 public:
-    using Profile=VehicleLab::StreetProfile;
-    static constexpr float Spacing=1000.f,HalfRoad=Profile::CurbLine;
-    static constexpr float EdgeY=Profile::NormalHeights[4],CrownY=Profile::NormalHeights[5];
+    // PATCH-020 source profile: 8 m carriageway, 8 cm crown rise.
+    // Runtime owns these dimensions; sparse team checkouts omit patch sources.
+    static constexpr float Spacing=1000.f,HalfRoad=4.f;
+    static constexpr float EdgeY=.028f,CrownY=.108f;
     static constexpr float Tile=float(TerritorialTileMeters),Grass=Tile,Walk=1.65f,Corner=2.15f,Module=1.2f;
     static constexpr unsigned GridCount=10,AccessSamples=16;
     struct Parvis {
