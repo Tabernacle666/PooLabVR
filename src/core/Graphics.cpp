@@ -359,12 +359,8 @@ Graphics::Graphics():impl_(std::make_unique<Impl>()){}Graphics::~Graphics(){if(i
 bool Graphics::SetContinentalOrientation(uint32_t id,float yaw,float pitch,float roll){
     return impl_->continentalForest&&impl_->continentalForest->SetOrientation(id,yaw,pitch,roll);
 }
-std::optional<std::array<XMFLOAT3,2>> Graphics::ContinentalModelBounds(uint32_t model)const{
-    if(!impl_->continentalForest)return {};
-    const auto& models=impl_->continentalForest->SharedCuts().models;
-    if(model>=models.size())return {};
-    const auto& b=models[model].bounds;
-    return std::array<XMFLOAT3,2>{{{b.lo[0],b.lo[1],b.lo[2]},{b.hi[0],b.hi[1],b.hi[2]}}};
+bool Graphics::CrushContinentalGrass(uint32_t id,float heightScale){
+    return impl_->continentalForest&&impl_->continentalForest->CrushGrass(id,heightScale);
 }
 void Graphics::WaitVrPresent(const XRFrame& frame){
     if(!frame.submitted)return;

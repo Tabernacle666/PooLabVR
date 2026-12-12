@@ -88,6 +88,7 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
     population_=BuildPartitions(*source_,cuts_,0x1000000u);
     // A renderer reconfiguration must not undo a session's mutations.
     for(const auto& [id,pose]:source_->orientations)SetOrientation(id,pose.yaw,pose.pitch,pose.roll);
+    for(const auto& [id,height]:source_->crushedGrass)CrushGrass(id,height);
     dirtyPoses_.clear(); // the initial uploads below already contain the poses
     acceleration_=PlanAcceleration(device_,catalog_,cuts_);
     ptlas_=PlanPtlas(device_,population_);
@@ -209,13 +210,16 @@ Publication GpuForest::Publish(ID3D12CommandQueue* queue,ID3D12GraphicsCommandLi
     }
     residency_.Published();return out;
 }
-bool GpuForest::SetOrientation(uint32_t id,float yaw,float pitch,float roll){
-    if(!source_||!id||!std::isfinite(yaw)||!std::isfinite(pitch)||!std::isfinite(roll))return false;
+uint32_t GpuForest::SortedIndexForId(uint32_t id)const{
+    if(!source_||!id)return Invalid;
     const auto& catalogue=source_->instances;
     const auto it=std::lower_bound(catalogue.begin(),catalogue.end(),id,
         [](const Instance& i,uint32_t key){return i.id<key;});
-    if(it==catalogue.end()||it->id!=id)return false;
-    const auto index=population_.SortedIndex(*it);
+    return it!=catalogue.end()&&it->id==id?population_.SortedIndex(*it):Invalid;
+}
+bool GpuForest::SetOrientation(uint32_t id,float yaw,float pitch,float roll){
+    if(!std::isfinite(yaw)||!std::isfinite(pitch)||!std::isfinite(roll))return false;
+    const auto index=SortedIndexForId(id);
     if(index==Invalid)return false;
     auto& instance=population_.instances[index];
     const uint32_t partition=InstancePartition(instance),packed=PartitionAndTilt(partition,pitch,roll);
@@ -243,6 +247,23 @@ bool GpuForest::SetOrientation(uint32_t id,float yaw,float pitch,float roll){
         p.hi[d]=std::max(p.hi[d],anchor[d]+radius);
     }
     dirtyPoses_.push_back(index);return true;
+}
+bool GpuForest::CrushGrass(uint32_t id,float heightScale){
+    if(!std::isfinite(heightScale)||heightScale<=0.f)return false;
+    const auto index=SortedIndexForId(id);
+    if(index==Invalid)return false;
+    auto& instance=population_.instances[index];
+    if(instance.species!=14u)return false;
+    const float old=std::bit_cast<float>(instance.pad[1]);
+    if(heightScale>=old)return true;
+    // Grass already has its own Y scale in the 32-byte instance ABI.
+    // Compression about the ground plane leaves X/Z and roots unchanged;
+    // the original partition bounds remain conservative. Full PTLAS write
+    // recomputes the tighter instance AABB with the same shared BLAS.
+    instance.pad[1]=std::bit_cast<uint32_t>(heightScale);
+    source_->crushedGrass.insert_or_assign(id,heightScale);
+    dirtyPoses_.push_back(index);
+    return true;
 }
 void GpuForest::PublishPoses(ID3D12GraphicsCommandList4* l,Publication& p){
     if(dirtyPoses_.empty())return;

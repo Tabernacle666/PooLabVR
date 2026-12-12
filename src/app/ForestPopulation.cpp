@@ -128,15 +128,10 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
         lowGrass.reserve(ContinentalCells/4u);
         for(unsigned gz=0;gz<side/2u;++gz)for(unsigned gx=0;gx<side/2u;++gx){
             const TerritorialCatalog::Cell block{int(2u*gx),int(2u*gz)};
-            const uint32_t blockSeed=TerritorialCatalog::Seed(block,0x47524153u);
-            const unsigned omitted=blockSeed%4u;
-            unsigned slot=0;
             for(unsigned q=0;q<4u;++q){
-                const bool low=q==omitted;
-                const uint32_t blockIndex=gz*(side/2u)+gx;
-                const uint32_t id=low?1u+GrassHighIdLimit+blockIndex:
-                    1u+FruitIdLimit+3u*blockIndex+slot++;
                 const TerritorialCatalog::Cell cell{block.x+int(q%2u),block.z+int(q/2u)};
+                const uint32_t id=ContinentalGrassId(cell);
+                const bool low=id>GrassHighIdLimit;
                 const auto seed=TerritorialCatalog::Seed(cell,0x47524153u);
                 const auto bounds=territory.Bounds(cell);
                 const XMFLOAT3 pos{float((bounds.left+bounds.right)*.5),result.groundY,

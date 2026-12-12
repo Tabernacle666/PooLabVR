@@ -220,6 +220,11 @@ public:
         scene.liveNodePoses=&poses_;scene.liveMorphWeights=&weights_;
     }
     XMFLOAT3 BigRedSpawnSite()const{return bigRedSpawn_;}
+    // Read only: these are already native OASIS world coordinates. The grass
+    // consumer projects the seat positions onto X/Z as approximate footprints.
+    std::array<XMFLOAT3,2> GrassFootprintCenters()const{
+        return {slots_[0]->SeatPosition(),slots_[1]->SeatPosition()};
+    }
     VehicleLab::BigRedTuning& BigRedSettings(){return bigRedTuning_;}
     VehicleLab::BigRedTuning& BikeSettings(){return bikeTuning_;}
     VehicleLab::BigRedTelemetry BikeState()const{return slots_.size()<2?VehicleLab::BigRedTelemetry{}:slots_[1]->BigRedState();}
