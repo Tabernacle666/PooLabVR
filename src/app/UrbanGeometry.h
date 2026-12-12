@@ -55,13 +55,19 @@ class UrbanGeometry {
         scene.materials.push_back(m);scene.materialNames.emplace_back(name);
         return id;
     }
-    static Model Load(SceneData& scene,const wchar_t* key){
+    static Model Load(SceneData& scene,const wchar_t* key,const char* failure){
         const DWORD count=GetEnvironmentVariableW(key,nullptr,0);
         if(!count)Fail("Urbanisme asset absent from launcher");
         std::wstring path(count,L'\0');const DWORD len=GetEnvironmentVariableW(key,path.data(),count);
         if(!len||len>=count)Fail("Urbanisme asset path");path.resize(len);
         auto source=LoadSceneGLTF(path,false,false);
-        if(source.objects.empty()||source.assetDegraded)Fail("Urbanisme incomplete rigid asset");
+        if(source.objects.empty()||source.assetDegraded){
+            char line[256];std::snprintf(line,sizeof(line),
+                "urbanisme_asset_invalid key=%ls objects=%zu degraded=%u\r\n",
+                key,source.objects.size(),unsigned(source.assetDegraded));
+            DiagnosticLine(line);
+            Fail(failure);
+        }
         XMFLOAT3 lo{FLT_MAX,FLT_MAX,FLT_MAX},hi{-FLT_MAX,-FLT_MAX,-FLT_MAX};
         for(const auto& o:source.objects){
             if(o.flags&(DynamicObject|DeformedObject))Fail("Urbanisme expects rigid assets");
@@ -155,9 +161,9 @@ class UrbanGeometry {
 public:
     static void Install(SceneData& scene,WorldRegistry& world,const Plan& plan){
         const auto asphalt=Photo(scene,L"urban-asphalt","Urbanisme Asphalt 01 photographic");
-        const auto straight=Load(scene,L"OASIS_SIDEWALK_MODEL");
-        const auto corner=Load(scene,L"OASIS_SIDEWALK_CORNER");
-        const auto shelter=Load(scene,L"OASIS_SHELTER_MODEL");
+        const auto straight=Load(scene,L"OASIS_SIDEWALK_MODEL","Urbanisme invalid asset: straight sidewalk (check material/texture log)");
+        const auto corner=Load(scene,L"OASIS_SIDEWALK_CORNER","Urbanisme invalid asset: sidewalk corner (check material/texture log)");
+        const auto shelter=Load(scene,L"OASIS_SHELTER_MODEL","Urbanisme invalid asset: shelter (check material/texture log)");
         std::vector<WorldObject> out;
         std::map<float,uint32_t> sections;
         const auto span=[&](float start,float end,float cross,bool x){
