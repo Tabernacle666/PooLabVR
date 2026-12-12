@@ -1,5 +1,5 @@
 # Stage the selected GLB and any rig metadata for the lab or BETA session.
-param([Parameter(Mandatory=$true)][ValidateSet('bike','bigred','truck','lamp','hydrant','shelter','shed','street','book','rockstar')][string]$Vehicle)
+param([Parameter(Mandatory=$true)][ValidateSet('bike','bigred','truck','lamp','hydrant','shelter','sidewalk','shed','street','book','rockstar')][string]$Vehicle)
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
@@ -8,6 +8,7 @@ $package = switch ($Vehicle) {
     'lamp' { @{Archive='PATCH-003-lampadaire.zip';Model='lampadaire_ambre01.glb'} }
     'hydrant' { @{Archive='PATCH-002-borne-fontaine.zip';Model='borne_fontaine_rouge01.glb'} }
     'shelter' { @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/abribus_montreal_patine.gltf'} }
+    'sidewalk' { @{Archive='PATCH-008-trottoir.zip';Model='trottoir/droit_patine.gltf';Extra=@('trottoir/coin_exterieur_patine.gltf','trottoir/coin_interieur_patine.gltf')} }
     'shed' { @{Archive='PATCH-016-cabanon-1994.zip';Model='cabanon-assemble.glb'} }
     'bike' { @{Archive='PATCH-013-xl500r-1982.zip';Model='xl500r-1982.glb';Rig='xl500r-1982-rig.json'} }
     'bigred' { @{Archive='PATCH-014-atc250es-1985.zip';Model='atc250es-1985.glb';Rig='atc250es-1985-rig.json'} }
@@ -32,6 +33,7 @@ $hash = (Get-FileHash -LiteralPath $hashSource -Algorithm SHA256).Hash.ToLowerIn
 $destination = Join-Path $cache ("$Vehicle-" + $hash)
 $files = @($package.Model)
 if ($package.Rig) { $files += $package.Rig }
+if ($package.Extra) { $files += $package.Extra }
 
 if ($Vehicle -eq 'book' -and (Test-Path -LiteralPath $destination -PathType Container)) {
     $expected = (Get-Content -LiteralPath $hashSource -Raw | ConvertFrom-Json).sha256
@@ -125,5 +127,7 @@ foreach ($file in $files) {
 Write-Host "[OASIS LAB] $Vehicle pret dans $destination"
 [pscustomobject]@{
     Model = Join-Path $destination $files[0]
-    Rig = if ($files.Count -gt 1) { Join-Path $destination $files[1] }
+    Rig = if ($package.Rig) { Join-Path $destination $package.Rig }
+    ExteriorCorner = if ($Vehicle -eq 'sidewalk') { Join-Path $destination $package.Extra[0] }
+    InteriorCorner = if ($Vehicle -eq 'sidewalk') { Join-Path $destination $package.Extra[1] }
 }
