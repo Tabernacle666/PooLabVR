@@ -1,4 +1,6 @@
 #include "ForestGpu.h"
+#include "GrassTufts.h"
+#include "ForestBlasPatterns.h"
 #include <algorithm>
 #include <cstring>
 #include <cmath>
@@ -6,6 +8,7 @@
 #include <bit>
 #include <cstddef>
 #include <chrono>
+#include <numeric>
 namespace OASIS {void DiagnosticLine(const char*) noexcept;}
 #include <limits>
 #include <stdexcept>
@@ -72,6 +75,183 @@ void Bind(ID3D12GraphicsCommandList4* l,const ComputePasses& p,std::initializer_
     for(auto* b:uavs)l->SetComputeRootUnorderedAccessView(n++,Address(b));
     l->SetComputeRootConstantBufferView(n,cb);
 }
+// Explicit research opt-in. Uses the authentic continental grass source,
+// real NVAPI CLAS/BLAS, and timestamp queries. Never runs in normal gameplay.
+// No mutation of the scene, resident catalogue or shared PTLAS.
+class GrassBlasProbe {
+    ID3D12Device5* device_;
+    ID3D12CommandQueue* queue_;
+    ComPtr<ID3D12CommandAllocator> allocator_;
+    ComPtr<ID3D12GraphicsCommandList4> list_;
+    ComPtr<ID3D12Fence> fence_;
+    ComPtr<ID3D12QueryHeap> queries_;
+    ComPtr<ID3D12Resource> timestamps_;
+    uint64_t signal_{},frequency_{};
+public:
+    GrassBlasProbe(ID3D12Device5* d,ID3D12CommandQueue* q):device_(d),queue_(q){
+        Hr(d->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,IID_PPV_ARGS(&allocator_)),"grass BLAS probe allocator");
+        Hr(d->CreateCommandList(0,D3D12_COMMAND_LIST_TYPE_DIRECT,allocator_.Get(),nullptr,IID_PPV_ARGS(&list_)),"grass BLAS probe list");
+        Hr(list_->Close(),"grass BLAS probe close");
+        Hr(d->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&fence_)),"grass BLAS probe fence");
+        D3D12_QUERY_HEAP_DESC desc{};desc.Type=D3D12_QUERY_HEAP_TYPE_TIMESTAMP;desc.Count=2;
+        Hr(d->CreateQueryHeap(&desc,IID_PPV_ARGS(&queries_)),"grass BLAS probe query");
+        timestamps_=Buffer(d,16,Dst,D3D12_HEAP_TYPE_READBACK);
+        Hr(q->GetTimestampFrequency(&frequency_),"grass BLAS probe frequency");
+        Check(frequency_!=0,"grass BLAS probe zero frequency");
+    }
+    ID3D12GraphicsCommandList4* Begin(){
+        Hr(allocator_->Reset(),"grass BLAS probe reset allocator");
+        Hr(list_->Reset(allocator_.Get(),nullptr),"grass BLAS probe reset");
+        return list_.Get();
+    }
+    void Start(){list_->EndQuery(queries_.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0);}
+    void Stop(){
+        Order(list_.Get());
+        list_->EndQuery(queries_.Get(),D3D12_QUERY_TYPE_TIMESTAMP,1);
+        list_->ResolveQueryData(queries_.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0,2,timestamps_.Get(),0);
+    }
+    template<class T> static std::vector<T> Readback(ID3D12Resource* r,size_t count){
+        void* p{};D3D12_RANGE range{0,count*sizeof(T)};
+        Hr(r->Map(0,&range,&p),"grass BLAS probe map");
+        std::vector<T> out(count);std::memcpy(out.data(),p,range.End);
+        D3D12_RANGE none{};r->Unmap(0,&none);return out;
+    }
+    double Finish(){
+        Hr(list_->Close(),"grass BLAS probe close");
+        ID3D12CommandList* lists[]{list_.Get()};queue_->ExecuteCommandLists(1,lists);
+        Hr(queue_->Signal(fence_.Get(),++signal_),"grass BLAS probe signal");
+        // Null event: NVAPI benchmark waits only here, off the gameplay path.
+        Hr(fence_->SetEventOnCompletion(signal_,nullptr),"grass BLAS probe wait");
+        Check(fence_->GetCompletedValue()!=UINT64_MAX,"grass BLAS probe device removed");
+        const auto t=Readback<uint64_t>(timestamps_.Get(),2);
+        return double(t[1]-t[0])*1000./double(frequency_);
+    }
+    void Run(const SceneData& scene){
+        constexpr unsigned Count=128,States=2,Verts=35,Indices=150;
+        Check(scene.forestUnderstory.size()==7,"grass BLAS probe source catalogue");
+        const auto& range=scene.meshes.ranges.at(scene.forestUnderstory[6].meshes[0]);
+        Check(range.vertexCount==Grass::TuftCount*Verts&&range.indexCount==Grass::TuftCount*Indices,
+            "grass BLAS probe source layout changed");
+        // The nearest actual roots are a spatially coherent aggregate, not
+        // 128 unrelated tufts spread across a 10 m stand.
+        std::vector<unsigned> nearest(Grass::TuftCount);
+        std::iota(nearest.begin(),nearest.end(),0u);
+        const auto distance=[](unsigned i){const auto p=Grass::Root(i);return p.x*p.x+p.z*p.z;};
+        std::partial_sort(nearest.begin(),nearest.begin()+Count,nearest.end(),
+            [&](unsigned a,unsigned b){return distance(a)<distance(b);});
+        std::vector<std::array<float,3>> vertices;
+        std::vector<uint32_t> indices;
+        vertices.reserve(Count*States*Verts);indices.reserve(Count*States*Indices);
+        for(unsigned i=0;i<Count;++i){
+            const unsigned tuft=nearest[i];const auto root=Grass::Root(tuft);
+            for(unsigned state=0;state<States;++state){
+                // Two true geometric states with identical topology. The 70
+                // degree rotation is a probe input, NOT a final grass recipe.
+                const float c=state?.3420201433f:1.f,s=state?.9396926208f:0.f;
+                const uint32_t first=range.firstVertex+tuft*Verts;
+                for(unsigned v=0;v<Verts;++v){
+                    const auto p=scene.meshes.vertices.at(first+v).position;
+                    const float z=p.z-root.z;
+                    vertices.push_back({p.x,c*p.y-s*z,root.z+s*p.y+c*z});
+                }
+                for(unsigned j=0;j<Indices;++j){
+                    const auto index=scene.meshes.indices.at(range.firstIndex+tuft*Indices+j);
+                    Check(index>=first&&index-first<Verts,"grass BLAS probe indices cross tuft");
+                    indices.push_back(index-first);
+                }
+            }
+        }
+        constexpr uint32_t n=Count*States;
+        auto vertexData=Upload(device_,vertices.data(),vertices.size()*sizeof(vertices.front()));
+        auto indexData=Upload(device_,indices.data(),indices.size()*sizeof(indices.front()));
+        std::vector<TriangleArgs> triangles(n);
+        for(uint32_t i=0;i<n;++i){
+            auto& a=triangles[i];a.clusterId=i;a.triangleCount=Indices/3;a.vertexCount=Verts;
+            a.indexFormat=NVAPI_D3D12_RAYTRACING_MULTI_INDIRECT_CLUSTER_OPERATION_INDEX_FORMAT_32BIT;
+            a.indexBufferStride=4;a.vertexBufferStride=12;
+            a.baseGeometryIndexAndFlags=NVAPI_D3D12_RAYTRACING_MULTI_INDIRECT_CLUSTER_OPERATION_GEOMETRY_FLAG_CULL_DISABLE|
+                NVAPI_D3D12_RAYTRACING_MULTI_INDIRECT_CLUSTER_OPERATION_GEOMETRY_FLAG_OPAQUE;
+            a.vertexBuffer=Address(vertexData.Get())+uint64_t(i)*Verts*12;
+            a.indexBuffer=Address(indexData.Get())+uint64_t(i)*Indices*4;
+        }
+        auto triangleData=Upload(device_,triangles.data(),triangles.size()*sizeof(TriangleArgs));
+        ClusterInput ci{};ci.maxArgCount=n;
+        ci.flags=NVAPI_D3D12_RAYTRACING_MULTI_INDIRECT_CLUSTER_OPERATION_FLAG_FAST_TRACE;
+        ci.type=NVAPI_D3D12_RAYTRACING_MULTI_INDIRECT_CLUSTER_OPERATION_TYPE_BUILD_CLAS_FROM_TRIANGLES;
+        ci.mode=NVAPI_D3D12_RAYTRACING_MULTI_INDIRECT_CLUSTER_OPERATION_MODE_IMPLICIT_DESTINATIONS;
+        ci.trianglesDesc.vertexFormat=DXGI_FORMAT_R32G32B32_FLOAT;
+        ci.trianglesDesc.maxUniqueGeometryCountPerArg=1;ci.trianglesDesc.maxGeometryIndexValue=0;
+        ci.trianglesDesc.maxVertexCountPerArg=Verts;ci.trianglesDesc.maxTriangleCountPerArg=Indices/3;
+        ci.trianglesDesc.maxTotalVertexCount=n*Verts;ci.trianglesDesc.maxTotalTriangleCount=n*(Indices/3);
+        const auto cr=QueryCluster(device_,ci);
+        auto clas=Buffer(device_,cr.resultDataMaxSizeInBytes,As,D3D12_HEAP_TYPE_DEFAULT,true);
+        auto scratch=Buffer(device_,cr.scratchDataSizeInBytes,Uav,D3D12_HEAP_TYPE_DEFAULT,true);
+        auto addresses=Buffer(device_,n*8ull,Uav,D3D12_HEAP_TYPE_DEFAULT,true);
+        auto sizes=Buffer(device_,n*4ull,Uav,D3D12_HEAP_TYPE_DEFAULT,true);
+        auto addressRead=Buffer(device_,n*8ull,Dst,D3D12_HEAP_TYPE_READBACK);
+        auto sizeRead=Buffer(device_,n*4ull,Dst,D3D12_HEAP_TYPE_READBACK);
+        auto* l=Begin();Start();
+        RecordCluster(l,ci,Address(clas.Get()),Address(scratch.Get()),{Address(addresses.Get()),8},
+            {Address(sizes.Get()),4},{Address(triangleData.Get()),sizeof(TriangleArgs)});
+        Stop();State(l,addresses.Get(),Uav,Src);State(l,sizes.Get(),Uav,Src);
+        l->CopyBufferRegion(addressRead.Get(),0,addresses.Get(),0,n*8ull);
+        l->CopyBufferRegion(sizeRead.Get(),0,sizes.Get(),0,n*4ull);
+        const double clasMs=Finish();
+        const auto va=Readback<uint64_t>(addressRead.Get(),n);
+        const auto cs=Readback<uint32_t>(sizeRead.Get(),n);
+        uint64_t totalClas=0;
+        for(unsigned i=0;i<n;++i){Check(va[i]&&cs[i],"grass BLAS probe invalid CLAS");totalClas+=cs[i];}
+        char line[512];
+        std::snprintf(line,sizeof(line),"grass_blas_probe clas=%u triangles_per_clas=50 actual_bytes=%llu reserved_bytes=%llu scratch_bytes=%llu gpu_ms=%.6f\r\n",
+            n,(unsigned long long)totalClas,(unsigned long long)cr.resultDataMaxSizeInBytes,
+            (unsigned long long)cr.scratchDataSizeInBytes,clasMs);DiagnosticLine(line);
+        // Only this research readback is synchronous. Production will use the
+        // GPU address table directly. Measure actual BLAS build, not CPU setup.
+        for(unsigned refs:{1u,4u,8u,12u,16u,32u,64u,128u}){
+            const unsigned combinations=BlasPatterns::Count(refs,4096u);
+            for(unsigned batch:{1u,16u,64u,256u,4096u}){
+                if(batch>combinations)continue;
+                // Compare identical first batch of patterns. The large batch
+                // constructs all 4096 when the combinatorial space allows it.
+                std::vector<uint64_t> refsData(size_t(batch)*refs);
+                for(unsigned b=0;b<batch;++b)for(unsigned j=0;j<refs;++j)
+                    refsData[size_t(b)*refs+j]=va[2u*j+BlasPatterns::State(refs,b,j)];
+                auto gpuRefs=Upload(device_,refsData.data(),refsData.size()*8ull);
+                std::vector<BlasArgs> args(batch);
+                for(unsigned b=0;b<batch;++b)args[b]={refs,0,Address(gpuRefs.Get())+uint64_t(b)*refs*8};
+                auto gpuArgs=Upload(device_,args.data(),args.size()*sizeof(BlasArgs));
+                auto input=BlasInput(refs);input.maxArgCount=batch;input.clasDesc={batch*refs,refs};
+                const auto req=QueryCluster(device_,input);
+                auto result=Buffer(device_,req.resultDataMaxSizeInBytes,As,D3D12_HEAP_TYPE_DEFAULT,true);
+                auto work=Buffer(device_,req.scratchDataSizeInBytes,Uav,D3D12_HEAP_TYPE_DEFAULT,true);
+                auto outVa=Buffer(device_,batch*8ull,Uav,D3D12_HEAP_TYPE_DEFAULT,true);
+                auto outSize=Buffer(device_,batch*4ull,Uav,D3D12_HEAP_TYPE_DEFAULT,true);
+                auto read=Buffer(device_,batch*4ull,Dst,D3D12_HEAP_TYPE_READBACK);
+                // Five passes; first is cold, next four show repeated build
+                // variance. No result is used for drawing in this experiment.
+                std::array<double,5> timings{};
+                for(unsigned repeat=0;repeat<timings.size();++repeat){
+                    l=Begin();
+                    if(repeat)State(l,outSize.Get(),Src,Uav);
+                    Start();
+                    RecordCluster(l,input,Address(result.Get()),Address(work.Get()),{Address(outVa.Get()),8},
+                        {Address(outSize.Get()),4},{Address(gpuArgs.Get()),sizeof(BlasArgs)});
+                    Stop();State(l,outSize.Get(),Uav,Src);
+                    l->CopyBufferRegion(read.Get(),0,outSize.Get(),0,batch*4ull);
+                    timings[repeat]=Finish();
+                }
+                const auto bs=Readback<uint32_t>(read.Get(),batch);
+                uint64_t sum=0;uint32_t min=UINT32_MAX,max=0;
+                for(auto size:bs){Check(size!=0,"grass BLAS probe invalid BLAS");sum+=size;min=std::min(min,size);max=std::max(max,size);}
+                const double cold=timings[0];std::sort(timings.begin()+1,timings.end());
+                std::snprintf(line,sizeof(line),"grass_blas_probe refs=%u batch=%u actual_bytes=%llu min_bytes=%u max_bytes=%u reserved_bytes=%llu scratch_bytes=%llu cold_gpu_ms=%.6f warm_median_gpu_ms=%.6f warm_max_gpu_ms=%.6f\r\n",
+                    refs,batch,(unsigned long long)sum,min,max,(unsigned long long)req.resultDataMaxSizeInBytes,
+                    (unsigned long long)req.scratchDataSizeInBytes,cold,(timings[2]+timings[3])*.5,timings[4]);
+                DiagnosticLine(line);
+            }
+        }
+    }
+};
 }
 ClasBuffers GpuForest::Clas()const{
     return {vertices_.Get(),indices_.Get(),temporary_.Get(),scratch_.Get(),sizes_.Get(),
@@ -80,6 +260,10 @@ ClasBuffers GpuForest::Clas()const{
 Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4* l,
     const SceneData& scene,std::shared_ptr<const Population> population,const ShaderLoader& shader){
     Check(!device_,"forest already initialized");device_=device;
+    // Explicit developer experiment only. Normal sessions never enter it.
+    wchar_t probeFlag[2]{};
+    if(GetEnvironmentVariableW(L"OASIS_GRASS_BLAS_PROBE",probeFlag,2)==1&&probeFlag[0]==L'1')
+        GrassBlasProbe(device,queue).Run(scene);
     catalog_=BuildCatalog(scene);
     residency_.Init(catalog_.groups,catalog_.clusters,uint32_t(catalog_.vertices.size()),uint32_t(catalog_.indices.size()));
     cuts_=BuildCuts(catalog_,residency_);
