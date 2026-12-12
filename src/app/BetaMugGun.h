@@ -3,6 +3,7 @@
 #include "Graphics.h"
 #include "BuildingCampus.h"
 #include "WorldRegistry.h"
+#include "FernBowling.h"
 #include <cmath>
 #include <optional>
 #include <vector>
@@ -55,7 +56,7 @@ public:
         b.inertiaKgM2={inertia,inertia,inertia};
         b.identity=world_->Create(b.visual);bodies_.push_back(b);
     }
-    void Tick(double time,BuildingCampus& campus){
+    template<class Contact> void Tick(double time,BuildingCampus& campus,Contact&& contact){
         const float dt=lastTime_?float(std::clamp(time-lastTime_,0.,.10)):0.f;
         lastTime_=time;if(dt<=0.f)return;
         std::vector<WorldRegistry::Change> changes;
@@ -75,6 +76,7 @@ public:
                     b.velocity.x*=drag;b.velocity.z*=drag;b.angularVelocity=Scale(b.angularVelocity,drag);
                     if(Length(b.velocity)<.17f){b.sleeping=true;b.velocity={};b.angularVelocity={};}
                 }
+                contact(old,next,b.supportRadius);
                 o.current.p=next;
                 const float spin=Length(b.angularVelocity);
                 if(spin>1.e-5f){
@@ -92,6 +94,7 @@ public:
 
 class BetaMugGun {
     RuntimeRigidBodies bodies_;
+    FernBowling bowling_;
     uint32_t material_{};
     std::optional<uint32_t> mesh_;
     std::vector<Pose> queued_;
@@ -142,18 +145,21 @@ class BetaMugGun {
         bodies_.Launch(*mesh_,material_,p,Scale(direction,ImpulseNs),MassKg,Radius,{3.f,1.f,0.f});
     }
 public:
-    BetaMugGun(SceneData& scene,WorldRegistry& world):bodies_(world){
+    BetaMugGun(SceneData& scene,WorldRegistry& world):bodies_(world),bowling_(scene.forestPopulation){
         ReserveRuntimeMeshPages(scene);
         AssetMaterial ceramic{};ceramic.colorRoughness={.90f,.88f,.80f,.28f};
         ceramic.opticalPolicy={1.f,.04f,.08f,0.f};
         material_=uint32_t(scene.materials.size());scene.materials.push_back(ceramic);
         scene.materialNames.emplace_back("runtime_empty_coffee_mug");
     }
-    void Tick(Graphics& graphics,BuildingCampus& campus,double time){
+    void Tick(Graphics& graphics,BuildingCampus& campus,double time,float fernDensity){
         if(mesh_&&!ready_&&graphics.RuntimeMeshReady(*mesh_)){
             ready_=true;for(const auto& p:queued_)Fire(p);queued_.clear();
         }
-        bodies_.Tick(time,campus);
+        bowling_.Tick(graphics,time);
+        bodies_.Tick(time,campus,[&](XMFLOAT3 a,XMFLOAT3 b,float radius){
+            bowling_.Sweep(graphics,campus,a,b,radius,fernDensity,time);
+        });
     }
     void Shoot(Graphics& graphics,Pose worldAim,double solarTime){
         if(solarTime>=0.){

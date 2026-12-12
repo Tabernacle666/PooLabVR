@@ -2,6 +2,7 @@
 #include "ForestPtlas.h"
 #include <functional>
 #include <array>
+#include <memory>
 namespace OASIS::Forest {
 using ShaderLoader=std::function<std::vector<std::byte>(const wchar_t*)>;
 // Submission-owned allocations. Reclaim only after the fence of the
@@ -45,6 +46,8 @@ class GpuForest {
     Residency residency_;
     Cuts cuts_;
     PartitionedPopulation population_;
+    std::shared_ptr<const Population> source_;
+    std::vector<uint32_t> dirtyPoses_;
     AccelerationPlan acceleration_;
     PtlasPlan ptlas_;
     SparseClasArena arena_;
@@ -61,15 +64,20 @@ class GpuForest {
     ComPtr<ID3D12CommandSignature> dispatchSignature_;
     bool built_{};
     uint64_t lastPublicationSerial_{},lastFeedbackSerial_{},lastReportSerial_{};
+    uint64_t poseWrites_{},posePartitions_{},poseRecordNs_{};
     uint32_t highWater_{};
     float lastError_{};
     std::array<float,4> lastFlora_{};
     bool cutChanged_{};
     ClasBuffers Clas()const;
+    void PublishPoses(ID3D12GraphicsCommandList4*,Publication&);
 public:
     // Startup only. Caller submits the list and keeps Publication alive.
     Publication Initialize(ID3D12Device5*,ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,
-        const SceneData&,const Population&,const ShaderLoader&);
+        const SceneData&,std::shared_ptr<const Population>,const ShaderLoader&);
+    // World-space Euler rotation about the existing root: Ry(yaw), then
+    // Rx(pitch), then Rz(roll). All angles in radians, botanical ID not slot.
+    bool SetOrientation(uint32_t id,float yaw,float pitch,float roll);
     // All previous users must precede this list on its queue (or via GPU
     // dependencies); NEVER release resources based merely on a CPU frame ID.
     Publication Publish(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,uint32_t highWater);

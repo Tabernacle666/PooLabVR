@@ -9,7 +9,7 @@ struct Geometry {uint4 a,b;float4 sphere,color;float alphaCutoff;uint alphaMask;
 struct Group {float4 sphere;float error;uint firstCluster,clusterCount,depth;};
 struct Cluster {float4 sphere;uint refinedGroup,firstVertex,vertexCount,firstIndex;uint indexCount,group;uint2 pad;};
 struct Vertex {float3 position,normal;float2 uv;};
-struct Instance {float4 transform;uint4 data;};
+#include "forest_pose.hlsli"
 // Legacy Surface ABI, 336 bytes (GraphicsInternal.h).
 struct TextureMapping {float4 offsetScale,rotationSet;};
 struct Surface {
@@ -62,10 +62,8 @@ VOut ForestRayVS(uint id:SV_VertexID,uint eye:SV_ViewID){
     o.ray=(ndc.x*a+ndc.y*b+c)/dot(x,a);
     return o;
 }
-float3 RotateY(float3 p,float a){float c=cos(a),s=sin(a);return float3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z);}
-float3 InstanceScale(Instance i){return float3(i.transform.z,i.data.x==14u?asfloat(i.data.w):i.transform.z,i.transform.z);}
-float MaxInstanceScale(Instance i){float3 s=InstanceScale(i);return max(s.x,s.y);}
-float3 WorldPoint(Instance i,float3 p){return RotateY(p*InstanceScale(i),i.transform.w)+float3(i.transform.x,params.y,i.transform.y);}
+float MaxInstanceScale(Instance i){float3 s=ForestScale(i);return max(s.x,s.y);}
+float3 WorldPoint(Instance i,float3 p){return ForestRotate(i,p*ForestScale(i))+float3(i.transform.x,params.y,i.transform.y);}
 float2 MappedUV(TextureMapping m,float2 uv){
     uv*=m.offsetScale.zw;
     return float2(m.rotationSet.x*uv.x-m.rotationSet.y*uv.y,m.rotationSet.y*uv.x+m.rotationSet.x*uv.y)+m.offsetScale.xy;
@@ -114,7 +112,7 @@ float2 BarkSpomUV(Surface m,Instance inst,float2 uv,float3 e1,float3 e2,
     [unroll]for(uint j=0;j<4u;++j)
         if(spomHero[j]!=0u&&spomHero[j]==inst.data.y)
             weight=max(weight,smoothstep(0.0,1.0,spomBlend[j]));
-    const float3 localDir=RotateY(direction,-inst.transform.w);
+    const float3 localDir=ForestInverseRotate(inst,direction);
     // Both eyes reconstruct the same local surface frame from the same
     // vertex normals. Only their incident rays differ.
     float3 gn=crossN*rsqrt(area2);
@@ -201,7 +199,7 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
     Instance i=instances[instanceId];
     float uvScale=geo.alphaMask==0&&geo.pad.x==0?i.transform.z:1;
     uv*=uvScale;
-    float3 normal=normalize(RotateY((a.normal*weights.x+b.normal*weights.y+c.normal*weights.z)/InstanceScale(i),i.transform.w));
+    float3 normal=normalize(ForestRotate(i,(a.normal*weights.x+b.normal*weights.y+c.normal*weights.z)/ForestScale(i)));
     float3 e1=b.position-a.position,e2=c.position-a.position;
     float2 u1=b.uv-a.uv,u2=c.uv-a.uv;
     float3 crossN=cross(e1,e2);float area2=dot(crossN,crossN),gradient=0;
@@ -211,7 +209,7 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
         gradient=max(length(gu),length(gv));
     }
     float footprint=t/max(eyes[eye].w*i.transform.z,1e-5);
-    footprint/=max(abs(dot(RotateY(crossN*rsqrt(max(area2,1e-18)),i.transform.w),direction)),.15);
+    footprint/=max(abs(dot(ForestRotate(i,crossN*rsqrt(max(area2,1e-18))),direction)),.15);
     const bool foliage=geo.b.w!=0;
     const bool living=foliage||geo.pad.x!=0;
     if(living&&dot(normal,direction)>0)normal=-normal;
@@ -254,8 +252,8 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
             max(abs(m.mapping[1].offsetScale.z),abs(m.mapping[1].offsetScale.w)),1.0)),0.0,float(levels-1));
         if(abs(det)>1e-10){
             const float signDet=det<0?-1:1;
-            const float3 t=RotateY((e1*dv.y-e2*du.y)*signDet,i.transform.w);
-            const float3 bdir=RotateY((e2*du.x-e1*dv.x)*signDet,i.transform.w);
+            const float3 t=ForestRotate(i,(e1*dv.y-e2*du.y)*signDet);
+            const float3 bdir=ForestRotate(i,(e2*du.x-e1*dv.x)*signDet);
             const float3 tangent=t-normal*dot(t,normal);
             if(dot(tangent,tangent)>1e-12&&dot(bdir,bdir)>1e-12){
                 const float3 T=normalize(tangent);

@@ -2994,7 +2994,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         hapticTool=frame.rightTool;
         if(!mugGun&&liveInput&&frame.shotHands[1u].fired)hap(HA::Projectile,1u);
         if(mugGun){
-            mugGun->Tick(graphics,*building,frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time);
+            mugGun->Tick(graphics,*building,frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time,atmosphere.fernDensity);
             auto& shot=frame.shotHands[1u];
             if(shot.fired){
                 if(frame.input.insideSphere==0u||frame.input.insideSphere==Invalid){

@@ -3,6 +3,9 @@
 #include <cstring>
 #include <cmath>
 #include <cstdio>
+#include <bit>
+#include <cstddef>
+#include <chrono>
 namespace OASIS {void DiagnosticLine(const char*) noexcept;}
 #include <limits>
 #include <stdexcept>
@@ -75,12 +78,17 @@ ClasBuffers GpuForest::Clas()const{
         temporaryAddresses_.Get(),clasAddresses_.Get(),ranges_.Get(),gaps_.Get(),arena_.Resource()};
 }
 Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4* l,
-    const SceneData& scene,const Population& population,const ShaderLoader& shader){
+    const SceneData& scene,std::shared_ptr<const Population> population,const ShaderLoader& shader){
     Check(!device_,"forest already initialized");device_=device;
     catalog_=BuildCatalog(scene);
     residency_.Init(catalog_.groups,catalog_.clusters,uint32_t(catalog_.vertices.size()),uint32_t(catalog_.indices.size()));
     cuts_=BuildCuts(catalog_,residency_);
-    population_=BuildPartitions(population,cuts_,0x1000000u);
+    source_=std::move(population);
+    Check(bool(source_),"forest source population");
+    population_=BuildPartitions(*source_,cuts_,0x1000000u);
+    // A renderer reconfiguration must not undo a session's mutations.
+    for(const auto& [id,pose]:source_->orientations)SetOrientation(id,pose.yaw,pose.pitch,pose.roll);
+    dirtyPoses_.clear(); // the initial uploads below already contain the poses
     acceleration_=PlanAcceleration(device_,catalog_,cuts_);
     ptlas_=PlanPtlas(device_,population_);
     arena_.Init(device_,acceleration_.arenaUnits);
@@ -201,6 +209,82 @@ Publication GpuForest::Publish(ID3D12CommandQueue* queue,ID3D12GraphicsCommandLi
     }
     residency_.Published();return out;
 }
+bool GpuForest::SetOrientation(uint32_t id,float yaw,float pitch,float roll){
+    if(!source_||!id||!std::isfinite(yaw)||!std::isfinite(pitch)||!std::isfinite(roll))return false;
+    const auto& catalogue=source_->instances;
+    const auto it=std::lower_bound(catalogue.begin(),catalogue.end(),id,
+        [](const Instance& i,uint32_t key){return i.id<key;});
+    if(it==catalogue.end()||it->id!=id)return false;
+    const auto index=population_.SortedIndex(*it);
+    if(index==Invalid)return false;
+    auto& instance=population_.instances[index];
+    const uint32_t partition=InstancePartition(instance),packed=PartitionAndTilt(partition,pitch,roll);
+    // Do not change the exact yaw of an untouched instance; the tilt
+    // quantization is the only loss of precision (0.703125 degree steps).
+    if(instance.yaw==yaw&&instance.pad[0]==packed)return true;
+    instance.yaw=yaw;instance.pad[0]=packed;
+    source_->orientations.insert_or_assign(id,InstanceOrientation(instance));
+    // Conservative union at the anchor, covering any rotation of this
+    // model including nonuniform grass height. Only this partition grows.
+    // It is safe to keep the union for the duration of the session.
+    const auto& bounds=cuts_.models[instance.species].bounds;
+    const float sy=instance.species==14u?std::bit_cast<float>(instance.pad[1]):instance.scale;
+    float radius2=0.f;
+    for(unsigned d=0;d<3;++d){
+        const float scale=d==1?sy:instance.scale;
+        const float extent=scale*std::max(std::abs(bounds.lo[d]),std::abs(bounds.hi[d]));
+        radius2+=extent*extent;
+    }
+    const float radius=std::sqrt(radius2)+.02f;
+    auto& p=population_.partitions[partition];
+    const float anchor[3]{instance.x,population_.groundY,instance.z};
+    for(unsigned d=0;d<3;++d){
+        p.lo[d]=std::min(p.lo[d],anchor[d]-radius);
+        p.hi[d]=std::max(p.hi[d],anchor[d]+radius);
+    }
+    dirtyPoses_.push_back(index);return true;
+}
+void GpuForest::PublishPoses(ID3D12GraphicsCommandList4* l,Publication& p){
+    if(dirtyPoses_.empty())return;
+    const auto started=std::chrono::steady_clock::now();
+    std::sort(dirtyPoses_.begin(),dirtyPoses_.end());
+    dirtyPoses_.erase(std::unique(dirtyPoses_.begin(),dirtyPoses_.end()),dirtyPoses_.end());
+    struct Mutation {Instance instance;float lo[4]{},hi[4]{};uint32_t dirty=1,zero[2]{};};
+    std::vector<Mutation> mutations;mutations.reserve(dirtyPoses_.size());
+    for(uint32_t index:dirtyPoses_){
+        Mutation m{};m.instance=population_.instances[index];
+        const auto& part=population_.partitions[InstancePartition(m.instance)];
+        std::copy_n(part.lo,4,m.lo);std::copy_n(part.hi,4,m.hi);
+        mutations.push_back(m);
+    }
+    auto upload=Upload(device_,mutations.data(),mutations.size()*sizeof(Mutation));
+    State(l,instances_.Get(),Read,Dst);
+    State(l,previous_.Get(),Uav,Dst);
+    State(l,partitions_.Get(),Uav,Dst);
+    uint32_t lastPartition=Invalid;
+    for(size_t j=0;j<mutations.size();++j){
+        const uint32_t index=dirtyPoses_[j],partition=InstancePartition(mutations[j].instance);
+        const uint64_t base=uint64_t(j)*sizeof(Mutation);
+        l->CopyBufferRegion(instances_.Get(),uint64_t(index)*sizeof(Instance),upload.Get(),base, sizeof(Instance));
+        // No real BLAS address is zero. Invalidating this one tagged address
+        // forces WRITE_INSTANCE even when the model, mask and BLAS stay put.
+        l->CopyBufferRegion(previous_.Get(),uint64_t(index)*8,upload.Get(),base+offsetof(Mutation,zero),8);
+        if(partition!=lastPartition){
+            const uint64_t target=uint64_t(partition)*sizeof(Partition);
+            l->CopyBufferRegion(partitions_.Get(),target,upload.Get(),base+offsetof(Mutation,lo),32);
+            // Preserve GPU-owned demand, visibility, serial and other state.
+            l->CopyBufferRegion(partitions_.Get(),target+offsetof(Partition,state),upload.Get(),base+offsetof(Mutation,dirty),4);
+            lastPartition=partition;++posePartitions_;
+        }
+    }
+    State(l,partitions_.Get(),Dst,Uav);
+    State(l,previous_.Get(),Dst,Uav);
+    State(l,instances_.Get(),Dst,Read);
+    p.uploads.push_back(std::move(upload));
+    poseWrites_+=dirtyPoses_.size();dirtyPoses_.clear();
+    poseRecordNs_+=uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now()-started).count());
+}
 void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& supplied,Publication& p){
     ForestFrame frame=supplied;
     frame.counts[0]=uint32_t(population_.instances.size());frame.counts[1]=uint32_t(catalog_.geometry.size());
@@ -262,14 +346,17 @@ void GpuForest::CollectFeedback(FrameWork& f){
         uint32_t residentCount=0,readyBlas=0;
         for(auto loaded:loaded_)residentCount+=loaded!=0;
         for(const auto& b:sharedBlas_)readyBlas+=bool(b);
-        char line[420];
+        char line[640];
         std::snprintf(line,sizeof(line),
-            "continental_gpu frame=%llu instances=%zu partitions=%zu selected_refs=%u classified_partitions=%u classified_instances=%u resident_groups=%u/%u hit_groups=%u eligible_groups=%u allocated_blas=%u clas_used_bytes=%llu clas_backed_bytes=%llu\r\n",
+            "continental_gpu frame=%llu instances=%zu partitions=%zu selected_refs=%u classified_partitions=%u classified_instances=%u resident_groups=%u/%u hit_groups=%u eligible_groups=%u allocated_blas=%u clas_used_bytes=%llu clas_backed_bytes=%llu pose_writes=%llu pose_partitions=%llu pose_copy_bytes=%llu pose_record_cpu_us=%.2f\r\n",
             static_cast<unsigned long long>(f.serial),population_.instances.size(),population_.partitions.size(),
             data[4],data[6],data[7],residentCount,ng,feedback.hitGroups,feedback.eligibleGroups,readyBlas,
             static_cast<unsigned long long>(uint64_t(data[0])*ClasUnit),
-            static_cast<unsigned long long>(arena_.BackedBytes()));
+            static_cast<unsigned long long>(arena_.BackedBytes()),
+            static_cast<unsigned long long>(poseWrites_),static_cast<unsigned long long>(posePartitions_),
+            static_cast<unsigned long long>(poseWrites_*40u+posePartitions_*36u),double(poseRecordNs_)/1000.);
         DiagnosticLine(line);lastReportSerial_=f.serial;
+        poseWrites_=posePartitions_=poseRecordNs_=0;
     }
     cutChanged_|=feedback.cutChanged;
     f.feedback->Unmap(0,nullptr);
@@ -311,6 +398,8 @@ void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4*
     if(!std::equal(lastFlora_.begin(),lastFlora_.end(),frame.flora))frame.params[3]=1.f;
     std::copy_n(frame.flora,4,lastFlora_.begin());
     lastError_=frame.params[0];frame.ptlas[3]=ray.dimensions[3];
+    // Same Direct list and submission-owned upload lifetime as the PTLAS.
+    PublishPoses(l,work.publication);
     SelectAndBuild(l,frame,work.publication);
     Bind(l,hit_,{groups_.Get(),clusters_.Get(),resident_.Get(),links_.Get()},{samples_.Get(),history_.Get(),eligible_.Get()},work.hitConstants);
     l->SetPipelineState(hit_.pso[0].Get());l->Dispatch((uint32_t(catalog_.groups.size())+127)/128,1,1);Order(l);

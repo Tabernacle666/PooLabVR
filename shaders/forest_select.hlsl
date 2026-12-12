@@ -5,7 +5,7 @@
 static const uint Invalid=0xffffffffu;
 struct Geometry {uint4 a,b;float4 sphere,color;float alphaCutoff;uint alphaMask;uint2 pad;};
 struct Node {float4 sphere;float error;uint group,firstChild,escape;};
-struct Instance {float4 transform;uint4 data;};
+#include "forest_pose.hlsli"
 static const uint ModelSlots=32;
 static const uint TreeModels=8;
 static const uint GrassModel=14;
@@ -31,14 +31,9 @@ RWStructuredBuffer<uint> instanceBlas : register(u4);
 RWStructuredBuffer<uint> groupDemand : register(u5);
 RWStructuredBuffer<uint> speciesDemand : register(u6);
 
-float3 instanceScale(Instance i){
-    return float3(i.transform.z,i.data.x==GrassModel?asfloat(i.data.w):i.transform.z,i.transform.z);
-}
-float maxScale(Instance i){float3 s=instanceScale(i);return max(s.x,s.y);}
+float maxScale(Instance i){float3 s=ForestScale(i);return max(s.x,s.y);}
 float3 worldPosition(Instance i,float3 p){
-    p*=instanceScale(i);
-    float c=cos(i.transform.w),s=sin(i.transform.w);
-    return float3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z)+float3(i.transform.x,params.y,i.transform.y);
+    return ForestRotate(i,p*ForestScale(i))+float3(i.transform.x,params.y,i.transform.y);
 }
 float4 worldSphere(Instance i,float4 sphere){return float4(worldPosition(i,sphere.xyz),sphere.w*maxScale(i));}
 [numthreads(128,1,1)]

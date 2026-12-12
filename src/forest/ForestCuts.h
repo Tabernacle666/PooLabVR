@@ -1,6 +1,7 @@
 #pragma once
 #include "ForestCatalog.h"
 #include "ForestResidency.h"
+#include <unordered_map>
 namespace OASIS::Forest {
 inline constexpr uint32_t ModelSlots=32; // trees, understory and shared grass foot recipes
 struct Bounds {float lo[4]{},hi[4]{};};
@@ -37,6 +38,14 @@ struct Population {
     uint32_t treesPerCell=1;
     float fernBakedDensity=1.f;
     std::vector<Instance> instances;
+    // Session-only overrides, owned by the canonical population. Gameplay
+    // reads/writes these on its session thread; GPU publication uses a
+    // separate sorted mirror and immutable submission uploads.
+    mutable std::unordered_map<uint32_t,Orientation> orientations;
+    Orientation OrientationOf(const Instance& i) const {
+        const auto at=orientations.find(i.id);
+        return at==orientations.end()?Orientation{i.yaw,0.f,0.f}:at->second;
+    }
 };
 struct Partition {float lo[4],hi[4];uint32_t range[4]{},demand[ModelSlots]{},state[4]{};};
 static_assert(sizeof(Partition)==192);
@@ -45,6 +54,13 @@ struct PartitionedPopulation {
     std::vector<Partition> partitions;
     uint32_t largest{},blocks{};
     float groundY{},fernBakedDensity=1.f;
+    uint32_t gridSide{};
+    float gridMinX{},gridMinZ{};
+    double gridSpanX{},gridSpanZ{};
+    std::vector<uint32_t> gridToPartition;
+    // Locate a stable source ID inside its spatial partition, whose IDs
+    // remain sorted. No second continental ID-index array is necessary.
+    uint32_t SortedIndex(const Instance& source) const;
 };
 PartitionedPopulation BuildPartitions(const Population&,const Cuts&,uint32_t maxPartitions);
 }

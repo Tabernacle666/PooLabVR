@@ -755,7 +755,7 @@ void Graphics::Impl::ConfigureContinentalForest(const SceneData& assets){
     continentalForest=std::make_unique<Forest::GpuForest>();
     startup.Reset();
     auto publication=continentalForest->Initialize(device.Get(),direct.queue.Get(),startup.list.Get(),assets,
-        *assets.forestPopulation,[this](const wchar_t* name){return Shader(name);});
+        assets.forestPopulation,[this](const wchar_t* name){return Shader(name);});
     startup.Submit(direct);WaitStartup(direct); // startup only, no render-frame wait
     Hr(device->GetDeviceRemovedReason(),"continental forest initial residency");
     const auto& pop=continentalForest->PopulationData();const auto& cat=continentalForest->Source();

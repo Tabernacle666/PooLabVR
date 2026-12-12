@@ -42,6 +42,24 @@ inline std::span<const Instance> ContinentalCellInstances(const Population& popu
     const auto end=std::lower_bound(begin,v.end(),first+count,[](const Instance& i,uint32_t key){return i.id<key;});
     return {begin,end};
 }
+inline std::span<const Instance> ContinentalCellFerns(const Population& population,TerritorialCatalog::Cell c){
+    if(!TerritorialCatalog::Valid(c))return {};
+    const uint32_t first=1u+TreeIdLimit+FernSlotsPerCell*ContinentalCellIndex(c);
+    const auto& v=population.instances;
+    const auto begin=std::lower_bound(v.begin(),v.end(),first,[](const Instance& i,uint32_t key){return i.id<key;});
+    const auto end=std::lower_bound(begin,v.end(),first+FernSlotsPerCell,[](const Instance& i,uint32_t key){return i.id<key;});
+    return {begin,end};
+}
+inline Pose ContinentalPose(const Population& population,const Instance& plant){
+    const auto a=population.OrientationOf(plant);
+    Pose result{{plant.x,population.groundY,plant.z},{0.f,std::sin(.5f*a.yaw),0.f,std::cos(.5f*a.yaw)}};
+    if(a.pitch!=0.f||a.roll!=0.f){
+        // DirectX row-vector convention: identical rotation order to HLSL.
+        XMStoreFloat4(&result.q,XMQuaternionRotationMatrix(
+            XMMatrixRotationY(a.yaw)*XMMatrixRotationX(a.pitch)*XMMatrixRotationZ(a.roll)));
+    }
+    return result;
+}
 inline bool ContinentalFruitVisible(const Instance& plant,float density)noexcept{
     return density>=1.f||(density>0.f&&float(plant.pad[1]&0x00ffffffu)/16777215.f<density);
 }

@@ -1,7 +1,7 @@
 // Direct port of Vulkan forest_assign_blas.comp / forest_ptlas_finalize.comp.
 // NVAPI's 104/16-byte argument and 24-byte operation ABIs checked in C++.
-// C2 excludes the donor's tree-section gameplay: no CPU instance update path.
-struct Instance {float4 transform;uint4 data;};
+// Pose edits invalidate only the affected sorted slots; geometry stays shared.
+#include "forest_pose.hlsli"
 cbuffer ForestFrame:register(b0){
     row_major float4x4 vp[2];float4 eyes[2];uint4 counts;float4 params;uint4 ptlas;
     // counts: instances, geometries, groups, models
@@ -30,25 +30,26 @@ void ForestPtlasReset(){
     op[10]=16u;op[11]=0u;op[12]=1u;op[13]=0u;
 }
 void WriteInstance(uint slot,uint id,Instance i,uint2 blas,bool enabled){
-    float scale=i.transform.z,c=cos(i.transform.w)*scale,s=sin(i.transform.w)*scale;
-    const float sy=i.data.x==14u?asfloat(i.data.w):scale;
+    const float3 scale=ForestScale(i);
+    const float3x3 rot=ForestRotation(i);
+    const float3 m0=rot[0]*scale,m1=rot[1]*scale,m2=rot[2]*scale;
     uint b=slot*26u;
-    uint4 r0=asuint(float4(c,0,s,i.transform.x));
-    uint4 r1=asuint(float4(0,sy,0,params.y));
-    uint4 r2=asuint(float4(-s,0,c,i.transform.y));
+    uint4 r0=asuint(float4(m0,i.transform.x));
+    uint4 r1=asuint(float4(m1,params.y));
+    uint4 r2=asuint(float4(m2,i.transform.y));
     for(uint j=0;j<4;++j){args[b+j]=r0[j];args[b+4+j]=r1[j];args[b+8+j]=r2[j];}
     uint bounds=counts.w*2u+ptlas.x+i.data.x*2u;
     float3 localLo=asfloat(blasCache[bounds]).xyz,localHi=asfloat(blasCache[bounds+1]).xyz;
     float3 center=(localLo+localHi)*.5,halfSize=(localHi-localLo)*.5;
-    float3 wc=float3(dot(float2(c,s),center.xz)+i.transform.x,
-        center.y*sy+params.y,dot(float2(-s,c),center.xz)+i.transform.y);
-    float3 extent=float3(dot(abs(float2(c,s)),halfSize.xz),sy*halfSize.y,
-        dot(abs(float2(s,c)),halfSize.xz))+.02;
+    float3 wc=float3(dot(m0,center)+i.transform.x,
+        dot(m1,center)+params.y,dot(m2,center)+i.transform.y);
+    float3 extent=float3(dot(abs(m0),halfSize),dot(abs(m1),halfSize),
+        dot(abs(m2),halfSize))+.02;
     uint3 lo=asuint(wc-extent),hi=asuint(wc+extent);
     for(uint j=0;j<3;++j){args[b+12+j]=lo[j];args[b+15+j]=hi[j];}
     // InstanceID is the sorted GPU-array index, NOT the stable botanical ID.
     args[b+18]=id;args[b+19]=enabled?0xffu:0u;args[b+20]=0u;args[b+21]=17u;
-    args[b+22]=id;args[b+23]=i.data.z;args[b+24]=blas.x;args[b+25]=blas.y;
+    args[b+22]=id;args[b+23]=ForestPartitionId(i);args[b+24]=blas.x;args[b+25]=blas.y;
 }
 void WriteUpdate(uint slot,uint id,uint2 blas){
     uint b=counts.x*26u+slot*4u;
@@ -77,7 +78,7 @@ void ForestAssignBlas(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     bool changed=false,rewrite=false;
     if(valid){
         uint2 previous=previousBlas[id];changed=any(tagged!=previous);
-        rewrite=changed&&(!enabled||((previous.x^tagged.x)&1u)!=0);
+        rewrite=changed&&(all(previous==0u)||!enabled||((previous.x^tagged.x)&1u)!=0);
     }
     uint slot=0;
     if(rewrite)InterlockedAdd(localWrite,1u,slot);

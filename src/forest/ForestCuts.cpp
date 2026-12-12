@@ -9,6 +9,10 @@
 namespace OASIS::Forest {
 namespace {
 void Check(bool condition,const char* why){if(!condition)throw std::runtime_error(why);}
+uint32_t PartitionAxis(float value,float origin,double span,uint32_t side){
+    const double normalized=std::clamp((double(value)-double(origin))/span,0.0,1.0);
+    return std::min(side-1u,uint32_t(normalized*double(side)));
+}
 }
 Cuts BuildCuts(const Catalog& catalog,const Residency& residency){
     Check(catalog.modelCount>0&&catalog.modelCount<=ModelSlots,"forest model demand ABI");
@@ -176,6 +180,17 @@ HitFeedback ApplyFeedback(const Cuts& cuts,Residency& residency,std::span<const 
     residency.Advance(requests);
     return feedback;
 }
+uint32_t PartitionedPopulation::SortedIndex(const Instance& source) const {
+    if(!gridSide)return Invalid;
+    const auto x=PartitionAxis(source.x,gridMinX,gridSpanX,gridSide);
+    const auto z=PartitionAxis(source.z,gridMinZ,gridSpanZ,gridSide);
+    const auto p=gridToPartition[z*gridSide+x];
+    if(p==Invalid)return Invalid;
+    const auto& range=partitions[p].range;
+    const auto first=instances.begin()+range[0],last=first+range[1];
+    const auto found=std::lower_bound(first,last,source.id,[](const Instance& i,uint32_t id){return i.id<id;});
+    return found!=last&&found->id==source.id?uint32_t(found-instances.begin()):Invalid;
+}
 PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,uint32_t maxPartitions){
     PartitionedPopulation out;out.instances=source.instances;out.groundY=source.groundY;out.fernBakedDensity=source.fernBakedDensity;
     Check(maxPartitions&& !out.instances.empty()&&out.instances.size()<0x1000000u,"forest PTLAS instance/partition capacity");
@@ -198,10 +213,10 @@ PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,
     }
     const double spanX=std::max(1.0,double(maxX)-double(minX));
     const double spanZ=std::max(1.0,double(maxZ)-double(minZ));
-    const auto axis=[&](float value,float origin,double span){
-        const double normalized=std::clamp((double(value)-double(origin))/span,0.0,1.0);
-        return std::min(side-1u,uint32_t(normalized*double(side)));
-    };
+    Check(uint64_t(side)*side<=uint64_t(PartitionMask)+1u,"forest packed partition range");
+    out.gridSide=side;out.gridMinX=minX;out.gridMinZ=minZ;
+    out.gridSpanX=spanX;out.gridSpanZ=spanZ;
+    const auto axis=[&](float value,float origin,double span){return PartitionAxis(value,origin,span,side);};
     std::vector<uint32_t> counts(size_t(side)*side),remap(counts.size(),Invalid);
     for(auto& i:out.instances){
         const uint32_t x=axis(i.x,minX,spanX),z=axis(i.z,minZ,spanZ);
@@ -228,6 +243,7 @@ PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,
         const float high[3]{x+ex,source.groundY+b.hi[1]*sy+.02f,z+ez};
         for(int d=0;d<3;++d){p.lo[d]=std::min(p.lo[d],low[d]);p.hi[d]=std::max(p.hi[d],high[d]);}
     }
+    out.gridToPartition=std::move(remap);
     for(const auto& p:out.partitions)out.blocks+=(p.range[1]+1023u)/1024u;
     Check(out.blocks&&uint64_t(out.blocks)*8u<=uint64_t(65535)*65535,"forest indirect dispatch capacity");
     return out;
