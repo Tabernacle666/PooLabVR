@@ -77,7 +77,7 @@ class UrbanGeometry {
         m.offsets=AppendRigidAsset(scene,static_cast<const SceneData&>(source));
         m.parts=std::move(source.objects);return m;
     }
-    static void Add(const SceneData& scene,std::vector<WorldObject>& out,uint32_t mesh,uint32_t mat,
+    static void AddRoute(const SceneData& scene,std::vector<WorldObject>& out,uint32_t mesh,uint32_t mat,
                     XMFLOAT3 p,float yaw=0.f){
         WorldObject o{};o.mesh=mesh;o.material=mat;
         o.current=FromMatrix(XMMatrixRotationY(yaw)*XMMatrixTranslation(p.x,p.y,p.z));o.previous=o.current;
@@ -166,7 +166,7 @@ public:
                 auto [it,created]=sections.try_emplace(length,Invalid);
                 if(created)it->second=Section(scene,asphalt,length);
                 const float mid=(start+stop)*.5f;
-                Add(scene,out,it->second,asphalt,x?XMFLOAT3{mid,plan.ground,cross}:XMFLOAT3{cross,plan.ground,mid},
+                AddRoute(scene,out,it->second,asphalt,x?XMFLOAT3{mid,plan.ground,cross}:XMFLOAT3{cross,plan.ground,mid},
                     x?0.f:XM_PIDIV2);
                 start=stop;
             }
@@ -181,11 +181,11 @@ public:
         };
         grid(true);grid(false);
         const auto intersection=Intersection(scene,asphalt);
-        for(float z:plan.zs)for(float x:plan.xs)Add(scene,out,intersection,asphalt,{x,plan.ground,z});
+        for(float z:plan.zs)for(float x:plan.xs)AddRoute(scene,out,intersection,asphalt,{x,plan.ground,z});
         for(const auto& site:plan.parvis){
             const auto road=Ring(scene,asphalt,site.CurbX(),site.CurbZ(),Plan::Corner,
                 site.OuterX(),site.OuterZ(),Plan::Corner+2*Plan::HalfRoad,Plan::EdgeY,.5f);
-            Add(scene,out,road,asphalt,site.center,site.yaw);
+            AddRoute(scene,out,road,asphalt,site.center,site.yaw);
             Sidewalk(scene,out,site,straight,corner);
             // Preserve the 1.65 m through sidewalk. The shelter is on the
             // adjacent grassy verge, front toward the road.
@@ -202,7 +202,7 @@ public:
                 const auto point=[&](float along,unsigned j){return Sub(a.Point(along,a.CrossAt(j),plan.ground+Plan::EdgeY),p);};
                 m.Quad(point(a.start[i],i),point(a.end,i),point(a.end,i+1),point(a.start[i+1],i+1),.5f);
             }
-            const auto mesh=m.Finish(scene,asphalt);Add(scene,out,mesh,asphalt,p);
+            const auto mesh=m.Finish(scene,asphalt);AddRoute(scene,out,mesh,asphalt,p);
         }
         world.CreateBatch(out);
         char line[200];std::snprintf(line,sizeof(line),
