@@ -30,6 +30,7 @@ inline bool Store(const fs::path& root,const Digest& digest,const void* data,siz
     std::error_code error;
     if(fs::file_size(path,error)==bytes&&!error){
         stats.payloadReused.fetch_add(bytes,std::memory_order_relaxed);
+        DiskBake::Touch(path);
         return true;
     }
     error.clear();fs::create_directories(path.parent_path(),error);
@@ -58,7 +59,7 @@ inline bool Load(const fs::path& root,const Digest& digest,void* data,size_t byt
     stats.payloadRead.fetch_add(bytes,std::memory_order_relaxed);
     Digest actual{};
     if(!DigestOf(data,bytes,actual))return false;
-    if(actual==digest)return true;
+    if(actual==digest){in.close();DiskBake::Touch(path);return true;}
     // Derived cache only. An invalid payload must not be reused by Store.
     in.close();fs::remove(path,error);
     return false;

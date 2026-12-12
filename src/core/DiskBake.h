@@ -21,6 +21,11 @@ struct Counters {
     std::atomic<uint64_t> hits{},misses{},writes{};
 };
 inline Counters glb,building;
+// The cache is derived data. Last-write time is its explicit last-use stamp;
+// source files are never touched. Do not rely on NTFS last-access policy.
+inline void Touch(const fs::path& path) noexcept {
+    std::error_code error;fs::last_write_time(path,fs::file_time_type::clock::now(),error);
+}
 
 struct Hash {
     BCRYPT_ALG_HANDLE alg{};
@@ -83,11 +88,12 @@ inline fs::path Key(const wchar_t* group,const char* version,const std::vector<f
     return fs::path(root)/group/(name+L".bin");
 }
 struct Reader {
+    fs::path cachePath;
     std::ifstream stream;
     Hash hash;
     uint64_t remaining{};
     bool ok{};
-    explicit Reader(const fs::path& path):stream(path,std::ios::binary|std::ios::ate){
+    explicit Reader(const fs::path& path):cachePath(path),stream(path,std::ios::binary|std::ios::ate){
         if(!stream)return;
         const auto length=stream.tellg();
         if(length<std::streamoff(32))return;
@@ -116,8 +122,11 @@ struct Reader {
     bool Count(uint64_t& n,uint64_t max){return Pod(n)&&n<=max;}
     bool Finish(){
         std::array<unsigned char,32> actual{},expected{};
-        return ok&&!remaining&&hash.Finish(actual)&&
+        const bool valid=ok&&!remaining&&hash.Finish(actual)&&
             bool(stream.read(reinterpret_cast<char*>(expected.data()),expected.size()))&&actual==expected;
+        stream.close();
+        if(valid)Touch(cachePath);
+        return valid;
     }
 };
 struct Writer {

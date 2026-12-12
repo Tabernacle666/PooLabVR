@@ -15,7 +15,17 @@ $package = switch ($Vehicle) {
     'rockstar' { @{Archive='PATCH-022-rockstar-1994.zip';Model='rockstar-1994.glb'} }
     'truck' { @{Archive='PATCH-019-f150-1994';Model='f150-1994-chassis.glb';Rig='f150-1994-rig.json'} }
 }
-$archive = Join-Path (Join-Path $repo 'patches') $package.Archive
+$relative = 'patches/' + $package.Archive
+$archive = Join-Path $repo $relative
+# Partial clone: restore only tracked, sparse-excluded runtime inputs. Never
+# overwrite an ordinary local edit or fetch the rest of the fabrication archive.
+$tracked = @(& git -C $repo ls-files -t -- $relative)
+if ($LASTEXITCODE -ne 0) { throw "Cannot inventory runtime package: $relative" }
+$missing = @($tracked | Where-Object { $_.StartsWith('S ') -and !(Test-Path -LiteralPath (Join-Path $repo $_.Substring(2)) -PathType Leaf) } | ForEach-Object { $_.Substring(2) })
+if ($missing.Count) {
+    & git -C $repo restore --ignore-skip-worktree-bits --worktree -- @missing
+    if ($LASTEXITCODE -ne 0) { throw "Cannot materialize runtime package: $relative" }
+}
 $cache = Join-Path $repo 'build\vehicle-lab'
 $hashSource = if ($Vehicle -in @('truck','book')) { Join-Path $archive 'archive.json' } else { $archive }
 $hash = (Get-FileHash -LiteralPath $hashSource -Algorithm SHA256).Hash.ToLowerInvariant()

@@ -15,33 +15,40 @@ struct Data {
 };
 inline fs::path Key(const fs::path& pack,const fs::path& profile,bool desktop,bool replacesLowVegetation,bool targetMode=false,bool dispersed=false){
     try{
-        std::vector<fs::path> files{
-            AssetPath(L"oasis_logo.glb"),AssetPath(L"navette_organes.glb"),
-            AssetPath(L"vaisseau2_z31.glb")
+        // Stable semantic names, independent of the absolute worktree or build
+        // location. Keep roots distinct and order by logical name before hashing.
+        std::vector<std::pair<std::string,fs::path>> inputs{
+            {"model/oasis_logo.glb",AssetPath(L"oasis_logo.glb")},
+            {"model/navette_organes.glb",AssetPath(L"navette_organes.glb")},
+            {"model/vaisseau2_z31.glb",AssetPath(L"vaisseau2_z31.glb")}
         };
-        auto collect=[&](const fs::path& root){
+        auto collect=[&](const char* role,const fs::path& root){
             if(!fs::exists(root))return;
-            for(const auto& entry:fs::recursive_directory_iterator(root))
-                if(entry.is_regular_file())files.push_back(entry.path());
+            for(const auto& entry:fs::recursive_directory_iterator(root)){
+                if(!entry.is_regular_file())continue;
+                const auto name=entry.path().lexically_relative(root).generic_u8string();
+                inputs.emplace_back(std::string(role)+"/"+
+                    std::string(reinterpret_cast<const char*>(name.data()),name.size()),entry.path());
+            }
         };
-        collect(pack);
-        collect(pack.parent_path()/L"oasis_dressing_v1");
-        collect(fs::path(AssetPath(L"buildings/oasis")));
-        collect(fs::path(AssetPath(L"materials")));
-        if(!profile.empty())collect(profile.parent_path()/L"mods"/L"textures");
-        std::sort(files.begin(),files.end());
-        // File identity participates as well as bytes, so a renamed override
-        // or a removed recipe cannot accidentally reuse another file's bake.
+        collect("pack",pack);
+        collect("dressing",pack.parent_path()/L"oasis_dressing_v1");
+        collect("building",fs::path(AssetPath(L"buildings/oasis")));
+        collect("materials",fs::path(AssetPath(L"materials")));
+        if(!profile.empty())collect("overrides",profile.parent_path()/L"mods"/L"textures");
+        std::sort(inputs.begin(),inputs.end(),[](const auto& a,const auto& b){return a.first<b.first;});
+        std::vector<fs::path> files;
+        files.reserve(inputs.size());
         std::string version=OASIS_CAMPUS_BAKE_KEY;
         version+=desktop?":flat_terr01_square_v1":":vr_terr01_square_v1";
         version+=targetMode?":target_ship":":no_ship";
         if(dispersed)version+=":oasis_freeplay_center_four_corners_v2";
         version+=profile.empty()?":factory":":profile";
         version+=replacesLowVegetation?":forest_replaces_low_vegetation":":original_low_vegetation";
-        for(const auto& file:files){
-            const auto name=file.generic_u8string();
-            version+=":"+std::to_string(name.size())+":";
-            version.append(reinterpret_cast<const char*>(name.data()),name.size());
+        version+=":logical-paths-v1";
+        for(const auto& [name,file]:inputs){
+            version+=":"+std::to_string(name.size())+":"+name;
+            files.push_back(file);
         }
         return DiskBakeKeyMemo::Key(L"campus",version.c_str(),files);
     }catch(const std::exception&){return {};}

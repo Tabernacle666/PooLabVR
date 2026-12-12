@@ -13,13 +13,16 @@ function Invoke-Checked([string]$Program, [string[]]$Arguments) {
     & $Program @Arguments
     if ($LASTEXITCODE -ne 0) { throw "$Program a echoue ($LASTEXITCODE)" }
 }
+$cacheLease = $null
+$cacheStarted = $null
+$managedCache = $false
 try {
     $branch = (& git branch --show-current).Trim()
-    if ($LASTEXITCODE -ne 0 -or $branch -ne 'main') { throw 'Ce lanceur exige main.' }
+    if ($LASTEXITCODE -ne 0 -or $branch -notmatch '^(main|integration|team/[a-z0-9-]+)
     if ($Build) {
         $env:GIT_TERMINAL_PROMPT = '0'
         $env:GCM_INTERACTIVE = 'Never'
-        Invoke-Checked git @('pull','--ff-only','origin','main')
+        Invoke-Checked git @('pull','--ff-only','origin',$branch)
         Invoke-Checked powershell.exe @('-NoProfile','-ExecutionPolicy','Bypass','-File', (Join-Path $PSScriptRoot 'Build.ps1'),'-Target','all')
     }
     if ($Nsight) {$VerboseRtx=$true}
@@ -100,10 +103,12 @@ try {
     $env:OASIS_SESSION_MODE = $Mode
     $env:OASIS_RTX_VERBOSE = if ($VerboseRtx) {'1'} else {'0'}
     $env:OASIS_RTX_TIMELINE = if ($rtxProfile -eq 'timeline') {'1'} else {'0'}
-    if ([string]::IsNullOrWhiteSpace($env:OASIS_BAKE_CACHE)) {
-        $env:OASIS_BAKE_CACHE = Join-Path $repo '.oasis-local\cache\session-bake'
-    }
-    New-Item -ItemType Directory -Force -Path $env:OASIS_BAKE_CACHE | Out-Null
+    . (Join-Path $PSScriptRoot 'CacheSession.ps1')
+    $cache = Enter-OasisCache -Repo $repo
+    $cacheLease = $cache.Lease
+    $cacheStarted = $cache.Started
+    $managedCache = $cache.Managed
+    New-Item -ItemType Directory -Force -Path (Join-Path $repo '.oasis-local') | Out-Null
     if ($Mode -in @('target','beta')) {
         # Free play: no diagnostic directory, automatic capture or session commit.
         if ($Mode -eq 'beta' -and !$Mg2Review) {
@@ -207,23 +212,17 @@ try {
             }
         }
     } catch {Write-Host "Billet materiaux : $($_.Exception.Message)"}
-    $comment = if ($Auto -or $VerboseRtx) { '' } else { Read-Host 'Commentaire du commit local (Entree = commentaire automatique)' }
-    if ([string]::IsNullOrWhiteSpace($comment)) { $comment = "OASIS session $Mode $stamp (exit $code)" ; if ($VerboseRtx) { $comment = "OASIS RTX $rtxProfile $Mode $stamp (app exit $code; capture $($profile.status))" } }
-    # Only session logs and provenance metadata belong in Git.
-    # Other modes may retain local screenshots. Loop never creates them.
-    $files = @(Get-ChildItem -LiteralPath $folder -File | Where-Object { $_.Extension -eq '.log' -or $_.Name -eq 'session.json' } | ForEach-Object { $_.FullName })
-    if ($files.Count -eq 0) { throw 'Aucun journal de session a commiter.' }
-    Invoke-Checked git (@('add','--') + $files)
-    $messageFile = [IO.Path]::GetTempFileName()
-    try {
-        [IO.File]::WriteAllText($messageFile,$comment,[Text.UTF8Encoding]::new($false))
-        # --only excludes all unrelated staged files.
-        Invoke-Checked git (@('commit','--only','-F',$messageFile,'--') + $files)
-    } finally { Remove-Item -LiteralPath $messageFile -Force -ErrorAction SilentlyContinue }
-    Write-Host 'Commit LOCAL : journaux et metadata uniquement. Captures conservees localement.'
-    Write-Host 'Aucun push automatique. Verifier et publier dans GitHub Desktop.'
+    Write-Host 'Diagnostics locaux uniquement. Aucun commit ou push automatique.'
     exit $code
 } catch {
     Write-Host "[OASIS] $($_.Exception.Message)"
     exit 1
+} finally {
+    if ($null -ne $cacheLease) {
+        $cacheLease.Dispose()
+        if ($managedCache) {
+            try { Invoke-OasisCacheMaintenance -Root $env:OASIS_BAKE_CACHE -SessionStart $cacheStarted }
+            catch { Write-Warning "Cache maintenance: $($_.Exception.Message)" }
+        }
+    }
 }
