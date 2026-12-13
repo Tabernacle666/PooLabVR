@@ -18,6 +18,7 @@ StructuredBuffer<uint> Data:register(t7);
 StructuredBuffer<Job> Jobs:register(t8);
 StructuredBuffer<uint> Desired:register(t9);
 StructuredBuffer<uint> Remap:register(t10);
+StructuredBuffer<uint4> Resident:register(t11);
 RWStructuredBuffer<uint> Open:register(u0);
 RWStructuredBuffer<uint4> Meta:register(u1);
 RWStructuredBuffer<uint2> Addresses:register(u2);
@@ -66,6 +67,13 @@ void ForestParents(uint3 id:SV_DispatchThreadID){
     uint first=Parents[2*g],n=Parents[2*g+1];
     for(uint i=0;i<n;++i)InterlockedOr(Open[Parents[first+i]],1u);
 }
+// The full requested DAG is reported to the residency owner separately.
+// All actual cuts use the resident parent-closed subset, never missing CLAS.
+[numthreads(128,1,1)]
+void ForestResident(uint3 id:SV_DispatchThreadID){
+    uint g=id.x+id.y*65535u*128u;
+    if(g<ng&&Resident[g].x==Invalid)Open[g]=0;
+}
 [numthreads(128,1,1)]
 void ForestChanged(uint3 id:SV_DispatchThreadID){
     uint g=id.x+id.y*65535u*128u;
@@ -96,6 +104,10 @@ void ForestAssemble(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     uint model=job.model;
     uint merged=Meta[2*model+1].z;
     uint variant=edited?Desired[row-cacheBase]:merged;
+    if(edited&&variant!=merged){
+        const uint first=Meta[2*model+1].x;
+        while(variant>first&&Meta[2*nm+variant].y==0) --variant;
+    }
     uint4 prior=Cache[row];
     if(prior.w!=0&&prior.y==job.revision&&prior.z==variant&&
         (variant!=merged||Control[4+model]==0))return;

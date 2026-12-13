@@ -4,6 +4,7 @@
 #include <wrl/client.h>
 #include <dxgi.h>
 #include <nvapi.h>
+#include <map>
 
 namespace OASIS::Forest {
 using Microsoft::WRL::ComPtr;
@@ -22,7 +23,7 @@ struct AccelerationPlan {
     uint64_t arenaUnits{},temporaryStride{},scratchBytes{};
 };
 // Real driver sizing queries, once per shared geometry group.
-AccelerationPlan PlanAcceleration(ID3D12Device5*,const Catalog&,const Cuts&);
+AccelerationPlan PlanAcceleration(ID3D12Device5*,const Catalog&,const Cuts&,uint32_t groupCount=0);
 ClusterInput BlasInput(uint32_t references);
 Requirements QueryCluster(ID3D12Device5*,const ClusterInput&);
 std::vector<TriangleArgs> GroupArguments(const Catalog&,const Cuts&,const Residency::Transfer&,
@@ -55,7 +56,7 @@ std::vector<ComPtr<ID3D12Resource>> RecordClasBatch(ID3D12Device*,ID3D12Graphics
 // Release a group range only after the last referencing BLAS/PTLAS and ray
 // submission retire. The same allocator performs release on the GPU.
 ComPtr<ID3D12Resource> RecordClasRelease(ID3D12Device*,ID3D12GraphicsCommandList4*,
-    const Catalog&,std::span<const uint32_t>,const ClasBuffers&,const AllocatorPipeline&,uint32_t backedUnits);
+    const Catalog&,std::span<const uint32_t>,const ClasBuffers&,const AllocatorPipeline&,uint32_t backedUnits,uint32_t groupCount=0);
 // Build one shared BLAS from the actual resident GPU CLAS address list.
 // All variants sharing this cut reuse the resulting address. Destination
 // address/size buffers are UAV, refs are COPY_DEST on entry and exit.
@@ -68,11 +69,13 @@ ComPtr<ID3D12Resource> RecordSharedBlas(ID3D12Device5*,ID3D12GraphicsCommandList
 class SparseGpuArena {
     ComPtr<ID3D12Resource> resource_;
     std::vector<ComPtr<ID3D12Heap>> heaps_;
-    uint64_t backedBytes_{};
+    std::map<uint32_t,uint32_t> mapped_; // disjoint physical tile runs [begin,end)
+    uint64_t backedBytes_{},prefixBytes_{};
     uint32_t tiles_{};
 public:
     void Init(ID3D12Device*,uint64_t bytes,D3D12_RESOURCE_STATES,D3D12_RESOURCE_FLAGS);
     void EnsureBytes(ID3D12Device*,ID3D12CommandQueue*,uint64_t bytes);
+    void EnsureRange(ID3D12Device*,ID3D12CommandQueue*,uint64_t offset,uint64_t bytes);
     ID3D12Resource* Resource()const{return resource_.Get();}
     D3D12_GPU_VIRTUAL_ADDRESS Address()const{return resource_->GetGPUVirtualAddress();}
     uint64_t BackedBytes()const{return backedBytes_;}
