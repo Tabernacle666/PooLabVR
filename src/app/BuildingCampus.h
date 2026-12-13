@@ -154,13 +154,11 @@ public:
     XMFLOAT3 LabPoint(float x,float z)const noexcept{const auto b=terrain_.Bounds();return {b.x+x,b.z,b.y+z};}
     float LabRoadDistance(XMFLOAT3 p)const noexcept{
         const auto b=terrain_.Bounds();const float x=p.x-b.x,z=p.z-b.y;
-        float distance=100000.f;
-        for(int i=-2;i<=2;++i){
-            const float q=2000.f*i;
-            distance=std::min(distance,std::hypot(x-q,std::max(0.f,std::abs(z)-4006.f)));
-            distance=std::min(distance,std::hypot(z-q,std::max(0.f,std::abs(x)-4006.f)));
-        }
-        return distance;
+        // Nearest bounded road centreline in each orientation, O(1).
+        const float dx=x-2000.f*std::clamp(std::round(x/2000.f),-2.f,2.f);
+        const float dz=z-2000.f*std::clamp(std::round(z/2000.f),-2.f,2.f);
+        const float ex=std::max(0.f,std::abs(x)-4006.f),ez=std::max(0.f,std::abs(z)-4006.f);
+        return std::sqrt(std::min(dx*dx+ez*ez,dz*dz+ex*ex));
     }
     bool LabWoodPatch(XMFLOAT3 p,float margin=0.f)const noexcept{
         const auto b=terrain_.Bounds();const float x=p.x-b.x,z=p.z-b.y;
@@ -244,8 +242,9 @@ public:
             m.albedo=maps.color;m.normal=maps.normal;m.metalRough=maps.arm;m.occlusion=maps.arm;
             m.normalScale=.85f;
             // Top of AppendBuildingBox has U along X and V along Z.
-            // Two metre repeats remain physical at every road section size.
-            for(auto& mapping:m.mapping)mapping.offsetScale={float(variant)*.137f,float(variant)*.293f,width*.5f,length*.5f};
+            // Published scan dimensions: asphalt_01 2.1 m, worn_asphalt 2.0 m.
+            const float metres=variant%2u?2.f:2.1f;
+            for(auto& mapping:m.mapping)mapping.offsetScale={float(variant)*.137f,float(variant)*.293f,width/metres,length/metres};
             m.samplers.fill(roadSampler);
             return id;
         };

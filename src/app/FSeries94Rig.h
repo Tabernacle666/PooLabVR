@@ -142,10 +142,11 @@ struct Motion {
             automaticGear=powertrain.gear;
             combustionLoad=running?(powertrain.fuelGps<.01&&powertrain.pumpTorqueNm<0.?std::clamp(powertrain.pumpTorqueNm/280.,-1.,0.):std::clamp(powertrain.fuelGps/8.,0.,1.)):0.;
         }else combustionLoad=running?pedal:0.;
-        // Bus drag: rolling resistance Crr=.0097, air density 1.225 kg/m3,
-        // estimated CdA=6.0 m2. Do not apply pickup's artificial v^2 damping.
-        const double drag=bus?.5*1.225*6./BusPowertrain::mass:.0016;
-        speed=std::clamp(approach(speed+dt*accel,0.,dt*(brake*5.8+.095+drag*speed*speed)),-4.,bus?33.:26.);
+        // Estimated empty bus road load: Crr=.008, CdA=5.0 m2,
+        // air density 1.225 kg/m3. Pickup retains its original tuning.
+        const double drag=bus?.5*1.225*5./BusPowertrain::mass:.0016;
+        const double rolling=bus?.078:.095;
+        speed=std::clamp(approach(speed+dt*accel,0.,dt*(brake*5.8+rolling+drag*speed*speed)),-4.,bus?33.:26.);
         const double travel=speed*dt,turn=std::tan(steer)*travel/g.wb;
         // Rotate around the rear axle group. The root is on the front axle.
         x+=travel*std::sin(yaw+.5*turn)+g.wb*(std::sin(yaw+turn)-std::sin(yaw));

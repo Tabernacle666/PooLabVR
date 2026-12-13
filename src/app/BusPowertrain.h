@@ -11,7 +11,7 @@ namespace OASIS::FSeries94 {
 // Empty mass, off-stall converter curve, rotor and shift calibration are estimates.
 struct BusPowertrain {
     static constexpr double pi=3.14159265358979323846, rad=2*pi/60.;
-    static constexpr double idle=700., rated=2600., finalDrive=4.30, mass=8500.;
+    static constexpr double idle=700., rated=2600., finalDrive=4.30, mass=8000.;
     static constexpr double ratios[4]={3.45,2.25,1.41,1.};
     double rpm{},turboRpm{},boostPa{},airGps{},fuelGps{},exhaustK{300.};
     double turbineRpm{},outputRpm{},pumpTorqueNm{},turbineTorqueNm{},engineTorqueNm{};
