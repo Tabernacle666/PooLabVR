@@ -30,9 +30,7 @@ class VehicleTireDsp {
         float phase{}, low{}, high{}, impact{}, energy{}, rough{}, damping{}, tread{}, pan{}, attenuation{};
         uint32_t seed{};
     };
-    std::array<State,3> states_{{{0.f,0.f,0.f,0.f,0.f,0.f,0.f,0.f,0.f,0.f,0x6275a123u},
-        {.173f,0.f,0.f,0.f,0.f,0.f,0.f,0.f,0.f,0.f,0xc915ea31u},
-        {.619f,0.f,0.f,0.f,0.f,0.f,0.f,0.f,0.f,0.f,0.f,0x81ce3427u}}};
+    std::array<State,3> states_{};
     float frontPhase_{}, rearPhase_{};
     static constexpr std::array<float,3> TreadOffsets{0.f,.173f,.619f};
     static float Wrap(float cycles) noexcept {return cycles-std::floor(cycles);}
@@ -41,6 +39,11 @@ class VehicleTireDsp {
         return float(seed>>8)*(2.f/16777216.f)-1.f;
     }
 public:
+    VehicleTireDsp() noexcept {
+        states_[0].seed=0x6275a123u;
+        states_[1].seed=0xc915ea31u;
+        states_[2].seed=0x81ce3427u;
+    }
     // Two angular clocks: independent front and rigid rear axle. Fixed tread
     // indexing and independently filtered road noise for each contact patch.
     // No allocations, samples, worker or device here.
@@ -59,7 +62,7 @@ public:
             const float tread=v.surface==TireSurface::Asphalt?1.f:v.surface==TireSurface::Dirt?.38f:.55f;
             const float step=w==0?frontStep:rearStep;
             if(target==0.f&&s.energy<.00001f){s.energy=0.f;continue;}
-            for(size_t i=0;i<frames;++i){
+            for(std::size_t i=0;i<frames;++i){
                 constexpr float smooth=.002f;
                 s.energy+=(target-s.energy)*smooth;
                 s.rough+=(rough-s.rough)*smooth;s.damping+=(damp-s.damping)*smooth;
