@@ -66,7 +66,8 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
             const float sizeRoll=random(seed,0x53495a45u);
             const float scale=(conifer?std::lerp(2.1f,2.7f,sizeRoll):std::lerp(.85f,1.15f,sizeRoll))*
                 (hydro&&youngTree?1.5f:1.f);
-            if(!building.AllowsTree(pos,radius[model]*scale))continue;
+            if(!building.AllowsTree(pos,radius[model]*scale)||
+               (hydro&&hydro->BlocksVegetation(pos,0.f)))continue;
             bool separated=true;
             for(int dz=-1;dz<=0&&separated;++dz)for(int dx=-1;dx<=1&&separated;++dx){
                 const TerritorialCatalog::Cell c{x+dx,z+dz};
@@ -109,7 +110,11 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                             atmosphere.fruitMin,atmosphere.fruitMax),lo[form],hi[form]);
                     }
                     if(hydro)scale*=family?3.f:2.f;
-                    if(!building.AllowsTree(pos,scene.forestUnderstory[model].radius*scale))continue;
+                    // Test the scaled foliage envelope, not just the root.
+                    // Keep ferns and shrubs off the road without altering the habitat field.
+                    const float footprint=scene.forestUnderstory[model].radius*scale;
+                    if(!building.AllowsTree(pos,footprint)||
+                       (hydro&&hydro->BlocksVegetation(pos,footprint)))continue;
                     const uint32_t id=family?ContinentalFruitId(cell,ordinal):
                         1u+TreeIdLimit+FernSlotsPerCell*ContinentalCellIndex(cell)+ordinal;
                     const uint32_t densityKey=uint32_t(random(seed,0x44454e53u)*16777215.f);
@@ -128,20 +133,16 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
         lowGrass.reserve(ContinentalCells/4u);
         for(unsigned gz=0;gz<side/2u;++gz)for(unsigned gx=0;gx<side/2u;++gx){
             const TerritorialCatalog::Cell block{int(2u*gx),int(2u*gz)};
-            const uint32_t blockSeed=TerritorialCatalog::Seed(block,0x47524153u);
-            const unsigned omitted=blockSeed%4u;
-            unsigned slot=0;
             for(unsigned q=0;q<4u;++q){
-                const bool low=q==omitted;
-                const uint32_t blockIndex=gz*(side/2u)+gx;
-                const uint32_t id=low?1u+GrassHighIdLimit+blockIndex:
-                    1u+FruitIdLimit+3u*blockIndex+slot++;
                 const TerritorialCatalog::Cell cell{block.x+int(q%2u),block.z+int(q/2u)};
+                const uint32_t id=ContinentalGrassId(cell);
+                const bool low=id>GrassHighIdLimit;
                 const auto seed=TerritorialCatalog::Seed(cell,0x47524153u);
                 const auto bounds=territory.Bounds(cell);
                 const XMFLOAT3 pos{float((bounds.left+bounds.right)*.5),result.groundY,
                                    float((bounds.front+bounds.back)*.5)};
-                if(habitat(pos)==VisualHydrography::Lake)continue;
+                const auto biome=habitat(pos);
+                if(biome==VisualHydrography::Lake||biome==VisualHydrography::Urban)continue;
                 // Keep the open glades tall and the understory below most shrub
                 // crowns. The transition changes only height, never stand density.
                 // This is a world-space habitat field, not a camera distance fade.
@@ -149,7 +150,11 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                 const float forestWeight=std::clamp((densityAt(pos)-.15f)/.25f,0.f,1.f);
                 const float height=std::lerp(clearingHeight,understoryHeight,
                     forestWeight*forestWeight*(3.f-2.f*forestWeight));
-                if(!building.AllowsTree(pos,scene.forestUnderstory[6].radius))continue;
+                const bool urbanGrass=hydro&&hydro->urban;
+                const bool allowed=urbanGrass?
+                    building.AllowsGrassCell(pos,float(TerritorialTileMeters)*.5f):
+                    building.AllowsTree(pos,scene.forestUnderstory[6].radius);
+                if(!allowed||(urbanGrass&&hydro->BlocksGrassCell(pos)))continue;
                 auto& target=low?lowGrass:result.instances;
                 const float yaw=float(seed&3u)*XM_PIDIV2;
                 target.push_back({pos.x,pos.z,1.f,yaw,

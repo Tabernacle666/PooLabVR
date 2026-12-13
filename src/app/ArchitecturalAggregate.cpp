@@ -448,9 +448,9 @@ void PrepareArchitecturalBenchmark(SceneData& scene,WorldRegistry& world,Buildin
     std::unordered_map<uint64_t,uint64_t> ownership;
     std::unordered_map<uint64_t,Pose> canonical;
     std::unordered_map<int32_t,const BuildingSession*> placements;
-    for(const auto& letter:campus.Letters()){
+    for(auto* letter:campus.AllBuildings()){
         letter->CollectArchitecturalOwnership(world,ownership,canonical);
-        if(letter->Dispersed())placements.emplace(int32_t(letter->Definition().id%16384u),letter.get());
+        if(letter->Dispersed())placements.emplace(int32_t(letter->Definition().id%16384u),letter);
     }
     const auto& tiles=world.Resident().ResidentTiles();
     const size_t initialVertices=scene.meshes.vertices.size();

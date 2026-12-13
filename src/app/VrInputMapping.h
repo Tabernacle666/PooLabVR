@@ -86,6 +86,9 @@ class StandardVrInput {
     bool chokepoint_{};
     Pose chokepointStart_{};
     int64_t chokepointOrigin_{};
+    double mg2WalkTime_{};
+    int mg2WalkStage_{-1};
+    XMFLOAT3 mg2Direction_{};
     double benchmarkCommanded_{};
     double benchmarkMetersPerSecond_{5./3.6};
     float lodDistance_{};

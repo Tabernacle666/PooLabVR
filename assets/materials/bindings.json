@@ -1,6 +1,51 @@
 {
   "schema_version": 1,
   "sources": {
+    "droit_patine.gltf": {
+      "slots": {
+        "beton_bordure_talochée": "masonry.concrete_dry",
+        "beton_patine": "masonry.concrete_dry"
+      },
+      "basis": "authored_gltf_slot_names_and_finishes",
+      "variation": "fixed_unless_declared_in_future_state_contract",
+      "binary_verification": "primitive_bindings_checked"
+    },
+    "coin_exterieur_patine.gltf": {
+      "slots": {
+        "beton_bordure_talochée": "masonry.concrete_dry",
+        "beton_patine": "masonry.concrete_dry"
+      },
+      "basis": "authored_gltf_slot_names_and_finishes",
+      "variation": "fixed_unless_declared_in_future_state_contract",
+      "binary_verification": "primitive_bindings_checked"
+    },
+    "coin_interieur_patine.gltf": {
+      "slots": {
+        "beton_bordure_talochée": "masonry.concrete_dry",
+        "beton_patine": "masonry.concrete_dry"
+      },
+      "basis": "authored_gltf_slot_names_and_finishes",
+      "variation": "fixed_unless_declared_in_future_state_contract",
+      "binary_verification": "primitive_bindings_checked"
+    },
+    "abribus_montreal_patine.gltf": {
+      "slots": {
+        "acier_nu": "metal.steel_raw",
+        "aluminium": "metal.aluminum_raw",
+        "joint_epdm": "polymer.rubber",
+        "bleu_signal": "coating.paint_satin",
+        "jaune_signal": "coating.paint_satin",
+        "blanc_signal": "coating.paint_matte",
+        "acier_peint_gris": "metal.steel_painted",
+        "bois_teinte_miel": "wood.varnished",
+        "acier_forge_noir": "metal.steel_painted",
+        "noir_ecran": "polymer.abs_matte",
+        "verre_trempe": "glass.clear"
+      },
+      "basis": "authored_gltf_slot_names_and_finishes",
+      "variation": "fixed_unless_declared_in_future_state_contract",
+      "binary_verification": "primitive_bindings_checked"
+    },
     "acoustic_panel01.glb": {
       "slots": {
         "steel_painted": "metal.steel_painted",
@@ -1753,7 +1798,7 @@
   ],
   "verification": {
     "mg2_manifest_coverage": 132,
-    "source_bindings": 146,
+    "source_bindings": 150,
     "unverified_full_binary": [
       "navette_organes.glb",
       "poster_sheet_01.glb",

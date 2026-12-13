@@ -1,6 +1,7 @@
 #pragma once
 #include "BuildingCampus.h"
 #include "BotanicalVariation.h"
+#include "UrbanLayout.h"
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -14,17 +15,21 @@ namespace OASIS {
 struct VisualHydrography {
     static constexpr int N=2048;
     static constexpr float Step=float(TerritorialCatalog::Side)/float(N);
-    enum Habitat:uint8_t {Forest=0u,Clearing=2u,Marsh=3u,Lake=4u};
+    enum Habitat:uint8_t {Forest=0u,Clearing=2u,Marsh=3u,Lake=4u,Urban=5u};
     TerritorialCatalog::Rect domain{};
     std::vector<uint8_t> region;
+    const UrbanLayout* urban{};
+    bool BlocksVegetation(XMFLOAT3 p,float radius)const{return urban&&urban->Reserved(p,radius);}
+    bool BlocksGrassCell(XMFLOAT3 p)const{return urban&&urban->BlocksGrassCell(p);}
     Habitat At(XMFLOAT3 p)const noexcept{
+        if(urban&&urban->Reserved(p))return Urban;
         const int x=int(std::floor((double(p.x)-domain.left)/Step));
         const int z=int(std::floor((double(p.z)-domain.front)/Step));
         if(x<0||x>=N||z<0||z>=N)return Forest;
         return static_cast<Habitat>(region[size_t(z)*N+x]);
     }
 };
-inline VisualHydrography InstallVisualHydrography(SceneData& scene,const BuildingCampus& building){
+inline VisualHydrography InstallVisualHydrography(SceneData& scene,const BuildingCampus& building,UrbanLayout* urban=nullptr){
     const auto domain=building.Territory().Domain();
     constexpr int N=VisualHydrography::N;
     constexpr float Step=VisualHydrography::Step;
@@ -33,7 +38,7 @@ inline VisualHydrography InstallVisualHydrography(SceneData& scene,const Buildin
     constexpr uint16_t Infinity=30000;
     // The existing grass habitat begins its transition at density .15.
     // Use that same boundary; never expand it or introduce a second noise field.
-    VisualHydrography hydro{domain,std::vector<uint8_t>(Count)};
+    VisualHydrography hydro{domain,std::vector<uint8_t>(Count),urban};
     auto& region=hydro.region;
     std::vector<uint16_t> distance(Count);
     for(int z=0;z<N;++z)for(int x=0;x<N;++x){
@@ -87,6 +92,18 @@ inline VisualHydrography InstallVisualHydrography(SceneData& scene,const Buildin
         else{++lake;lakeCells+=queue.size();}
         for(auto k:queue)region[k]=type;
     }
+    if(urban)urban->Populate([&](const UrbanLayout::CityRect& r){
+        // Test all raw hydro texels touched by the reserved footprint, plus
+        // one texel for bilinear shoreline filtering. Do not move a lake.
+        const int x0=int(std::floor((double(r.center.x)-r.hx-domain.left)/Step))-1;
+        const int x1=int(std::floor((double(r.center.x)+r.hx-domain.left)/Step))+1;
+        const int z0=int(std::floor((double(r.center.z)-r.hz-domain.front)/Step))-1;
+        const int z1=int(std::floor((double(r.center.z)+r.hz-domain.front)/Step))+1;
+        if(x0<0||z0<0||x1>=N||z1>=N)return false;
+        for(int z=z0;z<=z1;++z)for(int x=x0;x<=x1;++x)
+            if(region[size_t(z)*N+x]>=3u)return false;
+        return true;
+    });
     const auto smooth=[](float a,float b,float x){const float t=std::clamp((x-a)/(b-a),0.f,1.f);return t*t*(3.f-2.f*t);};
     const auto depthAt=[&](size_t k){
         if(region[k]<3u)return 0.f;
@@ -98,7 +115,13 @@ inline VisualHydrography InstallVisualHydrography(SceneData& scene,const Buildin
     mask.offsets.push_back(0);mask.bytes.resize(Count*4u);
     for(size_t k=0;k<Count;++k){
         const float shore=Step*float(distance[k])/3.f;
-        const float wet=region[k]>=3u?smooth(0.f,9.f,shore):0.f;
+        // Override only the constructed footprint in the visual mask, after
+        // classifying the original unmodified lakes and marshes. Half a texel
+        // diagonal covers bilinear filtering at the paved edge.
+        const XMFLOAT3 p{float(domain.left)+(float(k%N)+.5f)*Step,groundY,
+                         float(domain.front)+(float(k/N)+.5f)*Step};
+        const bool reserved=urban&&urban->Reserved(p,Step*.707107f);
+        const float wet=region[k]>=3u&&!reserved?smooth(0.f,9.f,shore):0.f;
         mask.bytes[k*4u]=byte(wet);
         mask.bytes[k*4u+1u]=byte(wet*depthAt(k));
         mask.bytes[k*4u+2u]=std::byte{0};

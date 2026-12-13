@@ -135,6 +135,24 @@ public:
         }
         return true;
     }
+    // A grass stand is a square territorial cell, not a circular crown.
+    // Separating-axis test against each unchanged (possibly rotated) footprint.
+    bool AllowsGrassCell(XMFLOAT3 p,float half)const noexcept{
+        if(!catalogue_.Contains(p.x,p.z))return false;
+        constexpr float eps=.001f;
+        for(const auto& site:sites_){
+            const float c=std::abs(std::cos(site.yaw)),s=std::abs(std::sin(site.yaw));
+            const float hx=site.width*.5f,hz=site.depth*.5f;
+            const auto center=SiteWorld(site,hx,hz);
+            const auto q=SiteLocal(site,p.x,p.z);
+            const float localHalf=half*(c+s);
+            if(std::abs(p.x-center.x)<half+c*hx+s*hz-eps&&
+               std::abs(p.z-center.z)<half+s*hx+c*hz-eps&&
+               std::abs(q.x-hx)<hx+localHalf-eps&&
+               std::abs(q.z-hz)<hz+localHalf-eps)return false;
+        }
+        return true;
+    }
     XMFLOAT4 Bounds()const noexcept{return {cx_,cz_,y_,ready_?Half:0.f};}
     std::optional<float> Height(XMFLOAT3 p)const noexcept{
         // Preserve the original TERR-01 collision predicate exactly.

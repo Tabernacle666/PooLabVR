@@ -1,5 +1,7 @@
 #include "GraphicsInternal.h"
 #include <numeric>
+#include <bit>
+#include <cfloat>
 #include <string_view>
 #include <unordered_map>
 #include <limits>
@@ -12,42 +14,12 @@
 namespace OASIS {
 void DiagnosticLine(const char*) noexcept;
 namespace {
-constexpr uint32_t PagedMeshBit=0x80000000u;
-uint32_t ForestRouteHash(const Mg2InstanceRoute& key){
-    uint32_t h=key[0]*0x9e3779b1u^key[1]*0x85ebca6bu^key[2]*0xc2b2ae35u;
-    h^=h>>16u;h*=0x7feb352du;h^=h>>15u;return h;
-}
-// Exact identity comparisons in an immutable open-addressed table.
-// Header contains the mask and maximum probe count for the shader.
-std::vector<Mg2InstanceRoute> PackForestRoutes(const Mg2LodCut& cut){
-    if(cut.routes.empty())return {};
-    size_t capacity=2;
-    while(capacity<cut.routes.size()*2u)capacity*=2u;
-    if((capacity+1u)*sizeof(Mg2InstanceRoute)>UINT32_MAX)return {};
-    std::vector<Mg2InstanceRoute> table(capacity+1u,{0u,0u,Invalid,Invalid});
-    uint32_t maxProbes=0;
-    const uint32_t mask=uint32_t(capacity-1u);
-    for(auto key:cut.routes){
-        if(key[2]==Invalid||key[3]>=cut.variants)return {};
-        uint32_t index=ForestRouteHash(key)&mask,probes=1;
-        while(table[index+1u][2]!=Invalid){
-            const auto& existing=table[index+1u];
-            if(existing[0]==key[0]&&existing[1]==key[1]&&existing[2]==key[2])return {};
-            index=(index+1u)&mask;++probes;
-        }
-        maxProbes=std::max(maxProbes,probes);
-        key[3]|=PagedMeshBit;
-        table[index+1u]=key;
-    }
-    table[0]={mask,maxProbes,0u,0u};
-    return table;
-}
 constexpr auto ShaderRead=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE|
     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 constexpr auto AsState=D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE;
 constexpr auto UavState=D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 
-struct ForestPartRange {uint32_t first,count,firstIndex,indexCount,material;};
+
 struct ClusterLimits {
     uint32_t clusters,parts,totalTriangles,totalVertices;
     uint32_t maxTriangleCount{},maxVertexCount{},maxPrimitiveBase{},maxClustersPerBlas{},totalClasCount{};
@@ -57,6 +29,7 @@ struct ClusterRequirements {UINT64 result{},scratch{};};
 struct ClusterBuffers {
     UINT64 result,scratch;
     D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE addresses,args;
+    UINT64 count;
 };
 
 struct NvapiSession {
@@ -136,7 +109,7 @@ struct NvapiClusterBatch {
         desc.batchResultData=buffers.result;
         desc.batchScratchData=buffers.scratch;
         desc.destinationAddressArray=buffers.addresses;
-        desc.indirectArgArray=buffers.args;
+        desc.indirectArgArray=buffers.args;desc.indirectArgCount=buffers.count;
         const NVAPI_RAYTRACING_EXECUTE_MULTI_INDIRECT_CLUSTER_OPERATION_PARAMS params{
             NVAPI_RAYTRACING_EXECUTE_MULTI_INDIRECT_CLUSTER_OPERATION_PARAMS_VER,&desc};
         return NvAPI_D3D12_RaytracingExecuteMultiIndirectClusterOperation(list,&params);
@@ -217,7 +190,7 @@ struct DxrClusterBatch {
         data.BatchResultData=buffers.result;
         data.BatchScratchData=buffers.scratch;
         data.ResultAddressArray=buffers.addresses;
-        data.IndirectArgumentArray=buffers.args;
+        data.IndirectArgumentArray=buffers.args;data.IndirectArgumentArraySize=buffers.count;
         auto desc=operations[operation];
         desc.pBatchedOperationData=&data;
         rayList->ExecuteIndirectRTASOperations(1,&desc,D3D12_EXECUTE_INDIRECT_RTAS_OPERATIONS_FLAG_NONE);
@@ -225,19 +198,6 @@ struct DxrClusterBatch {
     }
 };
 #endif
-
-struct PackedView {UINT64 offset{};uint32_t count{},stride{};};
-class PackedForest {
-public:
-    std::vector<std::byte> bytes;
-    template<class T> PackedView Add(const std::vector<T>& values){
-        const auto alignment=std::lcm(size_t(16),sizeof(T));
-        const auto offset=(bytes.size()+alignment-1u)/alignment*alignment;
-        bytes.resize(offset+values.size()*sizeof(T));
-        std::memcpy(bytes.data()+offset,values.data(),values.size()*sizeof(T));
-        return {offset,uint32_t(values.size()),sizeof(T)};
-    }
-};
 
 void Transition(ID3D12GraphicsCommandList7* list,ID3D12Resource* resource,
                 D3D12_RESOURCE_STATES oldState,D3D12_RESOURCE_STATES newState){
@@ -252,365 +212,6 @@ void FinishUav(ID3D12GraphicsCommandList7* list,ID3D12Resource* resource){
     barrier.UAV.pResource=resource;
     list->ResourceBarrier(1,&barrier);
 }
-}
-
-uint32_t Graphics::Impl::ForestGeneration::FindRoute(const Mg2InstanceRoute& key)const{
-    if(cpuRoutes.empty())return Invalid;
-    const auto& header=cpuRoutes.front();
-    uint32_t index=ForestRouteHash(key)&header[0];
-    for(uint32_t probe=0;probe<header[1];++probe){
-        const auto& route=cpuRoutes[index+1u];
-        if(route[2]==Invalid)return Invalid;
-        if(route[0]==key[0]&&route[1]==key[1]&&route[2]==key[2])
-            return route[3]&~PagedMeshBit;
-        index=(index+1u)&header[0];
-    }
-    return Invalid;
-}
-void Graphics::Impl::ForestAccelerationCache::TrimCold(uint64_t target){
-    if(!target)return;
-    struct Group {ID3D12Resource* resource{};uint64_t stamp{};bool pinned{};};
-    std::map<ID3D12Resource*,Group> groups;
-    const auto touchGroup=[&](ID3D12Resource* resource,bool pinned){
-        if(!resource)return;
-        auto& group=groups[resource];
-        group.resource=resource;group.pinned|=pinned;
-        const auto it=lastUse.find(resource);
-        group.stamp=it==lastUse.end()?0u:it->second;
-    };
-    const auto ordered=[&]{
-        std::vector<Group> result;
-        for(const auto& [resource,group]:groups)if(!group.pinned)result.push_back(group);
-        std::sort(result.begin(),result.end(),[](const auto& a,const auto& b){return a.stamp<b.stamp;});
-        return result;
-    };
-    uint64_t released=0;
-    for(const auto& [key,entry]:blas)if(entry)touchGroup(entry->storage.Get(),entry.use_count()>1);
-    for(const auto& group:ordered()){
-        if(released>=target)break;
-        const auto allocation=allocations.find(group.resource);
-        if(allocation!=allocations.end())released+=allocation->second;
-        evictions+=std::erase_if(blas,[&](const auto& item){return item.second->storage.Get()==group.resource;});
-    }
-    groups.clear();
-    // CLAS belonging to any retained CBLAS must stay hot. Generation
-    // ownership additionally protects GPU references until their fences.
-    for(const auto& [key,entry]:blas)if(entry)
-        for(const auto& resource:entry->dependencies)touchGroup(resource.Get(),true);
-    for(const auto& [key,entry]:clas)touchGroup(entry.storage.Get(),false);
-    for(const auto& group:ordered()){
-        if(released>=target)break;
-        const auto allocation=allocations.find(group.resource);
-        if(allocation!=allocations.end())released+=allocation->second;
-        evictions+=std::erase_if(clas,[&](const auto& item){return item.second.storage.Get()==group.resource;});
-    }
-    // Recount unique allocations without refreshing their LRU timestamps.
-    allocations.clear();bytes=0;
-    const auto account=[&](ID3D12Resource* resource){
-        if(resource&&!allocations.contains(resource)){
-            const auto size=resource->GetDesc().Width;
-            allocations.emplace(resource,size);bytes+=size;
-        }
-    };
-    for(const auto& [key,entry]:clas){account(entry.storage.Get());account(entry.slot.buffer.Get());}
-    for(const auto& [key,entry]:blas)if(entry){
-        account(entry->storage.Get());account(entry->slot.buffer.Get());
-        for(const auto& resource:entry->dependencies)account(resource.Get());
-        for(const auto& [key,cluster]:entry->clusterAddresses)account(cluster.slot.buffer.Get());
-    }
-    std::erase_if(lastUse,[&](const auto& item){return !allocations.contains(item.first);});
-}
-
-void Graphics::Impl::ForestGeneration::DiffRayRoutes(const ForestGeneration* before,
-        const ForestGeneration* after,std::vector<RayChange>& changes){
-    changes.clear();
-    const auto routes=[](const ForestGeneration* g){
-        return g?std::span<const Mg2InstanceRoute>(g->instanceRoutes):std::span<const Mg2InstanceRoute>{};
-    };
-    // Immutable CBLAS object identity represents the exact same GPU slot.
-    // A rebuilt object conservatively dirties its PTLAS instance.
-    const auto address=[](const ForestGeneration* g,const Mg2InstanceRoute& route)
-        ->std::pair<const ForestBlasEntry*,UINT64>{
-        const auto& owner=g->geometryOwner?*g->geometryOwner:*g;
-        if(owner.backend!=Mg2RayBackend::Standard){
-            if(route[3]>=owner.blasEntries.size()||!owner.blasEntries[route[3]])Fail("MG2 ray diff variant");
-            return {owner.blasEntries[route[3]].get(),0};
-        }
-        if(route[3]>=owner.blasAddresses.size())Fail("MG2 standard ray diff variant");
-        return {nullptr,owner.blasAddresses[route[3]]};
-    };
-    const auto present=[](const auto& identity){return identity.first||identity.second;};
-    const auto old=routes(before),next=routes(after);
-    size_t a=0,b=0;
-    while(a<old.size()||b<next.size()){
-        const auto oldKey=[&]{auto k=old[a];k[3]=0;return k;};
-        const auto newKey=[&]{auto k=next[b];k[3]=0;return k;};
-        if(b==next.size()||(a<old.size()&&oldKey()<newKey())){
-            if(present(address(before,old[a])))changes.push_back({oldKey(),false});
-            ++a;
-        }else if(a==old.size()||newKey()<oldKey()){
-            if(present(address(after,next[b])))changes.push_back({newKey(),false});
-            ++b;
-        }else{
-            const auto previous=address(before,old[a]),current=address(after,next[b]);
-            if(previous!=current)changes.push_back({newKey(),present(previous)&&present(current)});
-            ++a;++b;
-        }
-    }
-}
-
-
-struct Graphics::Impl::ForestPreparedGeneration {
-    const char* failure{};
-    std::shared_ptr<ForestGeneration> compatible;
-    std::vector<Mg2InstanceRoute> routes;
-    PackedForest pack;
-    std::array<PackedView,ForestGeneration::Addresses> layouts{};
-    PackedView bounds{},cameraBoxes{};
-    // The cut demands physical pages, not a relocated vertex/index buffer.
-    std::set<uint32_t> sourceTiles;
-    uint32_t sourceUniqueClusters{};
-    std::vector<ForestPartRange> parts;
-    uint32_t triangleCount{};
-    std::vector<Mg2LodCluster> newClusters;
-    std::vector<ForestAddressSlot> initial;
-    std::vector<uint32_t> missing;
-    std::map<std::pair<uint32_t,uint32_t>,ForestClasEntry> clasCache;
-    std::vector<std::pair<uint32_t,uint32_t>> newClasKeys,clasKeys;
-    std::vector<std::shared_ptr<ForestBlasEntry>> blasEntries;
-    std::vector<uint32_t> newBlasParts;
-    ClusterLimits limits{};
-};
-
-std::shared_ptr<Graphics::Impl::ForestPreparedGeneration>
-Graphics::Impl::PackForestCut(ForestSelectionWork& work){
-    const auto& cut=work.cut;
-    auto prepared=std::make_shared<ForestPreparedGeneration>();
-    if(cut.routes.empty())return prepared;
-    constexpr uint32_t RasterBatch=16;
-    constexpr uint32_t DispatchPage=32768, MaxDispatchGroups=1u<<22;
-    prepared->routes=PackForestRoutes(cut);
-    const auto& routes=prepared->routes;
-    if(routes.empty()){prepared->failure="routes_instances_invalides";return prepared;}
-    // All references in this request were acquired on the render thread.
-    // Published geometry and its CLAS cache are immutable.
-    if(work.resident&&cut.selection==work.resident->selection&&cut.variants==work.resident->variants)
-        prepared->compatible=work.resident;
-    else for(auto it=work.generations.rbegin();it!=work.generations.rend();++it)
-        if((*it)->published&&(*it)->backend==work.backend&&
-           (*it)->variants==cut.variants&&(*it)->selection==cut.selection){
-            prepared->compatible=*it;break;
-        }
-    if(cut.clusters.empty()||prepared->compatible)return prepared;
-    // Catalog offsets remain stable across all cuts. Collect exact tile
-    // demand (both ends of a straddling vertex/index range are included).
-    constexpr uint64_t TileBytes=Mg2Pages::SourceTileBytes;
-    const auto indexBase=work.pages->SourceIndexOffset();
-    std::set<uint32_t> uniqueSources;
-    const auto requireRange=[&](uint64_t first,uint64_t bytes){
-        if(!bytes||first>=work.pages->SourceVirtualBytes()||
-           bytes>work.pages->SourceVirtualBytes()-first) return false;
-        for(uint64_t t=first/TileBytes;t<=(first+bytes-1u)/TileBytes;++t){
-            if(t>UINT32_MAX)return false;
-            prepared->sourceTiles.insert(uint32_t(t));
-        }
-        return true;
-    };
-    for(const auto& cluster:cut.clusters){
-        if(!uniqueSources.insert(cluster.sourceFirstVertex).second)continue;
-        if(!requireRange(uint64_t(cluster.sourceFirstVertex)*sizeof(Vertex),
-                         uint64_t(cluster.vertexCount)*sizeof(Vertex))||
-           !requireRange(indexBase+uint64_t(cluster.sourceFirstIndex)*sizeof(uint32_t),
-                         uint64_t(cluster.indexCount)*sizeof(uint32_t))){
-            prepared->failure="a06_source_range";return prepared;
-        }
-    }
-    prepared->sourceUniqueClusters=uint32_t(uniqueSources.size());
-    // A07: raster and CLAS consume the same immutable source clusters.
-    // No per-cut weld, raster meshopt rebuild, local triangle copy or remap.
-    // The ray primitive-to-source index table retains its established ABI.
-    size_t selectionCursor=0;
-    std::vector<uint32_t> globalIndices;
-    std::vector<Meshlet> rasterMeshlets;
-    std::vector<XMFLOAT4> rasterBounds;
-    std::vector<MeshRange> level;
-    std::vector<XMFLOAT4> cameraBoxes;
-    auto& parts=prepared->parts;
-    const auto invalidCut=[&]{
-        prepared->failure="a07_cluster_raster_range";
-        return prepared;
-    };
-    for(uint32_t i=0;i<cut.clusters.size();){
-        const auto& first=cut.clusters[i];
-        if(first.mesh>=work.meshBounds.size()||first.part!=level.size())return invalidCut();
-        const uint32_t rasterFirst=uint32_t(rasterMeshlets.size());
-        const auto center=work.meshBounds[first.mesh];
-        XMFLOAT4 half{0.f,0.f,0.f,1.f};
-        uint64_t expectedVertex=first.firstVertex,expectedIndex=first.firstIndex;
-        if(expectedIndex!=globalIndices.size())return invalidCut();
-        auto j=i;
-        for(;j<cut.clusters.size()&&cut.clusters[j].part==first.part;++j){
-            const auto& cluster=cut.clusters[j];
-            if(cluster.mesh!=first.mesh||cluster.material!=first.material||
-               !cluster.vertexCount||cluster.vertexCount>128u||!cluster.indexCount||
-               cluster.indexCount%3u||cluster.indexCount/3u>128u||
-               cluster.firstVertex!=expectedVertex||cluster.firstIndex!=expectedIndex||
-               expectedVertex+cluster.vertexCount>cut.vertices.size()||
-               expectedIndex+cluster.indexCount>cut.indices.size()||
-               uint64_t(cluster.sourceFirstVertex)+cluster.vertexCount>work.pages->VertexCount()||
-               uint64_t(cluster.sourceFirstIndex)+cluster.indexCount>work.pages->IndexCount())return invalidCut();
-            // MG2 offsets are absolute source vertex and local index-stream offsets.
-            rasterMeshlets.push_back({cluster.sourceFirstVertex,cluster.sourceFirstIndex,
-                cluster.vertexCount,cluster.indexCount/3u});
-            XMVECTOR lower=XMVectorReplicate(std::numeric_limits<float>::max());
-            XMVECTOR upper=XMVectorNegate(lower);
-            for(uint32_t v=0;v<cluster.vertexCount;++v){
-                const auto& pos=cut.vertices[cluster.firstVertex+v].position;
-                if(!std::isfinite(pos.x)||!std::isfinite(pos.y)||!std::isfinite(pos.z))return invalidCut();
-                const auto p=XMLoadFloat3(&pos);
-                lower=XMVectorMin(lower,p);upper=XMVectorMax(upper,p);
-                half.x=std::max(half.x,std::abs(pos.x-center.x));
-                half.y=std::max(half.y,std::abs(pos.y-center.y));
-                half.z=std::max(half.z,std::abs(pos.z-center.z));
-            }
-            const auto extent=XMVectorScale(XMVectorSubtract(upper,lower),.5f);
-            XMFLOAT4 sphere;
-            XMStoreFloat4(&sphere,XMVectorSetW(XMVectorAdd(lower,extent),XMVectorGetX(XMVector3Length(extent))));
-            rasterBounds.push_back(sphere);
-            // Preserve exact primitive order for opacity, hit shading and standard DXR.
-            for(uint32_t k=0;k<cluster.indexCount;++k){
-                const auto local=cut.indices[cluster.firstIndex+k];
-                if(local>=cluster.vertexCount)return invalidCut();
-                globalIndices.push_back(cluster.sourceFirstVertex+local);
-            }
-            expectedVertex+=cluster.vertexCount;expectedIndex+=cluster.indexCount;
-        }
-        if(selectionCursor>=cut.selection.size()||cut.selection[selectionCursor++]!=j-i||
-           cut.selection.size()-selectionCursor<j-i)return invalidCut();
-        selectionCursor+=j-i;
-        const uint32_t vertexCount=uint32_t(expectedVertex-first.firstVertex);
-        const uint32_t indexCount=uint32_t(expectedIndex-first.firstIndex);
-        const uint32_t rasterCount=j-i;
-        const uint32_t dispatchGroups=rasterCount<=65535u?rasterCount:
-            ((rasterCount+DispatchPage-1u)/DispatchPage)*DispatchPage;
-        if(uint64_t(dispatchGroups)*RasterBatch>=MaxDispatchGroups)return invalidCut();
-        parts.push_back({i,j-i,first.firstIndex,indexCount,first.material});
-        level.push_back({rasterFirst,rasterCount,first.firstVertex,vertexCount,first.firstIndex,indexCount,center});
-        cameraBoxes.push_back(half);
-        i=j;
-    }
-    if(level.empty()||level.size()!=cut.variants||selectionCursor!=cut.selection.size()||
-       rasterMeshlets.size()!=cut.clusters.size()||globalIndices.size()!=cut.indices.size()||
-       globalIndices.size()%3u)return invalidCut();
-    auto& pack=prepared->pack;
-    prepared->layouts={
-        pack.Add(routes),pack.Add(level),pack.Add(rasterMeshlets),PackedView{},
-        PackedView{},pack.Add(globalIndices)};
-    prepared->bounds=pack.Add(rasterBounds);
-    prepared->cameraBoxes=pack.Add(cameraBoxes);
-    prepared->triangleCount=uint32_t(globalIndices.size()/3u);
-    const bool clustered=work.backend!=Mg2RayBackend::Standard;
-
-    if(clustered){
-        using Key=std::pair<uint32_t,uint32_t>;
-        auto& cache=*work.acceleration;
-        if(cache.backend!=work.backend){cache.Clear();cache.backend=work.backend;}
-        // GeometryIndex encodes a primitive offset local to the cut.
-        // Preserve this ABI: equal source IDs at different offsets are NOT
-        // interchangeable CLAS. A whole ordered cut, however, is stable.
-        auto& keys=prepared->clasKeys;
-        keys.reserve(cut.clusters.size());
-        prepared->blasEntries.resize(parts.size());
-        size_t cursor=0;
-        for(uint32_t p=0;p<parts.size();++p){
-            const auto& part=parts[p];
-            if(cursor>=cut.selection.size()||cut.selection[cursor++]!=part.count||
-               cursor+part.count>cut.selection.size()){prepared->failure="identite_clas";return prepared;}
-            std::vector<uint32_t> key(cut.selection.begin()+cursor,
-                                      cut.selection.begin()+cursor+part.count);
-            if(const auto found=cache.blas.find(key);found!=cache.blas.end()){
-                prepared->blasEntries[p]=found->second;
-                cache.Touch(found->second->storage.Get());
-                for(const auto& dependency:found->second->dependencies)cache.Touch(dependency.Get());
-            }else if(cache.evictions){
-                // After a pressure eviction, a live generation may still own
-                // this exact BLAS. Recover it without pinning its raster data.
-                for(auto it=work.generations.rbegin();it!=work.generations.rend();++it){
-                    const auto& candidate=**it;
-                    if(!candidate.published||candidate.backend!=work.backend||candidate.geometryOwner)continue;
-                    if(candidate.blasEntries.empty())continue;
-                    size_t at=0;
-                    for(size_t v=0;v<candidate.blasEntries.size()&&at<candidate.selection.size();++v){
-                        const auto count=candidate.selection[at++];
-                        if(count>candidate.selection.size()-at)break;
-                        if(count==key.size()&&std::equal(key.begin(),key.end(),candidate.selection.begin()+at)){
-                            prepared->blasEntries[p]=candidate.blasEntries[v];break;
-                        }
-                        at+=count;
-                    }
-                    if(prepared->blasEntries[p])break;
-                }
-            }
-            if(!prepared->blasEntries[p])prepared->newBlasParts.push_back(p);
-            for(uint32_t i=part.first;i<part.first+part.count;++i)
-                keys.emplace_back(cut.selection[cursor++],(cut.clusters[i].firstIndex-part.firstIndex)/3u);
-        }
-        if(cursor!=cut.selection.size()||keys.size()!=cut.clusters.size()){prepared->failure="identite_clas";return prepared;}
-        auto& newClusters=prepared->newClusters;
-        auto& initial=prepared->initial;
-        auto& missing=prepared->missing;
-        std::map<Key,uint32_t> newSlots;
-        auto& limits=prepared->limits;
-        limits.parts=uint32_t(prepared->newBlasParts.size());
-        // Compact input addresses: only newly required BLAS contribute.
-        for(uint32_t p:prepared->newBlasParts){
-            const auto& part=parts[p];
-            limits.maxClustersPerBlas=std::max(limits.maxClustersPerBlas,part.count);
-            for(uint32_t i=part.first;i<part.first+part.count;++i){
-                const auto& key=keys[i];
-                ForestClasEntry entry{};
-                if(const auto found=cache.clas.find(key);found!=cache.clas.end())entry=found->second;
-                else if(cache.evictions)for(auto it=work.generations.rbegin();it!=work.generations.rend();++it){
-                    const auto& generation=**it;
-                    if(!generation.published||generation.backend!=work.backend||generation.geometryOwner)continue;
-                    if(const auto found=generation.clasCache.find(key);found!=generation.clasCache.end()){
-                        entry=found->second;break;
-                    }
-                    // A reused CBLAS may be the sole surviving owner of
-                    // its CLAS. Recover the exact address without rebuilding.
-                    for(const auto& blas:generation.blasEntries){
-                        if(!blas)continue;
-                        entry=blas->FindCluster(key);
-                        if(entry.slot)break;
-                    }
-                    if(entry.slot)break;
-                }
-                if(entry.slot&&entry.storage){
-                    cache.Touch(entry.storage.Get());
-                    initial.push_back(entry.slot);missing.push_back(Invalid);
-                    prepared->clasCache.emplace(key,entry);
-                    continue;
-                }
-                auto [slot,inserted]=newSlots.try_emplace(key,uint32_t(newClusters.size()));
-                initial.push_back({});missing.push_back(slot->second);
-                if(!inserted)continue;
-                auto cluster=cut.clusters[i];cluster.id=key.first;
-                limits.maxPrimitiveBase=std::max(limits.maxPrimitiveBase,key.second);
-                limits.maxTriangleCount=std::max(limits.maxTriangleCount,cluster.indexCount/3u);
-                limits.maxVertexCount=std::max(limits.maxVertexCount,cluster.vertexCount);
-                if(cluster.indexCount/3u>UINT32_MAX-limits.totalTriangles||
-                   cluster.vertexCount>UINT32_MAX-limits.totalVertices){
-                    prepared->failure="limite_abi_clas";return prepared;
-                }
-                limits.totalTriangles+=cluster.indexCount/3u;limits.totalVertices+=cluster.vertexCount;
-                newClusters.push_back(cluster);prepared->newClasKeys.push_back(key);
-            }
-        }
-        if(initial.size()>UINT32_MAX){prepared->failure="limite_abi_clas";return prepared;}
-        limits.totalClasCount=uint32_t(initial.size());
-        limits.clusters=uint32_t(newClusters.size());
-    }
-    return prepared;
 }
 
 void Graphics::EnableMg2Diagnostic(){impl_->mg2Diagnostic=true;}
@@ -641,14 +242,14 @@ uint32_t Graphics::Impl::ForestLodMask()const{
 
 void Graphics::Impl::ConfigureForest(const SceneData& assets){
     // Shared catalogue remains available for historical source accounting.
-    // The old page/worker path must not consume botanical sources.
+    // Botanical sources belong to the continental PTLAS.
     forestParts.clear();
     for(const auto& part:assets.mg2ForestParts)if(!part.botanical)forestParts.push_back(part);
     if(forestParts.empty())return;
     std::ranges::sort(forestParts,{},&Mg2ForestPart::mesh);
     forestParts.erase(std::unique(forestParts.begin(),forestParts.end(),
         [](const auto& a,const auto& b){return a.mesh==b.mesh;}),forestParts.end());
-    // Cluster LOD simplification is CPU-heavy for fully geometric leaves.
+    // Bake architectural source geometry only once, independent of camera demand.
     // Build pages off the startup critical path; the original scene meshes
     // remain drawable until the MG2 publication is ready.
     forestBake=std::async(std::launch::async,[&assets,parts=forestParts]{
@@ -659,6 +260,10 @@ void Graphics::Impl::ConfigureForest(const SceneData& assets){
         forestRadius=std::max(forestRadius,Length({bounds.x,bounds.y,bounds.z})+bounds.w);
     }
     forestStatus.meshes=uint32_t(forestParts.size());
+    forestStatus.selectWorkerMs=forestStatus.packWorkerMs=forestStatus.gpuSelectWorkerMs=-1.f;
+    forestStatus.buildWorkerMs=forestStatus.allocateWorkerMs=forestStatus.uploadWorkerMs=-1.f;
+    forestStatus.submitWorkerMs=forestStatus.waitWorkerMs=forestStatus.validateWorkerMs=-1.f;
+    forestStatus.cleanupWorkerMs=forestStatus.candidateWorkerMs=forestStatus.retireWorkerMs=-1.f;
     forestStatus.sourcePages=0u; // Published when asynchronous baking completes.
     DXGI_ADAPTER_DESC1 info{};
     if(SUCCEEDED(adapter->GetDesc1(&info))){
@@ -667,7 +272,7 @@ void Graphics::Impl::ConfigureForest(const SceneData& assets){
     }
     QueueInit(forestBuildQueue,D3D12_COMMAND_LIST_TYPE_DIRECT);
     if(SUCCEEDED(forestBuildQueue.queue->GetTimestampFrequency(&forestTimestampHz))&&forestTimestampHz){
-        const D3D12_QUERY_HEAP_DESC desc{D3D12_QUERY_HEAP_TYPE_TIMESTAMP,3u,0u};
+        const D3D12_QUERY_HEAP_DESC desc{D3D12_QUERY_HEAP_TYPE_TIMESTAMP,6u,0u};
         device->CreateQueryHeap(&desc,IID_PPV_ARGS(&forestBuildQueries));
     }
     char setting[16]{};
@@ -752,10 +357,16 @@ void Graphics::Impl::ConfigureContinentalForest(const SceneData& assets){
        NvAPI_D3D12_GetRaytracingCaps(device.Get(),NVAPI_D3D12_RAYTRACING_CAPS_TYPE_PARTITIONED_TLAS,&ptlas,sizeof(ptlas))!=NVAPI_OK||
        !(ptlas&NVAPI_D3D12_RAYTRACING_PARTITIONED_TLAS_CAP_STANDARD))Fail("Continental forest requires hardware CLAS and PTLAS");
     if(NvapiClusterPipelines(device.Get(),true)!=NVAPI_OK)Fail("Continental forest cluster pipeline support");
+    NvU32 version{};NvAPI_ShortString branch{};
+    const auto driverStatus=NvAPI_SYS_GetDriverAndBranchVersion(&version,branch);
+    char caps[208];
+    std::snprintf(caps,sizeof(caps),"mg2_backend scene=continent api=nvapi clusters=%u ptlas=%u driver=%u driverStatus=%d branch=%s\r\n",
+        unsigned(cluster),unsigned(ptlas),version,int(driverStatus),branch);
+    DiagnosticLine(caps);
     continentalForest=std::make_unique<Forest::GpuForest>();
     startup.Reset();
     auto publication=continentalForest->Initialize(device.Get(),direct.queue.Get(),startup.list.Get(),assets,
-        *assets.forestPopulation,[this](const wchar_t* name){return Shader(name);});
+        assets.forestPopulation,[this](const wchar_t* name){return Shader(name);});
     startup.Submit(direct);WaitStartup(direct); // startup only, no render-frame wait
     Hr(device->GetDeviceRemovedReason(),"continental forest initial residency");
     const auto& pop=continentalForest->PopulationData();const auto& cat=continentalForest->Source();
@@ -821,44 +432,15 @@ void Graphics::Impl::ResetForest(){
     // release a scene while the worker might dereference it.
     if(forestBake.valid())forestBake.wait();
     forestBake={};
-    if(forestSelection.completion.valid())forestSelection.completion.wait();
-    forestSelection.completion={};
-    // Stop the producer before releasing the hierarchy, NVAPI configuration,
-    // query heap or any allocations. Waiting is allowed only during teardown.
-    if(forestBuild.completion.valid())forestBuild.completion.wait();
     if(forestBuildQueue.queue)WaitStartup(forestBuildQueue);
-    forestBuild={};
-    forestBuildQueue={};
-    forestSelection.requested=false;
-    forestSelection.prepared.reset();
-    forestSelection.generations.clear();
-    forestSelection.resident.reset();
-    forestSelection.meshBounds.clear();
-    forestSelection.cut={};
-    forestSelection.decodeScratch={};
-    forestSelection.tileInputs.clear();
-    forestSelection.staticInputs.clear();
-    forestSelection.registry.clear();forestSelection.registrySlots.clear();forestSelection.registryDirty.clear();
-    forestSelection.registryScratchWords=forestSelection.registryUploadBytes=forestSelection.registryGpuBytes=0;
-    forestSelection.registryUploadValid=false;
-    forestSelection.tileSource=nullptr;
-    forestSelection.staticCaptured=false;
-    forestSelection.pages=nullptr;
+    forestBuildQueue={};forestSelection={};forestPack={};forestPublished=0;
     forestSelectRoot.Reset();forestSelectPSO.Reset();forestSelectClearPSO.Reset();forestSelectCompactPSO.Reset();forestPreparePSO.Reset();
-    forestSelectRegistry.Reset();forestSelectCamera.Reset();forestSelectPriorFirst.Reset();forestSelectPriorSerial=0;
+    forestSelectRegistry.Reset();forestSelectCamera.Reset();
     forestSelectPages.Reset();forestSelectClusters.Reset();forestSelectStructural.Reset();
-    forestSelectInput.Reset();forestSelectOutput.Reset();forestSelectReadback.Reset();
+    forestSelectInput.Reset();forestSelectOutput.Reset();
     forestSelectNodes.Reset();forestSelectScratch.Reset();forestSelectHash.Reset();
     forestSelectDispatchPSO.Reset();
     forestSelectDispatch.Reset();
-    forestSelection.acceleration=nullptr;
-    forestAcceleration.Clear();
-    forestAcceleration.evictions=0;
-    // Scene reset is already a drained render-queue boundary. Join the
-    // retirement worker before releasing scene/device ownership.
-    if(forestRetire.completion.valid())forestRetire.completion.wait();
-    forestRetire={};
-    forestRetired.clear();
     for(auto& frame:frames){
         frame.forestRaster.reset();
         frame.forestTlas.reset();
@@ -871,12 +453,12 @@ void Graphics::Impl::ResetForest(){
     }
     for(const auto& generation:forestGenerations)
         for(uint32_t i=0;i<generation->views.size();++i)
-            if((!generation->geometryOwner||i==ForestGeneration::Routes)&&generation->views[i].Valid())
+            if(generation->views[i].Valid())
                 ReleaseDescriptor(generation->views[i]);
     forestGenerations.clear();
-    forestPending.reset();
+
     forestResident.reset();
-    forestSourcePool.Reset();
+
     forestHierarchy.reset();
     forestParts.clear();
     forestCameraSampleEyes={};
@@ -895,243 +477,6 @@ void Graphics::Impl::ResetForest(){
     forestTimestampHz=0;
     forestBuildBackend=Mg2RayBackend::Standard;
     forestRequestFailed=false;
-}
-
-bool Graphics::Impl::ValidateForestGeneration(ForestGeneration& pending,ForestBuildWork& work){
-    // Only the dedicated producer thread may wait here. The render thread
-    // consumes a completed future, never this event or an unfinished fence.
-    const auto waitStart=QpcCounter();
-    auto completed=forestBuildQueue.fence->GetCompletedValue();
-    if(completed!=UINT64_MAX&&completed<pending.fence){
-        HANDLE event=CreateEventW(nullptr,FALSE,FALSE,nullptr);
-        if(!event)Fail("MG2 producer fence event");
-        const auto hr=forestBuildQueue.fence->SetEventOnCompletion(pending.fence,event);
-        if(FAILED(hr)){CloseHandle(event);Hr(hr,"MG2 producer fence completion");}
-        const auto waited=WaitForSingleObject(event,INFINITE);
-        CloseHandle(event);
-        if(waited!=WAIT_OBJECT_0)Fail("MG2 producer fence wait");
-        completed=forestBuildQueue.fence->GetCompletedValue();
-    }
-    if(completed==UINT64_MAX||completed<pending.fence)Fail("MG2 producer GPU completion invalid");
-    work.waitMs=float(1000.*QpcSeconds(QpcCounter()-waitStart));
-    const auto validateStart=QpcCounter();
-    // The GPU already scattered all native result addresses into the
-    // consumer table. Validate ownership/slot bounds, not CPU readbacks.
-    // Prebuild max sizes and the API's implicit destinations contract
-    // guarantee placement; device removal must never publish a candidate.
-    Hr(device->GetDeviceRemovedReason(),"MG2 producer completion");
-    bool valid=true;
-    work.builtClas=uint32_t(pending.newClasKeys.size());
-    float clasMs=-1.f,blasMs=-1.f;
-    if(pending.buildReadback){
-        const D3D12_RANGE read{0,3u*sizeof(UINT64)},empty{};
-        void* mapped=nullptr;
-        if(SUCCEEDED(pending.buildReadback->Map(0,&read,&mapped))&&mapped){
-            const auto* times=static_cast<const UINT64*>(mapped);
-            const double tickMs=1000./double(forestTimestampHz);
-            if(work.builtClas&&times[1]>=times[0])clasMs=float(double(times[1]-times[0])*tickMs);
-            if((pending.addressCount||pending.backend==Mg2RayBackend::Standard)&&times[2]>=times[1])
-                blasMs=float(double(times[2]-times[1])*tickMs);
-            pending.buildReadback->Unmap(0,&empty);
-        }
-        pending.buildReadback.Reset();
-    }
-    const auto slotValid=[](const ForestAddressSlot& slot){
-        return slot.buffer&&slot.offset%sizeof(UINT64)==0&&
-            slot.offset<slot.buffer->GetDesc().Width&&
-            slot.buffer->GetDesc().Width-slot.offset>=sizeof(UINT64);
-    };
-    const auto& root=pending.geometryOwner?*pending.geometryOwner:pending;
-    if(root.backend==Mg2RayBackend::Standard)valid&=root.blasAddresses.size()==pending.variants;
-    else valid&=root.blasEntries.size()==pending.variants;
-    if(!pending.geometryOwner&&pending.backend!=Mg2RayBackend::Standard){
-        valid&=pending.addressCount==pending.newBlasParts.size();
-        std::map<ID3D12Resource*,UINT64> clasStorage,blasStorage;
-        for(const auto& entry:pending.blasEntries){
-            if(!entry||!entry->storage||!slotValid(entry->slot)){valid=false;continue;}
-            blasStorage.try_emplace(entry->storage.Get(),entry->storage->GetDesc().Width);
-            for(const auto& storage:entry->dependencies)
-                clasStorage.try_emplace(storage.Get(),storage->GetDesc().Width);
-        }
-        for(const auto& key:pending.newClasKeys){
-            const auto found=pending.clasCache.find(key);
-            valid&=found!=pending.clasCache.end()&&found->second.storage&&slotValid(found->second.slot);
-        }
-        pending.clasCapacity=pending.blasCapacity=0;
-        for(const auto& [resource,size]:clasStorage)pending.clasCapacity+=size;
-        for(const auto& [resource,size]:blasStorage)pending.blasCapacity+=size;
-    }
-    char line[384];
-    std::snprintf(line,sizeof(line),
-        "mg2_a17 valid=%u backend=%u route_only=%u new_clas=%u new_blas=%u address_readback_bytes=0 timestamp_readback_bytes=%u fence_complete=1 gpu_address_slots=%u\r\n",
-        unsigned(valid),unsigned(pending.backend),unsigned(bool(pending.geometryOwner)),work.builtClas,
-        pending.addressCount,unsigned(forestBuildQueries&&!pending.geometryOwner?3u*sizeof(UINT64):0u),
-        root.backend==Mg2RayBackend::Standard?0u:uint32_t(root.blasEntries.size()));
-    DiagnosticLine(line);
-    work.result.clasMs=clasMs;
-    work.result.blasMs=blasMs;
-    work.validateMs=float(1000.*QpcSeconds(QpcCounter()-validateStart));
-    const auto cleanupStart=QpcCounter();
-    // The fence covers all CLAS/BLAS commands and their upload buffers.
-    pending.staging.clear();
-    pending.commands={};
-    work.cleanupMs=float(1000.*QpcSeconds(QpcCounter()-cleanupStart));
-    return valid;
-}
-
-void Graphics::Impl::CollectForestRetirements(){
-    // Descriptor Release() conservatively includes the recording frame in
-    // its retirement fences. Capture those submitted serials on the NEXT
-    // render invocation, after EndRecording has closed that epoch.
-    if(forestRetire.completion.valid()&&
-       forestRetire.completion.wait_for(std::chrono::seconds(0))==std::future_status::ready){
-        forestStatus.retireWorkerMs=forestRetire.completion.get();
-        forestStatus.retiredGenerations+=forestRetire.inFlight;
-        forestRetire.inFlight=0;
-    }
-    const auto submitted=SubmittedFences();
-    for(auto& retired:forestRetired)if(!retired.captured){
-        retired.fences=submitted;
-        retired.captured=true;
-    }
-    if(!forestRetire.completion.valid()){
-        const auto completed=CompletedFences();
-        bool ready=false;
-        for(const auto& retired:forestRetired)
-            ready|=GpuFencesComplete(retired.fences,completed);
-        if(ready){
-            // The generation still owns all descriptor payload resources
-            // while the render-owned allocator reclaims its slots.
-            descriptorAllocator.Collect(completed);
-            for(auto it=forestRetired.begin();it!=forestRetired.end();){
-                if(!GpuFencesComplete(it->fences,completed)){++it;continue;}
-                forestRetire.batch.push_back(std::move(it->generation));
-                it=forestRetired.erase(it);
-            }
-        }
-        if(!forestRetire.batch.empty()){
-            forestRetire.inFlight=uint32_t(forestRetire.batch.size());
-            try{
-                forestRetire.completion=std::async(std::launch::async,[work=&forestRetire]{
-                    const auto begin=QpcCounter();
-                    work->batch.clear();
-                    return float(1000.*QpcSeconds(QpcCounter()-begin));
-                });
-            }catch(...){
-                // Keep ownership and retry on a later frame, never destroy
-                // the batch synchronously when the worker cannot be started.
-            }
-        }
-    }
-    forestStatus.retireBacklog=uint32_t(forestRetired.size())+forestRetire.inFlight;
-}
-
-void Graphics::Impl::MatchForestShadowVariants(ForestGeneration& next,const ForestGeneration* previous){
-    next.previousShadowVariants.assign(next.variants,Invalid);
-    if(!previous)return;
-    // Selection contains lexicographically sorted exact cluster-ID sequences.
-    // Match actual cuts, not their generation-dependent BLAS addresses.
-    const auto ranges=[](const ForestGeneration& generation){
-        std::vector<std::span<const uint32_t>> out;
-        const std::span<const uint32_t> selection(generation.selection);
-        for(size_t i=0;i<selection.size();){
-            const size_t count=selection[i++];
-            if(count>selection.size()-i)Fail("MG2 shadow variant selection");
-            out.push_back(selection.subspan(i,count));i+=count;
-        }
-        if(out.size()!=generation.variants)Fail("MG2 shadow variant count");
-        return out;
-    };
-    const auto before=ranges(*previous),after=ranges(next);
-    size_t i=0,j=0;
-    while(i<before.size()&&j<after.size()){
-        if(std::ranges::equal(before[i],after[j])){
-            next.previousShadowVariants[j]=uint32_t(i);++i;++j;
-        }else if(std::lexicographical_compare(before[i].begin(),before[i].end(),after[j].begin(),after[j].end()))++i;
-        else ++j;
-    }
-}
-
-void Graphics::Impl::InvalidateForestShadows(Frame& f,const GpuSceneCache* tiles,
-    const ForestGeneration* before,const ForestGeneration* after){
-    if(before==after||!before||!after)return;
-    // PrepareLights already ran this frame. Update both the current dirty
-    // mask and the persistent cache, preserving all unaffected active slots.
-    uint32_t pending=0;
-    for(uint32_t slot=0;slot<ShadowSlots;++slot){
-        if(!shadowCache[slot].valid)continue;
-        if(!f.hasShadowAtlasLights||f.shadowIDs[slot]==Invalid){
-            shadowCache[slot].valid=false; // no current spatial light record
-            continue;
-        }
-        if(f.shadowDirty&(1u<<slot)){
-            // Even if this frame is abandoned, do not revive its old cache.
-            shadowCache[slot].valid=false;
-        }else pending|=1u<<slot;
-    }
-    if(!pending)return;
-    const auto affected=[&](double x,double z,double reach){
-        uint32_t mask=0;
-        for(uint32_t slot=0;slot<ShadowSlots;++slot)if(pending&(1u<<slot)){
-            const auto& light=f.shadowLights[slot];
-            const double dx=x-light.position.x,dz=z-light.position.z;
-            const double radius=light.radius+reach;
-            if(dx*dx+dz*dz<=radius*radius)mask|=1u<<slot;
-        }
-        return mask;
-    };
-    const auto consider=[&](uint32_t mesh,uint32_t flags,
-                            double x,double z,double sx,double sy,double sz){
-        if(!pending||(flags&(DynamicObject|DeformedObject|NoShadow|AlphaBlendObject))||
-           mesh>=meshes.ranges.size())return;
-        if(!std::ranges::binary_search(forestParts,mesh,{},&Mg2ForestPart::mesh))return;
-        const auto& bounds=meshes.ranges[mesh].bounds;
-        const double reach=(std::sqrt(double(bounds.x)*bounds.x+double(bounds.y)*bounds.y+
-             double(bounds.z)*bounds.z)+bounds.w)*std::max({std::abs(sx),std::abs(sy),std::abs(sz)})*2.5+2.;
-        const uint32_t slots=affected(x,z,reach);
-        if(!slots)return;
-        for(uint32_t slot=0;slot<ShadowSlots;++slot)if(slots&(1u<<slot)){
-            shadowCache[slot].valid=false;++forestStatus.traceForestShadowDirty;
-        }
-        f.shadowDirty|=slots;
-        pending&=~slots;
-    };
-    const auto considerResident=[&](const GpuResidentTileObject& object){
-        if(object.enabled)consider(object.mesh,object.flags,object.position.x,object.position.z,
-                                    object.scale.x,object.scale.y,object.scale.z);
-    };
-    if(!pending)return;
-    // Ordinary source removals carry tile revisions.
-    const auto statics=sceneCache.StaticInstances();
-    const auto considerRoute=[&](const Mg2InstanceRoute& route){
-        if(!pending)return;
-        if(route[2]&Mg2ResidentKeyBit){
-            if(!tiles)return;
-            const uint64_t identity=uint64_t(route[0])|(uint64_t(route[1])<<32u);
-            uint32_t index=0;
-            const auto* tile=tiles->FindResidentOwner(identity,index);
-            if(!tile)return;
-            const auto& o=tile->objects[index];
-            if(o.mesh!=(route[2]&Mg2MeshKeyMask))return;
-            considerResident(o);
-        }else{
-            const uint32_t i=route[0];
-            if(i>=statics.size()+f.snapshotCount)return;
-            const auto& o=i<statics.size()?statics[i]:f.objects[i-statics.size()];
-            if(o.id!=route[1]||o.mesh!=route[2])return;
-            consider(o.mesh,o.flags,o.positionRadius.x,o.positionRadius.z,o.scale.x,o.scale.y,o.scale.z);
-        }
-    };
-    if(!after){
-        for(const auto& route:before->instanceRoutes)considerRoute(route);
-    }else if(after->rayChangeBase==(before?before->serial:0u)){
-        for(const auto& route:after->shadowChanges)considerRoute(route);
-    }else{
-        // A diagnostic transition can skip a publication on the shadow path.
-        std::vector<ForestGeneration::RayChange> changes;
-        ForestGeneration::DiffRayRoutes(before,after,changes);
-        for(const auto& change:changes)considerRoute(change.key);
-    }
 }
 
 void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuSceneCache* tiles,bool nativeCampus){
@@ -1166,391 +511,78 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
     forestCameraSampleAt=cameraSampleAt;
     forestCameraSampleCount=xr.viewCount;
     for(uint32_t eye=0;eye<xr.viewCount;++eye)forestCameraSampleEyes[eye]=xr.eyes[eye];
-    bool publishedThisFrame=false;
-    // A completed producer has finished its GPU fence, validation and cleanup.
-    // The render thread transfers only the ready generation's ownership.
-    if(forestBuild.requested&&
-       forestBuild.completion.wait_for(std::chrono::seconds(0))==std::future_status::ready){
-        forestBuild.requested=false;
-        try{forestBuild.completion.get();}
-        catch(...){
-            forestBuild.succeeded=false;
-            forestBuild.result.lastFailure="exception_producteur_mg2";
-            forestBuild.result.buildCode=0;
-        }
-        forestStatus.buildWorkerMs=forestBuild.buildMs;
-        forestStatus.allocateWorkerMs=forestBuild.allocationMs;
-        forestStatus.uploadWorkerMs=forestBuild.uploadMs;
-        forestStatus.submitWorkerMs=forestBuild.submitMs;
-        forestStatus.waitWorkerMs=forestBuild.waitMs;
-        forestStatus.validateWorkerMs=forestBuild.validateMs;
-        forestStatus.cleanupWorkerMs=forestBuild.cleanupMs;
-        forestStatus.buildAvailableBytes=forestBuild.result.buildAvailableBytes;
-        forestStatus.buildRequiredBytes=forestBuild.result.buildRequiredBytes;
-        forestStatus.accelerationCacheBytes=forestBuild.result.accelerationCacheBytes;
-        forestStatus.accelerationCacheClas=forestBuild.result.accelerationCacheClas;
-        forestStatus.accelerationCacheBlas=forestBuild.result.accelerationCacheBlas;
-        forestStatus.accelerationCacheEvictions=forestBuild.result.accelerationCacheEvictions;
-        if(forestBuild.succeeded){
-            forestRequestFailed=false;
-            forestRetryUsed=false;
-            forestStatus.lastFailure="aucune";
-            forestStatus.buildCode=0;
-            forestGenerations.push_back(forestBuild.candidate);
-            forestPending=std::move(forestBuild.candidate);
-        }else{
-            forestStatus.lastFailure=forestBuild.result.lastFailure;
-            forestStatus.buildCode=forestBuild.result.buildCode;
-            forestRequestFailed=true;
-            if(forestBuild.validationFailed&&foliageOmms.empty())forestBuildBackend=Mg2RayBackend::Standard;
-            forestBuild.candidate.reset();
-        }
-    }
-    if(forestPending&&forestBuildQueue.fence->GetCompletedValue()>=forestPending->fence){
-        auto& pending=*forestPending;
-        const auto publishStart=QpcCounter();
-        {
-            // The producer fence has already completed: explicit GPU queue
-            // dependencies transfer visibility without waiting for production.
-            if(pending.fence){
-                direct.Wait(forestBuildQueue,pending.fence);
-                compute.Wait(forestBuildQueue,pending.fence);
-            }
-            for(uint32_t i=0;i<pending.viewRequests.size();++i){
-                const auto& view=pending.viewRequests[i];
-                if(view.resource)pending.views[i]=Srv(view.resource,view.count,view.stride,{},view.first);
-            }
-            const auto& routeView=pending.viewRequests[ForestGeneration::Routes];
-            if(routeView.resource)pending.routeGpuAddress=routeView.resource->GetGPUVirtualAddress()+routeView.first*routeView.stride;
-            pending.viewRequests={};
-            pending.published=true;
-            forestStatus.lastPublished=pending.backend;
-            forestStatus.floraRevision=pending.floraRevision;
-            ++forestStatus.publications;
-            forestStatus.variants=pending.variants;
-            const auto& owner=pending.geometryOwner?*pending.geometryOwner:pending;
-            forestStatus.publishedBlas=owner.backend==Mg2RayBackend::Standard?uint32_t(owner.blasAddresses.size()):uint32_t(owner.blasEntries.size());
-            forestStatus.publishedClusterRefs=owner.clusters;
-            forestStatus.rasterMeshlets=pending.rasterMeshlets;
-            forestStatus.routedInstances=uint32_t(pending.instanceRoutes.size());
-            if(pending.geometryOwner){
-                ++forestStatus.routeOnlyPublications;
-                const auto* previousGeometry=forestResident?
-                    (forestResident->geometryOwner?forestResident->geometryOwner.get():forestResident.get()):nullptr;
-                if(pending.geometryOwner.get()!=previousGeometry)++forestStatus.generationReusePublications;
-            }else if(pending.backend!=Mg2RayBackend::Standard){
-                const uint32_t unique=uint32_t(pending.clasCache.size());
-                forestStatus.clasBuilt+=forestBuild.builtClas;
-                forestStatus.ommClasClusters+=forestBuild.result.ommClasClusters;
-                forestStatus.ommClasTriangles+=forestBuild.result.ommClasTriangles;
-                forestStatus.clasReused+=unique-forestBuild.builtClas;
-                forestStatus.clasDuplicate+=pending.clasReferencesBuiltParts-unique;
-                forestStatus.clasSkippedByBlasReuse+=pending.clusters-pending.clasReferencesBuiltParts;
-                forestStatus.blasBuilt+=uint32_t(pending.newBlasParts.size());
-                forestStatus.blasReused+=pending.variants-uint32_t(pending.newBlasParts.size());
-            }
-            if(pending.immutableGeometry)forestStatus.immutableGeometryBytes=pending.sourceResidentBytes;
-            if(pending.geometryUploadBytes)++forestStatus.immutableGeometryUploads;
-            forestStatus.geometryUploadBytes+=pending.geometryUploadBytes;
-            forestStatus.clasBytes=pending.clasCapacity;
-            forestStatus.blasBytes=pending.blasCapacity;
-            forestStatus.clasMs=forestBuild.result.clasMs;
-            forestStatus.blasMs=forestBuild.result.blasMs;
-            if(nativeCampus&&tiles&&forestShadowUsesMg2)
-                InvalidateForestShadows(f,tiles,forestResident.get(),forestPending.get());
-            forestResident=std::move(forestPending);
-            publishedThisFrame=true;
-            forestStatus.generationAgeMs=float(1000.*QpcSeconds(QpcCounter()-forestSelection.requestedAt));
-            forestStatus.scheduleLeadMs=forestStatus.generationAgeMs;
-        }
-        forestStatus.traceForestPublishMs=float(1000.*QpcSeconds(QpcCounter()-publishStart));
-    }
-    // Retain the latest idle, validated geometry generation. In-flight
-    // raster/TLAS owners still govern descriptor reclamation.
-    const auto retireStart=QpcCounter();
-    CollectForestRetirements();
-    // Bound the number of waiting/worker-owned generations; when the GPU
-    // is behind, keep the current generation rather than accumulate builds.
-    constexpr uint32_t MaxRetireBacklog=3;
-    ForestGeneration* warm=nullptr;
-    for(auto it=forestGenerations.rbegin();it!=forestGenerations.rend();++it)
-        if(it->use_count()==1&&(*it)->published&&!(*it)->geometryOwner&&
-           !forestRequestFailed&&forestStatus.buildRequiredBytes!=0&&
-           forestStatus.buildAvailableBytes>=forestStatus.buildRequiredBytes){
-            warm=it->get();break;
-        }
-    for(auto it=forestGenerations.begin();it!=forestGenerations.end();){
-        auto& generation=*it;
-        if(generation.use_count()!=1||generation.get()==warm||
-           forestStatus.retireBacklog>=MaxRetireBacklog){++it;continue;}
-        for(uint32_t i=0;i<generation->views.size();++i)
-            if((!generation->geometryOwner||i==ForestGeneration::Routes)&&generation->views[i].Valid())
-                ReleaseDescriptor(generation->views[i]);
-        // Move the final owner out of the render thread. It stays alive
-        // until descriptor retirement fences have completed.
-        forestRetired.push_back({std::move(generation),{},false});
-        ++forestStatus.retireBacklog;
-        it=forestGenerations.erase(it);
-    }
-    forestStatus.traceForestRetireMs=float(1000.*QpcSeconds(QpcCounter()-retireStart));
+    if(forestBuildBackend==Mg2RayBackend::Standard)return;
     const bool canPublish=nativeCampus&&tiles;
-    if(canPublish&&forestResident&&!forestResident->instanceRoutes.empty())f.forestRaster=forestResident;
-    const bool shadowUsesMg2=bool(f.forestRaster);
-    if(shadowUsesMg2!=forestShadowUsesMg2){
-        // A native/MG2 source transition has no compatible atlas history.
+    const auto publishStart=QpcCounter();
+    const auto done=forestBuildQueue.fence->GetCompletedValue();
+    if(done==UINT64_MAX)Fail("MG2 producer fence removed");
+    const auto before=forestPublished;
+    std::shared_ptr<ForestGeneration> next;
+    uint32_t queued=0;
+    for(const auto& g:forestGenerations){
+        if(g->fence>done){++queued;continue;}
+        if(g->fence>forestPublished){next=g;forestPublished=g->fence;}
+    }
+    if(next){
+        direct.Wait(forestBuildQueue,forestPublished);
+        compute.Wait(forestBuildQueue,forestPublished);
+        auto& g=*next;
+        forestResident=next;
+        forestStatus.lastPublished=g.backend;
+        forestStatus.floraRevision=g.floraRevision;
+        forestStatus.routedInstances=g.rows;
+        forestStatus.generationAgeMs=float(1000.*QpcSeconds(cameraSampleAt-g.request));
+        forestStatus.scheduleLeadMs=forestStatus.generationAgeMs;
+        ++forestStatus.publications;
+        forestStatus.clasBytes=g.clas->GetDesc().Width;
+        forestStatus.blasBytes=g.blas->GetDesc().Width;
+        if(g.readback){
+            struct Stats {UINT64 t[6];uint32_t words[14];} sample{};
+            D3D12_RANGE read{0,sizeof(sample)},none{};
+            void* ptr{};
+            if(SUCCEEDED(g.readback->Map(0,&read,&ptr))){
+                std::memcpy(&sample,ptr,sizeof(sample));g.readback->Unmap(0,&none);
+                const auto ms=[&](int i){return 1000.*double(sample.t[i+1]-sample.t[i])/forestTimestampHz;};
+                auto* w=sample.words;
+                g.clusters=w[2];g.triangles=w[3]/3;
+                forestStatus.gpuSelectUniqueCuts=forestStatus.variants=forestStatus.publishedBlas=w[7];
+                forestStatus.gpuSelectCompactBytes=uint64_t(w[8])*4;
+                forestStatus.gpuSelectVisitedNodes=uint64_t(w[10])|(uint64_t(w[11])<<32);
+                forestStatus.gpuSelectPrunedNodes=uint64_t(w[12])|(uint64_t(w[13])<<32);
+                forestStatus.clasBuilt+=w[0];forestStatus.blasBuilt+=w[1];
+                forestStatus.blasReused+=w[7]-w[1];
+                forestStatus.rasterMeshlets=forestStatus.publishedClusterRefs=w[2];
+                forestStatus.clasMs=float(ms(2));forestStatus.blasMs=float(ms(3));
+                const auto queueMs=g.cpuOrigin?1000.*(QpcSeconds(int64_t(g.cpuOrigin)-int64_t(g.submitTick))+
+                    (double(sample.t[0])-double(g.gpuOrigin))/forestTimestampHz):-1.;
+                char line[640];
+                std::snprintf(line,sizeof(line),"mg2_campus generation=%llu path=%s backend=%s generationAgeMs=%.3f scheduleIntervalMs=%.3f selectionMs=%.3f preparationMs=%.3f clasMs=%.3f blasMs=%.3f publishMs=%.3f newClas=%u newBlas=%u variants=%u clusters=%u failure=%u executed=%u submitToSelectionMs=%.3f requiredReadback=0 diagnosticBytes=104 upload=%llu vram=%llu\r\n",
+                    g.fence,g.graph?"graph":"compute",g.backend==Mg2RayBackend::Nvapi?"nvapi":"dxr",
+                    forestStatus.generationAgeMs,g.interval,ms(0),ms(1),ms(2),ms(3),ms(4),w[0],w[1],w[7],w[2],w[5],w[9],queueMs,g.upload,
+                    static_cast<unsigned long long>(residency.Used()));
+                DiagnosticLine(line);
+            }
+        }
+    }
+    if(canPublish&&forestResident&&forestResident->rows)f.forestRaster=forestResident;
+    if(before!=forestPublished||forestShadowUsesMg2!=bool(f.forestRaster)){
+        // No CPU route diff. Refresh cached atlas consumers with the same
+        // immutable descriptor set as both views and the ray build.
         for(uint32_t slot=0;slot<ShadowSlots;++slot){
-            if(shadowCache[slot].valid&&!(f.shadowDirty&(1u<<slot)))
-                ++forestStatus.traceForestShadowDirty;
             shadowCache[slot].valid=false;
             if(f.hasShadowAtlasLights&&f.shadowIDs[slot]!=Invalid)f.shadowDirty|=1u<<slot;
         }
-        forestShadowUsesMg2=shadowUsesMg2;
+        forestShadowUsesMg2=bool(f.forestRaster);
     }
-    // The diagnostic freezes only the geometry selection, not drawing.
-    // Existing pages stay active with exactly the same triangles in A and B.
-    // Allow the initial publication with DXR on, then stop all CLAS/BLAS
-    // production. Never submit an acceleration build in the DXR-off phase.
-    if(!diagnosticDxrEnabled||((diagnosticFreezeMg2||(visibilityDiagnosticMask&32u)!=0u)&&forestResident))return;
-    if(forestSelection.requested){
-        if(forestSelection.completion.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
-        forestSelection.requested=false;
-        try{
-            forestSelection.completion.get();
-        }catch(...){
-            forestSelection.prepared.reset();
-            forestSelection.generations.clear();
-            forestSelection.resident.reset();
-            forestSelection.cut={};
-            forestStatus.lastFailure="selection_ou_packing_mg2";
-            forestStatus.buildCode=0;
-            forestRequestFailed=true;
-            return;
-        }
-        forestStatus.selectWorkerMs=forestSelection.selectMs;
-        forestStatus.gpuSelectWorkerMs=forestSelection.gpuSelectMs;
-        forestStatus.gpuSelectDispatches=forestSelection.gpuDispatches;
-        forestStatus.gpuSelectReadbackBytes=forestSelection.gpuReadbackBytes;
-        forestStatus.gpuSelectCompactBytes=forestSelection.gpuCompactBytes;
-        forestStatus.gpuSelectUniqueCuts=forestSelection.gpuUniqueCuts;
-        forestStatus.gpuSelectVisitedNodes=forestSelection.gpuVisitedNodes;
-        forestStatus.gpuSelectPrunedNodes=forestSelection.gpuPrunedNodes;
-        forestStatus.packWorkerMs=forestSelection.packMs;
-        forestStatus.sourceGeometryBytes=forestHierarchy->SourceBytes();
-        // Legacy diagnostic fields are deliberately zero: no raster-cut cache.
-        forestStatus.rasterCacheBytes=forestStatus.rasterCacheHits=forestStatus.rasterCacheMisses=
-            forestStatus.rasterCacheEvictions=forestStatus.rasterCacheEntries=0;
-        forestStatus.candidateWorkerMs=forestSelection.candidateMs;
-        forestStatus.registryUploadBytes=forestSelection.registryUploadBytes;
-        forestStatus.registryGpuBytes=forestSelection.registryGpuBytes;
-        forestStatus.registryInstances=forestSelection.selectedRegistryCount;
-        auto prepared=std::move(forestSelection.prepared);
-        auto cut=std::move(forestSelection.cut);
-        forestSelection.generations.clear();
-        forestSelection.resident.reset();
-        forestStatus.selectionCandidates=cut.candidates;
-        forestStatus.selectionEligible=cut.eligible;
-        forestStatus.selectionRouted=cut.selectedRoutes;
-        if(!canPublish){
-            ++forestStatus.discardedSelections;
-            forestRefreshSelection=true;
-            return;
-        }
-        if(cut.unchanged){
-            if(forestResident){
-                ++forestStatus.unchangedSelections;
-                forestStatus.floraRevision=forestSelection.floraRevision;
-                forestRequestFailed=false;
-                forestRetryUsed=false;
-                forestStatus.lastFailure="aucune";
-                forestStatus.buildCode=0;
-            }
-            // An unchanged cut measures selection latency, not a full build.
-            // Retain the last observed end-to-end publication latency.
-            forestStatus.scheduleLeadMs=std::max(forestStatus.generationAgeMs,
-                float(1000.*QpcSeconds(QpcCounter()-forestSelection.requestedAt)));
-            return;
-        }
-        if(cut.routes.empty()){
-            auto empty=std::make_shared<ForestGeneration>();
-            empty->backend=forestBuildBackend;
-            empty->lodSelectionMask=lodMask;
-            empty->floraRevision=forestSelection.floraRevision;
-            empty->rayChangeBase=forestResident?forestResident->serial:0u;
-            empty->serial=empty->rayChangeBase+1u;
-            forestBuild.result.clasMs=forestBuild.result.blasMs=0.f;
-            forestGenerations.push_back(empty);
-            forestPending=std::move(empty);
-            forestRequestFailed=forestRetryUsed=false;
-            forestStatus.lastFailure="aucune";
-            forestStatus.buildCode=0;
-            return;
-        }
-        if(!prepared){
-            forestRequestFailed=true;
-            forestStatus.lastFailure="preparation_cpu_mg2";
-            return;
-        }
-        // Only immutable snapshots cross the worker boundary. The DX12
-        // device/adapter/query heap and producer queue outlive this task.
-        forestBuild.result={};
-        forestBuild.backend=forestBuildBackend;
-        forestBuild.buildMs=forestBuild.allocationMs=forestBuild.uploadMs=forestBuild.submitMs=0.f;
-        forestBuild.waitMs=forestBuild.validateMs=forestBuild.cleanupMs=0.f;
-        forestBuild.builtClas=0;
-        forestBuild.succeeded=false;
-        forestBuild.validationFailed=false;
-        forestBuild.opaqueMaterials.clear();
-        if(forestBuild.backend==Mg2RayBackend::Standard){
-            forestBuild.opaqueMaterials.reserve(surfaceData.size());
-            for(const auto& material:surfaceData)
-                forestBuild.opaqueMaterials.push_back(uint8_t(material.extra.y==0u));
-        }
-        forestBuild.candidate=std::make_shared<ForestGeneration>();
-        forestBuild.candidate->floraRevision=forestSelection.floraRevision;
-        forestBuild.candidate->lodSelectionMask=lodMask;
-        try{
-            forestBuild.completion=std::async(std::launch::async,
-                [this,work=&forestBuild,previous=forestResident,cut=std::move(cut),prepared=std::move(prepared)]() mutable{
-                    const auto begin=QpcCounter();
-                    work->succeeded=UploadForestPages(cut,*prepared,*work->candidate,*work);
-                    work->buildMs=float(1000.*QpcSeconds(QpcCounter()-begin));
-                    if(work->succeeded){
-                        work->candidate->selection=std::move(cut.selection);
-                        work->candidate->instanceRoutes=std::move(cut.routes);
-                        work->candidate->cpuRoutes=std::move(prepared->routes);
-                    }
-                    // Large packed CPU vectors must also die on this worker.
-                    prepared.reset();
-                    cut={};
-                    if(work->succeeded&&!ValidateForestGeneration(*work->candidate,*work)){
-                        work->validationFailed=true;
-                        work->result.lastFailure="adresses_blas_invalides";
-                        work->result.buildCode=0;
-                        work->succeeded=false;
-                    }
-                    if(work->succeeded){
-                        // Log only validated geometry and do not traverse the
-                        // source spans or perform diagnostic I/O on the VR thread.
-                        const auto& source=*work->candidate;
-                        if(source.immutableGeometry){
-                            const UINT64 catalog=UINT64(forestHierarchy->VertexCount())*sizeof(Vertex)+
-                                UINT64(forestHierarchy->IndexCount())*sizeof(uint32_t);
-                            char line[768];
-                            std::snprintf(line,sizeof(line),"mg2_a06_residency validated=1 persistent=1 catalog_bytes=%llu "
-                                "resident_bytes=%llu demand_bytes=%llu unique_clusters=%u selected_cluster_refs=%u "
-                                "uploaded_bytes=%llu retained_bytes=%llu evicted_bytes=%llu reused_gpu_bytes=0 "
-                                "mapped_blocks=%llu gpu_va=%llu\r\n",
-                                static_cast<unsigned long long>(catalog),
-                                static_cast<unsigned long long>(source.sourceResidentBytes),
-                                static_cast<unsigned long long>(source.sourceDemandBytes),
-                                source.sourceUniqueClusters,source.clusters,
-                                static_cast<unsigned long long>(source.geometryUploadBytes),
-                                static_cast<unsigned long long>(source.sourceDemandBytes-source.geometryUploadBytes),
-                                static_cast<unsigned long long>(source.sourceEvictedBytes),
-                                static_cast<unsigned long long>(source.sourceBlocks.size()),
-                                static_cast<unsigned long long>(source.immutableGeometry->GetGPUVirtualAddress()));
-                            DiagnosticLine(line);
-                            std::snprintf(line,sizeof(line),
-                                "mg2_a07_shared validated=1 clusters=%u raster_meshlets=%u triangles=%u "
-                                "raster_triangle_copy_bytes=0 raster_remap_copy_bytes=0 ray_index_bytes=%llu "
-                                "generation_bytes=%u\r\n",
-                                source.clusters,source.rasterMeshlets,source.triangles,
-                                static_cast<unsigned long long>(source.triangles)*3ull*sizeof(uint32_t),source.bytes);
-                            DiagnosticLine(line);
-                        }
-                        work->candidate->rayChangeBase=previous?previous->serial:0u;
-                        work->candidate->serial=work->candidate->rayChangeBase+1u;
-                        ForestGeneration::DiffRayRoutes(previous.get(),work->candidate.get(),work->candidate->rayChanges);
-                        MatchForestShadowVariants(*work->candidate,previous.get());
-                         if(previous){
-                            // Exact geometry comparison, independent of the
-                            // BLAS address. Prepare this beside ray deltas.
-                            auto& next=*work->candidate;
-                            size_t a=0,b=0;
-                            const std::span<const Mg2InstanceRoute> oldRoutes=previous?
-                                std::span<const Mg2InstanceRoute>(previous->instanceRoutes):std::span<const Mg2InstanceRoute>{};
-                            const auto& newRoutes=next.instanceRoutes;
-                            while(a<oldRoutes.size()||b<newRoutes.size()){
-                                auto oldKey=[&]{auto k=oldRoutes[a];k[3]=0;return k;};
-                                auto newKey=[&]{auto k=newRoutes[b];k[3]=0;return k;};
-                                if(b==newRoutes.size()||(a<oldRoutes.size()&&oldKey()<newKey())){
-                                    next.shadowChanges.push_back(oldKey());++a;
-                                }else if(a==oldRoutes.size()||newKey()<oldKey()){
-                                    next.shadowChanges.push_back(newKey());++b;
-                                }else{
-                                    const auto v=newRoutes[b][3];
-                                    if(v>=next.previousShadowVariants.size()||
-                                       next.previousShadowVariants[v]!=oldRoutes[a][3])
-                                        next.shadowChanges.push_back(newKey());
-                                    ++a;++b;
-                                }
-                            }
-                        }
-                        const auto& candidate=*work->candidate;
-                        if(!candidate.geometryOwner&&candidate.backend!=Mg2RayBackend::Standard){
-                            // The producer fence has completed and all addresses
-                            // are validated. Optional cache insertion cannot
-                            // invalidate a successfully produced generation.
-                            try{
-                                auto& cache=forestAcceleration;
-                                for(const auto& [key,entry]:candidate.clasCache){
-                                    const auto saved=cache.clas.try_emplace(key,entry).first;
-                                    cache.Remember(saved->second.storage.Get());
-                                     cache.Remember(saved->second.slot.buffer.Get());
-                                }
-                                size_t cursor=0;
-                                for(const auto& entry:candidate.blasEntries){
-                                    const auto count=candidate.selection.at(cursor++);
-                                    if(count>candidate.selection.size()-cursor)throw std::length_error("MG2 BLAS key");
-                                    std::vector<uint32_t> key(candidate.selection.begin()+cursor,
-                                        candidate.selection.begin()+cursor+count);
-                                    cursor+=count;
-                                    const auto saved=cache.blas.try_emplace(std::move(key),entry).first;
-                                    cache.Remember(saved->second->storage.Get());
-                                     cache.Remember(saved->second->slot.buffer.Get());
-                                     for(const auto& [identity,cluster]:saved->second->clusterAddresses)
-                                         cache.Remember(cluster.slot.buffer.Get());
-                                    for(const auto& storage:saved->second->dependencies)cache.Remember(storage.Get());
-                                }
-                            }catch(...){forestAcceleration.Clear();}
-                        }
-                    }
-                    // Failed candidates have never been consumed. If submitted,
-                    // validation has already waited for their own GPU fence.
-                    if(!work->succeeded){
-                        work->candidate.reset();
-                        // Retry after genuine memory pressure with only live
-                        // generation ownership. No quality or triangle limit.
-                        const std::string_view failure=work->result.lastFailure;
-                        if(failure.starts_with("allocation_")){
-                            const auto required=work->result.buildRequiredBytes;
-                            const auto available=work->result.buildAvailableBytes;
-                            forestAcceleration.TrimCold(required>available?required-available:required);
-                        }
-                    }
-                    work->result.accelerationCacheBytes=forestAcceleration.bytes;
-                    work->result.accelerationCacheClas=forestAcceleration.clas.size();
-                    work->result.accelerationCacheBlas=forestAcceleration.blas.size();
-                    work->result.accelerationCacheEvictions=forestAcceleration.evictions;
-                });
-            forestBuild.requested=true;
-        }catch(...){
-            forestBuild.candidate.reset();
-            forestStatus.lastFailure="lancement_producteur_mg2";
-            forestStatus.buildCode=0;
-            forestRequestFailed=true;
-        }
-        return;
-    }
-    const auto liveGenerations=std::count_if(forestGenerations.begin(),forestGenerations.end(),
-        [](const auto& generation){return generation.use_count()>1;});
-    // Requests are latest-only: no backlog of camera snapshots can grow
-    // behind an outstanding selection/build. Do not enumerate instances
-    // on the same frame as publication.
-    if(!canPublish||publishedThisFrame||forestBuild.requested||forestPending||
-       liveGenerations>=3u||forestStatus.retireBacklog>=MaxRetireBacklog)return;
-    // Work-conserving latest-only scheduling: no wall-clock throttle.
-    // Exact camera/scene changes are demand, not an extra visual LOD threshold.
+    forestStatus.traceForestPublishMs=float(1000.*QpcSeconds(QpcCounter()-publishStart));
+    if(!canPublish||!diagnosticDxrEnabled||queued>=2||
+        ((diagnosticFreezeMg2||(visibilityDiagnosticMask&32u)!=0u)&&forestResident))return;
+    // Each frame slot can retain the current and preceding ray generation.
+    // Never wait on a fence or enqueue a stale camera when all banks are busy.
+    auto idle=std::find_if(forestGenerations.begin(),forestGenerations.end(),[&](const auto& g){
+        return g.use_count()==1&&g->fence<=done;
+    });
+    if(idle==forestGenerations.end()&&forestGenerations.size()>=2*frames.size()+2)return;
     auto& selection=forestSelection;
     const bool lodMaskChanged=selection.lodSelectionMask!=lodMask;
     const bool rebuild=lodMaskChanged||selection.tileSource!=tiles||
@@ -1589,7 +621,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
     const UINT64 available=budget>usage?budget-usage:0;
     const bool resourceProgress=forestStatus.retiredGenerations!=forestRetryRetired||
         available>forestRetryAvailable;
-    // One immediate recovery attempt permits the existing cold-cache trim to
+    // One immediate recovery attempt permits the failed bank release to
     // take effect. Further identical failures wait for demand/resource progress.
     if(!demandChanged){
         if(!forestRequestFailed){++forestStatus.scheduleIdleSkips;return;}
@@ -1602,8 +634,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
     forestRetryAvailable=available;
     forestRetryRetired=forestStatus.retiredGenerations;
     const auto requestStart=QpcCounter();
-    // Only refresh changed territorial records; the previous worker has
-    // already been joined above. No live scene references cross the boundary.
+    // Only refresh changed territorial records. All camera choices stay on GPU.
     const auto consider=[&](std::vector<Mg2InstanceRoute>& inputs,
         uint32_t mesh,uint32_t flags,Mg2InstanceRoute key,XMFLOAT3 root,
         XMFLOAT4 rotation,XMFLOAT3 scale){
@@ -1714,6 +745,9 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
     forestStatus.inputFullRebuild=rebuild;
     // Snapshot and GPU-published objects still use native geometry.
     if(selection.registry.empty()){
+        forestResident.reset();forestPack.identities.reset();
+        forestPublished=forestBuildQueue.serial; // drop outstanding snapshots from the old registry
+        f.forestRaster.reset();
         forestStatus.floraRevision=selection.floraRevision;
         forestStatus.traceForestRequestMs=float(1000.*QpcSeconds(QpcCounter()-requestStart));
         return;
@@ -1732,63 +766,68 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
     }
     forestSelection.requestedAt=requestStart;
     forestSelection.backend=forestBuildBackend;
-    forestSelection.acceleration=&forestAcceleration;
-    forestSelection.resident=forestResident;
-    forestSelection.generations.clear();
-    for(const auto& generation:forestGenerations)
-        if(generation->published)forestSelection.generations.push_back(generation);
-    // The downstream raster pack still needs immutable source mesh bounds.
-    if(forestSelection.meshBounds.size()!=meshes.ranges.size()){
-        forestSelection.meshBounds.clear();
-        forestSelection.meshBounds.reserve(meshes.ranges.size());
-        for(const auto& range:meshes.ranges)forestSelection.meshBounds.push_back(range.bounds);
-    }
-    // Dedicated asynchronous work: JobSystem::Submit may execute inline when
-    // its queue is full. Never let that fallback run MG2 packing in VR.
     forestRefreshSelection=false;
+    auto bank=idle!=forestGenerations.end()?*idle:std::make_shared<ForestGeneration>();
+    if(idle==forestGenerations.end())forestGenerations.push_back(bank);
+    bank->request=requestStart;bank->interval=requestInterval;bank->backend=selection.backend;
+    bank->floraRevision=selection.floraRevision;
+    const bool graphInitialized=forestPack.graph.initialized;
     try{
-        forestSelection.completion=std::async(std::launch::async,[this,work=&forestSelection]{
-            auto start=QpcCounter();
-            work->candidateMs=0.f; // camera preparation now runs on GPU
-            // The resident snapshot owns these immutable vectors throughout
-            // the worker. Avoid duplicating large route tables in the VR loop.
-            const std::span<const uint32_t> previous=work->resident?
-                std::span<const uint32_t>(work->resident->selection):std::span<const uint32_t>{};
-            const std::span<const Mg2InstanceRoute> previousRoutes=work->resident?
-                std::span<const Mg2InstanceRoute>(work->resident->instanceRoutes):std::span<const Mg2InstanceRoute>{};
-            work->gpuSelectMs=0.f;work->gpuDispatches=0;work->gpuReadbackBytes=0;
-            work->gpuCompactBytes=work->gpuUniqueCuts=work->gpuVisitedNodes=work->gpuPrunedNodes=0;
-             const auto capacity=Mg2Pages::SelectionCapacity(work->registry.size(),work->registryScratchWords);
-             work->cut=work->pages->Select(work->registry,capacity,work->errorPixels,work->decodeScratch,
-                [this,work,capacity](std::span<uint32_t> output,float error){
-                    const auto begin=QpcCounter();
-                    DispatchForestSelection(*work,capacity,output,error);
-                    work->gpuSelectMs=float(1000.*QpcSeconds(QpcCounter()-begin));
-                    work->gpuReadbackBytes=output.size_bytes();
-                    work->gpuCompactBytes=uint64_t(output[0])*sizeof(uint32_t);
-                    work->gpuUniqueCuts=output[1];
-                    work->gpuVisitedNodes=output[2]|(uint64_t(output[Mg2SelectionCapacity::VisitedHighWord])<<32u);
-                    work->gpuPrunedNodes=output[3]|(uint64_t(output[Mg2SelectionCapacity::PrunedHighWord])<<32u);
-                 },previous,previousRoutes);
-            work->selectedRegistryCount=work->cut.selectedRoutes;
-            work->selectMs=float(1000.*QpcSeconds(QpcCounter()-start));
-            start=QpcCounter();
-             work->prepared=PackForestCut(*work);
-            work->packMs=float(1000.*QpcSeconds(QpcCounter()-start));
-        });
-        forestSelection.requested=true;
+        if(sceneChanged||!forestPack.identities){
+            // Bound by the combinations of non-root refinement predicates per
+            // source mesh, never by a territorial or visible-instance cutoff.
+            auto keys=std::make_shared<std::vector<Mg2InstanceRoute>>();
+            std::map<uint32_t,std::pair<uint32_t,uint32_t>> meshesUsed;
+            for(const auto& entry:selection.registry){
+                keys->push_back(entry.key);auto& m=meshesUsed[entry.first];m.first=entry.count;++m.second;
+            }
+            uint64_t vertices=0,indices=0,clusters=0;
+            uint32_t largest=0,primitive=0;
+            for(const auto& [first,info]:meshesUsed){
+                auto [count,copies]=info;
+                uint64_t v=0,t=0;
+                uint32_t changes=0;
+                for(uint32_t j=0;j<count;++j){
+                    auto c=forestHierarchy->SourceAt(first+j);
+                    const auto& item=forestHierarchy->GpuClusters()[first+j];
+                    if(!item.local&&!forestHierarchy->GpuPages()[item.page].isRoot)++changes;
+                    v+=c.info.vertexCount;t+=c.info.indexCount;
+                }
+                if(changes<31)copies=std::min(copies,1u<<changes);
+                clusters+=uint64_t(count)*copies;vertices+=v*copies;indices+=t*copies;
+                largest=std::max(largest,count);primitive=std::max(primitive,uint32_t(std::min<uint64_t>(0xffffff,t/3)));
+            }
+            if(indices>UINT32_MAX||vertices>UINT32_MAX||clusters>UINT32_MAX)Fail("MG2 catalogue index ABI");
+            forestPack.identities=std::move(keys);forestPack.pages=uint32_t(meshesUsed.size());
+            forestPack.clusters=uint32_t(clusters);forestPack.vertices=uint32_t(vertices);
+            forestPack.triangles=uint32_t(indices/3);forestPack.maxClusters=largest;forestPack.maxBase=primitive;
+        }
+        if(bank->identities!=forestPack.identities)bank->cold=true;
+        bank->identities=forestPack.identities;
+        const auto capacity=Mg2Pages::SelectionCapacity(selection.registry.size(),selection.registryScratchWords);
+        DispatchForestSelection(selection,capacity,*bank,errorPixels);
         ++forestStatus.scheduleRequests;
         forestStatus.scheduleIntervalMs=requestInterval;
-        if(requestInterval>0.f&&(!forestStatus.scheduleMinIntervalMs||
-           requestInterval<forestStatus.scheduleMinIntervalMs))
-            forestStatus.scheduleMinIntervalMs=requestInterval;
         forestStatus.schedulePredictionMs=lookAhead*1000.f;
-    }catch(...){
-        forestSelection.generations.clear();
-        forestSelection.resident.reset();
-        forestStatus.lastFailure="lancement_worker_mg2";
-        forestStatus.buildCode=0;
-        forestRequestFailed=true;
+        forestStatus.registryUploadBytes=selection.registryUploadBytes;
+        forestStatus.registryGpuBytes=selection.registryGpuBytes;
+        forestStatus.registryInstances=selection.registry.size();
+        forestStatus.gpuSelectDispatches=selection.gpuDispatches;
+        forestStatus.selectWorkerMs=forestStatus.packWorkerMs=forestStatus.buildWorkerMs=-1.f;
+        forestStatus.lastFailure="aucune";forestRequestFailed=false;
+    }catch(const std::exception& e){
+        // No submitted bank can be reused. A failed allocation never displaces
+        // the resident bank. Re-record with a fresh allocator after recovery.
+        if(bank->fence>done)throw;
+        char failure[512];std::snprintf(failure,sizeof(failure),"mg2_retry retained=%u reason=%.400s\r\n",unsigned(bool(forestResident)),e.what());
+        DiagnosticLine(failure);
+        forestPack.graph.initialized=graphInitialized;
+        forestPack.identities.reset();
+        bank->outputs={};bank->clas.Reset();bank->blas.Reset();
+        bank->commands={};bank->cold=true;bank->staging.clear();
+        forestRequestFailed=true;forestStatus.lastFailure="preparation_gpu";
+        selection.registryUploadValid=false;
+        if(!forestSelectPages){forestPack.source.Reset();forestPack.templates.Reset();forestPack.omm.Reset();}
     }
     forestStatus.traceForestRequestMs=float(1000.*QpcSeconds(QpcCounter()-requestStart));
 }
@@ -1805,7 +844,7 @@ void Graphics::Impl::UploadForestSelectionCamera(const ForestSelectionWork& work
         camera[eye].positionFocal={e.x,e.y,e.z,work.focal[eye]};
         camera[eye].motionNear={motion.x,motion.y,motion.z,work.nearPlane};
     }
-    if(!forestSelectCamera)forestSelectCamera=Host(sizeof(camera),D3D12_HEAP_TYPE_UPLOAD);
+    forestSelectCamera=Host(sizeof(camera),D3D12_HEAP_TYPE_UPLOAD);
     void* data{};
     const D3D12_RANGE noRead{};
     Hr(forestSelectCamera->Map(0,&noRead,&data),"MG2 selection camera map");
@@ -1816,10 +855,11 @@ void Graphics::Impl::UploadForestSelectionCamera(const ForestSelectionWork& work
 
 // Ordinary architectural route preparation and DAG selection.
 void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,Mg2SelectionCapacity capacity,
-        std::span<uint32_t> output,float error){
+        ForestGeneration& bank,float error){
     constexpr uint32_t SrvCount=9u,UavCount=6u,Constants=SrvCount+UavCount,SettingsWords=8u;
     constexpr UINT64 DispatchLimit=D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION;
     constexpr UINT64 ElementLimit=1ull<<D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP;
+    work.gpuDispatches=0;
     const auto& pages=*work.pages;
     const auto& registry=work.registry;
     const UINT64 hashCapacity=std::bit_ceil(2u*UINT64(capacity.routes));
@@ -1876,9 +916,16 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,Mg2Select
         forestSelectPSO=std::move(select);
     }
 
-    Commands commands;CommandsInit(commands,D3D12_COMMAND_LIST_TYPE_DIRECT);commands.Reset();
+    auto& commands=bank.commands;
+    if(!commands.list)CommandsInit(commands,D3D12_COMMAND_LIST_TYPE_DIRECT);
+    commands.Reset();
     auto* list=commands.list.Get();
-    std::vector<ComPtr<ID3D12Resource>> uploads;
+    auto& uploads=bank.staging;
+    uploads.clear();
+    auto& pack=forestPack;
+    const auto stamp=[&](uint32_t id){
+        if(pack.telemetry)list->EndQuery(forestBuildQueries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,id);
+    };
     const auto upload=[&](const auto& values){
         using Value=typename std::decay_t<decltype(values)>::value_type;
         const Value zero{};
@@ -1907,13 +954,7 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,Mg2Select
     ensure(forestSelectDispatch,2u*sizeof(D3D12_DISPATCH_ARGUMENTS));
     ensure(forestSelectScratch,scratchElements*sizeof(uint32_t));
     ensure(forestSelectHash,hashCapacity*sizeof(uint32_t));
-    const UINT64 outputBytes=output.size_bytes();
-    if(!forestSelectOutput||forestSelectOutput->GetDesc().Width<outputBytes){
-        auto readback=Host(outputBytes,D3D12_HEAP_TYPE_READBACK);
-        ensure(forestSelectOutput,outputBytes);
-        forestSelectReadback=std::move(readback);
-    }
-
+    ensure(forestSelectOutput,UINT64(capacity.outputWords)*4);
     const UINT64 registryBytes=UINT64(registry.size())*sizeof(Mg2GpuRegistryEntry);
     if(!forestSelectRegistry||forestSelectRegistry->GetDesc().Width<registryBytes){
         UINT64 bytes=forestSelectRegistry?forestSelectRegistry->GetDesc().Width:sizeof(Mg2GpuRegistryEntry);
@@ -1924,22 +965,9 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,Mg2Select
     work.registryGpuBytes=forestSelectRegistry->GetDesc().Width;
     UploadForestSelectionCamera(work);
 
-    const uint32_t priorVariants=work.resident&&work.resident->routeGpuAddress?work.resident->variants:0u;
-    if(priorVariants&&(!forestSelectPriorFirst||forestSelectPriorSerial!=work.resident->serial)){
-        std::vector<uint32_t> first;
-        const auto& previous=work.resident->selection;
-        for(size_t j=0;j<previous.size();){
-            const auto count=previous[j++];
-            if(!count||count>previous.size()-j)Fail("MG2 invalid previous selection");
-            first.push_back(previous[j]);j+=count;
-        }
-        if(first.size()!=priorVariants)Fail("MG2 invalid previous variant count");
-        if(!forestSelectPriorFirst||forestSelectPriorFirst->GetDesc().Width<first.size()*sizeof(uint32_t))
-            forestSelectPriorFirst=Host(first.size()*sizeof(uint32_t),D3D12_HEAP_TYPE_UPLOAD);
-        writeHost(forestSelectPriorFirst.Get(),first.data(),first.size()*sizeof(uint32_t));
-        forestSelectPriorSerial=work.resident->serial;
-    }
-
+    const auto& prior=forestResident;
+    const uint32_t priorVariants=prior?prior->rows:0;
+    uploads.push_back(forestSelectCamera);
     struct Run {size_t first,count;};
     std::vector<Run> runs;
     if(!work.registryUploadValid)runs.push_back({0,registry.size()});
@@ -1968,6 +996,11 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,Mg2Select
         uploads.push_back(std::move(staging));
     }
 
+    if(initialize){
+        char setting[4]{};
+        pack.telemetry=forestBuildQueries&&!(GetEnvironmentVariableA("OASIS_MG2_TELEMETRY",setting,4)==1&&setting[0]=='0');
+    }
+    stamp(0);
     list->SetComputeRootSignature(forestSelectRoot.Get());
     const auto registryAddress=forestSelectRegistry->GetGPUVirtualAddress();
     const auto address=[&](const ComPtr<ID3D12Resource>& buffer){
@@ -1975,8 +1008,8 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,Mg2Select
     };
     const D3D12_GPU_VIRTUAL_ADDRESS srvs[]{address(pageBuffer),address(clusterBuffer),address(forestSelectInput),
         address(structuralBuffer),address(nodeBuffer),registryAddress,
-        priorVariants?work.resident->routeGpuAddress:registryAddress,
-        priorVariants?address(forestSelectPriorFirst):registryAddress,address(forestSelectCamera)};
+        priorVariants?address(prior->outputs[1]):registryAddress,
+        priorVariants?address(prior->outputs[7]):registryAddress,address(forestSelectCamera)};
     const D3D12_GPU_VIRTUAL_ADDRESS uavs[]{address(forestSelectScratch),address(forestSelectHash),
         address(forestSelectOutput),address(forestSelectInput),address(forestSelectScratch),address(forestSelectDispatch)};
     static_assert(std::size(srvs)==SrvCount&&std::size(uavs)==UavCount);
@@ -2010,569 +1043,209 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,Mg2Select
     list->SetComputeRootShaderResourceView(2,srvs[2]);
     indirectDispatch(forestSelectPSO.Get(),sizeof(D3D12_DISPATCH_ARGUMENTS));uav(list);
     indirectDispatch(forestSelectCompactPSO.Get(),0u);
-    Transition(list,forestSelectOutput.Get(),UavState,D3D12_RESOURCE_STATE_COPY_SOURCE);
-    list->CopyBufferRegion(forestSelectReadback.Get(),0,forestSelectOutput.Get(),0,outputBytes);
-    work.registryUploadValid=false;
+    uav(list);stamp(1);
+    constexpr auto read=D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    Transition(list,forestSelectOutput.Get(),UavState,read);
+    if(!pack.root){
+        D3D12_ROOT_PARAMETER params[25]{};
+        for(UINT i=0;i<24;++i){
+            params[i].ParameterType=i<8?D3D12_ROOT_PARAMETER_TYPE_SRV:D3D12_ROOT_PARAMETER_TYPE_UAV;
+            params[i].Descriptor.ShaderRegister=i<8?i:i-8;
+        }
+        params[24].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        params[24].Constants={0,0,12};
+        D3D12_ROOT_SIGNATURE_DESC desc{25,params};
+        ComPtr<ID3DBlob> blob;
+        Hr(D3D12SerializeRootSignature(&desc,D3D_ROOT_SIGNATURE_VERSION_1,&blob,nullptr),"MG2 pack signature");
+        ComPtr<ID3D12RootSignature> rootPack;
+        Hr(device->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&rootPack)),"MG2 pack root");
+        const wchar_t* names[]{L"Mg2PackClear",L"Mg2PackMeasure",L"Mg2PackShape",L"Mg2PackEmit",
+            L"Mg2PackClusters",L"Mg2PackGather",L"Mg2PackPublish",L"Mg2PackProof"};
+        for(size_t i=0;i<pack.pso.size();++i){
+            auto code=Shader(names[i]);D3D12_COMPUTE_PIPELINE_STATE_DESC d{};
+            d.pRootSignature=rootPack.Get();d.CS={code.data(),code.size()};
+            Hr(device->CreateComputePipelineState(&d,IID_PPV_ARGS(&pack.pso[i])),"MG2 pack PSO");
+        }
+        pack.graph.Create(device.Get(),rootPack.Get(),Shader(L"Mg2PackGraph"),"campus");
+        pack.root=std::move(rootPack);
+    }
+    const auto build=[&](auto& api){
+        using Api=std::decay_t<decltype(api)>;
+        using Triangle=typename Api::Triangle;
+        static_assert(sizeof(typename Api::Blas)==16);
+        static_assert(offsetof(NvapiClusterBatch::Triangle,baseGeometryIndexAndFlags)==12);
+#if OASIS_MG2_PREVIEW
+        static_assert(offsetof(DxrClusterBatch::Triangle,BaseGeometryIndexAndFlags)==12);
+#endif
+        struct Source {Meshlet meshlet;XMFLOAT4 sphere,box,center;std::array<uint32_t,4> identity;};
+        static_assert(sizeof(Source)==80&&sizeof(MeshRange)==40);
+        // CPU admission is strictly source-only. Bake each driver template
+        // once with a zero base. The GPU inserts the local primitive base.
+        if(initialize){
+            const auto bytes=pages.SourceVirtualBytes();
+            auto data=Host(bytes,D3D12_HEAP_TYPE_UPLOAD);
+            void* mapped{};D3D12_RANGE none{};Hr(data->Map(0,&none,&mapped),"MG2 source upload");
+            for(UINT64 offset=0;offset<bytes;offset+=Mg2Pages::SourceTileBytes)
+                pages.PackSourceTile(offset,{static_cast<std::byte*>(mapped)+offset,Mg2Pages::SourceTileBytes});
+            data->Unmap(0,nullptr);
+            pack.source=makeBuffer(bytes,D3D12_RESOURCE_FLAG_NONE,D3D12_RESOURCE_STATE_COPY_DEST);
+            list->CopyBufferRegion(pack.source.Get(),0,data.Get(),0,bytes);
+            Transition(list,pack.source.Get(),D3D12_RESOURCE_STATE_COPY_DEST,ShaderRead);
+            uploads.push_back(std::move(data));
+            std::vector<Source> sources;
+            std::vector<Triangle> templates;
+            std::vector<uint32_t> opacity;
+            std::vector<std::pair<uint32_t,size_t>> offsets;
+            for(uint32_t i=0;i<pages.GpuClusters().size();++i){
+                const auto src=pages.SourceAt(i);const auto& c=src.info;
+                const auto center=meshes.ranges.at(c.mesh).bounds;
+                auto lower=XMVectorReplicate(FLT_MAX),upper=XMVectorNegate(lower);
+                XMFLOAT4 box{0,0,0,1};
+                for(const auto& vertex:src.vertices){
+                    const auto& v=vertex.position;
+                    lower=XMVectorMin(lower,XMLoadFloat3(&v));upper=XMVectorMax(upper,XMLoadFloat3(&v));
+                    box.x=std::max(box.x,std::abs(v.x-center.x));box.y=std::max(box.y,std::abs(v.y-center.y));
+                    box.z=std::max(box.z,std::abs(v.z-center.z));
+                }
+                auto half=XMVectorScale(XMVectorSubtract(upper,lower),.5f);
+                XMFLOAT4 sphere;XMStoreFloat4(&sphere,XMVectorSetW(XMVectorAdd(lower,half),XMVectorGetX(XMVector3Length(half))));
+                sources.push_back({{c.sourceFirstVertex,c.sourceFirstIndex,c.vertexCount,c.indexCount/3},
+                    sphere,box,center,{c.id,c.mesh,c.material,0}});
+                templates.push_back(Api::TriangleArgs(c,0,address(pack.source)+UINT64(c.sourceFirstVertex)*sizeof(Vertex),
+                    address(pack.source)+pages.SourceIndexOffset()+UINT64(c.sourceFirstIndex)*4));
+                if(const auto* omm=FindFoliageOmm(c.mesh)){
+                    if(c.opaque||omm->material!=c.material)Fail("MG2 OMM source identity");
+                    offsets.emplace_back(i,opacity.size());
+                    for(uint32_t j=0;j<c.indexCount;j+=3)
+                        opacity.push_back(omm->Index(src.vertices[src.indices[j]],src.vertices[src.indices[j+1]],src.vertices[src.indices[j+2]]));
+                }
+            }
+            if(!opacity.empty()){
+                pack.omm=upload(opacity);
+                for(auto [i,off]:offsets){
+                    const auto& omm=*FindFoliageOmm(sources[i].identity[1]);
+                    Api::AttachOmm(templates[i],address(omm.nativeArray),omm.nvapiArray?address(omm.nvapiArray):0,address(pack.omm)+off*4);
+                }
+            }
+            pack.catalog=upload(sources);pack.templates=upload(templates);
+            forestStatus.immutableGeometryBytes=bytes;
+            forestStatus.geometryUploadBytes+=bytes;++forestStatus.immutableGeometryUploads;
+        }
+        const UINT64 nc=pack.clusters,nr=capacity.routes,ni=UINT64(pack.triangles)*3;
+        const UINT64 ncTable=std::bit_ceil(2*nc);
+        if(ncTable>ElementLimit||ni>ElementLimit||7*nr+nc>ElementLimit||nc*sizeof(Triangle)/4>ElementLimit)
+            throw std::length_error("MG2 GPU pack address space");
+        ClusterLimits limits{pack.clusters,capacity.routes,pack.triangles,pack.vertices,
+            128,128,pack.maxBase,pack.maxClusters,pack.clusters,bool(pack.omm)};
+        std::array<ClusterRequirements,2> sizes{};
+        if(auto code=api.Prepare(device.Get(),list,limits,sizes)){
+            forestStatus.buildCode=code;Fail("MG2 RTAS prebuild");
+        }
+        if(!sizes[0].result||!sizes[1].result)Fail("MG2 empty RTAS prebuild");
+        bool cold=bank.cold||bank.rows!=nr;
+        auto storage=[&](ComPtr<ID3D12Resource>& b,UINT64 bytes){
+            if(!b||b->GetDesc().Width<bytes){
+                b=makeBuffer(bytes,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,AsState);cold=true;
+            }
+        };
+        storage(bank.clas,sizes[0].result);storage(bank.blas,sizes[1].result);
+        ensure(pack.scratch,std::max<UINT64>({256,sizes[0].scratch,sizes[1].scratch}));
+        ensure(pack.clasVA,nc*8);ensure(pack.blasVA,nr*8);
+        auto& out=bank.outputs;
+        const UINT64 lengths[]={64,(hashCapacity+1)*16,nr*40,nc*16,nc*16,nr*16,ni*4,nr*4,
+            nc*16,ncTable*4,nc*sizeof(Triangle),nr*16,nc*8,nr*(pack.telemetry?16:8),(7*nr+nc)*4,12};
+        for(uint32_t i=0;i<16;++i){
+            if(i<=7||i==13){
+                if(!out[i]||out[i]->GetDesc().Width<lengths[i])cold=true;
+                ensure(out[i],lengths[i]);
+            }else{ensure(pack.temporary[i],lengths[i]);out[i]=pack.temporary[i];}
+        }
+        bank.rows=capacity.routes;bank.pages=pack.pages;
+        bank.bytes=uint32_t(std::min<UINT64>(UINT32_MAX,std::accumulate(std::begin(lengths),std::end(lengths),UINT64(0))));
+        if(cold){
+            auto view=[&](uint32_t slot,const auto& buffer,UINT64 count,uint32_t stride,UINT64 first=0){
+                bank.views[slot]=Srv(buffer.Get(),uint32_t(count),stride,bank.views[slot],first);
+            };
+            using G=ForestGeneration;
+            view(G::Routes,out[1],hashCapacity+1,16);view(G::Ranges,out[2],nr,40);
+            view(G::Meshlets,out[3],nc,16);view(G::Bounds,out[4],nc,16);
+            view(G::CameraBoxes,out[5],nr,16);view(G::Indices,out[6],ni,4);
+            view(G::Addresses,out[13],nr,8);
+            view(G::Vertices,pack.source,pages.VertexCount(),sizeof(Vertex));
+            for(auto i:{G::Triangles,G::Remap})view(i,pack.source,pages.IndexCount(),4,pages.SourceIndexOffset()/4);
+        }
+        for(auto& b:{pack.scratch,pack.clasVA,pack.blasVA,forestSelectRegistry,forestSelectInput,
+            forestSelectDispatch,forestSelectHash,forestSelectOutput,forestSelectScratch})uploads.push_back(b);
+        if(prior){uploads.push_back(prior->outputs[1]);uploads.push_back(prior->outputs[7]);}
+        list->SetComputeRootSignature(pack.root.Get());
+        const UINT64 t[]{address(forestSelectOutput),registryAddress,address(pack.catalog),
+            address(pack.source)+pages.SourceIndexOffset(),address(pack.templates),address(pageBuffer),
+            address(pack.clasVA),address(pack.blasVA)};
+        for(UINT i=0;i<8;++i)list->SetComputeRootShaderResourceView(i,t[i]);
+        for(UINT i=0;i<16;++i)list->SetComputeRootUnorderedAccessView(i+8,address(out[i]));
+        const UINT64 refs=address(out[12]);
+        const UINT constants[]{capacity.routes,UINT(hashCapacity-1),UINT(ncTable-1),UINT(nc),UINT(ni),
+            UINT(sizeof(Triangle)/4),work.backend==Mg2RayBackend::Nvapi?0u:8u,UINT(cold),
+            UINT(refs),UINT(refs>>32),pack.maxBase,0};
+        list->SetComputeRoot32BitConstants(24,12,constants,0);
+        const auto run=[&](int index,UINT64 n){
+            auto groups=UINT((n+63)/64);
+            dispatch(pack.pso[index].Get(),std::min(groups,65535u),(groups+65534)/65535);uav(list);
+        };
+        run(0,std::max(hashCapacity,ncTable));
+        const auto groups=UINT((nr+63)/64);
+        bank.graph=pack.graph.Run(list,std::min(groups,65535u),(groups+65534)/65535);
+        if(!bank.graph)run(1,nr);else uav(list);
+        run(2,hashCapacity);run(3,nr);
+        Transition(list,out[15].Get(),UavState,D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+        const auto byCluster=[&](int i){
+            list->SetPipelineState(pack.pso[i].Get());
+            list->ExecuteIndirect(dispatchIndirect.Get(),1,out[15].Get(),0,nullptr,0);uav(list);
+        };
+        byCluster(4);
+        Transition(list,out[10].Get(),UavState,read);
+        Transition(list,out[11].Get(),UavState,read);
+        Transition(list,out[0].Get(),UavState,read);
+        stamp(2);
+        ClusterBuffers clas{address(bank.clas),address(pack.scratch),{address(pack.clasVA),8},
+            {address(out[10]),sizeof(Triangle)},address(out[0])};
+        if(auto code=api.Record(list,0,clas)){forestStatus.buildCode=code;Fail("MG2 indirect CLAS");}
+        uav(list);stamp(3);
+        Transition(list,pack.clasVA.Get(),UavState,read);
+        Transition(list,out[0].Get(),read,UavState);
+        byCluster(5);
+        Transition(list,out[0].Get(),UavState,read);
+        Transition(list,out[12].Get(),UavState,read);
+        ClusterBuffers blas{address(bank.blas),address(pack.scratch),{address(pack.blasVA),8},
+            {address(out[11]),16},address(out[0])+4};
+        if(auto code=api.Record(list,1,blas)){forestStatus.buildCode=code;Fail("MG2 indirect BLAS");}
+        uav(list);stamp(4);
+        Transition(list,pack.blasVA.Get(),UavState,read);
+        Transition(list,out[0].Get(),read,UavState);
+        run(6,nr);
+        if(pack.telemetry)run(7,nr);
+        for(UINT i:{1u,2u,3u,4u,5u,6u,7u})Transition(list,out[i].Get(),UavState,ShaderRead);
+        Transition(list,out[13].Get(),UavState,ShaderRead|D3D12_RESOURCE_STATE_COPY_SOURCE);
+        stamp(5);
+        if(pack.telemetry){
+            if(!bank.readback)bank.readback=Host(104,D3D12_HEAP_TYPE_READBACK);
+            list->ResolveQueryData(forestBuildQueries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0,6,bank.readback.Get(),0);
+            Transition(list,out[0].Get(),UavState,D3D12_RESOURCE_STATE_COPY_SOURCE);
+            list->CopyBufferRegion(bank.readback.Get(),48,out[0].Get(),0,56);
+        }
+        bank.upload=work.registryUploadBytes+forestSelectCamera->GetDesc().Width;
+    };
+#if OASIS_MG2_PREVIEW
+    if(work.backend==Mg2RayBackend::DxrClusters){DxrClusterBatch api;build(api);}
+    else
+#endif
+    {NvapiClusterBatch api;build(api);}
+    if(pack.telemetry&&FAILED(forestBuildQueue.queue->GetClockCalibration(&bank.gpuOrigin,&bank.cpuOrigin)))bank.cpuOrigin=0;
+    bank.submitTick=QpcCounter();
     commands.Submit(forestBuildQueue);
-    WaitStartup(forestBuildQueue);
+    bank.fence=forestBuildQueue.Signal();bank.cold=false;
     work.registryUploadValid=true;work.registryDirty.clear();
     forestSelectPages=std::move(pageBuffer);forestSelectClusters=std::move(clusterBuffer);
     forestSelectStructural=std::move(structuralBuffer);forestSelectNodes=std::move(nodeBuffer);
-    void* mapped{};const D3D12_RANGE read{0,SIZE_T(outputBytes)},empty{};
-    Hr(forestSelectReadback->Map(0,&read,&mapped),"MG2 selection readback");
-    const auto* words=static_cast<const uint32_t*>(mapped);
-    const auto used=words[0];
-    if(used<Mg2SelectionCapacity::HeaderWords||used>output.size()||words[Mg2SelectionCapacity::FailureWord]){
-        forestSelectReadback->Unmap(0,&empty);Fail("MG2 selection compact size or overflow");
-    }
-    std::memcpy(output.data(),words,size_t(used)*sizeof(uint32_t));
-    forestSelectReadback->Unmap(0,&empty);
-}
-
-bool Graphics::Impl::UploadForestPages(const Mg2LodCut& cut,ForestPreparedGeneration& prepared,ForestGeneration& output,ForestBuildWork& work){
-    // Report DXGI pressure without refusing an otherwise valid cut.
-    // Actual D3D12/NVAPI allocation results govern construction.
-    work.result.buildRequiredBytes=work.result.buildAvailableBytes=0;
-    DXGI_QUERY_VIDEO_MEMORY_INFO memory{};
-    if(adapter&&SUCCEEDED(adapter->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&memory)))
-        work.result.buildAvailableBytes=GpuSubtract(memory.Budget,memory.CurrentUsage);
-    const auto allocation=[](UINT64 bytes){
-        return bytes?Align(bytes,UINT64(D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT)):UINT64(0);
-    };
-    UINT64 immutableAllocation=0;
-    const auto reportRequired=[&](UINT64 bytes){
-        work.result.buildRequiredBytes=bytes+immutableAllocation;
-    };
-    if(prepared.failure){
-        work.result.lastFailure=prepared.failure;
-        work.result.buildCode=0;
-        return false;
-    }
-    const auto make=[&](UINT64 bytes,D3D12_HEAP_TYPE type,D3D12_RESOURCE_STATES state,
-                        D3D12_RESOURCE_FLAGS flags=D3D12_RESOURCE_FLAG_NONE){
-        const auto begin=QpcCounter();
-        ComPtr<ID3D12Resource> resource;
-        const auto heap=Heap(type);
-        const auto desc=Buffer(std::max(UINT64(256),bytes),flags);
-        const auto result=device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,state,
-            nullptr,IID_PPV_ARGS(&resource));
-        work.allocationMs+=float(1000.*QpcSeconds(QpcCounter()-begin));
-        if(FAILED(result))return ComPtr<ID3D12Resource>{};
-        return resource;
-    };
-    const auto upload=[&](const void* data,size_t bytes){
-        auto source=make(bytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
-        const auto begin=QpcCounter();
-        const D3D12_RANGE none{};
-        void* memory{};
-        if(!source||FAILED(source->Map(0,&none,&memory)))return ComPtr<ID3D12Resource>{};
-        std::memcpy(memory,data,bytes);
-        source->Unmap(0,nullptr);
-        work.uploadMs+=float(1000.*QpcSeconds(QpcCounter()-begin));
-        return source;
-    };
-    const auto submit=[&]{
-        const auto begin=QpcCounter();
-        output.commands.Submit(forestBuildQueue);
-        output.fence=forestBuildQueue.Signal();
-        work.submitMs+=float(1000.*QpcSeconds(QpcCounter()-begin));
-    };
-    const auto& routes=prepared.routes;
-    output.routeBytes=uint32_t(routes.size()*sizeof(Mg2InstanceRoute));
-    output.variants=cut.variants;
-    const auto& compatible=prepared.compatible;
-    if(cut.clusters.empty()||compatible){
-        // Keep the raster and BLAS resources when only assignments change.
-        // TLAS updates follow the existing generation-change path.
-        const auto failRoute=[&](const char* reason){
-            work.result.lastFailure=reason;work.result.buildCode=0;return false;
-        };
-        if(!compatible)return failRoute("routes_geometrie_incompatible");
-        const UINT64 bytes=output.routeBytes;
-        reportRequired(allocation(bytes));
-        const auto geometry=make(bytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_COPY_DEST);
-        const auto source=upload(routes.data(),size_t(bytes));
-        if(!geometry||!source)return failRoute("allocation_routes");
-        CommandsInit(output.commands,D3D12_COMMAND_LIST_TYPE_DIRECT);
-        output.commands.Reset();
-        auto* list=output.commands.list.Get();
-        list->CopyBufferRegion(geometry.Get(),0,source.Get(),0,bytes);
-        Transition(list,geometry.Get(),D3D12_RESOURCE_STATE_COPY_DEST,ShaderRead);
-        output.geometryOwner=compatible->geometryOwner?compatible->geometryOwner:compatible;
-        output.views=compatible->views;
-        output.views[ForestGeneration::Routes]={};
-        output.viewRequests[ForestGeneration::Routes]={geometry.Get(),0,uint32_t(routes.size()),sizeof(Mg2InstanceRoute)};
-        output.resources.push_back(geometry);
-        output.staging.push_back(source);
-        output.backend=compatible->backend;
-        output.blasStart=compatible->blasStart;
-        output.blasCapacity=compatible->blasCapacity;
-        output.clasCapacity=compatible->clasCapacity;
-        output.pages=compatible->pages;
-        output.clusters=compatible->clusters;
-        output.rasterMeshlets=compatible->rasterMeshlets;
-        output.triangles=compatible->triangles;
-        output.bytes=compatible->bytes-compatible->routeBytes+output.routeBytes;
-        submit();
-        return true;
-    }
-    const auto& pack=prepared.pack;
-    const auto& layouts=prepared.layouts;
-    const auto& parts=prepared.parts;
-    const auto bounds=prepared.bounds,cameraBoxes=prepared.cameraBoxes;
-    const bool clustered=work.backend!=Mg2RayBackend::Standard;
-    if(pack.bytes.size()>UINT32_MAX){
-        work.result.lastFailure="limite_abi_octets_mg2";
-        work.result.buildCode=0;
-        return false;
-    }
-    if(!forestHierarchy)return false;
-    // One sparse buffer per hierarchy. Virtual extent follows the catalog;
-    // only selected 64 KiB pages are backed by DEFAULT heaps. No persistent
-    // geometry relocation, descriptor indirection or raster ABI change.
-    constexpr UINT64 TileBytes=Mg2Pages::SourceTileBytes;
-    static_assert(TileBytes==D3D12_TILED_RESOURCE_TILE_SIZE_IN_BYTES);
-    auto& pool=forestSourcePool;
-    const auto virtualBytes=forestHierarchy->SourceVirtualBytes();
-    if(!virtualBytes||prepared.sourceTiles.empty()||virtualBytes/TileBytes>UINT32_MAX){
-        work.result.lastFailure="a06_source_abi";return false;
-    }
-    if(!pool.resource){
-        D3D12_FEATURE_DATA_D3D12_OPTIONS options{};
-        if(FAILED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS,&options,sizeof(options)))||
-           options.TiledResourcesTier<D3D12_TILED_RESOURCES_TIER_2){
-            work.result.lastFailure="a06_tiled_resources_tier";return false;
-        }
-        const auto desc=Buffer(virtualBytes);
-        const auto result=device->CreateReservedResource(&desc,D3D12_RESOURCE_STATE_COMMON,
-            nullptr,IID_PPV_ARGS(&pool.resource));
-        if(FAILED(result)){work.result.lastFailure="allocation_source_sparse";work.result.buildCode=int(result);return false;}
-        UINT actualTiles=0;
-        device->GetResourceTiling(pool.resource.Get(),&actualTiles,nullptr,nullptr,nullptr,0,nullptr);
-        if(actualTiles!=virtualBytes/TileBytes){
-            pool.resource.Reset();work.result.lastFailure="a06_source_tile_layout";return false;
-        }
-    }
-    output.immutableGeometry=pool.resource;
-    output.immutableIndexOffset=forestHierarchy->SourceIndexOffset();
-    output.sourceUniqueClusters=prepared.sourceUniqueClusters;
-    output.sourceDemandBytes=UINT64(prepared.sourceTiles.size())*TileBytes;
-    const auto lookup=[&](uint32_t tile)->std::shared_ptr<ForestSourceBlock>{
-        auto it=pool.blocks.upper_bound(tile);
-        if(it==pool.blocks.begin())return {};
-        --it;
-        return it->second->ready&&uint64_t(tile)-it->first<it->second->count?it->second:nullptr;
-    };
-    const auto mapBlock=[&](const ForestSourceBlock& block,bool remove){
-        const D3D12_TILED_RESOURCE_COORDINATE coord{block.first,0,0,0};
-        const D3D12_TILE_REGION_SIZE region{block.count,FALSE,0,0,0};
-        const auto flag=remove?D3D12_TILE_RANGE_FLAG_NULL:D3D12_TILE_RANGE_FLAG_NONE;
-        const UINT offset=0,count=block.count;
-        forestBuildQueue.queue->UpdateTileMappings(pool.resource.Get(),1,&coord,&region,
-            remove?nullptr:block.heap.Get(),1,&flag,remove?nullptr:&offset,&count,D3D12_TILE_MAPPING_FLAG_NONE);
-    };
-    std::vector<uint32_t> missingTiles;
-    std::set<uint32_t> heldBlocks;
-    for(const auto tile:prepared.sourceTiles){
-        auto existing=lookup(tile);
-        if(!existing){missingTiles.push_back(tile);continue;}
-        if(heldBlocks.insert(existing->first).second)output.sourceBlocks.push_back(std::move(existing));
-    }
-    // Retire only blocks no current, warm or in-flight generation owns.
-    // Unmap on the producer queue and wait there before releasing the heaps.
-    std::vector<std::shared_ptr<ForestSourceBlock>> released;
-    for(auto it=pool.blocks.begin();it!=pool.blocks.end();){
-        if(it->second.use_count()!=1){++it;continue;}
-        released.push_back(it->second);
-        it=pool.blocks.erase(it);
-    }
-    if(!released.empty()){
-        for(const auto& old:released){mapBlock(*old,true);output.sourceEvictedBytes+=UINT64(old->count)*TileBytes;}
-        WaitStartup(forestBuildQueue);
-        released.clear();
-        if(adapter&&SUCCEEDED(adapter->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&memory)))
-            work.result.buildAvailableBytes=GpuSubtract(memory.Budget,memory.CurrentUsage);
-    }
-    immutableAllocation=UINT64(missingTiles.size())*TileBytes;
-    reportRequired(allocation(pack.bytes.size()));
-    if(!missingTiles.empty()){
-        const auto staging=make(immutableAllocation,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
-        void* mapped{};const D3D12_RANGE none{};
-        if(!staging||FAILED(staging->Map(0,&none,&mapped))||!mapped){
-            work.result.lastFailure="allocation_source_tiles_upload";return false;
-        }
-        const auto uploadBegin=QpcCounter();
-        for(size_t i=0;i<missingTiles.size();++i)
-            forestHierarchy->PackSourceTile(UINT64(missingTiles[i])*TileBytes,
-                std::span<std::byte>(static_cast<std::byte*>(mapped)+i*TileBytes,size_t(TileBytes)));
-        staging->Unmap(0,nullptr);
-        work.uploadMs+=float(1000.*QpcSeconds(QpcCounter()-uploadBegin));
-        // Batch contiguous tiles into small independently reclaimable heaps.
-        // This is allocation granularity, never a residency or detail quota.
-        constexpr size_t TilesPerHeap=16;
-        std::vector<std::shared_ptr<ForestSourceBlock>> added;
-        for(size_t i=0;i<missingTiles.size();){
-            size_t end=i+1;
-            while(end<missingTiles.size()&&end-i<TilesPerHeap&&missingTiles[end]==missingTiles[end-1]+1u)++end;
-            auto b=std::make_shared<ForestSourceBlock>();
-            b->first=missingTiles[i];b->count=uint32_t(end-i);
-            D3D12_HEAP_DESC heap{};
-            heap.SizeInBytes=UINT64(b->count)*TileBytes;
-            heap.Properties=Heap(D3D12_HEAP_TYPE_DEFAULT);
-            heap.Alignment=D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
-            heap.Flags=D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
-            const auto begin=QpcCounter();
-            const auto hr=device->CreateHeap(&heap,IID_PPV_ARGS(&b->heap));
-            work.allocationMs+=float(1000.*QpcSeconds(QpcCounter()-begin));
-            if(FAILED(hr)){work.result.lastFailure="allocation_source_tile_heap";work.result.buildCode=int(hr);return false;}
-            added.push_back(std::move(b));i=end;
-        }
-        // Buffers support simultaneous disjoint reads/writes. Use implicit
-        // COMMON -> COPY_DEST promotion on this separate submission and
-        // buffer decay back to COMMON before the acceleration build reads.
-        // Render queues only access tiles owned by a published generation.
-        Commands uploadCommands;
-        CommandsInit(uploadCommands,D3D12_COMMAND_LIST_TYPE_DIRECT);uploadCommands.Reset();
-        UINT64 cursor=0;
-        for(const auto& b:added){
-            const UINT64 bytes=UINT64(b->count)*TileBytes;
-            uploadCommands.list->CopyBufferRegion(pool.resource.Get(),UINT64(b->first)*TileBytes,
-                staging.Get(),cursor,bytes);
-            cursor+=bytes;
-        }
-        // Prepare ownership before mapping; no allocation of backing heaps
-        // or vector storage after submission until the fence has completed.
-        output.sourceBlocks.reserve(output.sourceBlocks.size()+added.size());
-        std::map<uint32_t,std::shared_ptr<ForestSourceBlock>> newNodes;
-        for(const auto& b:added)newNodes.emplace(b->first,b);
-        uploadCommands.Close();
-        // Transfer preallocated map nodes before mapping so the pool owns
-        // every heap even if submission/validation subsequently throws.
-        pool.blocks.merge(newNodes);
-        if(!newNodes.empty()){work.result.lastFailure="a06_source_overlap";return false;}
-        for(const auto& b:added)mapBlock(*b,false);
-        uploadCommands.Execute(forestBuildQueue);
-        WaitStartup(forestBuildQueue);
-        Hr(device->GetDeviceRemovedReason(),"MG2 source tiles");
-        for(const auto& b:added){
-            b->ready=true;
-            output.sourceBlocks.push_back(b);
-        }
-        output.geometryUploadBytes=immutableAllocation;
-    }
-    for(const auto& [first,b]:pool.blocks)output.sourceResidentBytes+=UINT64(b->count)*TileBytes;
-    reportRequired(allocation(pack.bytes.size()));
-    const auto geometry=make(pack.bytes.size(),D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_COPY_DEST);
-    const auto source=upload(pack.bytes.data(),pack.bytes.size());
-    if(!geometry||!source){
-        work.result.lastFailure="allocation_geometrie";
-        work.result.buildCode=0;
-        return false;
-    }
-    const auto vertexAddress=output.immutableGeometry->GetGPUVirtualAddress();
-    const auto indexAddress=geometry->GetGPUVirtualAddress()+layouts[ForestGeneration::Indices].offset;
-
-    CommandsInit(output.commands,D3D12_COMMAND_LIST_TYPE_DIRECT);
-    output.commands.Reset();
-    auto* list=output.commands.list.Get();
-    list->CopyBufferRegion(geometry.Get(),0,source.Get(),0,pack.bytes.size());
-    Transition(list,geometry.Get(),D3D12_RESOURCE_STATE_COPY_DEST,ShaderRead);
-    output.resources.push_back(geometry);
-    output.staging.push_back(source);
-
-    ComPtr<ID3D12Resource> addresses;
-    const auto fail=[&](const char* reason,int code=0){
-        work.result.lastFailure=reason;
-        work.result.buildCode=code;
-        return false;
-    };
-    const UINT64 addressBytes=clustered?prepared.newBlasParts.size()*sizeof(UINT64):0u;
-    if(forestBuildQueries){
-        output.buildReadback=make(3u*sizeof(UINT64),
-            D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
-        if(!output.buildReadback)return fail("lecture_differee");
-    }
-    if(forestBuildQueries)list->EndQuery(forestBuildQueries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0u);
-    if(clustered){
-        output.blasEntries=std::move(prepared.blasEntries);
-        output.newBlasParts=std::move(prepared.newBlasParts);
-        output.addressCount=uint32_t(output.newBlasParts.size());
-        const UINT64 tableBytes=UINT64(parts.size())*sizeof(UINT64);
-        reportRequired(allocation(pack.bytes.size())+allocation(tableBytes));
-        addresses=make(tableBytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_COPY_DEST);
-        if(!addresses)return fail("allocation_adresses_blas");
-        // Reused variants copy the original GPU-generated address directly.
-        for(size_t p=0;p<parts.size();){
-            if(!output.blasEntries[p]){++p;continue;}
-            const auto& slot=output.blasEntries[p]->slot;
-            if(!slot)return fail("slot_blas_reutilise");
-            size_t end=p+1;
-            while(end<parts.size()&&output.blasEntries[end]&&
-                output.blasEntries[end]->slot.buffer.Get()==slot.buffer.Get()&&
-                output.blasEntries[end]->slot.offset==slot.offset+UINT64(end-p)*sizeof(UINT64))++end;
-            list->CopyBufferRegion(addresses.Get(),UINT64(p)*sizeof(UINT64),
-                slot.buffer.Get(),slot.offset,UINT64(end-p)*sizeof(UINT64));
-            p=end;
-        }
-        const auto localAddress=vertexAddress+output.immutableIndexOffset;
-        const auto build=[&]<class Api>(Api& api){
-            auto limits=prepared.limits;
-            // Both CLAS creation and BLAS assembly must opt in, including
-            // assemblies made entirely from already resident OMM CLAS.
-            limits.omm=!foliageOmms.empty();
-            const auto& initial=prepared.initial;
-            const auto& missing=prepared.missing;
-            output.clasReferencesBuiltParts=limits.totalClasCount;
-            output.clasCache=std::move(prepared.clasCache);
-            output.newClasKeys=std::move(prepared.newClasKeys);
-            std::vector<uint32_t> ommIndices;
-            std::vector<UINT64> ommOffsets(prepared.newClusters.size(),UINT64_MAX);
-            for(size_t i=0;i<prepared.newClusters.size();++i){
-                const auto& cluster=prepared.newClusters[i];
-                const auto* omm=FindFoliageOmm(cluster.mesh);
-                if(!omm)continue;
-                if(cluster.opaque||omm->material!=cluster.material||
-                   uint64_t(cluster.firstIndex)+cluster.indexCount>cut.indices.size()||
-                   uint64_t(cluster.firstVertex)+cluster.vertexCount>cut.vertices.size()||
-                   cluster.indexCount%3u)return fail("omm_identite_clas");
-                ommOffsets[i]=UINT64(ommIndices.size())*sizeof(uint32_t);
-                for(uint32_t p=0;p<cluster.indexCount;p+=3){
-                    const auto index=cluster.firstIndex+p;
-                    const auto a=cut.indices[index],b=cut.indices[index+1],c=cut.indices[index+2];
-                    if(a>=cluster.vertexCount||b>=cluster.vertexCount||c>=cluster.vertexCount)
-                        return fail("omm_indices_clas");
-                    ommIndices.push_back(omm->Index(cut.vertices[cluster.firstVertex+a],
-                        cut.vertices[cluster.firstVertex+b],cut.vertices[cluster.firstVertex+c]));
-                }
-                ++work.result.ommClasClusters;
-                work.result.ommClasTriangles+=cluster.indexCount/3u;
-            }
-            ComPtr<ID3D12Resource> ommIndexBuffer;
-            if(!ommIndices.empty()){
-                ommIndexBuffer=upload(ommIndices.data(),ommIndices.size()*sizeof(uint32_t));
-                if(!ommIndexBuffer)return fail("allocation_indices_omm");
-                output.staging.push_back(ommIndexBuffer);
-            }
-            std::vector<typename Api::Triangle> clusterArgs;
-            clusterArgs.reserve(prepared.newClusters.size());
-            for(size_t i=0;i<prepared.newClusters.size();++i){
-                const auto& cluster=prepared.newClusters[i];
-                auto args=Api::TriangleArgs(cluster,output.newClasKeys[i].second,
-                    vertexAddress+UINT64(cluster.sourceFirstVertex)*sizeof(Vertex),
-                    localAddress+UINT64(cluster.sourceFirstIndex)*sizeof(uint32_t));
-                if(ommOffsets[i]!=UINT64_MAX){
-                    const auto& omm=*FindFoliageOmm(cluster.mesh);
-                    Api::AttachOmm(args,omm.nativeArray->GetGPUVirtualAddress(),
-                        omm.nvapiArray?omm.nvapiArray->GetGPUVirtualAddress():0u,
-                        ommIndexBuffer->GetGPUVirtualAddress()+ommOffsets[i]);
-                }
-                clusterArgs.push_back(args);
-            }
-            std::array<ClusterRequirements,2> sizes{};
-            if(const auto code=api.Prepare(device.Get(),list,limits,sizes);code)
-                return fail("taille_clas_blas",code);
-            const auto scratchBytes=std::max(sizes[0].scratch,sizes[1].scratch);
-            if((limits.clusters&&!sizes[0].result)||!sizes[1].result)return fail("taille_clas_blas_nulle");
-            const UINT64 fullBytes=UINT64(initial.size())*sizeof(UINT64);
-            const UINT64 newBytes=UINT64(limits.clusters)*sizeof(UINT64);
-            const UINT64 required=allocation(pack.bytes.size())+allocation(sizes[0].result)+
-                allocation(sizes[1].result)+allocation(scratchBytes)+allocation(fullBytes)+
-                allocation(newBytes)+allocation(addressBytes)+allocation(tableBytes)+
-                allocation(UINT64(ommIndices.size())*sizeof(uint32_t));
-            reportRequired(required);
-            const auto alloc=[&](UINT64 bytes,D3D12_RESOURCE_STATES state){
-                return make(bytes,D3D12_HEAP_TYPE_DEFAULT,state,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-            };
-            const auto clasAddresses=make(fullBytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_COPY_DEST);
-            const auto newBlasAddresses=alloc(addressBytes,UavState);
-            const auto blas=alloc(sizes[1].result,AsState);
-            const auto scratch=alloc(scratchBytes,UavState);
-            if(!clasAddresses||!newBlasAddresses||!blas||!scratch)return fail("allocation_clas_blas");
-            for(size_t i=0;i<initial.size();){
-                const auto& slot=initial[i];
-                if(!slot){++i;continue;}
-                size_t end=i+1;
-                while(end<initial.size()&&initial[end].buffer.Get()==slot.buffer.Get()&&
-                    initial[end].offset==slot.offset+UINT64(end-i)*sizeof(UINT64))++end;
-                list->CopyBufferRegion(clasAddresses.Get(),UINT64(i)*sizeof(UINT64),
-                    slot.buffer.Get(),slot.offset,UINT64(end-i)*sizeof(UINT64));
-                i=end;
-            }
-            const auto clasAddressBase=clasAddresses->GetGPUVirtualAddress();
-            const auto scratchAddress=scratch->GetGPUVirtualAddress();
-            if(limits.clusters){
-                const auto clas=alloc(sizes[0].result,AsState);
-                const auto newAddresses=alloc(newBytes,UavState);
-                const auto clusterArgBuffer=upload(clusterArgs.data(),clusterArgs.size()*sizeof(clusterArgs.front()));
-                if(!clas||!newAddresses||!clusterArgBuffer)return fail("allocation_clas_incremental");
-                const ClusterBuffers clasBuffers{clas->GetGPUVirtualAddress(),scratchAddress,
-                    {newAddresses->GetGPUVirtualAddress(),sizeof(UINT64)},
-                    {clusterArgBuffer->GetGPUVirtualAddress(),sizeof(clusterArgs.front())}};
-                if(const auto code=api.Record(list,0u,clasBuffers);code)return fail("commande_clas",code);
-                FinishUav(list,clas.Get());FinishUav(list,scratch.Get());
-                Transition(list,newAddresses.Get(),UavState,D3D12_RESOURCE_STATE_COPY_SOURCE);
-                for(size_t i=0;i<missing.size();){
-                    if(missing[i]==Invalid){++i;continue;}
-                    size_t end=i+1;
-                    while(end<missing.size()&&missing[end]==missing[i]+uint32_t(end-i))++end;
-                    list->CopyBufferRegion(clasAddresses.Get(),UINT64(i)*sizeof(UINT64),
-                        newAddresses.Get(),UINT64(missing[i])*sizeof(UINT64),UINT64(end-i)*sizeof(UINT64));
-                    i=end;
-                }
-                for(size_t i=0;i<output.newClasKeys.size();++i)
-                    output.clasCache.emplace(output.newClasKeys[i],
-                        ForestClasEntry{{newAddresses,UINT64(i)*sizeof(UINT64)},clas});
-                output.staging.insert(output.staging.end(),{newAddresses,clusterArgBuffer});
-            }
-            Transition(list,clasAddresses.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-            std::vector<typename Api::Blas> blasArgs;
-            blasArgs.reserve(output.newBlasParts.size());
-            UINT64 cursor=0;
-            size_t blasSlot=0;
-            for(const auto p:output.newBlasParts){
-                const auto& part=parts[p];
-                blasArgs.push_back(Api::BlasArgs(part.count,clasAddressBase+cursor*sizeof(UINT64)));
-                cursor+=part.count;
-                auto entry=std::make_shared<ForestBlasEntry>();
-                entry->storage=blas;
-                entry->slot={newBlasAddresses,UINT64(blasSlot++)*sizeof(UINT64)};
-                std::unordered_map<ID3D12Resource*,bool> seen;
-                entry->clusterAddresses.reserve(part.count);
-                for(uint32_t i=part.first;i<part.first+part.count;++i){
-                    const auto& key=prepared.clasKeys[i];
-                    const auto& cluster=output.clasCache.at(key);
-                    if(seen.emplace(cluster.storage.Get(),true).second)entry->dependencies.push_back(cluster.storage);
-                    entry->clusterAddresses.emplace_back(key,cluster);
-                }
-                output.blasEntries[p]=std::move(entry);
-            }
-            if(cursor!=initial.size())return fail("identite_blas_incremental");
-            const auto blasArgBuffer=upload(blasArgs.data(),blasArgs.size()*sizeof(blasArgs.front()));
-            if(!blasArgBuffer)return fail("arguments_clas_blas");
-            const ClusterBuffers blasBuffers{blas->GetGPUVirtualAddress(),scratchAddress,
-                {newBlasAddresses->GetGPUVirtualAddress(),sizeof(UINT64)},{blasArgBuffer->GetGPUVirtualAddress(),sizeof(blasArgs.front())}};
-            if(forestBuildQueries)list->EndQuery(forestBuildQueries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,1u);
-            if(const auto code=api.Record(list,1u,blasBuffers);code)return fail("commande_blas_cluster",code);
-            FinishUav(list,blas.Get());
-            Transition(list,newBlasAddresses.Get(),UavState,D3D12_RESOURCE_STATE_COPY_SOURCE);
-            // Scatter only the new addresses into their current variant slots.
-            for(size_t i=0;i<output.newBlasParts.size();){
-                size_t end=i+1;
-                while(end<output.newBlasParts.size()&&output.newBlasParts[end]==output.newBlasParts[i]+end-i)++end;
-                list->CopyBufferRegion(addresses.Get(),UINT64(output.newBlasParts[i])*sizeof(UINT64),
-                    newBlasAddresses.Get(),UINT64(i)*sizeof(UINT64),UINT64(end-i)*sizeof(UINT64));
-                i=end;
-            }
-            output.staging.insert(output.staging.end(),{clasAddresses,scratch,blasArgBuffer,newBlasAddresses});
-            return true;
-        };
-        if(!output.newBlasParts.empty()){
-#if OASIS_MG2_PREVIEW
-            if(work.backend==Mg2RayBackend::DxrClusters){
-                DxrClusterBatch api;
-                if(!build(api))return false;
-            }else
-#endif
-            {
-                NvapiClusterBatch api;
-                if(!build(api))return false;
-            }
-        }else if(forestBuildQueries)list->EndQuery(forestBuildQueries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,1u);
-        Transition(list,addresses.Get(),D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    }else{
-        std::vector<D3D12_RAYTRACING_GEOMETRY_DESC> inputs(parts.size());
-        std::vector<D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC> operations(parts.size());
-        std::vector<UINT64> offsets;
-        UINT64 resultBytes=0,scratchBytes=0;
-        for(size_t i=0;i<parts.size();++i){
-            const auto& part=parts[i];
-            auto& mesh=inputs[i];
-            mesh.Type=D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
-            if(part.material>=work.opaqueMaterials.size())return fail("materiau_blas_standard");
-            mesh.Flags=work.opaqueMaterials[part.material]?
-                D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE:D3D12_RAYTRACING_GEOMETRY_FLAG_NONE;
-            mesh.Triangles.VertexBuffer={vertexAddress,sizeof(Vertex)};
-            mesh.Triangles.VertexCount=forestHierarchy->VertexCount();
-            mesh.Triangles.VertexFormat=DXGI_FORMAT_R32G32B32_FLOAT;
-            mesh.Triangles.IndexBuffer=indexAddress+UINT64(part.firstIndex)*sizeof(uint32_t);
-            mesh.Triangles.IndexCount=part.indexCount;
-            mesh.Triangles.IndexFormat=DXGI_FORMAT_R32_UINT;
-            auto& input=operations[i].Inputs;
-            input.Type=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
-            input.DescsLayout=D3D12_ELEMENTS_LAYOUT_ARRAY;
-            input.Flags=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
-            input.NumDescs=1;
-            input.pGeometryDescs=&mesh;
-            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
-            device->GetRaytracingAccelerationStructurePrebuildInfo(&input,&info);
-            if(!info.ResultDataMaxSizeInBytes)return fail("taille_blas_standard");
-            offsets.push_back(resultBytes);
-            resultBytes+=Align(info.ResultDataMaxSizeInBytes,UINT64(D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT));
-            scratchBytes=std::max(scratchBytes,info.ScratchDataSizeInBytes);
-        }
-        reportRequired(allocation(pack.bytes.size())+allocation(resultBytes)+allocation(scratchBytes));
-        const auto result=make(resultBytes,D3D12_HEAP_TYPE_DEFAULT,AsState,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-        const auto scratch=make(scratchBytes,D3D12_HEAP_TYPE_DEFAULT,UavState,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-        if(!result||!scratch)return fail("allocation_blas_standard");
-        for(auto& offset:offsets)offset+=result->GetGPUVirtualAddress();
-        output.blasAddresses=offsets;
-        output.blasStart=result->GetGPUVirtualAddress();
-        addresses=upload(offsets.data(),offsets.size()*sizeof(UINT64));
-        if(!addresses)return fail("arguments_blas_standard");
-        if(forestBuildQueries)list->EndQuery(forestBuildQueries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,1u);
-        for(size_t i=0;i<operations.size();++i){
-            auto& op=operations[i];
-            op.DestAccelerationStructureData=offsets[i];
-            op.ScratchAccelerationStructureData=scratch->GetGPUVirtualAddress();
-            list->BuildRaytracingAccelerationStructure(&op,0,nullptr);
-            if(i+1u<operations.size()){
-                FinishUav(list,scratch.Get());
-                // Bound each independent standard-DXR producer packet.
-                // Waiting is confined to this worker, never the render
-                // thread; the complete generation still publishes once.
-                constexpr size_t BuildsPerPacket=32u;
-                if((i+1u)%BuildsPerPacket==0u){
-                    FinishUav(list,result.Get());
-                    submit();
-                    WaitStartup(forestBuildQueue);
-                    Hr(device->GetDeviceRemovedReason(),"MG2 standard BLAS packet");
-                    output.commands.Reset();
-                    list=output.commands.list.Get();
-                }
-            }
-        }
-        FinishUav(list,result.Get());
-        output.blasCapacity=resultBytes;
-        output.resources.push_back(result);
-        output.staging.push_back(scratch);
-    }
-    if(forestBuildQueries){
-        list->EndQuery(forestBuildQueries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,2u);
-        list->ResolveQueryData(forestBuildQueries.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0u,3u,
-            output.buildReadback.Get(),0u);
-    }
-    output.backend=work.backend;
-    output.resources.push_back(addresses);
-    for(uint32_t i=0;i<layouts.size();++i){
-        if(i==ForestGeneration::Vertices||i==ForestGeneration::Triangles)continue;
-        const auto& view=layouts[i];
-        output.viewRequests[i]={geometry.Get(),view.offset/view.stride,view.count,view.stride};
-    }
-    output.viewRequests[ForestGeneration::Vertices]={output.immutableGeometry.Get(),0,forestHierarchy->VertexCount(),sizeof(Vertex)};
-    output.viewRequests[ForestGeneration::Addresses]={addresses.Get(),0,uint32_t(parts.size()),sizeof(UINT64)};
-    // Keep descriptor ABI; MG2 remap is no longer read. Both slots refer
-    // to the same sparse source index stream used by CLAS.
-    output.viewRequests[ForestGeneration::Triangles]={output.immutableGeometry.Get(),
-        output.immutableIndexOffset/sizeof(uint32_t),forestHierarchy->IndexCount(),sizeof(uint32_t)};
-    output.viewRequests[ForestGeneration::Remap]=output.viewRequests[ForestGeneration::Triangles];
-    output.viewRequests[ForestGeneration::Bounds]={geometry.Get(),bounds.offset/bounds.stride,bounds.count,bounds.stride};
-    output.viewRequests[ForestGeneration::CameraBoxes]={geometry.Get(),cameraBoxes.offset/cameraBoxes.stride,cameraBoxes.count,cameraBoxes.stride};
-    output.pages=uint32_t(cut.pages);
-    output.clusters=uint32_t(cut.clusters.size());
-    output.rasterMeshlets=layouts[ForestGeneration::Meshlets].count;
-    output.triangles=prepared.triangleCount;
-    output.bytes=uint32_t(pack.bytes.size());
-    submit();
-    return true;
 }
 }

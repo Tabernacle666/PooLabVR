@@ -50,7 +50,7 @@ Mg2Worktop::Layout FitWorktop(const Mg2Worktop& worktop,const Mount& mount,float
 }
 bool In(float x,float z,Rect r){return x>=r.left&&x<r.right&&z>=r.front&&z<r.back;}
 bool LiftLanding(const Definition& definition,unsigned bank,int level){
-    if(!Serves(bank,level,definition.floors))return false;
+    if((definition.urban&&level<0)||!Serves(bank,level,definition.floors))return false;
     const auto r=Shafts[bank];
     const auto bands=GlyphBands(definition,level);
     return std::any_of(bands.begin(),bands.end(),[&](Rect band){
@@ -185,6 +185,12 @@ BuildingSession::BuildingSession(const std::filesystem::path& profile,std::files
     }
     for(auto& sector:initial)sectors_.push_back(std::make_shared<Sector>(std::move(sector)));
 }
+BuildingSession::BuildingSession(Buildings::Definition generated)
+    :definition_(std::move(generated)),plan_(Generate(definition_)){
+    std::vector<Sector> initial;
+    BuildLevels(definition_,plan_,-1,definition_.floors,initial,sources_);
+    for(auto& sector:initial)sectors_.push_back(std::make_shared<Sector>(std::move(sector)));
+}
 XMFLOAT3 BuildingSession::CanonicalScene(Point p)const{
     const auto o=definition_.origin;
     return Add({o.x,o.y,o.z},Scale({p.x*definition_.xScale,p.y,p.z},OasisSceneUnitsPerMeter));
@@ -293,7 +299,7 @@ WorldObject BuildingSession::Visual(const Part& part,int level)const{
     o.current=PlacePose(o.current);o.previous=PlacePose(o.previous);
     return o;
 }
-void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t carpetNormal,const Mg2Worktop* worktop,const Mg2ArchitecturalPalette* pbr,bool mg2Review){
+void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t carpetNormal,const Mg2Worktop* worktop,const Mg2ArchitecturalPalette* pbr,bool mg2Review,const BuildingSession* shared){
     resident_.clear();
     canonicalDecorPoses_.clear();
     dormantParts_.clear();
@@ -331,6 +337,14 @@ void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t car
     roomDecorGeometryRevision_=0;
     worktops_.clear();
     worktopViewer_.reset();
+    if(shared){
+        // All street recipes reference the existing canonical mesh/material
+        // palette, including photographed surfaces and glass. No new renderer.
+        mesh_=shared->mesh_;paneMesh_=shared->paneMesh_;
+        materials_=shared->materials_;fixtureMaterials_=shared->fixtureMaterials_;
+        paneMaterials_=shared->paneMaterials_;
+        interiorCeramicFloorMaterial_=shared->interiorCeramicFloorMaterial_;
+    }else{
     mesh_=AppendBuildingBox(scene);
     paneMesh_=AppendBuildingBox(scene,true);
     for(size_t i=0;i<materials_.size();++i){
@@ -449,9 +463,10 @@ void BuildingSession::Install(SceneData& scene,WorldRegistry& world,uint32_t car
     interiorCeramicFloorMaterial_=uint32_t(scene.materials.size());
     scene.materials.push_back(interiorCeramicFloor);
     scene.materialNames.emplace_back("OASIS ceramique sols interieurs");
+    }
     for(const auto& sector:sectors_){
         // Relief Ultra captures see the complete structural model at startup.
-        for(const auto& room:sector->rooms)residentRooms_.insert(room.id);
+        if(!definition_.urban)for(const auto& room:sector->rooms)residentRooms_.insert(room.id);
         const auto* initial=sector.get();
         Publish(world,std::span(&initial,1));
     }
@@ -2131,7 +2146,7 @@ XMFLOAT3 BuildingSession::Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapse
 Buildings::Target BuildingSession::Locate(XMFLOAT3 head){
     auto p=Local(head);
     if(!In(p.x,p.z,{0,0,definition_.width,definition_.depth})||
-       p.y<definition_.Elevation(-1)||p.y>=definition_.height+.1f)return {};
+       p.y<definition_.Elevation(definition_.urban?0:-1)||p.y>=definition_.height+.1f)return {};
     int floor=std::clamp(int(std::floor(p.y*definition_.floors/definition_.height)),-1,definition_.floors-1);
     const auto bands=GlyphBands(definition_,floor);
     if(std::none_of(bands.begin(),bands.end(),[&](Rect band){return In(p.x,p.z,band);}))return {};

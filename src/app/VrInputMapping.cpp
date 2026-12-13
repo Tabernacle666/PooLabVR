@@ -203,6 +203,35 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
         if(continuous){
             auto travel=aboard?shuttle_->Advance(elapsed,solarPassage_,lastSolarRaw_):
                 Locomotion(input,*raw,solarPassage_.TrackingToFrame(*raw),turn);
+            static const bool measureWalk=[]{
+                char value[4]{};
+                return GetEnvironmentVariableA("OASIS_MG2_WALK",value,4)==1&&value[0]=='1';
+            }();
+            if(measureWalk&&betaPostureEnabled_&&!aboard&&buildingGravity_&&mg2WalkTime_<45.){
+                // Trace commands in focused walking time. Retain the real HMD,
+                // collisions and gravity. A head turn must not change the route.
+                const double t=mg2WalkTime_,end=std::min(45.,t+elapsed);
+                if(t<5.){
+                    auto dir=TransformDirection({0,0,1},Matrix(*raw)*solarPassage_.TrackingToFrame(*raw));
+                    dir.y=0;
+                    if(Length(dir)>.001f)mg2Direction_=Unit(dir);
+                }
+                const auto distance=[](double s){
+                    return (std::clamp(s-5.,0.,30.)+std::clamp(s-40.,0.,5.))*(5./3.6);
+                };
+                const auto delta=float(distance(end)-distance(t));
+                travel.meters.x=delta*mg2Direction_.x;travel.meters.z=delta*mg2Direction_.z;
+                mg2WalkTime_=end;
+                const int stage=end<5.?0:end<35.?1:end<40.?2:end<45.?3:4;
+                if(stage!=mg2WalkStage_){
+                    const char* phases[]{"orient","walk","stop","resume","free"};
+                    const auto pos=solarPassage_.LocalHead();
+                    char line[224];
+                    std::snprintf(line,sizeof(line),"mg2_walk phase=%s elapsed=%.4f commanded=%.4f pos=%.3f,%.3f,%.3f\r\n",
+                        phases[stage],end,distance(end),pos.x,pos.y,pos.z);
+                    DiagnosticLine(line);mg2WalkStage_=stage;
+                }
+            }
             if(lodTour_&&!aboard){
                 // Only the horizontal command is scripted. All tracking,
                 // rotation, gravity and collision use the normal V03 path.

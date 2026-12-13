@@ -292,47 +292,34 @@ namespace OASIS {
             return lease->second.first+index;
         };
         if(forestChanged&&!f.forestRayReset){
-            std::vector<ForestGeneration::RayChange> fallback;
-            std::span<const ForestGeneration::RayChange> changes;
-            const auto previous=f.forestTlas?f.forestTlas->serial:0u;
-            if(f.forestRaster&&f.forestRaster->rayChangeBase==previous)
-                changes=f.forestRaster->rayChanges;
-            else{
-                // A frame slot can skip a publication. Compare its actual
-                // retained generation, not a guessed one-generation delta.
-                ForestGeneration::DiffRayRoutes(f.forestTlas.get(),f.forestRaster.get(),fallback);
-                changes=fallback;
-            }
-            const auto statics=sceneCache.StaticInstances();
-            for(const auto& change:changes){
-                ++forestStatus.traceForestRayCompared;
-                const auto& route=change.key;
-                uint32_t slot=Invalid;
-                if(route[2]&Mg2ResidentKeyBit)slot=residentSlot(route);
-                else if(route[0]<worldCount){
-                    const auto i=route[0];
-                    const auto& object=i<statics.size()?statics[i]:f.objects[i-statics.size()];
-                    if(object.id==route[1]&&object.mesh==route[2]&&
-                       !(object.flags&(NoRayTracing|DeformedObject|AlphaBlendObject)))
-                        slot=i<staticCount?firstStatic+i:firstMoving+i-staticCount;
+            // The scene registry owns identity, the GPU owns the variant.
+            // Include removed routes so their native BLAS is restored.
+            const auto dirty=[&](const auto& snapshot){
+                if(!snapshot||!snapshot->identities)return;
+                for(const auto& route:*snapshot->identities){
+                    ++forestStatus.traceForestRayCompared;
+                    auto slot=residentSlot(route);
+                    if(!(route[2]&Mg2ResidentKeyBit)&&route[0]<staticCount)
+                        slot=firstStatic+route[0];
+                    if(slot!=Invalid)addForestDirty(slot,partitionedTlas&&f.tlasBuilt&&
+                        f.forestRaster&&f.forestTlas&&f.forestRaster->identities==f.forestTlas->identities);
                 }
-                if(slot!=Invalid)addForestDirty(slot,partitionedTlas&&f.tlasBuilt&&change.addressOnly);
+            };
+            dirty(f.forestRaster);
+            if(!f.forestRaster||!f.forestTlas||f.forestRaster->identities!=f.forestTlas->identities)
+                dirty(f.forestTlas);
+        }
+        if(forestChanged&&mg2Diagnostic&&f.forestRaster&&f.forestRaster->readback){
+            const auto& g=*f.forestRaster;
+            for(uint32_t row=0;row<g.rows;++row){
+                const auto slot=residentSlot(g.identities->at(row));
+                if(slot==Invalid)continue;
+                result.forestProofSlot=slot;
+                result.forestProofAddressBuffer=g.outputs[13].Get();
+                result.forestProofAddressOffset=(UINT64(g.rows)+row)*sizeof(UINT64);
+                break;
             }
         }
-        if(forestChanged&&mg2Diagnostic&&f.forestRaster&&f.forestRaster->backend!=Mg2RayBackend::Standard)
-            for(const auto& route:f.forestRaster->instanceRoutes){
-                const auto slot=residentSlot(route);
-                if(slot!=Invalid){
-                    const auto& owner=f.forestRaster->geometryOwner?*f.forestRaster->geometryOwner:*f.forestRaster;
-                    if(route[3]>=owner.blasEntries.size()||!owner.blasEntries[route[3]])continue;
-                    const auto& address=owner.blasEntries[route[3]]->slot;
-                    if(!address)continue;
-                    result.forestProofSlot=slot;
-                    result.forestProofAddressBuffer=address.buffer.Get();
-                    result.forestProofAddressOffset=address.offset;
-                    break;
-                }
-            }
         rayPublicationScratch.clear();rayPublicationRanges.clear();
         rayPublicationScratch.reserve(meshDomain->Bindings().size());
         rayPublicationRanges.reserve(meshDomain->Bindings().size());

@@ -5,6 +5,7 @@
 #include "Assets.h"
 #include "VehicleInteraction.h"
 #include "VehicleStreetContact.h"
+#include "VehicleGrassWheel.h"
 #include "VehicleRiderCamera.h"
 #include "VehiclePilotLamp.h"
 #include "VehicleLampOptics.h"
@@ -17,6 +18,7 @@ namespace OASIS::VehicleLab {
 namespace ATC = OASIS::BigRed85;
 
 class BigRedSession final : private ATC::RigSink {
+    uint32_t grassRelocation_{};
     const std::vector<SceneNode>& rest_;
     std::vector<SceneNode> poses_;
     std::unordered_map<std::string_view,uint32_t> names_;
@@ -332,12 +334,21 @@ public:
     bool Running() const {return rider_.Running();}
     bool HandLampActive() const {return handLamp_;}
     XMFLOAT3 SeatPosition() const {return TransformPoint({0.f,1.32f,-.26f},Contact().Rotation(float(vehicle_.yaw))*XMMatrixTranslation(float(vehicle_.x),Contact().height,float(vehicle_.z)));}
+    std::array<GrassWheel,3> GrassWheels()const{
+        const auto support=Contact();
+        const auto root=support.Rotation(float(vehicle_.yaw))*XMMatrixTranslation(float(vehicle_.x),support.height,float(vehicle_.z));
+        const auto heading=TransformDirection({0.f,0.f,vehicle_.speed<0.?-1.f:1.f},root);
+        return {{ {TransformPoint({0.f,0.f,.6085f},root),.10f,true,heading,grassRelocation_},
+                   {TransformPoint({-.42f,0.f,-.6285f},root),.15f,true,heading,grassRelocation_},
+                   {TransformPoint({.42f,0.f,-.6285f},root),.15f,true,heading,grassRelocation_} }};
+    }
     void IdleInteraction(const FrameInput& frame){
         const auto& a=StandardVrActions();
         rider_.Update(frame.focused,false,frame.Analog(a.grab,0),frame.Analog(a.grab,1),false,frame.targetDisplayTime);
         previousTime_=0;
     }
     void Relocate(float x,float z) {
+        ++grassRelocation_;
         vehicle_.x=x; vehicle_.z=z;
         camera_.Park(x,z,0.f);
         Apply({},0.,0.,vehicle_.gear);

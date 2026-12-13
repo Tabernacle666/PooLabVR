@@ -75,10 +75,8 @@ class TreeClimbing {
                 [](const Forest::Instance& plant,uint64_t key){return plant.id<key;});
             if(it==instances.end()||it->id!=id||it->species>=scene_->canopy.assemblies.size()||it->scale<=0.f)return {};
             const auto a=it->species;
-            const float yaw=.5f*it->yaw;
             return Tree{&scene_->canopy.assemblies[a],a,it->id,
-                {{it->x,population->groundY,it->z},{0.f,std::sin(yaw),0.f,std::cos(yaw)}},
-                it->scale,bounds_[a]*it->scale};
+                Forest::ContinentalPose(*population,*it),it->scale,bounds_[a]*it->scale};
         }
         const auto* plant=world_->FindCanopyPlant(id);
         if(!plant||plant->assembly>=scene_->canopy.assemblies.size())return {};

@@ -9,6 +9,10 @@
 namespace OASIS::Forest {
 namespace {
 void Check(bool condition,const char* why){if(!condition)throw std::runtime_error(why);}
+uint32_t PartitionAxis(float value,float origin,double span,uint32_t side){
+    const double normalized=std::clamp((double(value)-double(origin))/span,0.0,1.0);
+    return std::min(side-1u,uint32_t(normalized*double(side)));
+}
 }
 Cuts BuildCuts(const Catalog& catalog,const Residency& residency){
     Check(catalog.modelCount>0&&catalog.modelCount<=ModelSlots,"forest model demand ABI");
@@ -19,10 +23,10 @@ Cuts BuildCuts(const Catalog& catalog,const Residency& residency){
         auto& sp=result.models[species];sp.first=uint32_t(result.variants.size());
         uint32_t depth=0;bool found=false;
         float lo[3]{1e30f,1e30f,1e30f},hi[3]{-1e30f,-1e30f,-1e30f};
-        for(const auto& geo:catalog.geometry)if(geo.species==species){
+        for(const auto& geo:catalog.geometry)if(geo.species==species&&geo.pad[1]==0){
             found=true;
             for(int d=0;d<3;++d){lo[d]=std::min(lo[d],geo.center[d]-geo.radius);hi[d]=std::max(hi[d],geo.center[d]+geo.radius);}
-            for(uint32_t g=geo.firstGroup;g<geo.firstGroup+geo.groupCount;++g){depth=std::max(depth,catalog.groups[g].depth);sp.groups.push_back(g);}
+            if(geo.pad[1]==0)for(uint32_t g=geo.firstGroup;g<geo.firstGroup+geo.groupCount;++g){depth=std::max(depth,catalog.groups[g].depth);sp.groups.push_back(g);}
         }
         if(!found)Check(false,"BLAS species geometry missing");
         float radius2=0;
@@ -33,7 +37,7 @@ Cuts BuildCuts(const Catalog& catalog,const Residency& residency){
         // Coarse to fine; remove identical cuts.
         for(int level=int(depth)+1;level>=0;--level){
             Variant v;v.species=species;v.level=uint32_t(level);
-            for(const auto& geo:catalog.geometry)if(geo.species==species){
+            for(const auto& geo:catalog.geometry)if(geo.species==species&&geo.pad[1]==0){
                 for(uint32_t g=geo.firstGroup;g<geo.firstGroup+geo.groupCount;++g){
                     const auto& group=catalog.groups[g];
                     if(group.depth<uint32_t(level)&&group.error!=std::numeric_limits<float>::max())continue;
@@ -103,45 +107,6 @@ std::vector<std::array<uint32_t,4>> Cuts::Metadata()const{
     }
     return words;
 }
-std::vector<uint32_t> RefreshMergedCuts(const Catalog& catalog,Cuts& cuts,const Residency& residency,std::span<const uint32_t> hitCut){
-    Check(hitCut.size()==catalog.groups.size(),"forest hit cut size");
-    std::vector<uint32_t> changed;
-    const auto& table=residency.Table();
-    auto open=[&](uint32_t g){return table[g].Loaded()&&hitCut[g]!=0u;};
-    for(const auto& sp:cuts.models){
-        if(sp.mergedIndex==Invalid)continue;
-        auto& v=cuts.variants[sp.mergedIndex];
-        std::vector<uint32_t> cut,used;float error=0.f;
-        for(auto g:sp.groups){
-            if(!open(g))continue;
-            const auto& group=catalog.groups[g];bool included=false;
-            for(uint32_t j=0;j<group.clusterCount;++j){
-                uint32_t id=group.firstCluster+j;const auto& c=catalog.clusters[id];
-                if(c.refinedGroup!=Invalid){
-                    if(open(c.refinedGroup))continue;
-                    error=std::max(error,catalog.groups[c.refinedGroup].error);
-                }
-                cut.push_back(id);included=true;
-            }
-            if(included)used.push_back(g);
-        }
-        Check(!cut.empty(),"Merged BLAS empty resident DAG cut");
-        if(v.clusters==cut)continue;
-        v.clusters=std::move(cut);v.groups=std::move(used);v.error=error;
-        changed.push_back(sp.mergedIndex);
-    }
-    return changed;
-}
-
-void MarkBlasRequests(const Cuts& cuts,std::span<uint32_t> requests,std::span<const uint32_t> demand){
-    Check(demand.size()>=cuts.models.size(),"forest BLAS demand size");
-    for(uint32_t model=0;model<cuts.models.size();++model){
-        const auto& sp=cuts.models[model];if(!demand[model])continue;
-        const uint32_t desired=demand[model]-1;
-        Check(desired>=sp.first&&desired<sp.first+sp.count,"forest BLAS GPU demand");
-        for(uint32_t i=sp.first;i<=desired;++i)for(auto g:cuts.variants[i].groups)requests[g]=1;
-    }
-}
 std::vector<uint32_t> BuildHitLinks(const Catalog& catalog){
     std::vector<std::vector<uint32_t>> parents(catalog.groups.size());
     for(uint32_t g=0;g<catalog.groups.size();++g){
@@ -160,21 +125,16 @@ std::vector<uint32_t> BuildHitLinks(const Catalog& catalog){
     }
     return links;
 }
-HitFeedback ApplyFeedback(const Cuts& cuts,Residency& residency,std::span<const uint32_t> speciesDemand,
-    std::span<const uint32_t> groupDemand,std::span<const uint32_t> hits,std::vector<uint32_t>& hitCut){
-    Check(groupDemand.size()==residency.Table().size()&&hits.size()==groupDemand.size(),"forest GPU feedback range");
-    std::vector<uint32_t> requests(groupDemand.begin(),groupDemand.end());
-    MarkBlasRequests(cuts,requests,speciesDemand);
-    HitFeedback feedback;
-    for(size_t g=0;g<requests.size();++g){
-        feedback.hitGroups+=(hits[g]&2u)!=0;feedback.eligibleGroups+=(hits[g]&1u)!=0;
-        requests[g]&=hits[g]&1u;
-    }
-    residency.CompleteDemand(requests);
-    feedback.cutChanged=hitCut!=requests;
-    hitCut=requests;
-    residency.Advance(requests);
-    return feedback;
+uint32_t PartitionedPopulation::SortedIndex(const Instance& source) const {
+    if(!gridSide)return Invalid;
+    const auto x=PartitionAxis(source.x,gridMinX,gridSpanX,gridSide);
+    const auto z=PartitionAxis(source.z,gridMinZ,gridSpanZ,gridSide);
+    const auto p=gridToPartition[z*gridSide+x];
+    if(p==Invalid)return Invalid;
+    const auto& range=partitions[p].range;
+    const auto first=instances.begin()+range[0],last=first+range[1];
+    const auto found=std::lower_bound(first,last,source.id,[](const Instance& i,uint32_t id){return i.id<id;});
+    return found!=last&&found->id==source.id?uint32_t(found-instances.begin()):Invalid;
 }
 PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,uint32_t maxPartitions){
     PartitionedPopulation out;out.instances=source.instances;out.groundY=source.groundY;out.fernBakedDensity=source.fernBakedDensity;
@@ -198,10 +158,10 @@ PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,
     }
     const double spanX=std::max(1.0,double(maxX)-double(minX));
     const double spanZ=std::max(1.0,double(maxZ)-double(minZ));
-    const auto axis=[&](float value,float origin,double span){
-        const double normalized=std::clamp((double(value)-double(origin))/span,0.0,1.0);
-        return std::min(side-1u,uint32_t(normalized*double(side)));
-    };
+    Check(uint64_t(side)*side<=uint64_t(PartitionMask)+1u,"forest packed partition range");
+    out.gridSide=side;out.gridMinX=minX;out.gridMinZ=minZ;
+    out.gridSpanX=spanX;out.gridSpanZ=spanZ;
+    const auto axis=[&](float value,float origin,double span){return PartitionAxis(value,origin,span,side);};
     std::vector<uint32_t> counts(size_t(side)*side),remap(counts.size(),Invalid);
     for(auto& i:out.instances){
         const uint32_t x=axis(i.x,minX,spanX),z=axis(i.z,minZ,spanZ);
@@ -228,6 +188,7 @@ PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,
         const float high[3]{x+ex,source.groundY+b.hi[1]*sy+.02f,z+ez};
         for(int d=0;d<3;++d){p.lo[d]=std::min(p.lo[d],low[d]);p.hi[d]=std::max(p.hi[d],high[d]);}
     }
+    out.gridToPartition=std::move(remap);
     for(const auto& p:out.partitions)out.blocks+=(p.range[1]+1023u)/1024u;
     Check(out.blocks&&uint64_t(out.blocks)*8u<=uint64_t(65535)*65535,"forest indirect dispatch capacity");
     return out;

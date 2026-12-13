@@ -252,17 +252,14 @@ public:
                 if(!Forest::ContinentalFruitVisible(plant,density_))continue;
                 const auto type=plant.species-continentalFruitBase_;
                 if(type>=3u)Fail("Continental fruit contact model");
-                const float halfYaw=.5f*plant.yaw;
-                const Pose pose{{plant.x,continental_->groundY,plant.z},{0.f,std::sin(halfYaw),0.f,std::cos(halfYaw)}};
+                const Pose pose=Forest::ContinentalPose(*continental_,plant);
                 for(const auto point:fruitContact_[type])visit(Transform(Scale(point,plant.scale),pose));
             }
             return;
         }
         if(!fruit_&&continental_){
             for(const auto& tree:ContinentalPlants(c)){
-                const float halfYaw=.5f*tree.yaw;
-                const Pose pose{{tree.x,continental_->groundY,tree.z},
-                    {0.f,std::sin(halfYaw),0.f,std::cos(halfYaw)}};
+                const Pose pose=Forest::ContinentalPose(*continental_,tree);
                 for(const auto point:trees_[ContinentalSpecies(tree)].barkContact)
                     visit(Transform(Scale(point,tree.scale),pose));
             }

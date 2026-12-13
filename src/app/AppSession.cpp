@@ -20,7 +20,9 @@
 #include "TerrBench.h"
 #include "ForestPopulation.h"
 #include "Hydrography.h"
+#include "UrbanGeometry.h"
 #include "BetaVehicleManager.h"
+#include "VehicleGrassContact.h"
 #include "OfficePcRuntime.h"
 #include "BetaResidentLamp.h"
 #include "BetaMugGun.h"
@@ -131,7 +133,46 @@ namespace {
         ReleaseSRWLockExclusive(&rtxJournalLock);
     }
 }
+namespace {
+    // Bounded RAM-only journal in free play. No file I/O on the frame path.
+    // The studio launcher supplies a local path. Offline sessions can omit it.
+    struct Mg2Journal {
+        SRWLOCK lock=SRWLOCK_INIT;
+        std::array<char,16u*1024u*1024u> data{};
+        size_t used{};
+        std::atomic<uint32_t> lost{};
+        void Append(const char* text) noexcept {
+            if(!TryAcquireSRWLockExclusive(&lock)){++lost;return;}
+            const auto bytes=std::strlen(text);
+            if(bytes<=data.size()-used){std::memcpy(data.data()+used,text,bytes);used+=bytes;}
+            else ++lost;
+            ReleaseSRWLockExclusive(&lock);
+        }
+        void Save() noexcept {
+            wchar_t path[32768]{};
+            const DWORD n=GetEnvironmentVariableW(L"OASIS_MG2_LOG",path,DWORD(std::size(path)));
+            if(!n||n>=std::size(path)||!used)return;
+            HANDLE file=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+            if(file==INVALID_HANDLE_VALUE)return;
+            DWORD ignored=0;WriteFile(file,data.data(),DWORD(used),&ignored,nullptr);
+            char footer[80];const auto bytes=std::snprintf(footer,sizeof(footer),"mg2_journal lost=%u\r\n",lost.load());
+            if(bytes>0)WriteFile(file,footer,DWORD(bytes),&ignored,nullptr);
+            CloseHandle(file);
+        }
+        void Flush() noexcept {
+            if(!TryAcquireSRWLockExclusive(&lock))return;
+            Save();
+            ReleaseSRWLockExclusive(&lock);
+        }
+    };
+    Mg2Journal mg2Log;
+}
 void DiagnosticLine(const char* text) noexcept {
+    if(std::strncmp(text,"mg2_",4)==0){
+        mg2Log.Append(text);
+        if(std::strncmp(text,"mg2_admission ",14)==0)mg2Log.Flush();
+        if(diagnosticLogPath.empty())return;
+    }
     if(diagnosticLogPath.empty()){
         // BETA freeplay normally has no journal. Preserve only BASALT evidence
         // in a local, opt-in launcher path; do not enable full session tracing.
@@ -164,6 +205,7 @@ void DiagnosticLine(const char* text) noexcept {
     DWORD written=0;WriteFile(file,text,DWORD(std::strlen(text)),&written,nullptr);CloseHandle(file);
 }
 bool FlushDiagnostic() noexcept {
+    mg2Log.Flush();
     // Preserve the original diagnostic before the optional timeline.
     if(!bufferLoopLog||diagnosticLogPath.empty())return true;
     // Called after render.join(), or on forced termination. Never wait for a stalled writer.
@@ -2235,7 +2277,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                  RenderContributions contributions,bool logo,NavigationContinuity& navigation,
                  DiagnosticCapture& diagnostic,bool automatedDlss,
                  bool solarCalibration,bool shuttleCalibration,uint32_t passageOwner,OrbitProfile& profile,MaterialProfiles& materialProfiles,
-                 const ShuttleAssets* shuttleAssets,BuildingCampus* building,bool buildingLoop,bool buildingPilot,TerrBenchFlora* terrFlora){
+                 const ShuttleAssets* shuttleAssets,BuildingCampus* building,bool buildingLoop,bool buildingPilot,TerrBenchFlora* terrFlora,
+                 UrbanLayout* urban,const VisualHydrography* hydro){
     StandardVrInput mappings;
     ShuttlePilot shuttle;
     shuttle.SetMaterialProfiles(materialProfiles);
@@ -2343,10 +2386,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         terrFlora->ConfigureFreeplay(atmosphere);
         contributions=terrFlora->BindFreeplay(contributions,atmosphere);
         if(!mg2Review)terrFlora->PrepareContinentalUnderstory(scene,atmosphere);
-        std::optional<VisualHydrography> hydro;
-        if(!mg2Review)hydro.emplace(InstallVisualHydrography(scene,*building));
+        if(!mg2Review&&(!urban||!hydro))Fail("BETA urban settlement not installed");
         scene.forestPopulation=std::make_shared<Forest::Population>(
-            Forest::BuildPopulation(scene,*building,atmosphere,hydro?&*hydro:nullptr));
+            Forest::BuildPopulation(scene,*building,atmosphere,hydro));
         terrFlora->BindContinental(*scene.forestPopulation);
         if(!mg2Review)mappings.BindClimbing(scene,world);
         shuttle.SetFlightWeather(atmosphere.center.y,Weather::EffectiveIntensity(atmosphere.weatherIntensity,0.),atmosphere.weatherRain,0.);
@@ -2368,10 +2410,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         orbit.BindBike(vehicles->BikeSettings());
         contributions=vehicles->Bind(contributions);
     }
+    std::optional<VehicleGrassContact> vehicleGrass;
+    if(vehicles&&scene.forestPopulation)vehicleGrass.emplace(scene.forestPopulation);
     std::optional<BetaMugGun> mugGun;
     std::optional<BetaResidentLamp> streetLamp;
     if(betaMode&&!mg2Review){
-        streetLamp.emplace(scene,world,*building);
+        streetLamp.emplace(scene,world,*building,urban->lamps);
         contributions=streetLamp->Bind(contributions);
         mugGun.emplace(scene,world);
     }
@@ -2839,7 +2883,22 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const bool groundVehicle=vehicles&&frame.input.controlContext==ControlContext::GroundVehicle;
         const bool officePc=frame.input.controlContext==ControlContext::OfficePc;
         const bool climbing=mappings.ClimbingOwnsFrame();
-        if(vehicles)vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated);
+        if(vehicles){
+            vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated);
+            if(vehicleGrass&&!exitInitiated){
+                const unsigned mode=orbit.TireMarkMode();graphics.SetTireMarkMode(mode);
+                if(mode==unsigned(Forest::Grass::TrailMode::Off))vehicleGrass->ClearMarks();
+                else{
+                    // Also discard deduplication bits for a tile recycled by a
+                    // previous frame or by a live ON -> AUTO transition.
+                    if(mode==unsigned(Forest::Grass::TrailMode::Auto))vehicleGrass->PruneMarks();
+                    vehicleGrass->Tick(building->Territory(),vehicles->GrassWheelContacts(),
+                        [&](uint32_t id,uint16_t tuft,uint8_t direction){return graphics.CrushContinentalTuft(id,tuft,direction);},
+                        [&](uint32_t id){graphics.TouchContinentalGrass(id);});
+                    if(mode==unsigned(Forest::Grass::TrailMode::Auto))vehicleGrass->PruneMarks();
+                }
+            }
+        }
         if(fixedDiagnosticFraming&&!(shuttleCalibration&&aboard))
             ApplyOasisDiagnosticControllers(frame.input,actions,sphereDiagnostic);
         if(sunTest||prismTest||chokepointTest)ApplyOasisDiagnosticControllers(frame.input,actions,true);
@@ -3652,6 +3711,8 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         std::optional<Mg2Worktop> worktop;
         std::optional<Mg2ArchitecturalPalette> pbr;
         std::optional<TerrBenchFlora> terrFlora;
+        std::optional<UrbanLayout> urban;
+        std::optional<VisualHydrography> hydro;
         if(building){
             world=WorldRegistry{};
             if(mg2Catalog){
@@ -3711,7 +3772,20 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 catch(const std::exception& e){const auto line=std::string("PC01 asset error: ")+e.what()+"\r\n";DiagnosticLine(line.c_str());}
             }
             building->Install(*campusScene,world,mg2Review?nullptr:(worktop?&*worktop:nullptr),pbr?&*pbr:nullptr,mg2Review);
-            if(betaMode&&!mg2Review)building->InstallGhostAssets(*campusScene);
+            if(betaMode&&!mg2Review){
+                building->InstallGhostAssets(*campusScene);
+                if(!desktop){
+                    urban.emplace(*building);urban->BindGround();
+                    hydro.emplace(InstallVisualHydrography(*campusScene,*building,&*urban));
+                    UrbanGeometry::Install(*campusScene,world,*urban);
+                    // Publish the real architectural recipes before the existing
+                    // MG2 architectural aggregate pass, not on a parallel route.
+                    for(const auto& b:urban->buildings){
+                        building->AddUrbanBuilding(*campusScene,world,b.recipe,b.origin,b.yaw);
+                        MarkDiagnosticStartupProgress();
+                    }
+                }
+            }
             if(mg2Catalog&&LaunchSessionMode()==SessionMode::Chokepoint)
                 for(const auto& letter:building->Letters())letter->WriteLeanInventory(*mg2Catalog);
             MarkDiagnosticStartupProgress();
@@ -3797,7 +3871,8 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                   pair?WorldContributions(world,false,true):contributions,logo,navigation,diagnostic,
                   automatedDlss,solarCalibration,shuttleCalibration,
                   passageOwner,orbitProfile,materialProfiles,
-                  shuttleAssets?&*shuttleAssets:nullptr,building?&*building:nullptr,buildingLoop,buildingPilot,terrFlora?&*terrFlora:nullptr);
+                  shuttleAssets?&*shuttleAssets:nullptr,building?&*building:nullptr,buildingLoop,buildingPilot,terrFlora?&*terrFlora:nullptr,
+                  urban?&*urban:nullptr,hydro?&*hydro:nullptr);
         if(result!=LoopResult::SwitchOutput)break;
         desktop=!desktop;diagnostic.ResetPending();
     }

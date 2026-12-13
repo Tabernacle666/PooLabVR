@@ -331,7 +331,7 @@ float Halton(uint32_t index,uint32_t base){
             }
             f.forestRayProofPending=false;
         }
-        const bool sampleForest=prismProfile!=6u&&scenePassTiming&&(f.forestRaster||prismSceneMask!=0u)&&!tileBatchDispatch.empty()&&frameNumber%72u==0;
+        const bool sampleForest=forestPack.telemetry&&prismProfile!=6u&&scenePassTiming&&(f.forestRaster||prismSceneMask!=0u)&&!tileBatchDispatch.empty()&&frameNumber%72u==0;
         if(sampleForest&&!f.forestDrawReadback)f.forestDrawReadback=Host(sizeof(residentSample),D3D12_HEAP_TYPE_READBACK);
         EnsureStreamControl(f,uint32_t(meshDomain->Bindings().size()));uint32_t frameSlot=uint32_t(&f-frames.data());auto pendingStatic=sceneCache.Pending(frameSlot);const bool copyStatic=coreSceneWork&&!pendingStatic.empty();
         const bool allowDxr=diagnosticDxrEnabled;
@@ -1858,6 +1858,7 @@ float Halton(uint32_t index,uint32_t base){
                     const auto& forestPipelines=atmosphere.barkSpom>.5f?continentalRaySpomPSO:continentalRayPSO;
                     l->SetPipelineState(forestPipelines[solarSamplesActive?1:0].Get());
                     l->DrawInstanced(3,1,0,0);
+                    continentalForest->RecordConsumption(l,f.continentalWork);
                     D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;l->ResourceBarrier(1,&b);
                 }
             });
@@ -2375,7 +2376,7 @@ float Halton(uint32_t index,uint32_t base){
                     if(shadingRateImage)l->RSSetShadingRateImage(nullptr);
                     if(drawContinental){
                         l->RSSetShadingRate(D3D12_SHADING_RATE_1X1,nullptr);
-                        // Resolve/read back the original hit feedback only.
+                        // Resolve hits on GPU. Only optional diagnostics leave the queue.
                         // No second fullscreen draw and no depth equality replay.
                         continentalForest->FinishFrame(l,f.continentalWork);
                         Bind(l,f,true);l->SetGraphicsRoot32BitConstants(1,4,params,0);
@@ -3741,7 +3742,7 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
         renderingState.dxrQueries=passPlan.rayQueries;
         renderingState.dxrTlasWork=passPlan.rayWork;
         renderingState.dxrDynamicBlasWork=passPlan.rayQueries&&!f.blasWork.Empty();
-        renderingState.dxrForestBuildPending=forestSelection.requested||forestBuild.requested||bool(forestPending);
+        renderingState.dxrForestBuildPending=forestBuildQueue.serial>forestPublished;
         renderingState.dxrRaySlots=f.rayInstanceCount;
         renderingState.dxrProbeDispatches=roomProbe.dispatchCount;
         renderingState.ptlasActive=passPlan.rayQueries&&f.tlasPartitioned;
@@ -3775,6 +3776,20 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
         outputFrame.cameraTiles=uint32_t(tileBatchDispatch.size());
         outputFrame.cameraInstances=0;
         for(const auto& range:residentBatches.cameraRanges)outputFrame.cameraInstances+=range.count;
+        if(f.forestRaster&&!f.forestRaster->readback&&frameNumber%72==0){
+            char line[160];
+            std::snprintf(line,sizeof(line),"mg2_progress scene=campus completed=%llu submitted=%s diagnosticBytes=0 requiredReadback=0\r\n",
+                f.forestRaster->fence,f.forestRaster->graph?"graph":"compute");
+            DiagnosticLine(line);
+        }
+        if(f.forestRaster&&f.forestRaster->readback){
+            char line[208];
+            std::snprintf(line,sizeof(line),"mg2_use frame=%llu generation=%llu views=%u dxr=%u poseToSubmitMs=%.3f\r\n",
+                static_cast<unsigned long long>(frameNumber),f.forestRaster->fence,xr.viewCount,
+                unsigned(passPlan.rayQueries&&f.forestTlas==f.forestRaster),
+                1000.*QpcSeconds(QpcCounter()-f.forestRaster->request));
+            DiagnosticLine(line);
+        }
         outputFrame.forestPages=f.forestRaster?f.forestRaster->pages:0u;
         outputFrame.forestClusters=f.forestRaster?f.forestRaster->clusters:0u;
         outputFrame.forestTriangles=f.forestRaster?f.forestRaster->triangles:0u;

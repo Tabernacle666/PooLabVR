@@ -5,7 +5,7 @@
 static const uint Invalid=0xffffffffu;
 struct Geometry {uint4 a,b;float4 sphere,color;float alphaCutoff;uint alphaMask;uint2 pad;};
 struct Node {float4 sphere;float error;uint group,firstChild,escape;};
-struct Instance {float4 transform;uint4 data;};
+#include "forest_pose.hlsli"
 static const uint ModelSlots=32;
 static const uint TreeModels=8;
 static const uint GrassModel=14;
@@ -23,6 +23,9 @@ StructuredBuffer<Node> nodes : register(t1);
 StructuredBuffer<Instance> instances : register(t2);
 StructuredBuffer<uint4> blasCache : register(t3);
 StructuredBuffer<uint> dispatchShape : register(t4);
+StructuredBuffer<uint4> grassOverrides : register(t5);
+StructuredBuffer<uint> grassAffected : register(t6);
+StructuredBuffer<uint> refinement:register(t7);
 RWStructuredBuffer<Partition> partitions : register(u0);
 RWStructuredBuffer<uint4> activeBlocks : register(u1);
 RWStructuredBuffer<uint> dispatchArgs : register(u2);
@@ -30,15 +33,11 @@ RWStructuredBuffer<uint> status : register(u3); // refs, overflow, partitions, i
 RWStructuredBuffer<uint> instanceBlas : register(u4);
 RWStructuredBuffer<uint> groupDemand : register(u5);
 RWStructuredBuffer<uint> speciesDemand : register(u6);
+RWStructuredBuffer<uint> grassDemand : register(u7);
 
-float3 instanceScale(Instance i){
-    return float3(i.transform.z,i.data.x==GrassModel?asfloat(i.data.w):i.transform.z,i.transform.z);
-}
-float maxScale(Instance i){float3 s=instanceScale(i);return max(s.x,s.y);}
+float maxScale(Instance i){float3 s=ForestScale(i);return max(s.x,s.y);}
 float3 worldPosition(Instance i,float3 p){
-    p*=instanceScale(i);
-    float c=cos(i.transform.w),s=sin(i.transform.w);
-    return float3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z)+float3(i.transform.x,params.y,i.transform.y);
+    return ForestRotate(i,p*ForestScale(i))+float3(i.transform.x,params.y,i.transform.y);
 }
 float4 worldSphere(Instance i,float4 sphere){return float4(worldPosition(i,sphere.xyz),sphere.w*maxScale(i));}
 [numthreads(128,1,1)]
@@ -72,7 +71,7 @@ void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
     bool entered=(visible&~p.range.w)!=0;
     bool aged=ptlas.w-p.range.z>=64;
     partitions[id].range.w=visible;
-    if(params.w==0&&p.state.x==0&&!aged&&!crossing&&!entered)return;
+    if(params.w==0&&refinement[1]==0&&p.state.x==0&&!aged&&!crossing&&!entered)return;
     partitions[id].range.z=ptlas.w;
     [unroll] for(uint m=0;m<ModelSlots;++m)partitions[id].demand[m]=0;
     partitions[id].state=0;
@@ -103,15 +102,30 @@ bool Refine(Instance i,float4 sphere,float error){
     float b=e*eyes[1].w/max(length(w.xyz-eyes[1].xyz)-w.w,.04);
     return max(a,b)>params.x;
 }
-void RequestMerged(Instance i,uint model){
+bool GrassGroupAffected(uint g,uint affectedBase){
+    if(affectedBase==Invalid||g<ptlas.y)return false;
+    uint k=g-ptlas.y;
+    if(k>=asuint(flora.y))return false;
+    return (grassAffected[affectedBase+1u+k/32u]&(1u<<(k%32u)))!=0u;
+}
+void RequestMerged(Instance i,uint model,float poseEnvelope,uint affectedBase){
     for(uint g=0;g<counts.y;++g){
         Geometry geo=geos[g];if(geo.a.x!=model)continue;
         uint node=geo.b.x,end=node+geo.b.z;
         while(node<end){
             Node n=nodes[node];
-            if(!Refine(i,n.sphere,n.error)){node=n.escape;continue;}
+            // Triangle inequality: if each original/deformed surface point
+            // moves at most D, the source approximation error increases by
+            // no more than 2D. Only affected DAG branches need this bound.
+            bool affected=n.group==Invalid?affectedBase!=Invalid:GrassGroupAffected(n.group,affectedBase);
+            float extra=affected?2.0*poseEnvelope:0.0;
+            if(affected)n.sphere.w+=poseEnvelope;
+            if(!Refine(i,n.sphere,n.error+extra)){node=n.escape;continue;}
             if(n.group==Invalid){node=n.firstChild;continue;}
-            InterlockedOr(groupDemand[n.group],1u);node=n.escape;
+            // Positive float bit patterns are ordered. Low bit remains the
+            // normal demand flag consumed by the existing feedback path.
+            InterlockedMax(groupDemand[n.group],asuint(extra)|1u);
+            node=n.escape;
         }
     }
 }
@@ -131,11 +145,38 @@ void ClassifyBlas(uint id,Instance i){
             instanceBlas[id]=range.x|0x80000000u;return;
         }
     }
+    uint4 state=0;if(model==GrassModel)state=grassOverrides[id];
+    const bool edited=state.z!=0u;
+    uint affectedBase=Invalid;float poseEnvelope=0.0;
+    if(edited){affectedBase=(state.z-1u)*asuint(flora.x);poseEnvelope=asfloat(grassAffected[affectedBase]);sphere.w+=poseEnvelope;}
     float4 w=worldSphere(i,sphere);
     float p0=eyes[0].w/max(length(w.xyz-eyes[0].xyz)-w.w,.04);
     float p1=eyes[1].w/max(length(w.xyz-eyes[1].xyz)-w.w,.04);
     float scale=max(p0,p1)*maxScale(i);
     uint chosen=range.x,desired=range.x+range.y-1,offset=counts.w*2;
+    if(model==GrassModel){
+        if(edited){
+            // Conservative pose-aware error for the discrete cut; merged
+            // refinement below localizes the correction to affected groups.
+            for(uint v=range.x;v<range.x+range.y;++v){
+                float e=asfloat(blasCache[offset+v].x);
+                if(e>0.0)e+=2.0*poseEnvelope;
+                if(e*scale<=params.x){desired=v;break;}
+            }
+            if(desired==range.x+range.y-1&&range.z!=Invalid){
+                desired=range.z;
+                RequestMerged(i,model,poseEnvelope,affectedBase);
+            }else InterlockedMax(localDemand[model],desired+1);
+            grassDemand[state.z-1]=desired;
+            instanceBlas[id]=range.x;
+            InterlockedAdd(localRefs,state.w);
+            // A distant coarsest cut follows the normal aged/entered/
+            // crossing partition policy; do not keep the entire trail hot.
+            if(desired==range.z||(desired!=range.x&&partitions[ForestPartitionId(i)].range.w!=0u))
+                InterlockedAdd(localUnstable,1);
+            return;
+        }
+    }
     for(uint v=range.x;v<range.x+range.y;++v){
         uint4 variant=blasCache[offset+v];
         if(variant.y!=0)chosen=v;
@@ -143,8 +184,8 @@ void ClassifyBlas(uint id,Instance i){
     }
     bool merged=desired==range.x+range.y-1&&range.z!=Invalid;
     if(merged){
-        if(blasCache[offset+range.z].y!=0)chosen=range.z;
-        RequestMerged(i,model);
+        chosen=range.z; // assembled before this submission builds PTLAS
+        RequestMerged(i,model,0.0,Invalid);
     }else{
         InterlockedMax(localDemand[model],desired+1);
         if(chosen!=desired&&range.z!=Invalid&&blasCache[offset+range.z].y!=0&&

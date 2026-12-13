@@ -110,6 +110,11 @@ try {
     $cacheStarted = $cache.Started
     $managedCache = $cache.Managed
     New-Item -ItemType Directory -Force -Path (Join-Path $repo '.oasis-local') | Out-Null
+    $env:OASIS_MG2_LOG = Join-Path $repo '.oasis-local\mg2-latest.log'
+    if ($Mode -eq 'beta') {
+        Set-Content -LiteralPath $env:OASIS_MG2_LOG -Encoding UTF8 -Value "mg2_launch revision=$checkoutRevision"
+        Write-Host "[MG2] $env:OASIS_MG2_LOG"
+    }
     if ($Mode -in @('target','beta')) {
         # Free play: no diagnostic directory, automatic capture or session commit.
         if ($Mode -eq 'beta' -and !$Mg2Review) {
@@ -124,13 +129,18 @@ try {
             $env:OASIS_ROCKSTAR_GLB = $drums.Model
             $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp
             $env:OASIS_LAMP_GLB = $lamp.Model
+            $walk = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle sidewalk
+            $shelter = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle shelter
+            $env:OASIS_SIDEWALK_MODEL = $walk.Model
+            $env:OASIS_SIDEWALK_CORNER = $walk.ExteriorCorner
+            $env:OASIS_SHELTER_MODEL = $shelter.Model
             # Local BASALT journal only; no automatic Git upload or full profiling.
             $env:OASIS_BASALT_LOG = Join-Path $repo '.oasis-local\basalt-latest.log'
             Set-Content -LiteralPath $env:OASIS_BASALT_LOG -Encoding UTF8 -Value "basalt_session revision=$($env:OASIS_SOURCE_REVISION) checkout=$checkoutRevision"
             Remove-Item Env:OASIS_ARCHITECTURAL_BENCH, Env:OASIS_EXPORT_ARCHITECTURE -ErrorAction SilentlyContinue
         }
         if ($Mg2Review) {
-            Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIGRED_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue
+            Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIGRED_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_SIDEWALK_MODEL, Env:OASIS_SIDEWALK_CORNER, Env:OASIS_SHELTER_MODEL, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue
             $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
             $folder = Join-Path $repo "diagnostics\mg2-review\$stamp-$PID"
             New-Item -ItemType Directory -Force -Path (Join-Path $folder 'live') | Out-Null

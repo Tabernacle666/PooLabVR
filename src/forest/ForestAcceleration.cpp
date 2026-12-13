@@ -94,10 +94,10 @@ std::vector<TriangleArgs> GroupArguments(const Catalog& catalog,const Cuts& cuts
 void RecordCluster(ID3D12GraphicsCommandList4* list,const ClusterInput& input,
     D3D12_GPU_VIRTUAL_ADDRESS result,D3D12_GPU_VIRTUAL_ADDRESS scratch,
     D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE destinations,D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE sizes,
-    D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE args){
+    D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE args,D3D12_GPU_VIRTUAL_ADDRESS count){
     NVAPI_D3D12_RAYTRACING_MULTI_INDIRECT_CLUSTER_OPERATION_DESC desc{};
     desc.inputs=input;desc.batchResultData=result;desc.batchScratchData=scratch;
-    desc.destinationAddressArray=destinations;desc.resultSizeArray=sizes;desc.indirectArgArray=args;
+    desc.destinationAddressArray=destinations;desc.resultSizeArray=sizes;desc.indirectArgArray=args;desc.indirectArgCount=count;
     const NVAPI_RAYTRACING_EXECUTE_MULTI_INDIRECT_CLUSTER_OPERATION_PARAMS p{
         NVAPI_RAYTRACING_EXECUTE_MULTI_INDIRECT_CLUSTER_OPERATION_PARAMS_VER,&desc};
     CheckNv(NvAPI_D3D12_RaytracingExecuteMultiIndirectClusterOperation(list,&p),"forest cluster command");
@@ -217,43 +217,45 @@ ComPtr<ID3D12Resource> RecordSharedBlas(ID3D12Device5* device,ID3D12GraphicsComm
     return upload;
 }
 
-void SparseClasArena::Init(ID3D12Device* device,uint64_t units){
-    Check(!resource_&&units&&units<=UINT32_MAX,"forest reserved arena size");
-    units_=units;
+void SparseGpuArena::Init(ID3D12Device* device,uint64_t bytes,D3D12_RESOURCE_STATES state,D3D12_RESOURCE_FLAGS flags){
+    Check(!resource_&&bytes,"forest reserved arena size");
     constexpr uint64_t tile=D3D12_TILED_RESOURCE_TILE_SIZE_IN_BYTES;
     D3D12_RESOURCE_DESC desc{};desc.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;
-    desc.Width=RoundUp(units*ClasUnit,tile);desc.Height=1;desc.DepthOrArraySize=1;
-    desc.MipLevels=1;desc.SampleDesc.Count=1;desc.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-    desc.Flags=D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-    Hr(device->CreateReservedResource(&desc,D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE,
-        nullptr,IID_PPV_ARGS(&resource_)),"forest reserved CLAS arena");
+    desc.Width=RoundUp(bytes,tile);desc.Height=1;desc.DepthOrArraySize=1;
+    desc.MipLevels=1;desc.SampleDesc.Count=1;desc.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;desc.Flags=flags;
+    Hr(device->CreateReservedResource(&desc,state,nullptr,IID_PPV_ARGS(&resource_)),"forest reserved GPU arena");
     UINT total{};device->GetResourceTiling(resource_.Get(),&total,nullptr,nullptr,nullptr,0,nullptr);
-    Check(total&&uint64_t(total)*tile>=desc.Width,"forest reserved tile capacity");
-    tiles_=total;Check(Address()%ClasUnit==0,"forest reserved CLAS alignment");
+    Check(total&&uint64_t(total)*tile>=desc.Width,"forest reserved tile capacity");tiles_=total;
+}
+void SparseGpuArena::EnsureBytes(ID3D12Device* device,ID3D12CommandQueue* queue,uint64_t bytes){
+    constexpr uint64_t tile=D3D12_TILED_RESOURCE_TILE_SIZE_IN_BYTES;
+    Check(resource_&&bytes<=uint64_t(tiles_)*tile,"forest sparse payload capacity");
+    const uint64_t minimum=RoundUp(bytes,tile);
+    if(minimum<=backedBytes_)return;
+    const uint64_t target=std::min(uint64_t(tiles_)*tile,std::max(minimum,2*backedBytes_));
+    D3D12_HEAP_DESC heap{};heap.SizeInBytes=target-backedBytes_;
+    heap.Properties.Type=D3D12_HEAP_TYPE_DEFAULT;heap.Properties.CreationNodeMask=1;heap.Properties.VisibleNodeMask=1;
+    heap.Alignment=D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;heap.Flags=D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
+    ComPtr<ID3D12Heap> backing;Hr(device->CreateHeap(&heap,IID_PPV_ARGS(&backing)),"forest GPU arena backing heap");
+    const D3D12_TILED_RESOURCE_COORDINATE at{uint32_t(backedBytes_/tile),0,0,0};
+    const uint32_t count=uint32_t((target-backedBytes_)/tile),offset=0;
+    const D3D12_TILE_REGION_SIZE region{count,FALSE,0,0,0};
+    const D3D12_TILE_RANGE_FLAGS flag=D3D12_TILE_RANGE_FLAG_NONE;
+    heaps_.push_back(std::move(backing));
+    queue->UpdateTileMappings(Resource(),1,&at,&region,heaps_.back().Get(),1,&flag,&offset,&count,D3D12_TILE_MAPPING_FLAG_NONE);
+    backedBytes_=target;
+}
+void SparseClasArena::Init(ID3D12Device* device,uint64_t units){
+    Check(units&&units<=UINT32_MAX,"forest reserved CLAS units");units_=units;
+    SparseGpuArena::Init(device,units*ClasUnit,D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    Check(Address()%ClasUnit==0,"forest reserved CLAS alignment");
 }
 uint32_t SparseClasArena::EnsureBacking(ID3D12Device* device,ID3D12CommandQueue* queue,uint32_t highWater,
     std::span<const Residency::Transfer> pending,const AccelerationPlan& plan){
-    Check(resource_&&highWater<=units_&&plan.arenaUnits==units_,"forest CLAS arena high water");
+    Check(highWater<=units_&&plan.arenaUnits==units_,"forest CLAS arena high water");
     uint64_t required=highWater;
     for(const auto& p:pending)required+=plan.groups.at(p.group).maximumUnits;
-    required=std::min(required,units_);
-    constexpr uint64_t tile=D3D12_TILED_RESOURCE_TILE_SIZE_IN_BYTES;
-    const uint64_t minimum=RoundUp(required*ClasUnit,tile);
-    if(minimum>backedBytes_){
-        const uint64_t target=std::min(uint64_t(tiles_)*tile,std::max(minimum,2*backedBytes_));
-        Check(target>=minimum,"forest CLAS physical capacity");
-        D3D12_HEAP_DESC heap{};heap.SizeInBytes=target-backedBytes_;
-        heap.Properties.Type=D3D12_HEAP_TYPE_DEFAULT;heap.Properties.CreationNodeMask=1;heap.Properties.VisibleNodeMask=1;
-        heap.Alignment=D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;heap.Flags=D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
-        ComPtr<ID3D12Heap> backing;Hr(device->CreateHeap(&heap,IID_PPV_ARGS(&backing)),"forest CLAS backing heap");
-        const D3D12_TILED_RESOURCE_COORDINATE at{uint32_t(backedBytes_/tile),0,0,0};
-        const uint32_t count=uint32_t((target-backedBytes_)/tile),offset=0;
-        const D3D12_TILE_REGION_SIZE region{count,FALSE,0,0,0};
-        const D3D12_TILE_RANGE_FLAGS flag=D3D12_TILE_RANGE_FLAG_NONE;
-        heaps_.push_back(std::move(backing)); // own before enqueue
-        queue->UpdateTileMappings(resource_.Get(),1,&at,&region,heaps_.back().Get(),1,&flag,&offset,&count,D3D12_TILE_MAPPING_FLAG_NONE);
-        backedBytes_=target;
-    }
-    return uint32_t(std::min(units_,backedBytes_/ClasUnit));
+    EnsureBytes(device,queue,std::min(required,units_)*ClasUnit);
+    return uint32_t(std::min(units_,BackedBytes()/ClasUnit));
 }
 }

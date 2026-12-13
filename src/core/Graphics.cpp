@@ -356,6 +356,19 @@ Graphics::Graphics():impl_(std::make_unique<Impl>()){}Graphics::~Graphics(){if(i
     impl_->cpuPrepareMs=float(QpcSeconds(QpcCounter()-start)*1000.0);
     return ready;
 }void Graphics::Render(XRFrame& f,const GpuProducerCoordinator& coordinator){try{impl_->Render(f,coordinator);}catch(...){DumpRemovedDevice(impl_->device.Get());throw;}}void Graphics::WaitIdle(){impl_->WaitStartup(impl_->direct);impl_->WaitStartup(impl_->compute);impl_->WaitStartup(impl_->copy);}
+bool Graphics::SetContinentalOrientation(uint32_t id,float yaw,float pitch,float roll){
+    return impl_->continentalForest&&impl_->continentalForest->SetOrientation(id,yaw,pitch,roll);
+}
+bool Graphics::CrushContinentalTuft(uint32_t id,uint16_t tuft,uint8_t direction){
+    return impl_->continentalForest&&impl_->continentalForest->CrushTuft(id,tuft,direction);
+}
+void Graphics::SetTireMarkMode(unsigned mode){
+    if(impl_->continentalForest&&mode<=unsigned(Forest::Grass::TrailMode::Auto))
+        impl_->continentalForest->SetTireMarkMode(Forest::Grass::TrailMode(mode));
+}
+void Graphics::TouchContinentalGrass(uint32_t id){
+    if(impl_->continentalForest)impl_->continentalForest->TouchGrassStand(id);
+}
 void Graphics::WaitVrPresent(const XRFrame& frame){
     if(!frame.submitted)return;
     const auto target=frame.presentationFence;
@@ -364,8 +377,7 @@ void Graphics::WaitVrPresent(const XRFrame& frame){
     auto done=q.fence->GetCompletedValue();
     if(done==UINT64_MAX){DumpRemovedDevice(impl_->device.Get());Fail("VR present fence invalid");}
     if(done<target){
-        // No extra queue signal, no polling or fixed sleep. Present follows
-        // the direct-queue forest feedback copies in Opaque.Tail.
+        // OpenXR presentation fence only. MG2 never depends on this CPU wait.
         HANDLE event=CreateEventW(nullptr,FALSE,FALSE,nullptr);
         if(!event)Fail("VR present completion event");
         const HRESULT hr=q.fence->SetEventOnCompletion(target,event);
@@ -377,15 +389,6 @@ void Graphics::WaitVrPresent(const XRFrame& frame){
             DumpRemovedDevice(impl_->device.Get());
             Hr(impl_->device->GetDeviceRemovedReason(),"VR present device removed");
             Fail("VR present completion failed or timed out");
-        }
-    }
-    // Vulkan consumes feedback immediately after its render fence. Do the
-    // same here, even if Present had completed before entering this method.
-    // Do not reclaim the frame's uploads or retired BLAS at this point.
-    if(impl_->continentalForest){
-        for(auto& slot:impl_->frames)if(slot.fenceValue==target){
-            impl_->continentalForest->CollectFeedback(slot.continentalWork);
-            break;
         }
     }
 }

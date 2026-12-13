@@ -42,6 +42,27 @@ inline std::span<const Instance> ContinentalCellInstances(const Population& popu
     const auto end=std::lower_bound(begin,v.end(),first+count,[](const Instance& i,uint32_t key){return i.id<key;});
     return {begin,end};
 }
+// The existing 2x2 block has three high IDs and one low ID. Keep the
+// mapping shared between the producer and local interaction queries.
+inline uint32_t ContinentalGrassId(TerritorialCatalog::Cell c)noexcept{
+    if(!TerritorialCatalog::Valid(c))return 0u;
+    const TerritorialCatalog::Cell block{c.x&~1,c.z&~1};
+    const uint32_t blockIndex=uint32_t(block.z/2)*(TerritorialCatalog::CellsPerSide/2u)+uint32_t(block.x/2);
+    const unsigned q=unsigned(c.x-block.x)+2u*unsigned(c.z-block.z);
+    const unsigned low=TerritorialCatalog::Seed(block,0x47524153u)%4u;
+    return q==low?1u+GrassHighIdLimit+blockIndex:
+        1u+FruitIdLimit+3u*blockIndex+q-unsigned(q>low);
+}
+inline Pose ContinentalPose(const Population& population,const Instance& plant){
+    const auto a=population.OrientationOf(plant);
+    Pose result{{plant.x,population.groundY,plant.z},{0.f,std::sin(.5f*a.yaw),0.f,std::cos(.5f*a.yaw)}};
+    if(a.pitch!=0.f||a.roll!=0.f){
+        // DirectX row-vector convention: identical rotation order to HLSL.
+        XMStoreFloat4(&result.q,XMQuaternionRotationMatrix(
+            XMMatrixRotationY(a.yaw)*XMMatrixRotationX(a.pitch)*XMMatrixRotationZ(a.roll)));
+    }
+    return result;
+}
 inline bool ContinentalFruitVisible(const Instance& plant,float density)noexcept{
     return density>=1.f||(density>0.f&&float(plant.pad[1]&0x00ffffffu)/16777215.f<density);
 }
