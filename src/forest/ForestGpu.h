@@ -39,7 +39,7 @@ struct FrameWork {
     Publication publication;
     ComPtr<ID3D12Resource> feedback;
     ComPtr<ID3D12QueryHeap> timestamps;
-    uint64_t serial{},requested{},interval{},uploadBytes{},newClas{};
+    uint64_t serial{},requested{},interval{},gpuOrigin{},cpuOrigin{};
     bool readbackPending{},graph{};
     UINT64 rayConstants{},hitConstants{};
 };
@@ -71,6 +71,10 @@ class GpuForest {
     ComputePasses refine_;
     ComPtr<ID3D12Resource> data_,jobsBuffer_,remapBuffer_,open_,control_,args_,cache_;
     bool diagnostics_{},usedGraph_{};
+    struct LocalSample {uint32_t id=Invalid;uint64_t start{};};
+    std::array<LocalSample,128> local_{};
+    ID3D12QueryHeap* currentQueries_{};
+    void Stamp(ID3D12GraphicsCommandList4*,uint32_t);
     void ResizeJobs(ID3D12GraphicsCommandList4*,Publication&);
     void Refine(ID3D12GraphicsCommandList4*,Publication&);
     std::vector<GrassStand> grassStands_;
@@ -122,6 +126,7 @@ public:
         const ForestRayFrame&);
     void BindRay(ID3D12GraphicsCommandList4*,FrameWork&,ID3D12RootSignature*,
         ID3D12Resource* materials,D3D12_GPU_DESCRIPTOR_HANDLE extension);
+    void RecordConsumption(ID3D12GraphicsCommandList4*,FrameWork&);
     void FinishFrame(ID3D12GraphicsCommandList4*,FrameWork&);
     const Catalog& Source()const{return catalog_;}
     const PartitionedPopulation& PopulationData()const{return population_;}

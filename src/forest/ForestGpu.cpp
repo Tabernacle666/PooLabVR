@@ -334,6 +334,10 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
     auto units=(req.resultDataMaxSizeInBytes+ClasUnit-1)/ClasUnit;
     arena_.Init(device_,units);arena_.EnsureBytes(device_,queue,units*ClasUnit);
     scratch_=scratch(req.scratchDataSizeInBytes);clasAddresses_=scratch(uint64_t(nc)*8);
+    char admission[208];
+    std::snprintf(admission,sizeof(admission),"mg2_admission scene=continent newClas=%u clasBytes=%llu sourceBytes=%llu diagnostics=%u\r\n",
+        nc,arena_.BackedBytes(),static_cast<unsigned long long>(vb+ib),unsigned(diagnostics_));
+    DiagnosticLine(admission);
     auto tri=immutable(triangles);
     RecordCluster(l,initial,arena_.Address(),Address(scratch_.Get()),{Address(clasAddresses_.Get()),8},
         {},{Address(tri.Get()),sizeof(TriangleArgs)});
@@ -358,7 +362,7 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
     previous_=scratch(uint64_t(ni)*8);
     ptlasStorage_=scratch(ptlas_.requirements.resultDataMaxSizeInBytes,As);ptlasScratch_=scratch(ptlas_.requirements.scratchDataSizeInBytes);
     ptlasArgs_=scratch(ptlas_.initialArgsBytes+ptlas_.updateArgsBytes);operations_=zero(64);
-    samples_=scratch(uint64_t(ng)*4);history_=zero(uint64_t(ng)*32);eligible_=zero(uint64_t(ng)*4);
+    samples_=scratch((uint64_t(ng)+128)*4);history_=zero(uint64_t(ng)*32);eligible_=zero(uint64_t(ng)*4);
 
     select_=Pipeline(device_,shader,8,8,false,false,{L"ForestClear",L"ForestPartitionSetup",L"ForestDispatchShape",L"ForestSelect",L"ForestPartitionAggregate"});
     assign_=Pipeline(device_,shader,7,3,false,true,{L"ForestPtlasReset",L"ForestAssignBlas",L"ForestPtlasFinalize"});
@@ -383,7 +387,7 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
         data.insert(data.end(),v.clusters.begin(),v.clusters.end());
         for(auto g:v.groups)data.at(2*g+1)=std::min(data[2*g+1],i+1);
         if(i==m.first)meta[2*nm+i][1]=1;
-        if(i==m.first+m.count-1&&m.mergedIndex!=Invalid)continue;
+        if(i==m.first+m.count-1&&m.mergedIndex!=Invalid){data[b+1]=0;continue;}
         auto size=QueryCluster(device_,BlasInput(uint32_t(v.clusters.size())));
         sharedBlas_[i]=scratch(size.resultDataMaxSizeInBytes,As);
         out.uploads.push_back(RecordSharedBlas(device_,l,v,clasAddresses_.Get(),refs_.Get(),sharedBlas_[i].Get(),
@@ -483,9 +487,11 @@ void GpuForest::Refine(ID3D12GraphicsCommandList4* l,Publication& p){
     }
     pass(2,grid);pass(3,(config[2]+63)/64);pass(4,n);
     for(auto* b:{args_.Get(),control_.Get(),grassRefs_.Get()})State(l,b,Uav,Read);
+    Stamp(l,3);
     RecordCluster(l,build_,0,Address(grassScratch_.Get()),{Address(grassDestinations_.Get()),8},
         {Address(grassSizes_.Get()),4},{Address(args_.Get()),sizeof(BlasArgs)},Address(control_.Get()));
     Order(l);
+    Stamp(l,4);
     State(l,metadata_.Get(),Uav,Read);
     for(auto* b:{args_.Get(),control_.Get(),grassRefs_.Get(),clasAddresses_.Get(),speciesDemand_.Get(),
         eligible_.Get(),groupDemand_.Get(),grassDemand_.Get()})State(l,b,Read,Uav);
@@ -695,6 +701,7 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
     bindSelect(true);l->SetPipelineState(select_.pso[3].Get());l->ExecuteIndirect(dispatchSignature_.Get(),1,dispatch_.Get(),0,nullptr,0);Order(l);
     l->SetPipelineState(select_.pso[4].Get());l->Dispatch((frame.ptlas[2]+127)/128,1,1);Order(l);
     State(l,control_.Get(),Read,Uav);State(l,grassOverrides_.Get(),Read,Uav);
+    Stamp(l,2);
     Refine(l,p);
     State(l,grassOverrides_.Get(),Uav,Read);
     State(l,blocks_.Get(),Uav,Read);State(l,assignments_.Get(),Uav,Read);State(l,blasAddresses_.Get(),Uav,Read);
@@ -712,8 +719,13 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
     State(l,assignments_.Get(),Read,Uav);State(l,blasAddresses_.Get(),Read,Uav);State(l,grassOverrides_.Get(),Read,Uav);
 }
 
-static uint64_t ClockNs(){return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());}
 void GpuForest::CollectFrame(FrameWork& f){
+    if(!diagnostics_&&f.serial&&f.serial%72==0){
+        char line[160];
+        std::snprintf(line,sizeof(line),"mg2_progress scene=continent completed=%llu submitted=%s diagnosticBytes=0 requiredReadback=0\r\n",
+            f.serial,f.graph?"graph":"compute");
+        DiagnosticLine(line);
+    }
     CollectFeedback(f);f.publication={};
 }
 void GpuForest::CollectFeedback(FrameWork& f){
@@ -721,22 +733,54 @@ void GpuForest::CollectFeedback(FrameWork& f){
     f.readbackPending=false;
     if(f.serial<=lastFeedbackSerial_)return;
     lastFeedbackSerial_=f.serial;
-    struct Trace {uint64_t t[3];uint32_t status[4],control[4];} trace{};
+    struct Trace {uint64_t t[8];uint32_t status[4],control[4],local[128];} trace{};
+    static_assert(sizeof(trace)==608);
     D3D12_RANGE read{0,sizeof(trace)},none{};void* ptr{};
     if(FAILED(f.feedback->Map(0,&read,&ptr)))return;
     std::memcpy(&trace,ptr,sizeof(trace));f.feedback->Unmap(0,&none);
-    char line[512];
-    std::snprintf(line,sizeof(line),"mg2_continent frame=%llu path=%s scheduleIntervalMs=%.3f generationAgeMs=%.3f selectBuildMs=%.3f renderTailMs=%.3f newBlas=%u failure=%u classified=%u clasBytes=%llu diagnosticBytes=%zu requiredReadback=0\r\n",
-        f.serial,f.graph?"graph":"compute",double(f.interval)*1.e-6,double(ClockNs()-f.requested)*1.e-6,
-        double(trace.t[1]-trace.t[0])*1000./timestampHz_,double(trace.t[2]-trace.t[1])*1000./timestampHz_,
-        trace.control[0],trace.status[1]|trace.control[2],trace.status[3],arena_.BackedBytes(),sizeof(trace));
+    const auto ms=[&](uint32_t a,uint32_t b){return double(trace.t[b]-trace.t[a])*1000./timestampHz_;};
+    const auto since=[&](uint64_t request,uint32_t i){
+        if(!f.cpuOrigin)return -1.;
+        return QpcSeconds(int64_t(f.cpuOrigin)-int64_t(request))*1000.+
+            (double(trace.t[i])-double(f.gpuOrigin))*1000./timestampHz_;
+    };
+    uint32_t seen[4]{},waiting[4]{};
+    char line[768];
+    for(uint32_t i=0;i<local_.size();++i){
+        const auto value=trace.local[i];auto& prior=local_[i];
+        if(value==Invalid){prior={};continue;}
+        const auto id=value>>1;
+        if(id>=population_.instances.size()){prior={};continue;}
+        ++seen[i/32];
+        if(prior.id!=id)prior={id,0};
+        if(!(value&1)){
+            if(!prior.start)prior.start=f.requested;
+            ++waiting[i/32];continue;
+        }
+        if(prior.start){
+            std::snprintf(line,sizeof(line),"mg2_detail frame=%llu eye=%u type=%s id=%u requestQpc=%llu poseToDetailMs=%.3f\r\n",
+                f.serial,i/64,(i/32)%2?"grass":"leaf",population_.instances[id].id,prior.start,since(prior.start,6));
+            DiagnosticLine(line);prior.start=0;
+        }
+    }
+    std::snprintf(line,sizeof(line),"mg2_continent frame=%llu path=%s executed=%u scheduleIntervalMs=%.3f generationAgeMs=%.3f poseToDrawMs=%.3f preGpuMs=%.3f editsMs=%.3f selectionMs=%.3f preparationMs=%.3f blasMs=%.3f ptlasMs=%.3f primaryMs=%.3f newClas=0 newBlas=%u failure=%u classified=%u clasBytes=%llu diagnosticBytes=%zu requiredReadback=0 upload=%zu local=%u,%u,%u,%u pending=%u,%u,%u,%u\r\n",
+        f.serial,f.graph?"graph":"compute",trace.control[3],1000.*QpcSeconds(int64_t(f.interval)),
+        since(f.requested,5),since(f.requested,6),since(f.requested,0),ms(0,1),ms(1,2),ms(2,3),ms(3,4),ms(4,5),ms(5,6),
+        trace.control[0],trace.status[1]|trace.control[2],trace.status[3],arena_.BackedBytes(),sizeof(trace),
+        2*sizeof(ForestFrame)+sizeof(ForestRayFrame)+48,seen[0],seen[1],seen[2],seen[3],waiting[0],waiting[1],waiting[2],waiting[3]);
     DiagnosticLine(line);
 }
+void GpuForest::Stamp(ID3D12GraphicsCommandList4* l,uint32_t i){
+    if(currentQueries_)l->EndQuery(currentQueries_,D3D12_QUERY_TYPE_TIMESTAMP,i);
+}
+void GpuForest::RecordConsumption(ID3D12GraphicsCommandList4* l,FrameWork& work){
+    if(work.timestamps)l->EndQuery(work.timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,6);
+}
 void GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray){
-    work.requested=ClockNs();work.interval=lastRequest_?work.requested-lastRequest_:0;lastRequest_=work.requested;
+    work.requested=QpcCounter();work.interval=lastRequest_?work.requested-lastRequest_:0;lastRequest_=work.requested;
     if(diagnostics_&&!work.feedback){
-        work.feedback=Buffer(device_,56,Dst,D3D12_HEAP_TYPE_READBACK);
-        const D3D12_QUERY_HEAP_DESC desc{D3D12_QUERY_HEAP_TYPE_TIMESTAMP,3,0};
+        work.feedback=Buffer(device_,608,Dst,D3D12_HEAP_TYPE_READBACK);
+        const D3D12_QUERY_HEAP_DESC desc{D3D12_QUERY_HEAP_TYPE_TIMESTAMP,8,0};
         Hr(device_->CreateQueryHeap(&desc,IID_PPV_ARGS(&work.timestamps)),"continental timestamps");
     }
     ForestFrame frame{};
@@ -745,16 +789,19 @@ void GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray){
     frame.counts[2]=uint32_t(catalog_.groups.size());frame.counts[3]=uint32_t(cuts_.models.size());
     frame.params[0]=ray.params[0];frame.params[1]=population_.groundY;
     frame.ptlas[0]=uint32_t(cuts_.variants.size());frame.ptlas[2]=uint32_t(population_.partitions.size());
-    frame.ptlas[3]=ray.dimensions[3];
+    frame.ptlas[3]=ray.dimensions[3];frame.ptlas[1]=uint32_t(diagnostics_);
     auto cb=Upload(device_,&frame,sizeof(frame));work.hitConstants=Address(cb.Get());
     work.publication.uploads.push_back(std::move(cb));
     auto rayData=ray;rayData.params[1]=population_.groundY;
+    rayData.reservedRayPadding[0]=std::bit_cast<float>(diagnostics_?frame.counts[2]:0u);
     auto rayUpload=Upload(device_,&rayData,sizeof(rayData));work.rayConstants=Address(rayUpload.Get());
     work.publication.uploads.push_back(std::move(rayUpload));work.serial=ray.dimensions[3];
 }
 void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4* l,FrameWork& work,
     const ForestRayFrame& ray){
-    if(diagnostics_)l->EndQuery(work.timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0);
+    currentQueries_=work.timestamps.Get();
+    if(diagnostics_&&FAILED(queue->GetClockCalibration(&work.gpuOrigin,&work.cpuOrigin)))work.cpuOrigin=0;
+    Stamp(l,0);
     ForestFrame frame{};
     std::memcpy(frame.vp,ray.vp,sizeof(frame.vp));std::memcpy(frame.eyes,ray.eyes,sizeof(frame.eyes));
     frame.params[0]=ray.params[0];frame.params[3]=lastError_!=frame.params[0]?1.f:0.f;
@@ -766,9 +813,10 @@ void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4*
     // Same Direct list and submission-owned upload lifetime as the PTLAS.
     PublishPoses(l,work.publication);
     PublishGrass(queue,l,work.publication);
+    Stamp(l,1);
     SelectAndBuild(l,frame,work.publication);
     work.graph=usedGraph_;
-    if(diagnostics_)l->EndQuery(work.timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,1);
+    Stamp(l,5);
     Bind(l,hit_,{groups_.Get(),clusters_.Get(),resident_.Get(),links_.Get(),links_.Get()},{samples_.Get(),history_.Get(),eligible_.Get()},work.hitConstants);
     l->SetPipelineState(hit_.pso[0].Get());l->Dispatch((uint32_t(catalog_.groups.size())+127)/128,1,1);Order(l);
 }
@@ -792,12 +840,15 @@ void GpuForest::FinishFrame(ID3D12GraphicsCommandList4* l,FrameWork& work){
     l->SetPipelineState(hit_.pso[2].Get());l->Dispatch((ng+127)/128,1,1);Order(l);
     State(l,groupDemand_.Get(),Read,Uav);
     if(!diagnostics_)return;
-    l->EndQuery(work.timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,2);
-    l->ResolveQueryData(work.timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0,3,work.feedback.Get(),0);
+    l->EndQuery(work.timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,7);
+    l->ResolveQueryData(work.timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0,8,work.feedback.Get(),0);
     State(l,status_.Get(),Uav,Src);State(l,control_.Get(),Uav,Src);
-    l->CopyBufferRegion(work.feedback.Get(),24,status_.Get(),0,16);
-    l->CopyBufferRegion(work.feedback.Get(),40,control_.Get(),0,16);
+    l->CopyBufferRegion(work.feedback.Get(),64,status_.Get(),0,16);
+    l->CopyBufferRegion(work.feedback.Get(),80,control_.Get(),0,16);
     State(l,status_.Get(),Src,Uav);State(l,control_.Get(),Src,Uav);
+    State(l,samples_.Get(),Uav,Src);
+    l->CopyBufferRegion(work.feedback.Get(),96,samples_.Get(),uint64_t(ng)*4,512);
+    State(l,samples_.Get(),Src,Uav);
     work.readbackPending=true;
 }
 

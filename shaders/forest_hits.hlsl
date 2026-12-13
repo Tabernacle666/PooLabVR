@@ -37,6 +37,7 @@ uint4 InheritHit(uint4 a,uint4 b){
 [numthreads(128,1,1)]
 void ForestHitClear(uint3 id:SV_DispatchThreadID){
     if(id.x<counts.z)hitSamples[id.x]=Invalid;
+    if(ptlas.y!=0&&id.x<128)hitSamples[counts.z+id.x]=Invalid;
 }
 [numthreads(128,1,1)]
 void ForestHitPropagate(uint3 id:SV_DispatchThreadID){

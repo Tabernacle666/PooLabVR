@@ -301,7 +301,8 @@ namespace OASIS {
                     auto slot=residentSlot(route);
                     if(!(route[2]&Mg2ResidentKeyBit)&&route[0]<staticCount)
                         slot=firstStatic+route[0];
-                    if(slot!=Invalid)addForestDirty(slot,partitionedTlas&&f.tlasBuilt);
+                    if(slot!=Invalid)addForestDirty(slot,partitionedTlas&&f.tlasBuilt&&
+                        f.forestRaster&&f.forestTlas&&f.forestRaster->identities==f.forestTlas->identities);
                 }
             };
             dirty(f.forestRaster);

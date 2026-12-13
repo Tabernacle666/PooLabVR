@@ -370,8 +370,7 @@ void Graphics::WaitVrPresent(const XRFrame& frame){
     auto done=q.fence->GetCompletedValue();
     if(done==UINT64_MAX){DumpRemovedDevice(impl_->device.Get());Fail("VR present fence invalid");}
     if(done<target){
-        // No extra queue signal, no polling or fixed sleep. Present follows
-        // the direct-queue forest feedback copies in Opaque.Tail.
+        // OpenXR presentation fence only. MG2 never depends on this CPU wait.
         HANDLE event=CreateEventW(nullptr,FALSE,FALSE,nullptr);
         if(!event)Fail("VR present completion event");
         const HRESULT hr=q.fence->SetEventOnCompletion(target,event);
@@ -383,15 +382,6 @@ void Graphics::WaitVrPresent(const XRFrame& frame){
             DumpRemovedDevice(impl_->device.Get());
             Hr(impl_->device->GetDeviceRemovedReason(),"VR present device removed");
             Fail("VR present completion failed or timed out");
-        }
-    }
-    // Vulkan consumes feedback immediately after its render fence. Do the
-    // same here, even if Present had completed before entering this method.
-    // Do not reclaim the frame's uploads or retired BLAS at this point.
-    if(impl_->continentalForest){
-        for(auto& slot:impl_->frames)if(slot.fenceValue==target){
-            impl_->continentalForest->CollectFeedback(slot.continentalWork);
-            break;
         }
     }
 }

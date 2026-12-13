@@ -25,8 +25,8 @@ cbuffer ForestRayFrame:register(b0){
     float4 params; // error px, ground y, far Z, near Z (scene units)
     float4 sunPosition; // xyz world position, w light enabled
     float4 illumination; // x lunar visibility, w ambient
-#ifdef OASIS_FOREST_SPOM
     float4 flora,reservedRayPadding;
+#ifdef OASIS_FOREST_SPOM
     uint4 spomNormal,spomHeight,spomHero;
     float4 spomBlend;
     float4 spomMaterial; // x: source-derived moss displacement amplitude, metres
@@ -326,6 +326,25 @@ Primary TracePrimary(VOut i){
     float cone=params.x*max(length(center-origin)-group.sphere.w*MaxInstanceScale(inst),.04)/max(eyes[eye].w*MaxInstanceScale(inst),1e-6);
     InterlockedMin(hitSamples[g],asuint(max(cone,0)));
     HitSurface h=ReadSurface(id,q.CommittedPrimitiveIndex(),instanceId,q.CommittedTriangleBarycentrics(),t,direction,eye,true);
+    // Diagnostic only. Sample actual primary hits in the colour/depth
+    // pass, with the same projected child error as the selector. Keep the
+    // worst result for a given sorted instance. Never mix identities on a
+    // hash collision (the smaller complete key wins).
+    uint localBase=asuint(reservedRayPadding.x);
+    if(localBase!=0&&t<=10.0&&all((uint2(i.position.xy)&15u)==0u)){
+        bool grass=inst.data.x==14u;
+        if((grass||geos[h.geo].b.w!=0)&&cluster.pad.x==0){
+            bool coarse=false;
+            if(cluster.refinedGroup!=Invalid){
+                Group child=groups[cluster.refinedGroup];
+                float s=MaxInstanceScale(inst);
+                float d=max(length(WorldPoint(inst,child.sphere.xyz)-origin)-child.sphere.w*s,.04);
+                coarse=child.error*s*eyes[eye].w>params.x*d;
+            }
+            uint slot=localBase+eye*64u+uint(grass)*32u+((instanceId*2654435761u)>>27);
+            InterlockedMin(hitSamples[slot],(instanceId<<1)|uint(!coarse));
+        }
+    }
     // One primary hit, real surface normal/roughness and the current celestial
     // direction. No synthetic fixed lamp, no additional visibility rays.
     const float3 L=normalize(sunPosition.xyz-(origin+direction*t));

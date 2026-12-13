@@ -37,6 +37,13 @@ static const uint Invalid=0xffffffffu;
 
 void Seed(uint g){
     if(g>=ng)return;
+    if(g==0){
+#ifdef OASIS_NODE
+        Control[3]=2;
+#else
+        Control[3]=1;
+#endif
+    }
     uint model=Data[2*g],minimum=Data[2*g+1];
     bool root=Parents[2*g+1]==0;
     bool wanted=Demand[g]!=0||Species[model]>=minimum;
@@ -150,7 +157,7 @@ void ForestAssemble(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     else{
         Addresses[merged]=address;
         Meta[nm*2+merged]=uint4(maxError,1,0,cursor);
-        InterlockedOr(Control[1],1);
+        // Merged consumers already keep their own partitions unstable.
     }
 }
 [numthreads(64,1,1)]

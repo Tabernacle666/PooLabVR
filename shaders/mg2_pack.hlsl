@@ -66,7 +66,14 @@ uint Next(inout Iterator it){
 // the immutable catalogue) in order also proves all primitive bases equal.
 void Measure(uint i){
     if(i>=rows||Output[5]!=0)return;
-    if(Output[Route(i)+2]!=i){Ranges[i].count=0;return;}
+    if(i==0){
+#ifdef OASIS_NODE
+        Stat[9]=2;
+#else
+        Stat[9]=1;
+#endif
+    }
+    if(Output[Route(i)+2]!=i)return;
     uint n=0,tri=0,v=0;
     Range old=Ranges[i];
     bool changed=cold!=0;
@@ -81,14 +88,20 @@ void Measure(uint i){
         if(tri>maxPrimitive)FailCut();
         ++n;tri+=c.meshlet.w;v+=c.meshlet.z;
     }
-    if(n==0||n>=262144u){FailCut();return;}
+    // Existing raster dispatch ABI: 16 instances per 2^22 group batch.
+    uint groups=n<=65535u?n:((n+32767u)/32768u)*32768u;
+    if(n==0||groups>=(1u<<22)/16u){FailCut();return;}
     if(changed||n!=old.count)InterlockedOr(Stat[4],1);
     Range r=(Range)0;r.count=n;r.indices=tri*3;r.vertices=v;
     InterlockedAdd(Stat[2],n,r.first);
     InterlockedAdd(Stat[3],r.indices,r.index);
     InterlockedAdd(Stat[6],v,r.vertex);
     if(r.first>clusters||n>clusters-r.first||r.index>indices||r.indices>indices-r.index)FailCut();
-    Ranges[i]=r;
+    // Only stage offsets here. No modification of the published data
+    // before every representative has passed its capacity checks.
+    uint b=rows+clusters+6*i;
+    Work[b]=r.first;Work[b+1]=r.count;Work[b+2]=r.vertex;
+    Work[b+3]=r.vertices;Work[b+4]=r.index;Work[b+5]=r.indices;
 }
 #ifdef OASIS_NODE
 struct Grid {uint3 size:SV_DispatchGrid;};
@@ -101,18 +114,28 @@ void Mg2PackMeasure(uint3 id:SV_DispatchThreadID){Measure(Linear(id));}
 [numthreads(64,1,1)]
 void Mg2PackClear(uint3 tid:SV_DispatchThreadID){
     uint i=Linear(tid);
-    if(i<=routeMask)Routes[i+1]=uint4(0,0,Invalid,Invalid);
     if(i<=clasMask)Table[i]=Invalid;
     if(i==0){
-        Routes[0]=uint4(routeMask,0,0,0);
         Stat[0]=Stat[1]=Stat[2]=Stat[3]=Stat[6]=0;
         Stat[4]=cold!=0||Stat[7]!=Output[1];Stat[5]=Output[5];
-        Stat[7]=Output[1];Stat[8]=Output[0];
+        Stat[8]=Output[0];Stat[9]=0;
+        Stat[10]=Output[2];Stat[11]=Output[7];Stat[12]=Output[3];Stat[13]=Output[8];
     }
 }
-[numthreads(1,1,1)]
-void Mg2PackShape(){
-    uint n=Stat[5]==0?(Stat[2]+63)/64:0;
+[numthreads(64,1,1)]
+void Mg2PackShape(uint3 tid:SV_DispatchThreadID){
+    uint i=Linear(tid);
+    bool ok=Stat[5]==0;
+    if(ok||cold!=0){
+        if(i<=routeMask)Routes[i+1]=uint4(0,0,Invalid,Invalid);
+        if(i<rows)Ranges[i].count=0;
+        if(i==0){
+            Routes[0]=uint4(routeMask,0,0,0);
+            Stat[7]=ok?Output[1]:0;
+        }
+    }
+    if(i!=0)return;
+    uint n=ok?(Stat[2]+63)/64:0;
     Dispatch[0]=min(n,65535u);Dispatch[1]=(n+65534)/65535;Dispatch[2]=1;
 }
 [numthreads(64,1,1)]
@@ -130,7 +153,10 @@ void Mg2PackEmit(uint3 tid:SV_DispatchThreadID){
         slot=(slot+1)&routeMask;
     }
     if(i!=rep)return;
-    Range r=Ranges[i];
+    uint b=rows+clusters+6*i;
+    Range r=(Range)0;
+    r.first=Work[b];r.count=Work[b+1];r.vertex=Work[b+2];
+    r.vertices=Work[b+3];r.index=Work[b+4];r.indices=Work[b+5];
     Iterator it=Begin(i);
     uint primitive=0;float3 box=0;
     for(uint j=0;j<r.count;++j){

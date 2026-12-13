@@ -31,17 +31,6 @@ struct Mg2LodCluster {
     uint32_t sourceFirstVertex{},sourceFirstIndex{};
 };
 
-struct Mg2LodCut {
-    std::vector<Mg2LodCluster> clusters;
-    std::vector<Vertex> vertices;
-    std::vector<uint32_t> indices;
-    size_t pages{};
-    std::vector<uint32_t> selection;
-    std::vector<Mg2InstanceRoute> routes;
-    bool unchanged{};
-    uint32_t variants{},candidates{},eligible{},selectedRoutes{};
-};
-
 // Selection-only GPU ABI. The source geometry and downstream cut ABI are unchanged.
 struct Mg2GpuPage {
     XMFLOAT3 center; float radius;
@@ -81,16 +70,6 @@ struct Mg2SelectionCapacity {
     static constexpr uint32_t RouteCountWord=4u,FailureWord=5u,VisitedHighWord=7u,PrunedHighWord=8u;
     uint32_t routes{},scratchWords{},outputWords{};
 };
-// Exclusively owned by the serial selection worker, never by a publication.
-struct Mg2SelectionScratch {
-    struct Resolved {const Mg2GpuRegistryEntry* entry;Mg2InstanceRoute key;};
-    std::unique_ptr<uint32_t[]> words;
-    uint32_t wordCapacity{};
-    std::vector<uint32_t> coverage,representatives;
-    std::vector<Resolved> resolved;
-};
-using Mg2GpuDispatch=std::function<void(std::span<uint32_t>,float)>;
-
 class Mg2Pages {
     struct Cluster {
         uint32_t id,vertexCount;
@@ -158,9 +137,6 @@ public:
     const auto& GpuStructural()const{return gpuStructural_;}
     bool RegistryMesh(uint32_t mesh,Mg2GpuRegistryEntry&)const;
     static Mg2SelectionCapacity SelectionCapacity(uint64_t routes,uint64_t scratch);
-    Mg2LodCut Select(std::span<const Mg2GpuRegistryEntry>,Mg2SelectionCapacity,float errorPixels,
-        Mg2SelectionScratch&,const Mg2GpuDispatch&,std::span<const uint32_t> previous,
-        std::span<const Mg2InstanceRoute> previousRoutes)const;
 private:
     void Bake(const SceneData&,std::span<const Mg2ForestPart>);
 };

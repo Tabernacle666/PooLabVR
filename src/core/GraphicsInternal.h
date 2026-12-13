@@ -525,7 +525,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         std::vector<ComPtr<ID3D12Resource>> staging;
         std::shared_ptr<const std::vector<Mg2InstanceRoute>> identities;
         Commands commands;
-        uint64_t serial{},fence{},floraRevision{},upload{},startTick{};
+        uint64_t fence{},floraRevision{},upload{},gpuOrigin{},cpuOrigin{},submitTick{};
         int64_t request{};
         float interval{};
         uint32_t rows{},pages{},clusters{},triangles{},bytes{};

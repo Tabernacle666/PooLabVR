@@ -190,6 +190,13 @@ namespace OASIS {
                 if(calibrated&&std::isfinite(firstGlobal)&&std::isfinite(lastDirect)&&lastDirect>=firstGlobal){
                     timings.gpuFrameSpanMs=float(lastGlobal-firstGlobal);
                     timings.gpuImageSpanMs=float(lastDirect-firstGlobal);
+                    if(continentalForest||forestResident){
+                        char line[180];
+                        std::snprintf(line,sizeof(line),"mg2_vr frame=%llu gpuFrameMs=%.3f gpuImageMs=%.3f vram=%llu\r\n",
+                            static_cast<unsigned long long>(sample.renderFrame),timings.gpuFrameSpanMs,timings.gpuImageSpanMs,
+                            static_cast<unsigned long long>(residency.Used()));
+                        DiagnosticLine(line);
+                    }
                     const auto dq=QI(GraphQueue::Direct),cq=QI(GraphQueue::Compute);
                     double overlap=0.;
                     for(uint32_t d=0,c=0;d<sample.counts[dq]&&c<sample.counts[cq];){

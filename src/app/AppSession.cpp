@@ -132,7 +132,40 @@ namespace {
         ReleaseSRWLockExclusive(&rtxJournalLock);
     }
 }
+namespace {
+    // Bounded RAM-only journal in free play. No file I/O on the frame path.
+    // The studio launcher supplies a local path. Offline sessions can omit it.
+    struct Mg2Journal {
+        SRWLOCK lock=SRWLOCK_INIT;
+        std::array<char,16u*1024u*1024u> data{};
+        size_t used{};
+        std::atomic<uint32_t> lost{};
+        void Append(const char* text) noexcept {
+            if(!TryAcquireSRWLockExclusive(&lock)){++lost;return;}
+            const auto bytes=std::strlen(text);
+            if(bytes<=data.size()-used){std::memcpy(data.data()+used,text,bytes);used+=bytes;}
+            else ++lost;
+            ReleaseSRWLockExclusive(&lock);
+        }
+        ~Mg2Journal(){
+            wchar_t path[32768]{};
+            const DWORD n=GetEnvironmentVariableW(L"OASIS_MG2_LOG",path,DWORD(std::size(path)));
+            if(!n||n>=std::size(path)||!used)return;
+            HANDLE file=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+            if(file==INVALID_HANDLE_VALUE)return;
+            DWORD ignored=0;WriteFile(file,data.data(),DWORD(used),&ignored,nullptr);
+            char footer[80];const auto bytes=std::snprintf(footer,sizeof(footer),"mg2_journal lost=%u\r\n",lost.load());
+            if(bytes>0)WriteFile(file,footer,DWORD(bytes),&ignored,nullptr);
+            CloseHandle(file);
+        }
+    };
+}
 void DiagnosticLine(const char* text) noexcept {
+    if(std::strncmp(text,"mg2_",4)==0){
+        static Mg2Journal journal;
+        journal.Append(text);
+        if(diagnosticLogPath.empty())return;
+    }
     if(diagnosticLogPath.empty()){
         // BETA freeplay normally has no journal. Preserve only BASALT evidence
         // in a local, opt-in launcher path; do not enable full session tracing.
