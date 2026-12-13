@@ -2934,13 +2934,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             hapticShipReady=ready;hapticShipLight=light;hapticCruise=cruise;hapticSeek=seek;hapticShipSpeed=speed;hapticVelocity=velocity;
             if(groundVehicle!=hapticVehicle){if(!groundVehicle&&hapticRider.running)hap(HA::VehicleStop,both);hap(groundVehicle?HA::VehicleBoard:HA::VehicleLeave,both);}
             if(vehicles&&groundVehicle){
-                const auto s=vehicles->RiderState();const bool bike=vehicles->RiderBike();
+                const auto s=vehicles->RiderState();const bool bike=vehicles->RiderBike(),truck=vehicles->RiderTruck();
                 if(fresh&&hapticVehicle){
                     if(s.seated&&!hapticRider.seated)hap(HA::VehicleIgnition,both);
                     if(s.running!=hapticRider.running)hap(s.running?(hapticRider.seated?HA::VehicleRestart:HA::VehicleStart):HA::VehicleStall,both);
                     if(s.gear!=hapticRider.gear)hap(s.gear==1?HA::GearNeutral:!bike&&s.gear==0?HA::GearReverse:s.gear>hapticRider.gear?HA::GearUp:HA::GearDown,both);
                     if(s.light!=hapticRider.light)hap(HA::VehicleLight,1u);
-                    if(bike){if(s.clutch>.65f&&hapticRider.clutch<=.65f)hap(HA::ClutchIn,0u);
+                    if(bike||truck){if(s.clutch>.65f&&hapticRider.clutch<=.65f)hap(HA::ClutchIn,0u);
                         if(hapticRider.clutch-s.clutch>.25f&&s.clutch<.3f&&s.gear!=1)hap(HA::ClutchDrop,both,std::clamp(hapticRider.clutch-s.clutch,0.f,1.f));
                         if(s.pitch>.06f&&hapticRider.pitch<=.06f)hap(HA::WheelLift,both);
                         if(s.pitch<.015f&&hapticRider.pitch>.015f)hap(HA::WheelLand,both);
@@ -2949,9 +2949,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     if(acceleration>2.5f)hap(HA::VehicleAccel,both,std::clamp(acceleration/9.f,.1f,1.f));
                     if(acceleration< -2.5f&&s.brake>.2f)hap(HA::VehicleBrake,both,std::clamp(-acceleration/9.f,.1f,1.f));
                     if(s.missed&&!hapticRider.missed)hap(HA::Misfire,both);
-                    if(s.rpm>7600&&hapticRider.rpm<=7600)hap(HA::Redline,both);
+                    if(s.rpm>(truck?4200.f:7600.f)&&hapticRider.rpm<=(truck?4200.f:7600.f))hap(HA::Redline,both);
                 }
-                if(s.running)hap(HA::EngineSteady,both,std::clamp(s.rpm/7800.f,0.f,1.f));
+                if(s.running)hap(HA::EngineSteady,both,std::clamp(s.rpm/(truck?4200.f:7800.f),0.f,1.f));
                 hapticRider=s;
             }else hapticRider={};
             hapticVehicle=groundVehicle;

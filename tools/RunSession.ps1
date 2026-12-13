@@ -113,13 +113,15 @@ try {
     if ($Mode -in @('target','beta')) {
         # Free play: no diagnostic directory, automatic capture or session commit.
         if ($Mode -eq 'beta' -and !$Mg2Review) {
-            # Only integrated runtime assets are staged; laboratory vehicles stay out.
+            # Stage the runtime assets used by the normal session.
             $book = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle book
             $env:OASIS_FABLES_ASSET = $book.Model
             $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
             $env:OASIS_BIGRED_GLB = $bigred.Model
             $bike = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bike
             $env:OASIS_BIKE_GLB = $bike.Model
+            $truck = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle truck
+            $env:OASIS_TRUCK_GLB = $truck.Model
             $drums = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle rockstar
             $env:OASIS_ROCKSTAR_GLB = $drums.Model
             $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp
@@ -130,7 +132,7 @@ try {
             Remove-Item Env:OASIS_ARCHITECTURAL_BENCH, Env:OASIS_EXPORT_ARCHITECTURE -ErrorAction SilentlyContinue
         }
         if ($Mg2Review) {
-            Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIGRED_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue
+            Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIGRED_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_TRUCK_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue
             $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
             $folder = Join-Path $repo "diagnostics\mg2-review\$stamp-$PID"
             New-Item -ItemType Directory -Force -Path (Join-Path $folder 'live') | Out-Null

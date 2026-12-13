@@ -2,6 +2,7 @@
 #include "TerrBench.h"
 #include "VehicleBigRedSession.h"
 #include "VehicleBikeSession.h"
+#include "VehicleTruckSession.h"
 #include "VehicleEngineAudio.h"
 #include <limits>
 #include <memory>
@@ -55,7 +56,7 @@ class BetaVehicleManager {
         virtual void HandLamp(const PoseActionState&,FXMMATRIX)=0;
         virtual void Append(RenderScene&)=0;
         virtual void Lights(SceneLight&)const=0;
-        virtual void Publish(std::vector<SceneNode>&)=0;
+        virtual void Publish(std::vector<SceneNode>&,std::vector<float>&)=0;
         virtual void TrackingChanged(TrackingEvent)=0;
         virtual void UpdateAudio(bool)=0;
         virtual VehicleLab::BigRedTelemetry BigRedState()const{return {};}
@@ -117,9 +118,18 @@ class BetaVehicleManager {
         void ToggleLamp()override{session_.ToggleHandLamp();}
         void HandLamp(const PoseActionState& aim,FXMMATRIX tracking)override{session_.UpdateHandLamp(aim,tracking);}
         void TrackingChanged(TrackingEvent e)override{const auto map=session_.Mapping();map.event(map.context,e);}
-        void Publish(std::vector<SceneNode>& nodes)override{
+        void Publish(std::vector<SceneNode>& nodes,std::vector<float>& weights)override{
             const auto& pose=*source_.liveNodePoses;
-            std::copy(pose.begin(),pose.end(),nodes.begin()+offsets_.node);
+            for(size_t i=0;i<pose.size();++i){
+                auto node=pose[i];
+                if(node.parent!=Invalid)node.parent+=offsets_.node;
+                node.weightStart+=offsets_.weight;
+                nodes[offsets_.node+i]=node;
+            }
+            if(source_.liveMorphWeights){
+                const auto& local=*source_.liveMorphWeights;
+                std::copy(local.begin(),local.end(),weights.begin()+offsets_.weight);
+            }
         }
         void Lights(SceneLight& light)const override{
             if(light.animationNode==Invalid||light.animationNode<offsets_.node||
@@ -210,13 +220,40 @@ class BetaVehicleManager {
         }
         Fail("BETA XL500R: no clear site beside shuttle");
     }
+    static XMFLOAT3 TruckSpawn(const BuildingCampus& building,const TerrBenchFlora& flora,
+                              const Pose& player,XMFLOAT3 bigRed,XMFLOAT3 bike){
+        const auto& master=building.MasterSpawn();
+        // Search nearby supported sites without changing the forest or other spawns.
+        for(float radius:{8.f,12.f,16.f,24.f,32.f,48.f,64.f}){
+            for(unsigned i=0;i<24;++i){
+                const float angle=float(i)*6.28318530718f/24.f;
+                auto p=Add(bigRed,master.PlaceDirection({radius*std::cos(angle),0.f,radius*std::sin(angle)}));
+                if(std::hypot(p.x-bike.x,p.z-bike.z)<7.f||std::hypot(p.x-player.p.x,p.z-player.p.z)<5.f)continue;
+                const auto y=building.GroundHeight(p);if(!y)continue;p.y=*y;
+                // Chassis root is at the front axle, so its rear extends about four metres.
+                if(!flora.VehicleSpawnClear(building,p,4.5f,2.4f))continue;
+                bool supported=true;
+                for(float dx:{-1.1f,1.1f})for(float dz:{-4.1f,1.f}){
+                    const auto ground=building.GroundHeight(Add(p,{dx,0.f,dz}));
+                    if(!ground||std::abs(*ground-p.y)>.25f)supported=false;
+                }
+                if(!supported)continue;
+                char line[160];std::snprintf(line,sizeof(line),"ford_f150 spawn xyz=%.3f,%.3f,%.3f\r\n",p.x,p.y,p.z);
+                DiagnosticLine(line);
+                return p;
+            }
+        }
+        Fail("Ford F150: no clear supported parking site near Big Red");
+    }
 public:
     BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player,XMFLOAT3 ship,bool night=false)
         :bigRedSpawn_(Spawn(building,flora,player)){
         slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
-        slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,BikeSpawn(building,flora,ship),L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
+        const auto bikeSite=BikeSpawn(building,flora,ship);
+        slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,bikeSite,L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
+        slots_.push_back(std::make_unique<Model<VehicleLab::TruckSession>>(scene,building,TruckSpawn(building,flora,player,bigRedSpawn_,bikeSite),L"OASIS_TRUCK_GLB",2u,bigRedTuning_));
         poses_=scene.nodes;weights_=scene.weights;
-        for(const auto& slot:slots_)slot->Publish(poses_);
+        for(const auto& slot:slots_)slot->Publish(poses_,weights_);
         scene.liveNodePoses=&poses_;scene.liveMorphWeights=&weights_;
     }
     XMFLOAT3 BigRedSpawnSite()const{return bigRedSpawn_;}
@@ -224,10 +261,11 @@ public:
     VehicleLab::BigRedTuning& BikeSettings(){return bikeTuning_;}
     VehicleLab::BigRedTelemetry BikeState()const{return slots_.size()<2?VehicleLab::BigRedTelemetry{}:slots_[1]->BigRedState();}
     VehicleLab::BigRedTelemetry BigRedState()const{return slots_.empty()?VehicleLab::BigRedTelemetry{}:slots_.front()->BigRedState();}
-    void ReleaseForRespawn(){if(rider_){rider_->LeaveSeat();rider_->Publish(poses_);rider_=nullptr;}releaseBeforeBoard_=true;}
+    void ReleaseForRespawn(){if(rider_){rider_->LeaveSeat();rider_->Publish(poses_,weights_);rider_=nullptr;}releaseBeforeBoard_=true;}
     bool Mounted()const{return rider_!=nullptr;}
     VehicleLab::BigRedTelemetry RiderState()const{return rider_?rider_->BigRedState():VehicleLab::BigRedTelemetry{};}
     bool RiderBike()const{return slots_.size()>1&&rider_==slots_[1].get();}
+    bool RiderTruck()const{return slots_.size()>2&&rider_==slots_[2].get();}
     bool HandLampActive()const{for(const auto& slot:slots_)if(slot->HandLampActive())return true;return false;}
     bool Frame(FrameInput& frame,const Pose* raw,const XMFLOAT4X4& walking,bool allowBoard,XMFLOAT4X4& out){
         const auto& a=StandardVrActions();
@@ -272,7 +310,7 @@ public:
         for(const auto& slot:slots_){
             if(slot.get()!=target)slot->Idle(frame);
             if(slot->HandLampActive())slot->HandLamp(frame.PoseState(a.aimPose,1),owns?XMLoadFloat4x4(&out):walk);
-            slot->Publish(poses_);
+            slot->Publish(poses_,weights_);
         }
         return owns;
     }
