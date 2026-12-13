@@ -237,7 +237,7 @@ class BetaVehicleManager {
                     const auto ground=building.GroundHeight(Add(q,{dx,0.f,0.f}));
                     if(!ground||std::abs(*ground-p.y)>.25f)return false;
                 }
-                if(!flora.VehicleSpawnClear(building,q,1.55f,2.5f))return false;
+                if(!flora.VehicleSpawnClear(building,q,1.55f,3.3f))return false;
             }
             return true;
         };

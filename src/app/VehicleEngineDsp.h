@@ -6,7 +6,7 @@
 
 namespace OASIS::VehicleLab {
 
-enum class EngineModel { XL500R, BigRed250, Ford300, L6_japan };
+enum class EngineModel { XL500R, BigRed250, Ford300, L6_japan, FordDiesel66 };
 
 struct EngineTelemetry {
     float rpm{};
@@ -70,6 +70,7 @@ struct EngineSoundProfile {
     float intakeGain;
     float exhaustGain;
     float redlineRpm;
+    bool diesel{};
 };
 
 const EngineSoundProfile& EngineProfile(EngineModel model);

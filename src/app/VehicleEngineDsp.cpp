@@ -52,6 +52,18 @@ constexpr EngineSoundProfile Ford300{
     1.72f, .054f, 615.f, .080f, 1.5f, .8f, 63.f, 4200.f
 };
 
+// Ford 6.6 L turbo, 110 x 110 mm, 1-5-3-6-2-4, 700 rpm idle.
+// CAD-derived 90 mm downpipe, 218 x 787 mm silencer, 98 mm outlet,
+// approx. 7.9 m tailpipe. Chamber damping and pulse width are calibration values.
+constexpr EngineSoundProfile FordDiesel66{
+    {6, {1,5,3,6,2,4}, {}, {.29f,.16f,.04f,.04f,.16f,.29f},
+     6.6f,.110f,24.f,130.f,365.f,104.f,.28f,500.f},
+    {.33f,.048f,.009f,.16f,.080f,.65f},
+    {.25f,.047f,.0034f,.18f,.090f,.16f},
+    2.15f,.090f,{.787f,.218f,.48f},.09f,.098f,{.10f,.098f,.08f},
+    7.9f,.098f,650.f,.14f,4.1f,1.1f,66.f,2600.f,true
+};
+
 float Area(float diameter) {
     return Pi * diameter * diameter * .25f;
 }
@@ -105,6 +117,7 @@ const EngineSoundProfile& EngineProfile(EngineModel model) {
         case EngineModel::XL500R: return XL500R;
         case EngineModel::BigRed250: return BigRed250;
         case EngineModel::Ford300: return Ford300;
+        case EngineModel::FordDiesel66: return FordDiesel66;
         case EngineModel::L6_japan: return L6_japan;
     }
     return XL500R;
@@ -232,7 +245,7 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         firePhase[sequence] = float(sequence) * inverseCount + engine.ignitionTrimDegrees[cylinder] / 720.f;
     }
 
-    if(previousThrottle_>.45f&&throttle<.12f&&rpm_>.94f*p.redlineRpm)
+    if(!p.diesel&&previousThrottle_>.45f&&throttle<.12f&&rpm_>.94f*p.redlineRpm)
         afterfireWindow_=.30f;
     previousThrottle_=throttle;
     constexpr float smooth = .00116f; // 18 ms at 48 kHz.
@@ -304,7 +317,7 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
                                              p.tailpipeM * exhaustSamplesM) * tailLoss * p.exhaustGain;
 
         const float valveNoise=float((pulseSeed_>>8u)&127u)/63.5f-1.f;
-        const float mechanical=(overrun*.045f+compression*.12f)*valveRattle_*(.7f*valveNoise+.3f);
+        const float mechanical=(overrun*.045f+compression*.12f+(p.diesel?running*.025f:0.f))*valveRattle_*(.7f*valveNoise+.3f);
         const float mix = blockAir + intakeAir + tail + mechanical;
         dc_ = mix - previous_ + dcPole * dc_;
         if (std::abs(dc_) < 1.e-20f) dc_ = 0.f;

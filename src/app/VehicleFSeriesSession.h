@@ -1,5 +1,6 @@
 #pragma once
 #include "FSeries94Rig.h"
+#include "VehicleEngineDsp.h"
 #include "VehicleInteraction.h"
 #include "VehicleStreetContact.h"
 #include "VehicleLampOptics.h"
@@ -33,7 +34,10 @@ class FSeriesSession {
     uint32_t root_{};
     int64_t last_{};
     uint64_t revision_{};
-    bool anchored_{},lit_{},rangeReady_{};
+    bool anchored_{},lit_{},rangeReady_{},bus_{},wheelReady_{};
+    double handAngle_{},steering_{};
+    double entry_{},stopArm_{},driverWindow_{};
+    bool entryTarget_{};
     int side_{};
     std::array<double,2> service_{};
     double lastHood_{-1.};
@@ -108,7 +112,13 @@ class FSeriesSession {
         for(int i=0;i<2;++i){
             rotate(i?"KNUCKLE_FR":"KNUCKLE_FL",-m.frontAngle(layout_,i),up);
             if(layout_.axles==3)rotate(i?"WALKING_BEAM_R":"WALKING_BEAM_L",ground.equaliser[i]);
-            door(i);
+            if(!bus_)door(i);
+        }
+        if(bus_){
+            rotate("BUS_ENTRY_LEAF_1",entry_*82.*FSeries94::pi/180.,up);
+            rotate("BUS_ENTRY_LEAF_2",-entry_*82.*FSeries94::pi/180.,up);
+            rotate("BUS_STOP_ARM",-stopArm_*FSeries94::pi/2.,up);
+            shift("BUS_DRIVER_WINDOW",0.,0.,-driverWindow_*.385);
         }
         rotate("STEERING",-m.steer*21.,{0,.49f,.8717f});
         rotate("BRAKE",.24*m.brake);rotate("THROTTLE",.24*m.pedal);
@@ -128,6 +138,8 @@ class FSeriesSession {
         nose();
     }
     static XMFLOAT3 emission(std::string_view name){
+        if(name=="BUS_warning"||name=="BUS_stop_upper"||name=="BUS_stop_lower")return {3.f,.025f,.01f};
+        if(name=="BUS_amber")return {3.4f,.56f,.01f};
         if(name=="headGlass")return {3.5f,3.f,2.f};
         if(name=="high")return {.12f,.42f,3.f};
         if(name=="pilotL"||name=="pilotR")return {.1f,2.1f,.35f};
@@ -162,14 +174,14 @@ class FSeriesSession {
         auto& m=state_;
         if(in.Pressed(a.gravity,0))lit_=!lit_;
         const bool parked=std::abs(m.speed)<.04&&m.range==0;
-        if(parked&&e==VehicleInteraction::Event::Feature)hoodTarget_=!hoodTarget_;
+        if(parked&&e==VehicleInteraction::Event::Feature){if(bus_&&in.Analog(a.primary,0)<.6f)entryTarget_=!entryTarget_;else hoodTarget_=!hoodTarget_;}
         m.hood=FSeries94::approach(m.hood,hoodTarget_?1.:0.,dt*.6);
         const bool service=parked&&in.Analog(a.primary,0)>.6f;
         const auto dead=[](float v){return std::abs(v)>.22f?double(v):0.;};
         if(in.Pressed(a.vehicleRearBrake,1))high_=!high_;
         turn_=(!service&&std::abs(right.x)>.65f)?(right.x>0?1:-1):0;
         flash_=(in.targetDisplayTime/360000000)%2==0;
-        if(service){
+        if(service&&!bus_){
             rangeReady_=false;
             if(std::abs(right.x)>.7f)side_=right.x>0?1:0;
             auto& d=m.doors[side_];
@@ -183,11 +195,29 @@ class FSeriesSession {
             }
         }else if(std::abs(left.y)<.22f)rangeReady_=true;
         else if(rangeReady_&&std::abs(left.y)>.7f&&std::abs(m.speed)<.15&&m.hood==0.&&service_[0]==0.&&service_[1]==0.){
-            m.range=std::clamp(m.range+(left.y>0?1:-1),-1,1);
+            if(!bus_||entry_<=.001)m.range=std::clamp(m.range+(left.y>0?1:-1),-1,1);
             rangeReady_=false;
         }
-        const double brake=std::max(double(in.Analog(a.secondary,1)),-dead(right.y));
-        m.step(layout_,dt,service?0.:dead(left.x),service?0.:dead(right.y),service?1.:brake,rider_.Running());
+        double brake=std::max(double(in.Analog(a.secondary,1)),-dead(right.y));
+        double wheel=dead(left.x),gas=dead(right.y);
+        if(bus_){
+            const auto l=in.PoseState(a.handPose,0),r=in.PoseState(a.handPose,1);
+            const auto hands=TransformDirection(Sub(r.pose.p,l.pose.p),XMMatrixRotationY(-heading_));
+            const bool valid=l.tracked&&r.tracked&&std::hypot(hands.x,hands.y)>.12f;
+            if(valid){
+                const double angle=std::atan2(double(-hands.y),double(hands.x));
+                if(wheelReady_)steering_=std::clamp(steering_+std::remainder(angle-handAngle_,2.*FSeries94::pi)*3.,-9.73,9.73);
+                else if(std::abs(right.y)<.22)wheelReady_=true;
+                handAngle_=angle;
+            }else{wheelReady_=false;gas=0.;brake=std::max(brake,.45);}
+            wheel=steering_/9.73;
+            if(service){driverWindow_=std::clamp(driverWindow_+dt*dead(left.y)*.52,0.,1.);rangeReady_=false;}
+            if(!parked)entryTarget_=false;
+            entry_=FSeries94::approach(entry_,entryTarget_?1.:0.,dt*.85);
+            stopArm_=FSeries94::approach(stopArm_,entryTarget_?1.:0.,dt*1.4);
+            if(entry_>.001||stopArm_>.001){gas=0.;brake=1.;}
+        }
+        m.step(layout_,dt,service?0.:wheel,service?0.:gas,service?1.:brake,rider_.Running(),bus_);
         const double edge=std::max(0.,double(bounds_.w)-layout_.tail-1.);
         m.x=std::clamp(m.x,bounds_.x-edge,bounds_.x+edge);
         m.z=std::clamp(m.z,bounds_.y-edge,bounds_.y+edge);
@@ -225,8 +255,8 @@ class FSeriesSession {
     }
     static bool riderExited(VehicleInteraction::Event e){return e==VehicleInteraction::Event::Leave;}
     void park(){
-        state_.range=0;state_.speed=state_.rpm=state_.pedal=0.;state_.brake=1.;
-        last_=0;turn_=0;anchored_=rangeReady_=false;apply();
+        state_.range=0;state_.speed=state_.rpm=state_.pedal=state_.busRpm=state_.combustionLoad=0.;state_.brake=1.;
+        last_=0;turn_=0;anchored_=rangeReady_=wheelReady_=false;steering_=0.;apply();
     }
 public:
     FSeriesSession(SceneData& scene,XMFLOAT4 bounds,bool,const void* ctx,
@@ -237,6 +267,8 @@ public:
         using V=FSeries94::Variant;
         const V id=ids_.count("FORD_FT154")?V::FT154:ids_.count("FORD_F256")?V::F256:V::F190;
         root_=node(id==V::FT154?"FORD_FT154":id==V::F256?"FORD_F256":"FORD_F190");
+        bus_=ids_.count("BUS_BODY_ROOT")!=0;
+        if(bus_){node("BUS_ENTRY_LEAF_1");node("BUS_ENTRY_LEAF_2");node("BUS_STOP_ARM");node("BUS_DRIVER_WINDOW");}
         layout_=FSeries94::geometry(id);
         prepare(scene);scene.liveNodePoses=&poses_;
     }
@@ -251,6 +283,9 @@ public:
     static constexpr bool SupportsHandLamp=false;
     void Relocate(float x,float z){state_.x=x;state_.z=z;apply();}
     void Start(){}
+    static constexpr EngineModel SoundModel=EngineModel::FordDiesel66;
+    bool Running()const{return rider_.Running();}
+    EngineTelemetry EngineSound()const{return {float(state_.rpm),float(state_.pedal),float(state_.combustionLoad),1.f};}
     bool Mounted()const{return rider_.Occupied();}
     bool Seated()const{return rider_.Seated();}
     void LeaveSeat(){rider_.ResetSeat();park();}
@@ -278,7 +313,9 @@ public:
         for(const auto& o:optics_){
             const auto& key=o.slot;
             bool on=lit_;
-            if(key=="reverse")on=state_.range<0;
+            if(key=="BUS_warning"||key=="BUS_stop_upper"||key=="BUS_stop_lower")on=bus_&&stopArm_>.01&&(key=="BUS_stop_lower"?!flash_:flash_);
+            else if(key=="BUS_amber")on=bus_&&entryTarget_&&stopArm_<.01&&flash_;
+            else if(key=="reverse")on=state_.range<0;
             else if(key=="high")on=lit_&&high_;
             else if(key=="alarmAir")on=panel_.warnAir;
             else if(key=="alarmOil")on=panel_.warnOil;

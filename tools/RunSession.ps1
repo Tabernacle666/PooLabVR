@@ -120,14 +120,16 @@ try {
             $env:OASIS_BIGRED_GLB = $bigred.Model
             $bike = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bike
             $env:OASIS_BIKE_GLB = $bike.Model
-            $truck = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle truck
-            $env:OASIS_TRUCK_GLB = $truck.Model
-            # Individual workshop selection is process-local. The F-150 remains the default.
-            Remove-Item Env:OASIS_FSERIES_GLB -ErrorAction SilentlyContinue
+            Remove-Item Env:OASIS_FSERIES_GLB, Env:OASIS_TRUCK_GLB -ErrorAction SilentlyContinue
             if ($env:OASIS_FSERIES) {
                 if ($env:OASIS_FSERIES -notin @('F190','F256','FT154')) { throw 'OASIS_FSERIES = F190 | F256 | FT154' }
                 $heavy = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle $env:OASIS_FSERIES
                 $env:OASIS_FSERIES_GLB = $heavy.Model
+            } elseif ($branch -eq 'team/vehicules') {
+                $env:OASIS_FSERIES_GLB = & (Join-Path $PSScriptRoot 'StageSchoolBus.ps1')
+            } else {
+                $truck = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle truck
+                $env:OASIS_TRUCK_GLB = $truck.Model
             }
             $drums = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle rockstar
             $env:OASIS_ROCKSTAR_GLB = $drums.Model
