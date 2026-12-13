@@ -305,6 +305,8 @@ public:
     // Session-thread API: stable continental identity, root rotation in radians.
     bool SetContinentalOrientation(uint32_t id,float yaw,float pitch,float roll);
     bool CrushContinentalTuft(uint32_t id,uint16_t tuft,uint8_t direction);
+    void SetTireMarkMode(unsigned mode);
+    void TouchContinentalGrass(uint32_t id);
     Graphics();~Graphics();
     void Initialize(const XrGraphicsRequirementsD3D12KHR&);
     void InitializeDesktop();

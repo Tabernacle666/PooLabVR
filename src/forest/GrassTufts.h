@@ -11,6 +11,8 @@
 #include <stdexcept>
 #include <limits>
 #include <bit>
+#include <map>
+#include <optional>
 
 namespace OASIS::Forest::Grass {
 inline constexpr unsigned TuftCount=9600u,BladesPerTuft=5u;
@@ -25,6 +27,36 @@ inline float Variation(uint32_t seed,int a){return Random(seed^uint32_t(a+1)*0x9
 inline Point Root(unsigned i){const auto seed=Seed(i);return {CellSize*(Variation(seed,1)-.5f),CellSize*(Variation(seed,2)-.5f)};}
 using Crushed=std::bitset<TuftCount>;
 using Directions=std::unordered_map<uint16_t,uint8_t>;
+enum class TrailMode : unsigned {On=0,Off=1,Auto=2};
+inline constexpr size_t AutoTrailTiles=12;
+// Canonical session policy, independent of renderer residency and GPU row IDs.
+class TrailWindow {
+    TrailMode mode_=TrailMode::Auto;
+    uint64_t clock_{};
+    std::map<uint64_t,uint32_t> order_;
+    std::unordered_map<uint32_t,uint64_t> stamps_;
+    uint32_t PopOldest(){
+        const auto it=order_.begin();const uint32_t id=it->second;
+        stamps_.erase(id);order_.erase(it);return id;
+    }
+public:
+    TrailMode Mode()const{return mode_;}
+    size_t Size()const{return stamps_.size();}
+    std::vector<uint32_t> SetMode(TrailMode mode){
+        mode_=mode;std::vector<uint32_t> evicted;
+        const size_t limit=mode==TrailMode::Off?0u:mode==TrailMode::Auto?AutoTrailTiles:std::numeric_limits<size_t>::max();
+        while(order_.size()>limit)evicted.push_back(PopOldest());
+        return evicted;
+    }
+    std::optional<uint32_t> Touch(uint32_t id){
+        if(mode_==TrailMode::Off)return {};
+        if(!order_.empty()&&order_.rbegin()->second==id)return {};
+        if(const auto it=stamps_.find(id);it!=stamps_.end())order_.erase(it->second);
+        stamps_[id]=++clock_;order_.emplace(clock_,id);
+        if(mode_==TrailMode::Auto&&order_.size()>AutoTrailTiles)return PopOldest();
+        return {};
+    }
+};
 inline constexpr unsigned Aggregate=4,AggregateCount=TuftCount/Aggregate,States=9;
 static_assert(TuftCount%Aggregate==0);
 // Stable eight-direction states; nearest direction to the real wheel path.
@@ -125,7 +157,7 @@ public:
     Roots(){for(unsigned i=0;i<TuftCount;++i){const auto p=Root(i);roots_[i]=p;bins_[Axis(p.z)*Side+Axis(p.x)].push_back(uint16_t(i));}}
     // Local cell coordinates: wheel sweep is a capsule, not a rectangle.
     // A bit is set before notification, so overlapping wheels never emit it twice.
-    template<class Hit> void Sweep(Point a,Point b,float radius,Crushed& state,Hit&& hit)const{
+    template<class Hit> void Sweep(Point a,Point b,float radius,Crushed& state,Hit&& hit,bool* touched=nullptr)const{
         if(!(radius>=0.f)||!std::isfinite(radius)||!std::isfinite(a.x)||!std::isfinite(a.z)||!std::isfinite(b.x)||!std::isfinite(b.z))return;
         const float x0=std::min(a.x,b.x)-radius,x1=std::max(a.x,b.x)+radius;
         const float z0=std::min(a.z,b.z)-radius,z1=std::max(a.z,b.z)+radius;
@@ -133,11 +165,11 @@ public:
         const float dx=b.x-a.x,dz=b.z-a.z,d2=dx*dx+dz*dz,r2=radius*radius;
         for(int z=Axis(z0);z<=Axis(z1);++z)for(int x=Axis(x0);x<=Axis(x1);++x)
             for(uint16_t i:bins_[z*Side+x]){
-                if(state.test(i))continue;
+                if(!touched&&state.test(i))continue;
                 const auto p=roots_[i];
                 const float t=d2>0.f?std::clamp(((p.x-a.x)*dx+(p.z-a.z)*dz)/d2,0.f,1.f):0.f;
                 const float ex=p.x-(a.x+t*dx),ez=p.z-(a.z+t*dz);
-                if(ex*ex+ez*ez<=r2){state.set(i);hit(i);}
+                if(ex*ex+ez*ez<=r2){if(touched)*touched=true;if(!state.test(i)){state.set(i);hit(i);}}
             }
     }
 };

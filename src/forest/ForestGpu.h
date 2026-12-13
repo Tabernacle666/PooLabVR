@@ -53,7 +53,8 @@ class GpuForest {
     std::shared_ptr<const Population> source_;
     std::vector<uint32_t> dirtyPoses_,dirtyGrass_;
     struct GrassStand {
-        uint32_t id{},slot{},version{};
+        uint32_t id=Invalid,slot=Invalid;
+        size_t fragments{};
         std::vector<uint32_t> affected;
     };
     struct Job {
@@ -77,10 +78,14 @@ class GpuForest {
     std::array<LocalSample,128> local_{};
     ID3D12QueryHeap* currentQueries_{};
     void Stamp(ID3D12GraphicsCommandList4*,uint32_t);
-    void ResizeJobs(ID3D12GraphicsCommandList4*,Publication&);
+    void ResizeJobs(ID3D12GraphicsCommandList4*,Publication&,bool trim=false);
     void Refine(ID3D12GraphicsCommandList4*,Publication&);
     std::vector<GrassStand> grassStands_;
     std::unordered_map<uint32_t,uint32_t> grassRows_;
+    std::vector<uint32_t> freeGrassRows_,retiredGrassSlots_;
+    uint32_t grassRevision_{};
+    bool resetGrassPalette_{};
+    void RetireGrassStand(uint32_t id);
     ComPtr<ID3D12Resource> grassOverrides_,grassSizes_,grassRefs_,grassScratch_,grassDemand_,grassDestinations_;
     SparseGpuArena grassAffectedArena_;
     uint32_t GrassAffectedStride()const{return 1u+(catalog_.grassSourceGroupCount+31u)/32u;}
@@ -117,6 +122,8 @@ public:
     // Rx(pitch), then Rz(roll). All angles in radians, botanical ID not slot.
     bool SetOrientation(uint32_t id,float yaw,float pitch,float roll);
     bool CrushTuft(uint32_t id,uint16_t tuft,uint8_t direction);
+    void SetTireMarkMode(Grass::TrailMode mode);
+    void TouchGrassStand(uint32_t id);
     // All previous users must precede this list on its queue (or via GPU
     // dependencies); NEVER release resources based merely on a CPU frame ID.
 

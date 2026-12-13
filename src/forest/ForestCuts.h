@@ -37,6 +37,7 @@ struct Population {
     // separate sorted mirror and immutable submission uploads.
     mutable std::unordered_map<uint32_t,Orientation> orientations;
     mutable std::unordered_map<uint32_t,Grass::Directions> crushedGrass;
+    mutable Grass::TrailWindow grassTrail;
     Orientation OrientationOf(const Instance& i) const {
         const auto at=orientations.find(i.id);
         return at==orientations.end()?Orientation{i.yaw,0.f,0.f}:at->second;

@@ -3,11 +3,34 @@
 #include <cstdio>
 using namespace OASIS::Forest::Grass;
 int main(){
+    TrailWindow trail;
+    assert(trail.Mode()==TrailMode::Auto);
+    for(uint32_t id=1;id<=12;++id)assert(!trail.Touch(id));
+    assert(trail.Size()==12);
+    assert(!trail.Touch(1)); // a revisit renews its position
+    assert(trail.Touch(13)==2u&&trail.Size()==12);
+    assert(trail.Touch(2)==3u&&trail.Size()==12);
+    assert(trail.SetMode(TrailMode::On).empty());
+    for(uint32_t id=14;id<=100;++id)assert(!trail.Touch(id));
+    assert(trail.Size()==99);
+    const auto retired=trail.SetMode(TrailMode::Auto);
+    assert(retired.size()==87&&trail.Size()==12);
+    assert(retired.front()==4u&&retired.back()==88u);
+    assert(trail.Touch(4)==89u&&trail.Size()==12);
+    const auto cleared=trail.SetMode(TrailMode::Off);
+    assert(cleared.size()==12&&trail.Size()==0);
+    assert(!trail.Touch(101)&&trail.Size()==0);
+    assert(trail.SetMode(TrailMode::Auto).empty());
+    assert(!trail.Touch(101)&&trail.Size()==1);
+    // Repeated distinct tile contacts cannot accumulate canonical states.
+    for(uint32_t id=102;id<100000;++id)trail.Touch(id);
+    assert(trail.Size()==12);
     Roots roots;Crushed state;unsigned count=0;
     auto hit=[&](unsigned i){assert(state.test(i));++count;};
     roots.Sweep({0,-5},{0,5},.055f,state,hit);
     const unsigned front=count;assert(front>0&&front<200);
-    roots.Sweep({0,-5},{0,5},.055f,state,hit);assert(count==front);
+    bool touched=false;
+    roots.Sweep({0,-5},{0,5},.055f,state,hit,&touched);assert(count==front&&touched);
     roots.Sweep({0,5},{0,-5},.055f,state,hit);assert(count==front);
     roots.Sweep({0,-5},{0,5},.10f,state,hit);assert(count>front);
     const unsigned middle=count;

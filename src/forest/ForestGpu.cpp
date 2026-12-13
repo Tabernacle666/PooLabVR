@@ -444,14 +444,14 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
 
 // Re-size only on admission of scene identities. Two destinations retain
 // the prior PTLAS dependency while a replacement is being constructed.
-void GpuForest::ResizeJobs(ID3D12GraphicsCommandList4* l,Publication& p){
+void GpuForest::ResizeJobs(ID3D12GraphicsCommandList4* l,Publication& p,bool trim){
     const auto count=uint32_t(jobs_.size());
     build_=BlasInput(maxRefs_);
     build_.mode=NVAPI_D3D12_RAYTRACING_MULTI_INDIRECT_CLUSTER_OPERATION_MODE_EXPLICIT_DESTINATIONS;
     build_.maxArgCount=count;build_.clasDesc={totalRefs_,maxRefs_};
     auto req=QueryCluster(device_,build_);
     const auto ensure=[&](ComPtr<ID3D12Resource>& b,uint64_t bytes,bool clear=false){
-        if(b&&b->GetDesc().Width>=bytes)return;
+        if(b&&b->GetDesc().Width>=bytes&&(!trim||clear||b->GetDesc().Width<=std::max<uint64_t>(bytes,256)))return;
         auto next=Buffer(device_,bytes,clear?Dst:Uav,D3D12_HEAP_TYPE_DEFAULT,true);
         if(clear){
             Copy(device_,l,p,next.Get(),0,nullptr,bytes);
@@ -561,27 +561,87 @@ uint32_t GpuForest::RegisterGrassStand(uint32_t id){
     const auto it=std::lower_bound(v.begin(),v.end(),id,[](const Instance& i,uint32_t key){return i.id<key;});
     if(it==v.end()||it->id!=id||it->species!=14u)return Invalid;
     const auto slot=population_.SortedIndex(*it);if(slot==Invalid)return Invalid;
-    const uint32_t row=uint32_t(grassStands_.size());
+    const bool reuse=!freeGrassRows_.empty();
+    const uint32_t row=reuse?freeGrassRows_.back():uint32_t(grassStands_.size());
+    if(reuse)freeGrassRows_.pop_back();
     GrassStand stand{};stand.id=id;stand.slot=slot;
     stand.affected.resize(GrassAffectedStride());
     if(const auto states=source_->crushedGrass.find(id);states!=source_->crushedGrass.end())
         for(const auto& [tuft,direction]:states->second)MarkGrassAffected(stand,tuft,direction);
-    grassStands_.push_back(std::move(stand));grassRows_.emplace(id,row);return row;
+    if(reuse)grassStands_[row]=std::move(stand);else grassStands_.push_back(std::move(stand));
+    grassRows_.emplace(id,row);return row;
 }
 void GpuForest::MarkGrassAffected(GrassStand& stand,uint16_t tuft,uint8_t direction){
     Grass::MarkAffected(stand.affected,catalog_.grassTuftGroups.at(tuft),catalog_.grassTuftPoseDisplacement.at(tuft).at(direction));
 }
+void GpuForest::RetireGrassStand(uint32_t id){
+    source_->crushedGrass.erase(id);
+    const auto it=grassRows_.find(id);if(it==grassRows_.end())return;
+    const uint32_t row=it->second;
+    retiredGrassSlots_.push_back(grassStands_[row].slot);
+    grassStands_[row]=GrassStand{};grassRows_.erase(it);freeGrassRows_.push_back(row);
+    dirtyGrass_.push_back(row);
+}
+void GpuForest::SetTireMarkMode(Grass::TrailMode mode){
+    if(!source_||source_->grassTrail.Mode()==mode)return;
+    for(const auto id:source_->grassTrail.SetMode(mode))RetireGrassStand(id);
+    if(mode==Grass::TrailMode::Off)resetGrassPalette_=true;
+}
+void GpuForest::TouchGrassStand(uint32_t id){
+    if(!source_||!grassRows_.contains(id))return;
+    if(const auto evicted=source_->grassTrail.Touch(id))RetireGrassStand(*evicted);
+}
 bool GpuForest::CrushTuft(uint32_t id,uint16_t tuft,uint8_t direction){
-    if(!source_||catalog_.grassInteractiveFirst==Invalid||tuft>=Grass::TuftCount||direction==0||direction>=Grass::States)return false;
+    if(!source_||source_->grassTrail.Mode()==Grass::TrailMode::Off||catalog_.grassInteractiveFirst==Invalid||
+       tuft>=Grass::TuftCount||direction==0||direction>=Grass::States)return false;
+    if(!grassRows_.contains(id)){
+        const auto& v=source_->instances;
+        const auto it=std::lower_bound(v.begin(),v.end(),id,[](const Instance& i,uint32_t key){return i.id<key;});
+        if(it==v.end()||it->id!=id||it->species!=14u||population_.SortedIndex(*it)==Invalid)return false;
+    }
+    if(const auto evicted=source_->grassTrail.Touch(id))RetireGrassStand(*evicted);
     const uint32_t row=RegisterGrassStand(id);if(row==Invalid)return false;
     if(source_->crushedGrass[id].try_emplace(tuft,direction).second){
         auto& stand=grassStands_[row];MarkGrassAffected(stand,tuft,direction);
-        ++stand.version;dirtyGrass_.push_back(row);
+        dirtyGrass_.push_back(row);
     }
     return true;
 }
 void GpuForest::PublishGrass(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4* l,Publication& p){
-    if(dirtyGrass_.empty())return;
+    // AUTO normally reuses the just-retired row before publication. Compact
+    // holes only on a mode transition (ON -> AUTO/OFF) or an unpaired retirement.
+    if(!freeGrassRows_.empty()){
+        size_t out=0;
+        for(size_t in=0;in<grassStands_.size();++in){
+            if(grassStands_[in].id==Invalid)continue;
+            if(out!=in){
+                grassStands_[out]=std::move(grassStands_[in]);
+                grassRows_.at(grassStands_[out].id)=uint32_t(out);
+                retiredGrassSlots_.push_back(grassStands_[out].slot);
+            }
+            ++out;
+        }
+        grassStands_.resize(out);freeGrassRows_.clear();dirtyGrass_.clear();
+        for(uint32_t row=0;row<grassStands_.size();++row)dirtyGrass_.push_back(row);
+    }
+    // Shared fragments are cached across tiles, but historical combinations
+    // must not accumulate forever. Compact into the existing virtual arenas
+    // when the cache outgrows the active references plus a small warm margin.
+    // The old CLAS allocations are submission-owned until all PTLAS users finish.
+    if(source_->grassTrail.Mode()==Grass::TrailMode::Auto){
+        size_t liveRefs=0;for(const auto& stand:grassStands_)liveRefs+=stand.fragments;
+        if(grassSlots_.size()>2*liveRefs+4096u)resetGrassPalette_=true;
+    }
+    if(resetGrassPalette_){
+        for(auto& resource:grassClas_)p.uploads.push_back(std::move(resource));
+        grassClas_.clear();grassSlots_.clear();grassClasBytes_=0;
+        nextCluster_=std::min(catalog_.grassInteractiveFirst,uint32_t(catalog_.clusters.size()));
+        nextVertex_=uint32_t(catalog_.vertices.size())-catalog_.grassInteractiveVertices;
+        nextIndex_=uint32_t(catalog_.indices.size())-catalog_.grassInteractiveIndices;
+        for(uint32_t row=0;row<grassStands_.size();++row)dirtyGrass_.push_back(row);
+        resetGrassPalette_=false;
+    }
+    if(dirtyGrass_.empty()&&retiredGrassSlots_.empty())return;
     std::sort(dirtyGrass_.begin(),dirtyGrass_.end());
     dirtyGrass_.erase(std::unique(dirtyGrass_.begin(),dirtyGrass_.end()),dirtyGrass_.end());
     const uint64_t strideBytes=uint64_t(GrassAffectedStride())*4;
@@ -611,6 +671,13 @@ void GpuForest::PublishGrass(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList
     Check(base.count==catalog_.grassRecipes.size(),"grass recipe coverage");
     const uint32_t rows=uint32_t(grassStands_.size());
     Check(uint64_t(rows)*remapStride_<=UINT32_MAX,"grass mutation remap ABI");
+    const size_t jobCount=size_t(sharedJobs_)+rows;
+    const bool trim=jobs_.size()>jobCount;
+    if(trim){
+        totalRefs_=jobs_[jobCount].firstRef;
+        while(banks_.size()>jobCount){p.uploads.push_back(std::move(banks_.back()));banks_.pop_back();}
+        jobs_.resize(jobCount);
+    }
     remap_.resize(size_t(rows)*remapStride_);
     while(jobs_.size()<sharedJobs_+rows){
         uint32_t row=uint32_t(jobs_.size())-sharedJobs_;
@@ -620,12 +687,21 @@ void GpuForest::PublishGrass(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList
         Check(totalRefs_<=UINT32_MAX-count,"grass BLAS reference ABI");
         j.limit=count;totalRefs_+=count;jobs_.push_back(j);
     }
-    bool grow=remapBuffer_->GetDesc().Width<remap_.size()*4ull;
-    if(grow){
+    const uint64_t remapBytes=remap_.size()*4ull;
+    const bool replace=remapBuffer_->GetDesc().Width<remapBytes||
+        (trim&&remapBuffer_->GetDesc().Width>std::max<uint64_t>(remapBytes,256));
+    if(replace){
         p.uploads.push_back(std::move(remapBuffer_));
-        remapBuffer_=Buffer(device_,remap_.size()*4ull,Dst);
+        remapBuffer_=Buffer(device_,remapBytes,Dst);
     }else State(l,remapBuffer_.Get(),Read,Dst);
     State(l,grassOverrides_.Get(),Uav,Dst);State(l,grassDemand_.Get(),Uav,Dst);
+    std::sort(retiredGrassSlots_.begin(),retiredGrassSlots_.end());
+    retiredGrassSlots_.erase(std::unique(retiredGrassSlots_.begin(),retiredGrassSlots_.end()),retiredGrassSlots_.end());
+    const uint32_t upright[4]{};
+    for(const auto slot:retiredGrassSlots_){
+        Copy(device_,l,p,grassOverrides_.Get(),uint64_t(slot)*16,upright,sizeof(upright));
+        partitions.push_back(InstancePartition(population_.instances[slot]));
+    }
     // Admit only unique fragments referenced by actual contacts, across all
     // source levels. GPU selection remains free to change cuts every frame.
     std::vector<Cluster> fragments;
@@ -663,8 +739,8 @@ void GpuForest::PublishGrass(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList
         return it->second;
     };
     for(uint32_t row:dirtyGrass_){
-        auto& j=jobs_[sharedJobs_+row];++j.revision;
-        auto& stand=grassStands_[row];
+        auto& j=jobs_[sharedJobs_+row];j.revision=++grassRevision_;
+        auto& stand=grassStands_[row];j.slot=stand.slot;stand.fragments=0;
         const auto& state=source_->crushedGrass.at(stand.id);
         uint32_t at=j.remap,cursor=at+base.count*2;
         for(const auto& recipe:catalog_.grassRecipes){
@@ -672,10 +748,14 @@ void GpuForest::PublishGrass(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList
             const bool changed=std::any_of(recipe.fragments.begin(),recipe.fragments.end(),
                 [&](const auto& f){return f.Code(state)!=0;});
             if(!changed)remap_[cursor++]=recipe.upright;
-            else for(const auto& f:recipe.fragments)remap_[cursor++]=admit(f.variants.at(f.Code(state)));
+            else for(const auto& f:recipe.fragments){
+                const auto fragment=f.variants.at(f.Code(state));
+                if(fragment>=catalog_.grassInteractiveFirst)++stand.fragments;
+                remap_[cursor++]=admit(fragment);
+            }
             remap_[at++]=begin;remap_[at++]=cursor-begin;
         }
-        if(!grow)Copy(device_,l,p,remapBuffer_.Get(),uint64_t(j.remap)*4,remap_.data()+j.remap,remapStride_*4ull);
+        if(!replace)Copy(device_,l,p,remapBuffer_.Get(),uint64_t(j.remap)*4,remap_.data()+j.remap,remapStride_*4ull);
         const uint32_t tag=row+1;
         Copy(device_,l,p,grassOverrides_.Get(),uint64_t(j.slot)*16+8,&tag,4);
         Copy(device_,l,p,grassDemand_.Get(),uint64_t(row)*4,&m.first,4);
@@ -705,10 +785,10 @@ void GpuForest::PublishGrass(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList
             {Address(clasAddresses_.Get())+uint64_t(first)*8,8},{},{Address(desc.Get()),sizeof(TriangleArgs)});
         Order(l);p.uploads.push_back(std::move(tmp));p.uploads.push_back(std::move(desc));
     }
-    if(grow)Copy(device_,l,p,remapBuffer_.Get(),0,remap_.data(),remap_.size()*4ull);
+    if(replace&&!remap_.empty())Copy(device_,l,p,remapBuffer_.Get(),0,remap_.data(),remapBytes);
     State(l,remapBuffer_.Get(),Dst,Read);
     State(l,grassOverrides_.Get(),Dst,Uav);State(l,grassDemand_.Get(),Dst,Uav);
-    ResizeJobs(l,p);
+    ResizeJobs(l,p,trim);
     std::sort(partitions.begin(),partitions.end());
     partitions.erase(std::unique(partitions.begin(),partitions.end()),partitions.end());
     if(!partitions.empty()){
@@ -717,7 +797,7 @@ void GpuForest::PublishGrass(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList
         for(auto part:partitions)l->CopyBufferRegion(partitions_.Get(),uint64_t(part)*sizeof(Partition)+offsetof(Partition,state),upload.Get(),0,4);
         State(l,partitions_.Get(),Dst,Uav);p.uploads.push_back(std::move(upload));
     }
-    dirtyGrass_.clear();
+    dirtyGrass_.clear();retiredGrassSlots_.clear();
 }
 void GpuForest::PublishPoses(ID3D12GraphicsCommandList4* l,Publication& p){
     if(dirtyPoses_.empty())return;

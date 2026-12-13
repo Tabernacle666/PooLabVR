@@ -2884,8 +2884,19 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const bool climbing=mappings.ClimbingOwnsFrame();
         if(vehicles){
             vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated);
-            if(vehicleGrass&&!exitInitiated)vehicleGrass->Tick(building->Territory(),vehicles->GrassWheelContacts(),
-                [&](uint32_t id,uint16_t tuft,uint8_t direction){return graphics.CrushContinentalTuft(id,tuft,direction);});
+            if(vehicleGrass&&!exitInitiated){
+                const unsigned mode=orbit.TireMarkMode();graphics.SetTireMarkMode(mode);
+                if(mode==unsigned(Forest::Grass::TrailMode::Off))vehicleGrass->ClearMarks();
+                else{
+                    // Also discard deduplication bits for a tile recycled by a
+                    // previous frame or by a live ON -> AUTO transition.
+                    if(mode==unsigned(Forest::Grass::TrailMode::Auto))vehicleGrass->PruneMarks();
+                    vehicleGrass->Tick(building->Territory(),vehicles->GrassWheelContacts(),
+                        [&](uint32_t id,uint16_t tuft,uint8_t direction){return graphics.CrushContinentalTuft(id,tuft,direction);},
+                        [&](uint32_t id){graphics.TouchContinentalGrass(id);});
+                    if(mode==unsigned(Forest::Grass::TrailMode::Auto))vehicleGrass->PruneMarks();
+                }
+            }
         }
         if(fixedDiagnosticFraming&&!(shuttleCalibration&&aboard))
             ApplyOasisDiagnosticControllers(frame.input,actions,sphereDiagnostic);

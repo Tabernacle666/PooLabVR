@@ -362,6 +362,13 @@ bool Graphics::SetContinentalOrientation(uint32_t id,float yaw,float pitch,float
 bool Graphics::CrushContinentalTuft(uint32_t id,uint16_t tuft,uint8_t direction){
     return impl_->continentalForest&&impl_->continentalForest->CrushTuft(id,tuft,direction);
 }
+void Graphics::SetTireMarkMode(unsigned mode){
+    if(impl_->continentalForest&&mode<=unsigned(Forest::Grass::TrailMode::Auto))
+        impl_->continentalForest->SetTireMarkMode(Forest::Grass::TrailMode(mode));
+}
+void Graphics::TouchContinentalGrass(uint32_t id){
+    if(impl_->continentalForest)impl_->continentalForest->TouchGrassStand(id);
+}
 void Graphics::WaitVrPresent(const XRFrame& frame){
     if(!frame.submitted)return;
     const auto target=frame.presentationFence;

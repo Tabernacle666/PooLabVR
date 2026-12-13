@@ -137,6 +137,7 @@ public:
     void BindShuttle(ShuttlePilot& pilot){shuttle_=&pilot;}
     void SetBigRedTelemetry(VehicleLab::BigRedTelemetry state){bigRedTelemetry_=state;}
     void SetBikeTelemetry(VehicleLab::BigRedTelemetry state){bikeTelemetry_=state;}
+    unsigned TireMarkMode()const;
     void SetFloraStatus(unsigned state,bool applied){floraStatus_=state;if(applied)historyMark_=true;}
     void Restore(Graphics&,AtmosphereSettings&,bool restoreSettings=true);
     void EnableImmersion(bool enabled){immersionAvailable_=enabled;}

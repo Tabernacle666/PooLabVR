@@ -231,6 +231,7 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"forest_bark_spom",0.f,1.f,1.f,nullptr,&AtmosphereSettings::barkSpom,true},
     {"sky_mode",0.f,4.f,1.f,nullptr,&AtmosphereSettings::skyMode,true},
     {"forest_moss_relief_mm",0.f,8.f,.5f,nullptr,&AtmosphereSettings::mossReliefMm,true},
+    {"grass_tire_mark",0.f,2.f,1.f},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -649,7 +650,7 @@ void OrbitTool::ReadGesture(XMFLOAT2 stick,double time){
                 const auto& setting=Definition(f);
                 const float span=setting.step>0.f?(setting.maximum-setting.minimum)/setting.step:0.f;
                 // Switches and commands are single-shot, even under a held stick.
-                if((setting.step>0.f&&span<=1.f)||f==OrbitFeature::SkyMode||f==OrbitFeature::ShuttleFactory||
+                if((setting.step>0.f&&span<=1.f)||f==OrbitFeature::SkyMode||f==OrbitFeature::TireMark||f==OrbitFeature::ShuttleFactory||
                     f==OrbitFeature::ShuttleAudioCue||f==OrbitFeature::ShuttleHapticCue||
                     f==OrbitFeature::ShuttleMaterialSlot||IsGraphicsChoice(f))return;
                 // Large scalar ranges can consume many detents in one setter call.
@@ -777,6 +778,9 @@ std::optional<float> OrbitTool::UserValue(OrbitFeature feature)const{
     return value;
 }
 
+unsigned OrbitTool::TireMarkMode()const{
+    return unsigned(std::clamp(int(std::lround(profile_.Effective(OrbitFeature::TireMark).value_or(2.f))),0,2));
+}
 void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& options,
                         const RenderingState& rendered,const AtmosphereSettings& atmosphere){
     if(dlss.minimum>0.f&&dlss.minimum<=dlss.maximum){
@@ -820,6 +824,12 @@ void OrbitTool::Refresh(const DlssScaleControl& dlss,const RenderingOptions& opt
     if(display_.selected==OrbitFeature::None)return;
     const auto feature=display_.selected;
     const auto& setting=Definition(feature);
+    if(feature==OrbitFeature::TireMark){
+        constexpr const char* names[]={"ON","OFF","AUTO"};
+        const unsigned i=TireMarkMode();
+        display_.value=float(i);display_.liveMark=.5f*float(i);display_.factoryMark=1.f;display_.rangeKnown=true;
+        display_.graphicsText[0]=PackOrbitText(names[i]);return;
+    }
     if(feature==OrbitFeature::SkyMode){
         constexpr const char* names[]={"CYCLE","JOUR","NUIT","NUIT NOIRE","FIGE"};
         const int i=std::clamp(int(std::lround(atmosphere.skyMode)),0,4);
@@ -1364,6 +1374,10 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         line(0,"HOLD B SORTIE");
         line(1,std::to_string(VehicleInteraction::ExitMilliseconds())+" MS");
         line(2,"USINE 1400 MS");line(3,"TOUS VEHICULES");
+    }else if(root==6&&category=="HERBE"){
+        line(0,"TIRE MARK");
+        line(1,TireMarkMode()==0u?"ON":TireMarkMode()==1u?"OFF":"AUTO");
+        line(2,"12 TUILES AUTO");line(3,"ENV. 120 M");
     }else if(root==6&&category=="FOUGERE"){
         line(0,"FOUGERE MG2 / OMM");
         line(1,"DISTANCE LIBRE");
@@ -1411,7 +1425,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         return;
     }
     const auto& setting=Definition(feature);
-    if(feature==OrbitFeature::HumanGhosts||feature==OrbitFeature::BarkSpom||feature==OrbitFeature::SkyMode){
+    if(feature==OrbitFeature::HumanGhosts||feature==OrbitFeature::BarkSpom||feature==OrbitFeature::SkyMode||feature==OrbitFeature::TireMark){
         display_.shellInfo[3]=display_.graphicsText[0];
     }else if(feature==OrbitFeature::ForestAltitudeRatio){
         constexpr const char* names[]={"P1 R","P2 ALT","P2 R","P3 ALT","P3 R","P4 R"};
@@ -1518,6 +1532,10 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
             const int count=std::abs(steps_)-(snapDirection_==direction?1:0);
             snapDirection_=0;
             if(!count)break;
+            if(feature==OrbitFeature::TireMark){
+                const unsigned mode=unsigned((int(TireMarkMode())+direction+3)%3);
+                profile_.Remember(feature,float(mode),true);graphics.SetTireMarkMode(mode);break;
+            }
             if(feature==OrbitFeature::HumanGhosts){profile_.Remember(feature,direction>0?1.f:0.f,true);break;}
             if(feature==OrbitFeature::SkyMode){
                 atmosphere.skyMode=float((std::clamp(int(std::lround(atmosphere.skyMode)),0,4)+direction+5)%5);
@@ -1655,6 +1673,11 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
         case OrbitControl::Set:{
             if(feature==OrbitFeature::None)break;
             display_.lastTouched=feature;
+            if(feature==OrbitFeature::TireMark){
+                const unsigned mode=steps_<0?2u:TireMarkMode();
+                profile_.Remember(feature,float(mode),true);
+                saved=profile_.Set(feature,float(mode));graphics.SetTireMarkMode(mode);break;
+            }
             if(feature==OrbitFeature::HumanGhosts){const float factory=OrbitPreview::humanGhosts[0].factory;const float v=steps_<0?factory:profile_.Effective(feature).value_or(factory);profile_.Remember(feature,v,true);saved=profile_.Set(feature,v);break;}
             if(IsImmersionFeature(feature)){
                 if(steps_<0){
