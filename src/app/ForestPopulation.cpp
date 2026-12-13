@@ -20,7 +20,7 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
        scene.canopy.assemblies[5].variation!=VeteranBroadleafVariant||
        scene.canopy.assemblies[6].variation!=YoungTreeVariant||
        scene.canopy.assemblies[7].variation!=YoungTreeVariant)Fail("Forest biology age recipes");
-    result.instances.reserve(size_t(cells)*6u);
+    result.instances.reserve(building.VehicleLabMode()?size_t(20000):size_t(cells)*6u);
     std::array<float,ContinentalTreeModels> radius{};
     for(unsigned model=0;model<radius.size();++model){
         const auto& assembly=scene.canopy.assemblies[model];
@@ -42,6 +42,7 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
         const TerritorialCatalog::Cell cell{x,z};
         const uint32_t index=ContinentalCellIndex(cell);
         cellStart[index]=uint32_t(result.instances.size());
+        if(!building.LabWoodNear(territory.Position(cell,0u),15.f)){cellStart[index+1u]=uint32_t(result.instances.size());continue;}
         for(unsigned ordinal=0;ordinal<TreeSlotsPerCell;++ordinal){
             const uint32_t seed=TerritorialCatalog::Seed(cell,0x54524545u^(ordinal+1u)*0x9e3779b9u);
             const auto pos=territory.Position(cell,0x504c414eu^(ordinal+1u)*0x85ebca6bu);
@@ -91,6 +92,7 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
         for(unsigned family=0;family<2u;++family)
             for(int z=0;z<TerritorialCatalog::CellsPerSide;++z)for(int x=0;x<TerritorialCatalog::CellsPerSide;++x){
                 const TerritorialCatalog::Cell cell{x,z};
+                if(!building.LabWoodNear(territory.Position(cell,0u),15.f))continue;
                 const unsigned slots=family?FruitSlotsPerCell:FernSlotsPerCell;
                 for(unsigned ordinal=0;ordinal<slots;++ordinal){
                     const uint32_t seed=TerritorialCatalog::Seed(cell,(family?0x46525549u:0x4645524eu)^(ordinal+1u)*0x9e3779b9u);
@@ -125,9 +127,10 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
         // random roots live inside the source mesh, not random stand offsets.
         // Quarter turns vary the shared pattern without breaking coverage.
         std::vector<Instance> lowGrass;
-        lowGrass.reserve(ContinentalCells/4u);
+        lowGrass.reserve(building.VehicleLabMode()?size_t(4000):ContinentalCells/4u);
         for(unsigned gz=0;gz<side/2u;++gz)for(unsigned gx=0;gx<side/2u;++gx){
             const TerritorialCatalog::Cell block{int(2u*gx),int(2u*gz)};
+            if(!building.LabWoodNear(territory.Position(block,0u),30.f))continue;
             const uint32_t blockSeed=TerritorialCatalog::Seed(block,0x47524153u);
             const unsigned omitted=blockSeed%4u;
             unsigned slot=0;

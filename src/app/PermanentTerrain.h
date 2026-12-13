@@ -75,9 +75,10 @@ class PermanentTerrain {
     }
 public:
     void PrepareSource(SceneData& scene,std::span<const BuildingFootprint> sites,std::optional<XMFLOAT3> fixedCenter={}){
-        if(sites.empty())Fail("TERR-01 requires OASIS footprint");
+        if(sites.empty()&&!fixedCenter)Fail("TERR-01 requires OASIS footprint or fixed center");
         sites_.assign(sites.begin(),sites.end());
-        float lx=sites.front().origin.x,rx=lx,lz=sites.front().origin.z,rz=lz;
+        const auto anchor=sites.empty()?*fixedCenter:sites.front().origin;
+        float lx=anchor.x,rx=lx,lz=anchor.z,rz=lz;
         for(const auto& site:sites_)for(float x:{0.f,site.width})for(float z:{0.f,site.depth}){
             const auto p=SiteWorld(site,x,z);
             lx=std::min(lx,p.x);rx=std::max(rx,p.x);lz=std::min(lz,p.z);rz=std::max(rz,p.z);

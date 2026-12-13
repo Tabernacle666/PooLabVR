@@ -202,6 +202,7 @@ class BetaVehicleManager {
     XMFLOAT4X4 boardFrom_{};
     bool releaseBeforeBoard_{},bHeld_{};
     static XMFLOAT3 Spawn(const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player){
+        if(building.VehicleLabMode())return building.LabPoint(-45.f,-10.f);
         const auto selected=BetaFacadeSite(building,flora,player,20.f,false,2.f,2.4f);
         if(!selected)Fail("BETA Big Red: no master front facade spawn at 20 m");
         char line[160];std::snprintf(line,sizeof(line),"beta_bigred master=%llu facade_m=20 xyz=%.3f,%.3f,%.3f\r\n",
@@ -210,6 +211,7 @@ class BetaVehicleManager {
         return *selected;
     }
     static XMFLOAT3 BikeSpawn(const BuildingCampus& building,const TerrBenchFlora& flora,XMFLOAT3 ship){
+        if(building.VehicleLabMode())return building.LabPoint(-35.f,-10.f);
         // Reserve a small pad alongside the actual rear parking position.
         // Search only the neighbouring parking strip, never a second forest.
         const auto& master=building.MasterSpawn();
@@ -230,6 +232,7 @@ class BetaVehicleManager {
     }
     static XMFLOAT3 SeriesSpawn(const BuildingCampus& building,const TerrBenchFlora& flora,
                               const Pose& player,XMFLOAT3 bigRed,XMFLOAT3 bike,std::optional<XMFLOAT3> truck={}){
+        if(building.VehicleLabMode())return building.LabPoint(-7.f,-10.f);
         // Cover the entire 256-inch frame, plus the front bumper, with overlapping pads.
         const auto fits=[&](XMFLOAT3& p){
             auto h=building.GroundHeight(p);if(!h)return false;
@@ -259,6 +262,7 @@ class BetaVehicleManager {
     }
     static XMFLOAT3 TruckSpawn(const BuildingCampus& building,const TerrBenchFlora& flora,
                               const Pose& player,XMFLOAT3 bigRed,XMFLOAT3 bike){
+        if(building.VehicleLabMode())return building.LabPoint(-20.f,-10.f);
         const auto& master=building.MasterSpawn();
         const auto supported=[&](XMFLOAT3& p){
             const auto y=building.GroundHeight(p);if(!y)return false;p.y=*y;

@@ -19,6 +19,9 @@ $managedCache = $false
 try {
     $branch = (& git branch --show-current).Trim()
     if ($LASTEXITCODE -ne 0 -or $branch -notmatch '^(main|integration|team/[a-z0-9-]+)$') { throw 'Branche OASIS active requise.' }
+    Remove-Item Env:OASIS_VEHICLE_LAB -ErrorAction SilentlyContinue
+    $vehicleLab = $branch -eq 'team/vehicules' -and $Mode -eq 'beta' -and !$Mg2Review -and [string]::IsNullOrWhiteSpace($env:OASIS_LAUNCH_FIRST)
+    if ($vehicleLab) { $env:OASIS_VEHICLE_LAB = '1' }
     if ($Build) {
         $env:GIT_TERMINAL_PROMPT = '0'
         $env:GCM_INTERACTIVE = 'Never'
@@ -44,11 +47,11 @@ try {
     $exe = Join-Path $bin 'OASIS.exe'
     if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'OASIS.exe absent. Utiliser pull_compile_run.bat.' }
     $sourcePack = Join-Path $repo 'assets\packs\oasis_mg2_v1'
-    if (!$Build -and (Test-Path (Join-Path $sourcePack 'pack.json'))) {
+    if (!$vehicleLab -and !$Build -and (Test-Path (Join-Path $sourcePack 'pack.json'))) {
         Invoke-Checked cmake @("-DSOURCE_ROOT=$sourcePack", "-DTARGET_ROOT=$bin\packs\oasis_mg2_v1", '-P', (Join-Path $PSScriptRoot 'stage_oasis_mg2.cmake'))
     }
     $dress = Join-Path $repo 'assets\packs\oasis_dressing_v1'
-    if (!$Build -and (Test-Path (Join-Path $dress 'wear_rules.json'))) {
+    if (!$vehicleLab -and !$Build -and (Test-Path (Join-Path $dress 'wear_rules.json'))) {
         Invoke-Checked cmake @('-E','copy_directory_if_different',$dress,"$bin\packs\oasis_dressing_v1")
     }
     $checkoutRevision = (& git rev-parse HEAD).Trim()
@@ -114,14 +117,17 @@ try {
         # Free play: no diagnostic directory, automatic capture or session commit.
         if ($Mode -eq 'beta' -and !$Mg2Review) {
             # Stage the runtime assets used by the normal session.
-            $book = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle book
-            $env:OASIS_FABLES_ASSET = $book.Model
+            Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_ROCKSTAR_GLB -ErrorAction SilentlyContinue
+            if (!$vehicleLab) {
+                $book = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle book
+                $env:OASIS_FABLES_ASSET = $book.Model
+            }
             $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
             $env:OASIS_BIGRED_GLB = $bigred.Model
             $bike = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bike
             $env:OASIS_BIKE_GLB = $bike.Model
             Remove-Item Env:OASIS_FSERIES_GLB, Env:OASIS_TRUCK_GLB -ErrorAction SilentlyContinue
-            if ($env:OASIS_FSERIES) {
+            if ($env:OASIS_FSERIES -and !$vehicleLab) {
                 if ($env:OASIS_FSERIES -notin @('F190','F256','FT154')) { throw 'OASIS_FSERIES = F190 | F256 | FT154' }
                 $heavy = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle $env:OASIS_FSERIES
                 $env:OASIS_FSERIES_GLB = $heavy.Model
@@ -133,8 +139,10 @@ try {
                 $truck = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle truck
                 $env:OASIS_TRUCK_GLB = $truck.Model
             }
-            $drums = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle rockstar
-            $env:OASIS_ROCKSTAR_GLB = $drums.Model
+            if (!$vehicleLab) {
+                $drums = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle rockstar
+                $env:OASIS_ROCKSTAR_GLB = $drums.Model
+            }
             $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp
             $env:OASIS_LAMP_GLB = $lamp.Model
             # Local BASALT journal only; no automatic Git upload or full profiling.
