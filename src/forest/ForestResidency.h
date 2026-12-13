@@ -81,7 +81,7 @@ public:
     // Metadata is persistent; positions/attributes/indices are group payload.
     // Capacity is a storage budget, never a tree count or a distance cutoff.
     void Init(std::span<const Group> groups,std::span<const Cluster> clusters,uint32_t vertexCount,uint32_t indexCount,uint32_t extraV=0,uint32_t extraI=0,
-        uint32_t grassFirst=Invalid,uint32_t grassCount=0,std::span<const uint32_t> auxiliaryOrigins={}){
+        uint32_t grassFirst=Invalid,uint32_t grassCount=0,std::span<const uint32_t> auxiliaryOrigins={},bool fullVirtual=false){
         const uint32_t count=uint32_t(groups.size());
         Check(count&&groups.size()<Invalid,"Forest residency group count");
         sources_.resize(count);table_.resize(count);age_.resize(count);wanted_.resize(count);
@@ -131,8 +131,10 @@ public:
         }
         Check(persistent_!=0,"Forest residency has no terminal groups");
         constexpr uint64_t VertexPoolBytes=64ull*1024*1024,IndexPoolBytes=32ull*1024*1024;
-        vertexCapacity_=uint32_t(std::min(sumV,std::max(rootV+largestV,VertexPoolBytes/sizeof(Vertex)+extraV+grassV)));
-        indexCapacity_=uint32_t(std::min(sumI,std::max(rootI+largestI,IndexPoolBytes/sizeof(uint32_t)+extraI+grassI)));
+        // A full virtual arena is not a commitment of physical memory.
+        // The GPU owner backs only compact allocations actually admitted.
+        vertexCapacity_=uint32_t(fullVirtual?sumV:std::min(sumV,std::max(rootV+largestV,VertexPoolBytes/sizeof(Vertex)+extraV+grassV)));
+        indexCapacity_=uint32_t(fullVirtual?sumI:std::min(sumI,std::max(rootI+largestI,IndexPoolBytes/sizeof(uint32_t)+extraI+grassI)));
         vertices_.Init(vertexCapacity_);indices_.Init(indexCapacity_);
         std::stable_sort(order_.begin(),order_.end(),[&](uint32_t a,uint32_t b){
             const auto rank=[&](uint32_t g){return uint64_t(sources_[g].depth)*2+(sources_[g].auxiliaryOrigin==Invalid?1u:0u);};

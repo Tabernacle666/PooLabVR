@@ -38,16 +38,23 @@ struct ForestRayFrame {
 static_assert(sizeof(ForestRayFrame)==464);
 struct FrameWork {
     Publication publication;
-    ComPtr<ID3D12Resource> feedback;
+    ComPtr<ID3D12Resource> feedback,sourceFeedback;
     ComPtr<ID3D12QueryHeap> timestamps;
     uint64_t serial{},requested{},interval{},gpuOrigin{},cpuOrigin{};
-    bool readbackPending{},graph{};
+    bool readbackPending{},graph{},sourceFeedbackPending{};
     UINT64 rayConstants{},hitConstants{};
 };
 class GpuForest {
     ID3D12Device5* device_{};
     Catalog catalog_;
     Residency residency_;
+    AccelerationPlan sourceAcceleration_;
+    std::vector<uint32_t> sourceDemand_;
+    std::vector<uint8_t> sourceLoaded_;
+    uint64_t sourceDemandSerial_{},sourceAppliedSerial_{},sourcePublicationSerial_{};
+    uint32_t sourceHighWater_{};
+    void CollectSourceDemand(FrameWork&);
+    void PublishSource(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,Publication&,uint64_t serial);
     Cuts cuts_;
     PartitionedPopulation population_;
     std::shared_ptr<const Population> source_;
@@ -79,7 +86,7 @@ class GpuForest {
     ID3D12QueryHeap* currentQueries_{};
     void Stamp(ID3D12GraphicsCommandList4*,uint32_t);
     void ResizeJobs(ID3D12GraphicsCommandList4*,Publication&,bool trim=false);
-    void Refine(ID3D12GraphicsCommandList4*,Publication&);
+    void Refine(ID3D12GraphicsCommandList4*,Publication&,ID3D12Resource* sourceFeedback);
     std::vector<GrassStand> grassStands_;
     std::unordered_map<uint32_t,uint32_t> grassRows_;
     std::vector<uint32_t> freeGrassRows_,retiredGrassSlots_;
@@ -100,9 +107,8 @@ class GpuForest {
     std::unordered_map<uint32_t,uint32_t> grassSlots_;
     std::vector<ComPtr<ID3D12Resource>> grassClas_;
     std::vector<ComPtr<ID3D12Resource>> sharedBlas_;
-    ComputePasses select_,assign_,hit_;
-    ComPtr<ID3D12Resource> scratch_,clasAddresses_,refs_,
-        blasScratch_,blasAddresses_,blasSizes_;
+    ComputePasses select_,assign_,hit_,sourceAllocator_;
+    ComPtr<ID3D12Resource> clasAddresses_,blasAddresses_,sourceSizes_,sourceTemporaryAddresses_,sourceRanges_,sourceGaps_;
     ComPtr<ID3D12Resource> geometry_,groups_,clusters_,nodes_,vertices_,indices_,instances_,resident_,groupGeometry_,
         partitions_,metadata_,blocks_,dispatch_,status_,assignments_,groupDemand_,speciesDemand_,previous_,
         ptlasStorage_,ptlasScratch_,ptlasArgs_,operations_,samples_,history_,eligible_,links_;
@@ -127,7 +133,7 @@ public:
     // All previous users must precede this list on its queue (or via GPU
     // dependencies); NEVER release resources based merely on a CPU frame ID.
 
-    void SelectAndBuild(ID3D12GraphicsCommandList4*,const ForestFrame&,Publication&);
+    void SelectAndBuild(ID3D12GraphicsCommandList4*,const ForestFrame&,Publication&,ID3D12Resource* sourceFeedback=nullptr);
     // Optional diagnostic copy, consumed only after slot fences.
     void CollectFeedback(FrameWork&);
     // Called only when all owning slot queue fences completed.
