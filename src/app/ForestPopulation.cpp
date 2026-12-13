@@ -110,8 +110,11 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                             atmosphere.fruitMin,atmosphere.fruitMax),lo[form],hi[form]);
                     }
                     if(hydro)scale*=family?3.f:2.f;
-                    if(!building.AllowsTree(pos,scene.forestUnderstory[model].radius*scale)||
-                       (hydro&&hydro->BlocksVegetation(pos,0.f)))continue;
+                    // Test the scaled foliage envelope, not just the root.
+                    // Keep ferns and shrubs off the road without altering the habitat field.
+                    const float footprint=scene.forestUnderstory[model].radius*scale;
+                    if(!building.AllowsTree(pos,footprint)||
+                       (hydro&&hydro->BlocksVegetation(pos,footprint)))continue;
                     const uint32_t id=family?ContinentalFruitId(cell,ordinal):
                         1u+TreeIdLimit+FernSlotsPerCell*ContinentalCellIndex(cell)+ordinal;
                     const uint32_t densityKey=uint32_t(random(seed,0x44454e53u)*16777215.f);

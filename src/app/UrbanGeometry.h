@@ -1,6 +1,7 @@
 #pragma once
 #include "UrbanLayout.h"
 #include "Assets.h"
+#include "PhysicalMaterials.h"
 #include "WorldRegistry.h"
 #include <map>
 
@@ -9,6 +10,7 @@ namespace OASIS {
 // palette is not imported: its procedural asphalt remains historical only.
 class UrbanGeometry {
     using Plan=UrbanLayout;
+    static constexpr float PaintHalf=.05f; // 10 cm solid yellow centre marking
     struct Mesh {
         std::vector<Vertex> vertices;
         void Triangle(XMFLOAT3 a,XMFLOAT3 b,XMFLOAT3 c,float uv){
@@ -53,6 +55,18 @@ class UrbanGeometry {
         m.roughnessOverride=add(L"-rough.img",TextureUse::Linear);
         const auto id=uint32_t(scene.materials.size());
         scene.materials.push_back(m);scene.materialNames.emplace_back(name);
+        return id;
+    }
+    static uint32_t YellowPaint(SceneData& scene,uint32_t asphalt){
+        // Pigmented matte coating follows the existing photographic asphalt relief.
+        // No synthetic texture, emissive colour or second rendering path.
+        AssetMaterial m{};
+        m.colorRoughness={.82f,.54f,.025f,.88f};
+        m.normal=scene.materials.at(asphalt).normal;
+        m.normalScale=.65f;
+        ApplyPhysicalMaterial(m,"coating.paint_matte");
+        const auto id=uint32_t(scene.materials.size());
+        scene.materials.push_back(m);scene.materialNames.emplace_back("Urbanisme road yellow paint");
         return id;
     }
     static Model Load(SceneData& scene,const wchar_t* key,const char* failure){
@@ -104,10 +118,16 @@ class UrbanGeometry {
             out.push_back(o);
         }
     }
-    static uint32_t Section(SceneData& scene,uint32_t mat,float length){
-        Mesh m;const float h=length*.5f,w=Plan::HalfRoad,c=Plan::CrownY,e=Plan::EdgeY;
-        m.Quad({-h,e,-w},{-h,c,0},{h,c,0},{h,e,-w},.5f);
-        m.Quad({-h,c,0},{-h,e,w},{h,e,w},{h,c,0},.5f);
+    static uint32_t Section(SceneData& scene,uint32_t mat,float length,bool paint){
+        Mesh m;const float h=length*.5f,w=Plan::HalfRoad;
+        const auto y=[&](float z){return std::lerp(Plan::CrownY,Plan::EdgeY,std::abs(z)/w);};
+        const auto band=[&](float a,float b){
+            m.Quad({-h,y(a),a},{-h,y(b),b},{h,y(b),b},{h,y(a),a},.5f);
+        };
+        // Split the original road at the stripe boundaries. No overlapping
+        // polygons, raised strip, duplicate collision surface or z-fighting.
+        if(paint){band(-PaintHalf,0.f);band(0.f,PaintHalf);}
+        else{band(-w,-PaintHalf);band(PaintHalf,w);}
         return m.Finish(scene,mat);
     }
     static uint32_t Intersection(SceneData& scene,uint32_t mat){
@@ -143,11 +163,12 @@ class UrbanGeometry {
                          const Model& straight,const Model& corner){
         const float x=site.CurbX(),z=site.CurbZ(),r=Plan::Corner;
         struct Side{float x,z,yaw,length;};
-        // PATCH-008 sockets: +X tangent, +Z toward road, exterior
-        // exit (2.15,0,-2.15), rotation +pi/2.
-        const std::array<Side,4> sides{{{-x+r,z,0.f,2*(x-r)},
-            {x,z-r,XM_PIDIV2,2*(z-r)},{x-r,-z,XM_PI,2*(x-r)},
-            {-x,-z+r,3*XM_PIDIV2,2*(z-r)}}};
+        // PATCH-008 is authored with road at +Z. LoadSceneGLTF reflects Z
+        // for the rigid mesh: road is now -Z, slab +Z and the exterior
+        // exit is (+2.15,0,+2.15), yaw -pi/2. Traverse in reverse order.
+        const std::array<Side,4> sides{{{x-r,z,XM_PI,2*(x-r)},
+            {-x,z-r,XM_PIDIV2,2*(z-r)},{-x+r,-z,0.f,2*(x-r)},
+            {x,-z+r,-XM_PIDIV2,2*(z-r)}}};
         for(const auto& side:sides){
             const auto count=std::max(1u,unsigned(std::lround(side.length/Plan::Module)));
             const float step=side.length/count,dx=std::cos(side.yaw),dz=-std::sin(side.yaw);
@@ -161,19 +182,21 @@ class UrbanGeometry {
 public:
     static void Install(SceneData& scene,WorldRegistry& world,const Plan& plan){
         const auto asphalt=Photo(scene,L"urban-asphalt","Urbanisme Asphalt 01 photographic");
+        const auto yellow=YellowPaint(scene,asphalt);
         const auto straight=Load(scene,L"OASIS_SIDEWALK_MODEL","Urbanisme invalid asset: straight sidewalk (check material/texture log)");
         const auto corner=Load(scene,L"OASIS_SIDEWALK_CORNER","Urbanisme invalid asset: sidewalk corner (check material/texture log)");
         const auto shelter=Load(scene,L"OASIS_SHELTER_MODEL","Urbanisme invalid asset: shelter (check material/texture log)");
         std::vector<WorldObject> out;
-        std::map<float,uint32_t> sections;
+        std::map<float,std::array<uint32_t,2>> sections;
         const auto span=[&](float start,float end,float cross,bool x){
             while(end-start>.001f){
                 const float stop=std::min(end,start+100.f),length=stop-start;
-                auto [it,created]=sections.try_emplace(length,Invalid);
-                if(created)it->second=Section(scene,asphalt,length);
+                auto [it,created]=sections.try_emplace(length);
+                if(created)it->second={Section(scene,asphalt,length,false),Section(scene,yellow,length,true)};
                 const float mid=(start+stop)*.5f;
-                AddRoute(scene,out,it->second,asphalt,x?XMFLOAT3{mid,plan.ground,cross}:XMFLOAT3{cross,plan.ground,mid},
-                    x?0.f:XM_PIDIV2);
+                const auto p=x?XMFLOAT3{mid,plan.ground,cross}:XMFLOAT3{cross,plan.ground,mid};
+                AddRoute(scene,out,it->second[0],asphalt,p,x?0.f:XM_PIDIV2);
+                AddRoute(scene,out,it->second[1],yellow,p,x?0.f:XM_PIDIV2);
                 start=stop;
             }
         };
@@ -189,9 +212,15 @@ public:
         const auto intersection=Intersection(scene,asphalt);
         for(float z:plan.zs)for(float x:plan.xs)AddRoute(scene,out,intersection,asphalt,{x,plan.ground,z});
         for(const auto& site:plan.parvis){
-            const auto road=Ring(scene,asphalt,site.CurbX(),site.CurbZ(),Plan::Corner,
-                site.OuterX(),site.OuterZ(),Plan::Corner+2*Plan::HalfRoad,Plan::EdgeY,.5f);
-            AddRoute(scene,out,road,asphalt,site.center,site.yaw);
+            // Concentric bands share exactly the same sampled corner centres.
+            const auto band=[&](float lo,float hi,uint32_t mat){
+                const auto mesh=Ring(scene,mat,site.CurbX()+lo,site.CurbZ()+lo,Plan::Corner+lo,
+                    site.CurbX()+hi,site.CurbZ()+hi,Plan::Corner+hi,Plan::EdgeY,.5f);
+                AddRoute(scene,out,mesh,mat,site.center,site.yaw);
+            };
+            band(0.f,Plan::HalfRoad-PaintHalf,asphalt);
+            band(Plan::HalfRoad-PaintHalf,Plan::HalfRoad+PaintHalf,yellow);
+            band(Plan::HalfRoad+PaintHalf,2*Plan::HalfRoad,asphalt);
             Sidewalk(scene,out,site,straight,corner);
             // Preserve the 1.65 m through sidewalk. The shelter is on the
             // adjacent grassy verge, front toward the road.
@@ -203,12 +232,23 @@ public:
         }
         for(const auto& a:plan.accesses){
             const auto p=a.Point(a.start[Plan::AccessSamples/2],a.cross,plan.ground);
-            Mesh m;
+            Mesh road,paint;
             for(unsigned i=0;i<Plan::AccessSamples;++i){
-                const auto point=[&](float along,unsigned j){return Sub(a.Point(along,a.CrossAt(j),plan.ground+Plan::EdgeY),p);};
-                m.Quad(point(a.start[i],i),point(a.end,i),point(a.end,i+1),point(a.start[i+1],i+1),.5f);
+                const float lo=a.CrossAt(i),hi=a.CrossAt(i+1);
+                const auto point=[&](float cross,bool end){
+                    const float along=end?a.end:std::lerp(a.start[i],a.start[i+1],(cross-lo)/(hi-lo));
+                    return Sub(a.Point(along,cross,plan.ground+Plan::EdgeY),p);
+                };
+                const auto strip=[&](Mesh& m,float l,float h){
+                    if(h>l)m.Quad(point(l,false),point(l,true),point(h,true),point(h,false),.5f);
+                };
+                const float left=a.cross-PaintHalf,right=a.cross+PaintHalf;
+                strip(road,lo,std::min(hi,left));
+                strip(paint,std::max(lo,left),std::min(hi,right));
+                strip(road,std::max(lo,right),hi);
             }
-            const auto mesh=m.Finish(scene,asphalt);AddRoute(scene,out,mesh,asphalt,p);
+            AddRoute(scene,out,road.Finish(scene,asphalt),asphalt,p);
+            AddRoute(scene,out,paint.Finish(scene,yellow),yellow,p);
         }
         world.CreateBatch(out);
         char line[200];std::snprintf(line,sizeof(line),
