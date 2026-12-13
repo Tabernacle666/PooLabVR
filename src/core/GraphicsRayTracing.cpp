@@ -309,7 +309,7 @@ namespace OASIS {
             if(!f.forestRaster||!f.forestTlas||f.forestRaster->identities!=f.forestTlas->identities)
                 dirty(f.forestTlas);
         }
-        if(forestChanged&&mg2Diagnostic&&f.forestRaster&&f.forestRaster->readback){
+        if(forestChanged&&mg2Diagnostic&&f.forestRaster&&f.forestRaster->readback&&f.forestRaster->admissionOk){
             const auto& g=*f.forestRaster;
             for(uint32_t row=0;row<g.rows;++row){
                 const auto slot=residentSlot(g.identities->at(row));

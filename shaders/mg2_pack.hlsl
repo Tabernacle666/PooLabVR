@@ -32,6 +32,7 @@ cbuffer Config:register(b0){
     uint rows,routeMask,clasMask,clusters;
     uint indices,stride,blasStride,cold;
     uint2 referenceBase;uint maxPrimitive,variants;
+    uint vertices,maxBlasClusters;
 };
 static const uint Invalid=0xffffffffu;
 uint Route(uint i){return 10u+4u*i;}
@@ -75,8 +76,9 @@ void Measure(uint i){
     }
     if(Output[Route(i)+2]!=i)return;
     uint n=0,tri=0,v=0;
-    Range old=Ranges[i];
+    Range old=(Range)0;
     bool changed=cold!=0;
+    if(!changed)old=Ranges[i];
     Iterator it=Begin(i);
     for(;;){
         uint id=Next(it);if(id==Invalid)break;
@@ -96,7 +98,11 @@ void Measure(uint i){
     InterlockedAdd(Stat[2],n,r.first);
     InterlockedAdd(Stat[3],r.indices,r.index);
     InterlockedAdd(Stat[6],v,r.vertex);
-    if(r.first>clusters||n>clusters-r.first||r.index>indices||r.indices>indices-r.index)FailCut();
+    InterlockedMax(Stat[15],n);
+    if(n>0xffffffffu-r.first||r.indices>0xffffffffu-r.index||v>0xffffffffu-r.vertex)
+        InterlockedOr(Stat[5],2u);
+    if(r.first>clusters||n>clusters-r.first||r.index>indices||r.indices>indices-r.index||
+        r.vertex>vertices||v>vertices-r.vertex||n>maxBlasClusters)FailCut();
     // Only stage offsets here. No modification of the published data
     // before every representative has passed its capacity checks.
     uint b=rows+clusters+6*i;
@@ -120,6 +126,7 @@ void Mg2PackClear(uint3 tid:SV_DispatchThreadID){
         Stat[4]=cold!=0||Stat[7]!=Output[1];Stat[5]=Output[5]|uint(Output[1]>variants);
         Stat[8]=Output[0];Stat[9]=0;
         Stat[10]=Output[2];Stat[11]=Output[7];Stat[12]=Output[3];Stat[13]=Output[8];
+        Stat[14]=Output[1];Stat[15]=0;
     }
 }
 [numthreads(64,1,1)]

@@ -517,13 +517,23 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         uint64_t topology{};
         bool operator==(const RayMapSegment&)const=default;
     };
+    struct ForestAdmissionCapacity {
+        uint32_t clusters{},vertices{},triangles{},variants{},maxClusters{};
+    };
     struct ForestGeneration {
         enum View { Routes,Ranges,Meshlets,Vertices,Triangles,Indices,Addresses,Remap,Bounds,CameraBoxes,Count };
         std::array<DescriptorHandle,Count> views{};
         std::array<ComPtr<ID3D12Resource>,16> outputs;
-        ComPtr<ID3D12Resource> clas,blas,readback;
+        ComPtr<ID3D12Resource> clas,blas,readback,admission;
         std::vector<ComPtr<ID3D12Resource>> staging;
         std::shared_ptr<const std::vector<Mg2InstanceRoute>> identities;
+        // A failed GPU cut copies the prior immutable views and leases the
+        // actual AS owner. It never exposes partially built addresses.
+        std::shared_ptr<ForestGeneration> fallbackOwner;
+        std::array<UINT64,8> activeCopyBytes{},fallbackCopyBytes{};
+        ForestAdmissionCapacity admitted{},physicalLimit{};
+        uint32_t routeCapacity{},publishedVariants{};
+        bool admissionConsumed{},admissionOk{};
         Commands commands;
         uint64_t fence{},floraRevision{},upload{},gpuOrigin{},cpuOrigin{},submitTick{};
         int64_t request{};
@@ -534,12 +544,15 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     };
     struct ForestPack {
         RefinementGraph graph;
-        ComPtr<ID3D12RootSignature> root;
+        ComPtr<ID3D12RootSignature> root,fallbackRoot;
         std::array<ComPtr<ID3D12PipelineState>,8> pso;
+        std::array<ComPtr<ID3D12PipelineState>,2> fallbackPso;
         ComPtr<ID3D12Resource> source,catalog,templates,omm,clasVA,blasVA,scratch;
         std::array<ComPtr<ID3D12Resource>,16> temporary;
         std::shared_ptr<std::vector<Mg2InstanceRoute>> identities;
         uint32_t clusters{},vertices{},triangles{},maxClusters{},maxBase{},pages{},maxVariants{};
+        ForestAdmissionCapacity coarse{},observed{};
+        uint64_t admissionFence{};
         bool telemetry{};
     } forestPack;
     std::optional<Mg2Pages> forestHierarchy;
@@ -612,6 +625,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     void ConfigureContinentalForest(const SceneData&);
     void ConfigureForest(const SceneData&);
     void ResetForest();
+    void CollectForestAdmission(ForestGeneration&);
     void PrepareForestPages(Frame&,const XRFrame&,const GpuSceneCache*,bool);
     struct RoomProbeSlot {uint64_t key{};bool ready{};};
     struct RoomProbeUpdate {
