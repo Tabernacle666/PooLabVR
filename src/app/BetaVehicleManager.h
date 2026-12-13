@@ -3,6 +3,7 @@
 #include "VehicleBigRedSession.h"
 #include "VehicleBikeSession.h"
 #include "VehicleTruckSession.h"
+#include "VehicleFSeriesSession.h"
 #include "VehicleEngineAudio.h"
 #include <limits>
 #include <memory>
@@ -177,11 +178,13 @@ class BetaVehicleManager {
             else return {};
         }
         void UpdateAudio(bool enabled)override{
-            if(enabled&&session_.Running()){
-                if(!audio_)audio_=std::make_unique<VehicleLab::VehicleEngineAudio>(Session::SoundModel);
-                audio_->Update(session_.EngineSound());
-            }else if(!session_.Running())audio_.reset();
-            else if(audio_)audio_->Update({});
+            if constexpr(requires{Session::SoundModel;session_.EngineSound();}){
+                if(enabled&&session_.Running()){
+                    if(!audio_)audio_=std::make_unique<VehicleLab::VehicleEngineAudio>(Session::SoundModel);
+                    audio_->Update(session_.EngineSound());
+                }else if(!session_.Running())audio_.reset();
+                else if(audio_)audio_->Update({});
+            }
         }
     };
     VehicleLab::BigRedTuning bigRedTuning_,bikeTuning_{VehicleLab::FactoryBike};
@@ -219,6 +222,34 @@ class BetaVehicleManager {
             return p;
         }
         Fail("BETA XL500R: no clear site beside shuttle");
+    }
+    static XMFLOAT3 SeriesSpawn(const BuildingCampus& building,const TerrBenchFlora& flora,
+                              const Pose& player,XMFLOAT3 bigRed,XMFLOAT3 bike){
+        // Cover the entire 256-inch frame, plus the front bumper, with overlapping pads.
+        const auto fits=[&](XMFLOAT3& p){
+            auto h=building.GroundHeight(p);if(!h)return false;
+            p.y=*h;
+            for(int step=0;step<=10;++step){
+                const auto q=Add(p,{0.f,0.f,-float(step)+.25f});
+                if(std::hypot(q.x-bigRed.x,q.z-bigRed.z)<4.f||std::hypot(q.x-bike.x,q.z-bike.z)<4.f||
+                   std::hypot(q.x-player.p.x,q.z-player.p.z)<3.f)return false;
+                for(float dx:{-1.2f,1.2f}){
+                    const auto ground=building.GroundHeight(Add(q,{dx,0.f,0.f}));
+                    if(!ground||std::abs(*ground-p.y)>.25f)return false;
+                }
+                if(!flora.VehicleSpawnClear(building,q,1.55f,2.5f))return false;
+            }
+            return true;
+        };
+        auto site=building.MasterTruckSite();if(fits(site))return site;
+        for(float radius:{9.f,14.f,21.f,30.f,45.f,64.f,96.f,128.f}){
+            for(int i=0;i<48;++i){
+                const float a=6.28318531f*float(i)/48.f;
+                auto p=Add(bigRed,{radius*std::sin(a),0.f,radius*std::cos(a)});
+                if(fits(p))return p;
+            }
+        }
+        Fail("F-Series: no clear ground under full chassis");
     }
     static XMFLOAT3 TruckSpawn(const BuildingCampus& building,const TerrBenchFlora& flora,
                               const Pose& player,XMFLOAT3 bigRed,XMFLOAT3 bike){
@@ -267,7 +298,12 @@ public:
         slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
         const auto bikeSite=BikeSpawn(building,flora,ship);
         slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,bikeSite,L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
-        slots_.push_back(std::make_unique<Model<VehicleLab::TruckSession>>(scene,building,TruckSpawn(building,flora,player,bigRedSpawn_,bikeSite),L"OASIS_TRUCK_GLB",2u,bigRedTuning_));
+        if(GetEnvironmentVariableW(L"OASIS_FSERIES_GLB",nullptr,0)){
+            const auto site=SeriesSpawn(building,flora,player,bigRedSpawn_,bikeSite);
+            slots_.push_back(std::make_unique<Model<VehicleLab::FSeriesSession>>(scene,building,site,L"OASIS_FSERIES_GLB",2u,bigRedTuning_,night));
+        }else{
+            slots_.push_back(std::make_unique<Model<VehicleLab::TruckSession>>(scene,building,TruckSpawn(building,flora,player,bigRedSpawn_,bikeSite),L"OASIS_TRUCK_GLB",2u,bigRedTuning_));
+        }
         poses_=scene.nodes;weights_=scene.weights;
         for(const auto& slot:slots_)slot->Publish(poses_,weights_);
         scene.liveNodePoses=&poses_;scene.liveMorphWeights=&weights_;

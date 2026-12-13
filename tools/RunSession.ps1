@@ -122,6 +122,13 @@ try {
             $env:OASIS_BIKE_GLB = $bike.Model
             $truck = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle truck
             $env:OASIS_TRUCK_GLB = $truck.Model
+            # Individual workshop selection is process-local. The F-150 remains the default.
+            Remove-Item Env:OASIS_FSERIES_GLB -ErrorAction SilentlyContinue
+            if ($env:OASIS_FSERIES) {
+                if ($env:OASIS_FSERIES -notin @('F190','F256','FT154')) { throw 'OASIS_FSERIES = F190 | F256 | FT154' }
+                $heavy = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle $env:OASIS_FSERIES
+                $env:OASIS_FSERIES_GLB = $heavy.Model
+            }
             $drums = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle rockstar
             $env:OASIS_ROCKSTAR_GLB = $drums.Model
             $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp
@@ -132,7 +139,7 @@ try {
             Remove-Item Env:OASIS_ARCHITECTURAL_BENCH, Env:OASIS_EXPORT_ARCHITECTURE -ErrorAction SilentlyContinue
         }
         if ($Mg2Review) {
-            Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIGRED_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_TRUCK_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue
+            Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIGRED_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_TRUCK_GLB, Env:OASIS_FSERIES_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue
             $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
             $folder = Join-Path $repo "diagnostics\mg2-review\$stamp-$PID"
             New-Item -ItemType Directory -Force -Path (Join-Path $folder 'live') | Out-Null

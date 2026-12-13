@@ -1,5 +1,5 @@
 # Stage the selected GLB and any rig metadata for the lab or BETA session.
-param([Parameter(Mandatory=$true)][ValidateSet('bike','bigred','truck','lamp','hydrant','shelter','shed','street','book','rockstar')][string]$Vehicle)
+param([Parameter(Mandatory=$true)][ValidateSet('f190','f256','ft154','bike','bigred','truck','lamp','hydrant','shelter','shed','street','book','rockstar')][string]$Vehicle)
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
@@ -13,6 +13,9 @@ $package = switch ($Vehicle) {
     'bigred' { @{Archive='PATCH-014-atc250es-1985.zip';Model='atc250es-1985.glb';Rig='atc250es-1985-rig.json'} }
     'book' { @{Archive='PATCH-021-fables-1668';Model='Fables-1668.glb'} }
     'rockstar' { @{Archive='PATCH-022-rockstar-1994.zip';Model='rockstar-1994.glb'} }
+    'f190' { @{Archive='PATCH-026-F-Series-1994';Model='F190.glb';Rig='F190-rig.json'} }
+    'f256' { @{Archive='PATCH-026-F-Series-1994';Model='F256.glb';Rig='F256-rig.json'} }
+    'ft154' { @{Archive='PATCH-026-F-Series-1994';Model='FT154.glb';Rig='FT154-rig.json'} }
     'truck' { @{Archive='PATCH-019-f150-1994';Model='f150-1994-chassis.glb';Rig='f150-1994-rig.json'} }
 }
 $relative = 'patches/' + $package.Archive
@@ -27,7 +30,7 @@ if (($tracked | Where-Object { $_.StartsWith('S ') }) -or !(Test-Path -LiteralPa
     if ($LASTEXITCODE -ne 0 -or !$archive) { throw "Cannot materialize runtime package: $relative" }
     $archive = $archive.Trim()
 }
-$hashSource = if ($Vehicle -in @('truck','book')) { Join-Path $archive 'archive.json' } else { $archive }
+$hashSource = if ($Vehicle -in @('truck','book','f190','f256','ft154')) { Join-Path $archive 'archive.json' } else { $archive }
 $hash = (Get-FileHash -LiteralPath $hashSource -Algorithm SHA256).Hash.ToLowerInvariant()
 $destination = Join-Path $cache ("$Vehicle-" + $hash)
 $files = @($package.Model)
@@ -47,7 +50,7 @@ if (!(Test-Path -LiteralPath $destination -PathType Container)) {
     $temporary = Join-Path $cache ([guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $temporary -Force | Out-Null
     try {
-        if ($Vehicle -in @('truck','book')) {
+        if ($Vehicle -in @('truck','book','f190','f256','ft154')) {
             $unpacked = Join-Path $temporary 'unpacked'
             & py -3 (Join-Path $archive 'Reconstituer.py') --destination $unpacked | Out-Host
             if ($LASTEXITCODE -ne 0) { throw "Extraction impossible : $archive" }
