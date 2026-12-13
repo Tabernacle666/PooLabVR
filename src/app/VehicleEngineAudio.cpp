@@ -20,13 +20,18 @@ constexpr unsigned BufferCount = 3;
 struct AudioTarget {
     float rpm{};
     std::uint16_t throttle{};
-    std::uint16_t load{};
+    std::int16_t load{};
 };
 static_assert(std::atomic<AudioTarget>::is_always_lock_free);
 
 std::uint16_t EncodeUnit(float value) {
     if (!std::isfinite(value)) return 0;
     return static_cast<std::uint16_t>(65535.f * std::clamp(value, 0.f, 1.f) + .5f);
+}
+
+std::int16_t EncodeLoad(float value) {
+    if (!std::isfinite(value)) return 0;
+    return static_cast<std::int16_t>(std::lround(32767.f*std::clamp(value,-1.f,1.f)));
 }
 
 struct Buffer {
@@ -131,7 +136,7 @@ struct VehicleEngineAudio::Stream {
                 continue;
             }
             const auto commands = target.load(std::memory_order_relaxed);
-            dsp.Render(samples, {commands.rpm, commands.throttle / 65535.f, commands.load / 65535.f,gain.load(std::memory_order_relaxed)});
+            dsp.Render(samples, {commands.rpm, commands.throttle / 65535.f, commands.load / 32767.f,gain.load(std::memory_order_relaxed)});
             for (std::size_t i = 0; i < samples.size(); ++i)
                 slot.samples[i] = static_cast<std::int16_t>(samples[i] * 32767.f);
             XAUDIO2_BUFFER buffer{};
@@ -157,7 +162,7 @@ VehicleEngineAudio::~VehicleEngineAudio() = default;
 void VehicleEngineAudio::Update(EngineTelemetry telemetry) noexcept {
     stream_->gain.store(std::clamp(telemetry.gain,0.f,5.f),std::memory_order_relaxed);
     stream_->target.store({telemetry.rpm, EncodeUnit(telemetry.throttle),
-                          EncodeUnit(telemetry.combustionLoad)}, std::memory_order_relaxed);
+                          EncodeLoad(telemetry.combustionLoad)}, std::memory_order_relaxed);
 }
 
 VehicleEngineAudio::Status VehicleEngineAudio::CurrentStatus() const noexcept {

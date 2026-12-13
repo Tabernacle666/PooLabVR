@@ -184,7 +184,7 @@ class BigRedSession final : private ATC::RigSink {
         root.q=support.GltfRotation(float(vehicle_.yaw));
         const int gearStep=(int(vehicle_.gear)>int(previous))-(int(vehicle_.gear)<int(previous));
         rig_.ApplyFrame(input,Feedback(radians),
-            {-command_.steering,command_.throttle,command_.front,command_.rear,gearStep,
+            {-RoadSteering(command_.steering,vehicle_.speed),command_.throttle,command_.front,command_.rear,gearStep,
              vehicle_.gear==AtcGear::Reverse},dt,*this);
         if(gearStep&&demo_){
             char line[128];
@@ -212,6 +212,7 @@ class BigRedSession final : private ATC::RigSink {
                           left.tracked?frame.Analog(actions.grab,0):0.,
                           right.tracked?frame.Analog(actions.grab,1):0.,
                           frame.Down(actions.shuttle,1),frame.targetDisplayTime);
+            if(event==VehicleInteraction::Event::Start&&!handLamp_)headlampOn_=true;
             if(event==VehicleInteraction::Event::Board&&handLamp_){
                 headlampOn_=true;handLamp_=false;aimLamp_.reset();
             }
@@ -305,8 +306,13 @@ public:
         reverseLamp_.Prepare(scene,Node("Pilot lamp REVERSE"),{2.1f,.05f,.012f});
         headlampNode_=Node("ATC_HEADLAMP_BEAM");
         PrepareHeadlamp(scene);
+        bool foundBeam=false;
         for(auto& light:scene.lights)
-            if(light.animationNode==headlampNode_)ConfigureRoadHeadlamp(light);
+            if(light.animationNode==headlampNode_){ConfigureRoadHeadlamp(light);foundBeam=true;}
+        if(!foundBeam){
+            SceneLight beam{};beam.animationNode=headlampNode_;ConfigureRoadHeadlamp(beam);
+            beam.flags=1u;scene.lights.push_back(beam);
+        }
         vehicle_.x=terrain_.x;
         vehicle_.z=terrain_.y;
         vehicle_.SetEngine(demo_);
@@ -358,6 +364,30 @@ public:
             scene.objects.push_back(object);
         }
         scene.count=uint32_t(scene.objects.size());
+    }
+
+    // Same world-light publication contract as the XL500R. Remove the
+    // imported punctual light so the detachable headlamp has only one beam.
+    void UseWorldLights(SceneData& scene)const{
+        std::erase_if(scene.lights,[&](const SceneLight& l){return l.animationNode==headlampNode_;});
+    }
+    void AppendWorldLights(RenderScene& scene,const std::vector<XMFLOAT4X4>& world)const{
+        const float level=LampPowered()?HeadlampLevel()*vehicle_.Tuning().headlampPower/360.f:0.f;
+        if(level<=0.f||headlampNode_>=world.size())return;
+        const auto mirror=XMMatrixScaling(1.f,1.f,-1.f);
+        const auto lamp=mirror*XMLoadFloat4x4(&world[Node("ATC_HEADLAMP")])*mirror;
+        const auto beam=mirror*XMLoadFloat4x4(&world[headlampNode_])*mirror;
+        SceneLight light{};light.id=0x640000f0u;
+        if(handLamp_&&aimLamp_){
+            light.position=TransformPoint({0.f,0.f,.07f},Matrix(*aimLamp_));
+            light.direction=Unit(TransformDirection({0.f,0.f,1.f},Matrix(*aimLamp_)));
+        }else{
+            const auto forward=Unit(TransformDirection({0.f,0.f,1.f},lamp));
+            light.position=Add(TransformPoint({0.f,0.f,0.f},beam),Scale(forward,.08f));
+            light.direction=Unit(TransformDirection({0.f,-.07f,1.f},lamp));
+        }
+        ConfigureRoadHeadlamp(light);light.power*=level;light.flags=1u;
+        scene.lights.push_back(light);scene.lightCount=uint32_t(scene.lights.size());
     }
 
     // Publish one red emitter from the actual tail rig. The rear axis is
@@ -418,7 +448,7 @@ public:
     double Elapsed() const{return ticks_*AtcDynamics::Tick;}
     static constexpr EngineModel SoundModel = EngineModel::BigRed250;
     EngineTelemetry EngineSound() const {
-        return {float(vehicle_.Rpm()), float(command_.throttle), float(vehicle_.combustionLoad),vehicle_.Tuning().Volume(float(vehicle_.Rpm()))};
+        return {float(vehicle_.Rpm()), float(command_.throttle), float(vehicle_.overrunLoad>0.?-vehicle_.overrunLoad:vehicle_.combustionLoad),vehicle_.Tuning().Volume(float(vehicle_.Rpm()))};
     }
     const AtcDynamics& State() const{return vehicle_;}
 };

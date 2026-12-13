@@ -24,14 +24,14 @@ constexpr EngineSoundProfile XL500R{
     {.25f, .040f, .0028f, .076f, .046f, .70f},
     {.38f, .036f, .00045f, .065f, .043f, .12f},
     .44f, .043f, {.24f, .089f, .26f}, .11f, .039f, {.17f, .078f, .34f},
-    .13f, .031f, 700.f, .015f, 1.0f, 1.5f, 12.f, 8000.f
+    .13f, .031f, 700.f, .12f, 1.0f, 1.5f, 12.f, 8000.f
 };
 constexpr EngineSoundProfile BigRed250{
     {1, {1}, {}, {}, .246f, .074f, 57.f, 140.f, 362.f, 348.f, .26f, 34.f},
     {.20f, .028f, .0018f, .095f, .031f, .88f},
     {.23f, .026f, .00033f, .078f, .034f, .22f},
     .57f, .034f, {.28f, .112f, .76f}, .14f, .031f, {.22f, .100f, .82f},
-    .17f, .024f, 640.f, .015f, .72f, .67f, 17.f, 7800.f
+    .17f, .024f, 640.f, .15f, .72f, .67f, 17.f, 7800.f
 };
 constexpr EngineSoundProfile L6_japan{
     {6, {1, 5, 3, 6, 2, 4}, {}, {.15f, .07f, .01f, .02f, .08f, .16f},
@@ -194,7 +194,8 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
     // Estimate the trapped charge from these signals before applying Fairlady's
     // fuel-energy -> cylinder pressure -> piston force conversion.
     const float running = std::clamp((rpm - 100.f) / 350.f, 0.f, 1.f);
-    const float charge = running * (p.idleCharge * (1.f - throttle) + .98f * Unit(target.combustionLoad));
+    const float braking=running*Unit(-target.combustionLoad);
+    const float charge = running * (p.idleCharge * (1.f - throttle)*(1.f-braking) + .98f * Unit(target.combustionLoad));
     const float cylinderVolume = engine.displacementL * .001f / float(engine.count);
     const float fuelPerFullCharge = cylinderVolume * AirDensity / StoichiometricAfr;
     const float peakPressure = fuelPerFullCharge * FuelEnergy * CombustionEfficiency *
@@ -240,6 +241,7 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         rpm_ = Approach(rpm_, rpm, smooth);
         throttle_ = Approach(throttle_, throttle, smooth);
         charge_ = Approach(charge_, charge, smooth);
+        braking_ = Approach(braking_, braking, smooth);
         gain_ = Approach(gain_, std::clamp(target.gain,0.f,5.f), smooth);
         const float lastPhase=phase_;
         phase_ = Wrap(phase_ + rpm_ / (120.f * SampleRate));
@@ -261,19 +263,26 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         valveRattle_*=.986f;
         const float exhaustAmplitude = pressureScale * (charge_+.10f*overrun) * (.62f + .65f * throttle_);
         const float intakeAmplitude = pressureScale * charge_ * (.20f + .82f * throttle_);
+        // Back-driven compression and valve release: reuse the same pipes and
+        // resonators, but do not generate the positive combustion excitation.
+        // The single-cylinder compression pulse is phased apart from ignition.
+        const float compression=std::sqrt(braking_);
+        const float compressionExhaust=pressureScale*.42f*compression;
+        const float compressionIntake=pressureScale*.28f*compression;
         float blockForce = 0.f;
         float intake = 0.f;
         float exhaust = 0.f;
         for (std::size_t i = 0; i < engine.count; ++i) {
             const float phase = phase_ - firePhase[i];
             blockForce += Wave(pressure_, phase);
-            const float intakeSource = -Wave(intakePulse_, phase - valveIntake) * intakeAmplitude;
+            const float intakeSource = -Wave(intakePulse_, phase - valveIntake) * (intakeAmplitude+compressionIntake);
             intake += intakeRunners_[i].Process(intakeSource, intakeSamples) * intakeLoss;
-            const float exhaustSource = Wave(pressure_, phase - valveExhaust) * exhaustAmplitude;
+            const float exhaustSource = Wave(pressure_, phase - valveExhaust) * exhaustAmplitude+
+                Wave(intakePulse_,phase-valveExhaust-.08f)*compressionExhaust;
             exhaust += exhaustRunners_[i].Process(exhaustSource, exhaustSamples[i]) * exhaustLoss[i];
         }
 
-        const float blockAir = block_.Process(blockForce * pistonForce * (charge_+.045f*overrun) * inverseCount *
+        const float blockAir = block_.Process(blockForce * pistonForce * (charge_+.045f*overrun+.25f*compression) * inverseCount *
                                                engineMassScale) * p.blockGain;
         intake *= inverseCount;
         const float intakeAir = (.45f * intake * intakeDirect + .85f * plenum_.Process(intake)) * p.intakeGain;
@@ -295,7 +304,7 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
                                              p.tailpipeM * exhaustSamplesM) * tailLoss * p.exhaustGain;
 
         const float valveNoise=float((pulseSeed_>>8u)&127u)/63.5f-1.f;
-        const float mechanical=overrun*valveRattle_*(.7f*valveNoise+.3f)*.045f;
+        const float mechanical=(overrun*.045f+compression*.12f)*valveRattle_*(.7f*valveNoise+.3f);
         const float mix = blockAir + intakeAir + tail + mechanical;
         dc_ = mix - previous_ + dcPole * dc_;
         if (std::abs(dc_) < 1.e-20f) dc_ = 0.f;

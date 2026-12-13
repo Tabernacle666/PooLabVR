@@ -141,7 +141,7 @@ class BikeSession final : private XL::RigSink {
         auto& base=poses_[root_].pose;
         base={Vector(pose.position),Quaternion(pose.orientation)};
         XL::RideCommand command;
-        command.steeringRad = -demand_.steering;
+        command.steeringRad = -RoadSteering(demand_.steering,bike_.speed);
         command.throttle = demand_.throttle;
         command.clutch = demand_.clutch;
         command.frontBrake = demand_.frontBrake;

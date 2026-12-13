@@ -42,7 +42,7 @@ struct AtcDynamics {
     AtcGear gear{AtcGear::Neutral};
 
     bool engineRunning{true};
-    double shiftClutch{1.};
+    double shiftClutch{1.}, coastTime{}, overrunLoad{};
     bool neutralTakeUp{};
     const BigRedTuning* settings{};
     const BigRedTuning& Tuning()const{return settings?*settings:FactoryBigRed;}
@@ -86,6 +86,7 @@ struct AtcDynamics {
             engineRunning = enabled;
             engine = enabled ? Tuning().idleRpm/RpmPerRadSecond : 0.;
             combustionLoad = 0.;
+            coastTime=overrunLoad=0.;
             shiftClutch = 1.;
             neutralTakeUp=false;
             ignition.missedCycle=0.;
@@ -109,6 +110,7 @@ struct AtcDynamics {
             neutralTakeUp=gear==AtcGear::Neutral&&
                 (input.gear==AtcGear::Reverse||input.gear==AtcGear::SuperLow||input.gear==AtcGear::First);
             shiftClutch=0.;
+            coastTime=overrunLoad=0.;
         }
         gear=input.gear;
         // The selector unloads the semi-automatic clutch. As it returns,
@@ -135,12 +137,28 @@ struct AtcDynamics {
             combustionLoad=free.combustion/22.;
             const double backDrivenRpm=speed*reduction/radius*RpmPerRadSecond;
             const double engagement=Clamp((std::max(Rpm(),backDrivenRpm)-1250.)/1200.,0.,1.);
-            CoupleCrank(engine,speed,reduction,radius,inertia,mass,tune.clutchNm*engagement*shiftClutch,Tick);
+            // Centrifugal clutch remains engaged when the road drives the crank.
+            // Brief freewheel/soft take-up, then engine braking in the selected
+            // gear. Reopening the throttle never resets the rotating inertia.
+            const bool coast=input.throttle<.05&&reduction!=0.&&backDrivenRpm>tune.idleRpm+250.;
+            coastTime=coast?std::min(coastTime+Tick,1.):0.;
+            const double takeUp=Clamp((coastTime-.18)/.22,0.,1.);
+            const double coastCapacity=coast?std::lerp(.22,1.,takeUp*takeUp*(3.-2.*takeUp)):1.;
+            const double crankBefore=engine;
+            const double coastEngagement=coast?std::max(engagement,
+                Clamp((backDrivenRpm-tune.idleRpm-250.)/500.,0.,1.)):engagement;
+            const double capacity=engine<backDrivenRpm/RpmPerRadSecond?
+                coastEngagement*coastCapacity:engagement;
+            CoupleCrank(engine,speed,reduction,radius,inertia,mass,tune.clutchNm*capacity*shiftClutch,Tick);
+            // Negative load is actual torque transferred from the road into the
+            // engine, not a second audio RPM or a simulated ignition pulse.
+            const double brakingTorque=std::max(0.,(engine-crankBefore)*inertia/Tick);
+            overrunLoad=coast?Clamp(brakingTorque/22.,0.,1.):0.;
         }
         const double resist=38.+.58*speed*speed+1400.*input.front+850.*input.rear;
         const double nextSpeed=ApplyRoadResistance(speed,resist,mass,Tick);
         const double distance=(before+nextSpeed)*.5*Tick;
-        const double turn=distance*std::tan(input.steering)/1.237;
+        const double turn=distance*std::tan(RoadSteering(input.steering,(before+nextSpeed)*.5))/1.237;
         const double nextX=x+std::sin(yaw+turn*.5)*distance;
         const double nextZ=z+std::cos(yaw+turn*.5)*distance;
         if(nextX<minX||nextX>maxX||nextZ<minZ||nextZ>maxZ){speed=0.;return 0.;}
