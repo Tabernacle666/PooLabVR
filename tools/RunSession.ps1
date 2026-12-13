@@ -21,6 +21,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or $branch -notmatch '^(main|integration|team/[a-z0-9-]+)$') { throw 'Branche OASIS active requise.' }
     Remove-Item Env:OASIS_VEHICLE_LAB -ErrorAction SilentlyContinue
     $vehicleLab = $branch -eq 'team/vehicules' -and $Mode -eq 'beta' -and !$Mg2Review -and [string]::IsNullOrWhiteSpace($env:OASIS_LAUNCH_FIRST)
+    Remove-Item Env:OASIS_LAB_ROAD_TEXTURES -ErrorAction SilentlyContinue
     if ($vehicleLab) { $env:OASIS_VEHICLE_LAB = '1' }
     if ($Build) {
         $env:GIT_TERMINAL_PROMPT = '0'
@@ -117,6 +118,7 @@ try {
         # Free play: no diagnostic directory, automatic capture or session commit.
         if ($Mode -eq 'beta' -and !$Mg2Review) {
             # Stage the runtime assets used by the normal session.
+            if ($vehicleLab) { $env:OASIS_LAB_ROAD_TEXTURES = & (Join-Path $PSScriptRoot 'StageLabRoad.ps1') }
             Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_ROCKSTAR_GLB -ErrorAction SilentlyContinue
             if (!$vehicleLab) {
                 $book = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle book
@@ -133,8 +135,10 @@ try {
                 $env:OASIS_FSERIES_GLB = $heavy.Model
             } elseif ($branch -eq 'team/vehicules') {
                 $env:OASIS_FSERIES_GLB = & (Join-Path $PSScriptRoot 'StageSchoolBus.ps1')
-                $truck = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle truck
-                $env:OASIS_TRUCK_GLB = $truck.Model
+                if (!$vehicleLab) {
+                    $truck = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle truck
+                    $env:OASIS_TRUCK_GLB = $truck.Model
+                }
             } else {
                 $truck = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle truck
                 $env:OASIS_TRUCK_GLB = $truck.Model

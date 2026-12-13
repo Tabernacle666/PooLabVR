@@ -152,12 +152,53 @@ public:
     const TerritorialCatalog& Territory()const noexcept{return terrain_.Catalogue();}
     bool VehicleLabMode()const noexcept{return vehicleLab_;}
     XMFLOAT3 LabPoint(float x,float z)const noexcept{const auto b=terrain_.Bounds();return {b.x+x,b.z,b.y+z};}
-    bool LabWoodNear(XMFLOAT3 p,float margin=0.f)const noexcept{
-        if(!vehicleLab_)return true;
+    float LabRoadDistance(XMFLOAT3 p)const noexcept{
+        const auto b=terrain_.Bounds();const float x=p.x-b.x,z=p.z-b.y;
+        float distance=100000.f;
+        for(int i=-2;i<=2;++i){
+            const float q=2000.f*i;
+            distance=std::min(distance,std::hypot(x-q,std::max(0.f,std::abs(z)-4006.f)));
+            distance=std::min(distance,std::hypot(z-q,std::max(0.f,std::abs(x)-4006.f)));
+        }
+        return distance;
+    }
+    bool LabWoodPatch(XMFLOAT3 p,float margin=0.f)const noexcept{
         const auto b=terrain_.Bounds();const float x=p.x-b.x,z=p.z-b.y;
         for(const auto c:std::array<XMFLOAT2,3>{{{120,110},{-170,110},{2100,90}}})
             if(std::abs(x-c.x)<=45.f+margin&&std::abs(z-c.y)<=45.f+margin)return true;
         return false;
+    }
+    bool LabWoodNear(XMFLOAT3 p,float margin=0.f)const noexcept{
+        return !vehicleLab_||LabWoodPatch(p,margin)||LabRoadDistance(p)<=36.f+margin;
+    }
+    bool LabVegetationClear(XMFLOAT3 p,float radius)const noexcept{
+        const auto b=terrain_.Bounds();const float x=p.x-b.x,z=p.z-b.y;
+        if(LabRoadDistance(p)<6.f+radius)return false;
+        if(std::abs(x)<60.f+radius&&std::abs(z)<50.f+radius)return false;
+        for(float bx:{-100.f,110.f,2070.f}){
+            const float bz=bx==2070.f?70.f:-85.f;
+            if(std::abs(x-bx)<15.f+radius&&std::abs(z-bz)<11.f+radius)return false;
+        }
+        return true;
+    }
+    // A grass stand is a 10 m square, not a circular tree crown. Align the
+    // first three stands with the 6 m pavement edge: 11,21,31 m centres.
+    bool LabGrassSite(XMFLOAT3& p)const noexcept{
+        if(!vehicleLab_)return true;
+        const auto b=terrain_.Bounds();
+        float x=p.x-b.x,z=p.z-b.y;
+        if(std::abs(z)<=4006.f&&std::abs(x)<=4036.f){
+            const float q=2000.f*std::clamp(std::round(x/2000.f),-2.f,2.f),d=x-q;
+            if(std::abs(d)<10.f)return false;
+            if(std::abs(d)<=36.f)x-=std::copysign(4.f,d);
+        }
+        if(std::abs(x)<=4006.f&&std::abs(z)<=4036.f){
+            const float q=2000.f*std::clamp(std::round(z/2000.f),-2.f,2.f),d=z-q;
+            if(std::abs(d)<10.f)return false;
+            if(std::abs(d)<=36.f)z-=std::copysign(4.f,d);
+        }
+        p.x=b.x+x;p.z=b.y+z;
+        return LabWoodNear(p)&&LabVegetationClear(p,4.95f);
     }
     VehicleLab::TireSurface AudioSurface(XMFLOAT3 p)const noexcept{
         if(!vehicleLab_)return VehicleLab::TireSurface::Neutral;
@@ -174,7 +215,44 @@ public:
             AssetMaterial m{};m.colorRoughness={color.x,color.y,color.z,roughness};
             const uint32_t id=uint32_t(scene.materials.size());scene.materials.push_back(m);scene.materialNames.emplace_back("Vehicle lab surface");return id;
         };
-        const auto asphalt=material({.075f,.08f,.085f,1},.94f);
+        const DWORD roadCount=GetEnvironmentVariableW(L"OASIS_LAB_ROAD_TEXTURES",nullptr,0);
+        if(!roadCount)Fail("Vehicle lab: road texture directory missing");
+        std::wstring roadPath(roadCount,L'\0');
+        const DWORD roadLen=GetEnvironmentVariableW(L"OASIS_LAB_ROAD_TEXTURES",roadPath.data(),roadCount);
+        if(!roadLen||roadLen>=roadCount)Fail("Vehicle lab: road texture directory");
+        roadPath.resize(roadLen);
+        const std::filesystem::path roadDir(roadPath);
+        struct RoadMaps{uint32_t color,normal,arm;};
+        std::array<RoadMaps,2> roadMaps{};
+        auto texture=[&](const std::filesystem::path& file,TextureUse use){
+            const auto id=uint32_t(scene.textures.size());
+            scene.textures.push_back(LoadTexture(file.wstring(),use));return id;
+        };
+        for(size_t i=0;i<roadMaps.size();++i){
+            const auto folder=roadDir/(i==0?L"asphalt_01":L"worn_asphalt");
+            roadMaps[i]={texture(folder/L"diff.jpg",TextureUse::Color),
+                         texture(folder/L"nor_gl.jpg",TextureUse::Normal),
+                         texture(folder/L"arm.jpg",TextureUse::Linear)};
+        }
+        const auto roadSampler=uint32_t(scene.samplers.size());
+        scene.samplers.push_back({SamplerData::Anisotropic8,9729u,10497u,10497u});
+        auto asphalt=[&](float width,float length,unsigned variant){
+            const auto& maps=roadMaps[variant%2u];
+            const float tone=variant<2u?1.f:.87f;
+            const auto id=material({tone,tone,tone,1},1.f);
+            auto& m=scene.materials[id];
+            m.albedo=maps.color;m.normal=maps.normal;m.metalRough=maps.arm;m.occlusion=maps.arm;
+            m.normalScale=.85f;
+            // Top of AppendBuildingBox has U along X and V along Z.
+            // Two metre repeats remain physical at every road section size.
+            for(auto& mapping:m.mapping)mapping.offsetScale={float(variant)*.137f,float(variant)*.293f,width*.5f,length*.5f};
+            m.samplers.fill(roadSampler);
+            return id;
+        };
+        std::array<uint32_t,4> horizontal{},vertical{};
+        constexpr float hSpan=8012.f/80.f,vSpan=1988.f/20.f;
+        for(unsigned i=0;i<4u;++i){horizontal[i]=asphalt(hSpan,12.f,i);vertical[i]=asphalt(12.f,vSpan,i);}
+        const auto parking=asphalt(120.f,100.f,1u);
         const auto concrete=material({.38f,.39f,.37f,1},.88f);
         const auto roof=material({.14f,.16f,.17f,1},.85f);
         const auto paint=material({.83f,.79f,.6f,1},.8f);
@@ -183,12 +261,19 @@ public:
             WorldObject o{};o.current.p=Add(LabPoint(x,z),{0,y,0});o.previous=o.current;
             o.scale=scale;o.mesh=mesh;o.material=mat;o.boundRadius=.87f;objects.push_back(o);
         };
-        // One continuous road grid: 2 km blocks, no duplicate intersection slabs.
+        // Bounded ~100 m sections preserve culling and spatial texture variation.
+        // No duplicate slabs at intersections.
         for(int i=-2;i<=2;++i){
-            box(0,.006f,2000.f*i,{8012,.012f,12},asphalt);
-            for(int j=-2;j<2;++j)box(2000.f*i,.006f,2000.f*j+1000.f,{12,.012f,1988},asphalt);
+            for(unsigned k=0;k<80u;++k){
+                const unsigned v=((k*17u+unsigned(i+2)*11u)^(k/3u))%4u;
+                box(-4006.f+(float(k)+.5f)*hSpan,.006f,2000.f*i,{hSpan,.012f,12},horizontal[v]);
+            }
+            for(int j=-2;j<2;++j)for(unsigned k=0;k<20u;++k){
+                const unsigned v=((k*13u+unsigned(j+2)*7u+unsigned(i+2)*3u)^(k/3u))%4u;
+                box(2000.f*i,.006f,2000.f*j+6.f+(float(k)+.5f)*vSpan,{12,.012f,vSpan},vertical[v]);
+            }
         }
-        box(0,.018f,0,{120,.024f,100},asphalt);
+        box(0,.018f,0,{120,.024f,100},parking);
         for(float x:{-50.f,-40.f,-30.f,-12.f,5.f,20.f,35.f,50.f})
             box(x,.032f,-16,{.12f,.004f,16},paint);
         for(float x:{-100.f,110.f,2070.f}){
@@ -222,11 +307,11 @@ public:
         world.CreateBatch(objects);
         scene.meshes.skin.resize(scene.meshes.vertices.size());
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3,Invalid);
-        DiagnosticLine("vehicle_lab parking=120x100 road_grid=8000x8000 junction_spacing=2000 woods=3 buildings=3\r\n");
+        DiagnosticLine("vehicle_lab parking=120x100 road_grid=8000x8000 junction_spacing=2000 roadside_grass=30m roadside_wood=20m woods=3 buildings=3\r\n");
     }
     bool AllowsTree(XMFLOAT3 root,float radius)const noexcept{
         if(!terrain_.AllowsTree(root,radius))return false;
-        if(vehicleLab_)return LabWoodNear(root,-radius);
+        if(vehicleLab_)return LabVegetationClear(root,radius);
         if(fixedTerrainCenter_)for(const auto& site:masterClearances_){
             if(site.w<=0.f)continue;
             const float dx=root.x-site.x,dz=root.z-site.z,r=radius+site.w;

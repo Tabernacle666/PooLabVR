@@ -130,7 +130,8 @@ struct Motion {
     void step(Layout g,double dt,double wheel,double gas,double stop,bool running,bool bus=false){
         dt=std::clamp(dt,0.,.1);
         const bool service=hood>0.||doors[0].detached()>0.||doors[1].detached()>0.;
-        pedal=running&&!service?std::clamp(gas,0.,1.):0.;
+        const double demand=running&&!service?std::clamp(gas,0.,1.):0.;
+        pedal=bus&&running&&!service?approach(pedal,demand,dt*(demand>pedal?1.5:4.)):demand;
         brake=running&&!service?std::clamp(stop,0.,1.):1.;
         steer=approach(steer,std::clamp(wheel,-1.,1.)*.40/(1.+.005*speed*speed),1.3*dt);
         rpm=running?std::min(3200.,700.+pedal*1650.+std::abs(speed)*42.):0.;
@@ -141,7 +142,10 @@ struct Motion {
             automaticGear=powertrain.gear;
             combustionLoad=running?(powertrain.fuelGps<.01&&powertrain.pumpTorqueNm<0.?std::clamp(powertrain.pumpTorqueNm/280.,-1.,0.):std::clamp(powertrain.fuelGps/8.,0.,1.)):0.;
         }else combustionLoad=running?pedal:0.;
-        speed=std::clamp(approach(speed+dt*accel,0.,dt*(brake*5.8+.095+.0016*speed*speed)),-4.,26.);
+        // Bus drag: rolling resistance Crr=.0097, air density 1.225 kg/m3,
+        // estimated CdA=6.0 m2. Do not apply pickup's artificial v^2 damping.
+        const double drag=bus?.5*1.225*6./BusPowertrain::mass:.0016;
+        speed=std::clamp(approach(speed+dt*accel,0.,dt*(brake*5.8+.095+drag*speed*speed)),-4.,bus?33.:26.);
         const double travel=speed*dt,turn=std::tan(steer)*travel/g.wb;
         // Rotate around the rear axle group. The root is on the front axle.
         x+=travel*std::sin(yaw+.5*turn)+g.wb*(std::sin(yaw+turn)-std::sin(yaw));

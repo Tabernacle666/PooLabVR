@@ -309,7 +309,7 @@ public:
         const auto bikeSite=BikeSpawn(building,flora,ship);
         slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,bikeSite,L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
         std::optional<XMFLOAT3> truckSite;
-        if(GetEnvironmentVariableW(L"OASIS_TRUCK_GLB",nullptr,0)){
+        if(!building.VehicleLabMode()&&GetEnvironmentVariableW(L"OASIS_TRUCK_GLB",nullptr,0)){
             truckSite=TruckSpawn(building,flora,player,bigRedSpawn_,bikeSite);
             slots_.push_back(std::make_unique<Model<VehicleLab::TruckSession>>(scene,building,*truckSite,L"OASIS_TRUCK_GLB",2u,bigRedTuning_));
         }

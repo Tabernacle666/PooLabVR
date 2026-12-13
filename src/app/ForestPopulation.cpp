@@ -42,8 +42,9 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
         const TerritorialCatalog::Cell cell{x,z};
         const uint32_t index=ContinentalCellIndex(cell);
         cellStart[index]=uint32_t(result.instances.size());
-        if(!building.LabWoodNear(territory.Position(cell,0u),15.f)){cellStart[index+1u]=uint32_t(result.instances.size());continue;}
-        for(unsigned ordinal=0;ordinal<TreeSlotsPerCell;++ordinal){
+        const bool isolated=building.VehicleLabMode()&&!building.LabWoodNear(territory.Position(cell,0u),15.f);
+        if(isolated&&TerritorialCatalog::Seed(cell,0x49534f4cu)%128u){cellStart[index+1u]=uint32_t(result.instances.size());continue;}
+        for(unsigned ordinal=0;ordinal<(isolated?1u:TreeSlotsPerCell);++ordinal){
             const uint32_t seed=TerritorialCatalog::Seed(cell,0x54524545u^(ordinal+1u)*0x9e3779b9u);
             const auto pos=territory.Position(cell,0x504c414eu^(ordinal+1u)*0x85ebca6bu);
             // A glade, marsh or lake is not an accepted tree habitat.
@@ -53,7 +54,15 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
             const float grove=BotanicalVariation::Field(float(pos.x-domain.left),float(pos.z-domain.front),37.f,0x47524f56u);
             // Eight young candidate slots vs two established-tree slots:
             // fourfold regeneration opportunity, strongest in dense groves.
-            const float chance=young?std::clamp(d*(.5f+.5f*d)*(.65f+.7f*grove),0.f,1.f):std::min(1.f,1.12f*d);
+            float chance=young?std::clamp(d*(.5f+.5f*d)*(.65f+.7f*grove),0.f,1.f):std::min(1.f,1.12f*d);
+            if(building.VehicleLabMode()&&!building.LabWoodPatch(pos)){
+                if(isolated){if(building.LabRoadDistance(pos)<36.f)continue;chance=.65f;}
+                else{
+                    const float edge=building.LabRoadDistance(pos);
+                    if(edge<16.f||edge>36.f)continue;
+                    chance*=young?.11f:.24f;
+                }
+            }
             if(random(seed,0x44454e53u)>=chance)continue;
             const float roll=random(seed,0x53504543u);
             unsigned species=roll<atmosphere.firShare?0u:roll<atmosphere.firShare+atmosphere.spruceShare?1u:2u;
@@ -101,7 +110,12 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                     if(biome>=VisualHydrography::Marsh||(!family&&biome==VisualHydrography::Clearing))continue;
                     const float d=densityAt(pos);
                     const float patch=BotanicalVariation::Field(float(pos.x-domain.left),float(pos.z-domain.front),19.f,family?0x46525549u:0x4645524eu);
-                    const float chance=std::clamp(d*(.65f+.70f*patch)*(family?1.f:.92f),0.f,1.f);
+                    float chance=std::clamp(d*(.65f+.70f*patch)*(family?1.f:.92f),0.f,1.f);
+                    if(building.VehicleLabMode()&&!building.LabWoodPatch(pos)){
+                        const float edge=building.LabRoadDistance(pos);
+                        if(edge<16.f||edge>36.f)continue;
+                        chance*=.20f;
+                    }
                     if(random(seed,0x434f5645u)>=chance)continue;
                     const unsigned form=seed%3u,model=family*3u+form;
                     float scale=1.f;
@@ -142,7 +156,7 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                 const TerritorialCatalog::Cell cell{block.x+int(q%2u),block.z+int(q/2u)};
                 const auto seed=TerritorialCatalog::Seed(cell,0x47524153u);
                 const auto bounds=territory.Bounds(cell);
-                const XMFLOAT3 pos{float((bounds.left+bounds.right)*.5),result.groundY,
+                XMFLOAT3 pos{float((bounds.left+bounds.right)*.5),result.groundY,
                                    float((bounds.front+bounds.back)*.5)};
                 if(habitat(pos)==VisualHydrography::Lake)continue;
                 // Keep the open glades tall and the understory below most shrub
@@ -150,9 +164,12 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                 // This is a world-space habitat field, not a camera distance fade.
                 constexpr float clearingHeight=1.68f,understoryHeight=.65f;
                 const float forestWeight=std::clamp((densityAt(pos)-.15f)/.25f,0.f,1.f);
-                const float height=std::lerp(clearingHeight,understoryHeight,
+                float height=std::lerp(clearingHeight,understoryHeight,
                     forestWeight*forestWeight*(3.f-2.f*forestWeight));
-                if(!building.AllowsTree(pos,scene.forestUnderstory[6].radius))continue;
+                if(building.VehicleLabMode()){
+                    if(!building.LabGrassSite(pos))continue;
+                    if(!building.LabWoodPatch(pos))height=building.LabRoadDistance(pos)<16.f?.25f:.65f;
+                }else if(!building.AllowsTree(pos,scene.forestUnderstory[6].radius))continue;
                 auto& target=low?lowGrass:result.instances;
                 const float yaw=float(seed&3u)*XM_PIDIV2;
                 target.push_back({pos.x,pos.z,1.f,yaw,
