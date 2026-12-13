@@ -255,7 +255,7 @@ class FSeriesSession {
     }
     static bool riderExited(VehicleInteraction::Event e){return e==VehicleInteraction::Event::Leave;}
     void park(){
-        state_.range=0;state_.speed=state_.rpm=state_.pedal=state_.busRpm=state_.combustionLoad=0.;state_.brake=1.;
+        state_.powertrain.reset();state_.range=0;state_.speed=state_.rpm=state_.pedal=state_.busRpm=state_.combustionLoad=0.;state_.brake=1.;
         last_=0;turn_=0;anchored_=rangeReady_=wheelReady_=false;steering_=0.;apply();
     }
 public:
@@ -285,7 +285,19 @@ public:
     void Start(){}
     static constexpr EngineModel SoundModel=EngineModel::FordDiesel66;
     bool Running()const{return rider_.Running();}
-    EngineTelemetry EngineSound()const{return {float(state_.rpm),float(state_.pedal),float(state_.combustionLoad),1.f};}
+    EngineTelemetry EngineSound()const{
+        EngineTelemetry t{float(state_.rpm),float(state_.pedal),float(state_.combustionLoad),1.f};
+        if(bus_){
+            const auto& b=state_.powertrain;
+            t.fuelFlowGps=float(b.fuelGps);t.airFlowGps=float(b.airGps);
+            t.turboRpm=float(b.turboRpm);t.boostPa=float(b.boostPa);
+            t.exhaustTemperatureK=float(b.exhaustK);t.turbineRpm=float(b.turbineRpm);
+            t.converterTorqueNm=float(b.pumpTorqueNm);t.transmissionTorqueNm=float(b.turbineTorqueNm);
+            t.gear=b.coupled?(state_.range<0?-1:b.gear):0;
+            t.shifting=b.shiftRemaining>0.;
+        }
+        return t;
+    }
     bool Mounted()const{return rider_.Occupied();}
     bool Seated()const{return rider_.Seated();}
     void LeaveSeat(){rider_.ResetSeat();park();}

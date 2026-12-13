@@ -89,11 +89,17 @@ struct AudioDevice {
 struct VehicleEngineAudio::Stream {
     std::atomic<AudioTarget> target{};
     std::atomic<float> gain{1.f};
+    // Coherent snapshot protected by a sequence counter; the render thread never locks.
+    std::atomic<unsigned> sequence{};
+    std::array<std::atomic<float>,8> physical{};
+    std::atomic<int> gear{};
+    std::atomic<bool> shifting{};
     std::atomic<Status> status{Status::Starting};
     HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     std::jthread worker;
 
     explicit Stream(EngineModel model) {
+        physical[0].store(-1.f);
         if (wake) {
             try {
                 worker = std::jthread([this, model](std::stop_token stop) { Run(model, stop); });
@@ -129,14 +135,27 @@ struct VehicleEngineAudio::Stream {
         std::array<float, BlockFrames> samples{};
         unsigned next = 0;
         bool started = false;
+        EngineTelemetry lastTelemetry{};
         while (!stop.stop_requested() && !callback.failed.load(std::memory_order_acquire)) {
             auto& slot = buffers[next];
             if (slot.inUse.load(std::memory_order_acquire)) {
                 if (WaitForSingleObject(wake, 50) == WAIT_FAILED) break;
                 continue;
             }
-            const auto commands = target.load(std::memory_order_relaxed);
-            dsp.Render(samples, {commands.rpm, commands.throttle / 65535.f, commands.load / 32767.f,gain.load(std::memory_order_relaxed)});
+            // Single writer; bound retries and keep the last complete frame if the writer is preempted.
+            for(int retry=0;retry<3;++retry){
+                const unsigned before=sequence.load(std::memory_order_seq_cst);
+                if(before&1u)continue;
+                const auto commands=target.load(std::memory_order_seq_cst);
+                EngineTelemetry nextTarget{commands.rpm,commands.throttle/65535.f,commands.load/32767.f,gain.load(std::memory_order_seq_cst)};
+                nextTarget.fuelFlowGps=physical[0].load();nextTarget.airFlowGps=physical[1].load();
+                nextTarget.turboRpm=physical[2].load();nextTarget.boostPa=physical[3].load();
+                nextTarget.exhaustTemperatureK=physical[4].load();nextTarget.turbineRpm=physical[5].load();
+                nextTarget.converterTorqueNm=physical[6].load();nextTarget.transmissionTorqueNm=physical[7].load();
+                nextTarget.gear=gear.load();nextTarget.shifting=shifting.load();
+                if(sequence.load(std::memory_order_seq_cst)==before){lastTelemetry=nextTarget;break;}
+            }
+            dsp.Render(samples,lastTelemetry);
             for (std::size_t i = 0; i < samples.size(); ++i)
                 slot.samples[i] = static_cast<std::int16_t>(samples[i] * 32767.f);
             XAUDIO2_BUFFER buffer{};
@@ -160,9 +179,14 @@ VehicleEngineAudio::VehicleEngineAudio(EngineModel model) : stream_(std::make_un
 VehicleEngineAudio::~VehicleEngineAudio() = default;
 
 void VehicleEngineAudio::Update(EngineTelemetry telemetry) noexcept {
-    stream_->gain.store(std::clamp(telemetry.gain,0.f,5.f),std::memory_order_relaxed);
-    stream_->target.store({telemetry.rpm, EncodeUnit(telemetry.throttle),
-                          EncodeLoad(telemetry.combustionLoad)}, std::memory_order_relaxed);
+    stream_->sequence.fetch_add(1);
+    stream_->gain.store(std::clamp(telemetry.gain,0.f,5.f));
+    stream_->target.store({telemetry.rpm,EncodeUnit(telemetry.throttle),EncodeLoad(telemetry.combustionLoad)});
+    const float values[]={telemetry.fuelFlowGps,telemetry.airFlowGps,telemetry.turboRpm,telemetry.boostPa,
+        telemetry.exhaustTemperatureK,telemetry.turbineRpm,telemetry.converterTorqueNm,telemetry.transmissionTorqueNm};
+    for(unsigned i=0;i<8;++i)stream_->physical[i].store(values[i]);
+    stream_->gear.store(telemetry.gear);stream_->shifting.store(telemetry.shifting);
+    stream_->sequence.fetch_add(1);
 }
 
 VehicleEngineAudio::Status VehicleEngineAudio::CurrentStatus() const noexcept {

@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include "BusPowertrain.h"
 
 namespace OASIS::FSeries94 {
 inline constexpr double pi=3.14159265358979323846;
@@ -117,6 +118,7 @@ inline double approach(double value,double target,double step){
 struct Motion {
     double x{},z{},yaw{},speed{},steer{},brake{},pedal{},rpm{},hood{};
     double combustionLoad{},busRpm{};
+    BusPowertrain powertrain{};
     int automaticGear{1};
     int range{}; // R, N, D represented by -1, 0, +1
     std::array<Door,2> doors{};
@@ -134,27 +136,10 @@ struct Motion {
         rpm=running?std::min(3200.,700.+pedal*1650.+std::abs(speed)*42.):0.;
         double accel=range*pedal*1.75;
         if(bus){
-            // 6.6 L turbo diesel / AT545-style four ratios, 5.57 final drive.
-            // The converter is a coupled slip approximation, not a rigid RPM map.
-            constexpr double mass=10000.,finalDrive=5.57,eff=.83;
-            constexpr double ratios[]={3.45,2.25,1.41,1.0};
-            const double wheelRpm=std::abs(speed)*60./(2.*pi*g.radius);
-            automaticGear=std::clamp(automaticGear,1,4);
-            if(range<=0)automaticGear=1;
-            double ratio=range<0?5.02:ratios[automaticGear-1];
-            double coupled=wheelRpm*ratio*finalDrive;
-            if(range>0&&coupled>2350.&&automaticGear<4)++automaticGear;
-            else if(range>0&&coupled<1150.&&automaticGear>1) --automaticGear;
-            ratio=range<0?5.02:ratios[automaticGear-1];
-            coupled=wheelRpm*ratio*finalDrive;
-            const double target=running?std::clamp(range==0?700.+pedal*1900.:std::max(coupled,700.+pedal*850.),700.,3000.):0.;
-            // Keep the previous value across ticks; governor settles naturally.
-            rpm=approach(busRpm,target,dt*(target>busRpm?1250.:800.));busRpm=rpm;
-            const double torque=550.*std::clamp(1.-.35*std::abs(rpm-1700.)/1300.,.45,1.);
-            const double creep=running&&range!=0&&brake<.05?.035:0.;
-            accel=range*(pedal+creep)*torque*ratio*finalDrive*eff/(mass*g.radius);
-            combustionLoad=running?(pedal>.015?pedal*(.40+.60*std::clamp((coupled+500.)/1800.,0.,1.)):
-                (range!=0&&coupled>rpm+40.?-.25:0.)):0.;
+            accel=powertrain.step(dt,speed,g.radius,range,pedal,running);
+            rpm=busRpm=powertrain.rpm;
+            automaticGear=powertrain.gear;
+            combustionLoad=running?std::clamp(powertrain.fuelGps/8.,0.,1.):0.;
         }else combustionLoad=running?pedal:0.;
         speed=std::clamp(approach(speed+dt*accel,0.,dt*(brake*5.8+.095+.0016*speed*speed)),-4.,26.);
         const double travel=speed*dt,turn=std::tan(steer)*travel/g.wb;

@@ -13,6 +13,10 @@ struct EngineTelemetry {
     float throttle{};
     float combustionLoad{}; // Signed crank load: positive combustion, negative road-driven compression.
     float gain{1.f}; // Model-specific gain before existing soft limiter.
+    float fuelFlowGps{-1.f},airFlowGps{},turboRpm{},boostPa{},exhaustTemperatureK{650.f};
+    float turbineRpm{},converterTorqueNm{},transmissionTorqueNm{};
+    int gear{};
+    bool shifting{};
 };
 
 struct CylinderSound {
@@ -71,6 +75,12 @@ struct EngineSoundProfile {
     float exhaustGain;
     float redlineRpm;
     bool diesel{};
+    // Authored physical dimensions; no event samples or throttle-triggered whistles.
+    float compressorInducerM{.052f},compressorExducerM{.076f},diffuserM{.102f};
+    float inletDuctM{.42f},chargeDuctM{.48f},chargeDiameterM{.067f};
+    float tipClearanceM{.00035f},tongueClearanceM{.004f};
+    unsigned compressorBlades{12},turbineBlades{11},pumpBlades{29},converterTurbineBlades{31};
+    std::array<unsigned,4> gearTeeth{36,36,36,36};
 };
 
 const EngineSoundProfile& EngineProfile(EngineModel model);
@@ -88,7 +98,7 @@ private:
     struct Delay {
         float Process(float input, float samples, float feedback = 0.f, float absorption = 0.f);
 
-        std::array<float, 1024> history{};
+        std::array<float, 2048> history{};
         unsigned write{};
         float lowpass{};
     };
@@ -108,6 +118,12 @@ private:
     std::array<Delay, CylinderSound::MaxCylinders> intakeRunners_, exhaustRunners_;
     Delay downpipe_, chamber1_, interconnect_, chamber2_, tailpipe_;
     Resonator block_, plenum_, manifold_;
+    Resonator turboDuct_, turboHousing_, turboDiffuser_, turboVolute_, converterHousing_, gearCase_;
+    Delay turboInlet_,turboDiffuserDelay_,turboCharge_;
+    std::array<float,8> turboLow_{},turboHigh_{};
+    float shaftPhase_{},compressorPhase_{},turbinePhase_{},pumpPhase_{},converterTurbinePhase_{},gearPhase_{};
+    float turboRpm_{},boostPa_{},airGps_{},turbineRpm_{},converterTorque_{},transmissionTorque_{},turbineFiltered_{};
+    std::uint32_t flowSeed_{0x36adf159u};
     float phase_{}, rpm_{}, throttle_{}, charge_{}, braking_{}, gain_{1.f};
     float chamber1Filtered_{}, chamber2Filtered_{};
     float previous_{}, dc_{};
