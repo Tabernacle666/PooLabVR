@@ -444,10 +444,10 @@ public:
                 const auto j=i-letters_.size();
                 // Same room-streaming radius as the source building. A final
                 // tick on exit retires room contents, not the exterior.
-                const bool near=letter.LotDistance(head.p)<=280.f*280.f;
-                const bool was=cityActive_[j];cityActive_[j]=near;
-                changed|=near!=was;
-                if(!near&&!was&&!letter.Busy())continue;
+                const bool withinRange=letter.LotDistance(head.p)<=280.f*280.f;
+                const bool was=cityActive_[j];cityActive_[j]=withinRange;
+                changed|=withinRange!=was;
+                if(!withinRange&&!was&&!letter.Busy())continue;
             }
             letter.Tick(world,head.p,dt,forward,farMeters,vrBodyReference_);
             letter.StreamWorktops(world,head.p);
