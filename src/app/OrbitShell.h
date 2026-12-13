@@ -279,6 +279,12 @@ inline constexpr Entry tires[]={
     {"VOL 250 KMH",F::TireDb250,-24.f,24.f,1.f,0.f,Graph,"VOL 250 KMH","COURBE VITESSE","DB"},
     {"FACTORY RESET",F::TireReset,0.f,1.f,1.f,0.f,Wave,"FACTORY RESET","SET - RESET TOUT",""}};
 inline constexpr Entry tireCoefficients[]={
+    {"CHANT",F::TireSing,0.f,100.f,5.f,100.f,Wave,"CHANT","TONAL / BRUIT","%"},
+    {"HARMONIQUE 2",F::TireH2,0.f,300.f,5.f,100.f,Wave,"HARMONIQUE 2","OCTAVE","%"},
+    {"HARMONIQUE 3",F::TireH3,0.f,300.f,5.f,100.f,Wave,"HARMONIQUE 3","QUINTE / OCTAVE","%"},
+    {"HARMONIQUES 4/5",F::TireUpper,0.f,300.f,5.f,100.f,Wave,"HARMONIQUES 4/5","GRAIN TONAL","%"},
+    {"CHANT TERRE",F::TireSingDirt,0.f,100.f,5.f,55.f,Wave,"CHANT TERRE","TONALITE TERRE","%"},
+    {"CHANT PLEIN",F::TireSingSpeed,10.f,80.f,5.f,35.f,Wave,"CHANT PLEIN","FIN TRANSITION","KMH"},
     {"GAIN AVANT",F::TireFront,0.f,400.f,5.f,100.f,Wave,"GAIN AVANT","PNEU AVANT","%"},
     {"GAIN ARRIERE",F::TireRear,0.f,400.f,5.f,100.f,Wave,"GAIN ARRIERE","ESSIEU RIGIDE","%"},
     {"ROULEMENT",F::TireRolling,0.f,400.f,5.f,100.f,Wave,"ROULEMENT","BRUIT CONTINU","%"},
@@ -321,7 +327,7 @@ inline constexpr bool LiveEntry(unsigned root,unsigned group,F f){
         case 3:return group==0||group==3||group==4;
         case 4:return f==F::ForestInsects||f==F::HumanGhosts||f==F::FireflyPower||
             f==F::MicroFireflyGain||f==F::MicroFireflyRange||f==F::FireflyGuide||f==F::FireflyBodyGain;
-        case 5:return (f>=F::TireEnable&&f<=F::TireReset)||f==F::BigRedHeadlamp||f==F::BigRedLensGain||f==F::BigRedTail||f==F::BigRedBrake||
+        case 5:return (f>=F::TireEnable&&f<=F::TireSingSpeed)||f==F::BigRedHeadlamp||f==F::BigRedLensGain||f==F::BigRedTail||f==F::BigRedBrake||
             f==F::BikeHeadlamp||f==F::BikeLensGain||f==F::BikeTail||f==F::BikeBrake||
             (group==7&&f!=F::ShipBeamSamples);
         case 6:return f!=F::FirShare&&f!=F::SpruceShare;

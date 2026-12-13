@@ -20,6 +20,7 @@ struct TireWheel {
     TireSurface surface{TireSurface::Neutral};
     bool contact{};
     float gain{1.f},rolling{1.f},impacts{1.f},brightness{1.f},decay{1.f},tone{1.f};
+    float sing{1.f},h2{1.f},h3{1.f},upper{1.f},singSpeed{35.f};
 };
 struct TireTelemetry {
     std::array<TireWheel,3> wheels{};
@@ -30,10 +31,22 @@ class VehicleTireDsp {
     struct State {
         float phase{}, low{}, high{}, impact{}, energy{}, rough{}, damping{}, tread{}, pan{}, attenuation{};
         float rolling{1.f},impacts{1.f},brightness{1.f},decay{.965f};
+        float tonal{}, h1{}, h2{}, h3{}, h4{}, h5{};
         uint32_t seed{};
     };
     std::array<State,3> states_{};
     float frontPhase_{}, rearPhase_{};
+    static constexpr unsigned TableSize=1024;
+    std::array<float,TableSize+1> sine_{};
+    float Sin(float cycles) const noexcept {
+        const float index=Wrap(cycles)*float(TableSize);
+        const unsigned i=std::min(unsigned(index),TableSize-1);
+        return std::lerp(sine_[i],sine_[i+1],index-float(i));
+    }
+    static float Bell(float hz,float center,float width) noexcept {
+        const float x=(hz-center)/width;
+        return 1.f/(1.f+x*x);
+    }
     static constexpr std::array<float,3> TreadOffsets{0.f,.173f,.619f};
     static float Wrap(float cycles) noexcept {return cycles-std::floor(cycles);}
     static float Noise(uint32_t& seed) noexcept {
@@ -42,6 +55,8 @@ class VehicleTireDsp {
     }
 public:
     VehicleTireDsp() noexcept {
+        for(unsigned i=0;i<=TableSize;++i)sine_[i]=std::sin(6.283185307179586f*float(i)/float(TableSize));
+        sine_[TableSize]=sine_[0];
         states_[0].seed=0x6275a123u;
         states_[1].seed=0xc915ea31u;
         states_[2].seed=0x81ce3427u;
@@ -64,6 +79,21 @@ public:
             const float decay=std::pow(.965f,1.f/std::max(.25f,v.decay));
             const float tread=v.surface==TireSurface::Asphalt?1.f:v.surface==TireSurface::Dirt?.38f:.55f;
             const float step=w==0?frontStep:rearStep;
+            const float order=float(sig.treadOrders[0]);
+            const float hz=std::abs(step)*Rate*order;
+            // Smooth transition from separate lug thumps to coherent singing.
+            const float full=std::max(10.f,v.singSpeed);
+            const float progress=std::clamp((speed*3.6f-.2f*full)/(.8f*full),0.f,1.f);
+            const float tonal=v.sing*progress*progress*(3.f-2.f*progress);
+            // Broad authored carcass response; not measured eigenfrequencies.
+            const float center=w==0?260.f:210.f;
+            const auto response=[&](float harmonic){
+                const float f=hz*harmonic;
+                return (0.75f+.40f*Bell(f,center,130.f)+.20f*Bell(f,540.f,210.f))*
+                    std::clamp((Rate*.45f-f)/(Rate*.05f),0.f,1.f);
+            };
+            const float a1=.72f*response(1.f),a2=.40f*response(2.f)*v.h2,
+                a3=.24f*response(3.f)*v.h3,a4=.12f*response(4.f)*v.upper,a5=.07f*response(5.f)*v.upper;
             if(target==0.f&&s.energy<.00001f){s.energy=0.f;continue;}
             for(std::size_t i=0;i<frames;++i){
                 constexpr float smooth=.002f;
@@ -73,6 +103,8 @@ public:
                 s.attenuation+=(v.attenuation-s.attenuation)*smooth;
                 s.rolling+=(v.rolling-s.rolling)*smooth;s.impacts+=(v.impacts-s.impacts)*smooth;
                 s.brightness+=(v.brightness-s.brightness)*smooth;s.decay+=(decay-s.decay)*smooth;
+                s.tonal+=(tonal-s.tonal)*smooth;s.h1+=(a1-s.h1)*smooth;s.h2+=(a2-s.h2)*smooth;
+                s.h3+=(a3-s.h3)*smooth;s.h4+=(a4-s.h4)*smooth;s.h5+=(a5-s.h5)*smooth;
                 const float n=Noise(s.seed);
                 s.low+=(n-s.low)*.025f;s.high+=(n-s.high)*s.damping;
                 const float prev=s.phase;
@@ -88,7 +120,18 @@ public:
                 // Soft, broad agricultural lug impacts, plus filtered air/soil noise.
                 const float rolling=(s.high*.75f+s.low*.45f+(n-s.high)*sig.spectralBalance*.24f*s.brightness)*sig.rollingGain*s.rough*s.rolling;
                 const float lugs=s.impact*(.7f*s.low+.3f*n)*sig.treadImpact*s.tread*s.impacts;
-                const float sample=(rolling+lugs)*s.energy*s.attenuation;
+                // Phase-coherent oscillator, not noise multiplied by an impact envelope.
+                // Harmonics follow wheel speed; the rear wheels retain their mechanical phase offset.
+                const float phase=s.phase*order;
+                const float sn=Sin(phase),cs=Sin(phase+.25f);
+                const float cs2=cs*cs;
+                const float h2=2.f*sn*cs,h3=sn*(4.f*cs2-1.f);
+                const float h4=2.f*h2*(2.f*cs2-1.f),h5=sn*(16.f*cs2*cs2-12.f*cs2+1.f);
+                const float song=(s.h1*sn+s.h2*h2+s.h3*h3+
+                    s.brightness*(s.h4*h4+s.h5*h5))
+                    *sig.treadImpact*s.tread*s.impacts*.55f;
+                const float sample=(rolling*(1.f-.78f*s.tonal)+lugs*(1.f-.82f*s.tonal)+song*s.tonal)
+                    *s.energy*s.attenuation;
                 left[i]+=sample*(.5f-.5f*s.pan);right[i]+=sample*(.5f+.5f*s.pan);
             }
         }

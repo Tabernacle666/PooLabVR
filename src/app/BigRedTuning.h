@@ -47,6 +47,12 @@ struct BigRedTuning {
     float tireDirtTone{100.f};
     float tireStereo{100.f};
     float tireReset{0.f};
+    float tireSing{100.f};
+    float tireH2{100.f};
+    float tireH3{100.f};
+    float tireUpper{100.f};
+    float tireSingDirt{55.f};
+    float tireSingSpeed{35.f};
     inline static constexpr std::array<float,8> TireSpeeds{0,10,25,50,75,100,150,250};
     std::array<float,8> TireCurve()const noexcept{
         return {tireDb0,tireDb10,tireDb25,tireDb50,tireDb75,tireDb100,tireDb150,tireDb250};

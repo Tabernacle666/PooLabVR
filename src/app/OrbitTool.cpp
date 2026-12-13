@@ -256,6 +256,12 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"tireDirtTone",25.f,400.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireDirtTone},
     {"tireStereo",0.f,200.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireStereo},
     {"tireReset",0.f,1.f,1.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireReset},
+    {"tireSing",0.f,100.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireSing},
+    {"tireH2",0.f,300.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireH2},
+    {"tireH3",0.f,300.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireH3},
+    {"tireUpper",0.f,300.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireUpper},
+    {"tireSingDirt",0.f,100.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireSingDirt},
+    {"tireSingSpeed",10.f,80.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireSingSpeed},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -1748,9 +1754,9 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
             if(feature==OrbitFeature::TireReset){
                 if(!bigRed_||steps_>=0)break;
                 saved=true;
-                for(uint32_t i=uint32_t(OrbitFeature::TireEnable);i<uint32_t(OrbitFeature::TireReset);++i){
+                for(uint32_t i=uint32_t(OrbitFeature::TireEnable);i<=uint32_t(OrbitFeature::TireSingSpeed);++i){
                     const auto f=OrbitFeature(i);const auto member=Definition(f).vehicle;
-                    if(!member)continue;
+                    if(!member||f==OrbitFeature::TireReset)continue;
                     bigRed_->*member=VehicleLab::FactoryBigRed.*member;
                     profile_.Remember(f,bigRed_->*member);
                     saved=profile_.Set(f,std::nullopt)&&saved;

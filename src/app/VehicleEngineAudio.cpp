@@ -93,7 +93,7 @@ struct VehicleEngineAudio::Stream {
     std::atomic<unsigned> sequence{};
     std::array<std::atomic<float>,8> physical{};
     std::atomic<int> gear{};
-    std::array<std::atomic<float>,36> tireValues{};
+    std::array<std::atomic<float>,51> tireValues{};
     std::atomic<bool> tiresEnabled{};
     std::atomic<bool> shifting{};
     std::atomic<Status> status{Status::Starting};
@@ -160,12 +160,14 @@ struct VehicleEngineAudio::Stream {
                 nextTarget.gear=gear.load();nextTarget.shifting=shifting.load();
                 TireTelemetry nextTires{};nextTires.enabled=tiresEnabled.load();
                 for(unsigned w=0;w<3;++w){
-                    const unsigned k=w*12;
+                    const unsigned k=w*17;
                     nextTires.wheels[w]={tireValues[k].load(),tireValues[k+1].load(),
                         tireValues[k+2].load(),tireValues[k+3].load(),
                         static_cast<TireSurface>(unsigned(tireValues[k+4].load())),tireValues[k+5].load()!=0.f,
                         tireValues[k+6].load(),tireValues[k+7].load(),tireValues[k+8].load(),
-                        tireValues[k+9].load(),tireValues[k+10].load(),tireValues[k+11].load()};
+                        tireValues[k+9].load(),tireValues[k+10].load(),tireValues[k+11].load(),
+                        tireValues[k+12].load(),tireValues[k+13].load(),tireValues[k+14].load(),
+                        tireValues[k+15].load(),tireValues[k+16].load()};
                 }
                 if(sequence.load(std::memory_order_seq_cst)==before){lastTelemetry=nextTarget;lastTires=nextTires;break;}
             }
@@ -205,10 +207,11 @@ void VehicleEngineAudio::Update(EngineTelemetry telemetry, TireTelemetry tires) 
     for(unsigned i=0;i<8;++i)stream_->physical[i].store(values[i]);
     stream_->gear.store(telemetry.gear);stream_->shifting.store(telemetry.shifting);
     for(unsigned w=0;w<3;++w){
-        const auto& v=tires.wheels[w];const unsigned k=w*12;
+        const auto& v=tires.wheels[w];const unsigned k=w*17;
         const float values[]={v.speed,v.rotationsPerSecond,v.pan,v.attenuation,float(v.surface),v.contact?1.f:0.f,
-            v.gain,v.rolling,v.impacts,v.brightness,v.decay,v.tone};
-        for(unsigned i=0;i<12;++i)stream_->tireValues[k+i].store(values[i]);
+            v.gain,v.rolling,v.impacts,v.brightness,v.decay,v.tone,
+            v.sing,v.h2,v.h3,v.upper,v.singSpeed};
+        for(unsigned i=0;i<17;++i)stream_->tireValues[k+i].store(values[i]);
     }
     stream_->tiresEnabled.store(tires.enabled);
     stream_->sequence.fetch_add(1);

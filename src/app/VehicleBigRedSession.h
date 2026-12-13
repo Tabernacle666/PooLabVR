@@ -482,6 +482,9 @@ public:
             w.impacts=tune.tireImpact*.01f*(asphalt?tune.tireAsphaltLugs:dirt?tune.tireDirtLugs:100.f)*.01f;
             w.brightness=tune.tireBrightness*.01f;w.decay=tune.tireDecay*.01f;
             w.tone=(asphalt?tune.tireAsphaltTone:dirt?tune.tireDirtTone:100.f)*.01f;
+            w.sing=tune.tireSing*.01f*(asphalt?1.f:dirt?tune.tireSingDirt*.01f:.75f);
+            w.h2=tune.tireH2*.01f;w.h3=tune.tireH3*.01f;w.upper=tune.tireUpper*.01f;
+            w.singSpeed=tune.tireSingSpeed;
         }
         return t;
     }
