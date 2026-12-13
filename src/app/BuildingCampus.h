@@ -1,4 +1,5 @@
 #pragma once
+#include "VehicleTireDsp.h"
 #include "BuildingSession.h"
 #include "PermanentTerrain.h"
 #include "OasisMetric.h"
@@ -26,6 +27,12 @@ class BuildingCampus {
     float beaconElapsed_{};
     uint32_t beaconStep_{};
     BuildingGround ground_;
+    bool audioLab_{};
+    XMFLOAT3 audioOrigin_{},audioForward_{},audioSide_{};
+    XMFLOAT2 AudioLocal(XMFLOAT3 p)const noexcept{
+        const auto d=Sub(p,audioOrigin_);
+        return {d.x*audioForward_.x+d.z*audioForward_.z,d.x*audioSide_.x+d.z*audioSide_.z};
+    }
     PermanentTerrain terrain_;
     std::optional<XMFLOAT3> fixedTerrainCenter_;
     std::array<XMFLOAT4,7> masterClearances_{};
@@ -55,6 +62,13 @@ public:
             revisions_[i]=letters_[i]->PublicationRevision();
         }
         if(disperse)Disperse(mg2Review);
+        audioLab_=GetEnvironmentVariableW(L"OASIS_AUDIO_LAB",nullptr,0)!=0&&disperse;
+        if(audioLab_){
+            audioOrigin_=MasterFacadePoint(20.f,false);
+            const auto d=Sub(MasterFacadePoint(21.f,false),audioOrigin_);
+            const float len=std::hypot(d.x,d.z);
+            audioForward_={d.x/len,0.f,d.z/len};audioSide_={audioForward_.z,0.f,-audioForward_.x};
+        }
     }
     // The fixed seed controls layout only. Architectural seeds/IDs stay canonical.
     void Disperse(bool mg2Review=false){
@@ -143,7 +157,58 @@ public:
         SetGround(std::span<const TerrainTriangle>{});
     }
     const TerritorialCatalog& Territory()const noexcept{return terrain_.Catalogue();}
+    bool AudioLab()const noexcept{return audioLab_;}
+    bool AudioLabNear(XMFLOAT3 p)const noexcept{
+        if(!audioLab_)return true;
+        const auto q=AudioLocal(p);
+        return q.x>=-120.f&&q.x<=940.f&&q.y>=-120.f&&q.y<=140.f;
+    }
+    XMFLOAT3 AudioLabSpawn()const{return audioOrigin_;}
+    float AudioLabYaw()const{return std::atan2(audioForward_.x,audioForward_.z);}
+    VehicleLab::TireSurface AudioSurface(XMFLOAT3 p)const noexcept{
+        if(audioLab_){
+            const auto q=AudioLocal(p);
+            if(q.x>=-5.f&&q.x<=800.f){
+                if(std::abs(q.y)<=8.f)return VehicleLab::TireSurface::Asphalt;
+                if(q.y>8.f&&q.y<=24.f)return VehicleLab::TireSurface::Dirt;
+            }
+        }
+        return VehicleLab::TireSurface::Neutral;
+    }
+    void InstallAudioTrack(SceneData& scene,WorldRegistry& world)const{
+        if(!audioLab_)return;
+        // Asphalt and dirt have the exact same extents as the contact classifier.
+        // The permanent terrain remains the kinematic support under both.
+        for(unsigned lane=0;lane<2;++lane){
+            const float lo=lane?8.f:-8.f,hi=lane?24.f:8.f;
+            const auto mat=uint32_t(scene.materials.size());
+            AssetMaterial material{};material.colorRoughness=lane?XMFLOAT4{.24f,.14f,.075f,.97f}:XMFLOAT4{.075f,.078f,.082f,.93f};
+            material.doubleSided=1;scene.materials.push_back(material);
+            scene.materialNames.emplace_back(lane?"Audio lab packed dirt":"Audio lab asphalt");
+            auto& mesh=scene.meshes;MeshRange range{};
+            range.firstVertex=uint32_t(mesh.vertices.size());range.firstIndex=uint32_t(mesh.indices.size());
+            range.firstMeshlet=uint32_t(mesh.meshlets.size());
+            const auto vertex=[&](float u,float v){
+                return Vertex{{audioForward_.x*u+audioSide_.x*v,0.f,audioForward_.z*u+audioSide_.z*v},{0.f,1.f,0.f},{u,v}};
+            };
+            mesh.vertices.insert(mesh.vertices.end(),{vertex(-5.f,lo),vertex(800.f,lo),vertex(800.f,hi),vertex(-5.f,hi)});
+            const auto i=range.firstVertex;mesh.indices.insert(mesh.indices.end(),{i,i+1,i+2,i,i+2,i+3});
+            FinishRange(mesh,range);
+            WorldObject object{};object.mesh=uint32_t(mesh.ranges.size());object.material=mat;
+            object.current.p={audioOrigin_.x,terrain_.Bounds().z+.02f,audioOrigin_.z};object.previous=object.current;
+            object.boundRadius=802.f;
+            mesh.ranges.push_back(range);mesh.deformations.emplace_back();mesh.motions.emplace_back();mesh.skin.resize(mesh.vertices.size());
+            if(!scene.triangleSolids.empty())scene.triangleSolids.resize(mesh.indices.size()/3u,Invalid);
+            world.CreateBatch(std::span<const WorldObject>(&object,1));
+        }
+        DiagnosticLine("audio_lab tracks=asphalt,dirt length_m=805 width_m_each=16\r\n");
+    }
     bool AllowsTree(XMFLOAT3 root,float radius)const noexcept{
+        if(audioLab_){
+            if(!AudioLabNear(root))return false;
+            const auto q=AudioLocal(root);
+            if(q.x>=-12.f-radius&&q.x<=812.f+radius&&q.y>=-13.f-radius&&q.y<=29.f+radius)return false;
+        }
         if(!terrain_.AllowsTree(root,radius))return false;
         if(fixedTerrainCenter_)for(const auto& site:masterClearances_){
             if(site.w<=0.f)continue;

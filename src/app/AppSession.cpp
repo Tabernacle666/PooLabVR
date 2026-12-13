@@ -2344,11 +2344,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         contributions=terrFlora->BindFreeplay(contributions,atmosphere);
         if(!mg2Review)terrFlora->PrepareContinentalUnderstory(scene,atmosphere);
         std::optional<VisualHydrography> hydro;
-        if(!mg2Review)hydro.emplace(InstallVisualHydrography(scene,*building));
+        if(!mg2Review&&!building->AudioLab())hydro.emplace(InstallVisualHydrography(scene,*building));
         scene.forestPopulation=std::make_shared<Forest::Population>(
             Forest::BuildPopulation(scene,*building,atmosphere,hydro?&*hydro:nullptr));
         terrFlora->BindContinental(*scene.forestPopulation);
         if(!mg2Review)mappings.BindClimbing(scene,world);
+        building->InstallAudioTrack(scene,world);
         shuttle.SetFlightWeather(atmosphere.center.y,Weather::EffectiveIntensity(atmosphere.weatherIntensity,0.),atmosphere.weatherRain,0.);
         if(betaNight)shuttle.EnableNightTestLighting();
         if(mg2Review)shuttle.SetParkingPosition(TargetCalibration::Parking(building->MasterSpawn()));
@@ -2839,7 +2840,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const bool groundVehicle=vehicles&&frame.input.controlContext==ControlContext::GroundVehicle;
         const bool officePc=frame.input.controlContext==ControlContext::OfficePc;
         const bool climbing=mappings.ClimbingOwnsFrame();
-        if(vehicles)vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated);
+        if(vehicles)vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated,&frame.input.head);
         if(fixedDiagnosticFraming&&!(shuttleCalibration&&aboard))
             ApplyOasisDiagnosticControllers(frame.input,actions,sphereDiagnostic);
         if(sunTest||prismTest||chokepointTest)ApplyOasisDiagnosticControllers(frame.input,actions,true);
@@ -3705,7 +3706,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             DiagnosticLine("mg2_phase=building_install_begin\r\n");
             // BETA only: install the external lawn material after the campus cache,
             // before the permanent ground is installed.
-            if(betaMode)InstallForestGroundMaterial(*campusScene);
+            if(betaMode&&!building->AudioLab())InstallForestGroundMaterial(*campusScene);
             if(betaMode&&!mg2Review&&worktop&&mg2Catalog){
                 try{mg2Catalog->InstallOfficePc(*campusScene,*worktop,std::filesystem::path(AssetPath(L"office1994")));}
                 catch(const std::exception& e){const auto line=std::string("PC01 asset error: ")+e.what()+"\r\n";DiagnosticLine(line.c_str());}

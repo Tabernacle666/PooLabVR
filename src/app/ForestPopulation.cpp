@@ -20,7 +20,7 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
        scene.canopy.assemblies[5].variation!=VeteranBroadleafVariant||
        scene.canopy.assemblies[6].variation!=YoungTreeVariant||
        scene.canopy.assemblies[7].variation!=YoungTreeVariant)Fail("Forest biology age recipes");
-    result.instances.reserve(size_t(cells)*6u);
+    result.instances.reserve(building.AudioLab()?size_t(40000):size_t(cells)*6u);
     std::array<float,ContinentalTreeModels> radius{};
     for(unsigned model=0;model<radius.size();++model){
         const auto& assembly=scene.canopy.assemblies[model];
@@ -42,9 +42,11 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
         const TerritorialCatalog::Cell cell{x,z};
         const uint32_t index=ContinentalCellIndex(cell);
         cellStart[index]=uint32_t(result.instances.size());
+        if(!building.AudioLabNear(territory.Position(cell,0u))){cellStart[index+1u]=uint32_t(result.instances.size());continue;}
         for(unsigned ordinal=0;ordinal<TreeSlotsPerCell;++ordinal){
             const uint32_t seed=TerritorialCatalog::Seed(cell,0x54524545u^(ordinal+1u)*0x9e3779b9u);
             const auto pos=territory.Position(cell,0x504c414eu^(ordinal+1u)*0x85ebca6bu);
+            if(!building.AudioLabNear(pos))continue;
             // A glade, marsh or lake is not an accepted tree habitat.
             if(habitat(pos)!=VisualHydrography::Forest)continue;
             const float d=densityAt(pos);
@@ -91,6 +93,7 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
         for(unsigned family=0;family<2u;++family)
             for(int z=0;z<TerritorialCatalog::CellsPerSide;++z)for(int x=0;x<TerritorialCatalog::CellsPerSide;++x){
                 const TerritorialCatalog::Cell cell{x,z};
+                if(!building.AudioLabNear(territory.Position(cell,0u)))continue;
                 const unsigned slots=family?FruitSlotsPerCell:FernSlotsPerCell;
                 for(unsigned ordinal=0;ordinal<slots;++ordinal){
                     const uint32_t seed=TerritorialCatalog::Seed(cell,(family?0x46525549u:0x4645524eu)^(ordinal+1u)*0x9e3779b9u);

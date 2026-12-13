@@ -98,6 +98,8 @@ try {
     & git diff --cached --quiet
     if ($LASTEXITCODE -ne 0) { $env:OASIS_SOURCE_DIRTY = '1' }
     if ($Mode -in @('loop','walk','prism','lod','bench','benchroof','terr','coolprit','chokepoint') -and $env:OASIS_SOURCE_DIRTY -ne '0') { throw 'Loop refuse : sources modifiees. Committer avant le diagnostic.' }
+    Remove-Item Env:OASIS_AUDIO_LAB -ErrorAction SilentlyContinue
+    if ($branch -eq 'team/audio' -and $Mode -eq 'beta' -and !$Mg2Review) { $env:OASIS_AUDIO_LAB = '1' }
     $env:OASIS_BETA_NIGHT = if ($Night -and $Mode -eq 'beta') {'1'} else {'0'}
     $env:OASIS_BETA_SUN = if ($Sun -and !$Night -and $Mode -eq 'beta') {'1'} else {'0'}
     $env:OASIS_BETA_MG2_REVIEW = if ($Mg2Review) {'1'} else {'0'}
@@ -118,8 +120,11 @@ try {
             $env:OASIS_FABLES_ASSET = $book.Model
             $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
             $env:OASIS_BIGRED_GLB = $bigred.Model
-            $bike = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bike
-            $env:OASIS_BIKE_GLB = $bike.Model
+            Remove-Item Env:OASIS_BIKE_GLB -ErrorAction SilentlyContinue
+            if (!$env:OASIS_AUDIO_LAB) {
+                $bike = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bike
+                $env:OASIS_BIKE_GLB = $bike.Model
+            }
             $drums = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle rockstar
             $env:OASIS_ROCKSTAR_GLB = $drums.Model
             $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp

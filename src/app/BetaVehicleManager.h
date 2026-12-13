@@ -5,6 +5,7 @@
 #include "VehicleEngineAudio.h"
 #include <limits>
 #include <memory>
+#include <type_traits>
 
 namespace OASIS {
 // The shared master facade frame is independent of the world's axes.
@@ -57,7 +58,7 @@ class BetaVehicleManager {
         virtual void Lights(SceneLight&)const=0;
         virtual void Publish(std::vector<SceneNode>&)=0;
         virtual void TrackingChanged(TrackingEvent)=0;
-        virtual void UpdateAudio(bool)=0;
+        virtual void UpdateAudio(bool,const Pose*)=0;
         virtual VehicleLab::BigRedTelemetry BigRedState()const{return {};}
     };
     static SceneData Load(const wchar_t* env){
@@ -70,6 +71,7 @@ class BetaVehicleManager {
         return LoadSceneGLTF(path,false,true);
     }
     template<class Session> class Model final : public Slot {
+        const BuildingCampus& building_;
         SceneData source_;
         Session session_;
         LiveRigOffsets offsets_{};
@@ -80,11 +82,13 @@ class BetaVehicleManager {
         uint32_t identity_{};
     public:
         Model(SceneData& scene,const BuildingCampus& building,XMFLOAT3 site,const wchar_t* env,uint32_t identity,const VehicleLab::BigRedTuning& tuning,bool night=false)
-            :source_(Load(env)),session_(source_,building.LodExtent(),false,&building,
+            :building_(building),source_(Load(env)),session_(source_,building.LodExtent(),false,&building,
               [](const void* p,XMFLOAT3 pos){return static_cast<const BuildingCampus*>(p)->GroundHeight(pos);}),
               identity_(identity){
             if constexpr(requires{session_.BindTuning(tuning);})session_.BindTuning(tuning);
-            session_.Relocate(site.x,site.z);session_.Start();
+            if constexpr(requires{session_.Relocate(site.x,site.z,0.f);})session_.Relocate(site.x,site.z,building.AudioLab()?building.AudioLabYaw():0.f);
+            else session_.Relocate(site.x,site.z);
+            session_.Start();
             if constexpr(requires{session_.EnableNightTestLighting();})if(night)session_.EnableNightTestLighting();
             world_.resize(source_.nodes.size());
             if constexpr(requires{session_.UseWorldLights(source_);})session_.UseWorldLights(source_);
@@ -166,10 +170,12 @@ class BetaVehicleManager {
             if constexpr(requires{session_.Telemetry();})return session_.Telemetry();
             else return {};
         }
-        void UpdateAudio(bool enabled)override{
+        void UpdateAudio(bool enabled,const Pose* listener)override{
             if(enabled&&session_.Running()){
                 if(!audio_)audio_=std::make_unique<VehicleLab::VehicleEngineAudio>(Session::SoundModel);
-                audio_->Update(session_.EngineSound());
+                if constexpr(std::is_same_v<Session,VehicleLab::BigRedSession>){
+                    audio_->Update(session_.EngineSound(),session_.TireSound(listener,[&](XMFLOAT3 at){return building_.AudioSurface(at);}));
+                }else audio_->Update(session_.EngineSound());
             }else if(!session_.Running())audio_.reset();
             else if(audio_)audio_->Update({});
         }
@@ -184,6 +190,7 @@ class BetaVehicleManager {
     XMFLOAT4X4 boardFrom_{};
     bool releaseBeforeBoard_{},bHeld_{};
     static XMFLOAT3 Spawn(const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player){
+        if(building.AudioLab()){auto p=building.AudioLabSpawn();const auto y=building.GroundHeight(p);if(!y)Fail("Audio lab spawn lacks support");p.y=*y;return p;}
         const auto selected=BetaFacadeSite(building,flora,player,20.f,false,2.f,2.4f);
         if(!selected)Fail("BETA Big Red: no master front facade spawn at 20 m");
         char line[160];std::snprintf(line,sizeof(line),"beta_bigred master=%llu facade_m=20 xyz=%.3f,%.3f,%.3f\r\n",
@@ -214,7 +221,7 @@ public:
     BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player,XMFLOAT3 ship,bool night=false)
         :bigRedSpawn_(Spawn(building,flora,player)){
         slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
-        slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,BikeSpawn(building,flora,ship),L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
+        if(!building.AudioLab())slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,BikeSpawn(building,flora,ship),L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
         poses_=scene.nodes;weights_=scene.weights;
         for(const auto& slot:slots_)slot->Publish(poses_);
         scene.liveNodePoses=&poses_;scene.liveMorphWeights=&weights_;
@@ -277,7 +284,7 @@ public:
         return owns;
     }
     void TrackingChanged(TrackingEvent e){for(const auto& slot:slots_)slot->TrackingChanged(e);}
-    void UpdateAudio(bool enabled){for(const auto& slot:slots_)slot->UpdateAudio(enabled);}
+    void UpdateAudio(bool enabled,const Pose* listener=nullptr){for(const auto& slot:slots_)slot->UpdateAudio(enabled,listener);}
     RenderContributions Bind(RenderContributions base){
         base_=base;base.context=this;
         base.appendContext=[](void* p,RenderScene& render,const FrameInput& frame,double time){
