@@ -19,6 +19,7 @@ struct TireWheel {
     float speed{}, rotationsPerSecond{}, pan{}, attenuation{};
     TireSurface surface{TireSurface::Neutral};
     bool contact{};
+    float gain{1.f},rolling{1.f},impacts{1.f},brightness{1.f},decay{1.f},tone{1.f};
 };
 struct TireTelemetry {
     std::array<TireWheel,3> wheels{};
@@ -28,6 +29,7 @@ class VehicleTireDsp {
     static constexpr float Rate=48000.f;
     struct State {
         float phase{}, low{}, high{}, impact{}, energy{}, rough{}, damping{}, tread{}, pan{}, attenuation{};
+        float rolling{1.f},impacts{1.f},brightness{1.f},decay{.965f};
         uint32_t seed{};
     };
     std::array<State,3> states_{};
@@ -56,9 +58,10 @@ public:
             const auto& sig=w==0?BigRedFrontTire:BigRedRearTire;
             s.phase=Wrap((w==0?frontPhase_:rearPhase_)+TreadOffsets[w]);
             const float speed=std::abs(v.speed);
-            const float target=t.enabled&&v.contact?std::clamp(speed/18.f,0.f,1.7f):0.f;
+            const float target=t.enabled&&v.contact?std::clamp(speed/18.f,0.f,1.7f)*v.gain:0.f;
             const float rough=v.surface==TireSurface::Asphalt?.72f:v.surface==TireSurface::Dirt?1.25f:.52f;
-            const float damp=v.surface==TireSurface::Asphalt?.14f:v.surface==TireSurface::Dirt?.055f:.09f;
+            const float damp=std::clamp((v.surface==TireSurface::Asphalt?.14f:v.surface==TireSurface::Dirt?.055f:.09f)*v.tone,.001f,.9f);
+            const float decay=std::pow(.965f,1.f/std::max(.25f,v.decay));
             const float tread=v.surface==TireSurface::Asphalt?1.f:v.surface==TireSurface::Dirt?.38f:.55f;
             const float step=w==0?frontStep:rearStep;
             if(target==0.f&&s.energy<.00001f){s.energy=0.f;continue;}
@@ -68,6 +71,8 @@ public:
                 s.rough+=(rough-s.rough)*smooth;s.damping+=(damp-s.damping)*smooth;
                 s.tread+=(tread-s.tread)*smooth;s.pan+=(v.pan-s.pan)*smooth;
                 s.attenuation+=(v.attenuation-s.attenuation)*smooth;
+                s.rolling+=(v.rolling-s.rolling)*smooth;s.impacts+=(v.impacts-s.impacts)*smooth;
+                s.brightness+=(v.brightness-s.brightness)*smooth;s.decay+=(decay-s.decay)*smooth;
                 const float n=Noise(s.seed);
                 s.low+=(n-s.low)*.025f;s.high+=(n-s.high)*s.damping;
                 const float prev=s.phase;
@@ -79,10 +84,10 @@ public:
                     if(order>0.f&&int(prev*order)!=int(s.phase*order))excitation+=weights[h];
                 }
                 if(excitation>0.f)s.impact=std::max(s.impact,excitation*(.8f+.2f*Noise(s.seed)));
-                s.impact*=.965f;
+                s.impact*=s.decay;
                 // Soft, broad agricultural lug impacts, plus filtered air/soil noise.
-                const float rolling=(s.high*.75f+s.low*.45f+(n-s.high)*sig.spectralBalance*.24f)*sig.rollingGain*s.rough;
-                const float lugs=s.impact*(.7f*s.low+.3f*n)*sig.treadImpact*s.tread;
+                const float rolling=(s.high*.75f+s.low*.45f+(n-s.high)*sig.spectralBalance*.24f*s.brightness)*sig.rollingGain*s.rough*s.rolling;
+                const float lugs=s.impact*(.7f*s.low+.3f*n)*sig.treadImpact*s.tread*s.impacts;
                 const float sample=(rolling+lugs)*s.energy*s.attenuation;
                 left[i]+=sample*(.5f-.5f*s.pan);right[i]+=sample*(.5f+.5f*s.pan);
             }

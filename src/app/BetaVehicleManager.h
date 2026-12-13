@@ -174,7 +174,9 @@ class BetaVehicleManager {
             if(enabled&&session_.Running()){
                 if(!audio_)audio_=std::make_unique<VehicleLab::VehicleEngineAudio>(Session::SoundModel);
                 if constexpr(std::is_same_v<Session,VehicleLab::BigRedSession>){
-                    audio_->Update(session_.EngineSound(),session_.TireSound(listener,[&](XMFLOAT3 at){return building_.AudioSurface(at);}));
+                    auto engine=session_.EngineSound();
+                    if(session_.TiresSolo())engine.gain=0.f;
+                    audio_->Update(engine,session_.TireSound(listener,[&](XMFLOAT3 at){return building_.AudioSurface(at);}));
                 }else audio_->Update(session_.EngineSound());
             }else if(!session_.Running())audio_.reset();
             else if(audio_)audio_->Update({});

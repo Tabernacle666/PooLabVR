@@ -494,6 +494,24 @@ float3 ShellPanel(float2 p,float3 green,float3 amber){
         c+=amber*(Line(length(p-sun)-9.f,1.f)+.5f*shellSky.z*step(length(p-sun),8.f));
         c+=float3(.55f,.73f,1.f)*(Line(length(p-moon)-7.f,1.f)+.5f*shellSky.w*step(length(p-moon),6.f));
         c+=green*Number(p,float2(290,106),shellSky.x,1.6f,2u,false);
+    }else if(shellContext.x==5u&&(shellContext.w&32u)!=0u){
+        if(p.x>=202.f&&p.x<=454.f&&p.y>=43.f&&p.y<=175.f){
+            const float x=saturate((p.x-202.f)/252.f)*39.f;
+            const uint j=min((uint)x,38u);
+            const float db=lerp(shellVehicleGraph[j].y,shellVehicleGraph[j+1u].y,saturate(x-j));
+            c+=green*.18f*(Line(frac((p.y-43.f)/33.f)*33.f,.6f)+Line(frac((p.x-202.f)/50.4f)*50.4f,.6f));
+            c+=green*.35f*Line(p.y-109.f,.6f);
+            c+=green*Line(p.y-(175.f-132.f*saturate((db+24.f)/48.f)),1.4f);
+            [unroll]for(uint k=0;k<8u;++k){
+                const float2 pt=shellVehicleGraph[k].zw;
+                const float2 xy=float2(202.f+252.f*pt.x/250.f,175.f-132.f*saturate((pt.y+24.f)/48.f));
+                c+=(abs(float(k)-shellVehicleState.y)<.1f?amber:green)*Line(length(p-xy)-3.f,.9f);
+            }
+            c+=amber*.55f*Line(p.x-(202.f+252.f*saturate(shellVehicleState.x/250.f)),.7f);
+        }
+        c+=green*.7f*Number(p,float2(205,178),0.f,1.1f,0u,false);
+        c+=green*.7f*Number(p,float2(419,178),250.f,1.1f,0u,false);
+        c+=amber*.8f*Word(p,float2(206,34),uint4(0x2f4244u,0x484d4bu,0u,0u),1.15f);
     }else if((shellContext.z&128u)!=0u&&(shellContext.w&8u)!=0u){
         if(p.x>=202.f&&p.x<=454.f&&p.y>=43.f&&p.y<=175.f){
             const float x=saturate((p.x-202.f)/252.f)*39.f;

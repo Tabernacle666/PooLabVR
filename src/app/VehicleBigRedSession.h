@@ -451,11 +451,14 @@ public:
     EngineTelemetry EngineSound() const {
         return {float(vehicle_.Rpm()), float(command_.throttle), float(vehicle_.overrunLoad>0.?-vehicle_.overrunLoad:vehicle_.combustionLoad),vehicle_.Tuning().Volume(float(vehicle_.Rpm()))};
     }
+    bool TiresSolo()const{return vehicle_.Tuning().tireSolo>.5f;}
     template<class Surface> TireTelemetry TireSound(const Pose* listener,Surface surface)const{
-        TireTelemetry t{};t.enabled=Running()&&listener;
+        const auto& tune=vehicle_.Tuning();
+        TireTelemetry t{};t.enabled=Running()&&listener&&tune.tireEnable>.5f;
         if(!t.enabled)return t;
         const float fx=float(std::sin(vehicle_.yaw)),fz=float(std::cos(vehicle_.yaw));
         const float speed=float(vehicle_.speed);
+        const float gain=tune.TireGain(speed*3.6f);
         const auto right=Sub(TransformPoint({1.f,0.f,0.f},Matrix(*listener)),listener->p);
         constexpr std::array<XMFLOAT2,3> footprint{{{.6085f,0.f},{-.6285f,-.42f},{-.6285f,.42f}}};
         for(unsigned i=0;i<3;++i){
@@ -468,7 +471,17 @@ public:
             at.y=*ground+float(AtcDynamics::radius);
             const auto delta=Sub(at,listener->p);const float distance=std::max(.2f,Length(delta));
             const float pan=std::clamp((delta.x*right.x+delta.y*right.y+delta.z*right.z)/distance,-1.f,1.f);
-            t.wheels[i]={speed,speed/float(2.*AtcDynamics::Pi*AtcDynamics::radius),pan,1.f/(1.f+.32f*distance),surface(at),true};
+            const auto material=surface(at);
+            const bool asphalt=material==TireSurface::Asphalt,dirt=material==TireSurface::Dirt;
+            auto& w=t.wheels[i];
+            w={speed,speed/float(2.*AtcDynamics::Pi*AtcDynamics::radius),
+                std::clamp(pan*tune.tireStereo*.01f,-1.f,1.f),1.f/(1.f+.32f*distance),material,true};
+            w.gain=gain*(i==0?tune.tireFront:tune.tireRear)*.01f*
+                (asphalt?tune.tireAsphalt:dirt?tune.tireDirt:100.f)*.01f;
+            w.rolling=tune.tireRolling*.01f;
+            w.impacts=tune.tireImpact*.01f*(asphalt?tune.tireAsphaltLugs:dirt?tune.tireDirtLugs:100.f)*.01f;
+            w.brightness=tune.tireBrightness*.01f;w.decay=tune.tireDecay*.01f;
+            w.tone=(asphalt?tune.tireAsphaltTone:dirt?tune.tireDirtTone:100.f)*.01f;
         }
         return t;
     }
