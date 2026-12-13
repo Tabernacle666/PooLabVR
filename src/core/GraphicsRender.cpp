@@ -331,7 +331,7 @@ float Halton(uint32_t index,uint32_t base){
             }
             f.forestRayProofPending=false;
         }
-        const bool sampleForest=prismProfile!=6u&&scenePassTiming&&(f.forestRaster||prismSceneMask!=0u)&&!tileBatchDispatch.empty()&&frameNumber%72u==0;
+        const bool sampleForest=forestPack.telemetry&&prismProfile!=6u&&scenePassTiming&&(f.forestRaster||prismSceneMask!=0u)&&!tileBatchDispatch.empty()&&frameNumber%72u==0;
         if(sampleForest&&!f.forestDrawReadback)f.forestDrawReadback=Host(sizeof(residentSample),D3D12_HEAP_TYPE_READBACK);
         EnsureStreamControl(f,uint32_t(meshDomain->Bindings().size()));uint32_t frameSlot=uint32_t(&f-frames.data());auto pendingStatic=sceneCache.Pending(frameSlot);const bool copyStatic=coreSceneWork&&!pendingStatic.empty();
         const bool allowDxr=diagnosticDxrEnabled;

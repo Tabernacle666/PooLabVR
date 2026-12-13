@@ -309,6 +309,17 @@ namespace OASIS {
             if(!f.forestRaster||!f.forestTlas||f.forestRaster->identities!=f.forestTlas->identities)
                 dirty(f.forestTlas);
         }
+        if(forestChanged&&mg2Diagnostic&&f.forestRaster&&f.forestRaster->readback){
+            const auto& g=*f.forestRaster;
+            for(uint32_t row=0;row<g.rows;++row){
+                const auto slot=residentSlot(g.identities->at(row));
+                if(slot==Invalid)continue;
+                result.forestProofSlot=slot;
+                result.forestProofAddressBuffer=g.outputs[13].Get();
+                result.forestProofAddressOffset=(UINT64(g.rows)+row)*sizeof(UINT64);
+                break;
+            }
+        }
         rayPublicationScratch.clear();rayPublicationRanges.clear();
         rayPublicationScratch.reserve(meshDomain->Bindings().size());
         rayPublicationRanges.reserve(meshDomain->Bindings().size());

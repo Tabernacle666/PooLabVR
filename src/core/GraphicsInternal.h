@@ -535,7 +535,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     struct ForestPack {
         RefinementGraph graph;
         ComPtr<ID3D12RootSignature> root;
-        std::array<ComPtr<ID3D12PipelineState>,7> pso;
+        std::array<ComPtr<ID3D12PipelineState>,8> pso;
         ComPtr<ID3D12Resource> source,catalog,templates,omm,clasVA,blasVA,scratch;
         std::array<ComPtr<ID3D12Resource>,16> temporary;
         std::shared_ptr<std::vector<Mg2InstanceRoute>> identities;

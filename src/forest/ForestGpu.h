@@ -58,14 +58,15 @@ class GpuForest {
     struct Job {
         uint32_t model,slot,first,count;
         uint64_t dest0,dest1;
-        uint32_t firstRef,revision,remap,pad;
+        uint32_t firstRef,revision,remap,limit;
     };
     static_assert(sizeof(Job)==48);
     std::vector<Job> jobs_;
     std::vector<uint32_t> remap_;
     std::vector<ComPtr<ID3D12Resource>> banks_;
     uint32_t primaryGroups_{},variantBase_{},sharedJobs_{},maxDepth_{},maxRefs_{},totalRefs_{},remapStride_{};
-    uint64_t bankBytes_{},timestampHz_{},lastRequest_{};
+    uint64_t timestampHz_{},lastRequest_{};
+    std::map<uint32_t,uint64_t> destinationBytes_;
     ClusterInput build_{};
     RefinementGraph graph_;
     ComputePasses refine_;
@@ -115,8 +116,7 @@ public:
     // dependencies); NEVER release resources based merely on a CPU frame ID.
 
     void SelectAndBuild(ID3D12GraphicsCommandList4*,const ForestFrame&,Publication&);
-    // Feedback is copied on Direct before Present. Read after that fence,
-    // independently of slot reclamation and without retiring resources.
+    // Optional diagnostic copy, consumed only after slot fences.
     void CollectFeedback(FrameWork&);
     // Called only when all owning slot queue fences completed.
     void CollectFrame(FrameWork&);

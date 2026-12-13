@@ -209,4 +209,10 @@ void Mg2PackPublish(uint3 tid:SV_DispatchThreadID){
     uint i=Linear(tid);
     if(i<Stat[1])Addresses[Work[i]]=BlasVA[i];
 }
+[numthreads(64,1,1)]
+void Mg2PackProof(uint3 tid:SV_DispatchThreadID){
+    // Extra diagnostic view in registry order. Never read by the producer.
+    uint i=Linear(tid);
+    if(i<rows&&Stat[5]==0)Addresses[rows+i]=Addresses[Output[Route(i)+2]];
+}
 #endif

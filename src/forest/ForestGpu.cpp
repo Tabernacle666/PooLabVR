@@ -328,6 +328,8 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
     for(const auto& c:catalog_.clusters){
         t.maxVertexCountPerArg=std::max(uint32_t(t.maxVertexCountPerArg),c.vertexCount);
         t.maxTriangleCountPerArg=std::max(uint32_t(t.maxTriangleCountPerArg),c.indexCount/3);
+        Check(t.maxTotalVertexCount<=UINT32_MAX-c.vertexCount&&t.maxTotalTriangleCount<=UINT32_MAX-c.indexCount/3,
+            "forest catalogue exceeds NVAPI triangle input range");
         t.maxTotalVertexCount+=c.vertexCount;t.maxTotalTriangleCount+=c.indexCount/3;
     }
     auto req=QueryCluster(device_,initial);
@@ -403,9 +405,15 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
         }
         if(model.mergedIndex==Invalid)continue;
         uint32_t count=uint32_t(data.size())-start;
-        jobs_.push_back({i,Invalid,start,count,0,0,totalRefs_,0,0,0});
+        Check(totalRefs_<=UINT32_MAX-count,"forest merged reference ABI");
+        jobs_.push_back({i,Invalid,start,count,0,0,totalRefs_,0,0,count});
         totalRefs_+=count;maxRefs_=std::max(maxRefs_,count);
     }
+    // These allocations retire with the startup submission, never with a view.
+    out.uploads.push_back(std::move(scratch_));
+    out.uploads.push_back(std::move(refs_));
+    out.uploads.push_back(std::move(blasScratch_));
+    out.uploads.push_back(std::move(blasSizes_));
     sharedJobs_=uint32_t(jobs_.size());
     Check(sharedJobs_!=0,"forest has no adaptive geometry");
     uint64_t palette=0;
@@ -446,16 +454,19 @@ void GpuForest::ResizeJobs(ID3D12GraphicsCommandList4* l,Publication& p){
     ensure(grassRefs_,8ull*totalRefs_);ensure(grassScratch_,req.scratchDataSizeInBytes);
     ensure(grassDestinations_,8ull*count);ensure(grassSizes_,4ull*count);
     ensure(args_,16ull*count);ensure(cache_,16ull*count,true);
-    if(req.resultDataMaxSizeInBytes>bankBytes_){
-        for(auto& b:banks_)p.uploads.push_back(std::move(b));
-        banks_.clear();bankBytes_=req.resultDataMaxSizeInBytes;
-        for(auto& job:jobs_)++job.revision;
-        p.forceClassification=true;
-    }
     while(banks_.size()<count){
-        const uint64_t stride=(bankBytes_+255u)&~255ull;
+        // Each object has a proven upper bound independent of other species.
+        // A new tire track never relocates the previous PTLAS destinations.
+        auto& j=jobs_[banks_.size()];
+        auto& stride=destinationBytes_[j.limit];
+        if(!stride){
+            auto input=BlasInput(j.limit);input.mode=build_.mode;
+            const auto bytes=QueryCluster(device_,input).resultDataMaxSizeInBytes;
+            Check(bytes&&bytes<(UINT64_MAX/2-255),"forest explicit BLAS capacity");
+            stride=(bytes+255u)&~255ull;
+        }
         auto b=Buffer(device_,2*stride,As,D3D12_HEAP_TYPE_DEFAULT,true);
-        auto& j=jobs_[banks_.size()];j.dest0=Address(b.Get());j.dest1=j.dest0+stride;
+        j.dest0=Address(b.Get());j.dest1=j.dest0+stride;
         banks_.push_back(std::move(b));
     }
     if(jobsBuffer_)p.uploads.push_back(std::move(jobsBuffer_));
@@ -594,7 +605,7 @@ void GpuForest::PublishGrass(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList
         j.firstRef=totalRefs_;
         uint32_t count=remapStride_-2*base.count;
         Check(totalRefs_<=UINT32_MAX-count,"grass BLAS reference ABI");
-        totalRefs_+=count;jobs_.push_back(j);
+        j.limit=count;totalRefs_+=count;jobs_.push_back(j);
     }
     bool grow=remapBuffer_->GetDesc().Width<remap_.size()*4ull;
     if(grow){

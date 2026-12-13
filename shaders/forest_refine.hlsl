@@ -5,7 +5,7 @@ struct Cluster {float4 sphere;uint refinedGroup,firstVertex,vertexCount,firstInd
 struct Job {
     uint model,slot,first,count;
     uint2 dest0,dest1;
-    uint firstRef,revision,remap,pad;
+    uint firstRef,revision,remap,limit;
 };
 StructuredBuffer<Group> Groups:register(t0);
 StructuredBuffer<Cluster> Clusters:register(t1);
@@ -138,14 +138,17 @@ void ForestAssemble(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
         uint dst=job.firstRef+cursor+scan[lane]-count;
         for(uint j=0;j<count;++j){
             uint source=edited?Remap[first+j]:id;
-            if(dst+j<capacity)Refs[dst+j]=Clas[source];
+            if(dst+j-job.firstRef<job.limit&&dst+j<capacity)Refs[dst+j]=Clas[source];
         }
         GroupMemoryBarrierWithGroupSync();
         if(lane==0)cursor+=scan[127];
         GroupMemoryBarrierWithGroupSync();
     }
     if(lane!=0)return;
-    if(cursor==0||cursor>capacity-job.firstRef){InterlockedOr(Control[2],1);return;}
+    if(cursor==0||cursor>job.limit||cursor>capacity-job.firstRef){
+        // Retain the old address, invalidate the cache hit and retry next frame.
+        Cache[row].w=0;InterlockedOr(Control[2],1);InterlockedOr(Control[1],1);return;
+    }
     uint bank=prior.x^1u;
     uint2 address=bank!=0?job.dest1:job.dest0;
     uint slot;InterlockedAdd(Control[0],1,slot);

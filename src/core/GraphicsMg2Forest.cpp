@@ -1060,7 +1060,7 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,Mg2Select
         ComPtr<ID3D12RootSignature> rootPack;
         Hr(device->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&rootPack)),"MG2 pack root");
         const wchar_t* names[]{L"Mg2PackClear",L"Mg2PackMeasure",L"Mg2PackShape",L"Mg2PackEmit",
-            L"Mg2PackClusters",L"Mg2PackGather",L"Mg2PackPublish"};
+            L"Mg2PackClusters",L"Mg2PackGather",L"Mg2PackPublish",L"Mg2PackProof"};
         for(size_t i=0;i<pack.pso.size();++i){
             auto code=Shader(names[i]);D3D12_COMPUTE_PIPELINE_STATE_DESC d{};
             d.pRootSignature=rootPack.Get();d.CS={code.data(),code.size()};
@@ -1153,7 +1153,7 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,Mg2Select
         ensure(pack.clasVA,nc*8);ensure(pack.blasVA,nr*8);
         auto& out=bank.outputs;
         const UINT64 lengths[]={64,(hashCapacity+1)*16,nr*40,nc*16,nc*16,nr*16,ni*4,nr*4,
-            nc*16,ncTable*4,nc*sizeof(Triangle),nr*16,nc*8,nr*8,(7*nr+nc)*4,12};
+            nc*16,ncTable*4,nc*sizeof(Triangle),nr*16,nc*8,nr*(pack.telemetry?16:8),(7*nr+nc)*4,12};
         for(uint32_t i=0;i<16;++i){
             if(i<=7||i==13){
                 if(!out[i]||out[i]->GetDesc().Width<lengths[i])cold=true;
@@ -1223,7 +1223,9 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,Mg2Select
         Transition(list,pack.blasVA.Get(),UavState,read);
         Transition(list,out[0].Get(),read,UavState);
         run(6,nr);
-        for(UINT i:{1u,2u,3u,4u,5u,6u,7u,13u})Transition(list,out[i].Get(),UavState,ShaderRead);
+        if(pack.telemetry)run(7,nr);
+        for(UINT i:{1u,2u,3u,4u,5u,6u,7u})Transition(list,out[i].Get(),UavState,ShaderRead);
+        Transition(list,out[13].Get(),UavState,ShaderRead|D3D12_RESOURCE_STATE_COPY_SOURCE);
         stamp(5);
         if(pack.telemetry){
             if(!bank.readback)bank.readback=Host(104,D3D12_HEAP_TYPE_READBACK);
