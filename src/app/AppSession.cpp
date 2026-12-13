@@ -2172,6 +2172,11 @@ void InstallBetaRockstar(SceneData& scene,WorldRegistry& world,const BuildingCam
     std::optional<XMFLOAT3> site;
     for(const auto& offset:offsets){
         auto point=Add(bigRedSite,master.PlaceDirection(offset));
+        if(building.AudioLab()){
+            // Keep the acoustic prop out of both acceleration lanes.
+            const float yaw=building.AudioLabYaw();
+            point=Add(point,{-16.f*std::cos(yaw),0.f,16.f*std::sin(yaw)});
+        }
         const auto ground=building.GroundHeight(point);
         if(!ground)continue;
         point.y=*ground;

@@ -461,6 +461,8 @@ public:
         for(unsigned i=0;i<3;++i){
             const auto q=footprint[i];
             XMFLOAT3 at{float(vehicle_.x)+fx*q.x+fz*q.y,terrain_.z,float(vehicle_.z)+fz*q.x-fx*q.y};
+            t.wheels[i].speed=speed;
+            t.wheels[i].rotationsPerSecond=speed/float(2.*AtcDynamics::Pi*AtcDynamics::radius);
             const auto ground=ground_?ground_(groundContext_,at):std::optional<float>{};
             if(!ground)continue;
             at.y=*ground+float(AtcDynamics::radius);
