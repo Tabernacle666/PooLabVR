@@ -111,6 +111,10 @@ try {
     $managedCache = $cache.Managed
     New-Item -ItemType Directory -Force -Path (Join-Path $repo '.oasis-local') | Out-Null
     $env:OASIS_MG2_LOG = Join-Path $repo '.oasis-local\mg2-latest.log'
+    if ($Mode -eq 'beta') {
+        Set-Content -LiteralPath $env:OASIS_MG2_LOG -Encoding UTF8 -Value "mg2_launch revision=$checkoutRevision"
+        Write-Host "[MG2] $env:OASIS_MG2_LOG"
+    }
     if ($Mode -in @('target','beta')) {
         # Free play: no diagnostic directory, automatic capture or session commit.
         if ($Mode -eq 'beta' -and !$Mg2Review) {

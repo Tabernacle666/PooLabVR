@@ -12,6 +12,7 @@ using ShaderLoader=std::function<std::vector<std::byte>(const wchar_t*)>;
 struct Publication {
     std::vector<ComPtr<ID3D12Resource>> uploads;
     bool forceClassification{};
+    uint32_t addedClas{};
 };
 struct ComputePasses {
     ComPtr<ID3D12RootSignature> root;
@@ -88,7 +89,11 @@ class GpuForest {
     void PublishGrass(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,Publication&);
     PtlasPlan ptlas_;
     SparseClasArena arena_;
-    SparseGpuArena vertexArena_,indexArena_;
+    SparseGpuArena vertexArena_,indexArena_,clusterArena_,addressArena_;
+    uint64_t grassClasBytes_{};
+    uint32_t nextVertex_{},nextIndex_{},nextCluster_{};
+    std::unordered_map<uint32_t,uint32_t> grassSlots_;
+    std::vector<ComPtr<ID3D12Resource>> grassClas_;
     std::vector<ComPtr<ID3D12Resource>> sharedBlas_;
     ComputePasses select_,assign_,hit_;
     ComPtr<ID3D12Resource> scratch_,clasAddresses_,refs_,

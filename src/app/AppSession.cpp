@@ -147,7 +147,7 @@ namespace {
             else ++lost;
             ReleaseSRWLockExclusive(&lock);
         }
-        ~Mg2Journal(){
+        void Save() noexcept {
             wchar_t path[32768]{};
             const DWORD n=GetEnvironmentVariableW(L"OASIS_MG2_LOG",path,DWORD(std::size(path)));
             if(!n||n>=std::size(path)||!used)return;
@@ -158,12 +158,18 @@ namespace {
             if(bytes>0)WriteFile(file,footer,DWORD(bytes),&ignored,nullptr);
             CloseHandle(file);
         }
+        void Flush() noexcept {
+            if(!TryAcquireSRWLockExclusive(&lock))return;
+            Save();
+            ReleaseSRWLockExclusive(&lock);
+        }
     };
+    Mg2Journal mg2Log;
 }
 void DiagnosticLine(const char* text) noexcept {
     if(std::strncmp(text,"mg2_",4)==0){
-        static Mg2Journal journal;
-        journal.Append(text);
+        mg2Log.Append(text);
+        if(std::strncmp(text,"mg2_admission ",14)==0)mg2Log.Flush();
         if(diagnosticLogPath.empty())return;
     }
     if(diagnosticLogPath.empty()){
@@ -198,6 +204,7 @@ void DiagnosticLine(const char* text) noexcept {
     DWORD written=0;WriteFile(file,text,DWORD(std::strlen(text)),&written,nullptr);CloseHandle(file);
 }
 bool FlushDiagnostic() noexcept {
+    mg2Log.Flush();
     // Preserve the original diagnostic before the optional timeline.
     if(!bufferLoopLog||diagnosticLogPath.empty())return true;
     // Called after render.join(), or on forced termination. Never wait for a stalled writer.
