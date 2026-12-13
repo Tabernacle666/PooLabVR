@@ -9,3 +9,5 @@ Le rotor intègre un bilan de puissance turbine/compresseur/paliers, le vilebreq
 Hypothèses à distinguer des cotes certifiées : masse 10 t, pont 5.86 (rapport proposé au catalogue), K=79 rpm/sqrt(Nm), inerties, rendement et carte simplifiée du turbo Garrett, géométrie des roues/jeux/conduits, nombres d'aubes et de dents, amortissements et radiations. Pas de mesure acoustique de référence ni de carte constructeur Garrett/Allison complète; les marges surge/choke ne sont donc pas inventées. Pas de blow-off essence ni de verrouillage du convertisseur.
 Test portable depuis la racine :
 g++ -std=c++20 -O2 patches/PATCH-026-F-Series-1994/TestBusPowertrain.cpp src/app/VehicleEngineDsp.cpp -o test_bus && ./test_bus
+
+Le frein moteur en coupure de carburant utilise la pression de compression de l'air (rapport 16.7:1, exposant effectif estimé), et non une combustion artificielle. Les coefficients des huit bandes de turbulence sont calculés par bloc audio de 10 ms. Aucun effet de starter ni carte de surge/choke certifiée n'est fourni par cette adaptation.

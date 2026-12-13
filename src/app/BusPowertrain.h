@@ -89,7 +89,7 @@ struct BusPowertrain {
             rotorEnergy=std::clamp(rotorEnergy+h*(turbinePower-compressorPower-bearingPower),0.,
                  .5*J*std::pow(105000.*rad,2.));
             turboRpm=std::sqrt(2.*rotorEnergy/J)/rad;
-            const double speedRatio=std::clamp((turboRpm-18000.)/82000.,0.,1.);
+            const double speedRatio=std::clamp((turboRpm-40000.)/65000.,0.,1.);
             const double boostTarget=70000.*speedRatio*speedRatio;
             boostPa+=(boostTarget-boostPa)*(1.-std::exp(-h/.14));
             forceSum+=range*turbineTorqueNm*ratio(range)*finalDrive*.87/radius;

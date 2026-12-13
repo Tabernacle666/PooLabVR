@@ -257,6 +257,20 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         afterfireWindow_=.30f;
     previousThrottle_=throttle;
     const float sourceCharge=physical?running:charge;
+    std::array<float,8> lowCoeff{},highCoeff{},bandWeight{};
+    if(physical){
+        // Recalculate from actual flow once per 10 ms buffer, not per sample.
+        const float velocity=std::max(0.f,target.airFlowGps)*.001f/(AirDensity*Area(p.compressorInducerM));
+        for(unsigned b=0;b<8;++b){
+            const float scale=std::max(.00018f,p.compressorInducerM*.45f*std::pow(.56f,float(b)));
+            const float centre=std::clamp(velocity/(TwoPi*scale),45.f,.40f*SampleRate);
+            const float lo=std::clamp(.52f*centre,18.f,.38f*SampleRate);
+            const float hi=std::clamp(1.85f*centre,lo+8.f,.44f*SampleRate);
+            lowCoeff[b]=1.f-std::exp(-TwoPi*lo/SampleRate);
+            highCoeff[b]=1.f-std::exp(-TwoPi*hi/SampleRate);
+            bandWeight[b]=1.f/std::sqrt(1.f+float(b));
+        }
+    }
     constexpr float smooth = .00116f; // 18 ms at 48 kHz.
     constexpr float dcPole = .99935f; // Approximately 5 Hz to retain mono-cylinder idle.
     for (float& sample : out) {
@@ -283,14 +297,20 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         afterfireWindow_=std::max(0.f,afterfireWindow_-1.f/SampleRate);
         afterfire_*=.981f;
         valveRattle_*=.986f;
-        const float exhaustAmplitude = physical?pressureScale*charge_:pressureScale * (charge_+.10f*overrun) * (.62f + .65f * throttle_);
+        if(physical)physicalPressure_=Approach(physicalPressure_,pressureScale,smooth);
+        const float livePressure=physical?physicalPressure_:pressureScale;
+        const float livePiston=physical?livePressure*PressureReference*Area(engine.boreM)/ForceReference:pistonForce;
+        const float exhaustAmplitude = physical?livePressure*charge_:pressureScale * (charge_+.10f*overrun) * (.62f + .65f * throttle_);
         const float intakeAmplitude = physical?running*.045f*std::clamp(target.airFlowGps/280.f,0.f,1.5f):pressureScale * charge_ * (.20f + .82f * throttle_);
         // Back-driven compression and valve release: reuse the same pipes and
         // resonators, but do not generate the positive combustion excitation.
         // The single-cylinder compression pulse is phased apart from ignition.
         const float compression=std::sqrt(braking_);
-        const float compressionExhaust=pressureScale*.42f*compression;
-        const float compressionIntake=pressureScale*.28f*compression;
+        // Fuel-cut compression is driven by trapped air, not combustion pressure.
+        const float compressionPressure=physical?
+            (101325.f+std::max(0.f,target.boostPa))*41.f/PressureReference:pressureScale;
+        const float compressionExhaust=compressionPressure*.42f*compression;
+        const float compressionIntake=compressionPressure*.28f*compression;
         float blockForce = 0.f;
         float intake = 0.f;
         float exhaust = 0.f;
@@ -304,7 +324,10 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
             exhaust += exhaustRunners_[i].Process(exhaustSource, exhaustSamples[i]) * exhaustLoss[i];
         }
 
-        const float blockAir = block_.Process(blockForce * pistonForce * (charge_+.045f*overrun+.25f*compression) * inverseCount *
+        const float blockExcitation=physical?
+            livePiston*charge_+compressionPressure*PressureReference*Area(engine.boreM)/ForceReference*.25f*compression:
+            pistonForce*(charge_+.045f*overrun+.25f*compression);
+        const float blockAir = block_.Process(blockForce * blockExcitation * inverseCount *
                                                engineMassScale) * p.blockGain;
         intake *= inverseCount;
         const float intakeAir = (.45f * intake * intakeDirect + .85f * plenum_.Process(intake)) * p.intakeGain;
@@ -350,7 +373,6 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
             const float turbineHz=shaftHz*float(p.turbineBlades);
             const float compressor=sine(compressorPhase_,compressorHz),turbine=sine(turbinePhase_,turbineHz);
             const float tip=Pi*p.compressorExducerM*shaftHz/AirSpeed;
-            const float velocity=airGps_*.001f/(AirDensity*Area(p.compressorInducerM));
             const float flow=std::clamp(airGps_/280.f,0.f,1.5f);
             const float pressure=std::clamp(boostPa_/70000.f,0.f,1.4f);
             const float rotorGate=std::clamp(turboRpm_/18000.f,0.f,1.f);
@@ -358,15 +380,11 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
             // Fairlady: flow velocity sets the eddy spectral centres, tip
             // clearance sets the pressure-driven high-frequency leakage.
             for(unsigned b=0;b<8;++b){
-                const float scale=std::max(.00018f,p.compressorInducerM*.45f*std::pow(.56f,float(b)));
-                const float centre=std::clamp(velocity/(TwoPi*scale),45.f,.40f*SampleRate);
-                const float lo=std::clamp(.52f*centre,18.f,.38f*SampleRate);
-                const float hi=std::clamp(1.85f*centre,lo+8.f,.44f*SampleRate);
                 flowSeed_=flowSeed_*1664525u+1013904223u;
                 const float noise=float(flowSeed_>>8u)/8388607.5f-1.f;
-                turboLow_[b]+=(noise-turboLow_[b])*(1.f-std::exp(-TwoPi*lo/SampleRate));
-                turboHigh_[b]+=(noise-turboHigh_[b])*(1.f-std::exp(-TwoPi*hi/SampleRate));
-                const float band=(turboHigh_[b]-turboLow_[b])/std::sqrt(1.f+float(b));
+                turboLow_[b]+=(noise-turboLow_[b])*lowCoeff[b];
+                turboHigh_[b]+=(noise-turboHigh_[b])*highCoeff[b];
+                const float band=(turboHigh_[b]-turboLow_[b])*bandWeight[b];
                 eddies+=band;if(b>=5)leak+=band;
             }
             const float leakage=leak*pressure*std::clamp(p.tipClearanceM/.00045f,0.f,2.f)*tip*.055f;

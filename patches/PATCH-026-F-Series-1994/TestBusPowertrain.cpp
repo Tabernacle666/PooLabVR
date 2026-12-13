@@ -25,6 +25,12 @@ int main(){
     std::array<float,480> samples{};double energy=0;
     for(int k=0;k<100;++k){dsp.Render(samples,t);for(float x:samples){assert(std::isfinite(x)&&std::abs(x)<=.801f);energy+=x*x;}}
     assert(energy>1.e-6);
+    // Road-driven fuel cut remains audible without positive combustion.
+    t.rpm=1900.f;t.fuelFlowGps=0.f;t.combustionLoad=-.45f;t.turbineRpm=2200.f;
+    t.converterTorqueNm=-100.f;t.transmissionTorqueNm=-100.f;t.gear=3;
+    t.airFlowGps=135.f;double overrunEnergy=0.;
+    for(int k=0;k<100;++k){dsp.Render(samples,t);if(k>50)for(float x:samples){assert(std::isfinite(x));overrunEnergy+=x*x;}}
+    assert(overrunEnergy>1.e-6);
     b.step(.01,0,.5095,0,0,false);assert(b.rpm==0&&b.turboRpm==0);
     std::cout<<"bus mechanical/acoustic checks passed; energy="<<energy<<"\n";
 }

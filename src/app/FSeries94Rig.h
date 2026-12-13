@@ -139,7 +139,7 @@ struct Motion {
             accel=powertrain.step(dt,speed,g.radius,range,pedal,running);
             rpm=busRpm=powertrain.rpm;
             automaticGear=powertrain.gear;
-            combustionLoad=running?std::clamp(powertrain.fuelGps/8.,0.,1.):0.;
+            combustionLoad=running?(powertrain.fuelGps<.01&&powertrain.pumpTorqueNm<0.?std::clamp(powertrain.pumpTorqueNm/280.,-1.,0.):std::clamp(powertrain.fuelGps/8.,0.,1.)):0.;
         }else combustionLoad=running?pedal:0.;
         speed=std::clamp(approach(speed+dt*accel,0.,dt*(brake*5.8+.095+.0016*speed*speed)),-4.,26.);
         const double travel=speed*dt,turn=std::tan(steer)*travel/g.wb;

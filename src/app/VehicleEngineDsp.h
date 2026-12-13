@@ -123,6 +123,7 @@ private:
     std::array<float,8> turboLow_{},turboHigh_{};
     float shaftPhase_{},compressorPhase_{},turbinePhase_{},pumpPhase_{},converterTurbinePhase_{},gearPhase_{};
     float turboRpm_{},boostPa_{},airGps_{},turbineRpm_{},converterTorque_{},transmissionTorque_{},turbineFiltered_{};
+    float physicalPressure_{};
     std::uint32_t flowSeed_{0x36adf159u};
     float phase_{}, rpm_{}, throttle_{}, charge_{}, braking_{}, gain_{1.f};
     float chamber1Filtered_{}, chamber2Filtered_{};
