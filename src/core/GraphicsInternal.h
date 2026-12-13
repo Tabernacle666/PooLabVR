@@ -539,7 +539,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         ComPtr<ID3D12Resource> source,catalog,templates,omm,clasVA,blasVA,scratch;
         std::array<ComPtr<ID3D12Resource>,16> temporary;
         std::shared_ptr<std::vector<Mg2InstanceRoute>> identities;
-        uint32_t clusters{},vertices{},triangles{},maxClusters{},maxBase{},pages{};
+        uint32_t clusters{},vertices{},triangles{},maxClusters{},maxBase{},pages{},maxVariants{};
         bool telemetry{};
     } forestPack;
     std::optional<Mg2Pages> forestHierarchy;

@@ -31,7 +31,7 @@ RWStructuredBuffer<uint> Dispatch:register(u15);
 cbuffer Config:register(b0){
     uint rows,routeMask,clasMask,clusters;
     uint indices,stride,blasStride,cold;
-    uint2 referenceBase;uint maxPrimitive,pad;
+    uint2 referenceBase;uint maxPrimitive,variants;
 };
 static const uint Invalid=0xffffffffu;
 uint Route(uint i){return 10u+4u*i;}
@@ -117,7 +117,7 @@ void Mg2PackClear(uint3 tid:SV_DispatchThreadID){
     if(i<=clasMask)Table[i]=Invalid;
     if(i==0){
         Stat[0]=Stat[1]=Stat[2]=Stat[3]=Stat[6]=0;
-        Stat[4]=cold!=0||Stat[7]!=Output[1];Stat[5]=Output[5];
+        Stat[4]=cold!=0||Stat[7]!=Output[1];Stat[5]=Output[5]|uint(Output[1]>variants);
         Stat[8]=Output[0];Stat[9]=0;
         Stat[10]=Output[2];Stat[11]=Output[7];Stat[12]=Output[3];Stat[13]=Output[8];
     }

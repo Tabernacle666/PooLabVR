@@ -25,6 +25,18 @@ struct ClusterLimits {
     uint32_t maxTriangleCount{},maxVertexCount{},maxPrimitiveBase{},maxClustersPerBlas{},totalClasCount{};
     bool omm{};
 };
+// Each source range produces either a DAG predicate mask or one explicit
+// structural page. Identical masks/pages share one representative BLAS.
+// The number of instance routes is not a BLAS allocation requirement.
+constexpr uint32_t Mg2VariantBound(uint32_t copies,uint32_t predicates,uint32_t structural){
+    if(predicates>=32)return copies;
+    return uint32_t(std::min<uint64_t>(copies,(1ull<<predicates)+structural));
+}
+static_assert(Mg2VariantBound(1000,0,0)==1);
+static_assert(Mg2VariantBound(1000,2,3)==7);
+static_assert(Mg2VariantBound(3,2,3)==3);
+static_assert(Mg2VariantBound(UINT32_MAX,31,UINT32_MAX)==UINT32_MAX);
+static_assert(Mg2VariantBound(UINT32_MAX,32,0)==UINT32_MAX);
 struct ClusterRequirements {UINT64 result{},scratch{};};
 struct ClusterBuffers {
     UINT64 result,scratch;
@@ -777,14 +789,19 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
             // Bound by the combinations of non-root refinement predicates per
             // source mesh, never by a territorial or visible-instance cutoff.
             auto keys=std::make_shared<std::vector<Mg2InstanceRoute>>();
-            std::map<uint32_t,std::pair<uint32_t,uint32_t>> meshesUsed;
+            struct SourceUse {uint32_t count{},copies{},structural{};};
+            std::map<uint32_t,SourceUse> meshesUsed;
             for(const auto& entry:selection.registry){
-                keys->push_back(entry.key);auto& m=meshesUsed[entry.first];m.first=entry.count;++m.second;
+                keys->push_back(entry.key);
+                auto& m=meshesUsed[entry.first];
+                if(m.copies&&(m.count!=entry.count||m.structural!=entry.structuralCount))
+                    Fail("MG2 inconsistent shared source range");
+                m.count=entry.count;m.structural=entry.structuralCount;++m.copies;
             }
-            uint64_t vertices=0,indices=0,clusters=0;
+            uint64_t vertices=0,indices=0,clusters=0,variants=0;
             uint32_t largest=0,primitive=0;
             for(const auto& [first,info]:meshesUsed){
-                auto [count,copies]=info;
+                auto [count,copies,structural]=info;
                 uint64_t v=0,t=0;
                 uint32_t changes=0;
                 for(uint32_t j=0;j<count;++j){
@@ -793,11 +810,14 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
                     if(!item.local&&!forestHierarchy->GpuPages()[item.page].isRoot)++changes;
                     v+=c.info.vertexCount;t+=c.info.indexCount;
                 }
-                if(changes<31)copies=std::min(copies,1u<<changes);
+                copies=Mg2VariantBound(copies,changes,structural);
+                variants+=copies;
                 clusters+=uint64_t(count)*copies;vertices+=v*copies;indices+=t*copies;
                 largest=std::max(largest,count);primitive=std::max(primitive,uint32_t(std::min<uint64_t>(0xffffff,t/3)));
             }
-            if(indices>UINT32_MAX||vertices>UINT32_MAX||clusters>UINT32_MAX)Fail("MG2 catalogue index ABI");
+            if(indices>UINT32_MAX||vertices>UINT32_MAX||clusters>UINT32_MAX||variants>UINT32_MAX)
+                Fail("MG2 catalogue index ABI");
+            forestPack.maxVariants=uint32_t(variants);
             forestPack.identities=std::move(keys);forestPack.pages=uint32_t(meshesUsed.size());
             forestPack.clusters=uint32_t(clusters);forestPack.vertices=uint32_t(vertices);
             forestPack.triangles=uint32_t(indices/3);forestPack.maxClusters=largest;forestPack.maxBase=primitive;
@@ -1132,10 +1152,12 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,Mg2Select
             forestStatus.geometryUploadBytes+=bytes;++forestStatus.immutableGeometryUploads;
         }
         const UINT64 nc=pack.clusters,nr=capacity.routes,ni=UINT64(pack.triangles)*3;
+        const UINT64 nb=pack.maxVariants;
+        if(!nb||nb>nr)Fail("MG2 representative capacity");
         const UINT64 ncTable=std::bit_ceil(2*nc);
         if(ncTable>ElementLimit||ni>ElementLimit||7*nr+nc>ElementLimit||nc*sizeof(Triangle)/4>ElementLimit)
             throw std::length_error("MG2 GPU pack address space");
-        ClusterLimits limits{pack.clusters,capacity.routes,pack.triangles,pack.vertices,
+        ClusterLimits limits{pack.clusters,pack.maxVariants,pack.triangles,pack.vertices,
             128,128,pack.maxBase,pack.maxClusters,pack.clusters,bool(pack.omm)};
         std::array<ClusterRequirements,2> sizes{};
         if(auto code=api.Prepare(device.Get(),list,limits,sizes)){
@@ -1143,21 +1165,29 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,Mg2Select
         }
         if(!sizes[0].result||!sizes[1].result)Fail("MG2 empty RTAS prebuild");
         bool cold=bank.cold||bank.rows!=nr;
+        // Only this fence-retired bank is mutable. Release historical high
+        // water when the scene's required capacity has materially decreased.
+        const auto resizeBank=[&](const ComPtr<ID3D12Resource>& b,UINT64 bytes){
+            return !b||b->GetDesc().Width<bytes||
+                (bank.cold&&b->GetDesc().Width/2>bytes);
+        };
         auto storage=[&](ComPtr<ID3D12Resource>& b,UINT64 bytes){
-            if(!b||b->GetDesc().Width<bytes){
+            if(resizeBank(b,bytes)){
                 b=makeBuffer(bytes,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,AsState);cold=true;
             }
         };
         storage(bank.clas,sizes[0].result);storage(bank.blas,sizes[1].result);
         ensure(pack.scratch,std::max<UINT64>({256,sizes[0].scratch,sizes[1].scratch}));
-        ensure(pack.clasVA,nc*8);ensure(pack.blasVA,nr*8);
+        ensure(pack.clasVA,nc*8);ensure(pack.blasVA,nb*8);
         auto& out=bank.outputs;
         const UINT64 lengths[]={64,(hashCapacity+1)*16,nr*40,nc*16,nc*16,nr*16,ni*4,nr*4,
-            nc*16,ncTable*4,nc*sizeof(Triangle),nr*16,nc*8,nr*(pack.telemetry?16:8),(7*nr+nc)*4,12};
+            nc*16,ncTable*4,nc*sizeof(Triangle),nb*16,nc*8,nr*(pack.telemetry?16:8),(7*nr+nc)*4,12};
         for(uint32_t i=0;i<16;++i){
             if(i<=7||i==13){
-                if(!out[i]||out[i]->GetDesc().Width<lengths[i])cold=true;
-                ensure(out[i],lengths[i]);
+                if(resizeBank(out[i],lengths[i])){
+                    out[i]=makeBuffer(lengths[i],D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COMMON);
+                    cold=true;
+                }
             }else{ensure(pack.temporary[i],lengths[i]);out[i]=pack.temporary[i];}
         }
         bank.rows=capacity.routes;bank.pages=pack.pages;
@@ -1186,7 +1216,7 @@ void Graphics::Impl::DispatchForestSelection(ForestSelectionWork& work,Mg2Select
         const UINT64 refs=address(out[12]);
         const UINT constants[]{capacity.routes,UINT(hashCapacity-1),UINT(ncTable-1),UINT(nc),UINT(ni),
             UINT(sizeof(Triangle)/4),work.backend==Mg2RayBackend::Nvapi?0u:8u,UINT(cold),
-            UINT(refs),UINT(refs>>32),pack.maxBase,0};
+            UINT(refs),UINT(refs>>32),pack.maxBase,pack.maxVariants};
         list->SetComputeRoot32BitConstants(24,12,constants,0);
         const auto run=[&](int index,UINT64 n){
             auto groups=UINT((n+63)/64);
