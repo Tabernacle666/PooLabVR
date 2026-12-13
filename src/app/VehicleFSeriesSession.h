@@ -64,8 +64,8 @@ class FSeriesSession {
         const auto path=FSeries94::restraint(state_.hood);
         for(int i=0;i<32;++i){
             const auto a=path[i],b=path[i+1];
-            const auto tilt=XMQuaternionRotationX(float(-std::atan2(b.y-a.y,b.z-a.z)));
-            const auto twist=XMQuaternionRotationY(float((i%2)*FSeries94::pi*.5));
+            const auto tilt=XMQuaternionRotationAxis(XMVectorSet(1.f,0.f,0.f,0.f),float(-std::atan2(b.y-a.y,b.z-a.z)));
+            const auto twist=XMQuaternionRotationAxis(XMVectorSet(0.f,1.f,0.f,0.f),float((i%2)*FSeries94::pi*.5));
             for(int j=0;j<2;++j){
                 std::string n="CHECK_L_00";
                 n[6]=j?'R':'L';n[8]=char('0'+i/10);n[9]=char('0'+i%10);
