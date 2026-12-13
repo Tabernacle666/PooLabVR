@@ -521,6 +521,11 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
     uint32_t queued=0;
     for(const auto& g:forestGenerations){
         if(g->fence>done){++queued;continue;}
+        // The producer fence covers all staging and pack-only UAV accesses.
+        // Consumers retain the immutable views and acceleration structures,
+        // not the temporary work buffers or startup uploads.
+        g->staging.clear();
+        for(uint32_t i:{8u,9u,10u,11u,12u,14u,15u})g->outputs[i].Reset();
         if(g->fence>forestPublished){next=g;forestPublished=g->fence;}
     }
     if(next){
@@ -579,10 +584,40 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
         ((diagnosticFreezeMg2||(visibilityDiagnosticMask&32u)!=0u)&&forestResident))return;
     // Each frame slot can retain the current and preceding ray generation.
     // Never wait on a fence or enqueue a stale camera when all banks are busy.
-    auto idle=std::find_if(forestGenerations.begin(),forestGenerations.end(),[&](const auto& g){
-        return g.use_count()==1&&g->fence<=done;
-    });
-    if(idle==forestGenerations.end()&&forestGenerations.size()>=2*frames.size()+2)return;
+    const auto reusable=[&](const auto& g){return g.use_count()==1&&g->fence<=done;};
+    DXGI_QUERY_VIDEO_MEMORY_INFO local{};
+    const bool pressure=adapter&&SUCCEEDED(adapter->QueryVideoMemoryInfo(
+        0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&local))&&local.Budget&&local.CurrentUsage>=local.Budget;
+    if(pressure){
+        // Keep one reusable bank for the next exact cut, not a pool of
+        // worst-case CLAS/BLAS allocations. Never retire a frame's bank.
+        bool kept=false;uint32_t retired=0;UINT64 released=0;
+        for(auto i=forestGenerations.begin();i!=forestGenerations.end();){
+            if(!reusable(*i)){++i;continue;}
+            if(!kept){kept=true;++i;continue;}
+            auto& g=**i;
+            if(g.clas)released+=g.clas->GetDesc().Width;
+            if(g.blas)released+=g.blas->GetDesc().Width;
+            for(auto& buffer:g.outputs)if(buffer)released+=buffer->GetDesc().Width;
+            for(auto& view:g.views)if(view.Valid())ReleaseDescriptor(view);
+            i=forestGenerations.erase(i);++retired;
+        }
+        if(retired){
+            forestStatus.retiredGenerations+=retired;
+            char line[256];std::snprintf(line,sizeof(line),
+                "mg2_bank_trim retired=%u bytes=%llu local=%llu budget=%llu\r\n",retired,
+                static_cast<unsigned long long>(released),static_cast<unsigned long long>(local.CurrentUsage),
+                static_cast<unsigned long long>(local.Budget));DiagnosticLine(line);
+        }
+    }
+    auto idle=std::find_if(forestGenerations.begin(),forestGenerations.end(),reusable);
+    if(idle==forestGenerations.end()){
+        if(forestGenerations.size()>=2*frames.size()+2)return;
+        // Under pressure, let obsolete frame references retire rather than
+        // allocate yet another full-size bank. A lone published bank always
+        // permits a replacement, so refinement cannot deadlock on itself.
+        if(pressure&&forestResident&&forestGenerations.size()>1)return;
+    }
     auto& selection=forestSelection;
     const bool lodMaskChanged=selection.lodSelectionMask!=lodMask;
     const bool rebuild=lodMaskChanged||selection.tileSource!=tiles||
