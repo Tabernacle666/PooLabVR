@@ -223,21 +223,37 @@ class BetaVehicleManager {
     static XMFLOAT3 TruckSpawn(const BuildingCampus& building,const TerrBenchFlora& flora,
                               const Pose& player,XMFLOAT3 bigRed,XMFLOAT3 bike){
         const auto& master=building.MasterSpawn();
-        // Search nearby supported sites without changing the forest or other spawns.
-        for(float radius:{8.f,12.f,16.f,24.f,32.f,48.f,64.f}){
+        const auto supported=[&](XMFLOAT3& p){
+            const auto y=building.GroundHeight(p);if(!y)return false;p.y=*y;
+            for(float dx:{-1.1f,1.1f})for(float dz:{-4.1f,1.f}){
+                const auto ground=building.GroundHeight(Add(p,{dx,0.f,dz}));
+                if(!ground||std::abs(*ground-p.y)>.25f)return false;
+            }
+            return true;
+        };
+        // The campus excludes vegetation at this exact anchor before building
+        // its catalogue, just as it does for the other permanent parking pads.
+        auto reserved=building.MasterTruckSite();
+        if(supported(reserved)&&std::hypot(reserved.x-bigRed.x,reserved.z-bigRed.z)>=7.f&&
+            std::hypot(reserved.x-bike.x,reserved.z-bike.z)>=7.f){
+            char line[160];std::snprintf(line,sizeof(line),"ford_f150 spawn=reserved xyz=%.3f,%.3f,%.3f\r\n",reserved.x,reserved.y,reserved.z);
+            DiagnosticLine(line);
+            return reserved;
+        }
+        // Secondary search only if the reserved support or separation is invalid.
+        for(float radius:{8.f,12.f,16.f,24.f,32.f,48.f,64.f,96.f,128.f}){
             for(unsigned i=0;i<24;++i){
                 const float angle=float(i)*6.28318530718f/24.f;
                 auto p=Add(bigRed,master.PlaceDirection({radius*std::cos(angle),0.f,radius*std::sin(angle)}));
-                if(std::hypot(p.x-bike.x,p.z-bike.z)<7.f||std::hypot(p.x-player.p.x,p.z-player.p.z)<5.f)continue;
-                const auto y=building.GroundHeight(p);if(!y)continue;p.y=*y;
-                // Chassis root is at the front axle, so its rear extends about four metres.
-                if(!flora.VehicleSpawnClear(building,p,4.5f,2.4f))continue;
-                bool supported=true;
-                for(float dx:{-1.1f,1.1f})for(float dz:{-4.1f,1.f}){
-                    const auto ground=building.GroundHeight(Add(p,{dx,0.f,dz}));
-                    if(!ground||std::abs(*ground-p.y)>.25f)supported=false;
+                if(std::hypot(p.x-bigRed.x,p.z-bigRed.z)<7.f||std::hypot(p.x-bike.x,p.z-bike.z)<7.f||std::hypot(p.x-player.p.x,p.z-player.p.z)<5.f)continue;
+                if(!supported(p))continue;
+                // Check the actual elongated chassis footprint, not a large
+                // empty disk around the front axle.
+                bool clear=true;
+                for(float z:{-.25f,-1.6f,-2.95f,-3.65f}){
+                    if(!flora.VehicleSpawnClear(building,Add(p,{0.f,0.f,z}),1.5f,2.4f)){clear=false;break;}
                 }
-                if(!supported)continue;
+                if(!clear)continue;
                 char line[160];std::snprintf(line,sizeof(line),"ford_f150 spawn xyz=%.3f,%.3f,%.3f\r\n",p.x,p.y,p.z);
                 DiagnosticLine(line);
                 return p;

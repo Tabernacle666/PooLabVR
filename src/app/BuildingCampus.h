@@ -137,6 +137,10 @@ public:
         masterClearances_[4]={lamp.x,lamp.y,lamp.z,1.5f};
         const auto bike=Add(MasterFacadePoint(20.f,true),MasterSpawn().PlaceDirection({6.f,0.f,0.f}));
         masterClearances_[5]={bike.x,bike.y,bike.z,1.5f};
+        // Reserve the Ford before the continental population is generated.
+        // The root is at the front axle; this disk encloses the full chassis.
+        const auto truck=MasterTruckSite();
+        masterClearances_[6]={truck.x,truck.y,truck.z,5.f};
     }
     void SetPermanentTerrain(SceneData& scene,std::span<const BuildingFootprint> sites){
         terrain_.PrepareSource(scene,sites,fixedTerrainCenter_);
@@ -476,6 +480,9 @@ public:
             best=band.right-band.left;x=(band.left+band.right)*.5f;
         }
         return master.Scene({x,0.f,rear?d.depth+distance:-distance});
+    }
+    XMFLOAT3 MasterTruckSite()const{
+        return Add(MasterFacadePoint(20.f,false),MasterSpawn().PlaceDirection({14.f,0.f,0.f}));
     }
     XMFLOAT3 MasterLampSite()const{
         return Add(MasterFacadePoint(MasterPlayerDistance,false),MasterSpawn().PlaceDirection({-4.f,0.f,0.f}));
