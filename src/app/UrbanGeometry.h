@@ -230,6 +230,10 @@ public:
             root=Sub(root,TransformDirection({shelter.center.x,0.f,shelter.center.z},XMMatrixRotationY(yaw)));
             Place(scene,out,shelter,root,yaw);
         }
+        for(const auto& stop:plan.stops){
+            auto root=Sub(stop.center,TransformDirection({shelter.center.x,0.f,shelter.center.z},XMMatrixRotationY(stop.yaw)));
+            Place(scene,out,shelter,root,stop.yaw);
+        }
         for(const auto& a:plan.accesses){
             const auto p=a.Point(a.start[Plan::AccessSamples/2],a.cross,plan.ground);
             Mesh road,paint;

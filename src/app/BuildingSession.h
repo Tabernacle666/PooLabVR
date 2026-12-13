@@ -163,7 +163,11 @@ class BuildingSession {
     bool RoomResident(const Buildings::Part& part)const{return !part.room||residentRooms_.contains(part.room);}
 public:
     BuildingSession(const std::filesystem::path& profile,std::filesystem::path save);
-    void Install(SceneData&,WorldRegistry&,uint32_t carpetNormal,const Mg2Worktop* worktop=nullptr,const Mg2ArchitecturalPalette* pbr=nullptr,bool mg2Review=false);
+    explicit BuildingSession(Buildings::Definition generated);
+    void Install(SceneData&,WorldRegistry&,uint32_t carpetNormal,const Mg2Worktop* worktop=nullptr,const Mg2ArchitecturalPalette* pbr=nullptr,bool mg2Review=false,const BuildingSession* shared=nullptr);
+    void InstallUrban(SceneData& scene,WorldRegistry& world,const BuildingSession& master){
+        Install(scene,world,0u,master.worktop_,nullptr,false,&master);
+    }
     void StreamWorktops(WorldRegistry&,XMFLOAT3 head);
     void TickGhosts(WorldRegistry&,const GhostAssets&,XMFLOAT3 head,double now,double age,bool night,bool enabled);
     XMFLOAT3 AviationBeaconPosition()const;

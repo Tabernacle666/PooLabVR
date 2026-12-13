@@ -78,7 +78,56 @@ public:
     std::vector<Parvis> parvis;
     std::vector<Access> accesses;
     std::vector<XMFLOAT3> lamps;
+    struct CityRect {XMFLOAT3 center{};float hx{},hz{};};
+    struct CityBuilding {Buildings::Definition recipe;XMFLOAT3 origin;float yaw;CityRect footprint;};
+    struct CityStop {XMFLOAT3 center;float yaw;CityRect footprint;};
+    std::vector<CityBuilding> buildings;
+    std::vector<CityStop> stops;
 private:
+    static constexpr int CityBins=100;
+    static constexpr float CityBinSize=100.f;
+    std::vector<CityRect> cityFootprints_;
+    std::vector<std::vector<size_t>> cityBins_;
+    static uint64_t CityHash(uint64_t x){
+        x^=x>>30;x*=0xbf58476d1ce4e5b9ull;x^=x>>27;x*=0x94d049bb133111ebull;return x^(x>>31);
+    }
+    int CityBin(float value,double edge)const{
+        return std::clamp(int(std::floor((double(value)-edge)/CityBinSize)),0,CityBins-1);
+    }
+    static bool Overlap(const CityRect& a,const CityRect& b){
+        return std::abs(a.center.x-b.center.x)<a.hx+b.hx&&
+               std::abs(a.center.z-b.center.z)<a.hz+b.hz;
+    }
+    bool CityBlocked(XMFLOAT3 p,float hx,float hz)const{
+        if(cityBins_.empty())return false;
+        const CityRect query{p,hx,hz};
+        for(int z=CityBin(p.z-hz,domain.front);z<=CityBin(p.z+hz,domain.front);++z)
+            for(int x=CityBin(p.x-hx,domain.left);x<=CityBin(p.x+hx,domain.left);++x)
+                for(auto id:cityBins_[size_t(z)*CityBins+x])if(Overlap(query,cityFootprints_[id]))return true;
+        return false;
+    }
+    void ReserveCity(const CityRect& r){
+        const size_t id=cityFootprints_.size();cityFootprints_.push_back(r);
+        for(int z=CityBin(r.center.z-r.hz,domain.front);z<=CityBin(r.center.z+r.hz,domain.front);++z)
+            for(int x=CityBin(r.center.x-r.hx,domain.left);x<=CityBin(r.center.x+r.hx,domain.left);++x)
+                cityBins_[size_t(z)*CityBins+x].push_back(id);
+    }
+    template<class Dry> bool CityClear(const CityRect& r,const Dry& dry)const{
+        if(!Inside({r.center.x-r.hx,ground,r.center.z-r.hz})||
+           !Inside({r.center.x+r.hx,ground,r.center.z+r.hz})||
+           CityBlocked(r.center,r.hx,r.hz)||!dry(r))return false;
+        const int nx=std::max(1,int(std::ceil(2.f*r.hx/2.f))),nz=std::max(1,int(std::ceil(2.f*r.hz/2.f)));
+        for(int z=0;z<=nz;++z)for(int x=0;x<=nx;++x){
+            const XMFLOAT3 p{r.center.x-r.hx+2.f*r.hx*x/nx,ground,r.center.z-r.hz+2.f*r.hz*z/nz};
+            if(Reserved(p,1.42f)||!campus_.AllowsTree(p,1.42f))return false;
+            for(const auto& site:parvis)if(site.OuterDistance(p)<=1.42f)return false;
+        }
+        return true;
+    }
+    void AddCity(CityBuilding b){
+        if(buildings.size()>=2095u)Fail("Urbanisme building identity namespace exhausted");
+        b.recipe.id=2000u+buildings.size();ReserveCity(b.footprint);buildings.push_back(std::move(b));
+    }
     BuildingCampus& campus_;
     bool bound_{};
     static float AxisDistance(float p,const std::array<float,GridCount>& lines){
@@ -179,6 +228,91 @@ public:
         for(float z:zs)for(float x:xs)lamps.push_back({x+5.f,ground,z+5.f});
         for(const auto& site:parvis)Connect(site);
     }
+    // The ten existing road axes enclose 81 complete one-kilometre lots;
+    // edge strips are deliberately not counted as full lots. Select twenty
+    // of the continent's nominal 100 square kilometres, independent of view.
+    // Hydrology supplies the raw (pre-urban) wetness test for each footprint.
+    template<class Dry> void Populate(const Dry& dry){
+        if(!cityBins_.empty())Fail("Urbanisme city already populated");
+        cityBins_.resize(size_t(CityBins)*CityBins);
+        struct Lot {unsigned x,z;uint64_t key;};
+        std::vector<Lot> lots;
+        for(unsigned z=0;z+1<GridCount;++z)for(unsigned x=0;x+1<GridCount;++x)
+            lots.push_back({x,z,CityHash(0x4f41534953434954ull^uint64_t(z*GridCount+x))});
+        std::sort(lots.begin(),lots.end(),[](const Lot& a,const Lot& b){return a.key<b.key;});
+        const auto& source=campus_.Pilot().Definition();
+        constexpr std::array<float,4> yaw{0.f,-XM_PIDIV2,XM_PI,XM_PIDIV2};
+        constexpr std::array<float,5> occupancy{.08f,.18f,.38f,.67f,.98f};
+        constexpr std::array<float,4> widths{.80f,1.f,1.15f,1.25f};
+        for(const auto& lot:lots){
+            if(stops.size()==20u)break;
+            const float lx=xs[lot.x],lz=zs[lot.z],rx=xs[lot.x+1],rz=zs[lot.z+1];
+            const auto point=[&](unsigned side,float along,float inset){
+                switch(side){
+                case 0:return XMFLOAT3{lx+along,ground,lz+inset};
+                case 1:return XMFLOAT3{rx-inset,ground,lz+along};
+                case 2:return XMFLOAT3{rx-along,ground,rz-inset};
+                default:return XMFLOAT3{lx+inset,ground,rz-along};
+                }
+            };
+            const auto footprint=[&](unsigned side,XMFLOAT3 p,float hx,float hz){
+                return side%2?CityRect{p,hz,hx}:CityRect{p,hx,hz};
+            };
+            // One shelter per admitted lot; test real PATCH-010 dimensions
+            // (3.82 x 1.60 m) plus access clearance, never inside the road.
+            std::optional<CityStop> stop;
+            for(unsigned k=0;k<4&&!stop;++k){
+                const unsigned side=(unsigned(lot.key%4u)+k)%4u;
+                for(unsigned i=0;i<19&&!stop;++i){
+                    const float along=50.f+50.f*float((unsigned((lot.key>>8)%19u)+i)%19u);
+                    const auto p=point(side,along,7.6f);
+                    const auto r=footprint(side,p,2.35f,1.2f);
+                    if(CityClear(r,dry))stop=CityStop{p,yaw[side]+XM_PI,r};
+                }
+            }
+            if(!stop)continue;
+            const size_t first=buildings.size();
+            std::optional<CityBuilding> fallback;
+            const unsigned primary=unsigned((lot.key>>16)%4u);
+            const unsigned density=unsigned((lot.key>>24)%5u);
+            for(unsigned side=0;side<4;++side){
+                const unsigned style=side==primary?density:unsigned(CityHash(lot.key+side)% (density+1u));
+                float cursor=35.f;
+                for(unsigned slot=0;cursor<960.f;++slot){
+                    const uint64_t key=CityHash(lot.key^(uint64_t(side+1)<<40)^slot);
+                    auto d=source;d.urban=true;d.seed=key;d.origin={0.f,0.f,0.f};
+                    d.letter=(key&1u)?'O':'I';d.voidStart=d.voidEnd=0;
+                    d.xScale=widths[(key>>3)%widths.size()];
+                    const unsigned roll=unsigned((key>>10)%100u);
+                    d.floors=roll<45u?1+int(key%2u):roll<85u?3+int(key%2u):5+int(key%4u);
+                    d.height=(100.f/30.f)*float(d.floors);
+                    const float hx=d.width*d.xScale*.5f,hz=d.depth*.5f;
+                    // Side stair reaches ~3.4 m beyond the source envelope.
+                    const float halfAlong=hx+4.6f;
+                    const float along=cursor+halfAlong;
+                    cursor+=2.f*halfAlong+2.f+float((key>>32)%4u);
+                    if(along+halfAlong>965.f)break;
+                    const auto center=point(side,along,11.f+hz);
+                    const auto r=footprint(side,center,halfAlong,hz+.8f);
+                    if(Overlap(r,stop->footprint)||!CityClear(r,dry))continue;
+                    const float c=std::cos(yaw[side]),sn=std::sin(yaw[side]);
+                    const XMFLOAT3 origin{center.x-c*hx-sn*hz,ground+.03f,center.z+sn*hx-c*hz};
+                    CityBuilding candidate{d,origin,yaw[side],r};
+                    if(!fallback)fallback=candidate;
+                    const float chance=float((key>>40)&0xffffu)/65536.f;
+                    if(chance<occupancy[style])AddCity(std::move(candidate));
+                }
+            }
+            if(buildings.size()==first&&fallback)AddCity(std::move(*fallback));
+            if(buildings.size()==first)continue;
+            ReserveCity(stop->footprint);stops.push_back(*stop);
+            char line[160];std::snprintf(line,sizeof(line),"urban_lot x=%u z=%u buildings=%zu density=%u stops=1\r\n",
+                lot.x,lot.z,buildings.size()-first,density);DiagnosticLine(line);
+        }
+        if(stops.size()!=20u)Fail("Urbanisme insufficient dry roadside lots for 20 settlements");
+        char line[160];std::snprintf(line,sizeof(line),"urban_city lots=%zu buildings=%zu stops=%zu min_floors=1 max_floors=8 seed=OASISCIT\r\n",
+            stops.size(),buildings.size(),stops.size());DiagnosticLine(line);
+    }
     UrbanLayout(const UrbanLayout&)=delete;
     UrbanLayout& operator=(const UrbanLayout&)=delete;
     ~UrbanLayout(){if(bound_)campus_.SetUrbanGround(nullptr,nullptr);}
@@ -204,7 +338,7 @@ public:
         for(const auto& site:parvis)
             if(site.OuterDistance(p)<=radius&&site.CurbDistance(p)>=-Walk-radius)return true;
         for(const auto& a:accesses)if(a.Contains(p,radius))return true;
-        return false;
+        return CityBlocked(p,radius,radius);
     }
     // Grass sources occupy axis-aligned 10 m cells (quarter-turn variants).
     // Test their square footprint, not a circumscribed sphere that discards
@@ -228,7 +362,7 @@ public:
                     site.OuterX(),site.OuterZ(),Corner+2*HalfRoad)<-eps)return true;
         }
         for(const auto& a:accesses)if(a.Contains(p,half))return true;
-        return false;
+        return CityBlocked(p,half,half);
     }
     std::optional<float> GroundHeight(XMFLOAT3 p)const{
         auto h=campus_.TerrainSupport(p);

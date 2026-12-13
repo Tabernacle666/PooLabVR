@@ -29,7 +29,7 @@ struct VisualHydrography {
         return static_cast<Habitat>(region[size_t(z)*N+x]);
     }
 };
-inline VisualHydrography InstallVisualHydrography(SceneData& scene,const BuildingCampus& building,const UrbanLayout* urban=nullptr){
+inline VisualHydrography InstallVisualHydrography(SceneData& scene,const BuildingCampus& building,UrbanLayout* urban=nullptr){
     const auto domain=building.Territory().Domain();
     constexpr int N=VisualHydrography::N;
     constexpr float Step=VisualHydrography::Step;
@@ -92,6 +92,18 @@ inline VisualHydrography InstallVisualHydrography(SceneData& scene,const Buildin
         else{++lake;lakeCells+=queue.size();}
         for(auto k:queue)region[k]=type;
     }
+    if(urban)urban->Populate([&](const UrbanLayout::CityRect& r){
+        // Test all raw hydro texels touched by the reserved footprint, plus
+        // one texel for bilinear shoreline filtering. Do not move a lake.
+        const int x0=int(std::floor((double(r.center.x)-r.hx-domain.left)/Step))-1;
+        const int x1=int(std::floor((double(r.center.x)+r.hx-domain.left)/Step))+1;
+        const int z0=int(std::floor((double(r.center.z)-r.hz-domain.front)/Step))-1;
+        const int z1=int(std::floor((double(r.center.z)+r.hz-domain.front)/Step))+1;
+        if(x0<0||z0<0||x1>=N||z1>=N)return false;
+        for(int z=z0;z<=z1;++z)for(int x=x0;x<=x1;++x)
+            if(region[size_t(z)*N+x]>=3u)return false;
+        return true;
+    });
     const auto smooth=[](float a,float b,float x){const float t=std::clamp((x-a)/(b-a),0.f,1.f);return t*t*(3.f-2.f*t);};
     const auto depthAt=[&](size_t k){
         if(region[k]<3u)return 0.f;

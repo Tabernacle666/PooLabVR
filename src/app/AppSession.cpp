@@ -2236,7 +2236,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                  RenderContributions contributions,bool logo,NavigationContinuity& navigation,
                  DiagnosticCapture& diagnostic,bool automatedDlss,
                  bool solarCalibration,bool shuttleCalibration,uint32_t passageOwner,OrbitProfile& profile,MaterialProfiles& materialProfiles,
-                 const ShuttleAssets* shuttleAssets,BuildingCampus* building,bool buildingLoop,bool buildingPilot,TerrBenchFlora* terrFlora){
+                 const ShuttleAssets* shuttleAssets,BuildingCampus* building,bool buildingLoop,bool buildingPilot,TerrBenchFlora* terrFlora,
+                 UrbanLayout* urban,const VisualHydrography* hydro){
     StandardVrInput mappings;
     ShuttlePilot shuttle;
     shuttle.SetMaterialProfiles(materialProfiles);
@@ -2334,7 +2335,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         shuttleContribution.emplace(ShuttleAssets::Contribution{contributions,*shuttleAssets,shuttle,betaMode?&atmosphere:nullptr,&orbit});
         contributions=shuttleContribution->Bind();
     }
-    std::optional<UrbanLayout> urban;
     if(betaMode){
         // Keep the continental catalogue and donor defaults; freeplay restores
         // the normal user profile before baking the actual population.
@@ -2345,15 +2345,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         terrFlora->ConfigureFreeplay(atmosphere);
         contributions=terrFlora->BindFreeplay(contributions,atmosphere);
         if(!mg2Review)terrFlora->PrepareContinentalUnderstory(scene,atmosphere);
-        std::optional<VisualHydrography> hydro;
-        if(!mg2Review){
-            urban.emplace(*building);
-            urban->BindGround();
-            UrbanGeometry::Install(scene,world,*urban);
-            hydro.emplace(InstallVisualHydrography(scene,*building,&*urban));
-        }
+        if(!mg2Review&&(!urban||!hydro))Fail("BETA urban settlement not installed");
         scene.forestPopulation=std::make_shared<Forest::Population>(
-            Forest::BuildPopulation(scene,*building,atmosphere,hydro?&*hydro:nullptr));
+            Forest::BuildPopulation(scene,*building,atmosphere,hydro));
         terrFlora->BindContinental(*scene.forestPopulation);
         if(!mg2Review)mappings.BindClimbing(scene,world);
         shuttle.SetFlightWeather(atmosphere.center.y,Weather::EffectiveIntensity(atmosphere.weatherIntensity,0.),atmosphere.weatherRain,0.);
@@ -3659,6 +3653,8 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         std::optional<Mg2Worktop> worktop;
         std::optional<Mg2ArchitecturalPalette> pbr;
         std::optional<TerrBenchFlora> terrFlora;
+        std::optional<UrbanLayout> urban;
+        std::optional<VisualHydrography> hydro;
         if(building){
             world=WorldRegistry{};
             if(mg2Catalog){
@@ -3718,7 +3714,20 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 catch(const std::exception& e){const auto line=std::string("PC01 asset error: ")+e.what()+"\r\n";DiagnosticLine(line.c_str());}
             }
             building->Install(*campusScene,world,mg2Review?nullptr:(worktop?&*worktop:nullptr),pbr?&*pbr:nullptr,mg2Review);
-            if(betaMode&&!mg2Review)building->InstallGhostAssets(*campusScene);
+            if(betaMode&&!mg2Review){
+                building->InstallGhostAssets(*campusScene);
+                if(!desktop){
+                    urban.emplace(*building);urban->BindGround();
+                    hydro.emplace(InstallVisualHydrography(*campusScene,*building,&*urban));
+                    UrbanGeometry::Install(*campusScene,world,*urban);
+                    // Publish the real architectural recipes before the existing
+                    // MG2 architectural aggregate pass, not on a parallel route.
+                    for(const auto& b:urban->buildings){
+                        building->AddUrbanBuilding(*campusScene,world,b.recipe,b.origin,b.yaw);
+                        MarkDiagnosticStartupProgress();
+                    }
+                }
+            }
             if(mg2Catalog&&LaunchSessionMode()==SessionMode::Chokepoint)
                 for(const auto& letter:building->Letters())letter->WriteLeanInventory(*mg2Catalog);
             MarkDiagnosticStartupProgress();
@@ -3804,7 +3813,8 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                   pair?WorldContributions(world,false,true):contributions,logo,navigation,diagnostic,
                   automatedDlss,solarCalibration,shuttleCalibration,
                   passageOwner,orbitProfile,materialProfiles,
-                  shuttleAssets?&*shuttleAssets:nullptr,building?&*building:nullptr,buildingLoop,buildingPilot,terrFlora?&*terrFlora:nullptr);
+                  shuttleAssets?&*shuttleAssets:nullptr,building?&*building:nullptr,buildingLoop,buildingPilot,terrFlora?&*terrFlora:nullptr,
+                  urban?&*urban:nullptr,hydro?&*hydro:nullptr);
         if(result!=LoopResult::SwitchOutput)break;
         desktop=!desktop;diagnostic.ResetPending();
     }
