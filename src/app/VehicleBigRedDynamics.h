@@ -130,7 +130,10 @@ struct AtcDynamics {
             const bool fires=ignition.Fires(rpm,tune);
             // Intake vacuum falls rapidly as the throttle opens.
             const double closed=1.-Clamp(input.throttle,0.,1.);
-            const double pumping=.24*closed*closed*closed;
+            // Pumping drag must remain compatible with the 22 Nm crank and
+            // the 29 Nm clutch; .24 demanded roughly 100 Nm at road RPM,
+            // forcing prolonged slip even with the clutch fully engaged.
+            const double pumping=.035*closed*closed*closed;
             const auto free=FreeCrank(engine,idle,input.throttle,TorqueAt(curve,rpm),
                 inertia,1.15,.006,pumping,.34,limit,Tick,fires,takeUpDrag);
             engine=free.speed;
