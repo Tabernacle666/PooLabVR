@@ -35,7 +35,7 @@ std::int16_t EncodeLoad(float value) {
 }
 
 struct Buffer {
-    std::array<std::int16_t, BlockFrames> samples{};
+    std::array<std::int16_t, BlockFrames*2> samples{};
     std::atomic<bool> inUse{};
 };
 
@@ -75,8 +75,8 @@ struct AudioDevice {
 
     bool Open(VoiceCallback& callback) {
         constexpr unsigned rate = VehicleEngineDsp::SampleRate;
-        constexpr unsigned frameBytes = sizeof(std::int16_t);
-        const WAVEFORMATEX format{WAVE_FORMAT_PCM, 1, rate, rate * frameBytes, frameBytes, 16, 0};
+        constexpr unsigned frameBytes = 2*sizeof(std::int16_t);
+        const WAVEFORMATEX format{WAVE_FORMAT_PCM, 2, rate, rate * frameBytes, frameBytes, 16, 0};
         return SUCCEEDED(com) &&
                SUCCEEDED(XAudio2Create(&engine)) &&
                SUCCEEDED(engine->CreateMasteringVoice(&output)) &&
@@ -93,6 +93,8 @@ struct VehicleEngineAudio::Stream {
     std::atomic<unsigned> sequence{};
     std::array<std::atomic<float>,8> physical{};
     std::atomic<int> gear{};
+    std::array<std::atomic<float>,68> tireValues{};
+    std::atomic<bool> tiresEnabled{};
     std::atomic<bool> shifting{};
     std::atomic<Status> status{Status::Starting};
     HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -130,12 +132,15 @@ struct VehicleEngineAudio::Stream {
         }
 
         VehicleEngineDsp dsp(EngineProfile(model));
+        VehicleTireDsp tireDsp(model==EngineModel::FordDiesel66);
         // Submit in ring order. The callback releases the buffer only after
         // XAudio2 finishes reading it. Three queued blocks cover 30 ms.
         std::array<float, BlockFrames> samples{};
         unsigned next = 0;
         bool started = false;
         EngineTelemetry lastTelemetry{};
+        TireTelemetry lastTires{};
+        std::array<float,BlockFrames> left{},right{};
         while (!stop.stop_requested() && !callback.failed.load(std::memory_order_acquire)) {
             auto& slot = buffers[next];
             if (slot.inUse.load(std::memory_order_acquire)) {
@@ -153,11 +158,26 @@ struct VehicleEngineAudio::Stream {
                 nextTarget.exhaustTemperatureK=physical[4].load();nextTarget.turbineRpm=physical[5].load();
                 nextTarget.converterTorqueNm=physical[6].load();nextTarget.transmissionTorqueNm=physical[7].load();
                 nextTarget.gear=gear.load();nextTarget.shifting=shifting.load();
-                if(sequence.load(std::memory_order_seq_cst)==before){lastTelemetry=nextTarget;break;}
+                TireTelemetry nextTires{};nextTires.enabled=tiresEnabled.load();
+                for(unsigned w=0;w<4;++w){
+                    const unsigned k=w*17;
+                    nextTires.wheels[w]={tireValues[k].load(),tireValues[k+1].load(),
+                        tireValues[k+2].load(),tireValues[k+3].load(),
+                        static_cast<TireSurface>(unsigned(tireValues[k+4].load())),tireValues[k+5].load()!=0.f,
+                        tireValues[k+6].load(),tireValues[k+7].load(),tireValues[k+8].load(),
+                        tireValues[k+9].load(),tireValues[k+10].load(),tireValues[k+11].load(),
+                        tireValues[k+12].load(),tireValues[k+13].load(),tireValues[k+14].load(),
+                        tireValues[k+15].load(),tireValues[k+16].load()};
+                }
+                if(sequence.load(std::memory_order_seq_cst)==before){lastTelemetry=nextTarget;lastTires=nextTires;break;}
             }
             dsp.Render(samples,lastTelemetry);
-            for (std::size_t i = 0; i < samples.size(); ++i)
-                slot.samples[i] = static_cast<std::int16_t>(samples[i] * 32767.f);
+            left=samples;right=samples;
+            if(model==EngineModel::BigRed250||model==EngineModel::FordDiesel66)tireDsp.Mix(left,right,lastTires);
+            for(std::size_t i=0;i<samples.size();++i){
+                slot.samples[2*i]=static_cast<std::int16_t>(std::clamp(left[i],-1.f,1.f)*32767.f);
+                slot.samples[2*i+1]=static_cast<std::int16_t>(std::clamp(right[i],-1.f,1.f)*32767.f);
+            }
             XAUDIO2_BUFFER buffer{};
             buffer.AudioBytes = static_cast<UINT32>(sizeof(slot.samples));
             buffer.pAudioData = reinterpret_cast<const BYTE*>(slot.samples.data());
@@ -178,7 +198,7 @@ struct VehicleEngineAudio::Stream {
 VehicleEngineAudio::VehicleEngineAudio(EngineModel model) : stream_(std::make_unique<Stream>(model)) {}
 VehicleEngineAudio::~VehicleEngineAudio() = default;
 
-void VehicleEngineAudio::Update(EngineTelemetry telemetry) noexcept {
+void VehicleEngineAudio::Update(EngineTelemetry telemetry, TireTelemetry tires) noexcept {
     stream_->sequence.fetch_add(1);
     stream_->gain.store(std::clamp(telemetry.gain,0.f,5.f));
     stream_->target.store({telemetry.rpm,EncodeUnit(telemetry.throttle),EncodeLoad(telemetry.combustionLoad)});
@@ -186,6 +206,14 @@ void VehicleEngineAudio::Update(EngineTelemetry telemetry) noexcept {
         telemetry.exhaustTemperatureK,telemetry.turbineRpm,telemetry.converterTorqueNm,telemetry.transmissionTorqueNm};
     for(unsigned i=0;i<8;++i)stream_->physical[i].store(values[i]);
     stream_->gear.store(telemetry.gear);stream_->shifting.store(telemetry.shifting);
+    for(unsigned w=0;w<4;++w){
+        const auto& v=tires.wheels[w];const unsigned k=w*17;
+        const float values[]={v.speed,v.rotationsPerSecond,v.pan,v.attenuation,float(v.surface),v.contact?1.f:0.f,
+            v.gain,v.rolling,v.impacts,v.brightness,v.decay,v.tone,
+            v.sing,v.h2,v.h3,v.upper,v.singSpeed};
+        for(unsigned i=0;i<17;++i)stream_->tireValues[k+i].store(values[i]);
+    }
+    stream_->tiresEnabled.store(tires.enabled);
     stream_->sequence.fetch_add(1);
 }
 

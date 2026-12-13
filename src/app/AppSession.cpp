@@ -2839,7 +2839,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const bool groundVehicle=vehicles&&frame.input.controlContext==ControlContext::GroundVehicle;
         const bool officePc=frame.input.controlContext==ControlContext::OfficePc;
         const bool climbing=mappings.ClimbingOwnsFrame();
-        if(vehicles)vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated);
+        if(vehicles)vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated,&frame.input.head);
         if(fixedDiagnosticFraming&&!(shuttleCalibration&&aboard))
             ApplyOasisDiagnosticControllers(frame.input,actions,sphereDiagnostic);
         if(sunTest||prismTest||chokepointTest)ApplyOasisDiagnosticControllers(frame.input,actions,true);

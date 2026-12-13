@@ -22,6 +22,51 @@ struct BigRedTuning {
     float volumeY2{200.f};
     float volumeX3{7800.f};
     float volumeY3{150.f};
+    float tireEnable{1.f};
+    float tireSolo{0.f};
+    float tireMaster{0.f};
+    float tireDb0{0.f};
+    float tireDb10{0.f};
+    float tireDb25{0.f};
+    float tireDb50{0.f};
+    float tireDb75{0.f};
+    float tireDb100{0.f};
+    float tireDb150{0.f};
+    float tireDb250{0.f};
+    float tireFront{100.f};
+    float tireRear{100.f};
+    float tireRolling{100.f};
+    float tireImpact{100.f};
+    float tireBrightness{100.f};
+    float tireDecay{100.f};
+    float tireAsphalt{100.f};
+    float tireDirt{100.f};
+    float tireAsphaltLugs{100.f};
+    float tireDirtLugs{100.f};
+    float tireAsphaltTone{100.f};
+    float tireDirtTone{100.f};
+    float tireStereo{100.f};
+    float tireReset{0.f};
+    float tireSing{100.f};
+    float tireH2{100.f};
+    float tireH3{100.f};
+    float tireUpper{100.f};
+    float tireSingDirt{55.f};
+    float tireSingSpeed{35.f};
+    inline static constexpr std::array<float,8> TireSpeeds{0,10,25,50,75,100,150,250};
+    std::array<float,8> TireCurve()const noexcept{
+        return {tireDb0,tireDb10,tireDb25,tireDb50,tireDb75,tireDb100,tireDb150,tireDb250};
+    }
+    float TireDb(float kmh)const noexcept{
+        const auto db=TireCurve();kmh=std::abs(kmh);
+        if(kmh<=TireSpeeds.front())return db.front();
+        for(unsigned i=1;i<db.size();++i)if(kmh<=TireSpeeds[i])
+            return std::lerp(db[i-1],db[i],(kmh-TireSpeeds[i-1])/(TireSpeeds[i]-TireSpeeds[i-1]));
+        return db.back();
+    }
+    float TireGain(float kmh)const noexcept{
+        return std::pow(10.f,(tireMaster+TireDb(kmh))*.05f);
+    }
     float wheelieCgHeight{.90f}; // bike only: loaded centre of mass above the rear contact
     // Fixed RPM knots, independently tunable full-throttle crank torque (Nm).
     inline static constexpr std::array<float,6> BikeTorqueRpm{1000,1900,3000,4800,6400,7950};

@@ -127,6 +127,8 @@ try {
                 $env:OASIS_FSERIES_GLB = $heavy.Model
             } elseif ($branch -eq 'team/vehicules') {
                 $env:OASIS_FSERIES_GLB = & (Join-Path $PSScriptRoot 'StageSchoolBus.ps1')
+                $truck = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle truck
+                $env:OASIS_TRUCK_GLB = $truck.Model
             } else {
                 $truck = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle truck
                 $env:OASIS_TRUCK_GLB = $truck.Model

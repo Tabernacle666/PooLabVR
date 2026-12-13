@@ -1,5 +1,6 @@
 #pragma once
 #include "VehicleEngineDsp.h"
+#include "VehicleTireDsp.h"
 #include "ATC250ES85Rig.h"
 #include "VehicleBigRedDynamics.h"
 #include "Assets.h"
@@ -449,6 +450,43 @@ public:
     static constexpr EngineModel SoundModel = EngineModel::BigRed250;
     EngineTelemetry EngineSound() const {
         return {float(vehicle_.Rpm()), float(command_.throttle), float(vehicle_.overrunLoad>0.?-vehicle_.overrunLoad:vehicle_.combustionLoad),vehicle_.Tuning().Volume(float(vehicle_.Rpm()))};
+    }
+    bool TiresSolo()const{return vehicle_.Tuning().tireSolo>.5f;}
+    template<class Surface> TireTelemetry TireSound(const Pose* listener,Surface surface)const{
+        const auto& tune=vehicle_.Tuning();
+        TireTelemetry t{};t.enabled=Running()&&listener&&tune.tireEnable>.5f;
+        if(!t.enabled)return t;
+        const float fx=float(std::sin(vehicle_.yaw)),fz=float(std::cos(vehicle_.yaw));
+        const float speed=float(vehicle_.speed);
+        const float gain=tune.TireGain(speed*3.6f);
+        const auto right=Sub(TransformPoint({1.f,0.f,0.f},Matrix(*listener)),listener->p);
+        constexpr std::array<XMFLOAT2,3> footprint{{{.6085f,0.f},{-.6285f,-.42f},{-.6285f,.42f}}};
+        for(unsigned i=0;i<3;++i){
+            const auto q=footprint[i];
+            XMFLOAT3 at{float(vehicle_.x)+fx*q.x+fz*q.y,terrain_.z,float(vehicle_.z)+fz*q.x-fx*q.y};
+            t.wheels[i].speed=speed;
+            t.wheels[i].rotationsPerSecond=speed/float(2.*AtcDynamics::Pi*AtcDynamics::radius);
+            const auto ground=ground_?ground_(groundContext_,at):std::optional<float>{};
+            if(!ground)continue;
+            at.y=*ground+float(AtcDynamics::radius);
+            const auto delta=Sub(at,listener->p);const float distance=std::max(.2f,Length(delta));
+            const float pan=std::clamp((delta.x*right.x+delta.y*right.y+delta.z*right.z)/distance,-1.f,1.f);
+            const auto material=surface(at);
+            const bool asphalt=material==TireSurface::Asphalt,dirt=material==TireSurface::Dirt;
+            auto& w=t.wheels[i];
+            w={speed,speed/float(2.*AtcDynamics::Pi*AtcDynamics::radius),
+                std::clamp(pan*tune.tireStereo*.01f,-1.f,1.f),1.f/(1.f+.32f*distance),material,true};
+            w.gain=gain*(i==0?tune.tireFront:tune.tireRear)*.01f*
+                (asphalt?tune.tireAsphalt:dirt?tune.tireDirt:100.f)*.01f;
+            w.rolling=tune.tireRolling*.01f;
+            w.impacts=tune.tireImpact*.01f*(asphalt?tune.tireAsphaltLugs:dirt?tune.tireDirtLugs:100.f)*.01f;
+            w.brightness=tune.tireBrightness*.01f;w.decay=tune.tireDecay*.01f;
+            w.tone=(asphalt?tune.tireAsphaltTone:dirt?tune.tireDirtTone:100.f)*.01f;
+            w.sing=tune.tireSing*.01f*(asphalt?1.f:dirt?tune.tireSingDirt*.01f:.75f);
+            w.h2=tune.tireH2*.01f;w.h3=tune.tireH3*.01f;w.upper=tune.tireUpper*.01f;
+            w.singSpeed=tune.tireSingSpeed;
+        }
+        return t;
     }
     const AtcDynamics& State() const{return vehicle_;}
 };

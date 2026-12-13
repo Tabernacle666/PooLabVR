@@ -1,5 +1,6 @@
 #pragma once
 #include "BuildingSession.h"
+#include "VehicleTireDsp.h"
 #include "PermanentTerrain.h"
 #include "OasisMetric.h"
 #include "LaserSweep.h"
@@ -147,6 +148,7 @@ public:
         SetGround(std::span<const TerrainTriangle>{});
     }
     const TerritorialCatalog& Territory()const noexcept{return terrain_.Catalogue();}
+    VehicleLab::TireSurface AudioSurface(XMFLOAT3)const noexcept{return VehicleLab::TireSurface::Neutral;}
     bool AllowsTree(XMFLOAT3 root,float radius)const noexcept{
         if(!terrain_.AllowsTree(root,radius))return false;
         if(fixedTerrainCenter_)for(const auto& site:masterClearances_){

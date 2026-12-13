@@ -1,6 +1,7 @@
 #pragma once
 #include "FSeries94Rig.h"
 #include "VehicleEngineDsp.h"
+#include "VehicleTireDsp.h"
 #include "VehicleInteraction.h"
 #include "VehicleStreetContact.h"
 #include "VehicleLampOptics.h"
@@ -37,7 +38,7 @@ class FSeriesSession {
     bool anchored_{},lit_{},rangeReady_{},bus_{},wheelReady_{};
     double handAngle_{},steering_{};
     double entry_{},stopArm_{},driverWindow_{};
-    bool entryTarget_{};
+    bool entryTarget_{},stopTarget_{};
     int side_{};
     std::array<double,2> service_{};
     double lastHood_{-1.};
@@ -174,7 +175,14 @@ class FSeriesSession {
         auto& m=state_;
         if(in.Pressed(a.gravity,0))lit_=!lit_;
         const bool parked=std::abs(m.speed)<.04&&m.range==0;
-        if(parked&&e==VehicleInteraction::Event::Feature){if(bus_&&in.Analog(a.primary,0)<.6f)entryTarget_=!entryTarget_;else hoodTarget_=!hoodTarget_;}
+        if(parked&&e==VehicleInteraction::Event::Feature){
+            if(bus_){
+                if(in.Analog(a.primary,0)>.6f){
+                    if(in.Analog(a.secondary,1)>.6f)hoodTarget_=!hoodTarget_;
+                    else entryTarget_=!entryTarget_;
+                }else stopTarget_=!stopTarget_;
+            }else hoodTarget_=!hoodTarget_;
+        }
         m.hood=FSeries94::approach(m.hood,hoodTarget_?1.:0.,dt*.6);
         const bool service=parked&&in.Analog(a.primary,0)>.6f;
         const auto dead=[](float v){return std::abs(v)>.22f?double(v):0.;};
@@ -195,7 +203,7 @@ class FSeriesSession {
             }
         }else if(std::abs(left.y)<.22f)rangeReady_=true;
         else if(rangeReady_&&std::abs(left.y)>.7f&&std::abs(m.speed)<.15&&m.hood==0.&&service_[0]==0.&&service_[1]==0.){
-            if(!bus_||entry_<=.001)m.range=std::clamp(m.range+(left.y>0?1:-1),-1,1);
+            if(!bus_||(!entryTarget_&&!stopTarget_&&entry_<=.001&&stopArm_<=.001))m.range=std::clamp(m.range+(left.y>0?1:-1),-1,1);
             rangeReady_=false;
         }
         double brake=std::max(double(in.Analog(a.secondary,1)),-dead(right.y));
@@ -212,10 +220,10 @@ class FSeriesSession {
             }else{wheelReady_=false;gas=0.;brake=std::max(brake,.45);}
             wheel=steering_/9.73;
             if(service){driverWindow_=std::clamp(driverWindow_+dt*dead(left.y)*.52,0.,1.);rangeReady_=false;}
-            if(!parked)entryTarget_=false;
+            if(!parked){entryTarget_=false;stopTarget_=false;}
             entry_=FSeries94::approach(entry_,entryTarget_?1.:0.,dt*.85);
-            stopArm_=FSeries94::approach(stopArm_,entryTarget_?1.:0.,dt*1.4);
-            if(entry_>.001||stopArm_>.001){gas=0.;brake=1.;}
+            stopArm_=FSeries94::approach(stopArm_,stopTarget_?1.:0.,dt*1.4);
+            if(entryTarget_||stopTarget_||entry_>.001||stopArm_>.001){gas=0.;brake=1.;}
         }
         m.step(layout_,dt,service?0.:wheel,service?0.:gas,service?1.:brake,rider_.Running(),bus_);
         const double edge=std::max(0.,double(bounds_.w)-layout_.tail-1.);
@@ -298,6 +306,29 @@ public:
         }
         return t;
     }
+    template<class Surface> TireTelemetry TireSound(const Pose* listener,Surface surface)const{
+        TireTelemetry t{};t.enabled=Running()&&listener;
+        if(!t.enabled)return t;
+        const auto right=Sub(TransformPoint({1.f,0.f,0.f},Matrix(*listener)),listener->p);
+        // Front wheels and the left/right dual rear contact groups. The bus
+        // uses highway tread, not the agricultural Big Red lug signature.
+        const float speed=float(state_.speed);
+        for(unsigned i=0;i<4;++i){
+            const float side=(i%2?1.f:-1.f)*(i<2?1.01727f:.907f);
+            const auto at=TransformPoint({side,0.f,i<2?0.f:-float(layout_.wb)},world());
+            const auto h=height_?height_(context_,at):std::optional<float>{};
+            if(!h)continue;
+            const auto delta=Sub(XMFLOAT3{at.x,*h+float(layout_.radius),at.z},listener->p);
+            const float distance=std::max(.2f,Length(delta));
+            const double curvature=std::tan(state_.steer)/layout_.wb;
+            const double rolling=speed*(1.-side*curvature)/(i<2?std::cos(state_.frontAngle(layout_,i%2)):1.);
+            auto& w=t.wheels[i];
+            w={float(rolling),float(rolling/(2.*FSeries94::pi*layout_.radius)),
+                std::clamp(Dot(delta,right)/distance,-1.f,1.f),1.f/(1.f+.32f*distance),surface(at),true};
+            w.gain=i<2?1.f:1.35f;w.sing=.25f;w.singSpeed=65.f;
+        }
+        return t;
+    }
     bool Mounted()const{return rider_.Occupied();}
     bool Seated()const{return rider_.Seated();}
     void LeaveSeat(){rider_.ResetSeat();park();}
@@ -326,7 +357,7 @@ public:
             const auto& key=o.slot;
             bool on=lit_;
             if(key=="BUS_warning"||key=="BUS_stop_upper"||key=="BUS_stop_lower")on=bus_&&stopArm_>.01&&(key=="BUS_stop_lower"?!flash_:flash_);
-            else if(key=="BUS_amber")on=bus_&&entryTarget_&&stopArm_<.01&&flash_;
+            else if(key=="BUS_amber")on=bus_&&stopTarget_&&stopArm_<.01&&flash_;
             else if(key=="reverse")on=state_.range<0;
             else if(key=="high")on=lit_&&high_;
             else if(key=="alarmAir")on=panel_.warnAir;
