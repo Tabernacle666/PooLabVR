@@ -91,6 +91,7 @@ struct RenderingState {
     bool dxrEnabled{true},dxrQueries{},dxrTlasWork{},dxrDynamicBlasWork{},dxrForestBuildPending{};
     uint32_t dxrRaySlots{},dxrProbeDispatches{};
     uint32_t ptlasCapacity{},ptlasWrites{},ptlasAddressUpdates{};
+    uint64_t ptlasCountsFrame{}; // Differential counts: last retired sample, 0 if unavailable.
     bool ptlasActive{};
     uint32_t solarHistoryRejectMask{};
     bool solarDisplayGap{},solarPrepassActive{};

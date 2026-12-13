@@ -102,12 +102,7 @@ void ForestAssignBlas(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
 void ForestPtlasFinalize(){
     uint writes=op[1],updates=op[7];op[13]=writes+updates;
     if(params.z!=0||writes!=0){op[12]=updates!=0?2u:1u;return;}
-    if(updates==0){
-        // Donor's one unchanged reference, no CPU operation-count readback.
-        uint2 tagged=previousBlas[0],blas=uint2(tagged.x&~1u,tagged.y);
-        if((tagged.x&1u)==0){WriteInstance(0,0,instances[0],blas,false);op[1]=1u;return;}
-        WriteUpdate(0,0,blas);op[7]=1u;
-    }
+    if(updates==0){op[12]=1u;return;} // Empty WRITE batch, no unchanged donor.
     [unroll] for(uint j=0;j<6u;++j)op[j]=op[6u+j];
     op[12]=1u;
 }

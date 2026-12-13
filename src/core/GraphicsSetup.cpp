@@ -329,7 +329,7 @@ void DiagnosticLine(const char*) noexcept;
          cs(L"SolarSpatialClearMain",solarSpatialClearPSO);
          cs(L"SolarSpatialBuildMain",solarSpatialBuildPSO);
         PrepareSolarRayGen();
-         cs(L"LightBvhRefitParents",lightBvhParentsPSO);cs(L"DenoiseMain",denoisePSO);cs(L"MergeReflection",mergeReflectionPSO);cs(L"FxaaMain",fxaaPSO);cs(L"DeformMain",deformPSO);cs(L"DeformBoundsMain",deformBoundsPSO);cs(L"HotDataMain",hotDataPSO);cs(L"RayBuildMain",rayBuildPSO);cs(L"PtlasPackMain",ptlasPackPSO);cs(L"RayMapFillMain",rayMapFillPSO);
+         cs(L"LightBvhRefitParents",lightBvhParentsPSO);cs(L"DenoiseMain",denoisePSO);cs(L"MergeReflection",mergeReflectionPSO);cs(L"FxaaMain",fxaaPSO);cs(L"DeformMain",deformPSO);cs(L"DeformBoundsMain",deformBoundsPSO);cs(L"HotDataMain",hotDataPSO);cs(L"RayBuildMain",rayBuildPSO);cs(L"PtlasPackMain",ptlasPackPSO);cs(L"PtlasResetMain",ptlasResetPSO);cs(L"PtlasDiffMain",ptlasDiffPSO);cs(L"PtlasFinalizeMain",ptlasFinalizePSO);cs(L"RayMapFillMain",rayMapFillPSO);
         // Prepare the cut PSOs at scene startup, never on the first VR trigger.
         EnsureCutPipelines();
         ContinentalPipelines(views);
@@ -759,6 +759,9 @@ void DiagnosticLine(const char*) noexcept;
         roomProbeWideRevision=roomProbeAllCellsRevision=roomProbeNonresidentRevision=0;
         for(auto& f:frames){
             release(f.ptlasWriteUAV);resetResource(f.ptlasWriteArgs);f.ptlasCapacity=0;
+            release(f.ptlasGpuOpsUAV);resetResource(f.ptlasGpuOps);f.ptlasGpuOpsReadback.Reset();
+            f.ptlasGpuCountsPending=false;f.ptlasGpuPendingFrame=f.ptlasGpuCountsFrame=0;
+            f.ptlasGpuWrites=f.ptlasGpuUpdates=0;
             release(f.opticalStatsUAV);resetResource(f.opticalStats);f.opticalStatsReadback.Reset();
             f.opticalSampleFence=f.opticalSampleFrame=0;
             release(f.depthStatsUAV);resetResource(f.depthStats);f.depthStatsReadback.Reset();

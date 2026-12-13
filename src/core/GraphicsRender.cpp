@@ -314,6 +314,22 @@ float Halton(uint32_t index,uint32_t base){
             f.forestDrawFrame=0;
         }
         uint8_t forestRayRouteSample=0;
+        if(f.ptlasGpuCountsPending){
+            const D3D12_RANGE read{0,12},empty{};
+            void* data=nullptr;
+            if(SUCCEEDED(f.ptlasGpuOpsReadback->Map(0,&read,&data))&&data){
+                uint32_t counts[3]{};
+                std::memcpy(counts,data,sizeof(counts));
+                f.ptlasGpuOpsReadback->Unmap(0,&empty);
+                f.ptlasGpuWrites=counts[2];f.ptlasGpuUpdates=counts[0]-counts[2];
+                f.ptlasGpuCountsFrame=f.ptlasGpuPendingFrame;
+                char line[256];
+                std::snprintf(line,sizeof(line),"mg2_ptlas_gpu render=%llu writes=%u updates=%u requiredReadback=0 diagnosticBytes=12\r\n",
+                    static_cast<unsigned long long>(f.ptlasGpuCountsFrame),f.ptlasGpuWrites,f.ptlasGpuUpdates);
+                DiagnosticLine(line);
+            }
+            f.ptlasGpuCountsPending=false;
+        }
         if(f.forestRayProofPending){
             const D3D12_RANGE read{0,sizeof(D3D12_RAYTRACING_INSTANCE_DESC)+sizeof(UINT64)},empty{};
             void* data=nullptr;
@@ -1326,6 +1342,10 @@ float Halton(uint32_t index,uint32_t base){
             f.forestRayProofReadback=Host(sizeof(D3D12_RAYTRACING_INSTANCE_DESC)+sizeof(UINT64),D3D12_HEAP_TYPE_READBACK);
         const bool updateTlas=f.tlasBuilt&&(f.tlasPartitioned||
             (f.lastTlasCount==f.rayInstanceCount&&!rayFrame.forestAddressesChanged));
+        const bool ptlasDiff=passPlan.rayWork&&f.tlasPartitioned&&updateTlas&&rayFrame.forestDiff;
+        const bool samplePtlasDiff=ptlasDiff&&measureRender;
+        if(samplePtlasDiff&&!f.ptlasGpuOpsReadback)
+            f.ptlasGpuOpsReadback=Host(12u,D3D12_HEAP_TYPE_READBACK);
         std::vector<GpuRayDirtyRange> ptlasWrites;
         uint32_t ptlasWriteCount=0,ptlasUpdateCount=0;
         PtlasDispatch ptlasDispatch{};
@@ -1345,9 +1365,17 @@ float Halton(uint32_t index,uint32_t base){
             }
             for(const auto& range:ptlasWrites)ptlasWriteCount+=range.count;
             if(updateTlas)for(const auto& range:rayFrame.blasDirty)ptlasUpdateCount+=range.count;
-            ptlasDispatch=PreparePtlasDispatch(f,ptlasWriteCount,ptlasUpdateCount);
+            if(ptlasDiff){
+                // Independent CPU address updates are promoted to writes before
+                // the GPU comparison. The existing range merge makes them disjoint.
+                ptlasWrites.insert(ptlasWrites.end(),rayFrame.blasDirty.begin(),rayFrame.blasDirty.end());
+                ptlasWriteCount+=ptlasUpdateCount;ptlasUpdateCount=0;
+                const auto base=f.ptlasGpuOps->GetGPUVirtualAddress();
+                ptlasDispatch={base+48u,base};
+            }else ptlasDispatch=PreparePtlasDispatch(f,ptlasWriteCount,ptlasUpdateCount);
         }
         const uint32_t ptlasOpCount=ptlasWriteCount+ptlasUpdateCount;
+        const bool ptlasWork=ptlasDiff||ptlasOpCount!=0u;
         const auto tlasPass=updateTlas?DirectGpuPass::TlasUpdate:DirectGpuPass::TlasBuild;
         // Preserve the diagnostic pass IDs when their execution queue changes.
         auto timeGpuPass=[&](ID3D12GraphicsCommandList7* list,GraphQueue executionQueue,DirectGpuPass pass,bool end=false){
@@ -1668,6 +1696,7 @@ float Halton(uint32_t index,uint32_t base){
                 }
                 if(!passPlan.rayWork)return;
                 l->SetPipelineState(rayBuildPSO.Get());
+                l->SetComputeRoot32BitConstant(1,ptlasDiff?1u:0u,4);
                 const auto buildRanges=[&](const auto& ranges){
                     for(const auto& range:ranges){
                         l->SetComputeRoot32BitConstant(1,range.first,0);l->SetComputeRoot32BitConstant(1,range.count,2);
@@ -1676,7 +1705,8 @@ float Halton(uint32_t index,uint32_t base){
                     }
                 };
                 buildRanges(rayCpuDirty);buildRanges(rayFrame.blasDirty);
-                if(f.tlasPartitioned&&ptlasOpCount){
+                l->SetComputeRoot32BitConstant(1,0u,4);
+                if(f.tlasPartitioned&&ptlasWork){
                     BBarrier(l,f.rayDescriptors.Get(),D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
                     l->SetPipelineState(ptlasPackPSO.Get());
                     uint32_t base=0;
@@ -1693,6 +1723,28 @@ float Halton(uint32_t index,uint32_t base){
                     if(ptlasUpdateCount){
                         base=(base+15u)&~15u;
                         packRanges(rayFrame.blasDirty,true);
+                    }
+                    if(ptlasDiff){
+                        const auto uav=[&](ID3D12Resource* buffer){
+                            BBarrier(l,buffer,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_SYNC_COMPUTE_SHADING,
+                                D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+                        };
+                        const auto address=f.ptlasWriteArgs->GetGPUVirtualAddress();
+                        const uint32_t op=Physical(f.ptlasGpuOpsUAV);
+                        const uint32_t resetArgs[5]{uint32_t(address),uint32_t(address>>32u),f.ptlasCapacity*104u,op,ptlasWriteCount};
+                        l->SetPipelineState(ptlasResetPSO.Get());
+                        l->SetComputeRoot32BitConstants(1,5,resetArgs,0);
+                        l->Dispatch(1,1,1);
+                        uav(f.ptlasGpuOps.Get());uav(f.ptlasWriteArgs.Get());uav(f.rayDescriptors.Get());
+                        const uint32_t diffArgs[4]{0u,Physical(f.ptlasWriteUAV),f.rayInstanceCount,op};
+                        l->SetPipelineState(ptlasDiffPSO.Get());
+                        l->SetComputeRoot32BitConstants(1,4,diffArgs,0);
+                        const uint32_t groups=(f.rayInstanceCount+63u)/64u;
+                        l->Dispatch(std::min(groups,65535u),(groups+65534u)/65535u,1);
+                        uav(f.ptlasGpuOps.Get());uav(f.ptlasWriteArgs.Get());
+                        l->SetPipelineState(ptlasFinalizePSO.Get());
+                        l->Dispatch(1,1,1);
+                        l->SetComputeRoot32BitConstant(1,0u,4);
                     }
                 }
                 l->SetComputeRoot32BitConstants(1,4,params,0);
@@ -1712,7 +1764,8 @@ float Halton(uint32_t index,uint32_t base){
                 useBuffer(computeNode,f.worldInstances.Get(),GraphMode::Read,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
             if(passPlan.rayWork&&f.instanceCount>f.cpuCount)
                 useBuffer(computeNode,f.publishedInstances.Get(),GraphMode::Read,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);if(passPlan.rayWork)useBuffer(computeNode,f.rayDescriptors.Get(),f.tlasPartitioned?GraphMode::ReadWrite:GraphMode::Write,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
-            if(ptlasOpCount)useBuffer(computeNode,f.ptlasWriteArgs.Get(),GraphMode::Write,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+            if(ptlasWork)useBuffer(computeNode,f.ptlasWriteArgs.Get(),GraphMode::Write,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+            if(ptlasDiff)useBuffer(computeNode,f.ptlasGpuOps.Get(),GraphMode::Write,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
             }
 
             const bool dynamicRayWork=passPlan.rayQueries&&!f.blasWork.Empty();
@@ -1758,7 +1811,8 @@ float Halton(uint32_t index,uint32_t base){
                 }
                 if(passPlan.rayWork){
                     useBuffer(rayBuildNode,f.rayDescriptors.Get(),GraphMode::Read,buildSync,inputRead,buildSync,inputRead);
-                    if(ptlasOpCount)useBuffer(rayBuildNode,f.ptlasWriteArgs.Get(),GraphMode::Read,buildSync,inputRead,buildSync,inputRead);
+                    if(ptlasWork)useBuffer(rayBuildNode,f.ptlasWriteArgs.Get(),GraphMode::Read,buildSync,inputRead,buildSync,inputRead);
+                    if(ptlasDiff)useBuffer(rayBuildNode,f.ptlasGpuOps.Get(),GraphMode::Read,buildSync,inputRead,buildSync,inputRead);
                     useBuffer(rayBuildNode,f.tlas.Get(),GraphMode::ReadWrite,buildSync,
                         D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ|D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE,
                         D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ);
@@ -1881,6 +1935,16 @@ float Halton(uint32_t index,uint32_t base){
                     D3D12_BARRIER_LAYOUT_RENDER_TARGET,D3D12_BARRIER_SYNC_RENDER_TARGET,D3D12_BARRIER_ACCESS_RENDER_TARGET);
             if(shadowWork)frameGraph.TransitionTexture(depthNode,shadow,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,true);
             frameGraph.TransitionTexture(depthNode,depth,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
+            if(samplePtlasDiff){
+                const auto ptlasSample=frameGraph.AddPass("MG2.PtlasCounts",GraphQueue::Direct,41,
+                    [&](const CompiledNode&,ID3D12GraphicsCommandList7* l){
+                        l->CopyBufferRegion(f.ptlasGpuOpsReadback.Get(),0,f.ptlasGpuOps.Get(),52u,12u);
+                    });
+                useBuffer(ptlasSample,f.ptlasGpuOps.Get(),GraphMode::Read,
+                    D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_SOURCE,
+                    D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_SOURCE);
+                frameGraph.Dependency(rayBuildNode,ptlasSample);
+            }
             if(sampleForestRay){
                 const auto proof=frameGraph.AddPass("Forest.RayRoute",GraphQueue::Direct,41,
                     [&](const CompiledNode&,ID3D12GraphicsCommandList7* l){
@@ -3656,6 +3720,10 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
             f.tlasBuilt=true;
             f.forestRayReset=false;
             f.forestRayProofPending=sampleForestRay;
+            if(samplePtlasDiff){
+                f.ptlasGpuCountsPending=true;
+                f.ptlasGpuPendingFrame=frameNumber+1u;
+            }
         }
         if(passPlan.rayQueries&&f.tlasBuilt&&(!rayDirty||passPlan.rayWork)){
             if(f.rayMapCommitPending&&(!f.rayMapBuild||passPlan.rayMapWork)){
@@ -3747,8 +3815,9 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
         renderingState.dxrProbeDispatches=roomProbe.dispatchCount;
         renderingState.ptlasActive=passPlan.rayQueries&&f.tlasPartitioned;
         renderingState.ptlasCapacity=renderingState.ptlasActive?f.ptlasCapacity:0u;
-        renderingState.ptlasWrites=ptlasWriteCount;
-        renderingState.ptlasAddressUpdates=ptlasUpdateCount;
+        renderingState.ptlasWrites=ptlasDiff?f.ptlasGpuWrites:ptlasWriteCount;
+        renderingState.ptlasAddressUpdates=ptlasDiff?f.ptlasGpuUpdates:ptlasUpdateCount;
+        renderingState.ptlasCountsFrame=ptlasDiff?f.ptlasGpuCountsFrame:frameNumber+1u;
         dlss.historyReady=dlssPresented;
         if(useDlss){
             dlss.lastUseFence=f.fenceValue;

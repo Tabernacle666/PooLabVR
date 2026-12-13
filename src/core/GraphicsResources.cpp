@@ -523,7 +523,7 @@ void DiagnosticLine(const char*) noexcept;
     void Graphics::Impl::EnsureFrameInstanceCapacity(Frame& f,uint32_t required){
         const uint32_t slot=uint32_t(&f-frames.data());
         required=std::max(1u,required);
-        if(required<=f.rayInstanceCapacity&&f.tlasPartitioned==partitionedTlas&&(!partitionedTlas||f.ptlasWriteArgs))return;
+        if(required<=f.rayInstanceCapacity&&f.tlasPartitioned==partitionedTlas&&(!partitionedTlas||(f.ptlasWriteArgs&&f.ptlasGpuOps)))return;
         const auto start=QpcCounter();
         auto buffer=[&](ComPtr<ID3D12Resource>& destination,UINT64 bytes,D3D12_RESOURCE_STATES state=D3D12_RESOURCE_STATE_COMMON){
             passGraph.Forget(destination.Get());destination.Reset();
@@ -552,11 +552,16 @@ void DiagnosticLine(const char*) noexcept;
             info=PtlasPrebuild(f.ptlasCapacity);
             buffer(f.ptlasWriteArgs,UINT64(f.ptlasCapacity)*104u);
             f.ptlasWriteUAV=UavBuffer(f.ptlasWriteArgs.Get(),f.ptlasCapacity*26u,0,f.ptlasWriteUAV);
+            // Reuse 104 bytes per slot: UPDATEs grow backwards from the end.
+            buffer(f.ptlasGpuOps,64u);
+            f.ptlasGpuOpsUAV=UavBuffer(f.ptlasGpuOps.Get(),16u,0,f.ptlasGpuOpsUAV);
         }else{
             if(f.ptlasWriteUAV.Valid())ReleaseDescriptor(f.ptlasWriteUAV);
             f.ptlasWriteUAV={};
             passGraph.Forget(f.ptlasWriteArgs.Get());
             f.ptlasWriteArgs.Reset();f.ptlasCapacity=0;
+            if(f.ptlasGpuOpsUAV.Valid())ReleaseDescriptor(f.ptlasGpuOpsUAV);
+            f.ptlasGpuOpsUAV={};passGraph.Forget(f.ptlasGpuOps.Get());f.ptlasGpuOps.Reset();
             device->GetRaytracingAccelerationStructurePrebuildInfo(&input,&info);
         }
         f.tlasPartitioned=partitionedTlas;
