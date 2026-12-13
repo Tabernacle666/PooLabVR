@@ -509,65 +509,6 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         lightBvhSortPSO,lightBvhLeavesPSO,lightBvhParentsPSO,roomProbesPSO,
         denoisePSO,mergeReflectionPSO,deformPSO,deformBoundsPSO,hotDataPSO,rayBuildPSO,batchOpaquePSO,rayMapFillPSO,residentBatchPSO,tileBatchMarkPSO,tileBatchScanPSO,tileBatchOffsetScanPSO,tileBatchOffsetFinalizePSO,tileBatchEmitPSO;
     struct Frame;
-    // CLAS storage is independent of raster generations. A BLAS retains
-    // every immutable CLAS allocation that it references, even after eviction.
-    // The address is a GPU-produced uint64 in immutable COPY_SOURCE storage.
-    // Keep its buffer alive alongside the AS; no CPU address mirror is needed.
-    struct ForestAddressSlot {
-        ComPtr<ID3D12Resource> buffer;
-        UINT64 offset{};
-        explicit operator bool()const{return bool(buffer);}
-    };
-    struct ForestClasEntry {
-        ForestAddressSlot slot;
-        ComPtr<ID3D12Resource> storage;
-    };
-    struct ForestBlasEntry {
-        ForestAddressSlot slot;
-        ComPtr<ID3D12Resource> storage;
-        std::vector<ComPtr<ID3D12Resource>> dependencies;
-        std::vector<std::pair<std::pair<uint32_t,uint32_t>,ForestClasEntry>> clusterAddresses;
-        ForestClasEntry FindCluster(const std::pair<uint32_t,uint32_t>& key)const{
-            for(const auto& [identity,entry]:clusterAddresses)
-                if(identity==key&&entry.slot&&entry.storage)return entry;
-            return {};
-        }
-    };
-    struct ForestAccelerationCache {
-        Mg2RayBackend backend{};
-        std::map<std::pair<uint32_t,uint32_t>,ForestClasEntry> clas;
-        std::map<std::vector<uint32_t>,std::shared_ptr<ForestBlasEntry>> blas;
-        std::map<ID3D12Resource*,UINT64> allocations;
-        uint64_t bytes{},evictions{},clock{};
-        std::map<ID3D12Resource*,uint64_t> lastUse;
-        void Touch(ID3D12Resource* r){if(r)lastUse[r]=++clock;}
-        void Remember(ID3D12Resource* r){
-            Touch(r);
-            if(r&&!allocations.contains(r)){
-                const auto size=r->GetDesc().Width;
-                allocations.emplace(r,size);bytes+=size;
-            }
-        }
-        // Only the serial producer calls this, after a failed candidate is
-        // released. Evict whole cold allocation groups, never active CBLAS.
-        void TrimCold(uint64_t target);
-        void Clear(){
-            evictions+=clas.size()+blas.size();
-            blas.clear();clas.clear();allocations.clear();lastUse.clear();bytes=clock=0;
-        }
-    } forestAcceleration;
-    // Physical backing for a stable virtual geometry address range. A block
-    // stays mapped while any published/retiring geometry owns a reference.
-    struct ForestSourceBlock {
-        ComPtr<ID3D12Heap> heap;
-        uint32_t first{},count{};
-        bool ready{};
-    };
-    struct ForestSourcePool {
-        ComPtr<ID3D12Resource> resource;
-        std::map<uint32_t,std::shared_ptr<ForestSourceBlock>> blocks;
-        void Reset(){resource.Reset();blocks.clear();}
-    } forestSourcePool;
     using RaySlotOwner=std::array<uint64_t,4>;
     struct RayMapSegment {
         uint32_t compactFirst{},count{},renderFirst{};
@@ -577,71 +518,38 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         bool operator==(const RayMapSegment&)const=default;
     };
     struct ForestGeneration {
-        std::map<std::pair<uint32_t,uint32_t>,ForestClasEntry> clasCache;
-        std::vector<std::shared_ptr<ForestBlasEntry>> blasEntries;
-        std::vector<uint32_t> newBlasParts;
-        uint32_t clasReferencesBuiltParts{};
-        std::vector<std::pair<uint32_t,uint32_t>> newClasKeys;
-        bool published{};
         enum View { Routes,Ranges,Meshlets,Vertices,Triangles,Indices,Addresses,Remap,Bounds,CameraBoxes,Count };
         std::array<DescriptorHandle,Count> views{};
-        // Worker describes views without touching the render descriptor allocator.
-        struct ViewRequest {ID3D12Resource* resource{};UINT64 first{};uint32_t count{},stride{};};
-        std::array<ViewRequest,Count> viewRequests{};
-        std::vector<ComPtr<ID3D12Resource>> resources,staging;
-        std::vector<uint32_t> selection;
-        // Immutable instance routing is published with the matching geometry.
-        std::vector<Mg2InstanceRoute> instanceRoutes;
-        // Same immutable hash table as the GPU; native route is Invalid.
-        std::vector<Mg2InstanceRoute> cpuRoutes;
-        struct RayChange {Mg2InstanceRoute key{};bool addressOnly{};};
-        uint64_t serial{},rayChangeBase{},floraRevision{};
-        D3D12_GPU_VIRTUAL_ADDRESS routeGpuAddress{};
-        std::vector<RayChange> rayChanges;
-        static void DiffRayRoutes(const ForestGeneration*,const ForestGeneration*,std::vector<RayChange>&);
-        std::vector<UINT64> blasAddresses;
-        std::vector<uint32_t> previousShadowVariants;
-        std::vector<Mg2InstanceRoute> shadowChanges;
-        uint32_t FindRoute(const Mg2InstanceRoute&)const;
-        // Route-only generations borrow the original geometry descriptors.
-        std::shared_ptr<ForestGeneration> geometryOwner;
-        uint32_t routeBytes{},variants{};
-        uint32_t lodSelectionMask{};
-        std::array<uint32_t,9> architecturalLevels{};
+        std::array<ComPtr<ID3D12Resource>,16> outputs;
+        ComPtr<ID3D12Resource> clas,blas,readback;
+        std::vector<ComPtr<ID3D12Resource>> staging;
+        std::shared_ptr<const std::vector<Mg2InstanceRoute>> identities;
         Commands commands;
-        ComPtr<ID3D12Resource> buildReadback;
-        // Shared reserved source resource and fence-owned physical backing.
-        ComPtr<ID3D12Resource> immutableGeometry;
-        std::vector<std::shared_ptr<ForestSourceBlock>> sourceBlocks;
-        UINT64 immutableIndexOffset{},geometryUploadBytes{};
-        UINT64 sourceResidentBytes{},sourceDemandBytes{},sourceEvictedBytes{};
-        uint32_t sourceUniqueClusters{};
-        UINT64 blasStart{},blasCapacity{},clasCapacity{};
-        UINT64 fence{};
-        uint32_t addressCount{},pages{},clusters{},triangles{},bytes{},rasterMeshlets{};
+        uint64_t serial{},fence{},floraRevision{},upload{},startTick{};
+        int64_t request{};
+        float interval{};
+        uint32_t rows{},pages{},clusters{},triangles{},bytes{};
+        bool graph{},cold{true};
         Mg2RayBackend backend{};
     };
+    struct ForestPack {
+        RefinementGraph graph;
+        ComPtr<ID3D12RootSignature> root;
+        std::array<ComPtr<ID3D12PipelineState>,7> pso;
+        ComPtr<ID3D12Resource> source,catalog,templates,omm,clasVA,blasVA,scratch;
+        std::array<ComPtr<ID3D12Resource>,16> temporary;
+        std::shared_ptr<std::vector<Mg2InstanceRoute>> identities;
+        uint32_t clusters{},vertices{},triangles{},maxClusters{},maxBase{},pages{};
+        bool telemetry{};
+    } forestPack;
     std::optional<Mg2Pages> forestHierarchy;
     // Cook RTXMG source pages independently of the first VR frame.
     // Native full-resolution mesh buffers stay resident during the bake.
     std::future<Mg2Pages> forestBake;
-    struct ForestPreparedGeneration;
     struct ForestSelectionWork {
-        std::future<void> completion;
-        std::shared_ptr<ForestPreparedGeneration> prepared;
-        std::vector<XMFLOAT4> meshBounds;
-        std::vector<std::shared_ptr<ForestGeneration>> generations;
-        std::shared_ptr<ForestGeneration> resident;
         Mg2RayBackend backend{};
-        // The selection and producer workers are serialized by UpdateForest.
-        // Only these workers access the persistent acceleration cache in play.
-        ForestAccelerationCache* acceleration{};
-        float selectMs{},packMs{},gpuSelectMs{};
         uint32_t gpuDispatches{};
-        uint64_t gpuReadbackBytes{},gpuCompactBytes{},gpuUniqueCuts{},gpuVisitedNodes{},gpuPrunedNodes{};
         const Mg2Pages* pages{};
-        // Render owner updates only changed tiles between worker requests.
-        // The worker reads this stable registry without touching live world data.
         std::map<GpuTileKey,std::vector<Mg2InstanceRoute>> tileInputs;
         std::vector<Mg2InstanceRoute> staticInputs;
         std::vector<Mg2GpuRegistryEntry> registry;
@@ -661,49 +569,24 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         uint32_t eyeCount{};
         float nearPlane{},candidateMs{},errorPixels{1.1f}; // immutable during worker request
         int64_t requestedAt{};
-        Mg2LodCut cut;
-        Mg2SelectionScratch decodeScratch;
-        bool requested{};
     } forestSelection;
-    struct ForestBuildWork {
-        std::future<void> completion;
-        std::shared_ptr<ForestGeneration> candidate;
-        Mg2ClusterStatus result;
-        std::vector<uint8_t> opaqueMaterials;
-        Mg2RayBackend backend{};
-        float buildMs{},allocationMs{},uploadMs{},submitMs{};
-        float waitMs{},validateMs{},cleanupMs{};
-        uint32_t builtClas{};
-        bool requested{},succeeded{},validationFailed{};
-    } forestBuild;
-    // Exclusive MG2 producer queue. Only the build worker submits here in play.
     QueueState forestBuildQueue;
-    // Serial selection worker owns these resources; reset only after joining it.
+    // The producer queue orders all reuse of temporary buffers.
     ComPtr<ID3D12RootSignature> forestSelectRoot;
     ComPtr<ID3D12PipelineState> forestSelectPSO,forestSelectClearPSO,forestSelectCompactPSO,forestPreparePSO;
     ComPtr<ID3D12PipelineState> forestSelectDispatchPSO;
     ComPtr<ID3D12Resource> forestSelectPages,forestSelectClusters,forestSelectStructural,forestSelectNodes;
-    ComPtr<ID3D12Resource> forestSelectInput,forestSelectOutput,forestSelectReadback,forestSelectScratch,forestSelectHash;
-    ComPtr<ID3D12Resource> forestSelectRegistry,forestSelectCamera,forestSelectPriorFirst;
+    ComPtr<ID3D12Resource> forestSelectInput,forestSelectOutput,forestSelectScratch,forestSelectHash;
+    ComPtr<ID3D12Resource> forestSelectRegistry,forestSelectCamera;
     ComPtr<ID3D12Resource> forestSelectDispatch;
-    uint64_t forestSelectPriorSerial{};
+
     uint32_t ForestLodMask()const;
     void UploadForestSelectionCamera(const ForestSelectionWork&);
-    void DispatchForestSelection(ForestSelectionWork&,Mg2SelectionCapacity,std::span<uint32_t>,float);
+    void DispatchForestSelection(ForestSelectionWork&,Mg2SelectionCapacity,ForestGeneration&,float);
     std::vector<Mg2ForestPart> forestParts;
     std::vector<std::shared_ptr<ForestGeneration>> forestGenerations;
-    std::shared_ptr<ForestGeneration> forestPending,forestResident;
-    struct ForestRetiredGeneration {
-        std::shared_ptr<ForestGeneration> generation;
-        GpuFenceValues fences{};
-        bool captured{};
-    };
-    std::vector<ForestRetiredGeneration> forestRetired;
-    struct ForestRetireWork {
-        std::future<float> completion;
-        std::vector<std::shared_ptr<ForestGeneration>> batch;
-        uint32_t inFlight{};
-    } forestRetire;
+    std::shared_ptr<ForestGeneration> forestResident;
+    uint64_t forestPublished{};
     bool forestShadowUsesMg2{};
     // Render-owner camera sampling and event-driven MG2 scheduling.
     std::array<XMFLOAT3,MaxViews> forestCameraSampleEyes{};
@@ -730,12 +613,6 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     void ConfigureForest(const SceneData&);
     void ResetForest();
     void PrepareForestPages(Frame&,const XRFrame&,const GpuSceneCache*,bool);
-    static std::shared_ptr<ForestPreparedGeneration> PackForestCut(ForestSelectionWork&);
-    void CollectForestRetirements();
-    bool UploadForestPages(const Mg2LodCut&,ForestPreparedGeneration&,ForestGeneration&,ForestBuildWork&);
-    bool ValidateForestGeneration(ForestGeneration&,ForestBuildWork&);
-    static void MatchForestShadowVariants(ForestGeneration&,const ForestGeneration*);
-    void InvalidateForestShadows(Frame&,const GpuSceneCache*,const ForestGeneration*,const ForestGeneration*);
     struct RoomProbeSlot {uint64_t key{};bool ready{};};
     struct RoomProbeUpdate {
         uint32_t ready{},dispatchCount{};

@@ -3741,7 +3741,7 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
         renderingState.dxrQueries=passPlan.rayQueries;
         renderingState.dxrTlasWork=passPlan.rayWork;
         renderingState.dxrDynamicBlasWork=passPlan.rayQueries&&!f.blasWork.Empty();
-        renderingState.dxrForestBuildPending=forestSelection.requested||forestBuild.requested||bool(forestPending);
+        renderingState.dxrForestBuildPending=forestBuildQueue.serial>forestPublished;
         renderingState.dxrRaySlots=f.rayInstanceCount;
         renderingState.dxrProbeDispatches=roomProbe.dispatchCount;
         renderingState.ptlasActive=passPlan.rayQueries&&f.tlasPartitioned;

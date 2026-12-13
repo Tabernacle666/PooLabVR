@@ -25,6 +25,7 @@ StructuredBuffer<uint4> blasCache : register(t3);
 StructuredBuffer<uint> dispatchShape : register(t4);
 StructuredBuffer<uint4> grassOverrides : register(t5);
 StructuredBuffer<uint> grassAffected : register(t6);
+StructuredBuffer<uint> refinement:register(t7);
 RWStructuredBuffer<Partition> partitions : register(u0);
 RWStructuredBuffer<uint4> activeBlocks : register(u1);
 RWStructuredBuffer<uint> dispatchArgs : register(u2);
@@ -70,7 +71,7 @@ void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
     bool entered=(visible&~p.range.w)!=0;
     bool aged=ptlas.w-p.range.z>=64;
     partitions[id].range.w=visible;
-    if(params.w==0&&p.state.x==0&&!aged&&!crossing&&!entered)return;
+    if(params.w==0&&refinement[1]==0&&p.state.x==0&&!aged&&!crossing&&!entered)return;
     partitions[id].range.z=ptlas.w;
     [unroll] for(uint m=0;m<ModelSlots;++m)partitions[id].demand[m]=0;
     partitions[id].state=0;
@@ -171,7 +172,7 @@ void ClassifyBlas(uint id,Instance i){
             InterlockedAdd(localRefs,state.w);
             // A distant coarsest cut follows the normal aged/entered/
             // crossing partition policy; do not keep the entire trail hot.
-            if(desired!=range.x&&partitions[ForestPartitionId(i)].range.w!=0u)
+            if(desired==range.z||(desired!=range.x&&partitions[ForestPartitionId(i)].range.w!=0u))
                 InterlockedAdd(localUnstable,1);
             return;
         }
@@ -183,7 +184,7 @@ void ClassifyBlas(uint id,Instance i){
     }
     bool merged=desired==range.x+range.y-1&&range.z!=Invalid;
     if(merged){
-        if(blasCache[offset+range.z].y!=0)chosen=range.z;
+        chosen=range.z; // assembled before this submission builds PTLAS
         RequestMerged(i,model,0.0,Invalid);
     }else{
         InterlockedMax(localDemand[model],desired+1);

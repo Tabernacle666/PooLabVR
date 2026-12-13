@@ -94,10 +94,10 @@ std::vector<TriangleArgs> GroupArguments(const Catalog& catalog,const Cuts& cuts
 void RecordCluster(ID3D12GraphicsCommandList4* list,const ClusterInput& input,
     D3D12_GPU_VIRTUAL_ADDRESS result,D3D12_GPU_VIRTUAL_ADDRESS scratch,
     D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE destinations,D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE sizes,
-    D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE args){
+    D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE args,D3D12_GPU_VIRTUAL_ADDRESS count){
     NVAPI_D3D12_RAYTRACING_MULTI_INDIRECT_CLUSTER_OPERATION_DESC desc{};
     desc.inputs=input;desc.batchResultData=result;desc.batchScratchData=scratch;
-    desc.destinationAddressArray=destinations;desc.resultSizeArray=sizes;desc.indirectArgArray=args;
+    desc.destinationAddressArray=destinations;desc.resultSizeArray=sizes;desc.indirectArgArray=args;desc.indirectArgCount=count;
     const NVAPI_RAYTRACING_EXECUTE_MULTI_INDIRECT_CLUSTER_OPERATION_PARAMS p{
         NVAPI_RAYTRACING_EXECUTE_MULTI_INDIRECT_CLUSTER_OPERATION_PARAMS_VER,&desc};
     CheckNv(NvAPI_D3D12_RaytracingExecuteMultiIndirectClusterOperation(list,&p),"forest cluster command");

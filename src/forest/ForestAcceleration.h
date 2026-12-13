@@ -33,7 +33,7 @@ void RecordCluster(ID3D12GraphicsCommandList4*,const ClusterInput&,
     D3D12_GPU_VIRTUAL_ADDRESS result,D3D12_GPU_VIRTUAL_ADDRESS scratch,
     D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE destinations,
     D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE sizes,
-    D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE args);
+    D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE args, D3D12_GPU_VIRTUAL_ADDRESS count=0);
 // The caller owns storage and the publication fence. All resources stay alive
 // until the recorded work and every consumer have completed.
 struct ClasBuffers {

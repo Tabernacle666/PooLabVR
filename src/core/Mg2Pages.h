@@ -125,6 +125,18 @@ class Mg2Pages {
     // Bake-order catalog index, independent of residency and instance cuts.
     std::vector<std::pair<size_t,size_t>> sourceClusters_;
 public:
+    struct SourceView {
+        Mg2LodCluster info;
+        std::span<const Vertex> vertices;
+        std::span<const unsigned char> indices;
+    };
+    SourceView SourceAt(uint32_t index)const{
+        const auto& item=gpuClusters_.at(index);
+        const auto& page=pages_.at(item.page);
+        const auto& c=page.clusters.at(item.local);
+        return {{c.id,0,c.vertexCount,0,uint32_t(c.indices.size()),page.material,page.mesh,0,page.opaque,
+            c.sourceFirstVertex,c.sourceFirstIndex},c.vertices,c.indices};
+    }
     uint32_t VertexCount()const{return vertexCount_;}
     uint32_t IndexCount()const{return indexCount_;}
     static constexpr uint64_t SourceTileBytes=65536u;

@@ -380,6 +380,20 @@ void DiagnosticLine(const char*) noexcept;
             DiagnosticLine("dred_enabled=1\r\n");
         }else DiagnosticLine("dred_enabled=0\r\n");
         Hr(D3D12CreateDevice(adapter.Get(),D3D_FEATURE_LEVEL_12_2,IID_PPV_ARGS(&device)),"D3D12 feature level 12_2");D3D12_FEATURE_DATA_SHADER_MODEL sm{D3D_SHADER_MODEL_6_9};Hr(device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL,&sm,sizeof(sm)),"Shader Model 6.9");if(sm.HighestShaderModel<D3D_SHADER_MODEL_6_9)Fail("Shader Model 6.9 required for solar OMM");D3D12_FEATURE_DATA_D3D12_OPTIONS3 o3{};D3D12_FEATURE_DATA_D3D12_OPTIONS5 o5{};D3D12_FEATURE_DATA_D3D12_OPTIONS7 o7{};D3D12_FEATURE_DATA_D3D12_OPTIONS12 o12{};Hr(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS3,&o3,sizeof(o3)),"view instancing");Hr(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5,&o5,sizeof(o5)),"DXR");Hr(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7,&o7,sizeof(o7)),"mesh shaders");Hr(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12,&o12,sizeof(o12)),"enhanced barriers");if(o3.ViewInstancingTier<D3D12_VIEW_INSTANCING_TIER_1||o5.RaytracingTier<D3D12_RAYTRACING_TIER_1_2||o7.MeshShaderTier==D3D12_MESH_SHADER_TIER_NOT_SUPPORTED||!o12.EnhancedBarriersSupported)Fail("DXR 1.2, mesh shaders, enhanced barriers required");residency.Initialize(device.Get(),adapter.Get());vramCache.Initialize(device.Get(),residency);QueueInit(direct,D3D12_COMMAND_LIST_TYPE_DIRECT);QueueInit(compute,D3D12_COMMAND_LIST_TYPE_COMPUTE);QueueInit(copy,D3D12_COMMAND_LIST_TYPE_COPY);direct.queue->SetName(L"OASIS.Direct");compute.queue->SetName(L"OASIS.Compute");copy.queue->SetName(L"OASIS.Copy");passGraph.Initialize(copy,compute,direct);CommandsInit(startup,D3D12_COMMAND_LIST_TYPE_DIRECT);
+        {
+            D3D12_FEATURE_DATA_D3D12_OPTIONS21 options{};
+            const auto hr=device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS21,&options,sizeof(options));
+            ComPtr<ID3D12GraphicsCommandList10> graphList;
+            DXGI_ADAPTER_DESC1 gpu{};adapter->GetDesc1(&gpu);
+            LARGE_INTEGER driver{};adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice),&driver);
+            char line[512];
+            std::snprintf(line,sizeof(line),"mg2_device gpu=%ls vendor=%04x device=%04x driver=%016llx agility=%u core_loaded=%d sm=%x options21=%08lx work_graphs=%u list10=%d dxr=%u preview=%d\r\n",
+                gpu.Description,gpu.VendorId,gpu.DeviceId,driver.QuadPart,unsigned(OASIS_AGILITY_SDK),
+                int(GetModuleHandleW(L"D3D12Core.dll")!=nullptr),unsigned(sm.HighestShaderModel),
+                (unsigned long)hr,unsigned(options.WorkGraphsTier),int(SUCCEEDED(startup.list.As(&graphList))),
+                unsigned(o5.RaytracingTier),int(OASIS_MG2_PREVIEW));
+            DiagnosticLine(line);
+        }
         D3D12_FEATURE_DATA_D3D12_OPTIONS6 shadingRate{};
         D3D12_FEATURE_DATA_FORMAT_SUPPORT vrsFormat{};
         vrsFormat.Format=DXGI_FORMAT_R8_UINT;
