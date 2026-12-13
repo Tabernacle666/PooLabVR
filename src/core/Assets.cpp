@@ -352,8 +352,27 @@ SceneData LoadSceneGLTF(const std::wstring& path,bool keepMeshNodeNames,bool liv
         const char* uri=data->images[i].uri;
         if(uri&&std::strncmp(uri,"data:",5)!=0)selfContained=false;
     }
-    if(data->nodes_count>8192||data->materials_count>4096||data->samplers_count>1021)AssetFail("glTF scene capacity");
-    for(size_t i=0;i<data->samplers_count;i++){const auto& sampler=data->samplers[i];result.samplers.push_back({uint32_t(sampler.min_filter?sampler.min_filter:9987),uint32_t(sampler.mag_filter?sampler.mag_filter:9729),uint32_t(sampler.wrap_s),uint32_t(sampler.wrap_t)});}
+    // Live articulated assets use uint32 node indices and dynamically sized pose
+    // arrays. Preserve every authored node instead of imposing the old static-scene budget.
+    const auto counts=std::string(" source=")+Utf8(path)+" nodes="+std::to_string(data->nodes_count)+
+        " materials="+std::to_string(data->materials_count)+" samplers="+std::to_string(data->samplers_count);
+    DiagnosticLine((std::string("gltf_import")+counts+"\r\n").c_str());
+    if(data->nodes_count>(liveRig?size_t(Invalid-1u):size_t(8192))||
+       data->materials_count>(liveRig?size_t(65534):size_t(4096)))
+        AssetFail((std::string("glTF scene capacity")+counts).c_str());
+    // The hardware heap limits distinct sampler states, not glTF sampler declarations.
+    std::vector<uint32_t> samplerMap(data->samplers_count);
+    for(size_t i=0;i<data->samplers_count;i++){
+        const auto& sampler=data->samplers[i];
+        const SamplerData state{uint32_t(sampler.min_filter?sampler.min_filter:9987),
+            uint32_t(sampler.mag_filter?sampler.mag_filter:9729),uint32_t(sampler.wrap_s),uint32_t(sampler.wrap_t)};
+        auto found=std::find(result.samplers.begin(),result.samplers.end(),state);
+        if(found==result.samplers.end()){
+            if(result.samplers.size()>=1021)AssetFail((std::string("glTF distinct sampler capacity")+counts).c_str());
+            samplerMap[i]=uint32_t(result.samplers.size());
+            result.samplers.push_back(state);
+        }else samplerMap[i]=uint32_t(found-result.samplers.begin());
+    }
     struct CachedImage {const cgltf_image* image;TextureUse use;uint32_t index;};std::vector<CachedImage> loaded;
     auto texture=[&](const cgltf_texture_view& view,TextureUse use,AssetMaterial& material,uint32_t slot)->uint32_t {
         if(!view.texture)return Invalid;
@@ -361,7 +380,7 @@ SceneData LoadSceneGLTF(const std::wstring& path,bool keepMeshNodeNames,bool liv
         if(coordinate<0||coordinate>1)AssetFail("glTF material requires TEXCOORD_0 or TEXCOORD_1");
         auto& mapping=material.mapping[slot];mapping.rotationSet.z=float(coordinate);
         if(view.has_transform){mapping.offsetScale={view.transform.offset[0],view.transform.offset[1],view.transform.scale[0],view.transform.scale[1]};mapping.rotationSet.x=std::cos(view.transform.rotation);mapping.rotationSet.y=std::sin(view.transform.rotation);}
-        if(view.texture->sampler)material.samplers[slot]=uint32_t(view.texture->sampler-data->samplers);
+        if(view.texture->sampler)material.samplers[slot]=samplerMap[size_t(view.texture->sampler-data->samplers)];
         const auto* image=view.texture->has_basisu?view.texture->basisu_image:view.texture->image;if(!image)AssetFail("glTF image source");
         for(const auto& item:loaded)if(item.image==image&&item.use==use)return item.index;
         uint32_t index=uint32_t(result.textures.size());
@@ -515,7 +534,16 @@ template<class Source> uint32_t AppendRigidMeshes(SceneData& scene,Source& sourc
 
 template<class Source> uint32_t AppendMaterials(SceneData& scene,Source& source) {
     const uint32_t material=uint32_t(scene.materials.size());
-    const uint32_t sampler=uint32_t(scene.samplers.size());
+    std::vector<uint32_t> samplerMapping;
+    samplerMapping.reserve(source.samplers.size());
+    for(const auto& state:source.samplers){
+        auto found=std::find(scene.samplers.begin(),scene.samplers.end(),state);
+        if(found==scene.samplers.end()){
+            if(scene.samplers.size()>=1021)Fail("combined distinct material sampler capacity");
+            samplerMapping.push_back(uint32_t(scene.samplers.size()));
+            scene.samplers.push_back(state);
+        }else samplerMapping.push_back(uint32_t(found-scene.samplers.begin()));
+    }
     auto signature=[](const TextureData& texture){
         uint64_t h=14695981039346656037ull;
         auto mix=[&](uint64_t n){h^=n;h*=1099511628211ull;};
@@ -557,12 +585,14 @@ template<class Source> uint32_t AppendMaterials(SceneData& scene,Source& source)
                 *handle=mapping[*handle];
             }
         }
-        for(auto& handle:item.samplers)if(handle!=Invalid)handle+=sampler;
+        for(auto& handle:item.samplers)if(handle!=Invalid){
+            if(handle>=samplerMapping.size())Fail("glTF material sampler index out of bounds");
+            handle=samplerMapping[handle];
+        }
         if constexpr(!std::is_const_v<Source>)original=item;
         scene.materials.push_back(item);
     }
     scene.materialNames.insert(scene.materialNames.end(),source.materialNames.begin(),source.materialNames.end());
-    scene.samplers.insert(scene.samplers.end(),source.samplers.begin(),source.samplers.end());
     return material;
 }
 
@@ -587,6 +617,7 @@ AppendedRigidAsset AppendRigidAsset(SceneData& scene,SceneData& source){return A
 AppendedRigidAsset AppendRigidAsset(SceneData& scene,const SceneData& source){return AppendRigidAssetImpl(scene,source);}
 
 LiveRigOffsets AppendLiveRig(SceneData& scene,const SceneData& source){
+    if(scene.nodes.size()>=Invalid||source.nodes.size()>=size_t(Invalid)-scene.nodes.size())Fail("combined live rig node index capacity");
     const LiveRigOffsets offsets{uint32_t(scene.meshes.ranges.size()),uint32_t(scene.materials.size()),
                                  uint32_t(scene.nodes.size()),uint32_t(scene.weights.size())};
     const auto bone=uint32_t(scene.bones.size()),morph=uint32_t(scene.meshes.morphs.size());
