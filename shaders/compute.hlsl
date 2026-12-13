@@ -486,29 +486,23 @@ void RayMapFillMain(uint3 id:SV_DispatchThreadID){
     RWStructuredBuffer<uint> map=ResourceDescriptorHeap[param1];
     map[objectIndex+local]=passIndex==0xffffffffu?passIndex:passIndex+local;
 }
-[numthreads(64,1,1)]
-void RayBuildMain(uint3 id:SV_DispatchThreadID){
+void BuildRayDescriptor(uint index,out uint4 a,out uint4 b,out uint4 c,out uint4 tail,out bool page){
     const uint NoRayTracingFlag=32;
-    uint local=id.x+id.y*4194240u,index=objectIndex+local;
-    if(param0!=0xffffffffu&&local>=param0)return;
-    if(index>=RayInstanceCount)return;
     uint renderIndex=RenderInstanceForRay(index);
     StructuredBuffer<uint4> addresses=ResourceDescriptorHeap[BlasAddresses];
-    RWByteAddressBuffer rays=ResourceDescriptorHeap[RayDescriptors];
-    uint offset=index*64u;
+    page=false;
     GpuInstance i=(GpuInstance)0;
     if(renderIndex!=0xffffffffu)i=LoadInstanceStable(renderIndex);
     if(renderIndex==0xffffffffu||(i.flags&NoRayTracingFlag)!=0u||
         ((solarCacheInfo.z&16u)!=0u&&!OASIS_PRISM_VISIBLE(solarCacheInfo.z,PrismCategory(i.flags)))){
         // A reserved slot stays a valid descriptor during TLAS updates.
-        rays.Store4(offset,asuint(float4(1,0,0,0)));
-        rays.Store4(offset+16,asuint(float4(0,1,0,0)));
-        rays.Store4(offset+32,asuint(float4(0,0,1,0)));
-        rays.Store4(offset+48,uint4(index,0u,addresses[0].xy));
+        a=asuint(float4(1,0,0,0));b=asuint(float4(0,1,0,0));c=asuint(float4(0,0,1,0));
+        tail=uint4(index,0u,addresses[0].xy);
         return;
     }
     uint2 blas;
-    if(IsForestPage(i.mesh)){
+    page=IsForestPage(i.mesh);
+    if(page){
         StructuredBuffer<uint2> forest=ResourceDescriptorHeap[DomainResource(ResourceDomainMeshes,Mg2Addresses)];
         blas=forest[i.mesh&~Mg2MeshBit];
     }else{
@@ -529,7 +523,34 @@ void RayBuildMain(uint3 id:SV_DispatchThreadID){
     // and MG2 CLAS. FORCE_NON_OPAQUE would re-test known opaque microtriangles.
     const bool omm=(i.flags&OASIS_INSTANCE_FOREST)!=0u&&material.extra.y==1u;
     uint flags=rayCullDisabled|(material.extra.y==0u?rayForceOpaque:(omm?0u:rayForceNonOpaque));
-    rays.Store4(offset,asuint(float4(x.x,y.x,z.x,i.positionRadius.x)));rays.Store4(offset+16,asuint(float4(x.y,y.y,z.y,i.positionRadius.y)));rays.Store4(offset+32,asuint(float4(x.z,y.z,z.z,i.positionRadius.z)));rays.Store4(offset+48,uint4(index|(mask<<24),flags<<24,blas));
+    a=asuint(float4(x.x,y.x,z.x,i.positionRadius.x));
+    b=asuint(float4(x.y,y.y,z.y,i.positionRadius.y));
+    c=asuint(float4(x.z,y.z,z.z,i.positionRadius.z));
+    tail=uint4(index|(mask<<24),flags<<24,blas);
+}
+void StoreRayDescriptor(RWByteAddressBuffer rays,uint slot,uint4 a,uint4 b,uint4 c,uint4 tail){
+    uint offset=slot*64u;
+    rays.Store4(offset,a);rays.Store4(offset+16u,b);rays.Store4(offset+32u,c);rays.Store4(offset+48u,tail);
+}
+[numthreads(64,1,1)]
+void RayBuildMain(uint3 id:SV_DispatchThreadID){
+    uint local=id.x+id.y*4194240u,index=objectIndex+local;
+    if(param0!=0xffffffffu&&local>=param0)return;
+    if(index>=RayInstanceCount)return;
+    uint4 a,b,c,tail;bool page;
+    BuildRayDescriptor(index,a,b,c,tail,page);
+    // A transient bit in an unused instance flag marks ordinary writes.
+    // Pack strips it; the differential clears it before the RTAS consumer.
+    if(param2!=0u)tail.y|=0x80000000u;
+    RWByteAddressBuffer rays=ResourceDescriptorHeap[RayDescriptors];
+    StoreRayDescriptor(rays,index,a,b,c,tail);
+}
+void PackPtlasWrite(RWByteAddressBuffer output,uint dst,uint slot,uint4 a,uint4 b,uint4 c,uint4 tail){
+    uint mask=tail.x>>24u;
+    output.Store4(dst,a);output.Store4(dst+16u,b);output.Store4(dst+32u,c);
+    output.Store4(dst+48u,uint4(0,0,0,0));output.Store2(dst+64u,uint2(0,0));
+    output.Store4(dst+72u,uint4(slot,mask,tail.y&0xffffffu,tail.y>>24u));
+    output.Store4(dst+88u,uint4(slot,slot>>8u,mask?tail.z:0u,mask?tail.w:0u));
 }
 // NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_OP_ARG_WRITE_INSTANCE.
 // Pack only the dirty stable slots; no readback of instance descriptors.
@@ -552,11 +573,76 @@ void PtlasPackMain(uint3 id:SV_DispatchThreadID){
         a=rays.Load4(src);b=rays.Load4(src+16u);c=rays.Load4(src+32u);
         tail=rays.Load4(src+48u);
     }
-    uint mask=tail.x>>24u;
-    output.Store4(dst,a);output.Store4(dst+16u,b);output.Store4(dst+32u,c);
-    output.Store4(dst+48u,uint4(0,0,0,0));output.Store2(dst+64u,uint2(0,0));
-    output.Store4(dst+72u,uint4(slot,mask,tail.y&0xffffffu,tail.y>>24u));
-    output.Store4(dst+88u,uint4(slot,slot>>8u,mask?tail.z:0u,mask?tail.w:0u));
+    tail.y&=0x7fffffffu;
+    PackPtlasWrite(output,dst,slot,a,b,c,tail);
+}
+
+// GPU-produced NVAPI operations, 24 bytes each, count at byte 48.
+// Bytes 52/60 retain true total/write counts for asynchronous diagnostics.
+// Byte 56 holds the arena size (<= 104 * 2^24, within 32 bits).
+[numthreads(1,1,1)]
+void PtlasResetMain(uint3 id:SV_DispatchThreadID){
+    RWByteAddressBuffer op=ResourceDescriptorHeap[param1];
+    op.Store4(0,uint4(0u,param2,objectIndex,passIndex));
+    op.Store2(16u,uint2(104u,0u));
+    op.Store4(24u,uint4(1u,0u,0u,0u));
+    op.Store2(40u,uint2(16u,0u));
+    op.Store4(48u,uint4(1u,0u,param0,0u));
+}
+[numthreads(64,1,1)]
+void PtlasDiffMain(uint3 id:SV_DispatchThreadID){
+    const uint slot=id.x+id.y*4194240u;
+    if(slot>=RayInstanceCount||slot>=param0)return;
+    RWByteAddressBuffer rays=ResourceDescriptorHeap[RayDescriptors];
+    RWByteAddressBuffer output=ResourceDescriptorHeap[passIndex];
+    RWByteAddressBuffer op=ResourceDescriptorHeap[param1];
+    const uint offset=slot*64u;
+    const uint4 oldTail=rays.Load4(offset+48u);
+    // Ordinary WRITE wins by construction, even if two shader PSOs compile
+    // the floating point transform with different contraction choices.
+    if((oldTail.y&0x80000000u)!=0u){
+        rays.Store(offset+52u,oldTail.y&0x7fffffffu);
+        return;
+    }
+    uint4 a,b,c,tail;bool page;
+    BuildRayDescriptor(slot,a,b,c,tail,page);
+    const bool sameBody=all(oldTail.xy==tail.xy)&&all(rays.Load4(offset)==a)&&
+        all(rays.Load4(offset+16u)==b)&&all(rays.Load4(offset+32u)==c);
+    const bool changed=!sameBody||any(oldTail.zw!=tail.zw);
+    const bool addressOnly=changed&&sameBody&&page&&(tail.x>>24u)!=0u&&any(oldTail.zw!=0u);
+    const bool write=changed&&!addressOnly;
+    // One atomic per wave and operation type. Front and back allocations
+    // cannot overlap: each slot contributes at most one record, 16 <= 104.
+    uint writeBase=0u,updateBase=0u;
+    const uint writeCount=WaveActiveCountBits(write),updateCount=WaveActiveCountBits(addressOnly);
+    const uint writeRank=WavePrefixCountBits(write),updateRank=WavePrefixCountBits(addressOnly);
+    if(WaveIsFirstLane()){
+        if(writeCount!=0u)op.InterlockedAdd(4u,writeCount,writeBase);
+        if(updateCount!=0u)op.InterlockedAdd(28u,updateCount,updateBase);
+    }
+    writeBase=WaveReadLaneFirst(writeBase);updateBase=WaveReadLaneFirst(updateBase);
+    if(write)PackPtlasWrite(output,(writeBase+writeRank)*104u,slot,a,b,c,tail);
+    else if(addressOnly){
+        const uint dst=op.Load(56u)-(updateBase+updateRank+1u)*16u;
+        output.Store4(dst,uint4(slot,tail.y&0xffffffu,tail.z,tail.w));
+    }
+    if(changed)StoreRayDescriptor(rays,slot,a,b,c,tail);
+}
+[numthreads(1,1,1)]
+void PtlasFinalizeMain(uint3 id:SV_DispatchThreadID){
+    RWByteAddressBuffer op=ResourceDescriptorHeap[param1];
+    const uint writes=op.Load(4u),updates=op.Load(28u);
+    op.Store(52u,writes+updates);op.Store(60u,writes);
+    if(updates!=0u){
+        const uint2 base=op.Load2(8u);
+        const uint offset=op.Load(56u)-updates*16u,lo=base.x+offset;
+        op.Store2(32u,uint2(lo,base.y+(lo<base.x?1u:0u)));
+        if(writes==0u){
+            op.Store4(0u,op.Load4(24u));op.Store2(16u,op.Load2(40u));
+        }
+    }
+    // One empty WRITE header for an unchanged publication: zero instances.
+    op.Store(48u,writes!=0u&&updates!=0u?2u:1u);
 }
 [numthreads(8,8,1)]
 void DepthMain(uint3 id:SV_DispatchThreadID){if(id.x>=Width||id.y>=Height||id.z>=ViewCount)return;RWTexture2DArray<float> output=ResourceDescriptorHeap[HiZUAV(0)];

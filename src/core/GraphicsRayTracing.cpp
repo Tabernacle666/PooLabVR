@@ -11,6 +11,12 @@ namespace OASIS {
         using PtlasUpdate=NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_OP_ARG_UPDATE_INSTANCE;
         static_assert(sizeof(PtlasUpdate)==16);
         static_assert(offsetof(PtlasUpdate,accelerationStructure)==8);
+        using PtlasOp=NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_OP;
+        static_assert(sizeof(PtlasOp)==24);
+        static_assert(offsetof(PtlasOp,count)==4);
+        static_assert(offsetof(PtlasOp,data)==8);
+        static_assert(NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_OP_WRITE_INSTANCE==0);
+        static_assert(NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_OP_UPDATE_INSTANCE==1);
         NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_INDIRECT_INPUTS PtlasInputs(uint32_t capacity){
             NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_INDIRECT_INPUTS input{};
             input.flags=NVAPI_D3D12_RAYTRACING_PARTITIONED_TLAS_FLAG_FAST_TRACE;
@@ -292,26 +298,14 @@ namespace OASIS {
             return lease->second.first+index;
         };
         if(forestChanged&&!f.forestRayReset){
-            // The scene registry owns identity, the GPU owns the variant.
-            // Include removed routes so their native BLAS is restored.
-            const auto dirty=[&](const auto& snapshot){
-                if(!snapshot||!snapshot->identities)return;
-                for(const auto& route:*snapshot->identities){
-                    ++forestStatus.traceForestRayCompared;
-                    auto slot=residentSlot(route);
-                    if(!(route[2]&Mg2ResidentKeyBit)&&route[0]<staticCount)
-                        slot=firstStatic+route[0];
-                    if(slot!=Invalid)addForestDirty(slot,partitionedTlas&&f.tlasBuilt&&
-                        f.forestRaster&&f.forestTlas&&f.forestRaster->identities==f.forestTlas->identities);
-                }
-            };
-            dirty(f.forestRaster);
-            if(!f.forestRaster||!f.forestTlas||f.forestRaster->identities!=f.forestTlas->identities)
-                dirty(f.forestTlas);
+            // Each frame slot retains its actual prior descriptors and AS owner.
+            // A new MG2 publication is a GPU comparison, not a CPU route traversal.
+            result.forestDiff=true;
+            result.forestAddressesChanged=true;
         }
         if(forestChanged&&mg2Diagnostic&&f.forestRaster&&f.forestRaster->readback&&f.forestRaster->admissionOk){
             const auto& g=*f.forestRaster;
-            for(uint32_t row=0;row<g.rows;++row){
+            for(uint32_t row=0;row<std::min(g.rows,64u);++row){
                 const auto slot=residentSlot(g.identities->at(row));
                 if(slot==Invalid)continue;
                 result.forestProofSlot=slot;
@@ -455,6 +449,10 @@ namespace OASIS {
             dirty.resize(written);
         };
         auto& dirty=result.cpuDirty;
+        // Standard DXR has no sparse top-level instance operation. One GPU
+        // range updates its descriptors; never reintroduce the registry walk.
+        if(result.forestDiff&&!partitionedTlas&&f.rayInstanceCount)
+            dirty.push_back({0u,f.rayInstanceCount});
         merge(dirty);
         if(!f.tlasBuilt&&f.rayInstanceCount){
             dirty={{0u,f.rayInstanceCount}};result.blasDirty.clear();
@@ -493,7 +491,7 @@ namespace OASIS {
             }
             forestStatus.tracePtlasDirtyPartitions=count;
         }
-        result.dirty=!result.cpuDirty.empty()||!result.blasDirty.empty()||
+        result.dirty=result.forestDiff||!result.cpuDirty.empty()||!result.blasDirty.empty()||
             (!partitionedTlas&&rayScene.GeometryDirty(frameSlot));
         return result;
     }

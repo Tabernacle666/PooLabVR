@@ -424,7 +424,7 @@ std::vector<GpuStream*> streams;RenderScene visualFrame{};RenderContributions co
         uint32_t forestProofSlot{Invalid};
         ID3D12Resource* forestProofAddressBuffer{};
         UINT64 forestProofAddressOffset{};
-        bool dirty{},forestAddressesChanged{};
+        bool dirty{},forestAddressesChanged{},forestDiff{};
     };
     // Suballocated resident instance storage. A page owns one descriptor;
     // retired spans are reusable only after all queues have completed.
@@ -612,7 +612,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     bool mg2Diagnostic{},forestRequestFailed{};
     Mg2RayBackend forestBuildBackend{};
     bool partitionedTlas{};
-    ComPtr<ID3D12PipelineState> ptlasPackPSO;
+    ComPtr<ID3D12PipelineState> ptlasPackPSO,ptlasResetPSO,ptlasDiffPSO,ptlasFinalizePSO;
     Mg2ClusterStatus forestStatus{};
     ComPtr<ID3D12QueryHeap> forestBuildQueries;
     UINT64 forestTimestampHz{};
@@ -991,8 +991,11 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         bool rayMapBuild{},rayMapCommitPending{};
         DescriptorHandle rayUAV,rayMapSRV,rayMapUAV,blasAddressesSRV,opaqueOrderSRV,residentWorkSRV;
         ComPtr<ID3D12Resource> blasAddresses,rayDescriptors,rayInstanceMap;
-        ComPtr<ID3D12Resource> ptlasWriteArgs;
-        DescriptorHandle ptlasWriteUAV;
+        ComPtr<ID3D12Resource> ptlasWriteArgs,ptlasGpuOps,ptlasGpuOpsReadback;
+        DescriptorHandle ptlasWriteUAV,ptlasGpuOpsUAV;
+        bool ptlasGpuCountsPending{};
+        uint64_t ptlasGpuPendingFrame{},ptlasGpuCountsFrame{};
+        uint32_t ptlasGpuWrites{},ptlasGpuUpdates{};
         uint32_t ptlasCapacity{},rayInstanceCapacity{};
         bool tlasPartitioned{};
         ComPtr<ID3D12Resource> worldInstances,publishedInstances,instanceRanges,streamControl,clusters,clusterIndices,clusterGroupCounts,clusterGroupOffsets,clusterDirectionalIndices,clusterDirectionalCount,clusterBounds,tlas,scratch,dynamicVertices,dynamicScratch,hotBounds,hotMeshes;
