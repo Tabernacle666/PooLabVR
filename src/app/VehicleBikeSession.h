@@ -52,10 +52,29 @@ class BikeSession final : private XL::RigSink {
     struct LampPart {RenderObject object;std::array<uint32_t,LampSteps+1> material{};unsigned channel{};bool frontLens{};};
     std::vector<LampPart> lampParts_;
     uint32_t tailNode_{Invalid};
-    int64_t previousTime_{};
+    int64_t previousTime_{}, parkedAudioTime_{};
     unsigned ticks_{};
     double remainder_{};
 
+    // Keep the manual drivetrain safely in neutral while auditioning off-seat.
+    void ParkForAudio() {
+        if(!bike_.engineRunning)rider_.ResetSeat();
+        bike_.Park();bike_.gear=Gear::Neutral;stalled_=false;
+        demand_={};demand_.gear=Gear::Neutral;
+        throttle_={};shift_={};remainder_=0.;parkedAudioTime_=0;
+    }
+    void TickParkedAudio(const FrameInput& frame) {
+        const auto now=frame.targetDisplayTime;
+        const double dt=parkedAudioTime_?std::clamp(double(now-parkedAudioTime_)*1.e-9,0.,.1):0.;
+        parkedAudioTime_=now;
+        if(!bike_.engineRunning)return;
+        remainder_+=dt;
+        while(remainder_>=BikeDynamics::Tick){
+            remainder_-=BikeDynamics::Tick;
+            bike_.Step(demand_,ground_.x-ground_.w+1.5,ground_.x+ground_.w-1.5,
+                       ground_.y-ground_.w+1.5,ground_.y+ground_.w-1.5);
+        }
+    }
     uint32_t Find(std::string_view name) const {
         const auto found = index_.find(name);
         if (found == index_.end()) Fail("XL500R rig node missing");
@@ -173,6 +192,7 @@ class BikeSession final : private XL::RigSink {
         const double dt = active && previousTime_ ?
             std::clamp(double(frame.targetDisplayTime-previousTime_)*1.e-9,0.,.1) : 0.;
         previousTime_ = active ? frame.targetDisplayTime : 0;
+        parkedAudioTime_=0;
         const bool recenter = !demo_ && frame.Pressed(actions.recenter);
         camera_.UpdateAnchor(raw,recenter);
 
@@ -198,7 +218,7 @@ class BikeSession final : private XL::RigSink {
             if (wasMounted != rider_.Occupied()) {
                 if (!rider_.Occupied()) {
                     camera_.Park(float(bike_.x),float(bike_.z),float(bike_.yaw));
-                    bike_.Park();remainder_=0.;stalled_=false;
+                    ParkForAudio();
                 }
                 if (raw) camera_.Anchor(*raw);
             }
@@ -306,11 +326,8 @@ public:
     }
 
     void LeaveSeat() {
-        rider_={};
-        bike_.SetEngine(false);
-        bike_.Park();stalled_=false;
-        demand_={};
-        demand_.gear=bike_.gear;
+        rider_.ReleaseSeatForAudio();
+        ParkForAudio();
         Apply({},0.,0.,bike_.gear);
     }
     float SeatTravel() const {return demo_?1.f:rider_.Travel();}
@@ -322,7 +339,7 @@ public:
     void ToggleHandLamp(){}
     void UpdateHandLamp(const PoseActionState&,FXMMATRIX){}
     XMFLOAT3 SeatPosition()const{return TransformPoint({0.f,1.51f,-.24f},Root());}
-    void IdleInteraction(const FrameInput& frame){const auto& a=StandardVrActions();rider_.Update(frame.focused,false,frame.Analog(a.grab,0),frame.Analog(a.grab,1),false,frame.targetDisplayTime);previousTime_=0;}
+    void IdleInteraction(const FrameInput& frame){const auto& a=StandardVrActions();rider_.Update(frame.focused,false,frame.Analog(a.grab,0),frame.Analog(a.grab,1),false,frame.targetDisplayTime);previousTime_=0;TickParkedAudio(frame);}
     void BindTuning(const BigRedTuning& t){bike_.settings=&t;}
     BigRedTelemetry Telemetry()const{return {float(bike_.Rpm()),int(bike_.gear),bike_.engineRunning,float(bike_.speed),float(bike_.pitch),float(demand_.clutch),float(std::max(demand_.frontBrake,demand_.rearBrake)),headlampOn_,rider_.Seated(),bike_.missed>0.};}
     void Relocate(float x,float z) {
@@ -333,7 +350,7 @@ public:
     void Tick(FrameInput& frame,const Pose* raw,XMFLOAT4X4& transform,const XMFLOAT4X4* walking) {
         Frame(frame,raw,transform,walking);
     }
-    bool Ignition() const {return demo_ || rider_.Seated();}
+    bool Ignition() const {return demo_ || rider_.Seated() || bike_.engineRunning;}
     void AppendPilotLamps(RenderScene& scene) const {
         neutralLamp_.Append(scene,Ignition() && bike_.gear==Gear::Neutral);
         blueLamp_.Append(scene,Ignition() && (demo_||headlampOn_));

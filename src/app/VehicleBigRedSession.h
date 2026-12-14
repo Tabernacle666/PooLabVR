@@ -52,10 +52,28 @@ class BigRedSession final : private ATC::RigSink {
     std::vector<LampPart> lampParts_;
     uint32_t lowFilament_{Invalid}, highFilament_{Invalid},tailLow_{Invalid},tailHigh_{Invalid};
     bool demo_,running_{},headlampOn_{};
-    int64_t previousTime_{};
+    int64_t previousTime_{}, parkedAudioTime_{};
     unsigned ticks_{};
     double accumulated_{};
 
+    // Park in neutral for an unattended, physically running audio source.
+    void ParkForAudio() {
+        vehicle_.speed=0.;vehicle_.gear=AtcGear::Neutral;
+        command_={};command_.gear=AtcGear::Neutral;
+        throttle_={};shift_={};accumulated_=0.;parkedAudioTime_=0;
+    }
+    void TickParkedAudio(const FrameInput& frame) {
+        const auto now=frame.targetDisplayTime;
+        const double dt=parkedAudioTime_?std::clamp(double(now-parkedAudioTime_)*1.e-9,0.,.1):0.;
+        parkedAudioTime_=now;
+        if(!vehicle_.engineRunning)return;
+        accumulated_+=dt;
+        const double edge=terrain_.w-1.5;
+        while(accumulated_>=AtcDynamics::Tick){
+            accumulated_-=AtcDynamics::Tick;
+            vehicle_.Step(command_,terrain_.x-edge,terrain_.x+edge,terrain_.y-edge,terrain_.y+edge);
+        }
+    }
     uint32_t Node(std::string_view name) const {
         const auto it=names_.find(name);
         if(it==names_.end())Fail("ATC250ES rig node missing");
@@ -200,6 +218,7 @@ class BigRedSession final : private ATC::RigSink {
         const double dt=active&&previousTime_?
             std::clamp(double(frame.targetDisplayTime-previousTime_)*1.e-9,0.,.1):0.;
         previousTime_=active?frame.targetDisplayTime:0;
+        parkedAudioTime_=0;
         const bool recenter=!demo_&&frame.Pressed(actions.recenter);
         camera_.UpdateAnchor(raw,recenter);
 
@@ -220,8 +239,7 @@ class BigRedSession final : private ATC::RigSink {
             if(wasMounted!=rider_.Occupied()){
                 if(!rider_.Occupied()){
                     camera_.Park(float(vehicle_.x),float(vehicle_.z),float(vehicle_.yaw));
-                    vehicle_.speed=0.;
-                    accumulated_=0.;
+                    ParkForAudio();
                 }
                 if(raw)camera_.Anchor(*raw);
             }
@@ -324,11 +342,8 @@ public:
     void BindTuning(const BigRedTuning& tune){vehicle_.settings=&tune;}
     BigRedTelemetry Telemetry()const{return {float(vehicle_.Rpm()),int(vehicle_.gear),vehicle_.engineRunning,float(vehicle_.speed),0.f,0.f,float(std::max(command_.front,command_.rear)),headlampOn_,rider_.Seated(),false};}
     void LeaveSeat() {
-        rider_={};
-        vehicle_.SetEngine(false);
-        vehicle_.speed=0.;
-        command_={};
-        command_.gear=vehicle_.gear;
+        rider_.ReleaseSeatForAudio();
+        ParkForAudio();
         if(handLamp_)headlampOn_=true;
         handLamp_=false;aimLamp_.reset();
         Apply({},0.,0.,vehicle_.gear);
@@ -336,13 +351,14 @@ public:
     float SeatTravel() const {return demo_?1.f:rider_.Travel();}
     bool Mounted() const {return rider_.Occupied();}
     bool Seated() const {return rider_.Seated();}
-    bool Running() const {return rider_.Running();}
+    bool Running() const {return vehicle_.engineRunning;}
     bool HandLampActive() const {return handLamp_;}
     XMFLOAT3 SeatPosition() const {return TransformPoint({0.f,1.32f,-.26f},Contact().Rotation(float(vehicle_.yaw))*XMMatrixTranslation(float(vehicle_.x),Contact().height,float(vehicle_.z)));}
     void IdleInteraction(const FrameInput& frame){
         const auto& a=StandardVrActions();
         rider_.Update(frame.focused,false,frame.Analog(a.grab,0),frame.Analog(a.grab,1),false,frame.targetDisplayTime);
         previousTime_=0;
+        TickParkedAudio(frame);
     }
     void Relocate(float x,float z,float yaw=0.f) {
         vehicle_.x=x; vehicle_.z=z;vehicle_.yaw=yaw;
@@ -352,7 +368,7 @@ public:
     void Tick(FrameInput& frame,const Pose* raw,XMFLOAT4X4& transform,const XMFLOAT4X4* walking) {
         Frame(frame,raw,transform,walking);
     }
-    bool Ignition() const {return demo_||rider_.Seated();}
+    bool Ignition() const {return demo_||rider_.Seated()||vehicle_.engineRunning;}
     void AppendPilotLamps(RenderScene& scene) const {
         neutralLamp_.Append(scene,Ignition()&&vehicle_.gear==AtcGear::Neutral);
         reverseLamp_.Append(scene,Ignition()&&vehicle_.gear==AtcGear::Reverse);

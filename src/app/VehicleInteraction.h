@@ -15,6 +15,8 @@ public:
     static constexpr int64_t ExitNs=int64_t(ExitDefaultMs)*1'000'000ll;
     static constexpr float ApproachMeters=1.8f;
     void ResetSeat() noexcept {Clear();}
+    // Audio branch audition policy: release ownership without cutting ignition.
+    void ReleaseSeatForAudio() noexcept {const bool engine=running_;Clear();running_=engine;}
     bool Occupied() const noexcept {return occupied_;}
     bool Seated() const noexcept {return seated_;}
     bool Running() const noexcept {return running_;}
@@ -29,7 +31,7 @@ public:
             occupied_=true;boarded=true;buttonArmed_=!b;
         }
         if(!seated_){
-            if(grip<.035f){Clear();return Event::Cancel;}
+            if(grip<.035f){ReleaseSeatForAudio();return Event::Cancel;}
             travel_=std::clamp(grip,0.f,1.f);
             if(grip>=.94f){seated_=true;travel_=1.f;}
             if(boarded)return Event::Board;
@@ -38,7 +40,7 @@ public:
         if(b){
             if(buttonArmed_){
                 if(!bSince_)bSince_=now;
-                if(now-bSince_>=ExitHoldNs()){Clear();return Event::Leave;}
+                if(now-bSince_>=ExitHoldNs()){ReleaseSeatForAudio();return Event::Leave;}
             }
         }else{
             const bool shortPress=buttonArmed_&&bSince_!=0;
