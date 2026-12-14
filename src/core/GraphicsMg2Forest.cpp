@@ -1582,7 +1582,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
             for(uint32_t col=0;col<4;++col)
                 cameraChanged|=selection.vp[eye].m[row][col]!=xr.vp[eye].m[row][col];
     }
-    const float errorPixels=atmosphere.mg2PixelError>=1.55f?2.f:1.1f;
+    const float errorPixels=atmosphere.mg2PixelError;
     const bool demandChanged=!selection.requestedAt||forestRefreshSelection||sceneChanged||
         cameraChanged||selection.backend!=forestBuildBackend||selection.errorPixels!=errorPixels;
     // DXGI availability is a retry/eviction hint, not an admission test.

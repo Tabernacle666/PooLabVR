@@ -4,8 +4,8 @@
 namespace OASIS::Forest {
 inline constexpr uint32_t ModelSlots=32; // trees, understory and shared grass foot recipes
 struct Bounds {float lo[4]{},hi[4]{};};
-struct Partition {float lo[4],hi[4];uint32_t range[4]{},demand[ModelSlots]{},state[4]{};};
-static_assert(sizeof(Partition)==192);
+struct Partition {float lo[4],hi[4];uint32_t range[4]{},demand[ModelSlots]{},state[4]{};float classifiedEyes[2][4]{};};
+static_assert(sizeof(Partition)==224);
 struct PartitionedPopulation {
     std::vector<Instance> instances;
     std::vector<Partition> partitions;

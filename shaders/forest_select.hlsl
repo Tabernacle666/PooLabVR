@@ -9,7 +9,7 @@ struct Node {float4 sphere;float error;uint group,firstChild,escape;};
 static const uint ModelSlots=32;
 static const uint TreeModels=8;
 static const uint GrassModel=14;
-struct Partition {float4 lo,hi;uint4 range;uint demand[ModelSlots];uint4 state;};
+struct Partition {float4 lo,hi;uint4 range;uint demand[ModelSlots];uint4 state;float4 classifiedEyes[2];};
 cbuffer ForestFrame : register(b0){
     row_major float4x4 vp[2];
     float4 eyes[2]; // world xyz, projection scale in pixels
@@ -70,11 +70,21 @@ void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
     }
     bool entered=(visible&~p.range.w)!=0;
     bool aged=ptlas.w-p.range.z>=64;
+    // Compare against the last classification, so many small steps accumulate.
+    // Eye positions must be relative to the partition, not the moving XR origin.
+    bool moved=false;
+    [unroll] for(uint k=0;k<2;++k){
+        float4 last=p.classifiedEyes[k];
+        float3 delta=(eyes[k].xyz-renderCenters[id])-last.xyz;
+        moved=moved||eyes[k].w!=last.w||length(delta)>=asfloat(p.state.w);
+    }
     partitions[id].range.w=visible;
-    if(params.w==0&&p.state.x==0&&!aged&&!crossing&&!entered)return;
+    if(params.w==0&&p.state.x==0&&!moved&&!aged&&!crossing&&!entered)return;
     partitions[id].range.z=ptlas.w;
     [unroll] for(uint m=0;m<ModelSlots;++m)partitions[id].demand[m]=0;
-    partitions[id].state=0;
+    partitions[id].state=uint4(0,0,0,asuint(3.0e38f));
+    [unroll] for(uint j=0;j<2;++j)
+        partitions[id].classifiedEyes[j]=float4(eyes[j].xyz-renderCenters[id],eyes[j].w);
     uint blocks=(p.range.y+255u)/256u,first;
     InterlockedAdd(dispatchArgs[0],blocks*2u,first);first/=2u;
     for(uint i=0;i<blocks;++i){
@@ -94,7 +104,20 @@ void ForestDispatchShape(){
     dispatchArgs[2]=1u;
 }
 groupshared uint localDemand[ModelSlots];
-groupshared uint localRefs,localUnstable;
+groupshared uint localRefs,localUnstable,localMargin;
+// Distance to a sphere is 1-Lipschitz. Until either eye moves by this
+// margin the stereo decision cannot change, even while approaching obliquely.
+bool CutFits(float error,float scale,float2 distances,float modelScale){
+    bool fits=error*scale<=params.x;
+    if(error>0.0){
+        float2 slack=distances-(error*modelScale/params.x)*float2(eyes[0].w,eyes[1].w);
+        float margin=abs(min(slack.x,slack.y));
+        // Allow for float rounding in the two equivalent projections.
+        float tolerance=1.0e-6*max(1.0,max(distances.x,distances.y));
+        InterlockedMin(localMargin,asuint(max(0.0,margin-tolerance)));
+    }
+    return fits;
+}
 bool Refine(Instance i,float4 sphere,float error){
     if(error>=3.0e38)return true;
     float4 w=worldSphere(i,sphere);float e=error*maxScale(i);
@@ -151,8 +174,9 @@ void ClassifyBlas(uint id,Instance i){
     uint affectedBase=Invalid;float poseEnvelope=0.0;
     if(edited){affectedBase=(state.z-1u)*asuint(flora.x);poseEnvelope=asfloat(grassAffected[affectedBase]);sphere.w+=poseEnvelope;}
     float4 w=worldSphere(i,sphere);
-    float p0=eyes[0].w/max(length(w.xyz-eyes[0].xyz)-w.w,.04);
-    float p1=eyes[1].w/max(length(w.xyz-eyes[1].xyz)-w.w,.04);
+    float2 distances=max(float2(length(w.xyz-eyes[0].xyz),length(w.xyz-eyes[1].xyz))-w.w,.04);
+    float p0=eyes[0].w/distances.x;
+    float p1=eyes[1].w/distances.y;
     float scale=max(p0,p1)*maxScale(i);
     uint chosen=range.x,desired=range.x+range.y-1,offset=counts.w*2;
     if(model==GrassModel){
@@ -162,7 +186,7 @@ void ClassifyBlas(uint id,Instance i){
             for(uint v=range.x;v<range.x+range.y;++v){
                 float e=asfloat(blasCache[offset+v].x);
                 if(e>0.0)e+=2.0*poseEnvelope;
-                if(e*scale<=params.x){desired=v;break;}
+                if(CutFits(e,scale,distances,maxScale(i))){desired=v;break;}
             }
             if(desired==range.x+range.y-1&&range.z!=Invalid){
                 desired=range.z;
@@ -181,7 +205,7 @@ void ClassifyBlas(uint id,Instance i){
     for(uint v=range.x;v<range.x+range.y;++v){
         uint4 variant=blasCache[offset+v];
         if(variant.y!=0)chosen=v;
-        if(asfloat(variant.x)*scale<=params.x){desired=v;break;}
+        if(CutFits(asfloat(variant.x),scale,distances,maxScale(i))){desired=v;break;}
     }
     bool merged=desired==range.x+range.y-1&&range.z!=Invalid;
     if(merged){
@@ -201,7 +225,7 @@ void ForestSelect(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     const uint flatGroup=group.x+65528u*group.y;
     if(flatGroup>=dispatchShape[3])return;
     if(lane<ModelSlots)localDemand[lane]=0;
-    if(lane==0){localRefs=0;localUnstable=0;}
+    if(lane==0){localRefs=0;localUnstable=0;localMargin=asuint(3.0e38f);}
     GroupMemoryBarrierWithGroupSync();
     uint4 b=activeBlocks[flatGroup/2u];
     uint offset=(flatGroup%2u)*128u+lane;
@@ -210,6 +234,7 @@ void ForestSelect(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     uint partitionId=b.z;
     if(lane<counts.w&&localDemand[lane]!=0)InterlockedMax(partitions[partitionId].demand[lane],localDemand[lane]);
     if(lane==0){
+        InterlockedMin(partitions[partitionId].state.w,localMargin);
         InterlockedAdd(partitions[partitionId].state.x,localUnstable);
         uint previous;InterlockedAdd(partitions[partitionId].state.y,localRefs,previous);
         if(previous>0xffffffffu-localRefs)InterlockedOr(partitions[partitionId].state.z,1);

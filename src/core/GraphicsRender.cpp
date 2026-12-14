@@ -1091,7 +1091,7 @@ float Halton(uint32_t index,uint32_t base){
             }
             continentalRay.dimensions[0]=renderWidth;continentalRay.dimensions[1]=renderHeight;
             continentalRay.dimensions[2]=xr.viewCount;continentalRay.dimensions[3]=uint32_t(frameNumber+1);
-            continentalRay.params[0]=2.f;continentalRay.params[2]=xr.input.SceneFarZ();
+            continentalRay.params[0]=atmosphere.mg2PixelError;continentalRay.params[2]=xr.input.SceneFarZ();
             continentalRay.params[3]=xr.input.SceneNearZ();
             continentalRay.flora[0]=atmosphere.fernReach;continentalRay.flora[1]=atmosphere.fruitReach;
             continentalRay.flora[2]=atmosphere.fernDensity;continentalRay.flora[3]=atmosphere.fruitDensity;
