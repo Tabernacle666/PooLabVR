@@ -34,13 +34,25 @@ struct PlantView {
     }
 
     double envelope{},limb{};
-    bool SameProjection(const PlantView& b)const{
-        if(envelope!=b.envelope||limb!=b.limb)return false;
+    PlantView Reserve(double margin)const{
+        auto out=*this;
+        out.limb+=margin;
+        for(auto& eye:out.planes)for(auto& plane:eye)plane.offset+=margin*plane.extent;
+        return out;
+    }
+    // A candidate in the new view lies at most one box half-diagonal beyond
+    // its limb. Bound the plane change there, including eye translation,
+    // rotation, projection jitter and the box support term.
+    bool Covers(const PlantView& next,WorldPoint delta,double half)const{
+        if(limb<next.limb+delta.Length())return false;
+        const double distance=next.limb+std::sqrt(3.)*half;
         for(int e=0;e<2;++e)for(int i=0;i<6;++i){
             const auto& a=planes[e][i];
-            const auto& other=b.planes[e][i];
-            if(a.offset!=other.offset||a.normal.x!=other.normal.x||
-               a.normal.y!=other.normal.y||a.normal.z!=other.normal.z)return false;
+            const auto& b=next.planes[e][i];
+            const double shift=a.normal.x*delta.x+a.normal.y*delta.y+a.normal.z*delta.z;
+            const double slack=a.offset-b.offset+shift+
+                (half+envelope)*a.extent-(half+next.envelope)*b.extent;
+            if(slack<distance*(a.normal-b.normal).Length())return false;
         }
         return true;
     }

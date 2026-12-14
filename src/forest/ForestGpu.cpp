@@ -856,7 +856,7 @@ void GpuForest::AdvancePages(Publication& pub,WorldPoint player,const ForestRayF
         buffer=Buffer(device_,bytes,state,D3D12_HEAP_TYPE_DEFAULT,writable);
     };
     const uint64_t n=population_.instances.size();
-    pub.previousOverrides=grassOverrides_;
+    pub.previousInstances=instances_;pub.previousPartitions=partitions_;pub.previousOverrides=grassOverrides_;
     replace(instances_,n*sizeof(Instance),Dst,false);
     replace(partitions_,population_.partitions.size()*sizeof(Partition),Dst);
     replace(grassOverrides_,n*16,Dst);replace(grassDemand_,n*4,Uav);
@@ -871,31 +871,39 @@ void GpuForest::PublishPages(ID3D12GraphicsCommandList4* l,Publication& pub){
     auto& changed=population_.changed;
     if(changed.empty())return;
     const bool grown=bool(pub.previousOverrides);
+    constexpr uint64_t count=PartitionedPopulation::BlockSize;
+    uint32_t retained=population_.blocks;
     if(grown){
-        Copy(device_,l,pub,instances_.Get(),0,population_.instances.data(),population_.instances.size()*sizeof(Instance));
-        Copy(device_,l,pub,partitions_.Get(),0,population_.partitions.data(),population_.partitions.size()*sizeof(Partition));
-        auto* old=pub.previousOverrides.Get();
-        State(l,old,Uav,Src);
-        const auto bytes=old->GetDesc().Width;
-        l->CopyBufferRegion(grassOverrides_.Get(),0,old,0,bytes);
-        Copy(device_,l,pub,grassOverrides_.Get(),bytes,nullptr,size_t(grassOverrides_->GetDesc().Width-bytes));
+        // Preserve the existing prefix on the direct queue. CPU uploads
+        // contain only the new suffix (including spare disabled slots)
+        // and changes within the prefix. Both sources live to the fence.
+        const auto extend=[&](ID3D12Resource* old,ID3D12Resource* next,
+                              D3D12_RESOURCE_STATES state,const auto* data,uint64_t stride){
+            State(l,old,state,Src);
+            const uint64_t bytes=retained*stride;
+            l->CopyBufferRegion(next,0,old,0,bytes);
+            const auto tail=size_t(next->GetDesc().Width-bytes);
+            Copy(device_,l,pub,next,bytes,data?data+bytes/sizeof(*data):nullptr,tail);
+        };
+        retained=uint32_t(pub.previousPartitions->GetDesc().Width/sizeof(Partition));
+        extend(pub.previousInstances.Get(),instances_.Get(),Read,population_.instances.data(),count*sizeof(Instance));
+        extend(pub.previousPartitions.Get(),partitions_.Get(),Uav,population_.partitions.data(),sizeof(Partition));
+        extend(pub.previousOverrides.Get(),grassOverrides_.Get(),Uav,static_cast<const uint8_t*>(nullptr),count*16);
     }else{
         State(l,instances_.Get(),Read,Dst);State(l,partitions_.Get(),Uav,Dst);
         State(l,grassOverrides_.Get(),Uav,Dst);State(l,previous_.Get(),Uav,Dst);
     }
-    constexpr uint64_t count=PartitionedPopulation::BlockSize;
     auto zero=Upload(device_,nullptr,count*16);
     for(size_t j=0;j<changed.size();){
         const auto first=changed[j++];
         while(j<changed.size()&&changed[j]==changed[j-1]+1)++j;
-        const auto end=changed[j-1]+1;
+        if(first>=retained)break;
+        const auto end=std::min(retained,changed[j-1]+1u);
         const auto start=uint64_t(first)*count;
-        if(!grown){
-            Copy(device_,l,pub,instances_.Get(),start*sizeof(Instance),population_.instances.data()+start,
-                (end-first)*count*sizeof(Instance));
-            Copy(device_,l,pub,partitions_.Get(),uint64_t(first)*sizeof(Partition),population_.partitions.data()+first,
-                (end-first)*sizeof(Partition));
-        }
+        Copy(device_,l,pub,instances_.Get(),start*sizeof(Instance),population_.instances.data()+start,
+            (end-first)*count*sizeof(Instance));
+        Copy(device_,l,pub,partitions_.Get(),uint64_t(first)*sizeof(Partition),population_.partitions.data()+first,
+            (end-first)*sizeof(Partition));
         for(auto part=first;part<end;++part){
             const uint64_t offset=part*count;
             if(!grown)l->CopyBufferRegion(previous_.Get(),offset*8,zero.Get(),0,count*8);

@@ -10,7 +10,8 @@ using ShaderLoader=std::function<std::vector<std::byte>(const wchar_t*)>;
 // submission containing the new PTLAS and its consumers has completed.
 struct Publication {
     std::vector<ComPtr<ID3D12Resource>> uploads,retiredBlas,retiredGrass;
-    ComPtr<ID3D12Resource> renderCenters,traceTranslations,previousOverrides;
+    ComPtr<ID3D12Resource> renderCenters,traceTranslations;
+    ComPtr<ID3D12Resource> previousInstances,previousPartitions,previousOverrides;
     std::vector<uint32_t> retiredBlocks,retiredRows;
     uint32_t translationCount{};
     uint64_t writeSlots{};
