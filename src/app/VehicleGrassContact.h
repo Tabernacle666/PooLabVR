@@ -17,23 +17,28 @@ class VehicleGrassContact {
     template<class Hit> void Sweep(const TerritorialCatalog& territory,const VehicleLab::GrassWheel& a,
                                     const VehicleLab::GrassWheel& b,Hit&& hit){
         const auto domain=territory.Domain();const float r=b.halfWidth;
-        const double x0=std::min(a.center.x,b.center.x)-r,x1=std::max(a.center.x,b.center.x)+r;
-        const double z0=std::min(a.center.z,b.center.z)-r,z1=std::max(a.center.z,b.center.z)+r;
+        const auto& body=territory.Body();
+        const auto relative=[&](XMFLOAT3 p){return WorldPoint{p.x,p.y,p.z}-body.center;};
+        const int face=Forest::PlantStock::Face(relative(b.center));
+        const auto start=Forest::PlantStock::Local(relative(a.center),face)+body.center;
+        const auto end=Forest::PlantStock::Local(relative(b.center),face)+body.center;
+        const double x0=std::min(start.x,end.x)-r,x1=std::max(start.x,end.x)+r;
+        const double z0=std::min(start.z,end.z)-r,z1=std::max(start.z,end.z)+r;
         const auto axis=[](double p,double origin){return int(std::floor((p-origin)/TerritorialTileMeters));};
         for(int z=axis(z0,domain.front);z<=axis(z1,domain.front);++z)
             for(int x=axis(x0,domain.left);x<=axis(x1,domain.left);++x){
-                const uint32_t id=Forest::ContinentalGrassId(*population_,{x,z});
+                const uint32_t id=Forest::ContinentalGrassId(*population_,{x,z,face});
                 const auto* stand=Forest::FindContinentalInstance(*population_,id);
                 if(!stand||stand->species!=14u)continue;
-                const float c=std::cos(stand->yaw),s=std::sin(stand->yaw);
+                const auto pose=population_->OrientationOf(*stand);
+                const auto root=population_->Position(*stand);
                 const auto local=[&](XMFLOAT3 p){
-                    const float dx=p.x-stand->x,dz=p.z-stand->z;
-                    return Forest::Grass::Point{(c*dx-s*dz)/stand->scale,(s*dx+c*dz)/stand->scale};
+                    return Forest::Grass::OnStand(float(p.x-root.x),float(p.y-root.y),float(p.z-root.z),pose,stand->scale);
                 };
                 const auto address=population_->handles.Address(id).value();
                 auto& bits=states_[address];
                 const auto from=local(a.center),to=local(b.center);
-                const Forest::Grass::Point heading{c*b.heading.x-s*b.heading.z,s*b.heading.x+c*b.heading.z};
+                const auto heading=Forest::Grass::OnStand(b.heading.x,b.heading.y,b.heading.z,pose,1.f);
                 roots_.Sweep(from,to,r/stand->scale,bits,[&](unsigned tuft){
                     if(!hit(id,uint16_t(tuft),Forest::Grass::Direction(from,to,heading)))bits.reset(tuft);
                 });

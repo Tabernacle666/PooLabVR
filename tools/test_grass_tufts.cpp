@@ -3,6 +3,11 @@
 #include <cstdio>
 using namespace OASIS::Forest::Grass;
 int main(){
+    constexpr float rightAngle=1.57079632679f;
+    const auto wall=OnStand(.25f,-4.f,6.f,{0,0,-rightAngle},2);
+    assert(std::abs(wall.x-2.f)<1.e-5f&&std::abs(wall.z-3.f)<1.e-5f);
+    const auto tilted=OnStand(3.f,2.f,.25f,{rightAngle,rightAngle,0},1);
+    assert(std::abs(tilted.x-2.f)<1.e-5f&&std::abs(tilted.z-3.f)<1.e-5f);
     Roots roots;Crushed state;unsigned count=0;
     auto hit=[&](unsigned i){assert(state.test(i));++count;};
     roots.Sweep({0,-5},{0,5},.055f,state,hit);

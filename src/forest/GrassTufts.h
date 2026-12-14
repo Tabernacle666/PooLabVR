@@ -1,4 +1,5 @@
 #pragma once
+#include "ForestData.h"
 #include <algorithm>
 #include <array>
 #include <bitset>
@@ -16,6 +17,14 @@ namespace OASIS::Forest::Grass {
 inline constexpr unsigned TuftCount=9600u,BladesPerTuft=5u;
 inline constexpr float CellSize=10.f;
 struct Point {float x{},z{};};
+// Inverse of ForestRotation. Discard height only after undoing radial tilt.
+inline Point OnStand(float x,float y,float z,Orientation pose,float scale){
+    const float cr=std::cos(pose.roll),sr=std::sin(pose.roll);
+    const float u=cr*x+sr*y;
+    const float v=std::cos(pose.pitch)*z-std::sin(pose.pitch)*(cr*y-sr*x);
+    const float c=std::cos(pose.yaw),s=std::sin(pose.yaw);
+    return {(c*u-s*v)/scale,(s*u+c*v)/scale};
+}
 inline uint32_t Seed(unsigned i){return 0x47524153u^(i+1u)*0x9e3779b9u;}
 inline float Random(uint32_t n){
     n^=n>>16;n*=0x7feb352du;n^=n>>15;n*=0x846ca68bu;n^=n>>16;

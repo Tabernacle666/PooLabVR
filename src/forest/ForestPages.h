@@ -13,6 +13,8 @@ inline constexpr uint32_t TreeSlotsPerCell=10u,FernSlotsPerCell=2u,FruitSlotsPer
 struct PlantPage {
     int32_t x{},z{},width{},depth{};
     std::vector<Instance> plants;
+    GpuTileKey key{};
+    WorldPoint origin{}; // stored instances are offsets from this anchor
     std::span<const Instance> Range(uint32_t first,uint32_t count)const{
         const auto less=[](const Instance& i,uint32_t id){return i.id<id;};
         auto begin=std::lower_bound(plants.begin(),plants.end(),first,less);
@@ -28,6 +30,8 @@ template<class Candidates,class Valid,class Young>
 void PopulateTrees(PlantPage& page,Candidates candidates,Valid valid,Young young){
     struct Cell {
         std::array<Instance,TreeSlotsPerCell> plants;
+        // Compare unquantized recipe coordinates across page boundaries.
+        std::array<WorldPoint,TreeSlotsPerCell> roots;
         std::array<int8_t,TreeSlotsPerCell> accepted{};
         unsigned count{};
         bool ready{};
@@ -39,7 +43,10 @@ void PopulateTrees(PlantPage& page,Candidates candidates,Valid valid,Young young
         auto& c=u>=0&&u<page.width&&v>=0&&v<page.depth?
             cells[size_t(v)*page.width+u]:neighbours[{x,z}];
         if(!c.ready){
-            candidates(x,z,[&](Instance plant){c.plants.at(c.count++)=plant;});
+            candidates(x,z,[&](Instance plant,WorldPoint root){
+                c.roots.at(c.count)=root;
+                c.plants.at(c.count++)=plant;
+            });
             c.ready=true;
         }
         return c;
@@ -57,7 +64,8 @@ void PopulateTrees(PlantPage& page,Candidates candidates,Valid valid,Young young
                 const auto& other=previous.plants[k];
                 const bool otherYoung=young(other.species);
                 const float gap=juvenile&&otherYoung?.48f:juvenile||otherYoung?.85f:2.2f;
-                if(std::hypot(plant.x-other.x,plant.z-other.z)<gap&&
+                const auto delta=cell.roots[ordinal]-previous.roots[k];
+                if(std::hypot(delta.x,delta.z)<gap&&
                     self(self,x+dx,z+dz,previous,k)){
                     state=-1;return false;
                 }

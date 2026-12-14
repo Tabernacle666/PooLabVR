@@ -75,7 +75,7 @@ template<class Models> inline void PartitionedPopulation::Add(const PlantPage& p
             Validate(!freeBlocks.empty(),"DXR InstanceID capacity");
             auto id=freeBlocks.back();freeBlocks.pop_back();
             parts.push_back(id);changed.push_back(id);
-            centers[id]=GpuTileKey::At({plant.x,plant.y,plant.z},100.).Center(100.);
+            centers[id]=page.origin;
             auto& part=partitions[id];
             for(int d=0;d<3;++d){part.lo[d]=1e30f;part.hi[d]=-1e30f;}
             part.state[0]=1;
@@ -84,8 +84,6 @@ template<class Models> inline void PartitionedPopulation::Add(const PlantPage& p
         // range.z is the CPU live count. The GPU owns its last-visit serial.
         auto& i=instances[p.range[0]+p.range[2]++];
         i=plant;i.partition=parts.back();
-        const auto local=RelativeTo({i.x,i.y,i.z},centers[i.partition]);
-        i.x=local.x;i.y=local.y;i.z=local.z;
         const auto& b=models[i.species].bounds;
         const float vertical=i.species==14u?GrassHeight(i.attribute):i.scale;
         Validate(std::isfinite(vertical)&&vertical>0.f,"forest vertical scale");

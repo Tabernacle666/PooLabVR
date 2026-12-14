@@ -1,5 +1,6 @@
 #pragma once
 #include "WorldRegistry.h"
+#include "../forest/PlantStock.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -20,7 +21,7 @@ public:
     static constexpr uint64_t CellCount=uint64_t(CellsPerSide)*CellsPerSide;
     static constexpr uint64_t PageCount=uint64_t(PagesPerSide)*PagesPerSide;
     static_assert(CellsPerSide%PageCells==0);
-    struct Cell {int32_t x{},z{};bool operator==(const Cell&)const=default;};
+    struct Cell {int32_t x{},z{},face{};bool operator==(const Cell&)const=default;};
     struct Page {
         int32_t x{},z{};
         bool operator==(const Page&)const=default;
@@ -82,12 +83,16 @@ public:
         return {first.left,first.front,first.left+PageCells*TerritorialTileMeters,
                 first.front+PageCells*TerritorialTileMeters};
     }
-    std::optional<Cell> Locate(double x,double z,bool extended=false)const noexcept{
-        if(extended&&ready_&&std::isfinite(x)&&std::isfinite(z)&&
-           std::isfinite(planet_.TangentHeight(x,z))){
-            return Cell{int32_t(std::floor((x-left_)/TerritorialTileMeters)),
-                        int32_t(std::floor((z-front_)/TerritorialTileMeters))};
-        }
+    std::optional<Cell> LocatePlant(XMFLOAT3 position,bool extended)const noexcept{
+        if(!extended)return Locate(position.x,position.z);
+        const auto delta=WorldPoint{position.x,position.y,position.z}-planet_.center;
+        const auto face=Forest::PlantStock::Face(delta);
+        const auto p=Forest::PlantStock::Local(delta,face)+planet_.center;
+        if(!ready_||!std::isfinite(planet_.TangentHeight(p.x,p.z)))return {};
+        return Cell{int32_t(std::floor((p.x-left_)/TerritorialTileMeters)),
+                    int32_t(std::floor((p.z-front_)/TerritorialTileMeters)),face};
+    }
+    std::optional<Cell> Locate(double x,double z)const noexcept{
         if(!ready_||!std::isfinite(x)||!std::isfinite(z)||
            x<left_||z<front_||x>=left_+Side||z>=front_+Side)return std::nullopt;
         const Cell c{int32_t(std::floor((x-left_)/TerritorialTileMeters)),
@@ -124,9 +129,20 @@ public:
         return TerritorialIdentity(producer,c.x,c.z,sub);
     }
     static uint32_t Seed(Cell c,uint32_t salt)noexcept{
-        uint32_t n=uint32_t(c.x)*0x9e3779b9u^uint32_t(c.z)*0x85ebca6bu^salt;
+        uint32_t n=uint32_t(c.x)*0x9e3779b9u^uint32_t(c.z)*0x85ebca6bu^salt^(uint32_t(c.face)*0x27d4eb2du);
         n^=n>>16;n*=0x7feb352du;n^=n>>15;n*=0x846ca68bu;n^=n>>16;
         return n;
+    }
+    WorldPoint PlantPosition(Cell c,uint32_t salt)const noexcept{
+        if(!c.face&&Valid(c)){
+            const auto p=Position(c,salt);
+            return {p.x,p.y,p.z};
+        }
+        const auto r=Bounds(c);
+        const auto unit=[](uint32_t n){return (double(n&0x00ffffffu)+.5)/16777216.;};
+        const double x=r.left+TerritorialTileMeters*unit(Seed(c,salt^0x11u));
+        const double z=r.front+TerritorialTileMeters*unit(Seed(c,salt^0x22u));
+        return {x,planet_.TangentHeight(x,z),z};
     }
     XMFLOAT3 Position(Cell c,uint32_t salt)const noexcept{
         const auto r=Bounds(c);
@@ -140,7 +156,7 @@ public:
         };
         const auto x=interior(r.left,r.right,unit(Seed(c,salt^0x11u)));
         const auto z=interior(r.front,r.back,unit(Seed(c,salt^0x22u)));
-        return {x,Support(x,z),z};
+        return {x,c.face?float(planet_.TangentHeight(x,z)):Support(x,z),z};
     }
     template<class Fn> static void Visit(Page p,Fn&& fn){
         if(!Valid(p))Fail("TERR-02 invalid source page");

@@ -196,14 +196,14 @@ public:
     uint64_t Routes()const noexcept{return live_;}
     bool SpawnClear(const BuildingCampus& building,XMFLOAT3 site,float clearance,float height)const{
         const auto& cat=building.Territory();
-        const auto cell=cat.Locate(site.x,site.z,continental_!=nullptr);
+        const auto cell=cat.LocatePlant(site,continental_!=nullptr);
         if(!prepared_||!cell)return false;
         float maxRadius=0.f;
         if(!fruit_)for(const auto& tree:trees_)maxRadius=std::max(maxRadius,tree.radius*(continental_?1.15f:maximum_));
         if(fruit_)for(const auto& model:fruitSources_)maxRadius=std::max(maxRadius,model.boundRadius*(continental_?1.3334f:maximum_));
         const int reach=int(std::ceil((maxRadius+clearance)/float(TerritorialTileMeters)))+1;
         for(int z=-reach;z<=reach;++z)for(int x=-reach;x<=reach;++x){
-            const TerritorialCatalog::Cell c{cell->x+x,cell->z+z};
+            const TerritorialCatalog::Cell c{cell->x+x,cell->z+z,cell->face};
             if(!continental_&&!TerritorialCatalog::Valid(c))continue;
             if(fruit_){
                 if(continental_){
@@ -212,7 +212,8 @@ public:
                         const auto type=plant.species-continentalFruitBase_;
                         if(type>=3u)Fail("Continental fruit contact model");
                         const float full=fruitSources_[type].boundRadius*plant.scale;
-                        if(std::hypot(plant.x-site.x,plant.z-site.z)<clearance+full)return false;
+                        const auto point=continental_->Position(plant);
+                        if(std::hypot(point.x-site.x,point.z-site.z)<clearance+full)return false;
                     }
                     continue;
                 }
@@ -229,7 +230,8 @@ public:
                     const int bin=int(std::ceil(4.f*height/tree.scale));
                     const float lower=bin>=int(model.lowRadius.size())?model.radius*tree.scale:
                         (model.lowRadius[std::max(0,bin)]+.15f)*tree.scale;
-                    if(std::hypot(tree.x-site.x,tree.z-site.z)<clearance+lower)return false;
+                    const auto point=continental_->Position(tree);
+                    if(std::hypot(point.x-site.x,point.z-site.z)<clearance+lower)return false;
                 }
             }else for(unsigned ordinal=0;ordinal<(density_>1.f?2u:1u);++ordinal){
                 const auto tree=TreeAt(building,c,ordinal);
@@ -290,7 +292,8 @@ public:
             const auto plants=ContinentalPlants(c);
             if(ordinal>=plants.size())return {};
             const auto* plant=&plants[ordinal];
-            XMFLOAT3 pos{plant->x,plant->y,plant->z};
+            const auto point=continental_->Position(*plant);
+            XMFLOAT3 pos{float(point.x),float(point.y),float(point.z)};
             if(fruit_){
                 if(!Forest::ContinentalFruitVisible(*plant,density_))return {};
                 const auto type=plant->species-continentalFruitBase_;
@@ -563,11 +566,11 @@ public:
     std::array<std::optional<XMFLOAT3>,8> WeatherEmitters(const BuildingCampus& building,XMFLOAT3 viewer,float radius)const{
         std::array<std::optional<XMFLOAT3>,8> result{};
         std::array<float,8> score{};score.fill(1.e20f);
-        const auto cell=building.Territory().Locate(viewer.x,viewer.z,continentalReception_);
+        const auto cell=building.Territory().LocatePlant(viewer,continentalReception_);
         if(!cell)return result;
         const int reach=int(std::ceil(std::clamp(radius,3.f,112.f)/float(TerritorialTileMeters)))+1;
         for(int z=-reach;z<=reach;++z)for(int x=-reach;x<=reach;++x){
-            const TerritorialCatalog::Cell candidate{cell->x+x,cell->z+z};
+            const TerritorialCatalog::Cell candidate{cell->x+x,cell->z+z,cell->face};
             if(!continentalReception_&&!TerritorialCatalog::Valid(candidate))continue;
             const auto consider=[&](std::optional<XMFLOAT3> source){
                 if(!source)return;
@@ -599,7 +602,7 @@ public:
         const float height=head.y-input.forestGroundY;
         const double now=input.weatherTime;
         const auto sun=SkySunPosition(atmosphere_?atmosphere_->center:SpectacleCenter,input.skyTime,input.solarTime);
-        const auto cell=building.Territory().Locate(head.x,head.z,continentalReception_);
+        const auto cell=building.Territory().LocatePlant(head,continentalReception_);
         if(!atmosphere_||!input.forestExterior||height<0.f||height>Fireflies::MaxViewerHeight||sun.y>atmosphere_->center.y||
            !cell||!std::isfinite(now)){
             flyTracks_={};flyCell_.reset();flyTime_=flyContactTime_=-1.;flyViewerVelocity_={};return;
@@ -623,7 +626,7 @@ public:
                 if(Dot(delta,delta)<=100.f)flyContacts_.push_back(p);
             };
             for(int z=-1;z<=1;++z)for(int x=-1;x<=1;++x){
-                const TerritorialCatalog::Cell candidate{cell->x+x,cell->z+z};
+                const TerritorialCatalog::Cell candidate{cell->x+x,cell->z+z,cell->face};
                 if(!continentalReception_&&!TerritorialCatalog::Valid(candidate))continue;
                 broadleaf_.VisitFireflyContacts(world,building,candidate,collect);
                 fruit_.VisitFireflyContacts(world,building,candidate,collect);

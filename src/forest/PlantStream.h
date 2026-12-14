@@ -32,8 +32,8 @@ struct PlantStream {
     mutable Clock::time_point sample{};
     mutable double latency{};
 
-    static PlantPage Empty(GpuTileKey key){
-        return {int(key.x)*PageWidth,int(key.z)*PageWidth,PageWidth,PageWidth,{}};
+    WorldPoint Position(const Instance& plant)const{
+        return stock.Center(handles.Address(plant.id).value().page)+WorldPoint{plant.x,plant.y,plant.z};
     }
     void Published(Clock::time_point requested)const{
         if(requested!=Clock::time_point{})latency=std::chrono::duration<double>(Clock::now()-requested).count();
@@ -108,22 +108,19 @@ struct PlantStream {
         for(auto key:anticipated)if(!prepared.contains(key))missing.push_back(key);
         if(missing.empty())return admitted;
         const auto distance=[&](GpuTileKey k){
-            const double w=PageWidth*stock.step;
-            const double dx=stock.left+(double(k.x)+.5)*w-center.x;
-            const double dz=stock.front+(double(k.z)+.5)*w-center.z;
-            return dx*dx+dz*dz;
+            return PlanetSurface::Distance2(stock.Center(k)-center);
         };
         std::sort(missing.begin(),missing.begin()+immediate,[&](auto a,auto b){return distance(a)<distance(b);});
         batch=std::make_shared<Batch>();
         batch->requested=now;
         batch->needed.insert(missing.begin(),missing.end());
-        pending=std::async(std::launch::async,[recipe=prepare,keys=std::move(missing),state=batch]{
+        pending=std::async(std::launch::async,[grid=stock,recipe=prepare,keys=std::move(missing),state=batch]{
             for(auto key:keys){
                 {
                     std::lock_guard lock(state->mutex);
                     if(!state->needed.erase(key))continue;
                 }
-                auto page=Empty(key);recipe(page,1);
+                auto page=grid.Page(key);recipe(page,1);
                 std::lock_guard lock(state->mutex);
                 state->ready.emplace(key,std::move(page));
             }

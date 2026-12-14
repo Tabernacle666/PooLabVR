@@ -7,23 +7,28 @@
 
 namespace OASIS { struct VisualHydrography; }
 namespace OASIS::Forest {
+inline uint32_t PlantHandle(const Population& p,TerritorialCatalog::Cell c,uint32_t ordinal){
+    const auto key=p.stock.Owner(c.x,c.z,c.face);
+    return key?p.handles.Handle({*key,ordinal}):0;
+}
 inline uint32_t ContinentalTreeId(const Population& p,TerritorialCatalog::Cell c,unsigned ordinal){
-    return ordinal<TreeSlotsPerCell?p.handles.Handle({CreationPage(c.x,c.z),LocalCell(c.x,c.z)*TreeSlotsPerCell+ordinal}):0u;
+    return ordinal<TreeSlotsPerCell?PlantHandle(p,c,LocalCell(c.x,c.z)*TreeSlotsPerCell+ordinal):0u;
 }
 inline const Instance* FindContinentalInstance(const Population& population,uint32_t id){
     return population.Find(id);
 }
 inline std::span<const Instance> ContinentalCellInstances(const Population& population,TerritorialCatalog::Cell c,bool fruit=false){
     const auto count=fruit?FruitSlotsPerCell:TreeSlotsPerCell;
-    const auto first=population.handles.Handle({CreationPage(c.x,c.z),(fruit?FruitStart:0u)+count*LocalCell(c.x,c.z)});
+    const auto first=PlantHandle(population,c,(fruit?FruitStart:0u)+count*LocalCell(c.x,c.z));
     return population.Range(first,count);
 }
 inline uint32_t ContinentalGrassId(const Population& p,TerritorialCatalog::Cell c){
-    return p.handles.Handle({CreationPage(c.x,c.z),GrassStart+LocalCell(c.x,c.z)});
+    return PlantHandle(p,c,GrassStart+LocalCell(c.x,c.z));
 }
 inline Pose ContinentalPose(const Population& population,const Instance& plant){
     const auto a=population.OrientationOf(plant);
-    Pose result{{plant.x,plant.y,plant.z},{0.f,std::sin(.5f*a.yaw),0.f,std::cos(.5f*a.yaw)}};
+    const auto p=population.Position(plant);
+    Pose result{{float(p.x),float(p.y),float(p.z)},{0.f,std::sin(.5f*a.yaw),0.f,std::cos(.5f*a.yaw)}};
     if(a.pitch!=0.f||a.roll!=0.f){
         // DirectX row-vector convention: identical rotation order to HLSL.
         XMStoreFloat4(&result.q,XMQuaternionRotationMatrix(
