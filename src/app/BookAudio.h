@@ -14,7 +14,7 @@ class BookAudio {
     IXAudio2* audio_{};
     IXAudio2MasteringVoice* output_{};
     IXAudio2SourceVoice* voice_{};
-    std::array<std::array<int16_t,Rate/4>,2> clips_{};
+    std::array<std::array<int16_t,Rate/4>,3> clips_{};
     unsigned channels_{};
 public:
     BookAudio() {
@@ -38,7 +38,11 @@ public:
                 const float swell=std::min(1.f,age*95.f)*std::exp(-(clip==0?16.f:32.f)*age);
                 const float fiber=(noise-low)*.43f+low*.34f+(noise-last)*.13f;
                 const float tap=clip==1?std::sin(720.f*age)*std::exp(-85.f*age):0.f;
-                samples[i]=int16_t(std::clamp((fiber*swell+tap*.20f)*9500.f,-16000.f,16000.f));
+                // Fracturing fibres produce short irregular impulses,
+                // distinct from the softer lift and landing sounds.
+                const float rip=clip==2?(.42f*noise+.58f*(noise-last))*
+                    std::exp(-12.f*age)*(.25f+.75f*std::abs(std::sin(530.f*age+12.f*low))):0.f;
+                samples[i]=int16_t(std::clamp((clip==2?rip:fiber*swell+tap*.20f)*9500.f,-16000.f,16000.f));
                 last=noise;
             }
         }
@@ -51,7 +55,7 @@ public:
     BookAudio(const BookAudio&)=delete;
     BookAudio& operator=(const BookAudio&)=delete;
 
-    void Play(bool settles,float pan,float distance) {
+    void Play(unsigned clip,float pan,float distance) {
         if(!voice_)return;
         if(channels_==2){
             const float t=std::clamp(.5f+.45f*pan,0.f,1.f);
@@ -59,7 +63,7 @@ public:
             const float mix[]{level*std::sqrt(1.f-t),level*std::sqrt(t)};
             voice_->SetOutputMatrix(output_,1,2,mix);
         }else voice_->SetVolume(.3f);
-        const auto& samples=clips_[settles?1:0];
+        const auto& samples=clips_[std::min(clip,unsigned(clips_.size()-1))];
         XAUDIO2_BUFFER sample{};
         sample.AudioBytes=UINT32(samples.size()*sizeof(int16_t));
         sample.pAudioData=reinterpret_cast<const BYTE*>(samples.data());

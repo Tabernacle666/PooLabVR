@@ -3,6 +3,7 @@
 #include "Assets.h"
 #include "BookAudio.h"
 #include "BookGesture.h"
+#include "BookLeaf.h"
 #include "RenderContributions.h"
 #include "VrInputMapping.h"
 #include <cstdio>
@@ -11,13 +12,82 @@
 namespace OASIS {
 
 class BookSession {
-    static constexpr unsigned Strips=20;
-    static constexpr float Width=.171f;
+    static constexpr float Width=BookLeaf::Width;
     static constexpr float StackDepth=.019f;
-    enum Part : unsigned { Back,Front,Spine,LeftStack,RightStack,LeftPaper,RightPaper,Stand,Proxy,Recto,Verso=Recto+Strips,Count=Verso+Strips };
+    enum Part : unsigned { Back,Front,Spine,LeftStack,RightStack,LeftPaper,RightPaper,Stand,Proxy,Count };
     std::array<std::vector<RenderObject>,Count> parts_{};
     std::array<uint32_t,BookGesture::SpreadCount*2> paper_{};
     BookGesture gesture_;
+    BookLeaf leaf_;
+    struct Fragment {
+        bool exists{},held{};
+        Pose pose{};
+        XMFLOAT4X4 grip{};
+        XMFLOAT3 velocity{};
+    };
+    std::vector<Fragment> fragments_;
+    bool rightPinched_{};
+    static constexpr XMFLOAT3 FragmentAnchor{.153f,-.083f,0.f};
+
+    int ActiveLeaf(int direction)const {
+        return gesture_.spread-(direction<0?1:0);
+    }
+    bool Torn(int page)const{
+        if(page<=0||page>=int(paper_.size())-1)return false;
+        return fragments_[size_t((page-1)/2)].exists;
+    }
+    void StackHeights(int& left,int& rightPage,float& leftTop,float& rightTop)const{
+        left=2*gesture_.spread;rightPage=left+1;
+        if(gesture_.direction>0)rightPage+=2;
+        if(gesture_.direction<0)left-=2;
+        const float hLeft=Thickness(left/2);
+        leftTop=StackDepth-hLeft;rightTop=hLeft;
+    }
+    bool UpdateFragments(const PoseActionState& hand,bool pinch,float dt,float ground){
+        bool occupied=false;
+        for(auto& f:fragments_){
+            if(!f.exists)continue;
+            if(!f.held&&!occupied&&pinch&&!rightPinched_&&hand.tracked&&!gesture_.direction&&
+               Length(Sub(TransformPoint(FragmentAnchor,Matrix(f.pose)),TransformPoint({0,0,.025f},Matrix(hand.pose))))<.065f){
+                XMStoreFloat4x4(&f.grip,Matrix(f.pose)*XMMatrixInverse(nullptr,Matrix(hand.pose)));
+                f.held=true;f.velocity={};
+            }
+            if(f.held){
+                if(hand.tracked&&pinch){
+                    const auto next=FromMatrix(XMLoadFloat4x4(&f.grip)*Matrix(hand.pose));
+                    if(dt>.0001f){
+                        const auto velocity=Scale(Sub(next.p,f.pose.p),1.f/dt);
+                        f.velocity=Scale(velocity,std::min(1.f,3.f/std::max(.001f,Length(velocity))));
+                    }
+                    f.pose=next;occupied=true;continue;
+                }
+                f.held=false;
+            }
+            const auto centre=TransformPoint(FragmentAnchor,Matrix(f.pose));
+            if(centre.y>ground+.003f||f.velocity.y>0.f){
+                f.velocity.y-=9.81f*dt;f.pose.p=Add(f.pose.p,Scale(f.velocity,dt));
+            }
+            if(TransformPoint(FragmentAnchor,Matrix(f.pose)).y<=ground+.003f){
+                const auto at=TransformPoint(FragmentAnchor,Matrix(f.pose));
+                const auto resting=XMMatrixRotationX(XM_PIDIV2);
+                const auto offset=TransformPoint(FragmentAnchor,resting);
+                f.pose=FromMatrix(resting*XMMatrixTranslation(at.x-offset.x,ground+.003f-offset.y,at.z-offset.z));
+                f.velocity={};
+            }
+        }
+        return occupied;
+    }
+    void Tear(const PoseActionState& hand){
+        const int index=ActiveLeaf(gesture_.direction);
+        if(index<0||index>=int(fragments_.size())||fragments_[size_t(index)].exists)return;
+        auto& f=fragments_[size_t(index)];
+        const float t=gesture_.direction>0?gesture_.progress:1.f-gesture_.progress;
+        auto matrix=XMMatrixRotationY(XM_PI*t)*Matrix(pose_);
+        const auto delta=Sub(TransformPoint({0,0,.025f},Matrix(hand.pose)),TransformPoint(FragmentAnchor,matrix));
+        matrix.r[3]+=XMVectorSet(delta.x,delta.y,delta.z,0.f);
+        f.pose=FromMatrix(matrix);f.exists=f.held=true;f.velocity={};
+        XMStoreFloat4x4(&f.grip,matrix*XMMatrixInverse(nullptr,Matrix(hand.pose)));
+    }
     unsigned hapticPageSerial_{};
     BookAudio audio_;
     RenderContributions underlying_{};
@@ -90,6 +160,8 @@ class BookSession {
         if(!placed_)return;
         const auto book=Matrix(pose_);
         const auto identity=XMMatrixIdentity();
+        for(size_t i=0;i<fragments_.size();++i)if(fragments_[i].exists)
+            leaf_.CornerFlat(scene,paper_[2*i+1],paper_[2*i+2],uint32_t(i),Matrix(fragments_[i].pose));
         // The table stays at the spawn site even when the book is carried away.
         const float distance=Length(Sub(pose_.p,input.head.p));
         const float reach=input.SceneFarZ()+2.f;
@@ -107,37 +179,33 @@ class BookSession {
         Publish(scene,Front,right,book);
         const auto spine=XMMatrixRotationY(angle*.5f)*XMMatrixTranslation(0,0,.010f+.007f*gesture_.opening);
         Publish(scene,Spine,spine,book,{.87f+.13f*gesture_.opening,1.f,1.f-.25f*gesture_.opening});
-        int left=2*gesture_.spread,rightPage=left+1;
+        int left{},rightPage{};float leftTop{},rightTop{};
+        StackHeights(left,rightPage,leftTop,rightTop);
         const bool moving=gesture_.direction!=0;
-        if(moving&&gesture_.direction>0)rightPage+=2;
-        if(moving&&gesture_.direction<0)left-=2;
-
-        const float hLeft=Thickness(left/2),hRight=StackDepth-hLeft;
-        const float leftTop=StackDepth-hLeft,rightTop=StackDepth-hRight;
+        const float hLeft=StackDepth-leftTop,hRight=StackDepth-rightTop;
         Publish(scene,LeftStack,XMMatrixTranslation(0,0,leftTop),book,{1,1,hLeft/StackDepth});
         Publish(scene,RightStack,XMMatrixTranslation(0,0,rightTop)*right,book,{1,1,hRight/StackDepth});
-        Publish(scene,LeftPaper,XMMatrixTranslation(0,0,leftTop-.00015f),book,{1,1,1},paper_[left]);
-        Publish(scene,RightPaper,XMMatrixTranslation(0,0,rightTop-.00015f)*right,book,{1,1,1},paper_[rightPage]);
+        const auto stackPaper=[&](bool onLeft,int page,float top,FXMMATRIX support){
+            const int step=onLeft?-2:2;
+            int base=page;
+            while(Torn(base))base+=step;
+            // A removed corner exposes the real next printed face. Render
+            // intact paper behind retained leaves, never a black decal.
+            Publish(scene,onLeft?LeftPaper:RightPaper,XMMatrixTranslation(0,0,top-.00015f)*support,
+                    book,{1,1,1},paper_[size_t(base)]);
+            unsigned layer=0;
+            for(int i=base-step;i!=page-step;i-=step){
+                ++layer;
+                const auto transform=XMMatrixTranslation(0,0,top-.00015f-.00014f*layer)*support*book;
+                leaf_.RemainingFlat(scene,onLeft,paper_[size_t(i)],uint32_t(i),transform);
+            }
+        };
+        stackPaper(true,left,leftTop,identity);
+        stackPaper(false,rightPage,rightTop,right);
 
         if(moving){
-            const bool advance=gesture_.direction>0;
-            const float t=advance?gesture_.progress:1.f-gesture_.progress;
-            const float tCurve=std::sin(XM_PI*t);
-            const uint32_t frontPaper=paper_[advance?2*gesture_.spread+1:2*gesture_.spread-1];
-            const uint32_t backPaper=paper_[advance?2*gesture_.spread+2:2*gesture_.spread];
-            float x{},z=std::lerp(rightTop,leftTop,t)-.00055f;
-            constexpr float step=Width/Strips;
-            for(unsigned i=0;i<Strips;++i){
-                const float u=(float(i)+.5f)/Strips;
-                // Integrate the tangent of a bent page so adjacent strips share
-                // an edge and the printed coordinates stay on the moving leaf.
-                const float bend=std::clamp(XM_PI*t+tCurve*(u-.28f)*.94f,0.f,XM_PI);
-                const auto panel=XMMatrixRotationY(bend)*XMMatrixTranslation(x,0,z);
-                Publish(scene,Recto+i,panel,book,{1,1,1},frontPaper);
-                Publish(scene,Verso+i,panel,book,{1,1,1},backPaper);
-                x+=step*std::cos(bend);
-                z-=step*std::sin(bend);
-            }
+            const int i=ActiveLeaf(gesture_.direction);
+            leaf_.Moving(scene,fragments_[size_t(i)].exists,paper_[2*i+1],paper_[2*i+2],book);
         }
         scene.count=uint32_t(scene.objects.size());
     }
@@ -175,13 +243,6 @@ public:
         constexpr std::array names{"plat_gauche","plat_droite","dos_souple","bloc_gauche",
                                    "bloc_droite","papier_gauche","papier_droite","pupitre","silhouette_fermee"};
         for(unsigned i=0;i<names.size();++i)add(i,names[i]);
-        for(unsigned i=0;i<Strips;++i){
-            char name[16];
-            std::snprintf(name,sizeof(name),"recto_%02u",i);
-            add(Recto+i,name);
-            std::snprintf(name,sizeof(name),"verso_%02u",i);
-            add(Verso+i,name);
-        }
         for(unsigned i=0;i<paper_.size();++i){
             char title[12];
             std::snprintf(title,sizeof(title),"Page %02u",i);
@@ -189,6 +250,8 @@ public:
             if(found==book.materialNames.end())throw AssetImportError(std::string("Fables material missing: ")+title);
             paper_[i]=offsets.firstMaterial+uint32_t(found-book.materialNames.begin());
         }
+        fragments_.resize((paper_.size()-2)/2);
+        leaf_.Install(scene);
         const auto site=TransformPoint({-.58f,0.f,.91f},Matrix(eye));
         stand_.p={site.x,ground+1.f,site.z};
         pose_=FromMatrix(XMMatrixRotationX(XM_PIDIV2)*XMMatrixTranslation(site.x+.078f,ground+1.039f,site.z));
@@ -204,7 +267,12 @@ public:
         const auto& right=frame.PoseState(a.handPose,1);
         const float dt=float(std::clamp(frame.time-previousTime_,0.,.05));
         previousTime_=frame.time;
-        if(!enabled||!left.tracked)return;
+        leaf_.Sync();
+        if(!enabled)return;
+        const bool pinch=right.tracked&&frame.Analog(a.grab,1)>.58f;
+        const bool fragmentHeld=UpdateFragments(right,pinch,dt,ground);
+        rightPinched_=pinch;
+        if(!left.tracked)return;
         if(gesture_.held)pose_=FromMatrix(XMLoadFloat4x4(&gripOffset_)*Matrix(left.pose));
         const auto readPosition=TransformPoint({-.045f,0,0},Matrix(pose_));
         const auto relative=TransformPoint(readPosition,XMMatrixInverse(nullptr,Matrix(frame.head)));
@@ -238,10 +306,20 @@ public:
         }
         auto point=TransformPoint({0,0,.025f},Matrix(right.pose));
         point=TransformPoint(point,XMMatrixInverse(nullptr,Matrix(pose_)));
-        const auto sound=gesture_.Turn(point.x,point.y,point.z,right.tracked,dt);
-        if(sound==BookGesture::Sound::Settle)++hapticPageSerial_;
+        const int active=ActiveLeaf(gesture_.direction?gesture_.direction:(point.x>0.f?1:-1));
+        const bool canTear=active>=0&&active<int(fragments_.size())&&!fragments_[size_t(active)].exists;
+        const auto sound=gesture_.Turn(point.x,point.y,point.z,right.tracked&&!fragmentHeld,pinch&&!fragmentHeld,canTear,dt);
+        if(sound==BookGesture::Sound::Tear)Tear(right);
+        if(sound==BookGesture::Sound::Settle||sound==BookGesture::Sound::Tear)++hapticPageSerial_;
         if(sound!=BookGesture::Sound::None)
-            audio_.Play(sound==BookGesture::Sound::Settle,relative.x/.33f,Length(relative));
+            audio_.Play(sound==BookGesture::Sound::Tear?2u:sound==BookGesture::Sound::Settle?1u:0u,
+                        relative.x/.33f,Length(relative));
+        if(gesture_.direction){
+            int l{},r{};float leftTop{},rightTop{};
+            StackHeights(l,r,leftTop,rightTop);
+            leaf_.Bend(gesture_.direction>0?gesture_.progress:1.f-gesture_.progress,
+                       gesture_.opening,leftTop,rightTop,gesture_.curl,gesture_.lift);
+        }
     }
 
     bool Held() const {return gesture_.held;}
