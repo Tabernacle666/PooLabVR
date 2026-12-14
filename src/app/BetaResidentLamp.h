@@ -431,7 +431,7 @@ class BetaResidentLamp {
     }
 
 public:
-    BetaResidentLamp(SceneData& scene,WorldRegistry& world,BuildingCampus& campus):world_(world),campus_(campus){
+    BetaResidentLamp(SceneData& scene,WorldRegistry& world,BuildingCampus& campus,std::optional<XMFLOAT3> placement={}):world_(world),campus_(campus){
         const DWORD count=GetEnvironmentVariableW(L"OASIS_LAMP_GLB",nullptr,0);
         if(!count)Fail("BETA street lamp asset absent from launcher");
         std::wstring path(count,L'\0');
@@ -443,7 +443,7 @@ public:
         for(size_t i=0;i<lamp.materialNames.size();++i)
             if(lamp.materialNames[i]=="ampoule_ambre")lamp.materials[i].emissionMetallic={7.f,2.6f,.38f,0.f};
 
-        auto site=campus.MasterLampSite();
+        auto site=placement.value_or(campus.MasterLampSite());
         const auto support=campus.GroundHeight(site);
         if(!support)Fail("BETA street lamp has no ground support");
         site.y=*support;

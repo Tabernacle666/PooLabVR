@@ -2306,7 +2306,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }
     const auto city=CityAtmosphere();
     // The integrated portal belongs to the world, not to the sky preset.
-    atmosphere.organicPortalEnabled=betaMode&&!mg2Review;
+    atmosphere.organicPortalEnabled=betaMode&&!mg2Review&&!BuildingCampus::CultureLab();
     OrbitProfile reviewProfile(std::wstring{});
     OrbitTool orbit(mg2Review?reviewProfile:profile,logo,atmosphere.density);
     orbit.EnablePauseMenu(betaMode&&!mg2Review&&!automated);
@@ -2325,7 +2325,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(!passageCalibration&&!mappings.LoadConfiguration(config,automated?std::filesystem::path{}:profileFolder/"controls.ini"))
         DiagnosticLine("controls_ini=locomotion_usine\r\n");
     if(!automated&&!mg2Review)shuttle.LoadSettings(profileFolder/"shuttle.ini");
-    if(shuttleAssets){
+    if(shuttleAssets&&!BuildingCampus::CultureLab()){
         shuttle.SetUnifiedInteraction(betaMode);
         orbit.BindShuttle(shuttle);
         mappings.SetShuttlePilot(&shuttle);
@@ -2342,9 +2342,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(!mg2Review)profile.RestoreAtmosphere(atmosphere);
         terrFlora->ConfigureFreeplay(atmosphere);
         contributions=terrFlora->BindFreeplay(contributions,atmosphere);
-        if(!mg2Review)terrFlora->PrepareContinentalUnderstory(scene,atmosphere);
+        if(!mg2Review&&!BuildingCampus::CultureLab())terrFlora->PrepareContinentalUnderstory(scene,atmosphere);
         std::optional<VisualHydrography> hydro;
-        if(!mg2Review)hydro.emplace(InstallVisualHydrography(scene,*building));
+        if(!mg2Review&&!BuildingCampus::CultureLab())hydro.emplace(InstallVisualHydrography(scene,*building));
         scene.forestPopulation=std::make_shared<Forest::Population>(
             Forest::BuildPopulation(scene,*building,atmosphere,hydro?&*hydro:nullptr));
         terrFlora->BindContinental(*scene.forestPopulation);
@@ -2352,7 +2352,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         shuttle.SetFlightWeather(atmosphere.center.y,Weather::EffectiveIntensity(atmosphere.weatherIntensity,0.),atmosphere.weatherRain,0.);
         if(betaNight)shuttle.EnableNightTestLighting();
         if(mg2Review)shuttle.SetParkingPosition(TargetCalibration::Parking(building->MasterSpawn()));
-        else{
+        else if(!BuildingCampus::CultureLab()){
             const auto masterSpawn=BetaSpawn(*building);
             const auto parking=BetaFacadeSite(*building,*terrFlora,masterSpawn,20.f,true,3.5f,3.f);
             if(!parking)Fail("BETA shuttle: no master rear facade spawn at 20 m");
@@ -2360,7 +2360,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
     }
     std::optional<BetaVehicleManager> vehicles;
-    if(betaMode&&!mg2Review){
+    if(betaMode&&!mg2Review&&!BuildingCampus::CultureLab()){
         vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight);
         InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
         mappings.SetVehicles(&*vehicles);
@@ -2371,7 +2371,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::optional<BetaMugGun> mugGun;
     std::optional<BetaResidentLamp> streetLamp;
     if(betaMode&&!mg2Review){
-        streetLamp.emplace(scene,world,*building);
+        std::optional<XMFLOAT3> lampSite;
+        if(BuildingCampus::CultureLab())
+            lampSite=TransformPoint({-2.2f,0.f,3.f},Matrix(BetaSpawn(*building)));
+        streetLamp.emplace(scene,world,*building,lampSite);
         contributions=streetLamp->Bind(contributions);
         mugGun.emplace(scene,world);
     }
@@ -2425,7 +2428,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         DiagnosticLine("terr_phase=0 name=ground elapsed_walk_s=-10 campus=0 flora=0 fruit=0 routes=1\r\n");
     }else if(building)graphics.SetBuildingRevision(building->Revision(),building->Lights());
     const auto betaSpawn=betaMode?std::optional<Pose>(mg2Review?TargetCalibration::Spawn(building->MasterSpawn()):BetaSpawn(*building)):std::nullopt;
-    if(atmosphere.organicPortalEnabled){
+    if(atmosphere.organicPortalEnabled&&!BuildingCampus::CultureLab()){
         const auto site=BetaFacadeSite(*building,*terrFlora,*betaSpawn,30.f,false,2.5f,3.3f);
         if(!site)Fail("ORGANIC-TUBE-01 no clear master front facade site at 30 m");
         const auto portal=Add(*site,{0.f,1.65f,0.f});
@@ -2433,6 +2436,46 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         mappings.EnableOrganicTube(portal,*betaSpawn,master.PlacementYaw());graphics.EnableOrganicTube();
         char line[192];std::snprintf(line,sizeof(line),"organic_portal master=%llu xyz=%.3f,%.3f,%.3f facade_m=30 diameter_m=3\r\n",
             static_cast<unsigned long long>(master.Definition().id),portal.x,portal.y,portal.z);DiagnosticLine(line);
+    }
+    if(betaSpawn&&BuildingCampus::CultureLab()){
+        // Existing authored props, never baked into the interactive book.
+        const auto install=[&](const wchar_t* variable,XMFLOAT3 local,float yaw){
+            const DWORD count=GetEnvironmentVariableW(variable,nullptr,0);
+            if(!count)Fail("CULTURE furniture path missing");
+            std::wstring path(count,L'\0');
+            const DWORD len=GetEnvironmentVariableW(variable,path.data(),count);
+            if(!len||len>=count)Fail("CULTURE furniture path invalid");
+            path.resize(len);
+            auto asset=LoadSceneGLTF(path,false,false);
+            if(asset.objects.empty())Fail("CULTURE furniture has no visible parts");
+            auto site=TransformPoint(local,Matrix(*betaSpawn));
+            const auto ground=building->GroundHeight(site);
+            if(!ground)Fail("CULTURE furniture ground missing");
+            site.y=*ground;
+            const auto root=XMMatrixRotationY(yaw)*Matrix(*betaSpawn);
+            auto pose=root;
+            pose.r[3]=XMVectorSet(site.x,site.y,site.z,1.f);
+            const auto registered=scene.mg2ForestParts.size();
+            const auto imported=AppendRigidAsset(scene,asset);
+            scene.mg2ForestParts.resize(registered);
+            std::vector<WorldObject> objects;
+            objects.reserve(asset.objects.size());
+            for(const auto& part:asset.objects){
+                WorldObject object{};
+                object.current=object.previous=FromMatrix(Matrix(part.current)*pose);
+                object.scale=part.scale;
+                object.mesh=part.mesh+imported.firstMesh;
+                object.material=part.material+imported.firstMaterial;
+                object.flags=part.flags;
+                const auto& bounds=scene.meshes.ranges[object.mesh].bounds;
+                object.boundRadius=std::max(.001f,bounds.w+Length({bounds.x,bounds.y,bounds.z}));
+                objects.push_back(object);
+            }
+            world.CreateBatch(objects);
+        };
+        install(L"OASIS_CULTURE_BOOKCASE",{0.f,0.f,3.2f},0.f);
+        install(L"OASIS_CULTURE_SOFA",{2.6f,0.f,2.2f},-XM_PIDIV2);
+        DiagnosticLine("culture_lab furniture=bookcase,sofa lamp=1 tree=1\r\n");
     }
     std::optional<BookSession> book;
     if(betaSpawn&&!mg2Review&&BookSession::Enabled()){
@@ -3562,7 +3605,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     const auto pack=std::filesystem::path(AssetPath(L"packs/oasis_mg2_v1"));
     std::filesystem::path campusKey;
     const auto campusStart=GetTickCount64();
-    if(mg2||(useCampus&&!sphereDiagnostic&&!buildingLoop&&std::filesystem::exists(pack/"pack.json"))){
+    if(!BuildingCampus::CultureLab()&&(mg2||(useCampus&&!sphereDiagnostic&&!buildingLoop&&std::filesystem::exists(pack/"pack.json")))){
         try{
             // The campus cache retains architecture independently of the territory.
             mg2Catalog.emplace(pack,useCampus&&!buildingLoop);
@@ -3710,8 +3753,9 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 try{mg2Catalog->InstallOfficePc(*campusScene,*worktop,std::filesystem::path(AssetPath(L"office1994")));}
                 catch(const std::exception& e){const auto line=std::string("PC01 asset error: ")+e.what()+"\r\n";DiagnosticLine(line.c_str());}
             }
-            building->Install(*campusScene,world,mg2Review?nullptr:(worktop?&*worktop:nullptr),pbr?&*pbr:nullptr,mg2Review);
-            if(betaMode&&!mg2Review)building->InstallGhostAssets(*campusScene);
+            if(BuildingCampus::CultureLab())building->InstallCultureGround(*campusScene,world);
+            else building->Install(*campusScene,world,mg2Review?nullptr:(worktop?&*worktop:nullptr),pbr?&*pbr:nullptr,mg2Review);
+            if(betaMode&&!mg2Review&&!BuildingCampus::CultureLab())building->InstallGhostAssets(*campusScene);
             if(mg2Catalog&&LaunchSessionMode()==SessionMode::Chokepoint)
                 for(const auto& letter:building->Letters())letter->WriteLeanInventory(*mg2Catalog);
             MarkDiagnosticStartupProgress();
@@ -3736,14 +3780,14 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                  mode==SessionMode::Forest||mode==SessionMode::Hall||mode==SessionMode::Beta);
             if(architectureBench&&mode!=SessionMode::Terr&&mode!=SessionMode::Coolprit&&mode!=SessionMode::Chokepoint)
                 Fail("Architectural benchmark requires TERR, COOLPRIT or CHOKEPOINT");
-            if(architectureBench||(architectureFreeplay&&mg2Catalog)){
+            if(!BuildingCampus::CultureLab()&&(architectureBench||(architectureFreeplay&&mg2Catalog))){
                 DiagnosticLine(architectureBench?"freeplay_architecture mode=benchmark\r\n":
                     "freeplay_architecture mode=live\r\n");
                 PrepareArchitecturalBenchmark(*campusScene,world,*building);
                 if(architectureBench)
                     for(const auto& letter:building->Letters())letter->WriteFreeplayInventory();
                 MarkDiagnosticStartupProgress();
-            }else if(architectureFreeplay)
+            }else if(architectureFreeplay&&!BuildingCampus::CultureLab())
                 DiagnosticLine("freeplay_architecture mode=live fallback=no_mg2_catalog\r\n");
             if(betaMode||LaunchSessionMode()==SessionMode::Terr||LaunchSessionMode()==SessionMode::Coolprit||LaunchSessionMode()==SessionMode::Chokepoint){
                 terrFlora.emplace();terrFlora->Prepare(*campusScene,betaMode,mg2Review,continentalForest);

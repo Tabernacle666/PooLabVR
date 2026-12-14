@@ -143,6 +143,19 @@ public:
         SetGround(std::span<const TerrainTriangle>{});
     }
     const TerritorialCatalog& Territory()const noexcept{return terrain_.Catalogue();}
+    static bool CultureLab()noexcept{
+        return GetEnvironmentVariableW(L"OASIS_CULTURE_LAB",nullptr,0)!=0;
+    }
+    // Same native ground/spawn coordinate system, without publishing a campus.
+    void InstallCultureGround(SceneData& scene,WorldRegistry& world){
+        forestReception_=true;world_=&world;benchCampusEnabled_=false;
+        terrain_.Install(scene,world);
+        ground_.SetExtension(&terrain_,[](const void* context,XMFLOAT3 p){
+            return static_cast<const PermanentTerrain*>(context)->Height(p);
+        });
+        ground_.ResetCraters();lights_.clear();scene.buildingOcclusionBoxes.clear();
+        EndLaser();
+    }
     bool AllowsTree(XMFLOAT3 root,float radius)const noexcept{
         if(!terrain_.AllowsTree(root,radius))return false;
         if(fixedTerrainCenter_)for(const auto& site:masterClearances_){

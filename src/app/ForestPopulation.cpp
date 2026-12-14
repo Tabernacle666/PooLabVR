@@ -20,7 +20,6 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
        scene.canopy.assemblies[5].variation!=VeteranBroadleafVariant||
        scene.canopy.assemblies[6].variation!=YoungTreeVariant||
        scene.canopy.assemblies[7].variation!=YoungTreeVariant)Fail("Forest biology age recipes");
-    result.instances.reserve(size_t(cells)*6u);
     std::array<float,ContinentalTreeModels> radius{};
     for(unsigned model=0;model<radius.size();++model){
         const auto& assembly=scene.canopy.assemblies[model];
@@ -28,6 +27,18 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
         for(const auto& p:assembly.placements)for(const auto& end:{p.root,p.tip})
             radius[model]=std::max(radius[model],std::hypot(end.x,end.z)+std::max(p.radius0,p.radius1));
     }
+    if(BuildingCampus::CultureLab()){
+        const auto origin=building.MasterFacadePoint(25.f,false);
+        const auto& master=building.MasterSpawn();
+        // A single authored native broadleaf in the reading courtyard.
+        constexpr unsigned model=3u;
+        const auto pos=Add(origin,master.PlaceDirection({6.f,0.f,8.f}));
+        const auto cell=territory.Locate(pos.x,pos.z);
+        if(!cell)Fail("CULTURE tree outside territory");
+        result.instances.push_back({pos.x,pos.z,1.f,0.f,model,ContinentalTreeId(*cell,0u)});
+        return result;
+    }
+    result.instances.reserve(size_t(cells)*6u);
     const auto domain=territory.Domain();
     const auto densityAt=[&](XMFLOAT3 p){
         return BotanicalVariation::ForestDensity(float(p.x-domain.left),float(p.z-domain.front));
