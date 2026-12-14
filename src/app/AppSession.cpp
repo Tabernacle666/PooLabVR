@@ -2363,7 +2363,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         terrFlora->BindContinental(*scene.forestPopulation);
         if(!mg2Review)mappings.BindClimbing(scene,world);
-        shuttle.SetFlightWeather(atmosphere.center.y,Weather::EffectiveIntensity(atmosphere.weatherIntensity,0.),atmosphere.weatherRain,0.);
+        shuttle.SetFlightWeather(building->Territory().Body(),Weather::EffectiveIntensity(atmosphere.weatherIntensity,0.),atmosphere.weatherRain,0.);
         if(betaNight)shuttle.EnableNightTestLighting();
         if(mg2Review)shuttle.SetParkingPosition(TargetCalibration::Parking(building->MasterSpawn()));
         else{
@@ -3023,7 +3023,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     double(xr.Width())/std::max(.01,std::tan(double(fov.angleRight))-std::tan(double(fov.angleLeft))),
                     double(xr.Height())/std::max(.01,std::tan(double(fov.angleUp))-std::tan(double(fov.angleDown)))});
             }
-            surfaceSupply->Advance(graphics,world,WorldPoint{p.x,p.y,p.z}+frame.input.trackingResidual,frame.input.time,projection);
+            surfaceSupply->Advance(graphics,world,WorldPoint{p.x,p.y,p.z}+frame.input.headResidual,frame.input.time,projection);
         }
         if(mugGun){
             mugGun->Tick(graphics,*building,frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time);
@@ -3160,10 +3160,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             // its phase or change the movement/wiper/audio sampling clocks.
             weatherIntensityClock+=weatherDt*double(atmosphere.weatherCycle);
             frame.input.weatherPhysicalIntensity=mg2Review?0.f:Weather::EffectiveIntensity(atmosphere.weatherIntensity,weatherIntensityClock);
-            const float altitude=frame.input.head.p.y-atmosphere.center.y;
+            const auto eyePoint=frame.input.head.p;
+            const float altitude=float(building->Territory().Body().Altitude(
+                WorldPoint{eyePoint.x,eyePoint.y,eyePoint.z}+frame.input.headResidual));
             frame.input.weatherStorm=mg2Review?0.f:Weather::Storm(altitude);
             frame.input.weatherRainEffective=mg2Review?0.f:Weather::Rain(atmosphere.weatherRain,altitude);
-            shuttle.SetFlightWeather(atmosphere.center.y,frame.input.weatherPhysicalIntensity,atmosphere.weatherRain,frame.input.weatherTime);
+            shuttle.SetFlightWeather(building->Territory().Body(),frame.input.weatherPhysicalIntensity,atmosphere.weatherRain,frame.input.weatherTime);
             const auto meanWind=Weather::MeanWind(frame.input.weatherPhysicalIntensity,frame.input.weatherTime)*Weather::WindScale(altitude);
             weatherDriftX+=double(meanWind.x)*rainDt;
             weatherDriftZ+=double(meanWind.z)*rainDt;

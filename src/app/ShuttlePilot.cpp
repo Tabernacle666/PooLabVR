@@ -581,12 +581,12 @@ void ShuttlePilot::ReadInput(const FrameInput& input,const Pose* raw,const VrInp
     }
 }
 
-void ShuttlePilot::AllocateBeam(Vaisseaux::FlightDemand& demand,FXMMATRIX rotation,XMFLOAT3 origin,double density) const{
+void ShuttlePilot::AllocateBeam(Vaisseaux::FlightDemand& demand,FXMMATRIX rotation,XMFLOAT3 origin,XMFLOAT3 vertical,double density) const{
     if(!beamAssist_||!demand.powered)return;
     const auto inverse=XMMatrixTranspose(rotation);
     const auto p=TransformDirection(Sub(beamTarget_,origin),inverse);
     if(Length(p)<1.e-4f)return;
-    const auto up=TransformDirection({0,1,0},inverse);
+    const auto up=TransformDirection(vertical,inverse);
     const double yaw=std::atan2(double(p.z),double(p.x));
     const double pitch=std::atan2(double(p.y),std::hypot(double(p.x),double(p.z)));
     const double roll=-std::atan2(double(up.z),double(up.y));
@@ -660,8 +660,15 @@ VrTravel ShuttlePilot::Advance(double seconds,SolarPassage& passage,const Pose& 
         const bool seek=LightbeamActive();
         const float speedBefore=Length(velocity_);
         cruiseLevel_=!seek&&speedBefore>6.f;
-        const auto localUp=TransformDirection({0,1,0},XMMatrixTranspose(toFrame));
-        const double pitch=std::asin(std::clamp(double(forward.y),-1.,1.));
+        // Transform the hull offset before adding the double world origin.
+        // Never recover that offset by subtracting two rounded world poses.
+        const auto hullOffset=Add(TransformDirection(Sub(TransformPoint({0,0,0},model),previousHead.p),
+            passage.RigRotation()),translation);
+        const auto hull=passage.WorldHead()+WorldPoint{hullOffset.x,hullOffset.y,hullOffset.z};
+        const auto radial=flightWeather_?flightBody_.Up(hull):WorldPoint{0,1,0};
+        const XMFLOAT3 vertical{float(radial.x),float(radial.y),float(radial.z)};
+        const auto localUp=TransformDirection(vertical,XMMatrixTranspose(toFrame));
+        const double pitch=std::asin(std::clamp(double(Dot(forward,vertical)),-1.,1.));
         const double roll=-std::atan2(double(localUp.z),double(localUp.y));
         if(seek||speedBefore<8.f)cruiseBoost_=false;
         if(!cruiseBoost_){
@@ -673,8 +680,7 @@ VrTravel ShuttlePilot::Advance(double seconds,SolarPassage& passage,const Pose& 
         demand.rearThrustMultiplier=cruiseBoost_?4.:1.;
         demand.longitudinalSpeedMps=Dot(velocity_,forward);
         if(beamAssist_&&!freeAttitude_){
-            const auto root=model*passage.TrackingToFrame(previousHead);
-            AllocateBeam(demand,toFrame,Add(TransformPoint({0,0,0},root),translation),density);
+            AllocateBeam(demand,toFrame,{float(hull.x),float(hull.y),float(hull.z)},vertical,density);
         }
         const auto wrench=Vaisseaux::StepPropulsion(propulsion_,Vaisseaux::Lunaire::Mounts,
             demand,density,Centre,dt,devices_,loads_);
@@ -691,9 +697,8 @@ VrTravel ShuttlePilot::Advance(double seconds,SolarPassage& passage,const Pose& 
         Weather::Vec gustWind{};
         float altitude=0.f,storm=0.f,gust=0.f;
         if(flightWeather_&&density>0.f){
-            const auto p=Add(TransformPoint({0,0,0},model*passage.TrackingToFrame(previousHead)),translation);
-            altitude=p.y-weatherDatum_;storm=Weather::Storm(altitude);
-            const Weather::Vec world{p.x,p.y,p.z};
+            altitude=float(flightBody_.Altitude(hull));storm=Weather::Storm(altitude);
+            const Weather::Vec world{float(hull.x),float(hull.y),float(hull.z)};
             const auto field=Weather::Evaluate(world,world,weatherClock_+i*dt,{42.f,weatherIntensity_,true,false});
             gust=field.gust;gustWind=field.wind*Weather::WindScale(altitude);
             // Aerodynamic response to the shared wind, not an independent oscillator.
@@ -703,16 +708,18 @@ VrTravel ShuttlePilot::Advance(double seconds,SolarPassage& passage,const Pose& 
                 const auto relative=Sub(wind,velocity_);
                 const float coupling=.11f*storm;
                 velocity_=Add(velocity_,Scale(relative,float(dt)*coupling));
-                // A storm-layer downdraft makes sustained ceiling flight costly.
-                velocity_.y-=float(dt)*storm*(.25f+1.5f*Weather::Smooth(150.f,160.f,altitude))*(1.f+gust);
+                // The storm-layer downdraft follows the local vertical.
+                const float down=float(dt)*storm*(.25f+1.5f*Weather::Smooth(150.f,160.f,altitude))*(1.f+gust);
+                velocity_=Sub(velocity_,Scale(vertical,down));
             }
         }
-        // Gentle world-Y damping, independent of hull pitch. Manual
+        // Gentle radial damping, independent of hull pitch. Manual
         // vertical thrust is not opposed; no absolute altitude lock.
         if(verticalBrake>0.f){
-            const float speed=std::abs(velocity_.y);
+            const float climb=Dot(velocity_,vertical);
+            const float speed=std::abs(climb);
             const float amount=float(verticalBrake*std::min(2.8f,1.05f*speed)*dt);
-            velocity_.y=std::copysign(std::max(0.f,speed-amount),velocity_.y);
+            velocity_=Sub(velocity_,Scale(vertical,std::copysign(std::min(speed,amount),climb)));
         }
         if(density>0.f){
             const double drag=cruiseLevel_?.008:.09;
@@ -724,10 +731,6 @@ VrTravel ShuttlePilot::Advance(double seconds,SolarPassage& passage,const Pose& 
             const float limit=std::max(4.f,speedBefore-float(6.*dt));
             const float speed=Length(velocity_);
             if(speed>limit)velocity_=Scale(velocity_,limit/speed);
-        }
-        if(flightWeather_&&density>0.f&&velocity_.y>0.f){
-            const float remaining=std::max(0.f,Weather::FlightCeiling-altitude);
-            if(altitude>=150.f)velocity_.y=std::min(velocity_.y,std::sqrt(2.f*5.f*remaining));
         }
         translation=Add(translation,Scale(velocity_,float(dt)));
 
@@ -781,11 +784,6 @@ VrTravel ShuttlePilot::Advance(double seconds,SolarPassage& passage,const Pose& 
         auto& previous=rotorDirection_[side];
         if(previous!=0&&previous!=rotor.rotorDirection)rotorReversals_|=1u<<side;
         previous=rotor.rotorDirection;
-    }
-    if(flightWeather_&&density>0.f){
-        const float predicted=Add(TransformPoint({0,0,0},model*passage.TrackingToFrame(previousHead)),translation).y;
-        const float excess=predicted-(weatherDatum_+Weather::FlightCeiling);
-        if(excess>0.f){translation.y-=excess;velocity_.y=std::min(0.f,velocity_.y);}
     }
     dustTravel_=std::fmod(dustTravel_+float(seconds)*std::min(Length(velocity_),180.f),40.f);
     return {translation};
@@ -857,7 +855,8 @@ void ShuttlePilot::StepCondensation(const FrameInput& input,FXMMATRIX root){
     const float dt=float(elapsed);
     const float units=std::max(.0001f,input.sceneUnitsPerMeter);
     const auto center=TransformPoint({0,0,0},root);
-    const float altitude=(center.y-(flightWeather_?weatherDatum_:SolarSceneCenter(0u,input.solarTime).y))/units;
+    const float altitude=flightWeather_?float(flightBody_.Altitude({center.x,center.y,center.z})):
+        (center.y-SolarSceneCenter(0u,input.solarTime).y)/units;
     const float storm=flightWeather_?Weather::Storm(altitude):0.f;
     const float rain=flightWeather_?Weather::Rain(groundRain_,altitude):0.f;
     if(rainPhase_>=4.f){

@@ -108,6 +108,7 @@ public:
         input.trackingResidual=published-Position(rotated)-WorldPoint{trackingToWorld._41,trackingToWorld._42,trackingToWorld._43};
         input.head=FromMatrix(Matrix(raw)*tracking);
         input.head.p={float(published.x),float(published.y),float(published.z)};
+        input.headResidual=published-Position(input.head.p);
         input.sceneUnitsPerMeter=1.f;input.insideSphere=0u;
         input.farClipMeters=OasisWorldFarMeters;
     }

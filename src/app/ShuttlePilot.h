@@ -52,8 +52,8 @@ public:
     const ShuttleWake::Impact& CondensationImpact() const noexcept {return condensationImpact_;}
     std::span<const ShuttleWake::Impact> CondensationImpacts()const noexcept{return {condensationImpacts_.data(),condensationImpactCount_};}
     float RainPhase()const noexcept{return rainPhase_;}
-    void SetFlightWeather(float datum,float intensity,float rain,double clock)noexcept{
-        flightWeather_=true;weatherDatum_=datum;weatherIntensity_=intensity;groundRain_=rain;weatherClock_=clock;
+    void SetFlightWeather(const Planet& body,float intensity,float rain,double clock)noexcept{
+        flightWeather_=true;flightBody_=body;weatherIntensity_=intensity;groundRain_=rain;weatherClock_=clock;
     }
     uint32_t CondensationSerial() const noexcept {return condensationSerial_;}
     void WriteCondensation(FrameInput&) const;
@@ -139,7 +139,7 @@ private:
     void InitBeam();
     void CancelBeam() noexcept;
     void ReadBeam(const FrameInput&,const VrInputActions&);
-    void AllocateBeam(Vaisseaux::FlightDemand&,FXMMATRIX,XMFLOAT3,double) const;
+    void AllocateBeam(Vaisseaux::FlightDemand&,FXMMATRIX,XMFLOAT3,XMFLOAT3,double) const;
     OptionPage optionPage_{OptionPage::Travel};
     int optionField_{};
     uint32_t optionCue_{},materialSlot_{};
@@ -159,7 +159,8 @@ private:
     std::array<ShuttleWake::Impact,24> condensationImpacts_{};
     unsigned condensationImpactCount_{};
     bool flightWeather_{};
-    float weatherDatum_{},weatherIntensity_{},groundRain_{},rainPhase_{};
+    Planet flightBody_{};
+    float weatherIntensity_{},groundRain_{},rainPhase_{};
     double weatherClock_{};
     uint32_t condensationSerial_{},condensationSeed_{0x31bf931du};
     double condensationTime_{-1.};

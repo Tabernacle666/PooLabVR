@@ -31,6 +31,7 @@ struct Planet {
         const double dx=x-center.x,dz=z-center.z,r2=dx*dx+dz*dz;
         return center.y+Radius-r2/(Radius+std::sqrt(Radius*Radius-r2));
     }
+    double Altitude(WorldPoint p)const noexcept{return (p-center).Length()-Radius;}
     WorldPoint Up(WorldPoint p)const{
         const auto delta=p-center;
         const double length=delta.Length();
