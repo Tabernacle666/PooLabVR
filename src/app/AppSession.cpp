@@ -3016,7 +3016,14 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(!mugGun&&liveInput&&frame.shotHands[1u].fired)hap(HA::Projectile,1u);
         if(surfaceSupply&&!exitInitiated){
             const auto p=frame.input.head.p;
-            surfaceSupply->Advance(graphics,world,WorldPoint{p.x,p.y,p.z}+frame.input.trackingResidual,frame.input.time);
+            double projection=1.;
+            for(uint32_t eye=0;eye<frame.viewCount;++eye){
+                const auto& fov=frame.fov[eye];
+                projection=std::max({projection,
+                    double(xr.Width())/std::max(.01,std::tan(double(fov.angleRight))-std::tan(double(fov.angleLeft))),
+                    double(xr.Height())/std::max(.01,std::tan(double(fov.angleUp))-std::tan(double(fov.angleDown)))});
+            }
+            surfaceSupply->Advance(graphics,world,WorldPoint{p.x,p.y,p.z}+frame.input.trackingResidual,frame.input.time,projection);
         }
         if(mugGun){
             mugGun->Tick(graphics,*building,frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time);

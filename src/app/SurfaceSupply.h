@@ -13,12 +13,14 @@ class SurfaceSupply {
         GpuTileKey key{};
         WorldPoint anchor{};
         std::vector<Vertex> vertices;
+        float radius{};
     };
     struct Page {
         uint32_t mesh{};
         uint64_t route{};
         WorldPoint anchor{};
         Clock::time_point requested;
+        float radius=float(std::sqrt(3.)*PlanetSurface::Page*.5);
     };
     PlanetSurface surface_;
     uint32_t material_{},capacity_{};
@@ -44,6 +46,91 @@ class SurfaceSupply {
         });
         return batch;
     }
+    struct Extension {
+        WorldPoint surface{};
+        double reach{},projection{};
+        std::set<GpuTileKey> fine;
+        std::vector<Batch> batches;
+        std::vector<Page> meshes;
+    };
+    Extension active_;
+    std::optional<Extension> staging_;
+    std::future<Extension> horizon_;
+    static Extension BuildExtension(PlanetSurface surface,WorldPoint eye,Extension result,uint32_t capacity){
+        auto vertex=[&](WorldPoint p){
+            auto& batch=result.batches.back();
+            const auto n=surface.body.Up(p);
+            const auto v=RelativeTo(p,batch.anchor);
+            batch.radius=std::max(batch.radius,float((p-batch.anchor).Length()));
+            batch.vertices.push_back(Vertex{{v.x,v.y,v.z},{float(n.x),float(n.y),float(n.z)},
+                {float(p.x/2.1),float(p.z/2.1)}});
+        };
+        surface.Extend(eye,result.reach,result.projection,result.fine,[&](WorldPoint a,WorldPoint b,WorldPoint c){
+            if(result.batches.empty()||result.batches.back().vertices.size()>=3ull*capacity){
+                // Match the exact float translation stored by WorldRegistry.
+                Batch block;block.anchor={float(a.x),float(a.y),float(a.z)};
+                result.batches.push_back(std::move(block));
+            }
+            vertex(a);vertex(b);vertex(c);
+        });
+        return result;
+    }
+    static void Retire(Graphics& graphics,WorldRegistry& world,const Page& part){
+        if(part.route)world.Erase(part.route);
+        graphics.ReleaseRuntimeMesh(part.mesh);
+    }
+    void Publish(WorldRegistry& world,Page& part)const{
+        WorldObject o{};
+        o.current.p={float(part.anchor.x),float(part.anchor.y),float(part.anchor.z)};
+        o.previous=o.current;o.material=material_;o.mesh=part.mesh;
+        o.tileLayer=TerrainTileLayer;o.boundRadius=part.radius;
+        part.route=world.Create(o);
+    }
+    void Extend(Graphics& graphics,WorldRegistry& world,WorldPoint eye,double projection){
+        using namespace std::chrono;
+        if(horizon_.valid()){
+            if(horizon_.wait_for(seconds(0))!=std::future_status::ready)return;
+            staging_=horizon_.get();
+        }
+        if(staging_){
+            auto& next=*staging_;
+            // Discard an obsolete launch without removing the current shell.
+            for(auto key:next.fine)if(!pages_.contains(key)){
+                for(const auto& part:next.meshes)Retire(graphics,world,part);
+                staging_.reset();return;
+            }
+            while(!next.batches.empty()){
+                auto& block=next.batches.back();
+                auto mesh=graphics.CreateRuntimeMesh(block.vertices);
+                if(!mesh)return;
+                next.meshes.push_back({*mesh,0,block.anchor,{},block.radius});
+                next.batches.pop_back();
+            }
+            for(auto& part:next.meshes)if(!graphics.RuntimeMeshReady(part.mesh))return;
+            for(auto& part:next.meshes)Publish(world,part);
+            for(const auto& part:active_.meshes)Retire(graphics,world,part);
+            active_=std::move(next);staging_.reset();
+        }
+        const auto chord=surface_.HorizonChord(eye);
+        if(chord<=PlanetSurface::Stock){
+            for(const auto& part:active_.meshes)Retire(graphics,world,part);
+            active_={};return;
+        }
+        const auto point=surface_.body.Surface(eye);
+        const auto drift=(point-active_.surface).Length();
+        const double page=PlanetSurface::Page;
+        std::set<GpuTileKey> published;
+        for(const auto& [key,parts]:pages_)if(demand_.contains(key)&&
+            std::all_of(parts.begin(),parts.end(),[](const Page& part){return part.route!=0;}))
+            published.insert(key);
+        for(const auto& batch:ready_)published.erase(batch.key);
+        if(active_.fine==published&&chord+drift<=active_.reach&&active_.reach-chord<=2.*page&&
+            projection<=active_.projection)return;
+        Extension request;
+        request.surface=point;request.reach=std::ceil(chord/page)*page+page;
+        request.projection=std::ceil(projection);request.fine=std::move(published);
+        horizon_=std::async(std::launch::async,BuildExtension,surface_,eye,std::move(request),capacity_);
+    }
 public:
     SurfaceSupply(const SceneData& scene,const Planet& body,double half):surface_{body,half}{
         const auto it=std::find(scene.materialNames.begin(),scene.materialNames.end(),"Island soil");
@@ -51,7 +138,7 @@ public:
         material_=uint32_t(it-scene.materialNames.begin());
         capacity_=scene.runtimeMeshPages.front().triangleCapacity;
     }
-    void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time){
+    void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection){
         using namespace std::chrono;
         const auto dt=time-previousTime_;
         const auto displacement=viewer-previous_;
@@ -59,20 +146,19 @@ public:
         previous_=viewer;previousTime_=time;
         const auto current=surface_.Request(viewer,PlanetSurface::Stock);
         std::set<GpuTileKey> desired(current.begin(),current.end());
-        if(latency_>0.&&PlanetSurface::Distance2(predicted-viewer)>0.){
+        if(latency_>0.&&PlanetSurface::Distance2(predicted-viewer)>0.&&displacement.Length()<PlanetSurface::Stock){
             const auto ahead=surface_.Request(predicted,PlanetSurface::Stock);
             desired.insert(ahead.begin(),ahead.end());
         }
-        if(desired!=demand_){
-            demand_=std::move(desired);
-            for(auto it=pages_.begin();it!=pages_.end();){
-                if(demand_.contains(it->first)){++it;continue;}
-                for(const auto& part:it->second){
-                    if(part.route)world.Erase(part.route);
-                    graphics.ReleaseRuntimeMesh(part.mesh);
-                }
-                it=pages_.erase(it);
-            }
+        demand_=std::move(desired);
+        // A departing fine page still closes a hole in the published shell.
+        // Retire it only after the replacement reaches the registry.
+        const bool overlap=(surface_.body.Surface(viewer)-active_.surface).Length()<=
+            active_.reach+surface_.HorizonChord(viewer);
+        for(auto it=pages_.begin();it!=pages_.end();){
+            if(demand_.contains(it->first)||(overlap&&active_.fine.contains(it->first))){++it;continue;}
+            for(const auto& part:it->second)Retire(graphics,world,part);
+            it=pages_.erase(it);
         }
         if(pending_.valid()&&pending_.wait_for(seconds(0))==std::future_status::ready)
             ready_=pending_.get();
@@ -91,13 +177,10 @@ public:
         }
         for(auto& [key,parts]:pages_)for(auto& part:parts){
             if(part.route||!graphics.RuntimeMeshReady(part.mesh))continue;
-            WorldObject o{};
-            o.current.p={float(part.anchor.x),float(part.anchor.y),float(part.anchor.z)};
-            o.previous=o.current;o.material=material_;o.mesh=part.mesh;
-            o.tileLayer=TerrainTileLayer;o.boundRadius=float(std::sqrt(3.)*PlanetSurface::Page*.5);
-            part.route=world.Create(o);
+            Publish(world,part);
             latency_=duration<double>(Clock::now()-part.requested).count();
         }
+        Extend(graphics,world,viewer,projection);
         if(pending_.valid()||!ready_.empty())return;
         std::vector<GpuTileKey> missing;
         for(auto key:demand_)if(!pages_.contains(key))missing.push_back(key);

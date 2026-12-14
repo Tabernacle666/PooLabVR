@@ -17,7 +17,9 @@ inline void ReserveRuntimeMeshPages(SceneData& scene){
     // after route retirement and GPU fences; live geometry is never evicted.
     constexpr uint32_t capacity=4096;
     const uint32_t span=uint32_t(std::ceil(2.*PlanetSurface::Stock/PlanetSurface::Page))+1u;
-    const uint32_t pageCount=64+span*span;
+    // A diagonal shell cuts all three families of slabs. The 7 km stock
+    // at (1,1,1) alone uses 129 native ranges at 4096 triangles per range.
+    const uint32_t pageCount=64+3*span*span;
     auto& m=scene.meshes;
     for(uint32_t i=0;i<pageCount;++i){
         MeshRange r{};r.firstVertex=uint32_t(m.vertices.size());

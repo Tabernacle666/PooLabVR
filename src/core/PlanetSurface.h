@@ -2,6 +2,7 @@
 #include "WorldCoordinates.h"
 #include <array>
 #include <optional>
+#include <set>
 #include <algorithm>
 #include <vector>
 
@@ -99,7 +100,121 @@ struct PlanetSurface {
             }
         }
     }
+    double HorizonChord(WorldPoint viewer)const{
+        const auto d=(viewer-body.center).Length();
+        return d>Planet::Radius?Planet::Radius*std::sqrt(2.*(d-Planet::Radius)/d):0.;
+    }
+    // Continue the same Cartesian edge intersections out to the visible
+    // limb. Bound the chord sagitta by projected size. Coarse cells touching
+    // a resident face inherit its entire 50 m edge contour.
+    template<class Emit> void Extend(WorldPoint viewer,double reach,double projection,
+                                    const std::set<GpuTileKey>& fine,Emit emit)const{
+        if(reach<=Stock)return;
+        const auto p=body.Surface(viewer),origin=Origin();
+        const auto altitude=std::max(0.,(viewer-body.center).Length()-Planet::Radius);
+        const auto knots=[&](double center,double start,int axis){
+            std::vector<int64_t> result;
+            const auto middle=SectorIndex(center-start,Page);
+            result.push_back(middle);
+            for(int sign:{-1,1}){
+                auto j=middle;
+                while(std::abs(start+double(j)*Page-center)<=reach+Page){
+                    const double distance=std::max(altitude,std::abs(start+double(j)*Page-center));
+                    const double step=std::sqrt((8./3.)*Planet::Radius*distance/std::max(1.,projection));
+                    j+=sign*std::max<int64_t>(1,int64_t(std::floor(step/Page)));
+                    result.push_back(j);
+                }
+            }
+            const auto include=[&](int64_t j){
+                if(std::abs(start+double(j)*Page-center)<=reach+Page)result.push_back(j);
+            };
+            for(auto key:fine){
+                const auto j=axis==0?key.x:axis==1?key.y:key.z;
+                include(j);include(j+1);
+            }
+            for(int64_t j=0;j<=(axis==1?1:int64_t(2*campusHalf/Page));++j)include(j);
+            std::sort(result.begin(),result.end());
+            result.erase(std::unique(result.begin(),result.end()),result.end());
+            return result;
+        };
+        const auto xs=knots(p.x,origin.x,0),ys=knots(p.y,origin.y,1),zs=knots(p.z,origin.z,2);
+        const auto fixed=[&](GpuTileKey k){return fine.contains(k)||Campus(Lower(k),Page);};
+        const double r2=Planet::Radius*Planet::Radius;
+        for(size_t ix=1;ix<xs.size();++ix)for(size_t iz=1;iz<zs.size();++iz){
+            const auto x=xs[ix-1],z=zs[iz-1];
+            const auto dx=xs[ix]-x,dz=zs[iz]-z;
+            const double a=origin.x+double(x)*Page,b=origin.z+double(z)*Page;
+            const double w=double(dx)*Page,d=double(dz)*Page;
+            const auto sq=[](double v){return v*v;};
+            const double radial=sq(p.x-std::clamp(p.x,a,a+w))+sq(p.z-std::clamp(p.z,b,b+d));
+            if(radial>reach*reach)continue;
+            const auto range=[](double start,double size){
+                return std::pair{std::abs(std::clamp(0.,start,start+size)),std::max(std::abs(start),std::abs(start+size))};
+            };
+            const auto [xmin,xmax]=range(a-body.center.x,w);
+            const auto [zmin,zmax]=range(b-body.center.z,d);
+            const double minXZ=sq(xmin)+sq(zmin),maxXZ=sq(xmax)+sq(zmax);
+            if(minXZ>r2)continue;
+            for(size_t iy=1;iy<ys.size();++iy){
+                const auto y=ys[iy-1],dy=ys[iy]-y;
+                const GpuTileKey key{x,z,0,y};
+                const auto lo=Lower(key);
+                const double h=double(dy)*Page;
+                if(radial+sq(p.y-std::clamp(p.y,lo.y,lo.y+h))>reach*reach)continue;
+                const auto [ymin,ymax]=range(lo.y-body.center.y,h);
+                if(minXZ+sq(ymin)>r2||maxXZ+sq(ymax)<r2||fixed(key))continue;
+                const std::array<bool,6> refine{
+                    fixed({x-1,z,0,y}),fixed({x+dx,z,0,y}),
+                    fixed({x,z,0,y-1}),fixed({x,z,0,y+dy}),
+                    fixed({x,z-1,0,y}),fixed({x,z+dz,0,y})};
+                Contour(lo,{w,h,d},refine,emit);
+            }
+        }
+    }
 private:
+    template<class Emit> void Contour(WorldPoint lo,std::array<double,3> size,
+                                    const std::array<bool,6>& fine,Emit& emit)const{
+        constexpr std::array<WorldPoint,3> axes{{{1,0,0},{0,1,0},{0,0,1}}};
+        const auto dot=[](WorldPoint a,WorldPoint b){return a.x*b.x+a.y*b.y+a.z*b.z;};
+        const auto cross=[](WorldPoint a,WorldPoint b){
+            return WorldPoint{a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};
+        };
+        std::vector<WorldPoint> points;
+        const auto edge=[&](WorldPoint start,int axis,double length){
+            const auto u=axes[axis],p=start-body.center;
+            const double a=dot(p,u),b2=Planet::Radius*Planet::Radius-Distance2(p-u*a);
+            if(b2<0.)return;
+            const double root=std::sqrt(b2);
+            for(double t:{-root-a,root-a}){
+                if(t<0.||t>length)continue;
+                const auto point=start+u*t;
+                if(std::none_of(points.begin(),points.end(),[&](WorldPoint v){return Distance2(v-point)<1e-16;}))
+                    points.push_back(point);
+            }
+        };
+        for(int axis=0;axis<3;++axis)for(int side=0;side<2;++side){
+            const auto start=lo+axes[axis]*(side*size[axis]);
+            const int a=(axis+1)%3,b=(axis+2)%3;
+            const int count=fine[2*axis+side]?Cells:1;
+            for(int i=0;i<=count;++i){
+                edge(start+axes[b]*(size[b]*i/count),a,size[a]);
+                edge(start+axes[a]*(size[a]*i/count),b,size[b]);
+            }
+        }
+        if(points.size()<3)return;
+        WorldPoint center{};
+        for(auto q:points)center=center+q;
+        center=body.Surface(center*(1./double(points.size())));
+        const auto n=body.Up(center);
+        const auto u=cross(n,std::abs(n.x)<.9?axes[0]:axes[1]),v=cross(n,u);
+        const auto angle=[&](WorldPoint q){return std::atan2(dot(q-center,v),dot(q-center,u));};
+        std::sort(points.begin(),points.end(),[&](WorldPoint a,WorldPoint b){return angle(a)<angle(b);});
+        for(size_t i=0;i<points.size();++i){
+            const auto a=points[i],b=points[(i+1)%points.size()];
+            if(dot(cross(a-center,b-center),n)>0)emit(center,a,b);
+        }
+    }
+
     template<class Emit> void Polygon(WorldPoint lo,Emit& emit)const{
         constexpr std::array<WorldPoint,3> axes{{{1,0,0},{0,1,0},{0,0,1}}};
         const auto dot=[](WorldPoint a,WorldPoint b){return a.x*b.x+a.y*b.y+a.z*b.z;};
