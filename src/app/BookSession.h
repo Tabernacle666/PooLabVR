@@ -23,11 +23,10 @@ class BookSession {
         bool exists{},held{};
         Pose pose{};
         XMFLOAT4X4 grip{};
-        XMFLOAT3 velocity{};
+        XMFLOAT3 velocity{},anchor{};
     };
     std::vector<Fragment> fragments_;
     bool rightPinched_{};
-    static constexpr XMFLOAT3 FragmentAnchor{.153f,-.083f,0.f};
 
     int ActiveLeaf(int direction)const {
         return gesture_.spread-(direction<0?1:0);
@@ -48,7 +47,7 @@ class BookSession {
         for(auto& f:fragments_){
             if(!f.exists)continue;
             if(!f.held&&!occupied&&pinch&&!rightPinched_&&hand.tracked&&!gesture_.direction&&
-               Length(Sub(TransformPoint(FragmentAnchor,Matrix(f.pose)),TransformPoint({0,0,.025f},Matrix(hand.pose))))<.065f){
+               Length(Sub(TransformPoint(f.anchor,Matrix(f.pose)),TransformPoint({0,0,.025f},Matrix(hand.pose))))<.065f){
                 XMStoreFloat4x4(&f.grip,Matrix(f.pose)*XMMatrixInverse(nullptr,Matrix(hand.pose)));
                 f.held=true;f.velocity={};
             }
@@ -63,27 +62,34 @@ class BookSession {
                 }
                 f.held=false;
             }
-            const auto centre=TransformPoint(FragmentAnchor,Matrix(f.pose));
+            const auto centre=TransformPoint(f.anchor,Matrix(f.pose));
             if(centre.y>ground+.003f||f.velocity.y>0.f){
-                f.velocity.y-=9.81f*dt;f.pose.p=Add(f.pose.p,Scale(f.velocity,dt));
+                // A loose piece of paper has significant aerodynamic drag.
+                f.velocity.y-=9.81f*dt;
+                const float drag=1.f/(1.f+dt*(2.5f+2.f*Length(f.velocity)));
+                f.velocity=Scale(f.velocity,drag);f.pose.p=Add(f.pose.p,Scale(f.velocity,dt));
             }
-            if(TransformPoint(FragmentAnchor,Matrix(f.pose)).y<=ground+.003f){
-                const auto at=TransformPoint(FragmentAnchor,Matrix(f.pose));
+            if(TransformPoint(f.anchor,Matrix(f.pose)).y<=ground+.003f){
+                const auto at=TransformPoint(f.anchor,Matrix(f.pose));
                 const auto resting=XMMatrixRotationX(XM_PIDIV2);
-                const auto offset=TransformPoint(FragmentAnchor,resting);
+                const auto offset=TransformPoint(f.anchor,resting);
                 f.pose=FromMatrix(resting*XMMatrixTranslation(at.x-offset.x,ground+.003f-offset.y,at.z-offset.z));
                 f.velocity={};
             }
         }
         return occupied;
     }
-    void Tear(const PoseActionState& hand){
+    void Tear(const PoseActionState& hand,XMFLOAT3 point){
         const int index=ActiveLeaf(gesture_.direction);
         if(index<0||index>=int(fragments_.size())||fragments_[size_t(index)].exists)return;
         auto& f=fragments_[size_t(index)];
-        const float t=gesture_.direction>0?gesture_.progress:1.f-gesture_.progress;
-        auto matrix=XMMatrixRotationY(XM_PI*t)*Matrix(pose_);
-        const auto delta=Sub(TransformPoint({0,0,.025f},Matrix(hand.pose)),TransformPoint(FragmentAnchor,matrix));
+        const Paper::Pull pull{gesture_.GraspY(),
+            std::max(0.f,std::hypot(point.x,point.z)-gesture_.GraspX()),
+            point.y-gesture_.GraspY(),point.z-gesture_.PullNormal(),
+            uint32_t(index+1)*1668u};
+        f.anchor=leaf_.Tear(unsigned(index),pull);
+        auto matrix=leaf_.GripTangent(unsigned(index),f.anchor)*Matrix(pose_);
+        const auto delta=Sub(TransformPoint({0,0,.025f},Matrix(hand.pose)),TransformPoint(f.anchor,matrix));
         matrix.r[3]+=XMVectorSet(delta.x,delta.y,delta.z,0.f);
         f.pose=FromMatrix(matrix);f.exists=f.held=true;f.velocity={};
         XMStoreFloat4x4(&f.grip,matrix*XMMatrixInverse(nullptr,Matrix(hand.pose)));
@@ -205,7 +211,7 @@ class BookSession {
 
         if(moving){
             const int i=ActiveLeaf(gesture_.direction);
-            leaf_.Moving(scene,fragments_[size_t(i)].exists,paper_[2*i+1],paper_[2*i+2],book);
+            leaf_.Moving(scene,unsigned(i),paper_[2*i+1],paper_[2*i+2],book);
         }
         scene.count=uint32_t(scene.objects.size());
     }
@@ -251,7 +257,7 @@ public:
             paper_[i]=offsets.firstMaterial+uint32_t(found-book.materialNames.begin());
         }
         fragments_.resize((paper_.size()-2)/2);
-        leaf_.Install(scene);
+        leaf_.Install(scene,fragments_.size());
         const auto site=TransformPoint({-.58f,0.f,.91f},Matrix(eye));
         stand_.p={site.x,ground+1.f,site.z};
         pose_=FromMatrix(XMMatrixRotationX(XM_PIDIV2)*XMMatrixTranslation(site.x+.078f,ground+1.039f,site.z));
@@ -269,7 +275,7 @@ public:
         previousTime_=frame.time;
         leaf_.Sync();
         if(!enabled)return;
-        const bool pinch=right.tracked&&frame.Analog(a.grab,1)>.58f;
+        const bool pinch=right.tracked&&frame.Analog(a.grab,1)>(rightPinched_?.42f:.58f);
         const bool fragmentHeld=UpdateFragments(right,pinch,dt,ground);
         rightPinched_=pinch;
         if(!left.tracked)return;
@@ -309,7 +315,7 @@ public:
         const int active=ActiveLeaf(gesture_.direction?gesture_.direction:(point.x>0.f?1:-1));
         const bool canTear=active>=0&&active<int(fragments_.size())&&!fragments_[size_t(active)].exists;
         const auto sound=gesture_.Turn(point.x,point.y,point.z,right.tracked&&!fragmentHeld,pinch&&!fragmentHeld,canTear,dt);
-        if(sound==BookGesture::Sound::Tear)Tear(right);
+        if(sound==BookGesture::Sound::Tear)Tear(right,point);
         if(sound==BookGesture::Sound::Settle||sound==BookGesture::Sound::Tear)++hapticPageSerial_;
         if(sound!=BookGesture::Sound::None)
             audio_.Play(sound==BookGesture::Sound::Tear?2u:sound==BookGesture::Sound::Settle?1u:0u,
@@ -317,9 +323,9 @@ public:
         if(gesture_.direction){
             int l{},r{};float leftTop{},rightTop{};
             StackHeights(l,r,leftTop,rightTop);
-            leaf_.Bend(gesture_.direction>0?gesture_.progress:1.f-gesture_.progress,
+            leaf_.Bend(ActiveLeaf(gesture_.direction),gesture_.direction>0?gesture_.progress:1.f-gesture_.progress,
                        gesture_.opening,leftTop,rightTop,gesture_.curl,gesture_.lift);
-        }
+        }else leaf_.Bend(-1,0.f,0.f,0.f,0.f,0.f,0.f);
     }
 
     bool Held() const {return gesture_.held;}

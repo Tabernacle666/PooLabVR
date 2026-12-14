@@ -17,7 +17,12 @@ struct MeshRange { uint32_t firstMeshlet{},meshletCount{},firstVertex{},vertexCo
 struct Deformation { XMFLOAT4 axisAmplitude{1,0,0,0}; XMFLOAT4 frequencyPhase{0,0,0,0}; };
 struct SkinVertex {XMUINT4 joints{},joints1{};XMFLOAT4 weights{1,0,0,0},weights1{};};
 struct MorphVertex {XMFLOAT3 position{},normal{};};
-struct MeshMotion {uint32_t node{Invalid},boneStart{},boneCount{},morphStart{},morphCount{},weightStart{};};
+struct MeshMotion {
+    // Reserved morph-source address: a longitudinal paper contour, packed
+    // as low/high pairs in the existing live weight stream. No ABI growth.
+    static constexpr uint32_t PaperContour=Invalid;
+    uint32_t node{Invalid},boneStart{},boneCount{},morphStart{},morphCount{},weightStart{};
+};
 struct MeshData {
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices,remap;

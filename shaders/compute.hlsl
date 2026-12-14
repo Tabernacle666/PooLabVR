@@ -923,7 +923,19 @@ void DeformMain(uint3 id:SV_DispatchThreadID) {
     StructuredBuffer<Motion> motions=ResourceDescriptorHeap[Motions];Motion motion=motions[param0];uint index=range.firstVertex+id.x;Vertex v=source[index];
     if(motion.binding.x!=0xffffffff){
         StructuredBuffer<MorphVertex> morphs=ResourceDescriptorHeap[Morphs];StructuredBuffer<float> weights=ResourceDescriptorHeap[Weights];
-        for(uint target=0;target<motion.morph.x;target++){MorphVertex delta=morphs[motion.binding.w+target*range.vertexCount+id.x];float weight=weights[motion.morph.y+target];v.position+=delta.position*weight;v.normal+=delta.normal*weight;}
+        if(motion.binding.w==0xffffffffu&&motion.morph.x>=4u){
+            // The low/high interval at this column is expressed in the
+            // original physical page coordinates. Update UV before skinning
+            // so each surviving printed glyph keeps its original location.
+            uint samples=motion.morph.x/2u;
+            uint rows=range.vertexCount/samples;
+            uint column=min(id.x/rows,samples-1u);
+            uint first=motion.morph.y+2u*column;
+            // Recover the original physical half-height from the bottom edge.
+            float halfHeight=abs(source[range.firstVertex].position.y);
+            float y=lerp(weights[first],weights[first+1u],1.f-v.uv.y);
+            v.position.y=y;v.uv.y=.5f-y/(2.f*halfHeight);
+        }else for(uint target=0;target<motion.morph.x;target++){MorphVertex delta=morphs[motion.binding.w+target*range.vertexCount+id.x];float weight=weights[motion.morph.y+target];v.position+=delta.position*weight;v.normal+=delta.normal*weight;}
         if(motion.binding.z){
             StructuredBuffer<SkinVertex> influences=ResourceDescriptorHeap[Skin];StructuredBuffer<Bone> bones=ResourceDescriptorHeap[Bones];SkinVertex skin=influences[index];float3 position=0,normal=0;
             [unroll]for(uint i=0;i<4;i++){if(skin.weights[i]>0){Bone bone=bones[motion.binding.y+skin.joints[i]];position+=mul(float4(v.position,1),bone.transform).xyz*skin.weights[i];normal+=mul(float4(v.normal,0),bone.normalTransform).xyz*skin.weights[i];}if(skin.weights1[i]>0){Bone bone=bones[motion.binding.y+skin.joints1[i]];position+=mul(float4(v.position,1),bone.transform).xyz*skin.weights1[i];normal+=mul(float4(v.normal,0),bone.normalTransform).xyz*skin.weights1[i];}}

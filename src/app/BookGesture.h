@@ -27,6 +27,9 @@ struct BookGesture {
     }
 
     enum class Sound { None, LiftCorner, Settle, Tear };
+    float GraspY()const noexcept{return startY_;}
+    float GraspX()const noexcept{return startX_;}
+    float PullNormal()const noexcept{return startZ_;}
     void ClearTurn(){
         direction=0;progress=curl=lift=stress_=0.f;
         landing_=cancel_=grasped_=pageReady=false;
@@ -42,7 +45,7 @@ struct BookGesture {
             pageReady=false;
             const int side=x>0.f?1:-1;
             if(spread+side<0||spread+side>=SpreadCount)return Sound::None;
-            direction=side;startX_=std::max(.12f,std::abs(x));startY_=y;
+            direction=side;startX_=std::max(.12f,std::abs(x));startY_=y;startZ_=z;
             grasped_=pinched;stress_=0.f;progress=curl=lift=0.f;
             return Sound::LiftCorner;
         }
@@ -60,7 +63,7 @@ struct BookGesture {
                         std::abs(y-startY_)-.070f});
                     stress_=std::max(0.f,stress_+dt*(std::max(0.f,extension-.020f)-
                         (extension<.020f?.04f:0.f)));
-                    if(tearAllowed&&startY_<-.035f&&stress_>.0035f){
+                    if(tearAllowed&&stress_>.0035f){
                         cancel_=true;stress_=0.f;grasped_=false;
                         return Sound::Tear;
                     }
@@ -92,7 +95,7 @@ struct BookGesture {
         return Sound::None;
     }
 private:
-    float startX_{},startY_{},stress_{};
+    float startX_{},startY_{},startZ_{},stress_{};
     bool landing_{},cancel_{},grasped_{};
 };
 
