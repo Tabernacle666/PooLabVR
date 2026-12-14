@@ -18,7 +18,10 @@ struct PartitionedPopulation {
     size_t live{};
     void Grow(size_t count);
     template<class Models> void Add(const PlantPage&,const Models&);
-    void Remove(const PlantPage&);
+    void Remove(const PlantPage&,std::vector<uint32_t>& retired);
+    void Recycle(std::span<const uint32_t> retired){
+        freeBlocks.insert(freeBlocks.end(),retired.begin(),retired.end());
+    }
     std::vector<WorldPoint> centers;
     // Locate a stable source ID inside its spatial partition, whose IDs
     // remain sorted. No second continental ID-index array is necessary.
@@ -48,14 +51,14 @@ inline void PartitionedPopulation::Grow(size_t count){
         for(auto& i:std::span(instances).subspan(p.range[0],BlockSize)){i.partition=id;i.scale=1.f;}
     }
 }
-inline void PartitionedPopulation::Remove(const PlantPage& page){
+inline void PartitionedPopulation::Remove(const PlantPage& page,std::vector<uint32_t>& retired){
     if(page.plants.empty())return;
     const auto slot=(page.plants.front().id-1)/PageSlots;
     for(auto part:sectors.at(slot)){
         const auto start=part*BlockSize;
         auto& p=partitions[part];p={};p.range[0]=start;p.range[1]=BlockSize;p.state[0]=1;
         for(auto& i:std::span(instances).subspan(start,BlockSize)){i={};i.scale=1.f;i.partition=part;}
-        freeBlocks.push_back(part);changed.push_back(part);
+        retired.push_back(part);changed.push_back(part);
     }
     live-=page.plants.size();sectors.erase(slot);
 }

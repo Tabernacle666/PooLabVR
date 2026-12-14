@@ -25,9 +25,11 @@ int main(){
     const PlantAddress tree{home,172},stand{home,GrassStart+399};
     auto base=handles.Admit(home);
     assert(handles.Address(base+172)==tree);
+    auto grip=handles.GripToken(base+172);
     handles.Release(home);
     assert(!handles.Address(base)&&!handles.Handle(tree));
     assert(handles.Admit(other)==base&&handles.Address(base+172)!=tree);
+    assert(grip&&handles.GripToken(base+172)!=grip);
     assert(handles.Admit(home)!=base&&handles.Address(handles.Handle(stand))==stand);
     assert(!CampusAddress(0)&&!CampusAddress(17000001));
     for(unsigned block=0;block<250000;++block){

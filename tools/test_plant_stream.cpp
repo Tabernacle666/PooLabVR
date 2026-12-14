@@ -57,10 +57,13 @@ int main(){
         const auto& i=gpu.instances[index];
         assert(i.x+gpu.centers[i.partition].x==plant.x);
     }
-    gpu.changed.clear();gpu.Remove(a);
+    std::vector<uint32_t> retired;
+    gpu.changed.clear();gpu.Remove(a,retired);
+    assert(gpu.freeBlocks.empty()&&retired.size()==3);
     assert(gpu.changed.size()==3&&gpu.SortedIndex(a.plants.front())==Invalid);
     for(auto id:gpu.changed)for(auto i:std::span(gpu.instances).subspan(id*gpu.BlockSize,gpu.BlockSize))
         assert(!i.id&&i.partition==id);
+    gpu.Recycle(retired);
     gpu.Add(page(1,18),models);
     assert(gpu.SortedIndex(b.plants.front())==retained&&gpu.live==25&&gpu.blocks==4);
     assert(gpu.SortedIndex(a.plants.back())==Invalid);
