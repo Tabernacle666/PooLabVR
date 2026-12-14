@@ -25,6 +25,12 @@ struct WorldFrame {
 struct Planet {
     static constexpr double Radius=6371000.;
     WorldPoint center{0,-Radius,0};
+    // Local vertical intersection on the campus side of the sphere.
+    // Rationalize the sag to preserve small offsets around the tangent point.
+    double TangentHeight(double x,double z)const noexcept{
+        const double dx=x-center.x,dz=z-center.z,r2=dx*dx+dz*dz;
+        return center.y+Radius-r2/(Radius+std::sqrt(Radius*Radius-r2));
+    }
     WorldPoint Up(WorldPoint p)const{
         const auto delta=p-center;
         const double length=delta.Length();

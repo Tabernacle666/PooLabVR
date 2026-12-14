@@ -117,7 +117,19 @@ public:
         retain(soil.emissive);retain(soil.occlusion);retain(soil.roughnessOverride);
         clean.materials.push_back(soil);clean.materialNames.emplace_back("Island soil");
         scene=std::move(clean);
-        catalogue_.Set(cx_,cz_,y_);
+        catalogue_.Set(cx_,cz_,y_,[&](double x,double z){
+            // A level apron covers every triangle clipped by a foundation.
+            // Blend the graded soil back into the surrounding surface.
+            double nearest=std::numeric_limits<double>::infinity();
+            for(const auto& site:sites_){
+                const auto p=SiteLocal(site,float(x),float(z));
+                nearest=std::min(nearest,std::hypot(double(p.x-std::clamp(p.x,0.f,site.width)),
+                    double(p.z-std::clamp(p.z,0.f,site.depth))));
+            }
+            const double apron=std::sqrt(2.)*TerritorialCatalog::SupportStep;
+            const double t=std::clamp((nearest-apron)/(3.*apron),0.,1.);
+            return 1.-t*t*(3.-2.*t);
+        });
         ready_=true;
     }
     const TerritorialCatalog& Catalogue()const noexcept{return catalogue_;}
@@ -137,10 +149,9 @@ public:
     }
     XMFLOAT4 Bounds()const noexcept{return {cx_,cz_,y_,ready_?Half:0.f};}
     std::optional<float> Height(XMFLOAT3 p)const noexcept{
-        // Preserve the original TERR-01 collision predicate exactly.
         if(!ready_||!std::isfinite(p.x)||!std::isfinite(p.z)||
            std::abs(p.x-cx_)>Half||std::abs(p.z-cz_)>Half||InSite(p.x,p.z))return std::nullopt;
-        return y_;
+        return catalogue_.Support(p.x,p.z);
     }
     double OpticalReach(XMFLOAT3 p)const noexcept{
         if(!ready_)return 0.;
@@ -150,41 +161,52 @@ public:
         if(!ready_)Fail("TERR-01 source not prepared");
         const auto mat=std::find(scene.materialNames.begin(),scene.materialNames.end(),"Island soil");
         if(mat==scene.materialNames.end())Fail("TERR-01 soil material missing");
-        // Split only at the basement footprints: a few native quads, not a
-        // million 10 m instances. Physical height uses the same rectangles.
-        std::vector<float> xs{cx_-Half,cx_+Half},zs{cz_-Half,cz_+Half};
-        for(const auto& s:sites_){
-            xs.insert(xs.end(),{s.origin.x,s.origin.x+s.width});
-            zs.insert(zs.end(),{s.origin.z,s.origin.z+s.depth});
-        }
-        auto sortUnique=[](auto& a){std::sort(a.begin(),a.end());a.erase(std::unique(a.begin(),a.end()),a.end());};
-        sortUnique(xs);sortUnique(zs);
+        const auto domain=catalogue_.Domain();
         // Ground037 captures a real 2.1 m square; keep all three maps on the same metric UVs.
         constexpr float soilUv=1.f/2.1f;
         auto& m=scene.meshes;MeshRange range{};
         range.firstVertex=uint32_t(m.vertices.size());range.firstIndex=uint32_t(m.indices.size());
         range.firstMeshlet=uint32_t(m.meshlets.size());
-        const bool oriented=std::any_of(sites_.begin(),sites_.end(),[](const auto& site){return site.yaw!=0.f;});
-        if(oriented){
-            std::vector<Polygon> pieces{{{cx_-Half,0,cz_-Half},{cx_-Half,0,cz_+Half},
-                                         {cx_+Half,0,cz_+Half},{cx_+Half,0,cz_-Half}}};
-            for(const auto& site:sites_)pieces=SubtractSite(std::move(pieces),site);
+        const auto vertex=[&](float x,float z){
+            const auto height=catalogue_.Support(x,z);
+            const float dx=catalogue_.Support(x-1.,z)-catalogue_.Support(x+1.,z);
+            const float dz=catalogue_.Support(x,z-1.)-catalogue_.Support(x,z+1.);
+            const float inv=1.f/std::sqrt(4.f+dx*dx+dz*dz);
+            return Vertex{{x-cx_,height-y_,z-cz_},{dx*inv,2.f*inv,dz*inv},{x*soilUv,z*soilUv}};
+        };
+        constexpr auto step=TerritorialCatalog::SupportStep;
+        for(int j=0;j<TerritorialCatalog::SupportIntervals;++j)
+        for(int i=0;i<TerritorialCatalog::SupportIntervals;++i){
+            const float x=float(domain.left+i*step),z=float(domain.front+j*step);
+            const float right=float(domain.left+(i+1)*step),back=float(domain.front+(j+1)*step);
+            std::vector<Polygon> pieces;
+            bool clipped=false;
+            for(const auto& site:sites_){
+                const auto q=SiteLocal(site,(x+right)*.5f,(z+back)*.5f);
+                const float radius=float(step*.7071067811865476)+.01f;
+                if(q.x< -radius||q.x>site.width+radius||q.z< -radius||q.z>site.depth+radius)continue;
+                if(!clipped){
+                    pieces={{{x,0,z},{x,0,back},{right,0,back},{right,0,z}}};
+                    clipped=true;
+                }
+                pieces=SubtractSite(std::move(pieces),site);
+                if(pieces.empty())break;
+            }
+            if(!clipped){
+                const auto base=uint32_t(m.vertices.size());
+                m.vertices.insert(m.vertices.end(),{vertex(x,z),vertex(x,back),vertex(right,back),vertex(right,z)});
+                m.indices.insert(m.indices.end(),{base,base+1,base+2,base,base+2,base+3});
+                continue;
+            }
             for(const auto& polygon:pieces){
                 const auto first=uint32_t(m.vertices.size());
-                for(const auto p:polygon)m.vertices.push_back(Vertex{{p.x-cx_,0.f,p.z-cz_},{0.f,1.f,0.f},{p.x*soilUv,p.z*soilUv}});
+                for(const auto p:polygon)m.vertices.push_back(vertex(p.x,p.z));
                 for(uint32_t k=1;k+1<polygon.size();++k){
                     const auto a=polygon[0],b=polygon[k],c=polygon[k+1];
                     const double area=(double(b.z)-a.z)*(double(c.x)-a.x)-(double(b.x)-a.x)*(double(c.z)-a.z);
                     if(area>1.e-8)m.indices.insert(m.indices.end(),{first,first+k,first+k+1});
                 }
             }
-        }else for(size_t x=1;x<xs.size();++x)for(size_t z=1;z<zs.size();++z){
-            const float a=xs[x-1],b=xs[x],c=zs[z-1],d=zs[z];
-            if(InSite((a+b)*.5f,(c+d)*.5f))continue;
-            const uint32_t i=uint32_t(m.vertices.size());
-            auto vertex=[&](float px,float pz){return Vertex{{px-cx_,0.f,pz-cz_},{0.f,1.f,0.f},{px*soilUv,pz*soilUv}};};
-            m.vertices.insert(m.vertices.end(),{vertex(a,c),vertex(a,d),vertex(b,d),vertex(b,c)});
-            m.indices.insert(m.indices.end(),{i,i+1,i+2,i,i+2,i+3});
         }
         FinishRange(m,range);
         WorldObject object{};
@@ -199,7 +221,6 @@ public:
         const auto id=TerritorialCatalog::Identity(TerritorialProducer::PermanentGround,{0,0});
         world.CreateBatch(std::span<const WorldObject>(&object,1),std::span<const uint64_t>(&id,1));
         if(world.RenderId(id)==Invalid)Fail("TERR-02 permanent support not published");
-        const auto domain=catalogue_.Domain();
         const auto first=catalogue_.Locate(domain.left,domain.front);
         const auto last=catalogue_.Locate(domain.right-.001,domain.back-.001);
         const auto corner=catalogue_.Bounds(TerritorialCatalog::Page{0,0});

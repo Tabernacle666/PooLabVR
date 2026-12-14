@@ -38,7 +38,6 @@ HitFeedback ApplyFeedback(const Cuts&,Residency&,std::span<const uint32_t> speci
     std::span<const uint32_t> groupDemand,std::span<const uint32_t> hits,std::vector<uint32_t>& hitCut,
     std::span<const uint32_t> liveInteractiveGroups={});
 struct Population : ForestDeltas {
-    float groundY{};
     uint32_t treesPerCell=1;
     float fernBakedDensity=1.f;
     std::vector<Instance> instances;

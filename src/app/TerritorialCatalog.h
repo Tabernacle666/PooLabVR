@@ -36,11 +36,33 @@ public:
     struct Delta {size_t admitted{},retired{},retained{},cellsVisited{};};
 private:
     double left_{},front_{};
-    float groundY_{};
+    Planet planet_;
+    std::vector<float> support_;
+    // The same diagonal as the two triangles emitted by PermanentTerrain.
+    static constexpr int Stride=CellsPerSide/5+1;
     bool ready_{};
 public:
-    void Set(float cx,float cz,float y)noexcept{
-        left_=double(cx)-Side*.5;front_=double(cz)-Side*.5;groundY_=y;ready_=true;
+    static constexpr double SupportStep=5*TerritorialTileMeters;
+    static constexpr int SupportIntervals=Stride-1;
+    template<class Grade> void Set(float cx,float cz,float y,Grade grade){
+        left_=double(cx)-Side*.5;front_=double(cz)-Side*.5;
+        planet_.center={cx,double(y)-Planet::Radius,cz};
+        support_.resize(Stride*Stride);
+        for(int v=0;v<Stride;++v)for(int u=0;u<Stride;++u){
+            const double x=left_+u*SupportStep,z=front_+v*SupportStep;
+            support_[v*Stride+u]=float(std::lerp(planet_.TangentHeight(x,z),double(y),grade(x,z)));
+        }
+        ready_=true;
+    }
+    const Planet& Body()const{return planet_;}
+    float Support(double x,double z)const noexcept{
+        if(!Contains(x,z))return float(planet_.TangentHeight(x,z));
+        const double u=(x-left_)/SupportStep,v=(z-front_)/SupportStep;
+        const int i=std::min(int(u),Stride-2),j=std::min(int(v),Stride-2);
+        const auto* h=support_.data()+j*Stride+i;
+        const double a=u-i,b=v-j;
+        return float((1.-std::max(a,b))*h[0]+std::min(a,b)*h[Stride+1]+
+            std::abs(a-b)*h[a>b?1:Stride]);
     }
     bool Ready()const noexcept{return ready_;}
     static constexpr bool Valid(Cell c)noexcept{
@@ -111,8 +133,9 @@ public:
             if(double(v)>=high)v=std::nextafter(v,float(low));
             return v;
         };
-        return {interior(r.left,r.right,unit(Seed(c,salt^0x11u))),
-                groundY_,interior(r.front,r.back,unit(Seed(c,salt^0x22u)))};
+        const auto x=interior(r.left,r.right,unit(Seed(c,salt^0x11u)));
+        const auto z=interior(r.front,r.back,unit(Seed(c,salt^0x22u)));
+        return {x,Support(x,z),z};
     }
     template<class Fn> static void Visit(Page p,Fn&& fn){
         if(!Valid(p))Fail("TERR-02 invalid source page");

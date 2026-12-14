@@ -290,7 +290,7 @@ public:
             const auto plants=ContinentalPlants(c);
             if(ordinal>=plants.size())return {};
             const auto* plant=&plants[ordinal];
-            XMFLOAT3 pos{plant->x,continental_->groundY,plant->z};
+            XMFLOAT3 pos{plant->x,plant->y,plant->z};
             if(fruit_){
                 if(!Forest::ContinentalFruitVisible(*plant,density_))return {};
                 const auto type=plant->species-continentalFruitBase_;

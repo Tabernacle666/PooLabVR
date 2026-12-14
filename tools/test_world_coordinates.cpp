@@ -11,6 +11,11 @@ int main(){
         assert(GpuTileKey::At(key.Center(10.),10.,66)==key);
     }
     const Planet planet;
+    for(double x:{0.,.001,4550.,7000.,100000.}){
+        const WorldPoint p{x,planet.TangentHeight(x,-x),-x};
+        assert(std::abs((p-planet.center).Length()-Planet::Radius)<1.e-8);
+    }
+    assert(std::abs(planet.TangentHeight(4550,4550)+3.25)<.01);
     const auto bottom=planet.Surface({0,-13000000,0});
     assert(bottom.y==-2*Planet::Radius&&planet.Up(bottom).y==-1);
     WorldFrame frame{bottom,{0,bottom.y+20.,0}};

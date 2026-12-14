@@ -10,7 +10,6 @@ namespace OASIS::Forest {
 Population BuildPopulation(const SceneData& scene,const BuildingCampus& building,const AtmosphereSettings& atmosphere,const VisualHydrography* hydro){
     const auto& territory=building.Territory();
     Population result;
-    result.groundY=territory.Position({0,0},0u).y;
     result.treesPerCell=TreeSlotsPerCell; // candidate capacity, never a compulsory occupancy
     constexpr uint32_t cells=ContinentalCells;
     static_assert(TerritorialCatalog::CellsPerSide==1000);
@@ -134,8 +133,8 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                 const bool low=id>GrassHighIdLimit;
                 const auto seed=TerritorialCatalog::Seed(cell,0x47524153u);
                 const auto bounds=territory.Bounds(cell);
-                const XMFLOAT3 pos{float((bounds.left+bounds.right)*.5),result.groundY,
-                                   float((bounds.front+bounds.back)*.5)};
+                const float x=float((bounds.left+bounds.right)*.5),z=float((bounds.front+bounds.back)*.5);
+                const XMFLOAT3 pos{x,territory.Support(x,z),z};
                 if(habitat(pos)==VisualHydrography::Lake)continue;
                 // Keep the open glades tall and the understory below most shrub
                 // crowns. The transition changes only height, never stand density.
@@ -152,6 +151,12 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
             }
         }
         result.instances.insert(result.instances.end(),lowGrass.begin(),lowGrass.end());
+    }
+    const auto& body=territory.Body();
+    for(auto& plant:result.instances){
+        const auto up=body.Up({plant.x,plant.y,plant.z});
+        plant.pitch=float(std::asin(std::clamp(up.z,-1.,1.)));
+        plant.roll=float(std::atan2(-up.x,up.y));
     }
     if(!std::is_sorted(result.instances.begin(),result.instances.end(),[](const Instance& a,const Instance& b){return a.id<b.id;}))
         Fail("Continental biology identity order");

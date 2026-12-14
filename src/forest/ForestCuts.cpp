@@ -239,15 +239,20 @@ PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,
         const auto local=RelativeTo({i.x,i.y,i.z},out.centers[i.partition]);
         i.x=local.x;i.y=local.y;i.z=local.z;
         const auto& b=cuts.models[i.species].bounds;
-        const float c=std::cos(i.yaw)*i.scale,s=std::sin(i.yaw)*i.scale;
-        const float cx=(b.lo[0]+b.hi[0])*.5f,cz=(b.lo[2]+b.hi[2])*.5f;
-        const float dx=(b.hi[0]-b.lo[0])*.5f,dz=(b.hi[2]-b.lo[2])*.5f;
-        const float x=i.x+c*cx+s*cz,z=i.z-s*cx+c*cz;
-        const float ex=std::abs(c)*dx+std::abs(s)*dz+.02f,ez=std::abs(s)*dx+std::abs(c)*dz+.02f;
-        const float sy=i.species==14u?std::bit_cast<float>(i.attribute):i.scale;
-        Check(std::isfinite(sy)&&sy>0.f,"forest vertical scale");
-        const float low[3]{x-ex,i.y+b.lo[1]*sy-.02f,z-ez};
-        const float high[3]{x+ex,i.y+b.hi[1]*sy+.02f,z+ez};
+        const float vertical=i.species==14u?std::bit_cast<float>(i.attribute):i.scale;
+        Check(std::isfinite(vertical)&&vertical>0.f,"forest vertical scale");
+        // Same column transform as ForestRotation and the explicit tracing AABB.
+        const float cy=std::cos(i.yaw),sy=std::sin(i.yaw),cp=std::cos(i.pitch),sp=std::sin(i.pitch);
+        const float cr=std::cos(i.roll),sr=std::sin(i.roll);
+        const float rotation[3][3]{{cr*cy-sr*sp*sy,-sr*cp,cr*sy+sr*sp*cy},
+            {sr*cy+cr*sp*sy,cr*cp,sr*sy-cr*sp*cy},{-cp*sy,sp,cp*cy}};
+        const float scale[]{i.scale,vertical,i.scale};
+        float low[]{i.x-.02f,i.y-.02f,i.z-.02f},high[]{i.x+.02f,i.y+.02f,i.z+.02f};
+        for(unsigned axis=0;axis<3;++axis)for(unsigned k=0;k<3;++k){
+            const float m=rotation[axis][k]*scale[k];
+            low[axis]+=std::min(m*b.lo[k],m*b.hi[k]);
+            high[axis]+=std::max(m*b.lo[k],m*b.hi[k]);
+        }
         for(int d=0;d<3;++d){p.lo[d]=std::min(p.lo[d],low[d]);p.hi[d]=std::max(p.hi[d],high[d]);}
     }
     for(const auto& p:out.partitions)out.blocks+=(p.range[1]+1023u)/1024u;
