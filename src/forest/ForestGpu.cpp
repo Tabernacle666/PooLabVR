@@ -801,7 +801,7 @@ void GpuForest::AdvancePages(Publication& pub,WorldPoint player,uint64_t serial)
         population_.Remove(page,pub.retiredBlocks);
     };
     const auto add=[&](GpuTileKey key,const PlantPage& page){
-        population_.Add(page,cuts_);
+        population_.Add(page,cuts_.models);
         const auto& poses=source_->orientations;
         for(auto it=poses.lower_bound({key,0});it!=poses.end()&&it->first.page==key;++it){
             const auto& a=it->second;
