@@ -26,10 +26,10 @@ struct PlanetSurface {
     }
     bool Intersects(WorldPoint lo,double size)const{
         const auto delta=lo-body.center;
-        const auto far=[&](double d){return std::max(std::abs(d),std::abs(d+size));};
+        const auto farthestDistance=[&](double d){return std::max(std::abs(d),std::abs(d+size));};
         const double r2=Planet::Radius*Planet::Radius;
         return Distance2(Nearest(body.center,lo,size)-body.center)<=r2&&
-            Distance2({far(delta.x),far(delta.y),far(delta.z)})>=r2;
+            Distance2({farthestDistance(delta.x),farthestDistance(delta.y),farthestDistance(delta.z)})>=r2;
     }
     bool Campus(WorldPoint lo,double size)const{
         const auto d=lo-body.center;
@@ -83,13 +83,13 @@ struct PlanetSurface {
         for(int z=0;z<Cells;++z)for(int x=0;x<Cells;++x){
             const auto column=base+WorldPoint{x*Step,0,z*Step};
             const auto d=column-body.center;
-            const auto near=[](double a){return std::max({0.,a,-a-Step});};
-            const auto far=[](double a){return std::max(std::abs(a),std::abs(a+Step));};
+            const auto nearestDistance=[](double a){return std::max({0.,a,-a-Step});};
+            const auto farthestDistance=[](double a){return std::max(std::abs(a),std::abs(a+Step));};
             const auto sq=[](double a){return a*a;};
-            const double maximum=sq(Planet::Radius)-sq(near(d.x))-sq(near(d.z));
+            const double maximum=sq(Planet::Radius)-sq(nearestDistance(d.x))-sq(nearestDistance(d.z));
             if(maximum<0)continue;
             const double ymax=std::sqrt(maximum);
-            const double ymin=std::sqrt(std::max(0.,sq(Planet::Radius)-sq(far(d.x))-sq(far(d.z))));
+            const double ymin=std::sqrt(std::max(0.,sq(Planet::Radius)-sq(farthestDistance(d.x))-sq(farthestDistance(d.z))));
             for(int y=0;y<Cells;++y){
                 const double start=d.y+y*Step;
                 if((start>ymax||start+Step<ymin)&&(start> -ymin||start+Step< -ymax))continue;

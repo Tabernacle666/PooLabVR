@@ -55,8 +55,8 @@ void PopulateTrees(PlantPage& page,Candidates candidates,Valid valid,Young young
             const auto end=(dx==0&&dz==0)?ordinal:previous.count;
             for(unsigned k=0;k<end;++k){
                 const auto& other=previous.plants[k];
-                const bool small=young(other.species);
-                const float gap=juvenile&&small?.48f:juvenile||small?.85f:2.2f;
+                const bool otherYoung=young(other.species);
+                const float gap=juvenile&&otherYoung?.48f:juvenile||otherYoung?.85f:2.2f;
                 if(std::hypot(plant.x-other.x,plant.z-other.z)<gap&&
                     self(self,x+dx,z+dz,previous,k)){
                     state=-1;return false;
