@@ -137,6 +137,27 @@ public:
             std::copy(upstreamWeights_->begin(),upstreamWeights_->end(),weights_.begin());
         }
     }
+    // Sample the actual surviving paper, not its original rectangle.
+    // Both the attached surface and the removed corner are graspable.
+    XMFLOAT2 Interval(unsigned index,bool fragment,float u)const{
+        const auto& sheet=sheets_[index];
+        const auto first=fragment?sheet.fragmentWeights:sheet.attachedWeights;
+        const float at=std::clamp(u,0.f,1.f)*Columns;
+        const auto c=std::min(Columns,unsigned(at)),next=std::min(Columns,c+1u);
+        const float t=at-float(c);
+        return {std::lerp(weights_[first+2*c],weights_[first+2*next],t),
+                std::lerp(weights_[first+2*c+1],weights_[first+2*next+1],t)};
+    }
+    bool Contains(unsigned index,bool fragment,float u,float y,float tolerance=0.f)const{
+        if(u<0.f||u>1.f)return false;
+        const auto v=Interval(index,fragment,u);
+        return v.y-v.x>.00015f&&y>=v.x-tolerance&&y<=v.y+tolerance;
+    }
+    XMFLOAT3 ClampGrip(unsigned index,bool fragment,float u,float y)const{
+        u=std::clamp(u,0.f,1.f);
+        const auto v=Interval(index,fragment,u);
+        return {Width*u,std::clamp(y,v.x,v.y),0.f};
+    }
     XMFLOAT3 Tear(unsigned index,const Paper::Pull& pull){
         auto split=Paper::Corner<Columns>(Width,HalfHeight,pull);
         WriteContour(sheets_[index].attachedWeights,split.remaining);
@@ -184,6 +205,12 @@ public:
         const auto face=left?1u:0u;
         Publish(scene,sheets_[index].attached[face],material,0x56810000u+page,
                 (left?XMMatrixRotationY(XM_PI):XMMatrixIdentity())*world);
+    }
+    void LooseFlat(RenderScene& scene,uint32_t front,uint32_t back,uint32_t leaf,FXMMATRIX world)const{
+        // Once unbound, this is the actual remaining shape. It can coexist
+        // with the independently moving corner removed earlier.
+        Publish(scene,sheets_[leaf].attached[0],front,0x56830000u+2u*leaf,world);
+        Publish(scene,sheets_[leaf].attached[1],back,0x56830001u+2u*leaf,world);
     }
     void CornerFlat(RenderScene& scene,uint32_t front,uint32_t back,uint32_t leaf,FXMMATRIX world)const{
         Publish(scene,sheets_[leaf].fragment[0],front,0x56820000u+2u*leaf,world);

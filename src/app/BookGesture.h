@@ -34,19 +34,22 @@ struct BookGesture {
         direction=0;progress=curl=lift=stress_=0.f;
         landing_=cancel_=grasped_=pageReady=false;
     }
-    Sound Turn(float x,float y,float z,bool tracked,bool pinched,bool tearAllowed,float dt) {
+    Sound Turn(float x,float y,float z,bool tracked,bool pinched,bool graspable,
+               int forwardTarget,int backwardTarget,bool tearAllowed,float dt) {
         constexpr float edge=.158f,pi=3.14159265358979323846f;
         const bool within=tracked&&std::abs(y)<.156f&&std::abs(z)<.22f&&std::abs(x)<.23f;
-        const bool atEdge=within&&std::abs(z)<.055f&&std::abs(std::abs(x)-edge)<.035f&&std::abs(y)<.125f;
+        const bool atEdge=within&&(!pinched||graspable)&&std::abs(z)<.055f&&std::abs(std::abs(x)-edge)<.035f&&std::abs(y)<.125f;
         if(!reading||opening<.76f||!held){ClearTurn();return Sound::None;}
         if(!direction){
             if(!atEdge){pageReady=true;return Sound::None;}
             if(!pageReady)return Sound::None;
             pageReady=false;
             const int side=x>0.f?1:-1;
-            if(spread+side<0||spread+side>=SpreadCount)return Sound::None;
+            const int target=side>0?forwardTarget:backwardTarget;
+            if(target<0||target>=SpreadCount||target==spread)return Sound::None;
+            targetSpread_=target;
             direction=side;startX_=std::max(.12f,std::abs(x));startY_=y;startZ_=z;
-            grasped_=pinched;stress_=0.f;progress=curl=lift=0.f;
+            grasped_=pinched&&graspable;stress_=0.f;progress=curl=lift=0.f;
             return Sound::LiftCorner;
         }
         if(!landing_&&!cancel_){
@@ -54,7 +57,7 @@ struct BookGesture {
             else if(grasped_&&!pinched){
                 landing_=progress>.42f;cancel_=!landing_;
             }else{
-                if(pinched&&within)grasped_=true;
+                if(pinched&&within&&graspable)grasped_=true;
                 if(grasped_&&pinched){
                     // A constrained paper corner cannot stretch indefinitely.
                     // Grip plus sustained excess reach builds tensile work;
@@ -87,7 +90,7 @@ struct BookGesture {
             curl*=1.f-filter;lift*=1.f-filter;
             if(std::abs(progress-target)<.003f){
                 const bool turned=landing_;
-                if(turned)spread+=direction;
+                if(turned)spread=targetSpread_;
                 ClearTurn();
                 return turned?Sound::Settle:Sound::None;
             }
@@ -96,6 +99,7 @@ struct BookGesture {
     }
 private:
     float startX_{},startY_{},startZ_{},stress_{};
+    int targetSpread_{};
     bool landing_{},cancel_{},grasped_{};
 };
 
