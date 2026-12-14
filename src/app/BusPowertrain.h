@@ -8,7 +8,9 @@ namespace OASIS::FSeries94 {
 // Ford 1991 Data Book, Clutch-Driveline-Transmissions pp. 19-20:
 // AT545 ratios, diesel converter 1.72, available 4.30 axle (28,500 lb GVW).
 // TC-290 stall Kp=80.8 rpm/sqrt(Nm), Allison AT545 specification.
-// Empty mass, off-stall converter curve, rotor and shift calibration are estimates.
+// AT500 service manual SM1241EN, table 3-8 (post-1985 AT545, 2600 rpm G/M).
+// Converter absorption band C-6-PB60-08 (1984); TC-19082 detailed curve not available.
+// Empty mass, partial throttle schedule, off-stall torque ratio and clutch timing are estimates.
 struct BusPowertrain {
     static constexpr double pi=3.14159265358979323846, rad=2*pi/60.;
     static constexpr double idle=700., rated=2600., finalDrive=4.30, mass=8000.;
@@ -16,7 +18,47 @@ struct BusPowertrain {
     double rpm{},turboRpm{},boostPa{},airGps{},fuelGps{},exhaustK{300.};
     double turbineRpm{},outputRpm{},pumpTorqueNm{},turbineTorqueNm{},engineTorqueNm{};
     double slip{},gearHold{},shiftRemaining{},crankIntegral{},rotorEnergy{};
-    int gear{1};
+    int gear{1},previousGear{1};
+    double effectiveRatio{3.45},converterLossW{};
+    static constexpr double shiftTime=.34;
+    struct ConverterTorque{double pump{},turbine{};};
+    static double capacityCoefficient(double sr){
+        // Normalized absorption (Kstall/K)^2. The Allison capacity band
+        // provides stall, .80 and .915 speed-ratio reference lines.
+        // Rounded band ratios and near-unity extrapolation, not TC-19082 data.
+        constexpr double x[]{0.,.80,.915,.97,1.};
+        constexpr double y[]{1.,.756,.565,.26,0.};
+        for(int i=1;i<5;++i)if(sr<=x[i])return std::lerp(y[i-1],y[i],std::clamp((sr-x[i-1])/(x[i]-x[i-1]),0.,1.));
+        return 0.;
+    }
+    static ConverterTorque converter(double pumpRpm,double turbineSpeed){
+        constexpr double Kstall=80.8;
+        if(pumpRpm>=turbineSpeed){
+            const double sr=turbineSpeed/std::max(1.,pumpRpm);
+            const double n=pumpRpm/Kstall,p=n*n*capacityCoefficient(sr);
+            // Stator one-way clutch freewheels near coupling. Estimated TR
+            // curve anchored to the documented stall ratio; eta <= 1.
+            const double tr=1.+.72*std::max(0.,1.-sr/.80);
+            return {p,p*tr};
+        }
+        // Turbine drives pump in overrun; freewheeling stator. Reciprocal
+        // capacity law is a dissipative approximation, not a measured map.
+        const double sr=pumpRpm/std::max(1.,turbineSpeed);
+        const double n=turbineSpeed/Kstall,t=-n*n*capacityCoefficient(sr);
+        return {t,t};
+    }
+    static double upshiftOutputRpm(int from,double pedal){
+        constexpr double closed[]{300.,650.,850.}; // estimated closed-throttle upshift
+        constexpr double full[]{625.,1022.5,1665.}; // SM1241EN table 3-8 midpoints
+        pedal=std::clamp(pedal,0.,1.);
+        return std::lerp(closed[from-1],full[from-1],pedal*pedal);
+    }
+    static double downshiftOutputRpm(int from,double pedal){
+        constexpr double closed[]{205.,555.,665.}; // 2-1, 3-2, 4-3 closed-throttle midpoints
+        constexpr double full[]{550.,920.,1490.}; // estimated automatic D kickdown (not manual hold)
+        pedal=std::clamp(pedal,0.,1.);
+        return std::lerp(closed[from-2],full[from-2],pedal*pedal);
+    }
     bool coupled{},runningLast{};
     double ratio(int range)const{return range<0?5.02:ratios[gear-1];}
     static double netTorque(double n){
@@ -37,34 +79,36 @@ struct BusPowertrain {
         double forceSum=0.;
         outputRpm=std::abs(speed)*60./(2*pi*radius)*finalDrive;
         coupled=range!=0;
-        if(range<=0)gear=1;
-        // Hydraulic output governor + throttle modulator. Turbine upshift
-        // threshold must leave room for converter slip and road load.
-        const double up=1250.+900.*pedal,down=800.+400.*pedal;
+        if(range<=0){gear=previousGear=1;gearHold=shiftRemaining=0.;}
+        // Centrifugal governor senses OUTPUT shaft, not engine or turbine.
+        // The modulator shifts each valve's calibrated balance; converter
+        // load determines whether and when the output shaft reaches it.
         if(range>0&&gearHold<=0.&&shiftRemaining<=0.){
-            const double n=outputRpm*ratio(range);
-            if(gear<4&&n>up){++gear;gearHold=.85;shiftRemaining=.28;}
-            else if(gear>1&&n<down&&outputRpm*ratios[gear-2]<up-150.){
-                --gear;gearHold=.85;shiftRemaining=.28;
-            }
+            int next=gear;
+            if(gear<4&&outputRpm>=upshiftOutputRpm(gear,pedal))++next;
+            else if(gear>1&&outputRpm<=downshiftOutputRpm(gear,pedal)&&
+                    outputRpm*ratios[gear-2]<rated) --next;
+            if(next!=gear){previousGear=gear;gear=next;gearHold=.50;shiftRemaining=shiftTime;}
         }
-        turbineRpm=coupled?outputRpm*ratio(range):rpm;
         for(int i=0;i<steps;++i){
             gearHold=std::max(0.,gearHold-h);
             shiftRemaining=std::max(0.,shiftRemaining-h);
-            const double clutch=shiftRemaining>0.?1.-.85*std::sin(pi*shiftRemaining/.28):1.;
-            const double sr=turbineRpm/std::max(100.,rpm);
-            slip=coupled?std::clamp(1.-sr,-1.,1.):0.;
-            // TC-290 open converter, no lock-up. Published stall K-factor;
-            // off-stall shape remains an engineering estimate.
-            constexpr double K=80.8;
-            const double stall=(rpm/K)*(rpm/K);
-            pumpTorqueNm=coupled?clutch*(sr<=1.?stall*std::max(0.,1.-sr*sr):
-                -std::min(280.,.35*(turbineRpm-rpm))):0.;
-            const double multiplication=1.+.72*std::pow(std::clamp(1.-sr,0.,1.),1.35);
-            turbineTorqueNm=pumpTorqueNm*(pumpTorqueNm>0.?multiplication:1.);
+            // Reduced-order clutch pressure/inertia phase: continuous
+            // turbine trajectory rather than a one-frame ratio discontinuity.
+            const double u=1.-shiftRemaining/shiftTime;
+            const double blend=u*u*(3.-2.*u);
+            effectiveRatio=range<0?5.02:std::lerp(ratios[previousGear-1],ratios[gear-1],blend);
+            turbineRpm=coupled?outputRpm*effectiveRatio:rpm;
+            slip=coupled?1.-turbineRpm/std::max(100.,rpm):0.;
+            const auto torque=coupled?converter(rpm,turbineRpm):ConverterTorque{};
+            pumpTorqueNm=torque.pump;
+            turbineTorqueNm=torque.turbine;
+            converterLossW=std::max(0.,(pumpTorqueNm*rpm-turbineTorqueNm*turbineRpm)*rad);
             const double omega=rpm*rad,friction=45.+.014*rpm;
-            const double target=idle+(rated-idle)*pedal;
+            // Ford 6.6L service manual: all-speed mechanical governor.
+            // Flyweight force is proportional to speed squared. Assume linear
+            // pedal-to-spring force, not linear pedal-to-speed (linkage map unknown).
+            const double target=std::sqrt(std::lerp(idle*idle,rated*rated,std::clamp(pedal,0.,1.)));
             const double error=target-rpm;
             // Mechanical governor meters fuel against load, with anti-windup.
             const double maxIndicated=netTorque(rpm)*( .58+.42*std::clamp(boostPa/70000.,0.,1.))+friction;
@@ -96,7 +140,7 @@ struct BusPowertrain {
             const double speedRatio=std::clamp((turboRpm-40000.)/65000.,0.,1.);
             const double boostTarget=70000.*speedRatio*speedRatio;
             boostPa+=(boostTarget-boostPa)*(1.-std::exp(-h/.14));
-            forceSum+=range*turbineTorqueNm*ratio(range)*finalDrive*.87/radius;
+            forceSum+=range*turbineTorqueNm*effectiveRatio*finalDrive*.87/radius;
         }
         return forceSum/steps/mass;
     }
