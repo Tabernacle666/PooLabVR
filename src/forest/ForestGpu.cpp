@@ -325,7 +325,7 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
     assignments_=scratch(uint64_t(ni)*4);groupDemand_=zero(uint64_t(ng)*4);speciesDemand_=zero(ModelSlots*4);
     previous_=scratch(uint64_t(ni)*8);
     ptlasStorage_=scratch(ptlas_.requirements.resultDataMaxSizeInBytes,As);ptlasScratch_=scratch(ptlas_.requirements.scratchDataSizeInBytes);
-    ptlasArgs_=scratch(ptlas_.argsBytes);operations_=zero(80);
+    operations_=zero(80);
     samples_=scratch(uint64_t(ng)*4);history_=zero(uint64_t(ng)*32);eligible_=zero(uint64_t(ng)*4);
     allocator_=Pipeline(device_,shader,2,3,true,false,{L"ForestClasAllocate"});
     select_=Pipeline(device_,shader,8,8,false,false,{L"ForestClear",L"ForestPartitionSetup",L"ForestDispatchShape",L"ForestSelect",L"ForestPartitionAggregate"});
@@ -695,6 +695,19 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
     frame.ptlas[0]=uint32_t(cuts_.variants.size());frame.ptlas[1]=catalog_.grassSourceFirstGroup;
     frame.ptlas[2]=uint32_t(population_.partitions.size());
     frame.flora[0]=std::bit_cast<float>(GrassAffectedStride());frame.flora[1]=std::bit_cast<float>(catalog_.grassSourceGroupCount);
+    // At most one operation per slot. The two streams grow towards each
+    // other. A full WRITE is needed only for new transforms or mask changes.
+    // Keep the build/density allocation alive only through its frame fence.
+    const uint64_t slots=frame.counts[0];
+    const uint64_t writes=std::min(slots,std::max<uint64_t>(1,p.writeSlots));
+    const uint64_t bytes=writes*sizeof(PtlasWrite)+(slots-writes)*sizeof(PtlasUpdate);
+    constexpr uint64_t granularity=D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+    const auto aligned=(bytes+granularity-1)/granularity*granularity;
+    if(!ptlasArgs_||ptlasArgs_->GetDesc().Width<aligned){
+        if(ptlasArgs_)p.uploads.push_back(std::move(ptlasArgs_));
+        ptlasArgs_=Buffer(device_,aligned,Uav,D3D12_HEAP_TYPE_DEFAULT,true);
+    }
+    frame.params[1]=float(ptlasArgs_->GetDesc().Width/granularity);
     auto cb=Upload(device_,&frame,sizeof(frame));auto address=Address(cb.Get());p.uploads.push_back(std::move(cb));
     // t4 aliases dispatch only while it is in INDIRECT_ARGUMENT|SRV.
     // Unused slots receive a valid nonalias resource for other entrypoints.
@@ -721,6 +734,7 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
     State(l,ptlasArgs_.Get(),Uav,Read);State(l,operations_.Get(),Uav,Read);
     RecordPtlas(l,ptlas_,!built_,ptlasStorage_.Get(),ptlasScratch_.Get(),operations_.Get());built_=true;
     State(l,ptlasArgs_.Get(),Read,Uav);State(l,operations_.Get(),Read,Uav);
+    if(writes==slots)p.uploads.push_back(std::move(ptlasArgs_));
     State(l,dispatch_.Get(),IndirectRead,Uav);State(l,blocks_.Get(),Read,Uav);
     State(l,assignments_.Get(),Read,Uav);State(l,blasAddresses_.Get(),Read,Uav);State(l,grassOverrides_.Get(),Read,Uav);
 }
@@ -840,7 +854,6 @@ void GpuForest::AdvancePages(Publication& pub,WorldPoint player,uint64_t serial)
     replace(assignments_,n*4,Uav);replace(previous_,n*8,Uav);
     replace(ptlasStorage_,ptlas_.requirements.resultDataMaxSizeInBytes,As);
     replace(ptlasScratch_,ptlas_.requirements.scratchDataSizeInBytes,Uav);
-    replace(ptlasArgs_,ptlas_.argsBytes,Uav);
     built_=false;
 }
 
@@ -947,6 +960,9 @@ void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4*
     std::memcpy(frame.flora,ray.flora,sizeof(frame.flora));
     frame.flora[2]=std::clamp(frame.flora[2]/std::max(1.f,population_.fernBakedDensity),0.f,1.f);
     if(!std::equal(lastFlora_.begin(),lastFlora_.end(),frame.flora))frame.params[3]=1.f;
+    const bool masksChanged=frame.flora[2]!=lastFlora_[2]||frame.flora[3]!=lastFlora_[3];
+    work.publication.writeSlots=(!built_||masksChanged)?population_.instances.size():
+        population_.changed.size()*PartitionedPopulation::BlockSize+dirtyPoses_.size();
     std::copy_n(frame.flora,4,lastFlora_.begin());
     lastError_=frame.params[0];frame.ptlas[3]=ray.dimensions[3];
     // Same Direct list and submission-owned upload lifetime as the PTLAS.

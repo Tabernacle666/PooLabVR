@@ -5,7 +5,7 @@
 cbuffer ForestFrame:register(b0){
     row_major float4x4 vp[2];float4 eyes[2];uint4 counts;float4 params;uint4 ptlas;
     // counts: instances, geometries, groups, models
-    // params: error pixels, ground Y, initial-build flag, force classification
+    // params: error pixels, argument buffer size in 64 KiB units, initial-build flag, force classification
     // ptlas: variant count, unused, partitions, serial
 };
 cbuffer PtlasArgsAddress:register(b1){uint2 argsAddress,translationAddress;uint translationCount;};
@@ -52,7 +52,7 @@ void WriteInstance(uint slot,uint id,Instance i,uint2 blas,bool enabled){
     args[b+22]=id;args[b+23]=ForestPartitionId(i);args[b+24]=blas.x;args[b+25]=blas.y;
 }
 void WriteUpdate(uint slot,uint id,uint2 blas){
-    uint b=counts.x*26u-(slot+1u)*4u;
+    uint b=uint(params.y)*16384u-(slot+1u)*4u;
     args[b]=id;args[b+1]=0u;args[b+2]=blas.x;args[b+3]=blas.y;
 }
 [numthreads(128,1,1)]
@@ -79,7 +79,7 @@ void ForestAssignBlas(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     bool changed=false,rewrite=false;
     if(valid){
         uint2 previous=previousBlas[id];changed=any(tagged!=previous);
-        rewrite=changed&&(all(previous==0u)||!enabled||((previous.x^tagged.x)&1u)!=0);
+        rewrite=changed&&(all(previous==0u)||((previous.x^tagged.x)&1u)!=0);
     }
     uint slot=0;
     if(rewrite)InterlockedAdd(localWrite,1u,slot);
@@ -108,7 +108,7 @@ void ForestPtlasFinalize(){
     }
     uint count=writes!=0?1u:0u;
     if(updates!=0){
-        uint offset=counts.x*104u-updates*16u;
+        uint offset=uint(params.y)*65536u-updates*16u;
         uint lo=argsAddress.x+offset;
         uint b=count*6u;
         op[b]=1u;op[b+1]=updates;op[b+2]=lo;op[b+3]=argsAddress.y+(lo<argsAddress.x?1u:0u);

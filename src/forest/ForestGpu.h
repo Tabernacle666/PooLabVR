@@ -13,6 +13,7 @@ struct Publication {
     ComPtr<ID3D12Resource> renderCenters,traceTranslations,previousOverrides;
     std::vector<uint32_t> retiredBlocks,retiredRows;
     uint32_t translationCount{};
+    uint64_t writeSlots{};
     PlantStream::Clock::time_point requested{};
     bool forceClassification{};
 };

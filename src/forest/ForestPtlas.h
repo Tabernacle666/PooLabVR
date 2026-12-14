@@ -18,7 +18,6 @@ static_assert((NVAPI_D3D12_RAYTRACING_PARTITIONED_TLAS_INSTANCE_FLAG_TRIANGLE_CU
 struct PtlasPlan {
     PtlasInput input{};
     PtlasRequirements requirements{};
-    uint64_t argsBytes{};
 };
 // No architectural PTLAS ownership or 256-slot lease dependency.
 PtlasPlan PlanPtlas(ID3D12Device5*,const PartitionedPopulation&);
