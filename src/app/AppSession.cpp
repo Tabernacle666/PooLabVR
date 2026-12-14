@@ -3610,8 +3610,14 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     WorldRegistry world;
     std::optional<BuildingCampus> building;
     if(useCampus){
-        // BETA damage testing is disposable; leave non-BETA saves and all user tuning untouched.
-        const auto save=(buildingLoop||betaMode)?std::filesystem::path{}:local.parent_path()/"buildings"/"oasis-metric";
+        std::filesystem::path save;
+        if(!buildingLoop){
+            if(!betaMode)save=local.parent_path()/"buildings"/"oasis-metric";
+            else if(!automatedDlss&&!sphereDiagnostic&&!mg2Review){
+                const auto folder=local.empty()?std::filesystem::path(config).parent_path()/".oasis-local":local.parent_path();
+                save=folder/"moteur"/"buildings";
+            }
+        }
         try{building.emplace(AssetPath(L"buildings/oasis"),save,betaMode,mg2Review||continentalForest);}
         catch(const std::bad_alloc&){throw;}
         catch(const std::exception& e){

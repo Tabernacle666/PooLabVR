@@ -173,7 +173,7 @@ BuildingSession::BuildingSession(const std::filesystem::path& profile,std::files
     std::filesystem::path baked;
     bool restored=false;
     try{
-        baked=DiskBake::Key(L"building",OASIS_SECTOR_BAKE_KEY,{profile,savePath_});
+        baked=DiskBake::Key(L"building",OASIS_SECTOR_BAKE_KEY,{profile,savePath_,Buildings::CurrentSave(savePath_)});
         if(!baked.empty()){
             restored=SectorBake::Read(baked,initial,sources_,definition_.floors);
             if(restored)++DiskBake::building.hits;else ++DiskBake::building.misses;
