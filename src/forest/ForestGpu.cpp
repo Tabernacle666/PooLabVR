@@ -728,6 +728,7 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
 void GpuForest::CollectFrame(FrameWork& f){
     // Keep resource retirement tied to the original slot's full fences.
     for(auto& b:f.publication.retiredGrass)if(b)grassFree_.emplace(b->GetDesc().Width,std::move(b));
+    source_->Published(f.publication.requested);
     f.publication={};
     // Fallback for non-synchronous routes; the VR path already consumed it.
     CollectFeedback(f);
@@ -812,7 +813,7 @@ void GpuForest::AdvancePages(Publication& pub,WorldPoint player,uint64_t serial)
             if(row!=Invalid)dirtyGrass_.push_back(row);
         }
     };
-    source_->Advance(player,remove,add);
+    pub.requested=source_->Advance(player,remove,add);
     if(population_.changed.empty())return;
     auto& changed=population_.changed;
     std::sort(changed.begin(),changed.end());

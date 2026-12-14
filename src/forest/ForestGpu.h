@@ -12,6 +12,7 @@ struct Publication {
     std::vector<ComPtr<ID3D12Resource>> uploads,retiredBlas,retiredGrass;
     ComPtr<ID3D12Resource> renderCenters,traceTranslations,previousOverrides;
     uint32_t translationCount{};
+    PlantStream::Clock::time_point requested{};
     bool forceClassification{};
 };
 struct ComputePasses {

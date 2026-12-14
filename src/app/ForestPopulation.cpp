@@ -10,7 +10,8 @@
 
 namespace OASIS::Forest {
 Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& scene,const BuildingCampus& building,const AtmosphereSettings& atmosphere,std::shared_ptr<const VisualHydrography> hydro){
-    const auto& territory=building.Territory();
+    const auto sites=std::make_shared<const BuildingCampus::PlantSites>(building.SnapshotPlantSites());
+    const auto& territory=sites->terrain.Catalogue();
     Population result;
     result.treesPerCell=TreeSlotsPerCell; // candidate capacity, never a compulsory occupancy
     if(scene.canopy.assemblies.size()!=ContinentalTreeModels)Fail("Forest biology model order");
@@ -27,9 +28,10 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             radius[model]=std::max(radius[model],std::hypot(end.x,end.z)+std::max(p.radius0,p.radius1));
     }
     const auto domain=territory.Domain();
-    const auto allows=[&building,&territory](XMFLOAT3 p,float extent){
+    const auto allows=[sites](XMFLOAT3 p,float extent){
         if(!std::isfinite(p.y))return false;
-        return !territory.Contains(p.x,p.z)||building.AllowsTree(p,extent);
+        return !sites->terrain.Catalogue().Contains(p.x,p.z)||
+            BuildingCampus::PlantSites::Allows(sites->terrain,sites->clearances,p,extent);
     };
     const auto densityAt=[domain](XMFLOAT3 p){
         return BotanicalVariation::ForestDensity(float(p.x-domain.left),float(p.z-domain.front));
@@ -69,8 +71,8 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     };
     if(!scene.forestUnderstory.empty()&&scene.forestUnderstory.size()!=7u)Fail("Continental understory model order");
     result.fernBakedDensity=.25f*float(std::clamp(std::lround(atmosphere.fernDensity*4.f),4l,16l));
-    // BuildingCampus belongs to the enclosing session. Keep only its immutable
-    // placement inputs and copy all short-lived recipe data, including mesh radii.
+    // A queued recipe may finish after RunVr returns. The allows closure
+    // owns the snapshot that also backs the referenced territorial catalogue.
     const bool understory=!scene.forestUnderstory.empty();
     std::array<float,7> coverRadius{};
     if(understory)for(size_t i=0;i<coverRadius.size();++i)coverRadius[i]=scene.forestUnderstory[i].radius;

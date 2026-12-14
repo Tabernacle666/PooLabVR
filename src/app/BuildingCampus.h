@@ -143,14 +143,25 @@ public:
         SetGround(std::span<const TerrainTriangle>{});
     }
     const TerritorialCatalog& Territory()const noexcept{return terrain_.Catalogue();}
-    bool AllowsTree(XMFLOAT3 root,float radius)const noexcept{
-        if(!terrain_.AllowsTree(root,radius))return false;
-        if(fixedTerrainCenter_)for(const auto& site:masterClearances_){
-            if(site.w<=0.f)continue;
-            const float dx=root.x-site.x,dz=root.z-site.z,r=radius+site.w;
-            if(dx*dx+dz*dz<r*r)return false;
+    struct PlantSites {
+        PermanentTerrain terrain;
+        std::array<XMFLOAT4,7> clearances;
+        static bool Allows(const PermanentTerrain& ground,std::span<const XMFLOAT4> sites,XMFLOAT3 root,float radius){
+            if(!ground.AllowsTree(root,radius))return false;
+            for(const auto& site:sites){
+                if(site.w<=0.f)continue;
+                const float dx=root.x-site.x,dz=root.z-site.z,r=radius+site.w;
+                if(dx*dx+dz*dz<r*r)return false;
+            }
+            return true;
         }
-        return true;
+    };
+    PlantSites SnapshotPlantSites()const{
+        return {terrain_,fixedTerrainCenter_?masterClearances_:std::array<XMFLOAT4,7>{}};
+    }
+    bool AllowsTree(XMFLOAT3 root,float radius)const noexcept{
+        return PlantSites::Allows(terrain_,std::span<const XMFLOAT4>(masterClearances_).first(
+            fixedTerrainCenter_?masterClearances_.size():0),root,radius);
     }
     void SetBenchmarkCampus(WorldRegistry& world,bool enabled){
         if(!enabled){for(auto& letter:letters_)letter->TickGhosts(world,ghostAssets_,{},0.,0.,false,false);ghostClock_.Stop();}
