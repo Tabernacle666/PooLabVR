@@ -1,4 +1,6 @@
 #pragma once
+#include "../core/WorldCoordinates.h"
+#include <map>
 #include "ForestCatalog.h"
 #include "ForestResidency.h"
 #include "GrassTufts.h"
@@ -57,10 +59,8 @@ struct PartitionedPopulation {
     std::vector<Partition> partitions;
     uint32_t largest{},blocks{};
     float groundY{},fernBakedDensity=1.f;
-    uint32_t gridSide{};
-    float gridMinX{},gridMinZ{};
-    double gridSpanX{},gridSpanZ{};
-    std::vector<uint32_t> gridToPartition;
+    std::map<GpuTileKey,uint32_t> sectors;
+    std::vector<WorldPoint> centers;
     // Locate a stable source ID inside its spatial partition, whose IDs
     // remain sorted. No second continental ID-index array is necessary.
     uint32_t SortedIndex(const Instance& source) const;

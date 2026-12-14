@@ -81,7 +81,7 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                 }
             }
             if(!separated)continue;
-            result.instances.push_back({pos.x,pos.z,scale,XM_2PI*random(seed,0x816u),model,ContinentalTreeId(cell,ordinal)});
+            result.instances.push_back({pos.x,pos.z,scale,XM_2PI*random(seed,0x816u),model,ContinentalTreeId(cell,ordinal),0u,0u,pos.y});
         }
         cellStart[index+1u]=uint32_t(result.instances.size());
     }
@@ -113,7 +113,7 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                     const uint32_t id=family?ContinentalFruitId(cell,ordinal):
                         1u+TreeIdLimit+FernSlotsPerCell*ContinentalCellIndex(cell)+ordinal;
                     const uint32_t densityKey=uint32_t(random(seed,0x44454e53u)*16777215.f);
-                    result.instances.push_back({pos.x,pos.z,scale,XM_2PI*random(seed,0x816u),ContinentalTreeModels+model,id,{0u,densityKey}});
+                    result.instances.push_back({pos.x,pos.z,scale,XM_2PI*random(seed,0x816u),ContinentalTreeModels+model,id,0u,densityKey,pos.y});
                 }
             }
     }
@@ -148,7 +148,7 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
                 auto& target=low?lowGrass:result.instances;
                 const float yaw=float(seed&3u)*XM_PIDIV2;
                 target.push_back({pos.x,pos.z,1.f,yaw,
-                    grassModel,id,{0u,std::bit_cast<uint32_t>(height)}});
+                    grassModel,id,0u,std::bit_cast<uint32_t>(height),pos.y});
             }
         }
         result.instances.insert(result.instances.end(),lowGrass.begin(),lowGrass.end());

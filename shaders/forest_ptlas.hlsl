@@ -8,7 +8,7 @@ cbuffer ForestFrame:register(b0){
     // params: error pixels, ground Y, initial-build flag, force classification
     // ptlas: variant count, unused, partitions, serial
 };
-cbuffer PtlasArgsAddress:register(b1){uint2 argsAddress;};
+cbuffer PtlasArgsAddress:register(b1){uint2 argsAddress,translationAddress;};
 StructuredBuffer<Instance> instances:register(t0);
 StructuredBuffer<uint> instanceBlas:register(t1);
 StructuredBuffer<uint2> blasAddresses:register(t2);
@@ -16,6 +16,7 @@ StructuredBuffer<uint4> blasCache:register(t3);
 StructuredBuffer<uint4> activeBlocks:register(t4);
 StructuredBuffer<uint> dispatchShape:register(t5);
 StructuredBuffer<uint4> grassOverrides:register(t6);
+StructuredBuffer<uint4> translations:register(t7);
 RWStructuredBuffer<uint2> previousBlas:register(u0);
 RWStructuredBuffer<uint> args:register(u1);
 RWStructuredBuffer<uint> op:register(u2); // 24-byte operation, count, actual updates
@@ -23,27 +24,26 @@ groupshared uint localWrite,localUpdate,baseWrite,baseUpdate;
 [numthreads(1,1,1)]
 void ForestPtlasReset(){
     bool initial=params.z!=0;
-    // Compact writes and cheap address-only updates in separate regions.
-    uint updateOffset=counts.x*104u,updateLo=argsAddress.x+updateOffset;
     op[0]=0u;op[1]=initial?counts.x:0u;
     op[2]=argsAddress.x;op[3]=argsAddress.y;op[4]=104u;op[5]=0u;
-    op[6]=1u;op[7]=0u;op[8]=updateLo;op[9]=argsAddress.y+(updateLo<argsAddress.x?1u:0u);
+    op[6]=1u;op[7]=0u;op[8]=0u;op[9]=0u;
     op[10]=16u;op[11]=0u;op[12]=1u;op[13]=0u;
 }
 void WriteInstance(uint slot,uint id,Instance i,uint2 blas,bool enabled){
+    const float3 anchor=ForestAnchor(i)-asfloat(translations[ForestPartitionId(i)].yzw);
     const float3 scale=ForestScale(i);
     const float3x3 rot=ForestRotation(i);
     const float3 m0=rot[0]*scale,m1=rot[1]*scale,m2=rot[2]*scale;
     uint b=slot*26u;
-    uint4 r0=asuint(float4(m0,i.transform.x));
-    uint4 r1=asuint(float4(m1,params.y));
-    uint4 r2=asuint(float4(m2,i.transform.y));
+    uint4 r0=asuint(float4(m0,anchor.x));
+    uint4 r1=asuint(float4(m1,anchor.y));
+    uint4 r2=asuint(float4(m2,anchor.z));
     for(uint j=0;j<4;++j){args[b+j]=r0[j];args[b+4+j]=r1[j];args[b+8+j]=r2[j];}
     uint bounds=counts.w*2u+ptlas.x+i.data.x*2u;
     float3 localLo=asfloat(blasCache[bounds]).xyz,localHi=asfloat(blasCache[bounds+1]).xyz;
     float3 center=(localLo+localHi)*.5,halfSize=(localHi-localLo)*.5;
-    float3 wc=float3(dot(m0,center)+i.transform.x,
-        dot(m1,center)+params.y,dot(m2,center)+i.transform.y);
+    float3 wc=float3(dot(m0,center)+anchor.x,
+        dot(m1,center)+anchor.y,dot(m2,center)+anchor.z);
     float3 extent=float3(dot(abs(m0),halfSize),dot(abs(m1),halfSize),
         dot(abs(m2),halfSize))+.02;
     uint3 lo=asuint(wc-extent),hi=asuint(wc+extent);
@@ -53,7 +53,7 @@ void WriteInstance(uint slot,uint id,Instance i,uint2 blas,bool enabled){
     args[b+22]=id;args[b+23]=ForestPartitionId(i);args[b+24]=blas.x;args[b+25]=blas.y;
 }
 void WriteUpdate(uint slot,uint id,uint2 blas){
-    uint b=counts.x*26u+slot*4u;
+    uint b=counts.x*26u-(slot+1u)*4u;
     args[b]=id;args[b+1]=0u;args[b+2]=blas.x;args[b+3]=blas.y;
 }
 [numthreads(128,1,1)]
@@ -101,13 +101,19 @@ void ForestAssignBlas(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
 [numthreads(1,1,1)]
 void ForestPtlasFinalize(){
     uint writes=op[1],updates=op[7];op[13]=writes+updates;
-    if(params.z!=0||writes!=0){op[12]=updates!=0?2u:1u;return;}
-    if(updates==0){
-        // Donor's one unchanged reference, no CPU operation-count readback.
+    if(params.z!=0){
+        op[6]=2u;op[7]=ptlas.z;op[8]=translationAddress.x;op[9]=translationAddress.y;
+        op[12]=2u;return;
+    }
+    if(writes==0&&updates==0){
         uint2 tagged=previousBlas[0],blas=uint2(tagged.x&~1u,tagged.y);
         if((tagged.x&1u)==0){WriteInstance(0,0,instances[0],blas,false);op[1]=1u;return;}
-        WriteUpdate(0,0,blas);op[7]=1u;
+        WriteUpdate(0,0,blas);updates=1u;op[7]=1u;
     }
+    uint offset=counts.x*104u-updates*16u;
+    uint lo=argsAddress.x+offset;
+    op[8]=lo;op[9]=argsAddress.y+(lo<argsAddress.x?1u:0u);
+    if(writes!=0){op[12]=updates!=0?2u:1u;return;}
     [unroll] for(uint j=0;j<6u;++j)op[j]=op[6u+j];
     op[12]=1u;
 }

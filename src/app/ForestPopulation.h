@@ -55,7 +55,7 @@ inline uint32_t ContinentalGrassId(TerritorialCatalog::Cell c)noexcept{
 }
 inline Pose ContinentalPose(const Population& population,const Instance& plant){
     const auto a=population.OrientationOf(plant);
-    Pose result{{plant.x,population.groundY,plant.z},{0.f,std::sin(.5f*a.yaw),0.f,std::cos(.5f*a.yaw)}};
+    Pose result{{plant.x,plant.y,plant.z},{0.f,std::sin(.5f*a.yaw),0.f,std::cos(.5f*a.yaw)}};
     if(a.pitch!=0.f||a.roll!=0.f){
         // DirectX row-vector convention: identical rotation order to HLSL.
         XMStoreFloat4(&result.q,XMQuaternionRotationMatrix(
@@ -64,7 +64,7 @@ inline Pose ContinentalPose(const Population& population,const Instance& plant){
     return result;
 }
 inline bool ContinentalFruitVisible(const Instance& plant,float density)noexcept{
-    return density>=1.f||(density>0.f&&float(plant.pad[1]&0x00ffffffu)/16777215.f<density);
+    return density>=1.f||(density>0.f&&float(plant.attribute&0x00ffffffu)/16777215.f<density);
 }
 // Immutable CPU catalogue, like the donor's offline Populate. No per-frame
 // per-tree selection or WorldRegistry publication. The GPU will own the cut.

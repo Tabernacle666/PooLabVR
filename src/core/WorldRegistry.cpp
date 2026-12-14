@@ -16,12 +16,7 @@ namespace {
 // still allocated independently.
 constexpr double CellSize=TerritorialTileMeters;
 static int64_t CellCoordinate(double position) {
-    if(!std::isfinite(position)||std::abs(position)>1.0e7)
-        Fail("World object position outside supported coordinate range");
-    return static_cast<int64_t>(std::floor(position/CellSize));
-}
-static GpuTileKey Key(int64_t cx,int64_t cz,int32_t layer) {
-    return {cx,cz,layer};
+    return SectorIndex(position,CellSize);
 }
 static GpuFloat4 Position(const XMFLOAT3& p) {
     return {p.x,p.y,p.z,1.f};
@@ -41,7 +36,7 @@ static bool Valid(const WorldObject& o) {
 GpuTileKey WorldRegistry::TileOf(const WorldObject& o) {
     const auto x=CellCoordinate(o.current.p.x),z=CellCoordinate(o.current.p.z);
     if(o.tileLayer==ExpansionCanopyTileLayer)return ExpansionCanopyPageKey(x,z);
-    return Key(x,z,o.tileLayer);
+    return {x,z,o.tileLayer,CellCoordinate(o.current.p.y)};
 }
 GpuResidentTileObject WorldRegistry::Record(const WorldObject& o,uint64_t id,uint32_t renderId) {
     if(!Valid(o))Fail("World object has invalid pose, scale or bounds");

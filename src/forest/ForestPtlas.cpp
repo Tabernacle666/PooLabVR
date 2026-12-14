@@ -5,7 +5,9 @@ PtlasPlan PlanPtlas(ID3D12Device5* device,const PartitionedPopulation& pop){
     if(pop.instances.empty()||pop.instances.size()>0x1000000u||pop.partitions.empty()||
        pop.partitions.size()>0x1000000u||!pop.largest)throw std::runtime_error("forest PTLAS population range");
     PtlasPlan out;
-    out.input.flags=NVAPI_D3D12_RAYTRACING_PARTITIONED_TLAS_FLAG_FAST_TRACE;
+    out.input.flags=static_cast<decltype(out.input.flags)>(
+        NVAPI_D3D12_RAYTRACING_PARTITIONED_TLAS_FLAG_FAST_TRACE |
+        NVAPI_D3D12_RAYTRACING_PARTITIONED_TLAS_FLAG_ENABLE_PARTITION_TRANSLATION);
     out.input.instanceCount=uint32_t(pop.instances.size());
     out.input.partitionCount=uint32_t(pop.partitions.size());
     out.input.maxInstancePerPartitionCount=pop.largest;
@@ -15,8 +17,9 @@ PtlasPlan PlanPtlas(ID3D12Device5* device,const PartitionedPopulation& pop){
     auto code=NvAPI_D3D12_GetRaytracingPartitionedTlasIndirectPrebuildInfo(device,&query);
     if(code!=NVAPI_OK||!out.requirements.resultDataMaxSizeInBytes)
         throw std::runtime_error("forest PTLAS prebuild NVAPI "+std::to_string(int(code)));
-    out.initialArgsBytes=uint64_t(out.input.instanceCount)*sizeof(PtlasWrite);
-    out.updateArgsBytes=uint64_t(out.input.instanceCount)*sizeof(PtlasUpdate);
+    // An active slot produces at most one operation. Writes grow from
+    // the front and the smaller updates from the end of the same buffer.
+    out.argsBytes=uint64_t(out.input.instanceCount)*sizeof(PtlasWrite);
     return out;
 }
 void RecordPtlas(ID3D12GraphicsCommandList4* list,const PtlasPlan& plan,bool initial,

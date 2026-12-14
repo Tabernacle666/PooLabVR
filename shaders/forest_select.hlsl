@@ -36,7 +36,7 @@ RWStructuredBuffer<uint> grassDemand : register(u7);
 
 float maxScale(Instance i){float3 s=ForestScale(i);return max(s.x,s.y);}
 float3 worldPosition(Instance i,float3 p){
-    return ForestRotate(i,p*ForestScale(i))+float3(i.transform.x,params.y,i.transform.y);
+    return ForestRotate(i,p*ForestScale(i))+ForestAnchor(i);
 }
 float4 worldSphere(Instance i,float4 sphere){return float4(worldPosition(i,sphere.xyz),sphere.w*maxScale(i));}
 [numthreads(128,1,1)]

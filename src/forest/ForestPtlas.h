@@ -6,6 +6,9 @@ using PtlasInput=NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_INDIRECT_INPUTS;
 using PtlasRequirements=NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_INDIRECT_PREBUILD_INFO;
 using PtlasWrite=NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_OP_ARG_WRITE_INSTANCE;
 using PtlasUpdate=NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_OP_ARG_UPDATE_INSTANCE;
+using PtlasTranslation=NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_OP_ARG_WRITE_PARTITION;
+static_assert(sizeof(PtlasTranslation)==16&&offsetof(PtlasTranslation,partitionTranslation)==4);
+static_assert(NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_OP_WRITE_PARTITION==2);
 using PtlasOperation=NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_OP;
 static_assert(sizeof(PtlasWrite)==104&&offsetof(PtlasWrite,userAABB)==48&&offsetof(PtlasWrite,instanceID)==72&&offsetof(PtlasWrite,partitionIndex)==92&&offsetof(PtlasWrite,accelerationStructure)==96);
 static_assert(sizeof(PtlasUpdate)==16&&offsetof(PtlasUpdate,accelerationStructure)==8);
@@ -15,7 +18,7 @@ static_assert((NVAPI_D3D12_RAYTRACING_PARTITIONED_TLAS_INSTANCE_FLAG_TRIANGLE_CU
 struct PtlasPlan {
     PtlasInput input{};
     PtlasRequirements requirements{};
-    uint64_t initialArgsBytes{},updateArgsBytes{};
+    uint64_t argsBytes{};
 };
 // No architectural PTLAS ownership or 256-slot lease dependency.
 PtlasPlan PlanPtlas(ID3D12Device5*,const PartitionedPopulation&);

@@ -1,0 +1,20 @@
+#include "../src/core/WorldCoordinates.h"
+#include <cassert>
+#include <map>
+using namespace OASIS;
+int main(){
+    std::map<GpuTileKey,int> pages;
+    for(double y:{-10.01,-10.,0.,10.})++pages[GpuTileKey::At({-1.,y,0.},10.,66)];
+    assert(pages.size()==4);
+    for(const auto& [key,n]:pages){
+        assert(n==1&&key.x==-1&&key.layer==66);
+        assert(GpuTileKey::At(key.Center(10.),10.,66)==key);
+    }
+    const Planet planet;
+    const auto bottom=planet.Surface({0,-13000000,0});
+    assert(bottom.y==-2*Planet::Radius&&planet.Up(bottom).y==-1);
+    WorldFrame frame{bottom,{0,bottom.y+20.,0}};
+    const auto p=bottom+WorldPoint{0,.001,0};
+    assert(std::abs(frame.Render(p).y-.001)<1.e-8);
+    assert(std::abs((frame.Trace(p).y-frame.RayOrigin().y)-frame.Render(p).y)<2.e-6);
+}

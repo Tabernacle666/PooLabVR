@@ -88,7 +88,7 @@ class GpuForest {
         blasScratch_,blasAddresses_,blasSizes_;
     ComPtr<ID3D12Resource> geometry_,groups_,clusters_,nodes_,vertices_,indices_,instances_,resident_,groupGeometry_,
         partitions_,metadata_,blocks_,dispatch_,status_,assignments_,groupDemand_,speciesDemand_,previous_,
-        ptlasStorage_,ptlasScratch_,ptlasArgs_,operations_,samples_,history_,eligible_,links_;
+        ptlasStorage_,ptlasScratch_,ptlasArgs_,translations_,operations_,samples_,history_,eligible_,links_;
     ComPtr<ID3D12CommandSignature> dispatchSignature_;
     bool built_{};
     uint64_t lastPublicationSerial_{},lastFeedbackSerial_{},lastReportSerial_{};

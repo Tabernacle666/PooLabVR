@@ -1,4 +1,5 @@
 #pragma once
+#include "WorldCoordinates.h"
 #include "GpuMeshTypes.h"
 #include <array>
 #include <cstdint>
@@ -27,16 +28,6 @@ struct GpuSceneCacheStats {
 };
 
 
-struct GpuTileKey {
-    int64_t x{},z{};
-    int32_t layer{};
-    bool operator==(const GpuTileKey&)const=default;
-    bool operator<(const GpuTileKey& other)const noexcept{
-        if(x!=other.x)return x<other.x;
-        if(z!=other.z)return z<other.z;
-        return layer<other.layer;
-    }
-};
 inline constexpr int64_t ExpansionCanopyPageOrigin(int64_t cell) noexcept {
     const auto remainder=cell%ExpansionCanopyPageCells;
     return cell-(remainder<0?remainder+ExpansionCanopyPageCells:remainder);

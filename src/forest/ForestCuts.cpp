@@ -9,9 +9,10 @@
 namespace OASIS::Forest {
 namespace {
 void Check(bool condition,const char* why){if(!condition)throw std::runtime_error(why);}
-uint32_t PartitionAxis(float value,float origin,double span,uint32_t side){
-    const double normalized=std::clamp((double(value)-double(origin))/span,0.0,1.0);
-    return std::min(side-1u,uint32_t(normalized*double(side)));
+// Forest placement pages are independent of the dispatch block size.
+constexpr double ForestPageMeters=100.;
+GpuTileKey PageOf(const Instance& i){
+    return GpuTileKey::At({i.x,i.y,i.z},ForestPageMeters);
 }
 }
 Cuts BuildCuts(const Catalog& catalog,const Residency& residency){
@@ -192,69 +193,61 @@ HitFeedback ApplyFeedback(const Cuts& cuts,Residency& residency,std::span<const 
     return feedback;
 }
 uint32_t PartitionedPopulation::SortedIndex(const Instance& source) const {
-    if(!gridSide)return Invalid;
-    const auto x=PartitionAxis(source.x,gridMinX,gridSpanX,gridSide);
-    const auto z=PartitionAxis(source.z,gridMinZ,gridSpanZ,gridSide);
-    const auto p=gridToPartition[z*gridSide+x];
-    if(p==Invalid)return Invalid;
+    const auto page=sectors.find(PageOf(source));
+    if(page==sectors.end())return Invalid;
+    const auto p=page->second;
     const auto& range=partitions[p].range;
     const auto first=instances.begin()+range[0],last=first+range[1];
     const auto found=std::lower_bound(first,last,source.id,[](const Instance& i,uint32_t id){return i.id<id;});
     return found!=last&&found->id==source.id?uint32_t(found-instances.begin()):Invalid;
 }
 PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,uint32_t maxPartitions){
-    PartitionedPopulation out;out.instances=source.instances;out.groundY=source.groundY;out.fernBakedDensity=source.fernBakedDensity;
-    Check(maxPartitions&& !out.instances.empty()&&out.instances.size()<0x1000000u,"forest PTLAS instance/partition capacity");
-    constexpr uint32_t target=1024;
-    const uint32_t limit=uint32_t(std::sqrt(double(maxPartitions)));
-    const uint32_t side=std::max(1u,std::min(limit,uint32_t(std::ceil(std::sqrt(double(out.instances.size())/target)))));
-    // Partition by real positions. Botanical identity is independent of
-    // GPU array indices and may encode several specimens per spatial cell.
-    // The PTLAS InstanceID is the sorted GPU index, not i.id.
-    float minX=std::numeric_limits<float>::infinity(),minZ=minX;
-    float maxX=-minX,maxZ=-minX;
+    PartitionedPopulation out;
+    out.groundY=source.groundY;out.fernBakedDensity=source.fernBakedDensity;
+    Check(!source.instances.empty()&&source.instances.size()<=0x1000000u,"DXR InstanceID capacity");
+    std::vector<uint32_t> cursor;
+    cursor.reserve(source.instances.size());
     uint32_t previousId=0;
-    for(const auto& i:out.instances){
+    for(const auto& i:source.instances){
         Check(i.id>previousId&&i.species<cuts.models.size(),"forest instance identity/model");
-        Check(std::isfinite(i.x)&&std::isfinite(i.z)&&std::isfinite(i.scale)&&
-              i.scale>0.f&&std::isfinite(i.yaw),"forest instance transform");
+        Check(std::isfinite(i.scale)&&i.scale>0.f&&std::isfinite(i.yaw),"forest instance transform");
         previousId=i.id;
-        minX=std::min(minX,i.x);maxX=std::max(maxX,i.x);
-        minZ=std::min(minZ,i.z);maxZ=std::max(maxZ,i.z);
+        const auto key=PageOf(i);
+        const auto [it,added]=out.sectors.try_emplace(key,uint32_t(out.partitions.size()));
+        if(added){
+            Check(out.partitions.size()<maxPartitions,"NVAPI partition count");
+            Partition p{};
+            for(int d=0;d<3;++d){p.lo[d]=1e30f;p.hi[d]=-1e30f;}
+            out.partitions.push_back(p);
+            out.centers.push_back(key.Center(ForestPageMeters));
+        }
+        cursor.push_back(it->second);
+        ++out.partitions[it->second].range[1];
     }
-    const double spanX=std::max(1.0,double(maxX)-double(minX));
-    const double spanZ=std::max(1.0,double(maxZ)-double(minZ));
-    Check(uint64_t(side)*side<=uint64_t(PartitionMask)+1u,"forest packed partition range");
-    out.gridSide=side;out.gridMinX=minX;out.gridMinZ=minZ;
-    out.gridSpanX=spanX;out.gridSpanZ=spanZ;
-    const auto axis=[&](float value,float origin,double span){return PartitionAxis(value,origin,span,side);};
-    std::vector<uint32_t> counts(size_t(side)*side),remap(counts.size(),Invalid);
-    for(auto& i:out.instances){
-        const uint32_t x=axis(i.x,minX,spanX),z=axis(i.z,minZ,spanZ);
-        i.pad[0]=z*side+x;++counts[i.pad[0]];
+    // Stable scatter keeps source IDs ordered within each page, without sorting the world.
+    uint32_t offset=0;
+    for(auto& p:out.partitions){
+        p.range[0]=offset;offset+=p.range[1];
+        out.largest=std::max(out.largest,p.range[1]);
+        p.range[1]=0;
     }
-    for(uint32_t i=0;i<counts.size();++i)if(counts[i]){
-        remap[i]=uint32_t(out.partitions.size());out.largest=std::max(out.largest,counts[i]);
-        Partition p{};for(int d=0;d<3;++d){p.lo[d]=1e30f;p.hi[d]=-1e30f;}out.partitions.push_back(p);
-    }
-    for(auto& i:out.instances)i.pad[0]=remap[i.pad[0]];
-    std::stable_sort(out.instances.begin(),out.instances.end(),[](const Instance& a,const Instance& b){return a.pad[0]<b.pad[0];});
-    for(uint32_t id=0;id<out.instances.size();++id){
-        const auto& i=out.instances[id];auto& p=out.partitions.at(i.pad[0]);
-        if(!p.range[1])p.range[0]=id;++p.range[1];
+    out.instances.resize(source.instances.size());
+    for(size_t n=0;n<source.instances.size();++n){
+        auto& p=out.partitions[cursor[n]];
+        auto& i=out.instances[p.range[0]+p.range[1]++];
+        i=source.instances[n];i.partition=cursor[n];
         const auto& b=cuts.models[i.species].bounds;
         const float c=std::cos(i.yaw)*i.scale,s=std::sin(i.yaw)*i.scale;
         const float cx=(b.lo[0]+b.hi[0])*.5f,cz=(b.lo[2]+b.hi[2])*.5f;
         const float dx=(b.hi[0]-b.lo[0])*.5f,dz=(b.hi[2]-b.lo[2])*.5f;
         const float x=i.x+c*cx+s*cz,z=i.z-s*cx+c*cz;
         const float ex=std::abs(c)*dx+std::abs(s)*dz+.02f,ez=std::abs(s)*dx+std::abs(c)*dz+.02f;
-        const float sy=i.species==14u?std::bit_cast<float>(i.pad[1]):i.scale;
+        const float sy=i.species==14u?std::bit_cast<float>(i.attribute):i.scale;
         Check(std::isfinite(sy)&&sy>0.f,"forest vertical scale");
-        const float low[3]{x-ex,source.groundY+b.lo[1]*sy-.02f,z-ez};
-        const float high[3]{x+ex,source.groundY+b.hi[1]*sy+.02f,z+ez};
+        const float low[3]{x-ex,i.y+b.lo[1]*sy-.02f,z-ez};
+        const float high[3]{x+ex,i.y+b.hi[1]*sy+.02f,z+ez};
         for(int d=0;d<3;++d){p.lo[d]=std::min(p.lo[d],low[d]);p.hi[d]=std::max(p.hi[d],high[d]);}
     }
-    out.gridToPartition=std::move(remap);
     for(const auto& p:out.partitions)out.blocks+=(p.range[1]+1023u)/1024u;
     Check(out.blocks&&uint64_t(out.blocks)*8u<=uint64_t(65535)*65535,"forest indirect dispatch capacity");
     return out;

@@ -63,7 +63,7 @@ VOut ForestRayVS(uint id:SV_VertexID,uint eye:SV_ViewID){
     return o;
 }
 float MaxInstanceScale(Instance i){float3 s=ForestScale(i);return max(s.x,s.y);}
-float3 WorldPoint(Instance i,float3 p){return ForestRotate(i,p*ForestScale(i))+float3(i.transform.x,params.y,i.transform.y);}
+float3 WorldPoint(Instance i,float3 p){return ForestRotate(i,p*ForestScale(i))+ForestAnchor(i);}
 float2 MappedUV(TextureMapping m,float2 uv){
     uv*=m.offsetScale.zw;
     return float2(m.rotationSet.x*uv.x-m.rotationSet.y*uv.y,m.rotationSet.y*uv.x+m.rotationSet.x*uv.y)+m.offsetScale.xy;

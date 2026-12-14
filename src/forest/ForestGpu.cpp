@@ -58,7 +58,7 @@ ComputePasses Pipeline(ID3D12Device* device,const ShaderLoader& shader,uint32_t 
     auto& cb=params[srv+uav];
     if(allocator){cb.ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;cb.Constants={0,0,8};}
     else {cb.ParameterType=D3D12_ROOT_PARAMETER_TYPE_CBV;cb.Descriptor.ShaderRegister=0;}
-    if(extra){auto& p=params.back();p.ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;p.Constants={1,0,2};}
+    if(extra){auto& p=params.back();p.ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;p.Constants={1,0,4};}
     D3D12_ROOT_SIGNATURE_DESC desc{};desc.NumParameters=UINT(params.size());desc.pParameters=params.data();
     ComPtr<ID3DBlob> blob,error;Hr(D3D12SerializeRootSignature(&desc,D3D_ROOT_SIGNATURE_VERSION_1,&blob,&error),"forest root signature serialization");
     ComputePasses out;Hr(device->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&out.root)),"forest root signature");
@@ -266,8 +266,7 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
         GrassBlasProbe(device,queue).Run(scene);
     catalog_=BuildCatalog(scene);
     residency_.Init(catalog_.groups,catalog_.clusters,uint32_t(catalog_.vertices.size()),uint32_t(catalog_.indices.size()),
-        catalog_.grassInteractiveVertices,catalog_.grassInteractiveIndices,
-        catalog_.grassSourceFirstGroup,catalog_.grassSourceGroupCount,catalog_.grassAuxiliaryOrigins);
+        catalog_.grassAuxiliaryOrigins);
     cuts_=BuildCuts(catalog_,residency_);
     source_=std::move(population);
     Check(bool(source_),"forest source population");
@@ -324,11 +323,17 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
     assignments_=scratch(uint64_t(ni)*4);groupDemand_=zero(uint64_t(ng)*4);speciesDemand_=zero(ModelSlots*4);
     previous_=scratch(uint64_t(ni)*8);
     ptlasStorage_=scratch(ptlas_.requirements.resultDataMaxSizeInBytes,As);ptlasScratch_=scratch(ptlas_.requirements.scratchDataSizeInBytes);
-    ptlasArgs_=scratch(ptlas_.initialArgsBytes+ptlas_.updateArgsBytes);operations_=zero(64);
+    std::vector<PtlasTranslation> translations(population_.centers.size());
+    for(uint32_t id=0;id<translations.size();++id){
+        const auto t=RelativeTo(population_.centers[id],{});
+        translations[id]={id,{t.x,t.y,t.z}};
+    }
+    translations_=immutable(translations);
+    ptlasArgs_=scratch(ptlas_.argsBytes);operations_=zero(64);
     samples_=scratch(uint64_t(ng)*4);history_=zero(uint64_t(ng)*32);eligible_=zero(uint64_t(ng)*4);
     allocator_=Pipeline(device_,shader,2,3,true,false,{L"ForestClasAllocate"});
     select_=Pipeline(device_,shader,7,8,false,false,{L"ForestClear",L"ForestPartitionSetup",L"ForestDispatchShape",L"ForestSelect",L"ForestPartitionAggregate"});
-    assign_=Pipeline(device_,shader,7,3,false,true,{L"ForestPtlasReset",L"ForestAssignBlas",L"ForestPtlasFinalize"});
+    assign_=Pipeline(device_,shader,8,3,false,true,{L"ForestPtlasReset",L"ForestAssignBlas",L"ForestPtlasFinalize"});
     hit_=Pipeline(device_,shader,5,3,false,false,{L"ForestHitClear",L"ForestHitPropagate",L"ForestHitResolve"});
     grassGather_=Pipeline(device_,shader,2,1,false,false,{L"ForestBlasGather"});
     D3D12_INDIRECT_ARGUMENT_DESC arg{};arg.Type=D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
@@ -431,17 +436,15 @@ bool GpuForest::SetOrientation(uint32_t id,float yaw,float pitch,float roll){
     const auto index=population_.SortedIndex(*it);
     if(index==Invalid)return false;
     auto& instance=population_.instances[index];
-    const uint32_t partition=InstancePartition(instance),packed=PartitionAndTilt(partition,pitch,roll);
-    // Do not change the exact yaw of an untouched instance; the tilt
-    // quantization is the only loss of precision (0.703125 degree steps).
-    if(instance.yaw==yaw&&instance.pad[0]==packed)return true;
-    instance.yaw=yaw;instance.pad[0]=packed;
+    const uint32_t partition=InstancePartition(instance);
+    if(instance.yaw==yaw&&instance.pitch==pitch&&instance.roll==roll)return true;
+    instance.yaw=yaw;instance.pitch=pitch;instance.roll=roll;
     source_->orientations.insert_or_assign(id,InstanceOrientation(instance));
     // Conservative union at the anchor, covering any rotation of this
     // model including nonuniform grass height. Only this partition grows.
     // It is safe to keep the union for the duration of the session.
     const auto& bounds=cuts_.models[instance.species].bounds;
-    const float sy=instance.species==14u?std::bit_cast<float>(instance.pad[1]):instance.scale;
+    const float sy=instance.species==14u?std::bit_cast<float>(instance.attribute):instance.scale;
     float radius2=0.f;
     for(unsigned d=0;d<3;++d){
         const float scale=d==1?sy:instance.scale;
@@ -450,7 +453,7 @@ bool GpuForest::SetOrientation(uint32_t id,float yaw,float pitch,float roll){
     }
     const float radius=std::sqrt(radius2)+.02f;
     auto& p=population_.partitions[partition];
-    const float anchor[3]{instance.x,population_.groundY,instance.z};
+    const float anchor[3]{instance.x,instance.y,instance.z};
     for(unsigned d=0;d<3;++d){
         p.lo[d]=std::min(p.lo[d],anchor[d]-radius);
         p.hi[d]=std::max(p.hi[d],anchor[d]+radius);
@@ -712,10 +715,11 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
     bindSelect(true);l->SetPipelineState(select_.pso[3].Get());l->ExecuteIndirect(dispatchSignature_.Get(),1,dispatch_.Get(),0,nullptr,0);Order(l);
     l->SetPipelineState(select_.pso[4].Get());l->Dispatch((frame.ptlas[2]+127)/128,1,1);Order(l);
     State(l,blocks_.Get(),Uav,Read);State(l,assignments_.Get(),Uav,Read);State(l,blasAddresses_.Get(),Uav,Read);
-    Bind(l,assign_,{instances_.Get(),assignments_.Get(),blasAddresses_.Get(),metadata_.Get(),blocks_.Get(),dispatch_.Get(),grassOverrides_.Get()},
+    Bind(l,assign_,{instances_.Get(),assignments_.Get(),blasAddresses_.Get(),metadata_.Get(),blocks_.Get(),dispatch_.Get(),grassOverrides_.Get(),translations_.Get()},
         {previous_.Get(),ptlasArgs_.Get(),operations_.Get()},address);
-    const UINT64 args=Address(ptlasArgs_.Get());const uint32_t words[]{uint32_t(args),uint32_t(args>>32)};
-    l->SetComputeRoot32BitConstants(11,2,words,0);
+    const UINT64 args=Address(ptlasArgs_.Get()),translations=Address(translations_.Get());
+    const uint32_t words[]{uint32_t(args),uint32_t(args>>32),uint32_t(translations),uint32_t(translations>>32)};
+    l->SetComputeRoot32BitConstants(12,4,words,0);
     l->SetPipelineState(assign_.pso[0].Get());l->Dispatch(1,1,1);Order(l);
     l->SetPipelineState(assign_.pso[1].Get());l->ExecuteIndirect(dispatchSignature_.Get(),1,dispatch_.Get(),0,nullptr,0);Order(l);
     l->SetPipelineState(assign_.pso[2].Get());l->Dispatch(1,1,1);Order(l);

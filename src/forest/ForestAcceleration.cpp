@@ -232,7 +232,7 @@ void SparseGpuArena::EnsureBytes(ID3D12Device* device,ID3D12CommandQueue* queue,
     Check(resource_&&bytes<=uint64_t(tiles_)*tile,"forest sparse payload capacity");
     const uint64_t minimum=RoundUp(bytes,tile);
     if(minimum<=backedBytes_)return;
-    const uint64_t target=std::min(uint64_t(tiles_)*tile,std::max(minimum,2*backedBytes_));
+    const uint64_t target=minimum;
     D3D12_HEAP_DESC heap{};heap.SizeInBytes=target-backedBytes_;
     heap.Properties.Type=D3D12_HEAP_TYPE_DEFAULT;heap.Properties.CreationNodeMask=1;heap.Properties.VisibleNodeMask=1;
     heap.Alignment=D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;heap.Flags=D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;

@@ -14,7 +14,7 @@ int main(){
         auto& c=clusters[g];c.group=g;c.firstVertex=c.firstIndex=3*g;c.vertexCount=c.indexCount=3;
         if(g<3&&g)c.refinedGroup=g-1;
     }
-    Residency r;r.Init(groups,clusters,18,18,9,9,0,3,origins);
+    Residency r;r.Init(groups,clusters,18,18,origins);
     assert(r.Persistent()==2&&r.Resident()==2);
     assert(r.Table()[2].Loaded()&&r.Table()[5].Loaded());
     assert(!r.Table()[0].Loaded()&&!r.Table()[1].Loaded()&&!r.Table()[3].Loaded()&&!r.Table()[4].Loaded());
@@ -29,7 +29,7 @@ int main(){
     for(int i=0;i<250;++i){r.Advance(wanted);r.Published();}
     assert(r.Resident()==5);
     wanted.fill(0);r.CompleteDemand(wanted);
-    for(int i=0;i<121;++i){r.Advance(wanted);r.Published();}
+    r.Advance(wanted);r.Published();
     assert(r.Resident()==2&&!r.Table()[3].Loaded()&&!r.Table()[0].Loaded()&&!r.Table()[1].Loaded());
     wanted[3]=1;r.CompleteDemand(wanted);r.Advance(wanted);r.Published();
     assert(r.Resident()==5&&r.Table()[3].vertexBase==old);
