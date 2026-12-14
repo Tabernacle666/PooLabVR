@@ -765,7 +765,8 @@ void Graphics::Impl::ConfigureContinentalForest(const SceneData& assets){
 void Graphics::Impl::ContinentalPipelines(const D3D12_VIEW_INSTANCING_DESC& views){
     if(!continentalForest)return;
     if(!continentalRayRoot){
-        std::array<D3D12_ROOT_PARAMETER1,13> params{};
+        std::array<D3D12_ROOT_PARAMETER1,14> params{};
+        params[13].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;params[13].Descriptor.ShaderRegister=10;
         for(uint32_t i=0;i<10;++i){params[i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;params[i].Descriptor.ShaderRegister=i;}
         params[10].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;params[10].Descriptor.ShaderRegister=0;
         params[11].ParameterType=D3D12_ROOT_PARAMETER_TYPE_CBV;params[11].Descriptor.ShaderRegister=0;

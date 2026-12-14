@@ -34,9 +34,10 @@ RWStructuredBuffer<uint> groupDemand : register(u5);
 RWStructuredBuffer<uint> speciesDemand : register(u6);
 RWStructuredBuffer<uint> grassDemand : register(u7);
 
+StructuredBuffer<float3> renderCenters:register(t7);
 float maxScale(Instance i){float3 s=ForestScale(i);return max(s.x,s.y);}
 float3 worldPosition(Instance i,float3 p){
-    return ForestRotate(i,p*ForestScale(i))+ForestAnchor(i);
+    return ForestRotate(i,p*ForestScale(i))+ForestAnchor(i)+renderCenters[ForestPartitionId(i)];
 }
 float4 worldSphere(Instance i,float4 sphere){return float4(worldPosition(i,sphere.xyz),sphere.w*maxScale(i));}
 [numthreads(128,1,1)]
@@ -62,7 +63,7 @@ void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
         uint andBits=63,orBits=0;
         for(uint n=0;n<8;++n){
             float3 corner=float3((n&1)?p.hi.x:p.lo.x,(n&2)?p.hi.y:p.lo.y,(n&4)?p.hi.z:p.lo.z);
-            uint bits=CullBits(mul(float4(corner,1),vp[eye]));
+            uint bits=CullBits(mul(float4(corner+renderCenters[id],1),vp[eye]));
             andBits&=bits;orBits|=bits;
         }
         if(andBits==0){visible|=1u<<eye;crossing=crossing||((orBits&31u)!=0);}

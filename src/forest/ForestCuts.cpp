@@ -203,7 +203,7 @@ uint32_t PartitionedPopulation::SortedIndex(const Instance& source) const {
 }
 PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,uint32_t maxPartitions){
     PartitionedPopulation out;
-    out.groundY=source.groundY;out.fernBakedDensity=source.fernBakedDensity;
+    out.fernBakedDensity=source.fernBakedDensity;
     Check(!source.instances.empty()&&source.instances.size()<=0x1000000u,"DXR InstanceID capacity");
     std::vector<uint32_t> cursor;
     cursor.reserve(source.instances.size());
@@ -236,6 +236,8 @@ PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,
         auto& p=out.partitions[cursor[n]];
         auto& i=out.instances[p.range[0]+p.range[1]++];
         i=source.instances[n];i.partition=cursor[n];
+        const auto local=RelativeTo({i.x,i.y,i.z},out.centers[i.partition]);
+        i.x=local.x;i.y=local.y;i.z=local.z;
         const auto& b=cuts.models[i.species].bounds;
         const float c=std::cos(i.yaw)*i.scale,s=std::sin(i.yaw)*i.scale;
         const float cx=(b.lo[0]+b.hi[0])*.5f,cz=(b.lo[2]+b.hi[2])*.5f;

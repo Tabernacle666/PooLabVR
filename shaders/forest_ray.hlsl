@@ -25,8 +25,8 @@ cbuffer ForestRayFrame:register(b0){
     float4 params; // error px, ground y, far Z, near Z (scene units)
     float4 sunPosition; // xyz world position, w light enabled
     float4 illumination; // x lunar visibility, w ambient
+    float4 flora,traceOrigin;
 #ifdef OASIS_FOREST_SPOM
-    float4 flora,reservedRayPadding;
     uint4 spomNormal,spomHeight,spomHero;
     float4 spomBlend;
     float4 spomMaterial; // x: source-derived moss displacement amplitude, metres
@@ -42,6 +42,7 @@ StructuredBuffer<uint> indices:register(t6);
 StructuredBuffer<Instance> instances:register(t7);
 StructuredBuffer<uint> groupGeometry:register(t8);
 StructuredBuffer<Surface> materials:register(t9);
+StructuredBuffer<float3> renderCenters:register(t10);
 RWStructuredBuffer<uint> hitSamples:register(u0);
 struct VOut {
     float4 position:SV_Position;
@@ -63,7 +64,7 @@ VOut ForestRayVS(uint id:SV_VertexID,uint eye:SV_ViewID){
     return o;
 }
 float MaxInstanceScale(Instance i){float3 s=ForestScale(i);return max(s.x,s.y);}
-float3 WorldPoint(Instance i,float3 p){return ForestRotate(i,p*ForestScale(i))+ForestAnchor(i);}
+float3 WorldPoint(Instance i,float3 p){return ForestRotate(i,p*ForestScale(i))+ForestAnchor(i)+renderCenters[ForestPartitionId(i)];}
 float2 MappedUV(TextureMapping m,float2 uv){
     uv*=m.offsetScale.zw;
     return float2(m.rotationSet.x*uv.x-m.rotationSet.y*uv.y,m.rotationSet.y*uv.x+m.rotationSet.x*uv.y)+m.offsetScale.xy;
@@ -307,7 +308,7 @@ Primary TracePrimary(VOut i){
     float rayLength=length(i.ray);
     float viewZ=rcp(rayLength);
     float3 direction=i.ray*viewZ;
-    RayDesc ray;ray.Origin=origin;ray.Direction=direction;
+    RayDesc ray;ray.Origin=traceOrigin.xyz+origin;ray.Direction=direction;
     ray.TMin=params.w*rayLength;ray.TMax=params.z*rayLength;
     RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(forest,RAY_FLAG_NONE,0xff,ray);

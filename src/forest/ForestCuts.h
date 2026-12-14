@@ -53,7 +53,7 @@ struct PartitionedPopulation {
     std::vector<Instance> instances;
     std::vector<Partition> partitions;
     uint32_t largest{},blocks{};
-    float groundY{},fernBakedDensity=1.f;
+    float fernBakedDensity=1.f;
     std::map<GpuTileKey,uint32_t> sectors;
     std::vector<WorldPoint> centers;
     // Locate a stable source ID inside its spatial partition, whose IDs

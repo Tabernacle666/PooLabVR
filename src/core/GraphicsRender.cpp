@@ -1064,15 +1064,30 @@ float Halton(uint32_t index,uint32_t base){
         Forest::ForestRayFrame continentalRay{};
         if(drawContinental){
             continentalForest->CollectFrame(f.continentalWork);
+            const auto eyePoint=[&](uint32_t index){
+                const auto& eye=c.eye[index];
+                return xr.worldEyesValid?xr.worldEyes[index]:WorldPoint{eye.x,eye.y,eye.z};
+            };
+            const auto player=(eyePoint(0)+eyePoint(xr.viewCount-1))*.5;
             for(uint32_t eye=0;eye<2;++eye){
                 const uint32_t source=std::min(eye,xr.viewCount-1);
-                std::memcpy(continentalRay.vp[eye],&c.vp[source],64);
-                std::memcpy(continentalRay.inverseVP[eye],&c.inverseVP[source],64);
+                const auto local=RelativeTo(eyePoint(source),player);
+                // The first three rows contain XR rotation, asymmetric projection and jitter.
+                // Rebuild the translation from the small eye offsets and finite reverse Z.
+                auto matrix=XMLoadFloat4x4(&c.vp[source]);
+                const float nearZ=xr.input.SceneNearZ(),farZ=xr.input.SceneFarZ();
+                matrix.r[3]=XMVectorSet(0,0,nearZ*farZ/(farZ-nearZ),0);
+                matrix=XMMatrixTranslation(-local.x,-local.y,-local.z)*matrix;
+                XMFLOAT4X4 relativeVP;
+                XMStoreFloat4x4(&relativeVP,matrix);
+                std::memcpy(continentalRay.vp[eye],&relativeVP,64);
+                XMStoreFloat4x4(&relativeVP,XMMatrixInverse(nullptr,matrix));
+                std::memcpy(continentalRay.inverseVP[eye],&relativeVP,64);
                 const auto& fov=xr.fov[source];
                 const float scale=std::max(float(renderWidth)/std::max(.01f,std::tan(fov.angleRight)-std::tan(fov.angleLeft)),
                     float(renderHeight)/std::max(.01f,std::tan(fov.angleUp)-std::tan(fov.angleDown)));
-                continentalRay.eyes[eye][0]=c.eye[source].x;continentalRay.eyes[eye][1]=c.eye[source].y;
-                continentalRay.eyes[eye][2]=c.eye[source].z;continentalRay.eyes[eye][3]=scale;
+                continentalRay.eyes[eye][0]=local.x;continentalRay.eyes[eye][1]=local.y;
+                continentalRay.eyes[eye][2]=local.z;continentalRay.eyes[eye][3]=scale;
             }
             continentalRay.dimensions[0]=renderWidth;continentalRay.dimensions[1]=renderHeight;
             continentalRay.dimensions[2]=xr.viewCount;continentalRay.dimensions[3]=uint32_t(frameNumber+1);
@@ -1080,7 +1095,8 @@ float Halton(uint32_t index,uint32_t base){
             continentalRay.params[3]=xr.input.SceneNearZ();
             continentalRay.flora[0]=atmosphere.fernReach;continentalRay.flora[1]=atmosphere.fruitReach;
             continentalRay.flora[2]=atmosphere.fernDensity;continentalRay.flora[3]=atmosphere.fruitDensity;
-            const auto forestLight=daylight>0.f?sceneSun:lunarPosition;
+            const auto lightPosition=daylight>0.f?sceneSun:lunarPosition;
+            const auto forestLight=RelativeTo({lightPosition.x,lightPosition.y,lightPosition.z},player);
             continentalRay.sunPosition[0]=forestLight.x;continentalRay.sunPosition[1]=forestLight.y;
             continentalRay.sunPosition[2]=forestLight.z;continentalRay.sunPosition[3]=daylight;
             continentalRay.illumination[0]=moon; // lunar visibility independent of twilightcontinentalRay.illumination[1]=f.globalSun.colorPower.y;
@@ -1094,7 +1110,7 @@ float Halton(uint32_t index,uint32_t base){
                 std::copy(forestSpomBlend.begin(),forestSpomBlend.end(),continentalRay.spomBlend);
                 continentalRay.spomMaterial[0]=atmosphere.mossReliefMm*.001f;
             }
-            continentalForest->PrepareFrame(f.continentalWork,continentalRay);
+            continentalForest->PrepareFrame(f.continentalWork,continentalRay,player);
         }
         frameGraph.BeginFrame();f.queueFences={};uint32_t params[4]{};
         auto dispatchScene64=[](ID3D12GraphicsCommandList7* list,uint32_t count){

@@ -10,6 +10,7 @@ using ShaderLoader=std::function<std::vector<std::byte>(const wchar_t*)>;
 // submission containing the new PTLAS and its consumers has completed.
 struct Publication {
     std::vector<ComPtr<ID3D12Resource>> uploads,retiredBlas,retiredGrass;
+    ComPtr<ID3D12Resource> renderCenters,traceTranslations;
     bool forceClassification{};
 };
 struct ComputePasses {
@@ -28,7 +29,7 @@ struct ForestRayFrame {
     float vp[2][16]{},inverseVP[2][16]{},eyes[2][4]{};
     uint32_t dimensions[4]{};
     float params[4]{},sunPosition[4]{},illumination[4]{},flora[4]{};
-    float reservedRayPadding[4]{}; // preserve the existing ray constant layout
+    float traceOrigin[4]{};
     uint32_t spomNormal[4]{},spomHeight[4]{},spomHero[4]{};
     float spomBlend[4]{};
     float spomMaterial[4]{}; // x: moss relief in metres
@@ -48,6 +49,7 @@ class GpuForest {
     Residency residency_;
     Cuts cuts_;
     PartitionedPopulation population_;
+    WorldPoint accelerationOrigin_{};
     std::shared_ptr<const Population> source_;
     std::vector<uint32_t> dirtyPoses_,dirtyGrass_;
     struct GrassBlas {
@@ -88,7 +90,7 @@ class GpuForest {
         blasScratch_,blasAddresses_,blasSizes_;
     ComPtr<ID3D12Resource> geometry_,groups_,clusters_,nodes_,vertices_,indices_,instances_,resident_,groupGeometry_,
         partitions_,metadata_,blocks_,dispatch_,status_,assignments_,groupDemand_,speciesDemand_,previous_,
-        ptlasStorage_,ptlasScratch_,ptlasArgs_,translations_,operations_,samples_,history_,eligible_,links_;
+        ptlasStorage_,ptlasScratch_,ptlasArgs_,operations_,samples_,history_,eligible_,links_;
     ComPtr<ID3D12CommandSignature> dispatchSignature_;
     bool built_{};
     uint64_t lastPublicationSerial_{},lastFeedbackSerial_{},lastReportSerial_{};
@@ -117,7 +119,7 @@ public:
     // Called only when all owning slot queue fences completed.
     void CollectFrame(FrameWork&);
     // Allocate and fill immutable per-frame inputs before parallel graph recording.
-    void PrepareFrame(FrameWork&,const ForestRayFrame&);
+    void PrepareFrame(FrameWork&,const ForestRayFrame&,WorldPoint player);
     void BeginFrame(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,FrameWork&,
         const ForestRayFrame&);
     void BindRay(ID3D12GraphicsCommandList4*,FrameWork&,ID3D12RootSignature*,

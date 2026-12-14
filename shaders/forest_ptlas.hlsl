@@ -16,7 +16,6 @@ StructuredBuffer<uint4> blasCache:register(t3);
 StructuredBuffer<uint4> activeBlocks:register(t4);
 StructuredBuffer<uint> dispatchShape:register(t5);
 StructuredBuffer<uint4> grassOverrides:register(t6);
-StructuredBuffer<uint4> translations:register(t7);
 RWStructuredBuffer<uint2> previousBlas:register(u0);
 RWStructuredBuffer<uint> args:register(u1);
 RWStructuredBuffer<uint> op:register(u2); // 24-byte operation, count, actual updates
@@ -27,10 +26,10 @@ void ForestPtlasReset(){
     op[0]=0u;op[1]=initial?counts.x:0u;
     op[2]=argsAddress.x;op[3]=argsAddress.y;op[4]=104u;op[5]=0u;
     op[6]=1u;op[7]=0u;op[8]=0u;op[9]=0u;
-    op[10]=16u;op[11]=0u;op[12]=1u;op[13]=0u;
+    op[10]=16u;op[11]=0u;op[18]=0u;op[19]=0u;
 }
 void WriteInstance(uint slot,uint id,Instance i,uint2 blas,bool enabled){
-    const float3 anchor=ForestAnchor(i)-asfloat(translations[ForestPartitionId(i)].yzw);
+    const float3 anchor=ForestAnchor(i);
     const float3 scale=ForestScale(i);
     const float3x3 rot=ForestRotation(i);
     const float3 m0=rot[0]*scale,m1=rot[1]*scale,m2=rot[2]*scale;
@@ -100,20 +99,25 @@ void ForestAssignBlas(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
 }
 [numthreads(1,1,1)]
 void ForestPtlasFinalize(){
-    uint writes=op[1],updates=op[7];op[13]=writes+updates;
-    if(params.z!=0){
-        op[6]=2u;op[7]=ptlas.z;op[8]=translationAddress.x;op[9]=translationAddress.y;
-        op[12]=2u;return;
-    }
-    if(writes==0&&updates==0){
+    uint writes=op[1],updates=op[7];op[19]=writes+updates;
+    bool translate=any(translationAddress!=0u);
+    if(writes==0&&updates==0&&!translate){
         uint2 tagged=previousBlas[0],blas=uint2(tagged.x&~1u,tagged.y);
-        if((tagged.x&1u)==0){WriteInstance(0,0,instances[0],blas,false);op[1]=1u;return;}
-        WriteUpdate(0,0,blas);updates=1u;op[7]=1u;
+        if((tagged.x&1u)==0){WriteInstance(0,0,instances[0],blas,false);op[1]=1u;writes=1u;}
+        else{WriteUpdate(0,0,blas);updates=1u;}
     }
-    uint offset=counts.x*104u-updates*16u;
-    uint lo=argsAddress.x+offset;
-    op[8]=lo;op[9]=argsAddress.y+(lo<argsAddress.x?1u:0u);
-    if(writes!=0){op[12]=updates!=0?2u:1u;return;}
-    [unroll] for(uint j=0;j<6u;++j)op[j]=op[6u+j];
-    op[12]=1u;
+    uint count=writes!=0?1u:0u;
+    if(updates!=0){
+        uint offset=counts.x*104u-updates*16u;
+        uint lo=argsAddress.x+offset;
+        uint b=count*6u;
+        op[b]=1u;op[b+1]=updates;op[b+2]=lo;op[b+3]=argsAddress.y+(lo<argsAddress.x?1u:0u);
+        op[b+4]=16u;op[b+5]=0u;++count;
+    }
+    if(translate){
+        uint b=count*6u;
+        op[b]=2u;op[b+1]=ptlas.z;op[b+2]=translationAddress.x;op[b+3]=translationAddress.y;
+        op[b+4]=16u;op[b+5]=0u;++count;
+    }
+    op[18]=count;
 }

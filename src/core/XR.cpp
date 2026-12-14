@@ -263,6 +263,18 @@ void XR::LocateLate(XRFrame& f,const XRCaptureView* capture){XrViewLocateInfo l{
         XMStoreFloat4x4(&f.vp[i],vp);
         XMStoreFloat4x4(&f.inverseVP[i],XMMatrixInverse(nullptr,vp));
         f.eyes[i]=pose.p;
+        // Keep tracking-space eye separation through the world translation.
+        WorldPoint eye{pose.p.x,pose.p.y,pose.p.z};
+        if(!capture||i!=0){
+            const auto local=Convert(renderViews[i].pose).p;
+            for(unsigned axis=0;axis<3;++axis){
+                const auto row=tracking.r[axis];
+                const double value=axis==0?local.x:axis==1?local.y:local.z;
+                if(!axis)eye={XMVectorGetX(tracking.r[3]),XMVectorGetY(tracking.r[3]),XMVectorGetZ(tracking.r[3])};
+                eye=eye+WorldPoint{XMVectorGetX(row),XMVectorGetY(row),XMVectorGetZ(row)}*value;
+            }
+        }
+        f.worldEyes[i]=eye;f.worldEyesValid=true;
     }
     if(f.immersionObservation.valid)
         f.immersionObservation.renderedMm=1000.f*Length(Sub(f.eyes[1],f.eyes[0]));

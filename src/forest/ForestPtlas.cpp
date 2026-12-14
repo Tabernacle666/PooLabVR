@@ -25,7 +25,7 @@ PtlasPlan PlanPtlas(ID3D12Device5* device,const PartitionedPopulation& pop){
 void RecordPtlas(ID3D12GraphicsCommandList4* list,const PtlasPlan& plan,bool initial,
     ID3D12Resource* result,ID3D12Resource* scratch,ID3D12Resource* operations){
     if(!result||!scratch||!operations||result->GetDesc().Width<plan.requirements.resultDataMaxSizeInBytes||
-        scratch->GetDesc().Width<plan.requirements.scratchDataSizeInBytes||operations->GetDesc().Width<64)
+        scratch->GetDesc().Width<plan.requirements.scratchDataSizeInBytes||operations->GetDesc().Width<80)
         throw std::runtime_error("forest PTLAS GPU buffers incomplete");
     NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_INDIRECT_DESC desc{};
     desc.inputs=plan.input;
@@ -33,7 +33,7 @@ void RecordPtlas(ID3D12GraphicsCommandList4* list,const PtlasPlan& plan,bool ini
     desc.srcAccelerationStructureData=initial?0:desc.destAccelerationStructureData;
     desc.scratchAccelerationStructureData=scratch->GetGPUVirtualAddress();
     desc.indirectOps=operations->GetGPUVirtualAddress();
-    desc.indirectOpCount=desc.indirectOps+2*sizeof(PtlasOperation);
+    desc.indirectOpCount=desc.indirectOps+3*sizeof(PtlasOperation);
     NVAPI_BUILD_RAYTRACING_PARTITIONED_TLAS_INDIRECT_PARAMS p{
         NVAPI_BUILD_RAYTRACING_PARTITIONED_TLAS_INDIRECT_PARAMS_VER,&desc};
     auto code=NvAPI_D3D12_BuildRaytracingPartitionedTlasIndirect(list,&p);
