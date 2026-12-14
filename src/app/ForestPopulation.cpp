@@ -171,7 +171,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     };
     result.stock=stock;
     std::vector<std::pair<PlantPage*,uint32_t>> requested;
-    for(const auto key:result.stock.Request(viewer)){
+    for(const auto key:result.stock.Contacts(viewer)){
         auto& page=result.pages[key];
         page=result.stock.Page(key);
         requested.emplace_back(&page,result.handles.Admit(key));

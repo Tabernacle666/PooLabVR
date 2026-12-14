@@ -193,10 +193,9 @@ PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,
     size_t used=0;
     for(const auto& [key,page]:source.pages)
         used+=(page.plants.size()+out.BlockSize-1)/out.BlockSize;
-    Check(used&&used<=maxPartitions,"NVAPI partition count");
-    // Leave room for one page of movement, based on the observed population.
-    const auto extra=size_t(std::ceil(double(used)*2.*PageWidth*source.stock.step/PlanetSurface::Stock));
-    out.Grow(std::min<size_t>(used+extra,0x1000000u/out.BlockSize));
+    Check(used<=maxPartitions,"NVAPI partition count");
+    // NVAPI requires a nonempty input even above an unpopulated surface.
+    out.Grow(std::max<size_t>(used,1));
     for(const auto& [key,page]:source.pages)out.Add(page,cuts.models);
     out.changed.clear();
     return out;

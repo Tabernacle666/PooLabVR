@@ -13,6 +13,8 @@ struct PartitionedPopulation {
     float fernBakedDensity=1.f;
     static void Validate(bool ok,const char* message){if(!ok)throw std::runtime_error(message);}
     static constexpr uint32_t BlockSize=256;
+    static constexpr size_t MaxBlocks=0x1000000u/BlockSize;
+    size_t Available()const{return freeBlocks.size()+MaxBlocks-blocks;}
     std::map<uint32_t,std::vector<uint32_t>> sectors;
     std::vector<uint32_t> freeBlocks,changed;
     size_t live{};
@@ -40,7 +42,7 @@ inline uint32_t PartitionedPopulation::SortedIndex(const Instance& source) const
     return Invalid;
 }
 inline void PartitionedPopulation::Grow(size_t count){
-    Validate(count<=0x1000000u/BlockSize,"DXR InstanceID capacity");
+    Validate(count<=MaxBlocks,"DXR InstanceID capacity");
     const auto old=blocks;
     blocks=uint32_t(count);largest=BlockSize;
     partitions.resize(count);centers.resize(count);instances.resize(count*BlockSize);
@@ -71,7 +73,7 @@ template<class Models> inline void PartitionedPopulation::Add(const PlantPage& p
         Validate(plant.id&&plant.species<models.size()&&plant.scale>0.f&&std::isfinite(plant.scale)&&
             std::isfinite(plant.yaw),"forest instance identity/model/transform");
         if(j%BlockSize==0){
-            if(freeBlocks.empty())Grow(std::min<size_t>(0x1000000u/BlockSize,blocks+std::max(1u,blocks/16)));
+            if(freeBlocks.empty())Grow(std::min<size_t>(MaxBlocks,blocks+std::max(1u,blocks/2)));
             Validate(!freeBlocks.empty(),"DXR InstanceID capacity");
             auto id=freeBlocks.back();freeBlocks.pop_back();
             parts.push_back(id);changed.push_back(id);

@@ -70,7 +70,7 @@ class GpuForest {
     std::vector<GrassStand> grassStands_;
     std::vector<uint32_t> freeGrassRows_;
     uint64_t lastGrassChange_{};
-    void AdvancePages(Publication&,WorldPoint,uint64_t);
+    void AdvancePages(Publication&,WorldPoint,const ForestRayFrame&);
     void PublishPages(ID3D12GraphicsCommandList4*,Publication&);
     std::unordered_map<uint32_t,uint32_t> grassRows_;
     std::map<std::vector<uint32_t>,std::weak_ptr<GrassBlas>> grassCache_;

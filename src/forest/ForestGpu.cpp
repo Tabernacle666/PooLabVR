@@ -798,7 +798,8 @@ void GpuForest::CollectFeedback(FrameWork& f){
     f.feedback->Unmap(0,nullptr);
     lastFeedbackSerial_=f.serial;
 }
-void GpuForest::AdvancePages(Publication& pub,WorldPoint player,uint64_t serial){
+void GpuForest::AdvancePages(Publication& pub,WorldPoint player,const ForestRayFrame& ray){
+    const auto serial=ray.dimensions[3];
     const auto remove=[&](GpuTileKey,const PlantPage& page){
         if(!grassRows_.empty())for(const auto& plant:page.plants){
             if(plant.species!=14u)continue;
@@ -829,7 +830,17 @@ void GpuForest::AdvancePages(Publication& pub,WorldPoint player,uint64_t serial)
             if(row!=Invalid)dirtyGrass_.push_back(row);
         }
     };
-    pub.requested=source_->Advance(player,remove,add);
+    // Model-space spheres include the offset from the root. Apply the
+    // producer's largest authored scale and allow for cell jitter/grade.
+    double reach=0;
+    for(size_t i=0;i<cuts_.models.size();++i){
+        const auto& sphere=cuts_.models[i].sphere;
+        const double scale=i<2?2.7:i<8?1.15*1.5:i<11?2.:i<14?1.333*3.:1.68;
+        reach=std::max(reach,scale*(std::hypot(double(sphere[0]),double(sphere[1]),double(sphere[2]))+sphere[3]));
+    }
+    PlantView view(ray.vp);
+    view.Configure(source_->stock,player,reach+std::sqrt(3.)*source_->stock.step);
+    pub.requested=source_->Advance(player,remove,add,view,population_.Available());
     if(population_.changed.empty())return;
     auto& changed=population_.changed;
     std::sort(changed.begin(),changed.end());
@@ -900,7 +911,7 @@ void GpuForest::PublishPages(ID3D12GraphicsCommandList4* l,Publication& pub){
 }
 
 void GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray,WorldPoint player){
-    AdvancePages(work.publication,player,ray.dimensions[3]);
+    AdvancePages(work.publication,player,ray);
     WorldFrame origins{player,accelerationOrigin_};
     const auto delta=origins.RayOrigin();
     const float distance=std::max({std::abs(delta.x),std::abs(delta.y),std::abs(delta.z)});

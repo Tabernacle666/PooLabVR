@@ -46,7 +46,12 @@ struct PlantStock {
         const int z=int(SectorIndex(p.z-front,Width()))*PageWidth;
         return {x,z,PageWidth,PageWidth,{},key,Center(key)};
     }
-    std::vector<GpuTileKey> Request(WorldPoint viewer,double arc=PlanetSurface::Stock)const{
+    std::vector<GpuTileKey> Contacts(WorldPoint viewer)const{
+        // Keep the adjacent recipe cells around the body in every direction.
+        if(std::abs((viewer-body.center).Length()-Planet::Radius)>Width())return {};
+        return Request(viewer,Width()+std::sqrt(3.)*step);
+    }
+    std::vector<GpuTileKey> Request(WorldPoint viewer,double arc)const{
         const auto surface=body.Surface(viewer);
         const auto d=surface-body.center;
         const double r=2.*Planet::Radius*std::sin(arc/(2.*Planet::Radius));

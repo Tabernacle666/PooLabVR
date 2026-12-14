@@ -4,19 +4,19 @@
 using namespace OASIS::Forest;
 int main(){
     const PlantStock stock{{},-5000.,-5000.,10.};
-    const auto initial=stock.Request({0,0,0});
+    const auto initial=stock.Request({0,0,0},7000.);
     assert(initial.size()>3800&&initial.size()<4100);
     const auto has=[](const auto& keys,OASIS::GpuTileKey key){
         return std::find(keys.begin(),keys.end(),key)!=keys.end();
     };
     assert(has(initial,{-1,24})&&has(initial,{50,24})&&!has(initial,{-10,-10}));
-    assert(initial==stock.Request({0,15000,0}));
-    const auto moved=stock.Request({-9000,0,0});
+    assert(initial==stock.Request({0,15000,0},7000.));
+    const auto moved=stock.Request({-9000,0,0},7000.);
     assert(has(moved,{-20,25})&&!has(moved,{25,25})&&has(moved,{-1,24}));
     for(int face=0;face<6;++face){
         const auto direction=PlantStock::Global({0,1,0},face);
         const auto point=stock.body.center+direction*OASIS::Planet::Radius;
-        const auto keys=stock.Request(point);
+        const auto keys=stock.Request(point,7000.);
         std::set<OASIS::GpuTileKey> unique(keys.begin(),keys.end());
         assert(keys.size()==unique.size()&&keys.size()>3800&&keys.size()<4100);
         for(int z=-100;z<=1100;z+=5)for(int x=-100;x<=1100;x+=5){
@@ -28,7 +28,7 @@ int main(){
         }
     }
     const auto edge=stock.body.center+OASIS::WorldPoint{1,1,1}*(OASIS::Planet::Radius/std::sqrt(3.));
-    const auto seam=stock.Request(edge);
+    const auto seam=stock.Request(edge,7000.);
     std::set<int> faces;
     for(auto k:seam)faces.insert(k.layer);
     assert(faces==std::set<int>({0,2,4}));
