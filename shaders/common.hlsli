@@ -246,6 +246,7 @@ cbuffer Frame:register(b0){
     uint4 pauseMeta,pauseTitle,pauseDetail;
     uint4 pauseRows[8],pauseValues[8];
     float4 pauseOrigin,pauseRight,pauseUp,pauseNormal;
+    float4 eyeLow[MaxViews]; // low position and reverse-Z projection offset
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];
     float4 dlssJitter;

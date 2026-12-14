@@ -137,15 +137,35 @@ float3 CameraMeshWorld(Vertex v,GpuInstance inst,uint view,float3 restWorld){
     return world;
 }
 
+// Keep the rotated vertex local until the common eye translation has
+// cancelled. All rigid mesh passes use the same order of operations.
+float4 CameraClip(Vertex v,GpuInstance inst,uint view,float3 world){
+    if(eyeLow[view].w==0.f)return mul(float4(world,1),vp[view]);
+    precise float3 anchor=(inst.positionRadius.xyz-eye[view].xyz)-eyeLow[view].xyz;
+    precise float3 relative=anchor+Rotate(v.position*inst.scale.xyz,inst.rotation);
+#if !OASIS_SHUTTLE_CRT
+    if(WeatherParticleId(inst.id)||(inst.flags&(ShuttleSpeedDustFlag|OASIS_INSTANCE_FOREST_INSECTS|OASIS_INSTANCE_GHOST_VISIBLE))!=0u)
+        relative=(world-eye[view].xyz)-eyeLow[view].xyz;
+    else
+#endif
+    if((inst.flags&OASIS_INSTANCE_FOREST)!=0u)
+        relative+=world-World(v.position,inst);
+    precise float4 clip=mul(float4(relative,0.f),vp[view]);
+    clip.z+=eyeLow[view].w;
+    return clip;
+}
+
 float4 WorldMeshletSphere(GpuInstance instance,float4 local){
     const float3 scale=abs(instance.scale.xyz);
     return float4(World(local.xyz,instance),local.w*max(scale.x,max(scale.y,scale.z))+0.00291262136f+(weatherParams.x>0.f&&(instance.flags&OASIS_INSTANCE_FOREST)!=0u&&(instance.flags&(OASIS_INSTANCE_METRIC_BARK|OASIS_INSTANCE_FOREST_INSECTS))==0u?.23f:0.f));
 }
-bool MeshletSphereInAnyView(float4 sphere){
-    const float4 center=float4(sphere.xyz,1.f);
+bool MeshletSphereInAnyView(float4 sphere,float3 anchor,float3 offset){
     const float radius=sphere.w;
     // The mesh output counts and triangle indices are shared by all view instances.
     [loop]for(uint eyeIndex=0;eyeIndex<ViewCount;++eyeIndex){
+        const float3 eyeCenter=eyeLow[eyeIndex].w==0.f?sphere.xyz:
+            ((anchor-eye[eyeIndex].xyz)-eyeLow[eyeIndex].xyz)+offset;
+        const float4 center=float4(eyeCenter,1.f);
         bool inside=true;
         [unroll]for(uint plane=0;plane<6u;++plane)
             inside=inside&&(dot(center,meshletClipPlanes[eyeIndex][plane])>=-radius);
@@ -156,7 +176,9 @@ bool MeshletSphereInAnyView(float4 sphere){
 bool PagedMeshletInAnyView(GpuInstance instance,uint meshlet){
     [branch]if(!IsForestPage(instance.mesh)||(dimensions.w&VisibilityMeshletFrustumBypass)!=0u)return true;
     StructuredBuffer<float4> bounds=ResourceDescriptorHeap[DomainResource(ResourceDomainMeshes,Mg2Bounds)];
-    return MeshletSphereInAnyView(WorldMeshletSphere(instance,bounds[meshlet]));
+    const float4 local=bounds[meshlet];
+    return MeshletSphereInAnyView(WorldMeshletSphere(instance,local),instance.positionRadius.xyz,
+        Rotate(local.xyz*instance.scale.xyz,instance.rotation));
 }
 
 [outputtopology("triangle")]
@@ -214,7 +236,7 @@ void MeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_ViewID,
                 const float2 corner=k==0u?float2(-.8f,-1.f):k==1u?float2(.8f,-1.f):float2(0.f,1.f);
                 const float3 world=WeatherParticlePosition(f,corner);
                 const uint j=first+k;
-                precise float4 clipPosition=mul(float4(world,1),vp[view]);
+                precise float4 clipPosition=CameraClip(seed,inst,view,world);
                 verts[j].position=clipPosition;
                 verts[j].world=world;verts[j].normal=float3(0,1,0);
                 verts[j].uv=corner;verts[j].uv1=seed.uv1;
@@ -239,7 +261,7 @@ void MeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_ViewID,
         const float3 restWorld=World(v.position,inst);
         const float3 world=CameraMeshWorld(v,inst,view,restWorld);
         // Match the depth prepass even when color also uses the rest position.
-        precise float4 clipPosition=mul(float4(world,1),vp[view]);
+        precise float4 clipPosition=CameraClip(v,inst,view,world);
         verts[vertex].position=clipPosition;
         verts[vertex].world=world;
         verts[vertex].normal=normalize(Rotate(v.normal/
@@ -403,7 +425,7 @@ bool DepthMeshletVisible(GpuInstance inst,uint index){
     // Both tests used to transform the same immutable MG2 bound separately.
     const float4 sphere=WorldMeshletSphere(inst,local);
     if(paged&&(dimensions.w&VisibilityMeshletFrustumBypass)!=0u)return true;
-    if(paged&&!MeshletSphereInAnyView(sphere))return false;
+    if(paged&&!MeshletSphereInAnyView(sphere,inst.positionRadius.xyz,Rotate(local.xyz*inst.scale.xyz,inst.rotation)))return false;
     [loop]for(uint eyeIndex=0;eyeIndex<ViewCount;++eyeIndex){
         const float3 delta=sphere.xyz-eye[eyeIndex].xyz;
         const float reach=sphere.w+.28f;
@@ -473,7 +495,7 @@ void DepthMeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_Vi
 #if !OASIS_SHUTTLE_CRT
         if(WeatherParticleId(inst.id))world=WeatherParticleVertex(v,inst);
 #endif
-        verts[vertex].position=mul(float4(world,1),vp[view]);
+        verts[vertex].position=CameraClip(v,inst,view,world);
         verts[vertex].uv=v.uv*InstanceSurfaceUVScale(inst);verts[vertex].uv1=v.uv1;
         verts[vertex].material=inst.material;
 #if OASIS_MATERIAL_MASK == 64
@@ -540,7 +562,7 @@ void DepthSeedMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_Vi
 #if !OASIS_SHUTTLE_CRT
         if(WeatherParticleId(inst.id))world=WeatherParticleVertex(v,inst);
 #endif
-        verts[vertex].position=mul(float4(world,1),vp[view]);
+        verts[vertex].position=CameraClip(v,inst,view,world);
 #if OASIS_MATERIAL_MASK == 64
         verts[vertex].uv=v.uv*InstanceSurfaceUVScale(inst);verts[vertex].uv1=v.uv1;
         verts[vertex].material=inst.material;

@@ -690,8 +690,18 @@ float Halton(uint32_t index,uint32_t base){
                 XMStoreFloat4x4(&c.inverseVP[view],XMMatrixInverse(nullptr,jittered));
                 c.prevDlssVP[view]=resetDlssHistory?xr.vp[view]:dlss.previousVP[view];
             }
-            if(f.forestRaster){
-                const auto m=XMMatrixTranspose(XMLoadFloat4x4(&c.vp[view]));
+            {
+                auto clip=XMLoadFloat4x4(&c.vp[view]);
+                c.eyeLow[view]={};
+                if(xr.worldEyesValid){
+                    const auto& e=xr.eyes[view];
+                    const auto low=RelativeTo(xr.worldEyes[view],{e.x,e.y,e.z});
+                    const float zn=xr.input.SceneNearZ(),zf=xr.input.SceneFarZ();
+                    const float offset=zn*zf/(zf-zn);
+                    c.eyeLow[view]={low.x,low.y,low.z,offset};
+                    clip.r[3]=XMVectorSet(0,0,offset,0);
+                }
+                const auto m=XMMatrixTranspose(clip);
                 const XMVECTOR planes[]{m.r[3]+m.r[0],m.r[3]-m.r[0],m.r[3]+m.r[1],m.r[3]-m.r[1],
                                         m.r[2],m.r[3]-m.r[2]};
                 for(uint32_t i=0;i<6;++i)
