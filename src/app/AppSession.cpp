@@ -19,6 +19,7 @@
 #include "ArchitecturalAggregate.h"
 #include "TerrBench.h"
 #include "ForestPopulation.h"
+#include "SurfaceSupply.h"
 #include "Hydrography.h"
 #include "BetaVehicleManager.h"
 #include "VehicleGrassContact.h"
@@ -2382,12 +2383,14 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }
     std::optional<VehicleGrassContact> vehicleGrass;
     if(vehicles&&scene.forestPopulation)vehicleGrass.emplace(scene.forestPopulation);
+    std::optional<SurfaceSupply> surfaceSupply;
     std::optional<BetaMugGun> mugGun;
     std::optional<BetaResidentLamp> streetLamp;
     if(betaMode&&!mg2Review){
         streetLamp.emplace(scene,world,*building);
         contributions=streetLamp->Bind(contributions);
         mugGun.emplace(scene,world);
+        if(!automated)surfaceSupply.emplace(scene,building->Territory().Body(),TerritorialCatalog::Side*.5);
     }
     const bool fixedDiagnosticFraming=automated&&logo;
     if(building&&!navigation.valid&&!scene.solarSystem)mappings.SetInitialPose(building->Pilot().Spawn());
@@ -3011,6 +3014,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(liveInput&&frame.rightTool!=hapticTool){if(frame.rightTool==RightHandTool::Basalt)hap(HA::Basalt,1u);else if(frame.rightTool==RightHandTool::Scoria)hap(HA::Scoria,1u);}
         hapticTool=frame.rightTool;
         if(!mugGun&&liveInput&&frame.shotHands[1u].fired)hap(HA::Projectile,1u);
+        if(surfaceSupply&&!exitInitiated){
+            const auto p=frame.input.head.p;
+            surfaceSupply->Advance(graphics,world,WorldPoint{p.x,p.y,p.z}+frame.input.trackingResidual,frame.input.time);
+        }
         if(mugGun){
             mugGun->Tick(graphics,*building,frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time);
             auto& shot=frame.shotHands[1u];
@@ -3183,7 +3190,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             }
         }
         if(building&&scene.solarSystem&&!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!targetMode){
-            // Optical reach follows the permanent square; it does not admit routes.
             const float residencyReach=frame.input.farClipMeters;
             frame.input.farClipMeters=building->OpticalFarMeters(frame.input.head.p,residencyReach);
             if(frame.input.farClipMeters!=lastOpticalFar){
