@@ -5,6 +5,7 @@
 #include "BookGesture.h"
 #include "BookLeaf.h"
 #include "PaperSplit.h"
+#include "PaperFlight.h"
 #include "Graphics.h"
 #include <optional>
 #include "RenderContributions.h"
@@ -30,9 +31,11 @@ class BookSession {
         std::array<XMFLOAT3,2> anchor{};
         std::array<bool,2> held{};
         int primary{-1};
-        XMFLOAT3 velocity{};
+        XMFLOAT3 velocity{},angularVelocity{};
         float stress{};
+        bool splitBlocked{},sleeping{};
         Paper::Surface surface;
+        Paper::Metrics metrics;
         std::array<uint32_t,2> meshes{Invalid,Invalid};
     };
     struct SheetState {bool torn{},detached{};};
@@ -118,7 +121,7 @@ class BookSession {
         return vertices;
     }
     void AttachHand(Fragment& f,unsigned hand,const PoseActionState& controller,XMFLOAT3 anchor){
-        f.anchor[hand]=anchor;f.held[hand]=true;
+        f.anchor[hand]=anchor;f.held[hand]=true;f.sleeping=false;
         XMStoreFloat4x4(&f.grip[hand],Matrix(f.pose)*XMMatrixInverse(nullptr,Matrix(controller.pose)));
         if(f.primary<0)f.primary=int(hand);
     }
@@ -138,6 +141,7 @@ class BookSession {
                 // unpublished pages. Another pull can retry after retirement.
                 for(const auto& pair:candidate.meshes)for(auto m:pair)
                     if(m!=Invalid)graphics.ReleaseRuntimeMesh(m);
+                f.splitBlocked=true;
                 DiagnosticLine("paper_split deferred=runtime_geometry_capacity\r\n");
                 return;
             }
@@ -157,7 +161,14 @@ class BookSession {
             auto& child=result[hand];
             child.sheet=source.sheet;child.runtime=true;child.pose=source.pose;
             child.surface=std::move(pending_->surfaces[hand]);child.meshes=pending_->meshes[hand];
-            child.anchor[hand]=source.anchor[hand];child.velocity=source.velocity;
+            child.metrics=Paper::Measure(child.surface);
+            child.anchor[hand]=source.anchor[hand];child.angularVelocity=source.angularVelocity;
+            // The centre of a child inherits the parent's rigid velocity
+            // field at that location, including rotation at separation.
+            const XMFLOAT3 offset{child.metrics.centre.x-source.metrics.centre.x,
+                                  child.metrics.centre.y-source.metrics.centre.y,0.f};
+            child.velocity=Add(source.velocity,Cross3(source.angularVelocity,
+                TransformDirection(offset,Matrix(source.pose))));
             if(source.held[hand]&&hands[hand]->tracked){
                 child.pose.p=Add(child.pose.p,Sub(HandPoint(*hands[hand]),
                     TransformPoint(child.anchor[hand],Matrix(child.pose))));
@@ -166,12 +177,112 @@ class BookSession {
         }
         source.retired=true;
         if(source.runtime)for(auto mesh:source.meshes)graphics.ReleaseRuntimeMesh(mesh);
-        source.held={};source.primary=-1;
+        source.held={};source.primary=-1;Paper::Surface{}.swap(source.surface);
         pending_.reset();
         for(auto& child:result)fragments_.push_back(std::move(child));
         ++hapticPageSerial_;
         audio_.Play(2u,0.f,.4f);
         return true;
+    }
+    static XMFLOAT3 Cross3(XMFLOAT3 a,XMFLOAT3 b){
+        return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};
+    }
+    static XMFLOAT3 LocalCentre(const Fragment& f){return {f.metrics.centre.x,f.metrics.centre.y,0.f};}
+    static void MoveCentre(Fragment& f,XMFLOAT3 world){
+        const auto offset=TransformDirection(LocalCentre(f),Matrix(f.pose));
+        f.pose.p=Sub(world,offset);
+    }
+    void Flight(Fragment& f,float dt,float ground){
+        if(f.sleeping||f.metrics.mass<=0.f||dt<=0.f)return;
+        constexpr Paper::Stock paper{};
+        const unsigned steps=std::max(1u,unsigned(std::ceil(dt*240.f)));
+        const float h=dt/float(steps);
+        const float normalK=Paper::DragCoefficient(f.metrics.area,f.metrics.mass,paper.normalDrag,paper);
+        const float edgeK=Paper::DragCoefficient(f.metrics.area,f.metrics.mass,paper.edgeDrag,paper);
+        const float width=f.metrics.maximum.x-f.metrics.minimum.x;
+        const float height=f.metrics.maximum.y-f.metrics.minimum.y;
+        for(unsigned step=0;step<steps&&!f.sleeping;++step){
+            const auto model=Matrix(f.pose),inverse=XMMatrixInverse(nullptr,model);
+            const auto normal=Unit(TransformDirection({0,0,1},model));
+            const auto centre=TransformPoint(LocalCentre(f),model);
+            f.velocity.y-=9.81f*h;
+            const float vn=Dot(f.velocity,normal);
+            const auto tangent=Sub(f.velocity,Scale(normal,vn));
+            const float vt=Length(tangent);
+            const float nextNormal=Paper::DragSpeed(vn,normalK,h);
+            const float nextTangent=Paper::DragSpeed(vt,edgeK,h);
+            f.velocity=Add(Scale(normal,nextNormal),Scale(tangent,vt>1.e-6f?nextTangent/vt:0.f));
+
+            // Approximate unsteady centre of pressure: incoming tangential
+            // flow biases the pressure towards the leading edge. Its lever
+            // arm acts on the actual area moments of this fragment.
+            const auto flow=TransformDirection(tangent,inverse);
+            const float speed=std::hypot(vn,vt);
+            const float flowScale=1.f/std::max(.15f,speed);
+            const float shiftX=.12f*width*std::clamp(flow.x*flowScale,-1.f,1.f);
+            const float shiftY=.12f*height*std::clamp(flow.y*flowScale,-1.f,1.f);
+            const float force=f.metrics.mass*(nextNormal-vn)/h;
+            const auto omega=TransformDirection(f.angularVelocity,inverse);
+            // Linearized rotational drag from the local distributed air
+            // load, integrated implicitly so small fragments remain stable.
+            const float damping=1.f+h*(2.f+3.f*std::abs(vn));
+            XMFLOAT3 localOmega{
+                (omega.x+h*shiftY*force/std::max(1.e-12f,f.metrics.ix))/damping,
+                (omega.y-h*shiftX*force/std::max(1.e-12f,f.metrics.iy))/damping,
+                omega.z/(1.f+3.f*h)};
+            f.angularVelocity=TransformDirection(localOmega,model);
+            const float spin=Length(f.angularVelocity);
+            if(spin>1.e-5f){
+                const auto axis=Unit(f.angularVelocity);
+                const auto delta=XMQuaternionRotationAxis(XMLoadFloat3(&axis),spin*h);
+                XMStoreFloat4(&f.pose.q,XMQuaternionNormalize(
+                    XMQuaternionMultiply(XMLoadFloat4(&f.pose.q),delta)));
+            }
+            MoveCentre(f,Add(centre,Scale(f.velocity,h)));
+
+            // Contact comes from the actual material boundary (all source
+            // triangle vertices), not the book origin or the grip point.
+            const auto next=Matrix(f.pose);
+            const auto at=TransformPoint(LocalCentre(f),next);
+            const bool overStand=std::abs(at.x-stand_.p.x)<.25f&&
+                std::abs(at.z-stand_.p.z)<.17f&&centre.y>stand_.p.y+.010f;
+            const float support=overStand?stand_.p.y+.012f:ground;
+            float bottom=at.y;
+            for(const auto& tri:f.surface)for(auto p:tri)
+                bottom=std::min(bottom,TransformPoint({p.x,p.y,0.f},next).y);
+            if(bottom<support+.0002f){
+                f.pose.p.y+=support+.0002f-bottom;
+                if(f.velocity.y<0.f)f.velocity.y*= -.08f;
+                f.velocity.x*=std::exp(-15.f*h);f.velocity.z*=std::exp(-15.f*h);
+                // Ground contact damps rotation and lays the sheet flat
+                // while preserving its in-plane direction and visible side.
+                const auto n=Unit(TransformDirection({0,0,1},Matrix(f.pose)));
+                const XMFLOAT3 up{0,n.y>=0.f?1.f:-1.f,0};
+                const auto axis=Cross3(n,up);
+                const auto len=Length(axis);
+                const float angle=std::atan2(len,std::clamp(Dot(n,up),-1.f,1.f));
+                const auto heldCentre=TransformPoint(LocalCentre(f),Matrix(f.pose));
+                if(len>1.e-5f){
+                    const auto unit=Scale(axis,1.f/len);
+                    const auto delta=XMQuaternionRotationAxis(XMLoadFloat3(&unit),
+                        angle*(1.f-std::exp(-22.f*h)));
+                    XMStoreFloat4(&f.pose.q,XMQuaternionNormalize(
+                        XMQuaternionMultiply(XMLoadFloat4(&f.pose.q),delta)));
+                    MoveCentre(f,heldCentre);
+                }
+                f.angularVelocity=Scale(f.angularVelocity,std::exp(-22.f*h));
+                if(angle<.025f&&Length(f.velocity)<.12f&&Length(f.angularVelocity)<.2f){
+                    if(len>1.e-5f){
+                        const auto unit=Scale(axis,1.f/len);
+                        const auto rest=XMQuaternionRotationAxis(XMLoadFloat3(&unit),angle*std::exp(-22.f*h));
+                        XMStoreFloat4(&f.pose.q,XMQuaternionNormalize(
+                            XMQuaternionMultiply(XMLoadFloat4(&f.pose.q),rest)));
+                    }
+                    MoveCentre(f,{heldCentre.x,support+.0002f,heldCentre.z});
+                    f.sleeping=true;f.velocity={};f.angularVelocity={};
+                }
+            }
+        }
     }
     bool UpdateFragments(Graphics& graphics,const PoseActionState& left,const PoseActionState& right,
                          const std::array<bool,2>& pinch,float dt,float ground){
@@ -212,11 +323,14 @@ class BookSession {
                 const unsigned h=unsigned(f.primary);
                 const auto next=FromMatrix(XMLoadFloat4x4(&f.grip[h])*Matrix(hands[h]->pose));
                 if(dt>.0001f){
-                    const auto velocity=Scale(Sub(next.p,f.pose.p),1.f/dt);
-                    f.velocity=Scale(velocity,std::min(1.f,3.f/std::max(.001f,Length(velocity))));
+                    const auto centre=LocalCentre(f);
+                    const auto velocity=Scale(Sub(TransformPoint(centre,Matrix(next)),
+                        TransformPoint(centre,Matrix(f.pose))),1.f/dt);
+                    f.velocity=velocity;
+                    f.angularVelocity=hands[h]->angularVelocity;
                 }
                 f.pose=next;
-                if(f.held[0]&&f.held[1]&&!pending_){
+                if(f.held[0]&&f.held[1]&&!pending_&&!f.splitBlocked){
                     const float rest=Length(Sub(f.anchor[1],f.anchor[0]));
                     const float stretch=Length(Sub(HandPoint(right),HandPoint(left)))-rest;
                     // Tear work accumulates only under persistent tension.
@@ -226,32 +340,12 @@ class BookSession {
                     f.stress=std::max(0.f,f.stress+dt*(stretch-.018f));
                     if(f.stress>threshold){f.stress=0.f;BeginSplit(graphics,i);}
                 }else f.stress=0.f;
+                if(!f.held[0]||!f.held[1])f.splitBlocked=false;
                 continue;
             }
             f.stress=0.f;
-            // Use the paper's area centroid for support and air resistance.
-            Paper::Point centre{};float area=0.f;
-            for(const auto& t:f.surface){const float a=Paper::Area(t);centre=centre+(t[0]+t[1]+t[2])*(a/3.f);area+=a;}
-            if(area<=0.f)continue;
-            centre=centre*(1.f/area);
-            const XMFLOAT3 local{centre.x,centre.y,0.f};
-            const auto world=TransformPoint(local,Matrix(f.pose));
-            const bool overStand=std::abs(world.x-stand_.p.x)<.25f&&std::abs(world.z-stand_.p.z)<.17f&&world.y>stand_.p.y+.005f;
-            const float support=overStand?stand_.p.y+.015f:ground+.003f;
-            if(world.y>support||f.velocity.y>0.f){
-                f.velocity.y-=9.81f*dt;
-                const auto normal=Unit(TransformDirection({0,0,1},Matrix(f.pose)));
-                const float projected=std::abs(Dot(normal,f.velocity));
-                f.velocity=Scale(f.velocity,1.f/(1.f+dt*(1.5f+4.f*projected)));
-                f.pose.p=Add(f.pose.p,Scale(f.velocity,dt));
-            }
-            if(TransformPoint(local,Matrix(f.pose)).y<=support){
-                const auto at=TransformPoint(local,Matrix(f.pose));
-                const auto resting=XMMatrixRotationX(XM_PIDIV2);
-                const auto offset=TransformPoint(local,resting);
-                f.pose=FromMatrix(resting*XMMatrixTranslation(at.x-offset.x,support-offset.y,at.z-offset.z));
-                f.velocity={};
-            }
+            f.splitBlocked=false;
+            Flight(f,dt,ground);
         }
         looseHeld_=occupied[0]||occupied[1];
         return occupied[1];
@@ -270,6 +364,7 @@ class BookSession {
         const auto anchor=whole?leaf_.ClampGrip(unsigned(index),false,.985f,pull.gripY):
             leaf_.Tear(unsigned(index),pull);
         f.surface=SourceSurface(unsigned(index),!whole);
+        f.metrics=Paper::Measure(f.surface);
         auto matrix=leaf_.GripTangent(unsigned(index),anchor)*Matrix(pose_);
         const auto delta=Sub(HandPoint(hand),TransformPoint(anchor,matrix));
         matrix.r[3]+=XMVectorSet(delta.x,delta.y,delta.z,0.f);
