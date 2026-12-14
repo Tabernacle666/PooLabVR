@@ -204,14 +204,12 @@ uint32_t PartitionedPopulation::SortedIndex(const Instance& source) const {
 PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,uint32_t maxPartitions){
     PartitionedPopulation out;
     out.fernBakedDensity=source.fernBakedDensity;
-    Check(!source.instances.empty()&&source.instances.size()<=0x1000000u,"DXR InstanceID capacity");
-    std::vector<uint32_t> cursor;
-    cursor.reserve(source.instances.size());
-    uint32_t previousId=0;
-    for(const auto& i:source.instances){
-        Check(i.id>previousId&&i.species<cuts.models.size(),"forest instance identity/model");
+    size_t total=0;
+    for(const auto& entry:source.pages)total+=entry.second.plants.size();
+    Check(total&&total<=0x1000000u,"DXR InstanceID capacity");
+    for(const auto& entry:source.pages)for(const auto& i:entry.second.plants){
+        Check(i.id!=0&&i.species<cuts.models.size(),"forest instance identity/model");
         Check(std::isfinite(i.scale)&&i.scale>0.f&&std::isfinite(i.yaw),"forest instance transform");
-        previousId=i.id;
         const auto key=PageOf(i);
         const auto [it,added]=out.sectors.try_emplace(key,uint32_t(out.partitions.size()));
         if(added){
@@ -221,21 +219,21 @@ PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,
             out.partitions.push_back(p);
             out.centers.push_back(key.Center(ForestPageMeters));
         }
-        cursor.push_back(it->second);
         ++out.partitions[it->second].range[1];
     }
-    // Stable scatter keeps source IDs ordered within each page, without sorting the world.
+    // Count placement locally, then scatter into the resident ranges.
     uint32_t offset=0;
     for(auto& p:out.partitions){
         p.range[0]=offset;offset+=p.range[1];
         out.largest=std::max(out.largest,p.range[1]);
         p.range[1]=0;
     }
-    out.instances.resize(source.instances.size());
-    for(size_t n=0;n<source.instances.size();++n){
-        auto& p=out.partitions[cursor[n]];
+    out.instances.resize(total);
+    for(const auto& entry:source.pages)for(const auto& plant:entry.second.plants){
+        const auto partition=out.sectors.at(PageOf(plant));
+        auto& p=out.partitions[partition];
         auto& i=out.instances[p.range[0]+p.range[1]++];
-        i=source.instances[n];i.partition=cursor[n];
+        i=plant;i.partition=partition;
         const auto local=RelativeTo({i.x,i.y,i.z},out.centers[i.partition]);
         i.x=local.x;i.y=local.y;i.z=local.z;
         const auto& b=cuts.models[i.species].bounds;
@@ -255,7 +253,11 @@ PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,
         }
         for(int d=0;d<3;++d){p.lo[d]=std::min(p.lo[d],low[d]);p.hi[d]=std::max(p.hi[d],high[d]);}
     }
-    for(const auto& p:out.partitions)out.blocks+=(p.range[1]+1023u)/1024u;
+    for(const auto& p:out.partitions){
+        const auto first=out.instances.begin()+p.range[0];
+        std::sort(first,first+p.range[1],[](const Instance& a,const Instance& b){return a.id<b.id;});
+        out.blocks+=(p.range[1]+1023u)/1024u;
+    }
     Check(out.blocks&&uint64_t(out.blocks)*8u<=uint64_t(65535)*65535,"forest indirect dispatch capacity");
     return out;
 }

@@ -424,10 +424,8 @@ Publication GpuForest::Publish(ID3D12CommandQueue* queue,ID3D12GraphicsCommandLi
 }
 bool GpuForest::SetOrientation(uint32_t id,float yaw,float pitch,float roll){
     if(!source_||!id||!std::isfinite(yaw)||!std::isfinite(pitch)||!std::isfinite(roll))return false;
-    const auto& catalogue=source_->instances;
-    const auto it=std::lower_bound(catalogue.begin(),catalogue.end(),id,
-        [](const Instance& i,uint32_t key){return i.id<key;});
-    if(it==catalogue.end()||it->id!=id)return false;
+    const auto* it=source_->Find(id);
+    if(!it)return false;
     const auto index=population_.SortedIndex(*it);
     if(index==Invalid)return false;
     auto& instance=population_.instances[index];
@@ -457,9 +455,8 @@ bool GpuForest::SetOrientation(uint32_t id,float yaw,float pitch,float roll){
 }
 uint32_t GpuForest::RegisterGrassStand(uint32_t id){
     if(const auto it=grassRows_.find(id);it!=grassRows_.end())return it->second;
-    const auto& v=source_->instances;
-    const auto it=std::lower_bound(v.begin(),v.end(),id,[](const Instance& i,uint32_t key){return i.id<key;});
-    if(it==v.end()||it->id!=id||it->species!=14u)return Invalid;
+    const auto* it=source_->Find(id);
+    if(!it||it->species!=14u)return Invalid;
     const auto slot=population_.SortedIndex(*it);if(slot==Invalid)return Invalid;
     const auto& model=cuts_.models[14];
     const uint32_t row=uint32_t(grassStands_.size());

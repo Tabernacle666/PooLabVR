@@ -2348,8 +2348,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(!mg2Review)terrFlora->PrepareContinentalUnderstory(scene,atmosphere);
         std::optional<VisualHydrography> hydro;
         if(!mg2Review)hydro.emplace(InstallVisualHydrography(scene,*building));
+        const auto spawnPoint=BetaSpawn(*building).p;
         scene.forestPopulation=std::make_shared<Forest::Population>(
-            Forest::BuildPopulation(scene,*building,atmosphere,hydro?&*hydro:nullptr));
+            Forest::BuildPopulation(jobs,{spawnPoint.x,spawnPoint.y,spawnPoint.z},scene,*building,atmosphere,hydro?&*hydro:nullptr));
         if(persistForest){
             std::error_code ec;
             const bool exists=std::filesystem::exists(forestSave,ec);

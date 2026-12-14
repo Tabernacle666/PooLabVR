@@ -70,10 +70,8 @@ class TreeClimbing {
         if(!scene_||!id)return {};
         if(const auto& population=scene_->forestPopulation){
             if(id>Forest::TreeIdLimit)return {};
-            const auto& instances=population->instances;
-            const auto it=std::lower_bound(instances.begin(),instances.end(),id,
-                [](const Forest::Instance& plant,uint64_t key){return plant.id<key;});
-            if(it==instances.end()||it->id!=id||it->species>=scene_->canopy.assemblies.size()||it->scale<=0.f)return {};
+            const auto* it=population->Find(uint32_t(id));
+            if(!it||it->species>=scene_->canopy.assemblies.size()||it->scale<=0.f)return {};
             const auto a=it->species;
             return Tree{&scene_->canopy.assemblies[a],a,it->id,
                 Forest::ContinentalPose(*population,*it),it->scale,bounds_[a]*it->scale};
