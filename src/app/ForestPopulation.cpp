@@ -34,8 +34,11 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         return face||!sites->terrain.Catalogue().Contains(p.x,p.z)||
             BuildingCampus::PlantSites::Allows(sites->terrain,sites->clearances,p,extent);
     };
-    const auto densityAt=[domain](XMFLOAT3 p){
-        return BotanicalVariation::ForestDensity(float(p.x-domain.left),float(p.z-domain.front));
+    const auto densityAt=[stock](WorldPoint p,int face){
+        return stock.Field(p,face,[](double x,double z){return BotanicalVariation::ForestDensity(float(x),float(z));});
+    };
+    const auto field=[stock](WorldPoint p,int face,float period,uint32_t salt){
+        return stock.Field(p,face,[=](double x,double z){return BotanicalVariation::Field(float(x),float(z),period,salt);});
     };
     const auto random=[](uint32_t seed,uint32_t salt){return BotanicalVariation::Random(seed^salt);};
     const auto habitat=[hydro](XMFLOAT3 pos,int face){return hydro&&!face?hydro->At(pos):VisualHydrography::Forest;};
@@ -48,9 +51,9 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             const XMFLOAT3 pos{float(root.x),float(root.y),float(root.z)};
             // A glade, marsh or lake is not an accepted tree habitat.
             if(!std::isfinite(pos.y)||habitat(pos,face)!=VisualHydrography::Forest)continue;
-            const float d=densityAt(pos);
+            const float d=densityAt(root,face);
             const bool young=ordinal>=2u;
-            const float grove=BotanicalVariation::Field(float(pos.x-domain.left),float(pos.z-domain.front),37.f,0x47524f56u);
+            const float grove=field(root,face,37.f,0x47524f56u);
             // Eight young candidate slots vs two established-tree slots:
             // fourfold regeneration opportunity, strongest in dense groves.
             const float chance=young?std::clamp(d*(.5f+.5f*d)*(.65f+.7f*grove),0.f,1.f):std::min(1.f,1.12f*d);
@@ -85,13 +88,15 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         const auto anchor=PlantStock::Local(page.origin-stock.body.center,face)+stock.body.center;
         const auto owns=[&](int x,int z){return stock.Owner(x,z,face)==page.key;};
         auto& plants=page.plants;
-        PopulateTrees(page,[&](int x,int z,auto emit){
-            if(!stock.Owner(x,z,face))return;
-            candidates(x,z,face,anchor,[&](Instance i,WorldPoint root){
+        PopulateTrees(page,[&](int x,int z,int orientation,auto emit){
+            if(!stock.Owner(x,z,orientation))return;
+            candidates(x,z,orientation,anchor,[&](Instance i,WorldPoint root){
                 i.id+=base+TreeSlotsPerCell*LocalCell(x,z);
                 emit(i,root);
             });
-        },[](int,int){return true;},isYoung);
+        },[](int,int){return true;},isYoung,[&](WorldPoint root,int orientation,double gap,auto visit){
+            return stock.Earlier(root,orientation,gap,visit);
+        });
         std::erase_if(plants,[&](const Instance& i){
             const int cell=int((i.id-base)/TreeSlotsPerCell);
             return !owns(page.x+cell%PageWidth,page.z+cell/PageWidth);
@@ -109,8 +114,8 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                         if(!std::isfinite(pos.y))continue;
                         const auto biome=habitat(pos,face);
                         if(biome>=VisualHydrography::Marsh||(!family&&biome==VisualHydrography::Clearing))continue;
-                        const float d=densityAt(pos);
-                        const float patch=BotanicalVariation::Field(float(pos.x-domain.left),float(pos.z-domain.front),19.f,family?0x46525549u:0x4645524eu);
+                        const float d=densityAt(root,face);
+                        const float patch=field(root,face,19.f,family?0x46525549u:0x4645524eu);
                         const float chance=std::clamp(d*(.65f+.70f*patch)*(family?1.f:.92f),0.f,1.f);
                         if(random(seed,0x434f5645u)>=chance)continue;
                         const unsigned form=seed%3u,model=family*3u+form;
@@ -148,7 +153,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 // crowns. The transition changes only height, never stand density.
                 // This is a world-space habitat field, not a camera distance fade.
                 constexpr float clearingHeight=1.68f,understoryHeight=.65f;
-                const float forestWeight=std::clamp((densityAt(pos)-.15f)/.25f,0.f,1.f);
+                const float forestWeight=std::clamp((densityAt({px,py,pz},face)-.15f)/.25f,0.f,1.f);
                 const float height=std::lerp(clearingHeight,understoryHeight,
                     forestWeight*forestWeight*(3.f-2.f*forestWeight));
                 if(!allows(pos,coverRadius[6],face))continue;

@@ -33,7 +33,7 @@ int main(){
     for(auto k:seam)faces.insert(k.layer);
     assert(faces==std::set<int>({0,2,4}));
     const auto valid=[](int x,int z){return x>=-6&&x<6&&z>=-4&&z<4;};
-    const auto emit=[](int x,int z,auto add){
+    const auto emit=[](int x,int z,int,auto add){
         for(unsigned i=0;i<3;++i){
             const auto id=uint32_t(1+((z+4)*12+x+6)*3)+i;
             Instance plant{float(10*x)+(.2f+i*4.8f),float(10*z)+.1f,1,0,2,id};
@@ -41,16 +41,54 @@ int main(){
         }
     };
     const auto young=[](uint32_t){return false;};
+    const auto single=[](auto...){return false;};
     PlantPage all{-6,-4,12,8,{}};
-    PopulateTrees(all,emit,valid,young);
+    PopulateTrees(all,emit,valid,young,single);
     assert(all.plants.size()==8u*(12u*2u+1u));
     std::vector<uint32_t> ids;
     for(int z=2;z>=-4;z-=2)for(int x=3;x>=-6;x-=3){
         PlantPage page{x,z,3,2,{}};
-        PopulateTrees(page,emit,valid,young);
+        PopulateTrees(page,emit,valid,young,single);
         for(const auto& p:page.plants)ids.push_back(p.id);
     }
     std::sort(ids.begin(),ids.end());
     assert(ids.size()==all.plants.size());
     for(size_t i=0;i<ids.size();++i)assert(all.plants[i].id==ids[i]);
+
+    // The same physical point must sample the same botanical field,
+    // even at a corner shared by three recipe orientations.
+    const auto field=[](double x,double z){return float(std::sin(x/200.)+std::cos(z/80.));};
+    const auto local=[&](OASIS::WorldPoint p,int f){
+        return PlantStock::Local(p-stock.body.center,f)+stock.body.center;
+    };
+    for(int f:faces)
+        assert(std::abs(stock.Field(local(edge,f),f,field)-stock.Field(edge,0,field))<1.e-5);
+    // Two roots on opposite sides. Generate the later side first to
+    // ensure its decision is independent of the other page's residency.
+    const auto pair=[&](double separation){
+        const auto r=OASIS::Planet::Radius;
+        const auto a=std::sqrt((r*r-separation*separation*.25)*.5);
+        const auto b=separation/std::sqrt(8.);
+        const auto first=stock.body.center+OASIS::WorldPoint{a-b,a+b,0};
+        const auto second=stock.body.center+OASIS::WorldPoint{a+b,a-b,0};
+        const auto axis=[&](OASIS::WorldPoint root,int f){
+            return int(std::floor((local(root,f).x-stock.left)/stock.step));
+        };
+        const auto candidate=[&](int x,int z,int f,auto add){
+            if(z!=500||(f!=0&&f!=2))return;
+            const auto root=f==0?first:second;
+            if(x==axis(root,f))add(Instance{0,0,1,0,2,uint32_t(f+1)},local(root,f));
+        };
+        size_t count=0;
+        for(int f:{2,0}){
+            PlantPage page{axis(f==0?first:second,f),500,1,1,{}};
+            page.key.layer=f;
+            PopulateTrees(page,candidate,[](int,int){return true;},young,
+                [&](auto p,int frame,double gap,auto check){return stock.Earlier(p,frame,gap,check);});
+            count+=page.plants.size();
+        }
+        return count;
+    };
+    assert(pair(1.)==1);
+    assert(pair(3.)==2);
 }

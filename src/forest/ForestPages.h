@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <map>
+#include <tuple>
 #include <span>
 #include <vector>
 
@@ -26,8 +27,8 @@ struct PlantPage {
 // The original competition rule is ordered by (z,x,ordinal). Only follow
 // dependencies that actually overlap. An outside candidate may itself have
 // lost to an earlier neighbour, so a fixed halo alone is insufficient.
-template<class Candidates,class Valid,class Young>
-void PopulateTrees(PlantPage& page,Candidates candidates,Valid valid,Young young){
+template<class Candidates,class Valid,class Young,class Earlier>
+void PopulateTrees(PlantPage& page,Candidates candidates,Valid valid,Young young,Earlier earlier){
     struct Cell {
         std::array<Instance,TreeSlotsPerCell> plants;
         // Compare unquantized recipe coordinates across page boundaries.
@@ -37,13 +38,13 @@ void PopulateTrees(PlantPage& page,Candidates candidates,Valid valid,Young young
         bool ready{};
     };
     std::vector<Cell> cells(size_t(page.width)*page.depth);
-    std::map<std::pair<int,int>,Cell> neighbours;
-    const auto get=[&](int x,int z)->Cell&{
+    std::map<std::tuple<int,int,int>,Cell> neighbours;
+    const auto get=[&](int x,int z,int face)->Cell&{
         const int u=x-page.x,v=z-page.z;
-        auto& c=u>=0&&u<page.width&&v>=0&&v<page.depth?
-            cells[size_t(v)*page.width+u]:neighbours[{x,z}];
+        auto& c=face==page.key.layer&&u>=0&&u<page.width&&v>=0&&v<page.depth?
+            cells[size_t(v)*page.width+u]:neighbours[{x,z,face}];
         if(!c.ready){
-            candidates(x,z,[&](Instance plant,WorldPoint root){
+            candidates(x,z,face,[&](Instance plant,WorldPoint root){
                 c.roots.at(c.count)=root;
                 c.plants.at(c.count++)=plant;
             });
@@ -51,22 +52,31 @@ void PopulateTrees(PlantPage& page,Candidates candidates,Valid valid,Young young
         }
         return c;
     };
-    const auto accept=[&](auto&& self,int x,int z,Cell& cell,unsigned ordinal)->bool{
+    const auto accept=[&](auto&& self,int x,int z,int face,Cell& cell,unsigned ordinal)->bool{
         auto& state=cell.accepted[ordinal];
         if(state)return state>0;
         const auto& plant=cell.plants[ordinal];
         const bool juvenile=young(plant.species);
+        const auto gapFor=[&](const Instance& other){
+            const bool otherYoung=young(other.species);
+            return juvenile&&otherYoung?.48f:juvenile||otherYoung?.85f:2.2f;
+        };
+        if(earlier(cell.roots[ordinal],face,juvenile?.85f:2.2f,[&](int i,int j,int f,WorldPoint projected){
+            Cell& other=get(i,j,f);
+            for(unsigned k=0;k<other.count;++k)
+                if((projected-other.roots[k]).Length()<gapFor(other.plants[k])&&self(self,i,j,f,other,k))return true;
+            return false;
+        })){state=-1;return false;}
         for(int dz=-1;dz<=0;++dz)for(int dx=-1;dx<=-dz;++dx){
             if(!valid(x+dx,z+dz))continue;
-            Cell& previous=get(x+dx,z+dz);
+            Cell& previous=get(x+dx,z+dz,face);
             const auto end=(dx==0&&dz==0)?ordinal:previous.count;
             for(unsigned k=0;k<end;++k){
                 const auto& other=previous.plants[k];
-                const bool otherYoung=young(other.species);
-                const float gap=juvenile&&otherYoung?.48f:juvenile||otherYoung?.85f:2.2f;
+                const float gap=gapFor(other);
                 const auto delta=cell.roots[ordinal]-previous.roots[k];
                 if(std::hypot(delta.x,delta.z)<gap&&
-                    self(self,x+dx,z+dz,previous,k)){
+                    self(self,x+dx,z+dz,face,previous,k)){
                     state=-1;return false;
                 }
             }
@@ -74,8 +84,8 @@ void PopulateTrees(PlantPage& page,Candidates candidates,Valid valid,Young young
         state=1;return true;
     };
     for(int z=page.z;z<page.z+page.depth;++z)for(int x=page.x;x<page.x+page.width;++x){
-        auto& c=get(x,z);
-        for(unsigned k=0;k<c.count;++k)if(accept(accept,x,z,c,k))page.plants.push_back(c.plants[k]);
+        auto& c=get(x,z,page.key.layer);
+        for(unsigned k=0;k<c.count;++k)if(accept(accept,x,z,page.key.layer,c,k))page.plants.push_back(c.plants[k]);
     }
 }
 }

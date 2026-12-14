@@ -26,6 +26,45 @@ struct PlantStock {
     }
     static WorldPoint Global(WorldPoint v,int face){return Local(v,face<2?face:face^1);}
     double Width()const{return step*PageWidth;}
+    // Evaluate the original 2D fields in the overlapping local frames.
+    // Weights depend only on the physical point, including at triple seams.
+    template<class Sample>
+    float Field(WorldPoint local,int face,Sample sample)const{
+        const auto v=local-body.center;
+        const auto horizontal=std::max(std::abs(v.x),std::abs(v.z));
+        if(v.y-horizontal>=Width())return sample(local.x-left,local.z-front);
+        const auto world=Global(v,face);
+        const double dominant=std::max(horizontal,v.y);
+        double sum=0,weight=0;
+        for(int f=0;f<6;++f){
+            const auto q=Local(world,f);
+            const double u=1.-(dominant-q.y)/Width();
+            if(u<=0)continue;
+            const double w=u*u*(3.-2.*u);
+            sum+=w*sample(q.x+body.center.x-left,q.z+body.center.z-front);
+            weight+=w;
+        }
+        return float(sum/weight);
+    }
+    // Project the unrounded candidate into earlier frames only. This gives
+    // every cross-frame pair one ordering and keeps recursion acyclic.
+    template<class Visit>
+    bool Earlier(WorldPoint local,int face,double gap,Visit visit)const{
+        if(!face)return false;
+        const auto v=local-body.center;
+        if(v.y-std::max(std::abs(v.x),std::abs(v.z))>2.*(step+gap))return false;
+        const auto world=Global(v,face);
+        for(int f=0;f<face;++f){
+            const auto q=Local(world,f);
+            if(q.y+2.*(step+gap)<std::max(std::abs(q.x),std::abs(q.z)))continue;
+            const auto root=q+body.center;
+            const auto x=int(SectorIndex(root.x-left,step)),z=int(SectorIndex(root.z-front,step));
+            const auto reach=int(std::ceil(gap/step));
+            for(int j=z-reach;j<=z+reach;++j)for(int i=x-reach;i<=x+reach;++i)
+                if(visit(i,j,f,root))return true;
+        }
+        return false;
+    }
     WorldPoint Origin()const{return {left,body.center.y+Planet::Radius-Width(),front};}
     WorldPoint Center(GpuTileKey key)const{return Origin()+key.Center(Width());}
     GpuTileKey Box(WorldPoint p,int face)const{return GpuTileKey::At(p-Origin(),Width(),face);}
