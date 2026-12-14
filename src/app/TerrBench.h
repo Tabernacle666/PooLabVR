@@ -196,7 +196,7 @@ public:
     uint64_t Routes()const noexcept{return live_;}
     bool SpawnClear(const BuildingCampus& building,XMFLOAT3 site,float clearance,float height)const{
         const auto& cat=building.Territory();
-        const auto cell=cat.Locate(site.x,site.z);
+        const auto cell=cat.Locate(site.x,site.z,continental_!=nullptr);
         if(!prepared_||!cell)return false;
         float maxRadius=0.f;
         if(!fruit_)for(const auto& tree:trees_)maxRadius=std::max(maxRadius,tree.radius*(continental_?1.15f:maximum_));
@@ -204,7 +204,7 @@ public:
         const int reach=int(std::ceil((maxRadius+clearance)/float(TerritorialTileMeters)))+1;
         for(int z=-reach;z<=reach;++z)for(int x=-reach;x<=reach;++x){
             const TerritorialCatalog::Cell c{cell->x+x,cell->z+z};
-            if(!TerritorialCatalog::Valid(c))continue;
+            if(!continental_&&!TerritorialCatalog::Valid(c))continue;
             if(fruit_){
                 if(continental_){
                     for(const auto& plant:ContinentalPlants(c)){
@@ -246,7 +246,7 @@ public:
     // The same seed, scale, pose and stable ID as the published instance.
     template<class Visit> void VisitFireflyContacts(const WorldRegistry& world,const BuildingCampus& building,
                                                     TerritorialCatalog::Cell c,Visit&& visit)const{
-        if(!prepared_||!TerritorialCatalog::Valid(c))return;
+        if(!prepared_||(!continental_&&!TerritorialCatalog::Valid(c)))return;
         if(fruit_&&continental_){
             for(const auto& plant:ContinentalPlants(c)){
                 if(!Forest::ContinentalFruitVisible(plant,density_))continue;
@@ -285,7 +285,7 @@ public:
     }
     // Reuse precisely the resident plant recipe, not a synthetic audio forest.
     std::optional<XMFLOAT3> WeatherEmitter(const BuildingCampus& building,TerritorialCatalog::Cell c,unsigned ordinal=0u)const{
-        if(!prepared_||!TerritorialCatalog::Valid(c))return {};
+        if(!prepared_||(!continental_&&!TerritorialCatalog::Valid(c)))return {};
         if(continental_){
             const auto plants=ContinentalPlants(c);
             if(ordinal>=plants.size())return {};
@@ -563,12 +563,12 @@ public:
     std::array<std::optional<XMFLOAT3>,8> WeatherEmitters(const BuildingCampus& building,XMFLOAT3 viewer,float radius)const{
         std::array<std::optional<XMFLOAT3>,8> result{};
         std::array<float,8> score{};score.fill(1.e20f);
-        const auto cell=building.Territory().Locate(viewer.x,viewer.z);
+        const auto cell=building.Territory().Locate(viewer.x,viewer.z,continentalReception_);
         if(!cell)return result;
         const int reach=int(std::ceil(std::clamp(radius,3.f,112.f)/float(TerritorialTileMeters)))+1;
         for(int z=-reach;z<=reach;++z)for(int x=-reach;x<=reach;++x){
             const TerritorialCatalog::Cell candidate{cell->x+x,cell->z+z};
-            if(!TerritorialCatalog::Valid(candidate))continue;
+            if(!continentalReception_&&!TerritorialCatalog::Valid(candidate))continue;
             const auto consider=[&](std::optional<XMFLOAT3> source){
                 if(!source)return;
                 const auto d=Sub(*source,viewer);const float dist=Length(d);
@@ -599,7 +599,7 @@ public:
         const float height=head.y-input.forestGroundY;
         const double now=input.weatherTime;
         const auto sun=SkySunPosition(atmosphere_?atmosphere_->center:SpectacleCenter,input.skyTime,input.solarTime);
-        const auto cell=building.Territory().Locate(head.x,head.z);
+        const auto cell=building.Territory().Locate(head.x,head.z,continentalReception_);
         if(!atmosphere_||!input.forestExterior||height<0.f||height>Fireflies::MaxViewerHeight||sun.y>atmosphere_->center.y||
            !cell||!std::isfinite(now)){
             flyTracks_={};flyCell_.reset();flyTime_=flyContactTime_=-1.;flyViewerVelocity_={};return;
@@ -624,7 +624,7 @@ public:
             };
             for(int z=-1;z<=1;++z)for(int x=-1;x<=1;++x){
                 const TerritorialCatalog::Cell candidate{cell->x+x,cell->z+z};
-                if(!TerritorialCatalog::Valid(candidate))continue;
+                if(!continentalReception_&&!TerritorialCatalog::Valid(candidate))continue;
                 broadleaf_.VisitFireflyContacts(world,building,candidate,collect);
                 fruit_.VisitFireflyContacts(world,building,candidate,collect);
             }

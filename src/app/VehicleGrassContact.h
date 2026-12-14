@@ -5,7 +5,7 @@
 #include <array>
 #include <memory>
 #include <optional>
-#include <unordered_map>
+#include <map>
 
 namespace OASIS {
 // Independent wheel contact producer. State is published to the canonical MG2 population.
@@ -19,8 +19,7 @@ class VehicleGrassContact {
         const auto domain=territory.Domain();const float r=b.halfWidth;
         const double x0=std::min(a.center.x,b.center.x)-r,x1=std::max(a.center.x,b.center.x)+r;
         const double z0=std::min(a.center.z,b.center.z)-r,z1=std::max(a.center.z,b.center.z)+r;
-        if(x1<domain.left||x0>=domain.right||z1<domain.front||z0>=domain.back)return;
-        const auto axis=[](double p,double origin){return int(std::clamp(std::floor((p-origin)/TerritorialTileMeters),0.,double(TerritorialCatalog::CellsPerSide-1)));};
+        const auto axis=[](double p,double origin){return int(std::floor((p-origin)/TerritorialTileMeters));};
         for(int z=axis(z0,domain.front);z<=axis(z1,domain.front);++z)
             for(int x=axis(x0,domain.left);x<=axis(x1,domain.left);++x){
                 const uint32_t id=Forest::ContinentalGrassId(*population_,{x,z});

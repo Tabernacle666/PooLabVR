@@ -1,7 +1,18 @@
-#include "../src/forest/ForestPages.h"
+#include "../src/forest/PlantStock.h"
 #include <cassert>
 using namespace OASIS::Forest;
 int main(){
+    const PlantStock stock{{},-5000.,-5000.,10.};
+    const auto initial=stock.Request({0,0,0});
+    assert(initial.size()>3800&&initial.size()<4100);
+    const auto has=[](const auto& keys,OASIS::GpuTileKey key){
+        return std::find(keys.begin(),keys.end(),key)!=keys.end();
+    };
+    assert(has(initial,{-1,24})&&has(initial,{50,24})&&!has(initial,{-10,-10}));
+    assert(initial==stock.Request({0,15000,0}));
+    const auto moved=stock.Request({-9000,0,0});
+    assert(has(moved,{-20,25})&&!has(moved,{25,25})&&has(moved,{-1,24}));
+    assert(stock.Request({0,-2*OASIS::Planet::Radius,0}).empty());
     const auto valid=[](int x,int z){return x>=-6&&x<6&&z>=-4&&z<4;};
     const auto emit=[](int x,int z,auto add){
         for(unsigned i=0;i<3;++i){

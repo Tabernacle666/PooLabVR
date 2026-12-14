@@ -1,4 +1,5 @@
 #include "ForestPopulation.h"
+#include "../forest/PlantStock.h"
 #include "BotanicalVariation.h"
 #include "OrganicForest.h"
 #include "Hydrography.h"
@@ -26,19 +27,23 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             radius[model]=std::max(radius[model],std::hypot(end.x,end.z)+std::max(p.radius0,p.radius1));
     }
     const auto domain=territory.Domain();
+    const auto allows=[&building,&territory](XMFLOAT3 p,float extent){
+        if(!std::isfinite(p.y))return false;
+        return !territory.Contains(p.x,p.z)||building.AllowsTree(p,extent);
+    };
     const auto densityAt=[domain](XMFLOAT3 p){
         return BotanicalVariation::ForestDensity(float(p.x-domain.left),float(p.z-domain.front));
     };
     const auto random=[](uint32_t seed,uint32_t salt){return BotanicalVariation::Random(seed^salt);};
     const auto habitat=[hydro](XMFLOAT3 pos){return hydro?hydro->At(pos):VisualHydrography::Forest;};
     const auto isYoung=[](unsigned model){return model==4u||model>=6u;};
-    const auto candidates=[=,&building,&territory](int x,int z,auto emit){
+    const auto candidates=[=,&territory](int x,int z,auto emit){
         const TerritorialCatalog::Cell cell{x,z};
         for(unsigned ordinal=0;ordinal<TreeSlotsPerCell;++ordinal){
             const uint32_t seed=TerritorialCatalog::Seed(cell,0x54524545u^(ordinal+1u)*0x9e3779b9u);
             const auto pos=territory.Position(cell,0x504c414eu^(ordinal+1u)*0x85ebca6bu);
             // A glade, marsh or lake is not an accepted tree habitat.
-            if(habitat(pos)!=VisualHydrography::Forest)continue;
+            if(!std::isfinite(pos.y)||habitat(pos)!=VisualHydrography::Forest)continue;
             const float d=densityAt(pos);
             const bool young=ordinal>=2u;
             const float grove=BotanicalVariation::Field(float(pos.x-domain.left),float(pos.z-domain.front),37.f,0x47524f56u);
@@ -58,7 +63,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             const float sizeRoll=random(seed,0x53495a45u);
             const float scale=(conifer?std::lerp(2.1f,2.7f,sizeRoll):std::lerp(.85f,1.15f,sizeRoll))*
                 (hydro&&youngTree?1.5f:1.f);
-            if(!building.AllowsTree(pos,radius[model]*scale))continue;
+            if(!allows(pos,radius[model]*scale))continue;
             emit({pos.x,pos.z,scale,XM_2PI*random(seed,0x816u),model,ordinal,0u,0u,pos.y});
         }
     };
@@ -69,7 +74,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     const bool understory=!scene.forestUnderstory.empty();
     std::array<float,7> coverRadius{};
     if(understory)for(size_t i=0;i<coverRadius.size();++i)coverRadius[i]=scene.forestUnderstory[i].radius;
-    result.prepare=[=,&building,&territory](PlantPage& page,uint32_t base){
+    result.prepare=[=,&territory](PlantPage& page,uint32_t base){
         page.plants.clear();
         auto& plants=page.plants;
         PopulateTrees(page,[&](int x,int z,auto emit){
@@ -77,7 +82,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 i.id+=base+TreeSlotsPerCell*LocalCell(x,z);
                 emit(i);
             });
-        },[](int x,int z){return TerritorialCatalog::Valid(TerritorialCatalog::Cell{x,z});},isYoung);
+        },[](int,int){return true;},isYoung);
         if(understory){
             for(unsigned family=0;family<2u;++family)
                 for(int z=page.z;z<page.z+page.depth;++z)for(int x=page.x;x<page.x+page.width;++x){
@@ -86,6 +91,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                     for(unsigned ordinal=0;ordinal<slots;++ordinal){
                         const uint32_t seed=TerritorialCatalog::Seed(cell,(family?0x46525549u:0x4645524eu)^(ordinal+1u)*0x9e3779b9u);
                         const auto pos=territory.Position(cell,(family?0x42555348u:0x46524f54u)^(ordinal+1u)*0x85ebca6bu);
+                        if(!std::isfinite(pos.y))continue;
                         const auto biome=habitat(pos);
                         if(biome>=VisualHydrography::Marsh||(!family&&biome==VisualHydrography::Clearing))continue;
                         const float d=densityAt(pos);
@@ -100,7 +106,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                                 atmosphere.fruitMin,atmosphere.fruitMax),lo[form],hi[form]);
                         }
                         if(hydro)scale*=family?3.f:2.f;
-                        if(!building.AllowsTree(pos,coverRadius[model]*scale))continue;
+                        if(!allows(pos,coverRadius[model]*scale))continue;
                         const uint32_t id=base+(family?FruitStart:FernStart)+slots*LocalCell(x,z)+ordinal;
                         const uint32_t densityKey=uint32_t(random(seed,0x44454e53u)*16777215.f);
                         plants.push_back({pos.x,pos.z,scale,XM_2PI*random(seed,0x816u),ContinentalTreeModels+model,id,0u,densityKey,pos.y});
@@ -117,9 +123,9 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 const bool low=q==LowQuadrant(x,z);
                 const auto seed=TerritorialCatalog::Seed(cell,0x47524153u);
                 const auto bounds=territory.Bounds(cell);
-                const float x=float((bounds.left+bounds.right)*.5),z=float((bounds.front+bounds.back)*.5);
-                const XMFLOAT3 pos{x,territory.Support(x,z),z};
-                if(habitat(pos)==VisualHydrography::Lake)continue;
+                const float px=float((bounds.left+bounds.right)*.5),pz=float((bounds.front+bounds.back)*.5);
+                const XMFLOAT3 pos{px,territory.Support(px,pz),pz};
+                if(!std::isfinite(pos.y)||habitat(pos)==VisualHydrography::Lake)continue;
                 // Keep the open glades tall and the understory below most shrub
                 // crowns. The transition changes only height, never stand density.
                 // This is a world-space habitat field, not a camera distance fade.
@@ -127,7 +133,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 const float forestWeight=std::clamp((densityAt(pos)-.15f)/.25f,0.f,1.f);
                 const float height=std::lerp(clearingHeight,understoryHeight,
                     forestWeight*forestWeight*(3.f-2.f*forestWeight));
-                if(!building.AllowsTree(pos,coverRadius[6]))continue;
+                if(!allows(pos,coverRadius[6]))continue;
                 const float yaw=float(seed&3u)*XM_PIDIV2;
                 plants.push_back({pos.x,pos.z,1.f,yaw,
                     grassModel,id,0u,GrassAttribute(height,low),pos.y});
@@ -142,22 +148,13 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         if(!std::is_sorted(plants.begin(),plants.end(),[](const Instance& a,const Instance& b){return a.id<b.id;}))
             Fail("Continental biology identity order");
     };
-    // The campus biome supplies its intersection with the geodesic stock.
-    // Include the original campus while the entire native surface contributes.
-    const auto center=territory.Body().Surface(viewer);
-    const auto reach=std::max(7000.,double(building.OpticalFarMeters({float(viewer.x),float(viewer.y),float(viewer.z)},0.f)));
-    const auto axis=[](double value,double origin){
-        return std::clamp(int(std::floor((value-origin)/TerritorialTileMeters/PageWidth)),0,
-            (TerritorialCatalog::CellsPerSide-1)/PageWidth);
-    };
+    const PlantStock stock{territory.Body(),domain.left,domain.front,TerritorialTileMeters};
     std::vector<std::pair<PlantPage*,uint32_t>> requested;
-    for(int z=axis(center.z-reach,domain.front);z<=axis(center.z+reach,domain.front);++z)
-    for(int x=axis(center.x-reach,domain.left);x<=axis(center.x+reach,domain.left);++x){
-        auto& page=result.pages[{x,z}];
-        page.x=x*PageWidth;page.z=z*PageWidth;
-        page.width=std::min(PageWidth,TerritorialCatalog::CellsPerSide-page.x);
-        page.depth=std::min(PageWidth,TerritorialCatalog::CellsPerSide-page.z);
-        requested.emplace_back(&page,result.handles.Admit({x,z}));
+    for(const auto key:stock.Request(viewer)){
+        auto& page=result.pages[key];
+        page.x=int(key.x)*PageWidth;page.z=int(key.z)*PageWidth;
+        page.width=page.depth=PageWidth;
+        requested.emplace_back(&page,result.handles.Admit(key));
     }
     std::vector<std::exception_ptr> failures(requested.size());
     auto run=[&](uint32_t first,uint32_t last){

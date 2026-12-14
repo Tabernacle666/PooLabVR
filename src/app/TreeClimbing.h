@@ -150,7 +150,7 @@ class TreeClimbing {
     }
     std::optional<Grip> Acquire(const BuildingCampus& building,XMFLOAT3 target,XMFLOAT3 shoulder,
                                 uint64_t preferred,const Grip* support,bool assist)const{
-        const auto cell=building.Territory().Locate(target.x,target.z);
+        const auto cell=building.Territory().Locate(target.x,target.z,scene_&&scene_->forestPopulation);
         float best=1.e8f;
         std::optional<Grip> found;
         auto inspect=[&](uint64_t id){
@@ -201,7 +201,7 @@ class TreeClimbing {
         // A fixed neighbourhood, and only while attempting a new grip.
         for(int dz=-2;dz<=2;++dz)for(int dx=-2;dx<=2;++dx){
             const TerritorialCatalog::Cell c{cell->x+dx,cell->z+dz};
-            if(!TerritorialCatalog::Valid(c))continue;
+            if(!scene_->forestPopulation&&!TerritorialCatalog::Valid(c))continue;
             for(unsigned ordinal=0;ordinal<(scene_->forestPopulation?Forest::TreeSlotsPerCell:2u);++ordinal){
                 const auto id=TreeId(c,ordinal);
                 if(id!=preferred)inspect(id);
@@ -367,10 +367,10 @@ class TreeClimbing {
         };
         inspect(lastTree_);for(const auto& g:grips_)if(g)inspect(g->id);
         const auto visit=[&](XMFLOAT3 p){
-            const auto cell=building.Territory().Locate(p.x,p.z);if(!cell)return;
+            const auto cell=building.Territory().Locate(p.x,p.z,scene_&&scene_->forestPopulation);if(!cell)return;
             for(int dz=-2;dz<=2;++dz)for(int dx=-2;dx<=2;++dx){
                 const TerritorialCatalog::Cell c{cell->x+dx,cell->z+dz};
-                if(!TerritorialCatalog::Valid(c))continue;
+                if(!scene_->forestPopulation&&!TerritorialCatalog::Valid(c))continue;
                 for(unsigned o=0;o<(scene_->forestPopulation?Forest::TreeSlotsPerCell:2u);++o)inspect(TreeId(c,o));
             }
         };

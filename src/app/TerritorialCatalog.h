@@ -82,7 +82,12 @@ public:
         return {first.left,first.front,first.left+PageCells*TerritorialTileMeters,
                 first.front+PageCells*TerritorialTileMeters};
     }
-    std::optional<Cell> Locate(double x,double z)const noexcept{
+    std::optional<Cell> Locate(double x,double z,bool extended=false)const noexcept{
+        if(extended&&ready_&&std::isfinite(x)&&std::isfinite(z)&&
+           std::isfinite(planet_.TangentHeight(x,z))){
+            return Cell{int32_t(std::floor((x-left_)/TerritorialTileMeters)),
+                        int32_t(std::floor((z-front_)/TerritorialTileMeters))};
+        }
         if(!ready_||!std::isfinite(x)||!std::isfinite(z)||
            x<left_||z<front_||x>=left_+Side||z>=front_+Side)return std::nullopt;
         const Cell c{int32_t(std::floor((x-left_)/TerritorialTileMeters)),
