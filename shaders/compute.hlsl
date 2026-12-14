@@ -553,6 +553,9 @@ void PtlasPackMain(uint3 id:SV_DispatchThreadID){
         tail=rays.Load4(src+48u);
     }
     uint mask=tail.x>>24u;
+    StructuredBuffer<float4> centers=ResourceDescriptorHeap[param2];
+    const float3 localPosition=asfloat(uint3(a.w,b.w,c.w))-centers[slot>>8u].xyz;
+    a.w=asuint(localPosition.x);b.w=asuint(localPosition.y);c.w=asuint(localPosition.z);
     output.Store4(dst,a);output.Store4(dst+16u,b);output.Store4(dst+32u,c);
     output.Store4(dst+48u,uint4(0,0,0,0));output.Store2(dst+64u,uint2(0,0));
     output.Store4(dst+72u,uint4(slot,mask,tail.y&0xffffffu,tail.y>>24u));

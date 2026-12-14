@@ -1698,8 +1698,9 @@ float Halton(uint32_t index,uint32_t base){
                     uint32_t base=0;
                     const auto packRanges=[&](const auto& ranges,bool addressOnly){
                         for(const auto& range:ranges){
-                            const uint32_t args[4]{range.first,base,range.count|(addressOnly?0x80000000u:0u),Physical(f.ptlasWriteUAV)};
-                            l->SetComputeRoot32BitConstants(1,4,args,0);
+                            const uint32_t args[5]{range.first,base,range.count|(addressOnly?0x80000000u:0u),
+                                Physical(f.ptlasWriteUAV),Physical(f.ptlasCentersSRV)};
+                            l->SetComputeRoot32BitConstants(1,5,args,0);
                             const uint32_t groups=(range.count+63u)/64u;
                             l->Dispatch(std::min(groups,65535u),(groups+65534u)/65535u,1);
                             base+=range.count*(addressOnly?16u:104u);

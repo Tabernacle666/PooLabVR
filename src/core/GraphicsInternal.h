@@ -1100,8 +1100,9 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         bool rayMapBuild{},rayMapCommitPending{};
         DescriptorHandle rayUAV,rayMapSRV,rayMapUAV,blasAddressesSRV,opaqueOrderSRV,residentWorkSRV;
         ComPtr<ID3D12Resource> blasAddresses,rayDescriptors,rayInstanceMap;
-        ComPtr<ID3D12Resource> ptlasWriteArgs;
-        DescriptorHandle ptlasWriteUAV;
+        ComPtr<ID3D12Resource> ptlasWriteArgs,ptlasCenters;
+        std::vector<XMFLOAT4> ptlasOrigins;
+        DescriptorHandle ptlasWriteUAV,ptlasCentersSRV;
         uint32_t ptlasCapacity{},rayInstanceCapacity{};
         bool tlasPartitioned{};
         ComPtr<ID3D12Resource> worldInstances,publishedInstances,instanceRanges,streamControl,clusters,clusterIndices,clusterGroupCounts,clusterGroupOffsets,clusterDirectionalIndices,clusterDirectionalCount,clusterBounds,tlas,scratch,dynamicVertices,dynamicScratch,hotBounds,hotMeshes;

@@ -53,6 +53,11 @@ struct GpuTileKey {
     static GpuTileKey At(WorldPoint p,double step,int32_t tag=0){
         return {SectorIndex(p.x,step),SectorIndex(p.z,step),tag,SectorIndex(p.y,step)};
     }
+    GpuTileKey Cohort(int64_t width)const{
+        if(width<=0)throw std::invalid_argument("Invalid spatial cohort");
+        const auto axis=[width](int64_t cell){return cell/width-int64_t(cell%width<0);};
+        return {axis(x),axis(z),layer,axis(y)};
+    }
     WorldPoint Center(double step)const{return {(double(x)+.5)*step,(double(y)+.5)*step,(double(z)+.5)*step};}
     bool operator==(const GpuTileKey&)const=default;
     bool operator<(const GpuTileKey& b)const noexcept{
