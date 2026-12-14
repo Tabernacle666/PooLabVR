@@ -75,10 +75,10 @@ void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
     partitions[id].range.z=ptlas.w;
     [unroll] for(uint m=0;m<ModelSlots;++m)partitions[id].demand[m]=0;
     partitions[id].state=0;
-    uint blocks=(p.range.y+1023u)/1024u,first;
-    InterlockedAdd(dispatchArgs[0],blocks*8u,first);first/=8u;
+    uint blocks=(p.range.y+255u)/256u,first;
+    InterlockedAdd(dispatchArgs[0],blocks*2u,first);first/=2u;
     for(uint i=0;i<blocks;++i){
-        uint start=i*1024u;activeBlocks[first+i]=uint4(p.range.x+start,min(1024u,p.range.y-start),id,0);
+        uint start=i*256u;activeBlocks[first+i]=uint4(p.range.x+start,min(256u,p.range.y-start),id,0);
     }
     InterlockedAdd(status[2],1);InterlockedAdd(status[3],p.range.y);
 }
@@ -87,7 +87,7 @@ void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
 [numthreads(1,1,1)]
 void ForestDispatchShape(){
     uint total=dispatchArgs[0];
-    const uint width=65528u; // multiple of eight groups per partition block
+    const uint width=65528u; // multiple of two groups per partition block
     dispatchArgs[3]=total;
     dispatchArgs[0]=min(total,width);
     dispatchArgs[1]=max(1u,(total+width-1u)/width);
@@ -133,6 +133,7 @@ void ClassifyBlas(uint id,Instance i){
     uint model=i.data.x;
     float4 sphere=asfloat(blasCache[model*2]);
     uint4 range=blasCache[model*2+1];
+    if(i.data.y==0u){instanceBlas[id]=range.x|0x80000000u;return;}
     // All botanical instances are independent of viewer distance.
     // Fern/fruit density remains an explicit population control; projected
     // error alone determines the CLOD cut of the admitted vegetation.
@@ -202,8 +203,8 @@ void ForestSelect(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     if(lane<ModelSlots)localDemand[lane]=0;
     if(lane==0){localRefs=0;localUnstable=0;}
     GroupMemoryBarrierWithGroupSync();
-    uint4 b=activeBlocks[flatGroup/8u];
-    uint offset=(flatGroup%8u)*128u+lane;
+    uint4 b=activeBlocks[flatGroup/2u];
+    uint offset=(flatGroup%2u)*128u+lane;
     if(offset<b.y){uint id=b.x+offset;ClassifyBlas(id,instances[id]);}
     GroupMemoryBarrierWithGroupSync();
     uint partitionId=b.z;

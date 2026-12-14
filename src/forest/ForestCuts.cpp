@@ -9,11 +9,6 @@
 namespace OASIS::Forest {
 namespace {
 void Check(bool condition,const char* why){if(!condition)throw std::runtime_error(why);}
-// Forest placement pages are independent of the dispatch block size.
-constexpr double ForestPageMeters=100.;
-GpuTileKey PageOf(const Instance& i){
-    return GpuTileKey::At({i.x,i.y,i.z},ForestPageMeters);
-}
 }
 Cuts BuildCuts(const Catalog& catalog,const Residency& residency){
     Check(catalog.modelCount>0&&catalog.modelCount<=ModelSlots,"forest model demand ABI");
@@ -192,73 +187,18 @@ HitFeedback ApplyFeedback(const Cuts& cuts,Residency& residency,std::span<const 
     residency.Advance(requests);
     return feedback;
 }
-uint32_t PartitionedPopulation::SortedIndex(const Instance& source) const {
-    const auto page=sectors.find(PageOf(source));
-    if(page==sectors.end())return Invalid;
-    const auto p=page->second;
-    const auto& range=partitions[p].range;
-    const auto first=instances.begin()+range[0],last=first+range[1];
-    const auto found=std::lower_bound(first,last,source.id,[](const Instance& i,uint32_t id){return i.id<id;});
-    return found!=last&&found->id==source.id?uint32_t(found-instances.begin()):Invalid;
-}
 PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,uint32_t maxPartitions){
     PartitionedPopulation out;
     out.fernBakedDensity=source.fernBakedDensity;
-    size_t total=0;
-    for(const auto& entry:source.pages)total+=entry.second.plants.size();
-    Check(total&&total<=0x1000000u,"DXR InstanceID capacity");
-    for(const auto& entry:source.pages)for(const auto& i:entry.second.plants){
-        Check(i.id!=0&&i.species<cuts.models.size(),"forest instance identity/model");
-        Check(std::isfinite(i.scale)&&i.scale>0.f&&std::isfinite(i.yaw),"forest instance transform");
-        const auto key=PageOf(i);
-        const auto [it,added]=out.sectors.try_emplace(key,uint32_t(out.partitions.size()));
-        if(added){
-            Check(out.partitions.size()<maxPartitions,"NVAPI partition count");
-            Partition p{};
-            for(int d=0;d<3;++d){p.lo[d]=1e30f;p.hi[d]=-1e30f;}
-            out.partitions.push_back(p);
-            out.centers.push_back(key.Center(ForestPageMeters));
-        }
-        ++out.partitions[it->second].range[1];
-    }
-    // Count placement locally, then scatter into the resident ranges.
-    uint32_t offset=0;
-    for(auto& p:out.partitions){
-        p.range[0]=offset;offset+=p.range[1];
-        out.largest=std::max(out.largest,p.range[1]);
-        p.range[1]=0;
-    }
-    out.instances.resize(total);
-    for(const auto& entry:source.pages)for(const auto& plant:entry.second.plants){
-        const auto partition=out.sectors.at(PageOf(plant));
-        auto& p=out.partitions[partition];
-        auto& i=out.instances[p.range[0]+p.range[1]++];
-        i=plant;i.partition=partition;
-        const auto local=RelativeTo({i.x,i.y,i.z},out.centers[i.partition]);
-        i.x=local.x;i.y=local.y;i.z=local.z;
-        const auto& b=cuts.models[i.species].bounds;
-        const float vertical=i.species==14u?GrassHeight(i.attribute):i.scale;
-        Check(std::isfinite(vertical)&&vertical>0.f,"forest vertical scale");
-        // Same column transform as ForestRotation and the explicit tracing AABB.
-        const float cy=std::cos(i.yaw),sy=std::sin(i.yaw),cp=std::cos(i.pitch),sp=std::sin(i.pitch);
-        const float cr=std::cos(i.roll),sr=std::sin(i.roll);
-        const float rotation[3][3]{{cr*cy-sr*sp*sy,-sr*cp,cr*sy+sr*sp*cy},
-            {sr*cy+cr*sp*sy,cr*cp,sr*sy-cr*sp*cy},{-cp*sy,sp,cp*cy}};
-        const float scale[]{i.scale,vertical,i.scale};
-        float low[]{i.x-.02f,i.y-.02f,i.z-.02f},high[]{i.x+.02f,i.y+.02f,i.z+.02f};
-        for(unsigned axis=0;axis<3;++axis)for(unsigned k=0;k<3;++k){
-            const float m=rotation[axis][k]*scale[k];
-            low[axis]+=std::min(m*b.lo[k],m*b.hi[k]);
-            high[axis]+=std::max(m*b.lo[k],m*b.hi[k]);
-        }
-        for(int d=0;d<3;++d){p.lo[d]=std::min(p.lo[d],low[d]);p.hi[d]=std::max(p.hi[d],high[d]);}
-    }
-    for(const auto& p:out.partitions){
-        const auto first=out.instances.begin()+p.range[0];
-        std::sort(first,first+p.range[1],[](const Instance& a,const Instance& b){return a.id<b.id;});
-        out.blocks+=(p.range[1]+1023u)/1024u;
-    }
-    Check(out.blocks&&uint64_t(out.blocks)*8u<=uint64_t(65535)*65535,"forest indirect dispatch capacity");
+    size_t used=0;
+    for(const auto& [key,page]:source.pages)
+        used+=(page.plants.size()+out.BlockSize-1)/out.BlockSize;
+    Check(used&&used<=maxPartitions,"NVAPI partition count");
+    // Leave room for one page of movement, based on the observed population.
+    const auto extra=size_t(std::ceil(double(used)*2.*PageWidth*source.stock.step/PlanetSurface::Stock));
+    out.Grow(std::min<size_t>(used+extra,0x1000000u/out.BlockSize));
+    for(const auto& [key,page]:source.pages)out.Add(page,cuts.models);
+    out.changed.clear();
     return out;
 }
 }

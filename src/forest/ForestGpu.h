@@ -10,7 +10,8 @@ using ShaderLoader=std::function<std::vector<std::byte>(const wchar_t*)>;
 // submission containing the new PTLAS and its consumers has completed.
 struct Publication {
     std::vector<ComPtr<ID3D12Resource>> uploads,retiredBlas,retiredGrass;
-    ComPtr<ID3D12Resource> renderCenters,traceTranslations;
+    ComPtr<ID3D12Resource> renderCenters,traceTranslations,previousOverrides;
+    uint32_t translationCount{};
     bool forceClassification{};
 };
 struct ComputePasses {
@@ -64,6 +65,10 @@ class GpuForest {
         std::shared_ptr<GrassBlas> blas;
     };
     std::vector<GrassStand> grassStands_;
+    std::vector<uint32_t> freeGrassRows_;
+    uint64_t lastGrassChange_{};
+    void AdvancePages(Publication&,WorldPoint,uint64_t);
+    void PublishPages(ID3D12GraphicsCommandList4*,Publication&);
     std::unordered_map<uint32_t,uint32_t> grassRows_;
     std::map<std::vector<uint32_t>,std::weak_ptr<GrassBlas>> grassCache_;
     std::multimap<uint64_t,ComPtr<ID3D12Resource>> grassFree_;

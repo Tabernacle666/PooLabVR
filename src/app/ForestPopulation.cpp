@@ -148,12 +148,11 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         if(!std::is_sorted(plants.begin(),plants.end(),[](const Instance& a,const Instance& b){return a.id<b.id;}))
             Fail("Continental biology identity order");
     };
-    const PlantStock stock{territory.Body(),domain.left,domain.front,TerritorialTileMeters};
+    result.stock=PlantStock{territory.Body(),domain.left,domain.front,TerritorialTileMeters};
     std::vector<std::pair<PlantPage*,uint32_t>> requested;
-    for(const auto key:stock.Request(viewer)){
+    for(const auto key:result.stock.Request(viewer)){
         auto& page=result.pages[key];
-        page.x=int(key.x)*PageWidth;page.z=int(key.z)*PageWidth;
-        page.width=page.depth=PageWidth;
+        page=PlantStream::Empty(key);
         requested.emplace_back(&page,result.handles.Admit(key));
     }
     std::vector<std::exception_ptr> failures(requested.size());

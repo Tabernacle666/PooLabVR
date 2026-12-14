@@ -8,7 +8,7 @@ cbuffer ForestFrame:register(b0){
     // params: error pixels, ground Y, initial-build flag, force classification
     // ptlas: variant count, unused, partitions, serial
 };
-cbuffer PtlasArgsAddress:register(b1){uint2 argsAddress,translationAddress;};
+cbuffer PtlasArgsAddress:register(b1){uint2 argsAddress,translationAddress;uint translationCount;};
 StructuredBuffer<Instance> instances:register(t0);
 StructuredBuffer<uint> instanceBlas:register(t1);
 StructuredBuffer<uint2> blasAddresses:register(t2);
@@ -59,8 +59,8 @@ void WriteUpdate(uint slot,uint id,uint2 blas){
 void ForestAssignBlas(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     uint flatGroup=group.x+65528u*group.y;
     if(flatGroup>=dispatchShape[3])return;
-    uint4 block=activeBlocks[flatGroup/8u];
-    uint offset=(flatGroup%8u)*128u+lane,id=block.x+offset;
+    uint4 block=activeBlocks[flatGroup/2u];
+    uint offset=(flatGroup%2u)*128u+lane,id=block.x+offset;
     bool valid=offset<block.y;
     uint2 blas=0,tagged=0;bool enabled=false;
     if(valid){
@@ -116,7 +116,7 @@ void ForestPtlasFinalize(){
     }
     if(translate){
         uint b=count*6u;
-        op[b]=2u;op[b+1]=ptlas.z;op[b+2]=translationAddress.x;op[b+3]=translationAddress.y;
+        op[b]=2u;op[b+1]=translationCount;op[b+2]=translationAddress.x;op[b+3]=translationAddress.y;
         op[b+4]=16u;op[b+5]=0u;++count;
     }
     op[18]=count;
