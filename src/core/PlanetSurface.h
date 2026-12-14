@@ -52,6 +52,32 @@ struct PlanetSurface {
         }
         return result;
     }
+    std::optional<WorldPoint> RadialContact(WorldPoint p)const{
+        const auto u=body.Up(p),q=body.center+u*Planet::Radius;
+        const auto key=GpuTileKey::At(q-Origin(),Step);
+        const auto dot=[](WorldPoint a,WorldPoint b){return a.x*b.x+a.y*b.y+a.z*b.z;};
+        const auto cross=[](WorldPoint a,WorldPoint b){
+            return WorldPoint{a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};
+        };
+        std::optional<WorldPoint> result;
+        auto hit=[&](WorldPoint a,WorldPoint b,WorldPoint c){
+            const auto e=b-a,f=c-a,h=cross(u,f);
+            const auto det=dot(e,h);
+            if(std::abs(det)<1e-14)return;
+            const auto v=q-a,w=cross(v,e);
+            const double s=dot(v,h)/det,t=dot(u,w)/det;
+            if(s< -1e-9||t< -1e-9||s+t>1.+1e-9)return;
+            result=q+u*(dot(f,w)/det);
+        };
+        // The chord lies inward of q, sometimes across a cell boundary.
+        for(int x:{0,-1,1})for(int y:{0,-1,1})for(int z:{0,-1,1}){
+            const auto lo=Origin()+WorldPoint{double(key.x+x)*Step,double(key.y+y)*Step,double(key.z+z)*Step};
+            if(!Intersects(lo,Step))continue;
+            Polygon(lo,hit);
+            if(result)return result;
+        }
+        return {};
+    }
     // Vertical query used by the existing campus and vehicle contact API.
     // Select the branch closest to the query instead of folding antipodes.
     std::optional<double> ContactHeight(WorldPoint p)const{
@@ -244,6 +270,28 @@ private:
         const auto angle=[&](WorldPoint a){return std::atan2(dot(a-center,v),dot(a-center,u));};
         std::sort(points.begin(),points.begin()+n,[&](WorldPoint a,WorldPoint b){return angle(a)<angle(b);});
         for(unsigned i=2;i<n;++i)emit(points[0],points[i-1],points[i]);
+    }
+};
+
+// Integrate the nominal eye along the local radial axis. Tracked head
+// movement is added by the caller and never enters the contact state.
+struct SurfaceWalk {
+    double fallSpeed{};
+    bool grounded{};
+    WorldPoint Move(const PlanetSurface& surface,WorldPoint proposed,double dt,double eyeHeight){
+        const auto& body=surface.body;
+        const auto u=body.Up(proposed);
+        fallSpeed=std::min(12.,fallSpeed+9.81*std::clamp(dt,0.,.08));
+        const double fall=fallSpeed*std::clamp(dt,0.,.08);
+        if(auto point=surface.RadialContact(proposed)){
+            const double gap=(proposed-body.center).Length()-(*point-body.center).Length()-eyeHeight;
+            if(gap>=-.23&&gap<=std::max(fall,grounded?.19:.012)){
+                grounded=true;fallSpeed=0;
+                return *point+u*eyeHeight;
+            }
+        }
+        grounded=false;
+        return proposed-u*fall;
     }
 };
 }

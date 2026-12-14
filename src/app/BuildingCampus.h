@@ -20,6 +20,8 @@ class BuildingCampus {
     BuildingSession* walking_{};
     // V03: nominal eye-height point of the simulated collision body, not the HMD.
     std::optional<XMFLOAT3> vrBodyReference_;
+    std::optional<WorldPoint> outerReference_;
+    SurfaceWalk surfaceWalk_{};
     std::array<uint64_t,5> revisions_{};
     uint64_t revision_{1};
     std::vector<SceneLight> lights_;
@@ -510,7 +512,8 @@ public:
         }
     }
     void RequestLift(XMFLOAT3 p,int direction){if(benchCampusEnabled_)Nearest(p).RequestLift(p,direction);}
-    void ResetVrBody()noexcept{vrBodyReference_.reset();}
+    void ResetVrBody()noexcept{vrBodyReference_.reset();outerReference_.reset();surfaceWalk_={};}
+    WorldPoint PreciseBody(XMFLOAT3 p)const noexcept{return outerReference_.value_or(WorldPoint{p.x,p.y,p.z});}
     const std::optional<XMFLOAT3>& VrBodyReference()const noexcept{return vrBodyReference_;}
     void RequestVrLift(XMFLOAT3 head,int direction){RequestLift(vrBodyReference_.value_or(head),direction);}
     // head contains the full physical pose and commanded motion. Only the
@@ -522,10 +525,57 @@ public:
         const auto before=vrBodyReference_.value_or(pivot);
         const auto proposed=Add(Add(pivot,TransformDirection(Sub(before,pivot),turn)),artificial);
         const auto corrected=Move(before,proposed,elapsed,gravity,reset,clearance);
+        outerReference_.reset();surfaceWalk_={};
         vrBodyReference_=corrected;
         return Add(head,Sub(corrected,proposed));
     }
+    bool OnOuterSurface(WorldPoint p)const noexcept{
+        const auto& territory=Territory();
+        return territory.Ready()&&(p.y<territory.Body().center.y||!territory.Contains(p.x,p.z));
+    }
+    XMFLOAT3 WalkUp(WorldPoint head)const{
+        if(!OnOuterSurface(head))return {0,1,0};
+        const auto up=Territory().Body().Up(head);
+        return {float(up.x),float(up.y),float(up.z)};
+    }
+    WorldPoint MoveTrackedBody(WorldPoint head,XMFLOAT3 artificial,double elapsed,bool gravity,
+                               FXMMATRIX turn,float clearance=1.65f){
+        const auto toFloat=[](WorldPoint p){return XMFLOAT3{float(p.x),float(p.y),float(p.z)};};
+        const auto toWorld=[](XMFLOAT3 p){return WorldPoint{p.x,p.y,p.z};};
+        if(!OnOuterSurface(head)){
+            outerReference_.reset();surfaceWalk_={};
+            const auto local=toFloat(head);
+            const auto corrected=MoveVrBody(local,artificial,elapsed,gravity,turn,clearance);
+            if(local.x!=corrected.x)head.x=corrected.x;
+            if(local.y!=corrected.y)head.y=corrected.y;
+            if(local.z!=corrected.z)head.z=corrected.z;
+            return head;
+        }
+        const auto motion=toWorld(artificial);
+        const auto pivot=head-motion;
+        const auto before=outerReference_.value_or(vrBodyReference_?toWorld(*vrBodyReference_):pivot);
+        const auto lever=toFloat(before-pivot);
+        const auto proposed=head+toWorld(TransformDirection(lever,turn));
+        const PlanetSurface surface{Territory().Body(),TerritorialCatalog::Side*.5};
+        if(!gravity)surfaceWalk_={};
+        const auto corrected=gravity?surfaceWalk_.Move(surface,proposed,elapsed,PedestrianEyeHeight):proposed;
+        outerReference_=corrected;
+        vrBodyReference_=toFloat(corrected);
+        walking_=nullptr;
+        return head+(corrected-proposed);
+    }
     std::optional<XMFLOAT3> ReenterVrBody(XMFLOAT3 head){
+        const WorldPoint p{head.x,head.y,head.z};
+        if(OnOuterSurface(p)){
+            const auto& body=Territory().Body();
+            const auto floor=PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p);
+            if(!floor)return {};
+            const auto eye=*floor+body.Up(p)*PedestrianEyeHeight;
+            outerReference_=eye;surfaceWalk_={0.,true};walking_=nullptr;
+            vrBodyReference_=XMFLOAT3{float(eye.x),float(eye.y),float(eye.z)};
+            return vrBodyReference_;
+        }
+        outerReference_.reset();surfaceWalk_={};
         auto& next=Nearest(head);
         // C2 installs only exterior meshes; legacy room mesh/material IDs
         // have never been initialized in this reception scene.
@@ -540,6 +590,7 @@ public:
     }
     bool CanVrHeight(XMFLOAT3 nominal,float clearance)const{
         const auto reference=vrBodyReference_.value_or(nominal);
+        if(OnOuterSurface({reference.x,reference.y,reference.z}))return true;
         return Nearest(reference).ClearVrHeight(reference,clearance);
     }
     XMFLOAT3 Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapsed,bool gravity,bool reset,float clearance=1.65f){

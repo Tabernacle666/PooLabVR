@@ -11,6 +11,7 @@
 #include <unordered_set>
 
 namespace OASIS {
+inline constexpr float PedestrianEyeHeight=1.52f;
 struct Mg2Worktop;
 class Mg2Catalog;
 struct Mg2ArchitecturalPalette;

@@ -20,7 +20,7 @@ namespace OASIS {
 namespace {
 using namespace Buildings;
 // Nominal collision-body reference above the feet; not a tracked eye constraint.
-constexpr float EyeHeight=1.52f,Radius=.25f;
+constexpr float EyeHeight=PedestrianEyeHeight,Radius=.25f;
 constexpr float Pi=3.14159265358979323846f;
 uint64_t HallDecorKey(uint64_t definitionId,int level){
     return 0x8000000000000000ull|
