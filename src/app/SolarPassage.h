@@ -10,7 +10,8 @@ inline constexpr float SolarInteriorFarMeters=OasisWorldFarMeters;
 // One permanent world frame. Owner 0 identifies the campus interaction
 // domain; it is no longer an enclosing volume or a scaling boundary.
 class SolarPassage {
-    XMFLOAT3 head_{};
+    WorldPoint head_{};
+    static WorldPoint Position(XMFLOAT3 p)noexcept{return {p.x,p.y,p.z};}
     XMFLOAT4 trackingRotation_{0.f,0.f,0.f,1.f};
     XMMATRIX Rotation()const noexcept{return XMMatrixRotationQuaternion(XMLoadFloat4(&trackingRotation_));}
     void SetRotation(FXMMATRIX rotation)noexcept{
@@ -28,19 +29,27 @@ class SolarPassage {
         SetRotation(XMMatrixRotationY(yaw));
     }
 public:
-    XMFLOAT3 LocalHead()const noexcept{return head_;}
-    void SetLocalHead(XMFLOAT3 p)noexcept{head_=p;}
+    XMFLOAT3 LocalHead()const noexcept{return {float(head_.x),float(head_.y),float(head_.z)};}
+    void SetLocalHead(XMFLOAT3 p)noexcept{head_=Position(p);}
+    void CorrectHead(XMFLOAT3 p)noexcept{
+        // The contact solver returns the input on unconstrained axes. Keep
+        // sub-float motion on those axes instead of rounding on each tick.
+        const auto input=LocalHead();
+        if(input.x!=p.x)head_.x=p.x;
+        if(input.y!=p.y)head_.y=p.y;
+        if(input.z!=p.z)head_.z=p.z;
+    }
     bool Inside()const noexcept{return true;}
     uint32_t Sphere()const noexcept{return 0u;}
     float UnitsPerMeter()const noexcept{return 1.f;}
     void SetTrackingToFrame(FXMMATRIX tracking,const Pose& raw) noexcept {
-        SetRotation(tracking);head_=TransformPoint(raw.p,tracking);
+        SetRotation(tracking);SetLocalHead(TransformPoint(raw.p,tracking));
     }
     void Start(const Pose& spawn,const Pose& raw,double)noexcept{
-        head_=spawn.p;SetRotation(XMMatrixRotationY(Yaw(spawn)-Yaw(raw)));
+        SetLocalHead(spawn.p);SetRotation(XMMatrixRotationY(Yaw(spawn)-Yaw(raw)));
     }
     void Scripted(const Pose& spawn,const Pose& raw,FrameInput&,bool)noexcept{
-        head_=spawn.p;
+        SetLocalHead(spawn.p);
         SetRotation(XMMatrixTranspose(XMMatrixRotationQuaternion(XMLoadFloat4(&raw.q)))*
                     XMMatrixRotationQuaternion(XMLoadFloat4(&spawn.q)));
     }
@@ -49,7 +58,7 @@ public:
         // Focus loss, slow frames and tracking gaps are not changes of basis.
         // A known OpenXR space change is already normalized by XR before here.
         if(!unknownSpaceChange)
-            head_=Add(head_,TransformDirection(Sub(raw.p,previous.p),Rotation()));
+            head_=head_+Position(TransformDirection(Sub(raw.p,previous.p),Rotation()));
         if(recenter)SetRotation(XMMatrixRotationY(-Yaw(raw)));
         else if(unknownSpaceChange){
             // No runtime transform exists: keep position, recover heading only
@@ -67,25 +76,28 @@ public:
     XMMATRIX RigRotation()const noexcept{return Rotation();}
     void RotateRig(XMFLOAT3 headFromPivot,FXMMATRIX delta)noexcept{
         const auto before=Rotation();const auto after=delta*before;
-        head_=Add(head_,Sub(TransformDirection(headFromPivot,after),TransformDirection(headFromPivot,before)));
+        head_=head_+Position(Sub(TransformDirection(headFromPivot,after),TransformDirection(headFromPivot,before)));
         SetRotation(after);
     }
     XMMATRIX TrackingToFrame(const Pose& raw)const noexcept{
         return XMMatrixTranslation(-raw.p.x,-raw.p.y,-raw.p.z)*
-            Rotation()*XMMatrixTranslation(head_.x,head_.y,head_.z);
+            Rotation()*XMMatrixTranslation(float(head_.x),float(head_.y),float(head_.z));
     }
     XMMATRIX TrackingToCosmos(const Pose& raw,double)const noexcept{return TrackingToFrame(raw);}
     void Advance(const VrTravel& travel,XMFLOAT3 rawMeters,double begin,FrameInput& input,bool keepRig=false)noexcept{
         if(input.solarTime<=begin)return;
         const auto physical=TransformDirection(rawMeters,Rotation());
-        head_=Add(head_,Add(travel.meters,physical));
+        head_=head_+Position(Add(travel.meters,physical));
         if(travel.yaw!=0.f||(!keepRig&&travel.pitch!=0.f))
             SetRotation(XMMatrixRotationX(keepRig?0.f:travel.pitch)*Rotation()*XMMatrixRotationY(travel.yaw));
     }
     void Publish(const Pose& raw,FrameInput& input,XMFLOAT4X4& trackingToWorld)const noexcept{
         const auto tracking=TrackingToFrame(raw);
         XMStoreFloat4x4(&trackingToWorld,tracking);
+        const auto rotated=TransformDirection(raw.p,Rotation());
+        input.trackingResidual=head_-Position(rotated)-WorldPoint{trackingToWorld._41,trackingToWorld._42,trackingToWorld._43};
         input.head=FromMatrix(Matrix(raw)*tracking);
+        input.head.p=LocalHead();
         input.sceneUnitsPerMeter=1.f;input.insideSphere=0u;
         input.farClipMeters=OasisWorldFarMeters;
     }

@@ -231,7 +231,7 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
                 }
                 const auto corrected=building_->MoveVrBody(solarPassage_.LocalHead(),travel.meters,elapsed,
                     buildingGravity_,turnDelta,betaPostureEnabled_?1.65f+betaPostureOffset_:1.65f);
-                solarPassage_.SetLocalHead(corrected);
+                solarPassage_.CorrectHead(corrected);
             }
             if(aboard)shuttle_->Crossed({input.crossings.data(),input.crossingCount});
             trackingRevision_+=input.crossingCount;

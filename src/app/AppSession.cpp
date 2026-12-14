@@ -2373,11 +2373,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }
     std::optional<BetaVehicleManager> vehicles;
     if(betaMode&&!mg2Review){
-        vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight);
+        vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight,false);
         InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
         mappings.SetVehicles(&*vehicles);
         orbit.BindBigRed(vehicles->BigRedSettings());
-        orbit.BindBike(vehicles->BikeSettings());
         contributions=vehicles->Bind(contributions);
     }
     std::optional<VehicleGrassContact> vehicleGrass;
@@ -3286,7 +3285,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     DiagnosticLine(line);
                 }
             }
-            if(vehicles){orbit.SetBigRedTelemetry(vehicles->BigRedState());orbit.SetBikeTelemetry(vehicles->BikeState());}
+            if(vehicles){orbit.SetBigRedTelemetry(vehicles->BigRedState());}
             if(!sessionTour&&!sunTest&&!prismTest&&!sphereDiagnostic&&!exitInitiated&&!orbit.Apply(graphics,atmosphere))DiagnosticLine("orbit_profil=echec_ecriture\r\n");
             if(reviewTraceEnabled){
                 timing.ms[DlssDiagnosticCapture::Update]=dlssTrace.Elapsed(started);

@@ -179,7 +179,7 @@ public:
     void InstallForestReception(SceneData& scene,WorldRegistry& world){
         forestReception_=true;world_=&world;benchCampusEnabled_=true;
         terrain_.Install(scene,world);
-        ground_.SetExtension(&terrain_,[](const void* context,XMFLOAT3 p){
+        ground_.SetExtension(terrain_.Catalogue().Body(),&terrain_,[](const void* context,XMFLOAT3 p){
             return static_cast<const PermanentTerrain*>(context)->Height(p);
         });
         ground_.ResetCraters();lights_.clear();scene.buildingOcclusionBoxes.clear();
@@ -278,7 +278,7 @@ public:
     void Install(SceneData& scene,WorldRegistry& world,const Mg2Worktop* worktop=nullptr,const Mg2ArchitecturalPalette* pbr=nullptr,bool mg2Review=false){
         forestReception_=false;world_=&world;benchCampusEnabled_=true;
         terrain_.Install(scene,world);
-        ground_.SetExtension(&terrain_,[](const void* context,XMFLOAT3 p){
+        ground_.SetExtension(terrain_.Catalogue().Body(),&terrain_,[](const void* context,XMFLOAT3 p){
             return static_cast<const PermanentTerrain*>(context)->Height(p);
         });
         ground_.ResetCraters();

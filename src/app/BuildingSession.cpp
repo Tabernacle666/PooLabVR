@@ -2095,7 +2095,10 @@ XMFLOAT3 BuildingSession::Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapse
     Point p{a.x,a.y-EyeHeight,a.z};
     if(riding_>=0)p.y=lifts_[size_t(riding_)].height;
     const float dt=float(std::clamp(elapsed,0.,.08));
-    const float dx=b.x-a.x,dz=b.z-a.z;
+    const auto down=ground_?UnplaceDirection(ground_->Down(previous)):XMFLOAT3{0,-1,0};
+    const float fall=std::min(12.f,fallSpeed_+9.81f*dt)*dt;
+    const float drift=grounded_?0.f:fall;
+    const float dx=b.x-a.x+down.x*drift/definition_.xScale,dz=b.z-a.z+down.z*drift;
     const int steps=std::clamp(int(std::ceil(std::hypot(dx,dz)/.10f)),1,64);
     for(int n=0;n<steps;++n){
         auto move=[&](float x,float z){
@@ -2112,15 +2115,15 @@ XMFLOAT3 BuildingSession::Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapse
         move(dx/steps,0);move(0,dz/steps);
     }
     fallSpeed_=std::min(12.f,fallSpeed_+9.81f*dt);
-    const float reach=std::max(fallSpeed_*dt,grounded_?.19f:.012f);
+    const float reach=std::max(-down.y*fall,grounded_?.19f:.012f);
     const float floor=Support(p,p.y-reach,p.y+.011f);
     grounded_=std::isfinite(floor);
     if(grounded_){p.y=floor;fallSpeed_=0;}
-    else p.y-=fallSpeed_*dt;
+    else p.y+=down.y*fall;
     riding_=-1;
     for(unsigned i=0;i<lifts_.size();++i)
         if(In(p.x,p.z,Shafts[i])&&std::abs(p.y-lifts_[i].height)<.025f)riding_=int(i);
-    if(p.y<-19.f){
+    if(p.y<-19.f&&(!ground_||!ground_->Height(Scene(p)))){
         const auto fallen=Scene(p);
         char line[256];std::snprintf(line,sizeof(line),"pedestrian_respawn reason=fall pos=%.3f,%.3f,%.3f\r\n",fallen.x,fallen.y,fallen.z);DiagnosticLine(line);
         fallSpeed_=0;return Spawn().p;

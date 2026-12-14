@@ -30,10 +30,16 @@ class BuildingGround {
     std::unordered_map<uint64_t,Tile> tiles_;
     size_t craters_{};
     const void* extensionContext_{};
+    const Planet* body_{};
     std::optional<float>(*extensionHeight_)(const void*,XMFLOAT3){};
 public:
-    void SetExtension(const void* context,std::optional<float>(*height)(const void*,XMFLOAT3)){
-        extensionContext_=context;extensionHeight_=height;
+    XMFLOAT3 Down(XMFLOAT3 position)const{
+        if(!body_)return {0,-1,0};
+        const auto up=body_->Up({position.x,position.y,position.z});
+        return {float(-up.x),float(-up.y),float(-up.z)};
+    }
+    void SetExtension(const Planet& body,const void* context,std::optional<float>(*height)(const void*,XMFLOAT3)){
+        body_=&body;extensionContext_=context;extensionHeight_=height;
     }
     void Set(std::span<const TerrainTriangle>);
     void AddCrater(XMFLOAT3,float radius);
