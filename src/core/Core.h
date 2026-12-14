@@ -76,7 +76,10 @@ constexpr uint32_t MaxActionSets=16;
 struct PhysicalControlId {uint32_t value{Invalid};explicit operator bool()const{return value!=Invalid;}bool operator==(const PhysicalControlId&)const=default;};
 struct ActionId {uint32_t value{Invalid};explicit operator bool()const{return value!=Invalid;}bool operator==(const ActionId&)const=default;};
 struct ActionSetId {uint32_t value{Invalid};explicit operator bool()const{return value!=Invalid;}bool operator==(const ActionSetId&)const=default;};
-struct PoseActionState {Pose pose;XMFLOAT3 velocity{},angularVelocity{};bool tracked{};};
+struct PoseActionState {
+    Pose pose;XMFLOAT3 velocity{},angularVelocity{};bool tracked{};
+    RelativePoint positionLow{};
+};
 struct InputActionState {
     std::array<XMFLOAT2,InputSourceCount> vector{};std::array<float,InputSourceCount> scalar{};std::array<bool,InputSourceCount> active{},down{},pressed{};std::array<PoseActionState,InputSourceCount> pose{};
 };

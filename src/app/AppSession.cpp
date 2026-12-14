@@ -2828,8 +2828,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(!exitInitiated&&!orbit.Apply(graphics,atmosphere))DiagnosticLine("orbit_profil=echec_ecriture\r\n");
             hapticToolEvents();hapticRuntime.Tick(xr);
             frame.orbit=orbit.Display();
-            frame.glovePoses[0]=VrGlovePose(frame.input.PoseState(actions.handPose,0),0);
-            frame.glovePoses[1]=VrGlovePose(frame.input.PoseState(actions.handPose,1),1);
+            for(uint32_t hand=0;hand<HandCount;++hand){
+                const auto& grip=frame.input.PoseState(actions.handPose,hand);
+                frame.glovePoses[hand]=VrGlovePose(grip,hand);
+                frame.gloveLow[hand]=grip.positionLow;
+            }
             frame.rightTool=RightHandTool::Empty;
             if(vehicles)vehicles->UpdateAudio(false);
             if(weatherAudio)weatherAudio->Update(frame.input,atmosphere,*terrFlora,*building,false);
@@ -2895,14 +2898,19 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         frame.orbit=orbit.Display();
         if(buildingTour)frame.orbit.buildingPage=true;
         if(!aboard&&!groundVehicle){
-            frame.glovePoses[0]=VrGlovePose(frame.input.PoseState(actions.handPose,0),0);
-            frame.glovePoses[1]=VrGlovePose(frame.input.PoseState(actions.handPose,1),1);
+            for(uint32_t hand=0;hand<HandCount;++hand){
+                const auto& grip=frame.input.PoseState(actions.handPose,hand);
+                frame.glovePoses[hand]=VrGlovePose(grip,hand);
+                frame.gloveLow[hand]=grip.positionLow;
+            }
             frame.rightTool=fixedDiagnosticFraming?RightHandTool::Basalt:orbit.EquippedTool();
-            if(climbing){mappings.ApplyClimbingGloves(frame.glovePoses);frame.rightTool=RightHandTool::Empty;}
+            if(climbing){mappings.ApplyClimbingGloves(frame.glovePoses);frame.gloveLow={};frame.rightTool=RightHandTool::Empty;}
             if(officePc){
                 frame.rightTool=RightHandTool::Empty;
-                if(frame.input.officePc.awake&&frame.input.officePc.travel>=.999f&&frame.glovePoses[1])
+                if(frame.input.officePc.awake&&frame.input.officePc.travel>=.999f&&frame.glovePoses[1]){
                     frame.glovePoses[1]->p=frame.input.officePc.mouseGrip;
+                    frame.gloveLow[1]={};
+                }
             }
         }
         const bool liveInput=!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!chokepointTest&&!exitInitiated&&frame.input.focused;

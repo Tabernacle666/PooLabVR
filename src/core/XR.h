@@ -37,6 +37,7 @@ enum class XRFrameFailure : uint8_t { None, Prepare, Tracking, SceneResidency, G
 struct XRFrame {
     std::array<XRShotHand,HandCount> shotHands{};
     std::array<std::optional<Pose>,HandCount> glovePoses{};
+    std::array<RelativePoint,HandCount> gloveLow{};
     RightHandTool rightTool{RightHandTool::Empty};
     std::optional<Pose> toolExit;
     bool headLockedDiagnostic{};

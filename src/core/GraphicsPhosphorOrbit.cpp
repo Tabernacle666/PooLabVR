@@ -212,8 +212,10 @@ void Graphics::Impl::ResetPhosphorOrbit(){
 Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& frame,const XRFrame& xr){
     VrViewModelDraws result{};
     if(!phosphorOrbit.opaquePSO||!xr.tracked)return result;
-    auto write=[&](const XMMATRIX& model,OrbitConstants& constants){
-        const auto local=XMMatrixInverse(nullptr,model);
+    auto write=[&](const XMMATRIX& model,OrbitConstants& constants,WorldPoint origin){
+        auto centered=model;
+        if(xr.worldEyesValid)centered.r[3]=XMVectorSet(0,0,0,1);
+        const auto local=XMMatrixInverse(nullptr,centered);
         XMStoreFloat4x4(&constants.organicModel,model);
         if(xr.input.organicTubeMode==2u){
             constants.organicParams=frame.constants->organicParams;
@@ -221,9 +223,17 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
             constants.organicOptics.z=1.f;
         }
         for(uint32_t view=0;view<xr.viewCount;++view){
-            XMStoreFloat4x4(&constants.viewProjection[view],model*XMLoadFloat4x4(&xr.vp[view]));
-            XMStoreFloat4(&constants.eye[view],
-                XMVector3TransformCoord(XMLoadFloat3(&xr.eyes[view]),local));
+            auto vp=XMLoadFloat4x4(&xr.vp[view]);
+            auto eye=XMLoadFloat3(&xr.eyes[view]);
+            if(xr.worldEyesValid){
+                const auto delta=RelativeTo(xr.worldEyes[view],origin);
+                eye=XMVectorSet(delta.x,delta.y,delta.z,0);
+                const float zn=xr.input.SceneNearZ(),zf=xr.input.SceneFarZ();
+                vp.r[3]=XMVectorSet(0,0,zn*zf/(zf-zn),0);
+                vp=XMMatrixTranslation(-delta.x,-delta.y,-delta.z)*vp;
+            }
+            XMStoreFloat4x4(&constants.viewProjection[view],centered*vp);
+            XMStoreFloat4(&constants.eye[view],XMVector3TransformCoord(eye,local));
         }
         const auto offset=Reserve(frame,sizeof(constants),256);
         std::memcpy(frame.uploadGeneration->mapped+offset,&constants,sizeof(constants));
@@ -234,10 +244,17 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
     const auto& right=xr.glovePoses[1];
     const float units=xr.input.sceneUnitsPerMeter;
     const auto modelScale=XMMatrixScaling(units,units,units);
-    if(left)result.left=write(modelScale*Matrix(*left),constants);
+    const auto gloveOrigin=[&](uint32_t hand){
+        const auto p=xr.glovePoses[hand]->p;
+        const auto low=xr.gloveLow[hand];
+        return WorldPoint{p.x,p.y,p.z}+WorldPoint{low.x,low.y,low.z};
+    };
+    if(left)result.left=write(modelScale*Matrix(*left),constants,gloveOrigin(0));
     if(right){
         result.rightTool=xr.toolExit?xr.rightTool:RightHandTool::Empty;
-        result.right=write(modelScale*Matrix(xr.toolExit?*xr.toolExit:*right),constants);
+        const auto& modelPose=xr.toolExit?*xr.toolExit:*right;
+        const auto p=modelPose.p;
+        result.right=write(modelScale*Matrix(modelPose),constants,xr.toolExit?WorldPoint{p.x,p.y,p.z}:gloveOrigin(1));
     }
     if(!left&&spectator.mode!=2u)return result;
 
@@ -282,8 +299,13 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
     constants.shellGpuHistory=display.shellGpuHistory;constants.shellSky=display.shellSky;
     constants.shellVehiclePoints=display.shellVehiclePoints;constants.shellVehicleGraph=display.shellVehicleGraph;
     constants.shellVehicleState=display.shellVehicleState;
-    if(left)result.orbit=write(PhosphorOrbitModel(*left,units),constants);
-    if(spectator.mode==2u)result.spectatorOrbit=result.orbit?result.orbit:write(XMMatrixIdentity(),constants);
+    if(left){
+        Pose wrist=*left;wrist.p={};
+        const auto offset=TransformPoint({0,0,0},PhosphorOrbitModel(wrist,units));
+        result.orbit=write(PhosphorOrbitModel(*left,units),constants,
+            gloveOrigin(0)+WorldPoint{offset.x,offset.y,offset.z});
+    }
+    if(spectator.mode==2u)result.spectatorOrbit=result.orbit?result.orbit:write(XMMatrixIdentity(),constants,{});
     return result;
 }
 

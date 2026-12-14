@@ -141,7 +141,13 @@ void XR::LocateInput(XRFrame& f,bool pollControllers){
     if(!pollControllers)return;
     auto tracking=XMLoadFloat4x4(&trackingToWorld_);
     for(const auto& info:inputSystem_->PhysicalControls())if(info.type==InputActionType::Pose)for(auto& pose:physical.State(info.id).pose)if(pose.tracked){
+        const auto offset=TransformDirection(pose.pose.p,tracking);
+        const auto row=tracking.r[3];
+        const auto position=WorldPoint{XMVectorGetX(row),XMVectorGetY(row),XMVectorGetZ(row)}+
+            f.input.trackingResidual+WorldPoint{offset.x,offset.y,offset.z};
         pose.pose=FromMatrix(Matrix(pose.pose)*tracking);
+        pose.pose.p={float(position.x),float(position.y),float(position.z)};
+        pose.positionLow=RelativeTo(position,{pose.pose.p.x,pose.pose.p.y,pose.pose.p.z});
         XMStoreFloat3(&pose.velocity,XMVector3TransformNormal(XMLoadFloat3(&pose.velocity),tracking));
         const auto angular=XMVector3TransformNormal(XMLoadFloat3(&pose.angularVelocity),tracking);
         XMStoreFloat3(&pose.angularVelocity,XMVectorScale(angular,1.f/f.input.sceneUnitsPerMeter));
