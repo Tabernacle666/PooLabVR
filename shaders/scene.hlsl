@@ -990,7 +990,13 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     const bool hydro=s.extra.w==17u;
     float2 hydroSample=0.f;
     if(hydro){
-        hydroSample=SampleMaterial(s.emissive,s,3,i.uv,i.uv1).rg;
+        // Exterior soil carries signed coast in metres. Do not stretch
+        // the campus texture's outermost texels across the planet.
+        if(i.uv1.y>.5f){
+            float coast=i.uv1.x;
+            float wet=saturate(.5f+coast/max(fwidth(coast),.001f));
+            hydroSample=float2(wet,wet*lerp(.045f,1.f,smoothstep(22.f,100.f,coast)));
+        }else hydroSample=SampleMaterial(s.emissive,s,3,i.uv,i.uv1).rg;
         // Continue through the original scanned-soil path on dry pixels.
         s.extra.w=14u;s.emissive=0xffffffffu;s.opticalPolicy.x=0.f;
     }
@@ -1211,7 +1217,14 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         slope+=.026f*f2*float2(.71f,-.71f)*cos(dot(p,float2(20.f,-20.f))-t*4.2f);
         slope+=.018f*f2*float2(.94f,.34f)*cos(dot(p,float2(36.f,13.f))+t*5.1f);
         const float3 up=normalize(i.normal);
-        const float3 waterNormal=normalize(up+float3(slope.x,0.f,slope.y));
+        float3 ripple=float3(slope.x,0.f,slope.y);
+        if(i.uv1.y>.5f){
+            // Rotate the slope from campus up to the local radial normal.
+            float signY=up.y>-.999999f?1.f:-1.f;
+            float k=dot(up.xz,slope)/(1.f+signY*up.y);
+            ripple-=float3(up.x,up.y+signY,up.z)*k;
+        }
+        const float3 waterNormal=normalize(up+ripple);
         const float3 transmit=exp(-float3(1.55f,.78f,.52f)*depth/max(.35f,abs(dot(up,v))));
         const float3 deep=float3(.009f,.025f,.038f);
         const float3 waterBase=deep+base*transmit*.35f;

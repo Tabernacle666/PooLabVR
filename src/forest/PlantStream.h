@@ -22,6 +22,7 @@ struct PlantStream {
     };
     PlantStock stock{};
     Recipe prepare;
+    PlantView::Habitat habitat;
     mutable Pages pages;
     mutable PlantHandles handles;
     mutable Keys wanted,anticipated;
@@ -142,7 +143,7 @@ struct PlantStream {
         batch=std::make_shared<Batch>();
         batch->requested=now;
         pending=std::async(std::launch::async,[grid=stock,recipe=prepare,keys=std::move(missing),
-                state=batch,scan,reserve,origin,known=std::move(known),available,cost]() mutable{
+                state=batch,scan,reserve,origin,land=habitat,known=std::move(known),available,cost]() mutable{
             const auto produce=[&](GpuTileKey key){
                 auto page=grid.Page(key);recipe(page,1);
                 const auto count=cost(page);
@@ -159,7 +160,7 @@ struct PlantStream {
                     if(state->cancel||state.use_count()==1)return false;
                 }
                 return produce(key);
-            });
+            },land);
             else state->complete=true;
         });
         return admitted;

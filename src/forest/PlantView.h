@@ -1,6 +1,7 @@
 #pragma once
 #include "PlantStock.h"
 #include <queue>
+#include <functional>
 
 namespace OASIS::Forest {
 // Rows match the player-relative, row-vector reverse-Z VP used by ForestSelect.
@@ -68,8 +69,9 @@ struct PlantView {
             Visible(relative,half+envelope);
     }
     // Front-to-back traversal avoids allocating a list of the whole limb.
+    using Habitat=std::function<bool(WorldPoint,double)>;
     template<class Emit>
-    bool Visit(const PlantStock& stock,WorldPoint viewer,Emit emit)const{
+    bool Visit(const PlantStock& stock,WorldPoint viewer,Emit emit,const Habitat& habitat={})const{
         const auto width=stock.Width();
         const auto center=stock.body.center;
         const auto sq=[](double x){return x*x;};
@@ -95,7 +97,9 @@ struct PlantView {
                farthest(root.x)+farthest(root.y)+farthest(root.z)<sq(radius))return;
             const auto p=mid-viewer;
             const double distance=nearest(p.x)+nearest(p.y)+nearest(p.z);
-            if(distance<=sq(limb)&&Visible(p,half+envelope))queue.push({key,span,distance});
+            if(distance>sq(limb)||!Visible(p,half+envelope))return;
+            if(habitat&&!habitat(root,std::sqrt(3.)*half+2.*stock.step))return;
+            queue.push({key,span,distance});
         };
         enqueue(first,side);
         while(!queue.empty()){

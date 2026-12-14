@@ -1,5 +1,6 @@
 #pragma once
 #include "PlanetSurface.h"
+#include "OceanGeography.h"
 #include "Graphics.h"
 #include "WorldRegistry.h"
 #include <future>
@@ -39,7 +40,7 @@ class SurfaceSupply {
             const auto n=surface.body.Up(p);
             const auto v=RelativeTo(p,batch.anchor);
             batch.vertices.push_back(Vertex{{v.x,v.y,v.z},{float(n.x),float(n.y),float(n.z)},
-                {float(p.x/2.1),float(p.z/2.1)}});
+                {float(p.x/2.1),float(p.z/2.1)},{OceanGeography::Coast(p-surface.body.center),1.f}});
         };
         surface.Generate(key,[&](WorldPoint a,WorldPoint b,WorldPoint c){
             vertex(a);vertex(b);vertex(c);
@@ -63,7 +64,7 @@ class SurfaceSupply {
             const auto v=RelativeTo(p,batch.anchor);
             batch.radius=std::max(batch.radius,float((p-batch.anchor).Length()));
             batch.vertices.push_back(Vertex{{v.x,v.y,v.z},{float(n.x),float(n.y),float(n.z)},
-                {float(p.x/2.1),float(p.z/2.1)}});
+                {float(p.x/2.1),float(p.z/2.1)},{OceanGeography::Coast(p-surface.body.center),1.f}});
         };
         surface.Extend(eye,result.reach,result.projection,result.fine,[&](WorldPoint a,WorldPoint b,WorldPoint c){
             if(result.batches.empty()||result.batches.back().vertices.size()>=3ull*capacity){

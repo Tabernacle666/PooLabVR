@@ -3,6 +3,7 @@
 #include "BotanicalVariation.h"
 #include "OrganicForest.h"
 #include "Hydrography.h"
+#include "OceanGeography.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -41,16 +42,25 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         return stock.Field(p,face,[=](double x,double z){return BotanicalVariation::Field(float(x),float(z),period,salt);});
     };
     const auto random=[](uint32_t seed,uint32_t salt){return BotanicalVariation::Random(seed^salt);};
-    const auto habitat=[hydro](XMFLOAT3 pos,int face){return hydro&&!face?hydro->At(pos):VisualHydrography::Forest;};
+    result.habitat=[](WorldPoint relative,double radius){
+        return OceanGeography::Coast(relative)<=radius;
+    };
+    const auto habitat=[hydro,stock,domain](XMFLOAT3 pos,int face,bool shore){
+        if(!face&&pos.x>=domain.left&&pos.x<domain.right&&pos.z>=domain.front&&pos.z<domain.back)
+            return hydro?hydro->At(pos):VisualHydrography::Forest;
+        if(!shore)return VisualHydrography::Forest;
+        const auto relative=PlantStock::Global(WorldPoint{pos.x,pos.y,pos.z}-stock.body.center,face);
+        return OceanGeography::Coast(relative)>0.f?VisualHydrography::Lake:VisualHydrography::Forest;
+    };
     const auto isYoung=[](unsigned model){return model==4u||model>=6u;};
-    const auto candidates=[=,&territory](int x,int z,int face,WorldPoint anchor,auto emit){
+    const auto candidates=[=,&territory](int x,int z,int face,WorldPoint anchor,bool shore,auto emit){
         const TerritorialCatalog::Cell cell{x,z,face};
         for(unsigned ordinal=0;ordinal<TreeSlotsPerCell;++ordinal){
             const uint32_t seed=TerritorialCatalog::Seed(cell,0x54524545u^(ordinal+1u)*0x9e3779b9u);
             const auto root=territory.PlantPosition(cell,0x504c414eu^(ordinal+1u)*0x85ebca6bu);
             const XMFLOAT3 pos{float(root.x),float(root.y),float(root.z)};
             // A glade, marsh or lake is not an accepted tree habitat.
-            if(!std::isfinite(pos.y)||habitat(pos,face)!=VisualHydrography::Forest)continue;
+            if(!std::isfinite(pos.y)||habitat(pos,face,shore)!=VisualHydrography::Forest)continue;
             const float d=densityAt(root,face);
             const bool young=ordinal>=2u;
             const float grove=field(root,face,37.f,0x47524f56u);
@@ -84,13 +94,20 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     if(understory)for(size_t i=0;i<coverRadius.size();++i)coverRadius[i]=scene.forestUnderstory[i].radius;
     result.prepare=[=,&territory](PlantPage& page,uint32_t base){
         page.plants.clear();
+        // Include jitter, terrain grading and the entire creation box.
+        // A straddling page is always resolved at the individual roots.
+        const auto coast=OceanGeography::Coast(page.origin-stock.body.center);
+        const double margin=stock.Width()+2.*stock.step;
+        if(coast>margin)return;
+        const bool shore=coast>=-margin;
         const auto face=page.key.layer;
         const auto anchor=PlantStock::Local(page.origin-stock.body.center,face)+stock.body.center;
         const auto owns=[&](int x,int z){return stock.Owner(x,z,face)==page.key;};
         auto& plants=page.plants;
         PopulateTrees(page,[&](int x,int z,int orientation,auto emit){
-            if(!stock.Owner(x,z,orientation))return;
-            candidates(x,z,orientation,anchor,[&](Instance i,WorldPoint root){
+            const auto owner=stock.Owner(x,z,orientation);
+            if(!owner)return;
+            candidates(x,z,orientation,anchor,shore||*owner!=page.key,[&](Instance i,WorldPoint root){
                 i.id+=base+TreeSlotsPerCell*LocalCell(x,z);
                 emit(i,root);
             });
@@ -112,7 +129,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                         const auto root=territory.PlantPosition(cell,(family?0x42555348u:0x46524f54u)^(ordinal+1u)*0x85ebca6bu);
                         const XMFLOAT3 pos{float(root.x),float(root.y),float(root.z)};
                         if(!std::isfinite(pos.y))continue;
-                        const auto biome=habitat(pos,face);
+                        const auto biome=habitat(pos,face,shore);
                         if(biome>=VisualHydrography::Marsh||(!family&&biome==VisualHydrography::Clearing))continue;
                         const float d=densityAt(root,face);
                         const float patch=field(root,face,19.f,family?0x46525549u:0x4645524eu);
@@ -148,7 +165,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 const double px=(bounds.left+bounds.right)*.5,pz=(bounds.front+bounds.back)*.5;
                 const double py=!face&&TerritorialCatalog::Valid(cell)?territory.Support(px,pz):stock.body.TangentHeight(px,pz);
                 const XMFLOAT3 pos{float(px),float(py),float(pz)};
-                if(!std::isfinite(pos.y)||habitat(pos,face)==VisualHydrography::Lake)continue;
+                if(!std::isfinite(pos.y)||habitat(pos,face,shore)==VisualHydrography::Lake)continue;
                 // Keep the open glades tall and the understory below most shrub
                 // crowns. The transition changes only height, never stand density.
                 // This is a world-space habitat field, not a camera distance fade.
