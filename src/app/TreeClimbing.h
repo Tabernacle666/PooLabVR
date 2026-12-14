@@ -63,13 +63,13 @@ class TreeClimbing {
     }
     uint64_t TreeId(TerritorialCatalog::Cell c,unsigned ordinal)const{
         if(scene_&&scene_->forestPopulation)
-            return Forest::ContinentalTreeId(c,ordinal);
+            return Forest::ContinentalTreeId(*scene_->forestPopulation,c,ordinal);
         return TerritorialCatalog::Identity(TerritorialProducer::Tree,c,2u*ordinal);
     }
     std::optional<Tree> Lookup(uint64_t id)const{
         if(!scene_||!id)return {};
         if(const auto& population=scene_->forestPopulation){
-            if(id>Forest::TreeIdLimit)return {};
+            if(id>UINT32_MAX)return {};
             const auto* it=population->Find(uint32_t(id));
             if(!it||it->species>=scene_->canopy.assemblies.size()||it->scale<=0.f)return {};
             const auto a=it->species;

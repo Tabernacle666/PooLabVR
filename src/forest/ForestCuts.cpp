@@ -237,7 +237,7 @@ PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,
         const auto local=RelativeTo({i.x,i.y,i.z},out.centers[i.partition]);
         i.x=local.x;i.y=local.y;i.z=local.z;
         const auto& b=cuts.models[i.species].bounds;
-        const float vertical=i.species==14u?std::bit_cast<float>(i.attribute):i.scale;
+        const float vertical=i.species==14u?GrassHeight(i.attribute):i.scale;
         Check(std::isfinite(vertical)&&vertical>0.f,"forest vertical scale");
         // Same column transform as ForestRotation and the explicit tracing AABB.
         const float cy=std::cos(i.yaw),sy=std::sin(i.yaw),cp=std::cos(i.pitch),sp=std::sin(i.pitch);

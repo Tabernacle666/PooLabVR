@@ -1,6 +1,7 @@
 #pragma once
 #include "../core/WorldCoordinates.h"
 #include <map>
+#include <functional>
 #include "ForestCatalog.h"
 #include "ForestResidency.h"
 #include "ForestDeltas.h"
@@ -39,13 +40,15 @@ HitFeedback ApplyFeedback(const Cuts&,Residency&,std::span<const uint32_t> speci
     std::span<const uint32_t> groupDemand,std::span<const uint32_t> hits,std::vector<uint32_t>& hitCut,
     std::span<const uint32_t> liveInteractiveGroups={});
 struct Population : ForestDeltas {
+    std::function<void(PlantPage&,uint32_t)> prepare;
     uint32_t treesPerCell=1;
     float fernBakedDensity=1.f;
-    std::map<std::pair<int,int>,PlantPage> pages;
-    std::pair<int,int> (*owner)(uint32_t){};
+    std::map<GpuTileKey,PlantPage> pages;
+    PlantHandles handles;
     std::span<const Instance> Range(uint32_t first,uint32_t count)const{
-        if(!first||!owner)return {};
-        const auto page=pages.find(owner(first));
+        const auto a=handles.Address(first);
+        if(!a||count>PageSlots-a->ordinal)return {};
+        const auto page=pages.find(a->page);
         return page==pages.end()?std::span<const Instance>{}:page->second.Range(first,count);
     }
     const Instance* Find(uint32_t id)const{
@@ -53,7 +56,7 @@ struct Population : ForestDeltas {
         return matches.empty()?nullptr:&matches.front();
     }
     Orientation OrientationOf(const Instance& i) const {
-        const auto at=orientations.find(i.id);
+        const auto at=orientations.find(handles.Address(i.id).value());
         return at==orientations.end()?InstanceOrientation(i):at->second;
     }
 };

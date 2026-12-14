@@ -12,7 +12,7 @@ namespace OASIS {
 class VehicleGrassContact {
     std::shared_ptr<const Forest::Population> population_;
     Forest::Grass::Roots roots_;
-    std::unordered_map<uint32_t,Forest::Grass::Crushed> states_;
+    std::map<Forest::PlantAddress,Forest::Grass::Crushed> states_;
     std::array<std::optional<VehicleLab::GrassWheel>,5> previous_{};
     template<class Hit> void Sweep(const TerritorialCatalog& territory,const VehicleLab::GrassWheel& a,
                                     const VehicleLab::GrassWheel& b,Hit&& hit){
@@ -23,7 +23,7 @@ class VehicleGrassContact {
         const auto axis=[](double p,double origin){return int(std::clamp(std::floor((p-origin)/TerritorialTileMeters),0.,double(TerritorialCatalog::CellsPerSide-1)));};
         for(int z=axis(z0,domain.front);z<=axis(z1,domain.front);++z)
             for(int x=axis(x0,domain.left);x<=axis(x1,domain.left);++x){
-                const uint32_t id=Forest::ContinentalGrassId({x,z});
+                const uint32_t id=Forest::ContinentalGrassId(*population_,{x,z});
                 const auto* stand=Forest::FindContinentalInstance(*population_,id);
                 if(!stand||stand->species!=14u)continue;
                 const float c=std::cos(stand->yaw),s=std::sin(stand->yaw);
@@ -31,13 +31,14 @@ class VehicleGrassContact {
                     const float dx=p.x-stand->x,dz=p.z-stand->z;
                     return Forest::Grass::Point{(c*dx-s*dz)/stand->scale,(s*dx+c*dz)/stand->scale};
                 };
-                auto& bits=states_[id];
+                const auto address=population_->handles.Address(id).value();
+                auto& bits=states_[address];
                 const auto from=local(a.center),to=local(b.center);
                 const Forest::Grass::Point heading{c*b.heading.x-s*b.heading.z,s*b.heading.x+c*b.heading.z};
                 roots_.Sweep(from,to,r/stand->scale,bits,[&](unsigned tuft){
                     if(!hit(id,uint16_t(tuft),Forest::Grass::Direction(from,to,heading)))bits.reset(tuft);
                 });
-                if(bits.none())states_.erase(id);
+                if(bits.none())states_.erase(address);
             }
     }
 public:

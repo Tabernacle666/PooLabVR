@@ -5,6 +5,10 @@
 #include <cstdio>
 using namespace OASIS::Forest;
 int main(){
+    for(float height:{.65f,1.68f})for(bool low:{false,true}){
+        const auto attribute=GrassAttribute(height,low);
+        assert(GrassHeight(attribute)==height&&bool(attribute&LowGrassBit)==low);
+    }
     static_assert(sizeof(Instance)==44);
     constexpr float tau=6.2831853071795864769f;
     for(uint32_t partition:{0u,16383u,16384u,0xffffffu}){

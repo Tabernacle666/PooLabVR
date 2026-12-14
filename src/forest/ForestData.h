@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <bit>
 #include <type_traits>
 #include <cmath>
 
@@ -32,6 +33,15 @@ struct Node {
     float error{};uint32_t group=Invalid,firstChild{},escape{};
 };
 struct Vertex {float position[3]{},normal[3]{},uv[2]{};};
+// Stand height is positive. Its sign bit carries the low-grass habitat
+// independently of the botanical handle and the PTLAS instance index.
+inline constexpr uint32_t LowGrassBit=0x80000000u;
+inline constexpr uint32_t GrassAttribute(float height,bool low){
+    return std::bit_cast<uint32_t>(height)|(low?LowGrassBit:0u);
+}
+inline constexpr float GrassHeight(uint32_t attribute){
+    return std::bit_cast<float>(attribute&~LowGrassBit);
+}
 struct Instance {
     float x{},z{},scale{},yaw{};
     uint32_t species{},id{},partition{},attribute{};

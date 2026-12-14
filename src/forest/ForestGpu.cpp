@@ -273,11 +273,11 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
     Check(bool(source_),"forest source population");
     population_=BuildPartitions(*source_,cuts_,0x1000000u);
     // A renderer reconfiguration must not undo a session's mutations.
-    for(const auto& [id,pose]:source_->orientations)SetOrientation(id,pose.yaw,pose.pitch,pose.roll);
+    for(const auto& [id,pose]:source_->orientations)SetOrientation(source_->handles.Handle(id),pose.yaw,pose.pitch,pose.roll);
     dirtyPoses_.clear(); // the initial uploads below already contain the poses
     if(catalog_.grassInteractiveFirst!=Invalid){
         for(const auto& [id,state]:source_->crushedGrass)if(!state.empty()){
-            const auto row=RegisterGrassStand(id);if(row!=Invalid)dirtyGrass_.push_back(row);
+            const auto row=RegisterGrassStand(source_->handles.Handle(id));if(row!=Invalid)dirtyGrass_.push_back(row);
         }
     }
     acceleration_=PlanAcceleration(device_,catalog_,cuts_);
@@ -432,12 +432,12 @@ bool GpuForest::SetOrientation(uint32_t id,float yaw,float pitch,float roll){
     const uint32_t partition=InstancePartition(instance);
     if(instance.yaw==yaw&&instance.pitch==pitch&&instance.roll==roll)return true;
     instance.yaw=yaw;instance.pitch=pitch;instance.roll=roll;
-    source_->orientations.insert_or_assign(id,InstanceOrientation(instance));
+    source_->orientations.insert_or_assign(source_->handles.Address(id).value(),InstanceOrientation(instance));
     // Conservative union at the anchor, covering any rotation of this
     // model including nonuniform grass height. Only this partition grows.
     // It is safe to keep the union for the duration of the session.
     const auto& bounds=cuts_.models[instance.species].bounds;
-    const float sy=instance.species==14u?std::bit_cast<float>(instance.attribute):instance.scale;
+    const float sy=instance.species==14u?GrassHeight(instance.attribute):instance.scale;
     float radius2=0.f;
     for(unsigned d=0;d<3;++d){
         const float scale=d==1?sy:instance.scale;
@@ -462,7 +462,7 @@ uint32_t GpuForest::RegisterGrassStand(uint32_t id){
     const uint32_t row=uint32_t(grassStands_.size());
     GrassStand stand{};stand.id=id;stand.slot=slot;stand.desired=model.mergedIndex==Invalid?model.first+model.count-1:model.mergedIndex;
     stand.affected.resize(GrassAffectedStride());
-    if(const auto states=source_->crushedGrass.find(id);states!=source_->crushedGrass.end())
+    if(const auto states=source_->crushedGrass.find(source_->handles.Address(id).value());states!=source_->crushedGrass.end())
         for(const auto& [tuft,direction]:states->second)MarkGrassAffected(stand,tuft,direction);
     grassStands_.push_back(std::move(stand));grassRows_.emplace(id,row);return row;
 }
@@ -472,7 +472,7 @@ void GpuForest::MarkGrassAffected(GrassStand& stand,uint16_t tuft,uint8_t direct
 bool GpuForest::CrushTuft(uint32_t id,uint16_t tuft,uint8_t direction){
     if(!source_||catalog_.grassInteractiveFirst==Invalid||tuft>=Grass::TuftCount||direction==0||direction>=Grass::States)return false;
     const uint32_t row=RegisterGrassStand(id);if(row==Invalid)return false;
-    if(source_->crushedGrass[id].try_emplace(tuft,direction).second){
+    if(source_->crushedGrass[source_->handles.Address(id).value()].try_emplace(tuft,direction).second){
         auto& stand=grassStands_[row];MarkGrassAffected(stand,tuft,direction);
         ++stand.version;dirtyGrass_.push_back(row);
     }
@@ -578,7 +578,7 @@ void GpuForest::PublishGrass(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList
     std::vector<std::shared_ptr<GrassBlas>> builds;
     std::vector<uint32_t> publishRows,partitions;
     for(uint32_t row:dirtyGrass_){
-        auto& stand=grassStands_.at(row);const auto& state=source_->crushedGrass.at(stand.id);
+        auto& stand=grassStands_.at(row);const auto& state=source_->crushedGrass.at(source_->handles.Address(stand.id).value());
         uint32_t selected=stand.desired;auto next=recipe(selected,state);
         SetGrassGroups(stand.wantedGroups,next.groups);
         stand.waiting=!ready(next);

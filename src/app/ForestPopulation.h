@@ -2,49 +2,24 @@
 #include "../forest/ForestCuts.h"
 #include "Graphics.h"
 #include "Jobs.h"
+#include <memory>
 #include "BuildingCampus.h"
 
 namespace OASIS { struct VisualHydrography; }
 namespace OASIS::Forest {
-// Stable IDs are grouped by actual spatial cell, independently of GPU sorting.
-// Two adult candidates and eight regeneration candidates; density is continuous.
-inline constexpr uint32_t ContinentalCells=uint32_t(TerritorialCatalog::CellCount);
-inline constexpr uint32_t TreeIdLimit=TreeSlotsPerCell*ContinentalCells;
-inline constexpr uint32_t FernIdLimit=TreeIdLimit+FernSlotsPerCell*ContinentalCells;
-inline constexpr uint32_t FruitIdLimit=FernIdLimit+FruitSlotsPerCell*ContinentalCells;
-// Preserve the original three tall-grass IDs per block; append one low stand ID.
-// Botanical IDs are uint32_t. The PTLAS uses the actual sorted GPU array index.
-inline constexpr uint32_t GrassHighIdLimit=FruitIdLimit+3u*(ContinentalCells/4u);
-inline constexpr uint32_t GrassIdLimit=GrassHighIdLimit+ContinentalCells/4u;
-static_assert(TerritorialCatalog::CellsPerSide%2u==0u&&GrassHighIdLimit==16750000u);
-inline uint32_t ContinentalCellIndex(TerritorialCatalog::Cell c)noexcept{
-    return uint32_t(c.z*TerritorialCatalog::CellsPerSide+c.x);
-}
-inline uint32_t ContinentalTreeId(TerritorialCatalog::Cell c,unsigned ordinal)noexcept{
-    return ordinal<TreeSlotsPerCell?1u+TreeSlotsPerCell*ContinentalCellIndex(c)+ordinal:0u;
-}
-inline uint32_t ContinentalFruitId(TerritorialCatalog::Cell c,unsigned ordinal)noexcept{
-    return ordinal<FruitSlotsPerCell?1u+FernIdLimit+FruitSlotsPerCell*ContinentalCellIndex(c)+ordinal:0u;
+inline uint32_t ContinentalTreeId(const Population& p,TerritorialCatalog::Cell c,unsigned ordinal){
+    return ordinal<TreeSlotsPerCell?p.handles.Handle({CreationPage(c.x,c.z),LocalCell(c.x,c.z)*TreeSlotsPerCell+ordinal}):0u;
 }
 inline const Instance* FindContinentalInstance(const Population& population,uint32_t id){
     return population.Find(id);
 }
 inline std::span<const Instance> ContinentalCellInstances(const Population& population,TerritorialCatalog::Cell c,bool fruit=false){
-    if(!TerritorialCatalog::Valid(c))return {};
-    const uint32_t first=fruit?ContinentalFruitId(c,0u):ContinentalTreeId(c,0u);
     const auto count=fruit?FruitSlotsPerCell:TreeSlotsPerCell;
+    const auto first=population.handles.Handle({CreationPage(c.x,c.z),(fruit?FruitStart:0u)+count*LocalCell(c.x,c.z)});
     return population.Range(first,count);
 }
-// The existing 2x2 block has three high IDs and one low ID. Keep the
-// mapping shared between the producer and local interaction queries.
-inline uint32_t ContinentalGrassId(TerritorialCatalog::Cell c)noexcept{
-    if(!TerritorialCatalog::Valid(c))return 0u;
-    const TerritorialCatalog::Cell block{c.x&~1,c.z&~1};
-    const uint32_t blockIndex=uint32_t(block.z/2)*(TerritorialCatalog::CellsPerSide/2u)+uint32_t(block.x/2);
-    const unsigned q=unsigned(c.x-block.x)+2u*unsigned(c.z-block.z);
-    const unsigned low=TerritorialCatalog::Seed(block,0x47524153u)%4u;
-    return q==low?1u+GrassHighIdLimit+blockIndex:
-        1u+FruitIdLimit+3u*blockIndex+q-unsigned(q>low);
+inline uint32_t ContinentalGrassId(const Population& p,TerritorialCatalog::Cell c){
+    return p.handles.Handle({CreationPage(c.x,c.z),GrassStart+LocalCell(c.x,c.z)});
 }
 inline Pose ContinentalPose(const Population& population,const Instance& plant){
     const auto a=population.OrientationOf(plant);
@@ -59,5 +34,5 @@ inline Pose ContinentalPose(const Population& population,const Instance& plant){
 inline bool ContinentalFruitVisible(const Instance& plant,float density)noexcept{
     return density>=1.f||(density>0.f&&float(plant.attribute&0x00ffffffu)/16777215.f<density);
 }
-Population BuildPopulation(JobSystem&,WorldPoint viewer,const SceneData&,const BuildingCampus&,const AtmosphereSettings&,const VisualHydrography* hydro=nullptr);
+Population BuildPopulation(JobSystem&,WorldPoint viewer,const SceneData&,const BuildingCampus&,const AtmosphereSettings&,std::shared_ptr<const VisualHydrography> hydro={});
 }
