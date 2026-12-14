@@ -2334,6 +2334,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         shuttleContribution.emplace(ShuttleAssets::Contribution{contributions,*shuttleAssets,shuttle,betaMode?&atmosphere:nullptr,&orbit});
         contributions=shuttleContribution->Bind();
     }
+    const auto forestSave=profileFolder/"moteur"/"forest-deltas.bin";
+    bool persistForest=betaMode&&!automated&&!mg2Review&&!sunTest&&!prismTest;
     if(betaMode){
         // Keep the continental catalogue and donor defaults; freeplay restores
         // the normal user profile before baking the actual population.
@@ -2348,6 +2350,15 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(!mg2Review)hydro.emplace(InstallVisualHydrography(scene,*building));
         scene.forestPopulation=std::make_shared<Forest::Population>(
             Forest::BuildPopulation(scene,*building,atmosphere,hydro?&*hydro:nullptr));
+        if(persistForest){
+            std::error_code ec;
+            const bool exists=std::filesystem::exists(forestSave,ec);
+            if(exists){
+                DiskBake::Reader reader(forestSave);
+                persistForest=scene.forestPopulation->Restore(reader);
+            }else if(ec)persistForest=false;
+            if(!persistForest)DiagnosticLine("forest_deltas=read_failed_original_preserved\r\n");
+        }
         terrFlora->BindContinental(*scene.forestPopulation);
         if(!mg2Review)mappings.BindClimbing(scene,world);
         shuttle.SetFlightWeather(atmosphere.center.y,Weather::EffectiveIntensity(atmosphere.weatherIntensity,0.),atmosphere.weatherRain,0.);
@@ -3422,6 +3433,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(sessionTraceEnabled&&!lodTest&&!benchTest){cutTrace.Collect(graphics,true);if(!sunTest&&!prismTest){sessionTrace.CollectOptical(graphics,true);sessionTrace.CollectDepth(graphics,true);}}
     if(sessionTour)diagnostic.loopCompleted=sessionTrace.FinishLoop();
     if(routeTest)diagnostic.prismCompleted=prismBenchmark.Finish(graphics,diagnostic.prismCompleted);
+    if(persistForest&&scene.forestPopulation){
+        DiskBake::Writer writer(forestSave);
+        if(!scene.forestPopulation->Save(writer))DiagnosticLine("forest_deltas=write_failed\r\n");
+    }
     graphics.UnloadScene();
     if(!mg2Review&&!automated&&!sunTest&&!prismTest&&!shuttle.SaveSettings())DiagnosticLine("navette_profil=echec_ecriture\r\n");
     return LoopResult::Exit;

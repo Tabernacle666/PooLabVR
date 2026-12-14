@@ -568,7 +568,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         std::map<uint32_t,std::shared_ptr<ForestSourceBlock>> blocks;
         void Reset(){resource.Reset();blocks.clear();}
     } forestSourcePool;
-    using RaySlotOwner=std::array<uint64_t,4>;
+    using RaySlotOwner=std::array<uint64_t,5>;
     struct RayMapSegment {
         uint32_t compactFirst{},count{},renderFirst{};
         RaySlotOwner owner{};

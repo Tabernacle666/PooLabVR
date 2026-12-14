@@ -35,7 +35,7 @@ static bool Valid(const WorldObject& o) {
 }
 GpuTileKey WorldRegistry::TileOf(const WorldObject& o) {
     const auto x=CellCoordinate(o.current.p.x),z=CellCoordinate(o.current.p.z);
-    if(o.tileLayer==ExpansionCanopyTileLayer)return ExpansionCanopyPageKey(x,z);
+    if(o.tileLayer==ExpansionCanopyTileLayer)return ExpansionCanopyPageKey(x,z,CellCoordinate(o.current.p.y));
     return {x,z,o.tileLayer,CellCoordinate(o.current.p.y)};
 }
 GpuResidentTileObject WorldRegistry::Record(const WorldObject& o,uint64_t id,uint32_t renderId) {

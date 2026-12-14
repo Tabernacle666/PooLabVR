@@ -32,8 +32,8 @@ inline constexpr int64_t ExpansionCanopyPageOrigin(int64_t cell) noexcept {
     const auto remainder=cell%ExpansionCanopyPageCells;
     return cell-(remainder<0?remainder+ExpansionCanopyPageCells:remainder);
 }
-inline constexpr GpuTileKey ExpansionCanopyPageKey(int64_t x,int64_t z) noexcept {
-    return {ExpansionCanopyPageOrigin(x),ExpansionCanopyPageOrigin(z),ExpansionCanopyTileLayer};
+inline constexpr GpuTileKey ExpansionCanopyPageKey(int64_t x,int64_t z,int64_t y) noexcept {
+    return {ExpansionCanopyPageOrigin(x),ExpansionCanopyPageOrigin(z),ExpansionCanopyTileLayer,ExpansionCanopyPageOrigin(y)};
 }
 struct GpuResidentTileObject {
     uint64_t identity{};

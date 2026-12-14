@@ -3,7 +3,7 @@
 #include <map>
 #include "ForestCatalog.h"
 #include "ForestResidency.h"
-#include "GrassTufts.h"
+#include "ForestDeltas.h"
 #include <unordered_map>
 namespace OASIS::Forest {
 inline constexpr uint32_t ModelSlots=32; // trees, understory and shared grass foot recipes
@@ -37,19 +37,14 @@ struct HitFeedback {uint32_t hitGroups{},eligibleGroups{};bool cutChanged{};};
 HitFeedback ApplyFeedback(const Cuts&,Residency&,std::span<const uint32_t> speciesDemand,
     std::span<const uint32_t> groupDemand,std::span<const uint32_t> hits,std::vector<uint32_t>& hitCut,
     std::span<const uint32_t> liveInteractiveGroups={});
-struct Population {
+struct Population : ForestDeltas {
     float groundY{};
     uint32_t treesPerCell=1;
     float fernBakedDensity=1.f;
     std::vector<Instance> instances;
-    // Session-only overrides, owned by the canonical population. Gameplay
-    // reads/writes these on its session thread; GPU publication uses a
-    // separate sorted mirror and immutable submission uploads.
-    mutable std::unordered_map<uint32_t,Orientation> orientations;
-    mutable std::unordered_map<uint32_t,Grass::Directions> crushedGrass;
     Orientation OrientationOf(const Instance& i) const {
         const auto at=orientations.find(i.id);
-        return at==orientations.end()?Orientation{i.yaw,0.f,0.f}:at->second;
+        return at==orientations.end()?InstanceOrientation(i):at->second;
     }
 };
 struct Partition {float lo[4],hi[4];uint32_t range[4]{},demand[ModelSlots]{},state[4]{};};

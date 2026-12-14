@@ -90,9 +90,9 @@ namespace OASIS {
                 const auto remainder=cell%width;
                 return cell-(remainder<0?remainder+width:remainder);
             };
-            return std::array<int64_t,3>{origin(key[1]),origin(key[2]),static_cast<int64_t>(key[3])};
+            return std::array<int64_t,4>{origin(key[1]),origin(key[2]),static_cast<int64_t>(key[3]),origin(key[4])};
         };
-        const auto target=spatial?cohort(owner):std::array<int64_t,3>{};
+        const auto target=spatial?cohort(owner):std::array<int64_t,4>{};
         const uint32_t wanted=round(std::min(limit,count+count/4u));
         std::vector<RaySlotLease> live;
         for(const auto& [key,span]:raySlotLeases){
@@ -184,7 +184,7 @@ namespace OASIS {
             if(f.snapshotCount)owners.insert({3,0,0,0});
         }else if(worldCount)owners.insert({0,0,0,0});
         if(tiles)for(const auto& [key,tile]:*tiles)
-            owners.insert({1,uint64_t(key.x),uint64_t(key.z),uint64_t(uint32_t(key.layer))});
+            owners.insert({1,uint64_t(key.x),uint64_t(key.z),uint64_t(uint32_t(key.layer)),uint64_t(key.y)});
         for(const auto& bound:meshDomain->Bindings())
             if(PhysicalRayMetadata(bound.publication))owners.insert(ownerOf(bound));
         for(auto it=raySlotLeases.begin();it!=raySlotLeases.end();){ 
@@ -251,7 +251,7 @@ namespace OASIS {
             const uint32_t count=uint32_t(tile.objects.size());
             if(campusVisible||key.layer<64)collectRayAck(key,tile);
             if(count&&(campusVisible||key.layer<64)){
-                const RaySlotOwner owner{1,uint64_t(key.x),uint64_t(key.z),uint64_t(uint32_t(key.layer))};
+                const RaySlotOwner owner{1,uint64_t(key.x),uint64_t(key.z),uint64_t(uint32_t(key.layer)),uint64_t(key.y)};
                 const uint32_t first=ReserveRaySlots(owner,count);
                 addSegment(first,count,tileFirst,owner,0u,tile.topologyGeneration);
                 if(f.forestRayReset)addForestDirty(first);
@@ -287,7 +287,7 @@ namespace OASIS {
             if(!object.enabled||object.mesh!=(route[2]&Mg2MeshKeyMask)||
                (object.flags&(NoRayTracing|DeformedObject|AlphaBlendObject)))return Invalid;
             const auto& key=tile->key;
-            const auto lease=raySlotLeases.find({1,uint64_t(key.x),uint64_t(key.z),uint64_t(uint32_t(key.layer))});
+            const auto lease=raySlotLeases.find({1,uint64_t(key.x),uint64_t(key.z),uint64_t(uint32_t(key.layer)),uint64_t(key.y)});
             if(lease==raySlotLeases.end()||index>=lease->second.capacity)return Invalid;
             return lease->second.first+index;
         };

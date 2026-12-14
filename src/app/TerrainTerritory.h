@@ -40,7 +40,7 @@ public:
         for(const auto& source:scene.objects){
             const auto* span=ownership.at(source.mesh);
             if(!span){staticObjects.push_back(source);continue;}
-            GpuTileKey key{span->tileX,span->tileZ,TerrainTileLayer};
+            GpuTileKey key{span->tileX,span->tileZ,TerrainTileLayer,Coordinate(source.current.p.y)};
             if(Coordinate(source.current.p.x)!=key.x||Coordinate(source.current.p.z)!=key.z)
                 Fail("Terrain mesh origin outside its territory");
             auto& tile=sources_[key];
@@ -84,7 +84,7 @@ public:
         // cost depends on the reachable rectangle, not the continent area.
         const auto radius=int64_t(std::ceil(reach/TerritorialTileMeters));
         for(int64_t ix=x-radius;ix<=x+radius;++ix){
-            auto it=sources_.lower_bound({ix,z-radius,TerrainTileLayer});
+            auto it=sources_.lower_bound({ix,z-radius,TerrainTileLayer,INT64_MIN});
             for(;it!=sources_.end()&&it->first.x==ix&&it->first.z<=z+radius;++it){
                 const auto& [key,tile]=*it;
                 if(resident.contains(key)||distance(key)>reach)continue;
