@@ -547,7 +547,7 @@ void GpuForest::RecordGrassBatch(ID3D12GraphicsCommandList4* l,Publication& p,st
         Order(l);State(l,grassRefs_.Get(),Read,Uav);p.uploads.push_back(std::move(gpuArgs));
     }
 }
-void GpuForest::PublishGrass(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4* l,Publication& p){
+void GpuForest::PublishGrass(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4* l,Publication& p,uint64_t serial){
     if(dirtyGrass_.empty()){grassFree_.clear();return;}
     std::sort(dirtyGrass_.begin(),dirtyGrass_.end());
     dirtyGrass_.erase(std::unique(dirtyGrass_.begin(),dirtyGrass_.end()),dirtyGrass_.end());
@@ -625,7 +625,9 @@ void GpuForest::PublishGrass(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList
     static_assert(offsetof(Meta,address)==8&&offsetof(Meta,refs)==20);
     std::vector<Meta> metadata;metadata.reserve(publishRows.size());
     for(auto row:publishRows){
-        const auto& stand=grassStands_[row];
+        auto& stand=grassStands_[row];
+        // Earlier feedback may refer to another stand that owned this row.
+        if(stand.firstFeedback==UINT64_MAX)stand.firstFeedback=serial;
         metadata.push_back({stand.slot,0,Address(stand.blas->storage.Get()),row+1,uint32_t(stand.blas->refs.size())});
     }
     if(!metadata.empty()){
@@ -765,7 +767,7 @@ void GpuForest::CollectFeedback(FrameWork& f){
     highWater_=data[2];
     if(failure){f.feedback->Unmap(0,nullptr);Fail("Continental forest GPU allocator or selection overflow");}
     const auto feedback=ApplyFeedback(cuts_,residency_,{data+8,ModelSlots},{data+8+ModelSlots,ng},{data+8+ModelSlots+ng,ng},hitCut_,grassGroupUse_);
-    if(f.grassFeedbackCount&&f.serial>=lastGrassChange_){
+    if(f.grassFeedbackCount){
         const auto& model=cuts_.models[14];
         void* raw{};D3D12_RANGE read{0,SIZE_T(f.grassFeedbackCount)*4};
         Hr(f.grassFeedback->Map(0,&read,&raw),"grass CLOD demand feedback");
@@ -774,7 +776,7 @@ void GpuForest::CollectFeedback(FrameWork& f){
             const auto level=demand[row];
             if((level<model.first||level>=model.first+model.count)&&level!=model.mergedIndex)continue;
             auto& stand=grassStands_[row];
-            if(stand.id&&stand.desired!=level){stand.desired=level;dirtyGrass_.push_back(row);}
+            if(stand.id&&f.serial>=stand.firstFeedback&&stand.desired!=level){stand.desired=level;dirtyGrass_.push_back(row);}
         }
         D3D12_RANGE none{};f.grassFeedback->Unmap(0,&none);
     }
@@ -799,7 +801,6 @@ void GpuForest::CollectFeedback(FrameWork& f){
     lastFeedbackSerial_=f.serial;
 }
 void GpuForest::AdvancePages(Publication& pub,WorldPoint player,const ForestRayFrame& ray){
-    const auto serial=ray.dimensions[3];
     const auto remove=[&](GpuTileKey,const PlantPage& page){
         if(!grassRows_.empty())for(const auto& plant:page.plants){
             if(plant.species!=14u)continue;
@@ -845,8 +846,6 @@ void GpuForest::AdvancePages(Publication& pub,WorldPoint player,const ForestRayF
     auto& changed=population_.changed;
     std::sort(changed.begin(),changed.end());
     changed.erase(std::unique(changed.begin(),changed.end()),changed.end());
-    // Feedback recorded for an old row cannot be applied to its new stand.
-    lastGrassChange_=serial;
     std::erase_if(dirtyGrass_,[&](uint32_t row){return !grassStands_[row].id;});
     if(population_.instances.size()<=ptlas_.input.instanceCount)return;
     // Capacity changed. The old resources stay with the submitting frame.
@@ -979,7 +978,7 @@ void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4*
     // Same Direct list and submission-owned upload lifetime as the PTLAS.
     PublishPages(l,work.publication);
     PublishPoses(l,work.publication);
-    PublishGrass(queue,l,work.publication);
+    PublishGrass(queue,l,work.publication,work.serial);
     SelectAndBuild(l,frame,work.publication);
     Bind(l,hit_,{groups_.Get(),clusters_.Get(),resident_.Get(),links_.Get(),links_.Get()},{samples_.Get(),history_.Get(),eligible_.Get()},work.hitConstants);
     l->SetPipelineState(hit_.pso[0].Get());l->Dispatch((uint32_t(catalog_.groups.size())+127)/128,1,1);Order(l);

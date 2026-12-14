@@ -62,6 +62,7 @@ class GpuForest {
     };
     struct GrassStand {
         uint32_t id{},slot{},desired{},current=Invalid,version{},publishedVersion{};
+        uint64_t firstFeedback=UINT64_MAX;
         bool waiting{};
         uint32_t affectedVersion=Invalid;
         std::vector<uint32_t> activeGroups,wantedGroups,affected;
@@ -69,7 +70,6 @@ class GpuForest {
     };
     std::vector<GrassStand> grassStands_;
     std::vector<uint32_t> freeGrassRows_;
-    uint64_t lastGrassChange_{};
     void AdvancePages(Publication&,WorldPoint,const ForestRayFrame&);
     void PublishPages(ID3D12GraphicsCommandList4*,Publication&);
     std::unordered_map<uint32_t,uint32_t> grassRows_;
@@ -84,7 +84,7 @@ class GpuForest {
     void SetGrassGroups(std::vector<uint32_t>&,std::vector<uint32_t>);
     void RecordGrassBatch(ID3D12GraphicsCommandList4*,Publication&,std::span<const std::shared_ptr<GrassBlas>>);
     uint32_t RegisterGrassStand(uint32_t id);
-    void PublishGrass(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,Publication&);
+    void PublishGrass(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,Publication&,uint64_t);
     AccelerationPlan acceleration_;
     PtlasPlan ptlas_;
     SparseClasArena arena_;
