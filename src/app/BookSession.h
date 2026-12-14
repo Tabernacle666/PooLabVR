@@ -4,6 +4,9 @@
 #include "BookAudio.h"
 #include "BookGesture.h"
 #include "BookLeaf.h"
+#include "PaperSplit.h"
+#include "Graphics.h"
+#include <optional>
 #include "RenderContributions.h"
 #include "VrInputMapping.h"
 #include <cstdio>
@@ -20,17 +23,30 @@ class BookSession {
     BookGesture gesture_;
     BookLeaf leaf_;
     struct Fragment {
-        bool exists{},held{};
+        unsigned sheet{};
+        bool corner{},retired{},runtime{};
         Pose pose{};
-        XMFLOAT4X4 grip{};
-        XMFLOAT3 velocity{},anchor{};
+        std::array<XMFLOAT4X4,2> grip{};
+        std::array<XMFLOAT3,2> anchor{};
+        std::array<bool,2> held{};
+        int primary{-1};
+        XMFLOAT3 velocity{};
+        float stress{};
+        Paper::Surface surface;
+        std::array<uint32_t,2> meshes{Invalid,Invalid};
     };
-    struct SheetState {
-        Fragment corner,loose;
-        bool detached{};
+    struct SheetState {bool torn{},detached{};};
+    struct PendingSplit {
+        size_t parent{};
+        std::array<Paper::Surface,2> surfaces;
+        std::array<std::array<uint32_t,2>,2> meshes{{{Invalid,Invalid},{Invalid,Invalid}}};
     };
     std::vector<SheetState> sheets_;
-    bool rightPinched_{};
+    std::vector<Fragment> fragments_;
+    std::optional<PendingSplit> pending_;
+    std::array<bool,2> pinched_{};
+    bool looseHeld_{};
+    uint32_t fractureSerial_{};
 
     int Attached(int boundary,int direction)const{
         if(direction>0){
@@ -56,7 +72,7 @@ class BookSession {
     }
     bool Torn(int page)const{
         if(page<=0||page>=int(paper_.size())-1)return false;
-        return sheets_[size_t((page-1)/2)].corner.exists;
+        return sheets_[size_t((page-1)/2)].torn;
     }
     float RemovedThickness(int boundary)const{
         // The authored edge block represents 171 physical leaves. Removing
@@ -78,53 +94,167 @@ class BookSession {
         const float hLeft=std::clamp(Thickness(lb)-RemovedThickness(lb),.0001f,total-.0001f);
         leftTop=StackDepth-hLeft;rightTop=StackDepth-(total-hLeft);
     }
-    bool UpdateFragments(const PoseActionState& hand,bool pinch,float dt,float ground){
-        bool occupied=false;
-        const auto handPoint=TransformPoint({0,0,.025f},Matrix(hand.pose));
-        for(unsigned index=0;index<sheets_.size();++index){
-            auto& sheet=sheets_[index];
-            for(unsigned kind=0;kind<2;++kind){
-                auto& f=kind?sheet.loose:sheet.corner;
-                if(!f.exists)continue;
-                if(!f.held&&!occupied&&pinch&&!rightPinched_&&hand.tracked&&!gesture_.direction){
-                    const auto local=TransformPoint(handPoint,XMMatrixInverse(nullptr,Matrix(f.pose)));
-                    const float u=local.x/Width;
-                    if(std::abs(local.z)<.055f&&leaf_.Contains(index,kind==0,u,local.y,.009f)){
-                        f.anchor=leaf_.ClampGrip(index,kind==0,u,local.y);
-                        XMStoreFloat4x4(&f.grip,Matrix(f.pose)*XMMatrixInverse(nullptr,Matrix(hand.pose)));
-                        f.held=true;f.velocity={};
-                    }
-                }
-                if(f.held){
-                    if(hand.tracked&&pinch){
-                        const auto next=FromMatrix(XMLoadFloat4x4(&f.grip)*Matrix(hand.pose));
-                        if(dt>.0001f){
-                            const auto velocity=Scale(Sub(next.p,f.pose.p),1.f/dt);
-                            f.velocity=Scale(velocity,std::min(1.f,3.f/std::max(.001f,Length(velocity))));
-                        }
-                        f.pose=next;occupied=true;continue;
-                    }
-                    f.held=false;
-                }
-                const auto centre=TransformPoint(f.anchor,Matrix(f.pose));
-                const bool overStand=std::abs(centre.x-stand_.p.x)<.25f&&
-                    std::abs(centre.z-stand_.p.z)<.17f&&centre.y>stand_.p.y+.005f;
-                const float support=overStand?stand_.p.y+.015f:ground+.003f;
-                if(centre.y>support||f.velocity.y>0.f){
-                    f.velocity.y-=9.81f*dt;
-                    const float drag=1.f/(1.f+dt*(2.5f+2.f*Length(f.velocity)));
-                    f.velocity=Scale(f.velocity,drag);f.pose.p=Add(f.pose.p,Scale(f.velocity,dt));
-                }
-                if(TransformPoint(f.anchor,Matrix(f.pose)).y<=support){
-                    const auto at=TransformPoint(f.anchor,Matrix(f.pose));
-                    const auto resting=XMMatrixRotationX(XM_PIDIV2);
-                    const auto offset=TransformPoint(f.anchor,resting);
-                    f.pose=FromMatrix(resting*XMMatrixTranslation(at.x-offset.x,support-offset.y,at.z-offset.z));
-                    f.velocity={};
+    static XMFLOAT3 HandPoint(const PoseActionState& hand){
+        return TransformPoint({0,0,.025f},Matrix(hand.pose));
+    }
+    Paper::Surface SourceSurface(unsigned sheet,bool corner)const{
+        Paper::Surface surface;
+        for(unsigned c=0;c<BookLeaf::Columns;++c){
+            const float u=float(c)/BookLeaf::Columns,v=float(c+1)/BookLeaf::Columns;
+            const auto a=leaf_.Interval(sheet,corner,u),b=leaf_.Interval(sheet,corner,v);
+            const Paper::Point p{Width*u,a.x},q{Width*v,b.x},r{Width*v,b.y},s{Width*u,a.y};
+            Paper::Add(surface,{p,q,r});Paper::Add(surface,{p,r,s});
+        }
+        return surface;
+    }
+    static std::vector<Vertex> Triangles(const Paper::Surface& surface,bool verso){
+        std::vector<Vertex> vertices;vertices.reserve(surface.size()*3u);
+        const float normal=verso?1.f:-1.f;
+        for(auto t:surface){
+            if(!verso)std::swap(t[1],t[2]);
+            for(auto p:t)vertices.push_back({{p.x,p.y,normal*.00006f},{0,0,normal},
+                {verso?1.f-p.x/Width:p.x/Width,.5f-p.y/(2.f*BookLeaf::HalfHeight)}});
+        }
+        return vertices;
+    }
+    void AttachHand(Fragment& f,unsigned hand,const PoseActionState& controller,XMFLOAT3 anchor){
+        f.anchor[hand]=anchor;f.held[hand]=true;
+        XMStoreFloat4x4(&f.grip[hand],Matrix(f.pose)*XMMatrixInverse(nullptr,Matrix(controller.pose)));
+        if(f.primary<0)f.primary=int(hand);
+    }
+    void BeginSplit(Graphics& graphics,size_t index){
+        auto& f=fragments_[index];
+        const Paper::Point a{f.anchor[0].x,f.anchor[0].y},b{f.anchor[1].x,f.anchor[1].y};
+        auto division=Paper::Divide(f.surface,a,b,++fractureSerial_);
+        // Empty or numerically microscopic fragments cannot carry a grip.
+        if(!Paper::Contains(division.side[0],a)||!Paper::Contains(division.side[1],b)||
+           Paper::Area(division.side[0])<1.e-7f||Paper::Area(division.side[1])<1.e-7f)return;
+        PendingSplit candidate;candidate.parent=index;candidate.surfaces=std::move(division.side);
+        for(unsigned part=0;part<2;++part)for(unsigned face=0;face<2;++face){
+            auto vertices=Triangles(candidate.surfaces[part],face!=0);
+            const auto mesh=graphics.CreateRuntimeMesh(vertices);
+            if(!mesh){
+                // No partial fracture: retain all paper and release only the
+                // unpublished pages. Another pull can retry after retirement.
+                for(const auto& pair:candidate.meshes)for(auto m:pair)
+                    if(m!=Invalid)graphics.ReleaseRuntimeMesh(m);
+                DiagnosticLine("paper_split deferred=runtime_geometry_capacity\r\n");
+                return;
+            }
+            candidate.meshes[part][face]=*mesh;
+        }
+        pending_=std::move(candidate);
+    }
+    bool CompleteSplit(Graphics& graphics,const PoseActionState& left,const PoseActionState& right){
+        if(!pending_)return false;
+        for(const auto& pair:pending_->meshes)for(auto mesh:pair)
+            if(!graphics.RuntimeMeshReady(mesh))return false;
+        const auto index=pending_->parent;
+        auto& source=fragments_[index];
+        const PoseActionState* hands[]{&left,&right};
+        std::array<Fragment,2> result;
+        for(unsigned hand=0;hand<2;++hand){
+            auto& child=result[hand];
+            child.sheet=source.sheet;child.runtime=true;child.pose=source.pose;
+            child.surface=std::move(pending_->surfaces[hand]);child.meshes=pending_->meshes[hand];
+            child.anchor[hand]=source.anchor[hand];child.velocity=source.velocity;
+            if(source.held[hand]&&hands[hand]->tracked){
+                child.pose.p=Add(child.pose.p,Sub(HandPoint(*hands[hand]),
+                    TransformPoint(child.anchor[hand],Matrix(child.pose))));
+                AttachHand(child,hand,*hands[hand],child.anchor[hand]);
+            }
+        }
+        source.retired=true;
+        if(source.runtime)for(auto mesh:source.meshes)graphics.ReleaseRuntimeMesh(mesh);
+        source.held={};source.primary=-1;
+        pending_.reset();
+        for(auto& child:result)fragments_.push_back(std::move(child));
+        ++hapticPageSerial_;
+        audio_.Play(2u,0.f,.4f);
+        return true;
+    }
+    bool UpdateFragments(Graphics& graphics,const PoseActionState& left,const PoseActionState& right,
+                         const std::array<bool,2>& pinch,float dt,float ground){
+        const PoseActionState* hands[]{&left,&right};
+        CompleteSplit(graphics,left,right);
+        std::array<bool,2> occupied{};
+        for(auto& f:fragments_)if(!f.retired){
+            for(unsigned h=0;h<2;++h){
+                if(f.held[h]&&(!pinch[h]||!hands[h]->tracked))f.held[h]=false;
+                if(f.held[h])occupied[h]=true;
+            }
+            if(f.primary>=0&&!f.held[unsigned(f.primary)]){
+                f.primary=-1;
+                for(unsigned h=0;h<2;++h)if(f.held[h]){
+                    AttachHand(f,h,*hands[h],f.anchor[h]);break;
                 }
             }
         }
-        return occupied;
+        // Grab the closest actual surviving surface, not the original bounds.
+        for(unsigned h=0;h<2;++h){
+            if(occupied[h]||!pinch[h]||pinched_[h]||!hands[h]->tracked||
+               (h==0&&gesture_.held)||gesture_.direction)continue;
+            size_t best=fragments_.size();float distance=.055f;XMFLOAT3 anchor{};
+            for(size_t i=0;i<fragments_.size();++i){
+                const auto& f=fragments_[i];if(f.retired)continue;
+                const auto p=TransformPoint(HandPoint(*hands[h]),XMMatrixInverse(nullptr,Matrix(f.pose)));
+                if(std::abs(p.z)<distance&&Paper::Contains(f.surface,{p.x,p.y})){
+                    best=i;distance=std::abs(p.z);anchor={p.x,p.y,0.f};
+                }
+            }
+            if(best<fragments_.size()){
+                AttachHand(fragments_[best],h,*hands[h],anchor);occupied[h]=true;
+            }
+        }
+        for(size_t i=0;i<fragments_.size();++i){
+            auto& f=fragments_[i];if(f.retired)continue;
+            if(f.primary>=0){
+                const unsigned h=unsigned(f.primary);
+                const auto next=FromMatrix(XMLoadFloat4x4(&f.grip[h])*Matrix(hands[h]->pose));
+                if(dt>.0001f){
+                    const auto velocity=Scale(Sub(next.p,f.pose.p),1.f/dt);
+                    f.velocity=Scale(velocity,std::min(1.f,3.f/std::max(.001f,Length(velocity))));
+                }
+                f.pose=next;
+                if(f.held[0]&&f.held[1]&&!pending_){
+                    const float rest=Length(Sub(f.anchor[1],f.anchor[0]));
+                    const float stretch=Length(Sub(HandPoint(right),HandPoint(left)))-rest;
+                    // Tear work accumulates only under persistent tension.
+                    // The material grain makes longitudinal tears easier.
+                    const float grain=std::abs(f.anchor[1].x-f.anchor[0].x)/std::max(.001f,rest);
+                    const float threshold=.0022f+.0018f*grain;
+                    f.stress=std::max(0.f,f.stress+dt*(stretch-.018f));
+                    if(f.stress>threshold){f.stress=0.f;BeginSplit(graphics,i);}
+                }else f.stress=0.f;
+                continue;
+            }
+            f.stress=0.f;
+            // Use the paper's area centroid for support and air resistance.
+            Paper::Point centre{};float area=0.f;
+            for(const auto& t:f.surface){const float a=Paper::Area(t);centre=centre+(t[0]+t[1]+t[2])*(a/3.f);area+=a;}
+            if(area<=0.f)continue;
+            centre=centre*(1.f/area);
+            const XMFLOAT3 local{centre.x,centre.y,0.f};
+            const auto world=TransformPoint(local,Matrix(f.pose));
+            const bool overStand=std::abs(world.x-stand_.p.x)<.25f&&std::abs(world.z-stand_.p.z)<.17f&&world.y>stand_.p.y+.005f;
+            const float support=overStand?stand_.p.y+.015f:ground+.003f;
+            if(world.y>support||f.velocity.y>0.f){
+                f.velocity.y-=9.81f*dt;
+                const auto normal=Unit(TransformDirection({0,0,1},Matrix(f.pose)));
+                const float projected=std::abs(Dot(normal,f.velocity));
+                f.velocity=Scale(f.velocity,1.f/(1.f+dt*(1.5f+4.f*projected)));
+                f.pose.p=Add(f.pose.p,Scale(f.velocity,dt));
+            }
+            if(TransformPoint(local,Matrix(f.pose)).y<=support){
+                const auto at=TransformPoint(local,Matrix(f.pose));
+                const auto resting=XMMatrixRotationX(XM_PIDIV2);
+                const auto offset=TransformPoint(local,resting);
+                f.pose=FromMatrix(resting*XMMatrixTranslation(at.x-offset.x,support-offset.y,at.z-offset.z));
+                f.velocity={};
+            }
+        }
+        looseHeld_=occupied[0]||occupied[1];
+        return occupied[1];
     }
     void Tear(const PoseActionState& hand,XMFLOAT3 point){
         const int index=ActiveLeaf(gesture_.direction);
@@ -134,23 +264,24 @@ class BookSession {
             std::max(0.f,std::hypot(point.x,point.z)-gesture_.GraspX()),
             point.y-gesture_.GraspY(),point.z-gesture_.PullNormal(),
             uint32_t(index+1)*1668u};
-        // A central, predominantly transverse pull loads the spine instead
-        // of a corner. A second pull on a damaged leaf can free its remainder.
-        const bool whole=sheet.corner.exists||
+        const bool whole=sheet.torn||
             (std::abs(pull.gripY)<.048f&&pull.outward>1.15f*std::abs(pull.vertical));
-        auto& f=whole?sheet.loose:sheet.corner;
-        f.anchor=whole?leaf_.ClampGrip(unsigned(index),false,.985f,pull.gripY):
+        Fragment f;f.sheet=unsigned(index);f.corner=!whole;
+        const auto anchor=whole?leaf_.ClampGrip(unsigned(index),false,.985f,pull.gripY):
             leaf_.Tear(unsigned(index),pull);
-        auto matrix=leaf_.GripTangent(unsigned(index),f.anchor)*Matrix(pose_);
-        const auto delta=Sub(TransformPoint({0,0,.025f},Matrix(hand.pose)),TransformPoint(f.anchor,matrix));
+        f.surface=SourceSurface(unsigned(index),!whole);
+        auto matrix=leaf_.GripTangent(unsigned(index),anchor)*Matrix(pose_);
+        const auto delta=Sub(HandPoint(hand),TransformPoint(anchor,matrix));
         matrix.r[3]+=XMVectorSet(delta.x,delta.y,delta.z,0.f);
-        f.pose=FromMatrix(matrix);f.exists=f.held=true;f.velocity={};
-        XMStoreFloat4x4(&f.grip,matrix*XMMatrixInverse(nullptr,Matrix(hand.pose)));
+        f.pose=FromMatrix(matrix);
+        AttachHand(f,1,hand,anchor);
+        fragments_.push_back(std::move(f));
+        looseHeld_=true;
         if(whole){
             sheet.detached=true;
             gesture_.ClearTurn();
             leaf_.Bend(-1,0.f,0.f,0.f,0.f,0.f,0.f);
-        }
+        }else sheet.torn=true;
     }
     unsigned hapticPageSerial_{};
     BookAudio audio_;
@@ -224,12 +355,18 @@ class BookSession {
         if(!placed_)return;
         const auto book=Matrix(pose_);
         const auto identity=XMMatrixIdentity();
-        for(size_t i=0;i<sheets_.size();++i){
-            const auto& sheet=sheets_[i];
-            if(sheet.corner.exists)
-                leaf_.CornerFlat(scene,paper_[2*i+1],paper_[2*i+2],uint32_t(i),Matrix(sheet.corner.pose));
-            if(sheet.loose.exists)
-                leaf_.LooseFlat(scene,paper_[2*i+1],paper_[2*i+2],uint32_t(i),Matrix(sheet.loose.pose));
+        for(size_t i=0;i<fragments_.size();++i){
+            const auto& f=fragments_[i];if(f.retired)continue;
+            const auto front=paper_[2*f.sheet+1],back=paper_[2*f.sheet+2];
+            if(f.runtime){
+                for(unsigned side=0;side<2;++side){
+                    RenderObject object{};object.mesh=f.meshes[side];object.material=side?back:front;
+                    object.id=0x56900000u+uint32_t(2*i+side);
+                    object.current=object.previous=f.pose;object.scale={1,1,1};
+                    object.flags=NoCollision|DynamicObject;scene.objects.push_back(object);
+                }
+            }else if(f.corner)leaf_.CornerFlat(scene,front,back,f.sheet,Matrix(f.pose));
+            else leaf_.LooseFlat(scene,front,back,f.sheet,Matrix(f.pose));
         }
         // The table stays at the spawn site even when the book is carried away.
         const float distance=Length(Sub(pose_.p,input.head.p));
@@ -331,7 +468,7 @@ public:
         DiagnosticLine(line);
     }
 
-    void Tick(const FrameInput& frame,bool enabled,float ground) {
+    void Tick(Graphics& graphics,const FrameInput& frame,bool enabled,float ground) {
         const auto& a=StandardVrActions();
         const auto& left=frame.PoseState(a.handPose,0);
         const auto& right=frame.PoseState(a.handPose,1);
@@ -339,10 +476,14 @@ public:
         previousTime_=frame.time;
         leaf_.Sync();
         if(!enabled)return;
-        const bool pinch=right.tracked&&frame.Analog(a.grab,1)>(rightPinched_?.42f:.58f);
-        const bool fragmentHeld=UpdateFragments(right,pinch,dt,ground);
-        rightPinched_=pinch;
+        const std::array<bool,2> pinch{
+            left.tracked&&frame.Analog(a.grab,0)>(pinched_[0]?.42f:.58f),
+            right.tracked&&frame.Analog(a.grab,1)>(pinched_[1]?.42f:.58f)};
+        const bool fragmentHeld=UpdateFragments(graphics,left,right,pinch,dt,ground);
+        pinched_=pinch;
         if(!left.tracked)return;
+        if(!gesture_.held&&std::any_of(fragments_.begin(),fragments_.end(),
+            [](const Fragment& f){return !f.retired&&f.held[0];}))return;
         if(gesture_.held)pose_=FromMatrix(XMLoadFloat4x4(&gripOffset_)*Matrix(left.pose));
         const auto readPosition=TransformPoint({-.045f,0,0},Matrix(pose_));
         const auto relative=TransformPoint(readPosition,XMMatrixInverse(nullptr,Matrix(frame.head)));
@@ -381,7 +522,7 @@ public:
         const bool graspable=active>=0&&leaf_.Contains(unsigned(active),false,
             std::clamp(std::abs(point.x)/Width,0.f,1.f),point.y,.009f);
         const auto sound=gesture_.Turn(point.x,point.y,point.z,right.tracked&&!fragmentHeld,
-            pinch&&!fragmentHeld,graspable,forward>=0?forward+1:-1,backward,active>=0,dt);
+            pinch[1]&&!fragmentHeld,graspable,forward>=0?forward+1:-1,backward,active>=0,dt);
         if(sound==BookGesture::Sound::Tear)Tear(right,point);
         if(sound==BookGesture::Sound::Settle||sound==BookGesture::Sound::Tear)++hapticPageSerial_;
         if(sound!=BookGesture::Sound::None)
@@ -395,7 +536,7 @@ public:
         }else leaf_.Bend(-1,0.f,0.f,0.f,0.f,0.f,0.f);
     }
 
-    bool Held() const {return gesture_.held;}
+    bool Held() const {return gesture_.held||looseHeld_;}
     unsigned HapticPageSerial()const{return hapticPageSerial_;}
     XMFLOAT3 Position() const {return pose_.p;}
     float Ground() const {return ground_;}
