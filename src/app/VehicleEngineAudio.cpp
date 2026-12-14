@@ -95,6 +95,7 @@ struct VehicleEngineAudio::Stream {
     std::atomic<int> gear{};
     std::array<std::atomic<float>,51> tireValues{};
     std::atomic<bool> tiresEnabled{};
+    std::array<std::atomic<float>,6> acousticValues{};
     std::atomic<bool> shifting{};
     std::atomic<Status> status{Status::Starting};
     HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -133,6 +134,7 @@ struct VehicleEngineAudio::Stream {
 
         VehicleEngineDsp dsp(EngineProfile(model));
         VehicleTireDsp tireDsp;
+        VehicleAcousticDsp acousticDsp;
         // Submit in ring order. The callback releases the buffer only after
         // XAudio2 finishes reading it. Three queued blocks cover 30 ms.
         std::array<float, BlockFrames> samples{};
@@ -140,7 +142,8 @@ struct VehicleEngineAudio::Stream {
         bool started = false;
         EngineTelemetry lastTelemetry{};
         TireTelemetry lastTires{};
-        std::array<float,BlockFrames> left{},right{};
+        VehicleAcousticFrame lastAcoustics{};
+        std::array<float,BlockFrames> left{},right{},engineL{},engineR{},airL{},airR{};
         while (!stop.stop_requested() && !callback.failed.load(std::memory_order_acquire)) {
             auto& slot = buffers[next];
             if (slot.inUse.load(std::memory_order_acquire)) {
@@ -169,14 +172,17 @@ struct VehicleEngineAudio::Stream {
                         tireValues[k+12].load(),tireValues[k+13].load(),tireValues[k+14].load(),
                         tireValues[k+15].load(),tireValues[k+16].load()};
                 }
-                if(sequence.load(std::memory_order_seq_cst)==before){lastTelemetry=nextTarget;lastTires=nextTires;break;}
+                const VehicleAcousticFrame nextAcoustics{acousticValues[0].load(),acousticValues[1].load(),
+                    acousticValues[2].load(),acousticValues[3].load(),acousticValues[4].load(),acousticValues[5].load()};
+                if(sequence.load(std::memory_order_seq_cst)==before){lastTelemetry=nextTarget;lastTires=nextTires;lastAcoustics=nextAcoustics;break;}
             }
             dsp.Render(samples,lastTelemetry);
-            left=samples;right=samples;
+            acousticDsp.Render(samples,engineL,engineR,airL,airR,lastAcoustics);
+            left.fill(0.f);right.fill(0.f);
             if(model==EngineModel::BigRed250)tireDsp.Mix(left,right,lastTires);
             for(std::size_t i=0;i<samples.size();++i){
-                slot.samples[2*i]=static_cast<std::int16_t>(std::clamp(left[i],-1.f,1.f)*32767.f);
-                slot.samples[2*i+1]=static_cast<std::int16_t>(std::clamp(right[i],-1.f,1.f)*32767.f);
+                slot.samples[2*i]=static_cast<std::int16_t>(std::clamp(left[i]+engineL[i]+airL[i],-1.f,1.f)*32767.f);
+                slot.samples[2*i+1]=static_cast<std::int16_t>(std::clamp(right[i]+engineR[i]+airR[i],-1.f,1.f)*32767.f);
             }
             XAUDIO2_BUFFER buffer{};
             buffer.AudioBytes = static_cast<UINT32>(sizeof(slot.samples));
@@ -198,7 +204,7 @@ struct VehicleEngineAudio::Stream {
 VehicleEngineAudio::VehicleEngineAudio(EngineModel model) : stream_(std::make_unique<Stream>(model)) {}
 VehicleEngineAudio::~VehicleEngineAudio() = default;
 
-void VehicleEngineAudio::Update(EngineTelemetry telemetry, TireTelemetry tires) noexcept {
+void VehicleEngineAudio::Update(EngineTelemetry telemetry, TireTelemetry tires, VehicleAcousticFrame acoustics) noexcept {
     stream_->sequence.fetch_add(1);
     stream_->gain.store(std::clamp(telemetry.gain,0.f,5.f));
     stream_->target.store({telemetry.rpm,EncodeUnit(telemetry.throttle),EncodeLoad(telemetry.combustionLoad)});
@@ -214,6 +220,8 @@ void VehicleEngineAudio::Update(EngineTelemetry telemetry, TireTelemetry tires) 
         for(unsigned i=0;i<17;++i)stream_->tireValues[k+i].store(values[i]);
     }
     stream_->tiresEnabled.store(tires.enabled);
+    const float av[]{acoustics.distanceM,acoustics.pan,acoustics.front,acoustics.earPressureL,acoustics.earPressureR,acoustics.bodyDragN};
+    for(unsigned i=0;i<6;++i)stream_->acousticValues[i].store(av[i]);
     stream_->sequence.fetch_add(1);
 }
 

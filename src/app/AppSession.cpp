@@ -2845,7 +2845,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const bool groundVehicle=vehicles&&frame.input.controlContext==ControlContext::GroundVehicle;
         const bool officePc=frame.input.controlContext==ControlContext::OfficePc;
         const bool climbing=mappings.ClimbingOwnsFrame();
-        if(vehicles)vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated,&frame.input.head);
+
         if(fixedDiagnosticFraming&&!(shuttleCalibration&&aboard))
             ApplyOasisDiagnosticControllers(frame.input,actions,sphereDiagnostic);
         if(sunTest||prismTest||chokepointTest)ApplyOasisDiagnosticControllers(frame.input,actions,true);
@@ -3145,6 +3145,19 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             // Four real canopy hits initiate the existing wiper animation.
             frame.input.shuttleRainPhase=shuttle.Active()?shuttle.RainPhase():0.f;
             if(!mg2Review&&!exitInitiated)terrFlora->UpdateFireflyFlights(frame.input,world,*building);
+            if(vehicles){
+                const auto p=frame.input.head.p;
+                std::array<Weather::Obstacle,5> obstacles{};
+                for(unsigned i=0;i<obstacles.size();++i){
+                    const auto c=atmosphere.weatherCenters[i],h=atmosphere.weatherHalves[i];
+                    obstacles[i]={{c.x,c.y,c.z},{h.x,h.y,h.z}};
+                }
+                const Weather::Settings settings{atmosphere.weatherRadius,frame.input.weatherPhysicalIntensity,
+                    frame.input.weatherRainEffective>0.f,atmosphere.weatherSnow>0.f};
+                const Weather::Vec head{p.x,p.y,p.z};
+                const auto wind=Weather::Evaluate(head,head,frame.input.weatherTime,settings,obstacles).wind*Weather::WindScale(altitude);
+                vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated,&frame.input.head,{wind.x,wind.y,wind.z});
+            }
             if(weatherAudio)weatherAudio->Update(frame.input,atmosphere,*terrFlora,*building,!exitInitiated);
             // Ownership starts with the first grip, not with a valid running
             // flight pose. Publish rotor wash only from a seated running craft.

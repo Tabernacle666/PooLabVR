@@ -58,7 +58,7 @@ class BetaVehicleManager {
         virtual void Lights(SceneLight&)const=0;
         virtual void Publish(std::vector<SceneNode>&)=0;
         virtual void TrackingChanged(TrackingEvent)=0;
-        virtual void UpdateAudio(bool,const Pose*)=0;
+        virtual void UpdateAudio(bool,const Pose*,XMFLOAT3)=0;
         virtual VehicleLab::BigRedTelemetry BigRedState()const{return {};}
     };
     static SceneData Load(const wchar_t* env){
@@ -170,14 +170,44 @@ class BetaVehicleManager {
             if constexpr(requires{session_.Telemetry();})return session_.Telemetry();
             else return {};
         }
-        void UpdateAudio(bool enabled,const Pose* listener)override{
+        VehicleLab::VehicleAcousticFrame Acoustics(const Pose* listener,XMFLOAT3 weather) const {
+            if(!listener)return {};
+            const auto basis=Matrix(*listener);
+            const auto right=TransformDirection({1,0,0},basis);
+            const auto front=TransformDirection({0,0,1},basis);
+            const auto delta=Sub(session_.AcousticOrigin(),listener->p);
+            const float distance=std::max(.12f,Length(delta));
+            VehicleLab::VehicleAcousticFrame a{distance,Dot(delta,right)/distance,Dot(delta,front)/distance};
+            if(!session_.Seated())return a;
+            const auto forward=session_.AcousticForward();
+            const float speed=session_.Telemetry().speed;
+            const XMFLOAT3 incoming{forward.x*speed-weather.x,-weather.y,forward.z*speed-weather.z};
+            const float airSpeed=Length(incoming);
+            if(airSpeed<.01f)return a;
+            const float along=std::clamp(Dot(incoming,forward)/airSpeed,-1.f,1.f);
+            const auto profile=Session::AirProfile();
+            const float transmission=std::lerp(profile.sideTransmission,
+                along>=0.f?profile.frontTransmission:profile.rearTransmission,std::abs(along));
+            const float localSpeed=airSpeed*transmission;
+            const float pressure=.5f*1.225f*localSpeed*localSpeed;
+            const float headSide=std::clamp(Dot(incoming,right)/airSpeed,-1.f,1.f);
+            const float headFront=std::clamp(Dot(incoming,front)/airSpeed,-1.f,1.f);
+            // Windward ear versus lee-side wake; head yaw changes spectral energy,
+            // not merely stereo panning. Body drag drives broad buffeting.
+            const float face=.72f+.28f*std::abs(headFront);
+            a.earPressureL=pressure*face*(.76f-.24f*headSide);
+            a.earPressureR=pressure*face*(.76f+.24f*headSide);
+            a.bodyDragN=pressure*profile.riderDragAreaM2;
+            return a;
+        }
+        void UpdateAudio(bool enabled,const Pose* listener,XMFLOAT3 weather)override{
             if(enabled&&session_.Running()){
                 if(!audio_)audio_=std::make_unique<VehicleLab::VehicleEngineAudio>(Session::SoundModel);
                 if constexpr(std::is_same_v<Session,VehicleLab::BigRedSession>){
                     auto engine=session_.EngineSound();
                     if(session_.TiresSolo())engine.gain=0.f;
-                    audio_->Update(engine,session_.TireSound(listener,[&](XMFLOAT3 at){return building_.AudioSurface(at);}));
-                }else audio_->Update(session_.EngineSound());
+                    audio_->Update(engine,session_.TireSound(listener,[&](XMFLOAT3 at){return building_.AudioSurface(at);}),Acoustics(listener,weather));
+                }else audio_->Update(session_.EngineSound(),{},Acoustics(listener,weather));
             }else if(!session_.Running())audio_.reset();
             else if(audio_)audio_->Update({});
         }
@@ -286,7 +316,7 @@ public:
         return owns;
     }
     void TrackingChanged(TrackingEvent e){for(const auto& slot:slots_)slot->TrackingChanged(e);}
-    void UpdateAudio(bool enabled,const Pose* listener=nullptr){for(const auto& slot:slots_)slot->UpdateAudio(enabled,listener);}
+    void UpdateAudio(bool enabled,const Pose* listener=nullptr,XMFLOAT3 weather={}){for(const auto& slot:slots_)slot->UpdateAudio(enabled,listener,weather);}
     RenderContributions Bind(RenderContributions base){
         base_=base;base.context=this;
         base.appendContext=[](void* p,RenderScene& render,const FrameInput& frame,double time){

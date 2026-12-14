@@ -1,5 +1,6 @@
 #pragma once
 #include "VehicleEngineDsp.h"
+#include "VehicleAcousticDsp.h"
 #include "VehicleTireDsp.h"
 #include "ATC250ES85Rig.h"
 #include "VehicleBigRedDynamics.h"
@@ -353,6 +354,10 @@ public:
     bool Seated() const {return rider_.Seated();}
     bool Running() const {return vehicle_.engineRunning;}
     bool HandLampActive() const {return handLamp_;}
+    // Initial acoustic geometry in vehicle metres; calibrate against the rig.
+    XMFLOAT3 AcousticOrigin() const {return TransformPoint({0.f,.62f,.03f},Contact().Rotation(float(vehicle_.yaw))*XMMatrixTranslation(float(vehicle_.x),Contact().height,float(vehicle_.z)));}
+    XMFLOAT3 AcousticForward() const {return {float(std::sin(vehicle_.yaw)),0.f,float(std::cos(vehicle_.yaw))};}
+    static constexpr VehicleAirProfile AirProfile(){return {.92f,1.f,.96f,.58f};}
     XMFLOAT3 SeatPosition() const {return TransformPoint({0.f,1.32f,-.26f},Contact().Rotation(float(vehicle_.yaw))*XMMatrixTranslation(float(vehicle_.x),Contact().height,float(vehicle_.z)));}
     void IdleInteraction(const FrameInput& frame){
         const auto& a=StandardVrActions();

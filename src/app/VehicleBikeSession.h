@@ -1,5 +1,6 @@
 #pragma once
 #include "VehicleEngineDsp.h"
+#include "VehicleAcousticDsp.h"
 #include "Assets.h"
 #include "VehicleInteraction.h"
 #include <optional>
@@ -338,6 +339,9 @@ public:
     bool HandLampActive()const{return false;}
     void ToggleHandLamp(){}
     void UpdateHandLamp(const PoseActionState&,FXMMATRIX){}
+    XMFLOAT3 AcousticOrigin()const{return TransformPoint({0.f,.65f,.04f},Root());}
+    XMFLOAT3 AcousticForward()const{return {float(std::sin(bike_.yaw)),0.f,float(std::cos(bike_.yaw))};}
+    static constexpr VehicleAirProfile AirProfile(){return {.98f,1.f,1.f,.53f};}
     XMFLOAT3 SeatPosition()const{return TransformPoint({0.f,1.51f,-.24f},Root());}
     void IdleInteraction(const FrameInput& frame){const auto& a=StandardVrActions();rider_.Update(frame.focused,false,frame.Analog(a.grab,0),frame.Analog(a.grab,1),false,frame.targetDisplayTime);previousTime_=0;TickParkedAudio(frame);}
     void BindTuning(const BigRedTuning& t){bike_.settings=&t;}
