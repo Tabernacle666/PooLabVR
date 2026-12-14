@@ -541,7 +541,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
                 ++trackingRevision_;
             }
             if(raw){
-                solarPassage_.SetTrackingToFrame(XMLoadFloat4x4(&trackingToWorld),*raw);
+                solarPassage_.SetTrackingToFrame(XMLoadFloat4x4(&trackingToWorld),*raw,input.trackingResidual);
                 input.solarTime=SolarElapsed(input.targetDisplayTime,solarOrigin_);
                 solarPassage_.Publish(*raw,input,trackingToWorld);
                 lastSolarRaw_=*raw;lastSolarTime_=input.solarTime;

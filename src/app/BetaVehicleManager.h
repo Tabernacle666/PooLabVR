@@ -85,6 +85,8 @@ class BetaVehicleManager {
               [](const void* p,XMFLOAT3 pos){return static_cast<const BuildingCampus*>(p)->GroundHeight(pos);}),
               identity_(identity){
             if constexpr(requires{session_.BindTuning(tuning);})session_.BindTuning(tuning);
+            if constexpr(requires{session_.BindSurface(building.Territory().Body(),building.LodExtent().w);})
+                session_.BindSurface(building.Territory().Body(),building.LodExtent().w);
             session_.Relocate(site.x,site.z);session_.Start();
             if constexpr(requires{session_.EnableNightTestLighting();})if(night)session_.EnableNightTestLighting();
             world_.resize(source_.nodes.size());
@@ -261,8 +263,10 @@ public:
         bool owns=false;
         if(target){
             const bool was=target->Mounted(),seated=target->Seated();
-            FrameInput vehicleFrame=frame;out=walking;
+            FrameInput vehicleFrame=frame;vehicleFrame.trackingResidual={};out=walking;
             target->Tick(vehicleFrame,raw,out,was?nullptr:&walking);
+            if(target->Seated()||(was&&seated&&!target->Mounted()))
+                frame.trackingResidual=vehicleFrame.trackingResidual;
             if(target->Mounted()){
                 if(!was)boardFrom_=walking;
                 rider_=target;owns=true;

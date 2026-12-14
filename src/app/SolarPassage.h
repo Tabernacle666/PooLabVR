@@ -49,8 +49,11 @@ public:
     bool Inside()const noexcept{return true;}
     uint32_t Sphere()const noexcept{return 0u;}
     float UnitsPerMeter()const noexcept{return 1.f;}
-    void SetTrackingToFrame(FXMMATRIX tracking,const Pose& raw) noexcept {
-        SetRotation(tracking);SetLocalHead(TransformPoint(raw.p,tracking));
+    void SetTrackingToFrame(FXMMATRIX tracking,const Pose& raw,WorldPoint residual={}) noexcept {
+        SetRotation(tracking);
+        const auto row=tracking.r[3];
+        head_=WorldPoint{XMVectorGetX(row),XMVectorGetY(row),XMVectorGetZ(row)}+
+            residual+Position(TransformDirection(raw.p,tracking));
     }
     void Start(const Pose& spawn,const Pose& raw,double)noexcept{
         SetLocalHead(spawn.p);SetRotation(XMMatrixRotationY(Yaw(spawn)-Yaw(raw)));
