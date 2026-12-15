@@ -817,7 +817,12 @@ public:
             std::abs(relative.x)<.30f+reachExtra&&relative.y>-.52f-reachExtra&&relative.y<.04f;
         const auto grabPoint=TransformPoint({format_.GripX(),0,0},Matrix(pose_));
         const bool wasReading=gesture_.reading;
-        const bool grabbed=gesture_.EvaluateGrip(frame.Analog(a.grab,0),Length(Sub(left.pose.p,grabPoint))<.145f,read);
+        // Use the holding hand's distance to the head, not the distance
+        // to the outer edge of a large book. Keep the reach independent
+        // of the selected paper format.
+        const bool armExtended=Length(Sub(left.pose.p,frame.head.p))>.72f;
+        const bool grabbed=gesture_.EvaluateGrip(frame.Analog(a.grab,0),
+            Length(Sub(left.pose.p,grabPoint))<.145f,read,armExtended);
         if(grabbed){
             pose_=FaceReader(pose_,frame.head);
             XMStoreFloat4x4(&gripOffset_,Matrix(pose_)*XMMatrixInverse(nullptr,Matrix(left.pose)));

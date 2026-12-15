@@ -11,7 +11,7 @@ struct BookGesture {
     int spread{},direction{};
     float opening{},progress{},curl{},lift{};
 
-    bool EvaluateGrip(float grip,bool nearBook,bool inReadingZone) {
+    bool EvaluateGrip(float grip,bool nearBook,bool inReadingZone,bool armExtended=false) {
         const bool canGrab=gripReady;
         if(grip<=.12f)gripReady=true;
         if(grip>=.72f)gripReady=false;
@@ -21,9 +21,21 @@ struct BookGesture {
             return true;
         }
         if(!reading&&inReadingZone&&grip<.96f)reading=true;
-        opening=reading?1.f-grip:0.f;
-        if(reading&&!inReadingZone&&grip>=.96f){reading=false;opening=0.f;}
-        if(!reading&&grip<=.12f){held=false;pageReady=false;}
+        if(grip>=.96f){
+            opening=0.f;
+            if(!inReadingZone)reading=false;
+        }else if(reading){
+            opening=1.f-grip;
+        }else opening=0.f;
+        // A loose reading grip cannot support the open book at full reach.
+        // A closed book remains in the hand until the grip is released.
+        if(reading&&opening>0.f&&armExtended){
+            if(direction&&progress>=.5f)spread=targetSpread_;
+            ClearTurn();
+            held=false;reading=false;opening=1.f;gripReady=false;
+            return false;
+        }
+        if(!reading&&grip<=.12f){held=false;opening=0.f;ClearTurn();}
         return false;
     }
 
