@@ -11,6 +11,38 @@ struct SoilWheelResult {
     Tangent2 forceN{}; // tangent-frame force on the wheel, not on the soil
     double mudLoadN{}, sinkageM{}, plasticVolumeM3{}, bearingVolumeM3{};
 };
+// Reduced passive earth pressure on the projected lug faces. The basal
+// shear response already exists: only the excess face strength is new.
+// A face may hold elastically, or yield and sweep a volume from the bank.
+struct LugFaceResult {double forceN{},plasticM{},faceAreaM2{};};
+inline LugFaceResult StepLugFace(const SoilMaterial& m,const SoilHistory& h,
+    double cohesionPa,double frictionTan,double baseShearPa,double pressurePa,
+    double areaM2,double depthM,double pitchM,double slope,double contactForeM,
+    double driveSlipMps,double dt,double& elasticM){
+    if(depthM<=0.||pitchM<=0.||areaM2<=0.||dt<=0.||
+       slope*contactForeM<=0.||slope==0.){
+        elasticM=0.;return {};
+    }
+    const double direction=std::copysign(1.,slope);
+    const double engagement=std::abs(slope)/std::hypot(1.,slope);
+    const double faceArea=areaM2*std::min(1.,depthM/pitchM)*engagement;
+    const double kp=std::pow(std::hypot(1.,frictionTan)+frictionTan,2.);
+    const double effectivePressure=pressurePa*(1.-std::clamp(h.excessPressureRatio,0.,1.));
+    const double passive=kp*effectivePressure+2.*cohesionPa*std::sqrt(kp);
+    const double capacity=faceArea*std::max(0.,passive-baseShearPa);
+    // A lug cannot store metres of elastic travel in a 2 cm tooth.
+    // Its available engagement depth also bounds elastic displacement.
+    const double stiffness=std::max(faceArea*m.shearStiffnessPaPerM,capacity/depthM);
+    if(stiffness<=0.||capacity<=0.){elasticM=0.;return {};}
+    // The loaded uphill face only resists rotation into that face. When the
+    // direction reverses its elastic load is released, not carried to the
+    // opposite wall of the rut.
+    if(elasticM*direction<0.)elasticM=0.;
+    const double trial=std::max(0.,elasticM*direction+driveSlipMps*direction*dt);
+    const double held=std::min(trial,capacity/stiffness);
+    elasticM=direction*held;
+    return {direction*stiffness*held,trial-held,faceArea};
+}
 
 // A wheel footprint is sampled in its own forward/lateral frame. Cell loads
 // sum to the supplied wheel load; mixed firm/mud support leaves the remaining
@@ -19,7 +51,8 @@ struct SoilWheelResult {
 inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& material,
     SoilWheelState& wheel, Tangent2 center, double headingRad,
     double lengthM, double widthM, double mobilizedDepthM, double normalN,
-    Tangent2 centerVelocityMps, double peripheralSpeedMps, double dt, SoilMobility* mobility=nullptr,const TreadFrame* tread=nullptr) {
+    Tangent2 centerVelocityMps, double peripheralSpeedMps, double dt, SoilMobility* mobility=nullptr,const TreadFrame* tread=nullptr,
+    double supportSlope=0.) {
     if (lengthM <= 0. || widthM <= 0. || normalN <= 0. || dt <= 0.) {
         wheel.contacts.clear(); return {};
     }
@@ -38,6 +71,7 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
                          center.y+forward.y*u+side.y*v})]+=sampleArea;
     }
     const double pressure=normalN/(lengthM*widthM);
+    const double driveSlip=peripheralSpeedMps-centerVelocityMps.x*forward.x-centerVelocityMps.y*forward.y;
     SoilWheelResult result{};
     std::map<SoilCellKey,SoilContactState> current;
     std::vector<SoilTransfer> moves,bearingMoves;
@@ -51,16 +85,46 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
         if(previous!=wheel.contacts.end())state=previous->second;
         const double load=pressure*area;
         const auto response=patch.Contact(material,key,state,load,area,slip,dt);
+        // Use the actual loaded bank, not an arbitrary forward impulse.
+        // Projected lug area comes from pitch/depth already in the tire rig.
+        LugFaceResult lug{};
+        const Tangent2 source{(double(key.x)+.5)*cellM,(double(key.y)+.5)*cellM};
+        const double bankSign=std::copysign(1.,supportSlope);
+        const auto behind=patch.Key({source.x-bankSign*forward.x*cellM,
+                                    source.y-bankSign*forward.y*cellM});
+        const bool onBank=tread&&supportSlope*tread->contactFore>0.&&
+            supportSlope*((source.x-tread->hub.x)*forward.x+(source.y-tread->hub.y)*forward.y)>0.&&
+            patch.SurfaceDelta(key)>patch.SurfaceDelta(behind);
+        if(onBank){
+            const auto c=patch.Read(key);
+            const auto mat=MaterialForHistory(material,c.history);
+            const double intact=std::exp(-c.history.plasticTravelM/mat.remouldingLengthM);
+            const auto root=RootRecipe(c.cover);
+            const bool rooted=patch.RootSupports(c);
+            const double cohesion=rooted?root.cohesionPa:std::lerp(mat.residualCohesionPa,mat.peakCohesionPa,intact);
+            const double friction=rooted?root.frictionTan:std::lerp(mat.residualFrictionTan,mat.peakFrictionTan,intact);
+            lug=StepLugFace(mat,c.history,cohesion,friction,response.shearStrengthPa,pressure,area,
+                tread->depth,tread->pitch,supportSlope,tread->contactFore,driveSlip,dt,state.lugElasticM);
+            if(rooted&&lug.plasticM>0.)
+                patch.WorkRootFace(key,std::abs(lug.forceN)*lug.plasticM/area);
+        }else state.lugElasticM=0.;
         const auto after=patch.Read(key);
         const double movable=after.rooted?after.overburdenM:after.thicknessM;
         result.mudLoadN+=load;
         result.forceN.x+=response.wheelForceN.x;
         result.forceN.y+=response.wheelForceN.y;
+        result.forceN.x+=forward.x*lug.forceN;
+        result.forceN.y+=forward.y*lug.forceN;
+        // Yielded lug faces cut the supporting bank. Move that real volume
+        // into the existing tread/side-flow path, not the floor of the rut.
+        // If the basal shear also yields here, only the larger swept volume
+        // is used below: these are overlapping portions of the same soil.
+        const double faceCut=std::min(movable,lug.faceAreaM2*lug.plasticM/(cellM*cellM));
         // Bearing is a separate normal-load mechanism. Incompressible wet
         // earth moves sideways under the tire until the pressure-supported
         // indentation is reached. Only previous load-set displacement
         // supports it; an eroded hole by itself is not consolidated soil.
-        if(response.rootedSupport){weightedSinkage+=response.sinkageM*load;continue;}
+        if(response.rootedSupport&&after.rooted){weightedSinkage+=response.sinkageM*load;continue;}
         const double indentation=soil.bearingSetM;
         const double remaining=std::max(0.,response.sinkageM-indentation);
         const double rate=std::sqrt(9.81*remaining);
@@ -82,16 +146,17 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
         // Report only the remaining penetration below the modified ground;
         // the existing depression is already in the chassis ground height.
         weightedSinkage+=remaining*load;
-        if(response.plasticSlipM<=0.)continue;
+        if(response.plasticSlipM<=0.&&faceCut<=0.)continue;
         // A reduced swept-volume estimate: depth times transverse contact
         // width times plastic slip. Move it in the direction of shear exerted
         // by the tread, beyond the loaded footprint; never create volume.
         const double mag=std::hypot(response.wheelForceN.x,response.wheelForceN.y);
-        if(mag<=0.)continue;
-        const Tangent2 dir{-response.wheelForceN.x/mag,-response.wheelForceN.y/mag};
+        if(mag<=0.&&faceCut<=0.)continue;
+        const double sign=std::copysign(1.,supportSlope);
+        const Tangent2 dir=mag>0.?Tangent2{-response.wheelForceN.x/mag,-response.wheelForceN.y/mag}:
+            Tangent2{-forward.x*sign,-forward.y*sign};
         const double reach=.5*(lengthM*std::abs(dir.x*forward.x+dir.y*forward.y)
                               +widthM*std::abs(dir.x*side.x+dir.y*side.y))+cellM;
-        const Tangent2 source{(double(key.x)+.5)*cellM,(double(key.y)+.5)*cellM};
         const double along=(source.x-center.x)*dir.x+(source.y-center.y)*dir.y;
         const Tangent2 target{source.x+dir.x*(reach-along),source.y+dir.y*(reach-along)};
         const SoilCellKey dest=patch.Key(target);
@@ -105,7 +170,22 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
         const double volume=response.plasticSlipM*std::min(response.sinkageM,
             std::max(0.,mobilizedDepthM))*transverseWidth*area/(lengthM*widthM);
         const double shearDepth=std::min(movable,volume/(cellM*cellM));
-        if(dest!=key && shearDepth>0.){
+        if(faceCut>shearDepth){
+            // The lip material escapes sideways along the tread. Split by
+            // lateral position, as for the existing normal bearing flow.
+            const double across=(source.x-center.x)*side.x+(source.y-center.y)*side.y;
+            const double right=std::clamp(.5+across/widthM,0.,1.);
+            for(double s:{-1.,1.}){
+                const double depth=faceCut*(s>0.?right:1.-right);
+                const double offset=s*(widthM*.5+cellM)-across;
+                const Tangent2 out{source.x+side.x*offset,source.y+side.y*offset};
+                const auto to=patch.Key(out);
+                if(to==key||depth<=0.)continue;
+                moves.push_back({key,to,depth});result.plasticVolumeM3+=depth*cellM*cellM;
+                exitSum.x+=out.x*depth;exitSum.y+=out.y*depth;
+                weightedStrength+=response.shearStrengthPa*depth;
+            }
+        }else if(dest!=key && shearDepth>0.){
             moves.push_back({key,dest,shearDepth});
             result.plasticVolumeM3+=shearDepth*cellM*cellM;
             exitSum.x+=target.x*shearDepth;exitSum.y+=target.y*shearDepth;

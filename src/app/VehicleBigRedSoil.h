@@ -247,7 +247,7 @@ public:
                 heave_+fore*pitch_+side*roll_+s.wheelRadiusM,wy,
                 f.heading,s.wheelRadiusM,f.width,s.treadShearDepthM,s.treadPitchM,treadPhase_[i],omega,support.contactForeM};
             auto r=Matter::StepSoilWheel(patch_,material_,wheel_[i],center,f.heading,
-                contactLength,f.width,s.treadShearDepthM,normalLoad,tangentVelocity,peripheral,dt,mobility_,&tread);
+                contactLength,f.width,s.treadShearDepthM,normalLoad,tangentVelocity,peripheral,dt,mobility_,&tread,support.longitudinalSlope);
             sinkageM[i]=r.sinkageM;normalLoadN[i]=normalLoad;
             shearVolumeM3[i]=r.plasticVolumeM3;bearingVolumeM3[i]=r.bearingVolumeM3;
             // On a mixed footprint, the uncovered part still has ordinary

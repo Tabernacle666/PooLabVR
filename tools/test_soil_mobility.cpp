@@ -3,6 +3,21 @@
 #include <iostream>
 using namespace OASIS::Matter;
 int main(){
+    // An optional finite reception domain absorbs exported matter. Other
+    // patches keep their original unbounded transport semantics.
+    {
+        SoilPatch bounded(.1,10,2.);
+        bounded.LimitTransportToHalo(2);
+        bounded.Deposit({12,5},{.1,{}});
+        assert(bounded.Edits().empty());
+        bounded.Transfer({{{9,5},{12,5},.1}});
+        assert(std::abs(bounded.EditedVolumeDelta()+.001)<1.e-12);
+        assert(!bounded.ContainsEditedOrInitial({12,5}));
+        SoilMobility mobile(bounded,ForgivingMud);
+        mobile.Move({{{8,5},{12,5},.1}},{1.3,.55},{4.,0.},4.,1500.);
+        assert(mobile.Parcels().empty());
+        assert(!bounded.ContainsEditedOrInitial({12,5}));
+    }
     SoilMaterial m{6000.,800.,.40,.12,450000.,90000.,1.,120000.,.13};
     SoilPatch patch(.1,1000,2.);SoilMobility mobility(patch,m);
     assert(mobility.ActiveCells()==0);

@@ -52,7 +52,10 @@ inline SoilHistory MixSoilHistory(SoilHistory a,double va,SoilHistory b,double v
 }
 // Transient elastic displacement of a contact with this material element.
 // The caller must reset it when the element leaves the contact patch.
-struct SoilContactState { Tangent2 elasticM{}; };
+struct SoilContactState {
+    Tangent2 elasticM{};
+    double lugElasticM{}; // signed longitudinal deflection of engaged tread face
+};
 struct SoilBearing {
     double contactLengthM{},pressurePa{},sinkageM{};
 };

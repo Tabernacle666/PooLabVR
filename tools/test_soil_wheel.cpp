@@ -4,6 +4,23 @@
 #include <iostream>
 using namespace OASIS::Matter;
 int main(){
+    // A loaded uphill lug develops force in either drive direction, yields
+    // at finite capacity, and produces no bonus on a flat surface.
+    {
+        const auto m=ForgivingMud;
+        const SoilHistory h{};
+        double e=0.;
+        auto flat=StepLugFace(m,h,2400.,.58,18000.,40000.,.05,.02,.10,0.,0.,1.,.1,e);
+        assert(flat.forceN==0.&&flat.plasticM==0.);
+        auto f=StepLugFace(m,h,2400.,.58,18000.,40000.,.05,.02,.10,1.,.2,2.,.1,e);
+        assert(f.forceN>0.&&f.plasticM>0.&&f.faceAreaM2>0.);
+        e=0.;
+        auto r=StepLugFace(m,h,2400.,.58,18000.,40000.,.05,.02,.10,-1.,-.2,-2.,.1,e);
+        assert(std::abs(f.forceN+r.forceN)<1.e-9&&std::abs(f.plasticM-r.plasticM)<1.e-9);
+        e=0.;
+        auto wrong=StepLugFace(m,h,2400.,.58,18000.,40000.,.05,.02,.10,1.,.2,-2.,.1,e);
+        assert(wrong.forceN==0.&&wrong.plasticM==0.);
+    }
     const SoilMaterial mud{4500.,800.,.35,.12,300000.,90000.,1.,120000.,.1};
     SoilPatch gentle(.1,100,2.), harsh(.1,100,2.);
     SoilWheelState a{}, b{};

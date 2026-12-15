@@ -53,9 +53,9 @@ class NativeMudTerrain {
         std::vector<uint8_t> cover;
     };
     std::map<Key,Page> pages_;
-    std::set<Key> dirty_,outside_;
+    std::set<Key> dirty_;
     std::vector<Pending> pending_;
-    bool reportedOutside_{},reportedPressure_{};
+    bool reportedPressure_{};
 
     // Shared solid clod mesh. Its nominal radius is one; each
     // instance scale follows the volume of the actual moving parcel.
@@ -346,14 +346,18 @@ class NativeMudTerrain {
     }
 public:
     // Explicit test coverage plus one ordinary-ground page around its edges.
-    // This is not the size of the material map, which has no such boundary.
+    // During this reception, the outer edge is also the absorbing matter boundary.
     static constexpr uint32_t GeometryPages=(ShortPages+2*Halo)*(LongPages+2*Halo);
     NativeMudTerrain(float centerX,float centerZ,float datum,bool longX,bool reverse=false)
         :xPages_(longX?LongPages:ShortPages),zPages_(longX?ShortPages:LongPages),
          longX_(longX),reverse_(reverse),
          patch_(Cell,xPages_*Cells,Matter::ReceptionDepthM,zPages_*Cells),
          x_(centerX-float(xPages_*PageM*.5)),z_(centerZ-float(zPages_*PageM*.5)),y_(datum),
-         drive_(patch_,Recipe,x_,z_,y_){patch_.ConfigureReceptionCover(longX,reverse);drive_.BindMobility(mobility_);}
+         drive_(patch_,Recipe,x_,z_,y_){
+            patch_.ConfigureReceptionCover(longX,reverse);
+            patch_.LimitTransportToHalo(Halo*Cells);
+            drive_.BindMobility(mobility_);
+         }
     NativeMudTerrain(const NativeMudTerrain&)=delete;
     NativeMudTerrain& operator=(const NativeMudTerrain&)=delete;
     BuildingFootprint Bounds()const{
@@ -448,11 +452,6 @@ public:
         };
         for(const auto k:surface_.AffectedPages(patch_.TakeSurfaceChanges(),2)){
             if(pages_.contains(k))dirty_.insert(k);
-            else outside_.insert(k);
-        }
-        if(!outside_.empty()&&!reportedOutside_){
-            DiagnosticLine("capacites_mud publication needs terrain extension beyond test site; matter retained\r\n");
-            reportedOutside_=true;
         }
         // Publish a ready group atomically; old routes remain valid until then.
         if(!pending_.empty()){

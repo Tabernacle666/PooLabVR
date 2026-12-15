@@ -83,6 +83,9 @@ class SoilPatch {
     std::int64_t width_,height_;
     double initialDepthM_,timeS_{};
     bool reception_{},longX_{},reverse_{};
+    // Optional reception-domain boundary. General material patches remain
+    // unbounded; the current CAPACITES site is an open, absorbing boundary.
+    std::int64_t transportHalo_{-1};
     std::map<SoilCellKey, SoilColumn> edited_;
     std::set<SoilCellKey> surfaceChanges_;
     double InitialDepth(SoilCellKey k) const {
@@ -142,6 +145,11 @@ public:
         : cellM_(cellM), width_(width), height_(height>0?height:width), initialDepthM_(depthM) {}
     // Configure before mutation. The 10 sections are implicit, no dense allocation.
     void ConfigureReceptionCover(bool longX,bool reverse=false){reception_=true;longX_=longX;reverse_=reverse;}
+    void LimitTransportToHalo(std::int64_t cells){transportHalo_=std::max<std::int64_t>(0,cells);}
+    bool InMatterDomain(SoilCellKey k)const noexcept{
+        return transportHalo_<0||(k.x>=-transportHalo_&&k.y>=-transportHalo_&&
+            k.x<width_+transportHalo_&&k.y<height_+transportHalo_);
+    }
     SoilCover VisibleCover(SoilCellKey k)const{
         const auto c=Read(k);return RootSupports(c)?c.cover:SoilCover::Bare;
     }
@@ -232,6 +240,15 @@ public:
         result.sinkageM = std::min(result.sinkageM, column.thicknessM);
         return result;
     }
+    // A crampon face can do additional fracture work on an attached mat.
+    // Do not remove roots by fiat: use their existing areal fracture energy.
+    bool WorkRootFace(SoilCellKey key,double workJm2){
+        if(workJm2<=0.||!RootSupports(Read(key)))return false;
+        auto& c=Edit(key);
+        c.coverWorkJm2+=workJm2;
+        if(c.coverWorkJm2<RootRecipe(c.cover).fractureJm2)return false;
+        c.rooted=false;surfaceChanges_.insert(key);return true;
+    }
     // Extract and deposit use the same bulk density as Transfer. Airborne
     // parcels carry their own volume and plastic history between these calls.
     SoilColumn Extract(SoilCellKey k,double depthM) {
@@ -241,7 +258,7 @@ public:
         auto& c=Edit(k);auto parcel=RemoveFrom(c,depth);surfaceChanges_.insert(k);return parcel;
     }
     void Deposit(SoilCellKey k,SoilColumn parcel) {
-        if(parcel.thicknessM<=0.)return;
+        if(parcel.thicknessM<=0.||!InMatterDomain(k))return;
         auto& c=Edit(k);DrainSoilHistory(parcel.history,timeS_);AddTo(c,parcel);surfaceChanges_.insert(k);
     }
     // A transaction samples the pre-transfer columns. Competing contacts share
@@ -250,17 +267,20 @@ public:
     void Transfer(const std::vector<SoilTransfer>& moves) {
         std::map<SoilCellKey, double> requested;
         for (const auto& m : moves)
-            if (m.from != m.to && m.depthM > 0.) requested[m.from] += m.depthM;
+            if (m.from != m.to && m.depthM > 0.&&InMatterDomain(m.from)) requested[m.from] += m.depthM;
         struct Change { double outgoing{}, bearingOutgoing{}, incoming{}; SoilHistory incomingHistory{}; };
         std::map<SoilCellKey, Change> changes;
         for (const auto& m : moves) {
-            if (m.from == m.to || m.depthM <= 0.) continue;
+            if (m.from == m.to || m.depthM <= 0.||!InMatterDomain(m.from)) continue;
             auto source = Read(m.from);
             const double movable=source.rooted?source.overburdenM:source.thicknessM;
             const double depth = m.depthM * std::min(1., movable / requested.at(m.from));
             if (depth <= 0.) continue;
             auto& from=changes[m.from];from.outgoing+=depth;
             if(m.bearing)from.bearingOutgoing+=depth;
+            // Material leaving the reception site is deliberately not
+            // admitted to the legacy terrain, even through lateral flow.
+            if(!InMatterDomain(m.to))continue;
             auto& dest=changes[m.to];
             // All competing transfers receive the same composition from the
             // complete top-first outgoing slice of the original column.

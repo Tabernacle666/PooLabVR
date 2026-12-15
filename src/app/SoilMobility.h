@@ -73,10 +73,13 @@ class SoilMobility {
     const void* impactContext_{};
     MudImpactQuery impactQuery_{};
     std::uint64_t impactCount_{},fractureCount_{};
+    bool InDomain(Tangent2 p)const{return patch_.InMatterDomain(patch_.Key(p));}
     void Activate(SoilCellKey k) {
-        active_.insert(k);
-        for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x)
-            active_.insert({k.x+x,k.y+y});
+        if(!patch_.InMatterDomain(k))return;
+        for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){
+            const SoilCellKey n{k.x+x,k.y+y};
+            if(patch_.InMatterDomain(n))active_.insert(n);
+        }
     }
     void DepositParcel(const MudParcel& p){
         const double r=p.Radius(),cell=patch_.CellSize(),area=cell*cell;
@@ -145,6 +148,8 @@ public:
             const double a=f.phase+p.pocket*f.Arc(),sn=std::sin(a),cs=std::cos(a);
             const double r=f.radius+p.Radius();
             p.p={f.hub.x-forward.x*r*sn,f.hub.y-forward.y*r*sn};
+            // A loaded tread pocket also leaves the experimental domain.
+            if(!InDomain(p.p)){it=parcels_.erase(it);continue;}
             p.height=f.height-r*cs;
             p.velocity={f.velocity.x-forward.x*r*f.omega*cs,f.velocity.y-forward.y*r*f.omega*cs};
             p.vertical=f.vertical+r*f.omega*sn;
@@ -171,7 +176,8 @@ public:
         const double cell=patch_.CellSize(),area=cell*cell;
         const double pressure=.5*density_*slipSpeed*slipSpeed;
         const double airborne=pressure/(pressure+std::max(1.,strengthPa));
-        const double launchHeight=surface_.Height(exit);
+        const bool launchInside=InDomain(exit);
+        const double launchHeight=launchInside?surface_.Height(exit):0.;
         double volume=0.;SoilHistory history{};
         for(const auto& m:moves){
             const auto lifted=patch_.Extract(m.from,m.depthM*airborne);
@@ -183,7 +189,7 @@ public:
         grounded.reserve(moves.size());
         for(const auto& m:moves)grounded.push_back({m.from,m.to,m.depthM*(1.-airborne)});
         patch_.Transfer(grounded);
-        if(volume>0.) {
+        if(volume>0.&&launchInside) {
             MudParcel p{nextId_++,exit,velocity,launchHeight,.65*slipSpeed,volume,history};
             p.height+=p.Radius();parcels_.push_back(p);
         }
@@ -204,6 +210,7 @@ public:
         const auto advance=[&](MudParcel& p,double elapsed){
             bool landed=false;
             while(elapsed<dt){
+                if(!InDomain(p.p))return true;
                 const double radius=p.Radius();
                 const MudVec start{p.p.x,p.height,p.p.y},velocity{p.velocity.x,p.vertical,p.velocity.y};
                 const double remaining=dt-elapsed;
@@ -214,6 +221,7 @@ public:
                 const double step=std::min(remaining,2.*distance/(speed+std::sqrt(speed*speed+2.*gravity_*distance)));
                 if(step<=0.||elapsed+step==elapsed)break;
                 const MudVec end=start+velocity*step+MudVec{0.,-.5*gravity_*step*step,0.};
+                if(!InDomain({end.x,end.z}))return true;
                 const auto clearance=[&](double t){
                     const auto pos=start+(end-start)*t;
                     return pos.y-radius-surface_.Height({pos.x,pos.z});
@@ -290,9 +298,10 @@ public:
                     p.p={end.x,end.z};p.height=end.y;p.vertical-=gravity_*step;elapsed+=step;
                 }
             }
-            return landed;
+            return landed||!InDomain(p.p);
         };
         for(auto it=parcels_.begin();it!=parcels_.end();){
+            if(!InDomain(it->p)){it=parcels_.erase(it);continue;}
             if(it->wheel){++it;continue;}
             if(advance(*it,0.))it=parcels_.erase(it);else ++it;
         }
