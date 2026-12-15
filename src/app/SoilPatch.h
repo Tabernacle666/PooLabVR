@@ -220,7 +220,11 @@ class SoilPatch {
         c.thicknessM+=parcel.thicknessM;
     }
     SoilColumn& Edit(SoilCellKey k) {
-        auto& c=edited_.try_emplace(k, Initial(k)).first->second;
+        // try_emplace(k, Initial(k)) eagerly constructs the initial recipe
+        // even for an existing column. Construct it only on first mutation.
+        auto it=edited_.lower_bound(k);
+        if(it==edited_.end()||it->first!=k)it=edited_.emplace_hint(it,k,Initial(k));
+        auto& c=it->second;
         DrainSoilHistory(c.history,timeS_);DrainSoilHistory(c.looseHistory,timeS_);return c;
     }
     unsigned SurfaceKindOf(SoilCellKey key,const SoilColumn& c)const{
@@ -441,16 +445,25 @@ public:
     // the available volume; received soil cannot be excavated again in the
     // same transaction. Uniform bulk density is assumed for this first model.
     void Transfer(const std::vector<SoilTransfer>& moves) {
-        std::map<SoilCellKey, double> requested;
+        struct Source { double requested{},movable{}; SoilHistory sliceHistory{}; };
+        std::map<SoilCellKey, Source> sources;
         for (const auto& m : moves)
-            if (m.from != m.to && m.depthM > 0.&&InMatterDomain(m.from)) requested[m.from] += m.depthM;
+            if (m.from != m.to && m.depthM > 0.&&InMatterDomain(m.from)) sources[m.from].requested += m.depthM;
+        // All edges from a source sample the same pre-transaction column.
+        // Compute its drained history and extracted composition only once,
+        // keeping the original order of destination mixing below.
+        for(auto& [key,s]:sources){
+            auto source=Read(key);
+            s.movable=Movable(source);
+            if(s.movable>0.)
+                s.sliceHistory=RemoveFrom(source,std::min(s.movable,s.requested)).history;
+        }
         struct Change { double outgoing{}, bearingOutgoing{}, incoming{}; SoilHistory incomingHistory{}; };
         std::map<SoilCellKey, Change> changes;
         for (const auto& m : moves) {
             if (m.from == m.to || m.depthM <= 0.||!InMatterDomain(m.from)) continue;
-            auto source = Read(m.from);
-            const double movable=Movable(source);
-            const double depth = m.depthM * std::min(1., movable / requested.at(m.from));
+            const auto& s=sources.at(m.from);
+            const double depth = m.depthM * std::min(1., s.movable / s.requested);
             if (depth <= 0.) continue;
             auto& from=changes[m.from];from.outgoing+=depth;
             if(m.bearing)from.bearingOutgoing+=depth;
@@ -460,8 +473,7 @@ public:
             auto& dest=changes[m.to];
             // All competing transfers receive the same composition from the
             // complete top-first outgoing slice of the original column.
-            const auto slice=RemoveFrom(source,std::min(movable,requested.at(m.from)));
-            dest.incomingHistory=MixSoilHistory(dest.incomingHistory,dest.incoming,slice.history,depth);
+            dest.incomingHistory=MixSoilHistory(dest.incomingHistory,dest.incoming,s.sliceHistory,depth);
             dest.incoming+=depth;
         }
         for (const auto& [key,d] : changes) {

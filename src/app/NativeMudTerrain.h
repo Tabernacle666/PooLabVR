@@ -327,8 +327,17 @@ class NativeMudTerrain {
         // Include the one-vertex normal halo, so the comparison describes
         // the entire rendered payload including normals at page seams.
         std::vector<float> h((Grid+2)*(Grid+2));
+        // Each lattice vertex averages four columns. Gather the complete
+        // halo once, rather than doing four sparse-map lookups per vertex.
+        // Keep the same double addition order as SoilSurface::VertexHeight.
+        constexpr int Side=Grid+3;
+        std::array<double,Side*Side> delta{};
+        const auto at=[](int x,int z){return size_t(z+2)*Side+size_t(x+2);};
+        for(int z=-2;z<=Grid;++z)for(int x=-2;x<=Grid;++x)
+            delta[at(x,z)]=patch_.SurfaceDelta({k.x*Cells+x,k.y*Cells+z});
         for(int z=-1;z<=Grid;++z)for(int x=-1;x<=Grid;++x)
-            h[HeightIndex(x,z)]=float(surface_.GridHeight({k.x*Cells+x,k.y*Cells+z}));
+            h[HeightIndex(x,z)]=float(.25*(delta[at(x,z)]+delta[at(x-1,z)]
+                +delta[at(x,z-1)]+delta[at(x-1,z-1)]));
         return h;
     }
     std::vector<uint8_t> CoverSnapshot(Key k)const{

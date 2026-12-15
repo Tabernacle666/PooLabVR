@@ -49,8 +49,15 @@ public:
         std::set<SoilCellKey> pages;
         // Each column changes four vertices, which influence the surrounding
         // nine squares. Include neighbours across all publication seams.
-        for(const auto k:cells)for(int y=-halo;y<=halo;++y)for(int x=-halo;x<=halo;++x)
-            pages.insert({FloorDiv(k.x+x,side_),FloorDiv(k.y+y,side_)});
+        // The rectangular cell halo maps to a rectangular interval of
+        // page keys. Enumerate each distinct page once per source cell.
+        if(halo<0)return pages;
+        for(const auto k:cells){
+            const auto x0=FloorDiv(k.x-halo,side_),x1=FloorDiv(k.x+halo,side_);
+            const auto y0=FloorDiv(k.y-halo,side_),y1=FloorDiv(k.y+halo,side_);
+            for(auto y=y0;y<=y1;++y)for(auto x=x0;x<=x1;++x)
+                pages.insert({x,y});
+        }
         return pages;
     }
     std::vector<SoilSurfaceTriangle> Triangles(SoilCellKey page) const {

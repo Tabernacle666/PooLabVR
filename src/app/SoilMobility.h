@@ -405,10 +405,23 @@ public:
                 if(depth>0.&&source.thicknessM-depth<source.thicknessM)transfers.push_back({k,n,depth});
             }
         }
-        std::map<SoilCellKey,double> requested;
-        for(const auto& t:transfers)requested[t.from]+=t.depthM;
-        for(auto& t:transfers){const auto source=patch_.Read(t.from);
-            if(source.rooted||source.layered)t.depthM*=std::min(1.,SoilPatch::Movable(source)/requested.at(t.from));}
+        // Transfers were emitted consecutively for each source in work.
+        // Preserve the sum and scaling order, but read/drain each source
+        // only once instead of once per outgoing neighbour.
+        for(size_t first=0;first<transfers.size();){
+            size_t end=first+1;
+            double requested=transfers[first].depthM;
+            while(end<transfers.size()&&transfers[end].from==transfers[first].from){
+                requested+=transfers[end].depthM;
+                ++end;
+            }
+            const auto source=patch_.Read(transfers[first].from);
+            if(source.rooted||source.layered){
+                const double scale=std::min(1.,SoilPatch::Movable(source)/requested);
+                for(size_t i=first;i<end;++i)transfers[i].depthM*=scale;
+            }
+            first=end;
+        }
         patch_.Transfer(transfers);
         // Only committed material changes keep a frontier alive. A rejected
         // transfer, an exhausted layer, or a rounded-away no-op cannot
