@@ -2346,7 +2346,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     bool persistVehicles=persistForest;
     const auto parkingSave=profileFolder/"moteur"/"vehicle-poses.bin";
     // Fixed canonical records: campus Big Red, then OASIS shuttle.
-    constexpr uint32_t parkingVersion=1;
+    constexpr uint32_t parkingVersion=2;
     if(betaMode){
         // Keep the continental catalogue and donor defaults; freeplay restores
         // the normal user profile before baking the actual population.
@@ -2394,9 +2394,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 uint32_t version{};
                 VehicleLab::RoadPose atc{};
                 XMFLOAT4X4 ship{};
-                persistVehicles=reader.Pod(version)&&version==parkingVersion&&reader.Pod(atc)&&
-                    reader.Pod(ship)&&reader.Finish()&&ShuttlePilot::ValidParking(ship)&&vehicles->RestoreBigRed(atc);
-                if(persistVehicles)shuttle.RestoreParking(ship);
+                WorldPoint low{};
+                persistVehicles=reader.Pod(version)&&(version==1||version==parkingVersion)&&reader.Pod(atc)&&
+                    reader.Pod(ship)&&(version==1||reader.Pod(low))&&std::isfinite(low.Length())&&
+                    reader.Finish()&&ShuttlePilot::ValidParking(ship)&&vehicles->RestoreBigRed(atc);
+                if(persistVehicles)shuttle.RestoreParking(ship,low);
             }else if(ec)persistVehicles=false;
             if(!persistVehicles)DiagnosticLine("vehicle_poses=read_failed_original_preserved\r\n");
         }
@@ -3483,7 +3485,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const auto ship=shuttle.SavedRoot();
         DiskBake::Writer writer(parkingSave);
         if(!ShuttlePilot::ValidParking(ship)||!writer.Pod(parkingVersion)||!writer.Pod(vehicles->BigRedParking())||
-           !writer.Pod(ship)||!writer.Finish())DiagnosticLine("vehicle_poses=write_failed\r\n");
+           !writer.Pod(ship)||!writer.Pod(shuttle.RootLow())||!writer.Finish())DiagnosticLine("vehicle_poses=write_failed\r\n");
     }
     if(persistForest&&scene.forestPopulation){
         DiskBake::Writer writer(forestSave);

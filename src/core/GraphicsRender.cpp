@@ -471,7 +471,14 @@ float Halton(uint32_t index,uint32_t base){
             for(uint32_t i=0;i<f.dynamicCount;i++){const auto& object=f.objects[i];
                 if(i<f.snapshotCount&&(object.flags&AlphaBlendObject)&&prismCameraVisible(object.flags)&&
                    ((object.flags&OASIS_INSTANCE_FOREST_INSECTS)==0u||!betaSky||drawForestInsects))
-                    alpha(staticCount+i,object.mesh,object.positionRadius);
+                {
+                    auto center=object.positionRadius;
+                    if(object.flags&OASIS_INSTANCE_HULL_LOCAL){
+                        const auto origin=visualFrame.shuttleOrigin;
+                        center.x+=origin.x;center.y+=origin.y;center.z+=origin.z;
+                    }
+                    alpha(staticCount+i,object.mesh,center);
+                }
                 if(!sphereProxy&&!(object.flags&128u)&&!hasReflections&&object.material<surfaceData.size())
                     hasReflections=SurfaceMayReflect(surfaceData[object.material],reflectionProfile);
             }
@@ -802,6 +809,8 @@ float Halton(uint32_t index,uint32_t base){
         c.lightbeamOptics=visualFrame.lightbeamOptics;c.lightbeamAim=visualFrame.lightbeamAim;
         c.shuttleLampRange.z=visualFrame.shuttleAirImpurity;
         c.shuttleBeamTuning=visualFrame.shuttleBeamTuning;
+        const auto hullOrigin=visualFrame.shuttleOrigin;
+        c.shuttleOrigin={hullOrigin.x,hullOrigin.y,hullOrigin.z,0.f};
         // Road scatter follows the sky envelope. SEEK has powered projectors.
         c.shuttleLampRange.w=betaSky?(c.shuttleBeamTuning.w>0.f?1.f:
             (1.f-smooth(-.035f,.035f,elevation))*(1.f-.25f*moon)):0.f;

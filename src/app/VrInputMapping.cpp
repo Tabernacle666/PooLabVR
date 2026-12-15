@@ -162,13 +162,16 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
     const bool aboard=shuttle_&&shuttle_->Active();
     if(raw&&betaPostureEnabled_&&shuttle_&&(shuttleSeatTransition_||shuttleReturn_)){
         if(shuttleReturn_){
-            if(shuttleCancel_)solarPassage_.SetTrackingToFrame(XMLoadFloat4x4(&shuttleBoardFrom_),*raw);
-            else solarPassage_.Start(shuttle_->ExitPose(),*raw,input.solarTime);
+            if(shuttleCancel_)solarPassage_.SetTrackingToFrame(XMLoadFloat4x4(&shuttleBoardFrom_),*raw,shuttleBoardOrigin_);
+            else shuttle_->ExitTo(solarPassage_);
             shuttleReturn_=shuttleCancel_=false;
         }else if(aboard){
             const auto from=FromMatrix(XMLoadFloat4x4(&shuttleBoardFrom_));
-            const auto to=FromMatrix(shuttle_->SeatTracking(input.solarTime));
-            solarPassage_.SetTrackingToFrame(Matrix(Blend(from,to,shuttle_->SeatTravel())),*raw);
+            WorldPoint target{};
+            const auto to=FromMatrix(shuttle_->SeatTracking(input.solarTime,target));
+            const float t=shuttle_->SeatTravel();
+            const auto origin=shuttleBoardOrigin_+(target-shuttleBoardOrigin_)*t;
+            solarPassage_.SetTrackingToFrame(Matrix(Blend(from,to,t)),*raw,origin);
             shuttleSeatTransition_=!shuttle_->SeatReached();
         }
         solarPassage_.Publish(*raw,input,trackingToWorld);
@@ -527,7 +530,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         XMFLOAT4X4 before{};XMStoreFloat4x4(&before,walking);
         const bool candidate=raw&&anchored_&&!respawnGripLock_&&!vehicleInteractionBlocked_&&!climbing_.Active()&&
             (!orbit_||orbit_->Display().locked==OrbitControl::None);
-        const auto head=raw?TransformPoint(raw->p,walking):solarPassage_.LocalHead();
+        const auto head=raw?solarPassage_.TrackedHead(lastSolarRaw_,*raw):solarPassage_.WorldHead();
         const bool shuttleNear=candidate&&shuttle_&&shuttle_->NearSeat(head,std::max(0.,lastSolarTime_));
         const bool allow=candidate&&!shuttleNear;
         const bool wasMounted=vehicles_->Mounted();
@@ -571,7 +574,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         if(raw&&anchored_){
             const auto walking=solarPassage_.TrackingToFrame(lastSolarRaw_)*
                 XMMatrixTranslation(0.f,betaPostureOffset_,0.f);
-            const auto head=TransformPoint(raw->p,walking);
+            const auto head=solarPassage_.TrackedHead(lastSolarRaw_,*raw)+WorldPoint{0,betaPostureOffset_,0};
             const bool allow=buildingGravity_&&!respawnGripLock_&&!vehicleInteractionBlocked_&&!anchorPending_&&!initialPosePending_&&
                 (!orbit_||orbit_->Display().locked==OrbitControl::None)&&
                 (!shuttle_||!shuttle_->NearSeat(head,std::max(0.,lastSolarTime_)));
@@ -616,13 +619,15 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         const bool wasSeated=wasAboard&&shuttle_->SeatReached();
         const bool nearSeat=betaPostureEnabled_&&raw&&anchored_&&!respawnGripLock_&&
             (!orbit_||orbit_->Display().locked==OrbitControl::None)&&
-            shuttle_->NearSeat(TransformPoint(raw->p,solarPassage_.TrackingToFrame(lastSolarRaw_)),
+            shuttle_->NearSeat(solarPassage_.TrackedHead(lastSolarRaw_,*raw),
                                std::max(0.,lastSolarTime_));
         shuttle_->ReadInput(input,raw,controls,nearSeat);
         aboard=shuttle_->Active();
         if(betaPostureEnabled_&&aboard!=wasAboard){
             if(aboard){
                 XMStoreFloat4x4(&shuttleBoardFrom_,solarPassage_.TrackingToFrame(lastSolarRaw_));
+                shuttleBoardOrigin_=solarPassage_.TrackingOrigin(lastSolarRaw_);
+                shuttleBoardFrom_._41=shuttleBoardFrom_._42=shuttleBoardFrom_._43=0.f;
                 shuttleSeatTransition_=true;
             }else{
                 shuttleSeatTransition_=false;shuttleReturn_=true;shuttleCancel_=!wasSeated;

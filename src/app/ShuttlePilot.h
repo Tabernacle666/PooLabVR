@@ -82,10 +82,10 @@ public:
     bool UnifiedInteraction() const noexcept {return unifiedMode_;}
     bool SeatReached() const noexcept {return !unifiedMode_||interaction_.Seated();}
     float SeatTravel() const noexcept {return unifiedMode_?interaction_.Travel():1.f;}
-    bool NearSeat(XMFLOAT3 head,double time) const noexcept;
+    bool NearSeat(WorldPoint head,double time) const noexcept;
     XMMATRIX ParkedRoot(double time) const noexcept;
-    XMMATRIX SeatTracking(double time) const noexcept;
-    Pose ExitPose() const noexcept;
+    XMMATRIX SeatTracking(double time,WorldPoint& origin) const noexcept;
+    void ExitTo(SolarPassage&)const noexcept;
     void EnableNightTestLighting() noexcept {lightMode_=LightMode::Low;if(nightHeadlights_==0)nightHeadlights_=100;if(nightTrim_==0)nightTrim_=35;}
     // Vehicle electrical state is independent of the sky clock.
     bool LightingEnabled() const noexcept {
@@ -104,7 +104,10 @@ public:
     void SetParkingPosition(XMFLOAT3 position) noexcept { parkingOverride_=position; }
     XMFLOAT4X4 SavedRoot()const noexcept;
     static bool ValidParking(const XMFLOAT4X4&) noexcept;
-    void RestoreParking(const XMFLOAT4X4& root) noexcept {parkedRoot_=root;modelToWorld_=root;}
+    WorldPoint RootLow()const noexcept{return rootLow_;}
+    void RestoreParking(const XMFLOAT4X4& root,WorldPoint low) noexcept {
+        parkedRoot_=root;modelToWorld_=root;rootLow_=low;
+    }
     XMFLOAT3 ParkingPosition() const noexcept;
     Pose ParkingPose(double time) const noexcept;
     float DustTravel() const noexcept {return dustTravel_;}
@@ -123,6 +126,7 @@ private:
 
     std::optional<XMFLOAT3> parkingOverride_;
     std::optional<XMFLOAT4X4> parkedRoot_;
+    WorldPoint rootLow_{};
     VehicleInteraction interaction_;
     enum class LightMode : unsigned {Sneaking,Off,Low,High};
     bool unifiedMode_{},freeAttitude_{};

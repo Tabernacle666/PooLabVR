@@ -31,6 +31,12 @@ class SolarPassage {
 public:
     XMFLOAT3 LocalHead()const noexcept{return {float(head_.x),float(head_.y),float(head_.z)};}
     void SetLocalHead(XMFLOAT3 p)noexcept{head_=Position(p);}
+    WorldPoint TrackingOrigin(const Pose& raw)const noexcept{
+        return head_-Position(TransformDirection(raw.p,Rotation()));
+    }
+    WorldPoint TrackedHead(const Pose& previous,const Pose& raw)const noexcept{
+        return head_+Position(TransformDirection(Sub(raw.p,previous.p),Rotation()));
+    }
     WorldPoint WorldHead()const noexcept{return head_;}
     void SetWorldHead(WorldPoint p)noexcept{head_=p;}
     XMFLOAT3 RigUp()const noexcept{return TransformDirection({0.f,1.f,0.f},Rotation());}

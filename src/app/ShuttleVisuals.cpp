@@ -396,6 +396,15 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
             for(unsigned i=0;i<heat.size();++i)scene.lightbeamHeat[i/4]|=heat[i]<<((i%4)*8);
         }
     }
+    // Retain local translations through all cockpit hierarchy products.
+    // Only the visual hull uses this frame. Wake particles are world poses.
+    bool hullLocal=pilot.UnifiedInteraction();
+    auto hull=root;
+    if(hullLocal){
+        XMStoreFloat3(&scene.shuttleOrigin,root.r[3]);
+        const auto low=pilot.RootLow();
+        hull.r[3]=XMVectorSet(float(low.x),float(low.y),float(low.z),1.f);
+    }
     uint32_t id=FirstId;
     auto append=[&](RenderObject object,FXMMATRIX transform,bool crt=false,uint32_t page=0u,uint32_t stableId=Invalid){
         XMVECTOR scale,rotation,position;
@@ -405,6 +414,7 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
         XMStoreFloat4(&object.current.q,rotation);
         object.previous=object.current;
         object.flags|=SolarWorldVisual;
+        if(hullLocal)object.flags|=OASIS_INSTANCE_HULL_LOCAL;
         object.id=stableId==Invalid?id++:stableId;
         if(crt){
             object.flags|=ShuttleCrt|NoShadow;
@@ -417,13 +427,13 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
         for(const auto& part:z31Hull_){
             auto object=part.object;
             if(pilot.DashLightingEnabled()&&part.poweredMaterial!=Invalid)object.material=part.poweredMaterial;
-            append(object,root,false,0u,beta&&part.canopy?canopyId++:Invalid);
+            append(object,hull,false,0u,beta&&part.canopy?canopyId++:Invalid);
             if(beta&&part.canopy)++id; // retain following hull identities
         }
     }else{
         for(const auto module:ShuttleLayout::HullModules)
             for(auto object:modules_[module]){
-                append(object,root,false,0u,beta&&module==2u?canopyId++:Invalid);
+                append(object,hull,false,0u,beta&&module==2u?canopyId++:Invalid);
                 if(beta&&module==2u)++id;
             }
     }
@@ -433,7 +443,7 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
     bool mapVisible=false;
     for(uint32_t i=0;i<ShuttleLayout::Parts.size();++i){
         const auto& part=ShuttleLayout::Parts[i];
-        const auto parent=part.parent==ShuttleLayout::None?root:XMLoadFloat4x4(&transforms[part.parent]);
+        const auto parent=part.parent==ShuttleLayout::None?hull:XMLoadFloat4x4(&transforms[part.parent]);
         auto model=XMMatrixScaling(part.scale.x,part.scale.y,part.scale.z)*Matrix(part.local)*parent;
         if(occupied){
             using ShuttleLayout::Motion;
@@ -511,7 +521,7 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
         for(unsigned side=0;side<2;++side){
             const XMFLOAT3 local{roof.x,roof.y,side?roof.z:-roof.z};
             auto lamp=mapDot_;lamp.material=lampMaterial_;
-            append(lamp,XMMatrixScaling(1.f,.035f,.070f)*XMMatrixTranslation(local.x,local.y,local.z)*root,false,0u,FirstRoofLampId+side);
+            append(lamp,XMMatrixScaling(1.f,.035f,.070f)*XMMatrixTranslation(local.x,local.y,local.z)*hull,false,0u,FirstRoofLampId+side);
             SceneLight light{};light.id=0x75003100u+side;light.position=TransformPoint(Add(local,{.018f,0,0}),root);
             light.direction=pilot.LightbeamActive()?Unit(Sub(seekTarget,light.position)):Unit(TransformDirection({std::cos(XMConvertToRadians(roadElevation)),std::sin(XMConvertToRadians(roadElevation)),0.f},root));
             light.radius=pilot.LightbeamActive()?std::max(36.f,pilot.BeamFocus()*2.f):roadRange;
@@ -544,6 +554,7 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
         dot(pilot.Map().dots[0],.0021f,1u);
         dot(pilot.Map().craft,.0020f,2u);
     }
+    hullLocal=false;
     if(occupied&&input.insideSphere==Invalid){
         const auto velocity=pilot.LocalVelocity();
         const float speed=Length(velocity);

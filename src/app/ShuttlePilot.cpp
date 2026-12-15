@@ -924,6 +924,10 @@ void ShuttlePilot::Publish(FXMMATRIX trackingToWorld,const FrameInput& input) {
     // non-finite transform. Consumers must not see a partially published pose.
     if(!ValidShuttleRoot(root))return;
     XMStoreFloat4x4(&modelToWorld_,root);
+    const auto base=TransformPoint({0,0,0},trackingToWorld);
+    const auto offset=TransformDirection({modelToTracking_._41,modelToTracking_._42,modelToTracking_._43},trackingToWorld);
+    rootLow_=input.trackingResidual+WorldPoint{base.x,base.y,base.z}+
+        WorldPoint{offset.x,offset.y,offset.z}-WorldPoint{modelToWorld_._41,modelToWorld_._42,modelToWorld_._43};
     const auto model=RotationOnly(XMLoadFloat4x4(&modelToTracking_));
     const auto frame=trackingToWorld;
     const auto orientation=Matrix(FromMatrix(model*frame));
@@ -967,19 +971,28 @@ XMMATRIX ShuttlePilot::ParkedRoot(double time) const noexcept {
     return XMMatrixScaling(OasisSceneUnitsPerMeter,OasisSceneUnitsPerMeter,OasisSceneUnitsPerMeter)*
         XMMatrixRotationY(-XM_PIDIV2)*XMMatrixTranslation(p.x,p.y,p.z)*SolarBodyToCosmos(0u,SolarBody(0u,time));
 }
-bool ShuttlePilot::NearSeat(XMFLOAT3 head,double time) const noexcept {
-    const auto eye=TransformPoint(SeatEye(float(seat_)),ParkedRoot(time));
-    return Length(Sub(head,eye))<=VehicleInteraction::ApproachMeters;
+namespace {
+WorldPoint HullPoint(FXMMATRIX root,WorldPoint low,XMFLOAT3 local){
+    const auto p=TransformPoint({0,0,0},root);
+    const auto d=TransformDirection(local,root);
+    return WorldPoint{p.x,p.y,p.z}+low+WorldPoint{d.x,d.y,d.z};
 }
-XMMATRIX ShuttlePilot::SeatTracking(double time) const noexcept {
-    return XMMatrixInverse(nullptr,XMLoadFloat4x4(&modelToTracking_))*ParkedRoot(time);
 }
-Pose ShuttlePilot::ExitPose() const noexcept {
-    const auto root=XMLoadFloat4x4(&modelToWorld_);
-    const auto side=TransformPoint({ShuttleLayout::Eye.x,.725f,-1.65f},root);
-    const auto forward=TransformDirection({1.f,0.f,0.f},root);
-    const float yaw=std::atan2(forward.x,forward.z);
-    return FromMatrix(XMMatrixRotationY(yaw)*XMMatrixTranslation(side.x,side.y,side.z));
+bool ShuttlePilot::NearSeat(WorldPoint head,double time) const noexcept {
+    const auto eye=HullPoint(ParkedRoot(time),rootLow_,SeatEye(float(seat_)));
+    return (head-eye).Length()<=VehicleInteraction::ApproachMeters;
+}
+XMMATRIX ShuttlePilot::SeatTracking(double time,WorldPoint& origin) const noexcept {
+    const auto inverse=XMMatrixInverse(nullptr,XMLoadFloat4x4(&modelToTracking_));
+    const auto root=ParkedRoot(time);
+    origin=HullPoint(root,rootLow_,TransformPoint({0,0,0},inverse));
+    return RotationOnly(inverse)*RotationOnly(root);
+}
+void ShuttlePilot::ExitTo(SolarPassage& passage)const noexcept {
+    const auto side=HullPoint(ModelToWorld(),rootLow_,{ShuttleLayout::Eye.x,.725f,-1.65f});
+    passage.SetWorldHead(side);
+    const auto radial=flightBody_.Up(side);
+    passage.FollowUp({float(radial.x),float(radial.y),float(radial.z)});
 }
 
 XMFLOAT3 ShuttlePilot::ParkingPosition() const noexcept {
