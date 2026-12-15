@@ -4,25 +4,33 @@
 using namespace OASIS::Matter;
 using namespace OASIS::VehicleLab;
 int main(){
-    // One illustrative material recipe, same for both driving styles.
-    const SoilMaterial mud{6000.,800.,.40,.12,450000.,90000.,1.,120000.,.13};
-    SoilPatch gentle(.1,100,2.), harsh(.1,100,2.);
+    // Illustrative saturated material, not calibrated soil or a throttle rule.
+    const SoilMaterial mud{1500.,800.,.55,.48,450000.,90000.,1.,120000.,.13,20000.,1600.,.55,.12};
+    SoilPatch gentle(.1,100,2.,1000), harsh(.1,100,2.,1000);
+    SoilMobility ga(gentle,mud),ha(harsh,mud);
     AtcSoilDrive a(gentle,mud,0.,0.),b(harsh,mud,0.,0.);
-    AtcDynamics g{},h{};g.x=h.x=5.;g.z=h.z=2.;g.soilDrive=&a;h.soilDrive=&b;
-    double maxSlip=0.,maxHarshSink=0.;
+    a.BindMobility(ga);b.BindMobility(ha);
+    AtcDynamics g{},h{};g.x=h.x=5.;g.z=h.z=10.;g.soilDrive=&a;h.soilDrive=&b;
+    double maxSlip=0.,peakAir=0.,frontShear=0.,rearShear=0.;
     for(int i=0;i<1440;++i){
-        const double throttle=std::min(.50,double(i)*.50/360.);
-        g.Step({0.,throttle,0.,0.,AtcGear::SuperLow},-100.,100.,-100.,100.);
-        h.Step({0.,1.,0.,0.,AtcGear::SuperLow},-100.,100.,-100.,100.);
+        g.Step({0.,std::min(.50,double(i)*.50/360.),0.,0.,AtcGear::SuperLow},-100.,200.,-100.,200.);
+        h.Step({0.,1.,1.,0.,AtcGear::SuperLow},-100.,200.,-100.,200.);
+        ga.Step(AtcDynamics::Tick);ha.Step(AtcDynamics::Tick);
         maxSlip=std::max(maxSlip,std::abs(h.rearOmega*AtcDynamics::radius-h.speed));
-        maxHarshSink=std::max(maxHarshSink,b.sinkageM[1]);
+        peakAir=std::max(peakAir,ha.AirVolume());
+        frontShear+=b.shearVolumeM3[0];rearShear+=b.shearVolumeM3[1]+b.shearVolumeM3[2];
+        assert(std::abs(h.frontOmega)<1e-9);
+        assert(std::abs(harsh.EditedVolumeDelta()+ha.AirVolume())<1e-9);
+        assert(std::abs(gentle.EditedVolumeDelta()+ga.AirVolume())<1e-9);
     }
-    assert(g.z>10.7 && !g.soilDriving);
-    assert(h.z<4. && std::abs(h.speed)<.3 && h.soilDriving);
-    assert(maxSlip>2. && maxHarshSink>.12);
-    assert(std::abs(gentle.EditedVolumeDelta())<1e-9);
-    assert(std::abs(harsh.EditedVolumeDelta())<1e-9);
-    // An installed patch does not alter normal dry-road dynamics outside it.
+    const double gradual=g.z-10.,braked=h.z-10.;
+    assert(gradual>8. && braked<1. && maxSlip>2. && rearShear>frontShear && peakAir>0.);
+    for(int i=0;i<480;++i){h.Step({},-100.,200.,-100.,200.);ha.Step(AtcDynamics::Tick);}
+    const double before=h.z;
+    for(int i=0;i<1440;++i){h.Step({0.,std::min(.50,double(i)*.50/360.),0.,0.,AtcGear::Reverse},-100.,200.,-100.,200.);ha.Step(AtcDynamics::Tick);}
+    const double recovery=before-h.z;
+    // Partial recovery is not yet a qualification of complete escape.
+    assert(recovery>.1);
     AtcDynamics plain{},withPatch{};plain.x=withPatch.x=-20.;withPatch.soilDrive=&a;
     for(int i=0;i<1200;++i){
         const auto command=AtcDemo(i*AtcDynamics::Tick);
@@ -32,6 +40,7 @@ int main(){
         assert(plain.x==withPatch.x && plain.z==withPatch.z && plain.yaw==withPatch.yaw);
         assert(plain.speed==withPatch.speed);
     }
-    std::cout<<"gentle travel m="<<g.z-2.<<", harsh travel m="<<h.z-2.
-             <<", maximum slip m/s="<<maxSlip<<", peak sinkage m="<<maxHarshSink<<'\n';
+    std::cout<<"gentle m="<<gradual<<", front brake + full throttle m="<<braked
+             <<", reverse recovery m="<<recovery<<", shear front/rear m3="<<frontShear<<'/'<<rearShear
+             <<", max slip m/s="<<maxSlip<<", air peak L="<<peakAir*1000.<<'\n';
 }

@@ -9,7 +9,7 @@ struct SoilWheelState {
 };
 struct SoilWheelResult {
     Tangent2 forceN{}; // tangent-frame force on the wheel, not on the soil
-    double mudLoadN{}, sinkageM{}, plasticVolumeM3{};
+    double mudLoadN{}, sinkageM{}, plasticVolumeM3{}, bearingVolumeM3{};
 };
 
 // A wheel footprint is sampled in its own forward/lateral frame. Cell loads
@@ -40,7 +40,7 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
     const double pressure=normalN/(lengthM*widthM);
     SoilWheelResult result{};
     std::map<SoilCellKey,SoilContactState> current;
-    std::vector<SoilTransfer> moves;
+    std::vector<SoilTransfer> moves,bearingMoves;
     double weightedSinkage=0.,weightedStrength=0.;
     Tangent2 exitSum{};
     for(const auto& [key,area]:areas) {
@@ -54,7 +54,31 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
         result.mudLoadN+=load;
         result.forceN.x+=response.wheelForceN.x;
         result.forceN.y+=response.wheelForceN.y;
-        weightedSinkage+=response.sinkageM*load;
+        // Bearing is a separate normal-load mechanism. Incompressible wet
+        // earth moves sideways under the tire until the pressure-supported
+        // indentation is reached. Existing rut depth supports part of the
+        // indentation; do not excavate the same depth again every tick.
+        const double indentation=std::max(0.,-patch.SurfaceDelta(key));
+        const double remaining=std::max(0.,response.sinkageM-indentation);
+        const double rate=std::sqrt(9.81*remaining);
+        const double depth=std::min({remaining,rate*dt,soil.thicknessM})*std::min(1.,area/(cellM*cellM));
+        if(depth>0.){
+            const Tangent2 source{(double(key.x)+.5)*cellM,(double(key.y)+.5)*cellM};
+            const double across=(source.x-center.x)*side.x+(source.y-center.y)*side.y;
+            const auto shift=[&](double sign){
+                const double delta=sign*(widthM*.5+cellM)-across;
+                return patch.Key({source.x+delta*side.x,source.y+delta*side.y});
+            };
+            // Split normal displacement toward both free flanks; the closer
+            // free flank receives more. This is independent of wheel slip.
+            const double right=std::clamp(.5+across/widthM,0.,1.);
+            bearingMoves.push_back({key,shift(1.),depth*right});
+            bearingMoves.push_back({key,shift(-1.),depth*(1.-right)});
+            result.bearingVolumeM3+=depth*cellM*cellM;
+        }
+        // Report only the remaining penetration below the modified ground;
+        // the existing depression is already in the chassis ground height.
+        weightedSinkage+=remaining*load;
         if(response.plasticSlipM<=0.)continue;
         // A reduced swept-volume estimate: depth times transverse contact
         // width times plastic slip. Move it in the direction of shear exerted
@@ -72,12 +96,12 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
         // from the tread/soil contact, not the full bearing sinkage.
         const double volume=response.plasticSlipM*std::min(response.sinkageM,
             std::max(0.,mobilizedDepthM))*std::sqrt(area);
-        const double depth=std::min(soil.thicknessM,volume/(cellM*cellM));
-        if(dest!=key && depth>0.){
-            moves.push_back({key,dest,depth});
-            result.plasticVolumeM3+=depth*cellM*cellM;
-            exitSum.x+=target.x*depth;exitSum.y+=target.y*depth;
-            weightedStrength+=response.shearStrengthPa*depth;
+        const double shearDepth=std::min(soil.thicknessM,volume/(cellM*cellM));
+        if(dest!=key && shearDepth>0.){
+            moves.push_back({key,dest,shearDepth});
+            result.plasticVolumeM3+=shearDepth*cellM*cellM;
+            exitSum.x+=target.x*shearDepth;exitSum.y+=target.y*shearDepth;
+            weightedStrength+=response.shearStrengthPa*shearDepth;
         }
     }
     result.sinkageM=weightedSinkage/normalN;
@@ -89,6 +113,7 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
             {centerVelocityMps.x+.8*slip.x,centerVelocityMps.y+.8*slip.y},
             std::hypot(slip.x,slip.y),weightedStrength/depth);
     }else patch.Transfer(moves);
+    if(mobility)mobility->Push(bearingMoves);else patch.Transfer(bearingMoves);
     wheel.contacts=std::move(current);
     return result;
 }

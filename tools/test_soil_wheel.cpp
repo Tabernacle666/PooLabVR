@@ -17,7 +17,10 @@ int main(){
     assert(ga.forceN.x>0. && hb.forceN.x>0.);
     assert(std::abs(ga.mudLoadN-800.)<1e-9);
     assert(ga.plasticVolumeM3==0. && volume>0.);
-    assert(hb.sinkageM>ga.sinkageM*2.);
+    // The surface now carries the indentation; sinkageM is only the
+    // penetration below that modified surface.
+    assert(gentle.SurfaceDelta({49,49})<-.01);
+    assert(harsh.SurfaceDelta({49,49})<gentle.SurfaceDelta({49,49})*2.);
     assert(std::abs(harsh.EditedVolumeDelta())<1e-10);
     assert(harsh.SurfaceDelta({49,49})<0.);
     assert(harsh.SurfaceDelta({47,50})>0. || harsh.SurfaceDelta({48,50})>0.);

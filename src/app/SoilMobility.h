@@ -58,6 +58,10 @@ public:
             p.height+=p.Radius();parcels_.push_back(p);
         }
     }
+    void Push(const std::vector<SoilTransfer>& moves) {
+        patch_.Transfer(moves);
+        for(const auto& m:moves){Activate(m.from);Activate(m.to);}
+    }
     void Step(double dt) {
         if(dt<=0.)return;
         const double cell=patch_.CellSize(),area=cell*cell;

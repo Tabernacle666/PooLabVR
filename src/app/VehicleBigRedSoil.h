@@ -13,7 +13,8 @@ struct AtcSoilSetup {
     double frontOffsetM{.6085}, rearOffsetM{-.6285}, rearTrackM{.84};
     double frontLoadFraction{.30}, frontInertia{.9}, rearInertia{2.4}, yawInertia{95.};
     double frontLengthM{.20}, frontWidthM{.22}, rearLengthM{.20}, rearWidthM{.26};
-    double treadShearDepthM{.02}, firmFriction{.85}, firmSlipMps{.30};
+    double treadShearDepthM{.02}, firmFriction{.85}, firmStiffnessNPerM{80000.};
+    double centerOfMassHeightM{.65};
 };
 struct AtcSoilMotion {
     double x{}, z{}, yaw{}, forwardMps{}, lateralMps{}, yawRate{};
@@ -26,6 +27,8 @@ class AtcSoilDrive {
     double originX_, originZ_;
     Matter::SoilMobility* mobility_{};
     std::array<Matter::SoilWheelState,3> wheel_{};
+    std::array<Matter::Tangent2,3> firmElastic_{};
+    double forwardAccel_{},lateralAccel_{};
     struct Footprint { Matter::Tangent2 offset; double heading, length, width, normal; };
     std::array<Footprint,3> Footprints(double yaw,double steer) const {
         const auto& s=setup;
@@ -34,11 +37,14 @@ class AtcSoilDrive {
             return Matter::Tangent2{std::sin(yaw)*fore+std::cos(yaw)*side,
                                      std::cos(yaw)*fore-std::sin(yaw)*side};
         };
-        const double front=s.massKg*s.gravity*s.frontLoadFraction;
-        const double rear=(s.massKg*s.gravity-front)*.5;
+        const double weight=s.massKg*s.gravity;
+        const double front=std::clamp(weight*s.frontLoadFraction-
+            s.massKg*forwardAccel_*s.centerOfMassHeightM/(s.frontOffsetM-s.rearOffsetM),0.,weight);
+        const double rear=weight-front;
+        const double lateralTransfer=std::clamp(s.massKg*lateralAccel_*s.centerOfMassHeightM/s.rearTrackM,-rear*.5,rear*.5);
         return {{{offset(s.frontOffsetM,0.),heading-steer,s.frontLengthM,s.frontWidthM,front},
-                 {offset(s.rearOffsetM,-s.rearTrackM*.5),heading,s.rearLengthM,s.rearWidthM,rear},
-                 {offset(s.rearOffsetM,s.rearTrackM*.5),heading,s.rearLengthM,s.rearWidthM,rear}}};
+                 {offset(s.rearOffsetM,-s.rearTrackM*.5),heading,s.rearLengthM,s.rearWidthM,rear*.5+lateralTransfer},
+                 {offset(s.rearOffsetM,s.rearTrackM*.5),heading,s.rearLengthM,s.rearWidthM,rear*.5-lateralTransfer}}};
     }
     Matter::Tangent2 Center(const AtcSoilMotion& m,const Footprint& f) const {
         return {m.x-originX_+f.offset.x,m.z-originZ_+f.offset.y};
@@ -48,7 +54,7 @@ class AtcSoilDrive {
     }
 public:
     AtcSoilSetup setup{};
-    std::array<double,3> sinkageM{};
+    std::array<double,3> sinkageM{},normalLoadN{},shearVolumeM3{},bearingVolumeM3{};
     AtcSoilDrive(Matter::SoilPatch& p,Matter::SoilMaterial m,double originX,double originZ)
         :patch_(p),material_(m),originX_(originX),originZ_(originZ){}
 
@@ -68,7 +74,7 @@ public:
         }
         return false;
     }
-    void ClearContacts(){for(auto& w:wheel_)w.contacts.clear();sinkageM={};}
+    void ClearContacts(){for(auto& w:wheel_)w.contacts.clear();firmElastic_={};sinkageM={};normalLoadN={};shearVolumeM3={};bearingVolumeM3={};forwardAccel_=lateralAccel_=0.;}
 
     // Resolve tire forces from wheel/chassis relative velocities, then apply
     // equal and opposite reaction torque to the appropriate axle. Chassis
@@ -80,32 +86,55 @@ public:
         double vx=sinY*m.forwardMps+cosY*m.lateralMps;
         double vz=cosY*m.forwardMps-sinY*m.lateralMps;
         double fx=0.,fz=0.,moment=0.,rearTorque=0.,frontTorque=0.,rolling=38.+.58*(vx*vx+vz*vz);
+        const double initialVx=vx,initialVz=vz;
         const auto footprints=Footprints(m.yaw,steer);
+        const Matter::SoilSurface surface(patch_,1);
         for(unsigned i=0;i<footprints.size();++i){
             const auto& f=footprints[i];
             const double wx=vx+m.yawRate*f.offset.y,wz=vz-m.yawRate*f.offset.x;
             const double dx=std::cos(f.heading),dz=std::sin(f.heading);
             const double omega=i==0?m.frontOmega:m.rearOmega;
             const double peripheral=omega*s.wheelRadiusM;
-            auto r=Matter::StepSoilWheel(patch_,material_,wheel_[i],Center(m,f),f.heading,
-                f.length,f.width,s.treadShearDepthM,f.normal,{wx,wz},peripheral,dt,mobility_);
-            sinkageM[i]=r.sinkageM;
+            const auto center=Center(m,f);
+            const auto soil=patch_.Read(patch_.Key(center));
+            const auto bearing=Matter::SolveSoilBearing(material_,soil.history,f.normal,s.wheelRadiusM,f.width,f.length);
+            const double contactLength=bearing.contactLengthM>0.?bearing.contactLengthM:f.length;
+            auto r=Matter::StepSoilWheel(patch_,material_,wheel_[i],center,f.heading,
+                contactLength,f.width,s.treadShearDepthM,f.normal,{wx,wz},peripheral,dt,mobility_);
+            sinkageM[i]=r.sinkageM;normalLoadN[i]=f.normal;
+            shearVolumeM3[i]=r.plasticVolumeM3;bearingVolumeM3[i]=r.bearingVolumeM3;
             // On a mixed footprint, the uncovered part still has ordinary
             // firm-tire traction; this is used only by the soft-contact path.
             const double firm=std::max(0.,f.normal-r.mudLoadN);
             const double sx=wx-dx*peripheral,sz=wz-dz*peripheral;
-            const double slip=std::hypot(sx,sz);
-            if(slip>0.){
-                const double factor=-firm*s.firmFriction/std::max(s.firmSlipMps,slip);
-                r.forceN.x+=factor*sx;r.forceN.y+=factor*sz;
-            }
-            fx+=r.forceN.x;fz+=r.forceN.y;
-            moment+=f.offset.y*r.forceN.x-f.offset.x*r.forceN.y;
+            // A locked tire on firm ground supports static traction after
+            // elastic tread deformation. Only excess impulse produces slip;
+            // a viscous drag law would require continuous chassis creep.
+            auto& bristle=firmElastic_[i];
+            if(firm>0.){
+                bristle.x+=sx*dt;bristle.y+=sz*dt;
+                const double stiffness=s.firmStiffnessNPerM*firm/std::max(1.,f.normal);
+                const double displacement=std::hypot(bristle.x,bristle.y);
+                const double limit=firm*s.firmFriction/stiffness;
+                if(displacement>limit){bristle.x*=limit/displacement;bristle.y*=limit/displacement;}
+                r.forceN.x-=stiffness*bristle.x;r.forceN.y-=stiffness*bristle.y;
+            }else bristle={};
+            // Support reaction on a rut wall or pile follows its local
+            // gradient across the footprint. It can oppose or assist motion.
+            const double halfLength=contactLength*.5,halfWidth=f.width*.5;
+            const auto elevation=[&](double fore,double side){return surface.Height({center.x+dx*fore-dz*side,center.y+dz*fore+dx*side});};
+            const double gradLong=(elevation(halfLength,0.)-elevation(-halfLength,0.))/contactLength;
+            const double gradSide=(elevation(0.,halfWidth)-elevation(0.,-halfWidth))/f.width;
+            const double slopeScale=f.normal/std::sqrt(1.+gradLong*gradLong+gradSide*gradSide);
+            const double supportX=-slopeScale*(dx*gradLong-dz*gradSide),supportZ=-slopeScale*(dz*gradLong+dx*gradSide);
+            fx+=r.forceN.x+supportX;fz+=r.forceN.y+supportZ;
+            moment+=f.offset.y*(r.forceN.x+supportX)-f.offset.x*(r.forceN.y+supportZ);
             const double torque=-(r.forceN.x*dx+r.forceN.y*dz)*s.wheelRadiusM;
             if(i==0)frontTorque+=torque;else rearTorque+=torque;
-            // Reduced compaction resistance: normal load times the ratio of
-            // penetration to rolling radius. It grows with lost bearing.
-            rolling+=f.normal*r.sinkageM/s.wheelRadiusM;
+            // Compaction work on entry to the footprint, N*z/(n+1),
+            // distributed over the contact length, rather than an arbitrary
+            // drag proportional to the full wheel penetration.
+            rolling+=r.mudLoadN*r.sinkageM/((material_.bearingExponent+1.)*contactLength);
         }
         m.frontOmega=Brake(m.frontOmega+frontTorque*dt/s.frontInertia,
                            frontBrake*1400.*s.wheelRadiusM,s.frontInertia,dt);
@@ -117,6 +146,9 @@ public:
             const double factor=std::max(0.,1.-rolling*dt/(s.massKg*speed));
             vx*=factor;vz*=factor;
         }
+        const double blend=1.-std::exp(-dt/.12);
+        forwardAccel_+=blend*((sinY*(vx-initialVx)+cosY*(vz-initialVz))/dt-forwardAccel_);
+        lateralAccel_+=blend*((cosY*(vx-initialVx)-sinY*(vz-initialVz))/dt-lateralAccel_);
         m.yawRate+=moment*dt/s.yawInertia;
         m.x+=vx*dt;m.z+=vz*dt;
         m.yaw=std::remainder(m.yaw+m.yawRate*dt,2.*std::numbers::pi);

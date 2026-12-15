@@ -26,12 +26,12 @@ struct SoilTransfer {
 
 class SoilPatch {
     double cellM_;
-    std::int64_t width_;
+    std::int64_t width_,height_;
     double initialDepthM_;
     std::map<SoilCellKey, SoilColumn> edited_;
     std::set<SoilCellKey> surfaceChanges_;
     double InitialDepth(SoilCellKey k) const {
-        return k.x >= 0 && k.y >= 0 && k.x < width_ && k.y < width_
+        return k.x >= 0 && k.y >= 0 && k.x < width_ && k.y < height_
             ? initialDepthM_ : 0.;
     }
     SoilColumn& Edit(SoilCellKey k) {
@@ -39,8 +39,8 @@ class SoilPatch {
     }
 public:
     // width is the test recipe's extent, not a bound on transport or storage.
-    SoilPatch(double cellM, std::int64_t width, double depthM)
-        : cellM_(cellM), width_(width), initialDepthM_(depthM) {}
+    SoilPatch(double cellM, std::int64_t width, double depthM, std::int64_t height=0)
+        : cellM_(cellM), width_(width), height_(height>0?height:width), initialDepthM_(depthM) {}
     double CellSize() const { return cellM_; }
     SoilCellKey Key(Tangent2 p) const {
         return {static_cast<std::int64_t>(std::floor(p.x / cellM_)),
