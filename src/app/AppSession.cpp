@@ -2481,7 +2481,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(betaSpawn&&!mg2Review&&BookSession::Enabled()){
         book.emplace(scene,*betaSpawn,building->GroundHeight(betaSpawn->p).value());
         contributions=book->Bind(contributions);
-        DiagnosticLine("fables=1668 spreads="+std::to_string(book->SpreadCount())+"\r\n");
+        const auto bookInfo="fables=1668 spreads="+std::to_string(book->SpreadCount())+"\r\n";
+        DiagnosticLine(bookInfo.c_str());
     }
     if(betaSpawn){
         // Prepare the territory catalogue before Configure and the first stereo image.

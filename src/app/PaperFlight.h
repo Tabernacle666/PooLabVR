@@ -4,7 +4,8 @@
 
 namespace OASIS::Paper {
 struct Stock {
-    float grammage=.085f; // kg/m²; prototype paper, not a universal value
+    float grammage=.085f; // kg/m²
+    float caliper=.019f/171.f,flexibility=1.f,tearWork=.0035f,roughness=.87f;
     float normalDrag=1.17f,edgeDrag=.065f;
     float airDensity=1.225f;
 };

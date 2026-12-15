@@ -118,6 +118,8 @@ try {
             # Only integrated runtime assets are staged; laboratory vehicles stay out.
             $book = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle book
             $env:OASIS_FABLES_ASSET = $book.Model
+            if ($book.Print) { $env:OASIS_FABLES_PRINT = $book.Print }
+            else { Remove-Item Env:OASIS_FABLES_PRINT -ErrorAction SilentlyContinue }
             if ($env:OASIS_CULTURE_LAB) {
                 Remove-Item Env:OASIS_BIGRED_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB -ErrorAction SilentlyContinue
                 $case = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bookcase
@@ -140,7 +142,7 @@ try {
             Remove-Item Env:OASIS_ARCHITECTURAL_BENCH, Env:OASIS_EXPORT_ARCHITECTURE -ErrorAction SilentlyContinue
         }
         if ($Mg2Review) {
-            Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIGRED_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue
+            Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_FABLES_PRINT, Env:OASIS_BIGRED_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue
             $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
             $folder = Join-Path $repo "diagnostics\mg2-review\$stamp-$PID"
             New-Item -ItemType Directory -Force -Path (Join-Path $folder 'live') | Out-Null

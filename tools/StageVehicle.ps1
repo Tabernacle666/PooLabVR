@@ -124,8 +124,20 @@ foreach ($file in $files) {
         throw "Cache vehicule incomplet : $destination"
     }
 }
+$print = $null
+if ($Vehicle -eq 'book') {
+    $source = Join-Path $archive 'Fables-Print.json'
+    if (Test-Path -LiteralPath $source -PathType Leaf) {
+        $composer = Join-Path $PSScriptRoot 'ComposeBookPrint.ps1'
+        $sourceHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
+        $composerHash = (Get-FileHash -LiteralPath $composer -Algorithm SHA256).Hash.ToLowerInvariant()
+        $printCache = Join-Path $cache ("bookprint-" + $hash.Substring(0,16) + "-" + $sourceHash.Substring(0,16) + "-" + $composerHash.Substring(0,16))
+        $print = & $composer -Source $source -Model (Join-Path $destination $files[0]) -Destination $printCache
+    }
+}
 Write-Host "[OASIS LAB] $Vehicle pret dans $destination"
 [pscustomobject]@{
     Model = Join-Path $destination $files[0]
+    Print = $print
     Rig = if ($files.Count -gt 1) { Join-Path $destination $files[1] }
 }

@@ -35,7 +35,7 @@ struct BookGesture {
         landing_=cancel_=grasped_=pageReady=false;
     }
     Sound Turn(float x,float y,float z,bool tracked,bool pinched,bool graspable,
-               int forwardTarget,int backwardTarget,bool tearAllowed,bool firmPinch,float dt) {
+               int forwardTarget,int backwardTarget,bool tearAllowed,bool firmPinch,float dt,float tearWork=.0035f) {
         if(!firmPinch||!pinched||!tracked||!tearAllowed)DisarmTear();
         constexpr float edge=.158f,pi=3.14159265358979323846f;
         const bool within=tracked&&std::abs(y)<.156f&&std::abs(z)<.22f&&std::abs(x)<.23f;
@@ -67,7 +67,7 @@ struct BookGesture {
                         std::abs(y-startY_)-.070f});
                     stress_=std::max(0.f,stress_+dt*(std::max(0.f,extension-.020f)-
                         (extension<.020f?.04f:0.f)));
-                    if(stress_>.0035f){
+                    if(stress_>tearWork){
                         cancel_=true;stress_=0.f;grasped_=false;
                         return Sound::Tear;
                     }

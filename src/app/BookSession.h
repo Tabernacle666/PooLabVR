@@ -8,6 +8,10 @@
 #include "Graphics.h"
 #include <map>
 #include <optional>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <locale>
 #include "PaperFlight.h"
 #include "RenderContributions.h"
 #include "VrInputMapping.h"
@@ -18,7 +22,10 @@ namespace OASIS {
 
 class BookSession {
     static constexpr float Width=BookLeaf::Width;
-    static constexpr float StackDepth=.019f;
+    static constexpr float SourceDepth=.019f;
+    Paper::Stock stock_{};
+    float stackDepth_{SourceDepth};
+    bool completePrint_{};
     enum Part : unsigned { Back,Front,Spine,LeftStack,RightStack,LeftPaper,RightPaper,Stand,Proxy,Count };
     std::array<std::vector<RenderObject>,Count> parts_{};
     std::vector<uint32_t> paper_;
@@ -64,7 +71,7 @@ class BookSession {
     float RemovedThickness(int boundary)const{
         // The current historical shell was authored with 171 leaves, while
         // only a handful of print faces are included in the original GLB.
-        return StackDepth/171.f*pagination_.RemovedBefore(boundary);
+        return stock_.caliper*pagination_.RemovedBefore(boundary);
     }
     void StackHeights(int& left,int& rightPage,float& leftTop,float& rightTop)const{
         int lb=gesture_.spread,rb=gesture_.spread;
@@ -72,9 +79,9 @@ class BookSession {
         if(moving>=0&&gesture_.direction>0)rb=moving+1;
         if(moving>=0&&gesture_.direction<0)lb=moving;
         left=pagination_.Visible(true,lb);rightPage=pagination_.Visible(false,rb);
-        const float total=StackDepth-RemovedThickness(pagination_.Leaves());
-        const float hLeft=std::clamp(Thickness(lb)-RemovedThickness(lb),.0001f,total-.0001f);
-        leftTop=StackDepth-hLeft;rightTop=StackDepth-(total-hLeft);
+        const float total=std::max(2.f*stock_.caliper,stackDepth_-RemovedThickness(pagination_.Leaves()));
+        const float hLeft=std::clamp(Thickness(lb)-RemovedThickness(lb),stock_.caliper,total-stock_.caliper);
+        leftTop=stackDepth_-hLeft;rightTop=stackDepth_-(total-hLeft);
     }
     static XMFLOAT3 HandPoint(const PoseActionState& hand){
         return TransformPoint({0,0,.025f},Matrix(hand.pose));
@@ -103,7 +110,7 @@ class BookSession {
     }
     void Flight(Fragment& f,float dt,float ground){
         if(f.sleeping||f.metrics.mass<=0.f||dt<=0.f)return;
-        constexpr Paper::Stock paper{};
+        const auto& paper=stock_;
         const unsigned steps=std::max(1u,unsigned(std::ceil(dt*240.f)));
         const float h=dt/float(steps);
         const float normalK=Paper::DragCoefficient(f.metrics.area,f.metrics.mass,paper.normalDrag,paper);
@@ -290,7 +297,7 @@ class BookSession {
             anchor={Width*split.gripU,split.gripY,0.f};
         }
         f.surface=SourceSurface(removed);
-        f.metrics=Paper::Measure(f.surface);
+        f.metrics=Paper::Measure(f.surface,stock_);
         auto matrix=leaf_.GripTangent(anchor)*Matrix(pose_);
         const auto delta=Sub(HandPoint(hand),TransformPoint(anchor,matrix));
         matrix.r[3]+=XMVectorSet(delta.x,delta.y,delta.z,0.f);
@@ -322,14 +329,62 @@ class BookSession {
     float ground_{},fallSpeed_{};
     bool placed_{};
 
-    static std::wstring Asset() {
-        const auto count=GetEnvironmentVariableW(L"OASIS_FABLES_ASSET",nullptr,0);
+    static std::wstring Environment(const wchar_t* key) {
+        const auto count=GetEnvironmentVariableW(key,nullptr,0);
         if(!count)return {};
         std::wstring path(count,L'\0');
-        const auto len=GetEnvironmentVariableW(L"OASIS_FABLES_ASSET",path.data(),count);
+        const auto len=GetEnvironmentVariableW(key,path.data(),count);
         if(!len||len>=count)Fail("Fables asset path");
         path.resize(len);
         return path;
+    }
+    static std::wstring Asset(){return Environment(L"OASIS_FABLES_ASSET");}
+    void InstallPrint(SceneData& scene){
+        const auto folder=Environment(L"OASIS_FABLES_PRINT");
+        if(folder.empty())return;
+        const std::filesystem::path root(folder);
+        std::ifstream manifest(root/"faces.txt");
+        std::string line;
+        if(!std::getline(manifest,line)||line!="OASIS-PRINT-1")
+            throw AssetImportError("Book print manifest header");
+        if(!std::getline(manifest,line)||!line.starts_with("stock:"))
+            throw AssetImportError("Book print stock");
+        std::istringstream recipe(line.substr(6));recipe.imbue(std::locale::classic());
+        if(!(recipe>>stock_.caliper>>stock_.grammage>>stock_.flexibility>>stock_.tearWork>>stock_.roughness)||
+           !std::isfinite(stock_.caliper)||stock_.caliper<=0.f||
+           !std::isfinite(stock_.grammage)||stock_.grammage<=0.f||
+           !std::isfinite(stock_.flexibility)||stock_.flexibility<=0.f||
+           !std::isfinite(stock_.tearWork)||stock_.tearWork<=0.f||
+           !std::isfinite(stock_.roughness)||stock_.roughness<0.f||stock_.roughness>1.f)
+            throw AssetImportError("Book print stock values");
+        const auto authored=paper_;
+        const auto base=scene.materials[authored.at(std::min(size_t(3),authored.size()-1))];
+        std::vector<uint32_t> print;
+        while(std::getline(manifest,line)){
+            if(line.empty())continue;
+            if(line.starts_with("asset:")){
+                int face=-1;const auto text=std::string_view(line).substr(6);
+                const auto [end,error]=std::from_chars(text.data(),text.data()+text.size(),face);
+                if(error!=std::errc{}||end!=text.data()+text.size()||face<0||size_t(face)>=authored.size())
+                    throw AssetImportError("Book print authored face");
+                print.push_back(authored[size_t(face)]);
+            }else if(line.starts_with("file:")){
+                const std::filesystem::path file(line.substr(5));
+                if(file.filename()!=file||file.extension()!=".jpg")
+                    throw AssetImportError("Book print page path");
+                auto texture=LoadTexture((root/file).wstring(),TextureUse::Color);
+                auto material=base;material.colorRoughness.w=stock_.roughness;
+                material.albedo=uint32_t(scene.textures.size());
+                scene.textures.push_back(std::move(texture));
+                print.push_back(uint32_t(scene.materials.size()));
+                scene.materials.push_back(material);
+                scene.materialNames.emplace_back("Book print "+std::to_string(print.size()));
+            }else throw AssetImportError("Book print face entry");
+        }
+        if(print.size()<2||print.size()%2||print.size()>size_t(std::numeric_limits<int>::max()))
+            throw AssetImportError("Book print spread count");
+        paper_=std::move(print);completePrint_=true;
+        stackDepth_=stock_.caliper*float(paper_.size()/2+1);
     }
 
     // LoadSceneGLTF converts glTF +Z (the printed face) to engine -Z.
@@ -366,8 +421,9 @@ class BookSession {
 
     float Thickness(int left) const {
         // The source shell's endpaper margins stay visible at either end.
+        if(completePrint_)return stock_.caliper*(1.f+float(left));
         const float fraction=float(left)/float(std::max(1,pagination_.Leaves()));
-        return StackDepth*(.035f+.93f*std::clamp(fraction,0.f,1.f));
+        return stackDepth_*(.035f+.93f*std::clamp(fraction,0.f,1.f));
     }
 
     void Publish(RenderScene& scene,unsigned part,FXMMATRIX local,FXMMATRIX world,
@@ -398,29 +454,31 @@ class BookSession {
         if(!gesture_.held&&distance>reach){scene.count=uint32_t(scene.objects.size());return;}
         // The low-detail mesh represents the closed volume only.
         if(!gesture_.held&&gesture_.opening<.01f&&distance>12.f){
-            Publish(scene,Proxy,identity,book);
+            Publish(scene,Proxy,identity,book,{1,1,stackDepth_/SourceDepth});
             scene.count=uint32_t(scene.objects.size());
             return;
         }
         const float angle=(1.f-gesture_.opening)*XM_PI;
-        const auto right=XMMatrixRotationY(angle)*XMMatrixTranslation(0,0,StackDepth*(1.f-gesture_.opening));
-        Publish(scene,Back,identity,book);
-        Publish(scene,Front,right,book);
-        const auto spine=XMMatrixRotationY(angle*.5f)*XMMatrixTranslation(0,0,.010f+.007f*gesture_.opening);
-        Publish(scene,Spine,spine,book,{.87f+.13f*gesture_.opening,1.f,1.f-.25f*gesture_.opening});
+        const float depthRatio=stackDepth_/SourceDepth;
+        const auto right=XMMatrixRotationY(angle)*XMMatrixTranslation(0,0,stackDepth_*(1.f-gesture_.opening));
+        const auto board=XMMatrixTranslation(0,0,stackDepth_-SourceDepth);
+        Publish(scene,Back,board,book);
+        Publish(scene,Front,board*right,book);
+        const auto spine=XMMatrixRotationY(angle*.5f)*XMMatrixTranslation(0,0,(.010f+.007f*gesture_.opening)*depthRatio);
+        Publish(scene,Spine,spine,book,{(.87f+.13f*gesture_.opening)*depthRatio,1.f,(1.f-.25f*gesture_.opening)*depthRatio});
         int left{},rightPage{};float leftTop{},rightTop{};
         StackHeights(left,rightPage,leftTop,rightTop);
         const bool moving=gesture_.direction!=0;
-        const float hLeft=StackDepth-leftTop,hRight=StackDepth-rightTop;
-        Publish(scene,LeftStack,XMMatrixTranslation(0,0,leftTop),book,{1,1,hLeft/StackDepth});
-        Publish(scene,RightStack,XMMatrixTranslation(0,0,rightTop)*right,book,{1,1,hRight/StackDepth});
+        const float hLeft=stackDepth_-leftTop,hRight=stackDepth_-rightTop;
+        Publish(scene,LeftStack,XMMatrixTranslation(0,0,leftTop),book,{1,1,hLeft/SourceDepth});
+        Publish(scene,RightStack,XMMatrixTranslation(0,0,rightTop)*right,book,{1,1,hRight/SourceDepth});
         const auto stackPaper=[&](bool onLeft,int page,float top,FXMMATRIX support){
             int base=page;
             unsigned layers=0;
             while(Torn(base)){base=pagination_.Behind(onLeft,base);++layers;}
             // Missing leaves do not occur in the reading stack. Torn leaves
             // retain their place and show the next surviving printed face.
-            constexpr float caliper=StackDepth/171.f;
+            const float caliper=stock_.caliper;
             Publish(scene,onLeft?LeftPaper:RightPaper,
                     XMMatrixTranslation(0,0,top-.00015f+caliper*layers)*support,
                     book,{1,1,1},paper_[size_t(base)]);
@@ -480,6 +538,7 @@ public:
             paper_=Paper::FaceCatalog(book.materialNames);
         }catch(const std::invalid_argument& error){throw AssetImportError(error.what());}
         for(auto& material:paper_)material+=offsets.firstMaterial;
+        InstallPrint(scene);
         pagination_.Reset(int(paper_.size()));
         leaf_.Install(scene);
         const auto site=TransformPoint({-.58f,0.f,.91f},Matrix(eye));
@@ -551,7 +610,7 @@ public:
             frame.Analog(a.secondary,1)>(firmPinch_?.35f:.65f);
         auto sound=gesture_.Turn(point.x,point.y,point.z,right.tracked&&!fragmentHeld,
             pinch[1]&&!fragmentHeld,graspable,forward>=0?forward+1:-1,backward,
-            active>=0,firmPinch_,dt);
+            active>=0,firmPinch_,dt,stock_.tearWork);
         if(sound==BookGesture::Sound::Tear&&!Tear(graphics,right,point))sound=BookGesture::Sound::None;
         if(sound==BookGesture::Sound::Settle||sound==BookGesture::Sound::Tear)++hapticPageSerial_;
         if(sound!=BookGesture::Sound::None)
@@ -562,7 +621,7 @@ public:
             StackHeights(l,r,leftTop,rightTop);
             const int index=ActiveLeaf(gesture_.direction);
             if(index>=0)leaf_.Bend(Contour(index),gesture_.direction>0?gesture_.progress:1.f-gesture_.progress,
-                       gesture_.opening,leftTop,rightTop,gesture_.curl,gesture_.lift,StackDepth);
+                       gesture_.opening,leftTop,rightTop,gesture_.curl,gesture_.lift,stackDepth_,stock_.flexibility);
         }
     }
 

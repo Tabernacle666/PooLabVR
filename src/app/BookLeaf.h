@@ -126,7 +126,7 @@ public:
         const auto mirror=XMMatrixScaling(1,1,-1);
         return mirror*XMLoadFloat4x4(&poses_[root_+1u+col].matrix)*mirror;
     }
-    void Bend(const Contour& contour,float t,float opening,float leftTop,float rightTop,float curl,float lift,float stackDepth){
+    void Bend(const Contour& contour,float t,float opening,float leftTop,float rightTop,float curl,float lift,float stackDepth,float flexibility=1.f){
         const float closed=(1.f-opening)*XM_PI;
         const auto right=XMMatrixRotationY(closed)*XMMatrixTranslation(0,0,stackDepth*(1.f-opening));
         const auto start=TransformPoint({0,0,rightTop-.00055f},right);
@@ -134,14 +134,14 @@ public:
         float x=std::lerp(start.x,0.f,t),z=std::lerp(start.z,endZ,t);
         const float envelope=std::sin(XM_PI*t);
         const auto tangent=[&](float u){
-            return std::lerp(closed,XM_PI,t)+envelope*(u-.28f)*(.94f+.55f*curl);
+            return std::lerp(closed,XM_PI,t)+envelope*(u-.28f)*(.94f+.55f*curl)*flexibility;
         };
         const auto mirror=XMMatrixScaling(1,1,-1);
         for(unsigned c=0;c<Samples;++c){
             weights_[weightRoot_+2*c]=contour.low[c];
             weights_[weightRoot_+2*c+1]=contour.high[c];
             const float u=float(c)/Columns,bend=tangent(u);
-            const float twist=lift*envelope*u*u*.48f;
+            const float twist=lift*envelope*u*u*.48f*flexibility;
             const auto transform=XMMatrixTranslation(-Width*u,0,0)*
                 XMMatrixRotationX(twist)*XMMatrixRotationY(bend)*XMMatrixTranslation(x,0,z);
             XMStoreFloat4x4(&poses_[root_+1u+c].matrix,mirror*transform*mirror);

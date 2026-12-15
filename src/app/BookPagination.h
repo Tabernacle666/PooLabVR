@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <charconv>
 #include <limits>
+#include <iterator>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -24,8 +25,9 @@ inline std::vector<unsigned> FaceCatalog(const std::vector<std::string>& names){
         const auto [end,error]=std::from_chars(name.data(),name.data()+name.size(),face);
         if(error!=std::errc{}||end!=name.data()+name.size()||face<0)
             throw std::invalid_argument("Invalid printed face name");
-        if(!catalog.emplace(face,material).second)
-            throw std::invalid_argument("Duplicate printed face");
+        // Import may append physical-material variants with the original
+        // name. The first authored material is the canonical printed face.
+        catalog.try_emplace(face,material);
     }
     if(catalog.size()<2||catalog.size()%2||catalog.size()>size_t(std::numeric_limits<int>::max()))
         throw std::invalid_argument("Printed faces must form complete spreads");

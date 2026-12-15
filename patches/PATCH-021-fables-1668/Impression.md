@@ -1,0 +1,7 @@
+# OASIS — Impression intégrale, prototype Fables
+
+Le corpus est une recomposition des livres I à VI de La Fontaine (1668), à partir de la transcription de l'édition Garnier 1868, Project Gutenberg [56327](https://www.gutenberg.org/ebooks/56327), miroir GITenberg blob b5ddb346c48dfd4b273e0daad522dde69bd8415a. Les 124 fables, la dédicace, la préface, la Vie d'Ésope, le poème liminaire et l'épilogue sont présents. Les légendes d'illustrations non reproduites ont été retirées ; les notes textuelles sont conservées. Ce n'est pas un fac-similé de 1668.
+
+Le lancement ordinaire compose les faces dans le cache local Windows à partir du GLB vérifié (papier, titre, trois gravures originales) et du texte UTF-8. Le script utilise System.Drawing et une police système Garamond ou Times New Roman. La pagination mesure les lignes avec la police réelle, et déborde vers une nouvelle face plutôt que de tronquer le texte. Aucun Blender, téléchargement ou fichier à manipuler. Les dimensions de la reliure restent celles du volume source, son épaisseur dépend du nombre de feuillets et du caliper.
+
+Le prototype actuel importe les textures de l'édition à l'ouverture de la scène, via la résidence de textures existante. Le prochain chantier de chargement est la composition/lecture à la demande des faces, sans allocation de texture détaillée pour chaque page au démarrage. Les maillages de tournure sont déjà mutualisés indépendamment de cette étape.
