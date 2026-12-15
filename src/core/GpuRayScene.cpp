@@ -20,7 +20,7 @@ GpuRayScene::Key GpuRayScene::MakeKey(const GpuInstance& i) {
     key.bits[7]=Bits(i.scale.x);key.bits[8]=Bits(i.scale.y);key.bits[9]=Bits(i.scale.z);
     key.bits[10]=i.mesh;key.bits[11]=i.material;
 
-    key.bits[12]=i.flags & (1u|2u|4u|GpuRayNoTracingFlag);
+    key.bits[12]=i.flags & (1u|2u|4u|GpuRayNoTracingFlag|OASIS_INSTANCE_ROAD_LOCAL);
     key.bits[13]=i.id;
     key.bits[15]=0x52545931u;
     return key;
@@ -46,14 +46,16 @@ void GpuRayScene::ReplaceStatic(std::span<const GpuInstance> instances){
     for(auto& frame:frames_){frame.cpuDirty.clear();if(!instances.empty())frame.cpuDirty.push_back({0,uint32_t(instances.size())});frame.publications.clear();frame.stagedPublications.clear();frame.publicationDirty.clear();}
 }
 void GpuRayScene::UpdateDynamic(uint32_t staticCount,std::span<const GpuInstance> instances,
-                                std::span<const uint64_t> identities){
+                                std::span<const uint64_t> identities,GpuFloat3 roadOrigin){
     if(staticCount!=staticCount_)return;
     if(!identities.empty()&&instances.size()!=identities.size())Fail("Ray object identity count mismatch");
+    const bool moved=roadOrigin_.x!=roadOrigin.x||roadOrigin_.y!=roadOrigin.y||roadOrigin_.z!=roadOrigin.z;
+    roadOrigin_=roadOrigin;
     uint32_t oldCount=uint32_t(keys_.size()),newCount=staticCount_+uint32_t(instances.size());
     if(newCount<oldCount){keys_.resize(newCount);identities_.resize(newCount);ClipRanges(newCount);}
     else if(newCount>oldCount){keys_.resize(newCount);identities_.resize(newCount);}
     uint32_t runFirst=0,runCount=0;auto flush=[&]{if(runCount){MarkRange(runFirst,runCount);runCount=0;}};
-    for(uint32_t i=0;i<instances.size();++i){uint32_t index=staticCount_+i;Key next=MakeKey(instances[i]);const uint64_t identity=identities.empty()?0u:identities[i];bool fresh=index>=oldCount;if(!fresh&&keys_[index]==next&&identities_[index]==identity){flush();continue;}keys_[index]=next;identities_[index]=identity;if(!runCount)runFirst=index;++runCount;}
+    for(uint32_t i=0;i<instances.size();++i){uint32_t index=staticCount_+i;Key next=MakeKey(instances[i]);const uint64_t identity=identities.empty()?0u:identities[i];bool fresh=index>=oldCount||(moved&&(instances[i].flags&OASIS_INSTANCE_ROAD_LOCAL));if(!fresh&&keys_[index]==next&&identities_[index]==identity){flush();continue;}keys_[index]=next;identities_[index]=identity;if(!runCount)runFirst=index;++runCount;}
     flush();
 }
 void GpuRayScene::StageTiles(uint32_t slot,uint32_t snapshotCount,

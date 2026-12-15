@@ -246,7 +246,7 @@ cbuffer Frame:register(b0){
     uint4 pauseMeta,pauseTitle,pauseDetail;
     uint4 pauseRows[8],pauseValues[8];
     float4 pauseOrigin,pauseRight,pauseUp,pauseNormal;
-    float4 eyeLow[MaxViews],traceBase,shuttleOrigin; // low position and reverse-Z projection offset
+    float4 eyeLow[MaxViews],traceBase,shuttleOrigin,roadOrigin; // low position and reverse-Z projection offset
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];
     float4 dlssJitter;
@@ -535,6 +535,7 @@ float3 Rotate(float3 v,float4 q){return v+2*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
 float3 World(float3 p,GpuInstance i){
     float3 pos=i.positionRadius.xyz+Rotate(p*i.scale.xyz,i.rotation);
     if((i.flags&OASIS_INSTANCE_HULL_LOCAL)!=0u)pos+=shuttleOrigin.xyz;
+    if((i.flags&OASIS_INSTANCE_ROAD_LOCAL)!=0u)pos+=roadOrigin.xyz;
     return pos;
 }
 // Tree bark instances are uniformly scaled. UV0 is local metres; preserve

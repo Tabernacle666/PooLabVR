@@ -473,8 +473,8 @@ float Halton(uint32_t index,uint32_t base){
                    ((object.flags&OASIS_INSTANCE_FOREST_INSECTS)==0u||!betaSky||drawForestInsects))
                 {
                     auto center=object.positionRadius;
-                    if(object.flags&OASIS_INSTANCE_HULL_LOCAL){
-                        const auto origin=visualFrame.shuttleOrigin;
+                    if(object.flags&(OASIS_INSTANCE_HULL_LOCAL|OASIS_INSTANCE_ROAD_LOCAL)){
+                        const auto origin=(object.flags&OASIS_INSTANCE_ROAD_LOCAL)?visualFrame.roadOrigin:visualFrame.shuttleOrigin;
                         center.x+=origin.x;center.y+=origin.y;center.z+=origin.z;
                     }
                     alpha(staticCount+i,object.mesh,center);
@@ -809,6 +809,8 @@ float Halton(uint32_t index,uint32_t base){
         c.lightbeamOptics=visualFrame.lightbeamOptics;c.lightbeamAim=visualFrame.lightbeamAim;
         c.shuttleLampRange.z=visualFrame.shuttleAirImpurity;
         c.shuttleBeamTuning=visualFrame.shuttleBeamTuning;
+        const auto roadAnchor=visualFrame.roadOrigin;
+        c.roadOrigin={roadAnchor.x,roadAnchor.y,roadAnchor.z,0.f};
         const auto hullOrigin=visualFrame.shuttleOrigin;
         c.shuttleOrigin={hullOrigin.x,hullOrigin.y,hullOrigin.z,0.f};
         // Road scatter follows the sky envelope. SEEK has powered projectors.

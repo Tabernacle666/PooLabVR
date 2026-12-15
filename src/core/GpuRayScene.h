@@ -25,7 +25,7 @@ public:
     void Reset();
     void ReplaceStatic(std::span<const GpuInstance> instances);
     void UpdateDynamic(uint32_t staticCount, std::span<const GpuInstance> instances,
-                       std::span<const uint64_t> identities);
+                       std::span<const uint64_t> identities,GpuFloat3 roadOrigin={});
 
     void StageTiles(uint32_t frameSlot,uint32_t snapshotCount,
                     const GpuSceneCache* catalog,bool campusVisible=true);
@@ -59,6 +59,7 @@ private:
     uint64_t staticGeneration_{};
     std::vector<Key> keys_;
     std::vector<uint64_t> identities_;
+    GpuFloat3 roadOrigin_{};
     std::array<FrameState, FrameSlots> frames_{};
 
     static Key MakeKey(const GpuInstance& instance);

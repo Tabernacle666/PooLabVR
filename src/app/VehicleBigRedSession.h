@@ -361,12 +361,24 @@ public:
     bool Running() const {return rider_.Running();}
     bool HandLampActive() const {return handLamp_;}
     XMFLOAT3 SeatPosition() const {return TransformPoint({0.f,1.32f,-.26f},Chassis());}
+    uint32_t RoadRoot()const{return root_;}
+    WorldPoint RoadOrigin()const{return RootPosition();}
+    WorldPoint WorldSeat()const{
+        const auto d=TransformDirection({0.f,1.32f,-.26f},RootRotation());
+        return RootPosition()+WorldPoint{d.x,d.y,d.z};
+    }
     std::array<GrassWheel,3> GrassWheels()const{
-        const auto root=Chassis();
-        const auto heading=TransformDirection({0.f,0.f,vehicle_.speed<0.?-1.f:1.f},root);
-        return {{ {TransformPoint({0.f,0.f,.6085f},root),.10f,true,heading,grassRelocation_},
-                   {TransformPoint({-.42f,0.f,-.6285f},root),.15f,true,heading,grassRelocation_},
-                   {TransformPoint({.42f,0.f,-.6285f},root),.15f,true,heading,grassRelocation_} }};
+        const auto rotation=RootRotation();
+        const auto origin=RootPosition();
+        const auto heading=TransformDirection({0.f,0.f,vehicle_.speed<0.?-1.f:1.f},rotation);
+        const auto wheel=[&](XMFLOAT3 local,float halfWidth){
+            const auto offset=TransformDirection(local,rotation);
+            const auto p=origin+WorldPoint{offset.x,offset.y,offset.z};
+            const XMFLOAT3 center{float(p.x),float(p.y),float(p.z)};
+            return GrassWheel{center,halfWidth,true,heading,grassRelocation_,
+                              p-WorldPoint{center.x,center.y,center.z}};
+        };
+        return {{wheel({0.f,0.f,.6085f},.10f),wheel({-.42f,0.f,-.6285f},.15f),wheel({.42f,0.f,-.6285f},.15f)}};
     }
     void IdleInteraction(const FrameInput& frame){
         const auto& a=StandardVrActions();

@@ -2,6 +2,7 @@
 #define OASIS_GPU_INSTANCE_VISUAL
 
 // Shared by CPU producers and HLSL consumers of GpuInstance.
+#define OASIS_INSTANCE_ROAD_LOCAL (1u << 11u)
 #define OASIS_INSTANCE_HULL_LOCAL (1u << 12u)
 #define OASIS_INSTANCE_COCKPIT_DISPLAY (1u << 14u)
 #define OASIS_INSTANCE_SPEED_DUST      (1u << 15u)

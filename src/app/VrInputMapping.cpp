@@ -534,7 +534,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         const bool shuttleNear=candidate&&shuttle_&&shuttle_->NearSeat(head,std::max(0.,lastSolarTime_));
         const bool allow=candidate&&!shuttleNear;
         const bool wasMounted=vehicles_->Mounted();
-        const bool owns=vehicles_->Frame(input,raw,before,allow,trackingToWorld);
+        const bool owns=vehicles_->Frame(input,raw,before,solarPassage_.TrackingOrigin(lastSolarRaw_),allow,trackingToWorld);
         if(owns){
             climbing_.ClearPreview();
             if(wasMounted!=vehicles_->Mounted()){

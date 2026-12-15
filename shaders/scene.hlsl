@@ -145,6 +145,8 @@ float4 CameraClip(Vertex v,GpuInstance inst,uint view,float3 world){
     precise float3 anchor=(inst.positionRadius.xyz-eye[view].xyz)-eyeLow[view].xyz;
     if((inst.flags&OASIS_INSTANCE_HULL_LOCAL)!=0u)
         anchor=((shuttleOrigin.xyz-eye[view].xyz)-eyeLow[view].xyz)+inst.positionRadius.xyz;
+    if((inst.flags&OASIS_INSTANCE_ROAD_LOCAL)!=0u)
+        anchor=((roadOrigin.xyz-eye[view].xyz)-eyeLow[view].xyz)+inst.positionRadius.xyz;
     precise float3 relative=anchor+Rotate(v.position*inst.scale.xyz,inst.rotation);
 #if !OASIS_SHUTTLE_CRT
     if(WeatherParticleId(inst.id)||(inst.flags&(ShuttleSpeedDustFlag|OASIS_INSTANCE_FOREST_INSECTS|OASIS_INSTANCE_GHOST_VISIBLE))!=0u)
