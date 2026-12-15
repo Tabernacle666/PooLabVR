@@ -2753,18 +2753,30 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     // reception road, at 1.72 m above the native surface. No vehicle physics.
     int64_t planetStart=0,planetStageStart=0,planetLastSubmit=0,planetLastReport=0;
     unsigned planetStage=0;
-    double planetSpeed=25.,planetLeg=0.,planetDistance=0.,planetWorstMs=0.;
+    constexpr double planetSpeeds[]{50.,200.,800.};
+    double planetSpeed=planetSpeeds[0],planetLeg=0.,planetDistance=0.,planetWorstMs=0.;
+    std::array<uint64_t,1002> planetGaps{};
+    uint64_t planetGapCount=0,planetOver28=0,planetOver50=0,planetOver100=0;
+    double planetGapSum=0.;
+    bool planetFirstImage=false,planetComplete=false;
+    const auto resetPlanetGaps=[&]{planetGaps.fill(0);planetGapCount=planetOver28=planetOver50=planetOver100=0;planetGapSum=0.;};
+    const auto planetPercentile=[&](double p){
+        if(!planetGapCount)return 0.;
+        const auto rank=uint64_t(std::ceil(p*double(planetGapCount)));uint64_t count=0;
+        for(size_t i=0;i<planetGaps.size();++i){count+=planetGaps[i];if(count>=rank)return double(i);}
+        return double(planetGaps.size()-1);
+    };
     uint64_t planetAttempts=0,planetSubmitted=0;
     WorldPoint planetRouteStart{};
     if(planetBenchmark){
         if(!building||diagnosticLogPath.empty())Fail("Planet benchmark requires VR and journal");
         const auto p=building->ReceptionSpawn();
         planetRouteStart=building->Territory().Body().Surface({p.x,p.y,p.z});
-        char line[256];std::snprintf(line,sizeof(line),"planet_benchmark radius_km=%.0f warmup_s=12 leg_m=2000 initial_kmh=25 multiplier=2 vehicle=none camera=locked_forward start_x=%.3f start_z=%.3f\r\n",PlanetBenchmarkKm,double(p.x),double(p.z));
+        char line[256];std::snprintf(line,sizeof(line),"planet_benchmark version=2 radius_km=%.0f tree=%s warmup_s=12 warmup_after_bootstrap=1 leg_m=2000 speeds_kmh=50,200,800 vehicle=none camera=locked_forward start_x=%.3f start_z=%.3f\r\n",PlanetBenchmarkKm,ReceptionTreeName(),double(p.x),double(p.z));
         DiagnosticLine(line);
     }
     while(!xr.ExitRequested()){
-        if(sessionTraceEnabled)MarkSession(SessionStage::Loop);
+        if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Loop);
         xr.PollEvents();if(xr.ExitRequested())break;
         if(stop.load(std::memory_order_relaxed)||finishCapture){
             if(!xr.Running())break;
@@ -2810,7 +2822,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const bool orbitTelemetry=!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!sphereDiagnostic&&!benchTest&&!exitInitiated;
         auto started=stamp();
         XRFrame frame;
-        if(sessionTraceEnabled)MarkSession(SessionStage::Begin);
+        if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Begin);
         const bool startupXrTrace=sessionTraceEnabled&&startupXrAttempts++<128u;
         if(startupXrTrace)DiagnosticLine("xr_startup_begin_enter\r\n");
         const auto rtxBegin=rtxTimeline?QpcCounter():0;
@@ -2866,7 +2878,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             DiagnosticLine(line);
         }
         timing.ms[DlssDiagnosticCapture::Begin]=dlssTrace.Elapsed(started);
-        if(sessionTraceEnabled)MarkSession(SessionStage::Input);
+        if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Input);
         timing.wanted=frame.render;
         int scaleStep=0;
         const auto& actions=StandardVrActions();
@@ -2925,12 +2937,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const double prismElapsed=mappings.PrismElapsed();
         if(routeTest&&!exitInitiated)prismBenchmark.Apply(graphics,prismBenchmark.Block(prismElapsed));
         passages.Update(frame,sessionTraceEnabled||passageCalibration||shuttleCalibration);
-        if(planetBenchmark&&!exitInitiated){
+        if(planetBenchmark&&!exitInitiated&&!planetComplete){
             const auto now=QpcCounter();
             if(planetStart&&planetStage==0&&QpcSeconds(now-planetStart)>=12.){
                 planetStage=1;planetStageStart=now;planetLastReport=0;
-                planetAttempts=planetSubmitted=0;planetWorstMs=0.;planetLastSubmit=0;
-                DiagnosticLine("planet_stage_begin stage=1 speed_kmh=25 distance_m=0\r\n");
+                planetAttempts=planetSubmitted=0;planetWorstMs=0.;planetLastSubmit=now;resetPlanetGaps();
+                DiagnosticLine("planet_stage_begin stage=1 speed_kmh=50 distance_m=0\r\n");
             }
             if(planetStage){
                 planetLeg=std::min(2000.,QpcSeconds(now-planetStageStart)*planetSpeed/3.6);
@@ -3209,7 +3221,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             frame.input.head=OasisDiagnosticHead();
             ++frame.input.trackingRevision;
         }
-        if(sessionTraceEnabled)MarkSession(SessionStage::Prepare);
+        if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Prepare);
         if(terrTest&&!exitInitiated&&!finishCapture){
             terrFlora->Update(world,*building,frame.input.head.p,frame.input.farClipMeters,terrPhases[terrPhase].flora,terrPhases[terrPhase].fruit);
             if(!campusActive&&world.Count()!=1u+terrFlora->Routes())Fail("TERR benchmark ground/flora route isolation");
@@ -3327,7 +3339,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(rtxTimeline)RtxCpuSpan("Graphics.Prepare",frame.input.frameId,started);
         if(timing.prepared){
             started=stamp();
-            if(sessionTraceEnabled)MarkSession(SessionStage::Acquire);
+            if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Acquire);
             xr.LocateLate(frame,captureView);
             if(!frame.tracked)frame.presentationFailure=XRFrameFailure::Tracking;
             if(targetMode)frame.targetOrigin=TargetCalibration::Ruler(building->Pilot());
@@ -3342,7 +3354,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                         frame.input.insideSphere==0u&&building->ResidentWorktops()>0u);
                 if((feedback||mg2Review)&&!sessionTour&&!prismTest&&!automated&&!exitInitiated)liveCapture.Prepare(graphics);
                 started=stamp();
-                if(sessionTraceEnabled)MarkSession(SessionStage::Render);
+                if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Render);
                 if(sessionTraceEnabled&&!sessionTour&&!routeTest&&!benchTest)cutTrace.Collect(graphics);
                 const auto orbitRenderStart=orbitTelemetry?QpcCounter():0;
                 graphics.SetForestSpomTargets(mappings.ForestSpomTargets());
@@ -3359,7 +3371,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             }
         }
         started=stamp();
-        if(sessionTraceEnabled)MarkSession(SessionStage::Submit);
+        if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Submit);
         xr.EndFrame(frame);
         if(frame.submitted&&frame.tracked&&!frame.captureOnly)orbit.ObserveImmersion(frame.immersionObservation);
         graphics.PresentSpectator(frame.submitted);
@@ -3381,7 +3393,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         timing.submitted=frame.submitted;
         if(orbitTelemetry)orbit.RecordFrame(graphics,frame,orbitRenderCpuMs,world.Count());
         {
-            if(sessionTraceEnabled)MarkSession(SessionStage::Options);
+            if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Options);
             const auto before=dlssTrace.enabled||automatedDlss?graphics.GetDlssDiagnostic():DlssDiagnosticState{};
             started=stamp();
             if(automatedDlss&&!exitInitiated){
@@ -3428,7 +3440,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(frame.submitted&&sessionTour)mappings.StartSessionTour();
         if(frame.submitted)
             navigation={frame.input.head,true,frame.input.insideSphere!=Invalid};
-        if(sessionTraceEnabled)MarkSession(SessionStage::Capture);
+        if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Capture);
         if(benchTest){
             if(chokepointTest)collectChokepointGpu();
             sessionFrame.store(frame.input.frameId,std::memory_order_relaxed);
@@ -3528,11 +3540,23 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 finishCapture=true;
             }
         }else if(planetBenchmark){
+            if(planetComplete||exitInitiated)continue;
             const auto now=QpcCounter();
+            sessionFrame.store(frame.input.frameId,std::memory_order_relaxed);
             if(frame.submitted){
                 frameSeen.store(true,std::memory_order_release);
-                if(!planetStart){planetStart=now;DiagnosticLine("planet_warmup_begin\r\n");}
-                if(planetLastSubmit)planetWorstMs=std::max(planetWorstMs,1000.*QpcSeconds(now-planetLastSubmit));
+                if(!planetFirstImage){planetFirstImage=true;DiagnosticLine("planet_first_image\r\n");}
+                if(!planetStart&&betaBootstrapCompleted>=BetaBootstrapFrames){
+                    planetStart=now;planetAttempts=planetSubmitted=0;planetWorstMs=0.;planetLastSubmit=0;resetPlanetGaps();
+                    DiagnosticLine("planet_warmup_begin\r\n");
+                }
+                if(planetLastSubmit){
+                    const double gap=1000.*QpcSeconds(now-planetLastSubmit);
+                    planetWorstMs=std::max(planetWorstMs,gap);
+                    ++planetGapCount;planetGapSum+=gap;
+                    ++planetGaps[size_t(std::min(1001.,std::ceil(std::max(0.,gap))))];
+                    planetOver28+=gap>=28.;planetOver50+=gap>=50.;planetOver100+=gap>=100.;
+                }
                 planetLastSubmit=now;++planetSubmitted;
             }
             const bool legDone=planetStage&&planetLeg>=2000.&&frame.submitted;
@@ -3544,19 +3568,25 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 const auto state=graphics.GetRenderingState();
                 const double elapsed=planetStage?QpcSeconds(now-planetStageStart):planetStart?QpcSeconds(now-planetStart):0.;
                 const double gap=planetLastSubmit?1000.*QpcSeconds(now-planetLastSubmit):0.;
-                char line[1024];std::snprintf(line,sizeof(line),
-                    "planet_%s stage=%u speed_kmh=%.0f leg_m=%.3f total_m=%.3f elapsed_s=%.4f attempts=%llu submitted=%llu max_submit_gap_ms=%.3f current_gap_ms=%.3f fps=%.2f gpu_frame=%llu gpu_span_ms=%.3f direct_ms=%.3f compute_ms=%.3f prepare_ms=%.3f render_cpu_ms=%.3f vram_mio=%llu budget_mio=%llu routes=%llu mg2_publications=%u ptlas_slots=%u ptlas_writes=%u ptlas_updates=%u\r\n",
+                char line[1536];std::snprintf(line,sizeof(line),
+                    "planet_%s stage=%u speed_kmh=%.0f leg_m=%.3f total_m=%.3f elapsed_s=%.4f attempts=%llu submitted=%llu max_submit_gap_ms=%.3f current_gap_ms=%.3f fps=%.2f gpu_frame=%llu gpu_span_ms=%.3f direct_ms=%.3f compute_ms=%.3f prepare_ms=%.3f render_cpu_ms=%.3f vram_mio=%llu budget_mio=%llu routes=%llu mg2_publications=%u ptlas_slots=%u ptlas_writes=%u ptlas_updates=%u gap_mean_ms=%.3f gap_p95_ms=%.0f gap_p99_ms=%.0f gaps_ge28=%llu gaps_ge50=%llu gaps_ge100=%llu forest_cpu_ms=%.3f forest_request_ms=%.3f resident_cpu_ms=%.3f ray_cpu_ms=%.3f\r\n",
                     legDone?"stage_end":"progress",planetStage,planetStage?planetSpeed:0.,planetLeg,planetDistance,elapsed,
                     static_cast<unsigned long long>(planetAttempts),static_cast<unsigned long long>(planetSubmitted),planetWorstMs,gap,m.fps,
                     static_cast<unsigned long long>(gpu.frame),gpu.frameSpanMs,gpu.directMs,gpu.computeMs,
                     timing.ms[DlssDiagnosticCapture::Prepare],timing.ms[DlssDiagnosticCapture::Render],
                     static_cast<unsigned long long>(m.vramUsed>>20),static_cast<unsigned long long>(m.vramBudget>>20),
-                    static_cast<unsigned long long>(world.Count()),mg2.publications,state.dxrRaySlots,state.ptlasWrites,state.ptlasAddressUpdates);
+                    static_cast<unsigned long long>(world.Count()),mg2.publications,state.dxrRaySlots,state.ptlasWrites,state.ptlasAddressUpdates,
+                    planetGapCount?planetGapSum/double(planetGapCount):0.,planetPercentile(.95),planetPercentile(.99),
+                    (unsigned long long)planetOver28,(unsigned long long)planetOver50,(unsigned long long)planetOver100,
+                    mg2.traceForestMs,mg2.traceForestRequestMs,mg2.traceResidentMs,mg2.traceRayMs);
                 DiagnosticLine(line);
             }
             if(legDone&&!exitInitiated){
-                ++planetStage;planetSpeed*=2.;if(!std::isfinite(planetSpeed))Fail("Planet benchmark speed not representable");
-                planetStageStart=now;planetLeg=0.;planetAttempts=planetSubmitted=0;planetWorstMs=0.;planetLastSubmit=now;planetLastReport=0;
+                if(planetStage==std::size(planetSpeeds)){
+                    planetComplete=true;finishCapture=true;DiagnosticLine("planet_benchmark_complete stages=3 distance_m=6000\r\n");continue;
+                }
+                ++planetStage;planetSpeed=planetSpeeds[planetStage-1];
+                planetStageStart=now;planetLeg=0.;planetAttempts=planetSubmitted=0;planetWorstMs=0.;planetLastSubmit=now;planetLastReport=0;resetPlanetGaps();
                 char line[192];std::snprintf(line,sizeof(line),"planet_stage_begin stage=%u speed_kmh=%.0f distance_m=%.3f\r\n",planetStage,planetSpeed,planetDistance);
                 DiagnosticLine(line);
             }
@@ -3573,7 +3603,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     // Join the PC worker (snapshot and process exit) BEFORE GPU/scene teardown.
     officeRuntime.reset();
     if(dlssTrace.enabled)dlssTrace.Finish(graphics.GetDlssDiagnostic(),automatedDlss);
-    if(sessionTraceEnabled)MarkSession(SessionStage::Shutdown);
+    if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Shutdown);
     graphics.WaitIdle();
     if(reviewTraceEnabled){liveCapture.Finish(graphics);reviewTrace.Finish(graphics);}
     if(chokepointTest)collectChokepointGpu();
@@ -3592,7 +3622,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         DiskBake::Writer writer(forestSave);
         if(!scene.forestPopulation->Save(writer))DiagnosticLine("forest_deltas=write_failed\r\n");
     }
-    if(planetBenchmark)DiagnosticLine("planet_benchmark_end reason=session_exit\r\n");
+    if(planetBenchmark)DiagnosticLine(planetComplete?"planet_benchmark_end reason=complete\r\n":"planet_benchmark_end reason=session_exit\r\n");
     graphics.UnloadScene();
     if(!planetBenchmark&&!mg2Review&&!automated&&!sunTest&&!prismTest&&!shuttle.SaveSettings())DiagnosticLine("navette_profil=echec_ecriture\r\n");
     return LoopResult::Exit;
@@ -3713,6 +3743,17 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
     FirstPlanetReception=betaMode;
     PlanetBenchmarkKm=LaunchPlanetBenchmarkKm();
+    ReceptionTreeProfile=ReceptionTrees::Low;
+    if(PlanetBenchmarkKm>0.){
+        wchar_t tree[16]{};
+        const DWORD n=GetEnvironmentVariableW(L"OASIS_PLANET_BENCHMARK_TREE",tree,DWORD(std::size(tree)));
+        if(n&&n<std::size(tree)){
+            if(!std::wcscmp(tree,L"med"))ReceptionTreeProfile=ReceptionTrees::Med;
+            else if(!std::wcscmp(tree,L"high"))ReceptionTreeProfile=ReceptionTrees::High;
+            else if(!std::wcscmp(tree,L"max"))ReceptionTreeProfile=ReceptionTrees::Max;
+            else if(std::wcscmp(tree,L"low"))Fail("Invalid planet benchmark tree profile");
+        }
+    }
     ReceptionResidentRadius=PlanetBenchmarkKm>0.?PlanetBenchmarkKm*1000.:1000.;
     const bool mg2Review=false;
     const bool continentalForest=betaMode;

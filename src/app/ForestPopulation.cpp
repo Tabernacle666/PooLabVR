@@ -61,7 +61,9 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             const XMFLOAT3 pos{float(root.x),float(root.y),float(root.z)};
             // A glade, marsh or lake is not an accepted tree habitat.
             if(!std::isfinite(pos.y)||habitat(pos,face,shore)!=VisualHydrography::Forest)continue;
-            const float d=densityAt(root,face);
+            float d=densityAt(root,face);
+            if(FirstPlanetReception&&ReceptionTreeProfile==ReceptionTrees::High)d=std::max(d,.75f);
+            if(FirstPlanetReception&&ReceptionTreeProfile==ReceptionTrees::Max)d=1.f;
             const bool young=ordinal>=2u;
             const float grove=field(root,face,37.f,0x47524f56u);
             // Eight young candidate slots vs two established-tree slots:
@@ -80,6 +82,10 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             const float sizeRoll=random(seed,0x53495a45u);
             const float scale=(conifer?std::lerp(2.1f,2.7f,sizeRoll):std::lerp(.85f,1.15f,sizeRoll))*
                 (hydro&&youngTree?1.5f:1.f);
+            if(FirstPlanetReception){
+                const auto world=stock.body.center+PlantStock::Global(root-stock.body.center,face);
+                if(ReceptionGrid::RoadDistance(world,stock.body)<ReceptionGrid::RoadHalf+radius[model]*scale)continue;
+            }
             if(!allows(pos,radius[model]*scale,face))continue;
             const auto offset=RelativeTo(root,anchor);
             emit({offset.x,offset.z,scale,XM_2PI*random(seed,0x816u),model,ordinal,0u,0u,offset.y},root);
@@ -104,7 +110,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         const auto anchor=PlantStock::Local(page.origin-stock.body.center,face)+stock.body.center;
         const auto owns=[&](int x,int z){return stock.Owner(x,z,face)==page.key;};
         auto& plants=page.plants;
-        if(FirstPlanetReception){
+        if(FirstPlanetReception&&ReceptionTreeProfile==ReceptionTrees::Low){
             for(int z=page.z;z<page.z+page.depth;++z)for(int x=page.x;x<page.x+page.width;++x){
                 if(!owns(x,z))continue;
                 const int group=int(std::floor(double(x)/20.));

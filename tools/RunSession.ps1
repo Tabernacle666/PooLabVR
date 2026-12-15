@@ -1,4 +1,4 @@
-param([switch]$Build, [string]$Mode = 'beta', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night,[switch]$Sun,[switch]$Mg2Review,[int]$PlanetBenchmarkKm=0)
+param([switch]$Build, [string]$Mode = 'beta', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night,[switch]$Sun,[switch]$Mg2Review,[int]$PlanetBenchmarkKm=0,[ValidateSet('low','med','high','max')][string]$PlanetBenchmarkTree='low')
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Mode)) { $Mode = 'beta' }
 $Mode = $Mode.ToLowerInvariant()
@@ -128,6 +128,7 @@ try {
     $env:OASIS_BETA_MG2_REVIEW = if ($Mg2Review) {'1'} else {'0'}
     $env:OASIS_SESSION_MODE = $Mode
     $env:OASIS_PLANET_BENCHMARK_KM = [string]$PlanetBenchmarkKm
+    $env:OASIS_PLANET_BENCHMARK_TREE = $PlanetBenchmarkTree
     $env:OASIS_RTX_VERBOSE = if ($VerboseRtx) {'1'} else {'0'}
     $env:OASIS_RTX_TIMELINE = if ($rtxProfile -eq 'timeline') {'1'} else {'0'}
     . (Join-Path $PSScriptRoot 'CacheSession.ps1')
@@ -156,9 +157,9 @@ try {
         }
         if ($PlanetBenchmarkKm -gt 0) {
             $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
-            $folder = Join-Path $repo "diagnostics/planet-benchmark/$stamp-r${PlanetBenchmarkKm}km-$PID"
+            $folder = Join-Path $repo "diagnostics/planet-benchmark/$stamp-r${PlanetBenchmarkKm}km-tree-$PlanetBenchmarkTree-$PID"
             New-Item -ItemType Directory -Force -Path $folder | Out-Null
-            $meta = [ordered]@{mode='planet_benchmark';radius_km=$PlanetBenchmarkKm;revision=$env:OASIS_SOURCE_REVISION;start=(Get-Date).ToString('o');status='running'}
+            $meta = [ordered]@{mode='planet_benchmark';protocol=2;radius_km=$PlanetBenchmarkKm;tree=$PlanetBenchmarkTree;speed_kmh=@(50,200,800);leg_m=2000;warmup_s=12;revision=$env:OASIS_SOURCE_REVISION;start=(Get-Date).ToString('o');status='running'}
             $meta | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $folder 'session.json') -Encoding UTF8
             Write-Host "Benchmark planetaire : $folder"
             $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive','--diagnostic',('"' + $folder + '"')) -Wait -PassThru

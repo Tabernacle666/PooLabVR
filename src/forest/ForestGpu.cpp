@@ -271,6 +271,21 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
     cuts_=BuildCuts(catalog_,residency_);
     source_=std::move(population);
     Check(bool(source_),"forest source population");
+    if(source_->residentRadius>0.){
+        uint64_t trees=0,grass=0,other=0,blocks=0;
+        for(const auto& entry:source_->pages){
+            const auto& page=entry.second;
+            blocks+=(page.plants.size()+PartitionedPopulation::BlockSize-1)/PartitionedPopulation::BlockSize;
+            for(const auto& plant:page.plants){
+                if(plant.species<8u)++trees;else if(plant.species==14u)++grass;else ++other;
+            }
+        }
+        char line[512];
+        std::snprintf(line,sizeof(line),"planet_initial_population pages=%zu trees=%llu grass=%llu other=%llu required_slots=%llu abi_slots=%u\r\n",
+            source_->pages.size(),(unsigned long long)trees,(unsigned long long)grass,(unsigned long long)other,
+            (unsigned long long)(blocks*PartitionedPopulation::BlockSize),0x1000000u);
+        DiagnosticLine(line);
+    }
     population_=BuildPartitions(*source_,cuts_,0x1000000u);
     // A renderer reconfiguration must not undo a session's mutations.
     for(const auto& [id,pose]:source_->orientations)SetOrientation(source_->handles.Handle(id),pose.yaw,pose.pitch,pose.roll);
@@ -787,15 +802,15 @@ void GpuForest::CollectFeedback(FrameWork& f){
         uint32_t residentCount=0,readyBlas=0;
         for(auto loaded:loaded_)residentCount+=loaded!=0;
         for(const auto& b:sharedBlas_)readyBlas+=bool(b);
-        char line[640];
+        char line[1024];
         std::snprintf(line,sizeof(line),
-            "continental_gpu frame=%llu instances=%zu partitions=%zu selected_refs=%u classified_partitions=%u classified_instances=%u resident_groups=%u/%u hit_groups=%u eligible_groups=%u allocated_blas=%u clas_used_bytes=%llu clas_backed_bytes=%llu pose_writes=%llu pose_partitions=%llu pose_copy_bytes=%llu pose_record_cpu_us=%.2f\r\n",
+            "continental_gpu frame=%llu instances=%zu partitions=%zu selected_refs=%u classified_partitions=%u classified_instances=%u resident_groups=%u/%u hit_groups=%u eligible_groups=%u allocated_blas=%u clas_used_bytes=%llu clas_backed_bytes=%llu pose_writes=%llu pose_partitions=%llu pose_copy_bytes=%llu pose_record_cpu_us=%.2f live_instances=%zu resident_pages=%zu wanted_pages=%zu prepared_pages=%zu retiring_blocks=%zu free_blocks=%zu\r\n",
             static_cast<unsigned long long>(f.serial),population_.instances.size(),population_.partitions.size(),
             data[4],data[6],data[7],residentCount,ng,feedback.hitGroups,feedback.eligibleGroups,readyBlas,
             static_cast<unsigned long long>(uint64_t(data[0])*ClasUnit),
             static_cast<unsigned long long>(arena_.BackedBytes()),
             static_cast<unsigned long long>(poseWrites_),static_cast<unsigned long long>(posePartitions_),
-            static_cast<unsigned long long>(poseWrites_*40u+posePartitions_*36u),double(poseRecordNs_)/1000.);
+            static_cast<unsigned long long>(poseWrites_*40u+posePartitions_*36u),double(poseRecordNs_)/1000.,population_.live,source_->pages.size(),source_->wanted.size(),source_->prepared.size(),population_.retiring,population_.freeBlocks.size());
         DiagnosticLine(line);lastReportSerial_=f.serial;
         poseWrites_=posePartitions_=poseRecordNs_=0;
     }

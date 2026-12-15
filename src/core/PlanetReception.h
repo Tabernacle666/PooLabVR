@@ -9,6 +9,16 @@ namespace OASIS {
 inline bool FirstPlanetReception=false;
 inline double PlanetBenchmarkKm=0.;
 inline double ReceptionResidentRadius=1000.;
+enum class ReceptionTrees {Low,Med,High,Max};
+inline ReceptionTrees ReceptionTreeProfile=ReceptionTrees::Low;
+inline const char* ReceptionTreeName(){
+    switch(ReceptionTreeProfile){
+    case ReceptionTrees::Med:return "med";
+    case ReceptionTrees::High:return "high";
+    case ReceptionTrees::Max:return "max";
+    default:return "low";
+    }
+}
 struct ReceptionGrid {
     static constexpr double Spacing=1000.,RoadHalf=5.;
     static double AxisDistance(double p){return std::abs(p-Spacing*std::round(p/Spacing));}
