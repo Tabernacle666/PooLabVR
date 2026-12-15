@@ -21,6 +21,7 @@ $teams = [ordered]@{
     'OASIS-AUDIO' = 'team/audio'
     'OASIS-CULTURE-1994' = 'team/culture-1994'
     'OASIS-ERGO' = 'team/ergo'
+    'OASIS-SOCIAL' = 'team/social'
 }
 if ((Test-Path -LiteralPath $Root) -and @(Get-ChildItem -LiteralPath $Root -Force).Count -gt 0) {
     throw "Root is not empty: $Root. No existing work has been changed."
