@@ -1,0 +1,26 @@
+#include "../src/app/SoilMobility.h"
+#include <cassert>
+#include <iostream>
+using namespace OASIS::Matter;
+int main(){
+    SoilMaterial m{6000.,800.,.40,.12,450000.,90000.,1.,120000.,.13};
+    SoilPatch patch(.1,1000,2.);SoilMobility mobility(patch,m);
+    assert(mobility.ActiveCells()==0);
+    mobility.Move({{{50,50},{49,50},.2}},{4.9,5.05},{-3.,0.},4.,2500.);
+    assert(mobility.Parcels().size()==1&&mobility.AirVolume()>0.);
+    assert(std::abs(patch.EditedVolumeDelta()+mobility.AirVolume())<1e-12);
+    const auto initial=mobility.Parcels().front();
+    mobility.Step(.1);
+    assert(mobility.Parcels().front().height>initial.height);
+    assert(mobility.Parcels().front().p.x<initial.p.x);
+    for(int i=0;i<240;++i){mobility.Step(1./120.);assert(std::abs(patch.EditedVolumeDelta()+mobility.AirVolume())<1e-10);}
+    assert(mobility.Parcels().empty());
+    SoilPatch pile(.1,1000,2.);SoilMobility slump(pile,m);
+    pile.Deposit({100,100},{.8,{1.}});
+    slump.Move({{{100,100},{101,100},.0001}},{10.1,10.05},{0.,0.},0.,2500.);
+    const double before=pile.Read({100,100}).thicknessM;
+    for(int i=0;i<240;++i)slump.Step(1./120.);
+    assert(pile.Read({100,100}).thicknessM<before-.1);
+    assert(std::abs(pile.EditedVolumeDelta()-.008)<1e-10);
+    std::cout<<"airborne parcel landed, conservation verified; pile height reduced by "<<before-pile.Read({100,100}).thicknessM<<" m\n";
+}

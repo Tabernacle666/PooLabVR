@@ -24,6 +24,7 @@ class AtcSoilDrive {
     Matter::SoilPatch& patch_;
     Matter::SoilMaterial material_;
     double originX_, originZ_;
+    Matter::SoilMobility* mobility_{};
     std::array<Matter::SoilWheelState,3> wheel_{};
     struct Footprint { Matter::Tangent2 offset; double heading, length, width, normal; };
     std::array<Footprint,3> Footprints(double yaw,double steer) const {
@@ -50,6 +51,8 @@ public:
     std::array<double,3> sinkageM{};
     AtcSoilDrive(Matter::SoilPatch& p,Matter::SoilMaterial m,double originX,double originZ)
         :patch_(p),material_(m),originX_(originX),originZ_(originZ){}
+
+    void BindMobility(Matter::SoilMobility& m){mobility_=&m;}
 
     bool Touches(const AtcSoilMotion& m,double steer) const {
         const double cell=patch_.CellSize();
@@ -85,7 +88,7 @@ public:
             const double omega=i==0?m.frontOmega:m.rearOmega;
             const double peripheral=omega*s.wheelRadiusM;
             auto r=Matter::StepSoilWheel(patch_,material_,wheel_[i],Center(m,f),f.heading,
-                f.length,f.width,s.treadShearDepthM,f.normal,{wx,wz},peripheral,dt);
+                f.length,f.width,s.treadShearDepthM,f.normal,{wx,wz},peripheral,dt,mobility_);
             sinkageM[i]=r.sinkageM;
             // On a mixed footprint, the uncovered part still has ordinary
             // firm-tire traction; this is used only by the soft-contact path.

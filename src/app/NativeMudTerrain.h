@@ -24,9 +24,12 @@ class NativeMudTerrain {
     static constexpr Matter::SoilMaterial Recipe{6000.,800.,.40,.12,450000.,90000.,1.,120000.,.13};
     Matter::SoilPatch patch_{Cell,CorePages*Cells,2.};
     Matter::SoilSurface surface_{patch_,Cells};
+    Matter::SoilMobility mobility_{patch_,Recipe};
     float x_,z_,y_;
     VehicleLab::AtcSoilDrive drive_;
-    uint32_t flatMesh_{Invalid},mudMaterial_{Invalid};
+    uint32_t flatMesh_{Invalid},mudMaterial_{Invalid},clodMesh_{Invalid};
+    struct ClodRoute {uint64_t route;WorldObject object;};
+    std::map<uint64_t,ClodRoute> clodRoutes_;
     struct Page {
         uint64_t route{};
         WorldObject object{};
@@ -42,6 +45,61 @@ class NativeMudTerrain {
     std::set<Key> dirty_,outside_;
     std::vector<Pending> pending_;
     bool reportedOutside_{},reportedPressure_{};
+
+    // Shared solid clod mesh. Its nominal radius is one; each
+    // instance scale follows the volume of the actual moving parcel.
+    void InstallClods(SceneData& scene){
+        auto& m=scene.meshes;MeshRange r{};
+        r.firstVertex=uint32_t(m.vertices.size());r.firstIndex=uint32_t(m.indices.size());
+        r.firstMeshlet=uint32_t(m.meshlets.size());
+        const std::array<XMFLOAT3,6> points{{{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}}};
+        const std::array<std::array<unsigned,3>,8> faces{{{2,4,0},{2,1,4},{2,5,1},{2,0,5},
+            {3,0,4},{3,4,1},{3,1,5},{3,5,0}}};
+        const auto unit=[](XMFLOAT3 p){return Unit(p);};
+        const auto mid=[&](XMFLOAT3 a,XMFLOAT3 b){return unit(Add(a,b));};
+        const auto emit=[&](XMFLOAT3 a,XMFLOAT3 b,XMFLOAT3 c){
+            for(auto v:{a,b,c}){
+                const uint32_t i=uint32_t(m.vertices.size());
+                m.vertices.push_back(Vertex{v,unit(v),{v.x*.5f+.5f,v.z*.5f+.5f}});
+                m.indices.push_back(i);
+            }
+        };
+        for(const auto f:faces){
+            const auto a=points[f[0]],b=points[f[1]],c=points[f[2]];
+            const auto ab=mid(a,b),bc=mid(b,c),ca=mid(c,a);
+            emit(a,ab,ca);emit(ab,b,bc);emit(ca,bc,c);emit(ab,bc,ca);
+        }
+        FinishRange(m,r);clodMesh_=uint32_t(m.ranges.size());m.ranges.push_back(r);
+        m.deformations.emplace_back();m.motions.emplace_back();m.skin.resize(m.vertices.size());
+        if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
+    }
+    void PublishClods(WorldRegistry& world){
+        std::set<uint64_t> alive;
+        std::vector<WorldRegistry::Change> changes;
+        std::vector<uint64_t> removed,addedKeys;
+        std::vector<WorldObject> added;
+        for(const auto& p:mobility_.Parcels()){
+            alive.insert(p.id);
+            WorldObject o{};o.mesh=clodMesh_;o.material=mudMaterial_;o.boundRadius=1.f;
+            o.current.p={float(x_+p.p.x),float(y_+p.height),float(z_+p.p.y)};
+            // The visual radius follows the parcel volume.
+            const float radius=float(p.Radius());
+            o.scale={radius,radius,radius};o.previous=o.current;
+            const auto it=clodRoutes_.find(p.id);
+            if(it==clodRoutes_.end()){added.push_back(o);addedKeys.push_back(p.id);}
+            else{
+                o.previous=it->second.object.current;
+                changes.push_back({it->second.route,o});it->second.object=o;
+            }
+        }
+        for(auto it=clodRoutes_.begin();it!=clodRoutes_.end();){
+            if(!alive.contains(it->first)){removed.push_back(it->second.route);it=clodRoutes_.erase(it);}
+            else ++it;
+        }
+        if(changes.empty()&&removed.empty()&&added.empty())return;
+        const auto ids=world.ApplyBatch(changes,removed,added,{},{},true);
+        for(size_t i=0;i<ids.size();++i)clodRoutes_.emplace(addedKeys[i],ClodRoute{ids[i],added[i]});
+    }
 
     static bool Core(Key k){return k.x>=0&&k.y>=0&&k.x<CorePages&&k.y<CorePages;}
     static size_t Index(int x,int z){return size_t(z)*Grid+size_t(x);}
@@ -95,7 +153,7 @@ public:
     static constexpr uint32_t GeometryPages=(CorePages+2*Halo)*(CorePages+2*Halo);
     NativeMudTerrain(float centerX,float centerZ,float datum)
         :x_(centerX-float(CorePages*PageM*.5)),z_(centerZ-float(CorePages*PageM*.5)),y_(datum),
-         drive_(patch_,Recipe,x_,z_){}
+         drive_(patch_,Recipe,x_,z_){drive_.BindMobility(mobility_);}
     NativeMudTerrain(const NativeMudTerrain&)=delete;
     NativeMudTerrain& operator=(const NativeMudTerrain&)=delete;
     BuildingFootprint Bounds()const{
@@ -144,6 +202,7 @@ public:
             o.boundRadius=float(PageM*std::sqrt(2.));o.tileLayer=TerrainTileLayer;
             objects.push_back(o);keys.push_back(key);
         }
+        InstallClods(scene);
         const auto ids=world.CreateBatch(objects);
         for(size_t i=0;i<ids.size();++i)pages_.emplace(keys[i],Page{ids[i],objects[i],{}});
         char line[220];std::snprintf(line,sizeof(line),
@@ -151,8 +210,10 @@ public:
             x_,y_,z_,GeometryPages,patch_.Edits().size());DiagnosticLine(line);
     }
 
-    void Tick(Graphics& graphics,WorldRegistry& world){
+    void Tick(Graphics& graphics,WorldRegistry& world,double dt){
         if(pages_.empty())return;
+        mobility_.Step(dt);
+        PublishClods(world);
         for(const auto k:surface_.AffectedPages(patch_.TakeSurfaceChanges())){
             if(pages_.contains(k))dirty_.insert(k);
             else outside_.insert(k);

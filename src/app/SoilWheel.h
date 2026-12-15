@@ -1,5 +1,5 @@
 #pragma once
-#include "SoilPatch.h"
+#include "SoilMobility.h"
 #include <utility>
 
 namespace OASIS::Matter {
@@ -19,7 +19,7 @@ struct SoilWheelResult {
 inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& material,
     SoilWheelState& wheel, Tangent2 center, double headingRad,
     double lengthM, double widthM, double mobilizedDepthM, double normalN,
-    Tangent2 centerVelocityMps, double peripheralSpeedMps, double dt) {
+    Tangent2 centerVelocityMps, double peripheralSpeedMps, double dt, SoilMobility* mobility=nullptr) {
     if (lengthM <= 0. || widthM <= 0. || normalN <= 0. || dt <= 0.) {
         wheel.contacts.clear(); return {};
     }
@@ -41,7 +41,8 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
     SoilWheelResult result{};
     std::map<SoilCellKey,SoilContactState> current;
     std::vector<SoilTransfer> moves;
-    double weightedSinkage=0.;
+    double weightedSinkage=0.,weightedStrength=0.;
+    Tangent2 exitSum{};
     for(const auto& [key,area]:areas) {
         const auto soil=patch.Read(key);
         if(soil.thicknessM<=0.)continue;
@@ -75,10 +76,19 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
         if(dest!=key && depth>0.){
             moves.push_back({key,dest,depth});
             result.plasticVolumeM3+=depth*cellM*cellM;
+            exitSum.x+=target.x*depth;exitSum.y+=target.y*depth;
+            weightedStrength+=response.shearStrengthPa*depth;
         }
     }
     result.sinkageM=weightedSinkage/normalN;
-    patch.Transfer(moves);
+    if(mobility&&!moves.empty()){
+        const double depth=result.plasticVolumeM3/(cellM*cellM);
+        // Tangential tread velocity relative to ground gives the ejection
+        // direction. Add chassis translation to get the clod world velocity.
+        mobility->Move(moves,{exitSum.x/depth,exitSum.y/depth},
+            {centerVelocityMps.x+.8*slip.x,centerVelocityMps.y+.8*slip.y},
+            std::hypot(slip.x,slip.y),weightedStrength/depth);
+    }else patch.Transfer(moves);
     wheel.contacts=std::move(current);
     return result;
 }

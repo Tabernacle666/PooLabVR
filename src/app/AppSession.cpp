@@ -3196,7 +3196,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(building->TickGhosts(world,frame.input.head.p,humans,night,profileFolder/"ghost-clock.txt",worldPauseOffset))graphics.SetBuildingRevision(building->Revision(),building->Lights());
         }
         if(betaMode)lastWorldInput=frame.input;
-        if(building&&!exitInitiated)if(auto* mud=building->MudExperiment())mud->Tick(graphics,world);
+        if(building&&!exitInitiated)if(auto* mud=building->MudExperiment())mud->Tick(graphics,world,double(frame.displayPeriod)*1.e-9);
         // Read the key even outside the vehicle so stale presses cannot
         // toggle the camera on the next boarding. The raw-input sink works
         // while the headset owns focus; poll when registration failed.

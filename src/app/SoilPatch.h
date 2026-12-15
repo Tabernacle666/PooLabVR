@@ -77,6 +77,26 @@ public:
         result.sinkageM = std::min(result.sinkageM, column.thicknessM);
         return result;
     }
+    // Extract and deposit use the same bulk density as Transfer. Airborne
+    // parcels carry their own volume and plastic history between these calls.
+    SoilColumn Extract(SoilCellKey k,double depthM) {
+        const auto before=Read(k);
+        const double depth=std::clamp(depthM,0.,before.thicknessM);
+        if(depth>0.) {
+            auto& c=Edit(k);c.thicknessM-=depth;
+            if(c.thicknessM==0.)c.history={};
+            surfaceChanges_.insert(k);
+        }
+        return {depth,before.history};
+    }
+    void Deposit(SoilCellKey k,SoilColumn parcel) {
+        if(parcel.thicknessM<=0.)return;
+        auto& c=Edit(k);
+        const double total=c.thicknessM+parcel.thicknessM;
+        c.history.plasticTravelM=(c.thicknessM*c.history.plasticTravelM+
+            parcel.thicknessM*parcel.history.plasticTravelM)/total;
+        c.thicknessM=total;surfaceChanges_.insert(k);
+    }
     // A transaction samples the pre-transfer columns. Competing contacts share
     // the available volume; received soil cannot be excavated again in the
     // same transaction. Uniform bulk density is assumed for this first model.
