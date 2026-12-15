@@ -21,9 +21,10 @@ public:
         const int slot=Find(face);
         if(slot>=0)slots_[size_t(slot)].used=++clock_;
     }
-    int Victim(const std::vector<int>& protectedFaces)const{
+    int Victim(const std::vector<int>& protectedFaces,size_t first=0,size_t count=SIZE_MAX)const{
         int best=-1;
-        for(size_t i=0;i<slots_.size();++i){
+        const size_t end=first+std::min(count,slots_.size()-std::min(first,slots_.size()));
+        for(size_t i=first;i<end;++i){
             const auto& s=slots_[i];
             if(s.face<0)return int(i);
             if(std::find(protectedFaces.begin(),protectedFaces.end(),s.face)!=protectedFaces.end())continue;

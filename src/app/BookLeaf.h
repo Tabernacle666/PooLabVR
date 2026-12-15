@@ -2,6 +2,7 @@
 #include "Assets.h"
 #include "PaperFracture.h"
 #include "BookFormat.h"
+#include "BookPhysicalProfile.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -17,7 +18,10 @@ public:
     }
 private:
     Paper::Format format_{};
-    float faceOffset_=.00006f;
+    static constexpr Paper::Format Source{};
+    static constexpr float SourceCaliper=.00012f;
+    Paper::LeafScale scale_{1,1,1};
+    std::array<XMFLOAT4X4,Columns+1> tangents_{};
     static constexpr unsigned Samples=Columns+1,ContourValues=2*Samples;
     std::array<uint32_t,2> moving_{},flat_{};
     const std::vector<SceneNode>* upstream_{};
@@ -37,9 +41,9 @@ private:
         for(unsigned c=0;c<=columns;++c){
             const float u=float(c)/columns;
             for(unsigned r=0;r<=rows;++r){
-                const float y=std::lerp(-format_.HalfHeight(),format_.HalfHeight(),float(r)/rows);
-                m.vertices.push_back({{format_.width*u,y,normal*faceOffset_},
-                    {0.f,0.f,normal},{verso?1.f-u:u,.5f-y/(format_.height)}});
+                const float y=std::lerp(-Source.HalfHeight(),Source.HalfHeight(),float(r)/rows);
+                m.vertices.push_back({{Source.width*u,y,normal*SourceCaliper*.5f},
+                    {0.f,0.f,normal},{verso?1.f-u:u,.5f-y/Source.height}});
             }
         }
         auto triangle=[&](uint32_t a,uint32_t b,uint32_t c){
@@ -66,16 +70,21 @@ private:
     }
 public:
     static void Publish(RenderScene& scene,uint32_t mesh,uint32_t material,
-                        uint32_t id,FXMMATRIX matrix,bool deformed=false) {
+                        uint32_t id,FXMMATRIX matrix,bool deformed=false,XMFLOAT3 scale={1,1,1}) {
         RenderObject object{};
         object.mesh=mesh;object.material=material;object.id=id;
         object.current=object.previous=FromMatrix(matrix);
-        object.scale={1.f,1.f,1.f};
+        object.scale=scale;
         object.flags=NoCollision|DynamicObject|(deformed?uint32_t(DeformedObject):0u);
         scene.objects.push_back(object);
     }
-    void Install(SceneData& scene,Paper::Format format={},float caliper=.00012f){
-        format_=format;faceOffset_=.5f*caliper;
+    static XMFLOAT3 FlatScale(const Paper::Profile& profile){
+        const auto s=Paper::ScaleLeaf(Source,SourceCaliper,profile);return {s.x,s.y,s.z};
+    }
+    void Configure(const Paper::Profile& profile){
+        format_=profile.format;scale_=Paper::ScaleLeaf(Source,SourceCaliper,profile);
+    }
+    void Install(SceneData& scene){
         upstream_=scene.liveNodePoses;upstreamWeights_=scene.liveMorphWeights;
         root_=uint32_t(scene.nodes.size());weightRoot_=uint32_t(scene.weights.size());
         boneStart_=uint32_t(scene.bones.size());
@@ -88,7 +97,7 @@ public:
             BoneBinding bone{};bone.node=node;
             XMStoreFloat4x4(&bone.inverseBind,XMMatrixIdentity());
             scene.bones.push_back(bone);
-            scene.weights.push_back(-format_.HalfHeight());scene.weights.push_back(format_.HalfHeight());
+            scene.weights.push_back(-Source.HalfHeight());scene.weights.push_back(Source.HalfHeight());
         }
         for(unsigned f=0;f<2;++f){
             moving_[f]=Mesh(scene,f!=0,true);flat_[f]=Mesh(scene,f!=0,false);
@@ -126,8 +135,7 @@ public:
     XMMATRIX GripTangent(XMFLOAT3 anchor)const{
         const unsigned col=std::min(Columns,unsigned(std::lround(
             std::clamp(anchor.x/format_.width,0.f,1.f)*Columns)));
-        const auto mirror=XMMatrixScaling(1,1,-1);
-        return mirror*XMLoadFloat4x4(&poses_[root_+1u+col].matrix)*mirror;
+        return XMLoadFloat4x4(&tangents_[col]);
     }
     void Bend(const Contour& contour,float t,float opening,float leftTop,float rightTop,float curl,float lift,float stackDepth,float flexibility=1.f){
         const float closed=(1.f-opening)*XM_PI;
@@ -141,13 +149,15 @@ public:
         };
         const auto mirror=XMMatrixScaling(1,1,-1);
         for(unsigned c=0;c<Samples;++c){
-            weights_[weightRoot_+2*c]=contour.low[c];
-            weights_[weightRoot_+2*c+1]=contour.high[c];
+            weights_[weightRoot_+2*c]=contour.low[c]/scale_.y;
+            weights_[weightRoot_+2*c+1]=contour.high[c]/scale_.y;
             const float u=float(c)/Columns,bend=tangent(u);
             const float twist=lift*envelope*u*u*.48f*flexibility;
             const auto transform=XMMatrixTranslation(-format_.width*u,0,0)*
                 XMMatrixRotationX(twist)*XMMatrixRotationY(bend)*XMMatrixTranslation(x,0,z);
-            XMStoreFloat4x4(&poses_[root_+1u+c].matrix,mirror*transform*mirror);
+            XMStoreFloat4x4(&tangents_[c],transform);
+            const auto physical=XMMatrixScaling(scale_.x,scale_.y,scale_.z)*transform;
+            XMStoreFloat4x4(&poses_[root_+1u+c].matrix,mirror*physical*mirror);
             const float mid=tangent(u+.5f/Columns);
             x+=format_.width/Columns*std::cos(mid);z-=format_.width/Columns*std::sin(mid);
         }

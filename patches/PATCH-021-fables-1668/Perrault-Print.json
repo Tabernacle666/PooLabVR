@@ -2,27 +2,27 @@
   "format": "oasis-book-print-1",
   "title": "Histoires ou Contes du temps passé",
   "author": "Charles Perrault",
-  "edition": "Paris, 1697 — recomposition du texte reproduit par Andrew Lang (1888).",
+  "edition": "Paris, 1697 — texte reproduit par Andrew Lang (1888). Recomposition de poche.",
   "source": "https://www.gutenberg.org/ebooks/33931",
   "sourceBlob": "92f639803e52619b3755d9594ba23c66f8726956",
   "authoredTitle": false,
   "paper": {
-    "kind": "laid-rag",
-    "caliper": 0.000111111111,
-    "grammage": 0.085,
-    "flexibility": 1,
-    "tearWork": 0.0035,
-    "roughness": 0.87
+    "kind": "newsprint",
+    "caliper": 0.000069,
+    "grammage": 0.047,
+    "flexibility": 1.18,
+    "tearWork": 0.002,
+    "roughness": 0.95
   },
   "binding": {
-    "kind": "leather-green"
+    "kind": "cloth-green"
   },
   "dimensions": {
-    "width_mm": 171,
-    "height_mm": 235.6,
-    "overhang_x_mm": 6,
-    "overhang_y_mm": 3.7,
-    "body_em_mm": 7.125
+    "width_mm": 120,
+    "height_mm": 180,
+    "overhang_x_mm": 4,
+    "overhang_y_mm": 3,
+    "body_em_mm": 4.6
   },
   "sections": [
     {
