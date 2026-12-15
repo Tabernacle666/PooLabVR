@@ -33,13 +33,16 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
     }
     LocalFree(args);
     const bool betaMode=OASIS::LaunchSessionMode()==OASIS::SessionMode::Beta;
+    const bool planetBenchmark=OASIS::LaunchPlanetBenchmarkKm()>0.;
     wchar_t reviewValue[4]{};
     const bool mg2Review=betaMode&&GetEnvironmentVariableW(L"OASIS_BETA_MG2_REVIEW",reviewValue,4u)==1u&&reviewValue[0]==L'1';
     if(betaMode||OASIS::LaunchSessionMode()==OASIS::SessionMode::Target){
         if(desktop||automatedDlss||solarCalibration||passageCalibration||shuttleCalibration||buildingLoop||mg2||!worldPath.empty())
             OASIS::Fail("Target/BETA requires free VR on OASIS");
         interactive=true;
-        if(!mg2Review)diagnosticDirectory.clear();
+        if(planetBenchmark){
+            if(diagnosticDirectory.empty())OASIS::Fail("Planet benchmark journal directory missing");
+        }else if(!mg2Review)diagnosticDirectory.clear();
         else if(diagnosticDirectory.empty())diagnosticDirectory=L"diagnostics\\mg2-review";
     }
     const auto sphereScenarios=unsigned(solarCalibration)+unsigned(passageCalibration)+unsigned(shuttleCalibration);
@@ -66,7 +69,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
         return 1;
     }
     if(!diagnosticDirectory.empty())
-        OASIS::DiagnosticLine(mg2Review?"diagnostic=mg2_review\r\n":mg2?"diagnostic=mg2\r\n":buildingLoop?"diagnostic=megastructure\r\n":shuttleCalibration?"diagnostic=navette\r\n":
+        OASIS::DiagnosticLine(planetBenchmark?"diagnostic=planet_benchmark\r\n":mg2Review?"diagnostic=mg2_review\r\n":mg2?"diagnostic=mg2\r\n":buildingLoop?"diagnostic=megastructure\r\n":shuttleCalibration?"diagnostic=navette\r\n":
             passageCalibration?"diagnostic=franchissement\r\n":solarCalibration?"diagnostic=systeme_solaire\r\n":
             automatedDlss?"diagnostic=minimal\r\n":"diagnostic=complet\r\n");
     if(sessionLaunch){

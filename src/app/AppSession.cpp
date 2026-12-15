@@ -3712,15 +3712,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         bool buildingPilot,bool buildingLoop,bool mg2){
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
     FirstPlanetReception=betaMode;
-    wchar_t benchmarkRadius[32]{};
-    const DWORD benchmarkLength=GetEnvironmentVariableW(L"OASIS_PLANET_BENCHMARK_KM",benchmarkRadius,DWORD(std::size(benchmarkRadius)));
-    PlanetBenchmarkKm=0.;
-    if(betaMode&&benchmarkLength&&benchmarkLength<std::size(benchmarkRadius)){
-        wchar_t* end=nullptr;
-        const double km=std::wcstod(benchmarkRadius,&end);
-        if(end==benchmarkRadius||*end||!std::isfinite(km)||km<0.)Fail("Invalid planet benchmark radius");
-        PlanetBenchmarkKm=km;
-    }
+    PlanetBenchmarkKm=LaunchPlanetBenchmarkKm();
     ReceptionResidentRadius=PlanetBenchmarkKm>0.?PlanetBenchmarkKm*1000.:1000.;
     const bool mg2Review=false;
     const bool continentalForest=betaMode;
@@ -4034,6 +4026,10 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     }
     if(mg2Review){
         DiagnosticLine("resultat=mg2_review_termine\r\n");
+        return 0;
+    }
+    if(PlanetBenchmarkKm>0.){
+        DiagnosticLine("resultat=planet_benchmark_session_exit\r\n");
         return 0;
     }
     if(!capturePath.empty()){
