@@ -121,19 +121,25 @@ namespace {
             name,static_cast<unsigned long long>(frame),static_cast<long long>(begin),static_cast<long long>(end));
         RtxTimelineRecord(line);
     }
-    void FlushRtxTimeline() noexcept {
-        if(!rtxTimeline||!TryAcquireSRWLockExclusive(&rtxJournalLock))return;
+    bool FlushRtxTimeline() noexcept {
+        if(!rtxTimeline)return true;
+        if(!TryAcquireSRWLockExclusive(&rtxJournalLock))return false;
+        bool ok=false;
         HANDLE file=CreateFileW(rtxTimelinePath.c_str(),GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(file!=INVALID_HANDLE_VALUE){
             DWORD written=0;
-            const bool ok=WriteFile(file,rtxJournal.data(),DWORD(rtxJournalSize),&written,nullptr)&&written==rtxJournalSize;
+            ok=WriteFile(file,rtxJournal.data(),DWORD(rtxJournalSize),&written,nullptr)&&written==rtxJournalSize;
             if(ok){
                 char footer[100];const int n=std::snprintf(footer,sizeof(footer),"rtx_timeline_lost=%llu\r\n",static_cast<unsigned long long>(rtxJournalLost.load(std::memory_order_relaxed)));
-                if(n>0&&size_t(n)<sizeof(footer)){DWORD ignored=0;WriteFile(file,footer,DWORD(n),&ignored,nullptr);}
+                if(n>0&&size_t(n)<sizeof(footer)){
+                    DWORD footerWritten=0;
+                    ok=WriteFile(file,footer,DWORD(n),&footerWritten,nullptr)&&footerWritten==DWORD(n);
+                }else ok=false;
             }
             CloseHandle(file);
         }
         ReleaseSRWLockExclusive(&rtxJournalLock);
+        return ok;
     }
 }
 void DiagnosticLine(const char* text) noexcept {
@@ -170,7 +176,7 @@ void DiagnosticLine(const char* text) noexcept {
 }
 bool FlushDiagnostic() noexcept {
     // Preserve the original diagnostic before the optional timeline.
-    if(!bufferLoopLog||diagnosticLogPath.empty())return true;
+    if(!bufferLoopLog||diagnosticLogPath.empty())return FlushRtxTimeline();
     // Called after render.join(), or on forced termination. Never wait for a stalled writer.
     if(!TryAcquireSRWLockExclusive(&loopLogLock))return false;
     HANDLE file=CreateFileW(diagnosticLogPath.c_str(),GENERIC_WRITE,FILE_SHARE_READ,
@@ -188,8 +194,8 @@ bool FlushDiagnostic() noexcept {
     }
     ReleaseSRWLockExclusive(&loopLogLock);
     // Only existing flush sites; no file IO added to the per-frame path.
-    FlushRtxTimeline();
-    return ok;
+    const bool timelineOk=FlushRtxTimeline();
+    return ok&&timelineOk;
 }
 void DiagnosticFailure(const char* text) noexcept {
     char line[1024];std::snprintf(line,sizeof(line),"erreur=%s\r\n",text);DiagnosticLine(line);
@@ -3666,6 +3672,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(dlssTrace.enabled)dlssTrace.Finish(graphics.GetDlssDiagnostic(),automatedDlss);
     if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Shutdown);
     graphics.WaitIdle();
+    // Drain already-resolved GPU timestamps while the diagnostic journal is live.
+    // WaitIdle above is the pre-existing shutdown wait, not a new render wait.
+    if(EmptyCostEnabled()){
+        std::array<SphereGpuTimings,12> remaining{};
+        graphics.ReadSphereGpuTimings(remaining);
+    }
     if(reviewTraceEnabled){liveCapture.Finish(graphics);reviewTrace.Finish(graphics);}
     if(chokepointTest)collectChokepointGpu();
     if(calibration){calibration->Collect(graphics);diagnostic.sphereBaselineCompleted=calibration->Write();}
