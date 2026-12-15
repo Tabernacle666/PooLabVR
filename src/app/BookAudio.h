@@ -55,14 +55,16 @@ public:
     BookAudio(const BookAudio&)=delete;
     BookAudio& operator=(const BookAudio&)=delete;
 
-    void Play(unsigned clip,float pan,float distance) {
+    void Play(unsigned clip,float pan,float distance,float pitch=1.f,float gain=1.f) {
         if(!voice_)return;
+        voice_->SetFrequencyRatio(std::clamp(pitch,.5f,2.f));
         if(channels_==2){
+            voice_->SetVolume(gain);
             const float t=std::clamp(.5f+.45f*pan,0.f,1.f);
             const float level=std::clamp(.35f/std::max(.3f,distance),.10f,.75f);
             const float mix[]{level*std::sqrt(1.f-t),level*std::sqrt(t)};
             voice_->SetOutputMatrix(output_,1,2,mix);
-        }else voice_->SetVolume(.3f);
+        }else voice_->SetVolume(.3f*gain);
         const auto& samples=clips_[std::min(clip,unsigned(clips_.size()-1))];
         XAUDIO2_BUFFER sample{};
         sample.AudioBytes=UINT32(samples.size()*sizeof(int16_t));

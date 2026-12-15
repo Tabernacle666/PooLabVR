@@ -6,6 +6,7 @@
   "source": "https://www.gutenberg.org/ebooks/56327",
   "sourceBlob": "b5ddb346c48dfd4b273e0daad522dde69bd8415a",
   "paper": {
+    "kind": "laid-rag",
     "caliper": 0.000111111111,
     "grammage": 0.085,
     "flexibility": 1,
@@ -5106,5 +5107,8 @@
         "          Que son époux me causera!"
       ]
     }
-  ]
+  ],
+  "binding": {
+    "kind": "leather-havana"
+  }
 }

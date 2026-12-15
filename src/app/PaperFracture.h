@@ -22,7 +22,7 @@ struct Split {
     float gripU{},gripY{};
 };
 template<std::size_t Columns>
-Split<Columns> Corner(float width,float halfHeight,const Pull& pull) {
+Split<Columns> Corner(float width,float halfHeight,const Pull& pull,float fibreScale=1.f) {
     Split<Columns> result{};
     const float gy=std::clamp(pull.gripY,-halfHeight+.002f,halfHeight-.002f);
     // A corner originates on the side actually pulled. A central grasp can
@@ -46,7 +46,7 @@ Split<Columns> Corner(float width,float halfHeight,const Pull& pull) {
         const float fibre=std::sin(97.f*u+phase)*.00145f+
                           std::sin(231.f*u-phase)*.00075f;
         const float seam=std::clamp(std::lerp(edge,end,curve)+
-            fibre*std::sin(3.14159265358979323846f*q),-halfHeight,halfHeight);
+            fibre*fibreScale*std::sin(3.14159265358979323846f*q),-halfHeight,halfHeight);
         if(side<0.f){
             result.remaining.low[c]=seam;result.remaining.high[c]=halfHeight;
             result.fragment.low[c]=-halfHeight;result.fragment.high[c]=seam;

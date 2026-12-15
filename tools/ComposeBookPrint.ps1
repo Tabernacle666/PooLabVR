@@ -9,7 +9,7 @@ function Test-PrintCache([string]$Folder) {
     $manifest = Join-Path $Folder 'faces.txt'
     if (!(Test-Path -LiteralPath $manifest -PathType Leaf)) { return $false }
     $entries = [IO.File]::ReadAllLines($manifest)
-    if ($entries.Length -lt 4 -or $entries[0] -ne 'OASIS-PRINT-1') { return $false }
+    if ($entries.Length -lt 6 -or $entries[0] -ne 'OASIS-PRINT-2') { return $false }
     foreach ($entry in $entries) {
         if ($entry.StartsWith('file:') -and !(Test-Path -LiteralPath (Join-Path $Folder $entry.Substring(5)) -PathType Leaf)) {
             return $false
@@ -171,9 +171,32 @@ try {
     $faces.Add('asset:0')
     if ($faces.Count % 2) { $faces.Add('asset:0') }
     $inv = [Globalization.CultureInfo]::InvariantCulture
-    $values = @('caliper','grammage','flexibility','tearWork','roughness') | ForEach-Object { ([double]$book.paper.$_).ToString('R',$inv) }
+    $values = @('caliper','grammage','flexibility','tearWork','roughness') | ForEach-Object {
+        if ($null -eq $book.paper.$_) { '-' } else { ([double]$book.paper.$_).ToString('R',$inv) }
+    }
+    $paperKind = if ($book.paper.kind) { [string]$book.paper.kind } else { 'laid-rag' }
+    $bindingKind = if ($book.binding.kind) { [string]$book.binding.kind } else { 'leather-havana' }
+    if ($paperKind -notmatch '^[a-z-]+
+    [IO.File]::WriteAllLines((Join-Path $temp 'faces.txt'),[string[]]$manifest,([System.Text.UTF8Encoding]::new($false)))
+    [IO.Directory]::Move($temp,$Destination)
+    Write-Host "[OASIS CULTURE] $($faces.Count) faces composees; police $family"
+} finally {
+    $measure.Dispose();$fmt.Dispose();$body.Dispose();$title.Dispose();$label.Dispose();$ink.Dispose();$paper.Dispose();$jpegParams.Dispose()
+    if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
+}
+return $Destination
+ -or $bindingKind -notmatch '^[a-z-]+
+    [IO.File]::WriteAllLines((Join-Path $temp 'faces.txt'),[string[]]$manifest,([System.Text.UTF8Encoding]::new($false)))
+    [IO.Directory]::Move($temp,$Destination)
+    Write-Host "[OASIS CULTURE] $($faces.Count) faces composees; police $family"
+} finally {
+    $measure.Dispose();$fmt.Dispose();$body.Dispose();$title.Dispose();$label.Dispose();$ink.Dispose();$paper.Dispose();$jpegParams.Dispose()
+    if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
+}
+return $Destination
+) { throw 'Invalid book material name' }
     $header = 'stock:' + ($values -join ' ')
-    $manifest = @('OASIS-PRINT-1',$header) + $faces.ToArray()
+    $manifest = @('OASIS-PRINT-2',('paper:'+$paperKind),('binding:'+$bindingKind),$header) + $faces.ToArray()
     [IO.File]::WriteAllLines((Join-Path $temp 'faces.txt'),[string[]]$manifest,([System.Text.UTF8Encoding]::new($false)))
     [IO.Directory]::Move($temp,$Destination)
     Write-Host "[OASIS CULTURE] $($faces.Count) faces composees; police $family"

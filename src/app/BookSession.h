@@ -6,6 +6,7 @@
 #include "BookLeaf.h"
 #include "BookPagination.h"
 #include "BookPrintResidency.h"
+#include "BookMaterialSurfaces.h"
 #include <future>
 #include <chrono>
 #include <set>
@@ -28,6 +29,8 @@ class BookSession {
     static constexpr float Width=BookLeaf::Width;
     static constexpr float SourceDepth=.019f;
     Paper::Stock stock_{};
+    Paper::Binding binding_{};
+    std::string stockName_="laid-rag",bindingName_="leather-havana";
     float stackDepth_{SourceDepth};
     bool completePrint_{};
     enum Part : unsigned { Back,Front,Spine,LeftStack,RightStack,LeftPaper,RightPaper,Stand,Proxy,Count };
@@ -307,7 +310,7 @@ class BookSession {
             anchor=BookLeaf::ClampGrip(removed,.985f,pull.gripY);
             f.meshes=existing!=damage_.end()?existing->second.meshes:leaf_.Flat();
         }else{
-            auto split=Paper::Corner<BookLeaf::Columns>(Width,BookLeaf::HalfHeight,pull);
+            auto split=Paper::Corner<BookLeaf::Columns>(Width,BookLeaf::HalfHeight,pull,stock_.fibreScale);
             next.damage.remaining=split.remaining;removed=split.fragment;
             anchor={Width*split.gripU,split.gripY,0.f};
         }
@@ -364,19 +367,30 @@ class BookSession {
         const std::filesystem::path root(folder);
         std::ifstream manifest(root/"faces.txt");
         std::string line;
-        if(!std::getline(manifest,line)||line!="OASIS-PRINT-1")
+        if(!std::getline(manifest,line)||(line!="OASIS-PRINT-1"&&line!="OASIS-PRINT-2"))
             throw AssetImportError("Book print manifest header");
-        if(!std::getline(manifest,line)||!line.starts_with("stock:"))
-            throw AssetImportError("Book print stock");
-        std::istringstream recipe(line.substr(6));recipe.imbue(std::locale::classic());
-        if(!(recipe>>stock_.caliper>>stock_.grammage>>stock_.flexibility>>stock_.tearWork>>stock_.roughness)||
-           !std::isfinite(stock_.caliper)||stock_.caliper<=0.f||
-           !std::isfinite(stock_.grammage)||stock_.grammage<=0.f||
-           !std::isfinite(stock_.flexibility)||stock_.flexibility<=0.f||
-           !std::isfinite(stock_.tearWork)||stock_.tearWork<=0.f||
-           !std::isfinite(stock_.roughness)||stock_.roughness<0.f||stock_.roughness>1.f)
+        if(line=="OASIS-PRINT-2"){
+            if(!std::getline(manifest,line)||!line.starts_with("paper:"))
+                throw AssetImportError("Book paper recipe");
+            stockName_=line.substr(6);
+            const auto stock=Paper::StockRecipe(stockName_);
+            if(!stock)throw AssetImportError("Unknown book paper recipe: "+stockName_);
+            stock_=*stock;
+            if(!std::getline(manifest,line)||!line.starts_with("binding:"))
+                throw AssetImportError("Book binding recipe");
+            bindingName_=line.substr(8);
+            const auto binding=Paper::BindingRecipe(bindingName_);
+            if(!binding)throw AssetImportError("Unknown book binding recipe: "+bindingName_);
+            binding_=*binding;
+        }
+        if(!std::getline(manifest,line)||!line.starts_with("stock:")||
+           !Paper::OverrideStock(stock_,std::string_view(line).substr(6)))
             throw AssetImportError("Book print stock values");
         const auto authored=paper_;
+        const auto grain=stock_.grain==Paper::Grain::Authored?Invalid:Paper::AppendGrain(scene,stock_.grain,true);
+        // Shared source faces (including the neutral nonresident face)
+        // and streamed faces must have the same optical paper properties.
+        for(auto material:authored)Paper::PrintedSurface(scene.materials.at(material),stock_,grain);
         const auto base=scene.materials[authored.at(std::min(size_t(3),authored.size()-1))];
         std::vector<uint32_t> print;
         const auto blankMaterial=authored.at(0);
@@ -420,7 +434,7 @@ class BookSession {
         const auto info="book_print faces="+std::to_string(paper_.size())+" resident_slots="+
             std::to_string(slots)+" bytes="+std::to_string(slots*blank.bytes.size())+"\r\n";
         DiagnosticLine(info.c_str());
-        stackDepth_=stock_.caliper*float(paper_.size()/2+1);
+        stackDepth_=Paper::BlockDepth(stock_,unsigned(paper_.size()/2-1));
     }
 
     void UpdatePrint(Graphics& graphics,const FrameInput& frame){
@@ -495,6 +509,83 @@ class BookSession {
         }
     }
 
+    void InstallBinding(SceneData& scene,const std::vector<std::string>& names,uint32_t first){
+        if(!completePrint_)return;
+        const auto albedo=binding_.authoredLeather?Invalid:Paper::AppendGrain(scene,binding_.grain,false);
+        const auto normal=binding_.authoredLeather?Invalid:Paper::AppendGrain(scene,binding_.grain,true);
+        uint32_t cover=Invalid;
+        std::set<uint32_t> gold;
+        for(uint32_t i=0;i<names.size();++i){
+            const std::string_view name=names[i];
+            auto& material=scene.materials.at(first+i);
+            if(name.starts_with("Veau ")||name.starts_with("Mors ")){
+                const bool edge=name.starts_with("Mors ");
+                Paper::CoverSurface(material,binding_,edge,albedo,normal);
+                if(!edge&&cover==Invalid)cover=first+i;
+            }else if(name.starts_with("Or des ")||name.starts_with("Dorure ")){
+                gold.insert(first+i);
+            }else if(name.starts_with("Papier ")){
+                Paper::Tint(material,stock_.tint);material.colorRoughness.w=stock_.roughness;
+                // The block remains opaque: backlighting is for individual leaves.
+            }
+        }
+        if(!binding_.gilt){
+            for(auto& part:parts_)
+                std::erase_if(part,[&](const auto& object){return gold.contains(object.material);});
+        }
+        if(!binding_.authoredLeather&&cover!=Invalid){
+            // Keep the authored high-quality boards. Replace only the
+            // decorated raised-cord spine with a continuous plain spine.
+            auto& m=scene.meshes;
+            MeshRange range{};range.firstVertex=uint32_t(m.vertices.size());
+            range.firstIndex=uint32_t(m.indices.size());range.firstMeshlet=uint32_t(m.meshlets.size());
+            constexpr unsigned segments=48;
+            for(unsigned y=0;y<2;++y)for(unsigned x=0;x<=segments;++x){
+                const float u=float(x)/segments,t=XM_PI*u;
+                const float c=std::cos(t),s=std::sin(t);
+                m.vertices.push_back({{.019f*c,y?.1215f:-.1215f,.009f*s},
+                    Unit({c/.019f,0,s/.009f}),{u,1.f-float(y)}});
+            }
+            for(unsigned x=0;x<segments;++x){
+                const uint32_t a=range.firstVertex+x,b=a+segments+1;
+                m.indices.insert(m.indices.end(),{a,b,a+1,a+1,b,b+1});
+            }
+            // Close the two endcaps with normals perpendicular to the axis.
+            for(unsigned end=0;end<2;++end){
+                const float y=end?.1215f:-.1215f;
+                const XMFLOAT3 n{0,end?1.f:-1.f,0};
+                const uint32_t centre=uint32_t(m.vertices.size());
+                m.vertices.push_back({{0,y,0},n,{.5f,.5f}});
+                for(unsigned x=0;x<=segments;++x){
+                    const float t=XM_PI*float(x)/segments;
+                    m.vertices.push_back({{.019f*std::cos(t),y,.009f*std::sin(t)},n,
+                        {.5f+.5f*std::cos(t),.5f+.5f*std::sin(t)}});
+                }
+                for(unsigned x=0;x<segments;++x){
+                    const uint32_t a=centre+1+x,b=a+1;
+                    if(end)m.indices.insert(m.indices.end(),{centre,b,a});
+                    else m.indices.insert(m.indices.end(),{centre,a,b});
+                }
+            }
+            // Close the inner side against the binding block.
+            const uint32_t base=uint32_t(m.vertices.size());
+            for(const auto& v:std::array<XMFLOAT3,4>{{{-.019f,-.1215f,0},{.019f,-.1215f,0},
+                 {-.019f,.1215f,0},{.019f,.1215f,0}}})
+                m.vertices.push_back({v,{0,0,-1},{(v.x/.019f+1.f)*.5f,(1.f-v.y/.1215f)*.5f}});
+            m.indices.insert(m.indices.end(),{base,base+2,base+1,base+1,base+2,base+3});
+            FinishRange(m,range);
+            RenderObject spine{};spine.mesh=uint32_t(m.ranges.size());spine.material=cover;
+            spine.id=0x56000000u|spine.mesh;spine.flags=NoCollision;
+            m.ranges.push_back(range);m.deformations.emplace_back();m.motions.emplace_back();
+            if(!m.skin.empty())m.skin.resize(m.vertices.size());
+            if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
+            parts_[Spine].assign(1,spine);
+        }
+        const auto info="book_material paper="+stockName_+" binding="+bindingName_+
+            " caliper_m="+std::to_string(stock_.caliper)+" board_m="+std::to_string(binding_.boardThickness)+"\r\n";
+        DiagnosticLine(info.c_str());
+    }
+
     // LoadSceneGLTF converts glTF +Z (the printed face) to engine -Z.
     // Keep the physical grip pivot fixed when presenting that face to the reader.
     static constexpr float GripX=-.079f;
@@ -562,16 +653,17 @@ class BookSession {
         if(!gesture_.held&&distance>reach){scene.count=uint32_t(scene.objects.size());return;}
         // The low-detail mesh represents the closed volume only.
         if(!gesture_.held&&gesture_.opening<.01f&&distance>12.f){
-            Publish(scene,Proxy,identity,book,{1,1,stackDepth_/SourceDepth});
+            Publish(scene,Proxy,identity,book,{1,1,(stackDepth_+2.f*binding_.boardThickness)/(SourceDepth+.013f)});
             scene.count=uint32_t(scene.objects.size());
             return;
         }
         const float angle=(1.f-gesture_.opening)*XM_PI;
         const float depthRatio=stackDepth_/SourceDepth;
         const auto right=XMMatrixRotationY(angle)*XMMatrixTranslation(0,0,stackDepth_*(1.f-gesture_.opening));
-        const auto board=XMMatrixTranslation(0,0,stackDepth_-SourceDepth);
-        Publish(scene,Back,board,book);
-        Publish(scene,Front,board*right,book);
+        const float boardRatio=binding_.boardThickness/.0065f;
+        const auto board=XMMatrixTranslation(0,0,stackDepth_-SourceDepth*boardRatio);
+        Publish(scene,Back,board,book,{1,1,boardRatio});
+        Publish(scene,Front,board*right,book,{1,1,boardRatio});
         const auto spine=XMMatrixRotationY(angle*.5f)*XMMatrixTranslation(0,0,(.010f+.007f*gesture_.opening)*depthRatio);
         Publish(scene,Spine,spine,book,{(.87f+.13f*gesture_.opening)*depthRatio,1.f,(1.f-.25f*gesture_.opening)*depthRatio});
         int left{},rightPage{};float leftTop{},rightTop{};
@@ -647,11 +739,13 @@ public:
         }catch(const std::invalid_argument& error){throw AssetImportError(error.what());}
         for(auto& material:paper_)material+=offsets.firstMaterial;
         InstallPrint(scene);
+        InstallBinding(scene,book.materialNames,offsets.firstMaterial);
         pagination_.Reset(int(paper_.size()));
         leaf_.Install(scene);
         const auto site=TransformPoint({-.58f,0.f,.91f},Matrix(eye));
         stand_.p={site.x,ground+1.f,site.z};
-        pose_=FromMatrix(XMMatrixRotationX(XM_PIDIV2)*XMMatrixTranslation(site.x+.078f,ground+1.039f,site.z));
+        pose_=FromMatrix(XMMatrixRotationX(XM_PIDIV2)*XMMatrixTranslation(site.x+.078f,
+            stand_.p.y+.0135f+stackDepth_+binding_.boardThickness,site.z));
         placed_=true;
         char line[120];
         std::snprintf(line,sizeof(line),"fables=1668 source_triangles=%u x=%.3f z=%.3f\r\n",triangles,site.x,site.z);
@@ -697,7 +791,8 @@ public:
         }
         if(!gesture_.held){
             const bool overStand=std::abs(pose_.p.x-stand_.p.x)<.22f&&std::abs(pose_.p.z-stand_.p.z)<.13f&&pose_.p.y>stand_.p.y-.01f;
-            const float support=overStand?stand_.p.y+.039f:ground+.027f;
+            const float bottom=stackDepth_+binding_.boardThickness+.0015f;
+            const float support=(overStand?stand_.p.y+.012f:ground)+bottom;
             if(pose_.p.y>support){
                 fallSpeed_+=9.81f*dt;
                 pose_.p.y=std::max(support,pose_.p.y-fallSpeed_*dt);
@@ -724,7 +819,7 @@ public:
         if(sound==BookGesture::Sound::Settle||sound==BookGesture::Sound::Tear)++hapticPageSerial_;
         if(sound!=BookGesture::Sound::None)
             audio_.Play(sound==BookGesture::Sound::Tear?2u:sound==BookGesture::Sound::Settle?1u:0u,
-                        relative.x/.33f,Length(relative));
+                        relative.x/.33f,Length(relative),stock_.soundPitch,stock_.soundGain);
         if(gesture_.direction){
             int l{},r{};float leftTop{},rightTop{};
             StackHeights(l,r,leftTop,rightTop);
