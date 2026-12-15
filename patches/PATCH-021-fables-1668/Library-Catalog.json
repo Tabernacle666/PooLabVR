@@ -1,0 +1,9 @@
+{
+  "format": "oasis-library-1",
+  "recipes": [
+    "Fables-Print.json",
+    "Perrault-Print.json",
+    "Candide-Print.json",
+    "Verne-Tour-Print.json"
+  ]
+}

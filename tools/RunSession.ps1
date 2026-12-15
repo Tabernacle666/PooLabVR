@@ -98,7 +98,7 @@ try {
     & git diff --cached --quiet
     if ($LASTEXITCODE -ne 0) { $env:OASIS_SOURCE_DIRTY = '1' }
     if ($Mode -in @('loop','walk','prism','lod','bench','benchroof','terr','coolprit','chokepoint') -and $env:OASIS_SOURCE_DIRTY -ne '0') { throw 'Loop refuse : sources modifiees. Committer avant le diagnostic.' }
-    Remove-Item Env:OASIS_CULTURE_LAB, Env:OASIS_CULTURE_BOOKCASE, Env:OASIS_CULTURE_SOFA, Env:OASIS_PERRAULT_PRINT -ErrorAction SilentlyContinue
+    Remove-Item Env:OASIS_CULTURE_LAB, Env:OASIS_CULTURE_BOOKCASE, Env:OASIS_CULTURE_SOFA, Env:OASIS_PERRAULT_PRINT, Env:OASIS_LIBRARY_PRINT -ErrorAction SilentlyContinue
     if ($branch -eq 'team/culture-1994' -and $Mode -eq 'beta' -and !$Mg2Review) { $env:OASIS_CULTURE_LAB = '1' }
     $env:OASIS_BETA_NIGHT = if ($Night -and $Mode -eq 'beta') {'1'} else {'0'}
     $env:OASIS_BETA_SUN = if ($Sun -and !$Night -and $Mode -eq 'beta') {'1'} else {'0'}
@@ -121,7 +121,7 @@ try {
             if ($book.Print) { $env:OASIS_FABLES_PRINT = $book.Print }
             else { Remove-Item Env:OASIS_FABLES_PRINT -ErrorAction SilentlyContinue }
             if ($env:OASIS_CULTURE_LAB) {
-                if ($book.AdditionalPrint) { $env:OASIS_PERRAULT_PRINT = $book.AdditionalPrint }
+                if ($book.PrintCatalog) { $env:OASIS_LIBRARY_PRINT = $book.PrintCatalog }
                 Remove-Item Env:OASIS_BIGRED_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB -ErrorAction SilentlyContinue
                 $case = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bookcase
                 $env:OASIS_CULTURE_BOOKCASE = $case.Model

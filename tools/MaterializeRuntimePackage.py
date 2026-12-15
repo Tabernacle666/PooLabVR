@@ -59,9 +59,23 @@ def materialize(repo, relative, cache):
             get(relative + '/' + name, target / name)
         # A book's text recipe is independent of the binary geometry archive.
         # Materialize it at the same pinned revision, including sparse clones.
-        for recipe in ('Fables-Print.json', 'Perrault-Print.json'):
-            if relative + '/' + recipe in records:
+        catalog_name = 'Library-Catalog.json'
+        if relative + '/' + catalog_name in records:
+            get(relative + '/' + catalog_name, target / catalog_name)
+            catalog = json.loads((target / catalog_name).read_text(encoding='utf-8'))
+            recipes = catalog.get('recipes')
+            if catalog.get('format') != 'oasis-library-1' or not isinstance(recipes, list) or not recipes or recipes[0] != 'Fables-Print.json':
+                raise ValueError('Invalid library catalogue')
+            seen = set()
+            for recipe in recipes:
+                if not isinstance(recipe, str) or not recipe.endswith('-Print.json') or not recipe[:-11] or not all(c.isascii() and (c.isalnum() or c == '-') for c in recipe[:-11]) or recipe in seen:
+                    raise ValueError('Invalid library recipe name')
+                seen.add(recipe)
                 get(relative + '/' + recipe, target / recipe)
+        else:
+            for recipe in ('Fables-Print.json', 'Perrault-Print.json'):
+                if relative + '/' + recipe in records:
+                    get(relative + '/' + recipe, target / recipe)
         manifest = json.loads((target / 'archive.json').read_text(encoding='utf-8'))
         names = manifest.get('volumes') or [part['name'] for part in manifest['parts']]
         for name in names:

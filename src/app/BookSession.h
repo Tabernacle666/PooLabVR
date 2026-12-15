@@ -173,11 +173,16 @@ class BookSession {
             });
             const size_t first=shelfSlots_.size();
             for(const auto& slot:slots)shelfSlots_.push_back({library->WorldSlot(slot),slot,e});
+            bool placed=false;
             for(size_t i=first;i<shelfSlots_.size();++i){
                 if(!SlotFree(int(i),e))continue;
                 Volume copy;copy.pose=shelfSlots_[i].pose;copy.slot=int(i);copy.edition=e;
                 copy.pagination.Reset(editions_.At(e).count);copy.gesture.format=physical.format;
-                volumes_.push_back(std::move(copy));break;
+                volumes_.push_back(std::move(copy));placed=true;break;
+            }
+            if(!placed){
+                const auto msg="culture_library no_shelf_space edition="+std::to_string(e)+"\r\n";
+                DiagnosticLine(msg.c_str());
             }
         }
         const auto line="culture_library copies="+std::to_string(volumes_.size())+
@@ -626,9 +631,22 @@ class BookSession {
     }
     void InstallEditions(SceneData& scene,const std::vector<std::string>& names,uint32_t first){
         const auto authored=std::move(paper_);paper_.clear();
-        InstallEdition(scene,authored,Environment(L"OASIS_FABLES_PRINT"),names,first);
-        const auto second=Environment(L"OASIS_PERRAULT_PRINT");
-        if(!second.empty())InstallEdition(scene,authored,second,names,first);
+        const auto list=Environment(L"OASIS_LIBRARY_PRINT");
+        if(list.empty()){
+            InstallEdition(scene,authored,Environment(L"OASIS_FABLES_PRINT"),names,first);
+            const auto second=Environment(L"OASIS_PERRAULT_PRINT");
+            if(!second.empty())InstallEdition(scene,authored,second,names,first);
+        }else{
+            std::ifstream catalog{std::filesystem::path(list)};
+            if(!catalog)throw AssetImportError("Library print catalogue");
+            std::string path;
+            while(std::getline(catalog,path)){
+                if(!path.empty()&&path.back()=='\r')path.pop_back();
+                if(path.empty())continue;
+                InstallEdition(scene,authored,std::filesystem::u8path(path),names,first);
+            }
+            if(editionResources_.empty())throw AssetImportError("Empty library print catalogue");
+        }
         // Divide the previous shared working budget over actual raster
         // shapes, not over titles. Four slots per shape allow a spread and
         // the moving leaf; the minimum can exceed the nominal byte budget.

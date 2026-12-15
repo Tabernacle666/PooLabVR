@@ -125,27 +125,48 @@ foreach ($file in $files) {
     }
 }
 $print = $null
-$additionalPrint = $null
+$printCatalog = $null
 if ($Vehicle -eq 'book') {
-    $source = Join-Path $archive 'Fables-Print.json'
-    if (Test-Path -LiteralPath $source -PathType Leaf) {
-        $composer = Join-Path $PSScriptRoot 'ComposeBookPrint.ps1'
-        $sourceHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
-        $composerHash = (Get-FileHash -LiteralPath $composer -Algorithm SHA256).Hash.ToLowerInvariant()
-        $printCache = Join-Path $cache ("bookprint-" + $hash.Substring(0,16) + "-" + $sourceHash.Substring(0,16) + "-" + $composerHash.Substring(0,16))
-        $print = & $composer -Source $source -Model (Join-Path $destination $files[0]) -Destination $printCache
-        $second = Join-Path $archive 'Perrault-Print.json'
-        if (Test-Path -LiteralPath $second -PathType Leaf) {
-            $secondHash = (Get-FileHash -LiteralPath $second -Algorithm SHA256).Hash.ToLowerInvariant()
-            $secondCache = Join-Path $cache ('bookprint-' + $hash.Substring(0,16) + '-' + $secondHash.Substring(0,16) + '-' + $composerHash.Substring(0,16))
-            $additionalPrint = & $composer -Source $second -Model (Join-Path $destination $files[0]) -Destination $secondCache
+    $catalogPath = Join-Path $archive 'Library-Catalog.json'
+    $recipes = @('Fables-Print.json')
+    if (Test-Path -LiteralPath $catalogPath -PathType Leaf) {
+        $catalog = Get-Content -LiteralPath $catalogPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($catalog.format -ne 'oasis-library-1' -or !$catalog.recipes -or $catalog.recipes[0] -ne 'Fables-Print.json') {
+            throw 'Invalid library catalogue'
         }
+        $recipes = @($catalog.recipes)
+    } elseif (Test-Path -LiteralPath (Join-Path $archive 'Perrault-Print.json') -PathType Leaf) {
+        $recipes += 'Perrault-Print.json'
+    }
+    $composer = Join-Path $PSScriptRoot 'ComposeBookPrint.ps1'
+    $composerHash = (Get-FileHash -LiteralPath $composer -Algorithm SHA256).Hash.ToLowerInvariant()
+    $paths = New-Object 'System.Collections.Generic.List[string]'
+    $seen = @{}
+    foreach ($recipe in $recipes) {
+        if ($recipe -notmatch '^[A-Za-z0-9-]+-Print\.json$' -or $seen.ContainsKey($recipe)) { throw "Invalid or repeated recipe $recipe" }
+        $seen[$recipe] = $true
+        $source = Join-Path $archive $recipe
+        if (!(Test-Path -LiteralPath $source -PathType Leaf)) {
+            if ($recipes.Count -eq 1 -and !(Test-Path -LiteralPath $catalogPath)) { break }
+            throw "Missing book recipe $recipe"
+        }
+        $sourceHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
+        $printCache = Join-Path $cache ('bookprint-' + $hash.Substring(0,16) + '-' + $sourceHash.Substring(0,16) + '-' + $composerHash.Substring(0,16))
+        $composed = & $composer -Source $source -Model (Join-Path $destination $files[0]) -Destination $printCache
+        $paths.Add([IO.Path]::GetFullPath([string]$composed))
+    }
+    if ($paths.Count) {
+        $print = $paths[0]
+        # File transport avoids the Windows environment variable length
+        # limit when the collection expands. Each path is a UTF-8 line.
+        $printCatalog = Join-Path $cache ('book-library-' + [guid]::NewGuid().ToString('N') + '.txt')
+        [IO.File]::WriteAllLines($printCatalog,$paths.ToArray(),[Text.UTF8Encoding]::new($false))
     }
 }
 Write-Host "[OASIS LAB] $Vehicle pret dans $destination"
 [pscustomobject]@{
     Model = Join-Path $destination $files[0]
     Print = $print
-    AdditionalPrint = $additionalPrint
+    PrintCatalog = $printCatalog
     Rig = if ($files.Count -gt 1) { Join-Path $destination $files[1] }
 }
