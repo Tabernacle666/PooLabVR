@@ -1,0 +1,28 @@
+name: Creator Control Center
+on:
+  push:
+    branches: [tools/creator-control-center]
+    paths: ['tools/CreatorControlCenter/**', 'creator_control.bat', '.github/workflows/creator-control-center.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/CreatorControlCenter
+            creator_control.bat
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Publish Windows x64
+        run: dotnet publish tools/CreatorControlCenter/CreatorControlCenter.csproj -c Release -r win-x64 --self-contained true -o publish
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CreatorControlCenter-win-x64
+          path: publish/
