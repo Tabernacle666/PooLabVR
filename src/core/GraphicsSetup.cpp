@@ -1277,35 +1277,46 @@ std::optional<uint32_t> Graphics::Impl::CreateRuntimeMesh(std::span<const Vertex
     if(!upload.staging||upload.staging->GetDesc().Width<bytes)upload.staging=Host(bytes,D3D12_HEAP_TYPE_UPLOAD);
     void* mapped=nullptr;D3D12_RANGE empty{0,0};
     Hr(upload.staging->Map(0,&empty,&mapped),"runtime mesh staging");
-    if(!upload.commands.list)CommandsInit(upload.commands,D3D12_COMMAND_LIST_TYPE_DIRECT);
-    upload.commands.Reset();
-    auto* list=upload.commands.list.Get();UINT64 at=0;
+    // A terrain batch writes disjoint reserved byte ranges of the same
+    // six global buffers. Transition those buffers ONCE, not once per page.
+    // Keep the first slot's allocator alive under the same batch fence.
+    const bool first=runtimeMeshBatch.empty();
+    auto& commands=runtimeMeshBatchOpen&&!first?
+        runtimeMeshUploads[runtimeMeshBatch.front()].commands:upload.commands;
+    if(!runtimeMeshBatchOpen||first){
+        if(!commands.list)CommandsInit(commands,D3D12_COMMAND_LIST_TYPE_DIRECT);
+        commands.Reset();
+    }
+    auto* list=commands.list.Get();UINT64 at=0;
+    if(runtimeMeshBatchOpen&&first){
+        for(const auto& c:copies)
+            BBarrier(list,c.dst,D3D12_BARRIER_SYNC_ALL,D3D12_BARRIER_SYNC_COPY,
+                     D3D12_BARRIER_ACCESS_COMMON,D3D12_BARRIER_ACCESS_COPY_DEST);
+    }
     for(const auto& c:copies){
         std::memcpy(static_cast<std::byte*>(mapped)+at,c.data,size_t(c.bytes));
-        // Previously submitted queues are ordered below; only these page
-        // byte ranges change. End in readable state before the BLAS build.
-        BBarrier(list,c.dst,D3D12_BARRIER_SYNC_ALL,D3D12_BARRIER_SYNC_COPY,
-                 D3D12_BARRIER_ACCESS_COMMON,D3D12_BARRIER_ACCESS_COPY_DEST);
+        if(!runtimeMeshBatchOpen)
+            BBarrier(list,c.dst,D3D12_BARRIER_SYNC_ALL,D3D12_BARRIER_SYNC_COPY,
+                     D3D12_BARRIER_ACCESS_COMMON,D3D12_BARRIER_ACCESS_COPY_DEST);
         list->CopyBufferRegion(c.dst,c.offset,upload.staging.Get(),at,c.bytes);
-        BBarrier(list,c.dst,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_SYNC_ALL,
-                 D3D12_BARRIER_ACCESS_COPY_DEST,D3D12_BARRIER_ACCESS_COMMON);
+        if(!runtimeMeshBatchOpen)
+            BBarrier(list,c.dst,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_SYNC_ALL,
+                     D3D12_BARRIER_ACCESS_COPY_DEST,D3D12_BARRIER_ACCESS_COMMON);
         at+=c.bytes;
     }
     D3D12_RANGE written{0,SIZE_T(bytes)};upload.staging->Unmap(0,&written);
-    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build{};
-    build.Inputs=in;build.DestAccelerationStructureData=blas[page.mesh]->GetGPUVirtualAddress();
-    build.ScratchAccelerationStructureData=upload.scratch->GetGPUVirtualAddress();
-    list->BuildRaytracingAccelerationStructure(&build,0,nullptr);
-    BBarrier(list,blas[page.mesh].Get(),D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE,
-             D3D12_BARRIER_SYNC_ALL,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE,
-             D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ);
-    // GPU dependencies, not a CPU WaitIdle. New frames may continue once
-    // this small upload is ordered ahead of their shared-buffer readers.
     if(runtimeMeshBatchOpen){
-        upload.commands.Close();
+        // BLAS builds follow ALL copies at EndRuntimeMeshBatch.
         upload.fence=UINT64_MAX; // reserved, not yet submitted
         runtimeMeshBatch.push_back(slot);
     }else{
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build{};
+        build.Inputs=in;build.DestAccelerationStructureData=blas[page.mesh]->GetGPUVirtualAddress();
+        build.ScratchAccelerationStructureData=upload.scratch->GetGPUVirtualAddress();
+        list->BuildRaytracingAccelerationStructure(&build,0,nullptr);
+        BBarrier(list,blas[page.mesh].Get(),D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE,
+                 D3D12_BARRIER_SYNC_ALL,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE,
+                 D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ);
         if(compute.serial)direct.Wait(compute,compute.serial);
         if(copy.serial)direct.Wait(copy,copy.serial);
         upload.commands.Submit(direct);upload.fence=direct.Signal();
@@ -1329,11 +1340,53 @@ void Graphics::Impl::EndRuntimeMeshBatch(){
     if(!runtimeMeshBatchOpen)Fail("runtime mesh batch not open");
     runtimeMeshBatchOpen=false;
     if(runtimeMeshBatch.empty())return;
-    std::vector<ID3D12CommandList*> lists;lists.reserve(runtimeMeshBatch.size());
-    for(auto slot:runtimeMeshBatch)lists.push_back(runtimeMeshUploads[slot].commands.list.Get());
+    auto& commands=runtimeMeshUploads[runtimeMeshBatch.front()].commands;
+    auto* list=commands.list.Get();
+    // All page writes are now recorded. One transition per common buffer
+    // restores its reader state before building independent static BLASes.
+    for(auto* resource:{vertices.Get(),indices.Get(),meshlets.Get(),remap.Get(),triangles.Get(),ranges.Get()})
+        BBarrier(list,resource,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_SYNC_ALL,
+                 D3D12_BARRIER_ACCESS_COPY_DEST,D3D12_BARRIER_ACCESS_COMMON);
+    for(const auto slot:runtimeMeshBatch){
+        const auto& page=runtimeMeshPages[slot];
+        const auto& r=meshes.ranges[page.mesh];
+        auto& upload=runtimeMeshUploads[slot];
+        D3D12_RAYTRACING_GEOMETRY_DESC g{};
+        g.Type=D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;g.Flags=D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+        g.Triangles.VertexBuffer.StartAddress=vertices->GetGPUVirtualAddress()+UINT64(r.firstVertex)*sizeof(Vertex);
+        g.Triangles.VertexBuffer.StrideInBytes=sizeof(Vertex);
+        g.Triangles.VertexCount=r.vertexCount;g.Triangles.VertexFormat=DXGI_FORMAT_R32G32B32_FLOAT;
+        g.Triangles.IndexFormat=DXGI_FORMAT_UNKNOWN;
+        D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC build{};
+        auto& in=build.Inputs;
+        in.Type=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+        in.Flags=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
+        in.NumDescs=1;in.DescsLayout=D3D12_ELEMENTS_LAYOUT_ARRAY;in.pGeometryDescs=&g;
+        build.DestAccelerationStructureData=blas[page.mesh]->GetGPUVirtualAddress();
+        build.ScratchAccelerationStructureData=upload.scratch->GetGPUVirtualAddress();
+        list->BuildRaytracingAccelerationStructure(&build,0,nullptr);
+    }
+    // All BLAS destinations and scratch allocations are disjoint. Publish
+    // their read dependency together; no barrier between unrelated builds.
+    std::vector<D3D12_BUFFER_BARRIER> barriers;
+    barriers.reserve(runtimeMeshBatch.size());
+    for(const auto slot:runtimeMeshBatch){
+        D3D12_BUFFER_BARRIER b{};
+        b.SyncBefore=D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE;
+        b.SyncAfter=D3D12_BARRIER_SYNC_ALL;
+        b.AccessBefore=D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE;
+        b.AccessAfter=D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ;
+        b.pResource=blas[runtimeMeshPages[slot].mesh].Get();b.Size=UINT64_MAX;
+        barriers.push_back(b);
+    }
+    D3D12_BARRIER_GROUP group{};
+    group.Type=D3D12_BARRIER_TYPE_BUFFER;group.NumBarriers=UINT(barriers.size());group.pBufferBarriers=barriers.data();
+    list->Barrier(1,&group);
+    // The shared resources still require the original inter-queue ordering.
+    // Only the redundant per-page serialization has been removed.
     if(compute.serial)direct.Wait(compute,compute.serial);
     if(copy.serial)direct.Wait(copy,copy.serial);
-    direct.queue->ExecuteCommandLists(UINT(lists.size()),lists.data());
+    commands.Submit(direct);
     const auto fence=direct.Signal();
     for(auto slot:runtimeMeshBatch)runtimeMeshUploads[slot].fence=fence;
     compute.Wait(direct,fence);copy.Wait(direct,fence);
