@@ -256,6 +256,8 @@ bool continentKeyDown=false;     // window thread only
 std::atomic<bool> spectatorSession{};
 std::atomic<unsigned> spectatorRequested{};
 bool spectatorHomeDown=false; // window thread only
+std::atomic<unsigned> bigRedViewPresses{};
+bool bigRedViewDown=false; // window thread only
 void CycleSpectator(){
     unsigned old=spectatorRequested.load(std::memory_order_relaxed);
     while(!spectatorRequested.compare_exchange_weak(old,(old+1u)%3u,std::memory_order_relaxed)){}
@@ -2691,6 +2693,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     spectatorRequested.store(0u,std::memory_order_relaxed);
     spectatorSession.store(!fixedDiagnosticFraming&&!benchTest&&!automated,std::memory_order_release);
     bool homeFallbackHeld=(GetAsyncKeyState(VK_HOME)&0x8000)!=0;
+    // CAPACITES: observation camera for the Big Red soil experiment. The
+    // rider's actual tracking/hand rig remains first-person for interaction.
+    bool bigRedThirdPerson=true;
+    bool bigRedViewFallbackHeld=(GetAsyncKeyState('V')&0x8000)!=0;
+    float bigRedOrbitYaw=0.f,bigRedOrbitPitch=.38f;
+    bigRedViewPresses.exchange(0u,std::memory_order_relaxed);
     while(!xr.ExitRequested()){
         if(sessionTraceEnabled)MarkSession(SessionStage::Loop);
         xr.PollEvents();if(xr.ExitRequested())break;
@@ -3188,6 +3196,40 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(building->TickGhosts(world,frame.input.head.p,humans,night,profileFolder/"ghost-clock.txt",worldPauseOffset))graphics.SetBuildingRevision(building->Revision(),building->Lights());
         }
         if(betaMode)lastWorldInput=frame.input;
+        // Read the key even outside the vehicle so stale presses cannot
+        // toggle the camera on the next boarding. The raw-input sink works
+        // while the headset owns focus; poll when registration failed.
+        unsigned viewPresses=bigRedViewPresses.exchange(0u,std::memory_order_relaxed);
+        if(!continentRawKeyboard){
+            const bool down=(GetAsyncKeyState('V')&0x8000)!=0;
+            if(down&&!bigRedViewFallbackHeld)++viewPresses;
+            bigRedViewFallbackHeld=down;
+        }
+        const auto observationFocus=groundVehicle&&vehicles&&!automated&&!exitInitiated
+            ?vehicles->BigRedObservationFocus():std::optional<XMFLOAT3>{};
+        if(observationFocus&&frame.input.focused&&!frame.headLockedDiagnostic&&!captureView){
+            if(viewPresses&1u)bigRedThirdPerson=!bigRedThirdPerson;
+            if(bigRedThirdPerson){
+                const auto held=[](int key){return (GetAsyncKeyState(key)&0x8000)!=0;};
+                const float step=1.35f*float(std::clamp(double(frame.displayPeriod)*1.e-9,0.,.05));
+                bigRedOrbitYaw=std::remainder(bigRedOrbitYaw+
+                    step*float(int(held(VK_RIGHT))-int(held(VK_LEFT))),6.283185307f);
+                bigRedOrbitPitch=std::clamp(bigRedOrbitPitch+
+                    step*float(int(held(VK_UP))-int(held(VK_DOWN))),.05f,1.35f);
+                const auto target=*observationFocus;
+                constexpr float distance=4.5f;
+                const float horizontal=distance*std::cos(bigRedOrbitPitch);
+                const XMFLOAT3 eye{target.x+horizontal*std::sin(bigRedOrbitYaw),
+                    target.y+distance*std::sin(bigRedOrbitPitch),
+                    target.z-horizontal*std::cos(bigRedOrbitYaw)};
+                const auto view=XMMatrixLookAtLH(XMLoadFloat3(&eye),XMLoadFloat3(&target),
+                                                XMVectorSet(0.f,1.f,0.f,0.f));
+                // Reuse the native VIEW-space stereo rig. This is a fixed
+                // observation viewpoint, not the driver's physical head.
+                frame.input.head=FromMatrix(XMMatrixInverse(nullptr,view));
+                frame.headLockedDiagnostic=true;
+            }
+        }
         timing.prepared=frame.render&&graphics.Prepare(frame.input);
         if(frame.render&&!timing.prepared)frame.presentationFailure=XRFrameFailure::Prepare;
         timing.ms[DlssDiagnosticCapture::Prepare]=dlssTrace.Elapsed(started);
@@ -3884,6 +3926,9 @@ LRESULT CALLBACK OutputWindowProcedure(HWND window,UINT message,WPARAM wparam,LP
             }else if(raw.data.keyboard.VKey==VK_HOME){
                 if(down&&!spectatorHomeDown&&spectatorSession.load(std::memory_order_acquire))CycleSpectator();
                 spectatorHomeDown=down;
+            }else if(raw.data.keyboard.VKey=='V'){
+                if(down&&!bigRedViewDown)bigRedViewPresses.fetch_add(1u,std::memory_order_relaxed);
+                bigRedViewDown=down;
             }
         }
         return DefWindowProcW(window,message,wparam,lparam);

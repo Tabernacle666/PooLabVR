@@ -228,6 +228,10 @@ public:
     bool Mounted()const{return rider_!=nullptr;}
     VehicleLab::BigRedTelemetry RiderState()const{return rider_?rider_->BigRedState():VehicleLab::BigRedTelemetry{};}
     bool RiderBike()const{return slots_.size()>1&&rider_==slots_[1].get();}
+    std::optional<XMFLOAT3> BigRedObservationFocus()const{
+        if(slots_.empty()||rider_!=slots_.front().get()||!rider_->Seated())return std::nullopt;
+        auto p=rider_->SeatPosition();p.y-=.65f;return p;
+    }
     bool HandLampActive()const{for(const auto& slot:slots_)if(slot->HandLampActive())return true;return false;}
     bool Frame(FrameInput& frame,const Pose* raw,const XMFLOAT4X4& walking,bool allowBoard,XMFLOAT4X4& out){
         const auto& a=StandardVrActions();
