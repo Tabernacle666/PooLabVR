@@ -16,6 +16,11 @@ constexpr RelativePoint RelativeTo(WorldPoint p,WorldPoint origin){
     const auto d=p-origin;
     return {float(d.x),float(d.y),float(d.z)};
 }
+struct SplitWorldPoint {RelativePoint high,low;};
+constexpr SplitWorldPoint SplitPosition(WorldPoint p){
+    const RelativePoint high{float(p.x),float(p.y),float(p.z)};
+    return {high,RelativeTo(p,{high.x,high.y,high.z})};
+}
 struct WorldFrame {
     WorldPoint player,acceleration;
     constexpr RelativePoint Render(WorldPoint p)const{return RelativeTo(p,player);}

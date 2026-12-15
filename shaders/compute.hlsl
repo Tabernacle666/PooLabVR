@@ -557,7 +557,7 @@ void PtlasPackMain(uint3 id:SV_DispatchThreadID){
     StructuredBuffer<float4> centers=ResourceDescriptorHeap[param2];
     const float4 partitionOrigin=centers[slot>>8u];
     precise float3 localPosition=asfloat(uint3(a.w,b.w,c.w))-partitionOrigin.xyz;
-    if(partitionOrigin.w!=0.f&&mask!=0u){
+    if(mask!=0u){
         const uint renderIndex=RenderInstanceForRay(slot);
         GpuInstance part=LoadInstanceStable(renderIndex);
         localPosition=(part.positionRadius.xyz-partitionOrigin.xyz)+part.positionLow.xyz;

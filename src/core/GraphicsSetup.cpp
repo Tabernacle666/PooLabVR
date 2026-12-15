@@ -1172,6 +1172,7 @@ void DiagnosticLine(const char*) noexcept;
         scene.scale={o.scale.x,o.scale.y,o.scale.z};
         scene.mesh=o.mesh;scene.material=o.material;scene.flags=o.flags;scene.id=o.renderId;
         auto result=ConvertObject(scene,0.f);
+        result.positionLow=o.previousPositionLow;
         if((o.flags&OASIS_INSTANCE_GHOST_VISIBLE)&&o.scale.w>=1.f)
             result.visualData=0x80000000u|uint32_t(std::clamp(o.scale.w-1.f,0.f,1.f)*65535.f+.5f);
         return result;
@@ -1190,11 +1191,10 @@ void DiagnosticLine(const char*) noexcept;
         GpuInstance out{};auto bounds=meshes.ranges[o.mesh].bounds;float expansion=(o.flags&DeformedObject)?1+std::abs(meshes.deformations[o.mesh].axisAmplitude.w):1;
         out.positionRadius={p.p.x,p.p.y,p.p.z,bounds.w*std::max({std::abs(o.scale.x),std::abs(o.scale.y),std::abs(o.scale.z)})*expansion};out.rotation={p.q.x,p.q.y,p.q.z,p.q.w};out.scale={o.scale.x,o.scale.y,o.scale.z};
         if(origin){
-            const auto position=*origin+WorldPoint{p.p.x,p.p.y,p.p.z};
+            const auto split=SplitPosition(*origin+WorldPoint{p.p.x,p.p.y,p.p.z});
             auto& high=out.positionRadius;
-            high.x=float(position.x);high.y=float(position.y);high.z=float(position.z);
-            const auto low=RelativeTo(position,{high.x,high.y,high.z});
-            out.positionLow={low.x,low.y,low.z,1.f};
+            high.x=split.high.x;high.y=split.high.y;high.z=split.high.z;
+            out.positionLow={split.low.x,split.low.y,split.low.z,1.f};
         }
         const uint32_t visual=o.flags&(ShuttleCrt|ShuttleSpeedDust);
         if(visual!=0u&&(visual&(visual-1u)))Fail("Instance has multiple visual payloads");

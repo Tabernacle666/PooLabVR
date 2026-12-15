@@ -68,8 +68,8 @@ class SurfaceSupply {
         };
         surface.Extend(eye,result.reach,result.projection,result.fine,[&](WorldPoint a,WorldPoint b,WorldPoint c){
             if(result.batches.empty()||result.batches.back().vertices.size()>=3ull*capacity){
-                // Match the exact float translation stored by WorldRegistry.
-                Batch block;block.anchor={float(a.x),float(a.y),float(a.z)};
+                // Keep the source anchor until the common publication splits it.
+                Batch block;block.anchor=a;
                 result.batches.push_back(std::move(block));
             }
             vertex(a);vertex(b);vertex(c);
@@ -82,7 +82,7 @@ class SurfaceSupply {
     }
     void Publish(WorldRegistry& world,Page& part)const{
         WorldObject o{};
-        o.current.p={float(part.anchor.x),float(part.anchor.y),float(part.anchor.z)};
+        o.origin=part.anchor;
         o.previous=o.current;o.material=material_;o.mesh=part.mesh;
         o.tileLayer=TerrainTileLayer;o.boundRadius=part.radius;
         part.route=world.Create(o);

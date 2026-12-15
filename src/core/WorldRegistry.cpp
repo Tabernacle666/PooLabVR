@@ -18,14 +18,17 @@ constexpr double CellSize=TerritorialTileMeters;
 static int64_t CellCoordinate(double position) {
     return SectorIndex(position,CellSize);
 }
-static GpuFloat4 Position(const XMFLOAT3& p) {
-    return {p.x,p.y,p.z,1.f};
+static void Position(WorldPoint p,GpuFloat4& high,GpuFloat4& low) {
+    const auto split=SplitPosition(p);
+    high={split.high.x,split.high.y,split.high.z,1.f};
+    low={split.low.x,split.low.y,split.low.z,0.f};
 }
 static GpuFloat4 Rotation(const XMFLOAT4& q) {
     return {q.x,q.y,q.z,q.w};
 }
 static bool Valid(const WorldObject& o) {
-    return std::isfinite(o.current.p.x)&&std::isfinite(o.current.p.y)&&
+    return std::isfinite(o.origin.x)&&std::isfinite(o.origin.y)&&std::isfinite(o.origin.z)&&
+        std::isfinite(o.current.p.x)&&std::isfinite(o.current.p.y)&&
         std::isfinite(o.current.p.z)&&std::isfinite(o.previous.p.x)&&
         std::isfinite(o.previous.p.y)&&std::isfinite(o.previous.p.z)&&
         std::isfinite(o.scale.x)&&std::isfinite(o.scale.y)&&std::isfinite(o.scale.z)&&
@@ -34,20 +37,23 @@ static bool Valid(const WorldObject& o) {
 }
 }
 GpuTileKey WorldRegistry::TileOf(const WorldObject& o) {
-    const auto x=CellCoordinate(o.current.p.x),z=CellCoordinate(o.current.p.z);
-    if(o.tileLayer==ExpansionCanopyTileLayer)return ExpansionCanopyPageKey(x,z,CellCoordinate(o.current.p.y));
-    return {x,z,o.tileLayer,CellCoordinate(o.current.p.y)};
+    const auto p=o.Position(o.current);
+    const auto x=CellCoordinate(p.x),z=CellCoordinate(p.z),y=CellCoordinate(p.y);
+    if(o.tileLayer==ExpansionCanopyTileLayer)return ExpansionCanopyPageKey(x,z,y);
+    return {x,z,o.tileLayer,y};
 }
 GpuResidentTileObject WorldRegistry::Record(const WorldObject& o,uint64_t id,uint32_t renderId) {
     if(!Valid(o))Fail("World object has invalid pose, scale or bounds");
-    const int64_t cx=CellCoordinate(o.current.p.x),cz=CellCoordinate(o.current.p.z);
+    const auto p=o.Position(o.current);
+    const int64_t cx=CellCoordinate(p.x),cz=CellCoordinate(p.z);
     const float maxScale=std::max({std::abs(o.scale.x),std::abs(o.scale.y),std::abs(o.scale.z)});
     const float radius=float(CellSize*.7071067811865476)+maxScale*o.boundRadius;
     if(!std::isfinite(radius))Fail("World object cell radius overflow");
     GpuResidentTileObject value{};
     value.identity=id;value.renderId=renderId;
     value.mesh=o.mesh;value.material=o.material;value.flags=o.flags;
-    value.position=Position(o.current.p);value.previousPosition=Position(o.previous.p);
+    Position(p,value.position,value.positionLow);
+    Position(o.Position(o.previous),value.previousPosition,value.previousPositionLow);
     value.rotation=Rotation(o.current.q);value.previousRotation=Rotation(o.previous.q);
     value.scale={o.scale.x,o.scale.y,o.scale.z,(o.flags&OASIS_INSTANCE_GHOST_VISIBLE)?o.ghostEffect:0.f};
     value.cell=0;
@@ -136,6 +142,8 @@ bool WorldRegistry::Matches(uint64_t identity,const WorldObject& object)const{
         a.enabled==b.enabled&&a.woodLodHidden==b.woodLodHidden&&a.cellRadius==b.cellRadius&&
         std::memcmp(&a.position,&b.position,sizeof(GpuFloat4))==0&&
         std::memcmp(&a.previousPosition,&b.previousPosition,sizeof(GpuFloat4))==0&&
+        std::memcmp(&a.positionLow,&b.positionLow,sizeof(GpuFloat4))==0&&
+        std::memcmp(&a.previousPositionLow,&b.previousPositionLow,sizeof(GpuFloat4))==0&&
         std::memcmp(&a.rotation,&b.rotation,sizeof(GpuFloat4))==0&&
         std::memcmp(&a.previousRotation,&b.previousRotation,sizeof(GpuFloat4))==0&&
         std::memcmp(&a.scale,&b.scale,sizeof(GpuFloat4))==0;
@@ -398,6 +406,8 @@ bool SameArchitecturalSource(const GpuResidentTileObject& current,const GpuResid
         std::memcmp(&current.rotation,&source.rotation,sizeof(GpuFloat4))==0&&
         std::memcmp(&current.scale,&source.scale,sizeof(GpuFloat4))==0&&
         std::memcmp(&current.previousPosition,&source.previousPosition,sizeof(GpuFloat4))==0&&
+        std::memcmp(&current.positionLow,&source.positionLow,sizeof(GpuFloat4))==0&&
+        std::memcmp(&current.previousPositionLow,&source.previousPositionLow,sizeof(GpuFloat4))==0&&
         std::memcmp(&current.previousRotation,&source.previousRotation,sizeof(GpuFloat4))==0;
 }
 }

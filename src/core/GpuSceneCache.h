@@ -45,6 +45,7 @@ struct GpuResidentTileObject {
     uint32_t enabled{1};
     uint64_t revision{1};
     bool woodLodHidden{}; // CPU-only; GPU receives the effective enabled bit
+    GpuFloat4 positionLow{},previousPositionLow{};
 };
 struct GpuResidentTileGpuInstance {
     GpuInstance instance{};
