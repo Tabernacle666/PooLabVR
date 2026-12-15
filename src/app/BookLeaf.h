@@ -14,7 +14,7 @@ namespace OASIS {
 class BookLeaf {
 public:
     static constexpr float Width=.171f,HalfHeight=.1178f;
-    static constexpr unsigned Columns=128,Rows=12;
+    static constexpr unsigned Columns=128,Rows=4;
 private:
     static constexpr unsigned Samples=Columns+1,ContourValues=2*Samples;
     struct Sheet {
@@ -36,10 +36,11 @@ private:
         range.firstIndex=uint32_t(m.indices.size());
         range.firstMeshlet=uint32_t(m.meshlets.size());
         const float normal=verso?1.f:-1.f;
+        const unsigned rows=fragment?1u:Rows;
         for(unsigned c=0;c<=Columns;++c){
             const float u=float(c)/Columns;
-            for(unsigned r=0;r<=Rows;++r){
-                const float y=std::lerp(-HalfHeight,HalfHeight,float(r)/Rows);
+            for(unsigned r=0;r<=rows;++r){
+                const float y=std::lerp(-HalfHeight,HalfHeight,float(r)/rows);
                 m.vertices.push_back({{Width*u,y,normal*.00006f},
                     {0.f,0.f,normal},{verso?1.f-u:u,.5f-y/(2.f*HalfHeight)}});
             }
@@ -48,8 +49,8 @@ private:
             if(!verso)std::swap(b,c);
             m.indices.insert(m.indices.end(),{a,b,c});
         };
-        for(unsigned c=0;c<Columns;++c)for(unsigned r=0;r<Rows;++r){
-            const auto a=range.firstVertex+c*(Rows+1)+r,b=a+Rows+1;
+        for(unsigned c=0;c<Columns;++c)for(unsigned r=0;r<rows;++r){
+            const auto a=range.firstVertex+c*(rows+1)+r,b=a+rows+1;
             triangle(a,b,b+1);triangle(a,b+1,a+1);
         }
         FinishRange(m,range);
@@ -67,8 +68,8 @@ private:
         if(!fragment){
             motion.boneStart=sheet.bone;
             motion.boneCount=Samples;
-            for(unsigned c=0;c<=Columns;++c)for(unsigned r=0;r<=Rows;++r)
-                m.skin[range.firstVertex+c*(Rows+1)+r].joints.x=c;
+            for(unsigned c=0;c<=Columns;++c)for(unsigned r=0;r<=rows;++r)
+                m.skin[range.firstVertex+c*(rows+1)+r].joints.x=c;
         }
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
         return mesh;

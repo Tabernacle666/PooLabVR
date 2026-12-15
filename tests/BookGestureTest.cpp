@@ -7,8 +7,8 @@ int main(){
     BookGesture g;
     g.held=g.reading=true;g.opening=1.f;
     using Sound=BookGesture::Sound;
-    auto step=[&](float x,float y,float z,bool pinch,bool material,int f,int b){
-        return g.Turn(x,y,z,true,pinch,material,f,b,true,.02f);
+    auto step=[&](float x,float y,float z,bool pinch,bool material,int f,int b,bool firm=false){
+        return g.Turn(x,y,z,true,pinch,material,f,b,true,firm,.02f);
     };
     // A missing first leaf: the next attached leaf takes us to spread 2.
     step(0,0,0,false,true,2,-1);
@@ -26,12 +26,18 @@ int main(){
     step(0,0,0,false,true,1,-1);
     assert(step(.158f,-.08f,0,true,false,1,-1)==Sound::None);
     assert(g.direction==0);
-    // Sustained tensile work at the centre is a real tear event.
+    // Neither a fast swipe nor a strong pull with grip alone can tear.
     step(0,0,0,false,true,1,-1);
     assert(step(.158f,0,0,true,true,1,-1)==Sound::LiftCorner);
+    for(int i=0;i<100;++i)
+        assert(step(.34f,0,.03f,true,true,1,-1)!=Sound::Tear);
+    // Additional finger pressure without tension does not tear either.
+    for(int i=0;i<100;++i)
+        assert(step(.158f,0,0,true,true,1,-1,true)!=Sound::Tear);
+    // Both grip and trigger plus sustained tension are necessary.
     bool torn=false;
     for(int i=0;i<20&&!torn;++i)
-        torn=step(.34f,0,.03f,true,true,1,-1)==Sound::Tear;
+        torn=step(.34f,0,.03f,true,true,1,-1,true)==Sound::Tear;
     assert(torn);
     g.ClearTurn();
     assert(g.spread==0&&g.direction==0);

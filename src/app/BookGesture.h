@@ -30,12 +30,14 @@ struct BookGesture {
     float GraspY()const noexcept{return startY_;}
     float GraspX()const noexcept{return startX_;}
     float PullNormal()const noexcept{return startZ_;}
+    void DisarmTear(){stress_=0.f;}
     void ClearTurn(){
         direction=0;progress=curl=lift=stress_=0.f;
         landing_=cancel_=grasped_=pageReady=false;
     }
     Sound Turn(float x,float y,float z,bool tracked,bool pinched,bool graspable,
-               int forwardTarget,int backwardTarget,bool tearAllowed,float dt) {
+               int forwardTarget,int backwardTarget,bool tearAllowed,bool firmPinch,float dt) {
+        if(!firmPinch||!pinched||!tracked||!tearAllowed)DisarmTear();
         constexpr float edge=.158f,pi=3.14159265358979323846f;
         const bool within=tracked&&std::abs(y)<.156f&&std::abs(z)<.22f&&std::abs(x)<.23f;
         const bool atEdge=within&&(!pinched||graspable)&&std::abs(z)<.055f&&std::abs(std::abs(x)-edge)<.035f&&std::abs(y)<.125f;
@@ -58,7 +60,7 @@ struct BookGesture {
                 landing_=progress>.42f;cancel_=!landing_;
             }else{
                 if(pinched&&within&&graspable)grasped_=true;
-                if(grasped_&&pinched){
+                if(grasped_&&pinched&&firmPinch&&tearAllowed){
                     // A constrained paper corner cannot stretch indefinitely.
                     // Grip plus sustained excess reach builds tensile work;
                     // an ordinary fast swipe or brief tracking spike cannot tear.
@@ -66,7 +68,7 @@ struct BookGesture {
                         std::abs(y-startY_)-.070f});
                     stress_=std::max(0.f,stress_+dt*(std::max(0.f,extension-.020f)-
                         (extension<.020f?.04f:0.f)));
-                    if(tearAllowed&&stress_>.0035f){
+                    if(stress_>.0035f){
                         cancel_=true;stress_=0.f;grasped_=false;
                         return Sound::Tear;
                     }

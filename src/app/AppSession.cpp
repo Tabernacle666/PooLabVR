@@ -2930,7 +2930,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const bool liveInput=!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!chokepointTest&&!exitInitiated&&frame.input.focused;
         if(book){
             const auto support=building->GroundHeight(book->Position()).value_or(book->Ground());
-            book->Tick(graphics,frame.input,liveInput&&!aboard&&!groundVehicle&&!officePc&&!climbing&&frame.headValid,support);
+            book->Tick(frame.input,liveInput&&!aboard&&!groundVehicle&&!officePc&&!climbing&&frame.headValid,support);
             mappings.SetVehicleInteractionBlocked(book->Held());
             if(book->Held())frame.rightTool=RightHandTool::Empty;
         }

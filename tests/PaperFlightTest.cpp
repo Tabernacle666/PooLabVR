@@ -11,8 +11,10 @@ int main(){
     assert(std::abs(m.centre.x-w/2)<1.e-7f&&std::abs(m.centre.y-h/2)<1.e-7f);
     assert(std::abs(m.ix-m.mass*h*h/12)<1.e-8f);
     assert(std::abs(m.iy-m.mass*w*w/12)<1.e-8f);
-    const auto split=Divide(s,{.02f,.1f},{.15f,.1f},3u);
-    const auto a=Measure(split.side[0]),b=Measure(split.side[1]);
+    Surface left,right;
+    Add(left,{{{0,0},{w/2,0},{w/2,h}}});Add(left,{{{0,0},{w/2,h},{0,h}}});
+    Add(right,{{{w/2,0},{w,0},{w,h}}});Add(right,{{{w/2,0},{w,h},{w/2,h}}});
+    const auto a=Measure(left),b=Measure(right);
     assert(std::abs(a.mass+b.mass-m.mass)<1.e-7f);
     assert(std::abs((a.centre.x*a.mass+b.centre.x*b.mass)/m.mass-m.centre.x)<1.e-6f);
     const Stock stock;
