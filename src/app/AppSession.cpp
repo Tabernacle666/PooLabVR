@@ -2679,7 +2679,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     MembranePassages passages;
     OrganicMembraneHands organicMembraneHands;
     uint64_t materialRevision=materialProfiles.Revision();
-    double previousBuildingTime=0.,worldPauseOffset=0.;
+    double previousBuildingTime=0.,previousMatterTime=0.,worldPauseOffset=0.;
     std::optional<FrameInput> lastWorldInput;
     auto stamp=[&]{return sphereDiagnostic||sessionTraceEnabled||reviewTraceEnabled?QpcCounter():dlssTrace.Stamp();};
     unsigned startupXrAttempts=0;
@@ -3189,7 +3189,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(building&&scene.solarSystem&&!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!targetMode){
             // Optical reach follows the permanent square; it does not admit routes.
             const float residencyReach=frame.input.farClipMeters;
-            frame.input.farClipMeters=building->OpticalFarMeters(frame.input.head.p,residencyReach);
+            frame.input.farClipMeters=building->MudExperiment()?NativeMudTerrain::ReceptionRadiusM:
+                building->OpticalFarMeters(frame.input.head.p,residencyReach);
             if(frame.input.farClipMeters!=lastOpticalFar){
                 char line[192];std::snprintf(line,sizeof(line),"terr_optical far_m=%.0f residency_input_m=%.0f extents=%u\r\n",
                     frame.input.farClipMeters,residencyReach,LodExtents);DiagnosticLine(line);
@@ -3210,7 +3211,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(building->TickGhosts(world,frame.input.head.p,humans,night,profileFolder/"ghost-clock.txt",worldPauseOffset))graphics.SetBuildingRevision(building->Revision(),building->Lights());
         }
         if(betaMode)lastWorldInput=frame.input;
-        if(building&&!exitInitiated)if(auto* mud=building->MudExperiment())mud->Tick(graphics,world,double(frame.displayPeriod)*1.e-9);
+        if(building&&!exitInitiated)if(auto* mud=building->MudExperiment()){
+            const double now=frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time;
+            const double elapsed=previousMatterTime>0.?std::max(0.,now-previousMatterTime):0.;
+            previousMatterTime=now;
+            // Flight follows elapsed world time, not the headset refresh period.
+            mud->Tick(graphics,world,elapsed);
+        }
         // Read the key even outside the vehicle so stale presses cannot
         // toggle the camera on the next boarding. The raw-input sink works
         // while the headset owns focus; poll when registration failed.

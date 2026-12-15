@@ -158,6 +158,7 @@ public:
     }
     NativeMudTerrain* MudExperiment()const noexcept{return terrain_.Mud();}
     bool AllowsTree(XMFLOAT3 root,float radius)const noexcept{
+        if(const auto* mud=MudExperiment();mud&&!mud->InReceptionRadius(root))return false;
         if(!terrain_.AllowsTree(root,radius))return false;
         if(fixedTerrainCenter_)for(const auto& site:masterClearances_){
             if(site.w<=0.f)continue;

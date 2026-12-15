@@ -85,6 +85,7 @@ class SoilMobility {
         }
     }
     void DepositParcel(const MudParcel& p){
+        if(!InDomain(p.p))return;
         const double r=p.Radius(),cell=patch_.CellSize(),area=cell*cell;
         const auto first=patch_.Key({p.p.x-r,p.p.y-r}),last=patch_.Key({p.p.x+r,p.p.y+r});
         std::vector<std::pair<SoilCellKey,double>> cells;
@@ -226,6 +227,22 @@ public:
         // step. Neither fragment may gain an extra frame of flight time.
         std::vector<std::pair<MudParcel,double>> spawned;
         const auto advance=[&](MudParcel& p,double elapsed){
+            // The dry spray is already a bulk packet. Integrate its flight
+            // using gravity, not the collision/fracture solver of a wet clod.
+            const bool fine=patch_.LocalReception()&&(GranularParcel(p.history)||p.history.snowFraction>=.5);
+            if(fine){
+                const double h=dt-elapsed,r=p.Radius();
+                const double ground=surface_.Height(p.p);
+                const double gap=std::max(0.,p.height-r-ground);
+                const double landing=(p.vertical+std::sqrt(p.vertical*p.vertical+2.*gravity_*gap))/gravity_;
+                const double flight=std::min(h,landing);
+                p.p={p.p.x+p.velocity.x*flight,p.p.y+p.velocity.y*flight};
+                p.height+=p.vertical*flight-.5*gravity_*flight*flight;
+                p.vertical-=gravity_*flight;
+                if(!InDomain(p.p))return true;
+                if(landing<=h||p.height-r<=surface_.Height(p.p)){DepositParcel(p);return true;}
+                return false;
+            }
             bool landed=false;
             while(elapsed<dt){
                 if(!InDomain(p.p))return true;
@@ -322,11 +339,11 @@ public:
             }
             return landed||!InDomain(p.p);
         };
-        for(auto it=parcels_.begin();it!=parcels_.end();){
-            if(!InDomain(it->p)){it=parcels_.erase(it);continue;}
-            if(it->wheel){++it;continue;}
-            if(advance(*it,0.))it=parcels_.erase(it);else ++it;
-        }
+        // Compact once; repeated erase moves the entire tail for every landing.
+        std::erase_if(parcels_,[&](MudParcel& parcel){
+            if(!InDomain(parcel.p))return true;
+            return !parcel.wheel&&advance(parcel,0.);
+        });
         for(size_t i=0;i<spawned.size();++i){
             auto [parcel,elapsed]=spawned[i];
             if(!advance(parcel,elapsed))parcels_.push_back(std::move(parcel));
@@ -357,7 +374,10 @@ public:
                 const double yieldHead=friction*distance+c/(density_*gravity_);
                 const double baseNeighbour=surface_.BackgroundHeight({(double(n.x)+.5)*cell,(double(n.y)+.5)*cell});
                 const double excess=sourceHeight-patch_.SurfaceDelta(n)-baseNeighbour-yieldHead;
-                if(excess<=0.)continue;
+                // The 10 cm continuum grid cannot resolve sub-grain creep.
+                // Sleep at a physical 0.1 mm relief tolerance; a new contact
+                // or deposit reactivates the cell and its neighbours.
+                if(excess<=(patch_.LocalReception()?.0001:0.))continue;
                 const double fraction=-std::expm1(-dt*std::sqrt(gravity_*excess)/distance);
                 const double weight=(x==0||y==0)?4.:1.;
                 const double depth=std::min(movable,excess*weight/40.*fraction);

@@ -234,6 +234,8 @@ public:
     bool IsPool(SoilCellKey k)const{const auto* s=Section(k);return s&&s->bed==Bed::Pool;}
     bool IsAsphalt(SoilCellKey k)const{const auto* s=Section(k);return s&&s->bed==Bed::Asphalt;}
     bool FlatReceptionBase(SoilCellKey k)const{return expanded_&&InMatterDomain(k);}
+    bool LocalReception()const noexcept{return expanded_;}
+    bool MatterBoundary(SoilCellKey k)const noexcept{return !InMatterDomain(k);}
     static const SoilHistory& ActiveHistory(const SoilColumn& c){return c.layered&&c.looseM>0.?c.looseHistory:c.history;}
     static SoilHistory& ActiveHistory(SoilColumn& c){return c.layered&&c.looseM>0.?c.looseHistory:c.history;}
     static double ActiveDepth(const SoilColumn& c){
@@ -376,6 +378,7 @@ public:
     // Extract and deposit use the same bulk density as Transfer. Airborne
     // parcels carry their own volume and plastic history between these calls.
     SoilColumn Extract(SoilCellKey k,double depthM) {
+        if(!InMatterDomain(k))return {};
         const auto before=Read(k);
         const double depth=std::clamp(depthM,0.,before.layered?ActiveDepth(before):before.thicknessM);
         if(depth<=0.)return {};

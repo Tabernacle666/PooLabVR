@@ -113,7 +113,7 @@ public:
     void BindMobility(Matter::SoilMobility& m){
         if(mobility_==&m)return;
         mobility_=&m;for(auto& id:treadId_)id=m.RegisterWheel();
-        if(groundHeight_)m.SetBackground(this,&Background);
+        if(groundHeight_&&!patch_.LocalReception())m.SetBackground(this,&Background);
     }
     Matter::MudVec MudWorldOrigin()const{return {originX_,datum_,originZ_};}
     void SetMudImpactQuery(const void* context,Matter::MudImpactQuery query){
@@ -121,7 +121,8 @@ public:
     }
     void SetGroundQuery(const void* context,double(*height)(const void*,double,double,double)){
         groundContext_=context;groundHeight_=height;
-        if(mobility_)mobility_->SetBackground(height?this:nullptr,height?&Background:nullptr);
+        if(mobility_)mobility_->SetBackground(height&&!patch_.LocalReception()?this:nullptr,
+            height&&!patch_.LocalReception()?&Background:nullptr);
     }
     void AdvanceTread(const AtcSoilMotion& m,double steer,double frontDelta,double rearDelta){
         if(!mobility_)return;

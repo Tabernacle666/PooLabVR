@@ -20,7 +20,8 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
        scene.canopy.assemblies[5].variation!=VeteranBroadleafVariant||
        scene.canopy.assemblies[6].variation!=YoungTreeVariant||
        scene.canopy.assemblies[7].variation!=YoungTreeVariant)Fail("Forest biology age recipes");
-    result.instances.reserve(size_t(cells)*6u);
+    const auto* reception=building.MudExperiment();
+    result.instances.reserve(reception?size_t(60000):size_t(cells)*6u);
     std::array<float,ContinentalTreeModels> radius{};
     for(unsigned model=0;model<radius.size();++model){
         const auto& assembly=scene.canopy.assemblies[model];
@@ -33,7 +34,10 @@ Population BuildPopulation(const SceneData& scene,const BuildingCampus& building
         return BotanicalVariation::ForestDensity(float(p.x-domain.left),float(p.z-domain.front));
     };
     const auto random=[](uint32_t seed,uint32_t salt){return BotanicalVariation::Random(seed^salt);};
-    const auto habitat=[&](XMFLOAT3 pos){return hydro?hydro->At(pos):VisualHydrography::Forest;};
+    const auto habitat=[&](XMFLOAT3 pos){
+        if(reception&&!reception->InReceptionRadius(pos))return VisualHydrography::Lake;
+        return hydro?hydro->At(pos):VisualHydrography::Forest;
+    };
     // Check nearby accepted trunks across cell boundaries. Crowns may overlap;
     // this is natural competition, not a uniform minimum-distance plantation.
     std::vector<uint32_t> cellStart(size_t(cells)+1u);

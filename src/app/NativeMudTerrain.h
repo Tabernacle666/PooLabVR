@@ -37,6 +37,7 @@ class NativeMudTerrain {
     std::array<uint32_t,4> extraClodMaterials_{Invalid,Invalid,Invalid,Invalid};
     uint32_t forgivingClodMaterial_{Invalid};
     uint32_t mudMaterial_{Invalid},stripMaterial_{Invalid},firmMaterial_{Invalid},clodMesh_{Invalid};
+    std::array<uint32_t,3> sprayMeshes_{};
     std::array<uint32_t,2> organicClodMaterials_{Invalid,Invalid};
     // Frame-local instance stream. A flying clod is not a territorial tile.
     std::vector<RenderObject> clodVisuals_;
@@ -83,7 +84,32 @@ class NativeMudTerrain {
             emit(a,ab,ca);emit(ab,b,bc);emit(ca,bc,c);emit(ab,bc,ca);
         }
         FinishRange(m,r);clodMesh_=uint32_t(m.ranges.size());m.ranges.push_back(r);
-        m.deformations.emplace_back();m.motions.emplace_back();m.skin.resize(m.vertices.size());
+        m.deformations.emplace_back();m.motions.emplace_back();
+        // Shared clouds of 8, 64 or 512 octahedral grains. Radius scales
+        // with the cube root of represented volume, not a made-up mass.
+        // A packet remains one raster instance regardless of grain count.
+        const auto random=[](uint32_t x){x^=x>>16;x*=0x7feb352du;x^=x>>15;x*=0x846ca68bu;x^=x>>16;return float(x&65535u)/65535.f;};
+        for(unsigned level=0;level<sprayMeshes_.size();++level){
+            const unsigned count=8u<<(3u*level);
+            const float grain=1.f/std::cbrt(float(count));
+            MeshRange cloud{};cloud.firstVertex=uint32_t(m.vertices.size());cloud.firstIndex=uint32_t(m.indices.size());
+            cloud.firstMeshlet=uint32_t(m.meshlets.size());
+            for(unsigned j=0;j<count;++j){
+                const float z=2.f*random(j*3u+1u)-1.f,az=6.2831853f*random(j*3u+2u);
+                const float radial=2.8f*std::cbrt(random(j*3u+3u));
+                const float horizontal=std::sqrt(std::max(0.f,1.f-z*z));
+                const XMFLOAT3 center{radial*horizontal*std::cos(az),radial*z,radial*horizontal*std::sin(az)};
+                for(const auto face:faces)for(unsigned vertex:face){
+                    const auto normal=points[vertex];
+                    const XMFLOAT3 point{center.x+grain*normal.x,center.y+grain*normal.y,center.z+grain*normal.z};
+                    const uint32_t index=uint32_t(m.vertices.size());
+                    m.vertices.push_back(Vertex{point,normal,{.5f,.5f}});m.indices.push_back(index);
+                }
+            }
+            FinishRange(m,cloud);sprayMeshes_[level]=uint32_t(m.ranges.size());m.ranges.push_back(cloud);
+            m.deformations.emplace_back();m.motions.emplace_back();
+        }
+        m.skin.resize(m.vertices.size());
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
     }
     void PublishClods(){
@@ -95,7 +121,9 @@ class NativeMudTerrain {
             // path, as are vehicle parts. Keep large cohesive clods ray-visible;
             // granular spray is raster geometry, not PTLAS topology.
             o.flags=DynamicObject|NoCollision;
-            if(Matter::GranularParcel(p.history))o.flags|=NoRayTracing;
+            // No airborne packet owns a ray instance or casts a costly
+            // individual ray-traced shadow. Ground matter keeps full shading.
+            o.flags|=NoRayTracing;
             o.id=0x68000000u|uint32_t(p.id&0x07ffffffu);
             if(p.history.grassFraction+p.history.mossFraction>.5)
                 o.material=organicClodMaterials_[p.history.mossFraction>p.history.grassFraction?1:0];
@@ -106,6 +134,11 @@ class NativeMudTerrain {
             o.current.p={float(x_+p.p.x),float(y_+p.height),float(z_+p.p.y)};
             // The visual radius follows the parcel volume.
             const float radius=float(p.Radius());
+            if(!p.wheel&&p.history.gravelFraction<.5){
+                const float nominal=p.history.sandFraction>=.5?.0005f:p.history.snowFraction>=.5?.0015f:.004f;
+                const float grains=std::pow(radius/nominal,3.f);
+                if(grains>=8.f)o.mesh=sprayMeshes_[grains>=512.f?2u:grains>=64.f?1u:0u];
+            }
             o.scale={radius,radius,radius};o.previous=o.current;
             clodVisuals_.push_back(o);
         }
@@ -356,7 +389,7 @@ public:
          x_(centerX-float(xPages_*PageM*.5)),z_(centerZ-float(zPages_*PageM*.5)),y_(datum),
          drive_(patch_,Recipe,x_,z_,y_){
             patch_.ConfigureExpandedReception(longX,reverse);
-            patch_.LimitTransportToHalo(Halo*Cells);
+            patch_.LimitTransportToHalo(0);
             drive_.BindMobility(mobility_);
          }
     NativeMudTerrain(const NativeMudTerrain&)=delete;
@@ -389,6 +422,12 @@ public:
                 center.z+f.z*(distance-80.f)-f.x*lateral};
     }
     XMFLOAT3 ParkingSite(bool bike)const noexcept{return TrackPoint(-2.2f,bike?2.2f:-2.2f);}
+    static constexpr float ReceptionRadiusM=500.f;
+    bool InReceptionRadius(XMFLOAT3 p)const noexcept{
+        const auto center=TrackPoint(80.f,0.f);
+        const double dx=double(p.x)-center.x,dz=double(p.z)-center.z;
+        return dx*dx+dz*dz<=double(ReceptionRadiusM)*ReceptionRadiusM;
+    }
     VehicleLab::AtcSoilDrive& Drive(){return drive_;}
     void AppendClods(RenderScene& render)const{
         render.objects.insert(render.objects.end(),clodVisuals_.begin(),clodVisuals_.end());
@@ -487,7 +526,7 @@ public:
                 static_cast<unsigned long long>(t3-t2),mobility_.Parcels().size(),pending_.size(),dirty_.size(),mobility_.ActiveCells());DiagnosticLine(line);}
         };
         for(const auto k:surface_.AffectedPages(patch_.TakeSurfaceChanges(),2)){
-            if(pages_.contains(k))dirty_.insert(k);
+            if(Core(k)&&pages_.contains(k))dirty_.insert(k);
         }
         // Publish a ready group atomically; old routes remain valid until then.
         if(!pending_.empty()){
