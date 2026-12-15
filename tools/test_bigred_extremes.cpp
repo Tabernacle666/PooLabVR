@@ -23,7 +23,7 @@ int main(){
             shear+=drive.shearVolumeM3[1]+drive.shearVolumeM3[2];
             assert(std::abs(atc.transmittedClutchNm)<=atc.Tuning().clutchNm+1e-8);
             assert(std::abs(atc.transmittedAxleNm-atc.transmittedClutchNm*AtcReduction(atc.gear))<1e-8);
-            assert(std::abs(patch.EditedVolumeDelta()+mobility.AirVolume())<1e-8);
+            assert(std::abs(patch.EditedVolumeDelta()+mobility.MobileVolume())<1e-8);
         }
         std::cout<<"mode="<<mode<<" travel_m="<<atc.z-10.<<" axle_peak_Nm="<<peakTorque<<" rear_slip_mps="<<peakSlip<<" front_slip_mps="<<peakFrontSlip<<" rear_shear_L="<<shear*1000.<<"\n";
     }

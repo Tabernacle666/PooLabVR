@@ -14,6 +14,7 @@ struct AtcSoilSetup {
     double frontOffsetM{.6085}, rearOffsetM{-.6285}, rearTrackM{.84};
     double frontLoadFraction{.30}, frontInertia{.9}, rearInertia{2.4}, yawInertia{95.};
     double frontLengthM{.20}, frontWidthM{.22}, rearLengthM{.20}, rearWidthM{.26};
+    double treadPitchM{.10}; // estimated circumferential cavity pitch, pending asset measurement
     double treadShearDepthM{.02}, firmFriction{.85}, firmStiffnessNPerM{80000.};
     double centerOfMassHeightM{.65};
     // Effective radial tire compliance and damping, preliminary estimates.
@@ -38,6 +39,8 @@ class AtcSoilDrive {
     double originX_, originZ_,datum_;
     Matter::SoilMobility* mobility_{};
     std::array<Matter::SoilWheelState,3> wheel_{};
+    std::array<std::uint64_t,3> treadId_{};
+    std::array<double,3> treadPhase_{};
     std::array<Matter::Tangent2,3> firmElastic_{};
     Matter::SoilWheelState underside_{};
     bool supported_{};
@@ -96,7 +99,27 @@ public:
     AtcSoilDrive(Matter::SoilPatch& p,Matter::SoilMaterial m,double originX,double originZ,double datum=0.)
         :patch_(p),material_(m),originX_(originX),originZ_(originZ),datum_(datum){}
 
-    void BindMobility(Matter::SoilMobility& m){mobility_=&m;}
+    void BindMobility(Matter::SoilMobility& m){
+        if(mobility_==&m)return;
+        mobility_=&m;for(auto& id:treadId_)id=m.RegisterWheel();
+    }
+    void AdvanceTread(const AtcSoilMotion& m,double steer,double frontDelta,double rearDelta){
+        if(!mobility_)return;
+        const auto footprints=Footprints(m.yaw,steer);
+        const auto& s=setup;
+        for(unsigned i=0;i<3;++i){
+            const auto& f=footprints[i];
+            const double fore=(i==0?s.frontOffsetM:s.rearOffsetM)-CgFore();
+            const double side=i==0?0.:(i==1?-s.rearTrackM*.5:s.rearTrackM*.5);
+            const double sn=std::sin(m.yaw),cs=std::cos(m.yaw);
+            treadPhase_[i]=std::remainder(treadPhase_[i]+(i==0?frontDelta:rearDelta),2.*std::numbers::pi);
+            mobility_->AdvanceTread({treadId_[i],Center(m,f),
+                {sn*m.forwardMps+cs*m.lateralMps+m.yawRate*f.offset.y+s.centerOfMassHeightM*(sn*pitchRate_+cs*rollRate_),
+                 cs*m.forwardMps-sn*m.lateralMps-m.yawRate*f.offset.x+s.centerOfMassHeightM*(cs*pitchRate_-sn*rollRate_)},
+                heave_+fore*pitch_+side*roll_+s.wheelRadiusM,heaveRate_+fore*pitchRate_+side*rollRate_,
+                f.heading,s.wheelRadiusM,f.width,s.treadShearDepthM,s.treadPitchM,treadPhase_[i],i==0?m.frontOmega:m.rearOmega,0.});
+        }
+    }
 
     bool Touches(const AtcSoilMotion& m,double steer) const {
         const double cell=patch_.CellSize();
@@ -202,8 +225,11 @@ public:
             const double peripheral=omega*s.wheelRadiusM;
             const auto bearing=Matter::SolveSoilBearing(material_,soil.history,normalLoad,s.wheelRadiusM,f.width,f.length);
             const double contactLength=bearing.contactLengthM>0.?bearing.contactLengthM:f.length;
+            const Matter::TreadFrame tread{treadId_[i],hub,{wx,wz},
+                heave_+fore*pitch_+side*roll_+s.wheelRadiusM,wy,
+                f.heading,s.wheelRadiusM,f.width,s.treadShearDepthM,s.treadPitchM,treadPhase_[i],omega,support.contactForeM};
             auto r=Matter::StepSoilWheel(patch_,material_,wheel_[i],center,f.heading,
-                contactLength,f.width,s.treadShearDepthM,normalLoad,tangentVelocity,peripheral,dt,mobility_);
+                contactLength,f.width,s.treadShearDepthM,normalLoad,tangentVelocity,peripheral,dt,mobility_,&tread);
             sinkageM[i]=r.sinkageM;normalLoadN[i]=normalLoad;
             shearVolumeM3[i]=r.plasticVolumeM3;bearingVolumeM3[i]=r.bearingVolumeM3;
             // On a mixed footprint, the uncovered part still has ordinary

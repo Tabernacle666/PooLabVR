@@ -56,7 +56,7 @@ static void Rock(){
     auto tick=[&](AtcCommand cmd){a.Step(cmd,-100.,200.,-100.,200.);mobility.Step(AtcDynamics::Tick);
         peakHousing=std::max(peakHousing,drive.undersideLoadN);
         for(double v:drive.supportSlope)peakSlope=std::max(peakSlope,std::abs(v));
-        assert(std::abs(p.EditedVolumeDelta()+mobility.AirVolume())<1e-8);
+        assert(std::abs(p.EditedVolumeDelta()+mobility.MobileVolume())<1e-8);
         assert(std::isfinite(drive.VerticalEnergy()));};
     for(int i=0;i<1440;++i)tick({0.,1.,1.,0.,AtcGear::SuperLow});
     const double dug=a.z;

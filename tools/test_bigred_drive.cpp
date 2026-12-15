@@ -20,8 +20,8 @@ int main(){
         peakAir=std::max(peakAir,ha.AirVolume());
         frontShear+=b.shearVolumeM3[0];rearShear+=b.shearVolumeM3[1]+b.shearVolumeM3[2];
         assert(std::abs(h.frontOmega)<1e-9);
-        assert(std::abs(harsh.EditedVolumeDelta()+ha.AirVolume())<1e-9);
-        assert(std::abs(gentle.EditedVolumeDelta()+ga.AirVolume())<1e-9);
+        assert(std::abs(harsh.EditedVolumeDelta()+ha.MobileVolume())<1e-9);
+        assert(std::abs(gentle.EditedVolumeDelta()+ga.MobileVolume())<1e-9);
     }
     const double gradual=g.z-10.,braked=h.z-10.;
     assert(gradual>std::abs(braked) && maxSlip>2. && rearShear>frontShear && peakAir>0.);
@@ -31,7 +31,7 @@ int main(){
     const double recovery=before-h.z;
     // Recovery is an observation, not a prescribed minimum distance.
     assert(std::isfinite(recovery));
-    assert(std::abs(harsh.EditedVolumeDelta()+ha.AirVolume())<1e-9);
+    assert(std::abs(harsh.EditedVolumeDelta()+ha.MobileVolume())<1e-9);
     AtcDynamics plain{},withPatch{};plain.x=withPatch.x=-20.;withPatch.soilDrive=&a;
     for(int i=0;i<1200;++i){
         const auto command=AtcDemo(i*AtcDynamics::Tick);

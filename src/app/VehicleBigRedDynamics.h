@@ -174,6 +174,7 @@ struct AtcDynamics {
             if(motion.x<minX||motion.x>maxX||motion.z<minZ||motion.z>maxZ){
                 speed=lateralSpeed=yawRate=0.;return rearWheelDelta;
             }
+            soilDrive->AdvanceTread(motion,input.steering,frontWheelDelta,rearWheelDelta);
             x=motion.x;z=motion.z;yaw=motion.yaw;
             speed=motion.forwardMps;lateralSpeed=motion.lateralMps;yawRate=motion.yawRate;
             return rearWheelDelta;
@@ -191,6 +192,7 @@ struct AtcDynamics {
         yaw=std::remainder(yaw+turn,2.*Pi);
         rearOmega=frontOmega=speed/radius;
         rearWheelDelta=frontWheelDelta=distance/radius;
+        if(soilDrive)soilDrive->AdvanceTread({x,z,yaw,speed,0.,turn/Tick,rearOmega,frontOmega},input.steering,frontWheelDelta,rearWheelDelta);
         return rearWheelDelta;
     }
     double Rpm() const {return engine*30./Pi;}

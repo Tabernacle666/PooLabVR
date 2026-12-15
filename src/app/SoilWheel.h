@@ -19,7 +19,7 @@ struct SoilWheelResult {
 inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& material,
     SoilWheelState& wheel, Tangent2 center, double headingRad,
     double lengthM, double widthM, double mobilizedDepthM, double normalN,
-    Tangent2 centerVelocityMps, double peripheralSpeedMps, double dt, SoilMobility* mobility=nullptr) {
+    Tangent2 centerVelocityMps, double peripheralSpeedMps, double dt, SoilMobility* mobility=nullptr,const TreadFrame* tread=nullptr) {
     if (lengthM <= 0. || widthM <= 0. || normalN <= 0. || dt <= 0.) {
         wheel.contacts.clear(); return {};
     }
@@ -110,7 +110,8 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
         }
     }
     result.sinkageM=weightedSinkage/normalN;
-    if(mobility&&!moves.empty()){
+    if(mobility&&tread)mobility->CaptureTread(moves,*tread);
+    else if(mobility&&!moves.empty()){
         const double depth=result.plasticVolumeM3/(cellM*cellM);
         // Tangential tread velocity relative to ground gives the ejection
         // direction. Add chassis translation to get the clod world velocity.

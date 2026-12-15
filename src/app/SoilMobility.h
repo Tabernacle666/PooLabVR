@@ -8,7 +8,21 @@ struct MudParcel {
     Tangent2 p{}, velocity{};
     double height{}, vertical{}, volumeM3{};
     SoilHistory history{};
+    std::uint64_t wheel{};
+    int pocket{};
+    bool leftGround{};
     double Radius()const {return std::cbrt(3.*volumeM3/(4.*std::numbers::pi));}
+};
+
+// A rotating cavity model, not a second particle emitter. Pitch and cavity
+// depth are tire parameters; adhesive strength is a provisional soil proxy.
+struct TreadFrame {
+    std::uint64_t wheel{};
+    Tangent2 hub{}, velocity{};
+    double height{}, vertical{}, heading{}, radius{}, width{}, depth{}, pitch{}, phase{}, omega{}, contactFore{};
+    int Pockets()const{return std::max(1,int(std::lround(2.*std::numbers::pi*radius/pitch)));}
+    double Arc()const{return 2.*std::numbers::pi/Pockets();}
+    double BondArea()const{return radius*Arc()*width;}
 };
 
 // Exact area of a disk clipped to an axis-aligned rectangle. Used to
@@ -30,7 +44,7 @@ class SoilMobility {
     SoilSurface surface_;
     SoilMaterial material_;
     double density_,gravity_;
-    std::uint64_t nextId_{1};
+    std::uint64_t nextId_{1},nextWheel_{1};
     std::vector<MudParcel> parcels_;
     std::set<SoilCellKey> active_;
     void Activate(SoilCellKey k) {
@@ -55,7 +69,67 @@ public:
         :patch_(p),surface_(p,1),material_(m),density_(density),gravity_(gravity){}
     const auto& Parcels()const{return parcels_;}
     double AirVolume()const {
+        double v=0.;for(const auto& p:parcels_)if(!p.wheel)v+=p.volumeM3;return v;
+    }
+    double MobileVolume()const {
         double v=0.;for(const auto& p:parcels_)v+=p.volumeM3;return v;
+    }
+    std::uint64_t RegisterWheel(){return nextWheel_++;}
+    // Capture only matter already mobilized by contact shear. Each pocket
+    // has a geometric capacity; excess shear is transported along the soil.
+    void CaptureTread(const std::vector<SoilTransfer>& moves,const TreadFrame& f){
+        if(!f.wheel||f.depth<=0.||f.pitch<=0.||f.radius<=0.){Push(moves);return;}
+        const double angle=std::asin(std::clamp(-f.contactFore/f.radius,-1.,1.));
+        const int count=f.Pockets();
+        const int raw=int(std::lround(std::remainder(angle-f.phase,2.*std::numbers::pi)/f.Arc()));
+        const int slot=(raw%count+count)%count;
+        auto it=std::find_if(parcels_.begin(),parcels_.end(),[&](const auto& p){return p.wheel==f.wheel&&p.pocket==slot;});
+        const double capacity=f.BondArea()*f.depth;
+        const double old=it==parcels_.end()?0.:it->volumeM3;
+        const double area=patch_.CellSize()*patch_.CellSize();
+        double wanted=0.;for(const auto& m:moves)wanted+=m.depthM*area;
+        const double fraction=wanted>0.?std::clamp((capacity-old)/wanted,0.,1.):0.;
+        double volume=0.;SoilHistory history{};
+        std::vector<SoilTransfer> remaining;
+        remaining.reserve(moves.size());
+        for(const auto& m:moves){
+            const auto lifted=patch_.Extract(m.from,m.depthM*fraction);
+            const double v=lifted.thicknessM*area;
+            history=MixSoilHistory(history,volume,lifted.history,v);volume+=v;
+            remaining.push_back({m.from,m.to,std::max(0.,m.depthM-lifted.thicknessM)});
+            Activate(m.from);Activate(m.to);
+        }
+        Push(remaining);
+        if(volume<=0.)return;
+        if(it==parcels_.end()){
+            MudParcel p{nextId_++,f.hub,f.velocity,f.height,f.vertical,volume,history,f.wheel,slot,false};
+            parcels_.push_back(p);
+        }else{
+            it->history=MixSoilHistory(it->history,old,history,volume);it->volumeM3+=volume;
+        }
+    }
+    void AdvanceTread(const TreadFrame& f){
+        const Tangent2 forward{std::cos(f.heading),std::sin(f.heading)};
+        for(auto it=parcels_.begin();it!=parcels_.end();){
+            auto& p=*it;if(p.wheel!=f.wheel){++it;continue;}
+            const double a=f.phase+p.pocket*f.Arc(),sn=std::sin(a),cs=std::cos(a);
+            const double r=f.radius+p.Radius();
+            p.p={f.hub.x-forward.x*r*sn,f.hub.y-forward.y*r*sn};
+            p.height=f.height-r*cs;
+            p.velocity={f.velocity.x-forward.x*r*f.omega*cs,f.velocity.y-forward.y*r*f.omega*cs};
+            p.vertical=f.vertical+r*f.omega*sn;
+            const bool clear=p.height-p.Radius()>surface_.Height(p.p);
+            if(!clear&&p.leftGround){DepositParcel(p);it=parcels_.erase(it);continue;}
+            if(clear){
+                p.leftGround=true;
+                const double intact=std::exp(-p.history.plasticTravelM/material_.remouldingLengthM);
+                const double adhesion=std::lerp(material_.residualCohesionPa,material_.peakCohesionPa,intact);
+                const double tensile=std::max(0.,r*f.omega*f.omega+gravity_*cs);
+                const double stress=density_*p.volumeM3*std::hypot(tensile,gravity_*sn)/f.BondArea();
+                if(stress>adhesion)p.wheel=0;
+            }
+            ++it;
+        }
     }
     size_t ActiveCells()const{return active_.size();}
     // One parcel aggregates the ejected material of one footprint substep.
@@ -95,6 +169,7 @@ public:
         // into the receiving material column on contact with the surface.
         for(auto it=parcels_.begin();it!=parcels_.end();){
             auto& p=*it;
+            if(p.wheel){++it;continue;}
             p.p.x+=p.velocity.x*dt;p.p.y+=p.velocity.y*dt;
             p.height+=p.vertical*dt-.5*gravity_*dt*dt;p.vertical-=gravity_*dt;
             if(p.height-p.Radius()<=surface_.Height(p.p)&&p.vertical<=0.){
