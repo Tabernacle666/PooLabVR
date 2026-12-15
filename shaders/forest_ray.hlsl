@@ -188,6 +188,34 @@ float2 BarkSpomUV(Surface m,Instance inst,float2 uv,float3 e1,float3 e2,
     return uv+shift;
 }
 #endif
+// Candidate intersections only need the original alpha-coverage contract.
+// Opaque geometry needs no material or vertex fetch. Cutouts use exactly
+// the same UV mapping, half-texel clamp, mip zero and material opacity as
+// ReadSurface; the full surface is evaluated only for the committed hit.
+bool AcceptCandidate(uint clusterId,uint tri,float2 bary){
+    Cluster cluster=clusters[clusterId];
+    Geometry geo=geos[groupGeometry[cluster.group]];
+    if(geo.alphaMask==0)return true;
+    Surface m=materials[geo.a.y];
+    float alpha=m.opacity.x;
+    if(m.albedo!=Invalid){
+        uint4 storage=resident[cluster.group];
+        uint first=storage.y+cluster.firstIndex-storage.w+tri*3u;
+        uint base=storage.x+cluster.firstVertex-storage.z;
+        float2 a=vertices[base+indices[first]].uv;
+        float2 b=vertices[base+indices[first+1]].uv;
+        float2 c=vertices[base+indices[first+2]].uv;
+        float3 weights=float3(1-bary.x-bary.y,bary);
+        float2 uv=a*weights.x+b*weights.y+c*weights.z;
+        Texture2D<float4> image=ResourceDescriptorHeap[NonUniformResourceIndex(m.albedo)];
+        SamplerState sampling=SamplerDescriptorHeap[NonUniformResourceIndex(uint(m.mapping[0].rotationSet.w))];
+        uint w,h,levels;image.GetDimensions(0,w,h,levels);
+        float2 border=.5/float2(w,h);
+        float2 mapped=clamp(MappedUV(m.mapping[0],uv),border,1-border);
+        alpha*=image.SampleLevel(sampling,mapped,0).a;
+    }
+    return alpha>=geo.alphaCutoff;
+}
 struct HitSurface {float4 texel;float3 normal;uint geo;float roughness;float transmission;float f0;};
 HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float t,float3 direction,uint eye,bool shade){
     Cluster cluster=clusters[clusterId];uint4 storage=resident[cluster.group];
@@ -302,7 +330,7 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
 }
 // Trace only the direct term. Use the same resident cluster geometry and
 // opacity test as the primary hit, including the backs of thin leaves.
-float BotanicalVisibility(float3 pointA,float3 L,float distance,float footprintT,uint eye){
+float BotanicalVisibility(float3 pointA,float3 L,float distance){
     RayDesc shadow;
     shadow.Origin=pointA;shadow.Direction=L;
     const float magnitude=max(abs(pointA.x),max(abs(pointA.y),abs(pointA.z)));
@@ -314,9 +342,7 @@ float BotanicalVisibility(float3 pointA,float3 L,float distance,float footprintT
     while(q.Proceed()){
         if(q.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;
         const uint id=NvRtGetCandidateClusterID(q);
-        HitSurface leaf=ReadSurface(id,q.CandidatePrimitiveIndex(),q.CandidateInstanceID(),
-            q.CandidateTriangleBarycentrics(),footprintT+q.CandidateTriangleRayT(),L,eye,false);
-        if(geos[leaf.geo].alphaMask==0||leaf.texel.a>=geos[leaf.geo].alphaCutoff)
+        if(AcceptCandidate(id,q.CandidatePrimitiveIndex(),q.CandidateTriangleBarycentrics()))
             q.CommitNonOpaqueTriangleHit();
     }
     return q.CommittedStatus()==COMMITTED_TRIANGLE_HIT?0.f:1.f;
@@ -336,9 +362,8 @@ Primary TracePrimary(VOut i){
     while(q.Proceed()){
         if(q.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;
         uint id=NvRtGetCandidateClusterID(q);
-        HitSurface h=ReadSurface(id,q.CandidatePrimitiveIndex(),q.CandidateInstanceID(),
-            q.CandidateTriangleBarycentrics(),q.CandidateTriangleRayT(),direction,eye,false);
-        if(geos[h.geo].alphaMask==0||h.texel.a>=geos[h.geo].alphaCutoff)q.CommitNonOpaqueTriangleHit();
+        if(AcceptCandidate(id,q.CandidatePrimitiveIndex(),q.CandidateTriangleBarycentrics()))
+            q.CommitNonOpaqueTriangleHit();
     }
     if(q.CommittedStatus()!=COMMITTED_TRIANGLE_HIT)return result;
     float t=q.CommittedRayT();uint id=NvRtGetCommittedClusterID(q),instanceId=q.CommittedInstanceID();
@@ -374,7 +399,7 @@ Primary TracePrimary(VOut i){
     }
     float visibility=1.f;
     [branch]if(params.y>0.f&&(diffuse>0.f||specular>0.f))
-        visibility=BotanicalVisibility(ray.Origin+direction*t,L,length(toLight),t,eye);
+        visibility=BotanicalVisibility(ray.Origin+direction*t,L,length(toLight));
     float3 color=h.texel.rgb*ambient+visibility*direct*(h.texel.rgb*diffuse+specular);
     // Same finite reverse-Z projection as XR.cpp, evaluated in view space.
     // RayT is a distance; viewZ converts it to the camera's forward depth.
