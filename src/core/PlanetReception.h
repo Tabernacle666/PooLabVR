@@ -5,7 +5,8 @@
 #include <cstdint>
 namespace OASIS {
 // Composition of the first creator reception, not an engine capacity policy.
-inline constexpr bool FirstPlanetReception=true;
+// Set once by session startup, before any recipe worker is started.
+inline bool FirstPlanetReception=false;
 struct ReceptionGrid {
     static constexpr double Spacing=1000.,RoadHalf=5.;
     static double AxisDistance(double p){return std::abs(p-Spacing*std::round(p/Spacing));}

@@ -2300,7 +2300,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         atmosphere.betaDayNight=true;
         // Static building envelopes; future city producers can supply local envelopes.
         size_t weatherIndex=0;
-        for(const auto& letter:building->Letters()){
+        if(!FirstPlanetReception)for(const auto& letter:building->Letters()){
             const auto& d=letter->Definition();
             const auto center=letter->Scene({d.width*.5f,d.height*.5f,d.depth*.5f});
             atmosphere.weatherCenters[weatherIndex]={center.x,center.y,center.z,letter->PlacementYaw()};
@@ -2419,6 +2419,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             receptionContent.emplace(scene,*building);
             const auto spawn=BetaSpawn(*building).p;
             receptionContent->Advance(world,{spawn.x,spawn.y,spawn.z});
+            contributions=receptionContent->Bind(contributions);
             ReserveRuntimeMeshPages(scene);
             scene.residentLampCuts=true;
         }else{
@@ -3624,6 +3625,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         bool solarCalibration,bool shuttleCalibration,uint32_t passageOwner,
         bool buildingPilot,bool buildingLoop,bool mg2){
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
+    FirstPlanetReception=betaMode;
     const bool mg2Review=false;
     const bool continentalForest=betaMode;
     mg2StartupProgress=(mg2||LaunchSessionMode()!=SessionMode::Default)?&startupProgress:nullptr;

@@ -21,6 +21,7 @@ class ReceptionContent {
     std::map<Key,std::vector<uint64_t>> live_;
     WorldPoint last_{};
     double lastReach_{-1.};
+    RenderContributions base_{};
     static void Set(WorldPoint& p,int a,double v){if(a==0)p.x=v;else if(a==1)p.y=v;else p.z=v;}
     std::optional<WorldPoint> Point(Key k,double u,double v)const{
         WorldPoint p=body_.center;
@@ -94,6 +95,47 @@ public:
         lamp_=std::move(asset.objects);
         for(auto& part:lamp_){part.mesh+=offsets.firstMesh;part.material+=offsets.firstMaterial;}
     }
+    RenderContributions Bind(RenderContributions base){
+        base_=base;
+        base.context=this;
+        base.appendContext=[](void* context,RenderScene& render,const FrameInput& input,double time){
+            const auto& self=*static_cast<ReceptionContent*>(context);
+            if(self.base_.appendContext)self.base_.appendContext(self.base_.context,render,input,time);
+            const auto p=input.head.p;
+            const auto eye=WorldPoint{p.x,p.y,p.z}+input.headResidual;
+            const auto up=self.body_.Up(eye);
+            const int axis=Grid::Axis(up),sign=Grid::Coordinate(up,axis)>0.?1:-1;
+            const auto u=SectorIndex(Grid::Coordinate(eye,Grid::First(axis)),Grid::Spacing);
+            const auto v=SectorIndex(Grid::Coordinate(eye,Grid::Second(axis)),Grid::Spacing);
+            // Match the original native lamp's optical support, not a population cap.
+            for(int i=-1;i<=1;++i)for(int j=-1;j<=1;++j){
+                const Key key{axis,sign,u+i,v+j};
+                if(!self.live_.contains(key))continue;
+                auto point=self.Point(key,.006,.006);
+                if(!point||(*point-eye).Length()>35.)continue;
+                const auto normal=self.body_.Up(*point);
+                const auto offset=TransformDirection({.886f,3.565f,0.f},Basis(normal));
+                const auto pos=*point+WorldPoint{offset.x,offset.y,offset.z};
+                SceneLight light{};
+                light.position={float(pos.x),float(pos.y),float(pos.z)};
+                light.direction={float(-normal.x),float(-normal.y),float(-normal.z)};
+                light.color={1.f,.58f,.23f};light.power=620.f;light.radius=30.f;
+                light.outerCos=.14f;light.innerCos=.42f;
+                light.id=0x40000000u|(Grid::Hash(key.u,key.v,uint32_t(axis*2+(sign>0)))&0x0fffffffu);
+                render.lights.push_back(light);
+            }
+            render.lightCount=uint32_t(render.lights.size());
+        };
+        if(base.lightContext)base.lightContext=[](void* p,SceneLight& light,double time){
+            const auto& self=*static_cast<ReceptionContent*>(p);
+            self.base_.lightContext(self.base_.context,light,time);
+        };
+        if(base.residentTiles)base.residentTiles=[](void* p){
+            const auto& self=*static_cast<ReceptionContent*>(p);
+            return self.base_.residentTiles(self.base_.context);
+        };
+        return base;
+    }
     void Advance(WorldRegistry& world,WorldPoint viewer){
         const auto surface=body_.Surface(viewer);
         const double reach=std::max(PlanetSurface::Stock,PlanetSurface{body_,0.}.HorizonChord(viewer));
@@ -125,7 +167,7 @@ public:
             const auto start=added.size();Build(k,added);ranges.emplace_back(k,added.size()-start);
         }
         if(removed.empty()&&added.empty())return;
-        const auto routes=world.ApplyBatch({},removed,added);
+        const auto routes=world.ApplyBatch({},removed,added,{},{},true);
         size_t start=0;
         for(const auto& [k,count]:ranges){
             live_[k]=std::vector<uint64_t>(routes.begin()+start,routes.begin()+start+count);start+=count;
