@@ -35,6 +35,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
     const bool betaMode=OASIS::LaunchSessionMode()==OASIS::SessionMode::Beta;
     wchar_t reviewValue[4]{};
     const bool mg2Review=betaMode&&GetEnvironmentVariableW(L"OASIS_BETA_MG2_REVIEW",reviewValue,4u)==1u&&reviewValue[0]==L'1';
+    const bool socialMode=OASIS::LaunchSessionMode()==OASIS::SessionMode::Social;
+    if(socialMode){if(desktop||mg2||building||automatedDlss||solarCalibration||passageCalibration||shuttleCalibration||!worldPath.empty())OASIS::Fail("SOCIAL requires its isolated VR scene");interactive=true;}
     if(betaMode||OASIS::LaunchSessionMode()==OASIS::SessionMode::Target){
         if(desktop||automatedDlss||solarCalibration||passageCalibration||shuttleCalibration||buildingLoop||mg2||!worldPath.empty())
             OASIS::Fail("Target/BETA requires free VR on OASIS");
@@ -84,6 +86,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
             case OASIS::SessionMode::Terr:OASIS::DiagnosticLine("session_mode=terr\r\n");break;
             case OASIS::SessionMode::Coolprit:OASIS::DiagnosticLine("session_mode=coolprit\r\n");break;
             case OASIS::SessionMode::Chokepoint:OASIS::DiagnosticLine("session_mode=chokepoint\r\n");break;
+            case OASIS::SessionMode::Social:OASIS::DiagnosticLine("session_mode=social\r\n");break;
             case OASIS::SessionMode::Beta:break;
             default:break;
         }
@@ -104,7 +107,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
             char line[640];
             std::snprintf(line,sizeof(line),"erreur=exception_render_non_interceptee raison=%.480s\r\n",error.what());
             OASIS::DiagnosticLine(line);
-            if(betaMode)MessageBoxA(window,error.what(),"OASIS BETA",MB_OK|MB_ICONERROR);
+            if(betaMode||socialMode)MessageBoxA(window,error.what(),"OASIS BETA",MB_OK|MB_ICONERROR);
             result=1;
         }catch(...){
             OASIS::DiagnosticLine("erreur=exception_render_inconnue\r\n");

@@ -3,8 +3,8 @@ $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Mode)) { $Mode = 'beta' }
 $Mode = $Mode.ToLowerInvariant()
 if ($Mg2Review -and ($Mode -ne 'beta' -or !$Sun -or $Night)) {throw 'MG2 review requires beta sun mg2'}
-if ($Mode -notin @('cosmos','foret','bureau','hall','loop','walk','sun','prism','lod','bench','benchroof','terr','coolprit','chokepoint','target','beta')) {
-    Write-Host 'Usage: pull_compile_run.bat ou run.bat cosmos|foret|bureau|loop|walk|sun|prism|lod|bench|benchroof|terr|coolprit|chokepoint|target|beta'
+if ($Mode -notin @('cosmos','foret','bureau','hall','loop','walk','sun','prism','lod','bench','benchroof','terr','coolprit','chokepoint','target','beta','social')) {
+    Write-Host 'Usage: pull_compile_run.bat ou run.bat cosmos|foret|bureau|loop|walk|sun|prism|lod|bench|benchroof|terr|coolprit|chokepoint|target|beta|social'
     exit 2
 }
 $repo = Split-Path -Parent $PSScriptRoot
@@ -88,7 +88,7 @@ try {
         }
     }
     if (!$buildCompatible) {
-        if ($Mode -eq 'beta') {throw 'OASIS exige un executable compatible. Utiliser pull_compile_run.bat.'}
+        if ($Mode -in @('beta','social')) {throw 'OASIS exige un executable compatible. Utiliser pull_compile_run.bat.'}
         if ($Mode -in @('loop','walk','prism','lod','bench','benchroof','terr','coolprit','chokepoint')) { throw "Diagnostic $Mode refuse : executable non identifie ou entrees de compilation differentes. Utiliser pull_compile_run.bat $Mode." }
         Write-Host 'Attention : executable non identifie ou entrees de compilation differentes. Compilation volontairement ignoree.'
     }
@@ -110,6 +110,10 @@ try {
     $cacheStarted = $cache.Started
     $managedCache = $cache.Managed
     New-Item -ItemType Directory -Force -Path (Join-Path $repo '.oasis-local') | Out-Null
+    if ($Mode -eq 'social') {
+        & (Join-Path $PSScriptRoot 'social/RunSocial.ps1') -Exe $exe -Repo $repo -Bin $bin
+        exit $LASTEXITCODE
+    }
     if ($Mode -in @('target','beta')) {
         # Free play: no diagnostic directory, automatic capture or session commit.
         if ($Mode -eq 'beta' -and !$Mg2Review) {

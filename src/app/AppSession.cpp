@@ -30,6 +30,7 @@
 #include "SpectacleSpace.h"
 #include "SphereCalibration.h"
 #include "Feedback.h"
+#include "SocialLab.h"
 #include "HapticRuntime.h"
 #include "WeatherAudio.h"
 #include "LocalProfile.h"
@@ -2248,6 +2249,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(shuttleCalibration)calibration->SetShuttle(shuttle);
     const bool sphereDiagnostic=calibration.has_value();
     const bool automated=automatedDlss||sphereDiagnostic;
+    const bool socialMode=LaunchSessionMode()==SessionMode::Social;
     const bool targetMode=LaunchSessionMode()==SessionMode::Target;
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
     const bool mg2Review=false; // Historical survey is not the C2 reception.
@@ -2289,6 +2291,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool paired=sphereCount>1u;
     PostMessageW(window,OutputWindowMessage,0,0);
     auto atmosphere=DefaultAtmosphere(logo);
+    if(socialMode){atmosphere.skyHour=18.5f;atmosphere.skyMode=1.f;}
     if(scene.solarSystem){atmosphere.radius=0.f;atmosphere.density=0.f;atmosphere.membrane=false;atmosphere.forestAtmosphere=betaMode;}
     if(betaMode){
         const auto bounds=building->LodExtent();
@@ -2375,10 +2378,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         contributions=streetLamp->Bind(contributions);
         mugGun.emplace(scene,world);
     }
+    std::optional<Social::Runtime> social;
+    if(socialMode){social.emplace(contributions);contributions=social->Bind();}
     const bool fixedDiagnosticFraming=automated&&logo;
     if(building&&!navigation.valid&&!scene.solarSystem)mappings.SetInitialPose(building->Pilot().Spawn());
     if(fixedDiagnosticFraming)mappings.SetInitialPose(OasisDiagnosticHead());
     else if(navigation.valid)mappings.SetInitialPose(navigation.pose);
+    else if(socialMode)mappings.SetInitialPose(SolarLookAt({-7.f,1.68f,5.35f},{0.f,1.68f,5.45f}));
     XR xr;Graphics graphics;
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=openxr\r\n");xr.InitializeInstance({"OASIS","OASIS",1},input,
@@ -3174,6 +3180,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 lastOpticalFar=frame.input.farClipMeters;
             }
         }
+        if(social)social->Observe(frame.input);
         world.SetViewer(frame.input.head.p.x,frame.input.head.p.z);
         if(materialRevision!=materialProfiles.Revision()){
             graphics.SetMaterialTuning(materialProfiles.Values());
@@ -3546,13 +3553,15 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     const auto controlProfile=orbitProfile.LocalFile().parent_path()/"controls.ini";
     if(!input.LoadConfiguration(config,automatedDlss||sphereDiagnostic?std::wstring{}:controlProfile.wstring()))
         DiagnosticLine("controls_ini=repli_usine\r\n");
-    const bool logo=worldPath.empty();
+    const bool socialMode=LaunchSessionMode()==SessionMode::Social;
+    const bool logo=worldPath.empty()&&!socialMode;
     MaterialProfiles materialProfiles;
     const OrbitProfile diagnosticFolder(shuttleCalibration?config:std::wstring{});
     const auto& local=shuttleCalibration?diagnosticFolder.LocalFile():orbitProfile.LocalFile();
     materialProfiles.Load(local.parent_path());
     SceneData scene;
-    try{scene=LoadSceneGLTF(logo?AssetPath(L"oasis_logo.glb"):worldPath);if(scene.objects.empty())throw AssetImportError("empty world");}
+    if(socialMode)scene=Social::BuildStreet();
+    else try{scene=LoadSceneGLTF(logo?AssetPath(L"oasis_logo.glb"):worldPath);if(scene.objects.empty())throw AssetImportError("empty world");}
     catch(const AssetImportError& error){
         const auto line=std::string("asset_unavailable source=world reason=")+error.what()+" action=emergency_site\r\n";DiagnosticLine(line.c_str());
         scene=BuildEmergencySite();

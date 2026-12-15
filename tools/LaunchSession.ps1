@@ -7,7 +7,7 @@ function Resolve-OasisArgs([string]$First,[string]$Second,[string]$Third,[bool]$
         if ($Second) {throw 'verbose alone selects cosmos; use mode verbose for other modes'}
         $mode='cosmos';$verboseRtx=$true
     } elseif ($First) {$mode=$First.ToLowerInvariant()}
-    if ($mode -notin @('cosmos','foret','bureau','hall','loop','walk','sun','prism','lod','bench','benchroof','terr','coolprit','chokepoint','target','beta')) {throw "Unknown mode: $mode"}
+    if ($mode -notin @('cosmos','foret','bureau','hall','loop','walk','sun','prism','lod','bench','benchroof','terr','coolprit','chokepoint','target','beta','social')) {throw "Unknown mode: $mode"}
     if ($Second -ieq 'verbose') {$verboseRtx=$true}
     elseif ($Second -ieq 'night' -and $mode -eq 'beta') {$night=$true}
     elseif ($Second -ieq 'sun' -and $mode -eq 'beta') {$sun=$true}
