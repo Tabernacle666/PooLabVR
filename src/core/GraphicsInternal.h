@@ -1248,7 +1248,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     const FoliageOmm* FindFoliageOmm(uint32_t mesh) const;
     void PrepareFoliageOmm(const SceneData&);
     struct RuntimeMeshUpload {
-        uint64_t fence{},retireFrame{};
+        uint64_t fence{},retireFrame{},scratchBytes{};
         bool retiring{},retireFencesCaptured{};
         GpuFenceValues retireFences{};
         Commands commands;
@@ -1256,6 +1256,10 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     };
     std::vector<RuntimeMeshPage> runtimeMeshPages;
     std::vector<RuntimeMeshUpload> runtimeMeshUploads;
+    std::vector<size_t> runtimeMeshBatch;
+    bool runtimeMeshBatchOpen{};
+    void BeginRuntimeMeshBatch();
+    void EndRuntimeMeshBatch();
     const RuntimeMeshPage* RuntimePage(uint32_t mesh)const;
     void AllocateRuntimeBlas();
     std::optional<uint32_t> CreateRuntimeMesh(std::span<const Vertex>);

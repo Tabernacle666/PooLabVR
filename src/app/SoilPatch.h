@@ -22,10 +22,18 @@ struct RootMatRecipe {
 };
 // Illustrative wet cover properties. Independent of vehicle/controls.
 inline RootMatRecipe RootRecipe(SoilCover c){
-    if(c==SoilCover::Grass)return {.035,110000.,70000.,4000.,.50,240000.,180.};
-    if(c==SoilCover::Moss)return {.080,45000.,28000.,1800.,.40,100000.,100.};
+    // First creator reception: the former grass response is the moss
+    // reference. Grass has a denser, more resistant root network.
+    if(c==SoilCover::Grass)return {.035,330000.,110000.,6500.,.60,240000.,720.};
+    // Keep the thicker moss mat and its lower puncture pressure; its
+    // pressure/indentation slope and shear law now match the old grass.
+    if(c==SoilCover::Moss)return {.080,110000.*.080/.035,28000.,4000.,.50,240000.,180.};
     return {};
 }
+// Explicit root layers now carry the normal rupture law. Bare mud is
+// cohesive earth, not a second root mat; retain more effective stress
+// during rapid shear instead of treating the bed as nearly liquefied.
+inline constexpr SoilMaterial ReceptionMud{1500.,800.,.55,.48,450000.,90000.,1.,120000.,.13,0.,1600.,.55,.30};
 inline constexpr std::array<SoilCover,10> ReceptionCover{
     SoilCover::Grass,SoilCover::Grass,SoilCover::Moss,SoilCover::Bare,SoilCover::Bare,
     SoilCover::Moss,SoilCover::Bare,SoilCover::Bare,SoilCover::Grass,SoilCover::Grass};
@@ -107,9 +115,13 @@ public:
     // Configure before mutation. The 10 sections are implicit, no dense allocation.
     void ConfigureReceptionCover(bool longX,bool reverse=false){reception_=true;longX_=longX;reverse_=reverse;}
     SoilCover VisibleCover(SoilCellKey k)const{
-        const auto c=Read(k);return c.rooted&&c.overburdenM==0.?c.cover:SoilCover::Bare;
+        const auto c=Read(k);return RootSupports(c)?c.cover:SoilCover::Bare;
     }
-    bool RootSupports(const SoilColumn& c)const{return c.rooted&&c.coverM>0.&&c.overburdenM==0.;}
+    bool RootSupports(const SoilColumn& c)const{
+        // A dusting of loose earth does not erase the continuous root mat.
+        // Its remaining thickness is the current reduced burial scale.
+        return c.rooted&&c.coverM>0.&&c.overburdenM<c.coverM-c.coverCompressionM;
+    }
     SoilMaterial BearingMaterial(const SoilColumn& c,SoilMaterial m)const{
         if(RootSupports(c)){
             const auto r=RootRecipe(c.cover);m.intactBearingPa=m.remouldedBearingPa=r.modulusPa/c.coverM;m.bearingExponent=1.;
@@ -215,14 +227,15 @@ public:
         for (const auto& m : moves) {
             if (m.from == m.to || m.depthM <= 0.) continue;
             auto source = Read(m.from);
-            const double depth = m.depthM * std::min(1., source.thicknessM / requested.at(m.from));
+            const double movable=source.rooted?source.overburdenM:source.thicknessM;
+            const double depth = m.depthM * std::min(1., movable / requested.at(m.from));
             if (depth <= 0.) continue;
             auto& from=changes[m.from];from.outgoing+=depth;
             if(m.bearing)from.bearingOutgoing+=depth;
             auto& dest=changes[m.to];
             // All competing transfers receive the same composition from the
             // complete top-first outgoing slice of the original column.
-            const auto slice=RemoveFrom(source,std::min(source.thicknessM,requested.at(m.from)));
+            const auto slice=RemoveFrom(source,std::min(movable,requested.at(m.from)));
             dest.incomingHistory=MixSoilHistory(dest.incomingHistory,dest.incoming,slice.history,depth);
             dest.incoming+=depth;
         }

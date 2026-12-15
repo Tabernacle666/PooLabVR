@@ -45,11 +45,11 @@ public:
         if(u<=v)return base+(1.-v)*a+(v-u)*VertexHeight({k.x,k.y+1})+u*d;
         return base+(1.-u)*a+(u-v)*VertexHeight({k.x+1,k.y})+v*d;
     }
-    std::set<SoilCellKey> AffectedPages(const std::set<SoilCellKey>& cells) const {
+    std::set<SoilCellKey> AffectedPages(const std::set<SoilCellKey>& cells,int halo=1) const {
         std::set<SoilCellKey> pages;
         // Each column changes four vertices, which influence the surrounding
         // nine squares. Include neighbours across all publication seams.
-        for(const auto k:cells)for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x)
+        for(const auto k:cells)for(int y=-halo;y<=halo;++y)for(int x=-halo;x<=halo;++x)
             pages.insert({FloorDiv(k.x+x,side_),FloorDiv(k.y+y,side_)});
         return pages;
     }

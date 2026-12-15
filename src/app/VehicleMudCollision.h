@@ -106,7 +106,7 @@ public:
             if(Matter::MudDot(n,n)==0.)continue;
             const auto contact=Blend(p,q,hit.fraction)-hit.normal*localRadius;
             const auto velocity=dt>0.?(Coord(contact,curr.world)-Coord(contact,prev.world))*(1./dt):Vec{};
-            out={hit.fraction,n,velocity};found=true;
+            out={hit.fraction,n,velocity,hit.penetration/std::max(prev.radiusScale,curr.radiusScale)};found=true;
         }
         return found;
     }

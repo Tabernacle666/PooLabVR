@@ -3,7 +3,7 @@
 #include <iostream>
 using namespace OASIS::Matter;
 using namespace OASIS::VehicleLab;
-static constexpr SoilMaterial mud{1500.,800.,.55,.48,450000.,90000.,1.,120000.,.13,20000.,1600.,.55,.12};
+static constexpr SoilMaterial mud=ReceptionMud;
 int main(){
     SoilPatch p(.1,100,2.,1000);p.ConfigureReceptionCover(false);
     for(int i=0;i<10;++i)assert(p.VisibleCover({50,100*i+50})==ReceptionCover[i]);
@@ -37,6 +37,16 @@ int main(){
     const auto after=p.EditedOrganicVolumeDelta();assert(std::abs(after[0])+std::abs(after[1])<1e-12);
     assert(std::abs(p.EditedVolumeDelta())<1e-12);
     // Cover compression changes physical surface, without removing reference mass.
-    assert(p.SurfaceDelta(wideKey)<-.01&&p.SurfaceDelta(wideKey)>-.06);
+    assert(std::abs(p.SurfaceDelta(wideKey)+wide.sinkageM)<1e-6);
+    // A dusting of displaced earth must not destroy the original root
+    // network. An ordinary material transfer can take only loose soil.
+    const SoilCellKey dust{10,10};const double cover=p.Read(dust).coverM;
+    p.Deposit(dust,{.0001,{}});
+    assert(p.VisibleCover(dust)==SoilCover::Grass);
+    p.Transfer({{dust,{10,350},.02}});
+    assert(p.Read(dust).rooted&&p.Read(dust).coverM==cover);
+    assert(std::abs(p.Read(dust).overburdenM)<1e-12);
+    const auto grassRest=SolveSoilBearing(p.BearingMaterial(p.Read(dust),mud),{},913.,.3175,.26,.20);
+    assert(grassRest.sinkageM<wide.sinkageM);
     std::cout<<"grass detached, moss and grass reference volume conserved; moss surface delta="<<p.SurfaceDelta(wideKey)<<'\n';
 }

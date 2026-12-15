@@ -3,7 +3,7 @@
 #include <iostream>
 using namespace OASIS::Matter;
 using namespace OASIS::VehicleLab;
-static constexpr SoilMaterial mud{1500.,800.,.55,.48,450000.,90000.,1.,120000.,.13,20000.,1600.,.55,.12};
+static constexpr SoilMaterial mud=ReceptionMud;
 static void Balance(const SoilPatch& p,const SoilMobility& mobility){
     auto organic=p.EditedOrganicVolumeDelta();
     for(const auto& c:mobility.Parcels()){

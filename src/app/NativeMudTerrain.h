@@ -22,7 +22,7 @@ class NativeMudTerrain {
     static constexpr double Cell=.1, PageM=Cells*Cell;
     static constexpr int Grid=Cells+1;
     // Illustrative wet organic soil; physical calibration remains open.
-    static constexpr Matter::SoilMaterial Recipe{1500.,800.,.55,.48,450000.,90000.,1.,120000.,.13,20000.,1600.,.55,.12};
+    static constexpr Matter::SoilMaterial Recipe=Matter::ReceptionMud;
     int xPages_,zPages_;
     Matter::SoilPatch patch_;
     Matter::SoilSurface surface_{patch_,Cells};
@@ -40,12 +40,14 @@ class NativeMudTerrain {
         uint64_t route{};
         WorldObject object{};
         std::vector<float> published;
+        std::vector<uint8_t> cover;
     };
     struct Pending {
         Key key;
         uint32_t mesh;
         float radius;
         std::vector<float> heights;
+        std::vector<uint8_t> cover;
     };
     std::map<Key,Page> pages_;
     std::set<Key> dirty_,outside_;
@@ -87,6 +89,9 @@ class NativeMudTerrain {
         for(const auto& p:mobility_.Parcels()){
             alive.insert(p.id);
             WorldObject o{};o.mesh=clodMesh_;o.material=mudMaterial_;o.boundRadius=1.f;
+            // Moving clods belong to the existing dynamic shadow/ray path.
+            // Do not invalidate static shadow/probe caches on every motion.
+            o.flags=DynamicObject;o.tileLayer=74;
             if(p.history.grassFraction+p.history.mossFraction>.5)
                 o.material=organicClodMaterials_[p.history.mossFraction>p.history.grassFraction?1:0];
             o.current.p={float(x_+p.p.x),float(y_+p.height),float(z_+p.p.y)};
@@ -171,14 +176,23 @@ class NativeMudTerrain {
     }
     bool Core(Key k)const{return k.x>=0&&k.y>=0&&k.x<xPages_&&k.y<zPages_;}
     static size_t Index(int x,int z){return size_t(z)*Grid+size_t(x);}
+    static size_t HeightIndex(int x,int z){return size_t(z+1)*(Grid+2)+size_t(x+1);}
     Key PageAt(double x,double z)const{
         return {int64_t(std::floor((x-x_)/PageM)),int64_t(std::floor((z-z_)/PageM))};
     }
     std::vector<float> Snapshot(Key k)const{
-        std::vector<float> h(Grid*Grid);
-        for(int z=0;z<Grid;++z)for(int x=0;x<Grid;++x)
-            h[Index(x,z)]=float(surface_.GridHeight({k.x*Cells+x,k.y*Cells+z}));
+        // Include the one-vertex normal halo, so the comparison describes
+        // the entire rendered payload including normals at page seams.
+        std::vector<float> h((Grid+2)*(Grid+2));
+        for(int z=-1;z<=Grid;++z)for(int x=-1;x<=Grid;++x)
+            h[HeightIndex(x,z)]=float(surface_.GridHeight({k.x*Cells+x,k.y*Cells+z}));
         return h;
+    }
+    std::vector<uint8_t> CoverSnapshot(Key k)const{
+        std::vector<uint8_t> cover;cover.reserve(Cells*Cells);
+        for(int z=0;z<Cells;++z)for(int x=0;x<Cells;++x)
+            cover.push_back(uint8_t(SurfaceKind({k.x*Cells+x,k.y*Cells+z})));
+        return cover;
     }
     static float Sample(const std::vector<float>& h,double x,double z){
         if(h.empty())return 0.f;
@@ -186,21 +200,21 @@ class NativeMudTerrain {
         z=std::clamp(z/Cell,0.,double(Cells));
         const int ix=std::min(Cells-1,int(x)),iz=std::min(Cells-1,int(z));
         const double u=x-ix,v=z-iz;
-        const double a=h[Index(ix,iz)],d=h[Index(ix+1,iz+1)];
-        if(u<=v)return float((1.-v)*a+(v-u)*h[Index(ix,iz+1)]+u*d);
-        return float((1.-u)*a+(u-v)*h[Index(ix+1,iz)]+v*d);
+        const double a=h[HeightIndex(ix,iz)],d=h[HeightIndex(ix+1,iz+1)];
+        if(u<=v)return float((1.-v)*a+(v-u)*h[HeightIndex(ix,iz+1)]+u*d);
+        return float((1.-u)*a+(u-v)*h[HeightIndex(ix+1,iz)]+v*d);
     }
-    std::vector<Vertex> Geometry(Key k,const std::vector<float>& h,float& radius)const{
+    std::vector<Vertex> Geometry(Key k,const std::vector<float>& h,const std::vector<uint8_t>& cover,float& radius)const{
         std::vector<Vertex> vertices;vertices.reserve(6u*Cells*Cells);
         radius=0.f;
         std::vector<Vertex> grid;grid.reserve(Grid*Grid);
         const auto vertex=[&](int x,int z){
             const Key v{k.x*Cells+x,k.y*Cells+z};
-            const float height=h[Index(x,z)];
+            const float height=h[HeightIndex(x,z)];
             // Centred differences use the same neighbouring soil lattice,
             // including across the page border.
-            const float dx=float((surface_.GridHeight({v.x+1,v.y})-surface_.GridHeight({v.x-1,v.y}))/(2.*Cell));
-            const float dz=float((surface_.GridHeight({v.x,v.y+1})-surface_.GridHeight({v.x,v.y-1}))/(2.*Cell));
+            const float dx=float((h[HeightIndex(x+1,z)]-h[HeightIndex(x-1,z)])/(2.*Cell));
+            const float dz=float((h[HeightIndex(x,z+1)]-h[HeightIndex(x,z-1)])/(2.*Cell));
             const float inv=1.f/std::sqrt(1.f+dx*dx+dz*dz);
             const float px=float(x*Cell),pz=float(z*Cell);
             radius=std::max(radius,std::sqrt(px*px+pz*pz+height*height));
@@ -211,7 +225,7 @@ class NativeMudTerrain {
         for(int z=0;z<Cells;++z)for(int x=0;x<Cells;++x){
             auto a=grid[Index(x,z)],b=grid[Index(x+1,z)];
             auto c=grid[Index(x,z+1)],d=grid[Index(x+1,z+1)];
-            const unsigned kind=SurfaceKind({k.x*Cells+x,k.y*Cells+z});
+            const unsigned kind=cover[size_t(z)*Cells+x];
             const auto uv=[&](int i,int j){return AtlasUv(kind,float(i)/Cells,float(j)/Cells);};
             a.uv=uv(x,z);b.uv=uv(x+1,z);c.uv=uv(x,z+1);d.uv=uv(x+1,z+1);
             vertices.insert(vertices.end(),{a,c,d,a,d,b});
@@ -283,7 +297,7 @@ public:
         }
         InstallClods(scene);
         const auto ids=world.CreateBatch(objects);
-        for(size_t i=0;i<ids.size();++i)pages_.emplace(keys[i],Page{ids[i],objects[i],{}});
+        for(size_t i=0;i<ids.size();++i)pages_.emplace(keys[i],Page{ids[i],objects[i],Snapshot(keys[i]),CoverSnapshot(keys[i])});
         char line[220];std::snprintf(line,sizeof(line),
             "capacites_mud size_m=10x100 cover=GGMBBMBBGG origin=%.3f,%.3f,%.3f pages=%u matter_columns=%zu\r\n",
             x_,y_,z_,GeometryPages,patch_.Edits().size());DiagnosticLine(line);
@@ -291,9 +305,19 @@ public:
 
     void Tick(Graphics& graphics,WorldRegistry& world,double dt){
         if(pages_.empty())return;
+        const auto t0=GetTickCount64();
         mobility_.Step(dt);
+        const auto t1=GetTickCount64();
         PublishClods(world);
-        for(const auto k:surface_.AffectedPages(patch_.TakeSurfaceChanges())){
+        const auto t2=GetTickCount64();
+        const auto reportSlow=[&]{
+            const auto t3=GetTickCount64();
+            if(t3-t0>=20){char line[224];std::snprintf(line,sizeof(line),
+                "capacites_mud_slow mobility_ms=%llu clods_ms=%llu publish_ms=%llu parcels=%zu pending=%zu dirty=%zu active=%zu\r\n",
+                static_cast<unsigned long long>(t1-t0),static_cast<unsigned long long>(t2-t1),
+                static_cast<unsigned long long>(t3-t2),mobility_.Parcels().size(),pending_.size(),dirty_.size(),mobility_.ActiveCells());DiagnosticLine(line);}
+        };
+        for(const auto k:surface_.AffectedPages(patch_.TakeSurfaceChanges(),2)){
             if(pages_.contains(k))dirty_.insert(k);
             else outside_.insert(k);
         }
@@ -305,7 +329,7 @@ public:
         if(!pending_.empty()){
             bool ready=true;
             for(const auto& p:pending_)if(!graphics.RuntimeMeshReady(p.mesh))ready=false;
-            if(!ready)return;
+            if(!ready){reportSlow();return;}
             std::vector<WorldRegistry::Change> changes;changes.reserve(pending_.size());
             std::vector<uint32_t> retired;
             for(const auto& p:pending_){
@@ -318,25 +342,32 @@ public:
             world.ApplyBatch(changes,{},{});
             for(size_t i=0;i<pending_.size();++i){
                 auto& p=pending_[i];auto& page=pages_.at(p.key);
-                page.object=changes[i].object;page.published=std::move(p.heights);
+                page.object=changes[i].object;page.published=std::move(p.heights);page.cover=std::move(p.cover);
             }
             for(auto mesh:retired)graphics.ReleaseRuntimeMesh(mesh);
             pending_.clear();
         }
         // Do not discard edits when pages are busy. The queue coalesces
         // multiple mutations of the same page; no artificial per-frame quota.
+        graphics.BeginRuntimeMeshBatch();
         for(auto it=dirty_.begin();it!=dirty_.end();){
-            const auto k=*it;auto h=Snapshot(k);float radius=0.f;
-            auto vertices=Geometry(k,h,radius);
+            const auto k=*it;auto h=Snapshot(k);auto cover=CoverSnapshot(k);
+            const auto& page=pages_.at(k);
+            // The physical solver keeps every edit in double precision.
+            // Do not allocate a new BLAS for an identical native payload.
+            if(h==page.published&&cover==page.cover){it=dirty_.erase(it);continue;}
+            float radius=0.f;auto vertices=Geometry(k,h,cover,radius);
             const auto mesh=graphics.CreateRuntimeMesh(vertices);
             if(!mesh){
                 if(!reportedPressure_){DiagnosticLine("capacites_mud runtime mesh admission pending\r\n");reportedPressure_=true;}
                 break;
             }
             reportedPressure_=false;
-            pending_.push_back({k,*mesh,radius,std::move(h)});
+            pending_.push_back({k,*mesh,radius,std::move(h),std::move(cover)});
             it=dirty_.erase(it);
         }
+        graphics.EndRuntimeMeshBatch();
+        reportSlow();
     }
 };
 

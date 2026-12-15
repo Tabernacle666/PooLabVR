@@ -236,16 +236,32 @@ public:
                     // remain estimates; the parcel retains all its volume.
                     constexpr double restitution=.12,tangentRetention=.65;
                     const auto after=vn<0.?hit.surfaceVelocity+(relative-hit.normal*vn)*tangentRetention-hit.normal*(restitution*vn):before;
-                    const auto pos=at+hit.normal*1.e-6;
+                    const auto pos=at+hit.normal*(hit.penetration+1.e-6);
                     p.p={pos.x,pos.z};p.height=pos.y;p.velocity={after.x,after.z};p.vertical=after.y;
                     ++impactCount_;
-                    elapsed+=std::max(t,std::min(step,1.e-5));
+                    // Resolve a resting normal constraint over the remainder
+                    // of this ballistic substep, instead of millions of
+                    // epsilon-time impacts while a clod sits on a fender.
+                    // The tangent remains free; no particle is discarded.
+                    const double restTime=step-t;
+                    const double rebound=MudDot(after-hit.surfaceVelocity,hit.normal);
+                    const double normalGravity=std::max(0.,gravity_*hit.normal.y);
+                    const bool resting=t<=1.e-5&&rebound>=0.&&rebound<=normalGravity*restTime;
+                    if(resting){
+                        const auto tangent=after-hit.normal*rebound;
+                        const MudVec gravity{0.,-gravity_,0.};
+                        const auto acceleration=gravity-hit.normal*MudDot(gravity,hit.normal);
+                        const auto end=pos+tangent*restTime+acceleration*(.5*restTime*restTime);
+                        const auto velocity=tangent+acceleration*restTime;
+                        p.p={end.x,end.z};p.height=end.y;p.velocity={velocity.x,velocity.z};p.vertical=velocity.y;
+                        elapsed+=step;
+                    }else elapsed+=std::max(t,std::min(step,1.e-5));
                     // Cohesion times the material's remoulding length is
                     // an energy-per-area estimate, not a measured toughness.
                     const double intact=std::exp(-p.history.plasticTravelM/material_.remouldingLengthM);
                     const double cohesion=std::lerp(material_.residualCohesionPa,material_.peakCohesionPa,intact);
                     const auto fracture=FractureMud(p.volumeM3,density_,cohesion*material_.remouldingLengthM,-vn,restitution);
-                    if(fracture.split){
+                    if(fracture.split&&!resting){
                         p.volumeM3*=.5;
                         auto child=p;child.id=nextId_++;
                         auto side=MudUnit(MudCross(hit.normal,relative-hit.normal*vn));

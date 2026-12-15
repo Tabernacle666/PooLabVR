@@ -452,20 +452,22 @@ void DiagnosticLine(const char*) noexcept;
             D3D12_RAYTRACING_GEOMETRY_DESC g{};
             g.Type=D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;
             g.Flags=D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
-            g.Triangles.VertexBuffer.StartAddress=vertices->GetGPUVirtualAddress();
+            // Runtime pages contain sequential triangle-soup vertices. DXR
+            // must not describe the entire continental vertex buffer for
+            // every tiny edit. Raster indices remain global and unchanged.
+            g.Triangles.VertexBuffer.StartAddress=vertices->GetGPUVirtualAddress()+UINT64(range.firstVertex)*sizeof(Vertex);
             g.Triangles.VertexBuffer.StrideInBytes=sizeof(Vertex);
-            g.Triangles.VertexCount=uint32_t(meshes.vertices.size());
+            g.Triangles.VertexCount=page.triangleCapacity*3u;
             g.Triangles.VertexFormat=DXGI_FORMAT_R32G32B32_FLOAT;
-            g.Triangles.IndexBuffer=indices->GetGPUVirtualAddress()+UINT64(range.firstIndex)*sizeof(uint32_t);
-            g.Triangles.IndexCount=page.triangleCapacity*3u;
-            g.Triangles.IndexFormat=DXGI_FORMAT_R32_UINT;
+            g.Triangles.IndexFormat=DXGI_FORMAT_UNKNOWN;
             D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS in{};
             in.Type=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
             in.Flags=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
             in.NumDescs=1;in.DescsLayout=D3D12_ELEMENTS_LAYOUT_ARRAY;in.pGeometryDescs=&g;
             D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
             device->GetRaytracingAccelerationStructurePrebuildInfo(&in,&info);
-            if(!info.ResultDataMaxSizeInBytes)Fail("runtime BLAS capacity");
+            if(!info.ResultDataMaxSizeInBytes||!info.ScratchDataSizeInBytes)Fail("runtime BLAS capacity");
+            runtimeMeshUploads[page.mesh-runtimeMeshPages.front().mesh].scratchBytes=info.ScratchDataSizeInBytes;
             blas[page.mesh]=Temporary(Buffer(info.ResultDataMaxSizeInBytes,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
                 D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
         }
@@ -735,7 +737,7 @@ void DiagnosticLine(const char*) noexcept;
         for(uint32_t i=0;i<blas.size();++i){
             if(RuntimePage(i)||FindFoliageOmm(i))resetResource(blas[i]);else releaseCached(blas[i]);
         }
-        runtimeMeshUploads.clear();runtimeMeshPages.clear();
+        runtimeMeshBatch.clear();runtimeMeshBatchOpen=false;runtimeMeshUploads.clear();runtimeMeshPages.clear();
         blas.clear();foliageOmms.clear();dynamicMeshes.clear();meshDynamicIndex.clear();meshes={};animation=SceneAnimation{};visualFrame={};contributions={};
         release(roomProbesSRV);release(roomProbesUAV);
         resetResource(roomProbes);
@@ -1205,7 +1207,13 @@ void Graphics::Impl::CollectRuntimeMeshes(){
         if(!upload.retireFencesCaptured){
             upload.retireFences=SubmittedFences();upload.retireFencesCaptured=true;
         }
-        if(GpuFencesComplete(upload.retireFences,completed))upload=RuntimeMeshUpload{};
+        if(GpuFencesComplete(upload.retireFences,completed)){
+            // Retain the command allocator, staging and scratch belonging
+            // to this free page. Repeated soil edits do not create D3D heaps.
+            upload.fence=upload.retireFrame=0;
+            upload.retiring=upload.retireFencesCaptured=false;
+            upload.retireFences={};
+        }
     }
 }
 void Graphics::Impl::ReleaseRuntimeMesh(uint32_t mesh){
@@ -1216,11 +1224,13 @@ void Graphics::Impl::ReleaseRuntimeMesh(uint32_t mesh){
 }
 std::optional<uint32_t> Graphics::Impl::CreateRuntimeMesh(std::span<const Vertex> input){
     if(!sceneLoaded||input.empty()||input.size()%3u)return {};
-    CollectRuntimeMeshes();
+    if(!runtimeMeshBatchOpen)CollectRuntimeMeshes();
     for(const auto& v:input)if(!std::isfinite(v.position.x)||!std::isfinite(v.position.y)||!std::isfinite(v.position.z))return {};
-    size_t slot=0;
-    for(;slot<runtimeMeshPages.size();++slot)
-        if(!runtimeMeshUploads[slot].fence&&input.size()/3u<=runtimeMeshPages[slot].triangleCapacity)break;
+    size_t slot=runtimeMeshPages.size();
+    for(size_t i=0;i<runtimeMeshPages.size();++i){
+        if(runtimeMeshUploads[i].fence||input.size()/3u>runtimeMeshPages[i].triangleCapacity)continue;
+        if(slot==runtimeMeshPages.size()||runtimeMeshPages[i].triangleCapacity<runtimeMeshPages[slot].triangleCapacity)slot=i;
+    }
     if(slot==runtimeMeshPages.size())return {};
     const auto& page=runtimeMeshPages[slot];
     const auto reserved=meshes.ranges[page.mesh];
@@ -1237,19 +1247,17 @@ std::optional<uint32_t> Graphics::Impl::CreateRuntimeMesh(std::span<const Vertex
     auto& upload=runtimeMeshUploads[slot];
     D3D12_RAYTRACING_GEOMETRY_DESC g{};
     g.Type=D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;g.Flags=D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
-    g.Triangles.VertexBuffer.StartAddress=vertices->GetGPUVirtualAddress();
+    g.Triangles.VertexBuffer.StartAddress=vertices->GetGPUVirtualAddress()+UINT64(r.firstVertex)*sizeof(Vertex);
     g.Triangles.VertexBuffer.StrideInBytes=sizeof(Vertex);
-    g.Triangles.VertexCount=uint32_t(meshes.vertices.size());g.Triangles.VertexFormat=DXGI_FORMAT_R32G32B32_FLOAT;
-    g.Triangles.IndexBuffer=indices->GetGPUVirtualAddress()+UINT64(r.firstIndex)*sizeof(uint32_t);
-    g.Triangles.IndexCount=r.indexCount;g.Triangles.IndexFormat=DXGI_FORMAT_R32_UINT;
+    g.Triangles.VertexCount=r.vertexCount;g.Triangles.VertexFormat=DXGI_FORMAT_R32G32B32_FLOAT;
+    g.Triangles.IndexFormat=DXGI_FORMAT_UNKNOWN;
     D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS in{};
     in.Type=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
     in.Flags=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
     in.NumDescs=1;in.DescsLayout=D3D12_ELEMENTS_LAYOUT_ARRAY;in.pGeometryDescs=&g;
-    D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
-    device->GetRaytracingAccelerationStructurePrebuildInfo(&in,&info);
-    if(!info.ScratchDataSizeInBytes||info.ResultDataMaxSizeInBytes>blas[page.mesh]->GetDesc().Width)return {};
-    upload.scratch=Temporary(Buffer(info.ScratchDataSizeInBytes,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
+    // Maximum-size prebuild and destination were reserved at configuration.
+    // Reuse scratch after the page has passed its retirement fences.
+    if(!upload.scratch)upload.scratch=Temporary(Buffer(upload.scratchBytes,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
         D3D12_RESOURCE_STATE_UNORDERED_ACCESS,false);
     if(!upload.scratch)return {};
     struct Copy {ID3D12Resource* dst;UINT64 offset,bytes;const void* data;};
@@ -1261,10 +1269,11 @@ std::optional<uint32_t> Graphics::Impl::CreateRuntimeMesh(std::span<const Vertex
         {triangles.Get(),UINT64(page.firstTriangle)*sizeof(std::array<uint32_t,3>),local.triangles.size()*sizeof(std::array<uint32_t,3>),local.triangles.data()},
         {ranges.Get(),UINT64(page.mesh)*sizeof(MeshRange),sizeof(MeshRange),&r}};
     UINT64 bytes=0;for(const auto& c:copies)bytes+=c.bytes;
-    upload.staging=Host(bytes,D3D12_HEAP_TYPE_UPLOAD);
+    if(!upload.staging||upload.staging->GetDesc().Width<bytes)upload.staging=Host(bytes,D3D12_HEAP_TYPE_UPLOAD);
     void* mapped=nullptr;D3D12_RANGE empty{0,0};
     Hr(upload.staging->Map(0,&empty,&mapped),"runtime mesh staging");
-    CommandsInit(upload.commands,D3D12_COMMAND_LIST_TYPE_DIRECT);upload.commands.Reset();
+    if(!upload.commands.list)CommandsInit(upload.commands,D3D12_COMMAND_LIST_TYPE_DIRECT);
+    upload.commands.Reset();
     auto* list=upload.commands.list.Get();UINT64 at=0;
     for(const auto& c:copies){
         std::memcpy(static_cast<std::byte*>(mapped)+at,c.data,size_t(c.bytes));
@@ -1287,11 +1296,17 @@ std::optional<uint32_t> Graphics::Impl::CreateRuntimeMesh(std::span<const Vertex
              D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ);
     // GPU dependencies, not a CPU WaitIdle. New frames may continue once
     // this small upload is ordered ahead of their shared-buffer readers.
-    if(compute.serial)direct.Wait(compute,compute.serial);
-    if(copy.serial)direct.Wait(copy,copy.serial);
-    upload.commands.Submit(direct);upload.fence=direct.Signal();
-    compute.Wait(direct,upload.fence);copy.Wait(direct,upload.fence);
-    residency.Submitted(direct.serial);
+    if(runtimeMeshBatchOpen){
+        upload.commands.Close();
+        upload.fence=UINT64_MAX; // reserved, not yet submitted
+        runtimeMeshBatch.push_back(slot);
+    }else{
+        if(compute.serial)direct.Wait(compute,compute.serial);
+        if(copy.serial)direct.Wait(copy,copy.serial);
+        upload.commands.Submit(direct);upload.fence=direct.Signal();
+        compute.Wait(direct,upload.fence);copy.Wait(direct,upload.fence);
+        residency.Submitted(direct.serial);
+    }
     std::copy(local.vertices.begin(),local.vertices.end(),meshes.vertices.begin()+r.firstVertex);
     std::copy(local.indices.begin(),local.indices.end(),meshes.indices.begin()+r.firstIndex);
     std::copy(local.meshlets.begin(),local.meshlets.end(),meshes.meshlets.begin()+r.firstMeshlet);
@@ -1300,13 +1315,34 @@ std::optional<uint32_t> Graphics::Impl::CreateRuntimeMesh(std::span<const Vertex
     meshes.ranges[page.mesh]=r;
     return page.mesh;
 }
+void Graphics::Impl::BeginRuntimeMeshBatch(){
+    if(runtimeMeshBatchOpen)Fail("nested runtime mesh batch");
+    CollectRuntimeMeshes();
+    runtimeMeshBatchOpen=true;
+}
+void Graphics::Impl::EndRuntimeMeshBatch(){
+    if(!runtimeMeshBatchOpen)Fail("runtime mesh batch not open");
+    runtimeMeshBatchOpen=false;
+    if(runtimeMeshBatch.empty())return;
+    std::vector<ID3D12CommandList*> lists;lists.reserve(runtimeMeshBatch.size());
+    for(auto slot:runtimeMeshBatch)lists.push_back(runtimeMeshUploads[slot].commands.list.Get());
+    if(compute.serial)direct.Wait(compute,compute.serial);
+    if(copy.serial)direct.Wait(copy,copy.serial);
+    direct.queue->ExecuteCommandLists(UINT(lists.size()),lists.data());
+    const auto fence=direct.Signal();
+    for(auto slot:runtimeMeshBatch)runtimeMeshUploads[slot].fence=fence;
+    compute.Wait(direct,fence);copy.Wait(direct,fence);
+    residency.Submitted(direct.serial);
+    runtimeMeshBatch.clear();
+}
 bool Graphics::Impl::RuntimeMeshReady(uint32_t mesh){
     const auto* page=RuntimePage(mesh);if(!page)return false;
     auto& upload=runtimeMeshUploads[mesh-runtimeMeshPages.front().mesh];
     if(!upload.fence||upload.retiring||direct.fence->GetCompletedValue()<upload.fence)return false;
-    upload.staging.Reset();upload.scratch.Reset();upload.commands={};
     return true;
 }
+void Graphics::BeginRuntimeMeshBatch(){impl_->BeginRuntimeMeshBatch();}
+void Graphics::EndRuntimeMeshBatch(){impl_->EndRuntimeMeshBatch();}
 std::optional<uint32_t> Graphics::CreateRuntimeMesh(std::span<const Vertex> v){return impl_->CreateRuntimeMesh(v);}
 bool Graphics::RuntimeMeshReady(uint32_t mesh){return impl_->RuntimeMeshReady(mesh);}
 void Graphics::ReleaseRuntimeMesh(uint32_t mesh){impl_->ReleaseRuntimeMesh(mesh);}

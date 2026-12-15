@@ -51,6 +51,8 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
         if(previous!=wheel.contacts.end())state=previous->second;
         const double load=pressure*area;
         const auto response=patch.Contact(material,key,state,load,area,slip,dt);
+        const auto after=patch.Read(key);
+        const double movable=after.rooted?after.overburdenM:after.thicknessM;
         result.mudLoadN+=load;
         result.forceN.x+=response.wheelForceN.x;
         result.forceN.y+=response.wheelForceN.y;
@@ -62,7 +64,7 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
         const double indentation=soil.bearingSetM;
         const double remaining=std::max(0.,response.sinkageM-indentation);
         const double rate=std::sqrt(9.81*remaining);
-        const double depth=std::min({remaining,rate*dt,soil.thicknessM})*std::min(1.,area/(cellM*cellM));
+        const double depth=std::min({remaining,rate*dt,movable})*std::min(1.,area/(cellM*cellM));
         if(depth>0.){
             const Tangent2 source{(double(key.x)+.5)*cellM,(double(key.y)+.5)*cellM};
             const double across=(source.x-center.x)*side.x+(source.y-center.y)*side.y;
@@ -102,7 +104,7 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
             +widthM*std::abs(dir.x*forward.x+dir.y*forward.y);
         const double volume=response.plasticSlipM*std::min(response.sinkageM,
             std::max(0.,mobilizedDepthM))*transverseWidth*area/(lengthM*widthM);
-        const double shearDepth=std::min(soil.thicknessM,volume/(cellM*cellM));
+        const double shearDepth=std::min(movable,volume/(cellM*cellM));
         if(dest!=key && shearDepth>0.){
             moves.push_back({key,dest,shearDepth});
             result.plasticVolumeM3+=shearDepth*cellM*cellM;

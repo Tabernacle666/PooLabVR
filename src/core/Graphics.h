@@ -316,6 +316,8 @@ public:
     bool SceneLoaded()const;
     // Submit an immutable triangle-soup mesh into a free local page. Publish
     // WorldRegistry routes only after RuntimeMeshReady. No scene replacement.
+    void BeginRuntimeMeshBatch();
+    void EndRuntimeMeshBatch();
     std::optional<uint32_t> CreateRuntimeMesh(std::span<const Vertex> triangles);
     bool RuntimeMeshReady(uint32_t mesh);
     // The caller must first retire every live route using this page.

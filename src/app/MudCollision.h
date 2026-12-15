@@ -20,7 +20,7 @@ inline MudVec MudCross(MudVec a,MudVec b){return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.
 inline double MudLength(MudVec a){return std::sqrt(MudDot(a,a));}
 inline MudVec MudUnit(MudVec a){const double l=MudLength(a);return l>0.?a*(1./l):MudVec{};}
 struct MudTriangle {MudVec a,b,c;};
-struct MudHit {double fraction{1.};MudVec normal{};};
+struct MudHit {double fraction{1.};MudVec normal{};double penetration{};};
 // Earliest entering contact of a sphere moving on a line with a triangle.
 // The Minkowski sum comprises two offset faces, edge cylinders and vertices.
 inline bool SweepMudTriangle(MudVec p,MudVec q,double r,const MudTriangle& t,MudHit& hit){
@@ -28,9 +28,9 @@ inline bool SweepMudTriangle(MudVec p,MudVec q,double r,const MudTriangle& t,Mud
     const auto n=MudUnit(MudCross(ab,ac));
     if(MudDot(n,n)==0.)return false;
     bool found=false;
-    const auto accept=[&](double time,MudVec normal){
+    const auto accept=[&](double time,MudVec normal,double penetration=0.){
         if(time<0.||time>hit.fraction||time>1.||MudDot(v,normal)>=-1.e-12)return;
-        hit={time,normal};found=true;
+        hit={time,normal,penetration};found=true;
     };
     for(double side:{-1.,1.}){
         const MudVec normal=n*side;const double vn=MudDot(v,normal);
@@ -46,7 +46,7 @@ inline bool SweepMudTriangle(MudVec p,MudVec q,double r,const MudTriangle& t,Mud
         const double d20=MudDot(ap,ab),d21=MudDot(ap,ac),den=d00*d11-d01*d01;
         if(den<=0.)continue;
         const double u=(d11*d20-d01*d21)/den,w=(d00*d21-d01*d20)/den;
-        if(u>=-1.e-10&&w>=-1.e-10&&u+w<=1.+1.e-10)accept(time,normal);
+        if(u>=-1.e-10&&w>=-1.e-10&&u+w<=1.+1.e-10)accept(time,normal,time==0.?std::max(0.,r-dist):0.);
     }
     // Earliest intersection with a cylinder (edge) or sphere (vertex).
     const auto radialTime=[&](MudVec m,MudVec d){
@@ -65,10 +65,10 @@ inline bool SweepMudTriangle(MudVec p,MudVec q,double r,const MudTriangle& t,Mud
             const auto mr=m-e*md,vr=v-e*vd;
             const double time=radialTime(mr,vr);
             if(time<=hit.fraction&&md+vd*time>=0.&&md+vd*time<=1.)
-                accept(time,MudUnit(mr+vr*time));
+                accept(time,MudUnit(mr+vr*time),time==0.?std::max(0.,r-MudLength(mr)):0.);
         }
         const double time=radialTime(m,v);
-        if(time<=hit.fraction)accept(time,MudUnit(m+v*time));
+        if(time<=hit.fraction)accept(time,MudUnit(m+v*time),time==0.?std::max(0.,r-MudLength(m)):0.);
     }
     return found;
 }
@@ -124,6 +124,6 @@ public:
 };
 // World-relative impact result. Collider velocity is measured at the actual
 // point struck, so the impulse is relative to the moving vehicle surface.
-struct MudImpact {double fraction{1.};MudVec normal{},surfaceVelocity{};};
+struct MudImpact {double fraction{1.};MudVec normal{},surfaceVelocity{};double penetration{};};
 using MudImpactQuery=bool(*)(const void*,MudVec,MudVec,double,double,double,double,MudImpact&);
 } // namespace OASIS::Matter
