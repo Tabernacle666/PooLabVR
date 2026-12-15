@@ -40,10 +40,10 @@ function Read-AuthoredFace([int]$Index) {
     $view = $doc.bufferViews[$image.bufferView]
     $bytes = New-Object byte[] ([int]$view.byteLength)
     [Array]::Copy($glb,$binStart+[int]$view.byteOffset,$bytes,0,$bytes.Length)
-    $stream = New-Object IO.MemoryStream(,$bytes)
+    $stream = [System.IO.MemoryStream]::new($bytes)
     try {
         $decoded = [Drawing.Image]::FromStream($stream)
-        try { return (New-Object Drawing.Bitmap($decoded)) }
+        try { return [System.Drawing.Bitmap]::new($decoded) }
         finally { $decoded.Dispose() }
     } finally { $stream.Dispose() }
 }
@@ -53,13 +53,13 @@ $H = $paper.Height
 $scale = $W / 960.0
 $margin = [single](92*$scale)
 $bottom = [single]($H-150*$scale)
-$ink = New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb(44,31,21))
+$ink = [System.Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(44,31,21))
 $family = 'Times New Roman'
 if ([Drawing.FontFamily]::Families.Name -contains 'Garamond') { $family = 'Garamond' }
-$body = New-Object Drawing.Font($family,[single](40*$scale),[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
-$title = New-Object Drawing.Font($family,[single](49*$scale),[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
-$label = New-Object Drawing.Font($family,[single](30*$scale),[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
-$fmt = [Drawing.StringFormat]::GenericTypographic.Clone()
+$body = [System.Drawing.Font]::new($family,[single](40*$scale),[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
+$title = [System.Drawing.Font]::new($family,[single](49*$scale),[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
+$label = [System.Drawing.Font]::new($family,[single](30*$scale),[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
+$fmt = [Drawing.StringFormat]::GenericTypographic
 $fmt.FormatFlags = $fmt.FormatFlags -bor [Drawing.StringFormatFlags]::MeasureTrailingSpaces
 $measure = [Drawing.Graphics]::FromImage($paper)
 $measure.TextRenderingHint = [Drawing.Text.TextRenderingHint]::AntiAliasGridFit
@@ -71,8 +71,8 @@ $folder = Split-Path -Parent $Destination
 $temp = Join-Path $folder ([guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($temp) | Out-Null
 $jpeg = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg' | Select-Object -First 1
-$jpegParams = New-Object Drawing.Imaging.EncoderParameters(1)
-$jpegParams.Param[0] = New-Object Drawing.Imaging.EncoderParameter([Drawing.Imaging.Encoder]::Quality,[long]92)
+$jpegParams = [System.Drawing.Imaging.EncoderParameters]::new(1)
+$jpegParams.Param[0] = [System.Drawing.Imaging.EncoderParameter]::new([Drawing.Imaging.Encoder]::Quality,[long]92)
 
 function Width-Of([string]$Text,[Drawing.Font]$Font) {
     return $measure.MeasureString($Text,$Font,[Drawing.PointF]::Empty,$fmt).Width
@@ -96,7 +96,7 @@ function Wrap-Line([string]$Text,[Drawing.Font]$Font,[single]$MaxWidth) {
 }
 function Draw-Centred($Graphics,[string]$Text,[Drawing.Font]$Font,[single]$Y) {
     $x = [single](($W - (Width-Of $Text $Font))/2)
-    $Graphics.DrawString($Text,$Font,$ink,(New-Object Drawing.PointF($x,$Y)),$fmt)
+    $Graphics.DrawString($Text,$Font,$ink,([System.Drawing.PointF]::new($x,$Y)),$fmt)
 }
 function Save-Face([Drawing.Bitmap]$Bitmap) {
     $name = 'page-{0:000000}.jpg' -f $faces.Count
@@ -121,7 +121,7 @@ try {
         if ($null -ne $section.engraving) {
             $art = Read-AuthoredFace ([int]$section.engraving)
             $g = New-PageGraphics $art
-            $rect = New-Object Drawing.Rectangle(0,[int]($H-160*$scale),$W,[int](160*$scale))
+            $rect = [System.Drawing.Rectangle]::new(0,[int]($H-160*$scale),$W,[int](160*$scale))
             $g.DrawImage($paper,$rect,$rect,[Drawing.GraphicsUnit]::Pixel)
             Finish-Page $art $g
         }
@@ -140,9 +140,9 @@ try {
         $cursor = 0
         $continuation = $false
         while ($cursor -lt $rows.Count) {
-            $bitmap = New-Object Drawing.Bitmap($paper)
+            $bitmap = [System.Drawing.Bitmap]::new($paper)
             $g = New-PageGraphics $bitmap
-            $heading = if ($continuation) { ([string]$section.rubric + ' · SUITE').Trim(' ','·') } else { [string]$section.rubric }
+            $heading = if ($continuation) { ([string]$section.rubric + ' - SUITE').Trim(' ','-') } else { [string]$section.rubric }
             if ($heading) { Draw-Centred $g $heading $label ([single](72*$scale)) }
             $y = [single](126*$scale)
             foreach ($headingLine in @(Wrap-Line ([string]$section.title) $title ([single]($W-2*$margin)))) {
@@ -156,7 +156,7 @@ try {
                 $advance = if ($row.Gap) { [single]($step*.45) } else { $step }
                 if ($y+$advance -gt $bottom) { break }
                 if (!$row.Gap) {
-                    $g.DrawString([string]$row.Text,$body,$ink,(New-Object Drawing.PointF(([single]($margin+$row.Indent)),$y)),$fmt)
+                    $g.DrawString([string]$row.Text,$body,$ink,([System.Drawing.PointF]::new([single]($margin+$row.Indent),$y)),$fmt)
                 }
                 $y += $advance
                 $cursor++
@@ -174,7 +174,7 @@ try {
     $values = @('caliper','grammage','flexibility','tearWork','roughness') | ForEach-Object { ([double]$book.paper.$_).ToString('R',$inv) }
     $header = 'stock:' + ($values -join ' ')
     $manifest = @('OASIS-PRINT-1',$header) + $faces.ToArray()
-    [IO.File]::WriteAllLines((Join-Path $temp 'faces.txt'),[string[]]$manifest,(New-Object Text.UTF8Encoding($false)))
+    [IO.File]::WriteAllLines((Join-Path $temp 'faces.txt'),[string[]]$manifest,([System.Text.UTF8Encoding]::new($false)))
     [IO.Directory]::Move($temp,$Destination)
     Write-Host "[OASIS CULTURE] $($faces.Count) faces composees; police $family"
 } finally {

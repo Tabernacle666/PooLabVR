@@ -4,6 +4,7 @@ using namespace OASIS::Paper;
 int main(){
     const auto catalog=FaceCatalog({"cover","Page 03","Page 01","Page 00","Page 02"});
     assert((catalog==std::vector<unsigned>{3,2,4,1}));
+    assert((FaceCatalog({"Page 00","Page 01","Page 00"})==std::vector<unsigned>{0,1}));
     bool rejected=false;
     try{FaceCatalog({"Page 00","Page 02"});}catch(const std::invalid_argument&){rejected=true;}
     assert(rejected);

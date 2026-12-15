@@ -213,7 +213,7 @@ class BookSession {
         // Detached paper is a single-hand object, not another fracture target.
         for(unsigned h=0;h<2;++h){
             if(occupied[h]||!pinch[h]||pinched_[h]||!hands[h]->tracked||
-               (h==0&&gesture_.held)||gesture_.direction)continue;
+               (h==0&&gesture_.held)||(h==1&&pending_)||gesture_.direction)continue;
             size_t best=fragments_.size();float distance=.055f;
             for(size_t i=0;i<fragments_.size();++i){
                 const auto& f=fragments_[i];if(f.hand>=0)continue;
@@ -296,7 +296,11 @@ class BookSession {
             next.damage.remaining=split.remaining;removed=split.fragment;
             anchor={Width*split.gripU,split.gripY,0.f};
         }
-        f.surface=SourceSurface(removed);
+        if(whole&&existing==damage_.end()){
+            const float h=BookLeaf::HalfHeight;
+            Paper::Add(f.surface,{{{0,-h},{Width,-h},{Width,h}}});
+            Paper::Add(f.surface,{{{0,-h},{Width,h},{0,h}}});
+        }else f.surface=SourceSurface(removed);
         f.metrics=Paper::Measure(f.surface,stock_);
         auto matrix=leaf_.GripTangent(anchor)*Matrix(pose_);
         const auto delta=Sub(HandPoint(hand),TransformPoint(anchor,matrix));
