@@ -4,6 +4,7 @@
 #include "OrganicForest.h"
 #include "Hydrography.h"
 #include "OceanGeography.h"
+#include "WorldPlantBake.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -98,7 +99,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     const bool understory=!scene.forestUnderstory.empty();
     std::array<float,7> coverRadius{};
     if(understory)for(size_t i=0;i<coverRadius.size();++i)coverRadius[i]=scene.forestUnderstory[i].radius;
-    result.prepare=[=,&territory](PlantPage& page,uint32_t base){
+    const auto recipe=[=,&territory](PlantPage& page,uint32_t base){
         page.plants.clear();
         // Include jitter, terrain grading and the entire creation box.
         // A straddling page is always resolved at the individual roots.
@@ -216,6 +217,15 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         if(!std::is_sorted(plants.begin(),plants.end(),[](const Instance& a,const Instance& b){return a.id<b.id;}))
             Fail("Continental biology identity order");
     };
+    // Cache only the deterministic reception world; mutable player deltas,
+    // physical instance handles and GPU allocations are deliberately absent.
+    auto bake=FirstPlanetReception?WorldPlantBake::Open(stock,territory,sites->clearances,
+        radius,coverRadius,understory,atmosphere):nullptr;
+    if(PlanetBakeOnly&&!bake)Fail("World bake directory unavailable");
+    result.prepare=[recipe,bake](PlantPage& page,uint32_t base){
+        if(bake)bake->Prepare(page,base,recipe);
+        else recipe(page,base);
+    };
     result.stock=stock;
     result.residentRadius=FirstPlanetReception?ReceptionResidentRadius:0.;
     std::vector<std::pair<PlantPage*,uint32_t>> requested;
@@ -237,9 +247,11 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         },&run);
         for(const auto& error:failures)if(error)std::rethrow_exception(error);
     };
+    if(bake)bake->Begin(requested.size());
     result.dispatch(uint32_t(requested.size()),[&](uint32_t i){
         result.prepare(*requested[i].first,requested[i].second);
     });
+    if(bake)bake->Finish();
     return result;
 }
 }

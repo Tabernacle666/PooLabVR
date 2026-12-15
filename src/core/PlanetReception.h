@@ -8,6 +8,7 @@ namespace OASIS {
 // Set once by session startup, before any recipe worker is started.
 inline bool FirstPlanetReception=false;
 inline double PlanetBenchmarkKm=0.;
+inline bool PlanetBakeOnly=false;
 inline double ReceptionResidentRadius=1000.;
 enum class ReceptionTrees {Low,Med,High,Max};
 inline ReceptionTrees ReceptionTreeProfile=ReceptionTrees::Low;

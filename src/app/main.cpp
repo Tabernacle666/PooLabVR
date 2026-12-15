@@ -127,7 +127,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
             OASIS::DiagnosticLine(line);
         }
     };
-    const ULONGLONG diagnosticDeadline=(mg2Review||capturePath.empty())?0:GetTickCount64()+((sphereDiagnostic||buildingLoop)?180000:60000);
+    wchar_t bakeOnly[4]{};
+    const bool worldBake=planetBenchmark&&GetEnvironmentVariableW(L"OASIS_PLANET_BAKE_ONLY",bakeOnly,4u)==1u&&bakeOnly[0]==L'1';
+    const ULONGLONG diagnosticDeadline=(worldBake||mg2Review||capturePath.empty())?0:GetTickCount64()+((sphereDiagnostic||buildingLoop)?180000:60000);
     while(!finished.load(std::memory_order_acquire)) {
         MSG message;
         while(PeekMessageW(&message,nullptr,0,0,PM_REMOVE)){

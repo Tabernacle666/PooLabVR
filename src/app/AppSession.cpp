@@ -2366,6 +2366,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const auto spawnPoint=BetaSpawn(*building).p;
         scene.forestPopulation=std::make_shared<Forest::Population>(
             Forest::BuildPopulation(jobs,{spawnPoint.x,spawnPoint.y,spawnPoint.z},scene,*building,atmosphere,std::move(hydro)));
+        if(PlanetBakeOnly){DiagnosticLine("world_bake_result=complete\r\n");return LoopResult::Exit;}
         if(persistForest){
             std::error_code ec;
             const bool exists=std::filesystem::exists(forestSave,ec);
@@ -3743,6 +3744,8 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
     FirstPlanetReception=betaMode;
     PlanetBenchmarkKm=LaunchPlanetBenchmarkKm();
+    wchar_t bakeOnly[4]{};
+    PlanetBakeOnly=PlanetBenchmarkKm>0.&&GetEnvironmentVariableW(L"OASIS_PLANET_BAKE_ONLY",bakeOnly,4u)==1u&&bakeOnly[0]==L'1';
     ReceptionTreeProfile=ReceptionTrees::Low;
     if(PlanetBenchmarkKm>0.){
         wchar_t tree[16]{};
@@ -4035,6 +4038,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         desktop=!desktop;diagnostic.ResetPending();
     }
     jobs.Stop();
+    if(PlanetBakeOnly)return 0;
     if(!orbitProfile.LocalFile().empty()){
         std::error_code error;
         if(!std::filesystem::exists(controlProfile,error)&&!error){
