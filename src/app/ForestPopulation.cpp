@@ -47,8 +47,10 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     // road metric on every face, with no dependency on the observer.
     const auto borderCell=[sites,stock](int x,int z,int face){
         const auto bounds=sites->terrain.Catalogue().Bounds({x,z,face});
-        const WorldPoint local{(bounds.left+bounds.right)*.5,stock.body.center.y+Planet::Radius,
-                               (bounds.front+bounds.back)*.5};
+        const double px=(bounds.left+bounds.right)*.5,pz=(bounds.front+bounds.back)*.5;
+        const double py=stock.body.TangentHeight(px,pz);
+        if(!std::isfinite(py))return false;
+        const WorldPoint local{px,py,pz};
         const auto world=stock.body.center+PlantStock::Global(local-stock.body.center,face);
         const double d=ReceptionGrid::RoadDistance(world,stock.body);
         const double first=ReceptionGrid::RoadHalf+stock.step*.5;
