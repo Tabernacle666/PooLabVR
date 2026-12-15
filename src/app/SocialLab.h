@@ -3,6 +3,7 @@
 #include "GhostWorkers.h"
 #include "AudioClip.h"
 #include "RenderContributions.h"
+#include "SocialEventBus.h"
 #include <xaudio2.h>
 #include <nlohmann/json.hpp>
 #include <atomic>
@@ -145,21 +146,30 @@ class Runtime {
     std::thread worker_;
     using Json=nlohmann::json;
     struct Player {
-        IXAudio2SourceVoice* voice{};std::vector<int16_t> pcm;uint64_t origin{};
+        IXAudio2SourceVoice* voice{};std::vector<int16_t> pcm;uint64_t origin{},observed{};
         ~Player(){if(voice)voice->DestroyVoice();}
         bool Busy()const{if(!voice)return false;XAUDIO2_VOICE_STATE state{};voice->GetState(&state);return state.BuffersQueued!=0;}
         void Play(IXAudio2* engine,std::vector<int16_t> data){
             if(!engine||data.empty()||Busy())return;
             if(!voice){const WAVEFORMATEX fmt{WAVE_FORMAT_PCM,1,24000,48000,2,16,0};if(FAILED(engine->CreateSourceVoice(&voice,&fmt)))return;voice->Start();}
-            XAUDIO2_VOICE_STATE st{};voice->GetState(&st);origin=st.SamplesPlayed;pcm=std::move(data);
+            XAUDIO2_VOICE_STATE st{};voice->GetState(&st);origin=st.SamplesPlayed;observed=0;pcm=std::move(data);
             XAUDIO2_BUFFER b{};b.AudioBytes=UINT32(pcm.size()*2);b.pAudioData=reinterpret_cast<const BYTE*>(pcm.data());b.Flags=XAUDIO2_END_OF_STREAM;
             voice->SubmitSourceBuffer(&b);
         }
-        float Rms()const{
-            if(!Busy())return 0;
-            XAUDIO2_VOICE_STATE st{};voice->GetState(&st);const auto offset=std::min<uint64_t>(st.SamplesPlayed-origin,pcm.size());
-            const auto end=std::min<uint64_t>(offset+1200,pcm.size());if(end==offset)return 0;
-            double sum=0;for(auto i=offset;i<end;++i){const double v=pcm[size_t(i)]/32768.;sum+=v*v;}return float(std::sqrt(sum/double(end-offset)));
+        // One perceptual envelope per second, computed from already-played
+        // samples. Peak short-window RMS preserves a transient without making
+        // every audio sample (or wingbeat) a distinct cognitive observation.
+        float PerceptualEnvelope(){
+            if(!voice||pcm.empty())return 0.f;
+            XAUDIO2_VOICE_STATE st{};voice->GetState(&st);
+            const auto end=std::min<uint64_t>(st.SamplesPlayed>=origin?st.SamplesPlayed-origin:0,pcm.size());
+            float peak=0.f;
+            for(auto i=observed;i<end;){
+                const auto stop=std::min<uint64_t>(i+1200,end);double sum=0;
+                for(auto j=i;j<stop;++j){const double v=pcm[size_t(j)]/32768.;sum+=v*v;}
+                peak=std::max(peak,float(std::sqrt(sum/double(stop-i))));i=stop;
+            }
+            observed=end;return peak;
         }
         void Position(IXAudio2MasteringVoice* master,float x,float z,float lx,float lz,float rx,float rz){
             if(!voice||!master)return;const float dx=x-lx,dz=z-lz,dist=std::hypot(dx,dz);
@@ -188,31 +198,55 @@ class Runtime {
             Player effect,reply;std::mt19937 gen(std::random_device{}());std::uniform_real_distribution<double> gap(8,19);
             using clock=std::chrono::steady_clock;const auto start=clock::now();
             auto seconds=[&]{return std::chrono::duration<double>(clock::now()-start).count();};
-            double nextLamp=6.,nextSound=10.;bool loud=false,thunder=true;unsigned seq=0;
-            std::ofstream event(folder_/"events.jsonl",std::ios::app);
-            auto publish=[&](const char* channel,const char* source,const char* before,const char* after,XMFLOAT3 p,float rms){
-                event<<Json{{"id",++seq},{"time",seconds()},{"channel",channel},{"source",source},{"before",before},{"after",after},{"position",{p.x,p.y,p.z}},{"rms",rms}}.dump()<<'\n';event.flush();
+            double nextLamp=6.,nextSound=10.,nextPerception=0.;
+            bool loud=false,thunder=true;unsigned seq=0;
+            EventBus bus;
+            constexpr uint64_t Andre=1;
+            bus.Subscribe(Andre,Presence.x,Presence.z,uint32_t(Sense::Vision)|uint32_t(Sense::Sound)|uint32_t(Sense::Encounter));
+            std::set<uint64_t> previousNearby;
+            auto deliver=[&](uint64_t recipient,const Json& e){
+                std::ofstream mailbox(folder_/("presence-"+std::to_string(recipient)+".jsonl"),std::ios::app);
+                mailbox<<e.dump()<<'\n';
+            };
+            auto publish=[&](Sense sense,const char* channel,const char* source,const char* before,const char* after,XMFLOAT3 p,std::optional<float> radius,float rms){
+                const auto recipients=bus.Recipients(sense,p.x,p.z,radius);
+                if(recipients.empty())return;
+                const Json e{{"id",++seq},{"time",seconds()},{"channel",channel},{"source",source},{"before",before},{"after",after},{"position",{p.x,p.y,p.z}},{"radius_m",*radius},{"rms",rms}};
+                for(const auto id:recipients)deliver(id,e);
             };
             while(!stop_.load()){
                 const auto now=seconds();const bool focus=focused_.load();
                 if(now>=nextLamp){const bool before=on_.load();on_.store(!before);
-                    publish("vision","lampadaire",before?"allume":"eteint",before?"eteint":"allume",Lamp,0);nextLamp=now+gap(gen);}
+                    publish(Sense::Vision,"vision","lampadaire",before?"allume":"eteint",before?"eteint":"allume",Lamp,22.f,0);nextLamp=now+gap(gen);}
                 if(now>=nextSound&&!effect.Busy()){
                     thunder=(gen()%2)==0;effect.Play(engine,Sound(thunder,gen));nextSound=now+gap(gen);
                 }
-                const auto rms=effect.Rms();const bool active=loud?rms>.008f:rms>.021f;
-                if(active!=loud){const char* source=thunder?"grondement de tonnerre":"bruit de moteur de passage";
-                    publish("son",source,loud?"audible":"silence",active?"audible":"silence",{0,1,-2},rms);loud=active;}
                 const auto lx=x_.load(),lz=z_.load(),rightX=rx_.load(),rightZ=rz_.load();
+                if(now>=nextPerception){
+                    nextPerception=now+1.;
+                    const auto rms=effect.PerceptualEnvelope();const bool active=loud?rms>.008f:rms>.021f;
+                    if(active!=loud){
+                        const char* source=thunder?"grondement de tonnerre":"bruit de moteur de passage";
+                        // Source composition owns the perceptible reach, not the PNJ or player.
+                        publish(Sense::Sound,"son",source,loud?"audible":"silence",active?"audible":"silence",{0,1,-2},thunder?60.f:25.f,rms);loud=active;
+                    }
+                    const auto local=focus?bus.Recipients(Sense::Encounter,lx,lz,6.f):std::vector<uint64_t>{};
+                    const std::set<uint64_t> nearby(local.begin(),local.end());
+                    for(auto id:nearby)if(!previousNearby.contains(id)){
+                        deliver(id,Json{{"id",++seq},{"time",now},{"channel","rencontre"},{"source","passant"},{"before","hors de portee"},{"after","a proximite"}});
+                    }
+                    previousNearby=nearby;
+                    const auto tmp=folder_/"state.tmp",dest=folder_/"state.json";
+                    {std::ofstream out(tmp,std::ios::trunc);out<<Json{{"time",now},{"player",{lx,lz}},{"presence",{Presence.x,Presence.z}},{"focused",focus},{"lamp",on_.load()},{"speaking",reply.Busy()},{"last_event",seq}}.dump();}
+                    MoveFileExW(tmp.c_str(),dest.c_str(),MOVEFILE_REPLACE_EXISTING);
+                }
                 if(!reply.Busy()&&focus){
                     std::error_code ec;const auto path=folder_/"reply.wav";
                     if(std::filesystem::exists(path,ec)){auto pcm=LoadMonoWavAtRate(path,24000);std::filesystem::remove(path,ec);
                         if(std::hypot(lx-Presence.x,lz-Presence.z)<7.f)reply.Play(engine,std::move(pcm));}
                 }
                 effect.Position(master,0,-2,lx,lz,rightX,rightZ);reply.Position(master,Presence.x,Presence.z,lx,lz,rightX,rightZ);
-                const auto tmp=folder_/"state.tmp",dest=folder_/"state.json";
-                {std::ofstream out(tmp,std::ios::trunc);out<<Json{{"time",now},{"player",{lx,lz}},{"presence",{Presence.x,Presence.z}},{"focused",focus},{"lamp",on_.load()},{"speaking",reply.Busy()},{"last_event",seq}}.dump();}
-                MoveFileExW(tmp.c_str(),dest.c_str(),MOVEFILE_REPLACE_EXISTING);
+                // Audio placement/transport cadence only, not cognitive observation.
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
         }

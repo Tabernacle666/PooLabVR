@@ -156,7 +156,7 @@ def synthesize(text):
 
 def events_from(offset):
     try:
-        with (IPC/"events.jsonl").open("rb") as f:
+        with (IPC/"presence-1.jsonl").open("rb") as f:
             f.seek(offset); data=f.read()
     except OSError:
         return offset,[]
@@ -195,24 +195,27 @@ def main():
         if STOP.exists(): return
         log("LLM résident CPU prêt; ASR local; écoute active")
         (IPC/"ready").touch()
-        observations=deque(maxlen=24);offset=0;last_near=False;pending=None
+        observations=deque(maxlen=24);offset=0;pending=None
+        next_perception=0.0;s={};near=False
         heard=None;inference=None;inference_mode=None;asr_future=None
         utterance=[];quiet=0;floor=0.003;last_thought=0.0;last_speech=0.0
         # Pre-roll helps preserve initial consonants without continuous ASR.
         preroll=deque(maxlen=4)
         while not STOP.exists():
-            s=state();near=nearby(s);speaking=s.get("speaking",False) or (IPC/"reply.wav").exists()
-            offset,events=events_from(offset)
-            for e in events:
-                # The one presence has a fixed view of the opposite sidewalk. Native producers
-                # publish raw before/after facts, not responses or a player-oriented scenario.
-                observations.append({k:e[k] for k in ("time","channel","source","before","after")})
-                log(f"delta {e['channel']} {e['source']}: {e['before']} -> {e['after']}")
-                if pending not in ("approche","parole"):
-                    pending="evenement" if near else "reflexion"
-            if near and not last_near:
-                pending="approche"
-            last_near=near
+            now=time.monotonic()
+            if now>=next_perception:
+                next_perception=now+1.0
+                s=state();near=nearby(s)
+                offset,events=events_from(offset)
+                for e in events:
+                    # Only events addressed to this presence, no world scan.
+                    observations.append({k:e[k] for k in ("time","channel","source","before","after")})
+                    log(f"delta {e['channel']} {e['source']}: {e['before']} -> {e['after']}")
+                    if e["channel"]=="rencontre" and near:
+                        if pending!="parole":pending="approche"
+                    elif pending not in ("approche","parole"):
+                        pending="evenement" if near else "reflexion"
+            speaking=s.get("speaking",False) or (IPC/"reply.wav").exists()
             # Energy VAD on actual captured PCM. No mic recording when not focused or during
             # own synthesized voice. ASR is dispatched independently of inference.
             try: block=blocks.get(timeout=.05)
