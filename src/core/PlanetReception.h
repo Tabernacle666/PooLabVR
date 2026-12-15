@@ -9,6 +9,7 @@ namespace OASIS {
 inline bool FirstPlanetReception=false;
 inline double PlanetBenchmarkKm=0.;
 inline bool PlanetBakeOnly=false;
+inline bool PlanetBenchmarkEmpty=false;
 inline double ReceptionResidentRadius=1000.;
 enum class ReceptionTrees {Low,Med,High,Max,None};
 inline ReceptionTrees ReceptionTreeProfile=ReceptionTrees::Low;

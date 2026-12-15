@@ -2375,6 +2375,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         atmosphere.treeDensity=1.f;atmosphere.treeMin=.35f;atmosphere.treeMax=4.f;
         atmosphere.firShare=.005f;atmosphere.spruceShare=.005f;
         if(!mg2Review)profile.RestoreAtmosphere(atmosphere);
+        if(!PlanetBenchmarkEmpty){
         terrFlora->ConfigureFreeplay(atmosphere);
         contributions=terrFlora->BindFreeplay(contributions,atmosphere);
         if(!mg2Review)terrFlora->PrepareContinentalUnderstory(scene,atmosphere);
@@ -2395,6 +2396,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         terrFlora->BindContinental(*scene.forestPopulation);
         if(!mg2Review)mappings.BindClimbing(scene,world);
+        } // Empty benchmark has no botanical producers or MG2 population.
         shuttle.SetFlightWeather(building->Territory().Body(),Weather::EffectiveIntensity(atmosphere.weatherIntensity,0.),atmosphere.weatherRain,0.);
         if(betaNight)shuttle.EnableNightTestLighting();
         if(mg2Review)shuttle.SetParkingPosition(TargetCalibration::Parking(building->MasterSpawn()));
@@ -2434,7 +2436,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::optional<BetaMugGun> mugGun;
     std::optional<BetaResidentLamp> streetLamp;
     std::optional<ReceptionContent> receptionContent;
-    if(betaMode&&!mg2Review){
+    if(betaMode&&!mg2Review&&!PlanetBenchmarkEmpty){
         if(FirstPlanetReception){
             receptionContent.emplace(scene,*building);
             const auto spawn=BetaSpawn(*building).p;
@@ -2498,7 +2500,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         graphics.SetBuildingRevision(0,{});
         if(world.Count()!=1u)Fail("TERR benchmark initial ground is not isolated");
         DiagnosticLine("terr_phase=0 name=ground elapsed_walk_s=-10 campus=0 flora=0 fruit=0 routes=1\r\n");
-    }else if(building)graphics.SetBuildingRevision(building->Revision(),building->Lights());
+    }else if(building&&!PlanetBenchmarkEmpty)graphics.SetBuildingRevision(building->Revision(),building->Lights());
     const auto betaSpawn=betaMode?std::optional<Pose>(mg2Review?TargetCalibration::Spawn(building->MasterSpawn()):BetaSpawn(*building)):std::nullopt;
     if(atmosphere.organicPortalEnabled){
         const auto site=BetaFacadeSite(*building,*terrFlora,*betaSpawn,30.f,false,2.5f,3.3f);
@@ -2518,10 +2520,15 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(betaSpawn){
         // Prepare the territory catalogue before Configure and the first stereo image.
         world.SetViewer(betaSpawn->p.x,betaSpawn->p.z);
-        terrFlora->UpdateFreeplay(world,*building,betaSpawn->p);
+        if(!PlanetBenchmarkEmpty)terrFlora->UpdateFreeplay(world,*building,betaSpawn->p);
     }
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=chargement\r\n");FlushDiagnostic();
+    if(PlanetBenchmarkEmpty){
+        if(world.Count()!=0u||scene.forestPopulation||!scene.objects.empty()||!scene.meshes.ranges.empty())
+            Fail("Empty benchmark must have zero scene geometry and routes");
+        DiagnosticLine("planet_composition=empty world_routes=0 terrain=0 roads=0 buildings=0 lamps=0 trees=0 grass=0 sky=1\r\n");
+    }
     graphics.Configure(xr,scene,jobs,contributions);
     std::optional<OfficePcRuntime> officeRuntime;
     if(betaMode&&!mg2Review&&scene.officePcTexture!=Invalid)
@@ -3246,7 +3253,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(!campusActive&&world.Count()!=1u+terrFlora->Routes())Fail("TERR benchmark ground/flora route isolation");
         }
         // Collective source routes do not follow the player; MG2 owns the cut.
-        if(betaMode&&!mg2Review&&!exitInitiated){
+        if(betaMode&&!mg2Review&&!exitInitiated&&!PlanetBenchmarkEmpty){
             const auto mg2=graphics.GetMg2ClusterStatus();
             const auto renderState=graphics.GetRenderingState();
             terrFlora->UpdateFreeplay(world,*building,frame.input.head.p,mg2.floraRevision,
@@ -3346,7 +3353,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         started=stamp();
         frame.headLockedDiagnostic=planetBenchmark||sphereDiagnostic||buildingTour.has_value()||sunTest||sessionTour||prismTest||chokepointTest;
         frame.captureOnly=captureView!=nullptr;
-        if(building&&betaMode){
+        if(building&&betaMode&&!PlanetBenchmarkEmpty){
             const bool humans=!FirstPlanetReception&&!automated&&!mg2Review&&!frame.headLockedDiagnostic&&campusActive&&profile.Effective(OrbitFeature::HumanGhosts).value_or(0.f)>.5f;
             const bool night=atmosphere.skyHour<6.f||atmosphere.skyHour>=18.f;
             if(building->TickGhosts(world,frame.input.head.p,humans,night,profileFolder/"ghost-clock.txt",worldPauseOffset))graphics.SetBuildingRevision(building->Revision(),building->Lights());
@@ -3777,11 +3784,14 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     wchar_t bakeOnly[4]{};
     PlanetBakeOnly=PlanetBenchmarkKm>0.&&GetEnvironmentVariableW(L"OASIS_PLANET_BAKE_ONLY",bakeOnly,4u)==1u&&bakeOnly[0]==L'1';
     ReceptionTreeProfile=ReceptionTrees::Low;
+    PlanetBenchmarkEmpty=false;
     if(PlanetBenchmarkKm>0.){
         wchar_t tree[16]{};
         const DWORD n=GetEnvironmentVariableW(L"OASIS_PLANET_BENCHMARK_TREE",tree,DWORD(std::size(tree)));
         if(n&&n<std::size(tree)){
-            if(!std::wcscmp(tree,L"none"))ReceptionTreeProfile=ReceptionTrees::None;
+            if(!std::wcscmp(tree,L"empty")&&!PlanetBakeOnly){
+                PlanetBenchmarkEmpty=true;ReceptionTreeProfile=ReceptionTrees::None;
+            }else if(!std::wcscmp(tree,L"none"))ReceptionTreeProfile=ReceptionTrees::None;
             else if(!std::wcscmp(tree,L"med"))ReceptionTreeProfile=ReceptionTrees::Med;
             else if(!std::wcscmp(tree,L"high"))ReceptionTreeProfile=ReceptionTrees::High;
             else if(!std::wcscmp(tree,L"max"))ReceptionTreeProfile=ReceptionTrees::Max;
@@ -3967,7 +3977,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             DiagnosticLine("mg2_phase=building_install_begin\r\n");
             // BETA only: install the external lawn material after the campus cache,
             // before the permanent ground is installed.
-            if(betaMode){
+            if(betaMode&&!PlanetBenchmarkEmpty){
                 InstallForestGroundMaterial(*campusScene);
                 if(FirstPlanetReception)for(size_t i=0;i<campusScene->materialNames.size();++i)
                     if(campusScene->materialNames[i]=="Island soil")campusScene->materials[i].unlit=18u;
@@ -3976,7 +3986,15 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 try{mg2Catalog->InstallOfficePc(*campusScene,*worktop,std::filesystem::path(AssetPath(L"office1994")));}
                 catch(const std::exception& e){const auto line=std::string("PC01 asset error: ")+e.what()+"\r\n";DiagnosticLine(line.c_str());}
             }
-            if(betaMode&&FirstPlanetReception)building->InstallReceptionGround(*campusScene,world);
+            if(betaMode&&FirstPlanetReception){
+                // Keep the virtual ground datum for the exact same route,
+                // but do not create or upload any terrain geometry.
+                building->InstallReceptionGround(*campusScene,world,!PlanetBenchmarkEmpty);
+                if(PlanetBenchmarkEmpty){
+                    *campusScene=SceneData{};
+                    campusScene->solarSystem=true;
+                }
+            }
             else building->Install(*campusScene,world,mg2Review?nullptr:(worktop?&*worktop:nullptr),pbr?&*pbr:nullptr,mg2Review);
             if(betaMode&&!mg2Review&&!FirstPlanetReception)building->InstallGhostAssets(*campusScene);
             if(mg2Catalog&&LaunchSessionMode()==SessionMode::Chokepoint)
@@ -4013,7 +4031,8 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             }else if(architectureFreeplay)
                 DiagnosticLine("freeplay_architecture mode=live fallback=no_mg2_catalog\r\n");
             if(betaMode||LaunchSessionMode()==SessionMode::Terr||LaunchSessionMode()==SessionMode::Coolprit||LaunchSessionMode()==SessionMode::Chokepoint){
-                terrFlora.emplace();terrFlora->Prepare(*campusScene,betaMode,mg2Review,continentalForest);
+                terrFlora.emplace();
+                if(!PlanetBenchmarkEmpty)terrFlora->Prepare(*campusScene,betaMode,mg2Review,continentalForest);
                 // Review excludes BASALT; use the existing native cut-source bypass.
                 // This flag is a legacy routing switch, not a lamp installation.
                 if(mg2Review)campusScene->residentLampCuts=true;

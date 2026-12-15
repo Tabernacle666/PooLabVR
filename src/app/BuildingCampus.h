@@ -292,9 +292,9 @@ public:
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3,Invalid);
         char line[160];std::snprintf(line,sizeof(line),"forest_reception campus=5 exterior_triangles=%llu rooms=0 vehicles=0\r\n",static_cast<unsigned long long>(triangleCount));DiagnosticLine(line);
     }
-    void InstallReceptionGround(SceneData& scene,WorldRegistry& world){
+    void InstallReceptionGround(SceneData& scene,WorldRegistry& world,bool publishGeometry=true){
         receptionGround_=true;forestReception_=true;world_=&world;
-        terrain_.Install(scene,world);
+        if(publishGeometry)terrain_.Install(scene,world);
         ground_.SetExtension(terrain_.Catalogue().Body(),&terrain_,[](const void* context,XMFLOAT3 p){
             return static_cast<const PermanentTerrain*>(context)->Height(p);
         });

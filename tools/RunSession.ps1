@@ -1,4 +1,4 @@
-param([switch]$Build, [string]$Mode = 'beta', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night,[switch]$Sun,[switch]$Mg2Review,[int]$PlanetBenchmarkKm=0,[ValidateSet('none','low','med','high','max')][string]$PlanetBenchmarkTree='low',[switch]$PlanetBakeOnly)
+param([switch]$Build, [string]$Mode = 'beta', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night,[switch]$Sun,[switch]$Mg2Review,[int]$PlanetBenchmarkKm=0,[ValidateSet('empty','none','low','med','high','max')][string]$PlanetBenchmarkTree='low',[switch]$PlanetBakeOnly)
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Mode)) { $Mode = 'beta' }
 $Mode = $Mode.ToLowerInvariant()
@@ -163,7 +163,7 @@ try {
             $category = if ($PlanetBakeOnly) {'world-bake'} else {'planet-benchmark'}
             $folder = Join-Path $repo "diagnostics/$category/$stamp-r${PlanetBenchmarkKm}km-tree-$PlanetBenchmarkTree-$PID"
             New-Item -ItemType Directory -Force -Path $folder | Out-Null
-            $meta = [ordered]@{mode=$category;protocol=4;radius_km=$PlanetBenchmarkKm;tree=$PlanetBenchmarkTree;speed_kmh=@(50,200,800);leg_m=2000;warmup_s=12;warmup_policy='fixed_after_bootstrap_first_submitted_frame';revision=$env:OASIS_SOURCE_REVISION;start=(Get-Date).ToString('o');status='running'}
+            $meta = [ordered]@{mode=$category;protocol=4;radius_km=$PlanetBenchmarkKm;tree=$(if ($PlanetBenchmarkTree -eq 'empty') {'none'} else {$PlanetBenchmarkTree});composition=$(if ($PlanetBenchmarkTree -eq 'empty') {'empty'} else {'reception'});speed_kmh=@(50,200,800);leg_m=2000;warmup_s=12;warmup_policy='fixed_after_bootstrap_first_submitted_frame';revision=$env:OASIS_SOURCE_REVISION;start=(Get-Date).ToString('o');status='running'}
             $meta | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $folder 'session.json') -Encoding UTF8
             Write-Host "$category : $folder"
             $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive','--diagnostic',('"' + $folder + '"')) -Wait -PassThru
