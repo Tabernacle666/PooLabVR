@@ -46,6 +46,7 @@ class BetaVehicleManager {
         virtual XMFLOAT3 SeatPosition()const=0;
         virtual bool Mounted()const=0;
         virtual void LeaveSeat()=0;
+        virtual void ResetParking()=0;
         virtual bool Seated()const=0;
         virtual bool HandLampActive()const=0;
         virtual bool SupportsHandLamp()const=0;
@@ -78,11 +79,14 @@ class BetaVehicleManager {
         std::vector<XMFLOAT4X4> world_;
         std::unique_ptr<VehicleLab::VehicleEngineAudio> audio_;
         uint32_t identity_{};
+        XMFLOAT3 parking_{};
+        float parkingYaw_{};
     public:
         Model(SceneData& scene,const BuildingCampus& building,XMFLOAT3 site,const wchar_t* env,uint32_t identity,const VehicleLab::BigRedTuning& tuning,bool night=false)
             :source_(Load(env)),session_(source_,building.LodExtent(),false,&building,
               [](const void* p,XMFLOAT3 pos){return static_cast<const BuildingCampus*>(p)->GroundHeight(pos);}),
-              identity_(identity){
+              identity_(identity),parking_(site),
+              parkingYaw_(building.MudExperiment()?building.MudExperiment()->ParkingYaw():0.f){
             if constexpr(requires{session_.BindTuning(tuning);})session_.BindTuning(tuning);
             if constexpr(requires{session_.BindSoil(std::declval<VehicleLab::AtcSoilDrive&>(),source_);}){
                 if(auto* mud=building.MudExperiment()){
@@ -92,7 +96,7 @@ class BetaVehicleManager {
                     session_.BindSoil(mud->Drive(),source_);
                 }
             }
-            session_.Relocate(site.x,site.z);session_.Start();
+            session_.Relocate(site.x,site.z,parkingYaw_);session_.Start();
             if constexpr(requires{session_.EnableNightTestLighting();})if(night)session_.EnableNightTestLighting();
             world_.resize(source_.nodes.size());
             if constexpr(requires{session_.UseWorldLights(source_);})session_.UseWorldLights(source_);
@@ -115,6 +119,7 @@ class BetaVehicleManager {
         XMFLOAT3 SeatPosition()const override{return session_.SeatPosition();}
         bool Mounted()const override{return session_.Mounted();}
         void LeaveSeat()override{session_.LeaveSeat();}
+        void ResetParking()override{session_.Relocate(parking_.x,parking_.z,parkingYaw_);}
         bool Seated()const override{return session_.Seated();}
         bool HandLampActive()const override{return session_.HandLampActive();}
         bool SupportsHandLamp()const override{if constexpr(requires{Session::SupportsHandLamp;})return Session::SupportsHandLamp;else return true;}
@@ -192,6 +197,7 @@ class BetaVehicleManager {
     XMFLOAT4X4 boardFrom_{};
     bool releaseBeforeBoard_{},bHeld_{};
     static XMFLOAT3 Spawn(const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player){
+        if(auto* mud=building.MudExperiment())return mud->ParkingSite(false);
         const auto selected=BetaFacadeSite(building,flora,player,20.f,false,2.f,2.4f);
         if(!selected)Fail("BETA Big Red: no master front facade spawn at 20 m");
         char line[160];std::snprintf(line,sizeof(line),"beta_bigred master=%llu facade_m=20 xyz=%.3f,%.3f,%.3f\r\n",
@@ -200,6 +206,7 @@ class BetaVehicleManager {
         return *selected;
     }
     static XMFLOAT3 BikeSpawn(const BuildingCampus& building,const TerrBenchFlora& flora,XMFLOAT3 ship){
+        if(auto* mud=building.MudExperiment())return mud->ParkingSite(true);
         // Reserve a small pad alongside the actual rear parking position.
         // Search only the neighbouring parking strip, never a second forest.
         const auto& master=building.MasterSpawn();
@@ -234,10 +241,11 @@ public:
     VehicleLab::BigRedTelemetry BigRedState()const{return slots_.empty()?VehicleLab::BigRedTelemetry{}:slots_.front()->BigRedState();}
     void ReleaseForRespawn(){if(rider_){rider_->LeaveSeat();rider_->Publish(poses_);rider_=nullptr;}releaseBeforeBoard_=true;}
     bool Mounted()const{return rider_!=nullptr;}
+    void ResetCurrentVehicle(){if(rider_){rider_->ResetParking();rider_->Publish(poses_);}}
     VehicleLab::BigRedTelemetry RiderState()const{return rider_?rider_->BigRedState():VehicleLab::BigRedTelemetry{};}
     bool RiderBike()const{return slots_.size()>1&&rider_==slots_[1].get();}
     std::optional<XMFLOAT3> BigRedObservationFocus()const{
-        if(slots_.empty()||rider_!=slots_.front().get()||!rider_->Seated())return std::nullopt;
+        if(!rider_||!rider_->Seated())return std::nullopt;
         auto p=rider_->SeatPosition();p.y-=.65f;return p;
     }
     bool HandLampActive()const{for(const auto& slot:slots_)if(slot->HandLampActive())return true;return false;}

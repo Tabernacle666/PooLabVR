@@ -377,12 +377,16 @@ public:
         previousTime_=0;
         if(mudCollision_)mudCollision_->Update(poses_);
     }
-    void Relocate(float x,float z) {
+    void Relocate(float x,float z,float yaw=0.f) {
         if(vehicle_.soilDrive)vehicle_.soilDrive->ClearContacts();
         vehicle_.soilDriving=false;vehicle_.speed=vehicle_.lateralSpeed=vehicle_.yawRate=0.;
         vehicle_.rearOmega=vehicle_.frontOmega=0.;
-        vehicle_.x=x; vehicle_.z=z;
-        camera_.Park(x,z,0.f);
+        vehicle_.x=x; vehicle_.z=z;vehicle_.yaw=yaw;
+        vehicle_.gear=AtcGear::Neutral;command_={};command_.gear=vehicle_.gear;
+        vehicle_.frontWheelDelta=vehicle_.rearWheelDelta=0.;
+        vehicle_.shiftClutch=1.;vehicle_.neutralTakeUp=false;
+        accumulated_=0.;previousTime_=0;
+        camera_.Park(x,z,yaw);
         Apply({},0.,0.,vehicle_.gear);
         if(mudCollision_)mudCollision_->Update(poses_,true);
     }

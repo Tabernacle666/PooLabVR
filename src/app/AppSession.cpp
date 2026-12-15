@@ -258,6 +258,8 @@ std::atomic<unsigned> spectatorRequested{};
 bool spectatorHomeDown=false; // window thread only
 std::atomic<unsigned> bigRedViewPresses{};
 bool bigRedViewDown=false; // window thread only
+std::atomic<unsigned> vehicleResetPresses{};
+bool vehicleResetDown=false; // window thread only
 void CycleSpectator(){
     unsigned old=spectatorRequested.load(std::memory_order_relaxed);
     while(!spectatorRequested.compare_exchange_weak(old,(old+1u)%3u,std::memory_order_relaxed)){}
@@ -2253,7 +2255,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool targetMode=LaunchSessionMode()==SessionMode::Target;
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
     const bool mg2Review=false; // Historical survey is not the C2 reception.
-    if((targetMode||betaMode)&&(!scene.solarSystem||!building||!shuttleAssets||automated))Fail("Target/BETA requires campus and shuttle");
+    if((targetMode||betaMode)&&(!scene.solarSystem||!building||automated||(targetMode&&!shuttleAssets)))Fail("Target/BETA requires campus; Target requires shuttle");
     if(betaMode&&!terrFlora)Fail("BETA requires territorial flora");
     wchar_t betaNightValue[4]{};
     const bool betaNight=betaMode&&GetEnvironmentVariableW(L"OASIS_BETA_NIGHT",betaNightValue,4u)==1u&&betaNightValue[0]==L'1';
@@ -2308,7 +2310,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }
     const auto city=CityAtmosphere();
     // The integrated portal belongs to the world, not to the sky preset.
-    atmosphere.organicPortalEnabled=betaMode&&!mg2Review;
+    atmosphere.organicPortalEnabled=betaMode&&!mg2Review&&!building->MudExperiment();
     OrbitProfile reviewProfile(std::wstring{});
     OrbitTool orbit(mg2Review?reviewProfile:profile,logo,atmosphere.density);
     orbit.EnablePauseMenu(betaMode&&!mg2Review&&!automated);
@@ -2354,7 +2356,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         shuttle.SetFlightWeather(atmosphere.center.y,Weather::EffectiveIntensity(atmosphere.weatherIntensity,0.),atmosphere.weatherRain,0.);
         if(betaNight)shuttle.EnableNightTestLighting();
         if(mg2Review)shuttle.SetParkingPosition(TargetCalibration::Parking(building->MasterSpawn()));
-        else{
+        else if(shuttleAssets){
             const auto masterSpawn=BetaSpawn(*building);
             const auto parking=BetaFacadeSite(*building,*terrFlora,masterSpawn,20.f,true,3.5f,3.f);
             if(!parking)Fail("BETA shuttle: no master rear facade spawn at 20 m");
@@ -2364,7 +2366,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::optional<BetaVehicleManager> vehicles;
     if(betaMode&&!mg2Review){
         vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight);
-        InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
+        if(!building->MudExperiment())InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
         mappings.SetVehicles(&*vehicles);
         orbit.BindBigRed(vehicles->BigRedSettings());
         orbit.BindBike(vehicles->BikeSettings());
@@ -2437,7 +2439,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             static_cast<unsigned long long>(master.Definition().id),portal.x,portal.y,portal.z);DiagnosticLine(line);
     }
     std::optional<BookSession> book;
-    if(betaSpawn&&!mg2Review&&BookSession::Enabled()){
+    if(betaSpawn&&!mg2Review&&!building->MudExperiment()&&BookSession::Enabled()){
         book.emplace(scene,*betaSpawn,building->GroundHeight(betaSpawn->p).value());
         contributions=book->Bind(contributions);
         DiagnosticLine("fables=1668 spreads=4\r\n");
@@ -2699,6 +2701,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     bool bigRedViewFallbackHeld=(GetAsyncKeyState('V')&0x8000)!=0;
     float bigRedOrbitYaw=0.f,bigRedOrbitPitch=.38f;
     bigRedViewPresses.exchange(0u,std::memory_order_relaxed);
+    vehicleResetPresses.exchange(0u,std::memory_order_relaxed);
+    bool vehicleResetFallbackHeld=(GetAsyncKeyState('X')&0x8000)!=0;
+    std::optional<Pose> observationHeadAnchor;
     while(!xr.ExitRequested()){
         if(sessionTraceEnabled)MarkSession(SessionStage::Loop);
         xr.PollEvents();if(xr.ExitRequested())break;
@@ -2750,6 +2755,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const bool startupXrTrace=sessionTraceEnabled&&startupXrAttempts++<128u;
         if(startupXrTrace)DiagnosticLine("xr_startup_begin_enter\r\n");
         const auto rtxBegin=rtxTimeline?QpcCounter():0;
+        unsigned resetPresses=vehicleResetPresses.exchange(0u,std::memory_order_relaxed);
+        if(!continentRawKeyboard){
+            const bool down=(GetAsyncKeyState('X')&0x8000)!=0;
+            if(down&&!vehicleResetFallbackHeld)++resetPresses;
+            vehicleResetFallbackHeld=down;
+        }
+        if(resetPresses&&vehicles&&!automated&&!exitInitiated)vehicles->ResetCurrentVehicle();
         xr.SetImmersion(orbit.Immersion());
         const bool began=xr.BeginFrame(frame,(dlssTrace.enabled||sessionTraceEnabled||reviewTraceEnabled||sphereDiagnostic)?&timing.ms[DlssDiagnosticCapture::Wait]:nullptr,
                           !fixedDiagnosticFraming);
@@ -3208,7 +3220,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         const auto observationFocus=groundVehicle&&vehicles&&!automated&&!exitInitiated
             ?vehicles->BigRedObservationFocus():std::optional<XMFLOAT3>{};
-        if(observationFocus&&frame.input.focused&&!frame.headLockedDiagnostic&&!captureView){
+        if(observationFocus&&frame.input.focused&&frame.headValid&&!frame.headLockedDiagnostic&&!captureView){
             if(viewPresses&1u)bigRedThirdPerson=!bigRedThirdPerson;
             if(bigRedThirdPerson){
                 const auto held=[](int key){return (GetAsyncKeyState(key)&0x8000)!=0;};
@@ -3225,12 +3237,15 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     target.z-horizontal*std::cos(bigRedOrbitYaw)};
                 const auto view=XMMatrixLookAtLH(XMLoadFloat3(&eye),XMLoadFloat3(&target),
                                                 XMVectorSet(0.f,1.f,0.f,0.f));
-                // Reuse the native VIEW-space stereo rig. This is a fixed
-                // observation viewpoint, not the driver's physical head.
-                frame.input.head=FromMatrix(XMMatrixInverse(nullptr,view));
-                frame.headLockedDiagnostic=true;
-            }
-        }
+                // Follow the vehicle, while both eyes keep their late-located
+                // native HMD pose. The driver/hand tracking rig stays unchanged.
+                if(!observationHeadAnchor)observationHeadAnchor=frame.stableHead;
+                const auto tracking=XMMatrixInverse(nullptr,Matrix(*observationHeadAnchor))*XMMatrixInverse(nullptr,view);
+                frame.observationTracking.emplace();
+                XMStoreFloat4x4(&*frame.observationTracking,tracking);
+                frame.input.head=FromMatrix(Matrix(frame.stableHead)*tracking);
+            }else observationHeadAnchor.reset();
+        }else observationHeadAnchor.reset();
         timing.prepared=frame.render&&graphics.Prepare(frame.input);
         if(frame.render&&!timing.prepared)frame.presentationFailure=XRFrameFailure::Prepare;
         timing.ms[DlssDiagnosticCapture::Prepare]=dlssTrace.Elapsed(started);
@@ -3660,7 +3675,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         pair->sphereObjectOffsets.clear();
         pair->lights.clear();
         PrepareSpectacleGeometry(*pair);
-        if(!mg2Review&&pair->solarSystem&&(!useCampus||betaMode||LaunchSessionMode()==SessionMode::Target)&&(!sphereDiagnostic||shuttleCalibration))try{shuttleAssets.emplace(*pair);}
+        if(!mg2Review&&pair->solarSystem&&(!useCampus||LaunchSessionMode()==SessionMode::Target)&&(!sphereDiagnostic||shuttleCalibration))try{shuttleAssets.emplace(*pair);}
         catch(const AssetImportError& error){pair->assetDegraded=true;const auto line=std::string("asset_unavailable source=navette_organes.glb reason=")+error.what()+"\r\n";DiagnosticLine(line.c_str());}
         if(!local.empty())materialProfiles.Install(*pair);
     }
@@ -3931,6 +3946,9 @@ LRESULT CALLBACK OutputWindowProcedure(HWND window,UINT message,WPARAM wparam,LP
             }else if(raw.data.keyboard.VKey=='V'){
                 if(down&&!bigRedViewDown)bigRedViewPresses.fetch_add(1u,std::memory_order_relaxed);
                 bigRedViewDown=down;
+            }else if(raw.data.keyboard.VKey=='X'){
+                if(down&&!vehicleResetDown)vehicleResetPresses.fetch_add(1u,std::memory_order_relaxed);
+                vehicleResetDown=down;
             }
         }
         return DefWindowProcW(window,message,wparam,lparam);

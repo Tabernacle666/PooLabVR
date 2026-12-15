@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <map>
 #include <set>
+#include <string_view>
 #include <vector>
 
 namespace OASIS {
@@ -24,6 +25,7 @@ class NativeMudTerrain {
     // Illustrative wet organic soil; physical calibration remains open.
     static constexpr Matter::SoilMaterial Recipe=Matter::ReceptionMud;
     int xPages_,zPages_;
+    bool longX_,reverse_;
     Matter::SoilPatch patch_;
     Matter::SoilSurface surface_{patch_,Cells};
     Matter::SoilMobility mobility_{patch_,Recipe};
@@ -32,6 +34,7 @@ class NativeMudTerrain {
     // Four flat variants share the same topology and atlas as mutated pages.
     // Atlas order: exposed earth, rooted grass, rooted moss, firm surround.
     std::array<uint32_t,5> flatMeshes_{Invalid,Invalid,Invalid,Invalid,Invalid};
+    uint32_t forgivingClodMaterial_{Invalid};
     uint32_t mudMaterial_{Invalid},stripMaterial_{Invalid},firmMaterial_{Invalid},clodMesh_{Invalid};
     std::array<uint32_t,2> organicClodMaterials_{Invalid,Invalid};
     struct ClodRoute {uint64_t route;WorldObject object;};
@@ -88,7 +91,7 @@ class NativeMudTerrain {
         std::vector<WorldObject> added;
         for(const auto& p:mobility_.Parcels()){
             alive.insert(p.id);
-            WorldObject o{};o.mesh=clodMesh_;o.material=mudMaterial_;o.boundRadius=1.f;
+            WorldObject o{};o.mesh=clodMesh_;o.material=p.history.forgivingMudFraction>=.5?forgivingClodMaterial_:mudMaterial_;o.boundRadius=1.f;
             // Moving clods belong to the existing dynamic shadow/ray path.
             // Do not invalidate static shadow/probe caches on every motion.
             o.flags=DynamicObject;o.tileLayer=74;
@@ -112,6 +115,114 @@ class NativeMudTerrain {
         if(changes.empty()&&removed.empty()&&added.empty())return;
         const auto ids=world.ApplyBatch(changes,removed,added,{},{},true);
         for(size_t i=0;i<ids.size();++i)clodRoutes_.emplace(addedKeys[i],ClodRoute{ids[i],added[i]});
+    }
+
+    // Static native geometry: readable in the headset, no live text draw pass.
+    static std::array<unsigned,7> SignGlyph(char c){
+        switch(c){
+        case '0':return {14,17,19,21,25,17,14};
+        case '1':return {4,12,4,4,4,4,14};
+        case '2':return {14,17,1,2,4,8,31};
+        case '3':return {30,1,1,14,1,1,30};
+        case '4':return {2,6,10,18,31,2,2};
+        case '5':return {31,16,16,30,1,1,30};
+        case '6':return {14,16,16,30,17,17,14};
+        case '7':return {31,1,2,4,8,8,8};
+        case '8':return {14,17,17,14,17,17,14};
+        case '9':return {14,17,17,15,1,1,14};
+        case 'A':return {14,17,17,31,17,17,17};
+        case 'B':return {30,17,17,30,17,17,30};
+        case 'C':return {14,17,16,16,16,17,14};
+        case 'D':return {30,17,17,17,17,17,30};
+        case 'E':return {31,16,16,30,16,16,31};
+        case 'F':return {31,16,16,30,16,16,16};
+        case 'G':return {14,17,16,23,17,17,14};
+        case 'H':return {17,17,17,31,17,17,17};
+        case 'I':return {14,4,4,4,4,4,14};
+        case 'J':return {7,2,2,2,18,18,12};
+        case 'K':return {17,18,20,24,20,18,17};
+        case 'L':return {16,16,16,16,16,16,31};
+        case 'M':return {17,27,21,21,17,17,17};
+        case 'N':return {17,25,21,19,17,17,17};
+        case 'O':return {14,17,17,17,17,17,14};
+        case 'P':return {30,17,17,30,16,16,16};
+        case 'Q':return {14,17,17,17,21,18,13};
+        case 'R':return {30,17,17,30,20,18,17};
+        case 'S':return {15,16,16,14,1,1,30};
+        case 'T':return {31,4,4,4,4,4,4};
+        case 'U':return {17,17,17,17,17,17,14};
+        case 'V':return {17,17,17,17,17,10,4};
+        case 'W':return {17,17,17,21,21,21,10};
+        case 'X':return {17,17,10,4,10,17,17};
+        case 'Y':return {17,17,10,4,4,4,4};
+        case 'Z':return {31,1,2,4,8,16,31};
+        case ',':return {0,0,0,0,0,4,8};
+        case '-':return {0,0,0,31,0,0,0};
+        case ':':return {0,4,4,0,4,4,0};
+        default:return {};
+        }
+    }
+    void InstallSigns(SceneData& scene,WorldRegistry& world){
+        auto material=[&](XMFLOAT4 color,const char* name){
+            AssetMaterial m{};m.colorRoughness=color;
+            const auto id=uint32_t(scene.materials.size());
+            scene.materials.push_back(m);scene.materialNames.emplace_back(name);return id;
+        };
+        const auto board=material({.105f,.135f,.12f,.9f},"CAPACITES sign matte board");
+        const auto ink=material({.83f,.84f,.73f,.9f},"CAPACITES sign lettering");
+        auto& m=scene.meshes;
+        auto begin=[&](){MeshRange r{};r.firstVertex=uint32_t(m.vertices.size());
+            r.firstIndex=uint32_t(m.indices.size());r.firstMeshlet=uint32_t(m.meshlets.size());return r;};
+        auto quad=[&](float x0,float y0,float x1,float y1,float z){
+            const auto i=uint32_t(m.vertices.size());
+            m.vertices.insert(m.vertices.end(),{Vertex{{x0,y0,z},{0,0,-1},{0,0}},
+                Vertex{{x0,y1,z},{0,0,-1},{0,1}},Vertex{{x1,y1,z},{0,0,-1},{1,1}},
+                Vertex{{x1,y0,z},{0,0,-1},{1,0}}});
+            m.indices.insert(m.indices.end(),{i,i+1,i+2,i,i+2,i+3});
+        };
+        auto finish=[&](MeshRange r){FinishRange(m,r);const auto id=uint32_t(m.ranges.size());
+            m.ranges.push_back(r);m.deformations.emplace_back();m.motions.emplace_back();return id;};
+        auto backing=begin();quad(-1.48f,.72f,1.48f,2.36f,0.f);
+        quad(-1.15f,0.f,-1.03f,.72f,0.f);quad(1.03f,0.f,1.15f,.72f,0.f);
+        const auto boardMesh=finish(backing);
+        std::vector<WorldObject> objects;
+        for(unsigned band=0;band<Matter::ReceptionCover.size();++band){
+            const auto cover=Matter::ReceptionCover[band];
+            const bool fun=Matter::ReceptionForgiving(band);
+            if(band&&cover==Matter::ReceptionCover[band-1]&&fun==Matter::ReceptionForgiving(band-1))continue;
+            auto letters=begin();
+            auto line=[&](std::string_view str,float y,float maxCell){
+                const float cell=std::min(maxCell,2.68f/(6.f*float(str.size())-1.f));
+                const float left=-.5f*(6.f*float(str.size())-1.f)*cell;
+                for(size_t i=0;i<str.size();++i){
+                    const auto rows=SignGlyph(str[i]);
+                    for(unsigned row=0;row<7;++row)for(unsigned col=0;col<5;){
+                        if(!(rows[row]&(16u>>col))){++col;continue;}
+                        const auto start=col++;
+                        while(col<5&&(rows[row]&(16u>>col)))++col;
+                        quad(left+(float(i)*6.f+float(start))*cell,y-float(row+1)*cell,
+                             left+(float(i)*6.f+float(col))*cell,y-float(row)*cell,-.012f);
+                    }
+                }
+            };
+            const bool grass=cover==Matter::SoilCover::Grass,moss=cover==Matter::SoilCover::Moss;
+            line(grass?"PELOUSE":moss?"MOUSSE":fun?"BOUE AMUSANTE":"BOUE FATALE",2.22f,.047f);
+            if(grass||moss){
+                line("SOUS-SOL : BOUE AMUSANTE",1.76f,.026f);
+                line(grass?"EPAISSEUR : 3,5 CM":"EPAISSEUR : 8 CM",1.44f,.029f);
+            }else line("MATIERE SANS COUVERT",1.63f,.030f);
+            line("PROFONDEUR TOTALE : 2 M",1.10f,.027f);
+            const auto lettersMesh=finish(letters);
+            const auto p=TrackPoint(float(band)*10.f-.75f,6.6f);
+            for(auto [mesh,mat]:{std::pair{boardMesh,board},std::pair{lettersMesh,ink}}){
+                WorldObject o{};o.mesh=mesh;o.material=mat;
+                o.current=o.previous=FromMatrix(XMMatrixRotationY(ParkingYaw())*XMMatrixTranslation(p.x,p.y,p.z));
+                o.boundRadius=3.f;objects.push_back(o);
+            }
+        }
+        m.skin.resize(m.vertices.size());
+        if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
+        world.CreateBatch(objects);
     }
 
     bool IsFlat(uint32_t mesh)const{
@@ -239,7 +350,8 @@ public:
     static constexpr uint32_t GeometryPages=(ShortPages+2*Halo)*(LongPages+2*Halo);
     NativeMudTerrain(float centerX,float centerZ,float datum,bool longX,bool reverse=false)
         :xPages_(longX?LongPages:ShortPages),zPages_(longX?ShortPages:LongPages),
-         patch_(Cell,xPages_*Cells,2.,zPages_*Cells),
+         longX_(longX),reverse_(reverse),
+         patch_(Cell,xPages_*Cells,Matter::ReceptionDepthM,zPages_*Cells),
          x_(centerX-float(xPages_*PageM*.5)),z_(centerZ-float(zPages_*PageM*.5)),y_(datum),
          drive_(patch_,Recipe,x_,z_,y_){patch_.ConfigureReceptionCover(longX,reverse);drive_.BindMobility(mobility_);}
     NativeMudTerrain(const NativeMudTerrain&)=delete;
@@ -260,6 +372,18 @@ public:
         if(it==pages_.end())return y_;
         return y_+Sample(it->second.published,double(p.x)-x_-key.x*PageM,double(p.z)-z_-key.y*PageM);
     }
+    XMFLOAT3 TrackForward()const noexcept{
+        const float d=reverse_?-1.f:1.f;
+        return longX_?XMFLOAT3{d,0,0}:XMFLOAT3{0,0,d};
+    }
+    float ParkingYaw()const noexcept{const auto f=TrackForward();return std::atan2(f.x,f.z);}
+    XMFLOAT3 TrackPoint(float distance,float lateral)const noexcept{
+        const auto f=TrackForward();
+        const XMFLOAT3 center{x_+float(xPages_*PageM*.5),y_,z_+float(zPages_*PageM*.5)};
+        return {center.x+f.x*(distance-50.f)+f.z*lateral,y_,
+                center.z+f.z*(distance-50.f)-f.x*lateral};
+    }
+    XMFLOAT3 ParkingSite(bool bike)const noexcept{return TrackPoint(-2.2f,bike?2.2f:-2.2f);}
     VehicleLab::AtcSoilDrive& Drive(){return drive_;}
 
     void Install(SceneData& scene,WorldRegistry& world,uint32_t firmMaterial){
@@ -269,6 +393,9 @@ public:
         mud.colorRoughness={.145f,.085f,.045f,.48f};
         mudMaterial_=uint32_t(scene.materials.size());
         scene.materials.push_back(mud);scene.materialNames.emplace_back("CAPACITES wet earth");
+        AssetMaterial fun=mud;fun.colorRoughness={.205f,.137f,.078f,.62f};
+        forgivingClodMaterial_=uint32_t(scene.materials.size());
+        scene.materials.push_back(fun);scene.materialNames.emplace_back("CAPACITES forgiving earth clods");
         InstallSurfaceMaterial(scene,firmMaterial);
         auto& m=scene.meshes;
         const float side=float(PageM);
@@ -299,6 +426,7 @@ public:
         InstallClods(scene);
         const auto ids=world.CreateBatch(objects);
         for(size_t i=0;i<ids.size();++i)pages_.emplace(keys[i],Page{ids[i],objects[i],Snapshot(keys[i]),CoverSnapshot(keys[i])});
+        InstallSigns(scene,world);
         char line[220];std::snprintf(line,sizeof(line),
             "capacites_mud size_m=10x100 cover=GGMFFMBBGG origin=%.3f,%.3f,%.3f pages=%u matter_columns=%zu\r\n",
             x_,y_,z_,GeometryPages,patch_.Edits().size());DiagnosticLine(line);

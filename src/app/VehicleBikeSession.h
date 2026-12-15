@@ -325,9 +325,11 @@ public:
     void IdleInteraction(const FrameInput& frame){const auto& a=StandardVrActions();rider_.Update(frame.focused,false,frame.Analog(a.grab,0),frame.Analog(a.grab,1),false,frame.targetDisplayTime);previousTime_=0;}
     void BindTuning(const BigRedTuning& t){bike_.settings=&t;}
     BigRedTelemetry Telemetry()const{return {float(bike_.Rpm()),int(bike_.gear),bike_.engineRunning,float(bike_.speed),float(bike_.pitch),float(demand_.clutch),float(std::max(demand_.frontBrake,demand_.rearBrake)),headlampOn_,rider_.Seated(),bike_.missed>0.};}
-    void Relocate(float x,float z) {
-        bike_.x=x; bike_.z=z;
-        camera_.Park(x,z,0.f);
+    void Relocate(float x,float z,float yaw=0.f) {
+        bike_.Park();bike_.x=x; bike_.z=z;bike_.yaw=yaw;
+        bike_.gear=Gear::Neutral;demand_={};demand_.gear=bike_.gear;
+        previousTime_=0;stalled_=false;
+        camera_.Park(x,z,yaw);
         Apply({},0.,0.,bike_.gear);
     }
     void Tick(FrameInput& frame,const Pose* raw,XMFLOAT4X4& transform,const XMFLOAT4X4* walking) {

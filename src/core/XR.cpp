@@ -120,6 +120,7 @@ void XR::LocateInput(XRFrame& f,bool pollControllers){
         }
         lastStableHead_=raw.p;haveStableHead_=true;
         raw.p=MapImmersionPosition(raw.p);
+        f.stableHead=raw;
     }
     f.immersion=appliedImmersion_;f.immersionRevision=immersionRevision_;
     if(pollControllers){
@@ -222,12 +223,18 @@ void XR::LocateLate(XRFrame& f,const XRCaptureView* capture){XrViewLocateInfo l{
                 XMLoadFloat4x4(&trackingToWorld_);
         f.immersionObservation={f.immersion,nativeMm,0.f,nativeMm,nativeMm>0.f};
     }
+    if(f.observationTracking&&!capture){
+        const float scale=f.immersion.TrackingScale();
+        tracking=XMLoadFloat4x4(&rawToStable_)*XMMatrixScaling(scale,scale,scale)*
+            XMMatrixTranslation(immersionOffset_.x,immersionOffset_.y,immersionOffset_.z)*
+            XMLoadFloat4x4(&*f.observationTracking);
+    }
     if(capture){
         // Anchor the capture to eye zero while preserving the runtime's interocular transforms.
         tracking=XMMatrixInverse(nullptr,Matrix(Convert(views_[0].pose)))*Matrix(capture->eye);
         f.captureOnly=true;
     }
-    if(!capture&&!f.headLockedDiagnostic&&f.input.cameraWoodGuard&&mapping_.constrainCamera&&viewCount_){
+    if(!capture&&!f.headLockedDiagnostic&&!f.observationTracking&&f.input.cameraWoodGuard&&mapping_.constrainCamera&&viewCount_){
         // Enclose both eyes AND the corners of their near planes in one
         // sphere. Translate the rig once, never correct each eye separately.
         XMFLOAT3 center{};
@@ -270,7 +277,7 @@ void XR::LocateLate(XRFrame& f,const XRCaptureView* capture){XrViewLocateInfo l{
 void XR::EndFrame(const XRFrame& f){
     if(!f.begun)return;
     const bool fresh=f.render&&f.ready&&f.tracked&&f.submitted&&!f.captureOnly;
-    const bool live=f.render&&!f.captureOnly&&!f.headLockedDiagnostic&&f.headValid&&
+    const bool live=f.render&&!f.captureOnly&&!f.headLockedDiagnostic&&!f.observationTracking&&f.headValid&&
         f.presentationFailure!=XRFrameFailure::Tracking;
     // Reuse only a complete, previously released stereo pair with its original
     // poses/FOV/depth range. Never reuse across a tracking/scale discontinuity.
@@ -301,7 +308,7 @@ void XR::EndFrame(const XRFrame& f){
         lastPresented_.immersionTrackingScale=f.headLockedDiagnostic?1.f:f.immersion.TrackingScale();
         lastPresented_.color=f.color;lastPresented_.depth=f.depth;
         // Scripted VIEW-space and screenshot frames never seed live recovery.
-        lastPresented_.valid=!f.headLockedDiagnostic&&f.headValid;
+        lastPresented_.valid=!f.headLockedDiagnostic&&!f.observationTracking&&f.headValid;
     }
     std::array<XrCompositionLayerProjectionView,MaxViews> p{};
     std::array<XrCompositionLayerDepthInfoKHR,MaxViews> d{};

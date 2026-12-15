@@ -8,6 +8,19 @@ int main(){
     SoilPatch p(.1,100,2.,1000);p.ConfigureReceptionCover(false);
     for(int i=0;i<10;++i)assert(p.VisibleCover({50,100*i+50})==ReceptionCover[i]);
     assert(p.Edits().empty());
+    for(unsigned i=0;i<10;++i){
+        const SoilCellKey k{50,100*int(i)+50};
+        const auto c=p.Read(k);
+        assert(c.history.forgivingMudFraction==double(ReceptionForgiving(i)));
+        if(c.cover!=SoilCover::Bare){
+            assert(c.coverM==RootRecipe(c.cover).depthM);
+            const auto cap=p.Extract(k,c.coverM);
+            assert(cap.history.forgivingMudFraction==1.);
+            assert(p.Read(k).history.forgivingMudFraction==1.);
+            assert(p.VisibleCover(k)==SoilCover::Bare);
+            p=SoilPatch(.1,100,2.,1000);p.ConfigureReceptionCover(false);
+        }
+    }
     const auto fun=p.Read({50,350}),fatal=p.Read({50,650});
     assert(fun.history.forgivingMudFraction==1.&&fatal.history.forgivingMudFraction==0.);
     const auto wet=MaterialForHistory(mud,fun.history),swamp=MaterialForHistory(mud,fatal.history);

@@ -56,6 +56,10 @@ inline SoilMaterial MaterialForHistory(SoilMaterial base,const SoilHistory& h){
 inline constexpr std::array<SoilCover,10> ReceptionCover{
     SoilCover::Grass,SoilCover::Grass,SoilCover::Moss,SoilCover::Bare,SoilCover::Bare,
     SoilCover::Moss,SoilCover::Bare,SoilCover::Bare,SoilCover::Grass,SoilCover::Grass};
+inline constexpr bool ReceptionForgiving(unsigned band){
+    return ReceptionCover[band]!=SoilCover::Bare||band==3||band==4;
+}
+inline constexpr double ReceptionDepthM=2.;
 struct SoilColumn {
     double thicknessM{};
     SoilHistory history{};
@@ -93,9 +97,9 @@ class SoilPatch {
             if(reverse_)axis=count-1-axis;
             const auto band=std::min<std::int64_t>(9,axis*10/count);
             c.cover=ReceptionCover[band];
-            // Two consecutive 10m sections of forgiving mud, followed
-            // after the second moss section by the untouched swamp recipe.
-            c.history.forgivingMudFraction=(band==3||band==4)?1.:0.;
+            // Both rooted covers temporarily use forgiving mineral soil.
+            // Only the explicitly bare swamp section retains fatal mud.
+            c.history.forgivingMudFraction=ReceptionForgiving(unsigned(band))?1.:0.;
             c.coverM=std::min(c.thicknessM,RootRecipe(c.cover).depthM);
             c.rooted=c.coverM>0.;
         }
