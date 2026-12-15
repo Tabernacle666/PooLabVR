@@ -700,7 +700,7 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
     // At most one operation per slot. The two streams grow towards each
     // other. A full WRITE is needed only for new transforms or mask changes.
     // Keep the build/density allocation alive only through its frame fence.
-    const uint64_t slots=frame.counts[0];
+    const uint64_t slots=std::max<uint64_t>(1,p.operationSlots);
     const uint64_t writes=std::min(slots,std::max<uint64_t>(1,p.writeSlots));
     const uint64_t bytes=writes*sizeof(PtlasWrite)+(slots-writes)*sizeof(PtlasUpdate);
     constexpr uint64_t granularity=D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
@@ -736,7 +736,7 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
     State(l,ptlasArgs_.Get(),Uav,Read);State(l,operations_.Get(),Uav,Read);
     RecordPtlas(l,ptlas_,!built_,ptlasStorage_.Get(),ptlasScratch_.Get(),operations_.Get());built_=true;
     State(l,ptlasArgs_.Get(),Read,Uav);State(l,operations_.Get(),Read,Uav);
-    if(writes==slots)p.uploads.push_back(std::move(ptlasArgs_));
+    if(writes==slots&&p.operationSlots)p.uploads.push_back(std::move(ptlasArgs_));
     State(l,dispatch_.Get(),IndirectRead,Uav);State(l,blocks_.Get(),Read,Uav);
     State(l,assignments_.Get(),Read,Uav);State(l,blasAddresses_.Get(),Read,Uav);State(l,grassOverrides_.Get(),Read,Uav);
 }
@@ -841,7 +841,7 @@ void GpuForest::AdvancePages(Publication& pub,WorldPoint player,const ForestRayF
     }
     PlantView view(ray.vp);
     view.Configure(source_->stock,player,reach+std::sqrt(3.)*source_->stock.step);
-    pub.requested=source_->Advance(player,remove,add,view,population_.Available());
+    pub.requested=source_->Advance(player,remove,add,view,population_.Available(),&population_);
     if(population_.changed.empty())return;
     auto& changed=population_.changed;
     std::sort(changed.begin(),changed.end());
@@ -979,8 +979,16 @@ void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4*
     frame.flora[2]=std::clamp(frame.flora[2]/std::max(1.f,population_.fernBakedDensity),0.f,1.f);
     if(!std::equal(lastFlora_.begin(),lastFlora_.end(),frame.flora))frame.params[3]=1.f;
     const bool masksChanged=frame.flora[2]!=lastFlora_[2]||frame.flora[3]!=lastFlora_[3];
-    work.publication.writeSlots=(!built_||masksChanged)?population_.instances.size():
-        population_.changed.size()*PartitionedPopulation::BlockSize+dirtyPoses_.size();
+    // Mirror ForestPartitionSetup. Live prefixes can change BLAS. Empty
+    // blocks emit no operations except on retirement or a fresh AS build.
+    uint64_t operations=population_.live,rewrites=dirtyPoses_.size();
+    for(auto id:population_.changed){
+        const auto live=population_.partitions[id].range[2];
+        if(!live)operations+=PartitionedPopulation::BlockSize;
+        rewrites+=live?live:PartitionedPopulation::BlockSize;
+    }
+    work.publication.operationSlots=built_?operations:population_.instances.size();
+    work.publication.writeSlots=(!built_||masksChanged)?work.publication.operationSlots:rewrites;
     std::copy_n(frame.flora,4,lastFlora_.begin());
     lastError_=frame.params[0];frame.ptlas[3]=ray.dimensions[3];
     // Same Direct list and submission-owned upload lifetime as the PTLAS.

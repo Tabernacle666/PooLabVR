@@ -61,7 +61,8 @@ struct PlantStream {
     // whole map nodes under the lock and performs admission outside it.
     template<class Remove,class Add>
     Clock::time_point Advance(WorldPoint player,Remove remove,Add add,
-        std::optional<PlantView> view={},size_t available=PartitionedPopulation::MaxBlocks)const{
+        std::optional<PlantView> view={},size_t available=PartitionedPopulation::MaxBlocks,
+        PartitionedPopulation* pool=nullptr)const{
         if(!prepare||!stock.step)return {};
         const auto now=Clock::now();
         const auto cell=GpuTileKey::At(player,stock.step);
@@ -139,11 +140,30 @@ struct PlantStream {
         Clock::time_point admitted{};
         constexpr size_t block=PartitionedPopulation::BlockSize;
         const auto cost=[](const PlantPage& p){return (p.plants.size()+block-1)/block;};
-        // Keep prepared recipes independent of handles. A retired partition
-        // cannot re-enter the free list until CollectFrame observes its fence.
-        const auto publish=[&](Pages::iterator it){
+        // Compute the complete ready wave before touching handles. Reserve
+        // once, even when several workers finished during one display frame.
+        std::vector<Pages::iterator> readyPages;
+        size_t contacts=0,demand=0;
+        for(auto key:wanted){
+            auto it=prepared.find(key);
+            if(it==prepared.end())continue;
+            contacts+=cost(it->second);
+            readyPages.push_back(it);
+        }
+        demand=contacts;
+        for(auto it=prepared.begin();it!=prepared.end();){
+            auto current=it++;
+            if(wanted.contains(current->first))continue;
+            if(needed(current->first)){
+                demand+=cost(current->second);
+                readyPages.push_back(current);
+            }else if(!keep(current->first))prepared.erase(current);
+        }
+        size_t writable=pool?pool->ReserveAdmission(demand,contacts):available;
+        for(auto it:readyPages){
             const auto count=cost(it->second);
-            if(count>available)return;
+            if(count>writable)continue; // Retain recipe and retry after CollectFrame.
+            writable-=count;
             available-=count;
             auto node=prepared.extract(it);
             const auto base=handles.Admit(node.key());
@@ -151,15 +171,6 @@ struct PlantStream {
             auto where=pages.insert(std::move(node)).position;
             add(where->first,where->second);
             admitted=requested;
-        };
-        for(auto key:wanted){
-            auto it=prepared.find(key);
-            if(it!=prepared.end())publish(it);
-        }
-        for(auto it=prepared.begin();it!=prepared.end();){
-            auto current=it++;
-            if(needed(current->first))publish(current);
-            else if(!keep(current->first))prepared.erase(current);
         }
         if(working||!available)return admitted;
         std::vector<GpuTileKey> missing;

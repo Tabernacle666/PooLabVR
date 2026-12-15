@@ -17,11 +17,26 @@ struct PartitionedPopulation {
     size_t Available()const{return freeBlocks.size()+MaxBlocks-blocks;}
     std::map<uint32_t,std::vector<uint32_t>> sectors;
     std::vector<uint32_t> freeBlocks,changed;
-    size_t live{};
+    size_t live{},retiring{};
+    // Distinguish a new high-water mark from the same population moving
+    // across a boundary while old GPU readers still own its former slots.
+    size_t ReserveAdmission(size_t demand,size_t contacts){
+        const size_t free=freeBlocks.size();
+        const size_t reusable=free+retiring;
+        const size_t extra=std::max(demand>reusable?demand-reusable:0,
+                                    contacts>free?contacts-free:0);
+        if(extra&&blocks<MaxBlocks){
+            const auto growth=std::max<size_t>(extra,blocks/2);
+            Grow(blocks+std::min(MaxBlocks-blocks,growth));
+        }
+        return freeBlocks.size();
+    }
     void Grow(size_t count);
     template<class Models> void Add(const PlantPage&,const Models&);
     void Remove(const PlantPage&,std::vector<uint32_t>& retired);
     void Recycle(std::span<const uint32_t> retired){
+        Validate(retired.size()<=retiring,"forest partition fence returned twice");
+        retiring-=retired.size();
         freeBlocks.insert(freeBlocks.end(),retired.begin(),retired.end());
     }
     std::vector<WorldPoint> centers;
@@ -56,6 +71,7 @@ inline void PartitionedPopulation::Grow(size_t count){
 inline void PartitionedPopulation::Remove(const PlantPage& page,std::vector<uint32_t>& retired){
     if(page.plants.empty())return;
     const auto slot=(page.plants.front().id-1)/PageSlots;
+    retiring+=sectors.at(slot).size();
     for(auto part:sectors.at(slot)){
         const auto start=part*BlockSize;
         auto& p=partitions[part];p={};p.range[0]=start;p.range[1]=BlockSize;p.state[0]=1;
@@ -85,6 +101,9 @@ template<class Models> inline void PartitionedPopulation::Add(const PlantPage& p
         auto& p=partitions[parts.back()];
         // range.z is the CPU live count. The GPU owns its last-visit serial.
         auto& i=instances[p.range[0]+p.range[2]++];
+        // range.z becomes the GPU visit serial. Retain the occupied prefix
+        // separately so classification never walks padding after initial build.
+        p.lo[3]=float(p.range[2]);
         i=plant;i.partition=parts.back();
         const auto& b=models[i.species].bounds;
         const float vertical=i.species==14u?GrassHeight(i.attribute):i.scale;

@@ -14,7 +14,7 @@ cbuffer ForestFrame : register(b0){
     row_major float4x4 vp[2];
     float4 eyes[2]; // world xyz, projection scale in pixels
     uint4 counts; // instances, geometries, groups, models
-    float4 params; // pixel threshold, ground Y, unused, force classification
+    float4 params; // pixel threshold, argument pages, initial build, force classification
     uint4 ptlas; // variant count, reserved, partitions, serial
     float4 flora; // reserved x/y (legacy ABI), fern density fraction, fruit density
 };
@@ -59,6 +59,11 @@ uint CullBits(float4 p){
 void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
     uint id=tid.x;if(id>=ptlas.z)return;
     Partition p=partitions[id];uint visible=0;bool crossing=false;
+    // NVAPI initializes every slot on a fresh build. A retired block must
+    // clear its masks once before its fence can return it to the free list.
+    const uint liveCount=uint(p.lo.w);
+    if(params.z==0&&liveCount==0&&p.state.x==0)return;
+    const uint slotCount=(params.z!=0||liveCount==0)?p.range.y:liveCount;
     for(uint eye=0;eye<2;++eye){
         uint andBits=63,orBits=0;
         for(uint n=0;n<8;++n){
@@ -85,12 +90,12 @@ void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
     partitions[id].state=uint4(0,0,0,asuint(3.0e38f));
     [unroll] for(uint j=0;j<2;++j)
         partitions[id].classifiedEyes[j]=float4(eyes[j].xyz-renderCenters[id],eyes[j].w);
-    uint blocks=(p.range.y+255u)/256u,first;
+    uint blocks=(slotCount+255u)/256u,first;
     InterlockedAdd(dispatchArgs[0],blocks*2u,first);first/=2u;
     for(uint i=0;i<blocks;++i){
-        uint start=i*256u;activeBlocks[first+i]=uint4(p.range.x+start,min(256u,p.range.y-start),id,0);
+        uint start=i*256u;activeBlocks[first+i]=uint4(p.range.x+start,min(256u,slotCount-start),id,0);
     }
-    InterlockedAdd(status[2],1);InterlockedAdd(status[3],p.range.y);
+    InterlockedAdd(status[2],1);InterlockedAdd(status[3],slotCount);
 }
 // Indirect dispatch can cross DX12's per-dimension group limit at high density.
 // Keep the full 1D group count separately; flatten the 2D dispatch in consumers.
