@@ -23,7 +23,29 @@ struct SoilMaterial {
 };
 
 // Persistent material history, distinct from a particular wheel contact.
-struct SoilHistory { double plasticTravelM{}; };
+struct SoilHistory {
+    double plasticTravelM{};
+    // Excess pore pressure normalised by current overburden/contact stress.
+    // Drainage changes effective friction, never reverses plastic damage.
+    double excessPressureRatio{},drainRatePerS{},pressureTimeS{};
+};
+inline void DrainSoilHistory(SoilHistory& h,double timeS){
+    if(timeS>h.pressureTimeS){
+        h.excessPressureRatio*=std::exp(-h.drainRatePerS*(timeS-h.pressureTimeS));
+        h.pressureTimeS=timeS;
+    }
+}
+inline SoilHistory MixSoilHistory(SoilHistory a,double va,SoilHistory b,double vb){
+    if(va<=0.)return vb>0.?b:SoilHistory{};
+    if(vb<=0.)return a;
+    const double time=std::max(a.pressureTimeS,b.pressureTimeS);
+    DrainSoilHistory(a,time);DrainSoilHistory(b,time);
+    const double f=vb/(va+vb);
+    const double ratio=std::lerp(a.excessPressureRatio,b.excessPressureRatio,f);
+    const double rate=ratio>0.?std::lerp(a.excessPressureRatio*a.drainRatePerS,
+        b.excessPressureRatio*b.drainRatePerS,f)/ratio:std::max(a.drainRatePerS,b.drainRatePerS);
+    return {std::lerp(a.plasticTravelM,b.plasticTravelM,f),ratio,rate,time};
+}
 // Transient elastic displacement of a contact with this material element.
 // The caller must reset it when the element leaves the contact patch.
 struct SoilContactState { Tangent2 elasticM{}; };
@@ -64,18 +86,29 @@ inline SoilContactResult StepSoilContact(const SoilMaterial& m, SoilHistory& soi
     // Overload of a cohesive surface mat remoulds it under normal stress,
     // even without longitudinal slip. Stress/density gives a squared
     // characteristic failure speed. A pressure-safe mat retains strength.
-    if(m.normalYieldPa>0. && p>m.normalYieldPa && dt>0.)
-        soil.plasticTravelM+=dt*std::sqrt((p-m.normalYieldPa)/m.bulkDensityKgM3);
+    const double normalPlastic=m.normalYieldPa>0.&&p>m.normalYieldPa&&dt>0.?
+        dt*std::sqrt((p-m.normalYieldPa)/m.bulkDensityKgM3):0.;
+    soil.plasticTravelM+=normalPlastic;
     const auto intact = [&](double extra) {
         return std::exp(-(soil.plasticTravelM + extra) / m.remouldingLengthM);
     };
-    const double slipSpeed=std::hypot(surfaceSlipMps.x,surfaceSlipMps.y);
-    const double effectivePressure=m.drainageSlipMps>0.?
-        p*std::lerp(std::clamp(m.undrainedPressureFraction,0.,1.),1.,std::exp(-slipSpeed/m.drainageSlipMps)):p;
+    // Reduced drainage law: plastic displacement builds excess pressure,
+    // drainage dissipates it over time. Integrate the two competing rates
+    // exactly over the step. At large slip their ratio changes smoothly;
+    // releasing the throttle cannot restore the destroyed soil structure.
+    const double drain=m.drainageSlipMps>0.?m.drainageSlipMps/m.remouldingLengthM:0.;
+    const double maxExcess=1.-std::clamp(m.undrainedPressureFraction,0.,1.);
+    const auto pressure=[&](double plastic){
+        if(drain<=0.)return 0.;
+        const double generation=(normalPlastic+plastic)/m.remouldingLengthM;
+        const double relaxation=drain*std::max(0.,dt),sum=generation+relaxation;
+        if(sum<=0.)return soil.excessPressureRatio;
+        return std::lerp(soil.excessPressureRatio,maxExcess*generation/sum,-std::expm1(-sum));
+    };
     const auto strength = [&](double extra) {
         const double a = intact(extra);
         return std::lerp(m.residualCohesionPa, m.peakCohesionPa, a)
-             + effectivePressure * std::lerp(m.residualFrictionTan, m.peakFrictionTan, a);
+             + p*(1.-pressure(extra)) * std::lerp(m.residualFrictionTan, m.peakFrictionTan, a);
     };
     const Tangent2 trial{contact.elasticM.x + surfaceSlipMps.x * dt,
                          contact.elasticM.y + surfaceSlipMps.y * dt};
@@ -95,6 +128,7 @@ inline SoilContactResult StepSoilContact(const SoilMaterial& m, SoilHistory& soi
     contact.elasticM = {trial.x * fraction, trial.y * fraction};
     const double limit = strength(plastic);
     const double bearing = std::lerp(m.remouldedBearingPa, m.intactBearingPa, intact(plastic));
+    soil.excessPressureRatio=pressure(plastic);soil.drainRatePerS=drain;
     soil.plasticTravelM += plastic;
     const double factor = -m.shearStiffnessPaPerM * areaM2;
     return {{factor * contact.elasticM.x, factor * contact.elasticM.y},

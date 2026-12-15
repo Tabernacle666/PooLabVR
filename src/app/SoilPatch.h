@@ -18,16 +18,19 @@ struct SoilCellKey {
 struct SoilColumn {
     double thicknessM{};
     SoilHistory history{};
+    // Normal-load settlement belongs to this column, not to transported soil.
+    double bearingSetM{};
 };
 struct SoilTransfer {
     SoilCellKey from{}, to{};
     double depthM{};
+    bool bearing{};
 };
 
 class SoilPatch {
     double cellM_;
     std::int64_t width_,height_;
-    double initialDepthM_;
+    double initialDepthM_,timeS_{};
     std::map<SoilCellKey, SoilColumn> edited_;
     std::set<SoilCellKey> surfaceChanges_;
     double InitialDepth(SoilCellKey k) const {
@@ -35,13 +38,16 @@ class SoilPatch {
             ? initialDepthM_ : 0.;
     }
     SoilColumn& Edit(SoilCellKey k) {
-        return edited_.try_emplace(k, SoilColumn{InitialDepth(k), {}}).first->second;
+        auto& c=edited_.try_emplace(k, SoilColumn{InitialDepth(k), {}}).first->second;
+        DrainSoilHistory(c.history,timeS_);return c;
     }
 public:
     // width is the test recipe's extent, not a bound on transport or storage.
     SoilPatch(double cellM, std::int64_t width, double depthM, std::int64_t height=0)
         : cellM_(cellM), width_(width), height_(height>0?height:width), initialDepthM_(depthM) {}
     double CellSize() const { return cellM_; }
+    double TimeS()const{return timeS_;}
+    void AdvanceTime(double dt){if(dt>0.)timeS_+=dt;}
     bool ContainsEditedOrInitial(SoilCellKey k)const{return InitialDepth(k)>0.||edited_.contains(k); }
     SoilCellKey Key(Tangent2 p) const {
         return {static_cast<std::int64_t>(std::floor(p.x / cellM_)),
@@ -49,9 +55,12 @@ public:
     }
     SoilColumn Read(SoilCellKey k) const {
         const auto it = edited_.find(k);
-        return it == edited_.end() ? SoilColumn{InitialDepth(k), {}} : it->second;
+        auto c=it==edited_.end()?SoilColumn{InitialDepth(k),{}}:it->second;
+        DrainSoilHistory(c.history,timeS_);return c;
     }
-    double SurfaceDelta(SoilCellKey k) const { return Read(k).thicknessM - InitialDepth(k); }
+    double SurfaceDelta(SoilCellKey k) const {
+        const auto it=edited_.find(k);return it==edited_.end()?0.:it->second.thicknessM-InitialDepth(k);
+    }
     const auto& Edits() const { return edited_; }
     // History-only changes do not invalidate the geometry. Consume changes
     // once, then retain pending publication in the existing world owner.
@@ -75,6 +84,7 @@ public:
         auto& column = Edit(key);
         auto result = StepSoilContact(material, column.history, contact,
                                       normalN, areaM2, slipMps, dt);
+        column.history.pressureTimeS+=std::max(0.,dt);
         result.sinkageM = std::min(result.sinkageM, column.thicknessM);
         return result;
     }
@@ -85,6 +95,7 @@ public:
         const double depth=std::clamp(depthM,0.,before.thicknessM);
         if(depth>0.) {
             auto& c=Edit(k);c.thicknessM-=depth;
+            c.bearingSetM=std::max(0.,c.bearingSetM-depth);
             if(c.thicknessM==0.)c.history={};
             surfaceChanges_.insert(k);
         }
@@ -94,8 +105,9 @@ public:
         if(parcel.thicknessM<=0.)return;
         auto& c=Edit(k);
         const double total=c.thicknessM+parcel.thicknessM;
-        c.history.plasticTravelM=(c.thicknessM*c.history.plasticTravelM+
-            parcel.thicknessM*parcel.history.plasticTravelM)/total;
+        DrainSoilHistory(parcel.history,timeS_);
+        c.history=MixSoilHistory(c.history,c.thicknessM,parcel.history,parcel.thicknessM);
+        c.bearingSetM=std::max(0.,c.bearingSetM-parcel.thicknessM);
         c.thicknessM=total;surfaceChanges_.insert(k);
     }
     // A transaction samples the pre-transfer columns. Competing contacts share
@@ -105,24 +117,28 @@ public:
         std::map<SoilCellKey, double> requested;
         for (const auto& m : moves)
             if (m.from != m.to && m.depthM > 0.) requested[m.from] += m.depthM;
-        struct Change { double outgoing{}, incoming{}, incomingHistory{}; };
+        struct Change { double outgoing{}, bearingOutgoing{}, incoming{}; SoilHistory incomingHistory{}; };
         std::map<SoilCellKey, Change> changes;
         for (const auto& m : moves) {
             if (m.from == m.to || m.depthM <= 0.) continue;
             const auto source = Read(m.from);
             const double depth = m.depthM * std::min(1., source.thicknessM / requested.at(m.from));
             if (depth <= 0.) continue;
-            changes[m.from].outgoing += depth;
-            auto& dest = changes[m.to];
-            dest.incoming += depth;
-            dest.incomingHistory += depth * source.history.plasticTravelM;
+            auto& from=changes[m.from];from.outgoing+=depth;
+            if(m.bearing)from.bearingOutgoing+=depth;
+            auto& dest=changes[m.to];
+            dest.incomingHistory=MixSoilHistory(dest.incomingHistory,dest.incoming,source.history,depth);
+            dest.incoming+=depth;
         }
         for (const auto& [key,d] : changes) {
             auto& c = Edit(key);
             const double remaining = std::max(0., c.thicknessM - d.outgoing);
             const double total = remaining + d.incoming;
-            c.history.plasticTravelM = total > 0.
-                ? (remaining * c.history.plasticTravelM + d.incomingHistory) / total : 0.;
+            c.history=MixSoilHistory(c.history,remaining,d.incomingHistory,d.incoming);
+            // Excavation or incoming loose soil removes the load-set memory.
+            // Merely being low in an eroded rut gives no bearing credit.
+            c.bearingSetM=total>0.?std::max(0.,c.bearingSetM+d.bearingOutgoing-
+                (d.outgoing-d.bearingOutgoing)-d.incoming):0.;
             if (total != c.thicknessM) surfaceChanges_.insert(key);
             c.thicknessM = total;
         }

@@ -15,9 +15,13 @@ int main(){
     assert(wide.plasticTravelM==0.&&narrow.plasticTravelM>0.);
     assert(broad.pressurePa<mat.normalYieldPa&&na.sinkageM>wa.sinkageM*2.);
     SoilHistory slow{1.},fast{1.};SoilContactState c{},d{};
-    const auto s=StepSoilContact(mat,slow,c,800.,.05,{-.01,0.},1./120.);
-    const auto f=StepSoilContact(mat,fast,d,800.,.05,{-4.,0.},1./120.);
-    assert(s.shearStrengthPa>f.shearStrengthPa*2.);
+    SoilContactResult s{},f{};
+    // Compare developed contact states, not a one-tick speed multiplier.
+    for(int i=0;i<240;++i){
+        s=StepSoilContact(mat,slow,c,800.,.05,{-.01,0.},1./120.);
+        f=StepSoilContact(mat,fast,d,800.,.05,{-4.,0.},1./120.);
+    }
+    assert(s.shearStrengthPa>f.shearStrengthPa);
     SoilPatch p(.1,100,2.,1000);assert(p.Read({99,999}).thicknessM==2.&&p.Read({100,999}).thicknessM==0.);
     SoilWheelState wheel{};double bearingVolume=0.;
     for(int i=0;i<120;++i){auto r=StepSoilWheel(p,mat,wheel,{5.,50.},0.,broad.contactLengthM,.26,.02,913.,{},0.,1./120.);bearingVolume+=r.bearingVolumeM3;assert(r.plasticVolumeM3==0.);}

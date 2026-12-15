@@ -68,7 +68,7 @@ class AtcSoilDrive {
         const double target=compression+damping/stiffness*rate;
         if(compression<=0.||target<=0.)return 0.;
         const auto soil=patch_.Read(key);
-        const double indent=std::max(0.,-patch_.SurfaceDelta(key));
+        const double indent=soil.bearingSetM;
         if(soil.thicknessM<=indent)return stiffness*target;
         const double a=std::exp(-soil.history.plasticTravelM/material_.remouldingLengthM);
         const double modulus=std::lerp(material_.remouldedBearingPa,material_.intactBearingPa,a);
@@ -158,7 +158,7 @@ public:
                 const auto key=patch_.Key({hub.x+std::cos(f.heading)*supports[i].contactForeM,
                     hub.y+std::sin(f.heading)*supports[i].contactForeM});const auto c=patch_.Read(key);
                 const auto b=Matter::SolveSoilBearing(material_,c.history,f.normal,s.wheelRadiusM,f.width,f.length);
-                rest[i]=supports[i].heightM-(c.thicknessM>0.?std::max(0.,std::min(c.thicknessM,b.sinkageM)-std::max(0.,-patch_.SurfaceDelta(key))):0.);
+                rest[i]=supports[i].heightM-(c.thicknessM>0.?std::max(0.,std::min(c.thicknessM,b.sinkageM)-c.bearingSetM):0.);
             }
             const double rear=(rest[1]+rest[2])*.5;
             heave_=std::lerp(rear,rest[0],s.frontLoadFraction);

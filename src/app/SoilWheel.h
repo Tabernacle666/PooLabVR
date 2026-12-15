@@ -56,9 +56,9 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
         result.forceN.y+=response.wheelForceN.y;
         // Bearing is a separate normal-load mechanism. Incompressible wet
         // earth moves sideways under the tire until the pressure-supported
-        // indentation is reached. Existing rut depth supports part of the
-        // indentation; do not excavate the same depth again every tick.
-        const double indentation=std::max(0.,-patch.SurfaceDelta(key));
+        // indentation is reached. Only previous load-set displacement
+        // supports it; an eroded hole by itself is not consolidated soil.
+        const double indentation=soil.bearingSetM;
         const double remaining=std::max(0.,response.sinkageM-indentation);
         const double rate=std::sqrt(9.81*remaining);
         const double depth=std::min({remaining,rate*dt,soil.thicknessM})*std::min(1.,area/(cellM*cellM));
@@ -72,8 +72,8 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
             // Split normal displacement toward both free flanks; the closer
             // free flank receives more. This is independent of wheel slip.
             const double right=std::clamp(.5+across/widthM,0.,1.);
-            bearingMoves.push_back({key,shift(1.),depth*right});
-            bearingMoves.push_back({key,shift(-1.),depth*(1.-right)});
+            bearingMoves.push_back({key,shift(1.),depth*right,true});
+            bearingMoves.push_back({key,shift(-1.),depth*(1.-right),true});
             result.bearingVolumeM3+=depth*cellM*cellM;
         }
         // Report only the remaining penetration below the modified ground;

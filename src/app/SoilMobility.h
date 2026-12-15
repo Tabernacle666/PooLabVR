@@ -11,6 +11,19 @@ struct MudParcel {
     double Radius()const {return std::cbrt(3.*volumeM3/(4.*std::numbers::pi));}
 };
 
+// Exact area of a disk clipped to an axis-aligned rectangle. Used to
+// distribute an impacting parcel by its physical footprint, not cell centre.
+inline double CircleCellArea(double r,double x0,double x1,double y0,double y1){
+    if(r<=0.)return 0.;
+    const auto primitive=[&](double x){return .5*(x*std::sqrt(std::max(0.,r*r-x*x))+r*r*std::asin(std::clamp(x/r,-1.,1.)));};
+    const auto quadrant=[&](double x,double y){
+        const double a=std::min(std::abs(x),r),b=std::min(std::abs(y),r);
+        const double flat=std::min(a,std::sqrt(std::max(0.,r*r-b*b)));
+        return std::copysign(1.,x)*std::copysign(1.,y)*(b*flat+primitive(a)-primitive(flat));
+    };
+    return std::max(0.,quadrant(x1,y1)-quadrant(x0,y1)-quadrant(x1,y0)+quadrant(x0,y0));
+}
+
 // Local reduced bulk-matter dynamics. No work for stable untouched soil.
 class SoilMobility {
     SoilPatch& patch_;
@@ -22,8 +35,20 @@ class SoilMobility {
     std::set<SoilCellKey> active_;
     void Activate(SoilCellKey k) {
         active_.insert(k);
-        for(const auto d:std::array<SoilCellKey,4>{{{1,0},{-1,0},{0,1},{0,-1}}})
-            active_.insert({k.x+d.x,k.y+d.y});
+        for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x)
+            active_.insert({k.x+x,k.y+y});
+    }
+    void DepositParcel(const MudParcel& p){
+        const double r=p.Radius(),cell=patch_.CellSize(),area=cell*cell;
+        const auto first=patch_.Key({p.p.x-r,p.p.y-r}),last=patch_.Key({p.p.x+r,p.p.y+r});
+        std::vector<std::pair<SoilCellKey,double>> cells;
+        double sum=0.;
+        for(auto y=first.y;y<=last.y;++y)for(auto x=first.x;x<=last.x;++x){
+            const double a=CircleCellArea(r,x*cell-p.p.x,(x+1)*cell-p.p.x,y*cell-p.p.y,(y+1)*cell-p.p.y);
+            if(a>0.){cells.push_back({{x,y},a});sum+=a;}
+        }
+        if(sum<=0.){const auto k=patch_.Key(p.p);patch_.Deposit(k,{p.volumeM3/area,p.history});Activate(k);return;}
+        for(const auto& [key,weight]:cells){patch_.Deposit(key,{p.volumeM3*weight/(sum*area),p.history});Activate(key);}
     }
 public:
     SoilMobility(SoilPatch& p,SoilMaterial m,double density=1600.,double gravity=9.81)
@@ -42,11 +67,11 @@ public:
         const double pressure=.5*density_*slipSpeed*slipSpeed;
         const double airborne=pressure/(pressure+std::max(1.,strengthPa));
         const double launchHeight=surface_.Height(exit);
-        double volume=0.,history=0.;
+        double volume=0.;SoilHistory history{};
         for(const auto& m:moves){
             const auto lifted=patch_.Extract(m.from,m.depthM*airborne);
             const double v=lifted.thicknessM*area;
-            volume+=v;history+=v*lifted.history.plasticTravelM;
+            history=MixSoilHistory(history,volume,lifted.history,v);volume+=v;
             Activate(m.from);Activate(m.to);
         }
         std::vector<SoilTransfer> grounded;
@@ -54,7 +79,7 @@ public:
         for(const auto& m:moves)grounded.push_back({m.from,m.to,m.depthM*(1.-airborne)});
         patch_.Transfer(grounded);
         if(volume>0.) {
-            MudParcel p{nextId_++,exit,velocity,launchHeight,.65*slipSpeed,volume,{history/volume}};
+            MudParcel p{nextId_++,exit,velocity,launchHeight,.65*slipSpeed,volume,history};
             p.height+=p.Radius();parcels_.push_back(p);
         }
     }
@@ -64,7 +89,8 @@ public:
     }
     void Step(double dt) {
         if(dt<=0.)return;
-        const double cell=patch_.CellSize(),area=cell*cell;
+        patch_.AdvanceTime(dt);
+        const double cell=patch_.CellSize();
         // Integrate ballistic clods, then deposit the exact carried volume
         // into the receiving material column on contact with the surface.
         for(auto it=parcels_.begin();it!=parcels_.end();){
@@ -72,14 +98,13 @@ public:
             p.p.x+=p.velocity.x*dt;p.p.y+=p.velocity.y*dt;
             p.height+=p.vertical*dt-.5*gravity_*dt*dt;p.vertical-=gravity_*dt;
             if(p.height-p.Radius()<=surface_.Height(p.p)&&p.vertical<=0.){
-                const auto k=patch_.Key(p.p);
-                patch_.Deposit(k,{p.volumeM3/area,p.history});Activate(k);
+                DepositParcel(p);
                 it=parcels_.erase(it);
             }else ++it;
         }
-        // Four-neighbour gravity relaxation. A cohesive yield head plus
-        // friction slope resists flow. A snapshot transaction shares the
-        // available depth among competing downhill neighbours.
+        // Nine-point isotropic diffusion stencil, with a cohesive yield
+        // threshold and actual neighbour distances. Normalised conductance
+        // distributes at most half of a local height imbalance per exchange.
         auto work=std::exchange(active_,{});
         std::vector<SoilTransfer> transfers;
         for(const auto k:work){
@@ -87,15 +112,19 @@ public:
             if(source.thicknessM<=0.)continue;
             const double a=std::exp(-source.history.plasticTravelM/material_.remouldingLengthM);
             const double c=std::lerp(material_.residualCohesionPa,material_.peakCohesionPa,a);
-            const double friction=std::lerp(material_.residualFrictionTan,material_.peakFrictionTan,a);
-            const double yieldHead=friction*cell+c/(density_*gravity_);
-            for(const auto d:std::array<SoilCellKey,4>{{{1,0},{-1,0},{0,1},{0,-1}}}){
-                const SoilCellKey n{k.x+d.x,k.y+d.y};
+            const double friction=std::lerp(material_.residualFrictionTan,material_.peakFrictionTan,a)*
+                (1.-source.history.excessPressureRatio);
+            for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){
+                if(x==0&&y==0)continue;
+                const SoilCellKey n{k.x+x,k.y+y};
+                const double distance=cell*std::hypot(double(x),double(y));
+                const double yieldHead=friction*distance+c/(density_*gravity_);
                 const double excess=patch_.SurfaceDelta(k)-patch_.SurfaceDelta(n)-yieldHead;
                 if(excess<=0.)continue;
-                const double fraction=1.-std::exp(-dt*std::sqrt(gravity_*excess)/cell);
-                const double depth=std::min(source.thicknessM,excess*.125*fraction);
-                if(depth>0.){transfers.push_back({k,n,depth});Activate(k);Activate(n);}
+                const double fraction=-std::expm1(-dt*std::sqrt(gravity_*excess)/distance);
+                const double weight=(x==0||y==0)?4.:1.;
+                const double depth=std::min(source.thicknessM,excess*weight/40.*fraction);
+                if(depth>0.&&source.thicknessM-depth<source.thicknessM){transfers.push_back({k,n,depth});Activate(k);Activate(n);}
             }
         }
         patch_.Transfer(transfers);
