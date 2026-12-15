@@ -194,7 +194,7 @@ function(shader source entry profile)
         list(APPEND shader_deps shaders/solar_visibility.hlsli)
     endif()
     if(source STREQUAL "scene.hlsl")
-        list(APPEND shader_deps shaders/reflection_hit.hlsli shaders/solar_visibility.hlsli shaders/matrix_core.hlsli shaders/phosphor_glyphs.hlsli shaders/weather.hlsli)
+        list(APPEND shader_deps src/core/OceanDepth.h shaders/reflection_hit.hlsli shaders/solar_visibility.hlsli shaders/matrix_core.hlsli shaders/phosphor_glyphs.hlsli shaders/weather.hlsli)
         if(ARGC GREATER 3 AND ARGV3 STREQUAL "32")
             list(APPEND shader_deps shaders/shuttle_crt.hlsli shaders/phosphor_glyphs.hlsli)
         endif()
@@ -334,6 +334,7 @@ add_custom_target(OASISShaders DEPENDS ${SHADER_OUTPUTS})
 set(OASIS_PIPELINE_INPUT "DX12-SM66-OMM4-RS11-Agility${_agility_cache}-DXC1.9-Zpr-O3-MSAA${OASIS_MSAA_SAMPLES}-${CMAKE_CXX_COMPILER_ID}${CMAKE_CXX_COMPILER_VERSION}")
 set(OASIS_PIPELINE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GpuInstanceVisual.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/core/OceanDepth.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GpuMeshTypes.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/Graphics.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GraphicsCut.cpp"

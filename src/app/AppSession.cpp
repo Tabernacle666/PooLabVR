@@ -2412,7 +2412,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::optional<BetaMugGun> mugGun;
     std::optional<BetaResidentLamp> streetLamp;
     if(betaMode&&!mg2Review){
-        streetLamp.emplace(scene,world,*building);
+        streetLamp.emplace(scene,world,*building,
+            betaMode&&!automated&&!sunTest&&!prismTest?profileFolder/"moteur"/"lamp-deltas.bin":std::filesystem::path{});
         contributions=streetLamp->Bind(contributions);
         mugGun.emplace(scene,world);
         if(!automated)surfaceSupply.emplace(scene,building->Territory().Body(),TerritorialCatalog::Side*.5);
@@ -3481,6 +3482,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(sessionTraceEnabled&&!lodTest&&!benchTest){cutTrace.Collect(graphics,true);if(!sunTest&&!prismTest){sessionTrace.CollectOptical(graphics,true);sessionTrace.CollectDepth(graphics,true);}}
     if(sessionTour)diagnostic.loopCompleted=sessionTrace.FinishLoop();
     if(routeTest)diagnostic.prismCompleted=prismBenchmark.Finish(graphics,diagnostic.prismCompleted);
+    if(streetLamp&&!streetLamp->Save())DiagnosticLine("lamp_deltas=write_failed\r\n");
     if(persistVehicles&&vehicles){
         const auto ship=shuttle.SavedRoot();
         DiskBake::Writer writer(parkingSave);
