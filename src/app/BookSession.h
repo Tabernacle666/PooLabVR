@@ -599,7 +599,8 @@ class BookSession {
                 print.push_back(sourceFaces[size_t(face)]);faces.emplace_back();
             }else if(line.starts_with("file:")){
                 const std::filesystem::path file(line.substr(5));
-                if(file.filename()!=file||file.extension()!=".jpg")throw AssetImportError("Book page path");
+                if(file.filename()!=file||(file.extension()!=".jpg"&&file.extension()!=".png"))
+                    throw AssetImportError("Book page path");
                 print.push_back(resource.neutral);faces.push_back(root/file);
             }else throw AssetImportError("Book print face entry");
         }

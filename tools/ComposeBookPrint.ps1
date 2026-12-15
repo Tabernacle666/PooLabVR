@@ -129,9 +129,14 @@ function Draw-Centred($Graphics,[string]$Text,[Drawing.Font]$Font,[single]$Y) {
     $x = [single](($W - (Width-Of $Text $Font))/2)
     $Graphics.DrawString($Text,$Font,$ink,([System.Drawing.PointF]::new($x,$Y)),$fmt)
 }
-function Save-Face([Drawing.Bitmap]$Bitmap) {
-    $name = 'page-{0:000000}.jpg' -f $faces.Count
-    $Bitmap.Save((Join-Path $temp $name),$jpeg,$jpegParams)
+function Save-Face([Drawing.Bitmap]$Bitmap,[bool]$Lossless=$false) {
+    if ($Lossless) {
+        $name = 'page-{0:000000}.png' -f $faces.Count
+        $Bitmap.Save((Join-Path $temp $name),[Drawing.Imaging.ImageFormat]::Png)
+    } else {
+        $name = 'page-{0:000000}.jpg' -f $faces.Count
+        $Bitmap.Save((Join-Path $temp $name),$jpeg,$jpegParams)
+    }
     $faces.Add("file:$name")
 }
 function New-PageGraphics([Drawing.Bitmap]$Bitmap) {
@@ -276,7 +281,8 @@ function Add-IllustrationRows($Rows,$Section,[int]$After) {
             if ($art.caption) { $caption=@(Wrap-Line ([string]$art.caption) $label ([single]($W-2*$margin))) }
             $maxWidth=([single]($W-2*$margin))
             if ($art.mode -eq 'vignette') { $maxWidth *= .64 }
-            $factor=[Math]::Min($maxWidth/$source.Width,($H*.68)/$source.Height)
+            $maxHeight=if ($art.mode -eq 'plate') { $H*.83 } else { $H*.38 }
+            $factor=[Math]::Min($maxWidth/$source.Width,$maxHeight/$source.Height)
             $Rows.Add(@{Art=$true;Path=$path;W=[single]($source.Width*$factor);H=[single]($source.Height*$factor);Caption=$caption;Plate=($art.mode -eq 'plate')})
         } finally { $source.Dispose() }
     }
@@ -296,10 +302,10 @@ function Draw-Illustration($Graphics,$Row,[single]$Y,[single]$ImageHeight) {
         $cy += [single](36*$scale)
     }
 }
-function Finish-Page([Drawing.Bitmap]$Bitmap,$Graphics) {
+function Finish-Page([Drawing.Bitmap]$Bitmap,$Graphics,[bool]$Lossless=$false) {
     Draw-Centred $Graphics ([string]($faces.Count+1)) $label ([single]($H-104*$scale))
     $Graphics.Dispose()
-    Save-Face $Bitmap
+    Save-Face $Bitmap $Lossless
     $Bitmap.Dispose()
 }
 try {
@@ -360,8 +366,26 @@ try {
         $cursor = 0
         $continuation = $false
         while ($cursor -lt $rows.Count) {
+            # A plate is a separate typographic face, not a chapter page
+            # with a repeated heading crowding the engraving.
+            if ($rows[$cursor].Art -and $rows[$cursor].Plate) {
+                $plate=$rows[$cursor]
+                $bitmap=[System.Drawing.Bitmap]::new($paper)
+                $g=New-PageGraphics $bitmap
+                $captionHeight=[single](16*$scale+36*$scale*$plate.Caption.Count)
+                $top=[single](70*$scale)
+                $available=$bottom-$top-$captionHeight
+                if ($available -le 0) { $g.Dispose();$bitmap.Dispose();throw 'No room for plate' }
+                $imageHeight=[single][Math]::Min($available,$plate.H)
+                $y=[single]($top+($available-$imageHeight)/2)
+                Draw-Illustration $g $plate $y $imageHeight
+                Finish-Page $bitmap $g $true
+                $cursor++
+                continue
+            }
             $bitmap = [System.Drawing.Bitmap]::new($paper)
             $g = New-PageGraphics $bitmap
+            $illustrated=$false
             $heading = if ($continuation) { ([string]$section.rubric + ' - SUITE').Trim(' ','-') } else { [string]$section.rubric }
             if ($heading) { Draw-Centred $g $heading $label ([single](72*$scale)) }
             $y = [single](126*$scale)
@@ -381,6 +405,7 @@ try {
                     $imageHeight=[single][Math]::Min($available,$row.H)
                     if ($imageHeight -le 0) { throw "No room for illustration $($row.Path)" }
                     Draw-Illustration $g $row $y $imageHeight
+                    $illustrated=$true
                     $y += $imageHeight+$captionHeight
                     $cursor++
                     if ($row.Plate) { break }
@@ -395,7 +420,7 @@ try {
                 $cursor++
             }
             if ($cursor -eq $start) { $g.Dispose();$bitmap.Dispose();throw "Title leaves no room for body: $($section.title)" }
-            Finish-Page $bitmap $g
+            Finish-Page $bitmap $g $illustrated
             $continuation = $true
         }
     }
