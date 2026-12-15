@@ -156,14 +156,11 @@ public:
         // reference it are resident. This is essential for shared DAG cuts.
         // Propagate requests fine -> coarse, then publish coarse -> fine.
         for(auto it=order_.rbegin();it!=order_.rend();++it)if(wanted_[*it])for(auto p:sources_[*it].parents)wanted_[p]=1;
-        // Retire fine -> coarse after the previous frame fence. Preserve the
-        // coarse closure for every still-resident finer group.
-        for(auto it=order_.rbegin();it!=order_.rend();++it){
-            const auto g=*it;const auto& s=sources_[g];
-            if(!table_[g].Loaded()||s.persistent||wanted_[g])continue;
-            if(std::any_of(s.children.begin(),s.children.end(),[&](uint32_t c){return table_[c].Loaded();}))continue;
-            Unload(g);
-        }
+        // The sparse arenas address the entire finite shared model catalog.
+        // A frame's demand selects cuts, not the lifetime of cached payload.
+        // Keep each admitted group until the catalog is destroyed: losing a
+        // hit must not release geometry and CLAS that the next view can reuse.
+        // World instance pages have a separate residency/retirement policy.
         for(auto g:order_){
             const auto& s=sources_[g];
             if(!wanted_[g]||table_[g].Loaded())continue;

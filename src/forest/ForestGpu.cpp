@@ -396,7 +396,10 @@ Publication GpuForest::Publish(ID3D12CommandQueue* queue,ID3D12GraphicsCommandLi
     auto meta=cuts_.Metadata();
     for(uint32_t i=0;i<sharedBlas_.size();++i){
         const auto& v=cuts_.variants[i];const auto& m=cuts_.models[v.species];
-        const bool allowed=!v.groups.empty()&&std::all_of(v.groups.begin(),v.groups.end(),[&](uint32_t g){return table[g].Loaded()&&hitCut_[g];});
+        // Fixed shared cuts are immutable once constructed. Current hit
+        // eligibility controls their selection, not whether a cached cut is
+        // advertised as a usable fallback when its payload is still resident.
+        const bool allowed=!v.groups.empty()&&std::all_of(v.groups.begin(),v.groups.end(),[&](uint32_t g){return table[g].Loaded()&&(sharedBlas_[i]||hitCut_[g]);});
         if(!allowed)continue;
         if(!v.merged&&m.mergedIndex!=Invalid&&i==m.first+m.count-1)continue;
         if(!sharedBlas_[i]){
