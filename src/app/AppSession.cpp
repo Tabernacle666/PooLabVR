@@ -1,4 +1,5 @@
 #include "AppSession.h"
+#include <cwchar>
 #include "OasisMetric.h"
 #include "SessionLaunch.h"
 #include "TargetCalibration.h"
@@ -2758,8 +2759,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(planetBenchmark){
         if(!building||diagnosticLogPath.empty())Fail("Planet benchmark requires VR and journal");
         const auto p=building->ReceptionSpawn();
-        planetRouteStart={p.x,p.y,p.z};
-        char line[256];std::snprintf(line,sizeof(line),"planet_benchmark radius_km=%.0f warmup_s=12 leg_m=2000 initial_kmh=25 multiplier=2 vehicle=none camera=locked_forward start_x=%.3f start_z=%.3f\\r\\n",PlanetBenchmarkKm,double(p.x),double(p.z));
+        planetRouteStart=building->Territory().Body().Surface({p.x,p.y,p.z});
+        char line[256];std::snprintf(line,sizeof(line),"planet_benchmark radius_km=%.0f warmup_s=12 leg_m=2000 initial_kmh=25 multiplier=2 vehicle=none camera=locked_forward start_x=%.3f start_z=%.3f\r\n",PlanetBenchmarkKm,double(p.x),double(p.z));
         DiagnosticLine(line);
     }
     while(!xr.ExitRequested()){
@@ -2929,7 +2930,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(planetStart&&planetStage==0&&QpcSeconds(now-planetStart)>=12.){
                 planetStage=1;planetStageStart=now;planetLastReport=0;
                 planetAttempts=planetSubmitted=0;planetWorstMs=0.;planetLastSubmit=0;
-                DiagnosticLine("planet_stage_begin stage=1 speed_kmh=25 distance_m=0\\r\\n");
+                DiagnosticLine("planet_stage_begin stage=1 speed_kmh=25 distance_m=0\r\n");
             }
             if(planetStage){
                 planetLeg=std::min(2000.,QpcSeconds(now-planetStageStart)*planetSpeed/3.6);
@@ -2951,7 +2952,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const auto right=XMVector3Normalize(XMVector3Cross(normal,fwd));
             const auto forward=XMVector3Cross(right,normal);
             frame.input.head=FromMatrix(XMMATRIX(right,normal,forward,XMVectorSet(float(eye.x),float(eye.y),float(eye.z),1.f)));
-            frame.input.headResidual=RelativeTo(eye,{frame.input.head.p.x,frame.input.head.p.y,frame.input.head.p.z});
+            frame.input.headResidual=eye-WorldPoint{frame.input.head.p.x,frame.input.head.p.y,frame.input.head.p.z};
             frame.input.sceneUnitsPerMeter=1.f;frame.input.insideSphere=0u;
             frame.input.controlContext=ControlContext::PedestrianTool;
             frame.input.cameraWoodGuard=false;frame.input.crossingCount=0;
@@ -3530,7 +3531,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const auto now=QpcCounter();
             if(frame.submitted){
                 frameSeen.store(true,std::memory_order_release);
-                if(!planetStart){planetStart=now;DiagnosticLine("planet_warmup_begin\\r\\n");}
+                if(!planetStart){planetStart=now;DiagnosticLine("planet_warmup_begin\r\n");}
                 if(planetLastSubmit)planetWorstMs=std::max(planetWorstMs,1000.*QpcSeconds(now-planetLastSubmit));
                 planetLastSubmit=now;++planetSubmitted;
             }
@@ -3544,7 +3545,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 const double elapsed=planetStage?QpcSeconds(now-planetStageStart):planetStart?QpcSeconds(now-planetStart):0.;
                 const double gap=planetLastSubmit?1000.*QpcSeconds(now-planetLastSubmit):0.;
                 char line[1024];std::snprintf(line,sizeof(line),
-                    "planet_%s stage=%u speed_kmh=%.0f leg_m=%.3f total_m=%.3f elapsed_s=%.4f attempts=%llu submitted=%llu max_submit_gap_ms=%.3f current_gap_ms=%.3f fps=%.2f gpu_frame=%llu gpu_span_ms=%.3f direct_ms=%.3f compute_ms=%.3f prepare_ms=%.3f render_cpu_ms=%.3f vram_mio=%llu budget_mio=%llu routes=%llu mg2_publications=%u ptlas_slots=%u ptlas_writes=%u ptlas_updates=%u\\r\\n",
+                    "planet_%s stage=%u speed_kmh=%.0f leg_m=%.3f total_m=%.3f elapsed_s=%.4f attempts=%llu submitted=%llu max_submit_gap_ms=%.3f current_gap_ms=%.3f fps=%.2f gpu_frame=%llu gpu_span_ms=%.3f direct_ms=%.3f compute_ms=%.3f prepare_ms=%.3f render_cpu_ms=%.3f vram_mio=%llu budget_mio=%llu routes=%llu mg2_publications=%u ptlas_slots=%u ptlas_writes=%u ptlas_updates=%u\r\n",
                     legDone?"stage_end":"progress",planetStage,planetStage?planetSpeed:0.,planetLeg,planetDistance,elapsed,
                     static_cast<unsigned long long>(planetAttempts),static_cast<unsigned long long>(planetSubmitted),planetWorstMs,gap,m.fps,
                     static_cast<unsigned long long>(gpu.frame),gpu.frameSpanMs,gpu.directMs,gpu.computeMs,
@@ -3556,7 +3557,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(legDone&&!exitInitiated){
                 ++planetStage;planetSpeed*=2.;if(!std::isfinite(planetSpeed))Fail("Planet benchmark speed not representable");
                 planetStageStart=now;planetLeg=0.;planetAttempts=planetSubmitted=0;planetWorstMs=0.;planetLastSubmit=now;planetLastReport=0;
-                char line[192];std::snprintf(line,sizeof(line),"planet_stage_begin stage=%u speed_kmh=%.0f distance_m=%.3f\\r\\n",planetStage,planetSpeed,planetDistance);
+                char line[192];std::snprintf(line,sizeof(line),"planet_stage_begin stage=%u speed_kmh=%.0f distance_m=%.3f\r\n",planetStage,planetSpeed,planetDistance);
                 DiagnosticLine(line);
             }
         }else if(mg2Review){
@@ -3591,7 +3592,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         DiskBake::Writer writer(forestSave);
         if(!scene.forestPopulation->Save(writer))DiagnosticLine("forest_deltas=write_failed\r\n");
     }
-    if(planetBenchmark)DiagnosticLine("planet_benchmark_end reason=session_exit\\r\\n");
+    if(planetBenchmark)DiagnosticLine("planet_benchmark_end reason=session_exit\r\n");
     graphics.UnloadScene();
     if(!planetBenchmark&&!mg2Review&&!automated&&!sunTest&&!prismTest&&!shuttle.SaveSettings())DiagnosticLine("navette_profil=echec_ecriture\r\n");
     return LoopResult::Exit;

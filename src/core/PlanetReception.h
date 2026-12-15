@@ -10,7 +10,7 @@ inline bool FirstPlanetReception=false;
 inline double PlanetBenchmarkKm=0.;
 inline double ReceptionResidentRadius=1000.;
 struct ReceptionGrid {
-    static constexpr double Spacing=1000.,RoadHalf=5.,ResidentRadius=1000.;
+    static constexpr double Spacing=1000.,RoadHalf=5.;
     static double AxisDistance(double p){return std::abs(p-Spacing*std::round(p/Spacing));}
     static int Axis(WorldPoint d){
         return std::abs(d.y)>=std::abs(d.x)&&std::abs(d.y)>=std::abs(d.z)?1:

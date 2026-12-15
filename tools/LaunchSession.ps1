@@ -5,7 +5,7 @@ function Resolve-OasisArgs([string]$First,[string]$Second,[string]$Third,[bool]$
     $mode='beta';$verboseRtx=$false;$night=$false;$sun=$false;$mg2Review=$false
     if ($First -ieq 'benchmark') {
         [int]$radius=0
-        if ($Third -or ![int]::TryParse($Second,[ref]$radius) -or $radius -le 0) {throw 'Usage: run.bat benchmark N (rayon resident en km, entier positif)'}
+        if ($Third -or -not ([int]::TryParse($Second,[ref]$radius)) -or $radius -le 0) {throw 'Usage: run.bat benchmark N (rayon resident en km, entier positif)'}
         return [pscustomobject]@{Mode='beta';VerboseRtx=$false;Night=$false;Sun=$true;Mg2Review=$false;PlanetBenchmarkKm=$radius}
     }
     if ($First -ieq 'verbose') {
