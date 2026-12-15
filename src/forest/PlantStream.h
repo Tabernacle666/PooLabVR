@@ -13,11 +13,16 @@ struct PlantStream {
     using Clock=std::chrono::steady_clock;
     using Pages=std::map<GpuTileKey,PlantPage>;
     using Recipe=std::function<void(PlantPage&,uint32_t)>;
+    using Work=std::function<void(uint32_t)>;
+    using Dispatch=std::function<void(uint32_t,const Work&)>;
+    Dispatch dispatch;
+    uint32_t workers=1;
     using Keys=std::set<GpuTileKey>;
     struct Batch {
         std::mutex mutex;
         bool cancel{},complete{};
         Pages ready;
+        Keys urgent;
         Clock::time_point requested;
     };
     PlantStock stock{};
@@ -33,7 +38,16 @@ struct PlantStream {
     // can terminate at its next page instead of draining the whole limb.
     mutable std::shared_ptr<Batch> batch;
     mutable WorldPoint previous{},submitted{};
-    mutable std::optional<PlantView> submittedView;
+    mutable std::optional<PlantView> submittedView,returnView;
+    mutable WorldPoint returnOrigin{};
+    void StopPreparation()const noexcept{
+        if(!pending.valid())return;
+        {
+            std::lock_guard lock(batch->mutex);
+            batch->cancel=true;
+        }
+        pending.wait();
+    }
     mutable Clock::time_point sample{};
     mutable double latency{};
 
@@ -67,12 +81,22 @@ struct PlantStream {
                 if(!wanted.contains(key))anticipated.insert(key);
         }
         const bool covered=view&&submittedView&&submittedView->Covers(*view,player-submitted,stock.Width()*.5);
-        if(!covered)submittedView.reset();
+        if(relocated||!view)returnView.reset();
+        if(!covered&&submittedView){
+            if(!relocated&&view){
+                // Keep one preceding orientation at this location. A reversal
+                // reuses local ordinals even after physical leases retire.
+                returnOrigin=submitted;returnView=submittedView;
+            }
+            submittedView.reset();
+        }
         // One recipe page of overlap is a CPU cache, never a PTLAS admission.
         const auto reserve=covered?submittedView:view?std::optional{view->Reserve(stock.Width())}:std::nullopt;
         const auto origin=covered?submitted:player;
         const auto keep=[&](GpuTileKey k){
-            return anticipated.contains(k)||(reserve&&reserve->Includes(stock.Center(k)-origin,stock.Width()*.5));
+            const auto center=stock.Center(k);
+            return anticipated.contains(k)||(reserve&&reserve->Includes(center-origin,stock.Width()*.5))||
+                (returnView&&returnView->Includes(center-returnOrigin,stock.Width()*.5));
         };
         const auto needed=[&](GpuTileKey k){
             return wanted.contains(k)||(view&&view->Includes(stock.Center(k)-player,stock.Width()*.5));
@@ -94,9 +118,15 @@ struct PlantStream {
             working=pending.wait_for(std::chrono::seconds(0))!=std::future_status::ready;
             if(!working)pending.get();
             Pages ready;
+        Keys urgent;
             {
                 std::lock_guard lock(batch->mutex);
                 batch->cancel|=relocated||(view&&!covered);
+                if(moved&&!batch->cancel){
+                    batch->urgent.clear();
+                    for(auto key:wanted)if(!pages.contains(key)&&!prepared.contains(key)&&!batch->ready.contains(key))
+                        batch->urgent.insert(key);
+                }
                 requested=batch->requested;
                 ready.swap(batch->ready);
             }
@@ -111,21 +141,25 @@ struct PlantStream {
         const auto cost=[](const PlantPage& p){return (p.plants.size()+block-1)/block;};
         // Keep prepared recipes independent of handles. A retired partition
         // cannot re-enter the free list until CollectFrame observes its fence.
-        for(auto it=prepared.begin();it!=prepared.end();){
-            if(!needed(it->first)){
-                if(keep(it->first))++it;
-                else it=prepared.erase(it);
-                continue;
-            }
+        const auto publish=[&](Pages::iterator it){
             const auto count=cost(it->second);
-            if(count>available){++it;continue;}
+            if(count>available)return;
             available-=count;
-            auto node=prepared.extract(it++);
+            auto node=prepared.extract(it);
             const auto base=handles.Admit(node.key());
             for(auto& i:node.mapped().plants)i.id+=base-1;
             auto where=pages.insert(std::move(node)).position;
             add(where->first,where->second);
             admitted=requested;
+        };
+        for(auto key:wanted){
+            auto it=prepared.find(key);
+            if(it!=prepared.end())publish(it);
+        }
+        for(auto it=prepared.begin();it!=prepared.end();){
+            auto current=it++;
+            if(needed(current->first))publish(current);
+            else if(!keep(current->first))prepared.erase(current);
         }
         if(working||!available)return admitted;
         std::vector<GpuTileKey> missing;
@@ -143,25 +177,43 @@ struct PlantStream {
         batch=std::make_shared<Batch>();
         batch->requested=now;
         pending=std::async(std::launch::async,[grid=stock,recipe=prepare,keys=std::move(missing),
-                state=batch,scan,reserve,origin,land=habitat,known=std::move(known),available,cost]() mutable{
-            const auto produce=[&](GpuTileKey key){
-                auto page=grid.Page(key);recipe(page,1);
-                const auto count=cost(page);
-                std::lock_guard lock(state->mutex);
-                state->ready.emplace(key,std::move(page));
-                available-=std::min(available,count);
-                return !state->cancel&&available>0;
-            };
-            for(auto key:keys)if(!produce(key))return;
-            if(scan)state->complete=reserve->Visit(grid,origin,[&](GpuTileKey key){
-                if(known.contains(key))return true;
-                {
+                state=batch,scan,reserve,origin,land=habitat,known=std::move(known),available,cost,
+                parallel=dispatch,width=workers]() mutable{
+            std::vector<PlantPage> wave;
+            wave.reserve(width);
+            const auto flush=[&]{
+                while(!wave.empty()){
+                    const auto started=Clock::now();
+                    if(parallel&&wave.size()>1)
+                        parallel(uint32_t(wave.size()),[&](uint32_t j){recipe(wave[j],1);});
+                    else for(auto& page:wave)recipe(page,1);
                     std::lock_guard lock(state->mutex);
-                    if(state->cancel||state.use_count()==1)return false;
+                    if(state->ready.empty())state->requested=started;
+                    for(auto& page:wave){
+                        available-=std::min(available,cost(page));
+                        state->urgent.erase(page.key);
+                        state->ready.emplace(page.key,std::move(page));
+                    }
+                    wave.clear();
+                    if(state->cancel||state.use_count()==1||!available)return false;
+                    while(!state->urgent.empty()&&wave.size()<width){
+                        const auto key=*state->urgent.begin();
+                        state->urgent.erase(state->urgent.begin());
+                        if(known.insert(key).second)wave.push_back(grid.Page(key));
+                    }
                 }
-                return produce(key);
-            },land);
-            else state->complete=true;
+                return true;
+            };
+            const auto queue=[&](GpuTileKey key){
+                wave.push_back(grid.Page(key));
+                return wave.size()<width||flush();
+            };
+            for(auto key:keys)if(!queue(key))return;
+            if(!flush())return;
+            if(scan&&!reserve->Visit(grid,origin,[&](GpuTileKey key){
+                return known.contains(key)||queue(key);
+            },land))return;
+            state->complete=flush();
         });
         return admitted;
     }

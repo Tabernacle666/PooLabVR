@@ -198,14 +198,20 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         page=result.stock.Page(key);
         requested.emplace_back(&page,result.handles.Admit(key));
     }
-    std::vector<std::exception_ptr> failures(requested.size());
-    auto run=[&](uint32_t first,uint32_t last){
-        for(auto i=first;i<last;++i)try{result.prepare(*requested[i].first,requested[i].second);}catch(...){failures[i]=std::current_exception();}
+    result.workers=std::max(1u,jobs.WorkerCount());
+    result.dispatch=[&jobs](uint32_t count,const PlantStream::Work& work){
+        std::vector<std::exception_ptr> failures(count);
+        auto run=[&](uint32_t first,uint32_t last){
+            for(auto i=first;i<last;++i)try{work(i);}catch(...){failures[i]=std::current_exception();}
+        };
+        jobs.ParallelFor(count,1,[](void* context,uint32_t first,uint32_t last){
+            (*static_cast<decltype(run)*>(context))(first,last);
+        },&run);
+        for(const auto& error:failures)if(error)std::rethrow_exception(error);
     };
-    jobs.ParallelFor(uint32_t(requested.size()),1,[](void* context,uint32_t first,uint32_t last){
-        (*static_cast<decltype(run)*>(context))(first,last);
-    },&run);
-    for(const auto& error:failures)if(error)std::rethrow_exception(error);
+    result.dispatch(uint32_t(requested.size()),[&](uint32_t i){
+        result.prepare(*requested[i].first,requested[i].second);
+    });
     return result;
 }
 }

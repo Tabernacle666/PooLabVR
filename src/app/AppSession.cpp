@@ -2335,6 +2335,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         shuttleContribution.emplace(ShuttleAssets::Contribution{contributions,*shuttleAssets,shuttle,betaMode?&atmosphere:nullptr,&orbit});
         contributions=shuttleContribution->Bind();
     }
+    // A population can outlive RunVr through the scene cache. Join its
+    // outstanding recipes while the session's JobSystem still accepts work.
+    struct ForestPreparation {
+        SceneData& scene;
+        ~ForestPreparation(){if(scene.forestPopulation)scene.forestPopulation->StopPreparation();}
+    } forestPreparation{scene};
     const auto forestSave=profileFolder/"moteur"/"forest-deltas.bin";
     bool persistForest=betaMode&&!automated&&!mg2Review&&!sunTest&&!prismTest;
     if(betaMode){
