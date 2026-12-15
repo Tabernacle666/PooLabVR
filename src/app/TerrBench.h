@@ -494,7 +494,7 @@ public:
         if(!continentalReception_)fruit_.Prepare(scene,beta);
         if(beta){
             if(!continentalReception_)ferns_.Prepare(scene);
-            swarmSource_=ForestFloor::BuildInsectSource(scene);
+            if(!FirstPlanetReception)swarmSource_=ForestFloor::BuildInsectSource(scene);
             // Weather is a player-local contribution, not a forest publisher.
             for(unsigned i=0;i<weatherSources_.size();++i)weatherSources_[i]=BuildWeatherSource(scene,i);
             weatherReady_=true;

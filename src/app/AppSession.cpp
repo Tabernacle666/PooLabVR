@@ -20,6 +20,7 @@
 #include "TerrBench.h"
 #include "ForestPopulation.h"
 #include "SurfaceSupply.h"
+#include "ReceptionContent.h"
 #include "Hydrography.h"
 #include "BetaVehicleManager.h"
 #include "VehicleGrassContact.h"
@@ -2225,6 +2226,7 @@ void InstallBetaRockstar(SceneData& scene,WorldRegistry& world,const BuildingCam
 Pose BetaSpawn(const BuildingCampus& building){
     const auto& master=building.MasterSpawn();
     static_assert(BuildingCampus::MasterPlayerDistance==ChokepointEndMeters);
+    if(FirstPlanetReception){auto eye=building.ReceptionSpawn();eye.y+=1.72f;return SolarLookAt(eye,Add(eye,{0,0,1}));}
     auto eye=building.MasterFacadePoint(25.f,false);
     const auto ground=building.GroundHeight(eye);
     if(!ground)Fail("BETA master spawn has no ground support");
@@ -2253,7 +2255,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool targetMode=LaunchSessionMode()==SessionMode::Target;
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
     const bool mg2Review=false; // Historical survey is not the C2 reception.
-    if((targetMode||betaMode)&&(!scene.solarSystem||!building||!shuttleAssets||automated))Fail("Target/BETA requires campus and shuttle");
+    if((targetMode||betaMode)&&(!scene.solarSystem||!building||(!shuttleAssets&&!(betaMode&&FirstPlanetReception))||automated))Fail("Target/BETA requires campus and shuttle");
     if(betaMode&&!terrFlora)Fail("BETA requires territorial flora");
     wchar_t betaNightValue[4]{};
     const bool betaNight=betaMode&&GetEnvironmentVariableW(L"OASIS_BETA_NIGHT",betaNightValue,4u)==1u&&betaNightValue[0]==L'1';
@@ -2272,7 +2274,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool benchGround=LaunchSessionMode()==SessionMode::Bench||terrTest;
     if(terrTest&&!terrFlora)Fail("TERR benchmark requires prepared flora");
     unsigned terrPhase=0,terrObserved=0;
-    bool campusActive=true;
+    bool campusActive=!(betaMode&&FirstPlanetReception);
     if(benchTest&&(!scene.solarSystem||!building||automated||diagnosticLogPath.empty()))
         Fail("Benchmark requires live VR campus and log");
     const bool cosmosRooftop=(LaunchSessionMode()==SessionMode::Cosmos||LaunchSessionMode()==SessionMode::BenchRoof)&&scene.solarSystem&&building&&!automated;
@@ -2308,12 +2310,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }
     const auto city=CityAtmosphere();
     // The integrated portal belongs to the world, not to the sky preset.
-    atmosphere.organicPortalEnabled=betaMode&&!mg2Review;
+    atmosphere.organicPortalEnabled=betaMode&&!mg2Review&&!FirstPlanetReception;
     OrbitProfile reviewProfile(std::wstring{});
     OrbitTool orbit(mg2Review?reviewProfile:profile,logo,atmosphere.density);
     orbit.EnablePauseMenu(betaMode&&!mg2Review&&!automated);
     if(mg2Review)orbit.SetMg2Review();
-    if(building)orbit.SetBuilding(&building->Pilot());
+    if(building&&!(betaMode&&FirstPlanetReception))orbit.SetBuilding(&building->Pilot());
     mappings.SetBuilding(buildingLoop?nullptr:building);
     mappings.SetBetaPosture(betaMode);
     std::optional<BuildingTour> buildingTour;
@@ -2341,9 +2343,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         SceneData& scene;
         ~ForestPreparation(){if(scene.forestPopulation)scene.forestPopulation->StopPreparation();}
     } forestPreparation{scene};
-    const auto forestSave=profileFolder/"moteur"/"forest-deltas.bin";
+    const auto forestSave=profileFolder/"moteur"/(FirstPlanetReception?"reception-forest-deltas.bin":"forest-deltas.bin");
     bool persistForest=betaMode&&!automated&&!mg2Review&&!sunTest&&!prismTest;
-    bool persistVehicles=persistForest;
+    bool persistVehicles=persistForest&&!FirstPlanetReception;
     const auto parkingSave=profileFolder/"moteur"/"vehicle-poses.bin";
     // Fixed canonical records: campus Big Red, then OASIS shuttle.
     constexpr uint32_t parkingVersion=2;
@@ -2358,7 +2360,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         contributions=terrFlora->BindFreeplay(contributions,atmosphere);
         if(!mg2Review)terrFlora->PrepareContinentalUnderstory(scene,atmosphere);
         std::shared_ptr<const VisualHydrography> hydro;
-        if(!mg2Review)hydro=std::make_shared<VisualHydrography>(InstallVisualHydrography(scene,*building));
+        if(!mg2Review&&!FirstPlanetReception)hydro=std::make_shared<VisualHydrography>(InstallVisualHydrography(scene,*building));
         const auto spawnPoint=BetaSpawn(*building).p;
         scene.forestPopulation=std::make_shared<Forest::Population>(
             Forest::BuildPopulation(jobs,{spawnPoint.x,spawnPoint.y,spawnPoint.z},scene,*building,atmosphere,std::move(hydro)));
@@ -2376,7 +2378,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         shuttle.SetFlightWeather(building->Territory().Body(),Weather::EffectiveIntensity(atmosphere.weatherIntensity,0.),atmosphere.weatherRain,0.);
         if(betaNight)shuttle.EnableNightTestLighting();
         if(mg2Review)shuttle.SetParkingPosition(TargetCalibration::Parking(building->MasterSpawn()));
-        else{
+        else if(!FirstPlanetReception){
             const auto masterSpawn=BetaSpawn(*building);
             const auto parking=BetaFacadeSite(*building,*terrFlora,masterSpawn,20.f,true,3.5f,3.f);
             if(!parking)Fail("BETA shuttle: no master rear facade spawn at 20 m");
@@ -2386,7 +2388,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::optional<BetaVehicleManager> vehicles;
     if(betaMode&&!mg2Review){
         vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight,false);
-        InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
+        if(!FirstPlanetReception)InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
         if(persistVehicles){
             std::error_code ec;
             if(std::filesystem::exists(parkingSave,ec)){
@@ -2411,11 +2413,20 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::optional<SurfaceSupply> surfaceSupply;
     std::optional<BetaMugGun> mugGun;
     std::optional<BetaResidentLamp> streetLamp;
+    std::optional<ReceptionContent> receptionContent;
     if(betaMode&&!mg2Review){
+        if(FirstPlanetReception){
+            receptionContent.emplace(scene,*building);
+            const auto spawn=BetaSpawn(*building).p;
+            receptionContent->Advance(world,{spawn.x,spawn.y,spawn.z});
+            ReserveRuntimeMeshPages(scene);
+            scene.residentLampCuts=true;
+        }else{
         streetLamp.emplace(scene,world,*building,
             betaMode&&!automated&&!sunTest&&!prismTest?profileFolder/"moteur"/"lamp-deltas.bin":std::filesystem::path{});
         contributions=streetLamp->Bind(contributions);
         mugGun.emplace(scene,world);
+        }
         if(!automated)surfaceSupply.emplace(scene,building->Territory().Body(),TerritorialCatalog::Side*.5);
     }
     const bool fixedDiagnosticFraming=automated&&logo;
@@ -2478,7 +2489,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             static_cast<unsigned long long>(master.Definition().id),portal.x,portal.y,portal.z);DiagnosticLine(line);
     }
     std::optional<BookSession> book;
-    if(betaSpawn&&!mg2Review&&BookSession::Enabled()){
+    if(betaSpawn&&!mg2Review&&!FirstPlanetReception&&BookSession::Enabled()){
         book.emplace(scene,*betaSpawn,building->GroundHeight(betaSpawn->p).value());
         contributions=book->Bind(contributions);
         DiagnosticLine("fables=1668 spreads=4\r\n");
@@ -3057,7 +3068,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     double(xr.Width())/std::max(.01,std::tan(double(fov.angleRight))-std::tan(double(fov.angleLeft))),
                     double(xr.Height())/std::max(.01,std::tan(double(fov.angleUp))-std::tan(double(fov.angleDown)))});
             }
-            surfaceSupply->Advance(graphics,world,WorldPoint{p.x,p.y,p.z}+frame.input.headResidual,frame.input.time,projection);
+            const auto viewer=WorldPoint{p.x,p.y,p.z}+frame.input.headResidual;
+            surfaceSupply->Advance(graphics,world,viewer,frame.input.time,projection);
+            if(receptionContent)receptionContent->Advance(world,viewer);
         }
         if(mugGun){
             mugGun->Tick(graphics,*building,frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time);
@@ -3206,7 +3219,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             frame.input.weatherDrift={float(weatherDriftX),0.f,float(weatherDriftZ)};
             // Four real canopy hits initiate the existing wiper animation.
             frame.input.shuttleRainPhase=shuttle.Active()?shuttle.RainPhase():0.f;
-            if(!mg2Review&&!exitInitiated)terrFlora->UpdateFireflyFlights(frame.input,world,*building);
+            if(!FirstPlanetReception&&!mg2Review&&!exitInitiated)terrFlora->UpdateFireflyFlights(frame.input,world,*building);
             if(weatherAudio)weatherAudio->Update(frame.input,atmosphere,*terrFlora,*building,!exitInitiated);
             // Ownership starts with the first grip, not with a valid running
             // flight pose. Publish rotor wash only from a seated running craft.
@@ -3250,7 +3263,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         frame.headLockedDiagnostic=sphereDiagnostic||buildingTour.has_value()||sunTest||sessionTour||prismTest||chokepointTest;
         frame.captureOnly=captureView!=nullptr;
         if(building&&betaMode){
-            const bool humans=!automated&&!mg2Review&&!frame.headLockedDiagnostic&&campusActive&&profile.Effective(OrbitFeature::HumanGhosts).value_or(0.f)>.5f;
+            const bool humans=!FirstPlanetReception&&!automated&&!mg2Review&&!frame.headLockedDiagnostic&&campusActive&&profile.Effective(OrbitFeature::HumanGhosts).value_or(0.f)>.5f;
             const bool night=atmosphere.skyHour<6.f||atmosphere.skyHour>=18.f;
             if(building->TickGhosts(world,frame.input.head.p,humans,night,profileFolder/"ghost-clock.txt",worldPauseOffset))graphics.SetBuildingRevision(building->Revision(),building->Lights());
         }
@@ -3640,7 +3653,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     const auto pack=std::filesystem::path(AssetPath(L"packs/oasis_mg2_v1"));
     std::filesystem::path campusKey;
     const auto campusStart=GetTickCount64();
-    if(mg2||(useCampus&&!sphereDiagnostic&&!buildingLoop&&std::filesystem::exists(pack/"pack.json"))){
+    if(!(betaMode&&FirstPlanetReception)&&(mg2||(useCampus&&!sphereDiagnostic&&!buildingLoop&&std::filesystem::exists(pack/"pack.json")))){
         try{
             // The campus cache retains architecture independently of the territory.
             mg2Catalog.emplace(pack,useCampus&&!buildingLoop);
@@ -3700,7 +3713,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         pair->sphereObjectOffsets.clear();
         pair->lights.clear();
         PrepareSpectacleGeometry(*pair);
-        if(!mg2Review&&pair->solarSystem&&(!useCampus||betaMode||LaunchSessionMode()==SessionMode::Target)&&(!sphereDiagnostic||shuttleCalibration))try{shuttleAssets.emplace(*pair);}
+        if(!(betaMode&&FirstPlanetReception)&&!mg2Review&&pair->solarSystem&&(!useCampus||betaMode||LaunchSessionMode()==SessionMode::Target)&&(!sphereDiagnostic||shuttleCalibration))try{shuttleAssets.emplace(*pair);}
         catch(const AssetImportError& error){pair->assetDegraded=true;const auto line=std::string("asset_unavailable source=navette_organes.glb reason=")+error.what()+"\r\n";DiagnosticLine(line.c_str());}
         if(!local.empty())materialProfiles.Install(*pair);
     }
@@ -3789,13 +3802,18 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             DiagnosticLine("mg2_phase=building_install_begin\r\n");
             // BETA only: install the external lawn material after the campus cache,
             // before the permanent ground is installed.
-            if(betaMode)InstallForestGroundMaterial(*campusScene);
+            if(betaMode){
+                InstallForestGroundMaterial(*campusScene);
+                if(FirstPlanetReception)for(size_t i=0;i<campusScene->materialNames.size();++i)
+                    if(campusScene->materialNames[i]=="Island soil")campusScene->materials[i].unlit=18u;
+            }
             if(betaMode&&!mg2Review&&worktop&&mg2Catalog){
                 try{mg2Catalog->InstallOfficePc(*campusScene,*worktop,std::filesystem::path(AssetPath(L"office1994")));}
                 catch(const std::exception& e){const auto line=std::string("PC01 asset error: ")+e.what()+"\r\n";DiagnosticLine(line.c_str());}
             }
-            building->Install(*campusScene,world,mg2Review?nullptr:(worktop?&*worktop:nullptr),pbr?&*pbr:nullptr,mg2Review);
-            if(betaMode&&!mg2Review)building->InstallGhostAssets(*campusScene);
+            if(betaMode&&FirstPlanetReception)building->InstallReceptionGround(*campusScene,world);
+            else building->Install(*campusScene,world,mg2Review?nullptr:(worktop?&*worktop:nullptr),pbr?&*pbr:nullptr,mg2Review);
+            if(betaMode&&!mg2Review&&!FirstPlanetReception)building->InstallGhostAssets(*campusScene);
             if(mg2Catalog&&LaunchSessionMode()==SessionMode::Chokepoint)
                 for(const auto& letter:building->Letters())letter->WriteLeanInventory(*mg2Catalog);
             MarkDiagnosticStartupProgress();

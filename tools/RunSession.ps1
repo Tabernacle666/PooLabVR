@@ -114,14 +114,9 @@ try {
         # Free play: no diagnostic directory, automatic capture or session commit.
         if ($Mode -eq 'beta' -and !$Mg2Review) {
             # Only integrated runtime assets are staged; laboratory vehicles stay out.
-            $book = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle book
-            $env:OASIS_FABLES_ASSET = $book.Model
+            Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB -ErrorAction SilentlyContinue
             $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
             $env:OASIS_BIGRED_GLB = $bigred.Model
-            $bike = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bike
-            $env:OASIS_BIKE_GLB = $bike.Model
-            $drums = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle rockstar
-            $env:OASIS_ROCKSTAR_GLB = $drums.Model
             $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp
             $env:OASIS_LAMP_GLB = $lamp.Model
             # Local BASALT journal only; no automatic Git upload or full profiling.

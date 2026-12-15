@@ -1,6 +1,7 @@
 #pragma once
 #include "BuildingSession.h"
 #include "PermanentTerrain.h"
+#include "PlanetReception.h"
 #include "OceanGeography.h"
 #include "OasisMetric.h"
 #include "LaserSweep.h"
@@ -16,6 +17,7 @@ class BuildingCampus {
     WorldRegistry* world_{};
     bool benchCampusEnabled_{true};
     bool forestReception_{};
+    bool receptionGround_{};
     GhostAssets ghostAssets_;
     GhostClock ghostClock_;
     BuildingSession* walking_{};
@@ -142,7 +144,8 @@ public:
         masterClearances_[5]={bike.x,bike.y,bike.z,1.5f};
     }
     void SetPermanentTerrain(SceneData& scene,std::span<const BuildingFootprint> sites){
-        terrain_.PrepareSource(scene,sites,fixedTerrainCenter_);
+        if(FirstPlanetReception)terrain_.PrepareSource(scene,{},fixedTerrainCenter_.value_or(XMFLOAT3{}));
+        else terrain_.PrepareSource(scene,sites,fixedTerrainCenter_);
         SetGround(std::span<const TerrainTriangle>{});
     }
     const TerritorialCatalog& Territory()const noexcept{return terrain_.Catalogue();}
@@ -288,6 +291,21 @@ public:
         scene.meshes.skin.resize(scene.meshes.vertices.size());
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3,Invalid);
         char line[160];std::snprintf(line,sizeof(line),"forest_reception campus=5 exterior_triangles=%llu rooms=0 vehicles=0\r\n",static_cast<unsigned long long>(triangleCount));DiagnosticLine(line);
+    }
+    void InstallReceptionGround(SceneData& scene,WorldRegistry& world){
+        receptionGround_=true;forestReception_=true;world_=&world;
+        terrain_.Install(scene,world);
+        ground_.SetExtension(terrain_.Catalogue().Body(),&terrain_,[](const void* context,XMFLOAT3 p){
+            return static_cast<const PermanentTerrain*>(context)->Height(p);
+        });
+        ground_.ResetCraters();lights_.clear();scene.buildingOcclusionBoxes.clear();
+    }
+    XMFLOAT3 ReceptionSpawn(float offset=0.f)const{
+        const auto b=terrain_.Bounds();
+        XMFLOAT3 p{float(std::round(double(b.x)/1000.)*1000.),b.z,
+                   float(std::round(double(b.y)/1000.)*1000.+20.+offset)};
+        if(auto ground=GroundHeight(p))p.y=*ground;
+        return p;
     }
     void Install(SceneData& scene,WorldRegistry& world,const Mg2Worktop* worktop=nullptr,const Mg2ArchitecturalPalette* pbr=nullptr,bool mg2Review=false){
         forestReception_=false;world_=&world;benchCampusEnabled_=true;
@@ -461,7 +479,7 @@ public:
                 input.aviationBeacons[i]={p.x,p.y,p.z,intensity};
             }
         }
-        if(benchCampusEnabled_)for(const auto& letter:letters_)
+        if(benchCampusEnabled_&&!receptionGround_)for(const auto& letter:letters_)
             if(letter->Locate(input.head.p).inside)return;
         // Fog is a world field, not a volume attached to the headset.
         // Positive extension W is the historical circle; negative W is the
@@ -592,6 +610,11 @@ public:
             return vrBodyReference_;
         }
         outerReference_.reset();surfaceWalk_={};
+        if(receptionGround_){
+            auto eye=head;
+            if(auto ground=GroundHeight(eye)){eye.y=*ground+1.65f;vrBodyReference_=eye;return eye;}
+            return {};
+        }
         auto& next=Nearest(head);
         // C2 installs only exterior meshes; legacy room mesh/material IDs
         // have never been initialized in this reception scene.
@@ -606,10 +629,14 @@ public:
     }
     bool CanVrHeight(XMFLOAT3 nominal,float clearance)const{
         const auto reference=vrBodyReference_.value_or(nominal);
-        if(OnOuterSurface({reference.x,reference.y,reference.z}))return true;
+        if(receptionGround_||OnOuterSurface({reference.x,reference.y,reference.z}))return true;
         return Nearest(reference).ClearVrHeight(reference,clearance);
     }
     XMFLOAT3 Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapsed,bool gravity,bool reset,float clearance=1.65f){
+        if(receptionGround_){
+            if(gravity)if(auto ground=GroundHeight(proposed))proposed.y=*ground+clearance;
+            return proposed;
+        }
         // TERR exterior route stays outside the campus footprint.
         if(!benchCampusEnabled_){
             if(gravity&&terrain_.Catalogue().Contains(proposed.x,proposed.z))proposed.y=previous.y;

@@ -236,6 +236,7 @@ class BetaVehicleManager {
     WorldPoint boardOrigin_{};
     bool releaseBeforeBoard_{},bHeld_{};
     static XMFLOAT3 Spawn(const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player){
+        if(FirstPlanetReception)return building.ReceptionSpawn(5.f);
         const auto selected=BetaFacadeSite(building,flora,player,20.f,false,2.f,2.4f);
         if(!selected)Fail("BETA Big Red: no master front facade spawn at 20 m");
         char line[160];std::snprintf(line,sizeof(line),"beta_bigred master=%llu facade_m=20 xyz=%.3f,%.3f,%.3f\r\n",
