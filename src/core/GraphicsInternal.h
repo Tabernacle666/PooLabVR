@@ -1102,7 +1102,8 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         DescriptorHandle rayUAV,rayMapSRV,rayMapUAV,blasAddressesSRV,opaqueOrderSRV,residentWorkSRV;
         ComPtr<ID3D12Resource> blasAddresses,rayDescriptors,rayInstanceMap;
         ComPtr<ID3D12Resource> ptlasWriteArgs,ptlasCenters;
-        std::vector<XMFLOAT4> ptlasOrigins;
+        std::vector<XMFLOAT4> ptlasOrigins,roadCenters;
+        bool roadCentersChanged{};
         XMFLOAT4 ptlasBase{};
         DescriptorHandle ptlasWriteUAV,ptlasCentersSRV;
         uint32_t ptlasCapacity{},rayInstanceCapacity{};
