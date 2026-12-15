@@ -40,3 +40,9 @@ Les noms ci-dessous sont le contrat fonctionnel initial, pas des interfaces C# d
 ## Réception unique
 
 Depuis Windows 10 réel : démarrer par un .bat, détecter les checkouts, choisir une équipe, pull/build/run, voir flux multi-équipes, comparer métriques au gestionnaire des tâches, marquer révision testée, copier véritable capture et log dans ChatGPT, piloter au MK2 sous casque. Valider échecs de build et Git, conflit MIDI éventuel, collage de fichier selon navigateur (copie texte en secours). Aucun faux état VR prête ou upload réussi. Livraison avec publication autonome et instructions minimales ; compilation CI utile mais ne remplace pas l'essai matériel. Ne pas multiplier les tests et rapports au détriment de la réalisation.
+
+
+## Première version implantée
+Lancer `creator_control.bat` depuis un checkout séparé de cette branche. .NET 10 SDK x64 requis pour la première publication locale ; l'exécutable publié est autonome. `creator_control.bat build` republique après pull. Aucun build du moteur n'est effectué par ce .bat.
+La configuration est dans %LOCALAPPDATA%\OASIS\CreatorControlCenter\settings.json. La racine par défaut D:\GITLINK est configurable. Les dossiers de capture et log peuvent être renseignés pour chaque équipe. F11 alterne fenêtre et plein écran. MIDI : ouvrir le panneau MIDI, choisir une action, cliquer Apprendre et presser un pad ; les notes réelles sont enregistrées. Libérer le port si le labo audio doit l'utiliser. Les quatre palettes sont disponibles immédiatement. Les courbes mesurent PDH et NVML, sans processus nvidia-smi périodique.
+Attention : le lanceur team/moteur actuel peut faire un reset --keep si divergence. Le cockpit utilise donc pour cette équipe pull --ff-only + Build.ps1 + run.bat, avec contrôle de la provenance. Pour les onze autres, le lanceur combiné effectue déjà son pull. Le code est à valider sous Windows et en VR ; ne pas assimiler publication source à validation matérielle.

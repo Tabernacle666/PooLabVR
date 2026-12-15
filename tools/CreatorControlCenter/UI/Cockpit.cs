@@ -27,15 +27,16 @@ public sealed class Cockpit:Window {
  private readonly MetricChart chart=new();
  private readonly TextBlock midiStatus=Text("MIDI",12);
  private string? learning;
- private bool measuring;
+ private bool measuring, closing;
  private DateTime nextMetrics=DateTime.MinValue,nextMidi=DateTime.MinValue;
- private readonly TextBlock heading=Text("Équipe",24), revisions=Text("",14), status=Text("",13), logName=Text("Aucun journal",12), metrics=Text("Télémétrie : non raccordée",14);
+ private readonly TextBlock heading=Text("Équipe",24), revisions=Text("",14), status=Text("",13), logName=Text("Aucun journal",12);
  private readonly TextBox console=new(){IsReadOnly=true,AcceptsReturn=true,FontFamily=new FontFamily("Consolas"),FontSize=13,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,TextWrapping=TextWrapping.NoWrap};
  private readonly ListBox commits=new(){FontSize=14};
  private readonly Image thumbnail=new(){Stretch=Stretch.Uniform};
  private readonly Dictionary<Operation,Button> actions=new();
  private Button? testedButton;
  private ArtifactPair artifacts=new(null,null);
+ private DateTime imageStamp;
  private string selected;
  private bool refreshing, scanning;
  private readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(200)};
@@ -49,7 +50,7 @@ public sealed class Cockpit:Window {
   Content=Build();
   midi.Message+=key=>Dispatcher.BeginInvoke(new Action(()=>OnMidi(key)));
   timer.Tick+=async(_,_)=>{Drain();if(DateTime.Now>=nextMetrics){nextMetrics=DateTime.Now.AddSeconds(1);_=Measure();}if(DateTime.Now>=nextMidi){nextMidi=DateTime.Now.AddSeconds(5);if(settings.MidiEnabled&&!midi.Connected)midi.Connect();midiStatus.Text=midi.Status;}if(DateTime.Now>=nextScan){nextScan=DateTime.Now.AddSeconds(5);await RefreshArtifacts();}if(DateTime.Now>=nextFetch){nextFetch=DateTime.Now.AddMinutes(2);await Refresh(true);}};
-  Loaded+=async(_,_)=>{timer.Start();await Refresh(true);};Closing+=(_,e)=>{if(runner.AnyBusy){e.Cancel=true;status.Text="Arrêtez les tâches actives avant de fermer.";return;}timer.Stop();midi.Dispose();tones.Dispose();Save();};
+  Loaded+=async(_,_)=>{timer.Start();await Refresh(true);};Closing+=(_,e)=>{if(runner.AnyBusy){e.Cancel=true;status.Text="Arrêtez les tâches actives avant de fermer.";return;}closing=true;timer.Stop();midi.Dispose();tones.Dispose();if(!measuring)hardware.Dispose();Save();};
   KeyDown+=(_,e)=>{if(e.Key==Key.F11||e.Key==Key.Escape){ToggleFull();e.Handled=true;}};
  }
  private static TextBlock Text(string s,int size=15)=>new(){Text=s,FontSize=size,TextWrapping=TextWrapping.Wrap,VerticalAlignment=VerticalAlignment.Center};
@@ -87,13 +88,13 @@ public sealed class Cockpit:Window {
   var evidence=new Grid();Rows(evidence,Auto,Star(),Auto,Auto);
   Place(evidence,Text("CAPTURE / JOURNAL",17),0);
   var imageButton=Button("",()=>Copy("image"));imageButton.Content=thumbnail;imageButton.ToolTip="Copier la capture";Place(evidence,imageButton,1);
-  Place(evidence,logName,2);var copies=new System.Windows.Controls.Primitives.UniformGrid{Columns=2};copies.Children.Add(Button("LOG FICHIER",()=>Copy("file")));copies.Children.Add(Button("LOG TEXTE",()=>Copy("text")));Place(evidence,copies,3);Place(right,Panel(evidence),1);
+  Place(evidence,logName,2);var copies=new System.Windows.Controls.Primitives.UniformGrid{Columns=2};copies.Children.Add(Button("LOG FICHIER",()=>Copy("file")));copies.Children.Add(Button("LOG TEXTE",()=>Copy("text")));copies.Children.Add(Button("DOSSIER CAPTURE",()=>OpenFolder(artifacts.Image)));copies.Children.Add(Button("DOSSIER LOG",()=>OpenFolder(artifacts.Log)));Place(evidence,copies,3);Place(right,Panel(evidence),1);
   var meter=new Grid();Rows(meter,Auto,Star());var meterTop=new DockPanel();var range=new ComboBox{ItemsSource=new[]{"60 s","5 min","15 min","60 min"},SelectedIndex=0,Width=85};range.SelectionChanged+=(_,_)=>chart.SetRange(new[]{60,300,900,3600}[Math.Max(0,range.SelectedIndex)]);DockPanel.SetDock(range,Dock.Right);meterTop.Children.Add(range);meterTop.Children.Add(Text("SYSTÈME",17));Place(meter,meterTop,0);Place(meter,chart,1);Place(right,Panel(meter),2);Place(body,right,0,2);
   var bottom=new DockPanel();DockPanel.SetDock(midiStatus,Dock.Right);bottom.Children.Add(midiStatus);bottom.Children.Add(Text("F11 : plein écran / fenêtre   ·   Ctrl+V après copie",12));Bind(midiStatus,TextBlock.ForegroundProperty,"Muted");Place(root,bottom,2);UpdateButtons();return root;
  }
  private void ToggleFull(){if(WindowStyle==WindowStyle.None){WindowState=WindowState.Normal;WindowStyle=WindowStyle.SingleBorderWindow;Width=1280;Height=720;}else{WindowStyle=WindowStyle.None;WindowState=WindowState.Maximized;}}
  private void Save(){try{settings.Save();}catch(Exception ex){status.Text="Configuration : "+ex.Message;}}
- private void Select(string branch){Sound("select");selected=branch;settings.Selected=branch;artifacts=new(null,null);thumbnail.Source=null;logName.Text="Recherche…";Save();Render();_=RefreshArtifacts();}
+ private void Select(string branch){Sound("select");selected=branch;settings.Selected=branch;artifacts=new(null,null);imageStamp=default;thumbnail.Source=null;logName.Text="Recherche…";Save();Render();_=RefreshArtifacts();}
  private async Task Refresh(bool fetch){
   if(refreshing)return;refreshing=true;
   try{
@@ -126,17 +127,19 @@ public sealed class Cockpit:Window {
   Sound(result.ExitCode==0?"ok":"error");await Refresh(false);UpdateButtons();
  }
  private void MarkTested(){if(teams.TryGetValue(selected,out var t)&&testedSession.TryGetValue(selected,out var rev)){settings.Tested[Settings.Key(t)]=rev;Save();_=Refresh(false);}}
- private void Drain(){var n=0;var atEnd=console.SelectionStart>=console.Text.Length-1;while(n++<200&&lines.TryDequeue(out var l))console.AppendText($"{l.Time:HH:mm:ss} [{l.Branch[5..]}] {(l.Error?"! ":"")}{l.Text}\n");if(console.Text.Length>180000)console.Text=console.Text[^120000..];if(atEnd||!console.IsKeyboardFocusWithin)console.ScrollToEnd();}
+ private void Drain(){if(lines.IsEmpty)return;var n=0;var atEnd=console.VerticalOffset>=console.ExtentHeight-console.ViewportHeight-4;var text=new System.Text.StringBuilder();while(n++<500&&lines.TryDequeue(out var l))text.AppendLine($"{l.Time:HH:mm:ss} [{l.Branch[5..]}] {(l.Error?"! ":"")}{l.Text}");console.AppendText(text.ToString());if(console.Text.Length>180000)console.Text=console.Text[^120000..];if(atEnd)console.ScrollToEnd();}
  private async Task RefreshArtifacts(){
   if(scanning||!teams.TryGetValue(selected,out var team))return;scanning=true;
   try{var result=await Task.Run(()=>ArtifactService.Find(team,settings));if(selected!=team.Branch)return;
-   if(result.Image!=artifacts.Image){thumbnail.Source=result.Image==null?null:ArtifactService.Image(result.Image,450);}
+   var stamp=result.Image==null?default:File.GetLastWriteTimeUtc(result.Image);
+   if(result.Image!=artifacts.Image||stamp!=imageStamp){thumbnail.Source=result.Image==null?null:ArtifactService.Image(result.Image,450);imageStamp=stamp;}
    artifacts=result;logName.Text=result.Log==null?"Aucun journal":Path.GetFileName(result.Log);
   }catch(Exception e){status.Text="Capture : "+e.Message;}finally{scanning=false;}
  }
- private void Copy(string kind){try{if(kind=="image"&&artifacts.Image is string img)ArtifactService.CopyImage(img);else if(artifacts.Log is string log&&kind=="file")ArtifactService.CopyFile(log);else if(artifacts.Log is string txt&&kind=="text")ArtifactService.CopyText(txt);else return;Sound("copy");status.Text="Copié dans le presse-papier.";}catch(Exception e){status.Text=e.Message;}}
+ private void OpenFolder(string? path){if(path==null){status.Text="Aucun fichier disponible.";return;}try{var directory=Path.GetDirectoryName(path);if(directory!=null)Process.Start(new ProcessStartInfo(directory){UseShellExecute=true});}catch(Exception ex){status.Text=ex.Message;}}
+ private void Copy(string kind){try{if(kind=="image"&&artifacts.Image is string img)ArtifactService.CopyImage(img);else if(artifacts.Log is string log&&kind=="file")ArtifactService.CopyFile(log);else if(artifacts.Log is string txt&&kind=="text")ArtifactService.CopyText(txt);else{status.Text="Aucun fichier disponible.";return;}Sound("copy");status.Text="Copié dans le presse-papier.";}catch(Exception e){status.Text=e.Message;}}
  private void Sound(string name){if(settings.SoundEnabled)tones.Play(name);}
- private async Task Measure(){if(measuring)return;measuring=true;try{var sample=await Task.Run(hardware.Read);chart.Add(sample);}catch(Exception ex){System.Diagnostics.Trace.WriteLine(ex);}finally{measuring=false;}}
+ private async Task Measure(){if(measuring)return;measuring=true;try{var sample=await Task.Run(hardware.Read);if(!closing)chart.Add(sample);}catch(Exception ex){System.Diagnostics.Trace.WriteLine(ex);}finally{measuring=false;if(closing)hardware.Dispose();}}
  private void OnMidi(string key){
   if(!settings.MidiEnabled)return;
   if(learning!=null){foreach(var old in settings.MidiBindings.Where(x=>x.Value==learning||x.Key==key).Select(x=>x.Key).ToArray())settings.MidiBindings.Remove(old);settings.MidiBindings[key]=learning;status.Text="MIDI : "+learning+" ← "+key;learning=null;Save();Sound("copy");return;}
