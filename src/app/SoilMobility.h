@@ -74,6 +74,7 @@ public:
     const auto& Parcels()const{return parcels_;}
     void SetImpactQuery(const void* context,MudImpactQuery query){impactContext_=context;impactQuery_=query;}
     std::uint64_t ImpactCount()const{return impactCount_;}
+    void SetBackground(const void* context,SoilBackgroundHeight background){surface_.SetBackground(context,background);}
     double AirVolume()const {
         double v=0.;for(const auto& p:parcels_)if(!p.wheel)v+=p.volumeM3;return v;
     }
@@ -240,7 +241,8 @@ public:
                 const SoilCellKey n{k.x+x,k.y+y};
                 const double distance=cell*std::hypot(double(x),double(y));
                 const double yieldHead=friction*distance+c/(density_*gravity_);
-                const double excess=patch_.SurfaceDelta(k)-patch_.SurfaceDelta(n)-yieldHead;
+                const auto base=[&](SoilCellKey key){return surface_.BackgroundHeight({(double(key.x)+.5)*cell,(double(key.y)+.5)*cell});};
+                const double excess=patch_.SurfaceDelta(k)+base(k)-patch_.SurfaceDelta(n)-base(n)-yieldHead;
                 if(excess<=0.)continue;
                 const double fraction=-std::expm1(-dt*std::sqrt(gravity_*excess)/distance);
                 const double weight=(x==0||y==0)?4.:1.;

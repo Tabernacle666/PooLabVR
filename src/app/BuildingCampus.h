@@ -458,6 +458,15 @@ public:
         }
     }
     std::optional<float> GroundHeight(XMFLOAT3 position)const{return ground_.Height(position);}
+    // The mutable soil solver adds its own current displacement to this
+    // base. Inside the reserved strip/halo, never sample the published
+    // mud displacement a second time.
+    double MudBaseHeight(double x,double z,double datum)const{
+        const XMFLOAT3 p{float(x),float(datum),float(z)};
+        if(const auto* mud=terrain_.Mud();mud&&mud->Intersects(p,0.f))
+            return double(mud->Bounds().origin.y);
+        return double(GroundHeight(p).value_or(float(datum)));
+    }
     uint64_t Revision()const{return revision_;}
     size_t GroundCraterCount()const{return ground_.CraterCount();}
     size_t ResidentRooms()const{

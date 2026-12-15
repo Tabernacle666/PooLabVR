@@ -100,7 +100,8 @@ struct AtcDynamics {
     }
 
     // Dry mass is 184 kg. Loaded mass, clutch engagement and torque curve
-    // are lab estimates. Firm support retains the original rolling solution.
+    // are lab estimates. Without an installed soil drive the original
+    // rolling solution is unchanged; an installed drive owns all support.
     double Step(AtcCommand input,double minX,double maxX,double minZ,double maxZ) {
         constexpr double mass=266.;
         const auto& tune=Tuning();
@@ -126,7 +127,9 @@ struct AtcDynamics {
         frontWheelDelta=rearWheelDelta=0.;
         transmittedClutchNm=transmittedAxleNm=clutchSlipRadS=0.;
         AtcSoilMotion motion{x,z,yaw,speed,lateralSpeed,yawRate,rearOmega,frontOmega};
-        const bool soft=soilDrive&&soilDrive->Touches(motion,input.steering);
+        // Do not change integrators when a tire crosses a material boundary.
+        // Firm and soft fractions are resolved by the same contact solver.
+        const bool soft=soilDrive!=nullptr;
         if(soft&&!soilDriving){
             motion.rearOmega=motion.frontOmega=speed/radius;
             motion.lateralMps=0.;motion.yawRate=speed*std::tan(input.steering)/1.237;
@@ -156,8 +159,8 @@ struct AtcDynamics {
             double driveSpeed=soft?motion.rearOmega*radius:speed;
             const double backDrivenRpm=driveSpeed*reduction/radius*RpmPerRadSecond;
             const double engagement=Clamp((std::max(Rpm(),backDrivenRpm)-1250.)/1200.,0.,1.);
-            // Reflected axle inertia replaces chassis mass only on deformable
-            // ground; crank coupling, gear ratios and clutch remain shared.
+            // The physical-contact solver uses axle inertia on every surface.
+            // Crank coupling, gear ratios and clutch remain shared.
             const double drivenMass=soft?soilDrive->setup.rearInertia/(radius*radius):mass;
             const double beforeCouple=engine;
             clutchSlipRadS=engine-driveSpeed*reduction/radius;
@@ -192,7 +195,6 @@ struct AtcDynamics {
         yaw=std::remainder(yaw+turn,2.*Pi);
         rearOmega=frontOmega=speed/radius;
         rearWheelDelta=frontWheelDelta=distance/radius;
-        if(soilDrive)soilDrive->AdvanceTread({x,z,yaw,speed,0.,turn/Tick,rearOmega,frontOmega},input.steering,frontWheelDelta,rearWheelDelta);
         return rearWheelDelta;
     }
     double Rpm() const {return engine*30./Pi;}

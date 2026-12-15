@@ -32,15 +32,17 @@ int main(){
     // Recovery is an observation, not a prescribed minimum distance.
     assert(std::isfinite(recovery));
     assert(std::abs(harsh.EditedVolumeDelta()+ha.MobileVolume())<1e-9);
-    AtcDynamics plain{},withPatch{};plain.x=withPatch.x=-20.;withPatch.soilDrive=&a;
-    for(int i=0;i<1200;++i){
-        const auto command=AtcDemo(i*AtcDynamics::Tick);
-        const double p=plain.Step(command,-100.,100.,-100.,100.);
-        const double q=withPatch.Step(command,-100.,100.,-100.,100.);
-        assert(!withPatch.soilDriving && p==q && plain.engine==withPatch.engine);
-        assert(plain.x==withPatch.x && plain.z==withPatch.z && plain.yaw==withPatch.yaw);
-        assert(plain.speed==withPatch.speed);
+    // A separate firm surface uses the same physical tire model, without
+    // creating soil edits or resetting inertia at an arbitrary boundary.
+    SoilPatch firm(.1,100,2.,1000);AtcSoilDrive dry(firm,mud,0.,0.);
+    AtcDynamics withPatch{};withPatch.x=-80.;withPatch.soilDrive=&dry;
+    for(int i=0;i<3840;++i){
+        withPatch.Step(AtcDemo(i*AtcDynamics::Tick),-200.,200.,-200.,200.);
+        assert(withPatch.soilDriving&&dry.HasBodyPose());
+        assert(std::isfinite(withPatch.speed)&&std::isfinite(withPatch.yaw));
+        assert(firm.Edits().empty());
     }
+    assert(std::abs(withPatch.speed)<.01);
     std::cout<<"gentle m="<<gradual<<", front brake + full throttle m="<<braked
              <<", reverse recovery m="<<recovery<<", shear front/rear m3="<<frontShear<<'/'<<rearShear
              <<", max slip m/s="<<maxSlip<<", air peak L="<<peakAir*1000.<<'\n';

@@ -38,6 +38,12 @@ class AtcSoilDrive {
     Matter::SoilMaterial material_;
     double originX_, originZ_,datum_;
     Matter::SoilMobility* mobility_{};
+    const void* groundContext_{};
+    double(*groundHeight_)(const void*,double,double,double){};
+    static double Background(const void* context,Matter::Tangent2 p){
+        const auto& d=*static_cast<const AtcSoilDrive*>(context);
+        return d.groundHeight_?d.groundHeight_(d.groundContext_,d.originX_+p.x,d.originZ_+p.y,d.datum_)-d.datum_:0.;
+    }
     std::array<Matter::SoilWheelState,3> wheel_{};
     std::array<std::uint64_t,3> treadId_{};
     std::array<double,3> treadPhase_{};
@@ -102,10 +108,15 @@ public:
     void BindMobility(Matter::SoilMobility& m){
         if(mobility_==&m)return;
         mobility_=&m;for(auto& id:treadId_)id=m.RegisterWheel();
+        if(groundHeight_)m.SetBackground(this,&Background);
     }
     Matter::MudVec MudWorldOrigin()const{return {originX_,datum_,originZ_};}
     void SetMudImpactQuery(const void* context,Matter::MudImpactQuery query){
         if(mobility_)mobility_->SetImpactQuery(context,query);
+    }
+    void SetGroundQuery(const void* context,double(*height)(const void*,double,double,double)){
+        groundContext_=context;groundHeight_=height;
+        if(mobility_)mobility_->SetBackground(height?this:nullptr,height?&Background:nullptr);
     }
     void AdvanceTread(const AtcSoilMotion& m,double steer,double frontDelta,double rearDelta){
         if(!mobility_)return;
@@ -170,7 +181,7 @@ public:
         double vz=cosY*m.forwardMps-sinY*m.lateralMps;
         double fx=0.,fz=0.,moment=0.,rearTorque=0.,frontTorque=0.,rolling=38.+.58*(vx*vx+vz*vz);
         const auto footprints=Footprints(m.yaw,steer);
-        const Matter::SoilSurface surface(patch_,1);
+        const Matter::SoilSurface surface(patch_,1,this,groundHeight_?&Background:nullptr);
         std::array<Matter::SoilWheelSupport,3> supports{};
         for(unsigned i=0;i<footprints.size();++i){
             const auto& f=footprints[i];

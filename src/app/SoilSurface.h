@@ -10,9 +10,12 @@ namespace OASIS::Matter {
 // extends into the surrounding intact ground, including negative keys.
 struct SoilSurfaceVertex { double x{}, y{}, heightM{}; };
 using SoilSurfaceTriangle = std::array<SoilSurfaceVertex,3>;
+using SoilBackgroundHeight=double(*)(const void*,Tangent2);
 class SoilSurface {
     const SoilPatch& patch_;
     std::int64_t side_;
+    const void* backgroundContext_{};
+    SoilBackgroundHeight background_{};
     static std::int64_t FloorDiv(std::int64_t x,std::int64_t d) {
         return x/d - (x%d < 0 ? 1 : 0);
     }
@@ -26,8 +29,11 @@ class SoilSurface {
     }
 public:
     // A page size is a publication choice, not a material resolution or extent.
-    SoilSurface(const SoilPatch& patch,std::int64_t cellsPerSide)
-        :patch_(patch),side_(cellsPerSide) {}
+    SoilSurface(const SoilPatch& patch,std::int64_t cellsPerSide,
+                const void* context=nullptr,SoilBackgroundHeight background=nullptr)
+        :patch_(patch),side_(cellsPerSide),backgroundContext_(context),background_(background) {}
+    void SetBackground(const void* context,SoilBackgroundHeight background){backgroundContext_=context;background_=background;}
+    double BackgroundHeight(Tangent2 p)const{return background_?background_(backgroundContext_,p):0.;}
     double GridHeight(SoilCellKey vertex) const { return VertexHeight(vertex); }
     double Height(Tangent2 p) const {
         const auto k=patch_.Key(p);
@@ -35,8 +41,9 @@ public:
         const double u=std::clamp(p.x/cell-double(k.x),0.,1.);
         const double v=std::clamp(p.y/cell-double(k.y),0.,1.);
         const double a=VertexHeight(k),d=VertexHeight({k.x+1,k.y+1});
-        if(u<=v)return (1.-v)*a+(v-u)*VertexHeight({k.x,k.y+1})+u*d;
-        return (1.-u)*a+(u-v)*VertexHeight({k.x+1,k.y})+v*d;
+        const double base=BackgroundHeight(p);
+        if(u<=v)return base+(1.-v)*a+(v-u)*VertexHeight({k.x,k.y+1})+u*d;
+        return base+(1.-u)*a+(u-v)*VertexHeight({k.x+1,k.y})+v*d;
     }
     std::set<SoilCellKey> AffectedPages(const std::set<SoilCellKey>& cells) const {
         std::set<SoilCellKey> pages;
