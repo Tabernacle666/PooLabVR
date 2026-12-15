@@ -1239,17 +1239,49 @@ std::optional<uint32_t> Graphics::Impl::CreateRuntimeMesh(std::span<const Vertex
     if(slot==runtimeMeshPages.size())return {};
     const auto& page=runtimeMeshPages[slot];
     const auto reserved=meshes.ranges[page.mesh];
-    MeshData local;MeshRange r{};
-    local.vertices.assign(input.begin(),input.end());
-    local.indices.resize(input.size());
-    for(uint32_t i=0;i<local.indices.size();++i)local.indices[i]=i;
-    FinishRange(local,r);
-    if(r.meshletCount>(page.triangleCapacity+20u)/21u)return {};
-    r.firstVertex=reserved.firstVertex;r.firstIndex=reserved.firstIndex;r.firstMeshlet=reserved.firstMeshlet;
-    for(auto& i:local.indices)i+=r.firstVertex;
-    for(auto& i:local.remap)i+=r.firstVertex;
-    for(auto& m:local.meshlets){m.vertexOffset+=page.firstRemap;m.triangleOffset+=page.firstTriangle;}
     auto& upload=runtimeMeshUploads[slot];
+    // Runtime meshes are sequential triangle soup. Their connectivity is
+    // independent of position, normal, UV and material. A retired slot
+    // with the same vertex count already contains the exact topology.
+    // Staging exists only after this slot has entered the upload path;
+    // do not mistake the initial reserved placeholder for that topology.
+    MeshRange r=reserved;
+    r.vertexCount=r.indexCount=uint32_t(input.size());
+    const uint32_t triangleCount=r.vertexCount/3u;
+    r.meshletCount=(triangleCount+20u)/21u;
+    if(r.meshletCount>(page.triangleCapacity+20u)/21u)return {};
+    const bool reuseTopology=upload.staging&&reserved.vertexCount==r.vertexCount&&
+        reserved.indexCount==r.indexCount&&reserved.meshletCount==r.meshletCount;
+    // Compute the same bounds as FinishRange, without copying vertices
+    // or walking the general indexed-mesh connectivity builder.
+    XMFLOAT3 lo=input.front().position,hi=lo;
+    for(const auto& v:input){
+        const auto& p=v.position;
+        lo={std::min(lo.x,p.x),std::min(lo.y,p.y),std::min(lo.z,p.z)};
+        hi={std::max(hi.x,p.x),std::max(hi.y,p.y),std::max(hi.z,p.z)};
+    }
+    const auto center=Scale(Add(lo,hi),.5f);
+    float radius=0.f;
+    for(const auto& v:input)radius=std::max(radius,Length(Sub(v.position,center)));
+    r.bounds={center.x,center.y,center.z,radius};
+    std::vector<uint32_t> sequential;
+    std::vector<Meshlet> topologyMeshlets;
+    std::vector<std::array<uint32_t,3>> topologyTriangles;
+    if(!reuseTopology){
+        sequential.resize(r.vertexCount);
+        std::iota(sequential.begin(),sequential.end(),r.firstVertex);
+        topologyMeshlets.reserve(r.meshletCount);
+        topologyTriangles.resize(triangleCount);
+        // FinishRange puts 21 disjoint triangles (63 vertices) per
+        // meshlet. The last one may be shorter. Emit exactly that layout.
+        for(uint32_t first=0;first<triangleCount;first+=21u){
+            const uint32_t count=std::min(21u,triangleCount-first);
+            topologyMeshlets.push_back({page.firstRemap+first*3u,
+                page.firstTriangle+first,count*3u,count});
+            for(uint32_t j=0;j<count;++j)
+                topologyTriangles[first+j]={j*3u,j*3u+1u,j*3u+2u};
+        }
+    }
     D3D12_RAYTRACING_GEOMETRY_DESC g{};
     g.Type=D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES;g.Flags=D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
     g.Triangles.VertexBuffer.StartAddress=vertices->GetGPUVirtualAddress()+UINT64(r.firstVertex)*sizeof(Vertex);
@@ -1267,11 +1299,11 @@ std::optional<uint32_t> Graphics::Impl::CreateRuntimeMesh(std::span<const Vertex
     if(!upload.scratch)return {};
     struct Copy {ID3D12Resource* dst;UINT64 offset,bytes;const void* data;};
     const Copy copies[]{
-        {vertices.Get(),UINT64(r.firstVertex)*sizeof(Vertex),local.vertices.size()*sizeof(Vertex),local.vertices.data()},
-        {indices.Get(),UINT64(r.firstIndex)*sizeof(uint32_t),local.indices.size()*sizeof(uint32_t),local.indices.data()},
-        {meshlets.Get(),UINT64(r.firstMeshlet)*sizeof(Meshlet),local.meshlets.size()*sizeof(Meshlet),local.meshlets.data()},
-        {remap.Get(),UINT64(page.firstRemap)*sizeof(uint32_t),local.remap.size()*sizeof(uint32_t),local.remap.data()},
-        {triangles.Get(),UINT64(page.firstTriangle)*sizeof(std::array<uint32_t,3>),local.triangles.size()*sizeof(std::array<uint32_t,3>),local.triangles.data()},
+        {vertices.Get(),UINT64(r.firstVertex)*sizeof(Vertex),input.size()*sizeof(Vertex),input.data()},
+        {indices.Get(),UINT64(r.firstIndex)*sizeof(uint32_t),sequential.size()*sizeof(uint32_t),sequential.data()},
+        {meshlets.Get(),UINT64(r.firstMeshlet)*sizeof(Meshlet),topologyMeshlets.size()*sizeof(Meshlet),topologyMeshlets.data()},
+        {remap.Get(),UINT64(page.firstRemap)*sizeof(uint32_t),sequential.size()*sizeof(uint32_t),sequential.data()},
+        {triangles.Get(),UINT64(page.firstTriangle)*sizeof(std::array<uint32_t,3>),topologyTriangles.size()*sizeof(std::array<uint32_t,3>),topologyTriangles.data()},
         {ranges.Get(),UINT64(page.mesh)*sizeof(MeshRange),sizeof(MeshRange),&r}};
     UINT64 bytes=0;for(const auto& c:copies)bytes+=c.bytes;
     if(!upload.staging||upload.staging->GetDesc().Width<bytes)upload.staging=Host(bytes,D3D12_HEAP_TYPE_UPLOAD);
@@ -1294,6 +1326,7 @@ std::optional<uint32_t> Graphics::Impl::CreateRuntimeMesh(std::span<const Vertex
                      D3D12_BARRIER_ACCESS_COMMON,D3D12_BARRIER_ACCESS_COPY_DEST);
     }
     for(const auto& c:copies){
+        if(!c.bytes)continue; // unchanged immutable topology
         std::memcpy(static_cast<std::byte*>(mapped)+at,c.data,size_t(c.bytes));
         if(!runtimeMeshBatchOpen)
             BBarrier(list,c.dst,D3D12_BARRIER_SYNC_ALL,D3D12_BARRIER_SYNC_COPY,
@@ -1323,11 +1356,13 @@ std::optional<uint32_t> Graphics::Impl::CreateRuntimeMesh(std::span<const Vertex
         compute.Wait(direct,upload.fence);copy.Wait(direct,upload.fence);
         residency.Submitted(direct.serial);
     }
-    std::copy(local.vertices.begin(),local.vertices.end(),meshes.vertices.begin()+r.firstVertex);
-    std::copy(local.indices.begin(),local.indices.end(),meshes.indices.begin()+r.firstIndex);
-    std::copy(local.meshlets.begin(),local.meshlets.end(),meshes.meshlets.begin()+r.firstMeshlet);
-    std::copy(local.remap.begin(),local.remap.end(),meshes.remap.begin()+page.firstRemap);
-    std::copy(local.triangles.begin(),local.triangles.end(),meshes.triangles.begin()+page.firstTriangle);
+    std::copy(input.begin(),input.end(),meshes.vertices.begin()+r.firstVertex);
+    if(!reuseTopology){
+        std::copy(sequential.begin(),sequential.end(),meshes.indices.begin()+r.firstIndex);
+        std::copy(topologyMeshlets.begin(),topologyMeshlets.end(),meshes.meshlets.begin()+r.firstMeshlet);
+        std::copy(sequential.begin(),sequential.end(),meshes.remap.begin()+page.firstRemap);
+        std::copy(topologyTriangles.begin(),topologyTriangles.end(),meshes.triangles.begin()+page.firstTriangle);
+    }
     meshes.ranges[page.mesh]=r;
     return page.mesh;
 }
