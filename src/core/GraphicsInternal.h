@@ -326,7 +326,8 @@ struct Graphics::Impl : GpuDomainServices {
     };
     std::array<DebrisResources,SpectacleSphereCount> sphereDebris;
     DebrisResources& RenderDebris(){return sphereDebris[renderSphere];}
-    ComPtr<ID3D12PipelineState> debrisResetPSO,debrisBuildPSO,debrisDrawPSO;
+    ComPtr<ID3D12PipelineState> debrisResetPSO,debrisBuildPSO,debrisDrawPSO,soilSprayPSO;
+    std::vector<SoilSprayBlock> soilSpray;
     ComPtr<ID3D12CommandSignature> debrisDrawSignature;
     void EnsureDebrisResources();
     struct Capture {
@@ -1020,6 +1021,9 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     bool cutDiagnosticEnabled{},opticalDiagnosticEnabled{};
     static constexpr uint32_t CutDiagnosticStride=80u;
     struct Frame {
+        ComPtr<ID3D12Resource> soilSprayUpload;
+        DescriptorHandle soilSpraySRV;
+        uint32_t soilSprayCapacity{};
         Forest::FrameWork continentalWork;
         std::shared_ptr<ForestGeneration> forestRaster,forestTlas,forestPreviousTlas;
         uint32_t rayMapSlots{};

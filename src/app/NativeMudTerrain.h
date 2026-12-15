@@ -6,6 +6,7 @@
 #include "SoilSurface.h"
 #include "VehicleBigRedSoil.h"
 #include <cstdio>
+#include <bit>
 #include <map>
 #include <set>
 #include <string_view>
@@ -37,7 +38,7 @@ class NativeMudTerrain {
     std::array<uint32_t,4> extraClodMaterials_{Invalid,Invalid,Invalid,Invalid};
     uint32_t forgivingClodMaterial_{Invalid};
     uint32_t mudMaterial_{Invalid},stripMaterial_{Invalid},firmMaterial_{Invalid},clodMesh_{Invalid};
-    std::array<uint32_t,3> sprayMeshes_{};
+    std::vector<SoilSprayBlock> sprayBlocks_;
     std::array<uint32_t,2> organicClodMaterials_{Invalid,Invalid};
     // Frame-local instance stream. A flying clod is not a territorial tile.
     std::vector<RenderObject> clodVisuals_;
@@ -85,37 +86,42 @@ class NativeMudTerrain {
         }
         FinishRange(m,r);clodMesh_=uint32_t(m.ranges.size());m.ranges.push_back(r);
         m.deformations.emplace_back();m.motions.emplace_back();
-        // Shared clouds of 8, 64 or 512 octahedral grains. Radius scales
-        // with the cube root of represented volume, not a made-up mass.
-        // A packet remains one raster instance regardless of grain count.
-        const auto random=[](uint32_t x){x^=x>>16;x*=0x7feb352du;x^=x>>15;x*=0x846ca68bu;x^=x>>16;return float(x&65535u)/65535.f;};
-        for(unsigned level=0;level<sprayMeshes_.size();++level){
-            const unsigned count=8u<<(3u*level);
-            const float grain=1.f/std::cbrt(float(count));
-            MeshRange cloud{};cloud.firstVertex=uint32_t(m.vertices.size());cloud.firstIndex=uint32_t(m.indices.size());
-            cloud.firstMeshlet=uint32_t(m.meshlets.size());
-            for(unsigned j=0;j<count;++j){
-                const float z=2.f*random(j*3u+1u)-1.f,az=6.2831853f*random(j*3u+2u);
-                const float radial=2.8f*std::cbrt(random(j*3u+3u));
-                const float horizontal=std::sqrt(std::max(0.f,1.f-z*z));
-                const XMFLOAT3 center{radial*horizontal*std::cos(az),radial*z,radial*horizontal*std::sin(az)};
-                for(const auto face:faces)for(unsigned vertex:face){
-                    const auto normal=points[vertex];
-                    const XMFLOAT3 point{center.x+grain*normal.x,center.y+grain*normal.y,center.z+grain*normal.z};
-                    const uint32_t index=uint32_t(m.vertices.size());
-                    m.vertices.push_back(Vertex{point,normal,{.5f,.5f}});m.indices.push_back(index);
-                }
-            }
-            FinishRange(m,cloud);sprayMeshes_[level]=uint32_t(m.ranges.size());m.ranges.push_back(cloud);
-            m.deformations.emplace_back();m.motions.emplace_back();
-        }
         m.skin.resize(m.vertices.size());
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
     }
-    void PublishClods(){
+    void PublishClods(Graphics& graphics){
+        sprayBlocks_.clear();
         clodVisuals_.clear();
         clodVisuals_.reserve(mobility_.Parcels().size());
         for(const auto& p:mobility_.Parcels()){
+            const bool gravel=p.history.gravelFraction>=.5;
+            if(!p.wheel&&!gravel){
+                const uint32_t kind=p.history.sandFraction>=.5?1u:p.history.snowFraction>=.5?2u:p.history.dryEarthFraction>=.5?3u:0u;
+                const float nominal=kind==1u?.0025f:kind==2u?.003f:kind==3u?.0035f:.004f;
+                const double grainVolume=4.*std::numbers::pi*nominal*nominal*nominal/3.;
+                // Sample density follows emitted volume, not FPS or a live
+                // particle quota. A gravel stone is still one real object.
+                const double samples=std::max(1.,std::ceil(p.volumeM3/grainVolume));
+                if(samples>double(UINT32_MAX))Fail("Soil spray sample address space");
+                const uint32_t total=uint32_t(samples);
+                const float radius=float(p.Radius());
+                const float grain=radius/std::cbrt(float(total));
+                const XMFLOAT3 tint=kind==1u?XMFLOAT3{.55f,.40f,.23f}:kind==2u?XMFLOAT3{.87f,.91f,.94f}:
+                    kind==3u?XMFLOAT3{.27f,.17f,.085f}:p.history.forgivingMudFraction>=.5?
+                        XMFLOAT3{.205f,.137f,.078f}:XMFLOAT3{.145f,.085f,.045f};
+                const float floor=float(y_+surface_.Height(p.p));
+                uint32_t seed=uint32_t(p.id)^uint32_t(p.id>>32);
+                for(uint32_t remaining=total;remaining;){
+                    const uint32_t count=std::min(64u,remaining);
+                    sprayBlocks_.push_back({
+                        {float(x_+p.p.x),float(y_+p.height),float(z_+p.p.y),radius},
+                        {float(p.velocity.x),float(p.vertical),float(p.velocity.y),float(p.flightAge)},
+                        {tint.x,tint.y,tint.z,floor},
+                        {seed,count,kind,std::bit_cast<uint32_t>(grain)}});
+                    seed+=0x9e3779b9u;remaining-=count;
+                }
+                continue;
+            }
             RenderObject o{};o.mesh=clodMesh_;o.material=p.history.forgivingMudFraction>=.5?forgivingClodMaterial_:mudMaterial_;
             // The same mesh is instanced through the transient contribution
             // path, as are vehicle parts. Keep large cohesive clods ray-visible;
@@ -134,14 +140,10 @@ class NativeMudTerrain {
             o.current.p={float(x_+p.p.x),float(y_+p.height),float(z_+p.p.y)};
             // The visual radius follows the parcel volume.
             const float radius=float(p.Radius());
-            if(!p.wheel&&p.history.gravelFraction<.5){
-                const float nominal=p.history.sandFraction>=.5?.0005f:p.history.snowFraction>=.5?.0015f:.004f;
-                const float grains=std::pow(radius/nominal,3.f);
-                if(grains>=8.f)o.mesh=sprayMeshes_[grains>=512.f?2u:grains>=64.f?1u:0u];
-            }
             o.scale={radius,radius,radius};o.previous=o.current;
             clodVisuals_.push_back(o);
         }
+        graphics.SetSoilSpray(sprayBlocks_);
     }
 
     // Static native geometry: readable in the headset, no live text draw pass.
@@ -516,7 +518,7 @@ public:
         const auto t0=GetTickCount64();
         mobility_.Step(dt);
         const auto t1=GetTickCount64();
-        PublishClods();
+        PublishClods(graphics);
         const auto t2=GetTickCount64();
         const auto reportSlow=[&]{
             const auto t3=GetTickCount64();

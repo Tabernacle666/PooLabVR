@@ -15,6 +15,7 @@ struct MudParcel {
     std::uint64_t wheel{};
     int pocket{};
     bool leftGround{};
+    double flightAge{};
     double Radius()const {return std::cbrt(3.*volumeM3/(4.*std::numbers::pi));}
 };
 
@@ -167,7 +168,7 @@ public:
                 const double adhesion=std::lerp(material.residualCohesionPa,material.peakCohesionPa,intact);
                 const double tensile=std::max(0.,r*f.omega*f.omega+gravity_*cs);
                 const double stress=density_*p.volumeM3*std::hypot(tensile,gravity_*sn)/f.BondArea();
-                if(stress>adhesion)p.wheel=0;
+                if(stress>adhesion){p.wheel=0;p.flightAge=0.;}
             }
             ++it;
         }
@@ -227,9 +228,11 @@ public:
         // step. Neither fragment may gain an extra frame of flight time.
         std::vector<std::pair<MudParcel,double>> spawned;
         const auto advance=[&](MudParcel& p,double elapsed){
-            // The dry spray is already a bulk packet. Integrate its flight
-            // using gravity, not the collision/fracture solver of a wet clod.
-            const bool fine=patch_.LocalReception()&&(GranularParcel(p.history)||p.history.snowFraction>=.5);
+            p.flightAge+=dt-elapsed;
+            // Reception transfer packets are bulk ballistic carriers. Their
+            // visual droplets are independent, and neither droplets nor
+            // packets need the articulated triangle BVH of the vehicle.
+            const bool fine=patch_.LocalReception();
             if(fine){
                 const double h=dt-elapsed,r=p.Radius();
                 const double ground=surface_.Height(p.p);

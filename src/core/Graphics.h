@@ -23,6 +23,12 @@ struct GpuProducerCoordinator {
     std::function<bool()> fallbackSubmitted;
     std::function<void()> finishFallback;
 };
+// One 64-grain procedural draw block. No per-grain CPU object or state.
+struct SoilSprayBlock {
+    XMFLOAT4 positionRadius,velocityAge,tintFloor;
+    XMUINT4 identityCountKind{};
+};
+static_assert(sizeof(SoilSprayBlock)==64);
 struct SurfaceSettings {
     uint32_t material{};
     XMFLOAT3 color{};
@@ -316,6 +322,7 @@ public:
     bool SceneLoaded()const;
     // Submit an immutable triangle-soup mesh into a free local page. Publish
     // WorldRegistry routes only after RuntimeMeshReady. No scene replacement.
+    void SetSoilSpray(std::span<const SoilSprayBlock> blocks);
     void BeginRuntimeMeshBatch();
     void EndRuntimeMeshBatch();
     std::optional<uint32_t> CreateRuntimeMesh(std::span<const Vertex> triangles);

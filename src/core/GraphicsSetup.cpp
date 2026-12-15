@@ -219,6 +219,10 @@ void DiagnosticLine(const char*) noexcept;
         blend.DestBlend=D3D12_BLEND_INV_SRC_ALPHA;
         blend.DestBlendAlpha=D3D12_BLEND_INV_SRC_ALPHA;
         debrisDrawPSO=Pipeline(L"debris_rect",presentDesc,Hash(debrisPS,Hash(debrisVS)));
+        const auto soilVS=Shader(L"SoilSprayVS"),soilPS=Shader(L"SoilSprayPS");
+        present.vs.data={soilVS.data(),soilVS.size()};
+        present.ps.data={soilPS.data(),soilPS.size()};
+        soilSprayPSO=Pipeline(L"soil_spray_rect",presentDesc,Hash(soilPS,Hash(soilVS)));
 
         auto cutMs=Shader(L"CutMeshMain"),cutShadowMs=Shader(L"CutShadowMain");
         auto ms=Shader(L"MeshMain"),ps=Shader(L"PixelMain"),shadowMS=Shader(L"ShadowMain"),
@@ -738,7 +742,7 @@ void DiagnosticLine(const char*) noexcept;
             if(RuntimePage(i)||FindFoliageOmm(i))resetResource(blas[i]);else releaseCached(blas[i]);
         }
         runtimeMeshBatch.clear();runtimeMeshBatchOpen=false;runtimeMeshUploads.clear();runtimeMeshPages.clear();
-        blas.clear();foliageOmms.clear();dynamicMeshes.clear();meshDynamicIndex.clear();meshes={};animation=SceneAnimation{};visualFrame={};contributions={};
+        blas.clear();foliageOmms.clear();dynamicMeshes.clear();meshDynamicIndex.clear();meshes={};animation=SceneAnimation{};visualFrame={};contributions={};soilSpray.clear();
         release(roomProbesSRV);release(roomProbesUAV);
         resetResource(roomProbes);
         roomProbeCapacity=0;
@@ -746,6 +750,7 @@ void DiagnosticLine(const char*) noexcept;
         roomProbeCursor=0;roomProbeNextCellScan=roomProbeLastSchedule=-1.;roomProbeCredits=0.;
         roomProbeWideRevision=roomProbeAllCellsRevision=roomProbeNonresidentRevision=0;
         for(auto& f:frames){
+            release(f.soilSpraySRV);f.soilSprayUpload.Reset();f.soilSprayCapacity=0;
             release(f.ptlasWriteUAV);resetResource(f.ptlasWriteArgs);f.ptlasCapacity=0;
             release(f.opticalStatsUAV);resetResource(f.opticalStats);f.opticalStatsReadback.Reset();
             f.opticalSampleFence=f.opticalSampleFrame=0;
@@ -1340,6 +1345,9 @@ bool Graphics::Impl::RuntimeMeshReady(uint32_t mesh){
     auto& upload=runtimeMeshUploads[mesh-runtimeMeshPages.front().mesh];
     if(!upload.fence||upload.retiring||direct.fence->GetCompletedValue()<upload.fence)return false;
     return true;
+}
+void Graphics::SetSoilSpray(std::span<const SoilSprayBlock> blocks){
+    impl_->soilSpray.assign(blocks.begin(),blocks.end());
 }
 void Graphics::BeginRuntimeMeshBatch(){impl_->BeginRuntimeMeshBatch();}
 void Graphics::EndRuntimeMeshBatch(){impl_->EndRuntimeMeshBatch();}
