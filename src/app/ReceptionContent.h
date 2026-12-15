@@ -47,7 +47,7 @@ class ReceptionContent {
         return XMMATRIX(right,n,forward,XMVectorSet(0,0,0,1));
     }
     void Build(Key k,std::vector<WorldObject>& objects)const{
-        if(auto point=Point(k,.006,.006)){
+        if(ReceptionHasLamps())if(auto point=Point(k,.006,.006)){
             const auto basis=Basis(body_.Up(*point));
             for(const auto& part:lamp_){
                 WorldObject o{};
@@ -57,7 +57,7 @@ class ReceptionContent {
             }
         }
         const uint32_t salt=uint32_t(k.axis*2+(k.sign>0))*65537u;
-        for(unsigned j=0;j<2;++j){
+        if(ReceptionHasOffices())for(unsigned j=0;j<2;++j){
             const double u=(j?.55:.08)+.37*Grid::Unit(k.u,k.v,salt+20u+j);
             const double v=.08+.84*Grid::Unit(k.u,k.v,salt+30u+j);
             auto point=Point(k,u,v);if(!point)continue;
@@ -74,6 +74,7 @@ class ReceptionContent {
     }
 public:
     ReceptionContent(SceneData& scene,const BuildingCampus& campus):campus_(campus),body_(campus.Territory().Body()){
+        if(ReceptionHasOffices()){
         box_=AppendBuildingBox(scene);
         const XMFLOAT3 colors[]={{.28f,.31f,.34f},{.42f,.35f,.26f},{.18f,.23f,.26f}};
         for(unsigned i=0;i<3;++i){
@@ -81,6 +82,8 @@ public:
             materials_[i]=uint32_t(scene.materials.size());scene.materials.push_back(m);
             scene.materialNames.emplace_back("Reception building");
         }
+        }
+        if(!ReceptionHasLamps())return;
         const DWORD count=GetEnvironmentVariableW(L"OASIS_LAMP_GLB",nullptr,0);
         if(!count)Fail("Reception lamp asset absent");
         std::wstring path(count,L'\0');
@@ -101,6 +104,7 @@ public:
         base.appendContext=[](void* context,RenderScene& render,const FrameInput& input,double time){
             const auto& self=*static_cast<ReceptionContent*>(context);
             if(self.base_.appendContext)self.base_.appendContext(self.base_.context,render,input,time);
+            if(!ReceptionHasLamps())return;
             const auto p=input.head.p;
             const auto eye=WorldPoint{p.x,p.y,p.z}+input.headResidual;
             const auto up=self.body_.Up(eye);

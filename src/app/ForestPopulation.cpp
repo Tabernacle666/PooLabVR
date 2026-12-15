@@ -173,7 +173,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                     }
                 }
         }
-        if(understory){
+        if(understory&&(!FirstPlanetReception||ReceptionHasGrass())){
             constexpr unsigned grassModel=ContinentalTreeModels+6u;
             // Stand heights and quarter turns depend only on the creation cell.
             for(int z=page.z;z<page.z+page.depth;++z)for(int x=page.x;x<page.x+page.width;++x){

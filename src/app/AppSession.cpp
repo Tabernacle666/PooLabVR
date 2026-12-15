@@ -2375,7 +2375,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         atmosphere.treeDensity=1.f;atmosphere.treeMin=.35f;atmosphere.treeMax=4.f;
         atmosphere.firShare=.005f;atmosphere.spruceShare=.005f;
         if(!mg2Review)profile.RestoreAtmosphere(atmosphere);
-        if(!PlanetBenchmarkEmpty){
+        if(ReceptionHasPlants()){
         terrFlora->ConfigureFreeplay(atmosphere);
         contributions=terrFlora->BindFreeplay(contributions,atmosphere);
         if(!mg2Review)terrFlora->PrepareContinentalUnderstory(scene,atmosphere);
@@ -2396,7 +2396,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         terrFlora->BindContinental(*scene.forestPopulation);
         if(!mg2Review)mappings.BindClimbing(scene,world);
-        } // Empty benchmark has no botanical producers or MG2 population.
+        } // No botanical population in the non-vegetation isolation profiles.
         shuttle.SetFlightWeather(building->Territory().Body(),Weather::EffectiveIntensity(atmosphere.weatherIntensity,0.),atmosphere.weatherRain,0.);
         if(betaNight)shuttle.EnableNightTestLighting();
         if(mg2Review)shuttle.SetParkingPosition(TargetCalibration::Parking(building->MasterSpawn()));
@@ -2438,19 +2438,21 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::optional<ReceptionContent> receptionContent;
     if(betaMode&&!mg2Review&&!PlanetBenchmarkEmpty){
         if(FirstPlanetReception){
-            receptionContent.emplace(scene,*building);
-            const auto spawn=BetaSpawn(*building).p;
-            receptionContent->Advance(world,{spawn.x,spawn.y,spawn.z});
-            contributions=receptionContent->Bind(contributions);
-            ReserveRuntimeMeshPages(scene);
-            scene.residentLampCuts=true;
+            if(ReceptionHasLamps()||ReceptionHasOffices()){
+                receptionContent.emplace(scene,*building);
+                const auto spawn=BetaSpawn(*building).p;
+                receptionContent->Advance(world,{spawn.x,spawn.y,spawn.z});
+                contributions=receptionContent->Bind(contributions);
+            }
+            if(ReceptionHasSurface())ReserveRuntimeMeshPages(scene);
+            scene.residentLampCuts=ReceptionHasLamps();
         }else{
         streetLamp.emplace(scene,world,*building,
             betaMode&&!automated&&!sunTest&&!prismTest?profileFolder/"moteur"/"lamp-deltas.bin":std::filesystem::path{});
         contributions=streetLamp->Bind(contributions);
         mugGun.emplace(scene,world);
         }
-        if(!automated)surfaceSupply.emplace(scene,building->Territory().Body(),TerritorialCatalog::Side*.5);
+        if(!automated&&ReceptionHasSurface())surfaceSupply.emplace(scene,building->Territory().Body(),TerritorialCatalog::Side*.5);
     }
     const bool fixedDiagnosticFraming=automated&&logo;
     if(building&&!navigation.valid&&!scene.solarSystem)mappings.SetInitialPose(building->Pilot().Spawn());
@@ -2520,14 +2522,18 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(betaSpawn){
         // Prepare the territory catalogue before Configure and the first stereo image.
         world.SetViewer(betaSpawn->p.x,betaSpawn->p.z);
-        if(!PlanetBenchmarkEmpty)terrFlora->UpdateFreeplay(world,*building,betaSpawn->p);
+        if(ReceptionHasPlants())terrFlora->UpdateFreeplay(world,*building,betaSpawn->p);
     }
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=chargement\r\n");FlushDiagnostic();
-    if(PlanetBenchmarkEmpty){
-        if(world.Count()!=0u||scene.forestPopulation||!scene.objects.empty()||!scene.meshes.ranges.empty())
+    if(PlanetComposition!=ReceptionComposition::Full){
+        if(PlanetBenchmarkEmpty&&(world.Count()!=0u||scene.forestPopulation||!scene.objects.empty()||!scene.meshes.ranges.empty()))
             Fail("Empty benchmark must have zero scene geometry and routes");
-        DiagnosticLine("planet_composition=empty world_routes=0 terrain=0 roads=0 buildings=0 lamps=0 trees=0 grass=0 sky=1\r\n");
+        char line[384];std::snprintf(line,sizeof(line),"planet_composition=%s world_routes=%llu meshes=%llu terrain=%u roads=%u buildings=%u lamps=%u trees=%u grass=%u sky=1\r\n",
+            ReceptionCompositionName(),(unsigned long long)world.Count(),(unsigned long long)scene.meshes.ranges.size(),
+            unsigned(ReceptionHasSurface()),unsigned(ReceptionHasSurface()),
+            unsigned(ReceptionHasOffices()),unsigned(ReceptionHasLamps()),unsigned(ReceptionHasTrees()),unsigned(ReceptionHasGrass()));
+        DiagnosticLine(line);
     }
     graphics.Configure(xr,scene,jobs,contributions);
     std::optional<OfficePcRuntime> officeRuntime;
@@ -2780,7 +2786,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     int64_t planetStart=0,planetStageStart=0,planetLastSubmit=0,planetLastReport=0;
     unsigned planetStage=0;
     constexpr double planetSpeeds[]{50.,200.,800.};
-    double planetSpeed=planetSpeeds[0],planetLeg=0.,planetDistance=0.,planetWorstMs=0.;
+    const unsigned planetSpeedOffset=PlanetShortBenchmark?1u:0u;
+    const unsigned planetStageCount=unsigned(std::size(planetSpeeds))-planetSpeedOffset;
+    double planetSpeed=planetSpeeds[planetSpeedOffset],planetLeg=0.,planetDistance=0.,planetWorstMs=0.;
     std::array<uint64_t,1002> planetGaps{};
     uint64_t planetGapCount=0,planetOver28=0,planetOver50=0,planetOver100=0;
     double planetGapSum=0.;
@@ -2798,7 +2806,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(!building||diagnosticLogPath.empty())Fail("Planet benchmark requires VR and journal");
         const auto p=building->ReceptionSpawn();
         planetRouteStart=building->Territory().Body().Surface({p.x,p.y,p.z});
-        char line[256];std::snprintf(line,sizeof(line),"planet_benchmark version=4 radius_km=%.0f tree=%s warmup_s=12 warmup_after_bootstrap=1 warmup_fixed=1 leg_m=2000 speeds_kmh=50,200,800 vehicle=none camera=locked_forward start_x=%.3f start_z=%.3f\r\n",PlanetBenchmarkKm,ReceptionTreeName(),double(p.x),double(p.z));
+        char line[384];std::snprintf(line,sizeof(line),"planet_benchmark version=5 radius_km=%.0f tree=%s composition=%s warmup_s=12 warmup_after_bootstrap=1 warmup_fixed=1 leg_m=2000 speeds_kmh=%s vehicle=none camera=locked_forward start_x=%.3f start_z=%.3f\r\n",PlanetBenchmarkKm,ReceptionTreeName(),ReceptionCompositionName(),PlanetShortBenchmark?"200,800":"50,200,800",double(p.x),double(p.z));
         DiagnosticLine(line);
     }
     while(!xr.ExitRequested()){
@@ -2968,7 +2976,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(benchmarkStartup.ready&&planetStage==0){
                 planetStage=1;planetStageStart=now;planetLastReport=0;
                 planetAttempts=planetSubmitted=0;planetWorstMs=0.;planetLastSubmit=now;resetPlanetGaps();
-                DiagnosticLine("planet_stage_begin stage=1 speed_kmh=50 distance_m=0\r\n");
+                char line[128];std::snprintf(line,sizeof(line),"planet_stage_begin stage=1 speed_kmh=%.0f distance_m=0\r\n",planetSpeed);DiagnosticLine(line);
             }
             if(planetStage){
                 planetLeg=std::min(2000.,QpcSeconds(now-planetStageStart)*planetSpeed/3.6);
@@ -3161,7 +3169,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             }
             const auto viewer=WorldPoint{p.x,p.y,p.z}+frame.input.headResidual;
             surfaceSupply->Advance(graphics,world,viewer,frame.input.time,projection);
-            if(receptionContent)receptionContent->Advance(world,viewer);
+        }
+        if(receptionContent&&!exitInitiated){
+            const auto p=frame.input.head.p;
+            receptionContent->Advance(world,WorldPoint{p.x,p.y,p.z}+frame.input.headResidual);
         }
         if(mugGun){
             mugGun->Tick(graphics,*building,frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time);
@@ -3253,7 +3264,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(!campusActive&&world.Count()!=1u+terrFlora->Routes())Fail("TERR benchmark ground/flora route isolation");
         }
         // Collective source routes do not follow the player; MG2 owns the cut.
-        if(betaMode&&!mg2Review&&!exitInitiated&&!PlanetBenchmarkEmpty){
+        if(betaMode&&!mg2Review&&!exitInitiated&&ReceptionHasPlants()){
             const auto mg2=graphics.GetMg2ClusterStatus();
             const auto renderState=graphics.GetRenderingState();
             terrFlora->UpdateFreeplay(world,*building,frame.input.head.p,mg2.floraRevision,
@@ -3353,7 +3364,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         started=stamp();
         frame.headLockedDiagnostic=planetBenchmark||sphereDiagnostic||buildingTour.has_value()||sunTest||sessionTour||prismTest||chokepointTest;
         frame.captureOnly=captureView!=nullptr;
-        if(building&&betaMode&&!PlanetBenchmarkEmpty){
+        if(building&&betaMode&&PlanetComposition==ReceptionComposition::Full){
             const bool humans=!FirstPlanetReception&&!automated&&!mg2Review&&!frame.headLockedDiagnostic&&campusActive&&profile.Effective(OrbitFeature::HumanGhosts).value_or(0.f)>.5f;
             const bool night=atmosphere.skyHour<6.f||atmosphere.skyHour>=18.f;
             if(building->TickGhosts(world,frame.input.head.p,humans,night,profileFolder/"ghost-clock.txt",worldPauseOffset))graphics.SetBuildingRevision(building->Revision(),building->Lights());
@@ -3620,10 +3631,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 DiagnosticLine(line);
             }
             if(legDone&&!exitInitiated){
-                if(planetStage==std::size(planetSpeeds)){
-                    planetComplete=true;finishCapture=true;DiagnosticLine("planet_benchmark_complete stages=3 distance_m=6000\r\n");continue;
+                if(planetStage==planetStageCount){
+                    planetComplete=true;finishCapture=true;
+                    char line[128];std::snprintf(line,sizeof(line),"planet_benchmark_complete stages=%u distance_m=%.0f\r\n",planetStageCount,2000.*planetStageCount);DiagnosticLine(line);continue;
                 }
-                ++planetStage;planetSpeed=planetSpeeds[planetStage-1];
+                ++planetStage;planetSpeed=planetSpeeds[planetSpeedOffset+planetStage-1];
                 planetStageStart=now;planetLeg=0.;planetAttempts=planetSubmitted=0;planetWorstMs=0.;planetLastSubmit=now;planetLastReport=0;resetPlanetGaps();
                 char line[192];std::snprintf(line,sizeof(line),"planet_stage_begin stage=%u speed_kmh=%.0f distance_m=%.3f\r\n",planetStage,planetSpeed,planetDistance);
                 DiagnosticLine(line);
@@ -3785,19 +3797,29 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     PlanetBakeOnly=PlanetBenchmarkKm>0.&&GetEnvironmentVariableW(L"OASIS_PLANET_BAKE_ONLY",bakeOnly,4u)==1u&&bakeOnly[0]==L'1';
     ReceptionTreeProfile=ReceptionTrees::Low;
     PlanetBenchmarkEmpty=false;
+    PlanetComposition=ReceptionComposition::Full;
+    wchar_t shortBench[4]{};
+    PlanetShortBenchmark=PlanetBenchmarkKm>0.&&GetEnvironmentVariableW(L"OASIS_PLANET_SHORT",shortBench,4u)==1u&&shortBench[0]==L'1';
     if(PlanetBenchmarkKm>0.){
         wchar_t tree[16]{};
         const DWORD n=GetEnvironmentVariableW(L"OASIS_PLANET_BENCHMARK_TREE",tree,DWORD(std::size(tree)));
         if(n&&n<std::size(tree)){
-            if(!std::wcscmp(tree,L"empty")&&!PlanetBakeOnly){
-                PlanetBenchmarkEmpty=true;ReceptionTreeProfile=ReceptionTrees::None;
-            }else if(!std::wcscmp(tree,L"none"))ReceptionTreeProfile=ReceptionTrees::None;
+            if(!std::wcscmp(tree,L"empty")&&!PlanetBakeOnly)PlanetComposition=ReceptionComposition::Empty;
+            else if(!std::wcscmp(tree,L"ground")&&!PlanetBakeOnly)PlanetComposition=ReceptionComposition::Ground;
+            else if(!std::wcscmp(tree,L"grass")&&!PlanetBakeOnly)PlanetComposition=ReceptionComposition::Grass;
+            else if(!std::wcscmp(tree,L"trees")&&!PlanetBakeOnly)PlanetComposition=ReceptionComposition::Trees;
+            else if(!std::wcscmp(tree,L"lightpole")&&!PlanetBakeOnly)PlanetComposition=ReceptionComposition::Lightpole;
+            else if(!std::wcscmp(tree,L"offices")&&!PlanetBakeOnly)PlanetComposition=ReceptionComposition::Offices;
+            else if(!std::wcscmp(tree,L"none"))ReceptionTreeProfile=ReceptionTrees::None;
             else if(!std::wcscmp(tree,L"med"))ReceptionTreeProfile=ReceptionTrees::Med;
             else if(!std::wcscmp(tree,L"high"))ReceptionTreeProfile=ReceptionTrees::High;
             else if(!std::wcscmp(tree,L"max"))ReceptionTreeProfile=ReceptionTrees::Max;
             else if(std::wcscmp(tree,L"low"))Fail("Invalid planet benchmark tree profile");
         }
     }
+    if(PlanetComposition!=ReceptionComposition::Full)
+        ReceptionTreeProfile=PlanetComposition==ReceptionComposition::Trees?ReceptionTrees::Med:ReceptionTrees::None;
+    PlanetBenchmarkEmpty=PlanetComposition==ReceptionComposition::Empty;
     ReceptionResidentRadius=PlanetBenchmarkKm>0.?PlanetBenchmarkKm*1000.:1000.;
     const bool mg2Review=false;
     const bool continentalForest=betaMode;
@@ -3977,7 +3999,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             DiagnosticLine("mg2_phase=building_install_begin\r\n");
             // BETA only: install the external lawn material after the campus cache,
             // before the permanent ground is installed.
-            if(betaMode&&!PlanetBenchmarkEmpty){
+            if(betaMode&&ReceptionHasSurface()){
                 InstallForestGroundMaterial(*campusScene);
                 if(FirstPlanetReception)for(size_t i=0;i<campusScene->materialNames.size();++i)
                     if(campusScene->materialNames[i]=="Island soil")campusScene->materials[i].unlit=18u;
@@ -3989,8 +4011,8 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             if(betaMode&&FirstPlanetReception){
                 // Keep the virtual ground datum for the exact same route,
                 // but do not create or upload any terrain geometry.
-                building->InstallReceptionGround(*campusScene,world,!PlanetBenchmarkEmpty);
-                if(PlanetBenchmarkEmpty){
+                building->InstallReceptionGround(*campusScene,world,ReceptionHasSurface());
+                if(!ReceptionHasSurface()){
                     *campusScene=SceneData{};
                     campusScene->solarSystem=true;
                 }
@@ -4032,7 +4054,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 DiagnosticLine("freeplay_architecture mode=live fallback=no_mg2_catalog\r\n");
             if(betaMode||LaunchSessionMode()==SessionMode::Terr||LaunchSessionMode()==SessionMode::Coolprit||LaunchSessionMode()==SessionMode::Chokepoint){
                 terrFlora.emplace();
-                if(!PlanetBenchmarkEmpty)terrFlora->Prepare(*campusScene,betaMode,mg2Review,continentalForest);
+                if(ReceptionHasPlants())terrFlora->Prepare(*campusScene,betaMode,mg2Review,continentalForest);
                 // Review excludes BASALT; use the existing native cut-source bypass.
                 // This flag is a legacy routing switch, not a lamp installation.
                 if(mg2Review)campusScene->residentLampCuts=true;

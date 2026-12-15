@@ -1,4 +1,4 @@
-param([switch]$Build, [string]$Mode = 'beta', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night,[switch]$Sun,[switch]$Mg2Review,[int]$PlanetBenchmarkKm=0,[ValidateSet('empty','none','low','med','high','max')][string]$PlanetBenchmarkTree='low',[switch]$PlanetBakeOnly)
+param([switch]$Build, [string]$Mode = 'beta', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night,[switch]$Sun,[switch]$Mg2Review,[int]$PlanetBenchmarkKm=0,[ValidateSet('empty','ground','grass','trees','lightpole','offices','none','low','med','high','max')][string]$PlanetBenchmarkTree='low',[switch]$PlanetBakeOnly)
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Mode)) { $Mode = 'beta' }
 $Mode = $Mode.ToLowerInvariant()
@@ -151,8 +151,10 @@ try {
                 $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
                 $env:OASIS_BIGRED_GLB = $bigred.Model
             }
-            $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp
-            $env:OASIS_LAMP_GLB = $lamp.Model
+            if ($PlanetBenchmarkTree -notin @('empty','ground','grass','trees','offices')) {
+                $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp
+                $env:OASIS_LAMP_GLB = $lamp.Model
+            } else {Remove-Item Env:OASIS_LAMP_GLB -ErrorAction SilentlyContinue}
             # Local BASALT journal only; no automatic Git upload or full profiling.
             $env:OASIS_BASALT_LOG = Join-Path $repo '.oasis-local\basalt-latest.log'
             Set-Content -LiteralPath $env:OASIS_BASALT_LOG -Encoding UTF8 -Value "basalt_session revision=$($env:OASIS_SOURCE_REVISION) checkout=$checkoutRevision"
@@ -162,8 +164,14 @@ try {
             $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
             $category = if ($PlanetBakeOnly) {'world-bake'} else {'planet-benchmark'}
             $folder = Join-Path $repo "diagnostics/$category/$stamp-r${PlanetBenchmarkKm}km-tree-$PlanetBenchmarkTree-$PID"
+            if ($env:OASIS_ISOLATION_ROOT) {$folder=Join-Path $env:OASIS_ISOLATION_ROOT $PlanetBenchmarkTree}
+            $isolated=$PlanetBenchmarkTree -in @('empty','ground','grass','trees','lightpole','offices')
+            $short=$env:OASIS_PLANET_SHORT -eq '1'
+            $speeds=if ($short) {@(200,800)} else {@(50,200,800)}
+            $composition=if ($isolated) {$PlanetBenchmarkTree} else {'reception'}
+            $treeProfile=if ($PlanetBenchmarkTree -eq 'trees') {'med'} elseif ($isolated) {'none'} else {$PlanetBenchmarkTree}
             New-Item -ItemType Directory -Force -Path $folder | Out-Null
-            $meta = [ordered]@{mode=$category;protocol=4;radius_km=$PlanetBenchmarkKm;tree=$(if ($PlanetBenchmarkTree -eq 'empty') {'none'} else {$PlanetBenchmarkTree});composition=$(if ($PlanetBenchmarkTree -eq 'empty') {'empty'} else {'reception'});speed_kmh=@(50,200,800);leg_m=2000;warmup_s=12;warmup_policy='fixed_after_bootstrap_first_submitted_frame';revision=$env:OASIS_SOURCE_REVISION;start=(Get-Date).ToString('o');status='running'}
+            $meta = [ordered]@{mode=$category;protocol=5;radius_km=$PlanetBenchmarkKm;tree=$treeProfile;composition=$composition;speed_kmh=$speeds;leg_m=2000;warmup_s=12;warmup_policy='fixed_after_bootstrap_first_submitted_frame';revision=$env:OASIS_SOURCE_REVISION;exe_sha256=$exeHash;start=(Get-Date).ToString('o');status='running'}
             $meta | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $folder 'session.json') -Encoding UTF8
             Write-Host "$category : $folder"
             $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive','--diagnostic',('"' + $folder + '"')) -Wait -PassThru
