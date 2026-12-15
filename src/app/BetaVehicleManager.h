@@ -3,6 +3,7 @@
 #include "VehicleBigRedSession.h"
 #include "VehicleBikeSession.h"
 #include "VehicleEngineAudio.h"
+#include "VehicleMasteringMidi.h"
 #include <limits>
 #include <memory>
 #include <type_traits>
@@ -58,7 +59,7 @@ class BetaVehicleManager {
         virtual void Lights(SceneLight&)const=0;
         virtual void Publish(std::vector<SceneNode>&)=0;
         virtual void TrackingChanged(TrackingEvent)=0;
-        virtual void UpdateAudio(bool,const Pose*,XMFLOAT3)=0;
+        virtual void UpdateAudio(bool,const Pose*,XMFLOAT3,const VehicleLab::MasteringSettings&)=0;
         virtual VehicleLab::BigRedTelemetry BigRedState()const{return {};}
     };
     static SceneData Load(const wchar_t* env){
@@ -200,18 +201,19 @@ class BetaVehicleManager {
             a.bodyDragN=pressure*profile.riderDragAreaM2;
             return a;
         }
-        void UpdateAudio(bool enabled,const Pose* listener,XMFLOAT3 weather)override{
+        void UpdateAudio(bool enabled,const Pose* listener,XMFLOAT3 weather,const VehicleLab::MasteringSettings& mastering)override{
             if(enabled&&session_.Running()){
                 if(!audio_)audio_=std::make_unique<VehicleLab::VehicleEngineAudio>(Session::SoundModel);
                 if constexpr(std::is_same_v<Session,VehicleLab::BigRedSession>){
                     auto engine=session_.EngineSound();
                     if(session_.TiresSolo())engine.gain=0.f;
-                    audio_->Update(engine,session_.TireSound(listener,[&](XMFLOAT3 at){return building_.AudioSurface(at);}),Acoustics(listener,weather));
+                    audio_->Update(engine,session_.TireSound(listener,[&](XMFLOAT3 at){return building_.AudioSurface(at);}),Acoustics(listener,weather),mastering);
                 }else audio_->Update(session_.EngineSound(),{},Acoustics(listener,weather));
             }else if(!session_.Running())audio_.reset();
             else if(audio_)audio_->Update({});
         }
     };
+    VehicleLab::VehicleMasteringMidi masteringMidi_;
     VehicleLab::BigRedTuning bigRedTuning_,bikeTuning_{VehicleLab::FactoryBike};
     XMFLOAT3 bigRedSpawn_;
     std::vector<std::unique_ptr<Slot>> slots_;
@@ -316,7 +318,10 @@ public:
         return owns;
     }
     void TrackingChanged(TrackingEvent e){for(const auto& slot:slots_)slot->TrackingChanged(e);}
-    void UpdateAudio(bool enabled,const Pose* listener=nullptr,XMFLOAT3 weather={}){for(const auto& slot:slots_)slot->UpdateAudio(enabled,listener,weather);}
+    void UpdateAudio(bool enabled,const Pose* listener=nullptr,XMFLOAT3 weather={}){
+        masteringMidi_.Poll();
+        for(const auto& slot:slots_)slot->UpdateAudio(enabled,listener,weather,masteringMidi_.Settings());
+    }
     RenderContributions Bind(RenderContributions base){
         base_=base;base.context=this;
         base.appendContext=[](void* p,RenderScene& render,const FrameInput& frame,double time){

@@ -2,6 +2,7 @@
 #include "VehicleEngineDsp.h"
 #include "VehicleTireDsp.h"
 #include "VehicleAcousticDsp.h"
+#include "VehicleMasteringDsp.h"
 
 #include <memory>
 
@@ -13,7 +14,7 @@ public:
 
     explicit VehicleEngineAudio(EngineModel model);
     ~VehicleEngineAudio();
-    void Update(EngineTelemetry telemetry, TireTelemetry tires = {}, VehicleAcousticFrame acoustics = {}) noexcept;
+    void Update(EngineTelemetry telemetry, TireTelemetry tires = {}, VehicleAcousticFrame acoustics = {}, const MasteringSettings& mastering = {}) noexcept;
     Status CurrentStatus() const noexcept;
 
 private:
