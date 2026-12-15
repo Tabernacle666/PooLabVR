@@ -39,6 +39,28 @@ inline double CircleCellArea(double r,double x0,double x1,double y0,double y1){
     return std::max(0.,quadrant(x1,y1)-quadrant(x0,y1)-quadrant(x1,y0)+quadrant(x0,y0));
 }
 
+// Reduced fracture-energy test for a cohesive clod. Creating the two
+// new surfaces costs work; a non-cohesive aggregate needs a granular law,
+// not an unlimited recursion into progressively smaller clods.
+struct MudFracture {
+    double workJ{},separationMps{};
+    bool split{};
+};
+inline MudFracture FractureMud(double volume,double density,double fractureEnergyJm2,
+                              double closingSpeed,double restitution){
+    if(volume<=0.||density<=0.||fractureEnergyJm2<=0.||closingSpeed<=0.)return {};
+    const double radius=std::cbrt(3.*volume/(4.*std::numbers::pi));
+    const double newArea=4.*std::numbers::pi*radius*radius*(std::cbrt(2.)-1.);
+    const double work=newArea*fractureEnergyJm2;
+    const double mass=density*volume;
+    const double e=std::clamp(restitution,0.,1.);
+    const double loss=.5*mass*closingSpeed*closingSpeed*(1.-e*e);
+    if(loss<=work)return {work,0.,false};
+    // Only the restitution fraction of the remaining impact energy can
+    // become separation velocity; the rest is dissipated in the material.
+    return {work,e*std::sqrt(2.*(loss-work)/mass),true};
+}
+
 // Local reduced bulk-matter dynamics. No work for stable untouched soil.
 class SoilMobility {
     SoilPatch& patch_;
@@ -50,7 +72,7 @@ class SoilMobility {
     std::set<SoilCellKey> active_;
     const void* impactContext_{};
     MudImpactQuery impactQuery_{};
-    std::uint64_t impactCount_{};
+    std::uint64_t impactCount_{},fractureCount_{};
     void Activate(SoilCellKey k) {
         active_.insert(k);
         for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x)
@@ -74,6 +96,7 @@ public:
     const auto& Parcels()const{return parcels_;}
     void SetImpactQuery(const void* context,MudImpactQuery query){impactContext_=context;impactQuery_=query;}
     std::uint64_t ImpactCount()const{return impactCount_;}
+    std::uint64_t FractureCount()const{return fractureCount_;}
     void SetBackground(const void* context,SoilBackgroundHeight background){surface_.SetBackground(context,background);}
     double AirVolume()const {
         double v=0.;for(const auto& p:parcels_)if(!p.wheel)v+=p.volumeM3;return v;
@@ -174,12 +197,13 @@ public:
         const double cell=patch_.CellSize();
         // Integrate ballistic clods, then deposit the exact carried volume
         // into the receiving material column on contact with the surface.
-        for(auto it=parcels_.begin();it!=parcels_.end();){
-            auto& p=*it;
-            if(p.wheel){++it;continue;}
-            double elapsed=0.;bool landed=false;
-            const double radius=p.Radius();
+        // Fragments are advanced over the remainder of this same physical
+        // step. Neither fragment may gain an extra frame of flight time.
+        std::vector<std::pair<MudParcel,double>> spawned;
+        const auto advance=[&](MudParcel& p,double elapsed){
+            bool landed=false;
             while(elapsed<dt){
+                const double radius=p.Radius();
                 const MudVec start{p.p.x,p.height,p.p.y},velocity{p.velocity.x,p.vertical,p.velocity.y};
                 const double remaining=dt-elapsed;
                 // Bound the ballistic chord by local terrain resolution.
@@ -210,11 +234,33 @@ public:
                     const double vn=MudDot(relative,hit.normal);
                     // Reduced wet-clod impact dissipation. Coefficients
                     // remain estimates; the parcel retains all its volume.
-                    const auto after=vn<0.?hit.surfaceVelocity+(relative-hit.normal*vn)*.65-hit.normal*(.12*vn):before;
+                    constexpr double restitution=.12,tangentRetention=.65;
+                    const auto after=vn<0.?hit.surfaceVelocity+(relative-hit.normal*vn)*tangentRetention-hit.normal*(restitution*vn):before;
                     const auto pos=at+hit.normal*1.e-6;
                     p.p={pos.x,pos.z};p.height=pos.y;p.velocity={after.x,after.z};p.vertical=after.y;
                     ++impactCount_;
                     elapsed+=std::max(t,std::min(step,1.e-5));
+                    // Cohesion times the material's remoulding length is
+                    // an energy-per-area estimate, not a measured toughness.
+                    const double intact=std::exp(-p.history.plasticTravelM/material_.remouldingLengthM);
+                    const double cohesion=std::lerp(material_.residualCohesionPa,material_.peakCohesionPa,intact);
+                    const auto fracture=FractureMud(p.volumeM3,density_,cohesion*material_.remouldingLengthM,-vn,restitution);
+                    if(fracture.split){
+                        p.volumeM3*=.5;
+                        auto child=p;child.id=nextId_++;
+                        auto side=MudUnit(MudCross(hit.normal,relative-hit.normal*vn));
+                        if(MudDot(side,side)==0.)side=MudUnit(MudCross(hit.normal,
+                            std::abs(hit.normal.y)<.9?MudVec{0.,1.,0.}:MudVec{1.,0.,0.}));
+                        const auto offset=side*p.Radius(),separation=side*fracture.separationMps;
+                        const auto place=[](MudParcel& clod,MudVec center,MudVec velocity){
+                            clod.p={center.x,center.z};clod.height=center.y;
+                            clod.velocity={velocity.x,velocity.z};clod.vertical=velocity.y;
+                        };
+                        // Symmetric fragment offsets and impulses preserve
+                        // centre of mass and net post-impact momentum.
+                        place(p,pos+offset,after+separation);place(child,pos-offset,after-separation);
+                        spawned.emplace_back(child,elapsed);++fractureCount_;
+                    }
                 }else if(ground<=1.){
                     const auto at=start+(end-start)*ground;
                     p.p={at.x,at.z};p.height=at.y;DepositParcel(p);landed=true;break;
@@ -222,7 +268,15 @@ public:
                     p.p={end.x,end.z};p.height=end.y;p.vertical-=gravity_*step;elapsed+=step;
                 }
             }
-            if(landed)it=parcels_.erase(it);else ++it;
+            return landed;
+        };
+        for(auto it=parcels_.begin();it!=parcels_.end();){
+            if(it->wheel){++it;continue;}
+            if(advance(*it,0.))it=parcels_.erase(it);else ++it;
+        }
+        for(size_t i=0;i<spawned.size();++i){
+            auto [parcel,elapsed]=spawned[i];
+            if(!advance(parcel,elapsed))parcels_.push_back(std::move(parcel));
         }
         // Nine-point isotropic diffusion stencil, with a cohesive yield
         // threshold and actual neighbour distances. Normalised conductance
