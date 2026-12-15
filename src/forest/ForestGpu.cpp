@@ -845,7 +845,10 @@ void GpuForest::AdvancePages(Publication& pub,WorldPoint player,const ForestRayF
         const auto& s=ray.sunPosition;
         pub.lightSpan=float(view.IncludeLight(source_->stock.body,player,{s[0],s[1],s[2]}));
     }
-    pub.requested=source_->Advance(player,remove,add,view,population_.Available(),&population_);
+    // In a fixed-radius reception the camera still selects CLOD, but does
+    // not replace the resident population or admit speculative sun casters.
+    const auto demandView=source_->residentRadius>0.?std::optional<PlantView>{}:std::optional<PlantView>{view};
+    pub.requested=source_->Advance(player,remove,add,demandView,population_.Available(),&population_);
     if(population_.changed.empty())return;
     auto& changed=population_.changed;
     std::sort(changed.begin(),changed.end());

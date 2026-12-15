@@ -15,6 +15,7 @@ struct PlanetSurface {
     double campusHalf{};
     static constexpr double Stock=7000.,Step=50.,Page=2000.;
     static constexpr int Cells=int(Page/Step);
+    double fineReach=Stock;
     WorldPoint Origin()const{
         return body.center+WorldPoint{-campusHalf,Planet::Radius-Page*.5,-campusHalf};
     }
@@ -139,7 +140,7 @@ struct PlanetSurface {
     // a resident face inherit its entire 50 m edge contour.
     template<class Emit> void Extend(WorldPoint viewer,double reach,double projection,
                                     const std::set<GpuTileKey>& fine,Emit emit)const{
-        if(reach<=Stock)return;
+        if(reach<=fineReach)return;
         const auto p=body.Surface(viewer),origin=Origin();
         const auto altitude=std::max(0.,(viewer-body.center).Length()-Planet::Radius);
         const auto knots=[&](double center,double start,int axis){

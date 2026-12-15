@@ -138,13 +138,12 @@ public:
     }
     void Advance(WorldRegistry& world,WorldPoint viewer){
         const auto surface=body_.Surface(viewer);
-        const double reach=std::max(PlanetSurface::Stock,PlanetSurface{body_,0.}.HorizonChord(viewer));
-        // Same spatial demand as surface stock plus the visible horizon;
-        // renew only after the grid moves rather than scanning every frame.
-        const double quantized=std::ceil(reach/Grid::Spacing)*Grid::Spacing;
-        if(lastReach_==quantized&&(surface-last_).Length()<Grid::Spacing*.5)return;
-        last_=surface;lastReach_=quantized;
-        const double span=quantized+Grid::Spacing*2.;
+        const double reach=Grid::ResidentRadius;
+        // Content ownership is a surface stock, not the optical horizon.
+        // A whole km-square may straddle the requested radius.
+        if(lastReach_==reach&&(surface-last_).Length()<Grid::Spacing*.1)return;
+        last_=surface;lastReach_=reach;
+        const double span=reach+Grid::Spacing*std::sqrt(1.5);
         std::set<Key> desired;
         for(int axis=0;axis<3;++axis)for(int sign:{-1,1}){
             const int a=Grid::First(axis),b=Grid::Second(axis);

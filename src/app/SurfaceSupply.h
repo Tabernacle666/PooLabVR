@@ -24,6 +24,16 @@ class SurfaceSupply {
         float radius=float(std::sqrt(3.)*PlanetSurface::Page*.5);
     };
     PlanetSurface surface_;
+    std::optional<uint32_t> inFlight_;
+    bool submittedThisFrame_{};
+    std::optional<uint32_t> Upload(Graphics& graphics,std::span<const Vertex> vertices){
+        // One outstanding shared-buffer write: wait by returning to XR,
+        // never by submitting a whole wave of cross-queue dependencies.
+        if(FirstPlanetReception&&(inFlight_||submittedThisFrame_))return {};
+        auto mesh=graphics.CreateRuntimeMesh(vertices);
+        if(mesh&&FirstPlanetReception){inFlight_=mesh;submittedThisFrame_=true;}
+        return mesh;
+    }
     uint32_t material_{},capacity_{};
     std::map<GpuTileKey,std::vector<Page>> pages_;
     std::set<GpuTileKey> demand_;
@@ -102,7 +112,7 @@ class SurfaceSupply {
             }
             while(!next.batches.empty()){
                 auto& block=next.batches.back();
-                auto mesh=graphics.CreateRuntimeMesh(block.vertices);
+                auto mesh=Upload(graphics,block.vertices);
                 if(!mesh)return;
                 next.meshes.push_back({*mesh,0,block.anchor,{},block.radius});
                 next.batches.pop_back();
@@ -113,7 +123,7 @@ class SurfaceSupply {
             active_=std::move(next);staging_.reset();
         }
         const auto chord=surface_.HorizonChord(eye);
-        if(chord<=PlanetSurface::Stock){
+        if(chord<=surface_.fineReach){
             for(const auto& part:active_.meshes)Retire(graphics,world,part);
             active_={};return;
         }
@@ -133,7 +143,7 @@ class SurfaceSupply {
         horizon_=std::async(std::launch::async,BuildExtension,surface_,eye,std::move(request),capacity_);
     }
 public:
-    SurfaceSupply(const SceneData& scene,const Planet& body,double half):surface_{body,half}{
+    SurfaceSupply(const SceneData& scene,const Planet& body,double half):surface_{body,half,FirstPlanetReception?ReceptionGrid::ResidentRadius:PlanetSurface::Stock}{
         const auto it=std::find(scene.materialNames.begin(),scene.materialNames.end(),"Island soil");
         if(it==scene.materialNames.end()||scene.runtimeMeshPages.empty())Fail("Missing native surface resources");
         material_=uint32_t(it-scene.materialNames.begin());
@@ -141,14 +151,16 @@ public:
     }
     void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection){
         using namespace std::chrono;
+        submittedThisFrame_=false;
+        if(inFlight_){if(!graphics.RuntimeMeshReady(*inFlight_))return;inFlight_.reset();}
         const auto dt=time-previousTime_;
         const auto displacement=viewer-previous_;
         const auto predicted=previousTime_>0.&&dt>0.?viewer+displacement*(latency_/dt):viewer;
         previous_=viewer;previousTime_=time;
-        const auto current=surface_.Request(viewer,PlanetSurface::Stock);
+        const auto current=surface_.Request(viewer,surface_.fineReach);
         std::set<GpuTileKey> desired(current.begin(),current.end());
-        if(latency_>0.&&PlanetSurface::Distance2(predicted-viewer)>0.&&displacement.Length()<PlanetSurface::Stock){
-            const auto ahead=surface_.Request(predicted,PlanetSurface::Stock);
+        if(!FirstPlanetReception&&latency_>0.&&PlanetSurface::Distance2(predicted-viewer)>0.&&displacement.Length()<surface_.fineReach){
+            const auto ahead=surface_.Request(predicted,surface_.fineReach);
             desired.insert(ahead.begin(),ahead.end());
         }
         demand_=std::move(desired);
@@ -169,7 +181,7 @@ public:
             const size_t count=std::min(batch.vertices.size(),size_t(capacity_)*3u);
             auto& page=pages_[batch.key];
             if(count){
-                auto mesh=graphics.CreateRuntimeMesh(std::span<const Vertex>(batch.vertices).last(count));
+                auto mesh=Upload(graphics,std::span<const Vertex>(batch.vertices).last(count));
                 if(!mesh)break; // still in use by a previous submission
                 page.push_back({*mesh,0,batch.anchor,started_});
                 batch.vertices.resize(batch.vertices.size()-count);

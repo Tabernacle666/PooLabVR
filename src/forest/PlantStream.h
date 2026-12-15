@@ -26,11 +26,13 @@ struct PlantStream {
         Clock::time_point requested;
     };
     PlantStock stock{};
+    // Explicit content-profile radius; zero keeps optical-demand streaming.
+    double residentRadius{};
     Recipe prepare;
     PlantView::Habitat habitat;
     mutable Pages pages;
     mutable PlantHandles handles;
-    mutable Keys wanted,anticipated;
+    mutable Keys wanted,anticipated,priority;
     mutable Pages prepared;
     mutable std::optional<GpuTileKey> last,lastAhead;
     mutable std::future<void> pending;
@@ -65,18 +67,22 @@ struct PlantStream {
         PartitionedPopulation* pool=nullptr)const{
         if(!prepare||!stock.step)return {};
         const auto now=Clock::now();
-        const auto cell=GpuTileKey::At(player,stock.step);
+        const auto focus=residentRadius>0.?stock.body.Surface(player):player;
+        const auto cell=GpuTileKey::At(focus,stock.step);
         const double dt=std::chrono::duration<double>(now-sample).count();
         const auto projected=sample!=Clock::time_point{}&&dt>0?
-            player+(player-previous)*(latency/dt):player;
-        previous=player;sample=now;
-        const auto ahead=GpuTileKey::At(projected,stock.step);
+            focus+(focus-previous)*(latency/dt):focus;
+        previous=focus;sample=now;
+        const auto ahead=residentRadius>0.?cell:GpuTileKey::At(projected,stock.step);
         const bool moved=last!=cell||lastAhead!=ahead;
         const bool relocated=last&&last->Cohort(PageWidth)!=cell.Cohort(PageWidth);
         if(moved){
             last=cell;lastAhead=ahead;
-            const auto keys=stock.Contacts(player);
+            const auto contacts=stock.Contacts(player);
+            priority=Keys(contacts.begin(),contacts.end());
+            const auto keys=residentRadius>0.?stock.Request(focus,residentRadius):contacts;
             wanted=Keys(keys.begin(),keys.end());
+            wanted.insert(priority.begin(),priority.end());
             anticipated.clear();
             if(ahead!=cell)for(auto key:stock.Contacts(projected))
                 if(!wanted.contains(key))anticipated.insert(key);
@@ -125,7 +131,7 @@ struct PlantStream {
                 batch->cancel|=relocated||(view&&!covered);
                 if(moved&&!batch->cancel){
                     batch->urgent.clear();
-                    for(auto key:wanted)if(!pages.contains(key)&&!prepared.contains(key)&&!batch->ready.contains(key))
+                    for(auto key:priority)if(!pages.contains(key)&&!prepared.contains(key)&&!batch->ready.contains(key))
                         batch->urgent.insert(key);
                 }
                 requested=batch->requested;
@@ -144,7 +150,7 @@ struct PlantStream {
         // once, even when several workers finished during one display frame.
         std::vector<Pages::iterator> readyPages;
         size_t contacts=0,demand=0;
-        for(auto key:wanted){
+        for(auto key:priority){
             auto it=prepared.find(key);
             if(it==prepared.end())continue;
             contacts+=cost(it->second);
@@ -153,7 +159,7 @@ struct PlantStream {
         demand=contacts;
         for(auto it=prepared.begin();it!=prepared.end();){
             auto current=it++;
-            if(wanted.contains(current->first))continue;
+            if(priority.contains(current->first))continue;
             if(needed(current->first)){
                 demand+=cost(current->second);
                 readyPages.push_back(current);
@@ -174,7 +180,12 @@ struct PlantStream {
         }
         if(working||!available)return admitted;
         std::vector<GpuTileKey> missing;
-        for(auto key:wanted)if(!pages.contains(key)&&!prepared.contains(key))missing.push_back(key);
+        for(auto key:priority)if(!pages.contains(key)&&!prepared.contains(key))missing.push_back(key);
+        const auto firstOrdinary=missing.size();
+        for(auto key:wanted)if(!priority.contains(key)&&!pages.contains(key)&&!prepared.contains(key))missing.push_back(key);
+        if(residentRadius>0.)std::sort(missing.begin()+firstOrdinary,missing.end(),[&](auto a,auto b){
+            return PlanetSurface::Distance2(stock.Center(a)-focus)<PlanetSurface::Distance2(stock.Center(b)-focus);
+        });
         for(auto key:anticipated)if(!pages.contains(key)&&!prepared.contains(key))missing.push_back(key);
         const bool scan=view&&(!covered||!submittedView);
         if(missing.empty()&&!scan)return admitted;

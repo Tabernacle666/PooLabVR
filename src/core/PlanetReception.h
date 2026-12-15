@@ -8,7 +8,7 @@ namespace OASIS {
 // Set once by session startup, before any recipe worker is started.
 inline bool FirstPlanetReception=false;
 struct ReceptionGrid {
-    static constexpr double Spacing=1000.,RoadHalf=5.;
+    static constexpr double Spacing=1000.,RoadHalf=5.,ResidentRadius=1000.;
     static double AxisDistance(double p){return std::abs(p-Spacing*std::round(p/Spacing));}
     static int Axis(WorldPoint d){
         return std::abs(d.y)>=std::abs(d.x)&&std::abs(d.y)>=std::abs(d.z)?1:

@@ -211,8 +211,11 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             Fail("Continental biology identity order");
     };
     result.stock=stock;
+    result.residentRadius=FirstPlanetReception?ReceptionGrid::ResidentRadius:0.;
     std::vector<std::pair<PlantPage*,uint32_t>> requested;
-    for(const auto key:result.stock.Contacts(viewer)){
+    // Build the initial reception stock before the first GPU allocation.
+    const auto initial=result.residentRadius>0.?stock.Request(viewer,result.residentRadius):stock.Contacts(viewer);
+    for(const auto key:initial){
         auto& page=result.pages[key];
         page=result.stock.Page(key);
         requested.emplace_back(&page,result.handles.Admit(key));
