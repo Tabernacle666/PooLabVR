@@ -2481,7 +2481,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(betaSpawn&&!mg2Review&&BookSession::Enabled()){
         book.emplace(scene,*betaSpawn,building->GroundHeight(betaSpawn->p).value());
         contributions=book->Bind(contributions);
-        DiagnosticLine("fables=1668 spreads=4\r\n");
+        DiagnosticLine("fables=1668 spreads="+std::to_string(book->SpreadCount())+"\r\n");
     }
     if(betaSpawn){
         // Prepare the territory catalogue before Configure and the first stereo image.
@@ -2930,7 +2930,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const bool liveInput=!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!chokepointTest&&!exitInitiated&&frame.input.focused;
         if(book){
             const auto support=building->GroundHeight(book->Position()).value_or(book->Ground());
-            book->Tick(frame.input,liveInput&&!aboard&&!groundVehicle&&!officePc&&!climbing&&frame.headValid,support);
+            book->Tick(graphics,frame.input,liveInput&&!aboard&&!groundVehicle&&!officePc&&!climbing&&frame.headValid,support);
             mappings.SetVehicleInteractionBlocked(book->Held());
             if(book->Held())frame.rightTool=RightHandTool::Empty;
         }

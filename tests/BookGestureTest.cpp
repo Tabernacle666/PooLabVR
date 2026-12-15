@@ -41,4 +41,10 @@ int main(){
     assert(torn);
     g.ClearTurn();
     assert(g.spread==0&&g.direction==0);
+    g.spread=999;
+    step(0,0,0,false,true,1000,998);
+    assert(step(.158f,0,0,true,true,1000,998)==Sound::LiftCorner);
+    for(int i=0;i<24;++i)step(-.158f,0,0,true,true,1000,998);
+    for(int i=0;i<64;++i)step(-.158f,0,0,false,true,1000,998);
+    assert(g.spread==1000&&g.direction==0);
 }

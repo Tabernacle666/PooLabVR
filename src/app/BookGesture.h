@@ -5,7 +5,6 @@
 namespace OASIS {
 
 struct BookGesture {
-    static constexpr int SpreadCount=4;
     bool held{},reading{},gripReady{true},pageReady{};
     int spread{},direction{};
     float opening{},progress{},curl{},lift{};
@@ -48,7 +47,7 @@ struct BookGesture {
             pageReady=false;
             const int side=x>0.f?1:-1;
             const int target=side>0?forwardTarget:backwardTarget;
-            if(target<0||target>=SpreadCount||target==spread)return Sound::None;
+            if(target<0||(side>0?target<=spread:target>=spread))return Sound::None;
             targetSpread_=target;
             direction=side;startX_=std::max(.12f,std::abs(x));startY_=y;startZ_=z;
             grasped_=pinched&&graspable;stress_=0.f;progress=curl=lift=0.f;
