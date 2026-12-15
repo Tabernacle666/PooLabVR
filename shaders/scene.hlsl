@@ -665,7 +665,7 @@ float StaticShadow(float3 p,Light light,uint slot) {
     Texture2D<float> atlas=ResourceDescriptorHeap[ShadowAtlas];SamplerComparisonState comparison=SamplerDescriptorHeap[1];
     [unroll]for(int y=-1;y<=1;y++)[unroll]for(int x=-1;x<=1;x++){float2 q=clamp(uv+float2(x,y)/512,.5/512,1-.5/512);result+=atlas.SampleCmpLevelZero(comparison,(q+tile)/float2(6,4),ndc.z+.0006);}return result/9;
 }
-float Visibility(float3 p,float3 n,Light light,uint index,uint opticalSample=OpticalNoSample,
+float Visibility(float3 p,float3 tracePoint,float3 lightDelta,float3 n,Light light,uint index,uint opticalSample=OpticalNoSample,
                  uint receiver=0xffffffffu,uint receiverMaterial=0xffffffffu,float3 receiverNormal=float3(0,0,0),float footprint=0.f,
                   float2 screen=float2(0,0),uint view=0xffffffffu,bool opaqueReceiver=false,float receiverDepth=0.f) {
     // Derivatives are evaluated by the caller; helpers have no color output.
@@ -681,12 +681,12 @@ float Visibility(float3 p,float3 n,Light light,uint index,uint opticalSample=Opt
         ghostRay.Direction=delta/reach;ghostRay.TMin=.012f;ghostRay.TMax=reach-.012f;
         RaytracingAccelerationStructure ghostScene=ResourceDescriptorHeap[TLAS];
         RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH|RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> ghostQuery;
-        RayDesc localTrace=ghostRay;localTrace.Origin-=traceBase.xyz;
+        RayDesc localTrace=ghostRay;localTrace.Origin=tracePoint+n*.012f;
         ghostQuery.TraceRayInline(ghostScene,RAY_FLAG_NONE,OASIS_RAY_GHOST_PROXY,localTrace);
         while(ghostQuery.Proceed()){}
         return ghostQuery.CommittedStatus()==COMMITTED_TRIANGLE_HIT?.22f:1.f;
     }
-    bool directional=((uint)light.parameters.z&2)!=0;float3 direction=directional?-light.directionOuter.xyz:light.positionRadius.xyz-p;float distance=directional?timing.y:length(direction);
+    bool directional=((uint)light.parameters.z&2)!=0;float3 direction=lightDelta;float distance=directional?timing.y:length(direction);
     int slot=(int)light.parameters.y;
     const bool sun=HasGlobalSun&&index==LightCount&&slot<0;
     // The BRDF is evaluated with the mapped shading normal in ShadeLight.
@@ -730,12 +730,13 @@ float Visibility(float3 p,float3 n,Light light,uint index,uint opticalSample=Opt
             OpticalCount(opticalSample,31u);
         // A missing receiver is handled by the pre-existing material wave
         // sharing path. Exact mode and live cut tracing remain untouched.
+        ray.Origin=tracePoint+visibilityNormal*0.0582524271f;
         return AdaptiveSolarVisibility(ray,receiver,receiverMaterial,visibilityNormal,
             footprint,screen,view,opticalSample);
     }
     if(sun)OpticalCount(opticalSample,2u);
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    RayDesc localTrace=ray;localTrace.Origin-=traceBase.xyz;
+    RayDesc localTrace=ray;localTrace.Origin=tracePoint+visibilityNormal*0.0582524271f;
     q.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(rayMask,useCut)|OASIS_RAY_GHOST_PROXY,localTrace);
     float transmission=1.f;
     while(q.Proceed()){
@@ -810,7 +811,7 @@ float3 ShadeMicroLights(float3 p,float3 base,float roughness,float metal,float3 
     }
     return result;
 }
-float3 ShadeLight(float3 p,float3 base,float roughness,float metal,float3 n,float3 v,Light light,uint index,bool indoors,float dielectricF0,inout float4 roomRadiance,float diffuseTransmission=0.f,float specularScale=1.f,uint opticalSample=OpticalNoSample,
+float3 ShadeLight(float3 fromEye,uint eyeIndex,float3 p,float3 base,float roughness,float metal,float3 n,float3 v,Light light,uint index,bool indoors,float dielectricF0,inout float4 roomRadiance,float diffuseTransmission=0.f,float specularScale=1.f,uint opticalSample=OpticalNoSample,
                   uint receiver=0xffffffffu,uint receiverMaterial=0xffffffffu,float3 receiverNormal=float3(0,0,0),float footprint=0.f,
                   float2 screen=float2(0,0),uint view=0xffffffffu,bool opaqueReceiver=false,float receiverDepth=0.f){
 
@@ -827,7 +828,13 @@ float3 ShadeLight(float3 p,float3 base,float roughness,float metal,float3 n,floa
         roomRadiance+=float4(irradiance,1.f);
     }
     bool directional=((uint)light.parameters.z&2)!=0;
-    float3 delta=directional?-light.directionOuter.xyz:light.positionRadius.xyz-p;
+    precise float3 delta=directional?-light.directionOuter.xyz:light.positionRadius.xyz-p;
+    if(index==mobileLamps.x||index==mobileLamps.y){
+        const float3 partOffset=shuttleLamp[index==mobileLamps.x?0u:1u].xyz;
+        delta=((shuttleOrigin.xyz-eye[eyeIndex].xyz)-eyeLow[eyeIndex].xyz)+(partOffset-fromEye);
+    }else if(index==mobileLamps.z){
+        delta=((roadOrigin.xyz-eye[eyeIndex].xyz)-eyeLow[eyeIndex].xyz)+(roadLamp.xyz-fromEye);
+    }
     if(diffuseTransmission<=0.f&&dot(n,delta)<=0.f)return bounce;
 
 
@@ -843,7 +850,7 @@ float3 ShadeLight(float3 p,float3 base,float roughness,float metal,float3 n,floa
         float ratioSquared=ratio*ratio;
         float fade=saturate(1-ratioSquared*ratioSquared);
         falloff=fade*fade/max(16.9667263f,distanceSquared);
-        if(!room&&light.directionOuter.w<-1.5f)falloff*=ShuttleRoadMask(p,light.positionRadius.xyz,light.directionOuter.xyz)*lerp(.4f,1.f,smoothstep(10.f,45.f,distance));
+        if(!room&&light.directionOuter.w<-1.5f)falloff*=ShuttleRoadMask(-delta,float3(0,0,0),light.directionOuter.xyz)*lerp(.4f,1.f,smoothstep(10.f,45.f,distance));
         else if(!room&&light.directionOuter.w>-1)
             falloff*=saturate((dot(-direction,light.directionOuter.xyz)-light.directionOuter.w)/max(.00001,light.parameters.x-light.directionOuter.w));
         if(falloff<=0)return bounce;
@@ -851,7 +858,7 @@ float3 ShadeLight(float3 p,float3 base,float roughness,float metal,float3 n,floa
     const float3 unshadowed=ThinSurfaceBRDF(base,roughness,metal,n,v,direction,light.colorPower.rgb*light.colorPower.w*falloff,dielectricF0,diffuseTransmission,specularScale);
     if(all(unshadowed<=0.f))return bounce;
     const float3 lightSideNormal=diffuseTransmission>0.f&&dot(n,direction)<0.f?-n:n;
-    float shadow=Visibility(p,lightSideNormal,light,index,opticalSample,receiver,receiverMaterial,receiverNormal,footprint,screen,view,opaqueReceiver,receiverDepth);
+    float shadow=Visibility(p,TracePoint(fromEye,eyeIndex),delta,lightSideNormal,light,index,opticalSample,receiver,receiverMaterial,receiverNormal,footprint,screen,view,opaqueReceiver,receiverDepth);
     return bounce+unshadowed*shadow;
 }
 
@@ -982,7 +989,10 @@ void ApplyShuttleCanopyRain(Out i,inout float3 rgb,inout float alpha){
 [earlydepthstencil]
 ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     
-    StructuredBuffer<Surface> materials=ResourceDescriptorHeap[Materials];Surface s=materials[i.material];float3 base=s.colorRoughness.rgb,emission=s.emissionMetallic.rgb;float roughness=s.colorRoughness.a,metal=s.emissionMetallic.a,alpha=s.opacity.x;float3 n=normalize(i.normal);if(s.extra.z&&!front)n=-n;float3 v=normalize(eye[i.view].xyz-i.world);
+    StructuredBuffer<Surface> materials=ResourceDescriptorHeap[Materials];Surface s=materials[i.material];float3 base=s.colorRoughness.rgb,emission=s.emissionMetallic.rgb;float roughness=s.colorRoughness.a,metal=s.emissionMetallic.a,alpha=s.opacity.x;float3 n=normalize(i.normal);if(s.extra.z&&!front)n=-n;
+    const float3 fromEye=eyeLow[i.view].w!=0.f?
+        EyeVector(i.position.xy/float2(Width,Height),i.position.z,i.view):i.world-eye[i.view].xyz;
+    float3 v=normalize(-fromEye);
     const uint prism=solarCacheInfo.w;
     // The particle material is already unlit and untextured. Preserve its
     // exact existing color/alpha/reflection output without derivatives,
@@ -999,11 +1009,11 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         minimal.reflection=0.f;return minimal;
     }
     // Derivatives before divergent material/ray branches, in the actual per-eye render space.
-    const float2 worldDerivatives=float2(length(ddx(i.world)),length(ddy(i.world)));
+    const float2 worldDerivatives=float2(length(ddx(fromEye)),length(ddy(fromEye)));
     [branch]if(s.extra.w==16u){
         // UV gradients recover the moving fragment's tangent frame. Both
         // virtual layers follow the same world-space depth in stereo.
-        const float3 px=ddx(i.world),py=ddy(i.world);
+        const float3 px=ddx(fromEye),py=ddy(fromEye);
         const float2 ux=ddx(i.uv),uy=ddy(i.uv);
         const float det=dot(px,cross(py,n));
         float2 parallax=0.f;
@@ -1309,13 +1319,13 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     StructuredBuffer<Light> lights=ResourceDescriptorHeap[Lights];
     if(s.extra.w==1)color=base+emission;
     else if(prism==3u){} // PRISM D: skip local light/probe shading, preserve global sun.
-    else if(LightCount<=4){[loop]for(uint index=0;index<LightCount;index++)color+=ShadeLight(i.world,base,roughness,metal,n,v,lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale);}
+    else if(LightCount<=4){[loop]for(uint index=0;index<LightCount;index++)color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale);}
     else{
         StructuredBuffer<uint> directionalCount=ResourceDescriptorHeap[DirectionalCount];
         StructuredBuffer<uint> directional=ResourceDescriptorHeap[DirectionalIndices];
         [loop]for(uint j=0;j<directionalCount[0];++j){
             uint index=directional[j];
-            color+=ShadeLight(i.world,base,roughness,metal,n,v,lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale);
+            color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale);
         }
         StructuredBuffer<uint2> clusters=ResourceDescriptorHeap[Clusters];
         StructuredBuffer<uint> indices=ResourceDescriptorHeap[ClusterIndices];
@@ -1329,13 +1339,13 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
                                             i.world,0.0f);
                 if(index==0xffffffffu)break;
                 if(((uint)lights[index].parameters.z&2u)==0u)
-                    color+=ShadeLight(i.world,base,roughness,metal,n,v,
+                    color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,
                                       lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale);
             }
         }else{
             [loop]for(uint j=0;j<span.y;++j){
                 uint index=indices[span.x+j];
-                color+=ShadeLight(i.world,base,roughness,metal,n,v,
+                color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,
                                   lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale);
             }
         }
@@ -1344,7 +1354,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
 
     if(s.extra.w!=1u&&prism!=3u)color+=ShadeMicroLights(i.world,base,roughness,metal,n,v,normalize(i.normal),s.opticalPolicy.y,diffuseTransmission,specularScale,opticalSample,s.extra.w==15u);
     if(HasGlobalSun&&s.extra.w!=1u)
-        color+=ShadeLight(i.world,base,roughness,metal,n,v,globalSun,LightCount,
+        color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,globalSun,LightCount,
                           s.extra.w==7u||s.extra.w==9u,s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale,opticalSample,
                           i.receiver,i.material,solarNormal,solarFootprint,i.position.xy,i.view,s.extra.y!=2u,i.position.z);
 

@@ -811,6 +811,15 @@ float Halton(uint32_t index,uint32_t base){
         c.lightbeamOptics=visualFrame.lightbeamOptics;c.lightbeamAim=visualFrame.lightbeamAim;
         c.shuttleLampRange.z=visualFrame.shuttleAirImpurity;
         c.shuttleBeamTuning=visualFrame.shuttleBeamTuning;
+        c.mobileLamps={Invalid,Invalid,Invalid,0u};
+        const auto beamOffset=visualFrame.roadLamp;
+        c.roadLamp={beamOffset.x,beamOffset.y,beamOffset.z,0.f};
+        for(uint32_t j=0;j<f.lightCount&&j<visualFrame.lights.size();++j){
+            if(f.lightIds[j]==0x75003100u)c.mobileLamps.x=j;
+            if(f.lightIds[j]==0x75003101u)c.mobileLamps.y=j;
+            if(visualFrame.roadLampNode!=Invalid&&visualFrame.lights[j].animationNode==visualFrame.roadLampNode)
+                c.mobileLamps.z=j;
+        }
         const auto roadAnchor=visualFrame.roadOrigin;
         c.roadOrigin={roadAnchor.x,roadAnchor.y,roadAnchor.z,0.f};
         const auto hullOrigin=visualFrame.shuttleOrigin;

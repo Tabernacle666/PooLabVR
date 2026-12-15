@@ -198,6 +198,12 @@ class BetaVehicleManager {
             }
             // Light producers still consume absolute glTF coordinates.
             if constexpr(requires{session_.RoadOrigin();}){
+                const auto beam=session_.RoadLamp();
+                if(beam<world_.size()&&roadNodes_[beam]){
+                    const auto& m=world_[beam];
+                    render.roadLamp={m._41,m._42,-m._43};
+                    render.roadLampNode=offsets_.node+beam;
+                }
                 const auto p=render.roadOrigin;
                 for(auto index:source_.nodeOrder)if(roadNodes_[index]){
                     auto& m=world_[index];m._41+=p.x;m._42+=p.y;m._43-=p.z;

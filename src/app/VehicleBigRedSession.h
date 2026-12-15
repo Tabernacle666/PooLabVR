@@ -361,6 +361,7 @@ public:
     bool Running() const {return rider_.Running();}
     bool HandLampActive() const {return handLamp_;}
     XMFLOAT3 SeatPosition() const {return TransformPoint({0.f,1.32f,-.26f},Chassis());}
+    uint32_t RoadLamp()const{return handLamp_?Invalid:headlampNode_;}
     uint32_t RoadRoot()const{return root_;}
     WorldPoint RoadOrigin()const{return RootPosition();}
     WorldPoint WorldSeat()const{
