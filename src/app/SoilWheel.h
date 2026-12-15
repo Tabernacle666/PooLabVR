@@ -94,8 +94,13 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
         const SoilCellKey dest=patch.Key(target);
         // The depth of the mobilized shear layer is a physical input
         // from the tread/soil contact, not the full bearing sinkage.
+        // Distribute the projected tread width over the footprint samples.
+        // Summing sqrt(cell area) would count the same width repeatedly
+        // along the direction of shear and depend on grid resolution.
+        const double transverseWidth=lengthM*std::abs(dir.x*side.x+dir.y*side.y)
+            +widthM*std::abs(dir.x*forward.x+dir.y*forward.y);
         const double volume=response.plasticSlipM*std::min(response.sinkageM,
-            std::max(0.,mobilizedDepthM))*std::sqrt(area);
+            std::max(0.,mobilizedDepthM))*transverseWidth*area/(lengthM*widthM);
         const double shearDepth=std::min(soil.thicknessM,volume/(cellM*cellM));
         if(dest!=key && shearDepth>0.){
             moves.push_back({key,dest,shearDepth});

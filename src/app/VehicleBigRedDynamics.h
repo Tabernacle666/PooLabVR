@@ -45,6 +45,8 @@ struct AtcDynamics {
     double rearOmega{}, frontOmega{}, lateralSpeed{}, yawRate{};
     double frontWheelDelta{}, rearWheelDelta{};
     bool soilDriving{};
+    // Measured in the simulation at the clutch, not inferred from throttle.
+    double transmittedClutchNm{}, transmittedAxleNm{}, clutchSlipRadS{};
 
     bool engineRunning{true};
     double shiftClutch{1.};
@@ -122,6 +124,7 @@ struct AtcDynamics {
         const double reduction=AtcReduction(gear)*(gear==AtcGear::Reverse?-1.:1.);
         const double before=speed;
         frontWheelDelta=rearWheelDelta=0.;
+        transmittedClutchNm=transmittedAxleNm=clutchSlipRadS=0.;
         AtcSoilMotion motion{x,z,yaw,speed,lateralSpeed,yawRate,rearOmega,frontOmega};
         const bool soft=soilDrive&&soilDrive->Touches(motion,input.steering);
         if(soft&&!soilDriving){
@@ -156,7 +159,11 @@ struct AtcDynamics {
             // Reflected axle inertia replaces chassis mass only on deformable
             // ground; crank coupling, gear ratios and clutch remain shared.
             const double drivenMass=soft?soilDrive->setup.rearInertia/(radius*radius):mass;
+            const double beforeCouple=engine;
+            clutchSlipRadS=engine-driveSpeed*reduction/radius;
             CoupleCrank(engine,driveSpeed,reduction,radius,inertia,drivenMass,tune.clutchNm*engagement*shiftClutch,Tick);
+            transmittedClutchNm=(beforeCouple-engine)*inertia/Tick;
+            transmittedAxleNm=transmittedClutchNm*reduction;
             if(soft)motion.rearOmega=driveSpeed/radius;else speed=driveSpeed;
         }
         if(soft){
