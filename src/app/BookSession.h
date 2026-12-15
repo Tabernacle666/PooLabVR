@@ -26,7 +26,8 @@
 namespace OASIS {
 
 class BookSession {
-    static constexpr float Width=BookLeaf::Width;
+    Paper::Format format_{};
+    static constexpr Paper::Format SourceFormat{};
     static constexpr float SourceDepth=.019f;
     Paper::Stock stock_{};
     Paper::Binding binding_{};
@@ -48,7 +49,7 @@ class BookSession {
         return slot>=0?printSlots_[size_t(slot)].material:paper_[size_t(face)];
     }
     Paper::Pagination pagination_;
-    const BookLeaf::Contour full_=BookLeaf::Full();
+    BookLeaf::Contour full_{};
     BookGesture gesture_;
     BookLeaf leaf_;
     struct Fragment {
@@ -104,12 +105,12 @@ class BookSession {
     static XMFLOAT3 HandPoint(const PoseActionState& hand){
         return TransformPoint({0,0,.025f},Matrix(hand.pose));
     }
-    static Paper::Surface SourceSurface(const BookLeaf::Contour& contour){
+    Paper::Surface SourceSurface(const BookLeaf::Contour& contour)const{
         Paper::Surface surface;
         for(unsigned c=0;c<BookLeaf::Columns;++c){
             const float u=float(c)/BookLeaf::Columns,v=float(c+1)/BookLeaf::Columns;
             const auto a=BookLeaf::Interval(contour,u),b=BookLeaf::Interval(contour,v);
-            const Paper::Point p{Width*u,a.x},q{Width*v,b.x},r{Width*v,b.y},s{Width*u,a.y};
+            const Paper::Point p{format_.width*u,a.x},q{format_.width*v,b.x},r{format_.width*v,b.y},s{format_.width*u,a.y};
             Paper::Add(surface,{p,q,r});Paper::Add(surface,{p,r,s});
         }
         return surface;
@@ -259,17 +260,17 @@ class BookSession {
         looseHeld_=occupied[0]||occupied[1];
         return occupied[1];
     }
-    static std::vector<Vertex> Triangles(const Paper::Surface& surface,bool verso){
+    std::vector<Vertex> Triangles(const Paper::Surface& surface,bool verso)const{
         std::vector<Vertex> vertices;vertices.reserve(surface.size()*3u);
         const float normal=verso?1.f:-1.f;
         for(auto t:surface){
             if(!verso)std::swap(t[1],t[2]);
-            for(auto p:t)vertices.push_back({{p.x,p.y,normal*.00006f},{0,0,normal},
-                {verso?1.f-p.x/Width:p.x/Width,.5f-p.y/(2.f*BookLeaf::HalfHeight)}});
+            for(auto p:t)vertices.push_back({{p.x,p.y,normal*(.5f*stock_.caliper)},{0,0,normal},
+                {verso?1.f-p.x/format_.width:p.x/format_.width,.5f-p.y/(2.f*format_.HalfHeight())}});
         }
         return vertices;
     }
-    static bool StageFaces(Graphics& graphics,const Paper::Surface& surface,std::array<uint32_t,2>& meshes){
+    bool StageFaces(Graphics& graphics,const Paper::Surface& surface,std::array<uint32_t,2>& meshes)const{
         for(unsigned f=0;f<2;++f){
             const auto vertices=Triangles(surface,f!=0);
             const auto mesh=graphics.CreateRuntimeMesh(vertices);
@@ -300,24 +301,24 @@ class BookSession {
             point.y-gesture_.GraspY(),point.z-gesture_.PullNormal(),
             uint32_t(index+1)*1668u};
         const bool whole=existing!=damage_.end()||
-            (std::abs(pull.gripY)<.048f&&pull.outward>1.15f*std::abs(pull.vertical));
+            (std::abs(pull.gripY)<format_.HalfHeight()*(.048f/.1178f)&&pull.outward>1.15f*std::abs(pull.vertical));
         Fragment f;f.sheet=unsigned(index);
         BookLeaf::Contour removed;
         XMFLOAT3 anchor{};
         PendingTear next;next.index=index;
         if(whole){
             removed=Contour(index);
-            anchor=BookLeaf::ClampGrip(removed,.985f,pull.gripY);
+            anchor=leaf_.ClampGrip(removed,.985f,pull.gripY);
             f.meshes=existing!=damage_.end()?existing->second.meshes:leaf_.Flat();
         }else{
-            auto split=Paper::Corner<BookLeaf::Columns>(Width,BookLeaf::HalfHeight,pull,stock_.fibreScale);
+            auto split=Paper::Corner<BookLeaf::Columns>(format_.width,format_.HalfHeight(),pull,stock_.fibreScale);
             next.damage.remaining=split.remaining;removed=split.fragment;
-            anchor={Width*split.gripU,split.gripY,0.f};
+            anchor={format_.width*split.gripU,split.gripY,0.f};
         }
         if(whole&&existing==damage_.end()){
-            const float h=BookLeaf::HalfHeight;
-            Paper::Add(f.surface,{{{0,-h},{Width,-h},{Width,h}}});
-            Paper::Add(f.surface,{{{0,-h},{Width,h},{0,h}}});
+            const float h=format_.HalfHeight();
+            Paper::Add(f.surface,{{{0,-h},{format_.width,-h},{format_.width,h}}});
+            Paper::Add(f.surface,{{{0,-h},{format_.width,h},{0,h}}});
         }else f.surface=SourceSurface(removed);
         f.metrics=Paper::Measure(f.surface,stock_);
         auto matrix=leaf_.GripTangent(anchor)*Matrix(pose_);
@@ -367,9 +368,10 @@ class BookSession {
         const std::filesystem::path root(folder);
         std::ifstream manifest(root/"faces.txt");
         std::string line;
-        if(!std::getline(manifest,line)||(line!="OASIS-PRINT-1"&&line!="OASIS-PRINT-2"))
+        if(!std::getline(manifest,line)||(line!="OASIS-PRINT-1"&&line!="OASIS-PRINT-2"&&line!="OASIS-PRINT-3"))
             throw AssetImportError("Book print manifest header");
-        if(line=="OASIS-PRINT-2"){
+        const bool physicalFormat=line=="OASIS-PRINT-3";
+        if(line!="OASIS-PRINT-1"){
             if(!std::getline(manifest,line)||!line.starts_with("paper:"))
                 throw AssetImportError("Book paper recipe");
             stockName_=line.substr(6);
@@ -386,6 +388,18 @@ class BookSession {
         if(!std::getline(manifest,line)||!line.starts_with("stock:")||
            !Paper::OverrideStock(stock_,std::string_view(line).substr(6)))
             throw AssetImportError("Book print stock values");
+        std::filesystem::path blankPath;
+        if(physicalFormat){
+            if(!std::getline(manifest,line)||!line.starts_with("format:")||
+               !Paper::ReadFormat(format_,std::string_view(line).substr(7)))
+                throw AssetImportError("Book physical dimensions");
+            if(!std::getline(manifest,line)||!line.starts_with("blank:"))
+                throw AssetImportError("Book neutral paper image");
+            const std::filesystem::path file(line.substr(6));
+            if(file.filename()!=file||file.extension()!=".jpg")
+                throw AssetImportError("Book neutral paper path");
+            blankPath=root/file;
+        }
         const auto authored=paper_;
         const auto grain=stock_.grain==Paper::Grain::Authored?Invalid:Paper::AppendGrain(scene,stock_.grain,true);
         // Shared source faces (including the neutral nonresident face)
@@ -393,10 +407,19 @@ class BookSession {
         for(auto material:authored)Paper::PrintedSurface(scene.materials.at(material),stock_,grain);
         const auto base=scene.materials[authored.at(std::min(size_t(3),authored.size()-1))];
         std::vector<uint32_t> print;
-        const auto blankMaterial=authored.at(0);
+        uint32_t blankMaterial=authored.at(0);
+        if(physicalFormat){
+            auto neutral=scene.materials.at(blankMaterial);
+            neutral.albedo=uint32_t(scene.textures.size());
+            scene.textures.push_back(LoadTexture(blankPath.wstring(),TextureUse::Color));
+            blankMaterial=uint32_t(scene.materials.size());
+            scene.materials.push_back(neutral);scene.materialNames.emplace_back("Book neutral paper");
+        }
         while(std::getline(manifest,line)){
             if(line.empty())continue;
-            if(line.starts_with("asset:")){
+            if(line=="blank"){
+                print.push_back(blankMaterial);printFiles_.emplace_back();
+            }else if(line.starts_with("asset:")){
                 int face=-1;const auto text=std::string_view(line).substr(6);
                 const auto [end,error]=std::from_chars(text.data(),text.data()+text.size(),face);
                 if(error!=std::errc{}||end!=text.data()+text.size()||face<0||size_t(face)>=authored.size())
@@ -582,15 +605,15 @@ class BookSession {
             parts_[Spine].assign(1,spine);
         }
         const auto info="book_material paper="+stockName_+" binding="+bindingName_+
-            " caliper_m="+std::to_string(stock_.caliper)+" board_m="+std::to_string(binding_.boardThickness)+"\r\n";
+            " caliper_m="+std::to_string(stock_.caliper)+" board_m="+std::to_string(binding_.boardThickness)+
+            " width_m="+std::to_string(format_.width)+" height_m="+std::to_string(format_.height)+"\r\n";
         DiagnosticLine(info.c_str());
     }
 
     // LoadSceneGLTF converts glTF +Z (the printed face) to engine -Z.
     // Keep the physical grip pivot fixed when presenting that face to the reader.
-    static constexpr float GripX=-.079f;
-    static Pose FaceReader(const Pose& current,const Pose& eye) {
-        const auto pivot=TransformPoint({GripX,0,0},Matrix(current));
+    Pose FaceReader(const Pose& current,const Pose& eye) const {
+        const auto pivot=TransformPoint({format_.GripX(),0,0},Matrix(current));
         const auto head=Matrix(eye);
         auto away=XMLoadFloat3(&pivot)-XMLoadFloat3(&eye.p);
         if(XMVectorGetX(XMVector3LengthSq(away))<.0001f)
@@ -603,7 +626,7 @@ class BookSession {
         x=XMVector3Normalize(x);
         const auto y=XMVector3Cross(z,x);
         const XMMATRIX basis(XMVectorSetW(x,0.f),XMVectorSetW(y,0.f),XMVectorSetW(z,0.f),XMVectorSet(0,0,0,1));
-        return FromMatrix(XMMatrixTranslation(-GripX,0,0)*basis*
+        return FromMatrix(XMMatrixTranslation(-format_.GripX(),0,0)*basis*
             XMMatrixTranslation(pivot.x,pivot.y,pivot.z));
     }
 
@@ -630,6 +653,20 @@ class BookSession {
         const auto pose=FromMatrix(local*world);
         for(auto obj:parts_[part]){
             obj.current=obj.previous=pose;
+            // Keep each part's physical envelope independent of the
+            // page raster. The spine's width is governed by block depth.
+            if(part==Back||part==Front){
+                scale.x=format_.CoverWidth()/SourceFormat.CoverWidth();
+                scale.y=format_.CoverHeight()/SourceFormat.CoverHeight();
+            }else if(part==LeftStack||part==RightStack||part==LeftPaper||part==RightPaper){
+                scale.x=format_.width/SourceFormat.width;
+                scale.y=format_.height/SourceFormat.height;
+            }else if(part==Spine){
+                scale.y=format_.CoverHeight()/SourceFormat.CoverHeight();
+            }else if(part==Proxy){
+                scale.x=format_.CoverWidth()/SourceFormat.CoverWidth();
+                scale.y=format_.CoverHeight()/SourceFormat.CoverHeight();
+            }
             obj.scale=scale;
             if(material!=Invalid)obj.material=material;
             scene.objects.push_back(obj);
@@ -741,10 +778,12 @@ public:
         InstallPrint(scene);
         InstallBinding(scene,book.materialNames,offsets.firstMaterial);
         pagination_.Reset(int(paper_.size()));
-        leaf_.Install(scene);
+        gesture_.format=format_;
+        leaf_.Install(scene,format_,stock_.caliper);
+        full_=leaf_.Full();
         const auto site=TransformPoint({-.58f,0.f,.91f},Matrix(eye));
         stand_.p={site.x,ground+1.f,site.z};
-        pose_=FromMatrix(XMMatrixRotationX(XM_PIDIV2)*XMMatrixTranslation(site.x+.078f,
+        pose_=FromMatrix(XMMatrixRotationX(XM_PIDIV2)*XMMatrixTranslation(site.x-format_.GripX(),
             stand_.p.y+.0135f+stackDepth_+binding_.boardThickness,site.z));
         placed_=true;
         char line[120];
@@ -771,11 +810,12 @@ public:
         if(!gesture_.held&&std::any_of(fragments_.begin(),fragments_.end(),
             [](const Fragment& f){return f.hand==0;}))return;
         if(gesture_.held)pose_=FromMatrix(XMLoadFloat4x4(&gripOffset_)*Matrix(left.pose));
-        const auto readPosition=TransformPoint({-.045f,0,0},Matrix(pose_));
+        const auto readPosition=TransformPoint({-.045f*format_.width/SourceFormat.width,0,0},Matrix(pose_));
         const auto relative=TransformPoint(readPosition,XMMatrixInverse(nullptr,Matrix(frame.head)));
-        const bool read=relative.z>(gesture_.reading?.28f:.34f)&&relative.z<(gesture_.reading?.66f:.58f)&&
-            std::abs(relative.x)<.30f&&relative.y>-.52f&&relative.y<.04f;
-        const auto grabPoint=TransformPoint({GripX,0,0},Matrix(pose_));
+        const float reachExtra=std::max(0.f,format_.width-SourceFormat.width)*.55f;
+        const bool read=relative.z>(gesture_.reading?.28f:.34f)&&relative.z<(gesture_.reading?.66f:.58f)+reachExtra&&
+            std::abs(relative.x)<.30f+reachExtra&&relative.y>-.52f-reachExtra&&relative.y<.04f;
+        const auto grabPoint=TransformPoint({format_.GripX(),0,0},Matrix(pose_));
         const bool wasReading=gesture_.reading;
         const bool grabbed=gesture_.EvaluateGrip(frame.Analog(a.grab,0),Length(Sub(left.pose.p,grabPoint))<.145f,read);
         if(grabbed){
@@ -804,10 +844,20 @@ public:
         }
         auto point=TransformPoint({0,0,.025f},Matrix(right.pose));
         point=TransformPoint(point,XMMatrixInverse(nullptr,Matrix(pose_)));
+        // A thick codex has a different exposed plane on each side.
+        // Measure finger displacement from the actual reading surface,
+        // not from the fixed origin of the historical shell.
+        if(gesture_.opening>=.76f){
+            const float total=std::max(2.f*stock_.caliper,stackDepth_-RemovedThickness(pagination_.Leaves()));
+            const float hLeft=std::clamp(Thickness(gesture_.spread)-RemovedThickness(gesture_.spread),stock_.caliper,total-stock_.caliper);
+            const bool onRight=gesture_.direction?gesture_.direction>0:point.x>0.f;
+            const float top=onRight?stackDepth_-(total-hLeft):stackDepth_-hLeft;
+            point.z-=top;
+        }
         const int forward=ActiveLeaf(1),backward=ActiveLeaf(-1);
         const int active=gesture_.direction?ActiveLeaf(gesture_.direction):(point.x>0.f?forward:backward);
         const bool graspable=active>=0&&BookLeaf::Contains(Contour(active),
-            std::clamp(std::abs(point.x)/Width,0.f,1.f),point.y,.009f);
+            std::clamp(std::abs(point.x)/format_.width,0.f,1.f),point.y,.009f);
         // The configured right trigger is interaction.secondary. It is
         // additional finger pressure, not a tear command in isolation.
         firmPinch_=pinch[1]&&!fragmentHeld&&right.tracked&&

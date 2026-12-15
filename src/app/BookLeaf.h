@@ -1,6 +1,7 @@
 #pragma once
 #include "Assets.h"
 #include "PaperFracture.h"
+#include "BookFormat.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -9,13 +10,14 @@
 namespace OASIS {
 class BookLeaf {
 public:
-    static constexpr float Width=.171f,HalfHeight=.1178f;
     static constexpr unsigned Columns=128,Rows=4;
     using Contour=Paper::Contour<Columns>;
-    static Contour Full(){
-        Contour c;c.low.fill(-HalfHeight);c.high.fill(HalfHeight);return c;
+    Contour Full()const{
+        Contour c;c.low.fill(-format_.HalfHeight());c.high.fill(format_.HalfHeight());return c;
     }
 private:
+    Paper::Format format_{};
+    float faceOffset_=.00006f;
     static constexpr unsigned Samples=Columns+1,ContourValues=2*Samples;
     std::array<uint32_t,2> moving_{},flat_{};
     const std::vector<SceneNode>* upstream_{};
@@ -35,9 +37,9 @@ private:
         for(unsigned c=0;c<=columns;++c){
             const float u=float(c)/columns;
             for(unsigned r=0;r<=rows;++r){
-                const float y=std::lerp(-HalfHeight,HalfHeight,float(r)/rows);
-                m.vertices.push_back({{Width*u,y,normal*.00006f},
-                    {0.f,0.f,normal},{verso?1.f-u:u,.5f-y/(2.f*HalfHeight)}});
+                const float y=std::lerp(-format_.HalfHeight(),format_.HalfHeight(),float(r)/rows);
+                m.vertices.push_back({{format_.width*u,y,normal*faceOffset_},
+                    {0.f,0.f,normal},{verso?1.f-u:u,.5f-y/(format_.height)}});
             }
         }
         auto triangle=[&](uint32_t a,uint32_t b,uint32_t c){
@@ -72,7 +74,8 @@ public:
         object.flags=NoCollision|DynamicObject|(deformed?uint32_t(DeformedObject):0u);
         scene.objects.push_back(object);
     }
-    void Install(SceneData& scene){
+    void Install(SceneData& scene,Paper::Format format={},float caliper=.00012f){
+        format_=format;faceOffset_=.5f*caliper;
         upstream_=scene.liveNodePoses;upstreamWeights_=scene.liveMorphWeights;
         root_=uint32_t(scene.nodes.size());weightRoot_=uint32_t(scene.weights.size());
         boneStart_=uint32_t(scene.bones.size());
@@ -85,7 +88,7 @@ public:
             BoneBinding bone{};bone.node=node;
             XMStoreFloat4x4(&bone.inverseBind,XMMatrixIdentity());
             scene.bones.push_back(bone);
-            scene.weights.push_back(-HalfHeight);scene.weights.push_back(HalfHeight);
+            scene.weights.push_back(-format_.HalfHeight());scene.weights.push_back(format_.HalfHeight());
         }
         for(unsigned f=0;f<2;++f){
             moving_[f]=Mesh(scene,f!=0,true);flat_[f]=Mesh(scene,f!=0,false);
@@ -115,14 +118,14 @@ public:
         const auto v=Interval(contour,u);
         return v.y-v.x>.00015f&&y>=v.x-tolerance&&y<=v.y+tolerance;
     }
-    static XMFLOAT3 ClampGrip(const Contour& contour,float u,float y){
+    XMFLOAT3 ClampGrip(const Contour& contour,float u,float y)const{
         u=std::clamp(u,0.f,1.f);
         const auto v=Interval(contour,u);
-        return {Width*u,std::clamp(y,v.x,v.y),0.f};
+        return {format_.width*u,std::clamp(y,v.x,v.y),0.f};
     }
     XMMATRIX GripTangent(XMFLOAT3 anchor)const{
         const unsigned col=std::min(Columns,unsigned(std::lround(
-            std::clamp(anchor.x/Width,0.f,1.f)*Columns)));
+            std::clamp(anchor.x/format_.width,0.f,1.f)*Columns)));
         const auto mirror=XMMatrixScaling(1,1,-1);
         return mirror*XMLoadFloat4x4(&poses_[root_+1u+col].matrix)*mirror;
     }
@@ -142,11 +145,11 @@ public:
             weights_[weightRoot_+2*c+1]=contour.high[c];
             const float u=float(c)/Columns,bend=tangent(u);
             const float twist=lift*envelope*u*u*.48f*flexibility;
-            const auto transform=XMMatrixTranslation(-Width*u,0,0)*
+            const auto transform=XMMatrixTranslation(-format_.width*u,0,0)*
                 XMMatrixRotationX(twist)*XMMatrixRotationY(bend)*XMMatrixTranslation(x,0,z);
             XMStoreFloat4x4(&poses_[root_+1u+c].matrix,mirror*transform*mirror);
             const float mid=tangent(u+.5f/Columns);
-            x+=Width/Columns*std::cos(mid);z-=Width/Columns*std::sin(mid);
+            x+=format_.width/Columns*std::cos(mid);z-=format_.width/Columns*std::sin(mid);
         }
     }
     void Moving(RenderScene& scene,uint32_t front,uint32_t back,FXMMATRIX world)const{

@@ -9,7 +9,7 @@ function Test-PrintCache([string]$Folder) {
     $manifest = Join-Path $Folder 'faces.txt'
     if (!(Test-Path -LiteralPath $manifest -PathType Leaf)) { return $false }
     $entries = [IO.File]::ReadAllLines($manifest)
-    if ($entries.Length -lt 6 -or $entries[0] -ne 'OASIS-PRINT-2') { return $false }
+    if ($entries.Length -lt 8 -or $entries[0] -ne 'OASIS-PRINT-3' -or !(Test-Path -LiteralPath (Join-Path $Folder 'paper.jpg') -PathType Leaf)) { return $false }
     foreach ($entry in $entries) {
         if ($entry.StartsWith('file:') -and !(Test-Path -LiteralPath (Join-Path $Folder $entry.Substring(5)) -PathType Leaf)) {
             return $false
@@ -47,11 +47,40 @@ function Read-AuthoredFace([int]$Index) {
         finally { $decoded.Dispose() }
     } finally { $stream.Dispose() }
 }
-$paper = Read-AuthoredFace 0
-$W = $paper.Width
-$H = $paper.Height
-$scale = $W / 960.0
-$margin = [single](92*$scale)
+# Preserve the prototype's pixel density. Aspect ratio is determined by
+# physical paper dimensions, not by stretching an already composed page.
+$pageWidth = if ($null -ne $book.dimensions.width_mm) { [double]$book.dimensions.width_mm } else { 171.0 }
+$pageHeight = if ($null -ne $book.dimensions.height_mm) { [double]$book.dimensions.height_mm } else { 235.6 }
+$overhangX = if ($null -ne $book.dimensions.overhang_x_mm) { [double]$book.dimensions.overhang_x_mm } else { 6.0 }
+$overhangY = if ($null -ne $book.dimensions.overhang_y_mm) { [double]$book.dimensions.overhang_y_mm } else { 3.7 }
+$bodyMm = if ($null -ne $book.dimensions.body_em_mm) { [double]$book.dimensions.body_em_mm } else { 7.125 }
+foreach ($value in @($pageWidth,$pageHeight,$overhangX,$overhangY,$bodyMm)) {
+    if ([double]::IsNaN($value) -or [double]::IsInfinity($value) -or $value -lt 0) { throw 'Invalid physical book dimension' }
+}
+if ($pageWidth -le 0 -or $pageHeight -le 0 -or $bodyMm -le 0) { throw 'Empty physical book dimension' }
+$sourcePaper = Read-AuthoredFace 0
+$pixelDensity = $sourcePaper.Width / 171.0
+$W = [int][Math]::Round($pageWidth*$pixelDensity)
+$H = [int][Math]::Round($pageHeight*$pixelDensity)
+$originalSize = [Math]::Abs($pageWidth-171.0) -lt .001 -and [Math]::Abs($pageHeight-235.6) -lt .001
+if ($originalSize) { $W=$sourcePaper.Width; $H=$sourcePaper.Height }
+# WIC's current decoder supports textures up to 4096px. This is a raster
+# resolution constraint, not a constraint on the physical format.
+if ($W -gt 4096 -or $H -gt 4096) {
+    $factor=4096.0/[Math]::Max($W,$H)
+    $W=[int][Math]::Round($W*$factor);$H=[int][Math]::Round($H*$factor)
+    $pixelDensity *= $factor
+}
+if ($W -lt 1 -or $H -lt 1) { throw 'Physical format below one printable pixel' }
+$paper = [System.Drawing.Bitmap]::new($W,$H)
+$bg = [Drawing.Graphics]::FromImage($paper)
+try {
+    # Only the neutral fibre backdrop can be resampled. Text and art are
+    # independently laid out at correct proportions.
+    $bg.DrawImage($sourcePaper,0,0,$W,$H)
+} finally { $bg.Dispose();$sourcePaper.Dispose() }
+$scale = $pixelDensity / (960.0/171.0) * ($bodyMm/7.125)
+$margin = [single][Math]::Min(92*$scale,$W*.12)
 $bottom = [single]($H-150*$scale)
 $ink = [System.Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(44,31,21))
 $family = 'Times New Roman'
@@ -65,7 +94,7 @@ $measure = [Drawing.Graphics]::FromImage($paper)
 $measure.TextRenderingHint = [Drawing.Text.TextRenderingHint]::AntiAliasGridFit
 $step = [single]([Math]::Max($body.GetHeight($measure)*1.12,44*$scale))
 $faces = New-Object 'System.Collections.Generic.List[string]'
-$faces.Add('asset:0'); $faces.Add('asset:1')
+$faces.Add('blank')
 $folder = Split-Path -Parent $Destination
 [IO.Directory]::CreateDirectory($folder) | Out-Null
 $temp = Join-Path $folder ([guid]::NewGuid().ToString('N'))
@@ -108,6 +137,21 @@ function New-PageGraphics([Drawing.Bitmap]$Bitmap) {
     $g.TextRenderingHint = [Drawing.Text.TextRenderingHint]::AntiAliasGridFit
     return $g
 }
+function Fit-AuthoredFace([int]$Index) {
+    $sourceImage = Read-AuthoredFace $Index
+    try {
+        if ($originalSize) { return [System.Drawing.Bitmap]::new($sourceImage) }
+        $result = [System.Drawing.Bitmap]::new($paper)
+        $g = New-PageGraphics $result
+        try {
+            $factor = [Math]::Min($W/[double]$sourceImage.Width,$H/[double]$sourceImage.Height)
+            $iw=[int][Math]::Round($sourceImage.Width*$factor);$ih=[int][Math]::Round($sourceImage.Height*$factor)
+            $g.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $g.DrawImage($sourceImage,[int](($W-$iw)/2),[int](($H-$ih)/2),$iw,$ih)
+        } finally { $g.Dispose() }
+        return $result
+    } finally { $sourceImage.Dispose() }
+}
 function Finish-Page([Drawing.Bitmap]$Bitmap,$Graphics) {
     Draw-Centred $Graphics ([string]($faces.Count+1)) $label ([single]($H-104*$scale))
     $Graphics.Dispose()
@@ -115,15 +159,26 @@ function Finish-Page([Drawing.Bitmap]$Bitmap,$Graphics) {
     $Bitmap.Dispose()
 }
 try {
+    $paper.Save((Join-Path $temp 'paper.jpg'),$jpeg,$jpegParams)
+    if ($originalSize) { $faces.Add('asset:1') }
+    else {
+        $titlePage=Fit-AuthoredFace 1
+        try { Save-Face $titlePage } finally { $titlePage.Dispose() }
+    }
     foreach ($section in $book.sections) {
         # The three historical engravings are preserved; only their old
         # folio is covered with the matching blank paper and renumbered.
         if ($null -ne $section.engraving) {
-            $art = Read-AuthoredFace ([int]$section.engraving)
+            $art = Fit-AuthoredFace ([int]$section.engraving)
             $g = New-PageGraphics $art
-            $rect = [System.Drawing.Rectangle]::new(0,[int]($H-160*$scale),$W,[int](160*$scale))
-            $g.DrawImage($paper,$rect,$rect,[Drawing.GraphicsUnit]::Pixel)
-            Finish-Page $art $g
+            if ($originalSize) {
+                $rect = [System.Drawing.Rectangle]::new(0,[int]($H-160*$scale),$W,[int](160*$scale))
+                $g.DrawImage($paper,$rect,$rect,[Drawing.GraphicsUnit]::Pixel)
+                Finish-Page $art $g
+            } else {
+                # Preserve the entire engraving and its original aspect.
+                $g.Dispose();Save-Face $art;$art.Dispose()
+            }
         }
         $rows = New-Object 'System.Collections.Generic.List[object]'
         foreach ($sourceLine in $section.lines) {
@@ -168,38 +223,21 @@ try {
     }
     # Two pastedown faces plus complete recto/verso pairs. A blank face is
     # added only when parity requires it, not to pad to a fixed page count.
-    $faces.Add('asset:0')
-    if ($faces.Count % 2) { $faces.Add('asset:0') }
+    $faces.Add('blank')
+    if ($faces.Count % 2) { $faces.Add('blank') }
     $inv = [Globalization.CultureInfo]::InvariantCulture
     $values = @('caliper','grammage','flexibility','tearWork','roughness') | ForEach-Object {
         if ($null -eq $book.paper.$_) { '-' } else { ([double]$book.paper.$_).ToString('R',$inv) }
     }
     $paperKind = if ($book.paper.kind) { [string]$book.paper.kind } else { 'laid-rag' }
     $bindingKind = if ($book.binding.kind) { [string]$book.binding.kind } else { 'leather-havana' }
-    if ($paperKind -notmatch '^[a-z-]+
-    [IO.File]::WriteAllLines((Join-Path $temp 'faces.txt'),[string[]]$manifest,([System.Text.UTF8Encoding]::new($false)))
-    [IO.Directory]::Move($temp,$Destination)
-    Write-Host "[OASIS CULTURE] $($faces.Count) faces composees; police $family"
-} finally {
-    $measure.Dispose();$fmt.Dispose();$body.Dispose();$title.Dispose();$label.Dispose();$ink.Dispose();$paper.Dispose();$jpegParams.Dispose()
-    if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
-}
-return $Destination
- -or $bindingKind -notmatch '^[a-z-]+
-    [IO.File]::WriteAllLines((Join-Path $temp 'faces.txt'),[string[]]$manifest,([System.Text.UTF8Encoding]::new($false)))
-    [IO.Directory]::Move($temp,$Destination)
-    Write-Host "[OASIS CULTURE] $($faces.Count) faces composees; police $family"
-} finally {
-    $measure.Dispose();$fmt.Dispose();$body.Dispose();$title.Dispose();$label.Dispose();$ink.Dispose();$paper.Dispose();$jpegParams.Dispose()
-    if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }
-}
-return $Destination
-) { throw 'Invalid book material name' }
+    if ($paperKind -notmatch '^[a-z-]+$' -or $bindingKind -notmatch '^[a-z-]+$') { throw 'Invalid book material name' }
     $header = 'stock:' + ($values -join ' ')
-    $manifest = @('OASIS-PRINT-2',('paper:'+$paperKind),('binding:'+$bindingKind),$header) + $faces.ToArray()
+    $dimensions = @($pageWidth,$pageHeight,$overhangX,$overhangY) | ForEach-Object { ([double]$_ / 1000.0).ToString('R',$inv) }
+    $manifest = @('OASIS-PRINT-3',('paper:'+$paperKind),('binding:'+$bindingKind),$header,('format:'+($dimensions -join ' ')),'blank:paper.jpg') + $faces.ToArray()
     [IO.File]::WriteAllLines((Join-Path $temp 'faces.txt'),[string[]]$manifest,([System.Text.UTF8Encoding]::new($false)))
     [IO.Directory]::Move($temp,$Destination)
-    Write-Host "[OASIS CULTURE] $($faces.Count) faces composees; police $family"
+    Write-Host "[OASIS CULTURE] $($faces.Count) faces composees; police $family; $W x $H pixels"
 } finally {
     $measure.Dispose();$fmt.Dispose();$body.Dispose();$title.Dispose();$label.Dispose();$ink.Dispose();$paper.Dispose();$jpegParams.Dispose()
     if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force }

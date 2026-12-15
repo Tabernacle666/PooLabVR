@@ -24,7 +24,8 @@ struct Split {
 template<std::size_t Columns>
 Split<Columns> Corner(float width,float halfHeight,const Pull& pull,float fibreScale=1.f) {
     Split<Columns> result{};
-    const float gy=std::clamp(pull.gripY,-halfHeight+.002f,halfHeight-.002f);
+    const float gripMargin=std::min(.002f,halfHeight*.1f);
+    const float gy=std::clamp(pull.gripY,-halfHeight+gripMargin,halfHeight-gripMargin);
     // A corner originates on the side actually pulled. A central grasp can
     // tear towards either end according to the in-plane traction.
     const float side=std::abs(gy)>.014f?(gy<0.f?-1.f:1.f):
@@ -33,10 +34,11 @@ Split<Columns> Corner(float width,float halfHeight,const Pull& pull,float fibreS
     const float outward=std::max(0.f,pull.outward);
     const float vertical=std::abs(pull.vertical);
     const float reach=std::hypot(outward,std::hypot(vertical,.6f*pull.normal));
-    const float bite=std::clamp(.022f+.62f*reach+.22f*vertical,.024f,width*.86f);
+    const float bite=std::clamp(.022f+.62f*reach+.22f*vertical,std::min(.024f,width*.30f),width*.86f);
     const float start=1.f-bite/width;
+    const float endMargin=std::min(.003f,halfHeight*.15f);
     const float end=std::clamp(gy-side*(.009f+.17f*outward),
-                               -halfHeight+.003f,halfHeight-.003f);
+                               -halfHeight+endMargin,halfHeight-endMargin);
     const float skew=std::clamp(pull.vertical/(.025f+reach),-.85f,.85f);
     const float phase=float(pull.seed%8191u)*.731f;
     for(std::size_t c=0;c<=Columns;++c){
