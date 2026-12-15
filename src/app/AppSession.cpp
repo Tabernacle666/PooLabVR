@@ -2540,12 +2540,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=chargement\r\n");FlushDiagnostic();
-    if(FirstPlanetReception){
+    if(FirstPlanetReception&&PlanetBenchmarkKm>0.){
         char line[192];
-        const bool forestUnderstory=ReceptionHasForestUnderstory();
-        std::snprintf(line,sizeof(line),"vegetation_recipe=%s woody=%u fern=%u grass_habitat_height=%u\r\n",
-            forestUnderstory?"understory_v1":"moteur_reference",unsigned(forestUnderstory),
-            unsigned(forestUnderstory),unsigned(forestUnderstory&&ReceptionHasGrass()));
+        std::snprintf(line,sizeof(line),"vegetation_recipe=%s border_width_m=%.2f extra_sprigs_pct=%u\r\n",
+            ReceptionVegetationName(),ReceptionHasVegetationBorder()?double(TerritorialTileMeters):0.,
+            ReceptionExtraLeaves()?30u:0u);
         DiagnosticLine(line);
     }
     if(PlanetComposition!=ReceptionComposition::Full){
@@ -3654,6 +3653,17 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     (unsigned long long)planetOver28,(unsigned long long)planetOver50,(unsigned long long)planetOver100,
                     mg2.traceForestMs,mg2.traceForestRequestMs,mg2.traceResidentMs,mg2.traceRayMs);
                 DiagnosticLine(line);
+                // Existing counters only; no additional ray, traversal or GPU readback.
+                char vegetation[512];
+                std::snprintf(vegetation,sizeof(vegetation),
+                    "planet_vegetation stage=%u speed_kmh=%.0f leg_m=%.3f profile=%s registry_instances=%llu registry_bytes=%llu clusters_unique=%u cluster_refs=%u routed_instances=%u blas=%u clas_bytes=%llu blas_bytes=%llu source_bytes=%llu immutable_bytes=%llu acceleration_cache_bytes=%llu\r\n",
+                    planetStage,planetStage?planetSpeed:0.,planetLeg,ReceptionVegetationName(),
+                    (unsigned long long)mg2.registryInstances,(unsigned long long)mg2.registryGpuBytes,
+                    frame.forestClusters,mg2.publishedClusterRefs,mg2.routedInstances,mg2.publishedBlas,
+                    (unsigned long long)mg2.clasBytes,(unsigned long long)mg2.blasBytes,
+                    (unsigned long long)mg2.sourceGeometryBytes,(unsigned long long)mg2.immutableGeometryBytes,
+                    (unsigned long long)mg2.accelerationCacheBytes);
+                DiagnosticLine(vegetation);
             }
             if(legDone&&!exitInitiated){
                 if(planetStage==planetStageCount){
@@ -3827,6 +3837,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     wchar_t bakeOnly[4]{};
     PlanetBakeOnly=PlanetBenchmarkKm>0.&&GetEnvironmentVariableW(L"OASIS_PLANET_BAKE_ONLY",bakeOnly,4u)==1u&&bakeOnly[0]==L'1';
     ReceptionTreeProfile=ReceptionTrees::Low;
+    ReceptionVegetation=VegetationExperiment::Reference;
     PlanetBenchmarkEmpty=false;
     PlanetComposition=ReceptionComposition::Full;
     wchar_t shortBench[4]{};
@@ -3843,6 +3854,11 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             else if(!std::wcscmp(tree,L"offices")&&!PlanetBakeOnly)PlanetComposition=ReceptionComposition::Offices;
             else if(!std::wcscmp(tree,L"none"))ReceptionTreeProfile=ReceptionTrees::None;
             else if(!std::wcscmp(tree,L"med"))ReceptionTreeProfile=ReceptionTrees::Med;
+            else if(!std::wcscmp(tree,L"med-border")||!std::wcscmp(tree,L"med-border30")){
+                ReceptionTreeProfile=ReceptionTrees::Med;
+                ReceptionVegetation=!std::wcscmp(tree,L"med-border30")?
+                    VegetationExperiment::BorderLeaves30:VegetationExperiment::Border;
+            }
             else if(!std::wcscmp(tree,L"high"))ReceptionTreeProfile=ReceptionTrees::High;
             else if(!std::wcscmp(tree,L"max"))ReceptionTreeProfile=ReceptionTrees::Max;
             else if(std::wcscmp(tree,L"low"))Fail("Invalid planet benchmark tree profile");

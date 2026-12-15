@@ -33,10 +33,13 @@ inline const char* ReceptionCompositionName(){
 inline double ReceptionResidentRadius=1000.;
 enum class ReceptionTrees {Low,Med,High,Max,None};
 inline ReceptionTrees ReceptionTreeProfile=ReceptionTrees::Low;
-// A forest composition includes its woody and fern understory, not just trunks.
-// Keep the sparse low and no-tree reference compositions unchanged.
-inline bool ReceptionHasForestUnderstory(){
-    return ReceptionHasTrees()&&ReceptionTreeProfile!=ReceptionTrees::Low&&ReceptionTreeProfile!=ReceptionTrees::None;
+// Experiments are opt-in; all original MOTEUR compositions remain unchanged.
+enum class VegetationExperiment {Reference,Border,BorderLeaves30};
+inline VegetationExperiment ReceptionVegetation=VegetationExperiment::Reference;
+inline bool ReceptionHasVegetationBorder(){return ReceptionVegetation!=VegetationExperiment::Reference;}
+inline bool ReceptionExtraLeaves(){return ReceptionVegetation==VegetationExperiment::BorderLeaves30;}
+inline const char* ReceptionVegetationName(){
+    return ReceptionExtraLeaves()?"border30":ReceptionHasVegetationBorder()?"border":"reference";
 }
 inline const char* ReceptionTreeName(){
     switch(ReceptionTreeProfile){

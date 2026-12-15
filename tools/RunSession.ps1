@@ -1,4 +1,4 @@
-param([switch]$Build, [string]$Mode = 'beta', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night,[switch]$Sun,[switch]$Mg2Review,[int]$PlanetBenchmarkKm=0,[ValidateSet('empty','ground','grass','trees','lightpole','offices','none','low','med','high','max')][string]$PlanetBenchmarkTree='low',[switch]$PlanetBakeOnly)
+param([switch]$Build, [string]$Mode = 'beta', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night,[switch]$Sun,[switch]$Mg2Review,[int]$PlanetBenchmarkKm=0,[ValidateSet('empty','ground','grass','trees','lightpole','offices','none','low','med','high','max','med-border','med-border30')][string]$PlanetBenchmarkTree='low',[switch]$PlanetBakeOnly)
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Mode)) { $Mode = 'beta' }
 $Mode = $Mode.ToLowerInvariant()
@@ -169,9 +169,10 @@ try {
             $short=$env:OASIS_PLANET_SHORT -eq '1'
             $speeds=if ($short) {@(200,800)} else {@(50,200,800)}
             $composition=if ($isolated) {$PlanetBenchmarkTree} else {'reception'}
-            $treeProfile=if ($PlanetBenchmarkTree -eq 'trees') {'med'} elseif ($isolated) {'none'} else {$PlanetBenchmarkTree}
+            $treeProfile=if ($PlanetBenchmarkTree -eq 'trees') {'med'} elseif ($isolated) {'none'} elseif ($PlanetBenchmarkTree -in @('med-border','med-border30')) {'med'} else {$PlanetBenchmarkTree}
             New-Item -ItemType Directory -Force -Path $folder | Out-Null
-            $meta = [ordered]@{mode=$category;protocol=5;radius_km=$PlanetBenchmarkKm;tree=$treeProfile;composition=$composition;speed_kmh=$speeds;leg_m=2000;warmup_s=12;warmup_policy='fixed_after_bootstrap_first_submitted_frame';revision=$env:OASIS_SOURCE_REVISION;exe_sha256=$exeHash;start=(Get-Date).ToString('o');status='running'}
+            $vegetation=if ($PlanetBenchmarkTree -eq 'med-border30') {'border30'} elseif ($PlanetBenchmarkTree -eq 'med-border') {'border'} else {'reference'}
+            $meta = [ordered]@{mode=$category;protocol=5;vegetation=$vegetation;radius_km=$PlanetBenchmarkKm;tree=$treeProfile;composition=$composition;speed_kmh=$speeds;leg_m=2000;warmup_s=12;warmup_policy='fixed_after_bootstrap_first_submitted_frame';revision=$env:OASIS_SOURCE_REVISION;exe_sha256=$exeHash;start=(Get-Date).ToString('o');status='running'}
             $meta | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $folder 'session.json') -Encoding UTF8
             Write-Host "$category : $folder"
             $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive','--diagnostic',('"' + $folder + '"')) -Wait -PassThru

@@ -6,14 +6,14 @@ function Resolve-OasisArgs([string]$First,[string]$Second,[string]$Third,[bool]$
     if ($First -iin @('benchmark','bake')) {
         [int]$radius=0
         $tree='low'
-        $usage='Usage: run.bat benchmark|bake radius N [empty|ground|grass|trees|lightpole|offices | tree none|low|med|high|max]'
+        $usage='Usage: run.bat benchmark|bake radius N [empty|ground|grass|trees|lightpole|offices | tree none|low|med|high|max|med-border|med-border30]'
         if ($Second -ieq 'radius') {
             if (-not ([int]::TryParse($Third,[ref]$radius))) {throw $usage}
             if ($First -ieq 'benchmark' -and $Fourth -in @('empty','ground','grass','trees','lightpole','ligthpole','offices') -and -not $Fifth) {
                 $tree=$Fourth.ToLowerInvariant()
                 if ($tree -eq 'ligthpole') {$tree='lightpole'}
             } elseif ($Fourth -or $Fifth) {
-                if ($Fourth -ine 'tree' -or $Fifth -notin @('none','low','med','high','max')) {throw $usage}
+                if ($Fourth -ine 'tree' -or $Fifth -notin @('none','low','med','high','max','med-border','med-border30')) {throw $usage}
                 $tree=$Fifth.ToLowerInvariant()
             }
         } elseif ($Third -or $Fourth -or $Fifth -or -not ([int]::TryParse($Second,[ref]$radius))) {throw $usage}

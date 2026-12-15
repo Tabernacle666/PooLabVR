@@ -1,6 +1,7 @@
 #pragma once
 #include "Assets.h"
 #include "DiskBake.h"
+#include "PlanetReception.h"
 
 namespace OASIS::BotanicalBake {
 // Persistent, assembly-local records. No world IDs, material indices or GPU
@@ -29,7 +30,8 @@ inline std::filesystem::path Key(const wchar_t* group,std::string identity){
 }
 inline std::string RecipeIdentity(unsigned species,unsigned variant){
     return "botanical-recipe-v1/"+std::to_string(species)+"/"+std::to_string(variant)+"/"+
-        std::to_string(RecipeRevision.at(species))+"/"+std::to_string(sizeof(CanopyPartPlacement));
+        std::to_string(RecipeRevision.at(species))+"/"+std::to_string(sizeof(CanopyPartPlacement))+
+        (ReceptionExtraLeaves()?"/sprigs-plus30-v1":"");
 }
 inline std::filesystem::path RecipeKey(unsigned species,unsigned variant){
     return Key(L"botanical-recipes",RecipeIdentity(species,variant));

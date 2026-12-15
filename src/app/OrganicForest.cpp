@@ -5,6 +5,7 @@
 #include "../forest/GrassTufts.h"
 #include "ForestFloor.h"
 #include "BotanicalBake.h"
+#include "PlanetReception.h"
 #include "AppSession.h"
 #include <cstdio>
 #include <algorithm>
@@ -507,6 +508,45 @@ CanopyAssembly MakeBroadleaf(CanopyLibrary& library,unsigned seed,const GrowthFo
     }
     return std::move(tree.assembly);
 }
+// Add round(0.30 * original sprigs) at their existing woody attachments.
+// Preserve all original geometry, leaf sizes, branches and planting envelope.
+void AddExperimentalLeaves(CanopyLibrary& library,CanopyAssembly& assembly){
+    auto& placements=assembly.placements;
+    std::vector<size_t> foliage;
+    float radius=0.f;
+    for(size_t i=0;i<placements.size();++i){
+        const auto& p=placements[i];
+        const auto kind=library.parts.at(p.part).kind;
+        if(kind==CanopyPartKind::Leaves||kind==CanopyPartKind::Needles)foliage.push_back(i);
+        for(const auto& end:{p.root,p.tip})
+            radius=std::max(radius,std::hypot(end.x,end.z)+std::max(p.radius0,p.radius1));
+    }
+    const auto rotate=[](XMFLOAT3 v,XMFLOAT3 axis,float angle){
+        const float c=std::cos(angle),s=std::sin(angle);
+        return Add(Add(Scale(v,c),Scale(Cross(axis,v),s)),Scale(axis,Dot(axis,v)*(1.f-c)));
+    };
+    placements.reserve(placements.size()+(3u*foliage.size()+5u)/10u);
+    for(size_t j=0;j<foliage.size();++j){
+        if((3u*(j+1u)+5u)/10u==(3u*j+5u)/10u)continue;
+        auto p=placements[foliage[j]];
+        const auto direction=Sub(p.tip,p.root);
+        // Fallback is a crossed sprig at the same stem, never a coincident copy.
+        const auto axis=Unit(direction);
+        const float turn=(j&1u)?1.f:-1.f;
+        const auto originalTransverse=p.transverse;
+        p.transverse=rotate(originalTransverse,axis,turn*1.05f);
+        if(p.parent!=Invalid){
+            const auto& parent=placements[p.parent];
+            const auto tangent=Unit(Sub(parent.tip,parent.root));
+            for(float angle:{turn*.87f,-turn*.87f,turn*1.40f,-turn*1.40f}){
+                const auto tip=Add(p.root,rotate(direction,tangent,angle));
+                if(std::hypot(tip.x,tip.z)+std::max(p.radius0,p.radius1)>radius)continue;
+                p.tip=tip;p.transverse=rotate(originalTransverse,tangent,angle);break;
+            }
+        }
+        placements.push_back(p);
+    }
+}
 CanopyAssembly MakeVariant(CanopyLibrary& library,uint32_t species,uint32_t variation){
     constexpr std::array<uint32_t,3> baseSeeds{0x46495231u,0x53505243u,0x4d41504cu};
     const bool young=variation==YoungTreeVariant;
@@ -520,6 +560,7 @@ CanopyAssembly MakeVariant(CanopyLibrary& library,uint32_t species,uint32_t vari
     if(veteran)form={2.65f,1.20f,2.50f,.30f,.40f,2.15f,.25f,.04f,1.9f,false};
     if(young)form={.24f,.065f,.27f,.12f,.17f,.62f,.10f,0.f,.58f,true};
     auto assembly=species<2u?MakeConifer(library,seed,species==1u,form):MakeBroadleaf(library,seed,form,bushy);
+    if(ReceptionExtraLeaves())AddExperimentalLeaves(library,assembly);
     assembly.species=species;assembly.variation=variation;assembly.seed=seed;
     assembly.rigidity=(young?.45f:veteran?1.35f:variation%GrowthForms.size()==1u?.60f:variation%GrowthForms.size()==2u?1.25f:1.f)*
         (.90f+.20f*Variation(seed,16));
@@ -1097,16 +1138,23 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
         const auto species=assembly.species;
         // The recipe is authoritative. Check the actual payload against the
         // current source contract, not merely its revision/path and checksum.
-        uint64_t legacyBark=0,expectedBark=0,expectedFoliage=0;
+        uint64_t legacyBark=0,expectedBark=0,expectedFoliage=0,foliageSprigs=0;
         float legacySagitta=0.f,sourceSagitta=0.f;
         for(const auto& placement:assembly.placements){
             const auto& part=library.parts.at(placement.part);
-            if(!part.sides){expectedFoliage+=part.kind==CanopyPartKind::Leaves?LeafSprigTriangles:2u;continue;}
+            if(!part.sides){++foliageSprigs;expectedFoliage+=part.kind==CanopyPartKind::Leaves?LeafSprigTriangles:2u;continue;}
             legacyBark+=2ull*part.sides;
             expectedBark+=2ull*SourceWoodSides(part);
             const float radius=std::max(placement.radius0,placement.radius1);
             legacySagitta=std::max(legacySagitta,RingSagitta(radius,part.sides));
             sourceSagitta=std::max(sourceSagitta,RingSagitta(radius,SourceWoodSides(part)));
+        }
+        if(FirstPlanetReception&&PlanetBenchmarkKm>0.){
+            char line[256];
+            std::snprintf(line,sizeof(line),"vegetation_source species=%u variant=%u sprigs=%llu foliage_triangles=%llu bark_triangles=%llu\r\n",
+                species,assembly.variation,static_cast<unsigned long long>(foliageSprigs),
+                static_cast<unsigned long long>(expectedFoliage),static_cast<unsigned long long>(expectedBark));
+            DiagnosticLine(line);
         }
         const auto sourceValid=[&](const BotanicalBake::Geometry& g){
             return BotanicalBake::Valid(g)&&

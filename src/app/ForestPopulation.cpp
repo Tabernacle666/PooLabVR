@@ -43,6 +43,17 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         return stock.Field(p,face,[=](double x,double z){return BotanicalVariation::Field(float(x),float(z),period,salt);});
     };
     const auto random=[](uint32_t seed,uint32_t salt){return BotanicalVariation::Random(seed^salt);};
+    // One fully off-road native cell on either side. Use the same planet
+    // road metric on every face, with no dependency on the observer.
+    const auto borderCell=[sites,stock](int x,int z,int face){
+        const auto bounds=sites->terrain.Catalogue().Bounds({x,z,face});
+        const WorldPoint local{(bounds.left+bounds.right)*.5,stock.body.center.y+Planet::Radius,
+                               (bounds.front+bounds.back)*.5};
+        const auto world=stock.body.center+PlantStock::Global(local-stock.body.center,face);
+        const double d=ReceptionGrid::RoadDistance(world,stock.body);
+        const double first=ReceptionGrid::RoadHalf+stock.step*.5;
+        return d>=first&&d<first+stock.step;
+    };
     result.habitat=[](WorldPoint relative,double radius){
         return FirstPlanetReception||OceanGeography::Coast(relative)<=radius;
     };
@@ -138,12 +149,16 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         });
         std::erase_if(plants,[&](const Instance& i){
             const int cell=int((i.id-base)/TreeSlotsPerCell);
-            return !owns(page.x+cell%PageWidth,page.z+cell/PageWidth);
+            const int x=page.x+cell%PageWidth,z=page.z+cell/PageWidth;
+            // Filter AFTER the native competition so all remaining med tree
+            // identities and positions stay identical outside the verge.
+            return !owns(x,z)||(FirstPlanetReception&&ReceptionHasVegetationBorder()&&borderCell(x,z,face));
         });
-        if(understory&&(!FirstPlanetReception||ReceptionHasForestUnderstory())){
+        if(understory&&(!FirstPlanetReception||ReceptionHasVegetationBorder())){
             for(unsigned family=0;family<2u;++family)
                 for(int z=page.z;z<page.z+page.depth;++z)for(int x=page.x;x<page.x+page.width;++x){
                     if(!owns(x,z))continue;
+                    if(FirstPlanetReception&&!borderCell(x,z,face))continue;
                     const TerritorialCatalog::Cell cell{x,z,face};
                     const unsigned slots=family?FruitSlotsPerCell:FernSlotsPerCell;
                     for(unsigned ordinal=0;ordinal<slots;++ordinal){
@@ -153,9 +168,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                         if(!std::isfinite(pos.y))continue;
                         const auto biome=habitat(pos,face,shore);
                         if(biome>=VisualHydrography::Marsh||(!family&&biome==VisualHydrography::Clearing))continue;
-                        float d=densityAt(root,face);
-                        if(FirstPlanetReception&&ReceptionTreeProfile==ReceptionTrees::High)d=std::max(d,.75f);
-                        if(FirstPlanetReception&&ReceptionTreeProfile==ReceptionTrees::Max)d=1.f;
+                        const float d=densityAt(root,face);
                         const float patch=field(root,face,19.f,family?0x46525549u:0x4645524eu);
                         const float chance=std::clamp(d*(.65f+.70f*patch)*(family?1.f:.92f),0.f,1.f);
                         if(random(seed,0x434f5645u)>=chance)continue;
@@ -168,9 +181,6 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                         }
                         if(hydro)scale*=family?3.f:2.f;
                         if(FirstPlanetReception){
-                            // Real woody foliage at eye height; retain small species
-                            // as a lower stratum and leave the actual road clear.
-                            if(family)scale*=std::lerp(1.5f,2.4f,random(seed,0x48454947u));
                             const auto world=stock.body.center+PlantStock::Global(root-stock.body.center,face);
                             if(ReceptionGrid::RoadDistance(world,stock.body)<ReceptionGrid::RoadHalf+coverRadius[model]*scale)continue;
                         }
@@ -188,6 +198,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             for(int z=page.z;z<page.z+page.depth;++z)for(int x=page.x;x<page.x+page.width;++x){
                 const TerritorialCatalog::Cell cell{x,z,face};
                 if(!owns(x,z))continue;
+                if(FirstPlanetReception&&ReceptionHasVegetationBorder()&&!borderCell(x,z,face))continue;
                 const auto q=unsigned(x&1)+2u*unsigned(z&1);
                 const uint32_t id=base+GrassStart+LocalCell(cell.x,cell.z);
                 const bool low=q==LowQuadrant(x,z);
@@ -206,8 +217,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 // This is a world-space habitat field, not a camera distance fade.
                 constexpr float clearingHeight=1.68f,understoryHeight=.65f;
                 const float forestWeight=std::clamp((densityAt({px,py,pz},face)-.15f)/.25f,0.f,1.f);
-                const float height=FirstPlanetReception&&!ReceptionHasForestUnderstory()?.15f:
-                    std::lerp(clearingHeight,FirstPlanetReception?.90f:understoryHeight,
+                const float height=FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
                     forestWeight*forestWeight*(3.f-2.f*forestWeight));
                 if(!FirstPlanetReception&&!allows(pos,coverRadius[6],face))continue;
                 const float yaw=float(seed&3u)*XM_PIDIV2;
