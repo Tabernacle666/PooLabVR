@@ -303,7 +303,7 @@ class BigRedSession final : private ATC::RigSink {
             ++ticks_;
         }
         Apply(hands,frontRadians,dt,before,rearRadians);
-        if(mudCollision_)mudCollision_->Update(poses_);
+        if(mudCollision_)mudCollision_->Update(poses_,false,dt);
         const bool mounted=demo_||rider_.Occupied();
         const auto posture=camera_.Body(!demo_&&mounted&&active?frame.Vector(actions.move):XMFLOAT2{},
                                         .79f,dt,recenter||!mounted);

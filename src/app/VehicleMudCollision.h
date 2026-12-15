@@ -25,6 +25,7 @@ class VehicleMudCollision {
     std::vector<XMFLOAT4X4> worlds_;
     std::vector<Part> parts_;
     std::size_t triangles_{};
+    double poseInterval_{};
     static Vec Coord(Vec p,const XMFLOAT4X4& matrix){
         XMFLOAT3 v;XMStoreFloat3(&v,XMVector3TransformCoord(
             XMVectorSet(float(p.x),float(p.y),float(p.z),1.f),XMLoadFloat4x4(&matrix)));
@@ -61,7 +62,8 @@ public:
         }
     }
     std::size_t TriangleCount()const{return triangles_;}
-    void Update(const std::vector<SceneNode>& poses,bool reset=false){
+    void Update(const std::vector<SceneNode>& poses,bool reset=false,double poseInterval=0.){
+        poseInterval_=reset?0.:poseInterval;
         const auto mirror=XMMatrixScaling(1.f,1.f,-1.f);
         for(auto index:order_){
             const auto& node=poses.at(index);
@@ -88,7 +90,7 @@ public:
             p.previous=reset||!old.valid?next:old;p.current=next;
         }
     }
-    bool Sweep(Vec a,Vec b,double radius,double dt,double first,double last,Matter::MudImpact& out)const{
+    bool Sweep(Vec a,Vec b,double radius,double /*dt*/,double first,double last,Matter::MudImpact& out)const{
         bool found=false;
         for(const auto& part:parts_){
             const auto& prev=part.previous;const auto& curr=part.current;
@@ -105,7 +107,7 @@ public:
             const auto n=Matter::MudUnit(Blend(Normal(hit.normal,prev.inverse),Normal(hit.normal,curr.inverse),t));
             if(Matter::MudDot(n,n)==0.)continue;
             const auto contact=Blend(p,q,hit.fraction)-hit.normal*localRadius;
-            const auto velocity=dt>0.?(Coord(contact,curr.world)-Coord(contact,prev.world))*(1./dt):Vec{};
+            const auto velocity=poseInterval_>0.?(Coord(contact,curr.world)-Coord(contact,prev.world))*(1./poseInterval_):Vec{};
             out={hit.fraction,n,velocity,hit.penetration/std::max(prev.radiusScale,curr.radiusScale)};found=true;
         }
         return found;

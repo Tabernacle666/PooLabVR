@@ -152,8 +152,9 @@ public:
             if(!clear&&p.leftGround){DepositParcel(p);it=parcels_.erase(it);continue;}
             if(clear){
                 p.leftGround=true;
-                const double intact=std::exp(-p.history.plasticTravelM/material_.remouldingLengthM);
-                const double adhesion=std::lerp(material_.residualCohesionPa,material_.peakCohesionPa,intact);
+                const auto material=MaterialForHistory(material_,p.history);
+                const double intact=std::exp(-p.history.plasticTravelM/material.remouldingLengthM);
+                const double adhesion=std::lerp(material.residualCohesionPa,material.peakCohesionPa,intact);
                 const double tensile=std::max(0.,r*f.omega*f.omega+gravity_*cs);
                 const double stress=density_*p.volumeM3*std::hypot(tensile,gravity_*sn)/f.BondArea();
                 if(stress>adhesion)p.wheel=0;
@@ -224,6 +225,10 @@ public:
                     for(int j=0;j<20;++j){const double mid=(lo+hi)*.5;if(clearance(mid)>0.)lo=mid;else hi=mid;}
                     ground=hi;
                 }
+                // Once a clod is in the soil it is part of the soil again.
+                // Ground wins simultaneous ground/body contact: no bouncing
+                // an embedded clod back and forth between two constraints.
+                if(ground==0.){DepositParcel(p);landed=true;break;}
                 MudImpact hit;hit.fraction=std::min(1.,ground);
                 const bool collision=impactQuery_&&impactQuery_(impactContext_,start,end,radius,dt,elapsed/dt,(elapsed+step)/dt,hit);
                 if(collision){
@@ -234,34 +239,35 @@ public:
                     const double vn=MudDot(relative,hit.normal);
                     // Reduced wet-clod impact dissipation. Coefficients
                     // remain estimates; the parcel retains all its volume.
-                    constexpr double restitution=.12,tangentRetention=.65;
+                    // Reduced, dissipative contact for small wet clods.
+                    // Resolve one swept impact per spatial integration
+                    // interval, then consume the whole interval. Repeated
+                    // zero-time triangle queries in a pinched clod have no
+                    // perceptible benefit. This is not a particle quota.
+                    const bool overlap=hit.penetration>0.;
+                    const double restitution=overlap?0.:.12;
+                    constexpr double tangentRetention=.65;
                     const auto after=vn<0.?hit.surfaceVelocity+(relative-hit.normal*vn)*tangentRetention-hit.normal*(restitution*vn):before;
                     const auto pos=at+hit.normal*(hit.penetration+1.e-6);
-                    p.p={pos.x,pos.z};p.height=pos.y;p.velocity={after.x,after.z};p.vertical=after.y;
                     ++impactCount_;
-                    // Resolve a resting normal constraint over the remainder
-                    // of this ballistic substep, instead of millions of
-                    // epsilon-time impacts while a clod sits on a fender.
-                    // The tangent remains free; no particle is discarded.
-                    const double restTime=step-t;
-                    const double rebound=MudDot(after-hit.surfaceVelocity,hit.normal);
-                    const double normalGravity=std::max(0.,gravity_*hit.normal.y);
-                    const bool resting=t<=1.e-5&&rebound>=0.&&rebound<=normalGravity*restTime;
-                    if(resting){
-                        const auto tangent=after-hit.normal*rebound;
-                        const MudVec gravity{0.,-gravity_,0.};
-                        const auto acceleration=gravity-hit.normal*MudDot(gravity,hit.normal);
-                        const auto end=pos+tangent*restTime+acceleration*(.5*restTime*restTime);
-                        const auto velocity=tangent+acceleration*restTime;
-                        p.p={end.x,end.z};p.height=end.y;p.velocity={velocity.x,velocity.z};p.vertical=velocity.y;
-                        elapsed+=step;
-                    }else elapsed+=std::max(t,std::min(step,1.e-5));
-                    // Cohesion times the material's remoulding length is
-                    // an energy-per-area estimate, not a measured toughness.
-                    const double intact=std::exp(-p.history.plasticTravelM/material_.remouldingLengthM);
-                    const double cohesion=std::lerp(material_.residualCohesionPa,material_.peakCohesionPa,intact);
-                    const auto fracture=FractureMud(p.volumeM3,density_,cohesion*material_.remouldingLengthM,-vn,restitution);
-                    if(fracture.split&&!resting){
+                    const double remainingTime=step-t;
+                    const MudVec gravity{0.,-gravity_,0.};
+                    // Normal acceleration into the contacted surface is
+                    // supported for the remainder; tangential motion remains.
+                    const auto acceleration=gravity-hit.normal*std::min(0.,MudDot(gravity,hit.normal));
+                    const auto next=pos+after*remainingTime+acceleration*(.5*remainingTime*remainingTime);
+                    const auto nextVelocity=after+acceleration*remainingTime;
+                    p.p={next.x,next.z};p.height=next.y;p.velocity={nextVelocity.x,nextVelocity.z};p.vertical=nextVelocity.y;
+                    elapsed+=step;
+                    if(p.height-radius<=surface_.Height(p.p)){
+                        DepositParcel(p);landed=true;break;
+                    }
+                    const auto material=MaterialForHistory(material_,p.history);
+                    const double intact=std::exp(-p.history.plasticTravelM/material.remouldingLengthM);
+                    const double cohesion=std::lerp(material.residualCohesionPa,material.peakCohesionPa,intact);
+                    const auto fracture=FractureMud(p.volumeM3,density_,cohesion*material.remouldingLengthM,-vn,restitution);
+                    // An existing overlap is not a new energetic collision.
+                    if(fracture.split&&!overlap){
                         p.volumeM3*=.5;
                         auto child=p;child.id=nextId_++;
                         auto side=MudUnit(MudCross(hit.normal,relative-hit.normal*vn));
@@ -274,7 +280,7 @@ public:
                         };
                         // Symmetric fragment offsets and impulses preserve
                         // centre of mass and net post-impact momentum.
-                        place(p,pos+offset,after+separation);place(child,pos-offset,after-separation);
+                        place(p,next+offset,nextVelocity+separation);place(child,next-offset,nextVelocity-separation);
                         spawned.emplace_back(child,elapsed);++fractureCount_;
                     }
                 }else if(ground<=1.){
@@ -305,9 +311,10 @@ public:
             // above it can slump until the contact law fractures the roots.
             const double movable=source.rooted?source.overburdenM:source.thicknessM;
             if(movable<=0.)continue;
-            const double a=std::exp(-source.history.plasticTravelM/material_.remouldingLengthM);
-            const double c=std::lerp(material_.residualCohesionPa,material_.peakCohesionPa,a);
-            const double friction=std::lerp(material_.residualFrictionTan,material_.peakFrictionTan,a)*
+            const auto material=MaterialForHistory(material_,source.history);
+            const double a=std::exp(-source.history.plasticTravelM/material.remouldingLengthM);
+            const double c=std::lerp(material.residualCohesionPa,material.peakCohesionPa,a);
+            const double friction=std::lerp(material.residualFrictionTan,material.peakFrictionTan,a)*
                 (1.-source.history.excessPressureRatio);
             for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){
                 if(x==0&&y==0)continue;

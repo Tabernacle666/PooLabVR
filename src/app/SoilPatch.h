@@ -34,6 +34,25 @@ inline RootMatRecipe RootRecipe(SoilCover c){
 // cohesive earth, not a second root mat; retain more effective stress
 // during rapid shear instead of treating the bed as nearly liquefied.
 inline constexpr SoilMaterial ReceptionMud{1500.,800.,.55,.48,450000.,90000.,1.,120000.,.13,0.,1600.,.55,.30};
+// The original, creator-validated swamp recipe stays unchanged.
+inline constexpr SoilMaterial ForgivingMud{2400.,1500.,.58,.54,900000.,300000.,1.,120000.,.22,0.,1600.,.70,.55};
+// The mineral recipe travels with the material, including clods and deposits.
+// Both recipes use the same reference bulk density.
+inline SoilMaterial MaterialForHistory(SoilMaterial base,const SoilHistory& h){
+    const double f=std::clamp(h.forgivingMudFraction,0.,1.);
+    if(f<=0.)return base;
+    const auto mix=[&](double a,double b){return std::lerp(a,b,f);};
+    base.peakCohesionPa=mix(base.peakCohesionPa,ForgivingMud.peakCohesionPa);
+    base.residualCohesionPa=mix(base.residualCohesionPa,ForgivingMud.residualCohesionPa);
+    base.peakFrictionTan=mix(base.peakFrictionTan,ForgivingMud.peakFrictionTan);
+    base.residualFrictionTan=mix(base.residualFrictionTan,ForgivingMud.residualFrictionTan);
+    base.intactBearingPa=mix(base.intactBearingPa,ForgivingMud.intactBearingPa);
+    base.remouldedBearingPa=mix(base.remouldedBearingPa,ForgivingMud.remouldedBearingPa);
+    base.remouldingLengthM=mix(base.remouldingLengthM,ForgivingMud.remouldingLengthM);
+    base.drainageSlipMps=mix(base.drainageSlipMps,ForgivingMud.drainageSlipMps);
+    base.undrainedPressureFraction=mix(base.undrainedPressureFraction,ForgivingMud.undrainedPressureFraction);
+    return base;
+}
 inline constexpr std::array<SoilCover,10> ReceptionCover{
     SoilCover::Grass,SoilCover::Grass,SoilCover::Moss,SoilCover::Bare,SoilCover::Bare,
     SoilCover::Moss,SoilCover::Bare,SoilCover::Bare,SoilCover::Grass,SoilCover::Grass};
@@ -72,7 +91,11 @@ class SoilPatch {
             const auto count=longX_?width_:height_;
             auto axis=longX_?k.x:k.y;
             if(reverse_)axis=count-1-axis;
-            c.cover=ReceptionCover[std::min<std::int64_t>(9,axis*10/count)];
+            const auto band=std::min<std::int64_t>(9,axis*10/count);
+            c.cover=ReceptionCover[band];
+            // Two consecutive 10m sections of forgiving mud, followed
+            // after the second moss section by the untouched swamp recipe.
+            c.history.forgivingMudFraction=(band==3||band==4)?1.:0.;
             c.coverM=std::min(c.thicknessM,RootRecipe(c.cover).depthM);
             c.rooted=c.coverM>0.;
         }
@@ -86,7 +109,8 @@ class SoilPatch {
         const double top=std::min(depth,c.overburdenM);
         const double cap=std::min(c.coverM,depth-top);
         const double bulk=depth-cap;
-        const auto history=MixSoilHistory(c.history,bulk,CoverHistory(c.cover),cap);
+        auto coverHistory=CoverHistory(c.cover);coverHistory.forgivingMudFraction=c.history.forgivingMudFraction;
+        const auto history=MixSoilHistory(c.history,bulk,coverHistory,cap);
         c.overburdenM-=top;
         if(cap>0.){
             c.coverCompressionM*=std::max(0.,1.-cap/c.coverM);
@@ -123,6 +147,7 @@ public:
         return c.rooted&&c.coverM>0.&&c.overburdenM<c.coverM-c.coverCompressionM;
     }
     SoilMaterial BearingMaterial(const SoilColumn& c,SoilMaterial m)const{
+        m=MaterialForHistory(m,c.history);
         if(RootSupports(c)){
             const auto r=RootRecipe(c.cover);m.intactBearingPa=m.remouldedBearingPa=r.modulusPa/c.coverM;m.bearingExponent=1.;
         }
@@ -197,7 +222,7 @@ public:
             // in the column until the ordinary displacement law removes it.
             column.rooted=false;contact={};surfaceChanges_.insert(key);
         }
-        auto result = StepSoilContact(material, column.history, contact,
+        auto result = StepSoilContact(MaterialForHistory(material,column.history), column.history, contact,
                                       normalN, areaM2, slipMps, dt);
         column.history.pressureTimeS+=std::max(0.,dt);
         result.sinkageM = std::min(result.sinkageM, column.thicknessM);

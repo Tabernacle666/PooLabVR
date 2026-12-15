@@ -31,7 +31,7 @@ class NativeMudTerrain {
     VehicleLab::AtcSoilDrive drive_;
     // Four flat variants share the same topology and atlas as mutated pages.
     // Atlas order: exposed earth, rooted grass, rooted moss, firm surround.
-    std::array<uint32_t,4> flatMeshes_{Invalid,Invalid,Invalid,Invalid};
+    std::array<uint32_t,5> flatMeshes_{Invalid,Invalid,Invalid,Invalid,Invalid};
     uint32_t mudMaterial_{Invalid},stripMaterial_{Invalid},firmMaterial_{Invalid},clodMesh_{Invalid};
     std::array<uint32_t,2> organicClodMaterials_{Invalid,Invalid};
     struct ClodRoute {uint64_t route;WorldObject object;};
@@ -121,26 +121,27 @@ class NativeMudTerrain {
         const auto column=patch_.Read(key);
         if(!patch_.ContainsEditedOrInitial(key)&&column.thicknessM<=0.)return 3;
         if(column.thicknessM<=0.)return 3;
-        return unsigned(patch_.VisibleCover(key));
+        const auto cover=patch_.VisibleCover(key);
+        return cover==Matter::SoilCover::Bare&&column.history.forgivingMudFraction>=.5?4u:unsigned(cover);
     }
     static XMFLOAT2 AtlasUv(unsigned kind,float x,float z){
         // Keep a gutter between swatches at all normal viewing distances.
-        return {float(kind%2)*.5f+.0625f+.375f*x,
-                float(kind/2)*.5f+.0625f+.375f*z};
+        return {float(kind%4)*.25f+.03125f+.1875f*x,
+                float(kind/4)*.25f+.03125f+.1875f*z};
     }
     void InstallSurfaceMaterial(SceneData& scene,uint32_t firm){
         firmMaterial_=firm;
         // Small test atlas, no new polygons: per-cell UVs expose earth when
         // the same physical root mat is severed or covered by loose soil.
         // This is a functional material discriminator, not final vegetation art.
-        constexpr unsigned tile=64,side=2*tile;
-        const std::array<XMFLOAT3,4> colours{{{.145f,.085f,.045f},{.085f,.19f,.045f},
+        constexpr unsigned tile=64,side=4*tile;
+        const std::array<XMFLOAT3,5> colours{{{.145f,.085f,.045f},{.085f,.19f,.045f},
             {.15f,.24f,.065f},{scene.materials[firm].colorRoughness.x,scene.materials[firm].colorRoughness.y,
-                               scene.materials[firm].colorRoughness.z}}};
+                               scene.materials[firm].colorRoughness.z},{.205f,.137f,.078f}}};
         TextureData texture{};texture.width=texture.height=side;texture.format=DXGI_FORMAT_R8G8B8A8_UNORM;
         std::vector<std::array<uint8_t,4>> pixels(side*side);
         for(unsigned y=0;y<side;++y)for(unsigned x=0;x<side;++x){
-            const unsigned kind=x/tile+2*(y/tile);
+            const unsigned kind=std::min(4u,x/tile+4*(y/tile));
             const unsigned lx=x%tile,ly=y%tile;
             uint32_t h=lx*0x9e3779b9u+ly*0x85ebca6bu+kind*0xc2b2ae35u;
             h^=h>>16;h*=0x7feb352du;h^=h>>15;h*=0x846ca68bu;h^=h>>16;
@@ -152,10 +153,10 @@ class NativeMudTerrain {
             pixels[y*side+x]={channel(color.x),channel(color.y),channel(color.z),255};
         }
         // Mips stop at one texel per material, preserving the test palette.
-        for(unsigned dim=side;dim>=2;dim/=2){
+        for(unsigned dim=side;dim>=4;dim/=2){
             texture.offsets.push_back(texture.bytes.size());++texture.mips;
             for(const auto px:pixels)for(auto ch:px)texture.bytes.push_back(std::byte(ch));
-            if(dim==2)break;
+            if(dim==4)break;
             std::vector<std::array<uint8_t,4>> next((dim/2)*(dim/2));
             for(unsigned y=0;y<dim/2;++y)for(unsigned x=0;x<dim/2;++x)for(unsigned k=0;k<4;++k){
                 const unsigned i=(2*y)*dim+2*x;
@@ -299,7 +300,7 @@ public:
         const auto ids=world.CreateBatch(objects);
         for(size_t i=0;i<ids.size();++i)pages_.emplace(keys[i],Page{ids[i],objects[i],Snapshot(keys[i]),CoverSnapshot(keys[i])});
         char line[220];std::snprintf(line,sizeof(line),
-            "capacites_mud size_m=10x100 cover=GGMBBMBBGG origin=%.3f,%.3f,%.3f pages=%u matter_columns=%zu\r\n",
+            "capacites_mud size_m=10x100 cover=GGMFFMBBGG origin=%.3f,%.3f,%.3f pages=%u matter_columns=%zu\r\n",
             x_,y_,z_,GeometryPages,patch_.Edits().size());DiagnosticLine(line);
     }
 

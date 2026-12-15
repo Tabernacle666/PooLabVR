@@ -29,7 +29,7 @@ struct SoilHistory {
     // Drainage changes effective friction, never reverses plastic damage.
     double excessPressureRatio{},drainRatePerS{},pressureTimeS{};
     // Fractions by reference (uncompressed) volume of transported solids.
-    double grassFraction{},mossFraction{};
+    double grassFraction{},mossFraction{},forgivingMudFraction{};
 };
 inline void DrainSoilHistory(SoilHistory& h,double timeS){
     if(timeS>h.pressureTimeS){
@@ -47,7 +47,8 @@ inline SoilHistory MixSoilHistory(SoilHistory a,double va,SoilHistory b,double v
     const double rate=ratio>0.?std::lerp(a.excessPressureRatio*a.drainRatePerS,
         b.excessPressureRatio*b.drainRatePerS,f)/ratio:std::max(a.drainRatePerS,b.drainRatePerS);
     return {std::lerp(a.plasticTravelM,b.plasticTravelM,f),ratio,rate,time,
-        std::lerp(a.grassFraction,b.grassFraction,f),std::lerp(a.mossFraction,b.mossFraction,f)};
+        std::lerp(a.grassFraction,b.grassFraction,f),std::lerp(a.mossFraction,b.mossFraction,f),
+        std::lerp(a.forgivingMudFraction,b.forgivingMudFraction,f)};
 }
 // Transient elastic displacement of a contact with this material element.
 // The caller must reset it when the element leaves the contact patch.

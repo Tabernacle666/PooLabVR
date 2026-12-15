@@ -8,6 +8,17 @@ int main(){
     SoilPatch p(.1,100,2.,1000);p.ConfigureReceptionCover(false);
     for(int i=0;i<10;++i)assert(p.VisibleCover({50,100*i+50})==ReceptionCover[i]);
     assert(p.Edits().empty());
+    const auto fun=p.Read({50,350}),fatal=p.Read({50,650});
+    assert(fun.history.forgivingMudFraction==1.&&fatal.history.forgivingMudFraction==0.);
+    const auto wet=MaterialForHistory(mud,fun.history),swamp=MaterialForHistory(mud,fatal.history);
+    const SoilHistory churned{1.};
+    const auto f=SolveSoilBearing(wet,churned,913.,.3175,.26,.20);
+    const auto b=SolveSoilBearing(swamp,churned,913.,.3175,.26,.20);
+    assert(f.sinkageM<b.sinkageM);
+    assert(wet.residualCohesionPa>swamp.residualCohesionPa);
+    const auto moved=p.Extract({50,350},.1);p.Deposit({-1,350},moved);
+    assert(p.Read({-1,350}).history.forgivingMudFraction==1.);
+    std::cout<<"remoulded forgiving/fatal sinkage "<<f.sinkageM<<'/'<<b.sinkageM<<'\n';
     SoilPatch reversed(.1,1000,2.,100);reversed.ConfigureReceptionCover(true,true);
     for(int i=0;i<10;++i)assert(reversed.VisibleCover({949-100*i,50})==ReceptionCover[i]);
     SoilContactState broad{},narrow{},grass{};
@@ -23,7 +34,7 @@ int main(){
     std::cout<<"moss wide p="<<wide.pressurePa<<", compression="<<w.coverCompressionM<<", rooted="<<w.rooted<<"; narrow p="<<thin.pressurePa<<", rooted="<<n.rooted<<", work="<<n.coverWorkJm2<<'\n';
     assert(w.rooted&&w.coverCompressionM>0.&&w.coverCompressionM<w.coverM);
     assert(!n.rooted&&n.coverM>0.);
-    assert(p.EditedVolumeDelta()==0.);
+    assert(std::abs(p.EditedVolumeDelta())<1e-12);
     const auto grassBearing=SolveSoilBearing(p.BearingMaterial(p.Read(grassKey),mud),{},913.,.3175,.26,.20);
     for(int i=0;i<120;++i)p.Contact(mud,grassKey,grass,913.,grassBearing.contactLengthM*.26,{-3.,0.},1./120.);
     assert(!p.Read(grassKey).rooted);

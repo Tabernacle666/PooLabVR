@@ -10,7 +10,27 @@ struct Fender {
         out={h.fraction,h.normal,{}};return true;
     }
 };
+struct Pinch {
+    unsigned calls{};
+    static bool Query(const void* self,MudVec,MudVec,double,double,double,double,MudImpact& out){
+        ++const_cast<Pinch*>(static_cast<const Pinch*>(self))->calls;
+        out={0.,{0.,-1.,0.},{},.02};return true;
+    }
+};
 int main(){
+    // Reproduce an already intersecting clod squeezed under a chassis.
+    // A single interval must never recurse through epsilon-time impacts.
+    {
+        Pinch pinch;
+        SoilMaterial m{1500.,800.,.55,.48,450000.,90000.,1.,120000.,.13};
+        SoilPatch soil(.1,100,2.);SoilMobility mobility(soil,m);
+        mobility.SetImpactQuery(&pinch,&Pinch::Query);
+        mobility.Move({{{10,10},{11,10},.01}},{1.1,1.1},{0.,0.},8.,800.);
+        mobility.Step(1./72.);
+        assert(pinch.calls==1);
+        assert(mobility.FractureCount()==0);
+        assert(std::abs(soil.EditedVolumeDelta()+mobility.MobileVolume())<1e-10);
+    }
     const MudTriangle tri{{0,0,0},{1,0,0},{0,0,1}};
     MudHit face;
     assert(SweepMudTriangle({.2,2,.2},{.2,-2,.2},.1,tri,face));
