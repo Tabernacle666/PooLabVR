@@ -158,7 +158,8 @@ function Write-SpineStamp {
     # Fabriquer.py, at y=+61 mm and +20.5 mm. Draw on a physical plane
     # first, then unwrap to the original spine UVs (no squashed glyphs).
     $maskW=768; $maskH=3072
-    $caliper = if ($null -ne $book.paper.caliper) { [double]$book.paper.caliper } else { .000111111111 }
+    $calipers=@{'laid-rag'=.000111111111;'papyrus'=.00024;'bible'=.000043;'newsprint'=.000069;'coated'=.00010;'card'=.00034}
+    $caliper = if ($null -ne $book.paper.caliper) { [double]$book.paper.caliper } elseif ($calipers.ContainsKey([string]$book.paper.kind)) { $calipers[[string]$book.paper.kind] } else { .000111111111 }
     $depth = $caliper * ($faces.Count / 2 + 1)
     $arcMm = 45.0 * $depth / .019
     $density = $maskH / ($pageHeight+2*$overhangY)
@@ -177,6 +178,21 @@ function Write-SpineStamp {
     $spineFmt=[Drawing.StringFormat]::GenericTypographic
     $spineFmt.Alignment=[Drawing.StringAlignment]::Center
     try {
+        $plain = [string]$book.binding.kind -in @('cloth-green','cloth-blue','cardboard')
+        if ($plain) {
+            # A narrow spine cannot carry the same transverse lettering
+            # as a thick codex. Compose the title along its physical length.
+            $line = (@($book.spine.author) -join ' ') + '  /  ' + (@($book.spine.title) -join ' ')
+            $measured = $g.MeasureString($line,$stampFont,[Drawing.PointF]::Empty,[Drawing.StringFormat]::GenericTypographic)
+            $factor = [Math]::Min(1.0,[Math]::Min(.82*$maskH/[Math]::Max(1.0,$measured.Width),.72*$physicalW/[Math]::Max(1.0,$measured.Height)))
+            $font=[Drawing.Font]::new($spineFamily,[single]($stampFont.Size*$factor),[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
+            try {
+                $g.TranslateTransform([single]($physicalW/2),[single]($maskH/2))
+                $g.RotateTransform(-90)
+                $g.DrawString($line,$font,$white,[Drawing.PointF]::new(0,[single](-$font.GetHeight($g)/2)),$spineFmt)
+                $g.ResetTransform()
+            } finally {$font.Dispose()}
+        } else {
         for($panel=0;$panel -lt 2;$panel++){
             $words = if ($panel -eq 0) { @($book.spine.title) } else { @($book.spine.author) }
             if (!$words -or !$words[0]) { throw 'Missing spine inscription' }
@@ -196,6 +212,7 @@ function Write-SpineStamp {
                     $y += [single]$step
                 }
             } finally {$font.Dispose()}
+        }
         }
         $g.Dispose();$g=$null
         $mask=[Drawing.Bitmap]::new($maskW,$maskH)

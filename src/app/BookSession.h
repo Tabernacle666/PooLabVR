@@ -44,7 +44,7 @@ class BookSession {
     Paper::EditionCatalog editions_;
     struct Edition {
         Paper::Profile physical;
-        std::map<uint32_t,uint32_t> materials;
+        std::map<uint32_t,uint32_t> materials,spineMaterials;
         std::filesystem::path printRoot;
         uint32_t neutral{Invalid};
         size_t raster{};
@@ -841,8 +841,8 @@ class BookSession {
                 const auto it=edition.materials.find(object.material);
                 const auto source=it==edition.materials.end()?object.material:it->second;
                 auto mask=LoadTexture((edition.printRoot/"spine-stamp.png").wstring(),TextureUse::Linear);
-                auto material=Paper::FinishSpine(scene,scene.materials.at(source),mask,1668u+uint32_t(e)*29u,binding.gilt);
-                edition.materials[object.material]=AddBookMaterial(scene,material,"Book spine stamped edition "+std::to_string(e));
+                auto material=Paper::FinishSpine(scene,scene.materials.at(source),mask,1668u+uint32_t(e)*29u,binding.gilt,!binding.authoredLeather);
+                edition.spineMaterials[object.material]=AddBookMaterial(scene,material,"Book spine stamped edition "+std::to_string(e));
             }
         };
         for(const auto& object:parts_[Spine])if(leather.contains(object.material))stamp(object,false);
@@ -911,9 +911,13 @@ class BookSession {
             obj.scale=scale;
             if(material!=Invalid)obj.material=material;
             else if(part!=Stand){
-                const auto& overrides=editionResources_.at(edition).materials;
-                const auto it=overrides.find(obj.material);
-                if(it!=overrides.end())obj.material=it->second;
+                const auto& resources=editionResources_.at(edition);
+                const auto stamp=resources.spineMaterials.find(obj.material);
+                if(part==Spine&&stamp!=resources.spineMaterials.end())obj.material=stamp->second;
+                else{
+                    const auto it=resources.materials.find(obj.material);
+                    if(it!=resources.materials.end())obj.material=it->second;
+                }
             }
             scene.objects.push_back(obj);
         }

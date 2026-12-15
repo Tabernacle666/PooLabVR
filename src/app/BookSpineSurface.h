@@ -29,7 +29,7 @@ inline float SpineSample(const TextureData& t,float u,float v,unsigned k){
 // Retain the authored leather albedo and pore normal as input, integrate
 // the stamp into a continuous PBR surface, with no coplanar letter meshes.
 inline AssetMaterial FinishSpine(SceneData& scene,AssetMaterial material,
-                                 const TextureData& mask,uint32_t seed,bool gilt=true){
+                                 const TextureData& mask,uint32_t seed,bool gilt=true,bool textileInk=false){
     const auto& source=scene.textures.at(material.albedo);
     const auto& relief=scene.textures.at(material.normal);
     RequireSpineRgba(source);RequireSpineRgba(relief);RequireSpineRgba(mask);
@@ -37,18 +37,27 @@ inline AssetMaterial FinishSpine(SceneData& scene,AssetMaterial material,
     std::vector<uint8_t> color(size_t(w)*h*4),normal(color.size()),orm(color.size());
     const std::array<float,3> tint{material.colorRoughness.x,material.colorRoughness.y,material.colorRoughness.z};
     constexpr std::array<float,3> gold{.69f,.43f,.15f};
+    constexpr std::array<float,3> textilePigment{.62f,.48f,.25f};
+    const auto mapped=[&](const TextureData& t,unsigned channel,float u,float v,unsigned k){
+        const auto& s=material.mapping[channel].offsetScale;
+        u=u*s.z+s.x;v=v*s.w+s.y;
+        if(textileInk){u-=std::floor(u);v-=std::floor(v);}
+        return SpineSample(t,u,v,k);
+    };
     const float du=1.f/float(w),dv=1.f/float(h);
     for(uint32_t y=0;y<h;++y)for(uint32_t x=0;x<w;++x){
         const float u=(x+.5f)*du,v=(y+.5f)*dv;
         const float ink=SpineSample(mask,u,v,0);
-        const float nx=2.f*SpineSample(relief,u,v,0)-1.f,ny=2.f*SpineSample(relief,u,v,1)-1.f;
+        const float nx=2.f*mapped(relief,1,u,v,0)-1.f,ny=2.f*mapped(relief,1,u,v,1)-1.f;
         const float pore=std::clamp(.5f+1.5f*std::hypot(nx,ny),0.f,1.f);
         const auto finish=SpineFinish(u,v,ink,pore,seed,gilt);
         const auto i=(size_t(y)*w+x)*4;
         for(unsigned c=0;c<3;++c){
-            const float leather=SpineLinear(SpineSample(source,u,v,c))*tint[c]*
+            const float leather=SpineLinear(mapped(source,0,u,v,c))*tint[c]*
                 (1.f+.12f*finish.rubbed)*(1.f-.16f*finish.impression);
-            color[i+c]=SpineByte(SpineSrgb(std::lerp(leather,gold[c]*(.90f+.10f*pore),finish.gold)));
+            const float pigment=textileInk?finish.impression*(.80f-.25f*pore):finish.gold;
+            const float stamp=textileInk?textilePigment[c]:gold[c];
+            color[i+c]=SpineByte(SpineSrgb(std::lerp(leather,stamp*(.90f+.10f*pore),pigment)));
         }
         // Negative height in the letter counters, with the original pore
         // relief partly compressed by the hot stamping tool.
@@ -57,7 +66,7 @@ inline AssetMaterial FinishSpine(SceneData& scene,AssetMaterial material,
         const float compression=1.f-.72f*finish.impression;
         const auto n=Unit({nx*material.normalScale*compression+.32f*dx,
                            ny*material.normalScale*compression-.32f*dy,
-                           std::max(.15f,2.f*SpineSample(relief,u,v,2)-1.f)});
+                           std::max(.15f,2.f*mapped(relief,1,u,v,2)-1.f)});
         normal[i]=SpineByte(.5f+.5f*n.x);normal[i+1]=SpineByte(.5f+.5f*n.y);normal[i+2]=SpineByte(.5f+.5f*n.z);
         orm[i]=255;orm[i+1]=SpineByte(finish.roughness);orm[i+2]=SpineByte(finish.metallic);
         color[i+3]=normal[i+3]=orm[i+3]=255;
