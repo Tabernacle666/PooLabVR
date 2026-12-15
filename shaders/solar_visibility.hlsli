@@ -33,7 +33,8 @@ float TraceSolarHit(RayDesc ray,uint sampleIndex,out float hitDistance){
 #else
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH|RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
 #endif
-    query.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(3u,false)|OASIS_RAY_GHOST_PROXY,ray);
+    RayDesc localTrace=ray;localTrace.Origin-=traceBase.xyz;
+    query.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(3u,false)|OASIS_RAY_GHOST_PROXY,localTrace);
     float transmission=1.f;
     while(query.Proceed()){
         if(query.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;

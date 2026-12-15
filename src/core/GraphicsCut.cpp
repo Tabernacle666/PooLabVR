@@ -636,8 +636,10 @@ Graphics::Impl::CutDispatch Graphics::Impl::PrepareCutDispatch(Frame& f,const XR
             float membraneTravelTime;
             XMFLOAT4 membraneSphere;
             XMUINT4 collisionScene,collisionTree,cutSourceRange;
+            XMFLOAT4 traceBase;
         } step{};
-        static_assert(sizeof(StepParameters)==352);
+        static_assert(sizeof(StepParameters)==368);
+        step.traceBase=f.constants->traceBase;
         step.cutSourceRange={cutStaticFirst,cutStaticCount,0u,0u};
         step.collisionScene={cutRange.first,cutRange.first+cutRange.count,staticFirst,staticEnd};
         step.collisionTree={Physical(cf.collisionBoundsSRV),Physical(cf.collisionBoundsUAV),

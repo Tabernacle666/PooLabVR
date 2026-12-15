@@ -35,6 +35,7 @@ cbuffer ProjectileParameters : register(b0) {
     uint4 collisionScene; // cut-block and static-instance ranges in the active body
     uint4 collisionTree;  // SRV, UAV, leaf capacity, static instance count
     uint4 cutSourceRange;
+    float4 traceBase;
 };
 cbuffer CollisionLevel : register(b1) { uint collisionLevel; };
 
@@ -269,7 +270,8 @@ void StepProjectiles(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
                 RaytracingAccelerationStructure scene=ResourceDescriptorHeap[sceneDescriptor];
                 RayDesc ray;ray.Origin=p.position;ray.Direction=direction;ray.TMin=0;ray.TMax=distance;
                 RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
-                query.TraceRayInline(scene,RAY_FLAG_NONE,(instanceMask|((instanceMask&1u)<<3u)|((instanceMask&4u)<<2u))&~96u,ray);
+                RayDesc localTrace=ray;localTrace.Origin-=traceBase.xyz;
+                query.TraceRayInline(scene,RAY_FLAG_NONE,(instanceMask|((instanceMask&1u)<<3u)|((instanceMask&4u)<<2u))&~96u,localTrace);
                 StructuredBuffer<uint> rayMap=ResourceDescriptorHeap[rayMapDescriptor];
                 while(query.Proceed()){
                     if(query.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;

@@ -548,6 +548,15 @@ float Halton(uint32_t index,uint32_t base){
         // Broad/ambient optics are evaluated in the direct pass. They do not
         // require a reflection render target, history, or reflection TLAS work.
         const bool temporalReflections=hasReflections&&!ambientReflections;
+        // Use one acceleration origin per fenced frame slot. A translation
+        // update alone is sufficient when the geometry is unchanged.
+        XMFLOAT4 traceBase{};
+        if(f.tlasPartitioned){
+            const auto& p=xr.input.head.p;
+            const auto axis=[](float v){return float(std::floor(double(v)/TerritorialTileMeters)*TerritorialTileMeters);};
+            traceBase={axis(p.x),axis(p.y),axis(p.z),0.f};
+        }
+        const bool moveTraceBase=f.tlasPartitioned&&std::memcmp(&traceBase,&f.ptlasBase,sizeof(traceBase))!=0;
         RenderPassPlan passPlan{};
         if(coreSceneWork){
             passPlan.occlusion=!sphereProxy&&f.instanceCount>SmallSceneOcclusionThreshold;
@@ -565,7 +574,7 @@ float Halton(uint32_t index,uint32_t base){
             }
             // The first user shot must build TLAS even when the ray snapshot
             // did not change while no ray tracing passes were active.
-            passPlan.rayWork=(rayDirty||!f.tlasBuilt)&&
+            passPlan.rayWork=(rayDirty||!f.tlasBuilt||moveTraceBase)&&
                 passPlan.rayQueries&&f.rayInstanceCount>0;
             passPlan.rayMapWork=f.rayMapBuild&&passPlan.rayQueries&&f.rayInstanceCount>0;
         }
@@ -613,6 +622,7 @@ float Halton(uint32_t index,uint32_t base){
         depthSplitActive=splitDepth;
         uint32_t depthSampleNode=UINT32_MAX;
         auto& c=*f.constants;c={};
+        c.traceBase=passPlan.rayWork?traceBase:f.tlasPartitioned?f.ptlasBase:XMFLOAT4{};
         PrepareOrganicConstants(c,xr.input);
         if(xr.input.pauseFrame&&xr.orbit.pauseOpen&&xr.viewCount){
             XMFLOAT3 center{};for(unsigned i=0;i<xr.viewCount;++i)center=Add(center,xr.eyes[i]);
@@ -3678,6 +3688,7 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
                         ack.topologyGeneration,ack.updates);
         }
         if(passPlan.rayWork){
+            f.ptlasBase=c.traceBase;
             f.lastTlasCount=f.rayInstanceCount;
             f.tlasBuilt=true;
             f.forestRayReset=false;

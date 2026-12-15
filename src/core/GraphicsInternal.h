@@ -236,7 +236,7 @@ struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previ
     XMUINT4 pauseMeta,pauseTitle,pauseDetail;
     XMUINT4 pauseRows[8],pauseValues[8];
     XMFLOAT4 pauseOrigin,pauseRight,pauseUp,pauseNormal;
-    XMFLOAT4 eyeLow[MaxViews];
+    XMFLOAT4 eyeLow[MaxViews],traceBase;
     XMFLOAT4X4 prevDlssVP[2];XMFLOAT4 dlssJitter;XMUINT4 dlssOutput;};
 static_assert(sizeof(Constants)%256==0);
 static_assert(sizeof(Constants)<=16u*D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT);
@@ -1103,6 +1103,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         ComPtr<ID3D12Resource> blasAddresses,rayDescriptors,rayInstanceMap;
         ComPtr<ID3D12Resource> ptlasWriteArgs,ptlasCenters;
         std::vector<XMFLOAT4> ptlasOrigins;
+        XMFLOAT4 ptlasBase{};
         DescriptorHandle ptlasWriteUAV,ptlasCentersSRV;
         uint32_t ptlasCapacity{},rayInstanceCapacity{};
         bool tlasPartitioned{};

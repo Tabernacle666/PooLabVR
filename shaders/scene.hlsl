@@ -676,7 +676,8 @@ float Visibility(float3 p,float3 n,Light light,uint index,uint opticalSample=Opt
         ghostRay.Direction=delta/reach;ghostRay.TMin=.012f;ghostRay.TMax=reach-.012f;
         RaytracingAccelerationStructure ghostScene=ResourceDescriptorHeap[TLAS];
         RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH|RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> ghostQuery;
-        ghostQuery.TraceRayInline(ghostScene,RAY_FLAG_NONE,OASIS_RAY_GHOST_PROXY,ghostRay);
+        RayDesc localTrace=ghostRay;localTrace.Origin-=traceBase.xyz;
+        ghostQuery.TraceRayInline(ghostScene,RAY_FLAG_NONE,OASIS_RAY_GHOST_PROXY,localTrace);
         while(ghostQuery.Proceed()){}
         return ghostQuery.CommittedStatus()==COMMITTED_TRIANGLE_HIT?.22f:1.f;
     }
@@ -729,7 +730,8 @@ float Visibility(float3 p,float3 n,Light light,uint index,uint opticalSample=Opt
     }
     if(sun)OpticalCount(opticalSample,2u);
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    q.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(rayMask,useCut)|OASIS_RAY_GHOST_PROXY,ray);
+    RayDesc localTrace=ray;localTrace.Origin-=traceBase.xyz;
+    q.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(rayMask,useCut)|OASIS_RAY_GHOST_PROXY,localTrace);
     float transmission=1.f;
     while(q.Proceed()){
         if(q.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;
@@ -773,7 +775,8 @@ float MicroVisibility(float3 p,float3 geometricNormal,Light source,float3 l,floa
     RaytracingAccelerationStructure scene=ResourceDescriptorHeap[TLAS];
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH|RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
     OpticalCount(sampleIndex,39u);
-    q.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(3u,useCut)|OASIS_RAY_GHOST_PROXY,ray);
+    RayDesc localTrace=ray;localTrace.Origin-=traceBase.xyz;
+    q.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(3u,useCut)|OASIS_RAY_GHOST_PROXY,localTrace);
     float transmission=1.f;
     while(q.Proceed()){
         if(q.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;

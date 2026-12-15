@@ -43,7 +43,9 @@ namespace OASIS {
         return {result.resultDataMaxSizeInBytes,result.scratchDataSizeInBytes,result.scratchDataSizeInBytes};
     }
     Graphics::Impl::PtlasDispatch Graphics::Impl::PreparePtlasDispatch(Frame& f,uint32_t writes,uint32_t updates){
-        if(!writes&&!updates)return {};
+        const auto& origin=f.constants->traceBase;
+        const bool rebase=std::memcmp(&origin,&f.ptlasBase,sizeof(origin))!=0;
+        if(!writes&&!updates&&!rebase)return {};
         if(uint64_t(writes)+updates>f.ptlasCapacity)Fail("PTLAS operation capacity");
         struct Upload {uint32_t count{},pad{};NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_OP ops[3]{};};
         Upload upload{};
@@ -62,7 +64,7 @@ namespace OASIS {
         // The same cohort that grants the slot lease owns B. Map changes
         // already dirty every slot whose owner changed. No new writes are
         // needed for other slots sharing that same spatial cohort.
-        if(writes&&(!f.tlasBuilt||f.rayMapCommitPending||f.ptlasOrigins.empty())){
+        if(rebase||(writes&&(!f.tlasBuilt||f.rayMapCommitPending||f.ptlasOrigins.empty()))){
             std::vector<XMFLOAT4> centers((f.ptlasCapacity+255u)/256u);
             for(const auto& segment:f.rayMapSegments){
                 if(segment.owner[0]!=1||!segment.count)continue;
@@ -73,8 +75,8 @@ namespace OASIS {
             std::vector<PtlasShift> changes;
             for(uint32_t j=0;j<centers.size();++j){
                 const auto& b=centers[j];
-                if(f.tlasBuilt&&j<f.ptlasOrigins.size()&&std::memcmp(&b,&f.ptlasOrigins[j],sizeof(b))==0)continue;
-                changes.push_back({j,{b.x,b.y,b.z}});
+                if(!rebase&&f.tlasBuilt&&j<f.ptlasOrigins.size()&&std::memcmp(&b,&f.ptlasOrigins[j],sizeof(b))==0)continue;
+                changes.push_back({j,{b.x-origin.x,b.y-origin.y,b.z-origin.z}});
             }
             if(!changes.empty()){
                 void* mapped{};D3D12_RANGE empty{};
