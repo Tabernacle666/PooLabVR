@@ -7,6 +7,7 @@
 #include <limits>
 #include <optional>
 #include <map>
+#include <memory>
 #include <cstdio>
 
 namespace OASIS {

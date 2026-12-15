@@ -11,6 +11,7 @@
 #include <vector>
 
 namespace OASIS {
+void DiagnosticLine(const char*) noexcept;
 
 // Local test site owned by PermanentTerrain. WorldRegistry remains the only
 // route registry and Graphics owns all GPU mesh allocations. The published
@@ -66,6 +67,7 @@ class NativeMudTerrain {
     std::vector<Vertex> Geometry(Key k,const std::vector<float>& h,float& radius)const{
         std::vector<Vertex> vertices;vertices.reserve(6u*Cells*Cells);
         radius=0.f;
+        std::vector<Vertex> grid;grid.reserve(Grid*Grid);
         const auto vertex=[&](int x,int z){
             const Key v{k.x*Cells+x,k.y*Cells+z};
             const float height=h[Index(x,z)];
@@ -79,8 +81,10 @@ class NativeMudTerrain {
             return Vertex{{px,height,pz},{-dx*inv,inv,-dz*inv},
                           {float((v.x*Cell+x_)/2.1),float((v.y*Cell+z_)/2.1)}};
         };
+        for(int z=0;z<Grid;++z)for(int x=0;x<Grid;++x)grid.push_back(vertex(x,z));
         for(int z=0;z<Cells;++z)for(int x=0;x<Cells;++x){
-            const auto a=vertex(x,z),b=vertex(x+1,z),c=vertex(x,z+1),d=vertex(x+1,z+1);
+            const auto& a=grid[Index(x,z)];const auto& b=grid[Index(x+1,z)];
+            const auto& c=grid[Index(x,z+1)];const auto& d=grid[Index(x+1,z+1)];
             vertices.insert(vertices.end(),{a,c,d,a,d,b});
         }
         return vertices;
