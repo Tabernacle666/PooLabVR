@@ -102,6 +102,9 @@ public:
     bool ConsumeIgnition() noexcept;
     uint32_t ConsumeRotorReversals() noexcept;
     void SetParkingPosition(XMFLOAT3 position) noexcept { parkingOverride_=position; }
+    XMFLOAT4X4 SavedRoot()const noexcept;
+    static bool ValidParking(const XMFLOAT4X4&) noexcept;
+    void RestoreParking(const XMFLOAT4X4& root) noexcept {parkedRoot_=root;modelToWorld_=root;}
     XMFLOAT3 ParkingPosition() const noexcept;
     Pose ParkingPose(double time) const noexcept;
     float DustTravel() const noexcept {return dustTravel_;}

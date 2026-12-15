@@ -2343,6 +2343,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     } forestPreparation{scene};
     const auto forestSave=profileFolder/"moteur"/"forest-deltas.bin";
     bool persistForest=betaMode&&!automated&&!mg2Review&&!sunTest&&!prismTest;
+    bool persistVehicles=persistForest;
+    const auto parkingSave=profileFolder/"moteur"/"vehicle-poses.bin";
+    // Fixed canonical records: campus Big Red, then OASIS shuttle.
+    constexpr uint32_t parkingVersion=1;
     if(betaMode){
         // Keep the continental catalogue and donor defaults; freeplay restores
         // the normal user profile before baking the actual population.
@@ -2383,6 +2387,19 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(betaMode&&!mg2Review){
         vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight,false);
         InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
+        if(persistVehicles){
+            std::error_code ec;
+            if(std::filesystem::exists(parkingSave,ec)){
+                DiskBake::Reader reader(parkingSave);
+                uint32_t version{};
+                VehicleLab::RoadPose atc{};
+                XMFLOAT4X4 ship{};
+                persistVehicles=reader.Pod(version)&&version==parkingVersion&&reader.Pod(atc)&&
+                    reader.Pod(ship)&&reader.Finish()&&ShuttlePilot::ValidParking(ship)&&vehicles->RestoreBigRed(atc);
+                if(persistVehicles)shuttle.RestoreParking(ship);
+            }else if(ec)persistVehicles=false;
+            if(!persistVehicles)DiagnosticLine("vehicle_poses=read_failed_original_preserved\r\n");
+        }
         mappings.SetVehicles(&*vehicles);
         orbit.BindBigRed(vehicles->BigRedSettings());
         contributions=vehicles->Bind(contributions);
@@ -3462,6 +3479,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(sessionTraceEnabled&&!lodTest&&!benchTest){cutTrace.Collect(graphics,true);if(!sunTest&&!prismTest){sessionTrace.CollectOptical(graphics,true);sessionTrace.CollectDepth(graphics,true);}}
     if(sessionTour)diagnostic.loopCompleted=sessionTrace.FinishLoop();
     if(routeTest)diagnostic.prismCompleted=prismBenchmark.Finish(graphics,diagnostic.prismCompleted);
+    if(persistVehicles&&vehicles){
+        const auto ship=shuttle.SavedRoot();
+        DiskBake::Writer writer(parkingSave);
+        if(!ShuttlePilot::ValidParking(ship)||!writer.Pod(parkingVersion)||!writer.Pod(vehicles->BigRedParking())||
+           !writer.Pod(ship)||!writer.Finish())DiagnosticLine("vehicle_poses=write_failed\r\n");
+    }
     if(persistForest&&scene.forestPopulation){
         DiskBake::Writer writer(forestSave);
         if(!scene.forestPopulation->Save(writer))DiagnosticLine("forest_deltas=write_failed\r\n");

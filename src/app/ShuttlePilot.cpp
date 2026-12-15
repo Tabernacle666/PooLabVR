@@ -950,6 +950,17 @@ XMFLOAT3 ShuttlePilot::HandleAngles(uint32_t hand) const noexcept {
 bool ShuttlePilot::ConsumeIgnition() noexcept {return std::exchange(ignition_,false);}
 uint32_t ShuttlePilot::ConsumeRotorReversals() noexcept {return std::exchange(rotorReversals_,0u);}
 
+XMFLOAT4X4 ShuttlePilot::SavedRoot()const noexcept {
+    if(Active()&&SeatReached())return modelToWorld_;
+    XMFLOAT4X4 root;
+    XMStoreFloat4x4(&root,ParkedRoot(0.));
+    return root;
+}
+bool ShuttlePilot::ValidParking(const XMFLOAT4X4& root) noexcept {
+    return root._14==0.f&&root._24==0.f&&root._34==0.f&&root._44==1.f&&
+        ValidShuttleRoot(XMLoadFloat4x4(&root));
+}
+
 XMMATRIX ShuttlePilot::ParkedRoot(double time) const noexcept {
     if(unifiedMode_&&parkedRoot_)return XMLoadFloat4x4(&*parkedRoot_);
     const auto p=ParkingPosition();

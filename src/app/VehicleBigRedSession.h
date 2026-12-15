@@ -374,6 +374,26 @@ public:
         previousTime_=0;
     }
     void BindSurface(Planet body,double half){road_.emplace();road_->surface={body,half};}
+    RoadPose Parking()const{
+        return {road_->origin-road_->surface.body.center,road_->right,vehicle_.yaw};
+    }
+    bool RestoreParking(const RoadPose& p){
+        if(!road_||!(std::abs(p.radial.Length()-Planet::Radius)<.01)||
+           !(std::abs(p.right.Length()-1.)<1.e-6)||!std::isfinite(p.yaw))return false;
+        const auto origin=road_->surface.body.center+p.radial;
+        const auto up=road_->surface.body.Up(origin);
+        if(!(std::abs(PlanetRoad::Dot3(p.right,up))<1.e-6))return false;
+        // Start transport in the saved frame, including at the antipode.
+        road_->up=up;
+        road_->right=p.right;
+        road_->Locate(origin);
+        vehicle_.x=vehicle_.z=0.;
+        vehicle_.yaw=p.yaw;
+        ++grassRelocation_;
+        camera_.Park(0.f,0.f,float(p.yaw));
+        Apply({},0.,0.,vehicle_.gear);
+        return true;
+    }
     void Relocate(float x,float z) {
         if(road_){
             const auto body=road_->surface.body;

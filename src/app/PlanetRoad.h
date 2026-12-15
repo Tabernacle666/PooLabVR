@@ -5,6 +5,10 @@
 namespace OASIS::VehicleLab {
 // Transport the native tyre model's two metre axes over the same surface
 // used by the pedestrian. No longitude, map edge or pole special case.
+struct RoadPose {
+    WorldPoint radial,right;
+    double yaw;
+};
 struct PlanetRoad {
     PlanetSurface surface;
     WorldPoint origin{},right{1,0,0},up{0,1,0},forward{0,0,1};

@@ -43,6 +43,8 @@ inline std::optional<XMFLOAT3> BetaFacadeSite(const BuildingCampus& campus,const
 class BetaVehicleManager {
     struct Slot {
         virtual ~Slot()=default;
+        virtual VehicleLab::RoadPose Parking()const=0;
+        virtual bool RestoreParking(const VehicleLab::RoadPose&)=0;
         virtual XMFLOAT3 SeatPosition()const=0;
         virtual std::array<VehicleLab::GrassWheel,3> GrassWheels()const=0;
         virtual bool Mounted()const=0;
@@ -106,6 +108,14 @@ class BetaVehicleManager {
             if(localMorph){scene.nodes.emplace_back();scene.nodeOrder.push_back(morphNode);}
             parts_=std::move(source_.objects);motions_=std::move(source_.meshes.motions);
             source_.meshes={};source_.textures={};source_.materials={};source_.samplers={};
+        }
+        VehicleLab::RoadPose Parking()const override{
+            if constexpr(requires{session_.Parking();})return session_.Parking();
+            return {};
+        }
+        bool RestoreParking(const VehicleLab::RoadPose& p)override{
+            if constexpr(requires{session_.RestoreParking(p);})return session_.RestoreParking(p);
+            return false;
         }
         XMFLOAT3 SeatPosition()const override{return session_.SeatPosition();}
         std::array<VehicleLab::GrassWheel,3> GrassWheels()const override{return session_.GrassWheels();}
@@ -222,6 +232,12 @@ public:
         poses_=scene.nodes;weights_=scene.weights;
         for(const auto& slot:slots_)slot->Publish(poses_);
         scene.liveNodePoses=&poses_;scene.liveMorphWeights=&weights_;
+    }
+    VehicleLab::RoadPose BigRedParking()const{return slots_.front()->Parking();}
+    bool RestoreBigRed(const VehicleLab::RoadPose& p){
+        if(!slots_.front()->RestoreParking(p))return false;
+        slots_.front()->Publish(poses_);
+        return true;
     }
     XMFLOAT3 BigRedSpawnSite()const{return bigRedSpawn_;}
     // Actual separate wheel footprints: front and two rear ATC; front and rear moto.
