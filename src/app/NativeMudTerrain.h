@@ -29,7 +29,11 @@ class NativeMudTerrain {
     Matter::SoilMobility mobility_{patch_,Recipe};
     float x_,z_,y_;
     VehicleLab::AtcSoilDrive drive_;
-    uint32_t flatMesh_{Invalid},mudMaterial_{Invalid},clodMesh_{Invalid};
+    // Four flat variants share the same topology and atlas as mutated pages.
+    // Atlas order: exposed earth, rooted grass, rooted moss, firm surround.
+    std::array<uint32_t,4> flatMeshes_{Invalid,Invalid,Invalid,Invalid};
+    uint32_t mudMaterial_{Invalid},stripMaterial_{Invalid},firmMaterial_{Invalid},clodMesh_{Invalid};
+    std::array<uint32_t,2> organicClodMaterials_{Invalid,Invalid};
     struct ClodRoute {uint64_t route;WorldObject object;};
     std::map<uint64_t,ClodRoute> clodRoutes_;
     struct Page {
@@ -83,6 +87,8 @@ class NativeMudTerrain {
         for(const auto& p:mobility_.Parcels()){
             alive.insert(p.id);
             WorldObject o{};o.mesh=clodMesh_;o.material=mudMaterial_;o.boundRadius=1.f;
+            if(p.history.grassFraction+p.history.mossFraction>.5)
+                o.material=organicClodMaterials_[p.history.mossFraction>p.history.grassFraction?1:0];
             o.current.p={float(x_+p.p.x),float(y_+p.height),float(z_+p.p.y)};
             // The visual radius follows the parcel volume.
             const float radius=float(p.Radius());
@@ -103,6 +109,66 @@ class NativeMudTerrain {
         for(size_t i=0;i<ids.size();++i)clodRoutes_.emplace(addedKeys[i],ClodRoute{ids[i],added[i]});
     }
 
+    bool IsFlat(uint32_t mesh)const{
+        return std::find(flatMeshes_.begin(),flatMeshes_.end(),mesh)!=flatMeshes_.end();
+    }
+    unsigned SurfaceKind(Key key)const{
+        const auto column=patch_.Read(key);
+        if(!patch_.ContainsEditedOrInitial(key)&&column.thicknessM<=0.)return 3;
+        if(column.thicknessM<=0.)return 3;
+        return unsigned(patch_.VisibleCover(key));
+    }
+    static XMFLOAT2 AtlasUv(unsigned kind,float x,float z){
+        // Keep a gutter between swatches at all normal viewing distances.
+        return {float(kind%2)*.5f+.0625f+.375f*x,
+                float(kind/2)*.5f+.0625f+.375f*z};
+    }
+    void InstallSurfaceMaterial(SceneData& scene,uint32_t firm){
+        firmMaterial_=firm;
+        // Small test atlas, no new polygons: per-cell UVs expose earth when
+        // the same physical root mat is severed or covered by loose soil.
+        // This is a functional material discriminator, not final vegetation art.
+        constexpr unsigned tile=64,side=2*tile;
+        const std::array<XMFLOAT3,4> colours{{{.145f,.085f,.045f},{.085f,.19f,.045f},
+            {.15f,.24f,.065f},{scene.materials[firm].colorRoughness.x,scene.materials[firm].colorRoughness.y,
+                               scene.materials[firm].colorRoughness.z}}};
+        TextureData texture{};texture.width=texture.height=side;texture.format=DXGI_FORMAT_R8G8B8A8_UNORM;
+        std::vector<std::array<uint8_t,4>> pixels(side*side);
+        for(unsigned y=0;y<side;++y)for(unsigned x=0;x<side;++x){
+            const unsigned kind=x/tile+2*(y/tile);
+            const unsigned lx=x%tile,ly=y%tile;
+            uint32_t h=lx*0x9e3779b9u+ly*0x85ebca6bu+kind*0xc2b2ae35u;
+            h^=h>>16;h*=0x7feb352du;h^=h>>15;h*=0x846ca68bu;h^=h>>16;
+            const float noise=float(h&255u)/255.f;
+            const float broad=.88f+.20f*std::sin(float(lx)*.31f+float(ly)*.23f);
+            const float variation=broad*(.85f+.30f*noise);
+            const auto color=colours[kind];
+            const auto channel=[&](float v){return uint8_t(std::lround(255.f*std::clamp(v*variation,0.f,1.f)));};
+            pixels[y*side+x]={channel(color.x),channel(color.y),channel(color.z),255};
+        }
+        // Mips stop at one texel per material, preserving the test palette.
+        for(unsigned dim=side;dim>=2;dim/=2){
+            texture.offsets.push_back(texture.bytes.size());++texture.mips;
+            for(const auto px:pixels)for(auto ch:px)texture.bytes.push_back(std::byte(ch));
+            if(dim==2)break;
+            std::vector<std::array<uint8_t,4>> next((dim/2)*(dim/2));
+            for(unsigned y=0;y<dim/2;++y)for(unsigned x=0;x<dim/2;++x)for(unsigned k=0;k<4;++k){
+                const unsigned i=(2*y)*dim+2*x;
+                next[y*(dim/2)+x][k]=uint8_t((unsigned(pixels[i][k])+pixels[i+1][k]+pixels[i+dim][k]+pixels[i+dim+1][k]+2)/4);
+            }
+            pixels=std::move(next);
+        }
+        AssetMaterial material{};material.colorRoughness={1.f,1.f,1.f,.74f};
+        material.albedo=uint32_t(scene.textures.size());scene.textures.push_back(std::move(texture));
+        material.samplers[0]=uint32_t(scene.samplers.size());scene.samplers.push_back({9987,9729,33071,33071});
+        stripMaterial_=uint32_t(scene.materials.size());scene.materials.push_back(material);
+        scene.materialNames.emplace_back("CAPACITES layered surface test atlas");
+        for(unsigned i=0;i<2;++i){
+            AssetMaterial clod{};const auto col=colours[i+1];clod.colorRoughness={col.x*.65f,col.y*.65f,col.z*.65f,.82f};
+            organicClodMaterials_[i]=uint32_t(scene.materials.size());scene.materials.push_back(clod);
+            scene.materialNames.emplace_back(i==0?"CAPACITES detached grass mat":"CAPACITES detached moss mat");
+        }
+    }
     bool Core(Key k)const{return k.x>=0&&k.y>=0&&k.x<xPages_&&k.y<zPages_;}
     static size_t Index(int x,int z){return size_t(z)*Grid+size_t(x);}
     Key PageAt(double x,double z)const{
@@ -143,8 +209,11 @@ class NativeMudTerrain {
         };
         for(int z=0;z<Grid;++z)for(int x=0;x<Grid;++x)grid.push_back(vertex(x,z));
         for(int z=0;z<Cells;++z)for(int x=0;x<Cells;++x){
-            const auto& a=grid[Index(x,z)];const auto& b=grid[Index(x+1,z)];
-            const auto& c=grid[Index(x,z+1)];const auto& d=grid[Index(x+1,z+1)];
+            auto a=grid[Index(x,z)],b=grid[Index(x+1,z)];
+            auto c=grid[Index(x,z+1)],d=grid[Index(x+1,z+1)];
+            const unsigned kind=SurfaceKind({k.x*Cells+x,k.y*Cells+z});
+            const auto uv=[&](int i,int j){return AtlasUv(kind,float(i)/Cells,float(j)/Cells);};
+            a.uv=uv(x,z);b.uv=uv(x+1,z);c.uv=uv(x,z+1);d.uv=uv(x+1,z+1);
             vertices.insert(vertices.end(),{a,c,d,a,d,b});
         }
         return vertices;
@@ -153,11 +222,11 @@ public:
     // Explicit test coverage plus one ordinary-ground page around its edges.
     // This is not the size of the material map, which has no such boundary.
     static constexpr uint32_t GeometryPages=(ShortPages+2*Halo)*(LongPages+2*Halo);
-    NativeMudTerrain(float centerX,float centerZ,float datum,bool longX)
+    NativeMudTerrain(float centerX,float centerZ,float datum,bool longX,bool reverse=false)
         :xPages_(longX?LongPages:ShortPages),zPages_(longX?ShortPages:LongPages),
          patch_(Cell,xPages_*Cells,2.,zPages_*Cells),
          x_(centerX-float(xPages_*PageM*.5)),z_(centerZ-float(zPages_*PageM*.5)),y_(datum),
-         drive_(patch_,Recipe,x_,z_,y_){drive_.BindMobility(mobility_);}
+         drive_(patch_,Recipe,x_,z_,y_){patch_.ConfigureReceptionCover(longX,reverse);drive_.BindMobility(mobility_);}
     NativeMudTerrain(const NativeMudTerrain&)=delete;
     NativeMudTerrain& operator=(const NativeMudTerrain&)=delete;
     BuildingFootprint Bounds()const{
@@ -185,23 +254,29 @@ public:
         mud.colorRoughness={.145f,.085f,.045f,.48f};
         mudMaterial_=uint32_t(scene.materials.size());
         scene.materials.push_back(mud);scene.materialNames.emplace_back("CAPACITES wet earth");
+        InstallSurfaceMaterial(scene,firmMaterial);
         auto& m=scene.meshes;
-        MeshRange range{};range.firstVertex=uint32_t(m.vertices.size());
-        range.firstIndex=uint32_t(m.indices.size());range.firstMeshlet=uint32_t(m.meshlets.size());
-        const auto i=range.firstVertex;const float side=float(PageM),uv=side/2.1f;
-        m.vertices.insert(m.vertices.end(),{Vertex{{0,0,0},{0,1,0},{0,0}},
-            Vertex{{0,0,side},{0,1,0},{0,uv}},Vertex{{side,0,side},{0,1,0},{uv,uv}},
-            Vertex{{side,0,0},{0,1,0},{uv,0}}});
-        m.indices.insert(m.indices.end(),{i,i+1,i+2,i,i+2,i+3});
-        FinishRange(m,range);
-        flatMesh_=uint32_t(m.ranges.size());m.ranges.push_back(range);
-        m.deformations.emplace_back();m.motions.emplace_back();m.skin.resize(m.vertices.size());
+        const float side=float(PageM);
+        for(unsigned kind=0;kind<flatMeshes_.size();++kind){
+            MeshRange range{};range.firstVertex=uint32_t(m.vertices.size());range.firstIndex=uint32_t(m.indices.size());
+            range.firstMeshlet=uint32_t(m.meshlets.size());
+            const auto i=range.firstVertex;
+            const auto uv=[&](float x,float z){return kind==3?XMFLOAT2{x*side/2.1f,z*side/2.1f}:AtlasUv(kind,x,z);};
+            m.vertices.insert(m.vertices.end(),{Vertex{{0,0,0},{0,1,0},uv(0,0)},
+                Vertex{{0,0,side},{0,1,0},uv(0,1)},Vertex{{side,0,side},{0,1,0},uv(1,1)},
+                Vertex{{side,0,0},{0,1,0},uv(1,0)}});
+            m.indices.insert(m.indices.end(),{i,i+1,i+2,i,i+2,i+3});
+            FinishRange(m,range);flatMeshes_[kind]=uint32_t(m.ranges.size());m.ranges.push_back(range);
+            m.deformations.emplace_back();m.motions.emplace_back();
+        }
+        m.skin.resize(m.vertices.size());
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
         std::vector<WorldObject> objects;objects.reserve(GeometryPages);
         std::vector<Key> keys;keys.reserve(GeometryPages);
         for(int z=-Halo;z<zPages_+Halo;++z)for(int x=-Halo;x<xPages_+Halo;++x){
             const Key key{x,z};
-            WorldObject o{};o.mesh=flatMesh_;o.material=Core(key)?mudMaterial_:firmMaterial;
+            const unsigned kind=SurfaceKind({key.x*Cells+Cells/2,key.y*Cells+Cells/2});
+            WorldObject o{};o.mesh=flatMeshes_[kind];o.material=Core(key)?stripMaterial_:firmMaterial_;
             o.current.p={x_+float(x*PageM),y_,z_+float(z*PageM)};o.previous=o.current;
             o.boundRadius=float(PageM*std::sqrt(2.));o.tileLayer=TerrainTileLayer;
             objects.push_back(o);keys.push_back(key);
@@ -210,7 +285,7 @@ public:
         const auto ids=world.CreateBatch(objects);
         for(size_t i=0;i<ids.size();++i)pages_.emplace(keys[i],Page{ids[i],objects[i],{}});
         char line[220];std::snprintf(line,sizeof(line),
-            "capacites_mud size_m=10x100 origin=%.3f,%.3f,%.3f pages=%u matter_columns=%zu\r\n",
+            "capacites_mud size_m=10x100 cover=GGMBBMBBGG origin=%.3f,%.3f,%.3f pages=%u matter_columns=%zu\r\n",
             x_,y_,z_,GeometryPages,patch_.Edits().size());DiagnosticLine(line);
     }
 
@@ -236,8 +311,8 @@ public:
             for(const auto& p:pending_){
                 const auto& page=pages_.at(p.key);
                 auto o=page.object;
-                if(o.mesh!=flatMesh_)retired.push_back(o.mesh);
-                o.mesh=p.mesh;o.boundRadius=p.radius;
+                if(!IsFlat(o.mesh))retired.push_back(o.mesh);
+                o.mesh=p.mesh;o.boundRadius=p.radius;o.material=stripMaterial_;
                 changes.push_back({page.route,o});
             }
             world.ApplyBatch(changes,{},{});

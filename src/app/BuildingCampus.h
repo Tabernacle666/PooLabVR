@@ -151,7 +151,10 @@ public:
         const bool longX=std::abs(outward.x)>std::abs(outward.z);
         const float halfX=longX?54.f:9.f,halfZ=longX?9.f:54.f;
         const float distance=30.f+halfX*std::abs(outward.x)+halfZ*std::abs(outward.z);
-        terrain_.PrepareMud(MasterFacadePoint(distance,false),longX);
+        // Section zero is at the near end, regardless of the facade's
+        // cardinal orientation. The creator reads the strip in travel order.
+        const bool reverse=longX?outward.x<0.f:outward.z<0.f;
+        terrain_.PrepareMud(MasterFacadePoint(distance,false),longX,reverse);
     }
     NativeMudTerrain* MudExperiment()const noexcept{return terrain_.Mud();}
     bool AllowsTree(XMFLOAT3 root,float radius)const noexcept{
