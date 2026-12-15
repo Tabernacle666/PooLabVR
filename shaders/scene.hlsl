@@ -1023,8 +1023,6 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         core.reflection=0.f;return core;
     }
     // Hydro map is immutable and shared by both eyes; no camera-relative biome.
-    const bool receptionSoil=s.extra.w==18u;
-    if(receptionSoil)s.extra.w=14u;
     const bool hydro=s.extra.w==17u;
     float2 hydroSample=0.f;
     if(hydro){
@@ -1180,20 +1178,6 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     {float4 color=SampleMaterial(s.albedo,s,0,surfaceUV,i.uv1);base*=color.rgb;alpha*=color.a;}
 #endif
     base=ApplyForestTint(AuthorColor(s,base),i.forestTint);
-    if(receptionSoil){
-        const float3 axis=abs(n);
-        const float2 grid=axis.y>=axis.x&&axis.y>=axis.z?i.world.xz:
-                          axis.x>=axis.z?i.world.yz:i.world.xy;
-        const float2 d=abs(grid-1000.f*round(grid/1000.f));
-        const float edge=min(d.x,d.y);
-        const float width=max(max(worldDerivatives.x,worldDerivatives.y),.02f);
-        const float road=1.f-smoothstep(5.f-width,5.f+width,edge);
-        const float3 grass=base*float3(.55f,1.08f,.42f);
-        const float grit=.035f*frac(sin(dot(floor(grid*5.f),float2(12.9898f,78.233f)))*43758.5453f);
-        const float3 asphalt=float3(.055f,.06f,.063f)+grit;
-        base=lerp(grass,asphalt,road);
-        roughness=lerp(roughness,.94f,road);
-    }
     if(s.extra.y==1u){
         // POM modifies material appearance, not the depth silhouette.
         // Ordinary foliage and other cutouts reuse the existing albedo sample.

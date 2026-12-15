@@ -2545,7 +2545,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             Fail("Empty benchmark must have zero scene geometry and routes");
         char line[384];std::snprintf(line,sizeof(line),"planet_composition=%s world_routes=%llu meshes=%llu terrain=%u roads=%u buildings=%u lamps=%u trees=%u grass=%u sky=1\r\n",
             ReceptionCompositionName(),(unsigned long long)world.Count(),(unsigned long long)scene.meshes.ranges.size(),
-            unsigned(ReceptionHasSurface()),unsigned(ReceptionHasSurface()),
+            unsigned(ReceptionHasSurface()),0u,
             unsigned(ReceptionHasOffices()),unsigned(ReceptionHasLamps()),unsigned(ReceptionHasTrees()),unsigned(ReceptionHasGrass()));
         DiagnosticLine(line);
     }
@@ -4024,8 +4024,6 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             // before the permanent ground is installed.
             if(betaMode&&ReceptionHasSurface()){
                 InstallForestGroundMaterial(*campusScene);
-                if(FirstPlanetReception)for(size_t i=0;i<campusScene->materialNames.size();++i)
-                    if(campusScene->materialNames[i]=="Island soil")campusScene->materials[i].unlit=18u;
             }
             if(betaMode&&!mg2Review&&worktop&&mg2Catalog){
                 try{mg2Catalog->InstallOfficePc(*campusScene,*worktop,std::filesystem::path(AssetPath(L"office1994")));}
