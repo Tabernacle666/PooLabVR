@@ -90,7 +90,7 @@ class NativeMudTerrain {
         clodVisuals_.clear();
         clodVisuals_.reserve(mobility_.Parcels().size());
         for(const auto& p:mobility_.Parcels()){
-            RenderObject o{};o.mesh=clodMesh_;o.material=p.history.forgivingMudFraction>=.5?forgivingClodMaterial_:mudMaterial_;o.boundRadius=1.f;
+            RenderObject o{};o.mesh=clodMesh_;o.material=p.history.forgivingMudFraction>=.5?forgivingClodMaterial_:mudMaterial_;
             // The same mesh is instanced through the transient contribution
             // path, as are vehicle parts. Keep large cohesive clods ray-visible;
             // granular spray is raster geometry, not PTLAS topology.
