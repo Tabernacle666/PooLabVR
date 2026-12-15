@@ -2014,19 +2014,16 @@ struct PrismBenchmark {
 
 // One process, one fixed stereo camera, DXR ON versus DXR OFF. GPU samples
 // are assigned by their producing frame, not by readback arrival time.
-// Startup and measurement are separate phases. A loading stall must not
-// spend the warmup clock. Use only completed, tracked images; never require
-// the target FPS or suppress a hitch after measurement has started.
+// Begin a finite stationary warmup on the first submitted image after
+// bootstrap. Open on a submitted image, never on an in-flight loading stall.
+// Streaming status, tracking flags, and frame pacing cannot reset this clock.
 struct BenchmarkStartup {
-    int64_t since{},lastSubmit{};
+    int64_t since{};
     bool ready{};
-    static constexpr double StallSeconds=1.;
-    bool Observe(int64_t now,bool submitted,bool resident,double warmup){
+    bool Observe(int64_t now,bool submitted,double warmup){
         if(ready)return true;
-        if(!resident){since=lastSubmit=0;return false;}
         if(!submitted)return false;
-        if(!lastSubmit||QpcSeconds(now-lastSubmit)>=StallSeconds)since=now;
-        lastSubmit=now;
+        if(!since)since=now;
         ready=QpcSeconds(now-since)>=warmup;
         return ready;
     }
@@ -2085,8 +2082,10 @@ struct SunBenchmark {
         const double warmup=index==0?6.:2.;
         if(!measureStart){
             if(QpcSeconds(now-phaseStart)>60.)Fail("Sun benchmark warmup timeout or MG2 not resident");
-            if(!startup.Observe(now,frame.ready&&frame.tracked&&frame.submitted&&!frame.captureOnly,
-                !applied.dxrForestBuildPending&&frame.forestPages&&!frame.forestRequestFailed,warmup))return false;
+            if(!startup.Observe(now,frame.submitted,warmup))return false;
+            // SUN is an explicit fixed-geometry A/B diagnostic; keep its
+            // original residency check and existing finite failure timeout.
+            if(!frame.submitted||applied.dxrForestBuildPending||!frame.forestPages)return false;
             if(applied.applied.solarVisibility!=Cases[index].sun||
                applied.applied.reflections!=Cases[index].reflections||
                applied.applied.antialiasing!=SceneAntialiasing::Native||
@@ -2792,7 +2791,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(!building||diagnosticLogPath.empty())Fail("Planet benchmark requires VR and journal");
         const auto p=building->ReceptionSpawn();
         planetRouteStart=building->Territory().Body().Surface({p.x,p.y,p.z});
-        char line[256];std::snprintf(line,sizeof(line),"planet_benchmark version=3 radius_km=%.0f tree=%s warmup_s=12 warmup_after_bootstrap=1 warmup_reset_on_stall_s=1 leg_m=2000 speeds_kmh=50,200,800 vehicle=none camera=locked_forward start_x=%.3f start_z=%.3f\r\n",PlanetBenchmarkKm,ReceptionTreeName(),double(p.x),double(p.z));
+        char line[256];std::snprintf(line,sizeof(line),"planet_benchmark version=4 radius_km=%.0f tree=%s warmup_s=12 warmup_after_bootstrap=1 warmup_fixed=1 leg_m=2000 speeds_kmh=50,200,800 vehicle=none camera=locked_forward start_x=%.3f start_z=%.3f\r\n",PlanetBenchmarkKm,ReceptionTreeName(),double(p.x),double(p.z));
         DiagnosticLine(line);
     }
     while(!xr.ExitRequested()){
@@ -3461,10 +3460,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         // The regular benchmark clocks and all measured phase transitions
         // remain unmodified once this one-way gate opens.
         if((benchTest||routeTest||planetBenchmark||sessionTour)&&!benchmarkStartup.ready&&!exitInitiated){
-            const bool resident=(!betaMode||betaBootstrapCompleted>=BetaBootstrapFrames)&&
-                !graphics.GetRenderingState().dxrForestBuildPending&&!frame.forestRequestFailed;
-            if(benchmarkStartup.Observe(QpcCounter(),frame.ready&&frame.tracked&&frame.submitted&&!frame.captureOnly,
-                resident,planetBenchmark?12.:6.))
+            const bool submitted=frame.submitted&&!frame.captureOnly&&
+                (!betaMode||betaBootstrapCompleted>=BetaBootstrapFrames);
+            if(benchmarkStartup.Observe(QpcCounter(),submitted,planetBenchmark?12.:6.))
                 DiagnosticLine("benchmark_startup_ready\r\n");
         }
         if(frame.submitted&&sessionTour&&benchmarkStartup.ready)mappings.StartSessionTour();
