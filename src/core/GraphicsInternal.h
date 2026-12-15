@@ -1104,8 +1104,8 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         DescriptorHandle rayUAV,rayMapSRV,rayMapUAV,blasAddressesSRV,opaqueOrderSRV,residentWorkSRV;
         ComPtr<ID3D12Resource> blasAddresses,rayDescriptors,rayInstanceMap;
         ComPtr<ID3D12Resource> ptlasWriteArgs,ptlasCenters;
-        std::vector<XMFLOAT4> ptlasOrigins,roadCenters;
-        bool roadCentersChanged{};
+        std::vector<XMFLOAT4> ptlasOrigins,movingCenters;
+        bool movingCentersChanged{};
         XMFLOAT4 ptlasBase{};
         DescriptorHandle ptlasWriteUAV,ptlasCentersSRV;
         uint32_t ptlasCapacity{},rayInstanceCapacity{};
@@ -1239,7 +1239,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     void EnableClusterPreview();
     bool clusterPreview{};
     uint64_t HashMemory(const void* data,size_t size,uint64_t hash=1469598103934665603ull);
-    GpuInstance ConvertObject(const RenderObject& o,float alpha)const;
+    GpuInstance ConvertObject(const RenderObject& o,float alpha,const WorldPoint* origin=nullptr)const;
     const GpuInstance& CpuInstance(const Frame& f,uint32_t index)const;
     GpuCacheKey StaticBlasKey(uint32_t mesh) ;
     // Scene-local arrays outlive all dependent native BLAS and resident CLAS.

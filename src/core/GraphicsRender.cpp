@@ -473,10 +473,7 @@ float Halton(uint32_t index,uint32_t base){
                    ((object.flags&OASIS_INSTANCE_FOREST_INSECTS)==0u||!betaSky||drawForestInsects))
                 {
                     auto center=object.positionRadius;
-                    if(object.flags&(OASIS_INSTANCE_HULL_LOCAL|OASIS_INSTANCE_ROAD_LOCAL)){
-                        const auto origin=(object.flags&OASIS_INSTANCE_ROAD_LOCAL)?visualFrame.roadOrigin:visualFrame.shuttleOrigin;
-                        center.x+=origin.x;center.y+=origin.y;center.z+=origin.z;
-                    }
+                    center.x+=object.positionLow.x;center.y+=object.positionLow.y;center.z+=object.positionLow.z;
                     alpha(staticCount+i,object.mesh,center);
                 }
                 if(!sphereProxy&&!(object.flags&128u)&&!hasReflections&&object.material<surfaceData.size())

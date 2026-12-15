@@ -64,12 +64,12 @@ namespace OASIS {
         // The same cohort that grants the slot lease owns B. Map changes
         // already dirty every slot whose owner changed. No new writes are
         // needed for other slots sharing that same spatial cohort.
-        if(rebase||(writes&&(!f.tlasBuilt||f.rayMapCommitPending||f.roadCentersChanged||f.ptlasOrigins.empty()))){
+        if(rebase||(writes&&(!f.tlasBuilt||f.rayMapCommitPending||f.movingCentersChanged||f.ptlasOrigins.empty()))){
             std::vector<XMFLOAT4> centers((f.ptlasCapacity+255u)/256u);
             for(const auto& segment:f.rayMapSegments){
                 if(!segment.count)continue;
                 if(segment.owner[0]==3u){
-                    std::copy(f.roadCenters.begin(),f.roadCenters.end(),centers.begin()+segment.compactFirst/256u);
+                    std::copy(f.movingCenters.begin(),f.movingCenters.end(),centers.begin()+segment.compactFirst/256u);
                     continue;
                 }
                 if(segment.owner[0]!=1)continue;
@@ -256,7 +256,7 @@ namespace OASIS {
             else ranges.push_back({slot,1u});
         };
         uint32_t firstStatic=0,firstMoving=0;
-        f.roadCentersChanged=false;
+        f.movingCentersChanged=false;
         if(worldCount){
             if(partitionedTlas){
                 if(staticCount){
@@ -267,22 +267,25 @@ namespace OASIS {
                     firstMoving=ReserveRaySlots({3,0,0,0},f.snapshotCount);
                     addSegment(firstMoving,f.snapshotCount,staticCount,{3,0,0,0});
                     // Moving leases are aligned to whole hardware partitions.
-                    // Keep a stable local frame across small chassis movements.
-                    // A change of basis dirties all occupants, including other
-                    // objects sharing the first or last partition of the rig.
+                    // Keep a stable spatial basis for explicitly anchored poses.
+                    // Rebase all occupants of a changed hardware partition.
                     const auto axis=[](float v){
                         constexpr double side=16.*TerritorialTileMeters;
                         return float(std::floor(double(v)/side)*side);
                     };
-                    const auto p=visualFrame.roadOrigin;
-                    const XMFLOAT4 anchor{axis(p.x),axis(p.y),axis(p.z),1.f};
-                    f.roadCenters.assign((f.snapshotCount+255u)/256u,XMFLOAT4{});
-                    for(uint32_t j=0;j<f.snapshotCount;++j)
-                        if(f.objects[j].flags&OASIS_INSTANCE_ROAD_LOCAL)f.roadCenters[j/256u]=anchor;
-                    for(uint32_t j=0;j<f.roadCenters.size();++j){
+                    f.movingCenters.assign((f.snapshotCount+255u)/256u,XMFLOAT4{});
+                    for(uint32_t j=0;j<f.snapshotCount;++j){
+                        const auto& object=f.objects[j];
+                        if(object.positionLow.w==0.f||(object.flags&NoRayTracing))continue;
+                        auto& anchor=f.movingCenters[j/256u];
+                        if(anchor.w!=0.f)continue;
+                        const auto& p=object.positionRadius;
+                        anchor={axis(p.x),axis(p.y),axis(p.z),1.f};
+                    }
+                    for(uint32_t j=0;j<f.movingCenters.size();++j){
                         const uint32_t id=firstMoving/256u+j;
-                        if(id<f.ptlasOrigins.size()&&std::memcmp(&f.ptlasOrigins[id],&f.roadCenters[j],sizeof(XMFLOAT4))==0)continue;
-                        f.roadCentersChanged=true;
+                        if(id<f.ptlasOrigins.size()&&std::memcmp(&f.ptlasOrigins[id],&f.movingCenters[j],sizeof(XMFLOAT4))==0)continue;
+                        f.movingCentersChanged=true;
                         result.cpuDirty.push_back({firstMoving+j*256u,std::min(256u,f.snapshotCount-j*256u)});
                     }
                 }

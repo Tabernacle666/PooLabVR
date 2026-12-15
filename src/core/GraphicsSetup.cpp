@@ -1177,7 +1177,7 @@ void DiagnosticLine(const char*) noexcept;
         return result;
     }
 
-    GpuInstance Graphics::Impl::ConvertObject(const RenderObject& o,float alpha)const{
+    GpuInstance Graphics::Impl::ConvertObject(const RenderObject& o,float alpha,const WorldPoint* origin)const{
         if(o.mesh>=meshes.ranges.size()||o.material>=surfaceData.size())Fail("render asset handle");
 
 
@@ -1189,6 +1189,13 @@ void DiagnosticLine(const char*) noexcept;
         const Pose p=stationary?o.current:Blend(o.previous,o.current,alpha);
         GpuInstance out{};auto bounds=meshes.ranges[o.mesh].bounds;float expansion=(o.flags&DeformedObject)?1+std::abs(meshes.deformations[o.mesh].axisAmplitude.w):1;
         out.positionRadius={p.p.x,p.p.y,p.p.z,bounds.w*std::max({std::abs(o.scale.x),std::abs(o.scale.y),std::abs(o.scale.z)})*expansion};out.rotation={p.q.x,p.q.y,p.q.z,p.q.w};out.scale={o.scale.x,o.scale.y,o.scale.z};
+        if(origin){
+            const auto position=*origin+WorldPoint{p.p.x,p.p.y,p.p.z};
+            auto& high=out.positionRadius;
+            high.x=float(position.x);high.y=float(position.y);high.z=float(position.z);
+            const auto low=RelativeTo(position,{high.x,high.y,high.z});
+            out.positionLow={low.x,low.y,low.z,1.f};
+        }
         const uint32_t visual=o.flags&(ShuttleCrt|ShuttleSpeedDust);
         if(visual!=0u&&(visual&(visual-1u)))Fail("Instance has multiple visual payloads");
         if((o.flags&SolarWorldVisual)&&!(o.flags&NoRayTracing))Fail("Cosmos visuals require NoRayTracing");

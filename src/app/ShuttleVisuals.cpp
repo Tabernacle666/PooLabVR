@@ -414,7 +414,7 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
         XMStoreFloat4(&object.current.q,rotation);
         object.previous=object.current;
         object.flags|=SolarWorldVisual;
-        if(hullLocal)object.flags|=OASIS_INSTANCE_HULL_LOCAL;
+        if(hullLocal)scene.AttachOrigin(scene.objects.size(),{scene.shuttleOrigin.x,scene.shuttleOrigin.y,scene.shuttleOrigin.z});
         object.id=stableId==Invalid?id++:stableId;
         if(crt){
             object.flags|=ShuttleCrt|NoShadow;

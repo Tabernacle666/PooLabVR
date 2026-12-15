@@ -2,8 +2,7 @@
 
 namespace OASIS {
     void Graphics::Impl::PublishFrameObjects(Frame& f){
-        const auto p=visualFrame.roadOrigin;
-        rayScene.UpdateDynamic(sceneCache.StaticCount(),std::span<const GpuInstance>(f.objects,f.dynamicCount),{},{p.x,p.y,p.z});
+        rayScene.UpdateDynamic(sceneCache.StaticCount(),std::span<const GpuInstance>(f.objects,f.dynamicCount),{});
         if(f.snapshotCount)
             std::memcpy(f.uploadGeneration->mapped+f.objectsOffset,f.objects,size_t(f.snapshotCount)*sizeof(GpuInstance));
     }

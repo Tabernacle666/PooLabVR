@@ -110,7 +110,7 @@ static const uint RayInstanceMapSlot=3;
 
 static const uint ShuttleCrtFlag=OASIS_INSTANCE_COCKPIT_DISPLAY;
 static const uint ShuttleSpeedDustFlag=OASIS_INSTANCE_SPEED_DUST;
-struct GpuInstance {float4 positionRadius;float4 rotation;float3 scale;uint visualData;uint mesh;uint material;uint id;uint flags;};
+struct GpuInstance {float4 positionRadius;float4 rotation;float3 scale;uint visualData;uint mesh;uint material;uint id;uint flags;float4 positionLow;};
 struct Vertex {float3 position;float3 normal;float2 uv;float2 uv1;};
 struct Meshlet {uint vertexOffset;uint triangleOffset;uint vertexCount;uint triangleCount;};
 struct MeshRange {uint firstMeshlet;uint meshletCount;uint firstVertex;uint vertexCount;uint firstIndex;uint indexCount;float4 bounds;};
@@ -535,9 +535,7 @@ uint LightBvhNextLight(inout uint cursor,uint leaves,float3 center,float radius)
 static const float Pi=3.14159265358979323846;
 float3 Rotate(float3 v,float4 q){return v+2*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
 float3 World(float3 p,GpuInstance i){
-    float3 pos=i.positionRadius.xyz+Rotate(p*i.scale.xyz,i.rotation);
-    if((i.flags&OASIS_INSTANCE_HULL_LOCAL)!=0u)pos+=shuttleOrigin.xyz;
-    if((i.flags&OASIS_INSTANCE_ROAD_LOCAL)!=0u)pos+=roadOrigin.xyz;
+    precise float3 pos=i.positionRadius.xyz+(i.positionLow.xyz+Rotate(p*i.scale.xyz,i.rotation));
     return pos;
 }
 // Tree bark instances are uniformly scaled. UV0 is local metres; preserve
@@ -559,6 +557,7 @@ GpuInstance NativeSolarInstance(GpuInstance instance){
         owner+=uint(objectId>=solarObjectOffsets[i/4u][i%4u]);
     const float4 q=solarBodyRotation[owner];
     instance.positionRadius.xyz=Rotate(instance.positionRadius.xyz,q)+solarBodyShift[owner].xyz;
+    instance.positionLow.xyz=Rotate(instance.positionLow.xyz,q);
     instance.rotation=SolarQuat(q,instance.rotation);
     return instance;
 }

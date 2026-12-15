@@ -180,7 +180,7 @@ class BetaVehicleManager {
                 auto& object=render.objects[i];
                 const auto& motion=motions_.at(object.mesh);
                 if(motion.node!=Invalid&&!motion.boneCount){
-                    if(roadNodes_[motion.node])object.flags|=OASIS_INSTANCE_ROAD_LOCAL;
+                    if(roadNodes_[motion.node])render.AttachOrigin(i,{render.roadOrigin.x,render.roadOrigin.y,render.roadOrigin.z});
                     const auto world=mirror*XMLoadFloat4x4(&world_[motion.node])*mirror;
                     XMVECTOR scale,rotation,translation;
                     if(!XMMatrixDecompose(&scale,&rotation,&translation,world))Fail("vehicle part transform");

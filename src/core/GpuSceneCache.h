@@ -49,12 +49,12 @@ struct GpuResidentTileObject {
 struct GpuResidentTileGpuInstance {
     GpuInstance instance{};
     GpuFloat4 sector{};
-    // Keep the 96-byte GPU record and enabled offset stable. The first
+    // The first
     // two words carry the persistent 64-bit MG2 instance identity.
     // A zero route tag uses the ordinary resident namespace.
     uint32_t padding0{},padding1{},enabled{1},routeKeyBits{};
 };
-static_assert(sizeof(GpuResidentTileGpuInstance)==96);
+static_assert(sizeof(GpuResidentTileGpuInstance)==112);
 
 struct GpuResidentTile {
     static constexpr uint32_t Cells=1;

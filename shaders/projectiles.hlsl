@@ -86,7 +86,7 @@ void BuildProjectileBounds(uint3 thread : SV_DispatchThreadID) {
         const ProjectileRange range = ranges[object.mesh];
         if (range.indexCount != 0u) {
             const float3 center = object.positionRadius.xyz +
-                CollisionRotate(range.bounds.xyz * object.scale.xyz, object.rotation);
+                (object.positionLow.xyz+CollisionRotate(range.bounds.xyz * object.scale.xyz, object.rotation));
             const float radius = range.bounds.w * max(abs(object.scale.x),
                 max(abs(object.scale.y), abs(object.scale.z)));
             const float padding = max(1.0f, max(abs(center.x), max(abs(center.y), abs(center.z))) +
@@ -475,7 +475,7 @@ void StepProjectiles(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
                 uint mask=(object.flags&4u)?4u:(object.flags&3u)?2u:1u;
                 if((mask&instanceMask)==0||any(abs(object.scale.xyz)<1e-8))continue;
                 float4 inverseRotation=float4(-object.rotation.xyz,object.rotation.w);
-                float3 localOrigin=CollisionRotate(p.position-object.positionRadius.xyz,inverseRotation)/object.scale.xyz;
+                float3 localOrigin=CollisionRotate((p.position-object.positionRadius.xyz)-object.positionLow.xyz,inverseRotation)/object.scale.xyz;
                 float3 localDirection=CollisionRotate(direction,inverseRotation)/object.scale.xyz;
                 ProjectileRange range=ranges[object.mesh];
                 if(!SegmentBounds(localOrigin,localDirection,distance,range.bounds))continue;
