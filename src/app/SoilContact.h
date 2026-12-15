@@ -28,6 +28,8 @@ struct SoilHistory {
     // Excess pore pressure normalised by current overburden/contact stress.
     // Drainage changes effective friction, never reverses plastic damage.
     double excessPressureRatio{},drainRatePerS{},pressureTimeS{};
+    // Fractions by reference (uncompressed) volume of transported solids.
+    double grassFraction{},mossFraction{};
 };
 inline void DrainSoilHistory(SoilHistory& h,double timeS){
     if(timeS>h.pressureTimeS){
@@ -44,7 +46,8 @@ inline SoilHistory MixSoilHistory(SoilHistory a,double va,SoilHistory b,double v
     const double ratio=std::lerp(a.excessPressureRatio,b.excessPressureRatio,f);
     const double rate=ratio>0.?std::lerp(a.excessPressureRatio*a.drainRatePerS,
         b.excessPressureRatio*b.drainRatePerS,f)/ratio:std::max(a.drainRatePerS,b.drainRatePerS);
-    return {std::lerp(a.plasticTravelM,b.plasticTravelM,f),ratio,rate,time};
+    return {std::lerp(a.plasticTravelM,b.plasticTravelM,f),ratio,rate,time,
+        std::lerp(a.grassFraction,b.grassFraction,f),std::lerp(a.mossFraction,b.mossFraction,f)};
 }
 // Transient elastic displacement of a contact with this material element.
 // The caller must reset it when the element leaves the contact patch.
@@ -70,6 +73,7 @@ inline SoilBearing SolveSoilBearing(const SoilMaterial& m,const SoilHistory& soi
 struct SoilContactResult {
     Tangent2 wheelForceN{};
     double pressurePa{}, sinkageM{}, plasticSlipM{}, shearStrengthPa{};
+    bool rootedSupport{};
 };
 
 // Reduced elastoplastic contact law: Bekker-type pressure/sinkage and

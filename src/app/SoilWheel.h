@@ -58,6 +58,7 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
         // earth moves sideways under the tire until the pressure-supported
         // indentation is reached. Only previous load-set displacement
         // supports it; an eroded hole by itself is not consolidated soil.
+        if(response.rootedSupport){weightedSinkage+=response.sinkageM*load;continue;}
         const double indentation=soil.bearingSetM;
         const double remaining=std::max(0.,response.sinkageM-indentation);
         const double rate=std::sqrt(9.81*remaining);

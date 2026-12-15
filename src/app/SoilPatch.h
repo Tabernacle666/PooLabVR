@@ -1,6 +1,7 @@
 #pragma once
 #include "SoilContact.h"
 #include <compare>
+#include <array>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -15,11 +16,30 @@ struct SoilCellKey {
     std::int64_t x{}, y{};
     auto operator<=>(const SoilCellKey&) const = default;
 };
+enum class SoilCover : unsigned char { Bare, Grass, Moss };
+struct RootMatRecipe {
+    double depthM, modulusPa, normalYieldPa, cohesionPa, frictionTan, shearStiffnessPaPerM, fractureJm2;
+};
+// Illustrative wet cover properties. Independent of vehicle/controls.
+inline RootMatRecipe RootRecipe(SoilCover c){
+    if(c==SoilCover::Grass)return {.035,110000.,70000.,4000.,.50,240000.,180.};
+    if(c==SoilCover::Moss)return {.080,45000.,28000.,1800.,.40,100000.,100.};
+    return {};
+}
+inline constexpr std::array<SoilCover,10> ReceptionCover{
+    SoilCover::Grass,SoilCover::Grass,SoilCover::Moss,SoilCover::Bare,SoilCover::Bare,
+    SoilCover::Moss,SoilCover::Bare,SoilCover::Bare,SoilCover::Grass,SoilCover::Grass};
 struct SoilColumn {
     double thicknessM{};
     SoilHistory history{};
     // Normal-load settlement belongs to this column, not to transported soil.
     double bearingSetM{};
+    // The original root mat is a separate top stratum. The reference
+    // thickness includes its pore volume; compression expels pore space,
+    // not material. Loose deposits may bury it without destroying roots.
+    SoilCover cover{SoilCover::Bare};
+    double coverM{},coverCompressionM{},coverWorkJm2{},overburdenM{};
+    bool rooted{};
 };
 struct SoilTransfer {
     SoilCellKey from{}, to{};
@@ -31,20 +51,71 @@ class SoilPatch {
     double cellM_;
     std::int64_t width_,height_;
     double initialDepthM_,timeS_{};
+    bool reception_{},longX_{},reverse_{};
     std::map<SoilCellKey, SoilColumn> edited_;
     std::set<SoilCellKey> surfaceChanges_;
     double InitialDepth(SoilCellKey k) const {
         return k.x >= 0 && k.y >= 0 && k.x < width_ && k.y < height_
             ? initialDepthM_ : 0.;
     }
+    SoilColumn Initial(SoilCellKey k)const{
+        SoilColumn c{InitialDepth(k),{}};
+        if(reception_&&c.thicknessM>0.){
+            const auto count=longX_?width_:height_;
+            auto axis=longX_?k.x:k.y;
+            if(reverse_)axis=count-1-axis;
+            c.cover=ReceptionCover[std::min<std::int64_t>(9,axis*10/count)];
+            c.coverM=std::min(c.thicknessM,RootRecipe(c.cover).depthM);
+            c.rooted=c.coverM>0.;
+        }
+        return c;
+    }
+    static SoilHistory CoverHistory(SoilCover cover){
+        SoilHistory h{};h.grassFraction=cover==SoilCover::Grass?1.:0.;h.mossFraction=cover==SoilCover::Moss?1.:0.;return h;
+    }
+    static SoilColumn RemoveFrom(SoilColumn& c,double depth){
+        depth=std::clamp(depth,0.,c.thicknessM);
+        const double top=std::min(depth,c.overburdenM);
+        const double cap=std::min(c.coverM,depth-top);
+        const double bulk=depth-cap;
+        const auto history=MixSoilHistory(c.history,bulk,CoverHistory(c.cover),cap);
+        c.overburdenM-=top;
+        if(cap>0.){
+            c.coverCompressionM*=std::max(0.,1.-cap/c.coverM);
+            c.coverM-=cap;c.rooted=false;
+            if(c.coverM==0.){c.cover=SoilCover::Bare;c.coverCompressionM=c.coverWorkJm2=0.;}
+        }
+        c.thicknessM-=depth;c.bearingSetM=std::max(0.,c.bearingSetM-depth);
+        if(c.thicknessM==0.)c.history={};
+        return {depth,history};
+    }
+    static void AddTo(SoilColumn& c,SoilColumn parcel){
+        if(parcel.thicknessM<=0.)return;
+        c.history=MixSoilHistory(c.history,c.thicknessM-c.coverM,parcel.history,parcel.thicknessM);
+        if(c.coverM>0.)c.overburdenM+=parcel.thicknessM;
+        c.bearingSetM=std::max(0.,c.bearingSetM-parcel.thicknessM);
+        c.thicknessM+=parcel.thicknessM;
+    }
     SoilColumn& Edit(SoilCellKey k) {
-        auto& c=edited_.try_emplace(k, SoilColumn{InitialDepth(k), {}}).first->second;
+        auto& c=edited_.try_emplace(k, Initial(k)).first->second;
         DrainSoilHistory(c.history,timeS_);return c;
     }
 public:
     // width is the test recipe's extent, not a bound on transport or storage.
     SoilPatch(double cellM, std::int64_t width, double depthM, std::int64_t height=0)
         : cellM_(cellM), width_(width), height_(height>0?height:width), initialDepthM_(depthM) {}
+    // Configure before mutation. The 10 sections are implicit, no dense allocation.
+    void ConfigureReceptionCover(bool longX,bool reverse=false){reception_=true;longX_=longX;reverse_=reverse;}
+    SoilCover VisibleCover(SoilCellKey k)const{
+        const auto c=Read(k);return c.rooted&&c.overburdenM==0.?c.cover:SoilCover::Bare;
+    }
+    bool RootSupports(const SoilColumn& c)const{return c.rooted&&c.coverM>0.&&c.overburdenM==0.;}
+    SoilMaterial BearingMaterial(const SoilColumn& c,SoilMaterial m)const{
+        if(RootSupports(c)){
+            const auto r=RootRecipe(c.cover);m.intactBearingPa=m.remouldedBearingPa=r.modulusPa/c.coverM;m.bearingExponent=1.;
+        }
+        return m;
+    }
     double CellSize() const { return cellM_; }
     double TimeS()const{return timeS_;}
     void AdvanceTime(double dt){if(dt>0.)timeS_+=dt;}
@@ -55,11 +126,11 @@ public:
     }
     SoilColumn Read(SoilCellKey k) const {
         const auto it = edited_.find(k);
-        auto c=it==edited_.end()?SoilColumn{InitialDepth(k),{}}:it->second;
+        auto c=it==edited_.end()?Initial(k):it->second;
         DrainSoilHistory(c.history,timeS_);return c;
     }
     double SurfaceDelta(SoilCellKey k) const {
-        const auto it=edited_.find(k);return it==edited_.end()?0.:it->second.thicknessM-InitialDepth(k);
+        const auto it=edited_.find(k);return it==edited_.end()?0.:it->second.thicknessM-it->second.coverCompressionM-InitialDepth(k);
     }
     const auto& Edits() const { return edited_; }
     // History-only changes do not invalidate the geometry. Consume changes
@@ -72,6 +143,13 @@ public:
         for (const auto& [k,c] : edited_) sum += c.thicknessM - InitialDepth(k);
         return sum * cellM_ * cellM_;
     }
+    std::array<double,2> EditedOrganicVolumeDelta()const{
+        const auto components=[](const SoilColumn& c){const double bulk=c.thicknessM-c.coverM;
+            return std::array{bulk*c.history.grassFraction+(c.cover==SoilCover::Grass?c.coverM:0.),
+                bulk*c.history.mossFraction+(c.cover==SoilCover::Moss?c.coverM:0.)};};
+        std::array<double,2> result{};for(const auto& [k,c]:edited_){const auto a=components(c),b=components(Initial(k));
+            for(unsigned i=0;i<2;++i)result[i]+=(a[i]-b[i])*cellM_*cellM_;}return result;
+    }
     // Per-cell contact response; outside the recipe, deposited mud is still
     // material. A bare bedrock/firm cell is left to the ordinary contact path.
     SoilContactResult Contact(const SoilMaterial& material, SoilCellKey key,
@@ -82,6 +160,31 @@ public:
             contact = {}; return {};
         }
         auto& column = Edit(key);
+        if(RootSupports(column)){
+            const auto r=RootRecipe(column.cover);
+            const double pressure=normalN/areaM2;
+            const double target=std::min(column.coverM,pressure*column.coverM/r.modulusPa);
+            // Irreversible compression of the wet porous mat, with finite
+            // settling speed. Mass is conserved in reference-volume units.
+            const double compress=std::max(0.,target-column.coverCompressionM);
+            const double increment=std::min(compress,dt*std::sqrt(9.81*compress));
+            const Tangent2 trial{contact.elasticM.x+slipMps.x*dt,contact.elasticM.y+slipMps.y*dt};
+            const double travel=std::hypot(trial.x,trial.y);
+            const double strength=r.cohesionPa+r.frictionTan*pressure;
+            const double plastic=std::max(0.,travel-strength/r.shearStiffnessPaPerM);
+            const double normalExcess=std::max(0.,pressure-r.normalYieldPa);
+            column.coverWorkJm2+=strength*plastic+normalExcess*std::min(column.coverM,dt*std::sqrt(normalExcess/material.bulkDensityKgM3));
+            if(increment>0.){column.coverCompressionM+=increment;surfaceChanges_.insert(key);}
+            if(column.coverWorkJm2<r.fractureJm2){
+                const double f=travel>0.?(travel-plastic)/travel:0.;contact.elasticM={trial.x*f,trial.y*f};
+                const double factor=-r.shearStiffnessPaPerM*areaM2;
+                return {{contact.elasticM.x*factor,contact.elasticM.y*factor},pressure,
+                    compress,plastic,strength,true};
+            }
+            // Rupture is irreversible; the detached upper material stays
+            // in the column until the ordinary displacement law removes it.
+            column.rooted=false;contact={};surfaceChanges_.insert(key);
+        }
         auto result = StepSoilContact(material, column.history, contact,
                                       normalN, areaM2, slipMps, dt);
         column.history.pressureTimeS+=std::max(0.,dt);
@@ -93,22 +196,12 @@ public:
     SoilColumn Extract(SoilCellKey k,double depthM) {
         const auto before=Read(k);
         const double depth=std::clamp(depthM,0.,before.thicknessM);
-        if(depth>0.) {
-            auto& c=Edit(k);c.thicknessM-=depth;
-            c.bearingSetM=std::max(0.,c.bearingSetM-depth);
-            if(c.thicknessM==0.)c.history={};
-            surfaceChanges_.insert(k);
-        }
-        return {depth,before.history};
+        if(depth<=0.)return {};
+        auto& c=Edit(k);auto parcel=RemoveFrom(c,depth);surfaceChanges_.insert(k);return parcel;
     }
     void Deposit(SoilCellKey k,SoilColumn parcel) {
         if(parcel.thicknessM<=0.)return;
-        auto& c=Edit(k);
-        const double total=c.thicknessM+parcel.thicknessM;
-        DrainSoilHistory(parcel.history,timeS_);
-        c.history=MixSoilHistory(c.history,c.thicknessM,parcel.history,parcel.thicknessM);
-        c.bearingSetM=std::max(0.,c.bearingSetM-parcel.thicknessM);
-        c.thicknessM=total;surfaceChanges_.insert(k);
+        auto& c=Edit(k);DrainSoilHistory(parcel.history,timeS_);AddTo(c,parcel);surfaceChanges_.insert(k);
     }
     // A transaction samples the pre-transfer columns. Competing contacts share
     // the available volume; received soil cannot be excavated again in the
@@ -121,26 +214,26 @@ public:
         std::map<SoilCellKey, Change> changes;
         for (const auto& m : moves) {
             if (m.from == m.to || m.depthM <= 0.) continue;
-            const auto source = Read(m.from);
+            auto source = Read(m.from);
             const double depth = m.depthM * std::min(1., source.thicknessM / requested.at(m.from));
             if (depth <= 0.) continue;
             auto& from=changes[m.from];from.outgoing+=depth;
             if(m.bearing)from.bearingOutgoing+=depth;
             auto& dest=changes[m.to];
-            dest.incomingHistory=MixSoilHistory(dest.incomingHistory,dest.incoming,source.history,depth);
+            // All competing transfers receive the same composition from the
+            // complete top-first outgoing slice of the original column.
+            const auto slice=RemoveFrom(source,std::min(source.thicknessM,requested.at(m.from)));
+            dest.incomingHistory=MixSoilHistory(dest.incomingHistory,dest.incoming,slice.history,depth);
             dest.incoming+=depth;
         }
         for (const auto& [key,d] : changes) {
             auto& c = Edit(key);
-            const double remaining = std::max(0., c.thicknessM - d.outgoing);
-            const double total = remaining + d.incoming;
-            c.history=MixSoilHistory(c.history,remaining,d.incomingHistory,d.incoming);
-            // Excavation or incoming loose soil removes the load-set memory.
-            // Merely being low in an eroded rut gives no bearing credit.
-            c.bearingSetM=total>0.?std::max(0.,c.bearingSetM+d.bearingOutgoing-
+            const double before=c.thicknessM,compression=c.coverCompressionM;
+            const double bearing=c.bearingSetM;
+            RemoveFrom(c,d.outgoing);AddTo(c,{d.incoming,d.incomingHistory});
+            c.bearingSetM=c.thicknessM>0.?std::max(0.,bearing+d.bearingOutgoing-
                 (d.outgoing-d.bearingOutgoing)-d.incoming):0.;
-            if (total != c.thicknessM) surfaceChanges_.insert(key);
-            c.thicknessM = total;
+            if(before!=c.thicknessM||compression!=c.coverCompressionM||d.outgoing>0.||d.incoming>0.)surfaceChanges_.insert(key);
         }
     }
 };
