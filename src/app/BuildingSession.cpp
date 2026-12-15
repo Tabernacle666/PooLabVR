@@ -122,7 +122,10 @@ void BuildingGround::Set(std::span<const TerrainTriangle> triangles){
 
 void BuildingGround::ResetCraters(){
     if(!craters_)return;
-    for(auto& [_,tile]:tiles_)tile.craters.clear();
+    for(auto it=tiles_.begin();it!=tiles_.end();){
+        if(it->second.triangles.empty())it=tiles_.erase(it);
+        else {it->second.craters.clear();++it;}
+    }
     craters_=0;
 }
 
@@ -132,22 +135,14 @@ void BuildingGround::AddCrater(XMFLOAT3 center,float radius){
     const int left=GroundCell(center.x-radius),right=GroundCell(center.x+radius);
     const int front=GroundCell(center.z-radius),back=GroundCell(center.z+radius);
     for(int z=front;z<=back;++z)for(int x=left;x<=right;++x)
-        if(auto tile=tiles_.find(GroundKey(x,z));tile!=tiles_.end())
-            tile->second.craters.push_back({center,radius});
+        tiles_[GroundKey(x,z)].craters.push_back({center,radius});
     ++craters_;
 }
 
 std::optional<float> BuildingGround::Height(XMFLOAT3 position)const{
     const auto tile=tiles_.find(GroundKey(GroundCell(position.x),GroundCell(position.z)));
     if(tile==tiles_.end())return extensionHeight_?extensionHeight_(extensionContext_,position):std::optional<float>{};
-    std::optional<float> highest;
-    for(const auto& [a,b,c]:tile->second.triangles){
-        const auto ab=Sub(b,a),ac=Sub(c,a),ap=Sub(position,a);
-        const float area=ab.x*ac.z-ab.z*ac.x;
-        if(std::abs(area)<8.48336316e-8f)continue;
-        const float u=(ap.x*ac.z-ap.z*ac.x)/area,v=(ab.x*ap.z-ab.z*ap.x)/area;
-        if(u<-1.e-5f||v<-1.e-5f||u+v>1.00001f)continue;
-        float y=a.y+u*ab.y+v*ac.y;
+    const auto excavated=[&](float y){
         // Same axial, diagonal and corner clip planes as Cut.LocalBlocks.
         for(const auto& crater:tile->second.craters){
             const auto d=Sub({position.x,y,position.z},crater.center);
@@ -160,9 +155,21 @@ std::optional<float> BuildingGround::Height(XMFLOAT3 position)const{
             // CraterBottom shrinks the flat floor to 60% of its aperture.
             y-=r*.75f*std::clamp((1.f-edge)/.40f,0.f,1.f);
         }
+        return y;
+    };
+    std::optional<float> highest;
+    for(const auto& [a,b,c]:tile->second.triangles){
+        const auto ab=Sub(b,a),ac=Sub(c,a),ap=Sub(position,a);
+        const float area=ab.x*ac.z-ab.z*ac.x;
+        if(std::abs(area)<8.48336316e-8f)continue;
+        const float u=(ap.x*ac.z-ap.z*ac.x)/area,v=(ab.x*ap.z-ab.z*ap.x)/area;
+        if(u<-1.e-5f||v<-1.e-5f||u+v>1.00001f)continue;
+        const float y=excavated(a.y+u*ab.y+v*ac.y);
         if(!highest||y>*highest)highest=y;
     }
-    if(!highest&&extensionHeight_)return extensionHeight_(extensionContext_,position);
+    if(!highest&&extensionHeight_){
+        if(auto y=extensionHeight_(extensionContext_,position))return excavated(*y);
+    }
     return highest;
 }
 

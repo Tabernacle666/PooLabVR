@@ -566,8 +566,8 @@ public:
         walking_=nullptr;
         return head+(corrected-proposed);
     }
-    std::optional<XMFLOAT3> ReenterVrBody(XMFLOAT3 head){
-        const WorldPoint p{head.x,head.y,head.z};
+    std::optional<XMFLOAT3> ReenterVrBody(WorldPoint p){
+        const XMFLOAT3 head{float(p.x),float(p.y),float(p.z)};
         if(OnOuterSurface(p)){
             const auto& body=Territory().Body();
             float shore{};
