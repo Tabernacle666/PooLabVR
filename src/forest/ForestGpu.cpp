@@ -841,6 +841,10 @@ void GpuForest::AdvancePages(Publication& pub,WorldPoint player,const ForestRayF
     }
     PlantView view(ray.vp);
     view.Configure(source_->stock,player,reach+std::sqrt(3.)*source_->stock.step);
+    if(ray.sunPosition[3]>0.f||ray.illumination[0]>0.f){
+        const auto& s=ray.sunPosition;
+        pub.lightSpan=float(view.IncludeLight(source_->stock.body,player,{s[0],s[1],s[2]}));
+    }
     pub.requested=source_->Advance(player,remove,add,view,population_.Available(),&population_);
     if(population_.changed.empty())return;
     auto& changed=population_.changed;
@@ -954,6 +958,7 @@ void GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray,WorldPoin
     auto cb=Upload(device_,&frame,sizeof(frame));work.hitConstants=Address(cb.Get());
     work.publication.uploads.push_back(std::move(cb));
     auto rayData=ray;
+    rayData.params[1]=work.publication.lightSpan;
     const auto origin=origins.RayOrigin();
     rayData.traceOrigin[0]=origin.x;rayData.traceOrigin[1]=origin.y;rayData.traceOrigin[2]=origin.z;
     auto rayUpload=Upload(device_,&rayData,sizeof(rayData));work.rayConstants=Address(rayUpload.Get());

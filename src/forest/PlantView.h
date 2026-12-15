@@ -63,6 +63,28 @@ struct PlantView {
         limb=std::sqrt(std::max(0.,PlanetSurface::Distance2(viewer-stock.body.center)-radius*radius))+
              std::sqrt(extent*(2*radius+extent))+extent;
     }
+    // A caster lies on a segment from a visible receiver to the emitter.
+    // Sweep the stereo half-spaces toward that point, bounded by the exit
+    // from the botanical shell. No camera-distance threshold is involved.
+    double IncludeLight(const Planet& body,WorldPoint viewer,WorldPoint light){
+        const auto radial=viewer-body.center;
+        const auto dot=[](WorldPoint a,WorldPoint b){return a.x*b.x+a.y*b.y+a.z*b.z;};
+        const double distance=light.Length(),radius=Planet::Radius;
+        if(!(distance>0.)||!(envelope>0.))return 0.;
+        const double receiver=limb+envelope;
+        const double nearLight=std::max(0.,distance-receiver);
+        // Lower bound for dot(P,L) over P in the visible shell, where
+        // L = normalize(light - receiverOffset) and P is planet-relative.
+        const double numerator=dot(radial,light)-receiver*(distance+radius+envelope);
+        const double along=numerator>0.?numerator/(distance+receiver):0.;
+        const double gap=4.*radius*envelope;
+        const double span=along>0.?gap/(std::sqrt(along*along+gap)+along):2.*std::sqrt(gap);
+        const double fraction=nearLight>span?span/nearLight:1.;
+        for(auto& eye:planes)for(auto& plane:eye)
+            plane.offset+=fraction*std::max(0.,-dot(plane.normal,light)-plane.offset);
+        limb+=span;
+        return span;
+    }
     bool Includes(WorldPoint relative,double half)const{
         const auto closest=[&](double x){return std::max(0.,std::abs(x)-half);};
         return PlanetSurface::Distance2({closest(relative.x),closest(relative.y),closest(relative.z)})<=limb*limb&&

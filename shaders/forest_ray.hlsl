@@ -1,5 +1,5 @@
 // Vulkan forest_ray.frag, pinned donor 7e27b9e3.
-// Trace once per eye/pixel and write HDR colour and reverse-Z depth together.
+// Share the primary hit between HDR colour and reverse-Z depth.
 // The solar receiver variant adds the existing exclusion marker.
 #define NV_SHADER_EXTN_SLOT u7
 #define NV_SHADER_EXTN_REGISTER_SPACE space15
@@ -22,7 +22,7 @@ cbuffer ForestRayFrame:register(b0){
     row_major float4x4 vp[2],inverseVP[2];
     float4 eyes[2]; // xyz world position, w projection scale (pixels)
     uint4 dimensions; // width,height,views,serial
-    float4 params; // error px, ground y, far Z, near Z (scene units)
+    float4 params; // error px, light path through vegetation, far Z, near Z (scene units)
     float4 sunPosition; // xyz world position, w light enabled
     float4 illumination; // x lunar visibility, w ambient
     float4 flora,traceOrigin;
@@ -300,6 +300,27 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
     result.roughness=roughness;result.transmission=living?clamp(max(m.opticalLayers.w,foliage?.15:.09),0,.35):0;
     result.f0=lowGrass?.065:clamp(m.opticalPolicy.y,.02,.08);return result;
 }
+// Trace only the direct term. Use the same resident cluster geometry and
+// opacity test as the primary hit, including the backs of thin leaves.
+float BotanicalVisibility(float3 pointA,float3 L,float distance,float footprintT,uint eye){
+    RayDesc shadow;
+    shadow.Origin=pointA;shadow.Direction=L;
+    const float magnitude=max(abs(pointA.x),max(abs(pointA.y),abs(pointA.z)));
+    shadow.TMin=max(.0005f,magnitude*2.3841858e-7f);
+    shadow.TMax=min(distance,params.y);
+    if(shadow.TMax<=shadow.TMin)return 1.f;
+    RayQuery<RAY_FLAG_NONE> q;
+    q.TraceRayInline(forest,RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,0xff,shadow);
+    while(q.Proceed()){
+        if(q.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;
+        const uint id=NvRtGetCandidateClusterID(q);
+        HitSurface leaf=ReadSurface(id,q.CandidatePrimitiveIndex(),q.CandidateInstanceID(),
+            q.CandidateTriangleBarycentrics(),footprintT+q.CandidateTriangleRayT(),L,eye,false);
+        if(geos[leaf.geo].alphaMask==0||leaf.texel.a>=geos[leaf.geo].alphaCutoff)
+            q.CommitNonOpaqueTriangleHit();
+    }
+    return q.CommittedStatus()==COMMITTED_TRIANGLE_HIT?0.f:1.f;
+}
 struct Primary {float depth;float3 color;uint2 receiver;};
 Primary TracePrimary(VOut i){
     Primary result;result.depth=0;result.color=0;result.receiver=0;
@@ -327,9 +348,8 @@ Primary TracePrimary(VOut i){
     float cone=params.x*max(length(center-origin)-group.sphere.w*MaxInstanceScale(inst),.04)/max(eyes[eye].w*MaxInstanceScale(inst),1e-6);
     InterlockedMin(hitSamples[g],asuint(max(cone,0)));
     HitSurface h=ReadSurface(id,q.CommittedPrimitiveIndex(),instanceId,q.CommittedTriangleBarycentrics(),t,direction,eye,true);
-    // One primary hit, real surface normal/roughness and the current celestial
-    // direction. No synthetic fixed lamp, no additional visibility rays.
-    const float3 L=normalize(sunPosition.xyz-(origin+direction*t));
+    const float3 toLight=sunPosition.xyz-(origin+direction*t);
+    const float3 L=normalize(toLight);
     const float3 V=-direction;
     const float3 N=h.normal;
     const float nl=dot(N,L),nv=saturate(dot(N,V));
@@ -352,12 +372,15 @@ Primary TracePrimary(VOut i){
         const float F=h.f0+(1-h.f0)*pow(1-vh,5);
         specular=min(1.0,D*G*F/max(4*nv,1e-4));
     }
-    float3 color=h.texel.rgb*(ambient+direct*diffuse)+direct*specular;
+    float visibility=1.f;
+    [branch]if(params.y>0.f&&(diffuse>0.f||specular>0.f))
+        visibility=BotanicalVisibility(ray.Origin+direction*t,L,length(toLight),t,eye);
+    float3 color=h.texel.rgb*ambient+visibility*direct*(h.texel.rgb*diffuse+specular);
     // Same finite reverse-Z projection as XR.cpp, evaluated in view space.
     // RayT is a distance; viewZ converts it to the camera's forward depth.
     float z=t*viewZ;
     result.depth=saturate(params.w*(params.z-z)/(z*(params.z-params.w)));
-    // C2 has the donor's direct illumination, not Legacy solar visibility.
+    // Forest direct visibility was resolved against its own PTLAS above.
     // Mark excluded; do not misreport this receiver as an ordinary mesh.
     result.receiver=uint2(1,0);
     result.color=color;

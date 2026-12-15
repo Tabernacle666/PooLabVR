@@ -15,6 +15,7 @@ struct Publication {
     std::vector<uint32_t> retiredBlocks,retiredRows;
     uint32_t translationCount{};
     uint64_t writeSlots{},operationSlots{};
+    float lightSpan{};
     PlantStream::Clock::time_point requested{};
     bool forceClassification{};
 };
