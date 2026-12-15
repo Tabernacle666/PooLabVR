@@ -76,7 +76,7 @@ namespace {
     size_t loopLogSize{};
     std::atomic<bool> loopLogLost{};
     bool bufferLoopLog{};
-    bool rtxVerbose{},rtxTimeline{};
+    bool rtxVerbose{},rtxTimeline{},emptyCost{};
     std::wstring rtxTimelinePath;
     std::vector<char> rtxJournal;
     SRWLOCK rtxJournalLock=SRWLOCK_INIT;
@@ -87,13 +87,14 @@ namespace {
         return GetEnvironmentVariableW(name,value,4)==1&&value[0]==L'1';
     }
     bool TimelineMarker(const char* text) noexcept {
-        constexpr const char* prefixes[]={"etape=","mg2_phase=","lod_extent_prepare=","sf8_publish ","cache_cpu ","startup_checkpoint=","mg2_a13_growth ","lod21_patrimony ","lod_block=","lod_segment ","lod_result=","prism_result=","resultat=","blocage_ms=","reprise=","mg2_a17 valid=","lod23_select_stage ","lod23_territorial_publish ","xr_startup_","gpu_startup ","rtx_stop_request ","erreur=","dred_begin","dred_end"};
+        constexpr const char* prefixes[]={"etape=","mg2_phase=","lod_extent_prepare=","sf8_publish ","cache_cpu ","startup_checkpoint=","mg2_a13_growth ","lod21_patrimony ","lod_block=","lod_segment ","lod_result=","prism_result=","resultat=","blocage_ms=","reprise=","mg2_a17 valid=","lod23_select_stage ","lod23_territorial_publish ","xr_startup_","gpu_startup ","rtx_stop_request ","planet_stage_begin ","planet_stage_end ","planet_warmup_begin","planet_benchmark_complete ","planet_benchmark_end ","erreur=","dred_begin","dred_end"};
         for(const char* prefix:prefixes)if(std::strncmp(text,prefix,std::strlen(prefix))==0)return true;
         return false;
     }
 }
 bool RtxVerboseEnabled() noexcept{return rtxVerbose;}
 bool RtxTimelineEnabled() noexcept{return rtxTimeline;}
+bool EmptyCostEnabled() noexcept{return emptyCost&&rtxTimeline;}
 void RtxTimelineRecord(const char* text) noexcept {
     if(!rtxTimeline)return;
     char prefix[96];
@@ -213,7 +214,14 @@ bool StartDiagnostic(const std::wstring& directory){
     CloseHandle(file);diagnosticLogPath=path;failureSink=DiagnosticFailure;startupCheckpointSink=DiagnosticStartupCheckpoint;
     const auto mode=LaunchSessionMode();
     rtxVerbose=RtxEnvFlag(L"OASIS_RTX_VERBOSE");
-    if(rtxVerbose&&RtxEnvFlag(L"OASIS_RTX_TIMELINE")&&(mode==SessionMode::Lod||mode==SessionMode::Prism)){
+    wchar_t emptyProfile[16]{};
+    wchar_t emptyRadius[16]{};
+    emptyCost=mode==SessionMode::Beta&&RtxEnvFlag(L"OASIS_EMPTY_COST")&&
+        GetEnvironmentVariableW(L"OASIS_PLANET_BENCHMARK_TREE",emptyProfile,DWORD(std::size(emptyProfile)))==5&&
+        std::wcscmp(emptyProfile,L"empty")==0&&
+        GetEnvironmentVariableW(L"OASIS_PLANET_BENCHMARK_KM",emptyRadius,DWORD(std::size(emptyRadius)))==2&&
+        std::wcscmp(emptyRadius,L"10")==0;
+    if(emptyCost||(rtxVerbose&&RtxEnvFlag(L"OASIS_RTX_TIMELINE")&&(mode==SessionMode::Lod||mode==SessionMode::Prism))){
         try{
             std::error_code timelineError;
             std::filesystem::create_directories(std::filesystem::path(directory)/L"rtx",timelineError);
@@ -236,7 +244,7 @@ bool StartDiagnostic(const std::wstring& directory){
     if(mode==SessionMode::Prism)walkLog.resize(32u*1024u*1024u);
     if(mode==SessionMode::Lod||IsBench(mode))walkLog.resize(64u*1024u*1024u);
     DiagnosticLine("OASIS\r\n");
-    if(rtxVerbose)DiagnosticLine(rtxTimeline?"rtx_timeline=enabled\r\n":"rtx_timeline=disabled\r\n");
+    if(rtxVerbose||emptyCost)DiagnosticLine(rtxTimeline?"rtx_timeline=enabled\r\n":"rtx_timeline=disabled\r\n");
     SYSTEMTIME now{};GetLocalTime(&now);
     char line[160];std::snprintf(line,sizeof(line),"date=%04u-%02u-%02u %02u:%02u:%02u\r\n",unsigned(now.wYear),unsigned(now.wMonth),unsigned(now.wDay),unsigned(now.wHour),unsigned(now.wMinute),unsigned(now.wSecond));DiagnosticLine(line);
     char revision[80]{};const DWORD n=GetEnvironmentVariableA("OASIS_SOURCE_REVISION",revision,DWORD(sizeof(revision)));
@@ -3410,8 +3418,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         started=stamp();
         if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Submit);
         xr.EndFrame(frame);
+        if(EmptyCostEnabled())RtxCpuSpan("XR.EndFrame.native",frame.input.frameId,started);
         if(frame.submitted&&frame.tracked&&!frame.captureOnly)orbit.ObserveImmersion(frame.immersionObservation);
+        const auto spectatorStart=EmptyCostEnabled()?QpcCounter():0;
         graphics.PresentSpectator(frame.submitted);
+        if(EmptyCostEnabled())RtxCpuSpan("Graphics.PresentSpectator",frame.input.frameId,spectatorStart);
         if(rtxTimeline)RtxCpuSpan("XR.EndFrame",frame.input.frameId,started);
         if(startupXrTrace){
             char line[192];

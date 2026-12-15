@@ -9,6 +9,7 @@
 namespace OASIS {
 void DiagnosticLine(const char*) noexcept;
 bool RtxTimelineEnabled() noexcept;
+bool EmptyCostEnabled() noexcept;
 namespace {
 float Halton(uint32_t index,uint32_t base){
     float sample=0.f,weight=1.f;
@@ -3537,6 +3538,7 @@ float Halton(uint32_t index,uint32_t base){
             }
             if(supported){
                 recordTiming=true;timer.slot=slot;timer.counts=counts;
+                if(EmptyCostEnabled())timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::Present);
                 if(sphereBaselineTiming){
                     timer.directPassMask=DirectGpuPassBit(DirectGpuPass::Present);
                     if(drawMembrane)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::Membrane);
@@ -3732,7 +3734,7 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
             sample.cpuMs=cpuPrepareMs+float(QpcSeconds(QpcCounter()-cpuRenderStart)*1000.0);
             sample.renderFrame=frameNumber+1u;
             sample.path=timingPath;
-            sample.diagnosticFrame=(dlssDiagnosticEnabled||sphereBaselineTiming||depthDiagnosticEnabled)?xr.input.frameId:0;
+            sample.diagnosticFrame=(dlssDiagnosticEnabled||sphereBaselineTiming||depthDiagnosticEnabled||EmptyCostEnabled())?xr.input.frameId:0;
             sample.dlssBatch=dlssBatch;
             sample.directPassMask=timer.directPassMask;sample.computePassMask=timer.computePassMask;
             sample.basaltTiming=basaltTiming;
