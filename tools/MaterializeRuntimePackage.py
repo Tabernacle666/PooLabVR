@@ -59,8 +59,9 @@ def materialize(repo, relative, cache):
             get(relative + '/' + name, target / name)
         # A book's text recipe is independent of the binary geometry archive.
         # Materialize it at the same pinned revision, including sparse clones.
-        if relative + '/Fables-Print.json' in records:
-            get(relative + '/Fables-Print.json', target / 'Fables-Print.json')
+        for recipe in ('Fables-Print.json', 'Perrault-Print.json'):
+            if relative + '/' + recipe in records:
+                get(relative + '/' + recipe, target / recipe)
         manifest = json.loads((target / 'archive.json').read_text(encoding='utf-8'))
         names = manifest.get('volumes') or [part['name'] for part in manifest['parts']]
         for name in names:

@@ -125,6 +125,7 @@ foreach ($file in $files) {
     }
 }
 $print = $null
+$additionalPrint = $null
 if ($Vehicle -eq 'book') {
     $source = Join-Path $archive 'Fables-Print.json'
     if (Test-Path -LiteralPath $source -PathType Leaf) {
@@ -133,11 +134,18 @@ if ($Vehicle -eq 'book') {
         $composerHash = (Get-FileHash -LiteralPath $composer -Algorithm SHA256).Hash.ToLowerInvariant()
         $printCache = Join-Path $cache ("bookprint-" + $hash.Substring(0,16) + "-" + $sourceHash.Substring(0,16) + "-" + $composerHash.Substring(0,16))
         $print = & $composer -Source $source -Model (Join-Path $destination $files[0]) -Destination $printCache
+        $second = Join-Path $archive 'Perrault-Print.json'
+        if (Test-Path -LiteralPath $second -PathType Leaf) {
+            $secondHash = (Get-FileHash -LiteralPath $second -Algorithm SHA256).Hash.ToLowerInvariant()
+            $secondCache = Join-Path $cache ('bookprint-' + $hash.Substring(0,16) + '-' + $secondHash.Substring(0,16) + '-' + $composerHash.Substring(0,16))
+            $additionalPrint = & $composer -Source $second -Model (Join-Path $destination $files[0]) -Destination $secondCache
+        }
     }
 }
 Write-Host "[OASIS LAB] $Vehicle pret dans $destination"
 [pscustomobject]@{
     Model = Join-Path $destination $files[0]
     Print = $print
+    AdditionalPrint = $additionalPrint
     Rig = if ($files.Count -gt 1) { Join-Path $destination $files[1] }
 }

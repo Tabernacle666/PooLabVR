@@ -160,7 +160,24 @@ function Finish-Page([Drawing.Bitmap]$Bitmap,$Graphics) {
 }
 try {
     $paper.Save((Join-Path $temp 'paper.jpg'),$jpeg,$jpegParams)
-    if ($originalSize) { $faces.Add('asset:1') }
+    if ($book.authoredTitle -eq $false) {
+        $titlePage = [System.Drawing.Bitmap]::new($paper)
+        $g = New-PageGraphics $titlePage
+        $y = [single]($H*.20)
+        foreach ($line in @(Wrap-Line ([string]$book.author) $label ([single]($W-2*$margin)))) {
+            Draw-Centred $g $line $label $y; $y += [single](40*$scale)
+        }
+        $y += [single](70*$scale)
+        foreach ($line in @(Wrap-Line ([string]$book.title) $title ([single]($W-2*$margin)))) {
+            Draw-Centred $g $line $title $y; $y += [single](60*$scale)
+        }
+        $y = [single]($H*.70)
+        foreach ($line in @(Wrap-Line ([string]$book.edition) $label ([single]($W-2*$margin)))) {
+            Draw-Centred $g $line $label $y; $y += [single](42*$scale)
+        }
+        $g.Dispose()
+        try { Save-Face $titlePage } finally { $titlePage.Dispose() }
+    } elseif ($originalSize) { $faces.Add('asset:1') }
     else {
         $titlePage=Fit-AuthoredFace 1
         try { Save-Face $titlePage } finally { $titlePage.Dispose() }
