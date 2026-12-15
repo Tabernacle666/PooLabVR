@@ -1,28 +1,33 @@
 // Direct HLSL port of Vulkan forest_partition_setup.comp,
 // forest_select.comp, forest_partition_aggregate.comp at 7e27b9e3.
-// No CPU per-instance cut. One stable partition owns each block; only
-// unstable, entered, crossing, aged or explicitly invalidated partitions run.
+// No CPU per-instance cut. Only invalidated partitions run selection.
+// Cache the exact union of ordinary merged-group requests per partition.
 static const uint Invalid=0xffffffffu;
+static const uint PartitionDirty=1u,PartitionMergedDemand=2u;
 struct Geometry {uint4 a,b;float4 sphere,color;float alphaCutoff;uint alphaMask;uint2 pad;};
 struct Node {float4 sphere;float error;uint group,firstChild,escape;};
-struct Instance {float4 transform;uint4 data;};
+#include "forest_pose.hlsli"
 static const uint ModelSlots=32;
 static const uint TreeModels=8;
 static const uint GrassModel=14;
-struct Partition {float4 lo,hi;uint4 range;uint demand[ModelSlots];uint4 state;};
+struct Partition {float4 lo,hi;uint4 range;uint demand[ModelSlots];uint4 state;float4 classifiedEyes[2];};
 cbuffer ForestFrame : register(b0){
     row_major float4x4 vp[2];
     float4 eyes[2]; // world xyz, projection scale in pixels
     uint4 counts; // instances, geometries, groups, models
-    float4 params; // pixel threshold, ground Y, unused, force classification
+    float4 params; // pixel threshold, argument pages, initial build, force classification
     uint4 ptlas; // variant count, reserved, partitions, serial
     float4 flora; // reserved x/y (legacy ABI), fern density fraction, fruit density
+    uint4 changedFixedFrom[8]; // lowest changed variant+1 per model, zero if unchanged
+    uint4 changedMergedModels; // x: models whose merged cut/address changed
 };
 StructuredBuffer<Geometry> geos : register(t0);
 StructuredBuffer<Node> nodes : register(t1);
 StructuredBuffer<Instance> instances : register(t2);
 StructuredBuffer<uint4> blasCache : register(t3);
 StructuredBuffer<uint> dispatchShape : register(t4);
+StructuredBuffer<uint4> grassOverrides : register(t5);
+StructuredBuffer<uint> grassAffected : register(t6);
 RWStructuredBuffer<Partition> partitions : register(u0);
 RWStructuredBuffer<uint4> activeBlocks : register(u1);
 RWStructuredBuffer<uint> dispatchArgs : register(u2);
@@ -30,88 +35,140 @@ RWStructuredBuffer<uint> status : register(u3); // refs, overflow, partitions, i
 RWStructuredBuffer<uint> instanceBlas : register(u4);
 RWStructuredBuffer<uint> groupDemand : register(u5);
 RWStructuredBuffer<uint> speciesDemand : register(u6);
+RWStructuredBuffer<uint> grassDemand : register(u7);
+RWStructuredBuffer<uint> mergedDemand : register(u8); // group-word major, partition minor
+uint DemandWords(){return (counts.z+31u)/32u;}
+uint DemandIndex(uint partition,uint word){return word*ptlas.z+partition;}
 
-float3 instanceScale(Instance i){
-    return float3(i.transform.z,i.data.x==GrassModel?asfloat(i.data.w):i.transform.z,i.transform.z);
-}
-float maxScale(Instance i){float3 s=instanceScale(i);return max(s.x,s.y);}
+StructuredBuffer<float3> renderCenters:register(t7);
+float maxScale(Instance i){float3 s=ForestScale(i);return max(s.x,s.y);}
 float3 worldPosition(Instance i,float3 p){
-    p*=instanceScale(i);
-    float c=cos(i.transform.w),s=sin(i.transform.w);
-    return float3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z)+float3(i.transform.x,params.y,i.transform.y);
+    return ForestRotate(i,p*ForestScale(i))+ForestAnchor(i)+renderCenters[ForestPartitionId(i)];
 }
 float4 worldSphere(Instance i,float4 sphere){return float4(worldPosition(i,sphere.xyz),sphere.w*maxScale(i));}
 [numthreads(128,1,1)]
 void ForestClear(uint3 id:SV_DispatchThreadID){
     uint i=id.x;
     if(i<counts.z)groupDemand[i]=0;
+    if(i<DemandWords())groupDemand[counts.z+i]=0;
     if(i<counts.w)speciesDemand[i]=0;
     if(i<4)status[i]=0;
     if(i<4)dispatchArgs[i]=(i==1||i==2)?1:0;
 }
-uint CullBits(float4 p){
-    uint b=0;
-    if(p.x < -p.w)b|=1;if(p.x > p.w)b|=2;
-    if(p.y < -p.w)b|=4;if(p.y > p.w)b|=8;
-    if(p.z > p.w)b|=16;if(p.z < 0)b|=32;
-    return b;
-}
 [numthreads(128,1,1)]
 void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
     uint id=tid.x;if(id>=ptlas.z)return;
-    Partition p=partitions[id];uint visible=0;bool crossing=false;
-    for(uint eye=0;eye<2;++eye){
-        uint andBits=63,orBits=0;
-        for(uint n=0;n<8;++n){
-            float3 corner=float3((n&1)?p.hi.x:p.lo.x,(n&2)?p.hi.y:p.lo.y,(n&4)?p.hi.z:p.lo.z);
-            uint bits=CullBits(mul(float4(corner,1),vp[eye]));
-            andBits&=bits;orBits|=bits;
-        }
-        if(andBits==0){visible|=1u<<eye;crossing=crossing||((orBits&31u)!=0);}
+    Partition p=partitions[id];
+    // NVAPI initializes every slot on a fresh build. A retired block must
+    // clear its masks once before its fence can return it to the free list.
+    const uint liveCount=uint(p.lo.w);
+    if(params.z==0&&liveCount==0&&p.state.x==0)return;
+    const uint slotCount=(params.z!=0||liveCount==0)?p.range.y:liveCount;
+    // Visibility is resolved by the hit pass every frame. The geometric
+    // selection uses stereo distance and projection, not frustum membership.
+    bool publicationChanged=(p.range.w&changedMergedModels.x)!=0;
+    [unroll] for(uint m=0;m<ModelSlots;++m){
+        uint changed=changedFixedFrom[m/4u][m%4u];
+        if(changed!=0&&(p.demand[m]>=changed||(p.range.w&(1u<<m))!=0))publicationChanged=true;
     }
-    bool entered=(visible&~p.range.w)!=0;
-    bool aged=ptlas.w-p.range.z>=64;
-    partitions[id].range.w=visible;
-    if(params.w==0&&p.state.x==0&&!aged&&!crossing&&!entered)return;
+    // Compare against the last classification, so many small steps accumulate.
+    // Eye positions must be relative to the partition, not the moving XR origin.
+    bool moved=false;
+    [unroll] for(uint k=0;k<2;++k){
+        float4 last=p.classifiedEyes[k];
+        float3 delta=(eyes[k].xyz-renderCenters[id])-last.xyz;
+        moved=moved||eyes[k].w!=last.w||length(delta)>=asfloat(p.state.w);
+    }
+    bool classify=params.z!=0||params.w!=0||(p.state.x&PartitionDirty)!=0||moved||publicationChanged;
+    if(!classify)return;
     partitions[id].range.z=ptlas.w;
+    partitions[id].range.w=0;
     [unroll] for(uint m=0;m<ModelSlots;++m)partitions[id].demand[m]=0;
-    partitions[id].state=0;
-    uint blocks=(p.range.y+1023u)/1024u,first;
-    InterlockedAdd(dispatchArgs[0],blocks*8u,first);first/=8u;
+    partitions[id].state=uint4(0,0,0,asuint(3.0e38f));
+    [unroll] for(uint j=0;j<2;++j)
+        partitions[id].classifiedEyes[j]=float4(eyes[j].xyz-renderCenters[id],eyes[j].w);
+    // Clear on every replacement, including a recycled partition ID.
+    // ForestSelect follows a UAV barrier and ORs the new exact union.
+    for(uint word=0;word<DemandWords();++word)mergedDemand[DemandIndex(id,word)]=0;
+    uint blocks=(slotCount+255u)/256u,first;
+    InterlockedAdd(dispatchArgs[0],blocks*2u,first);first/=2u;
     for(uint i=0;i<blocks;++i){
-        uint start=i*1024u;activeBlocks[first+i]=uint4(p.range.x+start,min(1024u,p.range.y-start),id,0);
+        uint start=i*256u;activeBlocks[first+i]=uint4(p.range.x+start,min(256u,slotCount-start),id,0u);
     }
-    InterlockedAdd(status[2],1);InterlockedAdd(status[3],p.range.y);
+    InterlockedAdd(status[2],1);InterlockedAdd(status[3],slotCount);
 }
 // Indirect dispatch can cross DX12's per-dimension group limit at high density.
 // Keep the full 1D group count separately; flatten the 2D dispatch in consumers.
 [numthreads(1,1,1)]
 void ForestDispatchShape(){
     uint total=dispatchArgs[0];
-    const uint width=65528u; // multiple of eight groups per partition block
+    const uint width=65528u; // multiple of two groups per partition block
     dispatchArgs[3]=total;
     dispatchArgs[0]=min(total,width);
     dispatchArgs[1]=max(1u,(total+width-1u)/width);
     dispatchArgs[2]=1u;
 }
 groupshared uint localDemand[ModelSlots];
-groupshared uint localRefs,localUnstable;
+groupshared uint localRefs,localFlags,localMargin,localMergedModels;
+// Distance to a sphere is 1-Lipschitz. Until either eye moves by this
+// margin the stereo decision cannot change, even while approaching obliquely.
+void TrackMargin(float error,float2 distances,float modelScale){
+    if(error>0.0){
+        float2 slack=distances-(error*modelScale/params.x)*float2(eyes[0].w,eyes[1].w);
+        float margin=abs(min(slack.x,slack.y));
+        // The clamped distance is also 1-Lipschitz. Keep the existing
+        // stereo threshold and conservative float tolerance.
+        float tolerance=1.0e-6*max(1.0,max(distances.x,distances.y));
+        InterlockedMin(localMargin,asuint(max(0.0,margin-tolerance)));
+    }
+}
+bool CutFits(float error,float scale,float2 distances,float modelScale){
+    TrackMargin(error,distances,modelScale);
+    return error*scale<=params.x;
+}
 bool Refine(Instance i,float4 sphere,float error){
     if(error>=3.0e38)return true;
-    float4 w=worldSphere(i,sphere);float e=error*maxScale(i);
-    float a=e*eyes[0].w/max(length(w.xyz-eyes[0].xyz)-w.w,.04);
-    float b=e*eyes[1].w/max(length(w.xyz-eyes[1].xyz)-w.w,.04);
+    float4 w=worldSphere(i,sphere);float modelScale=maxScale(i),e=error*modelScale;
+    float2 distances=max(float2(length(w.xyz-eyes[0].xyz),length(w.xyz-eyes[1].xyz))-w.w,.04);
+    // Every tested DAG branch contributes a validity margin, including
+    // a rejected branch. Until this margin expires its traversal is identical.
+    TrackMargin(error,distances,modelScale);
+    float a=e*eyes[0].w/distances.x;
+    float b=e*eyes[1].w/distances.y;
     return max(a,b)>params.x;
 }
-void RequestMerged(Instance i,uint model){
+bool GrassGroupAffected(uint g,uint affectedBase){
+    if(affectedBase==Invalid||g<ptlas.y)return false;
+    uint k=g-ptlas.y;
+    if(k>=asuint(flora.y))return false;
+    return (grassAffected[affectedBase+1u+k/32u]&(1u<<(k%32u)))!=0u;
+}
+void RequestMerged(Instance i,uint model,float poseEnvelope,uint affectedBase){
     for(uint g=0;g<counts.y;++g){
         Geometry geo=geos[g];if(geo.a.x!=model)continue;
         uint node=geo.b.x,end=node+geo.b.z;
         while(node<end){
             Node n=nodes[node];
-            if(!Refine(i,n.sphere,n.error)){node=n.escape;continue;}
+            // Triangle inequality: if each original/deformed surface point
+            // moves at most D, the source approximation error increases by
+            // no more than 2D. Only affected DAG branches need this bound.
+            bool affected=n.group==Invalid?affectedBase!=Invalid:GrassGroupAffected(n.group,affectedBase);
+            float extra=affected?2.0*poseEnvelope:0.0;
+            if(affected)n.sphere.w+=poseEnvelope;
+            if(!Refine(i,n.sphere,n.error+extra)){node=n.escape;continue;}
             if(n.group==Invalid){node=n.firstChild;continue;}
-            InterlockedOr(groupDemand[n.group],1u);node=n.escape;
+            // Positive float bit patterns are ordered. Low bit remains the
+            // normal demand flag consumed by the existing feedback path.
+            if(affectedBase==Invalid){
+                // Ordinary instances request a Boolean group. Their exact
+                // union survives until the partition's geometric decision changes.
+                InterlockedOr(mergedDemand[DemandIndex(ForestPartitionId(i),n.group/32u)],1u<<(n.group%32u));
+            }else{
+                // Edited grass carries a real per-group error envelope.
+                // Its existing live demand path is independent of this cache.
+                InterlockedMax(groupDemand[n.group],asuint(extra)|1u);
+            }
+            node=n.escape;
         }
     }
 }
@@ -119,6 +176,7 @@ void ClassifyBlas(uint id,Instance i){
     uint model=i.data.x;
     float4 sphere=asfloat(blasCache[model*2]);
     uint4 range=blasCache[model*2+1];
+    if(i.data.y==0u){instanceBlas[id]=range.x|0x80000000u;return;}
     // All botanical instances are independent of viewer distance.
     // Fern/fruit density remains an explicit population control; projected
     // error alone determines the CLOD cut of the admitted vegetation.
@@ -131,44 +189,76 @@ void ClassifyBlas(uint id,Instance i){
             instanceBlas[id]=range.x|0x80000000u;return;
         }
     }
+    uint4 state=0;if(model==GrassModel)state=grassOverrides[id];
+    const bool edited=state.z!=0u;
+    uint affectedBase=Invalid;float poseEnvelope=0.0;
+    if(edited){affectedBase=(state.z-1u)*asuint(flora.x);poseEnvelope=asfloat(grassAffected[affectedBase]);sphere.w+=poseEnvelope;}
     float4 w=worldSphere(i,sphere);
-    float p0=eyes[0].w/max(length(w.xyz-eyes[0].xyz)-w.w,.04);
-    float p1=eyes[1].w/max(length(w.xyz-eyes[1].xyz)-w.w,.04);
+    float2 distances=max(float2(length(w.xyz-eyes[0].xyz),length(w.xyz-eyes[1].xyz))-w.w,.04);
+    float p0=eyes[0].w/distances.x;
+    float p1=eyes[1].w/distances.y;
     float scale=max(p0,p1)*maxScale(i);
     uint chosen=range.x,desired=range.x+range.y-1,offset=counts.w*2;
+    if(model==GrassModel){
+        if(edited){
+            // Conservative pose-aware error for the discrete cut; merged
+            // refinement below localizes the correction to affected groups.
+            for(uint v=range.x;v<range.x+range.y;++v){
+                float e=asfloat(blasCache[offset+v].x);
+                if(e>0.0)e+=2.0*poseEnvelope;
+                if(CutFits(e,scale,distances,maxScale(i))){desired=v;break;}
+            }
+            if(desired==range.x+range.y-1&&range.z!=Invalid){
+                desired=range.z;
+                RequestMerged(i,model,poseEnvelope,affectedBase);
+            }else InterlockedMax(localDemand[model],desired+1);
+            grassDemand[state.z-1]=desired;
+            instanceBlas[id]=range.x;
+            InterlockedAdd(localRefs,state.w);
+            // Edited stands have independent mutable recipes. Keep their
+            // demand live rather than reuse the ordinary shared-cut cache.
+            InterlockedOr(localFlags,PartitionDirty);
+            return;
+        }
+    }
     for(uint v=range.x;v<range.x+range.y;++v){
         uint4 variant=blasCache[offset+v];
         if(variant.y!=0)chosen=v;
-        if(asfloat(variant.x)*scale<=params.x){desired=v;break;}
+        if(CutFits(asfloat(variant.x),scale,distances,maxScale(i))){desired=v;break;}
     }
     bool merged=desired==range.x+range.y-1&&range.z!=Invalid;
     if(merged){
         if(blasCache[offset+range.z].y!=0)chosen=range.z;
-        RequestMerged(i,model);
+        RequestMerged(i,model,0.0,Invalid);
     }else{
         InterlockedMax(localDemand[model],desired+1);
         if(chosen!=desired&&range.z!=Invalid&&blasCache[offset+range.z].y!=0&&
            asfloat(blasCache[offset+range.z].x)<asfloat(blasCache[offset+chosen].x))chosen=range.z;
     }
+    // A fallback is still a valid cached assignment until a cut becomes
+    // available or the geometric threshold changes. Record its dependencies.
+    if(merged||(chosen!=desired&&range.z!=Invalid))InterlockedOr(localMergedModels,1u<<model);
+    if(merged)InterlockedOr(localFlags,PartitionMergedDemand);
     instanceBlas[id]=chosen;
-    if(merged||chosen!=desired)InterlockedAdd(localUnstable,1);
     InterlockedAdd(localRefs,blasCache[offset+chosen].w);
 }
 [numthreads(128,1,1)]
 void ForestSelect(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     const uint flatGroup=group.x+65528u*group.y;
     if(flatGroup>=dispatchShape[3])return;
+    uint4 b=activeBlocks[flatGroup/2u];
+    uint offset=(flatGroup%2u)*128u+lane;
     if(lane<ModelSlots)localDemand[lane]=0;
-    if(lane==0){localRefs=0;localUnstable=0;}
+    if(lane==0){localRefs=0;localFlags=0;localMargin=asuint(3.0e38f);localMergedModels=0;}
     GroupMemoryBarrierWithGroupSync();
-    uint4 b=activeBlocks[flatGroup/8u];
-    uint offset=(flatGroup%8u)*128u+lane;
     if(offset<b.y){uint id=b.x+offset;ClassifyBlas(id,instances[id]);}
     GroupMemoryBarrierWithGroupSync();
     uint partitionId=b.z;
     if(lane<counts.w&&localDemand[lane]!=0)InterlockedMax(partitions[partitionId].demand[lane],localDemand[lane]);
     if(lane==0){
-        InterlockedAdd(partitions[partitionId].state.x,localUnstable);
+        InterlockedMin(partitions[partitionId].state.w,localMargin);
+        InterlockedOr(partitions[partitionId].state.x,localFlags);
+        InterlockedOr(partitions[partitionId].range.w,localMergedModels);
         uint previous;InterlockedAdd(partitions[partitionId].state.y,localRefs,previous);
         if(previous>0xffffffffu-localRefs)InterlockedOr(partitions[partitionId].state.z,1);
     }
@@ -178,6 +268,19 @@ void ForestPartitionAggregate(uint3 tid:SV_DispatchThreadID){
     uint id=tid.x;if(id>=ptlas.z)return;
     Partition p=partitions[id];
     for(uint i=0;i<counts.w;++i)if(p.demand[i]!=0)InterlockedMax(speciesDemand[i],p.demand[i]);
+    if((p.state.x&PartitionMergedDemand)!=0){
+        // Reduce 32 groups per atomic operation; no instance traversal.
+        for(uint word=0;word<DemandWords();++word){
+            uint bits=mergedDemand[DemandIndex(id,word)];
+            if(bits!=0)InterlockedOr(groupDemand[counts.z+word],bits);
+        }
+    }
     uint previous;InterlockedAdd(status[0],p.state.y,previous);
     if(previous>0xffffffffu-p.state.y||p.state.z!=0)InterlockedOr(status[1],1);
+}
+[numthreads(128,1,1)]
+void ForestResolveMergedDemand(uint3 tid:SV_DispatchThreadID){
+    uint g=tid.x;if(g>=counts.z)return;
+    if((groupDemand[counts.z+g/32u]&(1u<<(g%32u)))!=0)
+        InterlockedMax(groupDemand[g],1u);
 }

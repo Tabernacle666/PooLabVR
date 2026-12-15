@@ -9,6 +9,7 @@
 namespace OASIS {
 void DiagnosticLine(const char*) noexcept;
 bool RtxTimelineEnabled() noexcept;
+bool EmptyCostEnabled() noexcept;
 namespace {
 float Halton(uint32_t index,uint32_t base){
     float sample=0.f,weight=1.f;
@@ -471,7 +472,11 @@ float Halton(uint32_t index,uint32_t base){
             for(uint32_t i=0;i<f.dynamicCount;i++){const auto& object=f.objects[i];
                 if(i<f.snapshotCount&&(object.flags&AlphaBlendObject)&&prismCameraVisible(object.flags)&&
                    ((object.flags&OASIS_INSTANCE_FOREST_INSECTS)==0u||!betaSky||drawForestInsects))
-                    alpha(staticCount+i,object.mesh,object.positionRadius);
+                {
+                    auto center=object.positionRadius;
+                    center.x+=object.positionLow.x;center.y+=object.positionLow.y;center.z+=object.positionLow.z;
+                    alpha(staticCount+i,object.mesh,center);
+                }
                 if(!sphereProxy&&!(object.flags&128u)&&!hasReflections&&object.material<surfaceData.size())
                     hasReflections=SurfaceMayReflect(surfaceData[object.material],reflectionProfile);
             }
@@ -548,6 +553,15 @@ float Halton(uint32_t index,uint32_t base){
         // Broad/ambient optics are evaluated in the direct pass. They do not
         // require a reflection render target, history, or reflection TLAS work.
         const bool temporalReflections=hasReflections&&!ambientReflections;
+        // Use one acceleration origin per fenced frame slot. A translation
+        // update alone is sufficient when the geometry is unchanged.
+        XMFLOAT4 traceBase{};
+        if(f.tlasPartitioned){
+            const auto& p=xr.input.head.p;
+            const auto axis=[](float v){return float(std::floor(double(v)/TerritorialTileMeters)*TerritorialTileMeters);};
+            traceBase={axis(p.x),axis(p.y),axis(p.z),0.f};
+        }
+        const bool moveTraceBase=f.tlasPartitioned&&std::memcmp(&traceBase,&f.ptlasBase,sizeof(traceBase))!=0;
         RenderPassPlan passPlan{};
         if(coreSceneWork){
             passPlan.occlusion=!sphereProxy&&f.instanceCount>SmallSceneOcclusionThreshold;
@@ -565,7 +579,7 @@ float Halton(uint32_t index,uint32_t base){
             }
             // The first user shot must build TLAS even when the ray snapshot
             // did not change while no ray tracing passes were active.
-            passPlan.rayWork=(rayDirty||!f.tlasBuilt)&&
+            passPlan.rayWork=(rayDirty||!f.tlasBuilt||moveTraceBase)&&
                 passPlan.rayQueries&&f.rayInstanceCount>0;
             passPlan.rayMapWork=f.rayMapBuild&&passPlan.rayQueries&&f.rayInstanceCount>0;
         }
@@ -613,6 +627,7 @@ float Halton(uint32_t index,uint32_t base){
         depthSplitActive=splitDepth;
         uint32_t depthSampleNode=UINT32_MAX;
         auto& c=*f.constants;c={};
+        c.traceBase=passPlan.rayWork?traceBase:f.tlasPartitioned?f.ptlasBase:XMFLOAT4{};
         PrepareOrganicConstants(c,xr.input);
         if(xr.input.pauseFrame&&xr.orbit.pauseOpen&&xr.viewCount){
             XMFLOAT3 center{};for(unsigned i=0;i<xr.viewCount;++i)center=Add(center,xr.eyes[i]);
@@ -690,8 +705,19 @@ float Halton(uint32_t index,uint32_t base){
                 XMStoreFloat4x4(&c.inverseVP[view],XMMatrixInverse(nullptr,jittered));
                 c.prevDlssVP[view]=resetDlssHistory?xr.vp[view]:dlss.previousVP[view];
             }
-            if(f.forestRaster){
-                const auto m=XMMatrixTranspose(XMLoadFloat4x4(&c.vp[view]));
+            {
+                auto clip=XMLoadFloat4x4(&c.vp[view]);
+                c.eyeLow[view]={};
+                if(xr.worldEyesValid){
+                    const auto& e=xr.eyes[view];
+                    const auto low=RelativeTo(xr.worldEyes[view],{e.x,e.y,e.z});
+                    const float zn=xr.input.SceneNearZ(),zf=xr.input.SceneFarZ();
+                    const float offset=zn*zf/(zf-zn);
+                    c.eyeLow[view]={low.x,low.y,low.z,offset};
+                    clip.r[3]=XMVectorSet(0,0,offset,0);
+                }
+                XMStoreFloat4x4(&c.eyeInverse[view],XMMatrixInverse(nullptr,clip));
+                const auto m=XMMatrixTranspose(clip);
                 const XMVECTOR planes[]{m.r[3]+m.r[0],m.r[3]-m.r[0],m.r[3]+m.r[1],m.r[3]-m.r[1],
                                         m.r[2],m.r[3]-m.r[2]};
                 for(uint32_t i=0;i<6;++i)
@@ -771,6 +797,7 @@ float Halton(uint32_t index,uint32_t base){
             std::clamp(xr.input.weatherPhysicalIntensity,0.f,2.f),xr.input.weatherRainEffective>0.f?std::clamp(xr.input.weatherRainEffective,0.f,1.f):atmosphere.weatherRain>0.f?std::clamp(atmosphere.weatherRain,0.f,1.f):-std::clamp(atmosphere.weatherSnow,0.f,1.f),float(xr.input.weatherTime)};
         c.weatherDrift={xr.input.weatherDrift.x,0.f,xr.input.weatherDrift.z,xr.input.weatherStorm};
         for(size_t i=0;i<5;++i){c.weatherCenters[i]=atmosphere.weatherCenters[i];c.weatherHalves[i]=atmosphere.weatherHalves[i];}
+        c.radialAir=xr.input.radialAir;
         c.forestFogExtension=xr.input.forestFogExtension;
         if(solarSystem&&atmosphere.forestAtmosphere&&c.forestFogExtension.w!=0.f)
             c.forestAtmosphere.x=std::max(0.f,atmosphere.forestFog);
@@ -782,6 +809,19 @@ float Halton(uint32_t index,uint32_t base){
         c.lightbeamOptics=visualFrame.lightbeamOptics;c.lightbeamAim=visualFrame.lightbeamAim;
         c.shuttleLampRange.z=visualFrame.shuttleAirImpurity;
         c.shuttleBeamTuning=visualFrame.shuttleBeamTuning;
+        c.mobileLamps={Invalid,Invalid,Invalid,0u};
+        const auto beamOffset=visualFrame.roadLamp;
+        c.roadLamp={beamOffset.x,beamOffset.y,beamOffset.z,0.f};
+        for(uint32_t j=0;j<f.lightCount&&j<visualFrame.lights.size();++j){
+            if(f.lightIds[j]==0x75003100u)c.mobileLamps.x=j;
+            if(f.lightIds[j]==0x75003101u)c.mobileLamps.y=j;
+            if(visualFrame.roadLampNode!=Invalid&&visualFrame.lights[j].animationNode==visualFrame.roadLampNode)
+                c.mobileLamps.z=j;
+        }
+        const auto roadAnchor=visualFrame.roadOrigin;
+        c.roadOrigin={roadAnchor.x,roadAnchor.y,roadAnchor.z,0.f};
+        const auto hullOrigin=visualFrame.shuttleOrigin;
+        c.shuttleOrigin={hullOrigin.x,hullOrigin.y,hullOrigin.z,0.f};
         // Road scatter follows the sky envelope. SEEK has powered projectors.
         c.shuttleLampRange.w=betaSky?(c.shuttleBeamTuning.w>0.f?1.f:
             (1.f-smooth(-.035f,.035f,elevation))*(1.f-.25f*moon)):0.f;
@@ -793,7 +833,8 @@ float Halton(uint32_t index,uint32_t base){
             std::copy(xr.input.aviationBeacons.begin(),xr.input.aviationBeacons.end(),c.aviationBeacons);
             for(const auto& lamp:visualFrame.lights)if(lamp.id>=0x75003100u&&lamp.id<=0x75003101u){
                 const auto i=lamp.id-0x75003100u;
-                c.shuttleLamp[i]={lamp.position.x,lamp.position.y,lamp.position.z,lamp.power/10500.f};
+                const auto d=visualFrame.lampOffsets[i];
+                c.shuttleLamp[i]={d.x,d.y,d.z,lamp.power/10500.f};
                 c.shuttleLampAxis[i]={lamp.direction.x,lamp.direction.y,lamp.direction.z,lamp.outerCos};
                 if(i==0u)c.shuttleLampRange.x=lamp.radius;else c.shuttleLampRange.y=lamp.radius;
             }
@@ -1064,23 +1105,39 @@ float Halton(uint32_t index,uint32_t base){
         Forest::ForestRayFrame continentalRay{};
         if(drawContinental){
             continentalForest->CollectFrame(f.continentalWork);
+            const auto eyePoint=[&](uint32_t index){
+                const auto& eye=c.eye[index];
+                return xr.worldEyesValid?xr.worldEyes[index]:WorldPoint{eye.x,eye.y,eye.z};
+            };
+            const auto player=(eyePoint(0)+eyePoint(xr.viewCount-1))*.5;
             for(uint32_t eye=0;eye<2;++eye){
                 const uint32_t source=std::min(eye,xr.viewCount-1);
-                std::memcpy(continentalRay.vp[eye],&c.vp[source],64);
-                std::memcpy(continentalRay.inverseVP[eye],&c.inverseVP[source],64);
+                const auto local=RelativeTo(eyePoint(source),player);
+                // The first three rows contain XR rotation, asymmetric projection and jitter.
+                // Rebuild the translation from the small eye offsets and finite reverse Z.
+                auto matrix=XMLoadFloat4x4(&c.vp[source]);
+                const float nearZ=xr.input.SceneNearZ(),farZ=xr.input.SceneFarZ();
+                matrix.r[3]=XMVectorSet(0,0,nearZ*farZ/(farZ-nearZ),0);
+                matrix=XMMatrixTranslation(-local.x,-local.y,-local.z)*matrix;
+                XMFLOAT4X4 relativeVP;
+                XMStoreFloat4x4(&relativeVP,matrix);
+                std::memcpy(continentalRay.vp[eye],&relativeVP,64);
+                XMStoreFloat4x4(&relativeVP,XMMatrixInverse(nullptr,matrix));
+                std::memcpy(continentalRay.inverseVP[eye],&relativeVP,64);
                 const auto& fov=xr.fov[source];
                 const float scale=std::max(float(renderWidth)/std::max(.01f,std::tan(fov.angleRight)-std::tan(fov.angleLeft)),
                     float(renderHeight)/std::max(.01f,std::tan(fov.angleUp)-std::tan(fov.angleDown)));
-                continentalRay.eyes[eye][0]=c.eye[source].x;continentalRay.eyes[eye][1]=c.eye[source].y;
-                continentalRay.eyes[eye][2]=c.eye[source].z;continentalRay.eyes[eye][3]=scale;
+                continentalRay.eyes[eye][0]=local.x;continentalRay.eyes[eye][1]=local.y;
+                continentalRay.eyes[eye][2]=local.z;continentalRay.eyes[eye][3]=scale;
             }
             continentalRay.dimensions[0]=renderWidth;continentalRay.dimensions[1]=renderHeight;
             continentalRay.dimensions[2]=xr.viewCount;continentalRay.dimensions[3]=uint32_t(frameNumber+1);
-            continentalRay.params[0]=2.f;continentalRay.params[2]=xr.input.SceneFarZ();
+            continentalRay.params[0]=atmosphere.mg2PixelError;continentalRay.params[2]=xr.input.SceneFarZ();
             continentalRay.params[3]=xr.input.SceneNearZ();
             continentalRay.flora[0]=atmosphere.fernReach;continentalRay.flora[1]=atmosphere.fruitReach;
             continentalRay.flora[2]=atmosphere.fernDensity;continentalRay.flora[3]=atmosphere.fruitDensity;
-            const auto forestLight=daylight>0.f?sceneSun:lunarPosition;
+            const auto lightPosition=daylight>0.f?sceneSun:lunarPosition;
+            const auto forestLight=RelativeTo({lightPosition.x,lightPosition.y,lightPosition.z},player);
             continentalRay.sunPosition[0]=forestLight.x;continentalRay.sunPosition[1]=forestLight.y;
             continentalRay.sunPosition[2]=forestLight.z;continentalRay.sunPosition[3]=daylight;
             continentalRay.illumination[0]=moon; // lunar visibility independent of twilightcontinentalRay.illumination[1]=f.globalSun.colorPower.y;
@@ -1094,7 +1151,7 @@ float Halton(uint32_t index,uint32_t base){
                 std::copy(forestSpomBlend.begin(),forestSpomBlend.end(),continentalRay.spomBlend);
                 continentalRay.spomMaterial[0]=atmosphere.mossReliefMm*.001f;
             }
-            continentalForest->PrepareFrame(f.continentalWork,continentalRay);
+            continentalForest->PrepareFrame(f.continentalWork,continentalRay,player);
         }
         frameGraph.BeginFrame();f.queueFences={};uint32_t params[4]{};
         auto dispatchScene64=[](ID3D12GraphicsCommandList7* list,uint32_t count){
@@ -1682,8 +1739,9 @@ float Halton(uint32_t index,uint32_t base){
                     uint32_t base=0;
                     const auto packRanges=[&](const auto& ranges,bool addressOnly){
                         for(const auto& range:ranges){
-                            const uint32_t args[4]{range.first,base,range.count|(addressOnly?0x80000000u:0u),Physical(f.ptlasWriteUAV)};
-                            l->SetComputeRoot32BitConstants(1,4,args,0);
+                            const uint32_t args[5]{range.first,base,range.count|(addressOnly?0x80000000u:0u),
+                                Physical(f.ptlasWriteUAV),Physical(f.ptlasCentersSRV)};
+                            l->SetComputeRoot32BitConstants(1,5,args,0);
                             const uint32_t groups=(range.count+63u)/64u;
                             l->Dispatch(std::min(groups,65535u),(groups+65534u)/65535u,1);
                             base+=range.count*(addressOnly?16u:104u);
@@ -3480,6 +3538,7 @@ float Halton(uint32_t index,uint32_t base){
             }
             if(supported){
                 recordTiming=true;timer.slot=slot;timer.counts=counts;
+                if(EmptyCostEnabled())timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::Present);
                 if(sphereBaselineTiming){
                     timer.directPassMask=DirectGpuPassBit(DirectGpuPass::Present);
                     if(drawMembrane)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::Membrane);
@@ -3651,6 +3710,7 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
                         ack.topologyGeneration,ack.updates);
         }
         if(passPlan.rayWork){
+            f.ptlasBase=c.traceBase;
             f.lastTlasCount=f.rayInstanceCount;
             f.tlasBuilt=true;
             f.forestRayReset=false;
@@ -3674,7 +3734,7 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
             sample.cpuMs=cpuPrepareMs+float(QpcSeconds(QpcCounter()-cpuRenderStart)*1000.0);
             sample.renderFrame=frameNumber+1u;
             sample.path=timingPath;
-            sample.diagnosticFrame=(dlssDiagnosticEnabled||sphereBaselineTiming||depthDiagnosticEnabled)?xr.input.frameId:0;
+            sample.diagnosticFrame=(dlssDiagnosticEnabled||sphereBaselineTiming||depthDiagnosticEnabled||EmptyCostEnabled())?xr.input.frameId:0;
             sample.dlssBatch=dlssBatch;
             sample.directPassMask=timer.directPassMask;sample.computePassMask=timer.computePassMask;
             sample.basaltTiming=basaltTiming;

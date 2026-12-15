@@ -1,8 +1,26 @@
 # Common batch argument parser. No renderer settings are changed by verbose.
 param([switch]$Build,[switch]$SelfTest)
 $ErrorActionPreference='Stop'
-function Resolve-OasisArgs([string]$First,[string]$Second,[string]$Third,[bool]$IsBuild) {
+function Resolve-OasisArgs([string]$First,[string]$Second,[string]$Third,[bool]$IsBuild,[string]$Fourth='', [string]$Fifth='', [string]$Sixth='') {
     $mode='beta';$verboseRtx=$false;$night=$false;$sun=$false;$mg2Review=$false
+    if ($First -iin @('benchmark','bake')) {
+        [int]$radius=0
+        $tree='low'
+        $usage='Usage: run.bat benchmark|bake radius N [empty|ground|grass|trees|lightpole|offices | tree none|low|med|high|max]'
+        if ($Second -ieq 'radius') {
+            if (-not ([int]::TryParse($Third,[ref]$radius))) {throw $usage}
+            if ($First -ieq 'benchmark' -and $Fourth -in @('empty','ground','grass','trees','lightpole','ligthpole','offices') -and -not $Fifth) {
+                $tree=$Fourth.ToLowerInvariant()
+                if ($tree -eq 'ligthpole') {$tree='lightpole'}
+            } elseif ($Fourth -or $Fifth) {
+                if ($Fourth -ine 'tree' -or $Fifth -notin @('none','low','med','high','max')) {throw $usage}
+                $tree=$Fifth.ToLowerInvariant()
+            }
+        } elseif ($Third -or $Fourth -or $Fifth -or -not ([int]::TryParse($Second,[ref]$radius))) {throw $usage}
+        if ($radius -le 0 -or $Sixth) {throw $usage}
+        return [pscustomobject]@{Mode='beta';VerboseRtx=$false;Night=$false;Sun=$true;Mg2Review=$false;PlanetBenchmarkKm=$radius;PlanetBenchmarkTree=$tree;PlanetBakeOnly=($First -ieq 'bake')}
+    }
+    if ($Fourth -or $Fifth -or $Sixth) {throw 'Unexpected launch arguments'}
     if ($First -ieq 'verbose') {
         if ($Second) {throw 'verbose alone selects cosmos; use mode verbose for other modes'}
         $mode='cosmos';$verboseRtx=$true
@@ -17,7 +35,7 @@ function Resolve-OasisArgs([string]$First,[string]$Second,[string]$Third,[bool]$
         else {throw 'Third argument is supported only for beta sun mg2'}
     }
     if ($verboseRtx -and $mode -in @('target','beta')) {throw 'verbose requires a diagnostic session; use cosmos instead'}
-    [pscustomobject]@{Mode=$mode;VerboseRtx=$verboseRtx;Night=$night;Sun=$sun;Mg2Review=$mg2Review}
+    [pscustomobject]@{Mode=$mode;VerboseRtx=$verboseRtx;Night=$night;Sun=$sun;Mg2Review=$mg2Review;PlanetBenchmarkKm=0;PlanetBenchmarkTree='low';PlanetBakeOnly=$false}
 }
 function Test-OasisLauncher {
     $tests=@(
@@ -64,9 +82,9 @@ function Test-OasisLauncher {
 }
 try {
     if ($SelfTest) {Test-OasisLauncher;exit 0}
-    $r=Resolve-OasisArgs $env:OASIS_LAUNCH_FIRST $env:OASIS_LAUNCH_SECOND $env:OASIS_LAUNCH_THIRD ([bool]$Build)
+    $r=Resolve-OasisArgs $env:OASIS_LAUNCH_FIRST $env:OASIS_LAUNCH_SECOND $env:OASIS_LAUNCH_THIRD ([bool]$Build) $env:OASIS_LAUNCH_FOURTH $env:OASIS_LAUNCH_FIFTH $env:OASIS_LAUNCH_SIXTH
     if ($r.VerboseRtx) {Test-OasisLauncher}
-    $opts=@{Mode=$r.Mode;Build=[bool]$Build;VerboseRtx=[bool]$r.VerboseRtx;Night=[bool]$r.Night;Sun=[bool]$r.Sun;Mg2Review=[bool]$r.Mg2Review}
+    $opts=@{Mode=$r.Mode;Build=[bool]$Build;VerboseRtx=[bool]$r.VerboseRtx;Night=[bool]$r.Night;Sun=[bool]$r.Sun;Mg2Review=[bool]$r.Mg2Review;PlanetBenchmarkKm=[int]$r.PlanetBenchmarkKm;PlanetBenchmarkTree=[string]$r.PlanetBenchmarkTree;PlanetBakeOnly=[bool]$r.PlanetBakeOnly}
     & (Join-Path $PSScriptRoot 'RunSession.ps1') @opts
     exit $LASTEXITCODE
 } catch {Write-Host "[OASIS LAUNCH] $($_.Exception.Message)";exit 2}

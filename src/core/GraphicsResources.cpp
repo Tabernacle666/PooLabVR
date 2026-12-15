@@ -550,11 +550,17 @@ void DiagnosticLine(const char*) noexcept;
         if(partitionedTlas){
             f.ptlasCapacity=std::min(capacity,1u<<24);
             info=PtlasPrebuild(f.ptlasCapacity);
+            const auto partitions=(f.ptlasCapacity+255u)/256u;
+            f.ptlasOrigins.clear();
+            f.ptlasCenters=Host(2*UINT64(partitions)*sizeof(XMFLOAT4),D3D12_HEAP_TYPE_UPLOAD);
+            f.ptlasCentersSRV=Srv(f.ptlasCenters.Get(),partitions,sizeof(XMFLOAT4),f.ptlasCentersSRV);
             buffer(f.ptlasWriteArgs,UINT64(f.ptlasCapacity)*104u);
             f.ptlasWriteUAV=UavBuffer(f.ptlasWriteArgs.Get(),f.ptlasCapacity*26u,0,f.ptlasWriteUAV);
         }else{
             if(f.ptlasWriteUAV.Valid())ReleaseDescriptor(f.ptlasWriteUAV);
             f.ptlasWriteUAV={};
+            if(f.ptlasCentersSRV.Valid())ReleaseDescriptor(f.ptlasCentersSRV);
+            f.ptlasCentersSRV={};f.ptlasCenters.Reset();f.ptlasOrigins.clear();
             passGraph.Forget(f.ptlasWriteArgs.Get());
             f.ptlasWriteArgs.Reset();f.ptlasCapacity=0;
             device->GetRaytracingAccelerationStructurePrebuildInfo(&input,&info);

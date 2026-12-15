@@ -1,4 +1,5 @@
 #include "XR.h"
+#include "PlanetReception.h"
 #include <algorithm>
 #include <cstring>
 #include <iterator>
@@ -141,7 +142,13 @@ void XR::LocateInput(XRFrame& f,bool pollControllers){
     if(!pollControllers)return;
     auto tracking=XMLoadFloat4x4(&trackingToWorld_);
     for(const auto& info:inputSystem_->PhysicalControls())if(info.type==InputActionType::Pose)for(auto& pose:physical.State(info.id).pose)if(pose.tracked){
+        const auto offset=TransformDirection(pose.pose.p,tracking);
+        const auto row=tracking.r[3];
+        const auto position=WorldPoint{XMVectorGetX(row),XMVectorGetY(row),XMVectorGetZ(row)}+
+            f.input.trackingResidual+WorldPoint{offset.x,offset.y,offset.z};
         pose.pose=FromMatrix(Matrix(pose.pose)*tracking);
+        pose.pose.p={float(position.x),float(position.y),float(position.z)};
+        pose.positionLow=RelativeTo(position,{pose.pose.p.x,pose.pose.p.y,pose.pose.p.z});
         XMStoreFloat3(&pose.velocity,XMVector3TransformNormal(XMLoadFloat3(&pose.velocity),tracking));
         const auto angular=XMVector3TransformNormal(XMLoadFloat3(&pose.angularVelocity),tracking);
         XMStoreFloat3(&pose.angularVelocity,XMVectorScale(angular,1.f/f.input.sceneUnitsPerMeter));
@@ -263,6 +270,20 @@ void XR::LocateLate(XRFrame& f,const XRCaptureView* capture){XrViewLocateInfo l{
         XMStoreFloat4x4(&f.vp[i],vp);
         XMStoreFloat4x4(&f.inverseVP[i],XMMatrixInverse(nullptr,vp));
         f.eyes[i]=pose.p;
+        // Keep tracking-space eye separation through the world translation.
+        WorldPoint eye{pose.p.x,pose.p.y,pose.p.z};
+        if(!capture||i!=0){
+            const auto local=Convert(renderViews[i].pose).p;
+            for(unsigned axis=0;axis<3;++axis){
+                const auto row=tracking.r[axis];
+                const double value=axis==0?local.x:axis==1?local.y:local.z;
+                if(!axis)eye={XMVectorGetX(tracking.r[3]),XMVectorGetY(tracking.r[3]),XMVectorGetZ(tracking.r[3])};
+                eye=eye+WorldPoint{XMVectorGetX(row),XMVectorGetY(row),XMVectorGetZ(row)}*value;
+            }
+        }
+        if(!capture&&!f.headLockedDiagnostic)eye=eye+f.input.trackingResidual;
+        if(!capture&&f.headLockedDiagnostic&&PlanetBenchmarkKm>0.)eye=eye+f.input.headResidual;
+        f.worldEyes[i]=eye;f.worldEyesValid=true;
     }
     if(f.immersionObservation.valid)
         f.immersionObservation.renderedMm=1000.f*Length(Sub(f.eyes[1],f.eyes[0]));

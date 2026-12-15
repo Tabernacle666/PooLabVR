@@ -5,6 +5,7 @@
 #include <optional>
 #include <cctype>
 #include "VehicleStreetContact.h"
+#include "VehicleGrassWheel.h"
 #include "VehicleBikeDynamics.h"
 #include "VehicleRiderCamera.h"
 #include "VehiclePilotLamp.h"
@@ -17,6 +18,7 @@ namespace OASIS::VehicleLab {
 namespace XL = Oasis::XL500R82;
 
 class BikeSession final : private XL::RigSink {
+    uint32_t grassRelocation_{};
     const std::vector<SceneNode>& restNodes_;
     std::vector<SceneNode> poses_;
     std::unordered_map<std::string_view,uint32_t> index_;
@@ -322,10 +324,19 @@ public:
     void ToggleHandLamp(){}
     void UpdateHandLamp(const PoseActionState&,FXMMATRIX){}
     XMFLOAT3 SeatPosition()const{return TransformPoint({0.f,1.51f,-.24f},Root());}
+    std::array<GrassWheel,3> GrassWheels()const{
+        const auto root=Root();
+        // Same support coordinates as Contact(); front wheel stops contacting
+        // during a wheelie. Widths are approximate physical tyre half-widths.
+        const auto heading=TransformDirection({0.f,0.f,bike_.speed<0.?-1.f:1.f},root);
+        return {{ {TransformPoint({0.f,0.f,.7025f},root),.055f,bike_.pitch<.035,heading,grassRelocation_},
+                   {TransformPoint({0.f,0.f,-.7025f},root),.065f,true,heading,grassRelocation_},{} }};
+    }
     void IdleInteraction(const FrameInput& frame){const auto& a=StandardVrActions();rider_.Update(frame.focused,false,frame.Analog(a.grab,0),frame.Analog(a.grab,1),false,frame.targetDisplayTime);previousTime_=0;}
     void BindTuning(const BigRedTuning& t){bike_.settings=&t;}
     BigRedTelemetry Telemetry()const{return {float(bike_.Rpm()),int(bike_.gear),bike_.engineRunning,float(bike_.speed),float(bike_.pitch),float(demand_.clutch),float(std::max(demand_.frontBrake,demand_.rearBrake)),headlampOn_,rider_.Seated(),bike_.missed>0.};}
     void Relocate(float x,float z) {
+        ++grassRelocation_;
         bike_.x=x; bike_.z=z;
         camera_.Park(x,z,0.f);
         Apply({},0.,0.,bike_.gear);

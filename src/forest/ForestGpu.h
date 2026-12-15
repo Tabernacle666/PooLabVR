@@ -2,13 +2,24 @@
 #include "ForestPtlas.h"
 #include <functional>
 #include <array>
+#include <memory>
+#include <map>
 namespace OASIS::Forest {
 using ShaderLoader=std::function<std::vector<std::byte>(const wchar_t*)>;
 // Submission-owned allocations. Reclaim only after the fence of the
 // submission containing the new PTLAS and its consumers has completed.
 struct Publication {
-    std::vector<ComPtr<ID3D12Resource>> uploads,retiredBlas;
+    std::vector<ComPtr<ID3D12Resource>> uploads,retiredBlas,retiredGrass;
+    ComPtr<ID3D12Resource> renderCenters,traceTranslations;
+    ComPtr<ID3D12Resource> previousInstances,previousPartitions,previousOverrides;
+    std::vector<uint32_t> retiredBlocks,retiredRows;
+    uint32_t translationCount{};
+    uint64_t writeSlots{},operationSlots{};
+    float lightSpan{};
+    PlantStream::Clock::time_point requested{};
     bool forceClassification{};
+    std::array<uint32_t,ModelSlots> changedFixedFrom{};
+    uint32_t changedMergedModels{};
 };
 struct ComputePasses {
     ComPtr<ID3D12RootSignature> root;
@@ -20,13 +31,14 @@ struct ForestFrame {
     float params[4]{};
     uint32_t ptlas[4]{};
     float flora[4]{}; // fern reach, fruit reach, fern density fraction, fruit density
+    uint32_t changedFixedFrom[ModelSlots]{},changedMergedModels[4]{};
 };
-static_assert(sizeof(ForestFrame)==224);
+static_assert(sizeof(ForestFrame)==368);
 struct ForestRayFrame {
     float vp[2][16]{},inverseVP[2][16]{},eyes[2][4]{};
     uint32_t dimensions[4]{};
     float params[4]{},sunPosition[4]{},illumination[4]{},flora[4]{};
-    float reservedRayPadding[4]{}; // preserve the existing ray constant layout
+    float traceOrigin[4]{};
     uint32_t spomNormal[4]{},spomHeight[4]{},spomHero[4]{};
     float spomBlend[4]{};
     float spomMaterial[4]{}; // x: moss relief in metres
@@ -34,7 +46,8 @@ struct ForestRayFrame {
 static_assert(sizeof(ForestRayFrame)==464);
 struct FrameWork {
     Publication publication;
-    ComPtr<ID3D12Resource> feedback;
+    ComPtr<ID3D12Resource> feedback,grassFeedback;
+    uint32_t grassFeedbackCount{};
     uint64_t serial{};
     bool readbackPending{},publishDue{};
     UINT64 rayConstants{},hitConstants{};
@@ -45,9 +58,42 @@ class GpuForest {
     Residency residency_;
     Cuts cuts_;
     PartitionedPopulation population_;
+    WorldPoint accelerationOrigin_{};
+    std::shared_ptr<const Population> source_;
+    std::vector<uint32_t> dirtyPoses_,dirtyGrass_;
+    struct GrassBlas {
+        std::vector<uint32_t> refs;
+        ComPtr<ID3D12Resource> storage;
+    };
+    struct GrassStand {
+        uint32_t id{},slot{},desired{},current=Invalid,version{},publishedVersion{};
+        uint64_t firstFeedback=UINT64_MAX;
+        bool waiting{};
+        uint32_t affectedVersion=Invalid;
+        std::vector<uint32_t> activeGroups,wantedGroups,affected;
+        std::shared_ptr<GrassBlas> blas;
+    };
+    std::vector<GrassStand> grassStands_;
+    std::vector<uint32_t> freeGrassRows_;
+    void AdvancePages(Publication&,WorldPoint,const ForestRayFrame&);
+    void PublishPages(ID3D12GraphicsCommandList4*,Publication&);
+    std::unordered_map<uint32_t,uint32_t> grassRows_;
+    std::map<std::vector<uint32_t>,std::weak_ptr<GrassBlas>> grassCache_;
+    std::multimap<uint64_t,ComPtr<ID3D12Resource>> grassFree_;
+    std::vector<uint32_t> grassGroupUse_;
+    ComPtr<ID3D12Resource> grassOverrides_,grassSizes_,grassRefs_,grassScratch_,grassDemand_,grassDestinations_;
+    SparseGpuArena grassAffectedArena_;
+    uint32_t GrassAffectedStride()const{return 1u+(catalog_.grassSourceGroupCount+31u)/32u;}
+    void MarkGrassAffected(GrassStand&,uint16_t,uint8_t);
+    ComputePasses grassGather_;
+    void SetGrassGroups(std::vector<uint32_t>&,std::vector<uint32_t>);
+    void RecordGrassBatch(ID3D12GraphicsCommandList4*,Publication&,std::span<const std::shared_ptr<GrassBlas>>);
+    uint32_t RegisterGrassStand(uint32_t id);
+    void PublishGrass(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,Publication&,uint64_t);
     AccelerationPlan acceleration_;
     PtlasPlan ptlas_;
     SparseClasArena arena_;
+    SparseGpuArena vertexArena_,indexArena_;
     std::vector<uint32_t> hitCut_;
     std::vector<std::array<uint32_t,4>> publishedBlasMetadata_;
     std::vector<uint8_t> loaded_;
@@ -56,20 +102,26 @@ class GpuForest {
     ComPtr<ID3D12Resource> scratch_,temporary_,sizes_,temporaryAddresses_,clasAddresses_,ranges_,gaps_,refs_,
         blasScratch_,blasAddresses_,blasSizes_;
     ComPtr<ID3D12Resource> geometry_,groups_,clusters_,nodes_,vertices_,indices_,instances_,resident_,groupGeometry_,
-        partitions_,metadata_,blocks_,dispatch_,status_,assignments_,groupDemand_,speciesDemand_,previous_,
+        partitions_,metadata_,blocks_,dispatch_,status_,assignments_,groupDemand_,speciesDemand_,mergedDemand_,previous_,
         ptlasStorage_,ptlasScratch_,ptlasArgs_,operations_,samples_,history_,eligible_,links_;
     ComPtr<ID3D12CommandSignature> dispatchSignature_;
     bool built_{};
     uint64_t lastPublicationSerial_{},lastFeedbackSerial_{},lastReportSerial_{};
+    uint64_t poseWrites_{},posePartitions_{},poseRecordNs_{};
     uint32_t highWater_{};
     float lastError_{};
     std::array<float,4> lastFlora_{};
     bool cutChanged_{};
     ClasBuffers Clas()const;
+    void PublishPoses(ID3D12GraphicsCommandList4*,Publication&);
 public:
     // Startup only. Caller submits the list and keeps Publication alive.
     Publication Initialize(ID3D12Device5*,ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,
-        const SceneData&,const Population&,const ShaderLoader&);
+        const SceneData&,std::shared_ptr<const Population>,const ShaderLoader&);
+    // World-space Euler rotation about the existing root: Ry(yaw), then
+    // Rx(pitch), then Rz(roll). All angles in radians, botanical ID not slot.
+    bool SetOrientation(uint32_t id,float yaw,float pitch,float roll);
+    bool CrushTuft(uint32_t id,uint16_t tuft,uint8_t direction);
     // All previous users must precede this list on its queue (or via GPU
     // dependencies); NEVER release resources based merely on a CPU frame ID.
     Publication Publish(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,uint32_t highWater);
@@ -80,7 +132,7 @@ public:
     // Called only when all owning slot queue fences completed.
     void CollectFrame(FrameWork&);
     // Allocate and fill immutable per-frame inputs before parallel graph recording.
-    void PrepareFrame(FrameWork&,const ForestRayFrame&);
+    void PrepareFrame(FrameWork&,const ForestRayFrame&,WorldPoint player);
     void BeginFrame(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,FrameWork&,
         const ForestRayFrame&);
     void BindRay(ID3D12GraphicsCommandList4*,FrameWork&,ID3D12RootSignature*,

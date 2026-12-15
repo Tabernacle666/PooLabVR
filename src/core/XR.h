@@ -1,4 +1,5 @@
 #pragma once
+#include "WorldCoordinates.h"
 #include "Core.h"
 #include "SphereGeometry.h"
 #include "InputSystem.h"
@@ -36,6 +37,7 @@ enum class XRFrameFailure : uint8_t { None, Prepare, Tracking, SceneResidency, G
 struct XRFrame {
     std::array<XRShotHand,HandCount> shotHands{};
     std::array<std::optional<Pose>,HandCount> glovePoses{};
+    std::array<RelativePoint,HandCount> gloveLow{};
     RightHandTool rightTool{RightHandTool::Empty};
     std::optional<Pose> toolExit;
     bool headLockedDiagnostic{};
@@ -83,6 +85,8 @@ struct XRFrame {
     float headsetTargetHz{RequestedHeadsetHz};
     std::array<XMFLOAT4X4,MaxViews> vp{},inverseVP{};
     std::array<XMFLOAT3,MaxViews> eyes{};
+    std::array<WorldPoint,MaxViews> worldEyes{};
+    bool worldEyesValid{};
     std::array<XrFovf,MaxViews> fov{};
     std::array<XrRect2Di,MaxViews> presentRects{}; // Native per-eye compositor placement.
     XMFLOAT4 targetOrigin{}; // World ruler origin; w = scene units per metre, zero outside target.

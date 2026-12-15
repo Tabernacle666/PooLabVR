@@ -78,6 +78,8 @@ void UpdateShadowCell(GpuResidentTile& tile,uint32_t cell){
         key=HashShadowPart(key,o.flags);
         key=HashShadowPart(key,o.position);
         key=HashShadowPart(key,o.previousPosition);
+        key=HashShadowPart(key,o.positionLow);
+        key=HashShadowPart(key,o.previousPositionLow);
         key=HashShadowPart(key,o.rotation);
         key=HashShadowPart(key,o.previousRotation);
         key=HashShadowPart(key,o.scale);
@@ -133,6 +135,8 @@ bool SameResidentState(const GpuResidentTileObject& a,const GpuResidentTileObjec
         a.enabled==b.enabled&&a.woodLodHidden==b.woodLodHidden&&
         std::memcmp(&a.position,&b.position,sizeof(GpuFloat4))==0&&
         std::memcmp(&a.previousPosition,&b.previousPosition,sizeof(GpuFloat4))==0&&
+        std::memcmp(&a.positionLow,&b.positionLow,sizeof(GpuFloat4))==0&&
+        std::memcmp(&a.previousPositionLow,&b.previousPositionLow,sizeof(GpuFloat4))==0&&
         std::memcmp(&a.rotation,&b.rotation,sizeof(GpuFloat4))==0&&
         std::memcmp(&a.previousRotation,&b.previousRotation,sizeof(GpuFloat4))==0&&
         std::memcmp(&a.scale,&b.scale,sizeof(GpuFloat4))==0;

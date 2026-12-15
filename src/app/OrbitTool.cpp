@@ -456,7 +456,6 @@ void OrbitProfile::RestoreAtmosphere(AtmosphereSettings& atmosphere)const{
         if(const auto value=Effective(OrbitFeature(i)))atmosphere.*Definition(OrbitFeature(i)).exterior=*value;
     atmosphere.treeDensity=std::clamp(std::round(atmosphere.treeDensity),1.f,5.f);
     if(atmosphere.weatherRain>0.f&&atmosphere.weatherSnow>0.f)atmosphere.weatherSnow=0.f;
-    atmosphere.mg2PixelError=atmosphere.mg2PixelError>=1.55f?2.f:1.1f;
     atmosphere.spruceShare=std::min(atmosphere.spruceShare,1.f-atmosphere.firShare);
     if(atmosphere.radius<=0.f)return;
     if(const auto density=Effective(OrbitFeature::FogDensity))atmosphere.density=*density;

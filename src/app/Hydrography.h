@@ -28,7 +28,6 @@ inline VisualHydrography InstallVisualHydrography(SceneData& scene,const Buildin
     const auto domain=building.Territory().Domain();
     constexpr int N=VisualHydrography::N;
     constexpr float Step=VisualHydrography::Step;
-    const float groundY=building.Territory().Position({0,0},0u).y;
     constexpr size_t Count=size_t(N)*N;
     constexpr uint16_t Infinity=30000;
     // The existing grass habitat begins its transition at density .15.
@@ -39,8 +38,8 @@ inline VisualHydrography InstallVisualHydrography(SceneData& scene,const Buildin
     for(int z=0;z<N;++z)for(int x=0;x<N;++x){
         const size_t k=size_t(z)*N+x;
         const float d=BotanicalVariation::ForestDensity((float(x)+.5f)*Step,(float(z)+.5f)*Step);
-        const XMFLOAT3 p{float(domain.left)+(float(x)+.5f)*Step,groundY,
-                         float(domain.front)+(float(z)+.5f)*Step};
+        const float px=float(domain.left)+(float(x)+.5f)*Step,pz=float(domain.front)+(float(z)+.5f)*Step;
+        const XMFLOAT3 p{px,building.Territory().Support(px,pz),pz};
         // Keep the existing building/spawn exclusion zones dry.
         const bool open=d<.15f&&building.AllowsTree(p,Step*.75f);
         region[k]=open?1u:0u;

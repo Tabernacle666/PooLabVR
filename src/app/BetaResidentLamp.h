@@ -1,5 +1,6 @@
 #pragma once
 #include "Assets.h"
+#include "DiskBake.h"
 #include "BuildingCampus.h"
 #include "Graphics.h"
 #include "WorldRegistry.h"
@@ -61,7 +62,10 @@ class BetaResidentLamp {
         std::vector<Part> parts;
         std::vector<uint64_t> routes;
         bool anchored{};
-        uint64_t Id()const{return routes.front();}
+        // Identity is the creation ordinal in this object's split history.
+        // A route is a disposable lease and can change across scene loads.
+        uint64_t lineage{};
+        uint64_t Id()const{return lineage;}
         void AddPart(Part p){
             bounds.Include(p.bounds.lo);
             bounds.Include(p.bounds.hi);
@@ -69,7 +73,13 @@ class BetaResidentLamp {
         }
     };
 
+    struct Edit {
+        uint64_t parent{};
+        Plane plane{};
+        Pose lower{},upper{};
+    };
     struct Split {
+        Plane plane{};
         uint64_t parent{};
         Body lower,upper;
         XMFLOAT3 pivot{},normal{};
@@ -93,6 +103,11 @@ class BetaResidentLamp {
     uint32_t matrix_{},matte_{},light_{},unlitBulb_{Invalid};
     std::vector<uint32_t> litBulbs_;
     bool cut_{},fired_{};
+    std::vector<Edit> edits_;
+    std::filesystem::path savePath_;
+    double fallAge_{};
+    bool resumeFall_{};
+    static constexpr uint32_t SaveVersion=1;
 
     static XMFLOAT3 Cross(XMFLOAT3 a,XMFLOAT3 b){
         return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};
@@ -178,7 +193,7 @@ class BetaResidentLamp {
     static std::optional<Split> PrepareSplit(Body source,Plane plane,uint32_t matrix,
                                              const std::vector<uint32_t>& litBulbs,uint32_t unlitBulb){
         Split split;
-        split.parent=source.Id();
+        split.parent=source.Id();split.plane=plane;
         split.normal=plane.normal;
         split.lower.pose=split.upper.pose=source.pose;
         split.lower.anchored=source.anchored;
@@ -380,6 +395,10 @@ class BetaResidentLamp {
             if(part.runtime&&std::none_of(objects.begin(),objects.end(),[&](const auto& o){return o.mesh==part.mesh;}))
                 graphics.ReleaseRuntimeMesh(part.mesh);
         }
+        split.lower.lineage=2ull*edits_.size()+1u;
+        split.upper.lineage=split.lower.lineage+1u;
+        edits_.push_back({parent->Id(),split.plane,split.lower.pose,split.upper.pose});
+        fallAge_=0.;
         if(drops)fall_=Fall{split.lower.Id(),split.upper.Id(),parent->pose,split.pivot,time};
         bodies_.erase(parent);
         bodies_.push_back(std::move(split.lower));
@@ -424,14 +443,97 @@ class BetaResidentLamp {
         }
         AppendChanges(upper,landed?upper.pose:previous,changes);
         world_.ApplyBatch(changes,{},{});
+        edits_.back().upper=upper.pose;
+        fallAge_=age;
         if(landed){
             fall_.reset();
             DiagnosticLine("basalt_resident_landed matrix=1\r\n");
         }
     }
 
+    static bool ValidPose(const Pose& pose){
+        const auto& q=pose.q;
+        return std::isfinite(Length(pose.p))&&std::abs(q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w-1.f)<.001f;
+    }
+
+    bool Restore(const Body& intact){
+        DiskBake::Reader in(savePath_);
+        uint32_t version{};
+        std::vector<Edit> history;
+        double age{};
+        if(!in.Pod(version)||version!=SaveVersion||!in.Vec(history)||history.empty()||
+           !in.Pod(age)||!in.Finish()||!(age>=-1.&&age<=FallSeconds))return false;
+        std::vector<Body> restored{intact};
+        std::optional<Fall> falling;
+        for(size_t j=0;j<history.size();++j){
+            const auto& edit=history[j];
+            if(!ValidPose(edit.lower)||!ValidPose(edit.upper)||!std::isfinite(Length(edit.plane.point))||
+               !(std::abs(Length(edit.plane.normal)-1.f)<.001f))return false;
+            const auto parent=std::find_if(restored.begin(),restored.end(),
+                [&](const Body& body){return body.Id()==edit.parent;});
+            if(parent==restored.end())return false;
+            auto split=PrepareSplit(*parent,edit.plane,matrix_,litBulbs_,unlitBulb_);
+            if(!split)return false;
+            auto& lo=split->lower;auto& hi=split->upper;
+            lo.lineage=2ull*j+1u;hi.lineage=lo.lineage+1u;
+            lo.pose=edit.lower;hi.pose=edit.upper;
+            if(j+1==history.size()&&age>=0.){
+                if(!parent->anchored)return false;
+                falling=Fall{lo.Id(),hi.Id(),parent->pose,split->pivot,0.};
+            }else{
+                for(auto& part:lo.parts)part.matteCap=false;
+                for(auto& part:hi.parts)part.matteCap=false;
+            }
+            restored.erase(parent);
+            restored.push_back(std::move(lo));restored.push_back(std::move(hi));
+        }
+        edits_=std::move(history);bodies_=std::move(restored);
+        fall_=falling;resumeFall_=fall_.has_value();fallAge_=age;cut_=true;
+        return true;
+    }
+
+    // Rebuild only the surviving fragments before scene upload. No runtime
+    // page, material handle or registry route is carried between sessions.
+    void InstallBodies(SceneData& scene){
+        auto& mesh=scene.meshes;
+        std::vector<WorldObject> objects;
+        for(auto& body:bodies_){
+            for(auto& part:body.parts)if(part.mesh==Invalid){
+                MeshRange range{};
+                range.firstVertex=uint32_t(mesh.vertices.size());
+                range.firstIndex=uint32_t(mesh.indices.size());
+                range.firstMeshlet=uint32_t(mesh.meshlets.size());
+                for(const auto& v:*part.triangles){
+                    mesh.indices.push_back(uint32_t(mesh.vertices.size()));
+                    mesh.vertices.push_back(v);
+                }
+                FinishRange(mesh,range);
+                part.mesh=uint32_t(mesh.ranges.size());part.runtime=false;
+                mesh.ranges.push_back(range);mesh.deformations.emplace_back();mesh.motions.emplace_back();
+            }
+            AppendVisuals(body,objects);
+        }
+        if(cut_){
+            mesh.skin.resize(mesh.vertices.size());
+            if(!scene.triangleSolids.empty())scene.triangleSolids.resize(mesh.indices.size()/3u,Invalid);
+        }
+        const auto routes=world_.CreateBatch(objects);
+        auto first=routes.begin();
+        for(auto& body:bodies_){
+            const auto end=first+body.parts.size();
+            body.routes.assign(first,end);first=end;
+        }
+    }
+
 public:
-    BetaResidentLamp(SceneData& scene,WorldRegistry& world,BuildingCampus& campus):world_(world),campus_(campus){
+    bool Save()const{
+        if(savePath_.empty()||edits_.empty())return true;
+        DiskBake::Writer out(savePath_);
+        const double age=fall_?fallAge_:-1.;
+        return out.Pod(SaveVersion)&&out.Vec(edits_)&&out.Pod(age)&&out.Finish();
+    }
+    BetaResidentLamp(SceneData& scene,WorldRegistry& world,BuildingCampus& campus,
+                     std::filesystem::path save={}):world_(world),campus_(campus),savePath_(std::move(save)){
         const DWORD count=GetEnvironmentVariableW(L"OASIS_LAMP_GLB",nullptr,0);
         if(!count)Fail("BETA street lamp asset absent from launcher");
         std::wstring path(count,L'\0');
@@ -491,9 +593,6 @@ public:
                                    offsets.firstMaterial+object.material,object.flags));
         }
         if(intact.parts.empty())Fail("BETA street lamp has no triangles");
-        std::vector<WorldObject> objects;
-        AppendVisuals(intact,objects);
-        intact.routes=world_.CreateBatch(objects);
         SceneLight light{};
         light.position=Transform({.886f,3.565f,0.f},intact.pose);
         light.direction={0.f,-1.f,0.f};
@@ -504,7 +603,16 @@ public:
         light.innerCos=.42f;
         light_=0x80010000u+uint32_t(scene.lights.size());
         scene.lights.push_back(light);
-        bodies_.push_back(std::move(intact));
+        if(!savePath_.empty()){
+            std::error_code ec;
+            const bool exists=std::filesystem::exists(savePath_,ec);
+            if(ec||(exists&&!Restore(intact))){
+                savePath_.clear();
+                DiagnosticLine("lamp_deltas=read_failed_original_preserved\r\n");
+            }
+        }
+        if(!cut_)bodies_.push_back(std::move(intact));
+        InstallBodies(scene);
         scene.residentLampCuts=true;
     }
 
@@ -561,6 +669,7 @@ public:
     void EndLaser(){fired_=false;}
 
     void Tick(Graphics& graphics,double time){
+        if(resumeFall_){fall_->started=time-fallAge_;resumeFall_=false;}
         if(fall_)AdvanceFall(time);
         if(worker_.valid()&&worker_.wait_for(std::chrono::seconds(0))==std::future_status::ready){
             try{

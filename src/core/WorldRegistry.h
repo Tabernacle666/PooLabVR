@@ -29,6 +29,12 @@ struct WorldObject {
     int32_t tileLayer{};
     bool woodLodHidden{}; // render-only, never a canonical disable
     float ghostEffect{}; // 0 intact; 1 + normalized local fragment progression
+    // A producer supplies one world origin and the existing local poses.
+    // Legacy absolute float poses remain valid with the zero origin.
+    WorldPoint origin{};
+    WorldPoint Position(const Pose& pose)const noexcept{
+        return origin+WorldPoint{pose.p.x,pose.p.y,pose.p.z};
+    }
 };
 
 // Logical plant identity is the first of its two existing resident routes.

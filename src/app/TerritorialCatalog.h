@@ -1,5 +1,6 @@
 #pragma once
 #include "WorldRegistry.h"
+#include "../forest/PlantStock.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -20,7 +21,7 @@ public:
     static constexpr uint64_t CellCount=uint64_t(CellsPerSide)*CellsPerSide;
     static constexpr uint64_t PageCount=uint64_t(PagesPerSide)*PagesPerSide;
     static_assert(CellsPerSide%PageCells==0);
-    struct Cell {int32_t x{},z{};bool operator==(const Cell&)const=default;};
+    struct Cell {int32_t x{},z{},face{};bool operator==(const Cell&)const=default;};
     struct Page {
         int32_t x{},z{};
         bool operator==(const Page&)const=default;
@@ -36,11 +37,33 @@ public:
     struct Delta {size_t admitted{},retired{},retained{},cellsVisited{};};
 private:
     double left_{},front_{};
-    float groundY_{};
+    Planet planet_;
+    std::vector<float> support_;
+    // The same diagonal as the two triangles emitted by PermanentTerrain.
+    static constexpr int Stride=CellsPerSide/5+1;
     bool ready_{};
 public:
-    void Set(float cx,float cz,float y)noexcept{
-        left_=double(cx)-Side*.5;front_=double(cz)-Side*.5;groundY_=y;ready_=true;
+    static constexpr double SupportStep=5*TerritorialTileMeters;
+    static constexpr int SupportIntervals=Stride-1;
+    template<class Grade> void Set(float cx,float cz,float y,Grade grade){
+        left_=double(cx)-Side*.5;front_=double(cz)-Side*.5;
+        planet_.center={cx,double(y)-Planet::Radius,cz};
+        support_.resize(Stride*Stride);
+        for(int v=0;v<Stride;++v)for(int u=0;u<Stride;++u){
+            const double x=left_+u*SupportStep,z=front_+v*SupportStep;
+            support_[v*Stride+u]=float(std::lerp(planet_.TangentHeight(x,z),double(y),grade(x,z)));
+        }
+        ready_=true;
+    }
+    const Planet& Body()const{return planet_;}
+    float Support(double x,double z)const noexcept{
+        if(!Contains(x,z))return float(planet_.TangentHeight(x,z));
+        const double u=(x-left_)/SupportStep,v=(z-front_)/SupportStep;
+        const int i=std::min(int(u),Stride-2),j=std::min(int(v),Stride-2);
+        const auto* h=support_.data()+j*Stride+i;
+        const double a=u-i,b=v-j;
+        return float((1.-std::max(a,b))*h[0]+std::min(a,b)*h[Stride+1]+
+            std::abs(a-b)*h[a>b?1:Stride]);
     }
     bool Ready()const noexcept{return ready_;}
     static constexpr bool Valid(Cell c)noexcept{
@@ -59,6 +82,15 @@ public:
         const auto first=Bounds(Cell{p.x*PageCells,p.z*PageCells});
         return {first.left,first.front,first.left+PageCells*TerritorialTileMeters,
                 first.front+PageCells*TerritorialTileMeters};
+    }
+    std::optional<Cell> LocatePlant(XMFLOAT3 position,bool extended)const noexcept{
+        if(!extended)return Locate(position.x,position.z);
+        const auto delta=WorldPoint{position.x,position.y,position.z}-planet_.center;
+        const auto face=Forest::PlantStock::Face(delta);
+        const auto p=Forest::PlantStock::Local(delta,face)+planet_.center;
+        if(!ready_||!std::isfinite(planet_.TangentHeight(p.x,p.z)))return {};
+        return Cell{int32_t(std::floor((p.x-left_)/TerritorialTileMeters)),
+                    int32_t(std::floor((p.z-front_)/TerritorialTileMeters)),face};
     }
     std::optional<Cell> Locate(double x,double z)const noexcept{
         if(!ready_||!std::isfinite(x)||!std::isfinite(z)||
@@ -97,9 +129,20 @@ public:
         return TerritorialIdentity(producer,c.x,c.z,sub);
     }
     static uint32_t Seed(Cell c,uint32_t salt)noexcept{
-        uint32_t n=uint32_t(c.x)*0x9e3779b9u^uint32_t(c.z)*0x85ebca6bu^salt;
+        uint32_t n=uint32_t(c.x)*0x9e3779b9u^uint32_t(c.z)*0x85ebca6bu^salt^(uint32_t(c.face)*0x27d4eb2du);
         n^=n>>16;n*=0x7feb352du;n^=n>>15;n*=0x846ca68bu;n^=n>>16;
         return n;
+    }
+    WorldPoint PlantPosition(Cell c,uint32_t salt)const noexcept{
+        if(!c.face&&Valid(c)){
+            const auto p=Position(c,salt);
+            return {p.x,p.y,p.z};
+        }
+        const auto r=Bounds(c);
+        const auto unit=[](uint32_t n){return (double(n&0x00ffffffu)+.5)/16777216.;};
+        const double x=r.left+TerritorialTileMeters*unit(Seed(c,salt^0x11u));
+        const double z=r.front+TerritorialTileMeters*unit(Seed(c,salt^0x22u));
+        return {x,planet_.TangentHeight(x,z),z};
     }
     XMFLOAT3 Position(Cell c,uint32_t salt)const noexcept{
         const auto r=Bounds(c);
@@ -111,8 +154,9 @@ public:
             if(double(v)>=high)v=std::nextafter(v,float(low));
             return v;
         };
-        return {interior(r.left,r.right,unit(Seed(c,salt^0x11u))),
-                groundY_,interior(r.front,r.back,unit(Seed(c,salt^0x22u)))};
+        const auto x=interior(r.left,r.right,unit(Seed(c,salt^0x11u)));
+        const auto z=interior(r.front,r.back,unit(Seed(c,salt^0x22u)));
+        return {x,c.face?float(planet_.TangentHeight(x,z)):Support(x,z),z};
     }
     template<class Fn> static void Visit(Page p,Fn&& fn){
         if(!Valid(p))Fail("TERR-02 invalid source page");

@@ -52,8 +52,8 @@ public:
     const ShuttleWake::Impact& CondensationImpact() const noexcept {return condensationImpact_;}
     std::span<const ShuttleWake::Impact> CondensationImpacts()const noexcept{return {condensationImpacts_.data(),condensationImpactCount_};}
     float RainPhase()const noexcept{return rainPhase_;}
-    void SetFlightWeather(float datum,float intensity,float rain,double clock)noexcept{
-        flightWeather_=true;weatherDatum_=datum;weatherIntensity_=intensity;groundRain_=rain;weatherClock_=clock;
+    void SetFlightWeather(const Planet& body,float intensity,float rain,double clock)noexcept{
+        flightWeather_=true;flightBody_=body;weatherIntensity_=intensity;groundRain_=rain;weatherClock_=clock;
     }
     uint32_t CondensationSerial() const noexcept {return condensationSerial_;}
     void WriteCondensation(FrameInput&) const;
@@ -82,10 +82,10 @@ public:
     bool UnifiedInteraction() const noexcept {return unifiedMode_;}
     bool SeatReached() const noexcept {return !unifiedMode_||interaction_.Seated();}
     float SeatTravel() const noexcept {return unifiedMode_?interaction_.Travel():1.f;}
-    bool NearSeat(XMFLOAT3 head,double time) const noexcept;
+    bool NearSeat(WorldPoint head,double time) const noexcept;
     XMMATRIX ParkedRoot(double time) const noexcept;
-    XMMATRIX SeatTracking(double time) const noexcept;
-    Pose ExitPose() const noexcept;
+    XMMATRIX SeatTracking(double time,WorldPoint& origin) const noexcept;
+    void ExitTo(SolarPassage&)const noexcept;
     void EnableNightTestLighting() noexcept {lightMode_=LightMode::Low;if(nightHeadlights_==0)nightHeadlights_=100;if(nightTrim_==0)nightTrim_=35;}
     // Vehicle electrical state is independent of the sky clock.
     bool LightingEnabled() const noexcept {
@@ -102,6 +102,12 @@ public:
     bool ConsumeIgnition() noexcept;
     uint32_t ConsumeRotorReversals() noexcept;
     void SetParkingPosition(XMFLOAT3 position) noexcept { parkingOverride_=position; }
+    XMFLOAT4X4 SavedRoot()const noexcept;
+    static bool ValidParking(const XMFLOAT4X4&) noexcept;
+    WorldPoint RootLow()const noexcept{return rootLow_;}
+    void RestoreParking(const XMFLOAT4X4& root,WorldPoint low) noexcept {
+        parkedRoot_=root;modelToWorld_=root;rootLow_=low;
+    }
     XMFLOAT3 ParkingPosition() const noexcept;
     Pose ParkingPose(double time) const noexcept;
     float DustTravel() const noexcept {return dustTravel_;}
@@ -120,6 +126,7 @@ private:
 
     std::optional<XMFLOAT3> parkingOverride_;
     std::optional<XMFLOAT4X4> parkedRoot_;
+    WorldPoint rootLow_{};
     VehicleInteraction interaction_;
     enum class LightMode : unsigned {Sneaking,Off,Low,High};
     bool unifiedMode_{},freeAttitude_{};
@@ -139,7 +146,7 @@ private:
     void InitBeam();
     void CancelBeam() noexcept;
     void ReadBeam(const FrameInput&,const VrInputActions&);
-    void AllocateBeam(Vaisseaux::FlightDemand&,FXMMATRIX,XMFLOAT3,double) const;
+    void AllocateBeam(Vaisseaux::FlightDemand&,FXMMATRIX,XMFLOAT3,XMFLOAT3,double) const;
     OptionPage optionPage_{OptionPage::Travel};
     int optionField_{};
     uint32_t optionCue_{},materialSlot_{};
@@ -159,7 +166,8 @@ private:
     std::array<ShuttleWake::Impact,24> condensationImpacts_{};
     unsigned condensationImpactCount_{};
     bool flightWeather_{};
-    float weatherDatum_{},weatherIntensity_{},groundRain_{},rainPhase_{};
+    Planet flightBody_{};
+    float weatherIntensity_{},groundRain_{},rainPhase_{};
     double weatherClock_{};
     uint32_t condensationSerial_{},condensationSeed_{0x31bf931du};
     double condensationTime_{-1.};

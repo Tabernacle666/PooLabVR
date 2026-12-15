@@ -744,6 +744,7 @@ void DiagnosticLine(const char*) noexcept;
         roomProbeCursor=0;roomProbeNextCellScan=roomProbeLastSchedule=-1.;roomProbeCredits=0.;
         roomProbeWideRevision=roomProbeAllCellsRevision=roomProbeNonresidentRevision=0;
         for(auto& f:frames){
+            release(f.ptlasCentersSRV);f.ptlasCenters.Reset();f.ptlasOrigins.clear();
             release(f.ptlasWriteUAV);resetResource(f.ptlasWriteArgs);f.ptlasCapacity=0;
             release(f.opticalStatsUAV);resetResource(f.opticalStats);f.opticalStatsReadback.Reset();
             f.opticalSampleFence=f.opticalSampleFrame=0;
@@ -1171,12 +1172,13 @@ void DiagnosticLine(const char*) noexcept;
         scene.scale={o.scale.x,o.scale.y,o.scale.z};
         scene.mesh=o.mesh;scene.material=o.material;scene.flags=o.flags;scene.id=o.renderId;
         auto result=ConvertObject(scene,0.f);
+        result.positionLow=o.previousPositionLow;
         if((o.flags&OASIS_INSTANCE_GHOST_VISIBLE)&&o.scale.w>=1.f)
             result.visualData=0x80000000u|uint32_t(std::clamp(o.scale.w-1.f,0.f,1.f)*65535.f+.5f);
         return result;
     }
 
-    GpuInstance Graphics::Impl::ConvertObject(const RenderObject& o,float alpha)const{
+    GpuInstance Graphics::Impl::ConvertObject(const RenderObject& o,float alpha,const WorldPoint* origin)const{
         if(o.mesh>=meshes.ranges.size()||o.material>=surfaceData.size())Fail("render asset handle");
 
 
@@ -1188,6 +1190,12 @@ void DiagnosticLine(const char*) noexcept;
         const Pose p=stationary?o.current:Blend(o.previous,o.current,alpha);
         GpuInstance out{};auto bounds=meshes.ranges[o.mesh].bounds;float expansion=(o.flags&DeformedObject)?1+std::abs(meshes.deformations[o.mesh].axisAmplitude.w):1;
         out.positionRadius={p.p.x,p.p.y,p.p.z,bounds.w*std::max({std::abs(o.scale.x),std::abs(o.scale.y),std::abs(o.scale.z)})*expansion};out.rotation={p.q.x,p.q.y,p.q.z,p.q.w};out.scale={o.scale.x,o.scale.y,o.scale.z};
+        if(origin){
+            const auto split=SplitPosition(*origin+WorldPoint{p.p.x,p.p.y,p.p.z});
+            auto& high=out.positionRadius;
+            high.x=split.high.x;high.y=split.high.y;high.z=split.high.z;
+            out.positionLow={split.low.x,split.low.y,split.low.z,1.f};
+        }
         const uint32_t visual=o.flags&(ShuttleCrt|ShuttleSpeedDust);
         if(visual!=0u&&(visual&(visual-1u)))Fail("Instance has multiple visual payloads");
         if((o.flags&SolarWorldVisual)&&!(o.flags&NoRayTracing))Fail("Cosmos visuals require NoRayTracing");

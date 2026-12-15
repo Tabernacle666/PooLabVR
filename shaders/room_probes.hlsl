@@ -37,7 +37,8 @@ float4 TraceRoomProbe(Light light,float3 direction){
     const bool useCut=CutRayActive();
     RaytracingAccelerationStructure scene=ResourceDescriptorHeap[TLAS];
     RayQuery<RAY_FLAG_NONE> query;
-    query.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(3u,useCut),ray);
+    RayDesc localTrace=ray;localTrace.Origin-=traceBase.xyz;
+    query.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(3u,useCut),localTrace);
     while(query.Proceed()){
         if(query.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;
         const uint rayIndex=query.CandidateInstanceID();

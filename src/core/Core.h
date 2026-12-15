@@ -1,4 +1,5 @@
 #pragma once
+#include "WorldCoordinates.h"
 
 
 #ifndef NOMINMAX
@@ -75,7 +76,10 @@ constexpr uint32_t MaxActionSets=16;
 struct PhysicalControlId {uint32_t value{Invalid};explicit operator bool()const{return value!=Invalid;}bool operator==(const PhysicalControlId&)const=default;};
 struct ActionId {uint32_t value{Invalid};explicit operator bool()const{return value!=Invalid;}bool operator==(const ActionId&)const=default;};
 struct ActionSetId {uint32_t value{Invalid};explicit operator bool()const{return value!=Invalid;}bool operator==(const ActionSetId&)const=default;};
-struct PoseActionState {Pose pose;XMFLOAT3 velocity{},angularVelocity{};bool tracked{};};
+struct PoseActionState {
+    Pose pose;XMFLOAT3 velocity{},angularVelocity{};bool tracked{};
+    RelativePoint positionLow{};
+};
 struct InputActionState {
     std::array<XMFLOAT2,InputSourceCount> vector{};std::array<float,InputSourceCount> scalar{};std::array<bool,InputSourceCount> active{},down{},pressed{};std::array<PoseActionState,InputSourceCount> pose{};
 };
@@ -94,6 +98,8 @@ struct FrameInput {
     OfficePcInput officePc{};
     uint64_t frameId{},trackingRevision{};int64_t targetDisplayTime{},targetDisplayQpc{};double time{};Pose head;uint32_t actionCount{};std::array<InputActionState,MaxActions> actions{};bool focused{};
     float sceneUnitsPerMeter{1.f},farClipMeters{FarZ};
+    WorldPoint headResidual{}; // precision lost by the published head pose
+    WorldPoint trackingResidual{}; // world translation lost by the float tracking matrix
     double solarTime{-1.};
     double skyTime{-1.}; // independent BETA light clock; negative uses solarTime
     bool skyMoonless{};
@@ -108,6 +114,7 @@ struct FrameInput {
     bool cameraWoodGuard{}; // BETA climbing only: late stereo camera constraint
     bool forestExterior{};
     float forestGroundY{};
+    XMFLOAT4 radialAir{}; // local vertical, altitude relative to exterior soil
     double weatherTime{}; // common BETA weather clock, independent of frame cadence
     float shuttleRainPhase{}; // four impacts, outward wipe, return and bubble decay
     uint32_t shuttleCondensationCount{};
@@ -141,7 +148,27 @@ enum class MicroFamily : uint32_t { Firefly, Vehicle, Other, Count };
 // Compact emitters in native metres; power is calibrated renderer intensity (not lumens).
 struct MicroLight {XMFLOAT3 position{};float range{.75f};XMFLOAT3 color{1,1,1};float power{};XMFLOAT3 direction{0,0,1};float outerCos{-1.f};float innerCos{1.f},emitterRadius{.003f};MicroFamily family{MicroFamily::Other};};
 inline constexpr uint32_t MicroLightCapacity=32u;
-struct RenderScene {uint64_t inputFrameId{},simulationTick{};double time{};uint32_t count{},lightCount{};std::vector<SceneLight> lights;std::vector<RenderObject> objects;std::vector<MicroLight> microLights; XMFLOAT4 lightbeamOptics{},lightbeamAim{}; float shuttleAirImpurity{}; XMFLOAT4 shuttleBeamTuning{}; std::array<uint32_t,128> lightbeamHeat{};};
+struct RenderOriginRange {size_t first{},end{};WorldPoint origin{};};
+struct RenderScene {uint64_t inputFrameId{},simulationTick{};double time{};uint32_t count{},lightCount{};std::vector<SceneLight> lights;std::vector<RenderObject> objects;std::vector<MicroLight> microLights; XMFLOAT4 lightbeamOptics{},lightbeamAim{}; float shuttleAirImpurity{}; XMFLOAT4 shuttleBeamTuning{}; std::array<uint32_t,128> lightbeamHeat{};XMFLOAT3 shuttleOrigin{},roadOrigin{};XMFLOAT3 lampOffsets[2]{},roadLamp{};uint32_t roadLampNode{Invalid};
+    // Transient origin ranges follow append order; authored asset records stay unchanged.
+    std::vector<RenderOriginRange> localOrigins;
+    void AttachOrigin(size_t index,WorldPoint origin){
+        if(!localOrigins.empty()){
+            auto& last=localOrigins.back();
+            if(index<last.end)Fail("Render origin range overlap");
+            if(index==last.end&&origin.x==last.origin.x&&origin.y==last.origin.y&&origin.z==last.origin.z){
+                ++last.end;return;
+            }
+        }
+        localOrigins.push_back({index,index+1,origin});
+    }
+    const WorldPoint* Origin(size_t index)const noexcept{
+        auto it=std::upper_bound(localOrigins.begin(),localOrigins.end(),index,
+            [](size_t i,const RenderOriginRange& r){return i<r.first;});
+        if(it==localOrigins.begin())return nullptr;
+        --it;return index<it->end?&it->origin:nullptr;
+    }
+};
 struct HapticEvent {uint32_t hand{};float amplitude{},duration{};uint64_t inputFrameId{};ActionId action{};};
 
 }

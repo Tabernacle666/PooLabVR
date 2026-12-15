@@ -1,4 +1,5 @@
 #pragma once
+#include "WorldCoordinates.h"
 #include "GpuMeshTypes.h"
 #include <array>
 #include <cstdint>
@@ -27,22 +28,12 @@ struct GpuSceneCacheStats {
 };
 
 
-struct GpuTileKey {
-    int64_t x{},z{};
-    int32_t layer{};
-    bool operator==(const GpuTileKey&)const=default;
-    bool operator<(const GpuTileKey& other)const noexcept{
-        if(x!=other.x)return x<other.x;
-        if(z!=other.z)return z<other.z;
-        return layer<other.layer;
-    }
-};
 inline constexpr int64_t ExpansionCanopyPageOrigin(int64_t cell) noexcept {
     const auto remainder=cell%ExpansionCanopyPageCells;
     return cell-(remainder<0?remainder+ExpansionCanopyPageCells:remainder);
 }
-inline constexpr GpuTileKey ExpansionCanopyPageKey(int64_t x,int64_t z) noexcept {
-    return {ExpansionCanopyPageOrigin(x),ExpansionCanopyPageOrigin(z),ExpansionCanopyTileLayer};
+inline constexpr GpuTileKey ExpansionCanopyPageKey(int64_t x,int64_t z,int64_t y) noexcept {
+    return {ExpansionCanopyPageOrigin(x),ExpansionCanopyPageOrigin(z),ExpansionCanopyTileLayer,ExpansionCanopyPageOrigin(y)};
 }
 struct GpuResidentTileObject {
     uint64_t identity{};
@@ -54,16 +45,17 @@ struct GpuResidentTileObject {
     uint32_t enabled{1};
     uint64_t revision{1};
     bool woodLodHidden{}; // CPU-only; GPU receives the effective enabled bit
+    GpuFloat4 positionLow{},previousPositionLow{};
 };
 struct GpuResidentTileGpuInstance {
     GpuInstance instance{};
     GpuFloat4 sector{};
-    // Keep the 96-byte GPU record and enabled offset stable. The first
+    // The first
     // two words carry the persistent 64-bit MG2 instance identity.
     // A zero route tag uses the ordinary resident namespace.
     uint32_t padding0{},padding1{},enabled{1},routeKeyBits{};
 };
-static_assert(sizeof(GpuResidentTileGpuInstance)==96);
+static_assert(sizeof(GpuResidentTileGpuInstance)==112);
 
 struct GpuResidentTile {
     static constexpr uint32_t Cells=1;
