@@ -252,5 +252,15 @@
         "Qui fera le bonheur de toute la famille."
       ]
     }
-  ]
+  ],
+  "spine": {
+    "title": [
+      "CONTES",
+      "DU TEMPS",
+      "PASSÉ"
+    ],
+    "author": [
+      "PERRAULT"
+    ]
+  }
 }

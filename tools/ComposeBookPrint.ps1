@@ -10,6 +10,7 @@ function Test-PrintCache([string]$Folder) {
     if (!(Test-Path -LiteralPath $manifest -PathType Leaf)) { return $false }
     $entries = [IO.File]::ReadAllLines($manifest)
     if ($entries.Length -lt 8 -or $entries[0] -ne 'OASIS-PRINT-3' -or !(Test-Path -LiteralPath (Join-Path $Folder 'paper.jpg') -PathType Leaf)) { return $false }
+    if (!(Test-Path -LiteralPath (Join-Path $Folder 'spine-stamp.png') -PathType Leaf)) { return $false }
     foreach ($entry in $entries) {
         if ($entry.StartsWith('file:') -and !(Test-Path -LiteralPath (Join-Path $Folder $entry.Substring(5)) -PathType Leaf)) {
             return $false
@@ -152,6 +153,65 @@ function Fit-AuthoredFace([int]$Index) {
         return $result
     } finally { $sourceImage.Dispose() }
 }
+function Write-SpineStamp {
+    # The two title compartments are between the real raised cords in
+    # Fabriquer.py, at y=+61 mm and +20.5 mm. Draw on a physical plane
+    # first, then unwrap to the original spine UVs (no squashed glyphs).
+    $maskW=768; $maskH=3072
+    $caliper = if ($null -ne $book.paper.caliper) { [double]$book.paper.caliper } else { .000111111111 }
+    $depth = $caliper * ($faces.Count / 2 + 1)
+    $arcMm = 45.0 * $depth / .019
+    $density = $maskH / ($pageHeight+2*$overhangY)
+    $physicalW = [int][Math]::Max(32,[Math]::Round($arcMm*$density))
+    $plane=[Drawing.Bitmap]::new($physicalW,$maskH)
+    $g=[Drawing.Graphics]::FromImage($plane)
+    $g.Clear([Drawing.Color]::Black)
+    $g.TextRenderingHint=[Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+    $g.SmoothingMode=[Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $spineFamily='Times New Roman'
+    foreach ($candidate in @('EB Garamond','Garamond','Palatino Linotype')) {
+        if ([Drawing.FontFamily]::Families.Name -contains $candidate) { $spineFamily=$candidate;break }
+    }
+    $stampFont=[Drawing.Font]::new($spineFamily,[single](4.2*$density),[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
+    $white=[Drawing.Brushes]::White
+    $spineFmt=[Drawing.StringFormat]::GenericTypographic
+    $spineFmt.Alignment=[Drawing.StringAlignment]::Center
+    try {
+        for($panel=0;$panel -lt 2;$panel++){
+            $words = if ($panel -eq 0) { @($book.spine.title) } else { @($book.spine.author) }
+            if (!$words -or !$words[0]) { throw 'Missing spine inscription' }
+            $cy = if ($panel -eq 0) {.249*$maskH} else {.416*$maskH}
+            $available = .56*$physicalW
+            $widest=0.0
+            foreach($word in $words) {
+                $widest=[Math]::Max($widest,$g.MeasureString([string]$word,$stampFont,[Drawing.PointF]::Empty,[Drawing.StringFormat]::GenericTypographic).Width)
+            }
+            $size=[single]($stampFont.Size*[Math]::Min(1.0,$available/[Math]::Max(1.0,$widest)))
+            $font=[Drawing.Font]::new($spineFamily,$size,[Drawing.FontStyle]::Regular,[Drawing.GraphicsUnit]::Pixel)
+            try {
+                $step=$font.GetHeight($g)*1.16
+                $y=[single]($cy-$step*$words.Count/2)
+                foreach($word in $words){
+                    $g.DrawString([string]$word,$font,$white,[Drawing.PointF]::new([single]($physicalW/2),$y),$spineFmt)
+                    $y += [single]$step
+                }
+            } finally {$font.Dispose()}
+        }
+        $g.Dispose();$g=$null
+        $mask=[Drawing.Bitmap]::new($maskW,$maskH)
+        $out=[Drawing.Graphics]::FromImage($mask)
+        try {
+            $out.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $out.DrawImage($plane,0,0,$maskW,$maskH)
+        } finally {$out.Dispose()}
+        try {$mask.Save((Join-Path $temp 'spine-stamp.png'),[Drawing.Imaging.ImageFormat]::Png)}
+        finally {$mask.Dispose()}
+        Write-Host "[OASIS CULTURE] spine stamp $maskW x $maskH; $spineFamily"
+    } finally {
+        if($null -ne $g){$g.Dispose()}
+        $spineFmt.Dispose();$stampFont.Dispose();$plane.Dispose()
+    }
+}
 function Finish-Page([Drawing.Bitmap]$Bitmap,$Graphics) {
     Draw-Centred $Graphics ([string]($faces.Count+1)) $label ([single]($H-104*$scale))
     $Graphics.Dispose()
@@ -242,6 +302,7 @@ try {
     # added only when parity requires it, not to pad to a fixed page count.
     $faces.Add('blank')
     if ($faces.Count % 2) { $faces.Add('blank') }
+    Write-SpineStamp
     $inv = [Globalization.CultureInfo]::InvariantCulture
     $values = @('caliper','grammage','flexibility','tearWork','roughness') | ForEach-Object {
         if ($null -eq $book.paper.$_) { '-' } else { ([double]$book.paper.$_).ToString('R',$inv) }

@@ -9,6 +9,7 @@
 #include "BookPagination.h"
 #include "BookPrintResidency.h"
 #include "BookMaterialSurfaces.h"
+#include "BookSpineSurface.h"
 #include <future>
 #include <chrono>
 #include <set>
@@ -43,6 +44,7 @@ class BookSession {
     struct Edition {
         float depth{};
         std::map<uint32_t,uint32_t> materials;
+        std::filesystem::path printRoot;
     };
     std::vector<Edition> editionResources_;
     size_t activeEdition_{};
@@ -582,7 +584,7 @@ class BookSession {
     }
 
     void InstallAdditionalEditions(SceneData& scene,const std::vector<std::string>& names,uint32_t first){
-        editions_.Add(int(paper_.size()));editionResources_.push_back({stackDepth_,{}});
+        editions_.Add(int(paper_.size()));editionResources_.push_back({stackDepth_,{},Environment(L"OASIS_FABLES_PRINT")});
         const auto folder=Environment(L"OASIS_PERRAULT_PRINT");
         if(folder.empty())return;
         const std::filesystem::path root(folder);
@@ -630,7 +632,7 @@ class BookSession {
         if(faces.size()>size_t(std::numeric_limits<int>::max()))
             throw AssetImportError("Additional edition too many faces");
         const auto edition=editions_.Add(int(faces.size()));
-        Edition resource;resource.depth=Paper::BlockDepth(stock_,unsigned(faces.size()/2-1));
+        Edition resource;resource.depth=Paper::BlockDepth(stock_,unsigned(faces.size()/2-1));resource.printRoot=root;
         for(uint32_t i=0;i<names.size();++i){
             const std::string_view name=names[i];
             if(!name.starts_with("Veau ")&&!name.starts_with("Mors "))continue;
@@ -809,6 +811,61 @@ class BookSession {
             " caliper_m="+std::to_string(stock_.caliper)+" board_m="+std::to_string(binding_.boardThickness)+
             " width_m="+std::to_string(format_.width)+" height_m="+std::to_string(format_.height)+"\r\n";
         DiagnosticLine(info.c_str());
+    }
+
+    void InstallSpineTitles(SceneData& scene,const std::vector<std::string>& names,uint32_t first){
+        if(!binding_.authoredLeather||editionResources_.empty()||editionResources_[0].printRoot.empty())return;
+        std::set<uint32_t> leather,gold;
+        for(uint32_t i=0;i<names.size();++i){
+            const std::string_view name=names[i];
+            if(name.starts_with("Veau "))leather.insert(first+i);
+            if(name.starts_with("Or des ")||name.starts_with("Dorure "))gold.insert(first+i);
+        }
+        // Reserve only the two letter compartments in the authored gold
+        // decoration. Retain the source leather mesh and all raised cords.
+        for(auto& object:parts_[Spine])if(gold.contains(object.material)){
+            auto& m=scene.meshes;
+            const auto old=m.ranges.at(object.mesh);
+            std::vector<uint32_t> indices;indices.reserve(old.indexCount);
+            for(uint32_t t=old.firstIndex;t+2<old.firstIndex+old.indexCount;t+=3){
+                const auto a=m.vertices[m.indices[t]].position,b=m.vertices[m.indices[t+1]].position,
+                    c=m.vertices[m.indices[t+2]].position;
+                if(!Paper::ReservedStampPanel((a.x+b.x+c.x)/3.f,(a.y+b.y+c.y)/3.f))
+                    indices.insert(indices.end(),{m.indices[t],m.indices[t+1],m.indices[t+2]});
+            }
+            if(indices.empty())throw AssetImportError("Book spine ornament geometry");
+            MeshRange range{};range.firstVertex=uint32_t(m.vertices.size());
+            range.firstIndex=uint32_t(m.indices.size());range.firstMeshlet=uint32_t(m.meshlets.size());
+            std::map<uint32_t,uint32_t> remap;
+            for(auto index:indices){
+                auto [it,fresh]=remap.try_emplace(index,uint32_t(m.vertices.size()));
+                if(fresh){const auto vertex=m.vertices.at(index);m.vertices.push_back(vertex);}
+                m.indices.push_back(it->second);
+            }
+            FinishRange(m,range);
+            object.mesh=uint32_t(m.ranges.size());
+            m.ranges.push_back(range);m.deformations.emplace_back();m.motions.emplace_back();
+            if(!m.skin.empty())m.skin.resize(m.vertices.size());
+            if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
+        }
+        for(auto& object:parts_[Spine])if(leather.contains(object.material)){
+            const uint32_t original=object.material;
+            uint32_t primary=Invalid;
+            for(size_t e=0;e<editionResources_.size();++e){
+                auto& edition=editionResources_[e];
+                const auto path=edition.printRoot/"spine-stamp.png";
+                auto mask=LoadTexture(path.wstring(),TextureUse::Linear);
+                const auto it=edition.materials.find(original);
+                const auto source=it==edition.materials.end()?original:it->second;
+                auto material=Paper::FinishSpine(scene,scene.materials.at(source),mask,1668u+uint32_t(e)*29u);
+                const auto index=uint32_t(scene.materials.size());
+                scene.materials.push_back(material);
+                scene.materialNames.emplace_back("Book spine stamped edition "+std::to_string(e));
+                if(e==0)primary=index;
+                else edition.materials[primary]=index;
+            }
+            object.material=primary;
+        }
     }
 
     // LoadSceneGLTF converts glTF +Z (the printed face) to engine -Z.
@@ -1005,6 +1062,7 @@ public:
         InstallPrint(scene);
         InstallBinding(scene,book.materialNames,offsets.firstMaterial);
         InstallAdditionalEditions(scene,book.materialNames,offsets.firstMaterial);
+        InstallSpineTitles(scene,book.materialNames,offsets.firstMaterial);
         pagination_.Reset(editions_.At(0).count);
         gesture_.format=format_;
         leaf_.Install(scene,format_,stock_.caliper);

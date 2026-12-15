@@ -5117,5 +5117,14 @@
     "overhang_x_mm": 6,
     "overhang_y_mm": 3.7,
     "body_em_mm": 7.125
+  },
+  "spine": {
+    "title": [
+      "FABLES",
+      "CHOISIES"
+    ],
+    "author": [
+      "LA FONTAINE"
+    ]
   }
 }

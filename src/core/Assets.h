@@ -165,6 +165,7 @@ std::vector<std::byte> ReadBytes(const std::wstring&);
 MeshData LoadGLTF(const std::wstring&);
 TextureData LoadKTX2(const std::wstring&,bool);
 TextureData DecodeTexture(std::span<const std::byte>,TextureUse);
+TextureData BuildRgbaTexture(uint32_t width,uint32_t height,std::vector<uint8_t> pixels,TextureUse use);
 TextureData TryLoadOverrideTexture(const std::filesystem::path&,TextureUse);
 TextureData LoadTexture(const std::wstring&,TextureUse);
 TextureData LoadPhotographicTexture(const std::wstring&,TextureUse);

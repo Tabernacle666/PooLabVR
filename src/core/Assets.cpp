@@ -198,6 +198,14 @@ static void Mipmaps(TextureData& result,std::vector<uint8_t> pixels,TextureUse u
         pixels=std::move(next);w=nw;h=nh;
     }
 }
+TextureData BuildRgbaTexture(uint32_t width,uint32_t height,std::vector<uint8_t> pixels,TextureUse use){
+    if(!width||!height||uint64_t(width)*height*4u!=pixels.size()||use==TextureUse::Height)
+        AssetFail("RGBA texture dimensions");
+    TextureData result;result.width=width;result.height=height;result.normal=use==TextureUse::Normal;
+    result.format=use==TextureUse::Color?DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:DXGI_FORMAT_R8G8B8A8_UNORM;
+    Mipmaps(result,std::move(pixels),use);
+    return result;
+}
 static void MipmapsR16(TextureData& result,std::vector<uint16_t> pixels) {
     result.format=DXGI_FORMAT_R16_UNORM;uint32_t w=result.width,h=result.height;
     for(;;) {
