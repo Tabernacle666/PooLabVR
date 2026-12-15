@@ -523,7 +523,10 @@ void ShuttleAssets::Append(RenderScene& scene,const FrameInput& input,const Shut
             auto lamp=mapDot_;lamp.material=lampMaterial_;
             append(lamp,XMMatrixScaling(1.f,.035f,.070f)*XMMatrixTranslation(local.x,local.y,local.z)*hull,false,0u,FirstRoofLampId+side);
             SceneLight light{};light.id=0x75003100u+side;light.position=TransformPoint(Add(local,{.018f,0,0}),root);
-            light.direction=pilot.LightbeamActive()?Unit(Sub(seekTarget,light.position)):Unit(TransformDirection({std::cos(XMConvertToRadians(roadElevation)),std::sin(XMConvertToRadians(roadElevation)),0.f},root));
+            scene.lampOffsets[side]=TransformPoint(Add(local,{.018f,0,0}),hull);
+            const auto beamDelta=pilot.BeamWorldLocked()?Sub(seekTarget,light.position):
+                TransformDirection(Sub({pilot.BeamFocus(),0,0},Add(local,{.018f,0,0})),root);
+            light.direction=pilot.LightbeamActive()?Unit(beamDelta):Unit(TransformDirection({std::cos(XMConvertToRadians(roadElevation)),std::sin(XMConvertToRadians(roadElevation)),0.f},root));
             light.radius=pilot.LightbeamActive()?std::max(36.f,pilot.BeamFocus()*2.f):roadRange;
             light.color={.82f,.92f,1.f};light.power=seek?10500.f:21000.f*roadIntensity*.01f*pilot.NightHeadlights();
             if(pilot.LightbeamActive()){

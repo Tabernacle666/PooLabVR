@@ -434,6 +434,18 @@ public:
     void AtmosphereContext(FrameInput& input,bool squareFog=false){
         input.forestExterior=false;
         input.forestFogExtension={};
+        input.radialAir={};
+        if(squareFog&&Territory().Ready()){
+            const auto p=input.head.p;
+            const auto head=WorldPoint{p.x,p.y,p.z}+input.headResidual;
+            if(OnOuterSurface(head)){
+                const auto& body=Territory().Body();
+                const auto up=body.Up(head);
+                input.radialAir={float(up.x),float(up.y),float(up.z),float(body.Altitude(head))};
+                input.forestExterior=true;
+                return;
+            }
+        }
         if(squareFog&&benchCampusEnabled_&&!forestReception_){
             // O, A, S-west, I, S-east: distinct fixed signatures. Use a
             // double clock independent of sky speed, frame rate and residency.

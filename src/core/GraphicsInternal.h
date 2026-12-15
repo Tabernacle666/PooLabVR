@@ -236,7 +236,8 @@ struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previ
     XMUINT4 pauseMeta,pauseTitle,pauseDetail;
     XMUINT4 pauseRows[8],pauseValues[8];
     XMFLOAT4 pauseOrigin,pauseRight,pauseUp,pauseNormal;
-    XMFLOAT4 eyeLow[MaxViews],traceBase,shuttleOrigin,roadOrigin;
+    XMFLOAT4 eyeLow[MaxViews],traceBase,shuttleOrigin,roadOrigin,radialAir;
+    XMFLOAT4X4 eyeInverse[MaxViews];
     XMFLOAT4X4 prevDlssVP[2];XMFLOAT4 dlssJitter;XMUINT4 dlssOutput;};
 static_assert(sizeof(Constants)%256==0);
 static_assert(sizeof(Constants)<=16u*D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT);

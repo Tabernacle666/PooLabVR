@@ -718,6 +718,7 @@ float Halton(uint32_t index,uint32_t base){
                     c.eyeLow[view]={low.x,low.y,low.z,offset};
                     clip.r[3]=XMVectorSet(0,0,offset,0);
                 }
+                XMStoreFloat4x4(&c.eyeInverse[view],XMMatrixInverse(nullptr,clip));
                 const auto m=XMMatrixTranspose(clip);
                 const XMVECTOR planes[]{m.r[3]+m.r[0],m.r[3]-m.r[0],m.r[3]+m.r[1],m.r[3]-m.r[1],
                                         m.r[2],m.r[3]-m.r[2]};
@@ -798,6 +799,7 @@ float Halton(uint32_t index,uint32_t base){
             std::clamp(xr.input.weatherPhysicalIntensity,0.f,2.f),xr.input.weatherRainEffective>0.f?std::clamp(xr.input.weatherRainEffective,0.f,1.f):atmosphere.weatherRain>0.f?std::clamp(atmosphere.weatherRain,0.f,1.f):-std::clamp(atmosphere.weatherSnow,0.f,1.f),float(xr.input.weatherTime)};
         c.weatherDrift={xr.input.weatherDrift.x,0.f,xr.input.weatherDrift.z,xr.input.weatherStorm};
         for(size_t i=0;i<5;++i){c.weatherCenters[i]=atmosphere.weatherCenters[i];c.weatherHalves[i]=atmosphere.weatherHalves[i];}
+        c.radialAir=xr.input.radialAir;
         c.forestFogExtension=xr.input.forestFogExtension;
         if(solarSystem&&atmosphere.forestAtmosphere&&c.forestFogExtension.w!=0.f)
             c.forestAtmosphere.x=std::max(0.f,atmosphere.forestFog);
@@ -824,7 +826,8 @@ float Halton(uint32_t index,uint32_t base){
             std::copy(xr.input.aviationBeacons.begin(),xr.input.aviationBeacons.end(),c.aviationBeacons);
             for(const auto& lamp:visualFrame.lights)if(lamp.id>=0x75003100u&&lamp.id<=0x75003101u){
                 const auto i=lamp.id-0x75003100u;
-                c.shuttleLamp[i]={lamp.position.x,lamp.position.y,lamp.position.z,lamp.power/10500.f};
+                const auto d=visualFrame.lampOffsets[i];
+                c.shuttleLamp[i]={d.x,d.y,d.z,lamp.power/10500.f};
                 c.shuttleLampAxis[i]={lamp.direction.x,lamp.direction.y,lamp.direction.z,lamp.outerCos};
                 if(i==0u)c.shuttleLampRange.x=lamp.radius;else c.shuttleLampRange.y=lamp.radius;
             }

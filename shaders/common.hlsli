@@ -246,7 +246,8 @@ cbuffer Frame:register(b0){
     uint4 pauseMeta,pauseTitle,pauseDetail;
     uint4 pauseRows[8],pauseValues[8];
     float4 pauseOrigin,pauseRight,pauseUp,pauseNormal;
-    float4 eyeLow[MaxViews],traceBase,shuttleOrigin,roadOrigin; // low position and reverse-Z projection offset
+    float4 eyeLow[MaxViews],traceBase,shuttleOrigin,roadOrigin,radialAir;
+    row_major float4x4 eyeInverse[MaxViews]; // low position and reverse-Z projection offset
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];
     float4 dlssJitter;
@@ -561,6 +562,10 @@ GpuInstance NativeSolarInstance(GpuInstance instance){
     return instance;
 }
 
+float3 EyeVector(float2 uv,float depth,uint view){
+    float4 p=mul(float4(uv*float2(2,-2)+float2(-1,1),depth,1),eyeInverse[view]);
+    return p.xyz/p.w-(eyeLow[view].w==0.f?eye[view].xyz:float3(0,0,0));
+}
 float3 Unproject(float2 uv,float depth,uint view){float4 p=mul(float4(uv*float2(2,-2)+float2(-1,1),depth,1),inverseVP[view]);return p.xyz/p.w;}
 float DepthAt(float z){return (timing.x*timing.y/z-timing.x)/(timing.y-timing.x);}
 float LinearDepth(float d){return timing.x*timing.y/(timing.x+d*(timing.y-timing.x));}
