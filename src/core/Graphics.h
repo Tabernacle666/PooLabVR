@@ -274,6 +274,7 @@ public:
     bool SetSurfaceSettings(const SurfaceSettings&);
     void SetMaterialTuning(std::span<const MaterialTuning>);
     void QueueOfficePcFrame(std::vector<std::byte> pixels);
+    bool QueueBookPrintTexture(uint32_t texture,TextureData&& page);
     void UpdateDlss(int direction);
     bool PrepareDlss(DlssPreset preset);
     bool SetDlssScale(float scale);

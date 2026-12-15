@@ -466,6 +466,12 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     TextureResource officeVga;
     uint32_t officeVgaResidency{Invalid};
     std::vector<std::byte> officeVgaPending,officeVgaLast;
+    struct BookPrintTexture {
+        TextureResource image;
+        uint32_t residency{Invalid};
+        TextureData pending;
+    };
+    std::map<uint32_t,BookPrintTexture> bookPrintTextures;
     std::array<uint32_t,3> forestSpomNormal{Invalid,Invalid,Invalid},forestSpomHeight{Invalid,Invalid,Invalid};
     std::array<uint32_t,4> forestSpomHero{};
     std::array<float,4> forestSpomBlend{};
@@ -1220,6 +1226,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     template<class T>ComPtr<ID3D12Resource> CachedUploadVector(const std::vector<T>& v,uint32_t kind,uint64_t generation=0,const wchar_t* name=nullptr,D3D12_RESOURCE_FLAGS flags=D3D12_RESOURCE_FLAG_NONE){return v.empty()?ComPtr<ID3D12Resource>{}:CachedUploadBuffer(v.data(),v.size()*sizeof(T),kind,generation,name,flags);}
     uint32_t UploadTexture(const TextureData& t);
     uint32_t UploadOfficeVga(const TextureData& t);
+    uint32_t UploadBookPrintTexture(uint32_t index,const TextureData& t);
     std::shared_ptr<UploadGeneration> NewUploadGeneration(UINT64 chunk,uint32_t slots=3);
     Frame::UploadSlice StageFrameTransfer(Frame&,UINT64 bytes);
     void Bind(ID3D12GraphicsCommandList7* l,Frame& f,bool graphics);

@@ -332,6 +332,19 @@ void Graphics::QueueOfficePcFrame(std::vector<std::byte> pixels){
     if(impl_->officeVga.resource&&pixels.size()==size_t(1440)*1080*4)
         impl_->officeVgaPending=std::move(pixels);
 }
+bool Graphics::QueueBookPrintTexture(uint32_t texture,TextureData&& page){
+    const auto found=impl_->bookPrintTextures.find(texture);
+    if(found==impl_->bookPrintTextures.end())return false;
+    const auto desc=found->second.image.resource->GetDesc();
+    if(page.width!=desc.Width||page.height!=desc.Height||page.format!=desc.Format||
+       page.mips!=desc.MipLevels||page.offsets.size()!=page.mips)return false;
+    for(uint32_t mip=0;mip<page.mips;++mip){
+        const uint64_t bytes=uint64_t(std::max(1u,page.width>>mip))*std::max(1u,page.height>>mip)*4u;
+        if(page.offsets[mip]>page.bytes.size()||bytes>page.bytes.size()-page.offsets[mip])return false;
+    }
+    found->second.pending=std::move(page);
+    return true;
+}
 void Graphics::SetMaterialTuning(std::span<const MaterialTuning> tuning){
     auto& saved=impl_->materialTuning;
     if(std::equal(saved.begin(),saved.end(),tuning.begin(),tuning.end()))return;

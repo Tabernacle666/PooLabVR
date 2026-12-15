@@ -715,6 +715,11 @@ void DiagnosticLine(const char*) noexcept;
             residency.SetCompleted(CompletedFences());residency.Remove(officeVgaResidency);
         }
         officeVga={};officeVgaResidency=Invalid;officeVgaPending.clear();officeVgaLast.clear();
+        for(auto& [index,slot]:bookPrintTextures){
+            residency.SetCompleted(CompletedFences());
+            residency.Remove(slot.residency);
+        }
+        bookPrintTextures.clear();
         forestFogTexture=Invalid;forestFogBounds={};forestFogHeight={};
         forestSpomNormal.fill(Invalid);forestSpomHeight.fill(Invalid);
         forestSpomHero={};forestSpomBlend={};forestSpomTick=0;
@@ -1065,8 +1070,11 @@ void DiagnosticLine(const char*) noexcept;
         if(assets.samplers.size()>1021)Fail("material sampler capacity");
         for(uint32_t i=0;i<assets.samplers.size();i++){const auto& source=assets.samplers[i];D3D12_SAMPLER_DESC sampler{};auto address=[](uint32_t mode){return mode==33071?D3D12_TEXTURE_ADDRESS_MODE_CLAMP:mode==33648?D3D12_TEXTURE_ADDRESS_MODE_MIRROR:D3D12_TEXTURE_ADDRESS_MODE_WRAP;};sampler.AddressU=address(source.wrapS);sampler.AddressV=address(source.wrapT);sampler.AddressW=D3D12_TEXTURE_ADDRESS_MODE_WRAP;bool minLinear=source.minFilter==9729||source.minFilter==9985||source.minFilter==9987,magLinear=source.magFilter!=9728,mipLinear=source.minFilter==9986||source.minFilter==9987;sampler.Filter=D3D12_ENCODE_BASIC_FILTER(minLinear?D3D12_FILTER_TYPE_LINEAR:D3D12_FILTER_TYPE_POINT,magLinear?D3D12_FILTER_TYPE_LINEAR:D3D12_FILTER_TYPE_POINT,mipLinear?D3D12_FILTER_TYPE_LINEAR:D3D12_FILTER_TYPE_POINT,D3D12_FILTER_REDUCTION_TYPE_STANDARD);sampler.ComparisonFunc=D3D12_COMPARISON_FUNC_ALWAYS;sampler.MaxAnisotropy=1;sampler.MaxLOD=source.minFilter==9728||source.minFilter==9729?0:D3D12_FLOAT32_MAX;if(source.minFilter==SamplerData::Anisotropic4||source.minFilter==SamplerData::Anisotropic8){sampler.Filter=D3D12_FILTER_ANISOTROPIC;sampler.MaxAnisotropy=source.minFilter==SamplerData::Anisotropic8?8u:4u;}auto handle=samplers->GetCPUDescriptorHandleForHeapStart();handle.ptr+=SIZE_T(i+3)*device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);device->CreateSampler(&sampler,handle);}
         std::vector<uint32_t> textureDescriptors;textureDescriptors.reserve(assets.textures.size());
-        for(uint32_t index=0;index<assets.textures.size();++index)
-            textureDescriptors.push_back(index==assets.officePcTexture?UploadOfficeVga(assets.textures[index]):UploadTexture(assets.textures[index]));
+        for(uint32_t index=0;index<assets.textures.size();++index){
+            const bool print=std::find(assets.bookPrintTextures.begin(),assets.bookPrintTextures.end(),index)!=assets.bookPrintTextures.end();
+            textureDescriptors.push_back(print?UploadBookPrintTexture(index,assets.textures[index]):
+                index==assets.officePcTexture?UploadOfficeVga(assets.textures[index]):UploadTexture(assets.textures[index]));
+        }
         forestSpomNormal=assets.forestSpomNormal;forestSpomHeight=assets.forestSpomHeight;
         for(unsigned i=0;i<3u;++i){
             if(forestSpomNormal[i]==Invalid&&forestSpomHeight[i]==Invalid)continue;

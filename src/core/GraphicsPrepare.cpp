@@ -131,6 +131,7 @@ namespace OASIS {
             for(const auto index:forestSpomHeight)
                 if(index!=Invalid)residency.RequireShader(textures[index].residency);
         if(officeVgaResidency!=Invalid&&!officeVgaPending.empty())residency.Require(officeVgaResidency);
+        for(const auto& [index,slot]:bookPrintTextures)if(!slot.pending.bytes.empty())residency.Require(slot.residency);
         if(forestFogTexture!=Invalid&&solarSystem&&atmosphere.forestAtmosphere&&
            (xr.input.forestExterior||xr.input.forestFogExtension.w>0.f)&&atmosphere.forestFog>0.f)
             residency.RequireShader(textures[forestFogTexture].residency);

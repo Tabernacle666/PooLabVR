@@ -1138,9 +1138,55 @@ float Halton(uint32_t index,uint32_t base){
                 if(compute.serial)frameGraph.ExternalWait(officeUploadNode,compute.fence.Get(),compute.serial);
             }
         }
+        // A page slot is a normal material texture. Its new mip chain must
+        // arrive before any raster or ray pass can sample the new page.
+        std::map<uint32_t,uint32_t> printUploadNodes;
+        for(auto& [index,slot]:bookPrintTextures){
+            const auto& page=slot.pending;
+            if(page.bytes.empty())continue;
+            const auto desc=slot.image.resource->GetDesc();
+            std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(page.mips);
+            std::vector<UINT> rows(page.mips);std::vector<UINT64> rowSizes(page.mips);
+            UINT64 total{};
+            device->GetCopyableFootprints(&desc,0,page.mips,0,footprints.data(),rows.data(),rowSizes.data(),&total);
+            const auto slice=StageFrameTransfer(f,total+D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
+            const auto offset=Align(slice.offset,D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
+            for(uint32_t mip=0;mip<page.mips;++mip){
+                auto& fp=footprints[mip];
+                for(UINT row=0;row<rows[mip];++row)
+                    std::memcpy(slice.data+(offset-slice.offset)+fp.Offset+UINT64(row)*fp.Footprint.RowPitch,
+                        page.bytes.data()+page.offsets[mip]+UINT64(row)*rowSizes[mip],size_t(rowSizes[mip]));
+                fp.Offset+=offset;
+            }
+            auto* image=slot.image.resource.Get();
+            const auto node=frameGraph.AddPass("Book.Print",GraphQueue::Direct,8,
+                [slice,image,footprints=std::move(footprints)](const CompiledNode&,ID3D12GraphicsCommandList7* l){
+                    for(UINT mip=0;mip<footprints.size();++mip){
+                        D3D12_TEXTURE_COPY_LOCATION src{},dst{};
+                        src.pResource=slice.resource;src.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;src.PlacedFootprint=footprints[mip];
+                        dst.pResource=image;dst.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;dst.SubresourceIndex=mip;
+                        l->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
+                    }
+                });
+            frameGraph.Texture(node,&slot.image,image,slot.image.layout,GraphMode::Write,
+                D3D12_BARRIER_LAYOUT_COPY_DEST,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_DEST);
+            frameGraph.TransitionTexture(node,slot.image,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,
+                D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
+            if(compute.serial)frameGraph.ExternalWait(node,compute.fence.Get(),compute.serial);
+            printUploadNodes.emplace(index,node);
+        }
+        std::set<uint32_t> printReaders;
         std::set<uint32_t> officeReaders;
         auto useBuffer=[&](uint32_t node,ID3D12Resource* resource,GraphMode mode,D3D12_BARRIER_SYNC firstSync,D3D12_BARRIER_ACCESS firstAccess,D3D12_BARRIER_SYNC finalSync,D3D12_BARRIER_ACCESS finalAccess){
             frameGraph.Buffer(node,resource,mode,firstSync,firstAccess,finalSync,finalAccess);
+            if(!bookPrintTextures.empty()&&resource==materials.Get()&&mode==GraphMode::Read&&printReaders.insert(node).second){
+                for(auto& [index,slot]:bookPrintTextures){
+                    frameGraph.Texture(node,&slot.image,slot.image.resource.Get(),slot.image.layout,GraphMode::Read,
+                        D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,firstSync,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
+                    const auto upload=printUploadNodes.find(index);
+                    if(upload!=printUploadNodes.end())frameGraph.Dependency(upload->second,node);
+                }
+            }
             if((officeRead||officeUploadNode!=UINT32_MAX)&&resource==materials.Get()&&mode==GraphMode::Read&&officeReaders.insert(node).second){
                 frameGraph.Texture(node,&officeVga,officeVga.resource.Get(),officeVga.layout,GraphMode::Read,
                     D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,firstSync,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
@@ -3540,6 +3586,7 @@ float Halton(uint32_t index,uint32_t base){
         const auto graphTraceStart=traceClock();
         frameGraph.Execute(*jobs,batchCommands,canSubmit,progress,recordTiming?&timer:nullptr);
         if(!officeVgaPending.empty()){officeVgaLast=std::move(officeVgaPending);officeVgaPending.clear();}
+        for(auto& [index,slot]:bookPrintTextures)slot.pending={};
         forestStatus.traceGraphMs=traceMs(graphTraceStart);
         startupFences("after_submit");
         if(depthSampleNode!=UINT32_MAX){

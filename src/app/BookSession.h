@@ -5,6 +5,10 @@
 #include "BookGesture.h"
 #include "BookLeaf.h"
 #include "BookPagination.h"
+#include "BookPrintResidency.h"
+#include <future>
+#include <chrono>
+#include <set>
 #include "Graphics.h"
 #include <map>
 #include <optional>
@@ -28,7 +32,18 @@ class BookSession {
     bool completePrint_{};
     enum Part : unsigned { Back,Front,Spine,LeftStack,RightStack,LeftPaper,RightPaper,Stand,Proxy,Count };
     std::array<std::vector<RenderObject>,Count> parts_{};
-    std::vector<uint32_t> paper_;
+    std::vector<uint32_t> paper_; // authored or blank material, independent of file residency
+    std::vector<std::filesystem::path> printFiles_;
+    struct PrintSlot {uint32_t texture{},material{};};
+    std::vector<PrintSlot> printSlots_;
+    Paper::PrintResidency printResidency_;
+    std::future<TextureData> printRead_;
+    int readingFace_{-1};
+    std::set<int> printFailures_;
+    uint32_t MaterialForFace(int face)const{
+        const int slot=printResidency_.Find(face);
+        return slot>=0?printSlots_[size_t(slot)].material:paper_[size_t(face)];
+    }
     Paper::Pagination pagination_;
     const BookLeaf::Contour full_=BookLeaf::Full();
     BookGesture gesture_;
@@ -364,6 +379,7 @@ class BookSession {
         const auto authored=paper_;
         const auto base=scene.materials[authored.at(std::min(size_t(3),authored.size()-1))];
         std::vector<uint32_t> print;
+        const auto blankMaterial=authored.at(0);
         while(std::getline(manifest,line)){
             if(line.empty())continue;
             if(line.starts_with("asset:")){
@@ -372,23 +388,111 @@ class BookSession {
                 if(error!=std::errc{}||end!=text.data()+text.size()||face<0||size_t(face)>=authored.size())
                     throw AssetImportError("Book print authored face");
                 print.push_back(authored[size_t(face)]);
+                printFiles_.emplace_back();
             }else if(line.starts_with("file:")){
                 const std::filesystem::path file(line.substr(5));
                 if(file.filename()!=file||file.extension()!=".jpg")
                     throw AssetImportError("Book print page path");
-                auto texture=LoadTexture((root/file).wstring(),TextureUse::Color);
-                auto material=base;material.colorRoughness.w=stock_.roughness;
-                material.albedo=uint32_t(scene.textures.size());
-                scene.textures.push_back(std::move(texture));
-                print.push_back(uint32_t(scene.materials.size()));
-                scene.materials.push_back(material);
-                scene.materialNames.emplace_back("Book print "+std::to_string(print.size()));
+                print.push_back(blankMaterial);
+                printFiles_.push_back(root/file);
             }else throw AssetImportError("Book print face entry");
         }
         if(print.size()<2||print.size()%2||print.size()>size_t(std::numeric_limits<int>::max()))
             throw AssetImportError("Book print spread count");
         paper_=std::move(print);completePrint_=true;
+        // A working-set budget, not a book length or gameplay limit.
+        // Each slot keeps the original resolution and full mip chain.
+        const auto blank=scene.textures.at(scene.materials.at(blankMaterial).albedo);
+        const size_t fileCount=std::count_if(printFiles_.begin(),printFiles_.end(),
+            [](const auto& path){return !path.empty();});
+        constexpr size_t WorkingSetBytes=96u*1024u*1024u;
+        const size_t slots=std::min(fileCount,std::max(size_t(1),WorkingSetBytes/std::max(size_t(1),blank.bytes.size())));
+        printResidency_.Reset(slots);
+        for(size_t i=0;i<slots;++i){
+            auto material=base;material.colorRoughness.w=stock_.roughness;
+            material.albedo=uint32_t(scene.textures.size());
+            printSlots_.push_back({material.albedo,uint32_t(scene.materials.size())});
+            scene.bookPrintTextures.push_back(material.albedo);
+            scene.textures.push_back(blank);
+            scene.materials.push_back(material);
+            scene.materialNames.emplace_back("Book print cache "+std::to_string(i));
+        }
+        const auto info="book_print faces="+std::to_string(paper_.size())+" resident_slots="+
+            std::to_string(slots)+" bytes="+std::to_string(slots*blank.bytes.size())+"\r\n";
+        DiagnosticLine(info.c_str());
         stackDepth_=stock_.caliper*float(paper_.size()/2+1);
+    }
+
+    void UpdatePrint(Graphics& graphics,const FrameInput& frame){
+        if(printSlots_.empty())return;
+        std::vector<int> wanted;
+        auto request=[&](int face){
+            if(face>=0&&size_t(face)<printFiles_.size()&&!printFiles_[size_t(face)].empty()&&
+               !printFailures_.contains(face)&&std::find(wanted.begin(),wanted.end(),face)==wanted.end())
+                wanted.push_back(face);
+        };
+        auto stack=[&](bool left,int face){
+            request(face);
+            while(Torn(face)){face=pagination_.Behind(left,face);request(face);}
+        };
+        const float distance=Length(Sub(pose_.p,frame.head.p));
+        if(gesture_.held||distance<1.5f){
+            int l{},r{};float lh{},rh{};StackHeights(l,r,lh,rh);
+            stack(true,l);stack(false,r);
+            if(gesture_.direction){
+                const int i=ActiveLeaf(gesture_.direction);
+                if(i>=0){request(2*i+1);request(2*i+2);}
+            }
+            // Prefetch the next and previous spread, including the page
+            // revealed under a tear, before the next hand movement.
+            for(int direction:{1,-1}){
+                const int target=pagination_.Target(gesture_.spread,direction);
+                if(target<0)continue;
+                stack(true,pagination_.Visible(true,target));
+                stack(false,pagination_.Visible(false,target));
+            }
+        }
+        // Detached objects retain their face identity. Prioritize held and
+        // closest fragments; distant scraps need only the underlying paper.
+        std::vector<std::pair<float,unsigned>> scraps;
+        for(const auto& f:fragments_){
+            const float d=f.hand>=0?0.f:Length(Sub(f.pose.p,frame.head.p));
+            if(d<1.5f)scraps.emplace_back(d,f.sheet);
+        }
+        std::sort(scraps.begin(),scraps.end());
+        for(const auto& [d,sheet]:scraps){request(int(2*sheet+1));request(int(2*sheet+2));}
+        if(wanted.size()>printResidency_.Capacity())wanted.resize(printResidency_.Capacity());
+        for(int face:wanted)printResidency_.Touch(face);
+        if(printRead_.valid()&&printRead_.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+            const int face=readingFace_;readingFace_=-1;
+            TextureData page=printRead_.get();
+            if(page.bytes.empty())printFailures_.insert(face);
+            else if(std::find(wanted.begin(),wanted.end(),face)!=wanted.end()){
+                const int slot=printResidency_.Victim(wanted);
+                if(slot>=0){
+                    if(graphics.QueueBookPrintTexture(printSlots_[size_t(slot)].texture,std::move(page)))
+                        printResidency_.Assign(slot,face);
+                    else printFailures_.insert(face);
+                }
+            }
+            if(printFailures_.contains(face)){
+                const auto line="book_print unavailable face="+std::to_string(face)+"\r\n";
+                DiagnosticLine(line.c_str());
+            }
+        }
+        if(!printRead_.valid()){
+            for(int face:wanted)if(printResidency_.Find(face)<0&&!printFailures_.contains(face)){
+                readingFace_=face;
+                const auto path=printFiles_[size_t(face)];
+                printRead_=std::async(std::launch::async,[path](){
+                    const HRESULT hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+                    if(FAILED(hr))return TextureData{};
+                    struct ComScope {~ComScope(){CoUninitialize();}} scope;
+                    return TryLoadOverrideTexture(path,TextureUse::Color);
+                });
+                break;
+            }
+        }
     }
 
     // LoadSceneGLTF converts glTF +Z (the printed face) to engine -Z.
@@ -447,7 +551,7 @@ class BookSession {
         const auto identity=XMMatrixIdentity();
         for(size_t i=0;i<fragments_.size();++i){
             const auto& f=fragments_[i];
-            const auto front=paper_[2*f.sheet+1],back=paper_[2*f.sheet+2];
+            const auto front=MaterialForFace(int(2*f.sheet+1)),back=MaterialForFace(int(2*f.sheet+2));
             BookLeaf::Publish(scene,f.meshes[0],front,0x56900000u+uint32_t(2*i),Matrix(f.pose));
             BookLeaf::Publish(scene,f.meshes[1],back,0x56900001u+uint32_t(2*i),Matrix(f.pose));
         }
@@ -485,12 +589,12 @@ class BookSession {
             const float caliper=stock_.caliper;
             Publish(scene,onLeft?LeftPaper:RightPaper,
                     XMMatrixTranslation(0,0,top-.00015f+caliper*layers)*support,
-                    book,{1,1,1},paper_[size_t(base)]);
+                    book,{1,1,1},MaterialForFace(base));
             unsigned layer=0;
             for(int i=page;i!=base;i=pagination_.Behind(onLeft,i)){
                 const auto transform=XMMatrixTranslation(0,0,top-.00015f+caliper*layer++)*support*book;
                 const auto& damage=damage_.at((i-1)/2);
-                BookLeaf::Publish(scene,damage.meshes[onLeft?1u:0u],paper_[size_t(i)],
+                BookLeaf::Publish(scene,damage.meshes[onLeft?1u:0u],MaterialForFace(i),
                     0x56810000u+uint32_t(i),
                     (onLeft?XMMatrixRotationY(XM_PI):XMMatrixIdentity())*transform);
             }
@@ -500,7 +604,7 @@ class BookSession {
 
         if(moving){
             const int i=ActiveLeaf(gesture_.direction);
-            if(i>=0)leaf_.Moving(scene,paper_[2*i+1],paper_[2*i+2],book);
+            if(i>=0)leaf_.Moving(scene,MaterialForFace(2*i+1),MaterialForFace(2*i+2),book);
         }
         scene.count=uint32_t(scene.objects.size());
     }
@@ -561,6 +665,7 @@ public:
         const float dt=float(std::clamp(frame.time-previousTime_,0.,.05));
         previousTime_=frame.time;
         leaf_.Sync();
+        UpdatePrint(graphics,frame);
         if(!enabled){firmPinch_=false;gesture_.DisarmTear();return;}
         const std::array<bool,2> pinch{
             left.tracked&&frame.Analog(a.grab,0)>(pinched_[0]?.42f:.58f),

@@ -232,6 +232,45 @@ void DiagnosticLine(const char*) noexcept;
         auto descriptor=TextureSrv(resource.Get(),format);textures.push_back({resource,descriptor,resident});return Physical(descriptor);
     }
 
+    uint32_t Graphics::Impl::UploadBookPrintTexture(uint32_t index,const TextureData& t){
+        if(t.format!=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB||!t.width||!t.height||
+           !t.mips||t.offsets.size()!=t.mips)Fail("Book print texture shape");
+        auto& slot=bookPrintTextures[index];
+        const auto desc=Texture(t.width,t.height,t.format,1,1,t.mips);
+        slot.image.resource=Temporary(desc,D3D12_RESOURCE_STATE_COMMON);
+        const auto allocation=device->GetResourceAllocationInfo(0,1,&desc);
+        slot.residency=residency.Add(slot.image.resource.Get(),allocation.SizeInBytes,GpuResidencyClass::Required);
+        residency.Begin();vramCache.RequireActive();residency.Require(slot.residency);
+        if(!residency.Prepare(direct.fence->GetCompletedValue(),managedMemory.Budget().headroom))
+            Fail("Book print cache residency");
+        residency.Wait(direct.queue.Get());
+        std::vector<D3D12_PLACED_SUBRESOURCE_FOOTPRINT> footprints(t.mips);
+        std::vector<UINT> rows(t.mips);std::vector<UINT64> rowSizes(t.mips);
+        UINT64 size{};
+        device->GetCopyableFootprints(&desc,0,t.mips,0,footprints.data(),rows.data(),rowSizes.data(),&size);
+        auto host=Host(size,D3D12_HEAP_TYPE_UPLOAD);std::byte* ptr{};
+        D3D12_RANGE empty{0,0};Hr(host->Map(0,&empty,reinterpret_cast<void**>(&ptr)),"Book print initial upload");
+        StartupTransition(startup.list.Get(),slot.image,D3D12_BARRIER_LAYOUT_COPY_DEST,
+            D3D12_BARRIER_ACCESS_COPY_DEST,D3D12_BARRIER_SYNC_COPY);
+        for(uint32_t mip=0;mip<t.mips;++mip){
+            for(UINT row=0;row<rows[mip];++row)
+                std::memcpy(ptr+footprints[mip].Offset+UINT64(row)*footprints[mip].Footprint.RowPitch,
+                    t.bytes.data()+t.offsets[mip]+UINT64(row)*rowSizes[mip],size_t(rowSizes[mip]));
+            D3D12_TEXTURE_COPY_LOCATION src{},dst{};
+            src.pResource=host.Get();src.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;src.PlacedFootprint=footprints[mip];
+            dst.pResource=slot.image.resource.Get();dst.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;dst.SubresourceIndex=mip;
+            startup.list->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
+        }
+        host->Unmap(0,nullptr);
+        StartupTransition(startup.list.Get(),slot.image,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,
+            D3D12_BARRIER_ACCESS_SHADER_RESOURCE,D3D12_BARRIER_SYNC_ALL_SHADING);
+        uploads.push_back(host);startup.Submit(direct);WaitStartup(direct);
+        residency.Submitted(direct.serial);uploads.clear();startup.Reset();
+        const auto descriptor=TextureSrv(slot.image.resource.Get(),t.format);
+        textures.push_back({slot.image.resource,descriptor,slot.residency});
+        return Physical(descriptor);
+    }
+
     uint32_t Graphics::Impl::UploadOfficeVga(const TextureData& t){
         if(t.width!=1440u||t.height!=1080u||t.mips!=1u||t.bytes.size()!=size_t(1440)*1080*4)
             Fail("PC02 texture shape");
