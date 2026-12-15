@@ -126,7 +126,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 const auto id=base+TreeSlotsPerCell*LocalCell(x,z);
                 plants.push_back({offset.x,offset.z,1.f,float(ReceptionGrid::Unit(x,z,666u)*XM_2PI),5u,id,0u,0u,offset.y});
             }
-        }else PopulateTrees(page,[&](int x,int z,int orientation,auto emit){
+        }else if(!FirstPlanetReception||ReceptionTreeProfile!=ReceptionTrees::None)PopulateTrees(page,[&](int x,int z,int orientation,auto emit){
             const auto owner=stock.Owner(x,z,orientation);
             if(!owner)return;
             candidates(x,z,orientation,anchor,shore||*owner!=page.key,[&](Instance i,WorldPoint root){

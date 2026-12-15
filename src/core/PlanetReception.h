@@ -10,10 +10,11 @@ inline bool FirstPlanetReception=false;
 inline double PlanetBenchmarkKm=0.;
 inline bool PlanetBakeOnly=false;
 inline double ReceptionResidentRadius=1000.;
-enum class ReceptionTrees {Low,Med,High,Max};
+enum class ReceptionTrees {Low,Med,High,Max,None};
 inline ReceptionTrees ReceptionTreeProfile=ReceptionTrees::Low;
 inline const char* ReceptionTreeName(){
     switch(ReceptionTreeProfile){
+    case ReceptionTrees::None:return "none";
     case ReceptionTrees::Med:return "med";
     case ReceptionTrees::High:return "high";
     case ReceptionTrees::Max:return "max";

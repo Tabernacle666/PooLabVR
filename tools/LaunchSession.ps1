@@ -6,11 +6,11 @@ function Resolve-OasisArgs([string]$First,[string]$Second,[string]$Third,[bool]$
     if ($First -iin @('benchmark','bake')) {
         [int]$radius=0
         $tree='low'
-        $usage='Usage: run.bat benchmark|bake radius N [tree low|med|high|max]'
+        $usage='Usage: run.bat benchmark|bake radius N [tree none|low|med|high|max]'
         if ($Second -ieq 'radius') {
             if (-not ([int]::TryParse($Third,[ref]$radius))) {throw $usage}
             if ($Fourth -or $Fifth) {
-                if ($Fourth -ine 'tree' -or $Fifth -notin @('low','med','high','max')) {throw $usage}
+                if ($Fourth -ine 'tree' -or $Fifth -notin @('none','low','med','high','max')) {throw $usage}
                 $tree=$Fifth.ToLowerInvariant()
             }
         } elseif ($Third -or $Fourth -or $Fifth -or -not ([int]::TryParse($Second,[ref]$radius))) {throw $usage}

@@ -2014,6 +2014,23 @@ struct PrismBenchmark {
 
 // One process, one fixed stereo camera, DXR ON versus DXR OFF. GPU samples
 // are assigned by their producing frame, not by readback arrival time.
+// Startup and measurement are separate phases. A loading stall must not
+// spend the warmup clock. Use only completed, tracked images; never require
+// the target FPS or suppress a hitch after measurement has started.
+struct BenchmarkStartup {
+    int64_t since{},lastSubmit{};
+    bool ready{};
+    static constexpr double StallSeconds=1.;
+    bool Observe(int64_t now,bool submitted,bool resident,double warmup){
+        if(ready)return true;
+        if(!resident){since=lastSubmit=0;return false;}
+        if(!submitted)return false;
+        if(!lastSubmit||QpcSeconds(now-lastSubmit)>=StallSeconds)since=now;
+        lastSubmit=now;
+        ready=QpcSeconds(now-since)>=warmup;
+        return ready;
+    }
+};
 struct SunBenchmark {
     struct Case {
         const char* name;
@@ -2036,6 +2053,7 @@ struct SunBenchmark {
     uint64_t rayFrames{},tlasFrames{},blasFrames{},probeDispatches{},maxRaySlots{};
     uint32_t mg2Pages{},mg2Clusters{},mg2Triangles{};
     bool complete{};
+    BenchmarkStartup startup;
     void Apply(Graphics& graphics){
         graphics.SetDiagnosticRayTracing(Cases[index].dxr);
         options.solarVisibility=Cases[index].sun;
@@ -2067,8 +2085,8 @@ struct SunBenchmark {
         const double warmup=index==0?6.:2.;
         if(!measureStart){
             if(QpcSeconds(now-phaseStart)>60.)Fail("Sun benchmark warmup timeout or MG2 not resident");
-            if(!frame.submitted||QpcSeconds(now-phaseStart)<warmup||
-               applied.dxrForestBuildPending||!frame.forestPages)return false;
+            if(!startup.Observe(now,frame.ready&&frame.tracked&&frame.submitted&&!frame.captureOnly,
+                !applied.dxrForestBuildPending&&frame.forestPages&&!frame.forestRequestFailed,warmup))return false;
             if(applied.applied.solarVisibility!=Cases[index].sun||
                applied.applied.reflections!=Cases[index].reflections||
                applied.applied.antialiasing!=SceneAntialiasing::Native||
@@ -2150,7 +2168,7 @@ struct SunBenchmark {
                 fps[0],fps[1],direct[0],direct[1],direct[0]-direct[1]);
             DiagnosticLine(line);complete=true;return true;
         }
-        phaseStart=measureStart=0;firstFrame=submitted=gpuSamples=opticalSamples=0;
+        phaseStart=measureStart=0;startup={};firstFrame=submitted=gpuSamples=opticalSamples=0;
         directTotal=computeTotal=opaqueTotal=residentTotal=tailTotal=reflectionTotal=0.;
         opaqueN=residentN=tailN=reflectionN=0;optical={};
         rayFrames=tlasFrames=blasFrames=probeDispatches=maxRaySlots=0;
@@ -2691,6 +2709,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             else if(mappings.OrganicInside())mappings.ExitOrganicTube();
         }
     };
+    BenchmarkStartup benchmarkStartup;
     int64_t benchOrigin=0,benchLastSubmit=0;
     uint64_t benchSubmitted=0,benchAttempts=0;
     int benchLastSecond=-1;
@@ -2773,7 +2792,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(!building||diagnosticLogPath.empty())Fail("Planet benchmark requires VR and journal");
         const auto p=building->ReceptionSpawn();
         planetRouteStart=building->Territory().Body().Surface({p.x,p.y,p.z});
-        char line[256];std::snprintf(line,sizeof(line),"planet_benchmark version=2 radius_km=%.0f tree=%s warmup_s=12 warmup_after_bootstrap=1 leg_m=2000 speeds_kmh=50,200,800 vehicle=none camera=locked_forward start_x=%.3f start_z=%.3f\r\n",PlanetBenchmarkKm,ReceptionTreeName(),double(p.x),double(p.z));
+        char line[256];std::snprintf(line,sizeof(line),"planet_benchmark version=3 radius_km=%.0f tree=%s warmup_s=12 warmup_after_bootstrap=1 warmup_reset_on_stall_s=1 leg_m=2000 speeds_kmh=50,200,800 vehicle=none camera=locked_forward start_x=%.3f start_z=%.3f\r\n",PlanetBenchmarkKm,ReceptionTreeName(),double(p.x),double(p.z));
         DiagnosticLine(line);
     }
     while(!xr.ExitRequested()){
@@ -2940,7 +2959,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         passages.Update(frame,sessionTraceEnabled||passageCalibration||shuttleCalibration);
         if(planetBenchmark&&!exitInitiated&&!planetComplete){
             const auto now=QpcCounter();
-            if(planetStart&&planetStage==0&&QpcSeconds(now-planetStart)>=12.){
+            if(benchmarkStartup.ready&&planetStage==0){
                 planetStage=1;planetStageStart=now;planetLastReport=0;
                 planetAttempts=planetSubmitted=0;planetWorstMs=0.;planetLastSubmit=now;resetPlanetGaps();
                 DiagnosticLine("planet_stage_begin stage=1 speed_kmh=50 distance_m=0\r\n");
@@ -3438,7 +3457,17 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             calibration->Record(frame,timing.ms[DlssDiagnosticCapture::Prepare]+timing.ms[DlssDiagnosticCapture::Render]);
             calibration->Collect(graphics);
         }
-        if(frame.submitted&&sessionTour)mappings.StartSessionTour();
+        // Hold the initial position until startup has stopped blocking.
+        // The regular benchmark clocks and all measured phase transitions
+        // remain unmodified once this one-way gate opens.
+        if((benchTest||routeTest||planetBenchmark||sessionTour)&&!benchmarkStartup.ready&&!exitInitiated){
+            const bool resident=(!betaMode||betaBootstrapCompleted>=BetaBootstrapFrames)&&
+                !graphics.GetRenderingState().dxrForestBuildPending&&!frame.forestRequestFailed;
+            if(benchmarkStartup.Observe(QpcCounter(),frame.ready&&frame.tracked&&frame.submitted&&!frame.captureOnly,
+                resident,planetBenchmark?12.:6.))
+                DiagnosticLine("benchmark_startup_ready\r\n");
+        }
+        if(frame.submitted&&sessionTour&&benchmarkStartup.ready)mappings.StartSessionTour();
         if(frame.submitted)
             navigation={frame.input.head,true,frame.input.insideSphere!=Invalid};
         if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Capture);
@@ -3449,7 +3478,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const auto now=QpcCounter();
             if(submitted){
                 frameSeen.store(true,std::memory_order_release);
-                if(!benchOrigin){benchOrigin=now;benchStart=frame.input.head.p;if(chokepointTest)mappings.StartChokepoint(now);}
+                if(!benchOrigin&&benchmarkStartup.ready){benchOrigin=now;benchStart=frame.input.head.p;if(chokepointTest)mappings.StartChokepoint(now);}
             }
             if(benchOrigin&&!exitInitiated&&!finishCapture){
                 const double elapsed=QpcSeconds(now-benchOrigin);
@@ -3511,10 +3540,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             }
         }else if(routeTest){
             sessionFrame.store(frame.input.frameId,std::memory_order_relaxed);
-            if(frame.submitted){frameSeen.store(true,std::memory_order_release);mappings.StartPrismTour();
-                if(rtxTimeline&&!rtxTourStarted){rtxTourStarted=true;RtxTimelineRecord("rtx_benchmark_start");}
+            if(frame.submitted){frameSeen.store(true,std::memory_order_release);
+                if(benchmarkStartup.ready){
+                    mappings.StartPrismTour();
+                    if(rtxTimeline&&!rtxTourStarted){rtxTourStarted=true;RtxTimelineRecord("rtx_benchmark_start");}
+                }
             }
-            if(!exitInitiated){
+            if(!exitInitiated&&benchmarkStartup.ready){
                 prismBenchmark.Record(graphics,frame,timing,prismElapsed);
                 if(prismElapsed>=prismBenchmark.Duration()){
                     if(lodTest){
@@ -3751,7 +3783,8 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         wchar_t tree[16]{};
         const DWORD n=GetEnvironmentVariableW(L"OASIS_PLANET_BENCHMARK_TREE",tree,DWORD(std::size(tree)));
         if(n&&n<std::size(tree)){
-            if(!std::wcscmp(tree,L"med"))ReceptionTreeProfile=ReceptionTrees::Med;
+            if(!std::wcscmp(tree,L"none"))ReceptionTreeProfile=ReceptionTrees::None;
+            else if(!std::wcscmp(tree,L"med"))ReceptionTreeProfile=ReceptionTrees::Med;
             else if(!std::wcscmp(tree,L"high"))ReceptionTreeProfile=ReceptionTrees::High;
             else if(!std::wcscmp(tree,L"max"))ReceptionTreeProfile=ReceptionTrees::Max;
             else if(std::wcscmp(tree,L"low"))Fail("Invalid planet benchmark tree profile");
