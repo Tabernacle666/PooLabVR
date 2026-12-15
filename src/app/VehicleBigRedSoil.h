@@ -103,6 +103,10 @@ public:
         if(mobility_==&m)return;
         mobility_=&m;for(auto& id:treadId_)id=m.RegisterWheel();
     }
+    Matter::MudVec MudWorldOrigin()const{return {originX_,datum_,originZ_};}
+    void SetMudImpactQuery(const void* context,Matter::MudImpactQuery query){
+        if(mobility_)mobility_->SetImpactQuery(context,query);
+    }
     void AdvanceTread(const AtcSoilMotion& m,double steer,double frontDelta,double rearDelta){
         if(!mobility_)return;
         const auto footprints=Footprints(m.yaw,steer);

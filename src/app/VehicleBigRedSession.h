@@ -2,6 +2,8 @@
 #include "VehicleEngineDsp.h"
 #include "ATC250ES85Rig.h"
 #include "VehicleBigRedDynamics.h"
+#include "VehicleMudCollision.h"
+#include <memory>
 #include "Assets.h"
 #include "VehicleInteraction.h"
 #include "VehicleStreetContact.h"
@@ -24,6 +26,7 @@ class BigRedSession final : private ATC::RigSink {
     ATC::Rig rig_;
     ATC::Bind bind_;
     AtcDynamics vehicle_;
+    std::unique_ptr<VehicleMudCollision> mudCollision_;
     AtcCommand command_;
     XMFLOAT4 terrain_;
     const void* groundContext_{};
@@ -300,6 +303,7 @@ class BigRedSession final : private ATC::RigSink {
             ++ticks_;
         }
         Apply(hands,frontRadians,dt,before,rearRadians);
+        if(mudCollision_)mudCollision_->Update(poses_);
         const bool mounted=demo_||rider_.Occupied();
         const auto posture=camera_.Body(!demo_&&mounted&&active?frame.Vector(actions.move):XMFLOAT2{},
                                         .79f,dt,recenter||!mounted);
@@ -343,7 +347,13 @@ public:
         scene.liveNodePoses=&poses_;
     }
     void BindTuning(const BigRedTuning& tune){vehicle_.settings=&tune;}
-    void BindSoil(AtcSoilDrive& soil){vehicle_.soilDrive=&soil;}
+    void BindSoil(AtcSoilDrive& soil,const SceneData& source){
+        vehicle_.soilDrive=&soil;
+        mudCollision_=std::make_unique<VehicleMudCollision>(source,soil.MudWorldOrigin());
+        mudCollision_->Update(poses_,true);
+        soil.SetMudImpactQuery(mudCollision_.get(),&VehicleMudCollision::Query);
+        char line[128];std::snprintf(line,sizeof(line),"capacites_mud vehicle_collision_triangles=%zu\r\n",mudCollision_->TriangleCount());DiagnosticLine(line);
+    }
     BigRedTelemetry Telemetry()const{return {float(vehicle_.Rpm()),int(vehicle_.gear),vehicle_.engineRunning,float(vehicle_.speed),0.f,0.f,float(std::max(command_.front,command_.rear)),headlampOn_,rider_.Seated(),false};}
     void LeaveSeat() {
         rider_={};
@@ -365,6 +375,7 @@ public:
         const auto& a=StandardVrActions();
         rider_.Update(frame.focused,false,frame.Analog(a.grab,0),frame.Analog(a.grab,1),false,frame.targetDisplayTime);
         previousTime_=0;
+        if(mudCollision_)mudCollision_->Update(poses_);
     }
     void Relocate(float x,float z) {
         if(vehicle_.soilDrive)vehicle_.soilDrive->ClearContacts();
@@ -373,6 +384,7 @@ public:
         vehicle_.x=x; vehicle_.z=z;
         camera_.Park(x,z,0.f);
         Apply({},0.,0.,vehicle_.gear);
+        if(mudCollision_)mudCollision_->Update(poses_,true);
     }
     void Tick(FrameInput& frame,const Pose* raw,XMFLOAT4X4& transform,const XMFLOAT4X4* walking) {
         Frame(frame,raw,transform,walking);

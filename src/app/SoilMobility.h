@@ -1,5 +1,6 @@
 #pragma once
 #include "SoilSurface.h"
+#include "MudCollision.h"
 #include <numbers>
 
 namespace OASIS::Matter {
@@ -47,6 +48,9 @@ class SoilMobility {
     std::uint64_t nextId_{1},nextWheel_{1};
     std::vector<MudParcel> parcels_;
     std::set<SoilCellKey> active_;
+    const void* impactContext_{};
+    MudImpactQuery impactQuery_{};
+    std::uint64_t impactCount_{};
     void Activate(SoilCellKey k) {
         active_.insert(k);
         for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x)
@@ -68,6 +72,8 @@ public:
     SoilMobility(SoilPatch& p,SoilMaterial m,double density=1600.,double gravity=9.81)
         :patch_(p),surface_(p,1),material_(m),density_(density),gravity_(gravity){}
     const auto& Parcels()const{return parcels_;}
+    void SetImpactQuery(const void* context,MudImpactQuery query){impactContext_=context;impactQuery_=query;}
+    std::uint64_t ImpactCount()const{return impactCount_;}
     double AirVolume()const {
         double v=0.;for(const auto& p:parcels_)if(!p.wheel)v+=p.volumeM3;return v;
     }
@@ -170,12 +176,52 @@ public:
         for(auto it=parcels_.begin();it!=parcels_.end();){
             auto& p=*it;
             if(p.wheel){++it;continue;}
-            p.p.x+=p.velocity.x*dt;p.p.y+=p.velocity.y*dt;
-            p.height+=p.vertical*dt-.5*gravity_*dt*dt;p.vertical-=gravity_*dt;
-            if(p.height-p.Radius()<=surface_.Height(p.p)&&p.vertical<=0.){
-                DepositParcel(p);
-                it=parcels_.erase(it);
-            }else ++it;
+            double elapsed=0.;bool landed=false;
+            const double radius=p.Radius();
+            while(elapsed<dt){
+                const MudVec start{p.p.x,p.height,p.p.y},velocity{p.velocity.x,p.vertical,p.velocity.y};
+                const double remaining=dt-elapsed;
+                // Bound the ballistic chord by local terrain resolution.
+                // Sphere/triangle collision itself is continuous.
+                const double distance=cell;
+                const double speed=MudLength(velocity);
+                const double step=std::min(remaining,2.*distance/(speed+std::sqrt(speed*speed+2.*gravity_*distance)));
+                if(step<=0.||elapsed+step==elapsed)break;
+                const MudVec end=start+velocity*step+MudVec{0.,-.5*gravity_*step*step,0.};
+                const auto clearance=[&](double t){
+                    const auto pos=start+(end-start)*t;
+                    return pos.y-radius-surface_.Height({pos.x,pos.z});
+                };
+                double ground=2.;
+                if(clearance(0.)<=0.&&p.vertical<=0.)ground=0.;
+                else if(clearance(1.)<=0.){
+                    double lo=0.,hi=1.;
+                    for(int j=0;j<20;++j){const double mid=(lo+hi)*.5;if(clearance(mid)>0.)lo=mid;else hi=mid;}
+                    ground=hi;
+                }
+                MudImpact hit;hit.fraction=std::min(1.,ground);
+                const bool collision=impactQuery_&&impactQuery_(impactContext_,start,end,radius,dt,elapsed/dt,(elapsed+step)/dt,hit);
+                if(collision){
+                    const double t=step*hit.fraction;
+                    const auto at=start+(end-start)*hit.fraction;
+                    const MudVec before=velocity+MudVec{0.,-gravity_*t,0.};
+                    const auto relative=before-hit.surfaceVelocity;
+                    const double vn=MudDot(relative,hit.normal);
+                    // Reduced wet-clod impact dissipation. Coefficients
+                    // remain estimates; the parcel retains all its volume.
+                    const auto after=vn<0.?hit.surfaceVelocity+(relative-hit.normal*vn)*.65-hit.normal*(.12*vn):before;
+                    const auto pos=at+hit.normal*1.e-6;
+                    p.p={pos.x,pos.z};p.height=pos.y;p.velocity={after.x,after.z};p.vertical=after.y;
+                    ++impactCount_;
+                    elapsed+=std::max(t,std::min(step,1.e-5));
+                }else if(ground<=1.){
+                    const auto at=start+(end-start)*ground;
+                    p.p={at.x,at.z};p.height=at.y;DepositParcel(p);landed=true;break;
+                }else{
+                    p.p={end.x,end.z};p.height=end.y;p.vertical-=gravity_*step;elapsed+=step;
+                }
+            }
+            if(landed)it=parcels_.erase(it);else ++it;
         }
         // Nine-point isotropic diffusion stencil, with a cohesive yield
         // threshold and actual neighbour distances. Normalised conductance
