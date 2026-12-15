@@ -3,6 +3,8 @@
 #include <compare>
 #include <cstdint>
 #include <map>
+#include <set>
+#include <utility>
 #include <vector>
 
 namespace OASIS::Matter {
@@ -27,6 +29,7 @@ class SoilPatch {
     std::int64_t width_;
     double initialDepthM_;
     std::map<SoilCellKey, SoilColumn> edited_;
+    std::set<SoilCellKey> surfaceChanges_;
     double InitialDepth(SoilCellKey k) const {
         return k.x >= 0 && k.y >= 0 && k.x < width_ && k.y < width_
             ? initialDepthM_ : 0.;
@@ -49,6 +52,11 @@ public:
     }
     double SurfaceDelta(SoilCellKey k) const { return Read(k).thicknessM - InitialDepth(k); }
     const auto& Edits() const { return edited_; }
+    // History-only changes do not invalidate the geometry. Consume changes
+    // once, then retain pending publication in the existing world owner.
+    std::set<SoilCellKey> TakeSurfaceChanges() {
+        return std::exchange(surfaceChanges_, {});
+    }
     double EditedVolumeDelta() const {
         double sum = 0.;
         for (const auto& [k,c] : edited_) sum += c.thicknessM - InitialDepth(k);
@@ -94,6 +102,7 @@ public:
             const double total = remaining + d.incoming;
             c.history.plasticTravelM = total > 0.
                 ? (remaining * c.history.plasticTravelM + d.incomingHistory) / total : 0.;
+            if (total != c.thicknessM) surfaceChanges_.insert(key);
             c.thicknessM = total;
         }
     }
