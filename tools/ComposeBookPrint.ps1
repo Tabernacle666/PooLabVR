@@ -1,7 +1,8 @@
 # Compose a printable volume without regenerating any mesh or requiring Blender.
 param([Parameter(Mandatory=$true)][string]$Source,
       [Parameter(Mandatory=$true)][string]$Model,
-      [Parameter(Mandatory=$true)][string]$Destination)
+      [Parameter(Mandatory=$true)][string]$Destination,
+      [string]$IllustrationFolder='')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 
@@ -229,6 +230,72 @@ function Write-SpineStamp {
         $spineFmt.Dispose();$stampFont.Dispose();$plane.Dispose()
     }
 }
+# Convert a monochrome engraving to translucent ink rather than pasting
+# the scan's white paper over the simulated book stock. Keep grayscale
+# detail; the 95th-percentile paper level corrects the scan's exposure.
+if ($book.illustrations) {
+    if (!$IllustrationFolder -or !(Test-Path -LiteralPath $IllustrationFolder -PathType Container)) { throw 'Illustration sources missing' }
+    if (!('OasisEngravingInk' -as [type])) {
+        Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+using System;
+using System.Drawing;
+using System.Drawing.Imaging;
+public static class OasisEngravingInk {
+    public static Bitmap Read(string path) {
+        using (var src = new Bitmap(path)) {
+            var histogram = new int[256];
+            for (int y=0;y<src.Height;y+=2) for(int x=0;x<src.Width;x+=2) {
+                Color c=src.GetPixel(x,y);
+                int lum=(int)(.2126*c.R+.7152*c.G+.0722*c.B+.5);
+                histogram[lum]++;
+            }
+            int total=((src.Width+1)/2)*((src.Height+1)/2), sum=0, white=255;
+            for(int i=0;i<256;i++){sum+=histogram[i];if(sum>=total*.95){white=Math.Max(128,i);break;}}
+            var ink=new Bitmap(src.Width,src.Height,PixelFormat.Format32bppArgb);
+            for(int y=0;y<src.Height;y++) for(int x=0;x<src.Width;x++){
+                Color c=src.GetPixel(x,y);
+                double lum=.2126*c.R+.7152*c.G+.0722*c.B;
+                int opacity=(int)(255*Math.Max(0,Math.Min(1,1-lum/white))+.5);
+                ink.SetPixel(x,y,Color.FromArgb(opacity,44,31,21));
+            }
+            return ink;
+        }
+    }
+}
+'@
+    }
+}
+function Add-IllustrationRows($Rows,$Section,[int]$After) {
+    foreach ($art in @($Section.art | Where-Object { $_.after -eq $After })) {
+        $key=[string]$art.image
+        if ($key -notmatch '^[A-Za-z0-9_.-]+\.(jpg|jpeg|png)$' -or !$book.illustrations.files.PSObject.Properties[$key]) { throw "Unknown illustration $key" }
+        $path=Join-Path $IllustrationFolder $key
+        $source=[Drawing.Image]::FromFile($path)
+        try {
+            $caption=@()
+            if ($art.caption) { $caption=@(Wrap-Line ([string]$art.caption) $label ([single]($W-2*$margin))) }
+            $maxWidth=([single]($W-2*$margin))
+            if ($art.mode -eq 'vignette') { $maxWidth *= .64 }
+            $factor=[Math]::Min($maxWidth/$source.Width,($H*.68)/$source.Height)
+            $Rows.Add(@{Art=$true;Path=$path;W=[single]($source.Width*$factor);H=[single]($source.Height*$factor);Caption=$caption;Plate=($art.mode -eq 'plate')})
+        } finally { $source.Dispose() }
+    }
+}
+function Draw-Illustration($Graphics,$Row,[single]$Y,[single]$ImageHeight) {
+    $factor=$ImageHeight/$Row.H
+    $width=[single]($Row.W*$factor)
+    $image=[OasisEngravingInk]::Read($Row.Path)
+    try {
+        $Graphics.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $Graphics.PixelOffsetMode=[Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+        $Graphics.DrawImage($image,[Drawing.RectangleF]::new([single](($W-$width)/2),$Y,$width,$ImageHeight))
+    } finally { $image.Dispose() }
+    $cy=$Y+$ImageHeight+[single](8*$scale)
+    foreach($caption in $Row.Caption) {
+        Draw-Centred $Graphics $caption $label $cy
+        $cy += [single](36*$scale)
+    }
+}
 function Finish-Page([Drawing.Bitmap]$Bitmap,$Graphics) {
     Draw-Centred $Graphics ([string]($faces.Count+1)) $label ([single]($H-104*$scale))
     $Graphics.Dispose()
@@ -275,9 +342,12 @@ try {
             }
         }
         $rows = New-Object 'System.Collections.Generic.List[object]'
+        $paragraphIndex=0
+        Add-IllustrationRows $rows $section $paragraphIndex
         foreach ($sourceLine in $section.lines) {
+            $paragraphIndex++
             $text = [string]$sourceLine
-            if (!$text.Trim()) { $rows.Add(@{Text='';Indent=0;Gap=$true}); continue }
+            if (!$text.Trim()) { $rows.Add(@{Text='';Indent=0;Gap=$true}); Add-IllustrationRows $rows $section $paragraphIndex; continue }
             $leading = $text.Length - $text.TrimStart().Length
             $indent = if ($section.kind -eq 'verse') { [single]([Math]::Min(120,7*$leading)*$scale) } else { [single](24*$scale) }
             $wrapped = @(Wrap-Line $text $body ([single]($W-2*$margin-$indent)))
@@ -285,6 +355,7 @@ try {
                 $rows.Add(@{Text=$wrapped[$i];Indent=$(if ($i -eq 0 -or $section.kind -eq 'verse') {$indent} else {0});Gap=$false})
             }
             if ($section.kind -eq 'prose') { $rows.Add(@{Text='';Indent=0;Gap=$true}) }
+            Add-IllustrationRows $rows $section $paragraphIndex
         }
         $cursor = 0
         $continuation = $false
@@ -302,6 +373,19 @@ try {
             $start = $cursor
             while ($cursor -lt $rows.Count) {
                 $row = $rows[$cursor]
+                if ($row.Art) {
+                    $captionHeight=[single](16*$scale+36*$scale*$row.Caption.Count)
+                    $available=$bottom-$y-$captionHeight
+                    if ($row.Plate -and $cursor -ne $start) { break }
+                    if ($available -lt $row.H -and $cursor -ne $start) { break }
+                    $imageHeight=[single][Math]::Min($available,$row.H)
+                    if ($imageHeight -le 0) { throw "No room for illustration $($row.Path)" }
+                    Draw-Illustration $g $row $y $imageHeight
+                    $y += $imageHeight+$captionHeight
+                    $cursor++
+                    if ($row.Plate) { break }
+                    continue
+                }
                 $advance = if ($row.Gap) { [single]($step*.45) } else { $step }
                 if ($y+$advance -gt $bottom) { break }
                 if (!$row.Gap) {

@@ -140,6 +140,7 @@ if ($Vehicle -eq 'book') {
     }
     $composer = Join-Path $PSScriptRoot 'ComposeBookPrint.ps1'
     $composerHash = (Get-FileHash -LiteralPath $composer -Algorithm SHA256).Hash.ToLowerInvariant()
+    $artStager = Join-Path $PSScriptRoot 'StageBookIllustrations.py'
     $paths = New-Object 'System.Collections.Generic.List[string]'
     $seen = @{}
     foreach ($recipe in $recipes) {
@@ -152,7 +153,9 @@ if ($Vehicle -eq 'book') {
         }
         $sourceHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
         $printCache = Join-Path $cache ('bookprint-' + $hash.Substring(0,16) + '-' + $sourceHash.Substring(0,16) + '-' + $composerHash.Substring(0,16))
-        $composed = & $composer -Source $source -Model (Join-Path $destination $files[0]) -Destination $printCache
+        $artFolder = & py -3 $artStager $source $cache
+        if ($LASTEXITCODE -ne 0) { throw "Illustration staging failed: $recipe" }
+        $composed = & $composer -Source $source -Model (Join-Path $destination $files[0]) -Destination $printCache -IllustrationFolder ([string]$artFolder)
         $paths.Add([IO.Path]::GetFullPath([string]$composed))
     }
     if ($paths.Count) {
