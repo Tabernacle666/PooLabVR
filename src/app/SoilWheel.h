@@ -124,9 +124,9 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
         if(onBank){
             const auto c=patch.Read(key);
             const auto& history=SoilPatch::ActiveHistory(c);
-            const auto mat=MaterialForHistory(material,history);
+            const auto mat=patch.ContactMaterial(material,history);
             const double intact=std::exp(-history.plasticTravelM/mat.remouldingLengthM);
-            const auto root=RootRecipe(c.cover);
+            const auto root=patch.ContactRoot(c.cover);
             const bool rooted=patch.RootSupports(c);
             const double cohesion=rooted?root.cohesionPa:std::lerp(mat.residualCohesionPa,mat.peakCohesionPa,intact);
             const double friction=rooted?root.frictionTan:std::lerp(mat.residualFrictionTan,mat.peakFrictionTan,intact);

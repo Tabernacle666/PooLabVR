@@ -3216,6 +3216,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const double elapsed=previousMatterTime>0.?std::max(0.,now-previousMatterTime):0.;
             previousMatterTime=now;
             // Flight follows elapsed world time, not the headset refresh period.
+            mud->SetCohesionScale(atmosphere.soilCohesion);
             mud->Tick(graphics,world,elapsed);
         }
         // Read the key even outside the vehicle so stale presses cannot

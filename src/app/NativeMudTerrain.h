@@ -57,6 +57,10 @@ class NativeMudTerrain {
     };
     std::map<Key,Page> pages_;
     std::set<Key> dirty_;
+    // Accumulate tiny changes against the last published geometry, not
+    // against the previous physics step. Flush once exactly on settling.
+    std::set<Key> deferred_;
+    static constexpr float PublicationErrorM=.001f;
     std::set<uint32_t> initialMeshes_;
     std::vector<Pending> pending_;
     bool reportedPressure_{};
@@ -430,6 +434,7 @@ public:
         const double dx=double(p.x)-center.x,dz=double(p.z)-center.z;
         return dx*dx+dz*dz<=double(ReceptionRadiusM)*ReceptionRadiusM;
     }
+    void SetCohesionScale(double scale){mobility_.SetCohesionScale(scale);}
     VehicleLab::AtcSoilDrive& Drive(){return drive_;}
     void AppendClods(RenderScene& render)const{
         render.objects.insert(render.objects.end(),clodVisuals_.begin(),clodVisuals_.end());
@@ -527,8 +532,18 @@ public:
                 static_cast<unsigned long long>(t1-t0),static_cast<unsigned long long>(t2-t1),
                 static_cast<unsigned long long>(t3-t2),mobility_.Parcels().size(),pending_.size(),dirty_.size(),mobility_.ActiveCells());DiagnosticLine(line);}
         };
-        for(const auto k:surface_.AffectedPages(patch_.TakeSurfaceChanges(),2)){
+        const auto changed=surface_.AffectedPages(patch_.TakeSurfaceChanges(),2);
+        for(const auto k:changed){
             if(Core(k)&&pages_.contains(k))dirty_.insert(k);
+        }
+        // A change from a loaded root mat may have no mobility frontier.
+        // Treat that frame as active too. At rest only the exact last
+        // snapshot is published, independently of other working pages.
+        std::set<Key> activePages;
+        if(!deferred_.empty()||!dirty_.empty()){
+            activePages=surface_.AffectedPages(mobility_.ActiveKeys(),2);
+            activePages.insert(changed.begin(),changed.end());
+            for(const auto k:deferred_)if(!activePages.contains(k))dirty_.insert(k);
         }
         // Publish a ready group atomically; old routes remain valid until then.
         if(!pending_.empty()){
@@ -555,13 +570,23 @@ public:
         }
         // Do not discard edits when pages are busy. The queue coalesces
         // multiple mutations of the same page; no artificial per-frame quota.
+        if(dirty_.empty()){reportSlow();return;}
         graphics.BeginRuntimeMeshBatch();
         for(auto it=dirty_.begin();it!=dirty_.end();){
             const auto k=*it;auto h=Snapshot(k);auto cover=CoverSnapshot(k);
             const auto& page=pages_.at(k);
             // The physical solver keeps every edit in double precision.
             // Do not allocate a new BLAS for an identical native payload.
-            if(h==page.published&&cover==page.cover){it=dirty_.erase(it);continue;}
+            if(h==page.published&&cover==page.cover){
+                deferred_.erase(k);it=dirty_.erase(it);continue;
+            }
+            if(activePages.contains(k)&&cover==page.cover&&h.size()==page.published.size()){
+                float error=0.f;
+                for(size_t i=0;i<h.size();++i)error=std::max(error,std::abs(h[i]-page.published[i]));
+                if(error<PublicationErrorM){
+                    deferred_.insert(k);it=dirty_.erase(it);continue;
+                }
+            }
             float radius=0.f;auto vertices=Geometry(k,h,cover,radius);
             const auto mesh=graphics.CreateRuntimeMesh(vertices);
             if(!mesh){
@@ -570,7 +595,7 @@ public:
             }
             reportedPressure_=false;
             pending_.push_back({k,*mesh,radius,std::move(h),std::move(cover)});
-            it=dirty_.erase(it);
+            deferred_.erase(k);it=dirty_.erase(it);
         }
         graphics.EndRuntimeMeshBatch();
         reportSlow();

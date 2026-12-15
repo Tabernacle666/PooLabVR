@@ -163,7 +163,7 @@ public:
             if(!clear&&p.leftGround){DepositParcel(p);it=parcels_.erase(it);continue;}
             if(clear){
                 p.leftGround=true;
-                const auto material=MaterialForHistory(material_,p.history);
+                const auto material=patch_.ContactMaterial(material_,p.history);
                 const double intact=std::exp(-p.history.plasticTravelM/material.remouldingLengthM);
                 const double adhesion=std::lerp(material.residualCohesionPa,material.peakCohesionPa,intact);
                 const double tensile=std::max(0.,r*f.omega*f.omega+gravity_*cs);
@@ -174,6 +174,15 @@ public:
         }
     }
     size_t ActiveCells()const{return active_.size();}
+    const auto& ActiveKeys()const noexcept{return active_;}
+    void SetCohesionScale(double scale){
+        const double before=patch_.CohesionScale();
+        patch_.SetCohesionScale(scale);
+        // Lowering the yield threshold can destabilize previously worked
+        // ground; wake that ground once, never the entire native landscape.
+        if(patch_.CohesionScale()<before)
+            for(const auto& [key,column]:patch_.Edits())Activate(key);
+    }
     // One actual gravel grain, removed from the exposed surface inventory.
     // Velocity is supplied by the moving tread; dry grains do not adhere.
     bool EjectGravelGrain(SoilCellKey key,Tangent2 velocity,double vertical){
@@ -221,6 +230,7 @@ public:
     void Step(double dt) {
         if(dt<=0.)return;
         patch_.AdvanceTime(dt);
+        if(parcels_.empty()&&active_.empty())return;
         const double cell=patch_.CellSize();
         // Integrate ballistic clods, then deposit the exact carried volume
         // into the receiving material column on contact with the surface.
@@ -312,7 +322,7 @@ public:
                     if(p.height-radius<=surface_.Height(p.p)){
                         DepositParcel(p);landed=true;break;
                     }
-                    const auto material=MaterialForHistory(material_,p.history);
+                    const auto material=patch_.ContactMaterial(material_,p.history);
                     const double intact=std::exp(-p.history.plasticTravelM/material.remouldingLengthM);
                     const double cohesion=std::lerp(material.residualCohesionPa,material.peakCohesionPa,intact);
                     const auto fracture=FractureMud(p.volumeM3,density_,cohesion*material.remouldingLengthM,-vn,restitution);
@@ -363,7 +373,7 @@ public:
             const double movable=SoilPatch::Movable(source);
             if(movable<=0.||SoilPatch::PackedGravel(source))continue;
             const auto& history=SoilPatch::ActiveHistory(source);
-            const auto material=MaterialForHistory(material_,history);
+            const auto material=patch_.ContactMaterial(material_,history);
             const double a=std::exp(-history.plasticTravelM/material.remouldingLengthM);
             const double c=std::lerp(material.residualCohesionPa,material.peakCohesionPa,a);
             const double baseSource=surface_.BackgroundHeight({(double(k.x)+.5)*cell,(double(k.y)+.5)*cell});

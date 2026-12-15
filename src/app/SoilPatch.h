@@ -134,7 +134,7 @@ struct SoilTransfer {
 class SoilPatch {
     double cellM_;
     std::int64_t width_,height_;
-    double initialDepthM_,timeS_{};
+    double initialDepthM_,timeS_{},cohesionScale_{1.};
     bool reception_{},expanded_{},longX_{},reverse_{};
     // Optional reception-domain boundary. General material patches remain
     // unbounded; the current CAPACITES site is an open, absorbing boundary.
@@ -280,8 +280,22 @@ public:
         // Its remaining thickness is the current reduced burial scale.
         return c.rooted&&c.coverM>0.&&(!c.layered||c.looseM<=0.)&&c.overburdenM<c.coverM-c.coverCompressionM;
     }
+    double CohesionScale()const noexcept{return cohesionScale_;}
+    void SetCohesionScale(double scale){cohesionScale_=std::clamp(scale,.5,2.);}
+    SoilMaterial ContactMaterial(SoilMaterial base,const SoilHistory& h)const{
+        auto mat=MaterialForHistory(base,h);
+        mat.peakCohesionPa*=cohesionScale_;
+        mat.residualCohesionPa*=cohesionScale_;
+        return mat;
+    }
+    RootMatRecipe ContactRoot(SoilCover cover)const{
+        auto r=RootRecipe(cover);
+        r.cohesionPa*=cohesionScale_;
+        r.fractureJm2*=cohesionScale_;
+        return r;
+    }
     SoilMaterial BearingMaterial(const SoilColumn& c,SoilMaterial m)const{
-        m=MaterialForHistory(m,ActiveHistory(c));
+        m=ContactMaterial(m,ActiveHistory(c));
         if(PackedGravel(c)){
             m.intactBearingPa=m.remouldedBearingPa=Gravel.intactBearingPa;
         }
@@ -335,7 +349,7 @@ public:
         }
         auto& column = Edit(key);
         if(RootSupports(column)){
-            const auto r=RootRecipe(column.cover);
+            const auto r=ContactRoot(column.cover);
             const double pressure=normalN/areaM2;
             const double target=std::min(column.coverM,pressure*column.coverM/r.modulusPa);
             // Irreversible compression of the wet porous mat, with finite
@@ -360,7 +374,7 @@ public:
             column.rooted=false;contact={};surfaceChanges_.insert(key);
         }
         auto& active=ActiveHistory(column);
-        auto result = StepSoilContact(MaterialForHistory(material,active), active, contact,
+        auto result = StepSoilContact(ContactMaterial(material,active), active, contact,
                                       normalN, areaM2, slipMps, dt);
         active.pressureTimeS+=std::max(0.,dt);
         result.sinkageM = std::min(result.sinkageM, ActiveDepth(column));
@@ -372,7 +386,7 @@ public:
         if(workJm2<=0.||!RootSupports(Read(key)))return false;
         auto& c=Edit(key);
         c.coverWorkJm2+=workJm2;
-        if(c.coverWorkJm2<RootRecipe(c.cover).fractureJm2)return false;
+        if(c.coverWorkJm2<ContactRoot(c.cover).fractureJm2)return false;
         c.rooted=false;surfaceChanges_.insert(key);return true;
     }
     // Extract and deposit use the same bulk density as Transfer. Airborne
