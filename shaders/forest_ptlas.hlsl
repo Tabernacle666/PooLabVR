@@ -60,13 +60,12 @@ void ForestAssignBlas(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     uint flatGroup=group.x+65528u*group.y;
     if(flatGroup>=dispatchShape[3])return;
     uint4 block=activeBlocks[flatGroup/2u];
-    if(block.w!=0)return; // demand-only block retains its PTLAS assignments
     uint offset=(flatGroup%2u)*128u+lane,id=block.x+offset;
     bool valid=offset<block.y;
     uint2 blas=0,tagged=0;bool enabled=false;
     if(valid){
         uint selected=instanceBlas[id];enabled=(selected&0x80000000u)==0;
-        blas=blasAddresses[selected&0x3fffffffu];
+        blas=blasAddresses[selected&0x7fffffffu];
         if(instances[id].data.x==14u){uint4 replacement=grassOverrides[id];if(replacement.z!=0u)blas=replacement.xy;}
         // AS addresses are aligned; low bit records the previous instance mask.
         tagged=uint2(blas.x|(enabled?1u:0u),blas.y);

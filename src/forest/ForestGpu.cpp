@@ -337,13 +337,15 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
     Check(affectedWords<=UINT32_MAX,"grass affected group index ABI");
     grassAffectedArena_.Init(device_,affectedWords*4,Read,D3D12_RESOURCE_FLAG_NONE);
     blocks_=scratch(uint64_t(population_.blocks)*16);dispatch_=zero(16);status_=zero(16);
-    assignments_=scratch(uint64_t(ni)*4);groupDemand_=zero(uint64_t(ng)*4);speciesDemand_=zero(ModelSlots*4);
+    const uint64_t demandWords=(uint64_t(ng)+31u)/32u;
+    assignments_=scratch(uint64_t(ni)*4);groupDemand_=zero((uint64_t(ng)+demandWords)*4);speciesDemand_=zero(ModelSlots*4);
+    mergedDemand_=scratch(uint64_t(population_.blocks)*demandWords*4);
     previous_=scratch(uint64_t(ni)*8);
     ptlasStorage_=scratch(ptlas_.requirements.resultDataMaxSizeInBytes,As);ptlasScratch_=scratch(ptlas_.requirements.scratchDataSizeInBytes);
     operations_=zero(80);
     samples_=scratch(uint64_t(ng)*4);history_=zero(uint64_t(ng)*32);eligible_=zero(uint64_t(ng)*4);
     allocator_=Pipeline(device_,shader,2,3,true,false,{L"ForestClasAllocate"});
-    select_=Pipeline(device_,shader,8,8,false,false,{L"ForestClear",L"ForestPartitionSetup",L"ForestDispatchShape",L"ForestSelect",L"ForestPartitionAggregate"});
+    select_=Pipeline(device_,shader,8,9,false,false,{L"ForestClear",L"ForestPartitionSetup",L"ForestDispatchShape",L"ForestSelect",L"ForestPartitionAggregate",L"ForestResolveMergedDemand"});
     assign_=Pipeline(device_,shader,7,3,false,true,{L"ForestPtlasReset",L"ForestAssignBlas",L"ForestPtlasFinalize"});
     hit_=Pipeline(device_,shader,5,3,false,false,{L"ForestHitClear",L"ForestHitPropagate",L"ForestHitResolve"});
     grassGather_=Pipeline(device_,shader,2,1,false,false,{L"ForestBlasGather"});
@@ -744,7 +746,7 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
     State(l,grassOverrides_.Get(),Uav,Read);
     auto bindSelect=[&](bool indirect){
         Bind(l,select_,{geometry_.Get(),nodes_.Get(),instances_.Get(),metadata_.Get(),indirect?dispatch_.Get():links_.Get(),grassOverrides_.Get(),grassAffectedArena_.Resource(),p.renderCenters.Get()},
-            {partitions_.Get(),blocks_.Get(),indirect?status_.Get():dispatch_.Get(),status_.Get(),assignments_.Get(),groupDemand_.Get(),speciesDemand_.Get(),grassDemand_.Get()},address);
+            {partitions_.Get(),blocks_.Get(),indirect?status_.Get():dispatch_.Get(),status_.Get(),assignments_.Get(),groupDemand_.Get(),speciesDemand_.Get(),grassDemand_.Get(),mergedDemand_.Get()},address);
     };
     bindSelect(false);l->SetPipelineState(select_.pso[0].Get());l->Dispatch((std::max({frame.counts[2],frame.counts[3],4u})+127)/128,1,1);Order(l);
     l->SetPipelineState(select_.pso[1].Get());l->Dispatch((frame.ptlas[2]+127)/128,1,1);Order(l);
@@ -752,6 +754,7 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
     State(l,dispatch_.Get(),Uav,IndirectRead);
     bindSelect(true);l->SetPipelineState(select_.pso[3].Get());l->ExecuteIndirect(dispatchSignature_.Get(),1,dispatch_.Get(),0,nullptr,0);Order(l);
     l->SetPipelineState(select_.pso[4].Get());l->Dispatch((frame.ptlas[2]+127)/128,1,1);Order(l);
+    l->SetPipelineState(select_.pso[5].Get());l->Dispatch((frame.counts[2]+127)/128,1,1);Order(l);
     State(l,blocks_.Get(),Uav,Read);State(l,assignments_.Get(),Uav,Read);State(l,blasAddresses_.Get(),Uav,Read);
     Bind(l,assign_,{instances_.Get(),assignments_.Get(),blasAddresses_.Get(),metadata_.Get(),blocks_.Get(),dispatch_.Get(),grassOverrides_.Get()},
         {previous_.Get(),ptlasArgs_.Get(),operations_.Get()},address);
@@ -894,6 +897,9 @@ void GpuForest::AdvancePages(Publication& pub,WorldPoint player,const ForestRayF
     pub.previousInstances=instances_;pub.previousPartitions=partitions_;pub.previousOverrides=grassOverrides_;
     replace(instances_,n*sizeof(Instance),Dst,false);
     replace(partitions_,population_.partitions.size()*sizeof(Partition),Dst);
+    // The new stride is the new partition capacity. The mandatory initial
+    // PTLAS selection below repopulates every cache row before it is read.
+    replace(mergedDemand_,uint64_t(population_.blocks)*((uint64_t(catalog_.groups.size())+31u)/32u)*4,Uav);
     replace(grassOverrides_,n*16,Dst);replace(grassDemand_,n*4,Uav);
     replace(blocks_,uint64_t(population_.blocks)*16,Uav);
     replace(assignments_,n*4,Uav);replace(previous_,n*8,Uav);

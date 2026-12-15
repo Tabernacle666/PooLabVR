@@ -1,10 +1,9 @@
 // Direct HLSL port of Vulkan forest_partition_setup.comp,
 // forest_select.comp, forest_partition_aggregate.comp at 7e27b9e3.
-// No CPU per-instance cut. One stable partition owns each block; only
-// Only changed decisions/addresses run selection; merged demand can run alone.
+// No CPU per-instance cut. Only invalidated partitions run selection.
+// Cache the exact union of ordinary merged-group requests per partition.
 static const uint Invalid=0xffffffffu;
 static const uint PartitionDirty=1u,PartitionMergedDemand=2u;
-static const uint MergedRequest=0x40000000u;
 struct Geometry {uint4 a,b;float4 sphere,color;float alphaCutoff;uint alphaMask;uint2 pad;};
 struct Node {float4 sphere;float error;uint group,firstChild,escape;};
 #include "forest_pose.hlsli"
@@ -37,6 +36,9 @@ RWStructuredBuffer<uint> instanceBlas : register(u4);
 RWStructuredBuffer<uint> groupDemand : register(u5);
 RWStructuredBuffer<uint> speciesDemand : register(u6);
 RWStructuredBuffer<uint> grassDemand : register(u7);
+RWStructuredBuffer<uint> mergedDemand : register(u8); // group-word major, partition minor
+uint DemandWords(){return (counts.z+31u)/32u;}
+uint DemandIndex(uint partition,uint word){return word*ptlas.z+partition;}
 
 StructuredBuffer<float3> renderCenters:register(t7);
 float maxScale(Instance i){float3 s=ForestScale(i);return max(s.x,s.y);}
@@ -48,6 +50,7 @@ float4 worldSphere(Instance i,float4 sphere){return float4(worldPosition(i,spher
 void ForestClear(uint3 id:SV_DispatchThreadID){
     uint i=id.x;
     if(i<counts.z)groupDemand[i]=0;
+    if(i<DemandWords())groupDemand[counts.z+i]=0;
     if(i<counts.w)speciesDemand[i]=0;
     if(i<4)status[i]=0;
     if(i<4)dispatchArgs[i]=(i==1||i==2)?1:0;
@@ -77,21 +80,22 @@ void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
         moved=moved||eyes[k].w!=last.w||length(delta)>=asfloat(p.state.w);
     }
     bool classify=params.z!=0||params.w!=0||(p.state.x&PartitionDirty)!=0||moved||publicationChanged;
-    if(!classify&&(p.state.x&PartitionMergedDemand)==0)return;
-    if(classify){
-        partitions[id].range.z=ptlas.w;
-        partitions[id].range.w=0;
-        [unroll] for(uint m=0;m<ModelSlots;++m)partitions[id].demand[m]=0;
-        partitions[id].state=uint4(0,0,0,asuint(3.0e38f));
-        [unroll] for(uint j=0;j<2;++j)
-            partitions[id].classifiedEyes[j]=float4(eyes[j].xyz-renderCenters[id],eyes[j].w);
-    }
+    if(!classify)return;
+    partitions[id].range.z=ptlas.w;
+    partitions[id].range.w=0;
+    [unroll] for(uint m=0;m<ModelSlots;++m)partitions[id].demand[m]=0;
+    partitions[id].state=uint4(0,0,0,asuint(3.0e38f));
+    [unroll] for(uint j=0;j<2;++j)
+        partitions[id].classifiedEyes[j]=float4(eyes[j].xyz-renderCenters[id],eyes[j].w);
+    // Clear on every replacement, including a recycled partition ID.
+    // ForestSelect follows a UAV barrier and ORs the new exact union.
+    for(uint word=0;word<DemandWords();++word)mergedDemand[DemandIndex(id,word)]=0;
     uint blocks=(slotCount+255u)/256u,first;
     InterlockedAdd(dispatchArgs[0],blocks*2u,first);first/=2u;
     for(uint i=0;i<blocks;++i){
-        uint start=i*256u;activeBlocks[first+i]=uint4(p.range.x+start,min(256u,slotCount-start),id,classify?0u:1u);
+        uint start=i*256u;activeBlocks[first+i]=uint4(p.range.x+start,min(256u,slotCount-start),id,0u);
     }
-    if(classify){InterlockedAdd(status[2],1);InterlockedAdd(status[3],slotCount);}
+    InterlockedAdd(status[2],1);InterlockedAdd(status[3],slotCount);
 }
 // Indirect dispatch can cross DX12's per-dimension group limit at high density.
 // Keep the full 1D group count separately; flatten the 2D dispatch in consumers.
@@ -108,22 +112,29 @@ groupshared uint localDemand[ModelSlots];
 groupshared uint localRefs,localFlags,localMargin,localMergedModels;
 // Distance to a sphere is 1-Lipschitz. Until either eye moves by this
 // margin the stereo decision cannot change, even while approaching obliquely.
-bool CutFits(float error,float scale,float2 distances,float modelScale){
-    bool fits=error*scale<=params.x;
+void TrackMargin(float error,float2 distances,float modelScale){
     if(error>0.0){
         float2 slack=distances-(error*modelScale/params.x)*float2(eyes[0].w,eyes[1].w);
         float margin=abs(min(slack.x,slack.y));
-        // Allow for float rounding in the two equivalent projections.
+        // The clamped distance is also 1-Lipschitz. Keep the existing
+        // stereo threshold and conservative float tolerance.
         float tolerance=1.0e-6*max(1.0,max(distances.x,distances.y));
         InterlockedMin(localMargin,asuint(max(0.0,margin-tolerance)));
     }
-    return fits;
+}
+bool CutFits(float error,float scale,float2 distances,float modelScale){
+    TrackMargin(error,distances,modelScale);
+    return error*scale<=params.x;
 }
 bool Refine(Instance i,float4 sphere,float error){
     if(error>=3.0e38)return true;
-    float4 w=worldSphere(i,sphere);float e=error*maxScale(i);
-    float a=e*eyes[0].w/max(length(w.xyz-eyes[0].xyz)-w.w,.04);
-    float b=e*eyes[1].w/max(length(w.xyz-eyes[1].xyz)-w.w,.04);
+    float4 w=worldSphere(i,sphere);float modelScale=maxScale(i),e=error*modelScale;
+    float2 distances=max(float2(length(w.xyz-eyes[0].xyz),length(w.xyz-eyes[1].xyz))-w.w,.04);
+    // Every tested DAG branch contributes a validity margin, including
+    // a rejected branch. Until this margin expires its traversal is identical.
+    TrackMargin(error,distances,modelScale);
+    float a=e*eyes[0].w/distances.x;
+    float b=e*eyes[1].w/distances.y;
     return max(a,b)>params.x;
 }
 bool GrassGroupAffected(uint g,uint affectedBase){
@@ -148,7 +159,15 @@ void RequestMerged(Instance i,uint model,float poseEnvelope,uint affectedBase){
             if(n.group==Invalid){node=n.firstChild;continue;}
             // Positive float bit patterns are ordered. Low bit remains the
             // normal demand flag consumed by the existing feedback path.
-            InterlockedMax(groupDemand[n.group],asuint(extra)|1u);
+            if(affectedBase==Invalid){
+                // Ordinary instances request a Boolean group. Their exact
+                // union survives until the partition's geometric decision changes.
+                InterlockedOr(mergedDemand[DemandIndex(ForestPartitionId(i),n.group/32u)],1u<<(n.group%32u));
+            }else{
+                // Edited grass carries a real per-group error envelope.
+                // Its existing live demand path is independent of this cache.
+                InterlockedMax(groupDemand[n.group],asuint(extra)|1u);
+            }
             node=n.escape;
         }
     }
@@ -220,7 +239,7 @@ void ClassifyBlas(uint id,Instance i){
     // available or the geometric threshold changes. Record its dependencies.
     if(merged||(chosen!=desired&&range.z!=Invalid))InterlockedOr(localMergedModels,1u<<model);
     if(merged)InterlockedOr(localFlags,PartitionMergedDemand);
-    instanceBlas[id]=chosen|(merged?MergedRequest:0u);
+    instanceBlas[id]=chosen;
     InterlockedAdd(localRefs,blasCache[offset+chosen].w);
 }
 [numthreads(128,1,1)]
@@ -229,14 +248,6 @@ void ForestSelect(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     if(flatGroup>=dispatchShape[3])return;
     uint4 b=activeBlocks[flatGroup/2u];
     uint offset=(flatGroup%2u)*128u+lane;
-    if(b.w!=0){
-        // Only actual merged requests renew group demand. No cut selection,
-        // cached assignment write, or PTLAS work for a demand-only block.
-        if(offset<b.y){uint id=b.x+offset;
-            if((instanceBlas[id]&MergedRequest)!=0){Instance i=instances[id];RequestMerged(i,i.data.x,0.0,Invalid);}
-        }
-        return;
-    }
     if(lane<ModelSlots)localDemand[lane]=0;
     if(lane==0){localRefs=0;localFlags=0;localMargin=asuint(3.0e38f);localMergedModels=0;}
     GroupMemoryBarrierWithGroupSync();
@@ -257,6 +268,19 @@ void ForestPartitionAggregate(uint3 tid:SV_DispatchThreadID){
     uint id=tid.x;if(id>=ptlas.z)return;
     Partition p=partitions[id];
     for(uint i=0;i<counts.w;++i)if(p.demand[i]!=0)InterlockedMax(speciesDemand[i],p.demand[i]);
+    if((p.state.x&PartitionMergedDemand)!=0){
+        // Reduce 32 groups per atomic operation; no instance traversal.
+        for(uint word=0;word<DemandWords();++word){
+            uint bits=mergedDemand[DemandIndex(id,word)];
+            if(bits!=0)InterlockedOr(groupDemand[counts.z+word],bits);
+        }
+    }
     uint previous;InterlockedAdd(status[0],p.state.y,previous);
     if(previous>0xffffffffu-p.state.y||p.state.z!=0)InterlockedOr(status[1],1);
+}
+[numthreads(128,1,1)]
+void ForestResolveMergedDemand(uint3 tid:SV_DispatchThreadID){
+    uint g=tid.x;if(g>=counts.z)return;
+    if((groupDemand[counts.z+g/32u]&(1u<<(g%32u)))!=0)
+        InterlockedMax(groupDemand[g],1u);
 }
