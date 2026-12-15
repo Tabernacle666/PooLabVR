@@ -32,31 +32,19 @@ public sealed class Runner {
   }
   Changed?.Invoke(t.Branch);
   try {
+   job.Cancel.Token.ThrowIfCancellationRequested();
    if(!await TeamGit.Validate(t).ConfigureAwait(false))throw new InvalidOperationException("Branche ou remote différent du checkout attendu.");
    Emit(t,"Début : "+op);
    Task<int> Invoke(string exe,params string[] args)=>ProcessHost.Stream(t.Path,exe,args,(s,e)=>Emit(t,s,e),p=>job.Process=p,job.Cancel.Token);
    Task<int> Pull()=>Invoke("git.exe","pull","--ff-only","origin",t.Branch);
    Task<int> Batch(string name)=>Invoke("cmd.exe","/d","/c",name);
-   int code;
-   switch(op){
-    case Operation.Pull: code=await Pull().ConfigureAwait(false);break;
-    case Operation.Run: code=await Batch("run.bat").ConfigureAwait(false);break;
-    case Operation.PullCompileRun:
-     // Current shared RunSession -Build performs its own pull. Never duplicate it.
-     var script=Path.Combine(t.Path,"tools","RunSession.ps1");
-     if(!File.Exists(script))throw new InvalidOperationException("Lanceur non reconnu : configurer ce checkout.");
-     var content=await File.ReadAllTextAsync(script,job.Cancel.Token).ConfigureAwait(false);
-     if(!content.Contains("'pull','--ff-only'") && !content.Contains("pull --ff-only")){
-      code=await Pull().ConfigureAwait(false);if(code!=0)break;
-     }
-     code=await Batch("pull_compile_run.bat").ConfigureAwait(false);break;
-    case Operation.Compile:
+   async Task<int> Compile(){
      var build=Path.Combine(t.Path,"tools","Build.ps1");
      if(!File.Exists(build))throw new InvalidOperationException("Build.ps1 absent.");
      if(ExistingOasis(t.Path))throw new InvalidOperationException("Binaire en cours d'utilisation.");
      var before=await TeamGit.Read(t.Path,"rev-parse","HEAD").ConfigureAwait(false);
      var clean=await TeamGit.Read(t.Path,"status","--porcelain").ConfigureAwait(false);
-     code=await Invoke("powershell.exe","-NoProfile","-ExecutionPolicy","Bypass","-File",build,"-Target","all").ConfigureAwait(false);
+     var code=await Invoke("powershell.exe","-NoProfile","-ExecutionPolicy","Bypass","-File",build,"-Target","all").ConfigureAwait(false);
      if(code==0){
       var after=await TeamGit.Read(t.Path,"rev-parse","HEAD").ConfigureAwait(false);
       var now=await TeamGit.Read(t.Path,"status","--porcelain").ConfigureAwait(false);
@@ -66,11 +54,39 @@ public sealed class Runner {
        await File.WriteAllTextAsync(identity+".ccc.tmp",JsonSerializer.Serialize(new{revision=before,sha256=hash}),job.Cancel.Token).ConfigureAwait(false);File.Move(identity+".ccc.tmp",identity,true);
       }else Emit(t,"Build terminé ; provenance Git non certifiée (sources modifiées).",true);
      }
-     break;
-    default:throw new ArgumentOutOfRangeException(nameof(op));
+     return code;
    }
+   string? played=null;
+   using var watchCancel=new CancellationTokenSource();
+   var watch = vr ? Task.Run(async ()=>{
+    while(!watchCancel.IsCancellationRequested){
+     if(ExistingOasis(t.Path)){played=await TeamGit.Built(t).ConfigureAwait(false);if(played!=null)return;}
+     try{await Task.Delay(750,watchCancel.Token).ConfigureAwait(false);}catch(OperationCanceledException){return;}
+    }
+   }) : Task.CompletedTask;
+   int code;
+   try { switch(op){
+    case Operation.Pull: code=await Pull().ConfigureAwait(false);break;
+    case Operation.Run: code=await Batch("run.bat").ConfigureAwait(false);break;
+    case Operation.PullCompileRun:
+     // Current shared RunSession -Build performs its own pull. Never duplicate it.
+     var script=Path.Combine(t.Path,"tools","RunSession.ps1");
+     if(!File.Exists(script))throw new InvalidOperationException("Lanceur non reconnu : configurer ce checkout.");
+     var content=await File.ReadAllTextAsync(script,job.Cancel.Token).ConfigureAwait(false);
+     if(t.Branch=="team/moteur" || content.Contains("'reset'") || content.Contains("git reset",StringComparison.OrdinalIgnoreCase)){
+      code=await Pull().ConfigureAwait(false);if(code!=0)break;
+      code=await Compile().ConfigureAwait(false);if(code!=0)break;
+      code=await Batch("run.bat").ConfigureAwait(false);break;
+     }
+     if(!content.Contains("'pull','--ff-only'") && !content.Contains("pull --ff-only")){
+      code=await Pull().ConfigureAwait(false);if(code!=0)break;
+     }
+     code=await Batch("pull_compile_run.bat").ConfigureAwait(false);break;
+    case Operation.Compile: code=await Compile().ConfigureAwait(false);break;
+    default:throw new ArgumentOutOfRangeException(nameof(op));
+   } } finally {watchCancel.Cancel();await watch.ConfigureAwait(false);}
    Emit(t,job.Cancel.IsCancellationRequested?"Action arrêtée.":$"{op} terminé — code {code}",code!=0);
-   return new(code,await TeamGit.Built(t).ConfigureAwait(false));
+   return new(code,vr?played:await TeamGit.Built(t).ConfigureAwait(false));
   }catch(Exception e){Emit(t,e.Message,true);return new(-1);}
   finally{jobs.TryRemove(t.Branch,out _);job.Cancel.Dispose();Changed?.Invoke(t.Branch);}
  }

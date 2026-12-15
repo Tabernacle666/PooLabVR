@@ -4,6 +4,9 @@ namespace Oasis.Control;
 public sealed class Settings {
  public string Root {get;set;} = @"D:\GITLINK";
  public string Palette {get;set;} = "Cyan Cloud";
+ public Dictionary<string,string> MidiBindings {get;set;} = new();
+ public bool MidiEnabled {get;set;} = true;
+ public bool SoundEnabled {get;set;} = true;
  public string Selected {get;set;} = "team/audio";
  public Dictionary<string,string> Paths {get;set;} = new();
  public Dictionary<string,string> Tested {get;set;} = new();

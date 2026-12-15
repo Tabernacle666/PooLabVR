@@ -45,7 +45,7 @@ public static class TeamGit {
  public static async Task<TeamSnapshot> Snapshot(TeamConfig team,string? tested,bool fetch) {
   if(!await Validate(team).ConfigureAwait(false))return new(team,null,null,null,tested,"Checkout invalide",[]);
   string? error=null;
-  if(fetch){var r=await ProcessHost.Capture(team.Path,"git.exe","fetch","--no-tags","origin",team.Branch).ConfigureAwait(false);if(r.Code!=0)error="Fetch échoué (état distant inconnu)";}
+  if(fetch){var r=await ProcessHost.Capture(team.Path,"git.exe","fetch","--no-tags","origin","refs/heads/"+team.Branch+":refs/remotes/origin/"+team.Branch).ConfigureAwait(false);if(r.Code!=0)error="Fetch échoué (état distant inconnu)";}
   var local=await Read(team.Path,"rev-parse","HEAD").ConfigureAwait(false);
   var remote=error==null?await Read(team.Path,"rev-parse","refs/remotes/origin/"+team.Branch).ConfigureAwait(false):null;
   var logRef=remote??local??"HEAD";
