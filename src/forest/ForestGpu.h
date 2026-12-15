@@ -18,6 +18,8 @@ struct Publication {
     float lightSpan{};
     PlantStream::Clock::time_point requested{};
     bool forceClassification{};
+    std::array<uint32_t,ModelSlots> changedFixedFrom{};
+    uint32_t changedMergedModels{};
 };
 struct ComputePasses {
     ComPtr<ID3D12RootSignature> root;
@@ -29,8 +31,9 @@ struct ForestFrame {
     float params[4]{};
     uint32_t ptlas[4]{};
     float flora[4]{}; // fern reach, fruit reach, fern density fraction, fruit density
+    uint32_t changedFixedFrom[ModelSlots]{},changedMergedModels[4]{};
 };
-static_assert(sizeof(ForestFrame)==224);
+static_assert(sizeof(ForestFrame)==368);
 struct ForestRayFrame {
     float vp[2][16]{},inverseVP[2][16]{},eyes[2][4]{};
     uint32_t dimensions[4]{};

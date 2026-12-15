@@ -1,8 +1,10 @@
 // Direct HLSL port of Vulkan forest_partition_setup.comp,
 // forest_select.comp, forest_partition_aggregate.comp at 7e27b9e3.
 // No CPU per-instance cut. One stable partition owns each block; only
-// unstable, entered, crossing, aged or explicitly invalidated partitions run.
+// Only changed decisions/addresses run selection; merged demand can run alone.
 static const uint Invalid=0xffffffffu;
+static const uint PartitionDirty=1u,PartitionMergedDemand=2u;
+static const uint MergedRequest=0x40000000u;
 struct Geometry {uint4 a,b;float4 sphere,color;float alphaCutoff;uint alphaMask;uint2 pad;};
 struct Node {float4 sphere;float error;uint group,firstChild,escape;};
 #include "forest_pose.hlsli"
@@ -17,6 +19,8 @@ cbuffer ForestFrame : register(b0){
     float4 params; // pixel threshold, argument pages, initial build, force classification
     uint4 ptlas; // variant count, reserved, partitions, serial
     float4 flora; // reserved x/y (legacy ABI), fern density fraction, fruit density
+    uint4 changedFixedFrom[8]; // lowest changed variant+1 per model, zero if unchanged
+    uint4 changedMergedModels; // x: models whose merged cut/address changed
 };
 StructuredBuffer<Geometry> geos : register(t0);
 StructuredBuffer<Node> nodes : register(t1);
@@ -48,33 +52,22 @@ void ForestClear(uint3 id:SV_DispatchThreadID){
     if(i<4)status[i]=0;
     if(i<4)dispatchArgs[i]=(i==1||i==2)?1:0;
 }
-uint CullBits(float4 p){
-    uint b=0;
-    if(p.x < -p.w)b|=1;if(p.x > p.w)b|=2;
-    if(p.y < -p.w)b|=4;if(p.y > p.w)b|=8;
-    if(p.z > p.w)b|=16;if(p.z < 0)b|=32;
-    return b;
-}
 [numthreads(128,1,1)]
 void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
     uint id=tid.x;if(id>=ptlas.z)return;
-    Partition p=partitions[id];uint visible=0;bool crossing=false;
+    Partition p=partitions[id];
     // NVAPI initializes every slot on a fresh build. A retired block must
     // clear its masks once before its fence can return it to the free list.
     const uint liveCount=uint(p.lo.w);
     if(params.z==0&&liveCount==0&&p.state.x==0)return;
     const uint slotCount=(params.z!=0||liveCount==0)?p.range.y:liveCount;
-    for(uint eye=0;eye<2;++eye){
-        uint andBits=63,orBits=0;
-        for(uint n=0;n<8;++n){
-            float3 corner=float3((n&1)?p.hi.x:p.lo.x,(n&2)?p.hi.y:p.lo.y,(n&4)?p.hi.z:p.lo.z);
-            uint bits=CullBits(mul(float4(corner+renderCenters[id],1),vp[eye]));
-            andBits&=bits;orBits|=bits;
-        }
-        if(andBits==0){visible|=1u<<eye;crossing=crossing||((orBits&31u)!=0);}
+    // Visibility is resolved by the hit pass every frame. The geometric
+    // selection uses stereo distance and projection, not frustum membership.
+    bool publicationChanged=(p.range.w&changedMergedModels.x)!=0;
+    [unroll] for(uint m=0;m<ModelSlots;++m){
+        uint changed=changedFixedFrom[m/4u][m%4u];
+        if(changed!=0&&(p.demand[m]>=changed||(p.range.w&(1u<<m))!=0))publicationChanged=true;
     }
-    bool entered=(visible&~p.range.w)!=0;
-    bool aged=ptlas.w-p.range.z>=64;
     // Compare against the last classification, so many small steps accumulate.
     // Eye positions must be relative to the partition, not the moving XR origin.
     bool moved=false;
@@ -83,19 +76,22 @@ void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
         float3 delta=(eyes[k].xyz-renderCenters[id])-last.xyz;
         moved=moved||eyes[k].w!=last.w||length(delta)>=asfloat(p.state.w);
     }
-    partitions[id].range.w=visible;
-    if(params.w==0&&p.state.x==0&&!moved&&!aged&&!crossing&&!entered)return;
-    partitions[id].range.z=ptlas.w;
-    [unroll] for(uint m=0;m<ModelSlots;++m)partitions[id].demand[m]=0;
-    partitions[id].state=uint4(0,0,0,asuint(3.0e38f));
-    [unroll] for(uint j=0;j<2;++j)
-        partitions[id].classifiedEyes[j]=float4(eyes[j].xyz-renderCenters[id],eyes[j].w);
+    bool classify=params.z!=0||params.w!=0||(p.state.x&PartitionDirty)!=0||moved||publicationChanged;
+    if(!classify&&(p.state.x&PartitionMergedDemand)==0)return;
+    if(classify){
+        partitions[id].range.z=ptlas.w;
+        partitions[id].range.w=0;
+        [unroll] for(uint m=0;m<ModelSlots;++m)partitions[id].demand[m]=0;
+        partitions[id].state=uint4(0,0,0,asuint(3.0e38f));
+        [unroll] for(uint j=0;j<2;++j)
+            partitions[id].classifiedEyes[j]=float4(eyes[j].xyz-renderCenters[id],eyes[j].w);
+    }
     uint blocks=(slotCount+255u)/256u,first;
     InterlockedAdd(dispatchArgs[0],blocks*2u,first);first/=2u;
     for(uint i=0;i<blocks;++i){
-        uint start=i*256u;activeBlocks[first+i]=uint4(p.range.x+start,min(256u,slotCount-start),id,0);
+        uint start=i*256u;activeBlocks[first+i]=uint4(p.range.x+start,min(256u,slotCount-start),id,classify?0u:1u);
     }
-    InterlockedAdd(status[2],1);InterlockedAdd(status[3],slotCount);
+    if(classify){InterlockedAdd(status[2],1);InterlockedAdd(status[3],slotCount);}
 }
 // Indirect dispatch can cross DX12's per-dimension group limit at high density.
 // Keep the full 1D group count separately; flatten the 2D dispatch in consumers.
@@ -109,7 +105,7 @@ void ForestDispatchShape(){
     dispatchArgs[2]=1u;
 }
 groupshared uint localDemand[ModelSlots];
-groupshared uint localRefs,localUnstable,localMargin;
+groupshared uint localRefs,localFlags,localMargin,localMergedModels;
 // Distance to a sphere is 1-Lipschitz. Until either eye moves by this
 // margin the stereo decision cannot change, even while approaching obliquely.
 bool CutFits(float error,float scale,float2 distances,float modelScale){
@@ -200,10 +196,9 @@ void ClassifyBlas(uint id,Instance i){
             grassDemand[state.z-1]=desired;
             instanceBlas[id]=range.x;
             InterlockedAdd(localRefs,state.w);
-            // A distant coarsest cut follows the normal aged/entered/
-            // crossing partition policy; do not keep the entire trail hot.
-            if(desired!=range.x&&partitions[ForestPartitionId(i)].range.w!=0u)
-                InterlockedAdd(localUnstable,1);
+            // Edited stands have independent mutable recipes. Keep their
+            // demand live rather than reuse the ordinary shared-cut cache.
+            InterlockedOr(localFlags,PartitionDirty);
             return;
         }
     }
@@ -221,26 +216,38 @@ void ClassifyBlas(uint id,Instance i){
         if(chosen!=desired&&range.z!=Invalid&&blasCache[offset+range.z].y!=0&&
            asfloat(blasCache[offset+range.z].x)<asfloat(blasCache[offset+chosen].x))chosen=range.z;
     }
-    instanceBlas[id]=chosen;
-    if(merged||chosen!=desired)InterlockedAdd(localUnstable,1);
+    // A fallback is still a valid cached assignment until a cut becomes
+    // available or the geometric threshold changes. Record its dependencies.
+    if(merged||(chosen!=desired&&range.z!=Invalid))InterlockedOr(localMergedModels,1u<<model);
+    if(merged)InterlockedOr(localFlags,PartitionMergedDemand);
+    instanceBlas[id]=chosen|(merged?MergedRequest:0u);
     InterlockedAdd(localRefs,blasCache[offset+chosen].w);
 }
 [numthreads(128,1,1)]
 void ForestSelect(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     const uint flatGroup=group.x+65528u*group.y;
     if(flatGroup>=dispatchShape[3])return;
-    if(lane<ModelSlots)localDemand[lane]=0;
-    if(lane==0){localRefs=0;localUnstable=0;localMargin=asuint(3.0e38f);}
-    GroupMemoryBarrierWithGroupSync();
     uint4 b=activeBlocks[flatGroup/2u];
     uint offset=(flatGroup%2u)*128u+lane;
+    if(b.w!=0){
+        // Only actual merged requests renew group demand. No cut selection,
+        // cached assignment write, or PTLAS work for a demand-only block.
+        if(offset<b.y){uint id=b.x+offset;
+            if((instanceBlas[id]&MergedRequest)!=0){Instance i=instances[id];RequestMerged(i,i.data.x,0.0,Invalid);}
+        }
+        return;
+    }
+    if(lane<ModelSlots)localDemand[lane]=0;
+    if(lane==0){localRefs=0;localFlags=0;localMargin=asuint(3.0e38f);localMergedModels=0;}
+    GroupMemoryBarrierWithGroupSync();
     if(offset<b.y){uint id=b.x+offset;ClassifyBlas(id,instances[id]);}
     GroupMemoryBarrierWithGroupSync();
     uint partitionId=b.z;
     if(lane<counts.w&&localDemand[lane]!=0)InterlockedMax(partitions[partitionId].demand[lane],localDemand[lane]);
     if(lane==0){
         InterlockedMin(partitions[partitionId].state.w,localMargin);
-        InterlockedAdd(partitions[partitionId].state.x,localUnstable);
+        InterlockedOr(partitions[partitionId].state.x,localFlags);
+        InterlockedOr(partitions[partitionId].range.w,localMergedModels);
         uint previous;InterlockedAdd(partitions[partitionId].state.y,localRefs,previous);
         if(previous>0xffffffffu-localRefs)InterlockedOr(partitions[partitionId].state.z,1);
     }

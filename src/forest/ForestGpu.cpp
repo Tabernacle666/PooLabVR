@@ -358,6 +358,16 @@ Publication GpuForest::Publish(ID3D12CommandQueue* queue,ID3D12GraphicsCommandLi
     Publication out;
     const auto& table=residency_.Table();
     const auto changed=RefreshMergedCuts(catalog_,cuts_,residency_,hitCut_);
+    const auto invalidate=[&](uint32_t i,bool retiring){
+        const auto& v=cuts_.variants[i];const auto& m=cuts_.models[v.species];
+        if(v.merged){out.changedMergedModels|=1u<<v.species;return;}
+        // Disabled slots also hold the persistent base BLAS. Only a real
+        // replacement of that base can require a global address refresh.
+        if(retiring&&i==m.first){out.forceClassification=true;return;}
+        auto& from=out.changedFixedFrom[v.species];
+        from=from?std::min(from,i+1u):i+1u;
+    };
+    for(auto i:changed)invalidate(i,false);
     if(!grassStands_.empty()){
         const auto merged=cuts_.models[14].mergedIndex;
         const bool mergedChanged=std::find(changed.begin(),changed.end(),merged)!=changed.end();
@@ -371,7 +381,7 @@ Publication GpuForest::Publish(ID3D12CommandQueue* queue,ID3D12GraphicsCommandLi
         const auto& v=cuts_.variants[i];
         if(b&&(std::find(changed.begin(),changed.end(),i)!=changed.end()||
             std::any_of(v.groups.begin(),v.groups.end(),[&](uint32_t g){return !table[g].Loaded();}))){
-            out.retiredBlas.push_back(std::move(b));out.forceClassification=true;
+            out.retiredBlas.push_back(std::move(b));invalidate(i,true);
         }
     }
     std::vector<uint32_t> removed;
@@ -422,20 +432,18 @@ Publication GpuForest::Publish(ID3D12CommandQueue* queue,ID3D12GraphicsCommandLi
             sharedBlas_[i]=Buffer(device_,size.resultDataMaxSizeInBytes,As,D3D12_HEAP_TYPE_DEFAULT,true);
             out.uploads.push_back(RecordSharedBlas(device_,l,v,clasAddresses_.Get(),refs_.Get(),sharedBlas_[i].Get(),
                 blasScratch_.Get(),blasAddresses_.Get(),blasSizes_.Get(),i));
-            out.forceClassification=true;
+            invalidate(i,false);
         }
         meta[cuts_.models.size()*2+i][1]=1;
     }
     for(const auto& m:cuts_.models)Check(sharedBlas_[m.first]&&meta[cuts_.models.size()*2+m.first][1],"forest persistent BLAS unavailable");
-    // As in Vulkan, reclassify cached partitions only when their usable
-    // BLAS catalogue changes. Address replacement above also invalidates
-    // assignments, even when the new metadata is byte-for-byte identical.
-    // A change in raw hit demand or unused CLAS residency is not sufficient.
+    // Fixed variants invalidate only cached demands that can use them.
+    // Merged address replacement invalidates only dependent partitions,
+    // even when the published metadata is byte-for-byte identical.
     if(residency_.Dirty()){
         State(l,resident_.Get(),Read,Dst);Copy(device_,l,out,resident_.Get(),0,table.data(),table.size()*sizeof(ResidentGroup));State(l,resident_.Get(),Dst,Read);
     }
     if(meta!=publishedBlasMetadata_){
-        out.forceClassification=true;
         State(l,metadata_.Get(),Read,Dst);Copy(device_,l,out,metadata_.Get(),0,meta.data(),meta.size()*sizeof(meta.front()));State(l,metadata_.Get(),Dst,Read);
         publishedBlasMetadata_=std::move(meta);
     }
@@ -712,6 +720,8 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
     frame.counts[2]=uint32_t(catalog_.groups.size());frame.counts[3]=uint32_t(cuts_.models.size());
     frame.params[2]=built_?0.f:1.f;
     frame.params[3]=!built_||p.forceClassification||supplied.params[3]!=0?1.f:0.f;
+    std::copy(p.changedFixedFrom.begin(),p.changedFixedFrom.end(),frame.changedFixedFrom);
+    frame.changedMergedModels[0]=p.changedMergedModels;
     frame.ptlas[0]=uint32_t(cuts_.variants.size());frame.ptlas[1]=catalog_.grassSourceFirstGroup;
     frame.ptlas[2]=uint32_t(population_.partitions.size());
     frame.flora[0]=std::bit_cast<float>(GrassAffectedStride());frame.flora[1]=std::bit_cast<float>(catalog_.grassSourceGroupCount);
@@ -995,6 +1005,8 @@ void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4*
         work.publication.uploads.insert(work.publication.uploads.end(),std::make_move_iterator(pub.uploads.begin()),std::make_move_iterator(pub.uploads.end()));
         work.publication.retiredBlas=std::move(pub.retiredBlas);
         work.publication.forceClassification=pub.forceClassification;
+        work.publication.changedFixedFrom=pub.changedFixedFrom;
+        work.publication.changedMergedModels=pub.changedMergedModels;
         lastPublicationSerial_=ray.dimensions[3];
         work.publishDue=false;
     }
@@ -1003,8 +1015,8 @@ void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4*
     frame.params[0]=ray.params[0];frame.params[3]=lastError_!=frame.params[0]?1.f:0.f;
     std::memcpy(frame.flora,ray.flora,sizeof(frame.flora));
     frame.flora[2]=std::clamp(frame.flora[2]/std::max(1.f,population_.fernBakedDensity),0.f,1.f);
-    if(!std::equal(lastFlora_.begin(),lastFlora_.end(),frame.flora))frame.params[3]=1.f;
     const bool masksChanged=frame.flora[2]!=lastFlora_[2]||frame.flora[3]!=lastFlora_[3];
+    if(masksChanged)frame.params[3]=1.f;
     // Mirror ForestPartitionSetup. Live prefixes can change BLAS. Empty
     // blocks emit no operations except on retirement or a fresh AS build.
     uint64_t operations=population_.live,rewrites=dirtyPoses_.size();
