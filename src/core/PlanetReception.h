@@ -33,6 +33,11 @@ inline const char* ReceptionCompositionName(){
 inline double ReceptionResidentRadius=1000.;
 enum class ReceptionTrees {Low,Med,High,Max,None};
 inline ReceptionTrees ReceptionTreeProfile=ReceptionTrees::Low;
+// A forest composition includes its woody and fern understory, not just trunks.
+// Keep the sparse low and no-tree reference compositions unchanged.
+inline bool ReceptionHasForestUnderstory(){
+    return ReceptionHasTrees()&&ReceptionTreeProfile!=ReceptionTrees::Low&&ReceptionTreeProfile!=ReceptionTrees::None;
+}
 inline const char* ReceptionTreeName(){
     switch(ReceptionTreeProfile){
     case ReceptionTrees::None:return "none";

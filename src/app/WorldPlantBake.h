@@ -61,6 +61,12 @@ public:
            !add(atmosphere.treeMax)||!add(atmosphere.firShare)||!add(atmosphere.spruceShare)||
            !add(ReceptionGrid::Spacing)||!add(ReceptionGrid::RoadHalf))return {};
         if(!ReceptionHasGrass()){constexpr char noGrass[]="no-grass";if(!hash.Add(noGrass,sizeof(noGrass)))return {};}
+        // Only changed recipes invalidate their old baked pages.
+        if(ReceptionHasForestUnderstory()){
+            constexpr char vegetation[]="VEGETATION-understory-v1";
+            if(!hash.Add(vegetation,sizeof(vegetation))||!add(atmosphere.fruitMin)||
+               !add(atmosphere.fruitMax)||!add(atmosphere.fernDensity))return {};
+        }
         for(const auto& c:clearances)if(!add(c.x)||!add(c.y)||!add(c.z)||!add(c.w))return {};
         for(const auto& r:crown)if(!add(r))return {};
         for(const auto& r:cover)if(!add(r))return {};

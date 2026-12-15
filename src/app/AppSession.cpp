@@ -2540,6 +2540,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=chargement\r\n");FlushDiagnostic();
+    if(FirstPlanetReception){
+        DiagnosticLine(ReceptionHasForestUnderstory()?
+            "vegetation_recipe=understory_v1 woody=1 fern=1 grass_habitat_height=1\r\n":
+            "vegetation_recipe=moteur_reference woody=0 fern=0 grass_habitat_height=0\r\n");
+    }
     if(PlanetComposition!=ReceptionComposition::Full){
         if(PlanetBenchmarkEmpty&&(world.Count()!=0u||scene.forestPopulation||!scene.objects.empty()||!scene.meshes.ranges.empty()))
             Fail("Empty benchmark must have zero scene geometry and routes");

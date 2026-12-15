@@ -140,7 +140,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             const int cell=int((i.id-base)/TreeSlotsPerCell);
             return !owns(page.x+cell%PageWidth,page.z+cell/PageWidth);
         });
-        if(understory&&!FirstPlanetReception){
+        if(understory&&(!FirstPlanetReception||ReceptionHasForestUnderstory())){
             for(unsigned family=0;family<2u;++family)
                 for(int z=page.z;z<page.z+page.depth;++z)for(int x=page.x;x<page.x+page.width;++x){
                     if(!owns(x,z))continue;
@@ -153,7 +153,9 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                         if(!std::isfinite(pos.y))continue;
                         const auto biome=habitat(pos,face,shore);
                         if(biome>=VisualHydrography::Marsh||(!family&&biome==VisualHydrography::Clearing))continue;
-                        const float d=densityAt(root,face);
+                        float d=densityAt(root,face);
+                        if(FirstPlanetReception&&ReceptionTreeProfile==ReceptionTrees::High)d=std::max(d,.75f);
+                        if(FirstPlanetReception&&ReceptionTreeProfile==ReceptionTrees::Max)d=1.f;
                         const float patch=field(root,face,19.f,family?0x46525549u:0x4645524eu);
                         const float chance=std::clamp(d*(.65f+.70f*patch)*(family?1.f:.92f),0.f,1.f);
                         if(random(seed,0x434f5645u)>=chance)continue;
@@ -165,6 +167,13 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                                 atmosphere.fruitMin,atmosphere.fruitMax),lo[form],hi[form]);
                         }
                         if(hydro)scale*=family?3.f:2.f;
+                        if(FirstPlanetReception){
+                            // Real woody foliage at eye height; retain small species
+                            // as a lower stratum and leave the actual road clear.
+                            if(family)scale*=std::lerp(1.5f,2.4f,random(seed,0x48454947u));
+                            const auto world=stock.body.center+PlantStock::Global(root-stock.body.center,face);
+                            if(ReceptionGrid::RoadDistance(world,stock.body)<ReceptionGrid::RoadHalf+coverRadius[model]*scale)continue;
+                        }
                         if(!allows(pos,coverRadius[model]*scale,face))continue;
                         const uint32_t id=base+(family?FruitStart:FernStart)+slots*LocalCell(x,z)+ordinal;
                         const uint32_t densityKey=uint32_t(random(seed,0x44454e53u)*16777215.f);
@@ -197,7 +206,8 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 // This is a world-space habitat field, not a camera distance fade.
                 constexpr float clearingHeight=1.68f,understoryHeight=.65f;
                 const float forestWeight=std::clamp((densityAt({px,py,pz},face)-.15f)/.25f,0.f,1.f);
-                const float height=FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
+                const float height=FirstPlanetReception&&!ReceptionHasForestUnderstory()?.15f:
+                    std::lerp(clearingHeight,FirstPlanetReception?.90f:understoryHeight,
                     forestWeight*forestWeight*(3.f-2.f*forestWeight));
                 if(!FirstPlanetReception&&!allows(pos,coverRadius[6],face))continue;
                 const float yaw=float(seed&3u)*XM_PIDIV2;
