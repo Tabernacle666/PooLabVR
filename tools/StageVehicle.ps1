@@ -12,7 +12,7 @@ $package = switch ($Vehicle) {
     'bike' { @{Archive='PATCH-013-xl500r-1982.zip';Model='xl500r-1982.glb';Rig='xl500r-1982-rig.json'} }
     'bigred' { @{Archive='PATCH-014-atc250es-1985.zip';Model='atc250es-1985.glb';Rig='atc250es-1985-rig.json'} }
     'book' { @{Archive='PATCH-021-fables-1668';Model='Fables-1668.glb'} }
-    'bookcase' { @{Archive='PATCH-011-bibliotheque.zip';Model='kit/bibliotheque_clairsemee.gltf'} }
+    'bookcase' { @{Archive='PATCH-011-bibliotheque.zip';Model='kit/bibliotheque_vide.gltf'} }
     'sofa' { @{Archive='PATCH-006-causeuse-neuf.zip';Model='causeuse_neuf.glb'} }
     'rockstar' { @{Archive='PATCH-022-rockstar-1994.zip';Model='rockstar-1994.glb'} }
     'truck' { @{Archive='PATCH-019-f150-1994';Model='f150-1994-chassis.glb';Rig='f150-1994-rig.json'} }

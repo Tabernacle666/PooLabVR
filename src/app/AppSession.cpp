@@ -2437,9 +2437,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         char line[192];std::snprintf(line,sizeof(line),"organic_portal master=%llu xyz=%.3f,%.3f,%.3f facade_m=30 diameter_m=3\r\n",
             static_cast<unsigned long long>(master.Definition().id),portal.x,portal.y,portal.z);DiagnosticLine(line);
     }
+    std::optional<LibrarySupport> librarySupport;
     if(betaSpawn&&BuildingCampus::CultureLab()){
         // Existing authored props, never baked into the interactive book.
-        const auto install=[&](const wchar_t* variable,XMFLOAT3 local,float yaw){
+        const auto install=[&](const wchar_t* variable,XMFLOAT3 local,float yaw,bool shelves=false){
             const DWORD count=GetEnvironmentVariableW(variable,nullptr,0);
             if(!count)Fail("CULTURE furniture path missing");
             std::wstring path(count,L'\0');
@@ -2455,6 +2456,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const auto root=XMMatrixRotationY(yaw)*Matrix(*betaSpawn);
             auto pose=root;
             pose.r[3]=XMVectorSet(site.x,site.y,site.z,1.f);
+            if(shelves){librarySupport.emplace();librarySupport->Read(asset,FromMatrix(pose));}
             const auto registered=scene.mg2ForestParts.size();
             const auto imported=AppendRigidAsset(scene,asset);
             scene.mg2ForestParts.resize(registered);
@@ -2473,13 +2475,14 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             }
             world.CreateBatch(objects);
         };
-        install(L"OASIS_CULTURE_BOOKCASE",{0.f,0.f,3.2f},0.f);
+        install(L"OASIS_CULTURE_BOOKCASE",{0.f,0.f,3.2f},0.f,true);
         install(L"OASIS_CULTURE_SOFA",{2.6f,0.f,2.2f},-XM_PIDIV2);
         DiagnosticLine("culture_lab furniture=bookcase,sofa lamp=1 tree=1\r\n");
     }
     std::optional<BookSession> book;
     if(betaSpawn&&!mg2Review&&BookSession::Enabled()){
-        book.emplace(scene,*betaSpawn,building->GroundHeight(betaSpawn->p).value());
+        book.emplace(scene,*betaSpawn,building->GroundHeight(betaSpawn->p).value(),
+            librarySupport?&*librarySupport:nullptr);
         contributions=book->Bind(contributions);
         const auto bookInfo="fables=1668 spreads="+std::to_string(book->SpreadCount())+"\r\n";
         DiagnosticLine(bookInfo.c_str());
@@ -2930,7 +2933,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         const bool liveInput=!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!chokepointTest&&!exitInitiated&&frame.input.focused;
         if(book){
-            const auto support=building->GroundHeight(book->Position()).value_or(book->Ground());
+            const auto support=[&](XMFLOAT3 position){return building->GroundHeight(position).value_or(book->Ground());};
             book->Tick(graphics,frame.input,liveInput&&!aboard&&!groundVehicle&&!officePc&&!climbing&&frame.headValid,support);
             mappings.SetVehicleInteractionBlocked(book->Held());
             if(book->Held())frame.rightTool=RightHandTool::Empty;

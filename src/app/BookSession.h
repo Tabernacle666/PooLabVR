@@ -4,6 +4,7 @@
 #include "BookAudio.h"
 #include "BookGesture.h"
 #include "BookLeaf.h"
+#include "BookLibrary.h"
 #include "BookPagination.h"
 #include "BookPrintResidency.h"
 #include "BookMaterialSurfaces.h"
@@ -66,8 +67,26 @@ class BookSession {
     struct Damage {
         BookLeaf::Contour remaining;
         std::array<uint32_t,2> meshes{Invalid,Invalid};
+        uint32_t id{};
     };
-    std::map<int,Damage> damage_;
+    using DamageMap=std::map<int,Damage>;
+    DamageMap damage_;
+    uint32_t nextDamageId_=0x56a00000u;
+    // A physical copy owns its state, not its edition's GPU resources.
+    // Only the currently manipulated copy needs the live leaf rig.
+    struct Volume {
+        Pose pose{};
+        Paper::Pagination pagination;
+        DamageMap damage;
+        BookGesture gesture;
+        int slot{-1};
+        float fallSpeed{};
+    };
+    std::vector<Volume> volumes_;
+    std::vector<Pose> shelfSlots_;
+    size_t activeVolume_{};
+    int activeSlot_{-1};
+    bool libraryGripReady_{true};
     struct PendingTear {
         int index{};
         Damage damage;
@@ -79,29 +98,112 @@ class BookSession {
     bool looseHeld_{};
     bool firmPinch_{};
 
+    bool SlotFree(int slot)const{
+        if(activeSlot_==slot)return false;
+        for(size_t i=0;i<volumes_.size();++i)
+            if(i!=activeVolume_&&volumes_[i].slot==slot)return false;
+        return true;
+    }
+    void SelectVolume(size_t index){
+        if(index==activeVolume_)return;
+        auto& old=volumes_.at(activeVolume_);
+        old.pose=pose_;old.pagination=std::move(pagination_);old.damage=std::move(damage_);
+        old.gesture=gesture_;old.slot=activeSlot_;old.fallSpeed=fallSpeed_;
+        auto& next=volumes_.at(index);
+        pose_=next.pose;pagination_=std::move(next.pagination);damage_=std::move(next.damage);
+        gesture_=next.gesture;gesture_.ClearTurn();
+        activeSlot_=next.slot;fallSpeed_=next.fallSpeed;activeVolume_=index;
+    }
+    void InstallLibrary(const LibrarySupport* library){
+        volumes_.resize(1); // original volume on the stand
+        if(!library)return;
+        const auto slots=Paper::LibrarySlots(library->planes,format_.CoverWidth(),format_.CoverHeight(),
+            stackDepth_+2.f*binding_.boardThickness);
+        for(const auto& slot:slots)shelfSlots_.push_back(library->WorldSlot(slot));
+        // Two additional copies of the current edition; no new model or
+        // texture allocation and no separate rig.
+        for(size_t i:Paper::InitialCopies(slots,2)){
+            Volume copy;copy.pose=shelfSlots_[i];copy.slot=int(i);
+            copy.pagination.Reset(pagination_.Faces());copy.gesture.format=format_;
+            volumes_.push_back(std::move(copy));
+        }
+        const auto line="culture_library copies="+std::to_string(volumes_.size())+
+            " shelf_slots="+std::to_string(shelfSlots_.size())+"\r\n";
+        DiagnosticLine(line.c_str());
+    }
+    XMFLOAT3 VolumePickup(const Pose& pose,int slot)const{
+        // Pick up the visible spine when the book is inside a shelf.
+        return slot>=0?pose.p:TransformPoint({format_.GripX(),0,0},Matrix(pose));
+    }
+    void ChooseVolume(const PoseActionState& left,float grip){
+        if(grip<=.12f)libraryGripReady_=true;
+        const bool rising=libraryGripReady_&&grip>=.72f;
+        if(grip>=.72f)libraryGripReady_=false;
+        if(!rising||!left.tracked||gesture_.held||pending_||looseHeld_)return;
+        float best=.145f;
+        size_t selected=volumes_.size();
+        for(size_t i=0;i<volumes_.size();++i){
+            const auto& v=volumes_[i];
+            const auto point=i==activeVolume_?VolumePickup(pose_,activeSlot_):VolumePickup(v.pose,v.slot);
+            const float d=Length(Sub(left.pose.p,point));
+            if(d<best){selected=i;best=d;}
+        }
+        if(selected==volumes_.size())return;
+        SelectVolume(selected);
+        gesture_.gripReady=true;
+    }
+    bool StoreOnShelf(const PoseActionState& left){
+        int best=-1;float distance=.13f;
+        for(size_t i=0;i<shelfSlots_.size();++i){
+            if(!SlotFree(int(i)))continue;
+            const float d=std::min(Length(Sub(left.pose.p,shelfSlots_[i].p)),
+                                   Length(Sub(pose_.p,shelfSlots_[i].p)));
+            if(d<distance){distance=d;best=int(i);}
+        }
+        if(best<0)return false;
+        pose_=shelfSlots_[size_t(best)];activeSlot_=best;fallSpeed_=0.f;
+        gesture_.ClearTurn();gesture_.reading=false;gesture_.opening=0.f;
+        return true;
+    }
+    void FallVolume(Pose& pose,float& speed,float dt,float ground)const{
+        const bool overStand=std::abs(pose.p.x-stand_.p.x)<.22f&&
+            std::abs(pose.p.z-stand_.p.z)<.13f&&pose.p.y>stand_.p.y-.01f;
+        const float bottom=stackDepth_+binding_.boardThickness+.0015f;
+        const float support=(overStand?stand_.p.y+.012f:ground)+bottom;
+        if(pose.p.y>support){
+            speed+=9.81f*dt;pose.p.y=std::max(support,pose.p.y-speed*dt);
+        }
+        if(pose.p.y<=support){
+            speed=0.f;
+            pose=FromMatrix(XMMatrixRotationX(XM_PIDIV2)*XMMatrixTranslation(pose.p.x,support,pose.p.z));
+        }
+    }
     int ActiveLeaf(int direction)const{return pagination_.Attached(gesture_.spread,direction);}
     const BookLeaf::Contour& Contour(int index)const{
         const auto it=damage_.find(index);
         return it==damage_.end()?full_:it->second.remaining;
     }
-    bool Torn(int page)const{
-        return page>0&&page<pagination_.Faces()-1&&damage_.contains((page-1)/2);
+    static bool Torn(const Paper::Pagination& pagination,const DamageMap& damage,int page){
+        return page>0&&page<pagination.Faces()-1&&damage.contains((page-1)/2);
     }
+    bool Torn(int page)const{return Torn(pagination_,damage_,page);}
     float RemovedThickness(int boundary)const{
         // The current historical shell was authored with 171 leaves, while
         // only a handful of print faces are included in the original GLB.
         return stock_.caliper*pagination_.RemovedBefore(boundary);
     }
-    void StackHeights(int& left,int& rightPage,float& leftTop,float& rightTop)const{
-        int lb=gesture_.spread,rb=gesture_.spread;
-        const int moving=gesture_.direction?ActiveLeaf(gesture_.direction):-1;
-        if(moving>=0&&gesture_.direction>0)rb=moving+1;
-        if(moving>=0&&gesture_.direction<0)lb=moving;
-        left=pagination_.Visible(true,lb);rightPage=pagination_.Visible(false,rb);
-        const float total=std::max(2.f*stock_.caliper,stackDepth_-RemovedThickness(pagination_.Leaves()));
-        const float hLeft=std::clamp(Thickness(lb)-RemovedThickness(lb),stock_.caliper,total-stock_.caliper);
+    void StackHeights(const Paper::Pagination& pagination,const BookGesture& gesture,
+                      int& left,int& rightPage,float& leftTop,float& rightTop)const{
+        int lb=gesture.spread,rb=gesture.spread;
+        const int moving=gesture.direction?pagination.Attached(gesture.spread,gesture.direction):-1;
+        if(moving>=0&&gesture.direction>0)rb=moving+1;
+        if(moving>=0&&gesture.direction<0)lb=moving;
+        left=pagination.Visible(true,lb);rightPage=pagination.Visible(false,rb);
+        const float total=std::max(2.f*stock_.caliper,stackDepth_-stock_.caliper*pagination.RemovedBefore(pagination.Leaves()));
+        const float hLeft=std::clamp(Thickness(lb,pagination.Leaves())-stock_.caliper*pagination.RemovedBefore(lb),stock_.caliper,total-stock_.caliper);
         leftTop=stackDepth_-hLeft;rightTop=stackDepth_-(total-hLeft);
     }
+    void StackHeights(int& l,int& r,float& lh,float& rh)const{StackHeights(pagination_,gesture_,l,r,lh,rh);}
     static XMFLOAT3 HandPoint(const PoseActionState& hand){
         return TransformPoint({0,0,.025f},Matrix(hand.pose));
     }
@@ -219,8 +321,9 @@ class BookSession {
             }
         }
     }
+    template<class GroundAt>
     bool UpdateFragments(const PoseActionState& left,const PoseActionState& right,
-                         const std::array<bool,2>& pinch,float dt,float ground){
+                         const std::array<bool,2>& pinch,float dt,const GroundAt& groundAt){
         const PoseActionState* hands[]{&left,&right};
         std::array<bool,2> occupied{};
         for(auto& f:fragments_){
@@ -246,7 +349,7 @@ class BookSession {
             }
         }
         for(auto& f:fragments_){
-            if(f.hand<0){Flight(f,dt,ground);continue;}
+            if(f.hand<0){Flight(f,dt,groundAt(f.pose.p));continue;}
             const unsigned h=unsigned(f.hand);
             const auto next=FromMatrix(XMLoadFloat4x4(&f.grip)*Matrix(hands[h]->pose));
             if(dt>.0001f){
@@ -287,6 +390,7 @@ class BookSession {
         if(hand.tracked&&pinch){
             f.pose=FromMatrix(XMLoadFloat4x4(&f.grip)*Matrix(hand.pose));f.hand=1;
         }else f.hand=-1;
+        pending_->damage.id=nextDamageId_++;
         damage_.emplace(pending_->index,std::move(pending_->damage));
         looseHeld_|=f.hand>=0;
         fragments_.push_back(std::move(f));pending_.reset();
@@ -489,6 +593,18 @@ class BookSession {
                 stack(false,pagination_.Visible(false,target));
             }
         }
+        // Open volumes left on the floor retain the actual current pages.
+        // Share the same edition cache with the currently read volume.
+        for(size_t i=0;i<volumes_.size();++i){
+            if(i==activeVolume_)continue;
+            const auto& v=volumes_[i];
+            if(v.gesture.opening<.01f||Length(Sub(v.pose.p,frame.head.p))>=1.5f)continue;
+            for(bool left:{true,false}){
+                int face=v.pagination.Visible(left,v.gesture.spread);
+                request(face);
+                while(Torn(v.pagination,v.damage,face)){face=v.pagination.Behind(left,face);request(face);}
+            }
+        }
         // Detached objects retain their face identity. Prioritize held and
         // closest fragments; distant scraps need only the underlying paper.
         std::vector<std::pair<float,unsigned>> scraps;
@@ -641,17 +757,22 @@ class BookSession {
                XMVectorGetX(XMVector3Dot(up,headUp))>0.f;
     }
 
-    float Thickness(int left) const {
+    float Thickness(int left,int leaves) const {
         // The source shell's endpaper margins stay visible at either end.
         if(completePrint_)return stock_.caliper*(1.f+float(left));
-        const float fraction=float(left)/float(std::max(1,pagination_.Leaves()));
+        const float fraction=float(left)/float(std::max(1,leaves));
         return stackDepth_*(.035f+.93f*std::clamp(fraction,0.f,1.f));
     }
 
+    float Thickness(int left)const{return Thickness(left,pagination_.Leaves());}
+
     void Publish(RenderScene& scene,unsigned part,FXMMATRIX local,FXMMATRIX world,
-                 XMFLOAT3 scale={1,1,1},uint32_t material=Invalid) const {
+                 XMFLOAT3 scale={1,1,1},uint32_t material=Invalid,size_t volume=0) const {
         const auto pose=FromMatrix(local*world);
+        size_t stride=0,partIndex=0;
+        for(size_t i=0;i<parts_.size();++i){stride+=parts_[i].size();if(i<part)partIndex+=parts_[i].size();}
         for(auto obj:parts_[part]){
+            obj.id=0x56000000u+uint32_t(volume*stride+partIndex++);
             obj.current=obj.previous=pose;
             // Keep each part's physical envelope independent of the
             // page raster. The spine's width is governed by block depth.
@@ -673,9 +794,67 @@ class BookSession {
         }
     }
 
+    void RenderVolume(RenderScene& scene,const FrameInput& input,const Pose& pose,
+                      const BookGesture& gesture,const Paper::Pagination& pagination,
+                      const DamageMap& damageMap,size_t volume,bool active)const{
+        const auto book=Matrix(pose),identity=XMMatrixIdentity();
+        const auto publish=[&](unsigned part,FXMMATRIX local,FXMMATRIX world,
+                               XMFLOAT3 scale=XMFLOAT3{1,1,1},uint32_t material=Invalid){
+            Publish(scene,part,local,world,scale,material,volume);
+        };
+        const float distance=Length(Sub(pose.p,input.head.p)),reach=input.SceneFarZ()+2.f;
+        if(!gesture.held&&distance>reach)return;
+        // The low-detail mesh represents the closed volume only.
+        if(!gesture.held&&gesture.opening<.01f&&distance>12.f){
+            publish(Proxy,identity,book,{1,1,(stackDepth_+2.f*binding_.boardThickness)/(SourceDepth+.013f)});
+            scene.count=uint32_t(scene.objects.size());
+            return;
+        }
+        const float angle=(1.f-gesture.opening)*XM_PI;
+        const float depthRatio=stackDepth_/SourceDepth;
+        const auto right=XMMatrixRotationY(angle)*XMMatrixTranslation(0,0,stackDepth_*(1.f-gesture.opening));
+        const float boardRatio=binding_.boardThickness/.0065f;
+        const auto board=XMMatrixTranslation(0,0,stackDepth_-SourceDepth*boardRatio);
+        publish(Back,board,book,{1,1,boardRatio});
+        publish(Front,board*right,book,{1,1,boardRatio});
+        const auto spine=XMMatrixRotationY(angle*.5f)*XMMatrixTranslation(0,0,(.010f+.007f*gesture.opening)*depthRatio);
+        publish(Spine,spine,book,{(.87f+.13f*gesture.opening)*depthRatio,1.f,(1.f-.25f*gesture.opening)*depthRatio});
+        int left{},rightPage{};float leftTop{},rightTop{};
+        StackHeights(pagination,gesture,left,rightPage,leftTop,rightTop);
+        const bool moving=gesture.direction!=0;
+        const float hLeft=stackDepth_-leftTop,hRight=stackDepth_-rightTop;
+        publish(LeftStack,XMMatrixTranslation(0,0,leftTop),book,{1,1,hLeft/SourceDepth});
+        publish(RightStack,XMMatrixTranslation(0,0,rightTop)*right,book,{1,1,hRight/SourceDepth});
+        const auto stackPaper=[&](bool onLeft,int page,float top,FXMMATRIX support){
+            int base=page;
+            unsigned layers=0;
+            while(Torn(pagination,damageMap,base)){base=pagination.Behind(onLeft,base);++layers;}
+            // Missing leaves do not occur in the reading stack. Torn leaves
+            // retain their place and show the next surviving printed face.
+            const float caliper=stock_.caliper;
+            publish(onLeft?LeftPaper:RightPaper,
+                    XMMatrixTranslation(0,0,top-.00015f+caliper*layers)*support,
+                    book,{1,1,1},MaterialForFace(base));
+            unsigned layer=0;
+            for(int i=page;i!=base;i=pagination.Behind(onLeft,i)){
+                const auto transform=XMMatrixTranslation(0,0,top-.00015f+caliper*layer++)*support*book;
+                const auto& damage=damageMap.at((i-1)/2);
+                BookLeaf::Publish(scene,damage.meshes[onLeft?1u:0u],MaterialForFace(i),
+                    damage.id,
+                    (onLeft?XMMatrixRotationY(XM_PI):XMMatrixIdentity())*transform);
+            }
+        };
+        stackPaper(true,left,leftTop,identity);
+        stackPaper(false,rightPage,rightTop,right);
+
+        if(moving&&active){
+            const int i=pagination.Attached(gesture.spread,gesture.direction);
+            if(i>=0)leaf_.Moving(scene,MaterialForFace(2*i+1),MaterialForFace(2*i+2),book);
+        }
+    }
+
     void Render(RenderScene& scene,const FrameInput& input) const {
         if(!placed_)return;
-        const auto book=Matrix(pose_);
         const auto identity=XMMatrixIdentity();
         for(size_t i=0;i<fragments_.size();++i){
             const auto& f=fragments_[i];
@@ -683,57 +862,14 @@ class BookSession {
             BookLeaf::Publish(scene,f.meshes[0],front,0x56900000u+uint32_t(2*i),Matrix(f.pose));
             BookLeaf::Publish(scene,f.meshes[1],back,0x56900001u+uint32_t(2*i),Matrix(f.pose));
         }
-        // The table stays at the spawn site even when the book is carried away.
-        const float distance=Length(Sub(pose_.p,input.head.p));
-        const float reach=input.SceneFarZ()+2.f;
-        if(Length(Sub(stand_.p,input.head.p))<=reach)Publish(scene,Stand,identity,Matrix(stand_));
-        if(!gesture_.held&&distance>reach){scene.count=uint32_t(scene.objects.size());return;}
-        // The low-detail mesh represents the closed volume only.
-        if(!gesture_.held&&gesture_.opening<.01f&&distance>12.f){
-            Publish(scene,Proxy,identity,book,{1,1,(stackDepth_+2.f*binding_.boardThickness)/(SourceDepth+.013f)});
-            scene.count=uint32_t(scene.objects.size());
-            return;
-        }
-        const float angle=(1.f-gesture_.opening)*XM_PI;
-        const float depthRatio=stackDepth_/SourceDepth;
-        const auto right=XMMatrixRotationY(angle)*XMMatrixTranslation(0,0,stackDepth_*(1.f-gesture_.opening));
-        const float boardRatio=binding_.boardThickness/.0065f;
-        const auto board=XMMatrixTranslation(0,0,stackDepth_-SourceDepth*boardRatio);
-        Publish(scene,Back,board,book,{1,1,boardRatio});
-        Publish(scene,Front,board*right,book,{1,1,boardRatio});
-        const auto spine=XMMatrixRotationY(angle*.5f)*XMMatrixTranslation(0,0,(.010f+.007f*gesture_.opening)*depthRatio);
-        Publish(scene,Spine,spine,book,{(.87f+.13f*gesture_.opening)*depthRatio,1.f,(1.f-.25f*gesture_.opening)*depthRatio});
-        int left{},rightPage{};float leftTop{},rightTop{};
-        StackHeights(left,rightPage,leftTop,rightTop);
-        const bool moving=gesture_.direction!=0;
-        const float hLeft=stackDepth_-leftTop,hRight=stackDepth_-rightTop;
-        Publish(scene,LeftStack,XMMatrixTranslation(0,0,leftTop),book,{1,1,hLeft/SourceDepth});
-        Publish(scene,RightStack,XMMatrixTranslation(0,0,rightTop)*right,book,{1,1,hRight/SourceDepth});
-        const auto stackPaper=[&](bool onLeft,int page,float top,FXMMATRIX support){
-            int base=page;
-            unsigned layers=0;
-            while(Torn(base)){base=pagination_.Behind(onLeft,base);++layers;}
-            // Missing leaves do not occur in the reading stack. Torn leaves
-            // retain their place and show the next surviving printed face.
-            const float caliper=stock_.caliper;
-            Publish(scene,onLeft?LeftPaper:RightPaper,
-                    XMMatrixTranslation(0,0,top-.00015f+caliper*layers)*support,
-                    book,{1,1,1},MaterialForFace(base));
-            unsigned layer=0;
-            for(int i=page;i!=base;i=pagination_.Behind(onLeft,i)){
-                const auto transform=XMMatrixTranslation(0,0,top-.00015f+caliper*layer++)*support*book;
-                const auto& damage=damage_.at((i-1)/2);
-                BookLeaf::Publish(scene,damage.meshes[onLeft?1u:0u],MaterialForFace(i),
-                    0x56810000u+uint32_t(i),
-                    (onLeft?XMMatrixRotationY(XM_PI):XMMatrixIdentity())*transform);
+        if(Length(Sub(stand_.p,input.head.p))<=input.SceneFarZ()+2.f)
+            Publish(scene,Stand,identity,Matrix(stand_));
+        for(size_t i=0;i<volumes_.size();++i){
+            if(i==activeVolume_)RenderVolume(scene,input,pose_,gesture_,pagination_,damage_,i,true);
+            else{
+                const auto& v=volumes_[i];
+                RenderVolume(scene,input,v.pose,v.gesture,v.pagination,v.damage,i,false);
             }
-        };
-        stackPaper(true,left,leftTop,identity);
-        stackPaper(false,rightPage,rightTop,right);
-
-        if(moving){
-            const int i=ActiveLeaf(gesture_.direction);
-            if(i>=0)leaf_.Moving(scene,MaterialForFace(2*i+1),MaterialForFace(2*i+2),book);
         }
         scene.count=uint32_t(scene.objects.size());
     }
@@ -741,7 +877,7 @@ class BookSession {
 public:
     static bool Enabled(){return GetEnvironmentVariableW(L"OASIS_FABLES_ASSET",nullptr,0)!=0;}
 
-    BookSession(SceneData& scene,const Pose& eye,float ground):ground_(ground) {
+    BookSession(SceneData& scene,const Pose& eye,float ground,const LibrarySupport* library=nullptr):ground_(ground) {
         // The GLB opens in Blender with its preview poses. Read its rigid bind
         // meshes here, then publish their real poses from the analog grip.
         auto book=LoadSceneGLTF(Asset(),true,true);
@@ -786,45 +922,61 @@ public:
         pose_=FromMatrix(XMMatrixRotationX(XM_PIDIV2)*XMMatrixTranslation(site.x-format_.GripX(),
             stand_.p.y+.0135f+stackDepth_+binding_.boardThickness,site.z));
         placed_=true;
+        InstallLibrary(library);
         char line[120];
         std::snprintf(line,sizeof(line),"fables=1668 source_triangles=%u x=%.3f z=%.3f\r\n",triangles,site.x,site.z);
         DiagnosticLine(line);
     }
 
-    void Tick(Graphics& graphics,const FrameInput& frame,bool enabled,float ground) {
+    template<class GroundAt>
+    void Tick(Graphics& graphics,const FrameInput& frame,bool enabled,const GroundAt& groundAt) {
         const auto& a=StandardVrActions();
         const auto& left=frame.PoseState(a.handPose,0);
         const auto& right=frame.PoseState(a.handPose,1);
         const float dt=float(std::clamp(frame.time-previousTime_,0.,.05));
         previousTime_=frame.time;
         leaf_.Sync();
+        for(size_t i=0;i<volumes_.size();++i){
+            if(i==activeVolume_)continue;
+            auto& v=volumes_[i];
+            if(v.slot<0)FallVolume(v.pose,v.fallSpeed,dt,groundAt(v.pose.p));
+        }
         UpdatePrint(graphics,frame);
         if(!enabled){firmPinch_=false;gesture_.DisarmTear();return;}
         const std::array<bool,2> pinch{
             left.tracked&&frame.Analog(a.grab,0)>(pinched_[0]?.42f:.58f),
             right.tracked&&frame.Analog(a.grab,1)>(pinched_[1]?.42f:.58f)};
         CompleteTear(graphics,right,pinch[1]);
-        const bool fragmentHeld=UpdateFragments(left,right,pinch,dt,ground)||pending_.has_value();
+        const bool fragmentHeld=UpdateFragments(left,right,pinch,dt,groundAt)||pending_.has_value();
         pinched_=pinch;
         if(!left.tracked){firmPinch_=false;gesture_.DisarmTear();return;}
         if(!gesture_.held&&std::any_of(fragments_.begin(),fragments_.end(),
             [](const Fragment& f){return f.hand==0;}))return;
+        const float grip=frame.Analog(a.grab,0);
+        ChooseVolume(left,grip);
+        const bool wasHeld=gesture_.held;
         if(gesture_.held)pose_=FromMatrix(XMLoadFloat4x4(&gripOffset_)*Matrix(left.pose));
         const auto readPosition=TransformPoint({-.045f*format_.width/SourceFormat.width,0,0},Matrix(pose_));
         const auto relative=TransformPoint(readPosition,XMMatrixInverse(nullptr,Matrix(frame.head)));
         const float reachExtra=std::max(0.f,format_.width-SourceFormat.width)*.55f;
         const bool read=relative.z>(gesture_.reading?.28f:.34f)&&relative.z<(gesture_.reading?.66f:.58f)+reachExtra&&
             std::abs(relative.x)<.30f+reachExtra&&relative.y>-.52f-reachExtra&&relative.y<.04f;
-        const auto grabPoint=TransformPoint({format_.GripX(),0,0},Matrix(pose_));
+        const auto grabPoint=VolumePickup(pose_,activeSlot_);
         const bool wasReading=gesture_.reading;
         // Use the holding hand's distance to the head, not the distance
         // to the outer edge of a large book. Keep the reach independent
         // of the selected paper format.
         const bool armExtended=Length(Sub(left.pose.p,frame.head.p))>.72f;
-        const bool grabbed=gesture_.EvaluateGrip(frame.Analog(a.grab,0),
+        const bool grabbed=gesture_.EvaluateGrip(grip,
             Length(Sub(left.pose.p,grabPoint))<.145f,read,armExtended);
         if(grabbed){
             pose_=FaceReader(pose_,frame.head);
+            if(activeSlot_>=0){
+                // Extract at the spine while preserving the hand's actual
+                // grasp point, then use the ordinary reading articulation.
+                const auto pivot=TransformPoint({format_.GripX(),0,0},Matrix(pose_));
+                pose_.p=Add(pose_.p,Sub(grabPoint,pivot));activeSlot_=-1;
+            }
             XMStoreFloat4x4(&gripOffset_,Matrix(pose_)*XMMatrixInverse(nullptr,Matrix(left.pose)));
             fallSpeed_=0.f;
         }else if(gesture_.held&&!wasReading&&gesture_.reading&&!ReadingFaceTowardEye(pose_,frame.head)){
@@ -834,19 +986,8 @@ public:
             pose_=FaceReader(pose_,frame.head);
             XMStoreFloat4x4(&gripOffset_,Matrix(pose_)*XMMatrixInverse(nullptr,Matrix(left.pose)));
         }
-        if(!gesture_.held){
-            const bool overStand=std::abs(pose_.p.x-stand_.p.x)<.22f&&std::abs(pose_.p.z-stand_.p.z)<.13f&&pose_.p.y>stand_.p.y-.01f;
-            const float bottom=stackDepth_+binding_.boardThickness+.0015f;
-            const float support=(overStand?stand_.p.y+.012f:ground)+bottom;
-            if(pose_.p.y>support){
-                fallSpeed_+=9.81f*dt;
-                pose_.p.y=std::max(support,pose_.p.y-fallSpeed_*dt);
-            }
-            if(pose_.p.y<=support){
-                fallSpeed_=0.f;
-                pose_=FromMatrix(XMMatrixRotationX(XM_PIDIV2)*XMMatrixTranslation(pose_.p.x,support,pose_.p.z));
-            }
-        }
+        if(wasHeld&&!gesture_.held&&gesture_.opening<.01f)StoreOnShelf(left);
+        if(!gesture_.held&&activeSlot_<0)FallVolume(pose_,fallSpeed_,dt,groundAt(pose_.p));
         auto point=TransformPoint({0,0,.025f},Matrix(right.pose));
         point=TransformPoint(point,XMMatrixInverse(nullptr,Matrix(pose_)));
         // A thick codex has a different exposed plane on each side.
