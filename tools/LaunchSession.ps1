@@ -3,6 +3,11 @@ param([switch]$Build,[switch]$SelfTest)
 $ErrorActionPreference='Stop'
 function Resolve-OasisArgs([string]$First,[string]$Second,[string]$Third,[bool]$IsBuild) {
     $mode='beta';$verboseRtx=$false;$night=$false;$sun=$false;$mg2Review=$false
+    if ($First -ieq 'benchmark') {
+        [int]$radius=0
+        if ($Third -or ![int]::TryParse($Second,[ref]$radius) -or $radius -le 0) {throw 'Usage: run.bat benchmark N (rayon resident en km, entier positif)'}
+        return [pscustomobject]@{Mode='beta';VerboseRtx=$false;Night=$false;Sun=$true;Mg2Review=$false;PlanetBenchmarkKm=$radius}
+    }
     if ($First -ieq 'verbose') {
         if ($Second) {throw 'verbose alone selects cosmos; use mode verbose for other modes'}
         $mode='cosmos';$verboseRtx=$true
@@ -17,7 +22,7 @@ function Resolve-OasisArgs([string]$First,[string]$Second,[string]$Third,[bool]$
         else {throw 'Third argument is supported only for beta sun mg2'}
     }
     if ($verboseRtx -and $mode -in @('target','beta')) {throw 'verbose requires a diagnostic session; use cosmos instead'}
-    [pscustomobject]@{Mode=$mode;VerboseRtx=$verboseRtx;Night=$night;Sun=$sun;Mg2Review=$mg2Review}
+    [pscustomobject]@{Mode=$mode;VerboseRtx=$verboseRtx;Night=$night;Sun=$sun;Mg2Review=$mg2Review;PlanetBenchmarkKm=0}
 }
 function Test-OasisLauncher {
     $tests=@(
@@ -66,7 +71,7 @@ try {
     if ($SelfTest) {Test-OasisLauncher;exit 0}
     $r=Resolve-OasisArgs $env:OASIS_LAUNCH_FIRST $env:OASIS_LAUNCH_SECOND $env:OASIS_LAUNCH_THIRD ([bool]$Build)
     if ($r.VerboseRtx) {Test-OasisLauncher}
-    $opts=@{Mode=$r.Mode;Build=[bool]$Build;VerboseRtx=[bool]$r.VerboseRtx;Night=[bool]$r.Night;Sun=[bool]$r.Sun;Mg2Review=[bool]$r.Mg2Review}
+    $opts=@{Mode=$r.Mode;Build=[bool]$Build;VerboseRtx=[bool]$r.VerboseRtx;Night=[bool]$r.Night;Sun=[bool]$r.Sun;Mg2Review=[bool]$r.Mg2Review;PlanetBenchmarkKm=[int]$r.PlanetBenchmarkKm}
     & (Join-Path $PSScriptRoot 'RunSession.ps1') @opts
     exit $LASTEXITCODE
 } catch {Write-Host "[OASIS LAUNCH] $($_.Exception.Message)";exit 2}

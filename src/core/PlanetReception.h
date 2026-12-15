@@ -7,6 +7,8 @@ namespace OASIS {
 // Composition of the first creator reception, not an engine capacity policy.
 // Set once by session startup, before any recipe worker is started.
 inline bool FirstPlanetReception=false;
+inline double PlanetBenchmarkKm=0.;
+inline double ReceptionResidentRadius=1000.;
 struct ReceptionGrid {
     static constexpr double Spacing=1000.,RoadHalf=5.,ResidentRadius=1000.;
     static double AxisDistance(double p){return std::abs(p-Spacing*std::round(p/Spacing));}

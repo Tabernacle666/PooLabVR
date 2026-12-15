@@ -138,7 +138,7 @@ public:
     }
     void Advance(WorldRegistry& world,WorldPoint viewer){
         const auto surface=body_.Surface(viewer);
-        const double reach=Grid::ResidentRadius;
+        const double reach=ReceptionResidentRadius;
         // Content ownership is a surface stock, not the optical horizon.
         // A whole km-square may straddle the requested radius.
         if(lastReach_==reach&&(surface-last_).Length()<Grid::Spacing*.1)return;

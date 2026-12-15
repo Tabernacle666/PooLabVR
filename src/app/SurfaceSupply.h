@@ -143,7 +143,7 @@ class SurfaceSupply {
         horizon_=std::async(std::launch::async,BuildExtension,surface_,eye,std::move(request),capacity_);
     }
 public:
-    SurfaceSupply(const SceneData& scene,const Planet& body,double half):surface_{body,half,FirstPlanetReception?ReceptionGrid::ResidentRadius:PlanetSurface::Stock}{
+    SurfaceSupply(const SceneData& scene,const Planet& body,double half):surface_{body,half,FirstPlanetReception?ReceptionResidentRadius:PlanetSurface::Stock}{
         const auto it=std::find(scene.materialNames.begin(),scene.materialNames.end(),"Island soil");
         if(it==scene.materialNames.end()||scene.runtimeMeshPages.empty())Fail("Missing native surface resources");
         material_=uint32_t(it-scene.materialNames.begin());

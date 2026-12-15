@@ -1,4 +1,4 @@
-param([switch]$Build, [string]$Mode = 'beta', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night,[switch]$Sun,[switch]$Mg2Review)
+param([switch]$Build, [string]$Mode = 'beta', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night,[switch]$Sun,[switch]$Mg2Review,[int]$PlanetBenchmarkKm=0)
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Mode)) { $Mode = 'beta' }
 $Mode = $Mode.ToLowerInvariant()
@@ -127,6 +127,7 @@ try {
     $env:OASIS_BETA_SUN = if ($Sun -and !$Night -and $Mode -eq 'beta') {'1'} else {'0'}
     $env:OASIS_BETA_MG2_REVIEW = if ($Mg2Review) {'1'} else {'0'}
     $env:OASIS_SESSION_MODE = $Mode
+    $env:OASIS_PLANET_BENCHMARK_KM = [string]$PlanetBenchmarkKm
     $env:OASIS_RTX_VERBOSE = if ($VerboseRtx) {'1'} else {'0'}
     $env:OASIS_RTX_TIMELINE = if ($rtxProfile -eq 'timeline') {'1'} else {'0'}
     . (Join-Path $PSScriptRoot 'CacheSession.ps1')
@@ -140,14 +141,33 @@ try {
         if ($Mode -eq 'beta' -and !$Mg2Review) {
             # Only integrated runtime assets are staged; laboratory vehicles stay out.
             Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB -ErrorAction SilentlyContinue
-            $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
-            $env:OASIS_BIGRED_GLB = $bigred.Model
+            if ($PlanetBenchmarkKm -gt 0) {
+                Remove-Item Env:OASIS_BIGRED_GLB -ErrorAction SilentlyContinue
+            } else {
+                $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
+                $env:OASIS_BIGRED_GLB = $bigred.Model
+            }
             $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp
             $env:OASIS_LAMP_GLB = $lamp.Model
             # Local BASALT journal only; no automatic Git upload or full profiling.
             $env:OASIS_BASALT_LOG = Join-Path $repo '.oasis-local\basalt-latest.log'
             Set-Content -LiteralPath $env:OASIS_BASALT_LOG -Encoding UTF8 -Value "basalt_session revision=$($env:OASIS_SOURCE_REVISION) checkout=$checkoutRevision"
             Remove-Item Env:OASIS_ARCHITECTURAL_BENCH, Env:OASIS_EXPORT_ARCHITECTURE -ErrorAction SilentlyContinue
+        }
+        if ($PlanetBenchmarkKm -gt 0) {
+            $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+            $folder = Join-Path $repo "diagnostics/planet-benchmark/$stamp-r${PlanetBenchmarkKm}km-$PID"
+            New-Item -ItemType Directory -Force -Path $folder | Out-Null
+            $meta = [ordered]@{mode='planet_benchmark';radius_km=$PlanetBenchmarkKm;revision=$env:OASIS_SOURCE_REVISION;start=(Get-Date).ToString('o');status='running'}
+            $meta | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $folder 'session.json') -Encoding UTF8
+            Write-Host "Benchmark planetaire : $folder"
+            $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive','--diagnostic',('"' + $folder + '"')) -Wait -PassThru
+            $meta['exit_code']=$process.ExitCode
+            $meta['status']='exited'
+            $meta['end']=(Get-Date).ToString('o')
+            $meta | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $folder 'session.json') -Encoding UTF8
+            Write-Host "Fin benchmark ($($process.ExitCode)) : $folder"
+            exit $process.ExitCode
         }
         if ($Mg2Review) {
             Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIGRED_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue

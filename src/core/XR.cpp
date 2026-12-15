@@ -280,7 +280,7 @@ void XR::LocateLate(XRFrame& f,const XRCaptureView* capture){XrViewLocateInfo l{
                 eye=eye+WorldPoint{XMVectorGetX(row),XMVectorGetY(row),XMVectorGetZ(row)}*value;
             }
         }
-        if(!capture&&!f.headLockedDiagnostic)eye=eye+f.input.trackingResidual;
+        if(!capture)eye=eye+(f.headLockedDiagnostic?f.input.headResidual:f.input.trackingResidual);
         f.worldEyes[i]=eye;f.worldEyesValid=true;
     }
     if(f.immersionObservation.valid)
