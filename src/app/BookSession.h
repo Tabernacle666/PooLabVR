@@ -966,7 +966,7 @@ public:
         // Use the holding hand's distance to the head, not the distance
         // to the outer edge of a large book. Keep the reach independent
         // of the selected paper format.
-        const bool armExtended=Length(Sub(left.pose.p,frame.head.p))>.72f;
+        const bool armExtended=Length(Sub(left.pose.p,frame.head.p))>.50f;
         const bool grabbed=gesture_.EvaluateGrip(grip,
             Length(Sub(left.pose.p,grabPoint))<.145f,read,armExtended);
         if(grabbed){
