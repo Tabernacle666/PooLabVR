@@ -97,19 +97,20 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
             patch.SurfaceDelta(key)>patch.SurfaceDelta(behind);
         if(onBank){
             const auto c=patch.Read(key);
-            const auto mat=MaterialForHistory(material,c.history);
-            const double intact=std::exp(-c.history.plasticTravelM/mat.remouldingLengthM);
+            const auto& history=SoilPatch::ActiveHistory(c);
+            const auto mat=MaterialForHistory(material,history);
+            const double intact=std::exp(-history.plasticTravelM/mat.remouldingLengthM);
             const auto root=RootRecipe(c.cover);
             const bool rooted=patch.RootSupports(c);
             const double cohesion=rooted?root.cohesionPa:std::lerp(mat.residualCohesionPa,mat.peakCohesionPa,intact);
             const double friction=rooted?root.frictionTan:std::lerp(mat.residualFrictionTan,mat.peakFrictionTan,intact);
-            lug=StepLugFace(mat,c.history,cohesion,friction,response.shearStrengthPa,pressure,area,
+            lug=StepLugFace(mat,history,cohesion,friction,response.shearStrengthPa,pressure,area,
                 tread->depth,tread->pitch,supportSlope,tread->contactFore,driveSlip,dt,state.lugElasticM);
             if(rooted&&lug.plasticM>0.)
                 patch.WorkRootFace(key,std::abs(lug.forceN)*lug.plasticM/area);
         }else state.lugElasticM=0.;
         const auto after=patch.Read(key);
-        const double movable=after.rooted?after.overburdenM:after.thicknessM;
+        const double movable=SoilPatch::Movable(after);
         result.mudLoadN+=load;
         result.forceN.x+=response.wheelForceN.x;
         result.forceN.y+=response.wheelForceN.y;

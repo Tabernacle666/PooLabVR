@@ -38,7 +38,29 @@ inline constexpr SoilMaterial ReceptionMud{1500.,800.,.55,.48,450000.,90000.,1.,
 inline constexpr SoilMaterial ForgivingMud{2400.,1500.,.58,.54,900000.,300000.,1.,120000.,.22,0.,1600.,.70,.55};
 // The mineral recipe travels with the material, including clods and deposits.
 // Both recipes use the same reference bulk density.
+// Initial reception values in SI units; dry grains retain friction after
+// remoulding and have no pore-pressure or fluid buoyancy term.
+inline constexpr SoilMaterial DrySand{0.,0.,.72,.66,190000.,145000.,1.,140000.,.08,0.,1550.,0.,1.};
+inline constexpr SoilMaterial Gravel{800.,300.,.88,.81,9500000.,6500000.,1.,400000.,.12,0.,1700.,0.,1.};
+inline constexpr SoilMaterial DryEarth{4500.,2200.,.70,.59,1800000.,900000.,1.,260000.,.20,0.,1550.,0.,1.};
+inline constexpr SoilMaterial PowderSnow{350.,100.,.34,.29,85000.,45000.,1.,70000.,.06,0.,180.,0.,1.};
 inline SoilMaterial MaterialForHistory(SoilMaterial base,const SoilHistory& h){
+    const double s=std::clamp(h.sandFraction,0.,1.),g=std::clamp(h.gravelFraction,0.,1.),
+        e=std::clamp(h.dryEarthFraction,0.,1.),n=std::clamp(h.snowFraction,0.,1.);
+    const double total=s+g+e+n;
+    if(total>0.){
+        const double mud=std::max(0.,1.-total),norm=mud+total;
+        const auto blend=[&](double SoilMaterial::*member){
+            const double fun=std::clamp(h.forgivingMudFraction/std::max(mud,1.e-12),0.,1.);
+            return (mud*std::lerp(base.*member,ForgivingMud.*member,fun)+s*(DrySand.*member)+
+                g*(Gravel.*member)+e*(DryEarth.*member)+n*(PowderSnow.*member))/norm;};
+        return {blend(&SoilMaterial::peakCohesionPa),blend(&SoilMaterial::residualCohesionPa),
+            blend(&SoilMaterial::peakFrictionTan),blend(&SoilMaterial::residualFrictionTan),
+            blend(&SoilMaterial::intactBearingPa),blend(&SoilMaterial::remouldedBearingPa),
+            blend(&SoilMaterial::bearingExponent),blend(&SoilMaterial::shearStiffnessPaPerM),
+            blend(&SoilMaterial::remouldingLengthM),0.,blend(&SoilMaterial::bulkDensityKgM3),
+            blend(&SoilMaterial::drainageSlipMps),blend(&SoilMaterial::undrainedPressureFraction)};
+    }
     const double f=std::clamp(h.forgivingMudFraction,0.,1.);
     if(f<=0.)return base;
     const auto mix=[&](double a,double b){return std::lerp(a,b,f);};
@@ -60,6 +82,34 @@ inline constexpr bool ReceptionForgiving(unsigned band){
     return ReceptionCover[band]!=SoilCover::Bare||band==3||band==4;
 }
 inline constexpr double ReceptionDepthM=2.;
+enum class Bed : unsigned char { Fatal, Forgiving, Dry, Sand, Gravel, Asphalt, Pool };
+struct ReceptionSection { SoilCover cover; Bed bed; double snowM; const char* name; const char* detail; const char* depth; };
+inline constexpr std::array<ReceptionSection,16> ExpandedReception{{
+    {SoilCover::Grass,Bed::Forgiving,0.,"PELOUSE","BOUE AMUSANTE","3,5 CM / 2 M"},
+    {SoilCover::Moss,Bed::Forgiving,0.,"MOUSSE","BOUE AMUSANTE","8 CM / 2 M"},
+    {SoilCover::Bare,Bed::Forgiving,0.,"BOUE AMUSANTE","SOL MEUBLE","2 M"},
+    {SoilCover::Bare,Bed::Fatal,0.,"BOUE FATALE","MARECAGE","2 M"},
+    {SoilCover::Bare,Bed::Dry,0.,"TERRE SECHE","FOND FERME","15 CM"},
+    {SoilCover::Bare,Bed::Sand,0.,"SABLE","SOL GRANULAIRE","2 M"},
+    {SoilCover::Bare,Bed::Gravel,0.,"GRAVELLE","FOND FERME","20 CM"},
+    {SoilCover::Bare,Bed::Asphalt,0.,"ASPHALTE","FOND FERME","NON EXCAVABLE"},
+    {SoilCover::Bare,Bed::Asphalt,.25,"NEIGE","ASPHALTE","25 CM EN HAUTEUR"},
+    {SoilCover::Bare,Bed::Pool,0.,"EAU","PISCINE / RAMPES","10 X 10 M / 25 CM"},
+    {SoilCover::Grass,Bed::Sand,0.,"PELOUSE","SABLE","3,5 CM / 2 M"},
+    {SoilCover::Grass,Bed::Gravel,0.,"PELOUSE","GRAVELLE","3,5 CM / 20 CM"},
+    {SoilCover::Grass,Bed::Gravel,.25,"NEIGE","PELOUSE / GRAVELLE","25 / 3,5 / 20 CM"},
+    {SoilCover::Moss,Bed::Sand,0.,"MOUSSE","SABLE","8 CM / 2 M"},
+    {SoilCover::Bare,Bed::Forgiving,.25,"NEIGE","BOUE AMUSANTE","25 CM / 2 M"},
+    {SoilCover::Grass,Bed::Dry,0.,"PELOUSE","TERRE SECHE","3,5 CM / 15 CM"}
+}};
+inline constexpr double BedDepth(Bed b){
+    switch(b){case Bed::Fatal:case Bed::Forgiving:case Bed::Sand:return 2.;
+    case Bed::Dry:return .15;case Bed::Gravel:return .20;default:return 0.;}
+}
+inline SoilHistory BedHistory(Bed b){
+    SoilHistory h{};h.forgivingMudFraction=b==Bed::Forgiving;h.sandFraction=b==Bed::Sand;
+    h.gravelFraction=b==Bed::Gravel;h.dryEarthFraction=b==Bed::Dry;return h;
+}
 struct SoilColumn {
     double thicknessM{};
     SoilHistory history{};
@@ -71,6 +121,9 @@ struct SoilColumn {
     SoilCover cover{SoilCover::Bare};
     double coverM{},coverCompressionM{},coverWorkJm2{},overburdenM{};
     bool rooted{};
+    bool layered{};
+    double looseM{};
+    SoilHistory looseHistory{};
 };
 struct SoilTransfer {
     SoilCellKey from{}, to{};
@@ -82,18 +135,41 @@ class SoilPatch {
     double cellM_;
     std::int64_t width_,height_;
     double initialDepthM_,timeS_{};
-    bool reception_{},longX_{},reverse_{};
+    bool reception_{},expanded_{},longX_{},reverse_{};
     // Optional reception-domain boundary. General material patches remain
     // unbounded; the current CAPACITES site is an open, absorbing boundary.
     std::int64_t transportHalo_{-1};
     std::map<SoilCellKey, SoilColumn> edited_;
     std::set<SoilCellKey> surfaceChanges_;
+    bool InCore(SoilCellKey k)const{return k.x>=0&&k.y>=0&&k.x<width_&&k.y<height_;}
+    double AxisM(SoilCellKey k)const{
+        const auto axis=longX_?k.x:k.y,count=longX_?width_:height_;
+        return (double(reverse_?count-1-axis:axis)+.5)*cellM_;
+    }
+    const ReceptionSection* Section(SoilCellKey k)const{
+        if(!expanded_||!InCore(k))return nullptr;
+        const auto i=std::clamp(int(AxisM(k)/10.),0,int(ExpandedReception.size())-1);
+        return &ExpandedReception[size_t(i)];
+    }
     double InitialDepth(SoilCellKey k) const {
-        return k.x >= 0 && k.y >= 0 && k.x < width_ && k.y < height_
-            ? initialDepthM_ : 0.;
+        if(const auto* s=Section(k))return BedDepth(s->bed)+RootRecipe(s->cover).depthM+s->snowM;
+        return InCore(k)?initialDepthM_:0.;
+    }
+    double InitialElevation(SoilCellKey k)const{
+        const auto* s=Section(k);if(!s)return 0.;
+        if(s->bed!=Bed::Pool)return s->snowM;
+        const double u=AxisM(k)-90.;
+        const double v=(double(longX_?k.y:k.x)+.5)*cellM_;
+        return -.25*std::clamp(std::min({u,10.-u,2.*v,2.*(10.-v)}),0.,1.);
     }
     SoilColumn Initial(SoilCellKey k)const{
         SoilColumn c{InitialDepth(k),{}};
+        if(const auto* s=Section(k)){
+            c.layered=true;c.history=BedHistory(s->bed);c.cover=s->cover;
+            c.coverM=RootRecipe(s->cover).depthM;c.rooted=c.coverM>0.;
+            c.looseM=s->snowM;c.overburdenM=s->snowM;c.looseHistory.snowFraction=s->snowM>0.?1.:0.;
+            return c;
+        }
         if(reception_&&c.thicknessM>0.){
             const auto count=longX_?width_:height_;
             auto axis=longX_?k.x:k.y;
@@ -113,11 +189,14 @@ class SoilPatch {
     }
     static SoilColumn RemoveFrom(SoilColumn& c,double depth){
         depth=std::clamp(depth,0.,c.thicknessM);
+        const double loose=c.layered?std::min(depth,c.looseM):0.;
         const double top=std::min(depth,c.overburdenM);
         const double cap=std::min(c.coverM,depth-top);
-        const double bulk=depth-cap;
+        const double bulk=depth-cap-loose;
         auto coverHistory=CoverHistory(c.cover);coverHistory.forgivingMudFraction=c.history.forgivingMudFraction;
-        const auto history=MixSoilHistory(c.history,bulk,coverHistory,cap);
+        const auto history=MixSoilHistory(MixSoilHistory(c.history,bulk,coverHistory,cap),bulk+cap,c.looseHistory,loose);
+        c.looseM-=loose;
+        if(c.layered&&loose>0.&&c.looseM<=0.)c.looseHistory={};
         c.overburdenM-=top;
         if(cap>0.){
             c.coverCompressionM*=std::max(0.,1.-cap/c.coverM);
@@ -130,14 +209,17 @@ class SoilPatch {
     }
     static void AddTo(SoilColumn& c,SoilColumn parcel){
         if(parcel.thicknessM<=0.)return;
-        c.history=MixSoilHistory(c.history,c.thicknessM-c.coverM,parcel.history,parcel.thicknessM);
-        if(c.coverM>0.)c.overburdenM+=parcel.thicknessM;
+        if(c.layered){
+            c.looseHistory=MixSoilHistory(c.looseHistory,c.looseM,parcel.history,parcel.thicknessM);
+            c.looseM+=parcel.thicknessM;
+        }else c.history=MixSoilHistory(c.history,c.thicknessM-c.coverM,parcel.history,parcel.thicknessM);
+        if(c.coverM>0.||c.layered)c.overburdenM+=parcel.thicknessM;
         c.bearingSetM=std::max(0.,c.bearingSetM-parcel.thicknessM);
         c.thicknessM+=parcel.thicknessM;
     }
     SoilColumn& Edit(SoilCellKey k) {
         auto& c=edited_.try_emplace(k, Initial(k)).first->second;
-        DrainSoilHistory(c.history,timeS_);return c;
+        DrainSoilHistory(c.history,timeS_);DrainSoilHistory(c.looseHistory,timeS_);return c;
     }
 public:
     // width is the test recipe's extent, not a bound on transport or storage.
@@ -145,6 +227,19 @@ public:
         : cellM_(cellM), width_(width), height_(height>0?height:width), initialDepthM_(depthM) {}
     // Configure before mutation. The 10 sections are implicit, no dense allocation.
     void ConfigureReceptionCover(bool longX,bool reverse=false){reception_=true;longX_=longX;reverse_=reverse;}
+    void ConfigureExpandedReception(bool longX,bool reverse=false){expanded_=true;longX_=longX;reverse_=reverse;}
+    double WaterDepth(SoilCellKey k)const{
+        const auto* s=Section(k);return s&&s->bed==Bed::Pool?std::max(0.,-SurfaceDelta(k)):0.;
+    }
+    bool IsPool(SoilCellKey k)const{const auto* s=Section(k);return s&&s->bed==Bed::Pool;}
+    bool IsAsphalt(SoilCellKey k)const{const auto* s=Section(k);return s&&s->bed==Bed::Asphalt;}
+    static const SoilHistory& ActiveHistory(const SoilColumn& c){return c.layered&&c.looseM>0.?c.looseHistory:c.history;}
+    static SoilHistory& ActiveHistory(SoilColumn& c){return c.layered&&c.looseM>0.?c.looseHistory:c.history;}
+    static double ActiveDepth(const SoilColumn& c){return c.layered&&c.looseM>0.?c.looseM:c.thicknessM;}
+    static double Movable(const SoilColumn& c){
+        if(c.layered&&c.looseM>0.)return c.looseM;
+        return c.rooted?c.overburdenM:c.thicknessM;
+    }
     void LimitTransportToHalo(std::int64_t cells){transportHalo_=std::max<std::int64_t>(0,cells);}
     bool InMatterDomain(SoilCellKey k)const noexcept{
         return transportHalo_<0||(k.x>=-transportHalo_&&k.y>=-transportHalo_&&
@@ -156,10 +251,10 @@ public:
     bool RootSupports(const SoilColumn& c)const{
         // A dusting of loose earth does not erase the continuous root mat.
         // Its remaining thickness is the current reduced burial scale.
-        return c.rooted&&c.coverM>0.&&c.overburdenM<c.coverM-c.coverCompressionM;
+        return c.rooted&&c.coverM>0.&&(!c.layered||c.looseM<=0.)&&c.overburdenM<c.coverM-c.coverCompressionM;
     }
     SoilMaterial BearingMaterial(const SoilColumn& c,SoilMaterial m)const{
-        m=MaterialForHistory(m,c.history);
+        m=MaterialForHistory(m,ActiveHistory(c));
         if(RootSupports(c)){
             const auto r=RootRecipe(c.cover);m.intactBearingPa=m.remouldedBearingPa=r.modulusPa/c.coverM;m.bearingExponent=1.;
         }
@@ -168,7 +263,7 @@ public:
     double CellSize() const { return cellM_; }
     double TimeS()const{return timeS_;}
     void AdvanceTime(double dt){if(dt>0.)timeS_+=dt;}
-    bool ContainsEditedOrInitial(SoilCellKey k)const{return InitialDepth(k)>0.||edited_.contains(k); }
+    bool ContainsEditedOrInitial(SoilCellKey k)const{return (expanded_&&InCore(k))||InitialDepth(k)>0.||edited_.contains(k); }
     SoilCellKey Key(Tangent2 p) const {
         return {static_cast<std::int64_t>(std::floor(p.x / cellM_)),
                 static_cast<std::int64_t>(std::floor(p.y / cellM_))};
@@ -176,10 +271,10 @@ public:
     SoilColumn Read(SoilCellKey k) const {
         const auto it = edited_.find(k);
         auto c=it==edited_.end()?Initial(k):it->second;
-        DrainSoilHistory(c.history,timeS_);return c;
+        DrainSoilHistory(c.history,timeS_);DrainSoilHistory(c.looseHistory,timeS_);return c;
     }
     double SurfaceDelta(SoilCellKey k) const {
-        const auto it=edited_.find(k);return it==edited_.end()?0.:it->second.thicknessM-it->second.coverCompressionM-InitialDepth(k);
+        const auto it=edited_.find(k);return InitialElevation(k)+(it==edited_.end()?0.:it->second.thicknessM-it->second.coverCompressionM-InitialDepth(k));
     }
     const auto& Edits() const { return edited_; }
     // History-only changes do not invalidate the geometry. Consume changes
@@ -234,10 +329,11 @@ public:
             // in the column until the ordinary displacement law removes it.
             column.rooted=false;contact={};surfaceChanges_.insert(key);
         }
-        auto result = StepSoilContact(MaterialForHistory(material,column.history), column.history, contact,
+        auto& active=ActiveHistory(column);
+        auto result = StepSoilContact(MaterialForHistory(material,active), active, contact,
                                       normalN, areaM2, slipMps, dt);
-        column.history.pressureTimeS+=std::max(0.,dt);
-        result.sinkageM = std::min(result.sinkageM, column.thicknessM);
+        active.pressureTimeS+=std::max(0.,dt);
+        result.sinkageM = std::min(result.sinkageM, ActiveDepth(column));
         return result;
     }
     // A crampon face can do additional fracture work on an attached mat.
@@ -273,7 +369,7 @@ public:
         for (const auto& m : moves) {
             if (m.from == m.to || m.depthM <= 0.||!InMatterDomain(m.from)) continue;
             auto source = Read(m.from);
-            const double movable=source.rooted?source.overburdenM:source.thicknessM;
+            const double movable=Movable(source);
             const double depth = m.depthM * std::min(1., movable / requested.at(m.from));
             if (depth <= 0.) continue;
             auto& from=changes[m.from];from.outgoing+=depth;
@@ -293,8 +389,8 @@ public:
             const double before=c.thicknessM,compression=c.coverCompressionM;
             const double bearing=c.bearingSetM;
             RemoveFrom(c,d.outgoing);AddTo(c,{d.incoming,d.incomingHistory});
-            c.bearingSetM=c.thicknessM>0.?std::max(0.,bearing+d.bearingOutgoing-
-                (d.outgoing-d.bearingOutgoing)-d.incoming):0.;
+            c.bearingSetM=c.thicknessM>0.?std::min(ActiveDepth(c),std::max(0.,bearing+d.bearingOutgoing-
+                (d.outgoing-d.bearingOutgoing)-d.incoming)):0.;
             if(before!=c.thicknessM||compression!=c.coverCompressionM||d.outgoing>0.||d.incoming>0.)surfaceChanges_.insert(key);
         }
     }

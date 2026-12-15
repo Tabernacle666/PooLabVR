@@ -5,6 +5,19 @@ using namespace OASIS::Matter;
 using namespace OASIS::VehicleLab;
 static constexpr SoilMaterial mud=ReceptionMud;
 int main(){
+    {
+        SoilPatch p(.1,1600,2.,100);p.ConfigureExpandedReception(true);
+        const auto snow=p.Read({850,50});
+        assert(std::abs(snow.looseM-.25)<1.e-12&&std::abs(p.SurfaceDelta({850,50})-.25)<1.e-12);
+        p.Extract({850,50},.25);
+        assert(p.Read({850,50}).thicknessM==0.&&std::abs(p.SurfaceDelta({850,50}))<1.e-12);
+        assert(std::abs(p.WaterDepth({950,50})-.25)<1.e-12);
+        const auto triple=p.Read({1250,50});
+        assert(triple.cover==SoilCover::Grass&&triple.looseM==.25&&triple.history.gravelFraction==1.);
+        p.Extract({1250,50},.25);
+        assert(p.RootSupports(p.Read({1250,50})));
+        assert(p.Read({550,50}).history.sandFraction==1.);
+    }
     SoilPatch p(.1,100,2.,1000);p.ConfigureReceptionCover(false);
     for(int i=0;i<10;++i)assert(p.VisibleCover({50,100*i+50})==ReceptionCover[i]);
     assert(p.Edits().empty());

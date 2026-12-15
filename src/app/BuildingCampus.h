@@ -144,12 +144,12 @@ public:
     }
     const TerritorialCatalog& Territory()const noexcept{return terrain_.Catalogue();}
     void PrepareMudExperiment(){
-        // Orient the long axis of the 10 x 100 m test strip along the
+        // Orient the long axis of the 10 x 160 m test strip along the
         // nearest cardinal direction outward from the master facade.
         // Four metres of firm transition remain on every edge.
         const auto outward=MasterSpawn().PlaceDirection({0.f,0.f,-1.f});
         const bool longX=std::abs(outward.x)>std::abs(outward.z);
-        const float halfX=longX?54.f:9.f,halfZ=longX?9.f:54.f;
+        const float halfX=longX?84.f:9.f,halfZ=longX?9.f:84.f;
         const float distance=30.f+halfX*std::abs(outward.x)+halfZ*std::abs(outward.z);
         // Section zero is at the near end, regardless of the facade's
         // cardinal orientation. The creator reads the strip in travel order.

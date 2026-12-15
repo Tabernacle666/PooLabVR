@@ -80,9 +80,9 @@ class AtcSoilDrive {
         const bool root=patch_.RootSupports(soil);
         const auto material=patch_.BearingMaterial(soil,material_);
         const double indent=root?soil.coverCompressionM:soil.bearingSetM;
-        const double depth=root?soil.coverM:soil.thicknessM;
+        const double depth=root?soil.coverM:Matter::SoilPatch::ActiveDepth(soil);
         if(depth<=indent)return stiffness*target;
-        const double a=std::exp(-soil.history.plasticTravelM/material.remouldingLengthM);
+        const double a=std::exp(-Matter::SoilPatch::ActiveHistory(soil).plasticTravelM/material.remouldingLengthM);
         const double modulus=std::lerp(material.remouldedBearingPa,material.intactBearingPa,a);
         const auto force=[&](double z){
             const double q=std::min(z,radius);
@@ -198,8 +198,8 @@ public:
                 const auto& f=footprints[i];const auto hub=Center(m,f);
                 const auto key=patch_.Key({hub.x+std::cos(f.heading)*supports[i].contactForeM,
                     hub.y+std::sin(f.heading)*supports[i].contactForeM});const auto c=patch_.Read(key);
-                const auto b=Matter::SolveSoilBearing(patch_.BearingMaterial(c,material_),c.history,f.normal,s.wheelRadiusM,f.width,f.length);
-                rest[i]=supports[i].heightM-(c.thicknessM>0.?std::max(0.,std::min(c.thicknessM,b.sinkageM)-(patch_.RootSupports(c)?c.coverCompressionM:c.bearingSetM)):0.);
+                const auto b=Matter::SolveSoilBearing(patch_.BearingMaterial(c,material_),Matter::SoilPatch::ActiveHistory(c),f.normal,s.wheelRadiusM,f.width,f.length);
+                rest[i]=supports[i].heightM-(c.thicknessM>0.?std::max(0.,std::min(Matter::SoilPatch::ActiveDepth(c),b.sinkageM)-(patch_.RootSupports(c)?c.coverCompressionM:c.bearingSetM)):0.);
             }
             const double rear=(rest[1]+rest[2])*.5;
             heave_=std::lerp(rear,rest[0],s.frontLoadFraction);
@@ -241,7 +241,7 @@ public:
             const double normalLoad=load*normalNorm;
             const double omega=i==0?m.frontOmega:m.rearOmega;
             const double peripheral=omega*s.wheelRadiusM;
-            const auto bearing=Matter::SolveSoilBearing(patch_.BearingMaterial(soil,material_),soil.history,normalLoad,s.wheelRadiusM,f.width,f.length);
+            const auto bearing=Matter::SolveSoilBearing(patch_.BearingMaterial(soil,material_),Matter::SoilPatch::ActiveHistory(soil),normalLoad,s.wheelRadiusM,f.width,f.length);
             const double contactLength=bearing.contactLengthM>0.?bearing.contactLengthM:f.length;
             const Matter::TreadFrame tread{treadId_[i],hub,{wx,wz},
                 heave_+fore*pitch_+side*roll_+s.wheelRadiusM,wy,
@@ -284,7 +284,15 @@ public:
             // Compaction work on entry to the footprint, N*z/(n+1),
             // distributed over the contact length, rather than an arbitrary
             // drag proportional to the full wheel penetration.
-            rolling+=r.mudLoadN*r.sinkageM/((material_.bearingExponent+1.)*contactLength);
+            rolling+=r.mudLoadN*r.sinkageM/((patch_.BearingMaterial(soil,material_).bearingExponent+1.)*contactLength);
+            const double water=patch_.WaterDepth(key);
+            if(water>0.){
+                const double immersion=std::clamp(water,0.,2.*s.wheelRadiusM);
+                const double speed=std::hypot(wx,wz);
+                const double drag=.5*1000.*1.1*f.width*immersion*speed;
+                fx-=drag*wx;fz-=drag*wz;
+                moment+=f.offset.y*(-drag*wx)-f.offset.x*(-drag*wz);
+            }
         }
         // A low rear-centre housing can bear on the ridge between the
         // two ruts. The load goes through the same soil law, not an on/off

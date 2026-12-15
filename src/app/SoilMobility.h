@@ -318,13 +318,14 @@ public:
             const auto source=patch_.Read(k);
             // An attached root mat is not loose earth. Only the deposits
             // above it can slump until the contact law fractures the roots.
-            const double movable=source.rooted?source.overburdenM:source.thicknessM;
+            const double movable=SoilPatch::Movable(source);
             if(movable<=0.)continue;
-            const auto material=MaterialForHistory(material_,source.history);
-            const double a=std::exp(-source.history.plasticTravelM/material.remouldingLengthM);
+            const auto& history=SoilPatch::ActiveHistory(source);
+            const auto material=MaterialForHistory(material_,history);
+            const double a=std::exp(-history.plasticTravelM/material.remouldingLengthM);
             const double c=std::lerp(material.residualCohesionPa,material.peakCohesionPa,a);
             const double friction=std::lerp(material.residualFrictionTan,material.peakFrictionTan,a)*
-                (1.-source.history.excessPressureRatio);
+                (1.-history.excessPressureRatio);
             for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){
                 if(x==0&&y==0)continue;
                 const SoilCellKey n{k.x+x,k.y+y};
@@ -342,7 +343,7 @@ public:
         std::map<SoilCellKey,double> requested;
         for(const auto& t:transfers)requested[t.from]+=t.depthM;
         for(auto& t:transfers){const auto source=patch_.Read(t.from);
-            if(source.rooted)t.depthM*=std::min(1.,source.overburdenM/requested.at(t.from));}
+            if(source.rooted||source.layered)t.depthM*=std::min(1.,SoilPatch::Movable(source)/requested.at(t.from));}
         patch_.Transfer(transfers);
     }
 };

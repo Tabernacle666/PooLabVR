@@ -19,7 +19,7 @@ void DiagnosticLine(const char*) noexcept;
 // height snapshot changes with the route, not before its mesh is ready.
 class NativeMudTerrain {
     using Key=Matter::SoilCellKey;
-    static constexpr int Cells=20, ShortPages=5, LongPages=50, Halo=2;
+    static constexpr int Cells=20, ShortPages=5, LongPages=80, Halo=2;
     static constexpr double Cell=.1, PageM=Cells*Cell;
     static constexpr int Grid=Cells+1;
     // Illustrative wet organic soil; physical calibration remains open.
@@ -33,7 +33,8 @@ class NativeMudTerrain {
     VehicleLab::AtcSoilDrive drive_;
     // Four flat variants share the same topology and atlas as mutated pages.
     // Atlas order: exposed earth, rooted grass, rooted moss, firm surround.
-    std::array<uint32_t,5> flatMeshes_{Invalid,Invalid,Invalid,Invalid,Invalid};
+    std::array<uint32_t,10> flatMeshes_{};
+    std::array<uint32_t,4> extraClodMaterials_{Invalid,Invalid,Invalid,Invalid};
     uint32_t forgivingClodMaterial_{Invalid};
     uint32_t mudMaterial_{Invalid},stripMaterial_{Invalid},firmMaterial_{Invalid},clodMesh_{Invalid};
     std::array<uint32_t,2> organicClodMaterials_{Invalid,Invalid};
@@ -54,6 +55,7 @@ class NativeMudTerrain {
     };
     std::map<Key,Page> pages_;
     std::set<Key> dirty_;
+    std::set<uint32_t> initialMeshes_;
     std::vector<Pending> pending_;
     bool reportedPressure_{};
 
@@ -97,6 +99,10 @@ class NativeMudTerrain {
             o.flags=DynamicObject;o.tileLayer=74;
             if(p.history.grassFraction+p.history.mossFraction>.5)
                 o.material=organicClodMaterials_[p.history.mossFraction>p.history.grassFraction?1:0];
+            if(p.history.sandFraction>.5)o.material=extraClodMaterials_[0];
+            if(p.history.gravelFraction>.5)o.material=extraClodMaterials_[1];
+            if(p.history.dryEarthFraction>.5)o.material=extraClodMaterials_[2];
+            if(p.history.snowFraction>.5)o.material=extraClodMaterials_[3];
             o.current.p={float(x_+p.p.x),float(y_+p.height),float(z_+p.p.y)};
             // The visual radius follows the parcel volume.
             const float radius=float(p.Radius());
@@ -186,10 +192,8 @@ class NativeMudTerrain {
         quad(-1.15f,0.f,-1.03f,.72f,0.f);quad(1.03f,0.f,1.15f,.72f,0.f);
         const auto boardMesh=finish(backing);
         std::vector<WorldObject> objects;
-        for(unsigned band=0;band<Matter::ReceptionCover.size();++band){
-            const auto cover=Matter::ReceptionCover[band];
-            const bool fun=Matter::ReceptionForgiving(band);
-            if(band&&cover==Matter::ReceptionCover[band-1]&&fun==Matter::ReceptionForgiving(band-1))continue;
+        for(unsigned band=0;band<Matter::ExpandedReception.size();++band){
+            const auto& section=Matter::ExpandedReception[band];
             auto letters=begin();
             auto line=[&](std::string_view str,float y,float maxCell){
                 const float cell=std::min(maxCell,2.68f/(6.f*float(str.size())-1.f));
@@ -205,13 +209,9 @@ class NativeMudTerrain {
                     }
                 }
             };
-            const bool grass=cover==Matter::SoilCover::Grass,moss=cover==Matter::SoilCover::Moss;
-            line(grass?"PELOUSE":moss?"MOUSSE":fun?"BOUE AMUSANTE":"BOUE FATALE",2.22f,.047f);
-            if(grass||moss){
-                line("SOUS-SOL : BOUE AMUSANTE",1.76f,.026f);
-                line(grass?"EPAISSEUR : 3,5 CM":"EPAISSEUR : 8 CM",1.44f,.029f);
-            }else line("MATIERE SANS COUVERT",1.63f,.030f);
-            line("PROFONDEUR TOTALE : 2 M",1.10f,.027f);
+            line(section.name,2.22f,.047f);
+            line(section.detail,1.76f,.030f);
+            line(section.depth,1.23f,.029f);
             const auto lettersMesh=finish(letters);
             const auto p=TrackPoint(float(band)*10.f-.75f,6.6f);
             for(auto [mesh,mat]:{std::pair{boardMesh,board},std::pair{lettersMesh,ink}}){
@@ -231,9 +231,15 @@ class NativeMudTerrain {
     unsigned SurfaceKind(Key key)const{
         const auto column=patch_.Read(key);
         if(!patch_.ContainsEditedOrInitial(key)&&column.thicknessM<=0.)return 3;
-        if(column.thicknessM<=0.)return 3;
+        if(column.thicknessM<=0.)return patch_.IsPool(key)||patch_.IsAsphalt(key)?9u:3u;
+        const auto& h=Matter::SoilPatch::ActiveHistory(column);
+        if(h.snowFraction>=.5)return 8;
         const auto cover=patch_.VisibleCover(key);
-        return cover==Matter::SoilCover::Bare&&column.history.forgivingMudFraction>=.5?4u:unsigned(cover);
+        if(cover!=Matter::SoilCover::Bare)return unsigned(cover);
+        if(h.sandFraction>=.5)return 5;
+        if(h.gravelFraction>=.5)return 6;
+        if(h.dryEarthFraction>=.5)return 7;
+        return h.forgivingMudFraction>=.5?4u:0u;
     }
     static XMFLOAT2 AtlasUv(unsigned kind,float x,float z){
         // Keep a gutter between swatches at all normal viewing distances.
@@ -246,13 +252,14 @@ class NativeMudTerrain {
         // the same physical root mat is severed or covered by loose soil.
         // This is a functional material discriminator, not final vegetation art.
         constexpr unsigned tile=64,side=4*tile;
-        const std::array<XMFLOAT3,5> colours{{{.145f,.085f,.045f},{.085f,.19f,.045f},
+        const std::array<XMFLOAT3,10> colours{{{.145f,.085f,.045f},{.085f,.19f,.045f},
             {.15f,.24f,.065f},{scene.materials[firm].colorRoughness.x,scene.materials[firm].colorRoughness.y,
-                               scene.materials[firm].colorRoughness.z},{.205f,.137f,.078f}}};
+                               scene.materials[firm].colorRoughness.z},{.205f,.137f,.078f},
+            {.55f,.40f,.23f},{.31f,.30f,.28f},{.27f,.17f,.085f},{.87f,.91f,.94f},{.075f,.076f,.078f}}};
         TextureData texture{};texture.width=texture.height=side;texture.format=DXGI_FORMAT_R8G8B8A8_UNORM;
         std::vector<std::array<uint8_t,4>> pixels(side*side);
         for(unsigned y=0;y<side;++y)for(unsigned x=0;x<side;++x){
-            const unsigned kind=std::min(4u,x/tile+4*(y/tile));
+            const unsigned kind=std::min(9u,x/tile+4*(y/tile));
             const unsigned lx=x%tile,ly=y%tile;
             uint32_t h=lx*0x9e3779b9u+ly*0x85ebca6bu+kind*0xc2b2ae35u;
             h^=h>>16;h*=0x7feb352du;h^=h>>15;h*=0x846ca68bu;h^=h>>16;
@@ -284,6 +291,12 @@ class NativeMudTerrain {
             AssetMaterial clod{};const auto col=colours[i+1];clod.colorRoughness={col.x*.65f,col.y*.65f,col.z*.65f,.82f};
             organicClodMaterials_[i]=uint32_t(scene.materials.size());scene.materials.push_back(clod);
             scene.materialNames.emplace_back(i==0?"CAPACITES detached grass mat":"CAPACITES detached moss mat");
+        }
+        for(unsigned i=0;i<4;++i){
+            AssetMaterial clod{};const auto col=colours[5+i];
+            clod.colorRoughness={col.x,col.y,col.z,.85f};
+            extraClodMaterials_[i]=uint32_t(scene.materials.size());scene.materials.push_back(clod);
+            scene.materialNames.emplace_back("CAPACITES transported dry material");
         }
     }
     bool Core(Key k)const{return k.x>=0&&k.y>=0&&k.x<xPages_&&k.y<zPages_;}
@@ -354,7 +367,7 @@ public:
          patch_(Cell,xPages_*Cells,Matter::ReceptionDepthM,zPages_*Cells),
          x_(centerX-float(xPages_*PageM*.5)),z_(centerZ-float(zPages_*PageM*.5)),y_(datum),
          drive_(patch_,Recipe,x_,z_,y_){
-            patch_.ConfigureReceptionCover(longX,reverse);
+            patch_.ConfigureExpandedReception(longX,reverse);
             patch_.LimitTransportToHalo(Halo*Cells);
             drive_.BindMobility(mobility_);
          }
@@ -384,8 +397,8 @@ public:
     XMFLOAT3 TrackPoint(float distance,float lateral)const noexcept{
         const auto f=TrackForward();
         const XMFLOAT3 center{x_+float(xPages_*PageM*.5),y_,z_+float(zPages_*PageM*.5)};
-        return {center.x+f.x*(distance-50.f)+f.z*lateral,y_,
-                center.z+f.z*(distance-50.f)-f.x*lateral};
+        return {center.x+f.x*(distance-80.f)+f.z*lateral,y_,
+                center.z+f.z*(distance-80.f)-f.x*lateral};
     }
     XMFLOAT3 ParkingSite(bool bike)const noexcept{return TrackPoint(-2.2f,bike?2.2f:-2.2f);}
     VehicleLab::AtcSoilDrive& Drive(){return drive_;}
@@ -422,17 +435,48 @@ public:
         for(int z=-Halo;z<zPages_+Halo;++z)for(int x=-Halo;x<xPages_+Halo;++x){
             const Key key{x,z};
             const unsigned kind=SurfaceKind({key.x*Cells+Cells/2,key.y*Cells+Cells/2});
+            const auto heights=Snapshot(key);const auto covers=CoverSnapshot(key);
+            const bool flat=std::all_of(heights.begin(),heights.end(),[&](float h){return h==heights.front();})&&
+                std::all_of(covers.begin(),covers.end(),[&](uint8_t c){return c==kind;});
             WorldObject o{};o.mesh=flatMeshes_[kind];o.material=Core(key)?stripMaterial_:firmMaterial_;
-            o.current.p={x_+float(x*PageM),y_,z_+float(z*PageM)};o.previous=o.current;
-            o.boundRadius=float(PageM*std::sqrt(2.));o.tileLayer=TerrainTileLayer;
+            float radius=float(PageM*std::sqrt(2.));
+            if(!flat){
+                auto vertices=Geometry(key,heights,covers,radius);
+                MeshRange range{};range.firstVertex=uint32_t(m.vertices.size());range.firstIndex=uint32_t(m.indices.size());
+                range.firstMeshlet=uint32_t(m.meshlets.size());
+                m.vertices.insert(m.vertices.end(),vertices.begin(),vertices.end());
+                for(uint32_t j=0;j<uint32_t(vertices.size());++j)m.indices.push_back(range.firstVertex+j);
+                FinishRange(m,range);o.mesh=uint32_t(m.ranges.size());m.ranges.push_back(range);
+                m.deformations.emplace_back();m.motions.emplace_back();initialMeshes_.insert(o.mesh);
+                o.material=stripMaterial_;
+            }
+            o.current.p={x_+float(x*PageM),y_+(flat?heights.front():0.f),z_+float(z*PageM)};o.previous=o.current;
+            o.boundRadius=radius;o.tileLayer=TerrainTileLayer;
             objects.push_back(o);keys.push_back(key);
         }
+        // The transparent free surface is not the collision floor.
+        AssetMaterial water{};water.colorRoughness={.045f,.13f,.17f,.085f};
+        water.alphaMode=2;water.alpha=.52f;water.doubleSided=1;
+        water.opticalPolicy={1.f,.02037f,.04f,1.f};water.opticalTransmission={1.333f,.8f};
+        const auto waterMat=uint32_t(scene.materials.size());scene.materials.push_back(water);
+        scene.materialNames.emplace_back("CAPACITES shallow water");
+        MeshRange wr{};wr.firstVertex=uint32_t(m.vertices.size());wr.firstIndex=uint32_t(m.indices.size());
+        wr.firstMeshlet=uint32_t(m.meshlets.size());const auto wi=wr.firstVertex;
+        m.vertices.insert(m.vertices.end(),{Vertex{{-5,0,-5},{0,1,0},{0,0}},Vertex{{-5,0,5},{0,1,0},{0,1}},
+            Vertex{{5,0,5},{0,1,0},{1,1}},Vertex{{5,0,-5},{0,1,0},{1,0}}});
+        m.indices.insert(m.indices.end(),{wi,wi+1,wi+2,wi,wi+2,wi+3});FinishRange(m,wr);
+        WorldObject wo{};wo.mesh=uint32_t(m.ranges.size());wo.material=waterMat;wo.flags=NoCollision;
+        m.ranges.push_back(wr);m.deformations.emplace_back();m.motions.emplace_back();
+        wo.current.p=TrackPoint(95.f,0.f);wo.current.p.y+=.001f;wo.previous=wo.current;wo.boundRadius=7.1f;
+        m.skin.resize(m.vertices.size());
+        if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
         InstallClods(scene);
         const auto ids=world.CreateBatch(objects);
+        world.CreateBatch(std::vector<WorldObject>{wo});
         for(size_t i=0;i<ids.size();++i)pages_.emplace(keys[i],Page{ids[i],objects[i],Snapshot(keys[i]),CoverSnapshot(keys[i])});
         InstallSigns(scene,world);
         char line[220];std::snprintf(line,sizeof(line),
-            "capacites_mud size_m=10x100 cover=GGMFFMBBGG origin=%.3f,%.3f,%.3f pages=%u matter_columns=%zu\r\n",
+            "capacites_mud size_m=10x160 sections=16 origin=%.3f,%.3f,%.3f pages=%u matter_columns=%zu\r\n",
             x_,y_,z_,GeometryPages,patch_.Edits().size());DiagnosticLine(line);
     }
 
@@ -463,7 +507,8 @@ public:
             for(const auto& p:pending_){
                 const auto& page=pages_.at(p.key);
                 auto o=page.object;
-                if(!IsFlat(o.mesh))retired.push_back(o.mesh);
+                if(!IsFlat(o.mesh)&&!initialMeshes_.contains(o.mesh))retired.push_back(o.mesh);
+                o.current.p.y=o.previous.p.y=y_;
                 o.mesh=p.mesh;o.boundRadius=p.radius;o.material=stripMaterial_;
                 changes.push_back({page.route,o});
             }
