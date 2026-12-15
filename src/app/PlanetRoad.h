@@ -1,6 +1,7 @@
 #pragma once
 #include "../core/PlanetSurface.h"
 #include "VehicleStreetContact.h"
+#include "OceanGeography.h"
 
 namespace OASIS::VehicleLab {
 // Transport the native tyre model's two metre axes over the same surface
@@ -13,6 +14,7 @@ struct PlanetRoad {
     PlanetSurface surface;
     WorldPoint origin{},right{1,0,0},up{0,1,0},forward{0,0,1};
     VehicleStreetContact support{};
+    double waterDepth{};
     static double Dot3(WorldPoint a,WorldPoint b){return a.x*b.x+a.y*b.y+a.z*b.z;}
     void Locate(WorldPoint p){
         origin=p;
@@ -28,6 +30,7 @@ struct PlanetRoad {
     }
     void Sample(double yaw,VehicleStreetContact::WheelFootprint wheels,const void* context,
                 std::optional<float>(*ground)(const void*,XMFLOAT3)){
+        waterDepth=0.;
         const auto height=[&](float x,float z){
             const auto p=origin+right*double(x)+forward*double(z);
             const auto delta=p-surface.body.center;
@@ -35,9 +38,12 @@ struct PlanetRoad {
                 if(auto y=ground(context,{float(p.x),float(p.y),float(p.z)}))
                     return float((double(*y)-p.y)/up.y);
             }
-            const auto contact=surface.RadialContact(p);
+            float shore{};
+            const auto contact=surface.RadialContact(p,OceanGeography::Coast,&shore);
             if(!contact)throw std::runtime_error("Planetary wheel outside surface triangles");
-            return float(Dot3(*contact-p,up));
+            const double depth=OceanGeography::Depth(shore);
+            waterDepth=std::max(waterDepth,depth);
+            return float(Dot3(*contact-surface.body.Up(*contact)*depth-p,up));
         };
         support=VehicleStreetContact::Sample(0,0,0,yaw,wheels,&height,
             [](const void* ptr,XMFLOAT3 p)->std::optional<float>{

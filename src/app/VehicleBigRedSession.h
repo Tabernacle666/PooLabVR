@@ -288,7 +288,7 @@ class BigRedSession final : private ATC::RigSink {
             if(demo_)command_=AtcDemo(Elapsed());
             const auto previousX=vehicle_.x,previousZ=vehicle_.z;
             const double edge=road_?std::numeric_limits<double>::infinity():terrain_.w-1.5;
-            radians+=vehicle_.Step(command_,terrain_.x-edge,terrain_.x+edge,terrain_.y-edge,terrain_.y+edge);
+            radians+=vehicle_.Step(command_,terrain_.x-edge,terrain_.x+edge,terrain_.y-edge,terrain_.y+edge,road_?road_->waterDepth:0.);
             if(road_)road_->Move(vehicle_.x-previousX,vehicle_.z-previousZ);
             ++ticks_;
         }

@@ -1,6 +1,7 @@
 #pragma once
 #include "BuildingSession.h"
 #include "PermanentTerrain.h"
+#include "OceanGeography.h"
 #include "OasisMetric.h"
 #include "LaserSweep.h"
 #include "Graphics.h"
@@ -558,7 +559,8 @@ public:
         const auto proposed=head+toWorld(TransformDirection(lever,turn));
         const PlanetSurface surface{Territory().Body(),TerritorialCatalog::Side*.5};
         if(!gravity)surfaceWalk_={};
-        const auto corrected=gravity?surfaceWalk_.Move(surface,proposed,elapsed,PedestrianEyeHeight):proposed;
+        const auto corrected=gravity?surfaceWalk_.Move(surface,proposed,elapsed,PedestrianEyeHeight,
+            OceanGeography::Coast,OceanGeography::Depth):proposed;
         outerReference_=corrected;
         vrBodyReference_=toFloat(corrected);
         walking_=nullptr;
@@ -568,9 +570,11 @@ public:
         const WorldPoint p{head.x,head.y,head.z};
         if(OnOuterSurface(p)){
             const auto& body=Territory().Body();
-            const auto floor=PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p);
+            float shore{};
+            const auto floor=PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p,OceanGeography::Coast,&shore);
             if(!floor)return {};
-            const auto eye=*floor+body.Up(p)*PedestrianEyeHeight;
+            const auto immersion=SurfaceWalk::Immersion(OceanGeography::Depth(shore),PedestrianEyeHeight);
+            const auto eye=*floor+body.Up(p)*(PedestrianEyeHeight-immersion);
             outerReference_=eye;surfaceWalk_={0.,true};walking_=nullptr;
             vrBodyReference_=XMFLOAT3{float(eye.x),float(eye.y),float(eye.z)};
             return vrBodyReference_;

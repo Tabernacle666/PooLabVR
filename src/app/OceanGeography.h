@@ -1,12 +1,14 @@
 #pragma once
 #include "../core/WorldCoordinates.h"
 #include "BotanicalVariation.h"
+#include "../core/OceanDepth.h"
 
 namespace OASIS {
 // MOTEUR's geographic test profile. The same signed coastal field feeds the
 // native soil vertices and botanical roots, independently of the current eye,
 // chart, residency or LOD. Positive values are on the water side.
 struct OceanGeography {
+    static float Depth(float coast){return OceanDepth(coast);}
     static float Coast(WorldPoint relative){
         using BotanicalVariation::Field;
         constexpr unsigned seed=666;

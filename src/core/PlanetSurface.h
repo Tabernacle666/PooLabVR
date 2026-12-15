@@ -52,7 +52,8 @@ struct PlanetSurface {
         }
         return result;
     }
-    std::optional<WorldPoint> RadialContact(WorldPoint p)const{
+    using CoastField=float(*)(WorldPoint);
+    std::optional<WorldPoint> RadialContact(WorldPoint p,CoastField coast=nullptr,float* shore=nullptr)const{
         const auto u=body.Up(p),q=body.center+u*Planet::Radius;
         const auto key=GpuTileKey::At(q-Origin(),Step);
         const auto dot=[](WorldPoint a,WorldPoint b){return a.x*b.x+a.y*b.y+a.z*b.z;};
@@ -68,6 +69,9 @@ struct PlanetSurface {
             const double s=dot(v,h)/det,t=dot(u,w)/det;
             if(s< -1e-9||t< -1e-9||s+t>1.+1e-9)return;
             result=q+u*(dot(f,w)/det);
+            // Interpolate the exact three UV1 samples used by the fine mesh.
+            if(coast&&shore)*shore=float((1.-s-t)*coast(a-body.center)+
+                s*coast(b-body.center)+t*coast(c-body.center));
         };
         // The chord lies inward of q, sometimes across a cell boundary.
         for(int x:{0,-1,1})for(int y:{0,-1,1})for(int z:{0,-1,1}){
@@ -278,12 +282,20 @@ private:
 struct SurfaceWalk {
     double fallSpeed{};
     bool grounded{};
-    WorldPoint Move(const PlanetSurface& surface,WorldPoint proposed,double dt,double eyeHeight){
+    using DepthField=float(*)(float);
+    static double Immersion(double depth,double eyeHeight){
+        // Feet follow the bed until buoyancy supports a head above water.
+        return std::min(depth,std::max(0.,eyeHeight-.20));
+    }
+    WorldPoint Move(const PlanetSurface& surface,WorldPoint proposed,double dt,double eyeHeight,
+                    PlanetSurface::CoastField coast=nullptr,DepthField depth=nullptr){
         const auto& body=surface.body;
         const auto u=body.Up(proposed);
         fallSpeed=std::min(12.,fallSpeed+9.81*std::clamp(dt,0.,.08));
         const double fall=fallSpeed*std::clamp(dt,0.,.08);
-        if(auto point=surface.RadialContact(proposed)){
+        float shore{};
+        if(auto point=surface.RadialContact(proposed,coast,&shore)){
+            if(depth)eyeHeight-=Immersion(depth(shore),eyeHeight);
             const double gap=(proposed-body.center).Length()-(*point-body.center).Length()-eyeHeight;
             if(gap>=-.23&&gap<=std::max(fall,grounded?.19:.012)){
                 grounded=true;fallSpeed=0;

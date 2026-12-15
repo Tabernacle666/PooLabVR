@@ -1,4 +1,5 @@
 #include "common.hlsli"
+#include "../src/core/OceanDepth.h"
 #include "camera_visibility.hlsli"
 #include "cut_ray.hlsli"
 #include "solar_visibility.hlsli"
@@ -1022,7 +1023,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         if(i.uv1.y>.5f){
             float coast=i.uv1.x;
             float wet=saturate(.5f+coast/max(fwidth(coast),.001f));
-            hydroSample=float2(wet,wet*lerp(.045f,1.f,smoothstep(22.f,100.f,coast)));
+            hydroSample=float2(wet,wet*(OceanDepth(coast)/12.f));
         }else hydroSample=SampleMaterial(s.emissive,s,3,i.uv,i.uv1).rg;
         // Continue through the original scanned-soil path on dry pixels.
         s.extra.w=14u;s.emissive=0xffffffffu;s.opticalPolicy.x=0.f;
