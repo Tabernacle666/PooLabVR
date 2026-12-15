@@ -17,7 +17,7 @@ inline void ReserveRuntimeMeshPages(SceneData& scene,uint32_t terrainPages=0){
     constexpr uint32_t sharedPages=64;
     auto& m=scene.meshes;
     for(uint32_t i=0;i<sharedPages+terrainPages;++i){
-        const uint32_t capacity=i<sharedPages?4096u:3200u;
+        const uint32_t capacity=i<sharedPages?4096u:800u;
         MeshRange r{};r.firstVertex=uint32_t(m.vertices.size());
         r.firstIndex=uint32_t(m.indices.size());r.firstMeshlet=uint32_t(m.meshlets.size());
         scene.runtimeMeshPages.push_back({uint32_t(m.ranges.size()),uint32_t(m.remap.size()),

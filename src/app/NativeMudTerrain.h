@@ -18,11 +18,13 @@ void DiagnosticLine(const char*) noexcept;
 // height snapshot changes with the route, not before its mesh is ready.
 class NativeMudTerrain {
     using Key=Matter::SoilCellKey;
-    static constexpr int Cells=40, CorePages=25, Halo=1;
+    static constexpr int Cells=20, ShortPages=5, LongPages=50, Halo=2;
     static constexpr double Cell=.1, PageM=Cells*Cell;
     static constexpr int Grid=Cells+1;
-    static constexpr Matter::SoilMaterial Recipe{6000.,800.,.40,.12,450000.,90000.,1.,120000.,.13};
-    Matter::SoilPatch patch_{Cell,CorePages*Cells,2.};
+    // Illustrative wet organic soil; physical calibration remains open.
+    static constexpr Matter::SoilMaterial Recipe{1500.,800.,.55,.48,450000.,90000.,1.,120000.,.13,20000.,1600.,.55,.12};
+    int xPages_,zPages_;
+    Matter::SoilPatch patch_;
     Matter::SoilSurface surface_{patch_,Cells};
     Matter::SoilMobility mobility_{patch_,Recipe};
     float x_,z_,y_;
@@ -101,7 +103,7 @@ class NativeMudTerrain {
         for(size_t i=0;i<ids.size();++i)clodRoutes_.emplace(addedKeys[i],ClodRoute{ids[i],added[i]});
     }
 
-    static bool Core(Key k){return k.x>=0&&k.y>=0&&k.x<CorePages&&k.y<CorePages;}
+    bool Core(Key k)const{return k.x>=0&&k.y>=0&&k.x<xPages_&&k.y<zPages_;}
     static size_t Index(int x,int z){return size_t(z)*Grid+size_t(x);}
     Key PageAt(double x,double z)const{
         return {int64_t(std::floor((x-x_)/PageM)),int64_t(std::floor((z-z_)/PageM))};
@@ -150,15 +152,17 @@ class NativeMudTerrain {
 public:
     // Explicit test coverage plus one ordinary-ground page around its edges.
     // This is not the size of the material map, which has no such boundary.
-    static constexpr uint32_t GeometryPages=(CorePages+2*Halo)*(CorePages+2*Halo);
-    NativeMudTerrain(float centerX,float centerZ,float datum)
-        :x_(centerX-float(CorePages*PageM*.5)),z_(centerZ-float(CorePages*PageM*.5)),y_(datum),
+    static constexpr uint32_t GeometryPages=(ShortPages+2*Halo)*(LongPages+2*Halo);
+    NativeMudTerrain(float centerX,float centerZ,float datum,bool longX)
+        :xPages_(longX?LongPages:ShortPages),zPages_(longX?ShortPages:LongPages),
+         patch_(Cell,xPages_*Cells,2.,zPages_*Cells),
+         x_(centerX-float(xPages_*PageM*.5)),z_(centerZ-float(zPages_*PageM*.5)),y_(datum),
          drive_(patch_,Recipe,x_,z_){drive_.BindMobility(mobility_);}
     NativeMudTerrain(const NativeMudTerrain&)=delete;
     NativeMudTerrain& operator=(const NativeMudTerrain&)=delete;
     BuildingFootprint Bounds()const{
         return {{x_-float(Halo*PageM),y_,z_-float(Halo*PageM)},
-                float((CorePages+2*Halo)*PageM),float((CorePages+2*Halo)*PageM),0.f};
+                float((xPages_+2*Halo)*PageM),float((zPages_+2*Halo)*PageM),0.f};
     }
     bool Intersects(XMFLOAT3 p,float radius)const noexcept{
         const auto b=Bounds();
@@ -195,7 +199,7 @@ public:
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
         std::vector<WorldObject> objects;objects.reserve(GeometryPages);
         std::vector<Key> keys;keys.reserve(GeometryPages);
-        for(int z=-Halo;z<CorePages+Halo;++z)for(int x=-Halo;x<CorePages+Halo;++x){
+        for(int z=-Halo;z<zPages_+Halo;++z)for(int x=-Halo;x<xPages_+Halo;++x){
             const Key key{x,z};
             WorldObject o{};o.mesh=flatMesh_;o.material=Core(key)?mudMaterial_:firmMaterial;
             o.current.p={x_+float(x*PageM),y_,z_+float(z*PageM)};o.previous=o.current;
@@ -206,7 +210,7 @@ public:
         const auto ids=world.CreateBatch(objects);
         for(size_t i=0;i<ids.size();++i)pages_.emplace(keys[i],Page{ids[i],objects[i],{}});
         char line[220];std::snprintf(line,sizeof(line),
-            "capacites_mud size_m=100 origin=%.3f,%.3f,%.3f pages=%u matter_columns=%zu\r\n",
+            "capacites_mud size_m=10x100 origin=%.3f,%.3f,%.3f pages=%u matter_columns=%zu\r\n",
             x_,y_,z_,GeometryPages,patch_.Edits().size());DiagnosticLine(line);
     }
 

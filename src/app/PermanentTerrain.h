@@ -124,9 +124,9 @@ public:
         ready_=true;
     }
     const TerritorialCatalog& Catalogue()const noexcept{return catalogue_;}
-    void PrepareMud(XMFLOAT3 center){
+    void PrepareMud(XMFLOAT3 center,bool longX){
         // The experiment is an explicit site, separate from building footprints.
-        auto candidate=std::make_unique<NativeMudTerrain>(center.x,center.z,y_);
+        auto candidate=std::make_unique<NativeMudTerrain>(center.x,center.z,y_,longX);
         const auto b=candidate->Bounds();
         if(b.origin.x<cx_-Half||b.origin.z<cz_-Half||
            b.origin.x+b.width>cx_+Half||b.origin.z+b.depth>cz_+Half)
