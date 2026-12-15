@@ -2369,14 +2369,16 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(!building->MudExperiment())InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
         mappings.SetVehicles(&*vehicles);
         orbit.BindBigRed(vehicles->BigRedSettings());
-        orbit.BindBike(vehicles->BikeSettings());
+        if(!building->MudExperiment())orbit.BindBike(vehicles->BikeSettings());
         contributions=vehicles->Bind(contributions);
     }
     std::optional<BetaMugGun> mugGun;
     std::optional<BetaResidentLamp> streetLamp;
     if(betaMode&&!mg2Review){
-        streetLamp.emplace(scene,world,*building);
-        contributions=streetLamp->Bind(contributions);
+        if(!building->MudExperiment()){
+            streetLamp.emplace(scene,world,*building);
+            contributions=streetLamp->Bind(contributions);
+        }
         mugGun.emplace(scene,world,building->MudExperiment()?NativeMudTerrain::GeometryPages:0u);
     }
     const bool fixedDiagnosticFraming=automated&&logo;
@@ -2887,7 +2889,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             auto& selected=building->Select(local.head.p);
             orbit.SetBuilding(&selected);
             if(buildingTour&&!exitInitiated)buildingTour->Before(graphics,building->Pilot(),local.head.p);
-            if(!mg2Review&&local.insideSphere==0u)orbit.BuildingContext(local);
+            if(!mg2Review&&!building->MudExperiment()&&local.insideSphere==0u)orbit.BuildingContext(local);
             else orbit.ClearBuildingContext();
             if(started)mg2CampusMs=dlssTrace.Elapsed(started);
         }
@@ -3713,7 +3715,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         std::optional<TerrBenchFlora> terrFlora;
         if(building){
             world=WorldRegistry{};
-            if(mg2Catalog){
+            if(mg2Catalog&&!building->MudExperiment()){
                 if(campusKeyDesktop!=desktop){
                     campusKey=CampusBake::Key(pack,local.parent_path(),desktop,replacesLowVegetation,betaMode||LaunchSessionMode()==SessionMode::Target,betaMode);
                     campusKeyDesktop=desktop;
@@ -3769,8 +3771,9 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 try{mg2Catalog->InstallOfficePc(*campusScene,*worktop,std::filesystem::path(AssetPath(L"office1994")));}
                 catch(const std::exception& e){const auto line=std::string("PC01 asset error: ")+e.what()+"\r\n";DiagnosticLine(line.c_str());}
             }
-            building->Install(*campusScene,world,mg2Review?nullptr:(worktop?&*worktop:nullptr),pbr?&*pbr:nullptr,mg2Review);
-            if(betaMode&&!mg2Review)building->InstallGhostAssets(*campusScene);
+            if(building->MudExperiment())building->InstallForestReception(*campusScene,world);
+            else building->Install(*campusScene,world,mg2Review?nullptr:(worktop?&*worktop:nullptr),pbr?&*pbr:nullptr,mg2Review);
+            if(betaMode&&!mg2Review&&!building->MudExperiment())building->InstallGhostAssets(*campusScene);
             if(mg2Catalog&&LaunchSessionMode()==SessionMode::Chokepoint)
                 for(const auto& letter:building->Letters())letter->WriteLeanInventory(*mg2Catalog);
             MarkDiagnosticStartupProgress();

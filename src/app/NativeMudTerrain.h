@@ -38,8 +38,8 @@ class NativeMudTerrain {
     uint32_t forgivingClodMaterial_{Invalid};
     uint32_t mudMaterial_{Invalid},stripMaterial_{Invalid},firmMaterial_{Invalid},clodMesh_{Invalid};
     std::array<uint32_t,2> organicClodMaterials_{Invalid,Invalid};
-    struct ClodRoute {uint64_t route;WorldObject object;};
-    std::map<uint64_t,ClodRoute> clodRoutes_;
+    // Frame-local instance stream. A flying clod is not a territorial tile.
+    std::vector<RenderObject> clodVisuals_;
     struct Page {
         uint64_t route{};
         WorldObject object{};
@@ -86,17 +86,17 @@ class NativeMudTerrain {
         m.deformations.emplace_back();m.motions.emplace_back();m.skin.resize(m.vertices.size());
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
     }
-    void PublishClods(WorldRegistry& world){
-        std::set<uint64_t> alive;
-        std::vector<WorldRegistry::Change> changes;
-        std::vector<uint64_t> removed,addedKeys;
-        std::vector<WorldObject> added;
+    void PublishClods(){
+        clodVisuals_.clear();
+        clodVisuals_.reserve(mobility_.Parcels().size());
         for(const auto& p:mobility_.Parcels()){
-            alive.insert(p.id);
-            WorldObject o{};o.mesh=clodMesh_;o.material=p.history.forgivingMudFraction>=.5?forgivingClodMaterial_:mudMaterial_;o.boundRadius=1.f;
-            // Moving clods belong to the existing dynamic shadow/ray path.
-            // Do not invalidate static shadow/probe caches on every motion.
-            o.flags=DynamicObject;o.tileLayer=74;
+            RenderObject o{};o.mesh=clodMesh_;o.material=p.history.forgivingMudFraction>=.5?forgivingClodMaterial_:mudMaterial_;o.boundRadius=1.f;
+            // The same mesh is instanced through the transient contribution
+            // path, as are vehicle parts. Keep large cohesive clods ray-visible;
+            // granular spray is raster geometry, not PTLAS topology.
+            o.flags=DynamicObject|NoCollision;
+            if(Matter::GranularParcel(p.history))o.flags|=NoRayTracing;
+            o.id=0x68000000u|uint32_t(p.id&0x07ffffffu);
             if(p.history.grassFraction+p.history.mossFraction>.5)
                 o.material=organicClodMaterials_[p.history.mossFraction>p.history.grassFraction?1:0];
             if(p.history.sandFraction>.5)o.material=extraClodMaterials_[0];
@@ -107,20 +107,8 @@ class NativeMudTerrain {
             // The visual radius follows the parcel volume.
             const float radius=float(p.Radius());
             o.scale={radius,radius,radius};o.previous=o.current;
-            const auto it=clodRoutes_.find(p.id);
-            if(it==clodRoutes_.end()){added.push_back(o);addedKeys.push_back(p.id);}
-            else{
-                o.previous=it->second.object.current;
-                changes.push_back({it->second.route,o});it->second.object=o;
-            }
+            clodVisuals_.push_back(o);
         }
-        for(auto it=clodRoutes_.begin();it!=clodRoutes_.end();){
-            if(!alive.contains(it->first)){removed.push_back(it->second.route);it=clodRoutes_.erase(it);}
-            else ++it;
-        }
-        if(changes.empty()&&removed.empty()&&added.empty())return;
-        const auto ids=world.ApplyBatch(changes,removed,added,{},{},true);
-        for(size_t i=0;i<ids.size();++i)clodRoutes_.emplace(addedKeys[i],ClodRoute{ids[i],added[i]});
     }
 
     // Static native geometry: readable in the headset, no live text draw pass.
@@ -402,6 +390,10 @@ public:
     }
     XMFLOAT3 ParkingSite(bool bike)const noexcept{return TrackPoint(-2.2f,bike?2.2f:-2.2f);}
     VehicleLab::AtcSoilDrive& Drive(){return drive_;}
+    void AppendClods(RenderScene& render)const{
+        render.objects.insert(render.objects.end(),clodVisuals_.begin(),clodVisuals_.end());
+        render.count=uint32_t(render.objects.size());
+    }
 
     void Install(SceneData& scene,WorldRegistry& world,uint32_t firmMaterial){
         if(!pages_.empty())Fail("CAPACITES mud installed twice");
@@ -485,7 +477,7 @@ public:
         const auto t0=GetTickCount64();
         mobility_.Step(dt);
         const auto t1=GetTickCount64();
-        PublishClods(world);
+        PublishClods();
         const auto t2=GetTickCount64();
         const auto reportSlow=[&]{
             const auto t3=GetTickCount64();

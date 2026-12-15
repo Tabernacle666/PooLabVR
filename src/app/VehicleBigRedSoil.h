@@ -42,6 +42,7 @@ class AtcSoilDrive {
     double(*groundHeight_)(const void*,double,double,double){};
     static double Background(const void* context,Matter::Tangent2 p){
         const auto& d=*static_cast<const AtcSoilDrive*>(context);
+        if(d.patch_.FlatReceptionBase(d.patch_.Key(p)))return 0.;
         return d.groundHeight_?d.groundHeight_(d.groundContext_,d.originX_+p.x,d.originZ_+p.y,d.datum_)-d.datum_:0.;
     }
     std::array<Matter::SoilWheelState,3> wheel_{};
@@ -77,6 +78,7 @@ class AtcSoilDrive {
         const double target=compression+damping/stiffness*rate;
         if(compression<=0.||target<=0.)return 0.;
         const auto soil=patch_.Read(key);
+        if(Matter::SoilPatch::PackedGravel(soil))return stiffness*target;
         const bool root=patch_.RootSupports(soil);
         const auto material=patch_.BearingMaterial(soil,material_);
         const double indent=root?soil.coverCompressionM:soil.bearingSetM;
@@ -199,7 +201,7 @@ public:
                 const auto key=patch_.Key({hub.x+std::cos(f.heading)*supports[i].contactForeM,
                     hub.y+std::sin(f.heading)*supports[i].contactForeM});const auto c=patch_.Read(key);
                 const auto b=Matter::SolveSoilBearing(patch_.BearingMaterial(c,material_),Matter::SoilPatch::ActiveHistory(c),f.normal,s.wheelRadiusM,f.width,f.length);
-                rest[i]=supports[i].heightM-(c.thicknessM>0.?std::max(0.,std::min(Matter::SoilPatch::ActiveDepth(c),b.sinkageM)-(patch_.RootSupports(c)?c.coverCompressionM:c.bearingSetM)):0.);
+                rest[i]=supports[i].heightM-(c.thicknessM>0.&&!Matter::SoilPatch::PackedGravel(c)?std::max(0.,std::min(Matter::SoilPatch::ActiveDepth(c),b.sinkageM)-(patch_.RootSupports(c)?c.coverCompressionM:c.bearingSetM)):0.);
             }
             const double rear=(rest[1]+rest[2])*.5;
             heave_=std::lerp(rear,rest[0],s.frontLoadFraction);
@@ -241,7 +243,9 @@ public:
             const double normalLoad=load*normalNorm;
             const double omega=i==0?m.frontOmega:m.rearOmega;
             const double peripheral=omega*s.wheelRadiusM;
-            const auto bearing=Matter::SolveSoilBearing(patch_.BearingMaterial(soil,material_),Matter::SoilPatch::ActiveHistory(soil),normalLoad,s.wheelRadiusM,f.width,f.length);
+            const bool firmBase=soil.thicknessM<=0.||Matter::SoilPatch::PackedGravel(soil);
+            const auto bearing=firmBase?Matter::SoilBearing{}:Matter::SolveSoilBearing(
+                patch_.BearingMaterial(soil,material_),Matter::SoilPatch::ActiveHistory(soil),normalLoad,s.wheelRadiusM,f.width,f.length);
             const double contactLength=bearing.contactLengthM>0.?bearing.contactLengthM:f.length;
             const Matter::TreadFrame tread{treadId_[i],hub,{wx,wz},
                 heave_+fore*pitch_+side*roll_+s.wheelRadiusM,wy,

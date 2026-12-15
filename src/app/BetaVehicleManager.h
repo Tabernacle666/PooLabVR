@@ -194,6 +194,7 @@ class BetaVehicleManager {
     std::vector<float> weights_;
     Slot* rider_{};
     RenderContributions base_{};
+    NativeMudTerrain* mud_{};
     XMFLOAT4X4 boardFrom_{};
     bool releaseBeforeBoard_{},bHeld_{};
     static XMFLOAT3 Spawn(const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player){
@@ -227,9 +228,9 @@ class BetaVehicleManager {
     }
 public:
     BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player,XMFLOAT3 ship,bool night=false)
-        :bigRedSpawn_(Spawn(building,flora,player)){
+        :bigRedSpawn_(Spawn(building,flora,player)),mud_(building.MudExperiment()){
         slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
-        slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,BikeSpawn(building,flora,ship),L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
+        if(!mud_)slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,BikeSpawn(building,flora,ship),L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
         poses_=scene.nodes;weights_=scene.weights;
         for(const auto& slot:slots_)slot->Publish(poses_);
         scene.liveNodePoses=&poses_;scene.liveMorphWeights=&weights_;
@@ -304,6 +305,7 @@ public:
             auto& self=*static_cast<BetaVehicleManager*>(p);
             if(self.base_.appendContext)self.base_.appendContext(self.base_.context,render,frame,time);
             for(const auto& slot:self.slots_)slot->Append(render);
+            if(self.mud_)self.mud_->AppendClods(render);
         };
         base.lightContext=[](void* p,SceneLight& light,double time){
             auto& self=*static_cast<BetaVehicleManager*>(p);

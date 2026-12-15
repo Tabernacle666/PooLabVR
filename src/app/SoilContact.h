@@ -57,7 +57,7 @@ inline SoilHistory MixSoilHistory(SoilHistory a,double va,SoilHistory b,double v
 // The caller must reset it when the element leaves the contact patch.
 struct SoilContactState {
     Tangent2 elasticM{};
-    double lugElasticM{}; // signed longitudinal deflection of engaged tread face
+    double lugElasticM{},gravelWorkJ{}; // signed longitudinal deflection of engaged tread face
 };
 struct SoilBearing {
     double contactLengthM{},pressurePa{},sinkageM{};

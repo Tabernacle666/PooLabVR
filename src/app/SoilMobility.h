@@ -4,6 +4,9 @@
 #include <numbers>
 
 namespace OASIS::Matter {
+inline bool GranularParcel(const SoilHistory& h){
+    return h.sandFraction+h.gravelFraction>=.5;
+}
 struct MudParcel {
     std::uint64_t id{};
     Tangent2 p{}, velocity{};
@@ -111,6 +114,7 @@ public:
     // Capture only matter already mobilized by contact shear. Each pocket
     // has a geometric capacity; excess shear is transported along the soil.
     void CaptureTread(const std::vector<SoilTransfer>& moves,const TreadFrame& f){
+        if(moves.empty())return;
         if(!f.wheel||f.depth<=0.||f.pitch<=0.||f.radius<=0.){Push(moves);return;}
         const double angle=std::asin(std::clamp(-f.contactFore/f.radius,-1.,1.));
         const int count=f.Pockets();
@@ -168,6 +172,20 @@ public:
         }
     }
     size_t ActiveCells()const{return active_.size();}
+    // One actual gravel grain, removed from the exposed surface inventory.
+    // Velocity is supplied by the moving tread; dry grains do not adhere.
+    bool EjectGravelGrain(SoilCellKey key,Tangent2 velocity,double vertical){
+        constexpr double r=SoilPatch::GravelGrainRadiusM;
+        constexpr double volume=4.*std::numbers::pi*r*r*r/3.;
+        const double area=patch_.CellSize()*patch_.CellSize();
+        if(patch_.GravelExposedDepth(key)<volume/area)return false;
+        const auto lifted=patch_.Extract(key,volume/area);
+        if(lifted.thicknessM<=0.)return false;
+        const double cell=patch_.CellSize();
+        const Tangent2 pos{(double(key.x)+.5)*cell,(double(key.y)+.5)*cell};
+        MudParcel parcel{nextId_++,pos,velocity,surface_.Height(pos)+r,vertical,lifted.thicknessM*area,lifted.history};
+        parcels_.push_back(parcel);Activate(key);return true;
+    }
     // One parcel aggregates the ejected material of one footprint substep.
     // Split swept material by dynamic pressure versus local shear resistance.
     // Remaining material is pushed along the ground, not duplicated as spray.
@@ -238,7 +256,11 @@ public:
                 // an embedded clod back and forth between two constraints.
                 if(ground==0.){DepositParcel(p);landed=true;break;}
                 MudImpact hit;hit.fraction=std::min(1.,ground);
-                const bool collision=impactQuery_&&impactQuery_(impactContext_,start,end,radius,dt,elapsed/dt,(elapsed+step)/dt,hit);
+                // Sand packets and individual stones are not cohesive
+                // solids: use the ballistic surface solver, never the costly
+                // animated triangle BVHs or recursive clod fracture.
+                const bool collision=!GranularParcel(p.history)&&impactQuery_&&
+                    impactQuery_(impactContext_,start,end,radius,dt,elapsed/dt,(elapsed+step)/dt,hit);
                 if(collision){
                     const double t=step*hit.fraction;
                     const auto at=start+(end-start)*hit.fraction;
@@ -319,11 +341,13 @@ public:
             // An attached root mat is not loose earth. Only the deposits
             // above it can slump until the contact law fractures the roots.
             const double movable=SoilPatch::Movable(source);
-            if(movable<=0.)continue;
+            if(movable<=0.||SoilPatch::PackedGravel(source))continue;
             const auto& history=SoilPatch::ActiveHistory(source);
             const auto material=MaterialForHistory(material_,history);
             const double a=std::exp(-history.plasticTravelM/material.remouldingLengthM);
             const double c=std::lerp(material.residualCohesionPa,material.peakCohesionPa,a);
+            const double baseSource=surface_.BackgroundHeight({(double(k.x)+.5)*cell,(double(k.y)+.5)*cell});
+            const double sourceHeight=patch_.SurfaceDelta(k)+baseSource;
             const double friction=std::lerp(material.residualFrictionTan,material.peakFrictionTan,a)*
                 (1.-history.excessPressureRatio);
             for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){
@@ -331,8 +355,8 @@ public:
                 const SoilCellKey n{k.x+x,k.y+y};
                 const double distance=cell*std::hypot(double(x),double(y));
                 const double yieldHead=friction*distance+c/(density_*gravity_);
-                const auto base=[&](SoilCellKey key){return surface_.BackgroundHeight({(double(key.x)+.5)*cell,(double(key.y)+.5)*cell});};
-                const double excess=patch_.SurfaceDelta(k)+base(k)-patch_.SurfaceDelta(n)-base(n)-yieldHead;
+                const double baseNeighbour=surface_.BackgroundHeight({(double(n.x)+.5)*cell,(double(n.y)+.5)*cell});
+                const double excess=sourceHeight-patch_.SurfaceDelta(n)-baseNeighbour-yieldHead;
                 if(excess<=0.)continue;
                 const double fraction=-std::expm1(-dt*std::sqrt(gravity_*excess)/distance);
                 const double weight=(x==0||y==0)?4.:1.;

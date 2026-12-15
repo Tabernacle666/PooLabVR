@@ -84,6 +84,32 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
         auto& state=current[key];
         if(previous!=wheel.contacts.end())state=previous->second;
         const double load=pressure*area;
+        if(SoilPatch::PackedGravel(soil)){
+            // Packed aggregate is a load-bearing skeleton, not a soft mud
+            // footprint. Leave its load to the ordinary elastic tire path.
+            // An exposed grain may overturn when the tread does enough work
+            // against its local seating pressure.
+            if(mobility&&tread&&mobilizedDepthM>0.){
+                constexpr double r=SoilPatch::GravelGrainRadiusM;
+                const auto hash=std::uint64_t(key.x)*0x9e3779b97f4a7c15ull^
+                    std::uint64_t(key.y)*0xbf58476d1ce4e5b9ull;
+                const double flankAngle=2.*std::numbers::pi*double((hash^(hash>>32))&65535u)/65536.;
+                const Tangent2 flank{std::cos(flankAngle),std::sin(flankAngle)};
+                const double closing=std::max(0.,slip.x*flank.x+slip.y*flank.y);
+                const double grainArea=std::numbers::pi*r*r;
+                const double exposed=patch.GravelExposedDepth(key);
+                // Only the projecting flank receives shear work; seating
+                // resistance is pressure times the grain section times radius.
+                const double seating=pressure*grainArea*r;
+                state.gravelWorkJ+=Gravel.residualFrictionTan*pressure*grainArea*closing*dt;
+                if(exposed>0.&&closing>0.&&seating>0.&&state.gravelWorkJ>=seating){
+                    const double speed=std::hypot(slip.x,slip.y);
+                    if(mobility->EjectGravelGrain(key,{centerVelocityMps.x+slip.x,centerVelocityMps.y+slip.y},
+                        std::min(speed,closing)))state.gravelWorkJ-=seating;
+                }
+            }
+            continue;
+        }
         const auto response=patch.Contact(material,key,state,load,area,slip,dt);
         // Use the actual loaded bank, not an arbitrary forward impulse.
         // Projected lug area comes from pitch/depth already in the tire rig.
