@@ -1,6 +1,7 @@
 #pragma once
 #include "Assets.h"
 #include "TerritorialCatalog.h"
+#include "NativeMudTerrain.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -18,6 +19,7 @@ class PermanentTerrain {
     float cx_{},cz_{},y_{};
     std::vector<BuildingFootprint> sites_;
     bool ready_{};
+    std::unique_ptr<NativeMudTerrain> mud_;
     static XMFLOAT3 SiteLocal(const BuildingFootprint& site,float x,float z)noexcept{
         const float dx=x-site.origin.x,dz=z-site.origin.z;
         const float c=std::cos(site.yaw),s=std::sin(site.yaw);
@@ -121,8 +123,28 @@ public:
         ready_=true;
     }
     const TerritorialCatalog& Catalogue()const noexcept{return catalogue_;}
+    void PrepareMud(XMFLOAT3 center){
+        // The experiment is an explicit site, separate from building footprints.
+        auto candidate=std::make_unique<NativeMudTerrain>(center.x,center.z,y_);
+        const auto b=candidate->Bounds();
+        if(b.origin.x<cx_-Half||b.origin.z<cz_-Half||
+           b.origin.x+b.width>cx_+Half||b.origin.z+b.depth>cz_+Half)
+            Fail("CAPACITES mud site outside support");
+        for(const auto& site:sites_){
+            float lx=1.e20f,lz=1.e20f,rx=-1.e20f,rz=-1.e20f;
+            for(float x:{0.f,site.width})for(float z:{0.f,site.depth}){
+                const auto q=SiteWorld(site,x,z);
+                lx=std::min(lx,q.x);rx=std::max(rx,q.x);lz=std::min(lz,q.z);rz=std::max(rz,q.z);
+            }
+            if(lx<b.origin.x+b.width&&rx>b.origin.x&&lz<b.origin.z+b.depth&&rz>b.origin.z)
+                Fail("CAPACITES mud site overlaps architecture");
+        }
+        mud_=std::move(candidate);
+    }
+    NativeMudTerrain* Mud()const noexcept{return mud_.get();}
     bool AllowsTree(XMFLOAT3 p,float radius)const noexcept{
         if(!catalogue_.Contains(p.x,p.z))return false;
+        if(mud_&&mud_->Intersects(p,radius))return false;
         for(const auto& site:sites_){
             if(site.yaw==0.f){
                 const float x=std::clamp(p.x,site.origin.x,site.origin.x+site.width);
@@ -140,7 +162,7 @@ public:
         // Preserve the original TERR-01 collision predicate exactly.
         if(!ready_||!std::isfinite(p.x)||!std::isfinite(p.z)||
            std::abs(p.x-cx_)>Half||std::abs(p.z-cz_)>Half||InSite(p.x,p.z))return std::nullopt;
-        return y_;
+        return mud_?mud_->Height(p):y_;
     }
     double OpticalReach(XMFLOAT3 p)const noexcept{
         if(!ready_)return 0.;
@@ -164,11 +186,12 @@ public:
         auto& m=scene.meshes;MeshRange range{};
         range.firstVertex=uint32_t(m.vertices.size());range.firstIndex=uint32_t(m.indices.size());
         range.firstMeshlet=uint32_t(m.meshlets.size());
-        const bool oriented=std::any_of(sites_.begin(),sites_.end(),[](const auto& site){return site.yaw!=0.f;});
+        const bool oriented=mud_||std::any_of(sites_.begin(),sites_.end(),[](const auto& site){return site.yaw!=0.f;});
         if(oriented){
             std::vector<Polygon> pieces{{{cx_-Half,0,cz_-Half},{cx_-Half,0,cz_+Half},
                                          {cx_+Half,0,cz_+Half},{cx_+Half,0,cz_-Half}}};
             for(const auto& site:sites_)pieces=SubtractSite(std::move(pieces),site);
+            if(mud_)pieces=SubtractSite(std::move(pieces),mud_->Bounds());
             for(const auto& polygon:pieces){
                 const auto first=uint32_t(m.vertices.size());
                 for(const auto p:polygon)m.vertices.push_back(Vertex{{p.x-cx_,0.f,p.z-cz_},{0.f,1.f,0.f},{p.x*soilUv,p.z*soilUv}});
@@ -199,6 +222,7 @@ public:
         const auto id=TerritorialCatalog::Identity(TerritorialProducer::PermanentGround,{0,0});
         world.CreateBatch(std::span<const WorldObject>(&object,1),std::span<const uint64_t>(&id,1));
         if(world.RenderId(id)==Invalid)Fail("TERR-02 permanent support not published");
+        if(mud_)mud_->Install(scene,world,object.material);
         const auto domain=catalogue_.Domain();
         const auto first=catalogue_.Locate(domain.left,domain.front);
         const auto last=catalogue_.Locate(domain.right-.001,domain.back-.001);

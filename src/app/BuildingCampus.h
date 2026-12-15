@@ -143,6 +143,14 @@ public:
         SetGround(std::span<const TerrainTriangle>{});
     }
     const TerritorialCatalog& Territory()const noexcept{return terrain_.Catalogue();}
+    void PrepareMudExperiment(){
+        // Axis-aligned 100 m square in the outward direction of the master
+        // facade; its near edge leaves the normal Big Red parking available.
+        const auto outward=MasterSpawn().PlaceDirection({0.f,0.f,-1.f});
+        const float distance=30.f+54.f*(std::abs(outward.x)+std::abs(outward.z));
+        terrain_.PrepareMud(MasterFacadePoint(distance,false));
+    }
+    NativeMudTerrain* MudExperiment()const noexcept{return terrain_.Mud();}
     bool AllowsTree(XMFLOAT3 root,float radius)const noexcept{
         if(!terrain_.AllowsTree(root,radius))return false;
         if(fixedTerrainCenter_)for(const auto& site:masterClearances_){

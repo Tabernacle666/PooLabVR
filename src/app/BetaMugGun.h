@@ -10,13 +10,14 @@
 namespace OASIS {
 // Reserve disjoint native pages; empty ranges have no world routes and no
 // camera/meshlet bounds. Used only by BETA, after all static assets are loaded.
-inline void ReserveRuntimeMeshPages(SceneData& scene){
+inline void ReserveRuntimeMeshPages(SceneData& scene,uint32_t terrainPages=0){
     if(!scene.runtimeMeshPages.empty())return;
     // Shared by mugs and successive lamp fragments. Old pages are recycled
     // after route retirement and GPU fences; live geometry is never evicted.
-    constexpr uint32_t pageCount=64,capacity=4096;
+    constexpr uint32_t sharedPages=64;
     auto& m=scene.meshes;
-    for(uint32_t i=0;i<pageCount;++i){
+    for(uint32_t i=0;i<sharedPages+terrainPages;++i){
+        const uint32_t capacity=i<sharedPages?4096u:3200u;
         MeshRange r{};r.firstVertex=uint32_t(m.vertices.size());
         r.firstIndex=uint32_t(m.indices.size());r.firstMeshlet=uint32_t(m.meshlets.size());
         scene.runtimeMeshPages.push_back({uint32_t(m.ranges.size()),uint32_t(m.remap.size()),
@@ -142,8 +143,8 @@ class BetaMugGun {
         bodies_.Launch(*mesh_,material_,p,Scale(direction,ImpulseNs),MassKg,Radius,{3.f,1.f,0.f});
     }
 public:
-    BetaMugGun(SceneData& scene,WorldRegistry& world):bodies_(world){
-        ReserveRuntimeMeshPages(scene);
+    BetaMugGun(SceneData& scene,WorldRegistry& world,uint32_t terrainPages=0):bodies_(world){
+        ReserveRuntimeMeshPages(scene,terrainPages);
         AssetMaterial ceramic{};ceramic.colorRoughness={.90f,.88f,.80f,.28f};
         ceramic.opticalPolicy={1.f,.04f,.08f,0.f};
         material_=uint32_t(scene.materials.size());scene.materials.push_back(ceramic);

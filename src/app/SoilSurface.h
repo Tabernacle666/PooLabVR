@@ -28,6 +28,7 @@ public:
     // A page size is a publication choice, not a material resolution or extent.
     SoilSurface(const SoilPatch& patch,std::int64_t cellsPerSide)
         :patch_(patch),side_(cellsPerSide) {}
+    double GridHeight(SoilCellKey vertex) const { return VertexHeight(vertex); }
     double Height(Tangent2 p) const {
         const auto k=patch_.Key(p);
         const double cell=patch_.CellSize();

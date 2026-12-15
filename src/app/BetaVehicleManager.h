@@ -84,6 +84,9 @@ class BetaVehicleManager {
               [](const void* p,XMFLOAT3 pos){return static_cast<const BuildingCampus*>(p)->GroundHeight(pos);}),
               identity_(identity){
             if constexpr(requires{session_.BindTuning(tuning);})session_.BindTuning(tuning);
+            if constexpr(requires{session_.BindSoil(std::declval<VehicleLab::AtcSoilDrive&>());}){
+                if(auto* mud=building.MudExperiment())session_.BindSoil(mud->Drive());
+            }
             session_.Relocate(site.x,site.z);session_.Start();
             if constexpr(requires{session_.EnableNightTestLighting();})if(night)session_.EnableNightTestLighting();
             world_.resize(source_.nodes.size());

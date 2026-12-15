@@ -2375,7 +2375,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(betaMode&&!mg2Review){
         streetLamp.emplace(scene,world,*building);
         contributions=streetLamp->Bind(contributions);
-        mugGun.emplace(scene,world);
+        mugGun.emplace(scene,world,building->MudExperiment()?NativeMudTerrain::GeometryPages:0u);
     }
     const bool fixedDiagnosticFraming=automated&&logo;
     if(building&&!navigation.valid&&!scene.solarSystem)mappings.SetInitialPose(building->Pilot().Spawn());
@@ -3196,6 +3196,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(building->TickGhosts(world,frame.input.head.p,humans,night,profileFolder/"ghost-clock.txt",worldPauseOffset))graphics.SetBuildingRevision(building->Revision(),building->Lights());
         }
         if(betaMode)lastWorldInput=frame.input;
+        if(building&&!exitInitiated)if(auto* mud=building->MudExperiment())mud->Tick(graphics,world);
         // Read the key even outside the vehicle so stale presses cannot
         // toggle the camera on the next boarding. The raw-input sink works
         // while the headset owns focus; poll when registration failed.
@@ -3639,6 +3640,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             }
         }
         building->SetPermanentTerrain(scene,sites);
+        if(betaMode&&!mg2Review)building->PrepareMudExperiment();
         DiagnosticLine("terr01_source=ready legacy_forest=0 river=0\r\n");
     }
     if(mg2Catalog&&useCampus&&!buildingLoop){

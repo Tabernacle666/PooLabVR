@@ -1,0 +1,199 @@
+#pragma once
+#include "Assets.h"
+#include "Graphics.h"
+#include "WorldRegistry.h"
+#include "TerritorialCatalog.h"
+#include "SoilSurface.h"
+#include "VehicleBigRedSoil.h"
+#include <cstdio>
+#include <map>
+#include <set>
+#include <vector>
+
+namespace OASIS {
+
+// Local test site owned by PermanentTerrain. WorldRegistry remains the only
+// route registry and Graphics owns all GPU mesh allocations. The published
+// height snapshot changes with the route, not before its mesh is ready.
+class NativeMudTerrain {
+    using Key=Matter::SoilCellKey;
+    static constexpr int Cells=40, CorePages=25, Halo=1;
+    static constexpr double Cell=.1, PageM=Cells*Cell;
+    static constexpr int Grid=Cells+1;
+    static constexpr Matter::SoilMaterial Recipe{6000.,800.,.40,.12,450000.,90000.,1.,120000.,.13};
+    Matter::SoilPatch patch_{Cell,CorePages*Cells,2.};
+    Matter::SoilSurface surface_{patch_,Cells};
+    float x_,z_,y_;
+    VehicleLab::AtcSoilDrive drive_;
+    uint32_t flatMesh_{Invalid},mudMaterial_{Invalid};
+    struct Page {
+        uint64_t route{};
+        WorldObject object{};
+        std::vector<float> published;
+    };
+    struct Pending {
+        Key key;
+        uint32_t mesh;
+        float radius;
+        std::vector<float> heights;
+    };
+    std::map<Key,Page> pages_;
+    std::set<Key> dirty_,outside_;
+    std::vector<Pending> pending_;
+    bool reportedOutside_{},reportedPressure_{};
+
+    static bool Core(Key k){return k.x>=0&&k.y>=0&&k.x<CorePages&&k.y<CorePages;}
+    static size_t Index(int x,int z){return size_t(z)*Grid+size_t(x);}
+    Key PageAt(double x,double z)const{
+        return {int64_t(std::floor((x-x_)/PageM)),int64_t(std::floor((z-z_)/PageM))};
+    }
+    std::vector<float> Snapshot(Key k)const{
+        std::vector<float> h(Grid*Grid);
+        for(int z=0;z<Grid;++z)for(int x=0;x<Grid;++x)
+            h[Index(x,z)]=float(surface_.GridHeight({k.x*Cells+x,k.y*Cells+z}));
+        return h;
+    }
+    static float Sample(const std::vector<float>& h,double x,double z){
+        if(h.empty())return 0.f;
+        x=std::clamp(x/Cell,0.,double(Cells));
+        z=std::clamp(z/Cell,0.,double(Cells));
+        const int ix=std::min(Cells-1,int(x)),iz=std::min(Cells-1,int(z));
+        const double u=x-ix,v=z-iz;
+        const double a=h[Index(ix,iz)],d=h[Index(ix+1,iz+1)];
+        if(u<=v)return float((1.-v)*a+(v-u)*h[Index(ix,iz+1)]+u*d);
+        return float((1.-u)*a+(u-v)*h[Index(ix+1,iz)]+v*d);
+    }
+    std::vector<Vertex> Geometry(Key k,const std::vector<float>& h,float& radius)const{
+        std::vector<Vertex> vertices;vertices.reserve(6u*Cells*Cells);
+        radius=0.f;
+        const auto vertex=[&](int x,int z){
+            const Key v{k.x*Cells+x,k.y*Cells+z};
+            const float height=h[Index(x,z)];
+            // Centred differences use the same neighbouring soil lattice,
+            // including across the page border.
+            const float dx=float((surface_.GridHeight({v.x+1,v.y})-surface_.GridHeight({v.x-1,v.y}))/(2.*Cell));
+            const float dz=float((surface_.GridHeight({v.x,v.y+1})-surface_.GridHeight({v.x,v.y-1}))/(2.*Cell));
+            const float inv=1.f/std::sqrt(1.f+dx*dx+dz*dz);
+            const float px=float(x*Cell),pz=float(z*Cell);
+            radius=std::max(radius,std::sqrt(px*px+pz*pz+height*height));
+            return Vertex{{px,height,pz},{-dx*inv,inv,-dz*inv},
+                          {float((v.x*Cell+x_)/2.1),float((v.y*Cell+z_)/2.1)}};
+        };
+        for(int z=0;z<Cells;++z)for(int x=0;x<Cells;++x){
+            const auto a=vertex(x,z),b=vertex(x+1,z),c=vertex(x,z+1),d=vertex(x+1,z+1);
+            vertices.insert(vertices.end(),{a,c,d,a,d,b});
+        }
+        return vertices;
+    }
+public:
+    // Explicit test coverage plus one ordinary-ground page around its edges.
+    // This is not the size of the material map, which has no such boundary.
+    static constexpr uint32_t GeometryPages=(CorePages+2*Halo)*(CorePages+2*Halo);
+    NativeMudTerrain(float centerX,float centerZ,float datum)
+        :x_(centerX-float(CorePages*PageM*.5)),z_(centerZ-float(CorePages*PageM*.5)),y_(datum),
+         drive_(patch_,Recipe,x_,z_){}
+    NativeMudTerrain(const NativeMudTerrain&)=delete;
+    NativeMudTerrain& operator=(const NativeMudTerrain&)=delete;
+    BuildingFootprint Bounds()const{
+        return {{x_-float(Halo*PageM),y_,z_-float(Halo*PageM)},
+                float((CorePages+2*Halo)*PageM),float((CorePages+2*Halo)*PageM),0.f};
+    }
+    bool Intersects(XMFLOAT3 p,float radius)const noexcept{
+        const auto b=Bounds();
+        const float x=std::clamp(p.x,b.origin.x,b.origin.x+b.width);
+        const float z=std::clamp(p.z,b.origin.z,b.origin.z+b.depth);
+        return std::hypot(p.x-x,p.z-z)<=radius;
+    }
+    float Height(XMFLOAT3 p)const noexcept{
+        const auto key=PageAt(p.x,p.z);
+        const auto it=pages_.find(key);
+        if(it==pages_.end())return y_;
+        return y_+Sample(it->second.published,double(p.x)-x_-key.x*PageM,double(p.z)-z_-key.y*PageM);
+    }
+    VehicleLab::AtcSoilDrive& Drive(){return drive_;}
+
+    void Install(SceneData& scene,WorldRegistry& world,uint32_t firmMaterial){
+        if(!pages_.empty())Fail("CAPACITES mud installed twice");
+        // Flat pages share one native quad, without an underlying duplicate.
+        AssetMaterial mud{};
+        mud.colorRoughness={.145f,.085f,.045f,.48f};
+        mudMaterial_=uint32_t(scene.materials.size());
+        scene.materials.push_back(mud);scene.materialNames.emplace_back("CAPACITES wet earth");
+        auto& m=scene.meshes;
+        MeshRange range{};range.firstVertex=uint32_t(m.vertices.size());
+        range.firstIndex=uint32_t(m.indices.size());range.firstMeshlet=uint32_t(m.meshlets.size());
+        const auto i=range.firstVertex;const float side=float(PageM),uv=side/2.1f;
+        m.vertices.insert(m.vertices.end(),{Vertex{{0,0,0},{0,1,0},{0,0}},
+            Vertex{{0,0,side},{0,1,0},{0,uv}},Vertex{{side,0,side},{0,1,0},{uv,uv}},
+            Vertex{{side,0,0},{0,1,0},{uv,0}}});
+        m.indices.insert(m.indices.end(),{i,i+1,i+2,i,i+2,i+3});
+        FinishRange(m,range);
+        flatMesh_=uint32_t(m.ranges.size());m.ranges.push_back(range);
+        m.deformations.emplace_back();m.motions.emplace_back();m.skin.resize(m.vertices.size());
+        if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
+        std::vector<WorldObject> objects;objects.reserve(GeometryPages);
+        std::vector<Key> keys;keys.reserve(GeometryPages);
+        for(int z=-Halo;z<CorePages+Halo;++z)for(int x=-Halo;x<CorePages+Halo;++x){
+            const Key key{x,z};
+            WorldObject o{};o.mesh=flatMesh_;o.material=Core(key)?mudMaterial_:firmMaterial;
+            o.current.p={x_+float(x*PageM),y_,z_+float(z*PageM)};o.previous=o.current;
+            o.boundRadius=float(PageM*std::sqrt(2.));o.tileLayer=TerrainTileLayer;
+            objects.push_back(o);keys.push_back(key);
+        }
+        const auto ids=world.CreateBatch(objects);
+        for(size_t i=0;i<ids.size();++i)pages_.emplace(keys[i],Page{ids[i],objects[i],{}});
+        char line[220];std::snprintf(line,sizeof(line),
+            "capacites_mud size_m=100 origin=%.3f,%.3f,%.3f pages=%u matter_columns=%zu\r\n",
+            x_,y_,z_,GeometryPages,patch_.Edits().size());DiagnosticLine(line);
+    }
+
+    void Tick(Graphics& graphics,WorldRegistry& world){
+        if(pages_.empty())return;
+        for(const auto k:surface_.AffectedPages(patch_.TakeSurfaceChanges())){
+            if(pages_.contains(k))dirty_.insert(k);
+            else outside_.insert(k);
+        }
+        if(!outside_.empty()&&!reportedOutside_){
+            DiagnosticLine("capacites_mud publication needs terrain extension beyond test site; matter retained\r\n");
+            reportedOutside_=true;
+        }
+        // Publish a ready group atomically; old routes remain valid until then.
+        if(!pending_.empty()){
+            bool ready=true;
+            for(const auto& p:pending_)if(!graphics.RuntimeMeshReady(p.mesh))ready=false;
+            if(!ready)return;
+            std::vector<WorldRegistry::Change> changes;changes.reserve(pending_.size());
+            std::vector<uint32_t> retired;
+            for(const auto& p:pending_){
+                const auto& page=pages_.at(p.key);
+                auto o=page.object;
+                if(o.mesh!=flatMesh_)retired.push_back(o.mesh);
+                o.mesh=p.mesh;o.boundRadius=p.radius;
+                changes.push_back({page.route,o});
+            }
+            world.ApplyBatch(changes,{},{});
+            for(size_t i=0;i<pending_.size();++i){
+                auto& p=pending_[i];auto& page=pages_.at(p.key);
+                page.object=changes[i].object;page.published=std::move(p.heights);
+            }
+            for(auto mesh:retired)graphics.ReleaseRuntimeMesh(mesh);
+            pending_.clear();
+        }
+        // Do not discard edits when pages are busy. The queue coalesces
+        // multiple mutations of the same page; no artificial per-frame quota.
+        for(auto it=dirty_.begin();it!=dirty_.end();){
+            const auto k=*it;auto h=Snapshot(k);float radius=0.f;
+            auto vertices=Geometry(k,h,radius);
+            const auto mesh=graphics.CreateRuntimeMesh(vertices);
+            if(!mesh){
+                if(!reportedPressure_){DiagnosticLine("capacites_mud runtime mesh admission pending\r\n");reportedPressure_=true;}
+                break;
+            }
+            reportedPressure_=false;
+            pending_.push_back({k,*mesh,radius,std::move(h)});
+            it=dirty_.erase(it);
+        }
+    }
+};
+
+} // namespace OASIS

@@ -29,8 +29,20 @@ class BigRedSession final : private ATC::RigSink {
     const void* groundContext_{};
     std::optional<float>(*ground_)(const void*,XMFLOAT3){};
     VehicleStreetContact Contact() const {
-        return VehicleStreetContact::Sample(terrain_.z,vehicle_.x,vehicle_.z,vehicle_.yaw,
-                                           {.6085f,-.6285f,0.f,.84f},groundContext_,ground_);
+        // The chassis rests on the same published surface as a pedestrian,
+        // minus the load-dependent penetration of each tire into that soil.
+        constexpr float front=.6085f,rear=-.6285f,track=.84f;
+        const double fx=std::sin(vehicle_.yaw),fz=std::cos(vehicle_.yaw);
+        const auto support=[&](float fore,float side,unsigned i){
+            const XMFLOAT3 p{float(vehicle_.x+fx*fore+fz*side),terrain_.z,
+                             float(vehicle_.z+fz*fore-fx*side)};
+            float y=ground_?ground_(groundContext_,p).value_or(terrain_.z):terrain_.z;
+            if(vehicle_.soilDrive&&vehicle_.soilDriving)y-=float(vehicle_.soilDrive->sinkageM[i]);
+            return y;
+        };
+        const float f=support(front,0.f,0),l=support(rear,-track*.5f,1),r=support(rear,track*.5f,2);
+        const float back=(l+r)*.5f,wheelbase=front-rear;
+        return {std::lerp(back,f,-rear/wheelbase),std::atan2(back-f,wheelbase),std::atan2(r-l,track)};
     }
     VehicleInteraction rider_;
     RiderCamera camera_;
