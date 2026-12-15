@@ -157,7 +157,7 @@ public:
         :xPages_(longX?LongPages:ShortPages),zPages_(longX?ShortPages:LongPages),
          patch_(Cell,xPages_*Cells,2.,zPages_*Cells),
          x_(centerX-float(xPages_*PageM*.5)),z_(centerZ-float(zPages_*PageM*.5)),y_(datum),
-         drive_(patch_,Recipe,x_,z_){drive_.BindMobility(mobility_);}
+         drive_(patch_,Recipe,x_,z_,y_){drive_.BindMobility(mobility_);}
     NativeMudTerrain(const NativeMudTerrain&)=delete;
     NativeMudTerrain& operator=(const NativeMudTerrain&)=delete;
     BuildingFootprint Bounds()const{

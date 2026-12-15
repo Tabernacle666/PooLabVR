@@ -29,6 +29,11 @@ class BigRedSession final : private ATC::RigSink {
     const void* groundContext_{};
     std::optional<float>(*ground_)(const void*,XMFLOAT3){};
     VehicleStreetContact Contact() const {
+        // The soft-ground solver owns the body pose and vertical inertia.
+        // Use the same pose for visual rig, rider, camera and hand space.
+        if(vehicle_.soilDrive&&vehicle_.soilDriving&&vehicle_.soilDrive->HasBodyPose())
+            return {float(vehicle_.soilDrive->BodyWorldHeight()),float(vehicle_.soilDrive->BodyPitch()),
+                    float(vehicle_.soilDrive->BodyRoll())};
         // The chassis rests on the same published surface as a pedestrian,
         // minus the load-dependent penetration of each tire into that soil.
         constexpr float front=.6085f,rear=-.6285f,track=.84f;
@@ -43,6 +48,14 @@ class BigRedSession final : private ATC::RigSink {
         const float f=support(front,0.f,0),l=support(rear,-track*.5f,1),r=support(rear,track*.5f,2);
         const float back=(l+r)*.5f,wheelbase=front-rear;
         return {std::lerp(back,f,-rear/wheelbase),std::atan2(back-f,wheelbase),std::atan2(r-l,track)};
+    }
+    XMFLOAT3 BodyPosition() const {
+        const auto offset=vehicle_.soilDrive&&vehicle_.soilDriving&&vehicle_.soilDrive->HasBodyPose()
+            ?vehicle_.soilDrive->BodyOffset(vehicle_.yaw):Matter::Tangent2{};
+        return {float(vehicle_.x+offset.x),Contact().height,float(vehicle_.z+offset.y)};
+    }
+    XMMATRIX BodyTranslation() const {
+        const auto p=BodyPosition();return XMMatrixTranslation(p.x,p.y,p.z);
     }
     VehicleInteraction rider_;
     RiderCamera camera_;
@@ -193,7 +206,7 @@ class BigRedSession final : private ATC::RigSink {
     void Apply(const ATC::Inputs& input,double frontRadians,double dt,AtcGear previous,double rearRadians=0.) {
         const auto support=Contact();
         auto& root=poses_[root_].pose;
-        root.p={float(vehicle_.x),support.height,float(-vehicle_.z)};
+        const auto body=BodyPosition();root.p={body.x,body.y,-body.z};
         root.q=support.GltfRotation(float(vehicle_.yaw));
         const int gearStep=(int(vehicle_.gear)>int(previous))-(int(vehicle_.gear)<int(previous));
         rig_.ApplyFrame(input,Feedback(frontRadians,rearRadians),
@@ -241,7 +254,7 @@ class BigRedSession final : private ATC::RigSink {
 
         const auto seat=camera_.Local(1.32f,-.26f);
         const auto vehicleToWorld=Contact().Rotation(float(vehicle_.yaw))*
-            XMMatrixTranslation(float(vehicle_.x),Contact().height,float(vehicle_.z));
+            BodyTranslation();
         const auto handSpace=rider_.Occupied()?seat:
             (walking ? XMLoadFloat4x4(walking) : camera_.Beside(Contact().height)) *
             XMMatrixInverse(nullptr,vehicleToWorld);
@@ -291,7 +304,7 @@ class BigRedSession final : private ATC::RigSink {
         const auto posture=camera_.Body(!demo_&&mounted&&active?frame.Vector(actions.move):XMFLOAT2{},
                                         .79f,dt,recenter||!mounted);
         const auto transform=mounted?seat*posture*Contact().Rotation(float(vehicle_.yaw))*
-            XMMatrixTranslation(float(vehicle_.x),Contact().height,float(vehicle_.z)):camera_.Beside(Contact().height);
+            BodyTranslation():camera_.Beside(Contact().height);
         XMStoreFloat4x4(&trackingToWorld,transform);
         if(raw)frame.head=FromMatrix(Matrix(*raw)*transform);
         frame.trackingRevision=camera_.Revision();
@@ -347,13 +360,16 @@ public:
     bool Seated() const {return rider_.Seated();}
     bool Running() const {return rider_.Running();}
     bool HandLampActive() const {return handLamp_;}
-    XMFLOAT3 SeatPosition() const {return TransformPoint({0.f,1.32f,-.26f},Contact().Rotation(float(vehicle_.yaw))*XMMatrixTranslation(float(vehicle_.x),Contact().height,float(vehicle_.z)));}
+    XMFLOAT3 SeatPosition() const {return TransformPoint({0.f,1.32f,-.26f},Contact().Rotation(float(vehicle_.yaw))*BodyTranslation());}
     void IdleInteraction(const FrameInput& frame){
         const auto& a=StandardVrActions();
         rider_.Update(frame.focused,false,frame.Analog(a.grab,0),frame.Analog(a.grab,1),false,frame.targetDisplayTime);
         previousTime_=0;
     }
     void Relocate(float x,float z) {
+        if(vehicle_.soilDrive)vehicle_.soilDrive->ClearContacts();
+        vehicle_.soilDriving=false;vehicle_.speed=vehicle_.lateralSpeed=vehicle_.yawRate=0.;
+        vehicle_.rearOmega=vehicle_.frontOmega=0.;
         vehicle_.x=x; vehicle_.z=z;
         camera_.Park(x,z,0.f);
         Apply({},0.,0.,vehicle_.gear);
@@ -411,7 +427,7 @@ public:
         if(!aim.tracked)return;
         aimLamp_=FromMatrix(Matrix(aim.pose)*tracking);
         const auto root=Contact().Rotation(float(vehicle_.yaw))*
-            XMMatrixTranslation(float(vehicle_.x),Contact().height,float(vehicle_.z));
+            BodyTranslation();
         auto lamp=FromMatrix(Matrix(*aimLamp_)*XMMatrixInverse(nullptr,root));
         Apply({},0.,0.,vehicle_.gear);
         RootSpace("ATC_HEADLAMP",{{lamp.p.x,lamp.p.y,-lamp.p.z},

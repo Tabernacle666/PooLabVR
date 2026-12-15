@@ -42,6 +42,7 @@ public:
     SoilPatch(double cellM, std::int64_t width, double depthM, std::int64_t height=0)
         : cellM_(cellM), width_(width), height_(height>0?height:width), initialDepthM_(depthM) {}
     double CellSize() const { return cellM_; }
+    bool ContainsEditedOrInitial(SoilCellKey k)const{return InitialDepth(k)>0.||edited_.contains(k); }
     SoilCellKey Key(Tangent2 p) const {
         return {static_cast<std::int64_t>(std::floor(p.x / cellM_)),
                 static_cast<std::int64_t>(std::floor(p.y / cellM_))};
