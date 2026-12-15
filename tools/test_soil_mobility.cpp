@@ -3,6 +3,28 @@
 #include <iostream>
 using namespace OASIS::Matter;
 int main(){
+    // The reception frontier is event-driven: a requested no-op cannot wake
+    // the solver. After a real deposit has settled its geometry and history
+    // persist without publishing further changes, then a new contact wakes it.
+    {
+        SoilPatch p(.1,1600,2.,100);p.ConfigureExpandedReception(true);p.LimitTransportToHalo(0);
+        SoilMobility mobile(p,ForgivingMud);
+        mobile.Push({{{750,50},{751,50},.02}}); // solid asphalt, no mobile matter
+        mobile.Step(1./72.);
+        assert(mobile.ActiveCells()==0&&p.TakeSurfaceChanges().empty());
+        const SoilCellKey key{250,50};
+        p.Deposit(key,{.01,BedHistory(Bed::Forgiving)});
+        mobile.Step(1./72.);
+        assert(!p.TakeSurfaceChanges().empty());
+        mobile.Step(1./72.);
+        assert(mobile.ActiveCells()==0);
+        const double height=p.SurfaceDelta(key);
+        for(int i=0;i<1000;++i){mobile.Step(1./72.);assert(p.TakeSurfaceChanges().empty());}
+        assert(p.SurfaceDelta(key)==height);
+        p.Deposit(key,{.35,BedHistory(Bed::Forgiving)});
+        mobile.Step(1./72.);
+        assert(mobile.ActiveCells()>0&&!p.TakeSurfaceChanges().empty());
+    }
     // An optional finite reception domain absorbs exported matter. Other
     // patches keep their original unbounded transport semantics.
     {

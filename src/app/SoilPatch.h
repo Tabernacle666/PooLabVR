@@ -141,6 +141,8 @@ class SoilPatch {
     std::int64_t transportHalo_{-1};
     std::map<SoilCellKey, SoilColumn> edited_;
     std::set<SoilCellKey> surfaceChanges_;
+    // A physical wake event is distinct from a rendered surface revision.
+    std::set<SoilCellKey> mobilityChanges_;
     bool InCore(SoilCellKey k)const{return k.x>=0&&k.y>=0&&k.x<width_&&k.y<height_;}
     double AxisM(SoilCellKey k)const{
         const auto axis=longX_?k.x:k.y,count=longX_?width_:height_;
@@ -220,6 +222,32 @@ class SoilPatch {
     SoilColumn& Edit(SoilCellKey k) {
         auto& c=edited_.try_emplace(k, Initial(k)).first->second;
         DrainSoilHistory(c.history,timeS_);DrainSoilHistory(c.looseHistory,timeS_);return c;
+    }
+    unsigned SurfaceKindOf(SoilCellKey key,const SoilColumn& c)const{
+        if(c.thicknessM<=0.)return IsPool(key)||IsAsphalt(key)?9u:3u;
+        const auto& h=ActiveHistory(c);
+        if(h.snowFraction>=.5)return 8u;
+        if(RootSupports(c)&&c.cover!=SoilCover::Bare)return unsigned(c.cover);
+        if(h.sandFraction>=.5)return 5u;
+        if(h.gravelFraction>=.5)return 6u;
+        if(h.dryEarthFraction>=.5)return 7u;
+        return h.forgivingMudFraction>=.5?4u:0u;
+    }
+    void NotifyChange(SoilCellKey key,const SoilColumn& before,const SoilColumn& after){
+        const bool relief=before.thicknessM-before.coverCompressionM!=after.thicknessM-after.coverCompressionM;
+        if(relief||SurfaceKindOf(key,before)!=SurfaceKindOf(key,after))
+            surfaceChanges_.insert(key);
+        const auto& a=ActiveHistory(before);const auto& b=ActiveHistory(after);
+        // Drainage is analytic and can only strengthen an otherwise
+        // unchanged bank. Timestamps and passive drainage are not wakes.
+        const bool strengthChanged=a.plasticTravelM!=b.plasticTravelM||
+            a.excessPressureRatio<b.excessPressureRatio||
+            a.forgivingMudFraction!=b.forgivingMudFraction||a.sandFraction!=b.sandFraction||
+            a.gravelFraction!=b.gravelFraction||a.dryEarthFraction!=b.dryEarthFraction||
+            a.snowFraction!=b.snowFraction;
+        if(relief||before.rooted!=after.rooted||Movable(before)!=Movable(after)||
+            before.looseM!=after.looseM||before.coverM!=after.coverM||strengthChanged)
+            mobilityChanges_.insert(key);
     }
 public:
     // width is the test recipe's extent, not a bound on transport or storage.
@@ -321,6 +349,9 @@ public:
         const auto it=edited_.find(k);return InitialElevation(k)+(it==edited_.end()?0.:it->second.thicknessM-it->second.coverCompressionM-InitialDepth(k));
     }
     const auto& Edits() const { return edited_; }
+    unsigned SurfaceKind(SoilCellKey key)const{return SurfaceKindOf(key,Read(key));}
+    bool HasEditedColumn(SoilCellKey key)const{return edited_.contains(key);}
+    std::set<SoilCellKey> TakeMobilityChanges(){return std::exchange(mobilityChanges_,{});}
     // History-only changes do not invalidate the geometry. Consume changes
     // once, then retain pending publication in the existing world owner.
     std::set<SoilCellKey> TakeSurfaceChanges() {
@@ -362,32 +393,35 @@ public:
             const double plastic=std::max(0.,travel-strength/r.shearStiffnessPaPerM);
             const double normalExcess=std::max(0.,pressure-r.normalYieldPa);
             column.coverWorkJm2+=strength*plastic+normalExcess*std::min(column.coverM,dt*std::sqrt(normalExcess/material.bulkDensityKgM3));
-            if(increment>0.){column.coverCompressionM+=increment;surfaceChanges_.insert(key);}
+            if(increment>0.)column.coverCompressionM+=increment;
             if(column.coverWorkJm2<r.fractureJm2){
                 const double f=travel>0.?(travel-plastic)/travel:0.;contact.elasticM={trial.x*f,trial.y*f};
                 const double factor=-r.shearStiffnessPaPerM*areaM2;
+                NotifyChange(key,c,column);
                 return {{contact.elasticM.x*factor,contact.elasticM.y*factor},pressure,
                     compress,plastic,strength,true};
             }
             // Rupture is irreversible; the detached upper material stays
             // in the column until the ordinary displacement law removes it.
-            column.rooted=false;contact={};surfaceChanges_.insert(key);
+            column.rooted=false;contact={};
         }
         auto& active=ActiveHistory(column);
         auto result = StepSoilContact(ContactMaterial(material,active), active, contact,
                                       normalN, areaM2, slipMps, dt);
         active.pressureTimeS+=std::max(0.,dt);
         result.sinkageM = std::min(result.sinkageM, ActiveDepth(column));
+        NotifyChange(key,c,column);
         return result;
     }
     // A crampon face can do additional fracture work on an attached mat.
     // Do not remove roots by fiat: use their existing areal fracture energy.
     bool WorkRootFace(SoilCellKey key,double workJm2){
-        if(workJm2<=0.||!RootSupports(Read(key)))return false;
+        const auto before=Read(key);
+        if(workJm2<=0.||!RootSupports(before))return false;
         auto& c=Edit(key);
         c.coverWorkJm2+=workJm2;
         if(c.coverWorkJm2<ContactRoot(c.cover).fractureJm2)return false;
-        c.rooted=false;surfaceChanges_.insert(key);return true;
+        c.rooted=false;NotifyChange(key,before,c);return true;
     }
     // Extract and deposit use the same bulk density as Transfer. Airborne
     // parcels carry their own volume and plastic history between these calls.
@@ -396,11 +430,12 @@ public:
         const auto before=Read(k);
         const double depth=std::clamp(depthM,0.,before.layered?ActiveDepth(before):before.thicknessM);
         if(depth<=0.)return {};
-        auto& c=Edit(k);auto parcel=RemoveFrom(c,depth);surfaceChanges_.insert(k);return parcel;
+        auto& c=Edit(k);auto parcel=RemoveFrom(c,depth);NotifyChange(k,before,c);return parcel;
     }
     void Deposit(SoilCellKey k,SoilColumn parcel) {
         if(parcel.thicknessM<=0.||!InMatterDomain(k))return;
-        auto& c=Edit(k);DrainSoilHistory(parcel.history,timeS_);AddTo(c,parcel);surfaceChanges_.insert(k);
+        auto& c=Edit(k);const auto before=c;
+        DrainSoilHistory(parcel.history,timeS_);AddTo(c,parcel);NotifyChange(k,before,c);
     }
     // A transaction samples the pre-transfer columns. Competing contacts share
     // the available volume; received soil cannot be excavated again in the
@@ -431,12 +466,12 @@ public:
         }
         for (const auto& [key,d] : changes) {
             auto& c = Edit(key);
-            const double before=c.thicknessM,compression=c.coverCompressionM;
+            const auto before=c;
             const double bearing=c.bearingSetM;
             RemoveFrom(c,d.outgoing);AddTo(c,{d.incoming,d.incomingHistory});
             c.bearingSetM=c.thicknessM>0.?std::min(ActiveDepth(c),std::max(0.,bearing+d.bearingOutgoing-
                 (d.outgoing-d.bearingOutgoing)-d.incoming)):0.;
-            if(before!=c.thicknessM||compression!=c.coverCompressionM||d.outgoing>0.||d.incoming>0.)surfaceChanges_.insert(key);
+            NotifyChange(key,before,c);
         }
     }
 };

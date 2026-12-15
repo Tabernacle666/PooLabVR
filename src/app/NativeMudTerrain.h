@@ -94,6 +94,9 @@ class NativeMudTerrain {
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
     }
     void PublishClods(Graphics& graphics){
+        // Once the last packet has disappeared, leave the empty contribution
+        // untouched rather than publishing an empty buffer every frame.
+        if(mobility_.Parcels().empty()&&sprayBlocks_.empty()&&clodVisuals_.empty())return;
         sprayBlocks_.clear();
         clodVisuals_.clear();
         clodVisuals_.reserve(mobility_.Parcels().size());
@@ -255,19 +258,7 @@ class NativeMudTerrain {
     bool IsFlat(uint32_t mesh)const{
         return std::find(flatMeshes_.begin(),flatMeshes_.end(),mesh)!=flatMeshes_.end();
     }
-    unsigned SurfaceKind(Key key)const{
-        const auto column=patch_.Read(key);
-        if(!patch_.ContainsEditedOrInitial(key)&&column.thicknessM<=0.)return 3;
-        if(column.thicknessM<=0.)return patch_.IsPool(key)||patch_.IsAsphalt(key)?9u:3u;
-        const auto& h=Matter::SoilPatch::ActiveHistory(column);
-        if(h.snowFraction>=.5)return 8;
-        const auto cover=patch_.VisibleCover(key);
-        if(cover!=Matter::SoilCover::Bare)return unsigned(cover);
-        if(h.sandFraction>=.5)return 5;
-        if(h.gravelFraction>=.5)return 6;
-        if(h.dryEarthFraction>=.5)return 7;
-        return h.forgivingMudFraction>=.5?4u:0u;
-    }
+    unsigned SurfaceKind(Key key)const{return patch_.SurfaceKind(key);}
     static XMFLOAT2 AtlasUv(unsigned kind,float x,float z){
         // Keep a gutter between swatches at all normal viewing distances.
         return {float(kind%4)*.25f+.03125f+.1875f*x,
@@ -533,6 +524,11 @@ public:
                 static_cast<unsigned long long>(t3-t2),mobility_.Parcels().size(),pending_.size(),dirty_.size(),mobility_.ActiveCells());DiagnosticLine(line);}
         };
         const auto changed=surface_.AffectedPages(patch_.TakeSurfaceChanges(),2);
+        // The idle path owns no GPU upload, registry patch or BLAS work.
+        // The previous published routes are already ordinary static objects.
+        if(changed.empty()&&pending_.empty()&&dirty_.empty()&&deferred_.empty()){
+            reportSlow();return;
+        }
         for(const auto k:changed){
             if(Core(k)&&pages_.contains(k))dirty_.insert(k);
         }

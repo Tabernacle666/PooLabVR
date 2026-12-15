@@ -85,6 +85,9 @@ class SoilMobility {
             if(patch_.InMatterDomain(n))active_.insert(n);
         }
     }
+    void ConsumeWakes(){
+        for(const auto key:patch_.TakeMobilityChanges())Activate(key);
+    }
     void DepositParcel(const MudParcel& p){
         if(!InDomain(p.p))return;
         const double r=p.Radius(),cell=patch_.CellSize(),area=cell*cell;
@@ -95,8 +98,8 @@ class SoilMobility {
             const double a=CircleCellArea(r,x*cell-p.p.x,(x+1)*cell-p.p.x,y*cell-p.p.y,(y+1)*cell-p.p.y);
             if(a>0.){cells.push_back({{x,y},a});sum+=a;}
         }
-        if(sum<=0.){const auto k=patch_.Key(p.p);patch_.Deposit(k,{p.volumeM3/area,p.history});Activate(k);return;}
-        for(const auto& [key,weight]:cells){patch_.Deposit(key,{p.volumeM3*weight/(sum*area),p.history});Activate(key);}
+        if(sum<=0.){const auto k=patch_.Key(p.p);patch_.Deposit(k,{p.volumeM3/area,p.history});return;}
+        for(const auto& [key,weight]:cells){patch_.Deposit(key,{p.volumeM3*weight/(sum*area),p.history});}
     }
 public:
     SoilMobility(SoilPatch& p,SoilMaterial m,double density=1600.,double gravity=9.81)
@@ -136,7 +139,6 @@ public:
             const double v=lifted.thicknessM*area;
             history=MixSoilHistory(history,volume,lifted.history,v);volume+=v;
             remaining.push_back({m.from,m.to,std::max(0.,m.depthM-lifted.thicknessM)});
-            Activate(m.from);Activate(m.to);
         }
         Push(remaining);
         if(volume<=0.)return;
@@ -195,7 +197,7 @@ public:
         const double cell=patch_.CellSize();
         const Tangent2 pos{(double(key.x)+.5)*cell,(double(key.y)+.5)*cell};
         MudParcel parcel{nextId_++,pos,velocity,surface_.Height(pos)+r,vertical,lifted.thicknessM*area,lifted.history};
-        parcels_.push_back(parcel);Activate(key);return true;
+        parcels_.push_back(parcel);return true;
     }
     // One parcel aggregates the ejected material of one footprint substep.
     // Split swept material by dynamic pressure versus local shear resistance.
@@ -212,7 +214,6 @@ public:
             const auto lifted=patch_.Extract(m.from,m.depthM*airborne);
             const double v=lifted.thicknessM*area;
             history=MixSoilHistory(history,volume,lifted.history,v);volume+=v;
-            Activate(m.from);Activate(m.to);
         }
         std::vector<SoilTransfer> grounded;
         grounded.reserve(moves.size());
@@ -225,11 +226,11 @@ public:
     }
     void Push(const std::vector<SoilTransfer>& moves) {
         patch_.Transfer(moves);
-        for(const auto& m:moves){Activate(m.from);Activate(m.to);}
     }
     void Step(double dt) {
         if(dt<=0.)return;
         patch_.AdvanceTime(dt);
+        ConsumeWakes();
         if(parcels_.empty()&&active_.empty())return;
         const double cell=patch_.CellSize();
         // Integrate ballistic clods, then deposit the exact carried volume
@@ -364,6 +365,8 @@ public:
         // Nine-point isotropic diffusion stencil, with a cohesive yield
         // threshold and actual neighbour distances. Normalised conductance
         // distributes at most half of a local height imbalance per exchange.
+        // Deposits from this step wake their actual receiving columns.
+        ConsumeWakes();
         auto work=std::exchange(active_,{});
         std::vector<SoilTransfer> transfers;
         for(const auto k:work){
@@ -383,6 +386,11 @@ public:
             for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){
                 if(x==0&&y==0)continue;
                 const SoilCellKey n{k.x+x,k.y+y};
+                // The authored reception surface starts at rest, including
+                // the snow lips and material boundaries. Waking a neighbour
+                // is not permission to start an untouched native/native edge.
+                // An edited column on either side restores the ordinary law.
+                if(patch_.LocalReception()&&!patch_.HasEditedColumn(k)&&!patch_.HasEditedColumn(n))continue;
                 const double distance=cell*std::hypot(double(x),double(y));
                 const double yieldHead=friction*distance+c/(density_*gravity_);
                 const double baseNeighbour=surface_.BackgroundHeight({(double(n.x)+.5)*cell,(double(n.y)+.5)*cell});
@@ -394,7 +402,7 @@ public:
                 const double fraction=-std::expm1(-dt*std::sqrt(gravity_*excess)/distance);
                 const double weight=(x==0||y==0)?4.:1.;
                 const double depth=std::min(movable,excess*weight/40.*fraction);
-                if(depth>0.&&source.thicknessM-depth<source.thicknessM){transfers.push_back({k,n,depth});Activate(k);Activate(n);}
+                if(depth>0.&&source.thicknessM-depth<source.thicknessM)transfers.push_back({k,n,depth});
             }
         }
         std::map<SoilCellKey,double> requested;
@@ -402,6 +410,10 @@ public:
         for(auto& t:transfers){const auto source=patch_.Read(t.from);
             if(source.rooted||source.layered)t.depthM*=std::min(1.,SoilPatch::Movable(source)/requested.at(t.from));}
         patch_.Transfer(transfers);
+        // Only committed material changes keep a frontier alive. A rejected
+        // transfer, an exhausted layer, or a rounded-away no-op cannot
+        // requeue a whole neighbourhood or trigger another mesh generation.
+        ConsumeWakes();
     }
 };
 } // namespace OASIS::Matter
