@@ -3,6 +3,7 @@
 #include "debris_layout.hlsli"
 #include "projectile_overlay.hlsli"
 #include "phosphor_glyphs.hlsli"
+#include "forest_fog.hlsli"
 struct Out {float4 position:SV_Position;float2 uv:TEXCOORD0;nointerpolation uint view:TEXCOORD1;};
 Out Fullscreen(uint id:SV_VertexID,uint view:SV_ViewID){Out o;o.uv=float2((id<<1)&2,id&2);o.position=float4(o.uv*float2(2,-2)+float2(-1,1),0,1);o.view=view;return o;}
 float3 ACES(float3 x){return saturate((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14));}
@@ -873,12 +874,12 @@ Present Tonemap(Out i){
         color=ApplyDebrisFloor(color,path,i.view);
     }
     // Ecological height haze, three world-space samples in the existing composite.
-    [branch]if(fixedWorld&&forestAtmosphere.x>0.f&&z>0.f){
+    [branch]if(fixedWorld&&forestAtmosphere.x>0.f&&(z>0.f||RadialAtmosphere())){
         const float units=1.f;
         const float3 origin=eye[i.view].xyz;
-        const float3 segment=EyeVector(uv,z,i.view)/units;
-        const float segmentMeters=length(segment);
-        const float3 direction=segment/max(segmentMeters,.00001f);
+        const float3 segment=z>0.f?EyeVector(uv,z,i.view)/units:normalize(fieldRay);
+        const float segmentMeters=z>0.f?length(segment):1.e20f;
+        const float3 direction=normalize(segment);
         const bool extended=forestFogExtension.w!=0.f;
         const float fogAltitude=float(forestFogBinding.z)*.01f;
         float startMeters=0.f,endMeters=min(segmentMeters,110.f);
@@ -917,7 +918,14 @@ Present Tonemap(Out i){
 
         }
         }
-        const float opacity=min(.58f,1.f-exp(-forestAtmosphere.x*.064f*rayMeters*density/3.f));
+        float opticalDepth=forestAtmosphere.x*.064f*rayMeters*density/3.f;
+        // Retain local ecological detail; the shared spherical core is a
+        // lower bound on the continuous optical depth beyond that detail.
+        if(RadialAtmosphere()&&shuttleWashAxis.w<=0.f)
+            opticalDepth=max(opticalDepth,ForestFogCoreDepth(radialAir,direction,fogAltitude,
+                forestAtmosphere.x,segmentMeters));
+        const float opacity=RadialAtmosphere()?ForestFogOpacity(opticalDepth):
+            min(.58f,1.f-exp(-opticalDepth));
         const float tone=forestFogStyle.x;
         const float grey=lerp(lerp(.018f,.075f,tone),lerp(.13f,.68f,tone),daylight)*SkyAmbient();
         color=lerp(color,grey.xxx,opacity);

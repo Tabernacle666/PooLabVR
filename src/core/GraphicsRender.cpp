@@ -1134,6 +1134,9 @@ float Halton(uint32_t index,uint32_t base){
             continentalRay.dimensions[2]=xr.viewCount;continentalRay.dimensions[3]=uint32_t(frameNumber+1);
             continentalRay.params[0]=atmosphere.mg2PixelError;continentalRay.params[2]=xr.input.SceneFarZ();
             continentalRay.params[3]=xr.input.SceneNearZ();
+            std::memcpy(continentalRay.fogAir,&c.radialAir,sizeof(continentalRay.fogAir));
+            continentalRay.fogOptics[0]=c.shuttleWashAxis.w<=0.f?c.forestAtmosphere.x:0.f;
+            continentalRay.fogOptics[1]=float(c.forestFogBinding.z)*.01f;
             continentalRay.flora[0]=atmosphere.fernReach;continentalRay.flora[1]=atmosphere.fruitReach;
             continentalRay.flora[2]=atmosphere.fernDensity;continentalRay.flora[3]=atmosphere.fruitDensity;
             const auto lightPosition=daylight>0.f?sceneSun:lunarPosition;
