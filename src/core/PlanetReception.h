@@ -46,6 +46,20 @@ inline bool UrbanReception(){return FirstPlanetReception&&PlanetBenchmarkKm<=0.&
 struct ReceptionGrid {
     static constexpr double Spacing=402.336,RoadHalf=4.;
     static double Anchor(double p){return Spacing*std::round(p/Spacing);}
+    static constexpr double WalkWidth=1.65,WalkCorner=2.15,WalkTop=.155,CurbTop=.175;
+    // One authored block; same rounded curb outline as PATCH-008 geometry.
+    static double UrbanCurbDistance(WorldPoint p,const Planet& body){
+        if(p.y<=body.center.y)return 1.e20;
+        const double x=p.x-Anchor(body.center.x)-Spacing*.5,z=p.z-Anchor(body.center.z)-Spacing*.5;
+        const double h=Spacing*.5-RoadHalf-WalkCorner;
+        const double a=std::abs(x)-h,b=std::abs(z)-h;
+        return std::hypot(std::max(a,0.),std::max(b,0.))+std::min(std::max(a,b),0.)-WalkCorner;
+    }
+    static double UrbanWalkLift(WorldPoint p,const Planet& body){
+        if(!UrbanReception())return 0.;
+        const double d=UrbanCurbDistance(p,body);
+        return d<=0.&&d>=-WalkWidth?(d>=-.185?CurbTop:WalkTop):0.;
+    }
     static double AxisDistance(double p){return std::abs(p-Spacing*std::round(p/Spacing));}
     static int Axis(WorldPoint d){
         return std::abs(d.y)>=std::abs(d.x)&&std::abs(d.y)>=std::abs(d.z)?1:

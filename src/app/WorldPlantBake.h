@@ -52,7 +52,7 @@ public:
         DiskBake::Hash hash;
         // Bump this recipe version only when the deterministic recipe semantics
         // change (not on unrelated commits). All variable recipe inputs follow.
-        constexpr char recipe[]="URBANISME-world-reception-recipe-v3-single-block";
+        constexpr char recipe[]="URBANISME-world-reception-recipe-v4-solid-sidewalk";
         const auto add=[&](const auto& value){return hash.Add(&value,sizeof(value));};
         if(!hash.Add(recipe,sizeof(recipe))||!add(Format)||!add(stock.body.center.x)||
            !add(stock.body.center.y)||!add(stock.body.center.z)||!add(Planet::Radius)||

@@ -419,7 +419,7 @@ public:
                 appendBox(0.f,d.width,-1,d.floors);
             }
             letter->Install(scene,world,carpetNormal,worktop,pbr,mg2Review);
-            if(letter->Dispersed())letter->InstallAviationMast(scene,world);
+            if(letter->Dispersed()&&!UrbanReception())letter->InstallAviationMast(scene,world);
         }
         UpdateLights();
     }
@@ -536,7 +536,11 @@ public:
             input.forestExterior=true;
         }
     }
-    std::optional<float> GroundHeight(XMFLOAT3 position)const{return ground_.Height(position);}
+    std::optional<float> GroundHeight(XMFLOAT3 position)const{
+        auto h=ground_.Height(position);
+        if(h&&UrbanReception())*h+=float(ReceptionGrid::UrbanWalkLift({position.x,position.y,position.z},Territory().Body()));
+        return h;
+    }
     // The mutable soil solver adds its own current displacement to this
     // base. Inside the reserved strip/halo, never sample the published
     // mud displacement a second time.
@@ -627,6 +631,13 @@ public:
     // planet still uses the native analytic/triangulated surface.
     std::optional<WorldPoint> LocalMatterFloor(WorldPoint p)const{
         const auto* mud=MudExperiment();
+        if(!mud&&UrbanReception()){
+            const auto& body=Territory().Body();
+            const auto contact=PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p);
+            if(!contact)return {};
+            const auto lift=ReceptionGrid::UrbanWalkLift(*contact,body);
+            if(lift>0.)return *contact+body.Up(*contact)*lift;
+        }
         if(!mud)return {};
         const auto& body=Territory().Body();
         const auto u=body.Up(p);

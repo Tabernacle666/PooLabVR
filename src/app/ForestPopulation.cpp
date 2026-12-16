@@ -33,6 +33,10 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     const PlantStock stock{territory.Body(),domain.left,domain.front,TerritorialTileMeters};
     const auto allows=[sites](XMFLOAT3 p,float extent,int face){
         if(!std::isfinite(p.y))return false;
+        if(UrbanReception()&&face==0){
+            const double curb=ReceptionGrid::UrbanCurbDistance({p.x,p.y,p.z},sites->terrain.Catalogue().Body());
+            if(curb<=extent&&curb>=-ReceptionGrid::WalkWidth-extent)return false;
+        }
         return face||!sites->terrain.Catalogue().Contains(p.x,p.z)||
             BuildingCampus::PlantSites::Allows(sites->terrain,sites->clearances,p,extent);
     };
