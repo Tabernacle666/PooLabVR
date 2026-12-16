@@ -40,18 +40,23 @@ def exe(name):
 def endpoint():
     override = os.environ.get("OASIS_SOCIAL_MIC")
     devices, apis = sd.query_devices(), sd.query_hostapis()
-    candidates = [(i, d) for i, d in enumerate(devices)
-                  if d["max_input_channels"] and "WASAPI" in apis[d["hostapi"]]["name"]]
+    candidates = [(i,d,apis[d["hostapi"]]["name"]) for i,d in enumerate(devices)
+                  if d["max_input_channels"]]
     if override:
-        matches = [(i, d) for i, d in candidates if override == str(i) or override.lower() in d["name"].lower()]
+        matches = [(i,d,api) for i,d,api in candidates if override == str(i)]
+        if not matches:
+            matches = [(i,d,api) for i,d,api in candidates
+                       if override.lower() in d["name"].lower()]
+            matches.sort(key=lambda x: "WASAPI" not in x[2])
     else:
-        matches = [(i, d) for i, d in candidates if re.search(r"quest|oculus|meta", d["name"], re.I)]
+        matches = [(i,d,api) for i,d,api in candidates
+                   if "WASAPI" in api and re.search(r"quest|oculus|meta",d["name"],re.I)]
     if not matches:
-        raise RuntimeError("Micro Quest WASAPI absent; OASIS_SOCIAL_MIC permet de choisir: " +
-                           "; ".join(str(i) + ": " + d["name"] for i, d in candidates))
-    i, d = matches[0]
-    log("micro WASAPI partage: " + d["name"] + f" rate={int(d['default_samplerate'])}")
-    return i, int(d["default_samplerate"])
+        raise RuntimeError("Micro absent; lancer social_mic.bat pour identifier une entree: " +
+                           "; ".join(f"{i}: {d['name']} ({api})" for i,d,api in candidates))
+    i,d,api=matches[0]
+    log(f"micro {api} partage: {d['name']} index={i} rate={int(d['default_samplerate'])}")
+    return i,int(d["default_samplerate"]),api
 
 def state():
     try:
@@ -65,7 +70,7 @@ def nearby(s):
     return math.dist(s["player"], s["presence"]) <= 6.0
 
 def mic_capture(blocks):
-    i, native_rate = endpoint()
+    i, native_rate, api = endpoint()
     # WASAPI device's native rate; resampling on the ASR worker, not the audio callback.
     def callback(indata, frames, time_info, status):
         try:
@@ -74,7 +79,7 @@ def mic_capture(blocks):
             pass
     stream = sd.RawInputStream(device=i, samplerate=native_rate, channels=1, dtype="int16",
                                blocksize=max(1, native_rate//20), callback=callback,
-                               extra_settings=sd.WasapiSettings(exclusive=False))
+                               extra_settings=sd.WasapiSettings(exclusive=False) if 'WASAPI' in api else None)
     stream.start()
     return stream, native_rate
 
