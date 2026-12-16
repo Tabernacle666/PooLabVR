@@ -16,3 +16,6 @@ Voir la lumière changer; entendre un bruit puis son retour au silence; observer
 
 ## Baseline du personnage
 Le prompt permanent éditable `tools/social/andre_bouchard.txt` donne à André une biographie fictive, des activités et des intentions ordinaires, ainsi qu'une connaissance du lieu d'après la scène native. Les observations changeantes complètent ce contexte sans réécrire les faits fixes. Le journal LLM indique le nombre de tokens du prompt et de la réponse; capacité de contexte 3072, sortie au plus 48 tokens. Le comptage tokenizer et la qualité du dialogue sont à recevoir en VR.
+
+## Gain microphone
+Le micro Oculus/Quest utilise un gain logiciel ×512 par défaut (autres microphones ×1). `set OASIS_SOCIAL_MIC_GAIN=1024` dans CMD permet d'essayer un autre gain, `set OASIS_SOCIAL_MIC_GAIN=` restaure la valeur par défaut. La capture privilégie float32 puis int16 si indisponible. La détection compare le signal brut au bruit de fond; seul le PCM remis à Whisper est amplifié. Le journal montre les niveaux avant/après et le seuil. Le gain ne répare pas une entrée muette ni les détails perdus en amont.

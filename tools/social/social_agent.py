@@ -56,7 +56,7 @@ def endpoint():
                            "; ".join(f"{i}: {d['name']} ({api})" for i,d,api in candidates))
     i,d,api=matches[0]
     log(f"micro {api} partage: {d['name']} index={i} rate={int(d['default_samplerate'])}")
-    return i,int(d["default_samplerate"]),api
+    return i,int(d["default_samplerate"]),api,d["name"]
 
 def state():
     try:
@@ -70,18 +70,45 @@ def nearby(s):
     return math.dist(s["player"], s["presence"]) <= 6.0
 
 def mic_capture(blocks):
-    i, native_rate, api = endpoint()
-    # WASAPI device's native rate; resampling on the ASR worker, not the audio callback.
-    def callback(indata, frames, time_info, status):
+    i,native_rate,api,name=endpoint()
+    quest=bool(re.search(r"quest|oculus|meta",name,re.I))
+    gain=float(os.environ.get("OASIS_SOCIAL_MIC_GAIN","512" if quest else "1"))
+    if not math.isfinite(gain) or not 1<=gain<=4096:
+        raise ValueError("OASIS_SOCIAL_MIC_GAIN doit etre entre 1 et 4096")
+    # Float input preserves the precision available from the host before gain.
+    # The callback does no DSP; never put amplification on the audio thread.
+    def callback(indata,frames,time_info,status):
+        try:blocks.put_nowait(bytes(indata))
+        except queue.Full:pass
+    for dtype in ("float32","int16"):
+        stream=None
         try:
-            blocks.put_nowait(bytes(indata))
-        except queue.Full:
-            pass
-    stream = sd.RawInputStream(device=i, samplerate=native_rate, channels=1, dtype="int16",
-                               blocksize=max(1, native_rate//20), callback=callback,
-                               extra_settings=sd.WasapiSettings(exclusive=False) if 'WASAPI' in api else None)
-    stream.start()
-    return stream, native_rate
+            stream=sd.RawInputStream(device=i,samplerate=native_rate,channels=1,dtype=dtype,
+                blocksize=max(1,native_rate//20),callback=callback,
+                extra_settings=sd.WasapiSettings(exclusive=False) if "WASAPI" in api else None)
+            stream.start()
+            log(f"MIC boost={gain:g} (+{20*math.log10(gain):.1f} dB) capture={dtype}")
+            return stream,native_rate,dtype,gain
+        except sd.PortAudioError as e:
+            if stream is not None:stream.close()
+            log(f"MIC format {dtype} indisponible: {e}")
+    raise RuntimeError("Impossible d'ouvrir le microphone")
+
+def mic_levels(block,dtype):
+    samples=array.array("f" if dtype=="float32" else "h")
+    samples.frombytes(block)
+    scale=1.0 if dtype=="float32" else 1/32768.
+    rms=math.sqrt(sum((v*scale)**2 for v in samples)/max(1,len(samples)))
+    peak=max((abs(v)*scale for v in samples),default=0.)
+    return samples,scale,rms,peak
+
+def mic_boost(samples,scale,gain,peak):
+    # Keep the requested gain on weak speech. For unexpectedly loud input,
+    # limit the entire block rather than flattening its peaks by clipping.
+    effective=min(gain,.95/peak) if peak>0 else gain
+    pcm=array.array("h",(max(-32768,min(32767,round(v*scale*effective*32768.))) for v in samples))
+    return pcm.tobytes(),effective
+
 
 def resample(pcm, source_rate):
     a = array.array("h", pcm)
@@ -222,7 +249,7 @@ def main():
     cognitive=concurrent.futures.ThreadPoolExecutor(max_workers=1)
     vocal=concurrent.futures.ThreadPoolExecutor(max_workers=1)
     try:
-        stream,native_rate=mic_capture(blocks)
+        stream,native_rate,mic_dtype,mic_gain=mic_capture(blocks)
         start=time.monotonic()
         while not STOP.exists():
             if server.poll() is not None:
@@ -240,8 +267,8 @@ def main():
         pending_source=None;inference_source=None;private_thought=None
         next_perception=0.0;s={};near=False
         heard=None;inference=None;inference_mode=None;asr_future=None
-        utterance=[];quiet=0;floor=0.001;last_thought=0.0;last_speech=0.0
-        last_mic_report=0.0;peak_mic=0.0;mic_blocks=0;voiced=0;silent_windows=0
+        utterance=[];quiet=0;floor=0.000028 if mic_gain>=32 else 0.001;last_thought=0.0;last_speech=0.0
+        last_mic_report=0.0;peak_mic=0.0;peak_boosted=0.0;mic_blocks=0;voiced=0;silent_windows=0
         tts_future=None;tts_text=None;last_near=False
         # Discard startup audio captured before the game/LLM was ready.
         while True:
@@ -284,32 +311,35 @@ def main():
                 if not s.get("focused") or speaking or not near:
                     utterance=[];quiet=0;voiced=0;preroll.clear()
                 else:
-                    samples=array.array("h",block)
-                    rms=math.sqrt(sum((v/32768)**2 for v in samples)/max(1,len(samples)))
+                    samples,scale,rms,peak=mic_levels(block,mic_dtype)
+                    pcm,effective=mic_boost(samples,scale,mic_gain,peak)
                     mic_blocks+=1;peak_mic=max(peak_mic,rms)
-                    threshold=max(.0025,floor*2.8)
+                    peak_boosted=max(peak_boosted,rms*effective)
+                    # Gate on the original signal relative to its noise floor.
+                    # Gain alone must not turn background noise into speech.
+                    ratio=(1.45 if utterance else 1.9) if mic_gain>=32 else (1.8 if utterance else 2.8)
+                    threshold=max(.0025/mic_gain,floor*ratio)
                     active=rms>threshold
                     if not utterance and not active:
-                        floor=.96*floor+.04*rms;preroll.append(block)
+                        floor=.96*floor+.04*rms;preroll.append(pcm)
                     if active:
                         if not utterance:
                             utterance=list(preroll);preroll.clear()
-                        utterance.append(block);quiet=0;voiced+=1
+                        utterance.append(pcm);quiet=0;voiced+=1
                     elif utterance:
-                        utterance.append(block);quiet+=1
+                        utterance.append(pcm);quiet+=1
                     if utterance and (quiet>=9 or len(utterance)>=160):
                         if voiced>=4 and asr_future is None:
                             log(f"ASR debut duree_ms={len(utterance)*50} voix_ms={voiced*50}")
                             asr_future=asr.submit(transcribe,b"".join(utterance),native_rate)
                         utterance=[];quiet=0;voiced=0
                     if now-last_mic_report>=5.0:
-                        log(f"micro blocs={mic_blocks} pic_rms={peak_mic:.5f} seuil={threshold:.5f} parole_en_cours={int(bool(utterance))}")
-                        if mic_blocks>=60 and peak_mic<0.0001:
+                        log(f"micro blocs={mic_blocks} rms_brut={peak_mic:.7f} rms_boost={peak_boosted:.5f} bruit_brut={floor:.7f} seuil_brut={threshold:.7f} parole_en_cours={int(bool(utterance))}")
+                        if mic_blocks>=60 and peak_mic<0.000001:
                             silent_windows+=1
-                            if silent_windows==2:
-                                log("MIC SIGNAL QUASI NUL: flux WASAPI ouvert mais aucune voix exploitable; verifier entree Oculus dans Windows/Quest Link")
-                        elif peak_mic>=0.0001:silent_windows=0
-                        peak_mic=0.;mic_blocks=0;last_mic_report=now
+                            if silent_windows==2:log("MIC SIGNAL NUL: aucun gain ne peut recreer une voix absente")
+                        elif peak_mic>=0.000001:silent_windows=0
+                        peak_mic=0.;peak_boosted=0.;mic_blocks=0;last_mic_report=now
             if asr_future is not None and asr_future.done():
                 try: text=asr_future.result()
                 except Exception as e: log("ASR error: "+str(e));text=""
