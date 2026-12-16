@@ -1049,6 +1049,85 @@ WorldObject AppendGeometry(SceneData& scene,const MeshData& cooked,uint32_t mate
     part.boundRadius=std::max(.001f,Length({range.bounds.x,range.bounds.y,range.bounds.z})+range.bounds.w);
     return part;
 }
+
+// Review only: use the exact locally exported Blender mesh, not a new recipe.
+// ForestCatalog requires one woody and one foliar source per assembly.
+OrganicTreeEnvelope fontaineReviewEnvelope{};
+OrganicTreeSource ImportFontaineReview(SceneData& scene){
+    const DWORD length=GetEnvironmentVariableW(L"OASIS_FONTAINE_GLB",nullptr,0);
+    if(!length)Fail("FONTAINE: local Blender GLB path missing");
+    std::wstring path(length,L'\0');
+    const DWORD actual=GetEnvironmentVariableW(L"OASIS_FONTAINE_GLB",path.data(),length);
+    if(!actual||actual>=length)Fail("FONTAINE: invalid GLB path");
+    path.resize(actual);
+    auto input=LoadSceneGLTF(path,false,false);
+    std::array<Triangles,2> parts;
+    OrganicTreeEnvelope envelope{};
+    uint64_t triangleCount=0;
+    for(const auto& object:input.objects){
+        const auto& name=input.materialNames.at(object.material);
+        const bool leaves=name.find("feuille")!=std::string::npos;
+        if(!leaves&&name.find("ecorce")==std::string::npos&&name.find("rameaux")==std::string::npos)
+            Fail("FONTAINE: unexpected material in Blender export");
+        auto& dst=parts[leaves?1u:0u];
+        const auto& range=input.meshes.ranges.at(object.mesh);
+        if(range.indexCount%3u||!range.vertexCount||!range.indexCount)
+            Fail("FONTAINE: invalid primitive");
+        triangleCount+=range.indexCount/3u;
+        if(triangleCount>WillowTrianglePlateau)Fail("FONTAINE: exceeds artistic triangle plateau");
+        const auto base=uint32_t(dst.vertices.size());
+        for(uint32_t i=0;i<range.vertexCount;++i){
+            auto vertex=input.meshes.vertices.at(range.firstVertex+i);
+            // This static GLB already has its node transforms baked by LoadSceneGLTF.
+            // No geometry changes, duplication or rescaling.
+            vertex.uv1={};
+            const auto p=vertex.position;
+            envelope.radius=std::max(envelope.radius,std::hypot(p.x,p.z));
+            envelope.low=std::min(envelope.low,p.y);
+            envelope.high=std::max(envelope.high,p.y);
+            dst.vertices.push_back(vertex);
+        }
+        for(uint32_t i=0;i<range.indexCount;++i){
+            const auto index=input.meshes.indices.at(range.firstIndex+i);
+            if(index<range.firstVertex||index-range.firstVertex>=range.vertexCount)
+                Fail("FONTAINE: primitive index outside its range");
+            dst.indices.push_back(base+index-range.firstVertex);
+        }
+    }
+    if(parts[0].indices.empty()||parts[1].indices.empty()||envelope.high<1.f)
+        Fail("FONTAINE: incomplete botanical export");
+    // Release importer scratch before cooking the two MG2 ranges.
+    input=SceneData{};
+    const auto bark=AppendMaterial(scene,"FONTAINE wood","plant.bark",{.185f,.125f,.080f},.89f);
+    const auto foliage=AppendMaterial(scene,"FONTAINE opaque foliage","plant.leaf_living",{.22f,.36f,.075f},.68f);
+    scene.materials[foliage].alphaMode=0u;
+    scene.materials[foliage].doubleSided=1u;
+    OrganicTreeSource source;
+    source.triangles=triangleCount;
+    source.parts.push_back(AppendGeometry(scene,CookMesh(std::move(parts[0])),bark));
+    source.parts.push_back(AppendGeometry(scene,CookMesh(std::move(parts[1])),foliage));
+    scene.canopy=CanopyLibrary{};
+    CanopyAssembly assembly{};
+    assembly.species=2u;
+    assembly.variation=WillowVariantFirst;
+    assembly.meshes={source.parts[0].mesh,source.parts[1].mesh};
+    assembly.materials={bark,foliage};
+    scene.canopy.species[2].assemblies.push_back(0u);
+    scene.canopy.assemblies.push_back(std::move(assembly));
+    scene.meshes.skin.resize(scene.meshes.vertices.size());
+    if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3u,Invalid);
+    fontaineReviewEnvelope={envelope.radius+.25f,envelope.low-.10f,envelope.high+.15f};
+    char line[256];
+    std::snprintf(line,sizeof(line),
+        "fontaine_review source=blender_glb instances=1 source_triangles=%llu bark_triangles=%u foliage_triangles=%u alpha_mask=0\\r\\n",
+        static_cast<unsigned long long>(triangleCount),
+        scene.meshes.ranges.at(source.parts[0].mesh).indexCount/3u,
+        scene.meshes.ranges.at(source.parts[1].mesh).indexCount/3u);
+    DiagnosticLine(line);
+    MarkDiagnosticStartupProgress();
+    return source;
+}
+
 BotanicalBake::Recipe LoadRecipe(unsigned species,unsigned variant,BotanicalBake::Stats& stats){
     const auto key=BotanicalBake::RecipeKey(species,variant);
     BotanicalBake::Recipe recipe;
@@ -1138,6 +1217,10 @@ FernCoverSources BuildFernCoverSources(SceneData& scene){
 }
 std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerSpecies,bool /*legacyPalette*/,bool includeBushy){
     const bool willow=VegetationPark&&includeBushy;
+    if(willow){
+        if(fontaineReviewEnvelope.radius<=0.f)Fail("FONTAINE: geometry must precede envelope");
+        return {fontaineReviewEnvelope};
+    }
     std::vector<OrganicTreeEnvelope> result(willow?WillowReviewCount:size_t(variantsPerSpecies)*3u+(includeBushy?ContinentalExtraRecipes.size():0u));
     BotanicalBake::Stats stats;
     auto prepare=[&](unsigned s,unsigned v,size_t index){
@@ -1168,6 +1251,11 @@ std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerS
 std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned variantsPerSpecies,bool /*legacyPalette*/,bool includeBushy){
     if(!variantsPerSpecies||variantsPerSpecies>UINT32_MAX/3u||(includeBushy&&variantsPerSpecies!=1u))Fail("Invalid botanical variant count");
     const bool willow=VegetationPark&&includeBushy;
+    if(willow){
+        std::vector<OrganicTreeSource> review;
+        review.push_back(ImportFontaineReview(scene));
+        return review;
+    }
     const auto count=willow?size_t(WillowReviewCount):size_t(variantsPerSpecies)*3u+(includeBushy?ContinentalExtraRecipes.size():0u);
     std::vector<OrganicTreeSource> result(count);
     auto& library=scene.canopy;

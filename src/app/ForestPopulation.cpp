@@ -119,7 +119,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         auto& plants=page.plants;
         if(VegetationPark){
             if(face)return;
-            // The three named review specimens, with stable planetary addresses.
+            // The single named FONTAINE review specimen, with a stable planetary address.
             for(unsigned m=0;m<WillowReviewCount;++m){
                 const double x=park.x+WillowReviewOffset(m),z=park.z;
                 const auto cell=territory.Locate(x,z);

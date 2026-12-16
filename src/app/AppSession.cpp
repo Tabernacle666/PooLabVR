@@ -2265,7 +2265,7 @@ Pose BetaSpawn(const BuildingCampus& building){
     static_assert(BuildingCampus::MasterPlayerDistance==ChokepointEndMeters);
     if(VegetationPark){
         const auto seed=building.ReceptionSpawn();const auto c=VegetationParkCenter({seed.x,seed.y,seed.z});
-        XMFLOAT3 eye{float(c.x),float(c.y),float(c.z-75.)};
+        XMFLOAT3 eye{float(c.x),float(c.y),float(c.z-28.)};
         eye.y=building.GroundHeight(eye).value_or(eye.y)+1.72f;
         return SolarLookAt(eye,Add(eye,{0,0,1}));
     }
@@ -4128,7 +4128,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 // Keep the fixed datum and physical contact for every composition.
                 // Only SurfaceSupply may publish BETA terrain geometry.
                 building->InstallReceptionGround(*campusScene,world);
-                if(VegetationPark)InstallVegetationParkWalk(*campusScene,world,*building);
+                // FONTAINE review: native ground only, no park road or sidewalk.
                 if(!ReceptionHasSurface()){
                     *campusScene=SceneData{};
                     campusScene->solarSystem=true;

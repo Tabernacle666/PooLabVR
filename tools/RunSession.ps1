@@ -147,8 +147,13 @@ try {
             # Only integrated runtime assets are staged; laboratory vehicles stay out.
             Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB -ErrorAction SilentlyContinue
             if ($env:OASIS_VEGETATION_PARK -eq '1') {
-                $walk = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle sidewalk
-                $env:OASIS_SIDEWALK_MODEL=$walk.Model
+                # Consume the exact mesh already produced by BlenderConnector.
+                $fontaine = Join-Path (Split-Path -Parent $repo) 'BlenderConnector\outputs\atelier\013-fontaine-botanique\FONTAINE.glb'
+                if (!(Test-Path -LiteralPath $fontaine -PathType Leaf)) {
+                    throw "FONTAINE.glb absent : $fontaine"
+                }
+                $env:OASIS_FONTAINE_GLB = (Resolve-Path -LiteralPath $fontaine).Path
+                Write-Host "[OASIS] FONTAINE seul : $env:OASIS_FONTAINE_GLB"
             }
             if ($PlanetBenchmarkKm -gt 0 -or $env:OASIS_VEGETATION_PARK -eq '1') {
                 Remove-Item Env:OASIS_BIGRED_GLB -ErrorAction SilentlyContinue
@@ -156,7 +161,7 @@ try {
                 $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
                 $env:OASIS_BIGRED_GLB = $bigred.Model
             }
-            if ($PlanetBenchmarkTree -notin @('empty','ground','grass','trees','offices')) {
+            if ($env:OASIS_VEGETATION_PARK -ne '1' -and $PlanetBenchmarkTree -notin @('empty','ground','grass','trees','offices')) {
                 $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp
                 $env:OASIS_LAMP_GLB = $lamp.Model
             } else {Remove-Item Env:OASIS_LAMP_GLB -ErrorAction SilentlyContinue}
