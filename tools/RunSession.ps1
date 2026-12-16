@@ -81,6 +81,16 @@ try {
     $exeHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash
     if ($Build) {
         @{revision=$checkoutRevision;sha256=$exeHash} | ConvertTo-Json | Set-Content -LiteralPath $buildIdentity -Encoding UTF8
+        if ($branch -eq 'team/vegetation') {
+            # The pull above may have replaced this script. Start the freshly
+            # checked-out launcher after compilation, without a second build.
+            $fresh=@{}
+            foreach ($key in $PSBoundParameters.Keys) {
+                if ($key -ne 'Build') {$fresh[$key]=$PSBoundParameters[$key]}
+            }
+            & (Join-Path $PSScriptRoot 'RunSession.ps1') @fresh
+            exit $LASTEXITCODE
+        }
     }
     $env:OASIS_SOURCE_REVISION = 'unknown'
     if (Test-Path -LiteralPath $buildIdentity) {
@@ -148,9 +158,19 @@ try {
             Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB -ErrorAction SilentlyContinue
             if ($env:OASIS_VEGETATION_PARK -eq '1') {
                 # Consume the exact mesh already produced by BlenderConnector.
-                $fontaine = Join-Path (Split-Path -Parent $repo) 'BlenderConnector\outputs\atelier\013-fontaine-botanique\FONTAINE.glb'
-                if (!(Test-Path -LiteralPath $fontaine -PathType Leaf)) {
-                    throw "FONTAINE.glb absent : $fontaine"
+                $relative = 'outputs\atelier\013-fontaine-botanique\FONTAINE.glb'
+                $parent = Split-Path -Parent $repo
+                $fontaine = Join-Path $parent ('BlenderConnector\' + $relative)
+                if ($env:OASIS_FONTAINE_GLB -and (Test-Path -LiteralPath $env:OASIS_FONTAINE_GLB -PathType Leaf)) {
+                    $fontaine = $env:OASIS_FONTAINE_GLB
+                } elseif (!(Test-Path -LiteralPath $fontaine -PathType Leaf)) {
+                    $matches = @(Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+                        $candidate = Join-Path $_.FullName $relative
+                        if (Test-Path -LiteralPath $candidate -PathType Leaf) {$candidate}
+                    })
+                    if ($matches.Count -eq 1) {$fontaine = $matches[0]}
+                    elseif ($matches.Count -gt 1) {throw "Plusieurs exports FONTAINE V2 trouves : $($matches -join '; ')"}
+                    else {throw "FONTAINE V2 absent. Export attendu : $fontaine"}
                 }
                 $env:OASIS_FONTAINE_GLB = (Resolve-Path -LiteralPath $fontaine).Path
                 Write-Host "[OASIS] FONTAINE seul : $env:OASIS_FONTAINE_GLB"
