@@ -1114,7 +1114,7 @@ FernCoverSources BuildFernCoverSources(SceneData& scene){
 }
 std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerSpecies,bool /*legacyPalette*/,bool includeBushy){
     const bool willow=VegetationPark&&includeBushy;
-    std::vector<OrganicTreeEnvelope> result(willow?WillowStudyCount:size_t(variantsPerSpecies)*3u+(includeBushy?ContinentalExtraRecipes.size():0u));
+    std::vector<OrganicTreeEnvelope> result(willow?WillowReviewCount:size_t(variantsPerSpecies)*3u+(includeBushy?ContinentalExtraRecipes.size():0u));
     BotanicalBake::Stats stats;
     auto prepare=[&](unsigned s,unsigned v,size_t index){
         const auto recipe=LoadRecipe(s,v,stats);
@@ -1132,7 +1132,7 @@ std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerS
         out.radius+=.25f;out.low-=.10f;out.high+=.15f;
     };
     if(willow){
-        for(unsigned i=0;i<WillowStudyCount;++i)prepare(2u,WillowVariantFirst+i,i);
+        for(unsigned i=0;i<WillowReviewCount;++i)prepare(2u,WillowVariantFirst+WillowReviewFirst+i,i);
     }else{
         for(unsigned v=0;v<variantsPerSpecies;++v)for(unsigned s=0;s<3u;++s)prepare(s,v,size_t(v)*3u+s);
         if(includeBushy)for(size_t i=0;i<ContinentalExtraRecipes.size();++i){
@@ -1144,7 +1144,7 @@ std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerS
 std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned variantsPerSpecies,bool /*legacyPalette*/,bool includeBushy){
     if(!variantsPerSpecies||variantsPerSpecies>UINT32_MAX/3u||(includeBushy&&variantsPerSpecies!=1u))Fail("Invalid botanical variant count");
     const bool willow=VegetationPark&&includeBushy;
-    const auto count=willow?size_t(WillowStudyCount):size_t(variantsPerSpecies)*3u+(includeBushy?ContinentalExtraRecipes.size():0u);
+    const auto count=willow?size_t(WillowReviewCount):size_t(variantsPerSpecies)*3u+(includeBushy?ContinentalExtraRecipes.size():0u);
     std::vector<OrganicTreeSource> result(count);
     auto& library=scene.canopy;
     library=CanopyLibrary{};
@@ -1152,9 +1152,9 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
     const auto started=GetTickCount64();
     BotanicalBake::Stats recipes,meshes,atlases;
     if(willow){
-        for(unsigned i=0;i<WillowStudyCount;++i){
+        for(unsigned i=0;i<WillowReviewCount;++i){
             library.species[2].assemblies.push_back(uint32_t(library.assemblies.size()));
-            library.assemblies.push_back(ImportRecipe(library,LoadRecipe(2u,WillowVariantFirst+i,recipes)));
+            library.assemblies.push_back(ImportRecipe(library,LoadRecipe(2u,WillowVariantFirst+WillowReviewFirst+i,recipes)));
         }
     }else{
         for(uint32_t variation=0;variation<variantsPerSpecies;++variation)

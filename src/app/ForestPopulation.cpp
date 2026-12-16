@@ -16,11 +16,11 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     const auto& territory=sites->terrain.Catalogue();
     Population result;
     result.treesPerCell=TreeSlotsPerCell; // candidate capacity, never a compulsory occupancy
-    if(scene.canopy.assemblies.size()!=(VegetationPark?WillowStudyCount:ContinentalTreeModels))Fail("Forest biology model order");
+    if(scene.canopy.assemblies.size()!=(VegetationPark?WillowReviewCount:ContinentalTreeModels))Fail("Forest biology model order");
     if(VegetationPark){
         if(!scene.forestUnderstory.empty())Fail("Willow study must have no understory catalogue");
-        for(unsigned i=0;i<WillowStudyCount;++i)
-            if(scene.canopy.assemblies[i].variation!=WillowVariantFirst+i)Fail("Willow study model order");
+        for(unsigned i=0;i<WillowReviewCount;++i)
+            if(scene.canopy.assemblies[i].variation!=WillowVariantFirst+WillowReviewFirst+i)Fail("Willow study model order");
     }else if(scene.canopy.assemblies[3].variation!=BushyBroadleafVariant||
        scene.canopy.assemblies[4].variation!=YoungTreeVariant||
        scene.canopy.assemblies[5].variation!=VeteranBroadleafVariant||
@@ -119,10 +119,9 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         auto& plants=page.plants;
         if(VegetationPark){
             if(face)return;
-            // Five permanent planet-addressed specimens, west to east A-E.
-            // The player starts south of the line facing north.
-            for(unsigned m=0;m<WillowStudyCount;++m){
-                const double x=park.x+(double(m)-2.)*44.,z=park.z;
+            // Single E specimen, same authored geometry and planetary address.
+            for(unsigned m=0;m<WillowReviewCount;++m){
+                const double x=park.x+(double(m+WillowReviewFirst)-2.)*44.,z=park.z;
                 const auto cell=territory.Locate(x,z);
                 if(!cell||!owns(cell->x,cell->z))continue;
                 const auto y=territory.Support(x,z);

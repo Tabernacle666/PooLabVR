@@ -15,6 +15,8 @@ inline constexpr uint32_t VeteranBroadleafVariant=0x56455445u;
 // veteran broadleaf, young conifers.
 inline constexpr unsigned ContinentalTreeModels=8u;
 inline constexpr unsigned WillowStudyCount=5u;
+// The review loads E alone; A-D stay authored, with their cache identities intact.
+inline constexpr unsigned WillowReviewCount=1u,WillowReviewFirst=4u;
 // New recipe IDs invalidate only the five willow source/geometry bakes.
 inline constexpr uint32_t WillowVariantFirst=0x57494c40u;
 inline constexpr bool IsWillowVariant(uint32_t v){return v>=WillowVariantFirst&&v<WillowVariantFirst+WillowStudyCount;}
