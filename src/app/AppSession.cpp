@@ -3996,7 +3996,8 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             }
         }
         building->SetPermanentTerrain(scene,sites);
-        if(betaMode&&!mg2Review&&PlanetBenchmarkKm<=0.&&!PlanetBakeOnly&&ReceptionHasSurface())building->PrepareMudExperiment();
+        // Urban reception uses the native road spawn and Big Red. The technical
+        // soil circuit remains in Integration/Capacites; do not load it here.
         DiagnosticLine("terr01_source=ready legacy_forest=0 river=0\r\n");
     }
     if(mg2Catalog&&useCampus&&!buildingLoop){
