@@ -209,7 +209,7 @@ def main():
         s.bind(("127.0.0.1",0));port=s.getsockname()[1]
     server=subprocess.Popen([exe("llama-server.exe"),"-m",str(ROOT/"Qwen3-1.7B-Q4_K_M.gguf"),
                              "--host","127.0.0.1","--port",str(port),"-t","1","-tb","1",
-                             "-ngl","0","-c","2048","-np","1","--jinja"],
+                             "-ngl","0","-c","3072","-np","1","--jinja"],
                              stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=FLAGS)
     blocks=queue.Queue(maxsize=200)
     stream=None
