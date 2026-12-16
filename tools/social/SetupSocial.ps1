@@ -26,9 +26,18 @@ function Install-Release([string]$Project,[string]$Pattern,[string]$Folder,[stri
     Get-LocalDownload $asset.browser_download_url $zip
     $hash=(Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
     if ($asset.digest -and $asset.digest -ne "sha256:$hash") {throw "Empreinte invalide : $zip"}
-    New-Item -ItemType Directory -Force -Path $dest | Out-Null
-    Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
-    if (!(Get-ChildItem $dest -Filter $Binary -Recurse -File | Select-Object -First 1)) {throw "Binaire absent : $Binary"}
+    # Windows PowerShell 5.1: avoid the host's Expand-Archive cmdlet/parameter binding.
+    # Extract into a fresh sibling directory and publish only a complete installation.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $stage="$dest.extract-$([Guid]::NewGuid().ToString('N'))"
+    try {
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($zip,$stage)
+        if (!(Get-ChildItem $stage -Filter $Binary -Recurse -File | Select-Object -First 1)) {throw "Binaire absent : $Binary"}
+        if (Test-Path -LiteralPath $dest) {Remove-Item -LiteralPath $dest -Recurse -Force}
+        Move-Item -LiteralPath $stage -Destination $dest
+    } finally {
+        if (Test-Path -LiteralPath $stage) {Remove-Item -LiteralPath $stage -Recurse -Force}
+    }
     "$Project $($release.tag_name) $($asset.name) sha256:$hash" | Add-Content (Join-Path $Root 'versions.txt')
     Remove-Item -LiteralPath $zip -Force
 }
