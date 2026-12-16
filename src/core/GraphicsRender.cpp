@@ -5,6 +5,7 @@
 #include <cstring>
 #include <set>
 #include <cstdio>
+#include <string>
 
 namespace OASIS {
 void DiagnosticLine(const char*) noexcept;
@@ -1159,7 +1160,9 @@ float Halton(uint32_t index,uint32_t base){
                 fp.Offset+=offset;
             }
             auto* image=slot.image.resource.Get();
-            const auto node=frameGraph.AddPass("Book.Print",GraphQueue::Direct,8,
+            // Each pending page has its own graph identity; keep upload priority 8.
+            const auto passName=std::string("Book.Print.")+std::to_string(index);
+            const auto node=frameGraph.AddPass(passName.c_str(),GraphQueue::Direct,8,
                 [slice,image,footprints=std::move(footprints)](const CompiledNode&,ID3D12GraphicsCommandList7* l){
                     for(UINT mip=0;mip<footprints.size();++mip){
                         D3D12_TEXTURE_COPY_LOCATION src{},dst{};
