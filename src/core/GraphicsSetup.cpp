@@ -1,9 +1,106 @@
 #include "GraphicsInternal.h"
+#include "PlanetReception.h"
 #include <numeric>
 #include <cstdio>
 
 namespace OASIS {
 void DiagnosticLine(const char*) noexcept;
+namespace {
+    // The continental renderer owns the willow geometry. Keep the original
+    // SceneData intact for its CLOD catalogue and CPU climbing; remove only
+    // the redundant native GPU representation in the botanical review.
+    struct ReviewSlice {
+        size_t first{},end{};
+        size_t Size()const{return end-first;}
+        uint32_t Offset(uint32_t value)const{
+            if(value<=first)return value;
+            if(value<end)Fail("Willow native payload overlap");
+            return uint32_t(value-Size());
+        }
+        uint32_t Index(uint32_t value)const{
+            if(value>=first&&value<end)Fail("Native mesh references willow-only vertex");
+            return Offset(value);
+        }
+        bool Overlaps(uint32_t start,uint32_t count)const{
+            return count&&size_t(start)<end&&size_t(start)+count>first;
+        }
+        template<class T> std::vector<T> Without(const std::vector<T>& src)const{
+            if(first>end||end>src.size())Fail("Willow native payload range");
+            std::vector<T> dst;dst.reserve(src.size()-Size());
+            dst.insert(dst.end(),src.begin(),src.begin()+first);
+            dst.insert(dst.end(),src.begin()+end,src.end());
+            return dst;
+        }
+    };
+    MeshData ReviewNativeMeshes(const SceneData& scene,std::vector<RuntimeMeshPage>& pages,
+                                std::vector<uint32_t>& solids){
+        const auto& src=scene.meshes;
+        std::vector<uint32_t> excluded;
+        for(const auto& assembly:scene.canopy.assemblies)
+            for(const auto mesh:assembly.meshes)excluded.push_back(mesh);
+        std::sort(excluded.begin(),excluded.end());
+        if(excluded.empty()||excluded.back()>=src.ranges.size())Fail("Willow native source list");
+        for(size_t j=0;j<excluded.size();++j){
+            if(excluded[j]!=excluded.front()+j)Fail("Willow native source order");
+            const auto id=excluded[j];
+            if(std::none_of(scene.mg2ForestParts.begin(),scene.mg2ForestParts.end(),
+                [=](const auto& part){return part.botanical&&part.mesh==id;}))Fail("Willow native source provenance");
+            if(j){
+                const auto& a=src.ranges[excluded[j-1]];const auto& b=src.ranges[id];
+                if(a.firstVertex+a.vertexCount!=b.firstVertex||a.firstIndex+a.indexCount!=b.firstIndex||
+                   a.firstMeshlet+a.meshletCount!=b.firstMeshlet)Fail("Willow native payload not contiguous");
+            }
+        }
+        const auto isExcluded=[&](uint32_t mesh){return std::binary_search(excluded.begin(),excluded.end(),mesh);};
+        for(const auto& o:scene.objects)if(isExcluded(o.mesh))Fail("Willow duplicated as a native scene object");
+        const auto& a=src.ranges[excluded.front()];const auto& b=src.ranges[excluded.back()];
+        const ReviewSlice v{a.firstVertex,size_t(b.firstVertex)+b.vertexCount};
+        const ReviewSlice i{a.firstIndex,size_t(b.firstIndex)+b.indexCount};
+        const ReviewSlice m{a.firstMeshlet,size_t(b.firstMeshlet)+b.meshletCount};
+        if(!m.Size()||m.end>src.meshlets.size())Fail("Willow native meshlet range");
+        const auto& first=src.meshlets[m.first];const auto& last=src.meshlets[m.end-1];
+        const ReviewSlice remap{first.vertexOffset,size_t(last.vertexOffset)+last.vertexCount};
+        const ReviewSlice tri{first.triangleOffset,size_t(last.triangleOffset)+last.triangleCount};
+        MeshData dst;
+        dst.vertices=v.Without(src.vertices);dst.indices=i.Without(src.indices);
+        dst.meshlets=m.Without(src.meshlets);dst.remap=remap.Without(src.remap);dst.triangles=tri.Without(src.triangles);
+        if(!src.skin.empty())dst.skin=v.Without(src.skin);
+        dst.ranges=src.ranges;dst.deformations=src.deformations;dst.motions=src.motions;dst.morphs=src.morphs;
+        for(auto& value:dst.indices)value=v.Index(value);
+        for(auto& value:dst.remap)value=v.Index(value);
+        for(auto& item:dst.meshlets){
+            if(remap.Overlaps(item.vertexOffset,item.vertexCount)||tri.Overlaps(item.triangleOffset,item.triangleCount))
+                Fail("Willow native meshlet overlap");
+            item.vertexOffset=remap.Offset(item.vertexOffset);item.triangleOffset=tri.Offset(item.triangleOffset);
+        }
+        for(uint32_t id=0;id<dst.ranges.size();++id){
+            auto& item=dst.ranges[id];
+            if(isExcluded(id)){
+                const auto bounds=item.bounds;item={};item.bounds=bounds;continue;
+            }
+            if(v.Overlaps(item.firstVertex,item.vertexCount)||i.Overlaps(item.firstIndex,item.indexCount)||
+               m.Overlaps(item.firstMeshlet,item.meshletCount))Fail("Willow native range overlap");
+            item.firstVertex=v.Offset(item.firstVertex);item.firstIndex=i.Offset(item.firstIndex);
+            item.firstMeshlet=m.Offset(item.firstMeshlet);
+        }
+        for(auto& page:pages){
+            if(isExcluded(page.mesh))Fail("Willow native writable page");
+            page.firstRemap=remap.Offset(page.firstRemap);page.firstTriangle=tri.Offset(page.firstTriangle);
+        }
+        if(!scene.triangleSolids.empty()){
+            if(i.first%3u||i.end%3u)Fail("Willow native solid alignment");
+            solids=ReviewSlice{i.first/3u,i.end/3u}.Without(scene.triangleSolids);
+        }
+        const uint64_t bytes=v.Size()*sizeof(Vertex)+i.Size()*sizeof(uint32_t)+m.Size()*sizeof(Meshlet)+
+            remap.Size()*sizeof(uint32_t)+tri.Size()*sizeof(std::array<uint32_t,3>)+
+            (src.skin.empty()?0ull:v.Size()*sizeof(SkinVertex));
+        char line[256];std::snprintf(line,sizeof(line),
+            "willow_native_duplicate_removed meshes=%zu source_triangles=%zu gpu_payload_bytes=%llu\\r\\n",
+            excluded.size(),i.Size()/3u,static_cast<unsigned long long>(bytes));
+        DiagnosticLine(line);
+        return dst;
+    }
+}
     void Graphics::Impl::ApplySurfaceEdits(std::span<const uint32_t> indices){
         if(baseSurfaceData.empty())return;
         std::vector<uint32_t> all;
@@ -517,7 +614,7 @@ void DiagnosticLine(const char*) noexcept;
         };
         std::vector<Job> jobs; jobs.reserve(meshCount);
         for(uint32_t i=0;i<meshCount;++i){
-            if(RuntimePage(i)||blas[i])continue;
+            if(RuntimePage(i)||blas[i]||(VegetationPark&&!meshes.ranges[i].indexCount))continue;
             const auto key=StaticBlasKey(i);
             const auto hit=vramCache.AcquireExisting(key,true);
             if(hit){blas[i]=hit.resource;continue;}
@@ -930,7 +1027,13 @@ void DiagnosticLine(const char*) noexcept;
         xrColorTargets.clear();for(auto* image:output.colors){xrRTV.push_back(MakeRTV(image,colorFormat));xrColorTargets.emplace_back(image);}
         for(auto* image:output.depths)xrDSV.push_back(MakeDSV(image));
         auto texture=[&](TextureResource& r,DXGI_FORMAT format,UINT samples,UINT layers,UINT levels,D3D12_RESOURCE_FLAGS flags,UINT w=0,UINT h=0){auto desc=Texture(w?w:width,h?h:height,format,samples,layers,levels,flags);if(r.resource&&SameResourceDesc(r.resource->GetDesc(),desc)){passGraph.Forget(r.resource.Get());return;}D3D12_CLEAR_VALUE clear{};clear.Format=format==DXGI_FORMAT_R32_TYPELESS?DXGI_FORMAT_D32_FLOAT:format;clear.DepthStencil.Depth=0;passGraph.Forget(r.resource.Get());r.resource.Reset();r.layout=D3D12_BARRIER_LAYOUT_COMMON;r.resource=Placed(desc,D3D12_RESOURCE_STATE_COMMON,(flags&(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET|D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL))?&clear:nullptr);};
-        meshes=assets.meshes;runtimeMeshPages=assets.runtimeMeshPages;writableSceneMeshes=assets.writableStaticGeometry;const bool privateGeometry=writableSceneMeshes||!runtimeMeshPages.empty();if(privateGeometry&&++geometryGenerationSerial==0)Fail("writable geometry generation overflow");hdrResolvedRTV=Invalid;if(!ConfigureSampleTargets(true))Fail("Initial sample targets");
+        runtimeMeshPages=assets.runtimeMeshPages;
+         std::vector<uint32_t> reviewSolids;
+         const bool compactWillows=VegetationPark&&bool(assets.forestPopulation);
+         if(compactWillows)meshes=ReviewNativeMeshes(assets,runtimeMeshPages,reviewSolids);
+         else meshes=assets.meshes;
+         const auto& nativeSolids=compactWillows?reviewSolids:assets.triangleSolids;
+         writableSceneMeshes=assets.writableStaticGeometry;const bool privateGeometry=writableSceneMeshes||!runtimeMeshPages.empty();if(privateGeometry&&++geometryGenerationSerial==0)Fail("writable geometry generation overflow");hdrResolvedRTV=Invalid;if(!ConfigureSampleTargets(true))Fail("Initial sample targets");
         if(!assets.meshes.ranges.empty()) {
         if(vrsTileSize&&!output.desktop&&viewCount==2u){
             const uint32_t tileWidth=(width+vrsTileSize-1u)/vrsTileSize;
@@ -1064,11 +1167,11 @@ void DiagnosticLine(const char*) noexcept;
             geometryUAVs[4]=UavBuffer(triangles.Get(),uint32_t(meshes.triangles.size()),sizeof(std::array<uint32_t,3>),geometryUAVs[4]);
             geometryUAVs[5]=UavBuffer(ranges.Get(),uint32_t(meshes.ranges.size()),sizeof(MeshRange),geometryUAVs[5]);
         }
-        if(!assets.triangleSolids.empty()){
-            if(assets.triangleSolids.size()*3!=meshes.indices.size())Fail("triangle solid count");
-            triangleSolids=writableSceneMeshes?CachedUploadVector(assets.triangleSolids,CacheWritableTriangleSolids,geometryGenerationSerial,nullptr,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS):CachedUploadVector(assets.triangleSolids,CacheTriangleSolids);
-            triangleSolidsSRV=Srv(triangleSolids.Get(),uint32_t(assets.triangleSolids.size()),sizeof(uint32_t),triangleSolidsSRV);
-            if(writableSceneMeshes)triangleSolidsUAV=UavBuffer(triangleSolids.Get(),uint32_t(assets.triangleSolids.size()),sizeof(uint32_t),triangleSolidsUAV);
+        if(!nativeSolids.empty()){
+            if(nativeSolids.size()*3!=meshes.indices.size())Fail("triangle solid count");
+            triangleSolids=writableSceneMeshes?CachedUploadVector(nativeSolids,CacheWritableTriangleSolids,geometryGenerationSerial,nullptr,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS):CachedUploadVector(nativeSolids,CacheTriangleSolids);
+            triangleSolidsSRV=Srv(triangleSolids.Get(),uint32_t(nativeSolids.size()),sizeof(uint32_t),triangleSolidsSRV);
+            if(writableSceneMeshes)triangleSolidsUAV=UavBuffer(triangleSolids.Get(),uint32_t(nativeSolids.size()),sizeof(uint32_t),triangleSolidsUAV);
         }
         if(assets.samplers.size()>1021)Fail("material sampler capacity");
         for(uint32_t i=0;i<assets.samplers.size();i++){const auto& source=assets.samplers[i];D3D12_SAMPLER_DESC sampler{};auto address=[](uint32_t mode){return mode==33071?D3D12_TEXTURE_ADDRESS_MODE_CLAMP:mode==33648?D3D12_TEXTURE_ADDRESS_MODE_MIRROR:D3D12_TEXTURE_ADDRESS_MODE_WRAP;};sampler.AddressU=address(source.wrapS);sampler.AddressV=address(source.wrapT);sampler.AddressW=D3D12_TEXTURE_ADDRESS_MODE_WRAP;bool minLinear=source.minFilter==9729||source.minFilter==9985||source.minFilter==9987,magLinear=source.magFilter!=9728,mipLinear=source.minFilter==9986||source.minFilter==9987;sampler.Filter=D3D12_ENCODE_BASIC_FILTER(minLinear?D3D12_FILTER_TYPE_LINEAR:D3D12_FILTER_TYPE_POINT,magLinear?D3D12_FILTER_TYPE_LINEAR:D3D12_FILTER_TYPE_POINT,mipLinear?D3D12_FILTER_TYPE_LINEAR:D3D12_FILTER_TYPE_POINT,D3D12_FILTER_REDUCTION_TYPE_STANDARD);sampler.ComparisonFunc=D3D12_COMPARISON_FUNC_ALWAYS;sampler.MaxAnisotropy=1;sampler.MaxLOD=source.minFilter==9728||source.minFilter==9729?0:D3D12_FLOAT32_MAX;if(source.minFilter==SamplerData::Anisotropic4||source.minFilter==SamplerData::Anisotropic8){sampler.Filter=D3D12_FILTER_ANISOTROPIC;sampler.MaxAnisotropy=source.minFilter==SamplerData::Anisotropic8?8u:4u;}auto handle=samplers->GetCPUDescriptorHandleForHeapStart();handle.ptr+=SIZE_T(i+3)*device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);device->CreateSampler(&sampler,handle);}
@@ -1118,7 +1221,8 @@ void DiagnosticLine(const char*) noexcept;
         for(auto& f:frames){
             std::vector<XMUINT4> addresses(meshes.ranges.size());
             for(uint32_t i=0;i<addresses.size();++i){
-                auto staticAddress=blas[i]->GetGPUVirtualAddress();
+                if(!blas[i]&&!(VegetationPark&&!meshes.ranges[i].indexCount))Fail("Native BLAS absent");
+                auto staticAddress=blas[i]?blas[i]->GetGPUVirtualAddress():0ull;
                 const auto dynamic=meshDynamicIndex[i];
                 auto frameAddress=dynamic==Invalid?staticAddress:f.dynamicBLAS[dynamic]->GetGPUVirtualAddress();
                 addresses[i]={uint32_t(staticAddress),uint32_t(staticAddress>>32),
