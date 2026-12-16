@@ -207,14 +207,8 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             }
         }
         const auto& body=territory.Body();
-        const PlanetSurface surface{body,TerritorialCatalog::Side*.5};
         for(auto& plant:plants){
-            auto offset=PlantStock::Global({plant.x,plant.y,plant.z},face);
-            // Keep creation cells, ordinals and habitat unchanged. Seat roots
-            // and grass on the same native triangles as physical contact.
-            if(FirstPlanetReception)
-                if(const auto contact=surface.RadialContact(page.origin+offset))
-                    offset=*contact-page.origin;
+            const auto offset=PlantStock::Global({plant.x,plant.y,plant.z},face);
             plant.x=float(offset.x);plant.y=float(offset.y);plant.z=float(offset.z);
             const auto up=body.Up(page.origin+offset);
             plant.pitch=float(std::asin(std::clamp(up.z,-1.,1.)));
