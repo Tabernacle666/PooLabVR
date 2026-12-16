@@ -3006,6 +3006,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         const bool aboard=shuttle.Active();
         const bool groundVehicle=vehicles&&frame.input.controlContext==ControlContext::GroundVehicle;
+        // Right stick click has no ground-vehicle action. Outside the seat
+        // it retains its existing pedestrian noclip / shuttle bindings.
+        frame.toggleCompositionDepth=groundVehicle&&frame.input.focused&&!exitInitiated&&frame.input.Pressed(actions.noclip,1u);
         const bool officePc=frame.input.controlContext==ControlContext::OfficePc;
         const bool climbing=mappings.ClimbingOwnsFrame();
         if(vehicles){
