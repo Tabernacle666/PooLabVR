@@ -53,6 +53,7 @@ class NativeMudTerrain {
         std::vector<float> published;
         std::vector<uint8_t> cover;
         bool resolved{};
+        uint64_t revision{};
     };
     struct Pending {
         Key key;
@@ -60,6 +61,7 @@ class NativeMudTerrain {
         float radius;
         std::vector<float> heights;
         std::vector<uint8_t> cover;
+        uint64_t revision{};
     };
     std::map<Key,Page> pages_;
     std::set<Key> dirty_;
@@ -671,7 +673,9 @@ public:
             if(!Core(k))continue;
             if(field_){
                 fieldTouched_[FieldBlock(k)].insert(k);
-                if(auto p=pages_.find(k);p!=pages_.end())p->second.resolved=false;
+                if(auto p=pages_.find(k);p!=pages_.end()){
+                    p->second.resolved=false;++p->second.revision;
+                }
                 if(FieldNear(k,viewerPage,FieldEnter))dirty_.insert(k);
             }else if(pages_.contains(k))dirty_.insert(k);
         }
@@ -702,13 +706,19 @@ public:
             world.ApplyBatch(changes,{},{});
             for(size_t i=0;i<pending_.size();++i){
                 auto& p=pending_[i];auto& page=pages_.at(p.key);
-                page.object=changes[i].object;page.published=std::move(p.heights);page.cover=std::move(p.cover);page.resolved=!dirty_.contains(p.key);
+                page.object=changes[i].object;page.published=std::move(p.heights);page.cover=std::move(p.cover);page.resolved=page.revision==p.revision&&!dirty_.contains(p.key);
             }
             for(auto mesh:retired)graphics.ReleaseRuntimeMesh(mesh);
             pending_.clear();
         }
         if(field_){
             FieldResidency(graphics,world,viewerPage);
+            for(auto it=deferred_.begin();it!=deferred_.end();){
+                if(!FieldNear(*it,viewerPage,FieldEnter)){
+                    if(auto p=pages_.find(*it);p!=pages_.end())p->second.resolved=false;
+                    it=deferred_.erase(it);
+                }else ++it;
+            }
             for(auto it=dirty_.begin();it!=dirty_.end();){
                 if(!FieldNear(*it,viewerPage,FieldEnter))it=dirty_.erase(it);else ++it;
             }
@@ -750,7 +760,7 @@ public:
                 break;
             }
             reportedPressure_=false;
-            pending_.push_back({k,*mesh,radius,std::move(h),std::move(cover)});
+            pending_.push_back({k,*mesh,radius,std::move(h),std::move(cover),page.revision});
             deferred_.erase(k);dirty_.erase(k);
         }
         graphics.EndRuntimeMeshBatch();
