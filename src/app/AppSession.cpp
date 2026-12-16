@@ -2265,7 +2265,7 @@ Pose BetaSpawn(const BuildingCampus& building){
     static_assert(BuildingCampus::MasterPlayerDistance==ChokepointEndMeters);
     if(VegetationPark){
         const auto seed=building.ReceptionSpawn();const auto c=VegetationParkCenter({seed.x,seed.y,seed.z});
-        XMFLOAT3 eye{float(c.x+(double(WillowReviewFirst)-2.)*44.),float(c.y),float(c.z-32.)};
+        XMFLOAT3 eye{float(c.x),float(c.y),float(c.z-75.)};
         eye.y=building.GroundHeight(eye).value_or(eye.y)+1.72f;
         return SolarLookAt(eye,Add(eye,{0,0,1}));
     }

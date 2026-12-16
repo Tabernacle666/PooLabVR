@@ -119,9 +119,9 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         auto& plants=page.plants;
         if(VegetationPark){
             if(face)return;
-            // Single E specimen, same authored geometry and planetary address.
+            // The three named review specimens, with stable planetary addresses.
             for(unsigned m=0;m<WillowReviewCount;++m){
-                const double x=park.x+(double(m+WillowReviewFirst)-2.)*44.,z=park.z;
+                const double x=park.x+WillowReviewOffset(m),z=park.z;
                 const auto cell=territory.Locate(x,z);
                 if(!cell||!owns(cell->x,cell->z))continue;
                 const auto y=territory.Support(x,z);

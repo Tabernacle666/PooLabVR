@@ -4,7 +4,54 @@
 #include "Assets.h"
 #include "PhysicalMaterials.h"
 #include "WorldRegistry.h"
+#include "OrganicForest.h"
+#include <string_view>
 namespace OASIS {
+inline std::array<unsigned,7> WillowSignGlyph(char c){
+        switch(c){
+        case '0':return {14,17,19,21,25,17,14};
+        case '1':return {4,12,4,4,4,4,14};
+        case '2':return {14,17,1,2,4,8,31};
+        case '3':return {30,1,1,14,1,1,30};
+        case '4':return {2,6,10,18,31,2,2};
+        case '5':return {31,16,16,30,1,1,30};
+        case '6':return {14,16,16,30,17,17,14};
+        case '7':return {31,1,2,4,8,8,8};
+        case '8':return {14,17,17,14,17,17,14};
+        case '9':return {14,17,17,15,1,1,14};
+        case 'A':return {14,17,17,31,17,17,17};
+        case 'B':return {30,17,17,30,17,17,30};
+        case 'C':return {14,17,16,16,16,17,14};
+        case 'D':return {30,17,17,17,17,17,30};
+        case 'E':return {31,16,16,30,16,16,31};
+        case 'F':return {31,16,16,30,16,16,16};
+        case 'G':return {14,17,16,23,17,17,14};
+        case 'H':return {17,17,17,31,17,17,17};
+        case 'I':return {14,4,4,4,4,4,14};
+        case 'J':return {7,2,2,2,18,18,12};
+        case 'K':return {17,18,20,24,20,18,17};
+        case 'L':return {16,16,16,16,16,16,31};
+        case 'M':return {17,27,21,21,17,17,17};
+        case 'N':return {17,25,21,19,17,17,17};
+        case 'O':return {14,17,17,17,17,17,14};
+        case 'P':return {30,17,17,30,16,16,16};
+        case 'Q':return {14,17,17,17,21,18,13};
+        case 'R':return {30,17,17,30,20,18,17};
+        case 'S':return {15,16,16,14,1,1,30};
+        case 'T':return {31,4,4,4,4,4,4};
+        case 'U':return {17,17,17,17,17,17,14};
+        case 'V':return {17,17,17,17,17,10,4};
+        case 'W':return {17,17,17,21,21,21,10};
+        case 'X':return {17,17,10,4,10,17,17};
+        case 'Y':return {17,17,10,4,4,4,4};
+        case 'Z':return {31,1,2,4,8,16,31};
+        case ',':return {0,0,0,0,0,4,8};
+        case '-':return {0,0,0,31,0,0,0};
+        case ':':return {0,4,4,0,4,4,0};
+        default:return {};
+        }
+    }
+
 // Reuse the authored PATCH-008 straight module, never a concrete substitute.
 // The existing native planetary street remains the support geometry.
 inline void InstallVegetationParkWalk(SceneData& scene,WorldRegistry& world,const BuildingCampus& building){
@@ -94,6 +141,61 @@ inline void InstallVegetationParkWalk(SceneData& scene,WorldRegistry& world,cons
             objects.push_back(o);
         }
     }
+    // Native world-space signs, facing the player's southern approach.
+    const auto material=[&](XMFLOAT4 color,const char* name){
+        AssetMaterial m{};m.colorRoughness=color;m.doubleSided=1u;
+        ApplyPhysicalMaterial(m,"coating.paint_matte");
+        const auto id=uint32_t(scene.materials.size());
+        scene.materials.push_back(m);scene.materialNames.emplace_back(name);return id;
+    };
+    const auto boardMat=material({.105f,.135f,.12f,.9f},"Willow sign board");
+    const auto inkMat=material({.83f,.84f,.73f,.9f},"Willow sign lettering");
+    auto& mesh=scene.meshes;
+    const auto begin=[&](){MeshRange r{};r.firstVertex=uint32_t(mesh.vertices.size());
+        r.firstIndex=uint32_t(mesh.indices.size());r.firstMeshlet=uint32_t(mesh.meshlets.size());return r;};
+    const auto quad=[&](float x0,float y0,float x1,float y1,float z){
+        const auto i=uint32_t(mesh.vertices.size());
+        mesh.vertices.insert(mesh.vertices.end(),{Vertex{{x0,y0,z},{0,0,-1},{0,0}},
+            Vertex{{x0,y1,z},{0,0,-1},{0,1}},Vertex{{x1,y1,z},{0,0,-1},{1,1}},
+            Vertex{{x1,y0,z},{0,0,-1},{1,0}}});
+        mesh.indices.insert(mesh.indices.end(),{i,i+1,i+2,i,i+2,i+3});
+    };
+    const auto finish=[&](MeshRange r){FinishRange(mesh,r);const auto id=uint32_t(mesh.ranges.size());
+        mesh.ranges.push_back(r);mesh.deformations.emplace_back();mesh.motions.emplace_back();return id;};
+    auto backing=begin();quad(-1.48f,1.02f,1.48f,1.94f,0.f);
+    quad(-1.12f,0.f,-1.00f,1.02f,0.f);quad(1.00f,0.f,1.12f,1.02f,0.f);
+    const auto boardMesh=finish(backing);
+    for(unsigned i=0;i<WillowReviewCount;++i){
+        const std::string_view name=WillowNames.at(i+WillowReviewFirst);
+        auto letters=begin();
+        const float cell=std::min(.085f,2.65f/(6.f*float(name.size())-1.f));
+        const float left=-.5f*(6.f*float(name.size())-1.f)*cell;
+        const float top=1.48f+3.5f*cell;
+        for(size_t ch=0;ch<name.size();++ch){
+            const auto rows=WillowSignGlyph(name[ch]);
+            for(unsigned row=0;row<7;++row)for(unsigned col=0;col<5;){
+                if(!(rows[row]&(16u>>col))){++col;continue;}
+                const auto start=col++;while(col<5&&(rows[row]&(16u>>col)))++col;
+                quad(left+(float(ch)*6.f+float(start))*cell,top-float(row+1)*cell,
+                     left+(float(ch)*6.f+float(col))*cell,top-float(row)*cell,-.012f);
+            }
+        }
+        const auto lettersMesh=finish(letters);
+        const auto contact=surface.RadialContact({c.x+WillowReviewOffset(i),c.y,c.z-15.});
+        if(!contact)Fail("Willow sign ground support");
+        const auto up=body.Up(*contact);
+        const auto n=XMVectorSet(float(up.x),float(up.y),float(up.z),0.f);
+        const auto right=XMVector3Normalize(XMVector3Cross(n,XMVectorSet(0,0,1,0)));
+        const auto forward=XMVector3Cross(right,n);
+        const XMMATRIX basis(right,n,forward,XMVectorSet(0,0,0,1));
+        for(auto [id,mat]:{std::pair{boardMesh,boardMat},std::pair{lettersMesh,inkMat}}){
+            WorldObject obj{};obj.origin=*contact;obj.current=obj.previous=FromMatrix(basis);
+            obj.mesh=id;obj.material=mat;obj.flags=NoCollision;obj.boundRadius=3.f;
+            objects.push_back(obj);
+        }
+    }
+    mesh.skin.resize(mesh.vertices.size());
+    if(!scene.triangleSolids.empty())scene.triangleSolids.resize(mesh.indices.size()/3u,Invalid);
     world.ApplyBatch({}, {}, objects, {}, {}, true);
 }
 }
