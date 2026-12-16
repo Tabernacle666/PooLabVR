@@ -18,8 +18,8 @@ class ReceptionContent {
     Planet body_;
     uint32_t box_{},materials_[3]{};
     std::vector<RenderObject> lamp_;
-    struct StreetAsset { std::vector<RenderObject> parts; XMFLOAT3 center{}; float bottom{}; };
-    StreetAsset sidewalk_,corner_,shelter_,hydrant_,shed_;
+    struct StreetAsset { std::vector<RenderObject> parts; std::vector<float> radii; XMFLOAT3 center{}; float bottom{},top{}; };
+    StreetAsset sidewalk_,corner_,shelter_,hydrant_,shed_,regard_,regardFrame_,bench_,mailbox_,bin_;
     Key arrival_{};
     bool urbanFreeplay_{};
     bool IsArrival(Key k)const{return !(k<arrival_)&&!(arrival_<k);}
@@ -76,7 +76,8 @@ class ReceptionContent {
             }
         }
         StreetAsset result;
-        result.center=Scale(Add(lo,hi),.5f);result.bottom=lo.y;
+        result.center=Scale(Add(lo,hi),.5f);result.bottom=lo.y;result.top=hi.y;
+        for(const auto& part:source.objects){const auto b=source.meshes.ranges.at(part.mesh).bounds;result.radii.push_back(std::max(.001f,b.w+Length({b.x,b.y,b.z})));}
         const auto offsets=AppendRigidAsset(scene,static_cast<const SceneData&>(source));
         result.parts=std::move(source.objects);
         for(auto& part:result.parts){part.mesh+=offsets.firstMesh;part.material+=offsets.firstMaterial;}
@@ -89,19 +90,32 @@ class ReceptionContent {
         }
     }
     void PlaceStreet(const StreetAsset& asset,Key k,double x,double z,float yaw,bool centered,
-                     std::vector<WorldObject>& objects,float stretch=1.f)const{
+                     std::vector<WorldObject>& objects,float stretch=1.f,bool flush=false)const{
         if(asset.parts.empty())return;
         const auto point=Point(k,x/Grid::Spacing,z/Grid::Spacing);if(!point)return;
-        const auto local=XMMatrixTranslation(centered?-asset.center.x*stretch:0.f,-asset.bottom,
+        // Original curb origin is road level. For stand-alone props use the
+        // actual mesh base, and for manholes align the visible lid to asphalt.
+        // Publish this local neighbourhood with absolute metre poses, as the
+        // original street kit did, rather than a second relative transform.
+        const auto up=body_.Up(*point);
+        auto contact=*point;
+        if(k.axis==1&&k.sign>0){
+            if(auto h=PlanetSurface{body_,TerritorialCatalog::Side*.5}.ContactHeight(contact))contact.y=*h;
+        }
+        const float lift=centered&&!flush?float(Grid::UrbanWalkLift(contact,body_)):0.f;
+        const float offset=flush?-asset.top+.003f:centered?-asset.bottom-.008f:0.f;
+        const auto local=XMMatrixTranslation(centered?-asset.center.x*stretch:0.f,offset+lift,
                                              centered?-asset.center.z:0.f);
-        const auto basis=XMMatrixRotationY(yaw)*Basis(body_.Up(*point));
+        const auto basis=XMMatrixRotationY(yaw)*Basis(up);
+        const auto root=local*basis*XMMatrixTranslation(float(contact.x),float(contact.y),float(contact.z));
+        size_t index=0;
         for(const auto& part:asset.parts){
             auto pose=part.current;pose.p.x*=stretch;
-            WorldObject o{};o.origin=*point;
-            o.current=FromMatrix(Matrix(pose)*local*basis);o.previous=o.current;
+            WorldObject o{};
+            o.current=FromMatrix(Matrix(pose)*root);o.previous=o.current;
             o.scale={part.scale.x*stretch,part.scale.y,part.scale.z};
             o.mesh=part.mesh;o.material=part.material;o.flags=part.flags;
-            o.boundRadius=15.f;objects.push_back(o);
+            o.boundRadius=asset.radii.at(index++);objects.push_back(o);
         }
     }
     void BuildBlock(Key k,std::vector<WorldObject>& objects)const{
@@ -122,6 +136,14 @@ class ReceptionContent {
         PlaceStreet(shelter_,k,8.5,34.,XM_PIDIV2,true,objects);
         PlaceStreet(hydrant_,k,7.5,64.,0.f,true,objects);
         PlaceStreet(shed_,k,half,half,0.f,true,objects);
+        PlaceStreet(bench_,k,7.4,45.,XM_PIDIV2,true,objects);
+        PlaceStreet(bin_,k,7.4,49.,0.f,true,objects);
+        PlaceStreet(mailbox_,k,8.,82.,XM_PIDIV2,true,objects);
+        // PATCH-007 common frame and solid sewer lid share the same road contact.
+        for(const double z:{17.,110.,250.}){
+            PlaceStreet(regardFrame_,k,1.8,z,0.f,true,objects,1.f,true);
+            PlaceStreet(regard_,k,1.8,z,0.f,true,objects,1.f,true);
+        }
     }
     void Build(Key k,std::vector<WorldObject>& objects)const{
         if(ReceptionHasLamps()&&(!urbanFreeplay_||IsCorner(k)))if(auto point=Point(k,LampInset,LampInset)){
@@ -164,6 +186,11 @@ public:
             shelter_=LoadStreetAsset(scene,L"OASIS_SHELTER_MODEL");
             hydrant_=LoadStreetAsset(scene,L"OASIS_HYDRANT_MODEL");
             shed_=LoadStreetAsset(scene,L"OASIS_SHED_MODEL");
+            regard_=LoadStreetAsset(scene,L"OASIS_REGARD_MODEL");
+            regardFrame_=LoadStreetAsset(scene,L"OASIS_REGARD_FRAME");
+            bench_=LoadStreetAsset(scene,L"OASIS_BENCH_MODEL");
+            mailbox_=LoadStreetAsset(scene,L"OASIS_MAILBOX_MODEL");
+            bin_=LoadStreetAsset(scene,L"OASIS_BIN_MODEL");
             DiagnosticLine("urban_reception block_count=1 street_spacing_m=402.336 sidewalk=PATCH008 shelter=PATCH010 hydrant=PATCH002 shed=PATCH016\r\n");
         }
         if(!urbanFreeplay_&&ReceptionHasOffices()){
