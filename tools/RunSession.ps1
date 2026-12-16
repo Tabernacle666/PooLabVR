@@ -155,6 +155,15 @@ try {
                 $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp
                 $env:OASIS_LAMP_GLB = $lamp.Model
             } else {Remove-Item Env:OASIS_LAMP_GLB -ErrorAction SilentlyContinue}
+            # Urban reception: real street furniture, only in free exploration.
+            if ($PlanetBenchmarkKm -le 0) {
+                $walk = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle sidewalk
+                $shelter = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle shelter
+                $env:OASIS_SIDEWALK_MODEL = $walk.Model
+                $env:OASIS_SHELTER_MODEL = $shelter.Model
+            } else {
+                Remove-Item Env:OASIS_SIDEWALK_MODEL, Env:OASIS_SHELTER_MODEL -ErrorAction SilentlyContinue
+            }
             # Local BASALT journal only; no automatic Git upload or full profiling.
             $env:OASIS_BASALT_LOG = Join-Path $repo '.oasis-local\basalt-latest.log'
             Set-Content -LiteralPath $env:OASIS_BASALT_LOG -Encoding UTF8 -Value "basalt_session revision=$($env:OASIS_SOURCE_REVISION) checkout=$checkoutRevision"
@@ -183,7 +192,7 @@ try {
             exit $process.ExitCode
         }
         if ($Mg2Review) {
-            Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIGRED_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue
+            Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIGRED_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_SIDEWALK_MODEL, Env:OASIS_SHELTER_MODEL, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue
             $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
             $folder = Join-Path $repo "diagnostics\mg2-review\$stamp-$PID"
             New-Item -ItemType Directory -Force -Path (Join-Path $folder 'live') | Out-Null
