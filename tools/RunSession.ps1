@@ -159,10 +159,17 @@ try {
             if ($PlanetBenchmarkKm -le 0) {
                 $walk = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle sidewalk
                 $shelter = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle shelter
+                $hydrant = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle hydrant
+                $shed = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle shed
+                $drums = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle rockstar
                 $env:OASIS_SIDEWALK_MODEL = $walk.Model
+                $env:OASIS_SIDEWALK_CORNER = $walk.ExteriorCorner
                 $env:OASIS_SHELTER_MODEL = $shelter.Model
+                $env:OASIS_HYDRANT_MODEL = $hydrant.Model
+                $env:OASIS_SHED_MODEL = $shed.Model
+                $env:OASIS_ROCKSTAR_GLB = $drums.Model
             } else {
-                Remove-Item Env:OASIS_SIDEWALK_MODEL, Env:OASIS_SHELTER_MODEL -ErrorAction SilentlyContinue
+                Remove-Item Env:OASIS_SIDEWALK_MODEL, Env:OASIS_SIDEWALK_CORNER, Env:OASIS_SHELTER_MODEL, Env:OASIS_HYDRANT_MODEL, Env:OASIS_SHED_MODEL -ErrorAction SilentlyContinue
             }
             # Local BASALT journal only; no automatic Git upload or full profiling.
             $env:OASIS_BASALT_LOG = Join-Path $repo '.oasis-local\basalt-latest.log'
@@ -192,7 +199,7 @@ try {
             exit $process.ExitCode
         }
         if ($Mg2Review) {
-            Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIGRED_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_SIDEWALK_MODEL, Env:OASIS_SHELTER_MODEL, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue
+            Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIGRED_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_SIDEWALK_MODEL, Env:OASIS_SIDEWALK_CORNER, Env:OASIS_SHELTER_MODEL, Env:OASIS_HYDRANT_MODEL, Env:OASIS_SHED_MODEL, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue
             $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
             $folder = Join-Path $repo "diagnostics\mg2-review\$stamp-$PID"
             New-Item -ItemType Directory -Force -Path (Join-Path $folder 'live') | Out-Null

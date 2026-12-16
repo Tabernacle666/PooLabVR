@@ -42,8 +42,10 @@ inline const char* ReceptionTreeName(){
     default:return "low";
     }
 }
+inline bool UrbanReception(){return FirstPlanetReception&&PlanetBenchmarkKm<=0.&&!PlanetBakeOnly&&PlanetComposition==ReceptionComposition::Full;}
 struct ReceptionGrid {
-    static constexpr double Spacing=1000.,RoadHalf=5.;
+    static constexpr double Spacing=402.336,RoadHalf=4.;
+    static double Anchor(double p){return Spacing*std::round(p/Spacing);}
     static double AxisDistance(double p){return std::abs(p-Spacing*std::round(p/Spacing));}
     static int Axis(WorldPoint d){
         return std::abs(d.y)>=std::abs(d.x)&&std::abs(d.y)>=std::abs(d.z)?1:

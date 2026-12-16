@@ -1184,14 +1184,20 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         const float3 axis=abs(n);
         const float2 grid=axis.y>=axis.x&&axis.y>=axis.z?i.world.xz:
                           axis.x>=axis.z?i.world.yz:i.world.xy;
-        const float2 d=abs(grid-1000.f*round(grid/1000.f));
+        const float streetSpacing=402.336f;
+        const float2 d=abs(grid-streetSpacing*round(grid/streetSpacing));
         const float edge=min(d.x,d.y);
         const float width=max(max(worldDerivatives.x,worldDerivatives.y),.02f);
-        const float road=1.f-smoothstep(5.f-width,5.f+width,edge);
+        const float road=1.f-smoothstep(4.f-width,4.f+width,edge);
         const float3 grass=base*float3(.55f,1.08f,.42f);
         const float grit=.035f*frac(sin(dot(floor(grid*5.f),float2(12.9898f,78.233f)))*43758.5453f);
         const float3 asphalt=float3(.055f,.06f,.063f)+grit;
-        base=lerp(grass,asphalt,road);
+        const float along=max(d.x,d.y);
+        const float centerPaint=(1.f-smoothstep(.075f-width,.075f+width,edge))*smoothstep(8.f,8.f+width,along);
+        const float stopBar=(1.f-smoothstep(.15f-width,.15f+width,abs(along-7.5f)))*smoothstep(.15f,.15f+width,edge);
+        const float crosswalk=(1.f-smoothstep(.9f-width,.9f+width,abs(along-5.6f)))*(1.f-smoothstep(.15f-width,.15f+width,abs(frac(edge/.60f)*.60f-.30f)));
+        const float3 marked=lerp(lerp(asphalt,float3(.67f,.48f,.045f),centerPaint),float3(.78f,.78f,.71f),max(stopBar,crosswalk));
+        base=lerp(grass,marked,road);
         roughness=lerp(roughness,.94f,road);
     }
     if(s.extra.y==1u){
