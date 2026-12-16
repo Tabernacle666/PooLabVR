@@ -77,6 +77,7 @@ class SoilMobility {
     const void* impactContext_{};
     MudImpactQuery impactQuery_{};
     std::uint64_t impactCount_{},fractureCount_{};
+    size_t lastWork_{},lastSnowWork_{},lastSnowTransfers_{};
     bool InDomain(Tangent2 p)const{return patch_.InMatterDomain(patch_.Key(p));}
     void Activate(SoilCellKey k) {
         if(!patch_.InMatterDomain(k))return;
@@ -176,6 +177,9 @@ public:
         }
     }
     size_t ActiveCells()const{return active_.size();}
+    size_t LastWork()const noexcept{return lastWork_;}
+    size_t LastSnowWork()const noexcept{return lastSnowWork_;}
+    size_t LastSnowTransfers()const noexcept{return lastSnowTransfers_;}
     const auto& ActiveKeys()const noexcept{return active_;}
     void SetCohesionScale(double scale){
         const double before=patch_.CohesionScale();
@@ -228,6 +232,7 @@ public:
         patch_.Transfer(moves);
     }
     void Step(double dt) {
+        lastWork_=lastSnowWork_=lastSnowTransfers_=0;
         if(dt<=0.)return;
         patch_.AdvanceTime(dt);
         ConsumeWakes();
@@ -368,6 +373,7 @@ public:
         // Deposits from this step wake their actual receiving columns.
         ConsumeWakes();
         auto work=std::exchange(active_,{});
+        lastWork_=work.size();
         std::vector<SoilTransfer> transfers;
         for(const auto k:work){
             const auto source=patch_.Read(k);
@@ -377,6 +383,13 @@ public:
             if(movable<=0.||SoilPatch::PackedGravel(source))continue;
             const auto& history=SoilPatch::ActiveHistory(source);
             const auto material=patch_.ContactMaterial(material_,history);
+            // The old reference density was 1600 kg/m3 even for powder snow
+            // (180 kg/m3). Its weight cannot overcome the same cohesive
+            // head as wet earth. Restrict this correction to snow mixtures
+            // so the creator-validated other materials keep their behavior.
+            const bool snow=history.snowFraction>=.5;
+            if(snow)++lastSnowWork_;
+            const double density=snow?material.bulkDensityKgM3:density_;
             const double a=std::exp(-history.plasticTravelM/material.remouldingLengthM);
             const double c=std::lerp(material.residualCohesionPa,material.peakCohesionPa,a);
             const double baseSource=surface_.BackgroundHeight({(double(k.x)+.5)*cell,(double(k.y)+.5)*cell});
@@ -392,17 +405,23 @@ public:
                 // An edited column on either side restores the ordinary law.
                 if(patch_.LocalReception()&&!patch_.HasEditedColumn(k)&&!patch_.HasEditedColumn(n))continue;
                 const double distance=cell*std::hypot(double(x),double(y));
-                const double yieldHead=friction*distance+c/(density_*gravity_);
+                const double yieldHead=friction*distance+c/(density*gravity_);
                 const double baseNeighbour=surface_.BackgroundHeight({(double(n.x)+.5)*cell,(double(n.y)+.5)*cell});
                 const double excess=sourceHeight-patch_.SurfaceDelta(n)-baseNeighbour-yieldHead;
                 // The 10 cm continuum grid cannot resolve sub-grain creep.
                 // Sleep at a physical 0.1 mm relief tolerance; a new contact
                 // or deposit reactivates the cell and its neighbours.
-                if(excess<=(patch_.LocalReception()?.0001:0.))continue;
+                // A snow bank's unresolved millimetric residual must not
+                // keep the 10 cm grid, publication and BLAS queues awake.
+                // This changes only passive relaxation, never wheel edits.
+                const double sleepRelief=patch_.LocalReception()?(snow?.002:.0001):0.;
+                if(excess<=sleepRelief)continue;
                 const double fraction=-std::expm1(-dt*std::sqrt(gravity_*excess)/distance);
                 const double weight=(x==0||y==0)?4.:1.;
                 const double depth=std::min(movable,excess*weight/40.*fraction);
-                if(depth>0.&&source.thicknessM-depth<source.thicknessM)transfers.push_back({k,n,depth});
+                if(depth>0.&&source.thicknessM-depth<source.thicknessM){
+                    transfers.push_back({k,n,depth});if(snow)++lastSnowTransfers_;
+                }
             }
         }
         // Transfers were emitted consecutively for each source in work.

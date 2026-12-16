@@ -80,6 +80,8 @@ class NativeMudTerrain {
     std::map<Key,std::set<Key>> fieldTouched_;
     std::optional<Key> fieldView_;
     uint64_t lastFieldReport_{};
+    size_t peakWork_{},peakSnowWork_{},peakSnowTransfers_{},peakSprayBlocks_{};
+    uint64_t peakMobilityMs_{},peakPublicationMs_{},meshWaitFrames_{},submittedPages_{};
 
     // Shared solid clod mesh. Its nominal radius is one; each
     // instance scale follows the volume of the actual moving parcel.
@@ -710,8 +712,16 @@ public:
         const auto t1=GetTickCount64();
         PublishClods(graphics);
         const auto t2=GetTickCount64();
+        if(field_){
+            peakWork_=std::max(peakWork_,mobility_.LastWork());
+            peakSnowWork_=std::max(peakSnowWork_,mobility_.LastSnowWork());
+            peakSnowTransfers_=std::max(peakSnowTransfers_,mobility_.LastSnowTransfers());
+            peakSprayBlocks_=std::max(peakSprayBlocks_,sprayBlocks_.size());
+            peakMobilityMs_=std::max(peakMobilityMs_,uint64_t(t1-t0));
+        }
         const auto reportSlow=[&]{
             const auto t3=GetTickCount64();
+            if(field_)peakPublicationMs_=std::max(peakPublicationMs_,uint64_t(t3-t2));
             if(t3-t0>=20){char line[224];std::snprintf(line,sizeof(line),
                 "capacites_mud_slow mobility_ms=%llu clods_ms=%llu publish_ms=%llu parcels=%zu pending=%zu dirty=%zu active=%zu\r\n",
                 static_cast<unsigned long long>(t1-t0),static_cast<unsigned long long>(t2-t1),
@@ -725,6 +735,10 @@ public:
             for(const auto& [k,p]:pages_)if(!IsFlat(p.object.mesh))++detail;
             char line[240];std::snprintf(line,sizeof(line),"capacites_field edited_columns=%zu history_blocks=%zu coarse=%zu split=%zu detail=%zu active=%zu pending=%zu dirty=%zu\r\n",
                 patch_.Edits().size(),fieldTouched_.size(),fieldCoarse_.size(),fieldActive_.size(),detail,mobility_.ActiveCells(),pending_.size(),dirty_.size());DiagnosticLine(line);
+            char work[384];std::snprintf(work,sizeof(work),"capacites_field_work peak_cells=%zu peak_snow_cells=%zu peak_snow_edges=%zu peak_spray_blocks=%zu peak_mobility_ms=%llu peak_publish_ms=%llu mesh_wait_frames=%llu submitted_pages=%llu\r\n",
+                peakWork_,peakSnowWork_,peakSnowTransfers_,peakSprayBlocks_,static_cast<unsigned long long>(peakMobilityMs_),static_cast<unsigned long long>(peakPublicationMs_),static_cast<unsigned long long>(meshWaitFrames_),static_cast<unsigned long long>(submittedPages_));DiagnosticLine(work);
+            peakWork_=peakSnowWork_=peakSnowTransfers_=peakSprayBlocks_=0;
+            peakMobilityMs_=peakPublicationMs_=meshWaitFrames_=submittedPages_=0;
         }
         if(changed.empty()&&pending_.empty()&&dirty_.empty()&&deferred_.empty()&&(!field_||(fieldView_&&*fieldView_==viewerPage))){
             reportSlow();return;
@@ -752,7 +766,7 @@ public:
         if(!pending_.empty()){
             bool ready=true;
             for(const auto& p:pending_)if(!graphics.RuntimeMeshReady(p.mesh))ready=false;
-            if(!ready){reportSlow();return;}
+            if(!ready){if(field_)++meshWaitFrames_;reportSlow();return;}
             std::vector<WorldRegistry::Change> changes;changes.reserve(pending_.size());
             std::vector<uint32_t> retired;
             for(const auto& p:pending_){
@@ -823,6 +837,7 @@ public:
             }
             reportedPressure_=false;
             pending_.push_back({k,*mesh,radius,std::move(h),std::move(cover),page.revision});
+            if(field_)++submittedPages_;
             deferred_.erase(k);dirty_.erase(k);
         }
         graphics.EndRuntimeMeshBatch();
