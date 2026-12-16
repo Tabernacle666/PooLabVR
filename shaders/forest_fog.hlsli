@@ -62,30 +62,46 @@ float ForestFogTraceEnd(float4 air,float3 direction,float altitude,float strengt
     const float end=span.x+need;
     return end<=span.y?min(rayEnd,end):rayEnd;
 }
-// Prove extinction for EVERY ray from an eye to a bounding sphere.
-// Height along a spherical ray is monotone in its radial slope at any
-// fixed distance. The intersection of the two extreme-slope core spans
-// therefore supplies a common opaque segment for the entire cone.
-bool ForestFogOccludesSphere(float4 air,float altitude,float strength,float3 eye,float3 center,float radius){
-    if(strength<=0.f||dot(air.xyz,air.xyz)<=.5f)return false;
-    const float3 delta=center-eye;
-    const float distance=length(delta);
-    const float nearest=distance-radius;
-    const float required=(ForestFogOpaqueDepth+.25f)/ForestFogCoreRate(strength);
-    if(nearest<=required||distance<=radius)return false;
-    const float slope=clamp(dot(air.xyz,delta)/distance,-1.f,1.f);
-    const float sinTheta=saturate(radius/distance);
-    const float cosTheta=sqrt(max(0.f,1.f-sinTheta*sinTheta));
-    const float side=sqrt(max(0.f,1.f-slope*slope))*sinTheta;
-    const float lo=slope<=-cosTheta?-1.f:max(-1.f,slope*cosTheta-side);
-    const float hi=slope>= cosTheta? 1.f:min( 1.f,slope*cosTheta+side);
-    const float2 a=ForestFogCoreSpanSlope(air.w,lo,altitude);
-    const float2 b=ForestFogCoreSpanSlope(air.w,hi,altitude);
-    const float first=max(a.x,b.x);
-    const float last=min(nearest,min(a.y,b.y));
-    return last-first>=required;
-}
 float ForestFogOpacity(float depth){
     return saturate((1.f-exp(-max(0.f,depth)))*(256.f/255.f));
+}
+// Mean local optical depth along a representative ray. Same 110 m
+// interval, three midpoint samples, vertical law and fade as present.hlsl.
+// Use the low end of the horizontal field, not an additional noise lookup.
+// This models attenuation, not a geometric occlusion proof.
+float ForestFogLocalDepth(float4 air,float altitude,float strength,float slope,float distance){
+    if(strength<=0.f||air.w<0.f||distance<=0.f)return 0.f;
+    float first=0.f,last=min(distance,110.f);
+    const float top=16.f+altitude;
+    if(abs(slope)>1.e-6f){
+        const float a=-air.w/slope,b=(top-air.w)/slope;
+        first=max(0.f,min(a,b));last=min(last,max(a,b));
+    }else if(air.w>top)return 0.f;
+    const float span=max(0.f,last-first);
+    if(span<=0.f)return 0.f;
+    float density=0.f;
+    [unroll]for(uint j=0;j<3u;++j){
+        const float d=first+span*(float(j)+.5f)/3.f;
+        const float h=abs(max(0.f,air.w+d*slope)-altitude);
+        density+=rcp(1.f+.30f*h*h)*(1.f-smoothstep(9.f,16.f,h))*(1.f-smoothstep(80.f,110.f,d));
+    }
+    return strength*.064f*.75f*span*density/3.f;
+}
+float ForestFogTransmission(float4 air,float altitude,float strength,float3 direction,float distance){
+    if(strength<=0.f||dot(air.xyz,air.xyz)<=.5f)return 1.f;
+    const float depth=ForestFogLocalDepth(air,altitude,strength,dot(air.xyz,direction),distance);
+    return 1.f-ForestFogOpacity(depth);
+}
+// Two stereo representative rays, rounded UP to the next transmission
+// band: stable cached projection without an optical proof per partition.
+// Never remove geometry solely because a representative sample is opaque.
+uint ForestFogBand(float4 air,float altitude,float strength,float4 eye0,float4 eye1,float3 point){
+    if(strength<=0.f||dot(air.xyz,air.xyz)<=.5f)return 16u;
+    const float3 d0=point-eye0.xyz,d1=point-eye1.xyz;
+    const float r0=length(d0),r1=length(d1);
+    if(min(r0,r1)<=.04f)return 16u;
+    const float t=max(ForestFogTransmission(air,altitude,strength,d0/r0,r0),
+                      ForestFogTransmission(air,altitude,strength,d1/r1,r1));
+    return clamp(uint(ceil(16.f*t)),1u,16u);
 }
 #endif

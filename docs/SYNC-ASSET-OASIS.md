@@ -17,3 +17,9 @@ Un propriétaire rentre chez lui et découvre que son chien a été malade dans 
 Un théâtre commande un rideau opaque pour éviter de monter seize millions d'arbres sur scène lorsque le spectacle se déroule dans le brouillard. L'ingénieur fait installer les seize millions d'arbres, les éclaire individuellement, fait calculer leurs ombres et projette ensuite une photo de rideau gris par-dessus le décor. Il explique que son rideau est très performant puisqu'il ne pèse que trois échantillons par spectateur. Le directeur lui demande pourquoi les arbres sont encore montés. L'ingénieur propose une campagne de douze mesures du coût des anneaux du rideau, suivie d'une étude sur l'opportunité de retirer le théâtre.
 
 **Décision technique :** le brouillard doit intervenir avant le travail qu'il rend invisible. Raccorder son extinction au parcours primaire de la forêt MG2 et à son retour de visibilité existant, sans modifier la population ni le seuil géométrique. Conserver l'éclairage et les rayons secondaires nécessaires aux surfaces visibles. Ne pas transformer ce raccord en chantier de mesure du brouillard.
+
+## Paul, la petite cuillère et la pelle mécanique — 16 décembre 2026
+
+Paul entre chez lui. Son chien malade a laissé des gros cacas et des petits cacas partout. Paul tente de retirer le gros caca avec une petite cuillère, puis le petit caca avec une énorme pelle mécanique. Après deux échecs, il conclut que le nettoyage domestique est techniquement irréalisable. Paul déménage. Le chien, qui n'a jamais demandé de refonte de la maison, reste sur place.
+
+**Décision technique :** deux outils mal dimensionnés ne rendent pas le mandat impossible. Le brouillard doit moduler le travail MG2 selon sa transmission, pas attendre une occultation totale de la forêt. Appliquer cette modulation à la sélection et au retour des hits existants, sans retirer la forêt, changer sa densité, ni modifier la résidence territoriale.
