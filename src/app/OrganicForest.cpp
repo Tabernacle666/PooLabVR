@@ -508,51 +508,86 @@ CanopyAssembly MakeBroadleaf(CanopyLibrary& library,unsigned seed,const GrowthFo
     }
     return std::move(tree.assembly);
 }
-// A broad, asymmetric willow crown, carried by real tapered wood. Each
-// pendent shoot has six independent slender seven-blade sprigs. No billboards
-// or duplicated triangles are used to reach the source geometry budget.
-CanopyAssembly MakeWillow(CanopyLibrary& library,uint32_t seed){
+// Five authored studies, all with the same foliage geometry budget.
+// A tall skeleton carries overlapping curtains; changes are in the growth
+// geometry, not the MG2 error target, material cutoff or render path.
+struct WillowStudy {
+    float height,spread,rise,inner,asymmetry,lowCurtain,leafWidth;
+};
+constexpr std::array<WillowStudy,WillowStudyCount> WillowStudies{{
+    {19.0f,7.3f,1.12f,.32f,.15f,.35f,.13f}, // A: Fontaine, tall rounded crown
+    {20.5f,6.4f,1.40f,.40f,.20f,.42f,.14f}, // B: Cathedrale, high ascending scaffold
+    {19.5f,7.5f,1.18f,.78f,.24f,.48f,.17f}, // C: Rideaux, layered inner volume
+    {19.0f,7.6f,1.20f,.62f,.40f,.67f,.15f}, // D: Cascade, irregular long curtains
+    {20.0f,7.2f,1.30f,.82f,.34f,.58f,.17f}, // E: Synthese
+}};
+CanopyAssembly MakeWillow(CanopyLibrary& library,uint32_t seed,unsigned study){
+    const auto& f=WillowStudies.at(study);
     AssemblyBuilder tree{library,{}};
-    const auto trunk=GrowTrunk(tree,seed,15.5f,.92f,true);
+    const auto trunk=GrowTrunk(tree,seed,f.height,.92f,true);
     GrowRoots(tree,trunk,seed,.92f,true);
-    for(unsigned i=0;i<24u;++i){
-        const float h=.23f+.61f*(float(i)+.5f)/24.f;
+    constexpr unsigned primaries=12u,forks=32u,shoots=15u,sprigs=6u;
+    const float dominant=Range(seed,200,0,0,0.f,Tau);
+    for(unsigned i=0;i<primaries;++i){
+        const float h=.18f+.59f*(float(i)+Range(seed,i,201,0,.2f,.8f))/primaries;
         const auto base=trunk.At(h);
-        const float a=2.3999632f*i+Range(seed,i,201,0,-.18f,.18f);
+        const float a=dominant+2.3999632f*i+Range(seed,i,201,1,-.3f,.3f);
         const auto out=Radial(a);
-        const float span=Range(seed,i,201,1,6.1f,8.6f)*std::sin(Pi*(.18f+.70f*h));
-        const float rise=std::min(15.0f-base.position.y,span*Range(seed,i,201,2,.35f,.85f));
+        const float lobe=1.f+f.asymmetry*(.65f*std::cos(a-dominant)+.35f*std::cos(3.f*a+1.f));
+        const float envelope=std::sin(Pi*(.14f+.78f*h));
+        const float span=f.spread*envelope*lobe*Range(seed,i,201,2,.78f,1.20f);
+        const float rise=std::min(f.height-base.position.y,span*f.rise*Range(seed,i,201,3,.82f,1.18f));
         const auto end=Add(base.position,Add(Scale(out,span),{0,rise,0}));
-        const auto main=Grow(tree,CanopyPartKind::Branch,base.position,
-            Add(base.position,Add(Scale(out,span*.45f),{0,rise*.95f,0})),end,
-            std::min(base.radius*.65f,.32f),.018f,14u,7u,base.parent,1.35f);
-        for(unsigned j=0;j<16u;++j){
-            const auto at=main.At(.24f+.73f*(float(j)+.5f)/16.f);
-            const float az=a+((j&1u)?1.f:-1.f)*Range(seed,i,j,202,.45f,1.35f);
+        const auto control=Add(base.position,Add(Scale(out,span*.28f),{0,rise*1.15f,0}));
+        const auto main=Grow(tree,CanopyPartKind::Branch,base.position,control,end,
+            std::min(base.radius*.72f,.44f),.023f,16u,9u,base.parent,1.45f);
+        for(unsigned j=0;j<forks;++j){
+            const float u=(float(j)+Range(seed,i,j,202,.12f,.88f))/forks;
+            const bool inner=Range(seed,i,j,203,0.f,1.f)<f.inner;
+            const float attach=inner?.13f+.72f*u:.35f+.63f*u;
+            const auto at=main.At(attach);
+            const float az=a+((j&1u)?1.f:-1.f)*Range(seed,i,j,204,.55f,inner?2.65f:1.40f);
             const auto side=Radial(az);
-            const float len=Range(seed,i,j,203,1.25f,3.25f);
-            const auto tip=Add(at.position,Add(Scale(side,len),{0,Range(seed,i,j,204,-.65f,1.1f),0}));
+            const float len=Range(seed,i,j,205,inner?.65f:1.3f,inner?2.1f:3.0f)*(1.f-.28f*attach);
+            const float forkRise=len*Range(seed,i,j,206,-.12f,.65f);
+            const auto tip=Add(at.position,Add(Scale(side,len),{0,forkRise,0}));
             const auto fork=Grow(tree,CanopyPartKind::Branch,at.position,
-                Add(at.position,Add(Scale(side,len*.48f),{0,.35f,0})),tip,
-                std::min(at.radius*.48f,.055f),.005f,8u,4u,at.parent);
-            for(unsigned k=0;k<15u;++k){
-                const auto root=fork.At(.10f+.87f*(float(k)+.5f)/15.f);
-                const float bend=az+Range(seed,i,int(j*15u+k),205,-1.35f,1.35f);
+                Add(at.position,Add(Scale(side,len*.35f),{0,forkRise+.35f,0})),tip,
+                std::min(at.radius*.38f,.055f),.005f,8u,4u,at.parent);
+            for(unsigned k=0;k<shoots;++k){
+                const int key=int(j*shoots+k);
+                const float u2=(float(k)+Range(seed,i,key,207,.12f,.88f))/shoots;
+                const auto root=fork.At(.08f+.90f*u2);
+                const float radial=std::atan2(root.position.z,root.position.x);
+                // Inner curtains run obliquely through the crown instead of
+                // sharing its outer shell. Outer curtains sweep outward first.
+                const float bend=radial+(inner?Pi*.85f:0.f)+Range(seed,i,key,208,-1.25f,1.25f);
                 const auto d=Radial(bend);
-                const float bottom=Range(seed,i,int(j*15u+k),206,.65f,2.7f);
-                const float drop=std::max(.55f,(root.position.y-bottom)*Range(seed,i,int(j*15u+k),207,.76f,1.f));
-                const auto target=Add(root.position,Add(Scale(d,Range(seed,i,int(j*15u+k),208,.35f,1.65f)),{0,-drop,0}));
+                const float lowChance=f.lowCurtain*(.72f+.28f*std::cos(radial-dominant));
+                const bool low=Range(seed,i,key,209,0.f,1.f)<lowChance;
+                const float ground=low?Range(seed,i,key,210,.42f,1.35f):Range(seed,i,key,210,1.9f,5.4f);
+                const float shortDrop=Range(seed,i,key,211,.40f,.88f);
+                const float drop=std::max(.55f,std::min(root.position.y-.30f,
+                    (root.position.y-ground)*(low?1.f:shortDrop)));
+                const float drift=Range(seed,i,key,212,.35f,inner?1.45f:2.0f);
+                const auto target=Add(root.position,Add(Scale(d,drift),{0,-drop,0}));
                 const auto shoot=Grow(tree,CanopyPartKind::Twig,root.position,
-                    Add(root.position,Add(Scale(d,1.15f),{0,-drop*.28f,0})),target,
-                    std::min(root.radius*.65f,.012f),.0012f,5u,7u,root.parent);
-                for(unsigned m=0;m<6u;++m){
-                    const auto leaf=shoot.At(.10f+.87f*(float(m)+.5f)/6.f);
-                    const float la=bend+2.3999632f*m+Range(seed,i,int(j*90u+k*6u+m),209,-.3f,.3f);
-                    const float length=Range(seed,i,int(j*90u+k*6u+m),210,.36f,.57f);
-                    const auto delta=Add(Scale(Radial(la),length*.62f),{0,-length,0});
+                    Add(root.position,Add(Scale(d,drift*.85f),{0,-drop*.16f,0})),target,
+                    std::min(root.radius*.68f,.012f),.0012f,5u,8u,root.parent);
+                for(unsigned m=0;m<sprigs;++m){
+                    const int leafKey=key*int(sprigs)+int(m);
+                    const auto leaf=shoot.At(.05f+.92f*(float(m)+Range(seed,i,leafKey,213,.15f,.85f))/sprigs);
+                    const float la=bend+2.3999632f*m+Range(seed,i,leafKey,214,-.65f,.65f);
+                    const float length=Range(seed,i,leafKey,215,.36f,.57f);
+                    // Vary inclination and roll: leaf faces overlap in multiple
+                    // view directions, rather than all pointing down the same ray.
+                    const float inclination=Range(seed,i,leafKey,216,.28f,.95f);
+                    const auto delta=Scale(Add(Scale(Radial(la),std::sqrt(1.f-inclination*inclination)),{0,-inclination,0}),length);
                     const auto axis=Unit(delta),flat=Perpendicular(axis);
-                    const auto trans=Unit(Add(Scale(flat,.85f),Scale(Cross(axis,flat),.52f)));
-                    tree.Sprig(CanopyPartKind::Leaves,leaf.position,Add(leaf.position,delta),trans,length*.115f,leaf.parent);
+                    const float roll=Range(seed,i,leafKey,217,-Pi*.48f,Pi*.48f);
+                    const auto trans=Unit(Add(Scale(flat,std::cos(roll)),Scale(Cross(axis,flat),std::sin(roll))));
+                    tree.Sprig(CanopyPartKind::Leaves,leaf.position,Add(leaf.position,delta),trans,
+                        length*f.leafWidth*Range(seed,i,leafKey,218,.85f,1.15f),leaf.parent);
                 }
             }
         }
@@ -571,7 +606,7 @@ CanopyAssembly MakeVariant(CanopyLibrary& library,uint32_t species,uint32_t vari
     if(variation==BushyBroadleafVariant)form={1.65f,.73f,1.65f,.30f,.36f,1.65f,.22f,0.f,1.35f,false};
     if(veteran)form={2.65f,1.20f,2.50f,.30f,.40f,2.15f,.25f,.04f,1.9f,false};
     if(young)form={.24f,.065f,.27f,.12f,.17f,.62f,.10f,0.f,.58f,true};
-    auto assembly=variation==WillowVariant?MakeWillow(library,seed):species<2u?MakeConifer(library,seed,species==1u,form):MakeBroadleaf(library,seed,form,bushy);
+    auto assembly=IsWillowVariant(variation)?MakeWillow(library,0x57494c4cu,variation-WillowVariantFirst):species<2u?MakeConifer(library,seed,species==1u,form):MakeBroadleaf(library,seed,form,bushy);
     assembly.species=species;assembly.variation=variation;assembly.seed=seed;
     assembly.rigidity=(young?.45f:veteran?1.35f:variation%GrowthForms.size()==1u?.60f:variation%GrowthForms.size()==2u?1.25f:1.f)*
         (.90f+.20f*Variation(seed,16));
@@ -1079,7 +1114,7 @@ FernCoverSources BuildFernCoverSources(SceneData& scene){
 }
 std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerSpecies,bool /*legacyPalette*/,bool includeBushy){
     const bool willow=VegetationPark&&includeBushy;
-    std::vector<OrganicTreeEnvelope> result(size_t(variantsPerSpecies)*3u+(includeBushy?ContinentalExtraRecipes.size():0u)+(willow?1u:0u));
+    std::vector<OrganicTreeEnvelope> result(willow?WillowStudyCount:size_t(variantsPerSpecies)*3u+(includeBushy?ContinentalExtraRecipes.size():0u));
     BotanicalBake::Stats stats;
     auto prepare=[&](unsigned s,unsigned v,size_t index){
         const auto recipe=LoadRecipe(s,v,stats);
@@ -1096,35 +1131,41 @@ std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerS
         }
         out.radius+=.25f;out.low-=.10f;out.high+=.15f;
     };
-    for(unsigned v=0;v<variantsPerSpecies;++v)for(unsigned s=0;s<3u;++s)prepare(s,v,size_t(v)*3u+s);
-    if(includeBushy)for(size_t i=0;i<ContinentalExtraRecipes.size();++i){
-        const auto& recipe=ContinentalExtraRecipes[i];prepare(recipe[0],recipe[1],size_t(variantsPerSpecies)*3u+i);
+    if(willow){
+        for(unsigned i=0;i<WillowStudyCount;++i)prepare(2u,WillowVariantFirst+i,i);
+    }else{
+        for(unsigned v=0;v<variantsPerSpecies;++v)for(unsigned s=0;s<3u;++s)prepare(s,v,size_t(v)*3u+s);
+        if(includeBushy)for(size_t i=0;i<ContinentalExtraRecipes.size();++i){
+            const auto& recipe=ContinentalExtraRecipes[i];prepare(recipe[0],recipe[1],size_t(variantsPerSpecies)*3u+i);
+        }
     }
-    if(willow)prepare(2u,WillowVariant,result.size()-1u);
     return result;
 }
 std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned variantsPerSpecies,bool /*legacyPalette*/,bool includeBushy){
     if(!variantsPerSpecies||variantsPerSpecies>UINT32_MAX/3u||(includeBushy&&variantsPerSpecies!=1u))Fail("Invalid botanical variant count");
     const bool willow=VegetationPark&&includeBushy;
-    const auto count=size_t(variantsPerSpecies)*3u+(includeBushy?ContinentalExtraRecipes.size():0u)+(willow?1u:0u);
+    const auto count=willow?size_t(WillowStudyCount):size_t(variantsPerSpecies)*3u+(includeBushy?ContinentalExtraRecipes.size():0u);
     std::vector<OrganicTreeSource> result(count);
     auto& library=scene.canopy;
     library=CanopyLibrary{};
     library.assemblies.reserve(count);
     const auto started=GetTickCount64();
     BotanicalBake::Stats recipes,meshes,atlases;
-    for(uint32_t variation=0;variation<variantsPerSpecies;++variation)
-        for(uint32_t species=0;species<3u;++species){
-            library.species[species].assemblies.push_back(uint32_t(library.assemblies.size()));
-            library.assemblies.push_back(ImportRecipe(library,LoadRecipe(species,variation,recipes)));
-        }
-    if(includeBushy)for(const auto& recipe:ContinentalExtraRecipes){
-        library.species[recipe[0]].assemblies.push_back(uint32_t(library.assemblies.size()));
-        library.assemblies.push_back(ImportRecipe(library,LoadRecipe(recipe[0],recipe[1],recipes)));
-    }
     if(willow){
-        library.species[2].assemblies.push_back(uint32_t(library.assemblies.size()));
-        library.assemblies.push_back(ImportRecipe(library,LoadRecipe(2u,WillowVariant,recipes)));
+        for(unsigned i=0;i<WillowStudyCount;++i){
+            library.species[2].assemblies.push_back(uint32_t(library.assemblies.size()));
+            library.assemblies.push_back(ImportRecipe(library,LoadRecipe(2u,WillowVariantFirst+i,recipes)));
+        }
+    }else{
+        for(uint32_t variation=0;variation<variantsPerSpecies;++variation)
+            for(uint32_t species=0;species<3u;++species){
+                library.species[species].assemblies.push_back(uint32_t(library.assemblies.size()));
+                library.assemblies.push_back(ImportRecipe(library,LoadRecipe(species,variation,recipes)));
+            }
+        if(includeBushy)for(const auto& recipe:ContinentalExtraRecipes){
+            library.species[recipe[0]].assemblies.push_back(uint32_t(library.assemblies.size()));
+            library.assemblies.push_back(ImportRecipe(library,LoadRecipe(recipe[0],recipe[1],recipes)));
+        }
     }
     const std::array<XMFLOAT3,3> crowns{{
         {.085f,.205f,.075f},{.075f,.170f,.093f},{.18f,.31f,.095f}
@@ -1203,7 +1244,7 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
             BotanicalBake::Save(geometryKey,geometry,meshes);
         }
         uint32_t bark{},foliage{};
-        if(!assembly.variation){
+        if(!assembly.variation||(willow&&i==0u)){
             bark=AppendMaterial(scene,"OrganicForest bark","plant.bark",{1.f,1.f,1.f},.94f);
             // Independent texture products; existing geometry/recipe revisions
             // remain valid. All variants share the species' two bark maps.
@@ -1242,7 +1283,7 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
         }else{
             // Same alpha atlas, UV convention and material. Geometry and
             // acceleration keys still distinguish incompatible shapes.
-            const auto& canonical=library.assemblies[species];
+            const auto& canonical=library.assemblies[willow?0u:species];
             bark=canonical.materials[0];foliage=canonical.materials[1];
             if(assembly.variation==YoungTreeVariant){
                 auto material=scene.materials.at(bark);
@@ -1290,7 +1331,7 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
         source.parts.back().flags|=OASIS_INSTANCE_METRIC_BARK;
         source.parts.push_back(AppendGeometry(scene,geometry.parts[1],foliage));
         source.triangles=(geometry.parts[0].indices.size()+geometry.parts[1].indices.size())/3u;
-        if(assembly.variation==WillowVariant&&source.triangles<10000000ull)Fail("Willow source must contain at least ten million triangles");
+        if(IsWillowVariant(assembly.variation)&&source.triangles<10000000ull)Fail("Willow source must contain at least ten million triangles");
         const auto actualBark=geometry.parts[0].indices.size()/3u;
         const auto actualFoliage=geometry.parts[1].indices.size()/3u;
         char sourceLine[640];

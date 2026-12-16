@@ -16,14 +16,18 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     const auto& territory=sites->terrain.Catalogue();
     Population result;
     result.treesPerCell=TreeSlotsPerCell; // candidate capacity, never a compulsory occupancy
-    if(scene.canopy.assemblies.size()!=ContinentalTreeModels+(VegetationPark?1u:0u))Fail("Forest biology model order");
-    if(scene.canopy.assemblies[3].variation!=BushyBroadleafVariant||
+    if(scene.canopy.assemblies.size()!=(VegetationPark?WillowStudyCount:ContinentalTreeModels))Fail("Forest biology model order");
+    if(VegetationPark){
+        if(!scene.forestUnderstory.empty())Fail("Willow study must have no understory catalogue");
+        for(unsigned i=0;i<WillowStudyCount;++i)
+            if(scene.canopy.assemblies[i].variation!=WillowVariantFirst+i)Fail("Willow study model order");
+    }else if(scene.canopy.assemblies[3].variation!=BushyBroadleafVariant||
        scene.canopy.assemblies[4].variation!=YoungTreeVariant||
        scene.canopy.assemblies[5].variation!=VeteranBroadleafVariant||
        scene.canopy.assemblies[6].variation!=YoungTreeVariant||
        scene.canopy.assemblies[7].variation!=YoungTreeVariant)Fail("Forest biology age recipes");
     std::array<float,ContinentalTreeModels> radius{};
-    for(unsigned model=0;model<radius.size();++model){
+    for(unsigned model=0;!VegetationPark&&model<radius.size();++model){
         const auto& assembly=scene.canopy.assemblies[model];
         // Actual horizontal crown/root envelope, not a height-inflated sphere.
         for(const auto& p:assembly.placements)for(const auto& end:{p.root,p.tip})
@@ -31,7 +35,6 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     }
     const auto parkSeed=building.ReceptionSpawn();
     const auto park=VegetationParkCenter({parkSeed.x,parkSeed.y,parkSeed.z});
-    const auto parkContains=[park](double x,double z){return x>=park.x-500.&&x<park.x+500.&&z>=park.z-500.&&z<park.z+500.;};
     const auto domain=territory.Domain();
     const PlantStock stock{territory.Body(),domain.left,domain.front,TerritorialTileMeters};
     const auto allows=[sites](XMFLOAT3 p,float extent,int face){
@@ -116,23 +119,15 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         auto& plants=page.plants;
         if(VegetationPark){
             if(face)return;
-            // Exactly one of every existing woody/understory model, plus willow.
-            // Stable cell ownership is independent of the current viewer.
-            for(unsigned m=0;m<=WillowModel;++m){
-                if(m==14u)continue;
-                const bool willow=m==WillowModel;
-                const float angle=2.3999632f*float(m);
-                const double ring=m<8u?65.:32.;
-                const double x=park.x+(willow?0.:ring*std::cos(angle));
-                const double z=park.z+(willow?0.:ring*std::sin(angle));
+            // Five permanent planet-addressed specimens, west to east A-E.
+            // The player starts south of the line facing north.
+            for(unsigned m=0;m<WillowStudyCount;++m){
+                const double x=park.x+(double(m)-2.)*44.,z=park.z;
                 const auto cell=territory.Locate(x,z);
                 if(!cell||!owns(cell->x,cell->z))continue;
                 const auto y=territory.Support(x,z);
-                const auto local=LocalCell(cell->x,cell->z);
-                const uint32_t slot=(m<8u||willow)?TreeSlotsPerCell*local:
-                    m<11u?FernStart+FernSlotsPerCell*local:FruitStart+FruitSlotsPerCell*local;
                 const auto offset=RelativeTo({x,y,z},anchor);
-                plants.push_back({offset.x,offset.z,1.f,angle,m,base+slot,0u,0u,offset.y});
+                plants.push_back({offset.x,offset.z,1.f,0.f,m,base+TreeSlotsPerCell*LocalCell(cell->x,cell->z),0u,0u,offset.y});
             }
         }else if(FirstPlanetReception&&ReceptionTreeProfile==ReceptionTrees::Low){
             for(int z=page.z;z<page.z+page.depth;++z)for(int x=page.x;x<page.x+page.width;++x){
@@ -196,7 +191,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                     }
                 }
         }
-        if(understory&&(!FirstPlanetReception||ReceptionHasGrass())){
+        if(!VegetationPark&&understory&&(!FirstPlanetReception||ReceptionHasGrass())){
             constexpr unsigned grassModel=ContinentalTreeModels+6u;
             // Stand heights and quarter turns depend only on the creation cell.
             for(int z=page.z;z<page.z+page.depth;++z)for(int x=page.x;x<page.x+page.width;++x){
@@ -211,7 +206,6 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 const double py=!face&&TerritorialCatalog::Valid(cell)?territory.Support(px,pz):stock.body.TangentHeight(px,pz);
                 const XMFLOAT3 pos{float(px),float(py),float(pz)};
                 if(!std::isfinite(pos.y)||(!FirstPlanetReception&&habitat(pos,face,shore)==VisualHydrography::Lake))continue;
-                if(VegetationPark&&(!parkContains(px,pz)||face))continue;
                 if(FirstPlanetReception){
                     const auto world=stock.body.center+PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
                     if(ReceptionGrid::RoadDistance(world,stock.body)<ReceptionGrid::RoadHalf+5.)continue;
@@ -221,13 +215,13 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 // This is a world-space habitat field, not a camera distance fade.
                 constexpr float clearingHeight=1.68f,understoryHeight=.65f;
                 const float forestWeight=std::clamp((densityAt({px,py,pz},face)-.15f)/.25f,0.f,1.f);
-                const float height=VegetationPark?.12f:FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
+                const float height=FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
                     forestWeight*forestWeight*(3.f-2.f*forestWeight));
                 if(!FirstPlanetReception&&!allows(pos,coverRadius[6],face))continue;
                 const float yaw=float(seed&3u)*XM_PIDIV2;
                 const auto offset=RelativeTo({px,py,pz},anchor);
                 plants.push_back({offset.x,offset.z,1.f,yaw,
-                    grassModel,id,0u,GrassAttribute(height,VegetationPark?false:low),offset.y});
+                    grassModel,id,0u,GrassAttribute(height,low),offset.y});
             }
         }
         const auto& body=territory.Body();

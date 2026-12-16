@@ -277,7 +277,7 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
             const auto& page=entry.second;
             blocks+=(page.plants.size()+PartitionedPopulation::BlockSize-1)/PartitionedPopulation::BlockSize;
             for(const auto& plant:page.plants){
-                if(plant.species<8u||plant.species==15u)++trees;else if(plant.species==14u)++grass;else ++other;
+                if(plant.species<8u)++trees;else if(plant.species==14u)++grass;else ++other;
             }
         }
         char line[512];

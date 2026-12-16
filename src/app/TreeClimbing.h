@@ -72,8 +72,8 @@ class TreeClimbing {
             if(population->handles.GripToken(uint32_t(id))!=id)return {};
             const auto* it=population->Find(uint32_t(id));
             if(!it||it->scale<=0.f)return {};
-            const auto a=it->species==WillowModel?WillowAssembly:it->species;
-            if((it->species>=ContinentalTreeModels&&it->species!=WillowModel)||a>=scene_->canopy.assemblies.size())return {};
+            const auto a=it->species;
+            if(a>=scene_->canopy.assemblies.size())return {};
             return Tree{&scene_->canopy.assemblies[a],a,it->id,
                 Forest::ContinentalPose(*population,*it),it->scale,bounds_[a]*it->scale};
         }

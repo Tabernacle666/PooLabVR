@@ -52,7 +52,7 @@ class TerrBenchPlantProducer {
         return Forest::ContinentalCellInstances(*continental_,c,fruit_);
     }
     unsigned ContinentalSpecies(const Forest::Instance& tree)const{
-        const auto model=tree.species==WillowModel?WillowAssembly:tree.species;
+        const auto model=tree.species;
         if(model>=trees_.size())Fail("Continental contact model mismatch");
         return model;
     }
@@ -510,7 +510,7 @@ public:
     }
     void BindContinental(const Forest::Population& population){
         broadleaf_.BindContinental(population);
-        if(continentalReception_)fruit_.BindContinental(population);
+        if(continentalReception_&&!VegetationPark)fruit_.BindContinental(population);
     }
     // One player-local particle source through the existing dynamic snapshot.
     // No territorial colonies, resident-tile updates, BLAS or shadow work.
@@ -585,7 +585,7 @@ public:
             };
             if(continentalReception_){
                 for(unsigned i=0;i<Forest::TreeSlotsPerCell;++i)consider(broadleaf_.WeatherEmitter(building,candidate,i));
-                for(unsigned i=0;i<Forest::FruitSlotsPerCell;++i)consider(fruit_.WeatherEmitter(building,candidate,i));
+                if(!VegetationPark)for(unsigned i=0;i<Forest::FruitSlotsPerCell;++i)consider(fruit_.WeatherEmitter(building,candidate,i));
             }else{
                 consider(broadleaf_.WeatherEmitter(building,candidate));
                 if(applied_.treeDensity>1.f)consider(broadleaf_.WeatherEmitter(building,candidate,1u));

@@ -2265,7 +2265,7 @@ Pose BetaSpawn(const BuildingCampus& building){
     static_assert(BuildingCampus::MasterPlayerDistance==ChokepointEndMeters);
     if(VegetationPark){
         const auto seed=building.ReceptionSpawn();const auto c=VegetationParkCenter({seed.x,seed.y,seed.z});
-        XMFLOAT3 eye{float(c.x),float(c.y),float(c.z-32.)};
+        XMFLOAT3 eye{float(c.x),float(c.y),float(c.z-105.)};
         eye.y=building.GroundHeight(eye).value_or(eye.y)+1.72f;
         return SolarLookAt(eye,Add(eye,{0,0,1}));
     }
@@ -2406,11 +2406,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         atmosphere.treeDensity=1.f;atmosphere.treeMin=.35f;atmosphere.treeMax=4.f;
         atmosphere.firShare=.005f;atmosphere.spruceShare=.005f;
         if(!mg2Review)profile.RestoreAtmosphere(atmosphere);
-        if(VegetationPark){atmosphere.fernDensity=1.f;atmosphere.fruitDensity=1.f;}
+        if(VegetationPark){atmosphere.fernDensity=0.f;atmosphere.fruitDensity=0.f;}
         if(ReceptionHasPlants()){
         terrFlora->ConfigureFreeplay(atmosphere);
         contributions=terrFlora->BindFreeplay(contributions,atmosphere);
-        if(!mg2Review)terrFlora->PrepareContinentalUnderstory(scene,atmosphere);
+        if(!mg2Review&&!VegetationPark)terrFlora->PrepareContinentalUnderstory(scene,atmosphere);
         std::shared_ptr<const VisualHydrography> hydro;
         if(!mg2Review&&!FirstPlanetReception)hydro=std::make_shared<VisualHydrography>(InstallVisualHydrography(scene,*building));
         const auto spawnPoint=BetaSpawn(*building).p;

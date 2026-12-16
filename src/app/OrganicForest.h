@@ -14,8 +14,10 @@ inline constexpr uint32_t VeteranBroadleafVariant=0x56455445u;
 // Slots: adult conifers, established broadleaf, mature bushy, young broadleaf,
 // veteran broadleaf, young conifers.
 inline constexpr unsigned ContinentalTreeModels=8u;
-inline constexpr unsigned WillowAssembly=8u,WillowModel=15u;
-inline constexpr uint32_t WillowVariant=0x57494c31u;
+inline constexpr unsigned WillowStudyCount=5u;
+// New recipe IDs invalidate only the five willow source/geometry bakes.
+inline constexpr uint32_t WillowVariantFirst=0x57494c40u;
+inline constexpr bool IsWillowVariant(uint32_t v){return v>=WillowVariantFirst&&v<WillowVariantFirst+WillowStudyCount;}
 inline constexpr std::array<std::array<uint32_t,2>,5> ContinentalExtraRecipes{{
     {2u,BushyBroadleafVariant},{2u,YoungTreeVariant},{2u,VeteranBroadleafVariant},
     {0u,YoungTreeVariant},{1u,YoungTreeVariant}
