@@ -10,12 +10,12 @@ inline bool FirstPlanetReception=false;
 inline double PlanetBenchmarkKm=0.;
 inline bool PlanetBakeOnly=false;
 inline bool PlanetBenchmarkEmpty=false;
-enum class ReceptionComposition {Full,Empty,Ground,Grass,Trees,Lightpole,Offices};
+enum class ReceptionComposition {Full,Empty,Ground,Grass,Trees,Lightpole,Offices,SoilLab};
 inline ReceptionComposition PlanetComposition=ReceptionComposition::Full;
 inline bool PlanetShortBenchmark=false;
-inline bool ReceptionHasSurface(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Ground;}
+inline bool ReceptionHasSurface(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Ground||PlanetComposition==ReceptionComposition::SoilLab;}
 inline bool ReceptionHasGrass(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Grass;}
-inline bool ReceptionHasTrees(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Trees;}
+inline bool ReceptionHasTrees(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Trees||PlanetComposition==ReceptionComposition::SoilLab;}
 inline bool ReceptionHasPlants(){return ReceptionHasGrass()||ReceptionHasTrees();}
 inline bool ReceptionHasLamps(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Lightpole;}
 inline bool ReceptionHasOffices(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Offices;}
@@ -27,6 +27,7 @@ inline const char* ReceptionCompositionName(){
     case ReceptionComposition::Trees:return "trees";
     case ReceptionComposition::Lightpole:return "lightpole";
     case ReceptionComposition::Offices:return "offices";
+    case ReceptionComposition::SoilLab:return "soil_lab";
     default:return "reception";
     }
 }

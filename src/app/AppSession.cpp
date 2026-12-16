@@ -3902,7 +3902,8 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     PlanetBakeOnly=PlanetBenchmarkKm>0.&&GetEnvironmentVariableW(L"OASIS_PLANET_BAKE_ONLY",bakeOnly,4u)==1u&&bakeOnly[0]==L'1';
     ReceptionTreeProfile=ReceptionTrees::Low;
     PlanetBenchmarkEmpty=false;
-    PlanetComposition=ReceptionComposition::Full;
+    // CAPACITES workshop default: the same planetary engine, a local soil lab.
+    PlanetComposition=betaMode&&PlanetBenchmarkKm<=0.?ReceptionComposition::SoilLab:ReceptionComposition::Full;
     wchar_t shortBench[4]{};
     PlanetShortBenchmark=PlanetBenchmarkKm>0.&&GetEnvironmentVariableW(L"OASIS_PLANET_SHORT",shortBench,4u)==1u&&shortBench[0]==L'1';
     if(PlanetBenchmarkKm>0.){

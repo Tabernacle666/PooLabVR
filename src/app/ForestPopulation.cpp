@@ -14,6 +14,13 @@ namespace OASIS::Forest {
 Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& scene,const BuildingCampus& building,const AtmosphereSettings& atmosphere,std::shared_ptr<const VisualHydrography> hydro){
     const auto sites=std::make_shared<const BuildingCampus::PlantSites>(building.SnapshotPlantSites());
     const auto& territory=sites->terrain.Catalogue();
+    const bool soilLab=PlanetComposition==ReceptionComposition::SoilLab;
+    std::optional<BuildingFootprint> lab;
+    if(soilLab){
+        const auto* mud=sites->terrain.Mud();
+        if(!mud)Fail("CAPACITES soil lab requires its technical strip");
+        lab=mud->Bounds();
+    }
     Population result;
     result.treesPerCell=TreeSlotsPerCell; // candidate capacity, never a compulsory occupancy
     if(scene.canopy.assemblies.size()!=ContinentalTreeModels)Fail("Forest biology model order");
@@ -105,13 +112,42 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         // A straddling page is always resolved at the individual roots.
         const auto coast=OceanGeography::Coast(page.origin-stock.body.center);
         const double margin=stock.Width()+2.*stock.step;
-        if(coast>margin)return;
+        if(!soilLab&&coast>margin)return;
         const bool shore=coast>=-margin;
         const auto face=page.key.layer;
         const auto anchor=PlantStock::Local(page.origin-stock.body.center,face)+stock.body.center;
         const auto owns=[&](int x,int z){return stock.Owner(x,z,face)==page.key;};
         auto& plants=page.plants;
-        if(FirstPlanetReception&&ReceptionTreeProfile==ReceptionTrees::Low){
+        if(soilLab){
+            // Scene dressing only: two staggered-width rows of compact
+            // broadleaf trees outside the entire circuit and its firm halo.
+            // Native deterministic plant identities and MG2 stock are retained.
+            if(face!=0)return;
+            constexpr unsigned model=3u; // existing bushy broadleaf
+            constexpr float crown=2.4f;
+            const float scale=crown/std::max(radius[model],.01f);
+            const auto& ring=*lab;
+            for(int z=page.z;z<page.z+page.depth;++z)for(int x=page.x;x<page.x+page.width;++x){
+                if(!owns(x,z))continue;
+                const TerritorialCatalog::Cell cell{x,z,face};
+                const auto bounds=territory.Bounds(cell);
+                for(unsigned ordinal=0;ordinal<9u;++ordinal){
+                    const auto seed=TerritorialCatalog::Seed(cell,0x534f494cu+ordinal);
+                    const double u=(double(ordinal%3u)+.5+.16*(random(seed,0x58u)-.5))/3.;
+                    const double v=(double(ordinal/3u)+.5+.16*(random(seed,0x5au)-.5))/3.;
+                    const double px=std::lerp(bounds.left,bounds.right,u),pz=std::lerp(bounds.front,bounds.back,v);
+                    const double dx=std::max({double(ring.origin.x)-px,px-double(ring.origin.x+ring.width),0.});
+                    const double dz=std::max({double(ring.origin.z)-pz,pz-double(ring.origin.z+ring.depth),0.});
+                    const double outside=std::max(dx,dz);
+                    if(outside<4.||outside>10.)continue;
+                    const double py=stock.body.TangentHeight(px,pz);
+                    if(!std::isfinite(py))continue;
+                    const auto offset=RelativeTo({px,py,pz},anchor);
+                    plants.push_back({offset.x,offset.z,scale,XM_2PI*random(seed,0x816u),
+                        model,base+TreeSlotsPerCell*LocalCell(x,z)+ordinal,0u,0u,offset.y});
+                }
+            }
+        }else if(FirstPlanetReception&&ReceptionTreeProfile==ReceptionTrees::Low){
             for(int z=page.z;z<page.z+page.depth;++z)for(int x=page.x;x<page.x+page.width;++x){
                 if(!owns(x,z))continue;
                 const int group=int(std::floor(double(x)/20.));
@@ -225,7 +261,8 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     };
     // Cache only the deterministic reception world; mutable player deltas,
     // physical instance handles and GPU allocations are deliberately absent.
-    auto bake=FirstPlanetReception?WorldPlantBake::Open(stock,territory,sites->clearances,
+    // The workshop planting is not the canonical planet bake.
+    auto bake=FirstPlanetReception&&!soilLab?WorldPlantBake::Open(stock,territory,sites->clearances,
         radius,coverRadius,understory,atmosphere):nullptr;
     if(PlanetBakeOnly&&!bake)Fail("World bake directory unavailable");
     result.prepare=[recipe,bake](PlantPage& page,uint32_t base){
