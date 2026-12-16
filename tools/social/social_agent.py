@@ -26,16 +26,7 @@ ROOT = Path(os.environ["OASIS_SOCIAL_RUNTIME"])
 FLAGS = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS
 STOP = IPC / "stop"
 RATE = 16000
-PERSONA = (
-    "Tu incarnes André Bouchard, mécanicien de 42 ans au Québec en 1994. "
-    "Tu attends l'autobus. Tu es terre à terre et un peu réservé. "
-    "Parle comme une personne ordinaire, en français familier, une seule phrase courte. "
-    "Les faits du lieu sont les seules perceptions réelles. N'invente pas de phénomène, "
-    "de présence, de signe ou de signification cachée. Une réflexion n'est pas une observation. "
-    "Une rencontre appelle une salutation naturelle; une question appelle une réponse. "
-    "Pour un événement banal, SILENCE est une réponse normale. "
-    "Ne récite pas tes anciennes répliques. Pas de narration ni de didascalie."
-)
+PERSONA = Path(__file__).with_name("andre_bouchard.txt").read_text(encoding="utf-8").strip()
 
 def log(message):
     print(message, flush=True)
@@ -167,7 +158,7 @@ def request(port, memories, mode, heard, previous):
         if text.startswith("<think>"):text=""
         text=text.strip('"')[:450]
         decision="vide" if not text else "silence" if text.upper().strip(". ")=="SILENCE" else "repetition" if mode!="reflexion" and repeated(text,previous) else "texte"
-        log(f"LLM fin mode={mode} tentative={attempt+1} decision={decision} stop={choice.get('finish_reason')} tokens={(result.get('usage') or {}).get('completion_tokens')} ms={1000*(time.monotonic()-started):.0f}")
+        log(f"LLM fin mode={mode} tentative={attempt+1} decision={decision} stop={choice.get('finish_reason')} prompt_tokens={(result.get('usage') or {}).get('prompt_tokens')} tokens={(result.get('usage') or {}).get('completion_tokens')} ms={1000*(time.monotonic()-started):.0f}")
         if decision=="texte":
             if mode in ("approche","evenement"):log("PNJ genere : "+text)
             return text

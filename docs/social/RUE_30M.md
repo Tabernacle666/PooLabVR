@@ -13,3 +13,6 @@ Le pont local état/deltas/WAV est isolé dans le répertoire temporaire de sess
 
 ## Réception
 Voir la lumière changer; entendre un bruit puis son retour au silence; observer le journal des deltas alors qu'on est éloigné; approcher et écouter une éventuelle réplique; parler au micro puis entendre la réponse contextuelle. Aucun bouton nécessaire. Le journal social indique readiness, endpoint, deltas et erreurs. Vérifier les performances et les distances sur Quest. Ce code n'a pas été compilé ni exécuté sur Windows dans l'environnement de rédaction. Le billet #259 reste ouvert.
+
+## Baseline du personnage
+Le prompt permanent éditable `tools/social/andre_bouchard.txt` donne à André une biographie fictive, des activités et des intentions ordinaires, ainsi qu'une connaissance du lieu d'après la scène native. Les observations changeantes complètent ce contexte sans réécrire les faits fixes. Le journal LLM indique le nombre de tokens du prompt et de la réponse; contexte 2048, sortie au plus 48 tokens. Le comptage tokenizer et la qualité du dialogue sont à recevoir en VR.
