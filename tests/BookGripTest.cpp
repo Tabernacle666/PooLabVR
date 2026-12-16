@@ -31,6 +31,22 @@ int main(){
     assert(turn.progress>.5f);
     turn.EvaluateGrip(.1f,true,false,true);
     assert(!turn.held&&turn.opening==1.f&&turn.spread==13&&turn.direction==0);
+    // A hand 40 cm forward and 40 cm below the eyes is still within reach.
+    assert(!BookGesture::ArmExtended(0.f,.40f));
+    assert(!BookGesture::ArmExtended(.20f,.40f));
+    assert(BookGesture::ArmExtended(.20f,.48f));
+    // The reading zone may overlap the extension threshold. Releasing a
+    // closed book there must never reopen it or drop it as an open volume.
+    BookGesture overlap;
+    assert(overlap.EvaluateGrip(1.f,true,true));
+    overlap.EvaluateGrip(.1f,true,true);
+    assert(overlap.held&&overlap.opening>.8f);
+    overlap.EvaluateGrip(1.f,true,true);
+    assert(overlap.held&&overlap.opening==0.f);
+    overlap.EvaluateGrip(.5f,true,true,true);
+    assert(overlap.held&&!overlap.reading&&overlap.opening==0.f);
+    overlap.EvaluateGrip(0.f,true,true,true);
+    assert(!overlap.held&&overlap.opening==0.f);
     // Moving out of the reading zone without extending the arm is not a drop.
     BookGesture nearby;
     nearby.EvaluateGrip(.90f,true,true);

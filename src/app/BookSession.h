@@ -1114,10 +1114,10 @@ public:
             std::abs(relative.x)<.30f+reachExtra&&relative.y>-.52f-reachExtra&&relative.y<.04f;
         const auto grabPoint=VolumePickup(pose_,activeSlot_,activeEdition_);
         const bool wasReading=gesture_.reading;
-        // Use the holding hand's distance to the head, not the distance
-        // to the outer edge of a large book. Keep the reach independent
-        // of the selected paper format.
-        const bool armExtended=Length(Sub(left.pose.p,frame.head.p))>.50f;
+        // Measure horizontal hand reach, independent of eye-to-hand height
+        // and book format. A seated reading pose is not a drop gesture.
+        const auto handReach=Sub(left.pose.p,frame.head.p);
+        const bool armExtended=BookGesture::ArmExtended(handReach.x,handReach.z);
         const bool grabbed=gesture_.EvaluateGrip(grip,
             Length(Sub(left.pose.p,grabPoint))<.145f,read,armExtended);
         if(grabbed){

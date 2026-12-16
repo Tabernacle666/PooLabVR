@@ -11,6 +11,11 @@ struct BookGesture {
     int spread{},direction{};
     float opening{},progress{},curl{},lift{};
 
+    // Reach is horizontal: lowering the hand from eye level is not arm extension.
+    static bool ArmExtended(float dx,float dz) noexcept {
+        return std::hypot(dx,dz)>.50f;
+    }
+
     bool EvaluateGrip(float grip,bool nearBook,bool inReadingZone,bool armExtended=false) {
         const bool canGrab=gripReady;
         if(grip<=.12f)gripReady=true;
@@ -20,10 +25,12 @@ struct BookGesture {
             held=true;
             return true;
         }
-        if(!reading&&inReadingZone&&grip<.96f)reading=true;
+        // A closed volume at full reach must not enter reading on release.
+        if(armExtended&&opening<=0.f)reading=false;
+        if(!reading&&inReadingZone&&!armExtended&&grip<.96f)reading=true;
         if(grip>=.96f){
             opening=0.f;
-            if(!inReadingZone)reading=false;
+            if(!inReadingZone||armExtended)reading=false;
         }else if(reading){
             opening=1.f-grip;
         }else opening=0.f;
