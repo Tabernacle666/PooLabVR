@@ -122,6 +122,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 if(!std::isfinite(root.y))continue;
                 const auto world=stock.body.center+PlantStock::Global(root-stock.body.center,face);
                 if(ReceptionGrid::RoadDistance(world,stock.body)<ReceptionGrid::RoadHalf+radius[5])continue;
+                if(UrbanReception()&&!allows({float(root.x),float(root.y),float(root.z)},radius[5],face))continue;
                 const auto offset=RelativeTo(root,anchor);
                 const auto id=base+TreeSlotsPerCell*LocalCell(x,z);
                 plants.push_back({offset.x,offset.z,1.f,float(ReceptionGrid::Unit(x,z,666u)*XM_2PI),5u,id,0u,0u,offset.y});
@@ -199,7 +200,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 const float forestWeight=std::clamp((densityAt({px,py,pz},face)-.15f)/.25f,0.f,1.f);
                 const float height=FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
                     forestWeight*forestWeight*(3.f-2.f*forestWeight));
-                if(!FirstPlanetReception&&!allows(pos,coverRadius[6],face))continue;
+                if((!FirstPlanetReception||UrbanReception())&&!allows(pos,coverRadius[6],face))continue;
                 const float yaw=float(seed&3u)*XM_PIDIV2;
                 const auto offset=RelativeTo({px,py,pz},anchor);
                 plants.push_back({offset.x,offset.z,1.f,yaw,

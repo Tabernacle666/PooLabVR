@@ -13,7 +13,7 @@
 
 namespace OASIS {
 class BuildingCampus {
-    std::array<std::unique_ptr<BuildingSession>,5> letters_;
+    std::vector<std::unique_ptr<BuildingSession>> letters_;
     WorldRegistry* world_{};
     bool benchCampusEnabled_{true};
     bool forestReception_{};
@@ -54,9 +54,26 @@ class BuildingCampus {
 public:
     BuildingCampus(const std::filesystem::path& directory,const std::filesystem::path& save,bool disperse=false,bool mg2Review=false){
         constexpr std::array files{"pilot","a","s-west","i","s-east"};
+        if(UrbanReception()){
+            // Keep the planet's existing datum without constructing five unused offices.
+            float lx=1.e20f,lz=1.e20f,rx=-1.e20f,rz=-1.e20f;
+            for(const auto* file:files){
+                const auto d=Buildings::ReadDefinition(directory/(std::string(file)+".json"));
+                for(const auto band:Buildings::GlyphBands(d,0)){
+                    if(band.left>=band.right)continue;
+                    lx=std::min(lx,d.origin.x+band.left*d.xScale*OasisSceneUnitsPerMeter);
+                    rx=std::max(rx,d.origin.x+band.right*d.xScale*OasisSceneUnitsPerMeter);
+                    lz=std::min(lz,d.origin.z);rz=std::max(rz,d.origin.z+d.depth*OasisSceneUnitsPerMeter);
+                }
+            }
+            fixedTerrainCenter_=XMFLOAT3{(lx+rx)*.5f,0,(lz+rz)*.5f};
+            letters_.push_back(std::make_unique<BuildingSession>(directory/"urban-office.json",save.empty()?save:save/"urban-office.json"));
+            revisions_[0]=letters_.front()->PublicationRevision();
+            return;
+        }
         for(size_t i=0;i<files.size();++i){
             const auto path=save.empty()?save:save/(i==0?"building.json":std::string(files[i])+".json");
-            letters_[i]=std::make_unique<BuildingSession>(directory/(std::string(files[i])+".json"),path);
+            letters_.push_back(std::make_unique<BuildingSession>(directory/(std::string(files[i])+".json"),path));
             revisions_[i]=letters_[i]->PublicationRevision();
         }
         if(disperse)Disperse(mg2Review);
@@ -147,6 +164,18 @@ public:
         if(FirstPlanetReception)terrain_.PrepareSource(scene,{},fixedTerrainCenter_.value_or(XMFLOAT3{}));
         else terrain_.PrepareSource(scene,sites,fixedTerrainCenter_);
         SetGround(std::span<const TerrainTriangle>{});
+        if(UrbanReception()){
+            const auto b=terrain_.Bounds();
+            const float x=float(ReceptionGrid::Anchor(b.x)),z=float(ReceptionGrid::Anchor(b.y));
+            XMFLOAT3 origin{x+18.f,b.z,z+105.f};
+            origin.y=terrain_.Height(origin).value_or(b.z)+.025f;
+            Pilot().SetPlacement(origin,XM_PIDIV2);
+            const auto& d=Pilot().Definition();
+            const auto center=Pilot().Scene({d.width*.5f,0,d.depth*.5f});
+            masterClearances_[0]={center.x,center.y,center.z,std::hypot(d.width*.5f,d.depth*.5f)+2.f};
+            masterClearances_[1]={x+float(ReceptionGrid::Spacing*.5),b.z,z+float(ReceptionGrid::Spacing*.5),7.f};
+            masterClearances_[2]={x+8.5f,b.z,z+34.f,4.f};
+        }
     }
     const TerritorialCatalog& Territory()const noexcept{return terrain_.Catalogue();}
     void PrepareMudExperiment(){
@@ -317,14 +346,15 @@ public:
     }
     XMFLOAT3 ReceptionSpawn(float offset=0.f)const{
         const auto b=terrain_.Bounds();
-        XMFLOAT3 p{float(std::round(double(b.x)/1000.)*1000.),b.z,
-                   float(std::round(double(b.y)/1000.)*1000.+20.+offset)};
+        XMFLOAT3 p{float(ReceptionGrid::Anchor(b.x)),b.z,
+                   float(ReceptionGrid::Anchor(b.y)+20.+offset)};
         if(auto ground=GroundHeight(p))p.y=*ground;
         return p;
     }
     void Install(SceneData& scene,WorldRegistry& world,const Mg2Worktop* worktop=nullptr,const Mg2ArchitecturalPalette* pbr=nullptr,bool mg2Review=false){
         forestReception_=false;world_=&world;benchCampusEnabled_=true;
-        terrain_.Install(scene,world);
+        receptionGround_=UrbanReception();
+        if(!receptionGround_)terrain_.Install(scene,world);
         ground_.SetExtension(terrain_.Catalogue().Body(),&terrain_,[](const void* context,XMFLOAT3 p){
             return static_cast<const PermanentTerrain*>(context)->Height(p);
         });
@@ -468,6 +498,7 @@ public:
         input.forestExterior=false;
         input.forestFogExtension={};
         input.radialAir={};
+        if(UrbanReception()&&Pilot().Locate(input.head.p).inside)return;
         if(squareFog&&Territory().Ready()){
             const auto p=input.head.p;
             const auto head=WorldPoint{p.x,p.y,p.z}+input.headResidual;
@@ -479,7 +510,7 @@ public:
                 return;
             }
         }
-        if(squareFog&&benchCampusEnabled_&&!forestReception_){
+        if(squareFog&&benchCampusEnabled_&&!forestReception_&&!UrbanReception()){
             // O, A, S-west, I, S-east: distinct fixed signatures. Use a
             // double clock independent of sky speed, frame rate and residency.
             constexpr std::array<float,5> flashesPerMinute{20.f,25.f,30.f,35.f,40.f};
@@ -586,6 +617,9 @@ public:
     }
     bool OnOuterSurface(WorldPoint p)const noexcept{
         const auto& territory=Territory();
+        if(UrbanReception()&&p.y>=territory.Body().center.y&&
+           Pilot().LotDistance({float(p.x),float(p.y),float(p.z)})<9.f&&
+           std::abs(p.y-Pilot().PlacementOrigin().y)<Pilot().Definition().height+6.f)return false;
         return territory.Ready()&&(receptionGround_||p.y<territory.Body().center.y||!territory.Contains(p.x,p.z));
     }
     // Intersect the same published local matter height field as vehicle
@@ -671,11 +705,11 @@ public:
     }
     bool CanVrHeight(XMFLOAT3 nominal,float clearance)const{
         const auto reference=vrBodyReference_.value_or(nominal);
-        if(receptionGround_||OnOuterSurface({reference.x,reference.y,reference.z}))return true;
+        if((receptionGround_&&!UrbanReception())||OnOuterSurface({reference.x,reference.y,reference.z}))return true;
         return Nearest(reference).ClearVrHeight(reference,clearance);
     }
     XMFLOAT3 Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapsed,bool gravity,bool reset,float clearance=1.65f){
-        if(receptionGround_){
+        if(receptionGround_&&!UrbanReception()){
             if(gravity)if(auto ground=GroundHeight(proposed))proposed.y=*ground+clearance;
             return proposed;
         }

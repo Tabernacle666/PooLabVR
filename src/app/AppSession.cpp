@@ -22,6 +22,7 @@
 #include "ForestPopulation.h"
 #include "SurfaceSupply.h"
 #include "ReceptionContent.h"
+#include "UrbanStudio.h"
 #include "Hydrography.h"
 #include "BetaVehicleManager.h"
 #include "VehicleGrassContact.h"
@@ -2268,7 +2269,8 @@ Pose BetaSpawn(const BuildingCampus& building){
         eye.y=building.GroundHeight(eye).value_or(eye.y)+1.72f;
         return SolarLookAt(eye,Add(eye,forward));
     }
-    if(FirstPlanetReception){auto eye=building.ReceptionSpawn();eye.y+=1.72f;return SolarLookAt(eye,Add(eye,{0,0,1}));}
+    if(FirstPlanetReception){auto eye=building.ReceptionSpawn();eye.y+=1.72f;
+        return SolarLookAt(eye,UrbanReception()?Add(building.MasterFacadePoint(0.f,false),{0,1.72f,0}):Add(eye,{0,0,1}));}
     auto eye=building.MasterFacadePoint(25.f,false);
     const auto ground=building.GroundHeight(eye);
     if(!ground)Fail("BETA master spawn has no ground support");
@@ -2317,7 +2319,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool benchGround=LaunchSessionMode()==SessionMode::Bench||terrTest;
     if(terrTest&&!terrFlora)Fail("TERR benchmark requires prepared flora");
     unsigned terrPhase=0,terrObserved=0;
-    bool campusActive=!(betaMode&&FirstPlanetReception);
+    bool campusActive=!(betaMode&&FirstPlanetReception)||UrbanReception();
     if(benchTest&&(!scene.solarSystem||!building||automated||diagnosticLogPath.empty()))
         Fail("Benchmark requires live VR campus and log");
     const bool cosmosRooftop=(LaunchSessionMode()==SessionMode::Cosmos||LaunchSessionMode()==SessionMode::BenchRoof)&&scene.solarSystem&&building&&!automated;
@@ -2343,7 +2345,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         atmosphere.betaDayNight=true;
         // Static building envelopes; future city producers can supply local envelopes.
         size_t weatherIndex=0;
-        if(!FirstPlanetReception)for(const auto& letter:building->Letters()){
+        if(!FirstPlanetReception||UrbanReception())for(const auto& letter:building->Letters()){
             const auto& d=letter->Definition();
             const auto center=letter->Scene({d.width*.5f,d.height*.5f,d.depth*.5f});
             atmosphere.weatherCenters[weatherIndex]={center.x,center.y,center.z,letter->PlacementYaw()};
@@ -2358,7 +2360,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     OrbitTool orbit(mg2Review?reviewProfile:profile,logo,atmosphere.density);
     orbit.EnablePauseMenu(betaMode&&!mg2Review&&!automated&&!planetBenchmark);
     if(mg2Review)orbit.SetMg2Review();
-    if(building&&!(betaMode&&FirstPlanetReception))orbit.SetBuilding(&building->Pilot());
+    if(building&&(!(betaMode&&FirstPlanetReception)||UrbanReception()))orbit.SetBuilding(&building->Pilot());
     mappings.SetBuilding(buildingLoop?nullptr:building);
     mappings.SetBetaPosture(betaMode);
     std::optional<BuildingTour> buildingTour;
@@ -3416,9 +3418,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         frame.headLockedDiagnostic=planetBenchmark||sphereDiagnostic||buildingTour.has_value()||sunTest||sessionTour||prismTest||chokepointTest;
         frame.captureOnly=captureView!=nullptr;
         if(building&&betaMode&&PlanetComposition==ReceptionComposition::Full){
-            const bool humans=!FirstPlanetReception&&!automated&&!mg2Review&&!frame.headLockedDiagnostic&&campusActive&&profile.Effective(OrbitFeature::HumanGhosts).value_or(0.f)>.5f;
+            const bool humans=!automated&&!mg2Review&&!frame.headLockedDiagnostic&&campusActive&&
+                (UrbanReception()||(!FirstPlanetReception&&profile.Effective(OrbitFeature::HumanGhosts).value_or(0.f)>.5f));
             const bool night=atmosphere.skyHour<6.f||atmosphere.skyHour>=18.f;
-            if(building->TickGhosts(world,frame.input.head.p,humans,night,profileFolder/"ghost-clock.txt",worldPauseOffset))graphics.SetBuildingRevision(building->Revision(),building->Lights());
+            if(building->TickGhosts(world,frame.input.head.p,humans,night&&!UrbanReception(),profileFolder/"ghost-clock.txt",worldPauseOffset))graphics.SetBuildingRevision(building->Revision(),building->Lights());
         }
         if(betaMode)lastWorldInput=frame.input;
         if(building&&!exitInitiated)if(auto* mud=building->MudExperiment()){
@@ -3955,7 +3958,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     const auto pack=std::filesystem::path(AssetPath(L"packs/oasis_mg2_v1"));
     std::filesystem::path campusKey;
     const auto campusStart=GetTickCount64();
-    if(!(betaMode&&FirstPlanetReception)&&(mg2||(useCampus&&!sphereDiagnostic&&!buildingLoop&&std::filesystem::exists(pack/"pack.json")))){
+    if((!(betaMode&&FirstPlanetReception)||UrbanReception())&&(mg2||(useCampus&&!sphereDiagnostic&&!buildingLoop&&std::filesystem::exists(pack/"pack.json")))){
         try{
             // The campus cache retains architecture independently of the territory.
             mg2Catalog.emplace(pack,useCampus&&!buildingLoop);
@@ -4000,6 +4003,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         // soil circuit remains in Integration/Capacites; do not load it here.
         DiagnosticLine("terr01_source=ready legacy_forest=0 river=0\r\n");
     }
+    if(UrbanReception()&&!mg2Catalog)Fail("Urban reception requires the complete office asset catalogue");
     if(mg2Catalog&&useCampus&&!buildingLoop){
         const auto keyStart=GetTickCount64();
         campusKey=CampusBake::Key(pack,local.parent_path(),desktop,replacesLowVegetation,betaMode||LaunchSessionMode()==SessionMode::Target,betaMode);
@@ -4115,7 +4119,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 try{mg2Catalog->InstallOfficePc(*campusScene,*worktop,std::filesystem::path(AssetPath(L"office1994")));}
                 catch(const std::exception& e){const auto line=std::string("PC01 asset error: ")+e.what()+"\r\n";DiagnosticLine(line.c_str());}
             }
-            if(betaMode&&FirstPlanetReception){
+            if(betaMode&&FirstPlanetReception&&!UrbanReception()){
                 // Keep the fixed datum and physical contact for every composition.
                 // Only SurfaceSupply may publish BETA terrain geometry.
                 building->InstallReceptionGround(*campusScene,world);
@@ -4125,7 +4129,11 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 }
             }
             else building->Install(*campusScene,world,mg2Review?nullptr:(worktop?&*worktop:nullptr),pbr?&*pbr:nullptr,mg2Review);
-            if(betaMode&&!mg2Review&&!FirstPlanetReception&&!building->MudExperiment())building->InstallGhostAssets(*campusScene);
+            if(betaMode&&!mg2Review&&(!FirstPlanetReception||UrbanReception())&&!building->MudExperiment())building->InstallGhostAssets(*campusScene);
+            if(UrbanReception()){
+                if(!worktop||!pbr||campusScene->assetDegraded)Fail("Urban reception requires furnished photographic architecture");
+                InstallUrbanStudio(*campusScene,world,building->Pilot());
+            }
             if(mg2Catalog&&LaunchSessionMode()==SessionMode::Chokepoint)
                 for(const auto& letter:building->Letters())letter->WriteLeanInventory(*mg2Catalog);
             MarkDiagnosticStartupProgress();
