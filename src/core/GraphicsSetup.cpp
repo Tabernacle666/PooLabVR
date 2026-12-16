@@ -95,7 +95,7 @@ namespace {
             remap.Size()*sizeof(uint32_t)+tri.Size()*sizeof(std::array<uint32_t,3>)+
             (src.skin.empty()?0ull:v.Size()*sizeof(SkinVertex));
         char line[256];std::snprintf(line,sizeof(line),
-            "willow_native_duplicate_removed meshes=%zu source_triangles=%zu gpu_payload_bytes=%llu\\r\\n",
+            "willow_native_duplicate_removed meshes=%zu source_triangles=%zu gpu_payload_bytes=%llu\r\n",
             excluded.size(),i.Size()/3u,static_cast<unsigned long long>(bytes));
         DiagnosticLine(line);
         return dst;
