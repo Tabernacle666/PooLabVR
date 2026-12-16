@@ -3,10 +3,11 @@
 // No CPU per-instance cut. Only invalidated partitions run selection.
 // Cache the exact union of ordinary merged-group requests per partition.
 static const uint Invalid=0xffffffffu;
-static const uint PartitionDirty=1u,PartitionMergedDemand=2u;
+static const uint PartitionDirty=1u,PartitionMergedDemand=2u,PartitionFogHidden=4u;
 struct Geometry {uint4 a,b;float4 sphere,color;float alphaCutoff;uint alphaMask;uint2 pad;};
 struct Node {float4 sphere;float error;uint group,firstChild,escape;};
 #include "forest_pose.hlsli"
+#include "forest_fog.hlsli"
 static const uint ModelSlots=32;
 static const uint TreeModels=8;
 static const uint GrassModel=14;
@@ -20,6 +21,7 @@ cbuffer ForestFrame : register(b0){
     float4 flora; // reserved x/y (legacy ABI), fern density fraction, fruit density
     uint4 changedFixedFrom[8]; // lowest changed variant+1 per model, zero if unchanged
     uint4 changedMergedModels; // x: models whose merged cut/address changed
+    float4 fogAir,fogOptics; // same spherical extinction as primary rays
 };
 StructuredBuffer<Geometry> geos : register(t0);
 StructuredBuffer<Node> nodes : register(t1);
@@ -64,8 +66,17 @@ void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
     const uint liveCount=uint(p.lo.w);
     if(params.z==0&&liveCount==0&&p.state.x==0)return;
     const uint slotCount=(params.z!=0||liveCount==0)?p.range.y:liveCount;
-    // Visibility is resolved by the hit pass every frame. The geometric
-    // selection uses stereo distance and projection, not frustum membership.
+    // Before dispatching instance classification, prove the complete
+    // partition is beyond extinction for both eyes. Keep its root BLAS
+    // (including shadow intersections); do not mask or retire instances.
+    bool fogHidden=false;
+    if(liveCount!=0&&fogOptics.x>0.f){
+        const float3 center=renderCenters[id]+(p.lo.xyz+p.hi.xyz)*.5f;
+        const float radius=length((p.hi.xyz-p.lo.xyz)*.5f)+.10f;
+        fogHidden=ForestFogOccludesSphere(fogAir,fogOptics.y,fogOptics.x,eyes[0].xyz,center,radius)&&
+                  ForestFogOccludesSphere(fogAir,fogOptics.y,fogOptics.x,eyes[1].xyz,center,radius);
+    }
+    const bool fogChanged=fogHidden!=((p.state.x&PartitionFogHidden)!=0);
     bool publicationChanged=(p.range.w&changedMergedModels.x)!=0;
     [unroll] for(uint m=0;m<ModelSlots;++m){
         uint changed=changedFixedFrom[m/4u][m%4u];
@@ -79,12 +90,16 @@ void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
         float3 delta=(eyes[k].xyz-renderCenters[id])-last.xyz;
         moved=moved||eyes[k].w!=last.w||length(delta)>=asfloat(p.state.w);
     }
-    bool classify=params.z!=0||params.w!=0||(p.state.x&PartitionDirty)!=0||moved||publicationChanged;
+    // Re-evaluate the fog witness every frame, even when the geometric
+    // movement margin has not expired. Stable hidden partitions need no
+    // distance-driven classification; edits and publications still apply.
+    bool classify=params.z!=0||params.w!=0||(p.state.x&PartitionDirty)!=0||
+        (!fogHidden&&moved)||publicationChanged||fogChanged;
     if(!classify)return;
     partitions[id].range.z=ptlas.w;
     partitions[id].range.w=0;
     [unroll] for(uint m=0;m<ModelSlots;++m)partitions[id].demand[m]=0;
-    partitions[id].state=uint4(0,0,0,asuint(3.0e38f));
+    partitions[id].state=uint4(fogHidden?PartitionFogHidden:0u,0,0,asuint(3.0e38f));
     [unroll] for(uint j=0;j<2;++j)
         partitions[id].classifiedEyes[j]=float4(eyes[j].xyz-renderCenters[id],eyes[j].w);
     // Clear on every replacement, including a recycled partition ID.
@@ -93,7 +108,7 @@ void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
     uint blocks=(slotCount+255u)/256u,first;
     InterlockedAdd(dispatchArgs[0],blocks*2u,first);first/=2u;
     for(uint i=0;i<blocks;++i){
-        uint start=i*256u;activeBlocks[first+i]=uint4(p.range.x+start,min(256u,slotCount-start),id,0u);
+        uint start=i*256u;activeBlocks[first+i]=uint4(p.range.x+start,min(256u,slotCount-start),id,uint(fogHidden));
     }
     InterlockedAdd(status[2],1);InterlockedAdd(status[3],slotCount);
 }
@@ -172,7 +187,7 @@ void RequestMerged(Instance i,uint model,float poseEnvelope,uint affectedBase){
         }
     }
 }
-void ClassifyBlas(uint id,Instance i){
+void ClassifyBlas(uint id,Instance i,bool fogHidden){
     uint model=i.data.x;
     float4 sphere=asfloat(blasCache[model*2]);
     uint4 range=blasCache[model*2+1];
@@ -191,6 +206,15 @@ void ClassifyBlas(uint id,Instance i){
     }
     uint4 state=0;if(model==GrassModel)state=grassOverrides[id];
     const bool edited=state.z!=0u;
+    if(fogHidden&&!edited){
+        // The persistent root cut is a real BLAS, not a zero instance mask.
+        // It retains coarse shadow/secondary-ray geometry while removing
+        // the camera's discrete and merged refinement requests.
+        InterlockedMax(localDemand[model],range.x+1u);
+        instanceBlas[id]=range.x;
+        InterlockedAdd(localRefs,blasCache[counts.w*2u+range.x].w);
+        return;
+    }
     uint affectedBase=Invalid;float poseEnvelope=0.0;
     if(edited){affectedBase=(state.z-1u)*asuint(flora.x);poseEnvelope=asfloat(grassAffected[affectedBase]);sphere.w+=poseEnvelope;}
     float4 w=worldSphere(i,sphere);
@@ -251,7 +275,7 @@ void ForestSelect(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     if(lane<ModelSlots)localDemand[lane]=0;
     if(lane==0){localRefs=0;localFlags=0;localMargin=asuint(3.0e38f);localMergedModels=0;}
     GroupMemoryBarrierWithGroupSync();
-    if(offset<b.y){uint id=b.x+offset;ClassifyBlas(id,instances[id]);}
+    if(offset<b.y){uint id=b.x+offset;ClassifyBlas(id,instances[id],b.w!=0u);}
     GroupMemoryBarrierWithGroupSync();
     uint partitionId=b.z;
     if(lane<counts.w&&localDemand[lane]!=0)InterlockedMax(partitions[partitionId].demand[lane],localDemand[lane]);
