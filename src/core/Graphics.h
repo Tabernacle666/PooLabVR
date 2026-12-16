@@ -23,6 +23,12 @@ struct GpuProducerCoordinator {
     std::function<bool()> fallbackSubmitted;
     std::function<void()> finishFallback;
 };
+// One 64-grain procedural draw block. No per-grain CPU object or state.
+struct SoilSprayBlock {
+    XMFLOAT4 positionRadius,velocityAge,tintFloor;
+    XMUINT4 identityCountKind{};
+};
+static_assert(sizeof(SoilSprayBlock)==64);
 struct SurfaceSettings {
     uint32_t material{};
     XMFLOAT3 color{};
@@ -149,6 +155,7 @@ struct AtmosphereSettings {
     // Negative values retain intensity while the effect is off.
     float forestFog{.20f},forestDew{.35f},forestInsects{.40f};
     float forestFogTone{.50f},forestFogContrast{.75f}; // unsigned appearance controls
+    float soilCohesion{1.f}; // local material calibration, no rendering policy
     float mossReliefMm{3.5f}; // additional apparent height on source-classified moss, 0 restores prior SPOM
     float barkSpom{1.f}; // live binary switch: original forest PSO when disabled
     float forestBarkSpecular{.20f}; // unsigned multiplier of the complete bark specular lobe
@@ -319,6 +326,9 @@ public:
     bool SceneLoaded()const;
     // Submit an immutable triangle-soup mesh into a free local page. Publish
     // WorldRegistry routes only after RuntimeMeshReady. No scene replacement.
+    void SetSoilSpray(std::span<const SoilSprayBlock> blocks);
+    void BeginRuntimeMeshBatch();
+    void EndRuntimeMeshBatch();
     std::optional<uint32_t> CreateRuntimeMesh(std::span<const Vertex> triangles);
     bool RuntimeMeshReady(uint32_t mesh);
     // The caller must first retire every live route using this page.

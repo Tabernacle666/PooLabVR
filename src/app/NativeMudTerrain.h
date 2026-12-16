@@ -1,0 +1,610 @@
+#pragma once
+#include "Assets.h"
+#include "Graphics.h"
+#include "WorldRegistry.h"
+#include "TerritorialCatalog.h"
+#include "SoilSurface.h"
+#include "VehicleBigRedSoil.h"
+#include <cstdio>
+#include <bit>
+#include <map>
+#include <set>
+#include <string_view>
+#include <vector>
+
+namespace OASIS {
+void DiagnosticLine(const char*) noexcept;
+
+// Local test site owned by PermanentTerrain. WorldRegistry remains the only
+// route registry and Graphics owns all GPU mesh allocations. The published
+// height snapshot changes with the route, not before its mesh is ready.
+class NativeMudTerrain {
+    using Key=Matter::SoilCellKey;
+    static constexpr int Cells=20, ShortPages=5, LongPages=80, Halo=2;
+    static constexpr double Cell=.1, PageM=Cells*Cell;
+    static constexpr int Grid=Cells+1;
+    // Illustrative wet organic soil; physical calibration remains open.
+    static constexpr Matter::SoilMaterial Recipe=Matter::ReceptionMud;
+    int xPages_,zPages_;
+    bool longX_,reverse_;
+    Matter::SoilPatch patch_;
+    Matter::SoilSurface surface_{patch_,Cells};
+    Matter::SoilMobility mobility_{patch_,Recipe};
+    float x_,z_,y_;
+    VehicleLab::AtcSoilDrive drive_;
+    // Four flat variants share the same topology and atlas as mutated pages.
+    // Atlas order: exposed earth, rooted grass, rooted moss, firm surround.
+    std::array<uint32_t,10> flatMeshes_{};
+    std::array<uint32_t,4> extraClodMaterials_{Invalid,Invalid,Invalid,Invalid};
+    uint32_t forgivingClodMaterial_{Invalid};
+    uint32_t mudMaterial_{Invalid},stripMaterial_{Invalid},firmMaterial_{Invalid},clodMesh_{Invalid};
+    std::vector<SoilSprayBlock> sprayBlocks_;
+    std::array<uint32_t,2> organicClodMaterials_{Invalid,Invalid};
+    // Frame-local instance stream. A flying clod is not a territorial tile.
+    std::vector<RenderObject> clodVisuals_;
+    struct Page {
+        uint64_t route{};
+        WorldObject object{};
+        std::vector<float> published;
+        std::vector<uint8_t> cover;
+    };
+    struct Pending {
+        Key key;
+        uint32_t mesh;
+        float radius;
+        std::vector<float> heights;
+        std::vector<uint8_t> cover;
+    };
+    std::map<Key,Page> pages_;
+    std::set<Key> dirty_;
+    // Accumulate tiny changes against the last published geometry, not
+    // against the previous physics step. Flush once exactly on settling.
+    std::set<Key> deferred_;
+    static constexpr float PublicationErrorM=.001f;
+    std::set<uint32_t> initialMeshes_;
+    std::vector<Pending> pending_;
+    bool reportedPressure_{};
+
+    // Shared solid clod mesh. Its nominal radius is one; each
+    // instance scale follows the volume of the actual moving parcel.
+    void InstallClods(SceneData& scene){
+        auto& m=scene.meshes;MeshRange r{};
+        r.firstVertex=uint32_t(m.vertices.size());r.firstIndex=uint32_t(m.indices.size());
+        r.firstMeshlet=uint32_t(m.meshlets.size());
+        const std::array<XMFLOAT3,6> points{{{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}}};
+        const std::array<std::array<unsigned,3>,8> faces{{{2,4,0},{2,1,4},{2,5,1},{2,0,5},
+            {3,0,4},{3,4,1},{3,1,5},{3,5,0}}};
+        const auto unit=[](XMFLOAT3 p){return Unit(p);};
+        const auto mid=[&](XMFLOAT3 a,XMFLOAT3 b){return unit(Add(a,b));};
+        const auto emit=[&](XMFLOAT3 a,XMFLOAT3 b,XMFLOAT3 c){
+            for(auto v:{a,b,c}){
+                const uint32_t i=uint32_t(m.vertices.size());
+                m.vertices.push_back(Vertex{v,unit(v),{v.x*.5f+.5f,v.z*.5f+.5f}});
+                m.indices.push_back(i);
+            }
+        };
+        for(const auto f:faces){
+            const auto a=points[f[0]],b=points[f[1]],c=points[f[2]];
+            const auto ab=mid(a,b),bc=mid(b,c),ca=mid(c,a);
+            emit(a,ab,ca);emit(ab,b,bc);emit(ca,bc,c);emit(ab,bc,ca);
+        }
+        FinishRange(m,r);clodMesh_=uint32_t(m.ranges.size());m.ranges.push_back(r);
+        m.deformations.emplace_back();m.motions.emplace_back();
+        m.skin.resize(m.vertices.size());
+        if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
+    }
+    void PublishClods(Graphics& graphics){
+        // Once the last packet has disappeared, leave the empty contribution
+        // untouched rather than publishing an empty buffer every frame.
+        if(mobility_.Parcels().empty()&&sprayBlocks_.empty()&&clodVisuals_.empty())return;
+        sprayBlocks_.clear();
+        clodVisuals_.clear();
+        clodVisuals_.reserve(mobility_.Parcels().size());
+        for(const auto& p:mobility_.Parcels()){
+            const bool gravel=p.history.gravelFraction>=.5;
+            if(!p.wheel&&!gravel){
+                const uint32_t kind=p.history.sandFraction>=.5?1u:p.history.snowFraction>=.5?2u:p.history.dryEarthFraction>=.5?3u:0u;
+                const float nominal=kind==1u?.0025f:kind==2u?.003f:kind==3u?.0035f:.004f;
+                const double grainVolume=4.*std::numbers::pi*nominal*nominal*nominal/3.;
+                // Sample density follows emitted volume, not FPS or a live
+                // particle quota. A gravel stone is still one real object.
+                const double samples=std::max(1.,std::ceil(p.volumeM3/grainVolume));
+                if(samples>double(UINT32_MAX))Fail("Soil spray sample address space");
+                const uint32_t total=uint32_t(samples);
+                const float radius=float(p.Radius());
+                const float grain=radius/std::cbrt(float(total));
+                const XMFLOAT3 tint=kind==1u?XMFLOAT3{.55f,.40f,.23f}:kind==2u?XMFLOAT3{.87f,.91f,.94f}:
+                    kind==3u?XMFLOAT3{.27f,.17f,.085f}:p.history.forgivingMudFraction>=.5?
+                        XMFLOAT3{.205f,.137f,.078f}:XMFLOAT3{.145f,.085f,.045f};
+                const float floor=float(y_+surface_.Height(p.p));
+                uint32_t seed=uint32_t(p.id)^uint32_t(p.id>>32);
+                for(uint32_t remaining=total;remaining;){
+                    const uint32_t count=std::min(64u,remaining);
+                    sprayBlocks_.push_back({
+                        {float(x_+p.p.x),float(y_+p.height),float(z_+p.p.y),radius},
+                        {float(p.velocity.x),float(p.vertical),float(p.velocity.y),float(p.flightAge)},
+                        {tint.x,tint.y,tint.z,floor},
+                        {seed,count,kind,std::bit_cast<uint32_t>(grain)}});
+                    seed+=0x9e3779b9u;remaining-=count;
+                }
+                continue;
+            }
+            RenderObject o{};o.mesh=clodMesh_;o.material=p.history.forgivingMudFraction>=.5?forgivingClodMaterial_:mudMaterial_;
+            // The same mesh is instanced through the transient contribution
+            // path, as are vehicle parts. Keep large cohesive clods ray-visible;
+            // granular spray is raster geometry, not PTLAS topology.
+            o.flags=DynamicObject|NoCollision;
+            // No airborne packet owns a ray instance or casts a costly
+            // individual ray-traced shadow. Ground matter keeps full shading.
+            o.flags|=NoRayTracing;
+            o.id=0x68000000u|uint32_t(p.id&0x07ffffffu);
+            if(p.history.grassFraction+p.history.mossFraction>.5)
+                o.material=organicClodMaterials_[p.history.mossFraction>p.history.grassFraction?1:0];
+            if(p.history.sandFraction>.5)o.material=extraClodMaterials_[0];
+            if(p.history.gravelFraction>.5)o.material=extraClodMaterials_[1];
+            if(p.history.dryEarthFraction>.5)o.material=extraClodMaterials_[2];
+            if(p.history.snowFraction>.5)o.material=extraClodMaterials_[3];
+            o.current.p={float(x_+p.p.x),float(y_+p.height),float(z_+p.p.y)};
+            // The visual radius follows the parcel volume.
+            const float radius=float(p.Radius());
+            o.scale={radius,radius,radius};o.previous=o.current;
+            clodVisuals_.push_back(o);
+        }
+        graphics.SetSoilSpray(sprayBlocks_);
+    }
+
+    // Static native geometry: readable in the headset, no live text draw pass.
+    static std::array<unsigned,7> SignGlyph(char c){
+        switch(c){
+        case '0':return {14,17,19,21,25,17,14};
+        case '1':return {4,12,4,4,4,4,14};
+        case '2':return {14,17,1,2,4,8,31};
+        case '3':return {30,1,1,14,1,1,30};
+        case '4':return {2,6,10,18,31,2,2};
+        case '5':return {31,16,16,30,1,1,30};
+        case '6':return {14,16,16,30,17,17,14};
+        case '7':return {31,1,2,4,8,8,8};
+        case '8':return {14,17,17,14,17,17,14};
+        case '9':return {14,17,17,15,1,1,14};
+        case 'A':return {14,17,17,31,17,17,17};
+        case 'B':return {30,17,17,30,17,17,30};
+        case 'C':return {14,17,16,16,16,17,14};
+        case 'D':return {30,17,17,17,17,17,30};
+        case 'E':return {31,16,16,30,16,16,31};
+        case 'F':return {31,16,16,30,16,16,16};
+        case 'G':return {14,17,16,23,17,17,14};
+        case 'H':return {17,17,17,31,17,17,17};
+        case 'I':return {14,4,4,4,4,4,14};
+        case 'J':return {7,2,2,2,18,18,12};
+        case 'K':return {17,18,20,24,20,18,17};
+        case 'L':return {16,16,16,16,16,16,31};
+        case 'M':return {17,27,21,21,17,17,17};
+        case 'N':return {17,25,21,19,17,17,17};
+        case 'O':return {14,17,17,17,17,17,14};
+        case 'P':return {30,17,17,30,16,16,16};
+        case 'Q':return {14,17,17,17,21,18,13};
+        case 'R':return {30,17,17,30,20,18,17};
+        case 'S':return {15,16,16,14,1,1,30};
+        case 'T':return {31,4,4,4,4,4,4};
+        case 'U':return {17,17,17,17,17,17,14};
+        case 'V':return {17,17,17,17,17,10,4};
+        case 'W':return {17,17,17,21,21,21,10};
+        case 'X':return {17,17,10,4,10,17,17};
+        case 'Y':return {17,17,10,4,4,4,4};
+        case 'Z':return {31,1,2,4,8,16,31};
+        case ',':return {0,0,0,0,0,4,8};
+        case '-':return {0,0,0,31,0,0,0};
+        case ':':return {0,4,4,0,4,4,0};
+        default:return {};
+        }
+    }
+    void InstallSigns(SceneData& scene,WorldRegistry& world){
+        auto material=[&](XMFLOAT4 color,const char* name){
+            AssetMaterial m{};m.colorRoughness=color;
+            const auto id=uint32_t(scene.materials.size());
+            scene.materials.push_back(m);scene.materialNames.emplace_back(name);return id;
+        };
+        const auto board=material({.105f,.135f,.12f,.9f},"CAPACITES sign matte board");
+        const auto ink=material({.83f,.84f,.73f,.9f},"CAPACITES sign lettering");
+        auto& m=scene.meshes;
+        auto begin=[&](){MeshRange r{};r.firstVertex=uint32_t(m.vertices.size());
+            r.firstIndex=uint32_t(m.indices.size());r.firstMeshlet=uint32_t(m.meshlets.size());return r;};
+        auto quad=[&](float x0,float y0,float x1,float y1,float z){
+            const auto i=uint32_t(m.vertices.size());
+            m.vertices.insert(m.vertices.end(),{Vertex{{x0,y0,z},{0,0,-1},{0,0}},
+                Vertex{{x0,y1,z},{0,0,-1},{0,1}},Vertex{{x1,y1,z},{0,0,-1},{1,1}},
+                Vertex{{x1,y0,z},{0,0,-1},{1,0}}});
+            m.indices.insert(m.indices.end(),{i,i+1,i+2,i,i+2,i+3});
+        };
+        auto finish=[&](MeshRange r){FinishRange(m,r);const auto id=uint32_t(m.ranges.size());
+            m.ranges.push_back(r);m.deformations.emplace_back();m.motions.emplace_back();return id;};
+        auto backing=begin();quad(-1.48f,.72f,1.48f,2.36f,0.f);
+        quad(-1.15f,0.f,-1.03f,.72f,0.f);quad(1.03f,0.f,1.15f,.72f,0.f);
+        const auto boardMesh=finish(backing);
+        std::vector<WorldObject> objects;
+        for(unsigned band=0;band<Matter::ExpandedReception.size();++band){
+            const auto& section=Matter::ExpandedReception[band];
+            auto letters=begin();
+            auto line=[&](std::string_view str,float y,float maxCell){
+                const float cell=std::min(maxCell,2.68f/(6.f*float(str.size())-1.f));
+                const float left=-.5f*(6.f*float(str.size())-1.f)*cell;
+                for(size_t i=0;i<str.size();++i){
+                    const auto rows=SignGlyph(str[i]);
+                    for(unsigned row=0;row<7;++row)for(unsigned col=0;col<5;){
+                        if(!(rows[row]&(16u>>col))){++col;continue;}
+                        const auto start=col++;
+                        while(col<5&&(rows[row]&(16u>>col)))++col;
+                        quad(left+(float(i)*6.f+float(start))*cell,y-float(row+1)*cell,
+                             left+(float(i)*6.f+float(col))*cell,y-float(row)*cell,-.012f);
+                    }
+                }
+            };
+            line(section.name,2.22f,.047f);
+            line(section.detail,1.76f,.030f);
+            line(section.depth,1.23f,.029f);
+            const auto lettersMesh=finish(letters);
+            const auto p=TrackPoint(float(band)*10.f-.75f,6.6f);
+            for(auto [mesh,mat]:{std::pair{boardMesh,board},std::pair{lettersMesh,ink}}){
+                WorldObject o{};o.mesh=mesh;o.material=mat;
+                o.current=o.previous=FromMatrix(XMMatrixRotationY(ParkingYaw())*XMMatrixTranslation(p.x,p.y,p.z));
+                o.boundRadius=3.f;objects.push_back(o);
+            }
+        }
+        m.skin.resize(m.vertices.size());
+        if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
+        world.CreateBatch(objects);
+    }
+
+    bool IsFlat(uint32_t mesh)const{
+        return std::find(flatMeshes_.begin(),flatMeshes_.end(),mesh)!=flatMeshes_.end();
+    }
+    unsigned SurfaceKind(Key key)const{return patch_.SurfaceKind(key);}
+    static XMFLOAT2 AtlasUv(unsigned kind,float x,float z){
+        // Keep a gutter between swatches at all normal viewing distances.
+        return {float(kind%4)*.25f+.03125f+.1875f*x,
+                float(kind/4)*.25f+.03125f+.1875f*z};
+    }
+    void InstallSurfaceMaterial(SceneData& scene,uint32_t firm){
+        firmMaterial_=firm;
+        // Small test atlas, no new polygons: per-cell UVs expose earth when
+        // the same physical root mat is severed or covered by loose soil.
+        // This is a functional material discriminator, not final vegetation art.
+        constexpr unsigned tile=64,side=4*tile;
+        const std::array<XMFLOAT3,10> colours{{{.145f,.085f,.045f},{.085f,.19f,.045f},
+            {.15f,.24f,.065f},{scene.materials[firm].colorRoughness.x,scene.materials[firm].colorRoughness.y,
+                               scene.materials[firm].colorRoughness.z},{.205f,.137f,.078f},
+            {.55f,.40f,.23f},{.31f,.30f,.28f},{.27f,.17f,.085f},{.87f,.91f,.94f},{.075f,.076f,.078f}}};
+        TextureData texture{};texture.width=texture.height=side;texture.format=DXGI_FORMAT_R8G8B8A8_UNORM;
+        std::vector<std::array<uint8_t,4>> pixels(side*side);
+        for(unsigned y=0;y<side;++y)for(unsigned x=0;x<side;++x){
+            const unsigned kind=std::min(9u,x/tile+4*(y/tile));
+            const unsigned lx=x%tile,ly=y%tile;
+            uint32_t h=lx*0x9e3779b9u+ly*0x85ebca6bu+kind*0xc2b2ae35u;
+            h^=h>>16;h*=0x7feb352du;h^=h>>15;h*=0x846ca68bu;h^=h>>16;
+            const float noise=float(h&255u)/255.f;
+            const float broad=.88f+.20f*std::sin(float(lx)*.31f+float(ly)*.23f);
+            const float variation=broad*(.85f+.30f*noise);
+            const auto color=colours[kind];
+            const auto channel=[&](float v){return uint8_t(std::lround(255.f*std::clamp(v*variation,0.f,1.f)));};
+            pixels[y*side+x]={channel(color.x),channel(color.y),channel(color.z),255};
+        }
+        // Mips stop at one texel per material, preserving the test palette.
+        for(unsigned dim=side;dim>=4;dim/=2){
+            texture.offsets.push_back(texture.bytes.size());++texture.mips;
+            for(const auto px:pixels)for(auto ch:px)texture.bytes.push_back(std::byte(ch));
+            if(dim==4)break;
+            std::vector<std::array<uint8_t,4>> next((dim/2)*(dim/2));
+            for(unsigned y=0;y<dim/2;++y)for(unsigned x=0;x<dim/2;++x)for(unsigned k=0;k<4;++k){
+                const unsigned i=(2*y)*dim+2*x;
+                next[y*(dim/2)+x][k]=uint8_t((unsigned(pixels[i][k])+pixels[i+1][k]+pixels[i+dim][k]+pixels[i+dim+1][k]+2)/4);
+            }
+            pixels=std::move(next);
+        }
+        AssetMaterial material{};material.colorRoughness={1.f,1.f,1.f,.74f};
+        material.albedo=uint32_t(scene.textures.size());scene.textures.push_back(std::move(texture));
+        material.samplers[0]=uint32_t(scene.samplers.size());scene.samplers.push_back({9987,9729,33071,33071});
+        stripMaterial_=uint32_t(scene.materials.size());scene.materials.push_back(material);
+        scene.materialNames.emplace_back("CAPACITES layered surface test atlas");
+        for(unsigned i=0;i<2;++i){
+            AssetMaterial clod{};const auto col=colours[i+1];clod.colorRoughness={col.x*.65f,col.y*.65f,col.z*.65f,.82f};
+            organicClodMaterials_[i]=uint32_t(scene.materials.size());scene.materials.push_back(clod);
+            scene.materialNames.emplace_back(i==0?"CAPACITES detached grass mat":"CAPACITES detached moss mat");
+        }
+        for(unsigned i=0;i<4;++i){
+            AssetMaterial clod{};const auto col=colours[5+i];
+            clod.colorRoughness={col.x,col.y,col.z,.85f};
+            extraClodMaterials_[i]=uint32_t(scene.materials.size());scene.materials.push_back(clod);
+            scene.materialNames.emplace_back("CAPACITES transported dry material");
+        }
+    }
+    bool Core(Key k)const{return k.x>=0&&k.y>=0&&k.x<xPages_&&k.y<zPages_;}
+    static size_t Index(int x,int z){return size_t(z)*Grid+size_t(x);}
+    static size_t HeightIndex(int x,int z){return size_t(z+1)*(Grid+2)+size_t(x+1);}
+    Key PageAt(double x,double z)const{
+        return {int64_t(std::floor((x-x_)/PageM)),int64_t(std::floor((z-z_)/PageM))};
+    }
+    std::vector<float> Snapshot(Key k)const{
+        // Include the one-vertex normal halo, so the comparison describes
+        // the entire rendered payload including normals at page seams.
+        std::vector<float> h((Grid+2)*(Grid+2));
+        // Each lattice vertex averages four columns. Gather the complete
+        // halo once, rather than doing four sparse-map lookups per vertex.
+        // Keep the same double addition order as SoilSurface::VertexHeight.
+        constexpr int Side=Grid+3;
+        std::array<double,Side*Side> delta{};
+        const auto at=[](int x,int z){return size_t(z+2)*Side+size_t(x+2);};
+        for(int z=-2;z<=Grid;++z)for(int x=-2;x<=Grid;++x)
+            delta[at(x,z)]=patch_.SurfaceDelta({k.x*Cells+x,k.y*Cells+z});
+        for(int z=-1;z<=Grid;++z)for(int x=-1;x<=Grid;++x)
+            h[HeightIndex(x,z)]=float(.25*(delta[at(x,z)]+delta[at(x-1,z)]
+                +delta[at(x,z-1)]+delta[at(x-1,z-1)]));
+        return h;
+    }
+    std::vector<uint8_t> CoverSnapshot(Key k)const{
+        std::vector<uint8_t> cover;cover.reserve(Cells*Cells);
+        for(int z=0;z<Cells;++z)for(int x=0;x<Cells;++x)
+            cover.push_back(uint8_t(SurfaceKind({k.x*Cells+x,k.y*Cells+z})));
+        return cover;
+    }
+    static float Sample(const std::vector<float>& h,double x,double z){
+        if(h.empty())return 0.f;
+        x=std::clamp(x/Cell,0.,double(Cells));
+        z=std::clamp(z/Cell,0.,double(Cells));
+        const int ix=std::min(Cells-1,int(x)),iz=std::min(Cells-1,int(z));
+        const double u=x-ix,v=z-iz;
+        const double a=h[HeightIndex(ix,iz)],d=h[HeightIndex(ix+1,iz+1)];
+        if(u<=v)return float((1.-v)*a+(v-u)*h[HeightIndex(ix,iz+1)]+u*d);
+        return float((1.-u)*a+(u-v)*h[HeightIndex(ix+1,iz)]+v*d);
+    }
+    std::vector<Vertex> Geometry(Key k,const std::vector<float>& h,const std::vector<uint8_t>& cover,float& radius)const{
+        std::vector<Vertex> vertices;vertices.reserve(6u*Cells*Cells);
+        radius=0.f;
+        std::vector<Vertex> grid;grid.reserve(Grid*Grid);
+        const auto vertex=[&](int x,int z){
+            const Key v{k.x*Cells+x,k.y*Cells+z};
+            const float height=h[HeightIndex(x,z)];
+            // Centred differences use the same neighbouring soil lattice,
+            // including across the page border.
+            const float dx=float((h[HeightIndex(x+1,z)]-h[HeightIndex(x-1,z)])/(2.*Cell));
+            const float dz=float((h[HeightIndex(x,z+1)]-h[HeightIndex(x,z-1)])/(2.*Cell));
+            const float inv=1.f/std::sqrt(1.f+dx*dx+dz*dz);
+            const float px=float(x*Cell),pz=float(z*Cell);
+            radius=std::max(radius,std::sqrt(px*px+pz*pz+height*height));
+            return Vertex{{px,height,pz},{-dx*inv,inv,-dz*inv},
+                          {float((v.x*Cell+x_)/2.1),float((v.y*Cell+z_)/2.1)}};
+        };
+        for(int z=0;z<Grid;++z)for(int x=0;x<Grid;++x)grid.push_back(vertex(x,z));
+        for(int z=0;z<Cells;++z)for(int x=0;x<Cells;++x){
+            auto a=grid[Index(x,z)],b=grid[Index(x+1,z)];
+            auto c=grid[Index(x,z+1)],d=grid[Index(x+1,z+1)];
+            const unsigned kind=cover[size_t(z)*Cells+x];
+            const auto uv=[&](int i,int j){return AtlasUv(kind,float(i)/Cells,float(j)/Cells);};
+            a.uv=uv(x,z);b.uv=uv(x+1,z);c.uv=uv(x,z+1);d.uv=uv(x+1,z+1);
+            vertices.insert(vertices.end(),{a,c,d,a,d,b});
+        }
+        return vertices;
+    }
+public:
+    // Explicit test coverage plus one ordinary-ground page around its edges.
+    // During this reception, the outer edge is also the absorbing matter boundary.
+    static constexpr uint32_t GeometryPages=(ShortPages+2*Halo)*(LongPages+2*Halo);
+    NativeMudTerrain(float centerX,float centerZ,float datum,bool longX,bool reverse=false)
+        :xPages_(longX?LongPages:ShortPages),zPages_(longX?ShortPages:LongPages),
+         longX_(longX),reverse_(reverse),
+         patch_(Cell,xPages_*Cells,Matter::ReceptionDepthM,zPages_*Cells),
+         x_(centerX-float(xPages_*PageM*.5)),z_(centerZ-float(zPages_*PageM*.5)),y_(datum),
+         drive_(patch_,Recipe,x_,z_,y_){
+            patch_.ConfigureExpandedReception(longX,reverse);
+            patch_.LimitTransportToHalo(0);
+            drive_.BindMobility(mobility_);
+         }
+    NativeMudTerrain(const NativeMudTerrain&)=delete;
+    NativeMudTerrain& operator=(const NativeMudTerrain&)=delete;
+    BuildingFootprint Bounds()const{
+        return {{x_-float(Halo*PageM),y_,z_-float(Halo*PageM)},
+                float((xPages_+2*Halo)*PageM),float((zPages_+2*Halo)*PageM),0.f};
+    }
+    bool Intersects(XMFLOAT3 p,float radius)const noexcept{
+        const auto b=Bounds();
+        const float x=std::clamp(p.x,b.origin.x,b.origin.x+b.width);
+        const float z=std::clamp(p.z,b.origin.z,b.origin.z+b.depth);
+        return std::hypot(p.x-x,p.z-z)<=radius;
+    }
+    float Height(XMFLOAT3 p)const noexcept{
+        const auto key=PageAt(p.x,p.z);
+        const auto it=pages_.find(key);
+        if(it==pages_.end())return y_;
+        return y_+Sample(it->second.published,double(p.x)-x_-key.x*PageM,double(p.z)-z_-key.y*PageM);
+    }
+    XMFLOAT3 TrackForward()const noexcept{
+        const float d=reverse_?-1.f:1.f;
+        return longX_?XMFLOAT3{d,0,0}:XMFLOAT3{0,0,d};
+    }
+    float ParkingYaw()const noexcept{const auto f=TrackForward();return std::atan2(f.x,f.z);}
+    XMFLOAT3 TrackPoint(float distance,float lateral)const noexcept{
+        const auto f=TrackForward();
+        const XMFLOAT3 center{x_+float(xPages_*PageM*.5),y_,z_+float(zPages_*PageM*.5)};
+        return {center.x+f.x*(distance-80.f)+f.z*lateral,y_,
+                center.z+f.z*(distance-80.f)-f.x*lateral};
+    }
+    XMFLOAT3 ParkingSite(bool bike)const noexcept{return TrackPoint(-2.2f,bike?2.2f:-2.2f);}
+    static constexpr float ReceptionRadiusM=500.f;
+    bool InReceptionRadius(XMFLOAT3 p)const noexcept{
+        const auto center=TrackPoint(80.f,0.f);
+        const double dx=double(p.x)-center.x,dz=double(p.z)-center.z;
+        return dx*dx+dz*dz<=double(ReceptionRadiusM)*ReceptionRadiusM;
+    }
+    void SetCohesionScale(double scale){mobility_.SetCohesionScale(scale);}
+    VehicleLab::AtcSoilDrive& Drive(){return drive_;}
+    void AppendClods(RenderScene& render)const{
+        render.objects.insert(render.objects.end(),clodVisuals_.begin(),clodVisuals_.end());
+        render.count=uint32_t(render.objects.size());
+    }
+
+    void Install(SceneData& scene,WorldRegistry& world,uint32_t firmMaterial){
+        if(!pages_.empty())Fail("CAPACITES mud installed twice");
+        // Flat pages share one native quad, without an underlying duplicate.
+        AssetMaterial mud{};
+        mud.colorRoughness={.145f,.085f,.045f,.48f};
+        mudMaterial_=uint32_t(scene.materials.size());
+        scene.materials.push_back(mud);scene.materialNames.emplace_back("CAPACITES wet earth");
+        AssetMaterial fun=mud;fun.colorRoughness={.205f,.137f,.078f,.62f};
+        forgivingClodMaterial_=uint32_t(scene.materials.size());
+        scene.materials.push_back(fun);scene.materialNames.emplace_back("CAPACITES forgiving earth clods");
+        InstallSurfaceMaterial(scene,firmMaterial);
+        auto& m=scene.meshes;
+        const float side=float(PageM);
+        for(unsigned kind=0;kind<flatMeshes_.size();++kind){
+            MeshRange range{};range.firstVertex=uint32_t(m.vertices.size());range.firstIndex=uint32_t(m.indices.size());
+            range.firstMeshlet=uint32_t(m.meshlets.size());
+            const auto i=range.firstVertex;
+            const auto uv=[&](float x,float z){return kind==3?XMFLOAT2{x*side/2.1f,z*side/2.1f}:AtlasUv(kind,x,z);};
+            m.vertices.insert(m.vertices.end(),{Vertex{{0,0,0},{0,1,0},uv(0,0)},
+                Vertex{{0,0,side},{0,1,0},uv(0,1)},Vertex{{side,0,side},{0,1,0},uv(1,1)},
+                Vertex{{side,0,0},{0,1,0},uv(1,0)}});
+            m.indices.insert(m.indices.end(),{i,i+1,i+2,i,i+2,i+3});
+            FinishRange(m,range);flatMeshes_[kind]=uint32_t(m.ranges.size());m.ranges.push_back(range);
+            m.deformations.emplace_back();m.motions.emplace_back();
+        }
+        m.skin.resize(m.vertices.size());
+        if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
+        std::vector<WorldObject> objects;objects.reserve(GeometryPages);
+        std::vector<Key> keys;keys.reserve(GeometryPages);
+        for(int z=-Halo;z<zPages_+Halo;++z)for(int x=-Halo;x<xPages_+Halo;++x){
+            const Key key{x,z};
+            const unsigned kind=SurfaceKind({key.x*Cells+Cells/2,key.y*Cells+Cells/2});
+            const auto heights=Snapshot(key);const auto covers=CoverSnapshot(key);
+            const bool flat=std::all_of(heights.begin(),heights.end(),[&](float h){return h==heights.front();})&&
+                std::all_of(covers.begin(),covers.end(),[&](uint8_t c){return c==kind;});
+            WorldObject o{};o.mesh=flatMeshes_[kind];o.material=Core(key)?stripMaterial_:firmMaterial_;
+            float radius=float(PageM*std::sqrt(2.));
+            if(!flat){
+                auto vertices=Geometry(key,heights,covers,radius);
+                MeshRange range{};range.firstVertex=uint32_t(m.vertices.size());range.firstIndex=uint32_t(m.indices.size());
+                range.firstMeshlet=uint32_t(m.meshlets.size());
+                m.vertices.insert(m.vertices.end(),vertices.begin(),vertices.end());
+                for(uint32_t j=0;j<uint32_t(vertices.size());++j)m.indices.push_back(range.firstVertex+j);
+                FinishRange(m,range);o.mesh=uint32_t(m.ranges.size());m.ranges.push_back(range);
+                m.deformations.emplace_back();m.motions.emplace_back();initialMeshes_.insert(o.mesh);
+                o.material=stripMaterial_;
+            }
+            o.current.p={x_+float(x*PageM),y_+(flat?heights.front():0.f),z_+float(z*PageM)};o.previous=o.current;
+            o.boundRadius=radius;o.tileLayer=TerrainTileLayer;
+            objects.push_back(o);keys.push_back(key);
+        }
+        // The transparent free surface is not the collision floor.
+        AssetMaterial water{};water.colorRoughness={.045f,.13f,.17f,.085f};
+        water.alphaMode=2;water.alpha=.52f;water.doubleSided=1;
+        water.opticalPolicy={1.f,.02037f,.04f,1.f};water.opticalTransmission={1.333f,.8f};
+        const auto waterMat=uint32_t(scene.materials.size());scene.materials.push_back(water);
+        scene.materialNames.emplace_back("CAPACITES shallow water");
+        MeshRange wr{};wr.firstVertex=uint32_t(m.vertices.size());wr.firstIndex=uint32_t(m.indices.size());
+        wr.firstMeshlet=uint32_t(m.meshlets.size());const auto wi=wr.firstVertex;
+        m.vertices.insert(m.vertices.end(),{Vertex{{-5,0,-5},{0,1,0},{0,0}},Vertex{{-5,0,5},{0,1,0},{0,1}},
+            Vertex{{5,0,5},{0,1,0},{1,1}},Vertex{{5,0,-5},{0,1,0},{1,0}}});
+        m.indices.insert(m.indices.end(),{wi,wi+1,wi+2,wi,wi+2,wi+3});FinishRange(m,wr);
+        WorldObject wo{};wo.mesh=uint32_t(m.ranges.size());wo.material=waterMat;wo.flags=NoCollision;
+        m.ranges.push_back(wr);m.deformations.emplace_back();m.motions.emplace_back();
+        wo.current.p=TrackPoint(95.f,0.f);wo.current.p.y+=.001f;wo.previous=wo.current;wo.boundRadius=7.1f;
+        m.skin.resize(m.vertices.size());
+        if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
+        InstallClods(scene);
+        const auto ids=world.CreateBatch(objects);
+        world.CreateBatch(std::vector<WorldObject>{wo});
+        for(size_t i=0;i<ids.size();++i)pages_.emplace(keys[i],Page{ids[i],objects[i],Snapshot(keys[i]),CoverSnapshot(keys[i])});
+        InstallSigns(scene,world);
+        char line[220];std::snprintf(line,sizeof(line),
+            "capacites_mud size_m=10x160 sections=16 origin=%.3f,%.3f,%.3f pages=%u matter_columns=%zu\r\n",
+            x_,y_,z_,GeometryPages,patch_.Edits().size());DiagnosticLine(line);
+    }
+
+    void Tick(Graphics& graphics,WorldRegistry& world,double dt){
+        if(pages_.empty())return;
+        const auto t0=GetTickCount64();
+        mobility_.Step(dt);
+        const auto t1=GetTickCount64();
+        PublishClods(graphics);
+        const auto t2=GetTickCount64();
+        const auto reportSlow=[&]{
+            const auto t3=GetTickCount64();
+            if(t3-t0>=20){char line[224];std::snprintf(line,sizeof(line),
+                "capacites_mud_slow mobility_ms=%llu clods_ms=%llu publish_ms=%llu parcels=%zu pending=%zu dirty=%zu active=%zu\r\n",
+                static_cast<unsigned long long>(t1-t0),static_cast<unsigned long long>(t2-t1),
+                static_cast<unsigned long long>(t3-t2),mobility_.Parcels().size(),pending_.size(),dirty_.size(),mobility_.ActiveCells());DiagnosticLine(line);}
+        };
+        const auto changed=surface_.AffectedPages(patch_.TakeSurfaceChanges(),2);
+        // The idle path owns no GPU upload, registry patch or BLAS work.
+        // The previous published routes are already ordinary static objects.
+        if(changed.empty()&&pending_.empty()&&dirty_.empty()&&deferred_.empty()){
+            reportSlow();return;
+        }
+        for(const auto k:changed){
+            if(Core(k)&&pages_.contains(k))dirty_.insert(k);
+        }
+        // A change from a loaded root mat may have no mobility frontier.
+        // Treat that frame as active too. At rest only the exact last
+        // snapshot is published, independently of other working pages.
+        std::set<Key> activePages;
+        if(!deferred_.empty()||!dirty_.empty()){
+            activePages=surface_.AffectedPages(mobility_.ActiveKeys(),2);
+            activePages.insert(changed.begin(),changed.end());
+            for(const auto k:deferred_)if(!activePages.contains(k))dirty_.insert(k);
+        }
+        // Publish a ready group atomically; old routes remain valid until then.
+        if(!pending_.empty()){
+            bool ready=true;
+            for(const auto& p:pending_)if(!graphics.RuntimeMeshReady(p.mesh))ready=false;
+            if(!ready){reportSlow();return;}
+            std::vector<WorldRegistry::Change> changes;changes.reserve(pending_.size());
+            std::vector<uint32_t> retired;
+            for(const auto& p:pending_){
+                const auto& page=pages_.at(p.key);
+                auto o=page.object;
+                if(!IsFlat(o.mesh)&&!initialMeshes_.contains(o.mesh))retired.push_back(o.mesh);
+                o.current.p.y=o.previous.p.y=y_;
+                o.mesh=p.mesh;o.boundRadius=p.radius;o.material=stripMaterial_;
+                changes.push_back({page.route,o});
+            }
+            world.ApplyBatch(changes,{},{});
+            for(size_t i=0;i<pending_.size();++i){
+                auto& p=pending_[i];auto& page=pages_.at(p.key);
+                page.object=changes[i].object;page.published=std::move(p.heights);page.cover=std::move(p.cover);
+            }
+            for(auto mesh:retired)graphics.ReleaseRuntimeMesh(mesh);
+            pending_.clear();
+        }
+        // Do not discard edits when pages are busy. The queue coalesces
+        // multiple mutations of the same page; no artificial per-frame quota.
+        if(dirty_.empty()){reportSlow();return;}
+        graphics.BeginRuntimeMeshBatch();
+        for(auto it=dirty_.begin();it!=dirty_.end();){
+            const auto k=*it;auto h=Snapshot(k);auto cover=CoverSnapshot(k);
+            const auto& page=pages_.at(k);
+            // The physical solver keeps every edit in double precision.
+            // Do not allocate a new BLAS for an identical native payload.
+            if(h==page.published&&cover==page.cover){
+                deferred_.erase(k);it=dirty_.erase(it);continue;
+            }
+            if(activePages.contains(k)&&cover==page.cover&&h.size()==page.published.size()){
+                float error=0.f;
+                for(size_t i=0;i<h.size();++i)error=std::max(error,std::abs(h[i]-page.published[i]));
+                if(error<PublicationErrorM){
+                    deferred_.insert(k);it=dirty_.erase(it);continue;
+                }
+            }
+            float radius=0.f;auto vertices=Geometry(k,h,cover,radius);
+            const auto mesh=graphics.CreateRuntimeMesh(vertices);
+            if(!mesh){
+                if(!reportedPressure_){DiagnosticLine("capacites_mud runtime mesh admission pending\r\n");reportedPressure_=true;}
+                break;
+            }
+            reportedPressure_=false;
+            pending_.push_back({k,*mesh,radius,std::move(h),std::move(cover)});
+            deferred_.erase(k);it=dirty_.erase(it);
+        }
+        graphics.EndRuntimeMeshBatch();
+        reportSlow();
+    }
+};
+
+} // namespace OASIS

@@ -1,6 +1,8 @@
 #pragma once
 #include "Assets.h"
 #include "PlanetSurface.h"
+#include "NativeMudTerrain.h"
+#include <memory>
 #include "PlanetReception.h"
 #include "TerritorialCatalog.h"
 #include <algorithm>
@@ -20,6 +22,7 @@ class PermanentTerrain {
     float cx_{},cz_{},y_{};
     std::vector<BuildingFootprint> sites_;
     bool ready_{};
+    std::shared_ptr<NativeMudTerrain> mud_;
     static XMFLOAT3 SiteLocal(const BuildingFootprint& site,float x,float z)noexcept{
         const float dx=x-site.origin.x,dz=z-site.origin.z;
         const float c=std::cos(site.yaw),s=std::sin(site.yaw);
@@ -136,8 +139,28 @@ public:
         ready_=true;
     }
     const TerritorialCatalog& Catalogue()const noexcept{return catalogue_;}
+    void PrepareMud(XMFLOAT3 center,bool longX,bool reverse=false){
+        // The experiment is an explicit site, separate from building footprints.
+        auto candidate=std::make_shared<NativeMudTerrain>(center.x,center.z,y_,longX,reverse);
+        const auto b=candidate->Bounds();
+        if(b.origin.x<cx_-Half||b.origin.z<cz_-Half||
+           b.origin.x+b.width>cx_+Half||b.origin.z+b.depth>cz_+Half)
+            Fail("CAPACITES mud site outside support");
+        for(const auto& site:sites_){
+            float lx=1.e20f,lz=1.e20f,rx=-1.e20f,rz=-1.e20f;
+            for(float x:{0.f,site.width})for(float z:{0.f,site.depth}){
+                const auto q=SiteWorld(site,x,z);
+                lx=std::min(lx,q.x);rx=std::max(rx,q.x);lz=std::min(lz,q.z);rz=std::max(rz,q.z);
+            }
+            if(lx<b.origin.x+b.width&&rx>b.origin.x&&lz<b.origin.z+b.depth&&rz>b.origin.z)
+                Fail("CAPACITES mud site overlaps architecture");
+        }
+        mud_=std::move(candidate);
+    }
+    NativeMudTerrain* Mud()const noexcept{return mud_.get();}
     bool AllowsTree(XMFLOAT3 p,float radius)const noexcept{
         if(!catalogue_.Contains(p.x,p.z))return false;
+        if(mud_&&(!mud_->InReceptionRadius(p)||mud_->Intersects(p,radius)))return false;
         for(const auto& site:sites_){
             if(site.yaw==0.f){
                 const float x=std::clamp(p.x,site.origin.x,site.origin.x+site.width);
@@ -153,6 +176,7 @@ public:
     XMFLOAT4 Bounds()const noexcept{return {cx_,cz_,y_,ready_?Half:0.f};}
     std::optional<float> Height(XMFLOAT3 p)const noexcept{
         if(!ready_||!std::isfinite(p.x)||!std::isfinite(p.z)||InSite(p.x,p.z))return std::nullopt;
+        if(mud_&&catalogue_.Contains(p.x,p.z))return mud_->Height(p);
         if(!FirstPlanetReception&&catalogue_.Contains(p.x,p.z)&&p.y>=catalogue_.Body().center.y)
             return catalogue_.Support(p.x,p.z);
         const auto contact=PlanetSurface{catalogue_.Body(),Half}.ContactHeight({p.x,p.y,p.z});
@@ -166,7 +190,83 @@ public:
         const auto campus=std::hypot(std::hypot(double(std::abs(p.x-cx_)+Half),double(std::abs(p.z-cz_)+Half)),double(p.y-y_))+10.;
         return std::max({campus,horizon,PlanetSurface::Stock+std::abs(altitude)});
     }
+    void InstallMudSupport(SceneData& scene,WorldRegistry& world)const{
+        if(!ready_)Fail("TERR-01 source not prepared");
+        const auto mat=std::find(scene.materialNames.begin(),scene.materialNames.end(),"Island soil");
+        if(mat==scene.materialNames.end())Fail("TERR-01 soil material missing");
+        // Split only at the basement footprints: a few native quads, not a
+        // million 10 m instances. Physical height uses the same rectangles.
+        std::vector<float> xs{cx_-Half,cx_+Half},zs{cz_-Half,cz_+Half};
+        for(const auto& s:sites_){
+            xs.insert(xs.end(),{s.origin.x,s.origin.x+s.width});
+            zs.insert(zs.end(),{s.origin.z,s.origin.z+s.depth});
+        }
+        auto sortUnique=[](auto& a){std::sort(a.begin(),a.end());a.erase(std::unique(a.begin(),a.end()),a.end());};
+        sortUnique(xs);sortUnique(zs);
+        // Ground037 captures a real 2.1 m square; keep all three maps on the same metric UVs.
+        constexpr float soilUv=1.f/2.1f;
+        auto& m=scene.meshes;MeshRange range{};
+        range.firstVertex=uint32_t(m.vertices.size());range.firstIndex=uint32_t(m.indices.size());
+        range.firstMeshlet=uint32_t(m.meshlets.size());
+        const bool oriented=mud_||std::any_of(sites_.begin(),sites_.end(),[](const auto& site){return site.yaw!=0.f;});
+        if(oriented){
+            std::vector<Polygon> pieces{{{cx_-Half,0,cz_-Half},{cx_-Half,0,cz_+Half},
+                                         {cx_+Half,0,cz_+Half},{cx_+Half,0,cz_-Half}}};
+            for(const auto& site:sites_)pieces=SubtractSite(std::move(pieces),site);
+            if(mud_)pieces=SubtractSite(std::move(pieces),mud_->Bounds());
+            for(const auto& polygon:pieces){
+                const auto first=uint32_t(m.vertices.size());
+                for(const auto p:polygon)m.vertices.push_back(Vertex{{p.x-cx_,0.f,p.z-cz_},{0.f,1.f,0.f},{p.x*soilUv,p.z*soilUv}});
+                for(uint32_t k=1;k+1<polygon.size();++k){
+                    const auto a=polygon[0],b=polygon[k],c=polygon[k+1];
+                    const double area=(double(b.z)-a.z)*(double(c.x)-a.x)-(double(b.x)-a.x)*(double(c.z)-a.z);
+                    if(area>1.e-8)m.indices.insert(m.indices.end(),{first,first+k,first+k+1});
+                }
+            }
+        }else for(size_t x=1;x<xs.size();++x)for(size_t z=1;z<zs.size();++z){
+            const float a=xs[x-1],b=xs[x],c=zs[z-1],d=zs[z];
+            if(InSite((a+b)*.5f,(c+d)*.5f))continue;
+            const uint32_t i=uint32_t(m.vertices.size());
+            auto vertex=[&](float px,float pz){return Vertex{{px-cx_,0.f,pz-cz_},{0.f,1.f,0.f},{px*soilUv,pz*soilUv}};};
+            m.vertices.insert(m.vertices.end(),{vertex(a,c),vertex(a,d),vertex(b,d),vertex(b,c)});
+            m.indices.insert(m.indices.end(),{i,i+1,i+2,i,i+2,i+3});
+        }
+        FinishRange(m,range);
+        WorldObject object{};
+        object.mesh=uint32_t(m.ranges.size());object.material=uint32_t(mat-scene.materialNames.begin());
+        object.current.p={cx_,y_,cz_};object.previous=object.current;
+        object.boundRadius=std::hypot(Half,Half)+1.f;
+        object.tileLayer=TerrainTileLayer;
+        m.ranges.push_back(range);m.deformations.emplace_back();m.motions.emplace_back();m.skin.resize(m.vertices.size());
+        if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
+        // The support is permanent, not a million render routes. The
+        // logical grid is used for content which actually needs streaming.
+        const auto id=TerritorialCatalog::Identity(TerritorialProducer::PermanentGround,{0,0});
+        world.CreateBatch(std::span<const WorldObject>(&object,1),std::span<const uint64_t>(&id,1));
+        if(world.RenderId(id)==Invalid)Fail("TERR-02 permanent support not published");
+        if(mud_)mud_->Install(scene,world,object.material);
+        const auto domain=catalogue_.Domain();
+        const auto first=catalogue_.Locate(domain.left,domain.front);
+        const auto last=catalogue_.Locate(domain.right-.001,domain.back-.001);
+        const auto corner=catalogue_.Bounds(TerritorialCatalog::Page{0,0});
+        const auto cornerPages=catalogue_.Intersecting(corner);
+        if(!first||!last||*first!=TerritorialCatalog::Cell{0,0}||
+           *last!=TerritorialCatalog::Cell{999,999}||
+           catalogue_.Locate(domain.right,domain.back)||
+           cornerPages.size()!=1u||cornerPages.front()!=TerritorialCatalog::Page{0,0})
+            Fail("TERR-02 grid coverage");
+        char audit[320];std::snprintf(audit,sizeof(audit),
+            "terr02_catalog cells=%llu pages=%llu cell_m=%.0f page_m=%.0f support_routes=1 plant_routes=0 source_meshes=1 source_triangles=%u implicit=1 validated=1\r\n",
+            static_cast<unsigned long long>(TerritorialCatalog::CellCount),
+            static_cast<unsigned long long>(TerritorialCatalog::PageCount),TerritorialTileMeters,
+            TerritorialTileMeters*TerritorialCatalog::PageCells,range.indexCount/3u);
+        DiagnosticLine(audit);
+        char line[256];std::snprintf(line,sizeof(line),
+            "terr01_ground center_x=%.3f center_z=%.3f y=%.3f side_m=10000 area_km2=100 routes=1 triangles=%u extents=0\r\n",
+            cx_,cz_,y_,range.indexCount/3u);DiagnosticLine(line);
+    }
     void Install(SceneData& scene,WorldRegistry& world)const{
+        if(mud_){InstallMudSupport(scene,world);return;}
         if(!ready_)Fail("TERR-01 source not prepared");
         const auto mat=std::find(scene.materialNames.begin(),scene.materialNames.end(),"Island soil");
         if(mat==scene.materialNames.end())Fail("TERR-01 soil material missing");

@@ -231,6 +231,7 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"forest_bark_spom",0.f,1.f,1.f,nullptr,&AtmosphereSettings::barkSpom,true},
     {"sky_mode",0.f,4.f,1.f,nullptr,&AtmosphereSettings::skyMode,true},
     {"forest_moss_relief_mm",0.f,8.f,.5f,nullptr,&AtmosphereSettings::mossReliefMm,true},
+    {"soil_cohesion",.5f,2.f,.01f,nullptr,&AtmosphereSettings::soilCohesion,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -1592,7 +1593,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                             auto& other=rain?atmosphere.weatherSnow:atmosphere.weatherRain;
                             other=0.f;profile_.Remember(rain?OrbitFeature::WeatherSnow:OrbitFeature::WeatherRain,other,true);
                         }
-                        graphics.SetAtmosphere(atmosphere);
+                        if(feature!=OrbitFeature::SoilCohesion)graphics.SetAtmosphere(atmosphere);
                     }
                 }else{
                     const float signedNext=!setting.appearance&&std::signbit(live)?-next:next;
@@ -1713,7 +1714,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                         live=FactoryAtmosphere.*exterior;
                         profile_.Remember(feature,live);
                         saved=profile_.Set(feature,std::nullopt);
-                        graphics.SetAtmosphere(atmosphere);
+                        if(feature!=OrbitFeature::SoilCohesion)graphics.SetAtmosphere(atmosphere);
                     }else{
                         profile_.Remember(feature,live);saved=profile_.Set(feature,live);
                         if(live>0.f&&(feature==OrbitFeature::WeatherRain||feature==OrbitFeature::WeatherSnow)){

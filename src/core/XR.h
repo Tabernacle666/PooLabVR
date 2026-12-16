@@ -41,6 +41,8 @@ struct XRFrame {
     RightHandTool rightTool{RightHandTool::Empty};
     std::optional<Pose> toolExit;
     bool headLockedDiagnostic{};
+    Pose stableHead{}; // physical head, in the same immersion-mapped space as gameplay
+    std::optional<XMFLOAT4X4> observationTracking;
     ImmersionConfig immersion{};
     ImmersionObservation immersionObservation{};
     uint64_t immersionRevision{};

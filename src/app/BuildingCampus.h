@@ -149,6 +149,20 @@ public:
         SetGround(std::span<const TerrainTriangle>{});
     }
     const TerritorialCatalog& Territory()const noexcept{return terrain_.Catalogue();}
+    void PrepareMudExperiment(){
+        // Orient the long axis of the 10 x 160 m test strip along the
+        // nearest cardinal direction outward from the master facade.
+        // Four metres of firm transition remain on every edge.
+        const auto outward=MasterSpawn().PlaceDirection({0.f,0.f,-1.f});
+        const bool longX=std::abs(outward.x)>std::abs(outward.z);
+        const float halfX=longX?84.f:9.f,halfZ=longX?9.f:84.f;
+        const float distance=30.f+halfX*std::abs(outward.x)+halfZ*std::abs(outward.z);
+        // Section zero is at the near end, regardless of the facade's
+        // cardinal orientation. The creator reads the strip in travel order.
+        const bool reverse=longX?outward.x<0.f:outward.z<0.f;
+        terrain_.PrepareMud(MasterFacadePoint(distance,false),longX,reverse);
+    }
+    NativeMudTerrain* MudExperiment()const noexcept{return terrain_.Mud();}
     struct PlantSites {
         PermanentTerrain terrain;
         std::array<XMFLOAT4,7> clearances;
@@ -491,6 +505,15 @@ public:
         }
     }
     std::optional<float> GroundHeight(XMFLOAT3 position)const{return ground_.Height(position);}
+    // The mutable soil solver adds its own current displacement to this
+    // base. Inside the reserved strip/halo, never sample the published
+    // mud displacement a second time.
+    double MudBaseHeight(double x,double z,double datum)const{
+        const XMFLOAT3 p{float(x),float(datum),float(z)};
+        if(const auto* mud=terrain_.Mud();mud&&mud->Intersects(p,0.f))
+            return double(mud->Bounds().origin.y);
+        return double(GroundHeight(p).value_or(float(datum)));
+    }
     uint64_t Revision()const{return revision_;}
     size_t GroundCraterCount()const{return ground_.CraterCount();}
     size_t ResidentRooms()const{
