@@ -33,6 +33,9 @@ $hash = (Get-FileHash -LiteralPath $hashSource -Algorithm SHA256).Hash.ToLowerIn
 $destination = Join-Path $cache ("$Vehicle-" + $hash)
 $files = @($package.Model)
 if ($package.Rig) { $files += $package.Rig }
+if ($package.Extra) { $files += $package.Extra }
+# Version only the extracted glTF packages; old cached JSON may contain escapes.
+if ($files | Where-Object { $_ -like '*.gltf' }) { $destination += '-utf8-v1' }
 
 if ($Vehicle -eq 'book' -and (Test-Path -LiteralPath $destination -PathType Container)) {
     $expected = (Get-Content -LiteralPath $hashSource -Raw | ConvertFrom-Json).sha256
@@ -97,6 +100,9 @@ with ZipFile(sys.argv[1]) as archive:
         path = extract(archive, name, destination)
         if path.suffix == '.gltf':
             document = json.loads(path.read_text(encoding='utf-8'))
+            # cgltf 1.15 copies JSON strings without decoding Unicode escapes.
+            # Preserve the document and all binary/texture dependencies verbatim.
+            path.write_bytes(json.dumps(document, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode('utf-8'))
             for entry in document.get('buffers', []) + document.get('images', []):
                 uri = entry.get('uri', '')
                 if uri and not uri.startswith('data:'):
@@ -104,7 +110,8 @@ with ZipFile(sys.argv[1]) as archive:
         elif name == 'cabanon-assemble.glb':
             pose_shed(path)
 '@
-            & py -3 -c $extract $archive $temporary @files
+            # Pass Python source via stdin, not Windows PowerShell's native -c quoting.
+            $extract | & py -3 - $archive $temporary @files
             if ($LASTEXITCODE -ne 0) { throw "Extraction impossible : $archive" }
         }
         try { [IO.Directory]::Move($temporary, $destination) }
@@ -124,7 +131,18 @@ foreach ($file in $files) {
     }
 }
 Write-Host "[OASIS LAB] $Vehicle pret dans $destination"
+# Resolve optional values before the object literal (Windows PowerShell 5.1).
+$rigPath = $null
+$exteriorCornerPath = $null
+$interiorCornerPath = $null
+if ($package.Rig) { $rigPath = Join-Path $destination $package.Rig }
+if ($Vehicle -eq 'sidewalk' -and $package.Extra) {
+    $exteriorCornerPath = Join-Path $destination $package.Extra[0]
+    $interiorCornerPath = Join-Path $destination $package.Extra[1]
+}
 [pscustomobject]@{
-    Model = Join-Path $destination $files[0]
-    Rig = if ($files.Count -gt 1) { Join-Path $destination $files[1] }
+    Model = (Join-Path $destination $files[0])
+    Rig = $rigPath
+    ExteriorCorner = $exteriorCornerPath
+    InteriorCorner = $interiorCornerPath
 }
