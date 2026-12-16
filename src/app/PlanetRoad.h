@@ -34,7 +34,7 @@ struct PlanetRoad {
         const auto height=[&](float x,float z){
             const auto p=origin+right*double(x)+forward*double(z);
             const auto delta=p-surface.body.center;
-            if(ground&&delta.y>0.&&std::abs(delta.x)<=surface.campusHalf&&std::abs(delta.z)<=surface.campusHalf){
+            if(!FirstPlanetReception&&ground&&delta.y>0.&&std::abs(delta.x)<=surface.gridHalfOffset&&std::abs(delta.z)<=surface.gridHalfOffset){
                 if(auto y=ground(context,{float(p.x),float(p.y),float(p.z)}))
                     return float((double(*y)-p.y)/up.y);
             }

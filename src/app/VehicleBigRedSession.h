@@ -410,7 +410,7 @@ public:
     void Relocate(float x,float z) {
         if(road_){
             const auto body=road_->surface.body;
-            const auto half=road_->surface.campusHalf;
+            const auto half=road_->surface.gridHalfOffset;
             BindSurface(body,half);
             road_->Locate({x,body.TangentHeight(x,z),z});
         }
