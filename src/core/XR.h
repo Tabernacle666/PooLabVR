@@ -116,6 +116,7 @@ class XR {
     uint64_t missedStreak_{},reusedTotal_{},emptyTotal_{},freshTotal_{};
     XRFrameFailure lastFailure_{XRFrameFailure::None};
     bool lastReused_{};
+    bool submitCompositionDepth_{true},depthReprojectionKeyHeld_{};
     void ReleaseHeldSwapchains();
     XrGraphicsRequirementsD3D12KHR requirements_{XR_TYPE_GRAPHICS_REQUIREMENTS_D3D12_KHR};
     XrViewConfigurationType viewConfigurationType_{};uint32_t viewCount_{};std::array<XrView,MaxViews> views_{};XrSessionState state_{XR_SESSION_STATE_UNKNOWN};

@@ -300,6 +300,18 @@ void XR::EndFrame(const XRFrame& f){
     const bool fresh=f.render&&f.ready&&f.tracked&&f.submitted&&!f.captureOnly;
     const bool live=f.render&&!f.captureOnly&&!f.headLockedDiagnostic&&!f.observationTracking&&f.headValid&&
         f.presentationFailure!=XRFrameFailure::Tracking;
+    // Live A/B of compositor depth reprojection. Native color, depth,
+    // MG2, DLSS, pose and swapchain ownership remain unchanged.
+    const bool depthKey=(GetAsyncKeyState(VK_F8)&0x8000)!=0;
+    if(depthKey&&!depthReprojectionKeyHeld_&&live){
+        submitCompositionDepth_=!submitCompositionDepth_;
+        char line[256];std::snprintf(line,sizeof(line),
+            "xr_depth_ab frame=%llu submit_depth=%u fresh=%u fresh_total=%llu reused_total=%llu\r\n",
+            static_cast<unsigned long long>(f.input.frameId),unsigned(submitCompositionDepth_),unsigned(fresh),
+            static_cast<unsigned long long>(freshTotal_),static_cast<unsigned long long>(reusedTotal_));
+        DiagnosticLine(line);
+    }
+    depthReprojectionKeyHeld_=depthKey;
     // Reuse only a complete, previously released stereo pair with its original
     // poses/FOV/depth range. Never reuse across a tracking/scale discontinuity.
     bool reuse=!fresh&&live&&lastPresented_.valid&&
@@ -343,7 +355,7 @@ void XR::EndFrame(const XRFrame& f){
             d[i]={XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR};
             d[i].subImage={depth_,{{0,0},{int32_t(submitWidth_),int32_t(submitHeight_)}},i};
             d[i].minDepth=0;d[i].maxDepth=1;d[i].nearZ=farClip/depthScale;d[i].farZ=NearZ/depthScale;
-            p[i]={XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};p[i].next=&d[i];
+            p[i]={XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};p[i].next=submitCompositionDepth_?&d[i]:nullptr;
             p[i].pose=source[i].pose;p[i].fov=source[i].fov;
             p[i].subImage={color_,{{0,0},{int32_t(submitWidth_),int32_t(submitHeight_)}},i};
         }
