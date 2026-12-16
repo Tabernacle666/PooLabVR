@@ -18,11 +18,22 @@ function Enter-OasisCache([string]$Repo) {
     # lease. Two ateliers may run simultaneously without deleting live inputs.
     $leasePath = Join-Path $root '.oasis-cache.lock'
     $lease = $null
+    $lastError = $null
     for ($i=0; $i -lt 100 -and $null -eq $lease; $i++) {
         try { $lease = [IO.File]::Open($leasePath,'OpenOrCreate','ReadWrite','ReadWrite') }
-        catch [IO.IOException] { Start-Sleep -Milliseconds 100 }
+        catch [IO.IOException] {
+            $lastError = $_.Exception.GetBaseException()
+            $win32 = $lastError.HResult -band 0xffff
+            # Only actual sharing/lock violations warrant a contention retry.
+            if ($win32 -notin @(32,33)) {
+                throw ("Cache lock open failed: {0} (0x{1:X8}): {2}" -f $leasePath,$lastError.HResult,$lastError.Message)
+            }
+            Start-Sleep -Milliseconds 100
+        }
     }
-    if ($null -eq $lease) { throw "Cache maintenance busy: $root" }
+    if ($null -eq $lease) {
+        throw ("Cache lock contention: {0} (0x{1:X8}): {2}" -f $leasePath,$lastError.HResult,$lastError.Message)
+    }
     Write-Host "[OASIS CACHE] $root (managed=$managed)"
     [pscustomobject]@{Lease=$lease;Managed=$managed;Started=[datetime]::UtcNow}
 }
