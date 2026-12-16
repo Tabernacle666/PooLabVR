@@ -1119,7 +1119,7 @@ OrganicTreeSource ImportFontaineReview(SceneData& scene){
     fontaineReviewEnvelope={envelope.radius+.25f,envelope.low-.10f,envelope.high+.15f};
     char line[256];
     std::snprintf(line,sizeof(line),
-        "fontaine_review source=blender_glb instances=1 source_triangles=%llu bark_triangles=%u foliage_triangles=%u alpha_mask=0\\r\\n",
+        "fontaine_review source=blender_glb instances=1 source_triangles=%llu bark_triangles=%u foliage_triangles=%u alpha_mask=0\r\n",
         static_cast<unsigned long long>(triangleCount),
         scene.meshes.ranges.at(source.parts[0].mesh).indexCount/3u,
         scene.meshes.ranges.at(source.parts[1].mesh).indexCount/3u);
