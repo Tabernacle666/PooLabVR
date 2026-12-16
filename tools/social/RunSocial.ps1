@@ -7,9 +7,12 @@ $python=Join-Path $root 'venv\Scripts\python.exe'
 $ipc=Join-Path ([IO.Path]::GetTempPath()) ('oasis-social-'+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $ipc | Out-Null
 $env:OASIS_SOCIAL_IPC=$ipc
+$env:PYTHONUTF8='1'
+$env:PYTHONIOENCODING='utf-8'
 $env:OASIS_SOCIAL_ASSETS=Join-Path $Repo 'assets\packs\oasis_mg2_v1\geometry'
 $logs=Join-Path $Repo ('diagnostics\social\'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
+Write-Host "SOCIAL : journal $logs\social.log"
 $agent=$null;$game=$null;$code=1
 try {
     $script=Join-Path $PSScriptRoot 'social_agent.py'

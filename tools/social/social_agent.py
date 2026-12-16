@@ -12,6 +12,7 @@ import re
 import socket
 import subprocess
 import sys
+import traceback
 import tempfile
 import time
 import urllib.request
@@ -33,8 +34,9 @@ PERSONA = (
     "Tu peux parler de ce qui vient de se passer, réfléchir, ou te taire. "
     "Ne fabrique pas d'autobus arrivé, de personne ni d'action que tu n'as pas perçus. "
     "Réponds en français parlé naturel, une phrase brève sans indication scénique. "
-    "Pour ne rien dire réponds exactement SILENCE. Si la situation demande une pensée, "
-    "écris une brève pensée privée, qui ne sera jamais prononcée."
+    "Pour un événement ambiant sans intérêt, tu peux répondre exactement SILENCE. "
+    "Pour une première rencontre ou une parole intelligible adressée à toi, réponds naturellement à voix haute. "
+    "Si la situation demande une pensée, écris une brève pensée privée, qui ne sera jamais prononcée."
 )
 
 def log(message):
@@ -59,7 +61,7 @@ def endpoint():
         raise RuntimeError("Micro Quest WASAPI absent; OASIS_SOCIAL_MIC permet de choisir: " +
                            "; ".join(str(i) + ": " + d["name"] for i, d in candidates))
     i, d = matches[0]
-    log("micro WASAPI partagé: " + d["name"])
+    log("micro WASAPI partage: " + d["name"] + f" rate={int(d['default_samplerate'])}")
     return i, int(d["default_samplerate"])
 
 def state():
@@ -109,10 +111,12 @@ def transcribe(pcm, source_rate):
         result = subprocess.run([exe("whisper-cli.exe"), "-m", str(ROOT/"ggml-base.bin"),
                                  "-f", str(wav), "-t", "1", "-ng", "-l", "fr",
                                  "-nt", "-otxt", "-of", str(out), "-np"],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                 creationflags=FLAGS, timeout=45)
         if result.returncode:
-            return ""
+            raise RuntimeError(f"whisper exit={result.returncode}: "+result.stderr.decode("utf-8",errors="replace")[-600:])
+        if not out.with_suffix(".txt").exists():
+            raise RuntimeError("Whisper: aucun fichier de transcription")
         text = out.with_suffix(".txt").read_text(encoding="utf-8").strip()
         if re.fullmatch(r"[\[(].*[\])]", text):
             return ""
@@ -122,21 +126,34 @@ def request(port, memories, mode, heard):
     prompt = {"mode": mode, "observations_recentes": list(memories),
               "parole_entendue": heard, "instruction_de_situation":
               "Pensée privée en l'absence d'interlocuteur." if mode=="reflexion" else
-              "Un passant vient de s'approcher; si un sujet est naturel, dis-lui une phrase." if mode=="approche" else
+              "Un passant vient de s'approcher. Engage naturellement la conversation, une phrase audible, sans réciter les observations." if mode=="approche" else
+              "Réponds directement à la parole entendue, en personnage, une phrase audible." if mode=="parole" else
               "Réagis seulement si le contexte le justifie, sans réciter les observations."}
     payload = {"messages":[{"role":"system","content":PERSONA},
-                           {"role":"user","content":json.dumps(prompt,ensure_ascii=False)}],
-               "temperature":0.75,"max_tokens":72,"stream":False,
+                           {"role":"user","content":json.dumps(prompt,ensure_ascii=False)+"\n/no_think"}],
+               "temperature":0.75,"max_tokens":128,"stream":False,
                "chat_template_kwargs":{"enable_thinking":False}}
-    req=urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions",
-                                data=json.dumps(payload).encode(),headers={"Content-Type":"application/json"})
-    with urllib.request.urlopen(req, timeout=90) as response:
-        result=json.load(response)
-    text=(result["choices"][0]["message"].get("content") or "").strip()
-    text=re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
-    if text.startswith("<think>"):
-        return ""
-    return text.strip('"')[:450]
+    started=time.monotonic()
+    # Only retry a missing or declined direct response, never replace it with a canned line.
+    for attempt in range(2 if mode in ("approche","parole") else 1):
+        if attempt:
+            payload["messages"][-1]["content"]+="\nUne seule phrase de dialogue audible, sans analyse. /no_think"
+            payload["max_tokens"]=192
+        req=urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions",
+                                    data=json.dumps(payload).encode(),headers={"Content-Type":"application/json"})
+        with urllib.request.urlopen(req, timeout=90) as response:
+            result=json.load(response)
+        choice=result["choices"][0]
+        message=choice["message"]
+        text=(message.get("content") or "").strip()
+        text=re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+        if text.startswith("<think>"):text=""
+        text=text.strip('"')[:450]
+        decision="vide" if not text else "silence" if text.upper().strip(". ")=="SILENCE" else "texte"
+        usage=result.get("usage") or {}
+        log(f"LLM fin mode={mode} tentative={attempt+1} decision={decision} stop={choice.get('finish_reason')} tokens={usage.get('completion_tokens')} ms={1000*(time.monotonic()-started):.0f}")
+        if decision=="texte" or mode not in ("approche","parole"):return text
+    return text
 
 def synthesize(text):
     # SAPI is a provisional, installed local voice. Text file and WAV are session-ephemeral.
@@ -145,14 +162,22 @@ def synthesize(text):
         wav=Path(tmp)/"voice.wav"
         p=subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass",
                           "-File",str(Path(__file__).with_name("Speak.ps1")),str(source),str(wav)],
-                         stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=FLAGS,timeout=25)
+                         stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,creationflags=FLAGS,timeout=25)
         if p.returncode or not wav.exists():
-            log("TTS indisponible");return
+            raise RuntimeError(f"TTS exit={p.returncode}: "+p.stderr.decode("utf-8",errors="replace")[-600:])
+        with wave.open(str(wav),"rb") as w:
+            if w.getnchannels()!=1 or w.getsampwidth()!=2 or not w.getnframes():
+                raise RuntimeError("TTS: WAV incompatible ou vide")
+            log(f"TTS PCM pret rate={w.getframerate()} frames={w.getnframes()}")
         # Recheck listener before publishing. The native worker independently checks position.
         if nearby(state()) and not STOP.exists():
             target=IPC/"reply.wav"
             if not target.exists():
                 os.replace(wav,target)
+                log("TTS publie au moteur")
+                return True
+        log("TTS non publie: auditeur parti ou voix occupee")
+        return False
 
 def events_from(offset):
     try:
@@ -180,6 +205,7 @@ def main():
     stream=None
     asr=concurrent.futures.ThreadPoolExecutor(max_workers=1)
     cognitive=concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    vocal=concurrent.futures.ThreadPoolExecutor(max_workers=1)
     try:
         stream,native_rate=mic_capture(blocks)
         start=time.monotonic()
@@ -198,14 +224,25 @@ def main():
         observations=deque(maxlen=24);offset=0;pending=None
         next_perception=0.0;s={};near=False
         heard=None;inference=None;inference_mode=None;asr_future=None
-        utterance=[];quiet=0;floor=0.003;last_thought=0.0;last_speech=0.0
+        utterance=[];quiet=0;floor=0.001;last_thought=0.0;last_speech=0.0
+        last_mic_report=0.0;peak_mic=0.0;mic_blocks=0;voiced=0
+        tts_future=None;tts_text=None;last_near=False
+        # Discard startup audio captured before the game/LLM was ready.
+        while True:
+            try: blocks.get_nowait()
+            except queue.Empty: break
         # Pre-roll helps preserve initial consonants without continuous ASR.
         preroll=deque(maxlen=4)
         while not STOP.exists():
             now=time.monotonic()
             if now>=next_perception:
                 next_perception=now+1.0
-                s=state();near=nearby(s)
+                current=state()
+                if current:s=current
+                near=nearby(s)
+                if near!=last_near:
+                    log(f"proximite={int(near)} focused={int(bool(s.get('focused')))}")
+                    last_near=near
                 offset,events=events_from(offset)
                 for e in events:
                     # Only events addressed to this presence, no world scan.
@@ -215,34 +252,41 @@ def main():
                         if pending!="parole":pending="approche"
                     elif pending not in ("approche","parole"):
                         pending="evenement" if near else "reflexion"
-            speaking=s.get("speaking",False) or (IPC/"reply.wav").exists()
+            speaking=s.get("speaking",False) or (IPC/"reply.wav").exists() or tts_future is not None
             # Energy VAD on actual captured PCM. No mic recording when not focused or during
             # own synthesized voice. ASR is dispatched independently of inference.
             try: block=blocks.get(timeout=.05)
             except queue.Empty: block=None
             if block is not None:
                 if not s.get("focused") or speaking or not near:
-                    utterance=[];quiet=0;preroll.clear()
+                    utterance=[];quiet=0;voiced=0;preroll.clear()
                 else:
                     samples=array.array("h",block)
                     rms=math.sqrt(sum((v/32768)**2 for v in samples)/max(1,len(samples)))
-                    threshold=max(.012,floor*3.2)
+                    mic_blocks+=1;peak_mic=max(peak_mic,rms)
+                    threshold=max(.0025,floor*2.8)
                     active=rms>threshold
                     if not utterance and not active:
-                        floor=.985*floor+.015*rms;preroll.append(block)
+                        floor=.96*floor+.04*rms;preroll.append(block)
                     if active:
-                        if not utterance: utterance=list(preroll);preroll.clear()
-                        utterance.append(block);quiet=0
+                        if not utterance:
+                            utterance=list(preroll);preroll.clear()
+                        utterance.append(block);quiet=0;voiced+=1
                     elif utterance:
                         utterance.append(block);quiet+=1
-                    if utterance and (quiet>=9 or len(utterance)>=200):
-                        if len(utterance)>=10 and asr_future is None:
+                    if utterance and (quiet>=9 or len(utterance)>=160):
+                        if voiced>=4 and asr_future is None:
+                            log(f"ASR debut duree_ms={len(utterance)*50} voix_ms={voiced*50}")
                             asr_future=asr.submit(transcribe,b"".join(utterance),native_rate)
-                        utterance=[];quiet=0
+                        utterance=[];quiet=0;voiced=0
+                    if now-last_mic_report>=5.0:
+                        log(f"micro blocs={mic_blocks} pic_rms={peak_mic:.5f} seuil={threshold:.5f} parole_en_cours={int(bool(utterance))}")
+                        peak_mic=0.;mic_blocks=0;last_mic_report=now
             if asr_future is not None and asr_future.done():
                 try: text=asr_future.result()
                 except Exception as e: log("ASR error: "+str(e));text=""
                 asr_future=None
+                log(f"ASR fin resultat={'texte' if text else 'vide'}")
                 if text and near:
                     heard=text;observations.append({"channel":"parole","source":"passant","after":text})
                     pending="parole";log("parole transcrite (texte non journalisé)")
@@ -252,19 +296,32 @@ def main():
                     if result and result.upper().strip(". ")!="SILENCE":
                         if inference_mode=="reflexion":
                             observations.append({"channel":"memoire","source":"Andre","after":result})
-                        elif near:
-                            synthesize(result);last_speech=time.monotonic()
-                            observations.append({"channel":"parole_propre","source":"Andre","after":result})
+                        elif near and tts_future is None:
+                            log("TTS debut")
+                            tts_text=result
+                            tts_future=vocal.submit(synthesize,result)
+                        else:
+                            log("LLM reponse non prononcee: auditeur parti ou voix occupee")
                 except Exception as e: log("inference/TTS error: "+str(e))
                 inference=None
+            if tts_future is not None and tts_future.done():
+                try:
+                    if tts_future.result():
+                        last_speech=time.monotonic()
+                        observations.append({"channel":"parole_propre","source":"Andre","after":tts_text})
+                except Exception as e: log("TTS error: "+str(e))
+                tts_future=None;tts_text=None
             now=time.monotonic()
-            if inference is None and pending and not speaking and not utterance and asr_future is None:
+            # A microphone/VAD or ASR in progress must never suppress autonomous
+            # cognition or the encounter. Only actual playback prevents overlap.
+            if inference is None and pending and not speaking:
                 mode=pending if near else "reflexion"
                 # Coalesce ongoing sensory changes, preserve their history; prevent acoustic
                 # back-and-forth while not preventing a genuine newly heard phrase.
                 elapsed=now-(last_thought if mode=="reflexion" else last_speech)
                 if elapsed>= (2.0 if mode=="reflexion" else .8):
                     inference_mode=mode
+                    log(f"LLM debut mode={mode} observations={len(observations)}")
                     inference=cognitive.submit(request,port,list(observations),mode,heard if mode=="parole" else None)
                     if mode=="reflexion":last_thought=now
                     pending=None;heard=None
@@ -274,9 +331,9 @@ def main():
         server.terminate()
         try: server.wait(timeout=3)
         except subprocess.TimeoutExpired: server.kill()
-        asr.shutdown(wait=False,cancel_futures=True);cognitive.shutdown(wait=False,cancel_futures=True)
+        asr.shutdown(wait=False,cancel_futures=True);cognitive.shutdown(wait=False,cancel_futures=True);vocal.shutdown(wait=False,cancel_futures=True)
 
 if __name__=="__main__":
     try: main()
     except Exception as error:
-        log("SOCIAL_ERROR: "+str(error));sys.exit(1)
+        log("SOCIAL_ERROR: "+str(error));traceback.print_exc();sys.exit(1)
