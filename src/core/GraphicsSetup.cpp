@@ -449,6 +449,12 @@ void DiagnosticLine(const char*) noexcept;
     }
 
     void Graphics::Impl::AllocateRuntimeBlas(){
+        if(!runtimeMeshPages.empty()&&!writableSceneMeshes&&!runtimeMeshQueue.queue){
+            QueueInit(runtimeMeshQueue,D3D12_COMMAND_LIST_TYPE_DIRECT);
+        }
+        if(!runtimeMeshPages.empty())DiagnosticLine(AsyncRuntimeMeshes()?
+            "runtime_mesh_producer mode=async_reserved_slots foreground_waits=0\r\n":
+            "runtime_mesh_producer mode=shared_writable_serial foreground_waits=1\r\n");
         runtimeMeshUploads.resize(runtimeMeshPages.size());
         blas.resize(meshes.ranges.size());
         for(const auto& page:runtimeMeshPages){
@@ -669,6 +675,9 @@ void DiagnosticLine(const char*) noexcept;
     }
 
     void Graphics::Impl::ResetSceneResources(){
+        // The producer is not in the foreground retirement tuple. Drain it
+        // before releasing any scene descriptors, geometry, scratch or BLAS.
+        if(runtimeMeshQueue.queue)WaitStartup(runtimeMeshQueue);
         ResetForest();
         cutPipelines={};
         active=nullptr;sceneLoaded=false;historyReady=false;sceneTimeOrigin=0;sceneTimeOriginValid=false;shadowCache={};
@@ -1166,7 +1175,7 @@ void DiagnosticLine(const char*) noexcept;
 
     void Graphics::Impl::ReleaseOutput(){if(!outputConfigured)return;WaitStartup(direct);WaitStartup(compute);WaitStartup(copy);ResetSpectator();if(sceneLoaded)ResetSceneResources();xrRTV.clear();xrDSV.clear();xrColorTargets.clear();rtvCount=dsvCount=0;outputSurface={};outputConfigured=false;}
 
-    Graphics::Impl::~Impl(){if(device){residency.Wait(direct.queue.Get());residency.Wait(compute.queue.Get());residency.Wait(copy.queue.Get());WaitStartup(direct);WaitStartup(compute);WaitStartup(copy);ResetSpectator();ResetForest();ResetDlss();publications.clear();externalDomains.clear();ReleaseDescriptor(aaSourceArraySrv);aaSource={};aaSourceLease.reset();managedMemory.EndFrame(SubmittedFences());CollectManaged();managedMemory.Shutdown();vramCache.Shutdown(CompletedFences());descriptorAllocator.EndRecording(SubmittedFences());descriptorAllocator.Collect(CompletedFences());}library.Reset();}
+    Graphics::Impl::~Impl(){if(device){residency.Wait(direct.queue.Get());residency.Wait(compute.queue.Get());residency.Wait(copy.queue.Get());WaitStartup(direct);WaitStartup(compute);WaitStartup(copy);if(runtimeMeshQueue.queue)WaitStartup(runtimeMeshQueue);ResetSpectator();ResetForest();ResetDlss();publications.clear();externalDomains.clear();ReleaseDescriptor(aaSourceArraySrv);aaSource={};aaSourceLease.reset();managedMemory.EndFrame(SubmittedFences());CollectManaged();managedMemory.Shutdown();vramCache.Shutdown(CompletedFences());descriptorAllocator.EndRecording(SubmittedFences());descriptorAllocator.Collect(CompletedFences());}library.Reset();}
 
     uint64_t Graphics::Impl::HashMemory(const void* data,size_t size,uint64_t hash){auto* bytes=static_cast<const uint8_t*>(data);for(size_t i=0;i<size;i++){hash^=bytes[i];hash*=1099511628211ull;}return hash;}
 
@@ -1215,8 +1224,10 @@ void DiagnosticLine(const char*) noexcept;
 // have completed. This preserves the original native BLAS address table.
 void Graphics::Impl::CollectRuntimeMeshes(){
     const auto completed=CompletedFences();
+    const auto producerDone=RuntimeMeshProducer().fence->GetCompletedValue();
     for(auto& upload:runtimeMeshUploads){
         if(!upload.retiring||frameNumber<upload.retireFrame+GpuSceneCache::FrameSlots+1u)continue;
+        if(upload.fence==UINT64_MAX||producerDone==UINT64_MAX||producerDone<upload.fence)continue;
         if(!upload.retireFencesCaptured){
             upload.retireFences=SubmittedFences();upload.retireFencesCaptured=true;
         }
@@ -1234,6 +1245,27 @@ void Graphics::Impl::ReleaseRuntimeMesh(uint32_t mesh){
     auto& upload=runtimeMeshUploads[mesh-runtimeMeshPages.front().mesh];
     if(!upload.fence||upload.retiring)return;
     upload.retiring=true;upload.retireFrame=frameNumber;
+}
+uint64_t Graphics::Impl::SubmitRuntimeMesh(Commands& commands){
+    if(AsyncRuntimeMeshes()){
+        // All destinations are reserved, unpublished slots. The previous
+        // route generation is immutable until its last foreground reader
+        // retires. D3D12 buffers permit concurrent disjoint read/write with
+        // a single writer; the producer queue orders every runtime write.
+        // No foreground Wait on a producer fence: CPU publication polls it.
+        residency.Wait(runtimeMeshQueue.queue.Get());
+        commands.Submit(runtimeMeshQueue);
+        return runtimeMeshQueue.Signal();
+    }
+    // Spectacle/writable source geometry can have a second GPU writer.
+    // Keep its existing ordering until it owns independent backing.
+    if(compute.serial)direct.Wait(compute,compute.serial);
+    if(copy.serial)direct.Wait(copy,copy.serial);
+    commands.Submit(direct);
+    const auto fence=direct.Signal();
+    compute.Wait(direct,fence);copy.Wait(direct,fence);
+    residency.Submitted(direct.serial);
+    return fence;
 }
 std::optional<uint32_t> Graphics::Impl::CreateRuntimeMesh(std::span<const Vertex> input){
     if(!sceneLoaded||input.empty()||input.size()%3u)return {};
@@ -1358,11 +1390,7 @@ std::optional<uint32_t> Graphics::Impl::CreateRuntimeMesh(std::span<const Vertex
         BBarrier(list,blas[page.mesh].Get(),D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE,
                  D3D12_BARRIER_SYNC_ALL,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE,
                  D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ);
-        if(compute.serial)direct.Wait(compute,compute.serial);
-        if(copy.serial)direct.Wait(copy,copy.serial);
-        upload.commands.Submit(direct);upload.fence=direct.Signal();
-        compute.Wait(direct,upload.fence);copy.Wait(direct,upload.fence);
-        residency.Submitted(direct.serial);
+        upload.fence=SubmitRuntimeMesh(upload.commands);
     }
     std::copy(input.begin(),input.end(),meshes.vertices.begin()+r.firstVertex);
     if(!reuseTopology){
@@ -1425,22 +1453,16 @@ void Graphics::Impl::EndRuntimeMeshBatch(){
     D3D12_BARRIER_GROUP group{};
     group.Type=D3D12_BARRIER_TYPE_BUFFER;group.NumBarriers=UINT(barriers.size());group.pBufferBarriers=barriers.data();
     list->Barrier(1,&group);
-    // The shared resources still require the original inter-queue ordering.
-    // Only the redundant per-page serialization has been removed.
-    if(compute.serial)direct.Wait(compute,compute.serial);
-    if(copy.serial)direct.Wait(copy,copy.serial);
-    commands.Submit(direct);
-    const auto fence=direct.Signal();
+    const auto fence=SubmitRuntimeMesh(commands);
     for(auto slot:runtimeMeshBatch)runtimeMeshUploads[slot].fence=fence;
-    compute.Wait(direct,fence);copy.Wait(direct,fence);
-    residency.Submitted(direct.serial);
     runtimeMeshBatch.clear();
 }
 bool Graphics::Impl::RuntimeMeshReady(uint32_t mesh){
     const auto* page=RuntimePage(mesh);if(!page)return false;
     auto& upload=runtimeMeshUploads[mesh-runtimeMeshPages.front().mesh];
-    if(!upload.fence||upload.retiring||direct.fence->GetCompletedValue()<upload.fence)return false;
-    return true;
+    if(!upload.fence||upload.fence==UINT64_MAX||upload.retiring)return false;
+    const auto done=RuntimeMeshProducer().fence->GetCompletedValue();
+    return done!=UINT64_MAX&&done>=upload.fence;
 }
 void Graphics::SetSoilSpray(std::span<const SoilSprayBlock> blocks){
     impl_->soilSpray.assign(blocks.begin(),blocks.end());
