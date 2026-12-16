@@ -50,7 +50,7 @@ Mg2Worktop::Layout FitWorktop(const Mg2Worktop& worktop,const Mount& mount,float
 }
 bool In(float x,float z,Rect r){return x>=r.left&&x<r.right&&z>=r.front&&z<r.back;}
 bool LiftLanding(const Definition& definition,unsigned bank,int level){
-    if(!Serves(bank,level,definition.floors))return false;
+    if((definition.urban&&level<0)||!Serves(bank,level,definition.floors))return false;
     const auto r=Shafts[bank];
     const auto bands=GlyphBands(definition,level);
     return std::any_of(bands.begin(),bands.end(),[&](Rect band){

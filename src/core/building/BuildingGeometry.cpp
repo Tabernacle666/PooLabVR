@@ -467,12 +467,12 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
     e.facade=true;
     if(l==d.floors-1){
         e.Layer(footprint,top-d.slab,top,Material::Metal);
-        if(!d.urban){
-        // Helipad geometry and amber perimeter markers on the actual roof.
-        // Flash timing and helicopter traffic are separate runtime features.
         Emit roof{sector,id+0xf000u,0.f,true};
         const float cx=d.width*.5f,cz=d.depth*.53f,h=top+.105f;
         const float metersX=1.f/d.xScale;
+        if(!d.urban){
+        // Helipad geometry and amber perimeter markers on the actual roof.
+        // Flash timing and helicopter traffic are separate runtime features.
         roof.Layer({cx-5.4f*metersX,cz-4.5f,cx+5.4f*metersX,cz+4.5f},top+.01f,h,Material::Concrete);
         for(float x:{cx-2.0f*metersX,cx+1.76f*metersX})
             roof.BoxAt(x,h,cz-2.f,x+.24f*metersX,h+.025f,cz+2.f,Material::Safety,false);
@@ -489,8 +489,6 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
         }
         }
         // Rooftop HVAC housings connected to existing vertical service risers.
-        Emit roof{sector,id+0xf100u,0.f,true};
-        const float h=top+.105f,metersX=1.f/d.xScale;
         for(unsigned wing=0;wing<2u;++wing){
             const float ductX=wing?d.width-2.75f:9.44f,z=12.f;
             const uint64_t service=id+0xf200u+wing*16u;
