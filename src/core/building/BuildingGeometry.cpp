@@ -136,11 +136,11 @@ void CeilingDiffuser(Emit& out,float x,float z,float ceiling,float xScale,Materi
     out.BoxAt(x-halfX,ceiling-.003f,z-halfZ,x+halfX,ceiling,z+halfZ,lens,solid);
     out.target.parts.back().ceilingFixture=true;
 }
-void RoomLighting(Emit& out,Rect room,float y,float ceiling,uint64_t seed,bool penthouse,float xScale){
+void RoomLighting(Emit& out,Rect room,float y,float ceiling,uint64_t seed,bool penthouse,float xScale,bool forceWhite=false){
     const float x=(room.left+room.right)*.5f,z=(room.front+room.back)*.5f;
     // Color and occupancy are stable across regeneration of unrelated rooms.
     const auto colored=penthouse?Material::LampRed:((seed/5u)&1u)?Material::Lamp:Material::LampAmber;
-    const auto lens=seed%5u==0u?Material::LampOff:colored;
+    const auto lens=forceWhite?Material::Lamp:(seed%5u==0u?Material::LampOff:colored);
     const auto host=out.next;
     CeilingDiffuser(out,x,z,ceiling,xScale,lens);
     if(lens!=Material::LampOff)
@@ -251,6 +251,7 @@ bool BathroomFitsGlyph(const Definition& d,int level,unsigned wing){
 Sector BuildSector(const Definition& d,const Plan& plan,int l){
     Sector sector{};
     sector.level=l;
+    if(d.urban&&l<0)return sector;
     const auto& floor=*plan.At(l);
     const float y=d.Elevation(l),top=d.Elevation(l+1),ceiling=top-d.slab-d.plenum;
     const uint64_t id=(d.id<<32)|(uint64_t(l+2)<<16);
@@ -258,8 +259,8 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
     const Rect footprint{0,0,d.width,d.depth};
     const bool atrium=d.letter=='O'&&d.HasVoid(l);
     std::vector<Rect> slabs{footprint};
-    if(l>-1){Subtract(slabs,StairOpening);Subtract(slabs,StairAt(EastStairOffset));}
-    if(l>-1)Subtract(slabs,Shafts[0]);
+    if(l>0||(l==0&&!d.urban)){Subtract(slabs,StairOpening);Subtract(slabs,StairAt(EastStairOffset));}
+    if(l>0||(l==0&&!d.urban))Subtract(slabs,Shafts[0]);
     if(l>0)Subtract(slabs,Shafts[1]);
     if(l>=0)for(float x:{9.44f,d.width-2.75f})
         Subtract(slabs,{x-.23f,9.26f,x+.23f,9.72f});
@@ -466,6 +467,7 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
     e.facade=true;
     if(l==d.floors-1){
         e.Layer(footprint,top-d.slab,top,Material::Metal);
+        if(!d.urban){
         // Helipad geometry and amber perimeter markers on the actual roof.
         // Flash timing and helicopter traffic are separate runtime features.
         Emit roof{sector,id+0xf000u,0.f,true};
@@ -485,7 +487,10 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
                 sector.lights.push_back({host,{{bx-.8f,h,bz-.8f},{bx+.8f,h+1.6f,bz+.8f}},
                     {bx,h+.13f,bz},Material::LampAmber});
         }
+        }
         // Rooftop HVAC housings connected to existing vertical service risers.
+        Emit roof{sector,id+0xf100u,0.f,true};
+        const float h=top+.105f,metersX=1.f/d.xScale;
         for(unsigned wing=0;wing<2u;++wing){
             const float ductX=wing?d.width-2.75f:9.44f,z=12.f;
             const uint64_t service=id+0xf200u+wing*16u;
@@ -551,7 +556,7 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
         // authored rear work rooms, never to hidden technical programmes.
         if(l<0)continue;
         const bool rear=room.bounds.front>.65f;
-        if(rear&&(room.bounds.back<d.depth-.65f||!FreeplayRearWork(room.use)))continue;
+        if(rear&&(room.bounds.back<d.depth-.65f||(!FreeplayRearWork(room.use)&&!(d.urban&&l==0&&room.use==Use::Lounge))))continue;
         if(d.letter=='A'||d.letter=='S'){
             auto retained=room.bounds;
             float width=0.f;
@@ -585,7 +590,7 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
         const float wallZ=back?b.front:b.back-.11f;
         const auto roomBase=id+uint64_t(room.id&0xffffu)*1024;
         Emit a{sector,roomBase},fittings{sector,roomBase+512};
-        const bool penthouse=room.use==Use::Penthouse||l>=d.floors-2;
+        const bool penthouse=room.use==Use::Penthouse||(!d.urban&&l>=d.floors-2);
         const auto tenant=d.seed+unsigned(std::max(0,l)/3)*3u+unsigned(b.left>d.width*.5f);
         constexpr std::array palette{Material::Sage,Material::Sand,Material::Mist,Material::Lilac};
         const auto wall=penthouse?Material::Cherry:palette[tenant%palette.size()];
@@ -657,7 +662,7 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
             for(size_t i=finishBegin;i<sector.parts.size();++i)sector.parts[i].hallFloor=true;
         sector.mounts.push_back({floorHost,room.id,b,y+.018f});
         a.Layer(b,ceiling,ceiling+.05f,penthouse?Material::BlackCeiling:Material::Ceiling);
-        RoomLighting(a,b,y,ceiling,d.seed^room.variant^room.id,penthouse,d.xScale);
+        RoomLighting(a,b,y,ceiling,d.seed^room.variant^room.id,penthouse,d.xScale,d.urban);
         if(room.use==Use::Lobby){
             for(float lx=b.left+3.f;lx<b.right-1.f;lx+=5.2f){
                 const uint64_t host=a.next;

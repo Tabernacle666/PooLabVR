@@ -1124,6 +1124,7 @@ void BuildingSession::StreamRoomDecor(WorldRegistry& world,XMFLOAT3 head){
     for(const auto& sector:sectors_){
         const float floor=definition_.Elevation(sector->level);
         for(const auto& room:sector->rooms){
+            if(definition_.urban&&sector->level==0&&room.use==Buildings::Use::Lounge)continue;
             if(!residentRooms_.contains(room.id))continue;
             const auto& b=room.bounds;
             const Point center{(b.left+b.right)*.5f,floor+.7f,(b.front+b.back)*.5f};
@@ -2141,7 +2142,7 @@ XMFLOAT3 BuildingSession::Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapse
 Buildings::Target BuildingSession::Locate(XMFLOAT3 head){
     auto p=Local(head);
     if(!In(p.x,p.z,{0,0,definition_.width,definition_.depth})||
-       p.y<definition_.Elevation(-1)||p.y>=definition_.height+.1f)return {};
+       p.y<definition_.Elevation(definition_.urban?0:-1)||p.y>=definition_.height+.1f)return {};
     int floor=std::clamp(int(std::floor(p.y*definition_.floors/definition_.height)),-1,definition_.floors-1);
     const auto bands=GlyphBands(definition_,floor);
     if(std::none_of(bands.begin(),bands.end(),[&](Rect band){return In(p.x,p.z,band);}))return {};
@@ -2169,7 +2170,8 @@ const char* BuildingSession::RoomLabel(Target t)const{
     if(t.room==UINT64_MAX-1||t.room==UINT64_MAX-2)return "ASCENSEUR";
     if(t.room==UINT64_MAX-3)return "VIDE";
     if(t.room==BathroomTarget)return "SALLE DE BAIN";
-    if(t.room)for(const auto& r:plan_.At(t.level)->rooms)if(r.id==t.room)return Label(r.use);
+    if(t.room)for(const auto& r:plan_.At(t.level)->rooms)if(r.id==t.room)
+        return definition_.urban&&t.level==0&&r.use==Buildings::Use::Lounge?"STUDIO MUSICAL":Label(r.use);
     return "CIRCULATION";
 }
 float BuildingSession::LotDistance(XMFLOAT3 head)const{
