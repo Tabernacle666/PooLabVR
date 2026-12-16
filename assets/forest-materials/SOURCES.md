@@ -14,8 +14,3 @@ Tall clearing grass, species-specific foliage silhouettes, ground-biome blends a
 - https://ambientcg.com/view?id=Ground037 — CC0 1.0, surface photogrammetry, 2.1 × 2.1 m, native 8192 × 8192 PNG archive (Color, NormalGL, Roughness, Displacement).
 - Color BC7 sRGB, NormalGL BC5 and roughness BC7 linear; complete mip chains cooked once by the pinned Microsoft DirectXTex oct2025 texconv x64 release (MIT). Source displacement retained on disk, not sampled. No procedural tint, orientation overlay, new geometry or altitude-dependent substitution.
 - The three DDS payloads total 268435536 bytes (approximately 256 MiB), before GPU allocation alignment. Source archive and cooked textures stay in the build cache, not Git. Existing explicit material overrides remain respected.
-
-## Urbanisme #244 — asphalt source
-
-- https://polyhaven.com/a/asphalt_01 — CC0 photographic asphalt; 2K color, OpenGL normal and roughness maps. Loaded by UrbanGeometry with independent color, normal and roughness maps. Historical PATCH-020 textures are retained for provenance, not rendered by UrbanGeometry.
-- Parvis: the existing continental volumetric grass and native soil materials are retained; no separate photographic lawn surface.

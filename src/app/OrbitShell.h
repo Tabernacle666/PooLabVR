@@ -265,7 +265,9 @@ inline constexpr Entry shipBeams[]={
 inline constexpr Entry shipCruiseGlass[]={
     {"X4 VOLUME",F::ShipCruiseVolume,0,100,5,50,Overview,"RONRONNEMENT ARRIERE","REGLAGE LIVE","%"},
     {"CONDENSATION",F::ShipCondensationRate,1,12,1,3,Optical,"GOUTTES TOUTE VERRIERE","AU DESSUS DE 110 M","/S"}};
-inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry},{"MOTO",bike,Geometry},{"SHIP MIX",shuttleMix,Overview},{"SHIP AUDIO",shuttleAudio,Overview},{"MATERIALS",shuttleMaterials,Overview},{"SHIP FACTORY",shuttleFactory,Overview},{"SHIP DEV",shipDev,Overview},{"SHIP BEAMS",shipBeams,Optical},{"SHIP CRUISE/GLASS",shipCruiseGlass,Overview}};
+inline constexpr Entry technicalSoil[]={
+    {"COHESION",F::SoilCohesion,50.f,200.f,1.f,100.f,Geometry,"COHESION DES MATIERES","REGLAGE LIVE / SET","%"}};
+inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry},{"SOL TECHNIQUE",technicalSoil,Geometry},{"MOTO",bike,Geometry},{"SHIP MIX",shuttleMix,Overview},{"SHIP AUDIO",shuttleAudio,Overview},{"MATERIALS",shuttleMaterials,Overview},{"SHIP FACTORY",shuttleFactory,Overview},{"SHIP DEV",shipDev,Overview},{"SHIP BEAMS",shipBeams,Optical},{"SHIP CRUISE/GLASS",shipCruiseGlass,Overview}};
 inline constexpr Group hapticGroups[]={{"PRESETS",std::span<const Entry>{},Wave},{"ACTIONS",std::span<const Entry>{},Overview},{"OUTPUT",std::span<const Entry>{},Overview}};
 inline constexpr Entry immersionSteamVR[]={
     {"WORLD SCALE",F::ImmersionSteamVR,50.f,200.f,1.f,100.f,Optical,"TRACKING / STYLE","50-200% / SET","%"}};

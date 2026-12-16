@@ -9,6 +9,7 @@ namespace OASIS {
 
     void Graphics::Impl::RebaseSolarFrame(Frame& f,XRFrame& frame,FXMMATRIX bodyToCosmos,CXMMATRIX cosmosToBody){
         // Static meshes, cuts and the view bank use this body's canonical space.
+        frame.worldEyesValid=false; // worldEyes still belongs to the cosmic frame.
         for(uint32_t eye=0;eye<frame.viewCount;++eye){
             XMStoreFloat4x4(&frame.vp[eye],bodyToCosmos*XMLoadFloat4x4(&frame.vp[eye]));
             XMStoreFloat4x4(&frame.inverseVP[eye],XMLoadFloat4x4(&frame.inverseVP[eye])*cosmosToBody);

@@ -49,7 +49,7 @@ Use Program(const Definition& d,int floor,int slot,uint32_t variant,bool merged)
         if(slot==9)return Use::Lounge;
         if(slot==10)return Use::Maintenance;
     }
-    if(!d.urban&&floor>=d.floors-2){
+    if(floor>=d.floors-2){
         constexpr std::array upper{Use::Suite,Use::Kitchen,Use::Lounge,
             Use::Gym,Use::Spa,Use::Sauna,Use::Suite,Use::Lounge,
             Use::Kitchen,Use::Suite,Use::Spa,Use::Sauna};
@@ -179,17 +179,16 @@ Plan Generate(const Definition& d){
     Plan plan;
     for(int i=-1;i<d.floors;++i){
         Level l{i,0,false,{}};
-        if(!d.urban||i>=0)l.rooms=Rooms(d,l,0);
+        l.rooms=Rooms(d,l,0);
         plan.levels.push_back(std::move(l));
     }
     return plan;
 }
-namespace {
 std::filesystem::path CurrentSave(const std::filesystem::path& legacy){
+    if(legacy.empty())return {};
     auto current=legacy;
     current.replace_extension(".v2.json");
     return current;
-}
 }
 
 Plan Load(const std::filesystem::path& path,const Definition& d){

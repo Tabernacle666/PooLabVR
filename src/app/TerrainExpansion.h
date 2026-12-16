@@ -374,7 +374,7 @@ class TerrainExpansion {
         plan.groundRemoved=std::move(ground.removed);
         // Use the actual stored float pose, exactly like WorldRegistry::TileOf.
         for(const auto& object:batch.trees)
-            ++plan.canopyDelta[ExpansionCanopyPageKey(Cell(object.current.p.x),Cell(object.current.p.z))];
+            ++plan.canopyDelta[ExpansionCanopyPageKey(Cell(object.current.p.x),Cell(object.current.p.z),Cell(object.current.p.y))];
         plan.prepareMs=ElapsedMs(started);
         return plan;
     }
@@ -490,7 +490,7 @@ class TerrainExpansion {
         Batch batch;
         for(int64_t x=Cell(viewer.x-FaunaReach);x<=Cell(viewer.x+FaunaReach);++x)
         for(int64_t z=Cell(viewer.z-FaunaReach);z<=Cell(viewer.z+FaunaReach);++z){
-            GpuTileKey key{x,z,FaunaLayer};
+            GpuTileKey key{x,z,FaunaLayer,Cell(groundY_)};
             if(!Eligible(key,lastSteps_)||distance(key)>FaunaReach||faunaGenerated_.contains(key))continue;
             Generate(key,batch);faunaGenerated_.insert(key);
         }

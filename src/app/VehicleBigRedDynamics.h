@@ -2,6 +2,7 @@
 #include "VehicleLabControls.h"
 #include "VehicleDrivetrain.h"
 #include "BigRedTuning.h"
+#include "VehicleBigRedSoil.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -40,6 +41,12 @@ struct AtcDynamics {
     static constexpr double idle=idleRpm/RpmPerRadSecond;
     double x{},z{},yaw{},speed{},engine{idle},combustionLoad{};
     AtcGear gear{AtcGear::Neutral};
+    AtcSoilDrive* soilDrive{};
+    double rearOmega{}, frontOmega{}, lateralSpeed{}, yawRate{};
+    double frontWheelDelta{}, rearWheelDelta{};
+    bool soilDriving{};
+    // Measured in the simulation at the clutch, not inferred from throttle.
+    double transmittedClutchNm{}, transmittedAxleNm{}, clutchSlipRadS{};
 
     bool engineRunning{true};
     double shiftClutch{1.};
@@ -93,8 +100,9 @@ struct AtcDynamics {
     }
 
     // Dry mass is 184 kg. Loaded mass, clutch engagement and torque curve
-    // are lab estimates. Signed axle travel also drives the front wheel.
-    double Step(AtcCommand input,double minX,double maxX,double minZ,double maxZ) {
+    // are lab estimates. Without an installed soil drive the original
+    // rolling solution is unchanged; an installed drive owns all support.
+    double Step(AtcCommand input,double minX,double maxX,double minZ,double maxZ,double waterDepth=0.) {
         constexpr double mass=266.;
         const auto& tune=Tuning();
         const double inertia=tune.inertia;
@@ -116,6 +124,21 @@ struct AtcDynamics {
         shiftClutch+=(1.-shiftClutch)*(1.-std::exp(-Tick/.14));
         const double reduction=AtcReduction(gear)*(gear==AtcGear::Reverse?-1.:1.);
         const double before=speed;
+        frontWheelDelta=rearWheelDelta=0.;
+        transmittedClutchNm=transmittedAxleNm=clutchSlipRadS=0.;
+        AtcSoilMotion motion{x,z,yaw,speed,lateralSpeed,yawRate,rearOmega,frontOmega};
+        // Do not change integrators when a tire crosses a material boundary.
+        // Firm and soft fractions are resolved by the same contact solver.
+        const bool soft=soilDrive!=nullptr;
+        if(soft&&!soilDriving){
+            motion.rearOmega=motion.frontOmega=speed/radius;
+            motion.lateralMps=0.;motion.yawRate=speed*std::tan(input.steering)/1.237;
+        }else if(!soft&&soilDriving){
+            if(soilDrive)soilDrive->ClearContacts();
+            lateralSpeed=yawRate=0.;
+        }
+        soilDriving=soft;
+        const double beforeRear=motion.rearOmega,beforeFront=motion.frontOmega;
         if(engineRunning){
             const double rpm=Rpm();
             const bool lowRange=gear==AtcGear::Reverse||gear==AtcGear::SuperLow||gear==AtcGear::First;
@@ -133,11 +156,34 @@ struct AtcDynamics {
                 inertia,1.15,.006,pumping,.34,limit,Tick,fires,takeUpDrag);
             engine=free.speed;
             combustionLoad=free.combustion/22.;
-            const double backDrivenRpm=speed*reduction/radius*RpmPerRadSecond;
+            double driveSpeed=soft?motion.rearOmega*radius:speed;
+            const double backDrivenRpm=driveSpeed*reduction/radius*RpmPerRadSecond;
             const double engagement=Clamp((std::max(Rpm(),backDrivenRpm)-1250.)/1200.,0.,1.);
-            CoupleCrank(engine,speed,reduction,radius,inertia,mass,tune.clutchNm*engagement*shiftClutch,Tick);
+            // The physical-contact solver uses axle inertia on every surface.
+            // Crank coupling, gear ratios and clutch remain shared.
+            const double drivenMass=soft?soilDrive->setup.rearInertia/(radius*radius):mass;
+            const double beforeCouple=engine;
+            clutchSlipRadS=engine-driveSpeed*reduction/radius;
+            CoupleCrank(engine,driveSpeed,reduction,radius,inertia,drivenMass,tune.clutchNm*engagement*shiftClutch,Tick);
+            transmittedClutchNm=(beforeCouple-engine)*inertia/Tick;
+            transmittedAxleNm=transmittedClutchNm*reduction;
+            if(soft)motion.rearOmega=driveSpeed/radius;else speed=driveSpeed;
         }
-        const double resist=38.+.58*speed*speed+1400.*input.front+850.*input.rear;
+        if(soft){
+            soilDrive->Resolve(motion,input.steering,input.front,input.rear,Tick);
+            rearOmega=motion.rearOmega;frontOmega=motion.frontOmega;
+            rearWheelDelta=(beforeRear+rearOmega)*.5*Tick;
+            frontWheelDelta=(beforeFront+frontOmega)*.5*Tick;
+            if(motion.x<minX||motion.x>maxX||motion.z<minZ||motion.z>maxZ){
+                speed=lateralSpeed=yawRate=0.;return rearWheelDelta;
+            }
+            soilDrive->AdvanceTread(motion,input.steering,frontWheelDelta,rearWheelDelta);
+            x=motion.x;z=motion.z;yaw=motion.yaw;
+            speed=motion.forwardMps;lateralSpeed=motion.lateralMps;yawRate=motion.yawRate;
+            return rearWheelDelta;
+        }
+        const double wetArea=.84*std::min(waterDepth,.79);
+        const double resist=38.+(.58+500.*wetArea)*speed*speed+1400.*input.front+850.*input.rear;
         const double nextSpeed=ApplyRoadResistance(speed,resist,mass,Tick);
         const double distance=(before+nextSpeed)*.5*Tick;
         const double turn=distance*std::tan(input.steering)/1.237;
@@ -148,7 +194,9 @@ struct AtcDynamics {
         x=nextX;
         z=nextZ;
         yaw=std::remainder(yaw+turn,2.*Pi);
-        return distance/radius;
+        rearOmega=frontOmega=speed/radius;
+        rearWheelDelta=frontWheelDelta=distance/radius;
+        return rearWheelDelta;
     }
     double Rpm() const {return engine*30./Pi;}
 };

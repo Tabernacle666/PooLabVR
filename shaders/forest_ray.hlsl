@@ -1,5 +1,5 @@
 // Vulkan forest_ray.frag, pinned donor 7e27b9e3.
-// Trace once per eye/pixel and write HDR colour and reverse-Z depth together.
+// Share the primary hit between HDR colour and reverse-Z depth.
 // The solar receiver variant adds the existing exclusion marker.
 #define NV_SHADER_EXTN_SLOT u7
 #define NV_SHADER_EXTN_REGISTER_SPACE space15
@@ -9,7 +9,8 @@ struct Geometry {uint4 a,b;float4 sphere,color;float alphaCutoff;uint alphaMask;
 struct Group {float4 sphere;float error;uint firstCluster,clusterCount,depth;};
 struct Cluster {float4 sphere;uint refinedGroup,firstVertex,vertexCount,firstIndex;uint indexCount,group;uint2 pad;};
 struct Vertex {float3 position,normal;float2 uv;};
-struct Instance {float4 transform;uint4 data;};
+#include "forest_pose.hlsli"
+#include "forest_fog.hlsli"
 // Legacy Surface ABI, 336 bytes (GraphicsInternal.h).
 struct TextureMapping {float4 offsetScale,rotationSet;};
 struct Surface {
@@ -22,11 +23,12 @@ cbuffer ForestRayFrame:register(b0){
     row_major float4x4 vp[2],inverseVP[2];
     float4 eyes[2]; // xyz world position, w projection scale (pixels)
     uint4 dimensions; // width,height,views,serial
-    float4 params; // error px, ground y, far Z, near Z (scene units)
+    float4 params; // error px, light path through vegetation, far Z, near Z (scene units)
     float4 sunPosition; // xyz world position, w light enabled
     float4 illumination; // x lunar visibility, w ambient
+    float4 flora,traceOrigin;
+    float4 fogAir,fogOptics; // radial up/height; strength, altitude
 #ifdef OASIS_FOREST_SPOM
-    float4 flora,reservedRayPadding;
     uint4 spomNormal,spomHeight,spomHero;
     float4 spomBlend;
     float4 spomMaterial; // x: source-derived moss displacement amplitude, metres
@@ -42,6 +44,7 @@ StructuredBuffer<uint> indices:register(t6);
 StructuredBuffer<Instance> instances:register(t7);
 StructuredBuffer<uint> groupGeometry:register(t8);
 StructuredBuffer<Surface> materials:register(t9);
+StructuredBuffer<float3> renderCenters:register(t10);
 RWStructuredBuffer<uint> hitSamples:register(u0);
 struct VOut {
     float4 position:SV_Position;
@@ -62,10 +65,8 @@ VOut ForestRayVS(uint id:SV_VertexID,uint eye:SV_ViewID){
     o.ray=(ndc.x*a+ndc.y*b+c)/dot(x,a);
     return o;
 }
-float3 RotateY(float3 p,float a){float c=cos(a),s=sin(a);return float3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z);}
-float3 InstanceScale(Instance i){return float3(i.transform.z,i.data.x==14u?asfloat(i.data.w):i.transform.z,i.transform.z);}
-float MaxInstanceScale(Instance i){float3 s=InstanceScale(i);return max(s.x,s.y);}
-float3 WorldPoint(Instance i,float3 p){return RotateY(p*InstanceScale(i),i.transform.w)+float3(i.transform.x,params.y,i.transform.y);}
+float MaxInstanceScale(Instance i){float3 s=ForestScale(i);return max(s.x,s.y);}
+float3 WorldPoint(Instance i,float3 p){return ForestRotate(i,p*ForestScale(i))+ForestAnchor(i)+renderCenters[ForestPartitionId(i)];}
 float2 MappedUV(TextureMapping m,float2 uv){
     uv*=m.offsetScale.zw;
     return float2(m.rotationSet.x*uv.x-m.rotationSet.y*uv.y,m.rotationSet.y*uv.x+m.rotationSet.x*uv.y)+m.offsetScale.xy;
@@ -114,7 +115,7 @@ float2 BarkSpomUV(Surface m,Instance inst,float2 uv,float3 e1,float3 e2,
     [unroll]for(uint j=0;j<4u;++j)
         if(spomHero[j]!=0u&&spomHero[j]==inst.data.y)
             weight=max(weight,smoothstep(0.0,1.0,spomBlend[j]));
-    const float3 localDir=RotateY(direction,-inst.transform.w);
+    const float3 localDir=ForestInverseRotate(inst,direction);
     // Both eyes reconstruct the same local surface frame from the same
     // vertex normals. Only their incident rays differ.
     float3 gn=crossN*rsqrt(area2);
@@ -201,7 +202,7 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
     Instance i=instances[instanceId];
     float uvScale=geo.alphaMask==0&&geo.pad.x==0?i.transform.z:1;
     uv*=uvScale;
-    float3 normal=normalize(RotateY((a.normal*weights.x+b.normal*weights.y+c.normal*weights.z)/InstanceScale(i),i.transform.w));
+    float3 normal=normalize(ForestRotate(i,(a.normal*weights.x+b.normal*weights.y+c.normal*weights.z)/ForestScale(i)));
     float3 e1=b.position-a.position,e2=c.position-a.position;
     float2 u1=b.uv-a.uv,u2=c.uv-a.uv;
     float3 crossN=cross(e1,e2);float area2=dot(crossN,crossN),gradient=0;
@@ -211,7 +212,7 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
         gradient=max(length(gu),length(gv));
     }
     float footprint=t/max(eyes[eye].w*i.transform.z,1e-5);
-    footprint/=max(abs(dot(RotateY(crossN*rsqrt(max(area2,1e-18)),i.transform.w),direction)),.15);
+    footprint/=max(abs(dot(ForestRotate(i,crossN*rsqrt(max(area2,1e-18))),direction)),.15);
     const bool foliage=geo.b.w!=0;
     const bool living=foliage||geo.pad.x!=0;
     if(living&&dot(normal,direction)>0)normal=-normal;
@@ -254,8 +255,8 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
             max(abs(m.mapping[1].offsetScale.z),abs(m.mapping[1].offsetScale.w)),1.0)),0.0,float(levels-1));
         if(abs(det)>1e-10){
             const float signDet=det<0?-1:1;
-            const float3 t=RotateY((e1*dv.y-e2*du.y)*signDet,i.transform.w);
-            const float3 bdir=RotateY((e2*du.x-e1*dv.x)*signDet,i.transform.w);
+            const float3 t=ForestRotate(i,(e1*dv.y-e2*du.y)*signDet);
+            const float3 bdir=ForestRotate(i,(e2*du.x-e1*dv.x)*signDet);
             const float3 tangent=t-normal*dot(t,normal);
             if(dot(tangent,tangent)>1e-12&&dot(bdir,bdir)>1e-12){
                 const float3 T=normalize(tangent);
@@ -295,11 +296,32 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
     if(m.tintGamma.w!=1)texel.rgb=pow(max(texel.rgb,0),rcp(m.tintGamma.w));
     // The formerly empty cells carry a separate stable botanical ID range.
     // Darker, waxy short grass: appearance only, no additional ray or terrain pass.
-    const bool lowGrass=i.data.x==14u&&i.data.y>16750000u; // GrassHighIdLimit
+    const bool lowGrass=i.data.x==14u&&(i.data.w&0x80000000u)!=0u;
     if(lowGrass&&shade){texel.rgb*=float3(.64,.78,.59);roughness=min(roughness,.34);}
     HitSurface result;result.texel=texel;result.normal=normal;result.geo=geoId;
     result.roughness=roughness;result.transmission=living?clamp(max(m.opticalLayers.w,foliage?.15:.09),0,.35):0;
     result.f0=lowGrass?.065:clamp(m.opticalPolicy.y,.02,.08);return result;
+}
+// Trace only the direct term. Use the same resident cluster geometry and
+// opacity test as the primary hit, including the backs of thin leaves.
+float BotanicalVisibility(float3 pointA,float3 L,float distance,float footprintT,uint eye){
+    RayDesc shadow;
+    shadow.Origin=pointA;shadow.Direction=L;
+    const float magnitude=max(abs(pointA.x),max(abs(pointA.y),abs(pointA.z)));
+    shadow.TMin=max(.0005f,magnitude*2.3841858e-7f);
+    shadow.TMax=min(distance,params.y);
+    if(shadow.TMax<=shadow.TMin)return 1.f;
+    RayQuery<RAY_FLAG_NONE> q;
+    q.TraceRayInline(forest,RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,0xff,shadow);
+    while(q.Proceed()){
+        if(q.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;
+        const uint id=NvRtGetCandidateClusterID(q);
+        HitSurface leaf=ReadSurface(id,q.CandidatePrimitiveIndex(),q.CandidateInstanceID(),
+            q.CandidateTriangleBarycentrics(),footprintT+q.CandidateTriangleRayT(),L,eye,false);
+        if(geos[leaf.geo].alphaMask==0||leaf.texel.a>=geos[leaf.geo].alphaCutoff)
+            q.CommitNonOpaqueTriangleHit();
+    }
+    return q.CommittedStatus()==COMMITTED_TRIANGLE_HIT?0.f:1.f;
 }
 struct Primary {float depth;float3 color;uint2 receiver;};
 Primary TracePrimary(VOut i){
@@ -309,8 +331,12 @@ Primary TracePrimary(VOut i){
     float rayLength=length(i.ray);
     float viewZ=rcp(rayLength);
     float3 direction=i.ray*viewZ;
-    RayDesc ray;ray.Origin=origin;ray.Direction=direction;
+    RayDesc ray;ray.Origin=traceOrigin.xyz+origin;ray.Direction=direction;
     ray.TMin=params.w*rayLength;ray.TMax=params.z*rayLength;
+    // Stop before the invisible forest; rejected hits cannot feed the
+    // existing MG2 hit eligibility and CLAS residency path.
+    ray.TMax=ForestFogTraceEnd(fogAir,direction,fogOptics.y,fogOptics.x,ray.TMax);
+    if(ray.TMax<=ray.TMin)return result;
     RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(forest,RAY_FLAG_NONE,0xff,ray);
     while(q.Proceed()){
@@ -322,14 +348,14 @@ Primary TracePrimary(VOut i){
     }
     if(q.CommittedStatus()!=COMMITTED_TRIANGLE_HIT)return result;
     float t=q.CommittedRayT();uint id=NvRtGetCommittedClusterID(q),instanceId=q.CommittedInstanceID();
-    uint g=clusters[id].group;Instance inst=instances[instanceId];Group group=groups[g];
+    Cluster cluster=clusters[id];uint g=cluster.pad.x!=0?cluster.pad.x-1:cluster.group;
+    Instance inst=instances[instanceId];Group group=groups[cluster.group];
     float3 center=WorldPoint(inst,group.sphere.xyz);
     float cone=params.x*max(length(center-origin)-group.sphere.w*MaxInstanceScale(inst),.04)/max(eyes[eye].w*MaxInstanceScale(inst),1e-6);
     InterlockedMin(hitSamples[g],asuint(max(cone,0)));
     HitSurface h=ReadSurface(id,q.CommittedPrimitiveIndex(),instanceId,q.CommittedTriangleBarycentrics(),t,direction,eye,true);
-    // One primary hit, real surface normal/roughness and the current celestial
-    // direction. No synthetic fixed lamp, no additional visibility rays.
-    const float3 L=normalize(sunPosition.xyz-(origin+direction*t));
+    const float3 toLight=sunPosition.xyz-(origin+direction*t);
+    const float3 L=normalize(toLight);
     const float3 V=-direction;
     const float3 N=h.normal;
     const float nl=dot(N,L),nv=saturate(dot(N,V));
@@ -352,12 +378,15 @@ Primary TracePrimary(VOut i){
         const float F=h.f0+(1-h.f0)*pow(1-vh,5);
         specular=min(1.0,D*G*F/max(4*nv,1e-4));
     }
-    float3 color=h.texel.rgb*(ambient+direct*diffuse)+direct*specular;
+    float visibility=1.f;
+    [branch]if(params.y>0.f&&(diffuse>0.f||specular>0.f))
+        visibility=BotanicalVisibility(ray.Origin+direction*t,L,length(toLight),t,eye);
+    float3 color=h.texel.rgb*ambient+visibility*direct*(h.texel.rgb*diffuse+specular);
     // Same finite reverse-Z projection as XR.cpp, evaluated in view space.
     // RayT is a distance; viewZ converts it to the camera's forward depth.
     float z=t*viewZ;
     result.depth=saturate(params.w*(params.z-z)/(z*(params.z-params.w)));
-    // C2 has the donor's direct illumination, not Legacy solar visibility.
+    // Forest direct visibility was resolved against its own PTLAS above.
     // Mark excluded; do not misreport this receiver as an ordinary mesh.
     result.receiver=uint2(1,0);
     result.color=color;

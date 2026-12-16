@@ -196,15 +196,15 @@ public:
     uint64_t Routes()const noexcept{return live_;}
     bool SpawnClear(const BuildingCampus& building,XMFLOAT3 site,float clearance,float height)const{
         const auto& cat=building.Territory();
-        const auto cell=cat.Locate(site.x,site.z);
+        const auto cell=cat.LocatePlant(site,continental_!=nullptr);
         if(!prepared_||!cell)return false;
         float maxRadius=0.f;
         if(!fruit_)for(const auto& tree:trees_)maxRadius=std::max(maxRadius,tree.radius*(continental_?1.15f:maximum_));
         if(fruit_)for(const auto& model:fruitSources_)maxRadius=std::max(maxRadius,model.boundRadius*(continental_?1.3334f:maximum_));
         const int reach=int(std::ceil((maxRadius+clearance)/float(TerritorialTileMeters)))+1;
         for(int z=-reach;z<=reach;++z)for(int x=-reach;x<=reach;++x){
-            const TerritorialCatalog::Cell c{cell->x+x,cell->z+z};
-            if(!TerritorialCatalog::Valid(c))continue;
+            const TerritorialCatalog::Cell c{cell->x+x,cell->z+z,cell->face};
+            if(!continental_&&!TerritorialCatalog::Valid(c))continue;
             if(fruit_){
                 if(continental_){
                     for(const auto& plant:ContinentalPlants(c)){
@@ -212,7 +212,8 @@ public:
                         const auto type=plant.species-continentalFruitBase_;
                         if(type>=3u)Fail("Continental fruit contact model");
                         const float full=fruitSources_[type].boundRadius*plant.scale;
-                        if(std::hypot(plant.x-site.x,plant.z-site.z)<clearance+full)return false;
+                        const auto point=continental_->Position(plant);
+                        if(std::hypot(point.x-site.x,point.z-site.z)<clearance+full)return false;
                     }
                     continue;
                 }
@@ -229,7 +230,8 @@ public:
                     const int bin=int(std::ceil(4.f*height/tree.scale));
                     const float lower=bin>=int(model.lowRadius.size())?model.radius*tree.scale:
                         (model.lowRadius[std::max(0,bin)]+.15f)*tree.scale;
-                    if(std::hypot(tree.x-site.x,tree.z-site.z)<clearance+lower)return false;
+                    const auto point=continental_->Position(tree);
+                    if(std::hypot(point.x-site.x,point.z-site.z)<clearance+lower)return false;
                 }
             }else for(unsigned ordinal=0;ordinal<(density_>1.f?2u:1u);++ordinal){
                 const auto tree=TreeAt(building,c,ordinal);
@@ -246,23 +248,20 @@ public:
     // The same seed, scale, pose and stable ID as the published instance.
     template<class Visit> void VisitFireflyContacts(const WorldRegistry& world,const BuildingCampus& building,
                                                     TerritorialCatalog::Cell c,Visit&& visit)const{
-        if(!prepared_||!TerritorialCatalog::Valid(c))return;
+        if(!prepared_||(!continental_&&!TerritorialCatalog::Valid(c)))return;
         if(fruit_&&continental_){
             for(const auto& plant:ContinentalPlants(c)){
                 if(!Forest::ContinentalFruitVisible(plant,density_))continue;
                 const auto type=plant.species-continentalFruitBase_;
                 if(type>=3u)Fail("Continental fruit contact model");
-                const float halfYaw=.5f*plant.yaw;
-                const Pose pose{{plant.x,continental_->groundY,plant.z},{0.f,std::sin(halfYaw),0.f,std::cos(halfYaw)}};
+                const Pose pose=Forest::ContinentalPose(*continental_,plant);
                 for(const auto point:fruitContact_[type])visit(Transform(Scale(point,plant.scale),pose));
             }
             return;
         }
         if(!fruit_&&continental_){
             for(const auto& tree:ContinentalPlants(c)){
-                const float halfYaw=.5f*tree.yaw;
-                const Pose pose{{tree.x,continental_->groundY,tree.z},
-                    {0.f,std::sin(halfYaw),0.f,std::cos(halfYaw)}};
+                const Pose pose=Forest::ContinentalPose(*continental_,tree);
                 for(const auto point:trees_[ContinentalSpecies(tree)].barkContact)
                     visit(Transform(Scale(point,tree.scale),pose));
             }
@@ -288,12 +287,13 @@ public:
     }
     // Reuse precisely the resident plant recipe, not a synthetic audio forest.
     std::optional<XMFLOAT3> WeatherEmitter(const BuildingCampus& building,TerritorialCatalog::Cell c,unsigned ordinal=0u)const{
-        if(!prepared_||!TerritorialCatalog::Valid(c))return {};
+        if(!prepared_||(!continental_&&!TerritorialCatalog::Valid(c)))return {};
         if(continental_){
             const auto plants=ContinentalPlants(c);
             if(ordinal>=plants.size())return {};
             const auto* plant=&plants[ordinal];
-            XMFLOAT3 pos{plant->x,continental_->groundY,plant->z};
+            const auto point=continental_->Position(*plant);
+            XMFLOAT3 pos{float(point.x),float(point.y),float(point.z)};
             if(fruit_){
                 if(!Forest::ContinentalFruitVisible(*plant,density_))return {};
                 const auto type=plant->species-continentalFruitBase_;
@@ -494,7 +494,7 @@ public:
         if(!continentalReception_)fruit_.Prepare(scene,beta);
         if(beta){
             if(!continentalReception_)ferns_.Prepare(scene);
-            swarmSource_=ForestFloor::BuildInsectSource(scene);
+            if(!FirstPlanetReception)swarmSource_=ForestFloor::BuildInsectSource(scene);
             // Weather is a player-local contribution, not a forest publisher.
             for(unsigned i=0;i<weatherSources_.size();++i)weatherSources_[i]=BuildWeatherSource(scene,i);
             weatherReady_=true;
@@ -566,12 +566,12 @@ public:
     std::array<std::optional<XMFLOAT3>,8> WeatherEmitters(const BuildingCampus& building,XMFLOAT3 viewer,float radius)const{
         std::array<std::optional<XMFLOAT3>,8> result{};
         std::array<float,8> score{};score.fill(1.e20f);
-        const auto cell=building.Territory().Locate(viewer.x,viewer.z);
+        const auto cell=building.Territory().LocatePlant(viewer,continentalReception_);
         if(!cell)return result;
         const int reach=int(std::ceil(std::clamp(radius,3.f,112.f)/float(TerritorialTileMeters)))+1;
         for(int z=-reach;z<=reach;++z)for(int x=-reach;x<=reach;++x){
-            const TerritorialCatalog::Cell candidate{cell->x+x,cell->z+z};
-            if(!TerritorialCatalog::Valid(candidate))continue;
+            const TerritorialCatalog::Cell candidate{cell->x+x,cell->z+z,cell->face};
+            if(!continentalReception_&&!TerritorialCatalog::Valid(candidate))continue;
             const auto consider=[&](std::optional<XMFLOAT3> source){
                 if(!source)return;
                 const auto d=Sub(*source,viewer);const float dist=Length(d);
@@ -602,7 +602,7 @@ public:
         const float height=head.y-input.forestGroundY;
         const double now=input.weatherTime;
         const auto sun=SkySunPosition(atmosphere_?atmosphere_->center:SpectacleCenter,input.skyTime,input.solarTime);
-        const auto cell=building.Territory().Locate(head.x,head.z);
+        const auto cell=building.Territory().LocatePlant(head,continentalReception_);
         if(!atmosphere_||!input.forestExterior||height<0.f||height>Fireflies::MaxViewerHeight||sun.y>atmosphere_->center.y||
            !cell||!std::isfinite(now)){
             flyTracks_={};flyCell_.reset();flyTime_=flyContactTime_=-1.;flyViewerVelocity_={};return;
@@ -626,8 +626,8 @@ public:
                 if(Dot(delta,delta)<=100.f)flyContacts_.push_back(p);
             };
             for(int z=-1;z<=1;++z)for(int x=-1;x<=1;++x){
-                const TerritorialCatalog::Cell candidate{cell->x+x,cell->z+z};
-                if(!TerritorialCatalog::Valid(candidate))continue;
+                const TerritorialCatalog::Cell candidate{cell->x+x,cell->z+z,cell->face};
+                if(!continentalReception_&&!TerritorialCatalog::Valid(candidate))continue;
                 broadleaf_.VisitFireflyContacts(world,building,candidate,collect);
                 fruit_.VisitFireflyContacts(world,building,candidate,collect);
             }

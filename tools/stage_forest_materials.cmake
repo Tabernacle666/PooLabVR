@@ -210,10 +210,3 @@ foreach(role color normal rough)
 endforeach()
 stage_map(island_tree_02 leafdiff leaf-color.img)
 stage_map(island_tree_02 leafmask leaf-mask.img)
-
-# Urbanisme #244: photographic asphalt, no procedural fallback.
-stage_map(asphalt_01 diff urban-asphalt-color.img)
-stage_map(asphalt_01 normal urban-asphalt-normal.img)
-stage_map(asphalt_01 rough urban-asphalt-rough.img)
-
-# Parvis uses existing continental vegetation and soil; no separate lawn maps.

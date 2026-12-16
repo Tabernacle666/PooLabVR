@@ -251,9 +251,6 @@ bool BathroomFitsGlyph(const Definition& d,int level,unsigned wing){
 Sector BuildSector(const Definition& d,const Plan& plan,int l){
     Sector sector{};
     sector.level=l;
-    // Street buildings are slab-on-grade. No underground excavation or
-    // collision against an inaccessible basement beneath permanent soil.
-    if(d.urban&&l<0)return sector;
     const auto& floor=*plan.At(l);
     const float y=d.Elevation(l),top=d.Elevation(l+1),ceiling=top-d.slab-d.plenum;
     const uint64_t id=(d.id<<32)|(uint64_t(l+2)<<16);
@@ -261,8 +258,8 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
     const Rect footprint{0,0,d.width,d.depth};
     const bool atrium=d.letter=='O'&&d.HasVoid(l);
     std::vector<Rect> slabs{footprint};
-    if(l>0||(l==0&&!d.urban)){Subtract(slabs,StairOpening);Subtract(slabs,StairAt(EastStairOffset));}
-    if(l>0||(l==0&&!d.urban))Subtract(slabs,Shafts[0]);
+    if(l>-1){Subtract(slabs,StairOpening);Subtract(slabs,StairAt(EastStairOffset));}
+    if(l>-1)Subtract(slabs,Shafts[0]);
     if(l>0)Subtract(slabs,Shafts[1]);
     if(l>=0)for(float x:{9.44f,d.width-2.75f})
         Subtract(slabs,{x-.23f,9.26f,x+.23f,9.72f});
@@ -474,7 +471,6 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
         Emit roof{sector,id+0xf000u,0.f,true};
         const float cx=d.width*.5f,cz=d.depth*.53f,h=top+.105f;
         const float metersX=1.f/d.xScale;
-        if(!d.urban){
         roof.Layer({cx-5.4f*metersX,cz-4.5f,cx+5.4f*metersX,cz+4.5f},top+.01f,h,Material::Concrete);
         for(float x:{cx-2.0f*metersX,cx+1.76f*metersX})
             roof.BoxAt(x,h,cz-2.f,x+.24f*metersX,h+.025f,cz+2.f,Material::Safety,false);
@@ -488,7 +484,6 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
             if(i%3==0)
                 sector.lights.push_back({host,{{bx-.8f,h,bz-.8f},{bx+.8f,h+1.6f,bz+.8f}},
                     {bx,h+.13f,bz},Material::LampAmber});
-        }
         }
         // Rooftop HVAC housings connected to existing vertical service risers.
         for(unsigned wing=0;wing<2u;++wing){
@@ -590,7 +585,7 @@ Sector BuildSector(const Definition& d,const Plan& plan,int l){
         const float wallZ=back?b.front:b.back-.11f;
         const auto roomBase=id+uint64_t(room.id&0xffffu)*1024;
         Emit a{sector,roomBase},fittings{sector,roomBase+512};
-        const bool penthouse=room.use==Use::Penthouse||(!d.urban&&l>=d.floors-2);
+        const bool penthouse=room.use==Use::Penthouse||l>=d.floors-2;
         const auto tenant=d.seed+unsigned(std::max(0,l)/3)*3u+unsigned(b.left>d.width*.5f);
         constexpr std::array palette{Material::Sage,Material::Sand,Material::Mist,Material::Lilac};
         const auto wall=penthouse?Material::Cherry:palette[tenant%palette.size()];

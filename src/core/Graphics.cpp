@@ -356,6 +356,12 @@ Graphics::Graphics():impl_(std::make_unique<Impl>()){}Graphics::~Graphics(){if(i
     impl_->cpuPrepareMs=float(QpcSeconds(QpcCounter()-start)*1000.0);
     return ready;
 }void Graphics::Render(XRFrame& f,const GpuProducerCoordinator& coordinator){try{impl_->Render(f,coordinator);}catch(...){DumpRemovedDevice(impl_->device.Get());throw;}}void Graphics::WaitIdle(){impl_->WaitStartup(impl_->direct);impl_->WaitStartup(impl_->compute);impl_->WaitStartup(impl_->copy);}
+bool Graphics::SetContinentalOrientation(uint32_t id,float yaw,float pitch,float roll){
+    return impl_->continentalForest&&impl_->continentalForest->SetOrientation(id,yaw,pitch,roll);
+}
+bool Graphics::CrushContinentalTuft(uint32_t id,uint16_t tuft,uint8_t direction){
+    return impl_->continentalForest&&impl_->continentalForest->CrushTuft(id,tuft,direction);
+}
 void Graphics::WaitVrPresent(const XRFrame& frame){
     if(!frame.submitted)return;
     const auto target=frame.presentationFence;

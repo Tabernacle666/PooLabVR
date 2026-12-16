@@ -50,9 +50,6 @@ struct Definition {
     std::array<uint32_t,4> roomWeights{};
     float xScale{1.f};
     char letter{'O'};
-    // Generated roadside recipes share the structural kit, not the tower's
-    // basement, luxury penthouse or helicopter infrastructure.
-    bool urban{};
     float Elevation(int level)const;
     bool HasVoid(int level)const{return voidStart>0&&level>=voidStart&&level<=voidEnd;}
 };
@@ -179,6 +176,7 @@ struct Command {
 
 Definition ReadDefinition(const std::filesystem::path&);
 Plan Generate(const Definition&);
+std::filesystem::path CurrentSave(const std::filesystem::path& legacy);
 Plan Load(const std::filesystem::path&,const Definition&);
 bool Save(const std::filesystem::path&,const Definition&,const Plan&);
 bool Apply(const Definition&,Plan&,const Command&,std::string&);

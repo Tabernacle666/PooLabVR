@@ -1,4 +1,5 @@
 #include "common.hlsli"
+#include "../src/core/OceanDepth.h"
 #include "camera_visibility.hlsli"
 #include "cut_ray.hlsli"
 #include "solar_visibility.hlsli"
@@ -137,15 +138,35 @@ float3 CameraMeshWorld(Vertex v,GpuInstance inst,uint view,float3 restWorld){
     return world;
 }
 
+// Keep the rotated vertex local until the common eye translation has
+// cancelled. All rigid mesh passes use the same order of operations.
+float4 CameraClip(Vertex v,GpuInstance inst,uint view,float3 world){
+    if(eyeLow[view].w==0.f)return mul(float4(world,1),vp[view]);
+    precise float3 anchor=(inst.positionRadius.xyz-eye[view].xyz)+(inst.positionLow.xyz-eyeLow[view].xyz);
+    precise float3 relative=anchor+Rotate(v.position*inst.scale.xyz,inst.rotation);
+#if !OASIS_SHUTTLE_CRT
+    if(WeatherParticleId(inst.id)||(inst.flags&(ShuttleSpeedDustFlag|OASIS_INSTANCE_FOREST_INSECTS|OASIS_INSTANCE_GHOST_VISIBLE))!=0u)
+        relative=(world-eye[view].xyz)-eyeLow[view].xyz;
+    else
+#endif
+    if((inst.flags&OASIS_INSTANCE_FOREST)!=0u)
+        relative+=world-World(v.position,inst);
+    precise float4 clip=mul(float4(relative,0.f),vp[view]);
+    clip.z+=eyeLow[view].w;
+    return clip;
+}
+
 float4 WorldMeshletSphere(GpuInstance instance,float4 local){
     const float3 scale=abs(instance.scale.xyz);
     return float4(World(local.xyz,instance),local.w*max(scale.x,max(scale.y,scale.z))+0.00291262136f+(weatherParams.x>0.f&&(instance.flags&OASIS_INSTANCE_FOREST)!=0u&&(instance.flags&(OASIS_INSTANCE_METRIC_BARK|OASIS_INSTANCE_FOREST_INSECTS))==0u?.23f:0.f));
 }
-bool MeshletSphereInAnyView(float4 sphere){
-    const float4 center=float4(sphere.xyz,1.f);
+bool MeshletSphereInAnyView(float4 sphere,float3 anchor,float3 offset){
     const float radius=sphere.w;
     // The mesh output counts and triangle indices are shared by all view instances.
     [loop]for(uint eyeIndex=0;eyeIndex<ViewCount;++eyeIndex){
+        const float3 eyeCenter=eyeLow[eyeIndex].w==0.f?sphere.xyz:
+            ((anchor-eye[eyeIndex].xyz)-eyeLow[eyeIndex].xyz)+offset;
+        const float4 center=float4(eyeCenter,1.f);
         bool inside=true;
         [unroll]for(uint plane=0;plane<6u;++plane)
             inside=inside&&(dot(center,meshletClipPlanes[eyeIndex][plane])>=-radius);
@@ -156,7 +177,9 @@ bool MeshletSphereInAnyView(float4 sphere){
 bool PagedMeshletInAnyView(GpuInstance instance,uint meshlet){
     [branch]if(!IsForestPage(instance.mesh)||(dimensions.w&VisibilityMeshletFrustumBypass)!=0u)return true;
     StructuredBuffer<float4> bounds=ResourceDescriptorHeap[DomainResource(ResourceDomainMeshes,Mg2Bounds)];
-    return MeshletSphereInAnyView(WorldMeshletSphere(instance,bounds[meshlet]));
+    const float4 local=bounds[meshlet];
+    return MeshletSphereInAnyView(WorldMeshletSphere(instance,local),instance.positionRadius.xyz,
+        Rotate(local.xyz*instance.scale.xyz,instance.rotation));
 }
 
 [outputtopology("triangle")]
@@ -214,7 +237,7 @@ void MeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_ViewID,
                 const float2 corner=k==0u?float2(-.8f,-1.f):k==1u?float2(.8f,-1.f):float2(0.f,1.f);
                 const float3 world=WeatherParticlePosition(f,corner);
                 const uint j=first+k;
-                precise float4 clipPosition=mul(float4(world,1),vp[view]);
+                precise float4 clipPosition=CameraClip(seed,inst,view,world);
                 verts[j].position=clipPosition;
                 verts[j].world=world;verts[j].normal=float3(0,1,0);
                 verts[j].uv=corner;verts[j].uv1=seed.uv1;
@@ -239,7 +262,7 @@ void MeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_ViewID,
         const float3 restWorld=World(v.position,inst);
         const float3 world=CameraMeshWorld(v,inst,view,restWorld);
         // Match the depth prepass even when color also uses the rest position.
-        precise float4 clipPosition=mul(float4(world,1),vp[view]);
+        precise float4 clipPosition=CameraClip(v,inst,view,world);
         verts[vertex].position=clipPosition;
         verts[vertex].world=world;
         verts[vertex].normal=normalize(Rotate(v.normal/
@@ -403,7 +426,7 @@ bool DepthMeshletVisible(GpuInstance inst,uint index){
     // Both tests used to transform the same immutable MG2 bound separately.
     const float4 sphere=WorldMeshletSphere(inst,local);
     if(paged&&(dimensions.w&VisibilityMeshletFrustumBypass)!=0u)return true;
-    if(paged&&!MeshletSphereInAnyView(sphere))return false;
+    if(paged&&!MeshletSphereInAnyView(sphere,inst.positionRadius.xyz,Rotate(local.xyz*inst.scale.xyz,inst.rotation)))return false;
     [loop]for(uint eyeIndex=0;eyeIndex<ViewCount;++eyeIndex){
         const float3 delta=sphere.xyz-eye[eyeIndex].xyz;
         const float reach=sphere.w+.28f;
@@ -473,7 +496,7 @@ void DepthMeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_Vi
 #if !OASIS_SHUTTLE_CRT
         if(WeatherParticleId(inst.id))world=WeatherParticleVertex(v,inst);
 #endif
-        verts[vertex].position=mul(float4(world,1),vp[view]);
+        verts[vertex].position=CameraClip(v,inst,view,world);
         verts[vertex].uv=v.uv*InstanceSurfaceUVScale(inst);verts[vertex].uv1=v.uv1;
         verts[vertex].material=inst.material;
 #if OASIS_MATERIAL_MASK == 64
@@ -540,7 +563,7 @@ void DepthSeedMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_Vi
 #if !OASIS_SHUTTLE_CRT
         if(WeatherParticleId(inst.id))world=WeatherParticleVertex(v,inst);
 #endif
-        verts[vertex].position=mul(float4(world,1),vp[view]);
+        verts[vertex].position=CameraClip(v,inst,view,world);
 #if OASIS_MATERIAL_MASK == 64
         verts[vertex].uv=v.uv*InstanceSurfaceUVScale(inst);verts[vertex].uv1=v.uv1;
         verts[vertex].material=inst.material;
@@ -638,7 +661,7 @@ float StaticShadow(float3 p,Light light,uint slot) {
     Texture2D<float> atlas=ResourceDescriptorHeap[ShadowAtlas];SamplerComparisonState comparison=SamplerDescriptorHeap[1];
     [unroll]for(int y=-1;y<=1;y++)[unroll]for(int x=-1;x<=1;x++){float2 q=clamp(uv+float2(x,y)/512,.5/512,1-.5/512);result+=atlas.SampleCmpLevelZero(comparison,(q+tile)/float2(6,4),ndc.z+.0006);}return result/9;
 }
-float Visibility(float3 p,float3 n,Light light,uint index,uint opticalSample=OpticalNoSample,
+float Visibility(float3 p,float3 tracePoint,float3 lightDelta,float3 n,Light light,uint index,uint opticalSample=OpticalNoSample,
                  uint receiver=0xffffffffu,uint receiverMaterial=0xffffffffu,float3 receiverNormal=float3(0,0,0),float footprint=0.f,
                   float2 screen=float2(0,0),uint view=0xffffffffu,bool opaqueReceiver=false,float receiverDepth=0.f) {
     // Derivatives are evaluated by the caller; helpers have no color output.
@@ -654,11 +677,12 @@ float Visibility(float3 p,float3 n,Light light,uint index,uint opticalSample=Opt
         ghostRay.Direction=delta/reach;ghostRay.TMin=.012f;ghostRay.TMax=reach-.012f;
         RaytracingAccelerationStructure ghostScene=ResourceDescriptorHeap[TLAS];
         RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH|RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> ghostQuery;
-        ghostQuery.TraceRayInline(ghostScene,RAY_FLAG_NONE,OASIS_RAY_GHOST_PROXY,ghostRay);
+        RayDesc localTrace=ghostRay;localTrace.Origin=tracePoint+n*.012f;
+        ghostQuery.TraceRayInline(ghostScene,RAY_FLAG_NONE,OASIS_RAY_GHOST_PROXY,localTrace);
         while(ghostQuery.Proceed()){}
         return ghostQuery.CommittedStatus()==COMMITTED_TRIANGLE_HIT?.22f:1.f;
     }
-    bool directional=((uint)light.parameters.z&2)!=0;float3 direction=directional?-light.directionOuter.xyz:light.positionRadius.xyz-p;float distance=directional?timing.y:length(direction);
+    bool directional=((uint)light.parameters.z&2)!=0;float3 direction=lightDelta;float distance=directional?timing.y:length(direction);
     int slot=(int)light.parameters.y;
     const bool sun=HasGlobalSun&&index==LightCount&&slot<0;
     // The BRDF is evaluated with the mapped shading normal in ShadeLight.
@@ -702,12 +726,14 @@ float Visibility(float3 p,float3 n,Light light,uint index,uint opticalSample=Opt
             OpticalCount(opticalSample,31u);
         // A missing receiver is handled by the pre-existing material wave
         // sharing path. Exact mode and live cut tracing remain untouched.
+        ray.Origin=tracePoint+visibilityNormal*0.0582524271f;
         return AdaptiveSolarVisibility(ray,receiver,receiverMaterial,visibilityNormal,
             footprint,screen,view,opticalSample);
     }
     if(sun)OpticalCount(opticalSample,2u);
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    q.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(rayMask,useCut)|OASIS_RAY_GHOST_PROXY,ray);
+    RayDesc localTrace=ray;localTrace.Origin=tracePoint+visibilityNormal*0.0582524271f;
+    q.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(rayMask,useCut)|OASIS_RAY_GHOST_PROXY,localTrace);
     float transmission=1.f;
     while(q.Proceed()){
         if(q.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;
@@ -751,7 +777,8 @@ float MicroVisibility(float3 p,float3 geometricNormal,Light source,float3 l,floa
     RaytracingAccelerationStructure scene=ResourceDescriptorHeap[TLAS];
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH|RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
     OpticalCount(sampleIndex,39u);
-    q.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(3u,useCut)|OASIS_RAY_GHOST_PROXY,ray);
+    RayDesc localTrace=ray;localTrace.Origin-=traceBase.xyz;
+    q.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(3u,useCut)|OASIS_RAY_GHOST_PROXY,localTrace);
     float transmission=1.f;
     while(q.Proceed()){
         if(q.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;
@@ -780,7 +807,7 @@ float3 ShadeMicroLights(float3 p,float3 base,float roughness,float metal,float3 
     }
     return result;
 }
-float3 ShadeLight(float3 p,float3 base,float roughness,float metal,float3 n,float3 v,Light light,uint index,bool indoors,float dielectricF0,inout float4 roomRadiance,float diffuseTransmission=0.f,float specularScale=1.f,uint opticalSample=OpticalNoSample,
+float3 ShadeLight(float3 fromEye,uint eyeIndex,float3 p,float3 base,float roughness,float metal,float3 n,float3 v,Light light,uint index,bool indoors,float dielectricF0,inout float4 roomRadiance,float diffuseTransmission=0.f,float specularScale=1.f,uint opticalSample=OpticalNoSample,
                   uint receiver=0xffffffffu,uint receiverMaterial=0xffffffffu,float3 receiverNormal=float3(0,0,0),float footprint=0.f,
                   float2 screen=float2(0,0),uint view=0xffffffffu,bool opaqueReceiver=false,float receiverDepth=0.f){
 
@@ -797,7 +824,13 @@ float3 ShadeLight(float3 p,float3 base,float roughness,float metal,float3 n,floa
         roomRadiance+=float4(irradiance,1.f);
     }
     bool directional=((uint)light.parameters.z&2)!=0;
-    float3 delta=directional?-light.directionOuter.xyz:light.positionRadius.xyz-p;
+    precise float3 delta=directional?-light.directionOuter.xyz:light.positionRadius.xyz-p;
+    if(index==mobileLamps.x||index==mobileLamps.y){
+        const float3 partOffset=shuttleLamp[index==mobileLamps.x?0u:1u].xyz;
+        delta=((shuttleOrigin.xyz-eye[eyeIndex].xyz)-eyeLow[eyeIndex].xyz)+(partOffset-fromEye);
+    }else if(index==mobileLamps.z){
+        delta=((roadOrigin.xyz-eye[eyeIndex].xyz)-eyeLow[eyeIndex].xyz)+(roadLamp.xyz-fromEye);
+    }
     if(diffuseTransmission<=0.f&&dot(n,delta)<=0.f)return bounce;
 
 
@@ -813,7 +846,7 @@ float3 ShadeLight(float3 p,float3 base,float roughness,float metal,float3 n,floa
         float ratioSquared=ratio*ratio;
         float fade=saturate(1-ratioSquared*ratioSquared);
         falloff=fade*fade/max(16.9667263f,distanceSquared);
-        if(!room&&light.directionOuter.w<-1.5f)falloff*=ShuttleRoadMask(p,light.positionRadius.xyz,light.directionOuter.xyz)*lerp(.4f,1.f,smoothstep(10.f,45.f,distance));
+        if(!room&&light.directionOuter.w<-1.5f)falloff*=ShuttleRoadMask(-delta,float3(0,0,0),light.directionOuter.xyz)*lerp(.4f,1.f,smoothstep(10.f,45.f,distance));
         else if(!room&&light.directionOuter.w>-1)
             falloff*=saturate((dot(-direction,light.directionOuter.xyz)-light.directionOuter.w)/max(.00001,light.parameters.x-light.directionOuter.w));
         if(falloff<=0)return bounce;
@@ -821,7 +854,7 @@ float3 ShadeLight(float3 p,float3 base,float roughness,float metal,float3 n,floa
     const float3 unshadowed=ThinSurfaceBRDF(base,roughness,metal,n,v,direction,light.colorPower.rgb*light.colorPower.w*falloff,dielectricF0,diffuseTransmission,specularScale);
     if(all(unshadowed<=0.f))return bounce;
     const float3 lightSideNormal=diffuseTransmission>0.f&&dot(n,direction)<0.f?-n:n;
-    float shadow=Visibility(p,lightSideNormal,light,index,opticalSample,receiver,receiverMaterial,receiverNormal,footprint,screen,view,opaqueReceiver,receiverDepth);
+    float shadow=Visibility(p,TracePoint(fromEye,eyeIndex),delta,lightSideNormal,light,index,opticalSample,receiver,receiverMaterial,receiverNormal,footprint,screen,view,opaqueReceiver,receiverDepth);
     return bounce+unshadowed*shadow;
 }
 
@@ -952,7 +985,10 @@ void ApplyShuttleCanopyRain(Out i,inout float3 rgb,inout float alpha){
 [earlydepthstencil]
 ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     
-    StructuredBuffer<Surface> materials=ResourceDescriptorHeap[Materials];Surface s=materials[i.material];float3 base=s.colorRoughness.rgb,emission=s.emissionMetallic.rgb;float roughness=s.colorRoughness.a,metal=s.emissionMetallic.a,alpha=s.opacity.x;float3 n=normalize(i.normal);if(s.extra.z&&!front)n=-n;float3 v=normalize(eye[i.view].xyz-i.world);
+    StructuredBuffer<Surface> materials=ResourceDescriptorHeap[Materials];Surface s=materials[i.material];float3 base=s.colorRoughness.rgb,emission=s.emissionMetallic.rgb;float roughness=s.colorRoughness.a,metal=s.emissionMetallic.a,alpha=s.opacity.x;float3 n=normalize(i.normal);if(s.extra.z&&!front)n=-n;
+    const float3 fromEye=eyeLow[i.view].w!=0.f?
+        EyeVector(i.position.xy/float2(Width,Height),i.position.z,i.view):i.world-eye[i.view].xyz;
+    float3 v=normalize(-fromEye);
     const uint prism=solarCacheInfo.w;
     // The particle material is already unlit and untextured. Preserve its
     // exact existing color/alpha/reflection output without derivatives,
@@ -969,11 +1005,11 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         minimal.reflection=0.f;return minimal;
     }
     // Derivatives before divergent material/ray branches, in the actual per-eye render space.
-    const float2 worldDerivatives=float2(length(ddx(i.world)),length(ddy(i.world)));
+    const float2 worldDerivatives=float2(length(ddx(fromEye)),length(ddy(fromEye)));
     [branch]if(s.extra.w==16u){
         // UV gradients recover the moving fragment's tangent frame. Both
         // virtual layers follow the same world-space depth in stereo.
-        const float3 px=ddx(i.world),py=ddy(i.world);
+        const float3 px=ddx(fromEye),py=ddy(fromEye);
         const float2 ux=ddx(i.uv),uy=ddy(i.uv);
         const float det=dot(px,cross(py,n));
         float2 parallax=0.f;
@@ -987,10 +1023,18 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         core.reflection=0.f;return core;
     }
     // Hydro map is immutable and shared by both eyes; no camera-relative biome.
+    const bool receptionSoil=s.extra.w==18u;
+    if(receptionSoil)s.extra.w=14u;
     const bool hydro=s.extra.w==17u;
     float2 hydroSample=0.f;
     if(hydro){
-        hydroSample=SampleMaterial(s.emissive,s,3,i.uv,i.uv1).rg;
+        // Exterior soil carries signed coast in metres. Do not stretch
+        // the campus texture's outermost texels across the planet.
+        if(i.uv1.y>.5f){
+            float coast=i.uv1.x;
+            float wet=saturate(.5f+coast/max(fwidth(coast),.001f));
+            hydroSample=float2(wet,wet*(OceanDepth(coast)/12.f));
+        }else hydroSample=SampleMaterial(s.emissive,s,3,i.uv,i.uv1).rg;
         // Continue through the original scanned-soil path on dry pixels.
         s.extra.w=14u;s.emissive=0xffffffffu;s.opticalPolicy.x=0.f;
     }
@@ -1136,6 +1180,20 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     {float4 color=SampleMaterial(s.albedo,s,0,surfaceUV,i.uv1);base*=color.rgb;alpha*=color.a;}
 #endif
     base=ApplyForestTint(AuthorColor(s,base),i.forestTint);
+    if(receptionSoil){
+        const float3 axis=abs(n);
+        const float2 grid=axis.y>=axis.x&&axis.y>=axis.z?i.world.xz:
+                          axis.x>=axis.z?i.world.yz:i.world.xy;
+        const float2 d=abs(grid-1000.f*round(grid/1000.f));
+        const float edge=min(d.x,d.y);
+        const float width=max(max(worldDerivatives.x,worldDerivatives.y),.02f);
+        const float road=1.f-smoothstep(5.f-width,5.f+width,edge);
+        const float3 grass=base*float3(.55f,1.08f,.42f);
+        const float grit=.035f*frac(sin(dot(floor(grid*5.f),float2(12.9898f,78.233f)))*43758.5453f);
+        const float3 asphalt=float3(.055f,.06f,.063f)+grit;
+        base=lerp(grass,asphalt,road);
+        roughness=lerp(roughness,.94f,road);
+    }
     if(s.extra.y==1u){
         // POM modifies material appearance, not the depth silhouette.
         // Ordinary foliage and other cutouts reuse the existing albedo sample.
@@ -1211,7 +1269,14 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         slope+=.026f*f2*float2(.71f,-.71f)*cos(dot(p,float2(20.f,-20.f))-t*4.2f);
         slope+=.018f*f2*float2(.94f,.34f)*cos(dot(p,float2(36.f,13.f))+t*5.1f);
         const float3 up=normalize(i.normal);
-        const float3 waterNormal=normalize(up+float3(slope.x,0.f,slope.y));
+        float3 ripple=float3(slope.x,0.f,slope.y);
+        if(i.uv1.y>.5f){
+            // Rotate the slope from campus up to the local radial normal.
+            float signY=up.y>-.999999f?1.f:-1.f;
+            float k=dot(up.xz,slope)/(1.f+signY*up.y);
+            ripple-=float3(up.x,up.y+signY,up.z)*k;
+        }
+        const float3 waterNormal=normalize(up+ripple);
         const float3 transmit=exp(-float3(1.55f,.78f,.52f)*depth/max(.35f,abs(dot(up,v))));
         const float3 deep=float3(.009f,.025f,.038f);
         const float3 waterBase=deep+base*transmit*.35f;
@@ -1266,13 +1331,13 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     StructuredBuffer<Light> lights=ResourceDescriptorHeap[Lights];
     if(s.extra.w==1)color=base+emission;
     else if(prism==3u){} // PRISM D: skip local light/probe shading, preserve global sun.
-    else if(LightCount<=4){[loop]for(uint index=0;index<LightCount;index++)color+=ShadeLight(i.world,base,roughness,metal,n,v,lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale);}
+    else if(LightCount<=4){[loop]for(uint index=0;index<LightCount;index++)color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale);}
     else{
         StructuredBuffer<uint> directionalCount=ResourceDescriptorHeap[DirectionalCount];
         StructuredBuffer<uint> directional=ResourceDescriptorHeap[DirectionalIndices];
         [loop]for(uint j=0;j<directionalCount[0];++j){
             uint index=directional[j];
-            color+=ShadeLight(i.world,base,roughness,metal,n,v,lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale);
+            color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale);
         }
         StructuredBuffer<uint2> clusters=ResourceDescriptorHeap[Clusters];
         StructuredBuffer<uint> indices=ResourceDescriptorHeap[ClusterIndices];
@@ -1286,13 +1351,13 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
                                             i.world,0.0f);
                 if(index==0xffffffffu)break;
                 if(((uint)lights[index].parameters.z&2u)==0u)
-                    color+=ShadeLight(i.world,base,roughness,metal,n,v,
+                    color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,
                                       lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale);
             }
         }else{
             [loop]for(uint j=0;j<span.y;++j){
                 uint index=indices[span.x+j];
-                color+=ShadeLight(i.world,base,roughness,metal,n,v,
+                color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,
                                   lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale);
             }
         }
@@ -1301,7 +1366,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
 
     if(s.extra.w!=1u&&prism!=3u)color+=ShadeMicroLights(i.world,base,roughness,metal,n,v,normalize(i.normal),s.opticalPolicy.y,diffuseTransmission,specularScale,opticalSample,s.extra.w==15u);
     if(HasGlobalSun&&s.extra.w!=1u)
-        color+=ShadeLight(i.world,base,roughness,metal,n,v,globalSun,LightCount,
+        color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,globalSun,LightCount,
                           s.extra.w==7u||s.extra.w==9u,s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale,opticalSample,
                           i.receiver,i.material,solarNormal,solarFootprint,i.position.xy,i.view,s.extra.y!=2u,i.position.z);
 

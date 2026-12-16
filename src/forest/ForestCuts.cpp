@@ -19,10 +19,10 @@ Cuts BuildCuts(const Catalog& catalog,const Residency& residency){
         auto& sp=result.models[species];sp.first=uint32_t(result.variants.size());
         uint32_t depth=0;bool found=false;
         float lo[3]{1e30f,1e30f,1e30f},hi[3]{-1e30f,-1e30f,-1e30f};
-        for(const auto& geo:catalog.geometry)if(geo.species==species){
+        for(const auto& geo:catalog.geometry)if(geo.species==species&&geo.pad[1]==0){
             found=true;
             for(int d=0;d<3;++d){lo[d]=std::min(lo[d],geo.center[d]-geo.radius);hi[d]=std::max(hi[d],geo.center[d]+geo.radius);}
-            for(uint32_t g=geo.firstGroup;g<geo.firstGroup+geo.groupCount;++g){depth=std::max(depth,catalog.groups[g].depth);sp.groups.push_back(g);}
+            if(geo.pad[1]==0)for(uint32_t g=geo.firstGroup;g<geo.firstGroup+geo.groupCount;++g){depth=std::max(depth,catalog.groups[g].depth);sp.groups.push_back(g);}
         }
         if(!found)Check(false,"BLAS species geometry missing");
         float radius2=0;
@@ -33,7 +33,7 @@ Cuts BuildCuts(const Catalog& catalog,const Residency& residency){
         // Coarse to fine; remove identical cuts.
         for(int level=int(depth)+1;level>=0;--level){
             Variant v;v.species=species;v.level=uint32_t(level);
-            for(const auto& geo:catalog.geometry)if(geo.species==species){
+            for(const auto& geo:catalog.geometry)if(geo.species==species&&geo.pad[1]==0){
                 for(uint32_t g=geo.firstGroup;g<geo.firstGroup+geo.groupCount;++g){
                     const auto& group=catalog.groups[g];
                     if(group.depth<uint32_t(level)&&group.error!=std::numeric_limits<float>::max())continue;
@@ -139,7 +139,7 @@ void MarkBlasRequests(const Cuts& cuts,std::span<uint32_t> requests,std::span<co
         const auto& sp=cuts.models[model];if(!demand[model])continue;
         const uint32_t desired=demand[model]-1;
         Check(desired>=sp.first&&desired<sp.first+sp.count,"forest BLAS GPU demand");
-        for(uint32_t i=sp.first;i<=desired;++i)for(auto g:cuts.variants[i].groups)requests[g]=1;
+        for(uint32_t i=sp.first;i<=desired;++i)for(auto g:cuts.variants[i].groups)requests[g]|=1u;
     }
 }
 std::vector<uint32_t> BuildHitLinks(const Catalog& catalog){
@@ -161,7 +161,8 @@ std::vector<uint32_t> BuildHitLinks(const Catalog& catalog){
     return links;
 }
 HitFeedback ApplyFeedback(const Cuts& cuts,Residency& residency,std::span<const uint32_t> speciesDemand,
-    std::span<const uint32_t> groupDemand,std::span<const uint32_t> hits,std::vector<uint32_t>& hitCut){
+    std::span<const uint32_t> groupDemand,std::span<const uint32_t> hits,std::vector<uint32_t>& hitCut,
+    std::span<const uint32_t> liveInteractiveGroups){
     Check(groupDemand.size()==residency.Table().size()&&hits.size()==groupDemand.size(),"forest GPU feedback range");
     std::vector<uint32_t> requests(groupDemand.begin(),groupDemand.end());
     MarkBlasRequests(cuts,requests,speciesDemand);
@@ -173,63 +174,30 @@ HitFeedback ApplyFeedback(const Cuts& cuts,Residency& residency,std::span<const 
     residency.CompleteDemand(requests);
     feedback.cutChanged=hitCut!=requests;
     hitCut=requests;
+    // Keep precisely the live/pending interactive references alive. Also
+    // prefetch state alternatives for the source groups MG2 has requested,
+    // so a first tire hit need not start admission from an empty palette.
+    Check(liveInteractiveGroups.empty()||liveInteractiveGroups.size()==requests.size(),"interactive residency demand size");
+    for(uint32_t g=0;g<requests.size();++g){
+        const auto source=residency.AuxiliaryOrigin(g);
+        if(source!=Invalid&&hitCut[source])requests[g]=1;
+        if(!liveInteractiveGroups.empty()&&liveInteractiveGroups[g])requests[g]=1;
+    }
+    residency.CompleteDemand(requests);
     residency.Advance(requests);
     return feedback;
 }
 PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,uint32_t maxPartitions){
-    PartitionedPopulation out;out.instances=source.instances;out.groundY=source.groundY;out.fernBakedDensity=source.fernBakedDensity;
-    Check(maxPartitions&& !out.instances.empty()&&out.instances.size()<0x1000000u,"forest PTLAS instance/partition capacity");
-    constexpr uint32_t target=1024;
-    const uint32_t limit=uint32_t(std::sqrt(double(maxPartitions)));
-    const uint32_t side=std::max(1u,std::min(limit,uint32_t(std::ceil(std::sqrt(double(out.instances.size())/target)))));
-    // Partition by real positions. Botanical identity is independent of
-    // GPU array indices and may encode several specimens per spatial cell.
-    // The PTLAS InstanceID is the sorted GPU index, not i.id.
-    float minX=std::numeric_limits<float>::infinity(),minZ=minX;
-    float maxX=-minX,maxZ=-minX;
-    uint32_t previousId=0;
-    for(const auto& i:out.instances){
-        Check(i.id>previousId&&i.species<cuts.models.size(),"forest instance identity/model");
-        Check(std::isfinite(i.x)&&std::isfinite(i.z)&&std::isfinite(i.scale)&&
-              i.scale>0.f&&std::isfinite(i.yaw),"forest instance transform");
-        previousId=i.id;
-        minX=std::min(minX,i.x);maxX=std::max(maxX,i.x);
-        minZ=std::min(minZ,i.z);maxZ=std::max(maxZ,i.z);
-    }
-    const double spanX=std::max(1.0,double(maxX)-double(minX));
-    const double spanZ=std::max(1.0,double(maxZ)-double(minZ));
-    const auto axis=[&](float value,float origin,double span){
-        const double normalized=std::clamp((double(value)-double(origin))/span,0.0,1.0);
-        return std::min(side-1u,uint32_t(normalized*double(side)));
-    };
-    std::vector<uint32_t> counts(size_t(side)*side),remap(counts.size(),Invalid);
-    for(auto& i:out.instances){
-        const uint32_t x=axis(i.x,minX,spanX),z=axis(i.z,minZ,spanZ);
-        i.pad[0]=z*side+x;++counts[i.pad[0]];
-    }
-    for(uint32_t i=0;i<counts.size();++i)if(counts[i]){
-        remap[i]=uint32_t(out.partitions.size());out.largest=std::max(out.largest,counts[i]);
-        Partition p{};for(int d=0;d<3;++d){p.lo[d]=1e30f;p.hi[d]=-1e30f;}out.partitions.push_back(p);
-    }
-    for(auto& i:out.instances)i.pad[0]=remap[i.pad[0]];
-    std::stable_sort(out.instances.begin(),out.instances.end(),[](const Instance& a,const Instance& b){return a.pad[0]<b.pad[0];});
-    for(uint32_t id=0;id<out.instances.size();++id){
-        const auto& i=out.instances[id];auto& p=out.partitions.at(i.pad[0]);
-        if(!p.range[1])p.range[0]=id;++p.range[1];
-        const auto& b=cuts.models[i.species].bounds;
-        const float c=std::cos(i.yaw)*i.scale,s=std::sin(i.yaw)*i.scale;
-        const float cx=(b.lo[0]+b.hi[0])*.5f,cz=(b.lo[2]+b.hi[2])*.5f;
-        const float dx=(b.hi[0]-b.lo[0])*.5f,dz=(b.hi[2]-b.lo[2])*.5f;
-        const float x=i.x+c*cx+s*cz,z=i.z-s*cx+c*cz;
-        const float ex=std::abs(c)*dx+std::abs(s)*dz+.02f,ez=std::abs(s)*dx+std::abs(c)*dz+.02f;
-        const float sy=i.species==14u?std::bit_cast<float>(i.pad[1]):i.scale;
-        Check(std::isfinite(sy)&&sy>0.f,"forest vertical scale");
-        const float low[3]{x-ex,source.groundY+b.lo[1]*sy-.02f,z-ez};
-        const float high[3]{x+ex,source.groundY+b.hi[1]*sy+.02f,z+ez};
-        for(int d=0;d<3;++d){p.lo[d]=std::min(p.lo[d],low[d]);p.hi[d]=std::max(p.hi[d],high[d]);}
-    }
-    for(const auto& p:out.partitions)out.blocks+=(p.range[1]+1023u)/1024u;
-    Check(out.blocks&&uint64_t(out.blocks)*8u<=uint64_t(65535)*65535,"forest indirect dispatch capacity");
+    PartitionedPopulation out;
+    out.fernBakedDensity=source.fernBakedDensity;
+    size_t used=0;
+    for(const auto& [key,page]:source.pages)
+        used+=(page.plants.size()+out.BlockSize-1)/out.BlockSize;
+    Check(used<=maxPartitions,"NVAPI partition count");
+    // NVAPI requires a nonempty input even above an unpopulated surface.
+    out.Grow(std::max<size_t>(used,1));
+    for(const auto& [key,page]:source.pages)out.Add(page,cuts.models);
+    out.changed.clear();
     return out;
 }
 }

@@ -3,6 +3,7 @@
 #include "debris_layout.hlsli"
 #include "projectile_overlay.hlsli"
 #include "phosphor_glyphs.hlsli"
+#include "forest_fog.hlsli"
 struct Out {float4 position:SV_Position;float2 uv:TEXCOORD0;nointerpolation uint view:TEXCOORD1;};
 Out Fullscreen(uint id:SV_VertexID,uint view:SV_ViewID){Out o;o.uv=float2((id<<1)&2,id&2);o.position=float4(o.uv*float2(2,-2)+float2(-1,1),0,1);o.view=view;return o;}
 float3 ACES(float3 x){return saturate((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14));}
@@ -28,7 +29,7 @@ struct SpherePath {
 };
 
 float3 ViewRay(float2 uv,uint view){
-    return normalize(Unproject(uv,.0001f,view)-eye[view].xyz);
+    return normalize(EyeVector(uv,.0001f,view));
 }
 
 // VR-only pause panel: the same physical plane is sampled from both eyes.
@@ -88,7 +89,7 @@ bool TraceSphereRay(float2 uv,float depth,uint view,float4 sphere,float3 ray,out
     path.entry=-b-chord;
     path.exit=-b+chord;
     if(path.exit<=0.f)return false;
-    path.sceneDistance=depth>0.f?length(Unproject(uv,depth,view)-origin):1.e20f;
+    path.sceneDistance=depth>0.f?length(EyeVector(uv,depth,view)):1.e20f;
     return true;
 }
 bool TraceSphere(float2 uv,float depth,uint view,float4 sphere,out SpherePath path){
@@ -369,7 +370,7 @@ float3 ApplyPassageRefraction(float3 color,float2 pixel,float2 uv,uint view,floa
     const float ring=distance-(.08f+.63f*phase);
     const float wave=sin(ring*24.f)*saturate(1.f-abs(ring)*3.7f);
     const float2 direction=offset/max(.08f,distance);
-    const float3 ray=normalize(Unproject(uv,.0001f,view)-eye[view].xyz);
+    const float3 ray=normalize(EyeVector(uv,.0001f,view));
     const float facing=.7f+.3f*abs(dot(ray,pulse.xyz));
     const float2 shift=direction*(.0045f+.008f*wave)*(fade*fade*facing*size.y);
     const float2 warped=clamp(pixel+shift,.5f,size-.5f);
@@ -493,7 +494,8 @@ struct Present {float4 color:SV_Target0;float depth:SV_Depth;};
 // stops the luminous core and atmospheric halo; the nearest surface receives
 // a tiny local tint. No ray queries, additional light clusters or bloom pass.
 // Same ecological density law as the existing fog pass.
-float MicroFogDensity(float3 p,float d){
+bool RadialAtmosphere(){return dot(radialAir.xyz,radialAir.xyz)>.5f;}
+float MicroFogDensity(float3 p,float d,float heightAboveGround=-1.f){
     const bool extended=forestFogExtension.w!=0.f;
     const float fogAltitude=float(forestFogBinding.z)*.01f;
     const float contrast=forestFogStyle.y;
@@ -504,10 +506,10 @@ float MicroFogDensity(float3 p,float d){
             const bool extensionCell=extended&&(forestFogExtension.w<0.f?
                 all(abs(p.xz-forestFogExtension.xy)<=-forestFogExtension.w):
                 length(tileCenter-forestFogExtension.xy)<=forestFogExtension.w);
-            if(extended){
+            if(extended||RadialAtmosphere()){
                 ground=forestFogExtension.z;
                 horizontal=0.f;
-                if(extensionCell){
+                if(extensionCell||RadialAtmosphere()){
                     const float broad=ExtensionFogNoise(p.xz/float2(18.f,12.f),0x41544d31u);
                     const float fine=ExtensionFogNoise(p.xz/float2(5.f,8.f),0x464f4732u);
                     // Flat extension has no authored waterway. Preserve the
@@ -517,7 +519,7 @@ float MicroFogDensity(float3 p,float d){
                     horizontal=lerp(1.f,(.35f+1.45f*retention)*(1.f-.42f*exposure),contrast);
                 }
             }
-            [branch]if(forestFogBinding.x!=0xffffffffu){
+            [branch]if(!RadialAtmosphere()&&forestFogBinding.x!=0xffffffffu){
                 Texture2D<float4> field=ResourceDescriptorHeap[forestFogBinding.x];
                 SamplerState linearClamp=SamplerDescriptorHeap[2];
                 const float2 fieldUv=(p.xz-forestFogBounds.xy)*forestFogBounds.zw;
@@ -543,7 +545,9 @@ float MicroFogDensity(float3 p,float d){
                     horizontal=authored;
                 }
             }
-            const float h=abs(max(0.f,p.y-ground)-fogAltitude);
+            const float height=RadialAtmosphere()?(heightAboveGround>=0.f?heightAboveGround:
+                radialAir.w+dot(p-weatherPlayer.xyz,radialAir.xyz)):p.y-ground;
+            const float h=abs(max(0.f,height)-fogAltitude);
             // Continuous near-ground shoulder, then a long declining tail.
             const float vertical=rcp(1.f+.30f*h*h)*(1.f-smoothstep(9.f,16.f,h));
             // Local optical budget: stable world noise, soft viewer-distance fade.
@@ -660,8 +664,8 @@ float3 AviationBeaconComposite(float3 color,float2 pixel,float2 uv,uint view,flo
         // Test actual scene depth at the emitter and at the current pixel.
         // Allow the passive lens itself (30 cm housing) to be in front.
         const float centerZ=PresentSceneDepth(PresentSourceCoord(PresentSourcePixel(center)),view);
-        if(centerZ>ndc.z&&length(Unproject(centerUV,centerZ,view)-origin)<distance-.35f)continue;
-        if(sceneZ>ndc.z&&length(Unproject(uv,sceneZ,view)-origin)<distance-.35f)continue;
+        if(centerZ>ndc.z&&length(EyeVector(centerUV,centerZ,view))<distance-.35f)continue;
+        if(sceneZ>ndc.z&&length(EyeVector(uv,sceneZ,view))<distance-.35f)continue;
         const float vertical=abs(delta.y)/distance;
         // Horizontal omnidirectional main beam plus reduced vertical spill.
         const float beam=lerp(.12f,1.f,1.f-smoothstep(.035f,.24f,vertical));
@@ -732,12 +736,14 @@ bool ShuttleBeamInterval(float3 origin,float3 ray,float surfaceDistance,float3 l
 }
 float ShuttleBeamSample(float3 origin,float3 ray,float t,float stepLength,float4 lamp,float3 axis,
                         float3 right,float3 up,float2 slope,float apex,float range){
-    const float3 p=origin+ray*t,d=p-lamp.xyz;
+    const float3 d=ray*t-lamp.xyz;
     const float d2=max(.0001f,dot(d,d)),r=sqrt(d2);
     const float profile=ShuttleBeamProfile(ShuttleBeamCoordinates(d,axis,right,up,slope),apex);
     if(profile<=0.f)return 0.f;
     const float fogAltitude=float(forestFogBinding.z)*.01f;
-    const float h=abs(max(0.f,p.y-forestAtmosphere.w)-fogAltitude);
+    const float height=RadialAtmosphere()?radialAir.w+dot(ray*t,radialAir.xyz):
+        (origin.y-forestAtmosphere.w)+ray.y*t;
+    const float h=abs(max(0.f,height)-fogAltitude);
     // Clear-air particulates exist at altitude; ground haze is additional.
     // Coefficients are scene exposure calibration, not an aerosol simulation.
     const float density=.075f*max(0.f,shuttleLampRange.z)+
@@ -750,22 +756,24 @@ float ShuttleBeamSample(float3 origin,float3 ray,float t,float stepLength,float4
     const float transmission=exp(-density*(r+t)*.45f);
     return lamp.w*profile*fade*fade*phase*transmission*density*stepLength/(1.f+.025f*d2);
 }
-float3 ShuttleBeamVolume(float3 origin,float3 ray,float surfaceDistance){
+float3 ShuttleBeamVolume(uint view,float3 ray,float surfaceDistance){
+    const float3 origin=eye[view].xyz;
+    precise float3 relativeHull=(shuttleOrigin.xyz-origin)-eyeLow[view].xyz;
     float scatter=0.f;
     const float visibility=saturate(shuttleLampRange.w);
     const uint count=uint(clamp(ceil(shuttleBeamTuning.z*visibility),1.f,24.f));
     [loop]for(uint k=0u;k<2u;++k){
-        const float4 lamp=shuttleLamp[k],optical=shuttleLampAxis[k];
+        const float4 lamp=float4(relativeHull+shuttleLamp[k].xyz,shuttleLamp[k].w),optical=shuttleLampAxis[k];
         const float range=shuttleLampRange[k];
         if(lamp.w<=0.f||range<=0.f||dot(optical.xyz,optical.xyz)<.5f)continue;
         const float3 axis=normalize(optical.xyz);
         float3 right,up;float2 slope;float apex;
         ShuttleBeamBasis(axis,optical.w<-1.5f,optical.w,right,up,slope,apex);
         float lo,hi;
-        if(!ShuttleBeamInterval(origin,ray,surfaceDistance,lamp.xyz,axis,right,up,slope,apex,range,lo,hi))continue;
+        if(!ShuttleBeamInterval(float3(0,0,0),ray,surfaceDistance,lamp.xyz,axis,right,up,slope,apex,range,lo,hi))continue;
         // Concentrate quadrature near the emitter, on either side of the
         // closest point of the ray. Every step integrates its actual length.
-        const float closest=clamp(dot(lamp.xyz-origin,ray),lo,hi);
+        const float closest=clamp(dot(lamp.xyz,ray),lo,hi);
         const float nearSpan=closest-lo,farSpan=hi-closest;
         uint nearCount=0u;
         if(nearSpan>1.e-5f){
@@ -838,7 +846,7 @@ Present Tonemap(Out i){
     [branch]if(passage.w>=1.f&&passage.w<1.18f)
         color=ApplyPassageRefraction(color,pixel,uv,i.view,passage);
     float depth=z;
-    float distance=(spherePair.x!=0u||fixedWorld)&&z>0.f?length(Unproject(uv,z,i.view)-eye[i.view].xyz):1.e20f;
+    float distance=(spherePair.x!=0u||fixedWorld)&&z>0.f?length(EyeVector(uv,z,i.view)):1.e20f;
     if(stellarSky){
         CompositeSun(i,fieldRay,color,distance,depth);
         CompositeMoon(i,fieldRay,color,distance,depth);
@@ -862,21 +870,29 @@ Present Tonemap(Out i){
     }else if(fixedWorld&&z>0.f&&debrisBindings.y!=0xffffffffu){
         // Terrain deposits survive; no ray intersection with a shell.
         path.ray=fieldRay;path.entry=0.f;path.exit=1.e20f;
-        path.sceneDistance=length(Unproject(uv,z,i.view)-eye[i.view].xyz);
+        path.sceneDistance=length(EyeVector(uv,z,i.view));
         color=ApplyDebrisFloor(color,path,i.view);
     }
     // Ecological height haze, three world-space samples in the existing composite.
-    [branch]if(fixedWorld&&forestAtmosphere.x>0.f&&z>0.f){
+    [branch]if(fixedWorld&&forestAtmosphere.x>0.f&&(z>0.f||RadialAtmosphere())){
         const float units=1.f;
         const float3 origin=eye[i.view].xyz;
-        const float3 end=Unproject(uv,z,i.view);
-        const float3 segment=(end-origin)/units;
-        const float segmentMeters=length(segment);
-        const float3 direction=segment/max(segmentMeters,.00001f);
+        const float3 segment=z>0.f?EyeVector(uv,z,i.view)/units:normalize(fieldRay);
+        const float segmentMeters=z>0.f?length(segment):1.e20f;
+        const float3 direction=normalize(segment);
         const bool extended=forestFogExtension.w!=0.f;
         const float fogAltitude=float(forestFogBinding.z)*.01f;
         float startMeters=0.f,endMeters=min(segmentMeters,110.f);
-        if(extended){
+        if(RadialAtmosphere()){
+            // The native haze fades within 110 m. Over that arc the tangent
+            // approximation differs from the spherical height by under 1 mm.
+            const float slope=dot(direction,radialAir.xyz);
+            const float top=16.f+fogAltitude;
+            if(abs(slope)>1.e-6f){
+                const float a=-radialAir.w/slope,b=(top-radialAir.w)/slope;
+                startMeters=max(0.f,min(a,b));endMeters=min(endMeters,max(a,b));
+            }else if(radialAir.w<0.f||radialAir.w>top)endMeters=0.f;
+        }else if(extended){
             // Sample the actual near-ground height band, even for a distant
             // aerial eye. Integrate the finite visible ray, not the first
             // 110 m of empty air in front of the headset.
@@ -898,11 +914,18 @@ Present Tonemap(Out i){
         [unroll]for(uint j=0u;j<3u;++j){
             const float d=startMeters+rayMeters*(float(j)+.5f)/3.f;
             const float3 p=origin+direction*(d*units);
-            density+=MicroFogDensity(p,d);
+            density+=MicroFogDensity(p,d,max(0.f,radialAir.w+d*dot(direction,radialAir.xyz)));
 
         }
         }
-        const float opacity=min(.58f,1.f-exp(-forestAtmosphere.x*.064f*rayMeters*density/3.f));
+        float opticalDepth=forestAtmosphere.x*.064f*rayMeters*density/3.f;
+        // Retain local ecological detail; the shared spherical core is a
+        // lower bound on the continuous optical depth beyond that detail.
+        if(RadialAtmosphere()&&shuttleWashAxis.w<=0.f)
+            opticalDepth=max(opticalDepth,ForestFogCoreDepth(radialAir,direction,fogAltitude,
+                forestAtmosphere.x,segmentMeters));
+        const float opacity=RadialAtmosphere()?ForestFogOpacity(opticalDepth):
+            min(.58f,1.f-exp(-opticalDepth));
         const float tone=forestFogStyle.x;
         const float grey=lerp(lerp(.018f,.075f,tone),lerp(.13f,.68f,tone),daylight)*SkyAmbient();
         color=lerp(color,grey.xxx,opacity);
@@ -911,7 +934,7 @@ Present Tonemap(Out i){
     [branch]if(fixedWorld&&shuttleLampRange.w>.001f&&shuttleBeamTuning.y>0.f&&
         (shuttleLampRange.z>0.f||forestAtmosphere.x>0.f)&&
         shuttleLamp[0].w+shuttleLamp[1].w>0.f&&dot(fieldRay,fieldRay)>.5f)
-        color+=ShuttleBeamVolume(eye[i.view].xyz,normalize(fieldRay),distance);
+        color+=ShuttleBeamVolume(i.view,normalize(fieldRay),distance);
     [branch]if(fixedWorld&&microInfo.x!=0u)color+=MicroFogScatter(eye[i.view].xyz,fieldRay,distance);
     [branch]if(fixedWorld&&forestFogBinding.w!=0u)
         color=FireflyComposite(color,uv,fieldRay,distance,z>0.f,i.view);
