@@ -1077,7 +1077,8 @@ FernCoverSources BuildFernCoverSources(SceneData& scene){
     return result;
 }
 std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerSpecies,bool /*legacyPalette*/,bool includeBushy){
-    std::vector<OrganicTreeEnvelope> result(size_t(variantsPerSpecies)*3u+(includeBushy?ContinentalExtraRecipes.size():0u));
+    const bool willow=VegetationPark&&includeBushy;
+    std::vector<OrganicTreeEnvelope> result(size_t(variantsPerSpecies)*3u+(includeBushy?ContinentalExtraRecipes.size():0u)+(willow?1u:0u));
     BotanicalBake::Stats stats;
     auto prepare=[&](unsigned s,unsigned v,size_t index){
         const auto recipe=LoadRecipe(s,v,stats);
@@ -1098,6 +1099,7 @@ std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerS
     if(includeBushy)for(size_t i=0;i<ContinentalExtraRecipes.size();++i){
         const auto& recipe=ContinentalExtraRecipes[i];prepare(recipe[0],recipe[1],size_t(variantsPerSpecies)*3u+i);
     }
+    if(willow)prepare(2u,WillowVariant,result.size()-1u);
     return result;
 }
 std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned variantsPerSpecies,bool /*legacyPalette*/,bool includeBushy){

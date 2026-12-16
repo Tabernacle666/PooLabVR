@@ -52,8 +52,9 @@ class TerrBenchPlantProducer {
         return Forest::ContinentalCellInstances(*continental_,c,fruit_);
     }
     unsigned ContinentalSpecies(const Forest::Instance& tree)const{
-        if(tree.species>=trees_.size())Fail("Continental contact model mismatch");
-        return tree.species;
+        const auto model=tree.species==WillowModel?WillowAssembly:tree.species;
+        if(model>=trees_.size())Fail("Continental contact model mismatch");
+        return model;
     }
     float firShare_{},spruceShare_{};
     float minimum_{},maximum_{},density_{1.f};
@@ -183,7 +184,7 @@ public:
         prepared_=true;
     }
     void PrepareContinentalFruit(const SceneData& scene,const std::array<WorldObject,6>& sources){
-        continentalFruitBase_=uint32_t(scene.canopy.assemblies.size())+3u;
+        continentalFruitBase_=ContinentalTreeModels+3u;
         for(unsigned i=0;i<3u;++i){
             fruitSources_[i]=sources[i+3u];
             fruitContact_[i]=ContactSamples(scene,fruitSources_[i]);

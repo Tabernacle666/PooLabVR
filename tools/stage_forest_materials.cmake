@@ -210,3 +210,8 @@ foreach(role color normal rough)
 endforeach()
 stage_map(island_tree_02 leafdiff leaf-color.img)
 stage_map(island_tree_02 leafmask leaf-mask.img)
+
+# URBANISME #244: the botanical park reuses the photographic road palette.
+stage_map(asphalt_01 diff urban-asphalt-color.img)
+stage_map(asphalt_01 normal urban-asphalt-normal.img)
+stage_map(asphalt_01 rough urban-asphalt-rough.img)

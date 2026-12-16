@@ -159,7 +159,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         },[](int,int){return true;},isYoung,[&](WorldPoint root,int orientation,double gap,auto visit){
             return stock.Earlier(root,orientation,gap,visit);
         });
-        std::erase_if(plants,[&](const Instance& i){
+        if(!VegetationPark)std::erase_if(plants,[&](const Instance& i){
             const int cell=int((i.id-base)/TreeSlotsPerCell);
             return !owns(page.x+cell%PageWidth,page.z+cell/PageWidth);
         });
