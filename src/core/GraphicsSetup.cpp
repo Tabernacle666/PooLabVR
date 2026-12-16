@@ -66,12 +66,37 @@ namespace {
         dst.meshlets=m.Without(src.meshlets);dst.remap=remap.Without(src.remap);dst.triangles=tri.Without(src.triangles);
         if(!src.skin.empty())dst.skin=v.Without(src.skin);
         dst.ranges=src.ranges;dst.deformations=src.deformations;dst.motions=src.motions;dst.morphs=src.morphs;
-        for(auto& value:dst.indices)value=v.Index(value);
-        for(auto& value:dst.remap)value=v.Index(value);
-        for(auto& item:dst.meshlets){
-            if(remap.Overlaps(item.vertexOffset,item.vertexCount)||tri.Overlaps(item.triangleOffset,item.triangleCount))
+        // Runtime surface pages reserve zero-filled index/remap/meshlet storage.
+        // Those zeros are not vertex references until CreateRuntimeMesh publishes
+        // the page. In a tree-only scene the removed vertex interval can start
+        // at zero, so blindly remapping the whole backing buffer rejects it.
+        // Rewrite only live ranges, reading original source addresses so shared
+        // native ranges cannot accidentally be rebased twice.
+        for(uint32_t id=0;id<src.ranges.size();++id){
+            if(isExcluded(id))continue;
+            const auto& range=src.ranges[id];
+            if(!range.indexCount)continue;
+            if(i.Overlaps(range.firstIndex,range.indexCount)||
+               uint64_t(range.firstIndex)+range.indexCount>src.indices.size())
+                Fail("Willow native index range overlap");
+            const auto start=i.Offset(range.firstIndex);
+            for(uint32_t j=0;j<range.indexCount;++j)
+                dst.indices.at(start+j)=v.Index(src.indices[range.firstIndex+j]);
+        }
+        for(size_t id=0;id<src.meshlets.size();++id){
+            if(id>=m.first&&id<m.end)continue;
+            const auto& item=src.meshlets[id];
+            // Unpublished runtime meshlet: no valid offsets or references.
+            if(!item.vertexCount&&!item.triangleCount)continue;
+            if(remap.Overlaps(item.vertexOffset,item.vertexCount)||tri.Overlaps(item.triangleOffset,item.triangleCount)||
+               uint64_t(item.vertexOffset)+item.vertexCount>src.remap.size()||
+               uint64_t(item.triangleOffset)+item.triangleCount>src.triangles.size())
                 Fail("Willow native meshlet overlap");
-            item.vertexOffset=remap.Offset(item.vertexOffset);item.triangleOffset=tri.Offset(item.triangleOffset);
+            auto& out=dst.meshlets.at(m.Offset(uint32_t(id)));
+            out.vertexOffset=remap.Offset(item.vertexOffset);
+            out.triangleOffset=tri.Offset(item.triangleOffset);
+            for(uint32_t j=0;j<item.vertexCount;++j)
+                dst.remap.at(out.vertexOffset+j)=v.Index(src.remap[item.vertexOffset+j]);
         }
         for(uint32_t id=0;id<dst.ranges.size();++id){
             auto& item=dst.ranges[id];
