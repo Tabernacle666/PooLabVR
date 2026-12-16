@@ -1742,6 +1742,33 @@
       "basis": "source_metadata_and_authored_finish",
       "variation": "fixed_unless_declared_in_future_state_contract",
       "binary_verification": "primitive_bindings_checked"
+    },
+    "droit_patine.gltf": {
+      "slots": {
+        "beton_bordure_talochée": "masonry.concrete_dry",
+        "beton_patine": "masonry.concrete_dry"
+      },
+      "basis": "authored_gltf_slot_names_and_finishes",
+      "variation": "fixed_unless_declared_in_future_state_contract",
+      "binary_verification": "primitive_bindings_checked"
+    },
+    "coin_exterieur_patine.gltf": {
+      "slots": {
+        "beton_bordure_talochée": "masonry.concrete_dry",
+        "beton_patine": "masonry.concrete_dry"
+      },
+      "basis": "authored_gltf_slot_names_and_finishes",
+      "variation": "fixed_unless_declared_in_future_state_contract",
+      "binary_verification": "primitive_bindings_checked"
+    },
+    "coin_interieur_patine.gltf": {
+      "slots": {
+        "beton_bordure_talochée": "masonry.concrete_dry",
+        "beton_patine": "masonry.concrete_dry"
+      },
+      "basis": "authored_gltf_slot_names_and_finishes",
+      "variation": "fixed_unless_declared_in_future_state_contract",
+      "binary_verification": "primitive_bindings_checked"
     }
   },
   "unavailable": [
