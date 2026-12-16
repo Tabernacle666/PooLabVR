@@ -28,3 +28,6 @@ La perception d'un PNJ n'est pas une simulation de toutes les mutations du monde
 
 ## 2026-12-15 — Réception installateur Windows
 Le premier lancement créateur a atteint le téléchargement llama.cpp, puis échoué sur le paramètre `DestinationPath`. Extraction remplacée par `System.IO.Compression.ZipFile.ExtractToDirectory` à deux arguments (.NET Framework), dans un dossier temporaire avant publication. L'archive déjà téléchargée est réutilisée si elle existe. La réception Windows du correctif reste à effectuer; aucune modification du moteur.
+
+## 2026-12-15 — Réception Python
+Le deuxième lancement a dépassé l'extraction et lancé les téléchargements des modèles, puis le wrapper PowerShell a signalé seulement `Traceback (most recent call last):`. Cause probable : le test `import sounddevice` sur un venv neuf produit un stderr Python attendu, que Windows PowerShell peut convertir en erreur terminante. Le probe est désormais un processus séparé évalué par son exit code; les phases venv/pip/import sont nommées et leur stdout/stderr conservés. Réception réelle encore requise; pas de preuve que le traceback était uniquement ce probe. Les scripts tools/social et la documentation SOCIAL n'entrent pas dans l'exécutable natif : leur changement seul ne requiert pas de recompiler.

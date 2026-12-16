@@ -45,15 +45,35 @@ Install-Release 'ggml-org/llama.cpp' 'bin-win-cpu-x64\.zip$' 'llama' 'llama-serv
 Install-Release 'ggml-org/whisper.cpp' '^whisper-bin-(win-)?x64\.zip$' 'whisper' 'whisper-cli.exe'
 Get-LocalDownload 'https://huggingface.co/ggml-org/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf' (Join-Path $Root 'Qwen3-1.7B-Q4_K_M.gguf')
 Get-LocalDownload 'https://huggingface.co/ggerganov/whisper.cpp/resolve/fb5ed9369c26eaf08392504d8446da431e0fffb9/ggml-base.bin' (Join-Path $Root 'ggml-base.bin')
+# Run native Python probes by exit code; a missing module is expected on a
+# fresh installation and its stderr must not become a terminating PS error.
+function Invoke-SocialPython([string]$Program,[string[]]$Arguments,[string]$Phase,[switch]$Probe) {
+    $stderr=Join-Path $Root "$Phase.stderr.log"
+    $stdout=Join-Path $Root "$Phase.stdout.log"
+    $proc=Start-Process -FilePath $Program -ArgumentList $Arguments -NoNewWindow -Wait -PassThru -RedirectStandardError $stderr -RedirectStandardOutput $stdout
+    if (!$Probe -and $proc.ExitCode -ne 0) {
+        if (Test-Path -LiteralPath $stdout) {Get-Content -LiteralPath $stdout -Tail 30 | ForEach-Object {Write-Host $_}}
+        if (Test-Path -LiteralPath $stderr) {Get-Content -LiteralPath $stderr -Tail 30 | ForEach-Object {Write-Host $_}}
+        throw "SOCIAL Python : $Phase (exit $($proc.ExitCode)), journal : $stderr"
+    }
+    return $proc.ExitCode
+}
 $venv=Join-Path $Root 'venv'
 $python=Join-Path $venv 'Scripts\python.exe'
-if (!(Test-Path $python)) {
-    if (Get-Command py.exe -ErrorAction SilentlyContinue) {& py.exe -3 -m venv $venv}
-    else {& python.exe -m venv $venv}
-    if ($LASTEXITCODE -ne 0) {throw 'Python venv indisponible'}
+if (!(Test-Path -LiteralPath $python)) {
+    Write-Host 'SOCIAL : creation environnement Python'
+    $quotedVenv='"'+$venv+'"'
+    if (Get-Command py.exe -ErrorAction SilentlyContinue) {
+        $null=Invoke-SocialPython 'py.exe' @('-3','-m','venv',$quotedVenv) 'venv'
+    } else {
+        $null=Invoke-SocialPython 'python.exe' @('-m','venv',$quotedVenv) 'venv'
+    }
 }
-& $python -c 'import sounddevice' 2>$null
-if ($LASTEXITCODE -ne 0) {
-    & $python -m pip install --disable-pip-version-check 'sounddevice==0.5.3'
-    if ($LASTEXITCODE -ne 0) {throw 'Installation PortAudio/sounddevice impossible'}
+Write-Host 'SOCIAL : verification PortAudio'
+$probe=Invoke-SocialPython $python @('-c','"import sounddevice"') 'audio-probe' -Probe
+if ($probe -ne 0) {
+    Write-Host 'SOCIAL : installation PortAudio/sounddevice'
+    $null=Invoke-SocialPython $python @('-m','pip','install','--disable-pip-version-check','sounddevice==0.5.3') 'audio-install'
+    $null=Invoke-SocialPython $python @('-c','"import sounddevice"') 'audio-verify'
 }
+Write-Host 'SOCIAL : dependances locales pretes'
