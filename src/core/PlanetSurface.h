@@ -282,14 +282,16 @@ struct SurfaceWalk {
         return std::min(depth,std::max(0.,eyeHeight-.20));
     }
     WorldPoint Move(const PlanetSurface& surface,WorldPoint proposed,double dt,double eyeHeight,
-                    PlanetSurface::CoastField coast=nullptr,DepthField depth=nullptr){
+                    PlanetSurface::CoastField coast=nullptr,DepthField depth=nullptr,
+                    std::optional<WorldPoint> localFloor={}){
         const auto& body=surface.body;
         const auto u=body.Up(proposed);
         fallSpeed=std::min(12.,fallSpeed+9.81*std::clamp(dt,0.,.08));
         const double fall=fallSpeed*std::clamp(dt,0.,.08);
         float shore{};
-        if(auto point=surface.RadialContact(proposed,coast,&shore)){
-            if(depth)eyeHeight-=Immersion(depth(shore),eyeHeight);
+        const auto point=localFloor?localFloor:surface.RadialContact(proposed,coast,&shore);
+        if(point){
+            if(depth&&!localFloor)eyeHeight-=Immersion(depth(shore),eyeHeight);
             const double gap=(proposed-body.center).Length()-(*point-body.center).Length()-eyeHeight;
             if(gap>=-.23&&gap<=std::max(fall,grounded?.19:.012)){
                 grounded=true;fallSpeed=0;

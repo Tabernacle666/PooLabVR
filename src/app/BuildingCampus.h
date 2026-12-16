@@ -588,6 +588,28 @@ public:
         const auto& territory=Territory();
         return territory.Ready()&&(receptionGround_||p.y<territory.Body().center.y||!territory.Contains(p.x,p.z));
     }
+    // Intersect the same published local matter height field as vehicle
+    // contacts, along the planet's radial gravity ray. The rest of the
+    // planet still uses the native analytic/triangulated surface.
+    std::optional<WorldPoint> LocalMatterFloor(WorldPoint p)const{
+        const auto* mud=MudExperiment();
+        if(!mud)return {};
+        const auto& body=Territory().Body();
+        const auto u=body.Up(p);
+        if(u.y<=0.)return {};
+        const auto datum=mud->Bounds().origin.y;
+        auto q=body.center+u*((double(datum)-body.center.y)/u.y);
+        const auto local=[](WorldPoint v){return XMFLOAT3{float(v.x),float(v.y),float(v.z)};};
+        if(!mud->Intersects(local(q),0.f))return {};
+        // The first query is the tangent datum, the second the actual
+        // published surface. Repeat once for the radial XZ displacement.
+        for(int i=0;i<2;++i){
+            const double y=mud->Height(local(q));
+            q=body.center+u*((y-body.center.y)/u.y);
+        }
+        if(!mud->Intersects(local(q),0.f))return {};
+        return q;
+    }
     XMFLOAT3 WalkUp(WorldPoint head)const{
         if(!OnOuterSurface(head))return {0,1,0};
         const auto up=Territory().Body().Up(head);
@@ -614,7 +636,7 @@ public:
         const PlanetSurface surface{Territory().Body(),TerritorialCatalog::Side*.5};
         if(!gravity)surfaceWalk_={};
         const auto corrected=gravity?surfaceWalk_.Move(surface,proposed,elapsed,PedestrianEyeHeight,
-            OceanGeography::Coast,OceanGeography::Depth):proposed;
+            OceanGeography::Coast,OceanGeography::Depth,LocalMatterFloor(proposed)):proposed;
         outerReference_=corrected;
         vrBodyReference_=toFloat(corrected);
         walking_=nullptr;
@@ -625,9 +647,10 @@ public:
         if(OnOuterSurface(p)){
             const auto& body=Territory().Body();
             float shore{};
-            const auto floor=PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p,OceanGeography::Coast,&shore);
+            const auto localFloor=LocalMatterFloor(p);
+            const auto floor=localFloor?localFloor:PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p,OceanGeography::Coast,&shore);
             if(!floor)return {};
-            const auto immersion=SurfaceWalk::Immersion(OceanGeography::Depth(shore),PedestrianEyeHeight);
+            const auto immersion=localFloor?0.:SurfaceWalk::Immersion(OceanGeography::Depth(shore),PedestrianEyeHeight);
             const auto eye=*floor+body.Up(p)*(PedestrianEyeHeight-immersion);
             outerReference_=eye;surfaceWalk_={0.,true};walking_=nullptr;
             vrBodyReference_=XMFLOAT3{float(eye.x),float(eye.y),float(eye.z)};

@@ -6,8 +6,10 @@
 #include <future>
 #include <map>
 #include <set>
+#include <cstdio>
 
 namespace OASIS {
+void DiagnosticLine(const char*) noexcept;
 class SurfaceSupply {
     using Clock=std::chrono::steady_clock;
     struct Batch {
@@ -26,14 +28,39 @@ class SurfaceSupply {
     PlanetSurface surface_;
     std::optional<BuildingFootprint> localMatter_;
     std::optional<uint32_t> inFlight_;
-    bool submittedThisFrame_{};
+    // One shared-buffer submission in flight; group independent ranges under
+    // the existing runtime mesh batch fence. Grow the work allowance only
+    // when the preceding saturated batch completed at display cadence.
+    bool batchOpen_{},batchRecording_{},batchLimited_{};
+    size_t triangleBudget_{},batchTriangles_{},batchMeshes_{};
+    Clock::time_point lastAdvance_{},reportStart_{};
+    uint64_t reportBatches_{},reportMeshes_{},reportTriangles_{},reportWaiting_{};
+    size_t reportPeakMeshes_{};
     std::optional<uint32_t> Upload(Graphics& graphics,std::span<const Vertex> vertices){
-        // One outstanding shared-buffer write: wait by returning to XR,
-        // never by submitting a whole wave of cross-queue dependencies.
-        if(FirstPlanetReception&&(inFlight_||submittedThisFrame_))return {};
+        const size_t triangles=vertices.size()/3u;
+        if(batchOpen_&&batchMeshes_&&batchTriangles_+triangles>triangleBudget_){
+            batchLimited_=true;return {};
+        }
+        if(batchOpen_&&!batchRecording_){graphics.BeginRuntimeMeshBatch();batchRecording_=true;}
         auto mesh=graphics.CreateRuntimeMesh(vertices);
-        if(mesh&&FirstPlanetReception){inFlight_=mesh;submittedThisFrame_=true;}
+        if(mesh&&(FirstPlanetReception||batchOpen_)){
+            inFlight_=mesh; // all ranges in a batch receive this same fence
+            if(batchOpen_){batchTriangles_+=triangles;++batchMeshes_;}
+        }
         return mesh;
+    }
+    void ReportSupply(Clock::time_point now){
+        if(reportStart_==Clock::time_point{})reportStart_=now;
+        if(std::chrono::duration<double>(now-reportStart_).count()<1.)return;
+        if(reportBatches_||reportWaiting_){
+            char line[320];std::snprintf(line,sizeof(line),
+                "surface_supply batches=%llu meshes=%llu triangles=%llu peak_meshes=%zu wait_frames=%llu budget_tri=%zu\r\n",
+                (unsigned long long)reportBatches_,(unsigned long long)reportMeshes_,
+                (unsigned long long)reportTriangles_,reportPeakMeshes_,
+                (unsigned long long)reportWaiting_,triangleBudget_);
+            DiagnosticLine(line);
+        }
+        reportStart_=now;reportBatches_=reportMeshes_=reportTriangles_=reportWaiting_=0;reportPeakMeshes_=0;
     }
     uint32_t material_{},capacity_{};
     std::map<GpuTileKey,std::vector<Page>> pages_;
@@ -200,6 +227,7 @@ public:
         if(it==scene.materialNames.end()||scene.runtimeMeshPages.empty())Fail("Missing native surface resources");
         material_=uint32_t(it-scene.materialNames.begin());
         capacity_=scene.runtimeMeshPages.front().triangleCapacity;
+        triangleBudget_=capacity_;
     }
     // Bootstrap only the page containing the initial eye's surface point,
     // using the very same resident page and retirement path as later movement.
@@ -209,7 +237,6 @@ public:
         for(const auto key:surface_.Request(viewer,0.)){
             auto batch=Build(surface_,key,localMatter_);
             do{
-                submittedThisFrame_=false;
                 if(!UploadPart(graphics,batch))Fail("Initial native surface upload");
                 if(inFlight_){
                     graphics.WaitBootstrapFrame();
@@ -219,12 +246,23 @@ public:
                 PublishReady(graphics,world);
             }while(!batch.vertices.empty());
         }
-        submittedThisFrame_=false;
     }
-    void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection){
+    void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection,double displaySeconds){
         using namespace std::chrono;
-        submittedThisFrame_=false;
-        if(inFlight_){if(!graphics.RuntimeMeshReady(*inFlight_))return;inFlight_.reset();}
+        const auto now=Clock::now();
+        const double interval=lastAdvance_==Clock::time_point{}?displaySeconds:duration<double>(now-lastAdvance_).count();
+        lastAdvance_=now;
+        ReportSupply(now);
+        if(inFlight_){
+            const bool ready=graphics.RuntimeMeshReady(*inFlight_);
+            const bool late=displaySeconds>0.&&interval>displaySeconds*1.05;
+            if(!ready||late)triangleBudget_=std::max(size_t(capacity_),triangleBudget_/2u);
+            else if(batchLimited_&&displaySeconds>0.&&interval>0.)
+                triangleBudget_+=size_t(capacity_);
+            if(!ready){++reportWaiting_;return;}
+            inFlight_.reset();
+        }
+        batchLimited_=false;batchTriangles_=batchMeshes_=0;
         const auto dt=time-previousTime_;
         const auto displacement=viewer-previous_;
         const auto predicted=previousTime_>0.&&dt>0.?viewer+displacement*(latency_/dt):viewer;
@@ -247,14 +285,23 @@ public:
         }
         if(pending_.valid()&&pending_.wait_for(seconds(0))==std::future_status::ready)
             ready_=pending_.get();
+        // Retired ranges are collected before opening the shared command list.
+        // Publish completed work before recording new writes.
+        PublishReady(graphics,world);
+        batchOpen_=true;batchRecording_=false;
         while(!ready_.empty()){
             auto& batch=ready_.back();
             if(!demand_.contains(batch.key)){ready_.pop_back();continue;}
             if(!UploadPart(graphics,batch))break; // still in use by a previous submission
             if(batch.vertices.empty())ready_.pop_back();
         }
-        PublishReady(graphics,world);
         Extend(graphics,world,viewer,projection);
+        if(batchRecording_)graphics.EndRuntimeMeshBatch();
+        batchOpen_=batchRecording_=false;
+        if(batchMeshes_){
+            ++reportBatches_;reportMeshes_+=batchMeshes_;reportTriangles_+=batchTriangles_;
+            reportPeakMeshes_=std::max(reportPeakMeshes_,batchMeshes_);
+        }
         if(pending_.valid()||!ready_.empty())return;
         std::vector<GpuTileKey> missing;
         for(auto key:demand_)if(!pages_.contains(key))missing.push_back(key);

@@ -3216,7 +3216,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     double(xr.Height())/std::max(.01,std::tan(double(fov.angleUp))-std::tan(double(fov.angleDown)))});
             }
             const auto viewer=WorldPoint{p.x,p.y,p.z}+frame.input.headResidual;
-            surfaceSupply->Advance(graphics,world,viewer,frame.input.time,projection);
+            surfaceSupply->Advance(graphics,world,viewer,frame.input.time,projection,double(frame.displayPeriod)*1.e-9);
         }
         if(receptionContent&&!exitInitiated){
             const auto p=frame.input.head.p;
