@@ -14,7 +14,7 @@ enum class ReceptionComposition {Full,Empty,Ground,Grass,Trees,Lightpole,Offices
 inline ReceptionComposition PlanetComposition=ReceptionComposition::Full;
 inline bool PlanetShortBenchmark=false;
 inline bool ReceptionHasSurface(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Ground||PlanetComposition==ReceptionComposition::SoilLab;}
-inline bool ReceptionHasGrass(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Grass;}
+inline bool ReceptionHasGrass(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Grass||PlanetComposition==ReceptionComposition::SoilLab;}
 inline bool ReceptionHasTrees(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Trees||PlanetComposition==ReceptionComposition::SoilLab;}
 inline bool ReceptionHasPlants(){return ReceptionHasGrass()||ReceptionHasTrees();}
 inline bool ReceptionHasLamps(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Lightpole;}

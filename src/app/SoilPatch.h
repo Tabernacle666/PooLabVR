@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <limits>
 #include <set>
 #include <utility>
@@ -84,6 +85,43 @@ inline constexpr bool ReceptionForgiving(unsigned band){
 }
 inline constexpr double ReceptionDepthM=2.;
 enum class Bed : unsigned char { Fatal, Forgiving, Dry, Sand, Gravel, Asphalt, Pool };
+enum class FieldMaterial : uint8_t { Grass, SnowGrass, Mud, Asphalt, Sand, Gravel, Dry, Marsh, Water, Moss };
+inline bool FieldWet(FieldMaterial m){return m==FieldMaterial::Marsh||m==FieldMaterial::Water;}
+inline bool FieldGrass(FieldMaterial m){return m==FieldMaterial::Grass||m==FieldMaterial::SnowGrass||m==FieldMaterial::Marsh;}
+inline unsigned FieldKind(FieldMaterial m){
+    constexpr unsigned kinds[]{1,8,4,9,5,6,7,1,0,2};return kinds[unsigned(m)];
+}
+inline double FieldNoise(double x,double z,double scale,uint64_t salt){
+    x/=scale;z/=scale;
+    const auto ix=int64_t(std::floor(x)),iz=int64_t(std::floor(z));
+    const auto hash=[&](int64_t a,int64_t b){
+        uint64_t h=uint64_t(a)*0x9e3779b97f4a7c15ull^uint64_t(b)*0xbf58476d1ce4e5b9ull^salt;
+        h=(h^(h>>30))*0xbf58476d1ce4e5b9ull;h=(h^(h>>27))*0x94d049bb133111ebull;
+        return double((h^(h>>31))>>11)*0x1p-53;
+    };
+    const auto fade=[](double t){return t*t*t*(t*(6.*t-15.)+10.);};
+    const double u=fade(x-ix),v=fade(z-iz);
+    return std::lerp(std::lerp(hash(ix,iz),hash(ix+1,iz),u),
+                     std::lerp(hash(ix,iz+1),hash(ix+1,iz+1),u),v);
+}
+inline FieldMaterial FieldRecipe(double x,double z){
+    const auto noise=[&](uint64_t salt){return .56*FieldNoise(x,z,140.,salt)+
+        .29*FieldNoise(x,z,43.,salt+1)+.15*FieldNoise(x,z,11.,salt+2);};
+    const double wet=noise(666),mineral=noise(1994),cold=noise(1982),urban=noise(1990);
+    // A small clear mud reception around the existing parking position.
+    const double d=std::hypot(x-500.,z-500.);
+    if(d<92.+14.*(noise(7)-.5))return FieldMaterial::Mud;
+    if(wet>.69)return FieldMaterial::Water;
+    if(wet>.60)return FieldMaterial::Marsh;
+    if(urban>.67)return FieldMaterial::Asphalt;
+    if(mineral>.65)return FieldMaterial::Sand;
+    if(mineral>.58)return FieldMaterial::Gravel;
+    if(cold>.62)return FieldMaterial::SnowGrass;
+    if(wet>.51)return FieldMaterial::Mud;
+    if(wet>.47&&mineral<.43)return FieldMaterial::Moss;
+    if(mineral>.53)return FieldMaterial::Dry;
+    return FieldMaterial::Grass;
+}
 struct ReceptionSection { SoilCover cover; Bed bed; double snowM; const char* name; const char* detail; const char* depth; };
 inline constexpr std::array<ReceptionSection,16> ExpandedReception{{
     {SoilCover::Grass,Bed::Forgiving,0.,"PELOUSE","BOUE AMUSANTE","3,5 CM / 2 M"},
@@ -137,6 +175,9 @@ class SoilPatch {
     std::int64_t width_,height_;
     double initialDepthM_,timeS_{},cohesionScale_{1.};
     bool reception_{},expanded_{},forgivingField_{},longX_{},reverse_{};
+    std::shared_ptr<const std::vector<FieldMaterial>> fieldMap_;
+    int64_t fieldWidth_{},fieldHeight_{};
+    static constexpr double FieldTileM=2.;
     // Optional reception-domain boundary. General material patches remain
     // unbounded; the current CAPACITES site is an open, absorbing boundary.
     std::int64_t transportHalo_{-1};
@@ -154,11 +195,34 @@ class SoilPatch {
         const auto i=std::clamp(int(AxisM(k)/10.),0,int(ExpandedReception.size())-1);
         return &ExpandedReception[size_t(i)];
     }
+    SoilColumn FieldInitial(SoilCellKey k)const{
+        SoilColumn c{};if(!InCore(k))return c;
+        const auto m=FieldAt(k);
+        c.layered=true;
+        switch(m){
+        case FieldMaterial::Mud:c.thicknessM=.01;c.history=BedHistory(Bed::Forgiving);c.layered=false;break;
+        case FieldMaterial::Asphalt:break;
+        case FieldMaterial::Sand:c.thicknessM=.30;c.history=BedHistory(Bed::Sand);break;
+        case FieldMaterial::Gravel:c.thicknessM=.20;c.history=BedHistory(Bed::Gravel);break;
+        case FieldMaterial::Dry:c.thicknessM=.15;c.history=BedHistory(Bed::Dry);break;
+        case FieldMaterial::Water:c.thicknessM=.18;c.history=BedHistory(Bed::Forgiving);break;
+        default:
+            c.history=BedHistory(m==FieldMaterial::Marsh||m==FieldMaterial::Moss?Bed::Forgiving:Bed::Dry);
+            c.cover=m==FieldMaterial::Moss?SoilCover::Moss:SoilCover::Grass;
+            c.coverM=RootRecipe(c.cover).depthM;c.rooted=true;
+            c.thicknessM=.15+c.coverM;
+            if(m==FieldMaterial::SnowGrass){c.looseM=c.overburdenM=.25;c.looseHistory.snowFraction=1.;c.thicknessM+=.25;}
+            break;
+        }
+        return c;
+    }
     double InitialDepth(SoilCellKey k) const {
+        if(fieldMap_)return FieldInitial(k).thicknessM;
         if(const auto* s=Section(k))return BedDepth(s->bed)+RootRecipe(s->cover).depthM+s->snowM;
         return InCore(k)?initialDepthM_:0.;
     }
     double InitialElevation(SoilCellKey k)const{
+        if(fieldMap_)return FieldHeight((double(k.x)+.5)*cellM_,(double(k.y)+.5)*cellM_);
         const auto* s=Section(k);if(!s)return 0.;
         if(s->bed!=Bed::Pool)return s->snowM;
         const double u=AxisM(k)-90.;
@@ -166,6 +230,7 @@ class SoilPatch {
         return -.25*std::clamp(std::min({u,10.-u,2.*v,2.*(10.-v)}),0.,1.);
     }
     SoilColumn Initial(SoilCellKey k)const{
+        if(fieldMap_)return FieldInitial(k);
         SoilColumn c{InitialDepth(k),{}};
         if(const auto* s=Section(k)){
             c.layered=true;c.history=BedHistory(s->bed);c.cover=s->cover;
@@ -230,7 +295,7 @@ class SoilPatch {
         DrainSoilHistory(c.history,timeS_);DrainSoilHistory(c.looseHistory,timeS_);return c;
     }
     unsigned SurfaceKindOf(SoilCellKey key,const SoilColumn& c)const{
-        if(c.thicknessM<=0.)return IsPool(key)||IsAsphalt(key)?9u:3u;
+        if(c.thicknessM<=0.)return (fieldMap_?IsAsphalt(key):(IsPool(key)||IsAsphalt(key)))?9u:3u;
         const auto& h=ActiveHistory(c);
         if(h.snowFraction>=.5)return 8u;
         if(RootSupports(c)&&c.cover!=SoilCover::Bare)return unsigned(c.cover);
@@ -263,10 +328,51 @@ public:
     void ConfigureReceptionCover(bool longX,bool reverse=false){reception_=true;longX_=longX;reverse_=reverse;}
     void ConfigureExpandedReception(bool longX,bool reverse=false){expanded_=true;longX_=longX;reverse_=reverse;}
     void ConfigureForgivingField(){forgivingField_=true;}
+    void ConfigureMosaicField(){
+        forgivingField_=true;
+        fieldWidth_=int64_t(std::ceil(width_*cellM_/FieldTileM));
+        fieldHeight_=int64_t(std::ceil(height_*cellM_/FieldTileM));
+        auto map=std::make_shared<std::vector<FieldMaterial>>();
+        map->reserve(size_t(fieldWidth_*fieldHeight_));
+        for(int64_t z=0;z<fieldHeight_;++z)for(int64_t x=0;x<fieldWidth_;++x)
+            map->push_back(FieldRecipe((x+.5)*FieldTileM,(z+.5)*FieldTileM));
+        fieldMap_=std::move(map);
+    }
+    bool MosaicField()const noexcept{return bool(fieldMap_);}
+    FieldMaterial FieldTile(int64_t x,int64_t z)const noexcept{
+        if(!fieldMap_||x<0||z<0||x>=fieldWidth_||z>=fieldHeight_)return FieldMaterial::Dry;
+        return (*fieldMap_)[size_t(z*fieldWidth_+x)];
+    }
+    FieldMaterial FieldAt(SoilCellKey k)const noexcept{
+        return FieldTile(int64_t(std::floor((k.x+.5)*cellM_/FieldTileM)),
+                         int64_t(std::floor((k.y+.5)*cellM_/FieldTileM)));
+    }
+    double FieldCorner(int64_t x,int64_t z)const noexcept{
+        // The shore is shared by dry and wet neighbours; no vertical crack.
+        return FieldWet(FieldTile(x-1,z-1))&&FieldWet(FieldTile(x,z-1))&&
+               FieldWet(FieldTile(x-1,z))&&FieldWet(FieldTile(x,z))?-.18:0.;
+    }
+    unsigned FieldMask(int64_t x,int64_t z)const noexcept{
+        return unsigned(FieldCorner(x,z)<0.)|unsigned(FieldCorner(x,z+1)<0.)*2u|
+            unsigned(FieldCorner(x+1,z+1)<0.)*4u|unsigned(FieldCorner(x+1,z)<0.)*8u;
+    }
+    double FieldHeight(double x,double z)const noexcept{
+        if(!fieldMap_)return 0.;
+        x/=FieldTileM;z/=FieldTileM;
+        const auto ix=int64_t(std::floor(x)),iz=int64_t(std::floor(z));
+        const double u=x-ix,v=z-iz,a=FieldCorner(ix,iz),d=FieldCorner(ix+1,iz+1);
+        if(u<=v)return (1.-v)*a+(v-u)*FieldCorner(ix,iz+1)+u*d;
+        return (1.-u)*a+(u-v)*FieldCorner(ix+1,iz)+v*d;
+    }
+    double SurfaceRelief(SoilCellKey k)const{
+        const auto it=edited_.find(k);
+        return it==edited_.end()?0.:it->second.thicknessM-it->second.coverCompressionM-InitialDepth(k);
+    }
+    double BaseVertexHeight(SoilCellKey k)const noexcept{return FieldHeight(k.x*cellM_,k.y*cellM_);}
     // This reception has a rigid, slippery basal layer. It is not a change
     // to ordinary asphalt, gravel, or the existing deep-mud recipe.
     static constexpr double IceBaseFriction=.10;
-    bool SlipperyBase(SoilCellKey k)const noexcept{return forgivingField_&&InCore(k);}
+    bool SlipperyBase(SoilCellKey k)const noexcept{return forgivingField_&&InCore(k)&&(!fieldMap_||FieldAt(k)==FieldMaterial::Mud);}
     double BasalGripLimit(SoilCellKey k,double depthM,double treadDepthM)const noexcept{
         if(!SlipperyBase(k)||treadDepthM<=0.||depthM>=treadDepthM)
             return std::numeric_limits<double>::infinity();
@@ -276,10 +382,11 @@ public:
         return IceBaseFriction+.48*cover*cover;
     }
     double WaterDepth(SoilCellKey k)const{
+        if(fieldMap_)return FieldWet(FieldAt(k))?std::max(0.,-SurfaceDelta(k)):0.;
         const auto* s=Section(k);return s&&s->bed==Bed::Pool?std::max(0.,-SurfaceDelta(k)):0.;
     }
-    bool IsPool(SoilCellKey k)const{const auto* s=Section(k);return s&&s->bed==Bed::Pool;}
-    bool IsAsphalt(SoilCellKey k)const{const auto* s=Section(k);return s&&s->bed==Bed::Asphalt;}
+    bool IsPool(SoilCellKey k)const{if(fieldMap_)return FieldWet(FieldAt(k));const auto* s=Section(k);return s&&s->bed==Bed::Pool;}
+    bool IsAsphalt(SoilCellKey k)const{if(fieldMap_)return FieldAt(k)==FieldMaterial::Asphalt;const auto* s=Section(k);return s&&s->bed==Bed::Asphalt;}
     bool FlatReceptionBase(SoilCellKey k)const{return (expanded_||forgivingField_)&&InMatterDomain(k);}
     bool LocalReception()const noexcept{return expanded_||forgivingField_;}
     bool MatterBoundary(SoilCellKey k)const noexcept{return !InMatterDomain(k);}
@@ -310,7 +417,7 @@ public:
         const auto column=Read(key);
         if(!PackedGravel(column))return 0.;
         const auto* recipe=Section(key);
-        if(!recipe||recipe->bed!=Bed::Gravel)return 0.;
+        if(fieldMap_?FieldAt(key)!=FieldMaterial::Gravel:(!recipe||recipe->bed!=Bed::Gravel))return 0.;
         const double lost=std::max(0.,BedDepth(Bed::Gravel)-column.thicknessM);
         return std::max(0.,.15*(2.*GravelGrainRadiusM)-lost);
     }
@@ -354,7 +461,7 @@ public:
     double CellSize() const { return cellM_; }
     double TimeS()const{return timeS_;}
     void AdvanceTime(double dt){if(dt>0.)timeS_+=dt;}
-    bool ContainsEditedOrInitial(SoilCellKey k)const{return (expanded_&&InCore(k))||InitialDepth(k)>0.||edited_.contains(k); }
+    bool ContainsEditedOrInitial(SoilCellKey k)const{return ((expanded_||forgivingField_)&&InCore(k))||InitialDepth(k)>0.||edited_.contains(k); }
     SoilCellKey Key(Tangent2 p) const {
         return {static_cast<std::int64_t>(std::floor(p.x / cellM_)),
                 static_cast<std::int64_t>(std::floor(p.y / cellM_))};
@@ -365,7 +472,7 @@ public:
         DrainSoilHistory(c.history,timeS_);DrainSoilHistory(c.looseHistory,timeS_);return c;
     }
     double SurfaceDelta(SoilCellKey k) const {
-        const auto it=edited_.find(k);return InitialElevation(k)+(it==edited_.end()?0.:it->second.thicknessM-it->second.coverCompressionM-InitialDepth(k));
+        return InitialElevation(k)+SurfaceRelief(k);
     }
     const auto& Edits() const { return edited_; }
     unsigned SurfaceKind(SoilCellKey key)const{return SurfaceKindOf(key,Read(key));}

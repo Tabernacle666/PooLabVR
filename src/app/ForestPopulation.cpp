@@ -142,8 +142,10 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                     const bool field=ring.width>=1000.f&&ring.depth>=1000.f;
                     if(field){
                         if(ordinal!=4u||x%10!=0||z%10!=0||outside!=0.)continue;
+                        const auto material=sites->terrain.Mud()->FieldAt(px,pz);
+                        if(material!=Matter::FieldMaterial::Grass&&material!=Matter::FieldMaterial::Moss&&material!=Matter::FieldMaterial::SnowGrass)continue;
                     }else if(outside<4.||outside>10.)continue;
-                    const double py=field?double(ring.origin.y):stock.body.TangentHeight(px,pz);
+                    const double py=field?sites->terrain.Mud()->FieldRootHeight(px,pz):stock.body.TangentHeight(px,pz);
                     if(!std::isfinite(py))continue;
                     const auto offset=RelativeTo({px,py,pz},anchor);
                     plants.push_back({offset.x,offset.z,scale,XM_2PI*random(seed,0x816u),
@@ -224,10 +226,14 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 const auto seed=TerritorialCatalog::Seed(cell,0x47524153u);
                 const auto bounds=territory.Bounds(cell);
                 const double px=(bounds.left+bounds.right)*.5,pz=(bounds.front+bounds.back)*.5;
-                const double py=!face&&TerritorialCatalog::Valid(cell)?territory.Support(px,pz):stock.body.TangentHeight(px,pz);
+                double py=!face&&TerritorialCatalog::Valid(cell)?territory.Support(px,pz):stock.body.TangentHeight(px,pz);
+                if(soilLab){
+                    if(face||!sites->terrain.Mud()->FieldGrassStand(px,pz,coverRadius[6]))continue;
+                    py=sites->terrain.Mud()->FieldRootHeight(px,pz);
+                }
                 const XMFLOAT3 pos{float(px),float(py),float(pz)};
                 if(!std::isfinite(pos.y)||(!FirstPlanetReception&&habitat(pos,face,shore)==VisualHydrography::Lake))continue;
-                if(FirstPlanetReception){
+                if(FirstPlanetReception&&!soilLab){
                     const auto world=stock.body.center+PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
                     if(ReceptionGrid::RoadDistance(world,stock.body)<ReceptionGrid::RoadHalf+5.)continue;
                 }
@@ -236,7 +242,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 // This is a world-space habitat field, not a camera distance fade.
                 constexpr float clearingHeight=1.68f,understoryHeight=.65f;
                 const float forestWeight=std::clamp((densityAt({px,py,pz},face)-.15f)/.25f,0.f,1.f);
-                const float height=FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
+                const float height=soilLab?(sites->terrain.Mud()->FieldAt(px,pz)==Matter::FieldMaterial::Grass?.15f:.40f):FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
                     forestWeight*forestWeight*(3.f-2.f*forestWeight));
                 if(!FirstPlanetReception&&!allows(pos,coverRadius[6],face))continue;
                 const float yaw=float(seed&3u)*XM_PIDIV2;
@@ -251,7 +257,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             auto offset=PlantStock::Global({plant.x,plant.y,plant.z},face);
             // Keep creation cells, ordinals and habitat unchanged. Seat roots
             // and grass on the same native triangles as physical contact.
-            if(FirstPlanetReception)
+            if(FirstPlanetReception&&!soilLab)
                 if(const auto contact=surface.RadialContact(page.origin+offset))
                     offset=*contact-page.origin;
             plant.x=float(offset.x);plant.y=float(offset.y);plant.z=float(offset.z);

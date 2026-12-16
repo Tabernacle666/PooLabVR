@@ -72,7 +72,8 @@ class NativeMudTerrain {
     std::set<uint32_t> initialMeshes_;
     std::vector<Pending> pending_;
     bool reportedPressure_{};
-    uint32_t fieldBlockMesh_{Invalid};
+    std::map<Key,uint32_t> fieldBlockMeshes_;
+    std::array<std::array<uint32_t,16>,10> fieldLeafMeshes_{};
     std::map<Key,uint64_t> fieldCoarse_;
     std::set<Key> fieldActive_;
     std::map<Key,std::set<Key>> fieldTouched_;
@@ -270,7 +271,7 @@ class NativeMudTerrain {
     }
 
     bool IsFlat(uint32_t mesh)const{
-        return std::find(flatMeshes_.begin(),flatMeshes_.end(),mesh)!=flatMeshes_.end();
+        return (field_&&initialMeshes_.contains(mesh))||std::find(flatMeshes_.begin(),flatMeshes_.end(),mesh)!=flatMeshes_.end();
     }
     unsigned SurfaceKind(Key key)const{return patch_.SurfaceKind(key);}
     static XMFLOAT2 AtlasUv(unsigned kind,float x,float z){
@@ -347,37 +348,79 @@ class NativeMudTerrain {
         return FieldNear({x,z},v,reach);
     }
     WorldObject FieldObject(Key page,bool block=false)const{
-        WorldObject o{};o.mesh=block?fieldBlockMesh_:flatMeshes_[4];o.material=stripMaterial_;
+        WorldObject o{};o.mesh=block?fieldBlockMeshes_.at(FieldBlock(page)):
+            fieldLeafMeshes_[Matter::FieldKind(patch_.FieldTile(page.x,page.y))][patch_.FieldMask(page.x,page.y)];o.material=stripMaterial_;
         o.current.p={x_+float(page.x*PageM),y_,z_+float(page.y*PageM)};o.previous=o.current;
         o.boundRadius=float(PageM*(block?BlockPages:1)*std::sqrt(2.));o.tileLayer=TerrainTileLayer;
         return o;
     }
     void InstallField(SceneData& scene,WorldRegistry& world){
-        // One shared 20 m mesh repeats the 2 m leaf atlas phase. The 100
-        // million physical columns are implicit until actually modified.
-        auto& m=scene.meshes;MeshRange range{};
-        range.firstVertex=uint32_t(m.vertices.size());range.firstIndex=uint32_t(m.indices.size());
-        range.firstMeshlet=uint32_t(m.meshlets.size());
-        for(int z=0;z<BlockPages;++z)for(int x=0;x<BlockPages;++x){
+        auto& m=scene.meshes;
+        const auto begin=[&](){MeshRange range{};range.firstVertex=uint32_t(m.vertices.size());
+            range.firstIndex=uint32_t(m.indices.size());range.firstMeshlet=uint32_t(m.meshlets.size());return range;};
+        const auto finish=[&](MeshRange range){FinishRange(m,range);const auto mesh=uint32_t(m.ranges.size());
+            m.ranges.push_back(range);m.deformations.emplace_back();m.motions.emplace_back();return mesh;};
+        const auto quad=[&](int x,int z,unsigned kind,unsigned mask,bool water){
             const float a=float(x*PageM),b=float(z*PageM),d=float(PageM);
+            const auto h=[&](unsigned bit){return water?.002f:((mask&bit)?-.18f:0.f);};
+            const auto uv=[&](float u,float v){return water?XMFLOAT2{u,v}:AtlasUv(kind,u,v);};
             const auto i=uint32_t(m.vertices.size());
-            m.vertices.insert(m.vertices.end(),{Vertex{{a,0,b},{0,1,0},AtlasUv(4,0,0)},
-                Vertex{{a,0,b+d},{0,1,0},AtlasUv(4,0,1)},
-                Vertex{{a+d,0,b+d},{0,1,0},AtlasUv(4,1,1)},
-                Vertex{{a+d,0,b},{0,1,0},AtlasUv(4,1,0)}});
+            m.vertices.insert(m.vertices.end(),{Vertex{{a,h(1),b},{0,1,0},uv(0,0)},
+                Vertex{{a,h(2),b+d},{0,1,0},uv(0,1)},Vertex{{a+d,h(4),b+d},{0,1,0},uv(1,1)},
+                Vertex{{a+d,h(8),b},{0,1,0},uv(1,0)}});
             m.indices.insert(m.indices.end(),{i,i+1,i+2,i,i+2,i+3});
+        };
+        for(unsigned kind=0;kind<10;++kind)for(unsigned mask=0;mask<16;++mask){
+            auto range=begin();quad(0,0,kind,mask,false);const auto mesh=finish(range);
+            fieldLeafMeshes_[kind][mask]=mesh;initialMeshes_.insert(mesh);
         }
-        FinishRange(m,range);fieldBlockMesh_=uint32_t(m.ranges.size());m.ranges.push_back(range);
-        m.deformations.emplace_back();m.motions.emplace_back();m.skin.resize(m.vertices.size());
+        AssetMaterial water{};water.colorRoughness={.045f,.13f,.17f,.085f};
+        water.alphaMode=2;water.alpha=.52f;water.doubleSided=1;
+        water.opticalPolicy={1.f,.02037f,.04f,1.f};water.opticalTransmission={1.333f,.8f};
+        const auto waterMat=uint32_t(scene.materials.size());scene.materials.push_back(water);
+        scene.materialNames.emplace_back("CAPACITES mosaic water");
+        std::map<std::string,uint32_t> groundCache,waterCache;
+        std::vector<WorldObject> objects,waters;std::vector<Key> blocks;
+        std::array<unsigned,10> counts{};
+        for(int z=0;z<FieldPages/BlockPages;++z)for(int x=0;x<FieldPages/BlockPages;++x){
+            const Key b{x,z};std::string pattern,wet;
+            for(int j=0;j<BlockPages;++j)for(int i=0;i<BlockPages;++i){
+                const int px=x*BlockPages+i,pz=z*BlockPages+j;
+                const auto recipe=patch_.FieldTile(px,pz);
+                const auto kind=Matter::FieldKind(recipe),mask=patch_.FieldMask(px,pz);
+                ++counts[unsigned(recipe)];pattern.push_back(char(kind*16+mask));
+                wet.push_back(char(Matter::FieldWet(recipe)&&mask!=0));
+            }
+            auto g=groundCache.find(pattern);
+            if(g==groundCache.end()){
+                auto range=begin();
+                for(int j=0;j<BlockPages;++j)for(int i=0;i<BlockPages;++i){
+                    const unsigned code=static_cast<unsigned char>(pattern[size_t(j*BlockPages+i)]);
+                    quad(i,j,code/16,code%16,false);
+                }
+                g=groundCache.emplace(pattern,finish(range)).first;
+            }
+            fieldBlockMeshes_.emplace(b,g->second);
+            blocks.push_back(b);objects.push_back(FieldObject({x*BlockPages,z*BlockPages},true));
+            if(std::find(wet.begin(),wet.end(),char(1))!=wet.end()){
+                auto w=waterCache.find(wet);
+                if(w==waterCache.end()){
+                    auto range=begin();
+                    for(int j=0;j<BlockPages;++j)for(int i=0;i<BlockPages;++i)
+                        if(wet[size_t(j*BlockPages+i)])quad(i,j,0,0,true);
+                    w=waterCache.emplace(wet,finish(range)).first;
+                }
+                auto o=objects.back();o.mesh=w->second;o.material=waterMat;o.flags=NoCollision;waters.push_back(o);
+            }
+        }
+        m.skin.resize(m.vertices.size());
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
         InstallClods(scene);
-        std::vector<WorldObject> objects;std::vector<Key> blocks;
-        for(int z=0;z<FieldPages/BlockPages;++z)for(int x=0;x<FieldPages/BlockPages;++x){
-            blocks.push_back({x,z});objects.push_back(FieldObject({x*BlockPages,z*BlockPages},true));
-        }
         const auto ids=world.CreateBatch(objects);
         for(size_t i=0;i<ids.size();++i)fieldCoarse_.emplace(blocks[i],ids[i]);
-        DiagnosticLine("capacites_field size_m=1000x1000 depth_m=0.01 cell_m=0.1 coarse_routes=2500 initial_columns=0\r\n");
+        if(!waters.empty())world.CreateBatch(waters);
+        char line[384];std::snprintf(line,sizeof(line),"capacites_mosaic tiles_2m grass=%u snow=%u mud=%u asphalt=%u sand=%u gravel=%u dry=%u marsh=%u water=%u moss=%u coarse_meshes=%zu water_meshes=%zu initial_columns=%zu\r\n",
+            counts[0],counts[1],counts[2],counts[3],counts[4],counts[5],counts[6],counts[7],counts[8],counts[9],groundCache.size(),waterCache.size(),patch_.Edits().size());DiagnosticLine(line);
     }
     void EnsureFieldBlock(WorldRegistry& world,Key b){
         if(fieldActive_.contains(b))return;
@@ -447,6 +490,8 @@ class NativeMudTerrain {
         // Include the one-vertex normal halo, so the comparison describes
         // the entire rendered payload including normals at page seams.
         std::vector<float> h((Grid+2)*(Grid+2));
+        if(field_){for(int z=-1;z<=Grid;++z)for(int x=-1;x<=Grid;++x)
+            h[HeightIndex(x,z)]=float(surface_.GridHeight({k.x*Cells+x,k.y*Cells+z}));return h;}
         // Each lattice vertex averages four columns. Gather the complete
         // halo once, rather than doing four sparse-map lookups per vertex.
         // Keep the same double addition order as SoilSurface::VertexHeight.
@@ -514,7 +559,7 @@ public:
          patch_(Cell,xPages_*Cells,field?FieldDepthM:Matter::ReceptionDepthM,zPages_*Cells),
          x_(centerX-float(xPages_*PageM*.5)),z_(centerZ-float(zPages_*PageM*.5)),y_(datum),
          drive_(patch_,Recipe,x_,z_,y_){
-            if(field_)patch_.ConfigureForgivingField();
+            if(field_)patch_.ConfigureMosaicField();
              else patch_.ConfigureExpandedReception(longX,reverse);
             patch_.LimitTransportToHalo(0);
             drive_.BindMobility(mobility_);
@@ -535,8 +580,22 @@ public:
     float Height(XMFLOAT3 p)const noexcept{
         const auto key=PageAt(p.x,p.z);
         const auto it=pages_.find(key);
-        if(it==pages_.end())return y_;
+        if(it==pages_.end()||it->second.published.empty())return y_+float(field_?patch_.FieldHeight(double(p.x)-x_,double(p.z)-z_):0.);
         return y_+Sample(it->second.published,double(p.x)-x_-key.x*PageM,double(p.z)-z_-key.y*PageM);
+    }
+    Matter::FieldMaterial FieldAt(double x,double z)const noexcept{
+        return patch_.FieldTile(int64_t(std::floor((x-x_)/PageM)),int64_t(std::floor((z-z_)/PageM)));
+    }
+    bool FieldGrassStand(double x,double z,double radius)const noexcept{
+        if(!field_)return false;
+        const auto kind=FieldAt(x,z);if(!Matter::FieldGrass(kind))return false;
+        const auto a=PageAt(x-radius,z-radius),b=PageAt(x+radius,z+radius);
+        for(auto j=a.y;j<=b.y;++j)for(auto i=a.x;i<=b.x;++i)
+            if(!Core({i,j})||patch_.FieldTile(i,j)!=kind)return false;
+        return true;
+    }
+    double FieldRootHeight(double x,double z)const noexcept{
+        return y_+patch_.FieldHeight(x-x_,z-z_)-(FieldAt(x,z)==Matter::FieldMaterial::SnowGrass?.25:0.);
     }
     XMFLOAT3 TrackForward()const noexcept{
         const float d=reverse_?-1.f:1.f;
@@ -736,10 +795,12 @@ public:
             if(field_)EnsureFieldBlock(world,FieldBlock(k));
             auto h=Snapshot(k);auto cover=CoverSnapshot(k);
             auto& page=pages_.at(k);
-            if(field_&&IsFlat(page.object.mesh)&&
-               std::all_of(h.begin(),h.end(),[](float v){return v==0.f;})&&
-               std::all_of(cover.begin(),cover.end(),[](uint8_t v){return v==4u;})){
-                page.resolved=true;deferred_.erase(k);dirty_.erase(k);continue;
+            if(field_&&IsFlat(page.object.mesh)){
+                const auto kind=Matter::FieldKind(patch_.FieldTile(k.x,k.y));
+                bool intact=std::all_of(cover.begin(),cover.end(),[&](uint8_t v){return v==kind;});
+                for(int z=-1;intact&&z<=Grid;++z)for(int x=-1;intact&&x<=Grid;++x)
+                    intact=std::abs(h[HeightIndex(x,z)]-patch_.BaseVertexHeight({k.x*Cells+x,k.y*Cells+z}))<1.e-7;
+                if(intact){page.resolved=true;deferred_.erase(k);dirty_.erase(k);continue;}
             }
             // The physical solver keeps every edit in double precision.
             // Do not allocate a new BLAS for an identical native payload.
