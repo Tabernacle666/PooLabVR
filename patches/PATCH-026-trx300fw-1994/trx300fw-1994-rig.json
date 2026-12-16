@@ -1,0 +1,224 @@
+{
+  "schema": "oasis.vehicle.rig.trx300fw.v1",
+  "root": "TRX_ROOT",
+  "model": "trx300fw-1994.glb",
+  "frame": {
+    "right": [
+      1,
+      0,
+      0
+    ],
+    "up": [
+      0,
+      1,
+      0
+    ],
+    "forward": [
+      0,
+      0,
+      -1
+    ],
+    "meters": true
+  },
+  "dimensions": {
+    "wheelbaseM": 1.238,
+    "frontTrackM": 0.84,
+    "rearTrackM": 0.84,
+    "frontNominalDiameterM": 0.5842,
+    "frontSectionWidthM": 0.2032,
+    "rearNominalDiameterM": 0.6096,
+    "rearSectionWidthM": 0.2286,
+    "wheelRimDiameterM": 0.2794,
+    "dryMassKg": 239,
+    "undersideClearanceM": 0.16
+  },
+  "wheelNodes": [
+    {
+      "id": "FL",
+      "steer": "TRX_STEER_FL",
+      "suspension": "TRX_SUSP_FL",
+      "spin": "TRX_WHEEL_FL",
+      "cap": "TRX_WHEEL_FL_CAP",
+      "center": [
+        -0.42,
+        0.2921,
+        -0.619
+      ],
+      "radiusM": 0.2921,
+      "widthM": 0.2032
+    },
+    {
+      "id": "FR",
+      "steer": "TRX_STEER_FR",
+      "suspension": "TRX_SUSP_FR",
+      "spin": "TRX_WHEEL_FR",
+      "cap": "TRX_WHEEL_FR_CAP",
+      "center": [
+        0.42,
+        0.2921,
+        -0.619
+      ],
+      "radiusM": 0.2921,
+      "widthM": 0.2032
+    },
+    {
+      "id": "RL",
+      "suspension": "TRX_REAR_SWINGARM",
+      "spin": "TRX_WHEEL_RL",
+      "cap": "TRX_WHEEL_RL_CAP",
+      "center": [
+        -0.42,
+        0.3048,
+        0.619
+      ],
+      "radiusM": 0.3048,
+      "widthM": 0.2286
+    },
+    {
+      "id": "RR",
+      "suspension": "TRX_REAR_SWINGARM",
+      "spin": "TRX_WHEEL_RR",
+      "cap": "TRX_WHEEL_RR_CAP",
+      "center": [
+        0.42,
+        0.3048,
+        0.619
+      ],
+      "radiusM": 0.3048,
+      "widthM": 0.2286
+    }
+  ],
+  "spinAxis": [
+    1,
+    0,
+    0
+  ],
+  "frontSteerAxis": [
+    0,
+    0.992546,
+    0.121869
+  ],
+  "handlebar": {
+    "node": "TRX_HANDLEBAR",
+    "axis": [
+      0,
+      0.9419,
+      0.3359
+    ],
+    "grips": [
+      "TRX_GRIP_L",
+      "TRX_GRIP_R"
+    ],
+    "throttle": "TRX_THUMB_THROTTLE",
+    "brakes": [
+      "TRX_BRAKE_L",
+      "TRX_BRAKE_R",
+      "TRX_REAR_BRAKE_PEDAL"
+    ],
+    "shift": "TRX_SHIFT",
+    "seat": "TRX_RIDER_SEAT",
+    "ignition": "TRX_IGNITION",
+    "fuelCap": "TRX_FUEL_CAP"
+  },
+  "lights": {
+    "neutral": "TRX_NEUTRAL_LENS",
+    "reverse": "TRX_REVERSE_LENS",
+    "oilHighTemp": "TRX_OIL_LENS",
+    "head": [
+      "TRX_HEAD_FILAMENT_-1",
+      "TRX_HEAD_FILAMENT_1"
+    ],
+    "tail": "TRX_TAIL_LENS",
+    "headLenses": [
+      "TRX_HEAD_LENS_-1",
+      "TRX_HEAD_LENS_1"
+    ]
+  },
+  "plow": {
+    "mount": "TRX_PLOW_MOUNT",
+    "lift": "TRX_PLOW_LIFT",
+    "liftAxis": [
+      1,
+      0,
+      0
+    ],
+    "liftDegrees": [
+      0,
+      13
+    ],
+    "yaw": "TRX_PLOW_YAW",
+    "yawAxis": [
+      0,
+      1,
+      0
+    ],
+    "yawDegrees": [
+      -25,
+      25
+    ],
+    "trip": "yield on rigid obstacle; float raises carrier to avoid rigid ground penetration",
+    "tripAxis": [
+      1,
+      0,
+      0
+    ],
+    "tripDegrees": [
+      -25,
+      0
+    ],
+    "eye": "TRX_PLOW_LIFT_EYE",
+    "bladeWidthM": 1.2192,
+    "bladeHeightM": 0.438,
+    "cuttingEdgeNode": "Couteau acier remplaçable",
+    "cuttingEdgeEndsBindRoot": [
+      [
+        -0.6096,
+        0.0,
+        -1.568
+      ],
+      [
+        0.6096,
+        0.0,
+        -1.568
+      ]
+    ],
+    "cuttingEdgeEndsTripLocal": [
+      [
+        -0.6096,
+        -0.167,
+        -0.138
+      ],
+      [
+        0.6096,
+        -0.167,
+        -0.138
+      ]
+    ],
+    "float": "pay out slack, ground contacts support blade; upward force only when taut",
+    "detach": "remove mount subtree from installed vehicle when switching winch to tow"
+  },
+  "winch": {
+    "assembly": "TRX_WINCH",
+    "toggle": "TRX_WINCH_TOGGLE",
+    "drum": "TRX_WINCH_DRUM",
+    "fairlead": "TRX_WINCH_FAIRLEAD",
+    "hook": "TRX_WINCH_HOOK",
+    "cable": "TRX_WINCH_CABLE",
+    "cableMeshLocalAxis": [
+      0,
+      1,
+      0
+    ],
+    "spoolEffectiveRadiusM": 0.042,
+    "bindSpanM": 0.228219,
+    "liftedSpanM": 0.115551,
+    "maxLiftClearanceM": 0.288,
+    "mode": "hold UP/DOWN, release stop; target may be latched by accessible single tap in runtime",
+    "towAnchorRear": "TRX_TOW_REAR",
+    "candidatePayoutM": 10,
+    "candidateLinePullN": 9000,
+    "candidateLineSpeedMps": 0.1,
+    "candidateParameters": "engineering game estimates, not winch manufacturer's certification"
+  },
+  "status": "Blender articulated and verified; GLB named pivots and animation exported. Runtime host binding/soil sweep not yet installed."
+}
