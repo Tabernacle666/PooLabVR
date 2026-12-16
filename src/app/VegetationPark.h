@@ -49,7 +49,8 @@ inline void InstallVegetationParkWalk(SceneData& scene,WorldRegistry& world,cons
                 const auto base=surface.RadialContact({x0+x,c.y,z0+z});
                 if(!base)Fail("Vegetation park: native street contact absent");
                 const double height=.108-.08*std::abs(z)/4.;
-                return RelativeTo(*base+body.Up(*base)*height,*origin);
+                const auto relative=RelativeTo(*base+body.Up(*base)*height,*origin);
+                return XMFLOAT3{relative.x,relative.y,relative.z};
             };
             const auto tri=[&](XMFLOAT3 a,XMFLOAT3 b,XMFLOAT3 d){
                 auto n=XMVector3Cross(XMLoadFloat3(&b)-XMLoadFloat3(&a),XMLoadFloat3(&d)-XMLoadFloat3(&a));
