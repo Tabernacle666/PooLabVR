@@ -2591,8 +2591,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     // Count actual rendered stereo frames, not XR attempts or elapsed time.
     constexpr unsigned BetaBootstrapFrames=32u;
     unsigned betaBootstrapCompleted=0u;
-    double xrPresentWaitSum=0.,xrPresentWaitPeak=0.;
-    unsigned xrPresentWaitCount=0;
     if(betaMode)graphics.WaitBootstrapFrame();
     if(surfaceSupply&&betaSpawn){
         const auto p=betaSpawn->p;
@@ -3498,19 +3496,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 if(betaMode&&frame.submitted&&betaBootstrapCompleted<BetaBootstrapFrames){
                     graphics.WaitBootstrapFrame();
                     ++betaBootstrapCompleted;
-                }else if(betaMode&&!planetBenchmark&&frame.submitted&&frame.presentationFence){
-                    // Reception: hand only completed stereo pixels to OpenXR.
-                    // Isolate output completion from MG2 feedback consumption.
-                    const auto begin=QpcCounter();
-                    graphics.WaitVrPresent(frame,false);
-                    const double ms=1000.*QpcSeconds(QpcCounter()-begin);
-                    xrPresentWaitSum+=ms;xrPresentWaitPeak=std::max(xrPresentWaitPeak,ms);
-                    if(++xrPresentWaitCount==72u){
-                        char line[192];std::snprintf(line,sizeof(line),
-                            "xr_present_complete frame=%llu wait_avg_ms=%.3f wait_peak_ms=%.3f\r\n",
-                            static_cast<unsigned long long>(frame.input.frameId),xrPresentWaitSum/72.,xrPresentWaitPeak);
-                        DiagnosticLine(line);xrPresentWaitCount=0;xrPresentWaitSum=xrPresentWaitPeak=0.;
-                    }
                 }
                 if(sessionTraceEnabled&&!sessionTour&&!routeTest&&!benchTest)sessionTrace.LogDepthMode(graphics);
                 if((feedback||mg2Review)&&!sessionTour&&!prismTest&&!automated)liveCapture.Submitted(graphics);

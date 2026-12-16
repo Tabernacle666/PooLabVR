@@ -362,7 +362,7 @@ bool Graphics::SetContinentalOrientation(uint32_t id,float yaw,float pitch,float
 bool Graphics::CrushContinentalTuft(uint32_t id,uint16_t tuft,uint8_t direction){
     return impl_->continentalForest&&impl_->continentalForest->CrushTuft(id,tuft,direction);
 }
-void Graphics::WaitVrPresent(const XRFrame& frame,bool collectForestFeedback){
+void Graphics::WaitVrPresent(const XRFrame& frame){
     if(!frame.submitted)return;
     const auto target=frame.presentationFence;
     if(!target)Fail("VR present fence missing");
@@ -388,7 +388,7 @@ void Graphics::WaitVrPresent(const XRFrame& frame,bool collectForestFeedback){
     // Vulkan consumes feedback immediately after its render fence. Do the
     // same here, even if Present had completed before entering this method.
     // Do not reclaim the frame's uploads or retired BLAS at this point.
-    if(collectForestFeedback&&impl_->continentalForest){
+    if(impl_->continentalForest){
         for(auto& slot:impl_->frames)if(slot.fenceValue==target){
             impl_->continentalForest->CollectFeedback(slot.continentalWork);
             break;
