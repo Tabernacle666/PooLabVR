@@ -1020,6 +1020,8 @@ void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4*
     std::memcpy(frame.vp,ray.vp,sizeof(frame.vp));std::memcpy(frame.eyes,ray.eyes,sizeof(frame.eyes));
     frame.params[0]=ray.params[0];frame.params[3]=lastError_!=frame.params[0]?1.f:0.f;
     std::memcpy(frame.flora,ray.flora,sizeof(frame.flora));
+    std::memcpy(frame.fogAir,ray.fogAir,sizeof(frame.fogAir));
+    std::memcpy(frame.fogOptics,ray.fogOptics,sizeof(frame.fogOptics));
     frame.flora[2]=std::clamp(frame.flora[2]/std::max(1.f,population_.fernBakedDensity),0.f,1.f);
     const bool masksChanged=frame.flora[2]!=lastFlora_[2]||frame.flora[3]!=lastFlora_[3];
     if(masksChanged)frame.params[3]=1.f;
