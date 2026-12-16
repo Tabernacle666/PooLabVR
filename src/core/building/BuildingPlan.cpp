@@ -43,7 +43,7 @@ Use Program(const Definition& d,int floor,int slot,uint32_t variant,bool merged)
     if(floor==-1)return slot==1?Use::Machine:Use::Service;
     if(d.urban){
         if(floor==0&&slot==1)return Use::Lobby;
-        if(floor==0&&slot==7)return Use::Lounge; // reserved music room
+        if(floor==0&&(slot==7||slot==9))return Use::Lounge; // music and library
         if(merged)return Use::Meeting;
         return Use::Office;
     }
@@ -112,7 +112,9 @@ std::vector<Room> Rooms(const Definition& d,const Level& level,uint32_t building
             });
             const auto key=uint64_t(level.variant)*0x9e3779b9u+uint64_t(buildingVariant)*0x85ebca6bu;
             const auto roll=Random(d.seed^key^RoomId(d,level.number,slot));
-            const bool merge=i<5&&!VoidSlot(d,level.number,slot+1)&&!nextPinned&&(roll%d.mergeEvery==0||(side==0&&i==2&&level.number==0));
+            const bool authored=d.urban&&level.number==0&&side==1;
+            const bool merge=i<5&&!VoidSlot(d,level.number,slot+1)&&!nextPinned&&
+                (authored?(slot==7||slot==9):(roll%d.mergeEvery==0||(side==0&&i==2&&level.number==0)));
             const int width=merge?2:1;
             const auto use=Program(d,level.number,slot,level.variant+buildingVariant,merge);
             result.push_back({RoomId(d,level.number,slot),
@@ -130,7 +132,7 @@ uint64_t Fingerprint(const Definition& d,bool legacy){
         d.slab,d.plenum});
     if(!legacy)for(const auto& field:Json::array({d.xScale,d.letter,d.seed,d.mergeEvery,d.receptionEvery,d.roomWeights}))
         profile.push_back(field);
-    if(d.urban)profile.push_back("urban-office-v1");
+    if(d.urban)profile.push_back("urban-office-v2-music-library");
     const auto data=profile.dump();
     for(unsigned char b:data){hash^=b;hash*=1099511628211ull;}
     return hash;

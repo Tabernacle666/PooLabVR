@@ -67,7 +67,7 @@ public:
                 }
             }
             fixedTerrainCenter_=XMFLOAT3{(lx+rx)*.5f,0,(lz+rz)*.5f};
-            letters_.push_back(std::make_unique<BuildingSession>(directory/"urban-office.json",save.empty()?save:save/"urban-office.json"));
+            letters_.push_back(std::make_unique<BuildingSession>(directory/"urban-office.json",save.empty()?save:save/"urban-office-layout2.json"));
             revisions_[0]=letters_.front()->PublicationRevision();
             return;
         }

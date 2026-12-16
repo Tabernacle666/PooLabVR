@@ -2171,7 +2171,8 @@ const char* BuildingSession::RoomLabel(Target t)const{
     if(t.room==UINT64_MAX-3)return "VIDE";
     if(t.room==BathroomTarget)return "SALLE DE BAIN";
     if(t.room)for(const auto& r:plan_.At(t.level)->rooms)if(r.id==t.room)
-        return definition_.urban&&t.level==0&&r.use==Buildings::Use::Lounge?"STUDIO MUSICAL":Label(r.use);
+        return definition_.urban&&t.level==0&&r.use==Buildings::Use::Lounge?
+            ((r.id&0xffffu)==9u?"BIBLIOTHEQUE":"STUDIO MUSICAL"):Label(r.use);
     return "CIRCULATION";
 }
 float BuildingSession::LotDistance(XMFLOAT3 head)const{
