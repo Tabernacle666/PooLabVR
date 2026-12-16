@@ -89,7 +89,7 @@ enum class FieldMaterial : uint8_t { Grass, SnowGrass, Mud, Asphalt, Sand, Grave
 inline bool FieldWet(FieldMaterial m){return m==FieldMaterial::Marsh||m==FieldMaterial::Water;}
 inline bool FieldGrass(FieldMaterial m){return m==FieldMaterial::Grass||m==FieldMaterial::SnowGrass||m==FieldMaterial::Marsh;}
 inline unsigned FieldKind(FieldMaterial m){
-    constexpr unsigned kinds[]{1,8,4,9,5,6,7,1,0,2};return kinds[unsigned(m)];
+    constexpr unsigned kinds[]{1,8,4,9,5,6,7,1,4,2};return kinds[unsigned(m)];
 }
 inline double FieldNoise(double x,double z,double scale,uint64_t salt){
     x/=scale;z/=scale;

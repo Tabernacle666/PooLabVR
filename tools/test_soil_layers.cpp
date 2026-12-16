@@ -6,6 +6,31 @@ using namespace OASIS::VehicleLab;
 static constexpr SoilMaterial mud=ReceptionMud;
 int main(){
     {
+        // The immutable material map is independent of physical edits.
+        SoilPatch p(.1,10000,.01,10000);p.ConfigureMosaicField();
+        std::array<unsigned,10> counts{};
+        for(int z=0;z<500;++z)for(int x=0;x<500;++x){
+            const auto m=p.FieldTile(x,z);
+            const SoilCellKey k{20*x+10,20*z+10};
+            const auto column=p.Read(k);
+            ++counts[unsigned(m)];
+            assert(p.FieldAt(k)==m);
+            assert(p.SurfaceKind(k)==FieldKind(m));
+            assert(FieldGrass(m)==(column.cover==SoilCover::Grass));
+            assert(p.IsPool(k)==FieldWet(m));
+            assert(p.IsAsphalt(k)==(m==FieldMaterial::Asphalt));
+            assert(p.SlipperyBase(k)==(m==FieldMaterial::Mud));
+            if(m==FieldMaterial::SnowGrass)assert(column.looseM==.25&&column.rooted);
+            if(m==FieldMaterial::Mud)assert(column.thicknessM==.01);
+            if(m==FieldMaterial::Asphalt)assert(column.thicknessM==0.);
+        }
+        for(auto count:counts)assert(count>0);
+        assert(p.Edits().empty());
+        assert(p.FieldTile(250,250)==FieldMaterial::Mud);
+        assert(p.ContainsEditedOrInitial({5000,5000}));
+        assert(!p.SlipperyBase({-1,5000}));
+    }
+    {
         SoilPatch p(.1,1600,2.,100);p.ConfigureExpandedReception(true);
         const auto snow=p.Read({850,50});
         assert(std::abs(snow.looseM-.25)<1.e-12&&std::abs(p.SurfaceDelta({850,50})-.25)<1.e-12);
