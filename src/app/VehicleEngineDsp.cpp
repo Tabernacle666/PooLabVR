@@ -33,6 +33,15 @@ constexpr EngineSoundProfile BigRed250{
     .57f, .034f, {.28f, .112f, .76f}, .14f, .031f, {.22f, .100f, .82f},
     .17f, .024f, 640.f, .015f, .72f, .67f, 17.f, 7800.f
 };
+// PATCH-026 TRX300FW 1994: displacement, carburetor and measured/estimated
+// pipe dimensions from trx300fw-1994-dsp.json; separate mono-cylinder voice.
+constexpr EngineSoundProfile FourTrax300{
+    {1, {1}, {}, {}, .2817f, .074f, 52.f, 137.f, 371.f, 325.f, .27f, 37.f, 48},
+    {.22f, .032f, .0032f, .085f, .036f, .82f},
+    {.20f, .031f, .00035f, .065f, .031f, .22f},
+    .88f, .031f, {.18f, .11f, .70f}, .05f, .031f, {.14f, .10f, .78f},
+    .085f, .034f, 640.f, .016f, .74f, .72f, 16.5f, 7200.f
+};
 constexpr EngineSoundProfile L6_japan{
     {6, {1, 5, 3, 6, 2, 4}, {}, {.15f, .07f, .01f, .02f, .08f, .16f},
      4.9f, .1016f, 40.f, 137.f, 364.f, 172.f, .23f, 178.f},
@@ -104,6 +113,7 @@ const EngineSoundProfile& EngineProfile(EngineModel model) {
     switch (model) {
         case EngineModel::XL500R: return XL500R;
         case EngineModel::BigRed250: return BigRed250;
+        case EngineModel::FourTrax300: return FourTrax300;
         case EngineModel::Ford300: return Ford300;
         case EngineModel::L6_japan: return L6_japan;
     }
@@ -236,6 +246,9 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
     previousThrottle_=throttle;
     constexpr float smooth = .00116f; // 18 ms at 48 kHz.
     constexpr float dcPole = .99935f; // Approximately 5 Hz to retain mono-cylinder idle.
+    if(target.misfire&&!missedPrevious_)missedPending_=true;
+    missedPrevious_=target.misfire;
+    if(!running)missedPending_=skipCycle_=false;
     for (float& sample : out) {
         rpm_ = Approach(rpm_, rpm, smooth);
         throttle_ = Approach(throttle_, throttle, smooth);
@@ -244,6 +257,8 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         const float lastPhase=phase_;
         phase_ = Wrap(phase_ + rpm_ / (120.f * SampleRate));
 
+        if(phase_<lastPhase){skipCycle_=missedPending_;missedPending_=false;}
+        const float firing=skipCycle_?0.f:1.f;
         // Closed throttle still pumps air. Valve events excite the block and
         // the travelling pressure wave still crosses the pipes and chambers.
         const float overrun=(1.f-throttle_)*(1.f-throttle_)*running*
@@ -266,10 +281,10 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         float exhaust = 0.f;
         for (std::size_t i = 0; i < engine.count; ++i) {
             const float phase = phase_ - firePhase[i];
-            blockForce += Wave(pressure_, phase);
+            blockForce += Wave(pressure_, phase)*firing;
             const float intakeSource = -Wave(intakePulse_, phase - valveIntake) * intakeAmplitude;
             intake += intakeRunners_[i].Process(intakeSource, intakeSamples) * intakeLoss;
-            const float exhaustSource = Wave(pressure_, phase - valveExhaust) * exhaustAmplitude;
+            const float exhaustSource = Wave(pressure_, phase - valveExhaust) * exhaustAmplitude*firing;
             exhaust += exhaustRunners_[i].Process(exhaustSource, exhaustSamples[i]) * exhaustLoss[i];
         }
 
@@ -305,3 +320,4 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
 }
 
 } // namespace OASIS::VehicleLab
+

@@ -6,13 +6,14 @@
 
 namespace OASIS::VehicleLab {
 
-enum class EngineModel { XL500R, BigRed250, Ford300, L6_japan };
+enum class EngineModel { XL500R, BigRed250, Ford300, L6_japan, FourTrax300 };
 
 struct EngineTelemetry {
     float rpm{};
     float throttle{};
     float combustionLoad{}; // Positive simulated combustion torque / peak torque.
     float gain{1.f}; // Model-specific gain before existing soft limiter.
+    bool misfire{}; // Physical missed combustion cycle (edge-triggered).
 };
 
 struct CylinderSound {
@@ -112,7 +113,9 @@ private:
     float previous_{}, dc_{};
     float afterfireWindow_{}, afterfire_{}, valveRattle_{};
     float previousThrottle_{};
+    bool missedPending_{},missedPrevious_{},skipCycle_{};
     std::uint32_t pulseSeed_{0x19a7235du};
 };
 
 } // namespace OASIS::VehicleLab
+

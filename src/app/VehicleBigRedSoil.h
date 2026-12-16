@@ -26,6 +26,9 @@ struct AtcSoilSetup {
     // actual differential mesh is measured, a rear-centre skid contact
     // approximates the lowest part; dimensions and compliance are estimates.
     double undersideClearanceM{.165},undersideLengthM{.24},undersideWidthM{.18};
+    // Fourth footprint is opt-in; legacy ATC indices 0,1,2 remain unchanged.
+    bool fourWheel{};
+    double frontRadiusM{.2921},frontTrackM{.84};
     double undersideStiffnessNPerM{100000.},undersideDampingNsPerM{1600.};
 };
 struct AtcSoilMotion {
@@ -45,16 +48,20 @@ class AtcSoilDrive {
         if(d.patch_.FlatReceptionBase(d.patch_.Key(p)))return 0.;
         return d.groundHeight_?d.groundHeight_(d.groundContext_,d.originX_+p.x,d.originZ_+p.y,d.datum_)-d.datum_:0.;
     }
-    std::array<Matter::SoilWheelState,3> wheel_{};
-    std::array<std::uint64_t,3> treadId_{};
-    std::array<double,3> treadPhase_{};
-    std::array<Matter::Tangent2,3> firmElastic_{};
+    std::array<Matter::SoilWheelState,4> wheel_{};
+    std::array<std::uint64_t,4> treadId_{};
+    std::array<double,4> treadPhase_{};
+    std::array<Matter::Tangent2,4> firmElastic_{};
     Matter::SoilWheelState underside_{};
     bool supported_{};
     double heave_{},heaveRate_{},pitch_{},pitchRate_{},roll_{},rollRate_{};
     double CgFore()const{return setup.rearOffsetM+(setup.frontOffsetM-setup.rearOffsetM)*setup.frontLoadFraction;}
+    unsigned WheelCount()const{return setup.fourWheel?4u:3u;}
+    bool Front(unsigned i)const{return i==0||i==3;}
+    double Radius(unsigned i)const{return setup.fourWheel&&Front(i)?setup.frontRadiusM:setup.wheelRadiusM;}
+    double Side(unsigned i)const{return Front(i)?(setup.fourWheel?(i==0?-.5:.5)*setup.frontTrackM:0.):(i==1?-.5:.5)*setup.rearTrackM;}
     struct Footprint { Matter::Tangent2 offset; double heading, length, width, normal; };
-    std::array<Footprint,3> Footprints(double yaw,double steer) const {
+    std::array<Footprint,4> Footprints(double yaw,double steer) const {
         const auto& s=setup;
         const double heading=std::numbers::pi/2.-yaw;
         const auto offset=[&](double fore,double side){
@@ -64,9 +71,13 @@ class AtcSoilDrive {
         };
         const double weight=s.massKg*s.gravity;
         const double front=weight*s.frontLoadFraction,rear=weight-front;
-        return {{{offset(s.frontOffsetM,0.),heading-steer,s.frontLengthM,s.frontWidthM,front},
+        const double tangent=std::tan(steer),wheelbase=s.frontOffsetM-s.rearOffsetM;
+        const auto frontHeading=[&](unsigned i){return heading-(s.fourWheel?
+            std::atan2(tangent,1.-Side(i)/wheelbase*tangent):steer);};
+        return {{{offset(s.frontOffsetM,Side(0)),frontHeading(0),s.frontLengthM,s.frontWidthM,front/(s.fourWheel?2.:1.)},
                  {offset(s.rearOffsetM,-s.rearTrackM*.5),heading,s.rearLengthM,s.rearWidthM,rear*.5},
-                 {offset(s.rearOffsetM,s.rearTrackM*.5),heading,s.rearLengthM,s.rearWidthM,rear*.5}}};
+                 {offset(s.rearOffsetM,s.rearTrackM*.5),heading,s.rearLengthM,s.rearWidthM,rear*.5},
+                 {offset(s.frontOffsetM,Side(3)),frontHeading(3),s.frontLengthM,s.frontWidthM,front*.5}}};
     }
     Matter::Tangent2 Center(const AtcSoilMotion& m,const Footprint& f) const {
         return {m.x-originX_+f.offset.x,m.z-originZ_+f.offset.y};
@@ -106,7 +117,7 @@ class AtcSoilDrive {
     }
 public:
     AtcSoilSetup setup{};
-    std::array<double,3> sinkageM{},normalLoadN{},shearVolumeM3{},bearingVolumeM3{};
+    std::array<double,4> sinkageM{},normalLoadN{},shearVolumeM3{},bearingVolumeM3{};
     AtcSoilDrive(Matter::SoilPatch& p,Matter::SoilMaterial m,double originX,double originZ,double datum=0.)
         :patch_(p),material_(m),originX_(originX),originZ_(originZ),datum_(datum){}
 
@@ -128,26 +139,27 @@ public:
         if(!mobility_)return;
         const auto footprints=Footprints(m.yaw,steer);
         const auto& s=setup;
-        for(unsigned i=0;i<3;++i){
+        for(unsigned i=0;i<WheelCount();++i){
             const auto& f=footprints[i];
-            const double fore=(i==0?s.frontOffsetM:s.rearOffsetM)-CgFore();
-            const double side=i==0?0.:(i==1?-s.rearTrackM*.5:s.rearTrackM*.5);
+            const double fore=(Front(i)?s.frontOffsetM:s.rearOffsetM)-CgFore();
+            const double side=Side(i);
             const double sn=std::sin(m.yaw),cs=std::cos(m.yaw);
-            treadPhase_[i]=std::remainder(treadPhase_[i]+(i==0?frontDelta:rearDelta),2.*std::numbers::pi);
+            treadPhase_[i]=std::remainder(treadPhase_[i]+(Front(i)?frontDelta:rearDelta),2.*std::numbers::pi);
             mobility_->AdvanceTread({treadId_[i],Center(m,f),
                 {sn*m.forwardMps+cs*m.lateralMps+m.yawRate*f.offset.y+s.centerOfMassHeightM*(sn*pitchRate_+cs*rollRate_),
                  cs*m.forwardMps-sn*m.lateralMps-m.yawRate*f.offset.x+s.centerOfMassHeightM*(cs*pitchRate_-sn*rollRate_)},
-                heave_+fore*pitch_+side*roll_+s.wheelRadiusM,heaveRate_+fore*pitchRate_+side*rollRate_,
-                f.heading,s.wheelRadiusM,f.width,s.treadShearDepthM,s.treadPitchM,treadPhase_[i],i==0?m.frontOmega:m.rearOmega,0.});
+                heave_+fore*pitch_+side*roll_+Radius(i),heaveRate_+fore*pitchRate_+side*rollRate_,
+                f.heading,Radius(i),f.width,s.treadShearDepthM,s.treadPitchM,treadPhase_[i],Front(i)?m.frontOmega:m.rearOmega,0.});
         }
     }
 
     bool Touches(const AtcSoilMotion& m,double steer) const {
         const double cell=patch_.CellSize();
-        for(const auto& f:Footprints(m.yaw,steer)){
+        const auto footprints=Footprints(m.yaw,steer);
+        for(unsigned i=0;i<WheelCount();++i){const auto& f=footprints[i];
             const auto c=Center(m,f);
             const double fx=std::cos(f.heading),fy=std::sin(f.heading);
-            const double reach=std::max(f.length,2.*setup.wheelRadiusM);
+            const double reach=std::max(f.length,2.*Radius(i));
             const int nx=std::max(1,int(std::ceil(2.*reach/cell)));
             const int ny=std::max(1,int(std::ceil(2.*f.width/cell)));
             for(int i=0;i<nx;++i)for(int j=0;j<ny;++j){
@@ -162,6 +174,43 @@ public:
         return patch_.ContainsEditedOrInitial(patch_.Key({m.x-originX_+std::sin(m.yaw)*fore+std::cos(m.yaw)*side,
             m.z-originZ_+std::cos(m.yaw)*fore-std::sin(m.yaw)*side}));
     }
+    // A straight blade sweeps actual movable columns, depositing ahead of the
+    // edge. No excavation of packed gravel/bedrock and no independent overlay.
+    // Returns the resisting force for the same chassis step.
+    double PlowSweep(const AtcSoilMotion& m,double edgeFore,double edgeHeight,double width,double dt){
+        if(m.forwardMps<=.005||dt<=0.)return 0.;
+        const double cell=patch_.CellSize(),travel=m.forwardMps*dt;
+        const double sn=std::sin(m.yaw),cs=std::cos(m.yaw);
+        const Matter::SoilSurface surface(patch_,1,this,groundHeight_?&Background:nullptr);
+        const auto offset=BodyOffset(m.yaw);
+        const int count=std::max(1,int(std::ceil(width/cell)));
+        std::vector<Matter::SoilTransfer> moves;double force=0.;
+        for(int j=0;j<count;++j){
+            const double side=width*((j+.5)/count-.5);
+            const Matter::Tangent2 from{m.x-originX_+offset.x+sn*(edgeFore+travel*.5)+cs*side,
+                m.z-originZ_+offset.y+cs*(edgeFore+travel*.5)-sn*side};
+            const auto key=patch_.Key(from);
+            if(!patch_.InMatterDomain(key))continue;
+            const auto soil=patch_.Read(key);
+            const double cut=std::clamp(surface.Height(from)-(BodyHeight()+edgeHeight+edgeFore*pitch_+side*roll_),0.,.438);
+            if(cut<=0.||Matter::SoilPatch::PackedGravel(soil)||Matter::SoilPatch::Movable(soil)<=0.)continue;
+            const auto mat=patch_.BearingMaterial(soil,material_);
+            const double slice=std::min(Matter::SoilPatch::Movable(soil),cut*travel*(width/count)/(cell*cell));
+            const auto dest=patch_.Key({from.x+sn*(cell+travel),from.y+cs*(cell+travel)});
+            if(key==dest||!patch_.InMatterDomain(dest))continue;
+            moves.push_back({key,dest,slice});
+            force+=(mat.residualCohesionPa+mat.bulkDensityKgM3*9.81*cut*.5)*cut*(width/count);
+        }
+        // Bound first-pass plough resistance; the transfer itself remains
+        // volume-conserving through the shared layered soil transaction.
+        if(mobility_)mobility_->Push(moves);else patch_.Transfer(moves);
+        return std::min(force,9000.);
+    }
+    double SuspensionTravel(unsigned i)const{
+        if(!supported_||i>=WheelCount())return 0.;
+        const double fore=Front(i)?setup.frontOffsetM:setup.rearOffsetM;
+        return supportHeightM[i]-BodyHeight()-fore*pitch_-Side(i)*roll_;
+    }
     bool HasBodyPose()const{return supported_;}
     double BodyHeight()const{return heave_-CgFore()*pitch_;}
     double BodyWorldHeight()const{return datum_+BodyHeight();}
@@ -172,7 +221,7 @@ public:
     double VerticalVelocity()const{return heaveRate_;}
     double VerticalEnergy()const{return .5*setup.massKg*heaveRate_*heaveRate_+
         .5*setup.pitchInertia*pitchRate_*pitchRate_+.5*setup.rollInertia*rollRate_*rollRate_+setup.massKg*setup.gravity*heave_;}
-    std::array<double,3> supportHeightM{},supportSlope{},supportForceN{};
+    std::array<double,4> supportHeightM{},supportSlope{},supportForceN{};
     double undersideLoadN{},undersideGapM{};
     void ClearContacts(){supported_=false;heave_=heaveRate_=pitch_=pitchRate_=roll_=rollRate_=0.;for(auto& w:wheel_)w.contacts.clear();firmElastic_={};sinkageM={};normalLoadN={};shearVolumeM3={};bearingVolumeM3={};underside_.contacts.clear();supportHeightM={};supportSlope={};supportForceN={};undersideLoadN=undersideGapM=0.;}
 
@@ -180,7 +229,7 @@ public:
     // equal and opposite reaction torque to the appropriate axle. Chassis
     // yaw follows the force moments instead of an imposed steering rotation.
     // Caller supplies engine-coupled rearOmega before this contact step.
-    void Resolve(AtcSoilMotion& m,double steer,double frontBrake,double rearBrake,double dt){
+    void Resolve(AtcSoilMotion& m,double steer,double frontBrake,double rearBrake,double dt,double bladeFore=0.,double bladeHeight=0.,double bladeWidth=0.){
         const auto& s=setup;
         const double sinY=std::sin(m.yaw),cosY=std::cos(m.yaw);
         double vx=sinY*m.forwardMps+cosY*m.lateralMps;
@@ -188,38 +237,39 @@ public:
         double fx=0.,fz=0.,moment=0.,rearTorque=0.,frontTorque=0.,rolling=38.+.58*(vx*vx+vz*vz);
         const auto footprints=Footprints(m.yaw,steer);
         const Matter::SoilSurface surface(patch_,1,this,groundHeight_?&Background:nullptr);
-        std::array<Matter::SoilWheelSupport,3> supports{};
-        for(unsigned i=0;i<footprints.size();++i){
+        std::array<Matter::SoilWheelSupport,4> supports{};
+        for(unsigned i=0;i<WheelCount();++i){
             const auto& f=footprints[i];
-            supports[i]=Matter::WheelSupport(surface,Center(m,f),f.heading,s.wheelRadiusM,f.width,patch_.CellSize());
+            supports[i]=Matter::WheelSupport(surface,Center(m,f),f.heading,Radius(i),f.width,patch_.CellSize());
 
             supportHeightM[i]=supports[i].heightM;supportSlope[i]=supports[i].longitudinalSlope;
         }
         if(!supported_){
-            std::array<double,3> rest{};
-            for(unsigned i=0;i<footprints.size();++i){
+            std::array<double,4> rest{};
+            for(unsigned i=0;i<WheelCount();++i){
                 const auto& f=footprints[i];const auto hub=Center(m,f);
                 const auto key=patch_.Key({hub.x+std::cos(f.heading)*supports[i].contactForeM,
                     hub.y+std::sin(f.heading)*supports[i].contactForeM});const auto c=patch_.Read(key);
-                const auto b=Matter::SolveSoilBearing(patch_.BearingMaterial(c,material_),Matter::SoilPatch::ActiveHistory(c),f.normal,s.wheelRadiusM,f.width,f.length);
+                const auto b=Matter::SolveSoilBearing(patch_.BearingMaterial(c,material_),Matter::SoilPatch::ActiveHistory(c),f.normal,Radius(i),f.width,f.length);
                 rest[i]=supports[i].heightM-(c.thicknessM>0.&&!Matter::SoilPatch::PackedGravel(c)?std::max(0.,std::min(Matter::SoilPatch::ActiveDepth(c),b.sinkageM)-(patch_.RootSupports(c)?c.coverCompressionM:c.bearingSetM)):0.);
             }
             const double rear=(rest[1]+rest[2])*.5;
-            heave_=std::lerp(rear,rest[0],s.frontLoadFraction);
-            pitch_=(rest[0]-rear)/(s.frontOffsetM-s.rearOffsetM);
-            roll_=(rest[2]-rest[1])/s.rearTrackM;
+            const double front=s.fourWheel?(rest[0]+rest[3])*.5:rest[0];
+            heave_=std::lerp(rear,front,s.frontLoadFraction);
+            pitch_=(front-rear)/(s.frontOffsetM-s.rearOffsetM);
+            roll_=s.fourWheel?.5*((rest[2]-rest[1])/s.rearTrackM+(rest[3]-rest[0])/s.frontTrackM):(rest[2]-rest[1])/s.rearTrackM;
             heaveRate_=pitchRate_=rollRate_=0.;supported_=true;
         }
         double vertical=-s.massKg*s.gravity,pitchMoment=0.,rollMoment=0.;
-        for(unsigned i=0;i<footprints.size();++i){
+        for(unsigned i=0;i<WheelCount();++i){
             const auto& f=footprints[i];
             const double wx=vx+m.yawRate*f.offset.y+s.centerOfMassHeightM*(sinY*pitchRate_+cosY*rollRate_);
             const double wz=vz-m.yawRate*f.offset.x+s.centerOfMassHeightM*(cosY*pitchRate_-sinY*rollRate_);
             const double dx=std::cos(f.heading),dz=std::sin(f.heading);
-            const double fore=(i==0?s.frontOffsetM:s.rearOffsetM)-CgFore();
-            const double side=i==0?0.:(i==1?-s.rearTrackM*.5:s.rearTrackM*.5);
+            const double fore=(Front(i)?s.frontOffsetM:s.rearOffsetM)-CgFore();
+            const double side=Side(i);
             const auto& support=supports[i];
-            const double staticLoad=s.massKg*s.gravity*(i==0?s.frontLoadFraction:(1.-s.frontLoadFraction)*.5);
+            const double staticLoad=f.normal;
             const double gx=dx*support.longitudinalSlope-dz*support.lateralSlope;
             const double gz=dz*support.longitudinalSlope+dx*support.lateralSlope;
             const double compression=support.heightM-(heave_+fore*pitch_+side*roll_)+staticLoad/s.radialStiffnessNPerM;
@@ -228,7 +278,7 @@ public:
             const Matter::Tangent2 center{hub.x+dx*support.contactForeM,hub.y+dz*support.contactForeM};
             const auto key=patch_.Key(center);const auto soil=patch_.Read(key);
             const double load=NormalLoad(key,compression,compressionRate,s.radialStiffnessNPerM,
-                s.radialDampingNsPerM,s.wheelRadiusM,f.width,f.length);
+                s.radialDampingNsPerM,Radius(i),f.width,f.length);
             supportForceN[i]=load;
             // Resolve the wheel's surface slip and traction in the tangent
             // plane of the actual supporting profile. Traction on the bank
@@ -242,15 +292,15 @@ public:
             const double along=tf[0]*wx+tf[1]*wy+tf[2]*wz,across=ts[0]*wx+ts[1]*wy+ts[2]*wz;
             const Matter::Tangent2 tangentVelocity{dx*along-dz*across,dz*along+dx*across};
             const double normalLoad=load*normalNorm;
-            const double omega=i==0?m.frontOmega:m.rearOmega;
-            const double peripheral=omega*s.wheelRadiusM;
+            const double omega=Front(i)?m.frontOmega:m.rearOmega;
+            const double peripheral=omega*Radius(i);
             const bool firmBase=soil.thicknessM<=0.||Matter::SoilPatch::PackedGravel(soil);
             const auto bearing=firmBase?Matter::SoilBearing{}:Matter::SolveSoilBearing(
-                patch_.BearingMaterial(soil,material_),Matter::SoilPatch::ActiveHistory(soil),normalLoad,s.wheelRadiusM,f.width,f.length);
+                patch_.BearingMaterial(soil,material_),Matter::SoilPatch::ActiveHistory(soil),normalLoad,Radius(i),f.width,f.length);
             const double contactLength=bearing.contactLengthM>0.?bearing.contactLengthM:f.length;
             const Matter::TreadFrame tread{treadId_[i],hub,{wx,wz},
-                heave_+fore*pitch_+side*roll_+s.wheelRadiusM,wy,
-                f.heading,s.wheelRadiusM,f.width,s.treadShearDepthM,s.treadPitchM,treadPhase_[i],omega,support.contactForeM};
+                heave_+fore*pitch_+side*roll_+Radius(i),wy,
+                f.heading,Radius(i),f.width,s.treadShearDepthM,s.treadPitchM,treadPhase_[i],omega,support.contactForeM};
             auto r=Matter::StepSoilWheel(patch_,material_,wheel_[i],center,f.heading,
                 contactLength,f.width,s.treadShearDepthM,normalLoad,tangentVelocity,peripheral,dt,mobility_,&tread,support.longitudinalSlope);
             sinkageM[i]=r.sinkageM;normalLoadN[i]=normalLoad;
@@ -286,15 +336,15 @@ public:
             vertical+=totalY;
             pitchMoment+=fore*totalY+s.centerOfMassHeightM*(sinY*totalX+cosY*totalZ);
             rollMoment+=side*totalY+s.centerOfMassHeightM*(cosY*totalX-sinY*totalZ);
-            const double torque=-traction*s.wheelRadiusM;
-            if(i==0)frontTorque+=torque;else rearTorque+=torque;
+            const double torque=-traction*Radius(i);
+            if(Front(i))frontTorque+=torque;else rearTorque+=torque;
             // Compaction work on entry to the footprint, N*z/(n+1),
             // distributed over the contact length, rather than an arbitrary
             // drag proportional to the full wheel penetration.
             rolling+=r.mudLoadN*r.sinkageM/((patch_.BearingMaterial(soil,material_).bearingExponent+1.)*contactLength);
             const double water=patch_.WaterDepth(key);
             if(water>0.){
-                const double immersion=std::clamp(water,0.,2.*s.wheelRadiusM);
+                const double immersion=std::clamp(water,0.,2.*Radius(i));
                 const double speed=std::hypot(wx,wz);
                 const double drag=.5*1000.*1.1*f.width*immersion*speed;
                 fx-=drag*wx;fz-=drag*wz;
@@ -331,9 +381,10 @@ public:
             rollMoment+=lever*(cosY*x-sinY*z);
         }else underside_.contacts.clear();
         m.frontOmega=Brake(m.frontOmega+frontTorque*dt/s.frontInertia,
-                           frontBrake*1400.*s.wheelRadiusM,s.frontInertia,dt);
+                           frontBrake*1400.*Radius(0),s.frontInertia,dt);
         m.rearOmega=Brake(m.rearOmega+rearTorque*dt/s.rearInertia,
                           rearBrake*850.*s.wheelRadiusM,s.rearInertia,dt);
+        if(bladeWidth>0.){const double resistance=PlowSweep(m,bladeFore,bladeHeight,bladeWidth,dt);rolling+=resistance;}
         vx+=fx*dt/s.massKg;vz+=fz*dt/s.massKg;
         const double speed=std::hypot(vx,vz);
         if(speed>0.){
@@ -352,3 +403,4 @@ public:
 };
 
 } // namespace OASIS::VehicleLab
+

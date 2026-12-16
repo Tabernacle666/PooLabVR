@@ -1,6 +1,7 @@
 #pragma once
 #include "TerrBench.h"
 #include "VehicleBigRedSession.h"
+#include "VehicleFourTraxSession.h"
 #include "VehicleBikeSession.h"
 #include "VehicleEngineAudio.h"
 #include <limits>
@@ -46,7 +47,7 @@ class BetaVehicleManager {
         virtual VehicleLab::RoadPose Parking()const=0;
         virtual bool RestoreParking(const VehicleLab::RoadPose&)=0;
         virtual WorldPoint SeatPosition()const=0;
-        virtual std::array<VehicleLab::GrassWheel,3> GrassWheels()const=0;
+        virtual std::array<VehicleLab::GrassWheel,4> GrassWheels()const=0;
         virtual bool Mounted()const=0;
         virtual void LeaveSeat()=0;
         virtual bool Seated()const=0;
@@ -143,7 +144,10 @@ class BetaVehicleManager {
             const auto p=session_.SeatPosition();
             return {p.x,p.y,p.z};
         }
-        std::array<VehicleLab::GrassWheel,3> GrassWheels()const override{return session_.GrassWheels();}
+        std::array<VehicleLab::GrassWheel,4> GrassWheels()const override{
+            std::array<VehicleLab::GrassWheel,4> out{};const auto wheels=session_.GrassWheels();
+            std::copy(wheels.begin(),wheels.end(),out.begin());return out;
+        }
         bool Mounted()const override{return session_.Mounted();}
         void LeaveSeat()override{session_.LeaveSeat();}
         bool Seated()const override{return session_.Seated();}
@@ -281,7 +285,10 @@ class BetaVehicleManager {
 public:
     BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player,XMFLOAT3 ship,bool night=false,bool includeBike=true)
         :bigRedSpawn_(Spawn(building,flora,player)),mud_(building.MudExperiment()){
-        slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
+        if(GetEnvironmentVariableW(L"OASIS_FOURTRAX_GLB",nullptr,0)){
+            bigRedTuning_=VehicleLab::FactoryFourTrax;
+            slots_.push_back(std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,bigRedSpawn_,L"OASIS_FOURTRAX_GLB",0u,bigRedTuning_,night));
+        }else slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
         if(includeBike&&!mud_)slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,BikeSpawn(building,flora,ship),L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
         poses_=scene.nodes;weights_=scene.weights;
         for(const auto& slot:slots_)slot->Publish(poses_);
@@ -297,7 +304,8 @@ public:
     // Actual separate wheel footprints: front and two rear ATC; front and rear moto.
     std::array<VehicleLab::GrassWheel,5> GrassWheelContacts()const{
         const auto atc=slots_[0]->GrassWheels();
-        const auto bike=slots_.size()>1?slots_[1]->GrassWheels():std::array<VehicleLab::GrassWheel,3>{};
+        const auto bike=slots_.size()>1?slots_[1]->GrassWheels():std::array<VehicleLab::GrassWheel,4>{};
+        if(atc[3].touching)return {atc[0],atc[1],atc[2],atc[3],{}};
         return {atc[0],atc[1],atc[2],bike[0],bike[1]};
     }
     VehicleLab::BigRedTuning& BigRedSettings(){return bigRedTuning_;}
@@ -395,3 +403,4 @@ public:
     }
 };
 }
+
