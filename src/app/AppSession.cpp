@@ -3839,16 +3839,24 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     ReceptionTreeProfile=ReceptionTrees::Low;
     ReceptionVegetation=VegetationExperiment::Reference;
     ReceptionLeafPercentOverride=0u;
+    ReceptionIntelligentLeaves=false;
     wchar_t campaignFlag[4]{};
     PlanetVegetationCampaign=PlanetBenchmarkKm>0.&&GetEnvironmentVariableW(L"OASIS_VEGETATION_CAMPAIGN",campaignFlag,4u)==1u&&campaignFlag[0]==L'1';
     if(PlanetVegetationCampaign){
         wchar_t pct[8]{};
         if(GetEnvironmentVariableW(L"OASIS_BENCH_LEAF_PERCENT",pct,8u)==0u)Fail("Missing campaign leaf percent");
         if(!std::wcscmp(pct,L"100"))ReceptionLeafPercentOverride=100u;
+        else if(!std::wcscmp(pct,L"130"))ReceptionLeafPercentOverride=130u;
         else if(!std::wcscmp(pct,L"150"))ReceptionLeafPercentOverride=150u;
         else if(!std::wcscmp(pct,L"200"))ReceptionLeafPercentOverride=200u;
         else if(!std::wcscmp(pct,L"500"))ReceptionLeafPercentOverride=500u;
         else Fail("Invalid campaign leaf percent");
+        wchar_t mode[16]{};
+        if(!GetEnvironmentVariableW(L"OASIS_BENCH_LEAF_MODE",mode,16u))Fail("Missing campaign leaf mode");
+        if(!std::wcscmp(mode,L"intelligent"))ReceptionIntelligentLeaves=true;
+        else if(std::wcscmp(mode,L"baseline"))Fail("Invalid campaign leaf mode");
+        if(ReceptionIntelligentLeaves?ReceptionLeafPercent()<130u:ReceptionLeafPercent()>130u)
+            Fail("Invalid campaign leaf mode/percent pair");
     }
     PlanetBenchmarkEmpty=false;
     PlanetComposition=ReceptionComposition::Full;

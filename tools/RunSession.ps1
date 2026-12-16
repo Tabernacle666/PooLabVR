@@ -176,7 +176,8 @@ try {
             $leg=if ($campaign) {1000} else {2000}
             $warmup=if ($campaign) {20} else {12}
             $leafPct=if ($campaign) {[int]$env:OASIS_BENCH_LEAF_PERCENT} elseif ($vegetation -eq 'border30') {130} else {100}
-            $meta = [ordered]@{mode=$category;protocol=5;vegetation=$vegetation;leaf_percent=$leafPct;radius_km=$PlanetBenchmarkKm;tree=$treeProfile;composition=$composition;speed_kmh=$speeds;leg_m=$leg;warmup_s=$warmup;warmup_policy='fixed_after_bootstrap_first_submitted_frame';revision=$env:OASIS_SOURCE_REVISION;exe_sha256=$exeHash;start=(Get-Date).ToString('o');status='running'}
+            $leafMode=if ($campaign) {$env:OASIS_BENCH_LEAF_MODE} else {'baseline'}
+            $meta = [ordered]@{mode=$category;protocol=5;vegetation=$vegetation;leaf_percent=$leafPct;leaf_mode=$leafMode;radius_km=$PlanetBenchmarkKm;tree=$treeProfile;composition=$composition;speed_kmh=$speeds;leg_m=$leg;warmup_s=$warmup;warmup_policy='fixed_after_bootstrap_first_submitted_frame';revision=$env:OASIS_SOURCE_REVISION;exe_sha256=$exeHash;start=(Get-Date).ToString('o');status='running'}
             $meta | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $folder 'session.json') -Encoding UTF8
             Write-Host "$category : $folder"
             $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive','--diagnostic',('"' + $folder + '"')) -Wait -PassThru

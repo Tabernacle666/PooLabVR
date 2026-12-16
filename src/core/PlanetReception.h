@@ -15,6 +15,7 @@ inline ReceptionComposition PlanetComposition=ReceptionComposition::Full;
 inline bool PlanetShortBenchmark=false;
 inline bool PlanetVegetationCampaign=false;
 inline unsigned ReceptionLeafPercentOverride=0u;
+inline bool ReceptionIntelligentLeaves=false;
 inline double PlanetBenchmarkLegMeters(){return PlanetVegetationCampaign?1000.:2000.;}
 inline double PlanetBenchmarkWarmupSeconds(){return PlanetVegetationCampaign?20.:12.;}
 inline bool ReceptionHasSurface(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Ground;}
@@ -46,10 +47,11 @@ inline bool ReceptionExtraLeaves(){return ReceptionLeafPercent()>100u;}
 inline const char* ReceptionVegetationName(){
     if(PlanetVegetationCampaign){
         switch(ReceptionLeafPercent()){
-        case 150u:return "med-leaves150";
-        case 200u:return "med-leaves200";
-        case 500u:return "med-leaves500";
-        default:return "reference";
+        case 130u:return ReceptionIntelligentLeaves?"med-130-intelligent":"med-130-baseline";
+        case 150u:return "med-150-intelligent";
+        case 200u:return "med-200-branches";
+        case 500u:return "med-500-branches";
+        default:return "med-100-baseline";
         }
     }
     return ReceptionExtraLeaves()?"border30":ReceptionHasVegetationBorder()?"border":"reference";
