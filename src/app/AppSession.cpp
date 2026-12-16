@@ -4082,6 +4082,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                     catch(const std::exception& error){
                         campusScene->assetDegraded=true;
                         const auto line=std::string("asset_unavailable source=mg2_architectural_recipe reason=")+error.what()+"\r\n";DiagnosticLine(line.c_str());
+                        if(UrbanReception())throw;
                     }
                     if(!mg2Review)try{
                         DiagnosticLine("mg2_phase=worktop_begin\r\n");
@@ -4091,6 +4092,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                     catch(const std::exception& error){
                         campusScene->assetDegraded=true;
                         const auto line=std::string("asset_unavailable source=mg2_placement_recipe reason=")+error.what()+" action=retain_structural_recipe\r\n";DiagnosticLine(line.c_str());
+                        if(UrbanReception())throw;
                     }
                 }
                 mg2Catalog->ReleasePreparedGeometry();
@@ -4106,6 +4108,18 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 DiagnosticLine(bakeLine);
                 MarkDiagnosticStartupProgress();
             }else campusScene.emplace(source);
+            if(UrbanReception()){
+                // A missing optional texture or legacy source sets the scene-wide
+                // degraded flag. It does not invalidate the prepared office recipe.
+                // Preserve the catalogue\'s per-asset fallback policy and diagnostics.
+                if(!worktop||!pbr)Fail("Urban reception: office recipes not prepared");
+                char line[256];std::snprintf(line,sizeof(line),
+                    "urban_architecture recipes=ready pbr_sources=%zu pbr_mapped=%zu desk_parts=%zu chair_parts=%zu desktop_props=%zu scene_asset_warnings=%u\r\n",
+                    pbr->sources,pbr->mapped,worktop->heroes[Mg2Worktop::Desk].parts.size(),
+                    worktop->heroes[Mg2Worktop::OfficeChair].parts.size(),
+                    worktop->surfaces[size_t(Buildings::MountSurface::OfficeDesktop)].size(),unsigned(campusScene->assetDegraded));
+                DiagnosticLine(line);
+            }
             MarkDiagnosticStartupProgress();
             DiagnosticLine("mg2_phase=building_install_begin\r\n");
             // BETA only: install the external lawn material after the campus cache,
@@ -4131,7 +4145,6 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             else building->Install(*campusScene,world,mg2Review?nullptr:(worktop?&*worktop:nullptr),pbr?&*pbr:nullptr,mg2Review);
             if(betaMode&&!mg2Review&&(!FirstPlanetReception||UrbanReception())&&!building->MudExperiment())building->InstallGhostAssets(*campusScene);
             if(UrbanReception()){
-                if(!worktop||!pbr||campusScene->assetDegraded)Fail("Urban reception requires furnished photographic architecture");
                 InstallUrbanStudio(*campusScene,world,building->Pilot());
             }
             if(mg2Catalog&&LaunchSessionMode()==SessionMode::Chokepoint)
