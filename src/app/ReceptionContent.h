@@ -53,17 +53,20 @@ class ReceptionContent {
         return XMMATRIX(right,n,forward,XMVectorSet(0,0,0,1));
     }
     static StreetAsset LoadStreetAsset(SceneData& scene,const wchar_t* env){
+        const auto label=std::filesystem::path(env).string();
+        try{
         const DWORD count=GetEnvironmentVariableW(env,nullptr,0);
-        if(!count)Fail("Urban reception asset absent from launcher");
+        if(!count)throw std::runtime_error("missing staged asset path");
         std::wstring path(count,L'\0');
         const DWORD length=GetEnvironmentVariableW(env,path.data(),count);
-        if(!length||length>=count)Fail("Urban reception asset path");
+        if(!length||length>=count)throw std::runtime_error("invalid staged asset path");
         path.resize(length);
         auto source=LoadSceneGLTF(path,false,false);
-        if(source.objects.empty()||source.assetDegraded)Fail("Urban reception invalid street asset");
+        if(source.objects.empty())throw std::runtime_error("no street geometry");
+        const bool warnings=source.assetDegraded;
         XMFLOAT3 lo{FLT_MAX,FLT_MAX,FLT_MAX},hi{-FLT_MAX,-FLT_MAX,-FLT_MAX};
         for(const auto& part:source.objects){
-            if(part.flags&(DynamicObject|DeformedObject))Fail("Urban reception expects rigid street assets");
+            if(part.flags&(DynamicObject|DeformedObject))throw std::runtime_error("street asset is not rigid");
             const auto& range=source.meshes.ranges.at(part.mesh);
             for(uint32_t i=range.firstVertex;i<range.firstVertex+range.vertexCount;++i){
                 auto p=source.meshes.vertices[i].position;
@@ -77,10 +80,17 @@ class ReceptionContent {
         const auto offsets=AppendRigidAsset(scene,static_cast<const SceneData&>(source));
         result.parts=std::move(source.objects);
         for(auto& part:result.parts){part.mesh+=offsets.firstMesh;part.material+=offsets.firstMaterial;}
+        char line[256];std::snprintf(line,sizeof(line),"urban_street_asset=%s status=installed parts=%zu asset_warnings=%u\r\n",label.c_str(),result.parts.size(),unsigned(warnings));DiagnosticLine(line);
         return result;
+        }catch(const std::bad_alloc&){throw;}
+        catch(const std::exception& error){
+            const auto line=std::string("asset_unavailable source=urban_street asset=")+label+" reason="+error.what()+"\r\n";
+            DiagnosticLine(line.c_str());return {};
+        }
     }
     void PlaceStreet(const StreetAsset& asset,Key k,double x,double z,float yaw,bool centered,
                      std::vector<WorldObject>& objects,float stretch=1.f)const{
+        if(asset.parts.empty())return;
         const auto point=Point(k,x/Grid::Spacing,z/Grid::Spacing);if(!point)return;
         const auto local=XMMatrixTranslation(centered?-asset.center.x*stretch:0.f,-asset.bottom,
                                              centered?-asset.center.z:0.f);

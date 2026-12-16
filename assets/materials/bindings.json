@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
   "sources": {
+    "urban-guitar.gltf": {"slots":{"Laque rouge":"wood.lacquered","Plaque ivoire":"polymer.abs_matte","Erable":"wood.varnished","Palissandre":"wood.oiled","Nickel":"metal.chrome","Acier noir":"metal.steel_painted","Cordes acier":"metal.steel_polished","Bord sombre":"wood.lacquered"}},
     "acoustic_panel01.glb": {
       "slots": {
         "steel_painted": "metal.steel_painted",
