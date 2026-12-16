@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <limits>
 #include <set>
 #include <utility>
 #include <vector>
@@ -262,6 +263,18 @@ public:
     void ConfigureReceptionCover(bool longX,bool reverse=false){reception_=true;longX_=longX;reverse_=reverse;}
     void ConfigureExpandedReception(bool longX,bool reverse=false){expanded_=true;longX_=longX;reverse_=reverse;}
     void ConfigureForgivingField(){forgivingField_=true;}
+    // This reception has a rigid, slippery basal layer. It is not a change
+    // to ordinary asphalt, gravel, or the existing deep-mud recipe.
+    static constexpr double IceBaseFriction=.10;
+    bool SlipperyBase(SoilCellKey k)const noexcept{return forgivingField_&&InCore(k);}
+    double BasalGripLimit(SoilCellKey k,double depthM,double treadDepthM)const noexcept{
+        if(!SlipperyBase(k)||treadDepthM<=0.||depthM>=treadDepthM)
+            return std::numeric_limits<double>::infinity();
+        // Thin films slide on the substrate; deeper deposits progressively
+        // recover their ordinary bulk shear law. No change to normal support.
+        const double cover=std::clamp(depthM/treadDepthM,0.,1.);
+        return IceBaseFriction+.48*cover*cover;
+    }
     double WaterDepth(SoilCellKey k)const{
         const auto* s=Section(k);return s&&s->bed==Bed::Pool?std::max(0.,-SurfaceDelta(k)):0.;
     }

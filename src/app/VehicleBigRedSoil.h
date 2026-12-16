@@ -267,7 +267,9 @@ public:
                 bristle.x+=sx*dt;bristle.y+=sz*dt;
                 const double stiffness=s.firmStiffnessNPerM*firm/std::max(1.,normalLoad);
                 const double displacement=std::hypot(bristle.x,bristle.y);
-                const double limit=firm*s.firmFriction/stiffness;
+                const double iceLoad=std::clamp(r.slipperyFirmLoadN,0.,firm);
+                const double grip=(firm-iceLoad)*s.firmFriction+iceLoad*Matter::SoilPatch::IceBaseFriction;
+                const double limit=grip/stiffness;
                 if(displacement>limit){bristle.x*=limit/displacement;bristle.y*=limit/displacement;}
                 r.forceN.x-=stiffness*bristle.x;r.forceN.y-=stiffness*bristle.y;
             }else bristle={};

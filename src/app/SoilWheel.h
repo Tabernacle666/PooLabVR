@@ -10,6 +10,7 @@ struct SoilWheelState {
 struct SoilWheelResult {
     Tangent2 forceN{}; // tangent-frame force on the wheel, not on the soil
     double mudLoadN{}, sinkageM{}, plasticVolumeM3{}, bearingVolumeM3{};
+    double slipperyFirmLoadN{};
 };
 // Reduced passive earth pressure on the projected lug faces. The basal
 // shear response already exists: only the excess face strength is new.
@@ -79,7 +80,10 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
     Tangent2 exitSum{};
     for(const auto& [key,area]:areas) {
         const auto soil=patch.Read(key);
-        if(soil.thicknessM<=0.)continue;
+        if(soil.thicknessM<=0.){
+            if(patch.SlipperyBase(key))result.slipperyFirmLoadN+=pressure*area;
+            continue;
+        }
         auto previous=wheel.contacts.find(key);
         auto& state=current[key];
         if(previous!=wheel.contacts.end())state=previous->second;
@@ -138,10 +142,15 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
         const auto after=patch.Read(key);
         const double movable=SoilPatch::Movable(after);
         result.mudLoadN+=load;
-        result.forceN.x+=response.wheelForceN.x;
-        result.forceN.y+=response.wheelForceN.y;
-        result.forceN.x+=forward.x*lug.forceN;
-        result.forceN.y+=forward.y*lug.forceN;
+        // The transmitted shear of the mud film cannot exceed its basal
+        // grip. The tire may still displace material; only the horizontal
+        // reaction transferred to the chassis is limited by the slippery bed.
+        Tangent2 force{response.wheelForceN.x+forward.x*lug.forceN,
+                       response.wheelForceN.y+forward.y*lug.forceN};
+        const double limit=load*patch.BasalGripLimit(key,SoilPatch::ActiveDepth(soil),mobilizedDepthM);
+        const double magnitude=std::hypot(force.x,force.y);
+        if(magnitude>limit){const double scale=limit/magnitude;force.x*=scale;force.y*=scale;}
+        result.forceN.x+=force.x;result.forceN.y+=force.y;
         // Yielded lug faces cut the supporting bank. Move that real volume
         // into the existing tread/side-flow path, not the floor of the rut.
         // If the basal shear also yields here, only the larger swept volume
