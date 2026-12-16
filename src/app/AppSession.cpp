@@ -2544,7 +2544,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         char line[192];
         std::snprintf(line,sizeof(line),"vegetation_recipe=%s border_width_m=%.2f extra_sprigs_pct=%u\r\n",
             ReceptionVegetationName(),ReceptionHasVegetationBorder()?double(TerritorialTileMeters):0.,
-            ReceptionExtraLeaves()?30u:0u);
+            ReceptionLeafPercent()-100u);
         DiagnosticLine(line);
     }
     if(PlanetComposition!=ReceptionComposition::Full){
@@ -2827,7 +2827,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(!building||diagnosticLogPath.empty())Fail("Planet benchmark requires VR and journal");
         const auto p=building->ReceptionSpawn();
         planetRouteStart=building->Territory().Body().Surface({p.x,p.y,p.z});
-        char line[384];std::snprintf(line,sizeof(line),"planet_benchmark version=5 radius_km=%.0f tree=%s composition=%s warmup_s=12 warmup_after_bootstrap=1 warmup_fixed=1 leg_m=2000 speeds_kmh=%s vehicle=none camera=locked_forward start_x=%.3f start_z=%.3f\r\n",PlanetBenchmarkKm,ReceptionTreeName(),ReceptionCompositionName(),PlanetShortBenchmark?"200,800":"50,200,800",double(p.x),double(p.z));
+        char line[384];std::snprintf(line,sizeof(line),"planet_benchmark version=5 radius_km=%.0f tree=%s composition=%s warmup_s=%.0f warmup_after_bootstrap=1 warmup_fixed=1 leg_m=%.0f speeds_kmh=%s vehicle=none camera=locked_forward start_x=%.3f start_z=%.3f\r\n",PlanetBenchmarkKm,ReceptionTreeName(),ReceptionCompositionName(),PlanetBenchmarkWarmupSeconds(),PlanetBenchmarkLegMeters(),PlanetShortBenchmark?"200,800":"50,200,800",double(p.x),double(p.z));
         DiagnosticLine(line);
     }
     while(!xr.ExitRequested()){
@@ -3000,8 +3000,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 char line[128];std::snprintf(line,sizeof(line),"planet_stage_begin stage=1 speed_kmh=%.0f distance_m=0\r\n",planetSpeed);DiagnosticLine(line);
             }
             if(planetStage){
-                planetLeg=std::min(2000.,QpcSeconds(now-planetStageStart)*planetSpeed/3.6);
-                planetDistance=double(planetStage-1)*2000.+planetLeg;
+                planetLeg=std::min(PlanetBenchmarkLegMeters(),QpcSeconds(now-planetStageStart)*planetSpeed/3.6);
+                planetDistance=double(planetStage-1)*PlanetBenchmarkLegMeters()+planetLeg;
             }
             const auto& body=building->Territory().Body();
             const auto radial=planetRouteStart-body.center;
@@ -3504,7 +3504,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if((benchTest||routeTest||planetBenchmark||sessionTour)&&!benchmarkStartup.ready&&!exitInitiated){
             const bool submitted=frame.submitted&&!frame.captureOnly&&
                 (!betaMode||betaBootstrapCompleted>=BetaBootstrapFrames);
-            if(benchmarkStartup.Observe(QpcCounter(),submitted,planetBenchmark?12.:6.))
+            if(benchmarkStartup.Observe(QpcCounter(),submitted,planetBenchmark?PlanetBenchmarkWarmupSeconds():6.))
                 DiagnosticLine("benchmark_startup_ready\r\n");
         }
         if(frame.submitted&&sessionTour&&benchmarkStartup.ready)mappings.StartSessionTour();
@@ -3632,7 +3632,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 }
                 planetLastSubmit=now;++planetSubmitted;
             }
-            const bool legDone=planetStage&&planetLeg>=2000.&&frame.submitted;
+            const bool legDone=planetStage&&planetLeg>=PlanetBenchmarkLegMeters()&&frame.submitted;
             if(!planetLastReport||QpcSeconds(now-planetLastReport)>=1.||legDone){
                 planetLastReport=now;
                 const auto m=graphics.GetMetrics();
@@ -3668,7 +3668,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(legDone&&!exitInitiated){
                 if(planetStage==planetStageCount){
                     planetComplete=true;finishCapture=true;
-                    char line[128];std::snprintf(line,sizeof(line),"planet_benchmark_complete stages=%u distance_m=%.0f\r\n",planetStageCount,2000.*planetStageCount);DiagnosticLine(line);continue;
+                    char line[128];std::snprintf(line,sizeof(line),"planet_benchmark_complete stages=%u distance_m=%.0f\r\n",planetStageCount,PlanetBenchmarkLegMeters()*planetStageCount);DiagnosticLine(line);continue;
                 }
                 ++planetStage;planetSpeed=planetSpeeds[planetSpeedOffset+planetStage-1];
                 planetStageStart=now;planetLeg=0.;planetAttempts=planetSubmitted=0;planetWorstMs=0.;planetLastSubmit=now;planetLastReport=0;resetPlanetGaps();
@@ -3838,6 +3838,18 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     PlanetBakeOnly=PlanetBenchmarkKm>0.&&GetEnvironmentVariableW(L"OASIS_PLANET_BAKE_ONLY",bakeOnly,4u)==1u&&bakeOnly[0]==L'1';
     ReceptionTreeProfile=ReceptionTrees::Low;
     ReceptionVegetation=VegetationExperiment::Reference;
+    ReceptionLeafPercentOverride=0u;
+    wchar_t campaignFlag[4]{};
+    PlanetVegetationCampaign=PlanetBenchmarkKm>0.&&GetEnvironmentVariableW(L"OASIS_VEGETATION_CAMPAIGN",campaignFlag,4u)==1u&&campaignFlag[0]==L'1';
+    if(PlanetVegetationCampaign){
+        wchar_t pct[8]{};
+        if(GetEnvironmentVariableW(L"OASIS_BENCH_LEAF_PERCENT",pct,8u)==0u)Fail("Missing campaign leaf percent");
+        if(!std::wcscmp(pct,L"100"))ReceptionLeafPercentOverride=100u;
+        else if(!std::wcscmp(pct,L"150"))ReceptionLeafPercentOverride=150u;
+        else if(!std::wcscmp(pct,L"200"))ReceptionLeafPercentOverride=200u;
+        else if(!std::wcscmp(pct,L"500"))ReceptionLeafPercentOverride=500u;
+        else Fail("Invalid campaign leaf percent");
+    }
     PlanetBenchmarkEmpty=false;
     PlanetComposition=ReceptionComposition::Full;
     wchar_t shortBench[4]{};

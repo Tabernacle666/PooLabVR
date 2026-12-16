@@ -172,7 +172,11 @@ try {
             $treeProfile=if ($PlanetBenchmarkTree -eq 'trees') {'med'} elseif ($isolated) {'none'} elseif ($PlanetBenchmarkTree -in @('med-border','med-border30')) {'med'} else {$PlanetBenchmarkTree}
             New-Item -ItemType Directory -Force -Path $folder | Out-Null
             $vegetation=if ($PlanetBenchmarkTree -eq 'med-border30') {'border30'} elseif ($PlanetBenchmarkTree -eq 'med-border') {'border'} else {'reference'}
-            $meta = [ordered]@{mode=$category;protocol=5;vegetation=$vegetation;radius_km=$PlanetBenchmarkKm;tree=$treeProfile;composition=$composition;speed_kmh=$speeds;leg_m=2000;warmup_s=12;warmup_policy='fixed_after_bootstrap_first_submitted_frame';revision=$env:OASIS_SOURCE_REVISION;exe_sha256=$exeHash;start=(Get-Date).ToString('o');status='running'}
+            $campaign=$env:OASIS_VEGETATION_CAMPAIGN -eq '1'
+            $leg=if ($campaign) {1000} else {2000}
+            $warmup=if ($campaign) {20} else {12}
+            $leafPct=if ($campaign) {[int]$env:OASIS_BENCH_LEAF_PERCENT} elseif ($vegetation -eq 'border30') {130} else {100}
+            $meta = [ordered]@{mode=$category;protocol=5;vegetation=$vegetation;leaf_percent=$leafPct;radius_km=$PlanetBenchmarkKm;tree=$treeProfile;composition=$composition;speed_kmh=$speeds;leg_m=$leg;warmup_s=$warmup;warmup_policy='fixed_after_bootstrap_first_submitted_frame';revision=$env:OASIS_SOURCE_REVISION;exe_sha256=$exeHash;start=(Get-Date).ToString('o');status='running'}
             $meta | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $folder 'session.json') -Encoding UTF8
             Write-Host "$category : $folder"
             $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive','--diagnostic',('"' + $folder + '"')) -Wait -PassThru

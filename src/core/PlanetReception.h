@@ -13,6 +13,10 @@ inline bool PlanetBenchmarkEmpty=false;
 enum class ReceptionComposition {Full,Empty,Ground,Grass,Trees,Lightpole,Offices};
 inline ReceptionComposition PlanetComposition=ReceptionComposition::Full;
 inline bool PlanetShortBenchmark=false;
+inline bool PlanetVegetationCampaign=false;
+inline unsigned ReceptionLeafPercentOverride=0u;
+inline double PlanetBenchmarkLegMeters(){return PlanetVegetationCampaign?1000.:2000.;}
+inline double PlanetBenchmarkWarmupSeconds(){return PlanetVegetationCampaign?20.:12.;}
 inline bool ReceptionHasSurface(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Ground;}
 inline bool ReceptionHasGrass(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Grass;}
 inline bool ReceptionHasTrees(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Trees;}
@@ -37,7 +41,8 @@ inline ReceptionTrees ReceptionTreeProfile=ReceptionTrees::Low;
 enum class VegetationExperiment {Reference,Border,BorderLeaves30};
 inline VegetationExperiment ReceptionVegetation=VegetationExperiment::Reference;
 inline bool ReceptionHasVegetationBorder(){return ReceptionVegetation!=VegetationExperiment::Reference;}
-inline bool ReceptionExtraLeaves(){return ReceptionVegetation==VegetationExperiment::BorderLeaves30;}
+inline unsigned ReceptionLeafPercent(){return ReceptionLeafPercentOverride?ReceptionLeafPercentOverride:ReceptionVegetation==VegetationExperiment::BorderLeaves30?130u:100u;}
+inline bool ReceptionExtraLeaves(){return ReceptionLeafPercent()>100u;}
 inline const char* ReceptionVegetationName(){
     return ReceptionExtraLeaves()?"border30":ReceptionHasVegetationBorder()?"border":"reference";
 }

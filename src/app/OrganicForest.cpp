@@ -508,7 +508,7 @@ CanopyAssembly MakeBroadleaf(CanopyLibrary& library,unsigned seed,const GrowthFo
     }
     return std::move(tree.assembly);
 }
-// Add round(0.30 * original sprigs) at their existing woody attachments.
+// Add the requested proportion of sprigs at their existing woody attachments.
 // Preserve all original geometry, leaf sizes, branches and planting envelope.
 void AddExperimentalLeaves(CanopyLibrary& library,CanopyAssembly& assembly){
     auto& placements=assembly.placements;
@@ -525,26 +525,32 @@ void AddExperimentalLeaves(CanopyLibrary& library,CanopyAssembly& assembly){
         const float c=std::cos(angle),s=std::sin(angle);
         return Add(Add(Scale(v,c),Scale(Cross(axis,v),s)),Scale(axis,Dot(axis,v)*(1.f-c)));
     };
-    placements.reserve(placements.size()+(3u*foliage.size()+5u)/10u);
+    const size_t extra=ReceptionLeafPercent()-100u;
+    placements.reserve(placements.size()+(extra*foliage.size()+50u)/100u);
     for(size_t j=0;j<foliage.size();++j){
-        if((3u*(j+1u)+5u)/10u==(3u*j+5u)/10u)continue;
+      const size_t copies=(extra*(j+1u)+50u)/100u-(extra*j+50u)/100u;
+      for(size_t k=0;k<copies;++k){
         auto p=placements[foliage[j]];
         const auto direction=Sub(p.tip,p.root);
         // Fallback is a crossed sprig at the same stem, never a coincident copy.
         const auto axis=Unit(direction);
         const float turn=(j&1u)?1.f:-1.f;
         const auto originalTransverse=p.transverse;
-        p.transverse=rotate(originalTransverse,axis,turn*1.05f);
+        const float extraTurn=float(k)*.61f;
+        p.transverse=rotate(originalTransverse,axis,turn*(1.05f+extraTurn));
         if(p.parent!=Invalid){
             const auto& parent=placements[p.parent];
             const auto tangent=Unit(Sub(parent.tip,parent.root));
             for(float angle:{turn*.87f,-turn*.87f,turn*1.40f,-turn*1.40f}){
+                angle+=turn*extraTurn;
                 const auto tip=Add(p.root,rotate(direction,tangent,angle));
                 if(std::hypot(tip.x,tip.z)+std::max(p.radius0,p.radius1)>radius)continue;
                 p.tip=tip;p.transverse=rotate(originalTransverse,tangent,angle);break;
             }
         }
+        if(k) p.transverse=rotate(p.transverse,Unit(Sub(p.tip,p.root)),float(k)*.49f);
         placements.push_back(p);
+      }
     }
 }
 CanopyAssembly MakeVariant(CanopyLibrary& library,uint32_t species,uint32_t variation){

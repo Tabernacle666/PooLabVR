@@ -31,7 +31,7 @@ inline std::filesystem::path Key(const wchar_t* group,std::string identity){
 inline std::string RecipeIdentity(unsigned species,unsigned variant){
     return "botanical-recipe-v1/"+std::to_string(species)+"/"+std::to_string(variant)+"/"+
         std::to_string(RecipeRevision.at(species))+"/"+std::to_string(sizeof(CanopyPartPlacement))+
-        (ReceptionExtraLeaves()?"/sprigs-plus30-v1":"");
+        (ReceptionLeafPercent()==130u?"/sprigs-plus30-v1":ReceptionExtraLeaves()?"/sprigs-percent-v1-"+std::to_string(ReceptionLeafPercent()):"");
 }
 inline std::filesystem::path RecipeKey(unsigned species,unsigned variant){
     return Key(L"botanical-recipes",RecipeIdentity(species,variant));
