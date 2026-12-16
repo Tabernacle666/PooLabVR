@@ -340,6 +340,16 @@ Catalog BuildCatalog(const SceneData& scene){
             Build(data,Extract(scene,assembly.meshes[part],assembly.materials[part],part==1u),model);
         }
     }
+    if(willow){
+        Check(data.modelCount==8u&&scene.forestUnderstory.size()==7u,"Willow catalogue model ABI");
+        const auto& assembly=scene.canopy.assemblies[8u];
+        // Publish the willow before the native grass source. Its model ID
+        // remains 15; physical catalogue order is independent of model ID.
+        for(uint32_t part=0;part<2u;++part){
+            data.sourceMeshes.push_back(assembly.meshes[part]);
+            Build(data,Extract(scene,assembly.meshes[part],assembly.materials[part],part==1u),15u);
+        }
+    }
     const uint32_t treeModels=data.modelCount;
     for(uint32_t i=0;i<scene.forestUnderstory.size();++i){
         const auto& source=scene.forestUnderstory[i];
@@ -351,16 +361,10 @@ Catalog BuildCatalog(const SceneData& scene){
         }
     }
     data.modelCount=U(size_t(treeModels)+scene.forestUnderstory.size());
+    // Grass provenance covers the final native source and auxiliary groups
+    // must remain the final contiguous range of the whole catalogue.
     AddInteractiveGrass(data,scene);
-    if(willow){
-        Check(data.modelCount==15u,"Willow catalogue model ABI");
-        const auto& assembly=scene.canopy.assemblies[8u];
-        for(uint32_t part=0;part<2u;++part){
-            data.sourceMeshes.push_back(assembly.meshes[part]);
-            Build(data,Extract(scene,assembly.meshes[part],assembly.materials[part],part==1u),15u);
-        }
-        ++data.modelCount;
-    }
+    if(willow)++data.modelCount;
     Check(!data.groups.empty()&&!data.clusters.empty()&&data.geometry.size()==data.sourceMeshes.size(),"forest catalogue incomplete");
     return data;
 }
