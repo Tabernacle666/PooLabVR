@@ -135,7 +135,7 @@ class SoilPatch {
     double cellM_;
     std::int64_t width_,height_;
     double initialDepthM_,timeS_{},cohesionScale_{1.};
-    bool reception_{},expanded_{},longX_{},reverse_{};
+    bool reception_{},expanded_{},forgivingField_{},longX_{},reverse_{};
     // Optional reception-domain boundary. General material patches remain
     // unbounded; the current CAPACITES site is an open, absorbing boundary.
     std::int64_t transportHalo_{-1};
@@ -172,6 +172,7 @@ class SoilPatch {
             c.looseM=s->snowM;c.overburdenM=s->snowM;c.looseHistory.snowFraction=s->snowM>0.?1.:0.;
             return c;
         }
+        if(forgivingField_&&c.thicknessM>0.)c.history.forgivingMudFraction=1.;
         if(reception_&&c.thicknessM>0.){
             const auto count=longX_?width_:height_;
             auto axis=longX_?k.x:k.y;
@@ -260,13 +261,14 @@ public:
     // Configure before mutation. The 10 sections are implicit, no dense allocation.
     void ConfigureReceptionCover(bool longX,bool reverse=false){reception_=true;longX_=longX;reverse_=reverse;}
     void ConfigureExpandedReception(bool longX,bool reverse=false){expanded_=true;longX_=longX;reverse_=reverse;}
+    void ConfigureForgivingField(){forgivingField_=true;}
     double WaterDepth(SoilCellKey k)const{
         const auto* s=Section(k);return s&&s->bed==Bed::Pool?std::max(0.,-SurfaceDelta(k)):0.;
     }
     bool IsPool(SoilCellKey k)const{const auto* s=Section(k);return s&&s->bed==Bed::Pool;}
     bool IsAsphalt(SoilCellKey k)const{const auto* s=Section(k);return s&&s->bed==Bed::Asphalt;}
-    bool FlatReceptionBase(SoilCellKey k)const{return expanded_&&InMatterDomain(k);}
-    bool LocalReception()const noexcept{return expanded_;}
+    bool FlatReceptionBase(SoilCellKey k)const{return (expanded_||forgivingField_)&&InMatterDomain(k);}
+    bool LocalReception()const noexcept{return expanded_||forgivingField_;}
     bool MatterBoundary(SoilCellKey k)const noexcept{return !InMatterDomain(k);}
     static const SoilHistory& ActiveHistory(const SoilColumn& c){return c.layered&&c.looseM>0.?c.looseHistory:c.history;}
     static SoilHistory& ActiveHistory(SoilColumn& c){return c.layered&&c.looseM>0.?c.looseHistory:c.history;}

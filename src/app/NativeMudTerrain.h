@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <bit>
 #include <map>
+#include <optional>
 #include <set>
 #include <string_view>
 #include <vector>
@@ -23,10 +24,14 @@ class NativeMudTerrain {
     static constexpr int Cells=20, ShortPages=5, LongPages=80, Halo=2;
     static constexpr double Cell=.1, PageM=Cells*Cell;
     static constexpr int Grid=Cells+1;
+    static constexpr int FieldPages=500,BlockPages=10,FieldEnter=10,FieldExit=12;
+    static constexpr double FieldDepthM=.01;
+    static_assert(FieldPages*PageM==1000.&&FieldPages%BlockPages==0);
+    static_assert((2*FieldExit+1)*(2*FieldExit+1)<(ShortPages+2*Halo)*(LongPages+2*Halo));
     // Illustrative wet organic soil; physical calibration remains open.
     static constexpr Matter::SoilMaterial Recipe=Matter::ReceptionMud;
     int xPages_,zPages_;
-    bool longX_,reverse_;
+    bool longX_,reverse_,field_;
     Matter::SoilPatch patch_;
     Matter::SoilSurface surface_{patch_,Cells};
     Matter::SoilMobility mobility_{patch_,Recipe};
@@ -47,6 +52,7 @@ class NativeMudTerrain {
         WorldObject object{};
         std::vector<float> published;
         std::vector<uint8_t> cover;
+        bool resolved{};
     };
     struct Pending {
         Key key;
@@ -64,6 +70,12 @@ class NativeMudTerrain {
     std::set<uint32_t> initialMeshes_;
     std::vector<Pending> pending_;
     bool reportedPressure_{};
+    uint32_t fieldBlockMesh_{Invalid};
+    std::map<Key,uint64_t> fieldCoarse_;
+    std::set<Key> fieldActive_;
+    std::map<Key,std::set<Key>> fieldTouched_;
+    std::optional<Key> fieldView_;
+    uint64_t lastFieldReport_{};
 
     // Shared solid clod mesh. Its nominal radius is one; each
     // instance scale follows the volume of the actual moving parcel.
@@ -323,6 +335,112 @@ class NativeMudTerrain {
     Key PageAt(double x,double z)const{
         return {int64_t(std::floor((x-x_)/PageM)),int64_t(std::floor((z-z_)/PageM))};
     }
+    static Key FieldBlock(Key k){return {k.x/BlockPages,k.y/BlockPages};}
+    static bool FieldNear(Key k,Key v,int reach){
+        return std::abs(k.x-v.x)<=reach&&std::abs(k.y-v.y)<=reach;
+    }
+    static bool BlockNear(Key b,Key v,int reach){
+        const auto x=std::clamp(v.x,b.x*BlockPages,b.x*BlockPages+BlockPages-1);
+        const auto z=std::clamp(v.y,b.y*BlockPages,b.y*BlockPages+BlockPages-1);
+        return FieldNear({x,z},v,reach);
+    }
+    WorldObject FieldObject(Key page,bool block=false)const{
+        WorldObject o{};o.mesh=block?fieldBlockMesh_:flatMeshes_[4];o.material=stripMaterial_;
+        o.current.p={x_+float(page.x*PageM),y_,z_+float(page.y*PageM)};o.previous=o.current;
+        o.boundRadius=float(PageM*(block?BlockPages:1)*std::sqrt(2.));o.tileLayer=TerrainTileLayer;
+        return o;
+    }
+    void InstallField(SceneData& scene,WorldRegistry& world){
+        // One shared 20 m mesh repeats the 2 m leaf atlas phase. The 100
+        // million physical columns are implicit until actually modified.
+        auto& m=scene.meshes;MeshRange range{};
+        range.firstVertex=uint32_t(m.vertices.size());range.firstIndex=uint32_t(m.indices.size());
+        range.firstMeshlet=uint32_t(m.meshlets.size());
+        for(int z=0;z<BlockPages;++z)for(int x=0;x<BlockPages;++x){
+            const float a=float(x*PageM),b=float(z*PageM),d=float(PageM);
+            const auto i=uint32_t(m.vertices.size());
+            m.vertices.insert(m.vertices.end(),{Vertex{{a,0,b},{0,1,0},AtlasUv(4,0,0)},
+                Vertex{{a,0,b+d},{0,1,0},AtlasUv(4,0,1)},
+                Vertex{{a+d,0,b+d},{0,1,0},AtlasUv(4,1,1)},
+                Vertex{{a+d,0,b},{0,1,0},AtlasUv(4,1,0)}});
+            m.indices.insert(m.indices.end(),{i,i+1,i+2,i,i+2,i+3});
+        }
+        FinishRange(m,range);fieldBlockMesh_=uint32_t(m.ranges.size());m.ranges.push_back(range);
+        m.deformations.emplace_back();m.motions.emplace_back();m.skin.resize(m.vertices.size());
+        if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
+        InstallClods(scene);
+        std::vector<WorldObject> objects;std::vector<Key> blocks;
+        for(int z=0;z<FieldPages/BlockPages;++z)for(int x=0;x<FieldPages/BlockPages;++x){
+            blocks.push_back({x,z});objects.push_back(FieldObject({x*BlockPages,z*BlockPages},true));
+        }
+        const auto ids=world.CreateBatch(objects);
+        for(size_t i=0;i<ids.size();++i)fieldCoarse_.emplace(blocks[i],ids[i]);
+        DiagnosticLine("capacites_field size_m=1000x1000 depth_m=0.01 cell_m=0.1 coarse_routes=2500 initial_columns=0\r\n");
+    }
+    void EnsureFieldBlock(WorldRegistry& world,Key b){
+        if(fieldActive_.contains(b))return;
+        const std::array<uint64_t,1> removed{fieldCoarse_.at(b)};
+        std::vector<WorldObject> objects;std::vector<Key> keys;
+        for(int z=0;z<BlockPages;++z)for(int x=0;x<BlockPages;++x){
+            const Key k{b.x*BlockPages+x,b.y*BlockPages+z};
+            keys.push_back(k);objects.push_back(FieldObject(k));
+        }
+        const auto ids=world.ApplyBatch({},removed,objects,{},{},true);
+        for(size_t i=0;i<ids.size();++i)pages_.emplace(keys[i],Page{ids[i],objects[i],{},{},false});
+        fieldCoarse_.erase(b);fieldActive_.insert(b);
+    }
+    void FieldResidency(Graphics& graphics,WorldRegistry& world,Key viewer){
+        if(fieldView_&&*fieldView_==viewer)return;
+        fieldView_=viewer;
+        // Only after pending publication; no live upload may be retired.
+        // The canonical edits and spatial history survive eviction.
+        std::vector<WorldRegistry::Change> reset;std::vector<uint32_t> retired;
+        for(auto it=fieldActive_.begin();it!=fieldActive_.end();){
+            const auto b=*it;
+            if(!BlockNear(b,viewer,FieldExit)){
+                std::vector<uint64_t> removed;std::vector<uint32_t> meshes;
+                for(int z=0;z<BlockPages;++z)for(int x=0;x<BlockPages;++x){
+                    const Key k{b.x*BlockPages+x,b.y*BlockPages+z};
+                    const auto& p=pages_.at(k);removed.push_back(p.route);
+                    if(!IsFlat(p.object.mesh))meshes.push_back(p.object.mesh);
+                }
+                const std::array<WorldObject,1> added{FieldObject({b.x*BlockPages,b.y*BlockPages},true)};
+                const auto ids=world.ApplyBatch({},removed,added,{},{},true);
+                for(auto mesh:meshes)graphics.ReleaseRuntimeMesh(mesh);
+                for(int z=0;z<BlockPages;++z)for(int x=0;x<BlockPages;++x){
+                    const Key k{b.x*BlockPages+x,b.y*BlockPages+z};
+                    pages_.erase(k);dirty_.erase(k);deferred_.erase(k);
+                }
+                fieldCoarse_.emplace(b,ids.front());it=fieldActive_.erase(it);continue;
+            }
+            for(int z=0;z<BlockPages;++z)for(int x=0;x<BlockPages;++x){
+                const Key k{b.x*BlockPages+x,b.y*BlockPages+z};
+                if(FieldNear(k,viewer,FieldExit))continue;
+                auto& p=pages_.at(k);
+                if(!IsFlat(p.object.mesh)){
+                    retired.push_back(p.object.mesh);p.object=FieldObject(k);reset.push_back({p.route,p.object});
+                }
+                p.published.clear();p.cover.clear();p.resolved=false;
+                dirty_.erase(k);deferred_.erase(k);
+            }
+            ++it;
+        }
+        if(!reset.empty())world.ApplyBatch(reset,{},{});
+        for(auto mesh:retired)graphics.ReleaseRuntimeMesh(mesh);
+        // No scan of the route already travelled: only nearby history buckets.
+        const auto low=FieldBlock({std::clamp(viewer.x-FieldEnter,int64_t(0),int64_t(FieldPages-1)),
+                                   std::clamp(viewer.y-FieldEnter,int64_t(0),int64_t(FieldPages-1))});
+        const auto high=FieldBlock({std::clamp(viewer.x+FieldEnter,int64_t(0),int64_t(FieldPages-1)),
+                                    std::clamp(viewer.y+FieldEnter,int64_t(0),int64_t(FieldPages-1))});
+        for(auto z=low.y;z<=high.y;++z)for(auto x=low.x;x<=high.x;++x){
+            const auto found=fieldTouched_.find({x,z});if(found==fieldTouched_.end())continue;
+            for(const auto k:found->second){
+                if(!FieldNear(k,viewer,FieldEnter))continue;
+                const auto p=pages_.find(k);
+                if((p==pages_.end()||!p->second.resolved)&&!deferred_.contains(k))dirty_.insert(k);
+            }
+        }
+    }
     std::vector<float> Snapshot(Key k)const{
         // Include the one-vertex normal halo, so the comparison describes
         // the entire rendered payload including normals at page seams.
@@ -388,21 +506,23 @@ public:
     // Explicit test coverage plus one ordinary-ground page around its edges.
     // During this reception, the outer edge is also the absorbing matter boundary.
     static constexpr uint32_t GeometryPages=(ShortPages+2*Halo)*(LongPages+2*Halo);
-    NativeMudTerrain(float centerX,float centerZ,float datum,bool longX,bool reverse=false)
-        :xPages_(longX?LongPages:ShortPages),zPages_(longX?ShortPages:LongPages),
-         longX_(longX),reverse_(reverse),
-         patch_(Cell,xPages_*Cells,Matter::ReceptionDepthM,zPages_*Cells),
+    NativeMudTerrain(float centerX,float centerZ,float datum,bool longX,bool reverse=false,bool field=true)
+        :xPages_(field?FieldPages:(longX?LongPages:ShortPages)),zPages_(field?FieldPages:(longX?ShortPages:LongPages)),
+         longX_(longX),reverse_(reverse),field_(field),
+         patch_(Cell,xPages_*Cells,field?FieldDepthM:Matter::ReceptionDepthM,zPages_*Cells),
          x_(centerX-float(xPages_*PageM*.5)),z_(centerZ-float(zPages_*PageM*.5)),y_(datum),
          drive_(patch_,Recipe,x_,z_,y_){
-            patch_.ConfigureExpandedReception(longX,reverse);
+            if(field_)patch_.ConfigureForgivingField();
+             else patch_.ConfigureExpandedReception(longX,reverse);
             patch_.LimitTransportToHalo(0);
             drive_.BindMobility(mobility_);
          }
     NativeMudTerrain(const NativeMudTerrain&)=delete;
     NativeMudTerrain& operator=(const NativeMudTerrain&)=delete;
     BuildingFootprint Bounds()const{
-        return {{x_-float(Halo*PageM),y_,z_-float(Halo*PageM)},
-                float((xPages_+2*Halo)*PageM),float((zPages_+2*Halo)*PageM),0.f};
+        const int halo=field_?0:Halo;
+        return {{x_-float(halo*PageM),y_,z_-float(halo*PageM)},
+                float((xPages_+2*halo)*PageM),float((zPages_+2*halo)*PageM),0.f};
     }
     bool Intersects(XMFLOAT3 p,float radius)const noexcept{
         const auto b=Bounds();
@@ -430,6 +550,7 @@ public:
     XMFLOAT3 ParkingSite(bool bike)const noexcept{return TrackPoint(-2.2f,bike?2.2f:-2.2f);}
     static constexpr float ReceptionRadiusM=500.f;
     bool InReceptionRadius(XMFLOAT3 p)const noexcept{
+        if(field_)return Intersects(p,0.f);
         const auto center=TrackPoint(80.f,0.f);
         const double dx=double(p.x)-center.x,dz=double(p.z)-center.z;
         return dx*dx+dz*dz<=double(ReceptionRadiusM)*ReceptionRadiusM;
@@ -442,7 +563,7 @@ public:
     }
 
     void Install(SceneData& scene,WorldRegistry& world,uint32_t firmMaterial){
-        if(!pages_.empty())Fail("CAPACITES mud installed twice");
+        if(!pages_.empty()||!fieldCoarse_.empty())Fail("CAPACITES mud installed twice");
         // Flat pages share one native quad, without an underlying duplicate.
         AssetMaterial mud{};
         mud.colorRoughness={.145f,.085f,.045f,.48f};
@@ -468,6 +589,7 @@ public:
         }
         m.skin.resize(m.vertices.size());
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
+        if(field_){InstallField(scene,world);return;}
         std::vector<WorldObject> objects;objects.reserve(GeometryPages);
         std::vector<Key> keys;keys.reserve(GeometryPages);
         for(int z=-Halo;z<zPages_+Halo;++z)for(int x=-Halo;x<xPages_+Halo;++x){
@@ -518,8 +640,9 @@ public:
             x_,y_,z_,GeometryPages,patch_.Edits().size());DiagnosticLine(line);
     }
 
-    void Tick(Graphics& graphics,WorldRegistry& world,double dt){
-        if(pages_.empty())return;
+    void Tick(Graphics& graphics,WorldRegistry& world,double dt,XMFLOAT3 viewer){
+        if(!field_&&pages_.empty())return;
+        const auto viewerPage=PageAt(viewer.x,viewer.z);
         const auto t0=GetTickCount64();
         mobility_.Step(dt);
         const auto t1=GetTickCount64();
@@ -535,11 +658,22 @@ public:
         const auto changed=surface_.AffectedPages(patch_.TakeSurfaceChanges(),2);
         // The idle path owns no GPU upload, registry patch or BLAS work.
         // The previous published routes are already ordinary static objects.
-        if(changed.empty()&&pending_.empty()&&dirty_.empty()&&deferred_.empty()){
+        if(field_&&t0-lastFieldReport_>=5000){
+            lastFieldReport_=t0;size_t detail=0;
+            for(const auto& [k,p]:pages_)if(!IsFlat(p.object.mesh))++detail;
+            char line[240];std::snprintf(line,sizeof(line),"capacites_field edited_columns=%zu history_blocks=%zu coarse=%zu split=%zu detail=%zu active=%zu pending=%zu dirty=%zu\r\n",
+                patch_.Edits().size(),fieldTouched_.size(),fieldCoarse_.size(),fieldActive_.size(),detail,mobility_.ActiveCells(),pending_.size(),dirty_.size());DiagnosticLine(line);
+        }
+        if(changed.empty()&&pending_.empty()&&dirty_.empty()&&deferred_.empty()&&(!field_||(fieldView_&&*fieldView_==viewerPage))){
             reportSlow();return;
         }
         for(const auto k:changed){
-            if(Core(k)&&pages_.contains(k))dirty_.insert(k);
+            if(!Core(k))continue;
+            if(field_){
+                fieldTouched_[FieldBlock(k)].insert(k);
+                if(auto p=pages_.find(k);p!=pages_.end())p->second.resolved=false;
+                if(FieldNear(k,viewerPage,FieldEnter))dirty_.insert(k);
+            }else if(pages_.contains(k))dirty_.insert(k);
         }
         // A change from a loaded root mat may have no mobility frontier.
         // Treat that frame as active too. At rest only the exact last
@@ -568,28 +702,45 @@ public:
             world.ApplyBatch(changes,{},{});
             for(size_t i=0;i<pending_.size();++i){
                 auto& p=pending_[i];auto& page=pages_.at(p.key);
-                page.object=changes[i].object;page.published=std::move(p.heights);page.cover=std::move(p.cover);
+                page.object=changes[i].object;page.published=std::move(p.heights);page.cover=std::move(p.cover);page.resolved=!dirty_.contains(p.key);
             }
             for(auto mesh:retired)graphics.ReleaseRuntimeMesh(mesh);
             pending_.clear();
         }
-        // Do not discard edits when pages are busy. The queue coalesces
-        // multiple mutations of the same page; no artificial per-frame quota.
+        if(field_){
+            FieldResidency(graphics,world,viewerPage);
+            for(auto it=dirty_.begin();it!=dirty_.end();){
+                if(!FieldNear(*it,viewerPage,FieldEnter))it=dirty_.erase(it);else ++it;
+            }
+        }
+        // Nearest work first, bounded submission; the physical state is not capped.
         if(dirty_.empty()){reportSlow();return;}
+        std::vector<Key> order(dirty_.begin(),dirty_.end());
+        if(field_)std::sort(order.begin(),order.end(),[&](Key a,Key b){
+            const auto d=[&](Key k){return std::max(std::abs(k.x-viewerPage.x),std::abs(k.y-viewerPage.y));};
+            return d(a)<d(b);
+        });
         graphics.BeginRuntimeMeshBatch();
-        for(auto it=dirty_.begin();it!=dirty_.end();){
-            const auto k=*it;auto h=Snapshot(k);auto cover=CoverSnapshot(k);
-            const auto& page=pages_.at(k);
+        for(const auto k:order){
+            if(field_&&pending_.size()>=4u)break;
+            if(field_)EnsureFieldBlock(world,FieldBlock(k));
+            auto h=Snapshot(k);auto cover=CoverSnapshot(k);
+            auto& page=pages_.at(k);
+            if(field_&&IsFlat(page.object.mesh)&&
+               std::all_of(h.begin(),h.end(),[](float v){return v==0.f;})&&
+               std::all_of(cover.begin(),cover.end(),[](uint8_t v){return v==4u;})){
+                page.resolved=true;deferred_.erase(k);dirty_.erase(k);continue;
+            }
             // The physical solver keeps every edit in double precision.
             // Do not allocate a new BLAS for an identical native payload.
             if(h==page.published&&cover==page.cover){
-                deferred_.erase(k);it=dirty_.erase(it);continue;
+                page.resolved=true;deferred_.erase(k);dirty_.erase(k);continue;
             }
             if(activePages.contains(k)&&cover==page.cover&&h.size()==page.published.size()){
                 float error=0.f;
                 for(size_t i=0;i<h.size();++i)error=std::max(error,std::abs(h[i]-page.published[i]));
                 if(error<PublicationErrorM){
-                    deferred_.insert(k);it=dirty_.erase(it);continue;
+                    deferred_.insert(k);dirty_.erase(k);continue;
                 }
             }
             float radius=0.f;auto vertices=Geometry(k,h,cover,radius);
@@ -600,7 +751,7 @@ public:
             }
             reportedPressure_=false;
             pending_.push_back({k,*mesh,radius,std::move(h),std::move(cover)});
-            deferred_.erase(k);it=dirty_.erase(it);
+            deferred_.erase(k);dirty_.erase(k);
         }
         graphics.EndRuntimeMeshBatch();
         reportSlow();

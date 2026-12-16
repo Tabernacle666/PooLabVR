@@ -3427,7 +3427,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             previousMatterTime=now;
             // Flight follows elapsed world time, not the headset refresh period.
             mud->SetCohesionScale(atmosphere.soilCohesion);
-            mud->Tick(graphics,world,elapsed);
+            mud->Tick(graphics,world,elapsed,frame.input.head.p);
         }
         // Read the key even outside the vehicle so stale presses cannot
         // toggle the camera on the next boarding. The raw-input sink works

@@ -18,7 +18,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     std::optional<BuildingFootprint> lab;
     if(soilLab){
         const auto* mud=sites->terrain.Mud();
-        if(!mud)Fail("CAPACITES soil lab requires its technical strip");
+        if(!mud)Fail("CAPACITES soil lab requires its native matter domain");
         lab=mud->Bounds();
     }
     Population result;
@@ -139,8 +139,11 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                     const double dx=std::max({double(ring.origin.x)-px,px-double(ring.origin.x+ring.width),0.});
                     const double dz=std::max({double(ring.origin.z)-pz,pz-double(ring.origin.z+ring.depth),0.});
                     const double outside=std::max(dx,dz);
-                    if(outside<4.||outside>10.)continue;
-                    const double py=stock.body.TangentHeight(px,pz);
+                    const bool field=ring.width>=1000.f&&ring.depth>=1000.f;
+                    if(field){
+                        if(ordinal!=4u||x%10!=0||z%10!=0||outside!=0.)continue;
+                    }else if(outside<4.||outside>10.)continue;
+                    const double py=field?double(ring.origin.y):stock.body.TangentHeight(px,pz);
                     if(!std::isfinite(py))continue;
                     const auto offset=RelativeTo({px,py,pz},anchor);
                     plants.push_back({offset.x,offset.z,scale,XM_2PI*random(seed,0x816u),
