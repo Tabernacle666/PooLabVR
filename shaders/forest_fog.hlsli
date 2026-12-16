@@ -95,9 +95,9 @@ float ForestFogTransmission(float4 air,float altitude,float strength,float3 dire
 // Two stereo representative rays, rounded UP to the next transmission
 // band: stable cached projection without an optical proof per partition.
 // Never remove geometry solely because a representative sample is opaque.
-uint ForestFogBand(float4 air,float altitude,float strength,float4 eye0,float4 eye1,float3 point){
+uint ForestFogBand(float4 air,float altitude,float strength,float4 eye0,float4 eye1,float3 samplePosition){
     if(strength<=0.f||dot(air.xyz,air.xyz)<=.5f)return 16u;
-    const float3 d0=point-eye0.xyz,d1=point-eye1.xyz;
+    const float3 d0=samplePosition-eye0.xyz,d1=samplePosition-eye1.xyz;
     const float r0=length(d0),r1=length(d1);
     if(min(r0,r1)<=.04f)return 16u;
     const float t=max(ForestFogTransmission(air,altitude,strength,d0/r0,r0),
