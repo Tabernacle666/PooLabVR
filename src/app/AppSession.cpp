@@ -2262,6 +2262,12 @@ void InstallBetaRockstar(SceneData& scene,WorldRegistry& world,const BuildingCam
 Pose BetaSpawn(const BuildingCampus& building){
     const auto& master=building.MasterSpawn();
     static_assert(BuildingCampus::MasterPlayerDistance==ChokepointEndMeters);
+    if(const auto* mud=building.MudExperiment()){
+        auto eye=mud->ParkingSite(false);const auto forward=mud->TrackForward();
+        eye=Add(eye,{-3.f*forward.x,0.f,-3.f*forward.z});
+        eye.y=building.GroundHeight(eye).value_or(eye.y)+1.72f;
+        return SolarLookAt(eye,Add(eye,forward));
+    }
     if(FirstPlanetReception){auto eye=building.ReceptionSpawn();eye.y+=1.72f;return SolarLookAt(eye,Add(eye,{0,0,1}));}
     auto eye=building.MasterFacadePoint(25.f,false);
     const auto ground=building.GroundHeight(eye);
@@ -2455,16 +2461,14 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::optional<BetaResidentLamp> streetLamp;
     std::optional<ReceptionContent> receptionContent;
     if(betaMode&&!mg2Review&&!PlanetBenchmarkEmpty){
-        if(building->MudExperiment()){
-            ReserveRuntimeMeshPages(scene,NativeMudTerrain::GeometryPages);
-        }else if(FirstPlanetReception){
+        if(FirstPlanetReception){
             if(ReceptionHasLamps()||ReceptionHasOffices()){
                 receptionContent.emplace(scene,*building);
                 const auto spawn=BetaSpawn(*building).p;
                 receptionContent->Advance(world,{spawn.x,spawn.y,spawn.z});
                 contributions=receptionContent->Bind(contributions);
             }
-            if(ReceptionHasSurface())ReserveRuntimeMeshPages(scene);
+            if(ReceptionHasSurface())ReserveRuntimeMeshPages(scene,building->MudExperiment()?NativeMudTerrain::GeometryPages:0u);
             scene.residentLampCuts=ReceptionHasLamps();
         }else{
         streetLamp.emplace(scene,world,*building,
@@ -2472,7 +2476,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         contributions=streetLamp->Bind(contributions);
         mugGun.emplace(scene,world);
         }
-        if(!automated&&ReceptionHasSurface()&&!building->MudExperiment())surfaceSupply.emplace(scene,building->Territory().Body(),TerritorialCatalog::Side*.5);
+        if(!automated&&ReceptionHasSurface()){
+            std::optional<BuildingFootprint> localMatter;
+            if(const auto* mud=building->MudExperiment())localMatter=mud->Bounds();
+            surfaceSupply.emplace(scene,building->Territory().Body(),TerritorialCatalog::Side*.5,localMatter);
+        }
     }
     const bool fixedDiagnosticFraming=automated&&logo;
     if(building&&!navigation.valid&&!scene.solarSystem)mappings.SetInitialPose(building->Pilot().Spawn());
@@ -3389,8 +3397,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         if(building&&scene.solarSystem&&!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!targetMode){
             const float residencyReach=frame.input.farClipMeters;
-            frame.input.farClipMeters=building->MudExperiment()?NativeMudTerrain::ReceptionRadiusM:
-                building->OpticalFarMeters(frame.input.head.p,residencyReach);
+            frame.input.farClipMeters=building->OpticalFarMeters(frame.input.head.p,residencyReach);
             if(frame.input.farClipMeters!=lastOpticalFar){
                 char line[192];std::snprintf(line,sizeof(line),"terr_optical far_m=%.0f residency_input_m=%.0f extents=%u\r\n",
                     frame.input.farClipMeters,residencyReach,LodExtents);DiagnosticLine(line);
@@ -3986,7 +3993,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             }
         }
         building->SetPermanentTerrain(scene,sites);
-        if(betaMode&&!mg2Review&&PlanetBenchmarkKm<=0.&&!PlanetBakeOnly)building->PrepareMudExperiment();
+        if(betaMode&&!mg2Review&&PlanetBenchmarkKm<=0.&&!PlanetBakeOnly&&ReceptionHasSurface())building->PrepareMudExperiment();
         DiagnosticLine("terr01_source=ready legacy_forest=0 river=0\r\n");
     }
     if(mg2Catalog&&useCampus&&!buildingLoop){
@@ -4097,15 +4104,14 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             // before the native surface producer is bound.
             if(betaMode&&ReceptionHasSurface()){
                 InstallForestGroundMaterial(*campusScene);
-                if(FirstPlanetReception&&!building->MudExperiment())for(size_t i=0;i<campusScene->materialNames.size();++i)
+                if(FirstPlanetReception)for(size_t i=0;i<campusScene->materialNames.size();++i)
                     if(campusScene->materialNames[i]=="Island soil")campusScene->materials[i].unlit=18u;
             }
             if(betaMode&&!mg2Review&&worktop&&mg2Catalog){
                 try{mg2Catalog->InstallOfficePc(*campusScene,*worktop,std::filesystem::path(AssetPath(L"office1994")));}
                 catch(const std::exception& e){const auto line=std::string("PC01 asset error: ")+e.what()+"\r\n";DiagnosticLine(line.c_str());}
             }
-            if(building->MudExperiment())building->InstallForestReception(*campusScene,world);
-            else if(betaMode&&FirstPlanetReception){
+            if(betaMode&&FirstPlanetReception){
                 // Keep the fixed datum and physical contact for every composition.
                 // Only SurfaceSupply may publish BETA terrain geometry.
                 building->InstallReceptionGround(*campusScene,world);

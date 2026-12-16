@@ -22,7 +22,7 @@ inline void ReserveRuntimeMeshPages(SceneData& scene,uint32_t terrainPages=0){
     const uint32_t span=uint32_t(std::ceil(2.*reach/PlanetSurface::Page))+1u;
     // A diagonal shell cuts all three families of slabs. The 7 km stock
     // at (1,1,1) alone uses 129 native ranges at 4096 triangles per range.
-    const uint32_t pageCount=terrainPages?64u:64u+3*span*span;
+    const uint32_t pageCount=64u+3*span*span;
     auto& m=scene.meshes;
     for(uint32_t i=0;i<pageCount+terrainPages;++i){
         const uint32_t capacity=i<pageCount?4096u:800u;

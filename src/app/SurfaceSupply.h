@@ -24,6 +24,7 @@ class SurfaceSupply {
         float radius=float(std::sqrt(3.)*PlanetSurface::Page*.5);
     };
     PlanetSurface surface_;
+    std::optional<BuildingFootprint> localMatter_;
     std::optional<uint32_t> inFlight_;
     bool submittedThisFrame_{};
     std::optional<uint32_t> Upload(Graphics& graphics,std::span<const Vertex> vertices){
@@ -42,7 +43,40 @@ class SurfaceSupply {
     Clock::time_point started_;
     double latency_{},previousTime_{};
     WorldPoint previous_{};
-    static Batch Build(const PlanetSurface& surface,GpuTileKey key){
+    // The planet owns the surrounding support. Cut only the local matter
+    // footprint from both the detailed pages and the horizon shell.
+    template<class Emit> static void EmitOutsideMatter(const PlanetSurface& surface,
+        const std::optional<BuildingFootprint>& matter,WorldPoint a,WorldPoint b,WorldPoint c,Emit emit){
+        if(!matter||std::max({a.y,b.y,c.y})<surface.body.center.y){emit(a,b,c);return;}
+        const auto& r=*matter;
+        const double left=r.origin.x,right=left+r.width,front=r.origin.z,back=front+r.depth;
+        if(std::max({a.x,b.x,c.x})<=left||std::min({a.x,b.x,c.x})>=right||
+           std::max({a.z,b.z,c.z})<=front||std::min({a.z,b.z,c.z})>=back){emit(a,b,c);return;}
+        std::vector<WorldPoint> inside{a,b,c};
+        for(unsigned edge=0;edge<4&&!inside.empty();++edge){
+            auto distance=[&](WorldPoint p){
+                switch(edge){case 0:return p.x-left;case 1:return right-p.x;
+                    case 2:return p.z-front;default:return back-p.z;}
+            };
+            std::vector<WorldPoint> next,outside;
+            auto previous=inside.back();double d0=distance(previous);
+            for(auto current:inside){
+                const double d1=distance(current);
+                if((d0>=0.)!=(d1>=0.)){
+                    const auto cut=previous+(current-previous)*(d0/(d0-d1));
+                    next.push_back(cut);outside.push_back(cut);
+                }
+                if(d1>=0.)next.push_back(current);else outside.push_back(current);
+                previous=current;d0=d1;
+            }
+            for(size_t k=1;k+1<outside.size();++k){
+                const auto u=outside[k]-outside[0],v=outside[k+1]-outside[0];
+                if(std::abs(u.x*v.z-u.z*v.x)>1.e-12)emit(outside[0],outside[k],outside[k+1]);
+            }
+            inside=std::move(next);
+        }
+    }
+    static Batch Build(const PlanetSurface& surface,GpuTileKey key,const std::optional<BuildingFootprint>& matter){
         Batch batch;batch.key=key;
         const auto half=PlanetSurface::Page*.5;
         batch.anchor=surface.Lower(key)+WorldPoint{half,half,half};
@@ -53,7 +87,7 @@ class SurfaceSupply {
                 {float(p.x/2.1),float(p.z/2.1)},{OceanGeography::Coast(p-surface.body.center),1.f}});
         };
         surface.Generate(key,[&](WorldPoint a,WorldPoint b,WorldPoint c){
-            vertex(a);vertex(b);vertex(c);
+            EmitOutsideMatter(surface,matter,a,b,c,[&](WorldPoint x,WorldPoint y,WorldPoint z){vertex(x);vertex(y);vertex(z);});
         });
         return batch;
     }
@@ -67,7 +101,7 @@ class SurfaceSupply {
     Extension active_;
     std::optional<Extension> staging_;
     std::future<Extension> horizon_;
-    static Extension BuildExtension(PlanetSurface surface,WorldPoint eye,Extension result,uint32_t capacity){
+    static Extension BuildExtension(PlanetSurface surface,WorldPoint eye,Extension result,uint32_t capacity,std::optional<BuildingFootprint> matter){
         auto vertex=[&](WorldPoint p){
             auto& batch=result.batches.back();
             const auto n=surface.body.Up(p);
@@ -77,12 +111,12 @@ class SurfaceSupply {
                 {float(p.x/2.1),float(p.z/2.1)},{OceanGeography::Coast(p-surface.body.center),1.f}});
         };
         surface.Extend(eye,result.reach,result.projection,result.fine,[&](WorldPoint a,WorldPoint b,WorldPoint c){
-            if(result.batches.empty()||result.batches.back().vertices.size()>=3ull*capacity){
-                // Keep the source anchor until the common publication splits it.
-                Batch block;block.anchor=a;
-                result.batches.push_back(std::move(block));
-            }
-            vertex(a);vertex(b);vertex(c);
+            EmitOutsideMatter(surface,matter,a,b,c,[&](WorldPoint x,WorldPoint y,WorldPoint z){
+                if(result.batches.empty()||result.batches.back().vertices.size()>=3ull*capacity){
+                    Batch block;block.anchor=x;result.batches.push_back(std::move(block));
+                }
+                vertex(x);vertex(y);vertex(z);
+            });
         });
         return result;
     }
@@ -158,10 +192,10 @@ class SurfaceSupply {
         Extension request;
         request.surface=point;request.reach=std::ceil(chord/page)*page+page;
         request.projection=std::ceil(projection);request.fine=std::move(published);
-        horizon_=std::async(std::launch::async,BuildExtension,surface_,eye,std::move(request),capacity_);
+        horizon_=std::async(std::launch::async,BuildExtension,surface_,eye,std::move(request),capacity_,localMatter_);
     }
 public:
-    SurfaceSupply(const SceneData& scene,const Planet& body,double half):surface_{body,half,FirstPlanetReception?ReceptionResidentRadius:PlanetSurface::Stock}{
+    SurfaceSupply(const SceneData& scene,const Planet& body,double half,std::optional<BuildingFootprint> matter={}):surface_{body,half,FirstPlanetReception?ReceptionResidentRadius:PlanetSurface::Stock},localMatter_(matter){
         const auto it=std::find(scene.materialNames.begin(),scene.materialNames.end(),"Island soil");
         if(it==scene.materialNames.end()||scene.runtimeMeshPages.empty())Fail("Missing native surface resources");
         material_=uint32_t(it-scene.materialNames.begin());
@@ -173,7 +207,7 @@ public:
     void Prime(Graphics& graphics,WorldRegistry& world,WorldPoint viewer){
         started_=Clock::now();
         for(const auto key:surface_.Request(viewer,0.)){
-            auto batch=Build(surface_,key);
+            auto batch=Build(surface_,key,localMatter_);
             do{
                 submittedThisFrame_=false;
                 if(!UploadPart(graphics,batch))Fail("Initial native surface upload");
@@ -226,9 +260,9 @@ public:
         for(auto key:demand_)if(!pages_.contains(key))missing.push_back(key);
         if(missing.empty())return;
         started_=Clock::now();
-        pending_=std::async(std::launch::async,[surface=surface_,keys=std::move(missing),viewer]{
+        pending_=std::async(std::launch::async,[surface=surface_,matter=localMatter_,keys=std::move(missing),viewer]{
             std::vector<Batch> result;
-            for(const auto key:keys)result.push_back(Build(surface,key));
+            for(const auto key:keys)result.push_back(Build(surface,key,matter));
             std::sort(result.begin(),result.end(),[&](const Batch& a,const Batch& b){
                 return PlanetSurface::Distance2(a.anchor-viewer)>PlanetSurface::Distance2(b.anchor-viewer);
             });

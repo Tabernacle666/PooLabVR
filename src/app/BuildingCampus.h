@@ -312,6 +312,7 @@ public:
         ground_.SetExtension(terrain_.Catalogue().Body(),&terrain_,[](const void* context,XMFLOAT3 p){
             return static_cast<const PermanentTerrain*>(context)->Height(p);
         });
+        terrain_.InstallMudContribution(scene,world);
         ground_.ResetCraters();lights_.clear();scene.buildingOcclusionBoxes.clear();
     }
     XMFLOAT3 ReceptionSpawn(float offset=0.f)const{
