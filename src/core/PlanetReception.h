@@ -7,23 +7,22 @@ namespace OASIS {
 // Composition of the first creator reception, not an engine capacity policy.
 // Set once by session startup, before any recipe worker is started.
 inline bool FirstPlanetReception=false;
+inline bool VegetationPark=false;
+inline WorldPoint VegetationParkCenter(WorldPoint seed){
+    return {1000.*std::floor(seed.x/1000.)+500.,seed.y,1000.*std::floor(seed.z/1000.)+500.};
+}
 inline double PlanetBenchmarkKm=0.;
 inline bool PlanetBakeOnly=false;
 inline bool PlanetBenchmarkEmpty=false;
 enum class ReceptionComposition {Full,Empty,Ground,Grass,Trees,Lightpole,Offices};
 inline ReceptionComposition PlanetComposition=ReceptionComposition::Full;
 inline bool PlanetShortBenchmark=false;
-inline bool PlanetVegetationCampaign=false;
-inline unsigned ReceptionLeafPercentOverride=0u;
-inline bool ReceptionIntelligentLeaves=false;
-inline double PlanetBenchmarkLegMeters(){return PlanetVegetationCampaign?1000.:2000.;}
-inline double PlanetBenchmarkWarmupSeconds(){return PlanetVegetationCampaign?20.:12.;}
 inline bool ReceptionHasSurface(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Ground;}
 inline bool ReceptionHasGrass(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Grass;}
 inline bool ReceptionHasTrees(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Trees;}
 inline bool ReceptionHasPlants(){return ReceptionHasGrass()||ReceptionHasTrees();}
-inline bool ReceptionHasLamps(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Lightpole;}
-inline bool ReceptionHasOffices(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Offices;}
+inline bool ReceptionHasLamps(){return !VegetationPark&&(PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Lightpole);}
+inline bool ReceptionHasOffices(){return !VegetationPark&&(PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Offices);}
 inline const char* ReceptionCompositionName(){
     switch(PlanetComposition){
     case ReceptionComposition::Empty:return "empty";
@@ -38,24 +37,6 @@ inline const char* ReceptionCompositionName(){
 inline double ReceptionResidentRadius=1000.;
 enum class ReceptionTrees {Low,Med,High,Max,None};
 inline ReceptionTrees ReceptionTreeProfile=ReceptionTrees::Low;
-// Experiments are opt-in; all original MOTEUR compositions remain unchanged.
-enum class VegetationExperiment {Reference,Border,BorderLeaves30};
-inline VegetationExperiment ReceptionVegetation=VegetationExperiment::Reference;
-inline bool ReceptionHasVegetationBorder(){return ReceptionVegetation!=VegetationExperiment::Reference;}
-inline unsigned ReceptionLeafPercent(){return ReceptionLeafPercentOverride?ReceptionLeafPercentOverride:ReceptionVegetation==VegetationExperiment::BorderLeaves30?130u:100u;}
-inline bool ReceptionExtraLeaves(){return ReceptionLeafPercent()>100u;}
-inline const char* ReceptionVegetationName(){
-    if(PlanetVegetationCampaign){
-        switch(ReceptionLeafPercent()){
-        case 130u:return ReceptionIntelligentLeaves?"med-130-intelligent":"med-130-baseline";
-        case 150u:return "med-150-intelligent";
-        case 200u:return "med-200-branches";
-        case 500u:return "med-500-branches";
-        default:return "med-100-baseline";
-        }
-    }
-    return ReceptionExtraLeaves()?"border30":ReceptionHasVegetationBorder()?"border":"reference";
-}
 inline const char* ReceptionTreeName(){
     switch(ReceptionTreeProfile){
     case ReceptionTrees::None:return "none";

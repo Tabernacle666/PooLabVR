@@ -1,7 +1,6 @@
 #pragma once
 #include "Assets.h"
 #include "DiskBake.h"
-#include "PlanetReception.h"
 
 namespace OASIS::BotanicalBake {
 // Persistent, assembly-local records. No world IDs, material indices or GPU
@@ -28,14 +27,12 @@ inline std::filesystem::path Key(const wchar_t* group,std::string identity){
     // No dependency on executable timestamps, campus, density, or placement.
     return DiskBake::Key(group,identity.c_str(),{});
 }
-inline std::string RecipeIdentity(unsigned species,unsigned variant,bool native=false){
+inline std::string RecipeIdentity(unsigned species,unsigned variant){
     return "botanical-recipe-v1/"+std::to_string(species)+"/"+std::to_string(variant)+"/"+
-        std::to_string(RecipeRevision.at(species))+"/"+std::to_string(sizeof(CanopyPartPlacement))+
-        (native?"":ReceptionIntelligentLeaves?"/coverage-growth-v1-"+std::to_string(ReceptionLeafPercent()):
-         ReceptionLeafPercent()==130u?"/sprigs-plus30-v1":ReceptionExtraLeaves()?"/sprigs-percent-v1-"+std::to_string(ReceptionLeafPercent()):"");
+        std::to_string(RecipeRevision.at(species))+"/"+std::to_string(sizeof(CanopyPartPlacement));
 }
-inline std::filesystem::path RecipeKey(unsigned species,unsigned variant,bool native=false){
-    return Key(L"botanical-recipes",RecipeIdentity(species,variant,native));
+inline std::filesystem::path RecipeKey(unsigned species,unsigned variant){
+    return Key(L"botanical-recipes",RecipeIdentity(species,variant));
 }
 inline std::filesystem::path GeometryKey(unsigned species,unsigned variant){
     return Key(L"botanical-geometry",RecipeIdentity(species,variant)+"/mesh-v"+

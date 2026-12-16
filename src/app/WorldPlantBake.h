@@ -52,7 +52,7 @@ public:
         DiskBake::Hash hash;
         // Bump this recipe version only when the deterministic recipe semantics
         // change (not on unrelated commits). All variable recipe inputs follow.
-        constexpr char recipe[]="MOTEUR-world-reception-recipe-v1";
+        constexpr char recipe[]="MOTEUR-world-reception-recipe-v2-native-surface";
         const auto add=[&](const auto& value){return hash.Add(&value,sizeof(value));};
         if(!hash.Add(recipe,sizeof(recipe))||!add(Format)||!add(stock.body.center.x)||
            !add(stock.body.center.y)||!add(stock.body.center.z)||!add(Planet::Radius)||
@@ -61,13 +61,6 @@ public:
            !add(atmosphere.treeMax)||!add(atmosphere.firShare)||!add(atmosphere.spruceShare)||
            !add(ReceptionGrid::Spacing)||!add(ReceptionGrid::RoadHalf))return {};
         if(!ReceptionHasGrass()){constexpr char noGrass[]="no-grass";if(!hash.Add(noGrass,sizeof(noGrass)))return {};}
-        // A and B share the identical placement bake. Only the source
-        // leaf geometry differs; original MOTEUR keys stay unchanged.
-        if(ReceptionHasVegetationBorder()){
-            constexpr char border[]="VEGETATION-road-verge-v1";
-            if(!hash.Add(border,sizeof(border))||!add(atmosphere.fruitMin)||
-               !add(atmosphere.fruitMax)||!add(atmosphere.fernDensity))return {};
-        }
         for(const auto& c:clearances)if(!add(c.x)||!add(c.y)||!add(c.z)||!add(c.w))return {};
         for(const auto& r:crown)if(!add(r))return {};
         for(const auto& r:cover)if(!add(r))return {};

@@ -39,11 +39,12 @@ struct ForestRayFrame {
     uint32_t dimensions[4]{};
     float params[4]{},sunPosition[4]{},illumination[4]{},flora[4]{};
     float traceOrigin[4]{};
+    float fogAir[4]{},fogOptics[4]{};
     uint32_t spomNormal[4]{},spomHeight[4]{},spomHero[4]{};
     float spomBlend[4]{};
     float spomMaterial[4]{}; // x: moss relief in metres
 };
-static_assert(sizeof(ForestRayFrame)==464);
+static_assert(sizeof(ForestRayFrame)==496);
 struct FrameWork {
     Publication publication;
     ComPtr<ID3D12Resource> feedback,grassFeedback;

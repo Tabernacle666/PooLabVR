@@ -468,3 +468,67 @@ float4 DebrisPS(DebrisVertex i):SV_Target0{
     const float alpha=i.tint.a*soft*soft;
     return float4(i.tint.rgb*alpha,alpha);
 }
+
+
+// CAPACITES: a block is a visual sampling of one transported mass packet.
+// Each sample owns a deterministic independent velocity perturbation, radius,
+// and flight phase. Analytic motion avoids a CPU body or compute state per grain.
+struct SoilSprayRecord {
+    float4 positionRadius,velocityAge,tintFloor;
+    uint4 identityCountKind; // seed, valid samples, material, unused
+};
+struct SoilSprayVertex {
+    float4 position:SV_Position;
+    float2 uv:TEXCOORD0;
+    nointerpolation float4 tint:TEXCOORD1;
+    nointerpolation uint kind:TEXCOORD2;
+};
+SoilSprayVertex SoilSprayVS(uint vertex:SV_VertexID,uint instance:SV_InstanceID,uint view:SV_ViewID){
+    StructuredBuffer<SoilSprayRecord> blocks=ResourceDescriptorHeap[objectIndex];
+    const SoilSprayRecord b=blocks[instance/64u];
+    const uint grainIndex=instance%64u;
+    SoilSprayVertex o=(SoilSprayVertex)0;
+    o.position=float4(2.f,2.f,0.f,1.f);
+    if(grainIndex>=b.identityCountKind.y)return o;
+    const uint seed=DebrisHash(b.identityCountKind.x+grainIndex*0x9e3779b9u);
+    const uint kind=b.identityCountKind.z;
+    const bool wet=kind==0u;
+    const float age=b.velocityAge.w;
+    const float3 baseVelocity=b.velocityAge.xyz;
+    const float speed=length(baseVelocity);
+    const float3 noise=float3(Random(seed),Random(seed+1u),Random(seed+2u))*2.f-1.f;
+    const float3 variation=noise*(.12f+speed*(wet?.16f:.24f));
+    const float3 velocity=baseVelocity+variation;
+    // Start as a sheet near the ejecting tread, then spread with individual
+    // trajectories and slight aerodynamic separation. No rigid cloud.
+    const float3 center=b.positionRadius.xyz+noise*b.positionRadius.w*float3(1.8f,.7f,1.8f)
+        +variation*age+float3(0.f,(Random(seed+3u)-.5f)*1.8f*age*age,0.f);
+    const float grain=asfloat(b.identityCountKind.w)*lerp(.52f,1.38f,Random(seed+4u));
+    if(center.y+grain<b.tintFloor.w)return o;
+    const float4 clip=mul(float4(center,1.f),vp[view]);
+    if(clip.w<=0.f)return o;
+    const uint corners[6]={0u,2u,1u,1u,2u,3u};
+    const uint corner=corners[vertex];
+    o.uv=float2((corner&1u)!=0u?1.f:-1.f,(corner&2u)!=0u?1.f:-1.f);
+    const float4 tangent=mul(float4(velocity,0.f),vp[view]);
+    const float2 direction=(tangent.xy*clip.w-clip.xy*tangent.w)*float2(outputDimensions.xy);
+    const float2 along=dot(direction,direction)>1.e-8f?normalize(direction):float2(0.f,1.f);
+    const float2 across=float2(along.y,-along.x);
+    const float projected=grain*float(min(outputDimensions.x,outputDimensions.y))*.55f/clip.w;
+    const float radiusPx=max(.42f,projected);
+    const float2 halfSize=radiusPx*2.f/float2(outputDimensions.xy);
+    const float stretch=wet?1.f+min(2.8f,speed*.20f):1.f+min(.65f,speed*.05f);
+    o.position=clip;
+    o.position.xy+=(across*o.uv.x+along*o.uv.y*stretch)*halfSize*clip.w;
+    const float coverage=saturate(projected*projected/(radiusPx*radiusPx));
+    o.tint=float4(b.tintFloor.rgb*lerp(.72f,1.25f,Random(seed+5u)),coverage*(wet?.84f:.78f));
+    o.kind=kind;
+    return o;
+}
+float4 SoilSprayPS(SoilSprayVertex i):SV_Target0{
+    const float d=dot(i.uv,i.uv);
+    const float alpha=i.tint.a*saturate((1.f-d)*4.f);
+    // Wet streaks have a tight specular core, dry grains a matte profile.
+    const float highlight=i.kind==0u?pow(saturate(1.f-dot(i.uv-float2(-.25f,.2f),i.uv-float2(-.25f,.2f))),7.f)*.14f:0.f;
+    return float4(saturate(i.tint.rgb*(.78f+.22f*sqrt(saturate(1.f-d)))+highlight)*alpha,alpha);
+}

@@ -1,4 +1,4 @@
-param([switch]$Build, [string]$Mode = 'beta', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night,[switch]$Sun,[switch]$Mg2Review,[int]$PlanetBenchmarkKm=0,[ValidateSet('empty','ground','grass','trees','lightpole','offices','none','low','med','high','max','med-border','med-border30')][string]$PlanetBenchmarkTree='low',[switch]$PlanetBakeOnly)
+param([switch]$Build, [string]$Mode = 'beta', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night,[switch]$Sun,[switch]$Mg2Review,[int]$PlanetBenchmarkKm=0,[ValidateSet('empty','ground','grass','trees','lightpole','offices','none','low','med','high','max')][string]$PlanetBenchmarkTree='low',[switch]$PlanetBakeOnly)
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Mode)) { $Mode = 'beta' }
 $Mode = $Mode.ToLowerInvariant()
@@ -126,6 +126,7 @@ try {
     $env:OASIS_BETA_NIGHT = if ($Night -and $Mode -eq 'beta') {'1'} else {'0'}
     $env:OASIS_BETA_SUN = if ($Sun -and !$Night -and $Mode -eq 'beta') {'1'} else {'0'}
     $env:OASIS_BETA_MG2_REVIEW = if ($Mg2Review) {'1'} else {'0'}
+    $env:OASIS_VEGETATION_PARK = if ($branch -eq 'team/vegetation' -and $Mode -eq 'beta' -and $PlanetBenchmarkKm -le 0 -and !$Mg2Review) {'1'} else {'0'}
     $env:OASIS_SESSION_MODE = $Mode
     $env:OASIS_PLANET_BENCHMARK_KM = [string]$PlanetBenchmarkKm
     $env:OASIS_PLANET_BENCHMARK_TREE = $PlanetBenchmarkTree
@@ -145,7 +146,11 @@ try {
         if ($Mode -eq 'beta' -and !$Mg2Review) {
             # Only integrated runtime assets are staged; laboratory vehicles stay out.
             Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB -ErrorAction SilentlyContinue
-            if ($PlanetBenchmarkKm -gt 0) {
+            if ($env:OASIS_VEGETATION_PARK -eq '1') {
+                $walk = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle sidewalk
+                $env:OASIS_SIDEWALK_MODEL=$walk.Model
+            }
+            if ($PlanetBenchmarkKm -gt 0 -or $env:OASIS_VEGETATION_PARK -eq '1') {
                 Remove-Item Env:OASIS_BIGRED_GLB -ErrorAction SilentlyContinue
             } else {
                 $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
@@ -169,15 +174,9 @@ try {
             $short=$env:OASIS_PLANET_SHORT -eq '1'
             $speeds=if ($short) {@(200,800)} else {@(50,200,800)}
             $composition=if ($isolated) {$PlanetBenchmarkTree} else {'reception'}
-            $treeProfile=if ($PlanetBenchmarkTree -eq 'trees') {'med'} elseif ($isolated) {'none'} elseif ($PlanetBenchmarkTree -in @('med-border','med-border30')) {'med'} else {$PlanetBenchmarkTree}
+            $treeProfile=if ($PlanetBenchmarkTree -eq 'trees') {'med'} elseif ($isolated) {'none'} else {$PlanetBenchmarkTree}
             New-Item -ItemType Directory -Force -Path $folder | Out-Null
-            $vegetation=if ($PlanetBenchmarkTree -eq 'med-border30') {'border30'} elseif ($PlanetBenchmarkTree -eq 'med-border') {'border'} else {'reference'}
-            $campaign=$env:OASIS_VEGETATION_CAMPAIGN -eq '1'
-            $leg=if ($campaign) {1000} else {2000}
-            $warmup=if ($campaign) {20} else {12}
-            $leafPct=if ($campaign) {[int]$env:OASIS_BENCH_LEAF_PERCENT} elseif ($vegetation -eq 'border30') {130} else {100}
-            $leafMode=if ($campaign) {$env:OASIS_BENCH_LEAF_MODE} else {'baseline'}
-            $meta = [ordered]@{mode=$category;protocol=5;vegetation=$vegetation;leaf_percent=$leafPct;leaf_mode=$leafMode;radius_km=$PlanetBenchmarkKm;tree=$treeProfile;composition=$composition;speed_kmh=$speeds;leg_m=$leg;warmup_s=$warmup;warmup_policy='fixed_after_bootstrap_first_submitted_frame';revision=$env:OASIS_SOURCE_REVISION;exe_sha256=$exeHash;start=(Get-Date).ToString('o');status='running'}
+            $meta = [ordered]@{mode=$category;protocol=5;radius_km=$PlanetBenchmarkKm;tree=$treeProfile;composition=$composition;speed_kmh=$speeds;leg_m=2000;warmup_s=12;warmup_policy='fixed_after_bootstrap_first_submitted_frame';revision=$env:OASIS_SOURCE_REVISION;exe_sha256=$exeHash;start=(Get-Date).ToString('o');status='running'}
             $meta | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $folder 'session.json') -Encoding UTF8
             Write-Host "$category : $folder"
             $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive','--diagnostic',('"' + $folder + '"')) -Wait -PassThru

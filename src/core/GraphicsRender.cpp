@@ -952,6 +952,25 @@ float Halton(uint32_t index,uint32_t base){
         const bool mergeReflections=passPlan.reflections&&
             (useFxaa||useDlss||hdrProjectileComposite||!externalDomains.empty());
         const bool presentReflections=passPlan.reflections&&!mergeReflections;
+        // Frame-slot upload is read directly by the vertex shader. Reuse the
+        // allocation only after that frame's queues have retired (Prepare).
+        // There is no copy/compute synchronization or resident instance here.
+        const bool drawSoilSpray=coreSceneWork&&!soilSpray.empty();
+        if(drawSoilSpray){
+            if(soilSpray.size()>UINT32_MAX/64u)Fail("Soil spray draw address space");
+            const uint32_t count=uint32_t(soilSpray.size());
+            if(count>f.soilSprayCapacity){
+                const uint32_t capacity=std::max(count,std::max(64u,f.soilSprayCapacity*2u));
+                f.soilSprayUpload=Host(UINT64(capacity)*sizeof(SoilSprayBlock),D3D12_HEAP_TYPE_UPLOAD);
+                f.soilSpraySRV=Srv(f.soilSprayUpload.Get(),capacity,sizeof(SoilSprayBlock),f.soilSpraySRV);
+                f.soilSprayCapacity=capacity;
+            }
+            void* mapped{};const D3D12_RANGE empty{0,0};
+            Hr(f.soilSprayUpload->Map(0,&empty,&mapped),"soil spray upload");
+            const size_t bytes=soilSpray.size()*sizeof(SoilSprayBlock);
+            std::memcpy(mapped,soilSpray.data(),bytes);
+            const D3D12_RANGE written{0,bytes};f.soilSprayUpload->Unmap(0,&written);
+        }
         const bool drawDebris=coreSceneWork&&cutInitialCount!=0u&&(solarSystem||atmosphere.radius>0.f);
         if(drawDebris)EnsureDebrisResources();
         const bool resetDebris=drawDebris&&debris.needsReset;
@@ -1134,6 +1153,9 @@ float Halton(uint32_t index,uint32_t base){
             continentalRay.dimensions[2]=xr.viewCount;continentalRay.dimensions[3]=uint32_t(frameNumber+1);
             continentalRay.params[0]=atmosphere.mg2PixelError;continentalRay.params[2]=xr.input.SceneFarZ();
             continentalRay.params[3]=xr.input.SceneNearZ();
+            std::memcpy(continentalRay.fogAir,&c.radialAir,sizeof(continentalRay.fogAir));
+            continentalRay.fogOptics[0]=c.shuttleWashAxis.w<=0.f?c.forestAtmosphere.x:0.f;
+            continentalRay.fogOptics[1]=float(c.forestFogBinding.z)*.01f;
             continentalRay.flora[0]=atmosphere.fernReach;continentalRay.flora[1]=atmosphere.fruitReach;
             continentalRay.flora[2]=atmosphere.fernDensity;continentalRay.flora[3]=atmosphere.fruitDensity;
             const auto lightPosition=daylight>0.f?sceneSun:lunarPosition;
@@ -3349,6 +3371,11 @@ float Halton(uint32_t index,uint32_t base){
                 l->SetPipelineState(debrisDrawPSO.Get());
                 l->ExecuteIndirect(debrisDrawSignature.Get(),1,debris.drawArgs.Get(),0,nullptr,0);
                 timeDirectPass(l,DirectGpuPass::DebrisDraw,true);
+            }
+            if(drawSoilSpray){
+                l->SetPipelineState(soilSprayPSO.Get());
+                l->SetGraphicsRoot32BitConstant(1,Physical(f.soilSpraySRV),0);
+                l->DrawInstanced(6u,uint32_t(soilSpray.size())*64u,0u,0u);
             }
             if(viewModels)DrawVrViewModels(l,viewModels);
             timeDirectPass(l,DirectGpuPass::Present,true);

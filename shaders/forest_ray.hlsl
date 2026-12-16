@@ -10,6 +10,7 @@ struct Group {float4 sphere;float error;uint firstCluster,clusterCount,depth;};
 struct Cluster {float4 sphere;uint refinedGroup,firstVertex,vertexCount,firstIndex;uint indexCount,group;uint2 pad;};
 struct Vertex {float3 position,normal;float2 uv;};
 #include "forest_pose.hlsli"
+#include "forest_fog.hlsli"
 // Legacy Surface ABI, 336 bytes (GraphicsInternal.h).
 struct TextureMapping {float4 offsetScale,rotationSet;};
 struct Surface {
@@ -26,6 +27,7 @@ cbuffer ForestRayFrame:register(b0){
     float4 sunPosition; // xyz world position, w light enabled
     float4 illumination; // x lunar visibility, w ambient
     float4 flora,traceOrigin;
+    float4 fogAir,fogOptics; // radial up/height; strength, altitude
 #ifdef OASIS_FOREST_SPOM
     uint4 spomNormal,spomHeight,spomHero;
     float4 spomBlend;
@@ -331,6 +333,10 @@ Primary TracePrimary(VOut i){
     float3 direction=i.ray*viewZ;
     RayDesc ray;ray.Origin=traceOrigin.xyz+origin;ray.Direction=direction;
     ray.TMin=params.w*rayLength;ray.TMax=params.z*rayLength;
+    // Stop before the invisible forest; rejected hits cannot feed the
+    // existing MG2 hit eligibility and CLAS residency path.
+    ray.TMax=ForestFogTraceEnd(fogAir,direction,fogOptics.y,fogOptics.x,ray.TMax);
+    if(ray.TMax<=ray.TMin)return result;
     RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(forest,RAY_FLAG_NONE,0xff,ray);
     while(q.Proceed()){

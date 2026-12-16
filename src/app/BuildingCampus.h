@@ -149,6 +149,20 @@ public:
         SetGround(std::span<const TerrainTriangle>{});
     }
     const TerritorialCatalog& Territory()const noexcept{return terrain_.Catalogue();}
+    void PrepareMudExperiment(){
+        // Orient the long axis of the 10 x 160 m test strip along the
+        // nearest cardinal direction outward from the master facade.
+        // Four metres of firm transition remain on every edge.
+        const auto outward=MasterSpawn().PlaceDirection({0.f,0.f,-1.f});
+        const bool longX=std::abs(outward.x)>std::abs(outward.z);
+        const float halfX=longX?84.f:9.f,halfZ=longX?9.f:84.f;
+        const float distance=30.f+halfX*std::abs(outward.x)+halfZ*std::abs(outward.z);
+        // Section zero is at the near end, regardless of the facade's
+        // cardinal orientation. The creator reads the strip in travel order.
+        const bool reverse=longX?outward.x<0.f:outward.z<0.f;
+        terrain_.PrepareMud(MasterFacadePoint(distance,false),longX,reverse);
+    }
+    NativeMudTerrain* MudExperiment()const noexcept{return terrain_.Mud();}
     struct PlantSites {
         PermanentTerrain terrain;
         std::array<XMFLOAT4,7> clearances;
@@ -177,7 +191,7 @@ public:
     XMFLOAT4 LodExtent()const noexcept{return terrain_.Bounds();}
     float OpticalFarMeters(XMFLOAT3 viewer,float minimum)const noexcept{
         double reach=terrain_.OpticalReach(viewer);
-        for(const auto& letter:letters_){
+        if(!receptionGround_)for(const auto& letter:letters_){
             const auto& d=letter->Definition();
             for(float x:{0.f,d.width})for(float y:{d.Elevation(-1),d.height})for(float z:{0.f,d.depth})
                 reach=std::max(reach,double(Length(Sub(letter->Scene({x,y,z}),viewer)))+10.);
@@ -292,12 +306,13 @@ public:
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3,Invalid);
         char line[160];std::snprintf(line,sizeof(line),"forest_reception campus=5 exterior_triangles=%llu rooms=0 vehicles=0\r\n",static_cast<unsigned long long>(triangleCount));DiagnosticLine(line);
     }
-    void InstallReceptionGround(SceneData& scene,WorldRegistry& world,bool publishGeometry=true){
+    void InstallReceptionGround(SceneData& scene,WorldRegistry& world){
         receptionGround_=true;forestReception_=true;world_=&world;
-        if(publishGeometry)terrain_.Install(scene,world);
+        // SurfaceSupply owns every BETA terrain mesh, including the spawn.
         ground_.SetExtension(terrain_.Catalogue().Body(),&terrain_,[](const void* context,XMFLOAT3 p){
             return static_cast<const PermanentTerrain*>(context)->Height(p);
         });
+        terrain_.InstallMudContribution(scene,world);
         ground_.ResetCraters();lights_.clear();scene.buildingOcclusionBoxes.clear();
     }
     XMFLOAT3 ReceptionSpawn(float offset=0.f)const{
@@ -491,6 +506,15 @@ public:
         }
     }
     std::optional<float> GroundHeight(XMFLOAT3 position)const{return ground_.Height(position);}
+    // The mutable soil solver adds its own current displacement to this
+    // base. Inside the reserved strip/halo, never sample the published
+    // mud displacement a second time.
+    double MudBaseHeight(double x,double z,double datum)const{
+        const XMFLOAT3 p{float(x),float(datum),float(z)};
+        if(const auto* mud=terrain_.Mud();mud&&mud->Intersects(p,0.f))
+            return double(mud->Bounds().origin.y);
+        return double(GroundHeight(p).value_or(float(datum)));
+    }
     uint64_t Revision()const{return revision_;}
     size_t GroundCraterCount()const{return ground_.CraterCount();}
     size_t ResidentRooms()const{
@@ -562,7 +586,29 @@ public:
     }
     bool OnOuterSurface(WorldPoint p)const noexcept{
         const auto& territory=Territory();
-        return territory.Ready()&&(p.y<territory.Body().center.y||!territory.Contains(p.x,p.z));
+        return territory.Ready()&&(receptionGround_||p.y<territory.Body().center.y||!territory.Contains(p.x,p.z));
+    }
+    // Intersect the same published local matter height field as vehicle
+    // contacts, along the planet's radial gravity ray. The rest of the
+    // planet still uses the native analytic/triangulated surface.
+    std::optional<WorldPoint> LocalMatterFloor(WorldPoint p)const{
+        const auto* mud=MudExperiment();
+        if(!mud)return {};
+        const auto& body=Territory().Body();
+        const auto u=body.Up(p);
+        if(u.y<=0.)return {};
+        const auto datum=mud->Bounds().origin.y;
+        auto q=body.center+u*((double(datum)-body.center.y)/u.y);
+        const auto local=[](WorldPoint v){return XMFLOAT3{float(v.x),float(v.y),float(v.z)};};
+        if(!mud->Intersects(local(q),0.f))return {};
+        // The first query is the tangent datum, the second the actual
+        // published surface. Repeat once for the radial XZ displacement.
+        for(int i=0;i<2;++i){
+            const double y=mud->Height(local(q));
+            q=body.center+u*((y-body.center.y)/u.y);
+        }
+        if(!mud->Intersects(local(q),0.f))return {};
+        return q;
     }
     XMFLOAT3 WalkUp(WorldPoint head)const{
         if(!OnOuterSurface(head))return {0,1,0};
@@ -590,7 +636,7 @@ public:
         const PlanetSurface surface{Territory().Body(),TerritorialCatalog::Side*.5};
         if(!gravity)surfaceWalk_={};
         const auto corrected=gravity?surfaceWalk_.Move(surface,proposed,elapsed,PedestrianEyeHeight,
-            OceanGeography::Coast,OceanGeography::Depth):proposed;
+            OceanGeography::Coast,OceanGeography::Depth,LocalMatterFloor(proposed)):proposed;
         outerReference_=corrected;
         vrBodyReference_=toFloat(corrected);
         walking_=nullptr;
@@ -601,20 +647,16 @@ public:
         if(OnOuterSurface(p)){
             const auto& body=Territory().Body();
             float shore{};
-            const auto floor=PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p,OceanGeography::Coast,&shore);
+            const auto localFloor=LocalMatterFloor(p);
+            const auto floor=localFloor?localFloor:PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p,OceanGeography::Coast,&shore);
             if(!floor)return {};
-            const auto immersion=SurfaceWalk::Immersion(OceanGeography::Depth(shore),PedestrianEyeHeight);
+            const auto immersion=localFloor?0.:SurfaceWalk::Immersion(OceanGeography::Depth(shore),PedestrianEyeHeight);
             const auto eye=*floor+body.Up(p)*(PedestrianEyeHeight-immersion);
             outerReference_=eye;surfaceWalk_={0.,true};walking_=nullptr;
             vrBodyReference_=XMFLOAT3{float(eye.x),float(eye.y),float(eye.z)};
             return vrBodyReference_;
         }
         outerReference_.reset();surfaceWalk_={};
-        if(receptionGround_){
-            auto eye=head;
-            if(auto ground=GroundHeight(eye)){eye.y=*ground+1.65f;vrBodyReference_=eye;return eye;}
-            return {};
-        }
         auto& next=Nearest(head);
         // C2 installs only exterior meshes; legacy room mesh/material IDs
         // have never been initialized in this reception scene.

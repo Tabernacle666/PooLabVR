@@ -5,7 +5,6 @@
 #include "../forest/GrassTufts.h"
 #include "ForestFloor.h"
 #include "BotanicalBake.h"
-#include "PlanetReception.h"
 #include "AppSession.h"
 #include <cstdio>
 #include <algorithm>
@@ -17,7 +16,6 @@
 #include <limits>
 #include <cstddef>
 #include <fstream>
-#include <unordered_set>
 
 namespace OASIS {
 namespace {
@@ -509,201 +507,58 @@ CanopyAssembly MakeBroadleaf(CanopyLibrary& library,unsigned seed,const GrowthFo
     }
     return std::move(tree.assembly);
 }
-// Add the requested proportion of sprigs at their existing woody attachments.
-// Preserve all original geometry, leaf sizes, branches and planting envelope.
-void AddExperimentalLeaves(CanopyLibrary& library,CanopyAssembly& assembly){
-    auto& placements=assembly.placements;
-    std::vector<size_t> foliage;
-    float radius=0.f;
-    for(size_t i=0;i<placements.size();++i){
-        const auto& p=placements[i];
-        const auto kind=library.parts.at(p.part).kind;
-        if(kind==CanopyPartKind::Leaves||kind==CanopyPartKind::Needles)foliage.push_back(i);
-        for(const auto& end:{p.root,p.tip})
-            radius=std::max(radius,std::hypot(end.x,end.z)+std::max(p.radius0,p.radius1));
-    }
-    const auto rotate=[](XMFLOAT3 v,XMFLOAT3 axis,float angle){
-        const float c=std::cos(angle),s=std::sin(angle);
-        return Add(Add(Scale(v,c),Scale(Cross(axis,v),s)),Scale(axis,Dot(axis,v)*(1.f-c)));
-    };
-    const size_t extra=ReceptionLeafPercent()-100u;
-    placements.reserve(placements.size()+(extra*foliage.size()+50u)/100u);
-    for(size_t j=0;j<foliage.size();++j){
-      const size_t copies=(extra*(j+1u)+50u)/100u-(extra*j+50u)/100u;
-      for(size_t k=0;k<copies;++k){
-        auto p=placements[foliage[j]];
-        const auto direction=Sub(p.tip,p.root);
-        // Fallback is a crossed sprig at the same stem, never a coincident copy.
-        const auto axis=Unit(direction);
-        const float turn=(j&1u)?1.f:-1.f;
-        const auto originalTransverse=p.transverse;
-        const float extraTurn=float(k)*.61f;
-        p.transverse=rotate(originalTransverse,axis,turn*(1.05f+extraTurn));
-        if(p.parent!=Invalid){
-            const auto& parent=placements[p.parent];
-            const auto tangent=Unit(Sub(parent.tip,parent.root));
-            for(float angle:{turn*.87f,-turn*.87f,turn*1.40f,-turn*1.40f}){
-                angle+=turn*extraTurn;
-                const auto tip=Add(p.root,rotate(direction,tangent,angle));
-                if(std::hypot(tip.x,tip.z)+std::max(p.radius0,p.radius1)>radius)continue;
-                p.tip=tip;p.transverse=rotate(originalTransverse,tangent,angle);break;
-            }
-        }
-        if(k) p.transverse=rotate(p.transverse,Unit(Sub(p.tip,p.root)),float(k)*.49f);
-        placements.push_back(p);
-      }
-    }
-}
-// Offline recipe optimization, never a runtime occluder or a population filter.
-// Compare candidate leaf/spray footprints in horizontal and four vertical views.
-// Cells sample the actual sprig layout (not an opaque rectangle); this is a
-// heuristic for closing crown gaps, not a measurement of alpha/RT occlusion.
-struct CrownCoverage {
-    std::array<std::unordered_set<uint64_t>,5> occupied;
-    float cell;
-    explicit CrownCoverage(float c):cell(c){}
-    static uint64_t Key(int x,int y){
-        return (uint64_t(uint32_t(x))<<32)|uint32_t(y);
-    }
-    template<class Fn> void Visit(const CanopyPartPlacement& p,bool broadleaf,Fn fn)const{
-        const auto axis=Unit(Sub(p.tip,p.root));
-        const auto side=Transport(p.transverse,axis);
-        const auto point=[&](float t,float u){return Add(Lerp(p.root,p.tip,t),Scale(side,u*p.radius0));};
-        std::array<std::array<uint64_t,40>,5> keys{};
-        unsigned count=0;
-        auto sample=[&](XMFLOAT3 q){
-            const float diag=.70710678f;
-            const float u[]{q.x,q.x,q.z,(q.x+q.z)*diag,(q.x-q.z)*diag};
-            const float v[]{q.z,q.y,q.y,q.y,q.y};
-            for(unsigned d=0;d<5;++d)
-                keys[d][count]=Key(int(std::floor(u[d]/cell)),int(std::floor(v[d]/cell)));
-            ++count;
-        };
-        if(broadleaf){
-            for(unsigned k=0;k<BroadleafCount;++k){
-                const float f=(k+.55f)/float(BroadleafCount),sign=k&1u?1.f:-1.f;
-                const float start=.04f+.69f*f,end=std::min(.98f,.70f*f+.26f);
-                for(float t:{.30f,.60f,.85f}){
-                    const float u=sign*.80f*t,v=start+(end-start)*t;
-                    sample(point(v,u));
-                    if(t==.60f){sample(point(v+.035f,u+.13f));sample(point(v-.035f,u-.13f));}
+// A broad, asymmetric willow crown, carried by real tapered wood. Each
+// pendent shoot has six independent slender seven-blade sprigs. No billboards
+// or duplicated triangles are used to reach the source geometry budget.
+CanopyAssembly MakeWillow(CanopyLibrary& library,uint32_t seed){
+    AssemblyBuilder tree{library,{}};
+    const auto trunk=GrowTrunk(tree,seed,15.5f,.92f,true);
+    GrowRoots(tree,trunk,seed,.92f,true);
+    for(unsigned i=0;i<24u;++i){
+        const float h=.23f+.61f*(float(i)+.5f)/24.f;
+        const auto base=trunk.At(h);
+        const float a=2.3999632f*i+Range(seed,i,201,0,-.18f,.18f);
+        const auto out=Radial(a);
+        const float span=Range(seed,i,201,1,6.1f,8.6f)*std::sin(Pi*(.18f+.70f*h));
+        const float rise=std::min(15.0f-base.position.y,span*Range(seed,i,201,2,.35f,.85f));
+        const auto end=Add(base.position,Add(Scale(out,span),{0,rise,0}));
+        const auto main=Grow(tree,CanopyPartKind::Branch,base.position,
+            Add(base.position,Add(Scale(out,span*.45f),{0,rise*.95f,0})),end,
+            std::min(base.radius*.65f,.32f),.018f,14u,7u,base.parent,1.35f);
+        for(unsigned j=0;j<16u;++j){
+            const auto at=main.At(.24f+.73f*(float(j)+.5f)/16.f);
+            const float az=a+((j&1u)?1.f:-1.f)*Range(seed,i,j,202,.45f,1.35f);
+            const auto side=Radial(az);
+            const float len=Range(seed,i,j,203,1.25f,3.25f);
+            const auto tip=Add(at.position,Add(Scale(side,len),{0,Range(seed,i,j,204,-.65f,1.1f),0}));
+            const auto fork=Grow(tree,CanopyPartKind::Branch,at.position,
+                Add(at.position,Add(Scale(side,len*.48f),{0,.35f,0})),tip,
+                std::min(at.radius*.48f,.055f),.005f,8u,4u,at.parent);
+            for(unsigned k=0;k<15u;++k){
+                const auto root=fork.At(.10f+.87f*(float(k)+.5f)/15.f);
+                const float bend=az+Range(seed,i,int(j*15u+k),205,-1.35f,1.35f);
+                const auto d=Radial(bend);
+                const float bottom=Range(seed,i,int(j*15u+k),206,.65f,2.7f);
+                const float drop=std::max(.55f,(root.position.y-bottom)*Range(seed,i,int(j*15u+k),207,.76f,1.f));
+                const auto target=Add(root.position,Add(Scale(d,Range(seed,i,int(j*15u+k),208,.35f,1.65f)),{0,-drop,0}));
+                const auto shoot=Grow(tree,CanopyPartKind::Twig,root.position,
+                    Add(root.position,Add(Scale(d,1.15f),{0,-drop*.28f,0})),target,
+                    std::min(root.radius*.65f,.012f),.0012f,5u,7u,root.parent);
+                for(unsigned m=0;m<6u;++m){
+                    const auto leaf=shoot.At(.10f+.87f*(float(m)+.5f)/6.f);
+                    const float la=bend+2.3999632f*m+Range(seed,i,int(j*90u+k*6u+m),209,-.3f,.3f);
+                    const float length=Range(seed,i,int(j*90u+k*6u+m),210,.36f,.57f);
+                    const auto delta=Add(Scale(Radial(la),length*.62f),{0,-length,0});
+                    const auto axis=Unit(delta),flat=Perpendicular(axis);
+                    const auto trans=Unit(Add(Scale(flat,.85f),Scale(Cross(axis,flat),.52f)));
+                    tree.Sprig(CanopyPartKind::Leaves,leaf.position,Add(leaf.position,delta),trans,length*.115f,leaf.parent);
                 }
             }
-        }else{
-            for(float t:{.25f,.45f,.65f,.85f})for(float u:{-.60f,0.f,.60f})sample(point(t,u));
-        }
-        for(unsigned d=0;d<5;++d)
-            for(unsigned i=0;i<count;++i){
-                bool duplicate=false;
-                for(unsigned j=0;j<i;++j)if(keys[d][j]==keys[d][i]){duplicate=true;break;}
-                if(!duplicate)fn(d,keys[d][i]);
-            }
-    }
-    unsigned Score(const CanopyPartPlacement& p,bool broadleaf)const{
-        unsigned score=0;
-        Visit(p,broadleaf,[&](unsigned d,uint64_t k){if(!occupied[d].count(k))++score;});
-        return score;
-    }
-    void AddSprig(const CanopyPartPlacement& p,bool broadleaf){
-        Visit(p,broadleaf,[&](unsigned d,uint64_t k){occupied[d].insert(k);});
-    }
-};
-void GrowCoverageLeaves(CanopyLibrary& library,CanopyAssembly& assembly,uint32_t seed){
-    auto& p=assembly.placements;
-    std::vector<uint32_t> foliage,wood;
-    float radius=0.f,low=0.f,high=0.f,meanLength=0.f;
-    for(uint32_t i=0;i<p.size();++i){
-        const auto kind=library.parts.at(p[i].part).kind;
-        if(kind==CanopyPartKind::Leaves||kind==CanopyPartKind::Needles){
-            foliage.push_back(i);meanLength+=Length(Sub(p[i].tip,p[i].root));
-        }else if(kind==CanopyPartKind::Twig)wood.push_back(i);
-        for(const auto& q:{p[i].root,p[i].tip}){
-            const float r=std::max(p[i].radius0,p[i].radius1);
-            radius=std::max(radius,std::hypot(q.x,q.z)+r);
-            low=std::min(low,q.y-r);high=std::max(high,q.y+r);
         }
     }
-    if(foliage.empty()||wood.empty())return;
-    const bool broadleaf=library.parts.at(p[foliage.front()].part).kind==CanopyPartKind::Leaves;
-    CrownCoverage coverage(std::max(.015f,meanLength/float(foliage.size())*.25f));
-    // A second grid discourages repeated attachment sites; the original
-    // sprigs, dimensions and wood all remain present.
-    std::unordered_set<uint64_t> used;
-    auto slotKey=[](uint32_t parent,unsigned slot){return (uint64_t(parent)<<32)|slot;};
-    for(auto i:foliage){
-        coverage.AddSprig(p[i],broadleaf);
-        if(p[i].parent!=Invalid){
-            const auto& w=p[p[i].parent];
-            const auto d=Sub(w.tip,w.root);
-            const float t=std::clamp(Dot(Sub(p[i].root,w.root),d)/std::max(1.e-10f,Dot(d,d)),0.f,1.f);
-            used.insert(slotKey(p[i].parent,unsigned(std::round(t*64.f))));
-        }
-    }
-    const auto initialCells=[&](){size_t n=0;for(const auto& s:coverage.occupied)n+=s.size();return n;}();
-    const size_t n=foliage.size(),extra=(size_t(ReceptionLeafPercent()-100u)*n+50u)/100u;
-    const size_t direct=(50u*n+50u)/100u;
-    const auto inEnvelope=[&](XMFLOAT3 q,float r){
-        return std::hypot(q.x,q.z)+r<=radius+1.e-5f&&q.y-r>=low-1.e-5f&&q.y+r<=high+1.e-5f;
-    };
-    // Deterministic nested sequence: 130 is a prefix of 150, and 200 keeps
-    // those leaves while adding lateral woody shoots to occupy empty space.
-    const auto twigPart=InternPart(library,CanopyPartKind::Twig,broadleaf?6u:5u);
-    size_t added=0,branches=0;
-    for(size_t i=0;i<extra;++i){
-        const auto model=p[foliage[(i*7919u)%n]];
-        const float len=Length(Sub(model.tip,model.root));
-        const bool branch=i>=direct;
-        CanopyPartPlacement best{};
-        XMFLOAT3 bestBase{};
-        uint32_t bestParent=Invalid;
-        unsigned bestSlot=0,bestScore=0;
-        float bestRadius=0.f;
-        // Search disparate existing twigs plus several directions. For the
-        // richer variants the new leaf is carried by a tapered lateral twig.
-        for(unsigned c=0;c<32u;++c){
-            const uint32_t key=seed^uint32_t(i+1u)*0x9e3779b9u^uint32_t(c+1u)*0x85ebca6bu;
-            const uint32_t parent=wood[std::min(wood.size()-1,size_t(Random(key)*float(wood.size())))];
-            const auto w=p[parent];
-            const auto tangent=Unit(Sub(w.tip,w.root));
-            const auto side=Perpendicular(tangent),normal=Cross(tangent,side);
-            const unsigned slot=4u+unsigned(Random(key^0x7235u)*55.f);
-            if(used.count(slotKey(parent,slot)))continue;
-            const float t=float(slot)/64.f;
-            const auto base=Lerp(w.root,w.tip,t);
-            const float a=Tau*Random(key^0x923au);
-            const auto outward=Add(Scale(side,std::cos(a)),Scale(normal,std::sin(a)));
-            const auto dir=Unit(Add(Scale(outward,.90f),Scale(tangent,.25f+.35f*Random(key^0x452au))));
-            const float r=std::max(.0015f,std::min(.012f,(w.radius0+(w.radius1-w.radius0)*t)*.55f));
-            const auto root=branch?Add(base,Scale(dir,len*(.55f+.55f*Random(key^0x811au)))):base;
-            const float turn=Tau*Random(key^0x12bau);
-            const auto sprigDir=Unit(Add(dir,Scale(Add(Scale(side,std::cos(turn)),Scale(normal,std::sin(turn))),.60f)));
-            auto q=model;q.parent=parent;q.root=root;q.tip=Add(root,Scale(sprigDir,len));
-            const auto flat=Perpendicular(sprigDir),up=Cross(sprigDir,flat);
-            q.transverse=Unit(Add(Scale(flat,std::cos(turn)),Scale(up,std::sin(turn))));
-            if(!inEnvelope(q.root,q.radius0)||!inEnvelope(q.tip,q.radius0))continue;
-            if(branch&&(!inEnvelope(base,r)||!inEnvelope(root,r)))continue;
-            const unsigned score=coverage.Score(q,broadleaf);
-            if(bestParent==Invalid||score>bestScore){
-                best=q;bestBase=base;bestParent=parent;bestSlot=slot;bestRadius=r;bestScore=score;
-            }
-        }
-        // Never silently label an underfilled recipe as the requested budget.
-        if(bestParent==Invalid)Fail("Coverage growth: no valid distinct attachment");
-        used.insert(slotKey(bestParent,bestSlot));
-        if(branch){
-            const auto id=uint32_t(p.size());
-            p.push_back({twigPart,bestBase,best.root,{},bestRadius,.0015f,bestParent});
-            best.parent=id;++branches;
-        }
-        p.push_back(best);coverage.AddSprig(best,broadleaf);++added;
-    }
-    size_t finalCells=0;for(const auto& s:coverage.occupied)finalCells+=s.size();
-    char line[256];
-    std::snprintf(line,sizeof(line),"vegetation_growth seed=%u leaf_base=%zu leaf_added=%zu new_twigs=%zu projected_sample_cells_before=%zu after=%zu cell_m=%.4f\r\n",
-        seed,n,added,branches,initialCells,finalCells,double(coverage.cell));
-    DiagnosticLine(line);
+    return std::move(tree.assembly);
 }
-CanopyAssembly MakeVariant(CanopyLibrary& library,uint32_t species,uint32_t variation,bool native=false){
+CanopyAssembly MakeVariant(CanopyLibrary& library,uint32_t species,uint32_t variation){
     constexpr std::array<uint32_t,3> baseSeeds{0x46495231u,0x53505243u,0x4d41504cu};
     const bool young=variation==YoungTreeVariant;
     const bool veteran=variation==VeteranBroadleafVariant;
@@ -715,11 +570,7 @@ CanopyAssembly MakeVariant(CanopyLibrary& library,uint32_t species,uint32_t vari
     if(variation==BushyBroadleafVariant)form={1.65f,.73f,1.65f,.30f,.36f,1.65f,.22f,0.f,1.35f,false};
     if(veteran)form={2.65f,1.20f,2.50f,.30f,.40f,2.15f,.25f,.04f,1.9f,false};
     if(young)form={.24f,.065f,.27f,.12f,.17f,.62f,.10f,0.f,.58f,true};
-    auto assembly=species<2u?MakeConifer(library,seed,species==1u,form):MakeBroadleaf(library,seed,form,bushy);
-    if(!native&&ReceptionExtraLeaves()){
-        if(ReceptionIntelligentLeaves)GrowCoverageLeaves(library,assembly,seed);
-        else AddExperimentalLeaves(library,assembly);
-    }
+    auto assembly=variation==WillowVariant?MakeWillow(library,seed):species<2u?MakeConifer(library,seed,species==1u,form):MakeBroadleaf(library,seed,form,bushy);
     assembly.species=species;assembly.variation=variation;assembly.seed=seed;
     assembly.rigidity=(young?.45f:veteran?1.35f:variation%GrowthForms.size()==1u?.60f:variation%GrowthForms.size()==2u?1.25f:1.f)*
         (.90f+.20f*Variation(seed,16));
@@ -1138,12 +989,12 @@ WorldObject AppendGeometry(SceneData& scene,const MeshData& cooked,uint32_t mate
     part.boundRadius=std::max(.001f,Length({range.bounds.x,range.bounds.y,range.bounds.z})+range.bounds.w);
     return part;
 }
-BotanicalBake::Recipe LoadRecipe(unsigned species,unsigned variant,BotanicalBake::Stats& stats,bool native=false){
-    const auto key=BotanicalBake::RecipeKey(species,variant,native);
+BotanicalBake::Recipe LoadRecipe(unsigned species,unsigned variant,BotanicalBake::Stats& stats){
+    const auto key=BotanicalBake::RecipeKey(species,variant);
     BotanicalBake::Recipe recipe;
     if(!BotanicalBake::Load(key,recipe,stats,[&](const auto& r){return BotanicalBake::Valid(r,species,variant);})){
         CanopyLibrary local;
-        recipe.assembly=MakeVariant(local,species,variant,native);
+        recipe.assembly=MakeVariant(local,species,variant);
         recipe.parts=std::move(local.parts);
         BotanicalBake::Save(key,recipe,stats);
     }
@@ -1229,8 +1080,7 @@ std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerS
     std::vector<OrganicTreeEnvelope> result(size_t(variantsPerSpecies)*3u+(includeBushy?ContinentalExtraRecipes.size():0u));
     BotanicalBake::Stats stats;
     auto prepare=[&](unsigned s,unsigned v,size_t index){
-        // Placement/competition must use native med envelopes for every campaign case.
-        const auto recipe=LoadRecipe(s,v,stats,PlanetVegetationCampaign);
+        const auto recipe=LoadRecipe(s,v,stats);
         auto& out=result[index];
         for(const auto& part:recipe.assembly.placements){
             // Tubes and sprigs lie inside the convex hull of these endpoint
@@ -1252,7 +1102,8 @@ std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerS
 }
 std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned variantsPerSpecies,bool /*legacyPalette*/,bool includeBushy){
     if(!variantsPerSpecies||variantsPerSpecies>UINT32_MAX/3u||(includeBushy&&variantsPerSpecies!=1u))Fail("Invalid botanical variant count");
-    const auto count=size_t(variantsPerSpecies)*3u+(includeBushy?ContinentalExtraRecipes.size():0u);
+    const bool willow=VegetationPark&&includeBushy;
+    const auto count=size_t(variantsPerSpecies)*3u+(includeBushy?ContinentalExtraRecipes.size():0u)+(willow?1u:0u);
     std::vector<OrganicTreeSource> result(count);
     auto& library=scene.canopy;
     library=CanopyLibrary{};
@@ -1267,6 +1118,10 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
     if(includeBushy)for(const auto& recipe:ContinentalExtraRecipes){
         library.species[recipe[0]].assemblies.push_back(uint32_t(library.assemblies.size()));
         library.assemblies.push_back(ImportRecipe(library,LoadRecipe(recipe[0],recipe[1],recipes)));
+    }
+    if(willow){
+        library.species[2].assemblies.push_back(uint32_t(library.assemblies.size()));
+        library.assemblies.push_back(ImportRecipe(library,LoadRecipe(2u,WillowVariant,recipes)));
     }
     const std::array<XMFLOAT3,3> crowns{{
         {.085f,.205f,.075f},{.075f,.170f,.093f},{.18f,.31f,.095f}
@@ -1298,23 +1153,16 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
         const auto species=assembly.species;
         // The recipe is authoritative. Check the actual payload against the
         // current source contract, not merely its revision/path and checksum.
-        uint64_t legacyBark=0,expectedBark=0,expectedFoliage=0,foliageSprigs=0;
+        uint64_t legacyBark=0,expectedBark=0,expectedFoliage=0;
         float legacySagitta=0.f,sourceSagitta=0.f;
         for(const auto& placement:assembly.placements){
             const auto& part=library.parts.at(placement.part);
-            if(!part.sides){++foliageSprigs;expectedFoliage+=part.kind==CanopyPartKind::Leaves?LeafSprigTriangles:2u;continue;}
+            if(!part.sides){expectedFoliage+=part.kind==CanopyPartKind::Leaves?LeafSprigTriangles:2u;continue;}
             legacyBark+=2ull*part.sides;
             expectedBark+=2ull*SourceWoodSides(part);
             const float radius=std::max(placement.radius0,placement.radius1);
             legacySagitta=std::max(legacySagitta,RingSagitta(radius,part.sides));
             sourceSagitta=std::max(sourceSagitta,RingSagitta(radius,SourceWoodSides(part)));
-        }
-        if(FirstPlanetReception&&PlanetBenchmarkKm>0.){
-            char line[256];
-            std::snprintf(line,sizeof(line),"vegetation_source species=%u variant=%u sprigs=%llu foliage_triangles=%llu bark_triangles=%llu\r\n",
-                species,assembly.variation,static_cast<unsigned long long>(foliageSprigs),
-                static_cast<unsigned long long>(expectedFoliage),static_cast<unsigned long long>(expectedBark));
-            DiagnosticLine(line);
         }
         const auto sourceValid=[&](const BotanicalBake::Geometry& g){
             return BotanicalBake::Valid(g)&&
@@ -1439,6 +1287,7 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
         source.parts.back().flags|=OASIS_INSTANCE_METRIC_BARK;
         source.parts.push_back(AppendGeometry(scene,geometry.parts[1],foliage));
         source.triangles=(geometry.parts[0].indices.size()+geometry.parts[1].indices.size())/3u;
+        if(assembly.variation==WillowVariant&&source.triangles<10000000ull)Fail("Willow source must contain at least ten million triangles");
         const auto actualBark=geometry.parts[0].indices.size()/3u;
         const auto actualFoliage=geometry.parts[1].indices.size()/3u;
         char sourceLine[640];

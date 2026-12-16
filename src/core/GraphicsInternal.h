@@ -329,7 +329,8 @@ struct Graphics::Impl : GpuDomainServices {
     };
     std::array<DebrisResources,SpectacleSphereCount> sphereDebris;
     DebrisResources& RenderDebris(){return sphereDebris[renderSphere];}
-    ComPtr<ID3D12PipelineState> debrisResetPSO,debrisBuildPSO,debrisDrawPSO;
+    ComPtr<ID3D12PipelineState> debrisResetPSO,debrisBuildPSO,debrisDrawPSO,soilSprayPSO;
+    std::vector<SoilSprayBlock> soilSpray;
     ComPtr<ID3D12CommandSignature> debrisDrawSignature;
     void EnsureDebrisResources();
     struct Capture {
@@ -1023,6 +1024,9 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     bool cutDiagnosticEnabled{},opticalDiagnosticEnabled{};
     static constexpr uint32_t CutDiagnosticStride=80u;
     struct Frame {
+        ComPtr<ID3D12Resource> soilSprayUpload;
+        DescriptorHandle soilSpraySRV;
+        uint32_t soilSprayCapacity{};
         Forest::FrameWork continentalWork;
         std::shared_ptr<ForestGeneration> forestRaster,forestTlas,forestPreviousTlas;
         uint32_t rayMapSlots{};
@@ -1254,7 +1258,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     const FoliageOmm* FindFoliageOmm(uint32_t mesh) const;
     void PrepareFoliageOmm(const SceneData&);
     struct RuntimeMeshUpload {
-        uint64_t fence{},retireFrame{};
+        uint64_t fence{},retireFrame{},scratchBytes{};
         bool retiring{},retireFencesCaptured{};
         GpuFenceValues retireFences{};
         Commands commands;
@@ -1262,6 +1266,10 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     };
     std::vector<RuntimeMeshPage> runtimeMeshPages;
     std::vector<RuntimeMeshUpload> runtimeMeshUploads;
+    std::vector<size_t> runtimeMeshBatch;
+    bool runtimeMeshBatchOpen{};
+    void BeginRuntimeMeshBatch();
+    void EndRuntimeMeshBatch();
     const RuntimeMeshPage* RuntimePage(uint32_t mesh)const;
     void AllocateRuntimeBlas();
     std::optional<uint32_t> CreateRuntimeMesh(std::span<const Vertex>);

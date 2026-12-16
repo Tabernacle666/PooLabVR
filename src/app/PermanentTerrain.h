@@ -1,6 +1,9 @@
 #pragma once
 #include "Assets.h"
 #include "PlanetSurface.h"
+#include "NativeMudTerrain.h"
+#include <memory>
+#include "PlanetReception.h"
 #include "TerritorialCatalog.h"
 #include <algorithm>
 #include <cmath>
@@ -11,14 +14,15 @@
 
 namespace OASIS {
 void DiagnosticLine(const char*) noexcept;
-// TERR-01: one immutable square, independent of the viewer and of SF8.
-// TERR-02 may partition this exact domain without changing its surface.
+// Historical soil datum, materials and territorial lattice. Only legacy
+// non-BETA sessions install the original permanent support mesh.
 class PermanentTerrain {
     static constexpr float Half=float(TerritorialCatalog::Side*.5);
     TerritorialCatalog catalogue_;
     float cx_{},cz_{},y_{};
     std::vector<BuildingFootprint> sites_;
     bool ready_{};
+    std::shared_ptr<NativeMudTerrain> mud_;
     static XMFLOAT3 SiteLocal(const BuildingFootprint& site,float x,float z)noexcept{
         const float dx=x-site.origin.x,dz=z-site.origin.z;
         const float c=std::cos(site.yaw),s=std::sin(site.yaw);
@@ -135,8 +139,29 @@ public:
         ready_=true;
     }
     const TerritorialCatalog& Catalogue()const noexcept{return catalogue_;}
+    void PrepareMud(XMFLOAT3 center,bool longX,bool reverse=false){
+        // The experiment is an explicit site, separate from building footprints.
+        const auto datum=PlanetSurface{catalogue_.Body(),Half}.ContactHeight({center.x,y_,center.z});
+        auto candidate=std::make_shared<NativeMudTerrain>(center.x,center.z,float(datum.value_or(y_)),longX,reverse);
+        const auto b=candidate->Bounds();
+        if(b.origin.x<cx_-Half||b.origin.z<cz_-Half||
+           b.origin.x+b.width>cx_+Half||b.origin.z+b.depth>cz_+Half)
+            Fail("CAPACITES mud site outside support");
+        for(const auto& site:sites_){
+            float lx=1.e20f,lz=1.e20f,rx=-1.e20f,rz=-1.e20f;
+            for(float x:{0.f,site.width})for(float z:{0.f,site.depth}){
+                const auto q=SiteWorld(site,x,z);
+                lx=std::min(lx,q.x);rx=std::max(rx,q.x);lz=std::min(lz,q.z);rz=std::max(rz,q.z);
+            }
+            if(lx<b.origin.x+b.width&&rx>b.origin.x&&lz<b.origin.z+b.depth&&rz>b.origin.z)
+                Fail("CAPACITES mud site overlaps architecture");
+        }
+        mud_=std::move(candidate);
+    }
+    NativeMudTerrain* Mud()const noexcept{return mud_.get();}
     bool AllowsTree(XMFLOAT3 p,float radius)const noexcept{
         if(!catalogue_.Contains(p.x,p.z))return false;
+        if(mud_&&mud_->Intersects(p,radius))return false;
         for(const auto& site:sites_){
             if(site.yaw==0.f){
                 const float x=std::clamp(p.x,site.origin.x,site.origin.x+site.width);
@@ -152,7 +177,9 @@ public:
     XMFLOAT4 Bounds()const noexcept{return {cx_,cz_,y_,ready_?Half:0.f};}
     std::optional<float> Height(XMFLOAT3 p)const noexcept{
         if(!ready_||!std::isfinite(p.x)||!std::isfinite(p.z)||InSite(p.x,p.z))return std::nullopt;
-        if(catalogue_.Contains(p.x,p.z)&&p.y>=catalogue_.Body().center.y)return catalogue_.Support(p.x,p.z);
+        if(mud_&&p.y>=catalogue_.Body().center.y&&mud_->Intersects(p,0.f))return mud_->Height(p);
+        if(!FirstPlanetReception&&catalogue_.Contains(p.x,p.z)&&p.y>=catalogue_.Body().center.y)
+            return catalogue_.Support(p.x,p.z);
         const auto contact=PlanetSurface{catalogue_.Body(),Half}.ContactHeight({p.x,p.y,p.z});
         return contact?std::optional<float>{float(*contact)}:std::nullopt;
     }
@@ -160,8 +187,15 @@ public:
         if(!ready_)return 0.;
         const auto altitude=(WorldPoint{p.x,p.y,p.z}-catalogue_.Body().center).Length()-Planet::Radius;
         const auto horizon=std::sqrt(std::max(0.,altitude*(2.*Planet::Radius+altitude)));
+        if(FirstPlanetReception)return std::max(horizon,PlanetSurface::Stock+std::abs(altitude));
         const auto campus=std::hypot(std::hypot(double(std::abs(p.x-cx_)+Half),double(std::abs(p.z-cz_)+Half)),double(p.y-y_))+10.;
         return std::max({campus,horizon,PlanetSurface::Stock+std::abs(altitude)});
+    }
+    void InstallMudContribution(SceneData& scene,WorldRegistry& world)const{
+        if(!mud_)return;
+        const auto mat=std::find(scene.materialNames.begin(),scene.materialNames.end(),"Island soil");
+        if(mat==scene.materialNames.end())Fail("CAPACITES missing soil material");
+        mud_->Install(scene,world,uint32_t(mat-scene.materialNames.begin()));
     }
     void Install(SceneData& scene,WorldRegistry& world)const{
         if(!ready_)Fail("TERR-01 source not prepared");

@@ -41,6 +41,8 @@ struct XRFrame {
     RightHandTool rightTool{RightHandTool::Empty};
     std::optional<Pose> toolExit;
     bool headLockedDiagnostic{};
+    Pose stableHead{}; // physical head, in the same immersion-mapped space as gameplay
+    std::optional<XMFLOAT4X4> observationTracking;
     ImmersionConfig immersion{};
     ImmersionObservation immersionObservation{};
     uint64_t immersionRevision{};
@@ -77,6 +79,7 @@ struct XRFrame {
     std::array<XMFLOAT4,HandCount*2u> organicHandPulses{};
     std::array<XMFLOAT4,HandCount> organicStrokeStart{},organicStrokeEnd{};
     bool begun{},render{},ready{},tracked{},submitted{},captureOnly{},headValid{};
+    bool toggleCompositionDepth{}; // live ground-vehicle diagnostic request
     XRFrameFailure presentationFailure{XRFrameFailure::None};
     uint64_t presentationFence{}; // Direct queue completion of this stereo pair (D3D12).
     uint32_t color{},depth{},viewCount{};
@@ -114,6 +117,7 @@ class XR {
     uint64_t missedStreak_{},reusedTotal_{},emptyTotal_{},freshTotal_{};
     XRFrameFailure lastFailure_{XRFrameFailure::None};
     bool lastReused_{};
+    bool submitCompositionDepth_{true},depthReprojectionKeyHeld_{};
     void ReleaseHeldSwapchains();
     XrGraphicsRequirementsD3D12KHR requirements_{XR_TYPE_GRAPHICS_REQUIREMENTS_D3D12_KHR};
     XrViewConfigurationType viewConfigurationType_{};uint32_t viewCount_{};std::array<XrView,MaxViews> views_{};XrSessionState state_{XR_SESSION_STATE_UNKNOWN};

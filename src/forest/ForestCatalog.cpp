@@ -330,7 +330,8 @@ void AddInteractiveGrass(Catalog& data,const SceneData& scene){
 }
 Catalog BuildCatalog(const SceneData& scene){
     Catalog data;
-    data.modelCount=U(scene.canopy.assemblies.size());
+    const bool willow=scene.canopy.assemblies.size()==9u;
+    data.modelCount=U(scene.canopy.assemblies.size()-(willow?1u:0u));
     Check(data.modelCount!=0,"forest source has no canopy assemblies");
     for(uint32_t model=0;model<data.modelCount;++model){
         const auto& assembly=scene.canopy.assemblies[model];
@@ -351,6 +352,15 @@ Catalog BuildCatalog(const SceneData& scene){
     }
     data.modelCount=U(size_t(treeModels)+scene.forestUnderstory.size());
     AddInteractiveGrass(data,scene);
+    if(willow){
+        Check(data.modelCount==15u,"Willow catalogue model ABI");
+        const auto& assembly=scene.canopy.assemblies[8u];
+        for(uint32_t part=0;part<2u;++part){
+            data.sourceMeshes.push_back(assembly.meshes[part]);
+            Build(data,Extract(scene,assembly.meshes[part],assembly.materials[part],part==1u),15u);
+        }
+        ++data.modelCount;
+    }
     Check(!data.groups.empty()&&!data.clusters.empty()&&data.geometry.size()==data.sourceMeshes.size(),"forest catalogue incomplete");
     return data;
 }
