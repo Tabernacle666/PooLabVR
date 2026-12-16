@@ -44,6 +44,14 @@ inline bool ReceptionHasVegetationBorder(){return ReceptionVegetation!=Vegetatio
 inline unsigned ReceptionLeafPercent(){return ReceptionLeafPercentOverride?ReceptionLeafPercentOverride:ReceptionVegetation==VegetationExperiment::BorderLeaves30?130u:100u;}
 inline bool ReceptionExtraLeaves(){return ReceptionLeafPercent()>100u;}
 inline const char* ReceptionVegetationName(){
+    if(PlanetVegetationCampaign){
+        switch(ReceptionLeafPercent()){
+        case 150u:return "med-leaves150";
+        case 200u:return "med-leaves200";
+        case 500u:return "med-leaves500";
+        default:return "reference";
+        }
+    }
     return ReceptionExtraLeaves()?"border30":ReceptionHasVegetationBorder()?"border":"reference";
 }
 inline const char* ReceptionTreeName(){

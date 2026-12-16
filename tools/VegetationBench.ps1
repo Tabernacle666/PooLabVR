@@ -19,10 +19,10 @@ try {
         Write-Host "Leaf $pct% : radius 10 km; speeds 50/200/800"
         $code=1
         try {
-            & (Join-Path $repo $launcher) benchmark radius 10 tree med-border *> (Join-Path $folder 'launcher.log')
+            & (Join-Path $repo $launcher) benchmark radius 10 tree med *> (Join-Path $folder 'launcher.log')
             $code=$LASTEXITCODE
         } catch { $_ | Out-String | Add-Content -LiteralPath (Join-Path $folder 'launcher.log') }
-        $log=Join-Path $folder 'med-border/OASIS.log'
+        $log=Join-Path $folder 'med/OASIS.log'
         $complete=($code -eq 0 -and (Test-Path -LiteralPath $log) -and [bool](Select-String -LiteralPath $log -SimpleMatch 'planet_benchmark_end reason=complete' -Quiet))
         $results += [pscustomobject]@{leaf_percent=$pct;radius_km=10;exit_code=$code;complete=$complete}
         if (!$complete) {$failed=$true}
