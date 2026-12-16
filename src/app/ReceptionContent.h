@@ -28,6 +28,11 @@ class ReceptionContent {
             (k.u==arrival_.u||k.u==arrival_.u+1)&&(k.v==arrival_.v||k.v==arrival_.v+1);
     }
     static constexpr double LampInset=6./Grid::Spacing;
+    std::optional<WorldPoint> LampPoint(Key k)const{
+        const double u=urbanFreeplay_&&k.u>arrival_.u?-LampInset:LampInset;
+        const double v=urbanFreeplay_&&k.v>arrival_.v?-LampInset:LampInset;
+        return Point(k,u,v);
+    }
     std::map<Key,std::vector<uint64_t>> live_;
     WorldPoint last_{};
     double lastReach_{-1.};
@@ -146,7 +151,7 @@ class ReceptionContent {
         }
     }
     void Build(Key k,std::vector<WorldObject>& objects)const{
-        if(ReceptionHasLamps()&&(!urbanFreeplay_||IsCorner(k)))if(auto point=Point(k,LampInset,LampInset)){
+        if(ReceptionHasLamps()&&(!urbanFreeplay_||IsCorner(k)))if(auto point=LampPoint(k)){
             const auto basis=Basis(body_.Up(*point));
             for(const auto& part:lamp_){
                 WorldObject o{};
@@ -234,7 +239,7 @@ public:
             for(int i=-1;i<=1;++i)for(int j=-1;j<=1;++j){
                 const Key key{axis,sign,u+i,v+j};
                 if(!self.live_.contains(key))continue;
-                auto point=self.Point(key,LampInset,LampInset);
+                auto point=self.LampPoint(key);
                 if(!point||(*point-eye).Length()>35.)continue;
                 const auto normal=self.body_.Up(*point);
                 const auto offset=TransformDirection({.886f,3.565f,0.f},Basis(normal));

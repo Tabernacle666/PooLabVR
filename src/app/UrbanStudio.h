@@ -20,7 +20,7 @@ inline void InstallUrbanStudio(SceneData& scene,WorldRegistry& world,const Build
         if(!n||n>=count)return std::wstring{};
         path.resize(n);return path;
     };
-    const auto place=[&](const char* name,const std::wstring& path,Buildings::Point p,float yaw){
+    const auto place=[&](const char* name,const std::wstring& path,std::span<const Buildings::Point> positions,float yaw){
         try{
             if(path.empty())throw std::runtime_error("missing staged asset path");
             auto source=LoadSceneGLTF(path,false,false);
@@ -39,10 +39,12 @@ inline void InstallUrbanStudio(SceneData& scene,WorldRegistry& world,const Build
             const auto registered=scene.mg2ForestParts.size();
             const auto offset=AppendRigidAsset(scene,static_cast<const SceneData&>(source));
             scene.mg2ForestParts.resize(registered);
+            std::vector<WorldObject> objects;
+            objects.reserve(source.objects.size()*positions.size());
+            for(const auto p:positions){
             const auto at=office.Scene(p);
             const auto root=XMMatrixTranslation(-(lo.x+hi.x)*.5f,-lo.y,-(lo.z+hi.z)*.5f)*
                 XMMatrixRotationY(office.PlacementYaw()+yaw)*XMMatrixTranslation(at.x,at.y,at.z);
-            std::vector<WorldObject> objects;
             for(const auto& part:source.objects){
                 WorldObject o{};o.current=FromMatrix(Matrix(part.current)*root);o.previous=o.current;
                 o.scale=part.scale;o.mesh=offset.firstMesh+part.mesh;o.material=offset.firstMaterial+part.material;
@@ -52,10 +54,12 @@ inline void InstallUrbanStudio(SceneData& scene,WorldRegistry& world,const Build
                 o.boundRadius=std::max(.001f,b.w+Length({b.x,b.y,b.z}));
                 objects.push_back(o);
             }
+            }
             world.CreateBatch(objects);
+            const auto at=office.Scene(positions.front());
             char line[384];std::snprintf(line,sizeof(line),
-                "urban_room_asset=%s status=published parts=%zu xyz=%.3f,%.3f,%.3f size=%.3f,%.3f,%.3f warnings=%u\r\n",
-                name,objects.size(),at.x,at.y,at.z,hi.x-lo.x,hi.y-lo.y,hi.z-lo.z,unsigned(source.assetDegraded));
+                "urban_room_asset=%s status=published parts=%zu instances=%zu xyz=%.3f,%.3f,%.3f size=%.3f,%.3f,%.3f warnings=%u\r\n",
+                name,objects.size(),positions.size(),at.x,at.y,at.z,hi.x-lo.x,hi.y-lo.y,hi.z-lo.z,unsigned(source.assetDegraded));
             DiagnosticLine(line);
         }catch(const std::bad_alloc&){throw;}
         catch(const std::exception& error){
@@ -65,15 +69,18 @@ inline void InstallUrbanStudio(SceneData& scene,WorldRegistry& world,const Build
     };
     if(const auto* music=room(7)){
         const auto& b=music->bounds;
-        place("rockstar-1994",staged(L"OASIS_ROCKSTAR_GLB"),{b.left+2.9f,.022f,b.back-1.15f},XM_PI);
-        place("urban-guitar",AssetPath(L"buildings/oasis/urban-guitar.gltf"),{b.left+5.0f,.022f,b.back-.50f},XM_PI);
+        const std::array<Buildings::Point,1> drums{{{b.left+2.9f,.022f,b.back-1.15f}}};
+        const std::array<Buildings::Point,1> guitar{{{b.left+5.0f,.022f,b.back-.50f}}};
+        place("rockstar-1994",staged(L"OASIS_ROCKSTAR_GLB"),drums,XM_PI);
+        place("urban-guitar",AssetPath(L"buildings/oasis/urban-guitar.gltf"),guitar,XM_PI);
     }else DiagnosticLine("urban_room_missing slot=7 music\r\n");
     if(const auto* library=room(9)){
         const auto& b=library->bounds;
         const auto path=staged(L"OASIS_LIBRARY_MODEL");
         // Each original module carries its 23 authored books and walnut shelves.
-        for(unsigned i=0;i<4;++i)
-            place("PATCH011-library",path,{b.left+1.f+1.08f*i,.022f,b.back-.38f},0.f);
+        std::array<Buildings::Point,4> shelves{};
+        for(unsigned i=0;i<shelves.size();++i)shelves[i]={b.left+1.f+1.08f*i,.022f,b.back-.38f};
+        place("PATCH011-library",path,shelves,0.f);
     }else DiagnosticLine("urban_room_missing slot=9 library\r\n");
 }
 }

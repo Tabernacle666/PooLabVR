@@ -633,6 +633,7 @@ public:
         const auto* mud=MudExperiment();
         if(!mud&&UrbanReception()){
             const auto& body=Territory().Body();
+            if(ReceptionGrid::UrbanWalkLift(body.Surface(p),body)<=0.)return {};
             const auto contact=PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p);
             if(!contact)return {};
             const auto lift=ReceptionGrid::UrbanWalkLift(*contact,body);

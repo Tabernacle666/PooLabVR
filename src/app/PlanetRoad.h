@@ -35,16 +35,19 @@ struct PlanetRoad {
         const auto height=[&](float x,float z){
             const auto p=origin+right*double(x)+forward*double(z);
             const auto delta=p-surface.body.center;
-            if((!FirstPlanetReception||UrbanReception())&&ground&&delta.y>0.&&std::abs(delta.x)<=surface.gridHalfOffset&&std::abs(delta.z)<=surface.gridHalfOffset){
+            if(!FirstPlanetReception&&ground&&delta.y>0.&&std::abs(delta.x)<=surface.gridHalfOffset&&std::abs(delta.z)<=surface.gridHalfOffset){
                 if(auto y=ground(context,{float(p.x),float(p.y),float(p.z)}))
                     return float((double(*y)-p.y)/up.y);
             }
             float shore{};
             const auto contact=surface.RadialContact(p,OceanGeography::Coast,&shore);
             if(!contact)throw std::runtime_error("Planetary wheel outside surface triangles");
-            const double depth=OceanGeography::Depth(shore);
+            // The sidewalk is the local raised support, not a replacement
+            // for the planetary contact or the water model outside this block.
+            const double lift=ReceptionGrid::UrbanWalkLift(*contact,surface.body);
+            const double depth=lift>0.?0.:OceanGeography::Depth(shore);
             waterDepth=std::max(waterDepth,depth);
-            return float(Dot3(*contact-surface.body.Up(*contact)*depth-p,up));
+            return float(Dot3(*contact+surface.body.Up(*contact)*(lift-depth)-p,up));
         };
         support=VehicleStreetContact::Sample(0,0,0,yaw,wheels,&height,
             [](const void* ptr,XMFLOAT3 p)->std::optional<float>{
