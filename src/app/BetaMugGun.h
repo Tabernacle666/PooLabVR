@@ -16,7 +16,10 @@ inline void ReserveRuntimeMeshPages(SceneData& scene){
     // Shared by mugs and successive lamp fragments. Old pages are recycled
     // after route retirement and GPU fences; live geometry is never evicted.
     constexpr uint32_t capacity=4096;
-    const uint32_t span=uint32_t(std::ceil(2.*PlanetSurface::Stock/PlanetSurface::Page))+1u;
+    // Keep the existing horizon headroom, but reserve for the requested
+    // detailed stock when it exceeds the historical default.
+    const double reach=FirstPlanetReception?std::max(PlanetSurface::Stock,ReceptionResidentRadius):PlanetSurface::Stock;
+    const uint32_t span=uint32_t(std::ceil(2.*reach/PlanetSurface::Page))+1u;
     // A diagonal shell cuts all three families of slabs. The 7 km stock
     // at (1,1,1) alone uses 129 native ranges at 4096 triangles per range.
     const uint32_t pageCount=64+3*span*span;

@@ -14,7 +14,6 @@ class ReceptionContent {
             if(u!=b.u)return u<b.u;return v<b.v;
         }
     };
-    const BuildingCampus& campus_;
     Planet body_;
     uint32_t box_{},materials_[3]{};
     std::vector<RenderObject> lamp_;
@@ -33,11 +32,7 @@ class ReceptionContent {
         if(rest<0.)return {};
         Set(p,k.axis,Grid::Coordinate(body_.center,k.axis)+k.sign*std::sqrt(rest));
         if(Grid::Axis(p-body_.center)!=k.axis)return {};
-        if(k.axis==1&&k.sign>0){
-            const auto& cat=campus_.Territory();
-            if(cat.Contains(p.x,p.z))p.y=cat.Support(p.x,p.z);
-        }
-        return p;
+        return PlanetSurface{body_,TerritorialCatalog::Side*.5}.RadialContact(p);
     }
     static XMMATRIX Basis(WorldPoint up){
         const auto n=XMVectorSet(float(up.x),float(up.y),float(up.z),0.f);
@@ -73,7 +68,7 @@ class ReceptionContent {
         }
     }
 public:
-    ReceptionContent(SceneData& scene,const BuildingCampus& campus):campus_(campus),body_(campus.Territory().Body()){
+    ReceptionContent(SceneData& scene,const BuildingCampus& campus):body_(campus.Territory().Body()){
         if(ReceptionHasOffices()){
         box_=AppendBuildingBox(scene);
         const XMFLOAT3 colors[]={{.28f,.31f,.34f},{.42f,.35f,.26f},{.18f,.23f,.26f}};

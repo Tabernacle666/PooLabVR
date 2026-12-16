@@ -177,7 +177,7 @@ public:
     XMFLOAT4 LodExtent()const noexcept{return terrain_.Bounds();}
     float OpticalFarMeters(XMFLOAT3 viewer,float minimum)const noexcept{
         double reach=terrain_.OpticalReach(viewer);
-        for(const auto& letter:letters_){
+        if(!receptionGround_)for(const auto& letter:letters_){
             const auto& d=letter->Definition();
             for(float x:{0.f,d.width})for(float y:{d.Elevation(-1),d.height})for(float z:{0.f,d.depth})
                 reach=std::max(reach,double(Length(Sub(letter->Scene({x,y,z}),viewer)))+10.);
@@ -292,9 +292,9 @@ public:
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3,Invalid);
         char line[160];std::snprintf(line,sizeof(line),"forest_reception campus=5 exterior_triangles=%llu rooms=0 vehicles=0\r\n",static_cast<unsigned long long>(triangleCount));DiagnosticLine(line);
     }
-    void InstallReceptionGround(SceneData& scene,WorldRegistry& world,bool publishGeometry=true){
+    void InstallReceptionGround(SceneData& scene,WorldRegistry& world){
         receptionGround_=true;forestReception_=true;world_=&world;
-        if(publishGeometry)terrain_.Install(scene,world);
+        // SurfaceSupply owns every BETA terrain mesh, including the spawn.
         ground_.SetExtension(terrain_.Catalogue().Body(),&terrain_,[](const void* context,XMFLOAT3 p){
             return static_cast<const PermanentTerrain*>(context)->Height(p);
         });
@@ -562,7 +562,7 @@ public:
     }
     bool OnOuterSurface(WorldPoint p)const noexcept{
         const auto& territory=Territory();
-        return territory.Ready()&&(p.y<territory.Body().center.y||!territory.Contains(p.x,p.z));
+        return territory.Ready()&&(receptionGround_||p.y<territory.Body().center.y||!territory.Contains(p.x,p.z));
     }
     XMFLOAT3 WalkUp(WorldPoint head)const{
         if(!OnOuterSurface(head))return {0,1,0};
@@ -610,11 +610,6 @@ public:
             return vrBodyReference_;
         }
         outerReference_.reset();surfaceWalk_={};
-        if(receptionGround_){
-            auto eye=head;
-            if(auto ground=GroundHeight(eye)){eye.y=*ground+1.65f;vrBodyReference_=eye;return eye;}
-            return {};
-        }
         auto& next=Nearest(head);
         // C2 installs only exterior meshes; legacy room mesh/material IDs
         // have never been initialized in this reception scene.

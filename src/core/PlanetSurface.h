@@ -8,16 +8,16 @@
 
 namespace OASIS {
 // Cartesian surface requests in the planet's translated (axis-aligned) frame.
-// The campus producer owns its graded footprint. Other boxes intersect the
-// analytic recipe on shared edges, including at the equator and south pole.
+// Every box intersects the same analytic recipe on shared edges, including
+// at the original spawn, equator and south pole.
 struct PlanetSurface {
     Planet body;
-    double campusHalf{};
+    double gridHalfOffset{}; // historical lattice phase; not a spatial boundary
     static constexpr double Stock=7000.,Step=50.,Page=2000.;
     static constexpr int Cells=int(Page/Step);
     double fineReach=Stock;
     WorldPoint Origin()const{
-        return body.center+WorldPoint{-campusHalf,Planet::Radius-Page*.5,-campusHalf};
+        return body.center+WorldPoint{-gridHalfOffset,Planet::Radius-Page*.5,-gridHalfOffset};
     }
     WorldPoint Lower(GpuTileKey k)const{
         return Origin()+WorldPoint{double(k.x)*Page,double(k.y)*Page,double(k.z)*Page};
@@ -33,11 +33,6 @@ struct PlanetSurface {
         return Distance2(Nearest(body.center,lo,size)-body.center)<=r2&&
             Distance2({farthestDistance(delta.x),farthestDistance(delta.y),farthestDistance(delta.z)})>=r2;
     }
-    bool Campus(WorldPoint lo,double size)const{
-        const auto d=lo-body.center;
-        return d.y>0&&d.x>=-campusHalf&&d.z>=-campusHalf&&
-            d.x+size<=campusHalf&&d.z+size<=campusHalf;
-    }
     std::vector<GpuTileKey> Request(WorldPoint p,double arc)const{
         const auto surface=body.Surface(p);
         const double r=2.*Planet::Radius*std::sin(arc/(2.*Planet::Radius));
@@ -48,7 +43,7 @@ struct PlanetSurface {
         for(auto i=low.x;i<=high.x;++i)for(auto j=low.y;j<=high.y;++j)for(auto k=low.z;k<=high.z;++k){
             GpuTileKey key{i,k,0,j};
             const auto lo=Lower(key);
-            if(!Campus(lo,Page)&&Intersects(lo,Page)&&Distance2(Nearest(surface,lo,Page)-surface)<=r*r)
+            if(Intersects(lo,Page)&&Distance2(Nearest(surface,lo,Page)-surface)<=r*r)
                 result.push_back(key);
         }
         return result;
@@ -126,7 +121,6 @@ struct PlanetSurface {
                 const double start=d.y+y*Step;
                 if((start>ymax||start+Step<ymin)&&(start> -ymin||start+Step< -ymax))continue;
                 const auto lo=column+WorldPoint{0,y*Step,0};
-                if(Campus(lo,Step))continue;
                 Polygon(lo,emit);
             }
         }
@@ -163,13 +157,12 @@ struct PlanetSurface {
                 const auto j=axis==0?key.x:axis==1?key.y:key.z;
                 include(j);include(j+1);
             }
-            for(int64_t j=0;j<=(axis==1?1:int64_t(2*campusHalf/Page));++j)include(j);
             std::sort(result.begin(),result.end());
             result.erase(std::unique(result.begin(),result.end()),result.end());
             return result;
         };
         const auto xs=knots(p.x,origin.x,0),ys=knots(p.y,origin.y,1),zs=knots(p.z,origin.z,2);
-        const auto fixed=[&](GpuTileKey k){return fine.contains(k)||Campus(Lower(k),Page);};
+        const auto fixed=[&](GpuTileKey k){return fine.contains(k);};
         const double r2=Planet::Radius*Planet::Radius;
         for(size_t ix=1;ix<xs.size();++ix)for(size_t iz=1;iz<zs.size();++iz){
             const auto x=xs[ix-1],z=zs[iz-1];

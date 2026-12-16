@@ -2329,7 +2329,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(scene.solarSystem){atmosphere.radius=0.f;atmosphere.density=0.f;atmosphere.membrane=false;atmosphere.forestAtmosphere=betaMode;}
     if(betaMode){
         const auto bounds=building->LodExtent();
-        atmosphere.center={bounds.x,bounds.z,bounds.y}; // actual permanent ground horizon
+        atmosphere.center={bounds.x,bounds.z,bounds.y}; // fixed planetary datum
         atmosphere.betaDayNight=true;
         // Static building envelopes; future city producers can supply local envelopes.
         size_t weatherIndex=0;
@@ -2578,6 +2578,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     constexpr unsigned BetaBootstrapFrames=32u;
     unsigned betaBootstrapCompleted=0u;
     if(betaMode)graphics.WaitBootstrapFrame();
+    if(surfaceSupply&&betaSpawn){
+        const auto p=betaSpawn->p;
+        surfaceSupply->Prime(graphics,world,{p.x,p.y,p.z});
+    }
     if(planetBenchmark)graphics.SetGpuTimestampTiming(true);
     if(sunTest)sunBenchmark.Start(graphics);
     if(routeTest)prismBenchmark.Start(graphics);
@@ -4021,7 +4025,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             MarkDiagnosticStartupProgress();
             DiagnosticLine("mg2_phase=building_install_begin\r\n");
             // BETA only: install the external lawn material after the campus cache,
-            // before the permanent ground is installed.
+            // before the native surface producer is bound.
             if(betaMode&&ReceptionHasSurface()){
                 InstallForestGroundMaterial(*campusScene);
             }
@@ -4030,9 +4034,9 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 catch(const std::exception& e){const auto line=std::string("PC01 asset error: ")+e.what()+"\r\n";DiagnosticLine(line.c_str());}
             }
             if(betaMode&&FirstPlanetReception){
-                // Keep the virtual ground datum for the exact same route,
-                // but do not create or upload any terrain geometry.
-                building->InstallReceptionGround(*campusScene,world,ReceptionHasSurface());
+                // Keep the fixed datum and physical contact for every composition.
+                // Only SurfaceSupply may publish BETA terrain geometry.
+                building->InstallReceptionGround(*campusScene,world);
                 if(!ReceptionHasSurface()){
                     *campusScene=SceneData{};
                     campusScene->solarSystem=true;

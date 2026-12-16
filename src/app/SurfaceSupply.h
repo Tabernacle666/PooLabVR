@@ -97,6 +97,24 @@ class SurfaceSupply {
         o.tileLayer=TerrainTileLayer;o.boundRadius=part.radius;
         part.route=world.Create(o);
     }
+    bool UploadPart(Graphics& graphics,Batch& batch){
+        const size_t count=std::min(batch.vertices.size(),size_t(capacity_)*3u);
+        auto& page=pages_[batch.key];
+        if(count){
+            auto mesh=Upload(graphics,std::span<const Vertex>(batch.vertices).last(count));
+            if(!mesh)return false;
+            page.push_back({*mesh,0,batch.anchor,started_});
+            batch.vertices.resize(batch.vertices.size()-count);
+        }
+        return true;
+    }
+    void PublishReady(Graphics& graphics,WorldRegistry& world){
+        for(auto& [key,parts]:pages_)for(auto& part:parts){
+            if(part.route||!graphics.RuntimeMeshReady(part.mesh))continue;
+            Publish(world,part);
+            latency_=std::chrono::duration<double>(Clock::now()-part.requested).count();
+        }
+    }
     void Extend(Graphics& graphics,WorldRegistry& world,WorldPoint eye,double projection){
         using namespace std::chrono;
         if(horizon_.valid()){
@@ -149,6 +167,26 @@ public:
         material_=uint32_t(it-scene.materialNames.begin());
         capacity_=scene.runtimeMeshPages.front().triangleCapacity;
     }
+    // Bootstrap only the page containing the initial eye's surface point,
+    // using the very same resident page and retirement path as later movement.
+    // The rest of the requested stock is supplied by Advance as usual.
+    void Prime(Graphics& graphics,WorldRegistry& world,WorldPoint viewer){
+        started_=Clock::now();
+        for(const auto key:surface_.Request(viewer,0.)){
+            auto batch=Build(surface_,key);
+            do{
+                submittedThisFrame_=false;
+                if(!UploadPart(graphics,batch))Fail("Initial native surface upload");
+                if(inFlight_){
+                    graphics.WaitBootstrapFrame();
+                    if(!graphics.RuntimeMeshReady(*inFlight_))Fail("Initial native surface publication");
+                    inFlight_.reset();
+                }
+                PublishReady(graphics,world);
+            }while(!batch.vertices.empty());
+        }
+        submittedThisFrame_=false;
+    }
     void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection){
         using namespace std::chrono;
         submittedThisFrame_=false;
@@ -178,21 +216,10 @@ public:
         while(!ready_.empty()){
             auto& batch=ready_.back();
             if(!demand_.contains(batch.key)){ready_.pop_back();continue;}
-            const size_t count=std::min(batch.vertices.size(),size_t(capacity_)*3u);
-            auto& page=pages_[batch.key];
-            if(count){
-                auto mesh=Upload(graphics,std::span<const Vertex>(batch.vertices).last(count));
-                if(!mesh)break; // still in use by a previous submission
-                page.push_back({*mesh,0,batch.anchor,started_});
-                batch.vertices.resize(batch.vertices.size()-count);
-            }
+            if(!UploadPart(graphics,batch))break; // still in use by a previous submission
             if(batch.vertices.empty())ready_.pop_back();
         }
-        for(auto& [key,parts]:pages_)for(auto& part:parts){
-            if(part.route||!graphics.RuntimeMeshReady(part.mesh))continue;
-            Publish(world,part);
-            latency_=duration<double>(Clock::now()-part.requested).count();
-        }
+        PublishReady(graphics,world);
         Extend(graphics,world,viewer,projection);
         if(pending_.valid()||!ready_.empty())return;
         std::vector<GpuTileKey> missing;

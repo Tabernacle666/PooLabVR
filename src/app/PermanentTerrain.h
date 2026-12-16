@@ -1,6 +1,7 @@
 #pragma once
 #include "Assets.h"
 #include "PlanetSurface.h"
+#include "PlanetReception.h"
 #include "TerritorialCatalog.h"
 #include <algorithm>
 #include <cmath>
@@ -11,8 +12,8 @@
 
 namespace OASIS {
 void DiagnosticLine(const char*) noexcept;
-// TERR-01: one immutable square, independent of the viewer and of SF8.
-// TERR-02 may partition this exact domain without changing its surface.
+// Historical soil datum, materials and territorial lattice. Only legacy
+// non-BETA sessions install the original permanent support mesh.
 class PermanentTerrain {
     static constexpr float Half=float(TerritorialCatalog::Side*.5);
     TerritorialCatalog catalogue_;
@@ -152,7 +153,8 @@ public:
     XMFLOAT4 Bounds()const noexcept{return {cx_,cz_,y_,ready_?Half:0.f};}
     std::optional<float> Height(XMFLOAT3 p)const noexcept{
         if(!ready_||!std::isfinite(p.x)||!std::isfinite(p.z)||InSite(p.x,p.z))return std::nullopt;
-        if(catalogue_.Contains(p.x,p.z)&&p.y>=catalogue_.Body().center.y)return catalogue_.Support(p.x,p.z);
+        if(!FirstPlanetReception&&catalogue_.Contains(p.x,p.z)&&p.y>=catalogue_.Body().center.y)
+            return catalogue_.Support(p.x,p.z);
         const auto contact=PlanetSurface{catalogue_.Body(),Half}.ContactHeight({p.x,p.y,p.z});
         return contact?std::optional<float>{float(*contact)}:std::nullopt;
     }
@@ -160,6 +162,7 @@ public:
         if(!ready_)return 0.;
         const auto altitude=(WorldPoint{p.x,p.y,p.z}-catalogue_.Body().center).Length()-Planet::Radius;
         const auto horizon=std::sqrt(std::max(0.,altitude*(2.*Planet::Radius+altitude)));
+        if(FirstPlanetReception)return std::max(horizon,PlanetSurface::Stock+std::abs(altitude));
         const auto campus=std::hypot(std::hypot(double(std::abs(p.x-cx_)+Half),double(std::abs(p.z-cz_)+Half)),double(p.y-y_))+10.;
         return std::max({campus,horizon,PlanetSurface::Stock+std::abs(altitude)});
     }
