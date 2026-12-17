@@ -1,5 +1,6 @@
 #pragma once
 #include "../core/WorldCoordinates.h"
+#include "../core/EarthAtlas.h"
 #include "../core/PlanetReception.h"
 #include "BotanicalVariation.h"
 #include "../core/OceanDepth.h"
@@ -11,6 +12,7 @@ namespace OASIS {
 struct OceanGeography {
     static float Depth(float coast){return OceanDepth(coast);}
     static float Coast(WorldPoint relative){
+        if(EarthFreeRoam())return ActiveEarthAtlas->At(relative).Water()?100.f:-100.f;
         if(FirstPlanetReception)return -1.f;
         using BotanicalVariation::Field;
         constexpr unsigned seed=666;

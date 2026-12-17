@@ -5,6 +5,7 @@
 #include "solar_visibility.hlsli"
 #include "weather.hlsli"
 #include "matrix_core.hlsli"
+#include "earth_soil.hlsli"
 #ifndef OASIS_MATERIAL_MASK
 #define OASIS_MATERIAL_MASK -1
 #endif
@@ -1023,9 +1024,10 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         core.reflection=0.f;return core;
     }
     // Hydro map is immutable and shared by both eyes; no camera-relative biome.
+    const bool earthSoil=s.extra.w==19u;
     const bool receptionSoil=s.extra.w==18u;
     if(receptionSoil)s.extra.w=14u;
-    const bool hydro=s.extra.w==17u;
+    const bool hydro=s.extra.w==17u||earthSoil;
     float2 hydroSample=0.f;
     if(hydro){
         // Exterior soil carries signed coast in metres. Do not stretch
@@ -1180,6 +1182,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     {float4 color=SampleMaterial(s.albedo,s,0,surfaceUV,i.uv1);base*=color.rgb;alpha*=color.a;}
 #endif
     base=ApplyForestTint(AuthorColor(s,base),i.forestTint);
+    if(earthSoil)base=EarthSoilColor(base,i.uv1.y);
     if(receptionSoil){
         const float3 axis=abs(n);
         const float2 grid=axis.y>=axis.x&&axis.y>=axis.z?i.world.xz:

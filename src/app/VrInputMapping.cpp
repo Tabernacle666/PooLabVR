@@ -94,7 +94,8 @@ VrTravel StandardVrInput::Locomotion(const FrameInput& input,const Pose& raw,FXM
         }
         const auto move=solarEntryBrake_?XMFLOAT2{}:input.Vector(StandardVrActions().move);
         const float grip=std::clamp(input.Analog(StandardVrActions().grab,0u),0.f,1.f);
-        const float boost=solarSystem_?1.f+19.f*grip:1.f;
+        const float boost=EarthFreeRoam()?EarthTravelBoost(grip>=.5f,input.Analog(StandardVrActions().grab,1u)>=.5f):
+            solarSystem_?1.f+19.f*grip:1.f;
         shift=Scale(Add(Scale(right,move.x),Scale(forward,move.y)),locomotion_.speed*boost*float(dt));
         // Independent benchmark input: use the ordinary focused locomotion
         // step, not the LOD/PRISM branch or an absolute camera trajectory.
@@ -685,7 +686,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     }
     const bool recenter=!aboard&&input.Pressed(controls.recenter);
     auto turn=aboard||toolOwnsStick?XMFLOAT2{}:input.Vector(controls.turn);
-    const bool liftControl=building_&&!aboard&&!toolOwnsStick&&!climbingOwnsFrame_&&input.focused&&input.Down(controls.grab,0)&&
+    const bool liftControl=!EarthFreeRoam()&&building_&&!aboard&&!toolOwnsStick&&!climbingOwnsFrame_&&input.focused&&input.Down(controls.grab,0)&&
         (solarSystem_?solarPassage_.Sphere()==0u:spectacle_.Inside());
     const int liftDirection=liftControl?(turn.y>.65f?1:turn.y<-.65f?-1:0):0;
     int liftStep=liftDirection!=liftStick_?liftDirection:0;

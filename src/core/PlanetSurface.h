@@ -1,5 +1,6 @@
 #pragma once
 #include "WorldCoordinates.h"
+#include "EarthAtlas.h"
 #include <array>
 #include <optional>
 #include <set>
@@ -21,6 +22,20 @@ struct PlanetSurface {
     }
     WorldPoint Lower(GpuTileKey k)const{
         return Origin()+WorldPoint{double(k.x)*Page,double(k.y)*Page,double(k.z)*Page};
+    }
+    WorldPoint Warp(WorldPoint p)const{
+        if(!EarthFreeRoam())return p;
+        const auto relative=p-body.center;
+        const auto sample=ActiveEarthAtlas->At(relative);
+        double height=sample.height;
+        if(sample.Desert()){
+            // Macro dunes are actual support geometry; all radial contact
+            // queries use this same recipe. Fine deformation is a separate layer.
+            const auto n=body.Up(p)*Planet::Radius;
+            const double phase=n.x*.007+n.y*.011+n.z*.009+2.*std::sin(n.x*.001+n.z*.0017);
+            height+=4.*std::sin(phase)+2.*std::sin(phase*2.+.7);
+        }
+        return p+body.Up(p)*height;
     }
     static double Distance2(WorldPoint a){return a.x*a.x+a.y*a.y+a.z*a.z;}
     static WorldPoint Nearest(WorldPoint p,WorldPoint lo,double size){
@@ -58,6 +73,7 @@ struct PlanetSurface {
         };
         std::optional<WorldPoint> result;
         auto hit=[&](WorldPoint a,WorldPoint b,WorldPoint c){
+            a=Warp(a);b=Warp(b);c=Warp(c);
             const auto e=b-a,f=c-a,h=cross(u,f);
             const auto det=dot(e,h);
             if(std::abs(det)<1e-14)return;
@@ -81,6 +97,13 @@ struct PlanetSurface {
     // Vertical query used by the existing campus and vehicle contact API.
     // Select the branch closest to the query instead of folding antipodes.
     std::optional<double> ContactHeight(WorldPoint p)const{
+        if(EarthFreeRoam()){
+            // Solve the existing vertical-query contract at fixed XZ, using
+            // the radial contact of the same relief-bearing rendered triangles.
+            auto q=p;
+            for(unsigned i=0;i<4;++i){const auto h=RadialContact(q);if(!h)return {};q.y=h->y;}
+            return q.y;
+        }
         const auto origin=Origin();
         const auto key=GpuTileKey::At(p-origin,Step);
         const double top=body.TangentHeight(p.x,p.z);
@@ -293,7 +316,7 @@ struct SurfaceWalk {
         if(point){
             if(depth&&!localFloor)eyeHeight-=Immersion(depth(shore),eyeHeight);
             const double gap=(proposed-body.center).Length()-(*point-body.center).Length()-eyeHeight;
-            if(gap>=-.23&&gap<=std::max(fall,grounded?.19:.012)){
+            if((gap>=-.23||(EarthFreeRoam()&&grounded))&&gap<=std::max(fall,grounded?.19:.012)){
                 grounded=true;fallSpeed=0;
                 return *point+u*eyeHeight;
             }

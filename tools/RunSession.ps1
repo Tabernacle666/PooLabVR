@@ -145,13 +145,13 @@ try {
         if ($Mode -eq 'beta' -and !$Mg2Review) {
             # Only integrated runtime assets are staged; laboratory vehicles stay out.
             Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB -ErrorAction SilentlyContinue
-            if ($PlanetBenchmarkKm -gt 0) {
+            if ($PlanetBenchmarkKm -gt 0 -or $env:OASIS_EARTH_LEGACY -ne '1') {
                 Remove-Item Env:OASIS_BIGRED_GLB -ErrorAction SilentlyContinue
             } else {
                 $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
                 $env:OASIS_BIGRED_GLB = $bigred.Model
             }
-            if ($PlanetBenchmarkTree -notin @('empty','ground','grass','trees','offices')) {
+            if (($PlanetBenchmarkKm -gt 0 -or $env:OASIS_EARTH_LEGACY -eq '1') -and $PlanetBenchmarkTree -notin @('empty','ground','grass','trees','offices')) {
                 $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp
                 $env:OASIS_LAMP_GLB = $lamp.Model
             } else {Remove-Item Env:OASIS_LAMP_GLB -ErrorAction SilentlyContinue}

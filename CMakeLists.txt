@@ -197,7 +197,7 @@ function(shader source entry profile)
         list(APPEND shader_deps shaders/solar_visibility.hlsli)
     endif()
     if(source STREQUAL "scene.hlsl")
-        list(APPEND shader_deps src/core/OceanDepth.h shaders/reflection_hit.hlsli shaders/solar_visibility.hlsli shaders/matrix_core.hlsli shaders/phosphor_glyphs.hlsli shaders/weather.hlsli)
+        list(APPEND shader_deps src/core/OceanDepth.h shaders/earth_soil.hlsli shaders/reflection_hit.hlsli shaders/solar_visibility.hlsli shaders/matrix_core.hlsli shaders/phosphor_glyphs.hlsli shaders/weather.hlsli)
         if(ARGC GREATER 3 AND ARGV3 STREQUAL "32")
             list(APPEND shader_deps shaders/shuttle_crt.hlsli shaders/phosphor_glyphs.hlsli)
         endif()
@@ -503,6 +503,10 @@ set(OASIS_RUNTIME_STAGE_COMMANDS
         "-DCACHE_ROOT=${CMAKE_CURRENT_BINARY_DIR}/forest-photos-v2"
         "-DTARGET_ROOT=$<TARGET_FILE_DIR:OASIS>/forest-materials"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/stage_forest_materials.cmake"
+    COMMAND ${CMAKE_COMMAND}
+        "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/assets/earth"
+        "-DTARGET_ROOT=$<TARGET_FILE_DIR:OASIS>/earth"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/stage_earth.cmake"
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/buildings" "$<TARGET_FILE_DIR:OASIS>/buildings"
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/office1994" "$<TARGET_FILE_DIR:OASIS>/office1994"
     COMMAND ${CMAKE_COMMAND}

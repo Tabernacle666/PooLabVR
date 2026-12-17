@@ -2386,7 +2386,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         SceneData& scene;
         ~ForestPreparation(){if(scene.forestPopulation)scene.forestPopulation->StopPreparation();}
     } forestPreparation{scene};
-    const auto forestSave=profileFolder/"moteur"/(FirstPlanetReception?"reception-forest-deltas.bin":"forest-deltas.bin");
+    const auto forestSave=profileFolder/"moteur"/(EarthFreeRoam()?"terre1-forest-deltas.bin":FirstPlanetReception?"reception-forest-deltas.bin":"forest-deltas.bin");
     bool persistForest=betaMode&&!automated&&!mg2Review&&!sunTest&&!prismTest&&!planetBenchmark&&!building->MudExperiment();
     bool persistVehicles=persistForest&&!FirstPlanetReception&&!building->MudExperiment();
     const auto parkingSave=profileFolder/"moteur"/"vehicle-poses.bin";
@@ -2432,7 +2432,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
     }
     std::optional<BetaVehicleManager> vehicles;
-    if(betaMode&&!mg2Review&&!planetBenchmark){
+    if(betaMode&&!mg2Review&&!planetBenchmark&&!EarthFreeRoam()){
         vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight,false);
         if(!FirstPlanetReception&&!building->MudExperiment())InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
         if(persistVehicles){
@@ -2462,14 +2462,14 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::optional<ReceptionContent> receptionContent;
     if(betaMode&&!mg2Review&&!PlanetBenchmarkEmpty){
         if(FirstPlanetReception){
-            if(ReceptionHasLamps()||ReceptionHasOffices()){
+            if(!EarthFreeRoam()&&(ReceptionHasLamps()||ReceptionHasOffices())){
                 receptionContent.emplace(scene,*building);
                 const auto spawn=BetaSpawn(*building).p;
                 receptionContent->Advance(world,{spawn.x,spawn.y,spawn.z});
                 contributions=receptionContent->Bind(contributions);
             }
             if(ReceptionHasSurface())ReserveRuntimeMeshPages(scene,building->MudExperiment()?NativeMudTerrain::GeometryPages:0u);
-            scene.residentLampCuts=ReceptionHasLamps();
+            scene.residentLampCuts=!EarthFreeRoam()&&ReceptionHasLamps();
         }else{
         streetLamp.emplace(scene,world,*building,
             betaMode&&!automated&&!sunTest&&!prismTest?profileFolder/"moteur"/"lamp-deltas.bin":std::filesystem::path{});
@@ -3926,6 +3926,16 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         ReceptionTreeProfile=PlanetComposition==ReceptionComposition::Trees?ReceptionTrees::Med:ReceptionTrees::None;
     PlanetBenchmarkEmpty=PlanetComposition==ReceptionComposition::Empty;
     ReceptionResidentRadius=PlanetBenchmarkKm>0.?PlanetBenchmarkKm*1000.:1000.;
+    // Keep existing benchmark/bake recipes bit-for-bit isolated from free roam.
+    ActiveEarthMatter.reset();
+    ActiveEarthAtlas.reset();
+    wchar_t legacy[4]{};
+    if(betaMode&&PlanetBenchmarkKm<=0.&&!(GetEnvironmentVariableW(L"OASIS_EARTH_LEGACY",legacy,4u)==1u&&legacy[0]==L'1')){
+        ActiveEarthAtlas=std::make_unique<EarthAtlas>(std::filesystem::path(AssetPath(L"earth")));
+        ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
+        ReceptionTreeProfile=ReceptionTrees::Med;
+        DiagnosticLine("terre1 atlas=real free_roam=1 spawn=Montreal boost=1,10,100\r\n");
+    }
     const bool mg2Review=false;
     const bool continentalForest=betaMode;
     mg2StartupProgress=(mg2||LaunchSessionMode()!=SessionMode::Default)?&startupProgress:nullptr;
@@ -3996,7 +4006,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             }
         }
         building->SetPermanentTerrain(scene,sites);
-        if(betaMode&&!mg2Review&&PlanetBenchmarkKm<=0.&&!PlanetBakeOnly&&ReceptionHasSurface())building->PrepareMudExperiment();
+        if(betaMode&&!mg2Review&&PlanetBenchmarkKm<=0.&&!PlanetBakeOnly&&ReceptionHasSurface()&&!EarthFreeRoam())building->PrepareMudExperiment();
         DiagnosticLine("terr01_source=ready legacy_forest=0 river=0\r\n");
     }
     if(mg2Catalog&&useCampus&&!buildingLoop){
@@ -4108,7 +4118,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             if(betaMode&&ReceptionHasSurface()){
                 InstallForestGroundMaterial(*campusScene);
                 if(FirstPlanetReception)for(size_t i=0;i<campusScene->materialNames.size();++i)
-                    if(campusScene->materialNames[i]=="Island soil")campusScene->materials[i].unlit=18u;
+                    if(campusScene->materialNames[i]=="Island soil")campusScene->materials[i].unlit=EarthFreeRoam()?19u:18u;
             }
             if(betaMode&&!mg2Review&&worktop&&mg2Catalog){
                 try{mg2Catalog->InstallOfficePc(*campusScene,*worktop,std::filesystem::path(AssetPath(L"office1994")));}

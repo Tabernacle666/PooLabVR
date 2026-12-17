@@ -1,4 +1,5 @@
 #include "matrix_core.hlsli"
+#include "earth_soil.hlsli"
 
 
 
@@ -90,8 +91,10 @@ float3 ReflectedSurfaceRadiance(uint material,Vertex a,Vertex b,Vertex c,float2 
     StructuredBuffer<Surface> materials=ResourceDescriptorHeap[Materials];
     Surface s=materials[material];
     if(s.extra.w==16u)return MatrixCoreColor(uv0,0.f,timing.z,1.f-saturate(diameter/.006f));
-    if(s.extra.w==17u){
-        const float2 wet=SampleReflectedMaterial(s.emissive,s,3u,uv0,uv1,a,b,c,footprint).rg;
+    const bool earthSoil=s.extra.w==19u;
+    if(s.extra.w==17u||earthSoil){
+        const float2 wet=uv1.y>.5f?float2(uv1.x>0.f?1.f:0.f,0.f):
+            SampleReflectedMaterial(s.emissive,s,3u,uv0,uv1,a,b,c,footprint).rg;
         if(wet.x>.55f){
             // Non-recursive water hit for vehicle/building mirrors.
             const float f=.02037f+.97963f*pow(1.f-saturate(abs(dot(n,v))),5.f);
@@ -106,6 +109,7 @@ float3 ReflectedSurfaceRadiance(uint material,Vertex a,Vertex b,Vertex c,float2 
     float surfaceAo=1.;
     if(s.albedo!=0xffffffff)base*=SampleReflectedMaterial(s.albedo,s,0u,uv0,uv1,a,b,c,footprint).rgb;
     base=ApplyForestTint(AuthorColor(s,base),forestTint);
+    if(earthSoil)base=EarthSoilColor(base,uv1.y);
     if(s.metalRough!=0xffffffff) {
         float4 properties=SampleReflectedMaterial(s.metalRough,s,2u,uv0,uv1,a,b,c,footprint);
         roughness*=properties.g;metal*=properties.b;

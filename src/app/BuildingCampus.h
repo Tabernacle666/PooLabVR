@@ -316,6 +316,13 @@ public:
         ground_.ResetCraters();lights_.clear();scene.buildingOcclusionBoxes.clear();
     }
     XMFLOAT3 ReceptionSpawn(float offset=0.f)const{
+        if(EarthFreeRoam()){
+            const auto& body=Territory().Body();
+            const auto p=body.center+EarthGeo::Direction(EarthGeo::SpawnLatitude,EarthGeo::SpawnLongitude)*Planet::Radius+WorldPoint{0,0,offset};
+            const auto contact=PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p);
+            if(!contact||ActiveEarthAtlas->At(p-body.center).Water())Fail("TERRE Montreal spawn not on land");
+            return {float(contact->x),float(contact->y),float(contact->z)};
+        }
         const auto b=terrain_.Bounds();
         XMFLOAT3 p{float(std::round(double(b.x)/1000.)*1000.),b.z,
                    float(std::round(double(b.y)/1000.)*1000.+20.+offset)};

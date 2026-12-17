@@ -44,9 +44,13 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     };
     const auto random=[](uint32_t seed,uint32_t salt){return BotanicalVariation::Random(seed^salt);};
     result.habitat=[](WorldPoint relative,double radius){
-        return FirstPlanetReception||OceanGeography::Coast(relative)<=radius;
+        return EarthFreeRoam()?ActiveEarthAtlas->MayContainLand(relative,radius):FirstPlanetReception||OceanGeography::Coast(relative)<=radius;
     };
     const auto habitat=[hydro,stock,domain](XMFLOAT3 pos,int face,bool shore){
+        if(EarthFreeRoam()){
+            const auto relative=PlantStock::Global(WorldPoint{pos.x,pos.y,pos.z}-stock.body.center,face);
+            return ActiveEarthAtlas->At(relative).Water()?VisualHydrography::Lake:VisualHydrography::Forest;
+        }
         if(!face&&pos.x>=domain.left&&pos.x<domain.right&&pos.z>=domain.front&&pos.z<domain.back)
             return hydro?hydro->At(pos):VisualHydrography::Forest;
         if(!shore)return VisualHydrography::Forest;
@@ -63,7 +67,21 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             // A glade, marsh or lake is not an accepted tree habitat.
             if(!std::isfinite(pos.y)||habitat(pos,face,shore)!=VisualHydrography::Forest)continue;
             float d=densityAt(root,face);
-            if(FirstPlanetReception&&ReceptionTreeProfile==ReceptionTrees::High)d=std::max(d,.75f);
+            EarthSample geo{};float geoScale=1.f;
+            if(EarthFreeRoam()){
+                const auto relative=PlantStock::Global(root-stock.body.center,face);
+                geo=ActiveEarthAtlas->At(relative);
+                if(geo.TreeWeight()<=0.f)continue;
+                if(geo.Tropical())d=std::max(d,.75f); // existing HIGH recipe
+                d*=geo.TreeWeight();                   // MED remains the normal dense forest
+                if(geo.biome==6||geo.biome==11){
+                    const auto latitude=std::abs(EarthGeo::Geographic(relative).lat);
+                    const float north=float(std::clamp((latitude-57.)/17.,0.,1.));
+                    d*=std::lerp(1.f,.20f,north);
+                    geoScale=std::lerp(1.f,.35f,north);
+                }
+            }
+            if(!EarthFreeRoam()&&FirstPlanetReception&&ReceptionTreeProfile==ReceptionTrees::High)d=std::max(d,.75f);
             if(FirstPlanetReception&&ReceptionTreeProfile==ReceptionTrees::Max)d=1.f;
             const bool young=ordinal>=2u;
             const float grove=field(root,face,37.f,0x47524f56u);
@@ -72,7 +90,9 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             const float chance=young?std::clamp(d*(.5f+.5f*d)*(.65f+.7f*grove),0.f,1.f):std::min(1.f,1.12f*d);
             if(random(seed,0x44454e53u)>=chance)continue;
             const float roll=random(seed,0x53504543u);
-            unsigned species=roll<atmosphere.firShare?0u:roll<atmosphere.firShare+atmosphere.spruceShare?1u:2u;
+            const float fir=EarthFreeRoam()?geo.ConiferShare()*.5f:atmosphere.firShare;
+            const float spruce=EarthFreeRoam()?geo.ConiferShare()*.5f:atmosphere.spruceShare;
+            unsigned species=roll<fir?0u:roll<fir+spruce?1u:2u;
             const float growth=BotanicalVariation::Plant(random(seed,0x414745u),atmosphere.treeMin,atmosphere.treeMax);
             // Rare conifers are emergent adults, not saplings hidden among
             // the deciduous canopy. Preserve the species roll and candidate IDs.
@@ -82,8 +102,8 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             const bool youngTree=isYoung(model);
             const float sizeRoll=random(seed,0x53495a45u);
             const float scale=(conifer?std::lerp(2.1f,2.7f,sizeRoll):std::lerp(.85f,1.15f,sizeRoll))*
-                (hydro&&youngTree?1.5f:1.f);
-            if(FirstPlanetReception){
+                (hydro&&youngTree?1.5f:1.f)*geoScale;
+            if(FirstPlanetReception&&!EarthFreeRoam()){
                 const auto world=stock.body.center+PlantStock::Global(root-stock.body.center,face);
                 if(ReceptionGrid::RoadDistance(world,stock.body)<ReceptionGrid::RoadHalf+radius[model]*scale)continue;
             }
@@ -105,8 +125,10 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         // A straddling page is always resolved at the individual roots.
         const auto coast=OceanGeography::Coast(page.origin-stock.body.center);
         const double margin=stock.Width()+2.*stock.step;
-        if(coast>margin)return;
-        const bool shore=coast>=-margin;
+        if(EarthFreeRoam()){
+            if(!ActiveEarthAtlas->MayContainLand(page.origin-stock.body.center,margin))return;
+        }else if(coast>margin)return;
+        const bool shore=EarthFreeRoam()||coast>=-margin;
         const auto face=page.key.layer;
         const auto anchor=PlantStock::Local(page.origin-stock.body.center,face)+stock.body.center;
         const auto owns=[&](int x,int z){return stock.Owner(x,z,face)==page.key;};
@@ -188,7 +210,10 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 const double py=!face&&TerritorialCatalog::Valid(cell)?territory.Support(px,pz):stock.body.TangentHeight(px,pz);
                 const XMFLOAT3 pos{float(px),float(py),float(pz)};
                 if(!std::isfinite(pos.y)||(!FirstPlanetReception&&habitat(pos,face,shore)==VisualHydrography::Lake))continue;
-                if(FirstPlanetReception){
+                if(EarthFreeRoam()){
+                    const auto relative=PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
+                    if(!ActiveEarthAtlas->At(relative).Grass())continue;
+                }else if(FirstPlanetReception){
                     const auto world=stock.body.center+PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
                     if(ReceptionGrid::RoadDistance(world,stock.body)<ReceptionGrid::RoadHalf+5.)continue;
                 }

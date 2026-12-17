@@ -1,6 +1,7 @@
 #pragma once
 #include "PlanetSurface.h"
 #include "OceanGeography.h"
+#include "EarthMatter.h"
 #include "Graphics.h"
 #include "WorldRegistry.h"
 #include <future>
@@ -103,18 +104,33 @@ class SurfaceSupply {
             inside=std::move(next);
         }
     }
+    static WorldPoint ReliefNormal(const PlanetSurface& surface,WorldPoint a,WorldPoint b,WorldPoint c){
+        const auto u=b-a,v=c-a;
+        auto n=WorldPoint{u.y*v.z-u.z*v.y,u.z*v.x-u.x*v.z,u.x*v.y-u.y*v.x};
+        const auto up=surface.body.Up(a);
+        const auto len=n.Length();
+        if(len<1.e-9)return up;
+        if(n.x*up.x+n.y*up.y+n.z*up.z<0.)n=n*(-1.);
+        return n*(1./len);
+    }
     static Batch Build(const PlanetSurface& surface,GpuTileKey key,const std::optional<BuildingFootprint>& matter){
         Batch batch;batch.key=key;
         const auto half=PlanetSurface::Page*.5;
         batch.anchor=surface.Lower(key)+WorldPoint{half,half,half};
-        const auto vertex=[&](WorldPoint p){
-            const auto n=surface.body.Up(p);
+        const auto vertex=[&](WorldPoint p,float biome,WorldPoint reliefNormal){
+            const auto n=EarthFreeRoam()?reliefNormal:surface.body.Up(p);
+            batch.radius=std::max(batch.radius,float((p-batch.anchor).Length()));
             const auto v=RelativeTo(p,batch.anchor);
             batch.vertices.push_back(Vertex{{v.x,v.y,v.z},{float(n.x),float(n.y),float(n.z)},
-                {float(p.x/2.1),float(p.z/2.1)},{OceanGeography::Coast(p-surface.body.center),1.f}});
+                {float(p.x/2.1),float(p.z/2.1)},{OceanGeography::Coast(p-surface.body.center),biome}});
         };
         surface.Generate(key,[&](WorldPoint a,WorldPoint b,WorldPoint c){
-            EmitOutsideMatter(surface,matter,a,b,c,[&](WorldPoint x,WorldPoint y,WorldPoint z){vertex(x);vertex(y);vertex(z);});
+            EmitOutsideMatter(surface,matter,a,b,c,[&](WorldPoint x,WorldPoint y,WorldPoint z){
+                const float biome=EarthFreeRoam()?EarthTerrainClass((x+y+z)*(1./3.)-surface.body.center):1.f;
+                x=surface.Warp(x);y=surface.Warp(y);z=surface.Warp(z);
+                const auto n=EarthFreeRoam()?ReliefNormal(surface,x,y,z):WorldPoint{};
+                vertex(x,biome,n);vertex(y,biome,n);vertex(z,biome,n);
+            });
         });
         return batch;
     }
@@ -129,20 +145,23 @@ class SurfaceSupply {
     std::optional<Extension> staging_;
     std::future<Extension> horizon_;
     static Extension BuildExtension(PlanetSurface surface,WorldPoint eye,Extension result,uint32_t capacity,std::optional<BuildingFootprint> matter){
-        auto vertex=[&](WorldPoint p){
+        auto vertex=[&](WorldPoint p,float biome,WorldPoint reliefNormal){
             auto& batch=result.batches.back();
-            const auto n=surface.body.Up(p);
+            const auto n=EarthFreeRoam()?reliefNormal:surface.body.Up(p);
             const auto v=RelativeTo(p,batch.anchor);
             batch.radius=std::max(batch.radius,float((p-batch.anchor).Length()));
             batch.vertices.push_back(Vertex{{v.x,v.y,v.z},{float(n.x),float(n.y),float(n.z)},
-                {float(p.x/2.1),float(p.z/2.1)},{OceanGeography::Coast(p-surface.body.center),1.f}});
+                {float(p.x/2.1),float(p.z/2.1)},{OceanGeography::Coast(p-surface.body.center),biome}});
         };
         surface.Extend(eye,result.reach,result.projection,result.fine,[&](WorldPoint a,WorldPoint b,WorldPoint c){
             EmitOutsideMatter(surface,matter,a,b,c,[&](WorldPoint x,WorldPoint y,WorldPoint z){
+                const float biome=EarthFreeRoam()?EarthTerrainClass((x+y+z)*(1./3.)-surface.body.center):1.f;
+                x=surface.Warp(x);y=surface.Warp(y);z=surface.Warp(z);
                 if(result.batches.empty()||result.batches.back().vertices.size()>=3ull*capacity){
                     Batch block;block.anchor=x;result.batches.push_back(std::move(block));
                 }
-                vertex(x);vertex(y);vertex(z);
+                const auto n=EarthFreeRoam()?ReliefNormal(surface,x,y,z):WorldPoint{};
+                vertex(x,biome,n);vertex(y,biome,n);vertex(z,biome,n);
             });
         });
         return result;
@@ -164,7 +183,7 @@ class SurfaceSupply {
         if(count){
             auto mesh=Upload(graphics,std::span<const Vertex>(batch.vertices).last(count));
             if(!mesh)return false;
-            page.push_back({*mesh,0,batch.anchor,started_});
+            page.push_back({*mesh,0,batch.anchor,started_,std::max(batch.radius,float(std::sqrt(3.)*PlanetSurface::Page*.5))});
             batch.vertices.resize(batch.vertices.size()-count);
         }
         return true;
