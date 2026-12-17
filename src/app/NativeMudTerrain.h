@@ -770,7 +770,7 @@ class NativeMudTerrain {
         return float((1.-u)*a+(u-v)*h[HeightIndex(ix+1,iz)]+v*d);
     }
     std::vector<Vertex> Geometry(Key k,const std::vector<float>& h,const std::vector<uint8_t>& cover,float& radius)const{
-        std::vector<Vertex> vertices;vertices.reserve(24u*Cells*Cells);
+        std::vector<Vertex> vertices;vertices.reserve(6u*Cells*Cells);
         radius=0.f;
         std::vector<Vertex> grid;grid.reserve(Grid*Grid);
         const auto vertex=[&](int x,int z){
@@ -793,19 +793,7 @@ class NativeMudTerrain {
             const unsigned kind=cover[size_t(z)*Cells+x];
             const auto uv=[&](int i,int j){return AtlasUv(kind,float(i)/Cells,float(j)/Cells);};
             a.uv=uv(x,z);b.uv=uv(x+1,z);c.uv=uv(x,z+1);d.uv=uv(x+1,z+1);
-            // Experimental render-only subdivision: preserve the original planar triangles.
-            const auto midpoint=[](const Vertex& p,const Vertex& q){
-                Vertex m=p;
-                m.position={(p.position.x+q.position.x)*.5f,(p.position.y+q.position.y)*.5f,(p.position.z+q.position.z)*.5f};
-                m.normal={(p.normal.x+q.normal.x)*.5f,(p.normal.y+q.normal.y)*.5f,(p.normal.z+q.normal.z)*.5f};
-                m.uv={(p.uv.x+q.uv.x)*.5f,(p.uv.y+q.uv.y)*.5f};
-                return m;
-            };
-            const auto emit=[&](const Vertex& p,const Vertex& q,const Vertex& r){
-                const auto pq=midpoint(p,q),qr=midpoint(q,r),rp=midpoint(r,p);
-                vertices.insert(vertices.end(),{p,pq,rp,pq,q,qr,rp,qr,r,pq,qr,rp});
-            };
-            emit(a,c,d);emit(a,d,b);
+            vertices.insert(vertices.end(),{a,c,d,a,d,b});
         }
         return vertices;
     }
