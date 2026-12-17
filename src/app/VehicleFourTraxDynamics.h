@@ -95,7 +95,7 @@ struct FourTraxDynamics {
     }
 
     // TRX300FW: 239 kg dry; equipped mass and clutch calibration are estimates.
-    double Step(AtcCommand input,double minX,double maxX,double minZ,double maxZ,double waterDepth=0.) {
+    double Step(AtcCommand input,double minX,double maxX,double minZ,double maxZ,double waterDepth=0.,double roadPitch=0.) {
         constexpr double mass=385.; // equipped ATV + rider, lab estimate
         const auto& tune=Tuning();
         const double inertia=tune.inertia;
@@ -182,7 +182,7 @@ struct FourTraxDynamics {
         }
         const double wetArea=.84*std::min(waterDepth,.79);
         const double resist=38.+(.58+500.*wetArea)*speed*speed+1400.*input.front+850.*input.rear;
-        const double nextSpeed=ApplyRoadResistance(speed,resist,mass,Tick);
+        const double nextSpeed=ApplyRoadResistance(speed+9.81*std::sin(roadPitch)*Tick,resist,mass,Tick);
         const double distance=(before+nextSpeed)*.5*Tick;
         const double turn=distance*std::tan(input.steering)/1.238;
         const double nextX=x+std::sin(yaw+turn*.5)*distance;
