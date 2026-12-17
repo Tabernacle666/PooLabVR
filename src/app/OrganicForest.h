@@ -13,7 +13,8 @@ inline constexpr uint32_t YoungTreeVariant=0x594f554eu;
 inline constexpr uint32_t VeteranBroadleafVariant=0x56455445u;
 // Slots: adult conifers, established broadleaf, mature bushy, young broadleaf,
 // veteran broadleaf, young conifers.
-inline constexpr unsigned ContinentalTreeModels=8u;
+inline constexpr uint32_t YoungBroadleafVariantB=0x594f554fu, VeteranBroadleafVariantB=0x56455446u;
+inline constexpr unsigned ContinentalTreeModels=10u;
 inline constexpr unsigned WillowStudyCount=3u;
 inline constexpr unsigned WillowReviewCount=1u,WillowReviewFirst=0u;
 inline constexpr uint64_t WillowTrianglePlateau=10000000ull;
@@ -21,9 +22,10 @@ inline constexpr uint32_t WillowVariantFirst=0x57494c50u;
 inline constexpr std::array<const char*,WillowStudyCount> WillowNames{"FONTAINE","RIDEAUX","CASCADE"};
 inline constexpr double WillowReviewOffset(unsigned i){return double(i)*44.;}
 inline constexpr bool IsWillowVariant(uint32_t v){return v>=WillowVariantFirst&&v<WillowVariantFirst+WillowStudyCount;}
-inline constexpr std::array<std::array<uint32_t,2>,5> ContinentalExtraRecipes{{
+inline constexpr std::array<std::array<uint32_t,2>,7> ContinentalExtraRecipes{{
     {2u,BushyBroadleafVariant},{2u,YoungTreeVariant},{2u,VeteranBroadleafVariant},
-    {0u,YoungTreeVariant},{1u,YoungTreeVariant}
+    {0u,YoungTreeVariant},{1u,YoungTreeVariant},
+    {2u,YoungBroadleafVariantB},{2u,VeteranBroadleafVariantB}
 }};
 std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerSpecies,bool betaPalette=false,bool includeBushy=false);
 // CPU interaction uses the exact authored ring frames, not the render LOD.

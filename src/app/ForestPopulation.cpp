@@ -25,7 +25,9 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
        scene.canopy.assemblies[4].variation!=YoungTreeVariant||
        scene.canopy.assemblies[5].variation!=VeteranBroadleafVariant||
        scene.canopy.assemblies[6].variation!=YoungTreeVariant||
-       scene.canopy.assemblies[7].variation!=YoungTreeVariant)Fail("Forest biology age recipes");
+       scene.canopy.assemblies[7].variation!=YoungTreeVariant||
+       scene.canopy.assemblies[8].variation!=YoungBroadleafVariantB||
+       scene.canopy.assemblies[9].variation!=VeteranBroadleafVariantB)Fail("Forest biology age recipes");
     std::array<float,ContinentalTreeModels> radius{};
     for(unsigned model=0;!VegetationPark&&model<radius.size();++model){
         const auto& assembly=scene.canopy.assemblies[model];
@@ -59,7 +61,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         const auto relative=PlantStock::Global(WorldPoint{pos.x,pos.y,pos.z}-stock.body.center,face);
         return OceanGeography::Coast(relative)>0.f?VisualHydrography::Lake:VisualHydrography::Forest;
     };
-    const auto isYoung=[](unsigned model){return model==4u||model>=6u;};
+    const auto isYoung=[](unsigned model){return model==4u||model==6u||model==7u||model==8u;};
     const auto candidates=[=,&territory](int x,int z,int face,WorldPoint anchor,bool shore,auto emit){
         const TerritorialCatalog::Cell cell{x,z,face};
         for(unsigned ordinal=0;ordinal<TreeSlotsPerCell;++ordinal){
@@ -85,9 +87,20 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             const bool conifer=species<2u;
             unsigned model=species;
             if(!conifer)model=young?4u:growth<.80f?2u:growth<1.25f?3u:5u;
+            if(model<2u)continue;
+            if(model==5u){
+                const float mix=random(seed,0x4d495831u);
+                if(mix<.25f)continue;
+                if(mix<.375f)model=6u;
+                else if(mix<.50f)model=7u;
+            }
+            if(random(seed,0x56415242u)<.5f){
+                if(model==4u)model=8u;
+                else if(model==5u)model=9u;
+            }
             const bool youngTree=isYoung(model);
             const float sizeRoll=random(seed,0x53495a45u);
-            const float scale=(conifer?std::lerp(2.1f,2.7f,sizeRoll):std::lerp(.85f,1.15f,sizeRoll))*
+            const float scale=std::lerp(.85f,1.15f,sizeRoll)*
                 (hydro&&youngTree?1.5f:1.f);
             if(FirstPlanetReception){
                 const auto world=stock.body.center+PlantStock::Global(root-stock.body.center,face);
@@ -214,7 +227,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 // This is a world-space habitat field, not a camera distance fade.
                 constexpr float clearingHeight=1.68f,understoryHeight=.65f;
                 const float forestWeight=std::clamp((densityAt({px,py,pz},face)-.15f)/.25f,0.f,1.f);
-                const float height=FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
+                const float height=FirstPlanetReception?.45f:std::lerp(clearingHeight,understoryHeight,
                     forestWeight*forestWeight*(3.f-2.f*forestWeight));
                 if(!FirstPlanetReception&&!allows(pos,coverRadius[6],face))continue;
                 const float yaw=float(seed&3u)*XM_PIDIV2;
