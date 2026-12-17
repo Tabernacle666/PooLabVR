@@ -682,13 +682,13 @@ CanopyAssembly MakeWillow(CanopyLibrary& library,uint32_t seed,unsigned study){
 CanopyAssembly MakeVariant(CanopyLibrary& library,uint32_t species,uint32_t variation){
     constexpr std::array<uint32_t,3> baseSeeds{0x46495231u,0x53505243u,0x4d41504cu};
     const bool young=variation==YoungTreeVariant||variation==YoungBroadleafVariantB;
-    const bool veteran=variation==VeteranBroadleafVariant;
-    const bool bushy=species==2u&&(variation==BushyBroadleafVariant||variation==BushyBroadleafVariantB||veteran);
+    const bool veteran=variation==VeteranBroadleafVariant||variation==VeteranBroadleafVariantB;
+    const bool bushy=species==2u&&(variation==BushyBroadleafVariant||veteran);
     const auto seed=baseSeeds.at(species)^(variation==BushyBroadleafVariant?0u:variation*0x9e3779b9u);
     auto form=GrowthForms[variation%GrowthForms.size()];
     // Allometry: independent height, radius, crown and leaf-bearing architecture.
     if(species==2u&&variation==0u)form={.78f,.31f,.78f,.30f,.26f,1.f,.20f,0.f,1.f,false};
-    if(variation==BushyBroadleafVariant||variation==BushyBroadleafVariantB)form={1.65f,.73f,1.65f,.30f,.36f,1.65f,.22f,0.f,1.35f,false};
+    if(variation==BushyBroadleafVariant)form={1.65f,.73f,1.65f,.30f,.36f,1.65f,.22f,0.f,1.35f,false};
     if(veteran)form={2.65f,1.20f,2.50f,.30f,.40f,2.15f,.25f,.04f,1.9f,false};
     if(young)form={.24f,.065f,.27f,.12f,.17f,.62f,.10f,0.f,.58f,true};
     auto assembly=IsWillowVariant(variation)?MakeWillow(library,0x57494c4cu,variation-WillowVariantFirst):species<2u?MakeConifer(library,seed,species==1u,form):MakeBroadleaf(library,seed,form,bushy);
@@ -1482,7 +1482,7 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
                     scene.textures.push_back(std::move(map));
                 }
             }
-            if(species==2u&&(assembly.variation==YoungTreeVariant||assembly.variation==VeteranBroadleafVariant||assembly.variation==YoungBroadleafVariantB||assembly.variation==BushyBroadleafVariantB))
+            if(species==2u&&(assembly.variation==YoungTreeVariant||assembly.variation==VeteranBroadleafVariant||assembly.variation==YoungBroadleafVariantB||assembly.variation==VeteranBroadleafVariantB))
                 foliage=library.assemblies.at(3u).materials[1];
             if(assembly.variation==BushyBroadleafVariant){
                 // Separate atlas for the donor's fourth model; no changes
