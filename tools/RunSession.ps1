@@ -196,13 +196,14 @@ try {
             $category = if ($PlanetBakeOnly) {'world-bake'} else {'planet-benchmark'}
             $folder = Join-Path $repo "diagnostics/$category/$stamp-r${PlanetBenchmarkKm}km-tree-$PlanetBenchmarkTree-$PID"
             if ($env:OASIS_ISOLATION_ROOT) {$folder=Join-Path $env:OASIS_ISOLATION_ROOT $PlanetBenchmarkTree}
+            if ($env:OASIS_BRANCH_BENCH_ROOT) {$folder=Join-Path $env:OASIS_BRANCH_BENCH_ROOT $env:OASIS_LOW_BRANCHES}
             $isolated=$PlanetBenchmarkTree -in @('empty','ground','grass','trees','lightpole','offices')
             $short=$env:OASIS_PLANET_SHORT -eq '1'
             $speeds=if ($short) {@(200,800)} else {@(50,200,800)}
             $composition=if ($isolated) {$PlanetBenchmarkTree} else {'reception'}
             $treeProfile=if ($PlanetBenchmarkTree -eq 'trees') {'med'} elseif ($isolated) {'none'} else {$PlanetBenchmarkTree}
             New-Item -ItemType Directory -Force -Path $folder | Out-Null
-            $meta = [ordered]@{mode=$category;protocol=5;radius_km=$PlanetBenchmarkKm;tree=$treeProfile;composition=$composition;speed_kmh=$speeds;leg_m=2000;warmup_s=12;warmup_policy='fixed_after_bootstrap_first_submitted_frame';revision=$env:OASIS_SOURCE_REVISION;exe_sha256=$exeHash;start=(Get-Date).ToString('o');status='running'}
+            $meta = [ordered]@{mode=$category;protocol=5;radius_km=$PlanetBenchmarkKm;tree=$treeProfile;composition=$composition;low_branches=$(if ($env:OASIS_LOW_BRANCHES -eq '100') {'100'} else {'clever'});speed_kmh=$speeds;leg_m=2000;warmup_s=12;warmup_policy='fixed_after_bootstrap_first_submitted_frame';revision=$env:OASIS_SOURCE_REVISION;exe_sha256=$exeHash;start=(Get-Date).ToString('o');status='running'}
             $meta | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $folder 'session.json') -Encoding UTF8
             Write-Host "$category : $folder"
             $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive','--diagnostic',('"' + $folder + '"')) -Wait -PassThru

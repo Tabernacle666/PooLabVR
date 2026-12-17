@@ -7,6 +7,15 @@ namespace OASIS::BotanicalBake {
 // addresses are stored. The recipe is authoritative; meshlets and LODs are
 // derived, independently versioned products. Bump only the affected revision
 // when changing a producer (including FinishRange for the mesh revision).
+// Read once per process, before any recipe cache access.
+inline bool CleverLowBranches(){
+    static const bool enabled=[]{
+        wchar_t mode[16]{};
+        return !(GetEnvironmentVariableW(L"OASIS_LOW_BRANCHES",mode,16u)==3u&&
+            mode[0]==L'1'&&mode[1]==L'0'&&mode[2]==L'0');
+    }();
+    return enabled;
+}
 inline constexpr std::array<unsigned,3> RecipeRevision{5,5,6};
 inline constexpr std::array<unsigned,3> AtlasRevision{3,3,3};
 inline constexpr unsigned MeshRevision=2; // unchanged floor/understory products
@@ -29,7 +38,8 @@ inline std::filesystem::path Key(const wchar_t* group,std::string identity){
 }
 inline std::string RecipeIdentity(unsigned species,unsigned variant){
     return "botanical-recipe-v1/"+std::to_string(species)+"/"+std::to_string(variant)+"/"+
-        std::to_string(RecipeRevision.at(species))+"/"+std::to_string(sizeof(CanopyPartPlacement));
+        std::to_string(RecipeRevision.at(species))+"/"+std::to_string(sizeof(CanopyPartPlacement))+
+        (species==2u&&CleverLowBranches()?"/low-branches-v1":"");
 }
 inline std::filesystem::path RecipeKey(unsigned species,unsigned variant){
     return Key(L"botanical-recipes",RecipeIdentity(species,variant));
