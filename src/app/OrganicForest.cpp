@@ -525,18 +525,36 @@ CanopyAssembly MakeBroadleaf(CanopyLibrary& library,unsigned seed,const GrowthFo
         growPrimary(i,h,phase+2.3999632f*float(i)+Range(seed,id,86,1,-.40f,.40f),false);
     }
     if(BotanicalBake::CleverLowBranches()){
-        const unsigned lower=form.juvenile?1u+unsigned(Variation(seed,301,0)*2.f):4u;
+        const auto addInGap=[&](unsigned id,float h){
+            const auto base=trunk.At(h);
+            float best=phase,bestCost=1e30f;
+            for(unsigned k=0;k<32u;++k){
+                const float angle=phase+Tau*(float(k)+Variation(seed,id,181))/32.f;
+                const auto dir=Radial(angle);
+                float cost=0.f;
+                for(const auto& p:tree.assembly.placements){
+                    if(p.kind!=CanopyPartKind::Leaves)continue;
+                    const float x=(p.root.x+p.tip.x)*.5f-base.position.x;
+                    const float z=(p.root.z+p.tip.z)*.5f-base.position.z;
+                    const float radial=std::hypot(x,z);
+                    if(radial<std::max(.001f,crown*.12f))continue;
+                    const float y=(p.root.y+p.tip.y)*.5f;
+                    const float dy=(y-base.position.y-crown*.35f)/std::max(.25f,crown*.55f);
+                    const float alignment=(x*dir.x+z*dir.z)/radial;
+                    const float weight=std::max(0.f,alignment);
+                    cost+=weight*weight*weight*weight/(1.f+4.f*dy*dy);
+                }
+                if(cost<bestCost){bestCost=cost;best=angle;}
+            }
+            growPrimary(id,h,best,true);
+        };
         if(form.juvenile){
-            // Fill a mid-crown gap without changing the existing crown.
-            const unsigned i=primaries/2u;
-            const float h=first+(.88f-first)*(float(i)+.5f)/float(primaries);
-            growPrimary(300u,h,phase+2.3999632f*float(i)+Pi*.5f+Range(seed,300,86,1,-.35f,.35f),true);
-        }
-        for(unsigned i=0;i<lower;++i){
-            const unsigned id=301u+i;
-            const float h=first*Range(seed,id,180,0,.45f,.90f);
-            const float angle=phase+2.3999632f*float(i)+Range(seed,id,180,1,-.75f,.75f);
-            growPrimary(id,h,angle,true);
+            addInGap(300u,first+(.88f-first)*.38f);
+            addInGap(301u,first*.85f);
+            addInGap(302u,first*.48f);
+        }else{
+            for(unsigned i=0;i<4u;++i)
+                addInGap(301u+i,first*(.90f-.16f*float(i)));
         }
     }
     // A small asymmetric terminal crown prevents an exposed straight leader.
