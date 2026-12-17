@@ -43,10 +43,17 @@ public:
         for(unsigned face=0;face<pages_.size();++face){
             auto patch=std::make_unique<Matter::SoilPatch>(Cell,Width,.01,Width);
             patch->ConfigureProceduralField([&atlas,face](int64_t x,int64_t z)noexcept{
-                return Recipe(atlas.At(Direction(face,(x+.5)*2.-Planet::Radius,(z+.5)*2.-Planet::Radius)));
+                const auto d=Direction(face,(x+.5)*2.-Planet::Radius,(z+.5)*2.-Planet::Radius);
+                if(atlas.MontrealIsland(d))return atlas.MontrealShore(d)?Material::GrassMud:Material::Grass;
+                return Recipe(atlas.At(d));
             });
             pages_[face]=std::move(patch);
         }
+    }
+    static bool Technical(WorldPoint relative,const EarthAtlas& atlas){
+        if(atlas.MontrealIsland(relative))return atlas.MontrealShore(relative)||EarthAtlas::MontrealTechnical(relative);
+        const auto g=atlas.At(relative);
+        return !g.Water()&&(g.Desert()||g.Ice()||g.biome==11);
     }
     const Matter::SoilPatch& Patch(unsigned face)const{return *pages_.at(face);}
     Matter::SoilPatch& Patch(unsigned face){return *pages_.at(face);}
@@ -59,6 +66,7 @@ inline std::unique_ptr<EarthMatter> ActiveEarthMatter;
 inline float EarthTerrainClass(WorldPoint relative){
     const auto geo=ActiveEarthAtlas->At(relative);
     if(geo.Water())return float(geo.biome)+1.f;
+    if(ActiveEarthAtlas->MontrealIsland(relative))return 18.f;
     const auto kind=ActiveEarthMatter->SurfaceKind(relative);
     if(kind==5u)return 14.f; // real sand column
     if(kind==8u)return 16.f; // real snow top layer

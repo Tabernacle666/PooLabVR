@@ -162,7 +162,11 @@ public:
         const bool reverse=longX?outward.x<0.f:outward.z<0.f;
         terrain_.PrepareMud(MasterFacadePoint(distance,false),longX,reverse);
     }
+    void PrepareEarthMatter(){terrain_.PrepareEarthMatter();}
     NativeMudTerrain* MudExperiment()const noexcept{return terrain_.Mud();}
+    NativeMudTerrain* MudAt(XMFLOAT3 p,float radius=0.f)const noexcept{return terrain_.MudAt(p,radius);}
+    std::vector<NativeMudTerrain*> MudSites()const{return terrain_.MudSites();}
+
     struct PlantSites {
         PermanentTerrain terrain;
         std::array<XMFLOAT4,7> clearances;
@@ -518,7 +522,7 @@ public:
     // mud displacement a second time.
     double MudBaseHeight(double x,double z,double datum)const{
         const XMFLOAT3 p{float(x),float(datum),float(z)};
-        if(const auto* mud=terrain_.Mud();mud&&mud->Intersects(p,0.f))
+        if(const auto* mud=terrain_.MudAt(p))
             return double(mud->Bounds().origin.y);
         return double(GroundHeight(p).value_or(float(datum)));
     }
@@ -599,14 +603,16 @@ public:
     // contacts, along the planet's radial gravity ray. The rest of the
     // planet still uses the native analytic/triangulated surface.
     std::optional<WorldPoint> LocalMatterFloor(WorldPoint p)const{
-        const auto* mud=MudExperiment();
-        if(!mud)return {};
+        if(!MudExperiment())return {};
         const auto& body=Territory().Body();
         const auto u=body.Up(p);
         if(u.y<=0.)return {};
+        const auto local=[](WorldPoint v){return XMFLOAT3{float(v.x),float(v.y),float(v.z)};};
+        const auto base=body.center+u*Planet::Radius;
+        const auto* mud=MudAt(local(base),2.f);
+        if(!mud)return {};
         const auto datum=mud->Bounds().origin.y;
         auto q=body.center+u*((double(datum)-body.center.y)/u.y);
-        const auto local=[](WorldPoint v){return XMFLOAT3{float(v.x),float(v.y),float(v.z)};};
         if(!mud->Intersects(local(q),0.f))return {};
         // The first query is the tangent datum, the second the actual
         // published surface. Repeat once for the radial XZ displacement.

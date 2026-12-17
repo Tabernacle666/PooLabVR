@@ -1029,6 +1029,10 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     if(receptionSoil)s.extra.w=14u;
     const bool hydro=s.extra.w==17u||earthSoil;
     float2 hydroSample=0.f;
+    float montrealRoad=0.f;
+    const float2 roadUv=MontrealRoadUV(i.uv);
+    if(earthSoil&&i.uv1.y>17.5f&&s.emissive!=0xffffffffu&&all(roadUv>=0.f)&&all(roadUv<=1.f))
+        montrealRoad=SampleMaterial(s.emissive,s,3,roadUv,roadUv).r;
     if(hydro){
         // Exterior soil carries signed coast in metres. Do not stretch
         // the campus texture's outermost texels across the planet.
@@ -1182,7 +1186,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     {float4 color=SampleMaterial(s.albedo,s,0,surfaceUV,i.uv1);base*=color.rgb;alpha*=color.a;}
 #endif
     base=ApplyForestTint(AuthorColor(s,base),i.forestTint);
-    if(earthSoil)base=EarthSoilColor(base,i.uv1.y);
+    if(earthSoil)base=MontrealRoadColor(EarthSoilColor(base,i.uv1.y),montrealRoad,roadUv);
     if(receptionSoil){
         const float3 axis=abs(n);
         const float2 grid=axis.y>=axis.x&&axis.y>=axis.z?i.world.xz:

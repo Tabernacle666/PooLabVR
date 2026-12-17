@@ -333,6 +333,9 @@ public:
     bool RuntimeMeshReady(uint32_t mesh);
     // The caller must first retire every live route using this page.
     void ReleaseRuntimeMesh(uint32_t mesh);
+    // Non-blocking idle maintenance; retire completed slots and discard
+    // producer-only staging/scratch. Live geometry and BLAS remain intact.
+    bool TrimRuntimeMeshWork();
     // Nonblocking; no value until a complete committed GPU snapshot is ready.
     std::optional<NativeLampCutSnapshot> TakeNativeLampCutSnapshot();
     bool NativeLampSnapshotCurrent(uint64_t strokeRevision)const;

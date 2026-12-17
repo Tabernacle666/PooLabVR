@@ -4,6 +4,7 @@
 #include "TerritorialCatalog.h"
 #include "PlanetReception.h"
 #include "../core/EarthAtlas.h"
+#include "../core/EarthRoadMask.h"
 #include <atomic>
 #include <memory>
 #include <cstdio>
@@ -62,8 +63,8 @@ public:
            !add(atmosphere.treeMax)||!add(atmosphere.firShare)||!add(atmosphere.spruceShare)||
            !add(ReceptionGrid::Spacing)||!add(ReceptionGrid::RoadHalf))return {};
         if(EarthFreeRoam()){
-            constexpr char earthRecipe[]="TERRE1-geographic-biome-v1";
-            if(!hash.Add(earthRecipe,sizeof(earthRecipe))||!add(ActiveEarthAtlas->Fingerprint()))return {};
+            constexpr char earthRecipe[]="TERRE2-montreal-road-low-v2";
+            if(!hash.Add(earthRecipe,sizeof(earthRecipe))||!add(ActiveEarthAtlas->Fingerprint())||(ActiveEarthRoadMask&&!add(ActiveEarthRoadMask->fingerprint)))return {};
         }
         if(!ReceptionHasGrass()){constexpr char noGrass[]="no-grass";if(!hash.Add(noGrass,sizeof(noGrass)))return {};}
         for(const auto& c:clearances)if(!add(c.x)||!add(c.y)||!add(c.z)||!add(c.w))return {};

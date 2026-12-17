@@ -23,6 +23,7 @@ class PermanentTerrain {
     std::vector<BuildingFootprint> sites_;
     bool ready_{};
     std::shared_ptr<NativeMudTerrain> mud_;
+    std::vector<std::shared_ptr<NativeMudTerrain>> earthMud_;
     static XMFLOAT3 SiteLocal(const BuildingFootprint& site,float x,float z)noexcept{
         const float dx=x-site.origin.x,dz=z-site.origin.z;
         const float c=std::cos(site.yaw),s=std::sin(site.yaw);
@@ -158,10 +159,29 @@ public:
         }
         mud_=std::move(candidate);
     }
+    void PrepareEarthMatter(){
+        const auto& body=catalogue_.Body();
+        earthMud_.clear();
+        for(size_t i=0;i<EarthAtlas::MontrealSites.size();++i){
+            const auto site=EarthAtlas::MontrealSites[i];
+            const auto datum=body.center.y+Planet::Radius+site.datum;
+            earthMud_.push_back(std::make_shared<NativeMudTerrain>(float(body.center.x+site.x),float(body.center.z+site.z),float(datum),false,false,true,int(i),body.center.x,body.center.z));
+        }
+        mud_=earthMud_.front(); // legacy callers use the first workshop as a default
+    }
     NativeMudTerrain* Mud()const noexcept{return mud_.get();}
+    std::vector<NativeMudTerrain*> MudSites()const{
+        if(earthMud_.empty())return mud_?std::vector<NativeMudTerrain*>{mud_.get()}:std::vector<NativeMudTerrain*>{};
+        std::vector<NativeMudTerrain*> out;for(const auto& m:earthMud_)out.push_back(m.get());return out;
+    }
+    NativeMudTerrain* MudAt(XMFLOAT3 p,float radius=0.f)const noexcept{
+        if(earthMud_.empty())return mud_&&mud_->Intersects(p,radius)?mud_.get():nullptr;
+        for(const auto& m:earthMud_)if(m->Intersects(p,radius))return m.get();
+        return nullptr;
+    }
     bool AllowsTree(XMFLOAT3 p,float radius)const noexcept{
         if(!catalogue_.Contains(p.x,p.z))return false;
-        if(mud_&&mud_->Intersects(p,radius))return false;
+        if(MudAt(p,radius))return false;
         for(const auto& site:sites_){
             if(site.yaw==0.f){
                 const float x=std::clamp(p.x,site.origin.x,site.origin.x+site.width);
@@ -177,7 +197,7 @@ public:
     XMFLOAT4 Bounds()const noexcept{return {cx_,cz_,y_,ready_?Half:0.f};}
     std::optional<float> Height(XMFLOAT3 p)const noexcept{
         if(!ready_||!std::isfinite(p.x)||!std::isfinite(p.z)||InSite(p.x,p.z))return std::nullopt;
-        if(mud_&&p.y>=catalogue_.Body().center.y&&mud_->Intersects(p,0.f))return mud_->Height(p);
+        if(p.y>=catalogue_.Body().center.y)if(auto* mud=MudAt(p))return mud->Height(p);
         if(!FirstPlanetReception&&catalogue_.Contains(p.x,p.z)&&p.y>=catalogue_.Body().center.y)
             return catalogue_.Support(p.x,p.z);
         const auto contact=PlanetSurface{catalogue_.Body(),Half}.ContactHeight({p.x,p.y,p.z});
@@ -195,7 +215,7 @@ public:
         if(!mud_)return;
         const auto mat=std::find(scene.materialNames.begin(),scene.materialNames.end(),"Island soil");
         if(mat==scene.materialNames.end())Fail("CAPACITES missing soil material");
-        mud_->Install(scene,world,uint32_t(mat-scene.materialNames.begin()));
+        for(auto* mud:MudSites())mud->Install(scene,world,uint32_t(mat-scene.materialNames.begin()));
     }
     void Install(SceneData& scene,WorldRegistry& world)const{
         if(!ready_)Fail("TERR-01 source not prepared");

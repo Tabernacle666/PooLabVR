@@ -86,11 +86,11 @@ inline constexpr bool ReceptionForgiving(unsigned band){
 }
 inline constexpr double ReceptionDepthM=2.;
 enum class Bed : unsigned char { Fatal, Forgiving, Dry, Sand, Gravel, Asphalt, Pool };
-enum class FieldMaterial : uint8_t { Grass, SnowGrass, Mud, Asphalt, Sand, Gravel, Dry, Marsh, Water, Moss };
+enum class FieldMaterial : uint8_t { Grass, SnowGrass, Mud, Asphalt, Sand, Gravel, Dry, Marsh, Water, Moss, GrassMud };
 inline bool FieldWet(FieldMaterial m){return m==FieldMaterial::Marsh||m==FieldMaterial::Water;}
-inline bool FieldGrass(FieldMaterial m){return m==FieldMaterial::Grass||m==FieldMaterial::SnowGrass||m==FieldMaterial::Marsh;}
+inline bool FieldGrass(FieldMaterial m){return m==FieldMaterial::Grass||m==FieldMaterial::SnowGrass||m==FieldMaterial::Marsh||m==FieldMaterial::GrassMud;}
 inline unsigned FieldKind(FieldMaterial m){
-    constexpr unsigned kinds[]{1,8,4,9,5,6,7,1,4,2};return kinds[unsigned(m)];
+    constexpr unsigned kinds[]{1,8,4,9,5,6,7,1,4,2,1};return kinds[unsigned(m)];
 }
 inline double FieldNoise(double x,double z,double scale,uint64_t salt){
     x/=scale;z/=scale;
@@ -210,7 +210,7 @@ class SoilPatch {
         case FieldMaterial::Dry:c.thicknessM=.15;c.history=BedHistory(Bed::Dry);break;
         case FieldMaterial::Water:c.thicknessM=.18;c.history=BedHistory(Bed::Forgiving);break;
         default:
-            c.history=BedHistory(m==FieldMaterial::Marsh||m==FieldMaterial::Moss?Bed::Forgiving:Bed::Dry);
+            c.history=BedHistory(m==FieldMaterial::Marsh||m==FieldMaterial::Moss||m==FieldMaterial::GrassMud?Bed::Forgiving:Bed::Dry);
             c.cover=m==FieldMaterial::Moss?SoilCover::Moss:SoilCover::Grass;
             c.coverM=RootRecipe(c.cover).depthM;c.rooted=true;
             c.thicknessM=.15+c.coverM;

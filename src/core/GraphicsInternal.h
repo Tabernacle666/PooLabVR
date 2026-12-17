@@ -1264,6 +1264,12 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         Commands commands;
         ComPtr<ID3D12Resource> staging,scratch;
     };
+    // Sole writer of unpublished runtime geometry slots in read-only scenes.
+    // NORMAL priority, deliberately outside the foreground frame graph.
+    QueueState runtimeMeshQueue;
+    bool AsyncRuntimeMeshes()const noexcept{return !writableSceneMeshes&&bool(runtimeMeshQueue.queue);}
+    QueueState& RuntimeMeshProducer()noexcept{return AsyncRuntimeMeshes()?runtimeMeshQueue:direct;}
+    uint64_t SubmitRuntimeMesh(Commands&);
     std::vector<RuntimeMeshPage> runtimeMeshPages;
     std::vector<RuntimeMeshUpload> runtimeMeshUploads;
     std::vector<size_t> runtimeMeshBatch;

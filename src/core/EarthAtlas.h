@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <deque>
 #include <numbers>
 #include <stdexcept>
 #include <string_view>
@@ -79,6 +80,37 @@ class EarthAtlas {
         }
     };
     Grid world_;std::vector<Grid> detail_;
+    std::vector<uint8_t> island_,shore_;
+    void BuildMontrealIsland(){
+        const auto& g=detail_.front();
+        island_.assign(g.biomes.size(),0);shore_.assign(g.biomes.size(),255);
+        const auto start=g.Index(std::floor((EarthGeo::SpawnLongitude-g.west)*g.w/(g.east-g.west)),
+                                 std::floor((g.north-EarthGeo::SpawnLatitude)*g.h/(g.north-g.south)));
+        const auto dry=[&](size_t i){return g.biomes[i]!=0&&g.biomes[i]!=16;};
+        std::deque<size_t> q;
+        const auto neighbours=[&](size_t i,auto emit){
+            if(i%g.w)emit(i-1);if(i%g.w+1<g.w)emit(i+1);
+            if(i>=g.w)emit(i-g.w);if(i+g.w<g.biomes.size())emit(i+g.w);
+        };
+        if(!dry(start))throw std::runtime_error("TERRE: Montreal island spawn mask");
+        island_[start]=1;q.push_back(start);
+        while(!q.empty()){
+            const auto i=q.front();q.pop_front();
+            neighbours(i,[&](size_t j){if(dry(j)&&!island_[j]){island_[j]=1;q.push_back(j);}});
+        }
+        for(size_t i=0;i<island_.size();++i)if(island_[i]){
+            neighbours(i,[&](size_t j){if(!island_[j]&&shore_[i]==255){shore_[i]=0;q.push_back(i);}});
+        }
+        while(!q.empty()){
+            const auto i=q.front();q.pop_front();if(shore_[i]>=7)continue;
+            neighbours(i,[&](size_t j){if(island_[j]&&shore_[j]>shore_[i]+1){shore_[j]=shore_[i]+1;q.push_back(j);}});
+        }
+    }
+    size_t MontrealIndex(EarthGeo::Coord c)const{
+        const auto& g=detail_.front();
+        if(!g.Inside(c))return island_.size();
+        return g.Index(std::floor((c.lon-g.west)*g.w/(g.east-g.west)),std::floor((g.north-c.lat)*g.h/(g.north-g.south)));
+    }
     uint64_t fingerprint_=14695981039346656037ull;
     void Fingerprint(const Grid& g){
         const auto bytes=[&](const void* data,size_t n){
@@ -96,8 +128,40 @@ public:
         for(auto f:{"montreal.geo","grand_canyon.geo","alps.geo","himalaya.geo"}){
             detail_.push_back(Grid::Read(dir/f));Fingerprint(detail_.back());
         }
+        BuildMontrealIsland();
     }
     uint64_t Fingerprint()const{return fingerprint_;}
+    bool MontrealIsland(EarthGeo::Coord c)const{const auto i=MontrealIndex(c);return i<island_.size()&&island_[i];}
+    bool MontrealIsland(WorldPoint relative)const{return MontrealIsland(EarthGeo::Geographic(relative));}
+    bool MontrealShore(WorldPoint relative)const{const auto i=MontrealIndex(EarthGeo::Geographic(relative));return i<shore_.size()&&island_[i]&&shore_[i]<=3;}
+    struct TechnicalSite {double x,z,datum;};
+    // Two bounded reception fields. Their planar datums join the native
+    // sphere within a feathered plateau; the CAPACITES solver remains metric.
+    static constexpr std::array<TechnicalSite,2> MontrealSites{{{-2400.,3430.,26.},{4675.,-555.,170.}}};
+    static bool WithinSite(WorldPoint p,TechnicalSite site,double margin=0.){
+        return p.y>0.&&std::abs(p.x-site.x)<=500.+margin&&std::abs(p.z-site.z)<=500.+margin;
+    }
+    static bool MontrealTechnical(WorldPoint relative){
+        for(auto site:MontrealSites)if(WithinSite(relative,site))return true;
+        return false;
+    }
+    double TerrainHeight(WorldPoint relative,double original)const{
+        const auto u=relative*(1./relative.Length());
+        if(!MontrealIsland(relative))return original;
+        const auto d=relative*(Planet::Radius/relative.Length());
+        // The island is predominantly level, except the Mont Royal massif.
+        const double dx=(d.x-MontrealSites[1].x)/1350.,dz=(d.z-MontrealSites[1].z)/1100.;
+        const auto i=MontrealIndex(EarthGeo::Geographic(relative));
+        const double shoreGrade=i<shore_.size()?std::clamp((double(shore_[i])+.5)/4.,0.,1.):1.;
+        double h=26.*shoreGrade+185.*std::exp(-(dx*dx+dz*dz));
+        for(const auto site:MontrealSites){
+            const double edge=std::max(std::abs(d.x-site.x),std::abs(d.z-site.z));
+            const double t=std::clamp((950.-edge)/400.,0.,1.);
+            if(t>0.)h=std::lerp(h,(Planet::Radius+site.datum)/u.y-Planet::Radius,t*t*(3.-2.*t));
+        }
+        return h;
+    }
+
     EarthSample At(EarthGeo::Coord c)const{
         auto s=world_.At(c);
         for(const auto& g:detail_)if(g.Inside(c)){
@@ -109,6 +173,7 @@ public:
             if(d.Water()==s.Water())d.height=std::lerp(s.height,d.height,t);
             return d;
         }
+        if(c.lat>=82.&&s.biome==0)return {15,.25f}; // static polar sea-ice baseline, not a measured ice map
         return s;
     }
     EarthSample At(WorldPoint relative)const{return At(EarthGeo::Geographic(relative));}

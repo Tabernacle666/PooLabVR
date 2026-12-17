@@ -36,3 +36,5 @@ if(NOT ready)
     file(WRITE "${TARGET_ROOT}/atlas.version" "${signature}")
 endif()
 file(COPY_FILE "${SOURCE_ROOT}/README.md" "${TARGET_ROOT}/README.md" ONLY_IF_DIFFERENT)
+
+file(COPY_FILE "${SOURCE_ROOT}/montreal_roads.mask" "${TARGET_ROOT}/montreal_roads.mask" ONLY_IF_DIFFERENT)

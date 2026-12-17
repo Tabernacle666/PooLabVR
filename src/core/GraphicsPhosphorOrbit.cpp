@@ -48,7 +48,7 @@ struct alignas(256) OrbitConstants {
     XMFLOAT4 shellVehicleState;
     XMFLOAT4X4 organicModel;
     XMFLOAT4 organicParams,organicOptics;
-    XMFLOAT4 gpuTiming; // x: calibrated GPU frame span in ms, negative if unavailable.
+    XMFLOAT4 gpuTiming; // x: calibrated GPU frame ms; y: right-hand soil projector mode.
 };
 static_assert(MaxViews==4&&sizeof(OrbitConstants)==4608);
 
@@ -254,7 +254,9 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
         result.rightTool=xr.toolExit?xr.rightTool:RightHandTool::Empty;
         const auto& modelPose=xr.toolExit?*xr.toolExit:*right;
         const auto p=modelPose.p;
+        if(result.rightTool==RightHandTool::Scoria)constants.gpuTiming.y=float(xr.soilProjectorMode);
         result.right=write(modelScale*Matrix(modelPose),constants,xr.toolExit?WorldPoint{p.x,p.y,p.z}:gloveOrigin(1));
+        constants.gpuTiming.y=0.f;
     }
     if(!left&&spectator.mode!=2u)return result;
 

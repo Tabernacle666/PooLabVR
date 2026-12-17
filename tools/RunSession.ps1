@@ -145,11 +145,12 @@ try {
         if ($Mode -eq 'beta' -and !$Mg2Review) {
             # Only integrated runtime assets are staged; laboratory vehicles stay out.
             Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB -ErrorAction SilentlyContinue
-            if ($PlanetBenchmarkKm -gt 0 -or $env:OASIS_EARTH_LEGACY -ne '1') {
-                Remove-Item Env:OASIS_BIGRED_GLB -ErrorAction SilentlyContinue
+            if ($PlanetBenchmarkKm -gt 0) {
+                Remove-Item Env:OASIS_BIGRED_GLB, Env:OASIS_FOURTRAX_GLB -ErrorAction SilentlyContinue
             } else {
-                $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
-                $env:OASIS_BIGRED_GLB = $bigred.Model
+                $fourtrax = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle fourtrax
+                $env:OASIS_FOURTRAX_GLB = $fourtrax.Model
+                Remove-Item Env:OASIS_BIGRED_GLB -ErrorAction SilentlyContinue
             }
             if (($PlanetBenchmarkKm -gt 0 -or $env:OASIS_EARTH_LEGACY -eq '1') -and $PlanetBenchmarkTree -notin @('empty','ground','grass','trees','offices')) {
                 $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp
@@ -183,7 +184,7 @@ try {
             exit $process.ExitCode
         }
         if ($Mg2Review) {
-            Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIGRED_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue
+            Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIGRED_GLB, Env:OASIS_FOURTRAX_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue
             $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
             $folder = Join-Path $repo "diagnostics\mg2-review\$stamp-$PID"
             New-Item -ItemType Directory -Force -Path (Join-Path $folder 'live') | Out-Null

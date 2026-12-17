@@ -4,6 +4,7 @@
 #include "OrganicForest.h"
 #include "Hydrography.h"
 #include "OceanGeography.h"
+#include "EarthRoadMask.h"
 #include "WorldPlantBake.h"
 #include <algorithm>
 #include <bit>
@@ -49,7 +50,10 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     const auto habitat=[hydro,stock,domain](XMFLOAT3 pos,int face,bool shore){
         if(EarthFreeRoam()){
             const auto relative=PlantStock::Global(WorldPoint{pos.x,pos.y,pos.z}-stock.body.center,face);
-            return ActiveEarthAtlas->At(relative).Water()?VisualHydrography::Lake:VisualHydrography::Forest;
+            if(ActiveEarthAtlas->At(relative).Water())return VisualHydrography::Lake;
+            if(ActiveEarthAtlas->MontrealIsland(relative)&&(EarthAtlas::MontrealTechnical(relative)||(ActiveEarthRoadMask&&ActiveEarthRoadMask->At(relative.x,relative.z))))
+                return VisualHydrography::Lake;
+            return VisualHydrography::Forest;
         }
         if(!face&&pos.x>=domain.left&&pos.x<domain.right&&pos.z>=domain.front&&pos.z<domain.back)
             return hydro?hydro->At(pos):VisualHydrography::Forest;
@@ -74,6 +78,12 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 if(geo.TreeWeight()<=0.f)continue;
                 if(geo.Tropical())d=std::max(d,.75f); // existing HIGH recipe
                 d*=geo.TreeWeight();                   // MED remains the normal dense forest
+                if(ActiveEarthAtlas->MontrealIsland(relative)){
+                    const int group=int(std::floor(double(x)/20.));
+                    const int chosen=group*20+int(ReceptionGrid::Hash(group,z,uint32_t(face)+666u)%20u);
+                    if(ordinal!=0||x!=chosen)continue;
+                    d=1.f; // same sparse candidate lattice as the existing LOW profile
+                }
                 if(geo.biome==6||geo.biome==11){
                     const auto latitude=std::abs(EarthGeo::Geographic(relative).lat);
                     const float north=float(std::clamp((latitude-57.)/17.,0.,1.));

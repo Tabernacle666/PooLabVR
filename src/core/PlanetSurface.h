@@ -27,7 +27,7 @@ struct PlanetSurface {
         if(!EarthFreeRoam())return p;
         const auto relative=p-body.center;
         const auto sample=ActiveEarthAtlas->At(relative);
-        double height=sample.height;
+        double height=ActiveEarthAtlas->TerrainHeight(relative,sample.height);
         if(sample.Desert()){
             // Macro dunes are actual support geometry; all radial contact
             // queries use this same recipe. Fine deformation is a separate layer.

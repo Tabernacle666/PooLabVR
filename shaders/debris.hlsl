@@ -475,7 +475,7 @@ float4 DebrisPS(DebrisVertex i):SV_Target0{
 // and flight phase. Analytic motion avoids a CPU body or compute state per grain.
 struct SoilSprayRecord {
     float4 positionRadius,velocityAge,tintFloor;
-    uint4 identityCountKind; // seed, valid samples, material, unused
+    uint4 identityCountKind; // seed, valid samples, material | supplied bit, grain radius
 };
 struct SoilSprayVertex {
     float4 position:SV_Position;
@@ -491,18 +491,19 @@ SoilSprayVertex SoilSprayVS(uint vertex:SV_VertexID,uint instance:SV_InstanceID,
     o.position=float4(2.f,2.f,0.f,1.f);
     if(grainIndex>=b.identityCountKind.y)return o;
     const uint seed=DebrisHash(b.identityCountKind.x+grainIndex*0x9e3779b9u);
-    const uint kind=b.identityCountKind.z;
+    const uint kind=b.identityCountKind.z&3u;
+    const bool supplied=(b.identityCountKind.z&4u)!=0u;
     const bool wet=kind==0u;
     const float age=b.velocityAge.w;
     const float3 baseVelocity=b.velocityAge.xyz;
     const float speed=length(baseVelocity);
     const float3 noise=float3(Random(seed),Random(seed+1u),Random(seed+2u))*2.f-1.f;
-    const float3 variation=noise*(.12f+speed*(wet?.16f:.24f));
+    const float3 variation=noise*(supplied?(.06f+speed*.013f):(.12f+speed*(wet?.16f:.24f)));
     const float3 velocity=baseVelocity+variation;
     // Start as a sheet near the ejecting tread, then spread with individual
     // trajectories and slight aerodynamic separation. No rigid cloud.
     const float3 center=b.positionRadius.xyz+noise*b.positionRadius.w*float3(1.8f,.7f,1.8f)
-        +variation*age+float3(0.f,(Random(seed+3u)-.5f)*1.8f*age*age,0.f);
+        +variation*age+float3(0.f,(Random(seed+3u)-.5f)*(supplied?.14f:1.8f)*age*age,0.f);
     const float grain=asfloat(b.identityCountKind.w)*lerp(.52f,1.38f,Random(seed+4u));
     if(center.y+grain<b.tintFloor.w)return o;
     const float4 clip=mul(float4(center,1.f),vp[view]);

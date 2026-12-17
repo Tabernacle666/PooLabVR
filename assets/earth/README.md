@@ -50,3 +50,30 @@ existing planetary fine and horizon meshes sample the atlas; the real
 CAPACITES physical soil column recipes supply virgin technical materials via
 sparse cube-face addresses. A future local metric active patch publisher
 must connect worldwide deformation to the rendered mesh and persistence.
+
+## Montreal road mask and technical reception
+
+The additional bit-packed 4096 x 4096 local tangent mask is a derived
+rendering of OpenStreetMap contributors' road centerlines, from the BBBike
+Montreal extract: https://download.bbbike.org/osm/bbbike/Montreal/ .
+Data © OpenStreetMap contributors (ODbL 1.0, https://www.openstreetmap.org/copyright).
+The rendered binary mask is a produced work; no route geometry or road names
+are shipped. Rebuild with GDAL/NumPy:
+
+```
+/usr/bin/python3 tools/build_montreal_roads.py Montreal.osm.pbf assets/earth/montreal_roads.mask
+```
+
+The mask marks real centerlines; width and pavement colors are artistic,
+not exact surveyed lane widths or a 1994 reconstruction. Its square pixels
+span roughly 12 x 10 m. Montreal island classification is a connected
+component of the local Natural Earth land mask. The island has sparse LOW
+trees and a deliberately graded simplified Mont Royal relief. Two exact
+metric 1 km² technical fields are admitted at the north river-side sector
+and Mont Royal. Their small planar reception datums blend with the surrounding
+native planetary mesh. The native CAPACITES field solver, wheel physics,
+projectors, async runtime producer, settled-block consolidation and route
+eviction are used for these fields. The 82°N sea-ice cap is an artistic
+baseline, not a measured era-specific ice map. Desert and polar virgin
+columns are still provided by the geographic material policy; dynamic
+global tangent-zone admission and persistence remain separate work.

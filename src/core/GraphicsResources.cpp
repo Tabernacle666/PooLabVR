@@ -130,7 +130,7 @@ void DiagnosticLine(const char*) noexcept;
         // and its independent fence; never request global realtime priority.
         const bool foreground=&q==&direct||&q==&compute||&q==&copy;
         const char* role=&q==&direct?"direct":&q==&compute?"compute":
-            &q==&copy?"copy":&q==&forestBuildQueue?"mg2_producer":"other";
+            &q==&copy?"copy":&q==&forestBuildQueue?"mg2_producer":&q==&runtimeMeshQueue?"terrain_producer":"other";
         // Controlled A/B comparison with identical geometry and workloads.
         char setting[16]{};
         const DWORD length=GetEnvironmentVariableA("OASIS_MG2_QUEUE_PRIORITY",setting,sizeof(setting));
@@ -158,6 +158,7 @@ void DiagnosticLine(const char*) noexcept;
         if(!q.queue)Hr(device->CreateCommandQueue(&d,IID_PPV_ARGS(&q.queue)),"GPU queue");
         Hr(device->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&q.fence)),"queue fence");
         if(&q==&forestBuildQueue)q.queue->SetName(L"OASIS.MG2.Producer");
+        if(&q==&runtimeMeshQueue)q.queue->SetName(L"OASIS.Terrain.Producer");
         char line[384];
         std::snprintf(line,sizeof(line),
             "mg2_a18_queue role=%s type=%u foreground=%u baseline=%u high_supported=%u "

@@ -92,6 +92,13 @@ float3 ReflectedSurfaceRadiance(uint material,Vertex a,Vertex b,Vertex c,float2 
     Surface s=materials[material];
     if(s.extra.w==16u)return MatrixCoreColor(uv0,0.f,timing.z,1.f-saturate(diameter/.006f));
     const bool earthSoil=s.extra.w==19u;
+    float montrealRoad=0.f;
+    const float2 roadUv=MontrealRoadUV(uv0);
+    if(earthSoil&&uv1.y>17.5f&&s.emissive!=0xffffffffu&&all(roadUv>=0.f)&&all(roadUv<=1.f)){
+        Texture2D road=ResourceDescriptorHeap[NonUniformResourceIndex(s.emissive)];
+        SamplerState samplerRoad=SamplerDescriptorHeap[NonUniformResourceIndex((uint)s.mapping[3].rotationSet.w)];
+        montrealRoad=road.SampleLevel(samplerRoad,roadUv,max(0.f,log2(max(1.f,diameter/10.f)))).r;
+    }
     if(s.extra.w==17u||earthSoil){
         const float2 wet=uv1.y>.5f?float2(uv1.x>0.f?1.f:0.f,0.f):
             SampleReflectedMaterial(s.emissive,s,3u,uv0,uv1,a,b,c,footprint).rg;
@@ -109,7 +116,7 @@ float3 ReflectedSurfaceRadiance(uint material,Vertex a,Vertex b,Vertex c,float2 
     float surfaceAo=1.;
     if(s.albedo!=0xffffffff)base*=SampleReflectedMaterial(s.albedo,s,0u,uv0,uv1,a,b,c,footprint).rgb;
     base=ApplyForestTint(AuthorColor(s,base),forestTint);
-    if(earthSoil)base=EarthSoilColor(base,uv1.y);
+    if(earthSoil)base=MontrealRoadColor(EarthSoilColor(base,uv1.y),montrealRoad,roadUv);
     if(s.metalRough!=0xffffffff) {
         float4 properties=SampleReflectedMaterial(s.metalRough,s,2u,uv0,uv1,a,b,c,footprint);
         roughness*=properties.g;metal*=properties.b;

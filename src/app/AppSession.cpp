@@ -21,6 +21,7 @@
 #include "TerrBench.h"
 #include "ForestPopulation.h"
 #include "SurfaceSupply.h"
+#include "EarthRoadMask.h"
 #include "ReceptionContent.h"
 #include "Hydrography.h"
 #include "BetaVehicleManager.h"
@@ -2386,8 +2387,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         SceneData& scene;
         ~ForestPreparation(){if(scene.forestPopulation)scene.forestPopulation->StopPreparation();}
     } forestPreparation{scene};
-    const auto forestSave=profileFolder/"moteur"/(EarthFreeRoam()?"terre1-forest-deltas.bin":FirstPlanetReception?"reception-forest-deltas.bin":"forest-deltas.bin");
-    bool persistForest=betaMode&&!automated&&!mg2Review&&!sunTest&&!prismTest&&!planetBenchmark&&!building->MudExperiment();
+    const auto forestSave=profileFolder/"moteur"/(EarthFreeRoam()?"terre2-forest-deltas.bin":FirstPlanetReception?"reception-forest-deltas.bin":"forest-deltas.bin");
+    bool persistForest=betaMode&&!automated&&!mg2Review&&!sunTest&&!prismTest&&!planetBenchmark&&(!building->MudExperiment()||EarthFreeRoam());
     bool persistVehicles=persistForest&&!FirstPlanetReception&&!building->MudExperiment();
     const auto parkingSave=profileFolder/"moteur"/"vehicle-poses.bin";
     // Fixed canonical records: campus Big Red, then OASIS shuttle.
@@ -2432,7 +2433,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
     }
     std::optional<BetaVehicleManager> vehicles;
-    if(betaMode&&!mg2Review&&!planetBenchmark&&!EarthFreeRoam()){
+    if(betaMode&&!mg2Review&&!planetBenchmark){
         vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight,false);
         if(!FirstPlanetReception&&!building->MudExperiment())InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
         if(persistVehicles){
@@ -2458,6 +2459,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(vehicles&&scene.forestPopulation)vehicleGrass.emplace(scene.forestPopulation);
     std::optional<SurfaceSupply> surfaceSupply;
     std::optional<BetaMugGun> mugGun;
+    auto* soilProjector=betaMode&&building&&!automated&&!mg2Review&&!planetBenchmark?building->MudExperiment():nullptr;
+    if(soilProjector)orbit.EnableSoilProjector();
     std::optional<BetaResidentLamp> streetLamp;
     std::optional<ReceptionContent> receptionContent;
     if(betaMode&&!mg2Review&&!PlanetBenchmarkEmpty){
@@ -2474,11 +2477,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         streetLamp.emplace(scene,world,*building,
             betaMode&&!automated&&!sunTest&&!prismTest?profileFolder/"moteur"/"lamp-deltas.bin":std::filesystem::path{});
         contributions=streetLamp->Bind(contributions);
-        mugGun.emplace(scene,world);
+        if(soilProjector)ReserveRuntimeMeshPages(scene,NativeMudTerrain::GeometryPages);
+        else mugGun.emplace(scene,world);
         }
         if(!automated&&ReceptionHasSurface()){
-            std::optional<BuildingFootprint> localMatter;
-            if(const auto* mud=building->MudExperiment())localMatter=mud->Bounds();
+            std::vector<BuildingFootprint> localMatter;
+            for(const auto* mud:building->MudSites())localMatter.push_back(mud->Bounds());
             surfaceSupply.emplace(scene,building->Territory().Body(),TerritorialCatalog::Side*.5,localMatter);
         }
     }
@@ -2796,6 +2800,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     OrganicMembraneHands organicMembraneHands;
     uint64_t materialRevision=materialProfiles.Revision();
     double previousBuildingTime=0.,previousMatterTime=0.,worldPauseOffset=0.;
+    double nextMatterShot=0.;bool matterTriggerArmed=true;
     std::optional<FrameInput> lastWorldInput;
     auto stamp=[&]{return sphereDiagnostic||sessionTraceEnabled||reviewTraceEnabled||planetBenchmark?QpcCounter():dlssTrace.Stamp();};
     unsigned startupXrAttempts=0;
@@ -2930,6 +2935,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             frame.input.controlContext=ControlContext::PedestrianTool;
             frame.input.cameraWoodGuard=false;frame.input.crossingCount=0;
             hapticStateValid=false;
+            matterTriggerArmed=false;
             hapticRuntime.Begin(xr,frame.input,!exitInitiated);
             if(!exitInitiated&&!orbit.Apply(graphics,atmosphere))DiagnosticLine("orbit_profil=echec_ecriture\\r\\n");
             hapticToolEvents();hapticRuntime.Tick(xr);
@@ -3205,6 +3211,31 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const auto reversals=shuttle.ConsumeRotorReversals();
         if(officePc||groundVehicle||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
         TrackRightTool(frame,actions,!mg2Review&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
+        if(soilProjector){
+            const bool equipped=frame.rightTool==RightHandTool::Scoria;
+            if(equipped)frame.soilProjectorMode=orbit.SoilProjectorSnow()?SoilProjectorMode::Snow:SoilProjectorMode::Mud;
+            auto& shot=frame.shotHands[1u];
+            const bool held=frame.input.Down(actions.secondary,1u);
+            const bool switching=frame.input.Pressed(actions.equipRightTool,1u);
+            const bool ready=equipped&&liveInput&&!aboard&&!groundVehicle&&!climbing&&!officePc&&
+                (!book||!book->Held())&&frame.toolExit&&shot.aim.tracked&&
+                (frame.input.insideSphere==0u||frame.input.insideSphere==Invalid);
+            // A held trigger repeats in world time. No catch-up volley when
+            // focus returns, while switching, or when boarding the FourTrax.
+            if(!held){matterTriggerArmed=true;nextMatterShot=0.;}
+            else if(!ready||switching)matterTriggerArmed=false;
+            if(held&&ready&&!switching&&matterTriggerArmed){
+                const double now=frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time;
+                if(now>=nextMatterShot){
+                    if(auto* target=building->MudAt(frame.toolExit->p);target&&target->ProjectMatter(*frame.toolExit,frame.soilProjectorMode==SoilProjectorMode::Snow))
+                        hap(HA::Projectile,1u,.4f);
+                    nextMatterShot=now+.20;
+                }
+            }
+            // Never send this source through the spectacle projectile/crater
+            // machinery. The destination is the real SoilPatch exclusively.
+            if(equipped)shot.fired=false;
+        }
         if(mg2Review){frame.rightTool=RightHandTool::Empty;frame.laserHeld=false;frame.laserCut=false;frame.shotHands[0].fired=frame.shotHands[1].fired=false;}
         if(liveInput&&frame.rightTool!=hapticTool){if(frame.rightTool==RightHandTool::Basalt)hap(HA::Basalt,1u);else if(frame.rightTool==RightHandTool::Scoria)hap(HA::Scoria,1u);}
         hapticTool=frame.rightTool;
@@ -3421,13 +3452,15 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(building->TickGhosts(world,frame.input.head.p,humans,night,profileFolder/"ghost-clock.txt",worldPauseOffset))graphics.SetBuildingRevision(building->Revision(),building->Lights());
         }
         if(betaMode)lastWorldInput=frame.input;
-        if(building&&!exitInitiated)if(auto* mud=building->MudExperiment()){
+        if(building&&!exitInitiated&&building->MudExperiment()){
             const double now=frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time;
             const double elapsed=previousMatterTime>0.?std::max(0.,now-previousMatterTime):0.;
             previousMatterTime=now;
             // Flight follows elapsed world time, not the headset refresh period.
-            mud->SetCohesionScale(atmosphere.soilCohesion);
-            mud->Tick(graphics,world,elapsed);
+            for(auto* mud:building->MudSites()){
+                mud->SetCohesionScale(atmosphere.soilCohesion);
+                mud->Tick(graphics,world,elapsed,frame.input.head.p);
+            }
         }
         // Read the key even outside the vehicle so stale presses cannot
         // toggle the camera on the next boarding. The raw-input sink works
@@ -3927,12 +3960,14 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     PlanetBenchmarkEmpty=PlanetComposition==ReceptionComposition::Empty;
     ReceptionResidentRadius=PlanetBenchmarkKm>0.?PlanetBenchmarkKm*1000.:1000.;
     // Keep existing benchmark/bake recipes bit-for-bit isolated from free roam.
+    ActiveEarthRoadMask.reset();
     ActiveEarthMatter.reset();
     ActiveEarthAtlas.reset();
     wchar_t legacy[4]{};
     if(betaMode&&PlanetBenchmarkKm<=0.&&!(GetEnvironmentVariableW(L"OASIS_EARTH_LEGACY",legacy,4u)==1u&&legacy[0]==L'1')){
         ActiveEarthAtlas=std::make_unique<EarthAtlas>(std::filesystem::path(AssetPath(L"earth")));
         ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
+        ActiveEarthRoadMask=std::make_unique<EarthRoadMask>(std::filesystem::path(AssetPath(L"earth/montreal_roads.mask")));
         ReceptionTreeProfile=ReceptionTrees::Med;
         DiagnosticLine("terre1 atlas=real free_roam=1 spawn=Montreal boost=1,10,100\r\n");
     }
@@ -4006,7 +4041,10 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             }
         }
         building->SetPermanentTerrain(scene,sites);
-        if(betaMode&&!mg2Review&&PlanetBenchmarkKm<=0.&&!PlanetBakeOnly&&ReceptionHasSurface()&&!EarthFreeRoam())building->PrepareMudExperiment();
+        if(betaMode&&!mg2Review&&PlanetBenchmarkKm<=0.&&!PlanetBakeOnly&&ReceptionHasSurface()){
+            if(EarthFreeRoam())building->PrepareEarthMatter();
+            else building->PrepareMudExperiment();
+        }
         DiagnosticLine("terr01_source=ready legacy_forest=0 river=0\r\n");
     }
     if(mg2Catalog&&useCampus&&!buildingLoop){
@@ -4118,7 +4156,31 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             if(betaMode&&ReceptionHasSurface()){
                 InstallForestGroundMaterial(*campusScene);
                 if(FirstPlanetReception)for(size_t i=0;i<campusScene->materialNames.size();++i)
-                    if(campusScene->materialNames[i]=="Island soil")campusScene->materials[i].unlit=EarthFreeRoam()?19u:18u;
+                    if(campusScene->materialNames[i]=="Island soil"){
+                        auto& material=campusScene->materials[i];
+                        material.unlit=EarthFreeRoam()?19u:18u;
+                        if(EarthFreeRoam()){
+                            const auto& road=*ActiveEarthRoadMask;
+                            TextureData map{};map.width=road.width;map.height=road.height;map.format=DXGI_FORMAT_R8_UNORM;
+                            std::vector<uint8_t> pixels(size_t(map.width)*map.height);
+                            for(size_t j=0;j<pixels.size();++j)pixels[j]=road.Pixel(j)?255u:0u;
+                            for(unsigned w=map.width,h=map.height;;w=std::max(1u,w/2),h=std::max(1u,h/2)){
+                                map.offsets.push_back(map.bytes.size());++map.mips;
+                                for(auto v:pixels)map.bytes.push_back(std::byte(v));
+                                if(w==1&&h==1)break;
+                                std::vector<uint8_t> next(size_t(w/2)*(h/2));
+                                for(unsigned y=0;y<h/2;++y)for(unsigned x=0;x<w/2;++x){
+                                    const size_t j=size_t(y*2)*w+x*2;
+                                    next[size_t(y)*(w/2)+x]=uint8_t((unsigned(pixels[j])+pixels[j+1]+pixels[j+w]+pixels[j+w+1])/4);
+                                }
+                                pixels=std::move(next);
+                            }
+                            material.emissive=uint32_t(campusScene->textures.size());
+                            material.samplers[3]=uint32_t(campusScene->samplers.size());
+                            campusScene->samplers.push_back({9987,9729,33071,33071});
+                            campusScene->textures.push_back(std::move(map));
+                        }
+                    }
             }
             if(betaMode&&!mg2Review&&worktop&&mg2Catalog){
                 try{mg2Catalog->InstallOfficePc(*campusScene,*worktop,std::filesystem::path(AssetPath(L"office1994")));}

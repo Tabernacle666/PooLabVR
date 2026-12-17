@@ -27,7 +27,7 @@ class SurfaceSupply {
         float radius=float(std::sqrt(3.)*PlanetSurface::Page*.5);
     };
     PlanetSurface surface_;
-    std::optional<BuildingFootprint> localMatter_;
+    std::vector<BuildingFootprint> localMatter_;
     std::optional<uint32_t> inFlight_;
     // One shared-buffer submission in flight; group independent ranges under
     // the existing runtime mesh batch fence. Grow the work allowance only
@@ -74,9 +74,8 @@ class SurfaceSupply {
     // The planet owns the surrounding support. Cut only the local matter
     // footprint from both the detailed pages and the horizon shell.
     template<class Emit> static void EmitOutsideMatter(const PlanetSurface& surface,
-        const std::optional<BuildingFootprint>& matter,WorldPoint a,WorldPoint b,WorldPoint c,Emit emit){
-        if(!matter||std::max({a.y,b.y,c.y})<surface.body.center.y){emit(a,b,c);return;}
-        const auto& r=*matter;
+        const BuildingFootprint& r,WorldPoint a,WorldPoint b,WorldPoint c,Emit emit){
+        if(std::max({a.y,b.y,c.y})<surface.body.center.y){emit(a,b,c);return;}
         const double left=r.origin.x,right=left+r.width,front=r.origin.z,back=front+r.depth;
         if(std::max({a.x,b.x,c.x})<=left||std::min({a.x,b.x,c.x})>=right||
            std::max({a.z,b.z,c.z})<=front||std::min({a.z,b.z,c.z})>=back){emit(a,b,c);return;}
@@ -104,6 +103,16 @@ class SurfaceSupply {
             inside=std::move(next);
         }
     }
+    template<class Emit> static void EmitOutsideSites(const PlanetSurface& surface,
+        const std::vector<BuildingFootprint>& sites,size_t i,WorldPoint a,WorldPoint b,WorldPoint c,const Emit& emit){
+        const auto visit=[&](auto&& self,size_t n,WorldPoint x,WorldPoint y,WorldPoint z)->void{
+            if(n==sites.size()){emit(x,y,z);return;}
+            EmitOutsideMatter(surface,sites[n],x,y,z,[&](WorldPoint u,WorldPoint v,WorldPoint w){
+                self(self,n+1,u,v,w);
+            });
+        };
+        visit(visit,i,a,b,c);
+    }
     static WorldPoint ReliefNormal(const PlanetSurface& surface,WorldPoint a,WorldPoint b,WorldPoint c){
         const auto u=b-a,v=c-a;
         auto n=WorldPoint{u.y*v.z-u.z*v.y,u.z*v.x-u.x*v.z,u.x*v.y-u.y*v.x};
@@ -113,7 +122,7 @@ class SurfaceSupply {
         if(n.x*up.x+n.y*up.y+n.z*up.z<0.)n=n*(-1.);
         return n*(1./len);
     }
-    static Batch Build(const PlanetSurface& surface,GpuTileKey key,const std::optional<BuildingFootprint>& matter){
+    static Batch Build(const PlanetSurface& surface,GpuTileKey key,const std::vector<BuildingFootprint>& matter){
         Batch batch;batch.key=key;
         const auto half=PlanetSurface::Page*.5;
         batch.anchor=surface.Lower(key)+WorldPoint{half,half,half};
@@ -122,12 +131,11 @@ class SurfaceSupply {
             batch.radius=std::max(batch.radius,float((p-batch.anchor).Length()));
             const auto v=RelativeTo(p,batch.anchor);
             batch.vertices.push_back(Vertex{{v.x,v.y,v.z},{float(n.x),float(n.y),float(n.z)},
-                {float(p.x/2.1),float(p.z/2.1)},{OceanGeography::Coast(p-surface.body.center),biome}});
+                {float((p.x-(EarthFreeRoam()?surface.body.center.x:0.))/2.1),float((p.z-(EarthFreeRoam()?surface.body.center.z:0.))/2.1)},{OceanGeography::Coast(p-surface.body.center),biome}});
         };
         surface.Generate(key,[&](WorldPoint a,WorldPoint b,WorldPoint c){
-            EmitOutsideMatter(surface,matter,a,b,c,[&](WorldPoint x,WorldPoint y,WorldPoint z){
+            EmitOutsideSites(surface,matter,0,surface.Warp(a),surface.Warp(b),surface.Warp(c),[&](WorldPoint x,WorldPoint y,WorldPoint z){
                 const float biome=EarthFreeRoam()?EarthTerrainClass((x+y+z)*(1./3.)-surface.body.center):1.f;
-                x=surface.Warp(x);y=surface.Warp(y);z=surface.Warp(z);
                 const auto n=EarthFreeRoam()?ReliefNormal(surface,x,y,z):WorldPoint{};
                 vertex(x,biome,n);vertex(y,biome,n);vertex(z,biome,n);
             });
@@ -144,19 +152,18 @@ class SurfaceSupply {
     Extension active_;
     std::optional<Extension> staging_;
     std::future<Extension> horizon_;
-    static Extension BuildExtension(PlanetSurface surface,WorldPoint eye,Extension result,uint32_t capacity,std::optional<BuildingFootprint> matter){
+    static Extension BuildExtension(PlanetSurface surface,WorldPoint eye,Extension result,uint32_t capacity,std::vector<BuildingFootprint> matter){
         auto vertex=[&](WorldPoint p,float biome,WorldPoint reliefNormal){
             auto& batch=result.batches.back();
             const auto n=EarthFreeRoam()?reliefNormal:surface.body.Up(p);
             const auto v=RelativeTo(p,batch.anchor);
             batch.radius=std::max(batch.radius,float((p-batch.anchor).Length()));
             batch.vertices.push_back(Vertex{{v.x,v.y,v.z},{float(n.x),float(n.y),float(n.z)},
-                {float(p.x/2.1),float(p.z/2.1)},{OceanGeography::Coast(p-surface.body.center),biome}});
+                {float((p.x-(EarthFreeRoam()?surface.body.center.x:0.))/2.1),float((p.z-(EarthFreeRoam()?surface.body.center.z:0.))/2.1)},{OceanGeography::Coast(p-surface.body.center),biome}});
         };
         surface.Extend(eye,result.reach,result.projection,result.fine,[&](WorldPoint a,WorldPoint b,WorldPoint c){
-            EmitOutsideMatter(surface,matter,a,b,c,[&](WorldPoint x,WorldPoint y,WorldPoint z){
+            EmitOutsideSites(surface,matter,0,surface.Warp(a),surface.Warp(b),surface.Warp(c),[&](WorldPoint x,WorldPoint y,WorldPoint z){
                 const float biome=EarthFreeRoam()?EarthTerrainClass((x+y+z)*(1./3.)-surface.body.center):1.f;
-                x=surface.Warp(x);y=surface.Warp(y);z=surface.Warp(z);
                 if(result.batches.empty()||result.batches.back().vertices.size()>=3ull*capacity){
                     Batch block;block.anchor=x;result.batches.push_back(std::move(block));
                 }
@@ -241,7 +248,7 @@ class SurfaceSupply {
         horizon_=std::async(std::launch::async,BuildExtension,surface_,eye,std::move(request),capacity_,localMatter_);
     }
 public:
-    SurfaceSupply(const SceneData& scene,const Planet& body,double half,std::optional<BuildingFootprint> matter={}):surface_{body,half,FirstPlanetReception?ReceptionResidentRadius:PlanetSurface::Stock},localMatter_(matter){
+    SurfaceSupply(const SceneData& scene,const Planet& body,double half,std::vector<BuildingFootprint> matter={}):surface_{body,half,FirstPlanetReception?ReceptionResidentRadius:PlanetSurface::Stock},localMatter_(matter){
         const auto it=std::find(scene.materialNames.begin(),scene.materialNames.end(),"Island soil");
         if(it==scene.materialNames.end()||scene.runtimeMeshPages.empty())Fail("Missing native surface resources");
         material_=uint32_t(it-scene.materialNames.begin());

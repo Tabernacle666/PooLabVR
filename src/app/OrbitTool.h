@@ -99,6 +99,7 @@ class OrbitTool {
     std::optional<float> pendingDlss_;
     uint32_t factoryAntialiasing_{};
     RightHandTool rightTool_{RightHandTool::Basalt};
+    bool soilProjectorEnabled_{},soilProjectorSnow_{};
     enum class Direction : uint8_t { None, Up, Down, Left, Right };
     bool awaitNeutral_{},gestureArmed_{};
     Direction heldDirection_{Direction::None};
@@ -154,6 +155,8 @@ public:
     void Suspend(){Drop();display_.hover=OrbitControl::None;display_.pointer.reset();}
     bool Apply(Graphics&,AtmosphereSettings&);
     void RecordFrame(Graphics&,const XRFrame&,float renderCpuMs,uint64_t residentCount);
+    void EnableSoilProjector(){soilProjectorEnabled_=true;soilProjectorSnow_=false;rightTool_=RightHandTool::Scoria;}
+    bool SoilProjectorSnow()const{return soilProjectorSnow_;}
     RightHandTool EquippedTool()const{return rightTool_;}
     const OrbitDisplay& Display()const{return display_;}
 };
