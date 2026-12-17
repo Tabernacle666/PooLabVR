@@ -441,9 +441,32 @@ CanopyAssembly MakeBroadleaf(CanopyLibrary& library,unsigned seed,const GrowthFo
     const auto trunk=GrowTrunk(tree,seed,height,radius,true);
     if(!form.juvenile)GrowRoots(tree,trunk,seed,radius,true);
     const float phase=Tau*Variation(seed,85,3);
-    const unsigned primaries=unsigned(float(9u+unsigned(Variation(seed,85,4)*4.f))*form.branchCount);
-    const float first=form.firstBroadleaf+Range(seed,85,5,0,-.04f,.04f);
+    const unsigned legacyPrimaries=unsigned(float(9u+unsigned(Variation(seed,85,4)*4.f))*form.branchCount);
     const float exposed=Tau*Variation(seed,85,6);
+    const auto forksAt=[&](unsigned i){
+        return std::max(2u,unsigned(float(4u+unsigned(Variation(seed,int(i),86,5)*2.f))*form.leafComplexity));
+    };
+    // Author the new crown from the living baseline: +50% actual woody shoots,
+    // +150% actual leaves, independent of leaf size and mesh tessellation.
+    unsigned legacyShoots=0u;
+    for(unsigned i=0;i<legacyPrimaries;++i){
+        const int id=int(i);
+        const float az=phase+2.3999632f*float(i)+Range(seed,id,86,1,-.40f,.40f);
+        if(std::cos(az-exposed)<-.25f&&Variation(seed,id,86,9)<form.loss)continue;
+        for(unsigned j=0;j<forksAt(i);++j)
+            legacyShoots+=std::max(2u,unsigned(float(3u+unsigned(Variation(seed,id,j,91)*2.f)+(bushy?1u:0u))*std::sqrt(form.leafComplexity)));
+    }
+    const auto apportioned=[](unsigned total,unsigned count,unsigned i){
+        return (total*(i+1u))/count-(total*i)/count;
+    };
+    const unsigned primaries=(legacyPrimaries*13u+5u)/10u;
+    const unsigned shootsTarget=(legacyShoots*3u+1u)/2u;
+    const unsigned legacySprigs=form.juvenile?3u:bushy?6u:4u;
+    const unsigned sprigsTarget=(legacyShoots*legacySprigs*5u+1u)/2u;
+    unsigned forksTotal=0u;
+    for(unsigned i=0;i<primaries;++i)forksTotal+=forksAt(i);
+    unsigned forkOrdinal=0u,shootOrdinal=0u;
+    const float first=std::max(.10f,(form.firstBroadleaf+Range(seed,85,5,0,-.04f,.04f))*.70f);
     for(unsigned i=0;i<primaries;++i){
         const int id=int(i);
         const float h=first+(.88f-first)*(float(i)+Range(seed,id,86,0,.10f,.9f))/float(primaries);
@@ -451,29 +474,31 @@ CanopyAssembly MakeBroadleaf(CanopyLibrary& library,unsigned seed,const GrowthFo
         const float angle=phase+2.3999632f*float(i)+Range(seed,id,86,1,-.40f,.40f);
         const auto radial=Radial(angle),side=Radial(angle+Pi*.5f);
         const float exposure=std::cos(angle-exposed);
-        if(exposure<-.25f&&Variation(seed,id,86,9)<form.loss)continue;
-        const float length=crown*std::pow(std::sin(Pi*(.12f+.82f*h)),.72f)*
-            (1.f+form.asymmetry*exposure)*Range(seed,id,86,2,.72f,1.16f);
-        const float rise=std::min(height*(1.015f-h),length*Range(seed,id,86,3,.56f,1.1f));
+        // Retain natural asymmetry, not missing sectors. Lower scaffold limbs
+        // spread laterally; upper limbs remain more ascending towards light.
+        const float length=crown*std::pow(std::sin(Pi*(.16f+.76f*h)),.72f)*
+            (1.f+std::min(form.asymmetry,.25f)*exposure)*Range(seed,id,86,2,.72f,1.16f);
+        const float ascent=std::clamp((h-first)/(.88f-first),0.f,1.f);
+        const float rise=std::min(height*(1.015f-h),length*Range(seed,id,86,3,.42f,.95f)*(.62f+.38f*ascent));
         const auto end=Add(Add(base.position,Scale(radial,length)),Add(Scale(side,length*Range(seed,id,86,4,-.19f,.19f)),{0,rise,0}));
         const auto control=Add(base.position,Add(Scale(radial,length*.38f),{0,rise*.21f,0}));
         const auto branch=Grow(tree,CanopyPartKind::Branch,base.position,control,end,
             std::min(base.radius*.72f,.10f+length*.025f),.014f,12u,4u,base.parent,1.25f);
-        const unsigned forks=std::max(2u,unsigned(float(4u+unsigned(Variation(seed,id,86,5)*2.f))*form.leafComplexity));
+        const unsigned forks=forksAt(i);
         for(unsigned j=0;j<forks;++j){
-            const float t=.25f+.71f*(float(j)+Range(seed,id,j,87,.12f,.92f))/float(forks);
+            const float t=.16f+.80f*(float(j)+Range(seed,id,j,87,.12f,.92f))/float(forks);
             const auto at=branch.At(t);
             const float turn=angle+((j&1u)?1.f:-1.f)*Range(seed,id,j,88,.6f,1.4f);
             const auto out=Radial(turn);
             const float len=length*(.54f-.22f*t)*Range(seed,id,j,89,.75f,1.15f);
-            const auto delta=Add(Scale(out,len),{0,len*Range(seed,id,j,90,.52f,1.05f),0});
+            const auto delta=Add(Scale(out,len),{0,len*Range(seed,id,j,90,.22f,.83f),0});
             const auto fork=Grow(tree,CanopyPartKind::Branch,at.position,
                 Add(at.position,Add(Scale(at.direction,len*.35f),Scale(delta,.27f))),
                 Add(at.position,delta),std::min(at.radius*.65f,.075f),.005f,8u,3u,at.parent,1.1f);
-            const unsigned shoots=std::max(2u,unsigned(float(3u+unsigned(Variation(seed,id,j,91)*2.f)+(bushy?1u:0u))*std::sqrt(form.leafComplexity)));
+            const unsigned shoots=apportioned(shootsTarget,forksTotal,forkOrdinal++);
             for(unsigned k=0;k<shoots;++k){
                 const int key=int(j*32u+k);
-                const float u=.29f+.68f*(float(k)+Range(seed,id,key,92,.15f,.9f))/float(shoots);
+                const float u=.19f+.78f*(float(k)+Range(seed,id,key,92,.15f,.9f))/float(shoots);
                 const auto origin=fork.At(u);
                 const float a=turn+((k&1u)?1.f:-1.f)*Range(seed,id,key,93,.55f,1.25f);
                 const float shoot=Range(seed,id,key,94,.37f,.74f)*(.65f+.35f*len);
@@ -481,10 +506,10 @@ CanopyAssembly MakeBroadleaf(CanopyLibrary& library,unsigned seed,const GrowthFo
                 const auto twig=Grow(tree,CanopyPartKind::Twig,origin.position,
                     Add(origin.position,Scale(d,.40f)),Add(origin.position,d),
                     std::min(origin.radius*.67f,.017f),.0025f,6u,2u,origin.parent,1.15f);
-                const unsigned sprigs=form.juvenile?3u:bushy?6u:4u;
+                const unsigned sprigs=apportioned(sprigsTarget,shootsTarget,shootOrdinal++);
                 for(unsigned m=0;m<sprigs;++m){
-                    const auto stalk=twig.At(.22f+.70f*(float(m)+Variation(seed,id,key,100+m))/float(sprigs));
-                    const float az=a+((m&1u)?1.f:-1.f)*Range(seed,id,key,110+m,.55f,1.45f);
+                    const auto stalk=twig.At(.12f+.85f*(float(m)+Variation(seed,id,key,100+m))/float(sprigs));
+                    const float az=a+((m&1u)?1.f:-1.f)*Range(seed,id,key,110+m,.45f,1.65f);
                     const float sprig=Range(seed,id,key,120+m,.29f,.43f); // leaf dimensions independent of tree height
                     const auto tip=Add(stalk.position,Add(Scale(Radial(az),sprig),{0,sprig*Range(seed,id,key,130+m,-.16f,.48f),0}));
                     const auto axis=Unit(Sub(tip,stalk.position));
@@ -497,16 +522,16 @@ CanopyAssembly MakeBroadleaf(CanopyLibrary& library,unsigned seed,const GrowthFo
         }
     }
     // A small asymmetric terminal crown prevents an exposed straight leader.
-    const unsigned terminal=form.juvenile?4u:8u;
+    const unsigned terminal=form.juvenile?6u:12u;
     for(unsigned i=0;i<terminal;++i){
         const auto at=trunk.At(.87f+.105f*float(i)/float(terminal));
         const auto radial=Radial(phase+2.3999632f*float(i));
         const auto delta=Add(Scale(radial,Range(seed,87,i,0,.27f,.63f)),{0,.17f,0});
         const auto twig=Grow(tree,CanopyPartKind::Twig,at.position,Add(at.position,Scale(delta,.42f)),
             Add(at.position,delta),std::min(at.radius*.5f,.015f),.002f,6u,2u,at.parent);
-        for(unsigned j=0;j<3u;++j){
-            const auto p=twig.At(.35f+.27f*j);
-            const auto d=Add(Scale(Radial(phase+2.3999632f*i+(j&1u?1.f:-1.f)),.37f),{0,.10f,0});
+        for(unsigned j=0;j<5u;++j){
+            const auto p=twig.At(.16f+.19f*j);
+            const auto d=Add(Scale(Radial(phase+2.3999632f*i+(j&1u?1.f:-1.f)*Range(seed,87,i,20+j,.55f,1.45f)),.37f),{0,.10f,0});
             tree.Sprig(CanopyPartKind::Leaves,p.position,Add(p.position,d),Perpendicular(Unit(d)),.15f,p.parent);
         }
     }

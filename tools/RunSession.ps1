@@ -136,7 +136,8 @@ try {
     $env:OASIS_BETA_NIGHT = if ($Night -and $Mode -eq 'beta') {'1'} else {'0'}
     $env:OASIS_BETA_SUN = if ($Sun -and !$Night -and $Mode -eq 'beta') {'1'} else {'0'}
     $env:OASIS_BETA_MG2_REVIEW = if ($Mg2Review) {'1'} else {'0'}
-    $env:OASIS_VEGETATION_PARK = if ($branch -eq 'team/vegetation' -and $Mode -eq 'beta' -and $PlanetBenchmarkKm -le 0 -and !$Mg2Review) {'1'} else {'0'}
+    $env:OASIS_VEGETATION_PARK = '0'
+    $env:OASIS_VEGETATION_PLANET = if ($branch -eq 'team/vegetation' -and $Mode -eq 'beta' -and $PlanetBenchmarkKm -le 0 -and !$Mg2Review) {'1'} else {'0'}
     $env:OASIS_SESSION_MODE = $Mode
     $env:OASIS_PLANET_BENCHMARK_KM = [string]$PlanetBenchmarkKm
     $env:OASIS_PLANET_BENCHMARK_TREE = $PlanetBenchmarkTree

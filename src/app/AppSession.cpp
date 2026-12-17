@@ -3910,7 +3910,10 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     VegetationPark=betaMode&&PlanetBenchmarkKm<=0.&&GetEnvironmentVariableW(L"OASIS_VEGETATION_PARK",parkFlag,4u)==1u&&parkFlag[0]==L'1';
     wchar_t bakeOnly[4]{};
     PlanetBakeOnly=PlanetBenchmarkKm>0.&&GetEnvironmentVariableW(L"OASIS_PLANET_BAKE_ONLY",bakeOnly,4u)==1u&&bakeOnly[0]==L'1';
-    ReceptionTreeProfile=ReceptionTrees::Low;
+    wchar_t vegetationFlag[4]{};
+    const bool vegetationPlanet=betaMode&&PlanetBenchmarkKm<=0.&&
+        GetEnvironmentVariableW(L"OASIS_VEGETATION_PLANET",vegetationFlag,4u)==1u&&vegetationFlag[0]==L'1';
+    ReceptionTreeProfile=vegetationPlanet?ReceptionTrees::Med:ReceptionTrees::Low;
     PlanetBenchmarkEmpty=false;
     PlanetComposition=ReceptionComposition::Full;
     wchar_t shortBench[4]{};
@@ -4006,7 +4009,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             }
         }
         building->SetPermanentTerrain(scene,sites);
-        if(betaMode&&!VegetationPark&&!mg2Review&&PlanetBenchmarkKm<=0.&&!PlanetBakeOnly&&ReceptionHasSurface())building->PrepareMudExperiment();
+        if(betaMode&&!VegetationPark&&!vegetationPlanet&&!mg2Review&&PlanetBenchmarkKm<=0.&&!PlanetBakeOnly&&ReceptionHasSurface())building->PrepareMudExperiment();
         DiagnosticLine("terr01_source=ready legacy_forest=0 river=0\r\n");
     }
     if(mg2Catalog&&useCampus&&!buildingLoop){
