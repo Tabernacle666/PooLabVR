@@ -1,6 +1,7 @@
 #pragma once
 #include "SoilPatch.h"
 #include "../core/EarthAtlas.h"
+#include "../core/EarthRoadMask.h"
 #include <array>
 #include <memory>
 namespace OASIS {
@@ -39,19 +40,41 @@ public:
         if(geo.biome==10||geo.biome==12)return Material::Dry;
         return Material::Grass;
     }
+    static Material RecipeAt(WorldPoint relative,const EarthAtlas& atlas){
+        const auto geo=atlas.At(relative);
+        const auto zone=atlas.MontrealZone(relative);
+        if((zone&7u)>=1u&&(zone&7u)<=4u){
+            const auto d=relative*(Planet::Radius/relative.Length());
+            // Roads are firm even in the shore bands or in Mont Royal park.
+            if(ActiveEarthRoadMask&&ActiveEarthRoadMask->At(d.x,d.z))return Material::Asphalt;
+            switch(zone&7u){
+                case 1:return Material::GrassFatal;
+                case 2:return Material::GrassMud;
+                case 3:return Material::GrassSand;
+            }
+            if(zone&8u){
+                const auto n=Matter::FieldNoise(d.x,d.z,85.,666u),mineral=Matter::FieldNoise(d.x,d.z,120.,1994u);
+                if(geo.height>185.f&&n>.45)return Material::SnowGrass;
+                if(atlas.MontrealSlope(relative)>.13&&mineral>.50)return Material::Gravel;
+                if(n<.33)return Material::Mud;
+                if(mineral>.72)return Material::Sand;
+            }
+            return Material::Grass;
+        }
+        return Recipe(geo);
+    }
     explicit EarthMatter(const EarthAtlas& atlas){
         for(unsigned face=0;face<pages_.size();++face){
             auto patch=std::make_unique<Matter::SoilPatch>(Cell,Width,.01,Width);
             patch->ConfigureProceduralField([&atlas,face](int64_t x,int64_t z)noexcept{
                 const auto d=Direction(face,(x+.5)*2.-Planet::Radius,(z+.5)*2.-Planet::Radius);
-                if(atlas.MontrealIsland(d))return atlas.MontrealShore(d)?Material::GrassMud:Material::Grass;
-                return Recipe(atlas.At(d));
+                return RecipeAt(d,atlas);
             });
             pages_[face]=std::move(patch);
         }
     }
     static bool Technical(WorldPoint relative,const EarthAtlas& atlas){
-        if(atlas.MontrealIsland(relative))return atlas.MontrealShore(relative)||EarthAtlas::MontrealTechnical(relative);
+        if(atlas.MontrealIsland(relative)){const auto r=RecipeAt(relative,atlas);return r!=Material::Grass&&r!=Material::Asphalt;}
         const auto g=atlas.At(relative);
         return !g.Water()&&(g.Desert()||g.Ice()||g.biome==11);
     }
@@ -66,7 +89,15 @@ inline std::unique_ptr<EarthMatter> ActiveEarthMatter;
 inline float EarthTerrainClass(WorldPoint relative){
     const auto geo=ActiveEarthAtlas->At(relative);
     if(geo.Water())return float(geo.biome)+1.f;
-    if(ActiveEarthAtlas->MontrealIsland(relative))return 18.f;
+    if(ActiveEarthAtlas->MontrealIsland(relative)){
+        switch(EarthMatter::RecipeAt(relative,*ActiveEarthAtlas)){
+            case Matter::FieldMaterial::Gravel:return 19.f;
+            case Matter::FieldMaterial::Sand:return 20.f;
+            case Matter::FieldMaterial::Mud:return 21.f;
+            case Matter::FieldMaterial::SnowGrass:return 22.f;
+            default:return 18.f;
+        }
+    }
     const auto kind=ActiveEarthMatter->SurfaceKind(relative);
     if(kind==5u)return 14.f; // real sand column
     if(kind==8u)return 16.f; // real snow top layer

@@ -439,7 +439,7 @@ class NativeMudTerrain {
         scene.materialNames.emplace_back("CAPACITES mosaic water");
         std::map<std::string,uint32_t> groundCache,waterCache;
         std::vector<WorldObject> objects,waters;std::vector<Key> blocks;
-        std::array<unsigned,11> counts{};
+        std::array<unsigned,13> counts{};
         for(int z=0;z<FieldPages/BlockPages;++z)for(int x=0;x<FieldPages/BlockPages;++x){
             const Key b{x,z};std::string pattern,wet;bool seeded=false;
             for(int j=0;j<BlockPages;++j)for(int i=0;i<BlockPages;++i){
@@ -492,7 +492,7 @@ class NativeMudTerrain {
         for(size_t i=0;i<ids.size();++i)fieldCoarse_.emplace(blocks[i],ids[i]);
         if(!waters.empty())world.CreateBatch(waters);
         char line[384];std::snprintf(line,sizeof(line),"capacites_mosaic tiles_2m grass=%u snow=%u mud=%u asphalt=%u sand=%u gravel=%u dry=%u marsh=%u water=%u moss=%u coarse_meshes=%zu water_meshes=%zu initial_columns=%zu\r\n",
-            counts[0]+counts[10],counts[1],counts[2],counts[3],counts[4],counts[5],counts[6],counts[7],counts[8],counts[9],groundCache.size(),waterCache.size(),patch_.Edits().size());DiagnosticLine(line);
+            counts[0]+counts[10]+counts[11]+counts[12],counts[1],counts[2],counts[3],counts[4],counts[5],counts[6],counts[7],counts[8],counts[9],groundCache.size(),waterCache.size(),patch_.Edits().size());DiagnosticLine(line);
     }
     void EnsureFieldBlock(WorldRegistry& world,Key b){
         if(fieldActive_.contains(b))return;

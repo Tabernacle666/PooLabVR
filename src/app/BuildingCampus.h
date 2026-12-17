@@ -162,7 +162,6 @@ public:
         const bool reverse=longX?outward.x<0.f:outward.z<0.f;
         terrain_.PrepareMud(MasterFacadePoint(distance,false),longX,reverse);
     }
-    void PrepareEarthMatter(){terrain_.PrepareEarthMatter();}
     NativeMudTerrain* MudExperiment()const noexcept{return terrain_.Mud();}
     NativeMudTerrain* MudAt(XMFLOAT3 p,float radius=0.f)const noexcept{return terrain_.MudAt(p,radius);}
     std::vector<NativeMudTerrain*> MudSites()const{return terrain_.MudSites();}

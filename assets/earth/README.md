@@ -66,14 +66,17 @@ are shipped. Rebuild with GDAL/NumPy:
 
 The mask marks real centerlines; width and pavement colors are artistic,
 not exact surveyed lane widths or a 1994 reconstruction. Its square pixels
-span roughly 12 x 10 m. Montreal island classification is a connected
-component of the local Natural Earth land mask. The island has sparse LOW
-trees and a deliberately graded simplified Mont Royal relief. Two exact
-metric 1 km² technical fields are admitted at the north river-side sector
-and Mont Royal. Their small planar reception datums blend with the surrounding
-native planetary mesh. The native CAPACITES field solver, wheel physics,
-projectors, async runtime producer, settled-block consolidation and route
-eviction are used for these fields. The 82°N sea-ice cap is an artistic
-baseline, not a measured era-specific ice map. Desert and polar virgin
-columns are still provided by the geographic material policy; dynamic
-global tangent-zone admission and persistence remain separate work.
+span roughly 12 x 10 m. Montreal island and Parc du Mont-Royal polygons are from the same OpenStreetMap
+extract. The 5 m local grid encodes inward distance bands 0–50, 50–100,
+100–150 m, with the existing road mask taking precedence. Row compression
+keeps the coastline lookup small. The measured bare-earth elevation is from
+Natural Resources Canada HRDEM DTM (20 m WCS extraction, resampled to a
+geographic grid using 1 m vertical quantization):
+https://datacube.services.geo.ca/ows/elevation
+(Open Government Licence – Canada: https://open.canada.ca/en/open-government-licence-canada).
+Run tools/build_montreal_detail.py to regenerate the two detail layers.
+The preset keeps LOW trees and grass on firm ground, with irregular mapped
+park material zones chosen by elevation, slope and stable noise; no flattened
+laboratory fields. The 82°N sea-ice cap remains an artistic baseline.
+Planetary rendering still uses its native macro tessellation; fine physical
+admission is distinct from this geographic/material baseline.

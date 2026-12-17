@@ -51,7 +51,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         if(EarthFreeRoam()){
             const auto relative=PlantStock::Global(WorldPoint{pos.x,pos.y,pos.z}-stock.body.center,face);
             if(ActiveEarthAtlas->At(relative).Water())return VisualHydrography::Lake;
-            if(ActiveEarthAtlas->MontrealIsland(relative)&&(EarthAtlas::MontrealTechnical(relative)||(ActiveEarthRoadMask&&ActiveEarthRoadMask->At(relative.x,relative.z))))
+            if(ActiveEarthAtlas->MontrealIsland(relative)&&(ActiveEarthRoadMask&&ActiveEarthRoadMask->At(relative.x,relative.z)))
                 return VisualHydrography::Lake;
             return VisualHydrography::Forest;
         }

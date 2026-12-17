@@ -159,16 +159,6 @@ public:
         }
         mud_=std::move(candidate);
     }
-    void PrepareEarthMatter(){
-        const auto& body=catalogue_.Body();
-        earthMud_.clear();
-        for(size_t i=0;i<EarthAtlas::MontrealSites.size();++i){
-            const auto site=EarthAtlas::MontrealSites[i];
-            const auto datum=body.center.y+Planet::Radius+site.datum;
-            earthMud_.push_back(std::make_shared<NativeMudTerrain>(float(body.center.x+site.x),float(body.center.z+site.z),float(datum),false,false,true,int(i),body.center.x,body.center.z));
-        }
-        mud_=earthMud_.front(); // legacy callers use the first workshop as a default
-    }
     NativeMudTerrain* Mud()const noexcept{return mud_.get();}
     std::vector<NativeMudTerrain*> MudSites()const{
         if(earthMud_.empty())return mud_?std::vector<NativeMudTerrain*>{mud_.get()}:std::vector<NativeMudTerrain*>{};

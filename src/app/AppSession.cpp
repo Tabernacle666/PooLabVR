@@ -2387,7 +2387,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         SceneData& scene;
         ~ForestPreparation(){if(scene.forestPopulation)scene.forestPopulation->StopPreparation();}
     } forestPreparation{scene};
-    const auto forestSave=profileFolder/"moteur"/(EarthFreeRoam()?"terre2-forest-deltas.bin":FirstPlanetReception?"reception-forest-deltas.bin":"forest-deltas.bin");
+    const auto forestSave=profileFolder/"moteur"/(EarthFreeRoam()?"terre3-forest-deltas.bin":FirstPlanetReception?"reception-forest-deltas.bin":"forest-deltas.bin");
     bool persistForest=betaMode&&!automated&&!mg2Review&&!sunTest&&!prismTest&&!planetBenchmark&&(!building->MudExperiment()||EarthFreeRoam());
     bool persistVehicles=persistForest&&!FirstPlanetReception&&!building->MudExperiment();
     const auto parkingSave=profileFolder/"moteur"/"vehicle-poses.bin";
@@ -3966,8 +3966,8 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     wchar_t legacy[4]{};
     if(betaMode&&PlanetBenchmarkKm<=0.&&!(GetEnvironmentVariableW(L"OASIS_EARTH_LEGACY",legacy,4u)==1u&&legacy[0]==L'1')){
         ActiveEarthAtlas=std::make_unique<EarthAtlas>(std::filesystem::path(AssetPath(L"earth")));
-        ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
         ActiveEarthRoadMask=std::make_unique<EarthRoadMask>(std::filesystem::path(AssetPath(L"earth/montreal_roads.mask")));
+        ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
         ReceptionTreeProfile=ReceptionTrees::Med;
         DiagnosticLine("terre1 atlas=real free_roam=1 spawn=Montreal boost=1,10,100\r\n");
     }
@@ -4042,8 +4042,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         }
         building->SetPermanentTerrain(scene,sites);
         if(betaMode&&!mg2Review&&PlanetBenchmarkKm<=0.&&!PlanetBakeOnly&&ReceptionHasSurface()){
-            if(EarthFreeRoam())building->PrepareEarthMatter();
-            else building->PrepareMudExperiment();
+            if(!EarthFreeRoam())building->PrepareMudExperiment();
         }
         DiagnosticLine("terr01_source=ready legacy_forest=0 river=0\r\n");
     }

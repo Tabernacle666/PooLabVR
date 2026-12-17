@@ -86,11 +86,11 @@ inline constexpr bool ReceptionForgiving(unsigned band){
 }
 inline constexpr double ReceptionDepthM=2.;
 enum class Bed : unsigned char { Fatal, Forgiving, Dry, Sand, Gravel, Asphalt, Pool };
-enum class FieldMaterial : uint8_t { Grass, SnowGrass, Mud, Asphalt, Sand, Gravel, Dry, Marsh, Water, Moss, GrassMud };
+enum class FieldMaterial : uint8_t { Grass, SnowGrass, Mud, Asphalt, Sand, Gravel, Dry, Marsh, Water, Moss, GrassMud, GrassFatal, GrassSand };
 inline bool FieldWet(FieldMaterial m){return m==FieldMaterial::Marsh||m==FieldMaterial::Water;}
-inline bool FieldGrass(FieldMaterial m){return m==FieldMaterial::Grass||m==FieldMaterial::SnowGrass||m==FieldMaterial::Marsh||m==FieldMaterial::GrassMud;}
+inline bool FieldGrass(FieldMaterial m){return m==FieldMaterial::Grass||m==FieldMaterial::SnowGrass||m==FieldMaterial::Marsh||m==FieldMaterial::GrassMud||m==FieldMaterial::GrassFatal||m==FieldMaterial::GrassSand;}
 inline unsigned FieldKind(FieldMaterial m){
-    constexpr unsigned kinds[]{1,8,4,9,5,6,7,1,4,2,1};return kinds[unsigned(m)];
+    constexpr unsigned kinds[]{1,8,4,9,5,6,7,1,4,2,1,1,1};return kinds[unsigned(m)];
 }
 inline double FieldNoise(double x,double z,double scale,uint64_t salt){
     x/=scale;z/=scale;
@@ -210,10 +210,12 @@ class SoilPatch {
         case FieldMaterial::Dry:c.thicknessM=.15;c.history=BedHistory(Bed::Dry);break;
         case FieldMaterial::Water:c.thicknessM=.18;c.history=BedHistory(Bed::Forgiving);break;
         default:
-            c.history=BedHistory(m==FieldMaterial::Marsh||m==FieldMaterial::Moss||m==FieldMaterial::GrassMud?Bed::Forgiving:Bed::Dry);
+            const auto bed=m==FieldMaterial::GrassFatal?Bed::Fatal:m==FieldMaterial::GrassSand?Bed::Sand:
+                (m==FieldMaterial::Marsh||m==FieldMaterial::Moss||m==FieldMaterial::GrassMud?Bed::Forgiving:Bed::Dry);
+            c.history=BedHistory(bed);
             c.cover=m==FieldMaterial::Moss?SoilCover::Moss:SoilCover::Grass;
             c.coverM=RootRecipe(c.cover).depthM;c.rooted=true;
-            c.thicknessM=.15+c.coverM;
+            c.thicknessM=(m==FieldMaterial::GrassFatal||m==FieldMaterial::GrassSand||m==FieldMaterial::GrassMud?BedDepth(bed):.15)+c.coverM;
             if(m==FieldMaterial::SnowGrass){c.looseM=c.overburdenM=.25;c.looseHistory.snowFraction=1.;c.thicknessM+=.25;}
             break;
         }
