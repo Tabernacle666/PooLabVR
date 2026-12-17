@@ -63,7 +63,7 @@ public:
            !add(atmosphere.treeMax)||!add(atmosphere.firShare)||!add(atmosphere.spruceShare)||
            !add(ReceptionGrid::Spacing)||!add(ReceptionGrid::RoadHalf))return {};
         if(EarthFreeRoam()){
-            constexpr char earthRecipe[]="TERRE3-montreal-real-relief-v1";
+            constexpr char earthRecipe[]="TERRE5-slope-grass-v2";
             if(!hash.Add(earthRecipe,sizeof(earthRecipe))||!add(ActiveEarthAtlas->Fingerprint())||(ActiveEarthRoadMask&&!add(ActiveEarthRoadMask->fingerprint)))return {};
         }
         if(!ReceptionHasGrass()){constexpr char noGrass[]="no-grass";if(!hash.Add(noGrass,sizeof(noGrass)))return {};}

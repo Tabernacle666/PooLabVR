@@ -3,6 +3,8 @@
 #include "OceanGeography.h"
 #include "EarthMatter.h"
 #include "EarthSoilAdmission.h"
+#include "EarthSoilMesh.h"
+#include "EarthRoadMesh.h"
 #include "Graphics.h"
 #include "WorldRegistry.h"
 #include <future>
@@ -19,6 +21,7 @@ class SurfaceSupply {
         WorldPoint anchor{};
         std::vector<Vertex> vertices;
         float radius{};
+        bool replacement{};
     };
     struct Page {
         uint32_t mesh{};
@@ -29,6 +32,28 @@ class SurfaceSupply {
     };
     PlanetSurface surface_;
     std::optional<EarthSoilAdmission> technical_;
+    using SoilLeaves=std::vector<std::shared_ptr<const EarthSoilAdmission::Leaf>>;
+    SoilLeaves soilLeaves_;
+    std::set<GpuTileKey> soilDirty_;
+    std::map<GpuTileKey,std::vector<Page>> replacements_;
+    bool replacing_{};
+    double soilTime_{},soilSnapshotTime_{};
+    void UpdateTechnical(WorldPoint viewer,double time){
+        if(!technical_)return;
+        technical_->Update(viewer);
+        technical_->Tick(soilTime_>0.?std::clamp(time-soilTime_,0.,.1):0.);
+        soilTime_=time;
+        if(time-soilSnapshotTime_<.25)return;
+        soilSnapshotTime_=time;
+        auto next=technical_->Snapshot(viewer,16.);
+        if(next==soilLeaves_)return;
+        const auto dirty=[&](const auto& list,const auto& other){
+            for(const auto& l:list)if(std::find(other.begin(),other.end(),l)==other.end())
+                for(auto k:surface_.Request(l->Mid(),4.))soilDirty_.insert(k);
+        };
+        dirty(soilLeaves_,next);dirty(next,soilLeaves_);
+        soilLeaves_=std::move(next);
+    }
     std::vector<BuildingFootprint> localMatter_;
     std::optional<uint32_t> inFlight_;
     // One shared-buffer submission in flight; group independent ranges under
@@ -124,8 +149,14 @@ class SurfaceSupply {
         if(n.x*up.x+n.y*up.y+n.z*up.z<0.)n=n*(-1.);
         return n*(1./len);
     }
-    static Batch Build(const PlanetSurface& surface,GpuTileKey key,const std::vector<BuildingFootprint>& matter){
-        Batch batch;batch.key=key;
+    static Batch Build(const PlanetSurface& surface,GpuTileKey key,const std::vector<BuildingFootprint>& matter,
+                       const SoilLeaves& leaves={},bool replacement=false){
+        std::vector<EarthSoilCut> cuts;
+        for(const auto& l:leaves){
+            const auto keys=surface.Request(l->Mid(),4.);
+            if(std::find(keys.begin(),keys.end(),key)!=keys.end())cuts.emplace_back(l);
+        }
+        Batch batch;batch.key=key;batch.replacement=replacement;
         const auto half=PlanetSurface::Page*.5;
         batch.anchor=surface.Lower(key)+WorldPoint{half,half,half};
         const auto vertex=[&](WorldPoint p,float biome,WorldPoint reliefNormal){
@@ -135,13 +166,34 @@ class SurfaceSupply {
             batch.vertices.push_back(Vertex{{v.x,v.y,v.z},{float(n.x),float(n.y),float(n.z)},
                 {float((p.x-(EarthFreeRoam()?surface.body.center.x:0.))/2.1),float((p.z-(EarthFreeRoam()?surface.body.center.z:0.))/2.1)},{OceanGeography::Coast(p-surface.body.center),biome}});
         };
+        const auto emit=[&](WorldPoint x,WorldPoint y,WorldPoint z){
+            const float biome=EarthFreeRoam()?EarthTerrainClass((x+y+z)*(1./3.)-surface.body.center):1.f;
+            const auto n=EarthFreeRoam()?ReliefNormal(surface,x,y,z):WorldPoint{};
+            vertex(x,biome,n);vertex(y,biome,n);vertex(z,biome,n);
+        };
+        const auto outside=[&](auto&& self,size_t i,WorldPoint a,WorldPoint b,WorldPoint c)->void{
+            if(i==cuts.size()){emit(a,b,c);return;}
+            cuts[i].Outside(a,b,c,[&](WorldPoint x,WorldPoint y,WorldPoint z){self(self,i+1,x,y,z);});
+        };
         surface.Generate(key,[&](WorldPoint a,WorldPoint b,WorldPoint c){
-            EmitOutsideSites(surface,matter,0,surface.Warp(a),surface.Warp(b),surface.Warp(c),[&](WorldPoint x,WorldPoint y,WorldPoint z){
-                const float biome=EarthFreeRoam()?EarthTerrainClass((x+y+z)*(1./3.)-surface.body.center):1.f;
-                const auto n=EarthFreeRoam()?ReliefNormal(surface,x,y,z):WorldPoint{};
-                vertex(x,biome,n);vertex(y,biome,n);vertex(z,biome,n);
+            a=surface.Warp(a);b=surface.Warp(b);c=surface.Warp(c);
+            EmitOutsideSites(surface,matter,0,a,b,c,
+                [&](WorldPoint x,WorldPoint y,WorldPoint z){outside(outside,0,x,y,z);});
+            if(EarthFreeRoam())MontrealRoadTriangles(surface.body,a,b,c,[&](WorldPoint x,WorldPoint y,WorldPoint z,float material){
+                const auto n=ReliefNormal(surface,x,y,z);vertex(x,material,n);vertex(y,material,n);vertex(z,material,n);
             });
         });
+        // Fine material is the current physical column, not the climate
+        // colour or the virgin recipe. All 800 triangles per 2m leaf are real.
+        for(const auto& cut:cuts){
+            if(GpuTileKey::At(cut.leaf->Mid()-surface.Origin(),PlanetSurface::Page)!=key)continue;
+            cut.Detail([&](WorldPoint a,WorldPoint b,WorldPoint c,unsigned kind){
+                constexpr float classes[]{21,18,18,19,21,20,19,21,22,23};
+                const auto n=ReliefNormal(surface,a,b,c);
+                const float biome=classes[std::min(kind,9u)];
+                vertex(a,biome,n);vertex(b,biome,n);vertex(c,biome,n);
+            });
+        }
         return batch;
     }
     struct Extension {
@@ -188,7 +240,7 @@ class SurfaceSupply {
     }
     bool UploadPart(Graphics& graphics,Batch& batch){
         const size_t count=std::min(batch.vertices.size(),size_t(capacity_)*3u);
-        auto& page=pages_[batch.key];
+        auto& page=(batch.replacement?replacements_:pages_)[batch.key];
         if(count){
             auto mesh=Upload(graphics,std::span<const Vertex>(batch.vertices).last(count));
             if(!mesh)return false;
@@ -203,6 +255,29 @@ class SurfaceSupply {
             Publish(world,part);
             latency_=std::chrono::duration<double>(Clock::now()-part.requested).count();
         }
+    }
+    void FinishReplacement(Graphics& graphics,WorldRegistry& world){
+        if(!replacing_||pending_.valid()||!ready_.empty())return;
+        for(const auto& [key,parts]:replacements_)for(const auto& part:parts)
+            if(!graphics.RuntimeMeshReady(part.mesh))return;
+        std::vector<WorldObject> added;
+        std::vector<uint64_t> removed;
+        std::vector<uint32_t> obsolete;
+        for(auto& [key,parts]:replacements_){
+            if(auto old=pages_.find(key);old!=pages_.end()){
+                for(const auto& p:old->second){if(p.route)removed.push_back(p.route);obsolete.push_back(p.mesh);}
+                for(const auto& p:parts){WorldObject o{};o.origin=p.anchor;o.previous=o.current;
+                    o.mesh=p.mesh;o.material=material_;o.tileLayer=TerrainTileLayer;o.boundRadius=p.radius;added.push_back(o);}
+            }else for(const auto& p:parts)obsolete.push_back(p.mesh);
+        }
+        const auto ids=world.ApplyBatch({},removed,added,{},{},true);
+        size_t i=0;
+        for(auto& [key,parts]:replacements_)if(pages_.contains(key)){
+            for(auto& p:parts)p.route=ids.at(i++);
+            pages_[key]=std::move(parts);
+        }
+        for(auto mesh:obsolete)graphics.ReleaseRuntimeMesh(mesh);
+        replacements_.clear();replacing_=false;
     }
     void Extend(Graphics& graphics,WorldRegistry& world,WorldPoint eye,double projection){
         using namespace std::chrono;
@@ -256,8 +331,9 @@ public:
         material_=uint32_t(it-scene.materialNames.begin());
         capacity_=scene.runtimeMeshPages.front().triangleCapacity;
         triangleBudget_=capacity_;
-        if(EarthFreeRoam())technical_.emplace(*ActiveEarthAtlas,surface_);
+        if(EarthFreeRoam()){technical_.emplace(*ActiveEarthAtlas,surface_);ActivePlanetSoil=&*technical_;}
     }
+    ~SurfaceSupply(){if(technical_&&ActivePlanetSoil==&*technical_)ActivePlanetSoil=nullptr;}
     // Bootstrap only the page containing the initial eye's surface point,
     // using the very same resident page and retirement path as later movement.
     // The rest of the requested stock is supplied by Advance as usual.
@@ -278,7 +354,7 @@ public:
     }
     void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection,double displaySeconds){
         using namespace std::chrono;
-        if(technical_)technical_->Update(viewer);
+        UpdateTechnical(viewer,time);
         const auto now=Clock::now();
         const double interval=lastAdvance_==Clock::time_point{}?displaySeconds:duration<double>(now-lastAdvance_).count();
         lastAdvance_=now;
@@ -318,10 +394,11 @@ public:
         // Retired ranges are collected before opening the shared command list.
         // Publish completed work before recording new writes.
         PublishReady(graphics,world);
+        FinishReplacement(graphics,world);
         batchOpen_=true;batchRecording_=false;
         while(!ready_.empty()){
             auto& batch=ready_.back();
-            if(!demand_.contains(batch.key)){ready_.pop_back();continue;}
+            if(!batch.replacement&&!demand_.contains(batch.key)){ready_.pop_back();continue;}
             if(!UploadPart(graphics,batch))break; // still in use by a previous submission
             if(batch.vertices.empty())ready_.pop_back();
         }
@@ -332,14 +409,28 @@ public:
             ++reportBatches_;reportMeshes_+=batchMeshes_;reportTriangles_+=batchTriangles_;
             reportPeakMeshes_=std::max(reportPeakMeshes_,batchMeshes_);
         }
-        if(pending_.valid()||!ready_.empty())return;
+        if(pending_.valid()||!ready_.empty()||replacing_)return;
+        std::vector<GpuTileKey> dirty;
+        for(auto it=soilDirty_.begin();it!=soilDirty_.end();){
+            if(pages_.contains(*it)&&demand_.contains(*it))dirty.push_back(*it);
+            it=soilDirty_.erase(it);
+        }
+        if(!dirty.empty()){
+            replacing_=true;started_=Clock::now();
+            pending_=std::async(std::launch::async,[surface=surface_,matter=localMatter_,keys=std::move(dirty),leaves=soilLeaves_]{
+                std::vector<Batch> result;
+                for(auto key:keys)result.push_back(Build(surface,key,matter,leaves,true));
+                return result;
+            });
+            return;
+        }
         std::vector<GpuTileKey> missing;
         for(auto key:demand_)if(!pages_.contains(key))missing.push_back(key);
         if(missing.empty())return;
         started_=Clock::now();
-        pending_=std::async(std::launch::async,[surface=surface_,matter=localMatter_,keys=std::move(missing),viewer]{
+        pending_=std::async(std::launch::async,[surface=surface_,matter=localMatter_,keys=std::move(missing),viewer,leaves=soilLeaves_]{
             std::vector<Batch> result;
-            for(const auto key:keys)result.push_back(Build(surface,key,matter));
+            for(const auto key:keys)result.push_back(Build(surface,key,matter,leaves));
             std::sort(result.begin(),result.end(),[&](const Batch& a,const Batch& b){
                 return PlanetSurface::Distance2(a.anchor-viewer)>PlanetSurface::Distance2(b.anchor-viewer);
             });

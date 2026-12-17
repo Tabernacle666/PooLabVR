@@ -1,4 +1,5 @@
 #pragma once
+#include "EarthSoilAdmission.h"
 #include "BuildingSession.h"
 #include "PermanentTerrain.h"
 #include "PlanetReception.h"
@@ -602,6 +603,7 @@ public:
     // contacts, along the planet's radial gravity ray. The rest of the
     // planet still uses the native analytic/triangulated surface.
     std::optional<WorldPoint> LocalMatterFloor(WorldPoint p)const{
+        if(ActivePlanetSoil)if(auto floor=ActivePlanetSoil->Floor(p))return floor;
         if(!MudExperiment())return {};
         const auto& body=Territory().Body();
         const auto u=body.Up(p);

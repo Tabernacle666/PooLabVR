@@ -99,3 +99,26 @@ the admitted chart. Matter transfer between charts also remains separate:
 ownership currently stops transport at the boundary rather than duplicating
 cells. Keep the CAPACITES laboratory path untouched. Do not treat admission
 as proof of physical gameplay or VR cadence on the planet.
+
+### TERRE 5 — Montreal physical publication
+Montreal's road vectors use the same OSM extract, quantized at 25 cm and
+simplified at 65 cm. Build using tools/build_montreal_road_vectors.py.
+245580 segments (including the surrounding extract) are indexed by 100 m
+buckets; projected road ribbons are clipped to the native triangles, with
+metric widths and yellow or white markings. Road eligibility uses the same
+vector widths. The raster remains only a compatibility fallback.
+
+Grass roots use the native triangle's height and, for grass only, its normal;
+trees remain radial. FourTrax uses the original CAPACITES drive with the
+regional tangent chart and actual relief; pedestrian contact and the
+snow/mud projectors query the same SoilPatch. Admission remains global,
+while interactive vehicle/projector deployment is scoped to Montreal.
+Changed 2 m leaves use the actual 10 cm column surface and cover. A native
+page is cut against the leaf/ownership planes and its replacement is published
+in a registry batch only when the runtime meshes are ready. Near-field
+detail residency is 16 m and snapshots are coalesced at 250 ms; edited
+columns persist in session memory outside this view. No terrain rectangle
+is flattened. Adjacent chart material transfer, airborne clod rendering,
+individual grass-root deformation and efficient settled block consolidation
+are not yet connected to this producer. Windows/OpenXR performance is not
+established by the portable smoke checks.

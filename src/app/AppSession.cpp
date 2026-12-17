@@ -2460,7 +2460,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::optional<SurfaceSupply> surfaceSupply;
     std::optional<BetaMugGun> mugGun;
     auto* soilProjector=betaMode&&building&&!automated&&!mg2Review&&!planetBenchmark?building->MudExperiment():nullptr;
-    if(soilProjector)orbit.EnableSoilProjector();
+    const bool planetaryProjector=betaMode&&EarthFreeRoam()&&!automated&&!mg2Review&&!planetBenchmark;
+    if(soilProjector||planetaryProjector)orbit.EnableSoilProjector();
     std::optional<BetaResidentLamp> streetLamp;
     std::optional<ReceptionContent> receptionContent;
     if(betaMode&&!mg2Review&&!PlanetBenchmarkEmpty){
@@ -2471,7 +2472,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 receptionContent->Advance(world,{spawn.x,spawn.y,spawn.z});
                 contributions=receptionContent->Bind(contributions);
             }
-            if(ReceptionHasSurface())ReserveRuntimeMeshPages(scene,building->MudExperiment()?NativeMudTerrain::GeometryPages:0u);
+            if(ReceptionHasSurface())ReserveRuntimeMeshPages(scene,building->MudExperiment()?NativeMudTerrain::GeometryPages:0u,EarthFreeRoam()?64u:0u);
             scene.residentLampCuts=!EarthFreeRoam()&&ReceptionHasLamps();
         }else{
         streetLamp.emplace(scene,world,*building,
@@ -3211,7 +3212,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const auto reversals=shuttle.ConsumeRotorReversals();
         if(officePc||groundVehicle||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
         TrackRightTool(frame,actions,!mg2Review&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
-        if(soilProjector){
+        if(soilProjector||planetaryProjector){
             const bool equipped=frame.rightTool==RightHandTool::Scoria;
             if(equipped)frame.soilProjectorMode=orbit.SoilProjectorSnow()?SoilProjectorMode::Snow:SoilProjectorMode::Mud;
             auto& shot=frame.shotHands[1u];
@@ -3227,8 +3228,16 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(held&&ready&&!switching&&matterTriggerArmed){
                 const double now=frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time;
                 if(now>=nextMatterShot){
-                    if(auto* target=building->MudAt(frame.toolExit->p);target&&target->ProjectMatter(*frame.toolExit,frame.soilProjectorMode==SoilProjectorMode::Snow))
-                        hap(HA::Projectile,1u,.4f);
+                    bool supplied=false;
+                    const bool snow=frame.soilProjectorMode==SoilProjectorMode::Snow;
+                    if(planetaryProjector&&ActivePlanetSoil){
+                        const auto p=frame.toolExit->p;
+                        const auto origin=WorldPoint{p.x,p.y,p.z}+frame.input.headResidual;
+                        const auto dir=Unit(TransformDirection({0,0,1.f},Matrix(*frame.toolExit)));
+                        if(ActiveEarthAtlas->MontrealIsland(origin-building->Territory().Body().center))
+                            supplied=ActivePlanetSoil->Project(origin,{dir.x,dir.y,dir.z},snow);
+                    }else if(auto* target=building->MudAt(frame.toolExit->p))supplied=target->ProjectMatter(*frame.toolExit,snow);
+                    if(supplied)hap(HA::Projectile,1u,.4f);
                     nextMatterShot=now+.20;
                 }
             }
@@ -4158,7 +4167,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                     if(campusScene->materialNames[i]=="Island soil"){
                         auto& material=campusScene->materials[i];
                         material.unlit=EarthFreeRoam()?19u:18u;
-                        if(EarthFreeRoam()){
+                        if(EarthFreeRoam()&&!ActiveEarthRoadMask->HasVectors()){
                             const auto& road=*ActiveEarthRoadMask;
                             TextureData map{};map.width=road.width;map.height=road.height;map.format=DXGI_FORMAT_R8_UNORM;
                             std::vector<uint8_t> pixels(size_t(map.width)*map.height);

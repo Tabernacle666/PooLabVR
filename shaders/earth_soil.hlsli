@@ -2,7 +2,7 @@
 #define OASIS_EARTH_SOIL_HLSLI
 // Shared macro colour for native planetary terrain; applies both camera and ray hits.
 float3 EarthSoilColor(float3 base,float biome){
-        const uint b=(uint)clamp(round(biome)-1.f,0.f,21.f);
+        const uint b=(uint)clamp(round(biome)-1.f,0.f,24.f);
         float3 c=float3(.33f,.39f,.20f);
         if(b==1u)c=float3(.055f,.24f,.075f);
         else if(b==2u||b==3u)c=float3(.18f,.34f,.10f);
@@ -16,6 +16,9 @@ float3 EarthSoilColor(float3 base,float biome){
         else if(b==18u)c=float3(.34f,.32f,.28f);
         else if(b==20u)c=float3(.26f,.16f,.09f);
         else if(b==21u)c=float3(.84f,.88f,.93f);
+        else if(b==22u)c=float3(.10f,.105f,.11f);
+        else if(b==23u)c=float3(.94f,.66f,.045f);
+        else if(b==24u)c=float3(.92f,.92f,.90f);
         else if(b==15u)c=float3(.84f,.88f,.93f);
         else if(b==0u||b==16u)c=float3(.015f,.04f,.06f);
         const float detail=clamp(dot(base,float3(.299f,.587f,.114f))*2.f,.65f,1.35f);

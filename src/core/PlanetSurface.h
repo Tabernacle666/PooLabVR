@@ -64,7 +64,7 @@ struct PlanetSurface {
         return result;
     }
     using CoastField=float(*)(WorldPoint);
-    std::optional<WorldPoint> RadialContact(WorldPoint p,CoastField coast=nullptr,float* shore=nullptr)const{
+    std::optional<WorldPoint> RadialContact(WorldPoint p,CoastField coast=nullptr,float* shore=nullptr,WorldPoint* normal=nullptr)const{
         const auto u=body.Up(p),q=body.center+u*Planet::Radius;
         const auto key=GpuTileKey::At(q-Origin(),Step);
         const auto dot=[](WorldPoint a,WorldPoint b){return a.x*b.x+a.y*b.y+a.z*b.z;};
@@ -81,6 +81,7 @@ struct PlanetSurface {
             const double s=dot(v,h)/det,t=dot(u,w)/det;
             if(s< -1e-9||t< -1e-9||s+t>1.+1e-9)return;
             result=q+u*(dot(f,w)/det);
+            if(normal){auto n=cross(e,f);if(dot(n,u)<0.)n=n*(-1.);*normal=n*(1./n.Length());}
             // Interpolate the exact three UV1 samples used by the fine mesh.
             if(coast&&shore)*shore=float((1.-s-t)*coast(a-body.center)+
                 s*coast(b-body.center)+t*coast(c-body.center));
@@ -93,6 +94,18 @@ struct PlanetSurface {
             if(result)return result;
         }
         return {};
+    }
+    // Small physical chart: enumerate the same native triangles once,
+    // rather than re-running the planetary intersection for every wheel sample.
+    template<class Emit> void LocalTriangles(WorldPoint point,double reach,Emit emit)const{
+        const auto q=body.Surface(point);
+        const auto key=GpuTileKey::At(q-Origin(),Step);
+        const int n=int(std::ceil(reach/Step))+1;
+        auto warped=[&](WorldPoint a,WorldPoint b,WorldPoint c){emit(Warp(a),Warp(b),Warp(c));};
+        for(int x=-n;x<=n;++x)for(int y=-n;y<=n;++y)for(int z=-n;z<=n;++z){
+            const auto lo=Origin()+WorldPoint{double(key.x+x)*Step,double(key.y+y)*Step,double(key.z+z)*Step};
+            if(Intersects(lo,Step))Polygon(lo,warped);
+        }
     }
     // Vertical query used by the existing campus and vehicle contact API.
     // Select the branch closest to the query instead of folding antipodes.

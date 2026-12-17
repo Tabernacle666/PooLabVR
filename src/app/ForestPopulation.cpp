@@ -223,6 +223,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 if(EarthFreeRoam()){
                     const auto relative=PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
                     if(!ActiveEarthAtlas->At(relative).Grass())continue;
+                    if(ActiveEarthRoadMask&&ActiveEarthAtlas->MontrealIsland(relative)&&ActiveEarthRoadMask->At(relative.x,relative.z))continue;
                 }else if(FirstPlanetReception){
                     const auto world=stock.body.center+PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
                     if(ReceptionGrid::RoadDistance(world,stock.body)<ReceptionGrid::RoadHalf+5.)continue;
@@ -247,11 +248,15 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             auto offset=PlantStock::Global({plant.x,plant.y,plant.z},face);
             // Keep creation cells, ordinals and habitat unchanged. Seat roots
             // and grass on the same native triangles as physical contact.
-            if(FirstPlanetReception)
-                if(const auto contact=surface.RadialContact(page.origin+offset))
+            auto up=body.Up(page.origin+offset);
+            if(FirstPlanetReception){
+                WorldPoint normal=up;
+                if(const auto contact=surface.RadialContact(page.origin+offset,nullptr,nullptr,&normal)){
                     offset=*contact-page.origin;
+                    up=EarthFreeRoam()&&plant.species==ContinentalTreeModels+6u?normal:body.Up(*contact);
+                }
+            }
             plant.x=float(offset.x);plant.y=float(offset.y);plant.z=float(offset.z);
-            const auto up=body.Up(page.origin+offset);
             plant.pitch=float(std::asin(std::clamp(up.z,-1.,1.)));
             plant.roll=float(std::atan2(-up.x,up.y));
         }

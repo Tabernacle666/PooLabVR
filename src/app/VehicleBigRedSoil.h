@@ -42,10 +42,11 @@ class AtcSoilDrive {
     double originX_, originZ_,datum_;
     Matter::SoilMobility* mobility_{};
     const void* groundContext_{};
+    bool reliefBackground_{};
     double(*groundHeight_)(const void*,double,double,double){};
     static double Background(const void* context,Matter::Tangent2 p){
         const auto& d=*static_cast<const AtcSoilDrive*>(context);
-        if(d.patch_.FlatReceptionBase(d.patch_.Key(p)))return 0.;
+        if(!d.reliefBackground_&&d.patch_.FlatReceptionBase(d.patch_.Key(p)))return 0.;
         return d.groundHeight_?d.groundHeight_(d.groundContext_,d.originX_+p.x,d.originZ_+p.y,d.datum_)-d.datum_:0.;
     }
     std::array<Matter::SoilWheelState,4> wheel_{};
@@ -124,16 +125,16 @@ public:
     void BindMobility(Matter::SoilMobility& m){
         if(mobility_==&m)return;
         mobility_=&m;for(auto& id:treadId_)id=m.RegisterWheel();
-        if(groundHeight_&&!patch_.LocalReception())m.SetBackground(this,&Background);
+        if(groundHeight_&&(reliefBackground_||!patch_.LocalReception()))m.SetBackground(this,&Background);
     }
     Matter::MudVec MudWorldOrigin()const{return {originX_,datum_,originZ_};}
     void SetMudImpactQuery(const void* context,Matter::MudImpactQuery query){
         if(mobility_)mobility_->SetImpactQuery(context,query);
     }
-    void SetGroundQuery(const void* context,double(*height)(const void*,double,double,double)){
-        groundContext_=context;groundHeight_=height;
-        if(mobility_)mobility_->SetBackground(height&&!patch_.LocalReception()?this:nullptr,
-            height&&!patch_.LocalReception()?&Background:nullptr);
+    void SetGroundQuery(const void* context,double(*height)(const void*,double,double,double),bool relief=false){
+        groundContext_=context;groundHeight_=height;reliefBackground_=relief;
+        if(mobility_)mobility_->SetBackground(height&&(reliefBackground_||!patch_.LocalReception())?this:nullptr,
+            height&&(reliefBackground_||!patch_.LocalReception())?&Background:nullptr);
     }
     void AdvanceTread(const AtcSoilMotion& m,double steer,double frontDelta,double rearDelta){
         if(!mobility_)return;
