@@ -33,8 +33,8 @@ public:
     }
     static Material Recipe(EarthSample geo){
         if(geo.Water())return Material::Water;
-        if(geo.Ice())return Material::SnowGrass;
-        if(geo.Desert())return Material::Sand;
+        if(geo.Ice())return Material::PlanetSnow;
+        if(geo.Desert())return Material::PlanetSand;
         if(geo.biome==9||geo.biome==14)return Material::Marsh;
         if(geo.biome==6||geo.biome==11)return Material::Moss;
         if(geo.biome==10||geo.biome==12)return Material::Dry;

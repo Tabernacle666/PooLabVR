@@ -251,7 +251,7 @@ class FourTraxSession final {
         Apply(hands,frontRadians,dt,before,rearRadians);
         if(mudCollision_)mudCollision_->Update(poses_,false,dt);
         const bool mounted=demo_||rider_.Occupied();
-        const auto posture=camera_.Body(!demo_&&mounted&&active?frame.Vector(actions.move):XMFLOAT2{},
+        const auto posture=camera_.Body(!demo_&&mounted&&active&&!EarthFreeRoam()?frame.Vector(actions.move):XMFLOAT2{},
                                         .780f,dt,recenter||!mounted);
         auto transform=mounted?seat*posture*Chassis():camera_.Beside(Contact().height);
         if(road_){
@@ -361,6 +361,14 @@ public:
         const auto origin=road_->surface.body.center+p.radial;
         const auto up=road_->surface.body.Up(origin);
         if(!(std::abs(PlanetRoad::Dot3(p.right,up))<1.e-6))return false;
+        if(planetSoil_){planetSoil_->drive.ClearContacts();planetSoil_.reset();vehicle_.soilDrive=nullptr;}
+        if(vehicle_.soilDrive)vehicle_.soilDrive->ClearContacts();
+        vehicle_.soilDriving=false;vehicle_.speed=vehicle_.lateralSpeed=vehicle_.yawRate=0.;
+        vehicle_.rearOmega=vehicle_.frontOmega=0.;
+        vehicle_.gear=AtcGear::Neutral;command_={};command_.gear=vehicle_.gear;
+        vehicle_.frontWheelDelta=vehicle_.rearWheelDelta=0.;
+        vehicle_.shiftClutch=1.;vehicle_.neutralTakeUp=false;
+        accumulated_=0.;previousTime_=0;frontSpin_=rearSpin_=0.;bladeUp_=true;vehicle_.bladeAngle=13.f;
         // Start transport in the saved frame, including at the antipode.
         road_->up=up;
         road_->right=p.right;

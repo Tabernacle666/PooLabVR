@@ -29,6 +29,10 @@ struct EarthGeo {
         const auto e=East()*relative.x+Up()*relative.y+North()*relative.z;
         return {std::atan2(e.z,std::hypot(e.x,e.y))/Rad,std::atan2(e.y,e.x)/Rad};
     }
+    static WorldPoint LongitudeEast(double lon){
+        const auto l=lon*Rad;const WorldPoint e{-std::sin(l),std::cos(l),0.};
+        return {Dot(e,East()),Dot(e,Up()),Dot(e,North())};
+    }
     static WorldPoint Direction(double lat,double lon){
         const auto p=lat*Rad,l=lon*Rad;const WorldPoint e{std::cos(p)*std::cos(l),std::cos(p)*std::sin(l),std::sin(p)};
         return {Dot(e,East()),Dot(e,Up()),Dot(e,North())};

@@ -3234,8 +3234,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                         const auto p=frame.toolExit->p;
                         const auto origin=WorldPoint{p.x,p.y,p.z}+frame.input.headResidual;
                         const auto dir=Unit(TransformDirection({0,0,1.f},Matrix(*frame.toolExit)));
-                        if(ActiveEarthAtlas->MontrealIsland(origin-building->Territory().Body().center))
-                            supplied=ActivePlanetSoil->Project(origin,{dir.x,dir.y,dir.z},snow);
+                        supplied=ActivePlanetSoil->Project(origin,{dir.x,dir.y,dir.z},snow);
                     }else if(auto* target=building->MudAt(frame.toolExit->p))supplied=target->ProjectMatter(*frame.toolExit,snow);
                     if(supplied)hap(HA::Projectile,1u,.4f);
                     nextMatterShot=now+.20;
@@ -3481,31 +3480,43 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             bigRedViewFallbackHeld=down;
         }
         const auto observationFocus=groundVehicle&&vehicles&&!automated&&!exitInitiated
-            ?vehicles->BigRedObservationFocus():std::optional<XMFLOAT3>{};
+            ?vehicles->BigRedObservationFocus():std::optional<WorldPoint>{};
         if(observationFocus&&frame.input.focused&&frame.headValid&&!frame.headLockedDiagnostic&&!captureView){
             if(viewPresses&1u)bigRedThirdPerson=!bigRedThirdPerson;
             if(bigRedThirdPerson){
                 const auto held=[](int key){return (GetAsyncKeyState(key)&0x8000)!=0;};
                 const float step=1.35f*float(std::clamp(double(frame.displayPeriod)*1.e-9,0.,.05));
+                const auto stick=EarthFreeRoam()?frame.input.Vector(actions.move):XMFLOAT2{};
+                const auto axis=[](float v){return std::abs(v)>.2f?v:0.f;};
                 bigRedOrbitYaw=std::remainder(bigRedOrbitYaw+
-                    step*float(int(held(VK_RIGHT))-int(held(VK_LEFT))),6.283185307f);
+                    step*(float(int(held(VK_RIGHT))-int(held(VK_LEFT)))+axis(stick.x)),6.283185307f);
                 bigRedOrbitPitch=std::clamp(bigRedOrbitPitch+
-                    step*float(int(held(VK_UP))-int(held(VK_DOWN))),.05f,1.35f);
-                const auto target=*observationFocus;
+                    step*(float(int(held(VK_UP))-int(held(VK_DOWN)))+axis(stick.y)),.05f,1.35f);
+                const auto up=EarthFreeRoam()?building->Territory().Body().Up(*observationFocus):WorldPoint{0,1,0};
+                const auto cross=[](WorldPoint a,WorldPoint b){return WorldPoint{a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};};
+                auto right=EarthFreeRoam()?EarthGeo::LongitudeEast(EarthGeo::Geographic(up).lon):WorldPoint{1,0,0};
+                right=right*(1./right.Length());
+                const auto forward=cross(right,up);
                 constexpr float distance=4.5f;
                 const float horizontal=distance*std::cos(bigRedOrbitPitch);
-                const XMFLOAT3 eye{target.x+horizontal*std::sin(bigRedOrbitYaw),
-                    target.y+distance*std::sin(bigRedOrbitPitch),
-                    target.z-horizontal*std::cos(bigRedOrbitYaw)};
-                const auto view=XMMatrixLookAtLH(XMLoadFloat3(&eye),XMLoadFloat3(&target),
-                                                XMVectorSet(0.f,1.f,0.f,0.f));
-                // Follow the vehicle, while both eyes keep their late-located
-                // native HMD pose. The driver/hand tracking rig stays unchanged.
+                const auto offset=right*(horizontal*std::sin(bigRedOrbitYaw))+up*(distance*std::sin(bigRedOrbitPitch))-forward*(horizontal*std::cos(bigRedOrbitYaw));
+                const auto eye=*observationFocus-up*.65+offset;
+                const auto view=XMMatrixLookAtLH(XMVectorZero(),
+                    XMVectorSet(float(-offset.x),float(-offset.y),float(-offset.z),1.f),
+                    XMVectorSet(float(up.x),float(up.y),float(up.z),0.f));
                 if(!observationHeadAnchor)observationHeadAnchor=frame.stableHead;
-                const auto tracking=XMMatrixInverse(nullptr,Matrix(*observationHeadAnchor))*XMMatrixInverse(nullptr,view);
+                auto tracking=XMMatrixInverse(nullptr,Matrix(*observationHeadAnchor))*XMMatrixInverse(nullptr,view);
+                const auto relative=tracking.r[3];
+                const auto exact=eye+WorldPoint{XMVectorGetX(relative),XMVectorGetY(relative),XMVectorGetZ(relative)};
+                const XMFLOAT3 rounded{float(exact.x),float(exact.y),float(exact.z)};
+                tracking.r[3]=XMVectorSet(rounded.x,rounded.y,rounded.z,1.f);
+                frame.input.trackingResidual=exact-WorldPoint{rounded.x,rounded.y,rounded.z};
                 frame.observationTracking.emplace();
                 XMStoreFloat4x4(&*frame.observationTracking,tracking);
                 frame.input.head=FromMatrix(Matrix(frame.stableHead)*tracking);
+                const auto localHead=TransformDirection(frame.stableHead.p,tracking);
+                const auto worldHead=exact+WorldPoint{localHead.x,localHead.y,localHead.z};
+                frame.input.headResidual=worldHead-WorldPoint{frame.input.head.p.x,frame.input.head.p.y,frame.input.head.p.z};
             }else observationHeadAnchor.reset();
         }else observationHeadAnchor.reset();
         timing.prepared=frame.render&&graphics.Prepare(frame.input);

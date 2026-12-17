@@ -28,12 +28,13 @@ struct PlanetSurface {
         const auto relative=p-body.center;
         const auto sample=ActiveEarthAtlas->At(relative);
         double height=ActiveEarthAtlas->TerrainHeight(relative,sample.height);
-        if(sample.Desert()){
+        if(sample.Desert()||sample.Ice()){
             // Macro dunes are actual support geometry; all radial contact
             // queries use this same recipe. Fine deformation is a separate layer.
             const auto n=body.Up(p)*Planet::Radius;
             const double phase=n.x*.007+n.y*.011+n.z*.009+2.*std::sin(n.x*.001+n.z*.0017);
-            height+=4.*std::sin(phase)+2.*std::sin(phase*2.+.7);
+            const double amplitude=sample.Desert()?4.:1.5;
+            height+=amplitude*(std::sin(phase)+.5*std::sin(phase*2.+.7));
         }
         return p+body.Up(p)*height;
     }

@@ -258,6 +258,7 @@ class BetaVehicleManager {
     std::vector<SceneNode> poses_;
     std::vector<float> weights_;
     Slot* rider_{};
+    unsigned earthResetCycle_{};
     RenderContributions base_{};
     XMFLOAT4X4 boardFrom_{};
     WorldPoint boardOrigin_{};
@@ -327,9 +328,23 @@ public:
     void ReleaseForRespawn(){if(rider_){rider_->LeaveSeat();rider_->Publish(poses_);rider_=nullptr;}releaseBeforeBoard_=true;}
     bool Mounted()const{return rider_!=nullptr;}
     void ResetCurrentVehicle(){if(rider_){rider_->ResetParking();rider_->Publish(poses_);}}
-    std::optional<XMFLOAT3> BigRedObservationFocus()const{
+    void EarthResetCycle(){
+        if(!rider_)return;
+        if(!EarthFreeRoam()||rider_!=slots_.front().get()||earthResetCycle_==0){
+            ResetCurrentVehicle();
+        }else{
+            constexpr EarthGeo::Coord sites[]={{-85.,40.},{24.,15.},{45.505,-73.587}};
+            const auto site=sites[earthResetCycle_-1];
+            const VehicleLab::RoadPose p{EarthGeo::Direction(site.lat,site.lon)*Planet::Radius,
+                EarthGeo::LongitudeEast(site.lon),0.};
+            if(!rider_->RestoreParking(p))return;
+            rider_->Publish(poses_);
+        }
+        if(EarthFreeRoam()&&rider_==slots_.front().get())earthResetCycle_=(earthResetCycle_+1)%4;
+    }
+    std::optional<WorldPoint> BigRedObservationFocus()const{
         if(!rider_||!rider_->Seated())return std::nullopt;
-        auto p=rider_->SeatPosition();return XMFLOAT3{float(p.x),float(p.y)-.65f,float(p.z)};
+        return rider_->SeatPosition();
     }
     VehicleLab::BigRedTelemetry RiderState()const{return rider_?rider_->BigRedState():VehicleLab::BigRedTelemetry{};}
     bool RiderBike()const{return slots_.size()>1&&rider_==slots_[1].get();}
@@ -358,6 +373,7 @@ public:
         Slot* target=rider_?rider_:(!releaseBeforeBoard_?closest:nullptr);
         bool owns=false;
         if(target){
+            if(target==rider_&&target->Seated()&&frame.Pressed(a.recenter,0))EarthResetCycle();
             const bool was=target->Mounted(),seated=target->Seated();
             FrameInput vehicleFrame=frame;vehicleFrame.trackingResidual={};out=walking;
             target->Tick(vehicleFrame,raw,out,was?nullptr:&walking);

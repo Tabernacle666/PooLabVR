@@ -53,6 +53,7 @@ public:
             const auto cross=[](Matter::Tangent2 u,Matter::Tangent2 v,Matter::Tangent2 w){
                 return (v.x-u.x)*(w.y-u.y)-(v.y-u.y)*(w.x-u.x);
             };
+            if(std::abs(cross(a,b,c))<1.e-8)return false;
             const double x=cross(a,b,p),y=cross(b,c,p),z=cross(c,a,p);
             return (x>=-1.e-7&&y>=-1.e-7&&z>=-1.e-7)||(x<=1.e-7&&y<=1.e-7&&z<=1.e-7);
         }
@@ -106,7 +107,7 @@ public:
             });
             patch.ConfigureProceduralField([this](int64_t x,int64_t z)noexcept{
                 const auto p=Radial({(double(x)+.5)*2.,(double(z)+.5)*2.});
-                if(Locate(p)!=key||!EarthMatter::Technical(p,atlas_))return Matter::FieldMaterial::Asphalt;
+                if(!EarthMatter::Technical(p,atlas_))return Matter::FieldMaterial::Asphalt;
                 return EarthMatter::RecipeAt(p,atlas_);
             });
             surface_.LocalTriangles(anchor,Side,[&](WorldPoint a,WorldPoint b,WorldPoint c){
