@@ -175,7 +175,7 @@ void AddInteractiveGrass(Catalog& data,const SceneData& scene){
     Check(mesh.vertices.size()==Grass::TuftCount*V&&mesh.indices.size()==Grass::TuftCount*I,"interactive grass source layout");
     Check(data.grassSourceFirst!=Invalid&&data.grassSourceGroupCount,"interactive grass provenance missing");
     const uint32_t species=data.modelCount-1;
-    Check(species==14,"interactive grass species");
+    Check(species==16,"interactive grass species");
     const auto base=std::find_if(data.geometry.begin(),data.geometry.end(),[&](const Geometry& g){return g.species==species;});
     Check(base!=data.geometry.end(),"interactive grass material");
     Geometry geo=*base;geo.pad[1]=1;

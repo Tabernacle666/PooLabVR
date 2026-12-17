@@ -277,7 +277,7 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
             const auto& page=entry.second;
             blocks+=(page.plants.size()+PartitionedPopulation::BlockSize-1)/PartitionedPopulation::BlockSize;
             for(const auto& plant:page.plants){
-                if(plant.species<8u)++trees;else if(plant.species==14u)++grass;else ++other;
+                if(plant.species<10u)++trees;else if(plant.species==16u)++grass;else ++other;
             }
         }
         char line[512];
@@ -466,7 +466,7 @@ bool GpuForest::SetOrientation(uint32_t id,float yaw,float pitch,float roll){
     // model including nonuniform grass height. Only this partition grows.
     // It is safe to keep the union for the duration of the session.
     const auto& bounds=cuts_.models[instance.species].bounds;
-    const float sy=instance.species==14u?GrassHeight(instance.attribute):instance.scale;
+    const float sy=instance.species==16u?GrassHeight(instance.attribute):instance.scale;
     float radius2=0.f;
     for(unsigned d=0;d<3;++d){
         const float scale=d==1?sy:instance.scale;
@@ -485,7 +485,7 @@ bool GpuForest::SetOrientation(uint32_t id,float yaw,float pitch,float roll){
 uint32_t GpuForest::RegisterGrassStand(uint32_t id){
     if(const auto it=grassRows_.find(id);it!=grassRows_.end())return it->second;
     const auto* it=source_->Find(id);
-    if(!it||it->species!=14u)return Invalid;
+    if(!it||it->species!=16u)return Invalid;
     const auto slot=population_.SortedIndex(*it);if(slot==Invalid)return Invalid;
     const auto& model=cuts_.models[14];
     const uint32_t row=freeGrassRows_.empty()?uint32_t(grassStands_.size()):freeGrassRows_.back();
@@ -834,7 +834,7 @@ void GpuForest::CollectFeedback(FrameWork& f){
 void GpuForest::AdvancePages(Publication& pub,WorldPoint player,const ForestRayFrame& ray){
     const auto remove=[&](GpuTileKey,const PlantPage& page){
         if(!grassRows_.empty())for(const auto& plant:page.plants){
-            if(plant.species!=14u)continue;
+            if(plant.species!=16u)continue;
             const auto at=grassRows_.find(plant.id);
             if(at==grassRows_.end())continue;
             auto& stand=grassStands_[at->second];

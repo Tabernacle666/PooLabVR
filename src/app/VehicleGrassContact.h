@@ -34,7 +34,7 @@ class VehicleGrassContact {
                 for(int x=axis(x0,domain.left);x<=axis(x1,domain.left);++x){
                     const uint32_t id=Forest::ContinentalGrassId(*population_,{x,z,face});
                     const auto* stand=Forest::FindContinentalInstance(*population_,id);
-                    if(!stand||stand->species!=14u)continue;
+                    if(!stand||stand->species!=16u)continue;
                     const auto pose=population_->OrientationOf(*stand);
                     const auto root=population_->Position(*stand);
                     const auto local=[&](WorldPoint p){
