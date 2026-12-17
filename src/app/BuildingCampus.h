@@ -1,5 +1,6 @@
 #pragma once
 #include "BuildingSession.h"
+#include "UrbanPlacement.h"
 #include "PermanentTerrain.h"
 #include "PlanetReception.h"
 #include "OceanGeography.h"
@@ -25,7 +26,10 @@ class BuildingCampus {
     std::optional<XMFLOAT3> vrBodyReference_;
     std::optional<WorldPoint> outerReference_;
     SurfaceWalk surfaceWalk_{};
-    std::array<uint64_t,5> revisions_{};
+    std::vector<uint64_t> revisions_;
+    std::filesystem::path urbanSave_;
+    std::vector<UrbanPlacement> urbanPlacements_;
+    bool urbanSaveValid_{true};
     uint64_t revision_{1};
     std::vector<SceneLight> lights_;
     float beaconElapsed_{};
@@ -68,13 +72,16 @@ public:
             }
             fixedTerrainCenter_=XMFLOAT3{(lx+rx)*.5f,0,(lz+rz)*.5f};
             letters_.push_back(std::make_unique<BuildingSession>(directory/"urban-office.json",save.empty()?save:save/"urban-office-layout2.json"));
-            revisions_[0]=letters_.front()->PublicationRevision();
+            revisions_.push_back(letters_.front()->PublicationRevision());
+            if(!save.empty())urbanSave_=save/"urban-placements-v1.bin";
+            urbanSaveValid_=RestoreUrbanPlacements(urbanSave_,urbanPlacements_);
+            if(!urbanSaveValid_)DiagnosticLine("urban_placements=read_failed_original_preserved\r\n");
             return;
         }
         for(size_t i=0;i<files.size();++i){
             const auto path=save.empty()?save:save/(i==0?"building.json":std::string(files[i])+".json");
             letters_.push_back(std::make_unique<BuildingSession>(directory/(std::string(files[i])+".json"),path));
-            revisions_[i]=letters_[i]->PublicationRevision();
+            revisions_.push_back(letters_[i]->PublicationRevision());
         }
         if(disperse)Disperse(mg2Review);
     }
@@ -423,6 +430,69 @@ public:
         }
         UpdateLights();
     }
+    // Reuse the pilot's shared structural assets. Nothing is loaded or
+    // generated on disk for the 96 recipes until a building is selected.
+    void PublishUrbanPlacement(WorldRegistry& world,const UrbanPlacement& p){
+        auto d=Buildings::Urban::Define(p.recipe,p.id);
+        auto path=urbanSave_.empty()?std::filesystem::path{}:
+            urbanSave_.parent_path()/("urban-"+std::to_string(p.id)+".json");
+        auto entry=std::make_unique<BuildingSession>(d,path);
+        entry->SetPlacement(p.origin,p.yaw);entry->SetGround(ground_);
+        entry->InstallUrbanRecipe(world,Pilot());
+        revisions_.push_back(entry->PublicationRevision());
+        letters_.push_back(std::move(entry));++revision_;
+        UpdateLights();
+    }
+    void RestoreUrbanBuildings(WorldRegistry& world){
+        if(UrbanReception()&&urbanSaveValid_)for(const auto& p:urbanPlacements_)PublishUrbanPlacement(world,p);
+    }
+    bool CanPlaceUrban(const UrbanPlacement& p,XMFLOAT3 head)const{
+        if(!urbanSaveValid_||p.recipe==0||p.recipe>Buildings::Urban::Count)return false;
+        const auto& r=Buildings::Urban::Get(p.recipe);
+        const auto lot=UrbanCorners(p.origin,p.yaw,r.width,r.depth);
+        const auto& territory=Territory();
+        // The recipe contact frame is the northern tangent urban terrain,
+        // not an arbitrary planet hemisphere with false vertical walls.
+        for(auto q:lot){
+            if(!territory.Contains(q.x,q.z)||q.y<territory.Body().center.y)return false;
+            if(ReceptionGrid::RoadDistance({q.x,q.y,q.z},territory.Body())<ReceptionGrid::RoadHalf+.2)return false;
+        }
+        // A footprint may not cross a road even when all 4 corners miss it.
+        float xmin=lot[0].x,xmax=xmin,zmin=lot[0].z,zmax=zmin;
+        for(auto q:lot){xmin=std::min(xmin,q.x);xmax=std::max(xmax,q.x);zmin=std::min(zmin,q.z);zmax=std::max(zmax,q.z);}
+        const auto crosses=[](float a,float b){
+            const double spacing=ReceptionGrid::Spacing,margin=ReceptionGrid::RoadHalf+ReceptionGrid::WalkWidth;
+            return std::ceil((a-margin)/spacing)<=std::floor((b+margin)/spacing);
+        };
+        if(crosses(xmin,xmax)||crosses(zmin,zmax))return false;
+        // Never create a wall through the player; keep one metre of reach.
+        const float c=std::cos(p.yaw),s=std::sin(p.yaw);
+        const float dx=head.x-p.origin.x,dz=head.z-p.origin.z;
+        const float hx=c*dx-s*dz,hz=s*dx+c*dz;
+        if(hx>=-1.f&&hx<=r.width+1.f&&hz>=-1.f&&hz<=r.depth+1.f)return false;
+        for(size_t i=1;i<masterClearances_.size();++i){
+            const auto& site=masterClearances_[i];if(site.w<=0)continue;
+            const float x=site.x-p.origin.x,z=site.z-p.origin.z;
+            const float u=c*x-s*z,v=s*x+c*z;
+            if(std::hypot(u-std::clamp(u,0.f,r.width),v-std::clamp(v,0.f,r.depth))<site.w)return false;
+        }
+        for(const auto& letter:letters_){
+            const auto& d=letter->Definition();
+            if(UrbanLotsOverlap(lot,UrbanCorners(letter->PlacementOrigin(),letter->PlacementYaw(),d.width*d.xScale,d.depth)))return false;
+        }
+        return true;
+    }
+    bool CreateUrban(WorldRegistry& world,UrbanPlacement p,XMFLOAT3 head){
+        if(!CanPlaceUrban(p,head))return false;
+        if(!urbanPlacements_.empty()&&urbanPlacements_.back().id==UINT32_MAX)return false;
+        p.id=urbanPlacements_.empty()?0x10000u:urbanPlacements_.back().id+1u;
+        // Record placement before publication; a failed write cannot create an
+        // unsaved duplicate or overwrite a damaged catalogue.
+        auto next=urbanPlacements_;next.push_back(p);
+        if(!StoreUrbanPlacements(urbanSave_,next))return false;
+        urbanPlacements_.swap(next);PublishUrbanPlacement(world,p);
+        return true;
+    }
     void InstallGhostAssets(SceneData& scene){ghostAssets_.Install(scene);}
     bool TickGhosts(WorldRegistry& world,XMFLOAT3 head,bool enabled,bool night,const std::filesystem::path& clockPath,double pausedSeconds=0.){
         enabled=enabled&&benchCampusEnabled_&&!forestReception_&&ghostAssets_.Valid();
@@ -498,7 +568,7 @@ public:
         input.forestExterior=false;
         input.forestFogExtension={};
         input.radialAir={};
-        if(UrbanReception()&&Pilot().Locate(input.head.p).inside)return;
+        if(UrbanReception())for(const auto& letter:letters_)if(letter->Locate(input.head.p).inside)return;
         if(squareFog&&Territory().Ready()){
             const auto p=input.head.p;
             const auto head=WorldPoint{p.x,p.y,p.z}+input.headResidual;
@@ -621,9 +691,10 @@ public:
     }
     bool OnOuterSurface(WorldPoint p)const noexcept{
         const auto& territory=Territory();
-        if(UrbanReception()&&p.y>=territory.Body().center.y&&
-           Pilot().LotDistance({float(p.x),float(p.y),float(p.z)})<9.f&&
-           std::abs(p.y-Pilot().PlacementOrigin().y)<Pilot().Definition().height+6.f)return false;
+        if(UrbanReception()&&p.y>=territory.Body().center.y){
+            for(const auto& letter:letters_)if(letter->LotDistance({float(p.x),float(p.y),float(p.z)})<9.f&&
+                std::abs(p.y-letter->PlacementOrigin().y)<letter->Definition().height+6.f)return false;
+        }
         return territory.Ready()&&(receptionGround_||p.y<territory.Body().center.y||!territory.Contains(p.x,p.z));
     }
     // Intersect the same published local matter height field as vehicle

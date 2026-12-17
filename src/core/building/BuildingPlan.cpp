@@ -133,6 +133,7 @@ uint64_t Fingerprint(const Definition& d,bool legacy){
     if(!legacy)for(const auto& field:Json::array({d.xScale,d.letter,d.seed,d.mergeEvery,d.receptionEvery,d.roomWeights}))
         profile.push_back(field);
     if(d.urban)profile.push_back("urban-office-v2-music-library");
+    if(d.urbanRecipe)profile.push_back(d.urbanRecipe);
     const auto data=profile.dump();
     for(unsigned char b:data){hash^=b;hash*=1099511628211ull;}
     return hash;
@@ -189,7 +190,7 @@ Plan Generate(const Definition& d){
     Plan plan;
     for(int i=-1;i<d.floors;++i){
         Level l{i,0,false,{}};
-        l.rooms=Rooms(d,l,0);
+        if(!d.urbanRecipe)l.rooms=Rooms(d,l,0);
         plan.levels.push_back(std::move(l));
     }
     return plan;
@@ -282,7 +283,8 @@ Plan Load(const std::filesystem::path& path,const Definition& d){
             l.rooms.push_back({id,bounds,r.at("variant"),Use(use),r.at("approved")});
             slot+=width;
         }
-        if(slot!=13)throw std::runtime_error("Invalid saved floor");
+        if(!d.urbanRecipe&&slot!=13)throw std::runtime_error("Invalid saved floor");
+        if(d.urbanRecipe&&!l.rooms.empty())throw std::runtime_error("Unexpected recipe rooms");
         result.levels.push_back(std::move(l));
     }
     return result;

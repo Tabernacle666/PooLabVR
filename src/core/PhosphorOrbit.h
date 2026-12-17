@@ -33,6 +33,11 @@ inline constexpr std::array<OrbitControlZone,5> OrbitControlZones{{
 }};
 
 struct OrbitDisplay {
+    bool urbanPage{};
+    XMUINT4 urbanMeta{}; // index, count, valid target, unused
+    std::array<XMUINT4,5> urbanText{};
+    std::array<XMUINT4,288> urbanPixels{}; // 96 x 48 RGB332 thumbnail
+
     OrbitFeatureMask features{};
     uint32_t rows{},rowsHigh{},color{};
     OrbitFeature selected{},lastTouched{};

@@ -145,6 +145,15 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             const int cell=int((i.id-base)/TreeSlotsPerCell);
             return !owns(page.x+cell%PageWidth,page.z+cell/PageWidth);
         });
+        if(UrbanReception()&&face==0){
+            const auto& body=stock.body;
+            const double x=ReceptionGrid::Anchor(body.center.x),z=ReceptionGrid::Anchor(body.center.z);
+            std::erase_if(plants,[&](const Instance& i){
+                const double px=anchor.x+i.x,pz=anchor.z+i.z;
+                const float extent=radius.at(i.species)*i.scale;
+                return std::hypot(px-std::clamp(px,x+225.,x+385.),pz-std::clamp(pz,z+20.,z+385.))<extent;
+            });
+        }
         if(understory&&!FirstPlanetReception){
             for(unsigned family=0;family<2u;++family)
                 for(int z=page.z;z<page.z+page.depth;++z)for(int x=page.x;x<page.x+page.width;++x){

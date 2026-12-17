@@ -1,4 +1,5 @@
 #include "BuildingPlan.h"
+#include "UrbanRecipes.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -249,6 +250,7 @@ bool BathroomFitsGlyph(const Definition& d,int level,unsigned wing){
 }
 
 Sector BuildSector(const Definition& d,const Plan& plan,int l){
+    if(d.urbanRecipe)return Urban::BuildRecipeSector(d,l);
     Sector sector{};
     sector.level=l;
     if(d.urban&&l<0)return sector;

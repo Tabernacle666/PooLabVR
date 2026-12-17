@@ -99,6 +99,12 @@ class OrbitTool {
     std::optional<float> pendingDlss_;
     uint32_t factoryAntialiasing_{};
     RightHandTool rightTool_{RightHandTool::Basalt};
+    bool urbanEnabled_{},urbanNeutral_{};
+    uint32_t urbanRecipe_{1};
+    int urbanDirection_{};
+    double urbanRepeat_{},urbanHeldSince_{};
+    void RefreshUrban();
+
     enum class Direction : uint8_t { None, Up, Down, Left, Right };
     bool awaitNeutral_{},gestureArmed_{};
     Direction heldDirection_{Direction::None};
@@ -154,6 +160,8 @@ public:
     void Suspend(){Drop();display_.hover=OrbitControl::None;display_.pointer.reset();}
     bool Apply(Graphics&,AtmosphereSettings&);
     void RecordFrame(Graphics&,const XRFrame&,float renderCpuMs,uint64_t residentCount);
+    void EnableUrbanTool(bool enable);
+    uint32_t UrbanRecipe()const{return urbanRecipe_;}
     RightHandTool EquippedTool()const{return rightTool_;}
     const OrbitDisplay& Display()const{return display_;}
 };

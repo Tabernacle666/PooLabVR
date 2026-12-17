@@ -765,6 +765,8 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     };
     struct VrViewModelDraws {
         D3D12_GPU_VIRTUAL_ADDRESS left{},right{},orbit{},spectatorOrbit{};
+        std::array<D3D12_GPU_VIRTUAL_ADDRESS,4> urbanFootprint{};
+        bool urbanFootprintValid{};
         RightHandTool rightTool{RightHandTool::Empty};
         explicit operator bool()const{return left||right||orbit;}
     };
@@ -774,7 +776,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         DescriptorHandle vertexSrv,indexSrv,plateSrv,plateUav;
         ComPtr<ID3D12PipelineState> opaquePSO,glassPSO,platePSO;
         uint32_t opaqueIndexCount{},glassIndexCount{};
-        ViewModelRange leftGlove,rightGlove,basalt,scoria;
+        ViewModelRange leftGlove,rightGlove,basalt,scoria,urban,urbanEdge,urbanEdgeDenied;
     } phosphorOrbit;
     struct SpectatorGpu {
         ComPtr<IDXGISwapChain3> swapchain;

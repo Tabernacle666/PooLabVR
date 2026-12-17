@@ -29,6 +29,7 @@
 #include "OfficePcRuntime.h"
 #include "BetaResidentLamp.h"
 #include "BetaMugGun.h"
+#include "UrbanBuildingTool.h"
 #include "WorldRegistry.h"
 #include "DesktopInput.h"
 #include "DesktopOutput.h"
@@ -2346,6 +2347,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         // Static building envelopes; future city producers can supply local envelopes.
         size_t weatherIndex=0;
         if(!FirstPlanetReception||UrbanReception())for(const auto& letter:building->Letters()){
+            if(weatherIndex>=atmosphere.weatherCenters.size())break;
             const auto& d=letter->Definition();
             const auto center=letter->Scene({d.width*.5f,d.height*.5f,d.depth*.5f});
             atmosphere.weatherCenters[weatherIndex]={center.x,center.y,center.z,letter->PlacementYaw()};
@@ -2360,6 +2362,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     OrbitTool orbit(mg2Review?reviewProfile:profile,logo,atmosphere.density);
     orbit.EnablePauseMenu(betaMode&&!mg2Review&&!automated&&!planetBenchmark);
     if(mg2Review)orbit.SetMg2Review();
+    orbit.EnableUrbanTool(UrbanReception()&&!mg2Review&&!automated);
     if(building&&(!(betaMode&&FirstPlanetReception)||UrbanReception()))orbit.SetBuilding(&building->Pilot());
     mappings.SetBuilding(buildingLoop?nullptr:building);
     mappings.SetBetaPosture(betaMode);
@@ -2460,6 +2463,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(vehicles&&scene.forestPopulation)vehicleGrass.emplace(scene.forestPopulation);
     std::optional<SurfaceSupply> surfaceSupply;
     std::optional<BetaMugGun> mugGun;
+    const UrbanTreeContact urbanTrees(scene);
     std::optional<BetaResidentLamp> streetLamp;
     std::optional<ReceptionContent> receptionContent;
     if(betaMode&&!mg2Review&&!PlanetBenchmarkEmpty){
@@ -3210,6 +3214,14 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(mg2Review){frame.rightTool=RightHandTool::Empty;frame.laserHeld=false;frame.laserCut=false;frame.shotHands[0].fired=frame.shotHands[1].fired=false;}
         if(liveInput&&frame.rightTool!=hapticTool){if(frame.rightTool==RightHandTool::Basalt)hap(HA::Basalt,1u);else if(frame.rightTool==RightHandTool::Scoria)hap(HA::Scoria,1u);}
         hapticTool=frame.rightTool;
+        if(frame.rightTool==RightHandTool::Urban&&building&&UrbanReception()){
+            frame.orbit.urbanPage=true;
+            // In all early-return paths the trigger still belongs to this tool.
+            const bool firing=frame.shotHands[1u].fired;
+            const bool placed=UpdateUrbanBuildingTool(frame,*building,world,orbit.UrbanRecipe(),liveInput,scene,urbanTrees);
+            if(firing&&liveInput)hap(placed?HA::ToolSet:HA::ToolDenied,1u);
+            frame.shotHands[1u].fired=false;
+        }else frame.orbit.urbanPage=false;
         if(!mugGun&&liveInput&&frame.shotHands[1u].fired)hap(HA::Projectile,1u);
         if(surfaceSupply&&!exitInitiated){
             const auto p=frame.input.head.p;
@@ -4146,6 +4158,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             if(betaMode&&!mg2Review&&(!FirstPlanetReception||UrbanReception())&&!building->MudExperiment())building->InstallGhostAssets(*campusScene);
             if(UrbanReception()){
                 InstallUrbanStudio(*campusScene,world,building->Pilot());
+                building->RestoreUrbanBuildings(world);
             }
             if(mg2Catalog&&LaunchSessionMode()==SessionMode::Chokepoint)
                 for(const auto& letter:building->Letters())letter->WriteLeanInventory(*mg2Catalog);

@@ -192,6 +192,22 @@ BuildingSession::BuildingSession(const std::filesystem::path& profile,std::files
     }
     for(auto& sector:initial)sectors_.push_back(std::make_shared<Sector>(std::move(sector)));
 }
+BuildingSession::BuildingSession(Buildings::Definition definition,std::filesystem::path save)
+    :definition_(definition),savePath_(std::move(save)),plan_(Load(savePath_,definition_)){
+    std::vector<Sector> initial;
+    BuildLevels(definition_,plan_,-1,definition_.floors,initial,sources_);
+    for(auto& sector:initial)sectors_.push_back(std::make_shared<Sector>(std::move(sector)));
+}
+void BuildingSession::InstallUrbanRecipe(WorldRegistry& world,const BuildingSession& source){
+    // A recipe is published with the exact same geometry and materials as the
+    // existing native architectural producer. No runtime mesh upload.
+    mesh_=source.mesh_;paneMesh_=source.paneMesh_;materials_=source.materials_;
+    paneMaterials_=source.paneMaterials_;fixtureMaterials_=source.fixtureMaterials_;
+    interiorCeramicFloorMaterial_=source.interiorCeramicFloorMaterial_;
+    std::vector<const Sector*> initial;
+    for(const auto& sector:sectors_)initial.push_back(sector.get());
+    Publish(world,initial);
+}
 XMFLOAT3 BuildingSession::CanonicalScene(Point p)const{
     const auto o=definition_.origin;
     return Add({o.x,o.y,o.z},Scale({p.x*definition_.xScale,p.y,p.z},OasisSceneUnitsPerMeter));
@@ -659,6 +675,7 @@ void BuildingSession::WriteFreeplayInventory()const{
 
 void BuildingSession::PrepareRooms(WorldRegistry& world,XMFLOAT3 from,XMFLOAT3 to,
                                    std::optional<XMFLOAT3> forward,float farMeters){
+    if(definition_.urbanRecipe)return;
     const auto a=Local(from),b=Local(to);
     std::array<int,2> destinations{};
     for(size_t i=0;i<lifts_.size();++i)
@@ -1033,6 +1050,7 @@ BuildingSession::SectorHeroRecipe BuildingSession::BuildHeroRecipe(const Buildin
 }
 
 void BuildingSession::TickGhosts(WorldRegistry& world,const GhostAssets& assets,XMFLOAT3 head,double now,double age,bool night,bool enabled){
+    if(definition_.urbanRecipe)return;
     if(!enabled||!assets.Valid()){ghosts_.Disable(world);return;}
     if(ghostGeometryRevision_!=geometryRevision_){
         std::vector<GhostDesk> desks;std::vector<GhostMeeting> meetings;
@@ -1811,6 +1829,7 @@ void BuildingSession::FixRoom(Target target){
     DiagnosticLine(message);
 }
 void BuildingSession::Request(Command command){
+    if(definition_.urbanRecipe){status_="RECETTE URBAINE";return;}
     if(Busy()){status_="TRAVAIL EN COURS";return;}
     if(unsaved_){
         status_="SAUVEGARDE";
@@ -2002,6 +2021,7 @@ void BuildingSession::AdvanceLifts(WorldRegistry& world,float dt){
     if(dirty)PublishMoving(world);
 }
 void BuildingSession::RequestLift(XMFLOAT3 head,int direction){
+    if(definition_.urbanRecipe)return;
     auto p=Local(head);p.y-=EyeHeight;
     const int level=std::clamp(int(std::floor((p.y+.17f)*definition_.floors/definition_.height)),-1,definition_.floors-1);
     for(unsigned i=0;i<lifts_.size();++i){
@@ -2101,7 +2121,7 @@ XMFLOAT3 BuildingSession::Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapse
     }
     if(!gravity){fallSpeed_=0;grounded_=false;riding_=-1;return proposed;}
     Point p{a.x,a.y-EyeHeight,a.z};
-    if(riding_>=0)p.y=lifts_[size_t(riding_)].height;
+    if(!definition_.urbanRecipe&&riding_>=0)p.y=lifts_[size_t(riding_)].height;
     const float dt=float(std::clamp(elapsed,0.,.08));
     const auto down=ground_?UnplaceDirection(ground_->Down(previous)):XMFLOAT3{0,-1,0};
     const float fall=std::min(12.f,fallSpeed_+9.81f*dt)*dt;
@@ -2129,7 +2149,7 @@ XMFLOAT3 BuildingSession::Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapse
     if(grounded_){p.y=floor;fallSpeed_=0;}
     else p.y+=down.y*fall;
     riding_=-1;
-    for(unsigned i=0;i<lifts_.size();++i)
+    if(!definition_.urbanRecipe)for(unsigned i=0;i<lifts_.size();++i)
         if(In(p.x,p.z,Shafts[i])&&std::abs(p.y-lifts_[i].height)<.025f)riding_=int(i);
     if(p.y<-19.f&&(!ground_||!ground_->Height(Scene(p)))){
         const auto fallen=Scene(p);
@@ -2144,6 +2164,7 @@ Buildings::Target BuildingSession::Locate(XMFLOAT3 head){
     if(!In(p.x,p.z,{0,0,definition_.width,definition_.depth})||
        p.y<definition_.Elevation(definition_.urban?0:-1)||p.y>=definition_.height+.1f)return {};
     int floor=std::clamp(int(std::floor(p.y*definition_.floors/definition_.height)),-1,definition_.floors-1);
+    if(definition_.urbanRecipe)return {floor,0,true};
     const auto bands=GlyphBands(definition_,floor);
     if(std::none_of(bands.begin(),bands.end(),[&](Rect band){return In(p.x,p.z,band);}))return {};
     if(In(p.x,p.z,StairOpening)||In(p.x,p.z,StairAt(EastStairOffset))){
@@ -2372,6 +2393,7 @@ bool BuildingSession::ProjectileAggregate(std::span<const GpuResidentTileObject>
 }
 
 Pose BuildingSession::Spawn()const{
-    return SolarLookAt(Scene({7.75f,EyeHeight,-3.1f}),Scene({7.75f,EyeHeight,3.8f}));
+    const float x=definition_.urbanRecipe?definition_.width*.5f:7.75f;
+    return SolarLookAt(Scene({x,EyeHeight,-3.1f}),Scene({x,EyeHeight,3.8f}));
 }
 }

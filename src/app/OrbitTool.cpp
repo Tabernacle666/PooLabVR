@@ -1,3 +1,5 @@
+#include "building/UrbanThumbnail.h"
+#include <cstring>
 #include "OrbitTool.h"
 #include "BuildingSession.h"
 #include "Graphics.h"
@@ -678,6 +680,24 @@ void OrbitTool::ReadGesture(XMFLOAT2 stick,double time){
     if(control==OrbitControl::Color)colorReturn_=time+ColorReturnTime;
 }
 
+void OrbitTool::EnableUrbanTool(bool enable){
+    urbanEnabled_=enable;
+    if(enable){rightTool_=RightHandTool::Urban;urbanNeutral_=false;RefreshUrban();}
+}
+void OrbitTool::RefreshUrban(){
+    using namespace Buildings::Urban;
+    const auto& r=Get(urbanRecipe_);
+    const auto thumb=MakeThumbnail(urbanRecipe_);
+    static_assert(sizeof(thumb)==sizeof(display_.urbanPixels));
+    std::memcpy(display_.urbanPixels.data(),thumb.data(),sizeof(thumb));
+    display_.urbanMeta={urbanRecipe_,uint32_t(Count),0,0};
+    char size[32],area[32],height[32];
+    std::snprintf(size,sizeof(size),"%.0f X %.0f M",r.width,r.depth);
+    std::snprintf(height,sizeof(height),"H %.1f M",r.floorHeight*r.floors);
+    std::snprintf(area,sizeof(area),"%.0f M2",r.width*r.depth);
+    display_.urbanText={PackOrbitText(r.name),PackOrbitText(r.category),PackOrbitText(size),
+        PackOrbitText(height),PackOrbitText(area)};
+}
 bool OrbitTool::ReadInput(const FrameInput& input){
     steps_=0;
     display_.colorTravel=.13f*std::clamp(float((colorReturn_-input.time)/ColorReturnTime),0.f,1.f);
@@ -710,9 +730,34 @@ bool OrbitTool::ReadInput(const FrameInput& input){
        !(click&&display_.locked!=OrbitControl::None)){
         HapticEvent(HapticAction::ToolCycle);
         rightTool_=rightTool_==RightHandTool::Basalt?RightHandTool::Scoria:
-            rightTool_==RightHandTool::Scoria?RightHandTool::Empty:RightHandTool::Basalt;
+            rightTool_==RightHandTool::Scoria?(urbanEnabled_?RightHandTool::Urban:RightHandTool::Empty):
+            rightTool_==RightHandTool::Urban?RightHandTool::Empty:RightHandTool::Basalt;
+        urbanNeutral_=false;urbanDirection_=0;
         Drop();display_.hover=OrbitControl::None;display_.pointer.reset();
     }
+    if(urbanEnabled_&&rightTool_==RightHandTool::Urban&&!organicInside_){
+        display_.urbanPage=true;
+        if(!input.focused||!turn.active[Right]){urbanDirection_=0;urbanNeutral_=false;return true;}
+        if(neutral){urbanDirection_=0;urbanNeutral_=true;return true;}
+        // Direct detents; dead zone + neutral latch prevent a drifting stick
+        // from selecting a different recipe on equip. Vertical jumps one category.
+        const int direction=std::abs(stick.x)>=std::abs(stick.y)?
+            (stick.x>.62f?1:stick.x<-.62f?-1:0):(stick.y>.68f?16:stick.y<-.68f?-16:0);
+        if(urbanNeutral_&&direction!=0){
+            const bool fresh=direction!=urbanDirection_;
+            if(fresh||input.time>=urbanRepeat_){
+                if(fresh)urbanHeldSince_=input.time;
+                urbanDirection_=direction;
+                const double hold=input.time-urbanHeldSince_;
+                const int count=int(Buildings::Urban::Count);
+                urbanRecipe_=uint32_t((int(urbanRecipe_)-1+direction+count)%count+1);
+                RefreshUrban();HapticEvent(HapticAction::ToolAdjust);
+                urbanRepeat_=input.time+(fresh?.45:hold>1.4?.10:.22);
+            }
+        }
+        return true;
+    }
+    display_.urbanPage=false;
     if(display_.locked!=OrbitControl::None){
         // Stick click never navigates ORBIT, but is still consumed here
         // so it cannot leak into noclip or weapon equip.

@@ -40,6 +40,8 @@ struct XRFrame {
     std::array<RelativePoint,HandCount> gloveLow{};
     RightHandTool rightTool{RightHandTool::Empty};
     std::optional<Pose> toolExit;
+    std::optional<std::array<XMFLOAT3,4>> urbanFootprint;
+    bool urbanFootprintValid{};
     bool headLockedDiagnostic{};
     Pose stableHead{}; // physical head, in the same immersion-mapped space as gameplay
     std::optional<XMFLOAT4X4> observationTracking;
