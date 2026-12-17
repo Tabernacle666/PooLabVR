@@ -45,6 +45,8 @@ class NativeMudTerrain {
     uint32_t forgivingClodMaterial_{Invalid};
     uint32_t mudMaterial_{Invalid},stripMaterial_{Invalid},firmMaterial_{Invalid},clodMesh_{Invalid};
     std::vector<SoilSprayBlock> sprayBlocks_;
+    struct MatterPulse {Pose aim;bool snow;};
+    std::optional<MatterPulse> matterPulse_;
     std::array<uint32_t,2> organicClodMaterials_{Invalid,Invalid};
     // Frame-local instance stream. A flying clod is not a territorial tile.
     std::vector<RenderObject> clodVisuals_;
@@ -159,13 +161,17 @@ class NativeMudTerrain {
                 const uint32_t kind=p.history.sandFraction>=.5?1u:p.history.snowFraction>=.5?2u:p.history.dryEarthFraction>=.5?3u:0u;
                 const float nominal=kind==1u?.0025f:kind==2u?.003f:kind==3u?.0035f:.004f;
                 const double grainVolume=4.*std::numbers::pi*nominal*nominal*nominal/3.;
-                // Sample density follows emitted volume, not FPS or a live
-                // particle quota. A gravel stone is still one real object.
-                const double samples=std::max(1.,std::ceil(p.volumeM3/grainVolume));
+                // Wheel spray retains its original density by emitted volume;
+                // a gravel stone is still one real object. Only the projector
+                // uses aggregate visual samples that stand for many grains.
+                // Actual volume is in SoilMobility/SoilPatch, not this count.
+                // Four packets per pulse -> four bounded 64-sample blocks.
+                const bool supplied=p.supplyFootprintM>0.;
+                const double samples=supplied?64.:std::max(1.,std::ceil(p.volumeM3/grainVolume));
                 if(samples>double(UINT32_MAX))Fail("Soil spray sample address space");
                 const uint32_t total=uint32_t(samples);
                 const float radius=float(p.Radius());
-                const float grain=radius/std::cbrt(float(total));
+                const float grain=supplied?std::min(.022f,radius/std::cbrt(float(total))):radius/std::cbrt(float(total));
                 const XMFLOAT3 tint=kind==1u?XMFLOAT3{.55f,.40f,.23f}:kind==2u?XMFLOAT3{.87f,.91f,.94f}:
                     kind==3u?XMFLOAT3{.27f,.17f,.085f}:p.history.forgivingMudFraction>=.5?
                         XMFLOAT3{.205f,.137f,.078f}:XMFLOAT3{.145f,.085f,.045f};
@@ -177,7 +183,7 @@ class NativeMudTerrain {
                         {float(x_+p.p.x),float(y_+p.height),float(z_+p.p.y),radius},
                         {float(p.velocity.x),float(p.vertical),float(p.velocity.y),float(p.flightAge)},
                         {tint.x,tint.y,tint.z,floor},
-                        {seed,count,kind,std::bit_cast<uint32_t>(grain)}});
+                        {seed,count,kind|(supplied?4u:0u),std::bit_cast<uint32_t>(grain)}});
                     seed+=0x9e3779b9u;remaining-=count;
                 }
                 continue;
@@ -866,6 +872,32 @@ public:
         const double dx=double(p.x)-center.x,dz=double(p.z)-center.z;
         return dx*dx+dz*dz<=double(ReceptionRadiusM)*ReceptionRadiusM;
     }
+    // Aim is already in the permanent metric world frame of the campus.
+    // The single pulse is consumed after integrating the preceding interval:
+    // a newly launched packet must not age by time before its creation.
+    bool ProjectMatter(Pose aim,bool snow){
+        if(matterPulse_||!std::isfinite(aim.p.x)||!std::isfinite(aim.p.y)||!std::isfinite(aim.p.z)||
+           !Intersects(aim.p,0.f)||!patch_.InMatterDomain(patch_.Key({double(aim.p.x)-x_,double(aim.p.z)-z_})))return false;
+        matterPulse_=MatterPulse{aim,snow};return true;
+    }
+private:
+    // Four compact bulk packets form one 32-litre pulse. Their real volume
+    // reaches the same columns queried by the FourTrax wheels and blade.
+    void EmitMatter(Pose aim,bool snow){
+        const auto position=aim.p;
+        const auto model=Matrix(aim);
+        Matter::SoilHistory history{};
+        if(snow)history.snowFraction=1.;else history.forgivingMudFraction=1.;
+        constexpr float speed=10.f;
+        constexpr double packetVolume=.008,footprint=.25;
+        for(unsigned i=0;i<4;++i){
+            const float sx=(i&1u)? .085f:-.085f,sy=(i&2u)? .055f:-.055f;
+            const auto direction=Unit(TransformDirection({sx,sy,1.f},model));
+            mobility_.Supply({double(position.x)-x_,double(position.z)-z_},double(position.y)-y_,
+                {speed*direction.x,speed*direction.z},speed*direction.y,packetVolume,history,footprint);
+        }
+    }
+public:
     void SetCohesionScale(double scale){mobility_.SetCohesionScale(scale);}
     VehicleLab::AtcSoilDrive& Drive(){return drive_;}
     void AppendClods(RenderScene& render)const{
@@ -956,6 +988,7 @@ public:
         const auto viewerPage=PageAt(viewer.x,viewer.z);
         const auto t0=GetTickCount64();
         mobility_.Step(dt);
+        if(matterPulse_){const auto pulse=*matterPulse_;matterPulse_.reset();EmitMatter(pulse.aim,pulse.snow);}
         const auto t1=GetTickCount64();
         PublishClods(graphics);
         const auto t2=GetTickCount64();
@@ -1125,4 +1158,5 @@ public:
 };
 
 } // namespace OASIS
+
 

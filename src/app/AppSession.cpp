@@ -2458,6 +2458,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(vehicles&&scene.forestPopulation)vehicleGrass.emplace(scene.forestPopulation);
     std::optional<SurfaceSupply> surfaceSupply;
     std::optional<BetaMugGun> mugGun;
+    auto* soilProjector=betaMode&&building&&!automated&&!mg2Review&&!planetBenchmark?building->MudExperiment():nullptr;
+    if(soilProjector)orbit.EnableSoilProjector();
     std::optional<BetaResidentLamp> streetLamp;
     std::optional<ReceptionContent> receptionContent;
     if(betaMode&&!mg2Review&&!PlanetBenchmarkEmpty){
@@ -2474,7 +2476,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         streetLamp.emplace(scene,world,*building,
             betaMode&&!automated&&!sunTest&&!prismTest?profileFolder/"moteur"/"lamp-deltas.bin":std::filesystem::path{});
         contributions=streetLamp->Bind(contributions);
-        mugGun.emplace(scene,world);
+        if(soilProjector)ReserveRuntimeMeshPages(scene,NativeMudTerrain::GeometryPages);
+        else mugGun.emplace(scene,world);
         }
         if(!automated&&ReceptionHasSurface()){
             std::optional<BuildingFootprint> localMatter;
@@ -2796,6 +2799,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     OrganicMembraneHands organicMembraneHands;
     uint64_t materialRevision=materialProfiles.Revision();
     double previousBuildingTime=0.,previousMatterTime=0.,worldPauseOffset=0.;
+    double nextMatterShot=0.;bool matterTriggerArmed=true;
     std::optional<FrameInput> lastWorldInput;
     auto stamp=[&]{return sphereDiagnostic||sessionTraceEnabled||reviewTraceEnabled||planetBenchmark?QpcCounter():dlssTrace.Stamp();};
     unsigned startupXrAttempts=0;
@@ -2930,6 +2934,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             frame.input.controlContext=ControlContext::PedestrianTool;
             frame.input.cameraWoodGuard=false;frame.input.crossingCount=0;
             hapticStateValid=false;
+            matterTriggerArmed=false;
             hapticRuntime.Begin(xr,frame.input,!exitInitiated);
             if(!exitInitiated&&!orbit.Apply(graphics,atmosphere))DiagnosticLine("orbit_profil=echec_ecriture\\r\\n");
             hapticToolEvents();hapticRuntime.Tick(xr);
@@ -3205,6 +3210,31 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const auto reversals=shuttle.ConsumeRotorReversals();
         if(officePc||groundVehicle||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
         TrackRightTool(frame,actions,!mg2Review&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
+        if(soilProjector){
+            const bool equipped=frame.rightTool==RightHandTool::Scoria;
+            if(equipped)frame.soilProjectorMode=orbit.SoilProjectorSnow()?SoilProjectorMode::Snow:SoilProjectorMode::Mud;
+            auto& shot=frame.shotHands[1u];
+            const bool held=frame.input.Down(actions.secondary,1u);
+            const bool switching=frame.input.Pressed(actions.equipRightTool,1u);
+            const bool ready=equipped&&liveInput&&!aboard&&!groundVehicle&&!climbing&&!officePc&&
+                (!book||!book->Held())&&frame.toolExit&&shot.aim.tracked&&
+                (frame.input.insideSphere==0u||frame.input.insideSphere==Invalid);
+            // A held trigger repeats in world time. No catch-up volley when
+            // focus returns, while switching, or when boarding the FourTrax.
+            if(!held){matterTriggerArmed=true;nextMatterShot=0.;}
+            else if(!ready||switching)matterTriggerArmed=false;
+            if(held&&ready&&!switching&&matterTriggerArmed){
+                const double now=frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time;
+                if(now>=nextMatterShot){
+                    if(soilProjector->ProjectMatter(*frame.toolExit,frame.soilProjectorMode==SoilProjectorMode::Snow))
+                        hap(HA::Projectile,1u,.4f);
+                    nextMatterShot=now+.20;
+                }
+            }
+            // Never send this source through the spectacle projectile/crater
+            // machinery. The destination is the real SoilPatch exclusively.
+            if(equipped)shot.fired=false;
+        }
         if(mg2Review){frame.rightTool=RightHandTool::Empty;frame.laserHeld=false;frame.laserCut=false;frame.shotHands[0].fired=frame.shotHands[1].fired=false;}
         if(liveInput&&frame.rightTool!=hapticTool){if(frame.rightTool==RightHandTool::Basalt)hap(HA::Basalt,1u);else if(frame.rightTool==RightHandTool::Scoria)hap(HA::Scoria,1u);}
         hapticTool=frame.rightTool;

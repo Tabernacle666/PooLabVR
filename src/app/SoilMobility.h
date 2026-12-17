@@ -16,6 +16,9 @@ struct MudParcel {
     int pocket{};
     bool leftGround{};
     double flightAge{};
+    // External bulk supply splats at a wider footprint than a coherent clod.
+    // Zero preserves the original wheel/tread transport path exactly.
+    double supplyFootprintM{};
     double Radius()const {return std::cbrt(3.*volumeM3/(4.*std::numbers::pi));}
 };
 
@@ -91,7 +94,7 @@ class SoilMobility {
     }
     void DepositParcel(const MudParcel& p){
         if(!InDomain(p.p))return;
-        const double r=p.Radius(),cell=patch_.CellSize(),area=cell*cell;
+        const double r=std::max(p.Radius(),p.supplyFootprintM),cell=patch_.CellSize(),area=cell*cell;
         const auto first=patch_.Key({p.p.x-r,p.p.y-r}),last=patch_.Key({p.p.x+r,p.p.y+r});
         std::vector<std::pair<SoilCellKey,double>> cells;
         double sum=0.;
@@ -117,6 +120,18 @@ public:
         double v=0.;for(const auto& p:parcels_)v+=p.volumeM3;return v;
     }
     std::uint64_t RegisterWheel(){return nextWheel_++;}
+    // Deliberate external material source. Unlike Move/CaptureTread this is
+    // new reference volume, not extraction from an existing column.
+    bool Supply(Tangent2 position,double height,Tangent2 velocity,double vertical,
+                double volumeM3,SoilHistory history,double footprintM){
+        if(!std::isfinite(position.x)||!std::isfinite(position.y)||!std::isfinite(height)||
+           !std::isfinite(velocity.x)||!std::isfinite(velocity.y)||!std::isfinite(vertical)||
+           !std::isfinite(volumeM3)||!std::isfinite(footprintM)||
+           volumeM3<=0.||footprintM<=0.||!InDomain(position))return false;
+        MudParcel parcel{nextId_++,position,velocity,height,vertical,volumeM3,history};
+        parcel.supplyFootprintM=footprintM;
+        parcels_.push_back(parcel);return true;
+    }
     // Capture only matter already mobilized by contact shear. Each pocket
     // has a geometric capacity; excess shear is transported along the soil.
     void CaptureTread(const std::vector<SoilTransfer>& moves,const TreadFrame& f){
@@ -249,6 +264,33 @@ public:
             // visual droplets are independent, and neither droplets nor
             // packets need the articulated triangle BVH of the vehicle.
             const bool fine=patch_.LocalReception();
+            if(p.supplyFootprintM>0.){
+                // A supplied packet needs a terrain hit (including existing
+                // banks), not collisions against every droplet or vehicle
+                // triangle. Bound the horizontal chord to half a soil cell;
+                // resolve the first crossing of the current height field.
+                const double radius=p.Radius();
+                const double speed=std::hypot(p.velocity.x,p.velocity.y);
+                const double maxStep=std::min(1./30.,.5*cell/std::max(.01,speed));
+                double remaining=dt-elapsed;
+                while(remaining>0.){
+                    const double h=std::min(remaining,maxStep);
+                    const auto position=[&](double t){return Tangent2{p.p.x+p.velocity.x*t,p.p.y+p.velocity.y*t};};
+                    const auto height=[&](double t){return p.height+p.vertical*t-.5*gravity_*t*t;};
+                    const auto clearance=[&](double t){return height(t)-radius-surface_.Height(position(t));};
+                    if(!InDomain(p.p))return true;
+                    if(clearance(0.)<=0.){DepositParcel(p);return true;}
+                    if(!InDomain(position(h)))return true; // existing absorbing site boundary
+                    if(clearance(h)<=0.){
+                        double lo=0.,hi=h;
+                        for(int i=0;i<10;++i){const double mid=(lo+hi)*.5;if(clearance(mid)>0.)lo=mid;else hi=mid;}
+                        p.p=position(hi);DepositParcel(p);return true;
+                    }
+                    const auto next=position(h);const double nextHeight=height(h);
+                    p.p=next;p.height=nextHeight;p.vertical-=gravity_*h;remaining-=h;
+                }
+                return false;
+            }
             if(fine){
                 const double h=dt-elapsed,r=p.Radius();
                 const double ground=surface_.Height(p.p);
@@ -449,3 +491,4 @@ public:
     }
 };
 } // namespace OASIS::Matter
+
