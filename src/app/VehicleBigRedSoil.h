@@ -174,36 +174,91 @@ public:
         return patch_.ContainsEditedOrInitial(patch_.Key({m.x-originX_+std::sin(m.yaw)*fore+std::cos(m.yaw)*side,
             m.z-originZ_+std::cos(m.yaw)*fore-std::sin(m.yaw)*side}));
     }
-    // A straight blade sweeps actual movable columns, depositing ahead of the
-    // edge. No excavation of packed gravel/bedrock and no independent overlay.
-    // Returns the resisting force for the same chassis step.
-    double PlowSweep(const AtcSoilMotion& m,double edgeFore,double edgeHeight,double width,double dt){
-        if(m.forwardMps<=.005||dt<=0.)return 0.;
-        const double cell=patch_.CellSize(),travel=m.forwardMps*dt;
+    // The rigid lip sweeps cell centres, rather than leaking a fractional
+    // parcel forward every tick. A bank is picked up again on the next row.
+    // The material above the 438 mm blade can spill over; mobility handles
+    // the sides and repose. A free winch hinge floats on unexcavatable ground.
+    double plowFloatM{};
+    double PlowSweep(const AtcSoilMotion& m,double edgeFore,double edgeHeight,double width,double dt,bool transfer=true){
+        if(width<=0.||dt<=0.)return 0.;
+        const double cell=patch_.CellSize(),travel=std::max(0.,m.forwardMps*dt);
         const double sn=std::sin(m.yaw),cs=std::cos(m.yaw);
-        const Matter::SoilSurface surface(patch_,1,this,groundHeight_?&Background:nullptr);
         const auto offset=BodyOffset(m.yaw);
-        const int count=std::max(1,int(std::ceil(width/cell)));
-        std::vector<Matter::SoilTransfer> moves;double force=0.;
+        const Matter::Tangent2 edge{m.x-originX_+offset.x+sn*edgeFore,m.z-originZ_+offset.y+cs*edgeFore};
+        const auto base=[&](Matter::Tangent2 p){return groundHeight_?Background(this,p):0.;};
+        const auto cutAt=[&](Matter::SoilCellKey k,Matter::Tangent2 p,double side,double lift){
+            const auto soil=patch_.Read(k);
+            const double movable=Matter::SoilPatch::PackedGravel(soil)?0.:Matter::SoilPatch::Movable(soil);
+            const double surface=base(p)+patch_.SurfaceDelta(k);
+            const double lip=BodyHeight()+edgeHeight+edgeFore*pitch_+side*roll_;
+            return std::pair{std::min(movable,std::clamp(surface-lip-lift,0.,.438)),surface-movable-lip};
+        };
+        const int count=std::max(1,int(std::ceil(2.*width/cell)));
+        plowFloatM=0.;
         for(int j=0;j<count;++j){
             const double side=width*((j+.5)/count-.5);
-            const Matter::Tangent2 from{m.x-originX_+offset.x+sn*(edgeFore+travel*.5)+cs*side,
-                m.z-originZ_+offset.y+cs*(edgeFore+travel*.5)-sn*side};
-            const auto key=patch_.Key(from);
-            if(!patch_.InMatterDomain(key))continue;
-            const auto soil=patch_.Read(key);
-            const double cut=std::clamp(surface.Height(from)-(BodyHeight()+edgeHeight+edgeFore*pitch_+side*roll_),0.,.438);
-            if(cut<=0.||Matter::SoilPatch::PackedGravel(soil)||Matter::SoilPatch::Movable(soil)<=0.)continue;
-            const auto mat=patch_.BearingMaterial(soil,material_);
-            const double slice=std::min(Matter::SoilPatch::Movable(soil),cut*travel*(width/count)/(cell*cell));
-            const auto dest=patch_.Key({from.x+sn*(cell+travel),from.y+cs*(cell+travel)});
-            if(key==dest||!patch_.InMatterDomain(dest))continue;
-            moves.push_back({key,dest,slice});
+            const Matter::Tangent2 p{edge.x+cs*side,edge.y-sn*side};
+            const auto k=patch_.Key(p);
+            if(patch_.InMatterDomain(k))plowFloatM=std::max(plowFloatM,cutAt(k,p,side,0.).second);
+        }
+        double force=0.;
+        for(int j=0;j<count;++j){
+            const double side=width*((j+.5)/count-.5);
+            const Matter::Tangent2 p{edge.x+cs*side,edge.y-sn*side};
+            const auto k=patch_.Key(p);
+            if(!patch_.InMatterDomain(k))continue;
+            const double cut=cutAt(k,p,side,plowFloatM).first;
+            if(cut<=0.)continue;
+            const auto mat=patch_.BearingMaterial(patch_.Read(k),material_);
             force+=(mat.residualCohesionPa+mat.bulkDensityKgM3*9.81*cut*.5)*cut*(width/count);
         }
-        // Bound first-pass plough resistance; the transfer itself remains
-        // volume-conserving through the shared layered soil transaction.
-        if(mobility_)mobility_->Push(moves);else patch_.Transfer(moves);
+        if(!transfer||travel<=0.)return std::min(force,9000.);
+        // Small swept slabs ensure that a receiving column is always beyond
+        // the current slab, even with diagonal motion or a long physics step.
+        const int steps=std::max(1,int(std::ceil(travel/(cell*.45))));
+        for(int i=0;i<steps;++i){
+            const double start=travel*i/steps,end=travel*(i+1)/steps;
+            const double extentX=std::abs(cs)*width*.5,extentZ=std::abs(sn)*width*.5;
+            const auto low=patch_.Key({edge.x+std::min(sn*start,sn*end)-extentX,edge.y+std::min(cs*start,cs*end)-extentZ});
+            const auto high=patch_.Key({edge.x+std::max(sn*start,sn*end)+extentX,edge.y+std::max(cs*start,cs*end)+extentZ});
+            std::vector<Matter::SoilTransfer> moves;
+            std::map<Matter::SoilCellKey,double> incoming;
+            for(auto z=low.y;z<=high.y;++z)for(auto x=low.x;x<=high.x;++x){
+                const Matter::SoilCellKey k{x,z};
+                if(!patch_.InMatterDomain(k))continue;
+                const Matter::Tangent2 p{(x+.5)*cell,(z+.5)*cell};
+                const double dx=p.x-edge.x,dz=p.y-edge.y,along=dx*sn+dz*cs,side=dx*cs-dz*sn;
+                if(along<start||along>=end||side<-.5*width||side>=.5*width)continue;
+                const double cut=cutAt(k,p,side,plowFloatM).first;
+                if(cut<=0.)continue;
+                // Fill a wedge in front, not an infinitely tall one-cell
+                // stack. Once a cell reaches the lip's usable height, the
+                // next row receives the overflow (up to 1.6 m ahead).
+                double remaining=cut;
+                const double lip=BodyHeight()+edgeHeight+edgeFore*pitch_+side*roll_+plowFloatM;
+                Matter::SoilCellKey last=k;
+                for(int row=1;row<=16&&remaining>1.e-9;++row){
+                    const Matter::Tangent2 target{p.x+sn*cell*row,p.y+cs*cell*row};
+                    const auto dest=patch_.Key(target);
+                    if(dest==last||!patch_.InMatterDomain(dest))continue;
+                    last=dest;
+                    const double height=base(target)+patch_.SurfaceDelta(dest);
+                    const double capacity=std::max(0.,lip+.42-height-incoming[dest]);
+                    const double amount=std::min(remaining,capacity);
+                    if(amount>0.){moves.push_back({k,dest,amount});incoming[dest]+=amount;remaining-=amount;}
+                }
+                // A full wedge can spill out past the nearer end of the
+                // blade. Do not create or discard material at field edges.
+                if(remaining>1.e-9){
+                    const double spill=std::copysign(width*.5-std::abs(side)+cell,side);
+                    const auto dest=patch_.Key({p.x+sn*cell+cs*spill,p.y+cs*cell-sn*spill});
+                    if(dest!=k&&patch_.InMatterDomain(dest))moves.push_back({k,dest,remaining});
+                }
+            }
+            if(!moves.empty()){
+                if(mobility_)mobility_->Push(moves);else patch_.Transfer(moves);
+            }
+        }
         return std::min(force,9000.);
     }
     double SuspensionTravel(unsigned i)const{
@@ -223,7 +278,7 @@ public:
         .5*setup.pitchInertia*pitchRate_*pitchRate_+.5*setup.rollInertia*rollRate_*rollRate_+setup.massKg*setup.gravity*heave_;}
     std::array<double,4> supportHeightM{},supportSlope{},supportForceN{};
     double undersideLoadN{},undersideGapM{};
-    void ClearContacts(){supported_=false;heave_=heaveRate_=pitch_=pitchRate_=roll_=rollRate_=0.;for(auto& w:wheel_)w.contacts.clear();firmElastic_={};sinkageM={};normalLoadN={};shearVolumeM3={};bearingVolumeM3={};underside_.contacts.clear();supportHeightM={};supportSlope={};supportForceN={};undersideLoadN=undersideGapM=0.;}
+    void ClearContacts(){plowFloatM=0.;supported_=false;heave_=heaveRate_=pitch_=pitchRate_=roll_=rollRate_=0.;for(auto& w:wheel_)w.contacts.clear();firmElastic_={};sinkageM={};normalLoadN={};shearVolumeM3={};bearingVolumeM3={};underside_.contacts.clear();supportHeightM={};supportSlope={};supportForceN={};undersideLoadN=undersideGapM=0.;}
 
     // Resolve tire forces from wheel/chassis relative velocities, then apply
     // equal and opposite reaction torque to the appropriate axle. Chassis
@@ -384,12 +439,21 @@ public:
                            frontBrake*1400.*Radius(0),s.frontInertia,dt);
         m.rearOmega=Brake(m.rearOmega+rearTorque*dt/s.rearInertia,
                           rearBrake*850.*s.wheelRadiusM,s.rearInertia,dt);
-        if(bladeWidth>0.){const double resistance=PlowSweep(m,bladeFore,bladeHeight,bladeWidth,dt);rolling+=resistance;}
+        plowFloatM=0.;
+        if(bladeWidth>0.){
+            rolling+=PlowSweep(m,bladeFore,bladeHeight,bladeWidth,dt,false);
+            // Sliding shoe on the firm substrate, not excavation of asphalt.
+            if(plowFloatM>0.)rolling+=80.;
+        }
         vx+=fx*dt/s.massKg;vz+=fz*dt/s.massKg;
         const double speed=std::hypot(vx,vz);
         if(speed>0.){
             const double factor=std::max(0.,1.-rolling*dt/(s.massKg*speed));
             vx*=factor;vz*=factor;
+        }
+        if(bladeWidth>0.){
+            auto swept=m;swept.forwardMps=vx*sinY+vz*cosY;
+            PlowSweep(swept,bladeFore,bladeHeight,bladeWidth,dt);
         }
         heaveRate_+=vertical*dt/s.massKg;heave_+=heaveRate_*dt;
         pitchRate_+=pitchMoment*dt/s.pitchInertia;pitch_+=pitchRate_*dt;

@@ -328,15 +328,50 @@ public:
     void ConfigureReceptionCover(bool longX,bool reverse=false){reception_=true;longX_=longX;reverse_=reverse;}
     void ConfigureExpandedReception(bool longX,bool reverse=false){expanded_=true;longX_=longX;reverse_=reverse;}
     void ConfigureForgivingField(){forgivingField_=true;}
-    void ConfigureMosaicField(){
+    void ConfigureMosaicField(bool plowReception=false,bool longX=false,bool reverse=false){
         forgivingField_=true;
         fieldWidth_=int64_t(std::ceil(width_*cellM_/FieldTileM));
         fieldHeight_=int64_t(std::ceil(height_*cellM_/FieldTileM));
         auto map=std::make_shared<std::vector<FieldMaterial>>();
         map->reserve(size_t(fieldWidth_*fieldHeight_));
-        for(int64_t z=0;z<fieldHeight_;++z)for(int64_t x=0;x<fieldWidth_;++x)
-            map->push_back(FieldRecipe((x+.5)*FieldTileM,(z+.5)*FieldTileM));
+        const double cx=width_*cellM_*.5,cz=height_*cellM_*.5,dir=reverse?-1.:1.;
+        const auto local=[&](double x,double z){
+            return longX?Tangent2{dir*(x-cx),-dir*(z-cz)}:Tangent2{dir*(z-cz),dir*(x-cx)};
+        };
+        for(int64_t z=0;z<fieldHeight_;++z)for(int64_t x=0;x<fieldWidth_;++x){
+            const double px=(x+.5)*FieldTileM,pz=(z+.5)*FieldTileM;
+            const auto q=local(px,pz);
+            const bool pad=plowReception&&q.x>=-80.&&q.x<-40.&&std::abs(q.y)<12.;
+            map->push_back(pad?FieldMaterial::Asphalt:FieldRecipe(px,pz));
+        }
         fieldMap_=std::move(map);
+        if(!plowReception)return;
+        // Real, positive-volume loose material above a rigid asphalt pad.
+        // Only this compact reception has authored columns, not the km².
+        SoilHistory snow{};snow.snowFraction=1.;
+        const auto pile=[&](double t,double side,double radius,double height,SoilHistory history){
+            const double x=cx+dir*(longX?t:side),z=cz+dir*(longX?-side:t);
+            const auto lo=Key({x-radius,z-radius}),hi=Key({x+radius,z+radius});
+            for(auto j=lo.y;j<=hi.y;++j)for(auto i=lo.x;i<=hi.x;++i){
+                const SoilCellKey k{i,j};
+                const double r=std::hypot((i+.5)*cellM_-x,(j+.5)*cellM_-z);
+                if(FieldAt(k)==FieldMaterial::Asphalt&&r<radius)Deposit(k,{height*(1.-r/radius),history});
+            }
+        };
+        // Fresh snow: a 6 x 8 m lane, with short tapered ends/edges.
+        const double x=cx+dir*(longX?-60.:0.),z=cz+dir*(longX?0.:-60.);
+        const auto lo=Key({x-5.,z-5.}),hi=Key({x+5.,z+5.});
+        for(auto j=lo.y;j<=hi.y;++j)for(auto i=lo.x;i<=hi.x;++i){
+            const SoilCellKey k{i,j};const auto q=local((i+.5)*cellM_,(j+.5)*cellM_);
+            const double depth=.20*std::clamp(std::min(4.-std::abs(q.x+60.),3.-std::abs(q.y))/.7,0.,1.);
+            if(depth>0.&&FieldAt(k)==FieldMaterial::Asphalt)Deposit(k,{depth,snow});
+        }
+        pile(-49.,-7.,2.4,.95,BedHistory(Bed::Sand));
+        pile(-49.,0.,2.8,.70,snow);
+        pile(-49.,7.,2.4,1.10,BedHistory(Bed::Dry));
+        // Authored repose shapes start at rest; subsequent contacts wake
+        // the ordinary local mobility frontier. Surface changes remain.
+        TakeMobilityChanges();
     }
     bool MosaicField()const noexcept{return bool(fieldMap_);}
     FieldMaterial FieldTile(int64_t x,int64_t z)const noexcept{
@@ -611,3 +646,4 @@ public:
 };
 
 } // namespace OASIS::Matter
+

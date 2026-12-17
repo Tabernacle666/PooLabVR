@@ -104,7 +104,12 @@ class FourTraxSession final {
         Rotate("TRX_IGNITION",{0,1,0},rider_.Seated()?.35:0.);
         // The GLB's authored unit cable is +Y. Resolve both moving anchors
         // from the actual node hierarchy, not a duplicated transform table.
-        const double angle=vehicle_.bladeAngle*FourTraxDynamics::Pi/180.;
+        double angle=vehicle_.BladeCommandRadians();
+        if(vehicle_.soilDrive&&vehicle_.soilDriving&&vehicle_.bladeAngle<12.99f){
+            const double lift=vehicle_.soilDrive->plowFloatM;
+            const double derivative=1.268*std::cos(angle)+.205*std::sin(angle);
+            angle+=std::atan2(lift,std::max(.3,derivative));
+        }
         Rotate("TRX_PLOW_LIFT",{1,0,0},angle);
         const auto fair=TransformPoint({0,0,0},RootLocal(Node("TRX_WINCH_FAIRLEAD")));
         const auto hook=TransformPoint({0,0,0},RootLocal(Node("TRX_WINCH_HOOK")));

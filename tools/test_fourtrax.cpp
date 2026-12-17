@@ -39,6 +39,39 @@ int main(){
     assert(force>0.&&patch.Edits().size()>count);
     assert(std::abs(patch.EditedVolumeDelta()-before)<1e-7);
     std::cout<<"plow "<<force<<" N; volume error "<<patch.EditedVolumeDelta()-before<<" m3\n";
+    // One square kilometre still uses sparse mutable columns, with a
+    // positive snow layer and three positive heaps on real firm asphalt.
+    SoilPatch field(.1,10000,.01,10000);field.ConfigureMosaicField(true,false,false);
+    field.LimitTransportToHalo(0);
+    auto at=[&](double x,double z){return field.Key({x,z});};
+    assert(field.FieldAt(at(500,440))==FieldMaterial::Asphalt);
+    assert(!field.SlipperyBase(at(500,440)));
+    assert(field.SurfaceDelta(at(500,440))>.19);
+    assert(field.SurfaceDelta(at(493,451))>.9);
+    assert(field.SurfaceDelta(at(500,451))>.65);
+    assert(field.SurfaceDelta(at(507,451))>1.);
+    assert(field.SurfaceKind(at(493,451))==5&&field.SurfaceKind(at(500,451))==8&&field.SurfaceKind(at(507,451))==7);
+    assert(field.Edits().size()<15000);
+    SoilMobility mobility(field,ReceptionMud);
+    AtcSoilDrive plow(field,ReceptionMud,0.,0.);plow.BindMobility(mobility);
+    AtcSoilMotion sweep{500.,435.5,0.,1.,0.,0.};
+    const double initial=field.EditedVolumeDelta();
+    const auto idle=field.Edits().size();
+    auto stopped=sweep;stopped.forwardMps=0.;
+    plow.PlowSweep(stopped,1.568,-.15,1.2192,1./120.);
+    assert(field.Edits().size()==idle&&std::abs(field.EditedVolumeDelta()-initial)<1e-9);
+    for(int i=0;i<360;++i){
+        plow.PlowSweep(sweep,1.568,-.15,1.2192,1./120.);
+        sweep.z+=1./120.;
+        mobility.Step(1./120.);
+    }
+    double ridge=0.,cleared=0.;
+    for(double z=439.8;z<441.;z+=.05)ridge=std::max(ridge,field.SurfaceDelta(at(500,z)));
+    for(double z=437.7;z<439.3;z+=.1)cleared+=field.SurfaceDelta(at(500,z));
+    std::cout<<"snow bank "<<ridge<<" m; wake sum "<<cleared<<" m; volume error "<<field.EditedVolumeDelta()-initial<<" m3\n";
+    assert(ridge>.28&&cleared<1.2);
+    assert(std::abs(field.EditedVolumeDelta()-initial)<1e-7);
+    assert(field.IsAsphalt(at(500,438.)));
     d={};d.soilDrive=&drive;d.x=40;d.z=40;drive.ClearContacts();
     for(int i=0;i<600;++i){d.Step({0,.7,0,0,AtcGear::First},0,200,0,200);assert(std::isfinite(d.speed));}
     assert(d.z>40.2);std::cout<<"4x4 advance "<<d.z-40.<<" m\n";

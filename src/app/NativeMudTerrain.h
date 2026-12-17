@@ -74,6 +74,8 @@ class NativeMudTerrain {
     std::vector<Pending> pending_;
     bool reportedPressure_{};
     std::map<Key,uint32_t> fieldBlockMeshes_;
+    struct SeedPage {uint32_t mesh;std::vector<float> heights;std::vector<uint8_t> cover;};
+    std::map<Key,SeedPage> fieldSeeds_;
     std::array<std::array<uint32_t,16>,10> fieldLeafMeshes_{};
     std::map<Key,uint64_t> fieldCoarse_;
     std::set<Key> fieldActive_;
@@ -353,8 +355,9 @@ class NativeMudTerrain {
     WorldObject FieldObject(Key page,bool block=false)const{
         WorldObject o{};o.mesh=block?fieldBlockMeshes_.at(FieldBlock(page)):
             fieldLeafMeshes_[Matter::FieldKind(patch_.FieldTile(page.x,page.y))][patch_.FieldMask(page.x,page.y)];o.material=stripMaterial_;
+        if(!block)if(auto seed=fieldSeeds_.find(page);seed!=fieldSeeds_.end())o.mesh=seed->second.mesh;
         o.current.p={x_+float(page.x*PageM),y_,z_+float(page.y*PageM)};o.previous=o.current;
-        o.boundRadius=float(PageM*(block?BlockPages:1)*std::sqrt(2.));o.tileLayer=TerrainTileLayer;
+        o.boundRadius=float(PageM*(block?BlockPages:1)*std::sqrt(2.)+(!block&&fieldSeeds_.contains(page)?1.2:0.));o.tileLayer=TerrainTileLayer;
         return o;
     }
     void InstallField(SceneData& scene,WorldRegistry& world){
@@ -377,6 +380,18 @@ class NativeMudTerrain {
             auto range=begin();quad(0,0,kind,mask,false);const auto mesh=finish(range);
             fieldLeafMeshes_[kind][mask]=mesh;initialMeshes_.insert(mesh);
         }
+        // Seeded relief is visible (and collidable) from the first frame,
+        // including before a block is split into its editable pages.
+        const auto emitSeed=[&](Key k,const SeedPage& seed,float ox,float oz){
+            float radius{};auto vertices=Geometry(k,seed.heights,seed.cover,radius);
+            for(auto v:vertices){v.position.x+=ox;v.position.z+=oz;m.indices.push_back(uint32_t(m.vertices.size()));m.vertices.push_back(v);}
+        };
+        for(auto k:surface_.AffectedPages(patch_.TakeSurfaceChanges(),2)){
+            if(!Core(k))continue;
+            SeedPage seed{0,Snapshot(k),CoverSnapshot(k)};
+            auto range=begin();emitSeed(k,seed,0.f,0.f);seed.mesh=finish(range);
+            initialMeshes_.insert(seed.mesh);fieldSeeds_.emplace(k,std::move(seed));
+        }
         AssetMaterial water{};water.colorRoughness={.045f,.13f,.17f,.085f};
         water.alphaMode=2;water.alpha=.52f;water.doubleSided=1;
         water.opticalPolicy={1.f,.02037f,.04f,1.f};water.opticalTransmission={1.333f,.8f};
@@ -386,14 +401,27 @@ class NativeMudTerrain {
         std::vector<WorldObject> objects,waters;std::vector<Key> blocks;
         std::array<unsigned,10> counts{};
         for(int z=0;z<FieldPages/BlockPages;++z)for(int x=0;x<FieldPages/BlockPages;++x){
-            const Key b{x,z};std::string pattern,wet;
+            const Key b{x,z};std::string pattern,wet;bool seeded=false;
             for(int j=0;j<BlockPages;++j)for(int i=0;i<BlockPages;++i){
                 const int px=x*BlockPages+i,pz=z*BlockPages+j;
+                seeded|=fieldSeeds_.contains({px,pz});
                 const auto recipe=patch_.FieldTile(px,pz);
                 const auto kind=Matter::FieldKind(recipe),mask=patch_.FieldMask(px,pz);
                 ++counts[unsigned(recipe)];pattern.push_back(char(kind*16+mask));
                 wet.push_back(char(Matter::FieldWet(recipe)&&mask!=0));
             }
+            if(seeded){
+                // The seed meshes are unique to this block; do not alias
+                // them with another block having the same flat recipe.
+                auto range=begin();
+                for(int j=0;j<BlockPages;++j)for(int i=0;i<BlockPages;++i){
+                    const Key k{x*BlockPages+i,z*BlockPages+j};
+                    const auto seed=fieldSeeds_.find(k);
+                    if(seed!=fieldSeeds_.end())emitSeed(k,seed->second,float(i*PageM),float(j*PageM));
+                    else {const unsigned code=static_cast<unsigned char>(pattern[size_t(j*BlockPages+i)]);quad(i,j,code/16,code%16,false);}
+                }
+                fieldBlockMeshes_.emplace(b,finish(range));
+            }else{
             auto g=groundCache.find(pattern);
             if(g==groundCache.end()){
                 auto range=begin();
@@ -404,6 +432,7 @@ class NativeMudTerrain {
                 g=groundCache.emplace(pattern,finish(range)).first;
             }
             fieldBlockMeshes_.emplace(b,g->second);
+            }
             blocks.push_back(b);objects.push_back(FieldObject({x*BlockPages,z*BlockPages},true));
             if(std::find(wet.begin(),wet.end(),char(1))!=wet.end()){
                 auto w=waterCache.find(wet);
@@ -434,7 +463,13 @@ class NativeMudTerrain {
             keys.push_back(k);objects.push_back(FieldObject(k));
         }
         const auto ids=world.ApplyBatch({},removed,objects,{},{},true);
-        for(size_t i=0;i<ids.size();++i)pages_.emplace(keys[i],Page{ids[i],objects[i],{},{},false});
+        for(size_t i=0;i<ids.size();++i){
+            Page page{ids[i],objects[i],{},{},false};
+            if(auto seed=fieldSeeds_.find(keys[i]);seed!=fieldSeeds_.end()){
+                page.published=seed->second.heights;page.cover=seed->second.cover;
+            }
+            pages_.emplace(keys[i],std::move(page));
+        }
         fieldCoarse_.erase(b);fieldActive_.insert(b);
     }
     void FieldResidency(Graphics& graphics,WorldRegistry& world,Key viewer){
@@ -469,6 +504,9 @@ class NativeMudTerrain {
                     retired.push_back(p.object.mesh);p.object=FieldObject(k);reset.push_back({p.route,p.object});
                 }
                 p.published.clear();p.cover.clear();p.resolved=false;
+                if(auto seed=fieldSeeds_.find(k);seed!=fieldSeeds_.end()){
+                    p.published=seed->second.heights;p.cover=seed->second.cover;
+                }
                 dirty_.erase(k);deferred_.erase(k);
             }
             ++it;
@@ -562,7 +600,7 @@ public:
          patch_(Cell,xPages_*Cells,field?FieldDepthM:Matter::ReceptionDepthM,zPages_*Cells),
          x_(centerX-float(xPages_*PageM*.5)),z_(centerZ-float(zPages_*PageM*.5)),y_(datum),
          drive_(patch_,Recipe,x_,z_,y_){
-            if(field_)patch_.ConfigureMosaicField();
+            if(field_)patch_.ConfigureMosaicField(true,longX,reverse);
              else patch_.ConfigureExpandedReception(longX,reverse);
             patch_.LimitTransportToHalo(0);
             drive_.BindMobility(mobility_);
@@ -583,7 +621,11 @@ public:
     float Height(XMFLOAT3 p)const noexcept{
         const auto key=PageAt(p.x,p.z);
         const auto it=pages_.find(key);
-        if(it==pages_.end()||it->second.published.empty())return y_+float(field_?patch_.FieldHeight(double(p.x)-x_,double(p.z)-z_):0.);
+        if(it==pages_.end()||it->second.published.empty()){
+            if(auto seed=fieldSeeds_.find(key);seed!=fieldSeeds_.end())
+                return y_+Sample(seed->second.heights,double(p.x)-x_-key.x*PageM,double(p.z)-z_-key.y*PageM);
+            return y_+float(field_?patch_.FieldHeight(double(p.x)-x_,double(p.z)-z_):0.);
+        }
         return y_+Sample(it->second.published,double(p.x)-x_-key.x*PageM,double(p.z)-z_-key.y*PageM);
     }
     Matter::FieldMaterial FieldAt(double x,double z)const noexcept{
@@ -810,7 +852,7 @@ public:
             if(field_)EnsureFieldBlock(world,FieldBlock(k));
             auto h=Snapshot(k);auto cover=CoverSnapshot(k);
             auto& page=pages_.at(k);
-            if(field_&&IsFlat(page.object.mesh)){
+            if(field_&&IsFlat(page.object.mesh)&&!fieldSeeds_.contains(k)){
                 const auto kind=Matter::FieldKind(patch_.FieldTile(k.x,k.y));
                 bool intact=std::all_of(cover.begin(),cover.end(),[&](uint8_t v){return v==kind;});
                 for(int z=-1;intact&&z<=Grid;++z)for(int x=-1;intact&&x<=Grid;++x)
@@ -846,3 +888,4 @@ public:
 };
 
 } // namespace OASIS
+

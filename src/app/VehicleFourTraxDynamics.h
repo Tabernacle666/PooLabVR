@@ -36,6 +36,9 @@ struct FourTraxDynamics {
     static constexpr double FrontRatio=(35./9.)/(38./10.);
     bool engineRunning{true},misfiring{};
     float bladeAngle{13.f}; // raised by default, degrees
+    // Lowering pays out the winch below wheel-rest height; the free
+    // hinge is then stopped by the solid substrate instead of the tires.
+    double BladeCommandRadians()const{return (-8.+21.*bladeAngle/13.)*Pi/180.;}
     static void LockAxles(AtcSoilMotion& m,const AtcSoilSetup& s){
         const double w=(s.rearInertia*m.rearOmega+s.frontInertia*FrontRatio*m.frontOmega)/
             (s.rearInertia+s.frontInertia*FrontRatio*FrontRatio);
@@ -161,7 +164,7 @@ struct FourTraxDynamics {
             if(soft){motion.rearOmega=driveSpeed/radius;motion.frontOmega=motion.rearOmega*FrontRatio;}else speed=driveSpeed;
         }
         if(soft){
-            const double a=bladeAngle*Pi/180.;
+            const double a=BladeCommandRadians();
             const double fore=.30+1.268*std::cos(a)+.205*std::sin(a);
             const double height=.205*(1.-std::cos(a))+1.268*std::sin(a);
             soilDrive->Resolve(motion,input.steering,input.front,input.rear,Tick,fore,height,bladeAngle<12.99f?1.2192:0.);
