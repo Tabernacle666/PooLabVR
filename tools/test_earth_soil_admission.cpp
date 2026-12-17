@@ -1,0 +1,48 @@
+#include "../src/app/EarthSoilAdmission.h"
+#include <cassert>
+#include <iostream>
+int main(int argc,char** argv){
+    using namespace OASIS;
+    using namespace OASIS::Matter;
+    assert(argc==3);
+    ActiveEarthAtlas=std::make_unique<EarthAtlas>(argv[1]);
+    ActiveEarthRoadMask=std::make_unique<EarthRoadMask>(argv[2]);
+    const auto& atlas=*ActiveEarthAtlas;
+    PlanetSurface planet{{{0.,-Planet::Radius,0.}}};
+    EarthSoilAdmission admission(atlas,planet);
+    auto point=[&](double lat,double lon){
+        auto p=planet.body.center+EarthGeo::Direction(lat,lon)*Planet::Radius;
+        auto g=planet.RadialContact(p);assert(g);return *g;
+    };
+    for(auto g:{point(24.,15.),point(-89.99,0.),point(89.99,0.),point(-85.,179.99)}){
+        auto* r=admission.Admit(g);
+        assert(r&&admission.ResidentRegions()==1);
+        auto p=r->Local(g);
+        assert(r->Owns(p));
+        assert((r->Position(p,planet.body.Altitude(g))-g).Length()<.0001);
+        const auto q=r->Position({p.x+.1,p.y},planet.body.Altitude(g));
+        assert(std::abs((q-g).Length()-.1)<.001);
+        assert(r->patch.Edits().empty());
+        assert(r->patch.Read(r->patch.Key(p)).thicknessM>0.);
+        assert(!admission.Admit(g+planet.body.Up(g)*1000.));
+        assert(admission.ResidentRegions()==0);
+    }
+    auto desert=point(24.,15.);
+    auto* r=admission.Admit(desert);assert(r);
+    auto key=r->patch.Key(r->Local(desert));
+    SoilColumn snow{};snow.thicknessM=.2;snow.history.snowFraction=1.;
+    assert(r->patch.InMatterDomain(key));
+    r->patch.Deposit(key,snow);
+    const auto before=r->patch.Edits().size();
+    // A chart's margin is not another editable copy of its neighbour.
+    const SoilCellKey margin{0,0};
+    assert(!r->patch.InMatterDomain(margin));
+    r->patch.Deposit(margin,snow);
+    assert(r->patch.Edits().size()==before);
+    const auto mass=r->patch.EditedVolumeDelta();assert(mass>0.);
+    assert(!admission.Admit(desert+planet.body.Up(desert)*1000.));
+    assert(admission.ResidentRegions()==1);
+    assert(admission.Admit(desert)==r&&r->patch.EditedVolumeDelta()==mass);
+    assert(!admission.Admit(point(0.,-140.)));
+    std::cout<<"Sahara, both poles, metric chart, virgin eviction, retained material edit, ocean rejection OK\n";
+}

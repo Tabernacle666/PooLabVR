@@ -80,3 +80,22 @@ park material zones chosen by elevation, slope and stable noise; no flattened
 laboratory fields. The 82°N sea-ice cap remains an artistic baseline.
 Planetary rendering still uses its native macro tessellation; fine physical
 admission is distinct from this geographic/material baseline.
+
+### Technical-soil admission
+EarthSoilAdmission runs near the viewer through SurfaceSupply. Cube addresses
+select stable ownership at any latitude and face; the runtime patch has its
+own orthonormal metric chart with the existing CAPACITES 10 cm cells and
+2 m recipe tiles. The chart allocation is only a paging unit, not a limit
+on the geographic technical field. A region is admitted within 15 m of
+native ground, not within 15 m of sea level. Ordinary ground, roads and
+ocean are ineligible. Virgin regions are evicted on departure; retained
+edited columns use the real sparse SoilPatch in session memory. No dense
+continental allocation or sleeping-page mobility tick is introduced.
+
+This commit supplies physical admission, ownership, background relief
+and in-session retention; it does not yet publish the local fine meshes
+into DXR or connect world-space FourTrax wheels, blade or projectors to
+the admitted chart. Matter transfer between charts also remains separate:
+ownership currently stops transport at the boundary rather than duplicating
+cells. Keep the CAPACITES laboratory path untouched. Do not treat admission
+as proof of physical gameplay or VR cadence on the planet.

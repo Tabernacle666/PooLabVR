@@ -184,6 +184,7 @@ class SoilPatch {
     // Optional reception-domain boundary. General material patches remain
     // unbounded; the current CAPACITES site is an open, absorbing boundary.
     std::int64_t transportHalo_{-1};
+    std::function<bool(SoilCellKey)> transportDomain_;
     std::map<SoilCellKey, SoilColumn> edited_;
     std::set<SoilCellKey> surfaceChanges_;
     // A physical wake event is distinct from a rendered surface revision.
@@ -471,9 +472,13 @@ public:
         return std::max(0.,.15*(2.*GravelGrainRadiusM)-lost);
     }
     void LimitTransportToHalo(std::int64_t cells){transportHalo_=std::max<std::int64_t>(0,cells);}
+    // Optional immutable geographical ownership/firm-ground boundary.
+    // The CAPACITES laboratory continues to use its rectangular halo.
+    void SetMatterDomain(std::function<bool(SoilCellKey)> domain){transportDomain_=std::move(domain);}
     bool InMatterDomain(SoilCellKey k)const noexcept{
-        return transportHalo_<0||(k.x>=-transportHalo_&&k.y>=-transportHalo_&&
+        const bool in=transportHalo_<0||(k.x>=-transportHalo_&&k.y>=-transportHalo_&&
             k.x<width_+transportHalo_&&k.y<height_+transportHalo_);
+        return in&&(!transportDomain_||transportDomain_(k));
     }
     SoilCover VisibleCover(SoilCellKey k)const{
         const auto c=Read(k);return RootSupports(c)?c.cover:SoilCover::Bare;

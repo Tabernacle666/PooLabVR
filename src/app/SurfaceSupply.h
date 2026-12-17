@@ -2,6 +2,7 @@
 #include "PlanetSurface.h"
 #include "OceanGeography.h"
 #include "EarthMatter.h"
+#include "EarthSoilAdmission.h"
 #include "Graphics.h"
 #include "WorldRegistry.h"
 #include <future>
@@ -27,6 +28,7 @@ class SurfaceSupply {
         float radius=float(std::sqrt(3.)*PlanetSurface::Page*.5);
     };
     PlanetSurface surface_;
+    std::optional<EarthSoilAdmission> technical_;
     std::vector<BuildingFootprint> localMatter_;
     std::optional<uint32_t> inFlight_;
     // One shared-buffer submission in flight; group independent ranges under
@@ -254,6 +256,7 @@ public:
         material_=uint32_t(it-scene.materialNames.begin());
         capacity_=scene.runtimeMeshPages.front().triangleCapacity;
         triangleBudget_=capacity_;
+        if(EarthFreeRoam())technical_.emplace(*ActiveEarthAtlas,surface_);
     }
     // Bootstrap only the page containing the initial eye's surface point,
     // using the very same resident page and retirement path as later movement.
@@ -275,6 +278,7 @@ public:
     }
     void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection,double displaySeconds){
         using namespace std::chrono;
+        if(technical_)technical_->Update(viewer);
         const auto now=Clock::now();
         const double interval=lastAdvance_==Clock::time_point{}?displaySeconds:duration<double>(now-lastAdvance_).count();
         lastAdvance_=now;
