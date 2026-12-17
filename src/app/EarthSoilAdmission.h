@@ -236,7 +236,7 @@ public:
     }
     std::optional<WorldPoint> Floor(WorldPoint world)const{
         const auto rel=world-surface_.body.center;
-        if(!atlas_.MontrealIsland(rel)||!EarthMatter::Technical(rel,atlas_))return {};
+        if(!EarthMatter::Technical(rel,atlas_))return {};
         const auto it=regions_.find(Locate(rel));if(it==regions_.end())return {};
         const auto& r=*it->second;const auto p=r.Local(world);
         if(!r.Owns(p))return {};
