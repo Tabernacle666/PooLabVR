@@ -533,7 +533,7 @@ CanopyAssembly MakeBroadleaf(CanopyLibrary& library,unsigned seed,const GrowthFo
                 const auto dir=Radial(angle);
                 float cost=0.f;
                 for(const auto& p:tree.assembly.placements){
-                    if(p.kind!=CanopyPartKind::Leaves)continue;
+                    if(library.parts.at(p.part).kind!=CanopyPartKind::Leaves)continue;
                     const float x=(p.root.x+p.tip.x)*.5f-base.position.x;
                     const float z=(p.root.z+p.tip.z)*.5f-base.position.z;
                     const float radial=std::hypot(x,z);
