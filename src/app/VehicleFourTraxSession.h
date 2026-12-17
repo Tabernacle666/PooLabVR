@@ -25,7 +25,7 @@ class FourTraxSession final {
         if(!road_||!ActivePlanetSoil)return;
         if(planetSoil_&&planetSoil_->Owns(planetSoil_->Local(road_->origin)))return;
         const auto rel=road_->origin-road_->surface.body.center;
-        const bool technical=ActiveEarthAtlas->MontrealIsland(rel)&&EarthMatter::Technical(rel,*ActiveEarthAtlas);
+        const bool technical=EarthMatter::Technical(rel,*ActiveEarthAtlas);
         const auto p=technical?road_->surface.RadialContact(road_->origin).value_or(road_->Position()):road_->Position();
         auto next=technical?ActivePlanetSoil->Acquire(p):nullptr;
         if(next==planetSoil_)return;
@@ -241,7 +241,7 @@ class FourTraxSession final {
             const float target=bladeUp_?13.f:0.f;
             const float delta=float(FourTraxDynamics::Tick*13./1.12668);
             vehicle_.bladeAngle+=std::clamp(target-vehicle_.bladeAngle,-delta,delta);
-            vehicle_.Step(command_,terrain_.x-edge,terrain_.x+edge,terrain_.y-edge,terrain_.y+edge,road_?road_->waterDepth:0.);
+            vehicle_.Step(command_,terrain_.x-edge,terrain_.x+edge,terrain_.y-edge,terrain_.y+edge,road_?road_->waterDepth:0.,road_?road_->support.pitch:0.);
             if(planetSoil_)ExitChart();
             else if(road_)road_->Move(vehicle_.x-previousX,vehicle_.z-previousZ);
             frontRadians+=vehicle_.frontWheelDelta;
