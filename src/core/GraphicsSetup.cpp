@@ -1283,14 +1283,14 @@ std::optional<uint32_t> Graphics::Impl::CreateRuntimeMesh(std::span<const Vertex
     // Runtime meshes are sequential triangle soup. Their connectivity is
     // independent of position, normal, UV and material. A retired slot
     // with the same vertex count already contains the exact topology.
-    // Staging exists only after this slot has entered the upload path;
-    // do not mistake the initial reserved placeholder for that topology.
+    // A previously published range has nonzero counts even after its
+    // producer-only staging has been trimmed; the initial slot is empty.
     MeshRange r=reserved;
     r.vertexCount=r.indexCount=uint32_t(input.size());
     const uint32_t triangleCount=r.vertexCount/3u;
     r.meshletCount=(triangleCount+20u)/21u;
     if(r.meshletCount>(page.triangleCapacity+20u)/21u)return {};
-    const bool reuseTopology=upload.staging&&reserved.vertexCount==r.vertexCount&&
+    const bool reuseTopology=reserved.vertexCount!=0&&reserved.vertexCount==r.vertexCount&&
         reserved.indexCount==r.indexCount&&reserved.meshletCount==r.meshletCount;
     // Compute the same bounds as FinishRange, without copying vertices
     // or walking the general indexed-mesh connectivity builder.
@@ -1472,5 +1472,26 @@ void Graphics::EndRuntimeMeshBatch(){impl_->EndRuntimeMeshBatch();}
 std::optional<uint32_t> Graphics::CreateRuntimeMesh(std::span<const Vertex> v){return impl_->CreateRuntimeMesh(v);}
 bool Graphics::RuntimeMeshReady(uint32_t mesh){return impl_->RuntimeMeshReady(mesh);}
 void Graphics::ReleaseRuntimeMesh(uint32_t mesh){impl_->ReleaseRuntimeMesh(mesh);}
+bool Graphics::TrimRuntimeMeshWork(){
+    if(impl_->runtimeMeshBatchOpen)return false;
+    if(impl_->runtimeMeshUploads.empty())return true;
+    impl_->CollectRuntimeMeshes();
+    const auto done=impl_->RuntimeMeshProducer().fence->GetCompletedValue();
+    if(done==UINT64_MAX)return false;
+    bool complete=true;size_t trimmed=0;uint64_t bytes=0;
+    for(auto& upload:impl_->runtimeMeshUploads){
+        // Neither staging nor scratch participates in rendering a live
+        // immutable page. Only the producer fence protects these buffers.
+        if(upload.fence==UINT64_MAX||upload.fence>done){complete=false;continue;}
+        if(upload.retiring)complete=false; // collect the route after readers retire
+        if(upload.staging){bytes+=upload.staging->GetDesc().Width;upload.staging.Reset();++trimmed;}
+        if(upload.scratch){bytes+=upload.scratch->GetDesc().Width;upload.scratch.Reset();}
+    }
+    if(trimmed){
+        char line[160];std::snprintf(line,sizeof(line),"runtime_mesh_trim work_slots=%zu bytes=%llu\r\n",
+            trimmed,static_cast<unsigned long long>(bytes));DiagnosticLine(line);
+    }
+    return complete;
+}
 
 }

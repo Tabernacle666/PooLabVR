@@ -80,6 +80,39 @@ class NativeMudTerrain {
     std::map<Key,uint64_t> fieldCoarse_;
     std::set<Key> fieldActive_;
     std::map<Key,std::set<Key>> fieldTouched_;
+    // A stable block has a small number of ordinary static routes, not 100
+    // live leaf routes. Store only the published snapshots that differ from
+    // the original/seed geometry; SoilPatch remains the canonical physics.
+    struct FrozenPage {std::vector<float> heights;std::vector<uint8_t> cover;};
+    struct FrozenBlock {
+        std::vector<uint64_t> routes;
+        std::vector<uint32_t> meshes;
+        std::map<Key,FrozenPage> detail;
+        std::set<Key> stale;
+    };
+    struct BlockPayload {
+        Key key;
+        std::vector<Vertex> vertices;
+        float radius{};
+        uint32_t mesh{Invalid};
+    };
+    struct BlockJob {
+        Key block;
+        bool thaw{};
+        std::vector<BlockPayload> payloads;
+        std::map<Key,FrozenPage> detail;
+        std::set<Key> stale;
+        size_t submitted{};
+    };
+    std::map<Key,FrozenBlock> fieldFrozen_;
+    std::map<Key,uint64_t> fieldLastChange_;
+    std::set<Key> freezeBlocked_; // Retry failed optional admission only after new edits.
+    std::optional<BlockJob> fieldJob_;
+    uint64_t nextFreezeCheck_{},nextThawCheck_{},trimDue_{};
+    static constexpr uint64_t SettleMs=750,TrimDelayMs=1200;
+    // Existing runtime slots are 800 or 4096 triangles. Reuse the larger
+    // slots without increasing the reserved geometry/BLAS budget.
+    static constexpr size_t FrozenTriangles=4096;
     std::optional<Key> fieldView_;
     uint64_t lastFieldReport_{};
     size_t peakWork_{},peakSnowWork_{},peakSnowTransfers_{},peakSprayBlocks_{};
@@ -471,6 +504,159 @@ class NativeMudTerrain {
             pages_.emplace(keys[i],std::move(page));
         }
         fieldCoarse_.erase(b);fieldActive_.insert(b);
+        fieldLastChange_[b]=GetTickCount64();
+    }
+    // Same triangles, atlas and orientation as the authored leaf. Only
+    // deformed/seeded pages need the full 10 cm mesh.
+    std::vector<Vertex> BasePageGeometry(Key k)const{
+        if(auto seed=fieldSeeds_.find(k);seed!=fieldSeeds_.end()){
+            float radius{};return Geometry(k,seed->second.heights,seed->second.cover,radius);
+        }
+        const auto kind=Matter::FieldKind(patch_.FieldTile(k.x,k.y));
+        const auto mask=patch_.FieldMask(k.x,k.y);
+        const auto h=[&](unsigned bit){return (mask&bit)?-.18f:0.f;};
+        const float d=float(PageM);
+        const Vertex a{{0,h(1),0},{0,1,0},AtlasUv(kind,0,0)};
+        const Vertex c{{0,h(2),d},{0,1,0},AtlasUv(kind,0,1)};
+        const Vertex e{{d,h(4),d},{0,1,0},AtlasUv(kind,1,1)};
+        const Vertex f{{d,h(8),0},{0,1,0},AtlasUv(kind,1,0)};
+        return {a,c,e,a,e,f};
+    }
+    void StartFreeze(Key b){
+        BlockJob job{};job.block=b;
+        const Key origin{b.x*BlockPages,b.y*BlockPages};
+        // Use exactly the geometry that is currently published, not a newer
+        // physical state that has not yet passed its producer fence.
+        bool hasDetail=false;
+        for(int z=0;z<BlockPages;++z)for(int x=0;x<BlockPages;++x){
+            const Key k{origin.x+x,origin.y+z};const auto& p=pages_.at(k);
+            if(!IsFlat(p.object.mesh)){
+                job.detail.emplace(k,FrozenPage{p.published,p.cover});hasDetail=true;
+            }
+        }
+        if(auto touched=fieldTouched_.find(b);touched!=fieldTouched_.end())
+            for(auto k:touched->second)if(!pages_.at(k).resolved)job.stale.insert(k);
+        if(hasDetail){
+            for(int z=0;z<BlockPages;++z)for(int x=0;x<BlockPages;++x){
+                const Key k{origin.x+x,origin.y+z};
+                float radius{};auto detail=job.detail.find(k);
+                auto v=detail==job.detail.end()?BasePageGeometry(k):
+                    Geometry(k,detail->second.heights,detail->second.cover,radius);
+                if(job.payloads.empty()||
+                   (job.payloads.back().vertices.size()+v.size())/3u>FrozenTriangles)
+                    job.payloads.push_back(BlockPayload{origin});
+                auto& chunk=job.payloads.back();
+                for(auto vertex:v){
+                    vertex.position.x+=float(x*PageM);vertex.position.z+=float(z*PageM);
+                    const auto p=vertex.position;
+                    chunk.radius=std::max(chunk.radius,std::sqrt(p.x*p.x+p.y*p.y+p.z*p.z));
+                    chunk.vertices.push_back(vertex);
+                }
+            }
+        }
+        // No detail: original coarse mesh is already the exact geometry.
+        fieldJob_=std::move(job);
+    }
+    void StartThaw(Key b){
+        BlockJob job{};job.block=b;job.thaw=true;
+        const auto& frozen=fieldFrozen_.at(b);
+        for(const auto& [k,p]:frozen.detail){
+            float radius{};auto v=Geometry(k,p.heights,p.cover,radius);
+            job.payloads.push_back({k,std::move(v),radius,Invalid});
+        }
+        fieldJob_=std::move(job);
+    }
+    void CancelBlockJob(Graphics& graphics,uint64_t now){
+        for(const auto& p:fieldJob_->payloads)if(p.mesh!=Invalid)graphics.ReleaseRuntimeMesh(p.mesh);
+        if(fieldJob_->thaw)nextThawCheck_=now+SettleMs;
+        fieldJob_.reset();nextFreezeCheck_=now+SettleMs;trimDue_=now+TrimDelayMs;
+    }
+    // Keep every old route until every replacement is ready. On renewed
+    // contact, cancel a stale freeze, or thaw its exact published leaf
+    // snapshots first, including material and border normals.
+    bool AdvanceBlockJob(Graphics& graphics,WorldRegistry& world,Key viewer,
+                         const std::set<Key>& changed,uint64_t now){
+        if(!fieldJob_)return false;
+        auto& job=*fieldJob_;const Key b=job.block,origin{b.x*BlockPages,b.y*BlockPages};
+        if(!BlockNear(b,viewer,FieldExit)||
+           (!job.thaw&&std::any_of(changed.begin(),changed.end(),[&](Key k){return FieldBlock(k)==b;}))){
+            CancelBlockJob(graphics,now);return false;
+        }
+        for(size_t i=0;i<job.submitted;++i)
+            if(!graphics.RuntimeMeshReady(job.payloads[i].mesh))return true;
+        if(job.submitted<job.payloads.size()){
+            graphics.BeginRuntimeMeshBatch();
+            bool admitted=true;
+            for(unsigned budget=0;budget<4&&job.submitted<job.payloads.size();++budget){
+                auto& p=job.payloads[job.submitted];
+                const auto mesh=graphics.CreateRuntimeMesh(p.vertices);
+                if(!mesh){admitted=false;break;}
+                p.mesh=*mesh;++job.submitted;
+                // CPU build payload no longer needed after recording.
+                std::vector<Vertex>().swap(p.vertices);
+            }
+            graphics.EndRuntimeMeshBatch();
+            // Freeze is optional; never block ordinary terrain admission
+            // behind a large slot request. A thaw retry keeps the old block.
+            if(!admitted){
+                if(!job.thaw)freezeBlocked_.insert(b);
+                CancelBlockJob(graphics,now);return true;
+            }
+            return true;
+        }
+        if(job.thaw){
+            auto& frozen=fieldFrozen_.at(b);
+            std::vector<WorldObject> added;std::vector<Key> keys;
+            std::map<Key,const BlockPayload*> replacement;
+            for(const auto& p:job.payloads)replacement.emplace(p.key,&p);
+            for(int z=0;z<BlockPages;++z)for(int x=0;x<BlockPages;++x){
+                const Key k{origin.x+x,origin.y+z};auto o=FieldObject(k);
+                if(auto it=replacement.find(k);it!=replacement.end()){
+                    o.mesh=it->second->mesh;o.boundRadius=it->second->radius;
+                }
+                keys.push_back(k);added.push_back(o);
+            }
+            const auto ids=world.ApplyBatch({},frozen.routes,added,{},{},true);
+            for(size_t i=0;i<keys.size();++i){
+                const auto k=keys[i];Page page{ids[i],added[i],{},{},!frozen.stale.contains(k)};
+                if(auto it=frozen.detail.find(k);it!=frozen.detail.end()){
+                    page.published=std::move(it->second.heights);page.cover=std::move(it->second.cover);
+                }else if(auto seed=fieldSeeds_.find(k);seed!=fieldSeeds_.end()){
+                    page.published=seed->second.heights;page.cover=seed->second.cover;
+                }
+                if(!page.resolved&&FieldNear(k,viewer,FieldEnter))dirty_.insert(k);
+                pages_.emplace(k,std::move(page));
+            }
+            for(auto mesh:frozen.meshes)graphics.ReleaseRuntimeMesh(mesh);
+            fieldFrozen_.erase(b);fieldActive_.insert(b);fieldLastChange_[b]=now;
+            DiagnosticLine("capacites_block_thaw\r\n");
+        }else{
+            std::vector<uint64_t> removed;std::vector<uint32_t> retired;
+            for(int z=0;z<BlockPages;++z)for(int x=0;x<BlockPages;++x){
+                const Key k{origin.x+x,origin.y+z};const auto& p=pages_.at(k);
+                removed.push_back(p.route);if(!IsFlat(p.object.mesh))retired.push_back(p.object.mesh);
+            }
+            std::vector<WorldObject> added;FrozenBlock frozen;
+            if(job.payloads.empty())added.push_back(FieldObject(origin,true));
+            for(const auto& p:job.payloads){
+                auto o=FieldObject(origin,true);o.mesh=p.mesh;o.boundRadius=p.radius;
+                added.push_back(o);frozen.meshes.push_back(p.mesh);
+            }
+            frozen.routes=world.ApplyBatch({},removed,added,{},{},true);
+            frozen.detail=std::move(job.detail);frozen.stale=std::move(job.stale);
+            for(auto mesh:retired)graphics.ReleaseRuntimeMesh(mesh);
+            for(int z=0;z<BlockPages;++z)for(int x=0;x<BlockPages;++x){
+                const Key k{origin.x+x,origin.y+z};
+                pages_.erase(k);dirty_.erase(k);deferred_.erase(k);
+            }
+            fieldActive_.erase(b);fieldLastChange_.erase(b);freezeBlocked_.erase(b);
+            fieldFrozen_.emplace(b,std::move(frozen));
+            char line[128];std::snprintf(line,sizeof(line),
+                "capacites_block_frozen old_routes=%zu new_routes=%zu retired_meshes=%zu\r\n",
+                removed.size(),added.size(),retired.size());DiagnosticLine(line);
+        }
+        fieldJob_.reset();trimDue_=now+TrimDelayMs;
+        return true;
     }
     void FieldResidency(Graphics& graphics,WorldRegistry& world,Key viewer){
         if(fieldView_&&*fieldView_==viewer)return;
@@ -478,6 +664,15 @@ class NativeMudTerrain {
         // Only after pending publication; no live upload may be retired.
         // The canonical edits and spatial history survive eviction.
         std::vector<WorldRegistry::Change> reset;std::vector<uint32_t> retired;
+        for(auto it=fieldFrozen_.begin();it!=fieldFrozen_.end();){
+            const Key b=it->first;
+            if(BlockNear(b,viewer,FieldExit)){++it;continue;}
+            const std::array<WorldObject,1> added{FieldObject({b.x*BlockPages,b.y*BlockPages},true)};
+            const auto ids=world.ApplyBatch({},it->second.routes,added,{},{},true);
+            for(auto mesh:it->second.meshes)graphics.ReleaseRuntimeMesh(mesh);
+            fieldCoarse_.emplace(b,ids.front());it=fieldFrozen_.erase(it);
+            trimDue_=GetTickCount64()+TrimDelayMs;
+        }
         for(auto it=fieldActive_.begin();it!=fieldActive_.end();){
             const auto b=*it;
             if(!BlockNear(b,viewer,FieldExit)){
@@ -494,7 +689,8 @@ class NativeMudTerrain {
                     const Key k{b.x*BlockPages+x,b.y*BlockPages+z};
                     pages_.erase(k);dirty_.erase(k);deferred_.erase(k);
                 }
-                fieldCoarse_.emplace(b,ids.front());it=fieldActive_.erase(it);continue;
+                fieldCoarse_.emplace(b,ids.front());fieldLastChange_.erase(b);freezeBlocked_.erase(b);
+                it=fieldActive_.erase(it);trimDue_=GetTickCount64()+TrimDelayMs;continue;
             }
             for(int z=0;z<BlockPages;++z)for(int x=0;x<BlockPages;++x){
                 const Key k{b.x*BlockPages+x,b.y*BlockPages+z};
@@ -513,6 +709,7 @@ class NativeMudTerrain {
         }
         if(!reset.empty())world.ApplyBatch(reset,{},{});
         for(auto mesh:retired)graphics.ReleaseRuntimeMesh(mesh);
+        if(!retired.empty())trimDue_=GetTickCount64()+TrimDelayMs;
         // No scan of the route already travelled: only nearby history buckets.
         const auto low=FieldBlock({std::clamp(viewer.x-FieldEnter,int64_t(0),int64_t(FieldPages-1)),
                                    std::clamp(viewer.y-FieldEnter,int64_t(0),int64_t(FieldPages-1))});
@@ -522,6 +719,10 @@ class NativeMudTerrain {
             const auto found=fieldTouched_.find({x,z});if(found==fieldTouched_.end())continue;
             for(const auto k:found->second){
                 if(!FieldNear(k,viewer,FieldEnter))continue;
+                if(auto f=fieldFrozen_.find(FieldBlock(k));f!=fieldFrozen_.end()){
+                    if(f->second.stale.contains(k))dirty_.insert(k);
+                    continue;
+                }
                 const auto p=pages_.find(k);
                 if((p==pages_.end()||!p->second.resolved)&&!deferred_.contains(k))dirty_.insert(k);
             }
@@ -622,6 +823,10 @@ public:
         const auto key=PageAt(p.x,p.z);
         const auto it=pages_.find(key);
         if(it==pages_.end()||it->second.published.empty()){
+            if(field_)if(auto frozen=fieldFrozen_.find(FieldBlock(key));frozen!=fieldFrozen_.end()){
+                if(auto detail=frozen->second.detail.find(key);detail!=frozen->second.detail.end())
+                    return y_+Sample(detail->second.heights,double(p.x)-x_-key.x*PageM,double(p.z)-z_-key.y*PageM);
+            }
             if(auto seed=fieldSeeds_.find(key);seed!=fieldSeeds_.end())
                 return y_+Sample(seed->second.heights,double(p.x)-x_-key.x*PageM,double(p.z)-z_-key.y*PageM);
             return y_+float(field_?patch_.FieldHeight(double(p.x)-x_,double(p.z)-z_):0.);
@@ -775,20 +980,24 @@ public:
         if(field_&&t0-lastFieldReport_>=5000){
             lastFieldReport_=t0;size_t detail=0;
             for(const auto& [k,p]:pages_)if(!IsFlat(p.object.mesh))++detail;
-            char line[240];std::snprintf(line,sizeof(line),"capacites_field edited_columns=%zu history_blocks=%zu coarse=%zu split=%zu detail=%zu active=%zu pending=%zu dirty=%zu\r\n",
-                patch_.Edits().size(),fieldTouched_.size(),fieldCoarse_.size(),fieldActive_.size(),detail,mobility_.ActiveCells(),pending_.size(),dirty_.size());DiagnosticLine(line);
+            char line[240];std::snprintf(line,sizeof(line),"capacites_field edited_columns=%zu history_blocks=%zu coarse=%zu split=%zu frozen=%zu detail=%zu active=%zu pending=%zu dirty=%zu\r\n",
+                patch_.Edits().size(),fieldTouched_.size(),fieldCoarse_.size(),fieldActive_.size(),fieldFrozen_.size(),detail,mobility_.ActiveCells(),pending_.size(),dirty_.size());DiagnosticLine(line);
             char work[384];std::snprintf(work,sizeof(work),"capacites_field_work peak_cells=%zu peak_snow_cells=%zu peak_snow_edges=%zu peak_spray_blocks=%zu peak_mobility_ms=%llu peak_publish_ms=%llu mesh_wait_frames=%llu submitted_pages=%llu\r\n",
                 peakWork_,peakSnowWork_,peakSnowTransfers_,peakSprayBlocks_,static_cast<unsigned long long>(peakMobilityMs_),static_cast<unsigned long long>(peakPublicationMs_),static_cast<unsigned long long>(meshWaitFrames_),static_cast<unsigned long long>(submittedPages_));DiagnosticLine(work);
             peakWork_=peakSnowWork_=peakSnowTransfers_=peakSprayBlocks_=0;
             peakMobilityMs_=peakPublicationMs_=meshWaitFrames_=submittedPages_=0;
         }
-        if(changed.empty()&&pending_.empty()&&dirty_.empty()&&deferred_.empty()&&(!field_||(fieldView_&&*fieldView_==viewerPage))){
+        const bool lifecycle=field_&&(fieldJob_||(fieldActive_.size()>freezeBlocked_.size()&&t0>=nextFreezeCheck_)||(trimDue_&&t0>=trimDue_));
+        if(!lifecycle&&changed.empty()&&pending_.empty()&&dirty_.empty()&&deferred_.empty()&&(!field_||(fieldView_&&*fieldView_==viewerPage))){
             reportSlow();return;
         }
         for(const auto k:changed){
             if(!Core(k))continue;
             if(field_){
-                fieldTouched_[FieldBlock(k)].insert(k);
+                const auto b=FieldBlock(k);
+                fieldTouched_[b].insert(k);
+                if(fieldActive_.contains(b)){fieldLastChange_[b]=t0;freezeBlocked_.erase(b);}
+                if(auto f=fieldFrozen_.find(b);f!=fieldFrozen_.end())f->second.stale.insert(k);
                 if(auto p=pages_.find(k);p!=pages_.end()){
                     p->second.resolved=false;++p->second.revision;
                 }
@@ -825,9 +1034,10 @@ public:
                 page.object=changes[i].object;page.published=std::move(p.heights);page.cover=std::move(p.cover);page.resolved=page.revision==p.revision&&!dirty_.contains(p.key);
             }
             for(auto mesh:retired)graphics.ReleaseRuntimeMesh(mesh);
-            pending_.clear();
+            pending_.clear();if(field_)trimDue_=t0+TrimDelayMs;
         }
         if(field_){
+            if(AdvanceBlockJob(graphics,world,viewerPage,changed,t0)){reportSlow();return;}
             FieldResidency(graphics,world,viewerPage);
             for(auto it=deferred_.begin();it!=deferred_.end();){
                 if(!FieldNear(*it,viewerPage,FieldEnter)){
@@ -839,6 +1049,29 @@ public:
                 if(!FieldNear(*it,viewerPage,FieldEnter))it=dirty_.erase(it);else ++it;
             }
         }
+        if(field_){
+            // New contact reopens only its affected consolidated block.
+            // No re-split merely because the viewer crossed a page boundary.
+            for(auto k:dirty_)if(t0>=nextThawCheck_&&fieldFrozen_.contains(FieldBlock(k))){
+                StartThaw(FieldBlock(k));AdvanceBlockJob(graphics,world,viewerPage,changed,t0);
+                reportSlow();return;
+            }
+            if(dirty_.empty()&&t0>=nextFreezeCheck_&&fieldActive_.size()>freezeBlocked_.size()){
+                nextFreezeCheck_=t0+SettleMs;
+                std::set<Key> busy;
+                for(auto k:surface_.AffectedPages(mobility_.ActiveKeys(),2))busy.insert(FieldBlock(k));
+                for(auto k:deferred_)busy.insert(FieldBlock(k));
+                for(auto k:changed)busy.insert(FieldBlock(k));
+                for(auto b:fieldActive_){
+                    if(freezeBlocked_.contains(b)||busy.contains(b)||t0-fieldLastChange_.at(b)<SettleMs)continue;
+                    StartFreeze(b);AdvanceBlockJob(graphics,world,viewerPage,changed,t0);
+                    reportSlow();return;
+                }
+            }
+            if(dirty_.empty()&&deferred_.empty()&&trimDue_&&t0>=trimDue_){
+                trimDue_=graphics.TrimRuntimeMeshWork()?0:t0+TrimDelayMs;
+            }
+        }
         // Nearest work first, bounded submission; the physical state is not capped.
         if(dirty_.empty()){reportSlow();return;}
         std::vector<Key> order(dirty_.begin(),dirty_.end());
@@ -846,9 +1079,13 @@ public:
             const auto d=[&](Key k){return std::max(std::abs(k.x-viewerPage.x),std::abs(k.y-viewerPage.y));};
             return d(a)<d(b);
         });
+        if(field_&&std::all_of(order.begin(),order.end(),[&](Key k){return fieldFrozen_.contains(FieldBlock(k));})){
+            reportSlow();return;
+        }
         graphics.BeginRuntimeMeshBatch();
         for(const auto k:order){
             if(field_&&pending_.size()>=4u)break;
+            if(field_&&fieldFrozen_.contains(FieldBlock(k)))continue;
             if(field_)EnsureFieldBlock(world,FieldBlock(k));
             auto h=Snapshot(k);auto cover=CoverSnapshot(k);
             auto& page=pages_.at(k);
