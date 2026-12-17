@@ -63,7 +63,8 @@ class SurfaceSupply {
     size_t triangleBudget_{},batchTriangles_{},batchMeshes_{};
     Clock::time_point lastAdvance_{},reportStart_{};
     uint64_t reportBatches_{},reportMeshes_{},reportTriangles_{},reportWaiting_{};
-    size_t reportPeakMeshes_{};
+    size_t reportPeakMeshes_{},reportSoilFrames_{};
+    double reportSoilMs_{},reportSoilPeakMs_{};
     std::optional<uint32_t> Upload(Graphics& graphics,std::span<const Vertex> vertices){
         const size_t triangles=vertices.size()/3u;
         if(batchOpen_&&batchMeshes_&&batchTriangles_+triangles>triangleBudget_){
@@ -88,6 +89,14 @@ class SurfaceSupply {
                 (unsigned long long)reportWaiting_,triangleBudget_);
             DiagnosticLine(line);
         }
+        if(reportSoilFrames_&&technical_){
+            char line[256];std::snprintf(line,sizeof(line),
+                "planet_soil cpu_avg_ms=%.3f cpu_peak_ms=%.3f regions=%zu visible_leaves=%zu dirty_pages=%zu\r\n",
+                reportSoilMs_/double(reportSoilFrames_),reportSoilPeakMs_,
+                technical_->ResidentRegions(),soilLeaves_.size(),soilDirty_.size());
+            DiagnosticLine(line);
+        }
+        reportSoilFrames_=0;reportSoilMs_=reportSoilPeakMs_=0.;
         reportStart_=now;reportBatches_=reportMeshes_=reportTriangles_=reportWaiting_=0;reportPeakMeshes_=0;
     }
     uint32_t material_{},capacity_{};
@@ -156,6 +165,15 @@ class SurfaceSupply {
             const auto keys=surface.Request(l->Mid(),4.);
             if(std::find(keys.begin(),keys.end(),key)!=keys.end())cuts.emplace_back(l);
         }
+        // Native triangles belong to a 50 m Cartesian cell. A 2 m leaf
+        // can only intersect that cell or an immediate neighbour, even
+        // after radial relief: both cuts depend on angle, not altitude.
+        std::map<GpuTileKey,std::vector<size_t>> localCuts;
+        for(size_t i=0;i<cuts.size();++i){
+            const auto cell=GpuTileKey::At(cuts[i].leaf->Mid()-surface.Origin(),PlanetSurface::Step);
+            for(int y=-1;y<=1;++y)for(int z=-1;z<=1;++z)for(int x=-1;x<=1;++x)
+                localCuts[{cell.x+x,cell.z+z,0,cell.y+y}].push_back(i);
+        }
         Batch batch;batch.key=key;batch.replacement=replacement;
         const auto half=PlanetSurface::Page*.5;
         batch.anchor=surface.Lower(key)+WorldPoint{half,half,half};
@@ -171,12 +189,14 @@ class SurfaceSupply {
             const auto n=EarthFreeRoam()?ReliefNormal(surface,x,y,z):WorldPoint{};
             vertex(x,biome,n);vertex(y,biome,n);vertex(z,biome,n);
         };
-        const auto outside=[&](auto&& self,size_t i,WorldPoint a,WorldPoint b,WorldPoint c)->void{
-            if(i==cuts.size()){emit(a,b,c);return;}
-            cuts[i].Outside(a,b,c,[&](WorldPoint x,WorldPoint y,WorldPoint z){self(self,i+1,x,y,z);});
-        };
         surface.Generate(key,[&](WorldPoint a,WorldPoint b,WorldPoint c){
+            const auto cell=GpuTileKey::At((a+b+c)*(1./3.)-surface.Origin(),PlanetSurface::Step);
+            const auto found=localCuts.find(cell);
             a=surface.Warp(a);b=surface.Warp(b);c=surface.Warp(c);
+            const auto outside=[&](auto&& self,size_t i,WorldPoint x,WorldPoint y,WorldPoint z)->void{
+                if(found==localCuts.end()||i==found->second.size()){emit(x,y,z);return;}
+                cuts[found->second[i]].Outside(x,y,z,[&](WorldPoint u,WorldPoint v,WorldPoint w){self(self,i+1,u,v,w);});
+            };
             EmitOutsideSites(surface,matter,0,a,b,c,
                 [&](WorldPoint x,WorldPoint y,WorldPoint z){outside(outside,0,x,y,z);});
             if(EarthFreeRoam())MontrealRoadTriangles(surface.body,a,b,c,[&](WorldPoint x,WorldPoint y,WorldPoint z,float material){
@@ -316,12 +336,12 @@ class SurfaceSupply {
         for(const auto& [key,parts]:pages_)if(demand_.contains(key)&&
             std::all_of(parts.begin(),parts.end(),[](const Page& part){return part.route!=0;}))
             published.insert(key);
-        for(const auto& batch:ready_)published.erase(batch.key);
+        for(const auto& batch:ready_)if(!batch.replacement)published.erase(batch.key);
         if(active_.fine==published&&chord+drift<=active_.reach&&active_.reach-chord<=2.*page&&
             projection<=active_.projection)return;
         Extension request;
         request.surface=point;request.reach=std::ceil(chord/page)*page+page;
-        request.projection=std::ceil(projection);request.fine=std::move(published);
+        request.projection=std::ceil(projection/64.)*64.; // conservative reuse despite subpixel FOV jitterrequest.fine=std::move(published);
         horizon_=std::async(std::launch::async,BuildExtension,surface_,eye,std::move(request),capacity_,localMatter_);
     }
 public:
@@ -354,8 +374,13 @@ public:
     }
     void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection,double displaySeconds){
         using namespace std::chrono;
+        const auto soilStart=Clock::now();
         UpdateTechnical(viewer,time);
         const auto now=Clock::now();
+        if(technical_){
+            const double ms=duration<double,std::milli>(now-soilStart).count();
+            reportSoilMs_+=ms;reportSoilPeakMs_=std::max(reportSoilPeakMs_,ms);++reportSoilFrames_;
+        }
         const double interval=lastAdvance_==Clock::time_point{}?displaySeconds:duration<double>(now-lastAdvance_).count();
         lastAdvance_=now;
         ReportSupply(now);

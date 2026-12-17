@@ -98,9 +98,8 @@ inline float EarthTerrainClass(WorldPoint relative){
             default:return 18.f;
         }
     }
-    const auto kind=ActiveEarthMatter->SurfaceKind(relative);
-    if(kind==5u)return 14.f; // real sand column
-    if(kind==8u)return 16.f; // real snow top layer
+    if(geo.Desert())return 14.f; // virgin planetary sand recipe
+    if(geo.Ice())return 16.f; // virgin planetary snow recipe
     return float(geo.biome)+1.f;
 }
 }

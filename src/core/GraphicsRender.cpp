@@ -1,5 +1,6 @@
 #include "GraphicsInternal.h"
 #include "Fireflies.h"
+#include "EarthAtlas.h"
 #include "../../shaders/debris_layout.hlsli"
 #include <cmath>
 #include <cstring>
@@ -159,11 +160,24 @@ float Halton(uint32_t index,uint32_t base){
         const float sunPower=SunPower*sunScale*sunScale;
         const float sunRadius=betaSky&&!reviewSun?BetaSunDistance*.00465f:SunRadius*sunScale;
         const float sunRange=reviewSun?reviewDistance+15000.f:betaSky?BetaSunDistance*1.8f:SunLightRange;
-        const auto sun=reviewSun?Add(atmosphere.center,{0.f,reviewDistance,0.f}):
+        // BETA's apparent sun is 100 km away. Its origin and frame must
+        // follow the local tangent sky on Earth, not the Montreal campus.
+        const bool earthSky=betaSky&&xr.input.earthSurface&&!reviewSun;
+        const auto skyCenter=earthSky?xr.input.head.p:atmosphere.center;
+        const auto radial=xr.input.radialAir;
+        const WorldPoint skyUp=earthSky?WorldPoint{radial.x,radial.y,radial.z}:WorldPoint{0,1,0};
+        XMFLOAT3 sun=reviewSun?Add(atmosphere.center,{0.f,reviewDistance,0.f}):
             solarSystem?SkySunPosition(atmosphere.center,betaSky?xr.input.skyTime:-1.,xr.input.solarTime):XMFLOAT3{};
+        if(earthSky){
+            const auto east=EarthGeo::LongitudeEast(EarthGeo::Geographic(skyUp).lon);
+            const WorldPoint north{east.y*skyUp.z-east.z*skyUp.y,east.z*skyUp.x-east.x*skyUp.z,east.x*skyUp.y-east.y*skyUp.x};
+            const auto local=BetaSunPosition({},lightTime);
+            const auto d=east*local.x+skyUp*local.y+north*local.z;
+            sun=Add(skyCenter,{float(d.x),float(d.y),float(d.z)});
+        }
         const auto sceneSun=sun;
-        const auto sunOffset=Sub(sun,atmosphere.center);
-        const float elevation=betaSky?sunOffset.y/std::max(1.f,Length(sunOffset)):1.f;
+        const auto sunOffset=Sub(sun,skyCenter);
+        const float elevation=betaSky?float(EarthGeo::Dot({sunOffset.x,sunOffset.y,sunOffset.z},skyUp))/std::max(1.f,Length(sunOffset)):1.f;
         const auto smooth=[](float a,float b,float value){const float t=std::clamp((value-a)/(b-a),0.f,1.f);return t*t*(3.f-2.f*t);};
         // Disable the actual global light below the terrain horizon. Allow
         // an unlit interval before/after the faint, opposite night moon.
@@ -175,7 +189,7 @@ float Halton(uint32_t index,uint32_t base){
             XMConvertToDegrees(std::asin(std::clamp(elevation,-1.f,1.f))),daylight,moon};
         const float lunarTint=std::clamp(atmosphere.moonTint,0.f,1.f);
         // Same direction as the visible disc in CompositeMoon, one global light at a time.
-        const auto lunarPosition=Sub(Scale(betaSky?atmosphere.center:SpectacleCenter,2.f),sceneSun);
+        const auto lunarPosition=Sub(Scale(betaSky?skyCenter:SpectacleCenter,2.f),sceneSun);
         const XMFLOAT3 lunarColor{.82f-.19f*lunarTint,.84f+.025f*lunarTint,.87f+.13f*lunarTint};
         const float lunarPower=sunPower*.00001f*moon;
         const bool solarLightActive=!betaSky||elevation>0.f;
@@ -419,7 +433,7 @@ float Halton(uint32_t index,uint32_t base){
             const uint32_t category=OASIS_PRISM_CATEGORY(flags);
             return OASIS_PRISM_VISIBLE(prismSceneMask,category);
         };
-        const bool forestExterior=solarSystem&&atmosphere.forestAtmosphere&&xr.input.forestExterior;
+        const bool forestExterior=solarSystem&&atmosphere.forestAtmosphere&&xr.input.forestExterior&&!xr.input.earthBareTerrain;
         std::array<XMFLOAT4,Fireflies::Count> glowingFireflies{};uint32_t glowingCount=0;
         const float heightAboveGround=xr.input.head.p.y-xr.input.forestGroundY;
         const bool fireflyNight=betaSky&&forestExterior&&!solarLightActive&&atmosphere.fireflyPower>0.f&&heightAboveGround>=0.f&&heightAboveGround<=Fireflies::MaxViewerHeight;
@@ -801,6 +815,10 @@ float Halton(uint32_t index,uint32_t base){
         c.forestFogExtension=xr.input.forestFogExtension;
         if(solarSystem&&atmosphere.forestAtmosphere&&c.forestFogExtension.w!=0.f)
             c.forestAtmosphere.x=std::max(0.f,atmosphere.forestFog);
+        if(xr.input.earthBareTerrain){
+            c.forestAtmosphere.x=0.f;
+            c.weatherParams={};c.weatherDrift={};
+        }
         c.forestFogBounds=forestFogBounds;
         c.forestFogStyle={atmosphere.forestFogTone,atmosphere.forestFogContrast,forestFogHeight.x,forestFogHeight.y};
         c.forestFogBinding={forestFogTexture==Invalid?Invalid:Physical(textures[forestFogTexture].descriptor),

@@ -191,6 +191,9 @@ public:
             ++it;
         }
     }
+    void ReleaseTreads(){
+        for(auto& p:parcels_)if(p.wheel){p.wheel=0;p.flightAge=0.;}
+    }
     size_t ActiveCells()const{return active_.size();}
     size_t LastWork()const noexcept{return lastWork_;}
     size_t LastSnowWork()const noexcept{return lastSnowWork_;}

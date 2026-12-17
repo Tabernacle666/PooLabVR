@@ -3400,10 +3400,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             weatherIntensityClock+=weatherDt*double(atmosphere.weatherCycle);
             frame.input.weatherPhysicalIntensity=mg2Review?0.f:Weather::EffectiveIntensity(atmosphere.weatherIntensity,weatherIntensityClock);
             const auto eyePoint=frame.input.head.p;
-            const float altitude=float(building->Territory().Body().Altitude(
+            const float altitude=frame.input.earthSurface?frame.input.radialAir.w:float(building->Territory().Body().Altitude(
                 WorldPoint{eyePoint.x,eyePoint.y,eyePoint.z}+frame.input.headResidual));
-            frame.input.weatherStorm=mg2Review?0.f:Weather::Storm(altitude);
-            frame.input.weatherRainEffective=mg2Review?0.f:Weather::Rain(atmosphere.weatherRain,altitude);
+            const bool clear=mg2Review||frame.input.earthBareTerrain;
+            frame.input.weatherStorm=clear?0.f:Weather::Storm(altitude);
+            frame.input.weatherRainEffective=clear?0.f:Weather::Rain(atmosphere.weatherRain,altitude);
+            if(clear)frame.input.weatherPhysicalIntensity=0.f;
             shuttle.SetFlightWeather(building->Territory().Body(),frame.input.weatherPhysicalIntensity,atmosphere.weatherRain,frame.input.weatherTime);
             const auto meanWind=Weather::MeanWind(frame.input.weatherPhysicalIntensity,frame.input.weatherTime)*Weather::WindScale(altitude);
             weatherDriftX+=double(meanWind.x)*rainDt;

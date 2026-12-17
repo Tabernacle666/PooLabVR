@@ -113,6 +113,7 @@ struct FrameInput {
     uint32_t crossingCount{},insideSphere{Invalid};
     bool cameraWoodGuard{}; // BETA climbing only: late stereo camera constraint
     bool forestExterior{};
+    bool earthSurface{},earthBareTerrain{}; // planetary local sky and clear barren-biome validation
     float forestGroundY{};
     XMFLOAT4 radialAir{}; // local vertical, altitude relative to exterior soil
     double weatherTime{}; // common BETA weather clock, independent of frame cadence

@@ -1320,16 +1320,16 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     [branch]if(IsHelperLane()){
         ColorOut helper;helper.direct=0.f;helper.reflection=0.f;return helper;
     }
-    float3 color=base*(.026+.018*saturate(n.y))*occlusion*SkyAmbient()+emission;
+    float3 color=base*(.026+.018*saturate(SkyVertical(n)))*occlusion*SkyAmbient()+emission;
     // Low-frequency interior ambient fill for plaster and ceiling surfaces.
-    if(s.extra.w==9u)color+=base*(.075f+.035f*saturate(n.y))*occlusion*SkyAmbient();
+    if(s.extra.w==9u)color+=base*(.075f+.035f*saturate(SkyVertical(n)))*occlusion*SkyAmbient();
     if((sphereScene.y!=0u||sphereScene.z!=0u)&&s.extra.w!=7u&&s.extra.w!=9u)color+=base*(.095f*occlusion)*SkyAmbient();
 
 
     if(s.extra.w==2){
 
 
-        float hemisphere=.27+.49*saturate(n.y);
+        float hemisphere=.27+.49*saturate(SkyVertical(n));
         color+=base*occlusion*hemisphere*float3(.32,.39,.52)*SkyAmbient();
     }
     const float specularScale=BarkSpecularScale(s);

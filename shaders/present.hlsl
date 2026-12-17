@@ -401,17 +401,17 @@ float3 CosmicBackground(float3 ray){
     float starVisibility=1.f;
     if(nativeSky.z>0.f){
         const float3 sd=normalize(solarSun.xyz-eye[0].xyz);
-        const float h=max(0.f,ray.y);
+        const float h=max(0.f,SkyVertical(ray));
         const float horizon=exp(-h*5.f);
-        const float light=smoothstep(-.309f,.06f,sd.y);
-        const float day=smoothstep(-.10f,.18f,sd.y);
+        const float light=smoothstep(-.309f,.06f,SkyVertical(sd));
+        const float day=smoothstep(-.10f,.18f,SkyVertical(sd));
         const float dusk=light*(1.f-day);
         const float3 blue=lerp(float3(.48f,.67f,.83f),float3(.10f,.34f,.70f),1.f-horizon);
         const float forward=pow(saturate(dot(ray,sd)),8.f);
         const float3 warm=lerp(float3(.055f,.09f,.19f),float3(.65f,.23f,.055f),horizon*(.35f+.65f*forward));
         background=day*(blue+float3(.12f,.10f,.07f)*horizon*forward)+dusk*warm+
             nativeSky.x*float3(.001f,.002f,.005f);
-        starVisibility=1.f-smoothstep(-.309f,-.07f,sd.y);
+        starVisibility=1.f-smoothstep(-.309f,-.07f,SkyVertical(sd));
     }
     if((seed&63u)>1u)return background;
     const float2 center=.25f+.5f*float2((seed>>8u)&255u,(seed>>16u)&255u)/255.f;
@@ -434,7 +434,7 @@ void CompositeSun(Out i,float3 ray,inout float3 color,inout float distance,inout
     const float hit=near>0.f?near:far;
     if(hit<=0.f||hit>=distance)return;
     const float limb=saturate(halfChord/solarSun.w);
-    const float high=smoothstep(0.f,.25f,normalize(delta).y);
+    const float high=smoothstep(0.f,.25f,SkyVertical(normalize(delta)));
     const float3 warmSun=lerp(float3(3.8f,1.56f,.40f),float3(7.2f,4.5f,2.2f),limb);
     color=lerp(warmSun,float3(7.2f,6.9f,6.3f),nativeSky.z>0.f?high:0.f)*SkyAmbient();
     distance=hit;
@@ -907,7 +907,7 @@ Present Tonemap(Out i){
             }else if(origin.y<lower||origin.y>upper)endMeters=0.f;
         }
         const float rayMeters=max(0.f,endMeters-startMeters);
-        const float daylight=saturate(normalize(solarSun.xyz-origin).y*2.f);
+        const float daylight=saturate(SkyVertical(normalize(solarSun.xyz-origin))*2.f);
         const float contrast=forestFogStyle.y;
         float density=0.f;
         [branch]if(rayMeters>0.f){

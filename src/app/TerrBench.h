@@ -520,7 +520,7 @@ public:
         result.appendContext=[](void* context,RenderScene& scene,const FrameInput& input,double time){
             const auto& c=*static_cast<TerrBenchFlora*>(context);
             if(c.base_.appendContext)c.base_.appendContext(c.base_.context,scene,input,time);
-            if(c.weatherReady_&&c.atmosphere_&&input.forestExterior){
+            if(c.weatherReady_&&c.atmosphere_&&input.forestExterior&&!input.earthBareTerrain){
                 const auto& a=*c.atmosphere_;
                 for(unsigned kind=0;kind<3;++kind){
                     if(kind==0&&(input.weatherRainEffective>=0.f?input.weatherRainEffective:a.weatherRain)<=0.f)continue;

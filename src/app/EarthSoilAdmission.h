@@ -62,7 +62,6 @@ public:
         Key region;
         Matter::SoilCellKey key;
         WorldPoint center,up,east,north;
-        std::shared_ptr<const std::vector<GroundTriangle>> ground;
         std::array<float,441> height{};
         std::array<uint8_t,400> cover{};
         Matter::Tangent2 Local(WorldPoint p)const{
@@ -72,11 +71,8 @@ public:
         WorldPoint Radial(Matter::Tangent2 p)const{
             return Unit(up*Planet::Radius+east*(p.x-Side*.5)+north*(p.y-Side*.5));
         }
-        WorldPoint Position(Matter::Tangent2 p,double delta=0.)const{
-            const auto d=Radial(p);
-            for(const auto& tri:*ground)if(tri.Contains(p))
-                return center+d*(tri.plane/Dot(tri.normal,d)+delta);
-            return center+d*(Planet::Radius+delta);
+        WorldPoint Position(Matter::Tangent2 p,double altitude)const{
+            return center+Radial(p)*(Planet::Radius+altitude);
         }
         WorldPoint Mid()const{return center+Radial({key.x*2.+1.,key.y*2.+1.})*Planet::Radius;}
     };
@@ -84,6 +80,8 @@ public:
         const EarthAtlas& atlas_;
         PlanetSurface surface_;
         std::shared_ptr<std::vector<GroundTriangle>> ground_=std::make_shared<std::vector<GroundTriangle>>();
+        static constexpr size_t RecipeSide=size_t(Side/2.);
+        std::array<Matter::FieldMaterial,RecipeSide*RecipeSide> recipes_{};
         std::set<Matter::SoilCellKey> touched_;
         std::map<Matter::SoilCellKey,std::shared_ptr<const Leaf>> leaves_;
 
@@ -105,10 +103,13 @@ public:
             patch.SetMatterDomain([this](Matter::SoilCellKey cell)noexcept{
                 return Owns({(double(cell.x)+.5)*Cell,(double(cell.y)+.5)*Cell});
             });
-            patch.ConfigureProceduralField([this](int64_t x,int64_t z)noexcept{
+            for(size_t z=0;z<RecipeSide;++z)for(size_t x=0;x<RecipeSide;++x){
                 const auto p=Radial({(double(x)+.5)*2.,(double(z)+.5)*2.});
-                if(!EarthMatter::Technical(p,atlas_))return Matter::FieldMaterial::Asphalt;
-                return EarthMatter::RecipeAt(p,atlas_);
+                recipes_[z*RecipeSide+x]=EarthMatter::Technical(p,atlas_)?
+                    EarthMatter::RecipeAt(p,atlas_):Matter::FieldMaterial::Asphalt;
+            }
+            patch.ConfigureProceduralField([this](int64_t x,int64_t z)noexcept{
+                return recipes_[size_t(z)*RecipeSide+size_t(x)];
             });
             surface_.LocalTriangles(anchor,Side,[&](WorldPoint a,WorldPoint b,WorldPoint c){
                 const auto x=Local(a),y=Local(b),z=Local(c);
@@ -144,8 +145,12 @@ public:
         }
         double Ground(Matter::Tangent2 p)const{
             const auto d=Radial(p)*(1./Planet::Radius);
-            for(const auto& tri:*ground_)if(tri.Contains(p))
-                return tri.plane/Dot(tri.normal,d)-Planet::Radius;
+            for(const auto& tri:*ground_)if(tri.Contains(p)){
+                const double denom=Dot(tri.normal,d);
+                if(std::abs(denom)<1.e-12)continue;
+                const double radius=tri.plane/denom;
+                if(std::isfinite(radius)&&radius>0.)return radius-Planet::Radius;
+            }
             const auto q=surface_.body.center+Radial(p);
             const auto h=surface_.RadialContact(q);
             return h?surface_.body.Altitude(*h):surface_.body.Altitude(surface_.Warp(q));
@@ -161,11 +166,22 @@ public:
         void Snapshot(){
             for(auto k:touched_){
                 auto l=std::make_shared<Leaf>();
-                l->key=k;l->region=key;l->center=surface_.body.center;l->up=up;l->east=east;l->north=north;l->ground=ground_;
-                for(int y=0;y<=20;++y)for(int x=0;x<=20;++x)
-                    l->height[y*21+x]=float(soil.GridHeight({k.x*20+x,k.y*20+y}));
+                l->key=k;l->region=key;l->center=surface_.body.center;l->up=up;l->east=east;l->north=north;
+                // The contact query is the single altitude authority, including
+                // at the radial native triangle boundary. Never fall to sea level.
+                for(int y=0;y<=20;++y)for(int x=0;x<=20;++x){
+                    const Matter::SoilCellKey v{k.x*20+x,k.y*20+y};
+                    l->height[y*21+x]=float(Ground({v.x*Cell,v.y*Cell})+soil.GridHeight(v));
+                }
                 for(int y=0;y<20;++y)for(int x=0;x<20;++x)
                     l->cover[y*20+x]=uint8_t(patch.SurfaceKind({k.x*20+x,k.y*20+y}));
+                // Same one-millimetre publication tolerance as CAPACITES.
+                // Physical columns retain their full precision.
+                if(auto it=leaves_.find(k);it!=leaves_.end()&&it->second->cover==l->cover){
+                    float error=0.f;
+                    for(size_t i=0;i<l->height.size();++i)error=std::max(error,std::abs(l->height[i]-it->second->height[i]));
+                    if(error<.001f)continue;
+                }
                 leaves_[k]=std::move(l);
             }
             touched_.clear();
@@ -201,7 +217,8 @@ public:
     }
     void Update(WorldPoint viewer){
         if(lastProbe_&&(viewer-*lastProbe_).Length()<2.)return;
-        lastProbe_=viewer;Admit(viewer);
+        lastProbe_=viewer;
+        active_=nullptr;Prune();
     }
     std::shared_ptr<Region> Acquire(WorldPoint point){
         auto* region=Admit(point);

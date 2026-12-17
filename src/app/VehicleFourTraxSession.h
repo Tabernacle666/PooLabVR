@@ -29,7 +29,7 @@ class FourTraxSession final {
         const auto p=technical?road_->surface.RadialContact(road_->origin).value_or(road_->Position()):road_->Position();
         auto next=technical?ActivePlanetSoil->Acquire(p):nullptr;
         if(next==planetSoil_)return;
-        if(planetSoil_)planetSoil_->drive.ClearContacts();
+        if(planetSoil_){planetSoil_->mobility.ReleaseTreads();planetSoil_->drive.ClearContacts();}
         planetSoil_=std::move(next);
         vehicle_.soilDrive=planetSoil_?&planetSoil_->drive:nullptr;
         vehicle_.soilDriving=false;
@@ -361,7 +361,7 @@ public:
         const auto origin=road_->surface.body.center+p.radial;
         const auto up=road_->surface.body.Up(origin);
         if(!(std::abs(PlanetRoad::Dot3(p.right,up))<1.e-6))return false;
-        if(planetSoil_){planetSoil_->drive.ClearContacts();planetSoil_.reset();vehicle_.soilDrive=nullptr;}
+        if(planetSoil_){planetSoil_->mobility.ReleaseTreads();planetSoil_->drive.ClearContacts();planetSoil_.reset();vehicle_.soilDrive=nullptr;}
         if(vehicle_.soilDrive)vehicle_.soilDrive->ClearContacts();
         vehicle_.soilDriving=false;vehicle_.speed=vehicle_.lateralSpeed=vehicle_.yawRate=0.;
         vehicle_.rearOmega=vehicle_.frontOmega=0.;
@@ -381,7 +381,7 @@ public:
         return true;
     }
     void Relocate(float x,float z,float yaw=0.f) {
-        if(planetSoil_){planetSoil_->drive.ClearContacts();planetSoil_.reset();vehicle_.soilDrive=nullptr;vehicle_.soilDriving=false;}
+        if(planetSoil_){planetSoil_->mobility.ReleaseTreads();planetSoil_->drive.ClearContacts();planetSoil_.reset();vehicle_.soilDrive=nullptr;vehicle_.soilDriving=false;}
         if(road_){const auto body=road_->surface.body;const auto half=road_->surface.gridHalfOffset;BindSurface(body,half);road_->Locate({x,body.TangentHeight(x,z),z});}
         ++grassRelocation_;
         if(vehicle_.soilDrive)vehicle_.soilDrive->ClearContacts();

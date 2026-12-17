@@ -45,12 +45,12 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     };
     const auto random=[](uint32_t seed,uint32_t salt){return BotanicalVariation::Random(seed^salt);};
     result.habitat=[](WorldPoint relative,double radius){
-        return EarthFreeRoam()?ActiveEarthAtlas->MayContainLand(relative,radius):FirstPlanetReception||OceanGeography::Coast(relative)<=radius;
+        return EarthFreeRoam()?ActiveEarthAtlas->MayContainVegetation(relative,radius):FirstPlanetReception||OceanGeography::Coast(relative)<=radius;
     };
     const auto habitat=[hydro,stock,domain](XMFLOAT3 pos,int face,bool shore){
         if(EarthFreeRoam()){
             const auto relative=PlantStock::Global(WorldPoint{pos.x,pos.y,pos.z}-stock.body.center,face);
-            if(ActiveEarthAtlas->At(relative).Water())return VisualHydrography::Lake;
+            if(!ActiveEarthAtlas->At(relative).Grass())return VisualHydrography::Lake;
             if(ActiveEarthAtlas->MontrealIsland(relative)&&(ActiveEarthRoadMask&&ActiveEarthRoadMask->At(relative.x,relative.z)))
                 return VisualHydrography::Lake;
             return VisualHydrography::Forest;
@@ -136,14 +136,14 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         const auto coast=OceanGeography::Coast(page.origin-stock.body.center);
         const double margin=stock.Width()+2.*stock.step;
         if(EarthFreeRoam()){
-            if(!ActiveEarthAtlas->MayContainLand(page.origin-stock.body.center,margin))return;
+            if(!ActiveEarthAtlas->MayContainVegetation(page.origin-stock.body.center,margin))return;
         }else if(coast>margin)return;
         const bool shore=EarthFreeRoam()||coast>=-margin;
         const auto face=page.key.layer;
         const auto anchor=PlantStock::Local(page.origin-stock.body.center,face)+stock.body.center;
         const auto owns=[&](int x,int z){return stock.Owner(x,z,face)==page.key;};
         auto& plants=page.plants;
-        if(FirstPlanetReception&&ReceptionTreeProfile==ReceptionTrees::Low){
+        if(FirstPlanetReception&&!EarthFreeRoam()&&ReceptionTreeProfile==ReceptionTrees::Low){
             for(int z=page.z;z<page.z+page.depth;++z)for(int x=page.x;x<page.x+page.width;++x){
                 if(!owns(x,z))continue;
                 const int group=int(std::floor(double(x)/20.));

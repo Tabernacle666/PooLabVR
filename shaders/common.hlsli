@@ -445,6 +445,7 @@ uint RenderInstanceForRay(uint compactIndex){
 #define LightCount counts.z
 #define HasGlobalSun (lightBvhLayout.w!=0u)
 float SkyAmbient(){return nativeSky.z>0.f?nativeSky.w:1.f;}
+float SkyVertical(float3 v){return dot(radialAir.xyz,radialAir.xyz)>.5f?dot(v,radialAir.xyz):v.y;}
 // Analytic local rotor column, shared by precipitation and the fog composite.
 float3 ShuttleWashAt(float3 p){
     float3 flow=0.f;

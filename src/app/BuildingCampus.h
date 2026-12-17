@@ -479,13 +479,23 @@ public:
         input.forestExterior=false;
         input.forestFogExtension={};
         input.radialAir={};
+        input.earthSurface=input.earthBareTerrain=false;
         if(squareFog&&Territory().Ready()){
             const auto p=input.head.p;
             const auto head=WorldPoint{p.x,p.y,p.z}+input.headResidual;
             if(OnOuterSurface(head)){
                 const auto& body=Territory().Body();
                 const auto up=body.Up(head);
-                input.radialAir={float(up.x),float(up.y),float(up.z),float(body.Altitude(head))};
+                double height=body.Altitude(head);
+                if(EarthFreeRoam()){
+                    input.earthSurface=true;
+                    const auto geo=ActiveEarthAtlas->At(head-body.center);
+                    input.earthBareTerrain=geo.Desert()||geo.Ice();
+                    const PlanetSurface surface{body,TerritorialCatalog::Side*.5};
+                    if(const auto ground=surface.RadialContact(head))height-=(body.Altitude(*ground));
+                    else height-=geo.height;
+                }
+                input.radialAir={float(up.x),float(up.y),float(up.z),float(height)};
                 input.forestExterior=true;
                 return;
             }

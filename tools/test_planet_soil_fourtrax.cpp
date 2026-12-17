@@ -23,6 +23,8 @@ int main(int argc,char** argv){
         const auto geo=atlas.At(rel);
         assert(snow?geo.Ice():geo.Desert());
         assert(!geo.Grass()&&geo.TreeWeight()==0.);
+        assert(!atlas.MayContainVegetation(rel,7000.));
+        assert(!atlas.MayContainVegetation(rel,50000.));
         const auto contact=surface.RadialContact(surface.body.center+rel);
         assert(contact);
         auto r=admission.Acquire(*contact);
@@ -61,11 +63,16 @@ int main(int argc,char** argv){
             });
         }
         assert(tris&&relief>.0001);
+        const auto& leaves=r->Leaves();
+        const auto old=leaves.begin()->second;
+        r->Tick(0.);r->Snapshot();
+        assert(r->Leaves().begin()->second==old);
         assert(admission.Floor(r->Position({d.x,d.z},r->Ground({d.x,d.z}))));
         std::cout<<(snow?"Antarctica":"Sahara")<<": "<<r->patch.Edits().size()
             <<" physical columns, "<<tris<<" triangles, relief "<<relief<<" m\n";
     }
     const auto montreal=EarthGeo::Direction(45.505,-73.587)*Planet::Radius;
     assert(atlas.MontrealPark(montreal)&&EarthMatter::Technical(montreal,atlas));
+    assert(atlas.MayContainVegetation(montreal,7000.));
     std::cout<<"Mont Royal destination material "<<unsigned(EarthMatter::RecipeAt(montreal,atlas))<<"\n";
 }

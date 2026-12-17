@@ -154,13 +154,15 @@ public:
     EarthSample At(WorldPoint relative)const{return At(EarthGeo::Geographic(relative));}
     // Conservative mask test across all atlas grids. Never evict a small
     // island or a shoreline solely because the page centre is water.
-    bool MayContainLand(WorldPoint relative,double radius)const{
+    bool MayContainLand(WorldPoint relative,double radius,bool vegetationOnly=false)const{
+        // The hierarchy queries enclosing boxes whose centres can lie inside
+        // the sphere. A cone around the actual centre direction bounds them.
+        if(radius>=relative.Length())return true;
         const auto c=EarthGeo::Geographic(relative);
-        const double dlat=radius/Planet::Radius/EarthGeo::Rad;
+        const double dlat=std::asin(std::clamp(radius/relative.Length(),0.,1.))/EarthGeo::Rad;
         // Longitude span has its maximum at the most poleward edge.
         const double polar=std::min(90.,std::abs(c.lat)+dlat);
-        if(polar>=89.5)return true;
-        const double dlon=dlat/std::cos(polar*EarthGeo::Rad);
+        const double dlon=polar>=89.5?180.:std::min(180.,dlat/std::cos(polar*EarthGeo::Rad));
         const auto intersects=[&](const Grid& g){
             if(c.lat+dlat<g.south||c.lat-dlat>g.north)return false;
             for(double lon:{c.lon-360.,c.lon,c.lon+360.}){
@@ -172,15 +174,19 @@ public:
                 const auto y1=std::clamp<int64_t>(int64_t(std::floor((g.north-c.lat+dlat)*dy)),0,g.h-1);
                 for(auto y=y0;y<=y1;++y)for(auto x=x0;x<=x1;++x){
                     const auto b=g.biomes[size_t(y)*g.w+size_t(x)];
-                    if(b!=0&&b!=16)return true;
+                    if(b!=0&&b!=16&&(!vegetationOnly||(b!=13&&b!=15)))return true;
                 }
             }
             return false;
         };
         if(intersects(world_))return true;
         for(const auto& g:detail_)if(intersects(g))return true;
+        // Montreal's measured island mask can override an atlas water pixel.
+        if(vegetationOnly&&c.lat+dlat>=45.37&&c.lat-dlat<=45.74&&
+            c.lon+dlon>=-74.03&&c.lon-dlon<=-73.42)return true;
         return false;
     }
+    bool MayContainVegetation(WorldPoint relative,double radius)const{return MayContainLand(relative,radius,true);}
 };
 inline std::unique_ptr<const EarthAtlas> ActiveEarthAtlas;
 inline bool EarthFreeRoam(){return bool(ActiveEarthAtlas);}
