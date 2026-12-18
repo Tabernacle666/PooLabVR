@@ -3,24 +3,8 @@
 // Opt-in isolation only; all culling stages remain enabled by default.
 static const uint VisibilityInstanceFrustumBypass=2u,VisibilityInstanceHiZBypass=4u,
     VisibilityMeshletFrustumBypass=8u,VisibilityMeshletHiZBypass=16u;
-// Use the same split translation and reverse-Z offset as CameraClip.
-// Never form a planet-sized float position before adding a bounding corner.
-float3 CameraRelativeCenter(GpuInstance inst,float3 local,uint view){
-    precise float3 anchor=(inst.positionRadius.xyz-eye[view].xyz)+(inst.positionLow.xyz-eyeLow[view].xyz);
-    precise float3 center=anchor+Rotate(local*inst.scale.xyz,inst.rotation);
-    return center;
-}
-float4 CameraBoundClip(float3 p,uint view){
-    if(eyeLow[view].w==0.f)return mul(float4(p,1.f),vp[view]);
-    precise float4 clip=mul(float4(p,0.f),vp[view]);
-    clip.z+=eyeLow[view].w;
-    return clip;
-}
-bool Frustum(float4 sphere,uint view,out float2 lo,out float2 hi,out float nearest){
-    float3 p=sphere.xyz;float radius=sphere.w;
-    float4 c=CameraBoundClip(p,view);
-    float rx=radius*length(float3(vp[view][0][0],vp[view][1][0],vp[view][2][0]));float ry=radius*length(float3(vp[view][0][1],vp[view][1][1],vp[view][2][1]));float rz=radius*length(float3(vp[view][0][2],vp[view][1][2],vp[view][2][2]));float rw=radius;if(c.x+rx<-(c.w+rw)||c.x-rx>c.w+rw||c.y+ry<-(c.w+rw)||c.y-ry>c.w+rw||c.z+rz<0||c.z-rz>c.w+rw){lo=0;hi=1;nearest=1;return false;}
-    lo=1;hi=0;nearest=0;bool clipped=false;[unroll]for(uint k=0;k<8;k++){float3 offset=float3((k&1)?1:-1,(k&2)?1:-1,(k&4)?1:-1)*radius;float4 h=CameraBoundClip(p+offset,view);if(h.w<=timing.x){clipped=true;break;}float2 uv=h.xy/h.w*float2(.5,-.5)+.5;lo=min(lo,uv);hi=max(hi,uv);nearest=max(nearest,h.z/h.w);}if(clipped){lo=0;hi=1;nearest=1;}return true;}
+bool Frustum(float4 sphere,uint view,out float2 lo,out float2 hi,out float nearest){float3 p=sphere.xyz;float radius=sphere.w;float4 c=mul(float4(p,1),vp[view]);float rx=radius*length(float3(vp[view][0][0],vp[view][1][0],vp[view][2][0]));float ry=radius*length(float3(vp[view][0][1],vp[view][1][1],vp[view][2][1]));float rz=radius*length(float3(vp[view][0][2],vp[view][1][2],vp[view][2][2]));float rw=radius;if(c.x+rx<-(c.w+rw)||c.x-rx>c.w+rw||c.y+ry<-(c.w+rw)||c.y-ry>c.w+rw||c.z+rz<0||c.z-rz>c.w+rw){lo=0;hi=1;nearest=1;return false;}
+    lo=1;hi=0;nearest=0;bool clipped=false;[unroll]for(uint k=0;k<8;k++){float3 offset=float3((k&1)?1:-1,(k&2)?1:-1,(k&4)?1:-1)*radius;float4 h=mul(float4(p+offset,1),vp[view]);if(h.w<=timing.x){clipped=true;break;}float2 uv=h.xy/h.w*float2(.5,-.5)+.5;lo=min(lo,uv);hi=max(hi,uv);nearest=max(nearest,h.z/h.w);}if(clipped){lo=0;hi=1;nearest=1;}return true;}
 // BuildingSession::Visual emits the centered unit cube (or the centered
 // pane, contained by that cube). MG2 copies the original source vertices;
 // its selected cuts cannot extend beyond the source cube. Destruction
@@ -60,25 +44,12 @@ float3 CameraBoxCenter(GpuInstance instance,float4 sphere,float4 box){
     return box.w>1.5f?instance.positionRadius.xyz:sphere.xyz;
 }
 
-float3 CameraProjectionCenter(GpuInstance inst,float4 sphere,float4 box,uint view){
-    if(eyeLow[view].w==0.f)return CameraBoxCenter(inst,sphere,box);
-    float3 local=0.f;
-    if(box.w<=1.5f){
-        local=LoadMeshRange(inst.mesh).bounds.xyz;
-        if((inst.flags&2u)!=0u){
-            StructuredBuffer<float4> deformed=ResourceDescriptorHeap[DeformedBounds];
-            local=deformed[inst.mesh].xyz;
-        }
-    }
-    return CameraRelativeCenter(inst,local,view);
-}
-
 // Clip-space projection of the actual oriented box. A common outside
 // plane rejects the entire convex volume. A near-plane intersection
 // deliberately disables Hi-Z rejection, including when the eye is inside.
 bool OrientedBoxFrustum(GpuInstance instance,float3 boxCenter,float3 halfExtent,uint view,out float2 lo,
                        out float2 hi,out float nearest){
-    const float4 center=CameraBoundClip(boxCenter,view);
+    const float4 center=mul(float4(boxCenter,1.f),vp[view]);
     const float4 dx=mul(float4(Rotate(float3(halfExtent.x,0.f,0.f),instance.rotation),0.f),vp[view]);
     const float4 dy=mul(float4(Rotate(float3(0.f,halfExtent.y,0.f),instance.rotation),0.f),vp[view]);
     const float4 dz=mul(float4(Rotate(float3(0.f,0.f,halfExtent.z),instance.rotation),0.f),vp[view]);
@@ -113,9 +84,8 @@ bool OrientedBoxFrustum(GpuInstance instance,float3 boxCenter,float3 halfExtent,
 bool CameraInstanceFrustum(GpuInstance instance,float4 sphere,float4 box,
                            uint view,out float2 lo,out float2 hi,out float nearest){
     if((dimensions.w&VisibilityInstanceFrustumBypass)!=0u){lo=0.f;hi=1.f;nearest=1.f;return true;}
-    const float3 center=CameraProjectionCenter(instance,sphere,box,view);
-    [branch]if(box.w>0.f)return OrientedBoxFrustum(instance,center,box.xyz,view,lo,hi,nearest);
-    return Frustum(float4(center,sphere.w),view,lo,hi,nearest);
+    [branch]if(box.w>0.f)return OrientedBoxFrustum(instance,CameraBoxCenter(instance,sphere,box),box.xyz,view,lo,hi,nearest);
+    return Frustum(sphere,view,lo,hi,nearest);
 }
 
 // One opaque AABB per building. A tree is rejected when the segment from
@@ -161,16 +131,14 @@ bool ForestOccludedByBuilding(float3 root,uint view){
 
 bool CameraNearBuilding(GpuInstance instance,float4 sphere,float4 box,uint view){
     if((instance.flags&OASIS_INSTANCE_BUILDING)==0u)return false;
-    const float3 center=CameraProjectionCenter(instance,sphere,box,view);
-    const float3 relative=eyeLow[view].w==0.f?center-eye[view].xyz:center;
     [branch]if(box.w>0.f){
         // Use the same bound for near protection and projected visibility.
-        const float3 local=Rotate(-relative,
+        const float3 local=Rotate(eye[view].xyz-CameraBoxCenter(instance,sphere,box),
                                   float4(-instance.rotation.xyz,instance.rotation.w));
         const float3 delta=max(abs(local)-box.xyz,0.f);
         return dot(delta,delta)<=.28f*.28f;
     }
-    const float3 delta=relative;
+    const float3 delta=sphere.xyz-eye[view].xyz;
     const float reach=sphere.w+.28f;
     return dot(delta,delta)<reach*reach;
 }

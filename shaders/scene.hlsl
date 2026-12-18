@@ -171,12 +171,12 @@ float4 WorldMeshletSphere(GpuInstance instance,float4 local){
     const float3 scale=abs(instance.scale.xyz);
     return float4(World(local.xyz,instance),local.w*max(scale.x,max(scale.y,scale.z))+0.00291262136f+(weatherParams.x>0.f&&(instance.flags&OASIS_INSTANCE_FOREST)!=0u&&(instance.flags&(OASIS_INSTANCE_METRIC_BARK|OASIS_INSTANCE_FOREST_INSECTS))==0u?.23f:0.f));
 }
-bool MeshletSphereInAnyView(float4 sphere,float3 anchor,float3 residual,float3 offset){
+bool MeshletSphereInAnyView(float4 sphere,float3 anchor,float3 offset){
     const float radius=sphere.w;
     // The mesh output counts and triangle indices are shared by all view instances.
     [loop]for(uint eyeIndex=0;eyeIndex<ViewCount;++eyeIndex){
         const float3 eyeCenter=eyeLow[eyeIndex].w==0.f?sphere.xyz:
-            ((anchor-eye[eyeIndex].xyz)+(residual-eyeLow[eyeIndex].xyz))+offset;
+            ((anchor-eye[eyeIndex].xyz)-eyeLow[eyeIndex].xyz)+offset;
         const float4 center=float4(eyeCenter,1.f);
         bool inside=true;
         [unroll]for(uint plane=0;plane<6u;++plane)
@@ -189,7 +189,7 @@ bool PagedMeshletInAnyView(GpuInstance instance,uint meshlet){
     [branch]if(!IsForestPage(instance.mesh)||(dimensions.w&VisibilityMeshletFrustumBypass)!=0u)return true;
     StructuredBuffer<float4> bounds=ResourceDescriptorHeap[DomainResource(ResourceDomainMeshes,Mg2Bounds)];
     const float4 local=bounds[meshlet];
-    return MeshletSphereInAnyView(WorldMeshletSphere(instance,local),instance.positionRadius.xyz,instance.positionLow.xyz,
+    return MeshletSphereInAnyView(WorldMeshletSphere(instance,local),instance.positionRadius.xyz,
         Rotate(local.xyz*instance.scale.xyz,instance.rotation));
 }
 
@@ -437,15 +437,13 @@ bool DepthMeshletVisible(GpuInstance inst,uint index){
     // Both tests used to transform the same immutable MG2 bound separately.
     const float4 sphere=WorldMeshletSphere(inst,local);
     if(paged&&(dimensions.w&VisibilityMeshletFrustumBypass)!=0u)return true;
-    if(paged&&!MeshletSphereInAnyView(sphere,inst.positionRadius.xyz,inst.positionLow.xyz,Rotate(local.xyz*inst.scale.xyz,inst.rotation)))return false;
+    if(paged&&!MeshletSphereInAnyView(sphere,inst.positionRadius.xyz,Rotate(local.xyz*inst.scale.xyz,inst.rotation)))return false;
     [loop]for(uint eyeIndex=0;eyeIndex<ViewCount;++eyeIndex){
-        const bool split=eyeLow[eyeIndex].w!=0.f;
-        const float3 center=split?CameraRelativeCenter(inst,local.xyz,eyeIndex):sphere.xyz;
-        const float3 delta=split?center:center-eye[eyeIndex].xyz;
+        const float3 delta=sphere.xyz-eye[eyeIndex].xyz;
         const float reach=sphere.w+.28f;
         if(dot(delta,delta)<=reach*reach)return true;
         float2 lo,hi;float nearest;
-        if(Frustum(float4(center,sphere.w),eyeIndex,lo,hi,nearest)&&
+        if(Frustum(sphere,eyeIndex,lo,hi,nearest)&&
            ((dimensions.w&VisibilityMeshletHiZBypass)!=0u||!Occluded(lo,hi,nearest,eyeIndex)))
             return true;
     }

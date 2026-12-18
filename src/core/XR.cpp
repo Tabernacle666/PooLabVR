@@ -302,16 +302,12 @@ void XR::EndFrame(const XRFrame& f){
         f.presentationFailure!=XRFrameFailure::Tracking;
     // Live A/B of compositor depth reprojection. Native color, depth,
     // MG2, DLSS, pose and swapchain ownership remain unchanged.
-    // Bind the policy to the actual pair, including re-submitted frames.
-    // Keep native depth rendering and the F8 override in both modes.
-    const bool barren=fresh?(live&&f.input.earthBarrenKind!=0u):lastPresented_.barren;
-    bool& submitDepth=barren?submitBarrenDepth_:submitCompositionDepth_;
     const bool depthKey=(GetAsyncKeyState(VK_F8)&0x8000)!=0;
     if(((depthKey&&!depthReprojectionKeyHeld_)||f.toggleCompositionDepth)&&live){
-        submitDepth=!submitDepth;
+        submitCompositionDepth_=!submitCompositionDepth_;
         char line[256];std::snprintf(line,sizeof(line),
             "xr_depth_ab frame=%llu submit_depth=%u fresh=%u fresh_total=%llu reused_total=%llu\r\n",
-            static_cast<unsigned long long>(f.input.frameId),unsigned(submitDepth),unsigned(fresh),
+            static_cast<unsigned long long>(f.input.frameId),unsigned(submitCompositionDepth_),unsigned(fresh),
             static_cast<unsigned long long>(freshTotal_),static_cast<unsigned long long>(reusedTotal_));
         DiagnosticLine(line);
     }
@@ -337,7 +333,6 @@ void XR::EndFrame(const XRFrame& f){
     if(fresh){
         if(f.viewCount!=viewCount_)Fail("OpenXR frame view topology mismatch");
         lastPresented_.views=views_;
-        lastPresented_.barren=barren;
         lastPresented_.frame=f.input.frameId;
         lastPresented_.trackingRevision=f.input.trackingRevision;
         lastPresented_.farClipMeters=f.input.farClipMeters;
@@ -360,7 +355,7 @@ void XR::EndFrame(const XRFrame& f){
             d[i]={XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR};
             d[i].subImage={depth_,{{0,0},{int32_t(submitWidth_),int32_t(submitHeight_)}},i};
             d[i].minDepth=0;d[i].maxDepth=1;d[i].nearZ=farClip/depthScale;d[i].farZ=NearZ/depthScale;
-            p[i]={XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};p[i].next=submitDepth?&d[i]:nullptr;
+            p[i]={XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};p[i].next=submitCompositionDepth_?&d[i]:nullptr;
             p[i].pose=source[i].pose;p[i].fov=source[i].fov;
             p[i].subImage={color_,{{0,0},{int32_t(submitWidth_),int32_t(submitHeight_)}},i};
         }

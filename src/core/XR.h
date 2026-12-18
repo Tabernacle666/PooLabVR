@@ -112,7 +112,7 @@ class XR {
         uint64_t frame{},trackingRevision{},immersionRevision{};
         float farClipMeters{},sceneUnitsPerMeter{},immersionTrackingScale{1.f};
         uint32_t color{},depth{};
-        bool valid{},barren{};
+        bool valid{};
     } lastPresented_;
     bool swapchainsHeld_{};
     uint32_t heldColor_{},heldDepth_{};
@@ -120,7 +120,6 @@ class XR {
     XRFrameFailure lastFailure_{XRFrameFailure::None};
     bool lastReused_{};
     bool submitCompositionDepth_{true},depthReprojectionKeyHeld_{};
-    bool submitBarrenDepth_{};
     void ReleaseHeldSwapchains();
     XrGraphicsRequirementsD3D12KHR requirements_{XR_TYPE_GRAPHICS_REQUIREMENTS_D3D12_KHR};
     XrViewConfigurationType viewConfigurationType_{};uint32_t viewCount_{};std::array<XrView,MaxViews> views_{};XrSessionState state_{XR_SESSION_STATE_UNKNOWN};
