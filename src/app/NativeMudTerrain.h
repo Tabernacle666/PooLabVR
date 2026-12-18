@@ -672,7 +672,8 @@ class NativeMudTerrain {
         std::vector<WorldRegistry::Change> reset;std::vector<uint32_t> retired;
         for(auto it=fieldFrozen_.begin();it!=fieldFrozen_.end();){
             const Key b=it->first;
-            if(BlockNear(b,viewer,FieldExit)){++it;continue;}
+            // Keep published relief visible beyond the active simulation window.
+            if(!it->second.meshes.empty()||BlockNear(b,viewer,FieldExit)){++it;continue;}
             const std::array<WorldObject,1> added{FieldObject({b.x*BlockPages,b.y*BlockPages},true)};
             const auto ids=world.ApplyBatch({},it->second.routes,added,{},{},true);
             for(auto mesh:it->second.meshes)graphics.ReleaseRuntimeMesh(mesh);
