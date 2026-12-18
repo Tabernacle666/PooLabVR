@@ -25,10 +25,22 @@ struct FourTraxDynamics {
     static constexpr double idle=idleRpm/RpmPerRadSecond;
     double x{},z{},yaw{},speed{},engine{idle},combustionLoad{};
     AtcGear gear{AtcGear::Neutral};
+    AtcSoilDrive firmDrive{FourTraxSoilSetup()};
     AtcSoilDrive* soilDrive{};
+    AtcSoilDrive& Drive(){return soilDrive?*soilDrive:firmDrive;}
+    const AtcSoilDrive& Drive()const{return soilDrive?*soilDrive:firmDrive;}
+    void ChangeSoil(AtcSoilDrive* next,double yawChange){
+        if(next==soilDrive)return;
+        auto& previous=Drive();
+        if(next)next->setup=FourTraxSoilSetup();
+        auto& destination=next?*next:firmDrive;
+        destination.ContinueFrom(previous,yawChange);
+        previous.ClearContacts();
+        soilDrive=next;
+    }
     double rearOmega{}, frontOmega{}, lateralSpeed{}, yawRate{};
     double frontWheelDelta{}, rearWheelDelta{};
-    bool soilDriving{};
+    bool axlesInitialized{};
     // Measured in the simulation at the clutch, not inferred from throttle.
     double transmittedClutchNm{}, transmittedAxleNm{}, clutchSlipRadS{};
 
@@ -91,8 +103,11 @@ struct FourTraxDynamics {
     }
 
     // TRX300FW: 239 kg dry; equipped mass and clutch calibration are estimates.
-    double Step(AtcCommand input,double minX,double maxX,double minZ,double maxZ,double waterDepth=0.,double roadPitch=0.) {
-        constexpr double mass=385.; // equipped ATV + rider, lab estimate
+    double Step(AtcCommand input,double minX,double maxX,double minZ,double maxZ,double waterDepth,double roadPitch=0.) {
+        firmDrive.SetRoadPlane(0.,roadPitch,0.,yaw,waterDepth);
+        return Step(input,minX,maxX,minZ,maxZ);
+    }
+    double Step(AtcCommand input,double minX,double maxX,double minZ,double maxZ) {
         const auto& tune=Tuning();
         const double inertia=tune.inertia;
         const double idle=tune.idleRpm/RpmPerRadSecond;
@@ -113,21 +128,17 @@ struct FourTraxDynamics {
         // friction transfers torque according to the actual shaft speed difference.
         shiftClutch+=(1.-shiftClutch)*(1.-std::exp(-Tick/.14));
         const double reduction=FourTraxReduction(gear)*(gear==AtcGear::Reverse?-1.:1.);
-        const double before=speed;
         frontWheelDelta=rearWheelDelta=0.;
         transmittedClutchNm=transmittedAxleNm=clutchSlipRadS=0.;
         AtcSoilMotion motion{x,z,yaw,speed,lateralSpeed,yawRate,rearOmega,frontOmega};
-        // Do not change integrators when a tire crosses a material boundary.
-        // Firm and soft fractions are resolved by the same contact solver.
-        const bool soft=soilDrive!=nullptr;
-        if(soft&&!soilDriving){
-            motion.rearOmega=speed/radius;motion.frontOmega=motion.rearOmega*FrontRatio;
-            motion.lateralMps=0.;motion.yawRate=speed*std::tan(input.steering)/1.238;
-        }else if(!soft&&soilDriving){
-            if(soilDrive)soilDrive->ClearContacts();
-            lateralSpeed=yawRate=0.;
+        auto& drive=Drive();
+        if(!axlesInitialized){
+            if(rearOmega==0.&&frontOmega==0.){
+                motion.rearOmega=speed/radius;
+                motion.frontOmega=motion.rearOmega*FrontRatio;
+            }
+            axlesInitialized=true;
         }
-        soilDriving=soft;
         const double beforeRear=motion.rearOmega,beforeFront=motion.frontOmega;
         if(engineRunning){
             const double rpm=Rpm();
@@ -146,47 +157,30 @@ struct FourTraxDynamics {
                 inertia,1.15,.006,pumping,.34,limit,Tick,fires,takeUpDrag);
             engine=free.speed;
             combustionLoad=free.combustion/23.;
-            double driveSpeed=soft?motion.rearOmega*radius:speed;
+            double driveSpeed=motion.rearOmega*radius;
             const double backDrivenRpm=driveSpeed*reduction/radius*RpmPerRadSecond;
             const double engagement=Clamp((std::max(Rpm(),backDrivenRpm)-1450.)/1200.,0.,1.);
             // The physical-contact solver uses axle inertia on every surface.
             // Crank coupling uses the reflected inertia of both linked axles.
-            const double drivenMass=soft?(soilDrive->setup.rearInertia+soilDrive->setup.frontInertia*FrontRatio*FrontRatio)/(radius*radius):mass;
+            const double drivenMass=(drive.setup.rearInertia+drive.setup.frontInertia*FrontRatio*FrontRatio)/(radius*radius);
             const double beforeCouple=engine;
             clutchSlipRadS=engine-driveSpeed*reduction/radius;
             CoupleCrank(engine,driveSpeed,reduction,radius,inertia,drivenMass,tune.clutchNm*engagement*shiftClutch,Tick);
             transmittedClutchNm=(beforeCouple-engine)*inertia/Tick;
             transmittedAxleNm=transmittedClutchNm*reduction;
-            if(soft){motion.rearOmega=driveSpeed/radius;motion.frontOmega=motion.rearOmega*FrontRatio;}else speed=driveSpeed;
+            motion.rearOmega=driveSpeed/radius;motion.frontOmega=motion.rearOmega*FrontRatio;
         }
-        if(soft){
-            soilDrive->Resolve(motion,input.steering,input.front,input.rear,Tick);
-            LockAxles(motion,soilDrive->setup);
-            rearOmega=motion.rearOmega;frontOmega=motion.frontOmega;
-            rearWheelDelta=(beforeRear+rearOmega)*.5*Tick;
-            frontWheelDelta=(beforeFront+frontOmega)*.5*Tick;
-            if(motion.x<minX||motion.x>maxX||motion.z<minZ||motion.z>maxZ){
-                speed=lateralSpeed=yawRate=0.;return rearWheelDelta;
-            }
-            soilDrive->AdvanceTread(motion,input.steering,frontWheelDelta,rearWheelDelta);
-            x=motion.x;z=motion.z;yaw=motion.yaw;
-            speed=motion.forwardMps;lateralSpeed=motion.lateralMps;yawRate=motion.yawRate;
-            return rearWheelDelta;
+        drive.Resolve(motion,input.steering,input.front,input.rear,Tick);
+        LockAxles(motion,drive.setup);
+        rearOmega=motion.rearOmega;frontOmega=motion.frontOmega;
+        rearWheelDelta=(beforeRear+rearOmega)*.5*Tick;
+        frontWheelDelta=(beforeFront+frontOmega)*.5*Tick;
+        if(motion.x<minX||motion.x>maxX||motion.z<minZ||motion.z>maxZ){
+            speed=lateralSpeed=yawRate=0.;return rearWheelDelta;
         }
-        const double wetArea=.84*std::min(waterDepth,.79);
-        const double resist=38.+(.58+500.*wetArea)*speed*speed+1400.*input.front+850.*input.rear;
-        const double nextSpeed=ApplyRoadResistance(speed+9.81*std::sin(roadPitch)*Tick,resist,mass,Tick);
-        const double distance=(before+nextSpeed)*.5*Tick;
-        const double turn=distance*std::tan(input.steering)/1.238;
-        const double nextX=x+std::sin(yaw+turn*.5)*distance;
-        const double nextZ=z+std::cos(yaw+turn*.5)*distance;
-        if(nextX<minX||nextX>maxX||nextZ<minZ||nextZ>maxZ){speed=0.;return 0.;}
-        speed=nextSpeed;
-        x=nextX;
-        z=nextZ;
-        yaw=std::remainder(yaw+turn,2.*Pi);
-        rearOmega=frontOmega=speed/radius;
-        rearWheelDelta=frontWheelDelta=distance/radius;
+        drive.AdvanceTread(motion,input.steering,frontWheelDelta,rearWheelDelta);
+        x=motion.x;z=motion.z;yaw=motion.yaw;
+        speed=motion.forwardMps;lateralSpeed=motion.lateralMps;yawRate=motion.yawRate;
         return rearWheelDelta;
     }
     double Rpm() const {return engine*30./Pi;}

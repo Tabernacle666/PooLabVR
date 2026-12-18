@@ -21,6 +21,10 @@ class FourTraxSession final {
     std::optional<PlanetRoad> road_;
     std::shared_ptr<EarthSoilAdmission::Region> planetSoil_;
     double planetYaw_{};
+    double ChartYaw(const EarthSoilAdmission::Region& region)const{
+        const auto h=road_->right*std::sin(vehicle_.yaw)+road_->forward*std::cos(vehicle_.yaw);
+        return std::atan2(PlanetRoad::Dot3(h,region.east),PlanetRoad::Dot3(h,region.north));
+    }
     void SelectPlanetSoil(){
         if(!road_||!ActivePlanetSoil)return;
         if(planetSoil_&&planetSoil_->Owns(planetSoil_->Local(road_->origin)))return;
@@ -29,19 +33,18 @@ class FourTraxSession final {
         const auto p=technical?road_->surface.RadialContact(road_->origin).value_or(road_->Position()):road_->Position();
         auto next=technical?ActivePlanetSoil->Acquire(p):nullptr;
         if(next==planetSoil_)return;
-        if(planetSoil_){planetSoil_->mobility.ReleaseTreads();planetSoil_->drive.ClearContacts();}
+        const double from=planetSoil_?planetYaw_:vehicle_.yaw;
+        const double to=next?ChartYaw(*next):vehicle_.yaw;
+        if(planetSoil_)planetSoil_->mobility.ReleaseTreads();
+        vehicle_.ChangeSoil(next?&next->drive:nullptr,to-from);
         planetSoil_=std::move(next);
-        vehicle_.soilDrive=planetSoil_?&planetSoil_->drive:nullptr;
-        vehicle_.soilDriving=false;
-        if(planetSoil_){planetSoil_->drive.setup=FourTraxSoilSetup();planetSoil_->drive.ClearContacts();}
     }
     // Re-express the transported heading and position in the admitted metric
     // chart for the real tyre/soil solver. Convert back after each physics tick.
     void EnterChart(){
         const auto p=planetSoil_->Local(road_->origin);
-        const auto h=road_->right*std::sin(vehicle_.yaw)+road_->forward*std::cos(vehicle_.yaw);
         vehicle_.x=p.x;vehicle_.z=p.y;
-        vehicle_.yaw=std::atan2(PlanetRoad::Dot3(h,planetSoil_->east),PlanetRoad::Dot3(h,planetSoil_->north));
+        vehicle_.yaw=ChartYaw(*planetSoil_);
     }
     void ExitChart(){
         planetYaw_=vehicle_.yaw;
@@ -50,19 +53,17 @@ class FourTraxSession final {
         vehicle_.yaw=std::atan2(PlanetRoad::Dot3(h,road_->right),PlanetRoad::Dot3(h,road_->forward));
     }
     static constexpr VehicleStreetContact::WheelFootprint footprint{.619f,-.619f,.84f,.84f};
-    VehicleStreetContact Contact()const{
-        if(road_){
-            if(planetSoil_&&vehicle_.soilDriving&&planetSoil_->drive.HasBodyPose())
-                return {float(planetSoil_->drive.BodyWorldHeight()),float(planetSoil_->drive.BodyPitch()),float(planetSoil_->drive.BodyRoll())};
-            return road_->support;
-        }
-        if(vehicle_.soilDrive&&vehicle_.soilDriving&&vehicle_.soilDrive->HasBodyPose())
-            return {float(vehicle_.soilDrive->BodyWorldHeight()),float(vehicle_.soilDrive->BodyPitch()),float(vehicle_.soilDrive->BodyRoll())};
+    VehicleStreetContact GroundSupport()const{
+        if(road_)return road_->support;
         return VehicleStreetContact::Sample(terrain_.z,vehicle_.x,vehicle_.z,vehicle_.yaw,footprint,groundContext_,ground_);
     }
+    VehicleStreetContact Contact()const{
+        const auto& drive=vehicle_.Drive();
+        if(!drive.HasBodyPose())return GroundSupport();
+        return {float(drive.BodyWorldHeight()),float(drive.BodyPitch()),float(drive.BodyRoll())};
+    }
     XMFLOAT3 BodyPosition() const {
-        const auto offset=vehicle_.soilDrive&&vehicle_.soilDriving&&vehicle_.soilDrive->HasBodyPose()
-            ?vehicle_.soilDrive->BodyOffset(vehicle_.yaw):Matter::Tangent2{};
+        const auto offset=vehicle_.Drive().BodyOffset(vehicle_.yaw);
         return {float(vehicle_.x+offset.x),Contact().height,float(vehicle_.z+offset.y)};
     }
     XMMATRIX BodyTranslation() const {
@@ -70,11 +71,12 @@ class FourTraxSession final {
     }
     WorldPoint RootPosition()const{
         if(road_){
-            if(planetSoil_&&vehicle_.soilDriving&&planetSoil_->drive.HasBodyPose()){
-                const auto offset=planetSoil_->drive.BodyOffset(planetYaw_);
-                return road_->origin+road_->up*planetSoil_->drive.BodyWorldHeight()+planetSoil_->east*offset.x+planetSoil_->north*offset.y;
-            }
-            return road_->Position();
+            const auto& drive=vehicle_.Drive();
+            if(!drive.HasBodyPose())return road_->Position();
+            const auto offset=drive.BodyOffset(planetSoil_?planetYaw_:vehicle_.yaw);
+            const auto right=planetSoil_?planetSoil_->east:road_->right;
+            const auto forward=planetSoil_?planetSoil_->north:road_->forward;
+            return road_->origin+road_->up*drive.BodyWorldHeight()+right*offset.x+forward*offset.y;
         }
         const auto p=BodyPosition();return {p.x,p.y,p.z};
     }
@@ -128,7 +130,7 @@ class FourTraxSession final {
         Rotate("TRX_STEER_FL",{0,.992546,.121869},l);
         Rotate("TRX_STEER_FR",{0,.992546,.121869},r);
         {
-            const auto travel=[&](unsigned i){return vehicle_.soilDrive&&vehicle_.soilDriving?float(std::clamp(vehicle_.soilDrive->SuspensionTravel(i),-.065,.065)):0.f;};
+            const auto travel=[&](unsigned i){return float(std::clamp(vehicle_.Drive().SuspensionTravel(i),-.065,.065));};
             for(auto [name,i]:{std::pair{"TRX_SUSP_FL",0u},std::pair{"TRX_SUSP_FR",3u}}){
                 const auto node=Node(name);poses_[node].pose.p=rest_[node].pose.p;
                 poses_[node].pose.p.y+=travel(i);
@@ -210,13 +212,23 @@ class FourTraxSession final {
         }
         accumulated_+=(rider_.Running()||demo_)?dt:0.;
         double frontRadians=0.,rearRadians=0.;
+        bool firstStep=true,steppedOnSoil=false;
         while(accumulated_>=FourTraxDynamics::Tick&&!Complete()){
             accumulated_-=FourTraxDynamics::Tick;
             if(demo_)command_=AtcDemo(Elapsed());
             if(road_&&ActivePlanetSoil){SelectPlanetSoil();if(planetSoil_)EnterChart();}
             const auto previousX=vehicle_.x,previousZ=vehicle_.z;
             const double edge=road_?std::numeric_limits<double>::infinity():terrain_.w-1.5;
-            vehicle_.Step(command_,terrain_.x-edge,terrain_.x+edge,terrain_.y-edge,terrain_.y+edge,road_?road_->waterDepth:0.,road_?road_->support.pitch:0.);
+            if(!vehicle_.soilDrive&&(firstStep||steppedOnSoil)){
+                // Reuse the four samples taken in Apply. Substeps advance on
+                // that plane until the next sample or a new region.
+                if(road_&&steppedOnSoil)road_->Sample(vehicle_.yaw,footprint,groundContext_,ground_);
+                const auto ground=GroundSupport();
+                vehicle_.firmDrive.SetRoadPlane(ground.height,ground.pitch,ground.roll,vehicle_.yaw,road_?road_->waterDepth:0.);
+            }
+            steppedOnSoil=vehicle_.soilDrive!=nullptr;
+            firstStep=false;
+            vehicle_.Step(command_,terrain_.x-edge,terrain_.x+edge,terrain_.y-edge,terrain_.y+edge);
             if(planetSoil_)ExitChart();
             else if(road_)road_->Move(vehicle_.x-previousX,vehicle_.z-previousZ);
             frontRadians+=vehicle_.frontWheelDelta;
@@ -290,9 +302,8 @@ public:
     }
     void SwitchSoil(AtcSoilDrive& soil){
         if(vehicle_.soilDrive==&soil)return;
-        if(vehicle_.soilDrive){vehicle_.soilDrive->SetMudImpactQuery(nullptr,nullptr);vehicle_.soilDrive->ClearContacts();}
-        soil.setup=FourTraxSoilSetup();soil.ClearContacts();
-        vehicle_.soilDrive=&soil;vehicle_.soilDriving=false;
+        if(vehicle_.soilDrive)vehicle_.soilDrive->SetMudImpactQuery(nullptr,nullptr);
+        vehicle_.ChangeSoil(&soil,0.);
         if(mudCollision_){
             mudCollision_->Rebase(soil.MudWorldOrigin());mudCollision_->Update(poses_,true);
             soil.SetMudImpactQuery(mudCollision_.get(),&VehicleMudCollision::Query);
@@ -348,8 +359,8 @@ public:
         const auto up=road_->surface.body.Up(origin);
         if(!(std::abs(PlanetRoad::Dot3(p.right,up))<1.e-6))return false;
         if(planetSoil_){planetSoil_->mobility.ReleaseTreads();planetSoil_->drive.ClearContacts();planetSoil_.reset();vehicle_.soilDrive=nullptr;}
-        if(vehicle_.soilDrive)vehicle_.soilDrive->ClearContacts();
-        vehicle_.soilDriving=false;vehicle_.speed=vehicle_.lateralSpeed=vehicle_.yawRate=0.;
+        vehicle_.Drive().ClearContacts();
+        vehicle_.axlesInitialized=false;vehicle_.speed=vehicle_.lateralSpeed=vehicle_.yawRate=0.;
         vehicle_.rearOmega=vehicle_.frontOmega=0.;
         vehicle_.gear=AtcGear::Neutral;command_={};command_.gear=vehicle_.gear;
         vehicle_.frontWheelDelta=vehicle_.rearWheelDelta=0.;
@@ -367,11 +378,11 @@ public:
         return true;
     }
     void Relocate(float x,float z,float yaw=0.f) {
-        if(planetSoil_){planetSoil_->mobility.ReleaseTreads();planetSoil_->drive.ClearContacts();planetSoil_.reset();vehicle_.soilDrive=nullptr;vehicle_.soilDriving=false;}
+        if(planetSoil_){planetSoil_->mobility.ReleaseTreads();planetSoil_->drive.ClearContacts();planetSoil_.reset();vehicle_.soilDrive=nullptr;}
         if(road_){const auto body=road_->surface.body;const auto half=road_->surface.gridHalfOffset;BindSurface(body,half);road_->Locate({x,body.TangentHeight(x,z),z});}
         ++grassRelocation_;
-        if(vehicle_.soilDrive)vehicle_.soilDrive->ClearContacts();
-        vehicle_.soilDriving=false;vehicle_.speed=vehicle_.lateralSpeed=vehicle_.yawRate=0.;
+        vehicle_.Drive().ClearContacts();
+        vehicle_.axlesInitialized=false;vehicle_.speed=vehicle_.lateralSpeed=vehicle_.yawRate=0.;
         vehicle_.rearOmega=vehicle_.frontOmega=0.;
         vehicle_.x=x; vehicle_.z=z;vehicle_.yaw=yaw;
         vehicle_.gear=AtcGear::Neutral;command_={};command_.gear=vehicle_.gear;
