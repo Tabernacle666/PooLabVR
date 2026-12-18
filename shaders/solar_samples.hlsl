@@ -133,7 +133,7 @@ SolarReceiver SolarReadReceiver(Texture2DArray<float> depth,uint2 pixel,uint vie
 bool SolarCompatible(SolarReceiver a,SolarReceiver b){
     if(!a.valid||!b.valid||a.receiver!=b.receiver||dot(a.n,b.n)<.999f)return false;
     const float footprint=max(a.footprint,b.footprint);
-    const float3 delta=a.p-b.p;
+    const float3 delta=a.tracePoint-b.tracePoint;
     const float limit=3.f*footprint+0.116504854f;
     return dot(delta,delta)<=limit*limit&&
         abs(dot(delta,a.n))<=0.116504854f+.05f*footprint&&
@@ -281,7 +281,7 @@ groupshared uint solarGroupOwner[64];
 SolarReceiver SolarGroupReceiver(uint lane){
     SolarReceiver r=(SolarReceiver)0;
     const float4 p=solarGroupPosition[lane],n=solarGroupNormal[lane];
-    r.p=p.xyz;r.footprint=p.w;r.n=n.xyz;r.value=n.w;
+    r.tracePoint=p.xyz;r.p=traceBase.xyz+r.tracePoint;r.footprint=p.w;r.n=n.xyz;r.value=n.w;
     r.receiver=solarGroupOwner[lane];
     r.valid=r.value>=0.f;return r;
 }
@@ -304,7 +304,9 @@ void SolarSamplesMain(uint3 group:SV_GroupID,uint3 thread:SV_GroupThreadID,uint 
     if(r.valid&&anchor&&r.value<0.f){
         OpticalCount(sample,25u);r.value=SolarTraceReceiver(r,id.z,sample);
     }
-    solarGroupPosition[lane]=float4(r.p,r.footprint);
+    // Use the same local origin as the ray. ECEF floats can collapse
+    // distinct depth layers into the same position at planetary distances.
+    solarGroupPosition[lane]=float4(r.tracePoint,r.footprint);
     solarGroupNormal[lane]=float4(r.n,r.valid?r.value:-1.f);
     solarGroupOwner[lane]=r.receiver;
     GroupMemoryBarrierWithGroupSync();
@@ -315,7 +317,7 @@ void SolarSamplesMain(uint3 group:SV_GroupID,uint3 thread:SV_GroupThreadID,uint 
         bool canReuseShadow=false;
         if(low){
             const float width=max(r.footprint,a.footprint);
-            const float3 delta=r.p-a.p;
+            const float3 delta=r.tracePoint-a.tracePoint;
             canReuseShadow=a.valid&&a.receiver==r.receiver&&(a.value==0.f||a.value==1.f)&&
                 dot(r.n,a.n)>.999f&&length(delta)<=4.f*width&&
                 abs(dot(delta,r.n))<=.116504854f+.05f*width&&
