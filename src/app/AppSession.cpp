@@ -1,3 +1,4 @@
+#include "EarthGust.h"
 #include "AppSession.h"
 #include <cwchar>
 #include "OasisMetric.h"
@@ -3403,6 +3404,18 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const float altitude=frame.input.earthSurface?frame.input.radialAir.w:float(building->Territory().Body().Altitude(
                 WorldPoint{eyePoint.x,eyePoint.y,eyePoint.z}+frame.input.headResidual));
             const bool clear=mg2Review||frame.input.earthBareTerrain;
+            frame.input.earthGust=0.f;
+            if(frame.input.earthBarrenKind&&!mg2Review){
+                const auto g=EarthGust::At(frame.input.weatherTime,frame.input.earthBarrenKind);
+                const auto radial=frame.input.radialAir;
+                const WorldPoint up{radial.x,radial.y,radial.z};
+                const auto east=EarthGeo::LongitudeEast(EarthGeo::Geographic(up).lon);
+                const WorldPoint north{east.y*up.z-east.z*up.y,east.z*up.x-east.x*up.z,east.x*up.y-east.y*up.x};
+                const auto wind=east*std::cos(g.angle)+north*std::sin(g.angle);
+                frame.input.earthGust=g.gain*std::clamp((18.f-altitude)/12.f,0.f,1.f);
+                frame.input.earthGustPhase=g.phase;
+                frame.input.earthGustDirection={float(wind.x),float(wind.y),float(wind.z)};
+            }
             frame.input.weatherStorm=clear?0.f:Weather::Storm(altitude);
             frame.input.weatherRainEffective=clear?0.f:Weather::Rain(atmosphere.weatherRain,altitude);
             if(clear)frame.input.weatherPhysicalIntensity=0.f;

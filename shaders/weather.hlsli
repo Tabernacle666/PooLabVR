@@ -59,11 +59,32 @@ float3 WeatherLeafWorld(float3 p,GpuInstance inst){
     const float3 displacement=weight*anchor*(bend+tremor);
     return p+displacement*min(1.f,.22f*rsqrt(max(1.e-8f,dot(displacement,displacement))));
 }
-bool WeatherParticleId(uint id){return id>=0x53000001u&&id<=0x53000003u;}
+bool WeatherParticleId(uint id){return id>=0x53000001u&&id<=0x53000005u;}
 struct WeatherParticleFrame {float3 center,axisX,axisY;};
 WeatherParticleFrame WeatherParticleBasis(Vertex v,GpuInstance inst){
     const uint kind=inst.id-0x53000001u;
     const float t=weatherParams.w;
+    if(kind>=3u){
+        // Camera-relative output, but a world-fixed 32 m lattice with split
+        // eye phase. Both eyes share the same particle centres and motion.
+        const float3 up=normalize(radialAir.xyz);
+        const float3 wind=normalize(weatherDrift.xyz+float3(.00001f,0,0));
+        const float3 across=normalize(cross(up,wind));
+        const float3 eyePhase=frac(eye[0].xyz/32.f)+eyeLow[0].xyz/32.f;
+        const float3 move=wind*(kind==3u?5.f:3.8f)*t;
+        float3 offset=(frac(v.position+move/32.f-eyePhase+.5f)-.5f)*32.f;
+        offset-=up*dot(offset,up);
+        const float groundHeight=.10f+pow(v.position.y,2.f)*(kind==3u?.75f:1.4f);
+        offset+=up*(groundHeight-radialAir.w);
+        const float range=length(offset);
+        const float strength=weatherParams.y;
+        const float visible=strength*smoothstep(.55f,1.5f,range)*(1.f-smoothstep(9.f,18.f,range));
+        WeatherParticleFrame result=(WeatherParticleFrame)0;
+        result.center=offset;
+        result.axisX=up*visible*(kind==3u?.018f:.033f);
+        result.axisY=normalize(wind+across*.11f*sin(v.uv1.y*17.f))*visible*(kind==3u?.29f:.16f);
+        return result;
+    }
     const float reach=min(weatherParams.x,v.uv1.x<.5f?6.f:v.uv1.x<1.5f?18.f:v.uv1.x<2.5f?45.f:112.f);
     const float period=2.f*max(3.f,reach);
     const float3 viewer=weatherPlayer.xyz;

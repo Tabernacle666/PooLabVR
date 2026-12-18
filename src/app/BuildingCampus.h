@@ -480,6 +480,7 @@ public:
         input.forestFogExtension={};
         input.radialAir={};
         input.earthSurface=input.earthBareTerrain=false;
+        input.earthBarrenKind=0;
         if(squareFog&&Territory().Ready()){
             const auto p=input.head.p;
             const auto head=WorldPoint{p.x,p.y,p.z}+input.headResidual;
@@ -491,6 +492,7 @@ public:
                     input.earthSurface=true;
                     const auto geo=ActiveEarthAtlas->At(head-body.center);
                     input.earthBareTerrain=geo.Desert()||geo.Ice();
+                    input.earthBarrenKind=geo.Ice()?2u:geo.Desert()?1u:0u;
                     const PlanetSurface surface{body,TerritorialCatalog::Side*.5};
                     if(const auto ground=surface.RadialContact(head))height-=(body.Altitude(*ground));
                     else height-=geo.height;

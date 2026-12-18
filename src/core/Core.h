@@ -113,6 +113,9 @@ struct FrameInput {
     uint32_t crossingCount{},insideSphere{Invalid};
     bool cameraWoodGuard{}; // BETA climbing only: late stereo camera constraint
     bool forestExterior{};
+    uint32_t earthBarrenKind{}; // 1 sand, 2 snow
+    float earthGust{},earthGustPhase{};
+    XMFLOAT3 earthGustDirection{};
     bool earthSurface{},earthBareTerrain{}; // planetary local sky and clear barren-biome validation
     float forestGroundY{};
     XMFLOAT4 radialAir{}; // local vertical, altitude relative to exterior soil

@@ -947,6 +947,14 @@ Present Tonemap(Out i){
         const float3 haze=lerp(float3(.018f,.023f,.032f),float3(.34f,.39f,.45f),saturate(nativeSky.w));
         color=lerp(color,haze,extinction);
     }
+    // Aerial perspective, not low clouds: clear foreground, progressive
+    // separation of distant terrain. No volumetric sampling or terrain edits.
+    [branch]if(fixedWorld&&weatherDrift.w<0.f&&z>0.f&&!sky&&nativeSky.z>0.f){
+        const bool snow=weatherDrift.w<-1.5f;
+        const float haze=min(.76f,1.f-exp(-max(0.f,distance-65.f)/(snow?6800.f:4800.f)));
+        const float3 air=(snow?float3(.43f,.57f,.73f):float3(.62f,.49f,.34f))*SkyAmbient();
+        color=lerp(color,air,haze);
+    }
     color=color*optics.transmission+optics.glow;
     if(spherePair.x!=0u)color=PairMarks(i,color);
     Present o;

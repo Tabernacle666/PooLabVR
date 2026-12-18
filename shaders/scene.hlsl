@@ -142,6 +142,16 @@ float3 CameraMeshWorld(Vertex v,GpuInstance inst,uint view,float3 restWorld){
 // Keep the rotated vertex local until the common eye translation has
 // cancelled. All rigid mesh passes use the same order of operations.
 float4 CameraClip(Vertex v,GpuInstance inst,uint view,float3 world){
+    #if !OASIS_SHUTTLE_CRT
+    if(inst.id>=0x53000004u&&inst.id<=0x53000005u){
+        // Spindrift centres are already relative to eye zero, including its
+        // fractional world translation; never add centimetres to an ECEF float.
+        precise float3 relative=world+(eye[0].xyz-eye[view].xyz)+(eyeLow[0].xyz-eyeLow[view].xyz);
+        if(eyeLow[view].w==0.f)return mul(float4(world+eye[0].xyz,1),vp[view]);
+        precise float4 clip=mul(float4(relative,0.f),vp[view]);
+        clip.z+=eyeLow[view].w;return clip;
+    }
+#endif
     if(eyeLow[view].w==0.f)return mul(float4(world,1),vp[view]);
     precise float3 anchor=(inst.positionRadius.xyz-eye[view].xyz)+(inst.positionLow.xyz-eyeLow[view].xyz);
     precise float3 relative=anchor+Rotate(v.position*inst.scale.xyz,inst.rotation);
@@ -997,6 +1007,10 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     // exact existing color/alpha/reflection output without derivatives,
     // material optics, light-list traversal or PBR work.
     [branch]if(WeatherParticleId(i.receiver)&&prism==0u){
+        if(i.receiver>=0x53000004u){
+            alpha*=weatherParams.y*saturate(1.f-abs(i.uv.y)*.85f);
+            base*=max(.04f,SkyAmbient());
+        }
         ColorOut weather;weather.direct=float4(base+emission,saturate(alpha));
         weather.reflection=float4(0.f,0.f,0.f,saturate(alpha));return weather;
     }
@@ -1190,6 +1204,20 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
 #endif
     base=ApplyForestTint(AuthorColor(s,base),i.forestTint);
     if(earthSoil)base=MontrealRoadColor(barren?EarthBarrenColor(i.uv1.y,i.uv):EarthSoilColor(base,i.uv1.y),montrealRoad,roadUv);
+    if(barren){
+        // World-locked, filtered grain. No geometric displacement, extra
+        // texture allocations or high-frequency specular sparkles.
+        const float3 phase=(frac(eye[i.view].xyz/256.f)*256.f)+eyeLow[i.view].xyz+fromEye;
+        const float3 axis=abs(radialAir.xyz);
+        const float2 p=axis.y>=axis.x&&axis.y>=axis.z?phase.xz:axis.x>=axis.z?phase.yz:phase.xy;
+        const float footprint=max(worldDerivatives.x,worldDerivatives.y);
+        const bool snow=round(i.uv1.y)==16.f||round(i.uv1.y)==22.f;
+        const float med=EarthPeriodicPigment(p*4.f,1023);
+        const float fine=EarthPeriodicPigment(p*32.f,8191);
+        const float mediumWeight=1.f-smoothstep(.035f,.20f,footprint);
+        const float fineWeight=1.f-smoothstep(.008f,.028f,footprint);
+        base*=1.f+(med-.5f)*mediumWeight*(snow?.10f:.19f)+(fine-.5f)*fineWeight*(snow?.07f:.12f);
+    }
     if(receptionSoil){
         const float3 axis=abs(n);
         const float2 grid=axis.y>=axis.x&&axis.y>=axis.z?i.world.xz:
@@ -1316,7 +1344,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
 #else
     occlusion=surfaceAo;
 #endif
-    if(barren){roughness=.94f;metal=0.f;occlusion=1.f;}
+    if(barren){roughness=.97f;metal=0.f;occlusion=1.f;}
     } // Full material path.
     // Last implicit-LOD material sample and all derivatives are above.
     // Helpers have no render-target contribution: no light-list traversal,
@@ -1325,6 +1353,10 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         ColorOut helper;helper.direct=0.f;helper.reflection=0.f;return helper;
     }
     float3 color=base*(.026+.018*saturate(SkyVertical(n)))*occlusion*SkyAmbient()+emission;
+    if(barren){
+        const bool snow=round(i.uv1.y)==16.f||round(i.uv1.y)==22.f;
+        color+=base*(snow?float3(.045f,.065f,.105f):float3(.048f,.038f,.034f))*SkyAmbient();
+    }
     // Low-frequency interior ambient fill for plaster and ceiling surfaces.
     if(s.extra.w==9u)color+=base*(.075f+.035f*saturate(SkyVertical(n)))*occlusion*SkyAmbient();
     if((sphereScene.y!=0u||sphereScene.z!=0u)&&s.extra.w!=7u&&s.extra.w!=9u)color+=base*(.095f*occlusion)*SkyAmbient();

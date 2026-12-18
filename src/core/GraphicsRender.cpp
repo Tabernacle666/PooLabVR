@@ -171,7 +171,16 @@ float Halton(uint32_t index,uint32_t base){
         if(earthSky){
             const auto east=EarthGeo::LongitudeEast(EarthGeo::Geographic(skyUp).lon);
             const WorldPoint north{east.y*skyUp.z-east.z*skyUp.y,east.z*skyUp.x-east.x*skyUp.z,east.x*skyUp.y-east.y*skyUp.x};
-            const auto local=BetaSunPosition({},lightTime);
+            auto local=BetaSunPosition({},lightTime);
+            // Barren-biome artistic daylight: retain night/twilight and azimuth,
+            // soften high noon into oblique, readable light without changing relief.
+            if(xr.input.earthBarrenKind&&local.y>BetaSunDistance*.42f){
+                const float horizontal=std::sqrt(local.x*local.x+local.z*local.z);
+                const float target=BetaSunDistance*std::sqrt(1.f-.42f*.42f);
+                if(horizontal>1.f){local.x*=target/horizontal;local.z*=target/horizontal;}
+                else {local.x=target;local.z=0.f;}
+                local.y=BetaSunDistance*.42f;
+            }
             const auto d=east*local.x+skyUp*local.y+north*local.z;
             sun=Add(skyCenter,{float(d.x),float(d.y),float(d.z)});
         }
@@ -823,7 +832,9 @@ float Halton(uint32_t index,uint32_t base){
             c.forestAtmosphere.x=std::max(0.f,atmosphere.forestFog);
         if(xr.input.earthBareTerrain){
             c.forestAtmosphere.x=0.f;
-            c.weatherParams={};c.weatherDrift={};
+            c.weatherParams={0.f,xr.input.earthGust,0.f,xr.input.earthGustPhase};
+            const auto wind=xr.input.earthGustDirection;
+            c.weatherDrift={wind.x,wind.y,wind.z,-float(xr.input.earthBarrenKind)};
         }
         c.forestFogBounds=forestFogBounds;
         c.forestFogStyle={atmosphere.forestFogTone,atmosphere.forestFogContrast,forestFogHeight.x,forestFogHeight.y};

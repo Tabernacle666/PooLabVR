@@ -4,7 +4,7 @@ namespace OASIS {
 // One immutable source per weather type, no per-particle registry objects.
 inline WorldObject BuildWeatherSource(SceneData& scene,unsigned kind){
     constexpr uint32_t GroupSize=21u;
-    const uint32_t count=kind==0?3072u:kind==1?1536u:192u;
+    const uint32_t count=kind==0?3072u:kind==1?1536u:kind==2?192u:512u;
     auto& mesh=scene.meshes;
     const uint32_t firstVertex=uint32_t(mesh.vertices.size()),firstIndex=uint32_t(mesh.indices.size());
     const uint32_t firstMeshlet=uint32_t(mesh.meshlets.size());
@@ -34,9 +34,9 @@ inline WorldObject BuildWeatherSource(SceneData& scene,unsigned kind){
     mesh.deformations.emplace_back();mesh.motions.emplace_back();mesh.skin.resize(mesh.vertices.size());
     if(!scene.triangleSolids.empty())scene.triangleSolids.resize(mesh.indices.size()/3u,Invalid);
     AssetMaterial material{};
-    material.colorRoughness=kind==0?XMFLOAT4{.55f,.64f,.72f,1.f}:kind==1?XMFLOAT4{.9f,.93f,.96f,1.f}:XMFLOAT4{.42f,.19f,.045f,1.f};
-    material.alphaMode=2u;material.alpha=kind==0?.38f:kind==1?.78f:.9f;material.doubleSided=1u;material.unlit=1u;
-    scene.materials.push_back(material);scene.materialNames.emplace_back(kind==0?"Weather rain":kind==1?"Weather snow":"Weather leaves");
+    material.colorRoughness=kind==0?XMFLOAT4{.55f,.64f,.72f,1.f}:kind==1?XMFLOAT4{.9f,.93f,.96f,1.f}:kind==2?XMFLOAT4{.42f,.19f,.045f,1.f}:kind==3?XMFLOAT4{.53f,.34f,.17f,1.f}:XMFLOAT4{.77f,.85f,.94f,1.f};
+    material.alphaMode=2u;material.alpha=kind==0?.38f:kind==1?.78f:kind==2?.9f:kind==3?.18f:.35f;material.doubleSided=1u;material.unlit=1u;
+    scene.materials.push_back(material);scene.materialNames.emplace_back(kind==0?"Weather rain":kind==1?"Weather snow":kind==2?"Weather leaves":kind==3?"Weather sand gust":"Weather snow drift");
     return source;
 }
 }

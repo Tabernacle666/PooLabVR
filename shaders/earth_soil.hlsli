@@ -16,11 +16,16 @@ float EarthPigment(float2 p){
     return lerp(lerp(EarthPigmentCorner(k),EarthPigmentCorner(k+int2(1,0)),t.x),
                 lerp(EarthPigmentCorner(k+int2(0,1)),EarthPigmentCorner(k+1),t.x),t.y);
 }
+float EarthPeriodicPigment(float2 p,int mask){
+    const int2 k=int2(floor(p));float2 t=frac(p);t=t*t*(3.f-2.f*t);
+    return lerp(lerp(EarthPigmentCorner(k&mask),EarthPigmentCorner((k+int2(1,0))&mask),t.x),
+                lerp(EarthPigmentCorner((k+int2(0,1))&mask),EarthPigmentCorner((k+1)&mask),t.x),t.y);
+}
 float3 EarthBarrenColor(float biome,float2 uv){
     const bool snow=round(biome)==16.f||round(biome)==22.f;
     const float pigment=.7f*EarthPigment(uv*.028f)+.3f*EarthPigment(uv*.17f);
-    const float3 color=snow?float3(.84f,.88f,.93f):float3(.68f,.47f,.25f);
-    return color*lerp(.94f,1.06f,pigment);
+    const float3 color=snow?float3(.54f,.64f,.76f):float3(.53f,.32f,.15f);
+    return color*lerp(.81f,1.19f,pigment);
 }
 // Shared macro colour for native planetary terrain; applies both camera and ray hits.
 float3 EarthSoilColor(float3 base,float biome){
