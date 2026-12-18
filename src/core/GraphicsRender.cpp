@@ -724,6 +724,15 @@ float Halton(uint32_t index,uint32_t base){
             c.dlssJitter={Halton(sample,2)-.5f,Halton(sample,3)-.5f,0.f,0.f};
         }
         for(uint32_t view=0;view<xr.viewCount;view++){
+            if(earthBackdropTexture!=Invalid){
+                const auto& ep=xr.eyes[view];
+                const auto rel=(xr.worldEyesValid?xr.worldEyes[view]:WorldPoint{ep.x,ep.y,ep.z})-earthBackdropCenter;
+                const auto axis=[](WorldPoint v){return XMFLOAT4{float(v.x),float(v.y),float(v.z),0.f};};
+                c.earthMap={Physical(textures[earthBackdropTexture].descriptor),1u,0u,0u};
+                c.earthOrigin[view]=axis(rel);
+                c.earthOrigin[view].w=float(Planet::Radius);
+                c.earthEast=axis(EarthGeo::East());c.earthUp=axis(EarthGeo::Up());c.earthNorth=axis(EarthGeo::North());
+            }
             c.vp[view]=xr.vp[view];
             c.inverseVP[view]=xr.inverseVP[view];
             if(useDlss){

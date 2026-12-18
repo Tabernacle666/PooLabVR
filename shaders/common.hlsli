@@ -248,7 +248,8 @@ cbuffer Frame:register(b0){
     float4 pauseOrigin,pauseRight,pauseUp,pauseNormal;
     float4 eyeLow[MaxViews],traceBase,shuttleOrigin,roadOrigin,radialAir;
     row_major float4x4 eyeInverse[MaxViews];
-    uint4 mobileLamps;float4 roadLamp; // low position and reverse-Z projection offset
+    uint4 mobileLamps;float4 roadLamp;
+    uint4 earthMap;float4 earthOrigin[MaxViews],earthEast,earthUp,earthNorth;
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];
     float4 dlssJitter;

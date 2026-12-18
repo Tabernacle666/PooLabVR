@@ -468,13 +468,13 @@ class SurfaceSupply {
         batch.vertices.resize(batch.vertices.size()-count);
         return true;
     }
-    void PublishReady(Graphics& graphics,WorldRegistry& world){
+    void PublishReady(Graphics& graphics,WorldRegistry& world,bool localOnly=false){
         std::vector<WorldObject> added;
         std::vector<Page*> reveal;
         for(auto& [key,parts]:pages_){
             // A visible coarse shell owns every cell except its exact holes.
             // Hold newly uploaded fine pages until the matching shell swap.
-            if((active_.reach>0.||horizon_.valid()||staging_)&&!active_.fine.contains(key))continue;
+            if((active_.reach>0.||(!localOnly&&horizon_.valid())||staging_)&&!active_.fine.contains(key))continue;
             if(!CompleteFine(graphics,key,parts))continue;
             for(auto& part:parts)if(!part.route){
                 added.push_back(Object(part));reveal.push_back(&part);
@@ -711,7 +711,21 @@ public:
                 for(auto& b:product.batches)ready_.push_back(std::move(b));
             }
         }
-        PublishReady(graphics,world);
+        // On landing, don't wait for an orbital shell before showing local pages.
+        const bool localOnly=technical_.has_value()&&surface_.HorizonChord(viewer)<=surface_.fineReach;
+        if(localOnly){
+            if(staging_){
+                for(const auto& part:staging_->meshes)Retire(graphics,world,part);
+                staging_.reset();
+            }
+            if(active_.reach>0.){
+                for(const auto& part:active_.meshes)Retire(graphics,world,part);
+                active_={};
+            }
+            if(horizon_.valid()&&horizon_.wait_for(seconds(0))==std::future_status::ready)
+                (void)horizon_.get();
+        }
+        PublishReady(graphics,world,localOnly);
         FinishReplacement(graphics,world);
         PrepareEdits(graphics);
         if(inFlight_.size()<(technical_&&graphics.HasDedicatedRuntimeMeshQueue()?2u:1u)){
@@ -730,7 +744,7 @@ public:
                 if(!UploadPart(graphics,batch,pages_[batch.key]))break;
                 if(batch.vertices.empty())ready_.pop_back();
             }
-            Extend(graphics,world,viewer,projection);
+            if(!localOnly)Extend(graphics,world,viewer,projection);
             const auto submitted=batchRecording_?graphics.EndRuntimeMeshBatch():0;
             batchOpen_=batchRecording_=false;
             if(batchMeshes_){

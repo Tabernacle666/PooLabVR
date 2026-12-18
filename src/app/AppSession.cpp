@@ -53,6 +53,29 @@
 
 namespace OASIS {
 namespace {
+// Independent of runtime mesh slots. The same geographic overlays as the
+// physical surface classify ocean, inland water, desert and ice.
+TextureData EarthBackdrop(const EarthAtlas& atlas){
+    TextureData map;
+    map.width=4096;map.height=2048;map.mips=1;
+    map.format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    map.offsets={0};map.bytes.resize(size_t(map.width)*map.height*4);
+    for(uint32_t y=0;y<map.height;++y){
+        const double lat=90.-(double(y)+.5)*180./map.height;
+        for(uint32_t x=0;x<map.width;++x){
+            const double lon=(double(x)+.5)*360./map.width-180.;
+            const auto s=atlas.At(EarthGeo::Coord{lat,lon});
+            // Display RGB sampled over Quebec, plus the sand and snow palettes.
+            const uint32_t rgb=s.Water()?(s.biome==16?0x080e13u:0x0a1015u):
+                s.Ice()?0xbfc6cdu:s.Desert()?0xa97e46u:
+                s.TreeWeight()>=.5f?0x0e240bu:0x14280fu;
+            auto* dst=map.bytes.data()+4*(size_t(y)*map.width+x);
+            dst[0]=std::byte((rgb>>16)&255u);dst[1]=std::byte((rgb>>8)&255u);
+            dst[2]=std::byte(rgb&255u);dst[3]=std::byte{255};
+        }
+    }
+    return map;
+}
 // Only explicit milestones on the render thread extend the MG2 startup deadline.
 thread_local std::atomic<ULONGLONG>* mg2StartupProgress{};
 }
@@ -2486,6 +2509,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             std::vector<BuildingFootprint> localMatter;
             for(const auto* mud:building->MudSites())localMatter.push_back(mud->Bounds());
             surfaceSupply.emplace(scene,building->Territory().Body(),TerritorialCatalog::Side*.5,localMatter);
+            if(EarthFreeRoam()){
+                if(scene.earthBackdropTexture==Invalid){
+                    scene.earthBackdropTexture=uint32_t(scene.textures.size());
+                    scene.textures.push_back(EarthBackdrop(*ActiveEarthAtlas));
+                }
+                scene.earthBackdropCenter=building->Territory().Body().center;
+            }
         }
     }
     const bool fixedDiagnosticFraming=automated&&logo;
