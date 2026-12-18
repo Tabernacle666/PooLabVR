@@ -10,6 +10,7 @@
 #include <fstream>
 #include <filesystem>
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 namespace OASIS {
 namespace { VrInputActions standardVrActions;constexpr std::array<float,4> stanceOffsets{-1.15f,-.72f,-.36f,0.f}; }
@@ -96,7 +97,7 @@ VrTravel StandardVrInput::Locomotion(const FrameInput& input,const Pose& raw,FXM
         const float grip=std::clamp(input.Analog(StandardVrActions().grab,0u),0.f,1.f);
         const float fastGrip=std::clamp(input.Analog(StandardVrActions().grab,1u),0.f,1.f);
         const float speed=EarthFreeRoam()?
-            (fastGrip>0.f?100.f+3900.f*fastGrip:10.f+90.f*grip)/3.6f:
+            (fastGrip>0.f?4000.f*std::pow(90.f,fastGrip):10.f+90.f*grip)/3.6f:
             locomotion_.speed*(solarSystem_?1.f+19.f*grip:1.f);
         shift=Scale(Add(Scale(right,move.x),Scale(forward,move.y)),speed*float(dt));
         // Independent benchmark input: use the ordinary focused locomotion
