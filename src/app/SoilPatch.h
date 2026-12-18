@@ -187,6 +187,8 @@ class SoilPatch {
     std::function<bool(SoilCellKey)> transportDomain_;
     std::map<SoilCellKey, SoilColumn> edited_;
     std::set<SoilCellKey> surfaceChanges_;
+    uint64_t surfaceRevision_{};
+    bool dryPlanetField_{},settledSnow_{};
     // A physical wake event is distinct from a rendered surface revision.
     std::set<SoilCellKey> mobilityChanges_;
     bool InCore(SoilCellKey k)const{return k.x>=0&&k.y>=0&&k.x<width_&&k.y<height_;}
@@ -316,9 +318,14 @@ class SoilPatch {
     }
     void NotifyChange(SoilCellKey key,const SoilColumn& before,const SoilColumn& after){
         const bool relief=before.thicknessM-before.coverCompressionM!=after.thicknessM-after.coverCompressionM;
-        if(relief||SurfaceKindOf(key,before)!=SurfaceKindOf(key,after))
+        if(relief||SurfaceKindOf(key,before)!=SurfaceKindOf(key,after)){
             surfaceChanges_.insert(key);
+            ++surfaceRevision_;
+        }
         const auto& a=ActiveHistory(before);const auto& b=ActiveHistory(after);
+        // Final at contact or landing. A displaced column still changes the
+        // height field immediately, but need not wake a passive 3x3 stencil.
+        if(SnowAtRest(after)||(settledSnow_&&after.thicknessM<=0.&&a.snowFraction>=.5))return;
         // Drainage is analytic and can only strengthen an otherwise
         // unchanged bank. Timestamps and passive drainage are not wakes.
         const bool strengthChanged=a.plasticTravelM!=b.plasticTravelM||
@@ -391,6 +398,13 @@ public:
         fieldWidth_=int64_t(std::ceil(width_*cellM_/FieldTileM));
         fieldHeight_=int64_t(std::ceil(height_*cellM_/FieldTileM));
     }
+    // Only homogeneous desert and ice charts opt in. A mud deposit can
+    // still flow on ice when the exposed material is predominantly mud.
+    void SetPlanetTrace(FieldMaterial kind){
+        dryPlanetField_=kind==FieldMaterial::PlanetSand||kind==FieldMaterial::PlanetSnow;
+        settledSnow_=kind==FieldMaterial::PlanetSnow;
+    }
+    bool SnowAtRest(const SoilColumn& c)const{return settledSnow_&&ActiveHistory(c).snowFraction>=.5;}
     bool MosaicField()const noexcept{return HasField();}
     FieldMaterial FieldTile(int64_t x,int64_t z)const noexcept{
         if(!HasField()||x<0||z<0||x>=fieldWidth_||z>=fieldHeight_)return FieldMaterial::Dry;
@@ -411,7 +425,7 @@ public:
             unsigned(FieldCorner(x+1,z+1)<0.)*4u|unsigned(FieldCorner(x+1,z)<0.)*8u;
     }
     double FieldHeight(double x,double z)const noexcept{
-        if(!HasField())return 0.;
+        if(dryPlanetField_||!HasField())return 0.;
         x/=FieldTileM;z/=FieldTileM;
         const auto ix=int64_t(std::floor(x)),iz=int64_t(std::floor(z));
         const double u=x-ix,v=z-iz,a=FieldCorner(ix,iz),d=FieldCorner(ix+1,iz+1);
@@ -533,6 +547,10 @@ public:
         return InitialElevation(k)+SurfaceRelief(k);
     }
     const auto& Edits() const { return edited_; }
+    unsigned InitialKind(SoilCellKey key)const{return SurfaceKindOf(key,Initial(key));}
+    uint64_t SurfaceRevision()const{return surfaceRevision_;}
+    bool PendingSurface()const{return !surfaceChanges_.empty();}
+    bool PendingMobility()const{return !mobilityChanges_.empty();}
     unsigned SurfaceKind(SoilCellKey key)const{return SurfaceKindOf(key,Read(key));}
     bool HasEditedColumn(SoilCellKey key)const{return edited_.contains(key);}
     std::set<SoilCellKey> TakeMobilityChanges(){return std::exchange(mobilityChanges_,{});}

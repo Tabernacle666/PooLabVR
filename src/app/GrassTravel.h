@@ -1,5 +1,6 @@
 #pragma once
 #include "../core/WorldCoordinates.h"
+#include "TraceCadence.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -18,8 +19,7 @@ private:
     std::array<std::vector<Knot>,N> paths_;
     uint64_t order_{};
     bool moving_{};
-    int64_t time_{},phase_{};
-    static constexpr int64_t Second=1'000'000'000,Rate=24;
+    TraceCadence cadence_;
 
     static bool Valid(const Wheel& w){
         if(!w.touching||!(w.halfWidth>0.f)||!std::isfinite(w.halfWidth))return false;
@@ -61,18 +61,9 @@ public:
             else if(Moved(b.Position()-a.Position())||a.halfWidth!=b.halfWidth)
                 Extend(i,a.Position(),b.Position());
         }
-        // Select the nearest available XR frame while moving. Contact,
-        // first motion and slow frames consume the current stroke directly.
-        // Fractional phase survives normal frame jitter, never a backlog.
-        const auto dt=now>time_?uint64_t(now)-uint64_t(time_):0;
-        const bool immediate=boundary||!moving_||!dt||dt>=uint64_t(Second/Rate);
-        const auto step=immediate?0:int64_t(dt)*Rate;
-        phase_=immediate?0:phase_+step;
-        time_=now;moving_=motion;last_=next;
-        if(immediate||phase_+step/2>=Second){
-            if(!immediate)phase_-=Second;
-            Finish(sweep);
-        }
+        const bool due=cadence_.Due(now,boundary||!moving_);
+        moving_=motion;last_=next;
+        if(due)Finish(sweep);
     }
 };
 }

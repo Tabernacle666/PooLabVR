@@ -194,10 +194,14 @@ class SurfaceSupply {
             DiagnosticLine(line);
         }
         if(reportSoilFrames_&&technical_){
-            char line[256];std::snprintf(line,sizeof(line),
-                "planet_soil cpu_avg_ms=%.3f cpu_peak_ms=%.3f regions=%zu visible_leaves=%zu preparing_pages=%zu\r\n",
+            const auto traces=technical_->TakeTraceStats();
+            char line[512];std::snprintf(line,sizeof(line),
+                "planet_soil cpu_avg_ms=%.3f cpu_peak_ms=%.3f regions=%zu visible_leaves=%zu preparing_pages=%zu "
+                "mt2=%u changed_region_frames=%zu sampled_region_frames=%zu leaf_versions=%zu passive_cells=%zu snow_transfers=%zu\r\n",
                 reportSoilMs_/double(reportSoilFrames_),reportSoilPeakMs_,
-                technical_->ResidentRegions(),visibleLeaves_,preparingKeys_.size());
+                technical_->ResidentRegions(),visibleLeaves_,preparingKeys_.size(),
+                unsigned(technical_->TraceTiming()),traces.changedFrames,traces.sampledFrames,
+                traces.publishedLeaves,traces.passiveCells,traces.snowTransfers);
             DiagnosticLine(line);
         }
         reportSoilFrames_=0;reportSoilMs_=reportSoilPeakMs_=0.;
@@ -630,7 +634,12 @@ public:
         // Use at most a quarter of the shared pool for live detail. Leave
         // room for a complete successor, native stock and both horizon shells.
         detailSlots_=scene.runtimeMeshPages.size()/4u;
-        if(EarthFreeRoam()){technical_.emplace(*ActiveEarthAtlas,surface_);ActivePlanetSoil=&*technical_;}
+        if(EarthFreeRoam()){
+            wchar_t mode[2]{};
+            const bool legacy=GetEnvironmentVariableW(L"OASIS_MT2_SOIL",mode,2)==1&&mode[0]==L'0';
+            technical_.emplace(*ActiveEarthAtlas,surface_,!legacy);
+            ActivePlanetSoil=&*technical_;
+        }
     }
     ~SurfaceSupply(){if(technical_&&ActivePlanetSoil==&*technical_)ActivePlanetSoil=nullptr;}
     // Bootstrap only the page containing the initial eye's surface point,

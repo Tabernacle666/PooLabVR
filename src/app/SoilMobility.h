@@ -436,6 +436,7 @@ public:
         std::vector<SoilTransfer> transfers;
         for(const auto k:work){
             const auto source=patch_.Read(k);
+            if(patch_.SnowAtRest(source))continue; // A neighbouring mud deposit can also wake this cell.
             // An attached root mat is not loose earth. Only the deposits
             // above it can slump until the contact law fractures the roots.
             const double movable=SoilPatch::Movable(source);
