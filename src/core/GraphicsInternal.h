@@ -337,7 +337,7 @@ struct Graphics::Impl : GpuDomainServices {
         std::wstring path;
         ComPtr<ID3D12Resource> buffer;
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
-        UINT64 bytes{};
+        UINT64 bytes{},rightOffset{};
         UINT width{},height{};
         DXGI_FORMAT format{DXGI_FORMAT_UNKNOWN};
         bool requested{},recorded{},failed{};

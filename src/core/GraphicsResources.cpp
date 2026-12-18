@@ -744,7 +744,13 @@ void DiagnosticLine(const char*) noexcept;
             capture.failed=true;return;
         }
         capture.width=UINT(desc.Width);capture.height=desc.Height;capture.format=colorFormat;
-        device->GetCopyableFootprints(&desc,0,1,0,&capture.footprint,nullptr,nullptr,&capture.bytes);
+        // Live VR captures retain the original left PNG plus a matching right
+        // image from this very submission. Keep automated captures mono.
+        const bool stereo=desc.DepthOrArraySize==2&&desc.MipLevels==1&&
+            std::filesystem::path(capture.path).parent_path().filename()==L"live";
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT layouts[2]{};
+        device->GetCopyableFootprints(&desc,0,stereo?2u:1u,0,layouts,nullptr,nullptr,&capture.bytes);
+        capture.footprint=layouts[0];capture.rightOffset=layouts[1].Offset;
         if(!capture.bytes||capture.bytes==UINT64_MAX){capture.failed=true;return;}
         auto heap=Heap(D3D12_HEAP_TYPE_READBACK);auto buffer=Buffer(capture.bytes);
         if(FAILED(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&buffer,
@@ -758,11 +764,17 @@ void DiagnosticLine(const char*) noexcept;
         barrier.LayoutBefore=simultaneous?D3D12_BARRIER_LAYOUT_COMMON:D3D12_BARRIER_LAYOUT_RENDER_TARGET;
         barrier.LayoutAfter=simultaneous?D3D12_BARRIER_LAYOUT_COMMON:D3D12_BARRIER_LAYOUT_COPY_SOURCE;
         barrier.pResource=target;
+        if(stereo)barrier.Subresources.IndexOrFirstMipLevel=0xffffffffu;
         D3D12_BARRIER_GROUP group{};group.Type=D3D12_BARRIER_TYPE_TEXTURE;group.NumBarriers=1;group.pTextureBarriers=&barrier;
         list->Barrier(1,&group);
         D3D12_TEXTURE_COPY_LOCATION src{};src.pResource=target;src.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;src.SubresourceIndex=0;
         D3D12_TEXTURE_COPY_LOCATION dst{};dst.pResource=capture.buffer.Get();dst.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;dst.PlacedFootprint=capture.footprint;
         list->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
+        if(stereo){
+            src.SubresourceIndex=1;
+            dst.PlacedFootprint=layouts[1];
+            list->CopyTextureRegion(&dst,0,0,0,&src,nullptr);
+        }
         std::swap(barrier.SyncBefore,barrier.SyncAfter);std::swap(barrier.AccessBefore,barrier.AccessAfter);std::swap(barrier.LayoutBefore,barrier.LayoutAfter);
         list->Barrier(1,&group);capture.recorded=true;
     }
@@ -799,6 +811,15 @@ void DiagnosticLine(const char*) noexcept;
 
     bool Graphics::Impl::EncodeCapture(Capture& capture,bool replaceExisting){
         if(!capture.recorded||!capture.buffer)return false;
+        if(capture.rightOffset){
+            Capture right=capture;
+            right.footprint.Offset=capture.rightOffset;
+            right.rightOffset=capture.rightOffset=0;
+            auto path=std::filesystem::path(capture.path);
+            right.path=path.replace_filename(path.stem().wstring()+L"_R.png").wstring();
+            const bool leftSaved=EncodeCapture(capture,replaceExisting);
+            return EncodeCapture(right,replaceExisting)&&leftSaved;
+        }
         const UINT64 rowBytes=UINT64(capture.width)*4,totalBytes=rowBytes*capture.height;
         const UINT64 pitch=capture.footprint.Footprint.RowPitch,offset=capture.footprint.Offset;
         if(rowBytes>UINT_MAX||totalBytes>UINT_MAX||totalBytes>SIZE_MAX||pitch<rowBytes||
