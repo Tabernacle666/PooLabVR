@@ -94,9 +94,11 @@ VrTravel StandardVrInput::Locomotion(const FrameInput& input,const Pose& raw,FXM
         }
         const auto move=solarEntryBrake_?XMFLOAT2{}:input.Vector(StandardVrActions().move);
         const float grip=std::clamp(input.Analog(StandardVrActions().grab,0u),0.f,1.f);
-        const float boost=EarthFreeRoam()?EarthTravelBoost(grip>=.5f,input.Analog(StandardVrActions().grab,1u)>=.5f):
-            solarSystem_?1.f+19.f*grip:1.f;
-        shift=Scale(Add(Scale(right,move.x),Scale(forward,move.y)),locomotion_.speed*boost*float(dt));
+        const float fastGrip=std::clamp(input.Analog(StandardVrActions().grab,1u),0.f,1.f);
+        const float speed=EarthFreeRoam()?
+            (fastGrip>0.f?100.f+3900.f*fastGrip:10.f+90.f*grip)/3.6f:
+            locomotion_.speed*(solarSystem_?1.f+19.f*grip:1.f);
+        shift=Scale(Add(Scale(right,move.x),Scale(forward,move.y)),speed*float(dt));
         // Independent benchmark input: use the ordinary focused locomotion
         // step, not the LOD/PRISM branch or an absolute camera trajectory.
         if(benchmarkForward_&&!freeFlight){

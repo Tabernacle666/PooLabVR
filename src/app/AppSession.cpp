@@ -2423,7 +2423,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         terrFlora->BindContinental(*scene.forestPopulation);
         if(!mg2Review)mappings.BindClimbing(scene,world);
         } // No botanical population in the non-vegetation isolation profiles.
-        shuttle.SetFlightWeather(building->Territory().Body(),Weather::EffectiveIntensity(atmosphere.weatherIntensity,0.),atmosphere.weatherRain,0.);
+        shuttle.SetFlightWeather(building->Territory().Body(),EarthFreeRoam()?0.f:Weather::EffectiveIntensity(atmosphere.weatherIntensity,0.),EarthFreeRoam()?0.f:atmosphere.weatherRain,0.);
         if(betaNight)shuttle.EnableNightTestLighting();
         if(mg2Review)shuttle.SetParkingPosition(TargetCalibration::Parking(building->MasterSpawn()));
         else if(!FirstPlanetReception){
@@ -3403,7 +3403,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const auto eyePoint=frame.input.head.p;
             const float altitude=frame.input.earthSurface?frame.input.radialAir.w:float(building->Territory().Body().Altitude(
                 WorldPoint{eyePoint.x,eyePoint.y,eyePoint.z}+frame.input.headResidual));
-            const bool clear=mg2Review||frame.input.earthBareTerrain;
+            const bool clear=mg2Review||frame.input.earthBareTerrain||EarthFreeRoam();
             frame.input.earthGust=0.f;
             if(frame.input.earthBarrenKind&&!mg2Review){
                 const auto g=EarthGust::At(frame.input.weatherTime,frame.input.earthBarrenKind);
@@ -3419,7 +3419,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             frame.input.weatherStorm=clear?0.f:Weather::Storm(altitude);
             frame.input.weatherRainEffective=clear?0.f:Weather::Rain(atmosphere.weatherRain,altitude);
             if(clear)frame.input.weatherPhysicalIntensity=0.f;
-            shuttle.SetFlightWeather(building->Territory().Body(),frame.input.weatherPhysicalIntensity,atmosphere.weatherRain,frame.input.weatherTime);
+            shuttle.SetFlightWeather(building->Territory().Body(),frame.input.weatherPhysicalIntensity,clear?0.f:atmosphere.weatherRain,frame.input.weatherTime);
             const auto meanWind=Weather::MeanWind(frame.input.weatherPhysicalIntensity,frame.input.weatherTime)*Weather::WindScale(altitude);
             weatherDriftX+=double(meanWind.x)*rainDt;
             weatherDriftZ+=double(meanWind.z)*rainDt;

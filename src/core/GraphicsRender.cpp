@@ -830,6 +830,8 @@ float Halton(uint32_t index,uint32_t base){
         c.forestFogExtension=xr.input.forestFogExtension;
         if(solarSystem&&atmosphere.forestAtmosphere&&c.forestFogExtension.w!=0.f)
             c.forestAtmosphere.x=std::max(0.f,atmosphere.forestFog);
+        if(xr.input.earthSurface&&xr.input.weatherRainEffective==0.f&&xr.input.weatherPhysicalIntensity==0.f)
+            c.weatherParams.z=0.f;
         if(xr.input.earthBareTerrain){
             c.forestAtmosphere.x=0.f;
             c.weatherParams={0.f,xr.input.earthGust,0.f,xr.input.earthGustPhase};
