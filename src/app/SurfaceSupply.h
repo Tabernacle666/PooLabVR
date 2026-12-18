@@ -11,6 +11,7 @@
 #include <map>
 #include <set>
 #include <cstdio>
+#include <deque>
 #include <cstring>
 #include <tuple>
 
@@ -18,13 +19,36 @@ namespace OASIS {
 void DiagnosticLine(const char*) noexcept;
 class SurfaceSupply {
     using Clock=std::chrono::steady_clock;
+    using Leaf=EarthSoilAdmission::Leaf;
+    using LeafPtr=std::shared_ptr<const Leaf>;
+    using LeafId=std::tuple<EarthSoilAdmission::Key,int64_t,int64_t>;
+    using Leaves=std::map<LeafId,LeafPtr>;
+    static LeafId Group(const Leaf& l){return {l.region,l.key.x/2,l.key.y/2};}
+    struct Section {
+        size_t native{};
+        std::optional<LeafId> detail;
+        bool operator==(const Section&)const=default;
+    };
+    struct Triangle {WorldPoint a,b,c;};
+    struct Cell {
+        std::vector<Triangle> source;
+        std::vector<Vertex> geometry;
+        float radius{};
+    };
+    using Block=std::map<GpuTileKey,std::shared_ptr<const Cell>>;
+    // The index and untouched blocks survive successive wheel contacts.
+    struct Terrain {
+        std::shared_ptr<const std::map<GpuTileKey,size_t>> index;
+        std::vector<std::shared_ptr<const Block>> blocks;
+        Leaves leaves;
+    };
     struct Batch {
         GpuTileKey key{};
         WorldPoint anchor{};
         std::vector<Vertex> vertices;
-        std::vector<size_t> boundaries;
         float radius{};
-        bool replacement{};
+        Section section{};
+        bool independent{};
     };
     struct Page {
         uint32_t mesh{};
@@ -32,39 +56,93 @@ class SurfaceSupply {
         WorldPoint anchor{};
         Clock::time_point requested;
         float radius=float(std::sqrt(3.)*PlanetSurface::Page*.5);
-        std::shared_ptr<const std::vector<Vertex>> payload;
+        Section section{};
+    };
+    struct Product {
+        GpuTileKey key{};
+        Terrain terrain;
+        std::vector<Batch> batches;
+    };
+    struct Edit {
+        Batch batch;
+        std::vector<Page> parts;
+        bool published{};
     };
     PlanetSurface surface_;
     std::optional<EarthSoilAdmission> technical_;
-    using SoilLeaves=std::vector<std::shared_ptr<const EarthSoilAdmission::Leaf>>;
-    SoilLeaves soilLeaves_;
-    std::set<GpuTileKey> soilDirty_;
-    std::map<GpuTileKey,std::vector<Page>> replacements_;
-    bool replacing_{};
-    double soilTime_{},soilSnapshotTime_{};
-    void UpdateTechnical(WorldPoint viewer,double time){
+    std::map<GpuTileKey,Terrain> terrain_;
+    std::map<GpuTileKey,Leaves> targets_;
+    std::future<std::vector<Product>> preparing_;
+    std::vector<Edit> edits_;
+    std::set<GpuTileKey> preparingKeys_;
+    double soilTime_{};
+    size_t visibleLeaves_{},detailSlots_{};
+    struct DetailGroup {
+        Leaves leaves;
+        uint64_t lastChange{};
+        double distance{};
+    };
+    std::map<std::pair<GpuTileKey,LeafId>,DetailGroup> detail_;
+    uint64_t revision_{};
+    std::optional<WorldPoint> pressureCenter_;
+    void UpdateTechnical(WorldPoint viewer,double time,bool residencyChanged){
         if(!technical_)return;
         technical_->Update(viewer);
         technical_->Tick(soilTime_>0.?std::clamp(time-soilTime_,0.,.1):0.);
         soilTime_=time;
-        if(time-soilSnapshotTime_<(replacing_?.25:.10))return;
-        soilSnapshotTime_=time;
-        auto next=technical_->Snapshot(viewer,16.);
-        if(next==soilLeaves_)return;
-        const auto dirty=[&](const auto& list,const auto& other){
-            std::set<const EarthSoilAdmission::Leaf*> known;
-            for(const auto& l:other)known.insert(l.get());
-            for(const auto& l:list)if(!known.contains(l.get()))
-                for(auto k:surface_.Request(l->Mid(),4.))soilDirty_.insert(k);
+        auto changes=technical_->SnapshotChanges();
+        const auto eye=surface_.body.Surface(viewer);
+        const bool reload=residencyChanged||
+            (pressureCenter_&&(eye-*pressureCenter_).Length()>=EarthSoilAdmission::ChartStep);
+        if(changes.empty()&&!reload)return;
+        ++revision_;
+        const auto remember=[&](const LeafPtr& leaf,uint64_t revision){
+            const auto mid=leaf->Mid();
+            const auto owner=GpuTileKey::At(mid-surface_.Origin(),PlanetSurface::Page);
+            if(!demand_.contains(owner))return;
+            auto& g=detail_[{owner,Group(*leaf)}];
+            const double d=PlanetSurface::Distance2(mid-eye);
+            if(g.leaves.empty()||d<g.distance)g.distance=d;
+            g.leaves[{leaf->region,leaf->key.x,leaf->key.y}]=leaf;
+            g.lastChange=revision;
         };
-        dirty(soilLeaves_,next);dirty(next,soilLeaves_);
-        soilLeaves_=std::move(next);
+        // Rehydrate from physical history on entry. Between transitions only
+        // changed leaves enter the working set, regardless of head position.
+        if(reload){
+            detail_.clear();pressureCenter_.reset();
+            technical_->VisitLeaves(demand_,[&](const LeafPtr& leaf){remember(leaf,0);});
+        }
+        for(const auto& leaf:changes){
+            const auto owner=GpuTileKey::At(leaf->Mid()-surface_.Origin(),PlanetSurface::Page);
+            if(pressureCenter_&&!detail_.contains({owner,Group(*leaf)}))
+                technical_->VisitGroup(*leaf,[&](const LeafPtr& other){remember(other,revision_);});
+            else remember(leaf,revision_);
+        }
+        if(detail_.size()>detailSlots_){
+            if(!pressureCenter_)pressureCenter_=eye;
+            // Evict visual copies only. Fresh contacts outrank old work.
+            const auto older=[](const auto& a,const auto& b){
+                if(a.second.lastChange!=b.second.lastChange)return a.second.lastChange<b.second.lastChange;
+                return a.second.distance>b.second.distance;
+            };
+            using Entry=decltype(detail_)::iterator;
+            std::vector<Entry> order;
+            for(auto it=detail_.begin();it!=detail_.end();++it)order.push_back(it);
+            std::stable_sort(order.begin(),order.end(),[&](Entry a,Entry b){return older(*a,*b);});
+            for(size_t i=0;i<order.size()-detailSlots_;++i)detail_.erase(order[i]);
+        }
+        targets_.clear();visibleLeaves_=0;
+        for(const auto& [group,g]:detail_)for(const auto& [id,leaf]:g.leaves){
+            ++visibleLeaves_;
+            for(auto key:surface_.Request(leaf->Mid(),4.))
+                if(demand_.contains(key))targets_[key][id]=leaf;
+        }
     }
     std::vector<BuildingFootprint> localMatter_;
-    std::optional<uint32_t> inFlight_;
-    // One shared-buffer submission in flight; group independent ranges under
-    // the existing runtime mesh batch fence. Grow the work allowance only
-    // when the preceding saturated batch completed at display cadence.
+    // Fences protect the individual reserved ranges. Keep one following
+    // submission available without queuing an unbounded backlog.
+    std::deque<uint64_t> inFlight_;
+    uint32_t lastMesh_{};
     bool batchOpen_{},batchRecording_{},batchLimited_{};
     size_t triangleBudget_{},batchTriangles_{},batchMeshes_{};
     Clock::time_point lastAdvance_{},reportStart_{};
@@ -89,7 +167,7 @@ class SurfaceSupply {
         if(batchOpen_&&!batchRecording_){graphics.BeginRuntimeMeshBatch();batchRecording_=true;}
         auto mesh=graphics.CreateRuntimeMesh(vertices);
         if(mesh&&(FirstPlanetReception||batchOpen_)){
-            inFlight_=mesh; // all ranges in a batch receive this same fence
+            lastMesh_=*mesh; // all ranges in a batch receive this same fence
             if(batchOpen_){batchTriangles_+=triangles;++batchMeshes_;}
         }
         return mesh;
@@ -117,9 +195,9 @@ class SurfaceSupply {
         }
         if(reportSoilFrames_&&technical_){
             char line[256];std::snprintf(line,sizeof(line),
-                "planet_soil cpu_avg_ms=%.3f cpu_peak_ms=%.3f regions=%zu visible_leaves=%zu dirty_pages=%zu\r\n",
+                "planet_soil cpu_avg_ms=%.3f cpu_peak_ms=%.3f regions=%zu visible_leaves=%zu preparing_pages=%zu\r\n",
                 reportSoilMs_/double(reportSoilFrames_),reportSoilPeakMs_,
-                technical_->ResidentRegions(),soilLeaves_.size(),soilDirty_.size());
+                technical_->ResidentRegions(),visibleLeaves_,preparingKeys_.size());
             DiagnosticLine(line);
         }
         reportSoilFrames_=0;reportSoilMs_=reportSoilPeakMs_=0.;
@@ -128,7 +206,7 @@ class SurfaceSupply {
     uint32_t material_{},capacity_{};
     std::map<GpuTileKey,std::vector<Page>> pages_;
     std::set<GpuTileKey> demand_;
-    std::future<std::vector<Batch>> pending_;
+    std::future<std::vector<Product>> pending_;
     std::vector<Batch> ready_;
     Clock::time_point started_;
     double latency_{},previousTime_{};
@@ -184,23 +262,50 @@ class SurfaceSupply {
         if(n.x*up.x+n.y*up.y+n.z*up.z<0.)n=n*(-1.);
         return n*(1./len);
     }
-    static Batch Build(const PlanetSurface& surface,GpuTileKey key,const std::vector<BuildingFootprint>& matter,
-                       const SoilLeaves& leaves={},bool replacement=false){
+    static bool SameBorder(const Leaf& a,const Leaf& b){
+        for(int i=0;i<=20;++i)
+            for(int j:{i,420+i,i*21,i*21+20})
+                if(a.height[j]!=b.height[j])return false;
+        return true;
+    }
+    static Product Build(const PlanetSurface& surface,GpuTileKey key,const std::vector<BuildingFootprint>& matter,
+                         Leaves leaves={},Terrain previous={}){
+        Product result;result.key=key;
+        const bool initial=!previous.index;
+        std::set<GpuTileKey> changedCells;
+        std::map<LeafId,bool> changedGroups;
+        const auto change=[&](const Leaf& l,bool footprint,bool independent){
+            if(footprint){
+                const auto cell=GpuTileKey::At(l.Mid()-surface.Origin(),PlanetSurface::Step);
+                for(int y=-1;y<=1;++y)for(int z=-1;z<=1;++z)for(int x=-1;x<=1;++x)
+                    changedCells.insert({cell.x+x,cell.z+z,0,cell.y+y});
+            }
+            if(GpuTileKey::At(l.Mid()-surface.Origin(),PlanetSurface::Page)==key){
+                auto it=changedGroups.try_emplace(Group(l),independent).first;
+                if(!independent)it->second=false;
+            }
+        };
+        for(const auto& [id,l]:leaves){
+            const auto old=previous.leaves.find(id);
+            if(old==previous.leaves.end())change(*l,true,false);
+            else if(old->second!=l)change(*l,false,SameBorder(*old->second,*l));
+        }
+        for(const auto& [id,l]:previous.leaves)if(!leaves.contains(id))change(*l,true,false);
         std::vector<EarthSoilCut> cuts;
-        for(const auto& l:leaves){
-            const auto keys=surface.Request(l->Mid(),4.);
-            if(std::find(keys.begin(),keys.end(),key)!=keys.end())cuts.emplace_back(l);
-        }
-        // Native triangles belong to a 50 m Cartesian cell. A 2 m leaf
-        // can only intersect that cell or an immediate neighbour, even
-        // after radial relief: both cuts depend on angle, not altitude.
         std::map<GpuTileKey,std::vector<size_t>> localCuts;
-        for(size_t i=0;i<cuts.size();++i){
-            const auto cell=GpuTileKey::At(cuts[i].leaf->Mid()-surface.Origin(),PlanetSurface::Step);
-            for(int y=-1;y<=1;++y)for(int z=-1;z<=1;++z)for(int x=-1;x<=1;++x)
-                localCuts[{cell.x+x,cell.z+z,0,cell.y+y}].push_back(i);
+        std::map<LeafId,std::vector<LeafPtr>> groups;
+        for(const auto& [id,l]:leaves){
+            if(changedGroups.contains(Group(*l))&&GpuTileKey::At(l->Mid()-surface.Origin(),PlanetSurface::Page)==key)
+                groups[Group(*l)].push_back(l);
+            if(changedCells.empty())continue;
+            const auto cell=GpuTileKey::At(l->Mid()-surface.Origin(),PlanetSurface::Step);
+            const size_t i=cuts.size();cuts.emplace_back(l);
+            for(int y=-1;y<=1;++y)for(int z=-1;z<=1;++z)for(int x=-1;x<=1;++x){
+                const GpuTileKey k{cell.x+x,cell.z+z,0,cell.y+y};
+                if(changedCells.contains(k))localCuts[k].push_back(i);
+            }
         }
-        Batch batch;batch.key=key;batch.replacement=replacement;
+        Batch batch;batch.key=key;
         const auto half=PlanetSurface::Page*.5;
         batch.anchor=surface.Lower(key)+WorldPoint{half,half,half};
         const auto vertex=[&](WorldPoint p,float biome,WorldPoint reliefNormal){
@@ -215,16 +320,7 @@ class SurfaceSupply {
             const auto n=EarthFreeRoam()?ReliefNormal(surface,x,y,z):WorldPoint{};
             vertex(x,biome,n);vertex(y,biome,n);vertex(z,biome,n);
         };
-        // Stable source-triangle groups: a cut cannot shift the upload boundaries
-        // of every subsequent native triangle. Fine leaves have separate groups.
-        const auto boundary=[&]{
-            if(batch.boundaries.empty()||batch.boundaries.back()!=batch.vertices.size())
-                batch.boundaries.push_back(batch.vertices.size());
-        };
-        size_t native=0;
-        surface.Generate(key,[&](WorldPoint a,WorldPoint b,WorldPoint c){
-            if(native++%4096u==0u)boundary();
-            const auto cell=GpuTileKey::At((a+b+c)*(1./3.)-surface.Origin(),PlanetSurface::Step);
+        const auto triangle=[&](GpuTileKey cell,WorldPoint a,WorldPoint b,WorldPoint c){
             const auto found=localCuts.find(cell);
             a=surface.Warp(a);b=surface.Warp(b);c=surface.Warp(c);
             const auto outside=[&](auto&& self,size_t i,WorldPoint x,WorldPoint y,WorldPoint z)->void{
@@ -236,25 +332,85 @@ class SurfaceSupply {
             if(EarthFreeRoam())MontrealRoadTriangles(surface.body,a,b,c,[&](WorldPoint x,WorldPoint y,WorldPoint z,float material){
                 const auto n=ReliefNormal(surface,x,y,z);vertex(x,material,n);vertex(y,material,n);vertex(z,material,n);
             });
-        });
-        // Fine material is the current physical column, not the climate
-        // colour or the virgin recipe. All 800 triangles per 2m leaf are real.
-        using LeafGroup=std::tuple<EarthSoilAdmission::Key,int64_t,int64_t>;
-        std::map<LeafGroup,std::vector<const EarthSoilCut*>> groups;
-        for(const auto& cut:cuts){
-            if(GpuTileKey::At(cut.leaf->Mid()-surface.Origin(),PlanetSurface::Page)!=key)continue;
-            groups[{cut.leaf->region,cut.leaf->key.x/2,cut.leaf->key.y/2}].push_back(&cut);
+        };
+        if(!EarthFreeRoam()){
+            // Other planets have no editable charts. Stream their geometry
+            // directly without constructing or caching any per-cell data.
+            surface.Generate(key,[&](WorldPoint a,WorldPoint b,WorldPoint c){
+                triangle({},a,b,c);
+            });
+            result.batches.push_back(std::move(batch));
+            return result;
         }
-        for(const auto& [group,members]:groups){
-            boundary();
-            for(const auto* cut:members)cut->Detail([&](WorldPoint a,WorldPoint b,WorldPoint c,unsigned kind){
+        auto& state=result.terrain;
+        state=std::move(previous);state.leaves=std::move(leaves);
+        // Group complete 50 m cells in stable native ranges. Generate the
+        // lattice once. Later cut changes re-evaluate only indexed neighbours.
+        std::map<size_t,std::shared_ptr<Block>> modified;
+        const auto renderCell=[&](GpuTileKey cell,Cell& data){
+            batch.vertices.clear();batch.radius=0;
+            for(const auto& t:data.source)triangle(cell,t.a,t.b,t.c);
+            data.geometry=std::move(batch.vertices);data.radius=batch.radius;
+        };
+        if(initial){
+            auto index=std::make_shared<std::map<GpuTileKey,size_t>>();
+            std::map<GpuTileKey,std::shared_ptr<Cell>> cells;
+            surface.Generate(key,[&](WorldPoint a,WorldPoint b,WorldPoint c){
+                const auto cell=GpuTileKey::At((a+b+c)*(1./3.)-surface.Origin(),PlanetSurface::Step);
+                auto& data=cells[cell];
+                if(!data)data=std::make_shared<Cell>();
+                data->source.push_back({a,b,c});
+            });
+            size_t count=0,block=0;
+            for(auto& [cell,data]:cells){
+                if(count+data->source.size()>4096u){++block;count=0;}
+                if(!count)modified[block]=std::make_shared<Block>();
+                count+=data->source.size();
+                renderCell(cell,*data);(*index)[cell]=block;
+                modified.at(block)->emplace(cell,std::move(data));
+            }
+            state.index=std::move(index);state.blocks.resize(modified.size());
+            // A tangential page may legitimately have no crossing triangles.
+            if(modified.empty())result.batches.push_back(batch);
+        }else for(const auto cell:changedCells){
+            const auto it=state.index->find(cell);if(it==state.index->end())continue;
+            const size_t block=it->second;
+            const auto& old=state.blocks.at(block)->at(cell);
+            auto data=std::make_shared<Cell>();data->source=old->source;
+            renderCell(cell,*data);
+            if(data->geometry.size()==old->geometry.size()&&
+               (data->geometry.empty()||std::memcmp(data->geometry.data(),old->geometry.data(),
+                    data->geometry.size()*sizeof(Vertex))==0))continue;
+            auto& next=modified[block];
+            if(!next)next=std::make_shared<Block>(*state.blocks.at(block));
+            next->at(cell)=std::move(data);
+        }
+        for(auto& [block,cells]:modified){
+            state.blocks[block]=cells;
+            Batch part;part.key=key;part.anchor=batch.anchor;part.section.native=block;
+            for(const auto& [cell,data]:*cells){
+                part.radius=std::max(part.radius,data->radius);
+                part.vertices.insert(part.vertices.end(),data->geometry.begin(),data->geometry.end());
+            }
+            result.batches.push_back(std::move(part));
+        }
+        for(const auto& [group,independent]:changedGroups){
+            batch.vertices.clear();batch.radius=0;
+            batch.section.detail=group;batch.independent=independent;
+            const auto& members=groups[group];
+            for(const auto& leaf:members)EarthSoilCut(leaf).Detail([&](WorldPoint a,WorldPoint b,WorldPoint c,unsigned kind){
                 constexpr float classes[]{21,18,18,19,21,20,19,21,22,23};
                 const auto n=ReliefNormal(surface,a,b,c);
                 const float biome=classes[std::min(kind,9u)];
                 vertex(a,biome,n);vertex(b,biome,n);vertex(c,biome,n);
             });
+            auto& part=result.batches.emplace_back();
+            part.key=key;part.anchor=batch.anchor;part.radius=batch.radius;
+            part.independent=independent;part.section=batch.section;
+            part.vertices.swap(batch.vertices);
         }
-        return batch;
+
+        return result;
     }
     struct Extension {
         WorldPoint surface{};
@@ -299,37 +455,17 @@ class SurfaceSupply {
         return o;
     }
     bool CompleteFine(Graphics& graphics,GpuTileKey key,const std::vector<Page>& parts)const{
-        if(std::any_of(ready_.begin(),ready_.end(),[&](const Batch& b){return !b.replacement&&b.key==key;}))return false;
+        if(std::any_of(ready_.begin(),ready_.end(),[&](const Batch& b){return b.key==key;}))return false;
         return std::all_of(parts.begin(),parts.end(),[&](const Page& p){return graphics.RuntimeMeshReady(p.mesh);});
     }
-    bool UploadPart(Graphics& graphics,Batch& batch){
-        while(!batch.boundaries.empty()&&batch.boundaries.back()>=batch.vertices.size())
-            batch.boundaries.pop_back();
-        const size_t start=batch.boundaries.empty()?0:batch.boundaries.back();
-        const size_t count=std::min(batch.vertices.size()-start,size_t(capacity_)*3u);
-        auto& page=(batch.replacement?replacements_:pages_)[batch.key];
-        if(count){
-            const auto vertices=std::span<const Vertex>(batch.vertices).last(count);
-            // Keep exact identical geometry and its existing registry route/BLAS.
-            // No hash collision, no GPU upload, no residency invalidation.
-            if(batch.replacement){
-                if(const auto old=pages_.find(batch.key);old!=pages_.end()){
-                    for(const auto& p:old->second){
-                        if(!p.payload||p.payload->size()!=count||
-                           std::any_of(page.begin(),page.end(),[&](const Page& q){return q.mesh==p.mesh;}))continue;
-                        if(std::memcmp(p.payload->data(),vertices.data(),vertices.size_bytes())==0){
-                            ++reportReused_;page.push_back(p);batch.vertices.resize(batch.vertices.size()-count);return true;
-                        }
-                    }
-                }
-            }
-            auto mesh=Upload(graphics,vertices);
-            if(!mesh)return false;
-            Page part{*mesh,0,batch.anchor,started_,std::max(batch.radius,float(std::sqrt(3.)*PlanetSurface::Page*.5))};
-            if(technical_)part.payload=std::make_shared<const std::vector<Vertex>>(vertices.begin(),vertices.end());
-            page.push_back(std::move(part));
-            batch.vertices.resize(batch.vertices.size()-count);
-        }
+    bool UploadPart(Graphics& graphics,Batch& batch,std::vector<Page>& parts){
+        const size_t count=std::min(batch.vertices.size(),size_t(capacity_)*3u);
+        if(!count)return true; // a removed section has no successor
+        auto mesh=Upload(graphics,std::span<const Vertex>(batch.vertices).last(count));
+        if(!mesh)return false;
+        parts.push_back({*mesh,0,batch.anchor,started_,
+            std::max(batch.radius,float(std::sqrt(3.)*PlanetSurface::Page*.5)),batch.section});
+        batch.vertices.resize(batch.vertices.size()-count);
         return true;
     }
     void PublishReady(Graphics& graphics,WorldRegistry& world){
@@ -354,33 +490,78 @@ class SurfaceSupply {
         }
     }
     void FinishReplacement(Graphics& graphics,WorldRegistry& world){
-        if(!replacing_||pending_.valid()||!ready_.empty())return;
-        for(const auto& [key,parts]:replacements_)for(const auto& part:parts)
-            if(!graphics.RuntimeMeshReady(part.mesh))return;
+        if(edits_.empty())return;
+        const auto ready=[&](const Edit& e){
+            return e.batch.vertices.empty()&&std::all_of(e.parts.begin(),e.parts.end(),
+                [&](const Page& p){return graphics.RuntimeMeshReady(p.mesh);});
+        };
+        // An unchanged perimeter can meet the old neighbours exactly.
+        // New holes, their fills and changed seams switch in one transaction.
+        const bool joinedReady=std::all_of(edits_.begin(),edits_.end(),
+            [&](const Edit& e){return e.batch.independent||ready(e);});
         std::vector<WorldObject> added;
         std::vector<uint64_t> removed;
         std::vector<uint32_t> obsolete;
         std::vector<Page*> reveal;
-        for(auto& [key,parts]:replacements_){
-            if(auto old=pages_.find(key);old!=pages_.end()){
-                bool visible=false;
-                for(const auto& p:old->second){
-                    visible|=p.route!=0;
-                    auto retained=std::find_if(parts.begin(),parts.end(),[&](const Page& q){return q.mesh==p.mesh;});
-                    if(retained!=parts.end()){retained->route=p.route;continue;}
-                    if(p.route)removed.push_back(p.route);
-                    obsolete.push_back(p.mesh);
-                }
-                if(visible)for(auto& p:parts)if(!p.route){added.push_back(Object(p));reveal.push_back(&p);}
-            }else for(const auto& p:parts)obsolete.push_back(p.mesh);
+        std::vector<Edit*> publish;
+        for(auto& e:edits_){
+            if(!(e.batch.independent?ready(e):joinedReady))continue;
+            auto& current=pages_.at(e.batch.key);
+            const bool visible=std::any_of(current.begin(),current.end(),[](const Page& p){return p.route!=0;});
+            for(const auto& p:current)if(p.section==e.batch.section){
+                if(p.route)removed.push_back(p.route);
+                obsolete.push_back(p.mesh);
+            }
+            if(visible)for(auto& p:e.parts){added.push_back(Object(p));reveal.push_back(&p);}
+            publish.push_back(&e);
         }
+        if(publish.empty())return;
         if(!added.empty()||!removed.empty()){
             const auto ids=world.ApplyBatch({},removed,added,{},{},true);
             for(size_t i=0;i<reveal.size();++i)reveal[i]->route=ids.at(i);
         }
-        for(auto& [key,parts]:replacements_)if(pages_.contains(key))pages_[key]=std::move(parts);
+        for(auto e:publish){
+            auto& current=pages_.at(e->batch.key);
+            std::erase_if(current,[&](const Page& p){return p.section==e->batch.section;});
+            current.insert(current.end(),e->parts.begin(),e->parts.end());
+            e->published=true;
+        }
         for(auto mesh:obsolete)graphics.ReleaseRuntimeMesh(mesh);
-        replacements_.clear();replacing_=false;
+        std::erase_if(edits_,[](const Edit& e){return e.published;});
+    }
+    void PrepareEdits(Graphics& graphics){
+        using namespace std::chrono;
+        if(!technical_)return;
+        if(preparing_.valid()){
+            if(!edits_.empty()||preparing_.wait_for(seconds(0))!=std::future_status::ready)return;
+            for(auto& product:preparing_.get()){
+                terrain_[product.key]=std::move(product.terrain);
+                for(const auto& p:pages_.at(product.key))
+                    if(std::none_of(product.batches.begin(),product.batches.end(),
+                        [&](const Batch& b){return b.section==p.section;}))++reportReused_;
+                for(auto& b:product.batches)edits_.push_back({std::move(b),{}});
+            }
+            preparingKeys_.clear();
+            std::stable_partition(edits_.begin(),edits_.end(),[](const Edit& e){return e.batch.independent;});
+        }
+        // A single look-ahead uses the last prepared immutable state. Keep
+        // coalescing newer wheel edits while its uploads are in flight.
+        struct Request {GpuTileKey key;Leaves leaves;Terrain state;};
+        std::vector<Request> requests;
+        const Leaves empty;
+        for(const auto& [key,state]:terrain_){
+            if(!demand_.contains(key)||!pages_.contains(key))continue;
+            const auto it=targets_.find(key);
+            const auto& leaves=it==targets_.end()?empty:it->second;
+            if(state.leaves==leaves||!CompleteFine(graphics,key,pages_.at(key)))continue;
+            requests.push_back({key,leaves,state});preparingKeys_.insert(key);
+        }
+        if(requests.empty())return;
+        preparing_=std::async(std::launch::async,[surface=surface_,matter=localMatter_,jobs=std::move(requests)]()mutable{
+            std::vector<Product> products;
+            for(auto& job:jobs)products.push_back(Build(surface,job.key,matter,std::move(job.leaves),std::move(job.state)));
+            return products;
+        });
     }
     void Extend(Graphics& graphics,WorldRegistry& world,WorldPoint eye,double projection){
         using namespace std::chrono;
@@ -446,6 +627,9 @@ public:
         material_=uint32_t(it-scene.materialNames.begin());
         capacity_=scene.runtimeMeshPages.front().triangleCapacity;
         triangleBudget_=capacity_;
+        // Use at most a quarter of the shared pool for live detail. Leave
+        // room for a complete successor, native stock and both horizon shells.
+        detailSlots_=scene.runtimeMeshPages.size()/4u;
         if(EarthFreeRoam()){technical_.emplace(*ActiveEarthAtlas,surface_);ActivePlanetSoil=&*technical_;}
     }
     ~SurfaceSupply(){if(technical_&&ActivePlanetSoil==&*technical_)ActivePlanetSoil=nullptr;}
@@ -455,43 +639,22 @@ public:
     void Prime(Graphics& graphics,WorldRegistry& world,WorldPoint viewer){
         started_=Clock::now();
         for(const auto key:surface_.Request(viewer,0.)){
-            auto batch=Build(surface_,key,localMatter_);
-            do{
-                if(!UploadPart(graphics,batch))Fail("Initial native surface upload");
-                if(inFlight_){
+            auto product=Build(surface_,key,localMatter_);
+            if(technical_)terrain_[key]=std::move(product.terrain);
+            auto& parts=pages_[key];
+            for(auto& batch:product.batches)while(!batch.vertices.empty()){
+                if(!UploadPart(graphics,batch,parts))Fail("Initial native surface upload");
+                if(FirstPlanetReception){
                     graphics.WaitBootstrapFrame();
-                    if(!graphics.RuntimeMeshReady(*inFlight_))Fail("Initial native surface publication");
-                    inFlight_.reset();
+                    if(!graphics.RuntimeMeshReady(lastMesh_))Fail("Initial native surface publication");
                 }
-                PublishReady(graphics,world);
-            }while(!batch.vertices.empty());
+            }
+            PublishReady(graphics,world);
         }
     }
     void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection,double displaySeconds){
         using namespace std::chrono;
-        const auto soilStart=Clock::now();
-        AdvanceTimer timer{*this,soilStart};
-        UpdateTechnical(viewer,time);
-        const auto now=Clock::now();
-        if(technical_){
-            const double ms=duration<double,std::milli>(now-soilStart).count();
-            reportSoilMs_+=ms;reportSoilPeakMs_=std::max(reportSoilPeakMs_,ms);++reportSoilFrames_;
-        }
-        const double interval=lastAdvance_==Clock::time_point{}?displaySeconds:duration<double>(now-lastAdvance_).count();
-        lastAdvance_=now;
-        ReportSupply(now);
-        reportIntervalPeakMs_=std::max(reportIntervalPeakMs_,interval*1000.);
-        if(displaySeconds>0.&&interval>displaySeconds*1.5)++reportLateFrames_;
-        if(inFlight_){
-            const bool ready=graphics.RuntimeMeshReady(*inFlight_);
-            const bool late=displaySeconds>0.&&interval>displaySeconds*1.05;
-            if(!ready||late)triangleBudget_=std::max(size_t(capacity_),triangleBudget_/2u);
-            else if(batchLimited_&&displaySeconds>0.&&interval>0.)
-                triangleBudget_+=size_t(capacity_);
-            if(!ready){++reportWaiting_;return;}
-            inFlight_.reset();
-        }
-        batchLimited_=false;batchTriangles_=batchMeshes_=0;
+        AdvanceTimer timer{*this,Clock::now()};
         const auto dt=time-previousTime_;
         const auto displacement=viewer-previous_;
         const auto predicted=previousTime_>0.&&dt>0.?viewer+displacement*(latency_/dt):viewer;
@@ -502,60 +665,95 @@ public:
             const auto ahead=surface_.Request(predicted,surface_.fineReach);
             desired.insert(ahead.begin(),ahead.end());
         }
+        const bool residencyChanged=desired!=demand_;
         demand_=std::move(desired);
+        const auto soilStart=Clock::now();
+        UpdateTechnical(viewer,time,residencyChanged);
+        const auto now=Clock::now();
+        if(technical_){
+            const double ms=duration<double,std::milli>(now-soilStart).count();
+            reportSoilMs_+=ms;reportSoilPeakMs_=std::max(reportSoilPeakMs_,ms);++reportSoilFrames_;
+        }
+        const double interval=lastAdvance_==Clock::time_point{}?displaySeconds:duration<double>(now-lastAdvance_).count();
+        lastAdvance_=now;
+        ReportSupply(now);
+        reportIntervalPeakMs_=std::max(reportIntervalPeakMs_,interval*1000.);
+        if(displaySeconds>0.&&interval>displaySeconds*1.5)++reportLateFrames_;
+        if(!inFlight_.empty()){
+            const auto completed=graphics.CompletedRuntimeMeshBatch();
+            const bool ready=completed>=inFlight_.front();
+            const bool late=displaySeconds>0.&&interval>displaySeconds*1.05;
+            if(!ready||late)triangleBudget_=std::max(size_t(capacity_),triangleBudget_/2u);
+            else if(batchLimited_&&displaySeconds>0.&&interval>0.)
+                triangleBudget_+=size_t(capacity_);
+            while(!inFlight_.empty()&&completed>=inFlight_.front())inFlight_.pop_front();
+        }
+        batchLimited_=false;batchTriangles_=batchMeshes_=0;
         // A departing fine page still closes a hole in the published shell.
         // Retire it only after the replacement reaches the registry.
         const bool overlap=(surface_.body.Surface(viewer)-active_.surface).Length()<=
             active_.reach+surface_.HorizonChord(viewer);
         for(auto it=pages_.begin();it!=pages_.end();){
-            if(replacing_||demand_.contains(it->first)||(overlap&&active_.fine.contains(it->first))){++it;continue;}
+            const auto key=it->first;
+            if(demand_.contains(key)||(overlap&&active_.fine.contains(key))||preparingKeys_.contains(key)||
+               std::any_of(edits_.begin(),edits_.end(),[&](const Edit& e){return e.batch.key==key;})||
+               std::any_of(it->second.begin(),it->second.end(),[&](const Page& part){return !graphics.RuntimeMeshReady(part.mesh);})){
+                ++it;continue;
+            }
+            terrain_.erase(key);
             for(const auto& part:it->second)Retire(graphics,world,part);
             it=pages_.erase(it);
         }
-        if(pending_.valid()&&pending_.wait_for(seconds(0))==std::future_status::ready)
-            ready_=pending_.get();
-        // Retired ranges are collected before opening the shared command list.
-        // Publish completed work before recording new writes.
+        if(pending_.valid()&&pending_.wait_for(seconds(0))==std::future_status::ready){
+            for(auto& product:pending_.get()){
+                if(!demand_.contains(product.key))continue;
+                if(technical_)terrain_[product.key]=std::move(product.terrain);
+                for(auto& b:product.batches)ready_.push_back(std::move(b));
+            }
+        }
         PublishReady(graphics,world);
         FinishReplacement(graphics,world);
-        batchOpen_=true;batchRecording_=false;
-        while(!ready_.empty()){
-            auto& batch=ready_.back();
-            if(!batch.replacement&&!demand_.contains(batch.key)){ready_.pop_back();continue;}
-            if(!UploadPart(graphics,batch))break; // still in use by a previous submission
-            if(batch.vertices.empty())ready_.pop_back();
-        }
-        Extend(graphics,world,viewer,projection);
-        if(batchRecording_)graphics.EndRuntimeMeshBatch();
-        batchOpen_=batchRecording_=false;
-        if(batchMeshes_){
-            ++reportBatches_;reportMeshes_+=batchMeshes_;reportTriangles_+=batchTriangles_;
-            reportPeakMeshes_=std::max(reportPeakMeshes_,batchMeshes_);
-        }
-        if(pending_.valid()||!ready_.empty()||replacing_)return;
-        std::vector<GpuTileKey> dirty;
-        for(auto it=soilDirty_.begin();it!=soilDirty_.end();){
-            if(pages_.contains(*it)&&demand_.contains(*it))dirty.push_back(*it);
-            it=soilDirty_.erase(it);
-        }
-        if(!dirty.empty()){
-            replacing_=true;started_=Clock::now();
-            pending_=std::async(std::launch::async,[surface=surface_,matter=localMatter_,keys=std::move(dirty),leaves=soilLeaves_]{
-                std::vector<Batch> result;
-                for(auto key:keys)result.push_back(Build(surface,key,matter,leaves,true));
-                return result;
-            });
-            return;
-        }
+        PrepareEdits(graphics);
+        if(inFlight_.size()<(technical_&&graphics.HasDedicatedRuntimeMeshQueue()?2u:1u)){
+            batchOpen_=true;batchRecording_=false;
+            for(auto& e:edits_){
+                while(!e.batch.vertices.empty()&&UploadPart(graphics,e.batch,e.parts)){}
+                if(!e.batch.vertices.empty())break;
+            }
+            while(!ready_.empty()){
+                auto& batch=ready_.back();
+                // Finish an already started page, even if demand changed
+                // mid-upload. A partial page must never close a shell hole.
+                if(!demand_.contains(batch.key)&&!pages_.contains(batch.key)){
+                    terrain_.erase(batch.key);ready_.pop_back();continue;
+                }
+                if(!UploadPart(graphics,batch,pages_[batch.key]))break;
+                if(batch.vertices.empty())ready_.pop_back();
+            }
+            Extend(graphics,world,viewer,projection);
+            const auto submitted=batchRecording_?graphics.EndRuntimeMeshBatch():0;
+            batchOpen_=batchRecording_=false;
+            if(batchMeshes_){
+                inFlight_.push_back(submitted);
+                ++reportBatches_;reportMeshes_+=batchMeshes_;reportTriangles_+=batchTriangles_;
+                reportPeakMeshes_=std::max(reportPeakMeshes_,batchMeshes_);
+            }
+        }else ++reportWaiting_;
+        if(pending_.valid()||!ready_.empty())return;
         std::vector<GpuTileKey> missing;
         for(auto key:demand_)if(!pages_.contains(key))missing.push_back(key);
         if(missing.empty())return;
         started_=Clock::now();
-        pending_=std::async(std::launch::async,[surface=surface_,matter=localMatter_,keys=std::move(missing),viewer,leaves=soilLeaves_]{
-            std::vector<Batch> result;
-            for(const auto key:keys)result.push_back(Build(surface,key,matter,leaves));
-            std::sort(result.begin(),result.end(),[&](const Batch& a,const Batch& b){
-                return PlanetSurface::Distance2(a.anchor-viewer)>PlanetSurface::Distance2(b.anchor-viewer);
+        pending_=std::async(std::launch::async,[surface=surface_,matter=localMatter_,keys=std::move(missing),viewer,targets=targets_]{
+            std::vector<Product> result;
+            for(const auto key:keys){
+                const auto it=targets.find(key);
+                result.push_back(Build(surface,key,matter,it==targets.end()?Leaves{}:it->second));
+            }
+            std::sort(result.begin(),result.end(),[&](const Product& a,const Product& b){
+                const double half=PlanetSurface::Page*.5;
+                const auto eye=viewer-WorldPoint{half,half,half};
+                return PlanetSurface::Distance2(surface.Lower(a.key)-eye)>PlanetSurface::Distance2(surface.Lower(b.key)-eye);
             });
             return result;
         });

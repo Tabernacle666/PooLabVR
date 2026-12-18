@@ -160,10 +160,13 @@ public:
         }
         void Tick(double dt){
             mobility.Step(dt);
+            CollectChanges();
+        }
+        void CollectChanges(){
             const auto changed=soil.AffectedPages(patch.TakeSurfaceChanges(),2);
             for(auto k:changed)if(k.x>=0&&k.y>=0&&k.x<Cells/20&&k.y<Cells/20)touched_.insert(k);
         }
-        void Snapshot(){
+        void Snapshot(std::vector<std::shared_ptr<const Leaf>>* changes=nullptr){
             for(auto k:touched_){
                 auto l=std::make_shared<Leaf>();
                 l->key=k;l->region=key;l->center=surface_.body.center;l->up=up;l->east=east;l->north=north;
@@ -183,6 +186,7 @@ public:
                     if(error<.001f)continue;
                 }
                 leaves_[k]=std::move(l);
+                if(changes)changes->push_back(leaves_.at(k));
             }
             touched_.clear();
         }
@@ -228,6 +232,32 @@ public:
         for(auto& [key,region]:regions_)
             if(region.get()==active_||region.use_count()>1||region->mobility.MobileVolume()>0.||region->mobility.ActiveCells())
                 region->Tick(dt);
+    }
+    // A vehicle may leave a chart between the last wheel contact and this
+    // frame. Drain it too, even when it no longer needs a mobility step.
+    std::vector<std::shared_ptr<const Leaf>> SnapshotChanges(){
+        std::vector<std::shared_ptr<const Leaf>> changes;
+        for(auto& [key,region]:regions_){
+            region->CollectChanges();
+            region->Snapshot(&changes);
+        }
+        return changes;
+    }
+    template<class Visit> void VisitGroup(const Leaf& member,Visit visit)const{
+        auto it=regions_.find(member.region);
+        if(it==regions_.end())return;
+        const auto& leaves=it->second->Leaves();
+        for(int y=0;y<2;++y)for(int x=0;x<2;++x){
+            auto l=leaves.find({member.key.x/2*2+x,member.key.y/2*2+y});
+            if(l!=leaves.end())visit(l->second);
+        }
+    }
+    template<class Visit> void VisitLeaves(const std::set<GpuTileKey>& resident,Visit visit)const{
+        for(const auto& [key,region]:regions_){
+            const auto keys=surface_.Request(region->anchor,Side);
+            if(std::none_of(keys.begin(),keys.end(),[&](auto k){return resident.contains(k);}))continue;
+            for(const auto& [cell,leaf]:region->Leaves())visit(leaf);
+        }
     }
     std::vector<std::shared_ptr<const Leaf>> Snapshot(WorldPoint viewer,double reach){
         std::vector<std::shared_ptr<const Leaf>> out;

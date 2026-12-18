@@ -1468,7 +1468,15 @@ void Graphics::SetSoilSpray(std::span<const SoilSprayBlock> blocks){
     impl_->soilSpray.assign(blocks.begin(),blocks.end());
 }
 void Graphics::BeginRuntimeMeshBatch(){impl_->BeginRuntimeMeshBatch();}
-void Graphics::EndRuntimeMeshBatch(){impl_->EndRuntimeMeshBatch();}
+uint64_t Graphics::EndRuntimeMeshBatch(){
+    impl_->EndRuntimeMeshBatch();
+    return impl_->RuntimeMeshProducer().serial;
+}
+uint64_t Graphics::CompletedRuntimeMeshBatch()const{
+    const auto value=impl_->RuntimeMeshProducer().fence->GetCompletedValue();
+    return value==UINT64_MAX?0:value;
+}
+bool Graphics::HasDedicatedRuntimeMeshQueue()const{return impl_->AsyncRuntimeMeshes();}
 std::optional<uint32_t> Graphics::CreateRuntimeMesh(std::span<const Vertex> v){return impl_->CreateRuntimeMesh(v);}
 bool Graphics::RuntimeMeshReady(uint32_t mesh){return impl_->RuntimeMeshReady(mesh);}
 void Graphics::ReleaseRuntimeMesh(uint32_t mesh){impl_->ReleaseRuntimeMesh(mesh);}
