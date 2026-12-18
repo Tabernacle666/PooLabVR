@@ -2,6 +2,7 @@
 #include "SoilSurface.h"
 #include "MudCollision.h"
 #include <numbers>
+#include <cstdlib>
 
 namespace OASIS::Matter {
 inline bool GranularParcel(const SoilHistory& h){
@@ -417,6 +418,19 @@ public:
         // distributes at most half of a local height imbalance per exchange.
         // Deposits from this step wake their actual receiving columns.
         ConsumeWakes();
+        static const double sleepMetres=[] {
+#ifdef _MSC_VER
+            char value[3]{};
+            size_t length=0;
+            if(getenv_s(&length,value,sizeof value,"OASIS_SOIL_SLEEP_MM")!=0)return .001;
+#else
+            const char* value=std::getenv("OASIS_SOIL_SLEEP_MM");
+#endif
+            if(!value||!*value)return .001;
+            if(value[0]=='1'&&value[1]=='0'&&!value[2])return .010;
+            return value[0]>='1'&&value[0]<='9'&&!value[1]?(value[0]-'0')*.001:.001;
+        }();
+        const double sleepRelief=patch_.LocalReception()?sleepMetres:0.;
         auto work=std::exchange(active_,{});
         lastWork_=work.size();
         std::vector<SoilTransfer> transfers;
@@ -453,13 +467,7 @@ public:
                 const double yieldHead=friction*distance+c/(density*gravity_);
                 const double baseNeighbour=surface_.BackgroundHeight({(double(n.x)+.5)*cell,(double(n.y)+.5)*cell});
                 const double excess=sourceHeight-patch_.SurfaceDelta(n)-baseNeighbour-yieldHead;
-                // The 10 cm continuum grid cannot resolve sub-grain creep.
-                // Sleep at a physical 0.1 mm relief tolerance; a new contact
-                // or deposit reactivates the cell and its neighbours.
-                // A snow bank's unresolved millimetric residual must not
-                // keep the 10 cm grid, publication and BLAS queues awake.
-                // This changes only passive relaxation, never wheel edits.
-                const double sleepRelief=patch_.LocalReception()?(snow?.002:.0001):0.;
+                // Passive relaxation only. New wheel contacts wake the cells again.
                 if(excess<=sleepRelief)continue;
                 const double fraction=-std::expm1(-dt*std::sqrt(gravity_*excess)/distance);
                 const double weight=(x==0||y==0)?4.:1.;
