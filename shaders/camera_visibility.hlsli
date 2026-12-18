@@ -3,8 +3,24 @@
 // Opt-in isolation only; all culling stages remain enabled by default.
 static const uint VisibilityInstanceFrustumBypass=2u,VisibilityInstanceHiZBypass=4u,
     VisibilityMeshletFrustumBypass=8u,VisibilityMeshletHiZBypass=16u;
-bool Frustum(float4 sphere,uint view,out float2 lo,out float2 hi,out float nearest){float3 p=sphere.xyz;float radius=sphere.w;float4 c=mul(float4(p,1),vp[view]);float rx=radius*length(float3(vp[view][0][0],vp[view][1][0],vp[view][2][0]));float ry=radius*length(float3(vp[view][0][1],vp[view][1][1],vp[view][2][1]));float rz=radius*length(float3(vp[view][0][2],vp[view][1][2],vp[view][2][2]));float rw=radius;if(c.x+rx<-(c.w+rw)||c.x-rx>c.w+rw||c.y+ry<-(c.w+rw)||c.y-ry>c.w+rw||c.z+rz<0||c.z-rz>c.w+rw){lo=0;hi=1;nearest=1;return false;}
-    lo=1;hi=0;nearest=0;bool clipped=false;[unroll]for(uint k=0;k<8;k++){float3 offset=float3((k&1)?1:-1,(k&2)?1:-1,(k&4)?1:-1)*radius;float4 h=mul(float4(p+offset,1),vp[view]);if(h.w<=timing.x){clipped=true;break;}float2 uv=h.xy/h.w*float2(.5,-.5)+.5;lo=min(lo,uv);hi=max(hi,uv);nearest=max(nearest,h.z/h.w);}if(clipped){lo=0;hi=1;nearest=1;}return true;}
+bool ProjectSphere(float originW,float depthOffset,float4 sphere,uint view,out float2 lo,out float2 hi,out float nearest){float3 p=sphere.xyz;float radius=sphere.w;precise float4 c=mul(float4(p,originW),vp[view]);c.z+=depthOffset;float rx=radius*length(float3(vp[view][0][0],vp[view][1][0],vp[view][2][0]));float ry=radius*length(float3(vp[view][0][1],vp[view][1][1],vp[view][2][1]));float rz=radius*length(float3(vp[view][0][2],vp[view][1][2],vp[view][2][2]));float rw=radius;if(c.x+rx<-(c.w+rw)||c.x-rx>c.w+rw||c.y+ry<-(c.w+rw)||c.y-ry>c.w+rw||c.z+rz<0||c.z-rz>c.w+rw){lo=0;hi=1;nearest=1;return false;}
+    lo=1;hi=0;nearest=0;bool clipped=false;[unroll]for(uint k=0;k<8;k++){float3 offset=float3((k&1)?1:-1,(k&2)?1:-1,(k&4)?1:-1)*radius;precise float4 h=mul(float4(p+offset,originW),vp[view]);h.z+=depthOffset;if(h.w<=timing.x){clipped=true;break;}float2 uv=h.xy/h.w*float2(.5,-.5)+.5;lo=min(lo,uv);hi=max(hi,uv);nearest=max(nearest,h.z/h.w);}if(clipped){lo=0;hi=1;nearest=1;}return true;}
+bool Frustum(float4 sphere,uint view,out float2 lo,out float2 hi,out float nearest){
+    return ProjectSphere(1.f,0.f,sphere,view,lo,hi,nearest);
+}
+// CameraClip preserves both residuals. Rounding the center to world float
+// before Hi-Z can put a wheel behind its own depth at planetary coordinates.
+bool RigidEyeBounds(GpuInstance inst,uint view){
+    return eyeLow[view].w!=0.f&&!IsForestPage(inst.mesh)&&
+        (inst.flags&(2u|ShuttleSpeedDustFlag|OASIS_INSTANCE_FOREST|OASIS_INSTANCE_GHOST_VISIBLE|OASIS_INSTANCE_UNIT_BOX))==0u;
+}
+bool RigidFrustum(GpuInstance inst,float4 local,uint view,out float2 lo,out float2 hi,out float nearest){
+    precise float3 anchor=(inst.positionRadius.xyz-eye[view].xyz)+(inst.positionLow.xyz-eyeLow[view].xyz);
+    precise float3 center=anchor+Rotate(local.xyz*inst.scale.xyz,inst.rotation);
+    const float3 scale=abs(inst.scale.xyz);
+    const float radius=local.w*max(scale.x,max(scale.y,scale.z))+.003f;
+    return ProjectSphere(0.f,eyeLow[view].w,float4(center,radius),view,lo,hi,nearest);
+}
 // BuildingSession::Visual emits the centered unit cube (or the centered
 // pane, contained by that cube). MG2 copies the original source vertices;
 // its selected cuts cannot extend beyond the source cube. Destruction
@@ -84,6 +100,7 @@ bool OrientedBoxFrustum(GpuInstance instance,float3 boxCenter,float3 halfExtent,
 bool CameraInstanceFrustum(GpuInstance instance,float4 sphere,float4 box,
                            uint view,out float2 lo,out float2 hi,out float nearest){
     if((dimensions.w&VisibilityInstanceFrustumBypass)!=0u){lo=0.f;hi=1.f;nearest=1.f;return true;}
+    [branch]if(RigidEyeBounds(instance,view))return RigidFrustum(instance,LoadMeshRange(instance.mesh).bounds,view,lo,hi,nearest);
     [branch]if(box.w>0.f)return OrientedBoxFrustum(instance,CameraBoxCenter(instance,sphere,box),box.xyz,view,lo,hi,nearest);
     return Frustum(sphere,view,lo,hi,nearest);
 }

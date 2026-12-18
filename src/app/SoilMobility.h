@@ -422,13 +422,13 @@ public:
 #ifdef _MSC_VER
             char value[3]{};
             size_t length=0;
-            if(getenv_s(&length,value,sizeof value,"OASIS_SOIL_SLEEP_MM")!=0)return .001;
+            if(getenv_s(&length,value,sizeof value,"OASIS_SOIL_SLEEP_MM")!=0)return .010;
 #else
             const char* value=std::getenv("OASIS_SOIL_SLEEP_MM");
 #endif
-            if(!value||!*value)return .001;
+            if(!value||!*value)return .010;
             if(value[0]=='1'&&value[1]=='0'&&!value[2])return .010;
-            return value[0]>='1'&&value[0]<='9'&&!value[1]?(value[0]-'0')*.001:.001;
+            return value[0]>='1'&&value[0]<='9'&&!value[1]?(value[0]-'0')*.001:.010;
         }();
         const double sleepRelief=patch_.LocalReception()?sleepMetres:0.;
         auto work=std::exchange(active_,{});

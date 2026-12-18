@@ -6,7 +6,7 @@ set "OASIS_LAUNCH_THIRD=%~3"
 set "OASIS_LAUNCH_FOURTH=%~4"
 set "OASIS_LAUNCH_FIFTH=%~5"
 set "OASIS_LAUNCH_SIXTH=%~6"
-set "OASIS_SOIL_SLEEP_MM=1"
+set "OASIS_SOIL_SLEEP_MM=10"
 if /i not "%~1"=="sable" goto launch
 if not "%~3"=="" goto invalid
 for /L %%N in (1,1,10) do if "%~2"=="%%N" (

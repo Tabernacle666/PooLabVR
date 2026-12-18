@@ -446,7 +446,10 @@ bool DepthMeshletVisible(GpuInstance inst,uint index){
         const float reach=sphere.w+.28f;
         if(dot(delta,delta)<=reach*reach)return true;
         float2 lo,hi;float nearest;
-        if(Frustum(sphere,eyeIndex,lo,hi,nearest)&&
+        bool inside;
+        if(RigidEyeBounds(inst,eyeIndex))inside=RigidFrustum(inst,local,eyeIndex,lo,hi,nearest);
+        else inside=Frustum(sphere,eyeIndex,lo,hi,nearest);
+        if(inside&&
            ((dimensions.w&VisibilityMeshletHiZBypass)!=0u||!Occluded(lo,hi,nearest,eyeIndex)))
             return true;
     }
