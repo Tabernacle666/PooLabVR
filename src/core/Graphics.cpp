@@ -359,8 +359,12 @@ Graphics::Graphics():impl_(std::make_unique<Impl>()){}Graphics::~Graphics(){if(i
 bool Graphics::SetContinentalOrientation(uint32_t id,float yaw,float pitch,float roll){
     return impl_->continentalForest&&impl_->continentalForest->SetOrientation(id,yaw,pitch,roll);
 }
+bool Graphics::CrushContinentalGrass(uint32_t id,std::span<const Forest::Grass::Contact> contacts){
+    return impl_->continentalForest&&impl_->continentalForest->CrushGrass(id,contacts);
+}
 bool Graphics::CrushContinentalTuft(uint32_t id,uint16_t tuft,uint8_t direction){
-    return impl_->continentalForest&&impl_->continentalForest->CrushTuft(id,tuft,direction);
+    const Forest::Grass::Contact contact{tuft,direction};
+    return CrushContinentalGrass(id,std::span(&contact,1));
 }
 void Graphics::WaitVrPresent(const XRFrame& frame){
     if(!frame.submitted)return;

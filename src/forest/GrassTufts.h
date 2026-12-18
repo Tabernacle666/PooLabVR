@@ -32,6 +32,7 @@ inline float Random(uint32_t n){
 }
 inline float Variation(uint32_t seed,int a){return Random(seed^uint32_t(a+1)*0x9e3779b9u^19u*0x85ebca6bu^31u*0xc2b2ae35u);}
 inline Point Root(unsigned i){const auto seed=Seed(i);return {CellSize*(Variation(seed,1)-.5f),CellSize*(Variation(seed,2)-.5f)};}
+struct Contact {uint16_t tuft;uint8_t direction;};
 using Crushed=std::bitset<TuftCount>;
 using Directions=std::unordered_map<uint16_t,uint8_t>;
 inline constexpr unsigned Aggregate=4,AggregateCount=TuftCount/Aggregate,States=9;
@@ -85,14 +86,19 @@ inline std::vector<uint32_t> References(const std::array<uint16_t,TuftCount>& or
 }
 // Per edited stand: word zero is the maximum displacement of the actual
 // touched poses; following words identify their source DAG ancestor groups.
-inline void MarkAffected(std::span<uint32_t> words,std::span<const uint32_t> groups,float displacement){
+inline bool MarkAffected(std::span<uint32_t> words,std::span<const uint32_t> groups,float displacement){
     if(words.empty()||!std::isfinite(displacement)||displacement<0)throw std::runtime_error("grass pose envelope");
-    words[0]=std::bit_cast<uint32_t>(std::max(std::bit_cast<float>(words[0]),displacement));
+    const uint32_t before=words[0];
+    words[0]=std::bit_cast<uint32_t>(std::max(std::bit_cast<float>(before),displacement));
+    bool changed=before!=words[0];
     for(auto g:groups){
         const size_t index=1u+size_t(g/32u);
         if(index>=words.size())throw std::runtime_error("grass affected group range");
-        words[index]|=1u<<(g%32u);
+        const auto bit=1u<<(g%32u);
+        changed|=(words[index]&bit)==0;
+        words[index]|=bit;
     }
+    return changed;
 }
 // Preserve CLOD triangles and botanical owner identities across every cut.
 // A triangle can have up to three owners after simplification.
@@ -111,16 +117,39 @@ struct CutFragment {
     }
 };
 struct CutCluster {uint32_t upright{};std::vector<CutFragment> fragments;};
+// Computed once for a shared cut. A root absent from this cut cannot
+// change any of its fragment codes, but still belongs to the world state.
+inline Crushed CutOwners(std::span<const uint32_t> cut,std::span<const CutCluster> recipes,uint32_t first){
+    Crushed owners;
+    for(auto id:cut){
+        if(id<first||id-first>=recipes.size())throw std::runtime_error("grass CLOD cluster provenance");
+        for(const auto& f:recipes[id-first].fragments)
+            for(unsigned n=0;n<f.count;++n)owners.set(f.owners[n]);
+    }
+    return owners;
+}
 inline std::vector<uint32_t> CutReferences(std::span<const uint32_t> cut,
     std::span<const CutCluster> recipes,uint32_t first,const Directions& state){
     std::vector<uint32_t> result;result.reserve(cut.size());
     for(auto id:cut){
         if(id<first||id-first>=recipes.size())throw std::runtime_error("grass CLOD cluster provenance");
         const auto& recipe=recipes[id-first];
+        // Until the first modified fragment, one upright reference suffices.
+        // Earlier fragments have known code zero. Never walk their owners twice.
         bool changed=false;
-        for(const auto& fragment:recipe.fragments)if(fragment.Code(state)!=0){changed=true;break;}
-        if(!changed){result.push_back(recipe.upright);continue;}
-        for(const auto& fragment:recipe.fragments)result.push_back(fragment.variants.at(fragment.Code(state)));
+        for(const auto& fragment:recipe.fragments){
+            const auto code=fragment.Code(state);
+            if(!changed){
+                if(!code)continue;
+                for(const auto& prior:recipe.fragments){
+                    if(&prior==&fragment)break;
+                    result.push_back(prior.variants.at(0));
+                }
+                changed=true;
+            }
+            result.push_back(fragment.variants.at(code));
+        }
+        if(!changed)result.push_back(recipe.upright);
     }
     return result;
 }
@@ -132,22 +161,75 @@ class Roots {
     static int Axis(float p){return std::clamp(int(std::floor((p+CellSize*.5f)*(Side/CellSize))),0,Side-1);}
 public:
     Roots(){for(unsigned i=0;i<TuftCount;++i){const auto p=Root(i);roots_[i]=p;bins_[Axis(p.z)*Side+Axis(p.x)].push_back(uint16_t(i));}}
-    // Local cell coordinates: wheel sweep is a capsule, not a rectangle.
-    // A bit is set before notification, so overlapping wheels never emit it twice.
-    template<class Hit> void Sweep(Point a,Point b,float radius,Crushed& state,Hit&& hit)const{
-        if(!(radius>=0.f)||!std::isfinite(radius)||!std::isfinite(a.x)||!std::isfinite(a.z)||!std::isfinite(b.x)||!std::isfinite(b.z))return;
-        const float x0=std::min(a.x,b.x)-radius,x1=std::max(a.x,b.x)+radius;
-        const float z0=std::min(a.z,b.z)-radius,z1=std::max(a.z,b.z)+radius;
-        if(x1<-5.f||x0>5.f||z1<-5.f||z0>5.f)return;
-        const float dx=b.x-a.x,dz=b.z-a.z,d2=dx*dx+dz*dz,r2=radius*radius;
-        for(int z=Axis(z0);z<=Axis(z1);++z)for(int x=Axis(x0);x<=Axis(x1);++x)
-            for(uint16_t i:bins_[z*Side+x]){
-                if(state.test(i))continue;
-                const auto p=roots_[i];
-                const float t=d2>0.f?std::clamp(((p.x-a.x)*dx+(p.z-a.z)*dz)/d2,0.f,1.f):0.f;
-                const float ex=p.x-(a.x+t*dx),ez=p.z-(a.z+t*dz);
-                if(ex*ex+ez*ez<=r2){state.set(i);hit(i);}
+    // All tyres touching this stand share one broad phase. The mask
+    // keeps the true contact order when their swept paths intersect.
+    struct Segment {
+        Point a,b;
+        float dx,dz,d2,radius;
+        uint64_t order;
+        uint8_t direction;
+        Segment(Point start,Point end,float r,uint64_t rank,Point heading={0,1}):a(start),b(end),
+            dx(b.x-a.x),dz(b.z-a.z),d2(dx*dx+dz*dz),radius(r),order(rank),direction(Direction(a,b,heading)){}
+        bool Contains(Point p)const{
+            if(p.x<std::min(a.x,b.x)-radius||p.x>std::max(a.x,b.x)+radius||
+               p.z<std::min(a.z,b.z)-radius||p.z>std::max(a.z,b.z)+radius)return false;
+            const float t=d2>0.f?std::clamp(((p.x-a.x)*dx+(p.z-a.z)*dz)/d2,0.f,1.f):0.f;
+            const float ex=p.x-(a.x+t*dx),ez=p.z-(a.z+t*dz);
+            return ex*ex+ez*ez<=radius*radius;
+        }
+    };
+    template<class Hit> void Sweep(std::span<Segment> path,Crushed& state,Hit&& hit)const{
+        if(path.empty())return;
+        // With a common direction the winner cannot change the pose. Collapse
+        // straight runs after projection, where a curved planet can still
+        // produce a straight tyre track. Never cut across bends or reversals.
+        if(std::all_of(path.begin(),path.end(),[&](const Segment& s){return s.direction==path.front().direction;})){
+            size_t count=1;
+            for(size_t j=1;j<path.size();++j){
+                auto& a=path[count-1];const auto& b=path[j];
+                if(a.radius==b.radius&&a.b.x==b.a.x&&a.b.z==b.a.z&&
+                   double(a.dx)*b.dz==double(a.dz)*b.dx&&double(a.dx)*b.dx+double(a.dz)*b.dz>0.){
+                    a.b=b.b;a.dx=a.b.x-a.a.x;a.dz=a.b.z-a.a.z;a.d2=a.dx*a.dx+a.dz*a.dz;
+                }else path[count++]=b;
             }
+            path=path.first(count);
+        }else std::sort(path.begin(),path.end(),[](const auto& a,const auto& b){return a.order<b.order;});
+        // Long strokes use successive masks. No limit on distance or contacts.
+        while(!path.empty()){
+            std::array<uint64_t,Side*Side> masks{};
+            std::array<uint16_t,Side*Side> active;
+            const size_t n=std::min<size_t>(64,path.size());
+            size_t count=0;
+            for(size_t j=0;j<n;++j){
+                const auto& s=path[j];const auto r=s.radius;
+                if(!(r>=0.f)||!std::isfinite(r)||!std::isfinite(s.a.x)||!std::isfinite(s.a.z)||
+                   !std::isfinite(s.b.x)||!std::isfinite(s.b.z))continue;
+                const float x0=std::min(s.a.x,s.b.x)-r,x1=std::max(s.a.x,s.b.x)+r;
+                const float z0=std::min(s.a.z,s.b.z)-r,z1=std::max(s.a.z,s.b.z)+r;
+                if(x1<-5.f||x0>5.f||z1<-5.f||z0>5.f)continue;
+                for(int z=Axis(z0);z<=Axis(z1);++z)for(int x=Axis(x0);x<=Axis(x1);++x){
+                    const auto bin=uint16_t(z*Side+x);
+                    if(!masks[bin])active[count++]=bin;
+                    masks[bin]|=uint64_t(1)<<j;
+                }
+            }
+            for(size_t j=0;j<count;++j){
+                const auto bin=active[j];
+                for(auto i:bins_[bin]){
+                    if(state.test(i))continue;
+                    for(auto mask=masks[bin];mask;mask&=mask-1){
+                        const auto& s=path[std::countr_zero(mask)];
+                        if(!s.Contains(roots_[i]))continue;
+                        state.set(i);hit(i,s.direction);break;
+                    }
+                }
+            }
+            path=path.subspan(n);
+        }
+    }
+    template<class Hit> void Sweep(Point a,Point b,float radius,Crushed& state,Hit&& hit)const{
+        Segment s(a,b,radius,0);
+        Sweep(std::span(&s,1),state,[&](unsigned i,uint8_t){hit(i);});
     }
 };
 }

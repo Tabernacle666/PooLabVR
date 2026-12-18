@@ -3,7 +3,7 @@
 // No CPU per-instance cut. Only invalidated partitions run selection.
 // Cache the exact union of ordinary merged-group requests per partition.
 static const uint Invalid=0xffffffffu;
-static const uint PartitionDirty=1u,PartitionMergedDemand=2u;
+static const uint PartitionDirty=1u,PartitionMergedDemand=2u,PartitionGrassDemand=4u;
 static const uint FogBandShift=8u,FogBandMask=31u;
 struct Geometry {uint4 a,b;float4 sphere,color;float alphaCutoff;uint alphaMask;uint2 pad;};
 struct Node {float4 sphere;float error;uint group,firstChild,escape;};
@@ -18,8 +18,8 @@ cbuffer ForestFrame : register(b0){
     float4 eyes[2]; // world xyz, projection scale in pixels
     uint4 counts; // instances, geometries, groups, models
     float4 params; // pixel threshold, argument pages, initial build, force classification
-    uint4 ptlas; // variant count, reserved, partitions, serial
-    float4 flora; // reserved x/y (legacy ABI), fern density fraction, fruit density
+    uint4 ptlas; // variant count, first grass group, partitions, serial
+    float4 flora; // affected stride, source group count, fern and fruit densities
     uint4 changedFixedFrom[8]; // lowest changed variant+1 per model, zero if unchanged
     uint4 changedMergedModels; // x: models whose merged cut/address changed
     float4 fogAir,fogOptics; // same spherical extinction as primary rays
@@ -40,6 +40,11 @@ RWStructuredBuffer<uint> groupDemand : register(u5);
 RWStructuredBuffer<uint> speciesDemand : register(u6);
 RWStructuredBuffer<uint> grassDemand : register(u7);
 RWStructuredBuffer<uint> mergedDemand : register(u8); // group-word major, partition minor
+// Only an edited partition has a row. Bitset followed by exact per-source
+// group maxima. The normal Boolean union still handles unaffected branches.
+RWStructuredBuffer<uint> grassMerged : register(u9);
+uint GrassWords(){return asuint(flora.x)-1u;}
+uint GrassBase(float slot){return (uint(slot)-1u)*(GrassWords()+asuint(flora.y));}
 uint DemandWords(){return (counts.z+31u)/32u;}
 uint DemandIndex(uint partition,uint word){return word*ptlas.z+partition;}
 
@@ -55,6 +60,7 @@ void ForestClear(uint3 id:SV_DispatchThreadID){
     if(i<counts.z)groupDemand[i]=0;
     if(i<DemandWords())groupDemand[counts.z+i]=0;
     if(i<counts.w)speciesDemand[i]=0;
+    if(i==0&&params.z!=0)grassDemand[0]=ptlas.w;
     if(i<4)status[i]=0;
     if(i<4)dispatchArgs[i]=(i==1||i==2)?1:0;
 }
@@ -107,6 +113,23 @@ void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
     // Clear on every replacement, including a recycled partition ID.
     // ForestSelect follows a UAV barrier and ORs the new exact union.
     for(uint word=0;word<DemandWords();++word)mergedDemand[DemandIndex(id,word)]=0;
+    if(p.hi.w>0.f){
+        const uint base=GrassBase(p.hi.w);
+        if((p.state.x&PartitionDirty)!=0){
+            // New or recycled binding. There is no valid previous bitset.
+            for(uint k=0;k<GrassWords()+asuint(flora.y);++k)grassMerged[base+k]=0;
+        }else if((p.state.x&PartitionGrassDemand)!=0){
+            for(uint word=0;word<GrassWords();++word){
+                uint bits=grassMerged[base+word];
+                if(bits==0)continue;
+                grassMerged[base+word]=0;
+                while(bits!=0){
+                    grassMerged[base+GrassWords()+word*32u+firstbitlow(bits)]=0;
+                    bits&=bits-1u;
+                }
+            }
+        }
+    }
     uint blocks=(slotCount+255u)/256u,first;
     InterlockedAdd(dispatchArgs[0],blocks*2u,first);first/=2u;
     for(uint i=0;i<blocks;++i){
@@ -177,6 +200,9 @@ bool GrassGroupAffected(uint g,uint affectedBase){
     return (grassAffected[affectedBase+1u+k/32u]&(1u<<(k%32u)))!=0u;
 }
 void RequestMerged(Instance i,uint model,float poseEnvelope,uint affectedBase,uint bands){
+    const uint part=ForestPartitionId(i);
+    uint base=0;
+    if(affectedBase!=Invalid)base=GrassBase(partitions[part].hi.w);
     for(uint g=0;g<counts.y;++g){
         Geometry geo=geos[g];if(geo.a.x!=model)continue;
         uint node=geo.b.x,end=node+geo.b.z;
@@ -192,14 +218,12 @@ void RequestMerged(Instance i,uint model,float poseEnvelope,uint affectedBase,ui
             if(n.group==Invalid){node=n.firstChild;continue;}
             // Positive float bit patterns are ordered. Low bit remains the
             // normal demand flag consumed by the existing feedback path.
-            if(affectedBase==Invalid){
-                // Ordinary instances request a Boolean group. Their exact
-                // union survives until the partition's geometric decision changes.
-                InterlockedOr(mergedDemand[DemandIndex(ForestPartitionId(i),n.group/32u)],1u<<(n.group%32u));
+            if(!affected){
+                InterlockedOr(mergedDemand[DemandIndex(part,n.group/32u)],1u<<(n.group%32u));
             }else{
-                // Edited grass carries a real per-group error envelope.
-                // Its existing live demand path is independent of this cache.
-                InterlockedMax(groupDemand[n.group],asuint(extra)|1u);
+                const uint k=n.group-ptlas.y;
+                InterlockedOr(grassMerged[base+k/32u],1u<<(k%32u));
+                InterlockedMax(grassMerged[base+GrassWords()+k],asuint(extra)|1u);
             }
             node=n.escape;
         }
@@ -245,13 +269,14 @@ void ClassifyBlas(uint id,Instance i,uint bands){
             if(desired==range.x+range.y-1&&range.z!=Invalid){
                 desired=range.z;
                 RequestMerged(i,model,poseEnvelope,affectedBase,16u|(16u<<5u));
+                InterlockedOr(localFlags,PartitionMergedDemand|PartitionGrassDemand);
             }else InterlockedMax(localDemand[model],desired+1);
-            grassDemand[state.z-1]=desired;
+            if(params.z!=0||grassDemand[state.z]!=desired){
+                grassDemand[state.z]=desired;
+                InterlockedMax(grassDemand[0],ptlas.w);
+            }
             instanceBlas[id]=range.x;
             InterlockedAdd(localRefs,state.w);
-            // Edited stands have independent mutable recipes. Keep their
-            // demand live rather than reuse the ordinary shared-cut cache.
-            InterlockedOr(localFlags,PartitionDirty);
             return;
         }
     }
@@ -314,6 +339,17 @@ void ForestPartitionAggregate(uint3 tid:SV_DispatchThreadID){
         for(uint word=0;word<DemandWords();++word){
             uint bits=mergedDemand[DemandIndex(id,word)];
             if(bits!=0)InterlockedOr(groupDemand[counts.z+word],bits);
+        }
+    }
+    if((p.state.x&PartitionGrassDemand)!=0){
+        const uint base=GrassBase(p.hi.w);
+        for(uint word=0;word<GrassWords();++word){
+            uint bits=grassMerged[base+word];
+            while(bits!=0){
+                const uint k=word*32u+firstbitlow(bits);
+                InterlockedMax(groupDemand[ptlas.y+k],grassMerged[base+GrassWords()+k]);
+                bits&=bits-1u;
+            }
         }
     }
     uint previous;InterlockedAdd(status[0],p.state.y,previous);

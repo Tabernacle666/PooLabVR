@@ -9,6 +9,11 @@
 namespace OASIS::Forest {
 namespace {
 void Check(bool condition,const char* why){if(!condition)throw std::runtime_error(why);}
+void IndexGrassOwners(Variant& cut,const Catalog& catalog){
+    if(cut.species==14u&&catalog.grassInteractiveFirst!=Invalid)
+        cut.grassOwners=std::make_shared<const Grass::Crushed>(
+            Grass::CutOwners(cut.clusters,catalog.grassRecipes,catalog.grassSourceFirst));
+}
 }
 Cuts BuildCuts(const Catalog& catalog,const Residency& residency){
     Check(catalog.modelCount>0&&catalog.modelCount<=ModelSlots,"forest model demand ABI");
@@ -53,6 +58,7 @@ Cuts BuildCuts(const Catalog& catalog,const Residency& residency){
             if(v.clusters.empty())Check(false,"Empty discrete cluster DAG cut");
             if(result.variants.size()>sp.first&&result.variants.back().clusters==v.clusters)continue;
 
+            IndexGrassOwners(v,catalog);
             result.variants.push_back(std::move(v));
         }
         sp.count=uint32_t(result.variants.size())-sp.first;
@@ -128,6 +134,7 @@ std::vector<uint32_t> RefreshMergedCuts(const Catalog& catalog,Cuts& cuts,const 
         Check(!cut.empty(),"Merged BLAS empty resident DAG cut");
         if(v.clusters==cut)continue;
         v.clusters=std::move(cut);v.groups=std::move(used);v.error=error;
+        IndexGrassOwners(v,catalog);
         changed.push_back(sp.mergedIndex);
     }
     return changed;

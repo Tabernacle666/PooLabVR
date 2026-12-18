@@ -20,7 +20,19 @@ int main(){
     std::array<uint32_t,3> affected{};
     const std::array<uint32_t,3> firstGroups{0,31,32};
     const std::array<uint32_t,2> secondGroups{7,63};
-    MarkAffected(affected,firstGroups,.4f);MarkAffected(affected,secondGroups,.8f);
+    assert(MarkAffected(affected,firstGroups,.4f));
+    assert(!MarkAffected(affected,firstGroups,.3f));
+    assert(MarkAffected(affected,firstGroups,.5f));
+    assert(MarkAffected(affected,secondGroups,.5f));
+    assert(MarkAffected(affected,secondGroups,.8f));
+    assert(!MarkAffected(affected,secondGroups,.8f));
+    const auto coarseOwners=CutOwners(coarse,recipes,10);
+    const auto fineOwners=CutOwners(fine,recipes,10);
+    assert(coarseOwners.count()==1&&coarseOwners[1]);
+    assert(fineOwners.count()==4&&fineOwners[1]&&fineOwners[2]&&fineOwners[3]&&fineOwners[4]);
+    Directions sparse{{3,2}};
+    assert((CutReferences(coarse,recipes,10,sparse)==std::vector<uint32_t>{12}));
+    assert((CutReferences(fine,recipes,10,sparse)==std::vector<uint32_t>{100,200+2*States,11}));
     assert(std::bit_cast<float>(affected[0])==.8f);
     assert(affected[1]==((1u<<0)|(1u<<7)|(1u<<31))&&affected[2]==((1u<<0)|(1u<<31)));
     for(uint8_t s=1;s<States;++s){

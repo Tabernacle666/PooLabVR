@@ -3051,8 +3051,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const bool climbing=mappings.ClimbingOwnsFrame();
         if(vehicles){
             vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated);
-            if(vehicleGrass&&!exitInitiated)vehicleGrass->Tick(building->Territory(),vehicles->GrassWheelContacts(),
-                [&](uint32_t id,uint16_t tuft,uint8_t direction){return graphics.CrushContinentalTuft(id,tuft,direction);});
+            if(vehicleGrass&&!exitInitiated)vehicleGrass->Tick(building->Territory(),vehicles->GrassWheelContacts(),frame.input.targetDisplayTime,
+                [&](uint32_t id,auto contacts){return graphics.CrushContinentalGrass(id,contacts);});
         }
         if(fixedDiagnosticFraming&&!(shuttleCalibration&&aboard))
             ApplyOasisDiagnosticControllers(frame.input,actions,sphereDiagnostic);

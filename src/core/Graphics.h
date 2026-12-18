@@ -18,6 +18,7 @@
 #include "PortalFilmLimits.h"
 #include "ForestAltitudeCurve.h"
 namespace OASIS {
+namespace Forest::Grass {struct Contact;}
 struct GpuProducerCoordinator {
     std::shared_ptr<GpuSubmissionProgress> progress;
     std::function<bool()> fallbackSubmitted;
@@ -311,6 +312,7 @@ public:
     void SetForestSpomTargets(const std::array<uint32_t,2>& ids);
     // Session-thread API: stable continental identity, root rotation in radians.
     bool SetContinentalOrientation(uint32_t id,float yaw,float pitch,float roll);
+    bool CrushContinentalGrass(uint32_t id,std::span<const Forest::Grass::Contact> contacts);
     bool CrushContinentalTuft(uint32_t id,uint16_t tuft,uint8_t direction);
     Graphics();~Graphics();
     void Initialize(const XrGraphicsRequirementsD3D12KHR&);
