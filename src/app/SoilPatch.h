@@ -207,9 +207,10 @@ class SoilPatch {
         case FieldMaterial::Mud:c.thicknessM=.01;c.history=BedHistory(Bed::Forgiving);c.layered=false;break;
         case FieldMaterial::Asphalt:break;
         case FieldMaterial::Sand:c.thicknessM=.30;c.history=BedHistory(Bed::Sand);break;
-        // Planetary beds have no artificial grass or shallow workshop slab.
-        case FieldMaterial::PlanetSand:c.thicknessM=2.;c.history=BedHistory(Bed::Sand);break;
-        case FieldMaterial::PlanetSnow:c.thicknessM=c.looseM=c.overburdenM=1.;c.looseHistory.snowFraction=1.;break;
+        // Three 10 cm cells over rigid support. Once exposed, the base
+        // uses ordinary firm tyre friction without a second mobile layer.
+        case FieldMaterial::PlanetSand:c.thicknessM=.30;c.history=BedHistory(Bed::Sand);break;
+        case FieldMaterial::PlanetSnow:c.thicknessM=c.looseM=c.overburdenM=.30;c.looseHistory.snowFraction=1.;break;
         case FieldMaterial::Gravel:c.thicknessM=.20;c.history=BedHistory(Bed::Gravel);break;
         case FieldMaterial::Dry:c.thicknessM=.15;c.history=BedHistory(Bed::Dry);break;
         case FieldMaterial::Water:c.thicknessM=.18;c.history=BedHistory(Bed::Forgiving);break;

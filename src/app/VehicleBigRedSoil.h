@@ -423,8 +423,12 @@ public:
         undersideLoadN=NormalLoad(patch_.Key(c),-undersideGapM,gx*wx+gz*wz-heaveRate_-fore*pitchRate_,
             s.undersideStiffnessNPerM,s.undersideDampingNsPerM,0.,s.undersideWidthM,s.undersideLengthM);
         if(undersideLoadN>0.){
-            auto contact=Matter::StepSoilWheel(patch_,material_,underside_,c,std::numbers::pi/2.-m.yaw,
-                s.undersideLengthM,s.undersideWidthM,0.,undersideLoadN,{wx,wz},0.,dt,mobility_);
+            // FourTrax: support the differential and retain sliding drag,
+            // but only the four tyre contacts may displace soil.
+            Matter::SoilWheelResult contact{};
+            if(!s.fourWheel)
+                contact=Matter::StepSoilWheel(patch_,material_,underside_,c,std::numbers::pi/2.-m.yaw,
+                    s.undersideLengthM,s.undersideWidthM,0.,undersideLoadN,{wx,wz},0.,dt,mobility_);
             const double firm=std::max(0.,undersideLoadN-contact.mudLoadN),v=std::hypot(wx,wz);
             if(v>0.){
                 const double drag=std::min(.35*firm,s.massKg*v/dt)/v;
