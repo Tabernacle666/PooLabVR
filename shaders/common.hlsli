@@ -779,7 +779,7 @@ float2 RayOpacity(uint instanceIndex,uint primitive,uint geometry,float2 barycen
 }
 
 
-uint LoadRayTriangle(uint instanceIndex,uint primitive,uint geometry,out Vertex a,out Vertex b,out Vertex c){
+uint LoadRayTriangle(uint instanceIndex,uint primitive,uint geometry,out Vertex a,out Vertex b,out Vertex c,bool relative=false){
     GpuInstance instance=LoadInstanceStable(RenderInstanceForRay(instanceIndex));
     StructuredBuffer<uint> indices=ResourceDescriptorHeap[
         NonUniformResourceIndex(MeshResource(instance.mesh,MeshIndices,Mg2Indices))];
@@ -797,7 +797,15 @@ uint LoadRayTriangle(uint instanceIndex,uint primitive,uint geometry,out Vertex 
     const float uvScale=InstanceSurfaceUVScale(instance);
     a.uv*=uvScale;b.uv*=uvScale;c.uv*=uvScale;
     float3 scaleSign=sign(instance.scale.xyz)*max(abs(instance.scale.xyz),.000001);
-    a.position=World(a.position,instance);b.position=World(b.position,instance);c.position=World(c.position,instance);
+    // Footprints and tangent frames use edge differences. Keep their
+    // vertices relative to the instance so small triangles survive rounding.
+    if(relative){
+        a.position=Rotate(a.position*instance.scale.xyz,instance.rotation);
+        b.position=Rotate(b.position*instance.scale.xyz,instance.rotation);
+        c.position=Rotate(c.position*instance.scale.xyz,instance.rotation);
+    }else{
+        a.position=World(a.position,instance);b.position=World(b.position,instance);c.position=World(c.position,instance);
+    }
     a.normal=Rotate(a.normal/scaleSign,instance.rotation);
     b.normal=Rotate(b.normal/scaleSign,instance.rotation);
     c.normal=Rotate(c.normal/scaleSign,instance.rotation);

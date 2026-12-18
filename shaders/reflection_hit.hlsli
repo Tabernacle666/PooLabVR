@@ -183,24 +183,24 @@ float3 ReflectedSurfaceRadiance(uint material,Vertex a,Vertex b,Vertex c,float2 
 float3 ReflectedHitRadiance(uint instanceIndex,uint primitive,uint geometry,float2 barycentric,
                            float3 hitPosition,float3 viewDirection,float diameter) {
     Vertex a,b,c;
-    const uint material=LoadRayTriangle(instanceIndex,primitive,geometry,a,b,c);
+    const uint material=LoadRayTriangle(instanceIndex,primitive,geometry,a,b,c,true);
     const GpuInstance inst=LoadInstanceStable(RenderInstanceForRay(instanceIndex));
     const float3 w=float3(1.f-barycentric.x-barycentric.y,barycentric.x,barycentric.y);
-    const float3 tint=ForestGreenFactor(inst,a.position,a.uv1)*w.x+
-                      ForestGreenFactor(inst,b.position,b.uv1)*w.y+
-                      ForestGreenFactor(inst,c.position,c.uv1)*w.z;
+    const float3 tint=ForestGreenFactor(inst,inst.positionRadius.xyz+(inst.positionLow.xyz+a.position),a.uv1)*w.x+
+                      ForestGreenFactor(inst,inst.positionRadius.xyz+(inst.positionLow.xyz+b.position),b.uv1)*w.y+
+                      ForestGreenFactor(inst,inst.positionRadius.xyz+(inst.positionLow.xyz+c.position),c.uv1)*w.z;
     return ReflectedSurfaceRadiance(material,a,b,c,barycentric,hitPosition,viewDirection,diameter,tint);
 }
 
 /* O2: share only broad reflected incident radiance between adjacent, compatible
    opaque receivers in the current eye and invocation wave. No history or
    extra dispatch. The caller still evaluates its own BRDF and environment. */
-float4 TraceReflectionIncident(RayDesc ray,bool useCut,float pixelWidth,float coneAngle,uint opticalSample){
+float4 TraceReflectionIncident(RayDesc ray,float3 localOrigin,bool useCut,float pixelWidth,float coneAngle,uint opticalSample){
     useCut=CutRayRelevant(ray,useCut);
     OpticalCount(opticalSample,5u);
     RaytracingAccelerationStructure scene=ResourceDescriptorHeap[TLAS];
     RayQuery<RAY_FLAG_NONE> query;
-    RayDesc localTrace=ray;localTrace.Origin-=traceBase.xyz;
+    RayDesc localTrace=ray;localTrace.Origin=localOrigin;
     query.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(7u,useCut)|OASIS_RAY_GHOST_VISIBLE,localTrace);
     while(query.Proceed()){
         if(query.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;
@@ -233,7 +233,7 @@ float4 TraceReflectionIncident(RayDesc ray,bool useCut,float pixelWidth,float co
     return float4(0.f,0.f,0.f,-1.f);
 }
 // Retain exact traversal and post-trace history. Pre-trace reuse needs a complete local ray-corridor dependency contract.
-float4 SharedReflectionIncident(RayDesc ray,bool useCut,uint receiver,uint material,uint view,
+float4 SharedReflectionIncident(RayDesc ray,float3 localOrigin,bool useCut,uint receiver,uint material,uint view,
     float2 screen,float3 normal,float roughness,float pixelWidth,float coneAngle,
     float coneSpread,float footprintPixels,bool opaque,uint opticalSample){
     // Derivatives were evaluated by the caller; helpers have no color output.
@@ -244,29 +244,29 @@ float4 SharedReflectionIncident(RayDesc ray,bool useCut,uint receiver,uint mater
     if(useCut||!opaque||receiver==0xffffffffu||roughness<.15f||footprintPixels<8.f||
         pixelWidth<=0.f||!isfinite(pixelWidth)||!isfinite(coneSpread)||
         !all(isfinite(ray.Origin))||!all(isfinite(ray.Direction)))
-        return TraceReflectionIncident(ray,useCut,pixelWidth,coneAngle,opticalSample);
+        return TraceReflectionIncident(ray,localOrigin,useCut,pixelWidth,coneAngle,opticalSample);
     const uint2 tile=uint2(screen)>>1u;
     const uint key=OpticalHash(uint3(tile,view))^OpticalHash(uint3(receiver,material,0u));
     const uint4 peers=WaveMatch(key);
     if(countbits(peers.x)+countbits(peers.y)+countbits(peers.z)+countbits(peers.w)==1u)
-        return TraceReflectionIncident(ray,false,pixelWidth,coneAngle,opticalSample);
+        return TraceReflectionIncident(ray,localOrigin,false,pixelWidth,coneAngle,opticalSample);
     const uint leader=peers.x?uint(firstbitlow(peers.x)):
         peers.y?32u+uint(firstbitlow(peers.y)):
         peers.z?64u+uint(firstbitlow(peers.z)):96u+uint(firstbitlow(peers.w));
     const bool own=WaveGetLaneIndex()==leader;
     // Hash equality alone is never sufficient. Validate the actual identity,
-    // screen tile, normal, lobe and world-space origin before sharing.
+    // screen tile, normal, lobe and TLAS-space origin before sharing.
     const uint leaderReceiver=WaveReadLaneAt(receiver,leader);
     const uint leaderMaterial=WaveReadLaneAt(material,leader);
     const uint leaderView=WaveReadLaneAt(view,leader);
     const uint2 leaderTile=WaveReadLaneAt(tile,leader);
-    const float3 leaderOrigin=WaveReadLaneAt(ray.Origin,leader);
+    const float3 leaderOrigin=WaveReadLaneAt(localOrigin,leader);
     const float3 leaderDirection=WaveReadLaneAt(ray.Direction,leader);
     const float3 leaderNormal=WaveReadLaneAt(normal,leader);
     const float leaderWidth=WaveReadLaneAt(pixelWidth,leader);
     const float leaderRoughness=WaveReadLaneAt(roughness,leader);
     const float leaderSpread=WaveReadLaneAt(coneSpread,leader);
-    const float originDelta=length(ray.Origin-leaderOrigin);
+    const float originDelta=length(localOrigin-leaderOrigin);
     const float directionDelta=length(ray.Direction-leaderDirection);
     const float commonSpread=min(coneSpread,leaderSpread);
     const bool compatible=receiver==leaderReceiver&&material==leaderMaterial&&view==leaderView&&
@@ -275,7 +275,7 @@ float4 SharedReflectionIncident(RayDesc ray,bool useCut,uint receiver,uint mater
         max(pixelWidth,leaderWidth)<=1.5f*min(pixelWidth,leaderWidth)&&
         originDelta<=2.f*min(pixelWidth,leaderWidth)&&directionDelta<=.5f*commonSpread;
     float4 incident=float4(0.f,0.f,0.f,-1.f);
-    [branch]if(own)incident=TraceReflectionIncident(ray,false,pixelWidth,coneAngle,opticalSample);
+    [branch]if(own)incident=TraceReflectionIncident(ray,localOrigin,false,pixelWidth,coneAngle,opticalSample);
     // Every participating leader is active again at this reconvergence.
     const float4 leaderIncident=WaveReadLaneAt(incident,leader);
     if(own)return incident;
@@ -290,5 +290,5 @@ float4 SharedReflectionIncident(RayDesc ray,bool useCut,uint receiver,uint mater
         return leaderIncident;
     }
     OpticalCount(opticalSample,12u);
-    return TraceReflectionIncident(ray,false,pixelWidth,coneAngle,opticalSample);
+    return TraceReflectionIncident(ray,localOrigin,false,pixelWidth,coneAngle,opticalSample);
 }

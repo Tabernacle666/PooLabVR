@@ -142,16 +142,6 @@ float3 CameraMeshWorld(Vertex v,GpuInstance inst,uint view,float3 restWorld){
 // Keep the rotated vertex local until the common eye translation has
 // cancelled. All rigid mesh passes use the same order of operations.
 float4 CameraClip(Vertex v,GpuInstance inst,uint view,float3 world){
-    #if !OASIS_SHUTTLE_CRT
-    if(inst.id>=0x53000004u&&inst.id<=0x53000005u){
-        // Spindrift centres are already relative to eye zero, including its
-        // fractional world translation; never add centimetres to an ECEF float.
-        precise float3 relative=world+(eye[0].xyz-eye[view].xyz)+(eyeLow[0].xyz-eyeLow[view].xyz);
-        if(eyeLow[view].w==0.f)return mul(float4(world+eye[0].xyz,1),vp[view]);
-        precise float4 clip=mul(float4(relative,0.f),vp[view]);
-        clip.z+=eyeLow[view].w;return clip;
-    }
-#endif
     if(eyeLow[view].w==0.f)return mul(float4(world,1),vp[view]);
     precise float3 anchor=(inst.positionRadius.xyz-eye[view].xyz)+(inst.positionLow.xyz-eyeLow[view].xyz);
     precise float3 relative=anchor+Rotate(v.position*inst.scale.xyz,inst.rotation);
@@ -166,6 +156,19 @@ float4 CameraClip(Vertex v,GpuInstance inst,uint view,float3 world){
     clip.z+=eyeLow[view].w;
     return clip;
 }
+
+#if !OASIS_SHUTTLE_CRT
+// Only weather vertices can carry an eye-zero-relative position.
+// Ordinary scene vertices never depend on the opposite eye.
+float4 WeatherClip(Vertex v,GpuInstance inst,uint view,float3 world){
+    if(inst.id<0x53000004u)return CameraClip(v,inst,view,world);
+    if(eyeLow[view].w==0.f)return mul(float4(world+eye[0].xyz,1),vp[view]);
+    precise float3 relative=world+(eye[0].xyz-eye[view].xyz)+(eyeLow[0].xyz-eyeLow[view].xyz);
+    precise float4 clip=mul(float4(relative,0.f),vp[view]);
+    clip.z+=eyeLow[view].w;
+    return clip;
+}
+#endif
 
 float4 WorldMeshletSphere(GpuInstance instance,float4 local){
     const float3 scale=abs(instance.scale.xyz);
@@ -248,7 +251,7 @@ void MeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_ViewID,
                 const float2 corner=k==0u?float2(-.8f,-1.f):k==1u?float2(.8f,-1.f):float2(0.f,1.f);
                 const float3 world=WeatherParticlePosition(f,corner);
                 const uint j=first+k;
-                precise float4 clipPosition=CameraClip(seed,inst,view,world);
+                precise float4 clipPosition=WeatherClip(seed,inst,view,world);
                 verts[j].position=clipPosition;
                 verts[j].world=world;verts[j].normal=float3(0,1,0);
                 verts[j].uv=corner;verts[j].uv1=seed.uv1;
@@ -505,9 +508,11 @@ void DepthMeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_Vi
         }
         float3 world=CameraMeshWorld(v,inst,view,World(v.position,inst));
 #if !OASIS_SHUTTLE_CRT
-        if(WeatherParticleId(inst.id))world=WeatherParticleVertex(v,inst);
+        if(WeatherParticleId(inst.id))
+            verts[vertex].position=WeatherClip(v,inst,view,WeatherParticleVertex(v,inst));
+        else
 #endif
-        verts[vertex].position=CameraClip(v,inst,view,world);
+            verts[vertex].position=CameraClip(v,inst,view,world);
         verts[vertex].uv=v.uv*InstanceSurfaceUVScale(inst);verts[vertex].uv1=v.uv1;
         verts[vertex].material=inst.material;
 #if OASIS_MATERIAL_MASK == 64
@@ -572,9 +577,11 @@ void DepthSeedMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_Vi
         }
         float3 world=CameraMeshWorld(v,inst,view,World(v.position,inst));
 #if !OASIS_SHUTTLE_CRT
-        if(WeatherParticleId(inst.id))world=WeatherParticleVertex(v,inst);
+        if(WeatherParticleId(inst.id))
+            verts[vertex].position=WeatherClip(v,inst,view,WeatherParticleVertex(v,inst));
+        else
 #endif
-        verts[vertex].position=CameraClip(v,inst,view,world);
+            verts[vertex].position=CameraClip(v,inst,view,world);
 #if OASIS_MATERIAL_MASK == 64
         verts[vertex].uv=v.uv*InstanceSurfaceUVScale(inst);verts[vertex].uv1=v.uv1;
         verts[vertex].material=inst.material;
@@ -1159,7 +1166,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
     if(s.extra.w==3u||s.extra.w==4u){
         const bool crtGlass=s.extra.w==4u;
-        if(s.normal!=0xffffffffu)n=MappedSurfaceNormal(s,n,i.world,i.uv,i.uv1);
+        if(s.normal!=0xffffffffu)n=MappedSurfaceNormal(s,n,fromEye,i.uv,i.uv1);
         const float sharpness=exp2(-2.f*(AuthorRoughness(s,roughness,i.uv,false)-roughness));
         float4 glassTexture=1.f;
         if(s.albedo!=0xffffffffu)glassTexture=SampleMaterial(s.albedo,s,0,i.uv,i.uv1);
@@ -1241,9 +1248,9 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
     if(s.extra.y!=2u)alpha=1.f;
 #if OASIS_MATERIAL_MASK < 0
-    if(!barren&&s.normal!=0xffffffff)n=MappedSurfaceNormal(s,n,earthSoil?fromEye:i.world,surfaceUV,i.uv1);
+    if(!barren&&s.normal!=0xffffffff)n=MappedSurfaceNormal(s,n,fromEye,surfaceUV,i.uv1);
 #elif (OASIS_MATERIAL_MASK & 2)
-    if(!barren)n=MappedSurfaceNormal(s,n,earthSoil?fromEye:i.world,surfaceUV,i.uv1);
+    if(!barren)n=MappedSurfaceNormal(s,n,fromEye,surfaceUV,i.uv1);
 #endif
     if(!barren&&s.procedural.y>0){
         float3 q=i.world*s.procedural.y*6.2831853;float footprint=max(length(ddx(q)),length(ddy(q)));float filtered=exp(-footprint*footprint*.08);
@@ -1459,7 +1466,10 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
             RayDesc ray;
             ray.Origin=i.world+n*0.0873786407f;ray.Direction=mirrorDirection;
             ray.TMin=0.0873786407f;ray.TMax=reflectionSettings.y;
-            const float4 incident=SharedReflectionIncident(ray,CutRayActive(),i.receiver,i.material,i.view,
+            // Keep the cut query in world space. The hardware ray needs
+            // its bias after rebasing, while centimetres are representable.
+            precise float3 localOrigin=TracePoint(fromEye,i.view)+n*0.0873786407f;
+            const float4 incident=SharedReflectionIncident(ray,localOrigin,CutRayActive(),i.receiver,i.material,i.view,
                 i.position.xy,n,roughness,pixelWidth,coneAngle,coneSpread,footprintPixels,
                 s.extra.y==0u,opticalSample);
             reflection=incident.w>0.f?incident.rgb:opticalEnvironment;
