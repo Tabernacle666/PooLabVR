@@ -65,6 +65,16 @@ class SurfaceSupply {
     uint64_t reportBatches_{},reportMeshes_{},reportTriangles_{},reportWaiting_{};
     size_t reportPeakMeshes_{},reportSoilFrames_{};
     double reportSoilMs_{},reportSoilPeakMs_{};
+    size_t reportAdvanceFrames_{},reportLateFrames_{};
+    double reportAdvanceMs_{},reportAdvancePeakMs_{},reportIntervalPeakMs_{};
+    struct AdvanceTimer{
+        SurfaceSupply& owner;Clock::time_point start;
+        ~AdvanceTimer(){
+            const auto ms=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+            ++owner.reportAdvanceFrames_;owner.reportAdvanceMs_+=ms;
+            owner.reportAdvancePeakMs_=std::max(owner.reportAdvancePeakMs_,ms);
+        }
+    };
     std::optional<uint32_t> Upload(Graphics& graphics,std::span<const Vertex> vertices){
         const size_t triangles=vertices.size()/3u;
         if(batchOpen_&&batchMeshes_&&batchTriangles_+triangles>triangleBudget_){
@@ -81,6 +91,16 @@ class SurfaceSupply {
     void ReportSupply(Clock::time_point now){
         if(reportStart_==Clock::time_point{})reportStart_=now;
         if(std::chrono::duration<double>(now-reportStart_).count()<1.)return;
+        if(reportAdvanceFrames_){
+            char line[320];std::snprintf(line,sizeof(line),
+                "surface_cadence frames=%zu late_intervals=%zu interval_peak_ms=%.3f advance_avg_ms=%.3f advance_peak_ms=%.3f producer_wait_frames=%llu\r\n",
+                reportAdvanceFrames_,reportLateFrames_,reportIntervalPeakMs_,
+                reportAdvanceMs_/double(reportAdvanceFrames_),reportAdvancePeakMs_,
+                (unsigned long long)reportWaiting_);
+            DiagnosticLine(line);
+        }
+        reportAdvanceFrames_=reportLateFrames_=0;
+        reportAdvanceMs_=reportAdvancePeakMs_=reportIntervalPeakMs_=0.;
         if(reportBatches_||reportWaiting_){
             char line[320];std::snprintf(line,sizeof(line),
                 "surface_supply batches=%llu meshes=%llu triangles=%llu peak_meshes=%zu wait_frames=%llu budget_tri=%zu\r\n",
@@ -258,7 +278,6 @@ class SurfaceSupply {
         o.tileLayer=TerrainTileLayer;o.boundRadius=part.radius;
         return o;
     }
-    void Publish(WorldRegistry& world,Page& part)const{part.route=world.Create(Object(part));}
     bool CompleteFine(Graphics& graphics,GpuTileKey key,const std::vector<Page>& parts)const{
         if(std::any_of(ready_.begin(),ready_.end(),[&](const Batch& b){return !b.replacement&&b.key==key;}))return false;
         return std::all_of(parts.begin(),parts.end(),[&](const Page& p){return graphics.RuntimeMeshReady(p.mesh);});
@@ -275,15 +294,24 @@ class SurfaceSupply {
         return true;
     }
     void PublishReady(Graphics& graphics,WorldRegistry& world){
+        std::vector<WorldObject> added;
+        std::vector<Page*> reveal;
         for(auto& [key,parts]:pages_){
             // A visible coarse shell owns every cell except its exact holes.
             // Hold newly uploaded fine pages until the matching shell swap.
             if((active_.reach>0.||horizon_.valid()||staging_)&&!active_.fine.contains(key))continue;
             if(!CompleteFine(graphics,key,parts))continue;
             for(auto& part:parts)if(!part.route){
-                Publish(world,part);
-                latency_=std::chrono::duration<double>(Clock::now()-part.requested).count();
+                added.push_back(Object(part));reveal.push_back(&part);
             }
+        }
+        // One publication for the complete producer batch, not one registry
+        // topology transaction and cache invalidation per mesh.
+        if(added.empty())return;
+        const auto ids=world.ApplyBatch({},{},added,{},{},true);
+        for(size_t i=0;i<reveal.size();++i){
+            reveal[i]->route=ids.at(i);
+            latency_=std::chrono::duration<double>(Clock::now()-reveal[i]->requested).count();
         }
     }
     void FinishReplacement(Graphics& graphics,WorldRegistry& world){
@@ -397,6 +425,7 @@ public:
     void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection,double displaySeconds){
         using namespace std::chrono;
         const auto soilStart=Clock::now();
+        AdvanceTimer timer{*this,soilStart};
         UpdateTechnical(viewer,time);
         const auto now=Clock::now();
         if(technical_){
@@ -406,6 +435,8 @@ public:
         const double interval=lastAdvance_==Clock::time_point{}?displaySeconds:duration<double>(now-lastAdvance_).count();
         lastAdvance_=now;
         ReportSupply(now);
+        reportIntervalPeakMs_=std::max(reportIntervalPeakMs_,interval*1000.);
+        if(displaySeconds>0.&&interval>displaySeconds*1.5)++reportLateFrames_;
         if(inFlight_){
             const bool ready=graphics.RuntimeMeshReady(*inFlight_);
             const bool late=displaySeconds>0.&&interval>displaySeconds*1.05;

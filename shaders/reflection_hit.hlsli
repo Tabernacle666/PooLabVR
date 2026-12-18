@@ -92,6 +92,7 @@ float3 ReflectedSurfaceRadiance(uint material,Vertex a,Vertex b,Vertex c,float2 
     Surface s=materials[material];
     if(s.extra.w==16u)return MatrixCoreColor(uv0,0.f,timing.z,1.f-saturate(diameter/.006f));
     const bool earthSoil=s.extra.w==19u;
+    const bool barren=earthSoil&&EarthBarren(uv1.y);
     float montrealRoad=0.f;
     const float2 roadUv=MontrealRoadUV(uv0);
     if(earthSoil&&uv1.y>17.5f&&s.emissive!=0xffffffffu&&all(roadUv>=0.f)&&all(roadUv<=1.f)){
@@ -114,16 +115,16 @@ float3 ReflectedSurfaceRadiance(uint material,Vertex a,Vertex b,Vertex c,float2 
     float3 emission=s.emissionMetallic.rgb;
     float roughness=s.colorRoughness.w,metal=s.emissionMetallic.w;
     float surfaceAo=1.;
-    if(s.albedo!=0xffffffff)base*=SampleReflectedMaterial(s.albedo,s,0u,uv0,uv1,a,b,c,footprint).rgb;
+    if(!barren&&s.albedo!=0xffffffff)base*=SampleReflectedMaterial(s.albedo,s,0u,uv0,uv1,a,b,c,footprint).rgb;
     base=ApplyForestTint(AuthorColor(s,base),forestTint);
-    if(earthSoil)base=MontrealRoadColor(EarthSoilColor(base,uv1.y),montrealRoad,roadUv);
-    if(s.metalRough!=0xffffffff) {
+    if(earthSoil)base=MontrealRoadColor(barren?EarthBarrenColor(uv1.y,uv0):EarthSoilColor(base,uv1.y),montrealRoad,roadUv);
+    if(!barren&&s.metalRough!=0xffffffff) {
         float4 properties=SampleReflectedMaterial(s.metalRough,s,2u,uv0,uv1,a,b,c,footprint);
         roughness*=properties.g;metal*=properties.b;
         if(s.extra.w==2)surfaceAo=lerp(1.,properties.r,.82);
     }
     if(s.emissive!=0xffffffff)emission*=SampleReflectedMaterial(s.emissive,s,3u,uv0,uv1,a,b,c,footprint).rgb;
-    if(s.parameters.w>0){
+    if(!barren&&s.parameters.w>0){
         float variation=UrbanMacro(hitPosition)*s.parameters.w;
         base*=1.+variation;
         roughness=saturate(roughness*(1.-variation*.45));
@@ -135,9 +136,10 @@ float3 ReflectedSurfaceRadiance(uint material,Vertex a,Vertex b,Vertex c,float2 
     roughness=clamp(AuthorRoughness(s,roughness,uv0,true,overrideLod),s.opticalPolicy.z,1.f);
     if(s.extra.w==9u)roughness=max(roughness,.82f);
     metal=min(s.opticalPolicy.w,saturate(metal+s.metallicBias));
+    if(barren){roughness=.94f;metal=0.f;surfaceAo=1.f;}
 
 
-    if(s.normal!=0xffffffff) {
+    if(!barren&&s.normal!=0xffffffff) {
         float2 xy=(SampleReflectedMaterial(s.normal,s,1u,uv0,uv1,a,b,c,footprint).xy*2-1)*s.parameters.x;
         float3 dp1=b.position-a.position,dp2=c.position-a.position;
         float2 t0=MaterialUV(s,1,a.uv,a.uv1);

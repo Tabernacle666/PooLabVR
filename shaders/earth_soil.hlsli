@@ -1,5 +1,27 @@
 #ifndef OASIS_EARTH_SOIL_HLSLI
 #define OASIS_EARTH_SOIL_HLSLI
+bool EarthBarren(float biome){
+    const uint b=(uint)round(biome);
+    return b==14u||b==16u||b==20u||b==22u;
+}
+// Broad, continuous pigment. Use low-frequency world UVs rather than
+// magnifying the photograph of grass or hashing individual far-world pixels.
+float EarthPigmentCorner(int2 p){
+    uint h=asuint(p.x)*0x9e3779b9u^asuint(p.y)*0x85ebca6bu;
+    h^=h>>16u;h*=0x7feb352du;h^=h>>15u;h*=0x846ca68bu;h^=h>>16u;
+    return float(h&65535u)/65535.f;
+}
+float EarthPigment(float2 p){
+    int2 k=int2(floor(p));float2 t=frac(p);t=t*t*(3.f-2.f*t);
+    return lerp(lerp(EarthPigmentCorner(k),EarthPigmentCorner(k+int2(1,0)),t.x),
+                lerp(EarthPigmentCorner(k+int2(0,1)),EarthPigmentCorner(k+1),t.x),t.y);
+}
+float3 EarthBarrenColor(float biome,float2 uv){
+    const bool snow=round(biome)==16.f||round(biome)==22.f;
+    const float pigment=.7f*EarthPigment(uv*.028f)+.3f*EarthPigment(uv*.17f);
+    const float3 color=snow?float3(.84f,.88f,.93f):float3(.68f,.47f,.25f);
+    return color*lerp(.94f,1.06f,pigment);
+}
 // Shared macro colour for native planetary terrain; applies both camera and ray hits.
 float3 EarthSoilColor(float3 base,float biome){
         const uint b=(uint)clamp(round(biome)-1.f,0.f,24.f);

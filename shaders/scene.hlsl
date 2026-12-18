@@ -913,8 +913,10 @@ float3 MappedSurfaceNormal(Surface s,float3 n,float3 world,float2 uv0,float2 uv1
     float determinant=duv1.x*duv2.y-duv1.y*duv2.x;
     if(abs(determinant)<=.0000001f)return n;
     float direction=determinant<0?-1:1;
-    float3 tangent=normalize((dp1*duv2.y-dp2*duv1.y)*direction);
-    float3 bitangent=normalize((dp2*duv1.x-dp1*duv2.x)*direction);
+    float3 tangent=(dp1*duv2.y-dp2*duv1.y)*direction;
+    float3 bitangent=(dp2*duv1.x-dp1*duv2.x)*direction;
+    if(dot(tangent,tangent)<1.e-20f||dot(bitangent,bitangent)<1.e-20f)return n;
+    tangent=normalize(tangent);bitangent=normalize(bitangent);
     return normalize(tangent*xy.x+bitangent*xy.y+n*sqrt(saturate(1-dot(xy,xy))));
 }
 #include "reflection_hit.hlsli"
@@ -1025,6 +1027,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
     // Hydro map is immutable and shared by both eyes; no camera-relative biome.
     const bool earthSoil=s.extra.w==19u;
+    const bool barren=earthSoil&&EarthBarren(i.uv1.y);
     const bool receptionSoil=s.extra.w==18u;
     if(receptionSoil)s.extra.w=14u;
     const bool hydro=s.extra.w==17u||earthSoil;
@@ -1181,12 +1184,12 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     surfaceUV=UrbanHeightUV(s,surfaceUV,i.world,n,v);
 #endif
 #if OASIS_MATERIAL_MASK < 0
-    if(s.albedo!=0xffffffff){float4 color=SampleMaterial(s.albedo,s,0,surfaceUV,i.uv1);base*=color.rgb;alpha*=color.a;}
+    if(!barren&&s.albedo!=0xffffffff){float4 color=SampleMaterial(s.albedo,s,0,surfaceUV,i.uv1);base*=color.rgb;alpha*=color.a;}
 #elif (OASIS_MATERIAL_MASK & 1)
-    {float4 color=SampleMaterial(s.albedo,s,0,surfaceUV,i.uv1);base*=color.rgb;alpha*=color.a;}
+    if(!barren){float4 color=SampleMaterial(s.albedo,s,0,surfaceUV,i.uv1);base*=color.rgb;alpha*=color.a;}
 #endif
     base=ApplyForestTint(AuthorColor(s,base),i.forestTint);
-    if(earthSoil)base=MontrealRoadColor(EarthSoilColor(base,i.uv1.y),montrealRoad,roadUv);
+    if(earthSoil)base=MontrealRoadColor(barren?EarthBarrenColor(i.uv1.y,i.uv):EarthSoilColor(base,i.uv1.y),montrealRoad,roadUv);
     if(receptionSoil){
         const float3 axis=abs(n);
         const float2 grid=axis.y>=axis.x&&axis.y>=axis.z?i.world.xz:
@@ -1210,11 +1213,11 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
     if(s.extra.y!=2u)alpha=1.f;
 #if OASIS_MATERIAL_MASK < 0
-    if(s.normal!=0xffffffff)n=MappedSurfaceNormal(s,n,i.world,surfaceUV,i.uv1);
+    if(!barren&&s.normal!=0xffffffff)n=MappedSurfaceNormal(s,n,earthSoil?fromEye:i.world,surfaceUV,i.uv1);
 #elif (OASIS_MATERIAL_MASK & 2)
-    n=MappedSurfaceNormal(s,n,i.world,surfaceUV,i.uv1);
+    if(!barren)n=MappedSurfaceNormal(s,n,earthSoil?fromEye:i.world,surfaceUV,i.uv1);
 #endif
-    if(s.procedural.y>0){
+    if(!barren&&s.procedural.y>0){
         float3 q=i.world*s.procedural.y*6.2831853;float footprint=max(length(ddx(q)),length(ddy(q)));float filtered=exp(-footprint*footprint*.08);
         float3 gradient=float3(cos(q.x)*sin(q.z*.79),cos(q.y*.83)*sin(q.x*.71),cos(q.z*.79)*sin(q.y*.83));
         n=normalize(n+(gradient-n*dot(gradient,n))*s.procedural.x*filtered);
@@ -1227,9 +1230,9 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
     float surfaceAo=1.;
 #if OASIS_MATERIAL_MASK < 0
-    if(s.metalRough!=0xffffffff){
+    if(!barren&&s.metalRough!=0xffffffff){
 #elif (OASIS_MATERIAL_MASK & 4)
-    {
+    if(!barren){
 #endif
 #if OASIS_MATERIAL_MASK < 0 || (OASIS_MATERIAL_MASK & 4)
         float4 sample=SampleMaterial(s.metalRough,s,2,surfaceUV,i.uv1);
@@ -1237,7 +1240,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         if(s.extra.w==2)surfaceAo=lerp(1.,sample.r,.82);
     }
 #endif
-    if(s.parameters.w>0){
+    if(!barren&&s.parameters.w>0){
         float variation=UrbanMacro(i.world)*s.parameters.w;
         base*=1.+variation;
         roughness=saturate(roughness*(1.-variation*.45));
@@ -1306,13 +1309,14 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         emission*=atmosphereParams.y*(.9+.1*alignment);
     }
 #if OASIS_MATERIAL_MASK < 0
-    occlusion=(s.extra.x==0xffffffff?1:
+    occlusion=(barren||s.extra.x==0xffffffff?1:
         lerp(1,SampleMaterial(s.extra.x,s,4,surfaceUV,i.uv1).r,s.opacity.z))*surfaceAo;
 #elif (OASIS_MATERIAL_MASK & 16)
-    occlusion=lerp(1,SampleMaterial(s.extra.x,s,4,surfaceUV,i.uv1).r,s.opacity.z)*surfaceAo;
+    occlusion=barren?1.f:lerp(1,SampleMaterial(s.extra.x,s,4,surfaceUV,i.uv1).r,s.opacity.z)*surfaceAo;
 #else
     occlusion=surfaceAo;
 #endif
+    if(barren){roughness=.94f;metal=0.f;occlusion=1.f;}
     } // Full material path.
     // Last implicit-LOD material sample and all derivatives are above.
     // Helpers have no render-target contribution: no light-list traversal,

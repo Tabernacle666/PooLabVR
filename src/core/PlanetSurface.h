@@ -32,9 +32,17 @@ struct PlanetSurface {
             // Macro dunes are actual support geometry; all radial contact
             // queries use this same recipe. Fine deformation is a separate layer.
             const auto n=body.Up(p)*Planet::Radius;
-            const double phase=n.x*.007+n.y*.011+n.z*.009+2.*std::sin(n.x*.001+n.z*.0017);
-            const double amplitude=sample.Desert()?4.:1.5;
-            height+=amplitude*(std::sin(phase)+.5*std::sin(phase*2.+.7));
+            // Broad, asymmetric dunes, with changing direction and height.
+            // Keep wavelengths comfortably above the native 50 m lattice;
+            // no regular rows of sub-cell ripples or texture-only relief.
+            const double warp=1.6*std::sin(n.x*.0021-n.y*.0013+n.z*.0017)
+                              +.7*std::sin(n.x*.0011+n.y*.0027-n.z*.0019);
+            const double phase=n.x*.0107+n.y*.0083+n.z*.0131+warp;
+            const double cross=n.x*.0051-n.y*.0097+n.z*.0043;
+            const double amplitude=sample.Desert()?13.:5.;
+            const double envelope=.75+.25*std::sin(n.x*.0023+n.y*.0011-n.z*.0031);
+            height+=amplitude*(envelope*(std::sin(phase)+.18*std::sin(2.*phase+.7))
+                               +.35*std::sin(cross));
         }
         return p+body.Up(p)*height;
     }

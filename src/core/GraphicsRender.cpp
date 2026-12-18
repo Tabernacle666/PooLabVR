@@ -570,12 +570,18 @@ float Halton(uint32_t index,uint32_t base){
         // Use one acceleration origin per fenced frame slot. A translation
         // update alone is sufficient when the geometry is unchanged.
         XMFLOAT4 traceBase{};
-        if(f.tlasPartitioned){
+        // Native planet meshes also use the ordinary DXR TLAS (e.g. a
+        // barren scene with no legacy MG2 parts). Its absolute float
+        // translations lost up to a metre while the raster retained the
+        // split position. Rebase that TLAS too, on a stable metric grid.
+        const bool nativeEarthTlas=EarthFreeRoam()&&!f.tlasPartitioned;
+        if(f.tlasPartitioned||nativeEarthTlas){
             const auto& p=xr.input.head.p;
-            const auto axis=[](float v){return float(std::floor(double(v)/TerritorialTileMeters)*TerritorialTileMeters);};
-            traceBase={axis(p.x),axis(p.y),axis(p.z),0.f};
+            const double side=nativeEarthTlas?2000.:TerritorialTileMeters;
+            const auto axis=[side](float v){return float(std::floor(double(v)/side)*side);};
+            traceBase={axis(p.x),axis(p.y),axis(p.z),nativeEarthTlas?1.f:0.f};
         }
-        const bool moveTraceBase=f.tlasPartitioned&&std::memcmp(&traceBase,&f.ptlasBase,sizeof(traceBase))!=0;
+        const bool moveTraceBase=std::memcmp(&traceBase,&f.ptlasBase,sizeof(traceBase))!=0;
         RenderPassPlan passPlan{};
         if(coreSceneWork){
             passPlan.occlusion=!sphereProxy&&f.instanceCount>SmallSceneOcclusionThreshold;
@@ -641,7 +647,7 @@ float Halton(uint32_t index,uint32_t base){
         depthSplitActive=splitDepth;
         uint32_t depthSampleNode=UINT32_MAX;
         auto& c=*f.constants;c={};
-        c.traceBase=passPlan.rayWork?traceBase:f.tlasPartitioned?f.ptlasBase:XMFLOAT4{};
+        c.traceBase=passPlan.rayWork?traceBase:f.ptlasBase;
         PrepareOrganicConstants(c,xr.input);
         if(xr.input.pauseFrame&&xr.orbit.pauseOpen&&xr.viewCount){
             XMFLOAT3 center{};for(unsigned i=0;i<xr.viewCount;++i)center=Add(center,xr.eyes[i]);
@@ -1772,7 +1778,12 @@ float Halton(uint32_t index,uint32_t base){
                         l->Dispatch(std::min(groups,65535u),(groups+65534u)/65535u,1);
                     }
                 };
-                buildRanges(rayCpuDirty);buildRanges(rayFrame.blasDirty);
+                if(nativeEarthTlas&&moveTraceBase){
+                    // All descriptors must agree with the new origin, even
+                    // immutable terrain and slots not in the dirty delta.
+                    const std::array<GpuRayDirtyRange,1> all{{{0u,f.rayInstanceCount}}};
+                    buildRanges(all);
+                }else{buildRanges(rayCpuDirty);buildRanges(rayFrame.blasDirty);}
                 if(f.tlasPartitioned&&ptlasOpCount){
                     BBarrier(l,f.rayDescriptors.Get(),D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
                     l->SetPipelineState(ptlasPackPSO.Get());
