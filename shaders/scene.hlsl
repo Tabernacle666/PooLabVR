@@ -171,12 +171,12 @@ float4 WorldMeshletSphere(GpuInstance instance,float4 local){
     const float3 scale=abs(instance.scale.xyz);
     return float4(World(local.xyz,instance),local.w*max(scale.x,max(scale.y,scale.z))+0.00291262136f+(weatherParams.x>0.f&&(instance.flags&OASIS_INSTANCE_FOREST)!=0u&&(instance.flags&(OASIS_INSTANCE_METRIC_BARK|OASIS_INSTANCE_FOREST_INSECTS))==0u?.23f:0.f));
 }
-bool MeshletSphereInAnyView(float4 sphere,float3 anchor,float3 offset){
+bool MeshletSphereInAnyView(float4 sphere,float3 anchor,float3 residual,float3 offset){
     const float radius=sphere.w;
     // The mesh output counts and triangle indices are shared by all view instances.
     [loop]for(uint eyeIndex=0;eyeIndex<ViewCount;++eyeIndex){
         const float3 eyeCenter=eyeLow[eyeIndex].w==0.f?sphere.xyz:
-            ((anchor-eye[eyeIndex].xyz)-eyeLow[eyeIndex].xyz)+offset;
+            ((anchor-eye[eyeIndex].xyz)+(residual-eyeLow[eyeIndex].xyz))+offset;
         const float4 center=float4(eyeCenter,1.f);
         bool inside=true;
         [unroll]for(uint plane=0;plane<6u;++plane)
@@ -189,7 +189,7 @@ bool PagedMeshletInAnyView(GpuInstance instance,uint meshlet){
     [branch]if(!IsForestPage(instance.mesh)||(dimensions.w&VisibilityMeshletFrustumBypass)!=0u)return true;
     StructuredBuffer<float4> bounds=ResourceDescriptorHeap[DomainResource(ResourceDomainMeshes,Mg2Bounds)];
     const float4 local=bounds[meshlet];
-    return MeshletSphereInAnyView(WorldMeshletSphere(instance,local),instance.positionRadius.xyz,
+    return MeshletSphereInAnyView(WorldMeshletSphere(instance,local),instance.positionRadius.xyz,instance.positionLow.xyz,
         Rotate(local.xyz*instance.scale.xyz,instance.rotation));
 }
 
@@ -437,13 +437,15 @@ bool DepthMeshletVisible(GpuInstance inst,uint index){
     // Both tests used to transform the same immutable MG2 bound separately.
     const float4 sphere=WorldMeshletSphere(inst,local);
     if(paged&&(dimensions.w&VisibilityMeshletFrustumBypass)!=0u)return true;
-    if(paged&&!MeshletSphereInAnyView(sphere,inst.positionRadius.xyz,Rotate(local.xyz*inst.scale.xyz,inst.rotation)))return false;
+    if(paged&&!MeshletSphereInAnyView(sphere,inst.positionRadius.xyz,inst.positionLow.xyz,Rotate(local.xyz*inst.scale.xyz,inst.rotation)))return false;
     [loop]for(uint eyeIndex=0;eyeIndex<ViewCount;++eyeIndex){
-        const float3 delta=sphere.xyz-eye[eyeIndex].xyz;
+        const bool split=eyeLow[eyeIndex].w!=0.f;
+        const float3 center=split?CameraRelativeCenter(inst,local.xyz,eyeIndex):sphere.xyz;
+        const float3 delta=split?center:center-eye[eyeIndex].xyz;
         const float reach=sphere.w+.28f;
         if(dot(delta,delta)<=reach*reach)return true;
         float2 lo,hi;float nearest;
-        if(Frustum(sphere,eyeIndex,lo,hi,nearest)&&
+        if(Frustum(float4(center,sphere.w),eyeIndex,lo,hi,nearest)&&
            ((dimensions.w&VisibilityMeshletHiZBypass)!=0u||!Occluded(lo,hi,nearest,eyeIndex)))
             return true;
     }
@@ -635,9 +637,6 @@ uint2 SolarPublishReceiver(DepthOut i,bool front,Surface surface,bool opaqueSeed
     // and procedural relief; the actual BRDF remains in the color shader.
     // Modified-normal cutouts retain the original fragment fallback.
     const uint kind=surface.extra.w;
-    // On sand and ice reserve the shared solar pass for terrain. Rigid
-    // detail (lettering, racks, blade) traces at the actual fragment below.
-    if(weatherDrift.w<0.f&&kind!=19u)return uint2(1u,0u);
     const bool geometricReceiver=opaqueSeed||surface.extra.y==0u||solarCacheInfo.w==4u||
         (surface.normal==0xffffffffu&&surface.procedural.y<=0.f);
     const bool materialAdmitsSun=kind!=1u&&kind!=7u&&kind!=9u&&
@@ -677,7 +676,7 @@ float StaticShadow(float3 p,Light light,uint slot) {
 }
 float Visibility(float3 p,float3 tracePoint,float3 lightDelta,float3 n,Light light,uint index,uint opticalSample=OpticalNoSample,
                  uint receiver=0xffffffffu,uint receiverMaterial=0xffffffffu,float3 receiverNormal=float3(0,0,0),float footprint=0.f,
-                  float2 screen=float2(0,0),uint view=0xffffffffu,bool opaqueReceiver=false,float receiverDepth=0.f,bool exactSun=false) {
+                  float2 screen=float2(0,0),uint view=0xffffffffu,bool opaqueReceiver=false,float receiverDepth=0.f) {
     // Derivatives are evaluated by the caller; helpers have no color output.
     if(IsHelperLane())return 1.f;
     if(!((uint)light.parameters.z&1)){
@@ -731,7 +730,7 @@ float Visibility(float3 p,float3 tracePoint,float3 lightDelta,float3 n,Light lig
         OpticalCount(opticalSample,20u);
         return 1.f;
     }
-    if(sun&&!exactSun&&(reflectionSettings.w==0.f||reflectionSettings.w==3.f)&&!useCut&&opaqueReceiver&&view<ViewCount){
+    if(sun&&(reflectionSettings.w==0.f||reflectionSettings.w==3.f)&&!useCut&&opaqueReceiver&&view<ViewCount){
         float sampled;
         if(SolarResolvedVisibility(screen,view,receiverDepth,visibilityNormal,receiver,opticalSample,sampled))
             return sampled;
@@ -823,7 +822,7 @@ float3 ShadeMicroLights(float3 p,float3 base,float roughness,float metal,float3 
 }
 float3 ShadeLight(float3 fromEye,uint eyeIndex,float3 p,float3 base,float roughness,float metal,float3 n,float3 v,Light light,uint index,bool indoors,float dielectricF0,inout float4 roomRadiance,float diffuseTransmission=0.f,float specularScale=1.f,uint opticalSample=OpticalNoSample,
                   uint receiver=0xffffffffu,uint receiverMaterial=0xffffffffu,float3 receiverNormal=float3(0,0,0),float footprint=0.f,
-                  float2 screen=float2(0,0),uint view=0xffffffffu,bool opaqueReceiver=false,float receiverDepth=0.f,bool exactSun=false){
+                  float2 screen=float2(0,0),uint view=0xffffffffu,bool opaqueReceiver=false,float receiverDepth=0.f){
 
 
     if(light.colorPower.w<=0||all(light.colorPower.rgb==0))return 0;
@@ -868,7 +867,7 @@ float3 ShadeLight(float3 fromEye,uint eyeIndex,float3 p,float3 base,float roughn
     const float3 unshadowed=ThinSurfaceBRDF(base,roughness,metal,n,v,direction,light.colorPower.rgb*light.colorPower.w*falloff,dielectricF0,diffuseTransmission,specularScale);
     if(all(unshadowed<=0.f))return bounce;
     const float3 lightSideNormal=diffuseTransmission>0.f&&dot(n,direction)<0.f?-n:n;
-    float shadow=Visibility(p,TracePoint(fromEye,eyeIndex),delta,lightSideNormal,light,index,opticalSample,receiver,receiverMaterial,receiverNormal,footprint,screen,view,opaqueReceiver,receiverDepth,exactSun);
+    float shadow=Visibility(p,TracePoint(fromEye,eyeIndex),delta,lightSideNormal,light,index,opticalSample,receiver,receiverMaterial,receiverNormal,footprint,screen,view,opaqueReceiver,receiverDepth);
     return bounce+unshadowed*shadow;
 }
 
@@ -1414,7 +1413,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     if(HasGlobalSun&&s.extra.w!=1u)
         color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,globalSun,LightCount,
                           s.extra.w==7u||s.extra.w==9u,s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale,opticalSample,
-                          i.receiver,i.material,solarNormal,solarFootprint,i.position.xy,i.view,s.extra.y!=2u,i.position.z,weatherDrift.w<0.f&&!earthSoil);
+                          i.receiver,i.material,solarNormal,solarFootprint,i.position.xy,i.view,s.extra.y!=2u,i.position.z);
 
     // Admission and reflected detail are separate. Diffuse materials never
     // request a scene image. Broad finishes use the existing low-frequency

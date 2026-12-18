@@ -417,9 +417,7 @@ float Halton(uint32_t index,uint32_t base){
             dlss.lastRenderSize.x!=renderWidth||dlss.lastRenderSize.y!=renderHeight;
         const uint32_t reflectionProfile=selectiveReflections?1u:3u;
         uint32_t output=uint32_t(frameNumber&1),previous=1-output;
-        // The new sand/snow pigment uses per-pixel eye-space derivatives.
-        // Match the full-rate depth pass in both views across the VRS rings.
-        auto* shadingRateImage=peripheralShading==PeripheralShading::Auto&&!xr.input.earthBarrenKind&&
+        auto* shadingRateImage=peripheralShading==PeripheralShading::Auto&&
             coreSceneWork&&xr.tracked&&xr.viewCount==2u&&MsaaSamples==1?
             vrsImage.resource.Get():nullptr;
         const bool refreshVrs=shadingRateImage&&(!vrsImageReady||

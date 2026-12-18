@@ -35,8 +35,8 @@ void RasterOcclusionMS(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:S
             const float4 box=CameraBox(instance,sphere);
             const uint corner=tid&7u;
             const float3 signCorner=float3((corner&1u)?1.f:-1.f,(corner&2u)?1.f:-1.f,(corner&4u)?1.f:-1.f);
-            const float3 p=CameraBoxCenter(instance,sphere,box)+Rotate(box.xyz*signCorner,instance.rotation);
-            const float4 clip=mul(float4(p,1.f),vp[view]);
+            const float3 p=CameraProjectionCenter(instance,sphere,box,view)+Rotate(box.xyz*signCorner,instance.rotation);
+            const float4 clip=CameraBoundClip(p,view);
             const float nearest=asfloat(view==0u?record.z:record.w);
             v.position=float4(clip.xy/clip.w,nearest,1.f);
         }
