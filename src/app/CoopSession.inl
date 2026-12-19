@@ -28,6 +28,7 @@ struct CouchController {
         if(state.riding){
             if(c.next)state.posture=(state.posture+1)%3;
             c.posture=state.posture;
+            c.hitch=(edge&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0;
             c.lamp=(edge&XINPUT_GAMEPAD_X)!=0;
             c.lift=(edge&XINPUT_GAMEPAD_Y)!=0;
             c.aimX=float(bool(previous&XINPUT_GAMEPAD_DPAD_RIGHT))-float(bool(previous&XINPUT_GAMEPAD_DPAD_LEFT));
@@ -59,6 +60,7 @@ struct CouchController {
         }
         if(club.seat[id]>=0){
             hide();
+            cars.TickLocal(id,f,c,false);
             Place(f,club.monitors[club.seat[id]]+WorldPoint{0,0,.245});
             f.head.q=FromMatrix(XMMatrixRotationY(XM_PI)).q;
             return;

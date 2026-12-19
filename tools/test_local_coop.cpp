@@ -1,5 +1,6 @@
 // g++ -std=c++20 -O2 tools/test_local_coop.cpp -o coop && ./coop <earth directory>
 #include "../src/app/LocalCoop.h"
+#include "../src/app/Berco48.h"
 #include "../src/app/CoopBlade.h"
 #include "../src/app/HandlingShovel.h"
 #include "../src/app/VehicleFourTraxDynamics.h"
@@ -7,7 +8,45 @@
 #include <iostream>
 using namespace OASIS;
 using namespace VehicleLab;
+template<class Vehicle>
+void CheckParkedIdle(Vehicle v){
+    VehicleInteraction rider;
+    rider.SeatLocalDriver();
+    v.engine=4500./RpmPerRadSecond;
+    v.gear=AtcGear::Third;v.speed=5.;v.rearOmega=20.;
+    v.x=3.;v.z=9.;
+    rider.ParkLocal();
+    assert(!rider.Seated()&&!rider.Occupied()&&rider.Running());
+    int64_t previous=1;
+    double acc=0.;
+    unsigned ticks=0;
+    for(int frame=1;frame<=360;++frame){
+        ParkLocalEngine(v,1+int64_t(frame)*1000000000/72,previous,acc,ticks,[]{});
+        if(frame==1)assert(v.Rpm()>v.Tuning().idleRpm+500.);
+        assert(v.engineRunning&&v.Rpm()>0.&&v.gear==AtcGear::Neutral);
+        assert(v.x==3.&&v.z==9.&&v.speed==0.&&v.frontOmega==0.&&v.rearOmega==0.);
+    }
+    assert(ticks>=599&&ticks<=600);
+    const auto rpm=v.Rpm();
+    assert(std::abs(rpm-v.Tuning().idleRpm)<150.);
+    rider.SeatLocalDriver();v.SetEngine(true);
+    assert(v.Rpm()==rpm&&rider.Seated()&&rider.Running());
+    std::cout<<"Parked "<<rpm<<" RPM. ";
+}
+
 int main(int argc,char** argv){
+    CheckParkedIdle(FourTraxDynamics{});
+    CheckParkedIdle(AtcDynamics{});
+    Berco48 berco;
+    berco.Attach();
+    for(int i=0;i<120;++i)berco.motor.Step(0.,180.,30.);
+    berco.Disconnect();
+    const auto phase=berco.motor.phase;
+    for(int i=0;i<60;++i)berco.motor.Step(0.,180.,30.);
+    const auto freePhase=berco.motor.phase;
+    assert(!berco.attached&&phase!=freePhase&&berco.motor.Rpm()>0.);
+    berco.Attach(true);
+    assert(berco.attached&&berco.motor.phase==freePhase);
     assert(argc==2);
     Playfield::enabled=true;
     Coop::Seats solo;solo.port[0]=3;solo.Poll(10,false);

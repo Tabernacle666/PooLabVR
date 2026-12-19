@@ -44,12 +44,21 @@ postes distincts. Chaque machine démarre à la demande avec ses propres donnée
 | A | Debout, accroupi, couché, recentrage et récupération si sous le sol | Main libre, pelle, MatterGun |
 | X | Phares et feu arrière | Libre |
 | Y | Treuil du FourTrax | Libre |
+| L1 / LB | Décrocher ou accrocher un équipement du FourTrax | Libre |
 | Croix | Orientation et hauteur de la chute Bercomac | Libre |
 | Select / Affichage | Capture de la fenêtre | Idem |
 | Start / Menu | Reprendre ou recommencer | Idem |
 
-LB, RB, L3 et R3 restent libres. Les deux boîtes sont automatiques. La Berco
-est montée au départ. La capture de l'écran partagé conserve les deux vues dans
+RB, L3 et R3 restent libres. Les deux boîtes sont automatiques. Au départ,
+le FourTrax porte la Bercomac. Une pression sur L1 détache l'équipement
+actif. À vide, L1 reprend le plus proche. Pour choisir, maintenir la croix
+à gauche (lame) ou à droite (Bercomac) en appuyant sur L1.
+
+À la descente, le véhicule s'immobilise au neutre et le moteur revient
+au ralenti. Le moteur de la Bercomac tourne aussi à vide une fois détachée.
+Les commandes à pied laissent les véhicules au repos.
+
+La capture de l'écran partagé conserve les deux vues dans
 l'ordre affiché. Les images se trouvent dans `diagnostics/live`.
 
 La pelle agit au contact de la matière, y compris en marchant. Balayer un tas

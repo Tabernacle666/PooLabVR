@@ -302,8 +302,8 @@ class BigRedSession final : private ATC::RigSink {
         const bool rightGrip=right.tracked&&frame.Down(actions.grab,1);
         const bool wasMounted=rider_.Occupied();
         if(local){
-            rider_.SeatLocalDriver(local->engine);
-            vehicle_.SetEngine(local->engine);
+            rider_.SeatLocalDriver();
+            vehicle_.SetEngine(true);
             if(local->lamp)headlampOn_=!headlampOn_;
         }else if(!demo_){
             const auto event=rider_.Update(active,walking!=nullptr,
@@ -522,7 +522,16 @@ public:
         Apply({},0.,0.,vehicle_.gear);
         if(mudCollision_)mudCollision_->Update(poses_,true);
     }
-    void TickLocal(FrameInput& frame,const Coop::Command& control){
+    void TickLocal(FrameInput& frame,const Coop::Command& control,bool riding){
+        if(!riding){
+            const bool leaving=rider_.Occupied();
+            const auto before=vehicle_.gear;
+            rider_.ParkLocal();
+            command_={};
+            ParkLocalEngine(vehicle_,frame.targetDisplayTime,previousTime_,accumulated_,ticks_,[]{});
+            if(leaving)Apply({},0.,0.,before);
+            return;
+        }
         Pose head{};
         XMFLOAT4X4 tracking{};
         Frame(frame,&head,tracking,nullptr,&control);
@@ -531,7 +540,7 @@ public:
     void Tick(FrameInput& frame,const Pose* raw,XMFLOAT4X4& transform,const XMFLOAT4X4* walking) {
         Frame(frame,raw,transform,walking);
     }
-    bool Ignition() const {return demo_||rider_.Seated();}
+    bool Ignition() const {return demo_||rider_.Seated()||rider_.Running();}
     void AppendPilotLamps(RenderScene& scene) const {
         neutralLamp_.Append(scene,Ignition()&&vehicle_.gear==AtcGear::Neutral);
         reverseLamp_.Append(scene,Ignition()&&vehicle_.gear==AtcGear::Reverse);

@@ -18,6 +18,10 @@ public:
         occupied_=seated_=true;running_=engine;
         travel_=1.f;
     }
+    void ParkLocal() noexcept {
+        *this={};
+        running_=true;
+    }
     void ResetSeat() noexcept {Clear();}
     bool Occupied() const noexcept {return occupied_;}
     bool Seated() const noexcept {return seated_;}

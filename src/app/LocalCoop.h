@@ -8,7 +8,7 @@ namespace OASIS::Coop {
 enum class Tool : unsigned { Hands, Shovel, MatterGun, Count };
 struct Command {
     float x{},y{},lookX{},lookY{},gas{},brake{},aimX{},aimY{};
-    bool engine{true},rear{},use{},next{},lift{},lamp{},reset{},capture{},menu{};
+    bool hitch{},rear{},use{},next{},lift{},lamp{},reset{},capture{},menu{};
     unsigned posture{};
     float Height()const{return posture==0?.22f:posture==1?0.f:-.24f;}
     float Fore()const{return y*.19f+(posture==2?.12f:0.f);}

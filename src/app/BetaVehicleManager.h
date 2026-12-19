@@ -55,7 +55,7 @@ class BetaVehicleManager {
         virtual bool HandLampActive()const=0;
         virtual bool SupportsHandLamp()const=0;
         virtual void Tick(FrameInput&,const Pose*,XMFLOAT4X4&,const XMFLOAT4X4*)=0;
-        virtual void Local(FrameInput&,const Coop::Command&)=0;
+        virtual void Local(FrameInput&,const Coop::Command&,bool riding)=0;
         virtual void Idle(const FrameInput&)=0;
         virtual void ToggleLamp()=0;
         virtual void HandLamp(const PoseActionState&,FXMMATRIX)=0;
@@ -182,8 +182,8 @@ class BetaVehicleManager {
             }
             session_.Tick(f,raw,transform,walking);
         }
-        void Local(FrameInput& frame,const Coop::Command& c)override{
-            if constexpr(requires{session_.TickLocal(frame,c);})session_.TickLocal(frame,c);
+        void Local(FrameInput& frame,const Coop::Command& c,bool riding)override{
+            if constexpr(requires{session_.TickLocal(frame,c,riding);})session_.TickLocal(frame,c,riding);
             else Fail("Unsupported local vehicle");
         }
         void Idle(const FrameInput& f)override{session_.IdleInteraction(f);}
@@ -349,8 +349,7 @@ public:
     void TickLocal(unsigned i,FrameInput& f,const Coop::Command& c,bool riding){
         auto& slot=*slots_.at(i);
         if(c.reset)slot.ResetParking();
-        if(riding)slot.Local(f,c);
-        else if(slot.Mounted())slot.LeaveSeat();
+        slot.Local(f,c,riding);
         slot.Publish(poses_);
     }
     std::array<VehicleLab::GrassWheel,5> LocalWheels(unsigned i)const{

@@ -159,8 +159,9 @@ struct Berco48 {
     void Disconnect(){
         Drain();swivelDrive=deflectorDrive=liftDrive=0.f;feeding=false;attached=false;raised=true;lift=angle=13.*rad;
     }
-    void Attach(){
+    void Attach(bool keepRunning=false){
         Disconnect();attached=true;
+        if(keepRunning)return;
         const auto seed=motor.seed;
         motor=BercoMotor{};motor.seed=seed;
     }

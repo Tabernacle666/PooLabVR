@@ -52,6 +52,27 @@ inline AtcCommand LocalAutomatic(AtcGear gear,double speed,double steer,double r
     return {steer,pedal,0.,0.,gear};
 }
 
+// A parked chassis never advances a tyre, touches a soil chart or
+// consumes a walking trigger. Keep the actual crank and ignition alive.
+template<class Vehicle,class Auxiliary>
+inline void ParkLocalEngine(Vehicle& v,int64_t now,int64_t& previous,double& accumulated,
+                            unsigned& ticks,Auxiliary auxiliary){
+    v.SetEngine(true);
+    v.gear=AtcGear::Neutral;
+    v.speed=v.lateralSpeed=v.yawRate=v.frontOmega=v.rearOmega=0.;
+    v.frontWheelDelta=v.rearWheelDelta=0.;
+    v.transmittedClutchNm=v.transmittedAxleNm=v.clutchSlipRadS=0.;
+    v.neutralTakeUp=false;v.shiftClutch=1.;
+    if(previous)accumulated+=std::clamp(double(now-previous)*1.e-9,0.,.1);
+    previous=now;
+    while(accumulated>=Vehicle::Tick){
+        accumulated-=Vehicle::Tick;
+        v.StepCrank({});
+        auxiliary();
+        ++ticks;
+    }
+}
+
 struct AtcDynamics {
     static constexpr double Pi=3.14159265358979323846;
     static constexpr double Tick=1./120.;
@@ -108,6 +129,35 @@ struct AtcDynamics {
         }
     } ignition;
 
+    // Same combustion, inertia and governor with or without a rider.
+    void StepCrank(const AtcCommand& input){
+        const auto& tune=Tuning();
+        const double inertia=tune.inertia;
+        const double idle=tune.idleRpm/RpmPerRadSecond;
+        constexpr double limit=redlineRpm/RpmPerRadSecond;
+        const double low=tune.lowTorque*.01;
+        const std::array curve{
+            TorquePoint{1200.,std::min(22.,15.5*low)}, TorquePoint{2200.,std::min(22.,17.*low)}, TorquePoint{3000.,std::min(22.,18.*low)},
+            TorquePoint{4700.,22.}, TorquePoint{6300.,21.}, TorquePoint{7750.,18.}
+        };
+        const double rpm=Rpm();
+        const bool lowRange=gear==AtcGear::Reverse||gear==AtcGear::SuperLow||gear==AtcGear::First;
+        // Selector and wet-clutch drag rise during engagement. The centrifugal
+        // clutch still opens below take-up speed, so the ATC stays put at idle.
+        // At the new inertia, 8.2 Nm gives a ~850 RPM neutral-to-drive
+        // dip at closed throttle without changing centrifugal clutch capacity.
+        const double dragPeak=neutralTakeUp?8.2*(tune.shiftDip/70.)*std::sqrt(inertia/.065):5.5;
+        const double takeUpDrag=lowRange?dragPeak*(1.-shiftClutch)*(1.-Clamp((rpm-tune.idleRpm)/600.,0.,1.)):0.;
+        const bool fires=ignition.Fires(rpm,tune);
+        // Intake vacuum falls rapidly as the throttle opens.
+        const double closed=1.-Clamp(input.throttle,0.,1.);
+        const double pumping=.24*closed*closed*closed;
+        const auto free=FreeCrank(engine,idle,input.throttle,TorqueAt(curve,rpm),
+            inertia,1.15,.006,pumping,.34,limit,Tick,fires,takeUpDrag);
+        engine=free.speed;
+        combustionLoad=free.combustion/22.;
+    }
+
     void SetEngine(bool enabled) {
         if (engineRunning != enabled) {
             engineRunning = enabled;
@@ -126,13 +176,6 @@ struct AtcDynamics {
         constexpr double mass=266.;
         const auto& tune=Tuning();
         const double inertia=tune.inertia;
-        const double idle=tune.idleRpm/RpmPerRadSecond;
-        constexpr double limit=redlineRpm/RpmPerRadSecond;
-        const double low=tune.lowTorque*.01;
-        const std::array curve{
-            TorquePoint{1200.,std::min(22.,15.5*low)}, TorquePoint{2200.,std::min(22.,17.*low)}, TorquePoint{3000.,std::min(22.,18.*low)},
-            TorquePoint{4700.,22.}, TorquePoint{6300.,21.}, TorquePoint{7750.,18.}
-        };
         if(gear!=input.gear){
             neutralTakeUp=gear==AtcGear::Neutral&&
                 (input.gear==AtcGear::Reverse||input.gear==AtcGear::SuperLow||input.gear==AtcGear::First);
@@ -160,22 +203,7 @@ struct AtcDynamics {
         soilDriving=soft;
         const double beforeRear=motion.rearOmega,beforeFront=motion.frontOmega;
         if(engineRunning){
-            const double rpm=Rpm();
-            const bool lowRange=gear==AtcGear::Reverse||gear==AtcGear::SuperLow||gear==AtcGear::First;
-            // Selector and wet-clutch drag rise during engagement. The centrifugal
-            // clutch still opens below take-up speed, so the ATC stays put at idle.
-            // At the new inertia, 8.2 Nm gives a ~850 RPM neutral-to-drive
-            // dip at closed throttle without changing centrifugal clutch capacity.
-            const double dragPeak=neutralTakeUp?8.2*(tune.shiftDip/70.)*std::sqrt(inertia/.065):5.5;
-            const double takeUpDrag=lowRange?dragPeak*(1.-shiftClutch)*(1.-Clamp((rpm-tune.idleRpm)/600.,0.,1.)):0.;
-            const bool fires=ignition.Fires(rpm,tune);
-            // Intake vacuum falls rapidly as the throttle opens.
-            const double closed=1.-Clamp(input.throttle,0.,1.);
-            const double pumping=.24*closed*closed*closed;
-            const auto free=FreeCrank(engine,idle,input.throttle,TorqueAt(curve,rpm),
-                inertia,1.15,.006,pumping,.34,limit,Tick,fires,takeUpDrag);
-            engine=free.speed;
-            combustionLoad=free.combustion/22.;
+            StepCrank(input);
             double driveSpeed=soft?motion.rearOmega*radius:speed;
             const double backDrivenRpm=driveSpeed*reduction/radius*RpmPerRadSecond;
             const double engagement=Clamp((std::max(Rpm(),backDrivenRpm)-1250.)/1200.,0.,1.);

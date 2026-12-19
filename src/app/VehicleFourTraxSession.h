@@ -126,7 +126,7 @@ class FourTraxSession final {
             // At home Berco is nearest. A deliberate left/right choice also
             // lets the seated pilot exchange heads without shunting the quad.
             if(select>.65f||(select>=-.65f&&(hitch-bercoOrigin_).Length()<(hitch-blade).Length())){
-                blower_.Attach();return;
+                blower_.Attach(localRig_);return;
             }
         }
         vehicle_.SetBlade(true);
@@ -172,7 +172,7 @@ class FourTraxSession final {
     }
     ATC::Vehicle Feedback()const{ATC::Vehicle v;v.speedKmh=vehicle_.speed*3.6;return v;}
     void Apply(const ATC::Inputs&,double frontRadians,double,AtcGear previous,double rearRadians=0.){
-        if(road_)road_->Sample(vehicle_.yaw,footprint,groundContext_,ground_);
+        if(road_&&(!localRig_||rider_.Occupied()||!rider_.Running()))road_->Sample(vehicle_.yaw,footprint,groundContext_,ground_);
         auto& root=poses_[root_].pose;
         const auto p=RootPosition();root.p={float(p.x),float(p.y),float(-p.z)};
         const auto q=FromMatrix(RootRotation()).q;root.q={-q.x,-q.y,q.z,q.w};
@@ -200,7 +200,7 @@ class FourTraxSession final {
         Rotate("TRX_BRAKE_R",{0,1,0},command_.front*.35);
         Rotate("TRX_REAR_BRAKE_PEDAL",{1,0,0},command_.rear*.35);
         Rotate("TRX_SHIFT",{1,0,0},(int(vehicle_.gear)>int(previous)?1:int(vehicle_.gear)<int(previous)?-1:0)*.35);
-        Rotate("TRX_IGNITION",{0,1,0},rider_.Seated()?.35:0.);
+        Rotate("TRX_IGNITION",{0,1,0},(rider_.Seated()||rider_.Running())?.35:0.);
         // The GLB's authored unit cable is +Y. Resolve both moving anchors
         // from the actual node hierarchy, not a duplicated transform table.
         double angle=vehicle_.BladeCommandRadians();
@@ -266,18 +266,19 @@ class FourTraxSession final {
         const bool rightGrip=right.tracked&&frame.Down(actions.grab,1);
         const bool wasMounted=rider_.Occupied();
         if(local){
-            rider_.SeatLocalDriver(local->engine);
-            vehicle_.SetEngine(local->engine);
+            rider_.SeatLocalDriver();
+            vehicle_.SetEngine(true);
             if(!localRig_){
                 localRig_=true;
                 if(!blower_.attached&&!vehicle_.bladeAttached)ToggleImplement(1.f);
             }
+            if(local->hitch)ToggleImplement(local->aimX);
             if(local->lamp)lightsOn_=!lightsOn_;
             if(local->lift){
                 if(blower_.attached)blower_.raised=!blower_.raised;
                 else if(vehicle_.bladeAttached)vehicle_.bladeUp=!vehicle_.bladeUp;
             }
-            if(blower_.attached)blower_.Aim(local->aimX,local->aimY,dt);
+            if(blower_.attached)blower_.Aim(local->hitch?0.f:local->aimX,local->hitch?0.f:local->aimY,dt);
         }else if(!demo_){
             const auto event=rider_.Update(active,walking!=nullptr,
                           left.tracked?frame.Analog(actions.grab,0):0.,
@@ -366,6 +367,7 @@ class FourTraxSession final {
                     {vehicle_.x,vehicle_.z,vehicle_.yaw,vehicle_.speed,vehicle_.lateralSpeed,vehicle_.yawRate},
                     vehicle_.Drive());
             }
+            if(local&&!blower_.attached&&!bercoPart_.empty())blower_.motor.Step(0.,180.,30.);
             if(!demo_)command_=automatic_.Select(vehicle_,pedals,allowReverse);
             if(local){
                 auto& setup=vehicle_.Drive().setup;
@@ -459,7 +461,7 @@ public:
         }
     }
     BigRedTelemetry Telemetry()const{return {float(vehicle_.Rpm()),int(vehicle_.gear),vehicle_.engineRunning,float(vehicle_.speed),0.f,0.f,float(std::max(command_.front,command_.rear)),vehicle_.engineRunning,rider_.Seated(),vehicle_.misfiring};}
-    bool Blowing()const{return blower_.attached;}
+    bool Blowing()const{return blower_.attached||(localRig_&&!bercoPart_.empty());}
     EngineTelemetry BlowerSound()const{
         const auto& g=blower_.motor;
         return {float(g.Rpm()),float(g.throttle),float(g.torque/25.8),.83f,g.skipped,
@@ -591,7 +593,23 @@ public:
         if(mudCollision_)mudCollision_->Update(poses_,true);
     }
 
-    void TickLocal(FrameInput& frame,const Coop::Command& control){
+    void TickLocal(FrameInput& frame,const Coop::Command& control,bool riding){
+        if(!riding){
+            const bool leaving=rider_.Occupied();
+            const auto before=vehicle_.gear;
+            if(leaving){
+                blower_.Drain();blower_.feeding=false;
+                blower_.swivelDrive=blower_.deflectorDrive=blower_.liftDrive=0.f;
+                automatic_={};throttle_={};reverseArm_={};
+            }
+            rider_.ParkLocal();
+            command_={};vehicle_.implementLoad={};
+            ParkLocalEngine(vehicle_,frame.targetDisplayTime,previousTime_,accumulated_,ticks_,[&]{
+                if(!bercoPart_.empty())blower_.motor.Step(0.,180.,30.);
+            });
+            if(leaving||!bercoPart_.empty())Apply({},0.,0.,before);
+            return;
+        }
         Pose head{};
         XMFLOAT4X4 tracking{};
         Frame(frame,&head,tracking,nullptr,&control);
@@ -599,7 +617,7 @@ public:
     }
     void Tick(FrameInput& frame,const Pose* raw,XMFLOAT4X4& transform,const XMFLOAT4X4* walking){Frame(frame,raw,transform,walking);}
     void AppendPilotLamps(RenderScene& scene)const{
-        neutralLamp_.Append(scene,rider_.Seated()&&vehicle_.gear==AtcGear::Neutral);
+        neutralLamp_.Append(scene,(rider_.Seated()||rider_.Running())&&vehicle_.gear==AtcGear::Neutral);
         reverseLamp_.Append(scene,rider_.Seated()&&vehicle_.gear==AtcGear::Reverse);
         headLeft_.Append(scene,lightsOn_&&vehicle_.engineRunning);headRight_.Append(scene,lightsOn_&&vehicle_.engineRunning);
         tailLamp_.Append(scene,(lightsOn_&&vehicle_.engineRunning)||command_.front>.03||command_.rear>.03);
