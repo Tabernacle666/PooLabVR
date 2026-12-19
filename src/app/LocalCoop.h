@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 
 namespace OASIS::Coop {
 enum class Tool : unsigned { Hands, Shovel, MatterGun, Count };
@@ -15,7 +16,23 @@ struct Command {
 };
 struct Player {
     Tool tool{};
-    bool riding{true};
+    // Empty on foot. Only an active player occupies a vehicle.
+    std::optional<unsigned> vehicle;
+    bool Board(const std::array<double,2>& distance,double reach,std::optional<unsigned> occupied){
+        if(vehicle)return false;
+        for(unsigned slot=0;slot<distance.size();++slot){
+            if(occupied==slot||!(distance[slot]<reach))continue;
+            vehicle=slot;
+            reach=distance[slot];
+        }
+        if(vehicle)pitch=yaw=0.f;
+        return vehicle.has_value();
+    }
+    void Rejoin(const Player& first){
+        // Restore a seated player to the other vehicle if their old one
+        // is now being driven in Solo. A pedestrian stays on foot.
+        if(vehicle&&vehicle==first.vehicle)vehicle=1u-*vehicle;
+    }
     bool thirdPerson{};
     float DrivingPitch()const{
         return std::clamp(pitch+(thirdPerson?.30f:.18f),thirdPerson?-.12f:-1.3f,1.48f);
@@ -60,7 +77,7 @@ struct Lens {
 struct Swing {
     float yaw{},pitch{};
     void Update(Player& s,const Command& c,Lens lens,float dt){
-        if(!s.riding&&s.tool==Tool::Shovel&&c.brake>.12f){
+        if(!s.vehicle&&s.tool==Tool::Shovel&&c.brake>.12f){
             const auto steer=[&](float& angle,float& view,float velocity,float limit){
                 const float desired=angle+velocity*dt;
                 angle=std::clamp(desired,-limit,limit);

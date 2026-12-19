@@ -77,6 +77,23 @@ int main(int argc,char** argv){
     std::swap(field.listeners[0],field.listeners[1]);
     assert(field.At({0,0,20}).left==shared.right);
     Coop::Player one,two;
+    constexpr double reach=VehicleInteraction::ApproachMeters;
+    one.vehicle=0u;two.vehicle=1u;
+    // Solo: the absent second player has no claim on the Big Red.
+    one.vehicle.reset();
+    assert(!one.Board({4.,2.},reach,std::nullopt));
+    assert(one.Board({1.6,.4},reach,std::nullopt)&&one.vehicle==1u);
+    two.Rejoin(one);
+    assert(one.vehicle==1u&&two.vehicle==0u);
+    // An occupied seat cannot be seized, even on simultaneous presses.
+    two.vehicle.reset();
+    assert(!two.Board({3.,.1},reach,one.vehicle));
+    assert(two.Board({1.2,.1},reach,one.vehicle)&&two.vehicle==0u);
+    one.vehicle.reset();two.vehicle.reset();
+    assert(two.Board({3.,.4},reach,one.vehicle)&&two.vehicle==1u);
+    assert(!one.Board({3.,.4},reach,two.vehicle));
+    assert(one.Board({.3,3.},reach,two.vehicle)&&one.vehicle==0u);
+    two.vehicle.reset();two.Rejoin(one);assert(!two.vehicle);
     assert(!one.thirdPerson&&one.DrivingPitch()>0.f);
     one.thirdPerson=true;
     assert(one.DrivingPitch()>two.DrivingPitch()&&!two.thirdPerson);
@@ -129,7 +146,7 @@ int main(int argc,char** argv){
     Coop::Lens wide(16.f/9),narrow(8.f/9);
     assert(wide.y<.68f&&narrow.y<.85f&&wide.x>narrow.x);
     Coop::Swing swing;
-    two.riding=false;Coop::Command cmd{};cmd.brake=1;cmd.lookX=1;
+    two.vehicle.reset();Coop::Command cmd{};cmd.brake=1;cmd.lookX=1;
     swing.Update(two,cmd,narrow,.025f);assert(two.yaw==0&&swing.yaw>0);
     for(unsigned i=0;i<10;++i)swing.Update(two,cmd,narrow,.025f);
     assert(two.yaw>0&&swing.yaw<std::atan(narrow.x));

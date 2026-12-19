@@ -28,10 +28,10 @@ struct CouchController {
         c.use=(edge&XINPUT_GAMEPAD_B)!=0;
         c.capture=(edge&XINPUT_GAMEPAD_BACK)!=0;
         c.menu=(edge&XINPUT_GAMEPAD_START)!=0;
-        c.next=!state.riding&&(edge&XINPUT_GAMEPAD_A)!=0;
+        c.next=!state.vehicle&&(edge&XINPUT_GAMEPAD_A)!=0;
         c.aimX=float(bool(previous&XINPUT_GAMEPAD_DPAD_RIGHT))-float(bool(previous&XINPUT_GAMEPAD_DPAD_LEFT));
         c.aimY=float(bool(previous&XINPUT_GAMEPAD_DPAD_UP))-float(bool(previous&XINPUT_GAMEPAD_DPAD_DOWN));
-        if(state.riding){
+        if(state.vehicle){
             c.allBrake=(g.wButtons&XINPUT_GAMEPAD_A)!=0;
             c.checkGround=(edge&XINPUT_GAMEPAD_A)!=0;
             c.camera=(edge&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0;
@@ -116,59 +116,62 @@ struct CouchController {
         swing={};
         return true;
     }
-    void Step(unsigned id,BetaVehicleManager& cars,FrameInput& f,Coop::Command c,float dt,CoopClub& club,Coop::Lens lens,CouchHands& models){
+    void Step(unsigned id,BetaVehicleManager& cars,FrameInput& f,Coop::Command c,float dt,CoopClub& club,Coop::Lens lens,CouchHands& models,
+              std::optional<unsigned> occupied){
         auto& s=state;
         const bool climbing=UsingHands();
         if(climbing){c.use=false;c.next=false;c.materialStep=0;}
-        const auto seat=cars.LocalSeat(id);
         auto& earth=*ActivePlanetSoil;
         const auto hide=[&]{blade.valid=false;club.HideTool(id);};
         if(club.seat[id]>=0&&(c.use||!connected)){
             club.seat[id]=-1;s.pitch=0;c.use=false;
-        }else if(!s.riding&&c.use&&floorHeight>=CoopClub::upper-.01){
+        }else if(!s.vehicle&&c.use&&floorHeight>=CoopClub::upper-.01){
             club.Select(id,club.Local(walk.origin));
         }
         if(club.seat[id]>=0){
             hide();
-            cars.TickLocal(id,f,c,false);
             Place(f,club.monitors[club.seat[id]]+WorldPoint{0,0,.245});
             f.head.q=FromMatrix(XMMatrixRotationY(XM_PI)).q;
             return;
         }
         if(c.use){
             tree.ResetDesktopCamera();
-            if(s.riding){
+            if(s.vehicle){
                 eyeHeight=1.62;
-                walk.Locate(seat);
-                walk.Move(id?1.25:-1.25,0.);
-                s.riding=false;s.pitch=.27f;s.yaw=0;
-            }else if(floorHeight<.01&&(walk.origin-walk.surface.body.Surface(seat)).Length()<VehicleInteraction::ApproachMeters){
-                s.riding=true;s.pitch=s.yaw=0;
+                walk.Locate(cars.LocalSeat(*s.vehicle));
+                walk.Move(*s.vehicle?1.25:-1.25,0.);
+                s.vehicle.reset();s.pitch=.27f;s.yaw=0;
+            }else if(floorHeight<.01){
+                const auto distance=[&](unsigned slot){
+                    return (walk.origin-walk.surface.body.Surface(cars.LocalSeat(slot))).Length();
+                };
+                s.Board({distance(0),distance(1)},VehicleInteraction::ApproachMeters,occupied);
             }
             swing={};
         }
-        if(s.riding&&c.camera){
+        if(s.vehicle&&c.camera){
             tree.ResetDesktopCamera();
             s.thirdPerson=!s.thirdPerson;
             s.pitch=s.yaw=0;
         }
-        if(s.riding&&c.checkGround){
+        if(s.vehicle&&c.checkGround){
+            const auto seat=cars.LocalSeat(*s.vehicle);
             const auto ground=std::isfinite(seat.Length())?walk.surface.RadialContact(seat):std::nullopt;
             c.reset=!ground||!std::isfinite(seat.Length())||
                 EarthGeo::Dot(seat-*ground,walk.surface.body.Up(*ground))<.50;
             if(c.reset){s.pitch=s.yaw=0;tree.ResetDesktopCamera();}
         }
-        if(!s.riding&&c.next&&!c.use){s.Cycle(1);swing={};}
+        if(!s.vehicle&&c.next&&!c.use){s.Cycle(1);swing={};}
         if(!climbing)swing.Update(s,c,lens,dt);
         if(c.materialStep)s.material=unsigned((int(s.material)+4+c.materialStep)%4);
-        cars.TickLocal(id,f,c,s.riding);
-        if(s.riding){
+        if(s.vehicle){
+            cars.TickLocal(*s.vehicle,f,c,true);
             hide();
             f.controlContext=ControlContext::GroundVehicle;
             const auto body=Matrix(f.head);
             const auto look=XMMatrixRotationRollPitchYaw(s.DrivingPitch(),s.yaw,0)*body;
             if(s.thirdPerson){
-                const auto pivot=cars.LocalSeat(id)-Axis(body,{0,1,0})*.43;
+                const auto pivot=cars.LocalSeat(*s.vehicle)-Axis(body,{0,1,0})*.43;
                 auto eye=pivot-Axis(look,{0,0,1})*4.25;
                 const auto up=walk.surface.body.Up(eye);
                 auto ground=earth.Floor(eye);
@@ -245,9 +248,9 @@ struct CouchController {
             }
         }else hide();
     }
-    const wchar_t* Label(unsigned id)const{
+    const wchar_t* Label()const{
         if(!connected)return L"manette ?";
-        if(state.riding)return id?L"Big Red":L"FourTrax";
+        if(state.vehicle)return *state.vehicle?L"Big Red":L"FourTrax";
         if(UsingHands())return L"grimpe";
         if(state.tool==Coop::Tool::MatterGun){
             constexpr const wchar_t* guns[]={L"SCORIA boue",L"SCORIA neige",L"SCORIA eau",L"SCORIA mousse"};
@@ -265,12 +268,14 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
     unsigned count=split?2u:1u;
     CoopClub club(scene,world,campus,profileFolder);
     std::array<CouchController,2> players{};
+    players[0].state.vehicle=0u;
+    players[1].state.vehicle=1u;
     if(scene.forestPopulation){
         players[0].tree.Bind(scene,world);
         players[1].tree=players[0].tree;
     }
     for(auto& player:players)player.state.material=unsigned(couchMenu.material);
-    DiagnosticLine(split?"coop players=2 output=desktop earth=1 vehicles=fourtrax,bigred\r\n":"coop players=1 output=desktop earth=1 vehicles=fourtrax\r\n");
+    DiagnosticLine(split?"coop players=2 output=desktop earth=1 vehicles=fourtrax,bigred\r\n":"coop players=1 output=desktop earth=1 vehicles=fourtrax,bigred\r\n");
     PostMessageW(window,OutputWindowMessage,1,0);
     DesktopOutput screen;
     Graphics graphics;
@@ -372,6 +377,7 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
                 if(bool(code%2)!=split){
                     couchMenu.split=split=bool(code%2);
                     count=split?2u:1u;
+                    if(split)players[1].state.Rejoin(players[0].state);
                     seats.flipped=false;
                     seats.port[1]=-1;
                     // Keep the old DSV alive until the graphics queues drain.
@@ -401,18 +407,27 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
             f.targetDisplayTime=int64_t(clock*1.e9);f.targetDisplayQpc=now;
             f.time=f.solarTime=f.weatherTime=clock;
             f.insideSphere=0;
-            player.Step(i,vehicles,f,commands[i],float(dt),club,lens,frame.couchHands[i]);
+            // Read the other seat immediately before boarding so simultaneous
+            // presses cannot give two controllers the same vehicle.
+            const auto occupied=split?players[1u-i].state.vehicle:std::nullopt;
+            player.Step(i,vehicles,f,commands[i],float(dt),club,lens,frame.couchHands[i],occupied);
             f.farClipMeters=OasisWorldFarMeters;
             frame.eyes[i]=f.head.p;frame.worldEyes[i]=CouchController::Eye(f);
             sound.listeners[seats.Side(i)]={frame.worldEyes[i],CouchController::Axis(Matrix(f.head),{1,0,0}),
-                !player.state.riding&&Playfield::Interior(club.Local(player.walk.origin))};
+                !player.state.vehicle&&Playfield::Interior(club.Local(player.walk.origin))};
             const auto view=XMMatrixInverse(nullptr,Matrix(f.head));
             const auto vp=view*XMMatrixPerspectiveFovLH(2.f*std::atan(lens.y),aspect,f.SceneFarZ(),f.SceneNearZ());
             XMStoreFloat4x4(&frame.vp[i],vp);
             XMStoreFloat4x4(&frame.inverseVP[i],XMMatrixInverse(nullptr,vp));
             frame.fov[i]={-std::atan(lens.x),std::atan(lens.x),std::atan(lens.y),-std::atan(lens.y)};
             if(!i)frame.input=f;
-            if(grass[i])grass[i]->Tick(campus.Territory(),vehicles.LocalWheels(i),f.targetDisplayTime,
+        }
+        // A vehicle advances once per frame, even when its driver changes
+        // or only one view is active. Parked engines and the auger keep running.
+        for(unsigned slot=0;slot<grass.size();++slot){
+            const bool driven=players[0].state.vehicle==slot||(split&&players[1].state.vehicle==slot);
+            if(!driven)vehicles.TickLocal(slot,frame.input,{},false);
+            if(grass[slot])grass[slot]->Tick(campus.Territory(),vehicles.LocalWheels(slot),frame.input.targetDisplayTime,
                 [&](uint32_t id,auto contacts){return graphics.CrushContinentalGrass(id,contacts);});
         }
         auto bark=players[0].tree.ForestSpomTargets();
@@ -424,7 +439,7 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
         club.Tick(graphics,frame,commands,dt,clock);
         if(!split)frame.worldEyes[1]=frame.worldEyes[0];
         const auto left=seats.Side(0),right=seats.Side(1);
-        auto label=[&](unsigned i){return std::wstring(i?L"J2 ":L"J1 ")+players[i].Label(i);};
+        auto label=[&](unsigned i){return std::wstring(i?L"J2 ":L"J1 ")+players[i].Label();};
         const auto caption=L"OASIS   "+label(left)+(split?L"     |     "+label(right)+L"     [F] inverser":L"");
         if(title!=caption){title=caption;SetWindowTextW(window,title.c_str());}
         vehicles.UpdateAudio(focus,sound);

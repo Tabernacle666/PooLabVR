@@ -11,9 +11,10 @@ image synchronisée au rafraîchissement de l'écran (VSync, intervalle 1).
 B pour quitter. Le clavier accepte aussi les flèches, Entrée et Échap.
 Le choix précède le chargement de la planète.
 
-- Solo utilise toute la fenêtre et la manette qui confirme pour le FourTrax.
-- Split attribue les deux premiers ports XInput au FourTrax à gauche et au
-  Big Red à droite. F échange les vues. Une déconnexion freine le véhicule
+- En Solo, la manette qui confirme pilote J1. Les deux véhicules sont disponibles.
+- En Split, les deux premiers ports XInput pilotent J1 et J2. Au départ,
+  J1 conduit le FourTrax et J2 le Big Red. F échange les vues.
+  Une déconnexion freine le véhicule
   et réserve sa place au même port. Échap quitte le jeu.
 
 ## Au départ
@@ -41,7 +42,7 @@ postes distincts. Chaque machine démarre à la demande avec ses propres donnée
 | Stick droit | Regard libre | Regard libre |
 | RT | Avancer | Tirer avec SCORIA ou agripper de la main droite |
 | LT | Freiner, puis reculer | Piloter la pelle au stick droit ou agripper de la main gauche |
-| B | Descendre immédiatement | Remonter près de son véhicule |
+| B | Descendre immédiatement | Monter sur le véhicule libre le plus proche |
 | A | Maintenir pour freiner toutes les roues, même si RT ou LT est enfoncé | Main libre, pelle, MatterGun |
 | X | Phares et feu arrière | Libre |
 | Y | Treuil du FourTrax | Libre |
@@ -51,7 +52,13 @@ postes distincts. Chaque machine démarre à la demande avec ses propres donnée
 | Select / Affichage | Capture de la fenêtre | Idem |
 | Start / Menu | Reprendre, changer de mode ou recommencer | Idem |
 
-Chaque joueur démarre au guidon. R1 recentre la vue de ce joueur avec une
+Pour essayer le Big Red en Solo, descendre du FourTrax avec B, marcher
+vers le Big Red à droite et appuyer sur B à moins de 1,80 m de sa selle.
+En Split, les joueurs peuvent descendre et échanger leurs véhicules.
+Si J1 conduit le Big Red quand J2 rejoint la partie, J1 le garde.
+Un J2 qui était à pied le reste, sinon il retrouve un guidon libre.
+
+R1 recentre la vue de ce joueur avec une
 inclinaison vers le bas de 10° au guidon et de 17° en vue extérieure.
 Le stick droit fait tourner la caméra autour du véhicule en vue extérieure.
 La boîte reste automatique. A coupe les gaz et freine les deux essieux.
@@ -119,7 +126,7 @@ Après un changement de matière, relâcher RT avant de tirer à nouveau.
 
 Start suspend la partie. B reprend. Choisir Solo ou Split et confirmer avec A
 garde la même île et les traces dans le même processus. J1 conserve sa manette.
-Le Big Red de J2 reste sur place en Solo. X et Y changent la matière et le
+En Solo, le véhicule quitté par J2 reste disponible. X et Y changent la matière et le
 profil de test. Confirmer ces changements démarre une partie vierge après
 avertissement. Quitter le jeu efface le terrain de la session.
 
