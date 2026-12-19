@@ -212,7 +212,7 @@ class SoilPatch {
         // Three 10 cm cells over rigid support. Once exposed, the base
         // uses ordinary firm tyre friction without a second mobile layer.
         case FieldMaterial::PlanetSand:c.thicknessM=.30;c.history=BedHistory(Bed::Sand);break;
-        case FieldMaterial::PlanetSnow:c.thicknessM=c.looseM=c.overburdenM=.30;c.looseHistory.snowFraction=1.;break;
+        case FieldMaterial::PlanetSnow:c.thicknessM=c.looseM=c.overburdenM=.60;c.looseHistory.snowFraction=1.;break;
         case FieldMaterial::Gravel:c.thicknessM=.20;c.history=BedHistory(Bed::Gravel);break;
         case FieldMaterial::Dry:c.thicknessM=.15;c.history=BedHistory(Bed::Dry);break;
         case FieldMaterial::Water:c.thicknessM=.18;c.history=BedHistory(Bed::Forgiving);break;
@@ -404,6 +404,7 @@ public:
         dryPlanetField_=kind==FieldMaterial::PlanetSand||kind==FieldMaterial::PlanetSnow;
         settledSnow_=kind==FieldMaterial::PlanetSnow;
     }
+    bool WheelSettlement()const noexcept{return dryPlanetField_&&!settledSnow_;}
     bool SnowAtRest(const SoilColumn& c)const{return settledSnow_&&ActiveHistory(c).snowFraction>=.5;}
     bool MosaicField()const noexcept{return HasField();}
     FieldMaterial FieldTile(int64_t x,int64_t z)const noexcept{

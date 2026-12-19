@@ -78,6 +78,8 @@ class SoilMobility {
     std::uint64_t nextId_{1},nextWheel_{1};
     std::vector<MudParcel> parcels_;
     std::set<SoilCellKey> active_;
+    // Union of loaded footprints across substeps, in sparse 64-cell row spans.
+    std::map<SoilCellKey,uint64_t> footprint_;
     const void* impactContext_{};
     MudImpactQuery impactQuery_{};
     std::uint64_t impactCount_{},fractureCount_{};
@@ -195,6 +197,19 @@ public:
     void ReleaseTreads(){
         for(auto& p:parcels_)if(p.wheel){p.wheel=0;p.flightAge=0.;}
     }
+    void MarkContact(SoilCellKey k){
+        if(!patch_.WheelSettlement())return;
+        for(auto y=k.y-1;y<=k.y+1;++y){
+            const auto bit=unsigned(k.x&63);
+            auto& row=footprint_[{k.x>>6,y}];
+            row|=uint64_t(1)<<bit;
+            if(bit)row|=uint64_t(1)<<(bit-1);
+            else footprint_[{(k.x>>6)-1,y}]|=uint64_t(1)<<63;
+            if(bit<63)row|=uint64_t(1)<<(bit+1);
+            else footprint_[{(k.x>>6)+1,y}]|=1;
+        }
+    }
+    bool HasContact()const noexcept{return !footprint_.empty();}
     size_t ActiveCells()const{return active_.size();}
     size_t LastWork()const noexcept{return lastWork_;}
     size_t LastSnowWork()const noexcept{return lastSnowWork_;}
@@ -256,6 +271,7 @@ public:
     void Step(double dt,double settleDt) {
         lastWork_=lastSnowWork_=lastSnowTransfers_=0;
         if(dt<=0.)return;
+        auto footprint=std::exchange(footprint_,{});
         patch_.AdvanceTime(dt);
         if(settleDt<=0.&&parcels_.empty()&&!patch_.PendingMobility())return;
         ConsumeWakes();
@@ -434,11 +450,18 @@ public:
             if(value[0]=='1'&&value[1]=='0'&&!value[2])return .010;
             return value[0]>='1'&&value[0]<='9'&&!value[1]?(value[0]-'0')*.001:.010;
         }();
-        const double sleepRelief=patch_.LocalReception()?sleepMetres:0.;
+        const double passiveThreshold=patch_.LocalReception()?sleepMetres:0.;
         auto work=std::exchange(active_,{});
-        lastWork_=work.size();
+
         std::vector<SoilTransfer> transfers;
         for(const auto k:work){
+            double sleepRelief=passiveThreshold;
+            if(patch_.WheelSettlement()){
+                const auto row=footprint.find({k.x>>6,k.y});
+                if(row==footprint.end()||!(row->second&(uint64_t(1)<<(k.x&63))))continue;
+                sleepRelief=.0001; // 0.1 mm of excess above the physical yield head.
+            }
+            ++lastWork_;
             const auto source=patch_.Read(k);
             if(patch_.SnowAtRest(source))continue; // A neighbouring mud deposit can also wake this cell.
             // An attached root mat is not loose earth. Only the deposits

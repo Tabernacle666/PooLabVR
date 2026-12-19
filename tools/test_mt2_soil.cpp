@@ -87,7 +87,8 @@ int main(int argc,char** argv){
         if(site.lat<0.){
             assert(before.transfers>0&&after.transfers==0&&after.passive==0);
         }else{
-            assert(before.contactWork==after.contactWork&&before.distance==after.distance);
+            assert(after.contactWork>0&&after.contactWork<before.contactWork);
+            assert(std::isfinite(after.distance)&&after.distance>0.);
             assert(after.passive<before.passive);
         }
         std::cout<<(site.lat<0.?"Antarctica":"Sahara")<<" leaf versions "<<before.versions<<" -> "<<after.versions

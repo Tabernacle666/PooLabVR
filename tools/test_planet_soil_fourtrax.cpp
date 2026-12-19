@@ -32,7 +32,7 @@ int main(int argc,char** argv){
         const auto p=r->Local(*contact);
         const auto key=r->patch.Key(p);
         const auto virgin=r->patch.Read(key);
-        assert(virgin.cover==SoilCover::Bare&&std::abs(virgin.thicknessM-.30)<1.e-9);
+        assert(virgin.cover==SoilCover::Bare&&std::abs(virgin.thicknessM-(snow?.60:.30))<1.e-9);
         assert(!r->patch.SlipperyBase(key));
         assert(r->patch.SurfaceKind(key)==(snow?8u:5u));
         for(int z=-4;z<=4;++z)for(int x=-4;x<=4;++x){

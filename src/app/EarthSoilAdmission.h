@@ -249,7 +249,7 @@ public:
             // Wheel/tool edits and parcels always run immediately. Never replay
             // missed steps, or give a new contact time from before its arrival.
             passiveSand_=dt>0.&&timed_&&recipes_.front()==Matter::FieldMaterial::PlanetSand&&
-                mobility.ActiveCells()&&!patch.PendingMobility()&&mobility.Parcels().empty();
+                mobility.ActiveCells()&&!mobility.HasContact()&&!patch.PendingMobility()&&mobility.Parcels().empty();
             if(passiveSand_){
                 sandElapsed_+=dt;
                 const bool due=cadence_.Due(std::llround((patch.TimeS()+dt)*1.e9),!changing_);

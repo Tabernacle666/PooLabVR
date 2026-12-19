@@ -84,6 +84,7 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
             if(patch.SlipperyBase(key))result.slipperyFirmLoadN+=pressure*area;
             continue;
         }
+        if(mobility&&pressure>0.)mobility->MarkContact(key);
         auto previous=wheel.contacts.find(key);
         auto& state=current[key];
         if(previous!=wheel.contacts.end())state=previous->second;
