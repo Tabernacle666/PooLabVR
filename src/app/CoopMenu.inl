@@ -8,6 +8,15 @@ struct CouchMenu {
     // A confirmed reset restarts the executable after clean shutdown, so
     // terrain, airborne parcels, GPU residency and player state all reset.
     int Choice()const{return 1000+int(split)+2*material+8*profile+40*(port+1);}
+    static void Show(HWND window){
+        // The launcher's first ShowWindow may inherit a hidden/minimized
+        // startup state. Display the loading surface before starting DX12.
+        ShowWindow(window,SW_SHOWNORMAL);
+        SetWindowPos(window,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW);
+        SetForegroundWindow(window);
+        InvalidateRect(window,nullptr,FALSE);
+        UpdateWindow(window);
+    }
     bool Restore(HWND window){
         wchar_t value[12]{};
         if(!GetEnvironmentVariableW(L"OASIS_NEW_MATCH",value,12)&&
@@ -15,7 +24,7 @@ struct CouchMenu {
         const int code=_wtoi(value)-1000;
         if(code<0||code>=200)return false;
         split=bool(code%2);material=(code/2)%4;profile=(code/8)%5;port=code/40-1;
-        phase=2;ShowWindow(window,SW_SHOW);UpdateWindow(window);return true;
+        phase=2;Show(window);return true;
     }
     std::atomic<int> phase{}; // 0 DXGI, 1 menu, 2 loading
     void Paint(HWND window)const{
@@ -66,7 +75,7 @@ struct CouchMenu {
         SelectObject(back,old);DeleteObject(bmp);DeleteDC(back);EndPaint(window,&ps);
     }
     bool Choose(HWND window,std::atomic<bool>* stop=nullptr){
-        phase=1;ShowWindow(window,SW_SHOW);SetForegroundWindow(window);UpdateWindow(window);
+        phase=1;Show(window);
         std::array<WORD,XUSER_MAX_COUNT> prior{};
         bool armed=false;
         for(;;){

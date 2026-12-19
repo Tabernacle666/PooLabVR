@@ -151,7 +151,8 @@ void DiagnosticLine(const char* text) noexcept {
     if(diagnosticLogPath.empty()){
         // Preserve startup provenance and the existing DRED crash dump
         // alongside BASALT, without a per-frame log in freeplay.
-        if(std::strncmp(text,"coop ",5u)!=0&&std::strncmp(text,"capture_live=",13u)!=0&&
+        if(std::strncmp(text,"erreur=",7u)!=0&&std::strncmp(text,"coop ",5u)!=0&&
+           std::strncmp(text,"capture_live=",13u)!=0&&
            std::strncmp(text,"basalt_",7u)!=0&&std::strncmp(text,"dred_",5u)!=0&&
            std::strncmp(text,"terrain_start ",14u)!=0&&std::strncmp(text,"continental_forest ",19u)!=0)return;
         wchar_t path[32768]{};
@@ -2470,6 +2471,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }
     std::optional<BetaVehicleManager> vehicles;
     if(betaMode&&!mg2Review&&!planetBenchmark){
+        if(coop)DiagnosticLine("coop startup=vehicles\r\n");
         vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight,false,coop);
         if(!FirstPlanetReception&&!building->MudExperiment())InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
         if(persistVehicles){
@@ -4550,6 +4552,11 @@ HWND CreateOutputWindow(HINSTANCE instance){
     windowClass.hCursor=LoadCursorW(nullptr,IDC_ARROW);windowClass.lpszClassName=L"OASIS.Output";
     if(!RegisterClassW(&windowClass))Fail("Desktop window class");
     if(GetEnvironmentVariableW(L"OASIS_COOP",nullptr,0)){
+        DiagnosticLine("coop startup=window\r\n");
+        if(!failureSink)failureSink=[](const char* error) noexcept {
+            DiagnosticFailure(error);
+            MessageBoxA(nullptr,error,"OASIS",MB_OK|MB_ICONERROR|MB_SETFOREGROUND);
+        };
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         const int w=GetSystemMetrics(SM_CXSCREEN),h=GetSystemMetrics(SM_CYSCREEN);
         const int width=std::min({1920,w,h*16/9}),height=width*9/16;
@@ -4557,6 +4564,10 @@ HWND CreateOutputWindow(HINSTANCE instance){
             (w-width)/2,(h-height)/2,width,height,nullptr,nullptr,instance,nullptr);
         if(!main)Fail("1080p output window");
         if(!couchMenu.Restore(main)&&!couchMenu.Choose(main)){DestroyWindow(main);return nullptr;}
+        char line[160];
+        std::snprintf(line,sizeof(line),"coop window=%lu visible=%d foreground=%d players=%u\r\n",
+            GetCurrentProcessId(),int(IsWindowVisible(main)!=FALSE),int(GetForegroundWindow()==main),couchMenu.split?2u:1u);
+        DiagnosticLine(line);
         return main;
     }
     RECT area{0,0,1280,720};if(!AdjustWindowRect(&area,WS_OVERLAPPEDWINDOW,FALSE))Fail("Desktop window size");

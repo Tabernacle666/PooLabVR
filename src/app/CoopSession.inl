@@ -280,9 +280,11 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
     bool split=couchMenu.split;
     unsigned count=split?2u:1u;
     // Place the shared machines on the yard surface before the first proximity test.
+    DiagnosticLine("coop startup=yard\r\n");
     FrameInput initialYardFrame{};
     vehicles.TickLocal(Coop::SpxSlot,initialYardFrame,{},false);
     vehicles.TickLocal(Coop::MunicipalSlot,initialYardFrame,{},false);
+    DiagnosticLine("coop startup=club\r\n");
     CoopClub club(scene,world,campus,profileFolder);
     std::array<CouchController,2> players{};
     players[0].state.vehicle=0u;
@@ -296,6 +298,7 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
     PostMessageW(window,OutputWindowMessage,1,0);
     DesktopOutput screen;
     Graphics graphics;
+    DiagnosticLine("coop startup=dx12\r\n");
     graphics.InitializeDesktop();
     graphics.SetGpuTimestampTiming(true);
     graphics.EnableSphereBaselineTiming(false);
@@ -334,6 +337,7 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
     const auto projection=[&]{
         return .5*height/(Coop::Lens(float(width)/height).y*atmosphere.mg2PixelError);
     };
+    DiagnosticLine("coop startup=terrain\r\n");
     soil.Prime(graphics,world,{spawn.x,spawn.y,spawn.z},projection());
     LiveCapture capture(AssetPath(L"input.ini"),L"");
     std::array<ULONGLONG,XUSER_MAX_COUNT> probeAt{};
@@ -491,6 +495,7 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
         if(++submitted<=32)graphics.WaitBootstrapFrame();
         if(submitted==1)couchMenu.phase=0;
         screen.Present(true);
+        if(submitted==1)DiagnosticLine("coop first_frame=presented\r\n");
         frameSeen.store(true,std::memory_order_release);
         if(submitted==32)DiagnosticLine("coop bootstrap=complete\r\n");
         if(submitted>32){

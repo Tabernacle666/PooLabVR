@@ -223,8 +223,17 @@ try {
         }
         Remove-Item Env:OASIS_NEW_MATCH -ErrorAction SilentlyContinue
         do {
-            $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive') -Wait -PassThru
+            $flat = $env:OASIS_COOP -eq '1'
+            $options = @{}
+            if ($flat) {
+                $options.WindowStyle = 'Normal'
+                Write-Host "[OASIS FLAT] revision=$checkoutRevision choice=$env:OASIS_FLAT_CHOICE restart=$env:OASIS_NEW_MATCH exe=$exe"
+            }
+            $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive') -Wait -PassThru @options
             $code = $process.ExitCode
+            if ($flat) {
+                Write-Host ('[OASIS FLAT] pid={0} exit={1} (0x{1:X8})' -f $process.Id, $code)
+            }
             if ($env:OASIS_COOP -ne '1' -or $code -lt 1000 -or $code -ge 1200) { exit $code }
             $env:OASIS_NEW_MATCH = [string]$code
         } while ($true)
