@@ -1,8 +1,0 @@
-# SPECTATOR-01 — écran témoin
-HOME (appui unique) : OFF → SPECTATOR → WITH TOOL → OFF. Le bouton X ferme uniquement le témoin en VR libre. Aucun changement au casque, aux entrées VR ou aux scènes. Pas de HOME dans les benches et cadrages automatisés.
-
-- Vue gauche : rectangle OpenXR réellement soumis, après composition et gants/outils, copie GPU du sous-resource 0, réduction à 640 pixels de largeur. Cadence plafonnée à 20 Hz; saut si la clôture précédente n'est pas terminée.
-- WITH TOOL : même shader Hologram et mêmes constantes OrbitDisplay que le poignet, dalle frontale 193,12 × 98,60 mm (5,68 × 2,90 unités * 34 mm). DPI Windows estimatif. Pour étalonnage physique exact, variable facultative OASIS_SPECTATOR_PPI = densité réelle du moniteur en pixels/pouce (50–300). Ne pas confondre DPI logique et PPI physique.
-- Fenêtre sans capture de focus, présentation DXGI sans VSync ni attente volontaire; les deux modes utilisent le même canvas, DXGI_SCALING_NONE conserve les pixels. Aucun readback CPU, aucun second rendu de scène. Ressources créées à la première activation, conservées jusqu'à la sortie VR. OFF n'enregistre aucune commande témoin.
-- La dalle reste disponible même si le suivi de la main gauche est perdu. La vue principale ne montre que les mains effectivement rendues dans le casque.
-- Validation Windows/Quest : run.bat beta ; HOME 3 fois; vérifier mains et BASALT, menu/graphes/pointeur, fermeture X, réouverture, tunnel organique; vérifier maintien de 72 Hz et frametime OFF / ON / WITH TOOL à scène identique. Vérifier affichage sans mise à l'échelle non désirée, HDR/SDR et stabilité DX12. Aucun benchmark réel exécuté dans le connecteur GitHub.

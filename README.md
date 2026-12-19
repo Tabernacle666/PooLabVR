@@ -1,0 +1,31 @@
+# OASIS • Montréal 1994
+
+Dans OASIS-INTEGRATION, ouvrir `run.bat` avec Git et Python 3.10+ (Tk)
+sous Windows 10 ou 11. `pull_compile_run.bat` actualise aussi le lanceur
+en avance rapide. Aucun moteur ne se compile dans ce dossier.
+
+## Flat — gamepad requis
+
+Solo et Split installent ou actualisent team/multiplayer au besoin, compilent
+si nécessaire puis appellent son run.bat. Le choix est transmis à l'exécutable
+sans deuxième menu. X choisit la matière, Y le profil. Utiliser Start en jeu
+puis A pour changer le nombre de joueurs sur la même île. B reprend.
+Confirmer un changement de matière ou de profil démarre une partie vierge.
+Échap en jeu quitte la partie. Le terrain disparaît à la fermeture.
+
+## VR solo
+
+Les équipes team/* sauf multiplayer sont classées par nombre de commits
+distants manquants, du plus grand au plus petit. F5 actualise le classement.
+Une branche sans copie propose Installer. Le lanceur retrouve les chemins par
+git worktree list puis cherche les clones frères OASIS-*. À défaut, il
+crée OASIS-NOM à côté du lanceur. Installer peut télécharger les assets.
+
+Pull avance seulement la branche sélectionnée jusqu'à la révision affichée.
+Compiler appelle son build.bat puis vérifie OASIS.exe et inscrit son identité.
+Jouer appelle son run.bat. Les tâches d'équipes différentes peuvent se
+chevaucher. Une partie à la fois dans le lanceur. Les journaux des scripts
+sont dans .oasis-local. Un clic sur Bloqué indique la raison.
+
+Croix ou stick pour se déplacer, A pour choisir, B pour quitter le lanceur.
+Souris, flèches et Entrée fonctionnent aussi.

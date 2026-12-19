@@ -1,7 +1,0 @@
-# RUNTIME-MESH-01 — BETA empty mug projectile
-
-The BETA right-hand projectile gun submits a new hollow ceramic mug mesh on its first shot and creates native WorldRegistry rigid bodies from it after a direct-queue fence. The 0.32 kg mug receives a 5.92 N·s impulse (18.5 m/s), with gravity and simple ground/structure collision. No fixed travel distance, no legacy projectile impacts. Approximate 10 m at typical seated/standing optic height and horizontal aim, not a guarantee.
-
-Native page reservation: 16 append-only pages of 4096 triangle-soup triangles each; unused pages have no live render routes. Copy six local buffer regions, build only the new BLAS at a stable preallocated address, publish after GPU completion. No ReplaceScene, no CPU WaitIdle. The submission uses GPU queue dependencies around the shared buffers. Runtime mesh deletion/recycling and variable-size growth are not implemented; BETA reset releases everything. API accepts arbitrary triangle-soup meshes; multiple material routes can be published via WorldRegistry. The mug is the first consumer, not a cutting implementation.
-
-Body gravity/ground contact is an approximation, not PhysX; collision uses a sphere proxy and existing building trace. Sleeping bodies stop writing poses. Runtime mesh generation is not exercised by the legacy sessions. Windows build, DX12 synchronization validation and VR visual/frametime tests are pending.

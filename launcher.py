@@ -1,0 +1,309 @@
+"""OASIS • Montréal 1994"""
+import ctypes as ct
+from concurrent.futures import ThreadPoolExecutor
+import queue
+import tkinter as tk
+from tkinter import messagebox
+import workshops as ws
+
+INK, PANEL, PAPER, MINT, GOLD = '#0d1e21', '#203f40', '#f3f0d7', '#92cdb4', '#fbbc3d'
+NAMES = {'capacites': 'Capacité', 'vegetation': 'Végétation', 'vehicules': 'Véhicules',
+         'ergo': 'Ergonomie', 'urbanisme-reception': 'Urbanisme réception',
+         'urbanisme-ilot': 'Urbanisme îlot'}
+
+
+def team(branch):
+    return NAMES.get(branch[5:], branch[5:].replace('-', ' ').title())
+
+
+class Pads:
+    def __init__(self):
+        self.read = ct.WinDLL('xinput1_4').XInputGetState
+        self.previous = [None] * 4
+
+    def poll(self):
+        for port in range(4):
+            data = (ct.c_ushort * 8)()
+            if self.read(port, ct.byref(data)):
+                self.previous[port] = None
+                continue
+            keys = data[2]
+            x, y = (ct.c_short(data[i]).value for i in (4, 5))
+            keys |= (4 if x < -17000 else 8 if x > 17000 else 0)
+            keys |= (2 if y < -17000 else 1 if y > 17000 else 0)
+            prior, self.previous[port] = self.previous[port], keys
+            yield port, keys & ~(keys if prior is None else prior)
+
+
+class Launcher:
+    def __init__(self, root):
+        self.root = root
+        root.title('OASIS   /   Montréal 1994')
+        root.configure(bg=INK)
+        root.geometry(f'{min(1150,root.winfo_screenwidth()-60)}x{min(870,root.winfo_screenheight()-90)}')
+        root.minsize(760, 520)
+        self.pool = ThreadPoolExecutor(max_workers=12)
+        self.events = queue.SimpleQueue()
+        self.states, self.busy, self.buttons = {}, {}, {}
+        self.active = None
+        self.scanning = False
+        self.pads = Pads()
+        self.material = self.profile = 0
+        self.cursor = 'solo'
+        self.page = 0
+        self.visible = []
+        tk.Frame(root, height=6, bg=GOLD).pack(fill='x')
+        self.body = tk.Frame(root, bg=INK)
+        self.body.pack(fill='both', expand=True, padx=24, pady=10)
+        top = tk.Frame(self.body, bg=INK)
+        top.pack(fill='x')
+        tk.Label(top, text='OASIS', bg=INK, fg=PAPER, font=('Segoe UI Black', 24)).pack(side='left')
+        tk.Label(top, text='   MONTRÉAL   /   1994', bg=INK, fg=MINT,
+                 font=('Segoe UI', 10, 'bold')).pack(side='left')
+        self.button(top, 'quit', 'Quitter').pack(side='right', padx=4)
+        self.button(top, 'refresh', 'Actualiser').pack(side='right', padx=4)
+        self.flat = self.label('FLAT   —   GAMEPAD REQUIS')
+        row = tk.Frame(self.body, bg=INK)
+        row.pack(fill='x')
+        for key in ('solo', 'split'):
+            self.button(row, key, key.upper(), 15).pack(side='left', expand=True, fill='both', padx=4)
+        self.settings = self.label('', 10)
+        self.label('VR SOLO', 12)
+        self.grid = tk.Frame(self.body, bg=INK)
+        self.grid.pack(fill='both', expand=True)
+        for i in range(3):
+            self.grid.columnconfigure(i, weight=1, uniform='col')
+        self.rows = 5 if root.winfo_screenheight() >= 850 else 3
+        for i in range(self.rows):
+            self.grid.rowconfigure(i, weight=1, uniform='row')
+        bottom = tk.Frame(self.body, bg=INK)
+        bottom.pack(fill='x', pady=4)
+        self.button(bottom, 'next', 'Page suivante  ›').pack(side='right')
+        self.button(bottom, 'prev', '‹').pack(side='right', padx=4)
+        self.status = tk.Label(bottom, bg=INK, fg=PAPER, anchor='w', justify='left',
+                               wraplength=530, font=('Segoe UI', 10))
+        self.status.pack(fill='x', expand=True)
+        root.protocol('WM_DELETE_WINDOW', self.close)
+        root.bind('<Escape>', lambda _: self.close())
+        root.bind('<F5>', lambda _: self.refresh())
+        root.bind('<Return>', lambda _: self.invoke(self.cursor))
+        for name, delta in [('Left', -1), ('Right', 1), ('Up', -3), ('Down', 3)]:
+            root.bind('<'+name+'>', lambda _, d=delta: self.move(d))
+        self.refresh()
+        self.tick()
+        root.after(120000, self.periodic)
+
+    def label(self, text, size=12):
+        widget = tk.Label(self.body, text=text, bg=INK, fg=MINT, anchor='w',
+                          font=('Segoe UI', size, 'bold'))
+        widget.pack(fill='x', pady=5)
+        return widget
+
+    def button(self, parent, key, text, size=10):
+        b = tk.Button(parent, text=text, relief='flat', borderwidth=0, padx=12, pady=5,
+                      cursor='hand2', font=('Segoe UI', size, 'bold'), bg=PANEL, fg=PAPER,
+                      activebackground=MINT, activeforeground=INK, disabledforeground='#8da5a3',
+                      command=lambda: self.invoke(key))
+        self.buttons[key] = b
+        return b
+
+    def draw(self):
+        flat = self.states.get(ws.FLAT)
+        info = self.busy.get(ws.FLAT) or (flat.action if flat else '…')
+        self.flat.config(text='FLAT   —   GAMEPAD REQUIS     /     Multiplayer   ·   ' + info)
+        mats = ('Boue', 'Neige', 'Eau', 'Mousse')
+        profiles = ('Complet', 'Sans immeuble', 'Sans arbres', 'Sans végétation', 'Terrain et véhicules')
+        self.settings.config(text=f'X   {mats[self.material]}       Y   {profiles[self.profile]}       •       Start en jeu pour changer de mode')
+        vr = sorted(((k, v) for k, v in self.states.items() if k != ws.FLAT), key=ws.order)
+        n = self.rows*3
+        self.last = max(0, (len(vr)-1)//n)
+        self.page = min(self.page, self.last)
+        for key, button in self.buttons.items():
+            if key.startswith('team/'):
+                button.grid_forget()
+        self.visible = ['solo', 'split']
+        for i, (key, state) in enumerate(vr[self.page*n:(self.page+1)*n]):
+            if key not in self.buttons:
+                self.button(self.grid, key, '')
+            action = self.busy.get(key, state.action)
+            count = state.behind
+            commits = '' if count is None else f'{count} commit{"s" if count != 1 else ""}   ·   '
+            b = self.buttons[key]
+            b.config(text=f'Équipe {team(key)}\n{commits}{action}')
+            b.grid(row=i//3, column=i%3, sticky='nsew', padx=4, pady=3)
+            self.visible.append(key)
+        self.buttons['next'].config(text=f'{self.page+1} / {self.last+1}   ›')
+        if self.last:
+            self.visible.extend(['prev', 'next'])
+        self.visible.extend(['refresh', 'quit'])
+        if self.cursor not in self.visible:
+            self.cursor = 'solo'
+        for key in self.visible + ['prev', 'next']:
+            selected = self.cursor == key
+            disabled = key in self.busy
+            if key in ('solo', 'split'):
+                disabled = not flat or self.active or self.scanning or ws.FLAT in self.busy
+            elif key in self.states:
+                disabled |= self.scanning or bool(self.active and self.states[key].action == 'Jouer')
+            elif key in ('prev', 'next'):
+                disabled = not self.last
+            elif key == 'refresh':
+                disabled = self.scanning or bool(self.busy)
+            self.buttons[key].config(bg=GOLD if selected else PANEL, fg=INK if selected else PAPER,
+                                     state='disabled' if disabled else 'normal')
+
+    def submit(self, job, done):
+        future = self.pool.submit(job)
+        future.add_done_callback(lambda f: self.events.put((done, f)))
+
+    def periodic(self):
+        if not self.busy and not self.scanning:
+            self.refresh()
+        self.root.after(120000, self.periodic)
+
+    def refresh(self):
+        if self.scanning or self.busy:
+            return
+        self.scanning = True
+        self.status.config(text='Vérification des branches…')
+        self.draw()
+        def discovered(f):
+            if f.exception() or not f.result():
+                self.scanning = False
+                self.status.config(text=str(f.exception() or 'Aucune équipe trouvée')[-180:])
+                self.draw()
+                return
+            self.pending = len(f.result())
+            self.fresh = {}
+            for key, (path, rev) in f.result().items():
+                def collect(result, k=key, p=path, r=rev):
+                    self.fresh[k] = (ws.State(p, r, None, 'Bloqué', str(result.exception()))
+                                     if result.exception() else result.result())
+                    self.pending -= 1
+                    if not self.pending:
+                        self.states = self.fresh
+                        self.scanning = False
+                        self.status.config(text='Croix ou stick   ·   A choisir   ·   B quitter   ·   F5 actualiser')
+                        self.draw()
+                self.submit(lambda k=key,p=path,r=rev: ws.inspect(k,p,r), collect)
+        self.submit(ws.catalog, discovered)
+
+    def invoke(self, key, port=None):
+        if self.buttons[key]['state'] == 'disabled':
+            return
+        self.cursor = key
+        if key == 'quit':
+            return self.close()
+        if key == 'refresh':
+            return self.refresh()
+        if key in ('prev', 'next'):
+            self.page = (self.page + (1 if key == 'next' else -1)) % (self.last+1)
+            self.draw()
+            return
+        choice = None
+        if key in ('solo', 'split'):
+            pads = [p for p, _ in self.pads.poll()]
+            if not pads:
+                self.status.config(text='Branche une manette XInput pour jouer en Flat.')
+                return
+            choice = 1000 + (key == 'split') + 2*self.material + 8*self.profile + 40*((port if port in pads else pads[0])+1)
+            key = ws.FLAT
+        state = self.states[key]
+        if state.error:
+            self.status.config(text=state.error[-180:])
+            return
+        play = choice is not None or state.action == 'Jouer'
+        if play:
+            if self.active:
+                return
+            self.active = key
+        def work():
+            current = state
+            while True:
+                action = current.action
+                self.events.put((lambda a: self.progress(key, a), action))
+                if action in ('Installer', 'Pull'):
+                    ws.advance(key, current)
+                elif action in ('Compiler', 'Jouer'):
+                    ws.execute(key, current, action == 'Jouer', choice)
+                else:
+                    raise RuntimeError(current.error)
+                updated = ws.inspect(key, state.path, state.target)
+                if choice is None or action == 'Jouer':
+                    return updated
+                if updated.action == action:
+                    raise RuntimeError('Étape non validée · ' + action)
+                current = updated
+        def done(f):
+            self.busy.pop(key)
+            if play:
+                self.active = None
+            if f.exception():
+                self.status.config(text=f'{team(key)} · {str(f.exception())[-165:]}')
+            else:
+                self.states[key] = f.result()
+                self.status.config(text=f'{team(key)} · {state.path}')
+            self.draw()
+        self.progress(key, state.action)
+        self.submit(work, done)
+
+    def progress(self, key, action):
+        self.busy[key] = {'Installer':'Installation…', 'Pull':'Pull…', 'Compiler':'Compilation…',
+                          'Jouer':'En jeu'}.get(action, action)
+        self.draw()
+
+    def move(self, d):
+        i = self.visible.index(self.cursor)
+        if abs(d) == 3:
+            if i < 2 and d > 0:
+                d = 2
+            elif 2 <= i <= 4 and d < 0:
+                d = min(1,i-2)-i
+        self.cursor = self.visible[max(0, min(i+d, len(self.visible)-1))]
+        self.draw()
+
+    def tick(self):
+        while not self.events.empty():
+            fn, arg = self.events.get()
+            fn(arg)
+        for port, edges in self.pads.poll():
+            if not edges or not self.root.focus_displayof():
+                continue
+            if edges & 0x2000:
+                self.close()
+                if not self.busy:
+                    return
+                continue
+            if edges & 0x1000:
+                quitting = self.cursor == "quit" and not self.busy
+                self.invoke(self.cursor, port)
+                if quitting:
+                    return
+            elif edges & 0xc000:
+                self.material = (self.material + bool(edges & 0x4000)) % 4
+                self.profile = (self.profile + bool(edges & 0x8000)) % 5
+                self.draw()
+            else:
+                for mask, d in [(1,-3),(2,3),(4,-1),(8,1)]:
+                    if edges & mask:
+                        self.move(d)
+                        break
+        self.root.after(48, self.tick)
+
+    def close(self):
+        if self.busy:
+            self.status.config(text='Ferme la partie ou attends la fin des tâches avant de quitter.')
+            return
+        self.root.destroy()
+
+
+if __name__ == '__main__':
+    mutex = ct.windll.kernel32.CreateMutexW
+    mutex.restype = ct.c_void_p
+    handle = mutex(None, False, 'Local\\OASIS.Integration.Launcher')
+    if not handle or ct.windll.kernel32.GetLastError() == 183:
+        messagebox.showinfo('OASIS', 'Lanceur déjà actif ou inaccessible.')
+    else:
+        app = tk.Tk()
+        Launcher(app)
+        app.mainloop()

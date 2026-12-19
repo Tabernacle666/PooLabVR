@@ -1,9 +1,0 @@
-# LIGHTBEAM-02 — SEEK mobile, stationnaire et ROAD
-
-Deux modes optiques distincts : SEEK est un faisceau étroit et intense conservant focus et largeur indépendants, y compris pendant le vol. Quand le pilote reprend les axes manuels, le faisceau revient devant le vaisseau, sans commuter ROAD. Le stick peut de nouveau viser un point mondial. Avec les deux freins >=65%, axes neutres, stick au neutre depuis 250 ms et vitesse <=.25 m/s, allocation existante des huit propulseurs pour recentrer le vaisseau sur ce point. Le relâchement des freins après une observation ou la reprise de vol réinitialise la visée, non le mode. Aucun ajout de propulseur, aucune modification directe de pose.
-
-Frein horizontal historique conservé. Frein vertical Y monde, 35% des gains et du plafond horizontaux (1.05/s et 2.8 m/s² max), inhibé par une commande verticale volontaire. Les freins existants réduisent la dérive jusqu'au seuil de recentrage, sans verrouillage absolu d'altitude.
-
-Quitter la page SEEK retourne en ROAD, rectangle commun 16:9 incliné vers le bas comme les phares d'origine. Largeur horizontale complète 40° par défaut, 1–150°, réglage persistant CRT OPTICS troisième ligne, haut/bas sélection, gauche/droite ±10%, clic reset. Bord progressif sur les 30% externes ; portée 120 unités scène (ancien 36), puissance nominale 2× les spots SEEK, réduction du gain près du vaisseau pour une lumière moins agressive. Paramètres initiaux à valider. Même masque sur les surfaces et brouillard, deux sources existantes, aucune texture/pass supplémentaire. SEEK conserve la puissance et la portée historiques.
-
-Validation Windows/VR non effectuée. Vérifier beta night : conduite manuelle SEEK, stick, deux freins, immobilisation verticale, retour au centre, sortie SEEK vers ROAD, forme et portée du rectangle et persistance. Les effets réels de la portée, la luminosité et le frametime restent à mesurer.
