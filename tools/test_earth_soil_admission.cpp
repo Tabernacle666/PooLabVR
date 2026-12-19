@@ -23,7 +23,8 @@ int main(int argc,char** argv){
         assert(std::abs((q-g).Length()-.1)<.001);
         assert(r->patch.Edits().empty());
         assert(r->patch.Read(r->patch.Key(p)).thicknessM>0.);
-        assert(!admission.Admit(g+planet.body.Up(g)*1000.));
+        assert(admission.Admit(g+planet.body.Up(g)*5000.)==r);
+        assert(!admission.Admit(g+planet.body.Up(g)*5001.));
         assert(admission.ResidentRegions()==0);
     }
     // Cross the globe via the viewer path alone, before any tyre or tool.
@@ -35,8 +36,10 @@ int main(int argc,char** argv){
         if(seen.at(geo.biome))continue;
         const auto g=point(lat+.23,lon+.37);
         const auto up=planet.body.Up(g);
-        admission.Update(g+up*1000.);
+        admission.Update(g+up*5001.);
         assert(!admission.Active()&&admission.ResidentRegions()==0);
+        admission.Update(g+up*5000.);
+        assert(bool(admission.Active())==!geo.Water());
         admission.Update(g+up*1.6);
         if(geo.Water()){
             assert(!admission.Active()&&!admission.Floor(g));
@@ -63,7 +66,7 @@ int main(int argc,char** argv){
     r->patch.Deposit(margin,snow);
     assert(r->patch.Edits().size()==before);
     const auto mass=r->patch.EditedVolumeDelta();assert(mass>0.);
-    assert(!admission.Admit(desert+planet.body.Up(desert)*1000.));
+    assert(!admission.Admit(desert+planet.body.Up(desert)*5001.));
     assert(admission.ResidentRegions()==1);
     assert(admission.Admit(desert)==r&&r->patch.EditedVolumeDelta()==mass);
     assert(!admission.Admit(point(0.,-140.)));

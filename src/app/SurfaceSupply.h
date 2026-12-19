@@ -84,9 +84,9 @@ class SurfaceSupply {
     std::map<std::pair<GpuTileKey,LeafId>,DetailGroup> detail_;
     uint64_t revision_{};
     std::optional<WorldPoint> pressureCenter_;
-    void UpdateTechnical(WorldPoint viewer,double time,bool residencyChanged){
+    void UpdateTechnical(WorldPoint viewer,double time,bool residencyChanged,const EarthApproach& view,WorldPoint motion){
         if(!technical_)return;
-        technical_->Update(viewer);
+        technical_->Update(viewer,view,motion);
         technical_->Tick(soilTime_>0.?std::clamp(time-soilTime_,0.,.1):0.);
         soilTime_=time;
         auto changes=technical_->SnapshotChanges();
@@ -195,10 +195,11 @@ class SurfaceSupply {
         if(reportSoilFrames_&&technical_){
             const auto traces=technical_->TakeTraceStats();
             char line[512];std::snprintf(line,sizeof(line),
-                "planet_soil cpu_avg_ms=%.3f cpu_peak_ms=%.3f regions=%zu visible_leaves=%zu preparing_pages=%zu "
+                "planet_soil cpu_avg_ms=%.3f cpu_peak_ms=%.3f regions=%zu ahead=%zu preloads_total=%zu reused_total=%zu visible_leaves=%zu preparing_pages=%zu "
                 "mt2=%u changed_region_frames=%zu sampled_region_frames=%zu leaf_versions=%zu passive_cells=%zu snow_transfers=%zu\r\n",
                 reportSoilMs_/double(reportSoilFrames_),reportSoilPeakMs_,
-                technical_->ResidentRegions(),visibleLeaves_,preparingKeys_.size(),
+                technical_->ResidentRegions(),technical_->PreparedRegions(),technical_->Prepares(),technical_->Reuses(),
+                visibleLeaves_,preparingKeys_.size(),
                 unsigned(technical_->TraceTiming()),traces.changedFrames,traces.sampledFrames,
                 traces.publishedLeaves,traces.passiveCells,traces.snowTransfers);
             DiagnosticLine(line);
@@ -681,7 +682,7 @@ public:
             PublishReady(graphics,world);
         }
     }
-    void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection,double displaySeconds){
+    void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection,double displaySeconds,const EarthApproach& view){
         using namespace std::chrono;
         AdvanceTimer timer{*this,Clock::now()};
         const auto dt=time-previousTime_;
@@ -697,7 +698,7 @@ public:
         const bool residencyChanged=desired!=demand_;
         demand_=std::move(desired);
         const auto soilStart=Clock::now();
-        UpdateTechnical(viewer,time,residencyChanged);
+        UpdateTechnical(viewer,time,residencyChanged,view,dt>0.?displacement:WorldPoint{});
         const auto now=Clock::now();
         if(technical_){
             const double ms=duration<double,std::milli>(now-soilStart).count();

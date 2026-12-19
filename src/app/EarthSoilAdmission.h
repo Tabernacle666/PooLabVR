@@ -1,5 +1,6 @@
 #pragma once
 #include "EarthMatter.h"
+#include "EarthApproach.h"
 #include "TraceCadence.h"
 #include <bit>
 #include "SoilMobility.h"
@@ -14,6 +15,7 @@ namespace OASIS {
 // for the CAPACITES 10 cm cells. Nothing is allocated for a virgin continent.
 class EarthSoilAdmission {
 public:
+    static constexpr double PreparationHeight=5000.;
     static constexpr double ChartStep=32.;
     static constexpr double Cell=.1;
     static constexpr double Side=64.;
@@ -343,6 +345,41 @@ private:
     bool enableTiming_{};
     TraceStats stats_{};
     std::optional<WorldPoint> lastProbe_;
+    double clearance_{};
+    std::array<std::optional<Key>,EarthApproach::Count> ahead_{};
+    struct Sample {WorldPoint eye,ray;};
+    std::array<std::optional<Sample>,EarthApproach::Count> samples_{};
+    size_t nextProbe_{};
+    size_t prepared_{},reused_{};
+    bool Prepared(Key k)const{return std::find(ahead_.begin(),ahead_.end(),k)!=ahead_.end();}
+    Region* Ensure(Key k){
+        auto it=regions_.find(k);
+        if(it==regions_.end())it=regions_.emplace(k,std::make_shared<Region>(k,atlas_,surface_,enableTiming_)).first;
+        return it->second.get();
+    }
+    void Target(size_t slot,std::optional<WorldPoint> p){
+        auto& old=ahead_[slot];
+        std::optional<Key> key;
+        if(p){
+            const auto rel=*p-surface_.body.center;
+            if(EarthMatter::Technical(rel,atlas_))key=Locate(rel);
+        }
+        if(old==key)return;
+        const auto previous=old;
+        old=key;
+        if(previous&&!Prepared(*previous)&&!working_.contains(*previous)){
+            auto it=regions_.find(*previous);
+            if(it!=regions_.end()&&Idle(it->second)&&it->second->Virgin())regions_.erase(it);
+        }
+        if(key&&!regions_.contains(*key)){
+            Ensure(*key); // Dormant until contact. No simulation or mesh publication.
+            ++prepared_;
+        }
+    }
+    void ClearTargets(){
+        for(size_t i=0;i<ahead_.size();++i)Target(i,{});
+        samples_={};nextProbe_=0;
+    }
     bool Idle(const std::shared_ptr<Region>& r)const{
         return r.get()!=active_&&r.use_count()==1&&r->mobility.Parcels().empty()&&
                !r->mobility.ActiveCells()&&!r->patch.PendingMobility();
@@ -352,7 +389,7 @@ private:
             auto it=regions_.find(*i);
             const auto& r=it->second;
             if(!Idle(r)||r->patch.PendingSurface()){++i;continue;}
-            if(r->Virgin())regions_.erase(it);
+            if(r->Virgin()&&!Prepared(*i))regions_.erase(it);
             i=working_.erase(i);
         }
     }
@@ -361,28 +398,63 @@ public:
         :atlas_(atlas),surface_(surface),enableTiming_(enableTiming){}
     TraceStats TakeTraceStats(){return std::exchange(stats_,{});}
     bool TraceTiming()const{return enableTiming_;}
-    // Admission is demand-driven. Altitude is relative to the native relief
-    // (not sea level), so the same check works on Everest and at either pole.
-    Region* Admit(WorldPoint point){
+    size_t PreparedRegions()const{
+        size_t count=0;
+        for(auto i=ahead_.begin();i!=ahead_.end();++i)
+            if(*i&&std::find(ahead_.begin(),i,*i)==i)++count;
+        return count;
+    }
+    size_t Prepares()const{return prepared_;}
+    size_t Reuses()const{return reused_;}
+private:
+    double Clearance(WorldPoint p)const{
+        if((p-surface_.body.center).Length()==0.)return INFINITY;
+        const auto ground=surface_.RadialContact(p);
+        return ground?surface_.body.Altitude(p)-surface_.body.Altitude(*ground):INFINITY;
+    }
+    Region* Activate(WorldPoint point,double height){
         active_=nullptr;
         const auto rel=point-surface_.body.center;
-        if(rel.Length()>0.&&EarthMatter::Technical(rel,atlas_)){
-            const auto floor=surface_.RadialContact(point);
-            if(floor&&std::abs(surface_.body.Altitude(point)-surface_.body.Altitude(*floor))<=15.){
-                const auto key=Locate(rel);
-                auto it=regions_.find(key);
-                if(it==regions_.end())it=regions_.emplace(key,std::make_shared<Region>(key,atlas_,surface_,enableTiming_)).first;
-                active_=it->second.get();
-                working_.insert(key);
-            }
+        if(std::abs(height)<=PreparationHeight+1.e-7&&EarthMatter::Technical(rel,atlas_)){
+            const auto key=Locate(rel);
+            if(Prepared(key)&&!working_.contains(key))++reused_;
+            active_=Ensure(key);
+            working_.insert(key);
         }
         Prune();return active_;
     }
-    void Update(WorldPoint viewer){
-        if(lastProbe_&&(viewer-*lastProbe_).Length()<2.)return;
-        lastProbe_=viewer;
-        // A landing must activate soil even without a vehicle or projector.
-        Admit(viewer);
+public:
+    Region* Admit(WorldPoint point){return Activate(point,Clearance(point));}
+    void Update(WorldPoint viewer,const EarthApproach& view={},WorldPoint motion={}){
+        // Re-evaluate even when stationary: a head turn moves the ground
+        // footprint. Water under the viewer does not exclude land ahead.
+        const auto delta=lastProbe_?(viewer-*lastProbe_).Length():0.;
+        if(!lastProbe_||delta>=2.||std::abs(clearance_-PreparationHeight)<=2.){
+            if(delta>PreparationHeight)ClearTargets();
+            lastProbe_=viewer;
+            clearance_=Clearance(viewer);
+            Activate(viewer,clearance_);
+        }
+        if(!(clearance_>0.&&clearance_<=PreparationHeight+1.e-7)||!view.Valid()){
+            ClearTargets();return;
+        }
+        const auto slot=nextProbe_;
+        nextProbe_=(nextProbe_+1)%ahead_.size();
+        if(slot==EarthApproach::Track){
+            const auto length=motion.Length();
+            if(length<.01||length>PreparationHeight){Target(slot,{});return;}
+            const auto direction=motion*(1./length);
+            auto hit=EarthApproach::Ground(surface_,viewer,direction,clearance_);
+            if(!hit)hit=surface_.RadialContact(viewer+direction*ChartStep);
+            Target(slot,hit);
+        }else{
+            const auto ray=view.Ray(slot);
+            auto& last=samples_[slot];
+            if(last&&PlanetSurface::Distance2(last->eye-viewer)==0.&&
+               PlanetSurface::Distance2(last->ray-ray)==0.)return;
+            last=Sample{viewer,ray};
+            Target(slot,EarthApproach::Ground(surface_,viewer,ray,clearance_));
+        }
     }
     std::shared_ptr<Region> Acquire(WorldPoint point){
         auto* region=Admit(point);
@@ -435,7 +507,12 @@ public:
         return out;
     }
     bool Project(WorldPoint point,WorldPoint direction,bool snow){
-        auto region=Acquire(point);
+        // The projector creates parcels at its muzzle, in one local chart.
+        // Preserve its previous launch range independently of flight prefetch.
+        constexpr double launchHeight=15.;
+        const auto height=Clearance(point);
+        if(!(std::abs(height)<=launchHeight))return false;
+        auto* region=Activate(point,height);
         if(!region)return false;
         const auto p=region->Local(point);
         Matter::SoilHistory history{};

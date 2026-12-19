@@ -2483,6 +2483,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::optional<VehicleGrassContact> vehicleGrass;
     if(vehicles&&scene.forestPopulation)vehicleGrass.emplace(scene.forestPopulation);
     std::optional<SurfaceSupply> surfaceSupply;
+    EarthApproach approach{};
     std::optional<BetaMugGun> mugGun;
     auto* soilProjector=betaMode&&building&&!automated&&!mg2Review&&!planetBenchmark?building->MudExperiment():nullptr;
     const bool planetaryProjector=betaMode&&EarthFreeRoam()&&!automated&&!mg2Review&&!planetBenchmark;
@@ -3299,7 +3300,15 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     double(xr.Height())/std::max(.01,std::tan(double(fov.angleUp))-std::tan(double(fov.angleDown)))});
             }
             const auto viewer=WorldPoint{p.x,p.y,p.z}+frame.input.headResidual;
-            surfaceSupply->Advance(graphics,world,viewer,frame.input.time,projection,double(frame.displayPeriod)*1.e-9);
+            const auto basis=Matrix(frame.input.head);
+            const auto axis=[&](XMFLOAT3 v){
+                const auto d=TransformDirection(v,basis);
+                return WorldPoint{d.x,d.y,d.z};
+            };
+            approach.forward=axis({0,0,1});
+            approach.right=axis({1,0,0});
+            approach.up=axis({0,1,0});
+            surfaceSupply->Advance(graphics,world,viewer,frame.input.time,projection,double(frame.displayPeriod)*1.e-9,approach);
         }
         if(receptionContent&&!exitInitiated){
             const auto p=frame.input.head.p;
@@ -3582,6 +3591,19 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             started=stamp();
             if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Acquire);
             xr.LocateLate(frame,captureView);
+            // BeginFrame clears fov. Cache the last tracked stereo envelope
+            // for the next early terrain update, never a capture override.
+            if(surfaceSupply&&frame.tracked&&!captureView&&frame.viewCount){
+                EarthApproach next{};
+                for(uint32_t eye=0;eye<frame.viewCount;++eye){
+                    const auto& f=frame.fov[eye];
+                    next.left=std::min(next.left,std::tan(double(f.angleLeft)));
+                    next.rightEdge=std::max(next.rightEdge,std::tan(double(f.angleRight)));
+                    next.bottom=std::min(next.bottom,std::tan(double(f.angleDown)));
+                    next.top=std::max(next.top,std::tan(double(f.angleUp)));
+                }
+                if(next.left<next.rightEdge&&next.bottom<next.top)approach=next;
+            }
             if(!frame.tracked)frame.presentationFailure=XRFrameFailure::Tracking;
             if(targetMode)frame.targetOrigin=TargetCalibration::Ruler(building->Pilot());
             if(calibration)calibration->ApplyView(frame);

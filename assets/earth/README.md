@@ -81,24 +81,25 @@ laboratory fields. The 82°N sea-ice cap remains an artistic baseline.
 Planetary rendering still uses its native macro tessellation; fine physical
 admission is distinct from this geographic/material baseline.
 
-### Technical-soil admission
-EarthSoilAdmission runs near the viewer through SurfaceSupply. Cube addresses
-select stable ownership at any latitude and face; the runtime patch has its
-own orthonormal metric chart with the existing CAPACITES 10 cm cells and
-2 m recipe tiles. The chart allocation is only a paging unit, not a limit
-on the geographic technical field. A region is admitted within 15 m of
-native ground, not within 15 m of sea level. Ordinary ground, roads and
-ocean are ineligible. Virgin regions are evicted on departure; retained
-edited columns use the real sparse SoilPatch in session memory. No dense
-continental allocation or sleeping-page mobility tick is introduced.
+### Technical-soil admission in Earth free roam
 
-This commit supplies physical admission, ownership, background relief
-and in-session retention; it does not yet publish the local fine meshes
-into DXR or connect world-space FourTrax wheels, blade or projectors to
-the admitted chart. Matter transfer between charts also remains separate:
-ownership currently stops transport at the boundary rather than duplicating
-cells. Keep the CAPACITES laboratory path untouched. Do not treat admission
-as proof of physical gameplay or VR cadence on the planet.
+At 5,000 m above the local relief, EarthSoilAdmission starts preparing
+10 cm soil cells on demand. Each 64 m tangent chart has 2 m recipe tiles.
+The radial contact below the player stays available during head turns.
+One speculative probe runs per update, cycling through the head axis,
+motion, lower field, left and right. The early update uses the current
+world-space head basis and the last tracked stereo FOV. A descending ray
+can hit terrain farther than 5 km away. Level flight also looks ahead along
+the ground. Water under the player does not suppress coastal land targets.
+
+These sparse probes approximate the footprint and can miss narrow ridges.
+A prepared chart is reused by the normal contact path. It has no independent
+simulation or GPU mesh. Unused virgin charts are released and edited soil
+survives in session memory. The projector retains its 15 m launch range.
+The planet_soil log reports unique target keys (ahead), speculative chart
+creations (preloads_total) and activations of targeted idle charts
+(reused_total). Run tools/test_earth_approach.cpp and
+tools/test_earth_soil_admission.cpp with the unpacked atlas directory.
 
 ### TERRE 5 — Montreal physical publication
 Montreal's road vectors use the same OSM extract, quantized at 25 cm and
