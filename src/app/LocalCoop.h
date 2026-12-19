@@ -37,8 +37,8 @@ struct Player {
         tool=Tool((int(tool)+n+delta)%n);
     }
 };
-// The two sticks describe hands relative to the shoulders. A downward
-// stroke against a fixed grip lifts the player, as with tracked hands.
+// Only a free hand follows the stick as an absolute position. Once the
+// palm latches onto bark, ClimbPad uses that stick as shoulder velocity.
 struct Reach {
     float x,y,z;
     static Reach Palm(unsigned hand,const Command& c){

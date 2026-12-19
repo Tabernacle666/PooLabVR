@@ -90,10 +90,18 @@ avance vers le tronc pendant que les gants rejoignent l'écorce en environ
 rangent aussi l'outil si une prise est trouvée. Mains libres, chaque
 gâchette peut chercher une prise indépendamment.
 
-- Garder LT enfoncé et tirer le stick gauche vers le bas pour se hisser.
-- Garder cette prise, relâcher RT, lever le stick droit, puis resserrer RT.
-- Tirer le stick droit vers le bas et alterner. Déplacer les sticks sur les
-  côtés pour atteindre une branche et la croix pour regarder autour de soi.
+- LT agrippe de la main gauche et RT de la main droite. Une fois la main
+  fixée, son stick déplace l'épaule dans le sens choisi. Haut pour monter,
+  bas pour descendre, gauche et droite pour se décaler. Au centre, la pose
+  reste fixe, même sous une branche.
+- Une seule épaule commande le mouvement. Si les deux mains s'agrippent
+  ensemble, le premier stick déplacé choisit le côté actif.
+- Pour monter, pousser le stick du côté agrippé vers le haut, le recentrer,
+  puis saisir plus haut avec l'autre main. La nouvelle prise réussie prend
+  le relais. On peut orienter la main libre avec son stick avant de serrer.
+- L'ancienne main reste en appui tant que son bras peut atteindre la prise.
+  Au-delà, elle se dégage. Relâcher sa gâchette puis la resserrer pour
+  reprendre la main. La croix dirige le regard.
 - Relâcher les deux gâchettes pour tomber. Resserrer près du bois permet de
   se rattraper. Après l'atterrissage, le joueur se redresse.
 

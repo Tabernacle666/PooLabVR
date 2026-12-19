@@ -1,5 +1,6 @@
 #pragma once
 #include "BuildingCampus.h"
+#include "ClimbPad.h"
 #include "SolarPassage.h"
 #include "OrganicForest.h"
 #include "ForestPopulation.h"
@@ -21,7 +22,7 @@ class TreeClimbing {
         uint64_t id{};
         uint32_t assembly{},renderId{},placement{};
         XMFLOAT3 local{},localNormal{},point{},normal{};
-        XMFLOAT3 axis{},axisPoint{},rawStart{},lastGesture{};
+        XMFLOAT3 axis{},axisPoint{},rawStart{},lastGesture{},shoulderOffset{};
         float pullFloor{},driveYaw{},reach{Arm};
         bool horizontal{},trunk{},branch{},sampled{};
     };
@@ -62,6 +63,8 @@ class TreeClimbing {
     float goalY_{},pitch_{},roll_{},fallSpeed_{},ground_{};
     float torsoHeading_{},physicalHeading_{},neckYaw_{},lookPitch_{};
     int leadGrip_{-1};
+    Coop::ClimbPad pad_;
+    std::array<bool,2> restingHand_{};
     bool faceTrunk_{};
     XMFLOAT3 goalXZ_{},traverseDirection_{};
     bool active_{},falling_{},rebase_{};
@@ -240,13 +243,52 @@ class TreeClimbing {
     void Bounds(XMFLOAT3 body,float& lo,float& hi)const{
         lo=ground_+ProneEye;hi=1.e8f;
         for(const auto& g:grips_)if(g){
-            const float dx=g->point.x-body.x,dz=g->point.z-body.z;
+            const float dx=g->point.x-body.x-g->shoulderOffset.x,dz=g->point.z-body.z-g->shoulderOffset.z;
             const float remaining=g->reach*g->reach-dx*dx-dz*dz;
             if(remaining<0.f){lo=1.f;hi=0.f;return;}
             const float vertical=std::sqrt(remaining);
             lo=std::max(lo,g->point.y+Shoulder-vertical);
             hi=std::min(hi,g->point.y+Shoulder+vertical);
         }
+    }
+    void MoveShoulder(const Coop::ClimbPad::Sticks& sticks,float dt,const Pose& raw,
+                      const BuildingCampus& building,double time){
+        const unsigned held=(grips_[0]?1u:0u)|(grips_[1]?2u:0u);
+        const auto step=pad_.Step(held,sticks,dt);
+        if(pad_.shoulder<0)return;
+        if(leadGrip_!=pad_.shoulder)FollowGrip(pad_.shoulder,raw);
+        if(step.x==0.f&&step.y==0.f)return;
+        const auto& lead=*grips_[pad_.shoulder];
+        const auto right=TransformDirection({1.f,0.f,0.f},XMMatrixRotationY(lead.driveYaw));
+        auto delta=Add(Scale(right,step.x),{0.f,step.y,0.f});
+        // Work directly from the current pose. A neutral stick has no
+        // pending target, and reversing at full extension reacts immediately.
+        const auto offset=[&](const Grip& g){
+            return Sub(Add(ShoulderPoint(),g.shoulderOffset),g.point);
+        };
+        const auto arm=offset(lead);
+        // Intersect the arm's reach sphere with the shoulder's movement
+        // plane. This preserves lateral motion at full vertical extension.
+        const float x=Dot(arm,right),y=arm.y;
+        const float radius=std::sqrt(std::max(0.f,lead.reach*lead.reach-Dot(arm,arm)+x*x+y*y));
+        const float distance=std::hypot(x+step.x,y+step.y);
+        if(distance>radius&&distance>0.f){
+            const float scale=radius/distance;
+            delta=Add(Scale(right,(x+step.x)*scale-x),{0.f,(y+step.y)*scale-y,0.f});
+        }
+        delta.y=std::max(delta.y,ground_+ProneEye-body_.y);
+        const auto safe=DesktopCamera(building,Add(body_,delta),time);
+        delta=Sub(safe,body_);
+        if(Length(Add(arm,delta))>lead.reach+.0001f)return;
+        // The previous palm stays planted while in reach, but must
+        // neither pin the new shoulder nor stretch beyond arm length.
+        const unsigned other=1u-unsigned(pad_.shoulder);
+        if(grips_[other]&&Length(Add(offset(*grips_[other]),delta))>grips_[other]->reach+.0001f){
+            grips_[other].reset();
+            restingHand_[other]=true;
+            gripTravel_[other]=0.f;
+        }
+        MoveBody(Add(body_,delta));
     }
     static XMFLOAT3 ClosestAxis(XMFLOAT3 p,const CameraWood& w){
         const auto axis=Sub(w.b,w.a);const float l2=Dot(axis,axis);
@@ -517,7 +559,7 @@ public:
         return eye;
     }
     void ClearPreview(){previews_={};gripTravel_={};previousHands_={};nextSearch_={};}
-    void ReleaseForRespawn(){grips_={};ClearPreview();active_=falling_=rebase_=false;lastTime_=0.;lastTree_=0;pitch_=roll_=fallSpeed_=lookPitch_=0.f;leadGrip_=-1;faceTrunk_=false;cameraProtected_=false;safeCamera_.reset();cameraWood_.clear();}
+    void ReleaseForRespawn(){pad_={};restingHand_={};grips_={};ClearPreview();active_=falling_=rebase_=false;lastTime_=0.;lastTree_=0;pitch_=roll_=fallSpeed_=lookPitch_=0.f;leadGrip_=-1;faceTrunk_=false;cameraProtected_=false;safeCamera_.reset();cameraWood_.clear();}
     bool Active()const{return active_;}
     std::array<uint32_t,2> ForestSpomTargets()const{
         std::array<uint32_t,2> ids{};
@@ -533,10 +575,11 @@ public:
     }
     Result Step(const FrameInput& in,const Pose& raw,ActionId grab,ActionId hands,
                 BuildingCampus& building,FXMMATRIX walking,bool allow,XMFLOAT2 turn,float yawSpeed,XMFLOAT4X4& out,
-                std::optional<float> padGround=std::nullopt){
+                std::optional<float> padGround=std::nullopt,const Coop::ClimbPad::Sticks& sticks={}){
         if(!scene_||!world_)return Result::None;
         const bool starting=!active_;
         if(starting){
+            pad_={};restingHand_={};
             if(!allow||!in.focused){ClearPreview();return Result::None;}
             XMStoreFloat4x4(&neutral_,walking);
             body_=TransformPoint(raw.p,walking);
@@ -576,6 +619,13 @@ public:
         for(unsigned h=0;h<2;++h){
             const auto& hand=in.PoseState(hands,h);
             const float value=std::clamp(in.Analog(grab,h),0.f,1.f);
+            // An outstretched passive hand cannot steal control every
+            // frame. A fresh squeeze, or release of the lead, rearms it.
+            if(restingHand_[h]){
+                if(value>GripRelease&&grips_[1u-h])continue;
+                if(value>=GripLock)gripTravel_[h]=1.f;
+                restingHand_[h]=false;previousHands_[h].reset();nextSearch_[h]=0.;
+            }
             const auto physical=hand.tracked?std::optional<XMFLOAT3>(VirtualHand(raw,hand.pose,false)):std::nullopt;
             const auto prev=previousHands_[h];previousHands_[h]=physical;
             if(grips_[h]){previews_[h].reset();gripTravel_[h]=1.f;continue;}
@@ -585,8 +635,10 @@ public:
             auto& candidate=previews_[h];
             const auto* support=grips_[1u-h]?&*grips_[1u-h]:nullptr;
             const uint64_t preferred=support?support->id:lastTree_;
-            const auto shoulder=ShoulderPoint();
-            if(candidate&&(!Refresh(*candidate)||Length(Sub(candidate->point,shoulder))>AssistedArm+.10f)){
+            const auto shoulderOffset=padGround?TransformDirection({h?.155f:-.155f,0.f,0.f},
+                XMLoadFloat4x4(&neutral_)):XMFLOAT3{};
+            const auto shoulder=Add(ShoulderPoint(),shoulderOffset);
+            if(candidate&&(!Refresh(*candidate)||Length(Sub(candidate->point,shoulder))>AssistedArm+(padGround?0.f:.10f))){
                 candidate.reset();nextSearch_[h]=0.;
             }
             if(!candidate&&in.time>=nextSearch_[h]){
@@ -651,7 +703,9 @@ public:
             gripTravel_[h]=padGround&&!falling_?std::min(desired,gripTravel_[h]+dt/.18f):desired;
             if(value<latch||gripTravel_[h]<1.f)continue;
             auto g=*candidate;
+            g.shoulderOffset=shoulderOffset;
             g.reach=std::max(Arm,Length(Sub(g.point,shoulder))+.025f);
+            if(padGround)g.reach=std::min(AssistedArm,g.reach);
             g.driveYaw=Heading(TransformDirection({0.f,0.f,1.f},XMLoadFloat4x4(&neutral_)));
             g.rawStart=Sub(hand.pose.p,raw.p);g.sampled=true;
             grips_[h]=g;
@@ -672,7 +726,10 @@ public:
         if(!grips_[0]&&!grips_[1]&&!falling_){
             falling_=true;fallSpeed_=0.f;goalY_=body_.y;goalXZ_=body_;
         }
-        if(!falling_){
+        if(padGround){
+            if(falling_)pad_={};
+            else MoveShoulder(sticks,dt,raw,building,in.time);
+        }else if(!falling_){
             float lo{},hi{};Bounds(body_,lo,hi);
             if(lo>hi){
                 // Losing a wood route/constraint is not a controller-position

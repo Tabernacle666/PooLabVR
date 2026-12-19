@@ -80,8 +80,9 @@ struct CouchController {
         const auto p=f.head.p;
         const auto walking=XMMatrixRotationY(state.yaw)*walk.Basis()*XMMatrixTranslation(p.x,p.y,p.z);
         XMFLOAT4X4 rig{};
+        const Coop::ClimbPad::Sticks sticks{{{c.x,c.y},{c.lookX,c.lookY}}};
         const auto result=tree.Step(f,raw,actions.grab,actions.handPose,club.campus,walking,true,
-                                    {c.aimX,0.f},1.85f,rig,ground);
+                                    {c.aimX,0.f},1.85f,rig,ground,sticks);
         if(result==TreeClimbing::Result::None&&!tree.Previewing())return false;
         auto transform=walking;
         if(result==TreeClimbing::Result::None){

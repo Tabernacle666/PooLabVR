@@ -1,5 +1,6 @@
 // g++ -std=c++20 -O2 tools/test_local_coop.cpp -o coop && ./coop <earth directory>
 #include "../src/app/LocalCoop.h"
+#include "../src/app/ClimbPad.h"
 #include "../src/app/Berco48.h"
 #include "../src/app/CoopBlade.h"
 #include "../src/app/HandlingShovel.h"
@@ -82,13 +83,38 @@ int main(int argc,char** argv){
     one.Cycle(-1);two.Cycle(1);
     assert(one.tool==Coop::Tool::MatterGun&&two.tool==Coop::Tool::Shovel);
     one.Cycle(1);assert(one.tool==Coop::Tool::Hands);
-    // Each trigger follows its own stick. A stroke lowers one palm,
-    // never the support hand, and the next hold can be reached above it.
+    // A free palm can aim for a hold independently of the support hand.
     Coop::Command arms{};
     const auto rest=Coop::Reach::Palm(0,arms);
     arms.y=-1;arms.lookY=1;arms.lookX=.75f;
     const auto low=Coop::Reach::Palm(0,arms),upperHand=Coop::Reach::Palm(1,arms);
     assert(low.y<rest.y&&upperHand.y>rest.y&&low.x==rest.x&&upperHand.x>0);
+    // Centre holds position. The last confirmed grip takes over even
+    // against a stronger stick on the old side, independently per player.
+    Coop::ClimbPad pad{},otherPad{};
+    const float tick=1.f/72.f;
+    Coop::ClimbPad::Sticks input{};
+    pad.Step(3,input,tick);
+    assert(pad.shoulder<0);
+    input[0]={0.f,1.f};
+    assert(pad.Step(3,input,tick).y>0.f&&pad.shoulder==0);
+    pad.Step(1,input,tick);
+    input[1]={0.f,-.4f};
+    assert(pad.Step(3,input,tick).y<0.f&&pad.shoulder==1);
+    input[1]={};
+    for(int i=0;i<360;++i){
+        const auto still=pad.Step(3,input,tick);
+        assert(still.x==0.f&&still.y==0.f);
+    }
+    input[1]={1.f,0.f};
+    assert(pad.Step(3,input,tick).x>0.f);
+    input[1]={-1.f,0.f};
+    assert(pad.Step(3,input,tick).x<0.f);
+    assert(otherPad.Step(1,input,tick).y>0.f&&pad.shoulder==1);
+    assert(pad.Step(1,input,tick).y>0.f);
+    pad.Step(0,input,tick);assert(pad.shoulder<0);
+    pad.Step(2,input,tick);
+    assert(pad.Step(3,input,tick).y>0.f&&pad.shoulder==0);
     Coop::Command fire;
     assert(!one.Shoot(fire,0.,true)&&!two.Shoot(fire,0.,true));
     fire.gas=1;
