@@ -253,7 +253,7 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
     std::array<CouchController,2> players{};
     if(scene.forestPopulation){
         players[0].tree.Bind(scene,world);
-        if(split)players[1].tree=players[0].tree;
+        players[1].tree=players[0].tree;
     }
     for(auto& player:players)player.state.material=unsigned(couchMenu.material);
     DiagnosticLine(split?"coop players=2 output=desktop earth=1 vehicles=fourtrax,bigred\r\n":"coop players=1 output=desktop earth=1 vehicles=fourtrax\r\n");
