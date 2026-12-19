@@ -1,5 +1,6 @@
 #pragma once
 #include "SoilWheel.h"
+#include "FourTraxPrint.h"
 #include "SoilWheelSupport.h"
 #include <array>
 #include <numbers>
@@ -126,6 +127,7 @@ class AtcSoilDrive {
     }
 public:
     AtcSoilSetup setup{};
+    FourTraxPrint tirePrint;
     std::array<double,4> sinkageM{},normalLoadN{},shearVolumeM3{},bearingVolumeM3{};
     explicit AtcSoilDrive(AtcSoilSetup s):setup(s){}
     void SetRoadPlane(double height,double pitch,double roll,double yaw,double waterDepth){
@@ -295,7 +297,7 @@ public:
         .5*setup.pitchInertia*pitchRate_*pitchRate_+.5*setup.rollInertia*rollRate_*rollRate_+setup.massKg*setup.gravity*heave_;}
     std::array<double,4> supportHeightM{},supportSlope{},supportForceN{};
     double undersideLoadN{},undersideGapM{};
-    void ClearContacts(){plowFloatM=0.;supported_=false;heave_=heaveRate_=pitch_=pitchRate_=roll_=rollRate_=0.;for(auto& w:wheel_)w.contacts.clear();firmElastic_={};sinkageM={};normalLoadN={};shearVolumeM3={};bearingVolumeM3={};underside_.contacts.clear();supportHeightM={};supportSlope={};supportForceN={};undersideLoadN=undersideGapM=0.;}
+    void ClearContacts(){tirePrint={};plowFloatM=0.;supported_=false;heave_=heaveRate_=pitch_=pitchRate_=roll_=rollRate_=0.;for(auto& w:wheel_)w.contacts.clear();firmElastic_={};sinkageM={};normalLoadN={};shearVolumeM3={};bearingVolumeM3={};underside_.contacts.clear();supportHeightM={};supportSlope={};supportForceN={};undersideLoadN=undersideGapM=0.;}
 
     // Only soil contact keys and tread registrations belong to a region.
     // Keep the body in its vertical datum and rotate tire strain into the new axes.
@@ -405,6 +407,9 @@ public:
                     f.heading,Radius(i),f.width,s.treadShearDepthM,s.treadPitchM,treadPhase_[i],omega,support.contactForeM};
                 r=Matter::StepSoilWheel(*patch_,material_,wheel_[i],center,f.heading,
                     contactLength,f.width,s.treadShearDepthM,normalLoad,tangentVelocity,peripheral,dt,mobility_,&tread,support.longitudinalSlope);
+                if(s.fourWheel)tirePrint.Observe(i,center,{dx,dz},treadPhase_[i]+support.contactForeM/Radius(i),
+                    Radius(i),contactLength,r.sinkageM,std::abs(along-peripheral)+std::abs(across),
+                    std::abs(along),r.mudLoadN>0.);
                 // Compaction work per unit of travel.
                 rolling+=r.mudLoadN*r.sinkageM/((patch_->BearingMaterial(soil,material_).bearingExponent+1.)*contactLength);
             }

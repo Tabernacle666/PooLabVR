@@ -1004,6 +1004,46 @@ void ApplyShuttleCanopyRain(Out i,inout float3 rgb,inout float alpha){
     rgb=lerp(rgb,float3(.025f,.028f,.030f)*light,blade);
     alpha=max(alpha,.94f*blade);
 }
+// PATCH-026, cylindrical projection in mm. A rounded, sheared block fits
+// each of the five rows. Only the closest row and one period are evaluated.
+float FourTraxDepression(float2 localUV,float footprint){
+    const float band=round(-localUV.x);
+    const bool rear=band>320.f;
+    const float depth=(band-(rear?320.f:256.f))*.25f;
+    const float side=(localUV.y-round(localUV.y))*1000.f;
+    const float arc=(localUV.x+band)*1000.f;
+    const float spacing=rear?43.44f:38.61f;
+    const float pitch=rear?76.6046f:61.1773f;
+    const float row=clamp(round(side/spacing),-2.f,2.f);
+    const bool outer=abs(row)>1.5f;
+    const bool middle=abs(row)<.5f;
+    const float across=side-row*spacing;
+    const float offset=rear?(middle?-37.76f:(row<0.f?(outer?-30.45f:4.17f):(outer?36.53f:-5.46f))):
+        (middle?0.f:(row<0.f?(outer?5.92f:-27.74f):(outer?-1.82f:25.69f)));
+    const float shear=middle?-.18f:-sign(row)*(rear?1.0f:.44f);
+    const float u=arc-offset-shear*across;
+    const float along=u-pitch*round(u/pitch);
+    const float2 extent=rear?float2(middle?17.f:15.6f,outer?16.5f:23.4f):
+                              float2(middle?15.f:13.9f,outer?12.7f:14.3f);
+    const float2 q=abs(float2(across,along))-extent+5.f;
+    const float dist=length(max(q,0.f))+min(max(q.x,q.y),0.f)-5.f;
+    const float pressed=max(depth-(outer?6.f:0.f),0.f);
+    const float edge=3.f+footprint*500.f;
+    return pressed*(1.f-smoothstep(-edge,edge,dist))*.001f;
+}
+void ShadeFourTrax(float2 localUV,float3 fromEye,float footprint,inout float3 base,inout float3 n){
+    const float d=FourTraxDepression(localUV,footprint);
+    const float fade=1.f-smoothstep(.003f,.018f,footprint);
+    // Surface gradient of negative height. Normal perturbation is local to
+    // the hit, with no change to silhouettes, support, or shadow geometry.
+    const float3 r1=cross(ddy(fromEye),n),r2=cross(n,ddx(fromEye));
+    const float det=dot(ddx(fromEye),r1);
+    const float3 grad=ddx(d)*r1+ddy(d)*r2;
+    const float scale=sign(det)/max(abs(det),1.e-12f);
+    n=normalize(n+grad*(scale*.45f*fade));
+    base*=1.f-.23f*saturate(d*75.f)*fade;
+}
+
 // The prepass writes depth. Color passes only read it, including alpha-masked surfaces.
 [earlydepthstencil]
 ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
@@ -1051,6 +1091,11 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
     // Hydro map is immutable and shared by both eyes; no camera-relative biome.
     const bool earthSoil=s.extra.w==19u;
+    // Only dry, detailed triangles can carry a FourTrax contact. Restore
+    // their authored coast and biome before evaluating the normal ground path.
+    const float2 printUV=i.uv1;
+    const bool printed=earthSoil&&printUV.y>17.5f&&printUV.x< -256.5f&&printUV.x> -384.5f;
+    if(printed)i.uv1=float2(-100.f,round(printUV.y));
     const bool barren=earthSoil&&EarthBarren(i.uv1.y);
     const bool receptionSoil=s.extra.w==18u;
     if(receptionSoil)s.extra.w=14u;
@@ -1298,6 +1343,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         roughness=lerp(roughness,s.extra.w==12u?.26f:.43f,wet);
         s.opticalPolicy.y=lerp(s.opticalPolicy.y,.04f,wet);
     }
+    [branch]if(printed&&pixelWidth<.018f)ShadeFourTrax(printUV,fromEye,pixelWidth,base,n);
     // PBR plaster must not reflect like varnished metal even when a scanned
     // roughness map contains local dark texels.
     if(s.extra.w==9u)roughness=max(roughness,.82f);

@@ -410,10 +410,24 @@ class SurfaceSupply {
                     if(it!=state.leaves.end())tiles[4+3*y+x]=it->second.get();
                 }
                 using Sample=EarthSoilCut::Sample;
-                EarthSoilCut(leaf).SmoothDetail(tiles,[&](const Sample& a,const Sample& b,const Sample& c,unsigned kind){
+                EarthSoilCut(leaf).SmoothDetail(tiles,[&](const Sample& a,const Sample& b,const Sample& c,unsigned cell){
                     constexpr float classes[]{21,18,18,19,21,20,19,21,22,23};
-                    const float biome=classes[std::min(kind,9u)];
+                    const float biome=classes[std::min(unsigned(leaf->cover[cell]),9u)];
                     vertex(a.point,biome,a.normal);vertex(b.point,biome,b.normal);vertex(c.point,biome,c.normal);
+                    if(!leaf->print)return;
+                    const auto& mark=(*leaf->print)[cell];
+                    if(!mark.code)return;
+                    // Never repurpose the signed coastline on a mixed or wet triangle.
+                    auto* v=batch.vertices.data()+batch.vertices.size()-3;
+                    if(v[0].uv1.x!=-100.f||v[1].uv1.x!=-100.f||v[2].uv1.x!=-100.f)return;
+                    const double x=leaf->key.x*2.+(cell%20+.5)*.1;
+                    const double y=leaf->key.y*2.+(cell/20+.5)*.1;
+                    const auto imprint=[&](Vertex& out,WorldPoint p){
+                        const auto q=leaf->Local(p);
+                        const auto uv=mark.Encode(q.x-x,q.y-y);
+                        out.uv1={float(uv.x),biome+float(uv.y)};
+                    };
+                    imprint(v[0],a.point);imprint(v[1],b.point);imprint(v[2],c.point);
                 });
             }
             auto& part=result.batches.emplace_back();

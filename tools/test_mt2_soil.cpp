@@ -49,7 +49,35 @@ static Result Run(EarthGeo::Coord site,bool enabled){
     assert(std::abs(r->patch.EditedVolumeDelta()+r->mobility.MobileVolume())<1.e-8);
     return result;
 }
+// Travel 92.6 cm in one MT2 sample, crossing both the phase wrap and
+// a leaf seam. The wheel must print every intervening cell exactly once.
+static void CheckPrint(){
+    FourTraxPrint track;
+    constexpr double radius=.2921,step=80./3.6/120.,turn=2.*std::numbers::pi;
+    for(int i=0;i<=5;++i)
+        track.Observe(0,{1.05,1.55+i*step},{0,1},std::remainder(i*step/radius,turn),
+                      radius,.20,.011,0.,80./3.6,true);
+    for(int y=0;y<2;++y){
+        EarthSoilAdmission::Leaf l{};
+        l.key={0,y};
+        track.Apply(l,static_cast<const EarthSoilAdmission::Leaf*>(nullptr));
+        assert(l.print);
+        for(int k=15;k<=24;++k)if(k/20==y){
+            const auto& m=(*l.print)[(k%20)*20+10];
+            const auto uv=m.Encode(0.,0.);
+            assert(m.code==44&&std::abs(uv.y)<.0001);
+            assert(std::abs(std::remainder(uv.x+300.-(k-15)*.1,turn*radius/30.))<.0001);
+        }
+        const auto old=l;
+        if(y==1){
+            track.Finish();
+            track.Apply(l,&old);
+            assert(l.print==old.print);
+        }
+    }
+}
 int main(int argc,char** argv){
+    CheckPrint();
     assert(argc==3);
     ActiveEarthAtlas=std::make_unique<EarthAtlas>(argv[1]);
     ActiveEarthRoadMask=std::make_unique<EarthRoadMask>(argv[2]);

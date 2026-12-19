@@ -69,6 +69,7 @@ public:
         WorldPoint center,up,east,north;
         std::array<float,441> height{};
         std::array<uint8_t,400> cover{};
+        FourTraxPrint::Image print;
         Matter::Tangent2 Local(WorldPoint p)const{
             const auto q=p-center;const double scale=Planet::Radius/Dot(q,up);
             return {Dot(q,east)*scale+Side*.5,Dot(q,north)*scale+Side*.5};
@@ -158,6 +159,7 @@ public:
                 }
                 if(!changed)continue;
                 if(!old)FillLeaf(k,next);
+                drive.tirePrint.Apply(next,old,&d.covers);
                 auto leaf=std::make_shared<const Leaf>(std::move(next));
                 leaves_[k]=leaf;
                 if(changes)changes->push_back(std::move(leaf));
@@ -264,7 +266,7 @@ public:
             const bool fresh=seenRevision_!=patch.SurfaceRevision();
             seenRevision_=patch.SurfaceRevision();
             if(fresh)++stats.changedFrames;
-            if(!patch.PendingSurface()){changing_=false;return;}
+            if(!patch.PendingSurface()){changing_=false;drive.tirePrint.Finish();return;}
             // Finalize any unsampled tail on the first quiet frame or departure.
             // Until then the patch retains a union of keys, never old meshes.
             const bool take=!timed_||leaving||!fresh||passiveSand_||
@@ -286,7 +288,7 @@ public:
                 l.cover[y*N+x]=uint8_t(patch.SurfaceKind({k.x*N+x,k.y*N+y}));
         }
         void Snapshot(LeafList* changes=nullptr){
-            if(timed_){SnapshotTrace(changes);return;}
+            if(timed_){SnapshotTrace(changes);drive.tirePrint.Finish();return;}
             for(auto k:soil.AffectedPages(patch.TakeSurfaceChanges(),2)){
                 if(k.x<0||k.y<0||k.x>=Cells/N||k.y>=Cells/N)continue;
                 auto l=std::make_shared<Leaf>();
@@ -298,9 +300,12 @@ public:
                     for(size_t i=0;i<l->height.size();++i)error=std::max(error,std::abs(l->height[i]-it->second->height[i]));
                     if(error<.001f)continue;
                 }
+                const auto previous=leaves_.find(k);
+                drive.tirePrint.Apply(*l,previous==leaves_.end()?nullptr:previous->second.get());
                 leaves_[k]=std::move(l);
                 if(changes)changes->push_back(leaves_.at(k));
             }
+            drive.tirePrint.Finish();
         }
         const auto& Leaves()const{return leaves_;}
         bool Virgin()const{return patch.Edits().empty()&&mobility.MobileVolume()==0.;}

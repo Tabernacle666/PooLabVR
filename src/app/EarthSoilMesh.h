@@ -105,7 +105,7 @@ struct EarthSoilCut {
             for(unsigned j=4;j<planes.size();++j)if(Distance(j,p)<0.)outside[i]|=1u<<j;
         }
         for(int y=0;y<20;++y)for(int x=0;x<20;++x){
-            const auto i=y*21+x;const auto k=leaf->cover[y*20+x];
+            const auto i=y*21+x;const unsigned k=y*20+x;
             const auto triangle=[&](int b,int c){
                 if(!(outside[i]|outside[b]|outside[c]))emit(v[i],v[b],v[c],k);
                 else if(!(outside[i]&outside[b]&outside[c]))
@@ -117,7 +117,7 @@ struct EarthSoilCut {
     }
     template<class Emit> void Detail(Emit emit)const{
         SmoothDetail({},[&](const Sample& a,const Sample& b,const Sample& c,unsigned k){
-            emit(a.point,b.point,c.point,k);
+            emit(a.point,b.point,c.point,leaf->cover[k]);
         });
     }
 };
