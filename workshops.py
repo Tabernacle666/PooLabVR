@@ -4,12 +4,16 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import py_compile
 import re
 import subprocess
+import sys
 import tempfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parent
 FLAT = 'team/multiplayer'
+LAUNCHER_REF = '+refs/heads/integration:refs/remotes/origin/integration'
 ENV = dict(os.environ, GIT_TERMINAL_PROMPT='0', GCM_INTERACTIVE='Never')
 FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 VALID = re.compile(r'team/[a-z0-9][a-z0-9-]*')
@@ -31,10 +35,41 @@ def check(folder, branch):
         raise RuntimeError(f'Modifications locales dans {folder}')
 
 
+def launcher_lag():
+    return int(git(ROOT, 'rev-list', '--count', 'HEAD..refs/remotes/origin/integration'))
+
+
+def update_launcher(progress):
+    check(ROOT, 'integration')
+    git(ROOT, 'fetch', '--no-tags', '--no-write-fetch-head', '--refmap=', 'origin', LAUNCHER_REF)
+    target = git(ROOT, 'rev-parse', 'refs/remotes/origin/integration')
+    if git(ROOT, 'rev-list', '--count', target + '..HEAD') != '0':
+        raise RuntimeError('Commits locaux sur integration, mise à jour annulée.')
+
+    # Validate the fetched Python sources before replacing the working launcher.
+    progress('Compile')
+    with tempfile.TemporaryDirectory(prefix='OASIS-') as tmp:
+        archive = Path(tmp) / 'launcher.zip'
+        git(ROOT, 'archive', '--format=zip', '--output=' + str(archive), target, '--', '*.py')
+        with zipfile.ZipFile(archive) as source:
+            source.extractall(tmp)
+        result = subprocess.run([sys.executable, '-E', '-c', 'import launcher, workshops'],
+                                cwd=tmp, creationflags=FLAGS, capture_output=True, timeout=30)
+        if result.returncode:
+            raise RuntimeError(result.stderr.decode(errors='replace').strip() or 'Compilation impossible')
+    check(ROOT, 'integration')
+    git(ROOT, 'merge', '--ff-only', target)
+    if git(ROOT, 'rev-parse', 'HEAD') != target:
+        raise RuntimeError('La révision du lanceur a changé.')
+    for name in ('launcher.py', 'workshops.py'):
+        py_compile.compile(str(ROOT / name), doraise=True,
+                           invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
+
+
 def catalog():
     # Some installations only track main and a fixed list of old workshops.
     git(ROOT, 'fetch', '--no-tags', '--no-write-fetch-head', '--prune', '--refmap=',
-        'origin', '+refs/heads/team/*:refs/remotes/origin/team/*')
+        'origin', '+refs/heads/team/*:refs/remotes/origin/team/*', LAUNCHER_REF)
     paths = {}
     for line in git(ROOT, 'worktree', 'list', '--porcelain', '-z').split('\0'):
         if line.startswith('worktree '):

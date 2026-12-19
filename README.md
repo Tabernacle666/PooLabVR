@@ -4,6 +4,17 @@ Dans OASIS-INTEGRATION, ouvrir `run.bat` avec Git et Python 3.10+ (Tk)
 sous Windows 10 ou 11. `pull_compile_run.bat` actualise aussi le lanceur
 en avance rapide. Aucun moteur ne se compile dans ce dossier.
 
+## Mettre à jour le lanceur
+
+Depuis Solo ou Split, appuyer sur Haut puis A, ou cliquer sur
+**Lanceur · Pull | Compile | Restart**. Le nombre précédé de + indique
+les commits manquants sur `integration`. Un seul appui récupère le code,
+vérifie les imports Python, avance la branche, compile le lanceur et le
+redémarre. Les copies Flat et VR restent inchangées.
+
+Le bouton est grisé pendant une tâche ou une partie. En cas d’erreur,
+le lanceur reste ouvert et affiche la cause.
+
 ## Flat — gamepad requis
 
 Solo et Split affichent le retard de `team/multiplayer` et partagent la

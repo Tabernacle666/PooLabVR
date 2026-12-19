@@ -1,7 +1,9 @@
 """OASIS • Montréal 1994"""
 import ctypes as ct
 from concurrent.futures import ThreadPoolExecutor
+import os
 import queue
+import sys
 import tkinter as tk
 from tkinter import messagebox
 import workshops as ws
@@ -46,6 +48,8 @@ class Launcher:
         self.events = queue.SimpleQueue()
         self.states, self.busy, self.buttons = {}, {}, {}
         self.active = None
+        self.lag = None
+        self.restart = False
         self.scanning = False
         self.pads = Pads()
         self.material = self.profile = 0
@@ -62,6 +66,7 @@ class Launcher:
                  font=('Segoe UI', 10, 'bold')).pack(side='left')
         self.button(top, 'quit', 'Quitter').pack(side='right', padx=4)
         self.button(top, 'refresh', 'Actualiser').pack(side='right', padx=4)
+        self.button(top, 'update', '').pack(side='right', padx=4)
         self.flat = self.label('FLAT   —   GAMEPAD REQUIS')
         row = tk.Frame(self.body, bg=INK)
         row.pack(fill='x')
@@ -118,6 +123,9 @@ class Launcher:
         return f'{state.behind} commit{plural}   ·   {action}'
 
     def draw(self):
+        lag = f' · +{self.lag}' if self.lag else ''
+        action = self.busy.get('update', 'Pull | Compile | Restart')
+        self.buttons['update'].config(text=f'Lanceur{lag} · {action}')
         self.flat.config(text='FLAT   —   GAMEPAD REQUIS     /     Multiplayer')
         for mode in ('solo', 'split'):
             self.buttons[mode].config(text=f'{mode.upper()}   ·   {self.action_text(ws.FLAT)}')
@@ -142,7 +150,7 @@ class Launcher:
         self.buttons['next'].config(text=f'{self.page+1} / {self.last+1}   ›')
         if self.last:
             self.visible.extend(['prev', 'next'])
-        self.visible.extend(['refresh', 'quit'])
+        self.visible.extend(['update', 'refresh', 'quit'])
         if self.cursor not in self.visible:
             self.cursor = 'solo'
         for key in self.visible + ['prev', 'next']:
@@ -155,10 +163,10 @@ class Launcher:
                             or (self.active is not None and state.action == 'Jouer'))
             elif key in ('prev', 'next'):
                 disabled = not self.last
-            elif key == 'refresh':
+            elif key in ('update', 'refresh'):
                 disabled = self.scanning or bool(self.busy)
             self.buttons[key].config(bg=GOLD if selected else PANEL, fg=INK if selected else PAPER,
-                                     state='disabled' if disabled else 'normal')
+                                     state='disabled' if disabled or 'update' in self.busy else 'normal')
 
     def submit(self, job, done):
         future = self.pool.submit(job)
@@ -176,14 +184,15 @@ class Launcher:
         self.status.config(text='Vérification des branches…')
         self.draw()
         def discovered(f):
-            if f.exception() or not f.result():
+            if f.exception() or not f.result()[0]:
                 self.scanning = False
                 self.status.config(text=str(f.exception() or 'Aucune équipe trouvée')[-180:])
                 self.draw()
                 return
-            self.pending = len(f.result())
+            teams, self.lag = f.result()
+            self.pending = len(teams)
             self.fresh = {}
-            for key, (path, rev) in f.result().items():
+            for key, (path, rev) in teams.items():
                 def collect(result, k=key, p=path, r=rev):
                     self.fresh[k] = (ws.State(p, r, None, 'Bloqué', str(result.exception()))
                                      if result.exception() else result.result())
@@ -194,7 +203,27 @@ class Launcher:
                         self.status.config(text='Croix ou stick   ·   A choisir   ·   B quitter   ·   F5 actualiser')
                         self.draw()
                 self.submit(lambda k=key,p=path,r=rev: ws.inspect(k,p,r), collect)
-        self.submit(ws.catalog, discovered)
+        self.submit(lambda: (ws.catalog(), ws.launcher_lag()), discovered)
+
+    def update_launcher(self):
+        def stage(name):
+            self.busy['update'] = name + '…'
+            self.status.config(text=f'OASIS · integration · {name}…')
+            self.draw()
+
+        def done(f):
+            if f.exception():
+                self.busy.pop('update')
+                self.status.config(text=str(f.exception())[-180:])
+                self.draw()
+                messagebox.showerror('Mise à jour du lanceur', str(f.exception()), parent=self.root)
+                return
+            stage('Restart')
+            self.restart = True
+            self.root.after(200, self.root.destroy)
+
+        stage('Pull')
+        self.submit(lambda: ws.update_launcher(lambda name: self.events.put((stage, name))), done)
 
     def invoke(self, key, port=None):
         if self.buttons[key]['state'] == 'disabled':
@@ -202,6 +231,8 @@ class Launcher:
         self.cursor = key
         if key == 'quit':
             return self.close()
+        if key == 'update':
+            return self.update_launcher()
         if key == 'refresh':
             return self.refresh()
         if key in ('prev', 'next'):
@@ -281,6 +312,12 @@ class Launcher:
     def move(self, d):
         i = self.visible.index(self.cursor)
         if abs(d) == 3:
+            if i < 2 and d < 0:
+                self.cursor = 'update'
+                return self.draw()
+            if self.cursor == 'update' and d > 0:
+                self.cursor = 'solo'
+                return self.draw()
             if i < 2 and d > 0:
                 d = 2
             elif 2 <= i <= 4 and d < 0:
@@ -292,6 +329,8 @@ class Launcher:
         while not self.events.empty():
             fn, arg = self.events.get()
             fn(arg)
+        if self.restart:
+            return
         for port, edges in self.pads.poll():
             if not edges or not self.root.focus_displayof():
                 continue
@@ -331,5 +370,11 @@ if __name__ == '__main__':
         messagebox.showinfo('OASIS', 'Lanceur déjà actif ou inaccessible.')
     else:
         app = tk.Tk()
-        Launcher(app)
+        launcher = Launcher(app)
         app.mainloop()
+        if launcher.restart:
+            # The batch file waits for process exit, including mutex release.
+            if '--batch' in sys.argv:
+                sys.exit(42)
+            ct.windll.kernel32.CloseHandle(ct.c_void_p(handle))
+            os.execv(sys.executable, [sys.executable, str(ws.ROOT / 'launcher.py')])
