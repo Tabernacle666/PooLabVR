@@ -4,6 +4,7 @@ struct CouchMenu {
     bool split{};
     int port{-1},material{},profile{},restart{};
     bool paused{};
+    int initialProfile{},initialMaterial{};
     // A confirmed reset restarts the executable after clean shutdown, so
     // terrain, airborne parcels, GPU residency and player state all reset.
     int Choice()const{return 1000+int(split)+2*material+8*profile+40*(port+1);}
@@ -43,7 +44,7 @@ struct CouchMenu {
         fill(0,0,1920,14,accent);
         label(960,149,32,L"M O N T R \u00c9 A L     /     1 9 9 4",mint);
         label(960,178,195,L"OASIS",paper,900);
-        label(960,424,38,paused&&(profile!=couchMenu.profile||material!=couchMenu.material)?L"NOUVELLE PARTIE":paused?L"SOLO  /  SPLIT     +     Terrain conserv\u00e9":L"Le huit de boue   \u00b7   Les dunes   \u00b7   Le club",mint,500);
+        label(960,424,38,paused&&(profile!=initialProfile||material!=initialMaterial)?L"NOUVELLE PARTIE":paused?L"SOLO  /  SPLIT     +     Terrain conserv\u00e9":L"Le huit de boue   \u00b7   Les dunes   \u00b7   Le club",mint,500);
         if(phase.load()==1){
             for(int i=0;i<2;++i){
                 const bool active=split==bool(i);
@@ -55,7 +56,7 @@ struct CouchMenu {
             constexpr const wchar_t* names[]={L"Boue",L"Neige",L"Eau",L"Mousse"};
             constexpr const wchar_t* modes[]={L"Complet",L"Sans immeuble",L"Sans arbres",L"Sans v\u00e9g\u00e9tation",L"Terrain et v\u00e9hicules"};
             label(960,799,32,paused?L"A  Appliquer      B  Reprendre      X / Y  Nouvelle partie":L"Stick ou croix pour choisir      A  Jouer      B  Quitter",paper,500);
-            if(paused&&(profile!=couchMenu.profile||material!=couchMenu.material))label(960,958,30,L"A effacera le terrain pour changer le profil ou la mati\u00e8re",accent);
+            if(paused&&(profile!=initialProfile||material!=initialMaterial))label(960,958,30,L"A effacera le terrain pour changer le profil ou la mati\u00e8re",accent);
             label(960,888,28,(std::wstring(L"X   MatterGun   /   ")+names[material]+L"                Y   Test   /   "+modes[profile]).c_str(),mint,500);
         }else{
             label(960,609,48,split?L"SPLIT    /    2 JOUEURS":L"SOLO    /    1 JOUEUR",accent);
@@ -113,7 +114,7 @@ static LRESULT CALLBACK PauseProc(HWND w,UINT msg,WPARAM a,LPARAM b){
 static int PauseCouch(HWND parent,std::atomic<bool>& stop){
     CouchMenu menu;
     menu.split=couchMenu.split;menu.profile=couchMenu.profile;menu.material=couchMenu.material;
-    menu.paused=true;
+    menu.paused=true;menu.initialProfile=menu.profile;menu.initialMaterial=menu.material;
     WNDCLASSW wc{};wc.lpfnWndProc=PauseProc;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"OASIS.Rematch";
     if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return 0;
     RECT r{};GetWindowRect(parent,&r);
