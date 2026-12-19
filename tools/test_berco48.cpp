@@ -315,7 +315,10 @@ int main(int argc,char** argv){
     b.Attach();
     FourTraxDynamics q;
     q.ChangeSoil(&r->drive,0.);
-    q.x=64.;q.z=37.;
+    // Keep the two-material landing zone west of the municipal gravel pile.
+    // The old jet landed on its edge and the impact spray included gravel.
+    constexpr int centre=440;
+    q.x=centre*bed.CellSize();q.z=37.;
     auto step=[&](double t){
         q.implementLoad=b.Step(&earth,r,{q.x,q.z,q.yaw,q.speed,q.lateralSpeed,q.yawRate},q.Drive());
         q.Step({0.,t,t==0.?1.:0.,t==0.?1.:0.,AtcGear::First},0,128,0,128);
@@ -329,8 +332,8 @@ int main(int argc,char** argv){
     snow.snowFraction=1.;mud.forgivingMudFraction=1.;
     // Two independent stocks meet at the centreline, mixed only by the auger.
     const int row=int((q.z+2.06)*10.);
-    for(int x=634;x<646;++x)for(int z=row-2;z<row+3;++z)
-        bed.Deposit({x,z},{.23,x<640?snow:mud});
+    for(int x=centre-6;x<centre+6;++x)for(int z=row-2;z<row+3;++z)
+        bed.Deposit({x,z},{.23,x<centre?snow:mud});
     const auto total=[&]{return bed.EditedVolumeDelta()+r->mobility.MobileVolume()+b.held;};
     const auto initial=total();
     double mixed=0.,minimum=1.,maximum=0.;
@@ -343,13 +346,13 @@ int main(int argc,char** argv){
             const auto at=r->Local(point);
             if(h.snowFraction>.02&&h.forgivingMudFraction>.02){
                 assert(std::abs(h.snowFraction+h.forgivingMudFraction-1.)<1.e-7);
-                if(mist){++clouds;if(at.x>65.5)++landed;}
+                if(mist){++clouds;if(at.x>centre*bed.CellSize()+1.5)++landed;}
                 else ++jet;
             }
         });
     }
     for(const auto& [k,c]:bed.Edits()){
-        if(k.x<655||k.x>900||k.y<385||k.y>620)continue;
+        if(k.x<centre+15||k.x>centre+260||k.y<385||k.y>620)continue;
         const auto& h=SoilPatch::ActiveHistory(c);
         if(h.forgivingMudFraction>0.&&h.snowFraction>0.){
             mixed+=c.thicknessM*.01;
