@@ -54,6 +54,19 @@ inline constexpr Stock Stocks[]{
     { 12,-36,3.0,1.10,"HERBE + MARAIS",Bed::Fatal,SoilCover::Grass},
     { 36,-36,3.0,1.10,"HERBE + SABLE",Bed::Sand,SoilCover::Grass}
 };
+inline constexpr Stock Quarry{6.,-16.,5.3,3.65,"CHANTIER",Bed::Gravel};
+// Centre of a four-metre detail group. Include groups along the sloped
+// skirt and the excavation zone, even when the camera is with player two.
+inline bool StockGroup(double x,double z){
+    const auto covers=[&](const Stock& pile){
+        const double dx=std::max(0.,std::abs(x-pile.x)-2.);
+        const double dz=std::max(0.,std::abs(z-pile.z)-2.);
+        return dx*dx+dz*dz<pile.radius*pile.radius;
+    };
+    if(covers(Quarry)||(std::abs(x-6.)<=4.5&&std::abs(z+30.6)<=4.4))return true;
+    for(const auto& pile:Stocks)if(covers(pile))return true;
+    return std::max(std::abs(x),std::abs(z))<=6.;
+}
 inline void Install(SoilPatch& patch){
     patch.EnableHandlingYard();
     const double step=patch.CellSize();
@@ -64,9 +77,8 @@ inline void Install(SoilPatch& patch){
         earth.thicknessM-=std::min(1.65,rim*.93);
         patch.PlaceStock({x,y},earth);
     }
-    const Stock quarry{6.,-16.,5.3,3.65,"CHANTIER",Bed::Gravel};
     for(size_t index=0;index<=std::size(Stocks);++index){
-        const auto& pile=index==std::size(Stocks)?quarry:Stocks[index];
+        const auto& pile=index==std::size(Stocks)?Quarry:Stocks[index];
         const auto a=patch.Key({Mid+pile.x-pile.radius,Mid+pile.z-pile.radius});
         const auto b=patch.Key({Mid+pile.x+pile.radius,Mid+pile.z+pile.radius});
         for(auto y=a.y;y<=b.y;++y)for(auto x=a.x;x<=b.x;++x){

@@ -17,12 +17,15 @@ class FourTraxPrint {
     };
     struct Sweep {Contact first{},last{};bool connected{},pending{};};
     std::array<Sweep,4> wheels_{};
+    bool industrial_{};
 public:
+    FourTraxPrint()=default;
+    explicit FourTraxPrint(bool industrial):industrial_(industrial){}
     // One local frame per affected 10 cm cell. No per-frame history or GPU page.
     struct Mark {
         int16_t side{},arc{}; // tenths of a millimetre from the cell centre
         int8_t fx{},fy{};
-        uint8_t code{}; // depth in quarter millimetres, plus 64 for rear
+        uint8_t code{}; // quarter mm + 64 rear. Codes 129..255 carry industrial tread
         Point Encode(double x,double y)const{
             // Dry Earth detail has constant coast -100 and integral biome.
             // Keep the sign and the rounded biome. Decode before hydro shading.
@@ -83,9 +86,9 @@ public:
             if(!s.pending)continue;
             const auto& a=s.first;const auto& b=s.last;
             const bool rear=w==1||w==2;
-            const double pitch=2.*std::numbers::pi*b.radius/(rear?25.:30.);
+            const double pitch=2.*std::numbers::pi*b.radius/(industrial_?(rear?22.:18.):(rear?25.:30.));
             const double vx=b.p.x-a.p.x,vy=b.p.y-a.p.y,len2=vx*vx+vy*vy;
-            const double pad=std::max(a.halfLength,b.halfLength)+.2;
+            const double pad=std::max(a.halfLength,b.halfLength)+(industrial_?.31:.2);
             const auto cell=[](double x){return std::clamp(int(std::floor(x*10.)), -1,20);};
             const int x0=std::max(0,cell(std::min(a.p.x,b.p.x)-pad-ox));
             const int y0=std::max(0,cell(std::min(a.p.y,b.p.y)-pad-oy));
@@ -99,7 +102,9 @@ public:
                 const double dx=rx-t*vx,dy=ry-t*vy;
                 const double fx=std::lerp(a.forward.x,b.forward.x,t),fy=std::lerp(a.forward.y,b.forward.y,t);
                 const double side=dx*fy-dy*fx,along=dx*fx+dy*fy;
-                if(std::abs(side)>(rear?.178:.167)||std::abs(along)>b.halfLength+.05)continue;
+                const double margin=industrial_?((rear?.497:.32)*.46+.071):(rear?.178:.167);
+                if(industrial_&&leaf.cover[y*20+x]>=9)continue;
+                if(std::abs(side)>margin||std::abs(along)>b.halfLength+.05)continue;
                 // Wheel spin or lateral scraping washes out the block edges.
                 const double strength=1./(1.+3.*std::lerp(a.slip,b.slip,t)/(1.+std::lerp(a.speed,b.speed,t)));
                 const double depth=std::min(.016,std::lerp(a.sinkage,b.sinkage,t))*strength;
@@ -107,7 +112,7 @@ public:
                 const double arc=std::remainder(a.phase*a.radius+t*roll+along,pitch);
                 if(d<1){if(std::abs(side)<.1)write(y*20+x,{});continue;}
                 write(y*20+x,{int16_t(std::round(side*10000.)),int16_t(std::round(arc*10000.)),
-                    int8_t(std::round(127.*fx)),int8_t(std::round(127.*fy)),uint8_t(d+(rear?64:0))});
+                    int8_t(std::round(127.*fx)),int8_t(std::round(127.*fy)),uint8_t((industrial_?128+std::min(63,d):d)+(rear?64:0))});
             }
         }
         if(edit)leaf.print=std::move(edit);

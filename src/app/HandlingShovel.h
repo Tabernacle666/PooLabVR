@@ -84,13 +84,25 @@ public:
         }
         // Blade lip at 1.38 m. Allow a small reach margin in seated VR,
         // and stop at the first bank even if the controller is inside it.
+        const bool unloading=Volume()>0.;
+        const auto carried=unloading?Contents():Matter::SoilHistory{};
         for(int i=0;i<=40;++i){
             const auto point=grip+forward*(.05*i);
             const auto p=region->Local(point);
             if(!region->Owns(p))break;
             const auto floor=region->Position(p,region->soil.Height(p)+region->patch.WaterDepth(region->patch.Key(p)));
-            if(EarthGeo::Dot(point-floor,region->up)<=.17)
-                return Stroke(region->patch,region->patch.Key(p));
+            const auto gap=EarthGeo::Dot(point-floor,region->up);
+            if(gap>.17)continue;
+            if(Stroke(region->patch,region->patch.Key(p))){
+                const auto h=unloading?carried:Contents();
+                const auto drift=forward-region->up*EarthGeo::Dot(forward,region->up);
+                earth.Mist(floor,region->up*.57-drift*.23,h,.32,.14);
+                if(h.waterFraction>.01)earth.Ring(*region,p,.31);
+                return true;
+            }
+            // Empty asphalt in the reach margin must not hide a bank just
+            // beyond it. Never tunnel through a solid floor.
+            if(gap<=0.)break;
         }
         return false;
     }

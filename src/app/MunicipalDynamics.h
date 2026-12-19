@@ -1,5 +1,6 @@
 #pragma once
 #include "EarthSoilAdmission.h"
+#include "SoilWheel.h"
 #include <numbers>
 
 namespace OASIS::VehicleLab {
@@ -47,7 +48,14 @@ struct MunicipalDynamics : TractorChassis {
             mass+=v*Matter::MaterialForHistory(Matter::ReceptionMud,h).bulkDensityKgM3;
         }
     };
-    Payload front{},rear{};
+    Payload front{},rear{},pads[2]{};
+    unsigned endStops{},discharge[2]{};
+    double biteDelay[2]{};
+    double PadAngle(int i)const{return box?134.:13.+(legAngle[i]-13.)*legs;}
+    Point Pad(int i)const{
+        const auto a=PadAngle(i)*R;
+        return {(i?1.:-1.)*(.696+1.09*sin(a)),-1.76,.829+1.09*cos(a)};
+    }
     MunicipalDynamics(){x=parkX;z=parkZ;}
     double legAngle[2]{134.,134.};
     bool supported[2]{};
@@ -102,10 +110,11 @@ struct MunicipalDynamics : TractorChassis {
         const double requested=angle+v*rate*dt;
         angle=std::clamp(requested,lo,hi);
         const bool stop=angle!=requested&&std::abs(v)>.08;
-        if(stop&&!stopped[i]){++strike;shock=std::abs(v);shockAge=0.;}
+        if(stop&&!stopped[i]){endStops|=1u<<i;++strike;shock=std::abs(v);shockAge=0.;}
         stopped[i]=stop;
         pressure=std::max(pressure,stop?1.:.55*std::abs(v));
     }
+    Matter::SoilWheelState wheels[4];
     // Equivalent tyre springs. The chassis has no suspension travel.
     void Drive(EarthSoilAdmission::Region& region,MunicipalCommand c,double dt,bool mobile){
         const double mass=7320.+front.mass+rear.mass-(box?900.:0.);
@@ -124,15 +133,41 @@ struct MunicipalDynamics : TractorChassis {
             const double n=mass*9.81*(fore?fraction:1.-fraction)*std::clamp(.5-s*lateral,0.,1.)*(1.-legLoad);
             deflection[i]=std::clamp(n/tyre.stiffness,.001,.082);
             ground[i]=region.soil.Height(p)+tyre.staticDeflection-deflection[i];
-            double grip=.86;
+            const double chord=2.*sqrt(deflection[i]*(2.*tyre.radius-deflection[i]));
+            double length=chord,grip=.86;
             if(h.thicknessM>.001){
                 const auto m=region.patch.BearingMaterial(h,Matter::ReceptionMud);
                 const auto& mix=Matter::SoilPatch::ActiveHistory(h);
-                const double chord=2.*sqrt(deflection[i]*(2.*tyre.radius-deflection[i]));
                 const auto b=Matter::SolveSoilBearing(m,mix,n,tyre.radius,tyre.width,chord);
-                ground[i]-=std::min({h.thicknessM,b.sinkageM,tyre.radius*.58});
+                length=std::clamp(b.contactLengthM,chord,tyre.radius*1.3);
                 grip=std::clamp(m.peakFrictionTan*(1.-mix.excessPressureRatio),.12,.90);
             }
+            // Resolve the whole contact patch, including a shoulder entering
+            // a bank before the hub does. The rear axle is the turning origin.
+            const double turn=speed*tan(steering)/wheelbase;
+            const double along=speed-turn*s*tyre.side,across=turn*(tyre.axle-rearTyre.axle);
+            const double angle=yaw+(fore?steering:0.);
+            const double dx=sin(angle),dz=cos(angle);
+            const Matter::Tangent2 velocity{sin(yaw)*along+cos(yaw)*across,cos(yaw)*along-sin(yaw)*across};
+            const double rolling=velocity.x*dx+velocity.y*dz;
+            const double peripheral=lock[fore?0:2]?speed:rolling;
+            bool soft=h.thicknessM>0.;
+            if(!soft)for(double u:{-.5,.5})for(double v:{-.5,.5}){
+                const auto k=region.patch.Key({p.x+u*length*dx+v*tyre.width*dz,p.y+u*length*dz-v*tyre.width*dx});
+                soft|=region.patch.Read(k).thicknessM>0.;
+            }
+            Matter::SoilWheelResult contact{};
+            if(soft){
+                contact=Matter::StepSoilWheel(region.patch,Matter::ReceptionMud,wheels[i],p,
+                    std::atan2(dz,dx),length,tyre.width,.04,n,velocity,peripheral,dt,&region.mobility);
+                // StepSoilWheel already subtracts the depression in the bed.
+                ground[i]-=std::min(contact.sinkageM,tyre.radius*.58);
+            }else wheels[i].contacts.clear();
+            const double slip=std::hypot(velocity.x-dx*peripheral,velocity.y-dz*peripheral);
+            constexpr unsigned wheelOrder[]{0,3,1,2};
+            region.municipalPrint.Observe(wheelOrder[i],p,{dx,dz},-spin[i]-.5*std::numbers::pi,
+                tyre.radius,length,contact.sinkageM,slip,std::abs(rolling),contact.mudLoadN>0.);
+            if(mobile)spin[i]-=peripheral*dt/(tyre.radius-deflection[i]);
             if(region.patch.WaterDepth(key)>.03)grip*=.45;
             limit[i]=n*grip;
         }
@@ -165,11 +200,81 @@ struct MunicipalDynamics : TractorChassis {
         x+=sin(yaw)*speed*dt;z+=cos(yaw)*speed*dt;
         // This lab machine stays in the 128 m material chart.
         if(x<9||x>119||z<9||z>119){x=std::clamp(x,9.,119.);z=std::clamp(z,9.,119.);speed=0;}
-        for(int i=0;i<4;++i)
-            spin[i]-=(speed-(i%2?1.:-1.)*.84*turn*(lock[i<2?0:2]?0.:1.))*dt/((i<2?.477:.70)-deflection[i]);
+    }
+    using Region=EarthSoilAdmission::Region;
+    WorldPoint Vector(const Region& r,Point v)const{
+        v=v.Yaw(yaw/R);
+        return r.east*v.x+r.north*v.f+r.up*v.h;
+    }
+    void Burst(EarthSoilAdmission& earth,Region& r,Point tip,Point direction,const Matter::SoilHistory& h,double energy){
+        const auto q=Chart(tip);
+        const auto at=r.Position(q,std::max(Y(tip),r.soil.Height(q))+.025);
+        const auto dir=Vector(r,direction);
+        const double dry=h.gravelFraction+h.dryEarthFraction+h.sandFraction;
+        const double radius=(.055+.038*energy)*(1.+dry);
+        earth.Mist(at,dir*(.18*energy)+r.up*(.32+.12*energy),h,.20+.24*dry,radius);
+    }
+    // Account for a parcel exactly once. The soil solver owns its flight,
+    // impact, redistribution and any crossing into another terrain patch.
+    void Shed(EarthSoilAdmission& earth,Region& r,Point tip,Point velocity,Payload& load,double amount){
+        const double v=std::min(load.volume,amount);
+        if(v<=0.)return;
+        const auto q=Chart(tip);
+        const auto at=r.Position(q,std::max(Y(tip),r.soil.Height(q)+.02+std::cbrt(.239*v)));
+        velocity.f+=speed;
+        if(!earth.Launch(at,Vector(r,velocity),v,load.mix)){
+            const auto k=r.patch.Key(q);
+            if(!r.patch.InMatterDomain(k))return;
+            const double cell=r.patch.CellSize();
+            r.patch.Deposit(k,{v/(cell*cell),load.mix});
+        }
+        load.mass*=1.-v/load.volume;load.volume-=v;
+        if(load.volume<1.e-12)load={};
+    }
+    void Shoes(EarthSoilAdmission& earth,Region& r,bool down){
+        if(down&&!supported[0]&&!supported[1])return;
+        ++strike;shockAge=0.;shock=down?.72:.94;
+        const double step=r.patch.CellSize();
+        for(int i=0;i<2;++i){
+            const double side=i?1.:-1.;
+            auto& pad=pads[i];
+            const auto foot=Pad(i);
+            if(down){
+                if(!supported[i])continue;
+                const auto q=Chart(foot);
+                if(r.patch.WaterDepth(r.patch.Key(q))>.001)earth.Ring(r,q,.52);
+                // Press a shallow layer into the shoe. Cohesive soil and
+                // snow stick through the lift, dry grit mostly flies off.
+                for(int a=-1;a<=1;++a)for(int b=-1;b<=1;++b){
+                    const auto at=Chart(foot+Point{a*step,b*step,0});
+                    const auto k=r.patch.Key(at);
+                    const auto c=r.patch.Read(k);
+                    if(c.thicknessM<=0.||std::abs(r.soil.Height(at)-r.soil.Height(q))>.09)continue;
+                    pad.Load(r.patch.Extract(k,std::min(.012,Matter::SoilPatch::ActiveDepth(c))),step*step);
+                }
+                if(pad.volume<=0.)continue;
+                const auto& h=pad.mix;
+                const double loose=h.gravelFraction+h.dryEarthFraction+h.sandFraction;
+                Burst(earth,r,foot,{side,0,0},h,1.65);
+                Shed(earth,r,foot,{side*1.35,-.32,1.26},pad,pad.volume*(.19+.70*loose+.21*h.snowFraction));
+            }else if(pad.volume>0.){
+                Burst(earth,r,foot,{side,0,0},pad.mix,1.1);
+                Shed(earth,r,foot,{side*.76,-.28,.26},pad,pad.volume*.62);
+                Shed(earth,r,foot,{side*1.15,.22,.08},pad,pad.volume);
+            }
+        }
+    }
+    void Jolt(EarthSoilAdmission& earth,Region& r,Point tip,Payload& load,bool back){
+        if(load.volume<=0.)return;
+        const auto direction=Point{0,back?-1.:1.,0}.Yaw(back?swing:0.);
+        Burst(earth,r,tip,direction,load.mix,.7+2.2*shock);
+        const double amount=std::min(load.volume*.025,(back?.0009:.002)*shock);
+        for(double side:{-1.,1.})
+            Shed(earth,r,tip+Point{side*(back?.16:.67),0,0}.Yaw(back?swing:0.),
+                direction*(.48+shock)+Point{side*.64,0,shock},load,amount*.5);
     }
     void Cut(EarthSoilAdmission::Region& r,Point tip,double width,double angle,double stroke,
-             double dt,Payload* payload,bool back,bool dump){
+             double dt,Payload* payload,bool back,bool dump,EarthSoilAdmission* world=nullptr){
         const auto across=Point{1,0,0}.Yaw(angle);
         if((!dump&&stroke<.00001)||(dump&&(!payload||payload->volume<=0.)))return;
         const double step=r.patch.CellSize(),area=step*step;
@@ -180,6 +285,12 @@ struct MunicipalDynamics : TractorChassis {
         double work=0;
         if(dump&&payload&&payload->volume>0.){
             const double v=std::min(payload->volume,dt*capacity*1.6);
+            if(world){
+                // Walk the lip in a low-discrepancy sequence, one packet per substep.
+                const double u=std::fmod(++discharge[back]*.61803398875,1.)-.5;
+                Shed(*world,r,tip+across*(u*width),Point{u*.4,back?-.65:.65,-.38}.Yaw(angle),*payload,v);
+                return;
+            }
             for(int i=0;i<n;++i){
                 auto p=Chart(tip+across*((i+.5)*width/n-width*.5));
                 r.patch.Deposit(r.patch.Key(p),{v/(area*n),payload->mix});
@@ -188,6 +299,9 @@ struct MunicipalDynamics : TractorChassis {
             if(payload->volume<1.e-10)*payload={};
             return;
         }
+        Payload bite{};
+        const bool sample=world&&biteDelay[back]<=0.;
+        Point source{};
         for(int i=0;i<n;++i){
             const auto edge=tip+across*((i+.5)*width/n-width*.5);
             const auto p=Chart(edge);
@@ -198,22 +312,51 @@ struct MunicipalDynamics : TractorChassis {
             if(buried<=0.)continue;
             const auto material=r.patch.Read(k);
             if(material.thicknessM<=0.)continue;
-            const double resistancePa=Matter::SoilPatch::ActiveHistory(material).gravelFraction>.5?165000.:105000.;
-            work+=resistancePa*buried*width/n;
-            double depth=std::min({buried,stroke*1.55,force/(width*resistancePa)});
-            if(payload)depth=std::min({depth,(capacity-payload->volume)/area,(kg-payload->mass)/(area*2150.)});
-            if(depth<=0.)continue;
-            const auto parcel=r.patch.Extract(k,depth);
-            if(payload)payload->Load(parcel,area);
-            else {
-                const auto to=Chart(edge+Point{0,speed<0?-.29:.29,0}.Yaw(angle));
-                r.patch.Deposit(r.patch.Key(to),parcel);
+            const auto& h=Matter::SoilPatch::ActiveHistory(material);
+            const double snow=h.snowFraction;
+            const double resistancePa=std::lerp(h.gravelFraction>.5?165000.:105000.,12000.,snow);
+            work+=resistancePa*std::min(buried,Matter::SoilPatch::ActiveDepth(material))*width/n;
+            const double cut=std::min({buried,stroke*(1.55+3.*snow),force/(width*resistancePa),
+                Matter::SoilPatch::ActiveDepth(material)});
+            double taken=0.;
+            if(payload){
+                const double room=std::min({cut,(capacity-payload->volume)/area,(kg-payload->mass)/(area*2150.)});
+                if(room>0.){
+                    const auto parcel=r.patch.Extract(k,room);
+                    payload->Load(parcel,area);
+                    taken=parcel.thicknessM;
+                    if(sample)bite.Load(parcel,area);
+                }
             }
+            // A full loader still ploughs the exposed snow layer. Do not
+            // pull up the gravel under it or cut a second layer in this pass.
+            if(cut>taken&&(!payload||(!back&&snow>.5&&speed>0.))){
+                const double side=(i+.5)*2./n-1.;
+                const auto to=Chart(edge+Point{snow*.38*side,speed<0?-.29:.29,0}.Yaw(angle));
+                if(r.patch.InMatterDomain(r.patch.Key(to))){
+                    const auto parcel=r.patch.Extract(k,cut-taken);
+                    r.patch.Deposit(r.patch.Key(to),parcel);
+                    taken+=parcel.thicknessM;
+                    if(sample)bite.Load(parcel,area);
+                }
+            }
+            if(sample)source=source+edge*taken;
+        }
+        if(world&&bite.volume>1.e-7){
+            source=source*(area/bite.volume);
+            const auto dir=Point{0,back?-1.:1.,0}.Yaw(angle);
+            const double energy=std::clamp(stroke/dt,.45,4.);
+            Burst(*world,r,source,dir,bite.mix,energy);
+            if(payload)Shed(*world,r,source,dir*.83+Point{.47,0,.62},*payload,std::min(.00032,bite.volume*.06));
+            biteDelay[back]=.085;
         }
         resistance+=std::min(work,force);
         pressure=std::max(pressure,std::min(1.,work/force));
     }
-    void Step(EarthSoilAdmission::Region& r,MunicipalCommand c,double dt){
+    void Step(EarthSoilAdmission::Region& r,MunicipalCommand c,double dt,EarthSoilAdmission* world=nullptr){
+        endStops=0;
+        for(auto& t:biteDelay)t-=dt;
+        const double oldLegs=legs;
         const auto before=Edge(),teeth=Teeth();
         shockAge+=dt;shock*=exp(-dt*14.);
         pressure=0.;
@@ -224,6 +367,7 @@ struct MunicipalDynamics : TractorChassis {
         const bool mobile=!flipped&&seat==0&&legs==0;
         const bool digging=flipped&&seat==1&&legs==1&&supported[0]&&supported[1];
         Drive(r,c,dt,mobile);
+        if(world&&legs!=oldLegs&&(legs==1.||legs==0.))Shoes(*world,r,legs==1.);
         resistance=0;
         for(int i=0;i<2;++i)door[i]=Approach(door[i],open[i]?1.:0.,dt*1.1);
         window=Approach(window,vent?1.:0.,dt*.9);
@@ -270,13 +414,15 @@ struct MunicipalDynamics : TractorChassis {
             pressure=.65;
         }
         if(legs>0&&legs<1)pressure=.6;
+        if(world&&(endStops&3u)&&!blade)Jolt(*world,r,Edge(),front,false);
+        if(world&&(endStops&0x78u)&&!box)Jolt(*world,r,Teeth(),rear,true);
         const auto travel=[](Point p){return std::hypot(p.x,p.f,p.h);};
         if(mobile){
             Cut(r,Edge(),blade?2.5:2.08,blade?plowYaw:0.,travel(before-Edge())+std::max(0.,speed)*dt,
-                dt,blade?nullptr:&front,false,!blade&&tilt<-32.);
-            if(box)Cut(r,{0,-2.39,grader-.42},2.21,0,std::abs(speed)*dt,dt,nullptr,true,false);
+                dt,blade?nullptr:&front,false,!blade&&tilt<-32.,world);
+            if(box)Cut(r,{0,-2.39,grader-.42},2.21,0,std::abs(speed)*dt,dt,nullptr,true,false,world);
         }
-        if(digging)Cut(r,Teeth(),.61,swing,travel(teeth-Teeth()),dt,&rear,true,curl<-68.);
+        if(digging)Cut(r,Teeth(),.61,swing,travel(teeth-Teeth()),dt,&rear,true,curl<-68.,world);
         const double pedal=mobile?std::abs(c.forward-c.reverse):0.;
         const double goal=800.+1400.*std::max(pedal,.84*pressure)-130.*std::min(1.,resistance/38000.);
         rpm+=(goal-rpm)*(1.-exp(-dt/.27));

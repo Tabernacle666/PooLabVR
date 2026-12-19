@@ -143,14 +143,11 @@ class SurfaceSupply {
             if(g.leaves.empty()||d<g.distance)g.distance=d;
             g.leaves[{leaf->region,leaf->key.x,leaf->key.y}]=leaf;
             g.lastChange=revision;
-            // Keep the stock and basin at the same priority as fresh local
-            // contacts. The 64 original groups fit the normal 80-group pool.
+            // Keep both the original stock and the municipal work site visible.
             if(leaf->region==EarthSoilAdmission::YardKey()){
                 const auto x=double(leaf->key.x/2)*4.+2.-Yard::Mid;
                 const auto z=double(leaf->key.y/2)*4.+2.-Yard::Mid;
-                g.stock=std::max(std::abs(x),std::abs(z))<=6.;
-                for(const auto& pile:Yard::Stocks)
-                    if(std::abs(x-pile.x)<=2.&&std::abs(z-pile.z)<=2.)g.stock=true;
+                g.stock=Yard::StockGroup(x,z);
             }
         };
         // Rehydrate from physical history on entry. Between transitions only
@@ -169,7 +166,9 @@ class SurfaceSupply {
             if(!pressureCenter_)pressureCenter_=eye;
             // Evict visual copies only. Fresh contacts outrank old work.
             const bool inYard=EarthSoilAdmission::Locate(eye-surface_.body.center)==EarthSoilAdmission::YardKey();
-            const auto older=[inYard](const auto& a,const auto& b){
+            const auto older=[this,inYard](const auto& a,const auto& b){
+                if(inYard&&(a.second.lastChange==revision_)!=(b.second.lastChange==revision_))
+                    return a.second.lastChange!=revision_;
                 if(inYard&&a.second.stock!=b.second.stock)return !a.second.stock;
                 if(a.second.lastChange!=b.second.lastChange)return a.second.lastChange<b.second.lastChange;
                 return a.second.distance>b.second.distance;
