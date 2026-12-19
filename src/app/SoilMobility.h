@@ -250,10 +250,14 @@ public:
     void Push(const std::vector<SoilTransfer>& moves) {
         patch_.Transfer(moves);
     }
-    void Step(double dt) {
+    void Step(double dt){Step(dt,dt);}
+    // Only the passive sand stencil can integrate a longer interval. The
+    // material clock and every airborne parcel still use the actual step.
+    void Step(double dt,double settleDt) {
         lastWork_=lastSnowWork_=lastSnowTransfers_=0;
         if(dt<=0.)return;
         patch_.AdvanceTime(dt);
+        if(settleDt<=0.&&parcels_.empty()&&!patch_.PendingMobility())return;
         ConsumeWakes();
         if(parcels_.empty()&&active_.empty())return;
         const double cell=patch_.CellSize();
@@ -470,7 +474,7 @@ public:
                 const double excess=sourceHeight-patch_.SurfaceDelta(n)-baseNeighbour-yieldHead;
                 // Passive relaxation only. New wheel contacts wake the cells again.
                 if(excess<=sleepRelief)continue;
-                const double fraction=-std::expm1(-dt*std::sqrt(gravity_*excess)/distance);
+                const double fraction=-std::expm1(-settleDt*std::sqrt(gravity_*excess)/distance);
                 const double weight=(x==0||y==0)?4.:1.;
                 const double depth=std::min(movable,excess*weight/40.*fraction);
                 if(depth>0.&&source.thicknessM-depth<source.thicknessM){

@@ -93,6 +93,8 @@ public:
         bool timed_{},changing_{},held_{};
         uint64_t seenRevision_{};
         TraceCadence cadence_;
+        bool passiveSand_{};
+        double sandElapsed_{};
         // Ownership is immutable. Remember the result of the geographic
         // query only in the 2 m squares visited by physical operations.
         using Ownership=std::array<int8_t,N*N>;
@@ -241,18 +243,31 @@ public:
             return surface_.body.center+Unit(Radial(p))*(Planet::Radius+altitude);
         }
         void Tick(double dt){
-            mobility.Step(dt);
+            // Consume the very same MT2 sample for diffusion and publication.
+            // Wheel/tool edits and parcels always run immediately. Never replay
+            // missed steps, or give a new contact time from before its arrival.
+            passiveSand_=dt>0.&&timed_&&recipes_.front()==Matter::FieldMaterial::PlanetSand&&
+                mobility.ActiveCells()&&!patch.PendingMobility()&&mobility.Parcels().empty();
+            if(passiveSand_){
+                sandElapsed_+=dt;
+                const bool due=cadence_.Due(std::llround((patch.TimeS()+dt)*1.e9),!changing_);
+                mobility.Step(dt,due?std::exchange(sandElapsed_,0.):0.);
+            }else{
+                if(dt>0.)sandElapsed_=0.;
+                mobility.Step(dt);
+            }
         }
         void Publish(LeafList& changes,TraceStats& stats,bool held){
             const bool leaving=held_&&!held;
             held_=held;
+            if(passiveSand_&&sandElapsed_>0.&&!leaving)return;
             const bool fresh=seenRevision_!=patch.SurfaceRevision();
             seenRevision_=patch.SurfaceRevision();
             if(fresh)++stats.changedFrames;
             if(!patch.PendingSurface()){changing_=false;return;}
             // Finalize any unsampled tail on the first quiet frame or departure.
             // Until then the patch retains a union of keys, never old meshes.
-            const bool take=!timed_||leaving||!fresh||
+            const bool take=!timed_||leaving||!fresh||passiveSand_||
                 cadence_.Due(std::llround(patch.TimeS()*1.e9),!changing_);
             changing_=fresh&&!leaving;
             if(!take)return;

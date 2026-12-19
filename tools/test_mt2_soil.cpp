@@ -9,7 +9,7 @@ using namespace OASIS;
 using namespace VehicleLab;
 
 struct Result {
-    size_t versions{},passive{},transfers{};
+    size_t versions{},passive{},contactWork{},transfers{};
     double distance{};
 };
 static Result Run(EarthGeo::Coord site,bool enabled){
@@ -35,6 +35,7 @@ static Result Run(EarthGeo::Coord site,bool enabled){
             ++ticks;
         }
         admission.Tick(1./72.);
+        if(frame<2*72)result.contactWork+=r->mobility.LastWork();
         const auto leaves=admission.SnapshotChanges();
         if(!frame)assert(!leaves.empty());
         result.versions+=leaves.size();
@@ -58,7 +59,8 @@ int main(int argc,char** argv){
         if(site.lat<0.){
             assert(before.transfers>0&&after.transfers==0&&after.passive==0);
         }else{
-            assert(before.passive==after.passive&&before.distance==after.distance);
+            assert(before.contactWork==after.contactWork&&before.distance==after.distance);
+            assert(after.passive<before.passive);
         }
         std::cout<<(site.lat<0.?"Antarctica":"Sahara")<<" leaf versions "<<before.versions<<" -> "<<after.versions
             <<", passive cells "<<before.passive<<" -> "<<after.passive
