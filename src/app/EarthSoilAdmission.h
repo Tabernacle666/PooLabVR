@@ -84,7 +84,21 @@ public:
         Matter::SoilCellKey key;
         WorldPoint center,up,east,north;
         std::array<float,441> height{};
+        // Same byte and triangles as dry ground. Codes 0..9 are dry.
+        // Above that, retain the exposed substrate and a shallow optical depth.
         std::array<uint8_t,400> cover{};
+        static uint8_t EncodeCover(unsigned bed,double depth){
+            if(depth<=.0005)return uint8_t(bed);
+            const auto band=unsigned(std::min(24.,1.+std::sqrt(depth/.002)));
+            return uint8_t(bed+10*band);
+        }
+        static unsigned BedKind(unsigned code){return code%10;}
+        static float FilmM(unsigned code){
+            const auto band=code/10;
+            if(!band)return 0.f;
+            const float q=float(band)-.5f;
+            return .002f*q*q;
+        }
         Matter::FieldMaterial substrate{};
         FourTraxPrint::Image print;
         Matter::Tangent2 Local(WorldPoint p)const{
@@ -242,6 +256,7 @@ public:
                 if(n.Length()<1.e-8)return;
                 ground_->push_back({x,y,z,n,Dot(n,a-surface_.body.center)});
             });
+            patch.SetWaterGround([this](Matter::Tangent2 p){return Ground(p);});
             soil.SetBackground(this,&Background);
             drive.BindMobility(mobility);
             drive.SetGroundQuery(this,[](const void* r,double x,double z,double){
@@ -316,8 +331,8 @@ public:
             stats.publishedLeaves+=changes.size()-before;
         }
         uint8_t Cover(CellKey c)const{
-            if((patch.HasWaterEdits()||patch.HandlingYard())&&patch.WaterDepth(c)>.0005)return 10;
-            return uint8_t(patch.SurfaceKind(c));
+            const auto depth=patch.HasWaterEdits()||patch.HandlingYard()?patch.WaterDepth(c):0.;
+            return Leaf::EncodeCover(patch.SurfaceKind(c),depth);
         }
         double VisibleRelief(CellKey v)const{
             const double h=soil.GridHeight(v);
@@ -325,14 +340,14 @@ public:
                 double depth=0.;
                 for(int y=-1;y<=0;++y)for(int x=-1;x<=0;++x)
                     depth+=patch.WaterDepth({v.x+x,v.y+y});
-                return h+.25*depth;
+                if(depth>0.)return h+.25*depth;
             }
             // The opaque slurry masks the submerged rut. Keep the displaced
             // banks and the true bed under the wheels. Test the four touching
             // columns so adjacent meshes agree even at a material boundary.
             if(h>=0.||!patch.IslandTrace())return h;
             if(patch.HandlingYard()&&v.x>=590&&v.x<=690&&v.y>=590&&v.y<=690)
-                return std::max(-.025,h);
+                return patch.HasWaterEdits()?h:std::max(-.025,h);
             for(int y=-1;y<=0;++y)for(int x=-1;x<=0;++x)
                 if(patch.FieldAt({v.x+x,v.y+y})!=Matter::FieldMaterial::PlanetMarsh)return h;
             return std::max(-.02,h);

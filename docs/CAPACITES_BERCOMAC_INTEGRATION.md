@@ -29,9 +29,19 @@ La boîte automatique conserve la clutch centrifuge et ses temps de reprise. Ell
 
 Chaque prélèvement conserve les fractions de matière pondérées par volume. Le premier paquet part immédiatement. En continu, cinq pas alimentent un paquet à 24 Hz. Le dernier paquet part dès la fin de la prise. Une interruption rend le reliquat à sa région source. Les paquets en vol suivent la balistique du sol technique et déposent leur volume, y compris aux frontières de régions. Hors sol récepteur, le volume revient à la dernière cellule valide.
 
-La tarière arrache la tourbe et la mousse. La densité et le travail de coupe diffèrent entre les deux. L’eau charge le rotor sans opposer de butée solide à la lame. À la retombée, la fraction liquide s’étale de cellule en cellule sur le lit solide. Seul le voisinage perturbé travaille à 24 Hz. Les échanges s’arrêtent sous 4 mm de différence de niveau. Ce modèle local de surface libre ne simule ni les vagues ni les écoulements entre régions.
+La tarière arrache la tourbe et la mousse. La densité et le travail de coupe diffèrent entre les deux. L’eau charge le rotor sans opposer de butée solide à la lame. À la retombée, la fraction liquide s’étale de cellule en cellule sur le lit solide. Seul le voisinage perturbé travaille à 24 Hz. Les échanges s’arrêtent sous 5 mm de différence de niveau ou si les deux cellules portent moins de 1 mm d’eau. Ce modèle local de surface libre ne simule ni les vagues ni les écoulements entre régions.
 
 Le rendu répartit 64 grains par paquet entre la neige, les gouttes et les autres matières de teinte pondérée. À l’impact, une couronne de particules repart dans toutes les directions selon la vitesse et le volume du paquet. Les nuages de 24 grains à la tarière, à la turbine et au bec gardent le même mélange. Les rides partent de l’impact et des contacts des pneus dans l’eau, même sans outil. Ces effets ne créent aucun volume.
+
+## Essai de brèche
+
+Sur le tarmac au sud du bassin, former un anneau d’environ 2 m de diamètre avec le Mudgun. Verser six tirs de Watergun au centre (192 L), laisser reposer et ouvrir le côté bas à la pelle. Enlever toute l’épaisseur du bourrelet. Une pelle de boue sèche suffit à réveiller l’eau adjacente si elle ouvre un passage. Recommencer en creusant une rigole dans un dépôt de terre en aval.
+
+La pente géographique est interpolée entre les quatre coins de chaque tuile de 2 m. Les ornières, trous et levées gardent la résolution de 10 cm. MT2 ne traite que les cellules réveillées. Les arrivées, retraits et mouvements de niveau d’au moins 6 mm alimentent les mêmes triangles MG2 que le sol. Un octet combine recette du fond et profondeur optique. La transparence est simulée par la teinte du fond sous les reflets existants.
+
+Dès 5 mm d’eau, la fraction de sable ou de terre sèche de la couche exposée devient de la boue amusante. Le tapis de racines, s’il existe, garde son épaisseur et sa couverture. Sa rigidité tombe à 48 % et son travail de rupture à 65 %. Ce réglage de jeu persiste dans la session sans minuterie de séchage. La gravelle et le tarmac restent intacts.
+
+Le [banc hors rendu](../tools/test_water_soil.cpp) ouvre une brèche de 80 cm dans un réservoir de 4 × 5 m rempli sur 60 cm. Il vérifie la mise en veille, la reprise par la rive sèche, la portance sous la pelouse, le volume et la portée dans une ornière. La piscine appartient au banc uniquement.
 
 ## GX390
 
@@ -54,6 +64,7 @@ Dans l’extrait mono de 20 s, écouter la rotation dans les deux sens de 1 à 3
 Depuis la racine du dépôt, avec un atlas local déjà extrait dans le répertoire indiqué par ATLAS, lancer le banc avec les assertions actives.
 
 ```sh
+g++ -std=c++20 -O2 tools/test_water_soil.cpp -o water && ./water
 g++ -std=c++20 -O2 tools/test_berco48.cpp src/app/VehicleEngineDsp.cpp -o berco48
 ./berco48 "$ATLAS"
 ```

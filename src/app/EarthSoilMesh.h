@@ -118,7 +118,7 @@ struct EarthSoilCut {
     }
     template<class Emit> void Detail(Emit emit)const{
         SmoothDetail({},[&](const Sample& a,const Sample& b,const Sample& c,unsigned k){
-            emit(a.point,b.point,c.point,leaf->cover[k]);
+            emit(a.point,b.point,c.point,uint8_t(std::min(10u,unsigned(leaf->cover[k]))));
         });
     }
 };

@@ -471,15 +471,23 @@ class SurfaceSupply {
                 }
                 using Sample=EarthSoilCut::Sample;
                 EarthSoilCut(leaf).SmoothDetail(tiles,[&](const Sample& a,const Sample& b,const Sample& c,unsigned cell){
-                    constexpr float classes[]{21,18,2,19,21,20,19,21,22,23,17};
-                    const auto cover=unsigned(leaf->cover[cell]);
+                    constexpr float classes[]{21,18,2,19,21,20,19,21,22,23};
+                    const auto code=leaf->cover[cell];
+                    const auto cover=Leaf::BedKind(code);
+                    const float film=Leaf::FilmM(code);
                     const bool mud=Matter::IslandMud(leaf->substrate)&&(cover==0||cover==4||cover==3);
-                    const float biome=mud?26.f:classes[std::min(cover,10u)];
+                    // Give the shared hydro shader the bed colour instead of
+                    // ocean black. Barren biomes bypass wet roughness, so use
+                    // their ordinary pigment equivalents below the surface.
+                    const float biome=film>0.f?(cover==5?13.f:cover==8?25.f:classes[cover]):
+                        mud?26.f:classes[cover];
                     vertex(a.point,biome,a.normal);vertex(b.point,biome,b.normal);vertex(c.point,biome,c.normal);
-                    if(cover==10u){
-                        // Reuse the native water/reflection path only inside the basin.
+                    if(film>0.f){
+                        // Invert the linear part of OceanDepth. The same MG2
+                        // triangle carries both the bed tint and reflection.
                         auto* wet=batch.vertices.data()+batch.vertices.size()-3;
-                        for(unsigned i=0;i<3;++i)wet[i].uv1.x=1.f;
+                        const float coast=std::min(.54f,film)*(22.f/.54f);
+                        for(unsigned i=0;i<3;++i)wet[i].uv1.x=coast;
                         return;
                     }
                     if(!leaf->print)return;
