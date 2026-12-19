@@ -1,6 +1,7 @@
 #pragma once
 #include "EarthMatter.h"
 #include "EarthApproach.h"
+#include "../core/Mg2Error.h"
 #include "TraceCadence.h"
 #include <bit>
 #include "SoilMobility.h"
@@ -195,7 +196,7 @@ public:
             }
             patch.ConfigureProceduralField([this](int64_t x,int64_t z)noexcept{
                 return recipes_[size_t(z)*RecipeSide+size_t(x)];
-            });
+            },true);
             const auto kind=recipes_.front();
             timed_=enableTiming&&(kind==Matter::FieldMaterial::PlanetSnow||kind==Matter::FieldMaterial::PlanetSand)
                 &&std::all_of(recipes_.begin(),recipes_.end(),[kind](auto r){return r==kind;});
@@ -428,7 +429,11 @@ public:
         // Re-evaluate even when stationary: a head turn moves the ground
         // footprint. Water under the viewer does not exclude land ahead.
         const auto delta=lastProbe_?(viewer-*lastProbe_).Length():0.;
-        if(!lastProbe_||delta>=2.){
+        // A final sub-stride move can cross a chart boundary or a coast.
+        // Acquire() can also have selected a different chart for a vehicle.
+        const auto rel=viewer-surface_.body.center;
+        const bool land=rel.Length()>0.&&EarthMatter::Technical(rel,atlas_);
+        if(!lastProbe_||delta>=2.||land!=bool(active_)||(land&&active_&&Locate(rel)!=active_->key)){
             lastProbe_=viewer;
             clearance_=Clearance(viewer);
             Activate(viewer,clearance_);
@@ -453,6 +458,25 @@ public:
             last=Sample{viewer,ray};
             Target(slot,EarthApproach::Ground(surface_,viewer,ray,clearance_));
         }
+    }
+    // A camera request is not a soil edit. Reuse the same immutable snapshot
+    // until the footprint moves or physics publishes an actual replacement.
+    // The projection only selects tessellation. Update prepares land at any height.
+    std::shared_ptr<const Leaf> ContactLeaf(WorldPoint eye,double projection,
+                                           const std::shared_ptr<const Leaf>& previous={})const{
+        if(!active_||!(projection>0.))return {};
+        const auto p=active_->Local(eye);
+        if(!active_->Owns(p))return {};
+        const double depth=surface_.body.Altitude(eye)-active_->Ground(p);
+        if(!Mg2Refine(Cell,std::max(0.,depth),projection,1.))return {};
+        const auto cell=active_->patch.Key(p);
+        const Matter::SoilCellKey key{cell.x/20,cell.y/20};
+        const auto& edits=active_->Leaves();
+        if(auto i=edits.find(key);i!=edits.end())return i->second;
+        if(previous&&previous->region==active_->key&&previous->key==key)return previous;
+        auto leaf=std::make_shared<Leaf>();
+        active_->FillLeaf(key,*leaf);
+        return leaf;
     }
     std::shared_ptr<Region> Acquire(WorldPoint point){
         auto* region=Admit(point);

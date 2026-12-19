@@ -1258,8 +1258,8 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
 #endif
     base=ApplyForestTint(AuthorColor(s,base),i.forestTint);
     if(barren)base=EarthBarrenColor(i.uv1.y,i.uv,soilRoughness);
-    else if(earthSoil)base=EarthSoilColor(base,i.uv1.y);
-    if(barren){
+    else if(earthSoil)base=EarthSoilColor(base,i.uv1.y,pixelWidth);
+    if(earthSoil&&pixelWidth<.20f){
         // World-locked, filtered grain. No geometric displacement, extra
         // texture allocations or high-frequency specular sparkles.
         const float3 phase=(frac(eye[i.view].xyz/256.f)*256.f)+eyeLow[i.view].xyz+fromEye;

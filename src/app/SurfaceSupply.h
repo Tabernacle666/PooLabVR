@@ -85,7 +85,8 @@ class SurfaceSupply {
     std::map<std::pair<GpuTileKey,LeafId>,DetailGroup> detail_;
     uint64_t revision_{};
     std::optional<WorldPoint> pressureCenter_;
-    void UpdateTechnical(WorldPoint viewer,double time,bool residencyChanged,const EarthApproach& view,WorldPoint motion){
+    LeafPtr contact_;
+    void UpdateTechnical(WorldPoint viewer,double time,double projection,bool residencyChanged,const EarthApproach& view,WorldPoint motion){
         if(!technical_)return;
         technical_->Update(viewer,view,motion);
         technical_->Tick(soilTime_>0.?std::clamp(time-soilTime_,0.,.1):0.);
@@ -94,7 +95,9 @@ class SurfaceSupply {
         const auto eye=surface_.body.Surface(viewer);
         const bool reload=residencyChanged||
             (pressureCenter_&&(eye-*pressureCenter_).Length()>=EarthSoilAdmission::ChartStep);
-        if(changes.empty()&&!reload)return;
+        auto contact=technical_->ContactLeaf(viewer,projection,contact_);
+        if(changes.empty()&&!reload&&contact==contact_)return;
+        contact_=std::move(contact);
         ++revision_;
         const auto remember=[&](const LeafPtr& leaf,uint64_t revision){
             const auto mid=leaf->Mid();
@@ -132,11 +135,16 @@ class SurfaceSupply {
             for(size_t i=0;i<order.size()-detailSlots_;++i)detail_.erase(order[i]);
         }
         targets_.clear();visibleLeaves_=0;
-        for(const auto& [group,g]:detail_)for(const auto& [id,leaf]:g.leaves){
-            ++visibleLeaves_;
+        const auto request=[&](const LeafId& id,const LeafPtr& leaf){
+            bool added=false;
             for(auto key:surface_.Request(leaf->Mid(),4.))
-                if(demand_.contains(key))targets_[key][id]=leaf;
-        }
+                if(demand_.contains(key)&&targets_[key].try_emplace(id,leaf).second)added=true;
+            if(added)++visibleLeaves_;
+        };
+        for(const auto& [group,g]:detail_)for(const auto& [id,leaf]:g.leaves)request(id,leaf);
+        // A virgin contact shares the same cut and atomic publication as edits.
+        // It never enters history and is released on departure.
+        if(contact_)request({contact_->region,contact_->key.x,contact_->key.y},contact_);
     }
     std::vector<BuildingFootprint> localMatter_;
     // Fences protect the individual reserved ranges. Keep one following
@@ -203,6 +211,22 @@ class SurfaceSupply {
                 visibleLeaves_,preparingKeys_.size(),
                 unsigned(technical_->TraceTiming()),traces.changedFrames,traces.sampledFrames,
                 traces.publishedLeaves,traces.passiveCells,traces.snowTransfers);
+            DiagnosticLine(line);
+            const auto rel=previous_-surface_.body.center;
+            const auto geo=EarthGeo::Geographic(rel);
+            const auto floor=technical_->Floor(previous_);
+            const auto mid=contact_?contact_->Mid():surface_.body.Surface(previous_);
+            const auto owner=GpuTileKey::At(mid-surface_.Origin(),PlanetSurface::Page);
+            bool native=false,detail=false;
+            if(auto it=pages_.find(owner);it!=pages_.end())for(const auto& page:it->second){
+                if(!page.route)continue;
+                if(!page.section.detail)native=true;
+                else if(contact_&&*page.section.detail==Group(*contact_))detail=true;
+            }
+            std::snprintf(line,sizeof(line),
+                "planet_landing lat=%.6f lon=%.6f biome=%u floor=%d distance_m=%.3f native_route=%d contact_requested=%d detail_group_route=%d\r\n",
+                geo.lat,geo.lon,unsigned(ActiveEarthAtlas->At(geo).biome),int(bool(floor)),
+                floor?(*floor-previous_).Length():-1.,int(native),int(bool(contact_)),int(detail));
             DiagnosticLine(line);
         }
         reportSoilFrames_=0;reportSoilMs_=reportSoilPeakMs_=0.;
@@ -272,11 +296,12 @@ class SurfaceSupply {
     static void AppendVertex(const PlanetSurface& surface,Batch& batch,WorldPoint p,float biome,WorldPoint normal){
         const auto rel=p-surface.body.center;
         const auto n=EarthFreeRoam()?normal:surface.body.Up(p);
-        const auto uv=EarthFreeRoam()?rel:p;
+        const auto uv=EarthFreeRoam()?EarthGroundUV(rel,batch.anchor-surface.body.center,biome):
+            std::array<float,2>{float(p.x/2.1),float(p.z/2.1)};
         const auto v=RelativeTo(p,batch.anchor);
         batch.radius=std::max(batch.radius,float((p-batch.anchor).Length()));
         batch.vertices.push_back(Vertex{{v.x,v.y,v.z},{float(n.x),float(n.y),float(n.z)},
-            {float(uv.x/2.1),float(uv.z/2.1)},{OceanGeography::Coast(rel),biome}});
+            {uv[0],uv[1]},{OceanGeography::Coast(rel),biome}});
     }
     static void AppendGround(const PlanetSurface& surface,Batch& batch,WorldPoint x,WorldPoint y,WorldPoint z){
         const float biome=EarthFreeRoam()?EarthTerrainClass((x+y+z)*(1./3.)-surface.body.center):1.f;
@@ -486,6 +511,13 @@ class SurfaceSupply {
     struct PlanetCut {
         WorldPoint surface{};
         double reach{},projection{},buildMs{};
+        // Bound the actual selected triangles in the same unwarped space as
+        // native page keys. Edge cells can extend beyond the requested reach.
+        double extent2{};
+        bool IntersectsPage(WorldPoint lower)const{
+            return extent2>0.&&PlanetSurface::Distance2(
+                PlanetSurface::Nearest(surface,lower,PlanetSurface::Page)-surface)<=extent2;
+        }
         size_t triangles{};
         bool reportedPressure{};
         std::set<GpuTileKey> fine;
@@ -498,6 +530,7 @@ class SurfaceSupply {
     static PlanetCut BuildCut(PlanetSurface surface,WorldPoint eye,PlanetCut result,uint32_t capacity,std::vector<BuildingFootprint> matter){
         const auto start=Clock::now();
         surface.Select(eye,result.reach,result.projection,result.fine,[&](WorldPoint a,WorldPoint b,WorldPoint c){
+            for(auto p:{a,b,c})result.extent2=std::max(result.extent2,PlanetSurface::Distance2(p-result.surface));
             EmitOutsideSites(surface,matter,0,surface.Warp(a),surface.Warp(b),surface.Warp(c),[&](WorldPoint x,WorldPoint y,WorldPoint z){
                 if(result.batches.empty()||result.batches.back().vertices.size()>=3ull*capacity){
                     Batch block;block.anchor=x;result.batches.push_back(std::move(block));
@@ -534,13 +567,14 @@ class SurfaceSupply {
         batch.vertices.resize(batch.vertices.size()-count);
         return true;
     }
-    void PublishReady(Graphics& graphics,WorldRegistry& world,bool localOnly=false){
+    void PublishReady(Graphics& graphics,WorldRegistry& world){
         std::vector<WorldObject> added;
         std::vector<Page*> reveal;
         for(auto& [key,parts]:pages_){
-            // Hold live pages until their procedural parent has retired.
-            // The catalogue has exclusive ownership from the first cut.
-            if(!catalogue_.contains(key)&&(active_.reach>0.||(!localOnly&&horizon_.valid())||staging_)&&!active_.fine.contains(key))continue;
+            // Only a published parent can overlap this page. A flight to a
+            // disjoint region need not wait for a new horizon to finish.
+            if(!catalogue_.contains(key)&&!active_.fine.contains(key)&&
+               active_.IntersectsPage(surface_.Lower(key)))continue;
             if(!CompleteFine(graphics,key,parts))continue;
             for(auto& part:parts)if(!part.route){
                 added.push_back(Object(part));reveal.push_back(&part);
@@ -682,7 +716,9 @@ class SurfaceSupply {
         for(auto& [key,parts]:pages_)for(auto& part:parts){
             if(next.fine.contains(key)){
                 if(!part.route){added.push_back(Object(part));reveal.push_back(&part);}
-            }else if(part.route){removed.push_back(part.route);part.route=0;}
+            }else if(part.route&&(!demand_.contains(key)||next.IntersectsPage(surface_.Lower(key)))){
+                removed.push_back(part.route);part.route=0;
+            }
         }
         for(auto& part:next.meshes){added.push_back(Object(part));reveal.push_back(&part);}
         const auto ids=world.ApplyBatch({},removed,added,{},{},true);
@@ -721,6 +757,9 @@ class SurfaceSupply {
         request.surface=point;request.reach=std::ceil(chord/page)*page+page;
         request.projection=std::ceil(projection/64.)*64.; // conservative reuse despite subpixel FOV jitter
         request.fine=std::move(complete);
+        // Reserve the landing page even while its upload is pending. PublishCut
+        // checks readiness before swapping, so this cannot open a hole.
+        if(contact_)request.fine.insert(GpuTileKey::At(contact_->Mid()-surface_.Origin(),PlanetSurface::Page));
         if(bootstrap){
             staging_=BuildCut(surface_,eye,std::move(request),capacity_,localMatter_);
             PublishCut(graphics,world,true);
@@ -785,7 +824,7 @@ public:
         const bool residencyChanged=desired!=demand_;
         demand_=std::move(desired);
         const auto soilStart=Clock::now();
-        UpdateTechnical(viewer,time,residencyChanged,view,dt>0.?displacement:WorldPoint{});
+        UpdateTechnical(viewer,time,projection,residencyChanged,view,dt>0.?displacement:WorldPoint{});
         const auto now=Clock::now();
         if(technical_){
             const double ms=duration<double,std::milli>(now-soilStart).count();
@@ -842,7 +881,7 @@ public:
             if(horizon_.valid()&&horizon_.wait_for(seconds(0))==std::future_status::ready)
                 (void)horizon_.get();
         }
-        PublishReady(graphics,world,localOnly);
+        PublishReady(graphics,world);
         FinishReplacement(graphics,world);
         PrepareEdits(graphics);
         if(inFlight_.size()<(technical_&&graphics.HasDedicatedRuntimeMeshQueue()?2u:1u)){

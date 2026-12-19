@@ -397,7 +397,11 @@ public:
     // An implicit geographical field uses exactly the same physical columns
     // as the km² workshop, without allocating a 2 m raster for the entire face.
     // Configure before mutation. Its provider must be immutable and noexcept.
-    void ConfigureProceduralField(std::function<FieldMaterial(int64_t,int64_t)> provider){
+    void ConfigureProceduralField(std::function<FieldMaterial(int64_t,int64_t)> provider,
+                                  bool nativeRelief=false){
+        // An external terrain already supplies the elevation of virgin land.
+        // The workshop's 18 cm pool depression would open a step at every cut.
+        dryPlanetField_=nativeRelief;
         fieldMap_.reset();fieldProvider_=std::move(provider);forgivingField_=true;
         fieldWidth_=int64_t(std::ceil(width_*cellM_/FieldTileM));
         fieldHeight_=int64_t(std::ceil(height_*cellM_/FieldTileM));

@@ -39,7 +39,7 @@ float3 EarthBarrenColor(float biome,float2 uv,out float rough){
     return color*lerp(.81f,1.19f,pigment);
 }
 // Shared macro colour for native planetary terrain; applies both camera and ray hits.
-float3 EarthSoilColor(float3 base,float biome){
+float3 EarthSoilColor(float3 base,float biome,float footprint){
         const uint b=(uint)clamp(round(biome)-1.f,0.f,24.f);
         float3 c=float3(.33f,.39f,.20f);
         if(b==1u)c=float3(.055f,.24f,.075f);
@@ -59,7 +59,17 @@ float3 EarthSoilColor(float3 base,float biome){
         else if(b==24u)c=float3(.92f,.92f,.90f);
         else if(b==15u)c=float3(.84f,.88f,.93f);
         else if(b==0u||b==16u)c=float3(.015f,.04f,.06f);
-        const float detail=clamp(dot(base,float3(.299f,.587f,.114f))*2.f,.65f,1.35f);
-    return c*detail;
+    // At cell resolution, show the same cover on native and cut triangles.
+    // EarthMatter::Recipe gives dry soil to 10/12 and rooted cover to the
+    // other non-barren land biomes. Sand, snow and island mud bypass this path.
+    const float cellWeight=1.f-smoothstep(.05f,.10f,footprint);
+    if(b>=1u&&b<=14u&&b!=13u){
+        const float3 cover=(b==10u||b==12u)?float3(.26f,.16f,.09f):float3(.13f,.33f,.095f);
+        c=lerp(c,cover,cellWeight);
+    }
+    const float luma=dot(base,float3(.299f,.587f,.114f));
+    const float detail=clamp(2.f*luma,.65f,1.35f);
+    // Keep scan contrast in dark texels that all hit the macro lower clamp.
+    return c*lerp(detail,.45f+min(2.f*luma,.90f),cellWeight);
 }
 #endif

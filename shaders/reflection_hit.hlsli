@@ -116,7 +116,7 @@ float3 ReflectedSurfaceRadiance(uint material,Vertex a,Vertex b,Vertex c,float2 
     if(!barren&&s.albedo!=0xffffffff)base*=SampleReflectedMaterial(s.albedo,s,0u,uv0,uv1,a,b,c,footprint).rgb;
     base=ApplyForestTint(AuthorColor(s,base),forestTint);
     if(barren)base=EarthBarrenColor(uv1.y,uv0,soilRoughness);
-    else if(earthSoil)base=EarthSoilColor(base,uv1.y);
+    else if(earthSoil)base=EarthSoilColor(base,uv1.y,footprint.width);
     if(!barren&&s.metalRough!=0xffffffff) {
         float4 properties=SampleReflectedMaterial(s.metalRough,s,2u,uv0,uv1,a,b,c,footprint);
         roughness*=properties.g;metal*=properties.b;

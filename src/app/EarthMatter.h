@@ -72,7 +72,7 @@ public:
             patch->ConfigureProceduralField([&atlas,face](int64_t x,int64_t z)noexcept{
                 const auto d=Direction(face,(x+.5)*2.-Planet::Radius,(z+.5)*2.-Planet::Radius);
                 return RecipeAt(d,atlas);
-            });
+            },true);
             pages_[face]=std::move(patch);
         }
     }
@@ -85,6 +85,19 @@ public:
     Matter::SoilColumn Column(WorldPoint p)const{const auto a=Locate(p);return Patch(a.face).Read(a.cell);}
 };
 inline std::unique_ptr<EarthMatter> ActiveEarthMatter;
+// Ground037 repeats every 2.1 m. Keep the fractional part in double until
+// subtracting the same whole repeats for the entire batch. Taking fract()
+// per vertex would alias every triangle spanning more than one repeat.
+inline std::array<float,2> EarthGroundUV(WorldPoint p,WorldPoint anchor,float biome){
+    // EarthBarrenColor computes broad non-periodic pigment in world XZ.
+    if(biome==14.f||biome==16.f||biome==20.f||biome==22.f||biome==26.f)
+        return {float(p.x/2.1),float(p.z/2.1)};
+    const auto uv=[](double x,double origin){return float((x-2.1*std::round(origin/2.1))/2.1);};
+    const double x=std::abs(anchor.x),y=std::abs(anchor.y),z=std::abs(anchor.z);
+    if(y>=x&&y>=z)return {uv(p.x,anchor.x),uv(p.z,anchor.z)};
+    if(x>=z)return {uv(p.y,anchor.y),uv(p.z,anchor.z)};
+    return {uv(p.x,anchor.x),uv(p.y,anchor.y)};
+}
 // Keep the physical virgin surface authoritative for sand/snow. Other climate
 // classes retain their geographic colouring and vegetation identity.
 inline float EarthTerrainClass(WorldPoint relative){
