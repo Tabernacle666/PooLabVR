@@ -1,57 +1,39 @@
-# Bercomac sur FourTrax 1994 · mandat Blender
+# Berco 48 po et Honda GX390 · modèle Blender
 
-Branche `team/capacites` · véhicule de référence `a79871ed` · [accueil dans le jeu et banc d’essai](CAPACITES_BERCOMAC_INTEGRATION.md)
+![Placement à Montréal, rendu Blender des GLB du jeu](Berco48-FourTrax.jpg)
 
-## Ce que le pilote doit reconnaître
+La souffleuse est stationnée entre la gratte et le FourTrax. Le rendu présente les trois modèles à leurs positions relatives sur un sol de studio. Le point d’attache de la souffleuse se trouve à 1,50 m à gauche du VTT et 0,74 m devant son origine. La lèvre tombe ainsi à 1,568 m devant l’origine, comme la lame. Les patins et roulettes touchent le sol au neutre. La machine garde sa position quand le VTT ou la gratte se déplace.
 
-Depuis la selle, la goulotte en tôle tournée à droite, le petit Honda à essence indépendant, les flancs du caisson, le treuil tendu. De face, deux vis de pas opposés ramènent la neige vers le réducteur central et la fenêtre ouverte sur la turbine. De profil, le chemin entre la turbine et la bouche doit être possible. Conserver la vue sur le bord d’attaque et le travail au sol autant que le permet l’encombrement réel. Vérifier ces trois angles en lumière du jour.
+| Vue de travail | Côté pilote |
+|---|---|
+| ![Tarière et turbine](Berco48-Avant.jpg) | ![Moteur auxiliaire](Berco48-GX390.jpg) |
 
-### Références et époque
+## Fichiers
 
-- [Bercomac, 1993](https://bercomac.com/fr_CA/article/1993-historique) décrit la première souffleuse pour tracteur de jardin. [La page 1994](https://bercomac.com/fr_CA/article/1994-2) évoque ensuite plusieurs années de développement puis le VTT. Aucune des deux largeurs VTT n’est datée avec certitude de 1994.
-- [Catalogue des manuels, 700226](https://bercomac.com/services-and-support/owner-manual?page=2&productNumber=) pour la Kimpex 44 po à deux phases. [Manuel Berco Versatile 48 po, 700480-1](https://salempwr.com/content/bercomacmanuals/700480-1-EN.pdf) pour les proportions, la photo de couverture, le caisson, les patins, la courroie protégée et les éclatés. Ces modèles servent de références visuelles. L’identité exacte des deux machines du joueur reste ouverte.
-- [Versatile Plus actuelle](https://bercomac.com/fr_CA/products/nosku-0-souffleuse-48-versatile-moteur-vtt) pour la vis dentelée et l’éventail à quatre pales de 15 po (381 mm) sur la 48. Sa fixation commerciale diffère de celle demandée dans OASIS.
-- [Manuel Honda © 1990](https://www.pressurewashersdirect.com/manuals/hondagx240_gx270_gx340_gx390manual_secured.pdf) pour le GX390 à arbre horizontal, lanceur, réservoir en tôle, culasse, filtre, échappement, régulateur et tringlerie. Le couple GX390 et fixation de la gratte est une adaptation OASIS. Éviter un millésime de fabrication inventé, un afficheur ou des commandes modernes.
-
-Proposition de production pour un seul outil en jeu au départ, la 48 po. Décliner la 44 po depuis le même fichier maître, en raccourcissant le caisson et les vis de 50,8 mm de chaque côté. Garder au format réel les pièces communes, le moteur, le raccord et la goulotte. Relever les dimensions finales de la bouche, du rotor et de la lèvre pour le calcul de débit.
-
-## Interface mesurée sur PATCH-026
-
-Unité mètre. Blender X droite, Y avant, Z haut. glTF X droite, Y haut, −Z avant. OASIS X droite, Y haut, +Z avant. Toutes les cotes ci-dessous sont locales glTF en pose neutre. Le fichier du véhicule reste intact.
-
-| Nœud | Parent | Position ou contrat |
-|---|---|---|
-| TRX_PLOW_MOUNT | TRX_CHASSIS | (0, 0.205, −0.300) |
-| TRX_PLOW_LIFT | TRX_PLOW_MOUNT | identité, pivot X commun |
-| TRX_PLOW_YAW | TRX_PLOW_LIFT | (0, 0.007, −0.982), pose de référence du raccord |
-| BRC_ROOT | racine du GLB séparé | identité. Le jeu applique la translation du raccord sous LIFT, soit (0, 0.212, −1.282) depuis TRX_ROOT au neutre |
-| BRC_INTAKE_L / R | BRC_ROOT | (∓0.6096, −0.212, −d) en 48 po ou (∓0.5588, −0.212, −d) en 44 po. Mesurer d sur la lèvre |
-| BRC_AUGER_L / R | BRC_ROOT | X gauche négatif, droite positif. Même Y et Z, axe X, même vitesse signée sur l’arbre, pas des vis inversés |
-| BRC_IMPELLER | BRC_ROOT | centre de la turbine derrière les vis, axe longitudinal. Vérifier le sens d’évacuation vers la volute |
-| BRC_GX390 | BRC_ROOT | centre du moteur, origine audio et vibration. Articuler la tringlerie sous ce nœud |
-| BRC_OUTLET | BRC_ROOT | centre de la section libre de sortie, goulotte fixe |
-| BRC_OUTLET_AIM | BRC_OUTLET | décalage de 0.10 m dans la direction (0.5, 0.70710678, −0.5) |
-
-Réutiliser triangle, œil de levage, crochet, câble et treuil. La branche de lame YAW n’entraîne jamais la souffleuse. Ne pas exporter de duplicata TRX. Les points d’attache apparaissent une seule fois dans le jeu. Enveloppes de la courroie et du bloc moteur compatibles avec le passage du câble.
-
-## Recette de livraison
-
-1. Livrer le fichier maître éditable et un GLB métrique séparé par largeur. Nommer les exports `berco48.glb` et `berco44.glb`. Pivots en TRS avec échelles unitaires et rotations neutres, maillages enfants. Les pales ne doivent pas être fusionnées au carter. Aucune animation de démonstration dans les GLB du jeu.
-2. Vérifier les extrêmes mécaniques **−8°, 0° et +13°** de `BladeCommandRadians()`, le flottement sur les patins, les roues braquées, le capot, le pare-chocs, le guidon et le câble. La lèvre au neutre passe au sol. La butée de travail dépend du contact des patins. Signaler toute interférence avant modification du véhicule.
-3. Remettre au programmeur la position des deux coins, le diamètre de la turbine, la section libre de sortie, les rapports observables de poulies et trois vues de contrôle. Indiquer explicitement les dimensions estimées. Faire tourner l’ensemble à la main pour vérifier le sens de convoyage et les dégagements sur un tour.
-4. Exécuter le [contrôle des repères](../tools/berco_blender_check.py) sous Python 3.10 ou supérieur. Les collisions et la conformité des maillages restent à vérifier dans Blender.
+[BERCO-48-GX390.zip](../patches/BERCO-48-GX390.zip) contient le maître éditable `berco48.blend` et le modèle `berco48.glb` utilisé par le jeu. Le lanceur extrait uniquement le GLB, sans Blender. Le modèle est autonome, sans texture externe. Il compte 49 448 triangles. Les commandes de reconstruction à la racine du dépôt sont les suivantes.
 
 ```sh
-python tools/berco_blender_check.py patches/PATCH-026-trx300fw-1994.zip berco48.glb --width 48
-python tools/berco_blender_check.py patches/PATCH-026-trx300fw-1994.zip berco44.glb --width 44
+blender -b --factory-startup --python-exit-code 1 -P tools/berco_blender_rig.py -- build/berco
+python tools/berco_blender_check.py patches/PATCH-026-trx300fw-1994.zip build/berco/BERCO-48-GX390.zip
 ```
 
-## Démarrage dans Blender
+Le [générateur](../tools/berco_blender_rig.py) et le [moteur](../tools/berco_engine.py) utilisent Blender 4.3.2. Réexporter le maître après une retouche manuelle et remplacer l’archive en gardant les deux noms internes. Une reconstruction depuis le script recrée le dessin procédural.
 
-Le [générateur](../tools/berco_blender_rig.py) écrit deux scènes et leurs GLB de contrôle dans un répertoire de travail. Chaque scène contient neuf repères, sans maillage. Les paramètres `--depth`, `--auger-height`, `--fan-height`, `--engine-height` et `--outlet-height` servent au calage. La profondeur de 0,65 m et la hauteur de sortie de 0,90 m par défaut sont provisoires. Travailler sur une copie avant de relancer le générateur. Retirer les indicateurs `markers_only` et `provisional_geometry` à la livraison finale.
+## Interface pour la prochaine étape
 
-```sh
-blender -b --factory-startup --python-exit-code 1 -P tools/berco_blender_rig.py -- --out build/berco-rig
-python tools/berco_blender_check.py patches/PATCH-026-trx300fw-1994.zip build/berco-rig/berco-48-markers.glb --width 48
-python tools/berco_blender_check.py patches/PATCH-026-trx300fw-1994.zip build/berco-rig/berco-44-markers.glb --width 44
-```
+Toutes les distances sont en mètres. Blender X droite, Y avant, Z haut. glTF X droite, Y haut, −Z avant. OASIS X droite, Y haut, +Z avant. Les nœuds de commande ont des rotations locales neutres. Les axes ci-dessous sont exprimés en glTF.
+
+| Pièce | Repère |
+|---|---|
+| Fixation | BRC_ROOT est une racine indépendante à l’identité. En futur montage sous TRX_PLOW_LIFT, employer la translation neutre de TRX_PLOW_YAW (0, 0.007, −0.982). Conserver le même triangle, l’œil, le crochet et le treuil. |
+| Lèvre | BRC_INTAKE_L et R à (±0.6096, −0.212, −0.828). Coupe de 1,2192 m, largeur totale sur patins de 1,34 m. |
+| GX390 | BRC_GX390, avec BRC_CRANK sur −Z et BRC_THROTTLE sur Y. Course visuelle provisoire de 36°. |
+| Transmission | BRC_DRIVER sur l’axe du vilebrequin, deux courroies BRC_BELTS tangentes aux deux gorges. Rayons de travail de 43 et 107,5 mm. BRC_PTO et BRC_IMPELLER sur le même axe −Z. |
+| Turbine et tarière | Éventail de 381 mm à quatre pales. BRC_AUGER_L et R tournent sur le même axe X avec pas opposés. 1 tour de vis pour 5 tours de turbine, hypothèse à confirmer. À 2 200 tr/min au vilebrequin, la turbine serait à 880 et la vis à 176. |
+| Chute | BRC_CHUTE_YAW autour de Y. BRC_DEFLECTOR autour de (0.7071, 0, 0.7071) dans son parent. BRC_OUTLET et son enfant BRC_OUTLET_AIM suivent les deux pivots. Pose initiale à 45° droite et 45° haut. |
+
+La [suite en jeu](CAPACITES_BERCOMAC_INTEGRATION.md) couvrira l’accrochage, la charge, le stick gauche, l’animation et la projection. À cette étape, le modèle est exposé au repos. Les vis et la turbine ont été vérifiées contre le caisson à 36 angles chacune. La compatibilité au relevage avec le treuil sous tension reste à tester en configuration attelée.
+
+## Références
+
+La [Berco Versatile 700480-1](https://salempwr.com/content/bercomacmanuals/700480-1-EN.pdf) guide la silhouette et la mécanique à deux phases. La [Versatile Plus](https://bercomac.com/fr_CA/products/nosku-0-souffleuse-48-versatile-moteur-vtt) documente la vis dentelée et l’éventail de 15 po à quatre pales. Le [manuel Honda de 1990](https://www.pressurewashersdirect.com/manuals/hondagx240_gx270_gx340_gx390manual_secured.pdf) documente le GX390. L’[historique Bercomac](https://bercomac.com/fr_CA/article/1994-2) ne confirme pas le millésime de cet ensemble. Le montage, les poulies et les cotes hors largeur sont des choix de modélisation OASIS.

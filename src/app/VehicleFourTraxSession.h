@@ -95,6 +95,11 @@ class FourTraxSession final {
     ThrottleArm throttle_;
     bool demo_{},running_{};
     std::vector<unsigned char> implement_;
+    // The parked Berco is a separate GLB root, independent even when the
+    // blade is reattached or dropped at a new location.
+    std::vector<unsigned char> bercoPart_;
+    WorldPoint bercoOrigin_{};
+    XMFLOAT4X4 bercoPlacement_{};
     WorldPoint parkedOrigin_{};
     XMFLOAT4X4 parkedRotation_{};
     void ParkBlade(bool home){
@@ -103,6 +108,14 @@ class FourTraxSession final {
         parkedOrigin_=RootPosition();
         if(home){
             const auto side=TransformDirection({-3.f,0.f,0.f},rotation);
+            if(!bercoPart_.empty()){
+                // Centre between the plow (-3 m) and quad. Both cutting
+                // edges face forward at 1.568 m. The socket is 212 mm high.
+                const auto offset=TransformDirection({-1.5f,0.f,.740f},rotation);
+                bercoOrigin_=parkedOrigin_+WorldPoint{offset.x,offset.y,offset.z};
+                if(road_)if(auto floor=road_->surface.RadialContact(bercoOrigin_))bercoOrigin_=*floor;
+                XMStoreFloat4x4(&bercoPlacement_,XMMatrixTranslation(0.f,.212f,0.f)*rotation);
+            }
             parkedOrigin_=parkedOrigin_+WorldPoint{side.x,side.y,side.z};
         }
         if(road_)if(auto floor=road_->surface.RadialContact(parkedOrigin_))parkedOrigin_=*floor;
@@ -306,9 +319,16 @@ public:
         for(uint32_t i=0;i<scene.nodeNames.size();++i)names_.emplace(scene.nodeNames[i],i);
         root_=Node("TRX_ROOT");
         const auto mount=Node("TRX_PLOW_MOUNT"),cable=Node("TRX_WINCH_CABLE");
+        const auto berco=names_.find("BRC_ROOT");
+        if(berco!=names_.end()){
+            if(poses_[berco->second].parent!=Invalid)Fail("Berco parking needs an independent root");
+            bercoPart_.resize(poses_.size());
+        }
         implement_.resize(poses_.size());
         for(auto id:scene.nodeOrder){
             const auto parent=poses_[id].parent;
+            if(!bercoPart_.empty())
+                bercoPart_[id]=id==berco->second||(parent!=Invalid&&bercoPart_[parent]);
             implement_[id]=id==mount||id==cable||(parent!=Invalid&&implement_[parent]);
         }
         for(unsigned i=0;i<2;++i){
@@ -360,6 +380,12 @@ public:
     // A detached blade keeps its own double-precision world anchor. It never
     // participates in wheel or plow contact while parked.
     bool ParkedPart(uint32_t node,WorldPoint& origin,XMMATRIX& model)const{
+        if(!bercoPart_.empty()&&bercoPart_[node]){
+            // Model is already in OASIS coordinates relative to BRC_ROOT.
+            origin=bercoOrigin_;
+            model=model*XMLoadFloat4x4(&bercoPlacement_);
+            return true;
+        }
         if(vehicle_.bladeAttached||!implement_[node])return false;
         const auto mirror=XMMatrixScaling(1.f,1.f,-1.f);
         origin=parkedOrigin_;

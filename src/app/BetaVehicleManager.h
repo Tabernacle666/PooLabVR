@@ -6,6 +6,7 @@
 #include "VehicleEngineAudio.h"
 #include <limits>
 #include <memory>
+#include <string_view>
 
 namespace OASIS {
 // The shared master facade frame is independent of the world's axes.
@@ -74,6 +75,19 @@ class BetaVehicleManager {
         path.resize(len);
         return LoadSceneGLTF(path,false,true);
     }
+    // Load a separate live rig so the gearbox, augers and chute retain their
+    // own pivots. The FourTrax GLB and its node indices remain unchanged.
+    static SceneData LoadVehicle(const wchar_t* env){
+        auto vehicle=Load(env);
+        if(EarthFreeRoam()&&std::wstring_view(env)==L"OASIS_FOURTRAX_GLB"&&
+           GetEnvironmentVariableW(L"OASIS_BERCO48_GLB",nullptr,0)){
+            const auto tool=Load(L"OASIS_BERCO48_GLB");
+            AppendLiveRig(vehicle,tool);
+            // AppendLiveRig offsets the topology but does not copy node names.
+            vehicle.nodeNames.insert(vehicle.nodeNames.end(),tool.nodeNames.begin(),tool.nodeNames.end());
+        }
+        return vehicle;
+    }
     template<class Session> class Model final : public Slot {
         SceneData source_;
         Session session_;
@@ -90,7 +104,7 @@ class BetaVehicleManager {
         NativeMudTerrain* activeSoil_{};
     public:
         Model(SceneData& scene,const BuildingCampus& building,XMFLOAT3 site,const wchar_t* env,uint32_t identity,const VehicleLab::BigRedTuning& tuning,bool night=false)
-            :source_(Load(env)),session_(source_,EarthFreeRoam()?XMFLOAT4{building.LodExtent().x,building.LodExtent().y,building.LodExtent().z,30000.f}:building.LodExtent(),false,&building,
+            :source_(LoadVehicle(env)),session_(source_,EarthFreeRoam()?XMFLOAT4{building.LodExtent().x,building.LodExtent().y,building.LodExtent().z,30000.f}:building.LodExtent(),false,&building,
               [](const void* p,XMFLOAT3 pos){return static_cast<const BuildingCampus*>(p)->GroundHeight(pos);}),
               identity_(identity),parking_(site),parkingYaw_(building.MudExperiment()?building.MudExperiment()->ParkingYaw():0.f),building_(&building){
             if constexpr(requires{session_.BindTuning(tuning);})session_.BindTuning(tuning);
