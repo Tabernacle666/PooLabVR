@@ -24,8 +24,14 @@ int main(int argc,char** argv){
         const auto north=EarthGeo::Direction(c.lat+90.,c.lon);
         const EarthApproach level{east,north,up,-1,1,-1,1};
         const auto eye=g+up*5000.;
-        cycle(soil,eye+up*.01,level);
-        assert(!soil.ResidentRegions());
+        for(double h:{5001.,100000.,400000.,36000000.,384400000.}){
+            const auto orbital=g+up*h;
+            const auto hit=EarthApproach::Ground(planet,orbital,up*(-1.),h);
+            assert(hit&&(*hit-g).Length()<.01);
+            assert(!EarthApproach::Ground(planet,orbital,up,h));
+            cycle(soil,orbital,{up*(-1.),north,east,-1,1,-1,1});
+            assert(soil.Floor(g)&&soil.Active());
+        }
         cycle(soil,eye,level);
         assert(soil.Active()&&soil.Floor(g)&&soil.PreparedRegions()>=3);
         assert(!soil.Project(eye,up*(-1.),true));
@@ -39,7 +45,7 @@ int main(int argc,char** argv){
         assert(soil.Floor(*front));
         assert(soil.Acquire(*front)&&soil.Reuses()>0);
         cycle(soil,eye+up*10.,level);
-        assert(!soil.ResidentRegions());
+        assert(soil.Active()&&soil.Floor(g));
         const auto low=g+up*1000.;
         EarthApproach tilt{(east-up)*std::sqrt(.5),north,(east+up)*std::sqrt(.5),-1,1,-1,1};
         cycle(soil,low,tilt);

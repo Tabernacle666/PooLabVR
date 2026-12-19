@@ -18,10 +18,9 @@ struct EarthApproach {
     }
     // Speculative only. Bracket a terrain crossing along the ray, then
     // refine against the same native triangles used for tyre contact.
-    // The 5 km threshold is vertical clearance, never a ray length.
     static std::optional<WorldPoint> Ground(const PlanetSurface& s,WorldPoint eye,WorldPoint ray,double clearance){
         const double n=ray.Length();
-        if(!(n>0.)||clearance<=0.)return {};
+        if(!(n>0.)||!std::isfinite(clearance)||clearance<=0.)return {};
         const auto d=ray*(1./n);
         const double down=-EarthGeo::Dot(s.body.Up(eye),d);
         const double horizon=std::sqrt(clearance*(2.*Planet::Radius+clearance));
@@ -29,6 +28,22 @@ struct EarthApproach {
         // even for a horizontal line of sight.
         double lo=0.,hi=0.;
         double step=std::min(PlanetSurface::Step,clearance/std::max(.1,down));
+        // Reject empty sky, then skip empty space without changing the
+        // original sample phase. Keep the native contact test's Step margin.
+        const double outer=PlanetSurface::OuterRadius()+PlanetSurface::Step;
+        const auto rel=eye-s.body.center;
+        const auto b=EarthGeo::Dot(rel,d),c=EarthGeo::Dot(rel,rel)-outer*outer;
+        if(c>0.){
+            if(b>=0.||b*b<c)return {};
+            const double enter=c/(-b+std::sqrt(b*b-c));
+            if(enter>=horizon)return {};
+            while(step<PlanetSurface::Page && lo+step<enter){
+                lo+=step;step=std::min(step*1.6,PlanetSurface::Page);
+            }
+            if(step==PlanetSurface::Page)
+                lo+=std::max(0.,std::floor((enter-lo)/step)-1.)*step;
+            hi=lo;
+        }
         while(hi<horizon){
             hi=std::min(horizon,lo+step);
             const auto p=eye+d*hi;

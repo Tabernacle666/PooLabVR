@@ -15,7 +15,6 @@ namespace OASIS {
 // for the CAPACITES 10 cm cells. Nothing is allocated for a virgin continent.
 class EarthSoilAdmission {
 public:
-    static constexpr double PreparationHeight=5000.;
     static constexpr double ChartStep=32.;
     static constexpr double Cell=.1;
     static constexpr double Side=64.;
@@ -415,7 +414,7 @@ private:
     Region* Activate(WorldPoint point,double height){
         active_=nullptr;
         const auto rel=point-surface_.body.center;
-        if(std::abs(height)<=PreparationHeight+1.e-7&&EarthMatter::Technical(rel,atlas_)){
+        if(std::isfinite(height)&&EarthMatter::Technical(rel,atlas_)){
             const auto key=Locate(rel);
             if(Prepared(key)&&!working_.contains(key))++reused_;
             active_=Ensure(key);
@@ -429,20 +428,19 @@ public:
         // Re-evaluate even when stationary: a head turn moves the ground
         // footprint. Water under the viewer does not exclude land ahead.
         const auto delta=lastProbe_?(viewer-*lastProbe_).Length():0.;
-        if(!lastProbe_||delta>=2.||std::abs(clearance_-PreparationHeight)<=2.){
-            if(delta>PreparationHeight)ClearTargets();
+        if(!lastProbe_||delta>=2.){
             lastProbe_=viewer;
             clearance_=Clearance(viewer);
             Activate(viewer,clearance_);
         }
-        if(!(clearance_>0.&&clearance_<=PreparationHeight+1.e-7)||!view.Valid()){
+        if(!(clearance_>0.)||!std::isfinite(clearance_)||!view.Valid()){
             ClearTargets();return;
         }
         const auto slot=nextProbe_;
         nextProbe_=(nextProbe_+1)%ahead_.size();
         if(slot==EarthApproach::Track){
             const auto length=motion.Length();
-            if(length<.01||length>PreparationHeight){Target(slot,{});return;}
+            if(length<.01||!std::isfinite(length)){Target(slot,{});return;}
             const auto direction=motion*(1./length);
             auto hit=EarthApproach::Ground(surface_,viewer,direction,clearance_);
             if(!hit)hit=surface_.RadialContact(viewer+direction*ChartStep);

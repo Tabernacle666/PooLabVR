@@ -16,6 +16,7 @@ class MontrealDetail {
     double west_{},south_{},east_{},north_{},zwest_{},zsouth_{},zeast_{},znorth_{};
     std::vector<std::vector<Run>> rows_;
     std::vector<int16_t> elevation_;
+    double maxHeight_{};
     uint64_t hash_=14695981039346656037ull;
     template<class T> void Read(std::ifstream& f,T& v){
         f.read(reinterpret_cast<char*>(&v),sizeof(v));
@@ -44,8 +45,9 @@ public:
         if(std::string_view(magic,7)!="OASDEM1"||!zw_||!zh_||uint64_t(zw_)*zh_>20000000u||zeast_<=zwest_||znorth_<=zsouth_)
             throw std::runtime_error("TERRE: invalid Montreal DTM");
         elevation_.resize(size_t(zw_)*zh_);
-        for(auto& z:elevation_)Read(dem,z);
+        for(auto& z:elevation_){Read(dem,z);maxHeight_=std::max(maxHeight_,double(z));}
     }
+    double MaximumHeight()const{return maxHeight_;}
     uint64_t Fingerprint()const{return hash_;}
     uint8_t Zone(double x,double z)const{
         if(x<west_||x>=east_||z<south_||z>=north_)return 0;

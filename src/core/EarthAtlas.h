@@ -88,7 +88,9 @@ class EarthAtlas {
     Grid world_;std::vector<Grid> detail_;
     MontrealDetail montreal_;
     uint64_t fingerprint_=14695981039346656037ull;
+    double maxHeight_{.25}; // includes the polar ice override
     void Fingerprint(const Grid& g){
+        maxHeight_=std::max(maxHeight_,double(*std::max_element(g.heights.begin(),g.heights.end())));
         const auto bytes=[&](const void* data,size_t n){
             const auto* p=static_cast<const uint8_t*>(data);
             while(n--){fingerprint_^=*p++;fingerprint_*=1099511628211ull;}
@@ -106,6 +108,7 @@ public:
         }
         fingerprint_^=montreal_.Fingerprint()^0x4d544d5544ull;fingerprint_*=1099511628211ull;
     }
+    double MaximumHeight()const{return std::max(maxHeight_,montreal_.MaximumHeight());}
     uint64_t Fingerprint()const{return fingerprint_;}
     uint8_t MontrealZone(WorldPoint relative)const{
         if(relative.y<=0.||std::abs(relative.x)>31000.||std::abs(relative.z)>27000.)return 0;

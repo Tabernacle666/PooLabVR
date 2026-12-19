@@ -23,6 +23,13 @@ struct PlanetSurface {
     WorldPoint Lower(GpuTileKey k)const{
         return Origin()+WorldPoint{double(k.x)*Page,double(k.y)*Page,double(k.z)*Page};
     }
+    static constexpr double SandAmplitude=13.,IceAmplitude=5.;
+    static double OuterRadius(){
+        // Atlas interpolation stays within the extrema of its inputs.
+        // Bound both harmonics and the cross wave of the radial displacement.
+        return Planet::Radius+(EarthFreeRoam()?ActiveEarthAtlas->MaximumHeight()+
+            std::max(SandAmplitude,IceAmplitude)*(1.+.18+.35):0.);
+    }
     WorldPoint Warp(WorldPoint p)const{
         if(!EarthFreeRoam())return p;
         const auto relative=p-body.center;
@@ -39,7 +46,7 @@ struct PlanetSurface {
                               +.7*std::sin(n.x*.0011+n.y*.0027-n.z*.0019);
             const double phase=n.x*.0107+n.y*.0083+n.z*.0131+warp;
             const double cross=n.x*.0051-n.y*.0097+n.z*.0043;
-            const double amplitude=sample.Desert()?13.:5.;
+            const double amplitude=sample.Desert()?SandAmplitude:IceAmplitude;;
             const double envelope=.75+.25*std::sin(n.x*.0023+n.y*.0011-n.z*.0031);
             height+=amplitude*(envelope*(std::sin(phase)+.18*std::sin(2.*phase+.7))
                                +.35*std::sin(cross));
