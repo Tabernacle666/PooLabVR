@@ -1308,6 +1308,8 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     bool ConfigureSampleTargets(bool fresh);
     void ApplyMultisampling();
     void Configure(const XR& xr,const SceneData& assets,JobSystem& workers,RenderContributions extra);
+    template<class Allocate> void ConfigureViewHistory(Allocate&,bool);
+    void SwitchDesktopViews(const OutputSurface&);
     void ConfigureOutput(const OutputSurface&,const SceneData&,JobSystem&,RenderContributions);
     void ReleaseOutput();
     void ReplaceScene(const SceneData& assets,RenderContributions extra);

@@ -247,8 +247,8 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
                     SceneData& scene,WorldRegistry& world,JobSystem& jobs,RenderContributions contributions,
                     BuildingCampus& campus,TerrBenchFlora& flora,BetaVehicleManager& vehicles,SurfaceSupply& soil,
                     AtmosphereSettings atmosphere,MaterialProfiles& materials,const std::filesystem::path& profileFolder){
-    const bool split=couchMenu.split;
-    const unsigned count=split?2u:1u;
+    bool split=couchMenu.split;
+    unsigned count=split?2u:1u;
     CoopClub club(scene,world,campus,profileFolder);
     std::array<CouchController,2> players{};
     if(scene.forestPopulation){
@@ -275,7 +275,7 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
     const auto initial=size();
     screen.Create(window,graphics.Device(),graphics.Queue(),initial[0],initial[1],split);
     uint32_t width{},height{};
-    auto configure=[&]{
+    auto configure=[&](bool switchViews=false){
         width=split?(screen.Width()+1)/2:screen.Width();height=screen.Height();
         OutputSurface out{};out.width=width;out.height=height;out.viewCount=count;out.desktop=true;out.couch=true;
         out.format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
@@ -284,6 +284,10 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
             if(split)out.splitBackBuffers.push_back(screen.Color(i));
         }
         out.depths.push_back(screen.Depth());
+        if(switchViews){
+            graphics.SwitchDesktopViews(out);
+            return;
+        }
         graphics.ConfigureOutput(out,scene,jobs,contributions);
         graphics.SetDeveloperMode(false);
         graphics.SetAtmosphere(atmosphere);
@@ -300,7 +304,7 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
     Coop::Seats seats;
     if(!split)seats.port[0]=couchMenu.port;
     std::array<std::optional<VehicleGrassContact>,2> grass;
-    for(unsigned i=0;i<count;++i){
+    for(unsigned i=0;i<players.size();++i){
         players[i].walk.surface={campus.Territory().Body(),TerritorialCatalog::Side*.5};
         if(scene.forestPopulation)grass[i].emplace(scene.forestPopulation);
     }
@@ -344,8 +348,25 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
         }
         if(pause){
             vehicles.UpdateAudio(false);
-            couchMenu.restart=PauseCouch(window,stop);
-            if(couchMenu.restart)break;
+            const int choice=PauseCouch(window,stop);
+            if(choice){
+                const int code=choice-1000;
+                if((code/2)%4!=couchMenu.material||(code/8)%5!=couchMenu.profile){
+                    couchMenu.restart=choice;
+                    break;
+                }
+                if(bool(code%2)!=split){
+                    couchMenu.split=split=bool(code%2);
+                    count=split?2u:1u;
+                    seats.flipped=false;
+                    seats.port[1]=-1;
+                    // Keep the old DSV alive until the graphics queues drain.
+                    Microsoft::WRL::ComPtr<ID3D12Resource> oldDepth=screen.Depth();
+                    screen.SetSplit(split);
+                    configure(true);
+                    DiagnosticLine(split?"coop views=2 terrain=kept\r\n":"coop views=1 terrain=kept\r\n");
+                }
+            }
             for(auto& player:players){player.connected=false;player.blade.valid=false;}
             previous=QpcCounter();
             continue;

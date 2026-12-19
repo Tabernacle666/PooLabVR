@@ -320,6 +320,7 @@ public:
     void InitializeDesktop();
     void EnableOrganicTube();
     void Configure(const XR&,const SceneData&,JobSystem&,RenderContributions={});
+    void SwitchDesktopViews(const OutputSurface&);
     void ConfigureOutput(const OutputSurface&,const SceneData&,JobSystem&,RenderContributions={});
     const char* StartupCacheReport() const noexcept;
     void ReleaseOutput();

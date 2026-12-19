@@ -28,6 +28,10 @@ private:
         for (uint32_t i = 0; i < BufferCount; ++i)
             Hr(swapchain_->GetBuffer(i, IID_PPV_ARGS(&colors_[i])), "Desktop color buffer");
 
+        CreateViews(width,height);
+    }
+
+    void CreateViews(uint32_t width,uint32_t height) {
         D3D12_HEAP_PROPERTIES heap{};
         heap.Type = D3D12_HEAP_TYPE_DEFAULT;
         heap.CreationNodeMask = 1;
@@ -88,6 +92,13 @@ public:
         Hr(factory_->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER),
             "Desktop window association");
         CreateSurfaces(width, height);
+    }
+
+    void SetSplit(bool split) {
+        if(split_==split)return;
+        split_=split;
+        depth_.Reset();views_.Reset();
+        CreateViews(width_,height_);
     }
 
     void Resize(uint32_t width, uint32_t height) {

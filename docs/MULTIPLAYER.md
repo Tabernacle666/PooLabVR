@@ -49,7 +49,7 @@ postes distincts. Chaque machine démarre à la demande avec ses propres donnée
 | R1 / RB | Alterner entre la vue au guidon et la vue extérieure | Libre |
 | Croix | Orientation et hauteur de la chute Bercomac | Regarder en grimpant ou changer la matière de SCORIA à gauche/droite |
 | Select / Affichage | Capture de la fenêtre | Idem |
-| Start / Menu | Reprendre ou recommencer | Idem |
+| Start / Menu | Reprendre, changer de mode ou recommencer | Idem |
 
 Chaque joueur démarre au guidon. R1 recentre la vue de ce joueur avec une
 inclinaison vers le bas de 10° au guidon et de 17° en vue extérieure.
@@ -109,10 +109,11 @@ de la boue à la neige, à l'eau et à la mousse verte, indépendamment par joue
 RT tire depuis la sortie du modèle de Capacités, toutes les 0,20 s au plus.
 Après un changement de matière, relâcher RT avant de tirer à nouveau.
 
-Start suspend la partie. B reprend immédiatement. A confirme un terrain vierge
-en Solo ou Split. Le lanceur ferme le jeu et le recharge avec le choix retenu,
-sans recompiler. Dans le menu, X choisit la matière pour la nouvelle partie
-(boue, neige, eau ou mousse) et Y choisit le profil de test.
+Start suspend la partie. B reprend. Choisir Solo ou Split et confirmer avec A
+garde la même île et les traces dans le même processus. J1 conserve sa manette.
+Le Big Red de J2 reste sur place en Solo. X et Y changent la matière et le
+profil de test. Confirmer ces changements démarre une partie vierge après
+avertissement. Quitter le jeu efface le terrain de la session.
 
 ## Diagnostic
 

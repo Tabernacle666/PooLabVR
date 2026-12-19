@@ -914,6 +914,80 @@ void DiagnosticLine(const char*) noexcept;
         for(const auto& image:xr.Depths())output.depths.push_back(image.texture);
         ConfigureOutput(output,assets,workers,extra);
     }
+    template<class Allocate>
+    void Graphics::Impl::ConfigureViewHistory(Allocate& texture,bool switching){
+        texture(hierarchy,DXGI_FORMAT_R32_FLOAT,1,viewCount,mips,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);hierarchySRV=TextureSrv(hierarchy.resource.Get(),DXGI_FORMAT_R32_FLOAT,hierarchySRV,true);if(hierarchyUAV.size()>mips){for(uint32_t i=mips;i<hierarchyUAV.size();i++)ReleaseDescriptor(hierarchyUAV[i]);hierarchyUAV.resize(mips);}uint32_t oldHiZMips=uint32_t(hierarchyUAV.size());hierarchyUAV.resize(mips);for(uint32_t i=0;i<mips;i++)hierarchyUAV[i]=TextureUav(hierarchy.resource.Get(),DXGI_FORMAT_R32_FLOAT,i,i<oldHiZMips?hierarchyUAV[i]:DescriptorHandle{},true);
+        for(uint32_t i=0;i<history.size();i++){texture(history[i],DXGI_FORMAT_R16G16B16A16_FLOAT,1,viewCount,1,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);texture(historyDepth[i],DXGI_FORMAT_R32_FLOAT,1,viewCount,1,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);historySRV[i]=TextureSrv(history[i].resource.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT,historySRV[i],true);historyUAV[i]=TextureUav(history[i].resource.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT,0,historyUAV[i],true);historyDepthSRV[i]=TextureSrv(historyDepth[i].resource.Get(),DXGI_FORMAT_R32_FLOAT,historyDepthSRV[i],true);historyDepthUAV[i]=TextureUav(historyDepth[i].resource.Get(),DXGI_FORMAT_R32_FLOAT,0,historyDepthUAV[i],true);}
+        if(solarSystem){
+            texture(solarReceivers,DXGI_FORMAT_R32G32_UINT,1,viewCount,1,D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+            solarReceiversSRV=TextureSrv(solarReceivers.resource.Get(),DXGI_FORMAT_R32G32_UINT,solarReceiversSRV,true);
+            solarReceiversRTV=MakeRTV(solarReceivers.resource.Get(),DXGI_FORMAT_R32G32_UINT,switching?solarReceiversRTV:Invalid);
+            for(uint32_t i=0;i<solarHistory.size();++i){
+                texture(solarHistory[i],DXGI_FORMAT_R32G32B32A32_FLOAT,1,viewCount,1,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+                solarHistorySRV[i]=TextureSrv(solarHistory[i].resource.Get(),DXGI_FORMAT_R32G32B32A32_FLOAT,solarHistorySRV[i],true);
+                solarHistoryUAV[i]=TextureUav(solarHistory[i].resource.Get(),DXGI_FORMAT_R32G32B32A32_FLOAT,0,solarHistoryUAV[i],true);
+            }
+            solarHistoryValid=false;
+            if(!switching){
+                solarSpatial=Temporary(Buffer(uint64_t(SolarSpatialSlots)*sizeof(uint32_t),
+                    D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),D3D12_RESOURCE_STATE_COMMON);
+                solarSpatialUAV=UavBuffer(solarSpatial.Get(),SolarSpatialSlots,0u);
+            }else passGraph.Forget(solarTileWork.Get());
+            const uint64_t tileWords=uint64_t(MaxViews)*4u+
+                uint64_t((width+7u)/8u)*((height+7u)/8u)*viewCount;
+            if(tileWords>UINT32_MAX)Fail("Solar tile list address space");
+            solarTileWork=Temporary(Buffer(tileWords*sizeof(uint32_t),
+                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),D3D12_RESOURCE_STATE_COMMON);
+            solarTileWorkSRV=Srv(solarTileWork.Get(),uint32_t(tileWords),sizeof(uint32_t),solarTileWorkSRV);
+            solarTileWorkUAV=UavBuffer(solarTileWork.Get(),uint32_t(tileWords),sizeof(uint32_t),solarTileWorkUAV);
+        }
+    }
+
+    // Keep live geometry, resident terrain, scene time and simulation intact.
+    // The back buffers stay on the same swap chain. Only the view array changes.
+    void Graphics::Impl::SwitchDesktopViews(const OutputSurface& out){
+        if(!sceneLoaded||!outputConfigured||!outputSurface.desktop||!out.desktop||
+           out.format!=colorFormat||!out.width||out.height!=height||
+           (out.viewCount!=1&&out.viewCount!=2)||out.colors.size()!=xrRTV.size()||
+           out.depths.size()!=1||xrDSV.size()!=1)
+            Fail("Invalid desktop view switch");
+        WaitStartup(direct);WaitStartup(compute);WaitStartup(copy);
+        for(size_t i=0;i<out.colors.size();++i){
+            passGraph.Forget(xrColorTargets[i].Get());
+            xrColorTargets[i]=out.colors[i];
+            MakeRTV(out.colors[i],colorFormat,xrRTV[i]);
+        }
+        passGraph.Forget(outputSurface.depths.front());
+        MakeDSV(out.depths.front(),xrDSV.front());
+        outputSurface=out;
+        width=renderWidth=out.width;
+        viewCount=out.viewCount;
+        mips=renderMips=std::bit_width(std::max(width,height));
+        clustersCount=((width+63)/64)*((height+63)/64)*24*viewCount;
+        if(!ConfigureSampleTargets(false))Fail("Desktop view targets unavailable");
+        if(!meshes.ranges.empty()){
+            auto texture=[&](TextureResource& target,DXGI_FORMAT format,UINT samples,UINT layers,
+                             UINT levels,D3D12_RESOURCE_FLAGS flags){
+                passGraph.Forget(target.resource.Get());
+                target.resource=Temporary(Texture(width,height,format,samples,layers,levels,flags),
+                                          D3D12_RESOURCE_STATE_COMMON);
+                target.layout=D3D12_BARRIER_LAYOUT_COMMON;
+            };
+            ConfigureViewHistory(texture,true);
+            for(auto& f:frames){
+                auto discard=[&](auto& resource){
+                    passGraph.Forget(resource.Get());
+                    resource.Reset();
+                };
+                discard(f.clusters);discard(f.clusterBounds);
+                discard(f.clusterGroupCounts);discard(f.clusterGroupOffsets);
+                EnsureLightBuffers(f);
+            }
+        }
+        historyReady=false;dlss.historyReady=false;
+        Pipelines();
+    }
+
     void Graphics::Impl::ConfigureOutput(const OutputSurface& output,const SceneData& assets,JobSystem& workers,RenderContributions extra){
         if(!output.width||!output.height||!output.viewCount||output.viewCount>MaxViews||output.format==DXGI_FORMAT_UNKNOWN||output.colors.empty()||output.depths.empty()||std::any_of(output.colors.begin(),output.colors.end(),[](auto* p){return !p;})||std::any_of(output.depths.begin(),output.depths.end(),[](auto* p){return !p;}))Fail("Invalid graphics output surface");
         if(outputConfigured){if(jobs!=&workers)Fail("Graphics runtime services cannot change during scene replacement");WaitStartup(direct);WaitStartup(compute);WaitStartup(copy);ResetSceneResources();xrRTV.clear();xrDSV.clear();rtvCount=dsvCount=0;}
@@ -948,30 +1022,8 @@ void DiagnosticLine(const char*) noexcept;
                 1,1,1,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),D3D12_RESOURCE_STATE_COMMON);
             vrsImageUAV=TextureUav(vrsImage.resource.Get(),DXGI_FORMAT_R8_UINT);
         }
-        texture(hierarchy,DXGI_FORMAT_R32_FLOAT,1,viewCount,mips,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);hierarchySRV=TextureSrv(hierarchy.resource.Get(),DXGI_FORMAT_R32_FLOAT,hierarchySRV,true);if(hierarchyUAV.size()>mips){for(uint32_t i=mips;i<hierarchyUAV.size();i++)ReleaseDescriptor(hierarchyUAV[i]);hierarchyUAV.resize(mips);}uint32_t oldHiZMips=uint32_t(hierarchyUAV.size());hierarchyUAV.resize(mips);for(uint32_t i=0;i<mips;i++)hierarchyUAV[i]=TextureUav(hierarchy.resource.Get(),DXGI_FORMAT_R32_FLOAT,i,i<oldHiZMips?hierarchyUAV[i]:DescriptorHandle{},true);
-        if(solarSystem){
-            texture(solarReceivers,DXGI_FORMAT_R32G32_UINT,1,viewCount,1,D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
-            solarReceiversSRV=TextureSrv(solarReceivers.resource.Get(),DXGI_FORMAT_R32G32_UINT,solarReceiversSRV,true);
-            solarReceiversRTV=MakeRTV(solarReceivers.resource.Get(),DXGI_FORMAT_R32G32_UINT);
-            for(uint32_t i=0;i<solarHistory.size();++i){
-                texture(solarHistory[i],DXGI_FORMAT_R32G32B32A32_FLOAT,1,viewCount,1,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-                solarHistorySRV[i]=TextureSrv(solarHistory[i].resource.Get(),DXGI_FORMAT_R32G32B32A32_FLOAT,solarHistorySRV[i],true);
-                solarHistoryUAV[i]=TextureUav(solarHistory[i].resource.Get(),DXGI_FORMAT_R32G32B32A32_FLOAT,0,solarHistoryUAV[i],true);
-            }
-            solarHistoryValid=false;
-            solarSpatial=Temporary(Buffer(uint64_t(SolarSpatialSlots)*sizeof(uint32_t),
-                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),D3D12_RESOURCE_STATE_COMMON);
-            solarSpatialUAV=UavBuffer(solarSpatial.Get(),SolarSpatialSlots,0u);
-            const uint64_t tileWords=uint64_t(MaxViews)*4u+
-                uint64_t((width+7u)/8u)*((height+7u)/8u)*viewCount;
-            if(tileWords>UINT32_MAX)Fail("Solar tile list address space");
-            solarTileWork=Temporary(Buffer(tileWords*sizeof(uint32_t),
-                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),D3D12_RESOURCE_STATE_COMMON);
-            solarTileWorkSRV=Srv(solarTileWork.Get(),uint32_t(tileWords),sizeof(uint32_t));
-            solarTileWorkUAV=UavBuffer(solarTileWork.Get(),uint32_t(tileWords),sizeof(uint32_t));
-        }
+        ConfigureViewHistory(texture,false);
         texture(shadow,DXGI_FORMAT_R32_TYPELESS,1,1,1,D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,3072,2048);shadowDSV=MakeDSV(shadow.resource.Get());shadowSRV=TextureSrv(shadow.resource.Get(),DXGI_FORMAT_R32_FLOAT,shadowSRV);
-        for(uint32_t i=0;i<history.size();i++){texture(history[i],DXGI_FORMAT_R16G16B16A16_FLOAT,1,viewCount,1,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);texture(historyDepth[i],DXGI_FORMAT_R32_FLOAT,1,viewCount,1,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);historySRV[i]=TextureSrv(history[i].resource.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT,historySRV[i],true);historyUAV[i]=TextureUav(history[i].resource.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT,0,historyUAV[i],true);historyDepthSRV[i]=TextureSrv(historyDepth[i].resource.Get(),DXGI_FORMAT_R32_FLOAT,historyDepthSRV[i],true);historyDepthUAV[i]=TextureUav(historyDepth[i].resource.Get(),DXGI_FORMAT_R32_FLOAT,0,historyDepthUAV[i],true);}
         }
         animation.Initialize(assets);meshDynamicIndex.resize(meshes.ranges.size(),Invalid);for(uint32_t i=0;i<meshes.deformations.size();i++)if(meshes.deformations[i].axisAmplitude.w!=0||meshes.motions[i].node!=Invalid){meshDynamicIndex[i]=uint32_t(dynamicMeshes.size());dynamicMeshes.push_back(i);}startup.Reset();
         // The authored island and the finite set of SF8 reusable source
