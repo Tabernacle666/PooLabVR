@@ -233,7 +233,8 @@ class Launcher:
             if state.action in ('Installer', 'Pull'):
                 ws.advance(key, state)
             elif state.action in ('Compiler', 'Jouer'):
-                ws.execute(key, state, play, choice)
+                ws.execute(key, state, play, choice,
+                           lambda update: self.events.put((self.flat_progress, update)))
             else:
                 raise RuntimeError(state.error)
             return ws.inspect(key, state.path, state.target)
@@ -244,6 +245,8 @@ class Launcher:
                 self.active = None
             if f.exception():
                 self.status.config(text=f'{team(key)} · {str(f.exception())[-165:]}')
+                if play and key == ws.FLAT:
+                    messagebox.showerror('OASIS · Flat', str(f.exception()), parent=self.root)
             else:
                 self.states[key] = f.result()
                 self.status.config(text=f'{team(key)} · {state.path}')
@@ -251,7 +254,26 @@ class Launcher:
         self.progress(key, state.action)
         self.submit(work, done)
 
+    def flat_progress(self, update):
+        label, pid = update
+        self.busy[ws.FLAT] = label
+        self.draw()
+        if pid and self.root.focus_displayof():
+            # Only the foreground launcher can reliably give the game focus.
+            # Never activate another checkout or steal focus after Alt+Tab.
+            user = ct.windll.user32
+            find = user.FindWindowW
+            find.restype = ct.c_void_p
+            hwnd = ct.c_void_p(find('OASIS.Output', None))
+            owner = ct.c_ulong()
+            if hwnd and user.GetWindowThreadProcessId(hwnd, ct.byref(owner)) and owner.value == pid:
+                if not user.IsWindowVisible(hwnd) or user.IsIconic(hwnd):
+                    user.ShowWindowAsync(hwnd, 9)  # SW_RESTORE
+                user.SetForegroundWindow(hwnd)
+
     def progress(self, key, action):
+        if action == 'Jouer' and key == ws.FLAT:
+            action = 'Préparation…'
         self.busy[key] = {'Installer':'Installation…', 'Pull':'Pull…', 'Compiler':'Compilation…',
                           'Jouer':'En jeu'}.get(action, action)
         self.draw()

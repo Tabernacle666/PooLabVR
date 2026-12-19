@@ -133,7 +133,66 @@ def validate(branch, state):
         raise RuntimeError('Révision modifiée, actualiser les équipes')
 
 
-def execute(branch, state, playing, choice=None):
+def stamp(path):
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def flat_tail(path):
+    # The last messages also include the actual engine failure, when available.
+    try:
+        with path.open('rb') as src:
+            src.seek(max(0, src.seek(0, 2) - 32768))
+            return src.read().decode('utf-8-sig', errors='replace').splitlines()
+    except OSError:
+        return []
+
+
+def run_flat(command, options, path, log, progress):
+    journal = path / '.oasis-local' / 'basalt-latest.log'
+    previous = last = stamp(journal)
+    presented = False
+    window = None
+    with log.open('wb') as out:
+        with subprocess.Popen(command, stdout=out, **options) as game:
+            while not presented:
+                try:
+                    game.wait(timeout=0.25)
+                except subprocess.TimeoutExpired:
+                    pass
+                # A previous run's journal survives until staging succeeds.
+                current = stamp(journal)
+                if current is not None and last != current:
+                    lines = flat_tail(journal)
+                    if lines:
+                        last = current
+                    for line in lines:
+                        match = re.match(r'coop window=(\d+) ', line)
+                        if match and window != int(match[1]):
+                            window = int(match[1])
+                            if progress and game.returncode is None:
+                                progress(('Chargement…', window))
+                        if line.startswith(('coop first_frame=presented', 'coop bootstrap=complete', 'coop fps=')):
+                            presented = True
+                if game.returncode is not None:
+                    break
+            if presented and progress and game.returncode is None:
+                progress(('En jeu', None))
+            code = game.wait()
+    lines = flat_tail(journal) if stamp(journal) != previous else []
+    with log.open('ab') as out:
+        out.write(f'\n[OASIS] run.bat exit={code} (0x{code & 0xffffffff:08X})\n'.encode())
+        if lines:
+            out.write(('\n'.join(lines[-32:]) + '\n').encode('utf-8'))
+    if code or not presented:
+        reason = f'Échec 0x{code & 0xffffffff:08X}' if code else 'Fin avant la première image'
+        detail = next((s for s in reversed(lines) if s.startswith(('coop startup=', 'erreur='))), '')
+        raise RuntimeError(f'{reason}\n{detail}\n{log}')
+
+
+def execute(branch, state, playing, choice=None, progress=None):
     validate(branch, state)
     path = state.path
     env = ENV.copy()
@@ -150,10 +209,12 @@ def execute(branch, state, playing, choice=None):
         identity(path).unlink(missing_ok=True)
     log = ROOT / '.oasis-local' / (branch[5:] + '-' + script + '.log')
     log.parent.mkdir(exist_ok=True)
+    command = [os.environ.get('COMSPEC', 'cmd.exe'), '/d', '/c', script]
+    options = dict(cwd=path, env=env, stderr=subprocess.STDOUT, creationflags=FLAGS)
+    if playing and branch == FLAT:
+        return run_flat(command, options, path, log, progress)
     with log.open('wb') as out:
-        result = subprocess.run([os.environ.get('COMSPEC', 'cmd.exe'), '/d', '/c', script],
-                       cwd=path, env=env, stdout=out, stderr=subprocess.STDOUT,
-                       creationflags=FLAGS, check=False)
+        result = subprocess.run(command, stdout=out, **options)
     if result.returncode:
         raise RuntimeError(f"Échec {result.returncode} · {log}")
     if not playing:

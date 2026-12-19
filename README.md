@@ -13,6 +13,12 @@ Si 18 commits manquent, choisir Pull sur l’un des boutons. Les deux passent
 La manette est requise uniquement pour jouer. Choisir alors Solo ou Split
 pour lancer ce mode sans deuxième menu. F5 actualise le retard.
 
+Le bouton passe de Préparation à Chargement à l’ouverture de la fenêtre,
+puis à En jeu après la première image. En cas de sortie prématurée, le
+lanceur affiche une erreur. Le fichier `.oasis-local/multiplayer-run.bat.log`
+du lanceur regroupe le code de sortie et les dernières lignes du journal
+moteur de la session.
+
 X choisit la matière, Y le profil. Utiliser Start en jeu
 puis A pour changer le nombre de joueurs sur la même île. B reprend.
 Confirmer un changement de matière ou de profil démarre une partie vierge.
