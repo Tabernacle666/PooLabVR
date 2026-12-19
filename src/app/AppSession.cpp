@@ -169,9 +169,10 @@ namespace {
 }
 void DiagnosticLine(const char* text) noexcept {
     if(diagnosticLogPath.empty()){
-        // BETA freeplay normally has no journal. Preserve only BASALT evidence
-        // in a local, opt-in launcher path; do not enable full session tracing.
-        if(std::strncmp(text,"basalt_",7u)!=0)return;
+        // Preserve startup provenance and the existing DRED crash dump
+        // alongside BASALT, without a per-frame log in freeplay.
+        if(std::strncmp(text,"basalt_",7u)!=0&&std::strncmp(text,"dred_",5u)!=0&&
+           std::strncmp(text,"terrain_start ",14u)!=0&&std::strncmp(text,"continental_forest ",19u)!=0)return;
         wchar_t path[32768]{};
         const DWORD count=GetEnvironmentVariableW(L"OASIS_BASALT_LOG",path,DWORD(std::size(path)));
         if(!count||count>=std::size(path))return;
@@ -2597,6 +2598,15 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             ReceptionCompositionName(),(unsigned long long)world.Count(),(unsigned long long)scene.meshes.ranges.size(),
             unsigned(ReceptionHasSurface()),unsigned(ReceptionHasSurface()),
             unsigned(ReceptionHasOffices()),unsigned(ReceptionHasLamps()),unsigned(ReceptionHasTrees()),unsigned(ReceptionHasGrass()));
+        DiagnosticLine(line);
+    }
+    if(betaMode){
+        char line[256];
+        std::snprintf(line,sizeof(line),
+            "terrain_start earth=%u benchmark_km=%.0f campus=%u reception_offices=%u routes=%llu vehicle=%u\r\n",
+            unsigned(EarthFreeRoam()),PlanetBenchmarkKm,unsigned(campusActive),
+            unsigned(receptionContent.has_value()&&ReceptionHasOffices()),
+            static_cast<unsigned long long>(world.Count()),unsigned(vehicles.has_value()));
         DiagnosticLine(line);
     }
     graphics.Configure(xr,scene,jobs,contributions);

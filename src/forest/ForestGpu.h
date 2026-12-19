@@ -143,7 +143,7 @@ public:
     // Called only when all owning slot queue fences completed.
     void CollectFrame(FrameWork&);
     // Allocate and fill immutable per-frame inputs before parallel graph recording.
-    void PrepareFrame(FrameWork&,const ForestRayFrame&,WorldPoint player);
+    bool PrepareFrame(FrameWork&,const ForestRayFrame&,WorldPoint player);
     void BeginFrame(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,FrameWork&,
         const ForestRayFrame&);
     void BindRay(ID3D12GraphicsCommandList4*,FrameWork&,ID3D12RootSignature*,

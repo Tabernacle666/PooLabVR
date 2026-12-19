@@ -95,9 +95,13 @@ float3 ReflectedSurfaceRadiance(uint material,Vertex a,Vertex b,Vertex c,float2 
     const bool barren=earthSoil&&EarthBarren(uv1.y);
     float soilRoughness=.97f;
     if(s.extra.w==17u||earthSoil){
-        const float2 wet=uv1.y>.5f?float2(uv1.x>0.f?1.f:0.f,0.f):
-            SampleReflectedMaterial(s.emissive,s,3u,uv0,uv1,a,b,c,footprint).rg;
-        if(wet.x>.55f){
+        // Earth has signed coast in UV1 and owns no hydro texture. Never
+        // issue GetDimensions / SampleLevel on the invalid descriptor.
+        float wet=uv1.x>0.f?1.f:0.f;
+        [branch]if(!earthSoil&&uv1.y<=.5f&&s.emissive!=0xffffffffu){
+            wet=SampleReflectedMaterial(s.emissive,s,3u,uv0,uv1,a,b,c,footprint).r;
+        }
+        if(wet>.55f){
             // Non-recursive water hit for vehicle/building mirrors.
             const float f=.02037f+.97963f*pow(1.f-saturate(abs(dot(n,v))),5.f);
             return lerp(float3(.009f,.025f,.038f),float3(.11f,.17f,.24f),f)*SkyAmbient();

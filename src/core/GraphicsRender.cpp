@@ -1166,9 +1166,9 @@ float Halton(uint32_t index,uint32_t base){
                 Physical(cutCacheBlockSRVs[0]),Physical(cutCacheBlockSRVs[1]),
                 Physical(cutCachePoolSRV)};
         }
-        const bool drawContinental=coreSceneWork&&bool(continentalForest);
+        bool drawContinental=false;
         Forest::ForestRayFrame continentalRay{};
-        if(drawContinental){
+        if(coreSceneWork&&continentalForest){
             continentalForest->CollectFrame(f.continentalWork);
             const auto eyePoint=[&](uint32_t index){
                 const auto& eye=c.eye[index];
@@ -1219,7 +1219,7 @@ float Halton(uint32_t index,uint32_t base){
                 std::copy(forestSpomBlend.begin(),forestSpomBlend.end(),continentalRay.spomBlend);
                 continentalRay.spomMaterial[0]=atmosphere.mossReliefMm*.001f;
             }
-            continentalForest->PrepareFrame(f.continentalWork,continentalRay,player);
+            drawContinental=continentalForest->PrepareFrame(f.continentalWork,continentalRay,player);
         }
         frameGraph.BeginFrame();f.queueFences={};uint32_t params[4]{};
         auto dispatchScene64=[](ID3D12GraphicsCommandList7* list,uint32_t count){

@@ -1105,11 +1105,13 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     if(hydro){
         // Exterior soil carries signed coast in metres. Do not stretch
         // the campus texture's outermost texels across the planet.
-        if(i.uv1.y>.5f){
+        if(earthSoil||i.uv1.y>.5f){
             float coast=i.uv1.x;
             float wet=saturate(.5f+coast/max(fwidth(coast),.001f));
             hydroSample=float2(wet,wet*(OceanDepth(coast)/12.f));
-        }else hydroSample=SampleMaterial(s.emissive,s,3,i.uv,i.uv1).rg;
+        }else if(s.emissive!=0xffffffffu){
+            hydroSample=SampleMaterial(s.emissive,s,3,i.uv,i.uv1).rg;
+        }
         // Continue through the original scanned-soil path on dry pixels.
         s.extra.w=14u;s.emissive=0xffffffffu;s.opticalPolicy.x=0.f;
     }

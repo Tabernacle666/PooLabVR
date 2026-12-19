@@ -1025,8 +1025,12 @@ void GpuForest::PublishPages(ID3D12GraphicsCommandList4* l,Publication& pub){
     changed.clear();
 }
 
-void GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray,WorldPoint player){
+bool GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray,WorldPoint player){
     AdvancePages(work.publication,player,ray);
+    // A spare partition satisfies the NVAPI capacity contract but is not a
+    // forest. Keep streaming, and commit removals once before going idle.
+    // A first arrival will rebase and build the PTLAS on that very frame.
+    if(!population_.live&&population_.changed.empty())return false;
     WorldFrame origins{player,accelerationOrigin_};
     const auto delta=origins.RayOrigin();
     const float distance=std::max({std::abs(delta.x),std::abs(delta.y),std::abs(delta.z)});
@@ -1067,6 +1071,7 @@ void GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray,WorldPoin
     rayData.traceOrigin[0]=origin.x;rayData.traceOrigin[1]=origin.y;rayData.traceOrigin[2]=origin.z;
     auto rayUpload=Upload(device_,&rayData,sizeof(rayData));work.rayConstants=Address(rayUpload.Get());
     work.publication.uploads.push_back(std::move(rayUpload));work.serial=ray.dimensions[3];
+    return true;
 }
 void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4* l,FrameWork& work,
     const ForestRayFrame& ray){
