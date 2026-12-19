@@ -88,6 +88,7 @@ struct XRFrame {
     XRFrameFailure presentationFailure{XRFrameFailure::None};
     uint64_t presentationFence{}; // Direct queue completion of this stereo pair (D3D12).
     uint32_t color{},depth{},viewCount{};
+    bool flipSides{};
     XrTime displayTime{};
     XrDuration displayPeriod{13888889};
     float headsetTargetHz{RequestedHeadsetHz};

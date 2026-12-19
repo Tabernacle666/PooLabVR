@@ -124,7 +124,9 @@ class SurfaceSupply {
     std::map<std::pair<GpuTileKey,LeafId>,DetailGroup> detail_;
     uint64_t revision_{};
     std::optional<WorldPoint> pressureCenter_;
-    LeafPtr contact_;
+    LeafPtr contact_,secondContact_;
+    std::shared_ptr<EarthSoilAdmission::Region> secondRegion_;
+    std::optional<WorldPoint> secondViewer_;
     void UpdateTechnical(WorldPoint viewer,double time,double projection,bool residencyChanged,const EarthApproach& view,WorldPoint motion){
         if(!technical_)return;
         technical_->Update(viewer,view,motion);
@@ -135,7 +137,14 @@ class SurfaceSupply {
         const bool reload=residencyChanged||
             (pressureCenter_&&(eye-*pressureCenter_).Length()>=EarthSoilAdmission::ChartStep);
         auto contact=technical_->ContactLeaf(viewer,projection,contact_);
-        if(changes.empty()&&!reload&&contact==contact_)return;
+        LeafPtr second;
+        if(secondViewer_){
+            if(!secondRegion_||!secondRegion_->Owns(secondRegion_->Local(*secondViewer_)))
+                secondRegion_=technical_->Acquire(*secondViewer_);
+            if(secondRegion_)second=technical_->ContactLeaf(*secondViewer_,projection,secondContact_,secondRegion_.get());
+        }else secondRegion_.reset();
+        if(changes.empty()&&!reload&&contact==contact_&&second==secondContact_)return;
+        secondContact_=std::move(second);
         contact_=std::move(contact);
         ++revision_;
         const auto remember=[&](const LeafPtr& leaf,uint64_t revision){
@@ -143,7 +152,8 @@ class SurfaceSupply {
             const auto owner=GpuTileKey::At(mid-surface_.Origin(),PlanetSurface::Page);
             if(!demand_.contains(owner))return;
             auto& g=detail_[{owner,Group(*leaf)}];
-            const double d=PlanetSurface::Distance2(mid-eye);
+            double d=PlanetSurface::Distance2(mid-eye);
+            if(secondViewer_)d=std::min(d,PlanetSurface::Distance2(mid-*secondViewer_));
             if(g.leaves.empty()||d<g.distance)g.distance=d;
             g.leaves[{leaf->region,leaf->key.x,leaf->key.y}]=leaf;
             g.lastChange=revision;
@@ -194,6 +204,7 @@ class SurfaceSupply {
         for(const auto& [group,g]:detail_)for(const auto& [id,leaf]:g.leaves)request(id,leaf);
         // A virgin contact shares the same cut and atomic publication as edits.
         // It never enters history and is released on departure.
+        if(secondContact_)request({secondContact_->region,secondContact_->key.x,secondContact_->key.y},secondContact_);
         if(contact_)request({contact_->region,contact_->key.x,contact_->key.y},contact_);
     }
     std::vector<BuildingFootprint> localMatter_;
@@ -831,6 +842,7 @@ class SurfaceSupply {
         request.fine=std::move(complete);
         // Reserve the landing page even while its upload is pending. PublishCut
         // checks readiness before swapping, so this cannot open a hole.
+        if(secondContact_)request.fine.insert(GpuTileKey::At(secondContact_->Mid()-surface_.Origin(),PlanetSurface::Page));
         if(contact_)request.fine.insert(GpuTileKey::At(contact_->Mid()-surface_.Origin(),PlanetSurface::Page));
         if(bootstrap){
             staging_=BuildCut(surface_,eye,std::move(request),capacity_,localMatter_);
@@ -881,7 +893,9 @@ public:
         }
         if(technical_)SelectTerrain(graphics,world,viewer,projection,true);
     }
-    void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection,double displaySeconds,const EarthApproach& view){
+    void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection,double displaySeconds,const EarthApproach& view,
+                 std::optional<WorldPoint> second={}){
+        secondViewer_=second;
         using namespace std::chrono;
         AdvanceTimer timer{*this,Clock::now()};
         const auto dt=time-previousTime_;
@@ -890,6 +904,10 @@ public:
         previous_=viewer;previousTime_=time;
         const auto current=surface_.Request(viewer,surface_.fineReach);
         std::set<GpuTileKey> desired(current.begin(),current.end());
+        if(second){
+            const auto other=surface_.Request(*second,surface_.fineReach);
+            desired.insert(other.begin(),other.end());
+        }
         if(!FirstPlanetReception&&latency_>0.&&PlanetSurface::Distance2(predicted-viewer)>0.&&displacement.Length()<surface_.fineReach){
             const auto ahead=surface_.Request(predicted,surface_.fineReach);
             desired.insert(ahead.begin(),ahead.end());

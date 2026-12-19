@@ -197,6 +197,20 @@ public:
         Matter::SoilPatch patch{Cell,cells_,.01,cells_};
         Matter::SoilSurface soil{patch,20};
         Matter::SoilMobility mobility{patch,Matter::ReceptionMud};
+        // Each chassis owns its suspension, wheel contacts and tread IDs.
+        // The patch and its mobile parcels remain common to both drivers.
+        std::unique_ptr<VehicleLab::AtcSoilDrive> trike;
+        VehicleLab::AtcSoilDrive& TrikeDrive(){
+            if(!trike){
+                trike=std::make_unique<VehicleLab::AtcSoilDrive>(patch,Matter::ReceptionMud,0.,0.,0.);
+                trike->BindMobility(mobility);
+                trike->SetGroundQuery(this,[](const void* r,double x,double z,double){
+                    return static_cast<const Region*>(r)->Ground({x,z});
+                },true);
+                mobility.SetBackground(this,&Background);
+            }
+            return *trike;
+        }
         VehicleLab::AtcSoilDrive drive{patch,Matter::ReceptionMud,0.,0.,0.};
         Region(Key k,const EarthAtlas& atlas,PlanetSurface surface,bool enableTiming=true)
             :atlas_(atlas),surface_(surface),extent_(Width(k)),cells_(int64_t(extent_/Cell)),
@@ -505,19 +519,20 @@ public:
     // until the footprint moves or physics publishes an actual replacement.
     // The projection only selects tessellation. Update prepares land at any height.
     std::shared_ptr<const Leaf> ContactLeaf(WorldPoint eye,double projection,
-                                           const std::shared_ptr<const Leaf>& previous={})const{
-        if(!active_||!(projection>0.))return {};
-        const auto p=active_->Local(eye);
-        if(!active_->Owns(p))return {};
-        const double depth=surface_.body.Altitude(eye)-active_->Ground(p);
+                                           const std::shared_ptr<const Leaf>& previous={},Region* region=nullptr)const{
+        if(!region)region=active_;
+        if(!region||!(projection>0.))return {};
+        const auto p=region->Local(eye);
+        if(!region->Owns(p))return {};
+        const double depth=surface_.body.Altitude(eye)-region->Ground(p);
         if(!Mg2Refine(Cell,std::max(0.,depth),projection,1.))return {};
-        const auto cell=active_->patch.Key(p);
+        const auto cell=region->patch.Key(p);
         const Matter::SoilCellKey key{cell.x/20,cell.y/20};
-        const auto& edits=active_->Leaves();
+        const auto& edits=region->Leaves();
         if(auto i=edits.find(key);i!=edits.end())return i->second;
-        if(previous&&previous->region==active_->key&&previous->key==key)return previous;
+        if(previous&&previous->region==region->key&&previous->key==key)return previous;
         auto leaf=std::make_shared<Leaf>();
-        active_->FillLeaf(key,*leaf);
+        region->FillLeaf(key,*leaf);
         return leaf;
     }
     std::shared_ptr<Region> Acquire(WorldPoint point){

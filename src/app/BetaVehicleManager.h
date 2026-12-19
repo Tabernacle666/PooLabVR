@@ -55,6 +55,7 @@ class BetaVehicleManager {
         virtual bool HandLampActive()const=0;
         virtual bool SupportsHandLamp()const=0;
         virtual void Tick(FrameInput&,const Pose*,XMFLOAT4X4&,const XMFLOAT4X4*)=0;
+        virtual void Local(FrameInput&,const Coop::Command&)=0;
         virtual void Idle(const FrameInput&)=0;
         virtual void ToggleLamp()=0;
         virtual void HandLamp(const PoseActionState&,FXMMATRIX)=0;
@@ -180,6 +181,10 @@ class BetaVehicleManager {
                 }
             }
             session_.Tick(f,raw,transform,walking);
+        }
+        void Local(FrameInput& frame,const Coop::Command& c)override{
+            if constexpr(requires{session_.TickLocal(frame,c);})session_.TickLocal(frame,c);
+            else Fail("Unsupported local vehicle");
         }
         void Idle(const FrameInput& f)override{session_.IdleInteraction(f);}
         void ToggleLamp()override{session_.ToggleHandLamp();}
@@ -322,9 +327,15 @@ class BetaVehicleManager {
         Fail("BETA XL500R: no clear site beside shuttle");
     }
 public:
-    BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player,XMFLOAT3 ship,bool night=false,bool includeBike=true)
+    BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player,XMFLOAT3 ship,bool night=false,bool includeBike=true,bool coop=false)
         :bigRedSpawn_(Spawn(building,flora,player)),mud_(building.MudExperiment()),mudSites_(building.MudSites()){
-        if(GetEnvironmentVariableW(L"OASIS_FOURTRAX_GLB",nullptr,0)){
+        if(coop){
+            fourTrax_=true;
+            auto left=bigRedSpawn_;
+            left.x-=1.8f;bigRedSpawn_.x+=1.8f;
+            slots_.push_back(std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,left,L"OASIS_FOURTRAX_GLB",0u,VehicleLab::FactoryFourTrax,night));
+            slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",1u,bigRedTuning_,night));
+        }else if(GetEnvironmentVariableW(L"OASIS_FOURTRAX_GLB",nullptr,0)){
             fourTrax_=true;
             bigRedTuning_=VehicleLab::FactoryFourTrax;
             slots_.push_back(std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,bigRedSpawn_,L"OASIS_FOURTRAX_GLB",0u,bigRedTuning_,night));
@@ -333,6 +344,18 @@ public:
         poses_=scene.nodes;weights_=scene.weights;
         for(const auto& slot:slots_)slot->Publish(poses_);
         scene.liveNodePoses=&poses_;scene.liveMorphWeights=&weights_;
+    }
+    WorldPoint LocalSeat(unsigned i)const{return slots_.at(i)->SeatPosition();}
+    void TickLocal(unsigned i,FrameInput& f,const Coop::Command& c,bool riding){
+        auto& slot=*slots_.at(i);
+        if(c.reset)slot.ResetParking();
+        if(riding)slot.Local(f,c);
+        else if(slot.Mounted())slot.LeaveSeat();
+        slot.Publish(poses_);
+    }
+    std::array<VehicleLab::GrassWheel,5> LocalWheels(unsigned i)const{
+        const auto w=slots_.at(i)->GrassWheels();
+        return {w[0],w[1],w[2],w[3],{}};
     }
     VehicleLab::RoadPose BigRedParking()const{return slots_.front()->Parking();}
     bool RestoreBigRed(const VehicleLab::RoadPose& p){

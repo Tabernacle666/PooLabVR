@@ -208,6 +208,7 @@ struct OutputSurface {
     DXGI_FORMAT format{DXGI_FORMAT_UNKNOWN};
     bool desktop{};
     std::vector<ID3D12Resource*> colors,depths;
+    std::vector<ID3D12Resource*> splitBackBuffers;
 };
 struct DepthDiagnosticSample {
     uint64_t frame{};

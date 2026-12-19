@@ -1,5 +1,7 @@
 @echo off
 setlocal
+set "OASIS_COOP="
+if "%~1"=="" set "OASIS_COOP=1"
 set "OASIS_LAUNCH_FIRST=%~1"
 set "OASIS_LAUNCH_SECOND=%~2"
 set "OASIS_LAUNCH_THIRD=%~3"

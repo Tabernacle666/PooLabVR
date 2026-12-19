@@ -222,6 +222,11 @@ public:
             ++it;
         }
     }
+    void ReleaseTreads(const std::array<std::uint64_t,4>& ids){
+        for(auto& p:parcels_)if(p.wheel&&std::find(ids.begin(),ids.end(),p.wheel)!=ids.end()){
+            p.wheel=0;p.flightAge=0.;
+        }
+    }
     void ReleaseTreads(){
         for(auto& p:parcels_)if(p.wheel){p.wheel=0;p.flightAge=0.;}
     }

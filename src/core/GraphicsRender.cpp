@@ -397,7 +397,7 @@ float Halton(uint32_t index,uint32_t base){
         lastTrackingRevision=xr.input.trackingRevision;lastImmersionRevision=xr.immersionRevision;
         lastDisplayTime=xr.displayTime;
 
-        const bool dlssUsable=dlss.available&&MsaaSamples==1u&&xr.viewCount==2u&&
+        const bool dlssUsable=outputSurface.splitBackBuffers.empty()&&dlss.available&&MsaaSamples==1u&&xr.viewCount==2u&&
             coreSceneWork&&f.instanceCount==f.cpuCount&&f.snapshotCount==0u&&
             f.residentCount==0u&&dynamicMeshes.empty()&&staticTransparent.empty();
         const bool useDlss=dlssUsable&&dlss.initialized&&dlss.requested>0.f;
@@ -3398,11 +3398,13 @@ float Halton(uint32_t index,uint32_t base){
             auto* output=xrColorTargets[xr.color].Get();
             D3D12_TEXTURE_BARRIER displayBarrier{};
             D3D12_BARRIER_GROUP displayGroup{};displayGroup.Type=D3D12_BARRIER_TYPE_TEXTURE;displayGroup.NumBarriers=1;displayGroup.pTextureBarriers=&displayBarrier;
+            const bool split=!outputSurface.splitBackBuffers.empty();
             if(outputSurface.desktop){
+                displayBarrier.Subresources.IndexOrFirstMipLevel=UINT32_MAX;
                 const bool simultaneous=(output->GetDesc().Flags&D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS)!=0;
                 displayBarrier.SyncBefore=D3D12_BARRIER_SYNC_NONE;displayBarrier.SyncAfter=D3D12_BARRIER_SYNC_RENDER_TARGET;
                 displayBarrier.AccessBefore=D3D12_BARRIER_ACCESS_NO_ACCESS;displayBarrier.AccessAfter=D3D12_BARRIER_ACCESS_RENDER_TARGET;
-                displayBarrier.LayoutBefore=D3D12_BARRIER_LAYOUT_PRESENT;displayBarrier.LayoutAfter=simultaneous?D3D12_BARRIER_LAYOUT_COMMON:D3D12_BARRIER_LAYOUT_RENDER_TARGET;
+                displayBarrier.LayoutBefore=split?D3D12_BARRIER_LAYOUT_COMMON:D3D12_BARRIER_LAYOUT_PRESENT;displayBarrier.LayoutAfter=simultaneous?D3D12_BARRIER_LAYOUT_COMMON:D3D12_BARRIER_LAYOUT_RENDER_TARGET;
                 displayBarrier.pResource=output;l->Barrier(1,&displayGroup);
             }
             DrawPresentComposite(l,f,xr,params,{dlssStatus,presentReflections,useDlss});
@@ -3424,7 +3426,45 @@ float Halton(uint32_t index,uint32_t base){
             timeDirectPass(l,DirectGpuPass::Present,true);
             RecordCapture(l,output);
             if(spectator.mode)RecordSpectator(l,output,xr,viewModels);
-            if(outputSurface.desktop){
+            if(split){
+                auto* back=outputSurface.splitBackBuffers.at(xr.color);
+                D3D12_TEXTURE_BARRIER pair[2]{};
+                for(auto& b:pair)b.Subresources.IndexOrFirstMipLevel=UINT32_MAX;
+                pair[0].pResource=output;
+                pair[0].SyncBefore=D3D12_BARRIER_SYNC_ALL;
+                pair[0].AccessBefore=D3D12_BARRIER_ACCESS_RENDER_TARGET;
+                pair[0].LayoutBefore=D3D12_BARRIER_LAYOUT_RENDER_TARGET;
+                pair[0].SyncAfter=D3D12_BARRIER_SYNC_COPY;
+                pair[0].AccessAfter=D3D12_BARRIER_ACCESS_COPY_SOURCE;
+                pair[0].LayoutAfter=D3D12_BARRIER_LAYOUT_COPY_SOURCE;
+                pair[1].pResource=back;
+                pair[1].SyncBefore=D3D12_BARRIER_SYNC_NONE;
+                pair[1].AccessBefore=D3D12_BARRIER_ACCESS_NO_ACCESS;
+                pair[1].LayoutBefore=D3D12_BARRIER_LAYOUT_PRESENT;
+                pair[1].SyncAfter=D3D12_BARRIER_SYNC_COPY;
+                pair[1].AccessAfter=D3D12_BARRIER_ACCESS_COPY_DEST;
+                pair[1].LayoutAfter=D3D12_BARRIER_LAYOUT_COPY_DEST;
+                displayGroup.pTextureBarriers=pair;displayGroup.NumBarriers=2;
+                l->Barrier(1,&displayGroup);
+                const auto full=UINT(back->GetDesc().Width);
+                for(UINT side=0;side<2;++side){
+                    const UINT left=side*width;
+                    if(left>=full)continue;
+                    D3D12_TEXTURE_COPY_LOCATION src{},dst{};
+                    src.pResource=output;dst.pResource=back;
+                    src.Type=dst.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+                    src.SubresourceIndex=side^UINT(xr.flipSides);
+                    const D3D12_BOX box{0,0,0,std::min(width,full-left),height,1};
+                    l->CopyTextureRegion(&dst,left,0,0,&src,&box);
+                }
+                for(auto& b:pair){
+                    b.SyncBefore=b.SyncAfter;b.AccessBefore=b.AccessAfter;b.LayoutBefore=b.LayoutAfter;
+                    b.SyncAfter=D3D12_BARRIER_SYNC_NONE;b.AccessAfter=D3D12_BARRIER_ACCESS_NO_ACCESS;
+                    b.LayoutAfter=D3D12_BARRIER_LAYOUT_COMMON;
+                }
+                pair[1].LayoutAfter=D3D12_BARRIER_LAYOUT_PRESENT;
+                l->Barrier(1,&displayGroup);
+            }else if(outputSurface.desktop){
                 displayBarrier.SyncBefore=D3D12_BARRIER_SYNC_ALL;displayBarrier.SyncAfter=D3D12_BARRIER_SYNC_NONE;
                 displayBarrier.AccessBefore=D3D12_BARRIER_ACCESS_RENDER_TARGET;displayBarrier.AccessAfter=D3D12_BARRIER_ACCESS_NO_ACCESS;
                 displayBarrier.LayoutBefore=displayBarrier.LayoutAfter;displayBarrier.LayoutAfter=D3D12_BARRIER_LAYOUT_PRESENT;

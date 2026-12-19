@@ -11,6 +11,9 @@ class HandlingShovel {
     // histories across unequip, boarding and parking until the next drop.
     std::array<Matter::SoilColumn,9> load_{};
 public:
+    void SelectLocal(bool equipped){
+        if(equipped_!=equipped){equipped_=equipped;triggerReady_=false;downAt_=0;}
+    }
     bool Equipped()const{return equipped_;}
     double Volume()const{
         double sum=0.;

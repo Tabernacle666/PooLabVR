@@ -2308,6 +2308,8 @@ void InstallEarthCartography(SceneData& scene,WorldPoint center){
     scene.textures.push_back(std::move(image));
 }
 
+#include "CoopSession.inl"
+
 LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND window,InputSystem& input,
                  const std::wstring& config,SceneData& scene,WorldRegistry& world,JobSystem& jobs,
                  RenderContributions contributions,bool logo,NavigationContinuity& navigation,
@@ -2464,8 +2466,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
     }
     std::optional<BetaVehicleManager> vehicles;
+    const bool coop=betaMode&&!planetBenchmark&&GetEnvironmentVariableW(L"OASIS_COOP",nullptr,0)!=0;
     if(betaMode&&!mg2Review&&!planetBenchmark){
-        vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight,false);
+        vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight,false,coop);
         if(!FirstPlanetReception&&!building->MudExperiment())InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
         if(persistVehicles){
             std::error_code ec;
@@ -2530,6 +2533,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(building&&!navigation.valid&&!scene.solarSystem)mappings.SetInitialPose(building->Pilot().Spawn());
     if(fixedDiagnosticFraming)mappings.SetInitialPose(OasisDiagnosticHead());
     else if(navigation.valid)mappings.SetInitialPose(navigation.pose);
+    if(coop){
+        if(!surfaceSupply||!ActivePlanetSoil||!vehicles||!building||!terrFlora)Fail("Coop needs Earth and both vehicles");
+        return RunCouch(stop,frameSeen,window,input,scene,world,jobs,contributions,*building,
+                        *terrFlora,*vehicles,*surfaceSupply,atmosphere,materialProfiles);
+    }
     XR xr;Graphics graphics;
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=openxr\r\n");xr.InitializeInstance({"OASIS","OASIS",1},input,

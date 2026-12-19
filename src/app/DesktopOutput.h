@@ -20,6 +20,9 @@ private:
     std::array<Microsoft::WRL::ComPtr<ID3D12Resource>, BufferCount> colors_;
     Microsoft::WRL::ComPtr<ID3D12Resource> depth_;
     uint32_t width_{}, height_{};
+    bool split_{};
+    // The existing multiview PSOs write two slices, one per player.
+    Microsoft::WRL::ComPtr<ID3D12Resource> views_;
 
     void CreateSurfaces(uint32_t width, uint32_t height) {
         for (uint32_t i = 0; i < BufferCount; ++i)
@@ -32,9 +35,9 @@ private:
 
         D3D12_RESOURCE_DESC desc{};
         desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-        desc.Width = width;
+        desc.Width = split_ ? (width+1u)/2u : width;
         desc.Height = height;
-        desc.DepthOrArraySize = 1;
+        desc.DepthOrArraySize = split_ ? 2 : 1;
         desc.MipLevels = 1;
         desc.Format = DXGI_FORMAT_R32_TYPELESS;
         desc.SampleDesc.Count = 1;
@@ -47,13 +50,20 @@ private:
         Hr(device_->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
             D3D12_RESOURCE_STATE_DEPTH_WRITE, &clear, IID_PPV_ARGS(&depth_)),
             "Desktop depth buffer");
+        if(split_){
+            desc.Format=DXGI_FORMAT_R8G8B8A8_TYPELESS;
+            desc.Flags=D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+            Hr(device_->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,
+                D3D12_RESOURCE_STATE_COMMON,nullptr,IID_PPV_ARGS(&views_)),"Coop view array");
+        }
         width_ = width;
         height_ = height;
     }
 
 public:
     void Create(HWND window, ID3D12Device* device, ID3D12CommandQueue* queue,
-                uint32_t width, uint32_t height) {
+                uint32_t width, uint32_t height, bool split=false) {
+        split_=split;
         if (!window || !device || !queue || !width || !height || swapchain_)
             Fail("Invalid desktop output creation");
 
@@ -84,7 +94,7 @@ public:
         if (!swapchain_ || !width || !height) Fail("Invalid desktop output resize");
         if (width == width_ && height == height_) return;
         for (auto& color : colors_) color.Reset();
-        depth_.Reset();
+        depth_.Reset();views_.Reset();
         Hr(swapchain_->ResizeBuffers(BufferCount, width, height,
             DXGI_FORMAT_R8G8B8A8_UNORM, 0), "Desktop resize buffers");
         CreateSurfaces(width, height);
@@ -108,6 +118,7 @@ public:
         return colors_[index].Get();
     }
 
+    ID3D12Resource* Views()const{return views_.Get();}
     ID3D12Resource* Depth() const {
         if (!depth_) Fail("Desktop depth buffer not created");
         return depth_.Get();

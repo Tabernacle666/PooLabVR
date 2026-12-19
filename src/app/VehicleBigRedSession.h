@@ -1,5 +1,7 @@
 #pragma once
 #include "VehicleEngineDsp.h"
+#include "LocalCoop.h"
+#include "EarthSoilAdmission.h"
 #include "ATC250ES85Rig.h"
 #include "VehicleBigRedDynamics.h"
 #include "VehicleMudCollision.h"
@@ -36,14 +38,50 @@ class BigRedSession final : private ATC::RigSink {
     std::optional<float>(*ground_)(const void*,XMFLOAT3){};
     uint32_t grassRelocation_{};
     std::optional<PlanetRoad> road_;
+    std::shared_ptr<EarthSoilAdmission::Region> planetSoil_;
+    double planetYaw_{};
+    double ChartYaw(const EarthSoilAdmission::Region& region)const{
+        const auto h=road_->right*std::sin(vehicle_.yaw)+road_->forward*std::cos(vehicle_.yaw);
+        return std::atan2(PlanetRoad::Dot3(h,region.east),PlanetRoad::Dot3(h,region.north));
+    }
+    void SelectPlanetSoil(){
+        if(!road_||!ActivePlanetSoil)return;
+        if(planetSoil_&&planetSoil_->Owns(planetSoil_->Local(road_->origin)))return;
+        const auto rel=road_->origin-road_->surface.body.center;
+        const bool technical=EarthMatter::Technical(rel,*ActiveEarthAtlas);
+        const auto p=technical?road_->surface.RadialContact(road_->origin).value_or(road_->Position()):road_->Position();
+        auto next=technical?ActivePlanetSoil->Acquire(p):nullptr;
+        if(next==planetSoil_)return;
+        if(planetSoil_){
+            if(next)next->TrikeDrive().ContinueFrom(*vehicle_.soilDrive,ChartYaw(*next)-planetYaw_);
+            vehicle_.soilDrive->ReleaseOwnTreads();
+            vehicle_.soilDrive->ClearContacts();
+        }
+        vehicle_.soilDrive=next?&next->TrikeDrive():nullptr;
+        planetSoil_=std::move(next);
+    }
+    // Re-express the transported heading and position in the admitted metric
+    // chart for the real tyre/soil solver. Convert back after each physics tick.
+    void EnterChart(){
+        const auto p=planetSoil_->Local(road_->origin);
+        vehicle_.x=p.x;vehicle_.z=p.y;
+        vehicle_.yaw=ChartYaw(*planetSoil_);
+    }
+    void ExitChart(){
+        planetYaw_=vehicle_.yaw;
+        const auto h=planetSoil_->east*std::sin(vehicle_.yaw)+planetSoil_->north*std::cos(vehicle_.yaw);
+        road_->Locate(planetSoil_->Position({vehicle_.x,vehicle_.z},0.));
+        vehicle_.yaw=std::atan2(PlanetRoad::Dot3(h,road_->right),PlanetRoad::Dot3(h,road_->forward));
+    }
     static constexpr VehicleStreetContact::WheelFootprint footprint{.6085f,-.6285f,0.f,.84f};
     VehicleStreetContact Contact() const {
-        if(road_)return road_->support;
+
         // The soft-ground solver owns the body pose and vertical inertia.
         // Use the same pose for visual rig, rider, camera and hand space.
         if(vehicle_.soilDrive&&vehicle_.soilDriving&&vehicle_.soilDrive->HasBodyPose())
             return {float(vehicle_.soilDrive->BodyWorldHeight()),float(vehicle_.soilDrive->BodyPitch()),
                     float(vehicle_.soilDrive->BodyRoll())};
+        if(road_)return road_->support;
         // The chassis rests on the same published surface as a pedestrian,
         // minus the load-dependent penetration of each tire into that soil.
         constexpr float front=.6085f,rear=-.6285f,track=.84f;
@@ -68,7 +106,14 @@ class BigRedSession final : private ATC::RigSink {
         const auto p=BodyPosition();return XMMatrixTranslation(p.x,p.y,p.z);
     }
     WorldPoint RootPosition()const{
-        if(road_)return road_->Position();
+        if(road_){
+            if(planetSoil_&&vehicle_.soilDrive->HasBodyPose()){
+                const auto offset=vehicle_.soilDrive->BodyOffset(planetYaw_);
+                return road_->origin+road_->up*vehicle_.soilDrive->BodyWorldHeight()+
+                    planetSoil_->east*offset.x+planetSoil_->north*offset.y;
+            }
+            return road_->Position();
+        }
         const auto p=BodyPosition();return {p.x,p.y,p.z};
     }
     XMMATRIX RootRotation()const{
@@ -242,7 +287,7 @@ class BigRedSession final : private ATC::RigSink {
             DiagnosticLine(line);
         }
     }
-    bool Frame(FrameInput& frame,const Pose* raw,XMFLOAT4X4& trackingToWorld, const XMFLOAT4X4* walking = nullptr) {
+    bool Frame(FrameInput& frame,const Pose* raw,XMFLOAT4X4& trackingToWorld, const XMFLOAT4X4* walking = nullptr,const Coop::Command* local=nullptr) {
         const auto& actions=StandardVrActions();
         const bool active=running_&&raw&&frame.focused;
         const double dt=active&&previousTime_?
@@ -256,7 +301,11 @@ class BigRedSession final : private ATC::RigSink {
         const bool leftGrip=left.tracked&&frame.Down(actions.grab,0);
         const bool rightGrip=right.tracked&&frame.Down(actions.grab,1);
         const bool wasMounted=rider_.Occupied();
-        if(!demo_){
+        if(local){
+            rider_.SeatLocalDriver(local->engine);
+            vehicle_.SetEngine(local->engine);
+            if(local->lamp)headlampOn_=!headlampOn_;
+        }else if(!demo_){
             const auto event=rider_.Update(active,walking!=nullptr,
                           left.tracked?frame.Analog(actions.grab,0):0.,
                           right.tracked?frame.Analog(actions.grab,1):0.,
@@ -297,7 +346,11 @@ class BigRedSession final : private ATC::RigSink {
             }
         }
         const auto before=vehicle_.gear;
-        if(!demo_){
+        if(local){
+            auto gear=AtcShift(command_.gear,local->shift,vehicle_.speed);
+            if(gear==AtcGear::Neutral&&local->gas>.05f&&!local->shift)gear=AtcGear::First;
+            command_={local->x,local->gas,local->brake,local->rear?1.:0.,gear};
+        }else if(!demo_){
             const bool seated=active&&rider_.Seated();
             const bool handsOn=seated&&(leftGrip||rightGrip);
             if(seated&&frame.Pressed(actions.gravity,0))headlampOn_=!headlampOn_;
@@ -315,10 +368,12 @@ class BigRedSession final : private ATC::RigSink {
         while(accumulated_>=AtcDynamics::Tick&&!Complete()){
             accumulated_-=AtcDynamics::Tick;
             if(demo_)command_=AtcDemo(Elapsed());
+            if(local&&road_&&ActivePlanetSoil){SelectPlanetSoil();if(planetSoil_)EnterChart();}
             const auto previousX=vehicle_.x,previousZ=vehicle_.z;
             const double edge=road_?std::numeric_limits<double>::infinity():terrain_.w-1.5;
             vehicle_.Step(command_,terrain_.x-edge,terrain_.x+edge,terrain_.y-edge,terrain_.y+edge,road_?road_->waterDepth:0.);
-            if(road_)road_->Move(vehicle_.x-previousX,vehicle_.z-previousZ);
+            if(planetSoil_)ExitChart();
+            else if(road_)road_->Move(vehicle_.x-previousX,vehicle_.z-previousZ);
             frontRadians+=vehicle_.frontWheelDelta;
             rearRadians+=vehicle_.rearWheelDelta;
             ++ticks_;
@@ -330,8 +385,8 @@ class BigRedSession final : private ATC::RigSink {
                                         .79f,dt,recenter||!mounted);
         auto transform=mounted?seat*posture*Chassis():camera_.Beside(Contact().height);
         if(road_){
-            const auto local=mounted?seat*posture:camera_.Local(1.55f,0.f)*XMMatrixTranslation(-1.f,0.f,0.f);
-            const auto rig=local*RootRotation();
+            const auto seatPose=mounted?seat*posture:camera_.Local(1.55f,0.f)*XMMatrixTranslation(-1.f,0.f,0.f);
+            const auto rig=seatPose*RootRotation();
             const auto offset=TransformPoint({0,0,0},rig);
             const auto origin=RootPosition()+WorldPoint{offset.x,offset.y,offset.z};
             const XMFLOAT3 rounded{float(origin.x),float(origin.y),float(origin.z)};
@@ -452,6 +507,7 @@ public:
         if(road_){const auto body=road_->surface.body;const auto half=road_->surface.gridHalfOffset;BindSurface(body,half);road_->Locate({x,body.TangentHeight(x,z),z});}
         ++grassRelocation_;
         if(vehicle_.soilDrive)vehicle_.soilDrive->ClearContacts();
+        if(planetSoil_){vehicle_.soilDrive->ReleaseOwnTreads();planetSoil_.reset();vehicle_.soilDrive=nullptr;}
         vehicle_.soilDriving=false;vehicle_.speed=vehicle_.lateralSpeed=vehicle_.yawRate=0.;
         vehicle_.rearOmega=vehicle_.frontOmega=0.;
         vehicle_.x=x; vehicle_.z=z;vehicle_.yaw=yaw;
@@ -462,6 +518,12 @@ public:
         camera_.Park(x,z,yaw);
         Apply({},0.,0.,vehicle_.gear);
         if(mudCollision_)mudCollision_->Update(poses_,true);
+    }
+    void TickLocal(FrameInput& frame,const Coop::Command& control){
+        Pose head{};
+        XMFLOAT4X4 tracking{};
+        Frame(frame,&head,tracking,nullptr,&control);
+        frame.headResidual=frame.trackingResidual;
     }
     void Tick(FrameInput& frame,const Pose* raw,XMFLOAT4X4& transform,const XMFLOAT4X4* walking) {
         Frame(frame,raw,transform,walking);

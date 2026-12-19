@@ -35,7 +35,7 @@ class FourTraxSession final {
         if(next==planetSoil_)return;
         const double from=planetSoil_?planetYaw_:vehicle_.yaw;
         const double to=next?ChartYaw(*next):vehicle_.yaw;
-        if(planetSoil_)planetSoil_->mobility.ReleaseTreads();
+        if(planetSoil_)planetSoil_->drive.ReleaseOwnTreads();
         vehicle_.ChangeSoil(next?&next->drive:nullptr,to-from);
         planetSoil_=std::move(next);
     }
@@ -250,7 +250,7 @@ class FourTraxSession final {
             vehicle_.bladeAttached&&std::abs(target-vehicle_.bladeAngle)>.01;
         Rotate("TRX_WINCH_TOGGLE",{1,0,0},moving?((blower_.attached?blower_.raised:vehicle_.bladeUp)?-.21:.21):0.);
     }
-    bool Frame(FrameInput& frame,const Pose* raw,XMFLOAT4X4& trackingToWorld, const XMFLOAT4X4* walking = nullptr) {
+    bool Frame(FrameInput& frame,const Pose* raw,XMFLOAT4X4& trackingToWorld, const XMFLOAT4X4* walking = nullptr,const Coop::Command* local=nullptr) {
         const auto& actions=StandardVrActions();
         const bool active=running_&&raw&&frame.focused;
         const double dt=active&&previousTime_?
@@ -264,7 +264,16 @@ class FourTraxSession final {
         const bool leftGrip=left.tracked&&frame.Down(actions.grab,0);
         const bool rightGrip=right.tracked&&frame.Down(actions.grab,1);
         const bool wasMounted=rider_.Occupied();
-        if(!demo_){
+        if(local){
+            rider_.SeatLocalDriver(local->engine);
+            vehicle_.SetEngine(local->engine);
+            if(local->equip)ToggleImplement(local->aimX);
+            if(local->lift){
+                if(blower_.attached)blower_.raised=!blower_.raised;
+                else if(vehicle_.bladeAttached)vehicle_.bladeUp=!vehicle_.bladeUp;
+            }
+            if(blower_.attached)blower_.Aim(local->aimX,local->aimY,dt);
+        }else if(!demo_){
             const auto event=rider_.Update(active,walking!=nullptr,
                           left.tracked?frame.Analog(actions.grab,0):0.,
                           right.tracked?frame.Analog(actions.grab,1):0.,
@@ -314,7 +323,10 @@ class FourTraxSession final {
         const auto before=vehicle_.gear;
         AtcCommand pedals{};
         bool allowReverse=false;
-        if(!demo_){
+        if(local){
+            pedals={local->x,local->gas,local->brake,local->rear?1.:0.,vehicle_.gear};
+            allowReverse=local->brake>.05f;
+        }else if(!demo_){
             const bool seated=active&&rider_.Seated();
             const bool handsOn=seated&&(leftGrip||rightGrip);
             const auto gestures=rig_.ReadDrive(hands,Feedback(),bind_);
@@ -364,8 +376,8 @@ class FourTraxSession final {
                                         .780f,dt,recenter||!mounted);
         auto transform=mounted?seat*posture*Chassis():camera_.Beside(Contact().height);
         if(road_){
-            const auto local=mounted?seat*posture:camera_.Local(1.55f,0.f)*XMMatrixTranslation(-1.f,0.f,0.f);
-            const auto rig=local*RootRotation();
+            const auto seatPose=mounted?seat*posture:camera_.Local(1.55f,0.f)*XMMatrixTranslation(-1.f,0.f,0.f);
+            const auto rig=seatPose*RootRotation();
             const auto offset=TransformPoint({0,0,0},rig);
             const auto origin=RootPosition()+WorldPoint{offset.x,offset.y,offset.z};
             const XMFLOAT3 rounded{float(origin.x),float(origin.y),float(origin.z)};
@@ -524,7 +536,7 @@ public:
         const auto origin=road_->surface.body.center+p.radial;
         const auto up=road_->surface.body.Up(origin);
         if(!(std::abs(PlanetRoad::Dot3(p.right,up))<1.e-6))return false;
-        if(planetSoil_){planetSoil_->mobility.ReleaseTreads();planetSoil_->drive.ClearContacts();planetSoil_.reset();vehicle_.soilDrive=nullptr;}
+        if(planetSoil_){planetSoil_->drive.ReleaseOwnTreads();planetSoil_->drive.ClearContacts();planetSoil_.reset();vehicle_.soilDrive=nullptr;}
         vehicle_.Drive().ClearContacts();
         vehicle_.axlesInitialized=false;vehicle_.speed=vehicle_.lateralSpeed=vehicle_.yawRate=0.;
         vehicle_.rearOmega=vehicle_.frontOmega=0.;
@@ -549,7 +561,7 @@ public:
     void Relocate(float x,float z,float yaw=0.f) {
         blower_.Disconnect();vehicle_.implementLoad={};
         blower_.azimuth=blower_.elevation=45.*Berco48::rad;
-        if(planetSoil_){planetSoil_->mobility.ReleaseTreads();planetSoil_->drive.ClearContacts();planetSoil_.reset();vehicle_.soilDrive=nullptr;}
+        if(planetSoil_){planetSoil_->drive.ReleaseOwnTreads();planetSoil_->drive.ClearContacts();planetSoil_.reset();vehicle_.soilDrive=nullptr;}
         if(road_){const auto body=road_->surface.body;const auto half=road_->surface.gridHalfOffset;BindSurface(body,half);road_->Locate({x,body.TangentHeight(x,z),z});}
         ++grassRelocation_;
         vehicle_.Drive().ClearContacts();
@@ -568,6 +580,12 @@ public:
         if(mudCollision_)mudCollision_->Update(poses_,true);
     }
 
+    void TickLocal(FrameInput& frame,const Coop::Command& control){
+        Pose head{};
+        XMFLOAT4X4 tracking{};
+        Frame(frame,&head,tracking,nullptr,&control);
+        frame.headResidual=frame.trackingResidual;
+    }
     void Tick(FrameInput& frame,const Pose* raw,XMFLOAT4X4& transform,const XMFLOAT4X4* walking){Frame(frame,raw,transform,walking);}
     void AppendPilotLamps(RenderScene& scene)const{
         neutralLamp_.Append(scene,rider_.Seated()&&vehicle_.gear==AtcGear::Neutral);

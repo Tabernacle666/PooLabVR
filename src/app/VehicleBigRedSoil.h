@@ -150,6 +150,7 @@ public:
     AtcSoilDrive(Matter::SoilPatch& p,Matter::SoilMaterial m,double originX,double originZ,double datum=0.)
         :patch_(&p),material_(m),originX_(originX),originZ_(originZ),datum_(datum){}
 
+    void ReleaseOwnTreads(){if(mobility_)mobility_->ReleaseTreads(treadId_);}
     void BindMobility(Matter::SoilMobility& m){
         if(!patch_||mobility_==&m)return;
         mobility_=&m;for(auto& id:treadId_)id=m.RegisterWheel();

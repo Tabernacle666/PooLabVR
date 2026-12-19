@@ -14,6 +14,10 @@ public:
     // Compatibility with callers using the original factory constant.
     static constexpr int64_t ExitNs=int64_t(ExitDefaultMs)*1'000'000ll;
     static constexpr float ApproachMeters=1.8f;
+    void SeatLocalDriver(bool engine=true) noexcept {
+        occupied_=seated_=true;running_=engine;
+        travel_=1.f;
+    }
     void ResetSeat() noexcept {Clear();}
     bool Occupied() const noexcept {return occupied_;}
     bool Seated() const noexcept {return seated_;}

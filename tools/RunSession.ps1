@@ -152,7 +152,10 @@ try {
                 $env:OASIS_FOURTRAX_GLB = $fourtrax.Model
                 $berco48 = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle berco48
                 $env:OASIS_BERCO48_GLB = $berco48.Model
-                Remove-Item Env:OASIS_BIGRED_GLB -ErrorAction SilentlyContinue
+                if ($env:OASIS_COOP -eq '1') {
+                    $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
+                    $env:OASIS_BIGRED_GLB = $bigred.Model
+                } else {Remove-Item Env:OASIS_BIGRED_GLB -ErrorAction SilentlyContinue}
             }
             if (($PlanetBenchmarkKm -gt 0 -or $env:OASIS_EARTH_LEGACY -eq '1') -and $PlanetBenchmarkTree -notin @('empty','ground','grass','trees','offices')) {
                 $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp
