@@ -63,7 +63,7 @@ class BetaVehicleManager {
         virtual void Lights(SceneLight&)const=0;
         virtual void Publish(std::vector<SceneNode>&)=0;
         virtual void TrackingChanged(TrackingEvent)=0;
-        virtual void UpdateAudio(bool)=0;
+        virtual void UpdateAudio(bool,const VehicleLab::VehicleSoundField&)=0;
         virtual bool Blowing()const{return false;}
         virtual void ResetParking()=0;
         virtual VehicleLab::BigRedTelemetry BigRedState()const{return {};}
@@ -272,14 +272,20 @@ class BetaVehicleManager {
             if constexpr(requires{session_.Blowing();})return session_.Blowing();
             return false;
         }
-        void UpdateAudio(bool enabled)override{
+        void UpdateAudio(bool enabled,const VehicleLab::VehicleSoundField& field)override{
             if(enabled&&session_.Running()){
                 if(!audio_)audio_=std::make_unique<VehicleLab::VehicleEngineAudio>(Session::SoundModel);
-                audio_->Update(session_.EngineSound());
+                WorldPoint source{};
+                if constexpr(requires{session_.RoadOrigin();})source=session_.RoadOrigin()+WorldPoint{0,.45,0};
+                else source=SeatPosition();
+                audio_->Update(session_.EngineSound(),field.At(source));
             }else if(!session_.Running())audio_.reset();
-            else if(audio_)audio_->Update({});
+            else if(audio_)audio_->Update({},{0,0});
             if constexpr(requires{session_.BlowerSound();})
-                if(audio_)audio_->UpdateBlower(enabled&&Blowing()?session_.BlowerSound():VehicleLab::EngineTelemetry{});
+                if(audio_){
+                    if(enabled&&Blowing())audio_->UpdateBlower(session_.BlowerSound(),field.At(session_.BlowerFrame().root));
+                    else audio_->UpdateBlower({},{0,0});
+                }
         }
     };
     VehicleLab::BigRedTuning bigRedTuning_,bikeTuning_{VehicleLab::FactoryBike};
@@ -470,7 +476,9 @@ public:
         return owns;
     }
     void TrackingChanged(TrackingEvent e){for(const auto& slot:slots_)slot->TrackingChanged(e);}
-    void UpdateAudio(bool enabled){for(const auto& slot:slots_)slot->UpdateAudio(enabled);}
+    void UpdateAudio(bool enabled,const VehicleLab::VehicleSoundField& field={}){
+        for(const auto& slot:slots_)slot->UpdateAudio(enabled,field);
+    }
     RenderContributions Bind(RenderContributions base){
         base_=base;base.context=this;
         base.appendContext=[](void* p,RenderScene& render,const FrameInput& frame,double time){

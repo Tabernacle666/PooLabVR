@@ -30,7 +30,7 @@ std::uint16_t EncodeUnit(float value) {
 }
 
 struct Buffer {
-    std::array<std::int16_t, BlockFrames> samples{};
+    std::array<std::int16_t, 2*BlockFrames> samples{};
     std::atomic<bool> inUse{};
 };
 
@@ -70,8 +70,8 @@ struct AudioDevice {
 
     bool Open(VoiceCallback& callback) {
         constexpr unsigned rate = VehicleEngineDsp::SampleRate;
-        constexpr unsigned frameBytes = sizeof(std::int16_t);
-        const WAVEFORMATEX format{WAVE_FORMAT_PCM, 1, rate, rate * frameBytes, frameBytes, 16, 0};
+        constexpr unsigned frameBytes = 2 * sizeof(std::int16_t);
+        const WAVEFORMATEX format{WAVE_FORMAT_PCM, 2, rate, rate * frameBytes, frameBytes, 16, 0};
         return SUCCEEDED(com) &&
                SUCCEEDED(XAudio2Create(&engine)) &&
                SUCCEEDED(engine->CreateMasteringVoice(&output)) &&
@@ -83,6 +83,7 @@ struct AudioDevice {
 
 struct VehicleEngineAudio::Stream {
     std::atomic<AudioTarget> target{};
+    std::atomic<StereoGain> motorMix{},blowerMix{};
     std::atomic<AudioTarget> blower{},rotor{};
     std::atomic<bool> blowerMiss{};
     std::atomic<int> gear{-1};
@@ -132,6 +133,7 @@ struct VehicleEngineAudio::Stream {
             auxiliary=std::make_unique<VehicleEngineDsp>(EngineProfile(EngineModel::GX390));
         std::array<float,BlockFrames> work{};
         unsigned tailBlocks=0;
+        StereoGain motorLevel{0,0},blowerLevel{0,0};
         // Submit in ring order. The callback releases the buffer only after
         // XAudio2 finishes reading it. Three queued blocks cover 30 ms.
         std::array<float, BlockFrames> samples{};
@@ -145,6 +147,7 @@ struct VehicleEngineAudio::Stream {
             }
             const auto commands = target.load(std::memory_order_acquire);
             dsp.Render(samples, {commands.rpm, commands.throttle / 65535.f, commands.load / 65535.f,gain.load(std::memory_order_relaxed),misfire.load(std::memory_order_relaxed),0.f,0.f,gear.load(std::memory_order_relaxed)});
+            bool mixing=false;
             if(auxiliary){
                 const auto b=blower.load(std::memory_order_acquire);
                 if(b.rpm>0.f)tailBlocks=14;
@@ -154,13 +157,22 @@ struct VehicleEngineAudio::Stream {
                         b.rpm>0.f?.83f:0.f,blowerMiss.load(std::memory_order_relaxed),f.rpm,f.load/65535.f,-1,
                         swivel.load(std::memory_order_relaxed),deflector.load(std::memory_order_relaxed),
                         hoist.load(std::memory_order_relaxed),stones.load(std::memory_order_relaxed)});
-                    for(size_t i=0;i<work.size();++i)
-                        samples[i]=std::tanh(samples[i]+work[i]);
+                    mixing=true;
                     --tailBlocks;
                 }
             }
-            for (std::size_t i = 0; i < samples.size(); ++i)
-                slot.samples[i] = static_cast<std::int16_t>(samples[i] * 32767.f);
+            const auto mainTarget=motorMix.load(std::memory_order_relaxed);
+            const auto auxTarget=blowerMix.load(std::memory_order_relaxed);
+            for(std::size_t i=0;i<samples.size();++i){
+                motorLevel.Approach(mainTarget);
+                blowerLevel.Approach(auxTarget);
+                const auto mix=[&](float a,float b){
+                    const float v=mixing?std::tanh(samples[i]*a+work[i]*b):samples[i]*a;
+                    return static_cast<std::int16_t>(std::clamp(v,-1.f,1.f)*32767.f);
+                };
+                slot.samples[2*i]=mix(motorLevel.left,blowerLevel.left);
+                slot.samples[2*i+1]=mix(motorLevel.right,blowerLevel.right);
+            }
             XAUDIO2_BUFFER buffer{};
             buffer.AudioBytes = static_cast<UINT32>(sizeof(slot.samples));
             buffer.pAudioData = reinterpret_cast<const BYTE*>(slot.samples.data());
@@ -181,7 +193,8 @@ struct VehicleEngineAudio::Stream {
 VehicleEngineAudio::VehicleEngineAudio(EngineModel model) : stream_(std::make_unique<Stream>(model)) {}
 VehicleEngineAudio::~VehicleEngineAudio() = default;
 
-void VehicleEngineAudio::Update(EngineTelemetry telemetry) noexcept {
+void VehicleEngineAudio::Update(EngineTelemetry telemetry,StereoGain spatial) noexcept {
+    stream_->motorMix.store(spatial,std::memory_order_relaxed);
     stream_->gear.store(telemetry.gear,std::memory_order_relaxed);
     stream_->misfire.store(telemetry.misfire,std::memory_order_relaxed);
     stream_->gain.store(std::clamp(telemetry.gain,0.f,5.f),std::memory_order_relaxed);
@@ -189,7 +202,8 @@ void VehicleEngineAudio::Update(EngineTelemetry telemetry) noexcept {
                           EncodeUnit(telemetry.combustionLoad)}, std::memory_order_release);
 }
 
-void VehicleEngineAudio::UpdateBlower(EngineTelemetry t) noexcept {
+void VehicleEngineAudio::UpdateBlower(EngineTelemetry t,StereoGain spatial) noexcept {
+    stream_->blowerMix.store(spatial,std::memory_order_relaxed);
     stream_->swivel.store(t.swivel,std::memory_order_relaxed);
     stream_->deflector.store(t.deflector,std::memory_order_relaxed);
     stream_->hoist.store(t.hoist,std::memory_order_relaxed);

@@ -101,6 +101,40 @@ public:
         }
         WorldPoint Mid()const{return center+Radial({key.x*2.+1.,key.y*2.+1.})*Planet::Radius;}
     };
+    // One physical Bercomac in the shared yard. A captured packet leaves
+    // ballistic flight exactly once and waits for the belt's available flow.
+    struct Auger {
+        struct Frame {WorldPoint root,side,ahead,up;};
+        Frame pose{};
+        bool active{};
+        double volume{};
+        Matter::SoilHistory mix{};
+        bool Catch(WorldPoint a,WorldPoint b,const Matter::MudParcel& p){
+            if(!active||volume+p.volumeM3>.035)return false;
+            // BRC_ROOT is 212 mm above the scraper. Test only the exposed
+            // half of the rotating drum, between the two steel cheeks.
+            const auto origin=pose.root+pose.ahead*.60+pose.up*.037;
+            const auto start=a-origin,travel=b-a;
+            const double radius=p.Radius();
+            double enter=0.,leave=1.;
+            const auto slab=[&](WorldPoint axis,double low,double high){
+                const double x=Dot(start,axis),dx=Dot(travel,axis);
+                if(std::abs(dx)<1.e-10)return x>=low&&x<=high;
+                double u=(low-x)/dx,v=(high-x)/dx;
+                if(u>v)std::swap(u,v);
+                enter=std::max(enter,u);leave=std::min(leave,v);
+                return enter<=leave;
+            };
+            if(!slab(pose.side,-.6096,.6096)||!slab(pose.ahead,0.,.242+radius))return false;
+            const double y=Dot(start,pose.up),z=Dot(start,pose.ahead);
+            const double dy=Dot(travel,pose.up),dz=Dot(travel,pose.ahead);
+            const double t=std::clamp(-(y*dy+z*dz)/std::max(1.e-16,dy*dy+dz*dz),enter,leave);
+            if(std::hypot(y+t*dy,z+t*dz)>.242+radius)return false;
+            mix=Matter::MixSoilHistory(mix,volume,p.history,p.volumeM3);
+            volume+=p.volumeM3;
+            return true;
+        }
+    } auger;
     class Region {
         const EarthAtlas& atlas_;
         PlanetSurface surface_;
@@ -312,20 +346,24 @@ public:
         WorldPoint Position(Matter::Tangent2 p,double altitude)const{
             return surface_.body.center+Unit(Radial(p))*(Planet::Radius+altitude);
         }
-        void Tick(double dt){
+        void Tick(double dt,Auger* intake=nullptr){
             // Marsh and yard pile levelling share the publication clock.
             // Contact, ejection and flight keep their physical step.
             if(dt<=0.)return;
             const bool wasSettling=passiveStep_;
             passiveStep_=patch.IslandTrace()&&patch.WheelSettlement()&&
                 (mobility.ActiveCells()||patch.WaterMoving()||patch.PendingMobility()||!mobility.Parcels().empty());
+            Matter::SoilMobility::Intercept intercept;
+            if(intake&&intake->active)intercept=[this,intake](const Matter::MudParcel& p,Matter::Tangent2 to,double h){
+                return intake->Catch(Position(p.p,p.height),Position(to,h),p);
+            };
             if(passiveStep_){
                 settleElapsed_+=dt;
                 const bool due=cadence_.Due(std::llround((patch.TimeS()+dt)*1.e9),!wasSettling);
-                mobility.Step(dt,due?std::exchange(settleElapsed_,0.):0.);
+                mobility.Step(dt,due?std::exchange(settleElapsed_,0.):0.,intercept);
             }else{
                 settleElapsed_=0.;
-                mobility.Step(dt);
+                mobility.Step(dt,dt,intercept);
             }
         }
         void Publish(LeafList& changes,TraceStats& stats,bool held){
@@ -634,11 +672,11 @@ public:
     void Mist(WorldPoint at,WorldPoint v,const Matter::SoilHistory& h,double duration,double radius){
         clouds_.push_back({at,v,h,0.,duration,radius,++cloudSeed_});
     }
-    bool Launch(WorldPoint at,WorldPoint v,double volume,const Matter::SoilHistory& h){
+    bool Launch(WorldPoint at,WorldPoint v,double volume,const Matter::SoilHistory& h,bool shovel=false){
         Matter::Tangent2 q;
         auto* r=Receiver(at,q);
         return r&&r->mobility.Supply(q,surface_.body.Altitude(at),{Dot(v,r->east),Dot(v,r->north)},
-            Dot(v,r->up),volume,h,.21+.18*h.waterFraction,true);
+            Dot(v,r->up),volume,h,.21+.18*h.waterFraction,true,shovel);
     }
     template<class F> void VisitSpray(F&& emit)const{
         for(const auto& k:working_){
@@ -661,7 +699,7 @@ public:
         for(const auto& key:working_){
             const auto& region=regions_.at(key);
             if(Idle(region))continue;
-            region->Tick(dt);
+            region->Tick(dt,&auger);
             auto& drive=region->drive;
             drive.wakeClock=std::max(0.,drive.wakeClock-dt);
             if(drive.wakeClock<=0.){

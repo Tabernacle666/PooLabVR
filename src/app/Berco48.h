@@ -165,6 +165,44 @@ struct Berco48 {
         const auto seed=motor.seed;
         motor=BercoMotor{};motor.seed=seed;
     }
+    struct Cost {double density,work,cohesion,bulk;};
+    static Cost Resistance(const History& intake){
+        const auto dry=intake.Solids();
+        const auto material=Matter::MaterialForHistory(Matter::ReceptionMud,dry);
+        const double roots=dry.grassFraction+dry.mossFraction;
+        const double bulk=material.bulkDensityKgM3*(1.-roots)+dry.mossFraction*340.+dry.grassFraction*640.;
+        const double density=std::lerp(bulk,1000.,intake.waterFraction);
+        const double cohesion=material.peakCohesionPa*(1.-roots)+dry.mossFraction*4000.+dry.grassFraction*6500.;
+        const double work=std::lerp(30.+cohesion*.009+dry.gravelFraction*65.+roots*18.,6.,intake.waterFraction);
+        return {density,work,cohesion,bulk};
+    }
+    struct Jet {WorldPoint outlet,axis;};
+    Jet Nozzle(const EarthSoilAdmission::Auger::Frame& pose)const{
+        const auto& [root,side,ahead,vertical]=pose;
+        const auto swivel=ahead*std::cos(azimuth)+side*std::sin(azimuth);
+        const auto axis=swivel*std::cos(elevation)+vertical*std::sin(elevation);
+        const auto hinge=root-side*.115+ahead*.320+vertical*.728+swivel*.042;
+        const double delta=elevation-45.*rad;
+        const auto outlet=hinge+swivel*(.198*std::cos(delta)-.237*std::sin(delta))+
+            vertical*(.198*std::sin(delta)+.237*std::cos(delta));
+        return {outlet,axis};
+    }
+    // With nobody driving, or the implement parked separately, the belt
+    // still processes shovel loads. Do not sample or excavate the ground.
+    void StepParked(EarthSoilAdmission* earth){
+        if(!earth||earth->auger.volume<=0.){motor.Step(0.,180.,30.);return;}
+        auto& supply=earth->auger;
+        const auto cost=Resistance(supply.mix);
+        const double rate=motor.Step(supply.volume/dt,cost.density,cost.work,supply.volume);
+        const double bite=std::min(supply.volume,rate*dt);
+        if(bite<=0.)return;
+        const auto [outlet,axis]=Nozzle(supply.pose);
+        const auto velocity=axis*motor.Jet();
+        if(!earth->Launch(outlet,velocity,bite,supply.mix))return;
+        Stones(supply.mix,bite);
+        earth->Mist(outlet,velocity*.29+supply.pose.up*.22,supply.mix,.24,std::cbrt(bite*.2387324)*1.25);
+        supply.volume-=bite;
+    }
     FrontImplementLoad Step(EarthSoilAdmission* earth,const std::shared_ptr<Region>& r,
                             const AtcSoilMotion& m,const AtcSoilDrive& drive){
         if(!attached)return {};
@@ -176,7 +214,7 @@ struct Berco48 {
         angle=lift;
         const double hoist=std::clamp(lift/(13.*rad),0.,1.);
         FrontImplementLoad forces{mass,mass*9.81*(.29+.71*hoist),0.,0.,0.};
-        if(!earth||!r){motor.Step(0.,180.,30.);return forces;}
+        if(!earth||!r){StepParked(earth);return forces;}
         auto& field=r->patch;
         const double sn=std::sin(m.yaw),cs=std::cos(m.yaw);
         const auto offset=drive.BodyOffset(m.yaw);
@@ -252,24 +290,32 @@ struct Berco48 {
             intake=Matter::MixSoilHistory(intake,volume,s.history,v);
             volume+=v;across+=s.side*v;obstruction+=depth*area;
         }
-        const auto dry=intake.Solids();
-        const auto material=Matter::MaterialForHistory(Matter::ReceptionMud,dry);
-        const double roots=dry.grassFraction+dry.mossFraction;
-        const double bulk=material.bulkDensityKgM3*(1.-roots)+dry.mossFraction*340.+dry.grassFraction*640.;
-        const double density=std::lerp(bulk,1000.,intake.waterFraction);
-        const double cohesion=material.peakCohesionPa*(1.-roots)+dry.mossFraction*4000.+dry.grassFraction*6500.;
-        const double work=std::lerp(30.+cohesion*.009+dry.gravelFraction*65.+roots*18.,6.,intake.waterFraction);
+        auto& supply=earth->auger;
+        const double groundVolume=volume;
+        if(supply.volume>0.){
+            intake=Matter::MixSoilHistory(intake,volume,supply.mix,supply.volume);
+            volume+=supply.volume;
+        }
+        const auto [density,work,cohesion,bulk]=Resistance(intake);
         const double wanted=volume/dt;
-        const double rate=motor.Step(wanted,density,work,obstruction);
+        const double rate=motor.Step(wanted,density,work,obstruction+supply.volume);
         // Clear the trailing row first. Share each row's intake across
         // its width so adjacent mud and snow still leave in the same jet.
         double rearVolume=0.;
         for(size_t i=0;i<count;++i)if(cells[i].along<-.015)rearVolume+=(cells[i].available+cells[i].water)*area;
-        const double allowance=rate*dt;
+        // Material already in the screw has priority over the next cut.
+        const double bite=std::min(supply.volume,rate*dt);
+        if(bite>0.){
+            Stones(supply.mix,bite);
+            mixture=Matter::MixSoilHistory(mixture,held,supply.mix,bite);
+            if(!source){source=r;returnCell=field.Key({x,z});}
+            supply.volume-=bite;held+=bite;
+        }
+        const double allowance=rate*dt-bite;
         const double rearFraction=rearVolume>0.?std::min(1.,allowance/rearVolume):0.;
-        const double frontFraction=volume>rearVolume?std::clamp((allowance-rearVolume)/(volume-rearVolume),0.,1.):0.;
+        const double frontFraction=groundVolume>rearVolume?std::clamp((allowance-rearVolume)/(groundVolume-rearVolume),0.,1.):0.;
         const double clearSeconds=std::max(dt,obstruction/std::max(1.e-8,rate));
-        double taken=0.;
+        double taken=bite;
         for(size_t i=0;i<count;++i){
             auto& s=cells[i];
             if(s.available<=0.&&s.water<=0.)continue;
@@ -318,12 +364,7 @@ struct Berco48 {
         if(held==0.&&rate==0.){feeding=false;return forces;}
         const auto mount=r->Position({x,z},height)+flat*.30+up*.205;
         const auto root=mount+ahead*.982+vertical*.007;
-        const auto swivel=ahead*std::cos(azimuth)+side*std::sin(azimuth);
-        const auto axis=swivel*std::cos(elevation)+vertical*std::sin(elevation);
-        const auto hinge=root-side*.115+ahead*.320+vertical*.728+swivel*.042;
-        const double delta=elevation-45.*rad;
-        const auto outlet=hinge+swivel*(.198*std::cos(delta)-.237*std::sin(delta))+
-            vertical*(.198*std::sin(delta)+.237*std::cos(delta));
+        const auto [outlet,axis]=Nozzle({root,side,ahead,vertical});
         const auto velocity=axis*motor.Jet()+f*m.forwardMps+right*m.lateralMps+
             (right*EarthGeo::Dot(outlet-root+ahead*1.282,f)-f*EarthGeo::Dot(outlet-root,right))*m.yawRate;
         const double recoil=rate*density*motor.Jet();

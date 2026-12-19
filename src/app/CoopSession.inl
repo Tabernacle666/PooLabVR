@@ -11,8 +11,8 @@ struct CouchController {
     WORD previous{};
     bool connected{};
     Coop::Command Read(const XINPUT_STATE* pad){
-        Coop::Command c{};c.posture=state.posture;
-        if(!pad){connected=false;previous=0;c.brake=1.f;c.rear=true;return c;}
+        Coop::Command c{};
+        if(!pad){connected=false;previous=0;c.allBrake=true;return c;}
         const auto& g=pad->Gamepad;
         const WORD edge=connected?WORD(g.wButtons&~previous):0;
         previous=g.wButtons;connected=true;
@@ -24,10 +24,11 @@ struct CouchController {
         c.use=(edge&XINPUT_GAMEPAD_B)!=0;
         c.capture=(edge&XINPUT_GAMEPAD_BACK)!=0;
         c.menu=(edge&XINPUT_GAMEPAD_START)!=0;
-        c.next=(edge&XINPUT_GAMEPAD_A)!=0;
+        c.next=!state.riding&&(edge&XINPUT_GAMEPAD_A)!=0;
         if(state.riding){
-            if(c.next)state.posture=(state.posture+1)%3;
-            c.posture=state.posture;
+            c.allBrake=(g.wButtons&XINPUT_GAMEPAD_A)!=0;
+            c.checkGround=(edge&XINPUT_GAMEPAD_A)!=0;
+            c.camera=(edge&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0;
             c.hitch=(edge&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0;
             c.lamp=(edge&XINPUT_GAMEPAD_X)!=0;
             c.lift=(edge&XINPUT_GAMEPAD_Y)!=0;
@@ -75,11 +76,15 @@ struct CouchController {
             }
             swing={};
         }
-        if(s.riding&&c.next){
+        if(s.riding&&c.camera){
+            s.thirdPerson=!s.thirdPerson;
+            s.pitch=s.yaw=0;
+        }
+        if(s.riding&&c.checkGround){
             const auto ground=std::isfinite(seat.Length())?walk.surface.RadialContact(seat):std::nullopt;
             c.reset=!ground||!std::isfinite(seat.Length())||
                 EarthGeo::Dot(seat-*ground,walk.surface.body.Up(*ground))<.50;
-            s.pitch=s.yaw=0;
+            if(c.reset)s.pitch=s.yaw=0;
         }
         if(!s.riding&&c.next&&!c.use){s.Cycle(1);swing={};}
         swing.Update(s,c,lens,dt);
@@ -87,7 +92,18 @@ struct CouchController {
         if(s.riding){
             hide();
             f.controlContext=ControlContext::GroundVehicle;
-            f.head.q=FromMatrix(XMMatrixRotationRollPitchYaw(s.pitch+.11f,s.yaw,0)*Matrix(f.head)).q;
+            const auto body=Matrix(f.head);
+            const auto look=XMMatrixRotationRollPitchYaw(s.DrivingPitch(),s.yaw,0)*body;
+            if(s.thirdPerson){
+                const auto pivot=cars.LocalSeat(id)-Axis(body,{0,1,0})*.43;
+                auto eye=pivot-Axis(look,{0,0,1})*4.25;
+                const auto up=walk.surface.body.Up(eye);
+                auto ground=earth.Floor(eye);
+                if(!ground)ground=walk.surface.RadialContact(eye);
+                if(ground)eye=eye+up*std::max(0.,.32-EarthGeo::Dot(eye-*ground,up));
+                Place(f,eye);
+            }
+            f.head.q=FromMatrix(look).q;
             return;
         }
         const float sn=std::sin(s.yaw),cs=std::cos(s.yaw);
@@ -243,6 +259,8 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
         frame.flipSides=seats.flipped;frame.displayPeriod=XrDuration(dt*1.e9);
         const float aspect=float(width)/float(height);
         const Coop::Lens lens(aspect);
+        VehicleLab::VehicleSoundField sound;
+        sound.count=count;
         for(unsigned i=0;i<count;++i){
             auto& player=players[i];
             FrameInput f{};f.frameId=serial;f.actionCount=input.ActionCount();f.focused=focus;
@@ -252,6 +270,8 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
             player.Step(i,vehicles,f,commands[i],float(dt),club,lens);
             f.farClipMeters=OasisWorldFarMeters;
             frame.eyes[i]=f.head.p;frame.worldEyes[i]=CouchController::Eye(f);
+            sound.listeners[seats.Side(i)]={frame.worldEyes[i],CouchController::Axis(Matrix(f.head),{1,0,0}),
+                !player.state.riding&&Playfield::Interior(club.Local(player.walk.origin))};
             const auto view=XMMatrixInverse(nullptr,Matrix(f.head));
             const auto vp=view*XMMatrixPerspectiveFovLH(2.f*std::atan(lens.y),aspect,f.SceneFarZ(),f.SceneNearZ());
             XMStoreFloat4x4(&frame.vp[i],vp);
@@ -267,7 +287,7 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
         auto label=[&](unsigned i){return std::wstring(i?L"J2 ":L"J1 ")+players[i].Label(i);};
         const auto caption=L"OASIS   "+label(left)+(split?L"     |     "+label(right)+L"     [F] inverser":L"");
         if(title!=caption){title=caption;SetWindowTextW(window,title.c_str());}
-        vehicles.UpdateAudio(focus);
+        vehicles.UpdateAudio(focus,sound);
         frame.stableHead=frame.input.head;
         campus.AtmosphereContext(frame.input,true);
         const auto basis=Matrix(frame.input.head);

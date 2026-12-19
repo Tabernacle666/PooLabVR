@@ -8,15 +8,17 @@ namespace OASIS::Coop {
 enum class Tool : unsigned { Hands, Shovel, MatterGun, Count };
 struct Command {
     float x{},y{},lookX{},lookY{},gas{},brake{},aimX{},aimY{};
-    bool hitch{},rear{},use{},next{},lift{},lamp{},reset{},capture{},menu{};
-    unsigned posture{};
-    float Height()const{return posture==0?.22f:posture==1?0.f:-.24f;}
-    float Fore()const{return y*.19f+(posture==2?.12f:0.f);}
+    bool hitch{},allBrake{},checkGround{},camera{},use{},next{},lift{},lamp{},reset{},capture{},menu{};
+    static constexpr float Height(){return .22f;}
+    float Fore()const{return y*.19f;}
 };
 struct Player {
     Tool tool{};
     bool riding{true};
-    unsigned posture{};
+    bool thirdPerson{};
+    float DrivingPitch()const{
+        return std::clamp(pitch+(thirdPerson?.30f:.18f),thirdPerson?-.12f:-1.3f,1.48f);
+    }
     float yaw{},pitch{};
     double sprayAt{};
     void Cycle(int delta){

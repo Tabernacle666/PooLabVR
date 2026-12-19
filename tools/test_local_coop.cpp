@@ -4,6 +4,7 @@
 #include "../src/app/CoopBlade.h"
 #include "../src/app/HandlingShovel.h"
 #include "../src/app/VehicleFourTraxDynamics.h"
+#include "../src/app/VehicleSoundField.h"
 #include <cassert>
 #include <iostream>
 using namespace OASIS;
@@ -60,7 +61,24 @@ int main(int argc,char** argv){
     assert(seats.Side(0)==0&&seats.Side(1)==1);
     const auto axis=Coop::Stick(-32768,32767,7800);
     assert(Coop::Stick(500,500,7800)[0]==0.f&&std::abs(std::hypot(axis[0],axis[1])-1.f)<.0001f);
+    VehicleSoundField field{};
+    field.count=1;
+    field.listeners[0]={{0,0,0},{1,0,0},false};
+    const auto right=field.At({2,0,0}),left=field.At({-2,0,0});
+    assert(right.right>right.left&&left.left==right.right);
+    assert(field.At({0,0,20}).left<.1f);
+    field.listeners[0].indoors=true;
+    assert(field.At({0,0,1}).left<.09f);
+    field.count=2;
+    field.listeners[1]={{0,0,19},{1,0,0},false};
+    const auto shared=field.At({0,0,20});
+    assert(shared.left<.007f&&shared.right==1.f);
+    std::swap(field.listeners[0],field.listeners[1]);
+    assert(field.At({0,0,20}).left==shared.right);
     Coop::Player one,two;
+    assert(!one.thirdPerson&&one.DrivingPitch()>0.f);
+    one.thirdPerson=true;
+    assert(one.DrivingPitch()>two.DrivingPitch()&&!two.thirdPerson);
     one.Cycle(-1);two.Cycle(1);
     assert(one.tool==Coop::Tool::MatterGun&&two.tool==Coop::Tool::Shovel);
     one.Cycle(1);assert(one.tool==Coop::Tool::Hands);
@@ -77,6 +95,10 @@ int main(int argc,char** argv){
     assert(LocalAutomatic(G::First,7,0,1,0,false).gear==G::Second);
     assert(LocalAutomatic(G::Fourth,8,0,1,0,false).gear==G::Third);
     assert(LocalAutomatic(G::Reverse,-1,0,1,0,false).front==1);
+    for(auto gear:{G::First,G::Reverse}){
+        const auto stop=LocalAutomatic(gear,3,.2,1,1,true);
+        assert(stop.front==1&&stop.rear==1&&stop.throttle==0&&stop.gear==G::Neutral);
+    }
     ActiveEarthAtlas=std::make_unique<EarthAtlas>(argv[1]);
     PlanetSurface surface{};
     EarthSoilAdmission earth(*ActiveEarthAtlas,surface);
@@ -129,6 +151,43 @@ int main(int argc,char** argv){
     };
     assert(swept(76,Playfield::road)==0.);
     const auto dug=swept(-25,134);assert(dug>0.);
+    // Sweep actual soil toward a detached, running head facing the shovel.
+    auto r=earth.Acquire(at(-25,134));
+    const auto hit=earth.Floor(at(-25,134)).value();
+    auto& intake=earth.auger;
+    intake.pose={hit+r->north*.99+r->up*.212,r->east*(-1.),r->north*(-1.),r->up};
+    intake.active=true;
+    Berco48 parked;
+    assert(!parked.attached);
+    for(int i=0;i<18;++i)earth.Tick(1./120.);
+    const auto caught=intake.volume;
+    assert(caught>0.&&caught<=dug+1.e-10);
+    const auto inventory=r->mobility.AirVolume();
+    const auto history=intake.mix;
+    for(int i=0;i<120&&intake.volume>0.;++i)parked.StepParked(&earth);
+    assert(intake.volume<1.e-10&&parked.motor.load>0.);
+    assert(std::abs(r->mobility.AirVolume()-inventory-caught)<1.e-9);
+    const auto jet=parked.Nozzle(intake.pose);
+    const auto& thrown=r->mobility.Parcels().back();
+    assert(!thrown.fromShovel&&thrown.fromBlower);
+    assert((r->Position(thrown.p,thrown.height)-jet.outlet).Length()<.001);
+    assert(thrown.vertical>0.&&thrown.history.sandFraction==history.sandFraction);
+    std::cout<<"Detached head caught and ejected "<<1000.*caught<<" L. ";
+    // A miss beside the cheek and the jet itself cannot enter the auger.
+    const auto high=hit+r->up*.249;
+    Matter::SoilHistory snow{};snow.snowFraction=1.;
+    assert(earth.Launch(high+r->east*.80,r->north*6.,.0003,snow,true));
+    assert(earth.Launch(high,r->north*6.,.0003,snow));
+    earth.Tick(.08);
+    assert(intake.volume==0.);
+    // With the head attached the same intake shares the normal load budget.
+    assert(earth.Launch(high,r->north*6.,.0003,snow,true));
+    earth.Tick(.08);
+    assert(std::abs(intake.volume-.0003)<1.e-10);
+    const auto loc=r->Local(hit);
+    for(int i=0;i<100&&intake.volume>0.;++i)
+        berco.Step(&earth,r,{loc.x,loc.y,0.,0.,0.,0.},r->drive);
+    assert(intake.volume<1.e-10&&berco.motor.load>0.);
     assert(swept(Playfield::parkX,Playfield::parkZ)>0.);
     std::cout<<"Blade impulse "<<1000.*dug<<" L, asphalt rigid, soft terrain deformed. ";
     std::cout<<"COOP shared Montreal yard, two drivers, travel "<<quad.z-qz<<" / "<<red.z-rz

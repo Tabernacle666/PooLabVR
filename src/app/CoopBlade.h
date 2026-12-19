@@ -61,7 +61,10 @@ struct Blade {
                 }
                 if(cut.thicknessM<=0.)continue;
                 const double volume=area*cut.thicknessM;
-                if(earth.Launch(top+up*.035,eject,volume,cut.history))moved+=volume;
+                // A large clod must start clear of the surface or the flight
+                // solver immediately deposits it back into the cut.
+                const double radius=std::cbrt(volume*.23873241464);
+                if(earth.Launch(top+up*std::max(.035,radius+.005),eject,volume,cut.history,true))moved+=volume;
                 else patch.Deposit(key,cut);
             }
         }

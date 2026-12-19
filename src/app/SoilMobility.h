@@ -2,6 +2,7 @@
 #include "SoilSurface.h"
 #include "MudCollision.h"
 #include <numbers>
+#include <functional>
 #include <cstdlib>
 
 namespace OASIS::Matter {
@@ -20,7 +21,7 @@ struct MudParcel {
     // External bulk supply splats at a wider footprint than a coherent clod.
     // Zero preserves the original wheel/tread transport path exactly.
     double supplyFootprintM{};
-    bool fromBlower{};
+    bool fromBlower{},fromShovel{};
     double Radius()const {return std::cbrt(3.*volumeM3/(4.*std::numbers::pi));}
 };
 
@@ -154,13 +155,13 @@ public:
     // Deliberate external material source. Unlike Move/CaptureTread this is
     // new reference volume, not extraction from an existing column.
     bool Supply(Tangent2 position,double height,Tangent2 velocity,double vertical,
-                double volumeM3,SoilHistory history,double footprintM,bool blower=false){
+                double volumeM3,SoilHistory history,double footprintM,bool blower=false,bool shovel=false){
         if(!std::isfinite(position.x)||!std::isfinite(position.y)||!std::isfinite(height)||
            !std::isfinite(velocity.x)||!std::isfinite(velocity.y)||!std::isfinite(vertical)||
            !std::isfinite(volumeM3)||!std::isfinite(footprintM)||
            volumeM3<=0.||footprintM<=0.||!InDomain(position))return false;
         MudParcel parcel{nextId_++,position,velocity,height,vertical,volumeM3,history};
-        parcel.supplyFootprintM=footprintM;parcel.fromBlower=blower;
+        parcel.supplyFootprintM=footprintM;parcel.fromBlower=blower;parcel.fromShovel=shovel;
         parcels_.push_back(parcel);return true;
     }
     // Capture only matter already mobilized by contact shear. Each pocket
@@ -300,7 +301,8 @@ public:
     void Step(double dt){Step(dt,dt);}
     // Only the passive settling stencil can integrate a longer interval. The
     // material clock and every airborne parcel still use the actual step.
-    void Step(double dt,double settleDt) {
+    using Intercept=std::function<bool(const MudParcel&,Tangent2,double)>;
+    void Step(double dt,double settleDt,const Intercept& intercept={}) {
         lastWork_=lastSnowWork_=lastSnowTransfers_=0;
         if(dt<=0.)return;
         patch_.AdvanceTime(dt);
@@ -349,12 +351,17 @@ public:
                         }
                         return true;
                     }
+                    const auto caught=[&](double t){
+                        return p.fromShovel&&intercept&&intercept(p,position(t),height(t));
+                    };
                     if(clearance(h)<=0.){
                         double lo=0.,hi=h;
                         for(int i=0;i<10;++i){const double mid=(lo+hi)*.5;if(clearance(mid)>0.)lo=mid;else hi=mid;}
+                        if(caught(hi))return true;
                         p.height=height(hi);p.vertical-=gravity_*hi;
                         p.p=position(hi);DepositParcel(p);return true;
                     }
+                    if(caught(h))return true;
                     const auto next=position(h);const double nextHeight=height(h);
                     p.p=next;p.height=nextHeight;p.vertical-=gravity_*h;remaining-=h;
                 }

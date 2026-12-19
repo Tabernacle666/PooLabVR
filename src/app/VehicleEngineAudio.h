@@ -1,5 +1,6 @@
 #pragma once
 #include "VehicleEngineDsp.h"
+#include "VehicleSoundField.h"
 
 #include <memory>
 
@@ -11,8 +12,8 @@ public:
 
     explicit VehicleEngineAudio(EngineModel model);
     ~VehicleEngineAudio();
-    void Update(EngineTelemetry telemetry) noexcept;
-    void UpdateBlower(EngineTelemetry telemetry) noexcept;
+    void Update(EngineTelemetry telemetry,StereoGain spatial={}) noexcept;
+    void UpdateBlower(EngineTelemetry telemetry,StereoGain spatial={}) noexcept;
     Status CurrentStatus() const noexcept;
 
 private:

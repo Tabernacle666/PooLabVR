@@ -347,7 +347,7 @@ class BigRedSession final : private ATC::RigSink {
         }
         const auto before=vehicle_.gear;
         if(local){
-            command_=LocalAutomatic(vehicle_.gear,vehicle_.speed,local->x,local->gas,local->brake,local->rear);
+            command_=LocalAutomatic(vehicle_.gear,vehicle_.speed,local->x,local->gas,local->brake,local->allBrake);
         }else if(!demo_){
             const bool seated=active&&rider_.Seated();
             const bool handsOn=seated&&(leftGrip||rightGrip);

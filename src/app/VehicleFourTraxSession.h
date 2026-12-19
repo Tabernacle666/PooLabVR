@@ -268,10 +268,6 @@ class FourTraxSession final {
         if(local){
             rider_.SeatLocalDriver();
             vehicle_.SetEngine(true);
-            if(!localRig_){
-                localRig_=true;
-                if(!blower_.attached&&!vehicle_.bladeAttached)ToggleImplement(1.f);
-            }
             if(local->hitch)ToggleImplement(local->aimX);
             if(local->lamp)lightsOn_=!lightsOn_;
             if(local->lift){
@@ -330,7 +326,7 @@ class FourTraxSession final {
         AtcCommand pedals{};
         bool allowReverse=false;
         if(local){
-            pedals={local->x,local->gas,local->brake,local->rear?1.:0.,vehicle_.gear};
+            pedals={local->x,local->gas,local->brake,0.,vehicle_.gear};
             allowReverse=local->brake>.05f;
         }else if(!demo_){
             const bool seated=active&&rider_.Seated();
@@ -367,8 +363,11 @@ class FourTraxSession final {
                     {vehicle_.x,vehicle_.z,vehicle_.yaw,vehicle_.speed,vehicle_.lateralSpeed,vehicle_.yawRate},
                     vehicle_.Drive());
             }
-            if(local&&!blower_.attached&&!bercoPart_.empty())blower_.motor.Step(0.,180.,30.);
-            if(!demo_)command_=automatic_.Select(vehicle_,pedals,allowReverse);
+            if(local&&!blower_.attached&&!bercoPart_.empty())blower_.StepParked(ActivePlanetSoil);
+            if(local&&local->allBrake){
+                automatic_={};
+                command_=LocalAutomatic(vehicle_.gear,vehicle_.speed,local->x,0.,0.,true);
+            }else if(!demo_)command_=automatic_.Select(vehicle_,pedals,allowReverse);
             if(local){
                 auto& setup=vehicle_.Drive().setup;
                 setup.frontLoadFraction=.48+.066*local->y;
@@ -462,6 +461,16 @@ public:
     }
     BigRedTelemetry Telemetry()const{return {float(vehicle_.Rpm()),int(vehicle_.gear),vehicle_.engineRunning,float(vehicle_.speed),0.f,0.f,float(std::max(command_.front,command_.rear)),vehicle_.engineRunning,rider_.Seated(),vehicle_.misfiring};}
     bool Blowing()const{return blower_.attached||(localRig_&&!bercoPart_.empty());}
+    EarthSoilAdmission::Auger::Frame BlowerFrame()const{
+        const auto placement=XMLoadFloat4x4(blower_.attached?&socket_:&bercoPlacement_);
+        const auto origin=blower_.attached?RootPosition():bercoOrigin_;
+        const auto p=TransformPoint({0,0,0},placement);
+        const auto axis=[&](XMFLOAT3 v){
+            const auto d=TransformDirection(v,placement);
+            return WorldPoint{d.x,d.y,d.z};
+        };
+        return {origin+WorldPoint{p.x,p.y,p.z},axis({1,0,0}),axis({0,0,1}),axis({0,1,0})};
+    }
     EngineTelemetry BlowerSound()const{
         const auto& g=blower_.motor;
         return {float(g.Rpm()),float(g.throttle),float(g.torque/25.8),.83f,g.skipped,
@@ -594,6 +603,7 @@ public:
     }
 
     void TickLocal(FrameInput& frame,const Coop::Command& control,bool riding){
+        localRig_=true;
         if(!riding){
             const bool leaving=rider_.Occupied();
             const auto before=vehicle_.gear;
@@ -605,15 +615,20 @@ public:
             rider_.ParkLocal();
             command_={};vehicle_.implementLoad={};
             ParkLocalEngine(vehicle_,frame.targetDisplayTime,previousTime_,accumulated_,ticks_,[&]{
-                if(!bercoPart_.empty())blower_.motor.Step(0.,180.,30.);
+                if(!bercoPart_.empty())blower_.StepParked(ActivePlanetSoil);
             });
             if(leaving||!bercoPart_.empty())Apply({},0.,0.,before);
-            return;
+        }else{
+            Pose head{};
+            XMFLOAT4X4 tracking{};
+            Frame(frame,&head,tracking,nullptr,&control);
+            frame.headResidual=frame.trackingResidual;
         }
-        Pose head{};
-        XMFLOAT4X4 tracking{};
-        Frame(frame,&head,tracking,nullptr,&control);
-        frame.headResidual=frame.trackingResidual;
+        if(ActivePlanetSoil&&!bercoPart_.empty()){
+            auto& intake=ActivePlanetSoil->auger;
+            intake.pose=BlowerFrame();
+            intake.active=blower_.motor.screw>0.;
+        }
     }
     void Tick(FrameInput& frame,const Pose* raw,XMFLOAT4X4& transform,const XMFLOAT4X4* walking){Frame(frame,raw,transform,walking);}
     void AppendPilotLamps(RenderScene& scene)const{

@@ -41,22 +41,37 @@ postes distincts. Chaque machine démarre à la demande avec ses propres donnée
 | RT | Avancer | Tirer avec le MatterGun |
 | LT | Freiner, puis reculer | Avec la pelle, piloter le fer au stick droit |
 | B | Descendre immédiatement | Remonter près de son véhicule |
-| A | Debout, accroupi, couché, recentrage et récupération si sous le sol | Main libre, pelle, MatterGun |
+| A | Maintenir pour freiner toutes les roues, même si RT ou LT est enfoncé | Main libre, pelle, MatterGun |
 | X | Phares et feu arrière | Libre |
 | Y | Treuil du FourTrax | Libre |
 | L1 / LB | Décrocher ou accrocher un équipement du FourTrax | Libre |
+| R1 / RB | Alterner entre la vue au guidon et la vue extérieure | Libre |
 | Croix | Orientation et hauteur de la chute Bercomac | Libre |
 | Select / Affichage | Capture de la fenêtre | Idem |
 | Start / Menu | Reprendre ou recommencer | Idem |
 
-RB, L3 et R3 restent libres. Les deux boîtes sont automatiques. Au départ,
-le FourTrax porte la Bercomac. Une pression sur L1 détache l'équipement
+Chaque joueur démarre au guidon. R1 recentre la vue de ce joueur avec une
+inclinaison vers le bas de 10° au guidon et de 17° en vue extérieure.
+Le stick droit fait tourner la caméra autour du véhicule en vue extérieure.
+La boîte reste automatique. A coupe les gaz et freine les deux essieux.
+En cas de position invalide sous le sol, l'appui sur A récupère le véhicule.
+
+Le FourTrax démarre sans équipement. Le Bercomac et la lame sont garés
+à sa gauche. Une pression sur L1 détache l'équipement
 actif. À vide, L1 reprend le plus proche. Pour choisir, maintenir la croix
 à gauche (lame) ou à droite (Bercomac) en appuyant sur L1.
 
 À la descente, le véhicule s'immobilise au neutre et le moteur revient
-au ralenti. Le moteur de la Bercomac tourne aussi à vide une fois détachée.
-Les commandes à pied laissent les véhicules au repos.
+au ralenti. Le moteur du Bercomac tourne aussi à vide une fois détachée.
+La pelle peut alimenter la tarière en lançant de la matière dans sa face
+ouverte, avec ou sans conducteur, même une fois le Bercomac détaché. Le
+débit dépend du moteur et du mélange. La chute conserve son orientation.
+
+Chaque moteur est audible à sa position. En Solo, tourner la tête déplace
+le son entre gauche et droite. En Split, chaque haut-parleur suit la distance
+aux moteurs depuis la caméra du côté correspondant. F échange aussi les
+canaux. Dans le club, les moteurs extérieurs sont atténués de 22 dB en plus
+de la baisse de volume avec la distance.
 
 La capture de l'écran partagé conserve les deux vues dans
 l'ordre affiché. Les images se trouvent dans `diagnostics/live`.
@@ -98,7 +113,7 @@ maximale sur leurs quatre appuis. Le cache précédent reste intact.
 ## Validation
 
 `tools/test_local_coop.cpp` vérifie la conduite, les rapports, les vues,
-les deux outils et le balayage du fer. `tools/test_coop_landscape.cpp`
+les gains stéréo et le trajet de la pelle à la chute. `tools/test_coop_landscape.cpp`
 vérifie les pistes, les tas, l'asphalte, les appuis et l'escalier sur l'atlas.
 Les manettes réelles, le rendu, les captures, le redémarrage et les temps de
 présentation nécessitent Windows et DX12.
