@@ -505,12 +505,7 @@ public:
         return out;
     }
     bool Project(WorldPoint point,WorldPoint direction,bool snow){
-        // The projector creates parcels at its muzzle, in one local chart.
-        // Preserve its previous launch range independently of flight prefetch.
-        constexpr double launchHeight=15.;
-        const auto height=Clearance(point);
-        if(!(std::abs(height)<=launchHeight))return false;
-        auto* region=Activate(point,height);
+        auto* region=Admit(point);
         if(!region)return false;
         const auto p=region->Local(point);
         Matter::SoilHistory history{};

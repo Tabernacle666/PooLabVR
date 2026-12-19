@@ -34,7 +34,10 @@ int main(int argc,char** argv){
         }
         cycle(soil,eye,level);
         assert(soil.Active()&&soil.Floor(g)&&soil.PreparedRegions()>=3);
-        assert(!soil.Project(eye,up*(-1.),true));
+        // Projectile creation is independent of the flight prefetch assertions.
+        EarthSoilAdmission projector(atlas,planet);
+        for(double h:{14.99,15.01,1000.,5000.})
+            assert(projector.Project(g+up*h,up*(-1.),true));
         const auto front=EarthApproach::Ground(planet,eye,east-up*.92,5000.);
         assert(front&&soil.Floor(*front)&&(*front-eye).Length()>5000.);
         auto back=level;back.forward=east*(-1.);back.right=north*(-1.);
