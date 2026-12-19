@@ -253,6 +253,8 @@ class BetaVehicleManager {
                     object.previous=object.current;
                     if(!motion.morphCount)object.flags&=~uint32_t(DeformedObject);
                 }
+                if constexpr(requires{session_.LoadMaterial(motion.node,object.material);})
+                    object.material=session_.LoadMaterial(motion.node,object.material);
                 object.mesh+=offsets_.mesh;object.material+=offsets_.material;
                 object.id=0x60000000u|object.mesh;
                 // Ground vehicles already publish native OASIS world metres.

@@ -16,7 +16,13 @@ class MunicipalSession {
     std::unordered_map<std::string_view,uint32_t> names;
     std::vector<bool> parked;
     std::array<std::array<uint32_t,10>,9> lines{};
-    uint32_t root{};
+    uint32_t root{},frontFill{},rearFill{},firstMaterial{};
+    using Mix=Matter::SoilHistory;
+    static constexpr Mix palette[]{
+        {},{.forgivingMudFraction=1.},{.grassFraction=1.},{.mossFraction=1.},
+        {.sandFraction=1.},{.gravelFraction=1.},{.dryEarthFraction=1.},
+        {.snowFraction=1.},{.waterFraction=1.}
+    };
     WorldPoint origin{},depot{},home{};
     std::shared_ptr<EarthSoilAdmission::Region> region;
     bool seated{};
@@ -43,6 +49,7 @@ class MunicipalSession {
         auto& n=PosePart(name,pitch,yaw);
         n.pose.p=Local(p);
         n.scale.y=float(std::max(.002,fill));
+        n.scale.x=n.scale.z=fill>0.?1.f:.002f;
         parked[Id(name)]=stored;
     }
     void Span(uint32_t id,P a,P b,bool stored){
@@ -87,11 +94,11 @@ class MunicipalSession {
                 n.scale.x=float(1.+.32*d.deflection[k]/radius);
             }
             PosePart(i?"DoorR":"DoorL",0,-s*77*d.door[i]);
-            const double angle=d.box?134.:13.+(d.legAngle[i]-13.)*d.legs;
+            const double angle=d.PadAngle(i);
             const P base{s*.696,-1.76,.829},axis{s*sin(angle*D::R),0,cos(angle*D::R)};
             const auto leg=i?"LegR":"LegL";
             PosePart(leg,0,0,-s*angle);parked[Id(leg)]=d.box;
-            Place(i?"PadR":"PadL",base+axis*1.09,0,0,d.box);
+            Place(i?"PadR":"PadL",d.Pad(i),0,0,d.box);
             Ram(i,{s*.649,.458,.731},P{s*.649,D::A.f,D::A.h}.Arm(1.56,.137,d.lift));
             Ram(i+2,P{s*.602,D::A.f,D::A.h}.Arm(1.71,.301,d.lift),
                 P{s*.602,d.B().f,d.B().h}.Arm(.092,.471,d.tilt));
@@ -108,7 +115,8 @@ class MunicipalSession {
         PosePart("Lift",d.lift);
         const auto b=d.blade?P{0,2.65,.42}:d.B();
         Place("Bucket",b,d.tilt,0,d.blade);
-        Place("FrontFill",b,d.tilt,0,d.blade,d.front.volume/.89);
+        const double frontFraction=d.front.volume/.89;
+        Place("FrontFill",b.Arm(0,-.2985*(1.-frontFraction),d.tilt),d.tilt,0,d.blade,frontFraction);
         Place("Plow",d.blade?d.B():P{0,2.65,.41},0,d.plowYaw,!d.blade);
         Place("Grader",{0,-2.39,d.box?d.grader:.42},0,0,!d.box);
         Place("Carrier",D::C,0,0,d.box);
@@ -116,7 +124,8 @@ class MunicipalSession {
         Place("Boom",D::C,-d.boom,d.swing,d.box);
         Place("Dipper",d.Swing(d.D()),d.stick,d.swing,d.box);
         Place("Scoop",d.Swing(d.E()),d.curl,d.swing,d.box);
-        Place("RearFill",d.Swing(d.E()),d.curl,d.swing,d.box,d.rear.volume/.20);
+        const double rearFraction=d.rear.volume/.20;
+        Place("RearFill",d.Swing(d.E().Arm(0,-.751*(1.-rearFraction),d.curl)),d.curl,d.swing,d.box,rearFraction);
         Ram(6,d.Swing({0,-1.93,.463}),d.Swing(D::C.Arm(-1.27,.037,-d.boom)));
         Ram(7,d.Swing(D::C.Arm(-1.31,.562,-d.boom)),d.Swing(d.D().Arm(.304,.12,d.stick)));
         Ram(8,d.Swing(d.D().Arm(-.465,-.208,d.stick)),d.Swing(d.E().Arm(-.33,-.141,d.curl)));
@@ -129,7 +138,7 @@ class MunicipalSession {
         if(!region)return;
         d.Buttons(command);
         const auto count=std::max(1,int(std::ceil(dt*120.)));
-        for(int i=0;i<count;++i)d.Step(*region,command,dt/count);
+        for(int i=0;i<count;++i)d.Step(*region,command,dt/count,ActivePlanetSoil);
         origin=region->Position({d.x,d.z},d.height);
         Animate();
     }
@@ -139,12 +148,37 @@ public:
         :nodes(scene.nodes),parked(nodes.size()){
         for(uint32_t i=0;i<scene.nodeNames.size();++i)names.emplace(scene.nodeNames[i],i);
         root=Id("MH_ROOT");
+        frontFill=Id("FrontFill_mesh");rearFill=Id("RearFill_mesh");
+        firstMaterial=uint32_t(scene.materials.size());
+        for(const auto& mix:palette){
+            const auto rgb=Matter::MatterColor(mix);
+            AssetMaterial m{};
+            m.colorRoughness={rgb[0],rgb[1],rgb[2],.88f};
+            scene.materials.push_back(m);
+            scene.materialNames.emplace_back("Municipal load");
+        }
         for(int i=0;i<9;++i){
             const auto index=std::to_string(i);
             lines[i][0]=Id("Tube"+index);lines[i][1]=Id("Rod"+index);
             for(int j=0;j<8;++j)lines[i][2+j]=Id("Line"+index+"_"+std::to_string(j/4)+"_"+std::to_string(j%4));
         }
         scene.liveNodePoses=&nodes;
+    }
+    // Choose from immutable rig materials. Mixed loads keep their exact
+    // composition in the solver and in the spray on discharge.
+    uint32_t LoadMaterial(uint32_t node,uint32_t fallback)const{
+        if(node!=frontFill&&node!=rearFill)return fallback;
+        const auto& load=node==frontFill?d.front:d.rear;
+        if(load.volume<=0.)return fallback;
+        const auto target=Matter::MatterColor(load.mix);
+        float best=4.f;
+        for(unsigned i=0;i<std::size(palette);++i){
+            const auto rgb=Matter::MatterColor(palette[i]);
+            float error=0;
+            for(int j=0;j<3;++j)error+=(rgb[j]-target[j])*(rgb[j]-target[j]);
+            if(error<best){best=error;fallback=firstMaterial+i;}
+        }
+        return fallback;
     }
     void BindSurface(Planet body,double half){
         PlanetSurface surface{body,half};
@@ -155,6 +189,8 @@ public:
         home=origin=at(6);depot=at(10);
     }
     void Relocate(float,float,float){
+        if(region&&ActivePlanetSoil&&(d.pads[0].volume>0.||d.pads[1].volume>0.))
+            d.Shoes(*ActivePlanetSoil,*region,false);
         const auto front=d.front,rear=d.rear;
         d=D{};d.front=front;d.rear=rear;
         origin=home;region.reset();last=0;Animate();

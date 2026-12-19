@@ -36,19 +36,34 @@ struct Blade {
         for(int i=1;i<=steps;++i){
             const auto point=start+delta*(double(i)/steps);
             for(int edge:{0,-1,1}){
-                const auto p=point+right*(edge*.085)-forward*(edge?.083:0.);
+                auto p=point+right*(edge*.085)-forward*(edge?.083:0.);
                 if(!region->Owns(region->Local(p))){
                     region=earth.Acquire(p);
                     if(!region)return moved;
                 }
                 auto& patch=region->patch;
-                const auto at=region->Local(p);
+                auto at=region->Local(p);
+                // When walking up a steep face the lip may already be far
+                // under the top. Cut where the blade enters the face. Keep
+                // the original motion/force budget even if buried throughout.
+                if(EarthGeo::Dot(region->Position(at,region->soil.Height(at))-p,up)>.16){
+                    for(int j=0;j<14;++j){
+                        const auto candidate=p-forward*.08;
+                        const auto q=region->Local(candidate);
+                        if(!patch.InMatterDomain(patch.Key(q)))break;
+                        const auto floor=region->Position(q,region->soil.Height(q));
+                        const double depth=EarthGeo::Dot(floor-candidate,up);
+                        if(depth<0.)break;
+                        p=candidate;at=q;
+                        if(depth<.10)break;
+                    }
+                }
                 const auto key=patch.Key(at);
                 if(!patch.InMatterDomain(key))continue;
                 const double water=patch.WaterDepth(key);
                 const auto top=region->Position(at,region->soil.Height(at)+water);
                 const double contact=EarthGeo::Dot(top-p,up)+.024;
-                if(contact<=0.||contact>.44)continue;
+                if(contact<=0.)continue;
                 const double area=patch.CellSize()*patch.CellSize();
                 const double depth=std::min({contact,.075,limit/(3.*steps*area)});
                 const auto original=patch.Read(key);
