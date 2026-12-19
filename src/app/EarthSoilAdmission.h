@@ -73,6 +73,7 @@ public:
         std::array<uint8_t,400> cover{};
         Matter::FieldMaterial substrate{};
         uint8_t biome{};
+        EarthFacies facies{};
         FourTraxPrint::Image print;
         Matter::Tangent2 Local(WorldPoint p)const{
             const auto q=p-center;const double scale=Planet::Radius/Dot(q,up);
@@ -311,7 +312,8 @@ public:
             l.substrate=patch.FieldTile(k.x,k.y);
             l.key=k;l.region=key;l.center=surface_.body.center;l.up=up;l.east=east;l.north=north;
             // One geographic lookup per 2 m recipe instead of per triangle.
-            l.biome=atlas_.At(l.Mid()-l.center).biome;
+            const auto sample=atlas_.At(l.Mid()-l.center);
+            l.biome=sample.biome;l.facies=sample.facies;
             for(int y=0;y<=N;++y)for(int x=0;x<=N;++x){
                 const CellKey v{k.x*N+x,k.y*N+y};
                 l.height[y*(N+1)+x]=float(Ground({v.x*Cell,v.y*Cell})+VisibleRelief(v));

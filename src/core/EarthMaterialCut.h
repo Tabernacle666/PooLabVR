@@ -9,7 +9,7 @@ namespace OASIS {
 // projection is the same focal length / pixel error as PlanetSurface::Select.
 struct EarthMaterialCut {
     // Reservation measured by test_earth_cut_load. Never used as a cut limit.
-    static constexpr unsigned PeakTriangles=1397262u;
+    static constexpr unsigned PeakTriangles=1993413u;
     const EarthAtlas& atlas;
     WorldPoint center,eye;
     double projection;
@@ -23,6 +23,9 @@ private:
     // coordinates and the remainder for merging source cells.
     static constexpr double chartError=1./3.,cellError=1.-chartError;
     static constexpr double metres=Planet::Radius*EarthGeo::Rad;
+    bool ResolveRiver(double depth)const{
+        return Mg2Refine(std::sqrt(2.)*metres/(60.*8.),depth,projection,cellError);
+    }
     static Bounds Box(const Face& f){
         Bounds b{f.v[0].x,f.v[0].x,f.v[0].y,f.v[0].y};
         for(int i=1;i<f.n;++i){
@@ -34,7 +37,7 @@ private:
     }
     // Search the source cells, including islands enclosed by three ocean
     // corners. Split at a real discontinuity nearest the middle of the span.
-    static std::optional<Line> Border(const EarthAtlas::Grid& g,Bounds b,bool firstX,bool scanX,bool scanY){
+    static std::optional<Line> Border(const EarthAtlas::Grid& g,Bounds b,bool firstX,bool scanX,bool scanY,bool resolveRiver){
         const double dx=g.w/(g.east-g.west),dy=g.h/(g.north-g.south);
         const auto column=[&](double x){return (x-g.west)*dx;};
         const auto row=[&](double y){return (g.north-y)*dy;};
@@ -49,8 +52,31 @@ private:
                 const int k=(lo+hi+2)/2+((i&1)?-(i+1)/2:i/2);
                 for(int j=x?y0:x0;j<=(x?y1:x1);++j){
                     const size_t a=x?size_t(j)*g.w+k:size_t(k)*g.w+j;
-                    if(g.biomes[a]!=g.biomes[a-(x?1:g.w)])
+                    const auto l=g.biomes[a],r=g.biomes[a-(x?1:g.w)];
+                    if(((l^r)&127)||(resolveRiver&&((l|r)&128)))
                         return Line{x,x?g.west+k/dx:g.north-k/dy};
+                }
+            }
+        }
+        // Intersect single-cell river masks in the same material cut.
+        // Never paint the full coarse cell just because it contains an axis.
+        if(resolveRiver&&x0==x1&&y0==y1){
+            const auto cell=size_t(y0)*g.w+x0;
+            if(g.biomes[cell]&128){
+                const auto mask=g.River(cell);
+                const auto at=[&](int i,int j){return (mask>>(j*8+i))&1u;};
+                for(bool x:{firstX,!firstX}){
+                    if(!(x?scanX:scanY))continue;
+                    for(int k:{4,2,6,1,3,5,7}){
+                        const auto t=x?g.west+(x0+k/8.)/dx:g.north-(y0+k/8.)/dy;
+                        if(x?!(b.west<t&&t<b.east):!(b.south<t&&t<b.north))continue;
+                        const double start=x?row(b.north)-y0:column(b.west)-x0;
+                        const double end=x?row(b.south)-y0:column(b.east)-x0;
+                        const int lo=std::clamp(int(std::floor(8.*start+1.e-8)),0,7);
+                        const int hi=std::clamp(int(std::ceil(8.*end-1.e-8)),1,8);
+                        for(int j=lo;j<hi;++j)
+                            if(x?at(k,j)!=at(k-1,j):at(j,k)!=at(j,k-1))return Line{x,t};
+                    }
                 }
             }
         }
@@ -67,6 +93,7 @@ private:
         b.west-=shift;b.east-=shift;
         const auto* grid=&atlas.world_;
         for(const auto& g:atlas.detail_){
+            if(&g!=&atlas.detail_.front())break; // only Montreal overrides world classification
             if(b.west>=g.east||b.east<=g.west||b.south>=g.north||b.north<=g.south)continue;
             for(double t:{g.west,g.east})if(b.west<t&&t<b.east)return Line{true,t+shift};
             for(double t:{g.south,g.north})if(b.south<t&&t<b.north)return Line{false,t};
@@ -74,7 +101,10 @@ private:
         }
         if(grid==&atlas.world_&&b.south<EarthAtlas::PolarIceLatitude&&b.north>EarthAtlas::PolarIceLatitude)
             return Line{false,EarthAtlas::PolarIceLatitude};
-        auto line=Border(*grid,b,w>=h,x,y);
+        // An axis occupies a subcell, not a whole 1-minute pixel. Test
+        // its diagonal with the same focal/error used for the face itself.
+        const bool river=ResolveRiver(depth);
+        auto line=Border(*grid,b,w>=h,x,y,river);
         if(line&&line->x)line->value+=shift;
         // A split must strictly reduce the interval even after unwrapping.
         if(line){
@@ -106,6 +136,10 @@ private:
         Partition(high,depth,Split(Box(high),depth),emit);
     }
 public:
+    EarthSample Material(WorldPoint point)const{
+        // An unresolved centreline must not flood its entire parent triangle.
+        return atlas.At(EarthGeo::Geographic(point-center),ResolveRiver((point-eye).Length()));
+    }
     template<class Emit> void Visit(WorldPoint a,WorldPoint b,WorldPoint c,const Emit& emit)const{
         const auto mid=(a+b+c)*(1./3.);
         const double radius=std::max({(a-mid).Length(),(b-mid).Length(),(c-mid).Length()});

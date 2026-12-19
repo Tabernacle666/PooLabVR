@@ -240,10 +240,15 @@ class SurfaceSupply {
                 if(!page.section.detail)native=true;
                 else if(contact_&&*page.section.detail==Group(*contact_))detail=true;
             }
+            const auto crust=ActiveEarthAtlas->EnvironmentAt(geo);
+            const auto ground=ActiveEarthAtlas->At(geo);
             std::snprintf(line,sizeof(line),
-                "planet_landing lat=%.6f lon=%.6f biome=%u floor=%d distance_m=%.3f native_route=%d contact_requested=%d detail_group_route=%d\r\n",
-                geo.lat,geo.lon,unsigned(ActiveEarthAtlas->At(geo).biome),int(bool(floor)),
-                floor?(*floor-previous_).Length():-1.,int(native),int(bool(contact_)),int(detail));
+                "planet_landing lat=%.6f lon=%.6f biome=%u floor=%d distance_m=%.3f native_route=%d contact_requested=%d detail_group_route=%d "
+                "facies=%u river=%d ocean_m=%.1f rock_m=%.2f glim=%u koppen=%u flora=%u fauna=%u\r\n",
+                geo.lat,geo.lon,unsigned(ground.biome),int(bool(floor)),
+                floor?(*floor-previous_).Length():-1.,int(native),int(bool(contact_)),int(detail),
+                unsigned(ground.facies),int(crust.riverAxis),crust.oceanDepthM.value_or(-1.f),crust.rockDepthM.value_or(-1.f),
+                unsigned(crust.lithology),unsigned(crust.koppen),unsigned(crust.flora),unsigned(crust.fauna));
             DiagnosticLine(line);
         }
         reportSoilFrames_=0;reportSoilMs_=reportSoilPeakMs_=0.;
@@ -318,7 +323,7 @@ class SurfaceSupply {
         const auto v=RelativeTo(p,batch.anchor);
         batch.radius=std::max(batch.radius,float((p-batch.anchor).Length()));
         batch.vertices.push_back(Vertex{{v.x,v.y,v.z},{float(n.x),float(n.y),float(n.z)},
-            {uv[0],uv[1]},{coast?*coast:OceanGeography::Coast(rel),biome}});
+            {uv[0],uv[1]},{coast?*coast:(EarthFreeRoam()?OceanGeography::EarthCoast(ActiveEarthAtlas->At(rel),rel):OceanGeography::Coast(rel)),biome}});
     }
     static void AppendGround(const PlanetSurface& surface,Batch& batch,WorldPoint x,WorldPoint y,WorldPoint z){
         const float biome=EarthFreeRoam()?EarthTerrainClass((x+y+z)*(1./3.)-surface.body.center):1.f;
@@ -458,7 +463,7 @@ class SurfaceSupply {
                 }
                 using Sample=EarthSoilCut::Sample;
                 EarthSoilCut(leaf).SmoothDetail(tiles,[&](const Sample& a,const Sample& b,const Sample& c,unsigned cell){
-                    const float biome=EarthDetailClass(EarthSample{leaf->biome},leaf->cover[cell]);
+                    const float biome=EarthDetailClass(EarthSample{leaf->biome,0.f,1.f,leaf->facies},leaf->cover[cell]);
                     AppendVertex(surface,batch,a.point,biome,a.normal);
                     AppendVertex(surface,batch,b.point,biome,b.normal);
                     AppendVertex(surface,batch,c.point,biome,c.normal);
@@ -553,9 +558,9 @@ class SurfaceSupply {
             if(cut){
                 // Categorical per face, including water: re-sampling the three
                 // edge vertices would put a second shoreline inside the face.
-                const auto geo=cut->atlas.At((x+y+z)*(1./3.)-surface.body.center);
+                const auto geo=cut->Material((x+y+z)*(1./3.));
                 const auto normal=ReliefNormal(surface,x,y,z);
-                for(auto p:{x,y,z})AppendVertex(surface,batch,p,EarthClass(geo),normal,geo.Water()?100.f:-100.f);
+                for(auto p:{x,y,z})AppendVertex(surface,batch,p,EarthClass(geo),normal,OceanGeography::EarthCoast(geo,p-surface.body.center));
             }else AppendGround(surface,batch,x,y,z);
             ++result.triangles;
         };

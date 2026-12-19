@@ -52,7 +52,10 @@ int main(int argc,char** argv){
             auto* region=admission.Active();
             assert(region&&admission.Floor(g));
             const auto cell=region->patch.Key(region->Local(g));
-            assert(region->patch.Read(cell).thicknessM>0.);
+            if(geo.facies==EarthFacies::Outcrop){
+                assert(region->patch.Read(cell).thicknessM==0.);
+                assert(!region->patch.IsAsphalt(cell)&&region->patch.WaterDepth(cell)==0.);
+            }else assert(region->patch.Read(cell).thicknessM>0.);
             assert(region->patch.FieldAt(cell)==EarthMatter::RecipeAt(rel,atlas));
         }
         seen.at(geo.biome)=true;

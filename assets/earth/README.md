@@ -1,3 +1,70 @@
+# TERRE — Croûte terrestre, première passe mondiale 3 à 7
+
+Cette section décrit les données actives sur `team/moteur`. Les sections historiques
+plus bas décrivent la construction de la base et des essais antérieurs.
+
+| Passe | Données et résolution | Limites |
+|---|---|---|
+| 3 | Côtes, îles secondaires et écorégions sur 21 600 × 10 800 cellules de 1 minute d'arc, environ 1,85 km nord-sud | Natural Earth au 1:10 000 000 reste généralisé. Des îlots manquent. Aucune identification automatique des fjords. |
+| 4 | Lacs vectoriels, axes de rivières permanentes. Masque 8 × 8 dans 478 268 cellules traversées sur terre hors glace, soit environ 232 m nord-sud par sous-cellule | Toute sous-cellule touchée devient eau. Largeur approximative, sans débit, canaux, cours intermittents ni simulation du bassin. Montréal conserve sa grille dédiée. |
+| 5 | ETOPO 2022 à 60 secondes d'arc sur 2 513 811 points de rive ou de fort relief, arrondi inférieur par 4 m. Relief régional existant dans les montagnes | Le reste interpole la grille de 3 minutes. L'altitude des lacs suit le modèle de relief et peut varier sur une étendue d'eau. |
+| 6 | Moyenne des profondeurs océaniques ETOPO négatives par bloc de 0,2°, au décamètre. Interpolation bilinéaire sans les valeurs absentes | Teinte de l'océan et des reflets. Le FourTrax garde son film de 14 cm sur fond rigide invisible. Les fonds ne sont pas navigables. |
+| 7 | Profondeur prédite SoilGrids à 5 km, quantification logarithmique, interpolation en mètres. Lithologie dominante GLiM à 0,5° | Le type régional et la profondeur restent distincts de la couche mobile. Seuls les indices de relief, de rive, de biome et de profondeur guident les nouveaux sols. |
+
+Le compilateur propage les classes écologiques voisines dans les lacunes terrestres
+pendant au plus 12 passes, avec bouclage en longitude. Les terres isolées sans
+voisin connu reçoivent le sol minéral de la classe 10 avant les corrections de
+glace. Les codes de classe ne sont jamais moyennés. Les détails de Montréal
+ont priorité sur le masque mondial.
+
+Les nouvelles recettes sont des hypothèses de jeu. L'indice de relief est
+l'écart maximal en mètres entre hauteurs d'un voisinage de 3 × 3 cellules.
+Un terrain côtier peu accidenté peut recevoir 12 cm de sable compact
+(78 % sable, 22 % terre sèche). Un talus peut recevoir 9 cm d'éboulis
+(85 % gravelle, 15 % sable). Sur un affleurement présumé, aucune masse meuble
+initiale ne peut être excavée. Les seuils sont dans `tools/build_earth_crust.py`.
+Aucun seuil d'altitude ne remplace la planète. MG2 coupe ses triangles aux
+frontières de matière et teste la diagonale projetée des sous-cellules fluviales.
+
+`EarthAtlas::EnvironmentAt` donne les codes de climat et de lithologie, les
+profondeurs disponibles et deux groupes d'habitat potentiels définis dans
+`EarthEnvironment.h`. Le journal `planet_landing` contient ces champs, avec
+-1 pour une profondeur inconnue et 0 pour une classe inconnue. Les habitats
+sont des compatibilités indicatives. Aucune espèce n'est confirmée ni créée.
+Les passes 8–10 et 14 restent hors de cette livraison.
+
+## Sources supplémentaires et reproduction
+
+Les attributions Natural Earth, RESOLVE et NOAA de la base ci-dessous valent
+aussi pour cette dérivation. Conserver les archives originales dans un même
+répertoire sous les noms suivants.
+
+| Nom local | Source |
+|---|---|
+| `land.zip`, `minor_islands.zip`, `lakes.zip`, `rivers_lake_centerlines.zip` | Natural Earth, domaine public, https://naturalearth.s3.amazonaws.com/10m_physical/ne_10m_land.zip et même modèle de nom pour les trois autres couches |
+| `eco.zip`, `relief.tif` | RESOLVE 2017 et NOAA ETOPO 2022, liens de la base ci-dessous |
+| `bed.tif` | ISRIC – World Soil Information, SoilGrids 2017, BDTICM en cm, Shangguan et al., https://doi.org/10.1002/2016MS000686 et https://files.isric.org/soilgrids/former/2017-03-10/aggregated/5km/BDTICM_M_5km_ll.tif |
+| `lith.zip` | Hartmann, Jens et Moosdorf, Nils (2012). Global Lithological Map Database v1.0 (gridded to 0.5° spatial resolution) [dataset]. PANGAEA, https://doi.org/10.1594/PANGAEA.788537 – https://creativecommons.org/licenses/by/3.0/ – grille convertie en octets, absence codée 0 |
+| `climate.zip` | Beck et al. (2018), Present and future Köppen-Geiger climate classification maps at 1-km resolution, https://doi.org/10.1038/sdata.2018.214 – https://ndownloader.figshare.com/files/12407516 – https://creativecommons.org/licenses/by/4.0/ – extraction de la classe 1980–2016 à 5 minutes d'arc |
+
+Exécuter depuis la racine avec Python, NumPy, SciPy, GDAL, GNU tar et xz.
+Vérifier les entrées avec `crust-inputs.sha256` et utiliser un répertoire de sortie vide. Remplacer uniquement les parties
+`crust.tar.xz.*` du dépôt par celles du nouveau paquet.
+
+```sh
+python3 tools/build_earth_crust.py inputs built
+tar -C built --mtime=@0 --owner=0 --group=0 -cf - crust.bin | xz -T3 -3 > built/crust.tar.xz
+split -b 768K -d -a 3 built/crust.tar.xz built/crust.tar.xz.
+cmake -DSOURCE_ROOT="$PWD/assets/earth" -DTARGET_ROOT="$PWD/staged" -P tools/stage_earth.cmake
+g++ -std=c++20 -O2 -Isrc/core -Isrc/app tools/test_earth_crust.cpp -o built/test_crust
+built/test_crust staged
+```
+
+Le fichier `crust.bin` occupe 742 416 564 octets décompressés. Au chargement,
+la grille mondiale fine remplace la grille de base en RAM. Le paquet n'est pas
+une texture GPU. La mesure de `test_earth_cut_load` concerne la sélection CPU
+d'une coupe complète, indépendante du temps de rendu par œil.
+
 # Terre 1: offline geographic baseline
 
 The binary atlas is a derived, local snapshot; no network access, GIS library,

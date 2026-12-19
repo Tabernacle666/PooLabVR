@@ -14,7 +14,9 @@ int main(int argc,char** argv){
     for(auto site:{Case{27.9881,86.925,0},Case{45.83,6.86,0},
                    Case{36.1,-112.1,0},Case{24.,15.,0},
                    Case{-85.,40.,0},Case{45.505,-73.587,0},
-                   Case{70.,-82.,1800000.},Case{0.,179.99,3152670.}}){
+                   Case{70.,-82.,1800000.},Case{45.,-80.,1000000.},
+                   Case{56.,55.,9000000.},Case{30.,90.,200000.},Case{60.,55.,6000000.},Case{33.,88.,250000.},
+                   Case{50.,80.,3152670.},Case{61.,6.,50000.},Case{-7.95,-14.35,10000.},Case{0.,179.99,3152670.}}){
         const auto p=s.RadialContact(s.body.center+EarthGeo::Direction(site.lat,site.lon)*Planet::Radius).value();
         const double h=site.altitude>0.?site.altitude:s.body.Altitude(p)+2.;
         const auto eye=s.body.Surface(p,h);
@@ -33,7 +35,7 @@ int main(int argc,char** argv){
             const auto ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-t).count();
             assert(count>=source&&source>0);
             assert((count+4095)/4096<=(EarthMaterialCut::PeakTriangles+4095)/4096);
-            std::cout<<site.lat<<","<<site.lon<<" focal/error="<<projection<<" source="<<source<<" triangles="<<count
+            std::cout<<site.lat<<","<<site.lon<<" h="<<h<<" focal/error="<<projection<<" source="<<source<<" triangles="<<count
                      <<" pages="<<(count+4095)/4096<<" selection_ms="<<ms<<std::endl;
         }
     }

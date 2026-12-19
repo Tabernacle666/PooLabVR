@@ -12,6 +12,9 @@ uint EarthPaint(float biome){
         case 20:return 0x02E3AD65u;
         case 21:return 0x018B6E50u; // exposed earth
         case 22:return 0x03C8D7E9u;
+        case 23:return 0x02CBAA78u; // packed strand
+        case 24:return 0x018A8379u; // scree
+        case 25:return 0x01696865u; // exposed rock
         case 26:return 0x05724F35u; // Montreal
         default:return 0x00659B56u;
     }
@@ -20,9 +23,12 @@ float3 EarthTint(uint paint){
     const float3 c=float3((paint>>16)&255u,(paint>>8)&255u,paint&255u)/255.f;
     return round(255.f*c*(c*(.305306011f*c+.682171111f)+.012522878f))/255.f;
 }
-float3 EarthWaterTint(float biome){
+float3 EarthWaterTint(float biome,float coast){
     const uint paint=EarthPaint(biome);
-    return (paint>>24)==Earth_Eau?EarthTint(paint):float3(.009f,.025f,.038f);
+    const float3 tint=(paint>>24)==Earth_Eau?EarthTint(paint):float3(.009f,.025f,.038f);
+    if(round(biome)!=1.f||coast<=100.f)return tint;
+    const float depth=coast-100.f;
+    return tint*lerp(float3(1.05f,2.20f,1.85f),float3(.68f,.76f,.92f),smoothstep(0.f,1500.f,depth));
 }
 bool EarthBarren(float biome){
     const uint kind=EarthPaint(biome)>>24;
@@ -59,6 +65,8 @@ float3 EarthBarrenColor(float biome,float2 uv,out float rough){
     }
     const uint paint=EarthPaint(biome);
     const uint kind=paint>>24;
+    if(round(biome)==23.f)rough=.60f;
+    if(round(biome)==25.f)rough=.79f;
     if(kind==Earth_BoueAmusante)rough=.67f;
     if(kind==Earth_BoueFatale)rough=.29f;
     const float pigment=.7f*EarthPigment(uv*.028f)+.3f*EarthPigment(uv*.17f);

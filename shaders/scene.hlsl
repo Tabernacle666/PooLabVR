@@ -1376,7 +1376,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         const float3 deep=float3(.009f,.025f,.038f);
         // The submerged collision floor has no visible material. Keep the
         // same tint and waves over every contact, including edited triangles.
-        const float3 waterBase=earthSoil?EarthWaterTint(i.uv1.y)*(1.f+.18f*transmit):
+        const float3 waterBase=earthSoil?EarthWaterTint(i.uv1.y,i.uv1.x)*(1.f+.18f*transmit):
             deep+base*transmit*.35f;
         base=lerp(base,waterBase,wet);
         n=normalize(lerp(n,waterNormal,wet));

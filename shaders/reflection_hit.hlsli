@@ -102,7 +102,7 @@ float3 ReflectedSurfaceRadiance(uint material,Vertex a,Vertex b,Vertex c,float2 
         if(wet>.55f){
             // Non-recursive water hit for vehicle/building mirrors.
             const float f=.02037f+.97963f*pow(1.f-saturate(abs(dot(n,v))),5.f);
-            const float3 tint=earthSoil?EarthWaterTint(uv1.y):float3(.009f,.025f,.038f);
+            const float3 tint=earthSoil?EarthWaterTint(uv1.y,uv1.x):float3(.009f,.025f,.038f);
             return lerp(tint,float3(.11f,.17f,.24f),f)*SkyAmbient();
         }
         s.extra.w=14u;s.emissive=0xffffffffu;s.opticalPolicy.x=0.f;

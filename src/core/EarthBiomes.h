@@ -3,7 +3,7 @@
 #include <cstdint>
 
 namespace OASIS {
-enum class EarthBed { Sable, Neige, Eau, Terre, BoueAmusante, BoueFatale, Herbe, Mousse };
+enum class EarthBed { Sable, Neige, Eau, Terre, BoueAmusante, BoueFatale, Herbe, Mousse, Strand, Scree, Outcrop };
 struct EarthStyle {
     unsigned id;
     uint32_t rgb;

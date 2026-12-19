@@ -18,7 +18,7 @@ struct EarthCartography {
     }
     explicit EarthCartography(const EarthAtlas& atlas){
         const auto& grid=atlas.world_;
-        width=grid.w;height=grid.h;
+        width=grid.w/3;height=grid.h/3; // replay at the retired 3-minute resolution
         size_t size=0;
         for(auto w=width,h=height;;w=std::max(1u,w/2),h=std::max(1u,h/2)){
             offsets.push_back(size);size+=size_t(w)*h*4;
@@ -32,7 +32,7 @@ struct EarthCartography {
             const bool polar=90.-(y+.5)*180./height>=EarthAtlas::PolarIceLatitude;
             for(uint32_t x=0;x<width;++x){
                 const size_t i=size_t(y)*width+x;
-                const auto b=grid.biomes[i];
+                const auto b=grid.At({90.-(y+.5)*180./height,(x+.5)*360./width-180.}).biome;
                 write(i,Color(polar&&b==0?15:b));
             }
         }

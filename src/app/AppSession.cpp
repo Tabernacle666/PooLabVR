@@ -2478,7 +2478,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 contributions=receptionContent->Bind(contributions);
             }
             if(ReceptionHasSurface()){
-                // Peak measured by test_earth_cut_load, Everest at focal/error
+                // Peak measured by test_earth_cut_load, 56 N, 55 E at focal/error
                 // 3072. Keep both the published and incoming cuts in flight.
                 // This allocation does not enter the MG2 refinement decision.
                 constexpr uint32_t cutPages=(EarthMaterialCut::PeakTriangles+4095u)/4096u;

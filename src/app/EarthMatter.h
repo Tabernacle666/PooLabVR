@@ -33,6 +33,9 @@ public:
     }
     static Material Recipe(EarthSample geo){
         switch(geo.Bed()){
+        case EarthBed::Strand:return Material::Strand;
+        case EarthBed::Scree:return Material::Scree;
+        case EarthBed::Outcrop:return Material::Outcrop;
         case EarthBed::Eau:return Material::Water;
         case EarthBed::Neige:return Material::PlanetSnow;
         case EarthBed::Sable:return Material::PlanetSand;
@@ -95,7 +98,7 @@ inline std::unique_ptr<EarthMatter> ActiveEarthMatter;
 // per vertex would alias every triangle spanning more than one repeat.
 inline std::array<float,2> EarthGroundUV(WorldPoint p,WorldPoint anchor,float biome){
     // EarthBarrenColor computes broad non-periodic pigment in world XZ.
-    if(biome==20.f||biome==22.f||biome==26.f||
+    if(biome==20.f||biome==22.f||(biome>=23.f&&biome<=26.f)||
        (biome>=1.f&&biome<=17.f&&(EarthBiomes[unsigned(biome)-1].bed==EarthBed::Sable||
                                    EarthBiomes[unsigned(biome)-1].bed==EarthBed::Neige)))
         return {float(p.x/2.1),float(p.z/2.1)};
@@ -108,6 +111,7 @@ inline std::array<float,2> EarthGroundUV(WorldPoint p,WorldPoint anchor,float bi
 // Each virgin cell retains the atlas ID. A different exposed layer may
 // override it after excavation or deposition. Water never reveals the bed.
 inline float EarthClass(EarthSample geo){
+    if(geo.facies!=EarthFacies::Native)return 22.f+float(geo.facies);
     return geo.biome==EarthSample::MontrealMud?26.f:float(geo.biome)+1.f;
 }
 inline float EarthTerrainClass(WorldPoint relative){return EarthClass(ActiveEarthAtlas->At(relative));}
@@ -116,9 +120,10 @@ inline float EarthDetailClass(EarthSample geo,unsigned cover){
     if(geo.Water())return native;
     switch(cover){
     case 1:case 2:return native; // rooted cover
-    case 5:return geo.Desert()?native:20.f;
+    case 3:return geo.facies!=EarthFacies::Native?25.f:native;
+    case 5:return geo.Desert()||geo.facies==EarthFacies::Strand?native:20.f;
     case 8:return geo.Ice()?native:22.f;
-    case 6:return 19.f;
+    case 6:return geo.facies==EarthFacies::Scree?native:19.f;
     case 7:return geo.Bed()==EarthBed::Terre?native:21.f;
     case 0:case 4:return Matter::IslandMud(EarthMatter::Recipe(geo))?native:21.f;
     default:return native;

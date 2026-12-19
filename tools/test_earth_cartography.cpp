@@ -70,7 +70,7 @@ int main(int argc,char** argv){
                      z,atlas.At(q-s.body.center).Water()?0.:1.,q-s.body.center};
     };
     const auto raster=[&](WorldPoint a,WorldPoint b,WorldPoint c,bool split){
-        const auto biome=atlas.At((a+b+c)*(1./3.)-s.body.center).biome;
+        const auto biome=cut.Material((a+b+c)*(1./3.)).biome;
         if(split)++refined;
 
         const auto A=project(a),B=project(b),C=project(c);

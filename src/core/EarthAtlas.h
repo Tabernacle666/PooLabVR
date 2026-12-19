@@ -1,6 +1,7 @@
 #pragma once
 #include "WorldCoordinates.h"
 #include "EarthBiomes.h"
+#include "EarthEnvironment.h"
 #include "MontrealDetail.h"
 #include <algorithm>
 #include <array>
@@ -45,12 +46,22 @@ struct EarthSample {
     static constexpr uint8_t MontrealMud=17; // runtime override, never stored in the source atlas
     uint8_t biome{}; float height{};
     float duneWeight{1.f};
-    EarthBed Bed()const{return EarthBiomes[biome].bed;}
+    EarthFacies facies{};
+    bool riverAxis{};
+    EarthBed Bed()const{
+        switch(facies){
+        case EarthFacies::Strand:return EarthBed::Strand;
+        case EarthFacies::Scree:return EarthBed::Scree;
+        case EarthFacies::Outcrop:return EarthBed::Outcrop;
+        default:return EarthBiomes[biome].bed;
+        }
+    }
     bool Water()const{return Bed()==EarthBed::Eau;}
     bool Desert()const{return Bed()==EarthBed::Sable;}
     bool Ice()const{return Bed()==EarthBed::Neige;}
     bool Tropical()const{return biome==1;}
     float TreeWeight()const{
+        if(facies!=EarthFacies::Native)return 0.f;
         switch(biome){case 1:case 2:case 3:case 4:case 5:case 6:return 1.f;
         case 7:return .28f;case 8:return .12f;case 9:return .18f;case 10:return .08f;
         case 11:return .04f;case 12:return .38f;case 14:return .65f;default:return 0.f;}
@@ -64,18 +75,30 @@ class EarthAtlas {
     struct Grid {
         uint32_t w{},h{};double west{},south{},east{},north{};
         std::vector<uint8_t> biomes;std::vector<int16_t> heights;
+        std::vector<uint32_t> riverIds;
+        std::vector<uint64_t> riverMasks;
+        uint64_t River(size_t cell)const{
+            const auto it=std::lower_bound(riverIds.begin(),riverIds.end(),uint32_t(cell));
+            return riverMasks[size_t(it-riverIds.begin())];
+        }
         bool Inside(EarthGeo::Coord c)const{return c.lon>=west&&c.lon<east&&c.lat>=south&&c.lat<=north;}
         size_t Index(double x,double y)const{
             auto i=int64_t(x),j=int64_t(y);
             if(west==-180.&&east==180.)i=(i%int64_t(w)+int64_t(w))%int64_t(w);else i=std::clamp<int64_t>(i,0,w-1);
             return size_t(std::clamp<int64_t>(j,0,h-1))*w+size_t(i);
         }
-        EarthSample At(EarthGeo::Coord c)const{
+        EarthSample At(EarthGeo::Coord c,bool resolveRiver=true)const{
             const double x=(c.lon-west)*w/(east-west)-.5,y=(north-c.lat)*h/(north-south)-.5;
-            const auto b=biomes[Index(std::floor(x+.5),std::floor(y+.5))];
+            const auto cell=Index(std::floor(x+.5),std::floor(y+.5));
+            const auto raw=biomes[cell];
+            const auto sub=[](double t){return int((t+.5-std::floor(t+.5))*8.)&7;};
+            const bool river=resolveRiver&&(raw&128)&&(River(cell)&(uint64_t(1)<<(8*sub(y)+sub(x))));
+            const uint8_t b=river?16:uint8_t(raw&31);
             const double a=std::floor(x),d=std::floor(y),u=x-a,v=y-d;
             const auto z=[&](double i,double j){return float(heights[Index(i,j)]);};
             EarthSample sample{b,b==0?0.f:std::lerp(std::lerp(z(a,d),z(a+1,d),float(u)),std::lerp(z(a,d+1),z(a+1,d+1),float(u)),float(v))};
+            sample.riverAxis=river;
+            if(!river)sample.facies=EarthFacies((raw>>5)&3);
             if(sample.Desert()){
                 // Fade ridges only at non-sand neighbours, including diagonal
                 // coasts. Index wraps the world grid across the date line.
@@ -83,7 +106,7 @@ class EarthAtlas {
                 const double dx=x-ix,dy=y-iy;
                 const double ex=.5-std::abs(dx),ey=.5-std::abs(dy);
                 const double ax=ix+(dx<0.?-1.:1.),ay=iy+(dy<0.?-1.:1.);
-                const auto sand=[&](double i,double j){return EarthBiomes[biomes[Index(i,j)]].bed==EarthBed::Sable;};
+                const auto sand=[&](double i,double j){return (biomes[Index(i,j)]&127)==13;};
                 double dist=.20;
                 if(ex<dist&&!sand(ax,iy))dist=ex;
                 if(ey<dist&&!sand(ix,ay))dist=ey;
@@ -107,7 +130,56 @@ class EarthAtlas {
         }
     };
     Grid world_;std::vector<Grid> detail_;
+    EarthEnvironmentGrid environment_;
     MontrealDetail montreal_;
+    void LoadCrust(const std::filesystem::path& path){
+        std::ifstream in(path,std::ios::binary);
+        char magic[8]{};in.read(magic,8);
+        Grid g;g.west=-180.;g.east=180.;g.north=90.;g.south=-90.;
+        uint32_t streams=0;
+        const auto read=[&](auto& v){in.read(reinterpret_cast<char*>(&v),sizeof(v));};
+        read(g.w);read(g.h);read(streams);
+        if(!in||std::string_view(magic,7)!="OASCR01"||g.w!=21600||g.h!=10800||
+            world_.w*3!=g.w||world_.h*3!=g.h||streams>g.w*g.h/8)
+            throw std::runtime_error("TERRE: missing or invalid crust.bin");
+        const auto load=[&](auto& v,size_t count){
+            v.resize(count);
+            const auto bytes=std::streamsize(count*sizeof(v[0]));
+            in.read(reinterpret_cast<char*>(v.data()),bytes);
+            if(!in)throw std::runtime_error("TERRE: truncated crust.bin");
+            // Use the source bytes, including sparse stream masks, for cache invalidation.
+            auto data=reinterpret_cast<const uint8_t*>(v.data());
+            for(std::streamsize k=0;k<bytes;++k){fingerprint_^=data[k];fingerprint_*=1099511628211ull;}
+        };
+        load(g.biomes,g.w*g.h);load(g.heights,g.w*g.h);load(g.riverMasks,streams);
+        load(environment_.ocean,1800*900);load(environment_.rock,7200*3600);
+        load(environment_.climate,4320*2160);load(environment_.lithology,720*360);
+        if(in.peek()!=std::char_traits<char>::eof())throw std::runtime_error("TERRE: unexpected crust data");
+        g.riverIds.reserve(streams);
+        // Integer weights at the new cell centres reconstruct the original
+        // 3-minute relief outside the high-gradient and riparian corrections.
+        for(uint32_t y=0;y<g.h;++y){
+            const unsigned j=(y+2)/3,v=(y+2)%3;
+            const auto row=[&](unsigned r){
+                return world_.heights.data()+std::clamp(int(r)-1,0,int(world_.h)-1)*world_.w;
+            };
+            const auto a=row(j),b=row(j+1);
+            for(uint32_t x=0;x<g.w;++x){
+                const auto k=y*g.w+x,code=unsigned(g.biomes[k]);
+                auto& z=g.heights[k];
+                if((code&31)>16||z<0||z>2300)throw std::runtime_error("TERRE: corrupt crust cell");
+                if(code&128)g.riverIds.push_back(k);
+                if(!code)continue;
+                if(z){z=int16_t((z-1)*4);continue;}
+                const unsigned i=(x+2)/3,u=(x+2)%3;
+                const auto l=i?i-1:world_.w-1,r=i==world_.w?0:i;
+                z=int16_t(((a[l]*(3-u)+a[r]*u)*(3-v)+(b[l]*(3-u)+b[r]*u)*v+4)/9);
+            }
+        }
+        if(g.riverIds.size()!=streams)throw std::runtime_error("TERRE: bad river index");
+        maxHeight_=std::max(maxHeight_,double(*std::max_element(g.heights.begin(),g.heights.end())));
+        world_=std::move(g);
+    }
     uint64_t fingerprint_=14695981039346656037ull;
     double maxHeight_{.25}; // includes the polar ice override
     void Fingerprint(const Grid& g){
@@ -125,6 +197,7 @@ public:
     static constexpr double PolarIceLatitude=82.;
     explicit EarthAtlas(const std::filesystem::path& dir):world_(Grid::Read(dir/"world.geo")),montreal_(dir){
         Fingerprint(world_);
+        LoadCrust(dir/"crust.bin");
         for(auto f:{"montreal.geo","grand_canyon.geo","alps.geo","himalaya.geo"}){
             detail_.push_back(Grid::Read(dir/f));Fingerprint(detail_.back());
         }
@@ -152,10 +225,19 @@ public:
         return std::hypot(*b-*a,*r-*l)/(2.*d*Planet::Radius*EarthGeo::Rad);
     }
 
-    EarthSample At(EarthGeo::Coord c)const{
-        auto s=world_.At(c);
+    EarthSample At(EarthGeo::Coord c,bool resolveRiver=true)const{
+        auto s=world_.At(c,resolveRiver);
         for(const auto& g:detail_)if(g.Inside(c)){
             auto d=g.At(c);
+            // The old mountain grids have the same spacing. Only their
+            // measured relief takes priority over the new world field.
+            if(&g!=&detail_.front()){
+                if(s.biome!=0&&d.biome!=0){
+                    const double edge=std::min({c.lon-g.west,g.east-c.lon,c.lat-g.south,g.north-c.lat});
+                    s.height=std::lerp(s.height,d.height,float(std::clamp(edge/.1,0.,1.)));
+                }
+                return s;
+            }
             // Blend relief at the geographic overlay boundary, not at a
             // residency/LOD boundary. Classification is always categorical.
             const auto edge=std::min({c.lon-g.west,g.east-c.lon,c.lat-g.south,g.north-c.lat});
@@ -178,6 +260,13 @@ public:
         }
         if(c.lat>=PolarIceLatitude&&s.biome==0)return {15,.25f}; // static polar sea-ice baseline, not a measured ice map
         return s;
+    }
+    EarthEnvironment EnvironmentAt(EarthGeo::Coord c)const{
+        const auto s=At(c);
+        return environment_.Query(c.lon+180.,90.-c.lat,s.biome,s.facies,s.riverAxis);
+    }
+    std::optional<float> OceanDepthAt(EarthGeo::Coord c)const{
+        return environment_.Depth(c.lon+180.,90.-c.lat);
     }
     EarthSample At(WorldPoint relative)const{return At(EarthGeo::Geographic(relative));}
     // Conservative mask test across all atlas grids. Never evict a small
@@ -202,7 +291,7 @@ public:
                 const auto y1=std::clamp<int64_t>(int64_t(std::floor((g.north-c.lat+dlat)*dy)),0,g.h-1);
                 for(auto y=y0;y<=y1;++y)for(auto x=x0;x<=x1;++x){
                     const auto b=g.biomes[size_t(y)*g.w+size_t(x)];
-                    const EarthSample sample{b};
+                    const EarthSample sample{uint8_t(b&31),0.f,1.f,EarthFacies((b>>5)&3)};
                     if(vegetationOnly?sample.Grass():!sample.Water())return true;
                 }
             }
