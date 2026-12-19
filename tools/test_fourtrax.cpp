@@ -28,8 +28,9 @@ int main(){
     assert(sum>0.&&difference>0.);
     std::cout<<"DSP output "<<sum<<", misfire difference "<<difference<<"\n";
     // Check all four patches before the rear tyres retrace the fronts.
-    for(auto kind:{FieldMaterial::PlanetSand,FieldMaterial::PlanetSnow}){
-        SoilPatch bed(.1,200,.30);
+    for(auto kind:{FieldMaterial::PlanetSand,FieldMaterial::PlanetSnow,FieldMaterial::PlanetMud,FieldMaterial::PlanetMarsh}){
+        const double depth=kind==FieldMaterial::PlanetSand?.30:kind==FieldMaterial::PlanetMud?.12:.60;
+        SoilPatch bed(.1,200,depth);
         bed.ConfigureProceduralField([=](int64_t,int64_t){return kind;});
         AtcSoilDrive quad(bed,ReceptionMud,0.,0.);quad.setup=s;
         AtcSoilMotion step{10,10,0,1,0,0,1/.3048,1/.2921};
@@ -45,7 +46,7 @@ int main(){
         assert(marks==15u);
         const SoilCellKey bottom{10,10};
         bed.Extract(bottom,1.);
-        assert(bed.Read(bottom).thicknessM==0.&&bed.SurfaceDelta(bottom)==-.30&&!bed.SlipperyBase(bottom));
+        assert(bed.Read(bottom).thicknessM==0.&&bed.SurfaceDelta(bottom)==-depth&&!bed.SlipperyBase(bottom));
     }
     SoilPatch patch(.1,2000,.25);AtcSoilDrive drive(patch,PowderSnow,0.,0.);
     drive.setup=s;
