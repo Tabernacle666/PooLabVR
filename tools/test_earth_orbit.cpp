@@ -49,7 +49,7 @@ int main(int argc,char** argv){
                 }
             };
             for(auto key:keys)planet.Generate(key,[&](auto a,auto b,auto c){test(a,b,c,true);});
-            planet.Extend(eye,reach,std::ceil(focal/errorPx/64.)*64.,{keys.begin(),keys.end()},
+            planet.Select(eye,reach,std::ceil(focal/errorPx/64.)*64.,{keys.begin(),keys.end()},
                 [&](auto a,auto b,auto c){test(a,b,c,false);});
             unsigned nearHits=0,allHits=0;
             const double rim=focal*Planet::Radius/std::sqrt(radius*radius-Planet::Radius*Planet::Radius);

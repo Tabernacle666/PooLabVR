@@ -41,8 +41,8 @@ int main(int argc,char** argv){
         };
         for(auto k:fine)surface.Generate(k,[&](WorldPoint a,WorldPoint b,WorldPoint c){sample(native,a,b,c);});
         const double reach=std::ceil(surface.HorizonChord(eye)/surface.Page)*surface.Page+surface.Page;
-        surface.Extend(eye,reach,1024.,fine,[&](WorldPoint a,WorldPoint b,WorldPoint c){sample(coarse,a,b,c);});
-        surface.Extend(eye,reach,1024.,{},[&](WorldPoint a,WorldPoint b,WorldPoint c){sample(broken,a,b,c);});
+        surface.Select(eye,reach,1024.,fine,[&](WorldPoint a,WorldPoint b,WorldPoint c){sample(coarse,a,b,c);});
+        surface.Select(eye,reach,1024.,{},[&](WorldPoint a,WorldPoint b,WorldPoint c){sample(broken,a,b,c);});
         unsigned duplicate=0;
         for(size_t i=0;i<dirs.size();++i){
             assert(native[i]==1);

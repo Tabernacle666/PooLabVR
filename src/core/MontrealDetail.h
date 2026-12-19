@@ -49,6 +49,20 @@ public:
     }
     double MaximumHeight()const{return maxHeight_;}
     uint64_t Fingerprint()const{return hash_;}
+    // Enumerate the measured land mask exactly, including narrow runs
+    // whose centre is outside the island.
+    template<class Visit> void LandRuns(Visit visit)const{
+        const double dx=(east_-west_)/w_,dz=(north_-south_)/h_;
+        for(size_t j=0;j<rows_.size();++j){
+            double left=west_;
+            for(auto r:rows_[j]){
+                const double right=west_+double(r.end)*dx;
+                if((r.zone&7u)>=1u&&(r.zone&7u)<=4u)
+                    visit(left,right,south_+double(j)*dz,south_+double(j+1)*dz);
+                left=right;
+            }
+        }
+    }
     uint8_t Zone(double x,double z)const{
         if(x<west_||x>=east_||z<south_||z>=north_)return 0;
         const auto i=uint16_t((x-west_)*w_/(east_-west_));

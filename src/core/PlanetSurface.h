@@ -1,6 +1,7 @@
 #pragma once
 #include "WorldCoordinates.h"
 #include "EarthAtlas.h"
+#include "Mg2Error.h"
 #include <array>
 #include <optional>
 #include <set>
@@ -78,6 +79,18 @@ struct PlanetSurface {
                 result.push_back(key);
         }
         return result;
+    }
+    std::set<GpuTileKey> MeasuredPages()const{
+        std::set<GpuTileKey> keys;
+        if(!EarthFreeRoam())return keys;
+        const auto offset=body.center-Origin();
+        const auto y=SectorIndex(offset.y+Planet::Radius,Page);
+        ActiveEarthAtlas->MeasuredLandRuns([&](double west,double east,double south,double north){
+            for(auto x=SectorIndex(offset.x+west,Page);x<=SectorIndex(offset.x+east,Page);++x)
+                for(auto z=SectorIndex(offset.z+south,Page);z<=SectorIndex(offset.z+north,Page);++z)
+                    keys.insert({x,z,0,y});
+        });
+        return keys;
     }
     using CoastField=float(*)(WorldPoint);
     std::optional<WorldPoint> RadialContact(WorldPoint p,CoastField coast=nullptr,float* shore=nullptr,WorldPoint* normal=nullptr)const{
@@ -181,70 +194,109 @@ struct PlanetSurface {
         const auto d=(viewer-body.center).Length();
         return d>Planet::Radius?Planet::Radius*std::sqrt(2.*(d-Planet::Radius)/d):0.;
     }
-    // Continue the same Cartesian edge intersections out to the visible
-    // limb. Bound the chord sagitta by projected size. Coarse cells touching
-    // a resident face inherit its entire 50 m edge contour.
-    template<class Emit> void Extend(WorldPoint viewer,double reach,double projection,
-                                    const std::set<GpuTileKey>& fine,Emit emit)const{
-        if(reach<=fineReach)return;
-        const auto p=body.Surface(viewer),origin=Origin();
-        const auto altitude=std::max(0.,(viewer-body.center).Length()-Planet::Radius);
-        const auto knots=[&](double center,double start,int axis){
-            std::vector<int64_t> result;
-            const auto middle=SectorIndex(center-start,Page);
-            result.push_back(middle);
-            for(int sign:{-1,1}){
-                auto j=middle;
-                while(std::abs(start+double(j)*Page-center)<=reach+Page){
-                    const double distance=std::max(altitude,std::abs(start+double(j)*Page-center));
-                    const double step=std::sqrt((8./3.)*Planet::Radius*distance/std::max(1.,projection));
-                    j+=sign*std::max<int64_t>(1,int64_t(std::floor(step/Page)));
-                    result.push_back(j);
+    // One hierarchy in planet coordinates, including the editable 50 m
+    // leaves. 'resident' names subtrees already provided by the scene
+    // catalogue or by the material editor. Never sample them a second time.
+    template<class Emit> void Select(WorldPoint viewer,double reach,double projection,
+                                    const std::set<GpuTileKey>& resident,Emit emit)const{
+        if(!(reach>0.)||!(projection>0.))return;
+        using Node=std::array<int64_t,4>; // lower corner and side, in native steps
+        const auto origin=Origin(),ground=body.Surface(viewer);
+        const auto lower=[&](Node n){
+            return origin+WorldPoint{double(n[0])*Step,double(n[1])*Step,double(n[2])*Step};
+        };
+        const auto base=GpuTileKey::At(body.center-origin,Page);
+        int64_t half=Cells;
+        while(double(half)*Step<Planet::Radius+Page)half*=2;
+        const Node root{base.x*Cells-half,base.y*Cells-half,base.z*Cells-half,2*half};
+        std::set<Node> split,owners;
+        for(auto k:resident){
+            const Node page{k.x*Cells,k.y*Cells,k.z*Cells,Cells};
+            owners.insert(page);
+            for(auto n=root;n[3]>Cells;){
+                split.insert(n);
+                n[3]/=2;
+                for(int a=0;a<3;++a)if(page[a]>=n[a]+n[3])n[a]+=n[3];
+            }
+        }
+        std::vector<Node> selected;
+        const auto visit=[&](auto&& self,Node n)->void{
+            const double side=double(n[3])*Step;
+            const auto lo=lower(n);
+            if(Distance2(Nearest(ground,lo,side)-ground)>reach*reach||!Intersects(lo,side))return;
+            if(n[3]==Cells&&owners.contains(n))return;
+            const auto depth=(Nearest(viewer,lo,side)-viewer).Length();
+            // Sphere sagitta at the cell diagonal. Also measure actual atlas
+            // relief against linear interpolation along the three axes.
+            const double sag=3.*side*side/(8.*Planet::Radius);
+            bool refine=n[3]>Cells&&split.contains(n);
+            if(n[3]>1&&!refine){
+                refine=Mg2Refine(sag,depth,projection,1.);
+                if(!refine&&EarthFreeRoam()){
+                    const auto mid=lo+WorldPoint{side,side,side}*.5;
+                    const auto height=[&](WorldPoint p){
+                        return body.Altitude(Warp(body.Surface(p)));
+                    };
+                    const double h=height(mid);
+                    for(auto v:{WorldPoint{side*.5,0,0},WorldPoint{0,side*.5,0},WorldPoint{0,0,side*.5}}){
+                        const double residual=std::abs(h-.5*(height(mid-v)+height(mid+v)));
+                        if(Mg2Refine(sag+residual,depth,projection,1.)){refine=true;break;}
+                    }
                 }
             }
-            const auto include=[&](int64_t j){
-                if(std::abs(start+double(j)*Page-center)<=reach+Page)result.push_back(j);
-            };
-            for(auto key:fine){
-                const auto j=axis==0?key.x:axis==1?key.y:key.z;
-                include(j);include(j+1);
-            }
-            std::sort(result.begin(),result.end());
-            result.erase(std::unique(result.begin(),result.end()),result.end());
-            return result;
+            if(!refine){selected.push_back(n);return;}
+            split.insert(n);
+            const auto step=n[3]==5?1:n[3]/2;
+            for(int64_t z=0;z<n[3];z+=step)for(int64_t x=0;x<n[3];x+=step)
+                for(int64_t y=0;y<n[3];y+=step)self(self,{n[0]+x,n[1]+y,n[2]+z,step});
         };
-        const auto xs=knots(p.x,origin.x,0),ys=knots(p.y,origin.y,1),zs=knots(p.z,origin.z,2);
-        const auto fixed=[&](GpuTileKey k){return fine.contains(k);};
-        const double r2=Planet::Radius*Planet::Radius;
-        for(size_t ix=1;ix<xs.size();++ix)for(size_t iz=1;iz<zs.size();++iz){
-            const auto x=xs[ix-1],z=zs[iz-1];
-            const auto dx=xs[ix]-x,dz=zs[iz]-z;
-            const double a=origin.x+double(x)*Page,b=origin.z+double(z)*Page;
-            const double w=double(dx)*Page,d=double(dz)*Page;
-            const auto sq=[](double v){return v*v;};
-            const double radial=sq(p.x-std::clamp(p.x,a,a+w))+sq(p.z-std::clamp(p.z,b,b+d));
-            if(radial>reach*reach)continue;
-            const auto range=[](double start,double size){
-                return std::pair{std::abs(std::clamp(0.,start,start+size)),std::max(std::abs(start),std::abs(start+size))};
-            };
-            const auto [xmin,xmax]=range(a-body.center.x,w);
-            const auto [zmin,zmax]=range(b-body.center.z,d);
-            const double minXZ=sq(xmin)+sq(zmin),maxXZ=sq(xmax)+sq(zmax);
-            if(minXZ>r2)continue;
-            for(size_t iy=1;iy<ys.size();++iy){
-                const auto y=ys[iy-1],dy=ys[iy]-y;
-                const GpuTileKey key{x,z,0,y};
-                const auto lo=Lower(key);
-                const double h=double(dy)*Page;
-                if(radial+sq(p.y-std::clamp(p.y,lo.y,lo.y+h))>reach*reach)continue;
-                const auto [ymin,ymax]=range(lo.y-body.center.y,h);
-                if(minXZ+sq(ymin)>r2||maxXZ+sq(ymax)<r2||fixed(key))continue;
-                const std::array<bool,6> refine{
-                    fixed({x-1,z,0,y}),fixed({x+dx,z,0,y}),
-                    fixed({x,z,0,y-1}),fixed({x,z,0,y+dy}),
-                    fixed({x,z-1,0,y}),fixed({x,z+dz,0,y})};
-                Contour(lo,{w,h,d},refine,emit);
+        visit(visit,root);
+        const auto nativePage=[&](Node n){
+            if(n[3]>Cells)return false;
+            for(int i=0;i<3;++i)n[i]=SectorIndex(double(n[i]),double(Cells))*Cells;
+            n[3]=Cells;
+            return owners.contains(n);
+        };
+        // Consult the selected neighbour on each face. A shared edge is
+        // evaluated at the exact same analytic roots on both sides.
+        for(auto n:selected){
+            const auto lo=lower(n);
+            bool seam=false;
+            if(n[3]>1)for(int axis=0;axis<3&&!seam;++axis)for(int sign:{-1,1}){
+                auto adj=n;adj[axis]+=sign*n[3];
+                if(split.contains(adj)||nativePage(adj)){seam=true;break;}
             }
+            // Interior cells at every scale use the same analytic edges and
+            // triangulation as contacts. Only a split face needs stitching.
+            if(!seam){Polygon(lo,emit,double(n[3])*Step);continue;}
+            const auto face=[&](auto&& self,Node adjacent,int axis,int sign,auto& edge)->void{
+                const int a=(axis+1)%3,b=(axis+2)%3;
+                const auto span=adjacent[3];
+                if(span>1&&split.contains(adjacent)){
+                    const int64_t child=span==5?1:span/2;
+                    for(int64_t i=0;i<span;i+=child)for(int64_t j=0;j<span;j+=child){
+                        Node next=adjacent;next[3]=child;
+                        if(sign<0)next[axis]+=span-child;
+                        next[a]+=i;next[b]+=j;
+                        if(Intersects(lower(next),double(child)*Step))self(self,next,axis,sign,edge);
+                    }
+                    return;
+                }
+                const int64_t stride=nativePage(adjacent)?1:span;
+                if(sign<0)adjacent[axis]+=span;
+                for(int64_t i=0;i<=span;i+=stride){
+                    Node u=adjacent,v=adjacent;u[a]+=i;v[b]+=i;
+                    edge(lower(u),b,double(span)*Step);
+                    edge(lower(v),a,double(span)*Step);
+                }
+            };
+            const auto contour=[&](auto& edge){
+                for(int axis=0;axis<3;++axis)for(int sign:{-1,1}){
+                    auto adj=n;adj[axis]+=sign*n[3];
+                    face(face,adj,axis,sign,edge);
+                }
+            };
+            Stitch(emit,contour);
         }
     }
 private:
@@ -253,8 +305,7 @@ private:
         static const auto mount=EarthGeo::Direction(45.505,-73.587)*Planet::Radius;
         return Distance2(mid-body.center-mount)<2100.*2100.;
     }
-    template<class Emit> void Contour(WorldPoint lo,std::array<double,3> size,
-                                    const std::array<bool,6>& fine,Emit& emit)const{
+    template<class Emit,class Contour> void Stitch(Emit& emit,Contour contour)const{
         constexpr std::array<WorldPoint,3> axes{{{1,0,0},{0,1,0},{0,0,1}}};
         const auto dot=[](WorldPoint a,WorldPoint b){return a.x*b.x+a.y*b.y+a.z*b.z;};
         const auto cross=[](WorldPoint a,WorldPoint b){
@@ -273,15 +324,7 @@ private:
                     points.push_back(point);
             }
         };
-        for(int axis=0;axis<3;++axis)for(int side=0;side<2;++side){
-            const auto start=lo+axes[axis]*(side*size[axis]);
-            const int a=(axis+1)%3,b=(axis+2)%3;
-            const int count=fine[2*axis+side]?Cells:1;
-            for(int i=0;i<=count;++i){
-                edge(start+axes[b]*(size[b]*i/count),a,size[a]);
-                edge(start+axes[a]*(size[a]*i/count),b,size[b]);
-            }
-        }
+        contour(edge);
         if(points.size()<3)return;
         WorldPoint center{};
         for(auto q:points)center=center+q;
@@ -301,7 +344,7 @@ private:
         }
     }
 
-    template<class Emit> void Polygon(WorldPoint lo,Emit& emit)const{
+    template<class Emit> void Polygon(WorldPoint lo,Emit& emit,double side=Step)const{
         constexpr std::array<WorldPoint,3> axes{{{1,0,0},{0,1,0},{0,0,1}}};
         const auto dot=[](WorldPoint a,WorldPoint b){return a.x*b.x+a.y*b.y+a.z*b.z;};
         const auto cross=[](WorldPoint a,WorldPoint b){
@@ -310,14 +353,14 @@ private:
         std::array<WorldPoint,12> points{};
         unsigned n=0;
         for(int axis=0;axis<3;++axis)for(int i=0;i<4;++i){
-            const auto begin=lo+axes[(axis+1)%3]*((i&1)*Step)+axes[(axis+2)%3]*((i>>1)*Step);
+            const auto begin=lo+axes[(axis+1)%3]*((i&1)*side)+axes[(axis+2)%3]*((i>>1)*side);
             const auto direction=axes[axis],p=begin-body.center;
-            const auto q=p+direction*Step;
+            const auto q=p+direction*side;
             const double r2=Planet::Radius*Planet::Radius;
             if((Distance2(p)<r2)==(Distance2(q)<r2))continue;
             const double a=dot(p,direction);
-            const double b=std::copysign(std::sqrt(std::max(0.,r2-Distance2(p-direction*a))),a+Step*.5);
-            const auto point=begin+direction*std::clamp(b-a,0.,Step);
+            const double b=std::copysign(std::sqrt(std::max(0.,r2-Distance2(p-direction*a))),a+side*.5);
+            const auto point=begin+direction*std::clamp(b-a,0.,side);
             if(std::none_of(points.begin(),points.begin()+n,[&](WorldPoint v){return Distance2(v-point)<1e-18;}))
                 points[n++]=point;
         }
@@ -332,7 +375,7 @@ private:
         // Sample the existing ~20 m DTM at half spacing on Mount Royal.
         // Every user of Polygon (mesh, tyre support and ray) gets the same
         // splits. A shared edge decides solely from its own midpoint.
-        const bool local=EarthFreeRoam()&&lo.y>body.center.y&&
+        const bool local=side==Step&&EarthFreeRoam()&&lo.y>body.center.y&&
             std::abs(lo.x-body.center.x-4900.)<2300.&&std::abs(lo.z-body.center.z+550.)<2300.;
         for(unsigned j=2;j<n;++j){
             if(!local){emit(points[0],points[j-1],points[j]);continue;}

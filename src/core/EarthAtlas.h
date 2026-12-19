@@ -110,6 +110,7 @@ public:
     }
     double MaximumHeight()const{return std::max(maxHeight_,montreal_.MaximumHeight());}
     uint64_t Fingerprint()const{return fingerprint_;}
+    template<class Visit> void MeasuredLandRuns(Visit visit)const{montreal_.LandRuns(visit);}
     uint8_t MontrealZone(WorldPoint relative)const{
         if(relative.y<=0.||std::abs(relative.x)>31000.||std::abs(relative.z)>27000.)return 0;
         const auto d=relative*(Planet::Radius/relative.Length());

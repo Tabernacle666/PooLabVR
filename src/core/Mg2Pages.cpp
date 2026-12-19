@@ -97,6 +97,25 @@ void Mg2Pages::Bake(const SceneData& asset,std::span<const Mg2ForestPart> parts)
         // Both UV channels can feed material/optical shaders. Preserve their
         // discontinuities; material boundaries are already isolated by parts.
         input.attribute_protect_mask=0x78u;
+        // An adjacent terrain section can be independently replaced by live
+        // material. Lock its perimeter even when normals or biomes split a
+        // position into multiple vertices in the source triangle stream.
+        std::vector<unsigned char> locks;
+        if(object.material<asset.materialNames.size()&&asset.materialNames[object.material]=="Island soil"){
+            std::vector<unsigned int> remap(range.vertexCount);
+            meshopt_generatePositionRemap(remap.data(),input.vertex_positions,input.vertex_count,input.vertex_positions_stride);
+            std::map<std::pair<unsigned,unsigned>,unsigned> edges;
+            for(size_t i=0;i<localIndices.size();i+=3)for(size_t j=0;j<3;++j){
+                const auto a=remap[localIndices[i+j]],b=remap[localIndices[i+(j+1)%3]];
+                if(a!=b)++edges[std::minmax(a,b)];
+            }
+            locks.resize(range.vertexCount);
+            for(const auto& [edge,count]:edges)if(count==1)
+                locks[edge.first]=locks[edge.second]=meshopt_SimplifyVertex_Lock;
+            for(size_t i=0;i<locks.size();++i)locks[i]=locks[remap[i]];
+            input.vertex_lock=locks.data();
+            config.simplify_fallback_sloppy=false;
+        }
         clodBuild(config,input,[&](const clodGroup& group,const clodCluster* clusters,size_t count){
             ++report.groups;
             report.clusters+=count;

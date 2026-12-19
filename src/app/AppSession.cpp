@@ -2475,7 +2475,14 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 receptionContent->Advance(world,{spawn.x,spawn.y,spawn.z});
                 contributions=receptionContent->Bind(contributions);
             }
-            if(ReceptionHasSurface())ReserveRuntimeMeshPages(scene,building->MudExperiment()?NativeMudTerrain::GeometryPages:0u,EarthFreeRoam()?64u:0u);
+            if(ReceptionHasSurface()){
+                // Peak measured by test_earth_cut_load, Everest at focal/error
+                // 3072. Keep both the published and incoming cuts in flight.
+                // This allocation does not enter the MG2 refinement decision.
+                constexpr uint32_t cutPages=(1219088u+4095u)/4096u;
+                ReserveRuntimeMeshPages(scene,building->MudExperiment()?NativeMudTerrain::GeometryPages:0u,
+                    EarthFreeRoam()?2u*cutPages:0u);
+            }
             scene.residentLampCuts=!EarthFreeRoam()&&ReceptionHasLamps();
         }else{
         streetLamp.emplace(scene,world,*building,
