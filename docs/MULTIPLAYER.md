@@ -11,7 +11,7 @@ image synchronisée au rafraîchissement de l'écran (VSync, intervalle 1).
 B pour quitter. Le clavier accepte aussi les flèches, Entrée et Échap.
 Le choix précède le chargement de la planète.
 
-- En Solo, la manette qui confirme pilote J1. Les trois véhicules sont disponibles.
+- En Solo, la manette qui confirme pilote J1. Les quatre véhicules sont disponibles.
 - En Split, les deux premiers ports XInput pilotent J1 et J2. Au départ,
   J1 conduit le FourTrax et J2 le Big Red. F échange les vues.
   Une déconnexion freine le véhicule
@@ -74,6 +74,38 @@ au ralenti. Le moteur du Bercomac tourne aussi à vide une fois détachée.
 La pelle peut alimenter la tarière en lançant de la matière dans sa face
 ouverte, avec ou sans conducteur, même une fois le Bercomac détaché. Le
 débit dépend du moteur et du mélange. La chute conserve son orientation.
+
+### Pépine municipale 1992
+
+En Solo comme en Split, quitter le VTT avec B et rejoindre l’aire technique
+à gauche du départ. Depuis le bassin de la SPX, la pépine se trouve 6 m à
+l’est et 26 m au sud, entre le gros tas de gravelle et la fosse. Appuyer sur
+B à moins de 1,80 m du poste de conduite. B permet aussi de descendre par
+la porte gauche. Un seul joueur occupe la cabine. L’autre peut reprendre
+la machine après sa sortie. Passer de Solo à Split conserve la pépine, ses
+outils, ses godets et le terrain.
+
+| Commande | Face au chargeur | Face à la rétro |
+|---|---|---|
+| Y à l’arrêt | Pivoter le siège et déployer les pattes | Replier le bras et les pattes puis revenir au volant |
+| RT, LT, A | Avancer, freiner ou reculer, immobiliser | Traction verrouillée |
+| Stick gauche | Diriger et régler la hauteur de la niveleuse si installée | Balayer et manœuvrer le balancier |
+| Stick droit | Lever le chargeur en tirant, caver à gauche, vider à droite ou orienter la lame | Lever la flèche en tirant, refermer le godet à gauche ou le vider à droite |
+| R3 | Alterner entre outil et regard au stick droit | Idem |
+| RB | Alterner entre cabine et vue extérieure | Idem |
+
+Le travail arrière exige deux appuis. Pour échanger les outils, revenir au
+volant au stationnement de départ, aligné vers le tas, godets vides et
+chargeur bas. Tenir le stick gauche vers le haut et presser LB pour passer
+du godet avant à la lame orientable. Vers le bas, LB remplace la rétro et
+ses deux pattes par une niveleuse à dents. La niveleuse se pilote du volant.
+
+- Croix gauche, haut ou droite pour basculer les blocages avant, central ou arrière.
+- X pour l’essuie-glace, X avec stick gauche à gauche ou à droite pour la porte correspondante, X avec stick vers le bas pour la vitre arrière.
+
+Le moteur utilise le profil diesel turbo de 3,9 L et le mixage spatial des
+deux joueurs. La machine travaille dans la zone technique de Montréal.
+[Modèle Blender et référence de la branche VR](https://github.com/Tabernacle666/PooLabVR/blob/team/capacites/docs/Municipale-1992.md).
 
 ### Sea-Doo SPX 1994
 

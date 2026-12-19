@@ -67,6 +67,8 @@ struct Tracks {
 };
 enum class Cover { Grass, Turf, Mud, Sand, Trail, Asphalt };
 inline bool Pad(XY p){
+    // Municipal work lane, including the removable subgrade under the pit.
+    if(p.x> -2.&&p.x<16.&&p.z> -36.&&p.z< -10.)return true;
     // Keep the stocks and the recessed basin on their original firm base.
     return (std::abs(p.x)<42.&&std::abs(p.z)<42.)&&
         (std::abs(p.x)>30.||std::abs(p.z)>30.||(std::abs(p.x)<6.&&std::abs(p.z)<6.));

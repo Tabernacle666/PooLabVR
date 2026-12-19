@@ -38,7 +38,16 @@ inline constexpr Stock Stocks[]{
 inline void Install(SoilPatch& patch){
     patch.EnableHandlingYard();
     const double step=patch.CellSize();
-    for(const auto& pile:Stocks){
+    // Leave the twelve labelled ATV specimens unchanged.
+    for(int y=310;y<358;++y)for(int x=675;x<725;++x){
+        SoilColumn earth=patch.Read({x,y});
+        const double rim=std::min(2.5-std::abs((x+.5)*step-70.),2.4-std::abs((y+.5)*step-33.4));
+        earth.thicknessM-=std::min(1.65,rim*.93);
+        patch.PlaceStock({x,y},earth);
+    }
+    const Stock quarry{6.,-16.,5.3,3.65,"CHANTIER",Bed::Gravel};
+    for(size_t index=0;index<=std::size(Stocks);++index){
+        const auto& pile=index==std::size(Stocks)?quarry:Stocks[index];
         const auto a=patch.Key({Mid+pile.x-pile.radius,Mid+pile.z-pile.radius});
         const auto b=patch.Key({Mid+pile.x+pile.radius,Mid+pile.z+pile.radius});
         for(auto y=a.y;y<=b.y;++y)for(auto x=a.x;x<=b.x;++x){

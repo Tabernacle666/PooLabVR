@@ -7,12 +7,15 @@
 #include <initializer_list>
 
 namespace OASIS::Coop {
-inline constexpr unsigned SpxSlot=2,VehicleCount=3;
+inline constexpr unsigned SpxSlot=2,MunicipalSlot=3,VehicleCount=4;
 enum class Tool : unsigned { Hands, Shovel, MatterGun, Count };
 struct Command {
     float x{},y{},lookX{},lookY{},gas{},brake{},aimX{},aimY{};
     bool hitch{},allBrake{},checkGround{},camera{},use{},next{},lift{},lamp{},reset{},capture{},menu{};
     int materialStep{},rateStep{};
+    bool toggleLook{};
+    unsigned differential{}; // 1 front, 2 centre, 3 rear
+
     static constexpr float Height(){return .22f;}
     float Fore()const{return y*.19f;}
 };
@@ -35,7 +38,17 @@ struct Player {
         // is now being driven in Solo. A pedestrian stays on foot.
         if(vehicle&&vehicle==first.vehicle)vehicle=*vehicle==0u?1u:0u;
     }
-    bool thirdPerson{};
+    bool thirdPerson{},municipalLook{};
+    // Route the right stick to exactly one consumer, per player.
+    Command ViewCommand(Command& vehicleInput){
+        if(vehicle!=MunicipalSlot){municipalLook=false;return vehicleInput;}
+        if(vehicleInput.toggleLook)municipalLook=!municipalLook;
+        if(vehicleInput.lift||vehicleInput.camera){yaw=pitch=0;municipalLook=false;}
+        auto view=vehicleInput;
+        if(municipalLook)vehicleInput.lookX=vehicleInput.lookY=0;
+        else view.lookX=view.lookY=0;
+        return view;
+    }
     float DrivingPitch()const{
         return std::clamp(pitch+(thirdPerson?.30f:.18f),thirdPerson?-.12f:-1.3f,1.48f);
     }

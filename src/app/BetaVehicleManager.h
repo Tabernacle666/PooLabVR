@@ -4,6 +4,7 @@
 #include "VehicleFourTraxSession.h"
 #include "VehicleBikeSession.h"
 #include "SpxSession.h"
+#include "MunicipalSession.h"
 #include "VehicleEngineAudio.h"
 #include <limits>
 #include <memory>
@@ -49,6 +50,7 @@ class BetaVehicleManager {
         virtual VehicleLab::RoadPose Parking()const=0;
         virtual bool RestoreParking(const VehicleLab::RoadPose&)=0;
         virtual WorldPoint SeatPosition()const=0;
+        virtual std::optional<WorldPoint> Exit()const=0;
         virtual std::array<VehicleLab::GrassWheel,4> GrassWheels()const=0;
         virtual bool Mounted()const=0;
         virtual void LeaveSeat()=0;
@@ -157,6 +159,10 @@ class BetaVehicleManager {
         bool RestoreParking(const VehicleLab::RoadPose& p)override{
             if constexpr(requires{session_.RestoreParking(p);})return session_.RestoreParking(p);
             return false;
+        }
+        std::optional<WorldPoint> Exit()const override{
+            if constexpr(requires{session_.Exit();})return session_.Exit();
+            return std::nullopt;
         }
         WorldPoint SeatPosition()const override{
             if constexpr(requires{session_.WorldSeat();})return session_.WorldSeat();
@@ -354,6 +360,7 @@ public:
             slots_.push_back(std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,left,L"OASIS_FOURTRAX_GLB",0u,VehicleLab::FactoryFourTrax,night));
             slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",1u,bigRedTuning_,night));
             slots_.push_back(std::make_unique<Model<VehicleLab::SpxSession>>(scene,building,XMFLOAT3{},L"OASIS_COOP_SPX",Coop::SpxSlot,bigRedTuning_));
+            slots_.push_back(std::make_unique<Model<VehicleLab::MunicipalSession>>(scene,building,XMFLOAT3{},L"OASIS_COOP_MUNICIPAL",Coop::MunicipalSlot,bigRedTuning_));
         }else if(GetEnvironmentVariableW(L"OASIS_FOURTRAX_GLB",nullptr,0)){
             fourTrax_=true;
             bigRedTuning_=VehicleLab::FactoryFourTrax;
@@ -364,6 +371,7 @@ public:
         for(const auto& slot:slots_)slot->Publish(poses_);
         scene.liveNodePoses=&poses_;scene.liveMorphWeights=&weights_;
     }
+    std::optional<WorldPoint> LocalExit(unsigned i)const{return slots_.at(i)->Exit();}
     WorldPoint LocalSeat(unsigned i)const{return slots_.at(i)->SeatPosition();}
     void TickLocal(unsigned i,FrameInput& f,const Coop::Command& c,bool riding){
         auto& slot=*slots_.at(i);

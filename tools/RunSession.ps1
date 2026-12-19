@@ -166,7 +166,7 @@ try {
                     $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
                     $env:OASIS_BIGRED_GLB = $bigred.Model
                     $models = @{GUITAR = Join-Path $repo 'assets\buildings\oasis\urban-guitar.gltf'}
-                    foreach ($prop in @('spx','lamp','shelter','hydrant','shed','shovel','rockstar','library','bench','bin')) {
+                    foreach ($prop in @('spx','municipal','lamp','shelter','hydrant','shed','shovel','rockstar','library','bench','bin')) {
                         $staged = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle $prop
                         $models[$prop.ToUpperInvariant()] = $staged.Model
                     }

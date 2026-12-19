@@ -86,6 +86,8 @@ struct VehicleEngineAudio::Stream {
     std::atomic<StereoGain> motorMix{},blowerMix{};
     std::atomic<AudioTarget> blower{},rotor{};
     std::atomic<bool> blowerMiss{};
+    std::atomic<float> hydraulic{};
+    std::atomic<unsigned> endStop{};
     std::atomic<int> gear{-1};
     std::atomic<float> swivel{},deflector{},hoist{};
     std::atomic<unsigned> stones{};
@@ -148,6 +150,8 @@ struct VehicleEngineAudio::Stream {
             const auto commands = target.load(std::memory_order_acquire);
             EngineTelemetry motor{commands.rpm, commands.throttle / 65535.f, commands.load / 65535.f,gain.load(std::memory_order_relaxed),misfire.load(std::memory_order_relaxed),0.f,0.f,gear.load(std::memory_order_relaxed)};
             motor.jetWet=jetWet.load(std::memory_order_relaxed);
+            motor.toolLoad=hydraulic.load(std::memory_order_relaxed);
+            motor.stoneSerial=endStop.load(std::memory_order_relaxed);
             dsp.Render(samples,motor);
             bool mixing=false;
             if(auxiliary){
@@ -198,6 +202,8 @@ VehicleEngineAudio::~VehicleEngineAudio() = default;
 void VehicleEngineAudio::Update(EngineTelemetry telemetry,StereoGain spatial) noexcept {
     stream_->motorMix.store(spatial,std::memory_order_relaxed);
     stream_->jetWet.store(telemetry.jetWet,std::memory_order_relaxed);
+    stream_->hydraulic.store(telemetry.toolLoad,std::memory_order_relaxed);
+    stream_->endStop.store(telemetry.stoneSerial,std::memory_order_relaxed);
     stream_->gear.store(telemetry.gear,std::memory_order_relaxed);
     stream_->misfire.store(telemetry.misfire,std::memory_order_relaxed);
     stream_->gain.store(std::clamp(telemetry.gain,0.f,5.f),std::memory_order_relaxed);

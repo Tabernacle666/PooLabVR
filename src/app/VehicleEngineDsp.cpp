@@ -89,6 +89,16 @@ constexpr EngineSoundProfile Ford300{
     1.72f, .054f, 615.f, .080f, 1.5f, .8f, 63.f, 4200.f
 };
 
+// 3.9 L four-stroke diesel. Short combustion, unequal runners, upright stack.
+constexpr EngineSoundProfile Turbo3900{
+    {4,{1,3,4,2},{.12f,-.22f,.05f,.18f},{.18f,.02f,.03f,.19f},
+     3.9f,.102f,22.f,129.f,352.f,119.f,.25f,318.f},
+    {.34f,.048f,.009f,.21f,.066f,.5f},
+    {.24f,.044f,.003f,.16f,.06f,.36f},
+    .42f,.061f,{.41f,.158f,.54f},.19f,.057f,{.26f,.139f,.48f},
+    .86f,.061f,670.f,.11f,2.3f,1.05f,46.f,2350.f,false,false,720.f,true
+};
+
 float Area(float diameter) {
     return Pi * diameter * diameter * .25f;
 }
@@ -144,6 +154,7 @@ const EngineSoundProfile& EngineProfile(EngineModel model) {
         case EngineModel::XL500R: return XL500R;
         case EngineModel::BigRed250: return BigRed250;
         case EngineModel::FourTrax300: return FourTrax300;
+        case EngineModel::Turbo3900: return Turbo3900;
         case EngineModel::Ford300: return Ford300;
         case EngineModel::L6_japan: return L6_japan;
     }
@@ -253,7 +264,7 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         gearHit_=target.gear==1?.082f:.115f;gearPhase_=0.f;
     }
     lastGear_=target.gear;
-    if(p.auxiliary&&rpm>0.f&&toolRunning_&&target.stoneSerial!=lastStone_){
+    if((p.auxiliary||p.diesel)&&rpm>0.f&&toolRunning_&&target.stoneSerial!=lastStone_){
         stoneHit_=.23f;stonePhase_=0.f;
     }
     toolRunning_=rpm>0.f;lastStone_=target.stoneSerial;
@@ -360,6 +371,23 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         const float mechanical=overrun*valveRattle_*(.7f*valveNoise+.3f)*.045f;
         float engineVoice=blockAir+intakeAir+tail+mechanical;
         float implement=0.f;
+        if(p.diesel){
+            airSeed_=airSeed_*1664525u+1013904223u;
+            const float noise=float(airSeed_>>8)/8388608.f-1.f;
+            boost_=Approach(boost_,Unit(target.combustionLoad)*Unit(rpm_/2050.f),.00006f);
+            bladeLoad_=Approach(bladeLoad_,Unit(target.toolLoad),smooth);
+            turboPhase_=Wrap(turboPhase_+(590.f+1760.f*boost_)/SampleRate);
+            pumpPhase_=Wrap(pumpPhase_+rpm_*9.f/(60.f*SampleRate));
+            const float injector=std::exp(-39.f*Wrap(phase_*4.f));
+            implement=running*(.045f*injector*noise*(1.f+charge_)+
+                boost_*(.014f*std::sin(TwoPi*turboPhase_)+.009f*noise)+
+                bladeLoad_*(.025f*std::sin(TwoPi*pumpPhase_)+.017f*noise));
+            if(stoneHit_>.0001f){
+                stonePhase_+=TwoPi*147.f/SampleRate;
+                implement+=stoneHit_*(.38f*std::sin(stonePhase_)+.29f*noise);
+                stoneHit_*=.99915f;
+            }
+        }
         if(p.waterJet){
             // Three swept vanes in PATCH-015, direct drive. Phase-lock
             // blade pass to the crank. Aeration breaks up the water sheet

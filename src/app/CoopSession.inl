@@ -38,6 +38,11 @@ struct CouchController {
             c.hitch=(edge&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0;
             c.lamp=(edge&XINPUT_GAMEPAD_X)!=0;
             c.lift=(edge&XINPUT_GAMEPAD_Y)!=0;
+            if(state.vehicle==Coop::MunicipalSlot){
+                c.toggleLook=(edge&XINPUT_GAMEPAD_RIGHT_THUMB)!=0;
+                c.differential=(edge&XINPUT_GAMEPAD_DPAD_LEFT)?1u:(edge&XINPUT_GAMEPAD_DPAD_UP)?2u:
+                    (edge&XINPUT_GAMEPAD_DPAD_RIGHT)?3u:0u;
+            }
         }else if(!UsingHands()&&state.tool==Coop::Tool::MatterGun){
             c.rateStep=int(bool(edge&XINPUT_GAMEPAD_DPAD_UP))-int(bool(edge&XINPUT_GAMEPAD_DPAD_DOWN));
             c.materialStep=int(bool(edge&XINPUT_GAMEPAD_DPAD_RIGHT))-int(bool(edge&XINPUT_GAMEPAD_DPAD_LEFT));
@@ -139,14 +144,17 @@ struct CouchController {
             tree.ResetDesktopCamera();
             if(s.vehicle){
                 eyeHeight=1.62;
-                walk.Locate(cars.LocalSeat(*s.vehicle));
-                walk.Move(*s.vehicle?1.25:-1.25,0.);
+                if(const auto door=cars.LocalExit(*s.vehicle))walk.Locate(walk.surface.body.Surface(*door));
+                else {
+                    walk.Locate(cars.LocalSeat(*s.vehicle));
+                    walk.Move(*s.vehicle?1.25:-1.25,0.);
+                }
                 s.vehicle.reset();s.pitch=.27f;s.yaw=0;
             }else if(floorHeight<.01){
                 const auto distance=[&](unsigned slot){
                     return (walk.origin-walk.surface.body.Surface(cars.LocalSeat(slot))).Length();
                 };
-                s.Board({distance(0),distance(1),distance(Coop::SpxSlot)},VehicleInteraction::ApproachMeters,occupied);
+                s.Board({distance(0),distance(1),distance(Coop::SpxSlot),distance(Coop::MunicipalSlot)},VehicleInteraction::ApproachMeters,occupied);
             }
             swing={};
         }
@@ -163,7 +171,7 @@ struct CouchController {
             if(c.reset){s.pitch=s.yaw=0;tree.ResetDesktopCamera();}
         }
         if(!s.vehicle&&c.next&&!c.use){s.Cycle(1);swing={};}
-        if(!climbing)swing.Update(s,c,lens,dt);
+        if(!climbing)swing.Update(s,s.ViewCommand(c),lens,dt);
         if(!climbing)s.AdjustGun(c);
         if(s.vehicle){
             cars.TickLocal(*s.vehicle,f,c,true);
@@ -173,7 +181,9 @@ struct CouchController {
             const auto look=XMMatrixRotationRollPitchYaw(s.DrivingPitch(),s.yaw,0)*body;
             if(s.thirdPerson){
                 const auto pivot=cars.LocalSeat(*s.vehicle)-Axis(body,{0,1,0})*.43;
-                auto eye=pivot-Axis(look,{0,0,1})*4.25;
+                const bool machine=s.vehicle==Coop::MunicipalSlot;
+                auto eye=pivot-Axis(look,{0,0,1})*(machine?8.3:4.25);
+                if(machine)eye=eye+Axis(body,{0,1,0})*.9;
                 const auto up=walk.surface.body.Up(eye);
                 auto ground=earth.Floor(eye);
                 if(!ground)ground=walk.surface.RadialContact(eye);
@@ -251,6 +261,7 @@ struct CouchController {
     }
     std::wstring Label()const{
         if(!connected)return L"manette ?";
+        if(state.vehicle==Coop::MunicipalSlot)return state.municipalLook?L"Municipale 1992 - regard":L"Municipale 1992 - outils";
         if(state.vehicle==Coop::SpxSlot)return L"Sea-Doo SPX 1994";
         if(state.vehicle)return *state.vehicle?L"Big Red":L"FourTrax";
         if(UsingHands())return L"grimpe";
@@ -268,10 +279,10 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
                     AtmosphereSettings atmosphere,MaterialProfiles& materials,const std::filesystem::path& profileFolder){
     bool split=couchMenu.split;
     unsigned count=split?2u:1u;
-    // The shared soil is opened after the vehicles. Place the hull before
-    // graphics bootstrap or either player's first proximity test.
-    FrameInput initialBoatFrame{};
-    vehicles.TickLocal(Coop::SpxSlot,initialBoatFrame,{},false);
+    // Place the shared machines on the yard surface before the first proximity test.
+    FrameInput initialYardFrame{};
+    vehicles.TickLocal(Coop::SpxSlot,initialYardFrame,{},false);
+    vehicles.TickLocal(Coop::MunicipalSlot,initialYardFrame,{},false);
     CoopClub club(scene,world,campus,profileFolder);
     std::array<CouchController,2> players{};
     players[0].state.vehicle=0u;
@@ -281,7 +292,7 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
         players[1].tree=players[0].tree;
     }
     for(auto& player:players)player.state.material=unsigned(couchMenu.material);
-    DiagnosticLine(split?"coop players=2 output=desktop earth=1 vehicles=fourtrax,bigred,spx\r\n":"coop players=1 output=desktop earth=1 vehicles=fourtrax,bigred,spx\r\n");
+    DiagnosticLine(split?"coop players=2 output=desktop earth=1 vehicles=fourtrax,bigred,spx,municipal\r\n":"coop players=1 output=desktop earth=1 vehicles=fourtrax,bigred,spx,municipal\r\n");
     PostMessageW(window,OutputWindowMessage,1,0);
     DesktopOutput screen;
     Graphics graphics;
@@ -328,11 +339,10 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
     std::array<ULONGLONG,XUSER_MAX_COUNT> probeAt{};
     Coop::Seats seats;
     if(!split)seats.port[0]=couchMenu.port;
-    std::array<std::optional<VehicleGrassContact>,2> grass;
-    for(unsigned i=0;i<players.size();++i){
-        players[i].walk.surface={campus.Territory().Body(),TerritorialCatalog::Side*.5};
-        if(scene.forestPopulation)grass[i].emplace(scene.forestPopulation);
-    }
+    std::array<std::optional<VehicleGrassContact>,Coop::VehicleCount> grass;
+    for(auto& player:players)player.walk.surface={campus.Territory().Body(),TerritorialCatalog::Side*.5};
+    if(scene.forestPopulation)for(unsigned i=0;i<grass.size();++i)
+        if(i!=Coop::SpxSlot)grass[i].emplace(scene.forestPopulation);
     uint64_t serial=0,submitted=0;
     auto previous=QpcCounter();
     double clock=0.,sampleTime=0.;
