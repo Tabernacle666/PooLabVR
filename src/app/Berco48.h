@@ -15,16 +15,16 @@ struct BercoMotor {
     bool skipped{};
     struct Splice {double x,height,angle;};
     Splice Mark(double shift)const{
-        constexpr double small=.043,big=.1075,h=.592,l=.249;
-        static const double a=std::asin((big-small)/(h-l));
-        static const double run=(h-l)*std::cos(a),top=small*(pi-2.*a),bottom=big*(pi+2.*a);
+        constexpr double driverRadius=.043,ptoRadius=.1075,h=.592,l=.249;
+        static const double a=std::asin((ptoRadius-driverRadius)/(h-l));
+        static const double run=(h-l)*std::cos(a),top=driverRadius*(pi-2.*a),bottom=ptoRadius*(pi+2.*a);
         double d=std::fmod(beltTravel+shift,top+bottom+2.*run);
         if(d<0.)d+=top+bottom+2.*run;
         double theta{},u{},z{},r{};
-        if(d<top){theta=a+d/small;z=h;r=small;}
-        else if(d<top+run){theta=pi-a;z=h;r=small;u=d-top;}
-        else if(d<top+run+bottom){theta=pi-a+(d-top-run)/big;z=l;r=big;}
-        else{theta=a;z=l;r=big;u=d-top-run-bottom;}
+        if(d<top){theta=a+d/driverRadius;z=h;r=driverRadius;}
+        else if(d<top+run){theta=pi-a;z=h;r=driverRadius;u=d-top;}
+        else if(d<top+run+bottom){theta=pi-a+(d-top-run)/ptoRadius;z=l;r=ptoRadius;}
+        else{theta=a;z=l;r=ptoRadius;u=d-top-run-bottom;}
         return {(r+.0056)*std::cos(theta)-u*std::sin(theta),
             z+(r+.0056)*std::sin(theta)+u*std::cos(theta),theta};
     }
