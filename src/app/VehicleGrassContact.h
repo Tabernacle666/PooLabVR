@@ -11,7 +11,13 @@ namespace OASIS {
 // Independent wheel contact producer. State is published to the canonical MG2 population.
 class VehicleGrassContact {
     std::shared_ptr<const Forest::Population> population_;
-    Forest::Grass::Roots roots_;
+    // The 9,600 tuft positions and their bins are identical on every stand.
+    // Only the sweep history and crushed bits below belong to each vehicle.
+    static const Forest::Grass::Roots& SharedRoots(){
+        static const Forest::Grass::Roots roots;
+        return roots;
+    }
+    const Forest::Grass::Roots& roots_=SharedRoots();
     std::map<Forest::PlantAddress,Forest::Grass::Crushed> states_;
     using Travel=VehicleLab::GrassTravel<VehicleLab::GrassWheel,5>;
     Travel travel_;
@@ -91,4 +97,6 @@ public:
         }
     }
 };
+// RunCouch reserves a contact slot even for vehicles without wheels.
+static_assert(sizeof(VehicleGrassContact)<4096, "Keep per-vehicle grass state off the render stack");
 }

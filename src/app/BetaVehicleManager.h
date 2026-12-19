@@ -359,9 +359,13 @@ public:
             fourTrax_=true;
             auto left=bigRedSpawn_;
             left.x-=1.8f;bigRedSpawn_.x+=1.8f;
+            DiagnosticLine("coop startup=fourtrax\r\n");
             slots_.push_back(std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,left,L"OASIS_FOURTRAX_GLB",0u,VehicleLab::FactoryFourTrax,night));
+            DiagnosticLine("coop startup=bigred\r\n");
             slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",1u,bigRedTuning_,night));
+            DiagnosticLine("coop startup=spx\r\n");
             slots_.push_back(std::make_unique<Model<VehicleLab::SpxSession>>(scene,building,XMFLOAT3{},L"OASIS_COOP_SPX",Coop::SpxSlot,bigRedTuning_));
+            DiagnosticLine("coop startup=municipal\r\n");
             slots_.push_back(std::make_unique<Model<VehicleLab::MunicipalSession>>(scene,building,XMFLOAT3{},L"OASIS_COOP_MUNICIPAL",Coop::MunicipalSlot,bigRedTuning_));
         }else if(GetEnvironmentVariableW(L"OASIS_FOURTRAX_GLB",nullptr,0)){
             fourTrax_=true;

@@ -155,9 +155,14 @@ void DiagnosticLine(const char* text) noexcept {
            std::strncmp(text,"capture_live=",13u)!=0&&
            std::strncmp(text,"basalt_",7u)!=0&&std::strncmp(text,"dred_",5u)!=0&&
            std::strncmp(text,"terrain_start ",14u)!=0&&std::strncmp(text,"continental_forest ",19u)!=0)return;
-        wchar_t path[32768]{};
-        const DWORD count=GetEnvironmentVariableW(L"OASIS_BASALT_LOG",path,DWORD(std::size(path)));
-        if(!count||count>=std::size(path))return;
+        // RunSession sets the path before process creation. Resolve it once
+        // without consuming 64 KiB of every caller's stack, including Fail().
+        static const auto path=[]() -> const wchar_t* {
+            static wchar_t storage[32768];
+            const DWORD count=GetEnvironmentVariableW(L"OASIS_BASALT_LOG",storage,DWORD(std::size(storage)));
+            return count&&count<std::size(storage)?storage:nullptr;
+        }();
+        if(!path)return;
         HANDLE file=CreateFileW(path,FILE_APPEND_DATA,FILE_SHARE_READ|FILE_SHARE_WRITE,
                                 nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(file==INVALID_HANDLE_VALUE)return;
@@ -2311,6 +2316,17 @@ void InstallEarthCartography(SceneData& scene,WorldPoint center){
     scene.textures.push_back(std::move(image));
 }
 
+// VirtualQuery reports the base of the reservation, including uncommitted
+// pages. This measures headroom at a milestone, not a per-frame high-water mark.
+static void CoopStartup(const char* stage){
+    MEMORY_BASIC_INFORMATION info{};
+    char line[144];
+    const auto here=reinterpret_cast<uintptr_t>(line);
+    const auto base=VirtualQuery(line,&info,sizeof(info))?reinterpret_cast<uintptr_t>(info.AllocationBase):here;
+    std::snprintf(line,sizeof(line),"coop startup=%s stack_remaining_kib=%zu\r\n",stage,size_t((here-base)/1024));
+    DiagnosticLine(line);
+}
+
 #include "CoopSession.inl"
 
 LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND window,InputSystem& input,
@@ -2471,7 +2487,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }
     std::optional<BetaVehicleManager> vehicles;
     if(betaMode&&!mg2Review&&!planetBenchmark){
-        if(coop)DiagnosticLine("coop startup=vehicles\r\n");
+        if(coop)CoopStartup("vehicles");
         vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight,false,coop);
         if(!FirstPlanetReception&&!building->MudExperiment())InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
         if(persistVehicles){
@@ -2493,8 +2509,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         orbit.BindBigRed(vehicles->BigRedSettings());
         contributions=vehicles->Bind(contributions);
     }
-    std::optional<VehicleGrassContact> vehicleGrass;
-    if(vehicles&&scene.forestPopulation)vehicleGrass.emplace(scene.forestPopulation);
     std::optional<SurfaceSupply> surfaceSupply;
     EarthApproach approach{};
     std::optional<BetaMugGun> mugGun;
@@ -2530,6 +2544,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(!automated&&ReceptionHasSurface()){
             std::vector<BuildingFootprint> localMatter;
             for(const auto* mud:building->MudSites())localMatter.push_back(mud->Bounds());
+            if(coop)CoopStartup("surface");
             surfaceSupply.emplace(scene,building->Territory().Body(),TerritorialCatalog::Side*.5,localMatter);
         }
     }
@@ -2539,9 +2554,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     else if(navigation.valid)mappings.SetInitialPose(navigation.pose);
     if(coop){
         if(!surfaceSupply||!ActivePlanetSoil||!vehicles||!building||!terrFlora)Fail("Coop needs Earth and both vehicles");
+        CoopStartup("couch");
         return RunCouch(stop,frameSeen,window,input,scene,world,jobs,contributions,*building,
                         *terrFlora,*vehicles,*surfaceSupply,atmosphere,materialProfiles,profileFolder);
     }
+    std::optional<VehicleGrassContact> vehicleGrass;
+    if(vehicles&&scene.forestPopulation)vehicleGrass.emplace(scene.forestPopulation);
     XR xr;Graphics graphics;
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=openxr\r\n");xr.InitializeInstance({"OASIS","OASIS",1},input,
