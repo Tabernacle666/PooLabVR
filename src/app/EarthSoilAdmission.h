@@ -188,8 +188,9 @@ public:
             });
             for(size_t z=0;z<RecipeSide;++z)for(size_t x=0;x<RecipeSide;++x){
                 const auto p=Radial({(double(x)+.5)*2.,(double(z)+.5)*2.});
-                recipes_[z*RecipeSide+x]=EarthMatter::Technical(p,atlas_)?
-                    EarthMatter::RecipeAt(p,atlas_):Matter::FieldMaterial::Asphalt;
+                const auto material=EarthMatter::RecipeAt(p,atlas_);
+                recipes_[z*RecipeSide+x]=material==Matter::FieldMaterial::Water?
+                    Matter::FieldMaterial::Asphalt:material;
             }
             patch.ConfigureProceduralField([this](int64_t x,int64_t z)noexcept{
                 return recipes_[size_t(z)*RecipeSide+size_t(x)];
@@ -380,7 +381,8 @@ public:
     void Update(WorldPoint viewer){
         if(lastProbe_&&(viewer-*lastProbe_).Length()<2.)return;
         lastProbe_=viewer;
-        active_=nullptr;Prune();
+        // A landing must activate soil even without a vehicle or projector.
+        Admit(viewer);
     }
     std::shared_ptr<Region> Acquire(WorldPoint point){
         auto* region=Admit(point);

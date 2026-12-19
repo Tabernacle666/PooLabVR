@@ -4042,8 +4042,10 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     if(betaMode&&PlanetBenchmarkKm<=0.&&!(GetEnvironmentVariableW(L"OASIS_EARTH_LEGACY",legacy,4u)==1u&&legacy[0]==L'1')){
         ActiveEarthAtlas=std::make_unique<EarthAtlas>(std::filesystem::path(AssetPath(L"earth")));
         ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
-        ReceptionTreeProfile=ReceptionTrees::Med;
-        DiagnosticLine("terre1 atlas=real free_roam=1 spawn=Montreal boost=1,10,100\r\n");
+        // Skip the entire botanical catalogue and population in Earth free roam.
+        PlanetComposition=ReceptionComposition::Ground;
+        ReceptionTreeProfile=ReceptionTrees::None;
+        DiagnosticLine("terre1 atlas=real free_roam=1 soil=all_land plants=0 spawn=Montreal boost=1,10,100\r\n");
     }
     const bool mg2Review=false;
     const bool continentalForest=betaMode;

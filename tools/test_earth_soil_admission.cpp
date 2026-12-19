@@ -26,6 +26,30 @@ int main(int argc,char** argv){
         assert(!admission.Admit(g+planet.body.Up(g)*1000.));
         assert(admission.ResidentRegions()==0);
     }
+    // Cross the globe via the viewer path alone, before any tyre or tool.
+    std::array<bool,18> seen{};
+    for(int lat=-89;lat<=89;++lat)for(int lon=-180;lon<180;++lon){
+        const auto rel=EarthGeo::Direction(lat+.23,lon+.37)*Planet::Radius;
+        const auto geo=atlas.At(rel);
+        assert(EarthMatter::Technical(rel,atlas)==!geo.Water());
+        if(seen.at(geo.biome))continue;
+        const auto g=point(lat+.23,lon+.37);
+        const auto up=planet.body.Up(g);
+        admission.Update(g+up*1000.);
+        assert(!admission.Active()&&admission.ResidentRegions()==0);
+        admission.Update(g+up*1.6);
+        if(geo.Water()){
+            assert(!admission.Active()&&!admission.Floor(g));
+        }else{
+            auto* region=admission.Active();
+            assert(region&&admission.Floor(g));
+            const auto cell=region->patch.Key(region->Local(g));
+            assert(region->patch.Read(cell).thicknessM>0.);
+            assert(region->patch.FieldAt(cell)==EarthMatter::RecipeAt(rel,atlas));
+        }
+        seen.at(geo.biome)=true;
+    }
+    for(unsigned i=0;i<=16;++i)assert(seen[i]);
     auto desert=point(24.,15.);
     auto* r=admission.Admit(desert);assert(r);
     auto key=r->patch.Key(r->Local(desert));

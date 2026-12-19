@@ -59,11 +59,12 @@ public:
         return .68*octave(105.)+.32*octave(32.);
     }
     static Material RecipeAt(WorldPoint relative,const EarthAtlas& atlas){
-        if(atlas.MontrealIsland(relative)){
+        const auto geo=atlas.At(relative);
+        if(geo.biome==EarthSample::MontrealMud){
             const auto d=relative*(Planet::Radius/relative.Length());
             return MarshWeight(d.x,d.z)>.56?Material::PlanetMarsh:Material::PlanetMud;
         }
-        return Recipe(atlas.At(relative));
+        return Recipe(geo);
     }
     explicit EarthMatter(const EarthAtlas& atlas){
         for(unsigned face=0;face<pages_.size();++face){
@@ -76,9 +77,7 @@ public:
         }
     }
     static bool Technical(WorldPoint relative,const EarthAtlas& atlas){
-        if(atlas.MontrealIsland(relative))return true;
-        const auto g=atlas.At(relative);
-        return !g.Water()&&(g.Desert()||g.Ice()||g.biome==11);
+        return !atlas.At(relative).Water();
     }
     const Matter::SoilPatch& Patch(unsigned face)const{return *pages_.at(face);}
     Matter::SoilPatch& Patch(unsigned face){return *pages_.at(face);}
