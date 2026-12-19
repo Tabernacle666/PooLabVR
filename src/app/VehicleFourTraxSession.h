@@ -1,7 +1,7 @@
 #pragma once
 #include "VehicleBigRedSession.h"
 #include "VehicleFourTraxDynamics.h"
-#include "EarthSoilAdmission.h"
+#include "Berco48.h"
 
 namespace OASIS::VehicleLab {
 class FourTraxSession final {
@@ -94,7 +94,9 @@ class FourTraxSession final {
     StickShift shift_;
     ThrottleArm throttle_;
     bool demo_{},running_{};
-    std::vector<unsigned char> implement_;
+    Berco48 blower_;
+    std::vector<unsigned char> implement_,bladeHead_;
+    XMFLOAT4X4 socket_{};
     // The parked Berco is a separate GLB root, independent even when the
     // blade is reattached or dropped at a new location.
     std::vector<unsigned char> bercoPart_;
@@ -102,6 +104,32 @@ class FourTraxSession final {
     XMFLOAT4X4 bercoPlacement_{};
     WorldPoint parkedOrigin_{};
     XMFLOAT4X4 parkedRotation_{};
+    void ParkBerco(){
+        const auto rotation=RootRotation();
+        const auto offset=TransformDirection({0.f,0.f,1.282f},rotation);
+        bercoOrigin_=RootPosition()+WorldPoint{offset.x,offset.y,offset.z};
+        if(road_)if(auto floor=road_->surface.RadialContact(bercoOrigin_))bercoOrigin_=*floor;
+        XMStoreFloat4x4(&bercoPlacement_,XMMatrixTranslation(0.f,.212f,0.f)*rotation);
+        blower_.Disconnect();vehicle_.implementLoad={};
+    }
+    void ToggleImplement(float select){
+        if(blower_.attached){ParkBerco();return;}
+        if(vehicle_.bladeAttached){ParkBlade(false);return;}
+        if(!bercoPart_.empty()){
+            const auto point=[](WorldPoint p,FXMMATRIX rotation){
+                const auto d=TransformDirection({0.f,0.f,1.282f},rotation);
+                return p+WorldPoint{d.x,d.y,d.z};
+            };
+            const auto hitch=point(RootPosition(),RootRotation());
+            const auto blade=point(parkedOrigin_,XMLoadFloat4x4(&parkedRotation_));
+            // At home Berco is nearest. A deliberate left/right choice also
+            // lets the seated pilot exchange heads without shunting the quad.
+            if(select>.65f||(select>=-.65f&&(hitch-bercoOrigin_).Length()<(hitch-blade).Length())){
+                blower_.Attach();return;
+            }
+        }
+        vehicle_.SetBlade(true);
+    }
     void ParkBlade(bool home){
         vehicle_.SetBlade(false);
         const auto rotation=RootRotation();
@@ -180,7 +208,35 @@ class FourTraxSession final {
             const double derivative=1.268*std::cos(angle)+.205*std::sin(angle);
             angle+=std::atan2(lift,std::max(.3,derivative));
         }
+        if(blower_.attached)angle=blower_.angle;
         Rotate("TRX_PLOW_LIFT",{1,0,0},angle);
+        if(!bercoPart_.empty()){
+            const auto& g=blower_.motor;
+            const double rock=blower_.attached?g.rock:0.;
+            Rotate("BRC_CRANK",{0,0,-1},g.phase);
+            Rotate("BRC_DRIVER",{0,0,-1},g.phase);
+            for(auto name:{"BRC_SPLICE_A","BRC_SPLICE_B"}){
+                if(!names_.contains(name))continue;
+                const auto mark=g.Mark(std::string_view(name)=="BRC_SPLICE_A"?.18:.56);
+                auto& pos=poses_[Node(name)].pose.p;
+                pos.x=float(mark.x);pos.y=float(mark.height-.212);
+                Rotate(name,{0,0,1},mark.angle);
+            }
+            Rotate("BRC_PTO",{0,0,-1},g.fanPhase);
+            Rotate("BRC_IMPELLER",{0,0,-1},g.fanPhase);
+            Rotate("BRC_AUGER_L",{1,0,0},g.screwPhase);
+            Rotate("BRC_AUGER_R",{1,0,0},g.screwPhase);
+            Rotate("BRC_THROTTLE",{0,1,0},blower_.attached?.6283*g.throttle:0.);
+            Rotate("BRC_GX390",{0,0,1},rock*1.6);
+            Rotate("BRC_ROOT",{1,0,0},rock*.5);
+            Rotate("BRC_CHUTE_YAW",{0,1,0},45.*Berco48::rad-blower_.azimuth);
+            Rotate("BRC_DEFLECTOR",{.70710678,0,.70710678},blower_.elevation-45.*Berco48::rad);
+            if(blower_.attached){
+                const auto mirror=XMMatrixScaling(1.f,1.f,-1.f);
+                const auto socket=mirror*RootLocal(Node("TRX_PLOW_YAW"))*mirror;
+                XMStoreFloat4x4(&socket_,socket*RootRotation());
+            }
+        }
         const auto fair=TransformPoint({0,0,0},RootLocal(Node("TRX_WINCH_FAIRLEAD")));
         const auto hook=TransformPoint({0,0,0},RootLocal(Node("TRX_WINCH_HOOK")));
         const ATC::Vec span{hook.x-fair.x,hook.y-fair.y,hook.z-fair.z};
@@ -190,7 +246,9 @@ class FourTraxSession final {
         poses_[cable].scale={1.f,float(span.length()),1.f};
         Rotate("TRX_WINCH_DRUM",{1,0,0},(.228219-span.length())/.042);
         const double target=vehicle_.bladeUp?13.:0.;
-        Rotate("TRX_WINCH_TOGGLE",{1,0,0},vehicle_.bladeAttached&&std::abs(target-vehicle_.bladeAngle)>.01?(vehicle_.bladeUp?-.21:.21):0.);
+        const bool moving=blower_.attached?std::abs(blower_.lift-(blower_.raised?13.:-8.)*Berco48::rad)>.001:
+            vehicle_.bladeAttached&&std::abs(target-vehicle_.bladeAngle)>.01;
+        Rotate("TRX_WINCH_TOGGLE",{1,0,0},moving?((blower_.attached?blower_.raised:vehicle_.bladeUp)?-.21:.21):0.);
     }
     bool Frame(FrameInput& frame,const Pose* raw,XMFLOAT4X4& trackingToWorld, const XMFLOAT4X4* walking = nullptr) {
         const auto& actions=StandardVrActions();
@@ -211,14 +269,18 @@ class FourTraxSession final {
                           left.tracked?frame.Analog(actions.grab,0):0.,
                           right.tracked?frame.Analog(actions.grab,1):0.,
                           frame.Down(actions.shuttle,1),frame.targetDisplayTime);
-            if(event==VehicleInteraction::Event::Feature){
-                if(vehicle_.bladeAttached)ParkBlade(false);
-                else vehicle_.SetBlade(true);
+            const auto stick=frame.Vector(actions.move);
+            if(event==VehicleInteraction::Event::Feature)ToggleImplement(stick.x);
+            if(active&&rider_.Seated()){
+                if(frame.Pressed(actions.gravity,0)){
+                    if(blower_.attached)blower_.raised=!blower_.raised;
+                    else if(vehicle_.bladeAttached)vehicle_.bladeUp=!vehicle_.bladeUp;
+                }
+                if(blower_.attached&&event!=VehicleInteraction::Event::Feature)blower_.Aim(stick.x,stick.y,dt);
             }
-            if(active&&vehicle_.bladeAttached&&rider_.Seated()&&frame.Pressed(actions.gravity,0))
-                vehicle_.bladeUp=!vehicle_.bladeUp;
             if(wasMounted!=rider_.Occupied()){
                 if(!rider_.Occupied()){
+                    blower_.Drain();
                     camera_.Park(float(vehicle_.x),float(vehicle_.z),float(vehicle_.yaw));
                     vehicle_.speed=vehicle_.lateralSpeed=vehicle_.yawRate=0.;vehicle_.rearOmega=vehicle_.frontOmega=0.;
                     accumulated_=0.;
@@ -262,7 +324,7 @@ class FourTraxSession final {
                       front,rear?1.:0.,
                       AtcShift(command_.gear,step,vehicle_.speed)};
         }
-        accumulated_+=(rider_.Running()||demo_)?dt:0.;
+        accumulated_+=(Running()||demo_)?dt:0.;
         double frontRadians=0.,rearRadians=0.;
         bool firstStep=true,steppedOnSoil=false;
         while(accumulated_>=FourTraxDynamics::Tick&&!Complete()){
@@ -280,6 +342,11 @@ class FourTraxSession final {
             }
             steppedOnSoil=vehicle_.soilDrive!=nullptr;
             firstStep=false;
+            if(blower_.attached){
+                vehicle_.implementLoad=blower_.Step(ActivePlanetSoil,planetSoil_,
+                    {vehicle_.x,vehicle_.z,vehicle_.yaw,vehicle_.speed,vehicle_.lateralSpeed,vehicle_.yawRate},
+                    vehicle_.Drive());
+            }
             vehicle_.Step(command_,terrain_.x-edge,terrain_.x+edge,terrain_.y-edge,terrain_.y+edge);
             if(planetSoil_)ExitChart();
             else if(road_)road_->Move(vehicle_.x-previousX,vehicle_.z-previousZ);
@@ -325,10 +392,13 @@ public:
             bercoPart_.resize(poses_.size());
         }
         implement_.resize(poses_.size());
+        bladeHead_.resize(poses_.size());
+        const auto yawNode=Node("TRX_PLOW_YAW");
         for(auto id:scene.nodeOrder){
             const auto parent=poses_[id].parent;
             if(!bercoPart_.empty())
                 bercoPart_[id]=id==berco->second||(parent!=Invalid&&bercoPart_[parent]);
+            bladeHead_[id]=id==yawNode||(parent!=Invalid&&bladeHead_[parent]);
             implement_[id]=id==mount||id==cable||(parent!=Invalid&&implement_[parent]);
         }
         for(unsigned i=0;i<2;++i){
@@ -364,13 +434,20 @@ public:
         }
     }
     BigRedTelemetry Telemetry()const{return {float(vehicle_.Rpm()),int(vehicle_.gear),vehicle_.engineRunning,float(vehicle_.speed),0.f,0.f,float(std::max(command_.front,command_.rear)),vehicle_.engineRunning,rider_.Seated(),vehicle_.misfiring};}
+    bool Blowing()const{return blower_.attached;}
+    EngineTelemetry BlowerSound()const{
+        const auto& g=blower_.motor;
+        return {float(g.Rpm()),float(g.throttle),float(g.torque/25.8),.83f,g.skipped,
+                float(g.fan*.4*BercoMotor::rpmScale),float(g.load/20.8)};
+    }
     void LeaveSeat(){
+        blower_.Drain();
         rider_={};vehicle_.SetEngine(false);vehicle_.speed=vehicle_.lateralSpeed=vehicle_.yawRate=0.;vehicle_.frontOmega=vehicle_.rearOmega=0.;
         command_={};command_.gear=vehicle_.gear;Apply({},0.,0.,vehicle_.gear);
     }
     bool Mounted()const{return rider_.Occupied();}
     bool Seated()const{return rider_.Seated();}
-    bool Running()const{return rider_.Running();}
+    bool Running()const{return rider_.Running()||(rider_.Seated()&&blower_.attached);}
     bool HandLampActive()const{return false;}
     void ToggleHandLamp(){}
     void UpdateHandLamp(const PoseActionState&,FXMMATRIX){}
@@ -382,14 +459,29 @@ public:
     bool ParkedPart(uint32_t node,WorldPoint& origin,XMMATRIX& model)const{
         if(!bercoPart_.empty()&&bercoPart_[node]){
             // Model is already in OASIS coordinates relative to BRC_ROOT.
+            if(blower_.attached){
+                origin=RootPosition();
+                model=model*XMLoadFloat4x4(&socket_);
+                return true;
+            }
             origin=bercoOrigin_;
             model=model*XMLoadFloat4x4(&bercoPlacement_);
             return true;
         }
         if(vehicle_.bladeAttached||!implement_[node])return false;
+        // The shared frame, hook and winch belong to the active head.
+        if(blower_.attached&&!bladeHead_[node])return false;
         const auto mirror=XMMatrixScaling(1.f,1.f,-1.f);
         origin=parkedOrigin_;
-        model=mirror*RootLocal(node)*mirror*XMLoadFloat4x4(&parkedRotation_);
+        if(blower_.attached){
+            // Freeze the parked blade in its bind pose while the Berco lifts.
+            auto local=XMMatrixIdentity();
+            for(auto id=node;id!=root_&&id!=Invalid;id=rest_[id].parent){
+                const auto& n=rest_[id];
+                local=local*XMMatrixScaling(n.scale.x,n.scale.y,n.scale.z)*Matrix(n.pose);
+            }
+            model=mirror*local*mirror*XMLoadFloat4x4(&parkedRotation_);
+        }else model=mirror*RootLocal(node)*mirror*XMLoadFloat4x4(&parkedRotation_);
         return true;
     }
     WorldPoint RoadOrigin()const{return RootPosition();}
@@ -435,6 +527,7 @@ public:
         vehicle_.frontWheelDelta=vehicle_.rearWheelDelta=0.;
         vehicle_.shiftClutch=1.;vehicle_.neutralTakeUp=false;
         accumulated_=0.;previousTime_=0;frontSpin_=rearSpin_=0.;
+        if(blower_.attached)ParkBerco();
         // Start transport in the saved frame, including at the antipode.
         road_->up=up;
         road_->right=p.right;
@@ -448,6 +541,8 @@ public:
         return true;
     }
     void Relocate(float x,float z,float yaw=0.f) {
+        blower_.Disconnect();vehicle_.implementLoad={};
+        blower_.azimuth=blower_.elevation=45.*Berco48::rad;
         if(planetSoil_){planetSoil_->mobility.ReleaseTreads();planetSoil_->drive.ClearContacts();planetSoil_.reset();vehicle_.soilDrive=nullptr;}
         if(road_){const auto body=road_->surface.body;const auto half=road_->surface.gridHalfOffset;BindSurface(body,half);road_->Locate({x,body.TangentHeight(x,z),z});}
         ++grassRelocation_;

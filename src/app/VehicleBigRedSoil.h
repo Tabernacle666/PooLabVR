@@ -38,6 +38,10 @@ struct AtcSoilMotion {
     double rearOmega{}, frontOmega{};
 };
 
+struct FrontImplementLoad {
+    double mass{},down{},drag{},side{},forward{},yaw{};
+};
+
 class AtcSoilDrive {
     // A rigid road needs only its sampled tangent plane. No terrain cells,
     // wheel profile searches, tread transport or deformation on that path.
@@ -346,7 +350,7 @@ public:
     // equal and opposite reaction torque to the appropriate axle. Chassis
     // yaw follows the force moments instead of an imposed steering rotation.
     // Caller supplies engine-coupled rearOmega before this contact step.
-    void Resolve(AtcSoilMotion& m,double steer,double frontBrake,double rearBrake,double dt,double bladeFore=0.,double bladeHeight=0.,double bladeWidth=0.){
+    void Resolve(AtcSoilMotion& m,double steer,double frontBrake,double rearBrake,double dt,double bladeFore=0.,double bladeHeight=0.,double bladeWidth=0.,FrontImplementLoad tool={}){
         const auto& s=setup;
         const double sinY=std::sin(m.yaw),cosY=std::cos(m.yaw);
         double vx=sinY*m.forwardMps+cosY*m.lateralMps;
@@ -528,10 +532,27 @@ public:
             // Sliding shoe on the firm substrate, not excavation of asphalt.
             if(plowFloatM>0.)rolling+=80.;
         }
-        vx+=fx*dt/s.massKg;vz+=fz*dt/s.massKg;
+        if(tool.mass>0.){
+            // The casters carry part of the head when lowered. Retain full
+            // translational inertia. Never use the bank as body support.
+            vertical-=tool.down;
+            pitchMoment-=tool.down*1.39;
+            fx+=cosY*tool.side+sinY*tool.forward;
+            fz+=cosY*tool.forward-sinY*tool.side;
+            moment+=tool.yaw;
+            rolling+=.052*std::max(0.,tool.mass*s.gravity-tool.down);
+        }
+        const double movingMass=s.massKg+tool.mass;
+        vx+=fx*dt/movingMass;vz+=fz*dt/movingMass;
+        if(tool.drag>0.){
+            const double along=std::max(0.,vx*sinY+vz*cosY);
+            const double stop=std::min(along,tool.drag*dt/movingMass);
+            vx-=stop*sinY;vz-=stop*cosY;
+            pitchMoment-=stop*movingMass/dt*.37;
+        }
         const double speed=std::hypot(vx,vz);
         if(speed>0.){
-            const double factor=std::max(0.,1.-rolling*dt/(s.massKg*speed));
+            const double factor=std::max(0.,1.-rolling*dt/(movingMass*speed));
             vx*=factor;vz*=factor;
         }
         if(bladeWidth>0.){
@@ -541,7 +562,7 @@ public:
         heaveRate_+=vertical*dt/s.massKg;heave_+=heaveRate_*dt;
         pitchRate_+=pitchMoment*dt/s.pitchInertia;pitch_+=pitchRate_*dt;
         rollRate_+=rollMoment*dt/s.rollInertia;roll_+=rollRate_*dt;
-        m.yawRate+=moment*dt/s.yawInertia;
+        m.yawRate+=moment*dt/(s.yawInertia+tool.mass*2.1);
         if(!patch_)road_.height+=(road_.gx*vx+road_.gz*vz)*dt;
         m.x+=vx*dt;m.z+=vz*dt;
         m.yaw=std::remainder(m.yaw+m.yawRate*dt,2.*std::numbers::pi);

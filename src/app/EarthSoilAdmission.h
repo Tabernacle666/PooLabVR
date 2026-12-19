@@ -423,13 +423,109 @@ public:
         auto* region=Admit(point);
         return region?regions_.at(region->key):nullptr;
     }
+    // Visual carriers are short lived and hold no physical volume. One cloud
+    // per packet/event, independent of the number of grains in the shader.
+    struct Cloud {
+        WorldPoint position,velocity;
+        Matter::SoilHistory history;
+        double age,life,radius;
+        uint32_t seed;
+    };
+private:
+    std::vector<Cloud> clouds_;
+    uint32_t cloudSeed_{};
+    Region* Receiver(WorldPoint at,Matter::Tangent2& local,WorldPoint probeOffset={}){
+        const auto rel=at-surface_.body.center;
+        if(!EarthMatter::Technical(rel,atlas_))return nullptr;
+        const auto key=Locate(rel+probeOffset);
+        auto it=regions_.find(key);
+        if(it==regions_.end())it=regions_.emplace(key,std::make_shared<Region>(key,atlas_,surface_,enableTiming_)).first;
+        auto& r=*it->second;
+        local=r.Local(at);
+        // Metric chart cells and ownership seams can differ by half a cell.
+        if(!r.patch.InMatterDomain(r.patch.Key(local))){
+            bool found=false;
+            for(int j=-1;j<=1&&!found;++j)for(int i=-1;i<=1;++i){
+                Matter::Tangent2 q{local.x+i*Cell,local.y+j*Cell};
+                if(r.patch.InMatterDomain(r.patch.Key(q))){local=q;found=true;break;}
+            }
+            if(!found)return nullptr;
+        }
+        working_.insert(key);
+        return &r;
+    }
+    void Deliver(Region& src,const Matter::SoilMobility::Delivery& d){
+        using Type=Matter::SoilMobility::Delivery::Type;
+        auto p=d.parcel;
+        const auto at=src.Position(p.p,p.height);
+        const auto v=src.east*p.velocity.x+src.north*p.velocity.y+src.up*p.vertical;
+        if(d.type==Type::Impact){
+            const double snow=p.history.snowFraction;
+            Mist(at,src.up*(.62+.85*snow)+v*.045,p.history,.25+.23*snow,p.Radius()*2.4);
+            return;
+        }
+        Matter::Tangent2 q;
+        // A cell centre may have crossed before the continuous position
+        // reaches the seam. Probe ownership just beyond it, then localize
+        // the actual position, preserving velocity, altitude and age.
+        WorldPoint probe{};
+        if(d.type==Type::Crossing&&Locate(at-surface_.body.center)==src.key){
+            const auto horizontal=src.east*p.velocity.x+src.north*p.velocity.y;
+            if(horizontal.Length()>1.e-9)probe=horizontal*(1.5*Cell/horizontal.Length());
+        }
+        if(auto* dst=Receiver(at,q,probe)){
+            if(d.type==Type::Overlap){
+                dst->patch.Deposit(dst->patch.Key(q),{p.volumeM3/(Cell*Cell),p.history});
+                return;
+            }
+            if(dst!=&src){
+                p.p=q;p.velocity={Dot(v,dst->east),Dot(v,dst->north)};
+                p.vertical=Dot(v,dst->up);
+                if(dst->mobility.ReceiveBlower(p))return;
+            }
+        }
+        // Water or no owned column beyond the coast. Return to the last
+        // valid column instead of silently deleting transported matter.
+        src.patch.Deposit(src.patch.Key(d.fallback),{p.volumeM3/(Cell*Cell),p.history});
+    }
+public:
+    void Mist(WorldPoint at,WorldPoint v,const Matter::SoilHistory& h,double duration,double radius){
+        clouds_.push_back({at,v,h,0.,duration,radius,++cloudSeed_});
+    }
+    bool Launch(WorldPoint at,WorldPoint v,double volume,const Matter::SoilHistory& h){
+        Matter::Tangent2 q;
+        auto* r=Receiver(at,q);
+        return r&&r->mobility.Supply(q,surface_.body.Altitude(at),{Dot(v,r->east),Dot(v,r->north)},
+            Dot(v,r->up),volume,h,.21,true);
+    }
+    template<class F> void VisitSpray(F&& emit)const{
+        for(const auto& k:working_){
+            const auto& r=*regions_.at(k);
+            for(const auto& p:r.mobility.Parcels())if(p.fromBlower){
+                const auto v=r.east*p.velocity.x+r.north*p.velocity.y+r.up*p.vertical;
+                emit(r.Position(p.p,p.height),v,p.history,p.flightAge,p.Radius(),uint32_t(p.id),false);
+            }
+        }
+        for(const auto& c:clouds_){
+            const auto up=surface_.body.Up(c.position);
+            const double a=c.age;
+            const auto v=c.velocity-up*(a*(4.-2.8*c.history.snowFraction));
+            emit(c.position+(v+c.velocity)*(.5*a),v,c.history,a/c.life,c.radius,c.seed,true);
+        }
+    }
     void Tick(double dt){
+        std::erase_if(clouds_,[&](Cloud& c){c.age+=dt;return c.age>=c.life;});
         for(const auto& key:working_){
             const auto& region=regions_.at(key);
             if(Idle(region))continue;
             region->Tick(dt);
             stats_.passiveCells+=region->mobility.LastWork();
             stats_.snowTransfers+=region->mobility.LastSnowTransfers();
+        }
+        // Finish all advances before ownership changes, never tick twice.
+        for(const auto& key:working_){
+            auto& src=*regions_.at(key);
+            src.mobility.DrainDeliveries([&](const auto& d){Deliver(src,d);});
         }
     }
     // Keep the persistent regions for revisits. Only current interactions,

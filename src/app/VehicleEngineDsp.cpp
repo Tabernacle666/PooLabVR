@@ -42,6 +42,15 @@ constexpr EngineSoundProfile FourTrax300{
     .88f, .031f, {.18f, .11f, .70f}, .05f, .031f, {.14f, .10f, .78f},
     .085f, .034f, 640.f, .016f, .74f, .72f, 16.5f, 7200.f
 };
+// Independent short-exhaust industrial single. SI dimensions other than
+// displacement and bore are acoustic estimates for the Berco installation.
+constexpr EngineSoundProfile GX390{
+    {1,{1},{},{},.389f,.088f,46.f,133.f,365.f,282.f,.23f,31.f,56},
+    {.125f,.031f,.0017f,.062f,.032f,.81f},
+    {.105f,.030f,.00029f,.047f,.028f,.21f},
+    .15f,.029f,{.136f,.095f,.63f},.043f,.025f,{.113f,.082f,.60f},
+    .058f,.023f,676.f,.043f,.62f,1.20f,10.5f,3600.f,true
+};
 constexpr EngineSoundProfile L6_japan{
     {6, {1, 5, 3, 6, 2, 4}, {}, {.15f, .07f, .01f, .02f, .08f, .16f},
      4.9f, .1016f, 40.f, 137.f, 364.f, 172.f, .23f, 178.f},
@@ -111,6 +120,7 @@ float Unit(float value) {
 
 const EngineSoundProfile& EngineProfile(EngineModel model) {
     switch (model) {
+        case EngineModel::GX390: return GX390;
         case EngineModel::XL500R: return XL500R;
         case EngineModel::BigRed250: return BigRed250;
         case EngineModel::FourTrax300: return FourTrax300;
@@ -246,7 +256,10 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
     previousThrottle_=throttle;
     constexpr float smooth = .00116f; // 18 ms at 48 kHz.
     constexpr float dcPole = .99935f; // Approximately 5 Hz to retain mono-cylinder idle.
-    if(target.misfire&&!missedPrevious_)missedPending_=true;
+    if(target.misfire&&!missedPrevious_){
+        missedPending_=true;
+        if(p.auxiliary)knock_=.085f;
+    }
     missedPrevious_=target.misfire;
     if(!running)missedPending_=skipCycle_=false;
     for (float& sample : out) {
@@ -257,7 +270,10 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         const float lastPhase=phase_;
         phase_ = Wrap(phase_ + rpm_ / (120.f * SampleRate));
 
-        if(phase_<lastPhase){skipCycle_=missedPending_;missedPending_=false;}
+        if(phase_<lastPhase){
+            if(p.auxiliary&&skipCycle_)afterfire_=.08f; // faint exhaust pop on recovery
+            skipCycle_=missedPending_;missedPending_=false;
+        }
         const float firing=skipCycle_?0.f:1.f;
         // Closed throttle still pumps air. Valve events excite the block and
         // the travelling pressure wave still crosses the pipes and chambers.
@@ -311,7 +327,25 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
 
         const float valveNoise=float((pulseSeed_>>8u)&127u)/63.5f-1.f;
         const float mechanical=overrun*valveRattle_*(.7f*valveNoise+.3f)*.045f;
-        const float mix = blockAir + intakeAir + tail + mechanical;
+        float implement=0.f;
+        if(p.auxiliary){
+            fanRpm_=Approach(fanRpm_,target.fanRpm,smooth);
+            bladeLoad_=Approach(bladeLoad_,Unit(target.toolLoad),smooth);
+            fanPhase_=Wrap(fanPhase_+fanRpm_/(60.f*SampleRate));
+            const float vane=std::sin(4.f*TwoPi*fanPhase_);
+            const float belt=std::sin(12.f*TwoPi*fanPhase_);
+            airSeed_=airSeed_*1664525u+1013904223u;
+            const float white=float(airSeed_>>8u)/8388608.f-1.f;
+            airSlow_=Approach(airSlow_,white,.025f);
+            airFast_=Approach(airFast_,white,.21f);
+            const float wind=airFast_-airSlow_;
+            const float speed=fanRpm_/880.f;
+            const float blower=(.015f+.024f*bladeLoad_)*(vane+.26f*belt)+
+                (.024f+.17f*bladeLoad_)*wind*(1.f+.39f*vane);
+            knock_*=.996f;
+            implement=blower*speed*speed+knock_*(belt+.3f*white);
+        }
+        const float mix = blockAir + intakeAir + tail + mechanical + implement;
         dc_ = mix - previous_ + dcPole * dc_;
         if (std::abs(dc_) < 1.e-20f) dc_ = 0.f;
         previous_ = mix;

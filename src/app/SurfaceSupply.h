@@ -76,6 +76,44 @@ class SurfaceSupply {
     std::vector<Edit> edits_;
     std::set<GpuTileKey> preparingKeys_;
     double soilTime_{};
+    std::vector<SoilSprayBlock> blowerBlocks_;
+    void PublishBlower(Graphics& graphics){
+        const bool clearPrevious=!blowerBlocks_.empty();
+        blowerBlocks_.clear();
+        technical_->VisitSpray([&](WorldPoint at,WorldPoint v,const Matter::SoilHistory& h,
+                                   double age,double r,uint32_t seed,bool mist){
+            // Each block shares one trajectory. Sample the two populations
+            // by volume; never switch the whole packet at 50 percent snow.
+            const auto pos=SplitPosition(at);
+            const double snow=std::clamp(h.snowFraction,0.,1.);
+            const auto total=mist?24u:64u;
+            const auto white=uint32_t(std::lround(snow*total));
+            const double soil=std::max(1.e-12,1.-snow);
+            const auto channel=[&](double mud,double fun,double sand,double gravel,double dry,double green){
+                const double plant=h.grassFraction+h.mossFraction;
+                const double sum=h.sandFraction+h.gravelFraction+h.dryEarthFraction+plant;
+                const double wet=std::max(0.,soil-sum);
+                const double hue=std::lerp(mud,fun,std::clamp(h.forgivingMudFraction/std::max(1.e-12,wet),0.,1.));
+                return (hue*wet+sand*h.sandFraction+gravel*h.gravelFraction+dry*h.dryEarthFraction+green*plant)/soil;
+            };
+            const auto byte=[](double a){return uint32_t(std::clamp(a,0.,1.)*255.+.5);};
+            for(unsigned i=0;i<2;++i){
+                const uint32_t count=i?white:total-white;
+                if(!count)continue;
+                const double red=i?.87:channel(.145,.205,.55,.32,.27,.15);
+                const double green=i?.91:channel(.085,.137,.40,.31,.17,.27);
+                const double blue=i?.94:channel(.045,.078,.23,.30,.085,.076);
+                const uint32_t kind=i?2u:h.sandFraction+h.gravelFraction+h.dryEarthFraction>=soil*.5?1u:0u;
+                const auto code=kind|4u|8u|(mist?16u:0u)|(byte(red)<<8)|(byte(green)<<16)|(byte(blue)<<24);
+                const float grain=float(mist?r*.39:std::min(.026,r*.24));
+                blowerBlocks_.push_back({{pos.high.x,pos.high.y,pos.high.z,float(r)},
+                    {float(v.x),float(v.y),float(v.z),float(age)},
+                    {pos.low.x,pos.low.y,pos.low.z,0.f},
+                    {seed*2654435761u+i*0x5312au,count,code,std::bit_cast<uint32_t>(grain)}});
+            }
+        });
+        if(clearPrevious||!blowerBlocks_.empty())graphics.SetSoilSpray(blowerBlocks_);
+    }
     size_t visibleLeaves_{},detailSlots_{};
     struct DetailGroup {
         Leaves leaves;
@@ -732,6 +770,7 @@ public:
         demand_=std::move(desired);
         const auto soilStart=Clock::now();
         UpdateTechnical(viewer,time,residencyChanged);
+        if(technical_)PublishBlower(graphics);
         const auto now=Clock::now();
         if(technical_){
             const double ms=duration<double,std::milli>(now-soilStart).count();

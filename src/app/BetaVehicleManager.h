@@ -63,6 +63,7 @@ class BetaVehicleManager {
         virtual void Publish(std::vector<SceneNode>&)=0;
         virtual void TrackingChanged(TrackingEvent)=0;
         virtual void UpdateAudio(bool)=0;
+        virtual bool Blowing()const{return false;}
         virtual void ResetParking()=0;
         virtual VehicleLab::BigRedTelemetry BigRedState()const{return {};}
     };
@@ -262,12 +263,18 @@ class BetaVehicleManager {
             if constexpr(requires{session_.Telemetry();})return session_.Telemetry();
             else return {};
         }
+        bool Blowing()const override{
+            if constexpr(requires{session_.Blowing();})return session_.Blowing();
+            return false;
+        }
         void UpdateAudio(bool enabled)override{
             if(enabled&&session_.Running()){
                 if(!audio_)audio_=std::make_unique<VehicleLab::VehicleEngineAudio>(Session::SoundModel);
                 audio_->Update(session_.EngineSound());
             }else if(!session_.Running())audio_.reset();
             else if(audio_)audio_->Update({});
+            if constexpr(requires{session_.BlowerSound();})
+                if(audio_)audio_->UpdateBlower(enabled&&Blowing()?session_.BlowerSound():VehicleLab::EngineTelemetry{});
         }
     };
     VehicleLab::BigRedTuning bigRedTuning_,bikeTuning_{VehicleLab::FactoryBike};
@@ -354,6 +361,7 @@ public:
         releaseBeforeBoard_=true;
     }
     bool Mounted()const{return rider_!=nullptr;}
+    bool Blowing()const{return rider_&&rider_->Blowing();}
     void ResetCurrentVehicle(){if(rider_){rider_->ResetParking();rider_->Publish(poses_);}}
     void EarthResetCycle(){
         if(!rider_)return;

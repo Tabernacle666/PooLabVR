@@ -355,6 +355,11 @@ for y in (.115,.139):
             path.append([((r+dr)*cos(a0),y+dy,z+(r+dr)*sin(a0)) for dr,dy in
                         ((-.006,-.005),(.005,-.008),(.005,.008),(-.006,.005))])
     sweep(strap,belt,path,closed=True)
+    # The belt path is stationary. A printing mark travels on each outer
+    # face, including the arcs around the two unequal pulleys.
+    splice=pivot('SPLICE_'+('A' if y<.127 else 'B'),(.0486,y,.592),root)
+    box(splice,brass,(.0486,y,.592),(.0012,.012,.011))
+    box(splice,white,(.0486,y,.604),(.0012,.012,.003))
 ring(root,cast,(0,.199,height),Y,.019,.043,.067)
 ring(root,steel,(0,.165,height),Y,.018,.035,.009)
 for s in (-1,1):

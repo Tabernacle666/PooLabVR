@@ -41,6 +41,7 @@ struct FourTraxDynamics {
     double rearOmega{}, frontOmega{}, lateralSpeed{}, yawRate{};
     double frontWheelDelta{}, rearWheelDelta{};
     bool axlesInitialized{};
+    FrontImplementLoad implementLoad{};
     bool bladeAttached{},bladeUp{true};
     double bladeAngle{13.};
     double BladeCommandRadians()const{return (-8.+21.*bladeAngle/13.)*Pi/180.;}
@@ -188,7 +189,7 @@ struct FourTraxDynamics {
             const double fore=.30+1.268*std::cos(a)+.205*std::sin(a);
             const double height=.205*(1.-std::cos(a))+1.268*std::sin(a);
             drive.Resolve(motion,input.steering,input.front,input.rear,Tick,fore,height,1.2192);
-        }else drive.Resolve(motion,input.steering,input.front,input.rear,Tick);
+        }else drive.Resolve(motion,input.steering,input.front,input.rear,Tick,0.,0.,0.,implementLoad);
         LockAxles(motion,drive.setup);
         rearOmega=motion.rearOmega;frontOmega=motion.frontOmega;
         rearWheelDelta=(beforeRear+rearOmega)*.5*Tick;

@@ -20,6 +20,7 @@ struct MudParcel {
     // External bulk supply splats at a wider footprint than a coherent clod.
     // Zero preserves the original wheel/tread transport path exactly.
     double supplyFootprintM{};
+    bool fromBlower{};
     double Radius()const {return std::cbrt(3.*volumeM3/(4.*std::numbers::pi));}
 };
 
@@ -77,6 +78,15 @@ class SoilMobility {
     double density_,gravity_;
     std::uint64_t nextId_{1},nextWheel_{1};
     std::vector<MudParcel> parcels_;
+public:
+    struct Delivery {
+        enum class Type { Impact, Crossing, Overlap };
+        Type type;
+        MudParcel parcel;
+        Tangent2 fallback;
+    };
+private:
+    std::vector<Delivery> deliveries_;
     std::set<SoilCellKey> active_;
     // Union of loaded footprints across substeps, in sparse 64-cell row spans.
     std::map<SoilCellKey,uint64_t> footprint_;
@@ -97,6 +107,7 @@ class SoilMobility {
     }
     void DepositParcel(const MudParcel& p){
         if(!InDomain(p.p))return;
+        if(p.fromBlower)deliveries_.push_back({Delivery::Type::Impact,p,p.p});
         const double r=std::max(p.Radius(),p.supplyFootprintM),cell=patch_.CellSize(),area=cell*cell;
         const auto first=patch_.Key({p.p.x-r,p.p.y-r}),last=patch_.Key({p.p.x+r,p.p.y+r});
         std::vector<std::pair<SoilCellKey,double>> cells;
@@ -106,12 +117,29 @@ class SoilMobility {
             if(a>0.){cells.push_back({{x,y},a});sum+=a;}
         }
         if(sum<=0.){const auto k=patch_.Key(p.p);patch_.Deposit(k,{p.volumeM3/area,p.history});return;}
-        for(const auto& [key,weight]:cells){patch_.Deposit(key,{p.volumeM3*weight/(sum*area),p.history});}
+        for(const auto& [key,weight]:cells){
+            const double volume=p.volumeM3*weight/sum;
+            if(p.fromBlower&&!patch_.InMatterDomain(key)){
+                auto part=p;
+                part.volumeM3=volume;
+                part.p={(key.x+.5)*cell,(key.y+.5)*cell};
+                deliveries_.push_back({Delivery::Type::Overlap,part,p.p});
+            }else patch_.Deposit(key,{volume/area,p.history});
+        }
     }
 public:
     SoilMobility(SoilPatch& p,SoilMaterial m,double density=1600.,double gravity=9.81)
         :patch_(p),surface_(p,1),material_(m),density_(density),gravity_(gravity){}
     const auto& Parcels()const{return parcels_;}
+    template<class F> void DrainDeliveries(F&& receive){
+        for(const auto& d:deliveries_)receive(d);
+        deliveries_.clear();
+    }
+    bool ReceiveBlower(MudParcel p){
+        if(!InDomain(p.p))return false;
+        parcels_.push_back(p);
+        return true;
+    }
     void SetImpactQuery(const void* context,MudImpactQuery query){impactContext_=context;impactQuery_=query;}
     std::uint64_t ImpactCount()const{return impactCount_;}
     std::uint64_t FractureCount()const{return fractureCount_;}
@@ -126,13 +154,13 @@ public:
     // Deliberate external material source. Unlike Move/CaptureTread this is
     // new reference volume, not extraction from an existing column.
     bool Supply(Tangent2 position,double height,Tangent2 velocity,double vertical,
-                double volumeM3,SoilHistory history,double footprintM){
+                double volumeM3,SoilHistory history,double footprintM,bool blower=false){
         if(!std::isfinite(position.x)||!std::isfinite(position.y)||!std::isfinite(height)||
            !std::isfinite(velocity.x)||!std::isfinite(velocity.y)||!std::isfinite(vertical)||
            !std::isfinite(volumeM3)||!std::isfinite(footprintM)||
            volumeM3<=0.||footprintM<=0.||!InDomain(position))return false;
         MudParcel parcel{nextId_++,position,velocity,height,vertical,volumeM3,history};
-        parcel.supplyFootprintM=footprintM;
+        parcel.supplyFootprintM=footprintM;parcel.fromBlower=blower;
         parcels_.push_back(parcel);return true;
     }
     // Capture only matter already mobilized by contact shear. Each pocket
@@ -304,10 +332,20 @@ public:
                     const auto clearance=[&](double t){return height(t)-radius-surface_.Height(position(t));};
                     if(!InDomain(p.p))return true;
                     if(clearance(0.)<=0.){DepositParcel(p);return true;}
-                    if(!InDomain(position(h)))return true; // existing absorbing site boundary
+                    if(!InDomain(position(h))){
+                        // A transferred stock keeps its history, momentum and remaining flight.
+                        if(p.fromBlower){
+                            auto next=p;
+                            next.p=position(remaining);next.height=height(remaining);
+                            next.vertical-=gravity_*remaining;
+                            deliveries_.push_back({Delivery::Type::Crossing,next,p.p});
+                        }
+                        return true;
+                    }
                     if(clearance(h)<=0.){
                         double lo=0.,hi=h;
                         for(int i=0;i<10;++i){const double mid=(lo+hi)*.5;if(clearance(mid)>0.)lo=mid;else hi=mid;}
+                        p.height=height(hi);p.vertical-=gravity_*hi;
                         p.p=position(hi);DepositParcel(p);return true;
                     }
                     const auto next=position(h);const double nextHeight=height(h);

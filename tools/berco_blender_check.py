@@ -117,6 +117,9 @@ def check_tool(path):
     node("BRC_CRANK", "BRC_GX390", [0, 0, 0])
     node("BRC_THROTTLE", "BRC_GX390")
     node("BRC_BELTS", "BRC_ROOT")
+    for name in ("BRC_SPLICE_A", "BRC_SPLICE_B"):
+        node(name, "BRC_ROOT")
+        check_part(name)
     driver = node("BRC_DRIVER", "BRC_ROOT")
     pto = node("BRC_PTO", "BRC_ROOT")
     close(gx[:2], driver[:2], "Axe du vilebrequin")
