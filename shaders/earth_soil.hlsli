@@ -1,5 +1,44 @@
 #ifndef OASIS_EARTH_SOIL_HLSLI
 #define OASIS_EARTH_SOIL_HLSLI
+// Reproject the fragment, not the three corners. Mapping 3 holds the planet
+// centre, cos(latitude), sin/cos(longitude) and sin(latitude) of the ENU frame.
+struct EarthMapSample {
+    float weight;
+    float wet;
+    float3 land;
+    float3 up;
+};
+EarthMapSample EarthMap(Surface s,float3 world,float footprint,float3 dx,float3 dy){
+    EarthMapSample m=(EarthMapSample)0;
+    // Crossfade when a native support interval fits inside a pixel. No
+    // camera height, triangle size or distance participates in the UV.
+    m.weight=smoothstep(50.f,100.f,footprint);
+    if(m.weight<=0.f||s.emissive==0xffffffffu){m.weight=0.f;return m;}
+    const float4 origin=s.mapping[3].offsetScale;
+    const float4 basis=s.mapping[3].rotationSet;
+    const float3 p=world-origin.xyz;
+    m.up=normalize(p);
+    const float3 pole=float3(0.f,basis.z,origin.w);
+    const float along=p.y*origin.w-p.z*basis.z;
+    const float2 equator=float2(along*basis.y-p.x*basis.x,along*basis.x+p.x*basis.y);
+    const float radius=length(equator);
+    const float lon=radius>0.f?atan2(equator.y,equator.x):0.f;
+    const float lat=atan2(dot(p,pole),radius);
+    const float2 uv=float2(.5f+lon*.15915494309f,.5f-lat*.31830988618f);
+    // Analytic gradients stay local across +/-180 degrees. At the pole,
+    // a pixel spans the axis and has no unique east direction.
+    const float3 east=cross(p,pole)/max(radius,1.f);
+    const float3 north=cross(east,m.up);
+    const float3 du=east*(.15915494309f/max(radius,footprint));
+    const float3 dv=north*(-.31830988618f/length(p));
+    const float2 gx=float2(dot(du,dx),dot(dv,dx)),gy=float2(dot(du,dy),dot(dv,dy));
+    Texture2D<float4> map=ResourceDescriptorHeap[NonUniformResourceIndex(s.emissive)];
+    SamplerState filtering=SamplerDescriptorHeap[NonUniformResourceIndex((uint)basis.w)];
+    const float4 rgba=map.SampleGrad(filtering,uv,gx,gy);
+    m.land=rgba.rgb/max(rgba.a,1.f/255.f);
+    m.wet=1.f-rgba.a;
+    return m;
+}
 bool EarthBarren(float biome){
     const uint b=(uint)round(biome);
     return b==14u||b==16u||b==20u||b==22u||b==26u;

@@ -1072,7 +1072,9 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         minimal.reflection=0.f;return minimal;
     }
     // Derivatives before divergent material/ray branches, in the actual per-eye render space.
-    const float2 worldDerivatives=float2(length(ddx(fromEye)),length(ddy(fromEye)));
+    const float3 groundDx=ddx(fromEye),groundDy=ddy(fromEye);
+    const float2 worldDerivatives=float2(length(groundDx),length(groundDy));
+    const float pixelWidth=max(worldDerivatives.x,worldDerivatives.y);
     [branch]if(s.extra.w==16u){
         // UV gradients recover the moving fragment's tangent frame. Both
         // virtual layers follow the same world-space depth in stereo.
@@ -1100,6 +1102,8 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     const bool receptionSoil=s.extra.w==18u;
     if(receptionSoil)s.extra.w=14u;
     const bool hydro=s.extra.w==17u||earthSoil;
+    EarthMapSample geography=(EarthMapSample)0;
+    [branch]if(earthSoil)geography=EarthMap(s,i.world,pixelWidth,groundDx,groundDy);
     float2 hydroSample=0.f;
     float soilRoughness=.97f;
     if(hydro){
@@ -1108,14 +1112,13 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         if(earthSoil||i.uv1.y>.5f){
             float coast=i.uv1.x;
             float wet=saturate(.5f+coast/max(fwidth(coast),.001f));
-            hydroSample=float2(wet,wet*(OceanDepth(coast)/12.f));
+            hydroSample=lerp(float2(wet,wet*(OceanDepth(coast)/12.f)),geography.wet.xx,geography.weight);
         }else if(s.emissive!=0xffffffffu){
             hydroSample=SampleMaterial(s.emissive,s,3,i.uv,i.uv1).rg;
         }
         // Continue through the original scanned-soil path on dry pixels.
         s.extra.w=14u;s.emissive=0xffffffffu;s.opticalPolicy.x=0.f;
     }
-    const float pixelWidth=max(worldDerivatives.x,worldDerivatives.y);
     const float solarFootprint=max(worldDerivatives.x,worldDerivatives.y);
     const float diffuseTransmission=s.extra.z!=0u?saturate(s.opticalLayers.w):0.f;
     const float3 solarNormal=diffuseTransmission>0.f&&HasGlobalSun&&dot(n,SolarDirection(i.world))<0.f?-n:n;
@@ -1348,6 +1351,11 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     // roughness map contains local dark texels.
     if(s.extra.w==9u)roughness=max(roughness,.82f);
     if(s.extra.w==14u)roughness=max(roughness,.80f);
+    if(geography.weight>0.f){
+        base=lerp(base,geography.land,geography.weight);
+        n=normalize(lerp(n,geography.up,geography.weight));
+        roughness=lerp(roughness,.94f,geography.weight);
+    }
     [branch]if(hydro&&hydroSample.x>.001f){
         const float wet=saturate(hydroSample.x);
         const float depth=12.f*hydroSample.y/max(wet,.001f);
@@ -1362,7 +1370,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         slope+=.035f*f1*float2(-.32f,.95f)*cos(dot(p,float2(-1.8f,5.4f))-t*1.9f);
         slope+=.026f*f2*float2(.71f,-.71f)*cos(dot(p,float2(20.f,-20.f))-t*4.2f);
         slope+=.018f*f2*float2(.94f,.34f)*cos(dot(p,float2(36.f,13.f))+t*5.1f);
-        const float3 up=normalize(i.normal);
+        const float3 up=normalize(lerp(i.normal,geography.up,geography.weight));
         float3 ripple=float3(slope.x,0.f,slope.y);
         if(i.uv1.y>.5f){
             // Rotate the slope from campus up to the local radial normal.

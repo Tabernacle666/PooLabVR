@@ -22,6 +22,7 @@
 #include "TerrBench.h"
 #include "ForestPopulation.h"
 #include "SurfaceSupply.h"
+#include "EarthCartography.h"
 #include "EarthRoadMask.h"
 #include "ReceptionContent.h"
 #include "Hydrography.h"
@@ -2279,6 +2280,33 @@ Pose BetaSpawn(const BuildingCampus& building){
     return SolarLookAt(eye,Add(eye,master.PlaceDirection({0.f,0.f,1.f})));
 }
 
+// Earth uses the hydro descriptor as a cartographic map. The surface
+// shader consumes this descriptor before any emissive material operations.
+void InstallEarthCartography(SceneData& scene,WorldPoint center){
+    const auto started=GetTickCount64();
+    EarthCartography map(*ActiveEarthAtlas);
+    TextureData image{};
+    image.width=map.width;image.height=map.height;image.format=DXGI_FORMAT_R8G8B8A8_UNORM;
+    image.mips=uint32_t(map.offsets.size());
+    image.bytes=std::move(map.bytes);image.offsets=std::move(map.offsets);
+    const auto east=EarthGeo::East(),up=EarthGeo::Up(),north=EarthGeo::North();
+    const auto sampler=uint32_t(scene.samplers.size());
+    SamplerData sampling{};sampling.wrapT=33071u; // wrap longitude, clamp latitude
+    sampling.minFilter=SamplerData::Anisotropic4;
+    scene.samplers.push_back(sampling);
+    for(size_t k=0;k<scene.materialNames.size();++k)if(scene.materialNames[k]=="Island soil"){
+        auto& soil=scene.materials.at(k);
+        soil.emissive=uint32_t(scene.textures.size());soil.samplers[3]=sampler;
+        soil.mapping[3].offsetScale={float(center.x),float(center.y),float(center.z),float(north.z)};
+        soil.mapping[3].rotationSet={float(-east.x),float(east.y),float(up.z),0.f};
+    }
+    char line[192];
+    std::snprintf(line,sizeof(line),"planet_cartography width=%u height=%u levels=%u bytes=%zu build_ms=%llu\r\n",
+        image.width,image.height,image.mips,image.bytes.size(),static_cast<unsigned long long>(GetTickCount64()-started));
+    DiagnosticLine(line);
+    scene.textures.push_back(std::move(image));
+}
+
 LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND window,InputSystem& input,
                  const std::wstring& config,SceneData& scene,WorldRegistry& world,JobSystem& jobs,
                  RenderContributions contributions,bool logo,NavigationContinuity& navigation,
@@ -4239,6 +4267,8 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                         auto& material=campusScene->materials[i];
                         material.unlit=EarthFreeRoam()?19u:18u;
                     }
+                if(FirstPlanetReception&&EarthFreeRoam())
+                    InstallEarthCartography(*campusScene,building->Territory().Body().center);
             }
             if(betaMode&&!mg2Review&&worktop&&mg2Catalog){
                 try{mg2Catalog->InstallOfficePc(*campusScene,*worktop,std::filesystem::path(AssetPath(L"office1994")));}

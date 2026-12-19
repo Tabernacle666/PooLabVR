@@ -56,6 +56,7 @@ struct EarthSample {
     bool Grass()const{return biome!=MontrealMud&&!Water()&&!Desert()&&!Ice();}
 };
 class EarthAtlas {
+    friend struct EarthCartography;
     struct Grid {
         uint32_t w{},h{};double west{},south{},east{},north{};
         std::vector<uint8_t> biomes;std::vector<int16_t> heights;
@@ -101,6 +102,7 @@ class EarthAtlas {
         bytes(g.heights.data(),g.heights.size()*sizeof(int16_t));
     }
 public:
+    static constexpr double PolarIceLatitude=82.;
     explicit EarthAtlas(const std::filesystem::path& dir):world_(Grid::Read(dir/"world.geo")),montreal_(dir){
         Fingerprint(world_);
         for(auto f:{"montreal.geo","grand_canyon.geo","alps.geo","himalaya.geo"}){
@@ -153,7 +155,7 @@ public:
             }
             return d;
         }
-        if(c.lat>=82.&&s.biome==0)return {15,.25f}; // static polar sea-ice baseline, not a measured ice map
+        if(c.lat>=PolarIceLatitude&&s.biome==0)return {15,.25f}; // static polar sea-ice baseline, not a measured ice map
         return s;
     }
     EarthSample At(WorldPoint relative)const{return At(EarthGeo::Geographic(relative));}
