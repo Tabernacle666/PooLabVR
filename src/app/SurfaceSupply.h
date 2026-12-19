@@ -423,7 +423,13 @@ class SurfaceSupply {
                 const auto n=EarthFreeRoam()?ReliefNormal(surface,x,y,z):WorldPoint{};
                 for(auto point:{x,y,z})AppendVertex(surface,batch,point,biome,n);
             };
-            if(nearYard)Yard::Paint(surface.body.center,a,b,c,paint);
+            if(Playfield::enabled&&EarthFreeRoam()){
+                Playfield::RoadPaint(surface.body.center,a,b,c,[&](WorldPoint x,WorldPoint y,WorldPoint z,float kind){
+                    if(!kind){paint(x,y,z,false);return;}
+                    const auto n=ReliefNormal(surface,x,y,z);
+                    for(auto p:{x,y,z})AppendVertex(surface,batch,p,kind,n);
+                });
+            }else if(nearYard)Yard::Paint(surface.body.center,a,b,c,paint);
             else paint(a,b,c,false);
         };
         const auto triangle=[&](GpuTileKey cell,WorldPoint a,WorldPoint b,WorldPoint c){
@@ -521,7 +527,7 @@ class SurfaceSupply {
                     constexpr float classes[]{21,18,2,19,21,20,19,21,22,23,17};
                     const auto cover=unsigned(leaf->cover[cell]);
                     const bool mud=Matter::IslandMud(leaf->substrate)&&(cover==0||cover==4||cover==3);
-                    const float biome=mud?26.f:classes[std::min(cover,10u)];
+                    const float biome=mud?(Playfield::enabled?21.f:26.f):classes[std::min(cover,10u)];
                     AppendVertex(surface,batch,a.point,biome,a.normal);
                     AppendVertex(surface,batch,b.point,biome,b.normal);
                     AppendVertex(surface,batch,c.point,biome,c.normal);
@@ -615,11 +621,20 @@ class SurfaceSupply {
         surface.Select(eye,result.reach,result.projection,result.fine,[&](WorldPoint a,WorldPoint b,WorldPoint c){
             for(auto p:{a,b,c})result.extent2=std::max(result.extent2,PlanetSurface::Distance2(p-result.surface));
             EmitOutsideSites(surface,matter,0,surface.Warp(a),surface.Warp(b),surface.Warp(c),[&](WorldPoint x,WorldPoint y,WorldPoint z){
-                if(result.batches.empty()||result.batches.back().vertices.size()>=3ull*capacity){
-                    Batch block;block.anchor=x;result.batches.push_back(std::move(block));
-                }
-                AppendGround(surface,result.batches.back(),x,y,z);
-                ++result.triangles;
+                const auto push=[&](WorldPoint p,WorldPoint q,WorldPoint r,float kind){
+                    if(result.batches.empty()||result.batches.back().vertices.size()>=3ull*capacity){
+                        Batch block;block.anchor=p;result.batches.push_back(std::move(block));
+                    }
+                    auto& batch=result.batches.back();
+                    if(!kind)AppendGround(surface,batch,p,q,r);
+                    else{
+                        const auto n=ReliefNormal(surface,p,q,r);
+                        for(auto v:{p,q,r})AppendVertex(surface,batch,v,kind,n);
+                    }
+                    ++result.triangles;
+                };
+                if(Playfield::enabled)Playfield::RoadPaint(surface.body.center,x,y,z,push);
+                else push(x,y,z,0.f);
             });
         });
         result.buildMs=std::chrono::duration<double,std::milli>(Clock::now()-start).count();

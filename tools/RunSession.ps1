@@ -155,6 +155,11 @@ try {
                 if ($env:OASIS_COOP -eq '1') {
                     $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
                     $env:OASIS_BIGRED_GLB = $bigred.Model
+                    foreach ($prop in @('lamp','shelter','hydrant','shed','rockstar','library','bench','bin')) {
+                        $staged = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle $prop
+                        Set-Item -Path ("Env:OASIS_COOP_" + $prop.ToUpperInvariant()) -Value $staged.Model
+                    }
+                    $env:OASIS_COOP_GUITAR = Join-Path $repo 'assets\buildings\oasis\urban-guitar.gltf'
                 } else {Remove-Item Env:OASIS_BIGRED_GLB -ErrorAction SilentlyContinue}
             }
             if (($PlanetBenchmarkKm -gt 0 -or $env:OASIS_EARTH_LEGACY -eq '1') -and $PlanetBenchmarkTree -notin @('empty','ground','grass','trees','offices')) {

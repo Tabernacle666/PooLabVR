@@ -1,5 +1,6 @@
 #pragma once
 #include "SoilPatch.h"
+#include "../core/CoopLandscape.h"
 #include "../core/EarthAtlas.h"
 #include "../core/EarthRoadMask.h"
 #include <array>
@@ -60,6 +61,22 @@ public:
     }
     static Material RecipeAt(WorldPoint relative,const EarthAtlas& atlas){
         const auto geo=atlas.At(relative);
+        if(Playfield::enabled&&!geo.Water()){
+            const auto p=Playfield::Local(relative);
+            if(std::abs(p.z-Playfield::road)<Playfield::halfRoad)return Material::Asphalt;
+            if(Playfield::Near(relative)){
+                using C=Playfield::Cover;
+                switch(Playfield::Kind(p)){
+                    case C::Asphalt:return Material::Asphalt;
+                    case C::Mud:return Material::PlanetMarsh;
+                    case C::Sand:return Material::PlanetSand;
+                    case C::Trail:return Material::Dry;
+                    case C::Turf:return Material::GrassFatal;
+                    default:return Material::Grass;
+                }
+            }
+            if(geo.biome==EarthSample::MontrealMud)return Material::Grass;
+        }
         if(geo.biome==EarthSample::MontrealMud){
             const auto d=relative*(Planet::Radius/relative.Length());
             return MarshWeight(d.x,d.z)>.56?Material::PlanetMarsh:Material::PlanetMud;
@@ -103,6 +120,19 @@ inline std::array<float,2> EarthGroundUV(WorldPoint p,WorldPoint anchor,float bi
 inline float EarthTerrainClass(WorldPoint relative){
     const auto geo=ActiveEarthAtlas->At(relative);
     if(geo.Water())return float(geo.biome)+1.f;
+    if(Playfield::enabled){
+        if(Playfield::Near(relative)){
+            using C=Playfield::Cover;
+            switch(Playfield::Kind(Playfield::Local(relative))){
+                case C::Asphalt:return 23.f;
+                case C::Mud:return 21.f;
+                case C::Sand:return 14.f;
+                case C::Trail:return 11.f;
+                default:return 5.f;
+            }
+        }
+        if(geo.biome==EarthSample::MontrealMud)return 5.f;
+    }
     if(geo.biome==EarthSample::MontrealMud)return 26.f;
     if(geo.Desert())return 14.f; // virgin planetary sand recipe
     if(geo.Ice())return 16.f; // virgin planetary snow recipe

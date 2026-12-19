@@ -1,6 +1,7 @@
 #pragma once
 #include "WorldCoordinates.h"
 #include "EarthAtlas.h"
+#include "CoopLandscape.h"
 #include "Mg2Error.h"
 #include <array>
 #include <optional>
@@ -52,6 +53,8 @@ struct PlanetSurface {
             height+=amplitude*(envelope*(std::sin(phase)+.18*std::sin(2.*phase+.7))
                                +.35*std::sin(cross));
         }
+        if(Playfield::enabled&&Playfield::Near(relative))
+            height=Playfield::Grade(Playfield::Local(relative),height);
         return p+body.Up(p)*height;
     }
     static double Distance2(WorldPoint a){return a.x*a.x+a.y*a.y+a.z*a.z;}
@@ -102,6 +105,9 @@ struct PlanetSurface {
         };
         std::optional<WorldPoint> result;
         auto hit=[&](WorldPoint a,WorldPoint b,WorldPoint c){
+            if(Playfield::enabled&&Playfield::Near(q-body.center,90.)&&
+               (q.x<std::min({a.x,b.x,c.x})-.01||q.x>std::max({a.x,b.x,c.x})+.01||
+                q.z<std::min({a.z,b.z,c.z})-.01||q.z>std::max({a.z,b.z,c.z})+.01))return;
             a=Warp(a);b=Warp(b);c=Warp(c);
             const auto e=b-a,f=c-a,h=cross(u,f);
             const auto det=dot(e,h);
@@ -377,29 +383,35 @@ private:
         // splits. A shared edge decides solely from its own midpoint.
         const bool local=side==Step&&EarthFreeRoam()&&lo.y>body.center.y&&
             std::abs(lo.x-body.center.x-4900.)<2300.&&std::abs(lo.z-body.center.z+550.)<2300.;
-        for(unsigned j=2;j<n;++j){
-            if(!local){emit(points[0],points[j-1],points[j]);continue;}
-            const WorldPoint v[]{points[0],points[j-1],points[j]};
+        const bool course=side==Step&&Playfield::enabled&&Playfield::Near(center-body.center,105.);
+        const auto refine=[&](auto&& self,WorldPoint p0,WorldPoint p1,WorldPoint p2,unsigned level)->void{
+            const WorldPoint v[]{p0,p1,p2};
             WorldPoint m[3];
             unsigned count=0,split=0,whole=0;
             for(unsigned i=0;i<3;++i){
                 const auto mid=(v[i]+v[(i+1)%3])*.5;
-                if(SplitMountEdge(mid)){
+                if((level==0&&local&&SplitMountEdge(mid))||
+                   (course&&level<5&&Playfield::Split(mid-body.center,(v[i]-v[(i+1)%3]).Length()))){
                     ++count;split=i;m[i]=body.Surface(mid);
                 }else whole=i;
             }
+            const auto next=[&](WorldPoint x,WorldPoint y,WorldPoint z){
+                if(course)self(self,x,y,z,level+1);
+                else emit(x,y,z);
+            };
             if(!count)emit(v[0],v[1],v[2]);
             else if(count==1){
-                emit(v[split],m[split],v[(split+2)%3]);
-                emit(m[split],v[(split+1)%3],v[(split+2)%3]);
+                next(v[split],m[split],v[(split+2)%3]);
+                next(m[split],v[(split+1)%3],v[(split+2)%3]);
             }else if(count==2){
                 const auto a=whole,b=(a+1)%3,c=(a+2)%3;
-                emit(v[a],v[b],m[b]);emit(v[a],m[b],m[c]);emit(m[c],m[b],v[c]);
+                next(v[a],v[b],m[b]);next(v[a],m[b],m[c]);next(m[c],m[b],v[c]);
             }else{
-                for(unsigned i=0;i<3;++i)emit(v[i],m[i],m[(i+2)%3]);
-                emit(m[0],m[1],m[2]);
+                for(unsigned i=0;i<3;++i)next(v[i],m[i],m[(i+2)%3]);
+                next(m[0],m[1],m[2]);
             }
-        }
+        };
+        for(unsigned j=2;j<n;++j)refine(refine,points[0],points[j-1],points[j],0);
     }
 };
 

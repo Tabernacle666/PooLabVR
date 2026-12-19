@@ -191,7 +191,7 @@ public:
     ~OfficePcRuntime(){RequestStop();}
     OfficePcRuntime(const OfficePcRuntime&)=delete;
     OfficePcRuntime& operator=(const OfficePcRuntime&)=delete;
-    void Tick(const FrameInput& input,Graphics& graphics,BuildingCampus& campus){
+    void Tick(const FrameInput& input,Graphics& graphics,BuildingCampus& campus,std::vector<std::byte>* output=nullptr){
         const auto now=std::chrono::steady_clock::now();
         const auto& pc=input.officePc;
         const bool selected=input.controlContext==ControlContext::OfficePc&&!pc.returning&&pc.host;
@@ -202,7 +202,7 @@ public:
         // One VGA texture and one live VM. Keep the last desk running after
         // standing up, until the idle deadline or a different desk takes over.
         if(selected&&(building_!=pc.building||host_!=pc.host)){
-            if(screenAwake_)campus.SetPcScreen(building_,host_,false);
+            if(!output&&screenAwake_)campus.SetPcScreen(building_,host_,false);
             building_=pc.building;host_=pc.host;screenAwake_=false;seated_=false;
         }
         if(selected!=seated_||dx!=0.f||dy!=0.f||buttons!=lastButtons_)
@@ -210,10 +210,10 @@ public:
         seated_=selected;
         const bool awake=host_&&now-lastActivity_<std::chrono::minutes(5);
         if(awake!=screenAwake_){
-            campus.SetPcScreen(building_,host_,awake);
+            if(!output)campus.SetPcScreen(building_,host_,awake);
             screenAwake_=awake;
         }
-        if(selected||pc.returning)campus.MovePcMouse(building_,host_,selected?pc.mouseOffset:XMFLOAT3{});
+        if(!output&&(selected||pc.returning))campus.MovePcMouse(building_,host_,selected?pc.mouseOffset:XMFLOAT3{});
         const auto key=host_?std::to_string(building_)+"."+std::to_string(host_):std::string{};
         std::vector<std::byte> pixels;
         {
@@ -238,7 +238,8 @@ public:
                 for(size_t i=3;i<pixels.size();i+=4)pixels[i]=std::byte{255};
             }
         }
-        if(!pixels.empty())graphics.QueueOfficePcFrame(std::move(pixels));
+        if(output)*output=std::move(pixels);
+        else if(!pixels.empty())graphics.QueueOfficePcFrame(std::move(pixels));
     }
 };
 }

@@ -1,5 +1,5 @@
 # Stage the selected GLB and any rig metadata for the lab or BETA session.
-param([Parameter(Mandatory=$true)][ValidateSet('bike','bigred','fourtrax','berco48','truck','lamp','hydrant','shelter','shed','street','book','rockstar')][string]$Vehicle)
+param([Parameter(Mandatory=$true)][ValidateSet('bike','bigred','fourtrax','berco48','truck','lamp','hydrant','shelter','shed','street','book','rockstar','library','bench','bin')][string]$Vehicle)
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
@@ -14,6 +14,9 @@ $package = switch ($Vehicle) {
     'fourtrax' { @{Archive='PATCH-026-trx300fw-1994.zip';Model='trx300fw-1994.glb';Rig='trx300fw-1994-rig.json'} }
     'bigred' { @{Archive='PATCH-014-atc250es-1985.zip';Model='atc250es-1985.glb';Rig='atc250es-1985-rig.json'} }
     'book' { @{Archive='PATCH-021-fables-1668';Model='Fables-1668.glb'} }
+    'library' { @{Archive='PATCH-011-bibliotheque.zip';Model='kit/bibliotheque_clairsemee.gltf'} }
+    'bench' { @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/banc_parc_fer_forge_patine.gltf'} }
+    'bin' { @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/corbeille_verte_cerceaux_patine.gltf'} }
     'rockstar' { @{Archive='PATCH-022-rockstar-1994.zip';Model='rockstar-1994.glb'} }
     'truck' { @{Archive='PATCH-019-f150-1994';Model='f150-1994-chassis.glb';Rig='f150-1994-rig.json'} }
 }

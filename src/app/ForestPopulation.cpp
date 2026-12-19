@@ -44,6 +44,8 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     };
     const auto random=[](uint32_t seed,uint32_t salt){return BotanicalVariation::Random(seed^salt);};
     result.habitat=[](WorldPoint relative,double radius){
+        if(Playfield::enabled)return Playfield::Near(relative,radius)||
+            std::abs(Playfield::Local(relative).z-Playfield::road)<=radius+105.;
         return EarthFreeRoam()?ActiveEarthAtlas->MayContainVegetation(relative,radius):FirstPlanetReception||OceanGeography::Coast(relative)<=radius;
     };
     const auto habitat=[hydro,stock,domain](XMFLOAT3 pos,int face,bool shore){
@@ -126,7 +128,10 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         // A straddling page is always resolved at the individual roots.
         const auto coast=OceanGeography::Coast(page.origin-stock.body.center);
         const double margin=stock.Width()+2.*stock.step;
-        if(EarthFreeRoam()){
+        if(Playfield::enabled){
+            const auto r=page.origin-stock.body.center;
+            if(!Playfield::Near(r,margin)&&std::abs(Playfield::Local(r).z-Playfield::road)>margin+105.)return;
+        }else if(EarthFreeRoam()){
             if(!ActiveEarthAtlas->MayContainVegetation(page.origin-stock.body.center,margin))return;
         }else if(coast>margin)return;
         const bool shore=EarthFreeRoam()||coast>=-margin;
@@ -134,7 +139,38 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         const auto anchor=PlantStock::Local(page.origin-stock.body.center,face)+stock.body.center;
         const auto owns=[&](int x,int z){return stock.Owner(x,z,face)==page.key;};
         auto& plants=page.plants;
-        if(FirstPlanetReception&&!EarthFreeRoam()&&ReceptionTreeProfile==ReceptionTrees::Low){
+        if(Playfield::enabled){
+            // Reuse the native tree assemblies, page identities, root seating and MG2 selection.
+            const auto hero=stock.body.center+Playfield::Point(Playfield::parkX,Playfield::parkZ);
+            for(int z=page.z;z<page.z+page.depth;++z)for(int x=page.x;x<page.x+page.width;++x){
+                if(!owns(x,z))continue;
+                const auto id=base+TreeSlotsPerCell*LocalCell(x,z);
+                const TerritorialCatalog::Cell cell{x,z,face};
+                const auto bounds=territory.Bounds(cell);
+                const bool veteran=!face&&hero.x>=bounds.left&&hero.x<bounds.right&&hero.z>=bounds.front&&hero.z<bounds.back;
+                if(veteran){
+                    const auto offset=RelativeTo(hero,anchor);
+                    plants.push_back({offset.x,offset.z,1.18f,1.09f,5u,id,0u,0u,offset.y});
+                    continue;
+                }
+                for(unsigned ordinal=0;ordinal<2;++ordinal){
+                    const auto seed=TerritorialCatalog::Seed(cell,0x54524545u^(ordinal+1u)*0x9e3779b9u);
+                    if(random(seed,0x44454e53u)>.52f)continue;
+                    const auto root=territory.PlantPosition(cell,0x504c414eu^(ordinal+1u)*0x85ebca6bu);
+                    if(!std::isfinite(root.y))continue;
+                    const auto r=PlantStock::Global(root-stock.body.center,face);
+                    const auto p=Playfield::Local(r);
+                    const double dist=std::abs(p.z-Playfield::road);
+                    if(dist<8.||dist>Playfield::halfRoad+100.||
+                       (Playfield::Near(r)&&Playfield::Clearing(p))||ActiveEarthAtlas->At(r).Water())continue;
+                    const auto offset=RelativeTo(root,anchor);
+                    const float roll=random(seed,0x53504543u);
+                    const unsigned model=ordinal?4u:roll<.18f?5u:roll<.65f?3u:2u;
+                    plants.push_back({offset.x,offset.z,.82f+.31f*random(seed,0x53495a45u),
+                        XM_2PI*random(seed,0x816u),model,id+ordinal,0u,0u,offset.y});
+                }
+            }
+        }else if(FirstPlanetReception&&!EarthFreeRoam()&&ReceptionTreeProfile==ReceptionTrees::Low){
             for(int z=page.z;z<page.z+page.depth;++z)for(int x=page.x;x<page.x+page.width;++x){
                 if(!owns(x,z))continue;
                 const int group=int(std::floor(double(x)/20.));
@@ -211,7 +247,18 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 const double py=!face&&TerritorialCatalog::Valid(cell)?territory.Support(px,pz):stock.body.TangentHeight(px,pz);
                 const XMFLOAT3 pos{float(px),float(py),float(pz)};
                 if(!std::isfinite(pos.y)||(!FirstPlanetReception&&habitat(pos,face,shore)==VisualHydrography::Lake))continue;
-                if(EarthFreeRoam()){
+                bool longGrass=false;
+                if(Playfield::enabled){
+                    const auto rel=PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
+                    if(!Playfield::Near(rel))continue;
+                    const auto p=Playfield::Local(rel);
+                    longGrass=Playfield::Park(p);
+                    if(!longGrass){
+                        if(Playfield::Clearing(p)||std::abs(p.z-Playfield::road)<10.)continue;
+                        const Playfield::Tracks t(p);
+                        if(t.mud<14.||std::abs(t.sand)<11.||t.path<10.||Playfield::Kind(p)==Playfield::Cover::Mud)continue;
+                    }
+                }else if(EarthFreeRoam()){
                     const auto relative=PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
                     if(!ActiveEarthAtlas->At(relative).Grass())continue;
                 }else if(FirstPlanetReception){
@@ -223,7 +270,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 // This is a world-space habitat field, not a camera distance fade.
                 constexpr float clearingHeight=1.68f,understoryHeight=.65f;
                 const float forestWeight=std::clamp((densityAt({px,py,pz},face)-.15f)/.25f,0.f,1.f);
-                const float height=FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
+                const float height=longGrass?(.72f+.38f*random(seed,0x47524153u)):FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
                     forestWeight*forestWeight*(3.f-2.f*forestWeight));
                 if(!FirstPlanetReception&&!allows(pos,coverRadius[6],face))continue;
                 const float yaw=float(seed&3u)*XM_PIDIV2;
@@ -255,7 +302,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     };
     // Cache only the deterministic reception world; mutable player deltas,
     // physical instance handles and GPU allocations are deliberately absent.
-    auto bake=FirstPlanetReception?WorldPlantBake::Open(stock,territory,sites->clearances,
+    auto bake=FirstPlanetReception&&!Playfield::enabled?WorldPlantBake::Open(stock,territory,sites->clearances,
         radius,coverRadius,understory,atmosphere):nullptr;
     if(PlanetBakeOnly&&!bake)Fail("World bake directory unavailable");
     result.prepare=[recipe,bake](PlantPage& page,uint32_t base){

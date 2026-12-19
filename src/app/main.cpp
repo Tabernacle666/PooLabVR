@@ -93,6 +93,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
     }
     const std::wstring capturePath=diagnosticDirectory.empty()?std::wstring{}:diagnosticDirectory+L"\\OASIS.png";
     HWND window=OASIS::CreateOutputWindow(instance);
+    if(!window)return 0;
     int result=0;
     std::atomic<bool> stop{};
     std::atomic<bool> finished{};

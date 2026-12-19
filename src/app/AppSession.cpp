@@ -2368,7 +2368,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(lodTest&&!(lodRouteExtent.w>0.f))Fail("LOD route bounds");
     const uint32_t sphereCount=scene.sphereObjectOffsets.empty()?1u:uint32_t(scene.sphereObjectOffsets.size()-1u);
     const bool paired=sphereCount>1u;
-    PostMessageW(window,OutputWindowMessage,0,0);
+    if(!Playfield::enabled)PostMessageW(window,OutputWindowMessage,0,0);
     auto atmosphere=DefaultAtmosphere(logo);
     if(scene.solarSystem){atmosphere.radius=0.f;atmosphere.density=0.f;atmosphere.membrane=false;atmosphere.forestAtmosphere=betaMode;}
     if(betaMode){
@@ -2468,7 +2468,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::optional<BetaVehicleManager> vehicles;
     const bool coop=betaMode&&!planetBenchmark&&GetEnvironmentVariableW(L"OASIS_COOP",nullptr,0)!=0;
     if(betaMode&&!mg2Review&&!planetBenchmark){
-        vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight,false,coop);
+        vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight,false,coop&&couchMenu.split);
         if(!FirstPlanetReception&&!building->MudExperiment())InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
         if(persistVehicles){
             std::error_code ec;
@@ -2536,7 +2536,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(coop){
         if(!surfaceSupply||!ActivePlanetSoil||!vehicles||!building||!terrFlora)Fail("Coop needs Earth and both vehicles");
         return RunCouch(stop,frameSeen,window,input,scene,world,jobs,contributions,*building,
-                        *terrFlora,*vehicles,*surfaceSupply,atmosphere,materialProfiles);
+                        *terrFlora,*vehicles,*surfaceSupply,atmosphere,materialProfiles,profileFolder);
     }
     XR xr;Graphics graphics;
     MarkDiagnosticStartupProgress();
@@ -4117,14 +4117,15 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     ActiveEarthRoadMask.reset();
     ActiveEarthMatter.reset();
     ActiveEarthAtlas.reset();
+    Playfield::enabled=betaMode&&PlanetBenchmarkKm<=0.&&GetEnvironmentVariableW(L"OASIS_COOP",nullptr,0)!=0;
     wchar_t legacy[4]{};
-    if(betaMode&&PlanetBenchmarkKm<=0.&&!(GetEnvironmentVariableW(L"OASIS_EARTH_LEGACY",legacy,4u)==1u&&legacy[0]==L'1')){
+    if(Playfield::enabled||(betaMode&&PlanetBenchmarkKm<=0.&&!(GetEnvironmentVariableW(L"OASIS_EARTH_LEGACY",legacy,4u)==1u&&legacy[0]==L'1'))){
         ActiveEarthAtlas=std::make_unique<EarthAtlas>(std::filesystem::path(AssetPath(L"earth")));
         ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
-        // Skip the entire botanical catalogue and population in Earth free roam.
-        PlanetComposition=ReceptionComposition::Ground;
-        ReceptionTreeProfile=ReceptionTrees::None;
-        DiagnosticLine("terre1 atlas=real free_roam=1 soil=all_land plants=0 spawn=Montreal boost=1,10,100\r\n");
+        PlanetComposition=Playfield::enabled?ReceptionComposition::Coop:ReceptionComposition::Ground;
+        ReceptionTreeProfile=Playfield::enabled?ReceptionTrees::Med:ReceptionTrees::None;
+        DiagnosticLine(Playfield::enabled?"coop atlas=real road_trees=med park=1\r\n":
+            "terre1 atlas=real free_roam=1 soil=all_land plants=0 spawn=Montreal boost=1,10,100\r\n");
     }
     const bool mg2Review=false;
     const bool continentalForest=betaMode;
@@ -4317,7 +4318,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 if(FirstPlanetReception&&EarthFreeRoam())
                     InstallEarthCartography(*campusScene,building->Territory().Body().center);
             }
-            if(betaMode&&!mg2Review&&worktop&&mg2Catalog){
+            if(betaMode&&!Playfield::enabled&&!mg2Review&&worktop&&mg2Catalog){
                 try{mg2Catalog->InstallOfficePc(*campusScene,*worktop,std::filesystem::path(AssetPath(L"office1994")));}
                 catch(const std::exception& e){const auto line=std::string("PC01 asset error: ")+e.what()+"\r\n";DiagnosticLine(line.c_str());}
             }
@@ -4499,6 +4500,7 @@ void ReportSessionStall(ULONGLONG& lastStallReport,bool& stalled){
 }
 
 LRESULT CALLBACK OutputWindowProcedure(HWND window,UINT message,WPARAM wparam,LPARAM lparam){
+    if(message==WM_PAINT&&couchMenu.phase.load()){couchMenu.Paint(window);return 0;}
     if(message==WM_INPUT&&continentRawKeyboard){
         RAWINPUT raw{};UINT bytes=sizeof(raw);
         if(GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam),RID_INPUT,&raw,&bytes,sizeof(RAWINPUTHEADER))!=UINT(-1)&&
@@ -4544,6 +4546,16 @@ HWND CreateOutputWindow(HINSTANCE instance){
     WNDCLASSW windowClass{};windowClass.lpfnWndProc=OutputWindowProcedure;windowClass.hInstance=instance;
     windowClass.hCursor=LoadCursorW(nullptr,IDC_ARROW);windowClass.lpszClassName=L"OASIS.Output";
     if(!RegisterClassW(&windowClass))Fail("Desktop window class");
+    if(GetEnvironmentVariableW(L"OASIS_COOP",nullptr,0)){
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        const int w=GetSystemMetrics(SM_CXSCREEN),h=GetSystemMetrics(SM_CYSCREEN);
+        const int width=std::min({1920,w,h*16/9}),height=width*9/16;
+        HWND main=CreateWindowExW(0,windowClass.lpszClassName,L"OASIS",WS_POPUP,
+            (w-width)/2,(h-height)/2,width,height,nullptr,nullptr,instance,nullptr);
+        if(!main)Fail("1080p output window");
+        if(!couchMenu.Choose(main)){DestroyWindow(main);return nullptr;}
+        return main;
+    }
     RECT area{0,0,1280,720};if(!AdjustWindowRect(&area,WS_OVERLAPPEDWINDOW,FALSE))Fail("Desktop window size");
     HWND window=CreateWindowExW(0,windowClass.lpszClassName,L"OASIS",WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT,CW_USEDEFAULT,area.right-area.left,area.bottom-area.top,nullptr,nullptr,instance,nullptr);

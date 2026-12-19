@@ -104,6 +104,9 @@ public:
     class Region {
         const EarthAtlas& atlas_;
         PlanetSurface surface_;
+        // Index local support triangles so a wheel does not scan the entire track.
+        std::vector<std::vector<size_t>> groundBins_;
+        int Bin(double x)const{return std::clamp(int(x/4.),0,int(extent_/4.)-1);}
         std::shared_ptr<std::vector<GroundTriangle>> ground_=std::make_shared<std::vector<GroundTriangle>>();
         const double extent_;
         const int64_t cells_;
@@ -224,7 +227,7 @@ public:
             for(size_t z=0;z<tiles_;++z)for(size_t x=0;x<tiles_;++x){
                 const auto p=Radial({(double(x)+.5)*2.,(double(z)+.5)*2.});
                 const auto material=EarthMatter::RecipeAt(p,atlas_);
-                recipes_[z*tiles_+x]=(k==YardKey()&&Yard::Paved(x*2.+1.,z*2.+1.))||material==Matter::FieldMaterial::Water?
+                recipes_[z*tiles_+x]=(!Playfield::enabled&&k==YardKey()&&Yard::Paved(x*2.+1.,z*2.+1.))||material==Matter::FieldMaterial::Water?
                     Matter::FieldMaterial::Asphalt:material;
             }
             patch.ConfigureProceduralField([this](int64_t x,int64_t z)noexcept{
@@ -245,17 +248,26 @@ public:
                 patch.SetPlanetTrace(Material::PlanetMarsh);
                 timed_=true;
                 Yard::Install(patch);
+            }else if(Playfield::enabled&&Playfield::Near(anchor-surface_.body.center,65.)){
+                patch.SetPlanetTrace(Material::PlanetMarsh);timed_=enableTiming;
             }else if(island){
                 const bool marsh=std::find(recipes_.begin(),recipes_.end(),Material::PlanetMarsh)!=recipes_.end();
                 patch.SetPlanetTrace(marsh?Material::PlanetMarsh:Material::PlanetMud);
                 timed_=true;
             }else if(timed_)patch.SetPlanetTrace(kind);
+            if(Playfield::enabled&&Playfield::Near(anchor-surface_.body.center,100.))
+                groundBins_.resize(size_t(extent_/4.)*size_t(extent_/4.));
             surface_.LocalTriangles(anchor,extent_,[&](WorldPoint a,WorldPoint b,WorldPoint c){
                 const auto x=Local(a),y=Local(b),z=Local(c);
                 if(std::max({x.x,y.x,z.x})< -4.||std::min({x.x,y.x,z.x})>extent_+4.||
                    std::max({x.y,y.y,z.y})< -4.||std::min({x.y,y.y,z.y})>extent_+4.)return;
                 const auto n=Cross(b-a,c-a);
                 if(n.Length()<1.e-8)return;
+                if(!groundBins_.empty()){
+                    for(int j=Bin(std::min({x.y,y.y,z.y}));j<=Bin(std::max({x.y,y.y,z.y}));++j)
+                        for(int i=Bin(std::min({x.x,y.x,z.x}));i<=Bin(std::max({x.x,y.x,z.x}));++i)
+                            groundBins_[size_t(j)*size_t(extent_/4.)+size_t(i)].push_back(ground_->size());
+                }
                 ground_->push_back({x,y,z,n,Dot(n,a-surface_.body.center)});
             });
             soil.SetBackground(this,&Background);
@@ -284,7 +296,10 @@ public:
         }
         double Ground(Matter::Tangent2 p)const{
             const auto d=Radial(p)*(1./Planet::Radius);
-            for(const auto& tri:*ground_)if(tri.Contains(p)){
+            const auto* bin=groundBins_.empty()?nullptr:&groundBins_[size_t(Bin(p.y))*size_t(extent_/4.)+size_t(Bin(p.x))];
+            for(size_t i=0;i<(bin?bin->size():ground_->size());++i){
+                const auto& tri=(*ground_)[bin?(*bin)[i]:i];
+                if(!tri.Contains(p))continue;
                 const double denom=Dot(tri.normal,d);
                 if(std::abs(denom)<1.e-12)continue;
                 const double radius=tri.plane/denom;
@@ -346,7 +361,7 @@ public:
             // The opaque slurry masks the submerged rut. Keep the displaced
             // banks and the true bed under the wheels. Test the four touching
             // columns so adjacent meshes agree even at a material boundary.
-            if(h>=0.||!patch.IslandTrace())return h;
+            if(Playfield::enabled||h>=0.||!patch.IslandTrace())return h;
             if(patch.HandlingYard()&&v.x>=590&&v.x<=690&&v.y>=590&&v.y<=690)
                 return std::max(-.025,h);
             for(int y=-1;y<=0;++y)for(int x=-1;x<=0;++x)
