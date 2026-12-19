@@ -10,7 +10,7 @@ enum class Tool : unsigned { Hands, Shovel, MatterGun, Count };
 struct Command {
     float x{},y{},lookX{},lookY{},gas{},brake{},aimX{},aimY{};
     bool hitch{},allBrake{},checkGround{},camera{},use{},next{},lift{},lamp{},reset{},capture{},menu{};
-    int materialStep{};
+    int materialStep{},rateStep{};
     static constexpr float Height(){return .22f;}
     float Fore()const{return y*.19f;}
 };
@@ -39,6 +39,13 @@ struct Player {
     }
     float yaw{},pitch{};
     unsigned material{};
+    std::array<unsigned,4> rates{1,1,1,1};
+    unsigned Rate()const{return rates[material];}
+    void AdjustGun(const Command& c){
+        if(vehicle||tool!=Tool::MatterGun||c.use||c.next)return;
+        if(c.materialStep)material=unsigned((int(material)+4+c.materialStep)%4);
+        if(c.rateStep)rates[material]=unsigned(std::clamp(int(Rate())+c.rateStep,1,5));
+    }
     double sprayAt{};
     bool armed{};
     bool Shoot(const Command& c,double now,bool ready){

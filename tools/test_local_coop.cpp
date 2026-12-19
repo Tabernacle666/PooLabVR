@@ -132,6 +132,22 @@ int main(int argc,char** argv){
     pad.Step(0,input,tick);assert(pad.shoulder<0);
     pad.Step(2,input,tick);
     assert(pad.Step(3,input,tick).y>0.f&&pad.shoulder==0);
+    Coop::Player gun,other;
+    gun.tool=other.tool=Coop::Tool::MatterGun;
+    Coop::Command rate;
+    rate.rateStep=1;
+    for(int k=0;k<6;++k)gun.AdjustGun(rate);
+    assert(gun.Rate()==5&&other.Rate()==1);
+    rate.rateStep=0;rate.materialStep=1;gun.AdjustGun(rate);
+    assert(gun.material==1&&gun.Rate()==1);
+    rate.materialStep=0;rate.rateStep=-1;gun.AdjustGun(rate);
+    assert(gun.Rate()==1);
+    rate.materialStep=-1;rate.rateStep=0;gun.AdjustGun(rate);
+    assert(gun.Rate()==5);
+    rate.materialStep=0;rate.rateStep=-1;rate.gas=1;
+    gun.armed=true;gun.AdjustGun(rate);
+    assert(gun.Rate()==4&&gun.Shoot(rate,1.,true));
+    gun.vehicle=0;gun.AdjustGun(rate);assert(gun.Rate()==4);
     Coop::Command fire;
     assert(!one.Shoot(fire,0.,true)&&!two.Shoot(fire,0.,true));
     fire.gas=1;
@@ -250,7 +266,7 @@ int main(int argc,char** argv){
         berco.Step(&earth,r,{loc.x,loc.y,0.,0.,0.,0.},r->drive);
     assert(intake.volume<1.e-10&&berco.motor.load>0.);
     assert(swept(Playfield::parkX,Playfield::parkZ)>0.);
-    // Same four 8 L packets as Capacites, with independent histories.
+    // One centered packet. Check the rate, aim, material and packet count.
     const auto muzzle=hit+r->up*2.;
     for(unsigned type=0;type<4;++type){
         Matter::SoilHistory h{};
@@ -259,13 +275,18 @@ int main(int argc,char** argv){
         if(type==2)h.waterFraction=1.;
         if(type==3)h.mossFraction=1.;
         const auto before=r->mobility.AirVolume();
-        assert(earth.Project(muzzle,r->north,h));
-        assert(std::abs(r->mobility.AirVolume()-before-.032)<1.e-9);
+        const auto count=r->mobility.Parcels().size();
+        const unsigned scale=type==3?5:type+1;
+        assert(earth.Project(muzzle,r->north,h,scale));
+        assert(r->mobility.Parcels().size()==count+1);
+        const auto& carrier=r->mobility.Parcels().back();
+        assert(carrier.fromGun&&std::abs(carrier.velocity.x)<1.e-6&&std::abs(carrier.vertical)<1.e-6);
+        assert(std::abs(r->mobility.AirVolume()-before-.032*scale)<1.e-9);
         const auto& shot=r->mobility.Parcels().back().history;
         assert(h.snowFraction==shot.snowFraction&&h.waterFraction==shot.waterFraction&&
                h.mossFraction==shot.mossFraction&&h.forgivingMudFraction==shot.forgivingMudFraction);
     }
-    std::cout<<"SCORIA (4 materials, 32 L per shot), independent fire and hand inputs OK. ";
+    std::cout<<"SCORIA (4 materials, 32-160 L per shot), independent fire and hand inputs OK. ";
     std::cout<<"Blade impulse "<<1000.*dug<<" L, asphalt rigid, soft terrain deformed. ";
     std::cout<<"COOP shared Montreal yard, two drivers, travel "<<quad.z-qz<<" / "<<red.z-rz
              <<" m, two independent shovels, controller assignment and flip OK\n";

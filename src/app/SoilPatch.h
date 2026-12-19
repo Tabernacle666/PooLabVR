@@ -1,6 +1,7 @@
 #pragma once
 #include "SoilContact.h"
 #include <compare>
+#include <bit>
 #include <array>
 #include <cstdint>
 #include <map>
@@ -165,11 +166,13 @@ struct SoilColumn {
     bool layered{};
     double looseM{};
     SoilHistory looseHistory{};
+    bool piled{}; // Deposited above the native bed. Goes away with the loose layer.
 };
 struct SoilTransfer {
     SoilCellKey from{}, to{};
     double depthM{};
     bool bearing{};
+    bool piled{};
 };
 
 class SoilPatch {
@@ -190,15 +193,107 @@ class SoilPatch {
     std::set<SoilCellKey> surfaceChanges_;
     uint64_t surfaceRevision_{};
     bool handlingYard_{};
-    // Sparse water edits, in metres relative to the original free surface.
-    std::map<SoilCellKey,double> water_;
-    std::set<SoilCellKey> waterWake_;
+    // The same 20 x 20 footprint as a technical leaf. No update list for
+    // resting water. A depth change touches one bit, regardless of litres.
+    static constexpr int W=20;
+    using Rows=std::array<uint32_t,W>;
+    struct WaterTile {
+        Rows wake{},current{},known{},valid{},wetMud{};
+        std::array<double,W*W> delta{};
+        std::array<float,W*W> level{},initial{},published{};
+        double corners[4]{};
+        bool queued{};
+    };
+    std::map<SoilCellKey,WaterTile> water_;
+    std::vector<SoilCellKey> waterWake_,waterWork_;
+    std::function<double(Tangent2)> ground_;
     double waterClock_{};
-    void ChangeWater(SoilCellKey k,double depth){
-        if(depth==0.)return;
-        auto& d=water_[k];d+=depth;
-        if(std::abs(d)<1.e-12)water_.erase(k);
-        waterWake_.insert(k);surfaceChanges_.insert(k);++surfaceRevision_;
+    size_t waterCells_{},waterEdits_{};
+    static SoilCellKey WaterKey(SoilCellKey k){
+        const auto page=[](int64_t i){return i/W-(i%W<0);};
+        return {page(k.x),page(k.y)};
+    }
+    WaterTile& WaterPage(SoilCellKey key){
+        auto [it,fresh]=water_.try_emplace(key);
+        auto& tile=it->second;
+        if(fresh&&ground_){
+            for(int i=0;i<4;++i)
+                tile.corners[i]=ground_({(key.x+i%2)*W*cellM_,(key.y+i/2)*W*cellM_});
+        }
+        return tile;
+    }
+    bool Prepare(WaterTile& t,SoilCellKey k,int x,int y){
+        const auto bit=1u<<x;
+        if(!(t.known[y]&bit)){
+            t.known[y]|=bit;
+            t.valid[y]&=~bit;
+            if(!InMatterDomain(k))return false;
+            t.valid[y]|=bit;
+            const double u=(x+.5)/W,v=(y+.5)/W;
+            const double ground=std::lerp(std::lerp(t.corners[0],t.corners[1],u),
+                                          std::lerp(t.corners[2],t.corners[3],u),v);
+            const int i=y*W+x;
+            t.level[i]=float(ground+SurfaceDelta(k));
+            t.initial[i]=float(NaturalWater(k));
+        }
+        return (t.valid[y]&bit)!=0;
+    }
+    void Wake(WaterTile& t,SoilCellKey page,int x,int y){
+        if(!t.queued){t.queued=true;waterWake_.push_back(page);}
+        t.wake[y]|=1u<<x;
+    }
+    void WaterChanged(WaterTile& t,SoilCellKey page,int x,int y,double add){
+        const int i=y*W+x;
+        auto& d=t.delta[i];
+        const bool virgin=d==0.;
+        d+=add;
+        if(std::abs(d)<1.e-12)d=0.;
+        if(virgin&&d!=0.)++waterEdits_;
+        if(!virgin&&d==0.)--waterEdits_;
+        Wake(t,page,x,y);
+    }
+    void PublishDepth(WaterTile& t,SoilCellKey page,int x,int y){
+        const int i=y*W+x;
+        const double depth=t.initial[i]+t.delta[i];
+        const double previous=t.initial[i]+t.published[i];
+        const SoilCellKey k{page.x*W+x,page.y*W+y};
+        // A water jet can wake a resting mud bank. Coalesce the new
+        // water contacts with physical changes at the next MT2 step.
+        const auto bit=1u<<x;
+        if(depth<.003)t.wetMud[y]&=~bit;
+        if(depth>=.008&&!(t.wetMud[y]&bit)){
+            t.wetMud[y]|=bit;
+            const auto it=edited_.find(k);
+            if(it!=edited_.end()&&it->second.piled)mobilityChanges_.insert(k);
+        }
+        // Always publish flooding and uncovering. Ignore intermediate ripples below 6 mm.
+        if((depth>.0005)==(previous>.0005)&&std::abs(depth-previous)<.006)return;
+        t.published[i]=float(t.delta[i]);
+        surfaceChanges_.insert(k);++surfaceRevision_;
+    }
+    void ChangeWater(SoilCellKey k,double amount){
+        if(amount==0.)return;
+        const auto page=WaterKey(k);
+        auto& t=WaterPage(page);
+        const int x=int(k.x-page.x*W),y=int(k.y-page.y*W);
+        if(!Prepare(t,k,x,y))return;
+        WaterChanged(t,page,x,y,amount);
+        PublishDepth(t,page,x,y);
+    }
+    void BedChanged(SoilCellKey k){
+        // No water lookup on a dry planetary wheel stamp. Include one
+        // cell of dry bank around the pre-filled Montreal basin.
+        const bool basin=handlingYard_&&k.x>=589&&k.x<=690&&k.y>=589&&k.y<=690;
+        if(water_.empty()&&!basin)return;
+        const auto page=WaterKey(k);
+        const int x=int(k.x-page.x*W),y=int(k.y-page.y*W);
+        if(auto it=water_.find(page);it!=water_.end()){
+            it->second.known[y]&=~(1u<<x);
+            it->second.wetMud[y]&=~(1u<<x);
+        }else if(!basin&&x>0&&x<W-1&&y>0&&y<W-1)return;
+        if(WaterDepth(k)>0.||WaterDepth({k.x-1,k.y})>0.||WaterDepth({k.x+1,k.y})>0.||
+           WaterDepth({k.x,k.y-1})>0.||WaterDepth({k.x,k.y+1})>0.)
+            Wake(WaterPage(page),page,x,y);
     }
     bool dryPlanetField_{},settledSnow_{},islandMud_{},wheelSettlement_{};
     // A physical wake event is distinct from a rendered surface revision.
@@ -291,7 +386,7 @@ class SoilPatch {
         auto coverHistory=CoverHistory(c.cover);coverHistory.forgivingMudFraction=c.history.forgivingMudFraction;
         const auto history=MixSoilHistory(MixSoilHistory(c.history,bulk,coverHistory,cap),bulk+cap,c.looseHistory,loose);
         c.looseM-=loose;
-        if(c.layered&&loose>0.&&c.looseM<=0.)c.looseHistory={};
+        if(c.layered&&loose>0.&&c.looseM<=0.){c.looseHistory={};c.piled=false;}
         c.overburdenM-=top;
         if(cap>0.){
             c.coverCompressionM*=std::max(0.,1.-cap/c.coverM);
@@ -302,8 +397,9 @@ class SoilPatch {
         if(c.thicknessM==0.)c.history={};
         return {depth,history};
     }
-    static void AddTo(SoilColumn& c,SoilColumn parcel){
+    static void AddTo(SoilColumn& c,SoilColumn parcel,bool piled=false){
         if(parcel.thicknessM<=0.)return;
+        if(piled){c.layered=true;c.piled=true;}
         if(c.layered){
             c.looseHistory=MixSoilHistory(c.looseHistory,c.looseM,parcel.history,parcel.thicknessM);
             c.looseM+=parcel.thicknessM;
@@ -334,12 +430,16 @@ class SoilPatch {
     }
     void NotifyChange(SoilCellKey key,const SoilColumn& before,const SoilColumn& after){
         const bool relief=before.thicknessM-before.coverCompressionM!=after.thicknessM-after.coverCompressionM;
-        if(relief&&(water_.contains(key)||(handlingYard_&&NaturalWater(key)>0.)))waterWake_.insert(key);
+        if(relief)BedChanged(key);
         if(relief||SurfaceKindOf(key,before)!=SurfaceKindOf(key,after)){
             surfaceChanges_.insert(key);
             ++surfaceRevision_;
         }
         const auto& a=ActiveHistory(before);const auto& b=ActiveHistory(after);
+        if(relief&&(before.piled||after.piled)){
+            mobilityChanges_.insert(key);
+            return;
+        }
         // Final at contact or landing. A displaced column still changes the
         // height field immediately, but need not wake a passive 3x3 stencil.
         if(islandMud_&&FieldAt(key)==FieldMaterial::PlanetMud)return;
@@ -433,7 +533,7 @@ public:
     }
     void PlaceStock(SoilCellKey k,const SoilColumn& c){
         if(!handlingYard_||!IsAsphalt(k)||!InMatterDomain(k))return;
-        if(edited_.try_emplace(k,c).second){surfaceChanges_.insert(k);++surfaceRevision_;}
+        if(edited_.try_emplace(k,c).second){if(!water_.empty())BedChanged(k);surfaceChanges_.insert(k);++surfaceRevision_;}
     }
     void SetPlanetTrace(FieldMaterial kind){
         islandMud_=IslandMud(kind);
@@ -492,19 +592,23 @@ public:
     double NaturalWater(SoilCellKey k)const{
         if(handlingYard_&&k.x>=590&&k.x<690&&k.y>=590&&k.y<690)
             return std::max(0.,-.025-InitialElevation(k));
-        if(HasField())return FieldWet(FieldAt(k))?std::max(0.,-SurfaceDelta(k)):0.;
-        const auto* s=Section(k);return s&&s->bed==Bed::Pool?std::max(0.,-SurfaceDelta(k)):0.;
+        if(HasField())return FieldWet(FieldAt(k))?std::max(0.,-InitialElevation(k)):0.;
+        const auto* s=Section(k);return s&&s->bed==Bed::Pool?std::max(0.,-InitialElevation(k)):0.;
     }
+    void SetWaterGround(std::function<double(Tangent2)> ground){ground_=std::move(ground);}
     double WaterDepth(SoilCellKey k)const{
-        const double depth=NaturalWater(k);
-        if(water_.empty())return depth;
-        const auto it=water_.find(k);
-        return it==water_.end()?depth:std::max(0.,depth+it->second);
+        const auto depth=NaturalWater(k);
+        if(!waterEdits_)return depth;
+        const auto page=WaterKey(k);
+        const auto it=water_.find(page);
+        if(it==water_.end())return depth;
+        return std::max(0.,depth+it->second.delta[(k.y-page.y*W)*W+k.x-page.x*W]);
     }
-    bool HasWaterEdits()const{return !water_.empty();}
+    bool HasWaterEdits()const{return waterEdits_!=0;}
     bool WaterMoving()const{return !waterWake_.empty();}
+    size_t LastWaterWork()const{return waterCells_;}
     double WaterDeltaM3()const{
-        double v=0.;for(const auto& [k,d]:water_)v+=d;
+        double v=0.;for(const auto& [key,t]:water_)for(double d:t.delta)v+=d;
         return v*cellM_*cellM_;
     }
     double TakeWater(SoilCellKey k,double depth){
@@ -512,26 +616,53 @@ public:
         const double take=std::min(depth,WaterDepth(k));
         ChangeWater(k,-take);return take;
     }
-    // Only exchange liquid between unequal neighbouring levels. Move the
-    // frontier at MT2 cadence and retire it when the residual is a thin film.
+    // One exchange per active edge at 24 Hz. Use the actual terrain slope
+    // sampled at leaf corners plus the full-resolution rut/embankment.
     void SettleWater(double dt){
+        waterCells_=0;
         if(waterWake_.empty()||dt<=0.)return;
         waterClock_+=dt;
-        if(waterClock_<1./24.)return;
-        waterClock_=std::fmod(waterClock_,1./24.);
-        auto active=std::exchange(waterWake_,{});
-        for(const auto k:active){
-            for(const auto n:{SoilCellKey{k.x+1,k.y},SoilCellKey{k.x-1,k.y},
-                              SoilCellKey{k.x,k.y+1},SoilCellKey{k.x,k.y-1}}){
-                if((n<k&&active.contains(n))||!InMatterDomain(n))continue;
-                const double a=WaterDepth(k),b=WaterDepth(n);
-                if(a+b<.0001)continue;
-                const double diff=SurfaceDelta(k)+a-SurfaceDelta(n)-b;
-                if(std::abs(diff)<.004)continue;
-                const double transfer=std::clamp(.32*diff,-b,a);
-                if(std::abs(transfer)<.00005)continue;
-                ChangeWater(k,-transfer);ChangeWater(n,transfer);
+        if(waterClock_+1.e-10<1./24.)return;
+        waterClock_=std::fmod(waterClock_+1.e-10,1./24.);
+        waterWork_.clear();waterWork_.swap(waterWake_);
+        for(auto page:waterWork_){
+            auto& t=water_.at(page);
+            t.current=std::exchange(t.wake,Rows{});t.queued=false;
+        }
+        for(auto page:waterWork_){
+            auto& t=water_.at(page);
+            for(int y=0;y<W;++y)for(auto mask=t.current[y];mask;mask&=mask-1){
+                const int x=std::countr_zero(mask),i=y*W+x;
+                const SoilCellKey k{page.x*W+x,page.y*W+y};
+                if(!Prepare(t,k,x,y))continue;
+                ++waterCells_;
+                const auto edge=[&](int dx,int dy){
+                    int u=x+dx,v=y+dy;
+                    SoilCellKey other=page;
+                    if(u<0){--other.x;u+=W;}else if(u>=W){++other.x;u-=W;}
+                    if(v<0){--other.y;v+=W;}else if(v>=W){++other.y;v-=W;}
+                    auto& b=other==page?t:WaterPage(other);
+                    if((dx<0||dy<0)&&(b.current[v]&(1u<<u)))return;
+                    if(!Prepare(b,{k.x+dx,k.y+dy},u,v))return;
+                    const int j=v*W+u;
+                    const double aDepth=t.initial[i]+t.delta[i],bDepth=b.initial[j]+b.delta[j];
+                    const double drop=(t.level[i]-b.level[j])+aDepth-bDepth;
+                    // A thin residual film can rest on a gentle slope.
+                    if(std::abs(drop)<.005||std::max(aDepth,bDepth)<.001)return;
+                    const double transfer=std::clamp(.32*drop,-std::max(0.,bDepth),std::max(0.,aDepth));
+                    if(std::abs(transfer)<.00005)return;
+                    WaterChanged(t,page,x,y,-transfer);
+                    WaterChanged(b,other,u,v,transfer);
+                };
+                edge(1,0);edge(0,1);edge(-1,0);edge(0,-1);
+                if(!(t.wake[y]&(1u<<x)))PublishDepth(t,page,x,y);
             }
+        }
+        for(auto page:waterWork_)water_.at(page).current={};
+        for(auto page:waterWake_){
+            auto& t=water_.at(page);
+            for(int y=0;y<W;++y)for(auto mask=t.wake[y];mask;mask&=mask-1)
+                PublishDepth(t,page,std::countr_zero(mask),y);
         }
     }
     bool IsPool(SoilCellKey k)const{if(handlingYard_&&WaterDepth(k)>0.)return true;if(HasField())return FieldWet(FieldAt(k));const auto* s=Section(k);return s&&s->bed==Bed::Pool;}
@@ -715,7 +846,7 @@ public:
         if(depth<=0.)return {};
         auto& c=Edit(k);auto parcel=RemoveFrom(c,depth);NotifyChange(k,before,c);return parcel;
     }
-    void Deposit(SoilCellKey k,SoilColumn parcel) {
+    void Deposit(SoilCellKey k,SoilColumn parcel,bool piled=false) {
         if(parcel.thicknessM<=0.||!InMatterDomain(k))return;
         if(parcel.history.waterFraction>0.){
             const double liquid=parcel.thicknessM*std::clamp(parcel.history.waterFraction,0.,1.);
@@ -725,7 +856,7 @@ public:
             parcel.history=parcel.history.Solids();
         }
         auto& c=Edit(k);const auto before=c;
-        DrainSoilHistory(parcel.history,timeS_);AddTo(c,parcel);NotifyChange(k,before,c);
+        DrainSoilHistory(parcel.history,timeS_);AddTo(c,parcel,piled);NotifyChange(k,before,c);
     }
     // A transaction samples the pre-transfer columns. Competing contacts share
     // the available volume; received soil cannot be excavated again in the
@@ -744,7 +875,7 @@ public:
             if(s.movable>0.)
                 s.sliceHistory=RemoveFrom(source,std::min(s.movable,s.requested)).history;
         }
-        struct Change { double outgoing{}, bearingOutgoing{}, incoming{}; SoilHistory incomingHistory{}; };
+        struct Change { double outgoing{}, bearingOutgoing{}, incoming{}; SoilHistory incomingHistory{};bool piled{}; };
         std::map<SoilCellKey, Change> changes;
         for (const auto& m : moves) {
             if (m.from == m.to || m.depthM <= 0.||!InMatterDomain(m.from)) continue;
@@ -760,13 +891,13 @@ public:
             // All competing transfers receive the same composition from the
             // complete top-first outgoing slice of the original column.
             dest.incomingHistory=MixSoilHistory(dest.incomingHistory,dest.incoming,s.sliceHistory,depth);
-            dest.incoming+=depth;
+            dest.incoming+=depth;dest.piled|=m.piled;
         }
         for (const auto& [key,d] : changes) {
             auto& c = Edit(key);
             const auto before=c;
             const double bearing=c.bearingSetM;
-            RemoveFrom(c,d.outgoing);AddTo(c,{d.incoming,d.incomingHistory});
+            RemoveFrom(c,d.outgoing);AddTo(c,{d.incoming,d.incomingHistory},d.piled);
             c.bearingSetM=c.thicknessM>0.?std::min(ActiveDepth(c),std::max(0.,bearing+d.bearingOutgoing-
                 (d.outgoing-d.bearingOutgoing)-d.incoming)):0.;
             NotifyChange(key,before,c);

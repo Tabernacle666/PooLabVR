@@ -48,7 +48,7 @@ postes distincts. Chaque machine démarre à la demande avec ses propres donnée
 | Y | Treuil du FourTrax | Libre |
 | L1 / LB | Décrocher ou accrocher un équipement du FourTrax | Libre |
 | R1 / RB | Alterner entre la vue au guidon et la vue extérieure | Libre |
-| Croix | Orientation et hauteur de la chute Bercomac | Regarder en grimpant ou changer la matière de SCORIA à gauche/droite |
+| Croix | Orientation et hauteur de la chute Bercomac | Regarder en grimpant. Avec SCORIA, gauche/droite change la matière, haut/bas règle le débit |
 | Select / Affichage | Capture de la fenêtre | Idem |
 | Start / Menu | Reprendre, changer de mode ou recommencer | Idem |
 
@@ -121,8 +121,20 @@ prises, même sur le même arbre.
 A passe des mains à la pelle, puis à SCORIA. Le choix X du menu donne la
 matière de départ. Avec SCORIA en main, gauche et droite sur la croix passent
 de la boue à la neige, à l'eau et à la mousse verte, indépendamment par joueur.
-RT tire depuis la sortie du modèle de Capacités, toutes les 0,20 s au plus.
+Haut et bas règlent le débit par pas de 100 %, entre 100 % et 500 %.
+Chaque joueur garde son réglage pour chacune des quatre matières pendant la partie.
+Le pourcentage suit le nom du projecteur dans le titre de la fenêtre.
+RT tire toutes les 0,20 s au plus. Le volume par tir passe de 32 à 160 L.
+On peut changer le débit en gardant RT enfoncé.
 Après un changement de matière, relâcher RT avant de tirer à nouveau.
+
+Chaque impulsion suit une seule trajectoire. Le dépôt s’élargit avec le tas
+pendant que les particules de la matière masquent la répartition. La détente
+des pentes a lieu sur les cellules réveillées, à la cadence MT2 de 24 Hz.
+La neige peut conserver une petite paroi verticale et le sable se stabilise
+autour de 45°. Pour faire céder un tas de boue, arroser sa paroi avec le
+projecteur d’eau. La pression dans les pores et le travail des pneus réduisent
+aussi la tenue de la boue.
 
 Start suspend la partie. B reprend. Choisir Solo ou Split et confirmer avec A
 garde la même île et les traces dans le même processus. J1 conserve sa manette.

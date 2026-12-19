@@ -24,7 +24,9 @@ struct MudParcel {
     // Zero preserves the original wheel/tread transport path exactly.
     double supplyFootprintM{};
     bool fromBlower{},fromShovel{};
-    double Radius()const {return std::cbrt(3.*volumeM3/(4.*std::numbers::pi));}
+    bool fromGun{};
+    // A rate change must not move the impact upstream along the shot.
+    double Radius()const {return fromGun?.12:std::cbrt(3.*volumeM3/(4.*std::numbers::pi));}
 };
 
 // A rotating cavity model, not a second particle emitter. Pitch and cavity
@@ -112,21 +114,39 @@ private:
     }
     void DepositParcel(const MudParcel& p){
         if(!InDomain(p.p))return;
+        const double cell=patch_.CellSize(),area=cell*cell;
+        double r=std::max(p.Radius(),p.supplyFootprintM);
+        if(p.fromGun&&p.history.waterFraction<.99){
+            // Spread a new lift over the shoulders of the previous one.
+            // The active stencil below only has to resolve the steep edges.
+            const auto c=patch_.Read(patch_.Key(p.p));
+            const auto& h=p.history;
+            const double slope=.85+.95*h.snowFraction+.10*h.sandFraction+.40*h.forgivingMudFraction;
+            if(c.piled)r=std::clamp(.28+c.looseM/slope,r,2.*r);
+        }
         if(p.fromBlower||(contactImpacts_&&p.flightAge>.025&&p.volumeM3>1.e-7)){
             if(!p.fromBlower)--contactImpacts_;
             const auto key=patch_.Key(p.p);
             const auto target=patch_.Read(key);
             const auto water=patch_.WaterDepth(key);
             Delivery impact{Delivery::Type::Impact,p,p.p};
+            if(p.fromGun)impact.parcel.supplyFootprintM=r;
             if(target.thicknessM>0.||water>.001)impact.receiver=ExposedMatter(patch_,target,water);
             deliveries_.push_back(impact);
         }
-        const double r=std::max(p.Radius(),p.supplyFootprintM),cell=patch_.CellSize(),area=cell*cell;
         const auto first=patch_.Key({p.p.x-r,p.p.y-r}),last=patch_.Key({p.p.x+r,p.p.y+r});
         std::vector<std::pair<SoilCellKey,double>> cells;
+        if(p.fromGun)cells.reserve(size_t((last.x-first.x+1)*(last.y-first.y+1)));
         double sum=0.;
         for(auto y=first.y;y<=last.y;++y)for(auto x=first.x;x<=last.x;++x){
-            const double a=CircleCellArea(r,x*cell-p.p.x,(x+1)*cell-p.p.x,y*cell-p.p.y,(y+1)*cell-p.p.y);
+            // One smooth radial footprint for a gun pulse. Normalize below
+            // even at an ownership seam. Keep the exact clod and wheel path.
+            double a;
+            if(p.fromGun){
+                const double dx=(x+.5)*cell-p.p.x,dy=(y+.5)*cell-p.p.y;
+                const double w=std::max(0.,1.-(dx*dx+dy*dy)/(r*r));
+                a=w*(1.75-.75*w);
+            }else a=CircleCellArea(r,x*cell-p.p.x,(x+1)*cell-p.p.x,y*cell-p.p.y,(y+1)*cell-p.p.y);
             if(a>0.){cells.push_back({{x,y},a});sum+=a;}
         }
         if(sum<=0.){const auto k=patch_.Key(p.p);patch_.Deposit(k,{p.volumeM3/area,p.history});return;}
@@ -137,7 +157,7 @@ private:
                 part.volumeM3=volume;
                 part.p={(key.x+.5)*cell,(key.y+.5)*cell};
                 deliveries_.push_back({Delivery::Type::Overlap,part,p.p});
-            }else patch_.Deposit(key,{volume/area,p.history});
+            }else patch_.Deposit(key,{volume/area,p.history},p.fromGun);
         }
     }
 public:
@@ -177,6 +197,14 @@ public:
         MudParcel parcel{nextId_++,position,velocity,height,vertical,volumeM3,history};
         parcel.supplyFootprintM=footprintM;parcel.fromBlower=blower;parcel.fromShovel=shovel;
         parcels_.push_back(parcel);return true;
+    }
+    bool SprayGun(Tangent2 position,double height,Tangent2 velocity,double vertical,
+                  SoilHistory history,unsigned rate=1){
+        const auto scale=std::clamp(rate,1u,5u);
+        const double radius=(.46+.12*history.waterFraction)*std::sqrt(std::sqrt(double(scale)));
+        if(!Supply(position,height,velocity,vertical,.032*scale,history,radius,true))return false;
+        parcels_.back().fromGun=true;
+        return true;
     }
     // Capture only matter already mobilized by contact shear. Each pocket
     // has a geometric capacity; excess shear is transported along the soil.
@@ -524,7 +552,8 @@ public:
         std::vector<SoilTransfer> transfers;
         for(const auto k:work){
             double sleepRelief=passiveThreshold;
-            const bool stock=patch_.HandlingYard()&&patch_.IsAsphalt(k);
+            const auto source=patch_.Read(k);
+            const bool stock=source.piled||(patch_.HandlingYard()&&patch_.IsAsphalt(k));
             if(!stock&&patch_.IslandTrace()&&patch_.FieldAt(k)!=FieldMaterial::PlanetMarsh)continue;
             if(!stock&&patch_.WheelSettlement()){
                 const auto row=footprint.find({k.x>>6,k.y});
@@ -533,8 +562,7 @@ public:
                 else if(!patch_.IslandTrace())continue; // sand stops with the wheel
             }
             ++lastWork_;
-            const auto source=patch_.Read(k);
-            if(patch_.SnowAtRest(source))continue; // A neighbouring mud deposit can also wake this cell.
+            if(!source.piled&&patch_.SnowAtRest(source))continue; // A neighbouring mud deposit can also wake this cell.
             // An attached root mat is not loose earth. Only the deposits
             // above it can slump until the contact law fractures the roots.
             const double movable=SoilPatch::Movable(source);
@@ -552,8 +580,25 @@ public:
             const double c=std::lerp(material.residualCohesionPa,material.peakCohesionPa,a);
             const double baseSource=surface_.BackgroundHeight({(double(k.x)+.5)*cell,(double(k.y)+.5)*cell});
             const double sourceHeight=patch_.SurfaceDelta(k)+baseSource;
-            const double friction=std::lerp(material.residualFrictionTan,material.peakFrictionTan,a)*
+            double friction=std::lerp(material.residualFrictionTan,material.peakFrictionTan,a)*
                 (1.-history.excessPressureRatio);
+            double ledge=c/(density*gravity_);
+            if(stock){
+                // Granular repose is a slope. Cohesive material can also
+                // support a vertical cut, up to a finite height. Work and
+                // standing water progressively remove the mud's strength.
+                const double sand=history.sandFraction,ice=history.snowFraction;
+                const double mud=std::max(0.,1.-sand-ice-history.gravelFraction-history.dryEarthFraction-
+                                                  history.grassFraction-history.mossFraction);
+                const double wet=std::clamp(patch_.WaterDepth(k)/.035+history.excessPressureRatio,0.,1.);
+                const double hold=std::clamp(mud*(1.-wet)*(.25+.75*a),0.,1.);
+                const double other=std::max(0.,1.-sand-ice-mud);
+                friction=sand+ice*1.2+hold*.62+other*friction;
+                const double firm=std::lerp(.085,.16,history.forgivingMudFraction)*patch_.CohesionScale();
+                // Account for the sleep tolerance inside the sand's 1:1 slope.
+                ledge=ice*.28+hold*firm+other*ledge-sand*sleepMetres;
+                sleepRelief=sleepMetres;
+            }
             for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){
                 if(x==0&&y==0)continue;
                 const SoilCellKey n{k.x+x,k.y+y};
@@ -563,19 +608,20 @@ public:
                 // An edited column on either side restores the ordinary law.
                 if(patch_.LocalReception()&&!patch_.HasEditedColumn(k)&&!patch_.HasEditedColumn(n))continue;
                 const double distance=cell*std::hypot(double(x),double(y));
-                const double yieldHead=friction*distance+c/(density*gravity_);
+                if(stock&&!patch_.InMatterDomain(n))continue;
+                const double yieldHead=friction*distance+ledge;
                 const double baseNeighbour=surface_.BackgroundHeight({(double(n.x)+.5)*cell,(double(n.y)+.5)*cell});
                 const double excess=sourceHeight-patch_.SurfaceDelta(n)-baseNeighbour-yieldHead;
                 // Passive relaxation only. New wheel contacts wake the cells again.
                 if(excess<=sleepRelief)continue;
-                // On pavement, project the excess above yield directly onto the
-                // neighbouring support at each MT2 sample. Keep the same material
-                // law and conservative transfer. A 1 cm residual sleeps until touched.
+                // Move a little past the threshold on fresh deposits to avoid
+                // a long tail of submillimetre changes across the same slope.
                 const double fraction=stock?1.:-std::expm1(-settleDt*std::sqrt(gravity_*excess)/distance);
                 const double weight=(x==0||y==0)?4.:1.;
-                const double depth=std::min(movable,excess*weight/(stock?32.:40.)*fraction);
+                const double travel=source.piled?(excess+.75*sleepRelief)/22.:excess/(stock?32.:40.);
+                const double depth=std::min(movable,travel*weight*fraction);
                 if(depth>0.&&source.thicknessM-depth<source.thicknessM){
-                    transfers.push_back({k,n,depth});if(snow)++lastSnowTransfers_;
+                    transfers.push_back({k,n,depth,false,source.piled});if(snow)++lastSnowTransfers_;
                 }
             }
         }

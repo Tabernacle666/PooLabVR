@@ -39,6 +39,7 @@ struct CouchController {
             c.lamp=(edge&XINPUT_GAMEPAD_X)!=0;
             c.lift=(edge&XINPUT_GAMEPAD_Y)!=0;
         }else if(!UsingHands()&&state.tool==Coop::Tool::MatterGun){
+            c.rateStep=int(bool(edge&XINPUT_GAMEPAD_DPAD_UP))-int(bool(edge&XINPUT_GAMEPAD_DPAD_DOWN));
             c.materialStep=int(bool(edge&XINPUT_GAMEPAD_DPAD_RIGHT))-int(bool(edge&XINPUT_GAMEPAD_DPAD_LEFT));
         }
         return c;
@@ -163,7 +164,7 @@ struct CouchController {
         }
         if(!s.vehicle&&c.next&&!c.use){s.Cycle(1);swing={};}
         if(!climbing)swing.Update(s,c,lens,dt);
-        if(c.materialStep)s.material=unsigned((int(s.material)+4+c.materialStep)%4);
+        if(!climbing)s.AdjustGun(c);
         if(s.vehicle){
             cars.TickLocal(*s.vehicle,f,c,true);
             hide();
@@ -244,17 +245,17 @@ struct CouchController {
                 case SoilProjectorMode::Water:material.waterFraction=1.;break;
                 default:material.forgivingMudFraction=1.;break;
                 }
-                earth.Project(muzzle,Axis(look,{0,0,1}),material);
+                earth.Project(muzzle,Axis(look,{0,0,1}),material,s.Rate());
             }
         }else hide();
     }
-    const wchar_t* Label()const{
+    std::wstring Label()const{
         if(!connected)return L"manette ?";
         if(state.vehicle)return *state.vehicle?L"Big Red":L"FourTrax";
         if(UsingHands())return L"grimpe";
         if(state.tool==Coop::Tool::MatterGun){
             constexpr const wchar_t* guns[]={L"SCORIA boue",L"SCORIA neige",L"SCORIA eau",L"SCORIA mousse"};
-            return guns[state.material];
+            return std::wstring(guns[state.material])+L" "+std::to_wstring(100*state.Rate())+L"%";
         }
         return state.tool==Coop::Tool::Shovel?L"pelle":L"mains";
     }

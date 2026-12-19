@@ -5,7 +5,81 @@
 using namespace OASIS::Matter;
 using namespace OASIS::VehicleLab;
 
+// Same 120 Hz flight and 24 Hz settling split used by the playfield.
+// Fire ten pulses at one point, then verify a single crest and a quiet tail.
+static double Bank(SoilHistory h,unsigned rate,bool angled=false){
+    SoilPatch patch(.1,300,0.);
+    patch.ConfigureProceduralField([](auto,auto){return FieldMaterial::Asphalt;},true);
+    patch.SetPlanetTrace(FieldMaterial::PlanetMarsh);
+    patch.LimitTransportToHalo(0);
+    SoilMobility m(patch,ReceptionMud);
+    int impacts=0,work=0;
+    for(int i=0;i<120*15;++i){
+        if(i<240&&i%24==0){
+            assert(m.SprayGun({15.05,6.05},angled?1.55:6.,{0.,angled?9.7:0.},angled?-2.4:-10.,h,rate));
+        }
+        m.Step(1./120.,i%5?0.:1./24.);
+        m.DrainDeliveries([&](const auto& d){
+            assert(d.type==SoilMobility::Delivery::Type::Impact&&d.parcel.fromGun);
+            ++impacts;
+        });
+        if(m.LastWork()){assert(i%5==0);++work;}
+        if(i>=240&&m.Parcels().empty()&&!m.ActiveCells()&&!patch.PendingMobility())break;
+    }
+    assert(impacts==10&&work>0&&!m.ActiveCells()&&!patch.PendingMobility());
+    assert(std::abs(patch.EditedVolumeDelta()-.32*rate)<1.e-7);
+    int peaks=0;
+    double highest=0.,steepest=0.;
+    for(const auto& [k,c]:patch.Edits()){
+        const double height=patch.SurfaceDelta(k);
+        if(height<=.001)continue;
+        bool peak=true;
+        for(int x=-1;x<=1;++x)for(int y=-1;y<=1;++y){
+            if(!x&&!y)continue;
+            const double drop=height-patch.SurfaceDelta({k.x+x,k.y+y});
+            if(drop<=0.)peak=false;
+            steepest=std::max(steepest,drop/std::hypot(double(x),double(y)));
+        }
+        peaks+=int(peak);
+        highest=std::max(highest,height);
+    }
+    std::cout<<"rate "<<rate<<" x, peaks "<<peaks<<", height "<<highest
+             <<" m, max drop per 10 cm "<<steepest<<" m, active ticks "<<work<<std::endl;
+    assert(peaks==1);
+    if(h.sandFraction==1.)assert(steepest>.09&&steepest<=.10001);
+    patch.TakeSurfaceChanges();
+    for(int i=0;i<24;++i)m.Step(1./24.);
+    assert(!m.LastWork()&&!patch.PendingSurface());
+    return highest;
+}
+
+static void Faces(){
+    SoilPatch bed(.1,100,0.);
+    bed.ConfigureProceduralField([](auto,auto){return FieldMaterial::Asphalt;},true);
+    SoilMobility m(bed,ReceptionMud);
+    SoilHistory snow{},wet=BedHistory(Bed::Forgiving);
+    snow.snowFraction=1.;wet.excessPressureRatio=.95;
+    bed.Deposit({20,20},{.28,snow},true);
+    bed.Deposit({40,40},{.18,BedHistory(Bed::Forgiving)},true);
+    bed.Deposit({60,60},{.18,wet},true);
+    for(int i=0;i<48;++i)m.Step(1./24.);
+    assert(bed.SurfaceDelta({20,20})==.28);
+    assert(bed.SurfaceDelta({40,40})==.18);
+    assert(bed.SurfaceDelta({60,60})<.08);
+    SoilHistory water{};water.waterFraction=1.;
+    bed.Deposit({40,40},{.09,water});
+    assert(bed.PendingMobility());
+    m.Step(1./120.,1./24.);
+    assert(bed.SurfaceDelta({40,40})<.18);
+}
+
 int main(){
+    Faces();
+    SoilHistory snowPile{},mossPile{};snowPile.snowFraction=1.;mossPile.mossFraction=1.;
+    const auto mud=BedHistory(Bed::Forgiving);
+    const double snowHeight=Bank(snowPile,5),mudHeight=Bank(mud,5),sandHeight=Bank(BedHistory(Bed::Sand),5);
+    assert(snowHeight>mudHeight&&mudHeight>sandHeight);
+    Bank(mud,1,true);Bank(mud,5,true);Bank(snowPile,5,true);Bank(mossPile,5,true);
     for(bool snow:{false,true}){
         // Actual CAPACITES 1 km² mosaic, including the authored asphalt pad.
         SoilPatch strip(.1,10000,.01,10000);strip.ConfigureMosaicField(true,true);strip.LimitTransportToHalo(0);
@@ -16,8 +90,7 @@ int main(){
         SoilHistory history{};history.snowFraction=snow?1.:0.;history.forgivingMudFraction=snow?0.:1.;
         // Five pulses at the runtime rate: 160 L. No geometry, dummy rigid
         // bodies or vehicle-only collision proxy is involved.
-        const auto pulse=[&]{for(unsigned i=0;i<4;++i)
-            assert(motion.Supply({425.,500.},1.2,{9.96,(i&1u)?.85:-.85},(i&2u)?.55:-.55,.008,history,.25));};
+        const auto pulse=[&]{assert(motion.SprayGun({425.,500.},1.2,{10.,0.},0.,history));};
         pulse();
         assert(std::abs(motion.AirVolume()-.032)<1e-12&&strip.Edits().size()==edits);
         for(unsigned burst=1;burst<5;++burst){for(unsigned i=0;i<15;++i)motion.Step(1./72.);pulse();}

@@ -304,6 +304,7 @@ public:
                 }
                 ground_->push_back({x,y,z,n,Dot(n,a-surface_.body.center)});
             });
+            patch.SetWaterGround([this](Matter::Tangent2 p){return Ground(p);});
             soil.SetBackground(this,&Background);
             drive.BindMobility(mobility);
             drive.SetGroundQuery(this,[](const void* r,double x,double z,double){
@@ -650,6 +651,13 @@ private:
         const auto at=src.Position(p.p,p.height);
         const auto v=src.east*p.velocity.x+src.north*p.velocity.y+src.up*p.vertical;
         if(d.type==Type::Impact){
+            if(p.fromGun){
+                // Let the spray cover the first MT2 redistribution. The
+                // same weighted colour drives mist, flakes and droplets.
+                const double w=p.supplyFootprintM;
+                const auto drift=(v-src.up*Dot(v,src.up))*.035+src.up*(1.05+w*.55);
+                AddCloud({at,drift,p.history,0.,.34+.14*w,w*.83,++cloudSeed_});
+            }
             const double speed=v.Length();
             const double force=std::clamp(speed/11.,.2,1.5);
             const double radius=std::clamp(p.Radius()*5.*std::sqrt(force),.06,.78);
@@ -677,7 +685,7 @@ private:
         }
         if(auto* dst=Receiver(at,q,probe)){
             if(d.type==Type::Overlap){
-                dst->patch.Deposit(dst->patch.Key(q),{p.volumeM3/(Cell*Cell),p.history});
+                dst->patch.Deposit(dst->patch.Key(q),{p.volumeM3/(Cell*Cell),p.history},p.fromGun);
                 return;
             }
             if(dst!=&src){
@@ -688,7 +696,7 @@ private:
         }
         // Water or no owned column beyond the coast. Return to the last
         // valid column instead of silently deleting transported matter.
-        src.patch.Deposit(src.patch.Key(d.fallback),{p.volumeM3/(Cell*Cell),p.history});
+        src.patch.Deposit(src.patch.Key(d.fallback),{p.volumeM3/(Cell*Cell),p.history},p.fromGun);
     }
 public:
     // Visual energy follows tread speed (including spin) or tool / impact
@@ -857,16 +865,13 @@ public:
         if(snow)h.snowFraction=1.;else h.forgivingMudFraction=1.;
         return Project(point,direction,h);
     }
-    bool Project(WorldPoint point,WorldPoint direction,Matter::SoilHistory history){
+    bool Project(WorldPoint point,WorldPoint direction,Matter::SoilHistory history,unsigned rate=1){
         auto region=Acquire(point);
         if(!region)return false;
         const auto p=region->Local(point);
-        bool supplied=false;
-        for(int i=0;i<4;++i)
-            supplied|=region->mobility.Supply(p,surface_.body.Altitude(point),
-                {10.*Dot(direction,region->east)+(i&1?.8:-.8),10.*Dot(direction,region->north)},
-                10.*Dot(direction,region->up)+(i&2?.55:-.55),.008,history,.25+.18*history.waterFraction,true);
-        return supplied;
+        return region->mobility.SprayGun(p,surface_.body.Altitude(point),
+            {10.*Dot(direction,region->east),10.*Dot(direction,region->north)},
+            10.*Dot(direction,region->up),history,rate);
     }
     std::optional<WorldPoint> Floor(WorldPoint world)const{
         const auto rel=world-surface_.body.center;
