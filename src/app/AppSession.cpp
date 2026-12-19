@@ -28,6 +28,7 @@
 #include "Hydrography.h"
 #include "BetaVehicleManager.h"
 #include "HandlingShovel.h"
+#include "CoopBlade.h"
 #include "VehicleGrassContact.h"
 #include "OfficePcRuntime.h"
 #include "BetaResidentLamp.h"
@@ -150,7 +151,8 @@ void DiagnosticLine(const char* text) noexcept {
     if(diagnosticLogPath.empty()){
         // Preserve startup provenance and the existing DRED crash dump
         // alongside BASALT, without a per-frame log in freeplay.
-        if(std::strncmp(text,"basalt_",7u)!=0&&std::strncmp(text,"dred_",5u)!=0&&
+        if(std::strncmp(text,"coop ",5u)!=0&&std::strncmp(text,"capture_live=",13u)!=0&&
+           std::strncmp(text,"basalt_",7u)!=0&&std::strncmp(text,"dred_",5u)!=0&&
            std::strncmp(text,"terrain_start ",14u)!=0&&std::strncmp(text,"continental_forest ",19u)!=0)return;
         wchar_t path[32768]{};
         const DWORD count=GetEnvironmentVariableW(L"OASIS_BASALT_LOG",path,DWORD(std::size(path)));
@@ -4122,7 +4124,8 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     if(Playfield::enabled||(betaMode&&PlanetBenchmarkKm<=0.&&!(GetEnvironmentVariableW(L"OASIS_EARTH_LEGACY",legacy,4u)==1u&&legacy[0]==L'1'))){
         ActiveEarthAtlas=std::make_unique<EarthAtlas>(std::filesystem::path(AssetPath(L"earth")));
         ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
-        PlanetComposition=Playfield::enabled?ReceptionComposition::Coop:ReceptionComposition::Ground;
+        PlanetComposition=Playfield::enabled&&couchMenu.profile<3?ReceptionComposition::Coop:ReceptionComposition::Ground;
+        Playfield::roadTrees=couchMenu.profile!=2;
         ReceptionTreeProfile=Playfield::enabled?ReceptionTrees::Med:ReceptionTrees::None;
         DiagnosticLine(Playfield::enabled?"coop atlas=real road_trees=med park=1\r\n":
             "terre1 atlas=real free_roam=1 soil=all_land plants=0 spawn=Montreal boost=1,10,100\r\n");
@@ -4478,7 +4481,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         }
         DiagnosticLine("resultat=termine\r\n");
     }
-    return 0;
+    return couchMenu.restart;
 }
 void ReportSessionStall(ULONGLONG& lastStallReport,bool& stalled){
     if(!diagnosticLogPath.empty()){
@@ -4553,7 +4556,7 @@ HWND CreateOutputWindow(HINSTANCE instance){
         HWND main=CreateWindowExW(0,windowClass.lpszClassName,L"OASIS",WS_POPUP,
             (w-width)/2,(h-height)/2,width,height,nullptr,nullptr,instance,nullptr);
         if(!main)Fail("1080p output window");
-        if(!couchMenu.Choose(main)){DestroyWindow(main);return nullptr;}
+        if(!couchMenu.Restore(main)&&!couchMenu.Choose(main)){DestroyWindow(main);return nullptr;}
         return main;
     }
     RECT area{0,0,1280,720};if(!AdjustWindowRect(&area,WS_OVERLAPPEDWINDOW,FALSE))Fail("Desktop window size");

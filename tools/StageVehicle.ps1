@@ -1,5 +1,5 @@
 # Stage the selected GLB and any rig metadata for the lab or BETA session.
-param([Parameter(Mandatory=$true)][ValidateSet('bike','bigred','fourtrax','berco48','truck','lamp','hydrant','shelter','shed','street','book','rockstar','library','bench','bin')][string]$Vehicle)
+param([Parameter(Mandatory=$true)][ValidateSet('bike','bigred','fourtrax','berco48','truck','lamp','hydrant','shelter','shed','shovel','street','book','rockstar','library','bench','bin')][string]$Vehicle)
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
@@ -8,6 +8,7 @@ $package = switch ($Vehicle) {
     'lamp' { @{Archive='PATCH-003-lampadaire.zip';Model='lampadaire_ambre01.glb'} }
     'hydrant' { @{Archive='PATCH-002-borne-fontaine.zip';Model='borne_fontaine_rouge01.glb'} }
     'shelter' { @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/abribus_montreal_patine.gltf'} }
+    'shovel' { @{Archive='PATCH-016-cabanon-1994.zip';Model='pelle.glb'} }
     'shed' { @{Archive='PATCH-016-cabanon-1994.zip';Model='cabanon-assemble.glb'} }
     'bike' { @{Archive='PATCH-013-xl500r-1982.zip';Model='xl500r-1982.glb';Rig='xl500r-1982-rig.json'} }
     'berco48' { @{Archive='BERCO-48-GX390.zip';Model='berco48.glb'} }
@@ -35,6 +36,7 @@ if (($tracked | Where-Object { $_.StartsWith('S ') }) -or !(Test-Path -LiteralPa
 $hashSource = if ($Vehicle -in @('truck','book')) { Join-Path $archive 'archive.json' } else { $archive }
 $hash = (Get-FileHash -LiteralPath $hashSource -Algorithm SHA256).Hash.ToLowerInvariant()
 $destination = Join-Path $cache ("$Vehicle-" + $hash)
+if ($Vehicle -eq 'shed') { $destination += '-floor-v2' }
 $files = @($package.Model)
 if ($package.Rig) { $files += $package.Rig }
 
@@ -84,6 +86,17 @@ def pose_shed(path):
         raise ValueError('Invalid shed GLB header')
     end = 20 + json_size
     document = json.loads(raw[20:end])
+    # PATCH-016 floor: Blender exported the panel centres in X,Z,-Y,
+    # although the geometry itself is already Y-up. The six panels span
+    # three rows, on the two runners (top 0.136 m, panel thickness 0.028 m).
+    panels = [n for n in document['nodes'] if n.get('name','').startswith('Contreplaqu')]
+    if len(panels) != 6:
+        raise ValueError('Unknown PATCH-016 floor layout')
+    for panel in panels:
+        x, row, old_z = panel['translation']
+        if abs(old_z + .142) > .001:
+            raise ValueError('Unexpected floor transform')
+        panel['translation'] = [x, .150, -row]
     door = next(node for node in document['nodes'] if node.get('name') == 'CABANON_DOOR')
     # The shed door faces local -Z and rotates outward around the left hinge.
     half_angle = math.radians(95) / 2

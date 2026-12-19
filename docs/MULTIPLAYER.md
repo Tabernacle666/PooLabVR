@@ -27,60 +27,73 @@ Les bandes de feuillus s'étendent sur 100 m de chaque côté hors dégagements.
 Le banc et la corbeille sont côté parc. L'abribus, la borne et le lampadaire
 sont côté club. Entrer au milieu de la façade. La batterie, la guitare, la
 bibliothèque, la causeuse et la petite table occupent le rez-de-chaussée.
-Monter par le côté est. À proximité d'un des quatre bureaux, A prend la main
+Monter par le côté est. À proximité d'un des quatre bureaux, B prend la main
 sur le PC. Utiliser le stick droit pour la souris, RT et LT pour les deux
-boutons, A ou B pour quitter le poste. Les deux joueurs peuvent utiliser des
+boutons, B pour quitter le poste. Les deux joueurs peuvent utiliser des
 postes distincts. Chaque machine démarre à la demande avec ses propres données.
 
 ## Commandes
 
 | Commande | Au guidon | À pied |
 |---|---|---|
-| Stick gauche | Direction | Marche |
-| Stick droit | Regard | Visée |
-| Clic du stick droit | Vue au guidon ou poursuite | |
-| A | Descendre | Remonter près de son véhicule |
-| RT | Accélérer | Creuser puis lancer, ou projeter |
-| LT | Frein avant, recul automatique sur FourTrax | |
-| B | Frein arrière | |
-| Y | Couper ou démarrer le moteur | |
-| X | Détacher ou attacher un équipement du FourTrax | Outil suivant |
-| RB | Lever ou abaisser l'équipement | Outil suivant |
-| LB | Phare du Big Red | Outil précédent |
-| Croix | Orienter la chute, ou changer de rapport sur Big Red avec haut et bas | |
-| Bouton Affichage | Replacer son véhicule et remonter | Idem |
+| Stick gauche | Direction et transfert de poids avant/arrière | Marcher et se déplacer latéralement |
+| Stick droit | Regard libre | Regard libre |
+| RT | Avancer | Tirer avec le MatterGun |
+| LT | Freiner, puis reculer | Avec la pelle, piloter le fer au stick droit |
+| B | Descendre immédiatement | Remonter près de son véhicule |
+| A | Debout, accroupi, couché, recentrage et récupération si sous le sol | Main libre, pelle, MatterGun |
+| X | Phares et feu arrière | Libre |
+| Y | Treuil du FourTrax | Libre |
+| Croix | Orientation et hauteur de la chute Bercomac | Libre |
+| Select / Affichage | Capture de la fenêtre | Idem |
+| Start / Menu | Reprendre ou recommencer | Idem |
 
-Sur le FourTrax, maintenir la flèche gauche ou droite en attachant
-avec X pour choisir la lame ou la Berco. Sur le Big Red, RT engage la
-première au point mort. Pour reculer, relâcher RT, immobiliser le véhicule,
-descendre jusqu'à la marche arrière et accélérer.
+LB, RB, L3 et R3 restent libres. Les deux boîtes sont automatiques. La Berco
+est montée au départ. La capture de l'écran partagé conserve les deux vues dans
+l'ordre affiché. Les images se trouvent dans `diagnostics/live`.
 
-À pied, le cycle comprend mains libres, pelle, neige, boue, eau et mousse.
-Viser le sol avec la pelle. Relâcher la gâchette entre deux actions.
-Chaque pelle garde sa charge lors d'un changement d'outil.
+La pelle agit au contact de la matière, y compris en marchant. Balayer un tas
+puis relever le fer pour projeter son contenu. LT déplace temporairement la
+visée du fer et entraîne la caméra près des bords. Relâcher LT ramène le fer
+dans l'axe. La force maximale de départ est de 4 200 N.
+
+Start suspend la partie. B reprend immédiatement. A confirme un terrain vierge
+en Solo ou Split. Le lanceur ferme le jeu et le recharge avec le choix retenu,
+sans recompiler. Dans le menu, X choisit la matière pour la nouvelle partie
+(boue, neige, eau ou mousse) et Y choisit le profil de test.
+
+## Diagnostic
+
+Pour comparer les coûts, garder le même mode, la même position et le même
+regard au départ. Laisser passer les 32 premières présentations et plusieurs
+fenêtres de cinq secondes. Les profils Y sont indépendants.
+
+| Profil | Scène |
+|---|---|
+| 0 | Complet |
+| 1 | Sans immeuble, mobilier intérieur, PC ni fantômes |
+| 2 | Sans arbres, herbe et immeuble conservés |
+| 3 | Sans végétation, immeuble conservé |
+| 4 | Terrain, véhicules et outils, sans végétation ni décor urbain |
+
+`.oasis-local/basalt-latest.log` regroupe les lignes `coop fps=` d'un lancement
+et des parties relancées par Start. Le p95 porte sur le temps entre images.
+Les moyennes CPU distinguent mise à jour, terrain, soumission et présentation.
+Le temps GPU `gpu_span_ms` peut chevaucher ces phases. La valeur −1 indique
+une mesure indisponible. La cible de 72 Hz correspond à 13,89 ms.
+
+Le script de préparation replace les six panneaux de plancher du cabanon
+sur les deux longrines. Le journal `coop shed_runner_gap_mm` indique la garde
+maximale sur leurs quatre appuis. Le cache précédent reste intact.
 
 ## Validation
 
-Le test portable `tools/test_local_coop.cpp` vérifie les places, les changements
-de côté, le départ des deux châssis au Y et deux charges de pelle.
-`tools/test_coop_landscape.cpp` vérifie le même atlas, les matériaux, les
-dévers, la boucle de sable, les tas, la rue, la pente du cabanon et l'escalier.
-Ces tests ne couvrent ni les appareils physiques ni la présentation DX12.
-
-Sur Windows, vérifier le démarrage sans casque, les deux vues, le changement
-de côté en mouvement, le choix Solo et la reprise après déconnexion.
-Comparer les dépôts au même endroit puis séparer les joueurs. Le journal
-`.oasis-local/basalt-latest.log` contient les lignes `coop fps=` sur fenêtres
-de cinq secondes après 32 images de démarrage. Ces moyennes ne suffisent
-pas à valider la stabilité à 72 Hz.
-
-## Limites de ce jalon
+`tools/test_local_coop.cpp` vérifie la conduite, les rapports, les vues,
+les deux outils et le balayage du fer. `tools/test_coop_landscape.cpp`
+vérifie les pistes, les tas, l'asphalte, les appuis et l'escalier sur l'atlas.
+Les manettes réelles, le rendu, les captures, le redémarrage et les temps de
+présentation nécessitent Windows et DX12.
 
 Le sol proche couvre les deux vues. Le monde distant, le ciel et certaines
 décisions de visibilité suivent encore J1. Chaque joueur garde son véhicule.
-Les outils sont indiqués dans le titre de la fenêtre, les avatars à pied
-et les collisions entre joueurs restent à intégrer. La validation du rendu, de la garde au sol
-du modèle final, du comportement des PC et des 72 Hz nécessite Windows et DX12.
-Le log `coop shed_max_gap_mm` mesure la variation de hauteur des appuis du
-modèle importé. Le réseau et les configurations de trois à huit joueurs
-restent des étapes ultérieures.
+Les avatars à pied, les collisions entre joueurs et le réseau restent à faire.

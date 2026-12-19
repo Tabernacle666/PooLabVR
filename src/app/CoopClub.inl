@@ -1,6 +1,8 @@
 // Included by CoopSession.inl. One shared building and one shared world.
 // Stock meshes keep their metre scale, authored materials and local transforms.
 struct CoopClub {
+    Matter::SoilHistory matter{};
+    bool building{true};
     SceneData& scene;
     WorldRegistry& world;
     BuildingCampus& campus;
@@ -24,6 +26,7 @@ struct CoopClub {
     }
     static XMFLOAT3 Position(WorldPoint p){return {float(p.x),float(p.y),float(p.z)};}
     Playfield::XY Local(WorldPoint p)const{
+        if(!building)return {1000,1000};
         const auto q=Playfield::Local(p-surface.body.center);
         return {q.x-Playfield::houseX,q.z-Playfield::houseZ};
     }
@@ -48,6 +51,7 @@ struct CoopClub {
         std::vector<WorldObject> parts;
         XMFLOAT3 lo{1.e8f,1.e8f,1.e8f},hi{-1.e8f,-1.e8f,-1.e8f};
         uint32_t screen=Invalid;
+        float runnerY=1.e8f;
         XMFLOAT3 mid{};
         Model(SceneData& scene,const std::wstring& path){
             auto src=LoadSceneGLTF(path,true,false);
@@ -62,6 +66,8 @@ struct CoopClub {
                 o.current=part.current;o.scale=part.scale;o.flags=part.flags;
                 if(scene.materials.at(o.material).alphaMode==2u)o.flags|=AlphaBlendObject;
                 if(part.material<src.materialNames.size()&&src.materialNames[part.material]=="CRT_SCREEN")screen=o.material;
+                const bool runner=part.mesh<src.meshNodeNames.size()&&
+                    src.meshNodeNames[part.mesh].starts_with("Longrine");
                 const auto bounds=range.bounds;
                 o.boundRadius=std::max(.001f,bounds.w+Length({bounds.x,bounds.y,bounds.z}));
                 parts.push_back(o);
@@ -72,6 +78,7 @@ struct CoopClub {
                         l={std::min(l.x,p.x),std::min(l.y,p.y),std::min(l.z,p.z)};
                         h={std::max(h.x,p.x),std::max(h.y,p.y),std::max(h.z,p.z)};
                     };
+                    if(runner)runnerY=std::min(runnerY,p.y);
                     grow(lo,hi);if(o.material==screen)grow(a,b);
                 }
             }
@@ -86,6 +93,37 @@ struct CoopClub {
             }
         }
     };
+    std::optional<Model> blade;
+    std::array<std::vector<uint64_t>,2> toolIds;
+    std::array<bool,2> showingGun{};
+    std::vector<WorldObject> gun;
+    void HideTool(unsigned id){
+        auto& ids=toolIds[id];
+        if(!ids.empty()){world.ApplyBatch({},ids,{}, {},{},true);ids.clear();}
+    }
+    void ShowBlade(unsigned id,WorldPoint edge,FXMMATRIX aim){
+        // Static GLB import reflects Z. Align the centre marker of the
+        // actual cutting edge to the physical sweep, handle toward the player.
+        const auto root=XMMatrixTranslation(0,-.012f,.048f)*XMMatrixRotationY(XM_PI)*
+                        XMMatrixRotationX(-XM_PIDIV2)*aim;
+        ShowTool(id,edge,root,false);
+    }
+    void ShowTool(unsigned id,WorldPoint edge,FXMMATRIX root,bool projector){
+        if(showingGun[id]!=projector)HideTool(id);
+        showingGun[id]=projector;
+        auto& ids=toolIds[id];
+        std::vector<WorldRegistry::Change> changes;
+        objects.clear();
+        for(auto o:(projector?gun:blade->parts)){
+            o.origin=edge;o.previous=o.current=FromMatrix(Matrix(o.current)*root);
+            o.flags|=NoCollision;
+            if(ids.empty())objects.push_back(o);
+            else changes.push_back({ids.at(changes.size()),o});
+        }
+        if(ids.empty())ids=world.CreateBatch(objects);
+        else world.ApplyBatch(changes,{},{});
+        objects.clear();
+    }
     void Street(uint32_t concrete,uint32_t lamp){
         for(float side:{-1.f,1.f})Box(concrete,6,-.09f,16+side*6,72,.18f,3);
         Box(concrete,0,-.09f,6.75f,2.5f,.18f,3.5f);
@@ -101,17 +139,22 @@ struct CoopClub {
         prop(L"OASIS_COOP_BENCH",22,22,XM_PI);
         prop(L"OASIS_COOP_BIN",24.5,22);
         Model shed(scene,Staged(L"OASIS_COOP_SHED"));
-        const double dx=.5*(shed.hi.x-shed.lo.x),dz=.5*(shed.hi.z-shed.lo.z);
+        // Use both ends of the two structural runners. The open door
+        // and front step extend outside the footprint and are not anchors.
         auto foot=Ground(Playfield::shedX,Playfield::shedZ);
-        double low=foot.y;
-        for(double x:{-dx,dx})for(double z:{-dz,dz}){
-            const double h=Ground(Playfield::shedX+x,Playfield::shedZ+z).y;
-            foot.y=std::max(foot.y,h);low=std::min(low,h);
+        double low=1.e8,high=-1.e8;
+        for(double x:{-.94,.94})for(double z:{-1.46,1.46}){
+            const auto h=Ground(Playfield::shedX+x,Playfield::shedZ+z).y;
+            low=std::min(low,h);high=std::max(high,h);
         }
-        if(foot.y-low>.02)Fail("Coop shed grade exceeds 2 cm");
-        shed.Place(objects,foot,XM_PI);
-        char line[144];std::snprintf(line,sizeof(line),"coop shed_max_gap_mm=%.2f width=%.2f depth=%.2f\r\n",
-            (foot.y-low)*1000.,2.*dx,2.*dz);DiagnosticLine(line);
+        const double runner=shed.runnerY<1.e7f?shed.runnerY:.010;
+        foot.y=low-runner;
+        for(auto o:shed.parts){
+            o.origin=foot;o.previous=o.current;objects.push_back(o);
+        }
+        char line[160];std::snprintf(line,sizeof(line),
+            "coop shed_runner_gap_mm=%.3f max_embed_mm=%.3f mesh_low=%.4f\r\n",
+            1000.*(foot.y+runner-low),1000.*(high-low),shed.lo.y);DiagnosticLine(line);
     }
     void Shell(uint32_t stone,uint32_t timber,uint32_t light){
         const auto brick=Paint("Brique Montreal",.38f,.105f,.064f);
@@ -200,12 +243,32 @@ struct CoopClub {
     CoopClub(SceneData& s,WorldRegistry& w,BuildingCampus& c,const std::filesystem::path& path)
         :scene(s),world(w),campus(c),surface{c.Territory().Body(),TerritorialCatalog::Side*.5},storage(path/"coop-pc"){
         slab=Ground(Playfield::houseX,Playfield::houseZ)+WorldPoint{0,.14,0};
+        blade.emplace(scene,Staged(L"OASIS_COOP_SHOVEL"));
+        switch(couchMenu.material){
+            case 1:matter.snowFraction=1.;break;
+            case 2:matter.waterFraction=1.;break;
+            case 3:matter.mossFraction=1.;break;
+            default:matter.forgivingMudFraction=1.;break;
+        }
+        building=couchMenu.profile!=1&&couchMenu.profile!=4;
         cube=AppendBuildingBox(scene);
+        // Small right-hand projector, local +Z ends at the nozzle.
+        const auto grip=Paint("Poignee",.04f,.05f,.065f);
+        const auto alloy=Paint("Canon",.21f,.23f,.26f);
+        const XMFLOAT3 color[]={{.56f,.21f,.07f},{.81f,.9f,1.f},{.02f,.38f,.92f},{.09f,.6f,.17f}};
+        const auto tint=color[couchMenu.material];
+        const auto tank=Paint("Cartouche",tint.x,tint.y,tint.z,.3f);
+        Box(grip,0,-.058f,-.22f,.052f,.134f,.065f);
+        Box(alloy,0,0,-.156f,.084f,.078f,.256f);
+        Box(grip,0,0,-.022f,.066f,.062f,.044f);
+        Box(tank,0,.048f,-.17f,.074f,.05f,.126f);
+        Box(tank,0,0,-.056f,.087f,.08f,.024f);
+        gun.swap(objects);
         const auto stone=Paint("Beton",.42f,.397f,.35f),wood=Paint("Noyer",.32f,.154f,.06f);
-        Street(stone,Paint("Ambre",1,.56f,.15f,5));
-        Shell(stone,wood,Paint("Plafonnier",1,.87f,.62f,3));
+        if(couchMenu.profile!=4)Street(stone,Paint("Ambre",1,.56f,.15f,5));
+        if(building)Shell(stone,wood,Paint("Plafonnier",1,.87f,.62f,3));
         world.CreateBatch(objects);objects.clear();
-        Lounge(wood);Office(wood,Paint("Metal",.071f,.09f,.103f));
+        if(building){Lounge(wood);Office(wood,Paint("Metal",.071f,.09f,.103f));}
         inside.swap(objects);
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3,Invalid);
     }
@@ -216,6 +279,7 @@ struct CoopClub {
         return false;
     }
     void Tick(Graphics& graphics,XRFrame& frame,const std::array<Coop::Command,2>& commands,double dt,double time){
+        if(!building)return;
         // Only the north facade has apertures. Either camera can keep the
         // contents resident, including a player looking in from the street.
         bool visible=false,dirty=false;

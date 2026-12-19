@@ -1,5 +1,6 @@
 // g++ -std=c++20 -O2 tools/test_local_coop.cpp -o coop && ./coop <earth directory>
 #include "../src/app/LocalCoop.h"
+#include "../src/app/CoopBlade.h"
 #include "../src/app/HandlingShovel.h"
 #include "../src/app/VehicleFourTraxDynamics.h"
 #include <cassert>
@@ -22,7 +23,21 @@ int main(int argc,char** argv){
     assert(Coop::Stick(500,500,7800)[0]==0.f&&std::abs(std::hypot(axis[0],axis[1])-1.f)<.0001f);
     Coop::Player one,two;
     one.Cycle(-1);two.Cycle(1);
-    assert(one.tool==Coop::Tool::Moss&&two.tool==Coop::Tool::Shovel);
+    assert(one.tool==Coop::Tool::MatterGun&&two.tool==Coop::Tool::Shovel);
+    one.Cycle(1);assert(one.tool==Coop::Tool::Hands);
+    Coop::Lens wide(16.f/9),narrow(8.f/9);
+    assert(wide.y<.68f&&narrow.y<.85f&&wide.x>narrow.x);
+    Coop::Swing swing;
+    two.riding=false;Coop::Command cmd{};cmd.brake=1;cmd.lookX=1;
+    swing.Update(two,cmd,narrow,.025f);assert(two.yaw==0&&swing.yaw>0);
+    for(unsigned i=0;i<10;++i)swing.Update(two,cmd,narrow,.025f);
+    assert(two.yaw>0&&swing.yaw<std::atan(narrow.x));
+    using G=AtcGear;
+    assert(LocalAutomatic(G::Neutral,0,0,0,1,false).gear==G::Reverse);
+    assert(LocalAutomatic(G::First,3,0,0,1,false).rear==1);
+    assert(LocalAutomatic(G::First,7,0,1,0,false).gear==G::Second);
+    assert(LocalAutomatic(G::Fourth,8,0,1,0,false).gear==G::Third);
+    assert(LocalAutomatic(G::Reverse,-1,0,1,0,false).front==1);
     ActiveEarthAtlas=std::make_unique<EarthAtlas>(argv[1]);
     PlanetSurface surface{};
     EarthSoilAdmission earth(*ActiveEarthAtlas,surface);
@@ -61,6 +76,22 @@ int main(int argc,char** argv){
     assert(earth.Acquire(at(0,0))==a&&first.Volume()==load);
     first.SelectLocal(true);
     assert(first.Stroke(b->patch,key)&&first.Volume()==0.&&second.Volume()>0.);
+    Coop::Blade blade;
+    const auto swept=[&](double x,double z){
+        const auto p=at(x,z);auto r=earth.Acquire(p);assert(r);
+        const auto hit=earth.Floor(p);assert(hit);
+        const auto start=*hit-r->up*.09;
+        blade.valid=false;
+        const auto pass=[&](WorldPoint edge){return blade.Sweep(earth,edge,r->east,r->north,r->up,1./72.);};
+        assert(pass(start)==0.&&pass(start)==0.);
+        const auto moved=pass(start+r->north*.06+r->up*.04);
+        assert(moved<.003);
+        return moved;
+    };
+    assert(swept(76,Playfield::road)==0.);
+    const auto dug=swept(-25,134);assert(dug>0.);
+    assert(swept(Playfield::parkX,Playfield::parkZ)>0.);
+    std::cout<<"Blade impulse "<<1000.*dug<<" L, asphalt rigid, soft terrain deformed. ";
     std::cout<<"COOP shared Montreal yard, two drivers, travel "<<quad.z-qz<<" / "<<red.z-rz
              <<" m, two independent shovels, controller assignment and flip OK\n";
 }

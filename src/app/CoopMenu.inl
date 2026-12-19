@@ -2,7 +2,19 @@
 #pragma comment(lib,"gdi32.lib")
 struct CouchMenu {
     bool split{};
-    int port{-1};
+    int port{-1},material{},profile{},restart{};
+    bool paused{};
+    // A confirmed reset restarts the executable after clean shutdown, so
+    // terrain, airborne parcels, GPU residency and player state all reset.
+    int Choice()const{return 1000+int(split)+2*material+8*profile+40*(port+1);}
+    bool Restore(HWND window){
+        wchar_t value[12]{};
+        if(!GetEnvironmentVariableW(L"OASIS_NEW_MATCH",value,12))return false;
+        const int code=_wtoi(value)-1000;
+        if(code<0||code>=200)return false;
+        split=bool(code%2);material=(code/2)%4;profile=(code/8)%5;port=code/40-1;
+        phase=2;ShowWindow(window,SW_SHOW);UpdateWindow(window);return true;
+    }
     std::atomic<int> phase{}; // 0 DXGI, 1 menu, 2 loading
     void Paint(HWND window)const{
         PAINTSTRUCT ps{};
@@ -30,7 +42,7 @@ struct CouchMenu {
         fill(0,0,1920,14,accent);
         label(960,149,32,L"M O N T R \u00c9 A L     /     1 9 9 4",mint);
         label(960,178,195,L"OASIS",paper,900);
-        label(960,424,38,L"Le huit de boue   \u00b7   Les dunes   \u00b7   Le club",mint,500);
+        label(960,424,38,paused?L"NOUVEAU TERRAIN    /    Les traces seront effac\u00e9es":L"Le huit de boue   \u00b7   Les dunes   \u00b7   Le club",mint,500);
         if(phase.load()==1){
             for(int i=0;i<2;++i){
                 const bool active=split==bool(i);
@@ -39,7 +51,10 @@ struct CouchMenu {
                 label(x+230,580,64,i?L"SPLIT":L"SOLO",active?ink:paper,900);
                 label(x+230,665,29,i?L"FourTrax  +  Big Red":L"FourTrax",active?ink:mint,600);
             }
-            label(960,837,32,L"Stick ou croix pour choisir      A  pour jouer      B  pour quitter",paper,500);
+            constexpr const wchar_t* names[]={L"Boue",L"Neige",L"Eau",L"Mousse"};
+            constexpr const wchar_t* modes[]={L"Complet",L"Sans immeuble",L"Sans arbres",L"Sans v\u00e9g\u00e9tation",L"Terrain et v\u00e9hicules"};
+            label(960,799,32,paused?L"A  Recommencer      B  Reprendre":L"Stick ou croix pour choisir      A  Jouer      B  Quitter",paper,500);
+            label(960,888,28,(std::wstring(L"X   MatterGun   /   ")+names[material]+L"                Y   Test   /   "+modes[profile]).c_str(),mint,500);
         }else{
             label(960,609,48,split?L"SPLIT    /    2 JOUEURS":L"SOLO    /    1 JOUEUR",accent);
             label(960,720,34,L"Chargement de l'\u00eele de Montr\u00e9al\u2026",paper,500);
@@ -47,14 +62,15 @@ struct CouchMenu {
         BitBlt(dc,0,0,w,h,back,0,0,SRCCOPY);
         SelectObject(back,old);DeleteObject(bmp);DeleteDC(back);EndPaint(window,&ps);
     }
-    bool Choose(HWND window){
+    bool Choose(HWND window,std::atomic<bool>* stop=nullptr){
         phase=1;ShowWindow(window,SW_SHOW);SetForegroundWindow(window);UpdateWindow(window);
         std::array<WORD,XUSER_MAX_COUNT> prior{};
         bool armed=false;
         for(;;){
+            if(stop&&stop->load())return false;
             MSG msg{};
             while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){
-                if(msg.message==WM_QUIT)return false;
+                if(msg.message==WM_QUIT||msg.message==WM_CLOSE)return false;
                 TranslateMessage(&msg);DispatchMessageW(&msg);
             }
             const bool focus=GetForegroundWindow()==window;
@@ -69,6 +85,8 @@ struct CouchMenu {
                 if(!focus)continue;
                 first|=(g.wButtons&(XINPUT_GAMEPAD_DPAD_LEFT|XINPUT_GAMEPAD_DPAD_UP))||g.sThumbLX< -17000||g.sThumbLY>17000;
                 second|=(g.wButtons&(XINPUT_GAMEPAD_DPAD_RIGHT|XINPUT_GAMEPAD_DPAD_DOWN))||g.sThumbLX>17000||g.sThumbLY< -17000;
+                if(armed&&(pressed&XINPUT_GAMEPAD_X)){material=(material+1)%4;InvalidateRect(window,nullptr,FALSE);}
+                if(armed&&(pressed&XINPUT_GAMEPAD_Y)){profile=(profile+1)%5;InvalidateRect(window,nullptr,FALSE);}
                 if(pressed&XINPUT_GAMEPAD_A){play=true;port=int(i);}
                 cancel|=(pressed&XINPUT_GAMEPAD_B)!=0;
             }
@@ -83,3 +101,25 @@ struct CouchMenu {
     }
 };
 CouchMenu couchMenu;
+// A flip-model DXGI back buffer cannot be painted directly with GDI.
+// While gameplay is paused this window owns its message loop on the renderer.
+static LRESULT CALLBACK PauseProc(HWND w,UINT msg,WPARAM a,LPARAM b){
+    auto* menu=reinterpret_cast<CouchMenu*>(GetWindowLongPtrW(w,GWLP_USERDATA));
+    if(menu&&msg==WM_PAINT){menu->Paint(w);return 0;}
+    return DefWindowProcW(w,msg,a,b);
+}
+static int PauseCouch(HWND parent,std::atomic<bool>& stop){
+    CouchMenu menu;
+    menu.split=couchMenu.split;menu.profile=couchMenu.profile;menu.material=couchMenu.material;
+    menu.paused=true;
+    WNDCLASSW wc{};wc.lpfnWndProc=PauseProc;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"OASIS.Rematch";
+    if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return 0;
+    RECT r{};GetWindowRect(parent,&r);
+    HWND popup=CreateWindowExW(WS_EX_TOOLWINDOW,wc.lpszClassName,L"OASIS",WS_POPUP,
+        r.left,r.top,r.right-r.left,r.bottom-r.top,parent,nullptr,wc.hInstance,nullptr);
+    if(!popup)return 0;
+    SetWindowLongPtrW(popup,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(&menu));
+    const bool reset=menu.Choose(popup,&stop);
+    DestroyWindow(popup);SetForegroundWindow(parent);
+    return reset?menu.Choice():0;
+}

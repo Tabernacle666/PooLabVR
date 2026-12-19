@@ -155,7 +155,7 @@ try {
                 if ($env:OASIS_COOP -eq '1') {
                     $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
                     $env:OASIS_BIGRED_GLB = $bigred.Model
-                    foreach ($prop in @('lamp','shelter','hydrant','shed','rockstar','library','bench','bin')) {
+                    foreach ($prop in @('lamp','shelter','hydrant','shed','shovel','rockstar','library','bench','bin')) {
                         $staged = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle $prop
                         Set-Item -Path ("Env:OASIS_COOP_" + $prop.ToUpperInvariant()) -Value $staged.Model
                     }
@@ -203,8 +203,13 @@ try {
             Write-Host "Fin MG2 ($($process.ExitCode)). Journal et captures : $folder"
             exit $process.ExitCode
         }
-        $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive') -Wait -PassThru
-        exit $process.ExitCode
+        Remove-Item Env:OASIS_NEW_MATCH -ErrorAction SilentlyContinue
+        do {
+            $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive') -Wait -PassThru
+            $code = $process.ExitCode
+            if ($env:OASIS_COOP -ne '1' -or $code -lt 1000 -or $code -ge 1200) { exit $code }
+            $env:OASIS_NEW_MATCH = [string]$code
+        } while ($true)
     }
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
     $relative = "diagnostics/sessions/$stamp-$Mode-$PID"

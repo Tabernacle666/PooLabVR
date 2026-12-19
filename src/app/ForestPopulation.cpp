@@ -142,7 +142,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         if(Playfield::enabled){
             // Reuse the native tree assemblies, page identities, root seating and MG2 selection.
             const auto hero=stock.body.center+Playfield::Point(Playfield::parkX,Playfield::parkZ);
-            for(int z=page.z;z<page.z+page.depth;++z)for(int x=page.x;x<page.x+page.width;++x){
+            if(Playfield::roadTrees)for(int z=page.z;z<page.z+page.depth;++z)for(int x=page.x;x<page.x+page.width;++x){
                 if(!owns(x,z))continue;
                 const auto id=base+TreeSlotsPerCell*LocalCell(x,z);
                 const TerritorialCatalog::Cell cell{x,z,face};

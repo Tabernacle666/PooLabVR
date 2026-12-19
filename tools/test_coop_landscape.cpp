@@ -28,7 +28,7 @@ int main(int argc,char** argv){
     assert(sample(parkX,parkZ).second==M::Grass);
     assert(sample(90,road).second==M::Asphalt);
     assert(sample(93,-102).first>41.78);
-    for(double dx:{-3.,3.})for(double dz:{-3.,3.})assert(std::abs(sample(shedX+dx,shedZ+dz).first-43.)<.012);
+    for(double dx:{-.94,.94})for(double dz:{-1.46,1.46})assert(std::abs(sample(shedX+dx,shedZ+dz).first-43.)<.012);
     for(int i=0;i<96;++i){
         const double t=i*2.*std::numbers::pi/96.,v=78.*std::sin(t);
         const double x=139.+53.*std::cos(t)+12.*std::sin(v*.072)+5.*std::sin(v*.144);

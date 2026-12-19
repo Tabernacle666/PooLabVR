@@ -4,7 +4,7 @@
 
 namespace OASIS::Playfield {
 // Session constant. Set before any terrain, bake or population jobs.
-inline bool enabled=false;
+inline bool enabled=false,roadTrees=true;
 inline constexpr double road=-86.,halfRoad=4.5,spawnX=74.,spawnZ=2.;
 inline constexpr double houseX=93.,houseZ=-102.,shedX=65.,shedZ=-36.;
 inline constexpr double parkX=121.,parkZ=-40.;

@@ -125,7 +125,7 @@ struct PlanetSurface {
         for(int x:{0,-1,1})for(int y:{0,-1,1})for(int z:{0,-1,1}){
             const auto lo=Origin()+WorldPoint{double(key.x+x)*Step,double(key.y+y)*Step,double(key.z+z)*Step};
             if(!Intersects(lo,Step))continue;
-            Polygon(lo,hit);
+            Polygon(lo,hit,Step,Playfield::enabled?&q:nullptr);
             if(result)return result;
         }
         return {};
@@ -139,6 +139,9 @@ struct PlanetSurface {
         auto warped=[&](WorldPoint a,WorldPoint b,WorldPoint c){emit(Warp(a),Warp(b),Warp(c));};
         for(int x=-n;x<=n;++x)for(int y=-n;y<=n;++y)for(int z=-n;z<=n;++z){
             const auto lo=Origin()+WorldPoint{double(key.x+x)*Step,double(key.y+y)*Step,double(key.z+z)*Step};
+            if(Playfield::enabled&&Playfield::Near(q-body.center,100.)&&
+                (lo.x>q.x+reach+5.||lo.x+Step<q.x-reach-5.||
+                 lo.z>q.z+reach+5.||lo.z+Step<q.z-reach-5.))continue;
             if(Intersects(lo,Step))Polygon(lo,warped);
         }
     }
@@ -350,7 +353,7 @@ private:
         }
     }
 
-    template<class Emit> void Polygon(WorldPoint lo,Emit& emit,double side=Step)const{
+    template<class Emit> void Polygon(WorldPoint lo,Emit& emit,double side=Step,const WorldPoint* ray=nullptr)const{
         constexpr std::array<WorldPoint,3> axes{{{1,0,0},{0,1,0},{0,0,1}}};
         const auto dot=[](WorldPoint a,WorldPoint b){return a.x*b.x+a.y*b.y+a.z*b.z;};
         const auto cross=[](WorldPoint a,WorldPoint b){
@@ -385,6 +388,13 @@ private:
             std::abs(lo.x-body.center.x-4900.)<2300.&&std::abs(lo.z-body.center.z+550.)<2300.;
         const bool course=side==Step&&Playfield::enabled&&Playfield::Near(center-body.center,105.);
         const auto refine=[&](auto&& self,WorldPoint p0,WorldPoint p1,WorldPoint p2,unsigned level)->void{
+            // In Montreal the support ray is almost vertical. Discard an
+            // entire subtree BEFORE evaluating any curve, midpoint or grade.
+            // The centimetre margin also covers chord-to-sphere projection.
+            if(ray&&course&&(ray->x<std::min({p0.x,p1.x,p2.x})-.01||
+                ray->x>std::max({p0.x,p1.x,p2.x})+.01||
+                ray->z<std::min({p0.z,p1.z,p2.z})-.01||
+                ray->z>std::max({p0.z,p1.z,p2.z})+.01))return;
             const WorldPoint v[]{p0,p1,p2};
             WorldPoint m[3];
             unsigned count=0,split=0,whole=0;

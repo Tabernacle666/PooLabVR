@@ -32,6 +32,26 @@ constexpr AtcGear AtcShift(AtcGear gear,int step,double speed) {
         static_cast<int>(gear)+(step>0?1:-1),int(AtcGear::Neutral),int(AtcGear::Fourth)));
 }
 
+// Gamepad pedals. Brake to zero before changing direction, use ground
+// speed for shifts so a spinning rear wheel cannot trigger an upshift.
+inline AtcCommand LocalAutomatic(AtcGear gear,double speed,double steer,double rt,double lt,bool parked){
+    using G=AtcGear;
+    const bool reverse=lt>.05&&rt<=.05,forward=rt>.05&&lt<=.05;
+    if(parked||(rt>.05&&lt>.05))return {steer,0.,1.,1.,G::Neutral};
+    if(!reverse&&!forward)return {steer,0.,0.,0.,std::abs(speed)<.12?G::Neutral:gear};
+    const double pedal=reverse?lt:rt;
+    if((reverse&&speed>.12)||(forward&&speed<-.12))return {steer,0.,pedal,pedal,G::Neutral};
+    if(reverse)return {steer,pedal,0.,0.,G::Reverse};
+    if(gear<G::First)gear=G::First;
+    if(gear==G::First&&speed>6.1)gear=G::Second;
+    else if(gear==G::Second&&speed>9.1)gear=G::Third;
+    else if(gear==G::Third&&speed>12.6)gear=G::Fourth;
+    else if(gear==G::Fourth&&speed<10.5)gear=G::Third;
+    else if(gear==G::Third&&speed<7.5)gear=G::Second;
+    else if(gear==G::Second&&speed<4.7)gear=G::First;
+    return {steer,pedal,0.,0.,gear};
+}
+
 struct AtcDynamics {
     static constexpr double Pi=3.14159265358979323846;
     static constexpr double Tick=1./120.;

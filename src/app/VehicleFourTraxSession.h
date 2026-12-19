@@ -92,6 +92,7 @@ class FourTraxSession final {
     VehicleInteraction rider_;
     RiderCamera camera_;
     FourTraxAutomatic automatic_;
+    bool lightsOn_{true},localRig_{};
     ThrottleArm throttle_,reverseArm_;
     bool demo_{},running_{};
     Berco48 blower_;
@@ -267,7 +268,11 @@ class FourTraxSession final {
         if(local){
             rider_.SeatLocalDriver(local->engine);
             vehicle_.SetEngine(local->engine);
-            if(local->equip)ToggleImplement(local->aimX);
+            if(!localRig_){
+                localRig_=true;
+                if(!blower_.attached&&!vehicle_.bladeAttached)ToggleImplement(1.f);
+            }
+            if(local->lamp)lightsOn_=!lightsOn_;
             if(local->lift){
                 if(blower_.attached)blower_.raised=!blower_.raised;
                 else if(vehicle_.bladeAttached)vehicle_.bladeUp=!vehicle_.bladeUp;
@@ -362,6 +367,11 @@ class FourTraxSession final {
                     vehicle_.Drive());
             }
             if(!demo_)command_=automatic_.Select(vehicle_,pedals,allowReverse);
+            if(local){
+                auto& setup=vehicle_.Drive().setup;
+                setup.frontLoadFraction=.48+.066*local->y;
+                setup.centerOfMassHeightM=.65+.20*local->Height();
+            }
             vehicle_.Step(command_,terrain_.x-edge,terrain_.x+edge,terrain_.y-edge,terrain_.y+edge);
             if(planetSoil_)ExitChart();
             else if(road_)road_->Move(vehicle_.x-previousX,vehicle_.z-previousZ);
@@ -372,7 +382,7 @@ class FourTraxSession final {
         Apply(hands,frontRadians,dt,before,rearRadians);
         if(mudCollision_)mudCollision_->Update(poses_,false,dt);
         const bool mounted=demo_||rider_.Occupied();
-        const auto posture=camera_.Body(!demo_&&mounted&&active&&!EarthFreeRoam()?frame.Vector(actions.move):XMFLOAT2{},
+        const auto posture=local?XMMatrixTranslation(0,local->Height(),local->Fore()):camera_.Body(!demo_&&mounted&&active&&!EarthFreeRoam()?frame.Vector(actions.move):XMFLOAT2{},
                                         .780f,dt,recenter||!mounted);
         auto transform=mounted?seat*posture*Chassis():camera_.Beside(Contact().height);
         if(road_){
@@ -559,6 +569,7 @@ public:
         return true;
     }
     void Relocate(float x,float z,float yaw=0.f) {
+        localRig_=false;
         blower_.Disconnect();vehicle_.implementLoad={};
         blower_.azimuth=blower_.elevation=45.*Berco48::rad;
         if(planetSoil_){planetSoil_->drive.ReleaseOwnTreads();planetSoil_->drive.ClearContacts();planetSoil_.reset();vehicle_.soilDrive=nullptr;}
@@ -590,12 +601,12 @@ public:
     void AppendPilotLamps(RenderScene& scene)const{
         neutralLamp_.Append(scene,rider_.Seated()&&vehicle_.gear==AtcGear::Neutral);
         reverseLamp_.Append(scene,rider_.Seated()&&vehicle_.gear==AtcGear::Reverse);
-        headLeft_.Append(scene,vehicle_.engineRunning);headRight_.Append(scene,vehicle_.engineRunning);
-        tailLamp_.Append(scene,vehicle_.engineRunning||command_.front>.03||command_.rear>.03);
+        headLeft_.Append(scene,lightsOn_&&vehicle_.engineRunning);headRight_.Append(scene,lightsOn_&&vehicle_.engineRunning);
+        tailLamp_.Append(scene,(lightsOn_&&vehicle_.engineRunning)||command_.front>.03||command_.rear>.03);
     }
     void AdjustLight(SceneLight&)const{}
     void AppendMicroLights(RenderScene& scene,const std::vector<XMFLOAT4X4>& world)const{
-        if(!vehicle_.engineRunning)return;
+        if(!lightsOn_||!vehicle_.engineRunning)return;
         const float level=RoadGeneratorLevel(true,vehicle_.Rpm(),vehicle_.Tuning().idleRpm,Elapsed());
         for(auto node:{headNode_,headRightNode_}){
             const auto& m=world[node];MicroLight light{};

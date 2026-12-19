@@ -347,9 +347,7 @@ class BigRedSession final : private ATC::RigSink {
         }
         const auto before=vehicle_.gear;
         if(local){
-            auto gear=AtcShift(command_.gear,local->shift,vehicle_.speed);
-            if(gear==AtcGear::Neutral&&local->gas>.05f&&!local->shift)gear=AtcGear::First;
-            command_={local->x,local->gas,local->brake,local->rear?1.:0.,gear};
+            command_=LocalAutomatic(vehicle_.gear,vehicle_.speed,local->x,local->gas,local->brake,local->rear);
         }else if(!demo_){
             const bool seated=active&&rider_.Seated();
             const bool handsOn=seated&&(leftGrip||rightGrip);
@@ -371,6 +369,11 @@ class BigRedSession final : private ATC::RigSink {
             if(local&&road_&&ActivePlanetSoil){SelectPlanetSoil();if(planetSoil_)EnterChart();}
             const auto previousX=vehicle_.x,previousZ=vehicle_.z;
             const double edge=road_?std::numeric_limits<double>::infinity():terrain_.w-1.5;
+            if(local&&vehicle_.soilDrive){
+                auto& setup=vehicle_.soilDrive->setup;
+                setup.frontLoadFraction=.30+.085*local->y;
+                setup.centerOfMassHeightM=.65+.25*local->Height();
+            }
             vehicle_.Step(command_,terrain_.x-edge,terrain_.x+edge,terrain_.y-edge,terrain_.y+edge,road_?road_->waterDepth:0.);
             if(planetSoil_)ExitChart();
             else if(road_)road_->Move(vehicle_.x-previousX,vehicle_.z-previousZ);
@@ -381,7 +384,7 @@ class BigRedSession final : private ATC::RigSink {
         Apply(hands,frontRadians,dt,before,rearRadians);
         if(mudCollision_)mudCollision_->Update(poses_,false,dt);
         const bool mounted=demo_||rider_.Occupied();
-        const auto posture=camera_.Body(!demo_&&mounted&&active?frame.Vector(actions.move):XMFLOAT2{},
+        const auto posture=local?XMMatrixTranslation(0,local->Height(),local->Fore()):camera_.Body(!demo_&&mounted&&active?frame.Vector(actions.move):XMFLOAT2{},
                                         .79f,dt,recenter||!mounted);
         auto transform=mounted?seat*posture*Chassis():camera_.Beside(Contact().height);
         if(road_){

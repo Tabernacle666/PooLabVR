@@ -5,20 +5,53 @@
 #include <cstdint>
 
 namespace OASIS::Coop {
-enum class Tool : unsigned { Hands, Shovel, Snow, Mud, Water, Moss, Count };
+enum class Tool : unsigned { Hands, Shovel, MatterGun, Count };
 struct Command {
     float x{},y{},lookX{},lookY{},gas{},brake{},aimX{},aimY{};
-    bool engine{true},rear{},use{},next{},previous{},equip{},lift{},lamp{},reset{};
-    int shift{};
+    bool engine{true},rear{},use{},next{},lift{},lamp{},reset{},capture{},menu{};
+    unsigned posture{};
+    float Height()const{return posture==0?.22f:posture==1?0.f:-.24f;}
+    float Fore()const{return y*.19f+(posture==2?.12f:0.f);}
 };
 struct Player {
     Tool tool{};
     bool riding{true};
+    unsigned posture{};
     float yaw{},pitch{};
     double sprayAt{};
     void Cycle(int delta){
         constexpr auto n=int(Tool::Count);
         tool=Tool((int(tool)+n+delta)%n);
+    }
+};
+// A 16:9 monitor and a narrow half-screen need different vertical
+// fields. Share one frustum across projection, terrain and tool tracking.
+struct Lens {
+    float x,y;
+    explicit Lens(float aspect){
+        y=std::clamp(std::tan(49.f*.01745329252f)/aspect,.62f,.82f);
+        x=aspect*y;
+    }
+};
+// Aim within the view until the lip enters the edge band. Excess angular
+// travel carries the camera along, independently on both axes.
+struct Swing {
+    float yaw{},pitch{};
+    void Update(Player& s,const Command& c,Lens lens,float dt){
+        if(!s.riding&&s.tool==Tool::Shovel&&c.brake>.12f){
+            const auto steer=[&](float& angle,float& view,float velocity,float limit){
+                const float desired=angle+velocity*dt;
+                angle=std::clamp(desired,-limit,limit);
+                view+=desired-angle;
+            };
+            steer(yaw,s.yaw,c.lookX*4.6f,std::atan(lens.x*.70f));
+            steer(pitch,s.pitch,-c.lookY*4.1f,std::atan(lens.y*.72f));
+        }else{
+            yaw*=std::exp(-10.f*dt);pitch*=std::exp(-10.f*dt);
+            s.yaw+=c.lookX*dt*2.65f;s.pitch-=c.lookY*dt*1.85f;
+        }
+        s.yaw=std::remainder(s.yaw,6.2831853f);
+        s.pitch=std::clamp(s.pitch,-1.3f,1.48f);
     }
 };
 // The physical port never follows the display side. Reserve disconnected

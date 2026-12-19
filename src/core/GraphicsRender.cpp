@@ -3424,7 +3424,7 @@ float Halton(uint32_t index,uint32_t base){
             }
             if(viewModels)DrawVrViewModels(l,viewModels);
             timeDirectPass(l,DirectGpuPass::Present,true);
-            RecordCapture(l,output);
+            if(!split)RecordCapture(l,output);
             if(spectator.mode)RecordSpectator(l,output,xr,viewModels);
             if(split){
                 auto* back=outputSurface.splitBackBuffers.at(xr.color);
@@ -3457,6 +3457,8 @@ float Halton(uint32_t index,uint32_t base){
                     const D3D12_BOX box{0,0,0,std::min(width,full-left),height,1};
                     l->CopyTextureRegion(&dst,left,0,0,&src,&box);
                 }
+                // Screen capture includes both views in their displayed order.
+                RecordCapture(l,back);
                 for(auto& b:pair){
                     b.SyncBefore=b.SyncAfter;b.AccessBefore=b.AccessAfter;b.LayoutBefore=b.LayoutAfter;
                     b.SyncAfter=D3D12_BARRIER_SYNC_NONE;b.AccessAfter=D3D12_BARRIER_ACCESS_NO_ACCESS;

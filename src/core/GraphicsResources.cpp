@@ -763,6 +763,12 @@ void DiagnosticLine(const char*) noexcept;
         const bool simultaneous=(desc.Flags&D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS)!=0;
         barrier.LayoutBefore=simultaneous?D3D12_BARRIER_LAYOUT_COMMON:D3D12_BARRIER_LAYOUT_RENDER_TARGET;
         barrier.LayoutAfter=simultaneous?D3D12_BARRIER_LAYOUT_COMMON:D3D12_BARRIER_LAYOUT_COPY_SOURCE;
+        if(!outputSurface.splitBackBuffers.empty()){
+            // In couch mode the composite is still a COPY_DEST here.
+            barrier.SyncBefore=D3D12_BARRIER_SYNC_COPY;
+            barrier.AccessBefore=D3D12_BARRIER_ACCESS_COPY_DEST;
+            barrier.LayoutBefore=D3D12_BARRIER_LAYOUT_COPY_DEST;
+        }
         barrier.pResource=target;
         if(stereo)barrier.Subresources.IndexOrFirstMipLevel=0xffffffffu;
         D3D12_BARRIER_GROUP group{};group.Type=D3D12_BARRIER_TYPE_TEXTURE;group.NumBarriers=1;group.pTextureBarriers=&barrier;
