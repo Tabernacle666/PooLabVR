@@ -44,8 +44,15 @@ struct CoopClub {
     }
     static std::wstring Staged(const wchar_t* key){
         const auto n=GetEnvironmentVariableW(key,nullptr,0);
-        if(!n)Fail("Missing OASIS_COOP asset. Launch using run.bat");
-        std::wstring path(n,L'\0');path.resize(GetEnvironmentVariableW(key,path.data(),n));return path;
+        std::wstring path(n,L'\0');
+        const auto length=n?GetEnvironmentVariableW(key,path.data(),n):0;
+        if(!length||length>=n){
+            char message[192];
+            std::snprintf(message,sizeof(message),"Coop: missing %ls. Run pull_compile_run.bat from team/multiplayer.",key);
+            Fail(message);
+        }
+        path.resize(length);
+        return path;
     }
     struct Model {
         std::vector<WorldObject> parts;

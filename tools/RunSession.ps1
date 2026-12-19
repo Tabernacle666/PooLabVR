@@ -1,4 +1,4 @@
-param([switch]$Build, [string]$Mode = 'beta', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night,[switch]$Sun,[switch]$Mg2Review,[int]$PlanetBenchmarkKm=0,[ValidateSet('empty','ground','grass','trees','lightpole','offices','none','low','med','high','max')][string]$PlanetBenchmarkTree='low',[switch]$PlanetBakeOnly)
+param([switch]$Build, [string]$Mode = 'beta', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night,[switch]$Sun,[switch]$Mg2Review,[int]$PlanetBenchmarkKm=0,[ValidateSet('empty','ground','grass','trees','lightpole','offices','none','low','med','high','max')][string]$PlanetBenchmarkTree='low',[switch]$PlanetBakeOnly,[switch]$AfterPull)
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Mode)) { $Mode = 'beta' }
 $Mode = $Mode.ToLowerInvariant()
@@ -19,7 +19,7 @@ $managedCache = $false
 try {
     $branch = (& git branch --show-current).Trim()
     if ($LASTEXITCODE -ne 0 -or $branch -notmatch '^(main|integration|team/[a-z0-9-]+)$') { throw 'Branche OASIS active requise.' }
-    if ($Build) {
+    if ($Build -and !$AfterPull) {
         $env:GIT_TERMINAL_PROMPT = '0'
         $env:GCM_INTERACTIVE = 'Never'
         if ($branch -eq 'team/moteur') {
@@ -46,8 +46,18 @@ try {
                 } else {throw "git merge-base a echoue ($ancestry)"}
             }
         } else {
+            # PowerShell keeps executing the script parsed BEFORE git pull.
+            # Reload a changed launcher once, before building or staging assets.
+            $launcherHash = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
             Invoke-Checked git @('pull','--ff-only','origin',$branch)
+            if ((Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash -ne $launcherHash) {
+                Write-Host '[OASIS] Lanceur mis a jour, rechargement avant compilation.'
+                & $PSCommandPath @PSBoundParameters -AfterPull
+                exit $LASTEXITCODE
+            }
         }
+    }
+    if ($Build) {
         Invoke-Checked powershell.exe @('-NoProfile','-ExecutionPolicy','Bypass','-File', (Join-Path $PSScriptRoot 'Build.ps1'),'-Target','all')
     }
     if ($Nsight) {$VerboseRtx=$true}
@@ -155,11 +165,19 @@ try {
                 if ($env:OASIS_COOP -eq '1') {
                     $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
                     $env:OASIS_BIGRED_GLB = $bigred.Model
+                    $models = @{GUITAR = Join-Path $repo 'assets\buildings\oasis\urban-guitar.gltf'}
                     foreach ($prop in @('lamp','shelter','hydrant','shed','shovel','rockstar','library','bench','bin')) {
                         $staged = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle $prop
-                        Set-Item -Path ("Env:OASIS_COOP_" + $prop.ToUpperInvariant()) -Value $staged.Model
+                        $models[$prop.ToUpperInvariant()] = $staged.Model
                     }
-                    $env:OASIS_COOP_GUITAR = Join-Path $repo 'assets\buildings\oasis\urban-guitar.gltf'
+                    foreach ($model in $models.GetEnumerator()) {
+                        $key = 'OASIS_COOP_' + $model.Key
+                        $path = $model.Value
+                        if (!$path -or !(Test-Path -LiteralPath $path -PathType Leaf)) {
+                            throw "Modele manquant pour ${key} : $path"
+                        }
+                        [Environment]::SetEnvironmentVariable($key, $path, 'Process')
+                    }
                 } else {Remove-Item Env:OASIS_BIGRED_GLB -ErrorAction SilentlyContinue}
             }
             if (($PlanetBenchmarkKm -gt 0 -or $env:OASIS_EARTH_LEGACY -eq '1') -and $PlanetBenchmarkTree -notin @('empty','ground','grass','trees','offices')) {
