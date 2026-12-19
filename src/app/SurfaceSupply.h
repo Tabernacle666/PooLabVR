@@ -402,12 +402,19 @@ class SurfaceSupply {
             batch.vertices.clear();batch.radius=0;
             batch.section.detail=group;batch.independent=independent;
             const auto& members=groups[group];
-            for(const auto& leaf:members)EarthSoilCut(leaf).Detail([&](WorldPoint a,WorldPoint b,WorldPoint c,unsigned kind){
-                constexpr float classes[]{21,18,18,19,21,20,19,21,22,23};
-                const auto n=ReliefNormal(surface,a,b,c);
-                const float biome=classes[std::min(kind,9u)];
-                vertex(a,biome,n);vertex(b,biome,n);vertex(c,biome,n);
-            });
+            for(const auto& leaf:members){
+                const auto neighbour=[&](int x,int y)->const Leaf*{
+                    const auto it=state.leaves.find({leaf->region,leaf->key.x+x,leaf->key.y+y});
+                    return it==state.leaves.end()?nullptr:it->second.get();
+                };
+                const EarthSoilCut::Neighbours sides{neighbour(-1,0),neighbour(1,0),neighbour(0,-1),neighbour(0,1)};
+                using Sample=EarthSoilCut::Sample;
+                EarthSoilCut(leaf).SmoothDetail(sides,[&](const Sample& a,const Sample& b,const Sample& c,unsigned kind){
+                    constexpr float classes[]{21,18,18,19,21,20,19,21,22,23};
+                    const float biome=classes[std::min(kind,9u)];
+                    vertex(a.point,biome,a.normal);vertex(b.point,biome,b.normal);vertex(c.point,biome,c.normal);
+                });
+            }
             auto& part=result.batches.emplace_back();
             part.key=key;part.anchor=batch.anchor;part.radius=batch.radius;
             part.independent=independent;part.section=batch.section;
