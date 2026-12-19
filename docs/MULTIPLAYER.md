@@ -11,7 +11,7 @@ image synchronisée au rafraîchissement de l'écran (VSync, intervalle 1).
 B pour quitter. Le clavier accepte aussi les flèches, Entrée et Échap.
 Le choix précède le chargement de la planète.
 
-- En Solo, la manette qui confirme pilote J1. Les deux véhicules sont disponibles.
+- En Solo, la manette qui confirme pilote J1. Les trois véhicules sont disponibles.
 - En Split, les deux premiers ports XInput pilotent J1 et J2. Au départ,
   J1 conduit le FourTrax et J2 le Big Red. F échange les vues.
   Une déconnexion freine le véhicule
@@ -41,9 +41,9 @@ postes distincts. Chaque machine démarre à la demande avec ses propres donnée
 | Stick gauche | Direction et transfert de poids avant/arrière | Marcher et se déplacer latéralement |
 | Stick droit | Regard libre | Regard libre |
 | RT | Avancer | Tirer avec SCORIA ou agripper de la main droite |
-| LT | Freiner, puis reculer | Piloter la pelle au stick droit ou agripper de la main gauche |
+| LT | VTT — freiner, puis reculer. SPX — couper les gaz | Piloter la pelle au stick droit ou agripper de la main gauche |
 | B | Descendre immédiatement | Monter sur le véhicule libre le plus proche |
-| A | Maintenir pour freiner toutes les roues, même si RT ou LT est enfoncé | Main libre, pelle, MatterGun |
+| A | VTT — freiner toutes les roues. SPX — couper les gaz | Main libre, pelle, MatterGun |
 | X | Phares et feu arrière | Libre |
 | Y | Treuil du FourTrax | Libre |
 | L1 / LB | Décrocher ou accrocher un équipement du FourTrax | Libre |
@@ -61,7 +61,7 @@ Un J2 qui était à pied le reste, sinon il retrouve un guidon libre.
 R1 recentre la vue de ce joueur avec une
 inclinaison vers le bas de 10° au guidon et de 17° en vue extérieure.
 Le stick droit fait tourner la caméra autour du véhicule en vue extérieure.
-La boîte reste automatique. A coupe les gaz et freine les deux essieux.
+Sur les deux VTT, la boîte reste automatique. A coupe les gaz et freine les deux essieux.
 En cas de position invalide sous le sol, l'appui sur A récupère le véhicule.
 
 Le FourTrax démarre sans équipement. Le Bercomac et la lame sont garés
@@ -69,11 +69,39 @@ Le FourTrax démarre sans équipement. Le Bercomac et la lame sont garés
 actif. À vide, L1 reprend le plus proche. Pour choisir, maintenir la croix
 à gauche (lame) ou à droite (Bercomac) en appuyant sur L1.
 
-À la descente, le véhicule s'immobilise au neutre et le moteur revient
+À la descente d'un VTT, celui-ci s'immobilise au neutre et le moteur revient
 au ralenti. Le moteur du Bercomac tourne aussi à vide une fois détachée.
 La pelle peut alimenter la tarière en lançant de la matière dans sa face
 ouverte, avec ou sans conducteur, même une fois le Bercomac détaché. Le
 débit dépend du moteur et du mélange. La chute conserve son orientation.
+
+### Sea-Doo SPX 1994
+
+Une seule motomarine turquoise flotte au centre du bassin de l’aire technique.
+À pied, avancer dans l’eau et appuyer sur B à moins de 1,80 m du poste de
+pilotage. En Split, le premier joueur à monter garde les commandes jusqu’à
+ce qu’il descende. La coque reste à sa position en passant de Solo à Split.
+
+RT accélère. Le stick gauche braque la tuyère et déplace le poids du pilote
+avant/arrière. La direction dépend du jet. Le stick droit et RB fonctionnent
+comme sur le Big Red. LT et A coupent les gaz. Le SPX conserve son élan,
+même si on descend avec B. À sec, ni marche arrière ni rotation sur place.
+Une nouvelle session remet le SPX à l’eau et réinitialise le terrain.
+
+Le modèle estime la poussée d’Archimède sur six sections de la coque du
+PATCH-015. Il ajoute 14 kg de fluides à la masse à sec et 85 kg pour le
+pilote. La prise d’eau dépend de son immersion et du dégagement sous la
+grille. Le contact avec la rampe et le frottement décident de l’échouage.
+La poussée au ralenti est neutralisée pour conserver la position de départ.
+
+Le [cahier technique Bombardier](https://hollandsport.nl/wp-content/uploads/2024/10/seadoo-1988-2003-specifications.pdf)
+sert de référence pour la turbine du modèle 5871. Le synthétiseur utilise le
+cycle du bicylindre deux temps et les trois pales du modèle 3D en prise
+directe. À 6 600 tr/min, les impulsions de combustion se répètent à 220 Hz
+et les pales passent à 330 Hz. Le bruit d’eau varie avec la charge de la
+pompe. Les coefficients de poussée, la traînée et le timbre sont estimés.
+
+### Son et captures
 
 Chaque moteur est audible à sa position. En Solo, tourner la tête déplace
 le son entre gauche et droite. En Split, chaque haut-parleur suit la distance

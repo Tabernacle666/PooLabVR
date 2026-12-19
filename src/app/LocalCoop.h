@@ -4,8 +4,10 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <initializer_list>
 
 namespace OASIS::Coop {
+inline constexpr unsigned SpxSlot=2,VehicleCount=3;
 enum class Tool : unsigned { Hands, Shovel, MatterGun, Count };
 struct Command {
     float x{},y{},lookX{},lookY{},gas{},brake{},aimX{},aimY{};
@@ -18,12 +20,12 @@ struct Player {
     Tool tool{};
     // Empty on foot. Only an active player occupies a vehicle.
     std::optional<unsigned> vehicle;
-    bool Board(const std::array<double,2>& distance,double reach,std::optional<unsigned> occupied){
+    bool Board(std::initializer_list<double> distance,double reach,std::optional<unsigned> occupied){
         if(vehicle)return false;
         for(unsigned slot=0;slot<distance.size();++slot){
-            if(occupied==slot||!(distance[slot]<reach))continue;
+            if(occupied==slot||!(distance.begin()[slot]<reach))continue;
             vehicle=slot;
-            reach=distance[slot];
+            reach=distance.begin()[slot];
         }
         if(vehicle)pitch=yaw=0.f;
         return vehicle.has_value();
@@ -31,7 +33,7 @@ struct Player {
     void Rejoin(const Player& first){
         // Restore a seated player to the other vehicle if their old one
         // is now being driven in Solo. A pedestrian stays on foot.
-        if(vehicle&&vehicle==first.vehicle)vehicle=1u-*vehicle;
+        if(vehicle&&vehicle==first.vehicle)vehicle=*vehicle==0u?1u:0u;
     }
     bool thirdPerson{};
     float DrivingPitch()const{

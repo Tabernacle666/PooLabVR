@@ -6,7 +6,7 @@
 
 namespace OASIS::VehicleLab {
 
-enum class EngineModel { XL500R, BigRed250, Ford300, L6_japan, FourTrax300, GX390 };
+enum class EngineModel { XL500R, BigRed250, Ford300, L6_japan, FourTrax300, GX390, Rotax657 };
 
 struct EngineTelemetry {
     float rpm{};
@@ -18,6 +18,7 @@ struct EngineTelemetry {
     int gear{-1};
     float swivel{},deflector{},hoist{};
     unsigned stoneSerial{};
+    float jetWet{}; // Fraction of pump charge, independent of engine load.
 };
 
 struct CylinderSound {
@@ -76,6 +77,8 @@ struct EngineSoundProfile {
     float exhaustGain;
     float redlineRpm;
     bool auxiliary{};
+    bool waterJet{};
+    float cycleDegrees{720.f};
 };
 
 const EngineSoundProfile& EngineProfile(EngineModel model);
@@ -124,6 +127,7 @@ private:
     float gearHit_{},gearPhase_{},stoneHit_{},stonePhase_{};
     unsigned lastStone_{};
     bool toolRunning_{};
+    float jetWet_{},jetLow_{},jetHigh_{};
     float gxGain_{1.f},gxBody_{};
     float fanRpm_{},fanPhase_{},bladeLoad_{},airSlow_{},airFast_{},knock_{};
     std::uint32_t airSeed_{0x290210u};

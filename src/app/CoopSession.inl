@@ -146,7 +146,7 @@ struct CouchController {
                 const auto distance=[&](unsigned slot){
                     return (walk.origin-walk.surface.body.Surface(cars.LocalSeat(slot))).Length();
                 };
-                s.Board({distance(0),distance(1)},VehicleInteraction::ApproachMeters,occupied);
+                s.Board({distance(0),distance(1),distance(Coop::SpxSlot)},VehicleInteraction::ApproachMeters,occupied);
             }
             swing={};
         }
@@ -155,7 +155,7 @@ struct CouchController {
             s.thirdPerson=!s.thirdPerson;
             s.pitch=s.yaw=0;
         }
-        if(s.vehicle&&c.checkGround){
+        if(s.vehicle&&*s.vehicle!=Coop::SpxSlot&&c.checkGround){
             const auto seat=cars.LocalSeat(*s.vehicle);
             const auto ground=std::isfinite(seat.Length())?walk.surface.RadialContact(seat):std::nullopt;
             c.reset=!ground||!std::isfinite(seat.Length())||
@@ -251,6 +251,7 @@ struct CouchController {
     }
     std::wstring Label()const{
         if(!connected)return L"manette ?";
+        if(state.vehicle==Coop::SpxSlot)return L"Sea-Doo SPX 1994";
         if(state.vehicle)return *state.vehicle?L"Big Red":L"FourTrax";
         if(UsingHands())return L"grimpe";
         if(state.tool==Coop::Tool::MatterGun){
@@ -267,6 +268,10 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
                     AtmosphereSettings atmosphere,MaterialProfiles& materials,const std::filesystem::path& profileFolder){
     bool split=couchMenu.split;
     unsigned count=split?2u:1u;
+    // The shared soil is opened after the vehicles. Place the hull before
+    // graphics bootstrap or either player's first proximity test.
+    FrameInput initialBoatFrame{};
+    vehicles.TickLocal(Coop::SpxSlot,initialBoatFrame,{},false);
     CoopClub club(scene,world,campus,profileFolder);
     std::array<CouchController,2> players{};
     players[0].state.vehicle=0u;
@@ -276,7 +281,7 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
         players[1].tree=players[0].tree;
     }
     for(auto& player:players)player.state.material=unsigned(couchMenu.material);
-    DiagnosticLine(split?"coop players=2 output=desktop earth=1 vehicles=fourtrax,bigred\r\n":"coop players=1 output=desktop earth=1 vehicles=fourtrax,bigred\r\n");
+    DiagnosticLine(split?"coop players=2 output=desktop earth=1 vehicles=fourtrax,bigred,spx\r\n":"coop players=1 output=desktop earth=1 vehicles=fourtrax,bigred,spx\r\n");
     PostMessageW(window,OutputWindowMessage,1,0);
     DesktopOutput screen;
     Graphics graphics;
@@ -425,10 +430,10 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
         }
         // A vehicle advances once per frame, even when its driver changes
         // or only one view is active. Parked engines and the auger keep running.
-        for(unsigned slot=0;slot<grass.size();++slot){
+        for(unsigned slot=0;slot<Coop::VehicleCount;++slot){
             const bool driven=players[0].state.vehicle==slot||(split&&players[1].state.vehicle==slot);
             if(!driven)vehicles.TickLocal(slot,frame.input,{},false);
-            if(grass[slot])grass[slot]->Tick(campus.Territory(),vehicles.LocalWheels(slot),frame.input.targetDisplayTime,
+            if(slot<grass.size()&&grass[slot])grass[slot]->Tick(campus.Territory(),vehicles.LocalWheels(slot),frame.input.targetDisplayTime,
                 [&](uint32_t id,auto contacts){return graphics.CrushContinentalGrass(id,contacts);});
         }
         auto bark=players[0].tree.ForestSpomTargets();

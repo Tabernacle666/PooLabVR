@@ -3,6 +3,7 @@
 #include "VehicleBigRedSession.h"
 #include "VehicleFourTraxSession.h"
 #include "VehicleBikeSession.h"
+#include "SpxSession.h"
 #include "VehicleEngineAudio.h"
 #include <limits>
 #include <memory>
@@ -189,7 +190,11 @@ class BetaVehicleManager {
         void Idle(const FrameInput& f)override{session_.IdleInteraction(f);}
         void ToggleLamp()override{session_.ToggleHandLamp();}
         void HandLamp(const PoseActionState& aim,FXMMATRIX tracking)override{session_.UpdateHandLamp(aim,tracking);}
-        void TrackingChanged(TrackingEvent e)override{const auto map=session_.Mapping();map.event(map.context,e);}
+        void TrackingChanged(TrackingEvent e)override{
+            if constexpr(requires{session_.Mapping();}){
+                const auto map=session_.Mapping();map.event(map.context,e);
+            }
+        }
         void Publish(std::vector<SceneNode>& nodes)override{
             const auto& pose=*source_.liveNodePoses;
             std::copy(pose.begin(),pose.end(),nodes.begin()+offsets_.node);
@@ -200,6 +205,7 @@ class BetaVehicleManager {
             light.animationNode-=offsets_.node;session_.AdjustLight(light);light.animationNode+=offsets_.node;
         }
         void Append(RenderScene& render)override{
+            const auto lampOrigin=render.roadOrigin;
             const auto mirror=XMMatrixScaling(1.f,1.f,-1.f);
             const auto& pose=*source_.liveNodePoses;
             if constexpr(requires{session_.RoadOrigin();}){
@@ -249,17 +255,23 @@ class BetaVehicleManager {
             }
             // Light producers still consume absolute glTF coordinates.
             if constexpr(requires{session_.RoadOrigin();}){
-                const auto beam=session_.RoadLamp();
-                if(beam<world_.size()&&roadNodes_[beam]){
-                    const auto& m=world_[beam];
-                    render.roadLamp={m._41,m._42,-m._43};
-                    render.roadLampNode=offsets_.node+beam;
+                if constexpr(requires{session_.RoadLamp();}){
+                    const auto beam=session_.RoadLamp();
+                    if(beam<world_.size()&&roadNodes_[beam]){
+                        const auto& m=world_[beam];
+                        render.roadLamp={m._41,m._42,-m._43};
+                        render.roadLampNode=offsets_.node+beam;
+                    }
                 }
                 const auto p=render.roadOrigin;
                 for(auto index:source_.nodeOrder)if(roadNodes_[index]){
                     auto& m=world_[index];m._41+=p.x;m._42+=p.y;m._43-=p.z;
                 }
             }
+            // A lamp-free hull uses its own object origins. Keep the
+            // previous vehicle's world anchor paired with its light.
+            if constexpr(!requires{session_.RoadLamp();})
+                render.roadOrigin=lampOrigin;
             if constexpr(requires{session_.AppendWorldLights(render,world_);})session_.AppendWorldLights(render,world_);
             if constexpr(requires{session_.AppendMicroLights(render,world_);})session_.AppendMicroLights(render,world_);
             render.count=uint32_t(render.objects.size());
@@ -341,6 +353,7 @@ public:
             left.x-=1.8f;bigRedSpawn_.x+=1.8f;
             slots_.push_back(std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,left,L"OASIS_FOURTRAX_GLB",0u,VehicleLab::FactoryFourTrax,night));
             slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",1u,bigRedTuning_,night));
+            slots_.push_back(std::make_unique<Model<VehicleLab::SpxSession>>(scene,building,XMFLOAT3{},L"OASIS_COOP_SPX",Coop::SpxSlot,bigRedTuning_));
         }else if(GetEnvironmentVariableW(L"OASIS_FOURTRAX_GLB",nullptr,0)){
             fourTrax_=true;
             bigRedTuning_=VehicleLab::FactoryFourTrax;

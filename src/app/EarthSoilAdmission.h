@@ -500,6 +500,8 @@ private:
 public:
     EarthSoilAdmission(const EarthAtlas& atlas,PlanetSurface surface,bool enableTiming=true)
         :atlas_(atlas),surface_(surface),enableTiming_(enableTiming){}
+    // Sample the resident basin without taking the active vehicle chart.
+    const Region& YardRegion()const{return *regions_.at(YardKey());}
     void OpenYard(){
         const auto k=YardKey();
         if(regions_.contains(k))return;
