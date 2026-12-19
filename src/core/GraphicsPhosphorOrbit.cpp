@@ -258,7 +258,7 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
         result.right=write(modelScale*Matrix(modelPose),constants,xr.toolExit?WorldPoint{p.x,p.y,p.z}:gloveOrigin(1));
         constants.gpuTiming.y=0.f;
     }
-    if(!left&&spectator.mode!=2u)return result;
+    if((!left||xr.earthInHand)&&spectator.mode!=2u)return result;
 
     const auto& hud=frame.constants->hud;
     const auto renderPercent=hud.x>=0.f?100.f*hud.x/xr.headsetTargetHz:-1000.f;
@@ -301,7 +301,7 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
     constants.shellGpuHistory=display.shellGpuHistory;constants.shellSky=display.shellSky;
     constants.shellVehiclePoints=display.shellVehiclePoints;constants.shellVehicleGraph=display.shellVehicleGraph;
     constants.shellVehicleState=display.shellVehicleState;
-    if(left){
+    if(left&&!xr.earthInHand){
         Pose wrist=*left;wrist.p={};
         const auto offset=TransformPoint({0,0,0},PhosphorOrbitModel(wrist,units));
         result.orbit=write(PhosphorOrbitModel(*left,units),constants,

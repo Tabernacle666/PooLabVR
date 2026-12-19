@@ -197,5 +197,4 @@ public:
 };
 inline std::unique_ptr<const EarthAtlas> ActiveEarthAtlas;
 inline bool EarthFreeRoam(){return bool(ActiveEarthAtlas);}
-inline constexpr float EarthTravelBoost(bool left,bool right){return left?(right?100.f:10.f):1.f;}
 }

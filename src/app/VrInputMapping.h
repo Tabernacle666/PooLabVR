@@ -1,6 +1,7 @@
 #pragma once
 #include "InputSystem.h"
 #include "SolarPassage.h"
+#include "EarthFlight.h"
 #include "OrganicTube.h"
 #include "TreeClimbing.h"
 #include "BuildingSession.h"
@@ -71,6 +72,10 @@ class StandardVrInput {
     double lastSolarTime_{-1.};
     Pose lastSolarRaw_{};
     SolarPassage solarPassage_;
+    EarthFlight earthFlight_{PedestrianEyeHeight};
+    float earthHeading_{};
+    double EarthFloor(WorldPoint point)const;
+    void MoveEarthView(const FrameInput&,double elapsed);
     bool tubeEnabled_{},tubeInside_{},tubeExitPending_{};
     XMFLOAT3 tubePortal_{},tubeBody_{},tubeRawPivot_{};
     float tubePortalYaw_{};
@@ -94,7 +99,7 @@ class StandardVrInput {
 
     SpectaclePassage spectacle_;
     void Anchor(const Pose&,bool,XMFLOAT4X4&);
-    VrTravel Locomotion(const FrameInput&,const Pose&,FXMMATRIX,XMFLOAT2 turn);
+    VrTravel Locomotion(const FrameInput&,const Pose&,FXMMATRIX,XMFLOAT2 turn,std::optional<double> earthFloor={});
     void SolarFrame(FrameInput&,const Pose*,XMFLOAT4X4&,XMFLOAT2 turn,bool recenter,bool boardShuttle,int liftStep);
 public:
     bool LoadConfiguration(const std::wstring&,const std::filesystem::path& user={});
@@ -114,8 +119,14 @@ public:
     bool GravityEnabled()const noexcept{return buildingGravity_;}
     unsigned Posture()const noexcept{return betaPosture_;}
     void ApplyClimbingGloves(std::array<std::optional<Pose>,HandCount>& gloves)const{climbing_.ApplyGloves(gloves);}
+    template<class Eyes>
+    void SetEarthFov(const Eyes& eyes,unsigned count){earthFlight_.SetFov(eyes,count);}
+    bool EarthInHand()const{return earthFlight_.Active();}
+    void PlaceEarthGloves(std::array<std::optional<Pose>,HandCount>& gloves,
+                          std::array<RelativePoint,HandCount>& low)const;
     void RequestRespawn(const Pose& pose)noexcept{respawnPending_=pose;}
     void SetInitialPose(const Pose& pose)noexcept{
+        earthFlight_.Reset();
         initialPose_=pose;initialPosePending_=anchorPending_=true;
     }
     void EnableSessionTour(double duration) noexcept {sessionTour_=true;sessionTourDuration_=duration;}

@@ -3148,6 +3148,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 frame.gloveLow[hand]=grip.positionLow;
             }
             frame.rightTool=fixedDiagnosticFraming?RightHandTool::Basalt:orbit.EquippedTool();
+            if(mappings.EarthInHand()&&!frame.input.pauseFrame){
+                mappings.PlaceEarthGloves(frame.glovePoses,frame.gloveLow);
+                frame.earthInHand=true;
+                frame.rightTool=RightHandTool::Empty;
+            }
             if(climbing){mappings.ApplyClimbingGloves(frame.glovePoses);frame.gloveLow={};frame.rightTool=RightHandTool::Empty;}
             if(officePc){
                 frame.rightTool=RightHandTool::Empty;
@@ -3261,7 +3266,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         wasAboard=aboard;
         const auto reversals=shuttle.ConsumeRotorReversals();
         if(officePc||groundVehicle||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
-        TrackRightTool(frame,actions,!mg2Review&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
+        TrackRightTool(frame,actions,!frame.earthInHand&&!mg2Review&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
         if(soilProjector||planetaryProjector){
             const bool equipped=frame.rightTool==RightHandTool::Scoria;
             if(equipped)frame.soilProjectorMode=orbit.SoilProjectorSnow()?SoilProjectorMode::Snow:SoilProjectorMode::Mud;
@@ -3596,6 +3601,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             // BeginFrame clears fov. Cache the last tracked stereo envelope
             // for the next early terrain update, never a capture override.
             if(surfaceSupply&&frame.tracked&&!captureView&&frame.viewCount){
+                // Globe framing uses the shared field. Streaming still uses
+                // the full union of both eyes below, including the periphery.
+                if(EarthFreeRoam())mappings.SetEarthFov(frame.fov,frame.viewCount);
                 EarthApproach next{};
                 double focal=0.;
                 for(uint32_t eye=0;eye<frame.viewCount;++eye){
@@ -4077,7 +4085,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         // Skip the entire botanical catalogue and population in Earth free roam.
         PlanetComposition=ReceptionComposition::Ground;
         ReceptionTreeProfile=ReceptionTrees::None;
-        DiagnosticLine("terre1 atlas=real free_roam=1 soil=all_land plants=0 spawn=Montreal boost=1,10,100\r\n");
+        DiagnosticLine("terre1 atlas=real free_roam=1 soil=all_land plants=0 spawn=Montreal boost=agl_200m orbit=stereo_90pct\r\n");
     }
     const bool mg2Review=false;
     const bool continentalForest=betaMode;

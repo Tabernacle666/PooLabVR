@@ -14,7 +14,6 @@ int main(int argc,char** argv){
     assert(probe(-3,-63).Tropical());assert(probe(0,23).Tropical());
     assert(probe(-85,40).Ice());assert(probe(27.9881,86.925).height>6000);
     assert(probe(46,10).height>500);assert(probe(62,-106).biome==6||probe(62,-106).biome==11);
-    assert(EarthTravelBoost(false,true)==1&&EarthTravelBoost(true,false)==10&&EarthTravelBoost(true,true)==100);
     PlanetSurface surface{};
     for(auto c:{EarthGeo::Coord{45.51,-73.65},EarthGeo::Coord{27.9881,86.925},EarthGeo::Coord{-3,-63}}){
         auto p=surface.body.center+EarthGeo::Direction(c.lat,c.lon)*Planet::Radius;auto q=surface.RadialContact(p);
