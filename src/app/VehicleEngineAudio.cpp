@@ -83,6 +83,11 @@ struct AudioDevice {
 
 struct VehicleEngineAudio::Stream {
     std::atomic<AudioTarget> target{};
+    std::atomic<AudioTarget> blower{},rotor{};
+    std::atomic<bool> blowerMiss{};
+    std::atomic<int> gear{-1};
+    std::atomic<float> swivel{},deflector{},hoist{};
+    std::atomic<unsigned> stones{};
     std::atomic<float> gain{1.f};
     std::atomic<bool> misfire{};
     std::atomic<Status> status{Status::Starting};
@@ -120,6 +125,13 @@ struct VehicleEngineAudio::Stream {
         }
 
         VehicleEngineDsp dsp(EngineProfile(model));
+        // Both voices share the existing device, queue and worker. Allocate
+        // the auxiliary voice off the VR thread once, before the first snap.
+        std::unique_ptr<VehicleEngineDsp> auxiliary;
+        if(model==EngineModel::FourTrax300)
+            auxiliary=std::make_unique<VehicleEngineDsp>(EngineProfile(EngineModel::GX390));
+        std::array<float,BlockFrames> work{};
+        unsigned tailBlocks=0;
         // Submit in ring order. The callback releases the buffer only after
         // XAudio2 finishes reading it. Three queued blocks cover 30 ms.
         std::array<float, BlockFrames> samples{};
@@ -131,8 +143,22 @@ struct VehicleEngineAudio::Stream {
                 if (WaitForSingleObject(wake, 50) == WAIT_FAILED) break;
                 continue;
             }
-            const auto commands = target.load(std::memory_order_relaxed);
-            dsp.Render(samples, {commands.rpm, commands.throttle / 65535.f, commands.load / 65535.f,gain.load(std::memory_order_relaxed),misfire.load(std::memory_order_relaxed)});
+            const auto commands = target.load(std::memory_order_acquire);
+            dsp.Render(samples, {commands.rpm, commands.throttle / 65535.f, commands.load / 65535.f,gain.load(std::memory_order_relaxed),misfire.load(std::memory_order_relaxed),0.f,0.f,gear.load(std::memory_order_relaxed)});
+            if(auxiliary){
+                const auto b=blower.load(std::memory_order_acquire);
+                if(b.rpm>0.f)tailBlocks=14;
+                if(tailBlocks){
+                    const auto f=rotor.load(std::memory_order_relaxed);
+                    auxiliary->Render(work,{b.rpm,b.throttle/65535.f,b.load/65535.f,
+                        b.rpm>0.f?.83f:0.f,blowerMiss.load(std::memory_order_relaxed),f.rpm,f.load/65535.f,-1,
+                        swivel.load(std::memory_order_relaxed),deflector.load(std::memory_order_relaxed),
+                        hoist.load(std::memory_order_relaxed),stones.load(std::memory_order_relaxed)});
+                    for(size_t i=0;i<work.size();++i)
+                        samples[i]=std::tanh(samples[i]+work[i]);
+                    --tailBlocks;
+                }
+            }
             for (std::size_t i = 0; i < samples.size(); ++i)
                 slot.samples[i] = static_cast<std::int16_t>(samples[i] * 32767.f);
             XAUDIO2_BUFFER buffer{};
@@ -156,10 +182,21 @@ VehicleEngineAudio::VehicleEngineAudio(EngineModel model) : stream_(std::make_un
 VehicleEngineAudio::~VehicleEngineAudio() = default;
 
 void VehicleEngineAudio::Update(EngineTelemetry telemetry) noexcept {
+    stream_->gear.store(telemetry.gear,std::memory_order_relaxed);
     stream_->misfire.store(telemetry.misfire,std::memory_order_relaxed);
     stream_->gain.store(std::clamp(telemetry.gain,0.f,5.f),std::memory_order_relaxed);
     stream_->target.store({telemetry.rpm, EncodeUnit(telemetry.throttle),
-                          EncodeUnit(telemetry.combustionLoad)}, std::memory_order_relaxed);
+                          EncodeUnit(telemetry.combustionLoad)}, std::memory_order_release);
+}
+
+void VehicleEngineAudio::UpdateBlower(EngineTelemetry t) noexcept {
+    stream_->swivel.store(t.swivel,std::memory_order_relaxed);
+    stream_->deflector.store(t.deflector,std::memory_order_relaxed);
+    stream_->hoist.store(t.hoist,std::memory_order_relaxed);
+    stream_->stones.store(t.stoneSerial,std::memory_order_relaxed);
+    stream_->blowerMiss.store(t.misfire,std::memory_order_relaxed);
+    stream_->rotor.store({t.fanRpm,0,EncodeUnit(t.toolLoad)},std::memory_order_relaxed);
+    stream_->blower.store({t.rpm,EncodeUnit(t.throttle),EncodeUnit(t.combustionLoad)},std::memory_order_release);
 }
 
 VehicleEngineAudio::Status VehicleEngineAudio::CurrentStatus() const noexcept {

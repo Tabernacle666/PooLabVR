@@ -6,7 +6,55 @@
 #include <iostream>
 using namespace OASIS::VehicleLab;
 using namespace OASIS::Matter;
+static void automatic(){
+    using G=AtcGear;
+    FourTraxAutomatic driver;
+    FourTraxDynamics q;
+    auto tick=[&](double gas,double brake,double rear=0.){
+        const auto c=driver.Select(q,{0.,gas,brake,rear});
+        q.Step(c,-1000.,1000.,-1000.,1000.,0.);
+        return c;
+    };
+    for(int i=0;i<90;++i)assert(tick(0.,1.,1.).gear==G::Neutral);
+    for(int i=0;i<16;++i)assert(tick(0.,1.).gear==G::Neutral);
+    assert(tick(0.,0.).gear==G::Neutral);
+    for(int i=0;i<30;++i)assert(tick(0.,.8).gear==G::Neutral);
+    tick(0.,0.);
+    bool engaged=false;
+    for(int i=0;i<1300;++i){
+        const auto c=tick(1.,0.);
+        if(c.gear==G::First&&q.shiftClutch<.2)engaged=true;
+    }
+    assert(engaged&&q.gear==G::Fourth&&q.speed>10.);
+    for(int i=0;i<60;++i)assert(tick(0.,0.).gear!=G::Reverse);
+    auto change=[&](bool reverse){
+        int dwell=0,braking=0;
+        for(int i=0;i<1200;++i){
+            const auto before=q.speed;
+            const auto c=reverse?tick(0.,.88):tick(1.,0.);
+            if(c.gear==(reverse?G::Reverse:G::First)){
+                assert(braking>0&&dwell>0&&c.throttle>.8&&!c.front&&!c.rear);
+                return dwell;
+            }
+            assert(c.throttle==0.&&c.front>0.);
+            if(c.gear==G::Neutral){
+                if(!dwell)assert(std::abs(before)<=FourTraxAutomatic::stopped);
+                ++dwell;
+            }else ++braking;
+        }
+        assert(false);return 0;
+    };
+    const auto back=change(true);
+    for(int i=0;i<480;++i)tick(0.,.88);
+    assert(q.speed< -1.&&q.gear==G::Reverse);
+    const auto forward=change(false);
+    assert(back==39&&forward==15);
+    for(int i=0;i<200;++i)tick(1.,0.);
+    assert(q.speed>0.);
+    std::cout<<"automatic, neutral ticks to reverse / forward "<<back<<" / "<<forward<<"\n";
+}
 int main(){
+    automatic();
     FourTraxDynamics d;d.SetEngine(false);d.SetEngine(true);
     bool missed=false;double minRpm=1e6,maxRpm=0.;
     for(int i=0;i<120*10;++i){

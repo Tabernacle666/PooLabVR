@@ -4,6 +4,7 @@
 #include "SoilWheelSupport.h"
 #include <array>
 #include <numbers>
+#include <limits>
 #include <optional>
 
 namespace OASIS::VehicleLab {
@@ -36,6 +37,13 @@ struct AtcSoilSetup {
 struct AtcSoilMotion {
     double x{}, z{}, yaw{}, forwardMps{}, lateralMps{}, yawRate{};
     double rearOmega{}, frontOmega{};
+};
+
+struct FrontImplementLoad {
+    double mass{},down{},drag{},side{},forward{},yaw{};
+    // Swept clearance at the lip, expressed as admissible advance per second.
+    // An empty head imposes no contact constraint.
+    double advanceLimit{std::numeric_limits<double>::infinity()};
 };
 
 class AtcSoilDrive {
@@ -128,6 +136,10 @@ class AtcSoilDrive {
 public:
     AtcSoilSetup setup{};
     FourTraxPrint tirePrint;
+    double implementReactionN{};
+    struct WetContact {Matter::Tangent2 point;double speed,depth;};
+    std::array<WetContact,4> wetContacts{};
+    double wakeClock{};
     std::array<double,4> sinkageM{},normalLoadN{},shearVolumeM3{},bearingVolumeM3{};
     explicit AtcSoilDrive(AtcSoilSetup s):setup(s){}
     void SetRoadPlane(double height,double pitch,double roll,double yaw,double waterDepth){
@@ -212,6 +224,31 @@ public:
             const double lip=BodyHeight()+edgeHeight+edgeFore*pitch_+side*roll_;
             return std::pair{std::min(movable,std::clamp(surface-lip-lift,0.,.438)),surface-movable-lip};
         };
+        // The stock includes intact sod. Only the moving edge can shear a
+        // mat. Charge the fracture work to the cutting force and commit it
+        // once in the transfer pass, never during the resistance query.
+        double sodForce=0.;
+        if(patch_->HandlingYard()&&travel>0.){
+            const double half=width*.5;
+            const auto lo=patch_->Key({edge.x+std::min(0.,sn*travel)-std::abs(cs)*half,
+                                       edge.y+std::min(0.,cs*travel)-std::abs(sn)*half});
+            const auto hi=patch_->Key({edge.x+std::max(0.,sn*travel)+std::abs(cs)*half,
+                                       edge.y+std::max(0.,cs*travel)+std::abs(sn)*half});
+            for(auto y=lo.y;y<=hi.y;++y)for(auto x=lo.x;x<=hi.x;++x){
+                const Matter::Tangent2 p{(x+.5)*cell,(y+.5)*cell};
+                const double dx=p.x-edge.x,dz=p.y-edge.y,along=dx*sn+dz*cs,side=dx*cs-dz*sn;
+                if(along<0.||along>=travel||side< -half||side>=half)continue;
+                const Matter::SoilCellKey k{x,y};
+                if(!patch_->IsAsphalt(k))continue;
+                const auto c=patch_->Read(k);
+                if(!patch_->RootSupports(c))continue;
+                const double lip=BodyHeight()+edgeHeight+edgeFore*pitch_+side*roll_;
+                if(base(p)+patch_->SurfaceDelta(k)<=lip)continue;
+                const double work=patch_->ContactRoot(c.cover).fractureJm2;
+                sodForce+=work*cell*cell/travel;
+                if(transfer)patch_->WorkRootFace(k,work);
+            }
+        }
         const int count=std::max(1,int(std::ceil(2.*width/cell)));
         plowFloatM=0.;
         for(int j=0;j<count;++j){
@@ -220,7 +257,7 @@ public:
             const auto k=patch_->Key(p);
             if(patch_->InMatterDomain(k))plowFloatM=std::max(plowFloatM,cutAt(k,p,side,0.).second);
         }
-        double force=0.;
+        double force=sodForce;
         for(int j=0;j<count;++j){
             const double side=width*((j+.5)/count-.5);
             const Matter::Tangent2 p{edge.x+cs*side,edge.y-sn*side};
@@ -321,7 +358,7 @@ public:
     // equal and opposite reaction torque to the appropriate axle. Chassis
     // yaw follows the force moments instead of an imposed steering rotation.
     // Caller supplies engine-coupled rearOmega before this contact step.
-    void Resolve(AtcSoilMotion& m,double steer,double frontBrake,double rearBrake,double dt,double bladeFore=0.,double bladeHeight=0.,double bladeWidth=0.){
+    void Resolve(AtcSoilMotion& m,double steer,double frontBrake,double rearBrake,double dt,double bladeFore=0.,double bladeHeight=0.,double bladeWidth=0.,FrontImplementLoad tool={}){
         const auto& s=setup;
         const double sinY=std::sin(m.yaw),cosY=std::cos(m.yaw);
         double vx=sinY*m.forwardMps+cosY*m.lateralMps;
@@ -447,10 +484,12 @@ public:
             rollMoment+=side*totalY+s.centerOfMassHeightM*(cosY*totalX-sinY*totalZ);
             const double torque=-traction*Radius(i);
             if(Front(i))frontTorque+=torque;else rearTorque+=torque;
+            wetContacts[i]={};
             const double water=patch_?patch_->WaterDepth(key):0.;
             if(water>0.){
                 const double immersion=std::clamp(water,0.,2.*Radius(i));
                 const double speed=std::hypot(wx,wz);
+                wetContacts[i]={center,std::max(speed,std::abs(peripheral)),water};
                 const double drag=.5*1000.*1.1*f.width*immersion*speed;
                 fx-=drag*wx;fz-=drag*wz;
                 moment+=f.offset.y*(-drag*wx)-f.offset.x*(-drag*wz);
@@ -503,11 +542,40 @@ public:
             // Sliding shoe on the firm substrate, not excavation of asphalt.
             if(plowFloatM>0.)rolling+=80.;
         }
-        vx+=fx*dt/s.massKg;vz+=fz*dt/s.massKg;
+        if(tool.mass>0.){
+            // The casters carry part of the head when lowered. Retain full
+            // translational inertia. Never use the bank as body support.
+            vertical-=tool.down;
+            pitchMoment-=tool.down*1.39;
+            fx+=cosY*tool.side+sinY*tool.forward;
+            fz+=cosY*tool.forward-sinY*tool.side;
+            moment+=tool.yaw;
+            rolling+=.052*std::max(0.,tool.mass*s.gravity-tool.down);
+        }
+        const double movingMass=s.massKg+tool.mass;
+        vx+=fx*dt/movingMass;vz+=fz*dt/movingMass;
+        implementReactionN=0.;
+        if(tool.drag>0.){
+            const double along=std::max(0.,vx*sinY+vz*cosY);
+            const double stop=std::min(along,tool.drag*dt/movingMass);
+            vx-=stop*sinY;vz-=stop*cosY;
+            implementReactionN=stop*movingMass/dt;
+            pitchMoment-=implementReactionN*.37;
+        }
         const double speed=std::hypot(vx,vz);
         if(speed>0.){
-            const double factor=std::max(0.,1.-rolling*dt/(s.massKg*speed));
+            const double factor=std::max(0.,1.-rolling*dt/(movingMass*speed));
             vx*=factor;vz*=factor;
+        }
+        if(tool.mass>0.){
+            // Resolve uncut material against chassis translation only. The
+            // wheels can still spin, the clutch can slip and reverse stays free.
+            const double excess=std::max(0.,vx*sinY+vz*cosY-tool.advanceLimit);
+            vx-=excess*sinY;vz-=excess*cosY;
+            implementReactionN+=excess*movingMass/dt;
+            // Only sustained thrust loads the compliant hitch in pitch.
+            // A one-tick contact correction must not launch the head.
+            pitchMoment-=std::min(excess*movingMass/dt,s.massKg*s.gravity*s.firmFriction)*.37;
         }
         if(bladeWidth>0.){
             auto swept=m;swept.forwardMps=vx*sinY+vz*cosY;
@@ -516,7 +584,7 @@ public:
         heaveRate_+=vertical*dt/s.massKg;heave_+=heaveRate_*dt;
         pitchRate_+=pitchMoment*dt/s.pitchInertia;pitch_+=pitchRate_*dt;
         rollRate_+=rollMoment*dt/s.rollInertia;roll_+=rollRate_*dt;
-        m.yawRate+=moment*dt/s.yawInertia;
+        m.yawRate+=moment*dt/(s.yawInertia+tool.mass*2.1);
         if(!patch_)road_.height+=(road_.gx*vx+road_.gz*vz)*dt;
         m.x+=vx*dt;m.z+=vz*dt;
         m.yaw=std::remainder(m.yaw+m.yawRate*dt,2.*std::numbers::pi);
@@ -526,3 +594,4 @@ public:
 };
 
 } // namespace OASIS::VehicleLab
+

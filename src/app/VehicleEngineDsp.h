@@ -6,7 +6,7 @@
 
 namespace OASIS::VehicleLab {
 
-enum class EngineModel { XL500R, BigRed250, Ford300, L6_japan, FourTrax300 };
+enum class EngineModel { XL500R, BigRed250, Ford300, L6_japan, FourTrax300, GX390 };
 
 struct EngineTelemetry {
     float rpm{};
@@ -14,6 +14,10 @@ struct EngineTelemetry {
     float combustionLoad{}; // Positive simulated combustion torque / peak torque.
     float gain{1.f}; // Model-specific gain before existing soft limiter.
     bool misfire{}; // Physical missed combustion cycle (edge-triggered).
+    float fanRpm{},toolLoad{};
+    int gear{-1};
+    float swivel{},deflector{},hoist{};
+    unsigned stoneSerial{};
 };
 
 struct CylinderSound {
@@ -71,6 +75,7 @@ struct EngineSoundProfile {
     float intakeGain;
     float exhaustGain;
     float redlineRpm;
+    bool auxiliary{};
 };
 
 const EngineSoundProfile& EngineProfile(EngineModel model);
@@ -113,6 +118,15 @@ private:
     float previous_{}, dc_{};
     float afterfireWindow_{}, afterfire_{}, valveRattle_{};
     float previousThrottle_{};
+    struct Servo {float phase{},level{},hz{};};
+    std::array<Servo,3> servos_{};
+    int lastGear_{-1};
+    float gearHit_{},gearPhase_{},stoneHit_{},stonePhase_{};
+    unsigned lastStone_{};
+    bool toolRunning_{};
+    float gxGain_{1.f},gxBody_{};
+    float fanRpm_{},fanPhase_{},bladeLoad_{},airSlow_{},airFast_{},knock_{};
+    std::uint32_t airSeed_{0x290210u};
     bool missedPending_{},missedPrevious_{},skipCycle_{};
     std::uint32_t pulseSeed_{0x19a7235du};
 };

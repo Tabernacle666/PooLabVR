@@ -767,6 +767,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     struct VrViewModelDraws {
         D3D12_GPU_VIRTUAL_ADDRESS left{},right{},orbit{},spectatorOrbit{};
         RightHandTool rightTool{RightHandTool::Empty};
+        bool shovel{},loaded{};
         explicit operator bool()const{return left||right||orbit;}
     };
     struct PhosphorOrbitGpu {
@@ -775,7 +776,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         DescriptorHandle vertexSrv,indexSrv,plateSrv,plateUav;
         ComPtr<ID3D12PipelineState> opaquePSO,glassPSO,platePSO;
         uint32_t opaqueIndexCount{},glassIndexCount{};
-        ViewModelRange leftGlove,rightGlove,basalt,scoria;
+        ViewModelRange leftGlove,rightGlove,basalt,scoria,shovel,loadedShovel;
     } phosphorOrbit;
     struct SpectatorGpu {
         ComPtr<IDXGISwapChain3> swapchain;

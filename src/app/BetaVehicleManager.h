@@ -6,6 +6,7 @@
 #include "VehicleEngineAudio.h"
 #include <limits>
 #include <memory>
+#include <string_view>
 
 namespace OASIS {
 // The shared master facade frame is independent of the world's axes.
@@ -62,6 +63,7 @@ class BetaVehicleManager {
         virtual void Publish(std::vector<SceneNode>&)=0;
         virtual void TrackingChanged(TrackingEvent)=0;
         virtual void UpdateAudio(bool)=0;
+        virtual bool Blowing()const{return false;}
         virtual void ResetParking()=0;
         virtual VehicleLab::BigRedTelemetry BigRedState()const{return {};}
     };
@@ -73,6 +75,19 @@ class BetaVehicleManager {
         if(!len||len>=n)Fail("BETA vehicle path");
         path.resize(len);
         return LoadSceneGLTF(path,false,true);
+    }
+    // Load a separate live rig so the gearbox, augers and chute retain their
+    // own pivots. The FourTrax GLB and its node indices remain unchanged.
+    static SceneData LoadVehicle(const wchar_t* env){
+        auto vehicle=Load(env);
+        if(EarthFreeRoam()&&std::wstring_view(env)==L"OASIS_FOURTRAX_GLB"&&
+           GetEnvironmentVariableW(L"OASIS_BERCO48_GLB",nullptr,0)){
+            const auto tool=Load(L"OASIS_BERCO48_GLB");
+            AppendLiveRig(vehicle,tool);
+            // AppendLiveRig offsets the topology but does not copy node names.
+            vehicle.nodeNames.insert(vehicle.nodeNames.end(),tool.nodeNames.begin(),tool.nodeNames.end());
+        }
+        return vehicle;
     }
     template<class Session> class Model final : public Slot {
         SceneData source_;
@@ -90,7 +105,7 @@ class BetaVehicleManager {
         NativeMudTerrain* activeSoil_{};
     public:
         Model(SceneData& scene,const BuildingCampus& building,XMFLOAT3 site,const wchar_t* env,uint32_t identity,const VehicleLab::BigRedTuning& tuning,bool night=false)
-            :source_(Load(env)),session_(source_,EarthFreeRoam()?XMFLOAT4{building.LodExtent().x,building.LodExtent().y,building.LodExtent().z,30000.f}:building.LodExtent(),false,&building,
+            :source_(LoadVehicle(env)),session_(source_,EarthFreeRoam()?XMFLOAT4{building.LodExtent().x,building.LodExtent().y,building.LodExtent().z,30000.f}:building.LodExtent(),false,&building,
               [](const void* p,XMFLOAT3 pos){return static_cast<const BuildingCampus*>(p)->GroundHeight(pos);}),
               identity_(identity),parking_(site),parkingYaw_(building.MudExperiment()?building.MudExperiment()->ParkingYaw():0.f),building_(&building){
             if constexpr(requires{session_.BindTuning(tuning);})session_.BindTuning(tuning);
@@ -207,8 +222,12 @@ class BetaVehicleManager {
                 auto& object=render.objects[i];
                 const auto& motion=motions_.at(object.mesh);
                 if(motion.node!=Invalid&&!motion.boneCount){
-                    if(roadNodes_[motion.node])render.AttachOrigin(i,{render.roadOrigin.x,render.roadOrigin.y,render.roadOrigin.z});
-                    const auto world=mirror*XMLoadFloat4x4(&world_[motion.node])*mirror;
+                    auto world=mirror*XMLoadFloat4x4(&world_[motion.node])*mirror;
+                    WorldPoint origin{render.roadOrigin.x,render.roadOrigin.y,render.roadOrigin.z};
+                    bool anchored=roadNodes_[motion.node]!=0;
+                    if constexpr(requires{session_.ParkedPart(motion.node,origin,world);})
+                        anchored=session_.ParkedPart(motion.node,origin,world)||anchored;
+                    if(anchored)render.AttachOrigin(i,origin);
                     XMVECTOR scale,rotation,translation;
                     if(!XMMatrixDecompose(&scale,&rotation,&translation,world))Fail("vehicle part transform");
                     XMStoreFloat3(&object.current.p,translation);
@@ -244,12 +263,18 @@ class BetaVehicleManager {
             if constexpr(requires{session_.Telemetry();})return session_.Telemetry();
             else return {};
         }
+        bool Blowing()const override{
+            if constexpr(requires{session_.Blowing();})return session_.Blowing();
+            return false;
+        }
         void UpdateAudio(bool enabled)override{
             if(enabled&&session_.Running()){
                 if(!audio_)audio_=std::make_unique<VehicleLab::VehicleEngineAudio>(Session::SoundModel);
                 audio_->Update(session_.EngineSound());
             }else if(!session_.Running())audio_.reset();
             else if(audio_)audio_->Update({});
+            if constexpr(requires{session_.BlowerSound();})
+                if(audio_)audio_->UpdateBlower(enabled&&Blowing()?session_.BlowerSound():VehicleLab::EngineTelemetry{});
         }
     };
     VehicleLab::BigRedTuning bigRedTuning_,bikeTuning_{VehicleLab::FactoryBike};
@@ -258,6 +283,7 @@ class BetaVehicleManager {
     std::vector<SceneNode> poses_;
     std::vector<float> weights_;
     Slot* rider_{};
+    bool fourTrax_{};
     unsigned earthResetCycle_{};
     RenderContributions base_{};
     XMFLOAT4X4 boardFrom_{};
@@ -299,6 +325,7 @@ public:
     BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player,XMFLOAT3 ship,bool night=false,bool includeBike=true)
         :bigRedSpawn_(Spawn(building,flora,player)),mud_(building.MudExperiment()),mudSites_(building.MudSites()){
         if(GetEnvironmentVariableW(L"OASIS_FOURTRAX_GLB",nullptr,0)){
+            fourTrax_=true;
             bigRedTuning_=VehicleLab::FactoryFourTrax;
             slots_.push_back(std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,bigRedSpawn_,L"OASIS_FOURTRAX_GLB",0u,bigRedTuning_,night));
         }else slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
@@ -336,6 +363,7 @@ public:
         releaseBeforeBoard_=true;
     }
     bool Mounted()const{return rider_!=nullptr;}
+    bool Blowing()const{return rider_&&rider_->Blowing();}
     void ResetCurrentVehicle(){if(rider_){rider_->ResetParking();rider_->Publish(poses_);}}
     void EarthResetCycle(){
         if(!rider_)return;
@@ -356,6 +384,7 @@ public:
         return rider_->SeatPosition();
     }
     VehicleLab::BigRedTelemetry RiderState()const{return rider_?rider_->BigRedState():VehicleLab::BigRedTelemetry{};}
+    bool RiderFourTrax()const{return fourTrax_&&rider_==slots_.front().get();}
     bool RiderBike()const{return slots_.size()>1&&rider_==slots_[1].get();}
     bool HandLampActive()const{for(const auto& slot:slots_)if(slot->HandLampActive())return true;return false;}
     bool Frame(FrameInput& frame,const Pose* raw,const XMFLOAT4X4& walking,WorldPoint walkingOrigin,bool allowBoard,XMFLOAT4X4& out){

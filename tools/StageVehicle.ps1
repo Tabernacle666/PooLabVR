@@ -1,5 +1,5 @@
 # Stage the selected GLB and any rig metadata for the lab or BETA session.
-param([Parameter(Mandatory=$true)][ValidateSet('bike','bigred','fourtrax','truck','lamp','hydrant','shelter','shed','street','book','rockstar')][string]$Vehicle)
+param([Parameter(Mandatory=$true)][ValidateSet('bike','bigred','fourtrax','berco48','truck','lamp','hydrant','shelter','shed','street','book','rockstar')][string]$Vehicle)
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
@@ -10,6 +10,7 @@ $package = switch ($Vehicle) {
     'shelter' { @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/abribus_montreal_patine.gltf'} }
     'shed' { @{Archive='PATCH-016-cabanon-1994.zip';Model='cabanon-assemble.glb'} }
     'bike' { @{Archive='PATCH-013-xl500r-1982.zip';Model='xl500r-1982.glb';Rig='xl500r-1982-rig.json'} }
+    'berco48' { @{Archive='BERCO-48-GX390.zip';Model='berco48.glb'} }
     'fourtrax' { @{Archive='PATCH-026-trx300fw-1994.zip';Model='trx300fw-1994.glb';Rig='trx300fw-1994-rig.json'} }
     'bigred' { @{Archive='PATCH-014-atc250es-1985.zip';Model='atc250es-1985.glb';Rig='atc250es-1985-rig.json'} }
     'book' { @{Archive='PATCH-021-fables-1668';Model='Fables-1668.glb'} }

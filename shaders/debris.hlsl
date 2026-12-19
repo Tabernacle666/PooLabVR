@@ -493,24 +493,70 @@ SoilSprayVertex SoilSprayVS(uint vertex:SV_VertexID,uint instance:SV_InstanceID,
     const uint seed=DebrisHash(b.identityCountKind.x+grainIndex*0x9e3779b9u);
     const uint kind=b.identityCountKind.z&3u;
     const bool supplied=(b.identityCountKind.z&4u)!=0u;
+    const bool planet=(b.identityCountKind.z&8u)!=0u;
+    const uint effect=(b.identityCountKind.z>>4u)&3u;
+    const bool water=planet&&kind==3u;
+    const bool mist=effect==1u&&!water;
+    const bool splash=effect==2u;
+    const bool ring=effect==3u;
     const bool wet=kind==0u;
+    const uint rgb=b.identityCountKind.z>>8;
+    const float3 tint=planet?float3(rgb&255u,(rgb>>8)&255u,rgb>>16)/255.f:b.tintFloor.rgb;
     const float age=b.velocityAge.w;
     const float3 baseVelocity=b.velocityAge.xyz;
     const float speed=length(baseVelocity);
     const float3 noise=float3(Random(seed),Random(seed+1u),Random(seed+2u))*2.f-1.f;
     const float3 variation=noise*(supplied?(.06f+speed*.013f):(.12f+speed*(wet?.16f:.24f)));
-    const float3 velocity=baseVelocity+variation;
+    float3 velocity=baseVelocity+variation;
     // Start as a sheet near the ejecting tread, then spread with individual
     // trajectories and slight aerodynamic separation. No rigid cloud.
-    const float3 center=b.positionRadius.xyz+noise*b.positionRadius.w*float3(1.8f,.7f,1.8f)
+    float3 spread=noise*b.positionRadius.w*float3(1.8f,.7f,1.8f)
         +variation*age+float3(0.f,(Random(seed+3u)-.5f)*(supplied?.14f:1.8f)*age*age,0.f);
-    const float grain=asfloat(b.identityCountKind.w)*lerp(.52f,1.38f,Random(seed+4u));
-    if(center.y+grain<b.tintFloor.w)return o;
-    const float4 clip=mul(float4(center,1.f),vp[view]);
-    if(clip.w<=0.f)return o;
     const uint corners[6]={0u,2u,1u,1u,2u,3u};
     const uint corner=corners[vertex];
-    o.uv=float2((corner&1u)!=0u?1.f:-1.f,(corner&2u)!=0u?1.f:-1.f);
+    const float2 quad=float2((corner&1u)!=0u?1.f:-1.f,(corner&2u)!=0u?1.f:-1.f);
+    if(ring||splash){
+        // Packet velocity stores local planetary up for these two effects.
+        const float3 up=normalize(baseVelocity);
+        const float3 east=normalize(cross(up,abs(up.y)<.9f?float3(0,1,0):float3(1,0,0)));
+        const float3 north=cross(east,up);
+        const float theta=6.2831853f*(ring?(float(grainIndex)+.5f+.5f*quad.x)/64.f:Random(seed+6u));
+        const float3 radial=east*cos(theta)+north*sin(theta);
+        if(ring){
+            spread=radial*(b.positionRadius.w*(.09f+age)+quad.y*(.017f-.008f*age));
+        }else{
+            const float t=age*(1.f+.62f*Random(seed+11u));
+            if(t>=1.f)return o;
+            const float lift=(water?1.16f:kind==2u?.78f:.56f)*(.35f+.8f*Random(seed+7u));
+            const float reach=(.42f+.9f*Random(seed+8u))*(water?1.23f:1.f);
+            spread=b.positionRadius.w*(radial*(.10f+reach*t)+up*(4.f*lift*t*(1.f-t)));
+            velocity=radial*reach+up*(4.f*lift*(1.f-2.f*t));
+        }
+    }else if(planet){
+        spread=noise*b.positionRadius.w+baseVelocity*((Random(seed+6u)-.5f)/24.f)+variation*age*.52f;
+        if(mist){
+            const float swirl=(age*5.f+Random(seed+7u)*6.2831853f);
+            spread=(noise+float3(cos(swirl),sin(swirl),cos(swirl*1.4f))*.65f)*
+                b.positionRadius.w*(.44f+age*1.32f);
+        }
+        if(water&&effect==1u)spread=noise*b.positionRadius.w*(.65f+age*2.1f);
+    }
+    const float grain=asfloat(b.identityCountKind.w)*lerp(.52f,1.38f,Random(seed+4u))*(mist?1.f+age:1.f);
+    const float3 center=b.positionRadius.xyz+spread;
+    if(!planet&&center.y+grain<b.tintFloor.w)return o;
+    float4 clip;
+    if(planet&&eyeLow[view].w!=0.f){
+        precise float3 relative=(b.positionRadius.xyz-eye[view].xyz)+(b.tintFloor.xyz-eyeLow[view].xyz)+spread;
+        clip=mul(float4(relative,0.f),vp[view]);
+        clip.z+=eyeLow[view].w;
+    }else clip=mul(float4(center+(planet?b.tintFloor.xyz:float3(0,0,0)),1.f),vp[view]);
+    if(clip.w<=0.f)return o;
+    if(ring){
+        o.position=clip;o.uv=float2(0.f,quad.y);o.kind=5u;
+        o.tint=float4(.63f,.88f,1.f,.56f*(1.f-age)*(1.f-age));
+        return o;
+    }
+    o.uv=quad;
     const float4 tangent=mul(float4(velocity,0.f),vp[view]);
     const float2 direction=(tangent.xy*clip.w-clip.xy*tangent.w)*float2(outputDimensions.xy);
     const float2 along=dot(direction,direction)>1.e-8f?normalize(direction):float2(0.f,1.f);
@@ -518,18 +564,19 @@ SoilSprayVertex SoilSprayVS(uint vertex:SV_VertexID,uint instance:SV_InstanceID,
     const float projected=grain*float(min(outputDimensions.x,outputDimensions.y))*.55f/clip.w;
     const float radiusPx=max(.42f,projected);
     const float2 halfSize=radiusPx*2.f/float2(outputDimensions.xy);
-    const float stretch=wet?1.f+min(2.8f,speed*.20f):1.f+min(.65f,speed*.05f);
+    const float stretch=water?1.85f:splash?1.16f:mist?1.f:wet?1.f+min(2.8f,speed*.20f):1.f+min(.65f,speed*.05f);
     o.position=clip;
     o.position.xy+=(across*o.uv.x+along*o.uv.y*stretch)*halfSize*clip.w;
     const float coverage=saturate(projected*projected/(radiusPx*radiusPx));
-    o.tint=float4(b.tintFloor.rgb*lerp(.72f,1.25f,Random(seed+5u)),coverage*(wet?.84f:.78f));
-    o.kind=kind;
+    const float opacity=splash?.90f*(1.f-age*age):water?.67f:mist?.19f*(1.f-age)*(1.f-age):(wet?.84f:.78f);
+    o.tint=float4(tint*lerp(.72f,1.25f,Random(seed+5u)),coverage*opacity);
+    o.kind=water?6u:mist?4u:kind;
     return o;
 }
 float4 SoilSprayPS(SoilSprayVertex i):SV_Target0{
     const float d=dot(i.uv,i.uv);
-    const float alpha=i.tint.a*saturate((1.f-d)*4.f);
+    const float alpha=i.tint.a*(i.kind==4u?saturate(1.f-d)*saturate(1.f-d):saturate((1.f-d)*4.f));
     // Wet streaks have a tight specular core, dry grains a matte profile.
-    const float highlight=i.kind==0u?pow(saturate(1.f-dot(i.uv-float2(-.25f,.2f),i.uv-float2(-.25f,.2f))),7.f)*.14f:0.f;
+    const float highlight=i.kind==6u?.62f*pow(saturate(1.f-dot(i.uv+float2(.27f,.32f),i.uv+float2(.27f,.32f))),12.f):i.kind==0u?pow(saturate(1.f-dot(i.uv-float2(-.25f,.2f),i.uv-float2(-.25f,.2f))),7.f)*.14f:0.f;
     return float4(saturate(i.tint.rgb*(.78f+.22f*sqrt(saturate(1.f-d)))+highlight)*alpha,alpha);
 }

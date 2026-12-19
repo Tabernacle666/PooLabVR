@@ -27,6 +27,7 @@
 #include "ReceptionContent.h"
 #include "Hydrography.h"
 #include "BetaVehicleManager.h"
+#include "HandlingShovel.h"
 #include "VehicleGrassContact.h"
 #include "OfficePcRuntime.h"
 #include "BetaResidentLamp.h"
@@ -2834,12 +2835,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::array<float,2> hapticBrake{};
     std::array<bool,2> hapticGrip{};
     VehicleLab::BigRedTelemetry hapticRider{};
+    HandlingShovel shovel;
     RightHandTool hapticTool=RightHandTool::Empty;
     using HA=HapticAction;
     const HA wired[]={HA::CaptureSaved,HA::SurfaceEnter,HA::SurfaceSlide,HA::SurfaceExit,HA::ShuttleBoot,HA::ShuttleIgnition,HA::RotorReverse,HA::ShuttleJet,HA::ShuttleFan,HA::DustGlass,HA::DustHull,HA::MenuDetent,
         HA::ToolPush,HA::ToolClick,HA::ToolLevel,HA::ToolSelect,HA::ToolAdjust,HA::ToolSnap,HA::ToolSet,HA::ToolAux,HA::ToolCycle,HA::Recenter,HA::GravityOn,HA::GravityOff,HA::Posture,HA::Noclip,HA::BranchGrab,HA::BranchRelease,HA::Landing,HA::Walk,HA::Turn,HA::BookGrab,HA::BookPage,
         HA::ShipBoard,HA::ShipOff,HA::ShipGrip,HA::ShipRelease,HA::ThrustDelta,HA::ShipAccel,HA::ShipTurn,HA::AirBrake,HA::ShipAssist,HA::TravelOn,HA::TravelOff,HA::SeekTravel,HA::ShipLight,HA::ShipLeave,
-        HA::VehicleBoard,HA::VehicleIgnition,HA::VehicleStart,HA::VehicleStop,HA::VehicleStall,HA::VehicleRestart,HA::GearUp,HA::GearDown,HA::GearNeutral,HA::GearReverse,HA::ClutchIn,HA::ClutchDrop,HA::VehicleAccel,HA::VehicleBrake,HA::WheelLift,HA::WheelLand,HA::Misfire,HA::Redline,HA::EngineSteady,HA::VehicleLight,HA::LampDetach,HA::LampAttach,HA::VehicleLeave,
+        HA::VehicleBoard,HA::VehicleIgnition,HA::VehicleStart,HA::VehicleStop,HA::VehicleStall,HA::VehicleRestart,HA::GearUp,HA::GearDown,HA::GearNeutral,HA::GearReverse,HA::ClutchIn,HA::ClutchDrop,HA::VehicleAccel,HA::VehicleBrake,HA::WheelLift,HA::WheelLand,HA::Misfire,HA::Redline,HA::EngineSteady,HA::BercoRumble,HA::VehicleLight,HA::LampDetach,HA::LampAttach,HA::VehicleLeave,
         HA::Basalt,HA::Scoria,HA::LaserEnter,HA::LaserCutting,HA::LaserExit,HA::CutComplete,HA::Fragment,HA::Projectile,HA::Mug,HA::PortalEnter,HA::PortalExit};
     for(auto a:wired)orbit.Haptics().MarkConnected(unsigned(a));
     auto hapticToolEvents=[&](){const int probe=orbit.ConsumeHapticProbe();if(probe)hapticRuntime.Probe(xr,probe);const auto events=orbit.TakeHapticEvents();for(unsigned i=0;i<events.size();++i)if(events[i])hapticRuntime.Emit(HA(i),1u);int hand=0;const int preset=orbit.ConsumeHapticPreview(hand);if(preset)hapticRuntime.Preview(preset,hand);};
@@ -3211,7 +3213,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 if(fresh&&hapticVehicle){
                     if(s.seated&&!hapticRider.seated)hap(HA::VehicleIgnition,both);
                     if(s.running!=hapticRider.running)hap(s.running?(hapticRider.seated?HA::VehicleRestart:HA::VehicleStart):HA::VehicleStall,both);
-                    if(s.gear!=hapticRider.gear)hap(s.gear==1?HA::GearNeutral:!bike&&s.gear==0?HA::GearReverse:s.gear>hapticRider.gear?HA::GearUp:HA::GearDown,both);
+                    if(s.gear!=hapticRider.gear)hap(s.gear==1?HA::GearNeutral:!bike&&s.gear==0?HA::GearReverse:s.gear>hapticRider.gear?HA::GearUp:HA::GearDown,both,vehicles->RiderFourTrax()?.56f:1.f);
                     if(s.light!=hapticRider.light)hap(HA::VehicleLight,1u);
                     if(bike){if(s.clutch>.65f&&hapticRider.clutch<=.65f)hap(HA::ClutchIn,0u);
                         if(hapticRider.clutch-s.clutch>.25f&&s.clutch<.3f&&s.gear!=1)hap(HA::ClutchDrop,both,std::clamp(hapticRider.clutch-s.clutch,0.f,1.f));
@@ -3225,6 +3227,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     if(s.rpm>7600&&hapticRider.rpm<=7600)hap(HA::Redline,both);
                 }
                 if(s.running)hap(HA::EngineSteady,both,std::clamp(s.rpm/7800.f,0.f,1.f));
+                if(s.seated&&vehicles->Blowing())hap(HA::BercoRumble,both,.76f);
                 hapticRider=s;
             }else hapticRider={};
             hapticVehicle=groundVehicle;
@@ -3261,10 +3264,36 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         wasAboard=aboard;
         const auto reversals=shuttle.ConsumeRotorReversals();
         if(officePc||groundVehicle||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
+        const bool canShovel=planetaryProjector&&liveInput&&!aboard&&!groundVehicle&&!officePc&&!climbing&&
+            !orbit.PauseOpen()&&(!vehicles||(!vehicles->Mounted()&&!vehicles->HandLampActive()))&&
+            (!book||!book->Held())&&(frame.input.insideSphere==0u||frame.input.insideSphere==Invalid);
+        shovel.Input(canShovel,frame.input.Pressed(actions.shuttle,1u),frame.input.Down(actions.shuttle,1u),
+                     frame.input.targetDisplayTime);
+        if(canShovel&&shovel.Equipped()){
+            frame.rightTool=RightHandTool::Empty;
+            frame.shotHands[1].fired=false;
+            const auto& grip=frame.input.PoseState(actions.handPose,1);
+            const auto& aim=frame.input.PoseState(actions.aimPose,1);
+            if(grip.tracked&&aim.tracked){
+                frame.shovelPose=Pose{grip.pose.p,aim.pose.q};
+                if(ActivePlanetSoil&&shovel.Pull(frame.input.Analog(actions.secondary,1u))){
+                    const auto p=grip.pose.p;
+                    const auto dir=Unit(TransformDirection({0,0,1.f},Matrix(aim.pose)));
+                    const auto low=grip.positionLow;
+                    if(shovel.Use(*ActivePlanetSoil,WorldPoint{p.x,p.y,p.z}+WorldPoint{low.x,low.y,low.z},
+                                  {dir.x,dir.y,dir.z}))hap(HA::Projectile,1u,.4f);
+                }
+                frame.shovelLoaded=shovel.Volume()>0.;
+                if(frame.shovelLoaded){
+                    const auto rgb=Matter::MatterColor(shovel.Contents());
+                    frame.shovelColor={rgb[0],rgb[1],rgb[2]};
+                }
+            }
+        }
         TrackRightTool(frame,actions,!mg2Review&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
         if(soilProjector||planetaryProjector){
             const bool equipped=frame.rightTool==RightHandTool::Scoria;
-            if(equipped)frame.soilProjectorMode=orbit.SoilProjectorSnow()?SoilProjectorMode::Snow:SoilProjectorMode::Mud;
+            if(equipped)frame.soilProjectorMode=static_cast<SoilProjectorMode>(1u+orbit.ProjectorIndex());
             auto& shot=frame.shotHands[1u];
             const bool held=frame.input.Down(actions.secondary,1u);
             const bool switching=frame.input.Pressed(actions.equipRightTool,1u);
@@ -3279,13 +3308,19 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 const double now=frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time;
                 if(now>=nextMatterShot){
                     bool supplied=false;
-                    const bool snow=frame.soilProjectorMode==SoilProjectorMode::Snow;
+                    Matter::SoilHistory material{};
+                    switch(frame.soilProjectorMode){
+                    case SoilProjectorMode::Snow:material.snowFraction=1.;break;
+                    case SoilProjectorMode::Moss:material.mossFraction=1.;break;
+                    case SoilProjectorMode::Water:material.waterFraction=1.;break;
+                    default:material.forgivingMudFraction=1.;break;
+                    }
                     if(planetaryProjector&&ActivePlanetSoil){
                         const auto p=frame.toolExit->p;
                         const auto origin=WorldPoint{p.x,p.y,p.z}+frame.input.headResidual;
                         const auto dir=Unit(TransformDirection({0,0,1.f},Matrix(*frame.toolExit)));
-                        supplied=ActivePlanetSoil->Project(origin,{dir.x,dir.y,dir.z},snow);
-                    }else if(auto* target=building->MudAt(frame.toolExit->p))supplied=target->ProjectMatter(*frame.toolExit,snow);
+                        supplied=ActivePlanetSoil->Project(origin,{dir.x,dir.y,dir.z},material);
+                    }else if(auto* target=building->MudAt(frame.toolExit->p))supplied=target->ProjectMatter(*frame.toolExit,material);
                     if(supplied)hap(HA::Projectile,1u,.4f);
                     nextMatterShot=now+.20;
                 }
@@ -3552,7 +3587,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(bigRedThirdPerson){
                 const auto held=[](int key){return (GetAsyncKeyState(key)&0x8000)!=0;};
                 const float step=1.35f*float(std::clamp(double(frame.displayPeriod)*1.e-9,0.,.05));
-                const auto stick=EarthFreeRoam()?frame.input.Vector(actions.move):XMFLOAT2{};
+                auto stick=EarthFreeRoam()&&!vehicles->Blowing()?frame.input.Vector(actions.move):XMFLOAT2{};
+                if(vehicles->RiderFourTrax()){
+                    const auto look=frame.input.Vector(actions.turn);
+                    if(std::abs(look.x)>.2f||std::abs(look.y)>.2f)stick=look;
+                }
                 const auto axis=[](float v){return std::abs(v)>.2f?v:0.f;};
                 bigRedOrbitYaw=std::remainder(bigRedOrbitYaw+
                     step*(float(int(held(VK_RIGHT))-int(held(VK_LEFT)))+axis(stick.x)),6.283185307f);

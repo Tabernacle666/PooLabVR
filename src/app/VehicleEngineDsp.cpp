@@ -1,4 +1,5 @@
 #include "VehicleEngineDsp.h"
+#include "BigRedTuning.h"
 
 #include <algorithm>
 #include <cmath>
@@ -41,6 +42,24 @@ constexpr EngineSoundProfile FourTrax300{
     {.20f, .031f, .00035f, .065f, .031f, .22f},
     .88f, .031f, {.18f, .11f, .70f}, .05f, .031f, {.14f, .10f, .78f},
     .085f, .034f, 640.f, .016f, .74f, .72f, 16.5f, 7200.f
+};
+// Independent short-exhaust industrial single. SI dimensions other than
+// displacement and bore are acoustic estimates for the Berco installation.
+// Apply the same three-knot law as Big Red to combustion only. Leave
+// the independently synthesized vane, belt and discharge levels unchanged.
+constexpr auto GX390Volume=[](){
+    BigRedTuning t{};
+    t.volumeX1=1400.f;t.volumeY1=300.f;
+    t.volumeX2=2200.f;t.volumeY2=155.f;
+    t.volumeX3=3600.f;t.volumeY3=115.f;
+    return t;
+}();
+constexpr EngineSoundProfile GX390{
+    {1,{1},{},{},.389f,.088f,46.f,133.f,365.f,282.f,.23f,31.f,56},
+    {.125f,.031f,.0017f,.062f,.032f,.81f},
+    {.105f,.030f,.00029f,.047f,.028f,.21f},
+    .15f,.029f,{.136f,.095f,.63f},.043f,.025f,{.113f,.082f,.60f},
+    .058f,.023f,676.f,.043f,.62f,1.20f,10.5f,3600.f,true
 };
 constexpr EngineSoundProfile L6_japan{
     {6, {1, 5, 3, 6, 2, 4}, {}, {.15f, .07f, .01f, .02f, .08f, .16f},
@@ -111,6 +130,7 @@ float Unit(float value) {
 
 const EngineSoundProfile& EngineProfile(EngineModel model) {
     switch (model) {
+        case EngineModel::GX390: return GX390;
         case EngineModel::XL500R: return XL500R;
         case EngineModel::BigRed250: return BigRed250;
         case EngineModel::FourTrax300: return FourTrax300;
@@ -217,6 +237,16 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
     const float exhaustSamplesM = SampleRate / exhaustSpeed;
     const float intakeSamples = p.intake.runnerLengthM * SampleRate / AirSpeed;
     const float intakeLoss = std::exp(-p.intake.runnerLengthM * p.intake.wallLoss);
+    // +3 dB upstream of the limiter, confined to the GX390 combustion path.
+    const float motorGain=p.auxiliary?1.41253754f*GX390Volume.Volume(rpm):1.f;
+    if(target.gear>=0&&lastGear_>=0&&target.gear!=lastGear_){
+        gearHit_=target.gear==1?.082f:.115f;gearPhase_=0.f;
+    }
+    lastGear_=target.gear;
+    if(p.auxiliary&&rpm>0.f&&toolRunning_&&target.stoneSerial!=lastStone_){
+        stoneHit_=.23f;stonePhase_=0.f;
+    }
+    toolRunning_=rpm>0.f;lastStone_=target.stoneSerial;
     const float intakeDirect = Transmission(p.intake.runnerDiameterM, p.intake.outletDiameterM);
     const float exhaustDirect = Transmission(p.exhaust.runnerDiameterM, p.exhaust.outletDiameterM);
     const float downpipeLoss = std::exp(-p.downpipeM * p.exhaust.wallLoss);
@@ -246,7 +276,10 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
     previousThrottle_=throttle;
     constexpr float smooth = .00116f; // 18 ms at 48 kHz.
     constexpr float dcPole = .99935f; // Approximately 5 Hz to retain mono-cylinder idle.
-    if(target.misfire&&!missedPrevious_)missedPending_=true;
+    if(target.misfire&&!missedPrevious_){
+        missedPending_=true;
+        if(p.auxiliary)knock_=.085f;
+    }
     missedPrevious_=target.misfire;
     if(!running)missedPending_=skipCycle_=false;
     for (float& sample : out) {
@@ -257,7 +290,10 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         const float lastPhase=phase_;
         phase_ = Wrap(phase_ + rpm_ / (120.f * SampleRate));
 
-        if(phase_<lastPhase){skipCycle_=missedPending_;missedPending_=false;}
+        if(phase_<lastPhase){
+            if(p.auxiliary&&skipCycle_)afterfire_=.08f; // faint exhaust pop on recovery
+            skipCycle_=missedPending_;missedPending_=false;
+        }
         const float firing=skipCycle_?0.f:1.f;
         // Closed throttle still pumps air. Valve events excite the block and
         // the travelling pressure wave still crosses the pipes and chambers.
@@ -311,7 +347,61 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
 
         const float valveNoise=float((pulseSeed_>>8u)&127u)/63.5f-1.f;
         const float mechanical=overrun*valveRattle_*(.7f*valveNoise+.3f)*.045f;
-        const float mix = blockAir + intakeAir + tail + mechanical;
+        float engineVoice=blockAir+intakeAir+tail+mechanical;
+        float implement=0.f;
+        if(p.auxiliary){
+            gxGain_=Approach(gxGain_,motorGain,smooth);
+            // Full intake and falling RPM bring out the low resonances of
+            // the single cylinder. Do not low-pass the snow leaving the chute.
+            const float strain=Unit((2200.f-rpm_)/300.f)*Unit((throttle_-.72f)/.24f);
+            gxBody_+=.034f*(engineVoice-gxBody_);
+            engineVoice=gxGain_*std::lerp(engineVoice,gxBody_*1.25f,.62f*strain);
+            fanRpm_=Approach(fanRpm_,target.fanRpm,smooth);
+            bladeLoad_=Approach(bladeLoad_,Unit(target.toolLoad),smooth);
+            fanPhase_=Wrap(fanPhase_+fanRpm_/(60.f*SampleRate));
+            const float vane=std::sin(4.f*TwoPi*fanPhase_);
+            const float belt=std::sin(12.f*TwoPi*fanPhase_);
+            airSeed_=airSeed_*1664525u+1013904223u;
+            const float white=float(airSeed_>>8u)/8388608.f-1.f;
+            airSlow_=Approach(airSlow_,white,.025f);
+            airFast_=Approach(airFast_,white,.21f);
+            const float wind=airFast_-airSlow_;
+            const float speed=fanRpm_/880.f;
+            const float blower=(.015f+.024f*bladeLoad_)*(vane+.26f*belt)+
+                (.024f+.17f*bladeLoad_)*wind*(1.f+.39f*vane);
+            knock_*=.996f;
+            implement=blower*speed*speed+knock_*(belt+.3f*white);
+            implement+=.018f*std::sin(TwoPi*fanPhase_*3.f)*speed*(.55f+bladeLoad_);
+            // Cone, deflector and hoist have independent commutator whine,
+            // direction-dependent gearing and short spin-up / coast-down.
+            const auto servo=[&](unsigned index,float movement,float upHz,float downHz,float gain){
+                auto& s=servos_[index];
+                const float duty=Unit(std::abs(movement));
+                s.level=Approach(s.level,duty>0.f?.52f+.48f*duty:0.f,.00125f);
+                if(s.level<.0001f)return 0.f;
+                const float tone=(movement>0.f?upHz:downHz)*(.86f+.14f*duty);
+                s.hz=Approach(s.hz,duty>0.f?tone:0.f,.00086f);
+                s.phase=Wrap(s.phase+s.hz/SampleRate);
+                const float a=TwoPi*s.phase;
+                return gain*s.level*((movement>0.f?1.08f:.91f)*std::sin(a)+
+                    .37f*std::sin(a*float(index+2))+.18f*white);
+            };
+            implement+=servo(0,target.swivel,376.f,413.f,.048f)+
+                       servo(1,target.deflector,584.f,653.f,.040f)+
+                       servo(2,target.hoist,233.f,278.f,.054f);
+            if(stoneHit_>.0001f){
+                const float hz=940.f+float((lastStone_*137u)%410u);
+                stonePhase_+=TwoPi*hz/SampleRate;
+                implement+=stoneHit_*(.7f*std::sin(stonePhase_)+.42f*std::sin(stonePhase_*1.73f)+.58f*white);
+                stoneHit_*=.9989f;
+            }
+        }
+        if(gearHit_>.0001f){
+            gearPhase_+=TwoPi*(170.f+gearHit_*420.f)/SampleRate;
+            implement+=gearHit_*(std::sin(gearPhase_)+.35f*std::sin(gearPhase_*3.62f));
+            gearHit_*=.99875f;
+        }
+        const float mix = engineVoice + implement;
         dc_ = mix - previous_ + dcPole * dc_;
         if (std::abs(dc_) < 1.e-20f) dc_ = 0.f;
         previous_ = mix;

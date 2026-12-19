@@ -4,6 +4,7 @@
 #include "EarthMatter.h"
 #include "EarthSoilAdmission.h"
 #include "EarthSoilMesh.h"
+#include "HandlingYardMesh.h"
 #include "Graphics.h"
 #include "WorldRegistry.h"
 #include <future>
@@ -77,9 +78,47 @@ class SurfaceSupply {
     std::set<GpuTileKey> preparingKeys_;
     double soilTime_{};
     size_t visibleLeaves_{},detailSlots_{},poolSlots_{};
+    std::vector<SoilSprayBlock> blowerBlocks_;
+    void PublishBlower(Graphics& graphics){
+        const bool clearPrevious=!blowerBlocks_.empty();
+        blowerBlocks_.clear();
+        technical_->VisitSpray([&](WorldPoint at,WorldPoint v,const Matter::SoilHistory& h,
+                                   double age,double r,uint32_t seed,unsigned effect){
+            const auto pos=SplitPosition(at);
+            const bool ring=effect==3,splash=effect==2,mist=effect==1;
+            const auto total=mist?24u:64u;
+            const auto water=uint32_t(std::lround(std::clamp(h.waterFraction,0.,1.)*total));
+            const auto snow=std::min(total-water,uint32_t(std::lround(std::clamp(h.snowFraction,0.,1.)*total)));
+            const auto dry=total-water-snow;
+            const auto byte=[](double a){return uint32_t(std::clamp(a,0.,1.)*255.+.5);};
+            for(unsigned i=0;i<3;++i){
+                const uint32_t count=i==0?dry:i==1?snow:water;
+                if(!count)continue;
+                auto part=h;
+                if(i==0){
+                    part.waterFraction+=part.snowFraction;
+                    part.snowFraction=0.;part=part.Solids();
+                }else{
+                    part={};if(i==1)part.snowFraction=1.;else part.waterFraction=1.;
+                }
+                const auto rgb=Matter::MatterColor(part);
+                const uint32_t kind=i==2?3u:i==1?2u:
+                    part.sandFraction+part.gravelFraction+part.dryEarthFraction>=.5?1u:0u;
+                const auto code=kind|4u|8u|(effect<<4)|(byte(rgb[0])<<8)|(byte(rgb[1])<<16)|(byte(rgb[2])<<24);
+                const float grain=float(ring?.018:splash?(i==2?.018:.048)*r:
+                    mist?(i==2?.010:r*.39):std::min(i==2?.014:.026,r*.24));
+                blowerBlocks_.push_back({{pos.high.x,pos.high.y,pos.high.z,float(r)},
+                    {float(v.x),float(v.y),float(v.z),float(age)},
+                    {pos.low.x,pos.low.y,pos.low.z,0.f},
+                    {seed*2654435761u+i*0x5312au,count,code,std::bit_cast<uint32_t>(grain)}});
+            }
+        });
+        if(clearPrevious||!blowerBlocks_.empty())graphics.SetSoilSpray(blowerBlocks_);
+    }
     struct DetailGroup {
         Leaves leaves;
         uint64_t lastChange{};
+        bool stock{};
         double distance{};
     };
     std::map<std::pair<GpuTileKey,LeafId>,DetailGroup> detail_;
@@ -108,6 +147,15 @@ class SurfaceSupply {
             if(g.leaves.empty()||d<g.distance)g.distance=d;
             g.leaves[{leaf->region,leaf->key.x,leaf->key.y}]=leaf;
             g.lastChange=revision;
+            // Keep the stock and basin at the same priority as fresh local
+            // contacts. The 64 original groups fit the normal 80-group pool.
+            if(leaf->region==EarthSoilAdmission::YardKey()){
+                const auto x=double(leaf->key.x/2)*4.+2.-Yard::Mid;
+                const auto z=double(leaf->key.y/2)*4.+2.-Yard::Mid;
+                g.stock=std::max(std::abs(x),std::abs(z))<=6.;
+                for(const auto& pile:Yard::Stocks)
+                    if(std::abs(x-pile.x)<=2.&&std::abs(z-pile.z)<=2.)g.stock=true;
+            }
         };
         // Rehydrate from physical history on entry. Between transitions only
         // changed leaves enter the working set, regardless of head position.
@@ -124,7 +172,9 @@ class SurfaceSupply {
         if(detail_.size()>detailSlots_){
             if(!pressureCenter_)pressureCenter_=eye;
             // Evict visual copies only. Fresh contacts outrank old work.
-            const auto older=[](const auto& a,const auto& b){
+            const bool inYard=EarthSoilAdmission::Locate(eye-surface_.body.center)==EarthSoilAdmission::YardKey();
+            const auto older=[inYard](const auto& a,const auto& b){
+                if(inYard&&a.second.stock!=b.second.stock)return !a.second.stock;
                 if(a.second.lastChange!=b.second.lastChange)return a.second.lastChange<b.second.lastChange;
                 return a.second.distance>b.second.distance;
             };
@@ -354,8 +404,16 @@ class SurfaceSupply {
         Batch batch;batch.key=key;
         const auto half=PlanetSurface::Page*.5;
         batch.anchor=surface.Lower(key)+WorldPoint{half,half,half};
-        const auto emit=[&](WorldPoint x,WorldPoint y,WorldPoint z){
-            AppendGround(surface,batch,x,y,z);
+        const bool nearYard=EarthFreeRoam()&&
+            (batch.anchor-surface.body.center-Yard::Centre()).Length()<PlanetSurface::Page+200.;
+        const auto emit=[&](WorldPoint a,WorldPoint b,WorldPoint c){
+            const auto paint=[&](WorldPoint x,WorldPoint y,WorldPoint z,bool paved){
+                const float biome=paved?23.f:EarthFreeRoam()?EarthTerrainClass((x+y+z)*(1./3.)-surface.body.center):1.f;
+                const auto n=EarthFreeRoam()?ReliefNormal(surface,x,y,z):WorldPoint{};
+                for(auto point:{x,y,z})AppendVertex(surface,batch,point,biome,n);
+            };
+            if(nearYard)Yard::Paint(surface.body.center,a,b,c,paint);
+            else paint(a,b,c,false);
         };
         const auto triangle=[&](GpuTileKey cell,WorldPoint a,WorldPoint b,WorldPoint c){
             const auto found=localCuts.find(cell);
@@ -426,6 +484,14 @@ class SurfaceSupply {
                 part.radius=std::max(part.radius,data->radius);
                 part.vertices.insert(part.vertices.end(),data->geometry.begin(),data->geometry.end());
             }
+            if(block==0&&nearYard&&GpuTileKey::At(surface.body.center+Yard::Centre()-surface.Origin(),PlanetSurface::Page)==key){
+                batch.vertices.clear();batch.radius=0;
+                Yard::Signs(surface,[&](WorldPoint a,WorldPoint b,WorldPoint c,WorldPoint normal,float paint){
+                    for(auto point:{a,b,c})AppendVertex(surface,batch,point,paint,normal);
+                });
+                part.radius=std::max(part.radius,batch.radius);
+                part.vertices.insert(part.vertices.end(),batch.vertices.begin(),batch.vertices.end());
+            }
             result.batches.push_back(std::move(part));
         }
         for(const auto& [group,independent]:changedGroups){
@@ -441,13 +507,19 @@ class SurfaceSupply {
                 }
                 using Sample=EarthSoilCut::Sample;
                 EarthSoilCut(leaf).SmoothDetail(tiles,[&](const Sample& a,const Sample& b,const Sample& c,unsigned cell){
-                    constexpr float classes[]{21,18,18,19,21,20,19,21,22,23};
+                    constexpr float classes[]{21,18,2,19,21,20,19,21,22,23,17};
                     const auto cover=unsigned(leaf->cover[cell]);
                     const bool mud=Matter::IslandMud(leaf->substrate)&&(cover==0||cover==4||cover==3);
-                    const float biome=mud?26.f:classes[std::min(cover,9u)];
+                    const float biome=mud?26.f:classes[std::min(cover,10u)];
                     AppendVertex(surface,batch,a.point,biome,a.normal);
                     AppendVertex(surface,batch,b.point,biome,b.normal);
                     AppendVertex(surface,batch,c.point,biome,c.normal);
+                    if(cover==10u){
+                        // Reuse the native water/reflection path only inside the basin.
+                        auto* wet=batch.vertices.data()+batch.vertices.size()-3;
+                        for(unsigned i=0;i<3;++i)wet[i].uv1.x=1.f;
+                        return;
+                    }
                     if(!leaf->print)return;
                     const auto& mark=(*leaf->print)[cell];
                     if(!mark.code)return;
@@ -782,6 +854,7 @@ public:
             wchar_t mode[2]{};
             const bool legacy=GetEnvironmentVariableW(L"OASIS_MT2_SOIL",mode,2)==1&&mode[0]==L'0';
             technical_.emplace(*ActiveEarthAtlas,surface_,!legacy);
+            technical_->OpenYard();
             ActivePlanetSoil=&*technical_;
         }
     }
@@ -825,6 +898,7 @@ public:
         demand_=std::move(desired);
         const auto soilStart=Clock::now();
         UpdateTechnical(viewer,time,projection,residencyChanged,view,dt>0.?displacement:WorldPoint{});
+        if(technical_)PublishBlower(graphics);
         const auto now=Clock::now();
         if(technical_){
             const double ms=duration<double,std::milli>(now-soilStart).count();
