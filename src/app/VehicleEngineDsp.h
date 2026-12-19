@@ -6,7 +6,7 @@
 
 namespace OASIS::VehicleLab {
 
-enum class EngineModel { XL500R, BigRed250, Ford300, L6_japan, FourTrax300, GX390 };
+enum class EngineModel { XL500R, BigRed250, Ford300, L6_japan, FourTrax300, GX390, Turbo3900 };
 
 struct EngineTelemetry {
     float rpm{};
@@ -75,7 +75,7 @@ struct EngineSoundProfile {
     float intakeGain;
     float exhaustGain;
     float redlineRpm;
-    bool auxiliary{};
+    bool auxiliary{},diesel{};
 };
 
 const EngineSoundProfile& EngineProfile(EngineModel model);
@@ -117,7 +117,7 @@ private:
     float chamber1Filtered_{}, chamber2Filtered_{};
     float previous_{}, dc_{};
     float afterfireWindow_{}, afterfire_{}, valveRattle_{};
-    float previousThrottle_{};
+    float previousThrottle_{},boost_{},turboPhase_{},pumpPhase_{};
     struct Servo {float phase{},level{},hz{};};
     std::array<Servo,3> servos_{};
     int lastGear_{-1};

@@ -318,6 +318,10 @@ class SoilPatch {
     }
     SoilColumn FieldInitial(SoilCellKey k)const{
         SoilColumn c{};if(!InCore(k))return c;
+        // Removable subgrade under the municipal digging lane (10 cm cells).
+        if(handlingYard_&&k.x>=675&&k.x<725&&k.y>=310&&k.y<358){
+            c.thicknessM=4.60;c.history=BedHistory(Bed::Dry);return c;
+        }
         const auto m=FieldAt(k);
         c.layered=true;
         switch(m){

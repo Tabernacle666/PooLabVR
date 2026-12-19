@@ -85,6 +85,8 @@ struct VehicleEngineAudio::Stream {
     std::atomic<AudioTarget> target{};
     std::atomic<AudioTarget> blower{},rotor{};
     std::atomic<bool> blowerMiss{};
+    std::atomic<float> hydraulic{};
+    std::atomic<unsigned> endStop{};
     std::atomic<int> gear{-1};
     std::atomic<float> swivel{},deflector{},hoist{};
     std::atomic<unsigned> stones{};
@@ -144,7 +146,10 @@ struct VehicleEngineAudio::Stream {
                 continue;
             }
             const auto commands = target.load(std::memory_order_acquire);
-            dsp.Render(samples, {commands.rpm, commands.throttle / 65535.f, commands.load / 65535.f,gain.load(std::memory_order_relaxed),misfire.load(std::memory_order_relaxed),0.f,0.f,gear.load(std::memory_order_relaxed)});
+            EngineTelemetry motor{commands.rpm, commands.throttle / 65535.f, commands.load / 65535.f,gain.load(std::memory_order_relaxed),misfire.load(std::memory_order_relaxed),0.f,0.f,gear.load(std::memory_order_relaxed)};
+            motor.toolLoad=hydraulic.load(std::memory_order_relaxed);
+            motor.stoneSerial=endStop.load(std::memory_order_relaxed);
+            dsp.Render(samples,motor);
             if(auxiliary){
                 const auto b=blower.load(std::memory_order_acquire);
                 if(b.rpm>0.f)tailBlocks=14;
@@ -182,6 +187,8 @@ VehicleEngineAudio::VehicleEngineAudio(EngineModel model) : stream_(std::make_un
 VehicleEngineAudio::~VehicleEngineAudio() = default;
 
 void VehicleEngineAudio::Update(EngineTelemetry telemetry) noexcept {
+    stream_->hydraulic.store(telemetry.toolLoad,std::memory_order_relaxed);
+    stream_->endStop.store(telemetry.stoneSerial,std::memory_order_relaxed);
     stream_->gear.store(telemetry.gear,std::memory_order_relaxed);
     stream_->misfire.store(telemetry.misfire,std::memory_order_relaxed);
     stream_->gain.store(std::clamp(telemetry.gain,0.f,5.f),std::memory_order_relaxed);
