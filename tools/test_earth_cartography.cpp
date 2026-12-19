@@ -1,7 +1,8 @@
-// Same terrain traversal, two shoreline classifications. Optional output
-// contains two interleaved 8-bit land coverage samples per pixel (old, new).
+// Regression: vertex coast vs former texture vs MG2 material faces. Output
+// contains two interleaved 8-bit land coverage samples per pixel (vertex, legacy map).
 #include "../src/core/PlanetSurface.h"
-#include "../src/core/EarthCartography.h"
+#include "LegacyEarthCartography.h"
+#include "../src/core/EarthMaterialCut.h"
 #include <cassert>
 #include <chrono>
 #include <iostream>
@@ -56,27 +57,31 @@ int main(int argc,char** argv){
     std::vector<double> depth(width*height,INFINITY);
     std::vector<uint8_t> data(2*width*height);
     std::vector<bool> truth(width*height);
-    size_t triangles=0;
+    size_t triangles=0,refined=0;
+    std::vector<uint8_t> expected(width*height),actual(width*height);
+
+    const EarthMaterialCut cut{atlas,s.body.center,eye,std::ceil(focal/1.1/64.)*64.};
     double largest=0.,sag=0.;
     struct Point{double x,y,z,land;WorldPoint relative;};
     const auto project=[&](WorldPoint p){
-        const auto q=s.Warp(p),v=q-eye;
+        const auto q=p,v=q-eye;
         const double z=-EarthGeo::Dot(v,up);
         return Point{width*.5+focal*EarthGeo::Dot(v,east)/z,height*.5-focal*EarthGeo::Dot(v,north)/z,
                      z,atlas.At(q-s.body.center).Water()?0.:1.,q-s.body.center};
     };
-    const auto triangle=[&](WorldPoint a,WorldPoint b,WorldPoint c){
-        ++triangles;
+    const auto raster=[&](WorldPoint a,WorldPoint b,WorldPoint c,bool split){
+        const auto biome=atlas.At((a+b+c)*(1./3.)-s.body.center).biome;
+        if(split)++refined;
+
         const auto A=project(a),B=project(b),C=project(c);
         const int left=std::max(0,int(std::floor(std::min({A.x,B.x,C.x}))));
         const int top=std::max(0,int(std::floor(std::min({A.y,B.y,C.y}))));
         const int right=std::min(width,int(std::ceil(std::max({A.x,B.x,C.x}))));
         const int bottom=std::min(height,int(std::ceil(std::max({A.y,B.y,C.y}))));
         if(left>=right||top>=bottom)return;
-        const auto mid=(a+b+c)*(1./3.);
-        sag=std::max(sag,-s.body.Altitude(mid)*focal/(mid-eye).Length());
+
         const auto edge=[](Point p,Point q){return std::hypot(p.x-q.x,p.y-q.y);};
-        largest=std::max({largest,edge(A,B),edge(B,C),edge(C,A)});
+        if(!split)largest=std::max({largest,edge(A,B),edge(B,C),edge(C,A)});
         const auto det=(B.x-A.x)*(C.y-A.y)-(B.y-A.y)*(C.x-A.x);
         if(std::abs(det)<1.e-12)return;
         for(int y=top;y<bottom;++y)for(int x=left;x<right;++x){
@@ -88,20 +93,47 @@ int main(int argc,char** argv){
             if(d>=depth[i])continue;
             depth[i]=d;
             const auto p=(A.relative*l+B.relative*m+C.relative*n)*d;
-            truth[i]=!atlas.At(p).Water();
+            if(split){actual[i]=biome;continue;}
+            expected[i]=atlas.At(p).biome;
+            truth[i]=EarthBiomes[expected[i]].bed!=EarthBed::Eau;
             data[2*i]=((l*A.land+m*B.land+n*C.land)*d>=.5)?255:0;
             data[2*i+1]=uint8_t(std::lround(Coverage(map,ShaderGeo(p))*255.));
         }
     };
+    bool split=false,local=true;
+    const auto triangle=[&](WorldPoint a,WorldPoint b,WorldPoint c){
+        const auto mid=(a+b+c)*(1./3.);
+        a=s.Warp(a);b=s.Warp(b);c=s.Warp(c);
+        if(split){
+            if(local){raster(a,b,c,true);return;}
+            cut.Visit(a,b,c,[&](WorldPoint u,WorldPoint v,WorldPoint w){raster(u,v,w,true);});
+        }
+        else{
+            ++triangles;
+            sag=std::max(sag,-s.body.Altitude(mid)*focal/(mid-eye).Length());
+            raster(a,b,c,false);
+        }
+    };
     for(auto k:keys)s.Generate(k,triangle);
+    local=false;
     const auto reach=(std::ceil(s.HorizonChord(eye)/s.Page)+1.)*s.Page;
     s.Select(eye,reach,std::ceil(focal/1.1/64.)*64.,resident,triangle);
-    size_t count=0,oldErrors=0,newErrors=0;
+    assert(std::all_of(depth.begin(),depth.end(),[](double d){return std::isfinite(d);}));
+    split=true;local=true;
+    std::fill(depth.begin(),depth.end(),INFINITY);
+    for(auto k:keys)s.Generate(k,triangle);
+    local=false;
+    s.Select(eye,reach,cut.projection,resident,triangle);
+    size_t count=0,oldErrors=0,newErrors=0,coast=0,mismatch=0;
     for(size_t i=0;i<depth.size();++i)if(std::isfinite(depth[i])){
+        coast+=(EarthBiomes[actual[i]].bed!=EarthBed::Eau)!=truth[i];
+        mismatch+=expected[i]!=actual[i];
         ++count;oldErrors+=(data[2*i]>=128)!=truth[i];newErrors+=(data[2*i+1]>=128)!=truth[i];
     }
     std::cout<<"triangles="<<triangles<<" max_edge_px="<<largest<<" max_centroid_sag_px="<<sag
-             <<" pixels="<<count<<" old_errors="<<oldErrors<<" new_errors="<<newErrors<<"\n";
+             <<" pixels="<<count<<" vertex_errors="<<oldErrors<<" legacy_map_errors="<<newErrors<<"\n";
+    std::cout<<"refined="<<refined<<" shore_errors="<<coast<<" class_errors="<<mismatch<<std::endl;
     assert(count==depth.size()&&sag<=1.1&&oldErrors>0&&newErrors<oldErrors);
+    assert(refined>triangles&&coast<newErrors&&mismatch<count/100);
     if(argc>2)std::ofstream(argv[2],std::ios::binary).write(reinterpret_cast<const char*>(data.data()),std::streamsize(data.size()));
 }

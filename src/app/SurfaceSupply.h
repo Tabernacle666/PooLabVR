@@ -2,6 +2,7 @@
 #include "PlanetSurface.h"
 #include "OceanGeography.h"
 #include "EarthMatter.h"
+#include "EarthMaterialCut.h"
 #include "EarthSoilAdmission.h"
 #include "EarthSoilMesh.h"
 #include "Graphics.h"
@@ -309,7 +310,7 @@ class SurfaceSupply {
     }
     // The catalogue, editable cells and procedural nodes share material,
     // normal, coastline and anchor-relative vertex encoding.
-    static void AppendVertex(const PlanetSurface& surface,Batch& batch,WorldPoint p,float biome,WorldPoint normal){
+    static void AppendVertex(const PlanetSurface& surface,Batch& batch,WorldPoint p,float biome,WorldPoint normal,std::optional<float> coast={}){
         const auto rel=p-surface.body.center;
         const auto n=EarthFreeRoam()?normal:surface.body.Up(p);
         const auto uv=EarthFreeRoam()?EarthGroundUV(rel,batch.anchor-surface.body.center,biome):
@@ -317,7 +318,7 @@ class SurfaceSupply {
         const auto v=RelativeTo(p,batch.anchor);
         batch.radius=std::max(batch.radius,float((p-batch.anchor).Length()));
         batch.vertices.push_back(Vertex{{v.x,v.y,v.z},{float(n.x),float(n.y),float(n.z)},
-            {uv[0],uv[1]},{OceanGeography::Coast(rel),biome}});
+            {uv[0],uv[1]},{coast?*coast:OceanGeography::Coast(rel),biome}});
     }
     static void AppendGround(const PlanetSurface& surface,Batch& batch,WorldPoint x,WorldPoint y,WorldPoint z){
         const float biome=EarthFreeRoam()?EarthTerrainClass((x+y+z)*(1./3.)-surface.body.center):1.f;
@@ -531,7 +532,7 @@ class SurfaceSupply {
             return extent2>0.&&PlanetSurface::Distance2(
                 PlanetSurface::Nearest(surface,lower,PlanetSurface::Page)-surface)<=extent2;
         }
-        size_t triangles{};
+        size_t triangles{},sourceTriangles{};
         bool reportedPressure{};
         std::set<GpuTileKey> fine;
         std::vector<Batch> batches;
@@ -542,14 +543,28 @@ class SurfaceSupply {
     std::future<PlanetCut> horizon_;
     static PlanetCut BuildCut(PlanetSurface surface,WorldPoint eye,PlanetCut result,uint32_t capacity,std::vector<BuildingFootprint> matter){
         const auto start=Clock::now();
+        std::optional<EarthMaterialCut> cut;
+        if(EarthFreeRoam())cut.emplace(EarthMaterialCut{*ActiveEarthAtlas,surface.body.center,eye,result.projection});
+        const auto append=[&](WorldPoint x,WorldPoint y,WorldPoint z){
+            if(result.batches.empty()||result.batches.back().vertices.size()>=3ull*capacity){
+                Batch block;block.anchor=x;result.batches.push_back(std::move(block));
+            }
+            auto& batch=result.batches.back();
+            if(cut){
+                // Categorical per face, including water: re-sampling the three
+                // edge vertices would put a second shoreline inside the face.
+                const auto geo=cut->atlas.At((x+y+z)*(1./3.)-surface.body.center);
+                const auto normal=ReliefNormal(surface,x,y,z);
+                for(auto p:{x,y,z})AppendVertex(surface,batch,p,EarthClass(geo),normal,geo.Water()?100.f:-100.f);
+            }else AppendGround(surface,batch,x,y,z);
+            ++result.triangles;
+        };
         surface.Select(eye,result.reach,result.projection,result.fine,[&](WorldPoint a,WorldPoint b,WorldPoint c){
             for(auto p:{a,b,c})result.extent2=std::max(result.extent2,PlanetSurface::Distance2(p-result.surface));
             EmitOutsideSites(surface,matter,0,surface.Warp(a),surface.Warp(b),surface.Warp(c),[&](WorldPoint x,WorldPoint y,WorldPoint z){
-                if(result.batches.empty()||result.batches.back().vertices.size()>=3ull*capacity){
-                    Batch block;block.anchor=x;result.batches.push_back(std::move(block));
-                }
-                AppendGround(surface,result.batches.back(),x,y,z);
-                ++result.triangles;
+                ++result.sourceTriangles;
+                if(cut)cut->Visit(x,y,z,append);
+                else append(x,y,z);
             });
         });
         result.buildMs=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
@@ -738,8 +753,8 @@ class SurfaceSupply {
         for(size_t i=0;i<reveal.size();++i)reveal[i]->route=ids.at(i);
         for(const auto& part:active_.meshes)graphics.ReleaseRuntimeMesh(part.mesh);
         char line[224];std::snprintf(line,sizeof(line),
-            "planet_cut projection=%.1f reach_m=%.0f cpu_build_ms=%.3f triangles=%zu pages=%zu pool=%zu\r\n",
-            next.projection,next.reach,next.buildMs,next.triangles,next.meshes.size(),poolSlots_);
+            "planet_cut projection=%.1f reach_m=%.0f cpu_build_ms=%.3f triangles=%zu pages=%zu pool=%zu source_triangles=%zu\r\n",
+            next.projection,next.reach,next.buildMs,next.triangles,next.meshes.size(),poolSlots_,next.sourceTriangles);
         DiagnosticLine(line);
         active_=std::move(next);staging_.reset();
     }

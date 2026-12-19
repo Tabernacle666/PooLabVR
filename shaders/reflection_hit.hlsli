@@ -94,17 +94,11 @@ float3 ReflectedSurfaceRadiance(uint material,Vertex a,Vertex b,Vertex c,float2 
     const bool earthSoil=s.extra.w==19u;
     const bool barren=earthSoil&&EarthBarren(uv1.y);
     float soilRoughness=.97f;
-    EarthMapSample geography=(EarthMapSample)0;
     if(s.extra.w==17u||earthSoil){
-        [branch]if(earthSoil&&footprint.width>50.f){
-            const float3 tangent=normalize(cross(n,abs(n.y)<.9f?float3(0,1,0):float3(1,0,0)));
-            geography=EarthMap(s,hitPosition,footprint.width,tangent*footprint.width,cross(n,tangent)*footprint.width);
-        }
         float wet=uv1.x>0.f?1.f:0.f;
         [branch]if(!earthSoil&&uv1.y<=.5f&&s.emissive!=0xffffffffu){
             wet=SampleReflectedMaterial(s.emissive,s,3u,uv0,uv1,a,b,c,footprint).r;
         }
-        wet=lerp(wet,geography.wet,geography.weight);
         if(wet>.55f){
             // Non-recursive water hit for vehicle/building mirrors.
             const float f=.02037f+.97963f*pow(1.f-saturate(abs(dot(n,v))),5.f);
@@ -157,10 +151,6 @@ float3 ReflectedSurfaceRadiance(uint material,Vertex a,Vertex b,Vertex c,float2 
         }
     }
 
-    if(geography.weight>0.f){
-        base=lerp(base,geography.land,geography.weight);
-        n=normalize(lerp(n,geography.up,geography.weight));
-    }
     float occlusion=(s.extra.x==0xffffffff?1:
         lerp(1,SampleReflectedMaterial(s.extra.x,s,4u,uv0,uv1,a,b,c,footprint).r,s.opacity.z))*surfaceAo;
     if(s.extra.w==6u)return base*.12f*SkyAmbient()+emission;

@@ -60,6 +60,7 @@ struct EarthSample {
 };
 class EarthAtlas {
     friend struct EarthCartography;
+    friend struct EarthMaterialCut;
     struct Grid {
         uint32_t w{},h{};double west{},south{},east{},north{};
         std::vector<uint8_t> biomes;std::vector<int16_t> heights;

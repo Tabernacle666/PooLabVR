@@ -1,5 +1,6 @@
 #pragma once
-#include "EarthAtlas.h"
+// CPU regression baseline only. Never linked into the engine.
+#include "../src/core/EarthAtlas.h"
 #include <cstddef>
 
 namespace OASIS {

@@ -1102,8 +1102,6 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     const bool receptionSoil=s.extra.w==18u;
     if(receptionSoil)s.extra.w=14u;
     const bool hydro=s.extra.w==17u||earthSoil;
-    EarthMapSample geography=(EarthMapSample)0;
-    [branch]if(earthSoil)geography=EarthMap(s,i.world,pixelWidth,groundDx,groundDy);
     float2 hydroSample=0.f;
     float soilRoughness=.97f;
     if(hydro){
@@ -1112,7 +1110,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         if(earthSoil||i.uv1.y>.5f){
             float coast=i.uv1.x;
             float wet=saturate(.5f+coast/max(fwidth(coast),.001f));
-            hydroSample=lerp(float2(wet,wet*(OceanDepth(coast)/12.f)),geography.wet.xx,geography.weight);
+            hydroSample=float2(wet,wet*(OceanDepth(coast)/12.f));
         }else if(s.emissive!=0xffffffffu){
             hydroSample=SampleMaterial(s.emissive,s,3,i.uv,i.uv1).rg;
         }
@@ -1351,17 +1349,9 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     // roughness map contains local dark texels.
     if(s.extra.w==9u)roughness=max(roughness,.82f);
     if(s.extra.w==14u)roughness=max(roughness,.80f);
-    if(geography.weight>0.f){
-        base=lerp(base,geography.land,geography.weight);
-        n=normalize(lerp(n,geography.up,geography.weight));
-        roughness=lerp(roughness,.94f,geography.weight);
-    }
     [branch]if(hydro&&hydroSample.x>.001f){
         const float wet=saturate(hydroSample.x);
-        // Resolve the hard bed through the shallow film at wheel scale.
-        // At orbital footprints preserve the existing filtered ocean colour.
-        const float nativeDepth=12.f*hydroSample.y/max(wet,.001f);
-        const float depth=earthSoil?lerp(EarthFilmDepth(),nativeDepth,geography.weight):nativeDepth;
+        const float depth=earthSoil?EarthFilmDepth():12.f*hydroSample.y/wet;
         // Water surface normals in world metres, with phase/footprint shared
         // between both eyes. Keep long-wave structure and filter tiny ripples.
         const float2 p=i.uv*2.1f;
@@ -1373,7 +1363,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         slope+=.035f*f1*float2(-.32f,.95f)*cos(dot(p,float2(-1.8f,5.4f))-t*1.9f);
         slope+=.026f*f2*float2(.71f,-.71f)*cos(dot(p,float2(20.f,-20.f))-t*4.2f);
         slope+=.018f*f2*float2(.94f,.34f)*cos(dot(p,float2(36.f,13.f))+t*5.1f);
-        const float3 up=normalize(lerp(i.normal,geography.up,geography.weight));
+        const float3 up=normalize(i.normal);
         float3 ripple=float3(slope.x,0.f,slope.y);
         if(i.uv1.y>.5f){
             // Rotate the slope from campus up to the local radial normal.

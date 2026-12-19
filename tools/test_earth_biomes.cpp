@@ -1,6 +1,5 @@
 // Run with the staged earth asset directory as argv[1].
 #include "EarthArrival.h"
-#include "EarthCartography.h"
 #include "EarthSoilAdmission.h"
 #include <cassert>
 #include <iostream>
@@ -24,7 +23,7 @@ int main(int argc,char** argv){
         const auto kind=r->patch.SurfaceKind(key);
         assert(r->patch.FieldAt(key)==EarthMatter::Recipe(geo));
         assert(EarthDetailClass(geo,kind)==EarthTerrainClass(p));
-        assert((EarthCartography::Color(geo.biome)[3]==0)==geo.Water());
+        assert((EarthMatter::Recipe(geo)==Matter::FieldMaterial::Water)==geo.Water());
         if(geo.Water()){
             assert(!soil.ContactLeaf(g+body.Up(g)*1.5,1500.));
             assert(!r->patch.IsAsphalt(key)&&r->patch.WaterDepth(key)>.13);
