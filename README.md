@@ -6,9 +6,14 @@ en avance rapide. Aucun moteur ne se compile dans ce dossier.
 
 ## Flat — gamepad requis
 
-Solo et Split installent ou actualisent team/multiplayer au besoin, compilent
-si nécessaire puis appellent son run.bat. Le choix est transmis à l'exécutable
-sans deuxième menu. X choisit la matière, Y le profil. Utiliser Start en jeu
+Solo et Split affichent le retard de `team/multiplayer` et partagent la
+même copie et le même exécutable. Chaque clic effectue une seule étape.
+Si 18 commits manquent, choisir Pull sur l’un des boutons. Les deux passent
+à Compiler après la mise à jour, puis à Jouer après une compilation réussie.
+La manette est requise uniquement pour jouer. Choisir alors Solo ou Split
+pour lancer ce mode sans deuxième menu. F5 actualise le retard.
+
+X choisit la matière, Y le profil. Utiliser Start en jeu
 puis A pour changer le nombre de joueurs sur la même île. B reprend.
 Confirmer un changement de matière ou de profil démarre une partie vierge.
 Échap en jeu quitte la partie. Le terrain disparaît à la fermeture.

@@ -107,10 +107,20 @@ class Launcher:
         self.buttons[key] = b
         return b
 
+    def action_text(self, branch):
+        state = self.states.get(branch)
+        if not state:
+            return '…'
+        action = self.busy.get(branch, state.action)
+        if state.behind is None:
+            return action
+        plural = 's' if state.behind != 1 else ''
+        return f'{state.behind} commit{plural}   ·   {action}'
+
     def draw(self):
-        flat = self.states.get(ws.FLAT)
-        info = self.busy.get(ws.FLAT) or (flat.action if flat else '…')
-        self.flat.config(text='FLAT   —   GAMEPAD REQUIS     /     Multiplayer   ·   ' + info)
+        self.flat.config(text='FLAT   —   GAMEPAD REQUIS     /     Multiplayer')
+        for mode in ('solo', 'split'):
+            self.buttons[mode].config(text=f'{mode.upper()}   ·   {self.action_text(ws.FLAT)}')
         mats = ('Boue', 'Neige', 'Eau', 'Mousse')
         profiles = ('Complet', 'Sans immeuble', 'Sans arbres', 'Sans végétation', 'Terrain et véhicules')
         self.settings.config(text=f'X   {mats[self.material]}       Y   {profiles[self.profile]}       •       Start en jeu pour changer de mode')
@@ -122,14 +132,11 @@ class Launcher:
             if key.startswith('team/'):
                 button.grid_forget()
         self.visible = ['solo', 'split']
-        for i, (key, state) in enumerate(vr[self.page*n:(self.page+1)*n]):
+        for i, (key, _) in enumerate(vr[self.page*n:(self.page+1)*n]):
             if key not in self.buttons:
                 self.button(self.grid, key, '')
-            action = self.busy.get(key, state.action)
-            count = state.behind
-            commits = '' if count is None else f'{count} commit{"s" if count != 1 else ""}   ·   '
             b = self.buttons[key]
-            b.config(text=f'Équipe {team(key)}\n{commits}{action}')
+            b.config(text=f'Équipe {team(key)}\n{self.action_text(key)}')
             b.grid(row=i//3, column=i%3, sticky='nsew', padx=4, pady=3)
             self.visible.append(key)
         self.buttons['next'].config(text=f'{self.page+1} / {self.last+1}   ›')
@@ -140,11 +147,12 @@ class Launcher:
             self.cursor = 'solo'
         for key in self.visible + ['prev', 'next']:
             selected = self.cursor == key
-            disabled = key in self.busy
-            if key in ('solo', 'split'):
-                disabled = not flat or self.active or self.scanning or ws.FLAT in self.busy
-            elif key in self.states:
-                disabled |= self.scanning or bool(self.active and self.states[key].action == 'Jouer')
+            branch = ws.FLAT if key in ('solo', 'split') else key
+            disabled = False
+            if branch == ws.FLAT or branch in self.states:
+                state = self.states.get(branch)
+                disabled = (not state or self.scanning or branch in self.busy
+                            or (self.active is not None and state.action == 'Jouer'))
             elif key in ('prev', 'next'):
                 disabled = not self.last
             elif key == 'refresh':
@@ -200,40 +208,36 @@ class Launcher:
             self.page = (self.page + (1 if key == 'next' else -1)) % (self.last+1)
             self.draw()
             return
-        choice = None
-        if key in ('solo', 'split'):
-            pads = [p for p, _ in self.pads.poll()]
-            if not pads:
-                self.status.config(text='Branche une manette XInput pour jouer en Flat.')
-                return
-            choice = 1000 + (key == 'split') + 2*self.material + 8*self.profile + 40*((port if port in pads else pads[0])+1)
+        mode = key
+        if mode in ('solo', 'split'):
             key = ws.FLAT
         state = self.states[key]
         if state.error:
             self.status.config(text=state.error[-180:])
             return
-        play = choice is not None or state.action == 'Jouer'
+        play = state.action == 'Jouer'
+        choice = None
         if play:
             if self.active:
                 return
+            if key == ws.FLAT:
+                pads = [p for p, _ in self.pads.poll()]
+                if not pads:
+                    self.status.config(text='Branche une manette XInput pour jouer en Flat.')
+                    return
+                player = port if port in pads else pads[0]
+                choice = 1000 + (mode == 'split') + 2*self.material + 8*self.profile + 40*(player+1)
             self.active = key
+
         def work():
-            current = state
-            while True:
-                action = current.action
-                self.events.put((lambda a: self.progress(key, a), action))
-                if action in ('Installer', 'Pull'):
-                    ws.advance(key, current)
-                elif action in ('Compiler', 'Jouer'):
-                    ws.execute(key, current, action == 'Jouer', choice)
-                else:
-                    raise RuntimeError(current.error)
-                updated = ws.inspect(key, state.path, state.target)
-                if choice is None or action == 'Jouer':
-                    return updated
-                if updated.action == action:
-                    raise RuntimeError('Étape non validée · ' + action)
-                current = updated
+            if state.action in ('Installer', 'Pull'):
+                ws.advance(key, state)
+            elif state.action in ('Compiler', 'Jouer'):
+                ws.execute(key, state, play, choice)
+            else:
+                raise RuntimeError(state.error)
+            return ws.inspect(key, state.path, state.target)
+
         def done(f):
             self.busy.pop(key)
             if play:
