@@ -129,19 +129,35 @@ struct Berco48 {
     History mixture{};
     unsigned ticks{};
     bool feeding{};
+    float swivelDrive{},deflectorDrive{},liftDrive{};
+    unsigned stoneSerial{},stoneSeed{0xb36f91u};
+    // Samples per cubic metre of actual mineral intake. Separate random
+    // stream so a stone sound cannot change ignition or torque.
+    void Stones(const History& h,double volume){
+        const double events=volume*(175.*h.gravelFraction+6.*h.dryEarthFraction);
+        if(events<=0.)return;
+        stoneSeed=1664525u*stoneSeed+1013904223u;
+        if(double(stoneSeed)/4294967296.<-std::expm1(-events))++stoneSerial;
+    }
     std::shared_ptr<Region> source;
     Matter::SoilCellKey returnCell{};
     void Aim(double x,double y,double seconds){
         auto input=[](double v){return std::copysign(std::max(0.,std::abs(v)-.19)/.81,v);};
-        azimuth=std::clamp(azimuth+input(x)*seconds*90.*rad,-105.*rad,105.*rad);
-        elevation=std::clamp(elevation+input(y)*seconds*50.*rad,12.*rad,75.*rad);
+        const auto move=[&](double& pos,double v,double speed,double lo,double hi){
+            const double old=pos;
+            const double step=seconds*speed*rad;
+            pos=std::clamp(pos+input(v)*step*(v>0.?.991:1.009),lo*rad,hi*rad);
+            return step>0.?float((pos-old)/step):0.f;
+        };
+        swivelDrive=move(azimuth,x,90.,-105.,105.);
+        deflectorDrive=move(elevation,y,50.,12.,75.);
     }
     void Drain(){
         if(held>0.&&source)source->patch.Deposit(returnCell,{held/(EarthSoilAdmission::Cell*EarthSoilAdmission::Cell),mixture});
         held=0.;ticks=0;source.reset();mixture={};
     }
     void Disconnect(){
-        Drain();feeding=false;attached=false;raised=true;lift=angle=13.*rad;
+        Drain();swivelDrive=deflectorDrive=liftDrive=0.f;feeding=false;attached=false;raised=true;lift=angle=13.*rad;
     }
     void Attach(){
         Disconnect();attached=true;
@@ -152,7 +168,9 @@ struct Berco48 {
                             const AtcSoilMotion& m,const AtcSoilDrive& drive){
         if(!attached)return {};
         if(source&&source!=r){Drain();feeding=false;}
-        lift+=std::clamp((raised?13.:-8.)*rad-lift,-18.6*rad*dt,18.6*rad*dt);
+        const double beforeLift=lift;
+        lift+=std::clamp((raised?13.:-8.)*rad-lift,-18.8*rad*dt,18.4*rad*dt);
+        liftDrive=float((lift-beforeLift)/(18.6*rad*dt));
         const double shoeAngle=std::max(lift,angle);
         angle=lift;
         const double hoist=std::clamp(lift/(13.*rad),0.,1.);
@@ -170,7 +188,7 @@ struct Berco48 {
         // asphalt. The two lips were separated by nearly half a cell.
         const double fore=.30+1.810*std::cos(shoeAngle)+.205*std::sin(shoeAngle);
         const double cell=field.CellSize(),area=cell*cell;
-        struct Slice {Matter::SoilCellKey key;double available,top,side,along,shoe;History history;double depth{};};
+        struct Slice {Matter::SoilCellKey key;double available,top,side,along,shoe;History history;double water{},depth{};};
         std::array<Slice,96> cells{};
         size_t count=0;
         double base=lipHeight(lift);
@@ -187,26 +205,34 @@ struct Berco48 {
             if(along<-.095||along>reach-.095||std::abs(side)>.6096)continue;
             const Matter::SoilCellKey k{i,j};
             if(!field.InMatterDomain(k))continue;
-            const auto column=field.Read(k);
+            auto column=field.Read(k);
             const double top=r->Ground(p)+field.SurfaceDelta(k)-side*roll;
-            const double movable=Matter::SoilPatch::PackedGravel(column)?0.:Matter::SoilPatch::Movable(column);
-            if(field.RootSupports(column)&&top>base&&!raised&&m.forwardMps>.05){
-                field.WorkRootFace(k,field.ContactRoot(column.cover).fractureJm2);
+            if(field.RootSupports(column)&&top>lipHeight(lift)&&!raised&&motor.screw>0.){
+                if(field.WorkRootFace(k,field.ContactRoot(column.cover).fractureJm2))column=field.Read(k);
             }
+            const double movable=Matter::SoilPatch::PackedGravel(column)?0.:Matter::SoilPatch::Movable(column);
+            const double water=field.WaterDepth(k);
             // A dusting deposited on an existing stock must not make the
             // whole underlying pile rigid. Extract just the active layer,
             // but float the shoes on the actual substrate.
             const bool onPad=field.IsAsphalt(k)&&!field.RootSupports(column);
             const double supportDepth=onPad?column.thicknessM:movable;
             base=std::max(base,top-supportDepth);
-            if(movable>0.&&count<cells.size())
+            if((movable>0.||water>0.)&&count<cells.size()){
+                auto history=Matter::SoilPatch::ActiveHistory(column);
+                if(column.coverM>0.&&column.looseM<=0.){
+                    history={};
+                    history.grassFraction=column.cover==Matter::SoilCover::Grass?1.:0.;
+                    history.mossFraction=column.cover==Matter::SoilCover::Moss?1.:0.;
+                }
                 cells[count++]={k,movable,top,side,along,
                     onPad&&!raised&&lipHeight(lift)<=top-supportDepth?top-supportDepth:top,
-                    Matter::SoilPatch::ActiveHistory(column)};
+                    history,water};
+            }
         }
         angle+=std::atan2(base-lipHeight(lift),1.81);
         double volume=0.,across=0.,obstruction=0.;
-        History intake{};
+        History intake{},liquid{};liquid.waterFraction=1.;
         for(size_t i=0;i<count;++i){
             auto& s=cells[i];
             // Independent shoes follow up to 15 mm of crossfall on the pad.
@@ -215,19 +241,29 @@ struct Berco48 {
             const double depth=std::max(0.,s.top-floor);
             s.depth=depth;
             s.available=std::min(s.available,std::min(.445,depth));
+            // Free water loads the rotor, never the rigid cutting edge.
+            s.water=std::clamp(s.water+std::min(0.,s.top-floor),0.,std::max(0.,.445-depth));
+            if(s.water>0.){
+                intake=Matter::MixSoilHistory(intake,volume,liquid,s.water*area);
+                volume+=s.water*area;
+            }
             const double v=s.available*area;
             intake=Matter::MixSoilHistory(intake,volume,s.history,v);
             volume+=v;across+=s.side*v;obstruction+=depth*area;
         }
-        const auto material=Matter::MaterialForHistory(Matter::ReceptionMud,intake);
-        const double density=material.bulkDensityKgM3;
-        const double work=30.+material.peakCohesionPa*.009+intake.gravelFraction*65.;
+        const auto dry=intake.Solids();
+        const auto material=Matter::MaterialForHistory(Matter::ReceptionMud,dry);
+        const double roots=dry.grassFraction+dry.mossFraction;
+        const double bulk=material.bulkDensityKgM3*(1.-roots)+dry.mossFraction*340.+dry.grassFraction*640.;
+        const double density=std::lerp(bulk,1000.,intake.waterFraction);
+        const double cohesion=material.peakCohesionPa*(1.-roots)+dry.mossFraction*4000.+dry.grassFraction*6500.;
+        const double work=std::lerp(30.+cohesion*.009+dry.gravelFraction*65.+roots*18.,6.,intake.waterFraction);
         const double wanted=volume/dt;
         const double rate=motor.Step(wanted,density,work,obstruction);
         // Clear the trailing row first. Share each row's intake across
         // its width so adjacent mud and snow still leave in the same jet.
         double rearVolume=0.;
-        for(size_t i=0;i<count;++i)if(cells[i].along<-.015)rearVolume+=cells[i].available*area;
+        for(size_t i=0;i<count;++i)if(cells[i].along<-.015)rearVolume+=(cells[i].available+cells[i].water)*area;
         const double allowance=rate*dt;
         const double rearFraction=rearVolume>0.?std::min(1.,allowance/rearVolume):0.;
         const double frontFraction=volume>rearVolume?std::clamp((allowance-rearVolume)/(volume-rearVolume),0.,1.):0.;
@@ -235,8 +271,15 @@ struct Berco48 {
         double taken=0.;
         for(size_t i=0;i<count;++i){
             auto& s=cells[i];
-            if(s.available<=0.)continue;
+            if(s.available<=0.&&s.water<=0.)continue;
             const double fraction=s.along<-.015?rearFraction:frontFraction;
+            if(s.water>0.){
+                const double water=field.TakeWater(s.key,s.water*fraction)*area;
+                mixture=Matter::MixSoilHistory(mixture,held,liquid,water);
+                if(water>0.&&!source){source=r;returnCell=s.key;}
+                held+=water;taken+=water;
+            }
+            if(s.available<=0.)continue;
             const auto cut=field.Extract(s.key,s.available*fraction);
             // Do not leave a column behind the rear edge of the sweep.
             // Retain 35 mm of overlap for pitching and sub-cell turns.
@@ -253,12 +296,13 @@ struct Berco48 {
             }
             const double v=cut.thicknessM*area;
             if(v<=0.)continue;
+            Stones(cut.history,v);
             mixture=Matter::MixSoilHistory(mixture,held,cut.history,v);
             if(!source){source=r;returnCell=s.key;}
             held+=v;taken+=v;
         }
         const double section=obstruction/reach;
-        const double pressure=1700.+material.peakCohesionPa+1.9*density;
+        const double pressure=1700.+cohesion+1.9*bulk;
         forces.drag=std::min(9500.,section*pressure*(.75+.55*std::max(0.,m.forwardMps)));
         forces.yaw=volume>0.?forces.drag*across/volume:0.;
         // Pivot chain matches the GLB. Pitch and roll are expressed in the

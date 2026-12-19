@@ -18,6 +18,8 @@ Au départ de Montréal, assis sur le FourTrax, relâcher **B** après un appui 
 | Stick gauche avec la Berco | Orienter la chute de 105° à gauche à 105° à droite et régler l’élévation entre 12° et 75°. Départ à 45° vers la droite et 45° vers le haut |
 | B maintenu | Sortir du véhicule |
 | B bref à pied | Prendre ou ranger la pelle |
+| Gâchette droite avec la pelle | Viser le tas ou l’eau et presser pour charger jusqu’à 12 L. Relâcher puis presser à nouveau pour lancer. Viser presque à la verticale vers le bas pour déposer |
+| Sélecteur de l’outil droit à pied, pelle rangée | Après le projecteur de boue viennent la neige, l’eau et la mousse verte. Chaque tir apporte quatre paquets de 8 L |
 
 La boîte automatique conserve la clutch centrifuge et ses temps de reprise. Elle part en première et utilise la gamme courte lorsque la tête force à basse vitesse. Relâcher la gâchette pendant le passage au neutre annule la demande. Le stick gauche retrouve aussi la commande de caméra au dételage. Le retour à l’origine remet les deux outils à leur place. Les déformations restent dans la session.
 
@@ -27,7 +29,9 @@ La boîte automatique conserve la clutch centrifuge et ses temps de reprise. Ell
 
 Chaque prélèvement conserve les fractions de matière pondérées par volume. Le premier paquet part immédiatement. En continu, cinq pas alimentent un paquet à 24 Hz. Le dernier paquet part dès la fin de la prise. Une interruption rend le reliquat à sa région source. Les paquets en vol suivent la balistique du sol technique et déposent leur volume, y compris aux frontières de régions. Hors sol récepteur, le volume revient à la dernière cellule valide.
 
-Le rendu répartit 64 grains par paquet entre la neige et les autres matières, dont les teintes sont pondérées. Les nuages de 24 grains à la tarière, à la turbine, au bec et au contact du sol utilisent les mêmes fractions. Ils ne créent aucun volume supplémentaire. Le sol conserve la composition même lorsque son matériau de surface est affiché selon la composante dominante.
+La tarière arrache la tourbe et la mousse. La densité et le travail de coupe diffèrent entre les deux. L’eau charge le rotor sans opposer de butée solide à la lame. À la retombée, la fraction liquide s’étale de cellule en cellule sur le lit solide. Seul le voisinage perturbé travaille à 24 Hz. Les échanges s’arrêtent sous 4 mm de différence de niveau. Ce modèle local de surface libre ne simule ni les vagues ni les écoulements entre régions.
+
+Le rendu répartit 64 grains par paquet entre la neige, les gouttes et les autres matières de teinte pondérée. À l’impact, une couronne de particules repart dans toutes les directions selon la vitesse et le volume du paquet. Les nuages de 24 grains à la tarière, à la turbine et au bec gardent le même mélange. Les rides partent de l’impact et des contacts des pneus dans l’eau, même sans outil. Ces effets ne créent aucun volume.
 
 ## GX390
 
@@ -35,7 +39,9 @@ Le régulateur vise 1 400 tr/min à vide et 2 200 tr/min au travail. Le papillon
 
 La turbine tourne à 40 % du régime moteur en régime établi. Le rapport de tarière de 1 pour 5 est une hypothèse de simulation. Les inerties, le débit, la masse et le réglage acoustique sont des estimations de jeu. Le [manuel Honda de 1990](https://www.pressurewashersdirect.com/manuals/hondagx240_gx270_gx340_gx390manual_secured.pdf) sert de référence au moteur. Le montage précis du GX390 sur cette 48 po reste un choix OASIS.
 
-Le synthétiseur ajoute le monocylindre, la pulsation des quatre pales, les courroies et le souffle au flux audio du VTT. L’extrait mono de 16 secondes isole le moteur auxiliaire. On entend successivement le ralenti, une prise légère, la neige en pleine largeur, un allègement, une charge dense puis le retour au ralenti. Le niveau et le timbre dépendent de l’ouverture du papillon et du couple même à régime constant.
+Le gain de combustion du GX390 augmente de 3 dB sur toute la plage avant limitation. Le gain du souffle reste indépendant. La rotation du bec, le déflecteur et le relevage ont des sons électriques distincts pilotés par leur vitesse réelle. La fréquence change selon le sens et le son s’éteint en butée. Les impacts de roche dépendent du volume de gravelle ou de terre sèche avalé. Le FourTrax donne un toc et une brève impulsion dans les manettes lors d’un changement de rapport. La Berco produit un grondement et une vibration de faible priorité.
+
+Dans l’extrait mono de 20 s, écouter la rotation dans les deux sens de 1 à 3 s, le déflecteur de 3 à 5 s, puis la descente. La neige entre à 6 s, la gravelle à 10 s. La charge baisse à 15 s avant le retour au ralenti à 17 s. Le FourTrax est coupé dans cet extrait.
 
 ## Réglages
 

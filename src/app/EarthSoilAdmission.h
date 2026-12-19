@@ -287,7 +287,7 @@ public:
             if(dt<=0.)return;
             const bool wasSettling=passiveStep_;
             passiveStep_=patch.IslandTrace()&&patch.WheelSettlement()&&
-                (mobility.ActiveCells()||patch.PendingMobility()||!mobility.Parcels().empty());
+                (mobility.ActiveCells()||patch.WaterMoving()||patch.PendingMobility()||!mobility.Parcels().empty());
             if(passiveStep_){
                 settleElapsed_+=dt;
                 const bool due=cadence_.Due(std::llround((patch.TimeS()+dt)*1.e9),!wasSettling);
@@ -316,11 +316,17 @@ public:
             stats.publishedLeaves+=changes.size()-before;
         }
         uint8_t Cover(CellKey c)const{
-            if(patch.HandlingYard()&&patch.WaterDepth(c)>0.&&patch.IsAsphalt(c))return 10;
+            if((patch.HasWaterEdits()||patch.HandlingYard())&&patch.WaterDepth(c)>.0005)return 10;
             return uint8_t(patch.SurfaceKind(c));
         }
         double VisibleRelief(CellKey v)const{
             const double h=soil.GridHeight(v);
+            if(patch.HasWaterEdits()){
+                double depth=0.;
+                for(int y=-1;y<=0;++y)for(int x=-1;x<=0;++x)
+                    depth+=patch.WaterDepth({v.x+x,v.y+y});
+                return h+.25*depth;
+            }
             // The opaque slurry masks the submerged rut. Keep the displaced
             // banks and the true bed under the wheels. Test the four touching
             // columns so adjacent meshes agree even at a material boundary.
@@ -363,7 +369,7 @@ public:
             drive.tirePrint.Finish();
         }
         const auto& Leaves()const{return leaves_;}
-        bool Virgin()const{return patch.Edits().empty()&&mobility.MobileVolume()==0.;}
+        bool Virgin()const{return !patch.HasWaterEdits()&&patch.Edits().empty()&&mobility.MobileVolume()==0.;}
     };
 private:
     std::map<Key,std::shared_ptr<Region>> regions_;
@@ -374,7 +380,7 @@ private:
     std::optional<WorldPoint> lastProbe_;
     bool Idle(const std::shared_ptr<Region>& r)const{
         return r.get()!=active_&&r.use_count()==1&&r->mobility.Parcels().empty()&&
-               !r->mobility.ActiveCells()&&!r->patch.PendingMobility();
+               !r->mobility.ActiveCells()&&!r->patch.PendingMobility()&&!r->patch.WaterMoving();
     }
     void Prune(){
         for(auto i=working_.begin();i!=working_.end();){
@@ -430,6 +436,7 @@ public:
         Matter::SoilHistory history;
         double age,life,radius;
         uint32_t seed;
+        unsigned effect{1}; // 1 wisps, 2 impact crown, 3 free-surface ring
     };
 private:
     std::vector<Cloud> clouds_;
@@ -460,8 +467,11 @@ private:
         const auto at=src.Position(p.p,p.height);
         const auto v=src.east*p.velocity.x+src.north*p.velocity.y+src.up*p.vertical;
         if(d.type==Type::Impact){
-            const double snow=p.history.snowFraction;
-            Mist(at,src.up*(.62+.85*snow)+v*.045,p.history,.25+.23*snow,p.Radius()*2.4);
+            const double force=std::clamp(v.Length()/11.,.45,1.5);
+            const double radius=std::clamp(p.Radius()*10.*std::sqrt(force),.34,1.75);
+            clouds_.push_back({at,src.up,p.history,0.,.48+.20*force,radius,++cloudSeed_,2});
+            if(p.history.waterFraction>.01||src.patch.WaterDepth(src.patch.Key(p.p))>.01)
+                Ring(src,p.p,radius);
             return;
         }
         Matter::Tangent2 q;
@@ -489,6 +499,13 @@ private:
         src.patch.Deposit(src.patch.Key(d.fallback),{p.volumeM3/(Cell*Cell),p.history});
     }
 public:
+    void Ring(const Region& region,Matter::Tangent2 point,double radius){
+        const auto k=region.patch.Key(point);
+        const double level=region.Ground(point)+region.patch.SurfaceDelta(k)+region.patch.WaterDepth(k);
+        const auto at=region.Position(point,level+.013);
+        Matter::SoilHistory h{};h.waterFraction=1.;
+        clouds_.push_back({at,region.up,h,0.,.84,radius,++cloudSeed_,3});
+    }
     void Mist(WorldPoint at,WorldPoint v,const Matter::SoilHistory& h,double duration,double radius){
         clouds_.push_back({at,v,h,0.,duration,radius,++cloudSeed_});
     }
@@ -496,21 +513,22 @@ public:
         Matter::Tangent2 q;
         auto* r=Receiver(at,q);
         return r&&r->mobility.Supply(q,surface_.body.Altitude(at),{Dot(v,r->east),Dot(v,r->north)},
-            Dot(v,r->up),volume,h,.21,true);
+            Dot(v,r->up),volume,h,.21+.18*h.waterFraction,true);
     }
     template<class F> void VisitSpray(F&& emit)const{
         for(const auto& k:working_){
             const auto& r=*regions_.at(k);
             for(const auto& p:r.mobility.Parcels())if(p.fromBlower){
                 const auto v=r.east*p.velocity.x+r.north*p.velocity.y+r.up*p.vertical;
-                emit(r.Position(p.p,p.height),v,p.history,p.flightAge,p.Radius(),uint32_t(p.id),false);
+                emit(r.Position(p.p,p.height),v,p.history,p.flightAge,p.Radius(),uint32_t(p.id),0u);
             }
         }
         for(const auto& c:clouds_){
             const auto up=surface_.body.Up(c.position);
             const double a=c.age;
+            if(c.effect>=2){emit(c.position,c.velocity,c.history,a/c.life,c.radius,c.seed,c.effect);continue;}
             const auto v=c.velocity-up*(a*(4.-2.8*c.history.snowFraction));
-            emit(c.position+(v+c.velocity)*(.5*a),v,c.history,a/c.life,c.radius,c.seed,true);
+            emit(c.position+(v+c.velocity)*(.5*a),v,c.history,a/c.life,c.radius,c.seed,c.effect);
         }
     }
     void Tick(double dt){
@@ -519,6 +537,17 @@ public:
             const auto& region=regions_.at(key);
             if(Idle(region))continue;
             region->Tick(dt);
+            auto& drive=region->drive;
+            drive.wakeClock=std::max(0.,drive.wakeClock-dt);
+            if(drive.wakeClock<=0.){
+                for(auto& wet:drive.wetContacts){
+                    if(wet.depth>.008){
+                        Ring(*region,wet.point,.38+std::min(.85,wet.speed*.14));
+                        drive.wakeClock=std::clamp(.35-.06*wet.speed,.105,.35);
+                    }
+                    wet={};
+                }
+            }
             stats_.passiveCells+=region->mobility.LastWork();
             stats_.snowTransfers+=region->mobility.LastSnowTransfers();
         }
@@ -566,16 +595,19 @@ public:
         return out;
     }
     bool Project(WorldPoint point,WorldPoint direction,bool snow){
+        Matter::SoilHistory h{};
+        if(snow)h.snowFraction=1.;else h.forgivingMudFraction=1.;
+        return Project(point,direction,h);
+    }
+    bool Project(WorldPoint point,WorldPoint direction,Matter::SoilHistory history){
         auto region=Acquire(point);
         if(!region)return false;
         const auto p=region->Local(point);
-        Matter::SoilHistory history{};
-        if(snow)history.snowFraction=1.;else history.forgivingMudFraction=1.;
         bool supplied=false;
         for(int i=0;i<4;++i)
             supplied|=region->mobility.Supply(p,surface_.body.Altitude(point),
                 {10.*Dot(direction,region->east)+(i&1?.8:-.8),10.*Dot(direction,region->north)},
-                10.*Dot(direction,region->up)+(i&2?.55:-.55),.008,history,.25);
+                10.*Dot(direction,region->up)+(i&2?.55:-.55),.008,history,.25+.18*history.waterFraction,true);
         return supplied;
     }
     std::optional<WorldPoint> Floor(WorldPoint world)const{

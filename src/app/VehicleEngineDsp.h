@@ -15,6 +15,9 @@ struct EngineTelemetry {
     float gain{1.f}; // Model-specific gain before existing soft limiter.
     bool misfire{}; // Physical missed combustion cycle (edge-triggered).
     float fanRpm{},toolLoad{};
+    int gear{-1};
+    float swivel{},deflector{},hoist{};
+    unsigned stoneSerial{};
 };
 
 struct CylinderSound {
@@ -115,6 +118,12 @@ private:
     float previous_{}, dc_{};
     float afterfireWindow_{}, afterfire_{}, valveRattle_{};
     float previousThrottle_{};
+    struct Servo {float phase{},level{},hz{};};
+    std::array<Servo,3> servos_{};
+    int lastGear_{-1};
+    float gearHit_{},gearPhase_{},stoneHit_{},stonePhase_{};
+    unsigned lastStone_{};
+    bool toolRunning_{};
     float gxGain_{1.f},gxBody_{};
     float fanRpm_{},fanPhase_{},bladeLoad_{},airSlow_{},airFast_{},knock_{};
     std::uint32_t airSeed_{0x290210u};

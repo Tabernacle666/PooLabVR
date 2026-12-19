@@ -34,7 +34,7 @@ struct XRCaptureView {
     XrFovf fov;
 };
 enum class XRFrameFailure : uint8_t { None, Prepare, Tracking, SceneResidency, GraphResidency, Render };
-enum class SoilProjectorMode : uint8_t { None, Mud, Snow };
+enum class SoilProjectorMode : uint8_t { None, Mud, Snow, Water, Moss };
 struct XRFrame {
     std::array<XRShotHand,HandCount> shotHands{};
     std::array<std::optional<Pose>,HandCount> glovePoses{};
@@ -44,6 +44,7 @@ struct XRFrame {
     std::optional<Pose> toolExit;
     std::optional<Pose> shovelPose;
     bool shovelLoaded{};
+    XMFLOAT3 shovelColor{};
     bool headLockedDiagnostic{};
     Pose stableHead{}; // physical head, in the same immersion-mapped space as gameplay
     std::optional<XMFLOAT4X4> observationTracking;

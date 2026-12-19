@@ -81,31 +81,30 @@ class SurfaceSupply {
         const bool clearPrevious=!blowerBlocks_.empty();
         blowerBlocks_.clear();
         technical_->VisitSpray([&](WorldPoint at,WorldPoint v,const Matter::SoilHistory& h,
-                                   double age,double r,uint32_t seed,bool mist){
-            // Each block shares one trajectory. Sample the two populations
-            // by volume; never switch the whole packet at 50 percent snow.
+                                   double age,double r,uint32_t seed,unsigned effect){
             const auto pos=SplitPosition(at);
-            const double snow=std::clamp(h.snowFraction,0.,1.);
+            const bool ring=effect==3,splash=effect==2,mist=effect==1;
             const auto total=mist?24u:64u;
-            const auto white=uint32_t(std::lround(snow*total));
-            const double soil=std::max(1.e-12,1.-snow);
-            const auto channel=[&](double mud,double fun,double sand,double gravel,double dry,double green){
-                const double plant=h.grassFraction+h.mossFraction;
-                const double sum=h.sandFraction+h.gravelFraction+h.dryEarthFraction+plant;
-                const double wet=std::max(0.,soil-sum);
-                const double hue=std::lerp(mud,fun,std::clamp(h.forgivingMudFraction/std::max(1.e-12,wet),0.,1.));
-                return (hue*wet+sand*h.sandFraction+gravel*h.gravelFraction+dry*h.dryEarthFraction+green*plant)/soil;
-            };
+            const auto water=uint32_t(std::lround(std::clamp(h.waterFraction,0.,1.)*total));
+            const auto snow=std::min(total-water,uint32_t(std::lround(std::clamp(h.snowFraction,0.,1.)*total)));
+            const auto dry=total-water-snow;
             const auto byte=[](double a){return uint32_t(std::clamp(a,0.,1.)*255.+.5);};
-            for(unsigned i=0;i<2;++i){
-                const uint32_t count=i?white:total-white;
+            for(unsigned i=0;i<3;++i){
+                const uint32_t count=i==0?dry:i==1?snow:water;
                 if(!count)continue;
-                const double red=i?.87:channel(.145,.205,.55,.32,.27,.15);
-                const double green=i?.91:channel(.085,.137,.40,.31,.17,.27);
-                const double blue=i?.94:channel(.045,.078,.23,.30,.085,.076);
-                const uint32_t kind=i?2u:h.sandFraction+h.gravelFraction+h.dryEarthFraction>=soil*.5?1u:0u;
-                const auto code=kind|4u|8u|(mist?16u:0u)|(byte(red)<<8)|(byte(green)<<16)|(byte(blue)<<24);
-                const float grain=float(mist?r*.39:std::min(.026,r*.24));
+                auto part=h;
+                if(i==0){
+                    part.waterFraction+=part.snowFraction;
+                    part.snowFraction=0.;part=part.Solids();
+                }else{
+                    part={};if(i==1)part.snowFraction=1.;else part.waterFraction=1.;
+                }
+                const auto rgb=Matter::MatterColor(part);
+                const uint32_t kind=i==2?3u:i==1?2u:
+                    part.sandFraction+part.gravelFraction+part.dryEarthFraction>=.5?1u:0u;
+                const auto code=kind|4u|8u|(effect<<4)|(byte(rgb[0])<<8)|(byte(rgb[1])<<16)|(byte(rgb[2])<<24);
+                const float grain=float(ring?.018:splash?(i==2?.018:.048)*r:
+                    mist?(i==2?.010:r*.39):std::min(i==2?.014:.026,r*.24));
                 blowerBlocks_.push_back({{pos.high.x,pos.high.y,pos.high.z,float(r)},
                     {float(v.x),float(v.y),float(v.z),float(age)},
                     {pos.low.x,pos.low.y,pos.low.z,0.f},
@@ -472,7 +471,7 @@ class SurfaceSupply {
                 }
                 using Sample=EarthSoilCut::Sample;
                 EarthSoilCut(leaf).SmoothDetail(tiles,[&](const Sample& a,const Sample& b,const Sample& c,unsigned cell){
-                    constexpr float classes[]{21,18,18,19,21,20,19,21,22,23,17};
+                    constexpr float classes[]{21,18,2,19,21,20,19,21,22,23,17};
                     const auto cover=unsigned(leaf->cover[cell]);
                     const bool mud=Matter::IslandMud(leaf->substrate)&&(cover==0||cover==4||cover==3);
                     const float biome=mud?26.f:classes[std::min(cover,10u)];

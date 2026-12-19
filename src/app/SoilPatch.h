@@ -190,6 +190,16 @@ class SoilPatch {
     std::set<SoilCellKey> surfaceChanges_;
     uint64_t surfaceRevision_{};
     bool handlingYard_{};
+    // Sparse water edits, in metres relative to the original free surface.
+    std::map<SoilCellKey,double> water_;
+    std::set<SoilCellKey> waterWake_;
+    double waterClock_{};
+    void ChangeWater(SoilCellKey k,double depth){
+        if(depth==0.)return;
+        auto& d=water_[k];d+=depth;
+        if(std::abs(d)<1.e-12)water_.erase(k);
+        waterWake_.insert(k);surfaceChanges_.insert(k);++surfaceRevision_;
+    }
     bool dryPlanetField_{},settledSnow_{},islandMud_{},wheelSettlement_{};
     // A physical wake event is distinct from a rendered surface revision.
     std::set<SoilCellKey> mobilityChanges_;
@@ -315,7 +325,7 @@ class SoilPatch {
         const auto& h=ActiveHistory(c);
         if(h.snowFraction>=.5)return 8u;
         if(handlingYard_&&h.grassFraction>=.5)return 1u;
-        if(handlingYard_&&h.mossFraction>=.5)return 2u;
+        if(h.mossFraction>=.5)return 2u;
         if(RootSupports(c)&&c.cover!=SoilCover::Bare)return unsigned(c.cover);
         if(h.sandFraction>=.5)return 5u;
         if(h.gravelFraction>=.5)return 6u;
@@ -324,6 +334,7 @@ class SoilPatch {
     }
     void NotifyChange(SoilCellKey key,const SoilColumn& before,const SoilColumn& after){
         const bool relief=before.thicknessM-before.coverCompressionM!=after.thicknessM-after.coverCompressionM;
+        if(relief&&(water_.contains(key)||(handlingYard_&&NaturalWater(key)>0.)))waterWake_.insert(key);
         if(relief||SurfaceKindOf(key,before)!=SurfaceKindOf(key,after)){
             surfaceChanges_.insert(key);
             ++surfaceRevision_;
@@ -406,7 +417,7 @@ public:
         fieldHeight_=int64_t(std::ceil(height_*cellM_/FieldTileM));
     }
     bool HandlingYard()const{return handlingYard_;}
-    // Shallow drive-through wash bay. Water is a fixed free surface.
+    // Shallow drive-through wash bay. Resting water starts 25 mm below the rim.
     // The solid ramp, tire drag and fill by deposited matter use the same bed.
     static double Basin(double x,double z){
         return -.32*std::clamp((5.-std::max(std::abs(x-64.),std::abs(z-64.)))/2.,0.,1.);
@@ -474,11 +485,50 @@ public:
         const double cover=std::clamp(depthM/treadDepthM,0.,1.);
         return IceBaseFriction+.48*cover*cover;
     }
-    double WaterDepth(SoilCellKey k)const{
+    double NaturalWater(SoilCellKey k)const{
         if(handlingYard_&&k.x>=590&&k.x<690&&k.y>=590&&k.y<690)
-            return std::max(0.,-.025-SurfaceDelta(k));
+            return std::max(0.,-.025-InitialElevation(k));
         if(HasField())return FieldWet(FieldAt(k))?std::max(0.,-SurfaceDelta(k)):0.;
         const auto* s=Section(k);return s&&s->bed==Bed::Pool?std::max(0.,-SurfaceDelta(k)):0.;
+    }
+    double WaterDepth(SoilCellKey k)const{
+        const double depth=NaturalWater(k);
+        if(water_.empty())return depth;
+        const auto it=water_.find(k);
+        return it==water_.end()?depth:std::max(0.,depth+it->second);
+    }
+    bool HasWaterEdits()const{return !water_.empty();}
+    bool WaterMoving()const{return !waterWake_.empty();}
+    double WaterDeltaM3()const{
+        double v=0.;for(const auto& [k,d]:water_)v+=d;
+        return v*cellM_*cellM_;
+    }
+    double TakeWater(SoilCellKey k,double depth){
+        if(depth<=0.||!InMatterDomain(k))return 0.;
+        const double take=std::min(depth,WaterDepth(k));
+        ChangeWater(k,-take);return take;
+    }
+    // Only exchange liquid between unequal neighbouring levels. Move the
+    // frontier at MT2 cadence and retire it when the residual is a thin film.
+    void SettleWater(double dt){
+        if(waterWake_.empty()||dt<=0.)return;
+        waterClock_+=dt;
+        if(waterClock_<1./24.)return;
+        waterClock_=std::fmod(waterClock_,1./24.);
+        auto active=std::exchange(waterWake_,{});
+        for(const auto k:active){
+            for(const auto n:{SoilCellKey{k.x+1,k.y},SoilCellKey{k.x-1,k.y},
+                              SoilCellKey{k.x,k.y+1},SoilCellKey{k.x,k.y-1}}){
+                if((n<k&&active.contains(n))||!InMatterDomain(n))continue;
+                const double a=WaterDepth(k),b=WaterDepth(n);
+                if(a+b<.0001)continue;
+                const double diff=SurfaceDelta(k)+a-SurfaceDelta(n)-b;
+                if(std::abs(diff)<.004)continue;
+                const double transfer=std::clamp(.32*diff,-b,a);
+                if(std::abs(transfer)<.00005)continue;
+                ChangeWater(k,-transfer);ChangeWater(n,transfer);
+            }
+        }
     }
     bool IsPool(SoilCellKey k)const{if(handlingYard_&&WaterDepth(k)>0.)return true;if(HasField())return FieldWet(FieldAt(k));const auto* s=Section(k);return s&&s->bed==Bed::Pool;}
     bool IsAsphalt(SoilCellKey k)const{if(HasField())return FieldAt(k)==FieldMaterial::Asphalt;const auto* s=Section(k);return s&&s->bed==Bed::Asphalt;}
@@ -663,6 +713,13 @@ public:
     }
     void Deposit(SoilCellKey k,SoilColumn parcel) {
         if(parcel.thicknessM<=0.||!InMatterDomain(k))return;
+        if(parcel.history.waterFraction>0.){
+            const double liquid=parcel.thicknessM*std::clamp(parcel.history.waterFraction,0.,1.);
+            ChangeWater(k,liquid);
+            parcel.thicknessM-=liquid;
+            if(parcel.thicknessM<=1.e-12)return;
+            parcel.history=parcel.history.Solids();
+        }
         auto& c=Edit(k);const auto before=c;
         DrainSoilHistory(parcel.history,timeS_);AddTo(c,parcel);NotifyChange(k,before,c);
     }

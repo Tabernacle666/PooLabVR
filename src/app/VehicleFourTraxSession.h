@@ -441,7 +441,8 @@ public:
     EngineTelemetry BlowerSound()const{
         const auto& g=blower_.motor;
         return {float(g.Rpm()),float(g.throttle),float(g.torque/25.8),.83f,g.skipped,
-                float(g.fan*.4*BercoMotor::rpmScale),float(g.load/20.8)};
+                float(g.fan*.4*BercoMotor::rpmScale),float(g.load/20.8),-1,
+                blower_.swivelDrive,blower_.deflectorDrive,blower_.liftDrive,blower_.stoneSerial};
     }
     void LeaveSeat(){
         blower_.Drain();
@@ -603,7 +604,7 @@ public:
     static constexpr EngineModel SoundModel=EngineModel::FourTrax300;
     EngineTelemetry EngineSound()const{
         return {float(vehicle_.Rpm()),float(command_.throttle),float(vehicle_.combustionLoad),
-                vehicle_.Tuning().Volume(float(vehicle_.Rpm())),vehicle_.misfiring};
+                vehicle_.Tuning().Volume(float(vehicle_.Rpm())),vehicle_.misfiring,0.f,0.f,int(vehicle_.gear)};
     }
 };
 }

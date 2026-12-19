@@ -709,12 +709,12 @@ bool OrbitTool::ReadInput(const FrameInput& input){
     if(!organicInside_&&input.focused&&input.Pressed(actions.equipRightTool,Right)&&
        !(click&&display_.locked!=OrbitControl::None)){
         HapticEvent(HapticAction::ToolCycle);
-        if(soilProjectorEnabled_&&rightTool_==RightHandTool::Scoria&&!soilProjectorSnow_){
-            soilProjectorSnow_=true; // Same geometry, second material.
+        if(soilProjectorEnabled_&&rightTool_==RightHandTool::Scoria&&projectorIndex_<3u){
+            ++projectorIndex_; // Mud, snow, water, green moss.
         }else{
             rightTool_=rightTool_==RightHandTool::Basalt?RightHandTool::Scoria:
                 rightTool_==RightHandTool::Scoria?RightHandTool::Empty:RightHandTool::Basalt;
-            soilProjectorSnow_=false;
+            projectorIndex_=0;
         }
         Drop();display_.hover=OrbitControl::None;display_.pointer.reset();
     }

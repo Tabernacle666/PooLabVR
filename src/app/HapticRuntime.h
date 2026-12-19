@@ -25,7 +25,7 @@ class HapticRuntime {
     bool enabled_{};
     static int Priority(HapticAction a){
         switch(a){
-        case HapticAction::SurfaceSlide:case HapticAction::ShuttleJet:case HapticAction::ShuttleFan:case HapticAction::LaserCutting:case HapticAction::EngineSteady:case HapticAction::Walk:case HapticAction::Turn:return 1;
+        case HapticAction::SurfaceSlide:case HapticAction::ShuttleJet:case HapticAction::ShuttleFan:case HapticAction::LaserCutting:case HapticAction::BercoRumble:case HapticAction::EngineSteady:case HapticAction::Walk:case HapticAction::Turn:return 1;
         case HapticAction::ThrustDelta:case HapticAction::ShipAccel:case HapticAction::ShipTurn:case HapticAction::VehicleAccel:case HapticAction::VehicleBrake:return 2;
         case HapticAction::CutComplete:case HapticAction::GlassBreak:case HapticAction::ShuttleIgnition:case HapticAction::Landing:return 5;
         default:return 3;

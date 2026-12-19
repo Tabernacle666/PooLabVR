@@ -299,6 +299,7 @@ public:
         lastWork_=lastSnowWork_=lastSnowTransfers_=0;
         if(dt<=0.)return;
         patch_.AdvanceTime(dt);
+        patch_.SettleWater(dt);
         // Keep only the union of changed keys and wheel spans until the
         // next wet-surface sample. No stencil expansion on skipped frames.
         if(settleDt<=0.&&parcels_.empty())return;
@@ -329,7 +330,8 @@ public:
                     const double h=std::min(remaining,maxStep);
                     const auto position=[&](double t){return Tangent2{p.p.x+p.velocity.x*t,p.p.y+p.velocity.y*t};};
                     const auto height=[&](double t){return p.height+p.vertical*t-.5*gravity_*t*t;};
-                    const auto clearance=[&](double t){return height(t)-radius-surface_.Height(position(t));};
+                    const auto clearance=[&](double t){const auto q=position(t);
+                        return height(t)-radius-surface_.Height(q)-patch_.WaterDepth(patch_.Key(q));};
                     if(!InDomain(p.p))return true;
                     if(clearance(0.)<=0.){DepositParcel(p);return true;}
                     if(!InDomain(position(h))){

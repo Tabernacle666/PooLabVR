@@ -146,8 +146,10 @@ void Graphics::Impl::ConfigurePhosphorOrbit(){
     for(float x:{-.148f,.148f})box(x,.008f,1.195f,.008f,.06f,.286f,steel);
     box(0,-.016f,1.367f,.305f,.012f,.026f,{.54f,.57f,.60f,.22f});
     spade.indexCount=uint32_t(indices.size())-spade.firstIndex;
+    const auto scoopStart=vertices.size();
     box(0,.024f,1.211f,.28f,.077f,.28f,{.19f,.115f,.053f,.96f});
     box(0,.083f,1.19f,.21f,.042f,.18f,{.24f,.148f,.074f,.95f});
+    for(size_t i=scoopStart;i<vertices.size();++i)vertices[i].surface=6u;
     phosphorOrbit.loadedShovel={spade.firstIndex,uint32_t(indices.size())-spade.firstIndex};
 
     if(vertices.empty()||indices.empty())return;
@@ -285,7 +287,10 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
     if(xr.shovelPose){
         result.shovel=true;result.loaded=xr.shovelLoaded;
         const auto p=xr.shovelPose->p;
-        result.right=write(modelScale*Matrix(*xr.shovelPose),constants,WorldPoint{p.x,p.y,p.z}+xr.input.headResidual);
+        constants.gpuTiming={0.f,-1.f-xr.shovelColor.x,xr.shovelColor.y,xr.shovelColor.z};
+        const auto low=xr.gloveLow[1];
+        result.right=write(modelScale*Matrix(*xr.shovelPose),constants,WorldPoint{p.x,p.y,p.z}+WorldPoint{low.x,low.y,low.z});
+        constants.gpuTiming={};
     }else if(right){
         result.rightTool=xr.toolExit?xr.rightTool:RightHandTool::Empty;
         const auto& modelPose=xr.toolExit?*xr.toolExit:*right;

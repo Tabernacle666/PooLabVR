@@ -64,6 +64,8 @@ int main(int argc,char** argv){
     assert(!shovel.Equipped());
     shovel.Input(true,true,true,2000000000);shovel.Input(true,false,false,2100000000);
     assert(shovel.Equipped());
+    assert(!shovel.Pull(1.)&&!shovel.Pull(.02)&&shovel.Pull(.33)&&!shovel.Pull(.9));
+    assert(!shovel.Pull(.01)&&shovel.Pull(.67));
     const auto above=[&](double x,double z){
         auto p=earth.Floor(surface.body.center+Yard::Point(x,z));assert(p);return *p+Yard::Up()*1.15;
     };
