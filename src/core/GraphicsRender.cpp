@@ -175,11 +175,15 @@ float Halton(uint32_t index,uint32_t base){
             // Barren-biome artistic daylight: retain night/twilight and azimuth,
             // soften high noon into oblique, readable light without changing relief.
             if(xr.input.earthBarrenKind&&local.y>BetaSunDistance*.42f){
+                const auto physicalSun=local;
                 const float horizontal=std::sqrt(local.x*local.x+local.z*local.z);
                 const float target=BetaSunDistance*std::sqrt(1.f-.42f*.42f);
                 if(horizontal>1.f){local.x*=target/horizontal;local.z*=target/horizontal;}
                 else {local.x=target;local.z=0.f;}
                 local.y=BetaSunDistance*.42f;
+                // In orbit a change of the sub-camera biome cannot move the sun.
+                const float air=std::exp(-std::max(0.f,radial.w)/2400.f);
+                local=Add(physicalSun,Scale(Sub(local,physicalSun),air));
             }
             const auto d=east*local.x+skyUp*local.y+north*local.z;
             sun=Add(skyCenter,{float(d.x),float(d.y),float(d.z)});

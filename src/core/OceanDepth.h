@@ -6,7 +6,7 @@
 namespace OASIS {
 inline constexpr
 #endif
-float EarthFilmDepth(){return .04f;}
+float EarthFilmDepth(){return .14f;}
 #ifdef __cplusplus
 inline
 #endif

@@ -1096,7 +1096,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     // Only dry, detailed triangles can carry a FourTrax contact. Restore
     // their authored coast and biome before evaluating the normal ground path.
     const float2 printUV=i.uv1;
-    const bool printed=earthSoil&&printUV.y>17.5f&&printUV.x< -256.5f&&printUV.x> -384.5f;
+    const bool printed=earthSoil&&printUV.y>.5f&&printUV.x< -256.5f&&printUV.x> -384.5f;
     if(printed)i.uv1=float2(-100.f,round(printUV.y));
     const bool barren=earthSoil&&EarthBarren(i.uv1.y);
     const bool receptionSoil=s.extra.w==18u;
@@ -1269,7 +1269,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         const float3 axis=abs(radialAir.xyz);
         const float2 p=axis.y>=axis.x&&axis.y>=axis.z?phase.xz:axis.x>=axis.z?phase.yz:phase.xy;
         const float footprint=max(worldDerivatives.x,worldDerivatives.y);
-        const bool snow=round(i.uv1.y)==16.f||round(i.uv1.y)==22.f;
+        const bool snow=(EarthPaint(i.uv1.y)>>24)==Earth_Neige;
         const float med=EarthPeriodicPigment(p*4.f,1023);
         const float fine=EarthPeriodicPigment(p*32.f,8191);
         const float mediumWeight=1.f-smoothstep(.035f,.20f,footprint);
@@ -1384,7 +1384,10 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         const float3 waterNormal=normalize(up+ripple);
         const float3 transmit=exp(-float3(1.55f,.78f,.52f)*depth/max(.35f,abs(dot(up,v))));
         const float3 deep=float3(.009f,.025f,.038f);
-        const float3 waterBase=deep+base*transmit*.35f;
+        // The submerged collision floor has no visible material. Keep the
+        // same tint and waves over every contact, including edited triangles.
+        const float3 waterBase=earthSoil?EarthWaterTint(i.uv1.y)*(1.f+.18f*transmit):
+            deep+base*transmit*.35f;
         base=lerp(base,waterBase,wet);
         n=normalize(lerp(n,waterNormal,wet));
         roughness=lerp(roughness,lerp(.105f,.22f,saturate(pixelWidth*.4f)),wet);
@@ -1411,7 +1414,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
 #else
     occlusion=surfaceAo;
 #endif
-    if(barren){roughness=soilRoughness;metal=0.f;occlusion=1.f;}
+    if(barren&&hydroSample.x<=.001f){roughness=soilRoughness;metal=0.f;occlusion=1.f;}
     } // Full material path.
     // Last implicit-LOD material sample and all derivatives are above.
     // Helpers have no render-target contribution: no light-list traversal,
@@ -1421,7 +1424,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
     float3 color=base*(.026+.018*saturate(SkyVertical(n)))*occlusion*SkyAmbient()+emission;
     if(barren){
-        const bool snow=round(i.uv1.y)==16.f||round(i.uv1.y)==22.f;
+        const bool snow=(EarthPaint(i.uv1.y)>>24)==Earth_Neige;
         color+=base*(snow?float3(.045f,.065f,.105f):float3(.048f,.038f,.034f))*SkyAmbient();
     }
     // Low-frequency interior ambient fill for plaster and ceiling surfaces.

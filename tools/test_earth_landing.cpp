@@ -75,7 +75,7 @@ int main(int argc,char** argv){
     const auto marsh=site(-34.,-59.);
     soil.Update(marsh);
     auto wet=soil.ContactLeaf(marsh,projection);
-    assert(wet&&wet->substrate==Matter::FieldMaterial::Marsh);
+    assert(wet&&wet->substrate==Matter::FieldMaterial::PlanetMud);
     assert((soil.Floor(marsh).value()-marsh).Length()<.001);
     for(int n=0;n<441;++n){
         const auto h=soil.Active()->Ground({wet->key.x*2.+(n%21)*.1,wet->key.y*2.+(n/21)*.1});

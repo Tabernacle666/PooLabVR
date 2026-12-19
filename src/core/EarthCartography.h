@@ -11,15 +11,9 @@ struct EarthCartography {
     std::vector<uint64_t> offsets;
     using Pixel=std::array<uint8_t,4>;
     static constexpr Pixel Color(uint8_t biome){
-        // Same macro palette as EarthSoilColor and EarthBarrenColor.
-        constexpr Pixel palette[]={
-            {0,0,0,0},{14,61,19,255},{46,87,26,255},{46,87,26,255},
-            {33,84,24,255},{33,84,24,255},{26,59,24,255},{110,110,51,255},
-            {110,110,51,255},{33,94,48,255},{89,89,69,255},{89,89,69,255},
-            {89,87,36,255},{135,82,38,255},{33,94,48,255},{138,163,194,255},
-            {0,0,0,0},{40,21,10,255}
-        };
-        return palette[biome];
+        const auto style=EarthBiomes[biome];
+        if(style.bed==EarthBed::Eau)return {0,0,0,0};
+        return {EarthLinearByte(style.rgb>>16),EarthLinearByte(style.rgb>>8),EarthLinearByte(style.rgb),255};
     }
     explicit EarthCartography(const EarthAtlas& atlas){
         const auto& grid=atlas.world_;

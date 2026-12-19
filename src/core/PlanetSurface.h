@@ -24,7 +24,7 @@ struct PlanetSurface {
     WorldPoint Lower(GpuTileKey k)const{
         return Origin()+WorldPoint{double(k.x)*Page,double(k.y)*Page,double(k.z)*Page};
     }
-    static constexpr double SandAmplitude=13.,IceAmplitude=5.;
+    static constexpr double SandAmplitude=90.,IceAmplitude=5.;
     static double OuterRadius(){
         // Atlas interpolation stays within the extrema of its inputs.
         // Bound both harmonics and the cross wave of the radial displacement.
@@ -36,20 +36,26 @@ struct PlanetSurface {
         const auto relative=p-body.center;
         const auto sample=ActiveEarthAtlas->At(relative);
         double height=ActiveEarthAtlas->TerrainHeight(relative,sample.height);
-        if(sample.Desert()||sample.Ice()){
-            // Macro dunes are actual support geometry; all radial contact
-            // queries use this same recipe. Fine deformation is a separate layer.
+        if(sample.Desert()){
+            // Kilometre-scale asymmetric wind ridges, in the planet frame.
+            // The same displacements feed MG2 error estimates, the native
+            // mesh, the walking surface and the suspension contact triangles.
             const auto n=body.Up(p)*Planet::Radius;
-            // Broad, asymmetric dunes, with changing direction and height.
-            // Keep wavelengths comfortably above the native 50 m lattice;
-            // no regular rows of sub-cell ripples or texture-only relief.
+            const double drift=1.24*std::sin(n.x*.00063-n.y*.00038+n.z*.00055)
+                              +.61*std::sin(n.x*.00029+n.y*.00084-n.z*.00051);
+            const double a=n.x*.00235+n.y*.00133+n.z*.00182+drift;
+            const double b=n.x*.00112-n.y*.00218+n.z*.00076+.4*drift;
+            const double envelope=.83+.17*std::sin(n.x*.00047+n.y*.00032-n.z*.00068);
+            height+=SandAmplitude*sample.duneWeight*(envelope*(std::sin(a)+.18*std::sin(2.*a+.7))
+                                                   +.35*std::sin(b));
+        }else if(sample.Ice()){
+            const auto n=body.Up(p)*Planet::Radius;
             const double warp=1.6*std::sin(n.x*.0021-n.y*.0013+n.z*.0017)
                               +.7*std::sin(n.x*.0011+n.y*.0027-n.z*.0019);
             const double phase=n.x*.0107+n.y*.0083+n.z*.0131+warp;
             const double cross=n.x*.0051-n.y*.0097+n.z*.0043;
-            const double amplitude=sample.Desert()?SandAmplitude:IceAmplitude;;
             const double envelope=.75+.25*std::sin(n.x*.0023+n.y*.0011-n.z*.0031);
-            height+=amplitude*(envelope*(std::sin(phase)+.18*std::sin(2.*phase+.7))
+            height+=IceAmplitude*(envelope*(std::sin(phase)+.18*std::sin(2.*phase+.7))
                                +.35*std::sin(cross));
         }
         return p+body.Up(p)*height;

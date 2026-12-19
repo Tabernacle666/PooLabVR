@@ -72,6 +72,7 @@ public:
         std::array<float,441> height{};
         std::array<uint8_t,400> cover{};
         Matter::FieldMaterial substrate{};
+        uint8_t biome{};
         FourTraxPrint::Image print;
         Matter::Tangent2 Local(WorldPoint p)const{
             const auto q=p-center;const double scale=Planet::Radius/Dot(q,up);
@@ -309,6 +310,8 @@ public:
         void FillLeaf(CellKey k,Leaf& l)const{
             l.substrate=patch.FieldTile(k.x,k.y);
             l.key=k;l.region=key;l.center=surface_.body.center;l.up=up;l.east=east;l.north=north;
+            // One geographic lookup per 2 m recipe instead of per triangle.
+            l.biome=atlas_.At(l.Mid()-l.center).biome;
             for(int y=0;y<=N;++y)for(int x=0;x<=N;++x){
                 const CellKey v{k.x*N+x,k.y*N+y};
                 l.height[y*(N+1)+x]=float(Ground({v.x*Cell,v.y*Cell})+VisibleRelief(v));
@@ -475,6 +478,9 @@ public:
         const Matter::SoilCellKey key{cell.x/20,cell.y/20};
         const auto& edits=active_->Leaves();
         if(auto i=edits.find(key);i!=edits.end())return i->second;
+        // The water interface is already drawn by the native terrain.
+        // Its rigid submerged support never needs a moving 2 m cut.
+        if(active_->patch.FieldAt(cell)==Matter::FieldMaterial::Water)return {};
         if(previous&&previous->region==active_->key&&previous->key==key)return previous;
         auto leaf=std::make_shared<Leaf>();
         active_->FillLeaf(key,*leaf);
@@ -504,7 +510,7 @@ private:
                 const auto at=region.Position(wet.point,level+.013);
                 const auto up=surface_.body.Up(at);
                 wakes_.push_back({at,up,0.,.84,.38+std::min(.85,wet.speed*.14),++seed_,3});
-                const double force=std::clamp(wet.speed/11.,0.,1.5)*std::min(1.,wet.depth/.04);
+                const double force=std::clamp(wet.speed/11.,0.,1.5)*std::min(1.,wet.depth/EarthFilmDepth());
                 if(force>.035)wakes_.push_back({at,up,0.,.24+.20*force,.08+.78*force,++seed_,2});
                 drive.wakeClock=std::clamp(.35-.06*wet.speed,.105,.35);
             }

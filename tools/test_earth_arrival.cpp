@@ -103,7 +103,8 @@ int main(int argc,char** argv){
     const auto pos=region->Local(wet);
     const auto key=region->patch.Key(pos);
     assert(region->patch.Read(key).thicknessM==0.);
-    assert(std::abs(region->patch.WaterDepth(key)-.04)<1.e-6);
+    assert(std::abs(region->patch.WaterDepth(key)-.14)<1.e-6);
+    assert(!soil.ContactLeaf(wet+body.Up(wet)*1.52,1200.));
     drive.setup=FourTraxSoilSetup();
     FourTraxDynamics d;d.soilDrive=&drive;d.x=pos.x;d.z=pos.y;d.speed=2.;d.SetEngine(true);
     unsigned tires=0,rings=0,sprays=0;
@@ -111,12 +112,14 @@ int main(int argc,char** argv){
         d.Step({0.,.55,0.,0.,AtcGear::First},0.,64.,0.,64.);
         assert(std::isfinite(d.speed));
         unsigned loaded=0;
-        for(auto w:drive.wetContacts)if(w.depth>.039)++loaded;
+        for(auto w:drive.wetContacts)if(w.depth>.139)++loaded;
         tires=std::max(tires,loaded);
         soil.Tick(FourTraxDynamics::Tick);
         for(const auto& w:soil.Wakes())if(w.age==0.){rings+=w.effect==3;sprays+=w.effect==2;}
     }
     std::cout<<"17 biomes, coast, mountain, Montreal, woods, pole, ocean, wet tires="<<tires<<" ripples="<<rings<<" splashes="<<sprays<<std::endl;
     assert(tires==4&&rings>=4&&sprays>=4);
+    assert(soil.SnapshotChanges().empty()&&region->Leaves().empty());
+    assert(!soil.ContactLeaf(wet+body.Up(wet)*1.52,1200.));
     soil.Tick(2.);assert(soil.Wakes().empty());
 }

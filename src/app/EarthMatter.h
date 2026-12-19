@@ -32,13 +32,17 @@ public:
         return {2*a+unsigned(k<0),{index(Coord(p,(a+1)%3)*scale),index(Coord(p,(a+2)%3)*scale)}};
     }
     static Material Recipe(EarthSample geo){
-        if(geo.Water())return Material::Water;
-        if(geo.Ice())return Material::PlanetSnow;
-        if(geo.Desert())return Material::PlanetSand;
-        if(geo.biome==9||geo.biome==14)return Material::Marsh;
-        if(geo.biome==6||geo.biome==11)return Material::Moss;
-        if(geo.biome==10||geo.biome==12)return Material::Dry;
-        return Material::Grass;
+        switch(geo.Bed()){
+        case EarthBed::Eau:return Material::Water;
+        case EarthBed::Neige:return Material::PlanetSnow;
+        case EarthBed::Sable:return Material::PlanetSand;
+        case EarthBed::BoueAmusante:return Material::PlanetMud;
+        case EarthBed::BoueFatale:return Material::PlanetMarsh;
+        case EarthBed::Mousse:return Material::Moss;
+        case EarthBed::Herbe:return Material::Grass;
+        case EarthBed::Terre:return Material::Dry;
+        }
+        return Material::Dry;
     }
     // Same 32-bit value noise as EarthPigment in earth_soil.hlsli. Sample
     // only at recipe creation, never per wheel or per frame.
@@ -91,7 +95,9 @@ inline std::unique_ptr<EarthMatter> ActiveEarthMatter;
 // per vertex would alias every triangle spanning more than one repeat.
 inline std::array<float,2> EarthGroundUV(WorldPoint p,WorldPoint anchor,float biome){
     // EarthBarrenColor computes broad non-periodic pigment in world XZ.
-    if(biome==14.f||biome==16.f||biome==20.f||biome==22.f||biome==26.f)
+    if(biome==20.f||biome==22.f||biome==26.f||
+       (biome>=1.f&&biome<=17.f&&(EarthBiomes[unsigned(biome)-1].bed==EarthBed::Sable||
+                                   EarthBiomes[unsigned(biome)-1].bed==EarthBed::Neige)))
         return {float(p.x/2.1),float(p.z/2.1)};
     const auto uv=[](double x,double origin){return float((x-2.1*std::round(origin/2.1))/2.1);};
     const double x=std::abs(anchor.x),y=std::abs(anchor.y),z=std::abs(anchor.z);
@@ -99,14 +105,23 @@ inline std::array<float,2> EarthGroundUV(WorldPoint p,WorldPoint anchor,float bi
     if(x>=z)return {uv(p.y,anchor.y),uv(p.z,anchor.z)};
     return {uv(p.x,anchor.x),uv(p.y,anchor.y)};
 }
-// Keep the physical virgin surface authoritative for sand/snow. Other climate
-// classes retain their geographic colouring and vegetation identity.
-inline float EarthTerrainClass(WorldPoint relative){
-    const auto geo=ActiveEarthAtlas->At(relative);
-    if(geo.Water())return float(geo.biome)+1.f;
-    if(geo.biome==EarthSample::MontrealMud)return 26.f;
-    if(geo.Desert())return 14.f; // virgin planetary sand recipe
-    if(geo.Ice())return 16.f; // virgin planetary snow recipe
-    return float(geo.biome)+1.f;
+// Each virgin cell retains the atlas ID. A different exposed layer may
+// override it after excavation or deposition. Water never reveals the bed.
+inline float EarthClass(EarthSample geo){
+    return geo.biome==EarthSample::MontrealMud?26.f:float(geo.biome)+1.f;
+}
+inline float EarthTerrainClass(WorldPoint relative){return EarthClass(ActiveEarthAtlas->At(relative));}
+inline float EarthDetailClass(EarthSample geo,unsigned cover){
+    const auto native=EarthClass(geo);
+    if(geo.Water())return native;
+    switch(cover){
+    case 1:case 2:return native; // rooted cover
+    case 5:return geo.Desert()?native:20.f;
+    case 8:return geo.Ice()?native:22.f;
+    case 6:return 19.f;
+    case 7:return geo.Bed()==EarthBed::Terre?native:21.f;
+    case 0:case 4:return Matter::IslandMud(EarthMatter::Recipe(geo))?native:21.f;
+    default:return native;
+    }
 }
 }

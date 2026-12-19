@@ -1,5 +1,6 @@
 #pragma once
 #include "WorldCoordinates.h"
+#include "EarthBiomes.h"
 #include "MontrealDetail.h"
 #include <algorithm>
 #include <array>
@@ -43,9 +44,11 @@ struct EarthGeo {
 struct EarthSample {
     static constexpr uint8_t MontrealMud=17; // runtime override, never stored in the source atlas
     uint8_t biome{}; float height{};
-    bool Water()const{return biome==0||biome==16;}
-    bool Desert()const{return biome==13;}
-    bool Ice()const{return biome==15;}
+    float duneWeight{1.f};
+    EarthBed Bed()const{return EarthBiomes[biome].bed;}
+    bool Water()const{return Bed()==EarthBed::Eau;}
+    bool Desert()const{return Bed()==EarthBed::Sable;}
+    bool Ice()const{return Bed()==EarthBed::Neige;}
     bool Tropical()const{return biome==1;}
     float TreeWeight()const{
         switch(biome){case 1:case 2:case 3:case 4:case 5:case 6:return 1.f;
@@ -53,7 +56,7 @@ struct EarthSample {
         case 11:return .04f;case 12:return .38f;case 14:return .65f;default:return 0.f;}
     }
     float ConiferShare()const{return biome==5||biome==6||biome==11?.99f:biome==3?.9f:biome==1?.005f:.35f;}
-    bool Grass()const{return biome!=MontrealMud&&!Water()&&!Desert()&&!Ice();}
+    bool Grass()const{return Bed()==EarthBed::Herbe||Bed()==EarthBed::Mousse;}
 };
 class EarthAtlas {
     friend struct EarthCartography;
@@ -71,7 +74,23 @@ class EarthAtlas {
             const auto b=biomes[Index(std::floor(x+.5),std::floor(y+.5))];
             const double a=std::floor(x),d=std::floor(y),u=x-a,v=y-d;
             const auto z=[&](double i,double j){return float(heights[Index(i,j)]);};
-            return {b,b==0?0.f:std::lerp(std::lerp(z(a,d),z(a+1,d),float(u)),std::lerp(z(a,d+1),z(a+1,d+1),float(u)),float(v))};
+            EarthSample sample{b,b==0?0.f:std::lerp(std::lerp(z(a,d),z(a+1,d),float(u)),std::lerp(z(a,d+1),z(a+1,d+1),float(u)),float(v))};
+            if(sample.Desert()){
+                // Fade ridges only at non-sand neighbours, including diagonal
+                // coasts. Index wraps the world grid across the date line.
+                const double ix=std::floor(x+.5),iy=std::floor(y+.5);
+                const double dx=x-ix,dy=y-iy;
+                const double ex=.5-std::abs(dx),ey=.5-std::abs(dy);
+                const double ax=ix+(dx<0.?-1.:1.),ay=iy+(dy<0.?-1.:1.);
+                const auto sand=[&](double i,double j){return EarthBiomes[biomes[Index(i,j)]].bed==EarthBed::Sable;};
+                double dist=.20;
+                if(ex<dist&&!sand(ax,iy))dist=ex;
+                if(ey<dist&&!sand(ix,ay))dist=ey;
+                if(ex<dist&&ey<dist&&!sand(ax,ay))dist=std::max(ex,ey);
+                const double t=dist*5.;
+                sample.duneWeight=float(t*t*(3.-2.*t));
+            }
+            return sample;
         }
         static Grid Read(const std::filesystem::path& path){
             Grid g;std::ifstream in(path,std::ios::binary);char magic[8]{};
@@ -140,7 +159,8 @@ public:
             // residency/LOD boundary. Classification is always categorical.
             const auto edge=std::min({c.lon-g.west,g.east-c.lon,c.lat-g.south,g.north-c.lat});
             const auto t=float(std::clamp(edge/.1,0.,1.));
-            if(d.Water()==s.Water())d.height=std::lerp(s.height,d.height,t);
+            if((d.biome==0||d.biome==16)==(s.biome==0||s.biome==16))d.height=std::lerp(s.height,d.height,t);
+            if(d.Desert())d.duneWeight=std::lerp(s.Desert()?s.duneWeight:0.f,d.duneWeight,t);
             if(&g==&detail_.front()){
                 const auto rel=EarthGeo::Direction(c.lat,c.lon)*Planet::Radius;
                 const auto zone=MontrealZone(rel)&7u;
@@ -149,7 +169,7 @@ public:
                 if(auto h=montreal_.Height(c.lat,c.lon)){
                     const auto f=std::clamp(std::min({c.lon+74.03,-73.42-c.lon,c.lat-45.37,45.74-c.lat})/.025,0.,1.);
                     // Water is a simple surface, not a bathymetric collision bottom.
-                    const double value=d.Water()?std::clamp(*h,0.,30.):*h;
+                    const double value=d.biome==16?std::clamp(*h,0.,30.):*h;
                     d.height=float(std::lerp(double(d.height),value,zone>=1u&&zone<=4u?1.:f));
                 }
             }
@@ -181,7 +201,8 @@ public:
                 const auto y1=std::clamp<int64_t>(int64_t(std::floor((g.north-c.lat+dlat)*dy)),0,g.h-1);
                 for(auto y=y0;y<=y1;++y)for(auto x=x0;x<=x1;++x){
                     const auto b=g.biomes[size_t(y)*g.w+size_t(x)];
-                    if(b!=0&&b!=16&&(!vegetationOnly||(b!=13&&b!=15)))return true;
+                    const EarthSample sample{b};
+                    if(vegetationOnly?sample.Grass():!sample.Water())return true;
                 }
             }
             return false;

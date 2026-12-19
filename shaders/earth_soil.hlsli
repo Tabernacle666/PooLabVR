@@ -39,9 +39,33 @@ EarthMapSample EarthMap(Surface s,float3 world,float footprint,float3 dx,float3 
     m.wet=1.f-rgba.a;
     return m;
 }
+// Upper byte is the surface recipe, lower 24 bits are sRGB.
+static const uint Earth_Herbe=0u,Earth_Mousse=0u,Earth_Terre=1u,Earth_Sable=2u,
+    Earth_Neige=3u,Earth_Eau=4u,Earth_BoueAmusante=5u,Earth_BoueFatale=6u;
+uint EarthPaint(float biome){
+    switch((uint)round(biome)){
+#define BIOME(id,rgb,bed) case id+1: return (Earth_##bed<<24)|rgb;
+#include "../src/core/EarthBiomes.inc"
+#undef BIOME
+        case 19:return 0x019E988Du; // gravel
+        case 20:return 0x02E3AD65u;
+        case 21:return 0x018B6E50u; // exposed earth
+        case 22:return 0x03C8D7E9u;
+        case 26:return 0x05724F35u; // Montreal
+        default:return 0x00659B56u;
+    }
+}
+float3 EarthTint(uint paint){
+    const float3 c=float3((paint>>16)&255u,(paint>>8)&255u,paint&255u)/255.f;
+    return round(255.f*c*(c*(.305306011f*c+.682171111f)+.012522878f))/255.f;
+}
+float3 EarthWaterTint(float biome){
+    const uint paint=EarthPaint(biome);
+    return (paint>>24)==Earth_Eau?EarthTint(paint):float3(.009f,.025f,.038f);
+}
 bool EarthBarren(float biome){
-    const uint b=(uint)round(biome);
-    return b==14u||b==16u||b==20u||b==22u||b==26u;
+    const uint kind=EarthPaint(biome)>>24;
+    return kind!=Earth_Herbe&&kind!=Earth_Eau;
 }
 // Broad, continuous pigment. Use low-frequency world UVs rather than
 // magnifying the photograph of grass or hashing individual far-world pixels.
@@ -72,43 +96,18 @@ float3 EarthBarrenColor(float biome,float2 uv,out float rough){
         return lerp(float3(.184f,.092f,.043f),float3(.048f,.039f,.022f),wet)
             *lerp(.80f,1.20f,detail);
     }
-    const bool snow=round(biome)==16.f||round(biome)==22.f;
+    const uint paint=EarthPaint(biome);
+    const uint kind=paint>>24;
+    if(kind==Earth_BoueAmusante)rough=.67f;
+    if(kind==Earth_BoueFatale)rough=.29f;
     const float pigment=.7f*EarthPigment(uv*.028f)+.3f*EarthPigment(uv*.17f);
-    const float3 color=snow?float3(.54f,.64f,.76f):float3(.53f,.32f,.15f);
-    return color*lerp(.81f,1.19f,pigment);
+    return EarthTint(paint)*lerp(.81f,1.19f,pigment);
 }
-// Shared macro colour for native planetary terrain; applies both camera and ray hits.
+// Only the scan contrast changes with pixel size, never the biome tint.
 float3 EarthSoilColor(float3 base,float biome,float footprint){
-        const uint b=(uint)clamp(round(biome)-1.f,0.f,24.f);
-        float3 c=float3(.33f,.39f,.20f);
-        if(b==1u)c=float3(.055f,.24f,.075f);
-        else if(b==2u||b==3u)c=float3(.18f,.34f,.10f);
-        else if(b==4u||b==5u||b==17u)c=float3(.13f,.33f,.095f);
-        else if(b==6u)c=float3(.10f,.23f,.095f);
-        else if(b==7u||b==8u)c=float3(.43f,.43f,.20f);
-        else if(b==9u||b==14u)c=float3(.13f,.37f,.19f);
-        else if(b==10u||b==11u)c=float3(.35f,.35f,.27f);
-        else if(b==12u)c=float3(.35f,.34f,.14f);
-        else if(b==13u||b==19u)c=float3(.67f,.45f,.24f);
-        else if(b==18u)c=float3(.34f,.32f,.28f);
-        else if(b==20u)c=float3(.26f,.16f,.09f);
-        else if(b==21u)c=float3(.84f,.88f,.93f);
-        else if(b==22u)c=float3(.10f,.105f,.11f);
-        else if(b==23u)c=float3(.94f,.66f,.045f);
-        else if(b==24u)c=float3(.92f,.92f,.90f);
-        else if(b==15u)c=float3(.84f,.88f,.93f);
-        else if(b==0u||b==16u)c=float3(.015f,.04f,.06f);
-    // At cell resolution, show the same cover on native and cut triangles.
-    // EarthMatter::Recipe gives dry soil to 10/12 and rooted cover to the
-    // other non-barren land biomes. Sand, snow and island mud bypass this path.
     const float cellWeight=1.f-smoothstep(.05f,.10f,footprint);
-    if(b>=1u&&b<=14u&&b!=13u){
-        const float3 cover=(b==10u||b==12u)?float3(.26f,.16f,.09f):float3(.13f,.33f,.095f);
-        c=lerp(c,cover,cellWeight);
-    }
     const float luma=dot(base,float3(.299f,.587f,.114f));
     const float detail=clamp(2.f*luma,.65f,1.35f);
-    // Keep scan contrast in dark texels that all hit the macro lower clamp.
-    return c*lerp(detail,.45f+min(2.f*luma,.90f),cellWeight);
+    return EarthTint(EarthPaint(biome))*lerp(detail,.45f+min(2.f*luma,.90f),cellWeight);
 }
 #endif

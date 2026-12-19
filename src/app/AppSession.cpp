@@ -4085,7 +4085,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         // Skip the entire botanical catalogue and population in Earth free roam.
         PlanetComposition=ReceptionComposition::Ground;
         ReceptionTreeProfile=ReceptionTrees::None;
-        DiagnosticLine("terre1 atlas=real free_roam=1 soil=all_biomes water_cm=4 arrival_s=3 plants=0 spawn=Montreal boost=agl_200m orbit=stereo_90pct\r\n");
+        DiagnosticLine("terre1 atlas=real free_roam=1 soil=all_biomes water_cm=14 arrival_s=3 plants=0 spawn=Montreal boost=agl_200m orbit=stereo_90pct\r\n");
     }
     const bool mg2Review=false;
     const bool continentalForest=betaMode;

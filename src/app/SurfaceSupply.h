@@ -457,10 +457,7 @@ class SurfaceSupply {
                 }
                 using Sample=EarthSoilCut::Sample;
                 EarthSoilCut(leaf).SmoothDetail(tiles,[&](const Sample& a,const Sample& b,const Sample& c,unsigned cell){
-                    constexpr float classes[]{21,18,18,19,21,20,19,21,22,23};
-                    const auto cover=unsigned(leaf->cover[cell]);
-                    const bool mud=Matter::IslandMud(leaf->substrate)&&(cover==0||cover==4||cover==3);
-                    const float biome=mud?26.f:classes[std::min(cover,9u)];
+                    const float biome=EarthDetailClass(EarthSample{leaf->biome},leaf->cover[cell]);
                     AppendVertex(surface,batch,a.point,biome,a.normal);
                     AppendVertex(surface,batch,b.point,biome,b.normal);
                     AppendVertex(surface,batch,c.point,biome,c.normal);

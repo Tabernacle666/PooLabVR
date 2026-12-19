@@ -962,7 +962,11 @@ Present Tonemap(Out i){
         const bool snow=weatherDrift.w<-1.5f;
         const float haze=min(.76f,1.f-exp(-max(0.f,distance-65.f)/(snow?6800.f:4800.f)));
         const float3 air=(snow?float3(.43f,.57f,.73f):float3(.62f,.49f,.34f))*SkyAmbient();
-        color=lerp(color,air,haze);
+        // A long ray through vacuum does not accumulate local dust.
+        // Share the orbital sky transition and attenuate with height above ground.
+        const float localAir=exp(-max(0.f,radialAir.w)/2400.f)*
+            (1.f-smoothstep(10000.f,100000.f,orbitalSky.x));
+        color=lerp(color,air,haze*localAir);
     }
     color=color*optics.transmission+optics.glow;
     if(spherePair.x!=0u)color=PairMarks(i,color);
