@@ -494,7 +494,12 @@ SoilSprayVertex SoilSprayVS(uint vertex:SV_VertexID,uint instance:SV_InstanceID,
     const uint kind=b.identityCountKind.z&3u;
     const bool supplied=(b.identityCountKind.z&4u)!=0u;
     const bool planet=(b.identityCountKind.z&8u)!=0u;
-    const uint effect=(b.identityCountKind.z>>4u)&3u;
+    const uint effect=planet?((b.identityCountKind.z>>4u)&15u):0u;
+    // ContactSpray.h: sheet, airborne fines, stone, chips, physical clod.
+    const bool sheet=effect==4u,dust=effect==5u,stone=effect==6u,chips=effect==7u;
+    const bool contact=sheet||dust||stone||chips;
+    float fade=1.f;
+    float waveSlope=0.f;
     const bool water=planet&&kind==3u;
     const bool mist=effect==1u&&!water;
     const bool splash=effect==2u;
@@ -515,15 +520,54 @@ SoilSprayVertex SoilSprayVS(uint vertex:SV_VertexID,uint instance:SV_InstanceID,
     const uint corners[6]={0u,2u,1u,1u,2u,3u};
     const uint corner=corners[vertex];
     const float2 quad=float2((corner&1u)!=0u?1.f:-1.f,(corner&2u)!=0u?1.f:-1.f);
-    if(ring||splash){
+    if(contact){
+        // A packet is a fan, not a rigid ball. Keep a dense, short skirt
+        // under sparse longer streams. Each grain falls back under gravity.
+        const uint axis=uint(b.tintFloor.w);
+        const float3 up=normalize(float3(axis&255u,(axis>>8u)&255u,axis>>16u)-127.5f);
+        const float rise=max(.01f,dot(baseVelocity,up));
+        const float3 planar=baseVelocity-up*rise;
+        const float3 jitter=noise-up*dot(up,noise);
+        const float t=age*b.positionRadius.w;
+        if(dust){
+            const float phase=Random(seed+7u)*6.283185f+age*3.4f;
+            const float3 roll=jitter*cos(phase)+cross(up,jitter)*sin(phase);
+            spread=jitter*(.075f+.34f*t)+roll*(.12f*t)+planar*(t/(1.f+1.8f*t))
+                  +up*(.024f+t*rise*(.35f+.75f*Random(seed+3u))/(1.f+t));
+            fade=(1.f-age)*(1.f-age);
+        }else{
+            const float power=lerp(.29f,1.f,pow(Random(seed+7u),1.55f));
+            const float lift=rise*power;
+            const float3 drift=planar*(.36f+.64f*power)+jitter*(.28f+.33f*rise);
+            const float height=(lift-4.905f*t)*t;
+            if(height<-.01f)return o;
+            spread=jitter*.076f+drift*t+up*height;
+            velocity=drift+up*(lift-9.81f*t);
+            fade=saturate(7.f*(power-age)+.28f);
+        }
+    }else if(ring||splash){
         // Packet velocity stores local planetary up for these two effects.
         const float3 up=normalize(baseVelocity);
         const float3 east=normalize(cross(up,abs(up.y)<.9f?float3(0,1,0):float3(1,0,0)));
         const float3 north=cross(east,up);
-        const float theta=6.2831853f*(ring?(float(grainIndex)+.5f+.5f*quad.x)/64.f:Random(seed+6u));
+        const float theta=6.2831853f*(ring?(float(grainIndex>>1u)+.5f+.5f*quad.x)/32.f:Random(seed+6u));
         const float3 radial=east*cos(theta)+north*sin(theta);
         if(ring){
-            spread=radial*(b.positionRadius.w*(.09f+age)+quad.y*(.017f-.008f*age));
+            // Two strips meet at a raised crest. The trailing face carries
+            // secondary crests in the pixel shader. Shore limits are packed
+            // into the seed because ring vertices need no random numbers.
+            const float shore=float((b.identityCountKind.x>>(2u*(grainIndex>>2u)))&3u)/3.f;
+            const float front=.055f+age*(1.13f-.20f*age);
+            if(front>=shore)return o;
+            const float profile=float(grainIndex&1u)+.5f*(quad.y-1.f);
+            const float width=min(.88f*front,.065f+.22f*age);
+            const float amplitude=min(.055f,.042f*b.positionRadius.w)*(1.f-age)*(1.f-age);
+            const float modulation=.88f+.12f*sin(5.f*theta+age*7.f);
+            const float ridge=amplitude*modulation*(1.f-abs(profile));
+            spread=radial*(b.positionRadius.w*(front+profile*width))+up*ridge;
+            fade=saturate((shore-front)*9.f)*modulation*(1.f-age);
+            waveSlope=(grainIndex&1u)?1.f:-1.f;
+            o.uv=float2(profile,0.f);
         }else{
             const float t=age*(1.f+.62f*Random(seed+11u));
             if(t>=1.f)return o;
@@ -532,6 +576,8 @@ SoilSprayVertex SoilSprayVS(uint vertex:SV_VertexID,uint instance:SV_InstanceID,
             spread=b.positionRadius.w*(radial*(.10f+reach*t)+up*(4.f*lift*t*(1.f-t)));
             velocity=radial*reach+up*(4.f*lift*(1.f-2.f*t));
         }
+    }else if(effect==8u){
+        spread=noise*b.positionRadius.w*.63f;
     }else if(planet){
         spread=noise*b.positionRadius.w+baseVelocity*((Random(seed+6u)-.5f)/24.f)+variation*age*.52f;
         if(mist){
@@ -541,7 +587,7 @@ SoilSprayVertex SoilSprayVS(uint vertex:SV_VertexID,uint instance:SV_InstanceID,
         }
         if(water&&effect==1u)spread=noise*b.positionRadius.w*(.65f+age*2.1f);
     }
-    const float grain=asfloat(b.identityCountKind.w)*lerp(.52f,1.38f,Random(seed+4u))*(mist?1.f+age:1.f);
+    const float grain=asfloat(b.identityCountKind.w)*lerp(.52f,1.38f,Random(seed+4u))*(dust?.43f+1.92f*age:mist?1.f+age:1.f);
     const float3 center=b.positionRadius.xyz+spread;
     if(!planet&&center.y+grain<b.tintFloor.w)return o;
     float4 clip;
@@ -552,8 +598,15 @@ SoilSprayVertex SoilSprayVS(uint vertex:SV_VertexID,uint instance:SV_InstanceID,
     }else clip=mul(float4(center+(planet?b.tintFloor.xyz:float3(0,0,0)),1.f),vp[view]);
     if(clip.w<=0.f)return o;
     if(ring){
-        o.position=clip;o.uv=float2(0.f,quad.y);o.kind=5u;
-        o.tint=float4(.63f,.88f,1.f,.56f*(1.f-age)*(1.f-age));
+        o.position=clip;o.kind=5u;
+        const float3 towardEye=normalize((eye[view].xyz-b.positionRadius.xyz)
+                                      +(eyeLow[view].xyz-b.tintFloor.xyz)-spread);
+        const float3 up=normalize(baseVelocity);
+        const float3 normal=normalize(up+waveSlope*.42f*normalize(spread));
+        const float fresnel=pow(1.f-saturate(dot(normal,towardEye)),3.f);
+        const float sparkle=pow(saturate(dot(reflect(-towardEye,normal),normalize(up+float3(.42,.21,.34)))),18.f);
+        o.tint=float4(lerp(float3(.35,.69,.77),float3(.91,.97,1.),saturate(.23f+fresnel+sparkle)),
+                      fade*(.52f+.25f*fresnel));
         return o;
     }
     o.uv=quad;
@@ -564,16 +617,25 @@ SoilSprayVertex SoilSprayVS(uint vertex:SV_VertexID,uint instance:SV_InstanceID,
     const float projected=grain*float(min(outputDimensions.x,outputDimensions.y))*.55f/clip.w;
     const float radiusPx=max(.42f,projected);
     const float2 halfSize=radiusPx*2.f/float2(outputDimensions.xy);
-    const float stretch=water?1.85f:splash?1.16f:mist?1.f:wet?1.f+min(2.8f,speed*.20f):1.f+min(.65f,speed*.05f);
+    const float stretch=dust||stone?1.f:sheet?1.f+min(2.f,length(velocity)*.115f):water?1.85f:splash?1.16f:mist?1.f:wet?1.f+min(2.8f,speed*.20f):1.f+min(.65f,speed*.05f);
     o.position=clip;
     o.position.xy+=(across*o.uv.x+along*o.uv.y*stretch)*halfSize*clip.w;
     const float coverage=saturate(projected*projected/(radiusPx*radiusPx));
-    const float opacity=splash?.90f*(1.f-age*age):water?.67f:mist?.19f*(1.f-age)*(1.f-age):(wet?.84f:.78f);
-    o.tint=float4(tint*lerp(.72f,1.25f,Random(seed+5u)),coverage*opacity);
-    o.kind=water?6u:mist?4u:kind;
+    const float opacity=dust?.095f:splash?.90f*(1.f-age*age):water?.67f:mist?.19f*(1.f-age)*(1.f-age):(wet?.84f:.78f);
+    o.tint=float4(tint*lerp(.72f,1.25f,Random(seed+5u)),coverage*opacity*fade);
+    o.kind=dust?4u:chips||stone?1u:water?6u:mist?4u:kind;
     return o;
 }
 float4 SoilSprayPS(SoilSprayVertex i):SV_Target0{
+    if(i.kind==5u){
+        const float x=i.uv.x;
+        const float train=cos((x<0.f?17.f:5.5f)*x);
+        const float crest=smoothstep(.03f,.94f,train);
+        const float envelope=(1.f-abs(x))*(x<0.f?1.f:saturate(1.f-1.4f*x));
+        const float alpha=i.tint.a*envelope*(.34f+.66f*abs(train));
+        const float3 water=lerp(float3(.025f,.115f,.155f),i.tint.rgb,crest);
+        return float4(water*alpha,alpha);
+    }
     const float d=dot(i.uv,i.uv);
     const float alpha=i.tint.a*(i.kind==4u?saturate(1.f-d)*saturate(1.f-d):saturate((1.f-d)*4.f));
     // Wet streaks have a tight specular core, dry grains a matte profile.

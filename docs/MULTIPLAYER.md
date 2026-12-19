@@ -115,6 +115,20 @@ Le Big Red de J2 reste sur place en Solo. X et Y changent la matière et le
 profil de test. Confirmer ces changements démarre une partie vierge après
 avertissement. Quitter le jeu efface le terrain de la session.
 
+### Projections et sillages
+
+Pour comparer les matières, rouler à vitesse égale dans les tas, puis
+passer en marche arrière. R1 permet de regarder les pneus de l'extérieur.
+Le sable soulève un voile fin. La gravelle ajoute quelques cailloux et
+la terre sèche des grains bruns. La mousse et le gazon projettent des
+fragments sans poussière. L'eau, la neige et la boue partent en gerbes
+qui s'allongent quand les roues accélèrent ou patinent.
+
+Dans le bassin, comparer un pas, un coup de pelle et le passage des deux
+véhicules. Les crêtes s'atténuent près des rives. Une roue arrêtée laisse
+les dernières rides se dissiper. Les gouttes et la poussière sont visuelles.
+Seuls les paquets physiques déplacent du volume ou alimentent la tarière.
+
 ## Diagnostic
 
 Pour comparer les coûts, garder le même mode, la même position et le même

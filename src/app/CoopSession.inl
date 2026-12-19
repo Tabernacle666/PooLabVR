@@ -8,7 +8,8 @@ struct CouchController {
     Coop::Blade blade;
     Coop::Swing swing;
     TreeClimbing tree;
-    double eyeHeight=1.62;
+    double eyeHeight=1.62,stride{};
+    bool leftFoot{};
     bool UsingHands()const{return tree.Active()||tree.Previewing();}
     VehicleLab::PlanetRoad walk;
     WORD previous{};
@@ -99,6 +100,7 @@ struct CouchController {
             if(result==TreeClimbing::Result::Landed){
                 const auto forward=Axis(transform,{0,0,1});
                 state.yaw=float(std::atan2(EarthGeo::Dot(forward,walk.right),EarthGeo::Dot(forward,walk.forward)));
+                if(ActivePlanetSoil)ActivePlanetSoil->Footstep(Eye(f),{},4.);
                 eyeHeight=.45;
                 return true;
             }
@@ -200,6 +202,17 @@ struct CouchController {
             if(Length(Sub(before,f.head.p))>0.f)walk.Locate(walk.surface.body.Surface(Eye(f)));
         }
         if((tree.Active()||!room)&&Climb(f,c,dt,club,models,float(ground.y))){hide();return;}
+        if(!room&&!pavement&&!climbing&&dt>0.f){
+            const auto step=last.origin-walk.origin;
+            const double distance=step.Length();
+            stride+=distance;
+            if(stride>=.72&&distance>0.){
+                stride=std::fmod(stride,.72);
+                leftFoot=!leftFoot;
+                const auto side=walk.right*double(cs)-walk.forward*double(sn);
+                earth.Footstep(ground+side*(leftFoot?-.105:.105),step*(1./distance),distance/dt);
+            }
+        }else stride=0.;
         const bool equipped=!room&&connected&&s.tool==Coop::Tool::MatterGun;
         const bool shoot=s.Shoot(c,f.time,equipped&&!c.use);
         if(room||!connected){hide();return;}

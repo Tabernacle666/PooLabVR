@@ -380,8 +380,9 @@ struct Berco48 {
             if(earth->Launch(outlet,velocity,held,mixture)){
                 const double radius=std::cbrt(held*.2387324);
                 const double center=volume>0.?across/volume:0.;
-                earth->Mist(root+ahead*.795+side*center-vertical*.076,
-                    vertical*.55-side*(center*1.6)+ahead*.32,mixture,.28,radius*1.65);
+                const auto mouth=root+ahead*.795+side*center-vertical*.076;
+                earth->Scatter(mouth,r->up,f*.35-right*(center*1.4),mixture,2.4);
+                if(mixture.waterFraction>.02)earth->Ring(*r,r->Local(mouth),.48);
                 earth->Mist(root+ahead*.39+vertical*.10,side*.58+vertical*.47,mixture,.21,radius);
                 earth->Mist(outlet,velocity*.29+vertical*.22,mixture,.24,radius*1.25);
                 held=0.;

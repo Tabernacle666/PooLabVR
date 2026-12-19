@@ -1,5 +1,6 @@
 #pragma once
 #include "SoilWheel.h"
+#include "ContactSpray.h"
 #include "FourTraxPrint.h"
 #include "SoilWheelSupport.h"
 #include <array>
@@ -137,9 +138,8 @@ public:
     AtcSoilSetup setup{};
     FourTraxPrint tirePrint;
     double implementReactionN{};
-    struct WetContact {Matter::Tangent2 point;double speed,depth;};
-    std::array<WetContact,4> wetContacts{};
-    double wakeClock{};
+    // Tyres, ATC differential and plough.
+    std::array<Matter::SprayContact,6> spray{};
     std::array<double,4> sinkageM{},normalLoadN{},shearVolumeM3{},bearingVolumeM3{};
     explicit AtcSoilDrive(AtcSoilSetup s):setup(s){}
     void SetRoadPlane(double height,double pitch,double roll,double yaw,double waterDepth){
@@ -273,6 +273,7 @@ public:
         // Small swept slabs ensure that a receiving column is always beyond
         // the current slab, even with diagonal motion or a long physics step.
         const int steps=std::max(1,int(std::ceil(travel/(cell*.45))));
+        bool sampled=false;
         for(int i=0;i<steps;++i){
             const double start=travel*i/steps,end=travel*(i+1)/steps;
             const double extentX=std::abs(cs)*width*.5,extentZ=std::abs(sn)*width*.5;
@@ -313,6 +314,13 @@ public:
                 }
             }
             if(!moves.empty()){
+                if(!sampled){
+                    const auto& move=moves[moves.size()/2];
+                    spray[5].Sample(*patch_,patch_->Read(move.from),
+                        {(move.to.x+.5)*cell,(move.to.y+.5)*cell},{-sn*travel/dt,-cs*travel/dt},
+                        0.,force,patch_->WaterDepth(move.from),dt);
+                    sampled=true;
+                }
                 if(mobility_)mobility_->Push(moves);else patch_->Transfer(moves);
             }
         }
@@ -335,7 +343,7 @@ public:
         .5*setup.pitchInertia*pitchRate_*pitchRate_+.5*setup.rollInertia*rollRate_*rollRate_+setup.massKg*setup.gravity*heave_;}
     std::array<double,4> supportHeightM{},supportSlope{},supportForceN{};
     double undersideLoadN{},undersideGapM{};
-    void ClearContacts(){tirePrint={};plowFloatM=0.;supported_=false;heave_=heaveRate_=pitch_=pitchRate_=roll_=rollRate_=0.;for(auto& w:wheel_)w.contacts.clear();firmElastic_={};sinkageM={};normalLoadN={};shearVolumeM3={};bearingVolumeM3={};underside_.contacts.clear();supportHeightM={};supportSlope={};supportForceN={};undersideLoadN=undersideGapM=0.;}
+    void ClearContacts(){spray={};tirePrint={};plowFloatM=0.;supported_=false;heave_=heaveRate_=pitch_=pitchRate_=roll_=rollRate_=0.;for(auto& w:wheel_)w.contacts.clear();firmElastic_={};sinkageM={};normalLoadN={};shearVolumeM3={};bearingVolumeM3={};underside_.contacts.clear();supportHeightM={};supportSlope={};supportForceN={};undersideLoadN=undersideGapM=0.;}
 
     // Only soil contact keys and tread registrations belong to a region.
     // Keep the body in its vertical datum and rotate tire strain into the new axes.
@@ -434,8 +442,15 @@ public:
             const double omega=Front(i)?m.frontOmega:m.rearOmega;
             const double peripheral=omega*Radius(i);
             Matter::SoilWheelResult r{};
+            const double water=patch_?patch_->WaterDepth(key):0.;
             if(patch_){
                 const auto soil=patch_->Read(key);
+                // Wake trails the wheel on rolling or locked tyres. Under
+                // wheelspin the belt velocity controls ejection, even in reverse.
+                const double spin=std::abs(peripheral)>std::abs(along)?peripheral:along;
+                const double kick=std::clamp(.24*across+.46*side*std::abs(spin),-5.,5.);
+                spray[i].Sample(*patch_,soil,center,{dx*spin-dz*kick,dz*spin+dx*kick},
+                    std::hypot(wx,wz),normalLoad,water,dt);
                 const bool firmBase=soil.thicknessM<=0.||Matter::SoilPatch::PackedGravel(soil);
                 const auto bearing=firmBase?Matter::SoilBearing{}:Matter::SolveSoilBearing(
                     patch_->BearingMaterial(soil,material_),Matter::SoilPatch::ActiveHistory(soil),normalLoad,Radius(i),f.width,f.length);
@@ -485,12 +500,9 @@ public:
             rollMoment+=side*totalY+s.centerOfMassHeightM*(cosY*totalX-sinY*totalZ);
             const double torque=-traction*Radius(i);
             if(Front(i))frontTorque+=torque;else rearTorque+=torque;
-            wetContacts[i]={};
-            const double water=patch_?patch_->WaterDepth(key):0.;
             if(water>0.){
                 const double immersion=std::clamp(water,0.,2.*Radius(i));
                 const double speed=std::hypot(wx,wz);
-                wetContacts[i]={center,std::max(speed,std::abs(peripheral)),water};
                 const double drag=.5*1000.*1.1*f.width*immersion*speed;
                 fx-=drag*wx;fz-=drag*wz;
                 moment+=f.offset.y*(-drag*wx)-f.offset.x*(-drag*wz);
@@ -519,9 +531,12 @@ public:
             // FourTrax: support the differential and retain sliding drag,
             // but only the four tyre contacts may displace soil.
             Matter::SoilWheelResult contact{};
-            if(patch_&&!s.fourWheel)
+            if(patch_&&!s.fourWheel){
+                const auto k=patch_->Key(c);
+                spray[4].Sample(*patch_,patch_->Read(k),c,{wx,wz},0.,undersideLoadN,patch_->WaterDepth(k),dt);
                 contact=Matter::StepSoilWheel(*patch_,material_,underside_,c,std::numbers::pi/2.-m.yaw,
                     s.undersideLengthM,s.undersideWidthM,0.,undersideLoadN,{wx,wz},0.,dt,mobility_);
+            }
             const double firm=std::max(0.,undersideLoadN-contact.mudLoadN),v=std::hypot(wx,wz);
             if(v>0.){
                 const double drag=std::min(.35*firm,s.massKg*v/dt)/v;

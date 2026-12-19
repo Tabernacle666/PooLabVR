@@ -1,5 +1,7 @@
 #pragma once
 #include "SoilSurface.h"
+#include "ContactSpray.h"
+#include <optional>
 #include "MudCollision.h"
 #include <numbers>
 #include <functional>
@@ -85,9 +87,11 @@ public:
         Type type;
         MudParcel parcel;
         Tangent2 fallback;
+        std::optional<SoilHistory> receiver{};
     };
 private:
     std::vector<Delivery> deliveries_;
+    unsigned contactImpacts_{};
     std::set<SoilCellKey> active_;
     // Union of loaded footprints across substeps, in sparse 64-cell row spans.
     std::map<SoilCellKey,uint64_t> footprint_;
@@ -108,7 +112,15 @@ private:
     }
     void DepositParcel(const MudParcel& p){
         if(!InDomain(p.p))return;
-        if(p.fromBlower)deliveries_.push_back({Delivery::Type::Impact,p,p.p});
+        if(p.fromBlower||(contactImpacts_&&p.flightAge>.025&&p.volumeM3>1.e-7)){
+            if(!p.fromBlower)--contactImpacts_;
+            const auto key=patch_.Key(p.p);
+            const auto target=patch_.Read(key);
+            const auto water=patch_.WaterDepth(key);
+            Delivery impact{Delivery::Type::Impact,p,p.p};
+            if(target.thicknessM>0.||water>.001)impact.receiver=ExposedMatter(patch_,target,water);
+            deliveries_.push_back(impact);
+        }
         const double r=std::max(p.Radius(),p.supplyFootprintM),cell=patch_.CellSize(),area=cell*cell;
         const auto first=patch_.Key({p.p.x-r,p.p.y-r}),last=patch_.Key({p.p.x+r,p.p.y+r});
         std::vector<std::pair<SoilCellKey,double>> cells;
@@ -131,6 +143,8 @@ private:
 public:
     SoilMobility(SoilPatch& p,SoilMaterial m,double density=1600.,double gravity=9.81)
         :patch_(p),surface_(p,1),material_(m),density_(density),gravity_(gravity){}
+    // Optional planetary observer. Limit secondary effects only, never deposits.
+    void SampleContactImpacts(unsigned budget){contactImpacts_=budget;}
     const auto& Parcels()const{return parcels_;}
     template<class F> void DrainDeliveries(F&& receive){
         for(const auto& d:deliveries_)receive(d);

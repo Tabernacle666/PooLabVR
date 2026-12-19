@@ -8,6 +8,7 @@ struct Blade {
     static constexpr double ForceN=4200.,Density=1500.;
     WorldPoint previous{};
     bool valid{};
+    double scatterWait{};
     double Sweep(EarthSoilAdmission& earth,WorldPoint tip,WorldPoint right,WorldPoint forward,
                  WorldPoint up,double dt){
         const auto start=previous;
@@ -27,6 +28,7 @@ struct Blade {
         // Limited by impulse, excavation work and swept blade volume.
         const double limit=std::min({ForceN*dt/(Density*std::max(1.,launchSpeed)),
             ForceN*length/(20000.+.5*Density*launchSpeed*launchSpeed),.19*.15*length});
+        scatterWait-=dt;
         double moved=0.;
         const int steps=std::max(1,int(std::ceil(length/.045)));
         auto region=earth.Acquire(tip);
@@ -64,8 +66,14 @@ struct Blade {
                 // A large clod must start clear of the surface or the flight
                 // solver immediately deposits it back into the cut.
                 const double radius=std::cbrt(volume*.23873241464);
-                if(earth.Launch(top+up*std::max(.035,radius+.005),eject,volume,cut.history,true))moved+=volume;
-                else patch.Deposit(key,cut);
+                if(earth.Launch(top+up*std::max(.035,radius+.005),eject,volume,cut.history,true)){
+                    moved+=volume;
+                    if(scatterWait<=0.){
+                        earth.Scatter(top,up,horizontal*(1./std::max(1.,horizontal.Length())),cut.history,speed*.64);
+                        if(liquid>0.)earth.Ring(*region,at,.28+.055*speed);
+                        scatterWait=.06;
+                    }
+                }else patch.Deposit(key,cut);
             }
         }
         return moved;

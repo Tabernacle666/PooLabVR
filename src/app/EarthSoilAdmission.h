@@ -357,6 +357,7 @@ public:
             if(intake&&intake->active)intercept=[this,intake](const Matter::MudParcel& p,Matter::Tangent2 to,double h){
                 return intake->Catch(Position(p.p,p.height),Position(to,h),p);
             };
+            mobility.SampleContactImpacts(intake?4u:0u);
             if(passiveStep_){
                 settleElapsed_+=dt;
                 const bool due=cadence_.Due(std::llround((patch.TimeS()+dt)*1.e9),!wasSettling);
@@ -599,11 +600,30 @@ public:
         Matter::SoilHistory history;
         double age,life,radius;
         uint32_t seed;
-        unsigned effect{1}; // 1 wisps, 2 impact crown, 3 free-surface ring
+        unsigned effect{Matter::Wisp};
     };
 private:
     std::vector<Cloud> clouds_;
     uint32_t cloudSeed_{};
+    // Strictly visual budget shared by both views. Reserve room for the
+    // primary emissions even during simultaneous shovel / blower impacts.
+    static constexpr size_t SecondaryLimit=288,CloudLimit=448;
+    void AddCloud(const Cloud& c){
+        if(clouds_.size()<CloudLimit)clouds_.push_back(c);
+    }
+    void Tyres(Region& region,VehicleLab::AtcSoilDrive& drive){
+        for(auto& contact:drive.spray){
+            if(!std::exchange(contact.pending,false))continue;
+            const auto p=contact.point;
+            const auto up=region.up;
+            const auto top=region.Position(p,region.soil.Height(p)+contact.depth+.025);
+            const auto motion=region.east*contact.direction.x+region.north*contact.direction.y;
+            const double wet=contact.depth>.001?std::clamp(std::sqrt(contact.depth/.06),.24,1.):1.;
+            Scatter(top,up,motion*(-1.),contact.material,contact.speed*wet);
+            if(std::exchange(contact.wake,false))
+                Ring(region,p,std::clamp(.34+contact.speed*.105,.38,1.85)*wet);
+        }
+    }
     Region* Receiver(WorldPoint at,Matter::Tangent2& local,WorldPoint probeOffset={}){
         const auto rel=at-surface_.body.center;
         if(!EarthMatter::Technical(rel,atlas_))return nullptr;
@@ -630,11 +650,20 @@ private:
         const auto at=src.Position(p.p,p.height);
         const auto v=src.east*p.velocity.x+src.north*p.velocity.y+src.up*p.vertical;
         if(d.type==Type::Impact){
-            const double force=std::clamp(v.Length()/11.,.45,1.5);
-            const double radius=std::clamp(p.Radius()*10.*std::sqrt(force),.34,1.75);
-            clouds_.push_back({at,src.up,p.history,0.,.48+.20*force,radius,++cloudSeed_,2});
-            if(p.history.waterFraction>.01||src.patch.WaterDepth(src.patch.Key(p.p))>.01)
-                Ring(src,p.p,radius);
+            const double speed=v.Length();
+            const double force=std::clamp(speed/11.,.2,1.5);
+            const double radius=std::clamp(p.Radius()*5.*std::sqrt(force),.06,.78);
+            if(p.fromBlower)
+                AddCloud({at,src.up,p.history,0.,.20+.28*std::sqrt(radius),radius,++cloudSeed_,Matter::Crown});
+            // Before deposition the exposed layer may be entirely different
+            // from the incoming packet. It supplies the secondary splash.
+            if(d.receiver||!p.fromBlower){
+                const auto tangent=v-src.up*Dot(v,src.up);
+                Scatter(at,src.up,tangent*(1./std::max(1.,tangent.Length())),d.receiver?*d.receiver:p.history,
+                        std::clamp(speed*std::sqrt(radius)*.55,.6,5.));
+            }
+            if(p.history.waterFraction>.01||(d.receiver&&d.receiver->waterFraction>.01))
+                Ring(src,p.p,std::clamp(radius*2.,.21,1.65));
             return;
         }
         Matter::Tangent2 q;
@@ -662,15 +691,80 @@ private:
         src.patch.Deposit(src.patch.Key(d.fallback),{p.volumeM3/(Cell*Cell),p.history});
     }
 public:
+    // Visual energy follows tread speed (including spin) or tool / impact
+    // speed. Gravity sets the sheet lifetime. r is seconds for effects 4..7.
+    void Scatter(WorldPoint at,WorldPoint up,WorldPoint direction,const Matter::SoilHistory& h,double speed){
+        if(speed<.18||clouds_.size()>=SecondaryLimit)return;
+        const double u=std::min(speed,32.);
+        const auto burst=[&](unsigned kind,double horizontal,double lift,double life=0.){
+            const double seconds=life>0.?life:2.*lift/9.81;
+            AddCloud({at,direction*horizontal+up*lift,h,0.,seconds,seconds,++cloudSeed_,kind});
+        };
+        if(h.waterFraction+h.snowFraction>=.5||
+           h.sandFraction+h.gravelFraction+h.dryEarthFraction+h.grassFraction+h.mossFraction<.5){
+            const double flow=h.waterFraction>=.5?1.:h.snowFraction>=.5?.90:.81;
+            // At speed more of the spray rises vertically. The horizontal
+            // component saturates as the tread sheds the sheet.
+            burst(Matter::Sheet,(.25+9.*std::tanh(u/14.))*flow,(.48+.50*u)*flow);
+        }else if(h.grassFraction+h.mossFraction>=.5){
+            burst(Matter::Chips,.16+.145*u,.42+.118*u);
+        }else{
+            burst(Matter::Dust,.18+.072*u,.24+.055*u,.54+.035*std::min(17.,u));
+            if(h.gravelFraction>=.5){
+                // Hash instead of modulo: seven simultaneous tyres should
+                // not lock into the same stone cadence.
+                if(((cloudSeed_*2654435761u)>>28)<2u)
+                    burst(Matter::Pebble,.31*u,.68+.21*u);
+            }else if(h.dryEarthFraction>=.5)
+                burst(Matter::Chips,.22*u,.45+.18*u);
+        }
+    }
+    void Footstep(WorldPoint ground,WorldPoint back,double speed){
+        const auto it=regions_.find(Locate(ground-surface_.body.center));
+        if(it==regions_.end())return;
+        const auto& r=*it->second;
+        const auto p=r.Local(ground);
+        const auto k=r.patch.Key(p);
+        const auto water=r.patch.WaterDepth(k);
+        const auto c=r.patch.Read(k);
+        if(water<=.001&&c.thicknessM<=0.)return;
+        const auto at=r.Position(p,r.soil.Height(p)+water+.018);
+        Scatter(at,r.up,back,Matter::ExposedMatter(r.patch,c,water),std::clamp(speed*.36,.4,1.6));
+        if(water>.001)Ring(r,p,std::clamp(.24+.12*speed,.28,.72));
+    }
     void Ring(const Region& region,Matter::Tangent2 point,double radius){
-        const auto k=region.patch.Key(point);
-        const double level=region.Ground(point)+region.patch.SurfaceDelta(k)+region.patch.WaterDepth(k);
-        const auto at=region.Position(point,level+.013);
+        if(clouds_.size()>=SecondaryLimit)return;
+        const auto depth=region.patch.WaterDepth(region.patch.Key(point));
+        if(depth<=.0005)return;
+        const double level=region.soil.Height(point)+depth;
+        const auto at=region.Position(point,level+.006);
         Matter::SoilHistory h{};h.waterFraction=1.;
-        clouds_.push_back({at,region.up,h,0.,.84,radius,++cloudSeed_,3});
+        // Sixteen two-bit shore distances, sampled once at birth in the
+        // same tangent basis as the shader. No waves across dry pavement.
+        const auto up=region.up;
+        const auto east=Unit(Cross(up,std::abs(up.y)<.9?WorldPoint{0,1,0}:WorldPoint{1,0,0}));
+        const auto north=Cross(east,up);
+        uint32_t mask=0;
+        for(unsigned i=0;i<16;++i){
+            const double a=(i+.5)*std::numbers::pi/8.;
+            const auto dir=east*std::cos(a)+north*std::sin(a);
+            const double dx=Dot(dir,region.east),dy=Dot(dir,region.north);
+            unsigned extent=0;
+            for(unsigned j=1;j<=3;++j){
+                const double d=radius*(j-.65)/3.;
+                if(region.patch.WaterDepth(region.patch.Key({point.x+dx*d,point.y+dy*d}))<=.0005)break;
+                extent=j;
+            }
+            mask|=extent<<(i*2);
+        }
+        if(mask)AddCloud({at,up,h,0.,.44+radius*.58,radius,mask,Matter::Ripple});
     }
     void Mist(WorldPoint at,WorldPoint v,const Matter::SoilHistory& h,double duration,double radius){
-        clouds_.push_back({at,v,h,0.,duration,radius,++cloudSeed_});
+        if(h.grassFraction+h.mossFraction>=.5){
+            const auto up=surface_.body.Up(at);
+            const auto drift=v-up*Dot(v,up);
+            Scatter(at,up,drift*(1./std::max(1.,drift.Length())),h,std::max(.8,v.Length()));
+        }else AddCloud({at,v,h,0.,duration,radius,++cloudSeed_});
     }
     bool Launch(WorldPoint at,WorldPoint v,double volume,const Matter::SoilHistory& h,bool shovel=false){
         Matter::Tangent2 q;
@@ -679,17 +773,22 @@ public:
             Dot(v,r->up),volume,h,.21+.18*h.waterFraction,true,shovel);
     }
     template<class F> void VisitSpray(F&& emit)const{
+        unsigned clods=0;
         for(const auto& k:working_){
             const auto& r=*regions_.at(k);
-            for(const auto& p:r.mobility.Parcels())if(p.fromBlower){
+            for(const auto& p:r.mobility.Parcels()){
+                if(!p.fromBlower){
+                    if(p.wheel||p.volumeM3<1.e-7||clods>=96)continue;
+                    ++clods;
+                }
                 const auto v=r.east*p.velocity.x+r.north*p.velocity.y+r.up*p.vertical;
-                emit(r.Position(p.p,p.height),v,p.history,p.flightAge,p.Radius(),uint32_t(p.id),0u);
+                emit(r.Position(p.p,p.height),v,p.history,p.flightAge,p.Radius(),uint32_t(p.id),p.fromBlower?Matter::Flight:Matter::Clod);
             }
         }
         for(const auto& c:clouds_){
-            const auto up=surface_.body.Up(c.position);
             const double a=c.age;
-            if(c.effect>=2){emit(c.position,c.velocity,c.history,a/c.life,c.radius,c.seed,c.effect);continue;}
+            if(c.effect!=Matter::Wisp){emit(c.position,c.velocity,c.history,a/c.life,c.radius,c.seed,c.effect);continue;}
+            const auto up=surface_.body.Up(c.position);
             const auto v=c.velocity-up*(a*(4.-2.8*c.history.snowFraction));
             emit(c.position+(v+c.velocity)*(.5*a),v,c.history,a/c.life,c.radius,c.seed,c.effect);
         }
@@ -699,18 +798,14 @@ public:
         for(const auto& key:working_){
             const auto& region=regions_.at(key);
             if(Idle(region))continue;
+            const double before=auger.volume;
             region->Tick(dt,&auger);
-            auto& drive=region->drive;
-            drive.wakeClock=std::max(0.,drive.wakeClock-dt);
-            if(drive.wakeClock<=0.){
-                for(auto& wet:drive.wetContacts){
-                    if(wet.depth>.008){
-                        Ring(*region,wet.point,.38+std::min(.85,wet.speed*.14));
-                        drive.wakeClock=std::clamp(.35-.06*wet.speed,.105,.35);
-                    }
-                    wet={};
-                }
+            if(auger.volume>before){
+                const auto& pose=auger.pose;
+                Scatter(pose.root+pose.ahead*.78,pose.up,pose.ahead*.45,auger.mix,2.2);
             }
+            Tyres(*region,region->drive);
+            if(region->trike)Tyres(*region,*region->trike);
             stats_.passiveCells+=region->mobility.LastWork();
             stats_.snowTransfers+=region->mobility.LastSnowTransfers();
         }

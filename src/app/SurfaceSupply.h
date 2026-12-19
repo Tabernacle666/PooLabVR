@@ -78,15 +78,17 @@ class SurfaceSupply {
     std::set<GpuTileKey> preparingKeys_;
     double soilTime_{};
     size_t visibleLeaves_{},detailSlots_{},poolSlots_{};
-    std::vector<SoilSprayBlock> blowerBlocks_;
-    void PublishBlower(Graphics& graphics){
-        const bool clearPrevious=!blowerBlocks_.empty();
-        blowerBlocks_.clear();
+    std::vector<SoilSprayBlock> sprayBlocks_;
+    void PublishSpray(Graphics& graphics){
+        const bool clearPrevious=!sprayBlocks_.empty();
+        sprayBlocks_.clear();
         technical_->VisitSpray([&](WorldPoint at,WorldPoint v,const Matter::SoilHistory& h,
                                    double age,double r,uint32_t seed,unsigned effect){
             const auto pos=SplitPosition(at);
-            const bool ring=effect==3,splash=effect==2,mist=effect==1;
-            const auto total=mist?24u:64u;
+            const bool ring=effect==Matter::Ripple,splash=effect==Matter::Crown,mist=effect==Matter::Wisp;
+            const bool ballistic=effect>=Matter::Sheet&&effect<=Matter::Chips;
+            const auto total=effect==Matter::Pebble?1u:effect==Matter::Dust?12u:
+                effect==Matter::Clod?6u:effect==Matter::Chips?18u:mist?24u:64u;
             const auto water=uint32_t(std::lround(std::clamp(h.waterFraction,0.,1.)*total));
             const auto snow=std::min(total-water,uint32_t(std::lround(std::clamp(h.snowFraction,0.,1.)*total)));
             const auto dry=total-water-snow;
@@ -105,15 +107,22 @@ class SurfaceSupply {
                 const uint32_t kind=i==2?3u:i==1?2u:
                     part.sandFraction+part.gravelFraction+part.dryEarthFraction>=.5?1u:0u;
                 const auto code=kind|4u|8u|(effect<<4)|(byte(rgb[0])<<8)|(byte(rgb[1])<<16)|(byte(rgb[2])<<24);
-                const float grain=float(ring?.018:splash?(i==2?.018:.048)*r:
+                const float grain=float(effect==Matter::Sheet?(i==2?.0065:i==1?.009:.008):
+                    effect==Matter::Chips?.005:effect==Matter::Pebble?.009:
+                    effect==Matter::Dust?.067:effect==Matter::Clod?std::min(.012,r*.63):
+                    ring?.018:splash?std::clamp((i==2?.012:.024)*r,.004,.013):
                     mist?(i==2?.010:r*.39):std::min(i==2?.014:.026,r*.24));
-                blowerBlocks_.push_back({{pos.high.x,pos.high.y,pos.high.z,float(r)},
+                // Spare float: exact 24-bit direction, not another GPU buffer.
+                const auto up=ballistic?surface_.body.Up(at):WorldPoint{};
+                const float axis=ballistic?float(byte(.5+.5*up.x)|(byte(.5+.5*up.y)<<8)|
+                                                (byte(.5+.5*up.z)<<16)):0.f;
+                sprayBlocks_.push_back({{pos.high.x,pos.high.y,pos.high.z,float(r)},
                     {float(v.x),float(v.y),float(v.z),float(age)},
-                    {pos.low.x,pos.low.y,pos.low.z,0.f},
-                    {seed*2654435761u+i*0x5312au,count,code,std::bit_cast<uint32_t>(grain)}});
+                    {pos.low.x,pos.low.y,pos.low.z,axis},
+                    {ring?seed:seed*2654435761u+i*0x5312au,count,code,std::bit_cast<uint32_t>(grain)}});
             }
         });
-        if(clearPrevious||!blowerBlocks_.empty())graphics.SetSoilSpray(blowerBlocks_);
+        if(clearPrevious||!sprayBlocks_.empty())graphics.SetSoilSpray(sprayBlocks_);
     }
     struct DetailGroup {
         Leaves leaves;
@@ -931,7 +940,7 @@ public:
         demand_=std::move(desired);
         const auto soilStart=Clock::now();
         UpdateTechnical(viewer,time,projection,residencyChanged,view,dt>0.?displacement:WorldPoint{});
-        if(technical_)PublishBlower(graphics);
+        if(technical_)PublishSpray(graphics);
         const auto now=Clock::now();
         if(technical_){
             const double ms=duration<double,std::milli>(now-soilStart).count();
