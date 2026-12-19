@@ -730,7 +730,7 @@ void DiagnosticLine(const char*) noexcept;
             residency.SetCompleted(CompletedFences());residency.Remove(officeVgaResidency);
         }
         officeVga={};officeVgaResidency=Invalid;officeVgaPending.clear();officeVgaLast.clear();
-        earthBackdropTexture=Invalid;forestFogTexture=Invalid;forestFogBounds={};forestFogHeight={};
+        forestFogTexture=Invalid;forestFogBounds={};forestFogHeight={};
         forestSpomNormal.fill(Invalid);forestSpomHeight.fill(Invalid);
         forestSpomHero={};forestSpomBlend={};forestSpomTick=0;
         textures.clear();surfaceData.clear();baseSurfaceData.clear();materialSlots.clear();materialSurfacesBySlot.clear();staticOpaqueOrder.clear();shadowSurfaceRevision.clear();dirtySurfaces.clear();release(aaSourceArraySrv);aaSource={};aaSourceLease.reset();visibleMaterialBits.clear();materialResidencyOffsets.clear();materialResidencyPages.clear();residencyPageSeen.clear();requiredResidencyPages.clear();residencyPageGeneration=1;
@@ -1090,9 +1090,6 @@ void DiagnosticLine(const char*) noexcept;
             if(forestSpomNormal[i]>=textures.size()||forestSpomHeight[i]>=textures.size())
                 Fail("Forest SPOM texture indices");
         }
-        earthBackdropTexture=assets.earthBackdropTexture;
-        earthBackdropCenter=assets.earthBackdropCenter;
-        if(earthBackdropTexture!=Invalid&&earthBackdropTexture>=textures.size())Fail("Earth backdrop atlas index");
         if(assets.forestFogTexture!=Invalid){
             if(assets.forestFogTexture>=textures.size())Fail("Forest fog atlas index");
             forestFogTexture=assets.forestFogTexture;forestFogBounds=assets.forestFogBounds;forestFogHeight=assets.forestFogHeight;

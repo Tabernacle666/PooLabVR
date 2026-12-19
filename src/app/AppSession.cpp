@@ -53,29 +53,6 @@
 
 namespace OASIS {
 namespace {
-// Independent of runtime mesh slots. The same geographic overlays as the
-// physical surface classify ocean, inland water, desert and ice.
-TextureData EarthBackdrop(const EarthAtlas& atlas){
-    TextureData map;
-    map.width=4096;map.height=2048;map.mips=1;
-    map.format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
-    map.offsets={0};map.bytes.resize(size_t(map.width)*map.height*4);
-    for(uint32_t y=0;y<map.height;++y){
-        const double lat=90.-(double(y)+.5)*180./map.height;
-        for(uint32_t x=0;x<map.width;++x){
-            const double lon=(double(x)+.5)*360./map.width-180.;
-            const auto s=atlas.At(EarthGeo::Coord{lat,lon});
-            // Display RGB sampled over Quebec, plus the sand and snow palettes.
-            const uint32_t rgb=s.Water()?(s.biome==16?0x080e13u:0x0a1015u):
-                s.Ice()?0xbfc6cdu:s.Desert()?0xa97e46u:
-                s.TreeWeight()>=.5f?0x0e240bu:0x14280fu;
-            auto* dst=map.bytes.data()+4*(size_t(y)*map.width+x);
-            dst[0]=std::byte((rgb>>16)&255u);dst[1]=std::byte((rgb>>8)&255u);
-            dst[2]=std::byte(rgb&255u);dst[3]=std::byte{255};
-        }
-    }
-    return map;
-}
 // Only explicit milestones on the render thread extend the MG2 startup deadline.
 thread_local std::atomic<ULONGLONG>* mg2StartupProgress{};
 }
@@ -2511,13 +2488,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             std::vector<BuildingFootprint> localMatter;
             for(const auto* mud:building->MudSites())localMatter.push_back(mud->Bounds());
             surfaceSupply.emplace(scene,building->Territory().Body(),TerritorialCatalog::Side*.5,localMatter);
-            if(EarthFreeRoam()){
-                if(scene.earthBackdropTexture==Invalid){
-                    scene.earthBackdropTexture=uint32_t(scene.textures.size());
-                    scene.textures.push_back(EarthBackdrop(*ActiveEarthAtlas));
-                }
-                scene.earthBackdropCenter=building->Territory().Body().center;
-            }
         }
     }
     const bool fixedDiagnosticFraming=automated&&logo;
@@ -2639,9 +2609,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     constexpr unsigned BetaBootstrapFrames=32u;
     unsigned betaBootstrapCompleted=0u;
     if(betaMode)graphics.WaitBootstrapFrame();
+    // The first frame has no located XR views yet. Seed with a 90 degree
+    // perspective, then use the most demanding tracked eye on later frames.
+    double terrainFocalPixels=.5*std::max(xr.Width(),xr.Height());
     if(surfaceSupply&&betaSpawn){
         const auto p=betaSpawn->p;
-        surfaceSupply->Prime(graphics,world,{p.x,p.y,p.z});
+        surfaceSupply->Prime(graphics,world,{p.x,p.y,p.z},terrainFocalPixels/atmosphere.mg2PixelError);
     }
     if(planetBenchmark)graphics.SetGpuTimestampTiming(true);
     if(sunTest)sunBenchmark.Start(graphics);
@@ -3292,13 +3265,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(!mugGun&&liveInput&&frame.shotHands[1u].fired)hap(HA::Projectile,1u);
         if(surfaceSupply&&!exitInitiated){
             const auto p=frame.input.head.p;
-            double projection=1.;
-            for(uint32_t eye=0;eye<frame.viewCount;++eye){
-                const auto& fov=frame.fov[eye];
-                projection=std::max({projection,
-                    double(xr.Width())/std::max(.01,std::tan(double(fov.angleRight))-std::tan(double(fov.angleLeft))),
-                    double(xr.Height())/std::max(.01,std::tan(double(fov.angleUp))-std::tan(double(fov.angleDown)))});
-            }
             const auto viewer=WorldPoint{p.x,p.y,p.z}+frame.input.headResidual;
             const auto basis=Matrix(frame.input.head);
             const auto axis=[&](XMFLOAT3 v){
@@ -3308,7 +3274,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             approach.forward=axis({0,0,1});
             approach.right=axis({1,0,0});
             approach.up=axis({0,1,0});
-            surfaceSupply->Advance(graphics,world,viewer,frame.input.time,projection,double(frame.displayPeriod)*1.e-9,approach);
+            surfaceSupply->Advance(graphics,world,viewer,frame.input.time,
+                terrainFocalPixels/atmosphere.mg2PixelError,double(frame.displayPeriod)*1.e-9,approach);
         }
         if(receptionContent&&!exitInitiated){
             const auto p=frame.input.head.p;
@@ -3595,14 +3562,22 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             // for the next early terrain update, never a capture override.
             if(surfaceSupply&&frame.tracked&&!captureView&&frame.viewCount){
                 EarthApproach next{};
+                double focal=0.;
                 for(uint32_t eye=0;eye<frame.viewCount;++eye){
                     const auto& f=frame.fov[eye];
+                    const double width=std::tan(double(f.angleRight))-std::tan(double(f.angleLeft));
+                    const double height=std::tan(double(f.angleUp))-std::tan(double(f.angleDown));
+                    if(!(width>0.&&height>0.))continue;
+                    focal=std::max({focal,xr.Width()/width,xr.Height()/height});
                     next.left=std::min(next.left,std::tan(double(f.angleLeft)));
                     next.rightEdge=std::max(next.rightEdge,std::tan(double(f.angleRight)));
                     next.bottom=std::min(next.bottom,std::tan(double(f.angleDown)));
                     next.top=std::max(next.top,std::tan(double(f.angleUp)));
                 }
-                if(next.left<next.rightEdge&&next.bottom<next.top)approach=next;
+                if(focal>0.&&std::isfinite(focal)){
+                    approach=next;
+                    terrainFocalPixels=focal;
+                }
             }
             if(!frame.tracked)frame.presentationFailure=XRFrameFailure::Tracking;
             if(targetMode)frame.targetOrigin=TargetCalibration::Ruler(building->Pilot());

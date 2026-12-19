@@ -75,22 +75,36 @@ geographic grid using 1 m vertical quantization):
 https://datacube.services.geo.ca/ows/elevation
 (Open Government Licence – Canada: https://open.canada.ca/en/open-government-licence-canada).
 Run tools/build_montreal_detail.py to regenerate the two detail layers.
-The preset keeps LOW trees and grass on firm ground, with irregular mapped
-park material zones chosen by elevation, slope and stable noise; no flattened
-laboratory fields. The 82°N sea-ice cap remains an artistic baseline.
+Earth free roam disables botanical population. Soil cover remains physical. The 82°N sea-ice cap remains an artistic baseline.
 Planetary rendering still uses its native macro tessellation; fine physical
 admission is distinct from this geographic/material baseline.
 
+### Earth coverage in free roam
+
+The terrain itself supplies colour and depth through the visible limb.
+There is no second globe in the sky composite. Initial publication includes
+the native horizon and the starting page. Later exchanges replace geometry
+only when the successor is ready. Editable cells and their continuation
+use the same relief, triangle material and vertex encoding.
+
+The continuation samples the reference sphere using the pixel error setting
+and the larger focal scale from the last tracked stereo views. This controls
+curvature sampling. It does not bound all geographic or material detail.
+The renderer needs these triangles as input. Run test_earth_orbit.cpp with
+the unpacked atlas to compare local coverage and combined coverage.
+
 ### Technical-soil admission in Earth free roam
 
-At 5,000 m above the local relief, EarthSoilAdmission starts preparing
-10 cm soil cells on demand. Each 64 m tangent chart has 2 m recipe tiles.
+EarthSoilAdmission prepares 10 cm soil cells on demand at any altitude.
+Each 64 m tangent chart has 2 m recipe tiles.
 The radial contact below the player stays available during head turns.
 One speculative probe runs per update, cycling through the head axis,
 motion, lower field, left and right. The early update uses the current
-world-space head basis and the last tracked stereo FOV. A descending ray
-can hit terrain farther than 5 km away. Level flight also looks ahead along
-the ground. Water under the player does not suppress coastal land targets.
+world-space head basis and the last tracked stereo FOV. An analytic bound from
+the atlas maximum
+and the dune amplitudes skips empty space while preserving the sample
+sequence near terrain. Level flight also looks ahead along the ground.
+Water under the player does not suppress coastal land targets.
 
 These sparse probes approximate the footprint and can miss narrow ridges.
 A prepared chart is reused by the normal contact path. It has no independent

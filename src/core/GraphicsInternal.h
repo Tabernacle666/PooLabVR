@@ -239,7 +239,7 @@ struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previ
     XMFLOAT4 eyeLow[MaxViews],traceBase,shuttleOrigin,roadOrigin,radialAir;
     XMFLOAT4X4 eyeInverse[MaxViews];
     XMUINT4 mobileLamps;XMFLOAT4 roadLamp;
-    XMUINT4 earthMap;XMFLOAT4 earthOrigin[MaxViews],earthEast,earthUp,earthNorth;
+    XMFLOAT4 orbitalSky; // x = altitude above reference sphere, y = Earth sky enabled
     XMFLOAT4X4 prevDlssVP[2];XMFLOAT4 dlssJitter;XMUINT4 dlssOutput;};
 static_assert(sizeof(Constants)%256==0);
 static_assert(sizeof(Constants)<=16u*D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT);
@@ -475,8 +475,6 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     std::array<uint32_t,4> forestSpomHero{};
     std::array<float,4> forestSpomBlend{};
     uint64_t forestSpomTick{};
-    uint32_t earthBackdropTexture{Invalid};
-    WorldPoint earthBackdropCenter{};
     uint32_t forestFogTexture{Invalid};
     XMFLOAT4 forestFogBounds{};XMFLOAT2 forestFogHeight{};
     std::vector<SurfaceSettings> surfaceEdits;

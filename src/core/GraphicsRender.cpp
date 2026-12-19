@@ -724,15 +724,6 @@ float Halton(uint32_t index,uint32_t base){
             c.dlssJitter={Halton(sample,2)-.5f,Halton(sample,3)-.5f,0.f,0.f};
         }
         for(uint32_t view=0;view<xr.viewCount;view++){
-            if(earthBackdropTexture!=Invalid){
-                const auto& ep=xr.eyes[view];
-                const auto rel=(xr.worldEyesValid?xr.worldEyes[view]:WorldPoint{ep.x,ep.y,ep.z})-earthBackdropCenter;
-                const auto axis=[](WorldPoint v){return XMFLOAT4{float(v.x),float(v.y),float(v.z),0.f};};
-                c.earthMap={Physical(textures[earthBackdropTexture].descriptor),1u,0u,0u};
-                c.earthOrigin[view]=axis(rel);
-                c.earthOrigin[view].w=float(Planet::Radius);
-                c.earthEast=axis(EarthGeo::East());c.earthUp=axis(EarthGeo::Up());c.earthNorth=axis(EarthGeo::North());
-            }
             c.vp[view]=xr.vp[view];
             c.inverseVP[view]=xr.inverseVP[view];
             if(useDlss){
@@ -836,6 +827,7 @@ float Halton(uint32_t index,uint32_t base){
         c.weatherDrift={xr.input.weatherDrift.x,0.f,xr.input.weatherDrift.z,xr.input.weatherStorm};
         for(size_t i=0;i<5;++i){c.weatherCenters[i]=atmosphere.weatherCenters[i];c.weatherHalves[i]=atmosphere.weatherHalves[i];}
         c.radialAir=xr.input.radialAir;
+        c.orbitalSky={xr.input.earthSurface?xr.input.earthAltitude:0.f,xr.input.earthSurface?1.f:0.f,0.f,0.f};
         c.forestFogExtension=xr.input.forestFogExtension;
         if(solarSystem&&atmosphere.forestAtmosphere&&c.forestFogExtension.w!=0.f)
             c.forestAtmosphere.x=std::max(0.f,atmosphere.forestFog);

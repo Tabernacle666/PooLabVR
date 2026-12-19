@@ -266,6 +266,22 @@ class SurfaceSupply {
         if(n.x*up.x+n.y*up.y+n.z*up.z<0.)n=n*(-1.);
         return n*(1./len);
     }
+    // Detailed cells and the continuation to the limb share material,
+    // normal, coastline and anchor-relative vertex encoding.
+    static void AppendVertex(const PlanetSurface& surface,Batch& batch,WorldPoint p,float biome,WorldPoint normal){
+        const auto rel=p-surface.body.center;
+        const auto n=EarthFreeRoam()?normal:surface.body.Up(p);
+        const auto uv=EarthFreeRoam()?rel:p;
+        const auto v=RelativeTo(p,batch.anchor);
+        batch.radius=std::max(batch.radius,float((p-batch.anchor).Length()));
+        batch.vertices.push_back(Vertex{{v.x,v.y,v.z},{float(n.x),float(n.y),float(n.z)},
+            {float(uv.x/2.1),float(uv.z/2.1)},{OceanGeography::Coast(rel),biome}});
+    }
+    static void AppendGround(const PlanetSurface& surface,Batch& batch,WorldPoint x,WorldPoint y,WorldPoint z){
+        const float biome=EarthFreeRoam()?EarthTerrainClass((x+y+z)*(1./3.)-surface.body.center):1.f;
+        const auto n=EarthFreeRoam()?ReliefNormal(surface,x,y,z):WorldPoint{};
+        for(auto point:{x,y,z})AppendVertex(surface,batch,point,biome,n);
+    }
     static bool SameBorder(const Leaf& a,const Leaf& b){
         for(int i=0;i<=20;++i)
             for(int j:{i,420+i,i*21,i*21+20})
@@ -312,17 +328,8 @@ class SurfaceSupply {
         Batch batch;batch.key=key;
         const auto half=PlanetSurface::Page*.5;
         batch.anchor=surface.Lower(key)+WorldPoint{half,half,half};
-        const auto vertex=[&](WorldPoint p,float biome,WorldPoint reliefNormal){
-            const auto n=EarthFreeRoam()?reliefNormal:surface.body.Up(p);
-            batch.radius=std::max(batch.radius,float((p-batch.anchor).Length()));
-            const auto v=RelativeTo(p,batch.anchor);
-            batch.vertices.push_back(Vertex{{v.x,v.y,v.z},{float(n.x),float(n.y),float(n.z)},
-                {float((p.x-(EarthFreeRoam()?surface.body.center.x:0.))/2.1),float((p.z-(EarthFreeRoam()?surface.body.center.z:0.))/2.1)},{OceanGeography::Coast(p-surface.body.center),biome}});
-        };
         const auto emit=[&](WorldPoint x,WorldPoint y,WorldPoint z){
-            const float biome=EarthFreeRoam()?EarthTerrainClass((x+y+z)*(1./3.)-surface.body.center):1.f;
-            const auto n=EarthFreeRoam()?ReliefNormal(surface,x,y,z):WorldPoint{};
-            vertex(x,biome,n);vertex(y,biome,n);vertex(z,biome,n);
+            AppendGround(surface,batch,x,y,z);
         };
         const auto triangle=[&](GpuTileKey cell,WorldPoint a,WorldPoint b,WorldPoint c){
             const auto found=localCuts.find(cell);
@@ -412,7 +419,9 @@ class SurfaceSupply {
                     const auto cover=unsigned(leaf->cover[cell]);
                     const bool mud=Matter::IslandMud(leaf->substrate)&&(cover==0||cover==4||cover==3);
                     const float biome=mud?26.f:classes[std::min(cover,9u)];
-                    vertex(a.point,biome,a.normal);vertex(b.point,biome,b.normal);vertex(c.point,biome,c.normal);
+                    AppendVertex(surface,batch,a.point,biome,a.normal);
+                    AppendVertex(surface,batch,b.point,biome,b.normal);
+                    AppendVertex(surface,batch,c.point,biome,c.normal);
                     if(!leaf->print)return;
                     const auto& mark=(*leaf->print)[cell];
                     if(!mark.code)return;
@@ -448,22 +457,12 @@ class SurfaceSupply {
     std::optional<Extension> staging_;
     std::future<Extension> horizon_;
     static Extension BuildExtension(PlanetSurface surface,WorldPoint eye,Extension result,uint32_t capacity,std::vector<BuildingFootprint> matter){
-        auto vertex=[&](WorldPoint p,float biome,WorldPoint reliefNormal){
-            auto& batch=result.batches.back();
-            const auto n=EarthFreeRoam()?reliefNormal:surface.body.Up(p);
-            const auto v=RelativeTo(p,batch.anchor);
-            batch.radius=std::max(batch.radius,float((p-batch.anchor).Length()));
-            batch.vertices.push_back(Vertex{{v.x,v.y,v.z},{float(n.x),float(n.y),float(n.z)},
-                {float((p.x-(EarthFreeRoam()?surface.body.center.x:0.))/2.1),float((p.z-(EarthFreeRoam()?surface.body.center.z:0.))/2.1)},{OceanGeography::Coast(p-surface.body.center),biome}});
-        };
         surface.Extend(eye,result.reach,result.projection,result.fine,[&](WorldPoint a,WorldPoint b,WorldPoint c){
             EmitOutsideSites(surface,matter,0,surface.Warp(a),surface.Warp(b),surface.Warp(c),[&](WorldPoint x,WorldPoint y,WorldPoint z){
-                const float biome=EarthFreeRoam()?EarthTerrainClass((x+y+z)*(1./3.)-surface.body.center):1.f;
                 if(result.batches.empty()||result.batches.back().vertices.size()>=3ull*capacity){
                     Batch block;block.anchor=x;result.batches.push_back(std::move(block));
                 }
-                const auto n=EarthFreeRoam()?ReliefNormal(surface,x,y,z):WorldPoint{};
-                vertex(x,biome,n);vertex(y,biome,n);vertex(z,biome,n);
+                AppendGround(surface,result.batches.back(),x,y,z);
             });
         });
         return result;
@@ -588,43 +587,48 @@ class SurfaceSupply {
             return products;
         });
     }
-    void Extend(Graphics& graphics,WorldRegistry& world,WorldPoint eye,double projection){
+    void PublishExtension(Graphics& graphics,WorldRegistry& world,bool bootstrap){
+        auto& next=*staging_;
+        // Discard an obsolete launch without removing the current shell.
+        for(auto key:next.fine)if(!pages_.contains(key)||!CompleteFine(graphics,key,pages_.at(key))){
+            for(const auto& part:next.meshes)Retire(graphics,world,part);
+            staging_.reset();return;
+        }
+        while(!next.batches.empty()){
+            auto& block=next.batches.back();
+            auto mesh=Upload(graphics,block.vertices);
+            if(!mesh)return;
+            next.meshes.push_back({*mesh,0,block.anchor,{},block.radius});
+            next.batches.pop_back();
+        }
+        if(bootstrap)graphics.WaitBootstrapFrame();
+        for(auto& part:next.meshes)if(!graphics.RuntimeMeshReady(part.mesh))return;
+        // One registry transaction: remove the old coarse shell and any
+        // fine routes not owned by the new one; reveal only exact holes.
+        std::vector<uint64_t> removed;
+        std::vector<WorldObject> added;
+        std::vector<Page*> reveal;
+        for(const auto& part:active_.meshes)if(part.route)removed.push_back(part.route);
+        for(auto& [key,parts]:pages_)for(auto& part:parts){
+            if(next.fine.contains(key)){
+                if(!part.route){added.push_back(Object(part));reveal.push_back(&part);}
+            }else if(part.route){removed.push_back(part.route);part.route=0;}
+        }
+        for(auto& part:next.meshes){added.push_back(Object(part));reveal.push_back(&part);}
+        const auto ids=world.ApplyBatch({},removed,added,{},{},true);
+        for(size_t i=0;i<reveal.size();++i)reveal[i]->route=ids.at(i);
+        for(const auto& part:active_.meshes)graphics.ReleaseRuntimeMesh(part.mesh);
+        active_=std::move(next);staging_.reset();
+    }
+    void Extend(Graphics& graphics,WorldRegistry& world,WorldPoint eye,double projection,bool bootstrap=false){
         using namespace std::chrono;
         if(horizon_.valid()){
             if(horizon_.wait_for(seconds(0))!=std::future_status::ready)return;
             staging_=horizon_.get();
         }
         if(staging_){
-            auto& next=*staging_;
-            // Discard an obsolete launch without removing the current shell.
-            for(auto key:next.fine)if(!pages_.contains(key)||!CompleteFine(graphics,key,pages_.at(key))){
-                for(const auto& part:next.meshes)Retire(graphics,world,part);
-                staging_.reset();return;
-            }
-            while(!next.batches.empty()){
-                auto& block=next.batches.back();
-                auto mesh=Upload(graphics,block.vertices);
-                if(!mesh)return;
-                next.meshes.push_back({*mesh,0,block.anchor,{},block.radius});
-                next.batches.pop_back();
-            }
-            for(auto& part:next.meshes)if(!graphics.RuntimeMeshReady(part.mesh))return;
-            // One registry transaction: remove the old coarse shell and any
-            // fine routes not owned by the new one; reveal only exact holes.
-            std::vector<uint64_t> removed;
-            std::vector<WorldObject> added;
-            std::vector<Page*> reveal;
-            for(const auto& part:active_.meshes)if(part.route)removed.push_back(part.route);
-            for(auto& [key,parts]:pages_)for(auto& part:parts){
-                if(next.fine.contains(key)){
-                    if(!part.route){added.push_back(Object(part));reveal.push_back(&part);}
-                }else if(part.route){removed.push_back(part.route);part.route=0;}
-            }
-            for(auto& part:next.meshes){added.push_back(Object(part));reveal.push_back(&part);}
-            const auto ids=world.ApplyBatch({},removed,added,{},{},true);
-            for(size_t i=0;i<reveal.size();++i)reveal[i]->route=ids.at(i);
-            for(const auto& part:active_.meshes)graphics.ReleaseRuntimeMesh(part.mesh);
-            active_=std::move(next);staging_.reset();
+            PublishExtension(graphics,world,false);
+            if(staging_)return;
         }
         const auto chord=surface_.HorizonChord(eye);
         if(chord<=surface_.fineReach){
@@ -643,7 +647,11 @@ class SurfaceSupply {
         request.surface=point;request.reach=std::ceil(chord/page)*page+page;
         request.projection=std::ceil(projection/64.)*64.; // conservative reuse despite subpixel FOV jitter
         request.fine=std::move(complete);
-        horizon_=std::async(std::launch::async,BuildExtension,surface_,eye,std::move(request),capacity_,localMatter_);
+        if(bootstrap){
+            staging_=BuildExtension(surface_,eye,std::move(request),capacity_,localMatter_);
+            PublishExtension(graphics,world,true);
+            if(!active_.reach)Fail("Initial native Earth horizon publication");
+        }else horizon_=std::async(std::launch::async,BuildExtension,surface_,eye,std::move(request),capacity_,localMatter_);
     }
 public:
     SurfaceSupply(const SceneData& scene,const Planet& body,double half,std::vector<BuildingFootprint> matter={}):surface_{body,half,FirstPlanetReception?ReceptionResidentRadius:PlanetSurface::Stock},localMatter_(matter){
@@ -663,10 +671,9 @@ public:
         }
     }
     ~SurfaceSupply(){if(technical_&&ActivePlanetSoil==&*technical_)ActivePlanetSoil=nullptr;}
-    // Bootstrap only the page containing the initial eye's surface point,
-    // using the very same resident page and retirement path as later movement.
-    // The rest of the requested stock is supplied by Advance as usual.
-    void Prime(Graphics& graphics,WorldRegistry& world,WorldPoint viewer){
+    // Publish the starting patch and its native horizon before the first
+    // stereo frame. In flight the replacement pipeline remains asynchronous.
+    void Prime(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double projection){
         started_=Clock::now();
         for(const auto key:surface_.Request(viewer,0.)){
             auto product=Build(surface_,key,localMatter_);
@@ -680,7 +687,9 @@ public:
                 }
             }
             PublishReady(graphics,world);
+            if(technical_)demand_.insert(key);
         }
+        if(technical_)Extend(graphics,world,viewer,projection,true);
     }
     void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection,double displaySeconds,const EarthApproach& view){
         using namespace std::chrono;

@@ -117,6 +117,7 @@ struct FrameInput {
     float earthGust{},earthGustPhase{};
     XMFLOAT3 earthGustDirection{};
     bool earthSurface{},earthBareTerrain{}; // planetary local sky and clear barren-biome validation
+    float earthAltitude{}; // sea-level altitude for the transition to space
     float forestGroundY{};
     XMFLOAT4 radialAir{}; // local vertical, altitude relative to exterior soil
     double weatherTime{}; // common BETA weather clock, independent of frame cadence

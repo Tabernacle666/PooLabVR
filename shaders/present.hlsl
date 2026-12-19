@@ -388,32 +388,6 @@ float2 WarpSphere(float2 uv,SpherePath path,uint view,float4 sphere,float wave){
     const float chord=saturate((path.exit-path.entry)/(2.f*sphere.w));
     return radial*(wave*.5f*chord*chord/radius);
 }
-// Only uncovered samples consult the globe. Never write proxy depth to XR,
-// Hi-Z, terrain contacts or the surface streaming system.
-bool EarthBackdropHit(float3 ray,uint view,out float3 radiance){
-    radiance=0.f;
-    const float4 body=earthOrigin[view];
-    const float3 origin=body.xyz;
-    const float radialDistance=length(origin);
-    const float radius=body.w-1000.f;
-    const float along=-dot(origin,ray);
-    if(along<=0.f||radialDistance<=radius)return false;
-    const float3 closest=origin+along*ray;
-    const float chord2=radius*radius-dot(closest,closest);
-    if(chord2<0.f)return false;
-    const float3 n=normalize(closest-sqrt(chord2)*ray);
-    const float3 geo=n.x*earthEast.xyz+n.y*earthUp.xyz+n.z*earthNorth.xyz;
-    const float longitude=dot(geo.xy,geo.xy)>1.e-14f?atan2(geo.y,geo.x):0.f;
-    float2 coord=float2(.5f+longitude*.15915494309f,.5f-asin(clamp(geo.z,-1.f,1.f))*.31830988618f);
-    Texture2D<float4> atlas=ResourceDescriptorHeap[earthMap.x];
-    SamplerState wrapEarth=SamplerDescriptorHeap[0];
-    coord.y=clamp(coord.y,.5f/2048.f,1.f-.5f/2048.f);
-    const float3 target=atlas.SampleLevel(wrapEarth,coord,0.f).rgb;
-    // Invert the final ACES fit so sampled display colors survive tone mapping.
-    const float3 a=2.51f-2.43f*target,b=.03f-.59f*target;
-    radiance=(sqrt(b*b+.56f*a*target)-b)/(2.f*a);
-    return true;
-}
 float3 CosmicBackground(float3 ray){
     if(solarSun.w>0.f)ray=Rotate(ray,solarOrientation);
     const float2 oct=ray.xy/(abs(ray.x)+abs(ray.y)+abs(ray.z));
@@ -439,9 +413,8 @@ float3 CosmicBackground(float3 ray){
             nativeSky.x*float3(.001f,.002f,.005f);
         starVisibility=1.f-smoothstep(-.309f,-.07f,SkyVertical(sd));
     }
-    if(earthMap.y!=0u){
-        const float altitude=length(earthOrigin[0].xyz)-earthOrigin[0].w;
-        const float space=smoothstep(10000.f,100000.f,altitude);
+    if(orbitalSky.x>10000.f){
+        const float space=smoothstep(10000.f,100000.f,orbitalSky.x);
         background*=1.f-space;
         starVisibility=lerp(starVisibility,1.f,space);
     }
@@ -880,13 +853,9 @@ Present Tonemap(Out i){
     float depth=z;
     float distance=(spherePair.x!=0u||fixedWorld)&&z>0.f?length(EyeVector(uv,z,i.view)):1.e20f;
     if(stellarSky){
-        bool globe=false;
-        [branch]if(sky&&earthMap.y!=0u){
-            float3 groundColor;
-            globe=EarthBackdropHit(normalize(fieldRay),i.view,groundColor);
-            if(globe)color=groundColor;
-        }
-        if(!globe){
+        // The local sun and moon discs belong behind opaque Earth terrain,
+        // even where the native surface is farther than their proxy depth.
+        if(sky||orbitalSky.y==0.f){
             CompositeSun(i,fieldRay,color,distance,depth);
             CompositeMoon(i,fieldRay,color,distance,depth);
         }

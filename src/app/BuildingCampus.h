@@ -490,6 +490,7 @@ public:
                 double height=body.Altitude(head);
                 if(EarthFreeRoam()){
                     input.earthSurface=true;
+                    input.earthAltitude=float(height);
                     const auto geo=ActiveEarthAtlas->At(head-body.center);
                     input.earthBareTerrain=geo.Desert()||geo.Ice();
                     input.earthBarrenKind=geo.Ice()?2u:geo.Desert()?1u:0u;
