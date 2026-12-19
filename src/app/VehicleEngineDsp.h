@@ -115,6 +115,7 @@ private:
     float previous_{}, dc_{};
     float afterfireWindow_{}, afterfire_{}, valveRattle_{};
     float previousThrottle_{};
+    float gxGain_{1.f},gxBody_{};
     float fanRpm_{},fanPhase_{},bladeLoad_{},airSlow_{},airFast_{},knock_{};
     std::uint32_t airSeed_{0x290210u};
     bool missedPending_{},missedPrevious_{},skipCycle_{};

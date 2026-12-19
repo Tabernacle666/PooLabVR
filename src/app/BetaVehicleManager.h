@@ -283,6 +283,7 @@ class BetaVehicleManager {
     std::vector<SceneNode> poses_;
     std::vector<float> weights_;
     Slot* rider_{};
+    bool fourTrax_{};
     unsigned earthResetCycle_{};
     RenderContributions base_{};
     XMFLOAT4X4 boardFrom_{};
@@ -324,6 +325,7 @@ public:
     BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player,XMFLOAT3 ship,bool night=false,bool includeBike=true)
         :bigRedSpawn_(Spawn(building,flora,player)),mud_(building.MudExperiment()),mudSites_(building.MudSites()){
         if(GetEnvironmentVariableW(L"OASIS_FOURTRAX_GLB",nullptr,0)){
+            fourTrax_=true;
             bigRedTuning_=VehicleLab::FactoryFourTrax;
             slots_.push_back(std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,bigRedSpawn_,L"OASIS_FOURTRAX_GLB",0u,bigRedTuning_,night));
         }else slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
@@ -382,6 +384,7 @@ public:
         return rider_->SeatPosition();
     }
     VehicleLab::BigRedTelemetry RiderState()const{return rider_?rider_->BigRedState():VehicleLab::BigRedTelemetry{};}
+    bool RiderFourTrax()const{return fourTrax_&&rider_==slots_.front().get();}
     bool RiderBike()const{return slots_.size()>1&&rider_==slots_[1].get();}
     bool HandLampActive()const{for(const auto& slot:slots_)if(slot->HandLampActive())return true;return false;}
     bool Frame(FrameInput& frame,const Pose* raw,const XMFLOAT4X4& walking,WorldPoint walkingOrigin,bool allowBoard,XMFLOAT4X4& out){

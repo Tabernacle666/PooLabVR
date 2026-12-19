@@ -1,4 +1,5 @@
 #include "VehicleEngineDsp.h"
+#include "BigRedTuning.h"
 
 #include <algorithm>
 #include <cmath>
@@ -44,6 +45,15 @@ constexpr EngineSoundProfile FourTrax300{
 };
 // Independent short-exhaust industrial single. SI dimensions other than
 // displacement and bore are acoustic estimates for the Berco installation.
+// Apply the same three-knot law as Big Red to combustion only. Leave
+// the independently synthesized vane, belt and discharge levels unchanged.
+constexpr auto GX390Volume=[](){
+    BigRedTuning t{};
+    t.volumeX1=1400.f;t.volumeY1=300.f;
+    t.volumeX2=2200.f;t.volumeY2=155.f;
+    t.volumeX3=3600.f;t.volumeY3=115.f;
+    return t;
+}();
 constexpr EngineSoundProfile GX390{
     {1,{1},{},{},.389f,.088f,46.f,133.f,365.f,282.f,.23f,31.f,56},
     {.125f,.031f,.0017f,.062f,.032f,.81f},
@@ -227,6 +237,7 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
     const float exhaustSamplesM = SampleRate / exhaustSpeed;
     const float intakeSamples = p.intake.runnerLengthM * SampleRate / AirSpeed;
     const float intakeLoss = std::exp(-p.intake.runnerLengthM * p.intake.wallLoss);
+    const float motorGain=p.auxiliary?GX390Volume.Volume(rpm):1.f;
     const float intakeDirect = Transmission(p.intake.runnerDiameterM, p.intake.outletDiameterM);
     const float exhaustDirect = Transmission(p.exhaust.runnerDiameterM, p.exhaust.outletDiameterM);
     const float downpipeLoss = std::exp(-p.downpipeM * p.exhaust.wallLoss);
@@ -327,8 +338,15 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
 
         const float valveNoise=float((pulseSeed_>>8u)&127u)/63.5f-1.f;
         const float mechanical=overrun*valveRattle_*(.7f*valveNoise+.3f)*.045f;
+        float engineVoice=blockAir+intakeAir+tail+mechanical;
         float implement=0.f;
         if(p.auxiliary){
+            gxGain_=Approach(gxGain_,motorGain,smooth);
+            // Full intake and falling RPM bring out the low resonances of
+            // the single cylinder. Do not low-pass the snow leaving the chute.
+            const float strain=Unit((2200.f-rpm_)/300.f)*Unit((throttle_-.72f)/.24f);
+            gxBody_+=.034f*(engineVoice-gxBody_);
+            engineVoice=gxGain_*std::lerp(engineVoice,gxBody_*1.25f,.62f*strain);
             fanRpm_=Approach(fanRpm_,target.fanRpm,smooth);
             bladeLoad_=Approach(bladeLoad_,Unit(target.toolLoad),smooth);
             fanPhase_=Wrap(fanPhase_+fanRpm_/(60.f*SampleRate));
@@ -345,7 +363,7 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
             knock_*=.996f;
             implement=blower*speed*speed+knock_*(belt+.3f*white);
         }
-        const float mix = blockAir + intakeAir + tail + mechanical + implement;
+        const float mix = engineVoice + implement;
         dc_ = mix - previous_ + dcPole * dc_;
         if (std::abs(dc_) < 1.e-20f) dc_ = 0.f;
         previous_ = mix;

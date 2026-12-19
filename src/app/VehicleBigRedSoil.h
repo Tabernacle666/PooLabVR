@@ -4,6 +4,7 @@
 #include "SoilWheelSupport.h"
 #include <array>
 #include <numbers>
+#include <limits>
 #include <optional>
 
 namespace OASIS::VehicleLab {
@@ -40,6 +41,9 @@ struct AtcSoilMotion {
 
 struct FrontImplementLoad {
     double mass{},down{},drag{},side{},forward{},yaw{};
+    // Swept clearance at the lip, expressed as admissible advance per second.
+    // An empty head imposes no contact constraint.
+    double advanceLimit{std::numeric_limits<double>::infinity()};
 };
 
 class AtcSoilDrive {
@@ -132,6 +136,7 @@ class AtcSoilDrive {
 public:
     AtcSoilSetup setup{};
     FourTraxPrint tirePrint;
+    double implementReactionN{};
     std::array<double,4> sinkageM{},normalLoadN{},shearVolumeM3{},bearingVolumeM3{};
     explicit AtcSoilDrive(AtcSoilSetup s):setup(s){}
     void SetRoadPlane(double height,double pitch,double roll,double yaw,double waterDepth){
@@ -544,16 +549,28 @@ public:
         }
         const double movingMass=s.massKg+tool.mass;
         vx+=fx*dt/movingMass;vz+=fz*dt/movingMass;
+        implementReactionN=0.;
         if(tool.drag>0.){
             const double along=std::max(0.,vx*sinY+vz*cosY);
             const double stop=std::min(along,tool.drag*dt/movingMass);
             vx-=stop*sinY;vz-=stop*cosY;
-            pitchMoment-=stop*movingMass/dt*.37;
+            implementReactionN=stop*movingMass/dt;
+            pitchMoment-=implementReactionN*.37;
         }
         const double speed=std::hypot(vx,vz);
         if(speed>0.){
             const double factor=std::max(0.,1.-rolling*dt/(movingMass*speed));
             vx*=factor;vz*=factor;
+        }
+        if(tool.mass>0.){
+            // Resolve uncut material against chassis translation only. The
+            // wheels can still spin, the clutch can slip and reverse stays free.
+            const double excess=std::max(0.,vx*sinY+vz*cosY-tool.advanceLimit);
+            vx-=excess*sinY;vz-=excess*cosY;
+            implementReactionN+=excess*movingMass/dt;
+            // Only sustained thrust loads the compliant hitch in pitch.
+            // A one-tick contact correction must not launch the head.
+            pitchMoment-=std::min(excess*movingMass/dt,s.massKg*s.gravity*s.firmFriction)*.37;
         }
         if(bladeWidth>0.){
             auto swept=m;swept.forwardMps=vx*sinY+vz*cosY;

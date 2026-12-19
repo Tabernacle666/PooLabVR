@@ -91,8 +91,8 @@ class FourTraxSession final {
 
     VehicleInteraction rider_;
     RiderCamera camera_;
-    StickShift shift_;
-    ThrottleArm throttle_;
+    FourTraxAutomatic automatic_;
+    ThrottleArm throttle_,reverseArm_;
     bool demo_{},running_{};
     Berco48 blower_;
     std::vector<unsigned char> implement_,bladeHead_;
@@ -312,17 +312,19 @@ class FourTraxSession final {
             }
         }
         const auto before=vehicle_.gear;
+        AtcCommand pedals{};
+        bool allowReverse=false;
         if(!demo_){
             const bool seated=active&&rider_.Seated();
             const bool handsOn=seated&&(leftGrip||rightGrip);
             const auto gestures=rig_.ReadDrive(hands,Feedback(),bind_);
-            const int step=shift_.Update(frame.Vector(actions.turn).x,handsOn);
             const bool rear=seated&&frame.Down(actions.vehicleRearBrake,1);
-            const double front=seated?frame.Analog(actions.primary,0):0.;
-            command_={-gestures.steering,
-                      throttle_.Update(frame.Analog(actions.secondary,1),handsOn&&vehicle_.engineRunning&&right.tracked),
-                      front,rear?1.:0.,
-                      AtcShift(command_.gear,step,vehicle_.speed)};
+            const double front=seated&&left.tracked?frame.Analog(actions.primary,0):0.;
+            const bool driving=handsOn&&vehicle_.engineRunning;
+            allowReverse=reverseArm_.Update(front,driving&&left.tracked)>.05;
+            pedals={-gestures.steering,throttle_.Update(frame.Analog(actions.secondary,1),driving&&right.tracked),
+                    front,rear?1.:0.,vehicle_.gear};
+            if(!driving)automatic_={};
         }
         accumulated_+=(Running()||demo_)?dt:0.;
         double frontRadians=0.,rearRadians=0.;
@@ -347,6 +349,7 @@ class FourTraxSession final {
                     {vehicle_.x,vehicle_.z,vehicle_.yaw,vehicle_.speed,vehicle_.lateralSpeed,vehicle_.yawRate},
                     vehicle_.Drive());
             }
+            if(!demo_)command_=automatic_.Select(vehicle_,pedals,allowReverse);
             vehicle_.Step(command_,terrain_.x-edge,terrain_.x+edge,terrain_.y-edge,terrain_.y+edge);
             if(planetSoil_)ExitChart();
             else if(road_)road_->Move(vehicle_.x-previousX,vehicle_.z-previousZ);
@@ -443,6 +446,7 @@ public:
     void LeaveSeat(){
         blower_.Drain();
         rider_={};vehicle_.SetEngine(false);vehicle_.speed=vehicle_.lateralSpeed=vehicle_.yawRate=0.;vehicle_.frontOmega=vehicle_.rearOmega=0.;
+        automatic_={};throttle_={};reverseArm_={};
         command_={};command_.gear=vehicle_.gear;Apply({},0.,0.,vehicle_.gear);
     }
     bool Mounted()const{return rider_.Occupied();}
@@ -523,7 +527,8 @@ public:
         vehicle_.Drive().ClearContacts();
         vehicle_.axlesInitialized=false;vehicle_.speed=vehicle_.lateralSpeed=vehicle_.yawRate=0.;
         vehicle_.rearOmega=vehicle_.frontOmega=0.;
-        vehicle_.gear=AtcGear::Neutral;command_={};command_.gear=vehicle_.gear;
+        vehicle_.gear=AtcGear::Neutral;automatic_={};throttle_={};reverseArm_={};
+        command_={};command_.gear=vehicle_.gear;
         vehicle_.frontWheelDelta=vehicle_.rearWheelDelta=0.;
         vehicle_.shiftClutch=1.;vehicle_.neutralTakeUp=false;
         accumulated_=0.;previousTime_=0;frontSpin_=rearSpin_=0.;
@@ -550,7 +555,8 @@ public:
         vehicle_.axlesInitialized=false;vehicle_.speed=vehicle_.lateralSpeed=vehicle_.yawRate=0.;
         vehicle_.rearOmega=vehicle_.frontOmega=0.;
         vehicle_.x=x; vehicle_.z=z;vehicle_.yaw=yaw;
-        vehicle_.gear=AtcGear::Neutral;command_={};command_.gear=vehicle_.gear;
+        vehicle_.gear=AtcGear::Neutral;automatic_={};throttle_={};reverseArm_={};
+        command_={};command_.gear=vehicle_.gear;
         vehicle_.frontWheelDelta=vehicle_.rearWheelDelta=0.;
         vehicle_.shiftClutch=1.;vehicle_.neutralTakeUp=false;
         accumulated_=0.;previousTime_=0;frontSpin_=rearSpin_=0.;

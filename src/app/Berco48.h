@@ -10,6 +10,12 @@ struct BercoMotor {
     double crank=1400./rpmScale,fan=crank,screw=crank;
     double throttle=.10,charge=.10,torque=2.5,load{},integral{};
     double phase{},beltTravel{},fanPhase{},screwPhase{},cycle{},missWait=1.2,hold{},surge{},ramp{};
+    // Seconds of material queued at rated flow. Adjust these independently
+    // of terrain density, the FourTrax clutch and the 2200 rpm governor.
+    static constexpr double packStartS=.012,packFullS=.070;
+    static constexpr double packRiseS=.12,packReleaseS=.45;
+    static constexpr double packedRpm=1900.,packedFeedLoss=.24;
+    double packing{};
     double rock{},rockRate{},variation=1.,idleTrim{},previousLoad{},deceleration{};
     unsigned seed=0x471a943u,misses{};
     bool skipped{};
@@ -39,7 +45,7 @@ struct BercoMotor {
         a-=impulse/ja;b+=impulse/jb;
     }
     // Throughput in m³/s. Work includes lift, breakup and exit kinetic energy.
-    double Step(double demand,double density,double cuttingJkg){
+    double Step(double demand,double density,double cuttingJkg,double bankM3=0.){
         const bool contact=demand>1.e-9;
         if(contact&&hold<=0.){
             surge=36.+54.*Rand();ramp=0.;
@@ -53,9 +59,22 @@ struct BercoMotor {
         // accelerating allows even a heavy charge to cross governed speed.
         const double budget=std::lerp(12.,20.8,std::clamp((rpm-1740.)/450.,0.,1.))-
             (hold>0.?2.2*std::clamp(1.-ramp/.53,0.,1.):0.);
+        // Backlog is time to empty the face at rated capacity, not demand
+        // divided by a single 120 Hz tick. A short bite still gets its surge.
+        const double rated=std::min(.16,20.8*(2200./rpmScale)/std::max(1.,work));
+        const double backlog=bankM3/std::max(.001,rated);
+        const double pressure=std::clamp((backlog-packStartS)/(packFullS-packStartS),0.,1.);
+        packing+=(pressure-packing)*(1.-std::exp(-dt/(pressure>packing?packRiseS:packReleaseS)));
+        const double strain=packing*std::clamp((ramp-.38)/.38,0.,1.);
         const double capacity=std::min(.16*screw*rpmScale/2200.,budget*fan/std::max(1.,work));
-        const double rate=std::min(std::max(0.,demand),std::max(0.,capacity));
+        const double rate=std::min(std::max(0.,demand),std::max(0.,capacity*(1.-packedFeedLoss*strain)));
         load=rate*work/std::max(fan,1.);
+        // A packed auger churns and compacts the remaining face. At wide
+        // open throttle the extra torque balances the GX near 1900 rpm.
+        // The regulator still asks for 2200 and recovers as the face clears.
+        const double packedTorque=std::clamp(21.1+.019*(rpm-packedRpm),9.,26.);
+        const double fill=std::min(1.,rate/std::max(.001,capacity*.65));
+        load+=strain*fill*std::max(0.,packedTorque-load);
         const double losses=1.25+.005*crank+.000024*fan*fan;
         const double error=goal-rpm;
         const double full=std::clamp(25.8-.003*std::abs(2400.-rpm),18.,25.8);
@@ -134,6 +153,7 @@ struct Berco48 {
         if(!attached)return {};
         if(source&&source!=r){Drain();feeding=false;}
         lift+=std::clamp((raised?13.:-8.)*rad-lift,-18.6*rad*dt,18.6*rad*dt);
+        const double shoeAngle=std::max(lift,angle);
         angle=lift;
         const double hoist=std::clamp(lift/(13.*rad),0.,1.);
         FrontImplementLoad forces{mass,mass*9.81*(.29+.71*hoist),0.,0.,0.};
@@ -146,13 +166,15 @@ struct Berco48 {
         const double pitch=-drive.BodyPitch(),roll=drive.BodyRoll();
         const double height=drive.HasBodyPose()?drive.BodyWorldHeight():r->Ground({x,z});
         auto lipHeight=[&](double a){return height+.205*(1.-std::cos(a))+1.810*std::sin(a)+2.11*pitch;};
-        const double fore=.30+1.810*std::cos(lift)+.205*std::sin(lift);
+        // Use the floating head, not the commanded angle below the
+        // asphalt. The two lips were separated by nearly half a cell.
+        const double fore=.30+1.810*std::cos(shoeAngle)+.205*std::sin(shoeAngle);
         const double cell=field.CellSize(),area=cell*cell;
-        struct Slice {Matter::SoilCellKey key;double available,top,side;History history;};
+        struct Slice {Matter::SoilCellKey key;double available,top,side,along,shoe;History history;double depth{};};
         std::array<Slice,96> cells{};
         size_t count=0;
         double base=lipHeight(lift);
-        const double reach=.13+std::max(0.,m.forwardMps)*dt;
+        const double reach=.165+(std::max(0.,m.forwardMps)+.6096*std::abs(m.yawRate))*dt;
         const auto mid=local(0.,fore);
         const auto lo=field.Key({mid.x-.62-reach,mid.y-.62-reach});
         const auto hi=field.Key({mid.x+.62+reach,mid.y+.62+reach});
@@ -174,18 +196,24 @@ struct Berco48 {
             // A dusting deposited on an existing stock must not make the
             // whole underlying pile rigid. Extract just the active layer,
             // but float the shoes on the actual substrate.
-            const double supportDepth=field.IsAsphalt(k)&&!field.RootSupports(column)?
-                column.thicknessM:movable;
+            const bool onPad=field.IsAsphalt(k)&&!field.RootSupports(column);
+            const double supportDepth=onPad?column.thicknessM:movable;
             base=std::max(base,top-supportDepth);
             if(movable>0.&&count<cells.size())
-                cells[count++]={k,movable,top,side,Matter::SoilPatch::ActiveHistory(column)};
+                cells[count++]={k,movable,top,side,along,
+                    onPad&&!raised&&lipHeight(lift)<=top-supportDepth?top-supportDepth:top,
+                    Matter::SoilPatch::ActiveHistory(column)};
         }
         angle+=std::atan2(base-lipHeight(lift),1.81);
         double volume=0.,across=0.,obstruction=0.;
         History intake{};
         for(size_t i=0;i<count;++i){
             auto& s=cells[i];
-            const double depth=std::max(0.,s.top-base);
+            // Independent shoes follow up to 15 mm of crossfall on the pad.
+            // This prevents body roll from leaving a wedge on flat asphalt.
+            const double floor=std::min(base,std::max(s.shoe,base-.015));
+            const double depth=std::max(0.,s.top-floor);
+            s.depth=depth;
             s.available=std::min(s.available,std::min(.445,depth));
             const double v=s.available*area;
             intake=Matter::MixSoilHistory(intake,volume,s.history,v);
@@ -195,12 +223,34 @@ struct Berco48 {
         const double density=material.bulkDensityKgM3;
         const double work=30.+material.peakCohesionPa*.009+intake.gravelFraction*65.;
         const double wanted=volume/dt;
-        const double rate=motor.Step(wanted,density,work);
-        const double fraction=volume>0.?std::min(1.,rate*dt/volume):0.;
+        const double rate=motor.Step(wanted,density,work,obstruction);
+        // Clear the trailing row first. Share each row's intake across
+        // its width so adjacent mud and snow still leave in the same jet.
+        double rearVolume=0.;
+        for(size_t i=0;i<count;++i)if(cells[i].along<-.015)rearVolume+=cells[i].available*area;
+        const double allowance=rate*dt;
+        const double rearFraction=rearVolume>0.?std::min(1.,allowance/rearVolume):0.;
+        const double frontFraction=volume>rearVolume?std::clamp((allowance-rearVolume)/(volume-rearVolume),0.,1.):0.;
+        const double clearSeconds=std::max(dt,obstruction/std::max(1.e-8,rate));
         double taken=0.;
-        for(size_t i=0;i<count&&fraction>0.;++i){
+        for(size_t i=0;i<count;++i){
             auto& s=cells[i];
+            if(s.available<=0.)continue;
+            const double fraction=s.along<-.015?rearFraction:frontFraction;
             const auto cut=field.Extract(s.key,s.available*fraction);
+            // Do not leave a column behind the rear edge of the sweep.
+            // Retain 35 mm of overlap for pitching and sub-cell turns.
+            // Limit travel by clearance AND time to clear the remaining
+            // volume. The same extraction keeps running at zero road speed.
+            if(s.depth-cut.thicknessM>.0001){
+                const double gap=std::max(0.,s.along+.060);
+                // Bleed the incoming kinetic energy over the remaining
+                // stroke, then advance only as fast as the face empties.
+                const double speed=std::max(0.,m.forwardMps-s.side*m.yawRate);
+                const double approach=speed*std::max(0.,1.-.65*speed*dt/std::max(1.e-6,gap));
+                const double creep=std::min(gap/dt,std::max(approach,gap/clearSeconds));
+                forces.advanceLimit=std::min(forces.advanceLimit,std::max(0.,creep+s.side*m.yawRate));
+            }
             const double v=cut.thicknessM*area;
             if(v<=0.)continue;
             mixture=Matter::MixSoilHistory(mixture,held,cut.history,v);

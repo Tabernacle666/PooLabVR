@@ -3564,7 +3564,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(bigRedThirdPerson){
                 const auto held=[](int key){return (GetAsyncKeyState(key)&0x8000)!=0;};
                 const float step=1.35f*float(std::clamp(double(frame.displayPeriod)*1.e-9,0.,.05));
-                const auto stick=EarthFreeRoam()&&!vehicles->Blowing()?frame.input.Vector(actions.move):XMFLOAT2{};
+                auto stick=EarthFreeRoam()&&!vehicles->Blowing()?frame.input.Vector(actions.move):XMFLOAT2{};
+                if(vehicles->RiderFourTrax()){
+                    const auto look=frame.input.Vector(actions.turn);
+                    if(std::abs(look.x)>.2f||std::abs(look.y)>.2f)stick=look;
+                }
                 const auto axis=[](float v){return std::abs(v)>.2f?v:0.f;};
                 bigRedOrbitYaw=std::remainder(bigRedOrbitYaw+
                     step*(float(int(held(VK_RIGHT))-int(held(VK_LEFT)))+axis(stick.x)),6.283185307f);

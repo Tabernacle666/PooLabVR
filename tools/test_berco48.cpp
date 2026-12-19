@@ -39,6 +39,49 @@ static void governor(){
         lastPeak=peak;
     }
 }
+static void saturation(){
+    BercoMotor g;
+    double freeRate=0.,packedRate=0.;
+    for(int i=0;i<600;++i)freeRate=g.Step(1.,890.,43.);
+    const double reach=g.Jet();
+    for(int i=0;i<600;++i)packedRate=g.Step(1.,890.,43.,.12);
+    std::cout<<"packed "<<g.Rpm()<<" rpm, flow "<<freeRate<<" -> "<<packedRate<<std::endl;
+    assert(g.throttle>.95&&g.Rpm()>1850.&&g.Rpm()<1950.);
+    assert(packedRate>0.&&packedRate<freeRate&&g.Jet()<reach);
+    for(int i=0;i<600;++i)g.Step(.012,890.,43.);
+    assert(std::abs(g.Rpm()-2200.)<25.);
+}
+static void singleRow(PlanetSurface surface){
+    // Freeze passive slumping and flight so that only the cut can change
+    // the row. Account for all material before the lip passes the cell.
+    EarthSoilAdmission earth(*ActiveEarthAtlas,surface);
+    earth.OpenYard();
+    auto home=surface.RadialContact(surface.body.center+Yard::Point(0.,-38.));
+    assert(home);
+    auto r=earth.Acquire(*home);
+    FourTraxDynamics q;FourTraxAutomatic driver;
+    q.ChangeSoil(&r->drive,0.);
+    q.x=64.;q.z=37.;
+    Berco48 b;b.Attach();b.raised=false;
+    SoilHistory snow{};snow.snowFraction=1.;
+    for(int x=634;x<646;++x)r->patch.Deposit({x,410},{.48,snow});
+    bool stopped=false,passed=false;
+    for(int i=0;i<1100;++i){
+        q.implementLoad=b.Step(&earth,r,{q.x,q.z,q.yaw,q.speed,q.lateralSpeed,q.yawRate},q.Drive());
+        q.Step(driver.Select(q,{0.,i<155?0.:1.,i<155?1.:0.,i<155?1.:0.}),0,128,0,128);
+        double remaining=0.;
+        for(int x=634;x<646;++x)remaining+=r->patch.Read({x,410}).thicknessM*.01;
+        assert(std::abs(remaining+b.held+r->mobility.AirVolume()-.0576)<1.e-7);
+        if(remaining>.01&&remaining<.04&&std::abs(q.speed)<.01)stopped=true;
+        const double lip=q.z+q.Drive().BodyOffset(q.yaw).y+.30+1.81*std::cos(b.angle)+.205*std::sin(b.angle);
+        if(lip>41.15){
+            std::cout<<"row residual "<<remaining*1000.<<" L"<<std::endl;
+            assert(remaining<1.e-7);
+            passed=true;break;
+        }
+    }
+    assert(stopped&&passed);
+}
 static void seam(PlanetSurface surface){
     EarthSoilAdmission earth(*ActiveEarthAtlas,surface);
     const auto q=surface.RadialContact(surface.body.center+EarthGeo::Direction(-89.99,0.)*Planet::Radius);
@@ -85,28 +128,35 @@ static void driveStocks(PlanetSurface surface){
         Berco48 b;b.Attach();b.raised=false;
         const auto sum=[&]{return r->patch.EditedVolumeDelta()+r->mobility.MobileVolume()+b.held;};
         const auto initial=sum();
-        double drag=0.,flight=0.,peak=0.;
-        for(int i=0;i<660;++i){
+        FourTraxAutomatic driver;
+        double drag=0.,flight=0.,peak=0.,low=1.e6,travel=0.,wheel=0.;
+        int packed=0;
+        for(int i=0;i<1100;++i){
             q.implementLoad=b.Step(&earth,r,{q.x,q.z,q.yaw,q.speed,q.lateralSpeed,q.yawRate},q.Drive());
-            drag=std::max(drag,q.implementLoad.drag);
             flight=std::max(flight,r->mobility.AirVolume());
             peak=std::max(peak,b.motor.Rpm());
-            q.Step({0.,i<155?0.:.65,i<155?1.:0.,i<155?1.:0.,AtcGear::First},0,128,0,128);
+            q.Step(driver.Select(q,{0.,i<155?0.:.95,i<155?1.:0.,i<155?1.:0.}),0,128,0,128);
+            drag=std::max(drag,q.Drive().implementReactionN);
+            if(i>800&&b.motor.load>15.){
+                low=std::min(low,b.motor.Rpm());
+                ++packed;travel+=q.speed*dt;wheel+=q.rearWheelDelta*q.radius;
+            }
             earth.Tick(dt);earth.SnapshotChanges();
         }
         assert(std::abs(b.angle)<.16);
-        std::cout<<"stock x="<<x<<" peak "<<peak<<" rpm, drag "<<drag<<" N, z "<<q.z<<", lift "<<b.angle<<std::endl;
+        std::cout<<"stock x="<<x<<" peak "<<peak<<" rpm, low "<<low<<", wheel "<<wheel<<", travel "<<travel<<", reaction "<<drag<<" N, z "<<q.z<<", lift "<<b.angle<<std::endl;
         b.Disconnect();
+        assert(packed>60&&low>1750.&&low<2000.&&wheel>0.&&travel<1.);
         assert(q.z>94.&&q.z<99.&&drag>1000.&&flight>.001&&peak>2200.);
         assert(std::abs(sum()-initial)<1.e-6);
     }
 }
 int main(int argc,char** argv){
     assert(argc==2);
-    governor();
+    governor();saturation();
     ActiveEarthAtlas=std::make_unique<EarthAtlas>(argv[1]);
     PlanetSurface surface{{{0,-Planet::Radius,0}}};
-    seam(surface);
+    singleRow(surface);seam(surface);
     driveStocks(surface);
     EarthSoilAdmission earth(*ActiveEarthAtlas,surface);
     earth.OpenYard();

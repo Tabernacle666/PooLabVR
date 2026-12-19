@@ -180,6 +180,10 @@ struct FourTraxDynamics {
             transmittedAxleNm=transmittedClutchNm*reduction;
             motion.rearOmega=driveSpeed/radius;motion.frontOmega=motion.rearOmega*FrontRatio;
         }
+        // Bristle displacement uses the shaft speed after clutch take-up
+        // and before contact reaction. Use the same phase for the tread when
+        // the head is packed. The post-contact impulse belongs to next tick.
+        const double treadOmega=motion.rearOmega;
         if(bladeAttached){
             constexpr double step=Tick*13./1.12668;
             bladeAngle+=std::clamp((bladeUp?13.:0.)-bladeAngle,-step,step);
@@ -194,6 +198,10 @@ struct FourTraxDynamics {
         rearOmega=motion.rearOmega;frontOmega=motion.frontOmega;
         rearWheelDelta=(beforeRear+rearOmega)*.5*Tick;
         frontWheelDelta=(beforeFront+frontOmega)*.5*Tick;
+        if(std::isfinite(implementLoad.advanceLimit)){
+            rearWheelDelta=treadOmega*Tick;
+            frontWheelDelta=rearWheelDelta*FrontRatio;
+        }
         if(motion.x<minX||motion.x>maxX||motion.z<minZ||motion.z>maxZ){
             speed=lateralSpeed=yawRate=0.;return rearWheelDelta;
         }
@@ -203,6 +211,59 @@ struct FourTraxDynamics {
         return rearWheelDelta;
     }
     double Rpm() const {return engine*30./Pi;}
+};
+
+// Driver's selector only. All changes still pass through the original
+// centrifugal clutch, shift dog, reduction and locked-axle solution.
+struct FourTraxAutomatic {
+    static constexpr double reverseDelay=.325,forwardDelay=.125,stopped=.05;
+    int pending{};
+    double neutralTime{},shiftWait{};
+    AtcCommand Select(const FourTraxDynamics& q,AtcCommand pedals,bool allowReverse=true){
+        using G=AtcGear;
+        constexpr double dt=FourTraxDynamics::Tick;
+        shiftWait=std::max(0.,shiftWait-dt);
+        const double gas=pedals.throttle>.05?pedals.throttle:0.;
+        const double brake=pedals.front>.05?pedals.front:0.;
+        const bool canBack=allowReverse&&pedals.rear==0.;
+        const int intent=brake>0.?(canBack&&gas==0.?-1:0):gas>0.?1:0;
+        AtcCommand out{pedals.steering,0.,brake,pedals.rear,q.gear};
+        if(intent!=pending){pending=intent;neutralTime=0.;}
+        if(!q.engineRunning){*this={};out.gear=G::Neutral;return out;}
+        const bool rest=std::abs(q.speed)<=stopped;
+        const int direction=q.gear==G::Neutral?0:q.gear==G::Reverse?-1:1;
+        if(intent&&intent!=direction){
+            // Brake first. A held front brake becomes a proportional reverse
+            // pedal only after the neutral dwell. Keep the rear pedal independent.
+            out.front=out.rear=intent>0?gas:brake;
+            if(!rest&&q.speed*intent<0.){neutralTime=0.;return out;}
+            out.gear=G::Neutral;
+            neutralTime+=dt;
+            if(neutralTime<=(intent<0?reverseDelay:forwardDelay)+1.e-9)return out;
+            out.gear=intent<0?G::Reverse:G::First;
+            neutralTime=0.;shiftWait=.5;
+        }else if(!intent&&rest){
+            out.gear=G::Neutral;
+            return out;
+        }
+        if(intent){
+            out.throttle=intent>0?gas:brake;
+            out.front=0.;out.rear=pedals.rear;
+        }
+        if(out.gear<G::SuperLow||shiftWait>0.)return out;
+        // Ground speed keeps spinning wheels from climbing the gearbox.
+        const double roadRpm=std::max(0.,q.speed)*FourTraxReduction(q.gear)*
+                             RpmPerRadSecond/FourTraxDynamics::radius;
+        if(q.gear<G::Fourth&&q.Rpm()>4000.+1850.*gas&&roadRpm>3500.+1600.*gas&&gas>0.){
+            out.gear=AtcShift(q.gear,1,q.speed);
+        }else if(q.gear>G::First&&roadRpm<2200.+850.*gas){
+            out.gear=AtcShift(q.gear,-1,q.speed);
+        }else if(q.gear==G::First&&q.implementLoad.drag>300.&&gas>.25&&roadRpm<1650.){
+            out.gear=G::SuperLow;
+        }
+        if(out.gear!=q.gear)shiftWait=.45;
+        return out;
+    }
 };
 
 }
