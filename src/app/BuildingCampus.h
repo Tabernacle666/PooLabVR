@@ -1,4 +1,5 @@
 #pragma once
+#include "HandlingYard.h"
 #include "EarthSoilAdmission.h"
 #include "BuildingSession.h"
 #include "PermanentTerrain.h"
@@ -322,7 +323,7 @@ public:
     XMFLOAT3 ReceptionSpawn(float offset=0.f)const{
         if(EarthFreeRoam()){
             const auto& body=Territory().Body();
-            const auto p=body.center+EarthGeo::Direction(EarthGeo::SpawnLatitude,EarthGeo::SpawnLongitude)*Planet::Radius+WorldPoint{0,0,offset};
+            const auto p=body.center+Yard::Point(0.,-43.+offset);
             const auto contact=PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p);
             if(!contact||ActiveEarthAtlas->At(p-body.center).Water())Fail("TERRE Montreal spawn not on land");
             return {float(contact->x),float(contact->y),float(contact->z)};

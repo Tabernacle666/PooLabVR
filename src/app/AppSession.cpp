@@ -26,6 +26,7 @@
 #include "ReceptionContent.h"
 #include "Hydrography.h"
 #include "BetaVehicleManager.h"
+#include "HandlingShovel.h"
 #include "VehicleGrassContact.h"
 #include "OfficePcRuntime.h"
 #include "BetaResidentLamp.h"
@@ -2825,6 +2826,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::array<float,2> hapticBrake{};
     std::array<bool,2> hapticGrip{};
     VehicleLab::BigRedTelemetry hapticRider{};
+    HandlingShovel shovel;
     RightHandTool hapticTool=RightHandTool::Empty;
     using HA=HapticAction;
     const HA wired[]={HA::CaptureSaved,HA::SurfaceEnter,HA::SurfaceSlide,HA::SurfaceExit,HA::ShuttleBoot,HA::ShuttleIgnition,HA::RotorReverse,HA::ShuttleJet,HA::ShuttleFan,HA::DustGlass,HA::DustHull,HA::MenuDetent,
@@ -3252,6 +3254,27 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         wasAboard=aboard;
         const auto reversals=shuttle.ConsumeRotorReversals();
         if(officePc||groundVehicle||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
+        const bool canShovel=planetaryProjector&&liveInput&&!aboard&&!groundVehicle&&!officePc&&!climbing&&
+            !orbit.PauseOpen()&&(!vehicles||(!vehicles->Mounted()&&!vehicles->HandLampActive()))&&
+            (!book||!book->Held())&&(frame.input.insideSphere==0u||frame.input.insideSphere==Invalid);
+        shovel.Input(canShovel,frame.input.Pressed(actions.shuttle,1u),frame.input.Down(actions.shuttle,1u),
+                     frame.input.targetDisplayTime);
+        if(canShovel&&shovel.Equipped()){
+            frame.rightTool=RightHandTool::Empty;
+            frame.shotHands[1].fired=false;
+            const auto& grip=frame.input.PoseState(actions.handPose,1);
+            const auto& aim=frame.input.PoseState(actions.aimPose,1);
+            if(grip.tracked&&aim.tracked){
+                frame.shovelPose=Pose{grip.pose.p,aim.pose.q};
+                if(ActivePlanetSoil&&frame.input.Pressed(actions.secondary,1u)){
+                    const auto p=grip.pose.p;
+                    const auto dir=Unit(TransformDirection({0,0,1.f},Matrix(aim.pose)));
+                    if(shovel.Use(*ActivePlanetSoil,WorldPoint{p.x,p.y,p.z}+frame.input.headResidual,
+                                  {dir.x,dir.y,dir.z}))hap(HA::Projectile,1u,.4f);
+                }
+                frame.shovelLoaded=shovel.Volume()>0.;
+            }
+        }
         TrackRightTool(frame,actions,!mg2Review&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
         if(soilProjector||planetaryProjector){
             const bool equipped=frame.rightTool==RightHandTool::Scoria;

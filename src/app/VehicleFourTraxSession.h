@@ -94,6 +94,20 @@ class FourTraxSession final {
     StickShift shift_;
     ThrottleArm throttle_;
     bool demo_{},running_{};
+    std::vector<unsigned char> implement_;
+    WorldPoint parkedOrigin_{};
+    XMFLOAT4X4 parkedRotation_{};
+    void ParkBlade(bool home){
+        vehicle_.SetBlade(false);
+        const auto rotation=RootRotation();
+        parkedOrigin_=RootPosition();
+        if(home){
+            const auto side=TransformDirection({-3.f,0.f,0.f},rotation);
+            parkedOrigin_=parkedOrigin_+WorldPoint{side.x,side.y,side.z};
+        }
+        if(road_)if(auto floor=road_->surface.RadialContact(parkedOrigin_))parkedOrigin_=*floor;
+        XMStoreFloat4x4(&parkedRotation_,rotation);
+    }
     int64_t previousTime_{};
     unsigned ticks_{};
     double accumulated_{},frontSpin_{},rearSpin_{};
@@ -145,6 +159,25 @@ class FourTraxSession final {
         Rotate("TRX_REAR_BRAKE_PEDAL",{1,0,0},command_.rear*.35);
         Rotate("TRX_SHIFT",{1,0,0},(int(vehicle_.gear)>int(previous)?1:int(vehicle_.gear)<int(previous)?-1:0)*.35);
         Rotate("TRX_IGNITION",{0,1,0},rider_.Seated()?.35:0.);
+        // The GLB's authored unit cable is +Y. Resolve both moving anchors
+        // from the actual node hierarchy, not a duplicated transform table.
+        double angle=vehicle_.BladeCommandRadians();
+        if(vehicle_.soilDrive&&vehicle_.bladeAttached&&vehicle_.bladeAngle<12.99f){
+            const double lift=vehicle_.soilDrive->plowFloatM;
+            const double derivative=1.268*std::cos(angle)+.205*std::sin(angle);
+            angle+=std::atan2(lift,std::max(.3,derivative));
+        }
+        Rotate("TRX_PLOW_LIFT",{1,0,0},angle);
+        const auto fair=TransformPoint({0,0,0},RootLocal(Node("TRX_WINCH_FAIRLEAD")));
+        const auto hook=TransformPoint({0,0,0},RootLocal(Node("TRX_WINCH_HOOK")));
+        const ATC::Vec span{hook.x-fair.x,hook.y-fair.y,hook.z-fair.z};
+        const auto cable=Node("TRX_WINCH_CABLE");
+        poses_[cable].pose.p=fair;
+        poses_[cable].pose.q=Quaternion(ATC::Between({0,1,0},span.unit()));
+        poses_[cable].scale={1.f,float(span.length()),1.f};
+        Rotate("TRX_WINCH_DRUM",{1,0,0},(.228219-span.length())/.042);
+        const double target=vehicle_.bladeUp?13.:0.;
+        Rotate("TRX_WINCH_TOGGLE",{1,0,0},vehicle_.bladeAttached&&std::abs(target-vehicle_.bladeAngle)>.01?(vehicle_.bladeUp?-.21:.21):0.);
     }
     bool Frame(FrameInput& frame,const Pose* raw,XMFLOAT4X4& trackingToWorld, const XMFLOAT4X4* walking = nullptr) {
         const auto& actions=StandardVrActions();
@@ -161,10 +194,16 @@ class FourTraxSession final {
         const bool rightGrip=right.tracked&&frame.Down(actions.grab,1);
         const bool wasMounted=rider_.Occupied();
         if(!demo_){
-            rider_.Update(active,walking!=nullptr,
+            const auto event=rider_.Update(active,walking!=nullptr,
                           left.tracked?frame.Analog(actions.grab,0):0.,
                           right.tracked?frame.Analog(actions.grab,1):0.,
                           frame.Down(actions.shuttle,1),frame.targetDisplayTime);
+            if(event==VehicleInteraction::Event::Feature){
+                if(vehicle_.bladeAttached)ParkBlade(false);
+                else vehicle_.SetBlade(true);
+            }
+            if(active&&vehicle_.bladeAttached&&rider_.Seated()&&frame.Pressed(actions.gravity,0))
+                vehicle_.bladeUp=!vehicle_.bladeUp;
             if(wasMounted!=rider_.Occupied()){
                 if(!rider_.Occupied()){
                     camera_.Park(float(vehicle_.x),float(vehicle_.z),float(vehicle_.yaw));
@@ -266,17 +305,12 @@ public:
         if(scene.nodeNames.size()!=poses_.size())Fail("TRX300FW rig names");
         for(uint32_t i=0;i<scene.nodeNames.size();++i)names_.emplace(scene.nodeNames[i],i);
         root_=Node("TRX_ROOT");
-        // Drop the entire plow assembly before lamp preparation, collision
-        // extraction and rig publication. The cable is a sibling of the chassis.
         const auto mount=Node("TRX_PLOW_MOUNT"),cable=Node("TRX_WINCH_CABLE");
-        std::erase_if(scene.objects,[&](const auto& part){
-            auto node=scene.meshes.motions.at(part.mesh).node;
-            while(node!=Invalid){
-                if(node==mount||node==cable)return true;
-                node=scene.nodes.at(node).parent;
-            }
-            return false;
-        });
+        implement_.resize(poses_.size());
+        for(auto id:scene.nodeOrder){
+            const auto parent=poses_[id].parent;
+            implement_[id]=id==mount||id==cable||(parent!=Invalid&&implement_[parent]);
+        }
         for(unsigned i=0;i<2;++i){
             const auto grip=Node(i==0?"TRX_GRIP_L":"TRX_GRIP_R");
             const auto p=FromMatrix(RootLocal(grip));
@@ -298,7 +332,7 @@ public:
         mudCollision_=std::make_unique<VehicleMudCollision>(source,soil.MudWorldOrigin());
         mudCollision_->Update(poses_,true);
         soil.SetMudImpactQuery(mudCollision_.get(),&VehicleMudCollision::Query);
-        char line[160];std::snprintf(line,sizeof(line),"capacites_fourtrax wheels=4 idle=1150 blade=absent collision_triangles=%zu\r\n",mudCollision_->TriangleCount());DiagnosticLine(line);
+        char line[160];std::snprintf(line,sizeof(line),"capacites_fourtrax wheels=4 idle=1150 blade=detachable collision_triangles=%zu\r\n",mudCollision_->TriangleCount());DiagnosticLine(line);
     }
     void SwitchSoil(AtcSoilDrive& soil){
         if(vehicle_.soilDrive==&soil)return;
@@ -323,6 +357,15 @@ public:
     XMFLOAT3 SeatPosition()const{return TransformPoint({0.f,1.38f,-.34f},Chassis());}
     uint32_t RoadLamp()const{return headNode_;}
     uint32_t RoadRoot()const{return root_;}
+    // A detached blade keeps its own double-precision world anchor. It never
+    // participates in wheel or plow contact while parked.
+    bool ParkedPart(uint32_t node,WorldPoint& origin,XMMATRIX& model)const{
+        if(vehicle_.bladeAttached||!implement_[node])return false;
+        const auto mirror=XMMatrixScaling(1.f,1.f,-1.f);
+        origin=parkedOrigin_;
+        model=mirror*RootLocal(node)*mirror*XMLoadFloat4x4(&parkedRotation_);
+        return true;
+    }
     WorldPoint RoadOrigin()const{return RootPosition();}
     WorldPoint WorldSeat()const{
         const auto d=TransformDirection({0.f,1.38f,-.34f},RootRotation());
@@ -370,6 +413,7 @@ public:
         road_->up=up;
         road_->right=p.right;
         road_->Locate(origin);
+        vehicle_.SetBlade(false);
         vehicle_.x=vehicle_.z=0.;
         vehicle_.yaw=p.yaw;
         ++grassRelocation_;
@@ -390,6 +434,8 @@ public:
         vehicle_.shiftClutch=1.;vehicle_.neutralTakeUp=false;
         accumulated_=0.;previousTime_=0;frontSpin_=rearSpin_=0.;
         camera_.Park(x,z,yaw);
+        Apply({},0.,0.,vehicle_.gear);
+        ParkBlade(true);
         Apply({},0.,0.,vehicle_.gear);
         if(mudCollision_)mudCollision_->Update(poses_,true);
     }

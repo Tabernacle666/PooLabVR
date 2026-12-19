@@ -189,6 +189,7 @@ class SoilPatch {
     std::map<SoilCellKey, SoilColumn> edited_;
     std::set<SoilCellKey> surfaceChanges_;
     uint64_t surfaceRevision_{};
+    bool handlingYard_{};
     bool dryPlanetField_{},settledSnow_{},islandMud_{},wheelSettlement_{};
     // A physical wake event is distinct from a rendered surface revision.
     std::set<SoilCellKey> mobilityChanges_;
@@ -313,6 +314,8 @@ class SoilPatch {
         if(c.thicknessM<=0.)return (HasField()?IsAsphalt(key):(IsPool(key)||IsAsphalt(key)))?9u:3u;
         const auto& h=ActiveHistory(c);
         if(h.snowFraction>=.5)return 8u;
+        if(handlingYard_&&h.grassFraction>=.5)return 1u;
+        if(handlingYard_&&h.mossFraction>=.5)return 2u;
         if(RootSupports(c)&&c.cover!=SoilCover::Bare)return unsigned(c.cover);
         if(h.sandFraction>=.5)return 5u;
         if(h.gravelFraction>=.5)return 6u;
@@ -402,8 +405,21 @@ public:
         fieldWidth_=int64_t(std::ceil(width_*cellM_/FieldTileM));
         fieldHeight_=int64_t(std::ceil(height_*cellM_/FieldTileM));
     }
-    // Stable, compactable beds share native support. A mud deposit can
-    // still flow on ice when the exposed material is predominantly mud.
+    bool HandlingYard()const{return handlingYard_;}
+    // Shallow drive-through wash bay. Water is a fixed free surface.
+    // The solid ramp, tire drag and fill by deposited matter use the same bed.
+    static double Basin(double x,double z){
+        return -.32*std::clamp((5.-std::max(std::abs(x-64.),std::abs(z-64.)))/2.,0.,1.);
+    }
+    void EnableHandlingYard(){
+        handlingYard_=true;
+        for(int y=590;y<690;++y)for(int x=590;x<690;++x)surfaceChanges_.insert({x,y});
+        ++surfaceRevision_;
+    }
+    void PlaceStock(SoilCellKey k,const SoilColumn& c){
+        if(!handlingYard_||!IsAsphalt(k)||!InMatterDomain(k))return;
+        if(edited_.try_emplace(k,c).second){surfaceChanges_.insert(k);++surfaceRevision_;}
+    }
     void SetPlanetTrace(FieldMaterial kind){
         islandMud_=IslandMud(kind);
         wheelSettlement_=kind==FieldMaterial::PlanetSand||kind==FieldMaterial::PlanetMarsh;
@@ -433,6 +449,7 @@ public:
             unsigned(FieldCorner(x+1,z+1)<0.)*4u|unsigned(FieldCorner(x+1,z)<0.)*8u;
     }
     double FieldHeight(double x,double z)const noexcept{
+        if(handlingYard_)return Basin(x,z);
         if(dryPlanetField_||!HasField())return 0.;
         x/=FieldTileM;z/=FieldTileM;
         const auto ix=int64_t(std::floor(x)),iz=int64_t(std::floor(z));
@@ -458,10 +475,12 @@ public:
         return IceBaseFriction+.48*cover*cover;
     }
     double WaterDepth(SoilCellKey k)const{
+        if(handlingYard_&&k.x>=590&&k.x<690&&k.y>=590&&k.y<690)
+            return std::max(0.,-.025-SurfaceDelta(k));
         if(HasField())return FieldWet(FieldAt(k))?std::max(0.,-SurfaceDelta(k)):0.;
         const auto* s=Section(k);return s&&s->bed==Bed::Pool?std::max(0.,-SurfaceDelta(k)):0.;
     }
-    bool IsPool(SoilCellKey k)const{if(HasField())return FieldWet(FieldAt(k));const auto* s=Section(k);return s&&s->bed==Bed::Pool;}
+    bool IsPool(SoilCellKey k)const{if(handlingYard_&&WaterDepth(k)>0.)return true;if(HasField())return FieldWet(FieldAt(k));const auto* s=Section(k);return s&&s->bed==Bed::Pool;}
     bool IsAsphalt(SoilCellKey k)const{if(HasField())return FieldAt(k)==FieldMaterial::Asphalt;const auto* s=Section(k);return s&&s->bed==Bed::Asphalt;}
     bool FlatReceptionBase(SoilCellKey k)const{return (expanded_||forgivingField_)&&InMatterDomain(k);}
     bool LocalReception()const noexcept{return expanded_||forgivingField_;}
@@ -695,3 +714,4 @@ public:
 };
 
 } // namespace OASIS::Matter
+

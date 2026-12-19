@@ -118,6 +118,38 @@ void Graphics::Impl::ConfigurePhosphorOrbit(){
     append(L"basalt_equipped.glb",phosphorOrbit.basalt);
     append(L"scoria_equipped.glb",phosphorOrbit.scoria);
 
+    // D grip, socket, ash handle and stamped scoop in controller aim space.
+    auto& spade=phosphorOrbit.shovel;
+    spade.firstIndex=uint32_t(indices.size());
+    const auto box=[&](float x,float y,float z,float w,float h,float length,XMFLOAT4 color){
+        const XMFLOAT3 axes[]={{1,0,0},{0,1,0},{0,0,1}};
+        for(int axis=0;axis<3;++axis)for(int sign:{-1,1}){
+            const uint32_t base=uint32_t(vertices.size());
+            const auto n=axes[axis];
+            for(int i=0;i<4;++i){
+                float d[3]{};
+                d[axis]=float(sign);d[(axis+1)%3]=(i==1||i==2)?1.f:-1.f;d[(axis+2)%3]=i>=2?1.f:-1.f;
+                vertices.push_back({{x+w*d[0]*.5f,y+h*d[1]*.5f,z+length*d[2]*.5f},
+                    {n.x*sign,n.y*sign,n.z*sign},{0,0},color,{0,0,0,.24f},0,0,{}});
+            }
+            for(unsigned i:{0u,1u,2u,0u,2u,3u})indices.push_back(base+i);
+        }
+    };
+    const XMFLOAT4 steel{.18f,.22f,.25f,.34f},grip{.64f,.055f,.012f,.56f};
+    box(0,0,0,.168f,.035f,.035f,grip);
+    for(float x:{-.073f,.073f})box(x,0,.071f,.022f,.027f,.148f,grip);
+    box(0,0,.14f,.16f,.032f,.026f,grip);
+    box(0,0,.608f,.035f,.035f,.944f,{.44f,.22f,.075f,.52f});
+    box(0,0,1.02f,.052f,.054f,.18f,steel);
+    box(0,-.021f,1.215f,.304f,.009f,.33f,steel);
+    box(0,.022f,1.056f,.30f,.08f,.012f,steel);
+    for(float x:{-.148f,.148f})box(x,.008f,1.195f,.008f,.06f,.286f,steel);
+    box(0,-.016f,1.367f,.305f,.012f,.026f,{.54f,.57f,.60f,.22f});
+    spade.indexCount=uint32_t(indices.size())-spade.firstIndex;
+    box(0,.024f,1.211f,.28f,.077f,.28f,{.19f,.115f,.053f,.96f});
+    box(0,.083f,1.19f,.21f,.042f,.18f,{.24f,.148f,.074f,.95f});
+    phosphorOrbit.loadedShovel={spade.firstIndex,uint32_t(indices.size())-spade.firstIndex};
+
     if(vertices.empty()||indices.empty())return;
     phosphorOrbit.vertices=UploadVector(vertices);
     phosphorOrbit.indices=UploadVector(indices);
@@ -250,7 +282,11 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
         return WorldPoint{p.x,p.y,p.z}+WorldPoint{low.x,low.y,low.z};
     };
     if(left)result.left=write(modelScale*Matrix(*left),constants,gloveOrigin(0));
-    if(right){
+    if(xr.shovelPose){
+        result.shovel=true;result.loaded=xr.shovelLoaded;
+        const auto p=xr.shovelPose->p;
+        result.right=write(modelScale*Matrix(*xr.shovelPose),constants,WorldPoint{p.x,p.y,p.z}+xr.input.headResidual);
+    }else if(right){
         result.rightTool=xr.toolExit?xr.rightTool:RightHandTool::Empty;
         const auto& modelPose=xr.toolExit?*xr.toolExit:*right;
         const auto p=modelPose.p;
@@ -326,7 +362,8 @@ void Graphics::Impl::DrawVrViewModels(ID3D12GraphicsCommandList7* list,const VrV
         list->DrawInstanced(model.indexCount,1,0,0);
     };
     draw(models.left,phosphorOrbit.leftGlove);
-    const auto& right=models.rightTool==RightHandTool::Basalt?phosphorOrbit.basalt:
+    const auto& right=models.shovel?(models.loaded?phosphorOrbit.loadedShovel:phosphorOrbit.shovel):
+        models.rightTool==RightHandTool::Basalt?phosphorOrbit.basalt:
         models.rightTool==RightHandTool::Scoria?phosphorOrbit.scoria:phosphorOrbit.rightGlove;
     draw(models.right,right);
     if(!models.orbit)return;

@@ -207,8 +207,12 @@ class BetaVehicleManager {
                 auto& object=render.objects[i];
                 const auto& motion=motions_.at(object.mesh);
                 if(motion.node!=Invalid&&!motion.boneCount){
-                    if(roadNodes_[motion.node])render.AttachOrigin(i,{render.roadOrigin.x,render.roadOrigin.y,render.roadOrigin.z});
-                    const auto world=mirror*XMLoadFloat4x4(&world_[motion.node])*mirror;
+                    auto world=mirror*XMLoadFloat4x4(&world_[motion.node])*mirror;
+                    WorldPoint origin{render.roadOrigin.x,render.roadOrigin.y,render.roadOrigin.z};
+                    bool anchored=roadNodes_[motion.node]!=0;
+                    if constexpr(requires{session_.ParkedPart(motion.node,origin,world);})
+                        anchored=session_.ParkedPart(motion.node,origin,world)||anchored;
+                    if(anchored)render.AttachOrigin(i,origin);
                     XMVECTOR scale,rotation,translation;
                     if(!XMMatrixDecompose(&scale,&rotation,&translation,world))Fail("vehicle part transform");
                     XMStoreFloat3(&object.current.p,translation);

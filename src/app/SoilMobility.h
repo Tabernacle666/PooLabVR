@@ -458,8 +458,9 @@ public:
         std::vector<SoilTransfer> transfers;
         for(const auto k:work){
             double sleepRelief=passiveThreshold;
-            if(patch_.IslandTrace()&&patch_.FieldAt(k)!=FieldMaterial::PlanetMarsh)continue;
-            if(patch_.WheelSettlement()){
+            const bool stock=patch_.HandlingYard()&&patch_.IsAsphalt(k);
+            if(!stock&&patch_.IslandTrace()&&patch_.FieldAt(k)!=FieldMaterial::PlanetMarsh)continue;
+            if(!stock&&patch_.WheelSettlement()){
                 const auto row=footprint.find({k.x>>6,k.y});
                 const bool loaded=row!=footprint.end()&&(row->second&(uint64_t(1)<<(k.x&63)));
                 if(loaded)sleepRelief=patch_.IslandTrace()?.001:.0001;
@@ -501,9 +502,12 @@ public:
                 const double excess=sourceHeight-patch_.SurfaceDelta(n)-baseNeighbour-yieldHead;
                 // Passive relaxation only. New wheel contacts wake the cells again.
                 if(excess<=sleepRelief)continue;
-                const double fraction=-std::expm1(-settleDt*std::sqrt(gravity_*excess)/distance);
+                // On pavement, project the excess above yield directly onto the
+                // neighbouring support at each MT2 sample. Keep the same material
+                // law and conservative transfer. A 1 cm residual sleeps until touched.
+                const double fraction=stock?1.:-std::expm1(-settleDt*std::sqrt(gravity_*excess)/distance);
                 const double weight=(x==0||y==0)?4.:1.;
-                const double depth=std::min(movable,excess*weight/40.*fraction);
+                const double depth=std::min(movable,excess*weight/(stock?32.:40.)*fraction);
                 if(depth>0.&&source.thicknessM-depth<source.thicknessM){
                     transfers.push_back({k,n,depth});if(snow)++lastSnowTransfers_;
                 }
@@ -534,3 +538,4 @@ public:
     }
 };
 } // namespace OASIS::Matter
+

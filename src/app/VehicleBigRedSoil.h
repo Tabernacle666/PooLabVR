@@ -212,6 +212,31 @@ public:
             const double lip=BodyHeight()+edgeHeight+edgeFore*pitch_+side*roll_;
             return std::pair{std::min(movable,std::clamp(surface-lip-lift,0.,.438)),surface-movable-lip};
         };
+        // The stock includes intact sod. Only the moving edge can shear a
+        // mat. Charge the fracture work to the cutting force and commit it
+        // once in the transfer pass, never during the resistance query.
+        double sodForce=0.;
+        if(patch_->HandlingYard()&&travel>0.){
+            const double half=width*.5;
+            const auto lo=patch_->Key({edge.x+std::min(0.,sn*travel)-std::abs(cs)*half,
+                                       edge.y+std::min(0.,cs*travel)-std::abs(sn)*half});
+            const auto hi=patch_->Key({edge.x+std::max(0.,sn*travel)+std::abs(cs)*half,
+                                       edge.y+std::max(0.,cs*travel)+std::abs(sn)*half});
+            for(auto y=lo.y;y<=hi.y;++y)for(auto x=lo.x;x<=hi.x;++x){
+                const Matter::Tangent2 p{(x+.5)*cell,(y+.5)*cell};
+                const double dx=p.x-edge.x,dz=p.y-edge.y,along=dx*sn+dz*cs,side=dx*cs-dz*sn;
+                if(along<0.||along>=travel||side< -half||side>=half)continue;
+                const Matter::SoilCellKey k{x,y};
+                if(!patch_->IsAsphalt(k))continue;
+                const auto c=patch_->Read(k);
+                if(!patch_->RootSupports(c))continue;
+                const double lip=BodyHeight()+edgeHeight+edgeFore*pitch_+side*roll_;
+                if(base(p)+patch_->SurfaceDelta(k)<=lip)continue;
+                const double work=patch_->ContactRoot(c.cover).fractureJm2;
+                sodForce+=work*cell*cell/travel;
+                if(transfer)patch_->WorkRootFace(k,work);
+            }
+        }
         const int count=std::max(1,int(std::ceil(2.*width/cell)));
         plowFloatM=0.;
         for(int j=0;j<count;++j){
@@ -220,7 +245,7 @@ public:
             const auto k=patch_->Key(p);
             if(patch_->InMatterDomain(k))plowFloatM=std::max(plowFloatM,cutAt(k,p,side,0.).second);
         }
-        double force=0.;
+        double force=sodForce;
         for(int j=0;j<count;++j){
             const double side=width*((j+.5)/count-.5);
             const Matter::Tangent2 p{edge.x+cs*side,edge.y-sn*side};
@@ -526,3 +551,4 @@ public:
 };
 
 } // namespace OASIS::VehicleLab
+

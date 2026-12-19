@@ -42,6 +42,8 @@ struct XRFrame {
     RightHandTool rightTool{RightHandTool::Empty};
     SoilProjectorMode soilProjectorMode{SoilProjectorMode::None};
     std::optional<Pose> toolExit;
+    std::optional<Pose> shovelPose;
+    bool shovelLoaded{};
     bool headLockedDiagnostic{};
     Pose stableHead{}; // physical head, in the same immersion-mapped space as gameplay
     std::optional<XMFLOAT4X4> observationTracking;
