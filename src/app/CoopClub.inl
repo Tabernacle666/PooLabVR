@@ -1,7 +1,6 @@
 // Included by CoopSession.inl. One shared building and one shared world.
 // Stock meshes keep their metre scale, authored materials and local transforms.
 struct CoopClub {
-    Matter::SoilHistory matter{};
     bool building{true};
     SceneData& scene;
     WorldRegistry& world;
@@ -102,8 +101,6 @@ struct CoopClub {
     };
     std::optional<Model> blade;
     std::array<std::vector<uint64_t>,2> toolIds;
-    std::array<bool,2> showingGun{};
-    std::vector<WorldObject> gun;
     void HideTool(unsigned id){
         auto& ids=toolIds[id];
         if(!ids.empty()){world.ApplyBatch({},ids,{}, {},{},true);ids.clear();}
@@ -113,15 +110,10 @@ struct CoopClub {
         // actual cutting edge to the physical sweep, handle toward the player.
         const auto root=XMMatrixTranslation(0,-.012f,.048f)*XMMatrixRotationY(XM_PI)*
                         XMMatrixRotationX(-XM_PIDIV2)*aim;
-        ShowTool(id,edge,root,false);
-    }
-    void ShowTool(unsigned id,WorldPoint edge,FXMMATRIX root,bool projector){
-        if(showingGun[id]!=projector)HideTool(id);
-        showingGun[id]=projector;
         auto& ids=toolIds[id];
         std::vector<WorldRegistry::Change> changes;
         objects.clear();
-        for(auto o:(projector?gun:blade->parts)){
+        for(auto o:blade->parts){
             o.origin=edge;o.previous=o.current=FromMatrix(Matrix(o.current)*root);
             o.flags|=NoCollision;
             if(ids.empty())objects.push_back(o);
@@ -251,26 +243,8 @@ struct CoopClub {
         :scene(s),world(w),campus(c),surface{c.Territory().Body(),TerritorialCatalog::Side*.5},storage(path/"coop-pc"){
         slab=Ground(Playfield::houseX,Playfield::houseZ)+WorldPoint{0,.14,0};
         blade.emplace(scene,Staged(L"OASIS_COOP_SHOVEL"));
-        switch(couchMenu.material){
-            case 1:matter.snowFraction=1.;break;
-            case 2:matter.waterFraction=1.;break;
-            case 3:matter.mossFraction=1.;break;
-            default:matter.forgivingMudFraction=1.;break;
-        }
         building=couchMenu.profile!=1&&couchMenu.profile!=4;
         cube=AppendBuildingBox(scene);
-        // Small right-hand projector, local +Z ends at the nozzle.
-        const auto grip=Paint("Poignee",.04f,.05f,.065f);
-        const auto alloy=Paint("Canon",.21f,.23f,.26f);
-        const XMFLOAT3 color[]={{.56f,.21f,.07f},{.81f,.9f,1.f},{.02f,.38f,.92f},{.09f,.6f,.17f}};
-        const auto tint=color[couchMenu.material];
-        const auto tank=Paint("Cartouche",tint.x,tint.y,tint.z,.3f);
-        Box(grip,0,-.058f,-.22f,.052f,.134f,.065f);
-        Box(alloy,0,0,-.156f,.084f,.078f,.256f);
-        Box(grip,0,0,-.022f,.066f,.062f,.044f);
-        Box(tank,0,.048f,-.17f,.074f,.05f,.126f);
-        Box(tank,0,0,-.056f,.087f,.08f,.024f);
-        gun.swap(objects);
         const auto stone=Paint("Beton",.42f,.397f,.35f),wood=Paint("Noyer",.32f,.154f,.06f);
         if(couchMenu.profile!=4)Street(stone,Paint("Ambre",1,.56f,.15f,5));
         if(building)Shell(stone,wood,Paint("Plafonnier",1,.87f,.62f,3));

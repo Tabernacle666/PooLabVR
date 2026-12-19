@@ -7,6 +7,9 @@ struct CouchController {
     Coop::Player state;
     Coop::Blade blade;
     Coop::Swing swing;
+    TreeClimbing tree;
+    double eyeHeight=1.62;
+    bool UsingHands()const{return tree.Active()||tree.Previewing();}
     VehicleLab::PlanetRoad walk;
     WORD previous{};
     bool connected{};
@@ -25,6 +28,8 @@ struct CouchController {
         c.capture=(edge&XINPUT_GAMEPAD_BACK)!=0;
         c.menu=(edge&XINPUT_GAMEPAD_START)!=0;
         c.next=!state.riding&&(edge&XINPUT_GAMEPAD_A)!=0;
+        c.aimX=float(bool(previous&XINPUT_GAMEPAD_DPAD_RIGHT))-float(bool(previous&XINPUT_GAMEPAD_DPAD_LEFT));
+        c.aimY=float(bool(previous&XINPUT_GAMEPAD_DPAD_UP))-float(bool(previous&XINPUT_GAMEPAD_DPAD_DOWN));
         if(state.riding){
             c.allBrake=(g.wButtons&XINPUT_GAMEPAD_A)!=0;
             c.checkGround=(edge&XINPUT_GAMEPAD_A)!=0;
@@ -32,8 +37,8 @@ struct CouchController {
             c.hitch=(edge&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0;
             c.lamp=(edge&XINPUT_GAMEPAD_X)!=0;
             c.lift=(edge&XINPUT_GAMEPAD_Y)!=0;
-            c.aimX=float(bool(previous&XINPUT_GAMEPAD_DPAD_RIGHT))-float(bool(previous&XINPUT_GAMEPAD_DPAD_LEFT));
-            c.aimY=float(bool(previous&XINPUT_GAMEPAD_DPAD_UP))-float(bool(previous&XINPUT_GAMEPAD_DPAD_DOWN));
+        }else if(!UsingHands()&&state.tool==Coop::Tool::MatterGun){
+            c.materialStep=int(bool(edge&XINPUT_GAMEPAD_DPAD_RIGHT))-int(bool(edge&XINPUT_GAMEPAD_DPAD_LEFT));
         }
         return c;
     }
@@ -49,8 +54,69 @@ struct CouchController {
         f.head.p={float(p.x),float(p.y),float(p.z)};
         f.headResidual=p-WorldPoint{f.head.p.x,f.head.p.y,f.head.p.z};
     }
-    void Step(unsigned id,BetaVehicleManager& cars,FrameInput& f,Coop::Command c,float dt,CoopClub& club,Coop::Lens lens){
+    void Guard(FrameInput& f,BuildingCampus& campus){
+        const auto safe=tree.DesktopCamera(campus,f.head.p,f.time);
+        if(Length(Sub(safe,f.head.p))>0.f){f.head.p=safe;f.headResidual={};}
+    }
+    bool Climb(FrameInput& f,const Coop::Command& c,float dt,CoopClub& club,
+               CouchHands& models,float ground){
+        if(!club.scene.forestPopulation)return false;
+        const bool busy=UsingHands();
+        if(!busy&&((c.brake<=.05f&&c.gas<=.05f)||
+            (state.tool!=Coop::Tool::Hands&&(c.brake<=.05f||c.gas<=.05f))))return false;
+        const auto& actions=StandardVrActions();
+        auto& trigger=f.State(actions.grab);
+        auto& hand=f.State(actions.handPose);
+        trigger.active=hand.active={true,true};
+        trigger.scalar={c.brake,c.gas};
+        for(unsigned h=0;h<2;++h){
+            const auto p=Coop::Reach::Palm(h,c);
+            hand.pose[h].tracked=connected;
+            hand.pose[h].pose.p={p.x,p.y,p.z};
+        }
+        if(busy)state.pitch=std::clamp(state.pitch-c.aimY*dt*1.6f,-1.35f,1.35f);
+        const auto raw=FromMatrix(XMMatrixRotationX(state.pitch));
+        const auto p=f.head.p;
+        const auto walking=XMMatrixRotationY(state.yaw)*walk.Basis()*XMMatrixTranslation(p.x,p.y,p.z);
+        XMFLOAT4X4 rig{};
+        const auto result=tree.Step(f,raw,actions.grab,actions.handPose,club.campus,walking,true,
+                                    {c.aimX,0.f},1.85f,rig,ground);
+        if(result==TreeClimbing::Result::None&&!tree.Previewing())return false;
+        auto transform=walking;
+        if(result==TreeClimbing::Result::None){
+            if(c.brake>.05f&&c.gas>.05f){
+                f.head.p=tree.ApproachTrunk(p,dt);
+                Guard(f,club.campus);
+                walk.Locate(walk.surface.body.Surface(Eye(f)));
+                const auto delta=Sub(f.head.p,p);
+                transform=walking*XMMatrixTranslation(delta.x,delta.y,delta.z);
+            }
+        }else{
+            transform=XMLoadFloat4x4(&rig);
+            f.head=FromMatrix(Matrix(raw)*transform);f.headResidual={};
+            Guard(f,club.campus);
+            walk.Locate(walk.surface.body.Surface(Eye(f)));
+            if(result==TreeClimbing::Result::Landed){
+                const auto forward=Axis(transform,{0,0,1});
+                state.yaw=float(std::atan2(EarthGeo::Dot(forward,walk.right),EarthGeo::Dot(forward,walk.forward)));
+                eyeHeight=.45;
+                return true;
+            }
+        }
+        for(unsigned h=0;h<2;++h){
+            auto palm=hand.pose[h].pose;
+            if(!tree.Active())palm.p.z=.16f;
+            models.hands[h]=FromMatrix(XMMatrixRotationX(-XM_PIDIV2)*Matrix(palm)*transform);
+        }
+        tree.ApplyGloves(models.hands);
+        state.tool=Coop::Tool::Hands;
+        swing={};
+        return true;
+    }
+    void Step(unsigned id,BetaVehicleManager& cars,FrameInput& f,Coop::Command c,float dt,CoopClub& club,Coop::Lens lens,CouchHands& models){
         auto& s=state;
+        const bool climbing=UsingHands();
+        if(climbing){c.use=false;c.next=false;c.materialStep=0;}
         const auto seat=cars.LocalSeat(id);
         auto& earth=*ActivePlanetSoil;
         const auto hide=[&]{blade.valid=false;club.HideTool(id);};
@@ -67,7 +133,9 @@ struct CouchController {
             return;
         }
         if(c.use){
+            tree.ResetDesktopCamera();
             if(s.riding){
+                eyeHeight=1.62;
                 walk.Locate(seat);
                 walk.Move(id?1.25:-1.25,0.);
                 s.riding=false;s.pitch=.27f;s.yaw=0;
@@ -77,6 +145,7 @@ struct CouchController {
             swing={};
         }
         if(s.riding&&c.camera){
+            tree.ResetDesktopCamera();
             s.thirdPerson=!s.thirdPerson;
             s.pitch=s.yaw=0;
         }
@@ -84,10 +153,11 @@ struct CouchController {
             const auto ground=std::isfinite(seat.Length())?walk.surface.RadialContact(seat):std::nullopt;
             c.reset=!ground||!std::isfinite(seat.Length())||
                 EarthGeo::Dot(seat-*ground,walk.surface.body.Up(*ground))<.50;
-            if(c.reset)s.pitch=s.yaw=0;
+            if(c.reset){s.pitch=s.yaw=0;tree.ResetDesktopCamera();}
         }
         if(!s.riding&&c.next&&!c.use){s.Cycle(1);swing={};}
-        swing.Update(s,c,lens,dt);
+        if(!climbing)swing.Update(s,c,lens,dt);
+        if(c.materialStep)s.material=unsigned((int(s.material)+4+c.materialStep)%4);
         cars.TickLocal(id,f,c,s.riding);
         if(s.riding){
             hide();
@@ -104,11 +174,12 @@ struct CouchController {
                 Place(f,eye);
             }
             f.head.q=FromMatrix(look).q;
+            Guard(f,club.campus);
             return;
         }
         const float sn=std::sin(s.yaw),cs=std::cos(s.yaw);
         const auto last=walk;
-        walk.Move((c.x*cs+c.y*sn)*dt*3.6,(c.y*cs-c.x*sn)*dt*3.6);
+        if(!climbing)walk.Move((c.x*cs+c.y*sn)*dt*3.6,(c.y*cs-c.x*sn)*dt*3.6);
         auto q=club.Local(walk.origin);
         if(!Playfield::Walk(club.Local(last.origin),q,floorHeight)){
             walk=last;q=club.Local(walk.origin);
@@ -120,10 +191,19 @@ struct CouchController {
         const bool pavement=(std::abs(q.x-6.)<=36.&&std::abs(std::abs(q.z-16.)-6.)<=1.5)||
             (std::abs(q.x)<=1.25&&q.z>=5.&&q.z<=8.5);
         if(room||pavement)ground.y=club.slab.y+floorHeight;
-        const auto eye=ground+walk.up*1.62;
+        eyeHeight=std::min(1.62,eyeHeight+dt*2.35);
         const auto look=XMMatrixRotationRollPitchYaw(s.pitch,s.yaw,0)*walk.Basis();
-        f.head.q=FromMatrix(look).q;Place(f,eye);
+        f.head.q=FromMatrix(look).q;Place(f,ground+walk.up*eyeHeight);
+        if(!room&&!tree.Active()){
+            const auto before=f.head.p;
+            Guard(f,club.campus);
+            if(Length(Sub(before,f.head.p))>0.f)walk.Locate(walk.surface.body.Surface(Eye(f)));
+        }
+        if((tree.Active()||!room)&&Climb(f,c,dt,club,models,float(ground.y))){hide();return;}
+        const bool equipped=!room&&connected&&s.tool==Coop::Tool::MatterGun;
+        const bool shoot=s.Shoot(c,f.time,equipped&&!c.use);
         if(room||!connected){hide();return;}
+        const auto eye=Eye(f);
         if(s.tool==Coop::Tool::Shovel){
             const auto aim=XMMatrixRotationRollPitchYaw(std::clamp(s.pitch+swing.pitch+.16f,-1.4f,1.55f),
                 s.yaw+swing.yaw,0)*walk.Basis();
@@ -131,21 +211,35 @@ struct CouchController {
             const auto edge=eye-walk.up*.34+right*.17+forward*1.43;
             club.ShowBlade(id,edge,aim);
             blade.Sweep(earth,edge,right,forward,walk.up,dt);
-        }else if(s.tool==Coop::Tool::MatterGun){
-            blade.valid=false;
-            const auto muzzle=eye+Axis(look,{.13f,-.14f,.58f});
-            club.ShowTool(id,muzzle,look,true);
-            if(c.gas>.12f&&f.time>=s.sprayAt){
-                earth.Project(muzzle,Axis(look,{0,0,1}),club.matter);
-                s.sprayAt=f.time+1./24.;
+        }else if(equipped){
+            hide();
+            // Capacites SCORIA is authored around the optic, with a glove.
+            const auto grip=eye+Axis(look,{.145f,-.19f,.35f});
+            const auto muzzle=grip+Axis(look,{0,.052f,.230f});
+            models.muzzle=muzzle;
+            models.hands[1]=Pose{CoopClub::Position(muzzle),f.head.q};
+            models.projector=static_cast<SoilProjectorMode>(1u+s.material);
+            if(shoot){
+                Matter::SoilHistory material{};
+                switch(models.projector){
+                case SoilProjectorMode::Snow:material.snowFraction=1.;break;
+                case SoilProjectorMode::Moss:material.mossFraction=1.;break;
+                case SoilProjectorMode::Water:material.waterFraction=1.;break;
+                default:material.forgivingMudFraction=1.;break;
+                }
+                earth.Project(muzzle,Axis(look,{0,0,1}),material);
             }
         }else hide();
     }
     const wchar_t* Label(unsigned id)const{
         if(!connected)return L"manette ?";
         if(state.riding)return id?L"Big Red":L"FourTrax";
-        constexpr const wchar_t* tools[]={L"mains",L"pelle",L"MatterGun"};
-        return tools[unsigned(state.tool)];
+        if(UsingHands())return L"grimpe";
+        if(state.tool==Coop::Tool::MatterGun){
+            constexpr const wchar_t* guns[]={L"SCORIA boue",L"SCORIA neige",L"SCORIA eau",L"SCORIA mousse"};
+            return guns[state.material];
+        }
+        return state.tool==Coop::Tool::Shovel?L"pelle":L"mains";
     }
 };
 
@@ -156,6 +250,12 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
     const bool split=couchMenu.split;
     const unsigned count=split?2u:1u;
     CoopClub club(scene,world,campus,profileFolder);
+    std::array<CouchController,2> players{};
+    if(scene.forestPopulation){
+        players[0].tree.Bind(scene,world);
+        if(split)players[1].tree=players[0].tree;
+    }
+    for(auto& player:players)player.state.material=unsigned(couchMenu.material);
     DiagnosticLine(split?"coop players=2 output=desktop earth=1 vehicles=fourtrax,bigred\r\n":"coop players=1 output=desktop earth=1 vehicles=fourtrax\r\n");
     PostMessageW(window,OutputWindowMessage,1,0);
     DesktopOutput screen;
@@ -177,7 +277,7 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
     uint32_t width{},height{};
     auto configure=[&]{
         width=split?(screen.Width()+1)/2:screen.Width();height=screen.Height();
-        OutputSurface out{};out.width=width;out.height=height;out.viewCount=count;out.desktop=true;
+        OutputSurface out{};out.width=width;out.height=height;out.viewCount=count;out.desktop=true;out.couch=true;
         out.format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
         for(unsigned i=0;i<DesktopOutput::BufferCount;++i){
             out.colors.push_back(split?screen.Views():screen.Color(i));
@@ -199,7 +299,6 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
     std::array<ULONGLONG,XUSER_MAX_COUNT> probeAt{};
     Coop::Seats seats;
     if(!split)seats.port[0]=couchMenu.port;
-    std::array<CouchController,2> players{};
     std::array<std::optional<VehicleGrassContact>,2> grass;
     for(unsigned i=0;i<count;++i){
         players[i].walk.surface={campus.Territory().Body(),TerritorialCatalog::Side*.5};
@@ -267,7 +366,7 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
             f.targetDisplayTime=int64_t(clock*1.e9);f.targetDisplayQpc=now;
             f.time=f.solarTime=f.weatherTime=clock;
             f.insideSphere=0;
-            player.Step(i,vehicles,f,commands[i],float(dt),club,lens);
+            player.Step(i,vehicles,f,commands[i],float(dt),club,lens,frame.couchHands[i]);
             f.farClipMeters=OasisWorldFarMeters;
             frame.eyes[i]=f.head.p;frame.worldEyes[i]=CouchController::Eye(f);
             sound.listeners[seats.Side(i)]={frame.worldEyes[i],CouchController::Axis(Matrix(f.head),{1,0,0}),
@@ -281,6 +380,12 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
             if(grass[i])grass[i]->Tick(campus.Territory(),vehicles.LocalWheels(i),f.targetDisplayTime,
                 [&](uint32_t id,auto contacts){return graphics.CrushContinentalGrass(id,contacts);});
         }
+        auto bark=players[0].tree.ForestSpomTargets();
+        if(split){
+            const auto b=players[1].tree.ForestSpomTargets();
+            bark={bark[0]?bark[0]:bark[1],b[0]?b[0]:b[1]};
+        }
+        graphics.SetForestSpomTargets(bark);
         club.Tick(graphics,frame,commands,dt,clock);
         if(!split)frame.worldEyes[1]=frame.worldEyes[0];
         const auto left=seats.Side(0),right=seats.Side(1);
@@ -319,7 +424,7 @@ LoopResult RunCouch(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND wi
         if(!frame.submitted){SwitchToThread();continue;}
         if(++submitted<=32)graphics.WaitBootstrapFrame();
         if(submitted==1)couchMenu.phase=0;
-        screen.Present();
+        screen.Present(true);
         frameSeen.store(true,std::memory_order_release);
         if(submitted==32)DiagnosticLine("coop bootstrap=complete\r\n");
         if(submitted>32){

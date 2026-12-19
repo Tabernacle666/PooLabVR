@@ -768,7 +768,10 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         D3D12_GPU_VIRTUAL_ADDRESS left{},right{},orbit{},spectatorOrbit{};
         RightHandTool rightTool{RightHandTool::Empty};
         bool shovel{},loaded{};
-        explicit operator bool()const{return left||right||orbit;}
+        struct LocalDraw {D3D12_GPU_VIRTUAL_ADDRESS constants{};ViewModelRange model{};};
+        std::array<LocalDraw,4> local{};
+        unsigned count{};
+        explicit operator bool()const{return left||right||orbit||count;}
     };
     struct PhosphorOrbitGpu {
         ComPtr<ID3D12Resource> vertices,indices;

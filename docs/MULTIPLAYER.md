@@ -4,7 +4,8 @@ Depuis `team/multiplayer`, lancer `pull_compile_run.bat` sans argument.
 Pour relancer le même exécutable, utiliser `run.bat`. Une fenêtre sans bordure
 de 1920 × 1080 s'ouvre sur l'écran principal. Elle se réduit à la taille
 disponible en 16:9 sur un écran plus petit. Aucune session OpenXR n'est créée.
-Le SDK et le chargeur restent liés au projet.
+Le SDK et le chargeur restent liés au projet. Solo et Split présentent une
+image synchronisée au rafraîchissement de l'écran (VSync, intervalle 1).
 
 **Solo** est présélectionné. Stick gauche ou croix pour choisir, A pour jouer,
 B pour quitter. Le clavier accepte aussi les flèches, Entrée et Échap.
@@ -38,15 +39,15 @@ postes distincts. Chaque machine démarre à la demande avec ses propres donnée
 |---|---|---|
 | Stick gauche | Direction et transfert de poids avant/arrière | Marcher et se déplacer latéralement |
 | Stick droit | Regard libre | Regard libre |
-| RT | Avancer | Tirer avec le MatterGun |
-| LT | Freiner, puis reculer | Avec la pelle, piloter le fer au stick droit |
+| RT | Avancer | Tirer avec SCORIA ou agripper de la main droite |
+| LT | Freiner, puis reculer | Piloter la pelle au stick droit ou agripper de la main gauche |
 | B | Descendre immédiatement | Remonter près de son véhicule |
 | A | Maintenir pour freiner toutes les roues, même si RT ou LT est enfoncé | Main libre, pelle, MatterGun |
 | X | Phares et feu arrière | Libre |
 | Y | Treuil du FourTrax | Libre |
 | L1 / LB | Décrocher ou accrocher un équipement du FourTrax | Libre |
 | R1 / RB | Alterner entre la vue au guidon et la vue extérieure | Libre |
-| Croix | Orientation et hauteur de la chute Bercomac | Libre |
+| Croix | Orientation et hauteur de la chute Bercomac | Regarder en grimpant ou changer la matière de SCORIA à gauche/droite |
 | Select / Affichage | Capture de la fenêtre | Idem |
 | Start / Menu | Reprendre ou recommencer | Idem |
 
@@ -80,6 +81,33 @@ La pelle agit au contact de la matière, y compris en marchant. Balayer un tas
 puis relever le fer pour projeter son contenu. LT déplace temporairement la
 visée du fer et entraîne la caméra près des bords. Relâcher LT ramène le fer
 dans l'axe. La force maximale de départ est de 4 200 N.
+
+### Grimper
+
+Face au tronc, à moins d'un mètre de l'écorce, presser LT et RT. La vue
+avance vers le tronc pendant que les gants rejoignent l'écorce en environ
+0,18 s. Les deux gâchettes ensemble
+rangent aussi l'outil si une prise est trouvée. Mains libres, chaque
+gâchette peut chercher une prise indépendamment.
+
+- Garder LT enfoncé et tirer le stick gauche vers le bas pour se hisser.
+- Garder cette prise, relâcher RT, lever le stick droit, puis resserrer RT.
+- Tirer le stick droit vers le bas et alterner. Déplacer les sticks sur les
+  côtés pour atteindre une branche et la croix pour regarder autour de soi.
+- Relâcher les deux gâchettes pour tomber. Resserrer près du bois permet de
+  se rattraper. Après l'atterrissage, le joueur se redresse.
+
+La caméra balaie le trajet de la tête contre les troncs et branches, avec
+un rayon de tête de 16 cm et une marge de 5 cm. Chaque joueur a ses propres
+prises, même sur le même arbre.
+
+### MatterGun
+
+A passe des mains à la pelle, puis à SCORIA. Le choix X du menu donne la
+matière de départ. Avec SCORIA en main, gauche et droite sur la croix passent
+de la boue à la neige, à l'eau et à la mousse verte, indépendamment par joueur.
+RT tire depuis la sortie du modèle de Capacités, toutes les 0,20 s au plus.
+Après un changement de matière, relâcher RT avant de tirer à nouveau.
 
 Start suspend la partie. B reprend immédiatement. A confirme un terrain vierge
 en Solo ou Split. Le lanceur ferme le jeu et le recharge avec le choix retenu,

@@ -35,7 +35,15 @@ struct XRCaptureView {
 };
 enum class XRFrameFailure : uint8_t { None, Prepare, Tracking, SceneResidency, GraphResidency, Render };
 enum class SoilProjectorMode : uint8_t { None, Mud, Snow, Water, Moss };
+// Local players share the same authored glove and projector meshes.
+// A grip or muzzle is placed in the world and projected into both views.
+struct CouchHands {
+    std::array<std::optional<Pose>,HandCount> hands{};
+    SoilProjectorMode projector{SoilProjectorMode::None};
+    WorldPoint muzzle{};
+};
 struct XRFrame {
+    std::array<CouchHands,2> couchHands{};
     std::array<XRShotHand,HandCount> shotHands{};
     std::array<std::optional<Pose>,HandCount> glovePoses{};
     std::array<RelativePoint,HandCount> gloveLow{};

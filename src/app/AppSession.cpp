@@ -2425,6 +2425,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const auto forestSave=profileFolder/"moteur"/(EarthFreeRoam()?"terre3-forest-deltas.bin":FirstPlanetReception?"reception-forest-deltas.bin":"forest-deltas.bin");
     bool persistForest=betaMode&&!automated&&!mg2Review&&!sunTest&&!prismTest&&!planetBenchmark&&!building->MudExperiment()&&!EarthFreeRoam();
     bool persistVehicles=persistForest&&!FirstPlanetReception&&!building->MudExperiment();
+    const bool coop=betaMode&&!planetBenchmark&&GetEnvironmentVariableW(L"OASIS_COOP",nullptr,0)!=0;
     const auto parkingSave=profileFolder/"moteur"/"vehicle-poses.bin";
     // Fixed canonical records: campus Big Red, then OASIS shuttle.
     constexpr uint32_t parkingVersion=2;
@@ -2455,7 +2456,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(!persistForest)DiagnosticLine("forest_deltas=read_failed_original_preserved\r\n");
         }
         terrFlora->BindContinental(*scene.forestPopulation);
-        if(!mg2Review)mappings.BindClimbing(scene,world);
+        if(!mg2Review&&!coop)mappings.BindClimbing(scene,world);
         } // No botanical population in the non-vegetation isolation profiles.
         shuttle.SetFlightWeather(building->Territory().Body(),EarthFreeRoam()?0.f:Weather::EffectiveIntensity(atmosphere.weatherIntensity,0.),EarthFreeRoam()?0.f:atmosphere.weatherRain,0.);
         if(betaNight)shuttle.EnableNightTestLighting();
@@ -2468,7 +2469,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
     }
     std::optional<BetaVehicleManager> vehicles;
-    const bool coop=betaMode&&!planetBenchmark&&GetEnvironmentVariableW(L"OASIS_COOP",nullptr,0)!=0;
     if(betaMode&&!mg2Review&&!planetBenchmark){
         vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight,false,coop&&couchMenu.split);
         if(!FirstPlanetReception&&!building->MudExperiment())InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());

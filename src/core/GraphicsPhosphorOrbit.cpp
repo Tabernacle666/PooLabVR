@@ -98,11 +98,13 @@ void AppendViewModel(const SceneData& asset,std::vector<OrbitVertex>& vertices,
 }
 
 void Graphics::Impl::ConfigurePhosphorOrbit(){
-    if(outputSurface.desktop)return;
+    if(outputSurface.desktop&&!outputSurface.couch)return;
     std::vector<OrbitVertex> vertices;
     std::vector<uint32_t> indices,glassIndices;
-    try{AppendViewModel(LoadSceneGLTF(AssetPath(L"phosphor_orbit.glb"),true),vertices,indices,&glassIndices);}
-    catch(const AssetImportError& error){const auto line=std::string("asset_unavailable source=phosphor_orbit.glb reason=")+error.what()+"\r\n";DiagnosticLine(line.c_str());}
+    if(!outputSurface.couch){
+        try{AppendViewModel(LoadSceneGLTF(AssetPath(L"phosphor_orbit.glb"),true),vertices,indices,&glassIndices);}
+        catch(const AssetImportError& error){const auto line=std::string("asset_unavailable source=phosphor_orbit.glb reason=")+error.what()+"\r\n";DiagnosticLine(line.c_str());}
+    }
     phosphorOrbit.opaqueIndexCount=uint32_t(indices.size());
     phosphorOrbit.glassIndexCount=uint32_t(glassIndices.size());
     indices.insert(indices.end(),glassIndices.begin(),glassIndices.end());
@@ -115,43 +117,44 @@ void Graphics::Impl::ConfigurePhosphorOrbit(){
     };
     append(L"glove_left.glb",phosphorOrbit.leftGlove);
     append(L"glove_right.glb",phosphorOrbit.rightGlove);
-    append(L"basalt_equipped.glb",phosphorOrbit.basalt);
+    if(!outputSurface.couch)append(L"basalt_equipped.glb",phosphorOrbit.basalt);
     append(L"scoria_equipped.glb",phosphorOrbit.scoria);
 
-    // D grip, socket, ash handle and stamped scoop in controller aim space.
-    auto& spade=phosphorOrbit.shovel;
-    spade.firstIndex=uint32_t(indices.size());
-    const auto box=[&](float x,float y,float z,float w,float h,float length,XMFLOAT4 color){
-        const XMFLOAT3 axes[]={{1,0,0},{0,1,0},{0,0,1}};
-        for(int axis=0;axis<3;++axis)for(int sign:{-1,1}){
-            const uint32_t base=uint32_t(vertices.size());
-            const auto n=axes[axis];
-            for(int i=0;i<4;++i){
-                float d[3]{};
-                d[axis]=float(sign);d[(axis+1)%3]=(i==1||i==2)?1.f:-1.f;d[(axis+2)%3]=i>=2?1.f:-1.f;
-                vertices.push_back({{x+w*d[0]*.5f,y+h*d[1]*.5f,z+length*d[2]*.5f},
-                    {n.x*sign,n.y*sign,n.z*sign},{0,0},color,{0,0,0,.24f},0,0,{}});
+    if(!outputSurface.couch){
+        // D grip, socket, ash handle and stamped scoop in controller aim space.
+        auto& spade=phosphorOrbit.shovel;
+        spade.firstIndex=uint32_t(indices.size());
+        const auto box=[&](float x,float y,float z,float w,float h,float length,XMFLOAT4 color){
+            const XMFLOAT3 axes[]={{1,0,0},{0,1,0},{0,0,1}};
+            for(int axis=0;axis<3;++axis)for(int sign:{-1,1}){
+                const uint32_t base=uint32_t(vertices.size());
+                const auto n=axes[axis];
+                for(int i=0;i<4;++i){
+                    float d[3]{};
+                    d[axis]=float(sign);d[(axis+1)%3]=(i==1||i==2)?1.f:-1.f;d[(axis+2)%3]=i>=2?1.f:-1.f;
+                    vertices.push_back({{x+w*d[0]*.5f,y+h*d[1]*.5f,z+length*d[2]*.5f},
+                        {n.x*sign,n.y*sign,n.z*sign},{0,0},color,{0,0,0,.24f},0,0,{}});
+                }
+                for(unsigned i:{0u,1u,2u,0u,2u,3u})indices.push_back(base+i);
             }
-            for(unsigned i:{0u,1u,2u,0u,2u,3u})indices.push_back(base+i);
-        }
-    };
-    const XMFLOAT4 steel{.18f,.22f,.25f,.34f},grip{.64f,.055f,.012f,.56f};
-    box(0,0,0,.168f,.035f,.035f,grip);
-    for(float x:{-.073f,.073f})box(x,0,.071f,.022f,.027f,.148f,grip);
-    box(0,0,.14f,.16f,.032f,.026f,grip);
-    box(0,0,.608f,.035f,.035f,.944f,{.44f,.22f,.075f,.52f});
-    box(0,0,1.02f,.052f,.054f,.18f,steel);
-    box(0,-.021f,1.215f,.304f,.009f,.33f,steel);
-    box(0,.022f,1.056f,.30f,.08f,.012f,steel);
-    for(float x:{-.148f,.148f})box(x,.008f,1.195f,.008f,.06f,.286f,steel);
-    box(0,-.016f,1.367f,.305f,.012f,.026f,{.54f,.57f,.60f,.22f});
-    spade.indexCount=uint32_t(indices.size())-spade.firstIndex;
-    const auto scoopStart=vertices.size();
-    box(0,.024f,1.211f,.28f,.077f,.28f,{.19f,.115f,.053f,.96f});
-    box(0,.083f,1.19f,.21f,.042f,.18f,{.24f,.148f,.074f,.95f});
-    for(size_t i=scoopStart;i<vertices.size();++i)vertices[i].surface=6u;
-    phosphorOrbit.loadedShovel={spade.firstIndex,uint32_t(indices.size())-spade.firstIndex};
-
+        };
+        const XMFLOAT4 steel{.18f,.22f,.25f,.34f},grip{.64f,.055f,.012f,.56f};
+        box(0,0,0,.168f,.035f,.035f,grip);
+        for(float x:{-.073f,.073f})box(x,0,.071f,.022f,.027f,.148f,grip);
+        box(0,0,.14f,.16f,.032f,.026f,grip);
+        box(0,0,.608f,.035f,.035f,.944f,{.44f,.22f,.075f,.52f});
+        box(0,0,1.02f,.052f,.054f,.18f,steel);
+        box(0,-.021f,1.215f,.304f,.009f,.33f,steel);
+        box(0,.022f,1.056f,.30f,.08f,.012f,steel);
+        for(float x:{-.148f,.148f})box(x,.008f,1.195f,.008f,.06f,.286f,steel);
+        box(0,-.016f,1.367f,.305f,.012f,.026f,{.54f,.57f,.60f,.22f});
+        spade.indexCount=uint32_t(indices.size())-spade.firstIndex;
+        const auto scoopStart=vertices.size();
+        box(0,.024f,1.211f,.28f,.077f,.28f,{.19f,.115f,.053f,.96f});
+        box(0,.083f,1.19f,.21f,.042f,.18f,{.24f,.148f,.074f,.95f});
+        for(size_t i=scoopStart;i<vertices.size();++i)vertices[i].surface=6u;
+        phosphorOrbit.loadedShovel={spade.firstIndex,uint32_t(indices.size())-spade.firstIndex};
+    }
     if(vertices.empty()||indices.empty())return;
     phosphorOrbit.vertices=UploadVector(vertices);
     phosphorOrbit.indices=UploadVector(indices);
@@ -190,6 +193,7 @@ void Graphics::Impl::ConfigurePhosphorOrbit(){
     const D3D12_PIPELINE_STATE_STREAM_DESC stream{sizeof(pipeline),&pipeline};
     const auto hash=Hash(ps,Hash(vs));
     phosphorOrbit.opaquePSO=Pipeline(L"phosphor_orbit_rect",stream,hash);
+    if(outputSurface.couch)return; // No VR wrist display, plate bake or glass pass.
     pipeline.depth.data.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ZERO;
     blend.BlendEnable=TRUE;
     blend.SrcBlend=D3D12_BLEND_SRC_ALPHA;
@@ -274,6 +278,20 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
         return frame.uploadGeneration->resource->GetGPUVirtualAddress()+offset;
     };
     OrbitConstants constants{};
+    if(outputSurface.couch){
+        for(const auto& player:xr.couchHands)for(unsigned h=0;h<HandCount;++h){
+            const auto& pose=player.hands[h];
+            if(!pose)continue;
+            const bool projector=h==1&&player.projector!=SoilProjectorMode::None;
+            const auto model=projector?phosphorOrbit.scoria:
+                h?phosphorOrbit.rightGlove:phosphorOrbit.leftGlove;
+            constants.gpuTiming.y=projector?float(player.projector):0.f;
+            const auto p=pose->p;
+            const auto origin=projector?player.muzzle:WorldPoint{p.x,p.y,p.z};
+            result.local[result.count++]={write(Matrix(*pose),constants,origin),model};
+        }
+        return result;
+    }
     const auto& left=xr.glovePoses[0];
     const auto& right=xr.glovePoses[1];
     const float units=xr.input.sceneUnitsPerMeter;
@@ -355,7 +373,7 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
 void Graphics::Impl::DrawVrViewModels(ID3D12GraphicsCommandList7* list,const VrViewModelDraws& models){
     if(!phosphorOrbit.opaquePSO)return;
     const uint32_t draws[]{Physical(phosphorOrbit.vertexSrv),Physical(phosphorOrbit.indexSrv),
-                           Physical(phosphorOrbit.plateSrv)};
+                           outputSurface.couch?0u:Physical(phosphorOrbit.plateSrv)};
     list->SetGraphicsRoot32BitConstants(1,3,draws,0);
     list->SetPipelineState(phosphorOrbit.opaquePSO.Get());
     auto draw=[&](D3D12_GPU_VIRTUAL_ADDRESS constants,ViewModelRange model){
@@ -366,6 +384,7 @@ void Graphics::Impl::DrawVrViewModels(ID3D12GraphicsCommandList7* list,const VrV
         list->SetGraphicsRoot32BitConstant(1,model.firstIndex,3);
         list->DrawInstanced(model.indexCount,1,0,0);
     };
+    for(unsigned i=0;i<models.count;++i)draw(models.local[i].constants,models.local[i].model);
     draw(models.left,phosphorOrbit.leftGlove);
     const auto& right=models.shovel?(models.loaded?phosphorOrbit.loadedShovel:phosphorOrbit.shovel):
         models.rightTool==RightHandTool::Basalt?phosphorOrbit.basalt:

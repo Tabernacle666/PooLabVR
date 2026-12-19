@@ -206,7 +206,7 @@ struct AtmosphereSettings {
 struct OutputSurface {
     uint32_t width{},height{},viewCount{};
     DXGI_FORMAT format{DXGI_FORMAT_UNKNOWN};
-    bool desktop{};
+    bool desktop{},couch{};
     std::vector<ID3D12Resource*> colors,depths;
     std::vector<ID3D12Resource*> splitBackBuffers;
 };

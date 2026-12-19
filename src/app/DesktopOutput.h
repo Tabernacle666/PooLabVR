@@ -100,9 +100,9 @@ public:
         CreateSurfaces(width, height);
     }
 
-    void Present() {
+    void Present(bool vsync=false) {
         if (!swapchain_) Fail("Desktop output not created");
-        Hr(swapchain_->Present(0, 0), "Desktop present");
+        Hr(swapchain_->Present(vsync?1u:0u, 0), "Desktop present");
     }
 
     uint32_t CurrentIndex() const {

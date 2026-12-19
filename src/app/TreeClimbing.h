@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <optional>
+#include <memory>
 
 namespace OASIS {
 // BETA kinematic climbing. Canopy recipes and resident identities remain
@@ -37,8 +38,16 @@ class TreeClimbing {
     std::array<float,2> gripTravel_{};
     std::array<double,2> nextSearch_{};
     std::array<std::optional<XMFLOAT3>,2> previousHands_{};
-    std::vector<std::vector<ClimbWoodSection>> wood_;
-    std::vector<float> bounds_;
+    struct Recipe {
+        std::vector<ClimbWoodSection> grips;
+        std::vector<uint32_t> solid;
+        float bound{};
+    };
+    // Geometry is immutable and shared by both local players. No shared holds.
+    std::shared_ptr<std::vector<Recipe>> recipes_;
+    std::optional<XMFLOAT3> desktopSample_;
+    uint64_t sampledTree_{};
+    double refreshWood_{};
     uint64_t lastTree_{};
     // Transient CPU camera contacts, not resident colliders. A capsule
     // encloses the canonical wood segment including both transported rings.
@@ -74,7 +83,7 @@ class TreeClimbing {
             if(!it||it->species>=scene_->canopy.assemblies.size()||it->scale<=0.f)return {};
             const auto a=it->species;
             return Tree{&scene_->canopy.assemblies[a],a,it->id,
-                Forest::ContinentalPose(*population,*it),it->scale,bounds_[a]*it->scale};
+                Forest::ContinentalPose(*population,*it),it->scale,recipes_->at(a).bound*it->scale};
         }
         const auto* plant=world_->FindCanopyPlant(id);
         if(!plant||plant->assembly>=scene_->canopy.assemblies.size())return {};
@@ -158,7 +167,7 @@ class TreeClimbing {
             const auto inverse=XMMatrixInverse(nullptr,Matrix(t->pose));
             const auto local=Scale(TransformPoint(target,inverse),1.f/t->scale);
             const auto localShoulder=Scale(TransformPoint(shoulder,inverse),1.f/t->scale);
-            for(const auto& section:wood_[t->assembly]){
+            for(const auto& section:recipes_->at(t->assembly).grips){
                 const auto& p=t->model->placements[section.placement];
                 const auto axis=Sub(p.tip,p.root);const float len2=Dot(axis,axis);
                 if(len2<1.e-8f)continue;
@@ -355,9 +364,8 @@ class TreeClimbing {
             visited[count++]=id;
             const auto t=Lookup(id);if(!t||Length(Sub(mid,t->pose.p))>t->bound+reach)return;
             const auto local=Scale(TransformPoint(mid,XMMatrixInverse(nullptr,Matrix(t->pose))),1.f/t->scale);
-            for(const auto& p:t->model->placements){
-                const auto& part=scene_->canopy.parts[p.part];
-                if(!part.sides)continue; // foliage cards are not solid wood
+            for(const auto index:recipes_->at(t->assembly).solid){
+                const auto& p=t->model->placements[index];
                 const float r=std::max(p.radius0,p.radius1);
                 const CameraWood model{p.root,p.tip,r};
                 if(Length(Sub(local,ClosestAxis(local,model)))>r+reach/t->scale)continue;
@@ -425,17 +433,49 @@ class TreeClimbing {
 public:
     enum class Result {None,Climbing,Falling,Landed};
     void Bind(const SceneData& scene,const WorldRegistry& world){
-        scene_=&scene;world_=&world;wood_.clear();wood_.reserve(scene.canopy.assemblies.size());
-        bounds_.clear();bounds_.reserve(scene.canopy.assemblies.size());
+        scene_=&scene;world_=&world;
+        recipes_=std::make_shared<std::vector<Recipe>>();
+        recipes_->reserve(scene.canopy.assemblies.size());
         for(const auto& a:scene.canopy.assemblies){
-            wood_.push_back(BuildClimbWoodSections(scene.canopy,a));
+            auto& recipe=recipes_->emplace_back();
+            recipe.grips=BuildClimbWoodSections(scene.canopy,a);
+            for(uint32_t i=0;i<a.placements.size();++i)
+                if(scene.canopy.parts[a.placements[i].part].sides)recipe.solid.push_back(i);
             float radius=0.f;
             for(const auto mesh:a.meshes){
                 const auto b=scene.meshes.ranges.at(mesh).bounds;
                 radius=std::max(radius,Length({b.x,b.y,b.z})+b.w);
             }
-            bounds_.push_back(radius);
+            recipe.bound=radius;
         }
+    }
+    void ResetDesktopCamera(){safeCamera_.reset();desktopSample_.reset();}
+    XMFLOAT3 DesktopCamera(const BuildingCampus& building,XMFLOAT3 eye,double time){
+        if(!scene_||!scene_->forestPopulation)return eye;
+        const auto previous=safeCamera_.value_or(eye);
+        // Static wood in couch play. Gather has a 1.5 m margin, so reuse
+        // nearby capsules during small steps, turns and hand exchanges.
+        if(!desktopSample_||sampledTree_!=lastTree_||time>=refreshWood_||
+           Length(Sub(eye,*desktopSample_))>.65f||Length(Sub(previous,*desktopSample_))>.65f){
+            GatherCameraWood(building,previous,eye);
+            desktopSample_=eye;sampledTree_=lastTree_;
+            refreshWood_=time+.25; // Newly streamed pages when standing still.
+        }
+        // Reserve a 16 cm head and another 5 cm between it and the bark.
+        constexpr float clearance=CameraRadius+.05f;
+        auto safe=ConstrainCamera(eye,previous,clearance);
+        if(!CameraClear(safe,clearance)){
+            // An overlapping fork or first frame inside a trunk can leave
+            // no valid prior sample. Walk out past the outermost capsule.
+            safe=previous;
+            if(!CameraClear(safe,clearance)){
+                for(const auto& w:cameraWood_)
+                    safe.y=std::max(safe.y,std::max(w.a.y,w.b.y)+w.radius+clearance+CameraSkin);
+                safe=ConstrainCamera(eye,safe,clearance);
+            }
+        }
+        safeCamera_=safe;
+        return safe;
     }
     // Early constraint for scene preparation, then the same solid set for
     // the final stereo locate. Only the camera transform is corrected:
@@ -461,6 +501,21 @@ public:
         return CameraClear(desired,radius);
     }
     bool Previewing()const{return previews_[0].has_value()||previews_[1].has_value();}
+    XMFLOAT3 ApproachTrunk(XMFLOAT3 eye,float dt)const{
+        // Advance with the reaching hands, never target a distant tree or
+        // follow an overhead branch. Stop short of the camera guard.
+        for(const auto& hold:previews_)if(hold&&hold->trunk){
+            auto toward=Sub(hold->axisPoint,eye);toward.y=0.f;
+            const float distance=Length(toward);
+            const float gap=distance-Length(Sub(hold->point,hold->axisPoint));
+            if(gap>.32f){
+                const float advance=std::min(2.2f*std::clamp(dt,0.f,.05f),(gap-.32f)*(1.f-std::exp(-dt/.055f)));
+                return Add(eye,Scale(toward,advance/distance));
+            }
+            break;
+        }
+        return eye;
+    }
     void ClearPreview(){previews_={};gripTravel_={};previousHands_={};nextSearch_={};}
     void ReleaseForRespawn(){grips_={};ClearPreview();active_=falling_=rebase_=false;lastTime_=0.;lastTree_=0;pitch_=roll_=fallSpeed_=lookPitch_=0.f;leadGrip_=-1;faceTrunk_=false;cameraProtected_=false;safeCamera_.reset();cameraWood_.clear();}
     bool Active()const{return active_;}
@@ -477,14 +532,15 @@ public:
         ClearPreview();lastTime_=0.;rebase_|=unknown&&active_;
     }
     Result Step(const FrameInput& in,const Pose& raw,ActionId grab,ActionId hands,
-                BuildingCampus& building,FXMMATRIX walking,bool allow,XMFLOAT2 turn,float yawSpeed,XMFLOAT4X4& out){
+                BuildingCampus& building,FXMMATRIX walking,bool allow,XMFLOAT2 turn,float yawSpeed,XMFLOAT4X4& out,
+                std::optional<float> padGround=std::nullopt){
         if(!scene_||!world_)return Result::None;
         const bool starting=!active_;
         if(starting){
             if(!allow||!in.focused){ClearPreview();return Result::None;}
             XMStoreFloat4x4(&neutral_,walking);
             body_=TransformPoint(raw.p,walking);
-            const auto ground=building.GroundHeight(body_);
+            const auto ground=padGround?padGround:building.GroundHeight(body_);
             if(!ground){ClearPreview();return Result::None;}
             ground_=*ground;goalY_=body_.y;goalXZ_=body_;
             lastTree_=0;traverseDirection_={};leadGrip_=-1;hangPullGrace_=0.f;faceTrunk_=false;lookPitch_=0.f;
@@ -538,7 +594,19 @@ public:
                 // in open air. The first intentional squeeze is immediate.
                 nextSearch_[h]=in.time+(falling_?.025:.05);
                 const bool resting=support&&hand.pose.p.y-raw.p.y<-.45f;
-                if(!resting)candidate=Acquire(building,*physical,shoulder,preferred,support,false);
+                if(!padGround&&!resting)candidate=Acquire(building,*physical,shoulder,preferred,support,false);
+                // A gamepad supplies no physical Z travel. Sweep the virtual
+                // palm out from the shoulder, still using exact ring hits.
+                if(padGround&&!resting){
+                    const auto reach=Sub(*physical,shoulder);
+                    for(float scale:{.40f,1.f,1.65f}){
+                        const auto forward=TransformDirection({0,0,1},ViewRig(raw));
+                        auto target=Add(*physical,Scale(forward,(scale-1.f)*Dot(reach,forward)));
+                        target.y=physical->y;
+                        candidate=Acquire(building,target,shoulder,preferred,support,false);
+                        if(candidate)break;
+                    }
+                }
                 // A swept sample accepts a controller that crossed the bark
                 // between frames, without needing a perfect outside pose.
                 if(!candidate&&!resting&&prev&&Length(Sub(*physical,*prev))<.85f){
@@ -577,8 +645,11 @@ public:
             }
             if(!candidate){gripTravel_[h]=0.f;continue;}
             const float latch=falling_?.48f:GripLock;
-            gripTravel_[h]=std::clamp((value-GripBegin)/(latch-GripBegin),0.f,1.f);
-            if(value<latch)continue;
+            const float desired=std::clamp((value-GripBegin)/(latch-GripBegin),0.f,1.f);
+            // Full digital squeezes must still show the glove approaching.
+            // A falling re-grab retains the original instantaneous catch.
+            gripTravel_[h]=padGround&&!falling_?std::min(desired,gripTravel_[h]+dt/.18f):desired;
+            if(value<latch||gripTravel_[h]<1.f)continue;
             auto g=*candidate;
             g.reach=std::max(Arm,Length(Sub(g.point,shoulder))+.025f);
             g.driveYaw=Heading(TransformDirection({0.f,0.f,1.f},XMLoadFloat4x4(&neutral_)));
@@ -710,7 +781,7 @@ public:
             faceTrunk_=false;
             lookPitch_=std::lerp(lookPitch_,0.f,alpha);
             pitch_=std::lerp(pitch_,0.f,alpha);roll_=std::lerp(roll_,0.f,alpha);
-            if(const auto ground=building.GroundHeight(body_))ground_=*ground;
+            if(const auto ground=padGround?padGround:building.GroundHeight(body_))ground_=*ground;
             fallSpeed_+=9.81f*dt;
             auto next=body_;next.y-=fallSpeed_*dt;
             if(next.y<=ground_+ProneEye){

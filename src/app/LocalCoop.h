@@ -9,6 +9,7 @@ enum class Tool : unsigned { Hands, Shovel, MatterGun, Count };
 struct Command {
     float x{},y{},lookX{},lookY{},gas{},brake{},aimX{},aimY{};
     bool hitch{},allBrake{},checkGround{},camera{},use{},next{},lift{},lamp{},reset{},capture{},menu{};
+    int materialStep{};
     static constexpr float Height(){return .22f;}
     float Fore()const{return y*.19f;}
 };
@@ -20,10 +21,29 @@ struct Player {
         return std::clamp(pitch+(thirdPerson?.30f:.18f),thirdPerson?-.12f:-1.3f,1.48f);
     }
     float yaw{},pitch{};
+    unsigned material{};
     double sprayAt{};
+    bool armed{};
+    bool Shoot(const Command& c,double now,bool ready){
+        const bool held=c.gas>.12f;
+        if(!held){armed=true;sprayAt=0.;}
+        if(!ready||c.next||c.materialStep){armed=!held;return false;}
+        if(!held||!armed||now<sprayAt)return false;
+        sprayAt=now+.20;
+        return true;
+    }
     void Cycle(int delta){
         constexpr auto n=int(Tool::Count);
         tool=Tool((int(tool)+n+delta)%n);
+    }
+};
+// The two sticks describe hands relative to the shoulders. A downward
+// stroke against a fixed grip lifts the player, as with tracked hands.
+struct Reach {
+    float x,y,z;
+    static Reach Palm(unsigned hand,const Command& c){
+        return {(hand?.155f:-.155f)+.38f*(hand?c.lookX:c.x),
+                .055f+.45f*(hand?c.lookY:c.y),.50f};
     }
 };
 // A 16:9 monitor and a narrow half-screen need different vertical

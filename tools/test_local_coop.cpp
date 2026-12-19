@@ -82,6 +82,24 @@ int main(int argc,char** argv){
     one.Cycle(-1);two.Cycle(1);
     assert(one.tool==Coop::Tool::MatterGun&&two.tool==Coop::Tool::Shovel);
     one.Cycle(1);assert(one.tool==Coop::Tool::Hands);
+    // Each trigger follows its own stick. A stroke lowers one palm,
+    // never the support hand, and the next hold can be reached above it.
+    Coop::Command arms{};
+    const auto rest=Coop::Reach::Palm(0,arms);
+    arms.y=-1;arms.lookY=1;arms.lookX=.75f;
+    const auto low=Coop::Reach::Palm(0,arms),upperHand=Coop::Reach::Palm(1,arms);
+    assert(low.y<rest.y&&upperHand.y>rest.y&&low.x==rest.x&&upperHand.x>0);
+    Coop::Command fire;
+    assert(!one.Shoot(fire,0.,true)&&!two.Shoot(fire,0.,true));
+    fire.gas=1;
+    assert(one.Shoot(fire,1.,true)&&!one.Shoot(fire,1.19,true));
+    assert(two.Shoot(fire,1.1,true)&&one.Shoot(fire,1.2,true));
+    fire.materialStep=1;
+    assert(!one.Shoot(fire,1.5,true));
+    fire.materialStep=0;
+    assert(!one.Shoot(fire,2.,true)&&two.Shoot(fire,2.,true));
+    fire.gas=0;one.Shoot(fire,2.1,true);
+    fire.gas=1;assert(one.Shoot(fire,2.2,true));
     Coop::Lens wide(16.f/9),narrow(8.f/9);
     assert(wide.y<.68f&&narrow.y<.85f&&wide.x>narrow.x);
     Coop::Swing swing;
@@ -189,6 +207,22 @@ int main(int argc,char** argv){
         berco.Step(&earth,r,{loc.x,loc.y,0.,0.,0.,0.},r->drive);
     assert(intake.volume<1.e-10&&berco.motor.load>0.);
     assert(swept(Playfield::parkX,Playfield::parkZ)>0.);
+    // Same four 8 L packets as Capacites, with independent histories.
+    const auto muzzle=hit+r->up*2.;
+    for(unsigned type=0;type<4;++type){
+        Matter::SoilHistory h{};
+        if(type==0)h.forgivingMudFraction=1.;
+        if(type==1)h.snowFraction=1.;
+        if(type==2)h.waterFraction=1.;
+        if(type==3)h.mossFraction=1.;
+        const auto before=r->mobility.AirVolume();
+        assert(earth.Project(muzzle,r->north,h));
+        assert(std::abs(r->mobility.AirVolume()-before-.032)<1.e-9);
+        const auto& shot=r->mobility.Parcels().back().history;
+        assert(h.snowFraction==shot.snowFraction&&h.waterFraction==shot.waterFraction&&
+               h.mossFraction==shot.mossFraction&&h.forgivingMudFraction==shot.forgivingMudFraction);
+    }
+    std::cout<<"SCORIA (4 materials, 32 L per shot), independent fire and hand inputs OK. ";
     std::cout<<"Blade impulse "<<1000.*dug<<" L, asphalt rigid, soft terrain deformed. ";
     std::cout<<"COOP shared Montreal yard, two drivers, travel "<<quad.z-qz<<" / "<<red.z-rz
              <<" m, two independent shovels, controller assignment and flip OK\n";
